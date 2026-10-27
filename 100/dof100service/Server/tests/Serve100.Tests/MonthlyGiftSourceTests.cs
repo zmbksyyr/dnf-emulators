@@ -12,10 +12,13 @@ internal static class MonthlyGiftSourceTests
     {
         yield return("Monthly gift source catalog accepts validated deletion flag and preserves expiry on opening",Source);
         yield return("Monthly gift intact reinforcement rewards retain lifetime binding and reject malformed use metadata",Tickets);
+        yield return("Support gift intact upgrade buffs and stackable tickets reject unknown source metadata",SupportGiftTests.Sources);
+        yield return("Support gift fixed510 complete rewards rollback replay expiry locks and reconnect",CommerceIntegrationTests.SupportGiftsTcp);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
         yield return("Actual four captured monthly gift sources open complete native160 pools while unsupported contract stays atomic",Actual);
+        yield return("Support gift actual reinforcement and amplification packages open all six intact rewards",SupportGiftTests.Actual);
     }
     private static Task Tickets()
     {

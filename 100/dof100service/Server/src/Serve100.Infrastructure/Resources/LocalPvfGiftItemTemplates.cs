@@ -32,7 +32,9 @@ public static class LocalPvfGiftItemTemplates
             // ticket as the 100-percent family. Its use probability is resource data,
             // not a grant-time roll or an equipment attribute.
             if(tickets.Length!=1||!Regex.IsMatch(tickets[0].Value,@"^(7|10|11|12|13)\s+(50|90|100)\s+`fixed`\s+-1$",RegexOptions.CultureInvariant)
-                ||script.Section("stack limit") is not ("" or "1")||script.Fields.Any(f=>f.Name=="action type"))
+                ||script.Section("stack limit") is {Length:>0} stackLimit
+                    &&(!uint.TryParse(stackLimit,NumberStyles.None,CultureInfo.InvariantCulture,out uint maximum)||maximum==0)
+                ||script.Fields.Any(f=>f.Name=="action type"))
                 throw new InvalidDataException("Reinforcement ticket acquisition metadata is outside the verified intact source family");
         }
         if(questTicket)LocalQuestTicketResources.Parse(id,definition,hash);
@@ -64,6 +66,8 @@ public static class LocalPvfGiftItemTemplates
         }
         string tradeLimit=script.Section("trade limit");
         string stackableType=script.Section("stackable type");bool feed=stackableType=="`[feed]` 1";
+        bool upgradeBuff=!equipment&&stackableType is "`[item upgrad buff usual upgrade]` 1000" or "`[item upgrad buff amplify upgrade]` 1000";
+        if(upgradeBuff)RequireUpgradeBuffSource(script,stackableType);
         bool monsterCard=!equipment&&stackableType=="`[material expert job]` 1";
         if(monsterCard)RequireFreshMonsterCard(script);
         // These intact ordinary reward sources occur in the Battle Pass reward table.
@@ -131,7 +135,7 @@ public static class LocalPvfGiftItemTemplates
         {
             // Native kind45 carries its coupon group in the resource, but acquires
             // through ordinary03B038E0. The selection is a C64 row, not item detail.
-            string type=couponSource?"`[coupon]` 0":stackableType;
+            string type=couponSource?"`[coupon]` 0":upgradeBuff?"`[waste]` 0":stackableType;
             // AF044 kind1/subtype2 takes 039E85AF..85C8 ->03B038E0; it is an intact ordinary material.
             bool ordinaryMaterial=stackableType=="`[material]` 2"
                 ||stackableType=="`[material]` 4"&&!LocalSharedMaterialRules.TrySlot(id,out _);
@@ -212,6 +216,24 @@ public static class LocalPvfGiftItemTemplates
     }
 
     private static string Default(string value,string fallback)=>value.Length==0?fallback:value;
+    private static void RequireUpgradeBuffSource(GiftResourceScript script,string type)
+    {
+        // These are intact stackable reward sources. The 1000 argument belongs
+        // to their use effect, not a special inventory/detail subtype. Acquiring
+        // one neither activates the effect nor changes equipment probabilities.
+        string group=type=="`[item upgrad buff usual upgrade]` 1000"?"351":"352";
+        if(script.Section("usable job")!="`[all]`"||script.Section("minimum level") is not ("" or "1")
+            ||script.Section("cool time")!="1800000"||script.Section("cooltime group")!=group
+            ||script.Section("cooltime maintenance")!="1 1 1"||script.Section("effect maintenance")!="1 1 1 0"
+            ||script.Section("stat change duration")!="1800000 `myself`"
+            ||script.Section("action usable place")!="`[village]` `[seria room]`"
+            ||script.Fields.Any(f=>f.Name is not ("name" or "explain" or "flavor text" or "grade" or "rarity"
+                or "usable job" or "/usable job" or "attach type" or "minimum level" or "cool time" or "cooltime group"
+                or "icon" or "field image" or "stackable type" or "item group name" or "move wav" or "expiration date"
+                or "stack limit" or "expert type" or "cooltime maintenance" or "effect maintenance" or "stat change duration"
+                or "action usable place" or "/action usable place")))
+            throw new InvalidDataException("Upgrade buff reward is outside its verified intact source family");
+    }
     private static void RequireFreshMonsterCard(GiftResourceScript script)
     {
         // AF044 material-expert kind2/subtype1 ->04095550 ->03B038E0 and the common
