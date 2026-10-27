@@ -167,8 +167,9 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             case LocalQuestKind.ClearMap: if(subtype!=-1||data[0]<=0||!(data.Length==1||data.Length==2&&data[1]==-1))throw new InvalidDataException("Invalid clear-map objective");break;
             case LocalQuestKind.HuntEnemy: case LocalQuestKind.HuntMonster:
                 int stride=kind==LocalQuestKind.HuntEnemy?5:4;
-                if(subtype!=-1||data.Length%stride!=0||data.Length/stride is <1 or >3 || data.Chunk(stride).Any(r=>(r[0]!=-1&&r[0]<=0)||r[1]!=-1||(r[2]<=0&&!(kind==LocalQuestKind.HuntMonster&&r[2]==-5))||r[^1] is <1 or >511||stride==5&&r[3] is not (1 or 2 or 3)))
-                    throw new InvalidDataException("Hunt objective requires ordinary difficulty, positive monster codes and one to three bounded rows");break;
+                if(subtype!=-1||data.Length%stride!=0||data.Length/stride is <1 or >3 || data.Chunk(stride).Any(r=>(r[0]!=-1&&r[0]<=0)||r[1] is < -1 or > 4||(r[2]<=0&&!(kind==LocalQuestKind.HuntMonster&&r[2]==-5))||r[^1] is <1 or >511||stride==5&&r[3] is not (1 or 2 or 3)))
+                    // Hunt rows may pin a native difficulty (674/675 require 勇士 level 2) or use -1 for any.
+                    throw new InvalidDataException("Hunt objective requires a native difficulty, positive monster codes and one to three bounded rows");break;
             case LocalQuestKind.Seeking: case LocalQuestKind.SeekAndMeetNpc:
                 int length=data.Length-(kind==LocalQuestKind.SeekAndMeetNpc?1:0);
                 if(kind==LocalQuestKind.Seeking&&subtype is not (-1 or 0) || kind==LocalQuestKind.SeekAndMeetNpc&&subtype!=-1 || length<2||length%2!=0||length/2>31||data.Any(n=>n<=0))throw new InvalidDataException("Invalid collection objective");
@@ -211,8 +212,12 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         if(dungeonBlocks.Any(block=>!block.SequenceEqual(dungeonInfo)))
             throw new InvalidDataException("Conflicting quest dungeon info declarations");
         bool collectionDifficulty=kind==LocalQuestKind.Seeking&&grade is "epic" or "side" or "mission" or "achievement" or "daily mission";
-        if(dungeonInfo.Length%2!=0||dungeonInfo.Chunk(2).Any(row=>row[0]<=0||row[1] is < -1 or >4||!collectionDifficulty&&row[1]!=-1))
-            throw new InvalidDataException("Quest dungeon info requires positive dungeon/ordinary difficulty pairs");
+        // Hunt rows carry their own native difficulty (674/675 pin 勇士 level 2), so the
+        // dungeon-info pair must accept the same 0..4 range for those quest kinds.
+        bool nativeDifficulty=collectionDifficulty
+            ||kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster&&grade is "epic" or "side" or "mission" or "achievement" or "daily mission";
+        if(dungeonInfo.Length%2!=0||dungeonInfo.Chunk(2).Any(row=>row[0]<=0||row[1] is < -1 or >4||!nativeDifficulty&&row[1]!=-1))
+            throw new InvalidDataException("Quest dungeon info requires positive dungeon and native difficulty pairs");
         var destinationDungeons=dungeonInfo.Where((_,index)=>index%2==0).Distinct().ToImmutableArray();
         var destinationRequirements=dungeonInfo.Chunk(2).Select(row=>new LocalQuestDungeonRequirement(row[0],row[1])).Distinct().ToImmutableArray();
         if(kind==LocalQuestKind.Cinematic&&grade=="sub"&&(!destinationDungeons.SequenceEqual(new[]{163})||cinematicTarget is not null))
@@ -224,8 +229,10 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         var levels=Data("level");if(levels.Length>2 || levels.Any(n=>n<1))throw new InvalidDataException("Invalid quest level restriction");int low=levels.IsEmpty?1:levels[0],high=levels.Length<2?255:Math.Min(255,levels[1]);
         if(low>255||high<low)throw new InvalidDataException("Quest level restriction exceeds native level range");
         ushort IdValue(int n)=>n is >0 and <30000?(ushort)n:throw new InvalidDataException("Quest dependency ID is out of range");
-        var required=LocalGameplayResourceText.Blocks(text,"pre required quest").Select(b=>LocalGameplayResourceText.Integers(b).Select(IdValue).ToImmutableArray()).ToImmutableArray();
-        if(required.Any(g=>g.IsEmpty))throw new InvalidDataException("Empty prerequisite group would broaden eligibility");
+        // An empty [pre required quest] block is native "no prerequisite" (675),
+        // not an empty OR-group; drop it instead of broadening eligibility.
+        var required=LocalGameplayResourceText.Blocks(text,"pre required quest").Select(b=>LocalGameplayResourceText.Integers(b).Select(IdValue).ToImmutableArray())
+            .Where(g=>!g.IsEmpty).ToImmutableArray();
         if(id==3162&&kind==LocalQuestKind.ReachRange&&subtype==0&&(required.Length!=1||required[0].Length!=1||required[0][0]!=3161))
             throw new InvalidDataException("Supported NPC range3162 requires the original quest3161 prerequisite");
         var answers=ImmutableArray.CreateBuilder<(ushort,byte)>();
