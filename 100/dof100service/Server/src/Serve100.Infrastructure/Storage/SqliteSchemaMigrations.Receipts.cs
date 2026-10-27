@@ -45,17 +45,17 @@ internal static partial class SqliteSchemaMigrations
                 """;
             if(Convert.ToInt64(await verify.ExecuteScalarAsync(token))!=0)throw Invalid("receipt history copy differs");
         }
-        // The old column stays for schema history, with no growing payload in
-        // the frequently updated character row. New characters receive one row
-        // in the same INSERT transaction, including explicit legacy inserts.
+        // Preserve the legacy column as an immutable historical copy. New
+        // characters receive one row in the same INSERT transaction, including
+        // explicit legacy inserts. Runtime writes use local_character_receipts;
+        // retaining the old JSON prevents a schema upgrade from silently
+        // destroying receipt history.
         await ExecuteAsync(db,tx,"""
-            UPDATE local_entry_characters SET receipts_json='{}';
             CREATE TRIGGER next_character_receipts_insert AFTER INSERT ON local_entry_characters BEGIN
                 INSERT INTO local_character_receipts(character_id,receipts_json) VALUES(NEW.id,NEW.receipts_json);
-                UPDATE local_entry_characters SET receipts_json='{}' WHERE id=NEW.id AND NEW.receipts_json<>'{}';
             END;
             CREATE TRIGGER next_legacy_receipts_update BEFORE UPDATE OF receipts_json ON local_entry_characters
-                WHEN NEW.receipts_json<>'{}' OR OLD.receipts_json='{}' BEGIN
+                WHEN NEW.receipts_json<>OLD.receipts_json BEGIN
                 SELECT RAISE(ABORT,'receipt history belongs to local_character_receipts');
             END;
             """,token);

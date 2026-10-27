@@ -96,9 +96,8 @@ public static class LocalEquipmentCraftRules
             && BinaryPrimitives.ReadUInt16LittleEndian(row.Raw119.AsSpan(20,2))==row.Attributes.AmplificationValue
             && BinaryPrimitives.ReadUInt32LittleEndian(row.Raw119.AsSpan(14,4))==row.Attributes.Enchantment
             && row.Raw119[18]==row.Attributes.EnchantUpgradeCount
-            // Mythology variants are owner data like sockets: the 114..118 tail stays
-            // untouched while ordinary crafting fields remain exactly validated.
-            && (LocalItemRules.OrdinaryNew(ordinary) || LocalMythologyRules.SupportedNew(ordinary));
+            && LocalItemRules.OrdinaryNew(row with {Raw119=raw.ToImmutableArray(),Attributes=row.Attributes with
+                {Reinforcement=0,Forge=0,AmplificationType=0,AmplificationValue=0,InitialAmplification=false,Enchantment=0,EnchantUpgradeCount=0}});
     }
     public static LocalItemAsset WithAttributes(LocalItemAsset item,LocalItemAttributes attributes)
     {

@@ -778,7 +778,7 @@ internal static class FateHostTests
             }
             Check.Equal((ushort)108,packets[0].Opcode);Check.Bytes(new byte[]{1,0,75,16,0,0,0,0,0,0,0,0,0,0,0,0,0,0},packets[0].Body);
             // The unchanged frozen event menu is published once per selection;
-            // the confirmation keeps the ordinary ACK/mode3 synchronization.
+            // the confirmation keeps the ordinary ACK/Mode1 synchronization.
             await LocalEntryTests.Send(socket,120,[],++sequence);
             await LocalEntryTests.ReadExpected(socket,1,120,sequence);await LocalEntryTests.ReadExpected(socket,0,2,sequence);
             Check.Equal(LocalEntryPhase.TownReady,Account.Phase);return packets;

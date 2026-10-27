@@ -58,13 +58,14 @@ internal static partial class GameplayAssetsTests
         string accounts=ReceiptMigrationRows(path,"SELECT * FROM local_entry_accounts");
         string sequences=ReceiptMigrationRows(path,"SELECT * FROM sqlite_sequence ORDER BY name");
         string history=ReceiptMigrationRows(path,"SELECT id,receipts_json FROM local_entry_characters ORDER BY id");
+        string legacyRows=ReceiptMigrationRows(path,"SELECT receipts_json FROM local_entry_characters ORDER BY id");
         var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
         Check.Equal(characters,ReceiptMigrationRows(path,"SELECT * FROM local_entry_characters ORDER BY id",true));
         Check.Equal(accounts,ReceiptMigrationRows(path,"SELECT * FROM local_entry_accounts"));
         Check.Equal(sequences,ReceiptMigrationRows(path,"SELECT * FROM sqlite_sequence ORDER BY name"));
         Check.Equal(history,ReceiptMigrationRows(path,"SELECT character_id,receipts_json FROM local_character_receipts ORDER BY character_id"));
-        Check.Equal("[\"{}\",\"{}\"]",ReceiptMigrationRows(path,"SELECT receipts_json FROM local_entry_characters ORDER BY id"));
-        Check.Equal("[32]",ReceiptMigrationRows(path,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
+        Check.Equal(legacyRows,ReceiptMigrationRows(path,"SELECT receipts_json FROM local_entry_characters ORDER BY id"));
+        Check.Equal("[33]",ReceiptMigrationRows(path,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
         Check.Equal("[\"ok\"]",ReceiptMigrationRows(path,"PRAGMA integrity_check"));
         Check.Equal("[\"wal\"]",ReceiptMigrationRows(path,"PRAGMA journal_mode"));
         Check.Equal("[2]",ReceiptMigrationRows(path,"PRAGMA synchronous"));
@@ -113,7 +114,7 @@ internal static partial class GameplayAssetsTests
         using(var db=Open(path))using(var command=db.CreateCommand())
         {command.CommandText="DROP TRIGGER legacy_receipt_observer";command.ExecuteNonQuery();}
         await new SqliteStateStore(path).InitializeLocalEntryAsync(default);
-        Check.Equal("[32]",ReceiptMigrationRows(path,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
+        Check.Equal("[33]",ReceiptMigrationRows(path,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
         Check.Equal("[\"ok\"]",ReceiptMigrationRows(path,"PRAGMA integrity_check"));
         Check.Equal("[]",ReceiptMigrationRows(path,"PRAGMA foreign_key_check"));
     }

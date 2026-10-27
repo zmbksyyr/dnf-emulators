@@ -24,6 +24,9 @@ public sealed record LocalItemTemplate(uint TemplateId,LocalItemKind Kind,ushort
     public bool PvfGiftItem { get; init; }
     // Matched PVF [trade limit] 1 [account]. Only fresh, never-traded creation is supported.
     public bool AccountAfterFirstTrade { get; init; }
+    // PVF monster-card stackables use the ordinary material-expert-job bag
+    // core, but their acquisition is driven by independent-drop-card.etc.
+    public bool MonsterCard { get; init; }
     public bool InitialSealed { get; init; }
     public long? ResourceExpiration { get; init; }
     // Event collection44 and account common inventory45 are fixed, nonordinary containers.
@@ -46,16 +49,24 @@ public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte
     byte AmplificationType=0,ushort AmplificationValue=0,uint Enchantment=0,byte Binding=0,long? ExpiresAt=null,bool Locked=false)
 {
     public byte EnchantUpgradeCount {get;init;}
-    // Durable acquisition fact from [set epic exchange instance type].
-    // No unverified native core bit is assigned; exchange execution is a separate feature.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool EpicExchangeInstance {get;init;}
-    // Source acquisition restrictions; no unverified native core bits are assigned.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool DisjointRestricted {get;init;}
-    // Retain the acquisition fact; transport operations remain outside this owner.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool BanTransportStone {get;init;}
+    // Opt in only complete new acquisition. Existing opaque attributes may
+    // share these bits and must not be reinterpreted or rewritten on load.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool InitialAmplification {get;init;}
+    // Hidden ability type/value are saved facts. Native inventory/ground
+    // getters expose only the unidentified sentinel, never the hidden roll.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasUnidentifiedAmplification=>AmplificationType==0x80||InitialAmplification&&(AmplificationType&0x80)!=0;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public byte VisibleAmplificationType=>InitialAmplification?LocalItemAmplificationRules.VisibleType(AmplificationType):AmplificationType;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ushort VisibleAmplificationValue=>InitialAmplification?LocalItemAmplificationRules.VisibleValue(AmplificationType,AmplificationValue):AmplificationValue;
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalMagicSealState? MagicSeal { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -71,6 +82,16 @@ public sealed record LocalWalletChange(long Gold=0,long Coin=0,long Cera=0);
 public sealed record LocalRewardReceipt(string Key,string Input,string Result,long Revision=0)
 {
     public ImmutableArray<LocalAssetGrantResult> Grants { get; init; } = [];
+    // Metadata receipts attest to an already persisted fact. They must never
+    // inherit the asset grants of the gameplay receipt committed alongside
+    // them. This property is intentionally ignored by JSON serialization.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool MetadataOnly => Result=="observed"
+        && Key.StartsWith("dungeon-first-hunt:v1:",StringComparison.Ordinal);
+    // Opt-in complete special acquisition proof. Pending identities are replaced
+    // only by the shared asset transaction; old receipts retain their JSON shape.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<LocalSpecialAsset> SpecialGrants {get;init;}
 }
 public sealed record LocalAssetGrantResult(Guid InstanceId,uint TemplateId,byte Location,ushort Slot,uint Granted);
 
@@ -78,7 +99,8 @@ public static class LocalItemRules
 {
     public const byte PetConsumableLocation=7;
     public const ushort FirstPetConsumableSlot=216,LastPetConsumableSlot=271;
-    public static byte BagLocation(LocalItemTemplate template)=>template.PetConsumable?PetConsumableLocation:(byte)0;
+    public static byte BagLocation(LocalItemTemplate template)=>LocalMedalInventory.IsMedal(template)?LocalMedalInventory.Location:template.PetConsumable?PetConsumableLocation:(byte)0;
+    public static ushort BagFirstSlot(LocalItemTemplate template)=>LocalMedalInventory.IsMedal(template)?LocalMedalInventory.FirstSlot:template.FirstBagSlot;
     public const byte CommonInventoryLocation=45;
     public const ushort CommonInventorySlotCount=50;
     public const uint CommonInventoryMaximumCount=int.MaxValue;
@@ -86,7 +108,7 @@ public static class LocalItemRules
     public static uint StackCapacity(LocalItemTemplate template)=>template.AccountCommonInventory
         ?Math.Min(template.StackLimit,CommonInventoryMaximumCount):template.StackLimit;
     public static ushort BagLastSlot(LocalItemTemplate template,LocalAssetsSnapshot assets)
-        =>template.PetConsumable?LastPetConsumableSlot:LocalEmblemRules.IsEmblem(template)?(ushort)360:checked((ushort)Math.Min(template.LastBagSlot,template.FirstBagSlot+31+assets.BagExpansion));
+        =>LocalMedalInventory.IsMedal(template)?LocalMedalInventory.LastSlot:template.PetConsumable?LastPetConsumableSlot:LocalEmblemRules.IsEmblem(template)?(ushort)360:checked((ushort)Math.Min(template.LastBagSlot,template.FirstBagSlot+31+assets.BagExpansion));
     public static ushort BagLastSlot(LocalItemAsset row,LocalAssetsSnapshot assets)=>LocalSharedMaterialRules.IsShared(row)?row.Slot:BagLastSlot(row.Template,assets);
     public static readonly ImmutableArray<ushort> OrdinaryWearSlots=[12,13,14,15,16,17,18,19,20,21,22,23,25,32];
     public static bool WearSlot(LocalItemAsset item)=>item.Template.Kind==LocalItemKind.Weapon
@@ -114,7 +136,8 @@ public static class LocalItemRules
         && (!t.PetConsumable || t.Kind==LocalItemKind.Stackable && !t.AccountCommonInventory && !t.FateCollection
             && t.FirstBagSlot==FirstPetConsumableSlot && t.LastBagSlot==LastPetConsumableSlot)
         && (t.Kind==LocalItemKind.Stackable ? t.WornSlot==ushort.MaxValue && t.MaximumDurability==0
-            : t.StackLimit==1 && t.WornSlot is >=12 and <=37);
+            : t.StackLimit==1 && (t.MaximumDurability>0 || t is {Kind:LocalItemKind.Equipment,WornSlotIsNative:true,WornSlot:32})
+                && t.WornSlot is >=12 and <=32);
     public static bool Position(LocalItemAsset item,LocalAssetsSnapshot assets)=>item.Template.FateCollection
         ?item.Location==44 && item.Slot<24 && item.Count==1
         :item.Template.AccountCommonInventory
@@ -127,6 +150,7 @@ public static class LocalItemRules
         2=>item.Slot<assets.PersonalCargoCapacity,
         12=>item.Slot<assets.AccountCargoCapacity,
         3=>WearSlot(item),
+        LocalMedalInventory.Location=>LocalMedalInventory.IsMedal(item.Template)&&LocalMedalInventory.Slot(item.Slot),
         _=>false
     };
     // Old stackable JSON predates weapon-only qualification metadata. Match
@@ -162,6 +186,14 @@ public static class LocalItemRules
     {
         LocalMythologyRules.Validate(item);
         LocalMagicSealRules.ValidateState(item);
+        // Legacy visible-only 0x80 cores remain untouched. A complete hidden
+        // result introduced by acquisition must agree with its visible core.
+        if(item.Attributes.InitialAmplification
+            &&(item.Attributes.AmplificationType==0||!LocalItemAmplificationRules.Complete(item.Attributes.AmplificationType,item.Attributes.AmplificationValue)
+                ||item.Template.Kind==LocalItemKind.Stackable||item.Raw119.IsDefault||item.Raw119.Length!=119
+                ||item.Raw119[19]!=item.Attributes.VisibleAmplificationType
+                ||BinaryPrimitives.ReadUInt16LittleEndian(item.Raw119.AsSpan(20,2))!=item.Attributes.VisibleAmplificationValue))
+            throw new InvalidDataException("Hidden amplification lacks its complete saved result or visible sentinel");
         if((!pending && item.InstanceId==Guid.Empty) || !ValidTemplate(item.Template) || item.Count==0 || item.Count>StackCapacity(item.Template)
             || !Position(item,assets) || item.Raw119.IsDefault || item.Raw119.Length!=119 || item.Detail.IsDefault
             || item.Detail.Length>65536 || item.Attributes.Durability>item.Template.MaximumDurability
@@ -217,7 +249,8 @@ public static class LocalItemRules
     public static bool SameCashPurchases(LocalAssetsSnapshot a,LocalAssetsSnapshot b)=>a.CashPurchases.Count==b.CashPurchases.Count
         && a.CashPurchases.All(pair=>b.CashPurchases.TryGetValue(pair.Key,out var count)&&count==pair.Value);
     public static bool SameReceipt(LocalRewardReceipt a,LocalRewardReceipt b)=>ReferenceEquals(a,b) || a.Key==b.Key && a.Input==b.Input
-        && a.Result==b.Result && a.Revision==b.Revision && a.Grants.SequenceEqual(b.Grants);
+        && a.Result==b.Result && a.Revision==b.Revision && a.Grants.SequenceEqual(b.Grants)
+        && LocalSpecialReceiptRules.Same(a.SpecialGrants,b.SpecialGrants);
     public static bool SameProfile(LocalGameplayProfile a,LocalGameplayProfile b)
     {
         if(ReferenceEquals(a,b))return true;
@@ -236,16 +269,28 @@ public static class LocalItemRules
         var left=Totals(a);var right=Totals(b);return left.Count==right.Count&&left.All(pair=>right.TryGetValue(pair.Key,out long count)&&count==pair.Value);
     }
     // The native core packs the upgrade into the low five bits of byte10.
-    // This admits only a complete ordinary PVF gift core with that one typed change.
-    public static bool SupportedNew(LocalItemAsset row)=>OrdinaryNew(row) || UpgradedGiftNew(row) || LocalMythologyRules.SupportedNew(row);
-    private static bool UpgradedGiftNew(LocalItemAsset row)=>row.Template.PvfGiftItem
+    // Complete ordinary weapon/native-equipment and existing PVF gift cores
+    // may carry this frozen generated attribute; every other field retains
+    // the ordinary-new restrictions, including unsupported detail rejection.
+    public static bool SupportedNew(LocalItemAsset row)=>OrdinaryNew(row) || ReinforcedOrdinaryNew(row)
+        ||AmplifiedOrdinaryNew(row)||LocalMythologyRules.SupportedNew(row);
+    private static bool AmplifiedOrdinaryNew(LocalItemAsset row)
+    {
+        if((!row.Template.PvfGiftItem&&row.Template.Kind!=LocalItemKind.Weapon&&!row.Template.WornSlotIsNative)
+            ||row.Template.Kind==LocalItemKind.Stackable||!row.Attributes.InitialAmplification||row.Attributes.AmplificationType==0
+            ||!LocalItemAmplificationRules.Complete(row.Attributes.AmplificationType,row.Attributes.AmplificationValue)
+            ||row.Raw119.Length!=119||row.Raw119[19]!=row.Attributes.VisibleAmplificationType
+            ||BinaryPrimitives.ReadUInt16LittleEndian(row.Raw119.AsSpan(20,2))!=row.Attributes.VisibleAmplificationValue)return false;
+        var raw=row.Raw119.ToArray();Array.Clear(raw,19,3);
+        var plain=row with {Attributes=row.Attributes with {AmplificationType=0,AmplificationValue=0,InitialAmplification=false},Raw119=raw.ToImmutableArray()};
+        return OrdinaryNew(plain)||LocalMythologyRules.SupportedNew(plain);
+    }
+    private static bool ReinforcedOrdinaryNew(LocalItemAsset row)=>(row.Template.PvfGiftItem
+        ||row.Template.Kind==LocalItemKind.Weapon||row.Template.WornSlotIsNative)
         && row.Template.Kind!=LocalItemKind.Stackable && row.Attributes.Reinforcement is >0 and <=31
         && row.Raw119.Length==119 && row.Raw119[10]==row.Attributes.Reinforcement
         && OrdinaryNew(row with {Attributes=row.Attributes with {Reinforcement=0},Raw119=row.Raw119.SetItem(10,0)});
-    public static bool OrdinaryNew(LocalItemAsset row)=>row.Attributes.MagicSeal is null && row.Attributes.Mythology is null && row.Detail.IsEmpty && row.Attributes.Reinforcement==0
-        && (!row.Attributes.EpicExchangeInstance || row.Template.Kind!=LocalItemKind.Stackable)
-        && (!(row.Attributes.DisjointRestricted || row.Attributes.BanTransportStone)
-            || row.Template.Kind!=LocalItemKind.Stackable)
+    public static bool OrdinaryNew(LocalItemAsset row)=>!row.Attributes.InitialAmplification&&row.Attributes.MagicSeal is null && row.Attributes.Mythology is null && row.Detail.IsEmpty && row.Attributes.Reinforcement==0
         && row.Attributes.Forge==0 && row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue==0
         && row.Attributes.Enchantment==0 && row.Attributes.EnchantUpgradeCount==0 && row.Attributes.Binding==(row.Template.InitialSealed?1:0) && !row.Attributes.Locked
         && row.Raw119.Length==119 && row.Raw119[13]==row.Attributes.Binding
@@ -285,7 +330,7 @@ public static class LocalAssetMutations
             }
         if(left>0)
         {
-            int slot=(shared?Enumerable.Repeat((int)sharedSlot,1):LocalItemQuickSlots.AcquisitionSlots(source.Template,before))
+            int slot=Enumerable.Range(shared?sharedSlot:LocalItemRules.BagFirstSlot(source.Template),shared?1:LocalItemRules.BagLastSlot(source.Template,before)-LocalItemRules.BagFirstSlot(source.Template)+1)
                 .FirstOrDefault(n=>rows.All(a=>a.Location!=destination || a.Slot!=n),-1);
             if(slot<0)throw new InvalidDataException(DestinationFullReason);
             rows.Add(source with {Location=destination,Slot=checked((ushort)slot),Count=left});
@@ -298,7 +343,7 @@ public static class LocalAssetMutations
         =>LocalSpecialAssetsRules.PlanGrant(before,grants.ToImmutableArray());
     public static LocalAssetsSnapshot PlanChange(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         ImmutableArray<LocalAssetDebit> debits,ImmutableArray<LocalAssetGrant> grants,LocalWalletChange wallet,
-        LocalRewardReceipt? receipt=null,LocalCharacter? nextCharacter=null)
+        LocalRewardReceipt? receipt=null,LocalCharacter? nextCharacter=null,bool preferQuickSlots=true)
     {
         if(!before.Current(account))throw new LocalEntryLeaseException();
         if(receipt is not null && before.Receipts.TryGetValue(receipt.Key,out var prior))
@@ -318,7 +363,7 @@ public static class LocalAssetMutations
         {
             var raw=grant.Raw119.IsDefault?ImmutableArray.CreateRange(new byte[119]):grant.Raw119;
             byte destination=grant.Template.AccountCommonInventory?LocalItemRules.CommonInventoryLocation:LocalItemRules.BagLocation(grant.Template);
-            ushort first=grant.Template.AccountCommonInventory?(ushort)0:grant.Template.FirstBagSlot;
+            ushort first=grant.Template.AccountCommonInventory?(ushort)0:LocalItemRules.BagFirstSlot(grant.Template);
             ushort last=grant.Template.AccountCommonInventory?(ushort)(LocalItemRules.CommonInventorySlotCount-1):LocalItemRules.BagLastSlot(grant.Template,before);
             uint capacity=LocalItemRules.StackCapacity(grant.Template);
             var sample=new LocalItemAsset(grant.PreserveIdentity,grant.Template,1,destination,first,grant.Attributes,raw,grant.Detail.IsDefault?[]:grant.Detail);
@@ -335,6 +380,26 @@ public static class LocalAssetMutations
                     throw new InvalidDataException("Identity-preserving grant must transfer an exact committed reserved asset");
             }
             LocalItemRules.Validate(sample,before,pending:true);uint left=grant.Count;
+            if(!preferQuickSlots&&grant.Template.Kind==LocalItemKind.Stackable
+                &&!grant.Template.AccountCommonInventory&&!shared&&LocalItemQuickSlots.Eligible(grant.Template))
+            {
+                // A ground pickup uses the canonical ordinary bag range. If
+                // an earlier grant put the same stack in a quick position,
+                // relocate that committed stack before applying the pickup so
+                // the durable row and the native pickup packets agree.
+                var quick=items.Where(x=>x.Location==destination&&LocalItemQuickSlots.Slot(x.Slot)
+                    &&LocalItemRules.Stack(x,sample)).OrderBy(x=>x.Slot).FirstOrDefault();
+                if(quick is not null)
+                {
+                    int canonical=Enumerable.Range(first,last-first+1)
+                        .FirstOrDefault(n=>items.All(x=>x.InstanceId==quick.InstanceId||x.Location!=destination||x.Slot!=n),-1);
+                    if(canonical>=0)
+                    {
+                        items.Remove(quick);
+                        items.Add(quick with {Slot=checked((ushort)canonical)});
+                    }
+                }
+            }
             if(grant.Template.Kind==LocalItemKind.Stackable && grant.PreserveIdentity==Guid.Empty)
                 foreach(var row in items.Where(x=>x.Location==destination
                     && (grant.Template.AccountCommonInventory ? x.Slot<LocalItemRules.CommonInventorySlotCount
@@ -343,8 +408,14 @@ public static class LocalAssetMutations
                 {uint take=Math.Min(left,capacity-row.Count);items[items.IndexOf(row)]=row with {Count=checked(row.Count+take)};left-=take;if(left==0)break;}
             while(left>0)
             {
+                // Ground pickups use the native first available bag slot.  Quick-slot
+                // placement is a client convenience for ordinary grants and must not
+                // change the slot carried by the native pickup result packet.  Medal
+                // templates also use a synthetic template first slot, so always use
+                // their actual medal range here.
+                bool useQuickSlots=preferQuickSlots&&!LocalMedalInventory.IsMedal(grant.Template);
                 int slot=shared?(items.Any(x=>x.Location==destination&&x.Slot==sharedSlot)?-1:sharedSlot):
-                    (grant.Template.AccountCommonInventory?Enumerable.Range(first,last-first+1):LocalItemQuickSlots.AcquisitionSlots(grant.Template,before))
+                    (grant.Template.AccountCommonInventory||!useQuickSlots?Enumerable.Range(first,last-first+1):LocalItemQuickSlots.AcquisitionSlots(grant.Template,before))
                     .FirstOrDefault(n=>items.All(x=>x.Location!=destination || x.Slot!=n),-1);
                 if(slot<0)throw new InvalidDataException(DestinationFullReason);
                 uint take=Math.Min(left,capacity);

@@ -643,11 +643,25 @@ namespace Serve100.Infrastructure.Resources.NativePvf100
                 value = value.StartsWith("./", StringComparison.Ordinal) ? value[2..] : value[1..];
             if (value.Length == 0) return "";
             var parts = new List<string>();
-            foreach (var part in value.Split('/'))
+            // Avoid the runtime's params-array Split path here.  The large
+            // protected archive can contain malformed/unterminated name
+            // entries; on the deployed runtime that overload can throw while
+            // it is scanning a separator.  A bounded IndexOf loop preserves
+            // the same path semantics and lets invalid entries be skipped by
+            // the caller without taking the host down during PVF discovery.
+            var start = 0;
+            while (start <= value.Length)
             {
-                if (part.Length == 0 || part == ".") continue;
-                if (part == "..") { if (parts.Count > 0) parts.RemoveAt(parts.Count - 1); continue; }
-                parts.Add(part);
+                var slash = value.IndexOf('/', start);
+                var end = slash < 0 ? value.Length : slash;
+                var part = value[start..end];
+                if (part.Length != 0 && part != ".")
+                {
+                    if (part == "..") { if (parts.Count > 0) parts.RemoveAt(parts.Count - 1); }
+                    else parts.Add(part);
+                }
+                if (slash < 0) break;
+                start = slash + 1;
             }
             return string.Join('/', parts);
         }

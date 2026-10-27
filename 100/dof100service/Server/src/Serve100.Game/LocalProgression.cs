@@ -12,7 +12,7 @@ public sealed record LocalProgressionChange(byte Level,LocalCharacterStats Stats
 public static class LocalProgressionRules
 {
     public const byte MaximumLevel=100;
-    // Explicit inherited local policy, independently testable at the UTC+8 06:00 boundary.
+    // Confirmed daily boundary: UTC+8 06:00.
     public static long DayKey(DateTimeOffset now)=>long.Parse(now.ToOffset(TimeSpan.FromHours(8)).AddHours(-6).ToString("yyyyMMdd",System.Globalization.CultureInfo.InvariantCulture),System.Globalization.CultureInfo.InvariantCulture);
     public static LocalProgressionState RefreshFatigue(LocalProgressionState before,DateTimeOffset now)
     {
@@ -20,12 +20,16 @@ public static class LocalProgressionRules
         long day=DayKey(now);ushort value=before.FatigueDay!=0 && day>before.FatigueDay ? before.FatigueLimit : before.Fatigue;
         return before with {FatigueDay=Math.Max(day,before.FatigueDay),Fatigue=value};
     }
-    public static LocalProgressionState ChargeFatigue(LocalProgressionState before,DateTimeOffset now,bool entry,bool exempt=false,ushort cost=1)
+    public static LocalProgressionState ChargeFatigue(LocalProgressionState before,DateTimeOffset now,bool entry,bool exempt=false,ushort cost=1,
+        ILocalDungeonLuckPolicy? luck=null)
     {
         if(exempt)return before;
         var next=RefreshFatigue(before,now);
         if(entry && cost!=0 && next.Fatigue==0)throw new InvalidDataException("No fatigue available for a new dungeon");
-        return next with {Fatigue=checked((ushort)Math.Max(0,next.Fatigue-cost))};
+        ushort charged=checked((ushort)Math.Min(next.Fatigue,cost));
+        LocalDungeonLuckRules.Validate(next);
+        return next with {Fatigue=checked((ushort)(next.Fatigue-charged)),LuckPoints=luck is null||charged==0?next.LuckPoints
+            :LocalDungeonLuckRules.Add(next.LuckPoints,(long)charged*luck.PointsPerFatigue)};
     }
     public static LocalProgressionChange AddExperience(byte job,byte level,LocalCharacterStats stats,
         LocalProgressionState before,uint amount,ILocalProgressionCatalog catalog)

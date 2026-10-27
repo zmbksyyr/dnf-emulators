@@ -206,6 +206,7 @@ public static class LocalCommerceModule
             {
                 await Notice(13,LocalAssetsModule.BagPacket(assets));
                 if(assets.Items.Any(row=>row.Location==7))await Notice(13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets));
+                if(assets.Items.Any(row=>row.Location==LocalMedalInventory.Location))await Notice(13,LocalAssetsModule.MedalPacket(assets));
             }
             ValueTask GiftResult(ushort sourceSlot)
             {

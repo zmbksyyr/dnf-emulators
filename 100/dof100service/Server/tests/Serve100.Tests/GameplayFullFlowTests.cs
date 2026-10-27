@@ -597,11 +597,11 @@ internal static partial class GameplayFullFlowTests
         Check.True(initialized.Any(p=>p.Opcode==561));Check.True(initialized.Any(p=>p.Opcode==21));
         AssertCleared(initialized.Single(p=>p.Opcode==356),f.Character.Gameplay.Quests.Cleared.ContainsKey(FirstQuest),expectedCleared);
         await LocalEntryTests.Send(socket,120,[],++seq);await LocalEntryTests.ReadExpected(socket,1,120,seq);
-        var actor=LocalEntryTests.WalkActor((await LocalEntryTests.ReadExpected(socket,0,2,seq)).Body,3);Check.Equal(id,actor.Id);
+        var actor=LocalEntryTests.WalkActor((await LocalEntryTests.ReadExpected(socket,0,2,seq)).Body,1);Check.Equal(id,actor.Id);
         if(f.Character.Gameplay.CommandLocks is {} configuration
             && LocalSkillsPackets.HasAttackTypeOverride(configuration.AsSpan()))
         {
-            // The second native configuration must follow the final Mode3,
+            // The second native configuration follows the final ready Mode1,
             // not merely precede N19 on the first loading synchronization.
             var restored=await LocalEntryTests.ReadExpected(socket,0,376,seq);
             byte[] expected=new byte[516];expected[1]=2;configuration.CopyTo(expected,4);

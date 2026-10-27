@@ -4,7 +4,7 @@ namespace Serve100.Game;
 
 public static partial class LocalGiftBoxRules
 {
-    private readonly record struct GiftCapacityRange(ushort First,ushort Last);
+    private readonly record struct GiftCapacityRange(byte Location,ushort First,ushort Last);
     private readonly record struct GiftCapacityKey(LocalItemTemplate Template,LocalItemAttributes Attributes);
     private sealed class GiftCapacityItem(LocalItemAsset sample)
     {
@@ -48,7 +48,8 @@ public static partial class LocalGiftBoxRules
                 }
                 return unit;
             }
-            GiftCapacityRange Range(LocalItemTemplate template)=>new(template.FirstBagSlot,LocalItemRules.BagLastSlot(template,before));
+            GiftCapacityRange Range(LocalItemTemplate template)=>new(LocalItemRules.BagLocation(template),
+                LocalItemRules.BagFirstSlot(template),LocalItemRules.BagLastSlot(template,before));
             void Accumulate(IEnumerable<LocalGiftBoxReward> rewards,int draws)
             {
                 var counts=new Dictionary<GiftCapacityKey,ulong>();var slots=new Dictionary<GiftCapacityRange,ulong>();
@@ -74,7 +75,7 @@ public static partial class LocalGiftBoxRules
                     else if(reward.Template is {} template && template.TemplateId==reward.TemplateId)
                     {
                         var grant=Grant(template,reward.Count,now,1);
-                        var sample=new LocalItemAsset(Guid.Empty,template,1,0,template.FirstBagSlot,grant.Attributes,grant.Raw119,[]);
+                        var sample=new LocalItemAsset(Guid.Empty,template,1,LocalItemRules.BagLocation(template),LocalItemRules.BagFirstSlot(template),grant.Attributes,grant.Raw119,[]);
                         if(!LocalItemRules.OrdinaryNew(sample))throw new InvalidDataException("Gift random ordinary creation policy is invalid");
                         var key=new GiftCapacityKey(template,grant.Attributes);
                         if(!samples.ContainsKey(key))samples.Add(key,new(sample));
@@ -87,7 +88,7 @@ public static partial class LocalGiftBoxRules
                         {
                             var range=Range(template);ulong needed=template.Kind==LocalItemKind.Stackable?Ceiling(reward.Count,template.StackLimit):reward.Count;
                             slots[range]=Math.Max(slots.GetValueOrDefault(range),needed);
-                            maximumWeight=Math.Max(maximumWeight,checked((ulong)Unit(template.TemplateId)*reward.Count));
+                            if(range.Location==0)maximumWeight=Math.Max(maximumWeight,checked((ulong)Unit(template.TemplateId)*reward.Count));
                         }
                     }
                     else throw new InvalidDataException(reward.UnavailableReason??"Gift random complete reward is unavailable");
@@ -144,7 +145,7 @@ public static partial class LocalGiftBoxRules
                 if(template.Kind==LocalItemKind.Stackable)
                 {
                     ulong available=0;
-                    foreach(var row in remaining.Where(row=>row.Location==0 && row.Slot<=LocalItemRules.BagLastSlot(row,before)
+                    foreach(var row in remaining.Where(row=>row.Location==LocalItemRules.BagLocation(template) && row.Slot<=LocalItemRules.BagLastSlot(row,before)
                         && LocalItemRules.Stack(row,sample)))available=checked(available+template.StackLimit-row.Count);
                     needed=Ceiling(item.Count>available?item.Count-available:0,template.StackLimit);
                 }
@@ -152,15 +153,15 @@ public static partial class LocalGiftBoxRules
             }
             // A per-draw slot bound and an all-identities quantity bound are both safe.
             // Taking the smaller avoids reserving 100 slots for 100 draws of one stackable item.
-            var occupiedSlots=remaining.Where(row=>row.Location==0).Select(row=>(int)row.Slot).ToHashSet();
+            var occupiedSlots=remaining.Select(row=>(row.Location,Slot:(int)row.Slot)).ToHashSet();
             foreach(var pair in slotUpper.OrderBy(pair=>pair.Key.Last).ThenBy(pair=>pair.Key.First))
             {
                 ulong needed=Math.Min(pair.Value,distinctSlots.GetValueOrDefault(pair.Key));
                 if(pair.Key.First==65 && pair.Key.Last<=120)
                     for(int slot=3;slot<=8 && needed>0;slot++)
-                        if(occupiedSlots.Add(slot))needed--;
+                        if(occupiedSlots.Add((0,slot)))needed--;
                 for(int slot=pair.Key.First;slot<=pair.Key.Last && needed>0;slot++)
-                    if(occupiedSlots.Add(slot))needed--;
+                    if(occupiedSlots.Add((pair.Key.Location,slot)))needed--;
                 if(needed!=0)throw CapacityError("Gift random ordinary destination category is full");
             }
         }
