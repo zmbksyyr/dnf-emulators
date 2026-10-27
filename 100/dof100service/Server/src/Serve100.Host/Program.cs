@@ -70,8 +70,13 @@ public static class Program
             {
                 options.ConfigureLocalGameChannels();
                 string? clientDirectory=string.IsNullOrWhiteSpace(gameplay.ClientDirectory)?null:Path.GetFullPath(gameplay.ClientDirectory,root);
-                var pvfIdentity=await PvfStartupIntegrity.CheckAsync(effective.PvfPath,clientDirectory,builder.Configuration["Resources:PvfSha256"]);
-                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {Kind="PvfStartupIdentity",Identity=pvfIdentity}));
+                string identityMode=(builder.Configuration["Resources:PvfIdentityMode"]??"fast").Trim().ToLowerInvariant();
+                if(identityMode is not ("fast" or "strict"))
+                    throw new InvalidDataException("Resources:PvfIdentityMode must be 'fast' or 'strict'");
+                var pvfIdentity=identityMode=="strict"
+                    ?await PvfStartupIntegrity.CheckAsync(effective.PvfPath,clientDirectory,builder.Configuration["Resources:PvfSha256"])
+                    :await PvfStartupIntegrity.CheckFastAsync(effective.PvfPath,clientDirectory,builder.Configuration["Resources:PvfSha256"]);
+                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {Kind="PvfStartupIdentity",Mode=identityMode,Identity=pvfIdentity}));
             }
             string database=effective.OwnedRuntimePath("Storage:Database"),diagnostics=effective.OwnedRuntimePath("Diagnostics:Frames"),stop=effective.OwnedRuntimePath("Lifecycle:StopFile");
             string? testDatabase=testModules.CounterEnabled ? effective.OwnedRuntimePath("Storage:TestDatabase") : null;
@@ -255,7 +260,8 @@ public static class Program
                  characterRenames:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfCharacterRenameCatalog>() : null,
                  containerCoupons:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfContainerCouponCatalog>() : null,
                  cargoStageGifts:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfCargoStageGiftCatalog>() : null,
-                 wisdomEquipment:gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<LocalWisdomEquipmentCatalog>():null));
+                 wisdomEquipment:gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<LocalWisdomEquipmentCatalog>():null,
+                 pvfProvider:sp.GetRequiredService<PvfResourceProvider>()));
             if(gameplay.LocalAccountEnabled)builder.Services.AddSingleton<IHostedService>(sp=>sp.GetRequiredService<LocalGmOperatorService>());
             var host=builder.Build();Exception? primaryFailure=null;
             try
@@ -497,7 +503,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
     LocalPvfRandomBoxCatalog? randomBoxes=null,LocalPvfAncientHeroLuckyBoxCatalog? ancientHeroLuckyBoxes=null,
     LocalDisguiseCatalog? disguises=null,LocalPvfCharacterRenameCatalog? characterRenames=null,
     LocalPvfContainerCouponCatalog? containerCoupons=null,LocalPvfCargoStageGiftCatalog? cargoStageGifts=null,
-    LocalWisdomEquipmentCatalog? wisdomEquipment=null) : IHostedService
+    LocalWisdomEquipmentCatalog? wisdomEquipment=null,PvfResourceProvider? pvfProvider=null) : IHostedService
 {
     private readonly CancellationTokenSource _watchStop=new();
     private Task _watch=Task.CompletedTask;
@@ -658,8 +664,30 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
     }
     private async Task WatchAsync()
     {
-        using var timer=new PeriodicTimer(TimeSpan.FromMilliseconds(100));
-        try { while(await timer.WaitForNextTickAsync(_watchStop.Token)) if(File.Exists(stopFile)) {lifetime.StopApplication();return;} }
+        using var timer=new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        try
+        {
+            while(await timer.WaitForNextTickAsync(_watchStop.Token))
+            {
+                if(File.Exists(stopFile)) {lifetime.StopApplication();return;}
+                if(pvfProvider is null) continue;
+                try
+                {
+                    if(pvfProvider.ReloadIfChanged())
+                    {
+                        log.LogWarning("PvfResourceVersionChanged Path={Path} Generation={Generation} Action=StopForSnapshotRebuild",pvfProvider.CurrentVersion?.FullPath,pvfProvider.CurrentVersion?.Generation);
+                        lifetime.StopApplication();
+                        return;
+                    }
+                }
+                catch(Exception error)
+                {
+                    log.LogError(error,"PvfResourceVersionCheckFailed Action=StopForSafety");
+                    lifetime.StopApplication();
+                    return;
+                }
+            }
+        }
         catch(OperationCanceledException) when(_watchStop.IsCancellationRequested) { }
     }
     public async Task StopAsync(CancellationToken cancellationToken)

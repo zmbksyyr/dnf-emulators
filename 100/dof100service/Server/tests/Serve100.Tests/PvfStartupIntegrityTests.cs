@@ -10,6 +10,7 @@ internal static class PvfStartupIntegrityTests
         yield return("PVF startup matching pair records hashes readonly and accepts explicit lower-case expected hash",Matching);
         yield return("PVF startup detects equal-size mismatched client and wrong expected hash",Mismatch);
         yield return("PVF startup standalone server fingerprints custom non-pinned resource without requiring client",Standalone);
+        yield return("PVF startup fast identity samples a replaced resource without full hashing",Fast);
         yield return("PVF startup rejects missing empty malformed pin and cancellation without creating runtime",Rejected);
         yield return("PVF precheck missing configuration reports structured failure readonly",MissingConfiguration);
     }
@@ -43,6 +44,17 @@ internal static class PvfStartupIntegrityTests
         var result=await PvfStartupIntegrity.CheckAsync(server);
         Check.Equal(Hash(bytes),result.Server.Sha256);Check.True(result.Client is null && !result.ExpectedHashChecked);
         Check.True(!Directory.Exists(Path.Combine(root,"runtime")));
+    }
+
+    private static async Task Fast()
+    {
+        string root=Root();string server=Path.Combine(root,"custom.pvf");
+        File.WriteAllBytes(server,Enumerable.Repeat((byte)1,1024*1024).ToArray());
+        var first=await PvfStartupIntegrity.CheckFastAsync(server);
+        File.WriteAllBytes(server,Enumerable.Repeat((byte)2,1024*1024).ToArray());
+        var second=await PvfStartupIntegrity.CheckFastAsync(server);
+        Check.True(first.Server.Bytes==second.Server.Bytes && first.Server.Sha256!=second.Server.Sha256);
+        Check.True(!second.ExpectedHashChecked);
     }
     private static async Task MissingConfiguration()
     {

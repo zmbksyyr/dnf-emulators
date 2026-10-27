@@ -22,6 +22,7 @@ internal static class ResourceCacheTests
         yield return ("PVF adapter failures retry without cache poison and fixed archive identity rejects source changes", Failures);
         yield return ("PVF startup commerce exact paths retain bounded larger resources without weakening public budgets", CommerceBounds);
         yield return ("PVF path prefixes match literal separators and preserve ignorable member characters across cultures", LiteralPrefixes);
+        yield return ("PVF replacement switches generation without reusing old text or index snapshots", ReloadGeneration);
     }
 
     private static Task<T> Start<T>(Func<T> action) => Task.Factory.StartNew(action, CancellationToken.None,
@@ -45,6 +46,27 @@ internal static class ResourceCacheTests
             }
         }
         finally{System.Globalization.CultureInfo.CurrentCulture=original;}
+        return Task.CompletedTask;
+    }
+
+    private static Task ReloadGeneration()
+    {
+        string file=Write("cache-reload-generation",("synthetic/value.txt",Encoding.ASCII.GetBytes("before"),0),
+            ("list/item.lst",Encoding.ASCII.GetBytes("1 `synthetic/value.txt`"),0));
+        using var reader=new PvfResourceProvider(file);
+        Check.Equal("before",reader.ReadText("synthetic/value.txt",16));
+        var first=reader.ReadIndex("item",64);
+        DateTime changed=File.GetLastWriteTimeUtc(file).AddSeconds(10);
+        File.WriteAllBytes(file,Archive(("synthetic/value.txt",Encoding.ASCII.GetBytes("after!"),0),
+            ("list/item.lst",Encoding.ASCII.GetBytes("1 `synthetic/value.txt`"),0)));
+        File.SetLastWriteTimeUtc(file,changed);
+        Check.True(reader.ReloadIfChanged());
+        Check.Equal(1L,reader.CurrentVersion?.Generation);
+        Check.Equal("after!",reader.ReadText("synthetic/value.txt",16));
+        var second=reader.ReadIndex("item",64);
+        Check.True(!ReferenceEquals(first,second));
+        Check.Equal("synthetic/value.txt",second.Entries[1]);
+        Check.True(!reader.ReloadIfChanged());
         return Task.CompletedTask;
     }
 
@@ -307,8 +329,11 @@ internal static class ResourceCacheTests
         string indexFile = Write("cache-index-budget", ("list/item.lst", Encoding.ASCII.GetBytes(list), 0));
         using (var reader = new PvfResourceProvider(indexFile))
         {
-            Check.Equal(First, reader.ReadIndex("item", list.Length).Entries[1]);
-            Check.Equal(First, reader.ReadIndex("item", list.Length).Entries[1]);
+            var firstIndex=reader.ReadIndex("item", list.Length);
+            Check.Equal(First, firstIndex.Entries[1]);
+            var secondIndex=reader.ReadIndex("item", list.Length);
+            Check.Equal(First, secondIndex.Entries[1]);
+            Check.True(ReferenceEquals(firstIndex,secondIndex));
             Check.Equal(1L, reader.CacheInfo.Text.Loads);
             Check.Throws<InvalidDataException>(() => reader.ReadIndex("item", list.Length - 1));
             File.SetLastWriteTimeUtc(indexFile, File.GetLastWriteTimeUtc(indexFile).AddSeconds(5));

@@ -17,6 +17,36 @@ function Resource-SHA256([string]$Path) {
     try {return [BitConverter]::ToString($resourceHash.ComputeHash($resourceStream)).Replace('-','')}
     finally {$resourceStream.Dispose();$resourceHash.Dispose()}
 }
+function Resource-SampleSHA256([string]$Path) {
+    $resourceStream=[IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
+    $resourceHash=[Security.Cryptography.SHA256]::Create()
+    $resourceSample=New-Object IO.MemoryStream
+    try {
+        $resourceLength=$resourceStream.Length
+        if($resourceLength -le 0){throw 'Required Script.pvf is empty.'}
+        $resourceLengthBytes=[BitConverter]::GetBytes([long]$resourceLength)
+        $resourceSample.Write($resourceLengthBytes,0,$resourceLengthBytes.Length)
+        $resourceBlock=65536
+        $resourceOffsets=@(0,[Math]::Max(0,[long]($resourceLength/4)-[long]($resourceBlock/2)),
+            [Math]::Max(0,[long]($resourceLength/2)-[long]($resourceBlock/2)),
+            [Math]::Max(0,[long]($resourceLength*3/4)-[long]($resourceBlock/2)),
+            [Math]::Max(0,[long]($resourceLength-$resourceBlock))) | Select-Object -Unique
+        $resourceBuffer=New-Object byte[] $resourceBlock
+        foreach($resourceOffset in $resourceOffsets) {
+            [void]$resourceStream.Seek([long]$resourceOffset,[IO.SeekOrigin]::Begin)
+            $resourceWant=[int][Math]::Min($resourceBlock,$resourceLength-[long]$resourceOffset)
+            $resourceRead=0
+            while($resourceRead -lt $resourceWant) {
+                $resourceCount=$resourceStream.Read($resourceBuffer,$resourceRead,$resourceWant-$resourceRead)
+                if($resourceCount -le 0){throw 'PVF changed during startup identity check.'}
+                $resourceRead+=$resourceCount
+            }
+            $resourceSample.Write($resourceBuffer,0,$resourceWant)
+        }
+        if($resourceStream.Length -ne $resourceLength){throw 'PVF changed during startup identity check.'}
+        return [BitConverter]::ToString($resourceHash.ComputeHash($resourceSample.ToArray())).Replace('-','')
+    } finally {$resourceStream.Dispose();$resourceHash.Dispose();$resourceSample.Dispose()}
+}
 try {
     $resourceManifestPath=Join-Path $resourceNext 'Data/resource-manifest.json'
     if(![IO.File]::Exists($resourceManifestPath)){throw 'Missing Data/resource-manifest.json. Download the complete repository, including Server/Data.'}
@@ -45,8 +75,13 @@ try {
         $resourceFile=[IO.FileInfo]::new($resourcePath)
         if($resourceFile.Length -le 0){throw ('Required resource is empty: '+$resourcePath)}
         if($resourceName -eq 'Pvf/Script.pvf') {
-            $resourcePvfHash=Resource-SHA256 $resourcePath
             $resourceExpectedPvf=[string](Get-RuntimeValue $resourceNext 'Resources' 'PvfSha256')
+            $resourceIdentityMode=[string](Get-RuntimeValue $resourceNext 'Resources' 'PvfIdentityMode')
+            if([string]::IsNullOrWhiteSpace($resourceIdentityMode)){$resourceIdentityMode='fast'}
+            $resourceIdentityMode=$resourceIdentityMode.Trim().ToLowerInvariant()
+            if($resourceIdentityMode -notin @('fast','strict')){throw 'Resources:PvfIdentityMode must be fast or strict.'}
+            $resourceStrict=$resourceIdentityMode -eq 'strict' -or ![string]::IsNullOrWhiteSpace($resourceExpectedPvf)
+            $resourcePvfHash=if($resourceStrict){Resource-SHA256 $resourcePath}else{Resource-SampleSHA256 $resourcePath}
             if(![string]::IsNullOrWhiteSpace($resourceExpectedPvf)) {
                 $resourceExpectedPvf=$resourceExpectedPvf.Trim()
                 if($resourceExpectedPvf -notmatch '^[A-Fa-f0-9]{64}$'){throw 'Resources:PvfSha256 must be a complete SHA256 or omitted.'}
@@ -56,11 +91,12 @@ try {
             if(![string]::IsNullOrWhiteSpace($resourceClientDirectory)) {
                 $resourceClientPvf=Join-Path (Resolve-Resource $resourceClientDirectory) 'Script.pvf'
                 if(![IO.File]::Exists($resourceClientPvf)){throw 'Configured client Script.pvf is missing; check Gameplay:ClientDirectory.'}
-                if(([IO.FileInfo]::new($resourceClientPvf)).Length -ne $resourceFile.Length -or (Resource-SHA256 $resourceClientPvf) -ne $resourcePvfHash) {
-                    throw 'Client and server Script.pvf size/SHA256 differ; synchronize the intended files and restart both.'
+                $resourceClientHash=if($resourceStrict){Resource-SHA256 $resourceClientPvf}else{Resource-SampleSHA256 $resourceClientPvf}
+                if(([IO.FileInfo]::new($resourceClientPvf)).Length -ne $resourceFile.Length -or $resourceClientHash -ne $resourcePvfHash) {
+                    throw 'Client and server Script.pvf resource identity differs; synchronize the intended files and restart both.'
                 }
             }
-            Write-Host ('Local PVF verified: '+$resourceName+' ('+$resourceFile.Length+' bytes) SHA256='+$resourcePvfHash)
+            Write-Host ('Local PVF verified: '+$resourceName+' ('+$resourceFile.Length+' bytes) '+$(if($resourceStrict){'SHA256='}else{'Sample='})+$resourcePvfHash+' Mode='+$resourceIdentityMode)
             continue
         }
         $resourceDefault=[IO.Path]::GetFullPath((Join-Path $resourceNext ('Data/'+$resourceName)))

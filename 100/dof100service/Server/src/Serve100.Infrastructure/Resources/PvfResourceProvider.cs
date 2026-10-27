@@ -11,6 +11,17 @@ namespace Serve100.Infrastructure.Resources;
 
 public sealed record ResourceIndex(string SourcePath, IReadOnlyDictionary<long,string> Entries);
 
+/// <summary>Cheap process-local identity for one PVF resource generation.</summary>
+public sealed record PvfResourceVersion(string FullPath, long Length, long LastWriteUtcTicks, long Generation)
+{
+    internal static PvfResourceVersion Read(string path, long generation)
+    {
+        var info = new FileInfo(Path.GetFullPath(path));
+        if (!info.Exists || info.Length <= 0) throw new FileNotFoundException("PVF resource not found", path);
+        return new(info.FullName, info.Length, info.LastWriteTimeUtc.Ticks, generation);
+    }
+}
+
 /// <summary>Read-only adapter with a fixed archive identity and bounded shared resource loads.</summary>
 public sealed class PvfResourceProvider : IResourceProvider
 {
@@ -19,15 +30,22 @@ public sealed class PvfResourceProvider : IResourceProvider
     private readonly string? _clientProfilePath;
     private readonly ResourceCacheSettings _settings;
     private readonly ResourceLoadObserver? _observer;
-    private readonly ResourceReadCache<int, string> _texts;
-    private readonly ResourceReadCache<int,string> _commerceTexts=new(2*1024*1024,1,1,static text=>text.Length,2*1024*1024);
-    private readonly ResourceReadCache<int,string> _fateAbilityText=new(4*1024*1024,1,1,static text=>text.Length,4*1024*1024);
+    private readonly ResourceReadCache<(long Generation,int Index), string> _texts;
+    private readonly ResourceReadCache<(long Generation,int Index),string> _commerceTexts=new(2*1024*1024,1,1,static text=>text.Length,2*1024*1024);
+    private readonly ResourceReadCache<(long Generation,int Index),string> _fateAbilityText=new(4*1024*1024,1,1,static text=>text.Length,4*1024*1024);
+    private readonly ResourceReadCache<(long Generation,string Category,int MaximumBytes),ResourceIndex> _indexes=
+        new(64*1024*1024,128,4,static index=>Math.Max(1,index.Entries.Count*48L),64*1024*1024);
     internal ResourceReadCacheInfo CommerceTextCacheInfo=>_commerceTexts.Info;
     private PvfArchive? _archive;
     private Lazy<PvfArchive>? _opening;
     private int _readers;
+    private long _generation;
+    private PvfResourceVersion? _version;
+    private bool _reloading;
     private bool _closing;
     private bool _disposed;
+
+    public PvfResourceVersion? CurrentVersion { get { lock (_gate) return _version; } }
 
     public PvfResourceProvider(string path, string? clientProfilePath = null)
         : this(path, clientProfilePath, ResourceCacheSettings.Default) { }
@@ -62,7 +80,11 @@ public sealed class PvfResourceProvider : IResourceProvider
         try
         {
             archive.Load(_path, _clientProfilePath);
-            lock (_gate) _archive = archive;
+            lock (_gate)
+            {
+                _archive = archive;
+                _version = PvfResourceVersion.Read(_path, _generation);
+            }
             return archive;
         }
         catch { archive.Dispose(); throw; }
@@ -75,6 +97,7 @@ public sealed class PvfResourceProvider : IResourceProvider
         Lazy<PvfArchive> opening;
         lock (_gate)
         {
+            while (_reloading && !_closing) Monitor.Wait(_gate);
             ObjectDisposedException.ThrowIf(_closing, this);
             _readers++;
             opening = _opening ??= new(OpenArchive, LazyThreadSafetyMode.ExecutionAndPublication);
@@ -91,6 +114,62 @@ public sealed class PvfResourceProvider : IResourceProvider
     private void Release()
     {
         lock (_gate) { _readers--; Monitor.PulseAll(_gate); }
+    }
+
+    /// <summary>
+    /// Atomically switches to a replaced PVF after existing reads drain.
+    /// Parsed domain snapshots must be rebuilt by their owner after a version
+    /// change; this method only owns archive and resource-cache lifetime.
+    /// </summary>
+    public bool ReloadIfChanged()
+    {
+        PvfResourceVersion observed;
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_closing, this);
+            if (_version is null) return false;
+            observed = PvfResourceVersion.Read(_path, _generation);
+            if (observed.Length == _version.Length && observed.LastWriteUtcTicks == _version.LastWriteUtcTicks)
+                return false;
+            _reloading = true;
+            while (_readers != 0) Monitor.Wait(_gate);
+        }
+
+        PvfArchive? replacement = null;
+        try
+        {
+            _observer?.Opening?.Invoke();
+            replacement = new PvfArchive(_settings, _observer?.Chunk);
+            replacement.Load(_path, _clientProfilePath);
+            PvfArchive? previous;
+            lock (_gate)
+            {
+                if (_closing) throw new ObjectDisposedException(nameof(PvfResourceProvider));
+                previous = _archive;
+                long generation = checked(_generation + 1);
+                var next = PvfResourceVersion.Read(_path, generation);
+                var ready = replacement!;
+                _archive = replacement;
+                _opening = new Lazy<PvfArchive>(() => ready, LazyThreadSafetyMode.ExecutionAndPublication);
+                _generation = generation;
+                _version = next;
+                _reloading = false;
+                replacement = null;
+                Monitor.PulseAll(_gate);
+            }
+            previous?.Dispose();
+            return true;
+        }
+        catch
+        {
+            replacement?.Dispose();
+            lock (_gate)
+            {
+                _reloading = false;
+                Monitor.PulseAll(_gate);
+            }
+            throw;
+        }
     }
 
     private sealed class ReadLease(PvfResourceProvider owner, PvfArchive archive) : IDisposable
@@ -129,7 +208,9 @@ public sealed class PvfResourceProvider : IResourceProvider
 
     private string Text(PvfArchive archive, int index)
     {
-        string result = _texts.Get(index, () =>
+        long generation;
+        lock (_gate) generation = _generation;
+        string result = _texts.Get((generation,index), () =>
         {
             _observer?.Text?.Invoke(index);
             string text = archive.DecodeText(Raw(archive, index), archive.Items[index].DataType);
@@ -189,7 +270,8 @@ public sealed class PvfResourceProvider : IResourceProvider
         if(!path.Equals("etc/(r)cerashop.etc",StringComparison.OrdinalIgnoreCase))return ReadText(path,1024*1024);
         using var read=Acquire();var archive=read.Archive;
         int index=Entry(archive,path,2*1024*1024);
-        string text=_commerceTexts.Get(index,()=>
+        long generation; lock (_gate) generation = _generation;
+        string text=_commerceTexts.Get((generation,index),()=>
         {
             _observer?.Text?.Invoke(index);
             string result=archive.DecodeTextBounded(Raw(archive,index),archive.Items[index].DataType,2*1024*1024);
@@ -225,7 +307,8 @@ public sealed class PvfResourceProvider : IResourceProvider
     {
         using var read=Acquire();var archive=read.Archive;
         int index=Entry(archive,FateAbilityPath,2*1024*1024);
-        string text=_fateAbilityText.Get(index,()=>
+        long generation; lock (_gate) generation = _generation;
+        string text=_fateAbilityText.Get((generation,index),()=>
         {
             _observer?.Text?.Invoke(index);
             string result=archive.DecodeTextBounded(Raw(archive,index),archive.Items[index].DataType,4*1024*1024);
@@ -317,9 +400,11 @@ public sealed class PvfResourceProvider : IResourceProvider
     {
         if(string.IsNullOrEmpty(category) || category.Any(c=>!char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-')))
             throw new ArgumentException("PVF index category must be a single resource name",nameof(category));
-        using var read = Acquire();
-        var archive = read.Archive;
+        long generation; lock (_gate) generation = _generation;
+        ResourceIndex result = _indexes.Get((generation,category.ToLowerInvariant(),maximumBytes), () =>
         {
+            using var read = Acquire();
+            var archive = read.Archive;
             bool fullPaths=archive.Find($"list/{category}.lst")>=0;
             string sourcePath=fullPaths?$"list/{category}.lst":$"{category}/{category}.lst";
             int index = Entry(archive, sourcePath, maximumBytes);
@@ -357,7 +442,13 @@ public sealed class PvfResourceProvider : IResourceProvider
             if(entries.Count==0)throw new InvalidDataException("PVF list has no index entries: "+sourcePath);
             SourceCurrent(archive);
             return new(sourcePath,entries.ToFrozenDictionary());
+        });
+        using (var check=Acquire()) SourceCurrent(check.Archive);
+        lock (_gate)
+        {
+            if (_generation!=generation) return ReadIndexCore(category,maximumBytes);
         }
+        return result;
     }
     private static string IndexPath(string category,bool fullPaths,string path)
     {
@@ -374,6 +465,7 @@ public sealed class PvfResourceProvider : IResourceProvider
                 return;
             }
             _closing = true;
+            while (_reloading) Monitor.Wait(_gate);
         }
         try
         {
