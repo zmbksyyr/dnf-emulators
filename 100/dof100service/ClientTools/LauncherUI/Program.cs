@@ -311,9 +311,12 @@ internal sealed class LauncherForm : Form
         {
             busy = true; update.Status = "正在下载更新…"; update.CanCancel = true; SendState(); SendPanelState(); Directory.CreateDirectory(Path.GetDirectoryName(temp)!);
             using var response = await http.GetAsync(update.PackageUrl, HttpCompletionOption.ResponseHeadersRead, token); response.EnsureSuccessStatusCode();
-            var total = response.Content.Headers.ContentLength; await using var input = await response.Content.ReadAsStreamAsync(token); await using var output = File.Create(temp); var buffer = new byte[128 * 1024]; long read = 0; int count;
-            while ((count = await input.ReadAsync(buffer, token)) > 0) { await output.WriteAsync(buffer.AsMemory(0, count), token); read += count; update.Percent = total > 0 ? (int)(read * 100 / total.Value) : null; SendState(); SendPanelState(); }
-            await output.FlushAsync(token);
+            var total = response.Content.Headers.ContentLength; await using var input = await response.Content.ReadAsStreamAsync(token); var buffer = new byte[128 * 1024]; long read = 0; int count;
+            await using (var output = File.Create(temp))
+            {
+                while ((count = await input.ReadAsync(buffer, token)) > 0) { await output.WriteAsync(buffer.AsMemory(0, count), token); read += count; update.Percent = total > 0 ? (int)(read * 100 / total.Value) : null; SendState(); SendPanelState(); }
+                await output.FlushAsync(token);
+            }
             if (!string.IsNullOrWhiteSpace(update.Sha256)) { using var stream = File.OpenRead(temp); var hash = Convert.ToHexString(await SHA256.HashDataAsync(stream, token)); if (!hash.Equals(update.Sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("更新包 SHA-256 校验失败。"); }
             update.DownloadedPath = temp; update.Status = "更新包已下载并通过校验"; update.Percent = 100; update.CanInstall = true; update.CanDownload = false;
         }
