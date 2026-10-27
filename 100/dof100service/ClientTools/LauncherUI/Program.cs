@@ -216,7 +216,7 @@ internal sealed class LauncherForm : Form
         {
             var logDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "S9A1", "LauncherUI", "logs");
             Directory.CreateDirectory(logDirectory);
-            var start = new ProcessStartInfo("powershell.exe") { WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden, RedirectStandardOutput = true, RedirectStandardError = true };
+            var start = new ProcessStartInfo("powershell.exe") { WorkingDirectory = root, UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden };
             start.ArgumentList.Add("-NoProfile"); start.ArgumentList.Add("-ExecutionPolicy"); start.ArgumentList.Add("Bypass");
             start.ArgumentList.Add("-File"); start.ArgumentList.Add(script); start.ArgumentList.Add("-Root"); start.ArgumentList.Add(root); start.ArgumentList.Add("-ClientDirectory"); start.ArgumentList.Add(client);
             if (sourceMode) { start.ArgumentList.Add("-Mode"); start.ArgumentList.Add("Start"); start.ArgumentList.Add("-NoCapture"); }
@@ -229,12 +229,10 @@ internal sealed class LauncherForm : Form
             {
                 try
                 {
-                    var stdout = process.StandardOutput.ReadToEndAsync();
-                    var stderr = process.StandardError.ReadToEndAsync();
                     await process.WaitForExitAsync();
                     var exitCode = process.ExitCode;
-                    File.WriteAllText(Path.Combine(logDirectory, "last-start.stdout.log"), await stdout);
-                    File.WriteAllText(Path.Combine(logDirectory, "last-start.stderr.log"), await stderr);
+                    File.WriteAllText(Path.Combine(logDirectory, "last-start.stdout.log"), "启动脚本已通过管理员权限运行。退出码=" + exitCode);
+                    File.WriteAllText(Path.Combine(logDirectory, "last-start.stderr.log"), "");
                     if (!IsDisposed && IsHandleCreated)
                     {
                         BeginInvoke(() =>
