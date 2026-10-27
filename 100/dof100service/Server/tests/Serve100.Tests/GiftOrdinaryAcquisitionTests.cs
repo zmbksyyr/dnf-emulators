@@ -17,6 +17,7 @@ internal static class GiftOrdinaryAcquisitionTests
     {
         yield return("Actual gift intact disguise quality cube and material rewards retain complete acquisition",Actual);
         yield return("Actual gift fresh monster cards retain resource identity and ordinary professional slots",ActualCards);
+        yield return("Actual revival coin gift credits the native coin wallet instead of template 42",ActualRevivalCoinGift);
     }
     private static string Definition(string type)=>"[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n[stackable type]\n"+type+"\n[stack limit]\n1000\n[trade limit]\n1 `[account]`\n[usable period]\n30\n";
     private static Task Rules()
@@ -57,6 +58,27 @@ internal static class GiftOrdinaryAcquisitionTests
                 Check.True(LocalItemRules.OrdinaryNew(new(Guid.NewGuid(),template,1,0,template.FirstBagSlot,grant.Attributes,grant.Raw119,[])));
             }
         }
+        return Task.CompletedTask;
+    }
+    private static Task ActualRevivalCoinGift()
+    {
+        // 490708568 is the native revival-coin gift box: [booster] 0 with a [cera]
+        // pool naming template42 for counts 2..6. Generic C2S30 item use is not
+        // implemented, so the parser must credit the native coin wallet instead of
+        // handing out a permanently unusable item (same policy as template id1).
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var resources=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var catalog=new LocalPvfGiftBoxCatalog(resources);
+        catalog.Prepare([490708568u]);
+        var definition=catalog.Get(490708568u);
+        Check.True(definition is not null,catalog.UnavailableReasons.GetValueOrDefault(490708568u)??"available");
+        Check.True(definition!.RandomUse);
+        Check.Equal(1,definition.RandomPools.Length);
+        var entries=definition.RandomPools[0].Entries;
+        Check.Equal(5,entries.Length);
+        Check.True(entries.All(entry=>entry.Reward.TemplateId==1&&entry.Reward.Template is null));
+        Check.True(entries.All(entry=>entry.Reward.Count is >=2 and <=6));
+        Check.True(entries.All(entry=>entry.Reward.Wallet is {} wallet&&wallet.Coin==entry.Reward.Count));
         return Task.CompletedTask;
     }
     private static Task Cards()
