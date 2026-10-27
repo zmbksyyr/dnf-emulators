@@ -328,7 +328,7 @@ public static class Program
         routes=LocalAvatarDyeModule.Routes(routes);
         routes=routes.Concat(LocalContainerCouponModule.Routes());
         routes=LocalQualityBoxModule.Routes(routes);
-        routes=LocalAvatarAbilityChangeModule.Routes(routes);
+        routes=LocalAvatarAbilityChangeModule.Routes(routes,ids=>services.GetRequiredService<LocalCommerceCatalog>().AvatarAbilityChanges.Prepare(ids));
         routes=LocalEquipmentDurabilityModule.Routes(routes);
         routes=routes.Concat(LocalAuraSkinModule.Routes(services.GetRequiredService<LocalAuraSkinCatalog>().Prepare,services.GetRequiredService<LocalAuraSkinCatalog>().PreparePet));
         routes=LocalAvatarConversionModule.Routes(routes,services.GetRequiredService<LocalAvatarConversionCatalog>().Prepare);

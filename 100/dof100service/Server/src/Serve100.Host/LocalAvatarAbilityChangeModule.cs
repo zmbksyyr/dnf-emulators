@@ -5,17 +5,25 @@ namespace Serve100.Host;
 
 public static class LocalAvatarAbilityChangeModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,Action<IEnumerable<uint>>? prepare=null)
     {
         foreach(var route in inner)
             if(route.Key is not {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:451})yield return route;
-        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,451),new Handler());
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,451),new Handler(prepare));
     }
-    private sealed class Handler:IFrameHandler
+    private sealed class Handler(Action<IEnumerable<uint>>? prepare):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var request=LocalAvatarAbilityChangePackets.Read(packet.Body);
+            // Prepare only the two owned instances, outside the session writer.
+            // Request-supplied template IDs cannot populate the resource cache.
+            if(prepare is not null&&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} ownedCharacter} account
+                &&LocalEntryRules.Owns(account,context.Session.Id)
+                &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} ownedAssets&&ownedAssets.Current(account)
+                &&LocalItemRules.All(ownedAssets).Any(x=>x.Location==0&&x.Slot==request.Source&&x.Template.TemplateId==request.SourceTemplate)
+                &&ownedCharacter.Gameplay.SpecialAssets.Items.Any(x=>x.Location==1&&x.Slot==request.Avatar&&x.Template.TemplateId==request.AvatarTemplate))
+                prepare([request.SourceTemplate,request.AvatarTemplate]);
             var result=await context.Session.SubmitAsync(new LocalAvatarAbilityChangeCommand(packet.Sequence,request.Source,
                 request.SourceTemplate,request.Avatar,request.AvatarTemplate,request.Ability),token);
             var outcome=result.Outcome as LocalAvatarAbilityChangeOutcome??throw new ProtocolException("Avatar ability owner omitted its result");

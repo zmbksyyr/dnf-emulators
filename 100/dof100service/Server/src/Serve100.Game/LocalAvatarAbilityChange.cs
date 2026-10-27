@@ -4,7 +4,11 @@ using System.Buffers.Binary;
 namespace Serve100.Game;
 
 public sealed record LocalAvatarAbilityChangeDefinition(LocalItemTemplate Source,byte Grade,bool Inclusive);
-public sealed record LocalAvatarAbilityChangeTarget(uint TemplateId,string ResourceHash,byte Grade,ImmutableHashSet<byte> Abilities);
+public sealed record LocalAvatarAbilityChangeTarget(uint TemplateId,string ResourceHash,byte Grade,ImmutableHashSet<byte> Abilities)
+{
+    public ImmutableDictionary<byte,ushort> Jobs {get;init;}=ImmutableDictionary<byte,ushort>.Empty;
+    public ImmutableDictionary<byte,ushort> Skills {get;init;}=ImmutableDictionary<byte,ushort>.Empty;
+}
 public interface ILocalAvatarAbilityChangeCatalog
 {
     LocalAvatarAbilityChangeDefinition? GetSource(uint template);
@@ -49,6 +53,9 @@ public static class LocalAvatarAbilityChangeRules
             ||target.Attributes.ExpiresAt is {} expiry&&expiry<=now||target.Template.ResourceExpiration is {} resourceEndTarget&&resourceEndTarget<=now
             ||rule.TemplateId!=target.Template.TemplateId||request.AvatarTemplate!=target.Template.TemplateId
             ||rule.ResourceHash!=target.Template.ResourceHash||!rule.Abilities.Contains(request.Ability)
+            ||(target.Template.UsableJobs&(1<<character.Job))==0
+            ||!rule.Jobs.IsEmpty&&(!rule.Jobs.TryGetValue(request.Ability,out ushort jobs)||(jobs&(1<<character.Job))==0)
+            ||rule.Skills.TryGetValue(request.Ability,out ushort skill)&&!character.Gameplay.Skills.Any(x=>x.Id==skill&&x.Level>0)
             ||definition.Grade!=0&&(definition.Inclusive?rule.Grade>definition.Grade:rule.Grade!=definition.Grade)
             ||target.Attributes.Durability==request.Ability
             ||BinaryPrimitives.ReadUInt16LittleEndian(target.Core153.AsSpan(11,2))!=target.Attributes.Durability)
