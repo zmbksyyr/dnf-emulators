@@ -200,6 +200,51 @@ public sealed record LocalDungeonMoveCommand(byte X,byte Y) : SessionCommand
 { public bool Layer { get; init; } public ushort Sequence { get; init; } }
 public static class LocalDungeonNavigation
 {
+    // PVF [sync named and boss] pairs for Memory Land.  The three named
+    // encounters live in earlier rooms; after two are defeated, the final
+    // room keeps only the corresponding Boss that remains.  Keep the native
+    // actor slots in place and hide the other two slots so their old actor
+    // identities cannot be reused for another drop.
+    private static readonly ImmutableArray<(uint Named,uint Boss)> MemoryLandBossPairs=
+        [(107002218,107002219),(107002220,107002221),(107002222,107002223)];
+
+    private static bool MemoryLand(uint id)=>id==100000177;
+
+    private static bool NamedBossDefeated(LocalDungeonState run,uint code)
+    {
+        if(run.Definition is not {} definition)return false;
+        foreach(var room in OrderedRooms(definition))
+        {
+            if(room.X==definition.BossX&&room.Y==definition.BossY)continue;
+            ushort first=ActorBase(run with {Room=room});
+            for(int index=0;index<room.Monsters.Length;index++)
+                if(room.Monsters[index].Code==code
+                    &&run.DeadActors.Contains(checked((ushort)(first+index))))return true;
+        }
+        return false;
+    }
+
+    public static LocalDungeonRoom PrepareMemoryLandBossRoom(LocalDungeonState run,LocalDungeonRoom room)
+    {
+        if(run.Definition is not {} definition||!MemoryLand(definition.Id)
+            ||room.X!=definition.BossX||room.Y!=definition.BossY)return room;
+        var remaining=MemoryLandBossPairs.Where(pair=>!NamedBossDefeated(run,pair.Named)).ToArray();
+        if(remaining.Length!=1)
+            throw new InvalidDataException("Memory Land final Boss requires exactly two named Bosses defeated");
+        uint selected=remaining[0].Boss;ushort first=ActorBase(run with {Room=room});
+        int selectedIndex=-1;
+        for(int index=0;index<room.Monsters.Length;index++)
+            if(room.Monsters[index].Code==selected&&room.Monsters[index].Type==3&&!room.Monsters[index].Dummy)
+            {selectedIndex=index;break;}
+        if(selectedIndex<0)throw new InvalidDataException("Memory Land final Boss is absent from the PVF room");
+        bool selectedAlreadyDead=run.DeadActors.Contains(checked((ushort)(first+selectedIndex)));
+        var monsters=room.Monsters.Select((monster,index)=>
+            monster.Type==3&&MemoryLandBossPairs.Any(pair=>pair.Boss==monster.Code)
+                ?monster.Code==selected&&!selectedAlreadyDead?monster:new LocalDungeonMonster(0,1,0,false){Dummy=true}
+                :monster).ToImmutableArray();
+        return room with {Monsters=monsters};
+    }
+
     public static IEnumerable<LocalDungeonRoom> Scenes(IEnumerable<LocalDungeonRoom> rooms)
         =>rooms.SelectMany(r=>r.CinematicLayer is {} layer?new[]{r,layer}:new[]{r});
     public static ImmutableArray<LocalDungeonRoom> OrderedRooms(LocalDungeonDefinition definition)
@@ -428,7 +473,11 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(run.DungeonCleared)return Result(LocalDungeonStatus.Rejected,run,reason:"The completed run is awaiting settlement or return");
                 if(run.Phase!=LocalDungeonPhase.Ready)return Result(LocalDungeonStatus.Rejected,run,reason:"Room is still loading");
                 LocalDungeonRoom destination;
-                try{destination=LocalDungeonNavigation.Destination(run,move.X,move.Y);}
+                try
+                {
+                    destination=LocalDungeonNavigation.Destination(run,move.X,move.Y);
+                    destination=LocalDungeonNavigation.PrepareMemoryLandBossRoom(run,destination);
+                }
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 var changed=run with {Room=destination,TransitionMode=0,Phase=LocalDungeonPhase.Loading,Visited=run.Visited.Add((destination.X,destination.Y)),PendingBossCleanup=ImmutableDictionary<ushort,LocalDungeonPendingCleanup>.Empty};
                 if(assetsStore is not null&&run.Definition!.RoomFatigueCost!=0&&!run.Visited.Contains((destination.X,destination.Y)))

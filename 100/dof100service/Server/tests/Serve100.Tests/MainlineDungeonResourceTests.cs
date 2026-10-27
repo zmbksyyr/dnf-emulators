@@ -48,6 +48,7 @@ internal static partial class MainlineDungeonResourceTests
         yield return ("Los Chest farming admission preserves Mine Pain Dark aliases quests difficulty fatigue and maze qualification",LosChestFarmingAdmission);
         yield return ("Ghent farming admission binds both difficulties completed quest entry-only fatigue and every maze",GhentAdmission);
         yield return ("Memory Land farming admission preserves gate184 completed quest98 level and native difficulty1 and2",MemoryLandAdmission);
+        yield return ("Memory Land final room keeps only the named Boss that was not defeated",MemoryBossSync);
         yield return ("Mainline map display names retain raw references while gameplay strings remain strict",MapNames);
         yield return ("Mainline admission preserves gate level completed and active quest qualifications and frozen hashes",Admission);
         yield return ("Mission collection maze admission requires its explicit in-progress selector and current accepted owner",MissionCollectionEntry);
