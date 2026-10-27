@@ -15,7 +15,45 @@ internal static partial class LocalDungeonSettlementTests
     public static IEnumerable<(string,Func<Task>)> CinematicFullCases()
     {
         yield return("Dungeon cinematic actual PVF all prepared graphs bind unique movie destroys and quest3171 real TCP reaches settlement",()=>CinematicTcp(true));
+        yield return("Temple peak3204 delayed movie227 removes final dummy and completes map objective",TemplePeakCinematic);
         yield return("First-awakening actual PVF movie5108 room57791 and movie5112 transit53663 reach53545 without black screen",AwakeningEntryCinematic);
+    }
+    private static async Task TemplePeakCinematic()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var resources=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var quests=new LocalQuestCatalog(resources);quests.Prepare();var quest=quests.Get(3204)!;
+        var character=TownRouteCatalogTests.Character(28,quest.Required.SelectMany(g=>g).ToArray());
+        character=character with {Gameplay=character.Gameplay with {Initialized=true,Quests=character.Gameplay.Quests with
+            {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(quest.Id,new(quest.Hash,[1],ImmutableHashSet<string>.Empty))}}};
+        var definition=new LocalDungeonCatalog(resources,quests).GetForCharacter(4,24,character,quest.Id,[quest.Id])
+            ??throw new InvalidDataException("Quest3204 maze unavailable");
+        var room=definition.Rooms.Single(r=>r.MapId==53486);
+        Check.Equal(1,room.Monsters.Length);Check.True(room.Monsters[0] is {Code:260,Dummy:true,Type:3});
+        Check.Equal(1,room.CinematicDestroys.Length);Check.True(room.CinematicDestroys[0] is {Index:0,Movie:227,TriggerIndex:null});
+        var fixtureQuests=new LocalGameplayRulesTests.QuestCatalog(new[]{quest}.Concat(quest.Required.SelectMany(g=>g).Distinct().Select(id=>quests.Get(id)!)).ToArray());
+        var f=await Seed("temple-peak3204",room,quests:fixtureQuests);
+        var selected=f.Account.Selected! with {Level=28,Gameplay=f.Account.Selected!.Gameplay with {Quests=character.Gameplay.Quests}};
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,selected,f.Assets,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        f.Run=f.Run with {Definition=definition,Room=room,Gate=4,RewardLevel=28,
+            InitializedRooms=ImmutableHashSet.Create((room.X,room.Y)),Visited=ImmutableHashSet.Create((room.X,room.Y))};
+        var report=CinematicReport(f,0);
+        Sql(f.Path,"CREATE TRIGGER temple_destroy_fail BEFORE UPDATE ON local_character_receipts WHEN NEW.receipts_json LIKE '%TrustedLocalClientCinematicDestroy/v1%' BEGIN SELECT RAISE(ABORT,'temple rollback'); END");
+        CombatRejected(await Combat(f,report),"Failed movie commit must preserve objective");
+        Check.True(f.Run.DeadActors.IsEmpty);Check.Equal(1U,f.Account.Selected!.Gameplay.Quests.Active[3204].Remaining.Single());
+        Sql(f.Path,"DROP TRIGGER temple_destroy_fail");
+        var result=(LocalDungeonCombatOutcome)f.Apply(await Combat(f,report)).Outcome!;
+        Check.True(result.Result==LocalDungeonCombatStatus.Accepted,result.Reason??result.Status);
+        Check.Equal(0U,result.ExperienceAward);Check.True(result.Drops.IsEmpty);
+        Check.True(f.Run.DungeonCleared);Check.Equal(0U,f.Account.Selected!.Gameplay.Quests.Active[3204].Remaining.Single());
+        long revision=f.Assets.Revision;
+        Check.Equal(LocalDungeonCombatStatus.Replay,((LocalDungeonCombatOutcome)f.Apply(await Combat(f,report)).Outcome!).Result);
+        Check.Equal(revision,f.Assets.Revision);
+        CombatRejected(await Combat(f,report with {CompleteBody=report.CompleteBody.SetItem(73,1)}),"Changed movie replay");
+        var cold=await new SqliteStateStore(f.Path).ReadAssetsAsync(f.Account,default);
+        var proof=LocalDungeonCombatRules.ReadCommittedDeath(f.Account,cold,f.Run,room,LocalDungeonNavigation.ActorBase(f.Run));
+        Check.True(proof.ScriptedRemoval);Check.Equal(0U,proof.ExperienceAward);
     }
     private static async Task AwakeningEntryCinematic()
     {
