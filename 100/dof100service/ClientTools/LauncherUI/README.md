@@ -40,4 +40,4 @@ dotnet publish .\ClientTools\LauncherUI\LauncherUI.csproj -c Release -r win-x64 
 
 下载后会进行 SHA-256 校验，再调用 `Updater.ps1` 等待登录器退出、解压并更新文件。`runtime`、本地配置和 `Server/Data/Pvf/Script.pvf` 会保留。
 
-这是第一版试用宿主，更新协议和发布包接入仍在完善；原生 `DNF100Launcher.exe` 与 `ResourceCompatibility` 必须来自同一发布构建。
+发布新版本时同步修改项目文件中的 `<Version>`，登录器会从程序集版本读取当前版本，再与 `latest.json` 比较；原生 `DNF100Launcher.exe` 与 `ResourceCompatibility` 必须来自同一发布构建。

@@ -23,6 +23,8 @@ internal sealed class LauncherForm : Form
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private const string DefaultUpdateManifestUrl = "https://codeberg.org/Ferromancy/DNFS7A1/raw/branch/main/latest.json";
+    private static readonly Version CurrentVersion = ResolveCurrentVersion();
+    private static string CurrentVersionText => CurrentVersion.ToString(3);
     private readonly WebView2 view = new() { Dock = DockStyle.Fill };
     private readonly string uiPath = Path.Combine(AppContext.BaseDirectory, "wwwroot");
     private readonly string settingsPath = Path.Combine(
@@ -292,7 +294,7 @@ internal sealed class LauncherForm : Form
             var json = await ReadRemoteTextAsync(updateUrl, CancellationToken.None);
             using var doc = JsonDocument.Parse(json); var r = doc.RootElement;
             var version = Read(r, "version"); var package = Read(r, "packageUrl"); var sha = Read(r, "sha256");
-            var current = new Version("0.1.0"); var remote = Version.TryParse(version.TrimStart('v'), out var parsed) ? parsed : current;
+            var current = CurrentVersion; var remote = Version.TryParse(version.TrimStart('v'), out var parsed) ? parsed : current;
             var available = remote > current;
             update = new UpdateState { Supported = true, Available = available, Version = version, PackageUrl = package, Sha256 = sha, Status = available ? "发现新版本 " + version : "当前已是最新版本", Notes = Read(r, "notes"), CanCheck = true, CanDownload = available && !string.IsNullOrWhiteSpace(package) };
         }
@@ -341,13 +343,21 @@ internal sealed class LauncherForm : Form
     private void SendState()
     {
         if (view.CoreWebView2 is null) return;
-        Send(new { type = "state", preview = false, authenticated, account = "local", accountReady = authenticated, remember, hasSavedPassword = false, savedAccount = "local", client, version = "S9A1 LauncherUI 0.1.0", serverUp = File.Exists(Path.Combine(root, "runtime", "next-ready.json")) || File.Exists(Path.Combine(root, "Server", "runtime", "next-ready.json")), busy, game = gameRunning, multiClient, renderMode = "d3d11", maximized = WindowState == FormWindowState.Maximized, stage, releases = Array.Empty<object>(), mods = new { } });
+        Send(new { type = "state", preview = false, authenticated, account = "local", accountReady = authenticated, remember, hasSavedPassword = false, savedAccount = "local", client, version = "S9A1 LauncherUI " + CurrentVersionText, serverUp = File.Exists(Path.Combine(root, "runtime", "next-ready.json")) || File.Exists(Path.Combine(root, "Server", "runtime", "next-ready.json")), busy, game = gameRunning, multiClient, renderMode = "d3d11", maximized = WindowState == FormWindowState.Maximized, stage, releases = Array.Empty<object>(), mods = new { } });
     }
 
     private void SendPanelState()
     {
         if (view.CoreWebView2 is null || string.IsNullOrEmpty(currentPanel)) return;
-        Send(new { type = "panel-state", page = currentPanel, preview = false, busy, client, version = "S9A1 LauncherUI 0.1.0", settings = new { multiClient, remember, canRemember = true }, update, assist = new { accounts = Array.Empty<object>(), canLaunchAlt = false }, wallpaper = new { mode = "image", customPath = "", fileName = "", builtinAvailable = false, problem = "" }, saves = new { summary = "本地服务端存档", path = Path.Combine(root, "Server", "runtime", "data"), rows = Array.Empty<object>(), canBackup = false, canRestore = false, canDelete = false }, patches = Array.Empty<object>(), logs = new { text = "", details = false, server = "本地服务端", up = true, canToggle = false }, cache = new { status = "未建立", percent = (int?)null, stage = "", canBuild = false, canCancel = false } });
+        Send(new { type = "panel-state", page = currentPanel, preview = false, busy, client, version = "S9A1 LauncherUI " + CurrentVersionText, settings = new { multiClient, remember, canRemember = true }, update, assist = new { accounts = Array.Empty<object>(), canLaunchAlt = false }, wallpaper = new { mode = "image", customPath = "", fileName = "", builtinAvailable = false, problem = "" }, saves = new { summary = "本地服务端存档", path = Path.Combine(root, "Server", "runtime", "data"), rows = Array.Empty<object>(), canBackup = false, canRestore = false, canDelete = false }, patches = Array.Empty<object>(), logs = new { text = "", details = false, server = "本地服务端", up = true, canToggle = false }, cache = new { status = "未建立", percent = (int?)null, stage = "", canBuild = false, canCancel = false } });
+    }
+
+    private static Version ResolveCurrentVersion()
+    {
+        var version = typeof(LauncherForm).Assembly.GetName().Version;
+        return version is { Major: >= 0, Minor: >= 0, Build: >= 0 }
+            ? new Version(version.Major, version.Minor, version.Build)
+            : new Version(0, 1, 2);
     }
 
     private void Toast(string message) => Reply("toast", message);
