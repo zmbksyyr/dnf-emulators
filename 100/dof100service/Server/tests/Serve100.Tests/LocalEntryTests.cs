@@ -1099,7 +1099,7 @@ internal static partial class LocalEntryTests
         Check.Equal(x,BinaryPrimitives.ReadUInt16LittleEndian(town.Body.AsSpan(6)));Check.Equal(y,BinaryPrimitives.ReadUInt16LittleEndian(town.Body.AsSpan(8)));
     }
     private static async Task ReadConfirmation(Socket socket,ushort sequence)
-    {Check.Bytes([0,0],(await ReadExpected(socket,1,120,sequence)).Body);var mode3=await ReadExpected(socket,0,2,sequence);var actor=WalkActor(mode3.Body,3);Check.Equal(0,actor.Wear.Count);Check.Equal(100U,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats));Check.Equal(80U,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats.AsSpan(4)));}
+    {Check.Bytes([0,0],(await ReadExpected(socket,1,120,sequence)).Body);var update=await ReadExpected(socket,0,2,sequence);var actor=WalkActor(update.Body,1);Check.Equal((ushort)0,actor.BuffSkill);Check.Equal(0,actor.Wear.Count);Check.Equal(100U,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats));Check.Equal(80U,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats.AsSpan(4)));}
     private static void Expect(WirePacket p,byte @class,ushort op){Check.Equal(@class,p.Class);Check.Equal(op,p.Opcode);}
     internal static async Task<WirePacket> ReadExpected(Socket socket,byte @class,ushort op,ushort sequence)
     {var p=await Read(socket);Expect(p,@class,op);Check.Equal(sequence,p.Sequence);return p;}
