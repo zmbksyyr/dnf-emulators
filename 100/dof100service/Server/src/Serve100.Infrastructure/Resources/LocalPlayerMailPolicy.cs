@@ -8,7 +8,10 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>Preparation alone reads resources. All owner and writer checks use frozen metadata.</summary>
 public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
 {
+    // Includes crafting, gift and stored-item unions, not only the original merchant catalog.
+    private const int MaximumPreparedTemplates=32768;
     private readonly CommerceResourceTexts _resources;private readonly ILocalItemTemplates _templates;
+    private readonly object _prepareGate=new();
     private ImmutableDictionary<byte,long> _gold=ImmutableDictionary<byte,long>.Empty;
     private ImmutableDictionary<uint,long> _weight=ImmutableDictionary<uint,long>.Empty;
     private ImmutableDictionary<uint,LocalPlayerMailAttachmentPolicy> _attachments=ImmutableDictionary<uint,LocalPlayerMailAttachmentPolicy>.Empty;
@@ -20,6 +23,10 @@ public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
         IReadOnlyDictionary<string,IReadOnlyDictionary<long,string>> indices,ILocalItemTemplates templates)
         =>new(new CommerceResourceTexts(texts,indices),templates);
     public int Prepare(IEnumerable<uint> ids)
+    {
+        lock(_prepareGate)return PrepareCore(ids);
+    }
+    private int PrepareCore(IEnumerable<uint> ids)
     {
         if(_gold.Count==0)_gold=ParseGold(_resources.Text("etc/goldlimitbylevel.etc"));
         var weights=_weight.ToBuilder();var attachments=_attachments.ToBuilder();
@@ -58,10 +65,16 @@ public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
     public LocalPlayerMailAttachmentPolicy? Attachment(uint templateId)=>_attachments.GetValueOrDefault(templateId);
     public static long ParseWeight(string text)
     {
-        string weight=CommerceResourceTexts.Section(text,"weight").Trim();
-        if(weight.Length==0)return 0;
-        return long.TryParse(weight,NumberStyles.None,CultureInfo.InvariantCulture,out long value) && value>=0 && value<=int.MaxValue
-            ?value:throw new InvalidDataException("Ordinary item weight metadata is invalid");
+        // Native equipment052CE671 and stackable052F418B overwrite the same
+        // resource+98 scalar for each weight tag, in script order.
+        long weight=0;
+        foreach(var field in new GiftResourceScript(text).Fields.Where(field=>field.Name=="weight"))
+        {
+            if(!long.TryParse(field.Value,NumberStyles.None,CultureInfo.InvariantCulture,out long value)||value<0||value>int.MaxValue)
+                throw new InvalidDataException("Ordinary item weight metadata is invalid");
+            weight=value;
+        }
+        return weight;
     }
     public static ImmutableDictionary<byte,long> ParseGold(string text)
     {

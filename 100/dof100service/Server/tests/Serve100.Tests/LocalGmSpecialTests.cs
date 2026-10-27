@@ -53,7 +53,7 @@ internal static class LocalGmSpecialTests
         var f=await LocalGmGameTests.New("special-rollback");var command=Intent(Pet);var original=f.Account.Selected!.Gameplay;
         var effect=await f.Executor(specialItems:Product).ExecuteAsync(command,f.Context,default);Check.True(effect.Prepared is not null,(effect.Outcome as LocalGmOutcome)?.Reason??"Missing prepared special grant");effect.Prepared!.Dispose();
         Check.True(LocalItemRules.SameProfile(original,(await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default)).Selected!.Gameplay));
-        Sql(f.Path,"CREATE TRIGGER gm_special_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic special rollback'); END;");
+        Sql(f.Path,"CREATE TRIGGER gm_special_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic special rollback'); END;");
         Check.Equal(LocalGmStatus.PersistenceFailure,(await Grant(f,command)).Result);
         Check.True(LocalItemRules.SameProfile(original,(await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default)).Selected!.Gameplay));
         Check.True((await f.Store.ReadAssetsAsync(f.Account,default)).Receipts.IsEmpty);
@@ -68,8 +68,8 @@ internal static class LocalGmSpecialTests
         var f=await LocalGmGameTests.New("special-refusals");var command=Intent(Pet);
         var denied=await f.Executor(policy:new LocalGmPolicy([]),specialItems:Product).ExecuteAsync(command,f.Context,default);
         Check.Equal(LocalGmStatus.Forbidden,((LocalGmOutcome)denied.Outcome!).Result);
-        foreach(var invalid in new[]{Product(Pet)! with {Template=Product(Pet)!.Template with {ResourceExpiration=2000000000}},
-            Product(Pet)! with {ResourcePeriod=7},Product(Pet)! with {Template=Product(Pet)!.Template with {RelativeLifetimeSeconds=60}}})
+        foreach(var invalid in new[]{Product(Pet)! with {Template=Product(Pet)!.Template with {ResourceExpiration=1}},
+            Product(Pet)! with {ResourcePeriod=7}})
             Check.Equal(LocalGmStatus.Rejected,(await Grant(f,command,_=>invalid)).Result);
         Check.Equal(LocalGmStatus.Rejected,(await Grant(f,Intent(Pet,161))).Result);
         Check.True(f.Account.Selected!.Gameplay.SpecialAssets.Items.IsEmpty&&f.Assets.Receipts.IsEmpty);

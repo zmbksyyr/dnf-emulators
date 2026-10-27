@@ -44,7 +44,7 @@ internal static class LocalPvfAvatarSourceAcquisition
                 throw new InvalidDataException("Avatar source period-only presence flag has arguments");
         }
         RequireMaterials(script);
-        LocalPvfNpcSourcePurchaseMetadata.RequireCashAcquisition(script);
+        LocalPvfNpcSourcePurchaseMetadata.RequireCashAcquisition(script,allowWeekly:true);
         return true;
     }
 

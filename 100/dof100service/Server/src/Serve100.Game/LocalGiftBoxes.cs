@@ -38,6 +38,9 @@ public sealed record LocalGiftBoxMaterial(uint TemplateId,uint Count);
 // -1: fixed package, 0: a complete category, positive: exact number of distinct choices.
 public sealed record LocalGiftBoxDefinition(LocalItemTemplate Template,int SelectionCount,ImmutableArray<LocalGiftBoxCategory> Categories)
 {
+    public bool SetEpicExchangeInstanceType { get; init; }
+    public bool SetDisjointInstanceType { get; init; }
+    public bool SetBanTransportStone { get; init; }
     public bool RandomUse { get; init; }
     public ImmutableArray<LocalGiftBoxRandomPool> RandomPools { get; init; }=[];
     public ImmutableArray<LocalGiftBoxMaterial> Materials { get; init; }=[];
@@ -71,7 +74,7 @@ public static partial class LocalGiftBoxRules
             || definition.UsableFrom is {} start && start>now.ToUnixTimeSeconds()
             || character.Level<source.Template.MinimumLevel || character.Level>definition.MaximumLevel
             || character.Job>=16 || (source.Template.UsableJobs&(1<<character.Job))==0
-            || slot<source.Template.FirstBagSlot || slot>LocalItemRules.BagLastSlot(source,before))
+            || !LocalItemQuickSlots.OpenInventory(source,before))
             throw new InvalidDataException("Gift box source, expiry or character is unavailable");
         if(selections.IsDefault || selections.Length>255 || selections.Any(s=>s is null || s.TemplateId==uint.MaxValue || s.Option!=0)
             || selections.Select(s=>s.TemplateId).Distinct().Count()!=selections.Length
@@ -86,8 +89,11 @@ public static partial class LocalGiftBoxRules
         if(definition.RandomUse)
         {
             if(selections.Length!=0 || attributes.Length!=0)throw new InvalidDataException("Random gift cannot accept client reward choices");
-            rewards=Draw(character,definition.RandomPools,now,random,
-                eligible=>EnsureRandomCapacity(account,before,debits,eligible,usage.Bonus,now));
+            rewards=Draw(character,definition.RandomPools,now,random,eligible=>
+            {
+                RequireRestrictedEquipment(definition,eligible.SelectMany(p=>p.Entries.Where(e=>e.Weight>0).Select(e=>e.Reward)).Concat(usage.Bonus));
+                EnsureRandomCapacity(account,before,debits,eligible,usage.Bonus,now);
+            });
         }
         else if(definition.SelectionCount==-1)
         {
@@ -120,6 +126,11 @@ public static partial class LocalGiftBoxRules
             throw new InvalidDataException("Gift box complete rewards are unavailable");
         if(attributes.Any(a=>!rewards.Any(r=>r.TemplateId==a.TemplateId && r.SpecialProduct?.Template.Kind==LocalSpecialItemKind.Avatar)))
             throw new InvalidDataException("Gift box attribute does not belong to a selected avatar");
+        if(definition.SetEpicExchangeInstanceType && (definition.RandomUse || definition.SelectionCount<0
+            || rewards.Any(r=>r.Template is not {Kind:LocalItemKind.Weapon or LocalItemKind.Equipment}
+                || r.SpecialProduct is not null || r.Wallet is not null)))
+            throw new InvalidDataException("Epic exchange gift requires ordinary selected equipment");
+        RequireRestrictedEquipment(definition,rewards);
         var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();
         var specials=ImmutableArray.CreateBuilder<LocalSpecialAssetGrant>();
         var wallet=new LocalWalletChange();
@@ -150,6 +161,11 @@ public static partial class LocalGiftBoxRules
                     for(uint n=0;n<reward.Count;n++)
                     {
                         var grant=Grant(template,1,now);
+                        if(definition.SetEpicExchangeInstanceType)
+                            grant=grant with {Attributes=grant.Attributes with {EpicExchangeInstance=true}};
+                        if(definition.SetDisjointInstanceType || definition.SetBanTransportStone)
+                            grant=grant with {Attributes=grant.Attributes with {DisjointRestricted=definition.SetDisjointInstanceType,
+                                BanTransportStone=definition.SetBanTransportStone}};
                         byte upgrade=DrawUpgrade(reward,random);
                         if(upgrade!=0)grant=grant with {Attributes=grant.Attributes with {Reinforcement=upgrade},Raw119=grant.Raw119.SetItem(10,upgrade)};
                         grants.Add(grant);
@@ -162,6 +178,15 @@ public static partial class LocalGiftBoxRules
         var nextCharacter=character with {Gameplay=specials.Count==0?usage.Profile:LocalSpecialAssetsRules.PlanGrant(usage.Profile,specials.ToImmutable())};
         var assets=LocalAssetMutations.PlanChange(account,before,debits,grants.ToImmutable(),wallet,nextCharacter:nextCharacter);
         return new(nextCharacter,assets,rewards){Debits=debits};
+    }
+
+    private static void RequireRestrictedEquipment(LocalGiftBoxDefinition definition,IEnumerable<LocalGiftBoxReward> rewards)
+    {
+        if((definition.SetDisjointInstanceType || definition.SetBanTransportStone)
+            && rewards.Any(r=>r.Template is not {Kind:LocalItemKind.Weapon or LocalItemKind.Equipment}
+                || !LocalItemRules.ValidTemplate(r.Template)
+                || r.SpecialProduct is not null || r.Wallet is not null || r.UnavailableReason is not null))
+            throw new InvalidDataException("Gift instance restrictions require complete ordinary equipment rewards");
     }
 
     private static byte DrawUpgrade(LocalGiftBoxReward reward,Func<ulong,ulong>? random)

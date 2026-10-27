@@ -14,7 +14,7 @@ public static class LocalPvfGiftItemTemplates
             throw new InvalidDataException("Gift virtual balance requires its wallet owner, not an ordinary inventory instance");
         // A known card's exact classification/first-trade contract must not be
         // weakened by the generic intact-gift fallback after a parse refusal.
-        if(!equipment&&LocalPvfItemTemplates.IsOculusMonsterCard(id))
+        if(!equipment&&(LocalPvfItemTemplates.IsOculusMonsterCard(id)||LocalPvfItemTemplates.IsRubyMonsterCard(id)))
             return LocalPvfItemTemplates.Parse(id,false,definition,hash,tokens);
         var script=new GiftResourceScript(definition);
         bool questRuneSource=!equipment&&LocalQuestRewardItems.RuneBoxSource(id,script);
@@ -23,13 +23,17 @@ public static class LocalPvfGiftItemTemplates
         bool actionSource=!equipment&&LocalPvfActionSourceAcquisition.RequireMetadata(script);
         bool plainUnlimited=!equipment&&LocalPvfAvatarSourceAcquisition.PlainUnlimited(script);
         bool questTicket=!equipment&&LocalQuestTicketResources.IsTicket(definition);
+        bool levelTicket=!equipment&&LocalLevelTicketResources.CanAcquire(script);
         bool passReward=!equipment&&battlePassSource&&LocalPvfBattlePassRewardAcquisition.Matches(script);
         bool reinforcementTicket=!equipment&&script.Section("stackable type")=="`[etc]` 1"
             &&(script.Fields.Any(f=>f.Name=="equipment reinforcement ticket")||script.Fields.Any(f=>f.Name=="equipment amplify reinforcement ticket"));
         if(reinforcementTicket&&!monsterSource)
         {
             var tickets=script.Fields.Where(f=>f.Name is "equipment reinforcement ticket" or "equipment amplify reinforcement ticket").ToArray();
-            if(tickets.Length!=1||!Regex.IsMatch(tickets[0].Value,@"^(7|10|11|12|13)\s+100\s+`fixed`\s+-1$",RegexOptions.CultureInvariant)
+            // The 50/90-percent monthly rewards acquire the same intact ordinary
+            // ticket as the 100-percent family. Its use probability is resource data,
+            // not a grant-time roll or an equipment attribute.
+            if(tickets.Length!=1||!Regex.IsMatch(tickets[0].Value,@"^(7|10|11|12|13)\s+(50|90|100)\s+`fixed`\s+-1$",RegexOptions.CultureInvariant)
                 ||script.Section("stack limit") is not ("" or "1")||script.Fields.Any(f=>f.Name=="action type"))
                 throw new InvalidDataException("Reinforcement ticket acquisition metadata is outside the verified intact source family");
         }
@@ -41,7 +45,7 @@ public static class LocalPvfGiftItemTemplates
         try
         {
             var existing=LocalPvfItemTemplates.Parse(id,equipment,definition,hash,tokens);
-            if(!calendar)
+            if(!calendar&&!script.Fields.Any(f=>f.Name=="stack in account common item inventory"))
             {
                 if(!equipment&&LocalPvfPotionCatalog.IsOculusStat(id))
                     throw new InvalidDataException("Native Oculus stat potion requires its complete calendar contract");
@@ -61,6 +65,8 @@ public static class LocalPvfGiftItemTemplates
             throw new InvalidDataException("Gift emblem socket target is unsupported");
         string tradeLimit=script.Section("trade limit");
         string stackableType=script.Section("stackable type");bool feed=stackableType=="`[feed]` 1";
+        bool monsterCard=!equipment&&stackableType=="`[material expert job]` 1";
+        if(monsterCard)RequireFreshMonsterCard(script);
         // These intact ordinary reward sources occur in the Battle Pass reward table.
         bool lotterySource=!equipment&&(battlePassSource||monsterSource)&&stackableType=="`[upgradable legacy]` 1";
         // Their use effects remain outside this acquisition path.
@@ -150,7 +156,7 @@ public static class LocalPvfGiftItemTemplates
             if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed" or "recipe")
                 && !creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket&&!monsterSource
                 && !(match.Groups[2].Value=="1"&&match.Groups[1].Value=="waste"&&LocalPvfPotionCatalog.IsOculusStat(id))
-                && !(questTicket&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
+                && !((questTicket||levelTicket)&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(actionSource&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(passReward&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(match.Groups[2].Value=="6" && match.Groups[1].Value=="booster selection")&&!recovery&&!throwable&&!monsterOrdinary)
@@ -186,8 +192,15 @@ public static class LocalPvfGiftItemTemplates
             // The original resource hash remains the identity; no resource bytes are altered.
             string minimum=Default(script.Section("minimum level"),"1");
             if(questTicket&&minimum=="0")minimum="1";
+            string usableJobs=script.Section("usable job");
+            // The five Ruby containers and their16 guide-stone box children put the attachment label in
+            // the job block. Admit their intact, account-bound booster core
+            // for all jobs under this local compatibility rule only. Keep the
+            // original hash and every reward tuple; never generalize this label.
+            if(((LocalRubyTreasure.BoxIds.Contains(id)||id is 10319993 or 10319994 or 10319995 or 10319997)||id is >=10312935 and <=10312950)&&usableJobs=="`[account]`"&&attach=="`[account]`"
+                &&stackableType=="`[booster]` 0"&&minimum=="1")usableJobs="`[all]`";
             string plain="[minimum level]\n"+minimum
-                +"\n[usable job]\n"+script.Section("usable job")+"\n[/usable job]\n[stackable type]\n`["
+                +"\n[usable job]\n"+usableJobs+"\n[/usable job]\n[stackable type]\n`["
                 +storageType+"]` 0\n[stack limit]\n"+Default(script.Section("stack limit"),uint.MaxValue.ToString(CultureInfo.InvariantCulture))+"\n";
             result=LocalPvfItemTemplates.Parse(id,false,plain,hash);
         }
@@ -208,6 +221,21 @@ public static class LocalPvfGiftItemTemplates
     }
 
     private static string Default(string value,string fallback)=>value.Length==0?fallback:value;
+    private static void RequireFreshMonsterCard(GiftResourceScript script)
+    {
+        // AF044 material-expert kind2/subtype1 ->04095550 ->03B038E0 and the common
+        // 039E92B0 initializer: a fresh card has ordinary core/detail, upgrade0.
+        // int data identifies resource tables; it is not an instance upgrade.
+        if(script.Section("sub type")!="1"||script.Section("minimum level")!="1"
+            ||script.Section("usable job")!="`[all]`"||script.Section("item category")!="`monster card`"
+            ||script.Section("attach type") is not ("" or "`[free]`" or "`[trade]`" or "`[account]`"))
+            throw new InvalidDataException("Gift monster card requires its complete ordinary acquisition classification");
+        uint[] data=GiftResourceScript.Integers(script.Section("int data"));
+        if(data.Length is <1 or >2||data.Any(value=>value>int.MaxValue)
+            ||script.Fields.Any(field=>field.Name is "action type" or "monster card id" or "use action packet"
+                ||Regex.IsMatch(field.Name,@"(?i)detail|packagable|card upgrade|seal count")))
+            throw new InvalidDataException("Gift monster card requires an unsupported acquisition state");
+    }
     internal static uint RelativeLifetime(string value)
     {
         if(value.Length==0)return 0;
@@ -259,6 +287,8 @@ internal sealed class GiftResourceScript
     internal string Section(string name)
     {
         var fields=Fields.Where(f=>f.Name==name).ToArray();
+        // Dragon gift sources repeat the same scalar assignment; do not generalize to other tags or conflicting values.
+        if(name=="attach type"&&fields.Length>1&&fields.All(f=>f.Value==fields[0].Value))return fields[0].Value;
         return fields.Length switch {0=>"",1=>fields[0].Value,_=>throw new InvalidDataException("Ambiguous gift resource field: "+name)};
     }
     internal static uint[] Integers(string value,bool allowEmpty=false)

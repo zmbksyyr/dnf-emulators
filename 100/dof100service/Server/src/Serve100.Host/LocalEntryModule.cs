@@ -19,8 +19,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     public void Dispose()=>_admission.Dispose();
     public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
-        foreach(ushort op in new ushort[]{8,679,692,5,4,120,143,63,1715,35,7,3,LocalEntryPackets.QuestAcceptOpcode,
-            LocalEntryPackets.TownChangeOpcode,LocalEntryPackets.RoomReturnOpcode,LocalEntryPackets.MotionOpcode,15,16,37,45,
+        foreach(ushort op in new ushort[]{8,679,692,5,4,120,143,63,1715,35,7,3,13,LocalEntryPackets.QuestAcceptOpcode,
+            LocalEntryPackets.TownChangeOpcode,LocalEntryPackets.RoomReturnOpcode,LocalEntryPackets.MotionOpcode,15,16,37,45,191,
             LocalDuelEntryPackets.ChannelInfoOpcode,LocalGameOptionPackets.SaveOpcode})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler(this));
         foreach(ushort op in new ushort[]{11,9,17})
@@ -32,7 +32,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
         var (kind,type)=context.ChannelId switch
         {
             19=>(LocalChannelKind.Town,(byte)1),
-            501 when _channels!=null=>(LocalChannelKind.FreeDuel,(byte)13),
+            LocalChannelCatalog.FreeDuelId when _channels!=null=>(LocalChannelKind.FreeDuel,(byte)13),
             252 when _channels!=null=>(LocalChannelKind.RankedDuel,(byte)8),
             63 when _channels?.Entries.Any(row=>row.Id==LocalChannelCatalog.OculusId&&row.Type==63)==true
                 =>(LocalChannelKind.Oculus,(byte)63),
@@ -49,6 +49,15 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             var outcome=(LocalEntryOutcome)result.Outcome!;
             await context.RecordResultAsync("LocalAccount"+outcome.Status,$"session={context.Session.Id}; account={outcome.State.Account}; epoch={outcome.State.Epoch}");
             if(outcome.Status!=LocalEntryStatus.LoggedIn)throw new IOException("Local account could not be durably admitted: "+outcome.Status);
+            if(context.NativeChannelInformation)
+            {
+                // One initial notification per admitted connection, before ACK1.
+                // The same checked identity is used by every later actor projection.
+                byte channel=LocalActorProjection.Channel(context);
+                byte[] material=System.Security.Cryptography.RandomNumberGenerator.GetBytes(LocalChannelInformationPackets.CodecMaterialLength);
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalChannelInformationPackets.Opcode,0,
+                    LocalChannelInformationPackets.Create(channel,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),material)),token);
+            }
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1,0,
                 LocalEntryPackets.Login(checked((uint)_channelPort(context.ChannelId)),type)),token);
             if(!outcome.State.GameOptions.IsDefaultOrEmpty)
@@ -87,7 +96,9 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
         FatigueUsed:c.Gameplay.Initialized?checked((ushort)(c.Gameplay.Progression.FatigueLimit-c.Gameplay.Progression.Fatigue)): (ushort)0,
         FatigueLimit:c.Gameplay.Progression.FatigueLimit,
         Weapon:c.Weapon is {} weapon ? new(weapon.TemplateId,weapon.QualitySeed,weapon.Durability) : null)
-        {Worn=c.Worn.Select(LocalAssetsModule.EquipmentView).ToArray(),EquipmentSlotMask=LocalEquipmentSlotRules.UnlockMask(c.Gameplay.Quests)});
+        {BuffSkill=c.Gameplay.BuffRegistration is {Skill:>0} buff&&c.Gameplay.Skills.Any(s=>s.Id==buff.Skill&&s.Level>0)?buff.Skill:(ushort)0,
+            Worn=c.Worn.Select(LocalAssetsModule.EquipmentView).ToArray(),EquipmentSlotMask=(byte)(LocalEquipmentSlotRules.UnlockMask(c.Gameplay.Quests)|(c.Gameplay.AuraSkinUnlocked?8:0)|(c.Gameplay.PetSkinUnlocked?32:0)),
+            RenamePending=LocalCharacterRenameRules.State(c).Pending,PurchasedRename=LocalCharacterRenameRules.State(c).PendingSource==LocalCharacterRenameRules.PurchaseSource});
     private static byte[] Stats(LocalCharacterStats s)
     {
         return LocalEntryPackets.Stats(new LocalStatsView(checked((uint)s.Get("hp_max")),checked((uint)s.Get("mp_max")),
@@ -104,12 +115,14 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             SessionCommand command;
             switch(packet.Opcode)
             {
+                case 13: command=new LocalPartyLeaveCommand(LocalPartyPackets.ReadLeave(packet.Body));break;
                 case 15: command=new LocalDungeonSelectCommand(LocalDungeonPackets.ReadSelector(packet.Body));break;
                 case 16:
                     var dungeon=RequestParser.Enter(packet.Body);
                     command=new LocalDungeonEnterCommand(dungeon.Dungeon,LocalDungeonPackets.SupportedOptions(dungeon),dungeon.QuestHint)
                         {Difficulty=dungeon.Difficulty,ChallengeStage=dungeon.Field5};break;
                 case 37: LocalDungeonPackets.ReadLoaded(packet.Body);command=new LocalDungeonLoadedCommand();break;
+                case 191: var control=LocalDungeonPackets.ReadSceneControl(packet.Body);command=new LocalDungeonSceneControlCommand(control.State,control.Kind);break;
                 case 45: var destination=LocalDungeonPackets.ReadMove(packet.Body);command=new LocalDungeonMoveCommand(destination.X,destination.Y){Layer=destination.Layer,Sequence=packet.Sequence};break;
                 case 8: LocalEntryPackets.ReadListRequest(packet.Body);command=new LocalListCommand();break;
                 case 679: LocalEntryPackets.ReadEmptyRosterProbeRequest(packet.Body);command=new LocalEmptyRosterProbeCommand();break;
@@ -158,6 +171,22 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 default:throw new ProtocolException("Unregistered local entry opcode");
             }
             var result=await context.Session.SubmitAsync(command,token);
+            if(result.Outcome is LocalPartyLeaveOutcome leave)
+            {
+                await Reply(13,LocalPartyPackets.LeaveReply(leave.Accepted));
+                if(!leave.Accepted)await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                    "当前无法退出队伍，请先结束挑战、返回城镇并等待加载完成。"));
+                if(leave.Accepted&&leave.PartyIndex is {} index)
+                    await Notice(9,LocalPartyPackets.Remove(index,0,context.NativeChannelInformation?LocalActorProjection.Channel(context):(byte)0));
+                if(leave.Accepted&&leave.Channel?.Position is {} point)
+                {
+                    var actor=View(leave.Account.Selected!) with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),
+                        X=point.X,Y=point.Y,Direction=point.Direction,AreaState=0};
+                    await Notice(23,LocalEntryPackets.Area(actor));await Notice(24,LocalEntryPackets.Town(actor));
+                }
+                await context.RecordResultAsync("LocalPartyLeave"+leave.Status,leave.Reason);
+                return new("LocalPartyLeave"+leave.Status,leave.Reason);
+            }
             if(result.Outcome is LocalDungeonOutcome dungeonOutcome)
                 return await LocalDungeonFlow.SendAsync(packet,dungeonOutcome,context,token);
             var outcome=(LocalEntryOutcome)result.Outcome!;
@@ -211,26 +240,29 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     var selectedChannel=context.Session.Snapshot.Get<LocalChannelState>();
                     uint initialTown=selectedChannel?.Kind switch
                     {LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel=>10U,LocalChannelKind.Oculus=>81U,_=>0U};
-                    await Reply(4,LocalEntryPackets.Select(selected,initialTown));await Notice(1378,LocalEntryPackets.Level(selected));break;
+                    await Reply(4,LocalEntryPackets.Select(selected,initialTown,
+                        initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,DateTimeOffset.UtcNow),
+                        initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.SkillMaster,DateTimeOffset.UtcNow),
+                        LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.Crystal,DateTimeOffset.UtcNow)));await Notice(1378,LocalEntryPackets.Level(selected));break;
                 case LocalEntryStatus.DuelLoading:
                     await Sync();var duel=DuelView();
                     await Notice(LocalEntryPackets.SceneIndexInitializeOpcode,LocalEntryPackets.SceneIndexInitialize());
-                    await Notice(2,LocalEntryPackets.Mode0(duel));await Notice(2,LocalEntryPackets.Mode1(duel));
+                    await Notice(2,LocalActorProjection.Mode0(context,duel));await Notice(2,LocalActorProjection.Mode1(context,duel));
                     await Notice(LocalEntryPackets.SceneCompleteOpcode,LocalDuelEntryPackets.SceneComplete());
-                    await Notice(LocalEntryPackets.ActorDisplayOpcode,LocalEntryPackets.ActorDisplayRemove(duel,context.NativePartyNotices));
+                    await Notice(LocalEntryPackets.ActorDisplayOpcode,LocalActorProjection.ActorDisplayRemove(context,duel,context.NativePartyNotices));
                     await Notice(22,LocalEntryPackets.Position(duel));await Notice(23,LocalEntryPackets.Area(duel));
                     await Wallet();await Notice(24,LocalEntryPackets.Town(duel));
                     await Notice(41,LocalDuelEntryPackets.EmptyRooms());
                     await context.RecordResultAsync("DuelProjectionSent",$"channel={context.ChannelId}; UI=NOT_OBSERVED");break;
                 case LocalEntryStatus.DuelReady:
-                    await Sync();await Notice(2,LocalEntryPackets.Mode3(DuelView()));break;
+                    await Sync();await Notice(2,LocalActorProjection.Mode3(context,DuelView()));break;
                 case LocalEntryStatus.OculusLoading:
                 case LocalEntryStatus.TownLoading:
                     await Sync();var loading=outcome.Status==LocalEntryStatus.OculusLoading?OculusView():View(state.Selected!);
                     await Notice(LocalEntryPackets.SceneIndexInitializeOpcode,LocalEntryPackets.SceneIndexInitialize());
-                    await Notice(2,LocalEntryPackets.Mode0(loading));await Notice(2,LocalEntryPackets.Mode1(loading));
+                    await Notice(2,LocalActorProjection.Mode0(context,loading));await Notice(2,LocalActorProjection.Mode1(context,loading));
                     await Notice(LocalEntryPackets.SceneCompleteOpcode,LocalEntryPackets.SceneComplete());
-                    await Notice(LocalEntryPackets.ActorDisplayOpcode,LocalEntryPackets.ActorDisplayRemove(loading,context.NativePartyNotices));
+                    await Notice(LocalEntryPackets.ActorDisplayOpcode,LocalActorProjection.ActorDisplayRemove(context,loading,context.NativePartyNotices));
                     await Notice(120,LocalEntryPackets.TownScene());
                     await Notice(22,LocalEntryPackets.Position(loading));await Notice(23,LocalEntryPackets.Area(loading));
                     await Wallet();
@@ -239,7 +271,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         "Awaiting subsequent client synchronization; UI=NOT_OBSERVED");break;
                 case LocalEntryStatus.OculusReady:
                 case LocalEntryStatus.TownReady:
-                    await Sync();await Notice(2,LocalEntryPackets.Mode3(outcome.Status==LocalEntryStatus.OculusReady?OculusView():View(state.Selected!)));
+                    await Sync();await Notice(2,LocalActorProjection.Mode3(context,outcome.Status==LocalEntryStatus.OculusReady?OculusView():View(state.Selected!)));
                     await context.RecordResultAsync("TownSynchronizationConfirmed","Native visual loading barrier PENDING; UI=NOT_OBSERVED");break;
                 case LocalEntryStatus.AlreadyTownReady:
                 case LocalEntryStatus.TownSyncIgnored:await Sync();break;
@@ -286,7 +318,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             return new("LocalEntry"+outcome.Status);
             ValueTask Reply(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,op,packet.Sequence,body),token);
             ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body),token);
-            ValueTask Roster()=>Notice(2,LocalEntryPackets.Roster(state.Characters.Select(View).ToArray()));
+            ValueTask Roster()=>Notice(2,LocalEntryPackets.Roster(state.Characters.Select(View).ToArray(),LocalCharacterSlots.Capacity(state.Premium)));
             ValueTask Wallet()=>Notice(53,LocalEntryPackets.AccountWallet(state.Cera));
             ValueTask Sync()=>Reply(packet.Opcode,packet.Opcode==143?LocalEntryPackets.BootstrapAccepted():LocalEntryPackets.SyncAccepted());
             LocalCharacterView DuelView()

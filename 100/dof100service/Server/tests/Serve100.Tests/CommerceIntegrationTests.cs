@@ -38,6 +38,10 @@ internal static partial class CommerceIntegrationTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Shared cube warehouse sale captured slot368 TCP partial batch rollback replay and cold restore",SharedCubeSaleTcp);
+        yield return("Inventory sort real TCP atomic rollback compact projection repeat rejection and reconnect",InventorySortTcp);
+        yield return("Inventory sort orders real TCP exact categories rollback replay metadata refusal stale owner and reconnect",InventorySortOrdersTcp);
+        yield return("Personal cargo native slot2 hint and sort20 TCP rollback scoped ACK no-op and cold restore",PersonalCargoSortTcp);
         foreach(var test in MagicSealCases())yield return test;
         foreach(var test in GoldExpansionCases())yield return test;
         yield return("Commerce real file SQLite gold/CERA grant rollback and bounded immediate replay",Storage);
@@ -97,7 +101,7 @@ internal static partial class CommerceIntegrationTests
         Check.Equal(LocalCommerceStatus.CashBought,cash.Result);Check.Equal(43L,cash.Assets!.Cera);Check.Equal(460L,cash.Assets.Gold);
         Check.Equal(11L,LocalItemRules.All(cash.Assets).Sum(i=>(long)i.Count));
         var saved=await store.ReadAssetsAsync(Account(owner),default);Check.True(LocalItemRules.SameAssets(cash.Assets,saved));
-        var sold=await Run(owner,new LocalSellCommand(32,1,2,[new(0,65,2)]));Check.Equal(LocalCommerceStatus.Sold,sold.Result);Check.Equal(464L,sold.Assets!.Gold);
+        var sold=await Run(owner,new LocalSellCommand(32,1,2,[new(0,3,2)]));Check.Equal(LocalCommerceStatus.Sold,sold.Result);Check.Equal(464L,sold.Assets!.Gold);
         Check.Equal(9L,LocalItemRules.All(sold.Assets).Sum(i=>(long)i.Count));
         var insufficient=await Run(owner,new LocalNpcBuyCommand(33,10,65535,1,2));Check.Equal(LocalCommerceStatus.Rejected,insufficient.Result);
         Check.Equal(LocalCommerceStatus.Rejected,(await Run(owner,new LocalSellCommand(34,1,2,default))).Result);
@@ -280,7 +284,7 @@ internal static partial class CommerceIntegrationTests
     {var p=await Read(socket);Check.Equal(cls,p.Class);Check.Equal(op,p.Opcode);Check.Equal(sequence,p.Sequence);return p;}
     private static async Task<WirePacket> Until(Socket socket,byte cls,ushort op)
     {for(int i=0;i<40;i++){var p=await Read(socket);if(p.Class==cls && p.Opcode==op)return p;}throw new IOException("Commerce expected projection is absent");}
-    private static async Task<WirePacket> Enter(Socket socket,bool quests=false,byte index=0,bool townMail=false,bool cashLimits=false)
+    private static async Task<WirePacket> Enter(Socket socket,bool quests=false,byte index=0,bool townMail=false,bool cashLimits=false,bool commonInventory=false)
     {
         await Send(socket,8,[255,255,2],1);await Expected(socket,0,2,1);await Send(socket,4,[index,0],10);await Until(socket,0,1378);
         await Send(socket,143,Convert.FromHexString("002400000001"),11);var bag=await Until(socket,0,13);
@@ -311,23 +315,26 @@ internal static partial class CommerceIntegrationTests
     {
         public required SqliteStateStore Store {get;init;}public required TcpServer Server {get;init;}public required LocalEntryModule Entry {get;init;}public required JsonLinesDiagnosticSink Sink {get;init;}
         public List<GameSession> Sessions {get;}=[];public LocalAccountSnapshot Account=>Sessions.Last(s=>s.Snapshot.Get<LocalAccountSnapshot>() is not null).Snapshot.Get<LocalAccountSnapshot>()!;
-        public static async Task<Fixture> Create(string folder,ILocalQuestCatalog? quests=null,ILocalPlayerMailPolicy? mailPolicy=null,bool townMail=false,ILocalCommerceCatalog? commerce=null,ILocalCashAvatarCatalog? avatars=null,ILocalItemTemplates? items=null,ILocalPotionCatalog? potions=null,ILocalFateCatalog? fate=null,ILocalEquipmentCraftCatalog? craft=null,ILocalExperienceItemCatalog? experienceCatalog=null,bool cashPolicies=false)
+        public static async Task<Fixture> Create(string folder,ILocalQuestCatalog? quests=null,ILocalPlayerMailPolicy? mailPolicy=null,bool townMail=false,ILocalCommerceCatalog? commerce=null,ILocalCashAvatarCatalog? avatars=null,ILocalItemTemplates? items=null,ILocalPotionCatalog? potions=null,ILocalFateCatalog? fate=null,ILocalEquipmentCraftCatalog? craft=null,ILocalExperienceItemCatalog? experienceCatalog=null,bool cashPolicies=false,bool acquisitionProjection=false,LevelTicketTests.Catalog? levelTickets=null,ILocalInventorySortCatalog? sorting=null,Action<IEnumerable<LocalInventorySortSource>>? prepareSort=null)
         {
             var store=new SqliteStateStore(Path.Combine(folder,"commerce.db"),mailPolicy);await store.InitializeLocalEntryAsync(default);var sink=new JsonLinesDiagnosticSink(Path.Combine(folder,"frames.jsonl"));TcpServer? server=null;Fixture? fixture=null;
             var entry=new LocalEntryModule(store,Encoding.UTF8.GetBytes("[server]\n0\n19 `#ch.19` 22 `synthetic-only`\n[/server]\n"),()=>server!.GamePort);
-            var routes=LocalAssetsModule.Routes(entry.Routes());
+            var routes=LocalAssetsModule.Routes(entry.Routes(),prepareSort);
             if(townMail)routes=LocalSpecialAssetsModule.Routes(routes);
             if(quests is not null)routes=LocalSkillsModule.Routes(new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync).Routes(routes));
             routes=routes.Concat(LocalCommerceModule.Routes()).Concat(potions is null&&experienceCatalog is null?[]:LocalPotionModule.Routes()).Concat(LocalPlayerMailModule.Routes());
             if(experienceCatalog is not null)routes=new LocalExperienceItemModule(experienceCatalog,quests??new LocalGameplayRulesTests.QuestCatalog()).Routes(routes);
+            if(levelTickets is not null)routes=routes.Concat(new LocalLevelTicketModule(quests??new LocalGameplayRulesTests.QuestCatalog()).Routes());
             if(craft is not null)routes=routes.Concat(LocalEquipmentCraftModule.Routes());
             if(fate is not null)routes=LocalFateModule.Routes(routes,fate);
             routes=LocalFateBoxModule.Routes(routes);
+            if(commerce is not null)routes=routes.Concat(LocalFateExchangeModule.Routes());
             if(cashPolicies)routes=LocalCommerceModule.WithCatalog(routes,commerce??CommerceTests.FixtureCatalog());
+            if(acquisitionProjection)routes=LocalInventoryAcquisitionModule.Routes(routes);
             server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes,false),sink,NullLogger.Instance,
                 ()=>
                 {
-                    ICommandExecutor executor=new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new Characters()));
+                    ICommandExecutor executor=new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new Characters()),sortCatalog:sorting);
                     if(townMail)executor=new LocalSpecialAssetsExecutor(store,executor);
                     if(quests is not null)
                     {
@@ -338,6 +345,9 @@ internal static partial class CommerceIntegrationTests
                     if(craft is not null)executor=new LocalEquipmentCraftExecutor(store,craft,items??new Items(),executor);
                     if(potions is not null||experienceCatalog is not null)executor=new LocalPotionExecutor(store,potions??new LocalPvfPotionCatalog(),executor,()=>1_000_000);
                     if(experienceCatalog is not null)executor=new LocalExperienceItemExecutor(store,experienceCatalog,
+                        new ExperienceItemProtocolTests.Progression(),new ExperienceItemProtocolTests.Skills(),
+                        new ExperienceItemProtocolTests.Towns(),executor,()=>1_000_000);
+                    if(levelTickets is not null)executor=new LocalLevelTicketExecutor(store,levelTickets,levelTickets,
                         new ExperienceItemProtocolTests.Progression(),new ExperienceItemProtocolTests.Skills(),
                         new ExperienceItemProtocolTests.Towns(),executor,()=>1_000_000);
                     if(mailPolicy is not null)executor=new LocalPlayerMailExecutor(store,mailPolicy,executor);

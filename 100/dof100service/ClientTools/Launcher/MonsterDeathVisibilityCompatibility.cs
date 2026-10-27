@@ -159,12 +159,11 @@ internal static partial class Program
                     byte[] bounds = Read(target.Handle, checked(teb + 8), 16)
                         ?? throw new InvalidDataException("无法读取绘制线程栈边界。");
                     long top = BitConverter.ToInt64(bounds), bottom = BitConverter.ToInt64(bounds, 8);
-                    if (sp < bottom || sp > top || top - sp > int.MaxValue)
-                        throw new InvalidDataException("绘制线程栈指针越界。");
-                    byte[] stack = Read(target.Handle, sp, checked((int)(top - sp)))
+                    int stackBytes=OwnedThreadInspection.StackByteCount(bottom,top,sp);
+                    byte[] stack = Read(target.Handle, sp, stackBytes)
                         ?? throw new InvalidDataException("无法核对活动绘制调用。");
                     return MonsterDeathVisibilityCompatibility.HasActiveFrame(target.Base, ip, stack);
-                    });
+                    },error=>ReportDeferredThreadSnapshot(target,thread.Id,error));
                     if(active)return false;
                 }
                 finally { Marshal.FreeHGlobal(allocation); CloseHandle(handle); }

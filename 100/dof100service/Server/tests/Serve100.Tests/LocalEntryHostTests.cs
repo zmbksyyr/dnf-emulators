@@ -37,6 +37,7 @@ internal static partial class LocalEntryHostTests
     {
         yield return(FullHostCaseName,ActualResourcesAndHost);
         yield return("Actual readonly gift490018414 upgrade ranks",()=>{using var c=EffectiveConfiguration.Load(Program.Root);using var r=new PvfResourceProvider(c.PvfPath,c.ClientProfilePath);CommerceIntegrationTests.ActualUpgradeGift(r);return Task.CompletedTask;});
+        yield return("Actual readonly gift490023478 epic selection all rewards without repaying purchase materials",()=>{using var c=EffectiveConfiguration.Load(Program.Root);using var r=new PvfResourceProvider(c.PvfPath,c.ClientProfilePath);CommerceIntegrationTests.ActualEpicExchangeGift(r);return Task.CompletedTask;});
         yield return("Actual readonly swordmaster automatic SP TP learning and reset",ActualTpSkills);
         yield return("Actual readonly class replacement policy and all ordinary PVF branch round trips",ClassReplacementResources);
     }
@@ -186,7 +187,7 @@ internal static partial class LocalEntryHostTests
                     byte[] body=Convert.FromHexString(notification.RootElement.GetProperty("RawHex").GetString()!)[16..];
                     if(body[0] is 38 or 44 or 45)Check.Bytes([body[0],0,0],body);else AssertInitialContainer(body);
                 }
-                foreach(int activityOpcode in new[]{108,2055})
+                foreach(int activityOpcode in new[]{108,2055,1929})
                     Check.Equal(6,records.Count(d=>d.RootElement.GetProperty("Outcome").GetString()=="Sent"
                         && d.RootElement.GetProperty("Transport").GetString()=="Game" && d.RootElement.GetProperty("Class").GetInt32()==0
                         && d.RootElement.GetProperty("Opcode").GetInt32()==activityOpcode));
@@ -342,7 +343,7 @@ internal static partial class LocalEntryHostTests
                 Check.Equal(assembly.Sha256,Hash(Path.Combine(root,"artifacts/bin/Serve100.Host/release",assembly.File)));
             using(var unselected=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true})
             {
-                await unselected.ConnectAsync(IPAddress.Loopback,ports[1]);await LocalEntryTests.ReadLogin(unselected,ports[1]);
+                await ReadNativeLogin(unselected,ports[1]);
                 LocalEntryTests.AssertRoster(await LocalEntryTests.List(unselected),pass==1?(byte)0:(byte)1,pass==1?null:"HOSTENTRY");
                 await LocalEntryTests.Send(unselected,120,[],unselectedSequence);
                 // This phase has no proven success/failure ACK. Rejection closes
@@ -352,7 +353,7 @@ internal static partial class LocalEntryHostTests
             }
             using(var client=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true})
             {
-                await client.ConnectAsync(IPAddress.Loopback,ports[1]);await LocalEntryTests.ReadLogin(client,ports[1]);
+                await ReadNativeLogin(client,ports[1]);
                 var roster=await LocalEntryTests.List(client);LocalEntryTests.AssertRoster(roster,pass==1?(byte)0:(byte)1,pass==1?null:"HOSTENTRY");
                 if(pass==1)
                 {
@@ -400,7 +401,7 @@ internal static partial class LocalEntryHostTests
             }
             using(var reconnect=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true})
             {
-                await reconnect.ConnectAsync(IPAddress.Loopback,ports[1]);await LocalEntryTests.ReadLogin(reconnect,ports[1]);
+                await ReadNativeLogin(reconnect,ports[1]);
                 LocalEntryTests.AssertRoster(await LocalEntryTests.List(reconnect,20),1,"HOSTENTRY");
                 ushort characterId=checked((ushort)Scalar(database,"SELECT id FROM local_entry_characters"));
                 await LocalEntryTests.Send(reconnect,4,[0,0],21);Check.Equal((byte)1,(await LocalEntryTests.ReadExpected(reconnect,1,4,21)).Body[0]);
@@ -483,6 +484,8 @@ internal static partial class LocalEntryHostTests
             AssertInitialContainer(body);Check.Throws<InvalidDataException>(()=>AssertInitialContainer(body[..^1]));
             Check.Throws<InvalidDataException>(()=>AssertInitialContainer([..body,0]));
         }
+        byte[] quota=Convert.FromHexString("01000000360100000000006001000000");AssertInitialCashLimits(quota);
+        Check.Throws<InvalidDataException>(()=>AssertInitialCashLimits(quota[..^1]));Check.Throws<InvalidDataException>(()=>AssertInitialCashLimits([..quota,0]));
         byte[] oneWorn=Convert.FromHexString("0301000C00FFFFFFFF"+new string('0',226));AssertEmptyWorn(oneWorn,[12]);
         Check.Throws<InvalidDataException>(()=>AssertEmptyWorn(oneWorn[..^1],[12]));Check.Throws<InvalidDataException>(()=>AssertEmptyWorn([..oneWorn,0],[12]));
         byte[] skill=Convert.FromHexString("1E0000000813120C086410001A060800100A1801120C086410001A060800100A1801");
@@ -556,19 +559,46 @@ internal static partial class LocalEntryHostTests
     private static int[] SourceNumbers(string text)=>Regex.Split(text.Trim(),@"\s+").Where(s=>s.Length>0)
         .Select(s=>int.Parse(s,System.Globalization.NumberStyles.AllowLeadingSign,System.Globalization.CultureInfo.InvariantCulture)).ToArray();
     private static string HashBytes(byte[] bytes)=>Convert.ToHexString(SHA256.HashData(bytes));
+    private static async Task ReadFarmingCounts(Socket socket,ushort sequence)
+    {
+        var counts=await LocalEntryTests.ReadExpected(socket,0,1734,sequence);
+        // Independent empty-receipt limits: Ghent6, mine3, memory3, crypt2, temple2.
+        Check.Bytes(Convert.FromHexString("0502E1F50506B0E1F50503B1E1F50503B2E1F50502B3E1F50502"),counts.Body);
+    }
+    private static async Task ReadNativeLogin(Socket socket,int port)
+    {
+        long before=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        await socket.ConnectAsync(IPAddress.Loopback,port);
+        var notice=await LocalEntryTests.ReadExpected(socket,0,1,0);
+        var fields=LocalEntryTests.ReadClock(notice.Body,out _);
+        Check.Equal(19UL,fields[8]);Check.Equal(0UL,fields[7]);
+        Check.True((long)fields[11]>=before&&(long)fields[11]<=DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        await LocalEntryTests.ReadLogin(socket,port);
+    }
     private static void AssertInitialActor(byte[] body,ushort id,LocalCharacterTemplate template,InitialSkills initial)
     {
-        var actor=LocalEntryTests.WalkActor(body,1);Check.Equal(id,actor.Id);Check.Equal(0UL,actor.Experience);Check.Equal(0,actor.Wear.Count);
+        var actor=LocalEntryTests.WalkActor(body,1,channel:19);Check.Equal(id,actor.Id);Check.Equal(0UL,actor.Experience);Check.Equal(0,actor.Wear.Count);
         Check.Equal((uint)template.Stats.Get("hp_max"),BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats));
         Check.Equal((uint)template.Stats.Get("mp_max"),BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats.AsSpan(4)));
-        var r=new InitialCursor(body);r.Byte(1);r.Word(1);r.Byte(0);r.Byte(0);r.Zero(16);r.Word(id);r.Qword(0);
+        var r=new InitialCursor(body);r.Byte(1);r.Word(1);r.Byte(0);r.Byte(19);r.Zero(16);r.Word(id);r.Qword(0);
         r.Dword(92);Check.Bytes(actor.Stats,r.Raw(92));r.Byte(0);r.Byte(0);r.Dword(0);
         r.Word(id);r.Byte(0);r.Dword(0);r.Dword(0);r.Byte(255);
         for(int tree=0;tree<2;tree++)
         {r.Byte(checked((byte)initial.Skills.Length));foreach(var skill in initial.Skills){r.Word(skill.Id);r.Byte(skill.Level);}}
         r.Byte(0);r.Zero(5);r.Dword(0);r.Dword(0);r.Dword(0);r.Byte(0);r.Byte(0);r.End();
     }
-    private static void AssertInitialContainer(byte[] body)
+    private static void AssertInitialCashLimits(byte[] body)
+    {
+        var r=new InitialCursor(body);uint count=r.U32();Check.True(count is >0 and <=4096);uint previous=0;
+        for(uint i=0;i<count;i++)
+        {
+            uint code=r.U32(),reset=r.U32(),remaining=r.U32();
+            Check.True(code>previous&&code<=int.MaxValue);previous=code;
+            Check.True(reset is >0 and <=int.MaxValue);Check.True(remaining is >0 and <=255);
+        }
+        r.End();
+    }
+    private static void AssertInitialContainer(byte[] body,uint coin=0,ushort personalCapacity=8)
     {
         var r=new InitialCursor(body);byte list=r.U8();
         switch(list)
@@ -666,7 +696,7 @@ internal static partial class LocalEntryHostTests
         Check.Bytes([0,0,0],index.Body);
         var mode0=await LocalEntryTests.ReadExpected(socket,0,2,sequence);Check.Equal((byte)0,mode0.Body[0]);
         var mode1=await LocalEntryTests.ReadExpected(socket,0,2,sequence);Check.Equal((byte)1,mode1.Body[0]);
-        LocalEntryTests.AssertEmptyActorBody(mode0.Body,0,id,"HOSTENTRY");
+        LocalEntryTests.AssertEmptyActorBody(mode0.Body,0,id,"HOSTENTRY",channel:19,mode0SkillStyle:255);
         AssertInitialActor(mode1.Body,id,template,initial);
         Check.Equal(92U,BinaryPrimitives.ReadUInt32LittleEndian(mode1.Body.AsSpan(31)));
         Check.Equal(checked((uint)template.Stats.Get("hp_max")),BinaryPrimitives.ReadUInt32LittleEndian(mode1.Body.AsSpan(35)));
@@ -684,7 +714,7 @@ internal static partial class LocalEntryHostTests
         var town=await LocalEntryTests.ReadExpected(socket,0,24,sequence);Check.Equal(12,town.Body.Length);
         var townReader=new InitialCursor(town.Body);townReader.Byte(38);townReader.Byte(1);townReader.Word(1);townReader.Word(id);
         townReader.Word(x);townReader.Word(y);townReader.Byte(5);townReader.Byte(3);townReader.End();
-        var bag=await LocalEntryTests.ReadExpected(socket,0,13,sequence);AssertInitialContainer(bag.Body);
+        var bag=await LocalEntryTests.ReadExpected(socket,0,13,sequence);AssertInitialContainer(bag.Body,coin:10);
         var worn=await LocalEntryTests.ReadExpected(socket,0,14,sequence);AssertEmptyWorn(worn.Body,[12,13,14,15,16,17,18,19,20,21,22,23,25,32]);
         var assetsWallet=await LocalEntryTests.ReadExpected(socket,0,53,sequence);Check.Bytes(wallet.Body,assetsWallet.Body);
         var cashLimits=await LocalEntryTests.ReadExpected(socket,0,851,sequence);AssertUnusedCashLimits(cashLimits.Body);

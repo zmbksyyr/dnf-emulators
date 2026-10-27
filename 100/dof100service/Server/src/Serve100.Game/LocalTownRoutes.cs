@@ -19,6 +19,8 @@ public interface ILocalTownRoutes
         =>AllowsNpcTransition(from,to,character.Level,destinationNpc);
     bool AllowsPosition(LocalCharacter character, LocalTownPoint point) =>
         AllowsPosition(point.Town, point.Area, character.Level, point.X, point.Y);
+    bool AllowsMovement(LocalCharacter character, LocalTownPoint point) =>
+        LocalTownRules.SameArea(LocalTownRules.Point(character), point) && AllowsPosition(character, point);
     bool AllowsTransition(LocalCharacter character, LocalTownPoint from, LocalTownPoint to) =>
         AllowsTransition(from, to, character.Level);
     bool AllowsSeriaWarp(LocalCharacter character, LocalTownPoint from, LocalTownPoint to, byte kind) => false;
@@ -29,6 +31,8 @@ public interface ILocalTownRoutes
     LocalTownPoint? RoomEntry(ushort town, byte level) => null;
     LocalTownPoint? RoomEntry(ushort town, ushort area, byte level) => RoomEntry(town, level);
     LocalTownPoint? RoomEntry(LocalCharacter character) => RoomEntry(character.Town, character.Area, character.Level);
+    LocalTownPoint? LoginRoomReturnPoint(LocalCharacter character) => IsRoom(character.Town,character.Area)
+        ||!RecordsRoomReturnFrom(character.Town,character.Area)?character.RoomReturnPoint:LocalTownRules.Point(character);
     int? DungeonGate(ushort town, ushort area) => null;
 }
 

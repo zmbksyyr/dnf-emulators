@@ -15,11 +15,13 @@ public sealed record LocalGmAuditResult(LocalGmStatus Status,uint Id,uint Count,
 /// OperationId identifies one accepted server intent and its audit; another typed //item is a new grant.</summary>
 public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog quests,Func<uint,LocalItemTemplate?> items,
     LocalGmPolicy policy,ICommandExecutor inner,Func<uint,LocalGiftSpecialProduct?>? specialItems=null,
-    Func<uint,LocalGmApcDefinition?>? apcs=null,bool delegatedCombat=false) : ICommandExecutor
+    Func<uint,LocalGmApcDefinition?>? apcs=null,bool delegatedCombat=false,Func<DateTimeOffset>? clock=null) : ICommandExecutor
 {
     public const string Source="GameMaster",Version="AuthorizedLocalGm/v1";
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
+        if(command is LocalGmWisdomSupplyCommand supply)
+            return await LocalGmWisdomSupplyExecution.ExecuteAsync(store,policy,items,supply,context,token);
         if(command is LocalGmWalletGrantCommand wallet)
             return await LocalGmWalletExecution.ExecuteAsync(store,policy,wallet,context,token);
         if(command is LocalGmCeraGrantCommand cera)
@@ -80,6 +82,7 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
             var intent=(LocalGmCommand)command;
             if(!Guid.TryParse(intent.OperationId,out Guid operationId)||operationId==Guid.Empty)
                 return Result(LocalGmStatus.Rejected,"GM command has no server intent identity");
+            string key=$"gm:{operationId:N}";
             LocalAssetGrant? grant=null;LocalQuestDefinition? quest=null;string resourceHash;
             if(request!.Operation==LocalGmOperation.Item)
             {
@@ -89,8 +92,16 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
                 if(template.TemplateId!=request.Id||!LocalItemRules.ValidTemplate(template))throw new InvalidDataException("Prepared item template is invalid");
                 byte[] seed=SHA256.HashData(Encoding.UTF8.GetBytes($"gm:{operationId:N}:{request.Id}:{template.ResourceHash}"));
                 uint quality=template.Kind==LocalItemKind.Stackable?0:1+BinaryPrimitives.ReadUInt32LittleEndian(seed)%999_999_997;
-                grant=template.PvfGiftItem || template.CashPackage || template.CashPackageReward
-                    ?LocalGiftBoxRules.Grant(template,request.Count,DateTimeOffset.UtcNow)
+                // The committed audit owns relative deadlines and quality. Replaying an
+                // intent must neither reroll them nor extend their lifetime (even after expiry).
+                if(assets.Receipts.TryGetValue(key,out var committed))
+                {
+                    var saved=JsonSerializer.Deserialize<LocalGmAuditInput>(committed.Input)?.Grant
+                        ??throw new InvalidDataException("GM item audit has no frozen grant");
+                    grant=new(template,request.Count,saved.Attributes);
+                }
+                else grant=template.PvfGiftItem || template.CashPackage || template.CashPackageReward
+                    ?LocalGiftBoxRules.Grant(template,request.Count,(clock??(()=>DateTimeOffset.UtcNow))(),quality)
                     :new(template,request.Count,new(quality,template.MaximumDurability));resourceHash=template.ResourceHash;
             }
             else
@@ -99,7 +110,6 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
                 if(quest.Id!=request.Id)throw new InvalidDataException("Prepared quest identity differs from the requested task");
                 LocalGmQuestRules.RequireBranch(character,quest);resourceHash=quest.Hash;
             }
-            string key=$"gm:{operationId:N}";
             string input=JsonSerializer.Serialize(new LocalGmAuditInput(Source,Version,account.Account,account.OwnerGuid,account.Epoch,
                 character.Id,operationId,intent.Text,request,resourceHash,grant is null?null:new(grant.Template,grant.Count,grant.Attributes)));
             if(assets.Receipts.TryGetValue(key,out var prior))
@@ -114,7 +124,8 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
                 if(prior.Result!=JsonSerializer.Serialize(expectedResult)||prior.Grants.IsDefault
                     ||request.Operation!=LocalGmOperation.Item&&!prior.Grants.IsEmpty
                     ||request.Operation==LocalGmOperation.Item&&(prior.Grants.Any(g=>g.InstanceId==Guid.Empty||g.TemplateId!=request.Id
-                        ||g.Granted==0||g.Location!=0||!LocalSharedMaterialRules.GrantSlot(grant!.Template,g.Slot))
+                        ||g.Granted==0||g.Location!=(grant!.Template.AccountCommonInventory?LocalItemRules.CommonInventoryLocation:LocalItemRules.BagLocation(grant.Template))
+                        ||!(grant.Template.AccountCommonInventory?g.Slot<LocalItemRules.CommonInventorySlotCount:LocalSharedMaterialRules.GrantSlot(grant.Template,g.Slot)))
                         ||prior.Grants.Select(g=>g.InstanceId).Distinct().Count()!=prior.Grants.Length
                         ||prior.Grants.Aggregate(0UL,(sum,g)=>checked(sum+g.Granted))!=request.Count))
                     throw new InvalidDataException("GM audit result differs from the committed intent");

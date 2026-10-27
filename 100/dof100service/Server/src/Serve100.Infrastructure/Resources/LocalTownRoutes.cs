@@ -25,6 +25,7 @@ public sealed class LocalTownRoutes : ILocalTownRoutes
     public bool AllowsPosition(ushort town, ushort area, byte level, ushort x, ushort y) =>
         _routes.AllowsPosition(town, area, level, x, y);
     public bool AllowsPosition(LocalCharacter character, LocalTownPoint point) => _routes.AllowsPosition(character, point);
+    public bool AllowsMovement(LocalCharacter character, LocalTownPoint point) => _routes.AllowsMovement(character, point);
     public bool HasNpc(LocalCharacter character, LocalQuestNpcRangeTarget target) => _routes.HasNpc(character, target);
     public bool AllowsTransition(LocalTownPoint from, LocalTownPoint to, byte level) => _routes.AllowsTransition(from, to, level);
     public bool AllowsTransition(LocalCharacter character, LocalTownPoint from, LocalTownPoint to) =>
@@ -38,6 +39,7 @@ public sealed class LocalTownRoutes : ILocalTownRoutes
     public LocalTownPoint? RoomEntry(ushort town, byte level) => _routes.RoomEntry(town, level);
     public LocalTownPoint? RoomEntry(ushort town, ushort area, byte level) => _routes.RoomEntry(town, area, level);
     public LocalTownPoint? RoomEntry(LocalCharacter character) => _routes.RoomEntry(character);
+    public LocalTownPoint? LoginRoomReturnPoint(LocalCharacter character) => _routes.LoginRoomReturnPoint(character);
     public int? DungeonGate(ushort town, ushort area) => _routes.DungeonGate(town, area);
     /// <summary>Synthetic texts exercise the same catalog parser as production.</summary>
     public static LocalTownRoutes ParseCatalog(IReadOnlyDictionary<ushort, string> townDefinitions,

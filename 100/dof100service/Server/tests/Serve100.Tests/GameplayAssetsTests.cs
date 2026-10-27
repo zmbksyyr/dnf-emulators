@@ -12,15 +12,25 @@ internal static partial class GameplayAssetsTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Gameplay complete profile and asset equality preserves rejection semantics without mutable JSON trees",CompleteEquality);
+        yield return("Gameplay unknown root JSON survives bag cargo save rollback and cold reconnect",GameplayUnknownRoot);
+        yield return("Gameplay unknown root JSON never restores removed known dictionary entries or omitted nullable state",GameplayKnownReplacement);
+        yield return("Gameplay JSON memo rechecks durable text after rollback same-length edits and oversized opaque roots",GameplayJsonMemoProof);
         yield return("Gameplay receipt JSON memo preserves legacy Unicode rollback and rejects changed durable content",ReceiptJsonIntegrity);
         yield return("Gameplay receipt JSON memo remains lossless beyond its byte budget",ReceiptJsonBudget);
         yield return("Gameplay receipt JSON append boundaries preserve durable history and detect same-length edits",ReceiptJsonAppendBoundaries);
+        yield return("Gameplay receipt schema32 preserves byte-exact history IDs leases balances and restart",ReceiptMigration);
+        yield return("Gameplay receipt schema32 SQL failure cancellation and unknown legacy observer preserve schema31",ReceiptMigrationRollback);
         yield return("Gameplay assets atomic profile wallet reward UID and exact permanent receipt restart",GrantAndReceipt);
         yield return("Gameplay assets SQL fault disposal and zero-change read preserve every fact",RollbackAndNoChange);
         yield return("Gameplay daily inventory expiry is atomic audited and stable across restart",DailyExpiry);
         yield return("Gameplay account cargo has one account owner across two characters and rejects stale owner",SharedCargo);
         yield return("Gameplay mailbox allocates attachment identity once and claims that exact instance",MailboxIdentity);
         yield return("Gameplay unknown stored asset fields survive moves and new opaque creation is rejected",OpaqueAndSplit);
+        yield return("Gameplay cargo native source-slot hint merges compatible stacks and preserves exact quantities",CargoHint);
+        yield return("Gameplay cargo explicit empty drag merges across all three containers with bounded spill and no same-container collapse",CargoDragRules);
+        yield return("Gameplay cargo explicit empty drag SQL partial identity rollback and restart",CargoDragPersistence);
+        yield return("Gameplay cargo occupied native drag selects compatible or free slot without swapping",CargoOccupiedDrag);
         yield return("Gameplay complete inventory119 projects wallet stack equipment and saved known attributes",Wire);
     }
     private static LocalItemTemplate Stack=>new(110,LocalItemKind.Stackable,57,104,ushort.MaxValue,100,0,1,1,new string('A',64));

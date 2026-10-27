@@ -33,6 +33,8 @@ public sealed record LocalItemTemplate(uint TemplateId,LocalItemKind Kind,ushort
     public bool FateCollection { get; init; }
     public bool AccountCommonInventory { get; init; }
     public bool PetConsumable { get; init; }
+    // Energy items must never be repaired as ordinary equipment.
+    public bool CharmEnergy { get; init; }
     public LocalWeaponQualification WeaponQualification { get; init; } = LocalWeaponQualification.Unknown;
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? MythologyHash {get;init;}
@@ -103,7 +105,8 @@ public static class LocalItemRules
         =>LocalMedalInventory.IsMedal(template)?LocalMedalInventory.LastSlot:template.PetConsumable?LastPetConsumableSlot:LocalEmblemRules.IsEmblem(template)?(ushort)360:checked((ushort)Math.Min(template.LastBagSlot,template.FirstBagSlot+31+assets.BagExpansion));
     public static ushort BagLastSlot(LocalItemAsset row,LocalAssetsSnapshot assets)=>LocalSharedMaterialRules.IsShared(row)?row.Slot:BagLastSlot(row.Template,assets);
     public static readonly ImmutableArray<ushort> OrdinaryWearSlots=[12,13,14,15,16,17,18,19,20,21,22,23,25,32];
-    public static bool WearSlot(LocalItemAsset item)=>item.Template.Kind==LocalItemKind.Weapon?item.Slot==12:
+    public static bool WearSlot(LocalItemAsset item)=>item.Template.Kind==LocalItemKind.Weapon
+        ?item.Slot==12||item.Slot==LocalOffhandWeaponRules.Slot&&LocalOffhandWeaponRules.LightSword(item.Template):
         item.Template.Kind==LocalItemKind.Equipment && item.Template.WornSlotIsNative && item.Slot==item.Template.WornSlot
             && item.Slot!=12 && OrdinaryWearSlots.Contains(item.Slot);
     public static bool ValidTemplate(LocalItemTemplate t)=>t.TemplateId is >0 and <uint.MaxValue
@@ -112,7 +115,7 @@ public static class LocalItemRules
         && (!(t.CashPackage || t.CashPackageReward) || t.Kind==LocalItemKind.Stackable && t.ResourceExpiration is >0 and <=int.MaxValue)
         && (!t.PvfGiftItem || t.ResourceExpiration is null or >0 and <=int.MaxValue)
         && (!t.AccountAfterFirstTrade || t.PvfGiftItem)
-        && (!t.InitialSealed || t.PvfGiftItem && t.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment)
+        && (!t.InitialSealed || t.PvfGiftItem)
         && (t.RelativeLifetimeSeconds==0 || t.PvfGiftItem && t.RelativeLifetimeSeconds<=int.MaxValue)
         && (!t.DailyDeletion || t.PvfGiftItem)
         && (!t.FatigueTimeMonthlyDeletion || t.PvfGiftItem && t.Kind==LocalItemKind.Stackable && !t.DailyDeletion && t.WeeklyDeletionDay is null)
@@ -170,7 +173,8 @@ public static class LocalItemRules
         && Bytes(a.Raw119,b.Raw119) && Bytes(a.Detail,b.Detail);
     public static bool Stack(LocalItemAsset a,LocalItemAsset b)=>a.Template.Kind==LocalItemKind.Stackable && a.Attributes==b.Attributes
         && (LocalSharedMaterialRules.TrySlot(a.Template.TemplateId,out _)?LocalSharedMaterialRules.Stack(a,b)
-            :a.Template==b.Template && Bytes(a.Raw119,b.Raw119) && Bytes(a.Detail,b.Detail));
+            :a.Template==b.Template && a.Raw119.Length==119 && b.Raw119.Length==119
+                && a.Raw119.AsSpan()[10..].SequenceEqual(b.Raw119.AsSpan()[10..]) && Bytes(a.Detail,b.Detail));
     public static bool Bytes(ImmutableArray<byte> a,ImmutableArray<byte> b)=>(a.IsDefault?[]:a).AsSpan().SequenceEqual((b.IsDefault?[]:b).AsSpan());
     public static void Validate(LocalItemAsset item,LocalAssetsSnapshot assets,bool pending=false)
     {
@@ -222,24 +226,40 @@ public static class LocalItemRules
         var all=rows.ToArray();return assets with {Weapons=all.Where(x=>x.Template.Kind==LocalItemKind.Weapon).Select(ToWeapon).ToImmutableArray(),
             Items=all.Where(x=>x.Template.Kind!=LocalItemKind.Weapon).ToImmutableArray(),LastMove=null};
     }
-    public static bool SameAssets(LocalAssetsSnapshot a,LocalAssetsSnapshot b)=>a.Gold==b.Gold && a.Coin==b.Coin && a.Cera==b.Cera
+    public static bool SameAssets(LocalAssetsSnapshot a,LocalAssetsSnapshot b)
+    {
+        if(!(a.UniqueAvatarGauge==b.UniqueAvatarGauge && a.Gold==b.Gold && a.AccountCargoGold==b.AccountCargoGold && a.Coin==b.Coin && a.Cera==b.Cera
         && SameCashPurchases(a,b) && LocalOculusGuideBindingRules.Same(a,b) && a.Premium==b.Premium && a.TreasureGauge==b.TreasureGauge
         && LocalFateExchangeRules.Same(a.Exchange,b.Exchange) && a.PendingExchange==b.PendingExchange
         && a.AccountRevision==b.AccountRevision && a.PersonalCargoCapacity==b.PersonalCargoCapacity && a.AccountCargoCapacity==b.AccountCargoCapacity
         && a.BagExpansion==b.BagExpansion
         && (ReferenceEquals(a.Receipts,b.Receipts) || a.Receipts.Count==b.Receipts.Count && a.Receipts.All(p=>b.Receipts.TryGetValue(p.Key,out var r)&&SameReceipt(p.Value,r)))
-        && All(a).Length==All(b).Length && All(a).All(x=>All(b).Any(y=>Same(x,y)));
+        ))return false;
+        // Normalize each immutable snapshot once. Recreating all weapon rows
+        // for each candidate pair amplifies every death's complete-fact checks.
+        var left=All(a);var right=All(b);
+        return left.Length==right.Length && left.All(x=>right.Any(y=>Same(x,y)));
+    }
     public static bool SameCashPurchases(LocalAssetsSnapshot a,LocalAssetsSnapshot b)=>a.CashPurchases.Count==b.CashPurchases.Count
         && a.CashPurchases.All(pair=>b.CashPurchases.TryGetValue(pair.Key,out var count)&&count==pair.Value);
     public static bool SameReceipt(LocalRewardReceipt a,LocalRewardReceipt b)=>ReferenceEquals(a,b) || a.Key==b.Key && a.Input==b.Input
         && a.Result==b.Result && a.Revision==b.Revision && a.Grants.SequenceEqual(b.Grants)
         && LocalSpecialReceiptRules.Same(a.SpecialGrants,b.SpecialGrants);
     public static bool SameProfile(LocalGameplayProfile a,LocalGameplayProfile b)
-        =>ReferenceEquals(a,b) || JsonNode.DeepEquals(JsonSerializer.SerializeToNode(a),JsonSerializer.SerializeToNode(b));
+    {
+        if(ReferenceEquals(a,b))return true;
+        // Keep full JSON value equality, including every profile extension.
+        // Read-only documents avoid allocating a mutable node per quest entry;
+        // disposal returns their temporary buffers before the next owner command.
+        using var left=JsonSerializer.SerializeToDocument(a);
+        using var right=JsonSerializer.SerializeToDocument(b);
+        return JsonElement.DeepEquals(left.RootElement,right.RootElement);
+    }
     public static bool SameQuantities(LocalAssetsSnapshot a,LocalAssetsSnapshot b)
     {
         static Dictionary<string,long> Totals(LocalAssetsSnapshot assets)=>All(assets).GroupBy(row=>JsonSerializer.Serialize(new
-            {row.Template,row.Attributes,row.Raw119,row.Detail})).ToDictionary(group=>group.Key,group=>group.Sum(row=>(long)row.Count));
+            {row.Template,row.Attributes,Raw119=row.Template.Kind==LocalItemKind.Stackable?row.Raw119.Skip(10).ToImmutableArray():row.Raw119,row.Detail}))
+            .ToDictionary(group=>group.Key,group=>group.Sum(row=>(long)row.Count));
         var left=Totals(a);var right=Totals(b);return left.Count==right.Count&&left.All(pair=>right.TryGetValue(pair.Key,out long count)&&count==pair.Value);
     }
     // The native core packs the upgrade into the low five bits of byte10.
@@ -362,7 +382,8 @@ public static class LocalAssetMutations
                 {uint take=Math.Min(left,capacity-row.Count);items[items.IndexOf(row)]=row with {Count=checked(row.Count+take)};left-=take;if(left==0)break;}
             while(left>0)
             {
-                int slot=shared?(items.Any(x=>x.Location==destination&&x.Slot==sharedSlot)?-1:sharedSlot):Enumerable.Range(first,last-first+1)
+                int slot=shared?(items.Any(x=>x.Location==destination&&x.Slot==sharedSlot)?-1:sharedSlot):
+                    (grant.Template.AccountCommonInventory?Enumerable.Range(first,last-first+1):LocalItemQuickSlots.AcquisitionSlots(grant.Template,before))
                     .FirstOrDefault(n=>items.All(x=>x.Location!=destination || x.Slot!=n),-1);
                 if(slot<0)throw new InvalidDataException(DestinationFullReason);
                 uint take=Math.Min(left,capacity);

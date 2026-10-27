@@ -6,6 +6,7 @@
 | --- | --- | --- | --- | --- |
 | ENTRY-ACCOUNT | 本地账号与频道流程 | ChannelEntry/LocalEntry/LocalEntryModule | 合成资源、真实TCP与SQLite；按交付收据记录实际执行 | NOT_OBSERVED |
 | ENTRY-CHARACTER | 名称、16个基础职业及资源支持的转职分支创建、列表、选择和退出 | LocalEntry/LocalEntryPackets | 条件拒绝、提交、回滚、断线和恢复；full逐职业/分支实际PVF建角、重新登录与进城 | NOT_OBSERVED |
+| PARTY-LEAVE | 普通城镇自身退队、洞察未开始或已结束的单成员队伍退出及重新建队 | LocalPartyLeave/LocalPartyPackets；[范围](Modules/Entry.md#主动退出自身队伍) | 原生正文边界、真实TCP包序、重复/拒绝、持久lease及玩家存档不变 | NOT_OBSERVED；进行中的挑战须先结束，不包含多人或踢人 |
 | ENTRY-DUEL-PREFLIGHT | 决斗场195选择、自由13/排位8独立频道、自动选角与大厅投影 | LocalEntry/LocalChannelCatalog/LocalDuelEntryPackets；[范围](Modules/Entry.md#决斗场选择入口) | 独立字节、真实TCP往返/重复/拒绝、旧owner、独立端点和存档位置不变 | NOT_OBSERVED；不包含匹配、对战和结算 |
 | ENTRY-AI-ARCADE | AI按钮、三档单人原生AI建房/回合/重试/退出 | LocalArcadeModule/LocalArcadeExecutor/LocalArcadeCatalog；[范围](Modules/Entry.md#单人ai决斗) | 独立字节、三档TCP、拒绝/重复/旧owner、资源解析及存档零写入 | NOT_OBSERVED；客户端委托战斗，无永久消耗和奖励，不包含玩家匹配 |
 | ENTRY-DUEL-PRACTICE | 自由/排位主大厅决斗练习、退出及重入 | LocalArcadeExecutor；[范围](Modules/Entry.md#决斗练习) | 两频道真实TCP、完整mode6房间与退出包序、重复/拒绝、任务资格隔离及存档零写入 | NOT_OBSERVED；原生本地练习，无奖励，不要求训练任务 |
@@ -18,27 +19,35 @@
 | EQUIPMENT-WEAPON-PROJECTION | 已保存普通武器的读取、外观与穿戴投影 | LocalEquippedWeapon/LocalEntry存储/LocalEntryPackets | 独立字节、升级/回滚/约束、城镇与副本TCP、替换owner和重启 | 生锈的武士刀、屠戮之刃的穿戴及物攻面板已观察；背包、在线穿脱及全部特殊效果未验收 |
 | ASSET-WEAPON-MOVE | 已保存普通武器包格9..64↔穿戴槽12，穿脱、交换与恢复 | LocalAssets/LocalAssetsPackets/LocalAssetsModule；[合同](Modules/Assets.md) | 独立请求/成功/拒绝字节、实例和opaque守恒、SQLite回滚、真实TCP、取消/未知COMMIT/发送失败和重启；实际执行见候选收据 | NOT_OBSERVED，原有武器显示观察不能代替在线穿脱验收 |
 | GAMEPLAY-ASSETS | 普通装备、完整背包、钱包与个人/账号仓库 | LocalAssets/LocalItemAssets；[合同](Modules/Assets.md) | 完整实例守恒、材料化、共同事务及恢复 | NOT_OBSERVED |
+| INVENTORY-SORT | 城镇普通背包当前分类按槽位压紧（C20参数0） | LocalInventorySort；[范围](Modules/Assets.md#普通背包排列) | 完整实例/锁/快捷栏保护、SQLite回滚、真实TCP和重复/重连；其他排序参数未接入 | UI_PENDING |
 | LEVEL-CAPSULE | 原生193按来源目标升至85/95/96/100级，保留职业与任务 | [目标等级胶囊](Modules/LevelCapsules.md) | U64成长、SQLite共同提交及恢复、完整507和重放拒绝；实际19模板中14定义接入、5拒绝，期限资格仍有效 | NOT_OBSERVED；不自动觉醒或完成任务 |
 | POTION-RECOVERY | 普通自身HP/MP药剂、异常解除和已证自身临时属性，单次扣除和持久化公共组冷却 | LocalPotion/LocalPvfPotionCatalog；[范围](Modules/Potions.md) | 独立44字节、真实SQLite回滚/重启、TCP包序与重放、实际PVF专项 | NOT_OBSERVED；双击、快捷栏、实际恢复和持续时间由用户验收 |
+| GM-PVF-ACQUISITION | 按PVF获取装备、称号、完整装扮/宠物/宠物装备及完整stk来源，包含期限与零耐久武器 | [本地GM](Modules/Gm.md) | 实际PVF的111个传送药剂与多类别TCP保存、期限重放、完整detail和schema26回滚 | NOT_OBSERVED；获取不代表对应使用/穿戴玩法全部实现 |
+| POTION-TELEPORT | 490701707瞬间移动药剂的目标资格、一次扣源、落点及10秒冷却共同提交 | [药剂](Modules/Potions.md#瞬间移动药剂) | 独立237字节、真实SQLite回滚/重读、TCP包序与重放 | NOT_OBSERVED；菜单、加载与实际落点由用户验收 |
 | APC-ITEM-28 | 8008活动人偶的C44使用准入、一次扣源和15分钟组100冷却，原生5409召唤及已授权APC参与的死亡确认 | LocalPotion；[范围与原生分析边界](Modules/Potions.md#28号活动人偶) | 实际PVF、场景拒绝、SQLite回滚/重连、授权到期与重放；真实TCP覆盖44→39→38/37及未知提交 | NOT_OBSERVED；原生内部生成分支受保护，实际出现、辅助战斗、换房与到期由用户验收 |
 | DIRECT-EXP-ITEM | 普通固定、百分比及等级表经验道具，同族111个登记模板 | LocalExperienceItem；[范围](Modules/ExperienceItems.md) | 原生44消费者、三公式、全111资源、真实SQLite回滚/重连、TCP包序与重放 | NOT_OBSERVED；城镇/副本经验条、跨级成长与快捷使用由用户验收 |
+| LEVEL-TICKET | 按PVF类型与属性识别的普通升一级券 | LocalLevelTicket；[范围](Modules/LevelTickets.md) | 原生410及完整经验/SP/TP增量回复、扣券/成长/普通外传/冷却共同事务；未知和特殊效果仍拒绝 | NOT_OBSERVED；游戏内升级、数量、外传和重登由用户验收 |
 | FATIGUE-ITEM | 有限来源疲劳恢复及按角色/模板的每日使用次数，含魔界100点秘药10164964 | LocalFatigueItem；[范围与计数显示边界](Modules/FatigueItems.md) | 实际PVF、原生507真实TCP、156边界、SQLite共同扣源/恢复/计数、回滚及重连 | NOT_OBSERVED；100点恢复、道具扣除及游戏内提示由用户验收；未接N528全量次数初始化 |
 | NPC-EQUIPMENT-REPAIR | 普通NPC单件/全部修理、基础PVF费用、金币与耐久共同保存 | LocalEquipmentRepair/LocalCommerce；[范围](Modules/Equipment.md#npc装备修理) | 独立23字节、单精度费用、目录资格、SQLite原子扣费/回滚/恢复和真实TCP；已知改造字段仅准入已核对全1倍率，不含契约/快捷或耐久消耗 | 单件护肩修理已由用户验收：扣87金币、恢复48/48、重新选角保留；全部修理及其他入口UI_PENDING |
 | EQUIPMENT-CRAFT | 标准强化、增幅、普通武器锻造和单颗宝珠附魔 | LocalEquipmentCraft/LocalEquipmentCraftCatalog；[范围](Modules/Equipment.md#标准装备打造) | 原生80/430/272、实际本版费用/概率/返还、完整实例和共同资产事务；不含升级券/保护券、净化、卡片升级或附魔师店铺 | 标准增幅及重选保存已由用户于2026-10-16验收；强化、锻造、附魔及其余UI项目仍为UI_PENDING，锻造按用户要求暂缓 |
 | INVENTORY-DISCARD | 城镇普通自由交易装备、药剂和材料的整件/指定数量丢弃 | LocalInventoryDiscard/LocalCommerce；[范围](Modules/Assets.md#普通背包丢弃) | 原生C18与完整ACK、来源UID/数量/锁/冻结资源许可、共同事务和背包同步；不含任务/特殊容器或地面扔物 | 单件护肩丢弃ACCEPTED：用户确认物品删除、重选后仍消失且无断线；堆叠指定数量和批量UI_PENDING |
-| ITEM-QUICK-SLOTS | 普通消耗品快捷格3～8、双向移动、交换/拆分合并及保存，接通药剂使用和丢弃 | LocalItemQuickSlots/LocalAssets；[范围](Modules/Assets.md#消耗品快捷栏) | 同UID完整实例、类别/锁/容量、SQL回滚/恢复、原op19/44/18组合及奖励合并 | UI_PENDING；原客户端移动拒绝已捕获，修复后的实际显示和快捷使用待用户验收 |
+| ITEM-QUICK-SLOTS | 装备/消耗品快捷格3～8、双向移动、交换/拆分合并及保存；获取先堆叠、消耗品优先空快捷格，接入原生新增分类提示 | LocalItemQuickSlots/LocalAssets；[范围](Modules/Assets.md#物品快捷栏与获取落位) | 同UID完整实例、类别/锁/容量、SQL回滚/恢复、原op19/44/18组合及奖励合并 | UI_PENDING；原客户端移动拒绝已捕获，修复后的实际显示和快捷使用待用户验收 |
+| AVATAR-COMPOUND | 普通、黄金、巨匠、稀有克隆与原生钻石装扮合成 | [合同及PVF前置条件](Modules/SpecialAssets.md#装扮合成器99) | 自动回归与原分支游戏验收 | 新发布组合UI待验收 |
+| AVATAR-ABSOLUTE | 指定套装部位与追忆合成 | [合同](Modules/SpecialAssets.md#指定套装部位合成1113与追忆合成99) | 自动回归与PVF | 新发布组合UI待验收 |
+| AVATAR-UNIQUE | 神器升级、合成与账号能量 | [合同](Modules/SpecialAssets.md#神器装扮制作1787) | 自动回归与PVF | 原生10B ACK与权威背包；按钮初始化和结果预览兼容暂不纳入 |
 | AVATAR-DYE | 单色染色剂/洗色剂购买与C490使用，保持装扮完整身份 | LocalAvatarDye；[合同](Modules/SpecialAssets.md#装扮染色) | 70商城SKU/176来源解析、grade与颜色校验、SQLite回滚/未知提交/重连和真实TCP | NOT_OBSERVED；第二颜色层非0的目标未接入 |
 | CASH-AVATAR-PERIOD | 7天、30天和永久装扮按原型号售价取得，原生重复能力块与缺省none选项 | LocalCashAvatar；[合同](Modules/Commerce.md#时装购买与固定期限) | 全量资源、一次冻结期限、混合购物车原子性、重放/重连及TCP | NOT_OBSERVED；未新增到期自动删除任务 |
 | PET-HATCH | 永久宠物蛋按PVF输出映射孵化，保留完整实例身份 | LocalPetHatch；[合同](Modules/SpecialAssets.md#宠物蛋孵化102) | 实际PVF映射、SQLite回滚、TCP包序与冷重连 | NOT_OBSERVED；喂食改名另行接入 |
 | SPECIAL-ASSETS | 时装、宠物和宠物装备的完整实例移动与投影 | LocalSpecialAssets；[合同](Modules/SpecialAssets.md) | 独立原生详情、事务序号、真实SQLite/TCP与重载 | NOT_OBSERVED |
-| COMMERCE | NPC购买、销售、普通分解、CERA与已核实金币购物车、优惠券26/79/80、账号周/月及角色日/永久限购；完整礼盒、装扮、宠物及容量服务 | LocalCommerce；[合同](Modules/Commerce.md) | 费用、优惠券、限购及完整产物共同提交；资源、SQLite回滚、真实TCP、重放与冷重连 | NOT_OBSERVED；具体支持边界见模块文档，未宣称全部商城功能完成 |
-| GIFT-BOX-USE | PVF固定510、自选与随机160；普通/时装/宠物/宠物装备/钱包混合奖励，材料、冷却、限次及完整期限；未闭合改造和服务效果仍拒绝 | LocalGiftBoxRules/LocalPvfGiftBoxCatalog；[合同与全库边界](Modules/Commerce.md#pvf-固定礼盒与普通自选礼盒) | 独立协议、真实TCP、SQLite回滚/重连、随机抽前资格和容量预检、全礼盒索引资源矩阵 | NOT_OBSERVED；资源工厂覆盖不等于所有盒子或客户端已验收 |
+| COMMERCE | NPC金币/静态材料及共用栏货币购买、角色/账号日周月永久限购、销售、普通分解、CERA与已核实金币购物车、优惠券26/79/80；完整礼盒、装扮、宠物及容量服务 | LocalCommerce；[合同](Modules/Commerce.md) | 费用、优惠券、限购及完整产物共同提交；资源、SQLite回滚、真实TCP、重放与冷重连 | NOT_OBSERVED；具体支持边界见模块文档，未宣称全部商城功能完成 |
+| GIFT-BOX-USE | PVF固定510、自选与随机160；普通/时装/宠物/宠物装备/钱包混合奖励，冷却、限次及完整期限；装备获取标记及禁分解限制；售价与NPC购买材料不重复收取；未闭合改造和契约服务仍拒绝 | LocalGiftBoxRules/LocalPvfGiftBoxCatalog；[合同与全库边界](Modules/Commerce.md#pvf-固定礼盒与普通自选礼盒) | 独立协议、真实TCP、SQLite回滚/重连、随机抽前资格和容量预检、全礼盒候选矩阵与真实装备盒 | NOT_OBSERVED；资源工厂覆盖不等于所有盒子或客户端已验收 |
 | PLAYER-MAIL | 同账号跨角色寄信、邮费/额度/资格、邮箱展示/管理/未读、附件自动合堆 | LocalPlayerMail/LocalMailbox；[合同](Modules/Mailbox.md) | 双角色共同事务、历史ID与UID、独立协议/真实TCP、回滚、重连和未知COMMIT恢复 | NOT_OBSERVED；由用户验收寄信、分页、提示和领取 |
 | ASSET-CARRY-CAPACITY | 普通背包重量/携带金币上限、金币4亿至12亿付费扩充、开放格位、三阶段商城扩容 | LocalAssetCarrying/LocalGoldExpansion/LocalInventoryExpansion；[资产](Modules/Assets.md)、[商城](Modules/Commerce.md) | 普通业务入口与SQL复验、旧超限可减量、schema7保留、扩容费用与容量共同提交 | NOT_OBSERVED；由用户验收金币扩充按钮/额度、扩容后格位、余额及重连 |
 | MAGIC-SEAL-UNSEAL | 城镇金币解除魔法封印、PVF词条池和费用、明确临时抽取策略1 | LocalMagicSeal/LocalPvfMagicSealCatalog；[装备](Modules/Equipment.md#魔法封印解除) | 对应资源、字段、SQLite原子扣费/回滚/恢复及TCP393用例；卷轴与再次改造未接入 | NOT_OBSERVED；由用户验收解封窗口、词条、费用与重连 |
 | SKILLS-QUESTS | 普通SP与TP强化技能、快捷栏、城镇与空闲决斗大厅普通自动加点、有限任务/成长及当前副本已完成战斗目标领取 | LocalSkills/LocalQuests；[技能](Modules/Skills.md)、[任务](Modules/Quests.md) | 实际资源、最终资格、材料与奖励事务、永久领取收据；大厅及副本用例覆盖场景限制、回滚、真实TCP和重连 | NOT_OBSERVED；道场专用训练见QUEST-DUEL-TRAINING行 |
 | QUEST-PAST | 17级起按当前等级完成过去主线1422/1449；保留已有答案、不补发奖励 | [任务范围与本服政策](Modules/Quests.md#完成过去的任务) | 独立协议字段、资源资格、SQLite回滚/恢复和真实TCP状态刷新 | NOT_OBSERVED；确认后任务刷新及重连由用户验收 |
 | QUEST-DPL-TICKETS | 频道券完成现存6225～6229；觉醒上篇券完成6413、技能效果及领悟者卷轴，保留二觉阶段 | [完成券兼容范围](Modules/Quests.md#任务完成券) | 原生130候选投影、实际PVF、资格/重复拒绝、SQLite扣券与卷轴共同提交/回滚/重连 | NOT_OBSERVED；旧强者之路8725/8726资源缺失，不包含该活动恢复或专属频道玩法 |
+| QUEST-EPISODE-ACCEPT | 事件分类6225～6229按前置普通接取；精确旧资源6413兼容缺失前置后接取 | [普通接受资格](Modules/Quests.md#目录与接受资格) | 实际PVF、等级/阶段/互斥/顺序拒绝、SQLite接取回滚/重复/重连；不提前发奖或完成目标 | NOT_OBSERVED；普通接取不等于完成券资格，副本流程另行验收 |
 | QUEST-DUEL-DIALOGUE | 无双大厅爱莎2670、风铃2671/2675对话确认与领奖 | LocalQuestDuelDialogue/LocalQuests；[范围](Modules/Quests.md) | 实际PVF目标及NPC区域、真实TCP、错误场景拒绝、SQLite回滚、领取防重和重连 | NOT_OBSERVED；不包含后续连续技、对练胜利或秘籍任务 |
 | QUEST-DUEL-TRAINING | 风云崛起2672～2674：临时道场技能、连续技12/13、训练80/81/82、秘籍及终点2TP | [任务合同与本服政策](Modules/Quests.md#风云崛起第35步)、LocalDuelTrainingSkills/LocalArcade | 精确PVF、独立字节、真实TCP、SQLite共同提交/回滚/重连、永久奖励防重 | NOT_OBSERVED；用户验收三步实际训练和领奖，复制角色选择不属于本次实现 |
 | ADVANCEMENT-CORE | 首次转职1880、未觉醒普通分支更换777、三阶段觉醒奖励、100级U64经验、资源技能授予与三觉NPC城镇往返；四轮武斗大会、两种三觉脚本终点；印章按A21参考算法读取本版世界/独立表 | [任务](Modules/Quests.md)、[技能](Modules/Skills.md)、[副本](Modules/Dungeon.md)、[城镇](Modules/Town.md) | 实际16职业/63路线、技能304分支阶段组合；大会领奖/回城、脚本终结及印章叠加拾取的事务/TCP回归（A21适配，不证明官方100抽样一致），实际PVF与Host启动恢复；不代表完整任务链游戏内已通关 | NOT_OBSERVED |
@@ -47,6 +56,10 @@
 | QUEST-MAINLINE-QUESTION | 85级阵营问答3868/3869的五个答案分支及3875后继入口 | LocalQuestQuestions/LocalQuestQuestionModule；[规则](Modules/Quests.md#85级阵营问答) | 独立六字节33、Host分流、五种选择的SQLite事务/回滚/重连/领取防重及实际PVF分支 | NOT_OBSERVED；问答菜单、取消和后续剧情由用户验收 |
 | QUEST-NPC-RANGE-3162 | 接取「接受考验」、靠近当前场景诺顿后保存到达、正常领取解锁3163 | LocalQuestTownRange/LocalQuestCatalog/TownRouteCatalog；[范围](Modules/Quests.md#3162的npc范围条件) | 独立33向量、闭区间与阶段资格、实际PVF绑定、SQLite失败回滚及重连防重 | NOT_OBSERVED；任务文字与NPC13条件存在原资源错配，接取与完成画面由用户验收 |
 | DUNGEON-REVIVAL | 疲劳、全普通房间数据、自身死亡、复活币和真实回城确认 | LocalDungeon/LocalRevival；[合同](Modules/Revival.md) | 共同扣费、独立字节、实际十秒时钟、真实TCP恢复 | NOT_OBSERVED |
+| DUNGEON-STORM-LANE | 风暴航路132条普通及12条隐藏路线、近期7条避重、固定难度与脚本清场 | LocalStormLane/LocalDungeonCatalog；[合同](Modules/StormLane.md) | 合成资源、实际PVF、SQLite回滚/重复/冷读及真实TCP普利昂清场/结算/翻牌/返回 | NOT_OBSERVED；物品爆率未调整 |
+| DUNGEON-RUBY-CURSE | 红玉普通60层及11条隐藏路线、跳层／隐藏返回、持久进度、宝箱累计与每周5箱选择领取、红玉匣合成、既有开箱、无板退出与禁复活币 | LocalRubyCurse/LocalRubyRoutes/LocalRubyTreasure/LocalRubyCompound；[合同](Modules/RubyCurse.md)、[协议](Protocols/RubyCurse.md) | 实际PVF611定义与完整奖池、SQLite回滚/未知提交/重放/冷读及真实TCP合成领取 | NOT_OBSERVED；怪物物品爆率及原箱内权重未调整；合成抽样、周界及选路明确为本服政策，称号抽取未新增 |
+| DUNGEON-WISDOM | 智慧的引导普通／冒险准入、门票与疲劳、柱内分组及演出初始化、末阶段出货、单件碎片／引导石、通关退出和阶段依赖 | LocalWisdom/LocalDungeonCatalog；[合同](Modules/Wisdom.md)、[协议](Protocols/Dungeon.md) | 实际PVF32种分组、独立协议向量、SQLite回滚／重放／冷读、普通／授权GM真实TCP及提前破柱拒绝 | NOT_OBSERVED；使用用户选定旧兼容抽样，原生概率未还原；40／30／30测试开关默认关闭；多人、愿望单及SSR史诗关联待实现 |
+| DUNGEON-ABADDON | 无相冥渊五狱资格、绑定／首次疲劳、固定逐层与结算邮件、专属用时结果窗、原生计时事件／失败回城、三色完成记录、第4狱传送和免费复活 | LocalAbaddon/LocalDungeonCatalog；[合同](Modules/Abaddon.md)、[协议](Protocols/Abaddon.md) | 合成资源、只读PVF、SQLite失败／重放／冷读及真实TCP专项 | NOT_OBSERVED；精确HP加时、冷却与增益由客户端执行；物品爆率／原生概率还原暂停，前四层装备选择未新增 |
 | DUNGEON-SKY-QUEST | 西海岸gate185的3163/3164龙人之塔；完成3167后的人偶玄关和石巨人塔普通图及3168..3171任务地图、对应AIC生成与同伴参与击杀 | LocalDungeonCatalog/LocalDungeon/LocalDungeonPackets；[范围](Modules/Dungeon.md#天空之城当前主线入口) | 实际PVF、资格复验、真实TCP、独立类别5字节及不重复疲劳 | NOT_OBSERVED；当前任务入图、同行与清图由用户验收 |
 | QUEST-MAINLINE-CLOSURE | 主线依赖子任务3511/3817/3759/3832、混合前置父任务3492/3494，以及12122通讯器使用与飞艇会面 | LocalQuestChildNpcRanges/LocalQuestMixedDungeonParents/LocalCommunicator；[任务规则](Modules/Quests.md#米娅通讯器与主线12122) | 实际PVF资源、独立507字节、SQLite原子提交/回滚/收据/重连与Host发送失败 | NOT_OBSERVED；逐段剧情与通讯器使用由用户验收 |
 | DUNGEON-MAINLINE | 按epic任务目的地及实际城镇入口准备后续主线普通／任务迷宫，普通迷宫按PVF开关选择难度，补齐明确进行中选择器的普通mission收集入口并保留任务资格；100级经验和掉落池、地图敌友APC、已接入电影及NPC范围目标 | LocalMainlineDungeonCatalog/LocalDungeon/LocalProgression；[范围与缺口](Modules/Dungeon.md#后续主线资源目录) | 资源目录与失败分支、独立APC/经验字节、SQLite回滚/重放/重连；实际PVF覆盖报告明确列出未准备迷宫 | NOT_OBSERVED；地图开放不表示全部剧情机制完成，特殊任务与缺失资源仍拒绝；经验需要配套资源兼容工具 |
@@ -71,3 +84,7 @@
 新任务包括修复、小扩展、客户端已有功能补齐与新玩法，登记功能ID、依赖、状态owner、协议/规则依据、成功与拒绝条件、代码/测试入口及实际报告。状态使用PROPOSED、EVIDENCE_PENDING、READY、IMPLEMENTING、AUTO_VERIFIED、UI_PENDING、ACCEPTED或BLOCKED。实验性合入与正式启用分开。
 
 公共测试与外部兼容的具体执行身份见上传交付收据；实际公开发布和远端CI未执行。
+
+- 稀有装扮镶孔、克隆升级券与装扮分解的范围及限制见[特殊资产](Modules/SpecialAssets.md)。新发布组合的自动验证与客户端UI验收分别记录。
+
+- 装扮属性调整箱451：高级/稀有/神器三个级别及当前PVF的9个同名来源，按目标自身可选属性表原子扣箱并保存，保留完整装扮实例；见[特殊资产](Modules/SpecialAssets.md#装扮属性调整箱451)。原开发版本已通过用户游戏测试；新上游组合的界面验收尚未执行。

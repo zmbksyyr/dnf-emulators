@@ -19,11 +19,20 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public LocalBattlePassDefinition? BattlePass {get;private set;}
     public LocalBattlePassSchedule BattlePassSchedule {get;init;}=LocalBattlePassSchedule.Disabled;
     public ImmutableArray<LocalItemTemplate> BattlePassRewardTemplates {get;private set;}=[];
+    private LocalPetCareCatalog? _petCare;
+    public LocalPetCareCatalog PetCare=>_petCare??=new(_resources);
+    private LocalPetRenameCatalog? _petRenames;
+    public LocalPetRenameCatalog PetRenames=>_petRenames??=new(_resources);
+    public int PreparePetRenames(IEnumerable<uint> existing)=>PetRenames.Prepare(_cash.Values.Where(o=>o.PetTemplate is not null).Select(o=>o.TemplateId).Concat(GiftTemplateIds).Concat(existing));
     private LocalPetHatchCatalog? _petHatches;
     public LocalPetHatchCatalog PetHatches=>_petHatches??=new(_resources);
     public int PreparePetHatches(IEnumerable<uint> existing)=>PetHatches.Prepare(_cash.Values.Where(o=>o.PetTemplate is not null).Select(o=>o.TemplateId)
         .Concat(GiftTemplateIds)
         .Concat(BattlePassRewardTemplates.Select(t=>t.TemplateId)).Concat(GiftSpecialTemplateIds).Concat(existing));
+    private LocalPvfAvatarAbilityChangeCatalog? _avatarAbilityChanges;
+    public LocalPvfAvatarAbilityChangeCatalog AvatarAbilityChanges=>_avatarAbilityChanges??=new(_resources);
+    public void PrepareAvatarAbilityChanges(IEnumerable<uint> roots,LocalPvfItemTemplates? items=null)
+    {AvatarAbilityChanges.Prepare(roots);items?.RegisterGiftTemplates(AvatarAbilityChanges.SourceTemplates);}
     private LocalAvatarDyeCatalog? _avatarDyes;
     public LocalAvatarDyeCatalog AvatarDyes=>_avatarDyes??=new(_resources);
     public void PrepareDyes(IEnumerable<uint> roots,LocalPvfItemTemplates? items=null)
@@ -34,8 +43,9 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public IReadOnlyDictionary<uint,LocalCashPurchasePolicy> CashPurchasePolicies {get;private set;}=ImmutableDictionary<uint,LocalCashPurchasePolicy>.Empty;
     public IReadOnlyDictionary<uint,uint> CharacterCashPurchaseLimits {get;private set;}=ImmutableDictionary<uint,uint>.Empty;
     public IReadOnlyDictionary<uint,LocalCashPurchasePolicy> CharacterCashPurchasePolicies {get;private set;}=ImmutableDictionary<uint,LocalCashPurchasePolicy>.Empty;
-    public ImmutableArray<uint> TemplateIds=>_npc.Values.Concat(_dungeonNpc.Values).SelectMany(o=>o.Materials.Select(m=>m.TemplateId).Append(o.TemplateId)).Concat(_cash.Values.Where(o=>o.TargetBagExpansion==0 && o.TargetPersonalCargoCapacity==0 && o.TargetAccountCargoCapacity==0 && o.TargetAvatarExpansion==0 && o.NameTag is null && !o.RevivalCoins && o.PetTemplate is null && o.BattlePass is null).Select(o=>o.TemplateId))
+    public ImmutableArray<uint> TemplateIds=>_npc.Values.Concat(_dungeonNpc.Values).SelectMany(o=>o.Materials.Select(m=>m.TemplateId).Append(o.TemplateId)).Concat(_cash.Values.Where(o=>o.TargetBagExpansion==0 && o.TargetPersonalCargoCapacity==0 && o.TargetAccountCargoCapacity==0 && o.TargetAvatarExpansion==0 && o.NameTag is null && !o.RevivalCoins && o.PetTemplate is null && o.Premium is null && o.BattlePass is null && o.SkillStyle is null).Select(o=>o.TemplateId))
         .Concat(_packages.Values.SelectMany(package=>package.Contents.Select(r=>r.Template.TemplateId)))
+        .Concat(SeriaExchange is {} seria?new[]{seria.Product.TemplateId,seria.Material.TemplateId}:Array.Empty<uint>())
         .Concat(GiftTemplateIds)
         .Concat(_cash.Values.SelectMany(offer=>offer.BonusItems.Select(bonus=>bonus.TemplateId)))
         .Concat(_disassembly.Values.SelectMany(r=>r.Additional.Append(r.Cube).Append(r.Expanded).Where(id=>id!=0))).Distinct().ToImmutableArray();
@@ -65,21 +75,41 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
                     // Validate the closed shop grammar even when no product is supported.
                     try{LocalPvfNpcShopCatalog.ParseProducts(script,0);}catch(InvalidDataException){continue;}
                     _dungeonShops.Add((1000,shop));
+                    var purchases=new Dictionary<uint,LocalNpcOffer?>();
+                    var purchaseTemplates=new Dictionary<uint,LocalItemTemplate>();
                     for(byte job=0;job<16;job++)
                         foreach(long id in LocalPvfNpcShopCatalog.ParseProducts(script,job))
                         {
                             try
                             {
-                                bool equipment=_resources.TryResolve("equipment",id) is {};
-                                string definition=_resources.Text(_resources.Resolve(equipment?"equipment":"stackable",id));
-                                var offer=LocalPvfNpcShopCatalog.DungeonOffer((uint)id,definition,equipment);
+                                uint item=(uint)id;
+                                if(!purchases.TryGetValue(item,out var offer))
+                                {
+                                    try
+                                    {
+                                        bool equipment=_resources.TryResolve("equipment",id) is {};
+                                        string definition=_resources.Text(_resources.Resolve(equipment?"equipment":"stackable",id));
+                                        offer=LocalPvfNpcShopCatalog.DungeonOffer(item,definition,equipment);
+                                        if(offer.Materials.Length==0)offer=UpgradeNpcPurchase(offer,purchaseTemplates);
+                                    }
+                                    catch(InvalidDataException){offer=ReadNpcPurchase(item,purchaseTemplates);}
+                                    purchases.Add(item,offer);
+                                }
+                                if(offer is null)continue;
                                 foreach(var material in offer.Materials)
                                     if(_resources.TryResolve("equipment",material.TemplateId) is not null || _resources.TryResolve("stackable",material.TemplateId) is null)
                                         throw new InvalidDataException("Dungeon shop purchase material is not stackable");
                                 _dungeonNpc[(1000,shop,job,(uint)id)]=offer;supported.Add((uint)id);
                                 foreach(var material in offer.Materials)supported.Add(material.TemplateId);
                             }
-                            catch(InvalidDataException){/* Unsupported products remain unavailable without relaxing merchant placement. */}
+                            catch(InvalidDataException ex)
+                            {
+                                if(!purchases.ContainsKey((uint)id))
+                                {
+                                    purchases.Add((uint)id,null);
+                                    _npcProductGaps.Add(new(1000,shop,(uint)id,_resources.Resolve("itemshop",shop),ex.Message));
+                                }
+                            }
                         }
                 }
         }
@@ -92,6 +122,9 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         }
         foreach(var offer in cashCatalog.Coins())_cash.Add(offer.Commodity,offer);
         foreach(var offer in cashCatalog.PetEggs())_cash.Add(offer.Commodity,offer);
+        foreach(var offer in LocalPremiumCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
+        foreach(var offer in LocalCharacterSlotCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
+        foreach(var offer in LocalSkillStyleCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
         var pass=LocalBattlePassCatalog.Prepare(_resources,BattlePassSchedule);BattlePass=pass.Definition;
         foreach(var offer in pass.Offers)_cash.Add(offer.Commodity,offer);
         var passTemplates=ImmutableArray.CreateBuilder<LocalItemTemplate>();
@@ -179,6 +212,11 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         bool equipment=_resources.TryResolve("equipment",id) is {};string text=_resources.Text(_resources.Resolve(equipment?"equipment":"stackable",id));
         if(equipment)PrepareEquipmentRepair(id,_resources.Resolve("equipment",id),text);
         double raw=CommerceResourceTexts.ItemValue(text);
+        // Intact stackable items without monetary fields have a native zero sale
+        // value (for example the account-bound avatar binder). Do not change
+        // ItemValue's missing-price result used by purchase validation.
+        if(!equipment && CommerceResourceTexts.Section(text,"value").Trim().Length==0
+            && CommerceResourceTexts.Section(text,"price").Trim().Length==0)raw=0;
         if(raw<0 || raw>uint.MaxValue || raw!=Math.Truncate(raw) || CommerceResourceTexts.Number(text,"not for sale")!=0 || CommerceResourceTexts.Number(text,"cannot sell")!=0)return;
         long value=(long)raw;if(equipment)
         {var rates=CommerceResourceTexts.Numbers(CommerceResourceTexts.Section(_resources.Text("equipment/pricetable.tbl"),"rate"));if(rates.Length==0 || rates[0] is <=0 or >1000 || rates[0]!=Math.Truncate(rates[0]))throw new InvalidDataException("Equipment sell rate invalid");_sale[id]=(uint)Math.Max(1,checked(value*(long)rates[0])/1000);

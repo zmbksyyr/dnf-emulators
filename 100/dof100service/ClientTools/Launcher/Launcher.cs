@@ -10,7 +10,7 @@ internal static partial class Program
 {
  static string Client="", Project="", LogPath="";
  static string? NativePartyServerReadyFile;
- static bool LocalGmCommands,NativePartyNotices;
+ static bool LocalGmCommands,NativePartyNotices,NativeTownProfile140;
  static bool UnwrappedPvf, ServerVerified, CompanionEnabled;
  static bool ResourcePathsExternal=ResourcePathOwnership.DefaultExternallyManaged;
  static long DiagnosticStartedTicks;
@@ -252,6 +252,7 @@ internal static partial class Program
   Client=Path.GetFullPath(client.GetProperty("directory").GetString()??"",Project);
   LocalGmCommands=client.TryGetProperty("localGmCommands",out var gm)&&gm.ValueKind==JsonValueKind.True;
   NativePartyNotices=NativePartyNoticeCompatibility.ReadConfigured(client);
+  NativeTownProfile140=NativePartyNoticeCompatibility.ReadTownProfileConfigured(client);
   NativePartyServerReadyFile=NativePartyNoticeCompatibility.ReadServerReadyFile(client,Project,Client);
   if(!Directory.Exists(Client))throw new Exception("客户端目录不存在："+Client);
   // The validated native TCLS stubs have fixed field lengths for this local profile.
@@ -269,7 +270,7 @@ internal static partial class Program
   // be the final readiness check.
   if(ServerVerified)Log("Serve100 startup handoff already verified; skipped duplicate status probe");
   else if(RunServerController("startup-check --fast --start")!=0)throw new Exception("服务端未能就绪，请查看启动日志。");
-  NativePartyNoticeCompatibility.ValidateReadyFile(Project,NativePartyNotices,NativePartyServerReadyFile);
+  NativePartyNoticeCompatibility.ValidateReadyFile(Project,NativePartyNotices,NativePartyServerReadyFile,NativeTownProfile140);
  }
  static int RunServerController(string command){
   var start=new ProcessStartInfo(Path.Combine(Project,"runtime","bin","Serve100.exe"),command){WorkingDirectory=Project,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
@@ -308,7 +309,7 @@ internal static partial class Program
    foreach(var site in GameCalls)if(Read(target.Handle,target.Base+site.Rva,5)?.SequenceEqual(RelativeCall(site.Rva,site.OriginalTarget))!=true)throw new Exception("游戏协议入口版本不匹配。");
    long notice=target.Base+0x3A41E4F;var noticeOriginal=Convert.FromHexString("E85C47EE00");
    if(Read(target.Handle,notice,5)?.SequenceEqual(noticeOriginal)!=true)throw new Exception("频道通知入口版本不匹配。");
-   (string Code,int Target)[] sources={(Stubs.CipherDecode,0x4FAF960),(Stubs.CipherEncode,0x4FAF960),(Stubs.NameResponse,0x3A41C50),(Stubs.TownByte,0x5078B10),(Stubs.SceneRaw71,0x5078CC0),(Stubs.ActorRaw16,0x5078CC0),(Stubs.Experience32,0x5078CA0),(Stubs.RouteResult,0x4FD0F70),(Stubs.LocalOutgoingRoute,0)};var blocks=new long[sources.Length];
+   (string Code,int Target)[] sources={(Stubs.CipherDecode,0x4FAF960),(Stubs.CipherEncode,0x4FAF960),(Stubs.NameResponse,0x3A41C50),(Stubs.TownByte,0x5078B10),(NativeTownProfile140?Stubs.SceneRaw140:Stubs.SceneRaw71,0x5078CC0),(Stubs.ActorRaw16,0x5078CC0),(Stubs.Experience32,0x5078CA0),(Stubs.RouteResult,0x4FD0F70),(Stubs.LocalOutgoingRoute,0)};var blocks=new long[sources.Length];
    for(int i=0;i<sources.Length;i++){
     var code=Bind(Convert.FromHexString(sources[i].Code),0x1111111111111111,target.Base+sources[i].Target);
     for(long at=target.Base+0x15000000;at<target.Base+0x70000000;at+=0x10000){blocks[i]=VirtualAllocEx(target.Handle,(IntPtr)at,(nuint)code.Length,0x3000,0x04).ToInt64();if(blocks[i]!=0)break;}
@@ -323,6 +324,7 @@ internal static partial class Program
    }
    Log("LOCAL_TELEMETRY_1928_SUPPRESSED: queue items drained and freed; no frame begun;1715 heartbeat and other opcodes preserved");
    target.GameCodec=true;Log("Local game codec, opcode mappings, actor formats and bidirectional local message routing applied");
+   Log("NATIVE_TOWN_PROFILE: bytes="+(NativeTownProfile140?140:71));
   }catch(Exception original){
    try{foreach(var change in changed){WriteCode(target.Handle,change.At,change.Old);if(Read(target.Handle,change.At,change.Old.Length)?.SequenceEqual(change.Old)!=true)throw new IOException("协议补丁回滚复验失败。");}}
    catch(Exception rollback){

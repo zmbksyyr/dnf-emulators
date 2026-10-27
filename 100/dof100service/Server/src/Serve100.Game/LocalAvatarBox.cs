@@ -31,7 +31,7 @@ public static class LocalAvatarBoxRules
             || source.Attributes.ExpiresAt is {} expiry && expiry<=now.ToUnixTimeSeconds()
             || source.Template.ResourceExpiration is {} end && end<=now.ToUnixTimeSeconds()
             || character.Level<source.Template.MinimumLevel || character.Job>=16 || (source.Template.UsableJobs&(1<<character.Job))==0
-            || command.Slot<source.Template.FirstBagSlot || command.Slot>LocalItemRules.BagLastSlot(source,before))
+            || !LocalItemQuickSlots.OpenInventory(source,before))
             throw new InvalidDataException("Avatar box source, expiry or character is unavailable");
         if(command.Choices.IsDefaultOrEmpty || command.Choices.Length>255 || command.Choices.Any(c=>c is null)
             || command.Choices.Select(c=>c.TemplateId).Distinct().Count()!=command.Choices.Length || definition.SelectionCount is <0 or >255)

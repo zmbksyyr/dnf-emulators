@@ -13,6 +13,7 @@ public sealed record LocalEquipmentView(byte Slot,uint TemplateId,uint QualitySe
     public byte[] LinkedRaw { get; init; } = [];
     public byte[] AvatarSockets { get; init; } = [];
     public byte[] AvatarColors { get; init; } = [];
+    public int AvatarLifetimeSeconds { get; init; }
 }
 
 public static class LocalEquipmentPackets
@@ -21,7 +22,7 @@ public static class LocalEquipmentPackets
     private static void Validate(LocalEquipmentView row,bool creature)
     {
         if(row.TemplateId is 0 or uint.MaxValue || (row.QualitySeed==0 || !creature && row.QualitySeed>=999999999)
-            || (creature?row.Slot!=26:row.Slot is >32 or 24 or 26 or 30 or 31) || row.Raw119 is not {Length:119}
+            || (creature?row.Slot is not (26 or 33):row.Slot is >32 or 26 or 30 or 31) || row.Raw119 is not {Length:119}
             || row.LinkedTemplateId==uint.MaxValue || row.LinkedRaw is null || row.LinkedRaw.Length>30
             || row.AvatarSockets is null || row.AvatarSockets.Length>30 || row.AvatarColors is null || row.AvatarColors.Length>4
             || row.Slot>11 && (row.AvatarSockets.Length!=0 || row.AvatarColors.Length!=0)
@@ -42,11 +43,11 @@ public static class LocalEquipmentPackets
         Validate(row);return ActorRowBody(row,null);
     }
     // 033EDEBF -> CreateData+28 -> object+1308: type26 adds signed remaining seconds.
-    public static byte[] ActorCreature(LocalCreatureView pet)
+    public static byte[] ActorCreature(LocalCreatureView pet,byte slot=26)
     {
         _=LocalSpecialAssetsPackets.Creatures([pet]);
         byte[] raw=pet.Core119??new byte[119];
-        var row=new LocalEquipmentView(26,pet.TemplateId,pet.NativeSerial,0,raw);
+        var row=new LocalEquipmentView(slot,pet.TemplateId,pet.NativeSerial,0,raw);
         if(pet.RemainingSeconds< -1)throw new ProtocolException("Invalid creature remaining lifetime");
         Validate(row,true);return ActorRowBody(row,unchecked((uint)pet.RemainingSeconds));
     }
@@ -55,7 +56,7 @@ public static class LocalEquipmentPackets
         byte[] raw=row.Raw119;
         uint U32(int at)=>BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(at,4));
         ushort U16(int at)=>BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(at,2));
-        var w=new PacketWriter(160).U8(row.Slot).U32(row.TemplateId).U32(row.QualitySeed)
+        var w=new PacketWriter(160).U8(row.Slot).U32(row.TemplateId).U32(row.Slot<=11?unchecked((uint)row.AvatarLifetimeSeconds):row.QualitySeed)
             .U8(row.Reinforcement).U16(row.Durability).U32(row.LinkedTemplateId);
         if(row.LinkedTemplateId>0 && row.Slot==9)w.Block(row.LinkedRaw);
         w.U32(U32(14)).U8(raw[18]).U8(row.AmplificationType).U16(row.AmplificationValue);

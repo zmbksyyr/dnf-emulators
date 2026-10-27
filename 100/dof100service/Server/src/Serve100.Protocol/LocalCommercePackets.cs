@@ -38,7 +38,7 @@ public static class LocalCommercePackets
     {
         if(body.Length<6 || body.Length>2305)throw new ProtocolException("Gift use length is invalid");
         ushort slot=BinaryPrimitives.ReadUInt16LittleEndian(body);uint opens=BinaryPrimitives.ReadUInt32LittleEndian(body[2..]);
-        if(slot is <65 or >120 || opens!=1)throw new ProtocolException("Gift use source or open count is invalid");
+        if(slot is not (>=3 and <=8 or >=65 and <=120) || opens!=1)throw new ProtocolException("Gift use source or open count is invalid");
         // Native40954E0 has no category or selection tail for booster/random use.
         if(body.Length==6)return new(slot,opens,0,0,true,[]);
         if(body.Length<14 || body[^1]!=0)throw new ProtocolException("Gift selection header or conditional tail is invalid");
@@ -75,7 +75,7 @@ public static class LocalCommercePackets
         if(body.Length<14 || body.Length>1030 || (body.Length-10)%4!=0 || body[^2]!=0 || body[^1]!=0)
             throw new ProtocolException("Selection box requires complete ordinary item choices and zero attribute/tail fields");
         var r=new PacketReader(body);ushort slot=r.U16();uint opens=r.U32();byte category=r.U8(),subcategory=r.U8();
-        if(slot is <65 or >120 || opens!=1)throw new ProtocolException("Selection box slot or open count is invalid");
+        if(slot is not (>=3 and <=8 or >=65 and <=120) || opens!=1)throw new ProtocolException("Selection box slot or open count is invalid");
         var items=new uint[(body.Length-10)/4];var unique=new HashSet<uint>();
         for(int i=0;i<items.Length;i++)
         {
@@ -92,10 +92,16 @@ public static class LocalCommercePackets
         foreach(var reward in rewards)writer.U32(reward.TemplateId).U32(reward.QuantityOrSeed).U8(0).U8(reward.AttachType);
         return writer.Bytes();
     }
+    public static byte[] CargoStageGiftOpened(ushort slot)
+    {
+        if(slot is not (>=3 and <=8 or >=65 and <=120))throw new ProtocolException("Cargo stage gift source slot is invalid");
+        // Native033C8355 accepts zero result rows; capacity is sent in N13.
+        return new PacketWriter().U8(1).U8(0).U32(490709682).U16(slot).U32(1).U32(0).U16(0).Bytes();
+    }
     public static LocalGiftBoxRequest ReadGiftBoxOpen(ReadOnlySpan<byte> body)
     {
         var reader=new PacketReader(body);ushort slot=reader.U16();byte count=reader.U8();
-        if(slot is <65 or >120 || body.Length!=3+5*count)throw new ProtocolException("Gift box slot or choice length is invalid");
+        if(slot is not (>=3 and <=8 or >=65 and <=120) || body.Length!=3+5*count)throw new ProtocolException("Gift box slot or choice length is invalid");
         var choices=new LocalGiftBoxChoice[count];var ids=new HashSet<uint>();
         for(int i=0;i<count;i++)
         {
@@ -108,7 +114,7 @@ public static class LocalCommercePackets
     public static ushort ReadCashPackageOpen(ReadOnlySpan<byte> body)
     {
         var reader=new PacketReader(body);ushort slot=reader.U16();byte selections=reader.U8();
-        if(slot is <65 or >120 || selections!=0)throw new ProtocolException("Fixed cash package requires a bag slot and no selections");
+        if(slot is not (>=3 and <=8 or >=65 and <=120) || selections!=0)throw new ProtocolException("Fixed cash package requires a bag slot and no selections");
         reader.End();return slot;
     }
     public static byte[] CashPackageOpened(ushort slot)=>new PacketWriter().U8(1).U16(slot).Bytes();
@@ -126,7 +132,9 @@ public static class LocalCommercePackets
         for(int i=0;i<rows.Length;i++)
         {
             byte list=r.U8();ushort slot=r.U16();uint count=r.U32(),checksum=r.U32(),expected=unchecked(((uint)list+slot+count)*2);
-            if(list!=0 || slot is <3 or >344 || count==0 || !keys.Add((list,slot)) || checksum!=expected && checksum!=unchecked(expected+1))
+            // The native cube/soul warehouse uses fixed slots in the same main
+            // inventory; gaps and other containers remain outside sale requests.
+            if(list!=0 || slot is not (>=3 and <=344 or >=363 and <=374) || count==0 || !keys.Add((list,slot)) || checksum!=expected && checksum!=unchecked(expected+1))
                 throw new ProtocolException("Sale source/count/checksum is invalid");
             rows[i]=new(list,slot,count,checksum);
         }
@@ -167,7 +175,7 @@ public static class LocalCommercePackets
             uint item=BinaryPrimitives.ReadUInt32LittleEndian(row[3..]);
             if(item is 0 or uint.MaxValue)throw new ProtocolException("Cash commodity is invalid");
             uint coupon=BinaryPrimitives.ReadUInt32LittleEndian(row[9..]);ushort slot=BinaryPrimitives.ReadUInt16LittleEndian(row[13..]);
-            if(coupon==uint.MaxValue || coupon==0&&slot!=0 || coupon!=0&&(row[0]!=0||slot is <65 or >120))
+            if(coupon==uint.MaxValue || coupon==0&&slot!=0 || coupon!=0&&(row[0]!=0||slot is not (>=3 and <=8 or >=65 and <=120)))
                 throw new ProtocolException("Cash coupon identity or source slot is invalid");
             items[i]=new(item,row[0],row[1],row[2]){CouponTemplate=coupon,CouponSlot=slot};
         }

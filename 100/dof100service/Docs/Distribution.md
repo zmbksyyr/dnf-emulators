@@ -18,7 +18,7 @@ Git源码分发包含代码、文档、入口和三个配套资源，不包含Sc
 
 分发时提供完整ZIP，不能只拿EXE；config/local.json和runtime不会从源码运行目录复制。当前本地发布工具仍先核对清单列出的四个运行输入，再随Data目录复制到发布输出，包含用户自行提供的Script.pvf；`IncludedInGit=false` 只限定Git跟踪，不改变本地程序包复制行为。按输出README使用“一键启动.bat”启动两端，或使用start-server.bat、stop-server.bat独立启停服务端。
 
-首次一键启动选择含 DNF.exe 的完整客户端目录，静态兼容检查通过后原子保存 config/client.local.json；路径失效重新选择，`-SelectClient` 主动更换，`-ClientDirectory` 显式指定，`-CheckOnly` 只检查和保存目录。正式启动先核对身份并关闭所选客户端目录的残留进程，正常关闭本包上次服务端及占用所需本地端口的已核对旧 Serve100 服务端，再探测端口可用性；未知占用不自动结束。等待新进程、启动时间、RunId、Host 路径/哈希和端口就绪匹配后才调用配套客户端工具。客户端 UAC 取消或启动失败保留服务端供重试。Release 不打开抓包窗口，服务端内建诊断日志继续记录。真实客户端界面与游戏流程由用户验收。
+首次一键启动选择含 DNF.exe 的完整客户端目录，静态兼容检查通过后原子保存 config/client.local.json；路径失效重新选择，`-SelectClient` 主动更换，`-ClientDirectory` 显式指定，`-CheckOnly` 只检查和保存目录。正式启动先核对身份并关闭所选客户端目录的残留进程，正常关闭本包上次服务端及占用所需本地端口的已核对旧 Serve100 服务端，再探测端口可用性；未知占用不自动结束。等待新进程、启动时间、RunId、Host 路径/哈希和端口就绪匹配后，要求就绪记录的 NativePartyNotices 为布尔 true，并将该实际值写入启动桥的 client.nativePartyNotices，再调用配套客户端工具。缺失、false 或非布尔值均在启动游戏前拒绝。客户端 UAC 取消或启动失败保留服务端供重试。Release 不打开抓包窗口，服务端内建诊断日志继续记录。真实客户端界面与游戏流程由用户验收。
 
 本地程序包与 `git archive` 源码ZIP的资源范围不同：后者不含PVF，运行或发布前按[Setup](Setup.md)自行提供并校验。此前四资源交接包属于历史范围，本次Git调整未更改那些包。
 
@@ -26,6 +26,17 @@ Git源码分发包含代码、文档、入口和三个配套资源，不包含Sc
 
 发布后先在独立目录验证实际启动、停止、数据库和端口，再配置匹配客户端验UI。当前程序没有--help/--version快捷运行入口；运行方法由README说明，使用已有--root/--request-stop等参数。其他平台未做本轮运行验收。
 
-启动编排专项可从仓库根使用 Windows PowerShell 5.1 执行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tool\Test-ReleaseStartup.ps1`。该测试使用独立合成客户端文件和服务端进程，覆盖选择与取消、目录复用、并发启动拒绝、旧就绪记录拒绝、正常重启与启动失败，不启动真实游戏。发布后的真实工具另运行 `ClientTools/ResourceCompatibility/DNF100ResourceLauncher.exe --self-test`；`一键启动.bat -CheckOnly` 可核对真实客户端兼容性，但不代表游戏界面已验收。
+一键启动在资源就绪后按本次游戏 PID、启动时间及完整路径建立隐藏退出监视，再加载插件。游戏退出后，监视器经启动锁串行核对原服务端 RunId、PID、启动时间及路径，沿正常停服入口等待保存和日志排空；服务端被替换或已退出时，旧监视器自行退出，不向新会话发送关闭请求。监视状态及失败原因记录在 `runtime/game-session.json`；独立 `start-server.bat` 不绑定游戏生命周期。`runtime/game-start.lock` 通过持有句柄的 DeleteOnClose 在成功、失败及进程退出时删除；日志 `.retention/*.lock` 保留为空占位文件，停服释放句柄即可重新使用，不按文件存在判定占用。
+
+启动编排专项可从仓库根使用 Windows PowerShell 5.1 执行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tool\Test-ReleaseStartup.ps1`。该测试使用独立合成客户端文件和服务端进程，覆盖选择与取消、目录复用、并发启动拒绝、旧就绪记录拒绝、游戏退出后的自动停服与再次启动、旧监视器回收、进程身份拒绝及启动失败，不启动真实游戏。发布后的真实工具另运行 `ClientTools/ResourceCompatibility/DNF100ResourceLauncher.exe --self-test`；`一键启动.bat -CheckOnly` 可核对真实客户端兼容性，但不代表游戏界面已验收。
 
 发布目录保留第三方许可和依赖metadata；源码来源/整仓许可状态见LICENSE_STATUS与THIRD_PARTY_NOTICES。PUBLISH成功不等于已推送、部署、UI通过或授权完成。正式发布应附实际被测提交与DLL哈希，源码后续变化重新生成测试身份。
+
+启动记录采用同目录临时文件和原子替换。读取程序未共享删除权限时，Windows错误32、33或1175可在2秒内重试；持续占用、只读或其他失败保留原记录并报告具体路径与错误码，不通过删掉原文件再写入来规避。Tool/Test-ReleaseJson.ps1在Windows PowerShell 5.1下验证真实读取占用解除、限时失败、原文保留及临时清理。
+
+退出监视从已核对身份并保留句柄的游戏进程读取退出码，随会话记录GameExit.ExitCode、Hex和ObservedUtc保存；退出码是诊断依据，不能单独证明退出原因。
+
+发布ZIP统一使用正斜杠作为目录分隔符。
+该规则与release-manifest.json中的Path一致。
+Windows PowerShell 5.1可运行Tool/Test-ReleaseArchive.ps1验证。
+验证覆盖中文路径、完整内容及已有归档保护。

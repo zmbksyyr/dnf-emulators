@@ -5,10 +5,16 @@ namespace Serve100.Host;
 
 internal static class LocalDungeonFlow
 {
+    private static byte WisdomDropType(LocalDungeonDefinition definition)=>definition.WisdomReward?.Pool switch
+    {3=>6,2=>3,0 or 1=>0,_=>throw new ProtocolException("Wisdom presentation has no frozen reward")};
     public static async ValueTask<RouteResult> SendAsync(WirePacket packet,LocalDungeonOutcome outcome,RouteContext context,CancellationToken token)
     {
         var selected=outcome.Account.Selected ?? throw new ProtocolException("Dungeon result has no character");
         var actor=LocalEntryModule.View(selected);
+        if(outcome.Run.Gate==LocalRubyCurse.Gate&&outcome.Assets is {} rubyAssets
+            &&outcome.Result is LocalDungeonStatus.SelectorOpened or LocalDungeonStatus.EntryStarted)
+            foreach(var projection in LocalRubyProjection.Packets(rubyAssets,outcome.Run))
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,projection.Opcode,packet.Sequence,projection.Body),token);
         await context.RecordResultAsync("LocalDungeon"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
         {outcome.Reason,outcome.Rejection,outcome.Run.Phase,outcome.Run.Gate,Character=selected.Id,Dungeon=outcome.Run.Definition?.Id,
             Map=outcome.Run.Scene?.MapId,outcome.Run.InCinematicLayer,outcome.Run.TransitionMode,
@@ -30,15 +36,24 @@ internal static class LocalDungeonFlow
             }
             else if(packet.Opcode==15)await Reply(15,LocalEntryPackets.Failure(4));
             else if(packet.Opcode==45)await Reply(45,[0,4,0]);
-            else throw new ProtocolException("Loading completion rejected: "+outcome.Reason);
+            else if(packet.Opcode!=191)throw new ProtocolException("Loading completion rejected: "+outcome.Reason);
             return new("LocalDungeonRejected",outcome.Reason);
         }
         switch(outcome.Result)
         {
+            case LocalDungeonStatus.SceneControl:
+                await Notice(170,LocalDungeonPackets.SceneControl(actor.Id,outcome.SceneControlState));break;
             case LocalDungeonStatus.SelectorAcknowledged:
                 await Reply(15,LocalEntryPackets.Ack());break;
             case LocalDungeonStatus.SelectorOpened:
                 await Reply(15,LocalEntryPackets.Ack());
+                // Town recovery retires the previous dungeon's solo N9 party.
+                // The native map-card entry handler requires the local member
+                // to be leader (04D83347 -> 03F9B0B0), before it sends C16.
+                // Rebind this accepted selector's one known current character;
+                // Oculus retains its own party through SelectorAcknowledged.
+                if(context.NativePartyNotices)await Notice(9,LocalActorProjection.ActorDisplayAdd(context,actor,true));
+                if(outcome.Run.Gate==LocalAbaddonRules.Gate)await AbaddonAsync(context,packet.Sequence,token);
                 await Notice(36,LocalEntryPackets.Fatigue(actor));
                 // Keep the PVF challenge row native-selectable. The client
                 // must receive the ordinary permission bit so its native
@@ -63,6 +78,8 @@ internal static class LocalDungeonFlow
                 await Reply(45,LocalEntryPackets.Ack());
                 if(outcome.Oculus is {Layout:not null} roomParty)
                     await Notice(1770,LocalOculusModule.Rooms(roomParty,outcome.Run));
+                if(dungeon.Id==LocalWisdomRules.Dungeon&&outcome.Run.CreateCurrentRoom)
+                    await Notice(1774,LocalDungeonPackets.WisdomPreparedDrop(WisdomDropType(dungeon)));
                 await Notice(29,LocalDungeonPackets.Start(new(dungeon.Id,dungeon.MazeIndex,dungeon.BossX,dungeon.BossY,next.X,next.Y,next.MapId,outcome.Run.Seed,
                     next.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase}).ToArray(),LocalDungeonNavigation.SceneActorBase(outcome.Run),outcome.Run.CreateCurrentRoom)
                     {Companions=next.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),TransitionMode=outcome.Run.TransitionMode}));
@@ -116,13 +133,13 @@ internal static class LocalDungeonFlow
                 Wisdom=definition.Id==LocalWisdomRules.Dungeon,HellType=definition.WisdomReward?.Pool switch {3=>6,2=>3,_=>(byte)0}};
         // The ordinary town N9 removes/replaces its self party. Oculus already
         // owns a real type6 party, which must survive through native loading.
-        if(outcome.Oculus is null)await Notice(9,LocalEntryPackets.ActorDisplayRemove(actor,context.NativePartyNotices));
+        if(outcome.Oculus is null)await Notice(9,LocalActorProjection.ActorDisplayRemove(context,actor,context.NativePartyNotices));
         if(acknowledgeEntry)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,16,sequence,
             LocalDungeonPackets.EntryAccepted(actor.Id)),token);
         if(definition.Id==LocalWisdomRules.Dungeon&&outcome.Assets is {} assets)await Notice(13,LocalAssetsModule.BagPacket(assets));
         await Notice(5,LocalDungeonPackets.Permissions([definition.Id]));
-        await Notice(2,LocalEntryPackets.Mode0(actor));
-        await Notice(2,LocalEntryPackets.Mode1(actor));
+        await Notice(2,LocalActorProjection.Mode0(context,actor));
+        await Notice(2,LocalActorProjection.Mode1(context,actor));
         if(definition.Tournament is not null)
         {
             await Notice(372,LocalTournamentModule.Information(outcome.Run));
@@ -136,14 +153,26 @@ internal static class LocalDungeonFlow
             if(outcome.Oculus is {Layout:not null} layoutParty)
                 await Notice(1770,LocalOculusModule.Rooms(layoutParty,outcome.Run));
             await Notice(28,LocalDungeonPackets.Info(run));
+            if(definition.Id==LocalWisdomRules.Dungeon)
+                await Notice(1774,LocalDungeonPackets.WisdomPreparedDrop(WisdomDropType(definition)));
             await Notice(29,LocalDungeonPackets.Start(run));
         }
         await Notice(36,LocalEntryPackets.Fatigue(actor));
-        await Notice(2,LocalEntryPackets.Mode1(actor,full:true));
-        if(outcome.Oculus is null)await Notice(9,LocalEntryPackets.ActorDisplayAdd(actor,context.NativePartyNotices));
+        await Notice(2,LocalActorProjection.Mode1(context,actor,full:true));
+        if(outcome.Oculus is null)await Notice(9,LocalActorProjection.ActorDisplayAdd(context,actor,context.NativePartyNotices));
         await Notice(120,LocalEntryPackets.TownScene());
         if(outcome.Oculus is {} party)await Notice(1771,LocalOculusModule.RunningState(party));
         if(outcome.OculusEntryCounts is {} counts)await Notice(1769,LocalOculusModule.EntryCounters(counts));
         ValueTask Notice(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
+    }
+    private static async ValueTask AbaddonAsync(RouteContext context,ushort sequence,CancellationToken token)
+    {
+        var result=await context.Session.SubmitAsync(new LocalAbaddonViewCommand(),token);
+        var view=result.Outcome as LocalAbaddonViewOutcome??throw new ProtocolException("Abaddon account view is absent");
+        var account=context.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+        var rows=view.Characters.Select(row=>new LocalAbaddonWireCharacter(account.Characters.Single(c=>c.Id==row.Character).StorageSlot,
+            row.Name,row.Floors,row.Registered,row.Charged,row.Rewarded)).ToArray();
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1722,sequence,LocalAbaddonPackets.First(rows)),token);
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1772,sequence,LocalAbaddonPackets.Second(rows)),token);
     }
 }

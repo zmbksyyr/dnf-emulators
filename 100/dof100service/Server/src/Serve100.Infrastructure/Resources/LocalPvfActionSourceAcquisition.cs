@@ -10,9 +10,10 @@ internal static class LocalPvfActionSourceAcquisition
     {
         "name","explain","explain detail","flavor text","grade","rarity","usable job","/usable job",
         "attach type","minimum level","stack limit","usable period","expiration date","daily delete item","weekly delete item",
-        "icon","icon mark","move wav","stackable type","action type","/action type","use action packet",
+        "icon","icon mark","field image","move wav","stackable type","action type","/action type","use action packet",
         "action usable place","/action usable place","need material","/need material","daily purchase limit","purchase limit","/purchase limit",
-        "string data","/string data","int data","/int data","stackable action limit indexes","/stackable action limit indexes","cool time","cooltime group"
+        "string data","/string data","int data","/int data","stackable action limit indexes","/stackable action limit indexes","cool time","cooltime group",
+        "item category","/item category","price","value"
     };
 
     internal static bool RequireMetadata(GiftResourceScript script)
@@ -21,14 +22,21 @@ internal static class LocalPvfActionSourceAcquisition
         bool candidate=script.Fields.Any(field=>field.Name=="action type"
             &&Regex.IsMatch(field.Value,@"^`\[(?:open creature skin slot|change avatar)\]`(?:\s|$)",RegexOptions.CultureInvariant));
         if(!candidate)return false;
-        if(script.Fields.Any(field=>!Fields.Contains(field.Name)))
-            throw new InvalidDataException("Action source has unsupported acquisition metadata");
+        if(script.Fields.FirstOrDefault(field=>!Fields.Contains(field.Name)) is {} unsupported)
+            throw new InvalidDataException("Action source has unsupported acquisition metadata: "+unsupported.Name);
         if(script.Fields.GroupBy(field=>field.Name,StringComparer.Ordinal).Any(group=>group.Key!="int data"&&group.Count()!=1))
             throw new InvalidDataException("Action source has duplicated metadata");
+        foreach(string field in new[]{"price","value"})
+            if(script.Fields.Any(f=>f.Name==field)
+                &&!uint.TryParse(script.Section(field),NumberStyles.None,CultureInfo.InvariantCulture,out _))
+                throw new InvalidDataException("Action source monetary metadata must be an unsigned integer: "+field);
         string action=Block(script,"action type",true);
         bool skin=action=="`[open creature skin slot]`";
         var conversion=Regex.Match(action,@"^`\[change avatar\]`\s+(.+)$",RegexOptions.CultureInvariant|RegexOptions.Singleline);
         if(!skin&&!conversion.Success)throw new InvalidDataException("Action source parameters are incomplete");
+        string category=Block(script,"item category");
+        if(category.Length!=0&&(!skin||category!="`event`"))
+            throw new InvalidDataException("Action source item category is outside the verified event-ticket metadata");
         if(script.Section("stackable type")!=(skin?"`[etc]` 1":"`[etc]` 0"))
             throw new InvalidDataException("Action source requires its complete native stackable type");
 
@@ -51,7 +59,7 @@ internal static class LocalPvfActionSourceAcquisition
             {
                 int[] indexes=SignedList(limits);
                 if(indexes.Any(value=>value<=0)||indexes.Distinct().Count()!=indexes.Length
-                    ||!indexes.Order().SequenceEqual(Enumerable.Range(0,values.Length/4).Select(index=>values[index*4]).Order()))
+                    ||!Enumerable.Range(0,values.Length/4).Select(index=>values[index*4]).ToHashSet().IsSupersetOf(indexes))
                     throw new InvalidDataException("Avatar conversion source action indexes do not match its conversion rows");
             }
             string strings=Block(script,"string data");

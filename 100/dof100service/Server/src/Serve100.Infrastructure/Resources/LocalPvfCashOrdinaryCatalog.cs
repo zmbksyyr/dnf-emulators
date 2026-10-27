@@ -40,6 +40,7 @@ internal static class LocalPvfCashOrdinaryCatalog
                     &&!mileage.Contains(sku)&&!returning.Contains(sku)&&!returning.Contains(Number(8));
                 if(sku is 0 or uint.MaxValue||!seen.Add(sku))throw new InvalidDataException("Ordinary cash SKU is invalid or duplicated");
                 if(existing.Contains(sku))continue;
+                if(id==LocalCharacterSlots.TemplateId)continue; // Native account service, never a bag fallback.
                 var originalPrices=Enumerable.Range(0,discounts.Length/2).Where(i=>discounts[i*2]==sku).ToArray();
                 if(id is 0 or uint.MaxValue||count is 0 or >ushort.MaxValue||price is 0 or >int.MaxValue
                     ||Number(4)!=0||Number(5)!=0||Number(7)>2||Number(8)!=0&&!capsule
@@ -65,7 +66,7 @@ internal static class LocalPvfCashOrdinaryCatalog
                     LocalPvfNpcSourcePurchaseMetadata.RequireCashAcquisition(script);
                     // This directory also contains immediate slot/vault services. A material
                     // with verified NPC exchange metadata is a separate intact bag source.
-                    if(section=="item etc"&&id is not (2660239 or 490704493 or 490709218)
+                    if(section=="item etc"&&id is not (490704493 or 490709218)
                         && !avatarSource&&!actionSource
                         &&!(type=="`[material]` 0"&&script.Fields.Any(field=>field.Name is "daily purchase limit" or "purchase limit")))continue;
                     template=LocalPvfGiftItemTemplates.Parse(id,false,text,resources.Hash(path));

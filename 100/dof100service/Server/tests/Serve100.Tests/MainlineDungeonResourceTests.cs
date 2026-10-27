@@ -163,6 +163,33 @@ internal static partial class MainlineDungeonResourceTests
         Check.True(catalog.Issues.Any(i=>i.Dungeon==16&&i.Reason.Contains("selector",StringComparison.Ordinal)));
         return Task.CompletedTask;
     }
+    private static Task ParentHint()
+    {
+        var quests=new Quests();var child=quests.Rows[101];
+        var parent=child with {Id=102,Kind=LocalQuestKind.QuestClear,Subtype=2,Data=[103,101],Children=[103,101],Hash=new('B',64)};
+        quests.Rows[102]=parent;quests.Rows[103]=child with {Id=103,Parent=102,Hash=new('C',64)};
+        quests.Rows[101]=child with {Parent=102};
+        var c=Character(quests);c=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with
+            {Active=c.Gameplay.Quests.Active.Add(102,new(parent.Hash,[1],ImmutableHashSet<string>.Empty)),
+             Cleared=c.Gameplay.Quests.Cleared.Add(103,1)}}};
+        var catalog=Catalog(quests,"[minimum required level]\n21\n[basis level]\n23\n"+Maze(200,101));
+        Check.Equal((byte)0,catalog.Get(20,14,c,102,[101,102])!.MazeIndex);
+        Check.True(catalog.Get(20,14,c,102,[102]) is null,"A parent hint cannot accept its child");
+        var absent=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.Remove(101)}}};
+        Check.True(catalog.Get(20,14,absent,102,[101,102]) is null);
+        var unordered=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.Remove(103)}}};
+        Check.True(catalog.Get(20,14,unordered,102,[101,102]) is null);
+        var stale=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.SetItem(101,
+            c.Gameplay.Quests.Active[101] with {ObjectiveHash=new('D',64)})}}};
+        Check.True(catalog.Get(20,14,stale,102,[101,102]) is null);
+        quests.Rows[101]=child;
+        Check.True(Catalog(quests,"[minimum required level]\n21\n[basis level]\n23\n"+Maze(200,101)).Get(20,14,c,102,[101,102]) is null,
+            "A parent hint does not fall back to an unrelated accepted quest");
+        quests.Rows[101]=child with {Parent=102};
+        var blocked=Catalog(quests,readMap:id=>id==201?throw new InvalidDataException("missing child room"):Room);
+        Check.Throws<InvalidDataException>(()=>blocked.Get(20,14,c,102,[101,102]));
+        return Task.CompletedTask;
+    }
     private static Task Failures()
     {
         var entryOnly=LocalDungeonCatalog.ParseDefinition(14,Dungeon+"[use fatigue only start dungeon]\n8\n[/use fatigue only start dungeon]\n",_=>Room,_=>true,0,true)!;
@@ -234,6 +261,26 @@ internal static partial class MainlineDungeonResourceTests
         var towns=new LocalTownRoutes(resources);MainlineNpcRangeTests.ActualResources(quests,towns);
         MainlineChildNpcRangeTests.ActualResources(quests,towns);
         var catalog=new LocalDungeonCatalog(resources,quests);var definitions=catalog.PreparedDefinitions();
+        var noire=definitions.Single(d=>d.Id==239&&d.MazeIndex==2);
+        var noireRoom=noire.Rooms.Single(r=>r.MapId==70168);
+        Check.True(LocalNoireCinematic.SharedLayer(noire,noireRoom));Check.True(LocalNoireCinematic.Quest(quests.Get(3275)!));
+        Check.Equal(1,noireRoom.CinematicDestroys.Length);Check.Equal(426U,noireRoom.CinematicDestroys[0].Movie);
+        Check.Equal((byte)0,noireRoom.CinematicDestroys[0].Index);Check.True(noireRoom.CinematicDestroys[0].TriggerIndex is null);
+        var guardQuest=quests.Get(3265)!;
+        Check.Equal(LocalQuestKind.ClearMap,guardQuest.Kind);Check.True(guardQuest.Data.SequenceEqual(new[]{70174}));
+        var guardDungeon=definitions.Single(d=>d.Id==154&&d.QuestConnections.Contains(3265));
+        var guardRoom=guardDungeon.Rooms.Single(r=>r.X==1&&r.Y==0);
+        Check.Equal(70138U,guardRoom.MapId);Check.True(guardRoom.MapAliases.SetEquals(new uint[]{70172,70173,70174}));
+        var guardActor=TownRouteCatalogTests.Character(49,3264);
+        guardActor=guardActor with {Gameplay=guardActor.Gameplay with {Initialized=true,Quests=guardActor.Gameplay.Quests with
+            {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(3265,new(guardQuest.Hash,[1],ImmutableHashSet<string>.Empty))}}};
+        var guardOwner=Guid.NewGuid();var guardAssets=new LocalAssetsSnapshot(guardOwner,1,guardActor.Id,guardActor.Revision,[]);
+        var guardRun=new LocalDungeonState(guardOwner,1,guardActor.Id,LocalDungeonPhase.Ready,5,[154],guardDungeon){Room=guardRoom,RunId=Guid.NewGuid()};
+        Check.Equal(1U,LocalDungeonCombatRules.AdvanceRoom(guardActor,guardAssets,guardRun,guardDungeon.Start,quests).Gameplay.Quests.Active[3265].Remaining[0]);
+        var guardCleared=LocalDungeonCombatRules.AdvanceRoom(guardActor,guardAssets,guardRun,guardRoom,quests);
+        Check.Equal(0U,guardCleared.Gameplay.Quests.Active[3265].Remaining[0]);
+        Check.Equal(1,guardCleared.Gameplay.Quests.Active[3265].Receipts.Count);
+        Check.Equal(1,LocalDungeonCombatRules.AdvanceRoom(guardCleared,guardAssets,guardRun,guardRoom,quests).Gameplay.Quests.Active[3265].Receipts.Count);
         QuestDungeonCompletionTests.MixedActualResources(quests,catalog);
         ActualOrdinaryDifficultyEntry(resources,quests,catalog,definitions);
         ActualMissionCollectionEntry(quests,catalog,definitions);

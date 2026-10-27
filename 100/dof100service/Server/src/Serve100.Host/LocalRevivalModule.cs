@@ -47,9 +47,14 @@ public static class LocalRevivalModule
                     Direction=point.Direction,AreaState=0};
             // Real C2S35 is the native teardown barrier. Construct every body
             // before writing, and keep the complete restoration contiguous.
-            (ushort Opcode,byte[] Body)[] bodies=[(2,LocalEntryPackets.Mode0(actor)),(2,LocalEntryPackets.Mode1(actor)),
-                ..LocalAssetsModule.GameplayPackets(assets,context.CashPurchaseLimits,outcome.Account.Selected,context.CharacterCashPurchaseLimits,context.CashPurchasePolicies,context.CharacterCashPurchasePolicies),(2,LocalEntryPackets.Mode1(actor,true)),
-                ..LocalSpecialAssetsModule.BuildProjection(outcome.Account.Selected!,assets),
+            // Ordinary entry projects a one-member N9 party for the dungeon.
+            // Retire it after scene teardown; Oculus owns its lobby party.
+            bool removeSoloParty=context.NativePartyNotices
+                &&context.Session.Snapshot.Get<LocalChannelState>()?.Kind!=LocalChannelKind.Oculus;
+            (ushort Opcode,byte[] Body)[] bodies=[(2,LocalActorProjection.Mode0(context,actor)),(2,LocalActorProjection.Mode1(context,actor)),
+                ..(removeSoloParty?new (ushort,byte[])[]{(9,LocalActorProjection.ActorDisplayRemove(context,actor,true))}:[]),
+                ..LocalAssetsModule.GameplayPackets(assets,context.CashPurchaseLimits,outcome.Account.Selected,context.CharacterCashPurchaseLimits,context.CashPurchasePolicies,context.CharacterCashPurchasePolicies),(2,LocalActorProjection.Mode1(context,actor,true)),
+                ..LocalSpecialAssetsModule.BuildProjection(outcome.Account.Selected!,assets,context.PetNames),
                 ..LocalCommerceModule.MailboxProjection(outcome.Account,announceUnread:false),
                 (19,LocalSkillsModule.SkillsBody(outcome.Account.Selected!)),
                 ..(quests is null?Array.Empty<(ushort,byte[])>():LocalQuestsModule.ProjectionPackets(outcome.Account.Selected!,assets,quests)),
@@ -99,7 +104,7 @@ public static class LocalRevivalModule
         if(outcome.Result==LocalRevivalStatus.Dead)await Notice(32,LocalRevivalPackets.State(character.Id,false));
         else if(outcome.Result==LocalRevivalStatus.Revived)
         {
-            await Reply(41,LocalRevivalPackets.Accepted(character.Id));
+            if(opcode==41)await Reply(41,LocalRevivalPackets.Accepted(character.Id));
             await Notice(32,LocalRevivalPackets.State(character.Id,true));
             await Notice(14,LocalRevivalPackets.Coin(checked((uint)outcome.Assets!.Coin)));
             if(outcome.Oculus is {} party)await Notice(1771,LocalOculusModule.RunningState(party));

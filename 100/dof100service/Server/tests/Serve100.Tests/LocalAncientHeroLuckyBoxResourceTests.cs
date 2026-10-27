@@ -25,12 +25,17 @@ internal static class LocalAncientHeroLuckyBoxResourceTests
             +"[treasure gage info]\n`grade b` 10 `grade a` 10 `grade s` 10 `grade ss` 10\n[/treasure gage info]\n[treasure gage max]\n1000\n"
             +"[multi open bonus multiply count]\n2\n[limited item random]\n21 1 250 1 22 1 750 1\n[/limited item random]\n";
     }
-    private static LocalPvfAncientHeroLuckyBoxCatalog Catalog(string? configuration=null,string reward=Reward)
+    private static LocalPvfAncientHeroLuckyBoxCatalog Catalog(string? configuration=null,string reward=Reward,bool commerceRoots=false)
     {
         var texts=new Dictionary<string,string>{{"source",Source},{"reward",reward},{"limited1",Reward},{"limited2",Reward},
             {LocalPvfAncientHeroLuckyBoxCatalog.ConfigurationPath,configuration??Configuration()}};
-        return new(new CommerceResourceTexts(texts,new Dictionary<string,IReadOnlyDictionary<long,string>>
-            {{"stackable",new Dictionary<long,string>{{490708135,"source"},{20,"reward"},{21,"limited1"},{22,"limited2"}}}}));
+        var index=new Dictionary<long,string>{{490708135,"source"},{20,"reward"},{21,"limited1"},{22,"limited2"}};
+        if(commerceRoots)
+        {
+            texts["ordinary"]="[stackable type]\n`[material]` 0\n[stackable type]\n`[quest]` 0\n";
+            foreach(int id in Enumerable.Range(1000,5000))index[id]="ordinary";
+        }
+        return new(new CommerceResourceTexts(texts,new Dictionary<string,IReadOnlyDictionary<long,string>>{{"stackable",index}}));
     }
     private static Task Complete()
     {
@@ -40,7 +45,10 @@ internal static class LocalAncientHeroLuckyBoxResourceTests
         Check.Equal(8,row.Rewards.Sum(x=>x.Value.Length));Check.Equal(2u,row.Rewards[1][0].Count);Check.Equal(3u,row.Rewards[1][1].Count);
         Check.Equal(1u,row.Rewards[1][1].Flag);Check.Equal(1000u,row.LimitedRewards.Aggregate(0u,(sum,x)=>sum+x.Weight));
         Check.Equal(2u,row.MultiOpenMultiplier);Check.Equal(1000u,row.TreasureGaugeMaximum);Check.Equal(10u,row.TreasureGaugeIncrements[4]);
-        Check.Equal(1,catalog.Prepare([490708135]));Check.Equal(4,catalog.Templates.Count());return Task.CompletedTask;
+        Check.Equal(1,catalog.Prepare([490708135]));Check.Equal(4,catalog.Templates.Count());
+        var mixed=Catalog(commerceRoots:true);
+        Check.Equal(1,mixed.Prepare(Enumerable.Range(1000,5000).Select(id=>(uint)id).Append(490708135u)));
+        Check.Equal(4,mixed.Templates.Count());Check.Equal(0,mixed.Unavailable.Count());return Task.CompletedTask;
     }
     private static Task Rejects()
     {

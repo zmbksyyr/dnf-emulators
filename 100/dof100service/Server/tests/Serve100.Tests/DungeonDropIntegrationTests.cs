@@ -23,6 +23,7 @@ internal static partial class DungeonDropIntegrationTests
     {
         yield return("Dungeon burst of 40 deaths retains 1600 historical receipts and drains complete TCP replies",DeathBurst);
         yield return("Dungeon burst of 40 deaths retains 2458 large historical receipts and drains complete TCP replies",DeathBurstLargeHistory);
+        yield return("Dungeon burst of 40 deaths with 3349 receipts 2905 quests and 70 assets drains complete TCP replies",DeathBurstRichProfile);
         yield return("Native APC summon TCP consumes C44 then confirms FFFF death once with rewards and rejects unbound actor",()=>SummonDeathTcp());
         yield return("Native APC summon unknown COMMIT keeps durable debit but publishes no source or success callback",()=>SummonDeathTcp(true));
         yield return("Dungeon synthetic TCP death rollback frozen equipment gold pickup replay packet order and reconnect",DeathAndPickup);
@@ -66,7 +67,7 @@ internal static partial class DungeonDropIntegrationTests
         await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);
         byte[] itemDeath=Death(402,id),goldDeath=Death(403,id);
         var before=f.Account;long revision=f.Character.Revision;
-        Sql(f.Database,"CREATE TRIGGER synthetic_drop_death_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic death failure'); END;");
+        Sql(f.Database,"CREATE TRIGGER synthetic_drop_death_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic death failure'); END;");
         await LocalEntryTests.Send(socket,39,itemDeath,20);
         Check.Bytes([0,0x92,1],(await LocalEntryTests.ReadExpected(socket,1,39,20)).Body);await Barrier(socket,21);
         Check.Equal(before,f.Account);Check.Equal(revision,f.Character.Revision);Check.Equal(0UL,f.Character.Gameplay.Progression.Experience);
@@ -86,6 +87,14 @@ internal static partial class DungeonDropIntegrationTests
         Check.Equal(itemDrop,f.Run.GroundDrops[0x01920001]);Check.Equal(1,f.Run.GroundDrops.Count);Check.Equal(2,f.Run.NextGroundSlot);
         Check.Equal(rolls,f.Drops.Calls);Check.Equal(revision,f.Character.Revision);
 
+        // A first-pickup plan can use its published snapshot, but storage must
+        // still reject changed durable assets even at equal owner/revision.
+        Sql(f.Database,"UPDATE local_entry_characters SET gold=1");
+        await LocalEntryTests.Send(socket,43,ItemPickup,24);
+        Check.Bytes([0,4,0],(await LocalEntryTests.ReadExpected(socket,1,43,24)).Body);await Barrier(socket,25);
+        Check.Equal(revision,f.Character.Revision);Check.Equal(itemDrop,f.Run.GroundDrops[itemDrop.ObjectKey]);
+        Check.True(f.Assets.Items.IsEmpty);Check.Equal(1L,Scalar(f.Database,"SELECT gold FROM local_entry_characters"));
+        Sql(f.Database,"UPDATE local_entry_characters SET gold=0");
         Check.Equal(20,ItemPickup.Length);var picked=await Pickup(socket,ItemPickup,26,id,false,0);
         Check.Bytes(Core(9,120,345678901,45),picked.Update.AsSpan(3,119).ToArray());AssertBag(picked.Bag,0,true);
         var item=f.Assets.Items.Single();Guid uid=item.InstanceId;Check.True(uid!=Guid.Empty);
@@ -378,6 +387,12 @@ internal static partial class DungeonDropIntegrationTests
         private async ValueTask<IPreparedLocalAssetsWrite> PrepareWithCommitFault(Func<ValueTask<IPreparedLocalAssetsWrite>> prepare)
         {
             var prepared=await prepare();
+            if(!LoseNextCommit)return prepared;LoseNextCommit=false;return new CommitFaultWrite(prepared,Error);
+        }
+        public async ValueTask<IPreparedLocalAssetsWrite> PrepareBattlePassCombatAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+            LocalCharacter character,LocalAssetsSnapshot next,LocalBattlePassCombatProof proof,LocalPetGrowthPlan? growth,CancellationToken token)
+        {
+            var prepared=await actual.PrepareBattlePassCombatAsync(expected,before,character,next,proof,growth,token);
             if(!LoseNextCommit)return prepared;LoseNextCommit=false;return new CommitFaultWrite(prepared,Error);
         }
     }

@@ -76,8 +76,9 @@ internal static partial class CommerceIntegrationTests
         var repeated=RandomGift(new LocalGiftBoxRandomPool(100,[new(1,new(GiftStackId,1,stack))]));
         calls=0;var packed=LocalGiftBoxRules.Plan(account,closed,65,[],repeated,GiftNow,random:_=>{calls++;return 0;});
         Check.Equal(100,calls);Check.Equal(100u,packed.Assets.Items.Single(row=>row.Template.TemplateId==GiftStackId).Count);
-        Check.Equal((ushort)65,packed.Assets.Items.Single(row=>row.Template.TemplateId==GiftStackId).Slot);
-        var existing=GiftRow(stack,66,98);var occupied=closed with {Items=closed.Items.Select(row=>row.Slot==66?existing:row).ToImmutableArray()};
+        Check.Equal((ushort)3,packed.Assets.Items.Single(row=>row.Template.TemplateId==GiftStackId).Slot);
+        var existing=GiftRow(stack,66,98);var occupied=closed with
+            {Items=closed.Items.Select(row=>row.Slot==66?existing:row).Concat(Enumerable.Range(3,6).Select(slot=>GiftRow(GiftTemplate(10),(ushort)slot,5))).ToImmutableArray()};
         var retained=RandomGift(new LocalGiftBoxRandomPool(2,[new(1,new(GiftStackId,1,stack))])) with {Usage=new(false)};
         calls=0;var merged=LocalGiftBoxRules.Plan(account,occupied,65,[],retained,GiftNow,random:_=>{calls++;return 0;});
         Check.Equal(2,calls);Check.Equal(existing.InstanceId,merged.Assets.Items.Single(row=>row.Template.TemplateId==GiftStackId).InstanceId);

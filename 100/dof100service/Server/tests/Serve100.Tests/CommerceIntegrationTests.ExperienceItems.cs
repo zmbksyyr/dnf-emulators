@@ -22,13 +22,13 @@ internal static partial class CommerceIntegrationTests
         using(var destination=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=Path.Combine(folder,"commerce.db"),Pooling=false}.ToString()))
         {source.Open();destination.Open();source.BackupDatabase(destination);}
         await using var fixture=await Fixture.Create(folder,potions:new PotionTests.Catalog(),experienceCatalog:new ExperienceItemProtocolTests.Catalog());
-        byte[] use=ExperienceItemProtocolTests.Use;
+        byte[] use=Convert.FromHexString("03000004030201591B000000000000");
         using(var socket=await fixture.Open())
         {
             await Enter(socket);long revision=fixture.Account.Selected!.Revision;
             var before=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
             var original=LocalItemRules.All(before).Single(i=>i.Template.TemplateId==7001);
-            Check.Equal((ushort)65,original.Slot);Check.Equal(150UL,fixture.Account.Selected.Gameplay.Progression.Experience);
+            Check.Equal((ushort)3,original.Slot);Check.Equal(150UL,fixture.Account.Selected.Gameplay.Progression.Experience);
             await Send(socket,44,use,801);await ExperienceProjection(socket,801,true);
             Check.Equal((byte)4,fixture.Account.Selected.Level);Check.Equal(600UL,fixture.Account.Selected.Gameplay.Progression.Experience);
             Check.Equal((ushort)17,fixture.Account.Selected.Gameplay.Progression.Sp);Check.Equal((ushort)5,fixture.Account.Selected.Gameplay.Progression.Tp);
@@ -45,8 +45,8 @@ internal static partial class CommerceIntegrationTests
             await CashCartBarrier(socket,803);Check.True(LocalItemRules.SameAssets(committed,await fixture.Store.ReadAssetsAsync(fixture.Account,default)));
             // Template11 remains an ordinary potion: the wrapper must delegate it
             // to the original44 handler and must not send actor/EXP projections.
-            byte[] potion=Convert.FromHexString("420000050302010B00000000000000");
-            await Send(socket,44,potion,804);Check.Bytes(Convert.FromHexString("01420000050302010B000000"),(await Expected(socket,1,44,804)).Body);
+            byte[] potion=Convert.FromHexString("040000050302010B00000000000000");
+            await Send(socket,44,potion,804);Check.Bytes(Convert.FromHexString("01040000050302010B000000"),(await Expected(socket,1,44,804)).Body);
             await Expected(socket,0,13,804);await CashCartBarrier(socket,805);
             Check.Equal(2000u,fixture.Account.Selected.Gameplay.Progression.Mp);Check.Equal(600UL,fixture.Account.Selected.Gameplay.Progression.Experience);
             Check.Equal(2u,LocalItemRules.All(await fixture.Store.ReadAssetsAsync(fixture.Account,default)).Single(i=>i.Template.TemplateId==11).Count);
@@ -69,7 +69,7 @@ internal static partial class CommerceIntegrationTests
 
     private static async Task ExperienceProjection(System.Net.Sockets.Socket socket,ushort sequence,bool used)
     {
-        Check.Bytes(used?ExperienceItemProtocolTests.Accepted:ExperienceItemProtocolTests.Rejected,(await Expected(socket,1,44,sequence)).Body);
+        Check.Bytes(used?Convert.FromHexString("0103000004030201591B0000"):ExperienceItemProtocolTests.Rejected,(await Expected(socket,1,44,sequence)).Body);
         Check.Equal((byte)0,(await Expected(socket,0,2,sequence)).Body[0]);
         var actor=(await Expected(socket,0,2,sequence)).Body;Check.Equal((byte)1,actor[0]);
         Check.Equal(600UL,BinaryPrimitives.ReadUInt64LittleEndian(actor.AsSpan(23)));

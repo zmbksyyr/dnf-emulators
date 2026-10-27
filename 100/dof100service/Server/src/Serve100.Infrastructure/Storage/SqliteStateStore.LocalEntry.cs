@@ -11,6 +11,12 @@ public sealed partial class SqliteStateStore
     {
         using var db=await OpenLocal(token);
         await SqliteSchemaMigrations.InitializeAsync(db, NextSchemaModule.LocalEntry, token);
+        // Select WAL only after recognizing/upgrading the database. Keep FULL
+        // synchronous commits; separate receipt pages then avoid rewriting and
+        // syncing the whole history for each small character/receipt mutation.
+        using var journal=db.CreateCommand();journal.CommandText="PRAGMA journal_mode=WAL";
+        if(!string.Equals(await journal.ExecuteScalarAsync(token) as string,"wal",StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Local gameplay storage requires WAL journal mode");
     }
     public async Task<LocalAccountSnapshot> ReadLocalEntryAsync(Guid owner,long epoch,CancellationToken token)
     {
@@ -55,15 +61,17 @@ public sealed partial class SqliteStateStore
         LocalCharacterTemplate template,uint created,CancellationToken token)
     {
         if(!LocalEntryRules.ValidName(name) || template.Job>15)throw new ArgumentException("Invalid local character input");
+        if(template.Gameplay.CharacterRename is not null)throw new InvalidDataException("Character creation cannot grant rename entitlement");
         SqliteConnection? db=null;SqliteTransaction? transaction=null;
         try
         {
             db=await OpenLocal(token);transaction=db.BeginTransaction();var current=await ReadLocalSnapshot(db,transaction,token);Fence(current,expected);
             if(current.Phase!=LocalEntryPhase.CharacterList)throw new LocalEntryLeaseException();
-            if(current.Characters.Length>=LocalEntryRules.MaximumCharacters)throw new LocalEntryCapacityException();
+            if(current.Characters.Length>=LocalCharacterSlots.Capacity(current.Premium))throw new LocalEntryCapacityException();
             string key=LocalEntryRules.NameKey(name);
             if(current.Characters.Any(c=>LocalEntryRules.NameKey(c.Name)==key))throw new LocalEntryNameTakenException();
-            int slot=Enumerable.Range(0,LocalEntryRules.MaximumCharacters).First(index=>current.Characters.All(c=>c.StorageSlot!=index));
+            if(await NameUnavailable(db,transaction,name,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),token))throw new LocalEntryNameTakenException();
+            int slot=Enumerable.Range(0,LocalCharacterSlots.Capacity(current.Premium)).First(index=>current.Characters.All(c=>c.StorageSlot!=index));
             using var command=db.CreateCommand();command.Transaction=transaction;
             // Initial town policy deliberately skips the old tutorial. No old skills,
             // inventory, quest progress or later business implementation is copied.
@@ -125,6 +133,10 @@ public sealed partial class SqliteStateStore
             {
                 var persisted=current.Characters.SingleOrDefault(c=>c.Id==selected.Id);
                 if(persisted==null)throw new LocalEntryLeaseException();
+                LocalCharacterRenameRules.RequireUnchanged(persisted,selected);
+                if(selected.Name!=persisted.Name)throw new InvalidDataException("Entry save cannot change a character name");
+                if(expected.Selected is null&&LocalCharacterRenameRules.State(persisted).Pending)
+                    throw new InvalidDataException("Pending character rename must finish before selection");
                 if(expected.Selected!=null && selected.Id!=expected.Selected.Id)throw new ArgumentException("Changing an already selected character requires returning to the roster");
                 bool arrival=!arrivalDefinitions.IsDefaultOrEmpty;
                 if(arrival)
@@ -142,9 +154,12 @@ public sealed partial class SqliteStateStore
                     bool motion=expected.Selected!=null && expected.Phase==LocalEntryPhase.TownReady && next.Phase==LocalEntryPhase.TownReady;
                     bool roomSelection=expected.Selected is null && expected.Phase is LocalEntryPhase.Authenticated or LocalEntryPhase.CharacterList
                         && next.Phase==LocalEntryPhase.Selected
-                        && !(persisted.Town==38 && persisted.Area==1)
-                        && selected.Town==38 && selected.Area==1 && selected.State==0
-                        && selected.RoomReturnPoint==(persisted.Town==117 && persisted.Area==1?persisted.RoomReturnPoint:LocalTownRules.Point(persisted))
+                        && selected.Town==38 && selected.Area==1
+                        && (persisted.Town==38 && persisted.Area==1
+                            ? selected.X==persisted.X && selected.Y==persisted.Y && selected.Direction==persisted.Direction && selected.State==persisted.State
+                            : selected.State==0)
+                        && (selected.RoomReturnPoint==persisted.RoomReturnPoint || selected.RoomReturnPoint is null || selected.RoomReturnPoint is {Town:<=byte.MaxValue,Area:<=byte.MaxValue,X:<=32767,Y:<=32767,Direction:<=7} loginExit
+                            && !(loginExit.Town==38 && loginExit.Area==1))
                         && JsonSerializer.Serialize(selected with {Town=persisted.Town,Area=persisted.Area,X=persisted.X,Y=persisted.Y,
                             Direction=persisted.Direction,State=persisted.State,RoomReturnPoint=persisted.RoomReturnPoint,Revision=persisted.Revision})
                             ==JsonSerializer.Serialize(persisted);
@@ -162,7 +177,7 @@ public sealed partial class SqliteStateStore
                     position.Parameters.AddWithValue("$town",selected.Town);position.Parameters.AddWithValue("$area",selected.Area);
                     position.Parameters.AddWithValue("$state",selected.State);
                     position.Parameters.AddWithValue("$direction",selected.Direction);position.Parameters.AddWithValue("$wireTail",selected.WireTail);
-                    if(arrival)position.Parameters.AddWithValue("$gameplay",JsonSerializer.Serialize(selected.Gameplay));
+                    if(arrival)position.Parameters.AddWithValue("$gameplay",await SerializeGameplayAsync(db,transaction,selected.Id,selected.Gameplay,token));
                     position.Parameters.AddWithValue("$returnTown",selected.RoomReturnPoint is {} r1?(object)r1.Town:DBNull.Value);
                     position.Parameters.AddWithValue("$returnArea",selected.RoomReturnPoint is {} r2?(object)r2.Area:DBNull.Value);
                     position.Parameters.AddWithValue("$returnX",selected.RoomReturnPoint is {} r3?(object)r3.X:DBNull.Value);
@@ -199,10 +214,25 @@ public sealed partial class SqliteStateStore
     public async Task ReleaseOwnerAsync(Guid owner,CancellationToken token)
     {
         if(owner==Guid.Empty)return;
-        using var db=await OpenLocal(token);using var command=db.CreateCommand();
+        using var db=await OpenLocal(token);using var transaction=db.BeginTransaction();
+        var current=await ReadLocalSnapshot(db,transaction,token);
+        if(current.OwnerGuid!=owner)return;
+        if(current.Selected is {} selected)
+        {
+            var frozen=LocalPetCareRules.Freeze(selected.Gameplay,owner,current.Epoch,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            if(!LocalSpecialAssetsRules.SameState(frozen.SpecialAssets,selected.Gameplay.SpecialAssets))
+            {
+                using var pet=db.CreateCommand();pet.Transaction=transaction;
+                pet.CommandText="UPDATE local_entry_characters SET gameplay_json=$profile,revision=revision+1 WHERE id=$id AND revision=$revision";
+                pet.Parameters.AddWithValue("$profile",await SerializeGameplayAsync(db,transaction,selected.Id,frozen,token));pet.Parameters.AddWithValue("$id",selected.Id);
+                pet.Parameters.AddWithValue("$revision",selected.Revision);
+                if(await pet.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
+            }
+        }
+        using var command=db.CreateCommand();command.Transaction=transaction;
         command.CommandText="UPDATE local_entry_accounts SET owner=NULL,phase=$phase,selected_id=NULL WHERE account='local' AND owner=$owner";
         command.Parameters.AddWithValue("$phase",(int)LocalEntryPhase.Exited);command.Parameters.AddWithValue("$owner",owner.ToString("N"));
-        await command.ExecuteNonQueryAsync(token);
+        await command.ExecuteNonQueryAsync(token);token.ThrowIfCancellationRequested();transaction.Commit();
     }
     private async Task<SqliteConnection> OpenLocal(CancellationToken token)
     {
@@ -223,15 +253,15 @@ public sealed partial class SqliteStateStore
     }
     private async Task<LocalAccountSnapshot> ReadLocalSnapshot(SqliteConnection db,SqliteTransaction transaction,CancellationToken token)
     {
-        Guid owner;long epoch,cera,assetRevision;LocalEntryPhase phase;ushort? selectedId;ImmutableArray<byte> gameOptions;
+        Guid owner;long epoch,cera,assetRevision,cargoGold;LocalEntryPhase phase;ushort? selectedId;ImmutableArray<byte> gameOptions;
         using(var account=db.CreateCommand())
         {
-            account.Transaction=transaction;account.CommandText="SELECT owner,epoch,phase,selected_id,cera,asset_revision,game_options FROM local_entry_accounts WHERE account='local'";
+            account.Transaction=transaction;account.CommandText="SELECT owner,epoch,phase,selected_id,cera,asset_revision,game_options,cargo_gold FROM local_entry_accounts WHERE account='local'";
             using var reader=await account.ExecuteReaderAsync(token);if(!await reader.ReadAsync(token))throw new LocalEntryLeaseException();
             owner=reader.IsDBNull(0)?Guid.Empty:Guid.ParseExact(reader.GetString(0),"N");epoch=reader.GetInt64(1);phase=(LocalEntryPhase)reader.GetInt32(2);
             selectedId=reader.IsDBNull(3)?null:checked((ushort)reader.GetInt64(3));cera=reader.GetInt64(4);
             assetRevision=reader.GetInt64(5);
-            gameOptions=ImmutableArray.CreateRange((byte[])reader.GetValue(6));
+            gameOptions=ImmutableArray.CreateRange((byte[])reader.GetValue(6));cargoGold=reader.GetInt64(7);
         }
         var characters=ImmutableArray.CreateBuilder<LocalCharacter>();
         using(var command=db.CreateCommand())
@@ -253,8 +283,7 @@ public sealed partial class SqliteStateStore
                     checked((byte)reader.GetInt32(4)),checked((uint)reader.GetInt64(5)),reader.GetInt64(6),stats,
                     checked((ushort)reader.GetInt32(9)),checked((ushort)reader.GetInt32(10)),checked((ushort)reader.GetInt32(11)),checked((ushort)reader.GetInt32(12)),
                     checked((byte)reader.GetInt32(13)),checked((byte)reader.GetInt32(14)),reader.GetString(8),checked((ushort)reader.GetInt32(15)),returnPoint)
-                    {Gameplay=(reader.GetString(21)=="{}"?LocalGameplayProfile.Empty:JsonSerializer.Deserialize<LocalGameplayProfile>(reader.GetString(21))??throw new InvalidDataException("Gameplay aggregate is absent"))
-                        .MapReservedAssets(RestoreReservedWeapon)});
+                    {Gameplay=ReadGameplayJson(reader.GetString(21))});
             }
         }
         // The weapon and character are read under the same transaction and become
@@ -263,7 +292,7 @@ public sealed partial class SqliteStateStore
         {
             command.Transaction=transaction;command.CommandText="""
                 SELECT w.character_id,w.instance_id,w.template_id,w.quality_seed,w.durability,w.maximum_durability,
-                    w.minimum_level,w.usable_jobs,w.resource_hash,w.raw119,w.attributes_json,w.detail,w.weapon_qualification_json
+                    w.minimum_level,w.usable_jobs,w.resource_hash,w.raw119,w.attributes_json,w.detail,w.weapon_qualification_json,w.slot
                 FROM local_weapon_assets w JOIN local_entry_characters c ON c.id=w.character_id
                 WHERE c.account='local' AND w.location=3 ORDER BY w.character_id,w.slot;
                 """;
@@ -279,12 +308,15 @@ public sealed partial class SqliteStateStore
                     {Qualification=WeaponQualification(checked((uint)reader.GetInt64(2)),reader.GetString(8),reader.GetString(12),
                         checked((ushort)reader.GetInt32(5)),checked((byte)reader.GetInt32(6)),checked((ushort)reader.GetInt32(7)),reader.GetString(10))};
                 var character=characters[index];
-                if(!weapon.IsValidFor(character.Job,character.Level))throw new InvalidDataException("Saved weapon is incompatible with its character");
+                if(!weapon.IsValidFor(character.Job,byte.MaxValue))throw new InvalidDataException("Saved weapon is incompatible with its character");
                 string attributesJson=reader.GetString(10);
                 var attributes=attributesJson=="null"?null:JsonSerializer.Deserialize<LocalItemAttributes>(attributesJson);
-                var worn=LocalItemRules.FromWeapon(new(weapon,3,12,ImmutableArray.CreateRange((byte[])reader.GetValue(9)),
+                ushort weaponSlot=checked((ushort)reader.GetInt32(13));
+                var worn=LocalItemRules.FromWeapon(new(weapon,3,weaponSlot,ImmutableArray.CreateRange((byte[])reader.GetValue(9)),
                     attributes,ImmutableArray.CreateRange((byte[])reader.GetValue(11))){FrozenTemplate=ReadFrozenWeaponTemplate(attributesJson)});
-                characters[index]=character with {Weapon=weapon,Worn=character.Worn.Add(worn)};
+                if(!LocalItemRules.WearSlot(worn)||weaponSlot==LocalOffhandWeaponRules.Slot&&!LocalOffhandWeaponRules.Allows(character,worn.Template))
+                    throw new InvalidDataException("Saved weapon worn slot or wearer is invalid");
+                characters[index]=character with {Weapon=weaponSlot==12?weapon:character.Weapon,Worn=character.Worn.Add(worn)};
             }
         }
         using(var command=db.CreateCommand())
@@ -308,16 +340,17 @@ public sealed partial class SqliteStateStore
                 var character=characters[index];
                 if(!LocalItemRules.ValidTemplate(row.Template) || !LocalItemRules.WearSlot(row) || row.Count!=1
                     || row.Attributes.Durability>row.Template.MaximumDurability || row.Attributes.QualitySeed is 0 or >=999999999
-                    || row.Template.MinimumLevel>character.Level || (row.Template.UsableJobs&(1<<character.Job))==0
+                    || (row.Template.UsableJobs&(1<<character.Job))==0
                     || character.Worn.Any(other=>other.Slot==row.Slot || other.InstanceId==row.InstanceId))
                     throw new InvalidDataException("Saved ordinary equipment does not match its native slot or wearer");
                 characters[index]=character with {Worn=character.Worn.Add(row).OrderBy(other=>other.Slot).ToImmutableArray()};
             }
         }
-        var entries=characters.ToImmutable();LocalCharacter? selected=selectedId is { } id?entries.Single(c=>c.Id==id):null;
+        var entries=characters.ToImmutable();foreach(var character in entries)_=LocalCharacterRenameRules.State(character);
+        LocalCharacter? selected=selectedId is { } id?entries.Single(c=>c.Id==id):null;
         var exchange=await ReadFateExchange(db,transaction,assetRevision,token);
         var premium=await ReadPremium(db,transaction,token);
-        var snapshot=new LocalAccountSnapshot(LocalAccountSnapshot.LocalAccount,owner,epoch,phase,entries,selected,cera,AssetRevision:assetRevision) {Exchange=exchange,GameOptions=gameOptions,Premium=premium};
+        var snapshot=new LocalAccountSnapshot(LocalAccountSnapshot.LocalAccount,owner,epoch,phase,entries,selected,cera,AssetRevision:assetRevision) {Exchange=exchange,GameOptions=gameOptions,Premium=premium,AccountCargoGold=cargoGold};
         _=await ReadGlobalAssetIdentityIndex(db,transaction,snapshot,token);return snapshot;
     }
     private sealed class LocalWrite(SqliteConnection db,SqliteTransaction transaction,LocalAccountSnapshot proposed) : IPreparedLocalEntryWrite

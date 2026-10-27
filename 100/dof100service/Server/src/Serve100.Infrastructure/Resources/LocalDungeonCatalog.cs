@@ -13,6 +13,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     ILocalWisdomEquipmentCatalog? wisdomEquipment=null) : ILocalDungeonCatalog
 {
     private const int Budget=1024*1024;
+    private const int TrainingGate=102;
     private readonly object _gate=new();
     private sealed record SkyBranch(LocalQuestDefinition Quest,LocalDungeonDefinition Dungeon);
     private sealed record Snapshot(ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>> Gran,
@@ -25,6 +26,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         public ImmutableArray<LocalDungeonDefinition> Wisdom {get;init;}=[];
     }
     private Snapshot? _snapshot;
+    public LocalRubyResources? RubyResources=>Current().Ruby.FirstOrDefault()?.RubyResources;
     internal sealed record SelectorRow(uint Dungeon,int Quest,bool InProgress);
     private static readonly ImmutableHashSet<ushort> UnsupportedAdventureQuests=[7939,7940];
     public ImmutableArray<LocalDungeonDefinition> PreparedDefinitions()
@@ -35,10 +37,14 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             .Concat(snapshot.Farming.Select(row=>row.Dungeon)).Concat(snapshot.Wisdom).ToImmutableArray();
     }
     public ImmutableArray<LocalDungeonResourceIssue> UnavailableMainlineMazes=>Current().Mainline?.Issues??[];
-    public ImmutableArray<uint> Available(int gate,byte level)=>gate==2
+    public ImmutableArray<uint> Available(int gate,byte level)=>gate==TrainingGate
+        ?Current().Training.Values.Where(d=>level>=d.MinimumLevel).OrderBy(d=>d.Id).Select(d=>d.Id).ToImmutableArray()
+        :gate==2
         ?Current().Gran.Values.Select(rows=>rows.Single(d=>d.QuestConnections.IsEmpty)).Where(d=>level>=d.MinimumLevel)
             .OrderBy(d=>d.Id).Select(d=>d.Id).ToImmutableArray():[];
-    public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>gate==2
+    public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>gate==TrainingGate
+        ?Current().Training.TryGetValue(id,out var training)&&level>=training.MinimumLevel?training:null
+        :gate==2
         &&Current().Gran.TryGetValue(id,out var rows)&&rows.Single(d=>d.QuestConnections.IsEmpty) is {} value&&level>=value.MinimumLevel?value:null;
     public ImmutableArray<uint> AvailableForCharacter(int gate,LocalCharacter character)
     {
@@ -178,6 +184,21 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             var advancement=quests is null?ImmutableArray<AdvancementBranch>.Empty:BuildAdvancement(worlds,dungeons,maps,monsters);
             if(quests is not null)advancement=advancement.AddRange(BuildTournament(worlds,dungeons,maps,monsters)
                 .Select(row=>new AdvancementBranch(row.Gate,row.Quest,row.Dungeon with {Tournament=row.Tournament})));
+            var training=ImmutableDictionary.CreateBuilder<uint,LocalDungeonDefinition>();
+            if(worlds.Entries.TryGetValue(TrainingGate,out var trainingWorld))
+                foreach(uint id in Numbers(Block(resources.ReadText(trainingWorld,Budget),"dungeon")
+                    .Split("[in progress]",StringSplitOptions.None)[0]).Chunk(2)
+                    .Where(row=>row.Length==2&&row[0]>0&&row[0]<=int.MaxValue&&row[1]==-1).Select(row=>(uint)row[0]).Distinct())
+                {
+                    if(!dungeons.Entries.TryGetValue(id,out var trainingDungeon))
+                        throw new InvalidDataException("Training dungeon definition is missing");
+                    var parsed=ParseDefinition(id,resources.ReadText(trainingDungeon,Budget),
+                        map=>maps.Entries.TryGetValue(map,out var mapPath)?resources.ReadText(mapPath,Budget)
+                            :throw new InvalidDataException("Training room resource is missing"),
+                        code=>monsters.Entries.ContainsKey(code),0)!;
+                    training.Add(id,parsed with {EntryFatigueCost=0,RoomFatigueCost=0,DisableDrops=true,
+                        DisableClearReward=true,DisableExperience=true,UsesOrdinaryRewards=false,ExperienceMultiplier=0});
+                }
             var legacy=result.Keys.Concat(sky.Values.Select(row=>row.Dungeon.Id)).Concat(ordinary.Keys)
                 .Concat(advancement.Select(row=>row.Dungeon.Id)).Concat(FarmingIds)
                 .Concat(new uint[]{7123,5100,100000194,100000325,291100433,291100434,100000006,100000156,123,124,LocalWisdomRules.Dungeon}).ToHashSet();
@@ -334,8 +355,11 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             ||id is 0 or >int.MaxValue)throw new InvalidDataException("Invalid ordinary maze identity");
         // Explicit local deterministic placement policy: use the first listed start/boss pair.
         // Additional native random candidates are not additional simultaneous bosses.
-        var specs=Matches(Block(selected,"map specification"),"`(map|boss|layered)`\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)")
-            .Select(m=>(Kind:m.Groups[1].Value,X:Number(m.Groups[2].Value),Y:Number(m.Groups[3].Value),Map:checked((uint)Number(m.Groups[4].Value)))).ToArray();
+        // A layered placement lists every alias after X/Y. Map/boss alternatives
+        // retain the existing deterministic first-map policy.
+        var specs=Matches(Block(selected,"map specification"),"`(map|boss|layered)`\\s+(\\d+)\\s+(\\d+)\\s+(\\d+(?:\\s+\\d+)*)")
+            .SelectMany(m=>Numbers(m.Groups[4].Value).Take(m.Groups[1].Value=="layered"?int.MaxValue:1)
+                .Select(map=>(Kind:m.Groups[1].Value,X:Number(m.Groups[2].Value),Y:Number(m.Groups[3].Value),Map:checked((uint)map)))).ToArray();
         var groups=specs.Where(row=>row.Kind!="layered").GroupBy(row=>(row.X,row.Y)).ToArray();
         if(groups.Length is 0 or >256)throw new InvalidDataException("Dungeon room count exceeds capacity");
         if(specs.Any(row=>row.Kind=="layered"&&!groups.Any(g=>g.Key==(row.X,row.Y))))
@@ -398,6 +422,38 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             if(gate is <'A' or >'P'||stride==2&&grid[at+1]!=gate)throw new InvalidDataException("Unsupported ordinary maze gate shape");
             var aliases=specs.Where(row=>row.Kind=="layered"&&row.X==x&&row.Y==y).Select(row=>row.Map).ToImmutableHashSet();
             LocalDungeonRoom? cinematic=null;
+            if(mainline&&id==239&&maze==2&&map==70168&&x==5&&y==0)
+            {
+                if(!aliases.SetEquals([70171])||actors.Count!=1
+                    ||actors[0] is not {Code:70150,Type:3,Dummy:true,BlocksRoom:true,AiScriptIndex:null})
+                    throw new InvalidDataException("Noire cinematic base actor declaration changed");
+                string layerText=readMap(70171);
+                if(Regex.Matches(layerText,@"(?m)^\[/?monster\]\s*$").Count!=2
+                    ||!Regex.IsMatch(Block(layerText,"monster"),@"\A\s*70150\s+1\s+0\s+-?\d+\s+-?\d+\s+-?\d+\s+1\s+1\s+`\[fixed\]`\s+`\[boss\]`\s*\z"))
+                    throw new InvalidDataException("Noire layer must contain its shared Direzie actor");
+                var layerActors=ImmutableArray.CreateBuilder<LocalDungeonMonster>();
+                var layerCompanions=MainlineCompanions(layerText,basis,layerActors,knownAic);
+                if(layerActors.Count!=0||layerCompanions.Length!=1||layerCompanions[0].Code!=6517)
+                    throw new InvalidDataException("Noire layer companion declaration changed");
+                hash.AppendData(BitConverter.GetBytes(70171U));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(layerText)));
+                cinematic=new(Width(x),Width(y),70171,[actors[0] with {Dummy=false}],0)
+                    {Companions=layerCompanions.Select(c=>c with {CreditsPlayerKills=false}).ToImmutableArray(),
+                        PassiveObjectCodes=PassiveObjects(layerText,allowZero:true),NpcTemplates=UnconditionalNpcs(layerText)};
+            }
+            if(id==100000194&&maze==0&&map==100000355&&x==1&&y==0)
+            {
+                if(!aliases.SetEquals([100000442])||actors.Count!=1
+                    ||actors[0] is not {Code:107009972,Level:100,Type:3,Dummy:true,BlocksRoom:true})
+                    throw new InvalidDataException("Awakening layer terminal declaration changed");
+                string layerText=readMap(100000442);
+                if(Regex.Matches(layerText,@"(?m)^\[/?monster\]\s*$").Count!=2
+                    ||!Regex.IsMatch(Block(layerText,"monster"),@"\A\s*107009972\s+1\s+0\s+-?\d+\s+-?\d+\s+-?\d+\s+1\s+1\s+`\[fixed\]`\s+`\[dummy\]`\s+`\[boss\]`\s*\z")
+                    ||!string.IsNullOrWhiteSpace(Block(layerText,"ai character",optional:true)))
+                    throw new InvalidDataException("Awakening layer must contain only the shared script terminal");
+                hash.AppendData(BitConverter.GetBytes(100000442U));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(layerText)));
+                cinematic=new(Width(x),Width(y),100000442,[actors[0]],0)
+                    {PassiveObjectCodes=PassiveObjects(layerText,allowZero:true),NpcTemplates=UnconditionalNpcs(layerText)};
+            }
             // Matched White Night quest3204: CHANGE MAP enters53501 then returns
             // to the cached53480. Other layered combat/script rules remain unsupported.
             if(mainline&&id==24&&maze==2&&map==53480)

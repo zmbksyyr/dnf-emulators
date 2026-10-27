@@ -46,10 +46,10 @@ internal static partial class DungeonCombatTests
         1 0
         [/boss map]
         [map specification]
-        `map` 0 0 100
-        `layered` 1 0 76126
+        `map` 0 0 100 103
+        `layered` 1 0 76124 76125 76126
         `map` 1 0 101
-        `boss` 1 0 102
+        `boss` 1 0 102 104
         [/map specification]
         """;
     private const string Map="""
@@ -67,7 +67,7 @@ internal static partial class DungeonCombatTests
         Check.True(reads.SequenceEqual(new uint[]{100,102}));Check.Equal(1.25m,definition.ExperienceMultiplier);
         Check.Equal((byte)5,definition.BasisLevel);Check.Equal((byte)1,definition.MinimumLevel);
         var boss=definition.Rooms.Single(room=>room.X==1);
-        Check.Equal(102U,boss.MapId);Check.True(boss.MapAliases.SetEquals(new uint[]{101,76126}));
+        Check.Equal(102U,boss.MapId);Check.True(boss.MapAliases.SetEquals(new uint[]{101,76124,76125,76126}));
         Check.True(boss.Monsters[0].BlocksRoom);Check.True(!boss.Monsters[1].BlocksRoom);
         Check.Equal((byte)5,boss.Monsters[0].Level);Check.Equal((byte)3,boss.Monsters[1].Level);
         Check.Equal((byte)3,boss.Monsters[0].Type);Check.Equal(64,definition.ResourceHash.Length);
@@ -82,6 +82,9 @@ internal static partial class DungeonCombatTests
         Check.True(definition.ResourceHash!=changed.ResourceHash);Check.True(changed.Rooms.Single(r=>r.X==1).Monsters[1].BlocksRoom);
         Check.Throws<InvalidDataException>(()=>LocalDungeonCatalog.ParseDefinition(3,Dungeon,id=>Map,id=>id==1));
         Check.Throws<InvalidDataException>(()=>LocalDungeonCatalog.ParseDefinition(3,Dungeon.Replace("`layered` 1 0","`layered` 2 0",StringComparison.Ordinal),id=>Map,id=>true));
+        var wrapped=LocalDungeonCatalog.ParseDefinition(3,Dungeon.Replace("76124 76125 76126","76124\n76125\n76126",StringComparison.Ordinal),id=>id==102?Map:"",id=>true)!;
+        Check.True(wrapped.Rooms.Single(r=>r.X==1).MapAliases.SetEquals(boss.MapAliases));
+        Check.Throws<OverflowException>(()=>LocalDungeonCatalog.ParseDefinition(3,Dungeon.Replace("76126","4294967296",StringComparison.Ordinal),id=>Map,id=>true));
         string taskMaze=Dungeon+"\n[maze info]\n[quest connection]\n0 3145 -1\n[size]\n2 1\n[greed]\n`BE`\n"
             +"[start map]\n0 0\n[/start map]\n[boss map]\n1 0\n[/boss map]\n"
             +"[map specification]\n`map` 0 0 76121\n`boss` 1 0 76126\n[/map specification]\n";
@@ -238,7 +241,7 @@ internal static partial class DungeonCombatTests
         var disabled=new LocalDungeonCombatExecutor(store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Experience(),new FoundationExecutor());
         Check.Equal(LocalDungeonCombatStatus.Rejected,((LocalDungeonCombatOutcome)(await disabled.ExecuteAsync(command,Context(),default)).Outcome!).Result);
         using(var db=new SqliteConnection(new SqliteConnectionStringBuilder {DataSource=file,Pooling=false}.ToString()))
-        {db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER synthetic_death_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic death failure'); END;";sql.ExecuteNonQuery();}
+        {db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER synthetic_death_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic death failure'); END;";sql.ExecuteNonQuery();}
         var failed=await combat.ExecuteAsync(command,Context(),default);Check.True(failed.Prepared is null);Check.Equal(LocalDungeonCombatStatus.Rejected,((LocalDungeonCombatOutcome)failed.Outcome!).Result);
         var unchanged=await store.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);
         Check.Equal(0UL,unchanged.Selected!.Gameplay.Progression.Experience);Check.Equal(100U,unchanged.Selected.Gameplay.Progression.Hp);

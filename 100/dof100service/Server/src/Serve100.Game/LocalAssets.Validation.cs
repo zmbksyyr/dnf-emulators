@@ -6,15 +6,34 @@ public static partial class LocalAssetsRules
 {
     public static void ValidateGameplayPlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,
         ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null,
-        LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null)
+        LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null,LocalSeriaExchangeProof? seriaPurchase=null,ILocalCommerceCatalog? seriaCatalog=null,LocalNpcPurchaseProof? npcPurchase=null,ILocalCommerceCatalog? npcCatalog=null,
+        ImmutableHashSet<Guid>? socketedAvatars=null,ImmutableHashSet<Guid>? socketedItems=null)
     {
+        LocalNpcPurchaseRules.RequireUnchanged(account,before,character,next,npcPurchase,seriaPurchase);
+        if(npcPurchase is not null)LocalNpcPurchaseRules.Validate(account,before,character,next,npcPurchase,
+            npcCatalog??throw new InvalidDataException("NPC catalog is absent"));
+        if(seriaPurchase is not null)LocalSeriaExchangeRules.Validate(account,before,character,next,seriaPurchase,
+            seriaCatalog??throw new InvalidDataException("Seria catalog is absent"));
+        if(before.CashPurchases.GetValueOrDefault(LocalSeriaExchangeRules.Counter)!=next.CashPurchases.GetValueOrDefault(LocalSeriaExchangeRules.Counter)&&seriaPurchase is null&&npcPurchase is null)
+            throw new InvalidDataException("Seria quota changes require their exact purchase proof");
         if(freePurchase is not null)LocalCashFreePurchaseRules.Validate(account,before,character,next,freePurchase,
             freeCatalog??throw new InvalidDataException("Free checkout catalog is absent"),
             freeTemplates??throw new InvalidDataException("Free checkout templates are absent"));
+        if(next.AccountCargoGold!=before.AccountCargoGold)throw new InvalidDataException("Account cargo gold requires its dedicated transfer proof");
+        if(next.UniqueAvatarGauge!=before.UniqueAvatarGauge)throw new InvalidDataException("Unique avatar gauge requires its dedicated proof");
         var previous=account.Selected!;
-        if(before.Premium!=next.Premium)throw new InvalidDataException("Activity state changes require their dedicated proof");
+        LocalCrystalContractRules.RequireUnchanged(previous.Gameplay,character.Gameplay);
+        LocalCharacterServiceRules.Validate(account.Premium.Services,character.Gameplay.CharacterServices);
+        if(character.Gameplay.CharacterServices!=previous.Gameplay.CharacterServices)
+            throw new InvalidDataException("Character service uses require their dedicated atomic proof");
+        if(before.Premium!=next.Premium)throw new InvalidDataException("Account premium changes require their dedicated purchase proof");
+        LocalCharacterRenameRules.RequireUnchanged(previous,character);
+        if(previous.Gameplay.AuraSkinUnlocked!=character.Gameplay.AuraSkinUnlocked||previous.Gameplay.PetSkinUnlocked!=character.Gameplay.PetSkinUnlocked)
+            throw new InvalidDataException("Aura skin unlock requires its dedicated ticket proof");
         if(before.TreasureGauge!=next.TreasureGauge)throw new InvalidDataException("Treasure gauge changes require their dedicated lucky-box proof");
+        LocalPremiumRules.ValidateNewWear(account,before,character,next);
         LocalSkillBuilds.Validate(character.Gameplay);
+        LocalSkillStyles.ValidateTransition(previous.Gameplay,character.Gameplay,previous.Level!=character.Level);
         LocalGoldExpansionRules.ValidateTransition(account,before,character,next);
         Guid unsealed=LocalMagicSealRules.ValidateTransition(account,before,character,next);
         var repaired=LocalEquipmentRepairRules.ValidateTransition(account,before,character,next,repairCatalog);
@@ -22,7 +41,7 @@ public static partial class LocalAssetsRules
         LocalSharedMaterialRules.ValidateImports(previous,character,before,next);
         LocalFateExchangeRules.ValidateTransition(account,before,character,next);
         LocalFateRules.ValidateCollectionTransition(account,before,character,next);
-        LocalSpecialAssetsRules.ValidateSpecialTransition(previous.Gameplay,character.Gameplay);
+        LocalSpecialAssetsRules.ValidateSpecialTransition(previous.Gameplay,character.Gameplay,socketedAvatars);
         LocalCashCargoRules.ValidateTransition(account,before,character,next);
         LocalCashAccountCargoRules.ValidateTransition(account,before,character,next);
         LocalCashAvatarCapacityRules.ValidateTransition(account,before,character,next);
@@ -45,7 +64,7 @@ public static partial class LocalAssetsRules
         if(before.CashPurchases.Any(p=>!next.CashPurchases.TryGetValue(p.Key,out var current) || current.PeriodStart<p.Value.PeriodStart
                 || current.PeriodStart==p.Value.PeriodStart && current.Count<p.Value.Count)
             || next.CashPurchases.Any(p=>p.Key==0 || p.Value.Count==0 || p.Value.PeriodStart<0)
-            || !LocalItemRules.SameCashPurchases(before,next) && next.Cera>=before.Cera && freePurchase is null)
+            || !LocalItemRules.SameCashPurchases(before,next) && next.Cera>=before.Cera && freePurchase is null && seriaPurchase is null && npcPurchase is null)
             throw new InvalidDataException("Account cash purchase history must advance with the same committed payment");
         foreach(var pair in next.Receipts.Where(p=>!before.Receipts.ContainsKey(p.Key)))
         {
@@ -85,7 +104,10 @@ public static partial class LocalAssetsRules
                 bool split=oldItems.Any(old=>old.Template.Kind==LocalItemKind.Stackable && Frozen(old,row) && row.Count<=old.Count);
                 if(!LocalItemRules.SupportedNew(row)&&!split)throw new InvalidDataException("New asset has unsupported special attributes, opaque core or detail");
             }
-            else if(!original.TryGetValue(row.InstanceId,out var old) || !Frozen(old,row) && row.InstanceId!=unsealed && !repaired.Contains(row.InstanceId) && !crafted.Contains(row.InstanceId)
+            else if(!original.TryGetValue(row.InstanceId,out var old)
+                || (!Frozen(old,row) && !(socketedItems is {} socketed && socketed.Contains(row.InstanceId)
+                        && LocalEmblemRules.SameExceptEquipmentSockets(old,row))
+                    && row.InstanceId!=unsealed && !repaired.Contains(row.InstanceId) && !crafted.Contains(row.InstanceId))
                 || oldReserved.Any(x=>x.InstanceId==row.InstanceId) && row.Count!=old.Count && !transferred.Contains(row.InstanceId))
                 throw new InvalidDataException("Gameplay mutation forges an identity or changes a frozen asset");
         }
@@ -95,7 +117,7 @@ public static partial class LocalAssetsRules
                 && !transferred.Contains(old.InstanceId))
                 throw new InvalidDataException("An unclaimed reserved asset must remain saved or transfer in full to inventory");
         foreach(var old in original.Values.Where(row=>!LocalItemRules.SupportedNew(row)))
-            if(future.Where(row=>Frozen(old,row)).Sum(row=>(long)row.Count)>original.Values.Where(row=>Frozen(old,row)).Sum(row=>(long)row.Count))
+            if(future.Where(row=>QuantityCompatible(old,row)).Sum(row=>(long)row.Count)>original.Values.Where(row=>QuantityCompatible(old,row)).Sum(row=>(long)row.Count))
                 throw new InvalidDataException("A preserved special asset cannot be duplicated by a new grant or stack split");
     }
 
@@ -150,7 +172,7 @@ public static partial class LocalAssetsRules
                 var retained=retainedSources.GetValueOrDefault(target.InstanceId);
                 bool batchTarget=old is null && retained is {Length:1} && LocalItemRules.Stack(retained[0].Source,receipt.Source);
                 if(target.Count==0 || row is null || row.Location!=LocalItemRules.BagLocation(receipt.Source.Template) || row.Slot!=target.Slot
-                    ||!(LocalSharedMaterialRules.IsShared(row)?LocalSharedMaterialRules.Stack(receipt.Source,row):Frozen(receipt.Source,row))
+                    ||!(target.InstanceId==receipt.Source.InstanceId?Frozen(receipt.Source,row):LocalItemRules.Stack(receipt.Source,row))
                     || target.InstanceId!=receipt.Source.InstanceId && !(old is not null && LocalItemRules.Stack(old,receipt.Source) || batchTarget)
                     || target.InstanceId==receipt.Source.InstanceId && old is not null)
                     throw new InvalidDataException("Mail transfer target is not an exact existing stack or the retained source identity");
@@ -179,12 +201,12 @@ public static partial class LocalAssetsRules
             if(index<0)return false;candidates.RemoveAt(index);
         }
         if(candidates.Count!=0 || actual.Revision!=checked(before.Revision+1) || actual.Owner!=planned.Owner || actual.Epoch!=planned.Epoch
-            || actual.CharacterId!=planned.CharacterId || actual.Gold!=planned.Gold || actual.Coin!=planned.Coin || actual.Cera!=planned.Cera
+            || actual.CharacterId!=planned.CharacterId || actual.Gold!=planned.Gold || actual.AccountCargoGold!=planned.AccountCargoGold || actual.Coin!=planned.Coin || actual.Cera!=planned.Cera
             || actual.PersonalCargoCapacity!=planned.PersonalCargoCapacity || actual.AccountCargoCapacity!=planned.AccountCargoCapacity
-            || actual.BagExpansion!=planned.BagExpansion || !LocalItemRules.SameCashPurchases(actual,planned)
+            || actual.UniqueAvatarGauge!=planned.UniqueAvatarGauge || actual.BagExpansion!=planned.BagExpansion || !LocalItemRules.SameCashPurchases(actual,planned)
             || !LocalOculusGuideBindingRules.Same(actual,planned)
             || actual.Receipts.Count!=planned.Receipts.Count || actual.LastMove!=planned.LastMove || actual.Premium!=planned.Premium || actual.TreasureGauge!=planned.TreasureGauge)return false;
-        bool shared=before.Cera!=planned.Cera || before.Premium!=planned.Premium || before.TreasureGauge!=planned.TreasureGauge || before.AccountCargoCapacity!=planned.AccountCargoCapacity
+        bool shared=before.AccountCargoGold!=planned.AccountCargoGold || before.UniqueAvatarGauge!=planned.UniqueAvatarGauge || before.Cera!=planned.Cera || before.Premium!=planned.Premium || before.TreasureGauge!=planned.TreasureGauge || before.AccountCargoCapacity!=planned.AccountCargoCapacity
             || !LocalItemRules.SameCashPurchases(before,planned) || !LocalOculusGuideBindingRules.Same(before,planned)
             || !Cargo(before).SequenceEqual(Cargo(planned));
         if(actual.AccountRevision!=before.AccountRevision+(shared?1:0))return false;
@@ -199,4 +221,6 @@ public static partial class LocalAssetsRules
     }
     private static bool Frozen(LocalItemAsset a,LocalItemAsset b)=>a.Template==b.Template && a.Attributes==b.Attributes
         && LocalItemRules.Bytes(a.Raw119,b.Raw119) && LocalItemRules.Bytes(a.Detail,b.Detail);
+    private static bool QuantityCompatible(LocalItemAsset a,LocalItemAsset b)
+        =>a.Template.Kind==LocalItemKind.Stackable?LocalItemRules.Stack(a,b):Frozen(a,b);
 }

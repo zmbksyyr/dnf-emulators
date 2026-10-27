@@ -18,6 +18,8 @@ public sealed class LocalPvfGiftBoxCatalog
     private ImmutableDictionary<uint,LocalItemTemplate> _templates=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
     private ImmutableDictionary<uint,LocalQuestTicketDefinition> _tickets=ImmutableDictionary<uint,LocalQuestTicketDefinition>.Empty;
     private ImmutableDictionary<uint,LocalLevel100CapsuleDefinition> _levelCapsules=ImmutableDictionary<uint,LocalLevel100CapsuleDefinition>.Empty;
+    private ImmutableDictionary<uint,LocalClassTicketDefinition> _classTickets=ImmutableDictionary<uint,LocalClassTicketDefinition>.Empty;
+    public LocalClassTicketDefinition? GetClassTicket(uint template)=>_classTickets.GetValueOrDefault(template);
     private ImmutableDictionary<uint,byte> _attachTypes=ImmutableDictionary<uint,byte>.Empty;
     private readonly record struct SpecialKey(uint Id,uint Model,long Period);
     private ImmutableDictionary<SpecialKey,LocalGiftSpecialProduct> _specialProducts=ImmutableDictionary<SpecialKey,LocalGiftSpecialProduct>.Empty;
@@ -80,6 +82,7 @@ public sealed class LocalPvfGiftBoxCatalog
         var specialProducts=_specialProducts.ToBuilder();
         var tickets=_tickets.ToBuilder();
         var capsules=_levelCapsules.ToBuilder();
+        var classTickets=_classTickets.ToBuilder();
         var prepared=new HashSet<uint>(_prepared);
         var active=new HashSet<uint>();
         void Visit(uint id)
@@ -113,6 +116,11 @@ public sealed class LocalPvfGiftBoxCatalog
                 else unavailable[id]="Gift reward requires an unsupported attachment or sealing state: "+attach;
                 if(equipment)return;
                 if(LocalQuestTicketResources.IsTicket(text))tickets[id]=LocalQuestTicketResources.Parse(id,text,hash);
+                if(script.Section("action type")=="`[class change]`")
+                {
+                    try{classTickets[id]=LocalClassTicketResources.Parse(template,text);}
+                    catch(InvalidDataException ex){unavailable[id]=ex.Message;}
+                }
                 if(script.Section("action type")=="`[jumping lv]`")
                 {
                     try
@@ -176,7 +184,8 @@ public sealed class LocalPvfGiftBoxCatalog
                 var script=new GiftResourceScript(text);
                 if(model==0 && Regex.IsMatch(script.Section("equipment type"),@"^`\[[^\]]+ avatar\]`(?:\s+\d+)?$"))
                 {
-                    if(!PermanentThirdAvatarModel(script.Section("avatar type select")))
+                    if(!PermanentThirdAvatarModel(script.Section("avatar type select"))
+                        &&!LocalPvfGiftSpecialResources.HasDefaultAuraModel(text))
                         return new(target,count,null,"Direct avatar reward lacks an explicitly permanent third creation model");
                     model=3;
                 }
@@ -200,6 +209,7 @@ public sealed class LocalPvfGiftBoxCatalog
         _specialProducts=specialProducts.ToImmutable();
         _tickets=tickets.ToImmutable();
         _levelCapsules=capsules.ToImmutable();
+        _classTickets=classTickets.ToImmutable();
         _prepared.UnionWith(prepared);return _definitions.Count;
     }
 
@@ -307,6 +317,9 @@ public sealed class LocalPvfGiftBoxCatalog
             categories.Add(new(rewards.ToImmutable(),required.ToImmutable()){Index=(byte)coordinates[0],SubIndex=(byte)coordinates[1],UnavailableReason=reason});at=end;
         }
         var source=ParseSource(top,type,resolve,template.MinimumLevel);
+        var epicExchangeFields=top.Where(f=>f.Name=="set epic exchange instance type").ToArray();
+        if(epicExchangeFields.Length>1 || epicExchangeFields.Any(f=>f.Value.Length!=0))
+            throw new InvalidDataException("Epic exchange instance source must be one empty flag");
         if(type=="`[usable cera package]` 0")
         {
             if(categories.Count!=0)throw new InvalidDataException("Fixed gift unexpectedly has selection categories");
@@ -321,7 +334,8 @@ public sealed class LocalPvfGiftBoxCatalog
                 if(values[i]==uint.MaxValue || values[i+1]==0)throw new InvalidDataException("Fixed gift reward identity or quantity is invalid");
                 rewards.Add(resolve(values[i],values[i+1],null));
             }
-            return new(template,-1,[new(rewards.ToImmutable(),[])]){Materials=source.Materials,UsableFrom=source.UsableFrom,Usage=source.Usage,MaximumLevel=source.MaximumLevel};
+            return new(template,-1,[new(rewards.ToImmutable(),[])]){Materials=source.Materials,UsableFrom=source.UsableFrom,Usage=source.Usage,MaximumLevel=source.MaximumLevel,
+                SetDisjointInstanceType=source.DisjointRestricted,SetBanTransportStone=source.BanTransportStone};
         }
         if(categories.Count==0)throw new InvalidDataException("Gift selection categories are absent");
         uint[] count=GiftResourceScript.Integers(script.Section("booster selection num"));
@@ -335,7 +349,8 @@ public sealed class LocalPvfGiftBoxCatalog
             if(first>256 || second>256 || coordinatesSeen.Any(c=>c.Index>=first || c.SubIndex>=second))
                 throw new InvalidDataException("Gift category coordinates exceed their declared dimensions");
         }
-        return new(template,(int)count[0],categories.ToImmutable()){Materials=source.Materials,UsableFrom=source.UsableFrom,Usage=source.Usage,MaximumLevel=source.MaximumLevel};
+        return new(template,(int)count[0],categories.ToImmutable()){Materials=source.Materials,UsableFrom=source.UsableFrom,Usage=source.Usage,MaximumLevel=source.MaximumLevel,
+            SetEpicExchangeInstanceType=epicExchangeFields.Length==1,SetDisjointInstanceType=source.DisjointRestricted,SetBanTransportStone=source.BanTransportStone};
     }
 
     private static LocalGiftBoxDefinition ParseRandom(LocalItemTemplate template,GiftResourceScript script,
@@ -358,10 +373,12 @@ public sealed class LocalPvfGiftBoxCatalog
         var top=script.Fields.Take(begin).Concat(script.Fields.Skip(end+1)).ToArray();
         var source=ParseSource(top,script.Section("stackable type"),resolve,template.MinimumLevel);
         var pools=LocalPvfRandomGiftPools.Parse(script.Fields.Skip(begin+1).Take(end-begin-1).ToArray(),resolve,resolveSpecial);
-        return new(template,-1,[]){RandomUse=true,RandomPools=pools,Materials=source.Materials,UsableFrom=source.UsableFrom,Usage=source.Usage,MaximumLevel=source.MaximumLevel};
+        return new(template,-1,[]){RandomUse=true,RandomPools=pools,Materials=source.Materials,UsableFrom=source.UsableFrom,Usage=source.Usage,MaximumLevel=source.MaximumLevel,
+            SetDisjointInstanceType=source.DisjointRestricted,SetBanTransportStone=source.BanTransportStone};
     }
 
-    private static (ImmutableArray<LocalGiftBoxMaterial> Materials,long? UsableFrom,LocalGiftBoxUsagePolicy? Usage,byte MaximumLevel) ParseSource(
+    private static (ImmutableArray<LocalGiftBoxMaterial> Materials,long? UsableFrom,LocalGiftBoxUsagePolicy? Usage,byte MaximumLevel,
+        bool DisjointRestricted,bool BanTransportStone) ParseSource(
         IReadOnlyList<GiftResourceScript.Field> fields,string type,Func<uint,uint,string?,LocalGiftBoxReward> resolve,byte minimumLevel)
     {
         foreach(var field in fields.Where(f=>!f.Name.StartsWith('/')))
@@ -373,7 +390,19 @@ public sealed class LocalPvfGiftBoxCatalog
             var found=fields.Where(f=>f.Name==name).ToArray();
             return found.Length switch {0=>"",1=>found[0].Value,_=>throw new InvalidDataException("Ambiguous gift source rule: "+name)};
         }
+        bool EmptyFlag(string name)
+        {
+            bool present=fields.Any(f=>f.Name==name);
+            if(present && Unique(name).Length!=0)throw new InvalidDataException("Gift instance restriction must be one empty flag: "+name);
+            return present;
+        }
+        bool disjoint=EmptyFlag("set disjoint instance type"),banTransport=EmptyFlag("set ban transport stone");
         ValidatePlace(Unique("action usable place"));
+        // This is the source item's sale value, not a charge for opening it.
+        // Keep the existing unsigned scalar contract used by ItemValue/PreheatItem.
+        if(fields.Any(f=>f.Name=="value")
+            && !uint.TryParse(Unique("value"),NumberStyles.None,CultureInfo.InvariantCulture,out _))
+            throw new InvalidDataException("Gift source sale value must be one unsigned integer");
         byte maximumLevel=255;
         if(fields.Any(f=>f.Name=="maximum level"))
         {
@@ -409,14 +438,17 @@ public sealed class LocalPvfGiftBoxCatalog
             if(seconds is <=0 or >int.MaxValue)throw new InvalidDataException("Gift usable-from time exceeds the native range");
             usableFrom=seconds;
         }
-        return(materials.ToImmutable(),usableFrom,LocalPvfGiftUsagePolicies.Parse(fields,resolve),maximumLevel);
+        // AF044: token4130 ->052F1149 fills resource+78;03B07EB0 copies it
+        // to instance+358; NPC purchase04A9B2A0 consumes these price pairs.
+        // Validate purchase metadata, but do not charge an owned box a second time.
+        return([],usableFrom,LocalPvfGiftUsagePolicies.Parse(fields,resolve),maximumLevel,disjoint,banTransport);
     }
 
     private static bool AllowedSourceField(string name,string type)=>name switch
     {
         "name" or "name2" or "explain" or "flavor text" or "grade" or "rarity" or "usable job" or "attach type"
             or "minimum level" or "maximum level" or "icon" or "icon mark" or "field image" or "stackable type" or "item group name"
-            or "move wav" or "weight" or "price" or "stack limit" or "expiration date" or "booster category name"
+            or "move wav" or "weight" or "price" or "value" or "stack limit" or "expiration date" or "booster category name"
             or "default select auto job and growType" or "default select auto growType"
             or "hide booster info" or "item category" or "impossible contents" or "npc gift disallowance"
             or "color tag explain" or "confirm to use" or "open confirm window on use" or "additional effect ani"
@@ -425,8 +457,11 @@ public sealed class LocalPvfGiftBoxCatalog
             or "purchase limit" or "daily purchase limit" or "reset daily purchase item" or "reset monthly purchase item"
             or "restrict buy level cashshop" or "npc buy on special weekdays" or "sell restriction servers" or "bidding start price"
             or "avatar package preview info" or "avatar booster preview" or "trade limit" or "trade limit max"=>true,
-        "daily delete item" or "weekly delete item"=>true,
+        // These source deadlines are parsed by LocalPvfGiftItemTemplates and enforced on the saved instance.
+        "daily delete item" or "weekly delete item" or "fatiguetime monthly delete"=>true,
         "booster category num" or "booster selection num"=>IsSelectionType(type),
+        "set epic exchange instance type"=>IsSelectionType(type),
+        "set disjoint instance type" or "set ban transport stone"=>true,
         "package data"=>type=="`[usable cera package]` 0",
         _=>LocalPvfGiftUsagePolicies.IsField(name)
     };

@@ -9,7 +9,7 @@ public sealed record LocalAvatarSocketLayout(ushort First,ushort Second=0,ushort
 {
     public ushort At(int index)=>index switch {0=>First,1=>Second,2=>Third,3=>Fourth,4=>Fifth,_=>throw new ArgumentOutOfRangeException(nameof(index))};
 }
-// WornSlot always belongs to the pinned100 native actor space, including aura-skin11 and creature26.
+// PVF default worn type; an ordinary aura (9) also fits the native appearance endpoint (11).
 public sealed record LocalSpecialTemplate(uint TemplateId,LocalSpecialItemKind Kind,ushort WornSlot,
     ushort MaximumDurability,byte MinimumLevel,ushort UsableJobs,string ResourceHash)
 {
@@ -25,7 +25,10 @@ public sealed record LocalSpecialTemplate(uint TemplateId,LocalSpecialItemKind K
 }
 public sealed record LocalAvatarDetail(Guid DetailId,ImmutableArray<byte> Sockets,ImmutableArray<byte> Colors,uint Option);
 public sealed record LocalPetDetail(Guid DetailId,uint NativeSerial,string Name,byte Level,uint Exp,byte Satiety,
-    long SatietyMicros,byte ModeFlag,byte Evolution,byte EvolutionProgress,byte TailFlag);
+    long SatietyMicros,byte ModeFlag,byte Evolution,byte EvolutionProgress,byte TailFlag)
+{
+    public LocalPetSatietyClock? SatietyClock {get;init;}
+}
 public sealed record LocalPetArtifactDetail(Guid DetailId,byte Color);
 public sealed record LocalSpecialAsset(Guid InstanceId,LocalSpecialTemplate Template,byte Location,ushort Slot,
     LocalItemAttributes Attributes,ImmutableArray<byte> Core153,LocalAvatarDetail? Avatar=null,LocalPetDetail? Pet=null,
@@ -42,14 +45,20 @@ public sealed partial record LocalGameplayProfile
     public LocalSpecialAssetsState SpecialAssets {get;init;}=LocalSpecialAssetsState.Empty;
     // Called by the one actual prepared transaction. The native32 serial has its own durable allocator.
     public LocalGameplayProfile MaterializeSpecialAssets(Func<Guid> allocateIdentity,Func<uint> allocatePetSerial)
-        =>this with {SpecialAssets=SpecialAssets with {Items=SpecialAssets.Items.Select(row=>row.InstanceId!=Guid.Empty?row:row with
+    {
+        if(!SpecialAssets.Items.Any(row=>row.InstanceId==Guid.Empty))return this;
+        return this with {SpecialAssets=SpecialAssets with {Items=SpecialAssets.Items.Select(row=>row.InstanceId!=Guid.Empty?row:row with
         {InstanceId=allocateIdentity(),Avatar=row.Avatar is {} a?a with {DetailId=allocateIdentity()}:null,
             Pet=row.Pet is {} p?p with {DetailId=allocateIdentity(),NativeSerial=allocatePetSerial()}:null,
             Artifact=row.Artifact is {} r?r with {DetailId=allocateIdentity()}:null}).ToImmutableArray()}};
+    }
 }
 
 public static class LocalSpecialAssetsRules
 {
+    public static bool FitsWornSlot(LocalSpecialTemplate template,ushort slot)=>template.WornSlot==slot
+        || template.Kind==LocalSpecialItemKind.Pet&&slot==33
+        || template.Kind==LocalSpecialItemKind.Avatar&&template.WornSlot==9&&slot==11;
     public static (byte List,ushort First,ushort Last) Bag(LocalSpecialItemKind kind,ushort expansion=0)
     {
         if(expansion>360 || expansion%8!=0)throw new InvalidDataException("Avatar expansion is outside its native stages");
@@ -72,7 +81,7 @@ public static class LocalSpecialAssetsRules
             LocalSpecialItemKind.PetArtifact=>t.WornSlot is >=27 and <=29 && t.MaximumDurability>0,_=>false};
     public static void Validate(LocalSpecialAssetsState state,bool pending=false)
     {
-        if(state.AvatarExpansion>360 || state.AvatarExpansion%8!=0 || state.Items.IsDefault || state.Items.Length>712
+        if(state.AvatarExpansion>360 || state.AvatarExpansion%8!=0 || state.Items.IsDefault || state.Items.Length>713
             || state.Items.Select(r=>(r.Location,r.Slot)).Distinct().Count()!=state.Items.Length)
             throw new InvalidDataException("Special asset containers or slots are invalid");
         var identities=new HashSet<Guid>();var serials=new HashSet<uint>();
@@ -84,7 +93,8 @@ public static class LocalSpecialAssetsRules
                 || (row.Template.Kind==LocalSpecialItemKind.Avatar?row.Attributes.Durability>254:row.Attributes.Durability>row.Template.MaximumDurability)
                 || row.Template.Kind!=LocalSpecialItemKind.Pet && (row.Core153[0x27]>2 || row.Core153[0x3c]>2 || row.Core153[0x47]>3)
                 || row.Template.Kind!=LocalSpecialItemKind.Pet && row.Attributes.QualitySeed is 0 or >=999999999
-                || !(row.Location==bag.List && row.Slot>=bag.First && row.Slot<=bag.Last || row.Location==3 && row.Slot==row.Template.WornSlot)
+                || !(row.Location==bag.List && row.Slot>=bag.First && row.Slot<=bag.Last || row.Location==3
+                    && FitsWornSlot(row.Template,row.Slot))
                 || (row.Avatar is not null?1:0)+(row.Pet is not null?1:0)+(row.Artifact is not null?1:0)!=1)
                 throw new InvalidDataException("Special asset complete core, instance or position is invalid");
             Guid detail=DetailIdentity(row);if(creating?detail!=Guid.Empty:detail==Guid.Empty || !identities.Add(detail))
@@ -98,7 +108,7 @@ public static class LocalSpecialAssetsRules
                     if(row.Pet is not {} p || (creating?p.NativeSerial!=0:p.NativeSerial==0 || !serials.Add(p.NativeSerial))
                         || p.Level is <1 or >100 || p.Satiety>100 || p.SatietyMicros<0 || p.ModeFlag>1 || p.TailFlag>1)
                         throw new InvalidDataException("Pet complete state or serial is invalid");
-                    Text(p.Name);break;
+                    Text(p.Name);if(p.SatietyClock is {} clock)LocalPetCareRules.ValidateClock(clock);break;
                 case LocalSpecialItemKind.PetArtifact:
                     if(row.Artifact is not {} artifact || artifact.Color!=row.Template.WornSlot)
                         throw new InvalidDataException("Pet artifact detail color does not match its native endpoint");break;
@@ -114,6 +124,11 @@ public static class LocalSpecialAssetsRules
             && LocalItemRules.Bytes(x.Sockets,y.Sockets) && LocalItemRules.Bytes(x.Colors,y.Colors)) && a.Pet==b.Pet && a.Artifact==b.Artifact;
     public static bool SameState(LocalSpecialAssetsState a,LocalSpecialAssetsState b)=>a.TownDisplay==b.TownDisplay && a.AvatarExpansion==b.AvatarExpansion && a.Items.Length==b.Items.Length
         && a.Items.All(x=>b.Items.Any(y=>Same(x,y)));
+    // An emblem socket change may alter only the avatar detail's socket bytes.
+    private static bool SameExceptAvatarSockets(LocalSpecialAsset a,LocalSpecialAsset b)=>a.InstanceId==b.InstanceId&&a.Template==b.Template
+        &&a.Location==b.Location&&a.Slot==b.Slot&&a.Attributes==b.Attributes&&LocalItemRules.Bytes(a.Core153,b.Core153)
+        &&a.Avatar is {} x&&b.Avatar is {} y&&x.DetailId==y.DetailId&&x.Option==y.Option&&LocalItemRules.Bytes(x.Colors,y.Colors)
+        &&a.Pet==b.Pet&&a.Artifact==b.Artifact;
     // New detail follows the source mailbox baseline; only explicit frozen gift lifetimes extend its time fields.
     private static bool SocketType(ushort type)=>type is 1 or 2 or 4 or 8 or 16 or 0xFFEF;
     private static bool NewExpiry(LocalSpecialAsset row)=>row.Template.RelativeLifetimeSeconds>0 || row.Template.DailyDeletion || row.Template.WeeklyDeletionDay is not null
@@ -127,16 +142,22 @@ public static class LocalSpecialAssetsRules
         && row.Attributes.Binding==(row.Template.InitialSealed?1:0) && row.Core153[13]==row.Attributes.Binding
         && row.Core153.Where((_,i)=>i is not (>=0 and <=9) and not (11 or 12 or 13) and not (>=56 and <=59)).All(b=>b==0)
         && (row.Avatar is null || LocalItemRules.Bytes(row.Avatar.Sockets,InitialAvatarSockets(row.Template)) && row.Avatar.Colors.IsEmpty && row.Avatar.Option==0)
-        && (row.Pet is null || row.Pet is {NativeSerial:0,Level:1,Exp:0,Satiety:100,SatietyMicros:0,ModeFlag:0,Evolution:0,EvolutionProgress:0,TailFlag:0});
-    public static void ValidateSpecialTransition(LocalGameplayProfile before,LocalGameplayProfile next)
+        && (row.Pet is null || row.Pet is {NativeSerial:0,Level:1,Exp:0,Satiety:100,SatietyMicros:0,ModeFlag:0,Evolution:0,EvolutionProgress:0,TailFlag:0,SatietyClock:null});
+    public static void ValidateSpecialTransition(LocalGameplayProfile before,LocalGameplayProfile next,ImmutableHashSet<Guid>? socketed=null)
     {
         Validate(before.SpecialAssets);Validate(next.SpecialAssets,true);
         if(before.SpecialAssets.TownDisplay!=next.SpecialAssets.TownDisplay)throw new InvalidDataException("Pet display mutation is outside ordinary move/grant scope");
         foreach(var row in before.SpecialAssets.Items)
         {
             var actual=next.SpecialAssets.Items.SingleOrDefault(x=>x.InstanceId==row.InstanceId);
-            if(actual is null || !Same(row with {Location=actual.Location,Slot=actual.Slot},actual))
+            var normalized=row with {Location=actual?.Location??row.Location,Slot=actual?.Slot??row.Slot};
+            if(actual is null || !(Same(normalized,actual)
+                || socketed is {} allowed && allowed.Contains(row.Avatar?.DetailId??Guid.Empty) && SameExceptAvatarSockets(normalized,actual)))
                 throw new InvalidDataException("Special move must preserve complete instance, core and detail identity");
+            if(actual.Location==3 && actual.Slot==33 && (row.Location!=3 || row.Slot!=33) && !next.PetSkinUnlocked)
+                throw new InvalidDataException("Pet skin slot is not unlocked");
+            if(actual.Location==3 && actual.Slot==11 && (row.Location!=3 || row.Slot!=11) && !next.AuraSkinUnlocked)
+                throw new InvalidDataException("Aura skin slot is not unlocked");
         }
         foreach(var row in next.SpecialAssets.Items.Where(x=>before.SpecialAssets.Items.All(b=>b.InstanceId!=x.InstanceId)))
             if(row.InstanceId!=Guid.Empty || !NewBaseline(row,next.SpecialAssets.AvatarExpansion))throw new InvalidDataException("Special creation must use complete pending ordinary details");

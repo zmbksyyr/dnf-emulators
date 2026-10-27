@@ -26,6 +26,9 @@ public sealed record LocalDungeonCompanion(uint Code,byte Level,byte Type,byte S
 }
 public sealed record LocalDungeonRoom(byte X, byte Y, uint MapId, ImmutableArray<LocalDungeonMonster> Monsters, byte Gates=15)
 {
+    public LocalDungeonScriptTransfer? ScriptTransfer {get;init;}
+    public LocalStormLaneCleanupRule? StormCleanup {get;init;}
+    public LocalStormLaneArrivalRule? StormArrival {get;init;}
     public ImmutableArray<LocalDungeonCinematicDestroyRule> CinematicDestroys {get;init;}=[];
     // A separately cached, noncombat cinematic scene at the same grid cell.
     public LocalDungeonRoom? CinematicLayer { get; init; }
@@ -77,14 +80,23 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public ushort ChallengeStage {get;init;}
     public LocalTournamentDefinition? Tournament {get;init;}
+    public LocalRubyFloor? RubyFloor {get;init;}
+    public LocalRubyResources? RubyResources {get;init;}
+    public bool Abaddon {get;init;}
+    public LocalAbaddonFixedReward? AbaddonReward {get;init;}
+    public LocalAbaddonMechanics? AbaddonMechanics {get;init;}
+    public ImmutableArray<LocalAbaddonMailReward> AbaddonMailRewards {get;init;}=[];
+    public ImmutableArray<LocalDungeonWarp> Warps {get;init;}=[];
     public bool MatchesPreparedVariant(LocalDungeonDefinition candidate)=>candidate==this
         ||SelectableDifficulties.Contains(candidate.Difficulty)
             &&(ChallengeStages.IsEmpty?candidate.ChallengeStage==ChallengeStage:ChallengeStages.Contains(candidate.ChallengeStage))
             &&(candidate with {Difficulty=Difficulty,ChallengeStage=ChallengeStage,
                 WisdomReward=Id==LocalWisdomRules.Dungeon?WisdomReward:candidate.WisdomReward})==this;
 }
+public sealed record LocalDungeonStoryExperience(ImmutableArray<uint> BonusPercents);
 public interface ILocalDungeonCatalog
 {
+    LocalRubyResources? RubyResources=>null;
     ImmutableArray<uint> Available(int gate, byte level);
     ImmutableArray<uint> AvailableForCharacter(int gate,LocalCharacter character)=>Available(gate,character.Level);
     LocalDungeonDefinition? Get(int gate, uint id, byte level);
@@ -130,6 +142,7 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
 {
     public static LocalDungeonState Empty { get; } = new(Guid.Empty,0,0,LocalDungeonPhase.Idle,-1,[]);
     public Guid RunId { get; init; }
+    public uint RequestedDungeon {get;init;}
     public LocalDungeonSummonState? NativeSummon { get; init; }
     public ImmutableArray<LocalGmApcSpawn> GmApcs {get;init;}=[];
     public ushort ActorFirst { get; init; }=402;
@@ -146,6 +159,13 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     public int NextGroundSlot { get; init; }=1;
     public ImmutableHashSet<(byte X,byte Y)> ClearedRooms { get; init; }=ImmutableHashSet<(byte,byte)>.Empty;
     public bool DungeonCleared { get; init; }
+    public LocalRubyEntry? RubyEntry {get;init;}
+    public LocalAbaddonEntry? AbaddonEntry {get;init;}
+    public LocalAbaddonRoomClock? AbaddonClock {get;init;}
+    public byte AbaddonSymbols {get;init;}
+    public long RubyViewWeek {get;init;}
+    // One displayed snapshot per session, bounded by the native100-box list.
+    public LocalRubyTreasury? RubyTreasureView {get;init;}
     public uint ClearElapsedMilliseconds { get; init; }
     public ImmutableArray<uint> MonsterExperienceTotals { get; init; }=[0,0,0,0];
     public LocalDungeonRoom? Room { get; init; }
@@ -171,6 +191,7 @@ public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccount
     LocalDungeonState Run, bool Apply=false, string? Reason=null) : IModuleOutcome
 {
     public LocalDungeonRejection Rejection { get; init; }
+    public byte SceneControlState { get; init; }
     public LocalAssetsSnapshot? Assets { get; init; }
     public LocalDungeonActorSpace? ActorSpace { get; init; }
     public LocalOculusState? Oculus { get; init; }
@@ -196,6 +217,7 @@ public sealed record LocalDungeonSelectCommand(uint Target) : SessionCommand;
 public sealed record LocalDungeonEnterCommand(uint Dungeon, bool NormalOptions, uint QuestHint) : SessionCommand
 { public byte Difficulty { get; init; } public ushort ChallengeStage {get;init;} }
 public sealed record LocalDungeonLoadedCommand : SessionCommand;
+public sealed record LocalDungeonSceneControlCommand(byte State,byte Kind) : SessionCommand;
 public sealed record LocalDungeonMoveCommand(byte X,byte Y) : SessionCommand
 { public bool Layer { get; init; } public ushort Sequence { get; init; } }
 public static class LocalDungeonNavigation
@@ -258,7 +280,8 @@ public static class LocalDungeonNavigation
         // room's actors onto a previously allocated network key.
         var scenes=Scenes(rooms).ToArray();
         if(rooms.Any(r=>r.CinematicLayer is {} layer&&(layer.CinematicLayer is not null||layer.X!=r.X||layer.Y!=r.Y
-                ||layer.MapId==r.MapId||!layer.Monsters.IsEmpty||layer.Companions.Any(c=>c.CreditsPlayerKills))))
+                ||layer.MapId==r.MapId||!layer.Monsters.IsEmpty&&!LocalDungeonScriptTerminal.SharedAwakeningLayer(definition,r)&&!LocalNoireCinematic.SharedLayer(definition,r)
+                ||layer.Companions.Any(c=>c.CreditsPlayerKills))))
             throw new InvalidDataException("Cinematic layer must be a distinct noncombat scene in the same room");
         if(rooms.Length>256 || scenes.Any(r=>r.Monsters.Length+r.Companions.Length>byte.MaxValue
                 ||r.Monsters.Any(m=>m.HellPhase!=0&&(definition.Id!=LocalWisdomRules.Dungeon||m.HellPhase is not (1 or 2 or 3 or 8)
@@ -281,6 +304,8 @@ public static class LocalDungeonNavigation
         // death receipts. Native movement/report fields cannot mint that fact.
         if(room.Monsters.Any(m=>m.BlocksRoom)&&!run.ClearedRooms.Contains((room.X,room.Y)))
             throw new InvalidDataException("The current room has uncommitted blocking spawns");
+        if(run.Definition!.Abaddon&&run.Definition.Warps.Any(w=>w.SourceX==room.X&&w.SourceY==room.Y&&w.DestinationX==x&&w.DestinationY==y))
+            return OrderedRooms(run.Definition).Single(r=>r.X==x&&r.Y==y);
         (int exit,int entry)=(x-room.X,y-room.Y) switch {(1,0)=>(1,4),(0,-1)=>(2,8),(-1,0)=>(4,1),(0,1)=>(8,2),_=>(0,0)};
         var target=OrderedRooms(run.Definition!).SingleOrDefault(r=>r.X==x&&r.Y==y);
         if(target is null||exit==0||(room.Gates&exit)==0||(target.Gates&entry)==0)throw new InvalidDataException("No connected ordinary room");
@@ -298,7 +323,9 @@ public static class LocalDungeonNavigation
         throw new InvalidDataException("Room actor range is unavailable");
     }
     public static ushort SceneActorBase(LocalDungeonState run)=>checked((ushort)(ActorBase(run)
-        +(run.InCinematicLayer?((run.Room??run.Definition!.Start).Monsters.Length+(run.Room??run.Definition!.Start).Companions.Length):0)));
+        +(run.InCinematicLayer&&!LocalDungeonScriptTerminal.SharedAwakeningLayer(run.Definition,run.Room??run.Definition!.Start)
+            &&!LocalNoireCinematic.SharedLayer(run.Definition,run.Room??run.Definition!.Start)
+            ?((run.Room??run.Definition!.Start).Monsters.Length+(run.Room??run.Definition!.Start).Companions.Length):0)));
 }
 
 /// <summary>Transient run owned by the existing serial session. Town is the durable reconnect point;
@@ -309,10 +336,17 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command, CommandContext context, CancellationToken token)
     {
+        if(command is LocalAbaddonViewCommand)
+        {
+            var owner=context.Snapshot.Get<LocalAccountSnapshot>()??throw new InvalidDataException("Abaddon view has no owner");
+            if(assetsStore is null||!LocalEntryRules.Owns(owner,context.SessionId))throw new LocalEntryLeaseException();
+            var history=await assetsStore.ReadAbaddonHistoryAsync(owner,token);long day=LocalAbaddonRules.Day(history,DateTimeOffset.UtcNow);
+            return new("LocalAbaddon",new LocalAbaddonViewOutcome(history.Select(row=>LocalAbaddonRules.Progress(row,day)).ToImmutableArray()));
+        }
         var account=context.Snapshot.Get<LocalAccountSnapshot>();
         var run=context.Snapshot.Get<LocalDungeonState>() ?? LocalDungeonState.Empty;
         bool current=account is not null && run.Current(account);
-        bool dungeonCommand=command is LocalDungeonSelectCommand or LocalDungeonEnterCommand or LocalDungeonLoadedCommand or LocalDungeonMoveCommand;
+        bool dungeonCommand=command is LocalDungeonSelectCommand or LocalDungeonEnterCommand or LocalDungeonLoadedCommand or LocalDungeonMoveCommand or LocalDungeonSceneControlCommand;
         bool loading=current && run.Phase is LocalDungeonPhase.Loading or LocalDungeonPhase.Ready;
         if (!dungeonCommand && !(loading && command is LocalTownSyncCommand or LocalPositionCommand or LocalMotionCommand))
             return await entry.ExecuteAsync(command,context,token);
@@ -336,7 +370,21 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
             return Result(LocalDungeonStatus.Rejected,run,reason:"Awaiting the native town-position confirmation");
         switch(command)
         {
+            case LocalDungeonSceneControlCommand control:
+                if(!loading||run.Scene is null||run.Death is not null||control.State>1||control.Kind!=0)
+                    return Result(LocalDungeonStatus.Rejected,run,reason:"No current scene or unsupported scene control");
+                // Cosmetic synchronization only: repeat the notice without advancing
+                // loading, room clears, quest receipts or any persistent character data.
+                return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.SceneControl,account,run)
+                    {SceneControlState=control.State});
             case LocalDungeonSelectCommand select:
+                if(loading&&run.DungeonCleared&&LocalRubyCurse.Supported(run.Definition!.Id)&&assetsStore is not null)
+                {
+                    var rubyAssets=await assetsStore.ReadAssetsAsync(account,token);
+                    try{_=LocalRubyCurse.RequireClear(account,rubyAssets,run);_=LocalRubyCurse.Next(rubyAssets,select.Target==0?9700:select.Target,DateTimeOffset.UtcNow);}
+                    catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
+                    return Result(LocalDungeonStatus.SelectorAcknowledged,run);
+                }
                 if(loading)return Result(LocalDungeonStatus.Rejected,run,reason:"A run is already active");
                 int? gate=towns.DungeonGate(character.Town,character.Area);
                 if(gate is null)return Result(LocalDungeonStatus.Rejected,run,reason:"Current area is not a supported dungeon gate");
@@ -348,10 +396,17 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(select.Target!=0 && current && run.Phase==LocalDungeonPhase.Selecting
                     && run.Gate==gate.Value && run.Permissions.Contains(select.Target))
                     return Result(LocalDungeonStatus.SelectorAcknowledged,run);
-                return Result(LocalDungeonStatus.SelectorOpened,new(context.SessionId,account.Epoch,character.Id,
-                    LocalDungeonPhase.Selecting,gate.Value,permissions),true);
+                var selector=new LocalDungeonState(context.SessionId,account.Epoch,character.Id,LocalDungeonPhase.Selecting,gate.Value,permissions);
+                if(gate==LocalRubyCurse.Gate&&assetsStore is not null)
+                {
+                    var rubyView=await assetsStore.ReadAssetsAsync(account,token);
+                    var treasury=LocalRubyTreasure.Read(rubyView,DateTimeOffset.UtcNow);
+                    selector=selector with {RubyViewWeek=treasury.Week,RubyTreasureView=treasury};
+                    return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.SelectorOpened,account,selector,true){Assets=rubyView});
+                }
+                return Result(LocalDungeonStatus.SelectorOpened,selector,true);
             case LocalDungeonEnterCommand enter:
-                if(!current || !enter.NormalOptions || !run.Permissions.Contains(enter.Dungeon))
+                if(!current || (!enter.NormalOptions&&!enter.TrainingOptions) || !run.Permissions.Contains(enter.Dungeon))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"Unsupported options or no current selector permission");
                 if(LocalFarmingDungeonRules.Challenge(enter.Dungeon)
                     && !LocalFarmingDungeonRules.ChallengeFameEligible(character))
@@ -413,10 +468,19 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     ClearedRooms=ImmutableHashSet<(byte,byte)>.Empty,DungeonCleared=false,ClearElapsedMilliseconds=0,MonsterExperienceTotals=[0,0,0,0],
                     Room=definition.Start,Visited=ImmutableHashSet.Create((definition.Start.X,definition.Start.Y)),InitializedRooms=ImmutableHashSet<(byte,byte)>.Empty,
                     InCinematicLayer=false,TransitionMode=0,LastLayerSequence=null,InitializedLayers=ImmutableHashSet<(byte,byte)>.Empty,
-                    Seed=seed};
+                    Seed=seed,RequestedDungeon=enter.Dungeon,RubyEntry=null,AbaddonEntry=null,AbaddonClock=null,AbaddonSymbols=0};
+                if(rubyAssetsEntry is not null)started=started with {RubyEntry=LocalRubyCurse.CreateEntry(rubyAssetsEntry,started)};
                 if(assetsStore is not null)
                 {
                     if(!character.Gameplay.Initialized || character.Gameplay.Progression.Hp==0)return Result(LocalDungeonStatus.Rejected,run,reason:"Player profile is unavailable or dead");
+                    LocalAssetsSnapshot? abaddonAssets=null;
+                    if(definition.Abaddon)
+                    {
+                        abaddonAssets=await assetsStore.ReadAssetsAsync(account,token);
+                        var history=await assetsStore.ReadAbaddonHistoryAsync(account,token);
+                        try{started=started with {AbaddonEntry=LocalAbaddonRules.Plan(account,abaddonAssets,started,history,DateTimeOffset.UtcNow)};}
+                        catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
+                    }
                     LocalProgressionState progress;
                     try
                     {
@@ -425,14 +489,15 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         {
                             var now=DateTimeOffset.UtcNow;
                             progress=LocalProgressionRules.RefreshFatigue(progress,now);
-                            if(progress.Fatigue==0)return Result(LocalDungeonStatus.Rejected,run,
+                            ushort cost=started.AbaddonEntry?.Fatigue??definition.EntryFatigueCost;
+                            if(cost!=0&&progress.Fatigue==0)return Result(LocalDungeonStatus.Rejected,run,
                                 reason:"No fatigue available for a new dungeon",rejection:LocalDungeonRejection.FatigueUnavailable);
                             progress=LocalProgressionRules.ChargeFatigue(progress,now,true,cost:definition.EntryFatigueCost,
                                 luck:definition.AllowsOrdinaryMonsterDrops?luck:null);
                         }
                     }
                     catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
-                    var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
+                    var assets=abaddonAssets??rubyAssetsEntry??stormAssets??context.Snapshot.Get<LocalAssetsSnapshot>();
                     if(assets is null||!assets.Current(account))assets=await assetsStore.ReadAssetsAsync(account,token);
                     var next=character with {Gameplay=character.Gameplay with {Progression=progress}};
                     LocalAssetsSnapshot nextAssets=assets;
@@ -456,6 +521,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 return Result(LocalDungeonStatus.EntryStarted,started,true,actorSpace:allocation.Next);
             case LocalDungeonMoveCommand move:
                 if(!current||!loading||run.Death is not null)return Result(LocalDungeonStatus.Rejected,run,reason:"No living player in the current room");
+                if(LocalAbaddonMechanicsRules.Failed(run))return Result(LocalDungeonStatus.Rejected,run,reason:"Abaddon attempt has failed");
                 if(run.Definition?.Tournament is not null)return Result(LocalDungeonStatus.Rejected,run,reason:"Tournament rounds share one arena and do not use room movement");
                 var room=run.Room??run.Definition!.Start;
                 if(move.Layer)
@@ -464,10 +530,21 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         ||run.LastLayerSequence==move.Sequence||!run.InitializedRooms.Contains((room.X,room.Y))
                         ||!run.InCinematicLayer&&run.InitializedLayers.Contains((room.X,room.Y)))
                         return Result(LocalDungeonStatus.Rejected,run,reason:"No new qualified cinematic layer transition");
+                    if(!run.InCinematicLayer&&LocalDungeonScriptTerminal.SharedAwakeningLayer(run.Definition,room)
+                        &&!LocalDungeonScriptTerminal.AwakeningBattleEnded(run,room))
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"Awakening layer requires the three preceding APC deaths");
+                    if(room.ScriptTransfer is not null)
+                    {
+                        if(run.InCinematicLayer)return Result(LocalDungeonStatus.Rejected,run,reason:"Script transit does not return to its source scene");
+                        if(assetsStore is null||quests is null)return Result(LocalDungeonStatus.Rejected,run,reason:"Script transit qualification is unavailable");
+                        try{LocalDungeonScriptTransfers.RequireEntry(account,await assetsStore.ReadAssetsAsync(account,token),run,room,quests);}
+                        catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
+                    }
                     return Result(LocalDungeonStatus.RoomStarted,run with {InCinematicLayer=!run.InCinematicLayer,
                         TransitionMode=run.InCinematicLayer?(byte)2:(byte)1,LastLayerSequence=move.Sequence,Phase=LocalDungeonPhase.Loading},true);
                 }
-                if(run.InCinematicLayer)return Result(LocalDungeonStatus.Rejected,run,reason:"The cinematic must return to its base scene");
+                bool scriptExit=run.InCinematicLayer&&LocalDungeonScriptTransfers.IsExit(run,room,move.X,move.Y);
+                if(run.InCinematicLayer&&!scriptExit)return Result(LocalDungeonStatus.Rejected,run,reason:"The cinematic must return to its base scene");
                 if(move.X==room.X&&move.Y==room.Y)return run.Phase==LocalDungeonPhase.Loading?Result(LocalDungeonStatus.RoomReplay,run)
                     :Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary scene change at the current coordinates");
                 if(run.DungeonCleared)return Result(LocalDungeonStatus.Rejected,run,reason:"The completed run is awaiting settlement or return");
@@ -479,7 +556,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     destination=LocalDungeonNavigation.PrepareMemoryLandBossRoom(run,destination);
                 }
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
-                var changed=run with {Room=destination,TransitionMode=0,Phase=LocalDungeonPhase.Loading,Visited=run.Visited.Add((destination.X,destination.Y)),PendingBossCleanup=ImmutableDictionary<ushort,LocalDungeonPendingCleanup>.Empty};
+                var changed=run with {Room=destination,InCinematicLayer=false,TransitionMode=0,Phase=LocalDungeonPhase.Loading,Visited=run.Visited.Add((destination.X,destination.Y)),PendingBossCleanup=ImmutableDictionary<ushort,LocalDungeonPendingCleanup>.Empty,AbaddonClock=null};
                 if(assetsStore is not null&&run.Definition!.RoomFatigueCost!=0&&!run.Visited.Contains((destination.X,destination.Y)))
                 {
                     var assets=context.Snapshot.Get<LocalAssetsSnapshot>();

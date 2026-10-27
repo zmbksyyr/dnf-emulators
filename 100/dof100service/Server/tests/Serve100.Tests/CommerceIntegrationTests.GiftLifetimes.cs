@@ -52,7 +52,14 @@ internal static partial class CommerceIntegrationTests
         Check.True(!LocalItemRules.OrdinaryNew(sealedRow with {Attributes=sealedRow.Attributes with {Binding=0}}));
         Check.True(!LocalItemRules.OrdinaryNew(sealedRow with {Raw119=sealedRow.Raw119.SetItem(13,0)}));
         Check.True(!LocalItemRules.OrdinaryNew(sealedRow with {Raw119=sealedRow.Raw119.SetItem(89,1)}));
-        Check.True(!LocalItemRules.ValidTemplate(GiftTemplate(GiftStackId) with {InitialSealed=true}));
+        var sealedStack=GiftTemplate(GiftStackId) with {InitialSealed=true};
+        Check.True(LocalItemRules.ValidTemplate(sealedStack));
+        Check.True(!LocalItemRules.ValidTemplate(sealedStack with {PvfGiftItem=false}));
+        var stackGrant=LocalGiftBoxRules.Grant(sealedStack,2,GiftNow);
+        var stackRow=new LocalItemAsset(Guid.Empty,sealedStack,2,0,sealedStack.FirstBagSlot,stackGrant.Attributes,stackGrant.Raw119,[]);
+        Check.Equal((byte)1,stackGrant.Attributes.Binding);Check.Equal((byte)1,stackGrant.Raw119[13]);Check.Equal((byte)0,stackGrant.Raw119[89]);
+        Check.True(LocalItemRules.OrdinaryNew(stackRow));
+        Check.True(!LocalItemRules.OrdinaryNew(stackRow with {Attributes=stackRow.Attributes with {Binding=0}}));
         foreach(string attach in new[]{"sealing","sealing trade"})
         {
             string definition="[equipment type]\n`[creature]` 0\n[attach type]\n`["+attach+"]`\n[usable job]\n`[all]`\n[daily delete item]\n1\n";

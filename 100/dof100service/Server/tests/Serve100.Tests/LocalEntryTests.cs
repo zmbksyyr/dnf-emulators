@@ -33,6 +33,9 @@ internal static partial class LocalEntryTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Party leave native request TCP replay preserves town facts and rejects active or retired owners",PartyLeaveTcp);
+        yield return("Native channel clock rejects truncated identities and preserves unrelated actor fields",NativeClockVectors);
+        yield return("Native channel clock real TCP admission reconnect and all published identities precede ACK1",NativeClockConnections);
         yield return("Game options native vectors and malformed save boundaries",GameOptionVectors);
         yield return("Game options TCP save reconnect disable and duplicate preserve character",GameOptionRoundTrip);
         yield return("Game options prepare COMMIT rollback and retired owner fence",GameOptionRollback);
@@ -257,7 +260,7 @@ internal static partial class LocalEntryTests
             Check.Throws<InvalidDataException>(()=>WalkActor(bodies[i][..^1],modes[i]));
             Check.Throws<InvalidDataException>(()=>WalkActor([..bodies[i],0],modes[i]));
         }
-        var full=WalkActor(LocalEntryPackets.Mode1(character,true),1);Check.Equal((ushort)0,full.BindingId);
+        var full=WalkActor(LocalEntryPackets.Mode1(character,true),1);Check.Equal((ushort)0,full.BuffSkill);
         byte[] corrupt=(byte[])bodies[0].Clone();BinaryPrimitives.WriteUInt32LittleEndian(corrupt.AsSpan(78),31);
         Check.Throws<InvalidDataException>(()=>WalkActor(corrupt,0));
         corrupt=(byte[])bodies[2].Clone();BinaryPrimitives.WriteUInt32LittleEndian(corrupt.AsSpan(23),93);
@@ -461,7 +464,7 @@ internal static partial class LocalEntryTests
             byte[] actor=OriginalBody(rows[index+1],2);Check.Equal((byte)0,actor[0]);
             Check.Equal(rows[index].GetProperty("tcp_stream").GetInt32(),rows[index+1].GetProperty("tcp_stream").GetInt32());
             Check.Equal(rows[index].GetProperty("stream_offset").GetInt32()+19,rows[index+1].GetProperty("stream_offset").GetInt32());
-            var parsed=WalkActor(actor,0);Check.Equal((ushort)14,parsed.Id);Check.Equal(5,parsed.NameBytes);
+            var parsed=WalkActor(actor,0,legacyReservationFlag:true);Check.Equal((ushort)14,parsed.Id);Check.Equal(5,parsed.NameBytes);
             Check.Equal((byte)0,parsed.Job);Check.Equal((byte)15,parsed.Level);
             Check.Equal(14,parsed.Wear.Count);Check.Equal(0x6C98U,parsed.Wear[12]);
         }
@@ -471,7 +474,7 @@ internal static partial class LocalEntryTests
             (468,(byte)3,3,"92DEB84B0B9ACFF1F56D82E301564D9F207EBDB0ED14CE44B8C34F48211E34AC")})
         {
             var row=retry.RootElement.EnumerateArray().Single(x=>x.GetProperty("pcap_packets").EnumerateArray().Any(n=>n.GetInt32()==packet));
-            byte[] body=OriginalBody(row,2);Check.Equal(sha,HashBytes(body));var actor=WalkActor(body,mode,legacyExperience32:true);
+            byte[] body=OriginalBody(row,2);Check.Equal(sha,HashBytes(body));var actor=WalkActor(body,mode,legacyExperience32:true,legacyReservationFlag:true);
             Check.Equal((ushort)14,actor.Id);Check.Equal(count,actor.Wear.Count);Check.Equal(0x6C98U,actor.Wear[12]);
             if(mode==3){Check.Equal(326178UL,actor.Experience);Check.Equal(17900U,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats));}
         }
@@ -490,14 +493,14 @@ internal static partial class LocalEntryTests
     private static Encoding ActorText()
     {Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);return Encoding.GetEncoding(54936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);}
     internal sealed record ActorFields(ushort Id,string? Name,int NameBytes,byte Job,byte Level,ulong Experience,
-        byte[] Stats,ushort BindingId,IReadOnlyDictionary<byte,uint> Wear);
-    internal static void AssertEmptyActorBody(byte[] body,byte mode,ushort id,string? name=null,uint? hp=null,uint? mp=null)
+        byte[] Stats,ushort BuffSkill,IReadOnlyDictionary<byte,uint> Wear);
+    internal static void AssertEmptyActorBody(byte[] body,byte mode,ushort id,string? name=null,uint? hp=null,uint? mp=null,byte channel=0,byte mode0SkillStyle=255)
     {
-        var actor=WalkActor(body,mode);Check.Equal(id,actor.Id);
+        var actor=WalkActor(body,mode,channel:channel,mode0SkillStyle:mode0SkillStyle);Check.Equal(id,actor.Id);
         if(mode==0){if(name!=null)Check.Equal(name,actor.Name);Check.Equal(14,actor.Wear.Count);foreach(var item in actor.Wear.Values)Check.Equal(uint.MaxValue,item);}
         else{Check.Equal(0,actor.Wear.Count);if(hp.HasValue)Check.Equal(hp.Value,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats));if(mp.HasValue)Check.Equal(mp.Value,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats.AsSpan(4)));}
     }
-    internal static ActorFields WalkActor(byte[] body,byte mode,bool legacyExperience32=false)
+    internal static ActorFields WalkActor(byte[] body,byte mode,bool legacyExperience32=false,byte channel=0,byte mode0SkillStyle=255,bool legacyReservationFlag=false)
     {
         // Independent bounded consumer. Layout sources are fixed fae508c
         // CharacterPackets.Mode0/1/3 and NativeEquipmentFields.CreateRow;
@@ -506,15 +509,17 @@ internal static partial class LocalEntryTests
         // 0375209B=8. Restored native374A40E consumes U64 experience; stat
         // lengths are at body31/body23. Only pinned old captures explicitly
         // select the former launcher's U32 experience at body27/body19.
-        var r=new ActorCursor(body);r.Byte(mode);r.Word(1);r.Byte(0);r.Byte(0);
-        string? name=null;int nameBytes=0;byte job=0,level=0;ulong experience=0;byte[] stats=[];ushort binding=0;
+        var r=new ActorCursor(body);r.Byte(mode);r.Word(1);r.Byte(0);r.Byte(channel);
+        string? name=null;int nameBytes=0;byte job=0,level=0;ulong experience=0;byte[] stats=[];ushort buffSkill=0;
         var wear=new Dictionary<byte,uint>();ushort id;
         if(mode==0)
         {
             byte[] appearance=r.Raw(71);id=r.U16();byte[] encoded=r.Block(30);nameBytes=encoded.Length;
             if(nameBytes<2)throw new InvalidDataException("Actor name block is empty");name=ActorText().GetString(encoded);
             job=r.U8();byte grow=r.U8();level=r.U8();Check.True(job<=15 && (grow&15)<=5 && level>0);r.Zero(3);
-            byte[] expected=new byte[71];expected[7]=1;expected[10]=level;expected[44]=1;Array.Fill(expected,(byte)255,67,4);Check.Bytes(expected,appearance);
+            // Old server captures contain the historical level-as-event-flag
+            // defect. Keep those immutable samples distinct from current bytes.
+            byte[] expected=new byte[71];expected[7]=1;expected[10]=legacyReservationFlag?level:(byte)0;expected[44]=1;Array.Fill(expected,(byte)255,67,4);Check.Bytes(expected,appearance);
             int count=r.U8();Check.Equal(14,count);
             for(int i=0;i<count;i++)
             {
@@ -525,7 +530,7 @@ internal static partial class LocalEntryTests
             r.Dword(0);r.Zero(4);r.Dword(uint.MaxValue);r.Dword(uint.MaxValue);r.Byte(0);r.Dword(0);r.Byte(0);
             r.Dword(0);r.Block(31);r.Byte(0);r.Byte(0);r.Byte(0);r.Dword(0);r.Block(1024);r.Dword(0);r.Dword(1);
             r.Zero(4);r.Dword(0);r.Byte(0);r.Dword(0);r.Word(0);r.Byte(0);r.Byte(0);r.Word(0);
-            r.Dword(0);Check.Equal(0UL,r.U64());r.Byte(6);r.Dword(0);Check.True(r.U8()<=100,"Native town bar percentage");r.Word(0);r.Byte(0);r.Word(0);r.Byte(0);r.Word(0);r.Byte(0);r.Byte(0);r.Dword(0);
+            r.Dword(0);Check.Equal(0UL,r.U64());r.Byte(6);r.Dword(0);Check.True(r.U8()<=100,"Native town bar percentage");r.Word(0);r.Byte(0);r.Word(0);r.Byte(0);r.Word(0);r.Byte(mode0SkillStyle);r.Byte(0);r.Dword(0);
         }
         else
         {
@@ -536,7 +541,7 @@ internal static partial class LocalEntryTests
             for(int i=0;i<count;i++)ReadWear(r,wear);r.Dword(0);
             if(mode==1)
             {
-                binding=r.U16();Check.True(binding==0 || binding==id);r.Byte(0);r.Dword(0);r.Dword(0);r.Byte(255);
+                buffSkill=r.U16();r.Byte(0);r.Dword(0);r.Dword(0);r.Byte(255);
                 for(int tree=0;tree<2;tree++){int skills=r.U8();for(int i=0;i<skills;i++){r.U16();r.U8();}}
                 r.Byte(0);r.Zero(5);r.Dword(0);r.Dword(0);r.Dword(0);r.Byte(0);r.Byte(0);
             }
@@ -546,7 +551,7 @@ internal static partial class LocalEntryTests
                 r.Word(0);r.Dword(0);r.Block(1024);r.Byte(0);r.Byte(0);r.Dword(0);r.Byte(0);r.Byte(0);
             }
         }
-        Check.True(id>0);r.End();return new(id,name,nameBytes,job,level,experience,stats,binding,wear);
+        Check.True(id>0);r.End();return new(id,name,nameBytes,job,level,experience,stats,buffSkill,wear);
     }
     private static LocalStatsView ReadActorStats(byte[] bytes)
     {
@@ -712,7 +717,7 @@ internal static partial class LocalEntryTests
             await CounterTests.Write(channel,PacketCodec.EncodeChannel(PacketDirection.ClientToServer,17,new byte[24]));
             var packet=await Read(channel,TransportKind.Channel);Expect(packet,0x7C,18);
             byte[] body=ChannelProtection.Unprotect(packet.Body,key);Check.Equal(4U,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(8)));
-            ushort[] ids=[19,501,252,63];
+            ushort[] ids=[19,251,252,63];
             for(int index=0;index<ids.Length;index++)
             {
                 int port=f.Server.GameChannelPort(ids[index]);Check.True(port>0);
@@ -1181,7 +1186,7 @@ internal static partial class LocalEntryTests
         public IEnumerable<GameSession> GameSessions=>Sessions.Where(s=>s.Snapshot.Get<LocalAccountSnapshot>()!=null);
         private int _disposed;
         public static async Task<Fixture> Create(string? database=null,Func<ILocalEntryStore,ILocalEntryStore>? storeFactory=null,TraceGate? traceGate=null,bool duelChannels=false,ILocalTownRoutes? towns=null,
-            ILocalArcadeCatalog? arcadeCatalog=null,bool delegatedCombat=true,ILocalCharacterTemplates? templates=null,bool oculusChannels=false)
+            ILocalArcadeCatalog? arcadeCatalog=null,bool delegatedCombat=true,ILocalCharacterTemplates? templates=null,bool oculusChannels=false,bool nativeChannelInformation=false)
         {
             string folder=Path.Combine(Program.Work,"entry-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             database ??=Path.Combine(folder,"entry.db");var store=new SqliteStateStore(database);await store.InitializeLocalEntryAsync(default);
@@ -1191,13 +1196,13 @@ internal static partial class LocalEntryTests
             var catalog=duelChannels||oculusChannels?LocalChannelCatalog.Parse(channelSource.Replace("[/server]","501 `free` 13 `[pvp]`\n252 `ranked` 8 `[pvp]` 0 0 0 0 0 50 90 0 0 0 0 ``\n[/server]",StringComparison.Ordinal),includeOculus:oculusChannels):null;
             var module=new LocalEntryModule(executorStore,catalog?.ChannelScript ?? Encoding.UTF8.GetBytes(SyntheticChannelScript),()=>server!.GamePort,catalog,id=>server!.GameChannelPort(id));
             var options=new ServerOptions{ChannelPort=0,GamePort=0,ReceiveQueueCapacity=1,SendQueueCapacity=1,SessionQueueCapacity=1,
-                AdditionalGameChannels=duelChannels?new(){[501]=0,[252]=0}:[]};
+                AdditionalGameChannels=duelChannels?new(){[251]=0,[252]=0}:[]};
             if(oculusChannels)options.ConfigureLocalGameChannels();
             server=new(options,
                 RouteRegistry.Foundation(arcadeCatalog is null?module.Routes():LocalArcadeModule.Routes(module.Routes()),preserveEntryEvidence:false),sink,NullLogger.Instance,
                 ()=>{ICommandExecutor executor=new LocalEntryExecutor(executorStore,templates??new SyntheticTemplates(),towns);
                     if(arcadeCatalog is not null)executor=new LocalArcadeExecutor(executorStore,arcadeCatalog,executor,delegatedCombat);
-                    var session=new GameSession(1,new ChannelEntryExecutor(executor));result!.Sessions.Enqueue(session);return session;},module);
+                    var session=new GameSession(1,new ChannelEntryExecutor(executor));result!.Sessions.Enqueue(session);return session;},module,nativePartyNotices:nativeChannelInformation,nativeChannelInformation:nativeChannelInformation);
             result=new(){Store=store,Server=server,Module=module,Sink=sink,Database=database,TracePath=trace};await server.StartAsync();return result;
         }
         public async ValueTask DisposeAsync(){if(Interlocked.Exchange(ref _disposed,1)!=0)return;await Server.DisposeAsync();Module.Dispose();await Sink.DisposeAsync();}

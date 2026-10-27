@@ -7,28 +7,43 @@ namespace Serve100.Infrastructure.Resources;
 
 public sealed partial class LocalEquipmentCraftCatalog
 {
+    private readonly object _enchantGate=new();
     private ImmutableDictionary<uint,LocalEquipmentEnchantDefinition> _enchants=ImmutableDictionary<uint,LocalEquipmentEnchantDefinition>.Empty;
-    public LocalEquipmentEnchantDefinition? FindEnchant(uint bead)=>_enchants.GetValueOrDefault(bead);
+    public LocalEquipmentEnchantDefinition? FindEnchant(uint bead)
+    {
+        if(_enchants.TryGetValue(bead,out var found))return found;
+        // Beads can enter the inventory after startup (mail, drops). Resolve the
+        // single missing bead on demand so the frozen catalog still owns the read.
+        lock(_enchantGate)
+        {
+            try{PrepareEnchant([bead]);}
+            catch(IOException){return null;}
+            return _enchants.GetValueOrDefault(bead);
+        }
+    }
 
     // Preparation owns PVF access. A card is a dependency of a bead, not a usable bead itself.
     public int PrepareEnchant(IEnumerable<uint> beadIds)
     {
-        var next=_enchants.ToBuilder();
-        foreach(uint id in beadIds.Distinct())
+        lock(_enchantGate)
         {
-            if(next.ContainsKey(id))continue;
-            string? path=_resources.TryResolve("stackable",id);if(path is null)continue;
-            string bead=_resources.Text(path);
-            if(CommerceResourceTexts.Section(bead,"stackable type").Trim()!="`[enchant waste]` 0")continue;
-            try
+            var next=_enchants.ToBuilder();
+            foreach(uint id in beadIds.Distinct())
             {
-                uint card=EnchantCardIdentity(bead);
-                string? cardPath=_resources.TryResolve("stackable",card);if(cardPath is null)continue;
-                next.Add(id,ParseEnchant(id,bead,_resources.Hash(path),_resources.Text(cardPath),_resources.Hash(cardPath)));
+                if(next.ContainsKey(id))continue;
+                string? path=_resources.TryResolve("stackable",id);if(path is null)continue;
+                string bead=_resources.Text(path);
+                if(!new GiftResourceScript(bead).Fields.Any(f=>f.Name=="stackable type"&&f.Value=="`[enchant waste]` 0"))continue;
+                try
+                {
+                    uint card=EnchantCardIdentity(bead);
+                    string? cardPath=_resources.TryResolve("stackable",card);if(cardPath is null)continue;
+                    next.Add(id,ParseEnchant(id,bead,_resources.Hash(path),_resources.Text(cardPath),_resources.Hash(cardPath)));
+                }
+                catch(InvalidDataException){/* Unsupported or ambiguous resources never become craft permissions. */}
             }
-            catch(InvalidDataException){/* Unsupported or ambiguous resources never become craft permissions. */}
+            _enchants=next.ToImmutable();return _enchants.Count;
         }
-        _enchants=next.ToImmutable();return _enchants.Count;
     }
 
     public static LocalEquipmentEnchantDefinition ParseEnchant(uint id,string bead,string beadHash,string card,string cardHash)
@@ -45,7 +60,7 @@ public sealed partial class LocalEquipmentCraftCatalog
             "weight","price","sell price","cool time","icon","field image","stackable type","item group name",
             "move wav","monster card id","/monster card id","enchant index","/enchant index","trade limit",
             "attach type","stack limit","expert type","target item id","/target item id",
-            "bead limited usable item","/bead limited usable item"
+            "bead limited usable item","/bead limited usable item","expiration date"
         };
         foreach(Match field in Regex.Matches(bead,@"(?m)^\[([^\]\r\n]+)\]",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)))
             EnchantRequire(allowedFields.Contains(field.Groups[1].Value),"unsupported bead action or restriction");

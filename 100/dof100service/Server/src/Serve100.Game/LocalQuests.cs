@@ -46,6 +46,7 @@ public sealed record LocalQuestDefinition(ushort Id,LocalQuestKind Kind,int Subt
     public LocalQuestTownCinematicTarget? TownCinematicTarget {get;init;}
     public LocalQuestDungeonCinematicTarget? DungeonCinematicTarget {get;init;}
     public bool FateIntroduction {get;init;}
+    public bool LegacyUpperAwakening {get;init;}
     public uint GoldAward {get;init;}
     public ushort TpAward {get;init;}
 }
@@ -107,7 +108,12 @@ public static class LocalQuestsRules
             || q.Grow>=0&&q.Grow!=(c.Gameplay.Progression.GrowType&15))return "Quest level or character branch does not match";
         if(LocalQuestAdvancement.AcceptanceIssue(c,q) is {} advancement)return advancement;
         if(!q.Targets.IsEmpty&&!q.Targets.Any(t=>t.Matches(c)) || q.NonTargets.Any(t=>t.Matches(c)))return "Quest target character does not match";
-        if(!q.Required.IsEmpty&&!q.Required.Any(group=>group.All(id=>catalog.Get(id) is not null&&state.Cleared.GetValueOrDefault(id)!=0)))return "Quest prerequisite is not cleared";
+        // The exact archived upper-stage resource survives after6410..6412
+        // were removed. Reopen only that ordinary objective; never fabricate
+        // predecessor completion, reward, or a completed map.
+        bool retiredUpper=q.LegacyUpperAwakening&&q.Id==6413
+            &&catalog.Get(6410) is null&&catalog.Get(6411) is null&&catalog.Get(6412) is null;
+        if(!retiredUpper&&!q.Required.IsEmpty&&!q.Required.Any(group=>group.All(id=>catalog.Get(id) is not null&&state.Cleared.GetValueOrDefault(id)!=0)))return "Quest prerequisite is not cleared";
         if(q.Answers.Any(a=>state.Cleared.GetValueOrDefault(a.Quest)!=a.Answer+1))return "Quest answer branch does not match";
         if(q.Collisions.Any(id=>state.Cleared.GetValueOrDefault(id)!=0 || state.Active.ContainsKey(id)))return "Quest collision is active or cleared";
         if(q.Parent!=0)
@@ -297,6 +303,14 @@ public static class LocalQuestsRules
     }
     public static void RequireCompletedDungeonObjective(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,ILocalQuestCatalog catalog,LocalDungeonState? run=null,LocalAccountSnapshot? account=null)
     {
+        if(q.Id==3275)
+        {
+            if(account is null)throw new InvalidDataException("Noire completion requires its current owner");
+            var completed=RequireCompletedNoire(c,assets,q,catalog,account);
+            if(run is not null&&(run.RunId!=completed||!run.Current(account)))
+                throw new InvalidDataException("Noire completion belongs to another run");
+            return;
+        }
         if(q.Kind==LocalQuestKind.Cinematic&&q.DungeonCinematicTarget is not null)
         {LocalQuestCinematic.RequireCompleted(c,assets,q,run,account);return;}
         if(q.Kind==LocalQuestKind.Seeking&&run is not null)
@@ -346,7 +360,8 @@ public static class LocalQuestsRules
         &&IsOrderedDungeonParent(parent,catalog)&&parent.Children[0]==q.Id;
     public static bool IsStandalonePassiveObjective(LocalQuestDefinition q)=>q is {Parent:0,Grade:"epic",Kind:LocalQuestKind.HuntEnemy,Subtype:-1,AwakeningAward:null,UnsupportedReason:null}
         &&q.Materials.IsEmpty&&(q.Id==3205&&q.Data.SequenceEqual(new[]{25,-1,80458,3,1})&&q.DestinationDungeons.Contains(25)
-            ||q.Id==3210&&q.Data.SequenceEqual(new[]{27,-1,80456,3,1})&&q.DestinationDungeons.Contains(27));
+            ||q.Id==3210&&q.Data.SequenceEqual(new[]{27,-1,80456,3,1})&&q.DestinationDungeons.Contains(27)
+            ||q.Id==3258&&q.Data.SequenceEqual(new[]{152,-1,69268,3,1})&&q.DestinationDungeons.Contains(152));
     public static Guid RequireCompletedTownPassive(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,
         ILocalQuestCatalog catalog,LocalAccountSnapshot account)
     {
@@ -382,7 +397,7 @@ public static class LocalQuestsRules
                         ||input.Dungeon is 0 or >int.MaxValue||q.Data[at]!=-1&&input.Dungeon!=q.Data[at]
                         ||!q.DestinationDungeons.Contains(checked((int)input.Dungeon))||q.Data[at+1]!=-1
                         ||input.MapId==0||input.PassiveOrdinal<0||input.Class!=1||input.Opcode!=39
-                        ||!(input.Code is >0 and <ushort.MaxValue or 80458 or 80456)||input.ResourceHash is not {Length:64}||!input.ResourceHash.All(Uri.IsHexDigit)
+                        ||!(input.Code is >0 and <ushort.MaxValue or 80458 or 80456 or 69268)||input.ResourceHash is not {Length:64}||!input.ResourceHash.All(Uri.IsHexDigit)
                         ||input.Code>=ushort.MaxValue&&(!standalone||LocalDungeonCombatRules.WidePassiveQuest(input.Code,input.Dungeon,input.MapId)!=q.Id)
                         ||key!=$"dungeon-passive-death:{input.RunId:N}:{input.MazeIndex}:{input.RoomX}:{input.RoomY}:{input.Code}"
                         ||result.Actor!=input.Code||result.ExperienceAward!=0||!result.QuestChanged)
@@ -462,10 +477,28 @@ public static class LocalQuestsRules
         }
         throw new InvalidDataException("Town parent claim has no permanent terminal room completion source");
     }
+    public static Guid RequireCompletedNoire(LocalCharacter character,LocalAssetsSnapshot assets,LocalQuestDefinition quest,
+        ILocalQuestCatalog catalog,LocalAccountSnapshot account)
+    {
+        if(!LocalNoireCinematic.Quest(quest)||!assets.Current(account)||Remaining(character,assets,quest,catalog)!=0)
+            throw new InvalidDataException("Noire claim has no completed current objective");
+        foreach(string key in character.Gameplay.Quests.Active[quest.Id].Receipts)
+        {
+            if(!assets.Receipts.TryGetValue(key,out var receipt))continue;
+            LocalDungeonDeathReceiptInput? input;
+            try{input=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(receipt.Input);}
+            catch(JsonException error){throw new InvalidDataException("Noire source is malformed",error);}
+            if(input?.ScriptTerminal?.QuestId!=3275)continue;
+            LocalNoireCinematic.ValidateSource(input);
+            var proof=HistoricalDeath(key,receipt,assets,account,character,quest,input.RunId,2,5,0,70168);
+            if(proof.Result.RoomCleared&&proof.Result.DungeonCleared)return input.RunId;
+        }
+        throw new InvalidDataException("Noire claim lacks its permanent final movie destruction");
+    }
     public static Guid RequireCompletedScriptTerminal(LocalCharacter character,LocalAssetsSnapshot assets,LocalQuestDefinition quest,
         ILocalQuestCatalog catalog,LocalAccountSnapshot account)
     {
-        if(quest.Id is not (12301 or 6422 or 3213)||quest.Kind!=LocalQuestKind.ClearMap||quest.Data.Length!=1
+        if(quest.Id is not (12301 or 6413 or 6422 or 3213)||quest.Kind!=LocalQuestKind.ClearMap||quest.Data.Length!=1
             ||!assets.Current(account)||Remaining(character,assets,quest,catalog)!=0)
             throw new InvalidDataException("Script terminal town claim has no current completed objective");
         foreach(string key in character.Gameplay.Quests.Active[quest.Id].Receipts)
@@ -600,7 +633,7 @@ public static class LocalQuestsRules
     private static void RequireChildCompletion(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition child,LocalDungeonState? run=null,LocalAccountSnapshot? account=null)
     {
         var result=ReadChildCompletion(c,assets,child);
-        if(result is not null&&LocalQuestMixedDungeonParents.TownPredecessor(child))
+        if(result is not null&&(LocalQuestMixedDungeonParents.TownPredecessor(child)||LocalQuestMixedDungeonParents.MedicinePredecessor(child)))
         {
             if(result.DungeonRunId!=Guid.Empty)throw new InvalidDataException("Town predecessor has an unexpected dungeon claim source");
             return;
@@ -900,7 +933,9 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     if(LocalQuestsRules.Remaining(selected,before,q,quests)!=0)throw new InvalidDataException("Quest objective is not complete");
                     completionRun=LocalQuestsRules.RequireCompletedTownPassive(selected,before,q,quests,account);
                 }
-                else if(q.Id is 12301 or 6422 or 3213)
+                else if(q.Id==3275)
+                    completionRun=LocalQuestsRules.RequireCompletedNoire(selected,before,q,quests,account);
+                else if(q.Id is 12301 or 6413 or 6422 or 3213)
                     completionRun=LocalQuestsRules.RequireCompletedScriptTerminal(selected,before,q,quests,account);
                 else
                 {
@@ -910,6 +945,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 }
                 var claims=new List<(LocalQuestDefinition Quest,ImmutableArray<LocalAssetGrant> Grants,uint Award)>();
                 ImmutableArray<LocalQuestDefinition> objectives=terminal is null?[q]:[terminal,q];
+                var rewardTime=clock?.Invoke()??DateTimeOffset.UtcNow;
                 foreach(var claimed in objectives)
                 {
                     if((claimed.AdvancementChain!=0||claimed.AwakeningAward is not null)
@@ -921,7 +957,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                         var template=items(reward.Template)??throw new InvalidDataException(LocalQuestsRules.UnsupportedRewardReason);
                         byte[] hash=SHA256.HashData(Encoding.UTF8.GetBytes("quest:"+claimed.Id+":"+claimed.Hash+":"+reward.Template));
                         uint quality=template.Kind==LocalItemKind.Stackable?0:1+(BitConverter.ToUInt32(hash)%999_999_997);
-                        grants.Add(new(template,reward.Count,new(quality,template.MaximumDurability),ImmutableArray.CreateRange(new byte[119]),[]));
+                        grants.Add(LocalGiftBoxRules.Grant(template,reward.Count,rewardTime,quality) with {Detail=[]});
                     }
                     var beforeQuest=character.Gameplay;
                     ulong previous=character.Gameplay.Progression.Experience;byte level=character.Level;
@@ -941,7 +977,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                             Gameplay=LocalSkillsRules.Advance(character.Job,character.Level,character.Gameplay,character.Gameplay.Progression.GrowType,skills)
                         };
                         character=character with {Gameplay=LocalSkillsRules.ApplyQuestEffects(character.Job,character.Level,
-                            beforeQuest,character.Gameplay,claimed.SkillEffects,skills)};
+                            beforeQuest,character.Gameplay,claimed.SkillEffects,skills,
+                            !LocalSkillBuilds.IsDuel(channel)&&LocalPremiumRules.Remaining(account.Premium,LocalPremiumRules.SkillMaster,DateTimeOffset.UtcNow)>0)};
                     }
                     claims.Add((claimed,grants.ToImmutable(),checked((uint)(character.Gameplay.Progression.Experience-previous))));
                 }

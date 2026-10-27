@@ -7,6 +7,7 @@ public static class LocalSkillResetRules
 {
     public static LocalSkillTrainingPlan Reset(byte job,byte level,LocalGameplayProfile profile,byte tree,ILocalSkillCatalog catalog)
     {
+        LocalSkillStyles.RequireSelected(profile,tree);
         if(tree is not (0 or 1) || !profile.Initialized || job>15 || level==0
             || profile.Progression.GrowType>0x3f || (profile.Progression.GrowType&15)>5)
             throw new LocalSkillRuleException("Unsupported reset tree or uninitialized character gameplay",7);

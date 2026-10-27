@@ -30,7 +30,7 @@ internal static partial class CommerceIntegrationTests
         var catalog=new LocalCommerceCatalog(provider);catalog.Prepare();
         var items=new LocalPvfItemTemplates(provider);items.Prepare(catalog.TemplateIds);
         var character=new LocalCharacter(1,0,"RESOURCE",0,1,0,0,new Characters().Get(0)!.Stats,38,0,0,0,0,0,"");
-        foreach(var (id,count,price) in new (uint,uint,uint)[]{(100000,10,880),(100001,30,2480),(100002,50,3880),(100003,100,7280)})
+        foreach(var (id,count,price) in new (uint,uint,uint)[]{(100000,10,880),(100001,30,2480),(100002,50,3880),(100003,100,7280),(100004,1,100)})
         {
             var offer=catalog.ResolveCash(character,id);Check.True(offer.RevivalCoins);Check.Equal(count,offer.Count);Check.Equal(price,offer.Cera);
             Check.True(!catalog.TemplateIds.Contains(1));

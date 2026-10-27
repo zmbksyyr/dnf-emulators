@@ -3,20 +3,29 @@ namespace Serve100.Protocol;
 /// <summary>Original N9 grammar for one known local member; no auxiliary or foreign members.</summary>
 public static class LocalPartyPackets
 {
-    public static byte[] Self(ushort characterId)
+    // Observed native self-leave C13 is four zero bytes. Preserve the raw
+    // value; nonzero forms are not authority to remove another member.
+    public static uint ReadLeave(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=4)throw new ProtocolException("Party leave requires exactly four bytes");
+        return System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(body);
+    }
+    // ACK13/033B1030 has no success tail; failure uses the shared U16 error.
+    public static byte[] LeaveReply(bool accepted)=>accepted?[1]:[0,0,0];
+    public static byte[] Self(ushort characterId,byte group=0,byte channel=0)
     {
         if(characterId==0)throw new ProtocolException("Native self party requires a current character");
-        return Self(new LocalOculusPartySelfView(9999,characterId,0,0,0,characterId,0,0,0,0,0,
+        return Self(new LocalOculusPartySelfView(9999,characterId,group,channel,0,characterId,0,0,0,0,0,
             new(0,0,0),new(0,0,4,0,0,0,0,0,0,0,0,0,0,0,0),
             new(0,0,0,0,0,0,0),new(0,0,0,0,0,0,0,0,0)));
     }
 
-    public static byte[] Remove(ushort characterId)
+    public static byte[] Remove(ushort characterId,byte group=0,byte channel=0)
     {
         if(characterId==0)throw new ProtocolException("Native party removal requires a current character");
         // Kind3 skips both the detail/member body and the pair/extra-member tail.
         // The two common header bytes still precede that branch.
-        return new PacketWriter(12).U16(1).U16(9999).U16(characterId).Raw(new byte[3]).U8(3).U16(0).Bytes();
+        return new PacketWriter(12).U16(1).U16(9999).U16(characterId).U8(group).U8(channel).U8(0).U8(3).U16(0).Bytes();
     }
 
     public static byte[] Self(LocalOculusPartySelfView view)

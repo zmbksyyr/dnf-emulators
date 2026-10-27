@@ -44,22 +44,26 @@ internal static partial class CommerceIntegrationTests
     {
         public LocalItemTemplate? Get(uint id)=>id==20?UpgradeEquipment:new GiftTemplates().Get(id);
     }
-    private static async Task GiftUpgradeTcp()
+    private static Task GiftUpgradeTcp()=>GiftUpgradeTcp(false);
+    private static async Task GiftUpgradeTcp(bool epicExchange)
     {
-        string folder=Path.Combine(Program.Work,"gift-upgrade-tcp");Directory.CreateDirectory(folder);string path=Path.Combine(folder,"commerce.db");await Seed(path);
-        await using var fixture=await Fixture.Create(folder,commerce:new GiftCatalog(UpgradeDefinition()),items:new UpgradeTemplates());
+        string folder=Path.Combine(Program.Work,epicExchange?"gift-epic-exchange-tcp":"gift-upgrade-tcp");Directory.CreateDirectory(folder);string path=Path.Combine(folder,"commerce.db");await Seed(path);
+        var definition=UpgradeDefinition(UpgradeSource+(epicExchange?EpicExchangeFlag+"[need material]\n10 300\n[/need material]\n":""));
+        await using var fixture=await Fixture.Create(folder,commerce:new GiftCatalog(definition),items:new UpgradeTemplates());
         LocalItemAsset awarded;
         using(var socket=await fixture.Open())
         {
             await Enter(socket);await Send(socket,64,CommerceTests.CashCartBody(900001),930);
             await Expected(socket,1,64,930);await Expected(socket,0,53,930);await Expected(socket,0,13,930);
-            string original=CashCartFacts(path);byte[] body=Convert.FromHexString("4100010000000000140000000000");
+            byte[] body=Convert.FromHexString("0300010000000000140000000000");
+            string original=CashCartFacts(path);
             Sql(path,"CREATE TRIGGER fail_upgrade BEFORE INSERT ON local_weapon_assets WHEN NEW.template_id=20 BEGIN SELECT RAISE(ABORT,'upgrade rollback'); END");
             await Send(socket,160,body,931);Check.Equal((byte)0,(await Expected(socket,1,160,931)).Body[0]);await CashCartBarrier(socket,932);
             Check.Equal(original,CashCartFacts(path));Sql(path,"DROP TRIGGER fail_upgrade");
             await Send(socket,160,body,933);Check.Equal((byte)1,(await Expected(socket,1,160,933)).Body[0]);
             byte[] bag=(await Expected(socket,0,13,933)).Body;await CashCartBarrier(socket,934);
             awarded=LocalItemRules.All(await fixture.Store.ReadAssetsAsync(fixture.Account,default)).Single();
+            Check.Equal(epicExchange,awarded.Attributes.EpicExchangeInstance);
             Check.True(awarded.Attributes.Reinforcement is >=1 and <=5);Check.Equal(awarded.Attributes.Reinforcement,awarded.Raw119[10]);
             AssertUpgradeBag(bag,awarded);
             string committed=CashCartFacts(path);

@@ -26,7 +26,7 @@ Data/
     Client100Profile.json
 ```
 
-上述布局中Script.pvf由用户在本地补齐，其余三个资源及清单随Git提供。已验证的参考PVF为SK封装的302793466字节，SHA256为 `8D305CF207B2372A4E73FD308F3964ECCFCDCD65F7A2F097B22C42C70EF3A465`，服务端只读其副本。现有本地PVF保留，禁止用 `git add` 或 `git add -f` 重新纳入跟踪。运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)检查PVF存在且非空，以及三个默认配套输入的大小与SHA256；高级 Tool/Commands/START_SERVER会自动调用同样检查。资源来源与交付边界见[BundledResources](BundledResources.md)。
+上述布局中Script.pvf由用户在本地补齐，其余三个资源及清单随Git提供。已验证的参考PVF为SK封装的302793466字节，SHA256为 `8D305CF207B2372A4E73FD308F3964ECCFCDCD65F7A2F097B22C42C70EF3A465`，服务端只读其副本。现有本地PVF保留，禁止用 `git add` 或 `git add -f` 重新纳入跟踪。运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)检查PVF存在且非空并记录实际SHA256，以及三个默认配套输入的大小与SHA256；可在本机配置`Resources:PvfSha256`固定本次部署的期望摘要。若配置`Gameplay:ClientDirectory`，同时检查两端PVF大小与SHA256一致。实际Host启动也在打开玩家库和监听端口前独立检查这些条件；未配置客户端目录的独立服务端仍可运行。参考资源身份及条目哈希见[特殊资产](Modules/SpecialAssets.md#配套资源身份与启动检查)。高级 Tool/Commands/START_SERVER会自动调用同样检查。资源来源与交付边界见[BundledResources](BundledResources.md)。
 
 ## 配置与数据库
 
@@ -55,6 +55,8 @@ ClientDelegatedCombatEnabled明确启用旧服本地战斗模式：客户端计�
 默认数据库runtime/data/next-local.db在首次成功运行时自动创建，不要求复制玩家库。数据处理前正常停止自己的实例并备份runtime/data。个人local.json、数据库、日志和就绪文件不上传。
 
 ## 编译与修复
+
+本地游戏启动入口先检查固定端口7001/10019，发现占用时报告PID和程序路径，并在客户端准备、编译之前停止；请关闭占用服务端所属目录的实例后重试，不自动终止其他实例。仅服务端模式保留自定义/临时端口，由Host校验。当前完整资源预热的就绪等待默认为180秒，可用 `ReadyTimeoutSeconds` 调整；仍保留就绪身份核对、截止时间和失败清理。
 
 “编译并启动”先把启动时的源码复制到独立候选并核对字节，再编译和原子安装这份快照。构建期间主目录的后续编辑或提交留待下次编译，不使已经成功的候选失效。安装前仍检查候选源码未被修改、运行配置和资源未变化；失败时保留候选和日志，并恢复上一份产物。候选目录的 `source-snapshot.json` 与 `Server/runtime/installed-source.json` 记录本次实际使用的源码身份。
 

@@ -29,6 +29,7 @@ internal static partial class OculusPartyTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Party leave Oculus native TCP retires waiting membership replays recreates and refuses armed challenges",LeaveTcp);
         yield return("Oculus party actual one-member normal rejection and guide arm replays preserve independent SQLite",OwnerLifecycle);
         yield return("Oculus party rejects unsupported options other channels and insufficient fatigue without durable writes",OwnerRefusals);
         yield return("Oculus real TCP create N9 wait normal refusal guide arm repeated animation fail and reselection",NativeTcpLoop);
@@ -421,7 +422,7 @@ internal static partial class OculusPartyTests
         public static async Task<Fixture> Create(bool network=false,ushort fatigue=60,bool admission=false,
             TimeProvider? monotonicClock=null,bool ritualClock=false,bool sceneRooms=false,bool delegatedCombat=false,long? revivalCoins=0,
             bool settlementRooms=false,long? gold=null,bool commerce=false,bool characterProjection=false,
-            ImmutableDictionary<string,long>? potionCooldowns=null,bool nativePartyNotices=false)
+            ImmutableDictionary<string,long>? potionCooldowns=null,bool nativePartyNotices=false,bool nativeChannelInformation=false)
         {
             string folder=Path.Combine(Program.Work,"oculus-party-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             string path=Path.Combine(folder,"party.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
@@ -474,9 +475,9 @@ internal static partial class OculusPartyTests
             routes=LocalDungeonSettlementModule.Routes(routes);
             if(delegatedCombat)routes=LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,new LocalGameplayRulesTests.QuestCatalog()));
             routes=LocalRevivalModule.Routes(routes,oculus:f.Catalog);
-            f.Server=new(new(){ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[501]=0,[252]=0,[63]=0}},
+            f.Server=new(new(){ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[251]=0,[252]=0,[63]=0}},
                 RouteRegistry.Foundation(routes,false),f.Sink,NullLogger.Instance,
-                f.NewOwner,ritualClock?new LocalDeathLifecycle(f.Module,f.Catalog,f.MonotonicClock):f.Module,nativePartyNotices:nativePartyNotices);
+                f.NewOwner,ritualClock?new LocalDeathLifecycle(f.Module,f.Catalog,f.MonotonicClock):f.Module,nativePartyNotices:nativePartyNotices,nativeChannelInformation:nativeChannelInformation);
             try{await f.Server.StartAsync(f.Token);return f;}catch{await f.DisposeAsync();throw;}
         }
         private GameSession NewOwner()
@@ -528,6 +529,7 @@ internal static partial class OculusPartyTests
             var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};_sockets.Add(socket);
             _registrations.Add(Token.Register(socket.Dispose));
             await socket.ConnectAsync(IPAddress.Loopback,Server!.GameChannelPort(63),Token);
+            if(Server.NativeChannelInformation)await LocalEntryTests.ReadExpected(socket,0,1,0);
             var login=await LocalEntryTests.ReadExpected(socket,1,1,0);Check.Equal(54,login.Body.Length);
             Check.Equal((byte)63,login.Body[3]);
             Check.Equal((uint)Server.GameChannelPort(63),BinaryPrimitives.ReadUInt32LittleEndian(login.Body.AsSpan(22,4)));return socket;
@@ -542,7 +544,13 @@ internal static partial class OculusPartyTests
             {
                 var packet=await LocalEntryTests.ReadExpected(socket,0,opcode,sequence);
                 if(opcode==9&&Server!.NativePartyNotices)
-                    Check.Bytes(Convert.FromHexString("01000F270100000000030000"),packet.Body);
+                    {
+                    byte[] removal=Convert.FromHexString("01000F270100000000030000");
+                    if(Server.NativeChannelInformation)removal[7]=63;
+                    Check.Bytes(removal,packet.Body);
+                    }
+                if(opcode==2&&Server!.NativeChannelInformation)
+                {Check.Equal((byte)0,packet.Body[3]);Check.Equal((byte)63,packet.Body[4]);}
                 if(opcode==24){Check.Equal((byte)81,packet.Body[0]);Check.Equal((byte)1,packet.Body[1]);}
             }
             await LocalEntryTests.Send(socket,120,[],++sequence);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,sequence)).Body);

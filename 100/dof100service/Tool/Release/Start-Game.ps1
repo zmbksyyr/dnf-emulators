@@ -6,10 +6,19 @@ param(
     [switch]$CheckOnly,
     [switch]$NonInteractive,
     [switch]$Library,
-    [ValidateRange(5,300)][int]$ReadyTimeoutSeconds = 90
+    [string]$WatchRunId = '',
+    [ValidateRange(5,300)][int]$ReadyTimeoutSeconds = 180
 )
 $ErrorActionPreference = 'Stop'
 if (!$Root) { $Root = $PSScriptRoot }
+$script:releaseEntryPath = $PSCommandPath
+
+function Open-ReleaseStartLease([string]$PackageRoot) {
+    # Delete through the owning handle, without an unlock/delete race with the next launch.
+    return [IO.FileStream]::new((Join-Path $PackageRoot 'runtime/game-start.lock'),
+        [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None,
+        1, [IO.FileOptions]::DeleteOnClose)
+}
 
 function Read-ReleaseJson([string]$Path) {
     if ([IO.File]::Exists($Path)) { return ([IO.File]::ReadAllText($Path) | ConvertFrom-Json) }
@@ -20,8 +29,25 @@ function Save-ReleaseJson([string]$Path, $Value) {
     $temporary = $Path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
     try {
         [IO.File]::WriteAllText($temporary, ($Value | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
-        if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temporary, $Path, [NullString]::Value) }
-        else { [IO.File]::Move($temporary, $Path) }
+        $deadline=[DateTime]::UtcNow.AddSeconds(2)
+        do {
+            try {
+                if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temporary, $Path, [NullString]::Value) }
+                else { [IO.File]::Move($temporary, $Path) }
+                return
+            } catch {
+                $cause=$_.Exception
+                while($cause.InnerException){$cause=$cause.InnerException}
+                $code=$cause.HResult -band 0xffff
+                # Readers without FILE_SHARE_DELETE can transiently block ReplaceFile.
+                # Only these errors guarantee the original names remain intact.
+                if($cause -isnot [IO.IOException] -or $code -notin @(32,33,1175) -or
+                    [DateTime]::UtcNow -ge $deadline){
+                    throw [IO.IOException]::new(('无法原子保存启动记录：'+$Path+'；Windows错误='+$code+'；'+$cause.Message),$cause)
+                }
+                Start-Sleep -Milliseconds 50
+            }
+        } while($true)
     } finally { if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
 }
 function Test-ReleasePath([string]$Left, [string]$Right) {
@@ -190,6 +216,83 @@ function Assert-ReleasePortsAvailable([int[]]$Ports = @(7001,10019)) {
         }
     } finally { foreach ($probe in $probes) { $probe.Dispose() } }
 }
+function Invoke-ReleaseExitWatch([string]$PackageRoot, [string]$ExpectedRunId) {
+    $sessionPath = Join-Path $PackageRoot 'runtime/game-session.json'
+    $session = Read-ReleaseJson $sessionPath
+    if (!$session -or $session.Server.RunId -ne $ExpectedRunId) { throw '退出监视的会话身份已失效。' }
+    $server = $null; $game = $null; $lease = $null
+    try {
+        $server = Get-ReleaseServer $session.Server $PackageRoot
+        if (!$server) { throw '退出监视无法核对本次服务端。' }
+        $null = $server.Handle
+        $game = Get-Process -Id ([int]$session.Game.ProcessId) -ErrorAction SilentlyContinue
+        if ($game) {
+            $null = $game.Handle
+            if (!$game.HasExited -and ($game.StartTime.ToUniversalTime().ToFileTimeUtc() -ne [long]$session.Game.CreatedFileTime -or
+                !(Test-ReleasePath $game.MainModule.FileName ([string]$session.Game.Path)))) {
+                throw '退出监视的游戏进程身份不匹配。'
+            }
+        }
+        $session.State = 'Watching'
+        $session | Add-Member -NotePropertyName WatcherProcessId -NotePropertyValue $PID
+        $session | Add-Member -NotePropertyName WatcherStartedUtcTicks -NotePropertyValue ([Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime().Ticks)
+        Save-ReleaseJson $sessionPath $session
+        while (!$server.HasExited -and $game -and !$game.WaitForExit(500)) { }
+        if($game -and $game.HasExited){
+            $session | Add-Member -NotePropertyName GameExit -NotePropertyValue @{
+                ExitCode=$game.ExitCode;Hex=$game.ExitCode.ToString('X8');ObservedUtc=[DateTime]::UtcNow.ToString('o')
+            } -Force
+        }
+        if ($server.HasExited) { return }
+        # Serialize stop requests with replacement starts: an old watcher must never stop a new run.
+        while (!$server.HasExited -and !$lease) {
+            try { $lease = Open-ReleaseStartLease $PackageRoot }
+            catch [IO.IOException] { Start-Sleep -Milliseconds 200 }
+        }
+        if ($server.HasExited) { return }
+        $ready = Read-ReleaseJson (Join-Path $PackageRoot 'runtime/next-ready.json')
+        if (!$ready -or $ready.RunId -ne $ExpectedRunId -or $ready.ProcessId -ne $session.Server.ProcessId -or
+            $ready.StartedUtcTicks -ne $session.Server.StartedUtcTicks) { return }
+        Stop-ReleaseServer $PackageRoot $session.Server
+        $session.State = 'Stopped'
+        Save-ReleaseJson $sessionPath $session
+    } catch {
+        $current = Read-ReleaseJson $sessionPath
+        if ($current -and $current.Server.RunId -eq $ExpectedRunId) {
+            $session.State = 'Failed'
+            $session | Add-Member -NotePropertyName Error -NotePropertyValue $_.Exception.Message -Force
+            Save-ReleaseJson $sessionPath $session
+        }
+        throw
+    } finally {
+        if ($lease) { $lease.Dispose() }
+        if ($game) { $game.Dispose() }
+        if ($server) { $server.Dispose() }
+    }
+}
+function Start-ReleaseExitWatch([string]$PackageRoot, $Ready, $Game) {
+    $sessionPath = Join-Path $PackageRoot 'runtime/game-session.json'
+    Save-ReleaseJson $sessionPath @{Schema=1;State='Starting';Server=$Ready;Game=$Game}
+    $shell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    $line = '-NoProfile -ExecutionPolicy Bypass -File ' + (Quote-ReleaseArgument $script:releaseEntryPath) +
+        ' -Root ' + (Quote-ReleaseArgument $PackageRoot) + ' -WatchRunId ' + (Quote-ReleaseArgument $Ready.RunId)
+    $watcher = Start-Process -FilePath $shell -ArgumentList $line -WindowStyle Hidden -PassThru
+    try {
+        $null = $watcher.Handle
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        do {
+            $session = Read-ReleaseJson $sessionPath
+            if ($session -and $session.Server.RunId -eq $Ready.RunId -and $session.State -eq 'Watching' -and !$watcher.HasExited) { return }
+            if ($watcher.HasExited) { throw '游戏退出监视启动失败，请查看 runtime/game-session.json；可用 stop-server.bat 停服。' }
+            Start-Sleep -Milliseconds 100
+        } while ([DateTime]::UtcNow -lt $deadline)
+        throw '游戏退出监视启动超时；可用 stop-server.bat 停服。'
+    } catch {
+        # Retained handle identifies only the helper created by this call.
+        if (!$watcher.HasExited) { $watcher.Kill(); [void]$watcher.WaitForExit(5000) }
+        throw
+    } finally { $watcher.Dispose() }
+}
 function Wait-ReleaseReady([string]$PackageRoot, $Process, [string]$RunId, [int]$Seconds) {
     $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
     $hostHash = (Get-FileHash -LiteralPath (Join-Path $PackageRoot 'Serve100.Host.dll') -Algorithm SHA256).Hash
@@ -200,7 +303,12 @@ function Wait-ReleaseReady([string]$PackageRoot, $Process, [string]$RunId, [int]
         if ($ready -and $ready.RunId -eq $RunId -and $ready.ProcessId -eq $Process.Id -and
             $ready.StartedUtcTicks -eq $Process.StartTime.ToUniversalTime().Ticks -and
             (Test-ReleasePath $ready.HostPath (Join-Path $PackageRoot 'Serve100.Host.dll')) -and
-            $ready.HostSha256 -eq $hostHash -and $ready.LocalEntry -and $ready.ChannelPort -eq 7001 -and $ready.GamePort -eq 10019) { return $ready }
+            $ready.HostSha256 -eq $hostHash -and $ready.LocalEntry -and $ready.ChannelPort -eq 7001 -and $ready.GamePort -eq 10019) {
+            if ($ready.NativePartyNotices -isnot [bool] -or !$ready.NativePartyNotices) {
+                throw '当前服务端未启用原生队伍通知；无法为配套启动器准备桥接配置。'
+            }
+            return $ready
+        }
         Start-Sleep -Milliseconds 200
     } while ([DateTime]::UtcNow -lt $deadline)
     throw '等待当前服务端就绪超时；未启动客户端，请查看 runtime/logs。'
@@ -212,7 +320,7 @@ function Invoke-ReleaseStart {
     $lease = $null
     $server = $null
     try {
-        try { $lease = [IO.File]::Open((Join-Path $runtime 'game-start.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
+        try { $lease = Open-ReleaseStartLease $packageRoot }
         catch { throw '本发布包的启动操作正在进行，请勿重复点击。' }
         $clientConfig = Join-Path $packageRoot 'config/client.local.json'
         $client = Resolve-ReleaseClient $clientConfig $ClientDirectory $SelectClient.IsPresent $NonInteractive.IsPresent
@@ -229,7 +337,7 @@ function Invoke-ReleaseStart {
         Save-ReleaseJson (Join-Path $bridge 'runtime/config/instance.json') @{
             server=@{channelListen='127.0.0.1:7001';advertiseIp='127.0.0.1'}
             protocol=@{showBootstrapChannel=$true;gameOuterToken='de509f65e9ccaae621cb7278fc2b8e6c';gameUpperHeader='server16';gameUpperBodyCodec='plaintext';gameUpperClientBodyCodec='plaintext'}
-            client=@{directory=$client;initialGamePort=0;localGmCommands=$false}
+            client=@{directory=$client;initialGamePort=0;localGmCommands=$false;nativePartyNotices=$false}
         }
         $arguments = @('--client-dir',$client,'--delegate-launcher',$launcher,'--project',$bridge,'--server-verified')
         & $resource @arguments --check-only
@@ -257,6 +365,8 @@ function Invoke-ReleaseStart {
         }
         $bridgeConfig = Read-ReleaseJson (Join-Path $bridge 'runtime/config/instance.json')
         $bridgeConfig.client.localGmCommands = ($ready.LocalGmCommands -eq $true)
+        $bridgeConfig.client.nativePartyNotices = $ready.NativePartyNotices
+        $bridgeConfig.client | Add-Member -NotePropertyName nativeTownProfile140 -NotePropertyValue ($ready.PSObject.Properties.Name -contains 'NativeTownProfile140' -and $ready.NativeTownProfile140 -eq $true) -Force
         Save-ReleaseJson (Join-Path $bridge 'runtime/config/instance.json') $bridgeConfig
         Write-Host '服务端已就绪，正在启动游戏；如出现管理员权限提示，请允许。'
         $start = @{FilePath=$resource;ArgumentList=(($arguments | ForEach-Object { Quote-ReleaseArgument $_ }) -join ' ');WorkingDirectory=$client;WindowStyle='Hidden';PassThru=$true}
@@ -265,6 +375,7 @@ function Invoke-ReleaseStart {
         $clientStarted = [DateTime]::UtcNow.Ticks
         $clientProcess = Start-Process @start
         try {
+            $null = $clientProcess.Handle
             # Wait only for the bounded compatibility helper, not its running game descendants.
             if (!$clientProcess.WaitForExit(90000)) {
                 # This is the retained handle returned by Start-Process, never a name-based kill.
@@ -274,14 +385,21 @@ function Invoke-ReleaseStart {
             }
             if ($clientProcess.ExitCode -ne 0) { throw '客户端启动失败；服务端保留运行，请查看 runtime/client-launch/runtime/logs。' }
         } finally { $clientProcess.Dispose() }
-        Invoke-QuickTestPlugin -PluginRoot $pluginRoot -ClientRoot $client -ResourceLog (Join-Path $bridge 'runtime/logs/texture-path-latest.log') -StartedAfterUtcTicks $clientStarted
-        Write-Host '启动完成。退出游戏后，可运行 stop-server.bat 关闭服务端。'
+        $resourceLog = Join-Path $bridge 'runtime/logs/texture-path-latest.log'
+        $game = Get-QuickTestLaunchRecords $client $resourceLog $clientStarted
+        Start-ReleaseExitWatch $packageRoot $ready $game
+        Invoke-QuickTestPlugin -PluginRoot $pluginRoot -ClientRoot $client -ResourceLog $resourceLog -StartedAfterUtcTicks $clientStarted
+        Write-Host '启动完成。退出游戏后将自动保存并关闭本次服务端。'
     } finally {
         if ($server) { $server.Dispose() }
         if ($lease) { $lease.Dispose() }
     }
 }
 if (!$Library) {
-    try { Invoke-ReleaseStart; exit 0 }
+    try {
+        if ($WatchRunId) { Invoke-ReleaseExitWatch ([IO.Path]::GetFullPath($Root).TrimEnd('\','/')) $WatchRunId }
+        else { Invoke-ReleaseStart }
+        exit 0
+    }
     catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
 }

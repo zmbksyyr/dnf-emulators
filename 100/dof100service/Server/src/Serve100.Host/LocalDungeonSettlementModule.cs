@@ -161,6 +161,16 @@ public static class LocalDungeonSettlementModule
                         var receipt=outcome.Receipt??throw new ProtocolException("Settlement has no committed result");
                         await Notice(34,LocalDungeonSettlementPackets.PlayResult(character.Id,receipt.ElapsedMilliseconds,receipt.RankPoint));
                         await Notice(37,LocalDungeonSettlementPackets.CharacterState(character.Level,profile.Experience,profile.Sp,profile.Tp));
+                        if(outcome.Run.Definition?.Abaddon==true)
+                        {
+                            await Notice(35,LocalDungeonSettlementPackets.ClearResultWithoutCards());
+                            await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));
+                            if(outcome.Result==LocalDungeonSettlementStatus.Completed&&receipt.AbaddonTimes is {} times)
+                                await Notice(1724,LocalAbaddonMechanicsPackets.Result(times.Best,times.Elapsed));
+                            if(outcome.Result==LocalDungeonSettlementStatus.Completed&&receipt.AbaddonMail is {} mail)
+                                await LocalAbaddonModule.ProjectMailAsync(outcome.Account,mail.MailId,context,packet.Sequence,token);
+                            break;
+                        }
                         var totals=receipt.MonsterExperienceTotals;
                         var clearItems=(receipt.OculusReward?.Reward is {} oculusReward
                                 ? oculusReward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))

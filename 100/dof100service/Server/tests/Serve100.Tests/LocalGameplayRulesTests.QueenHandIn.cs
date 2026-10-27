@@ -13,12 +13,15 @@ internal static partial class LocalGameplayRulesTests
     {
         using var p=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
             Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
-        var catalog=new LocalQuestCatalog(p);catalog.Prepare([3249,3609,3610]);
+        var catalog=new LocalQuestCatalog(p);catalog.Prepare([3249,3609,3610,3286,3613,3614]);
         var parent=catalog.Get(3249)!;
         Check.True(LocalQuestTownHandInParent.Supported(parent,catalog));
         Check.Equal((byte)35,parent.MinimumLevel);
         Check.True(parent.Required.Single().SequenceEqual(new ushort[]{3248}));
         Check.True(catalog.All.All(q=>q.UnsupportedReason is null));
+        var snow=catalog.Get(3286)!;Check.True(LocalQuestTownHandInParent.Supported(snow,catalog));
+        Check.Equal((byte)40,snow.MinimumLevel);Check.True(snow.Required.Single().SequenceEqual(new ushort[]{3285}));
+        Check.True(catalog.Get(3613)!.Data.SequenceEqual(new[]{41}));Check.True(catalog.Get(3614)!.Data.SequenceEqual(new[]{40}));
         return Task.CompletedTask;
     }
 
@@ -72,7 +75,7 @@ internal static partial class LocalGameplayRulesTests
         if(separateLast)await Apply(new LocalQuestCompleteCommand(3610));
         var before=assets;var revision=account.Selected!.Revision;
         var discarded=await Execute(new LocalQuestCompleteCommand(3249));Check.True(discarded.Prepared is not null);discarded.Prepared!.Dispose();
-        Sql("CREATE TRIGGER queen_failure BEFORE UPDATE OF receipts_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'queen rollback'); END;");
+        Sql("CREATE TRIGGER queen_failure BEFORE UPDATE OF receipts_json ON local_character_receipts BEGIN SELECT RAISE(ABORT,'queen rollback'); END;");
         try{Reject(await Execute(new LocalQuestCompleteCommand(3249)),LocalGameplayStatus.PersistenceFailure);}
         finally{Sql("DROP TRIGGER queen_failure");}
         Check.True(LocalItemRules.SameAssets(before,await store.ReadAssetsAsync(account,default)));

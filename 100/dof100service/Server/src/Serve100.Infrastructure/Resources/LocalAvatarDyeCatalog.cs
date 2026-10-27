@@ -50,7 +50,7 @@ public sealed class LocalAvatarDyeCatalog : ILocalAvatarDyeCatalog
                 if(_resources.OptionalIndex("stackable").GetValueOrDefault((long)id) is {} sourcePath)
                 {
                     string text=_resources.Text(sourcePath);
-                    if(CommerceResourceTexts.Section(text,"stackable type").Trim()=="`[dye]` 0")
+                    if(new GiftResourceScript(text).Fields.Any(f=>f.Name=="stackable type"&&f.Value=="`[dye]` 0"))
                         try{dyes[id]=ParseDye(id,text,_resources.Hash(sourcePath));}
                         catch(InvalidDataException ex){unavailable[id]="Dye source: "+ex.Message;}
                 }

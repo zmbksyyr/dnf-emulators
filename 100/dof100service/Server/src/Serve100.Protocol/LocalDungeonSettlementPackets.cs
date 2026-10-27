@@ -10,6 +10,7 @@ public sealed record LocalDungeonSettlementExit(byte Action,byte Option,Immutabl
 public sealed record LocalDungeonCardSelection(byte Member,bool Automatic,ImmutableArray<byte> CompleteBody)
 {public bool Paid { get; init; }}
 public sealed record LocalDungeonCardRewardView(uint TemplateId,uint Quantity);
+public sealed record LocalDungeonNamedExperienceView(uint Code,uint Experience);
 
 /// <summary>Matching100 settlement grammar from fd59e68 and the pinned native
 /// 33D3250/3383D92 consumers. Opaque request fields remain in the durable receipt.</summary>
@@ -60,9 +61,21 @@ public static class LocalDungeonSettlementPackets
     public static byte[] CharacterState(byte level,ulong experience,ushort sp,ushort tp)
         =>new PacketWriter(91).U8(level).U64(experience).U32(0).U16(sp).U16(sp).U16(tp).U16(tp).Raw(new byte[70]).Bytes();
     public static byte[] ClearReward(uint normal,uint champion,uint superChampion,uint boss,uint freeGold=0,uint paidCost=0,
-        IReadOnlyList<LocalDungeonCardRewardView>? freeItems=null)
+        IReadOnlyList<LocalDungeonCardRewardView>? freeItems=null,uint clearExperience=0,uint rankExperience=0,
+        IReadOnlyList<LocalDungeonNamedExperienceView>? namedExperience=null)
+        =>ClearReward(true,normal,champion,superChampion,boss,freeGold,paidCost,freeItems,clearExperience,rankExperience,namedExperience);
+    // Native result progression still consumes N35 when the dungeon disables
+    // reward cards. Empty member groups advance directly to the exit choices.
+    public static byte[] ClearResultWithoutCards()=>ClearReward(false,0,0,0,0);
+    private static byte[] ClearReward(bool includeFreeCard,uint normal,uint champion,uint superChampion,uint boss,uint freeGold=0,uint paidCost=0,
+        IReadOnlyList<LocalDungeonCardRewardView>? freeItems=null,uint clearExperience=0,uint rankExperience=0,
+        IReadOnlyList<LocalDungeonNamedExperienceView>? namedExperience=null)
     {
         freeItems??=[];
+        namedExperience??=[];
+        if(namedExperience.Count>256||namedExperience.Any(r=>r is null||r.Code==0||r.Experience==0)
+            ||namedExperience.Select(r=>r.Code).Distinct().Count()!=namedExperience.Count)
+            throw new ProtocolException("Named experience requires unique bounded monster rows");
         if(freeItems.Count>126||freeItems.Any(row=>row is null||row.TemplateId is 0 or uint.MaxValue||row.Quantity==0))
             throw new ProtocolException("Free special card requires bounded ordinary item quantities");
         // A zero-length member group is absent, not an empty selectable card:
@@ -75,17 +88,20 @@ public static class LocalDungeonSettlementPackets
         int ownCount=(goldRow?1:0)+freeItems.Count;
         // This native U32 is a display total; durable cumulative EXP is U64.
         uint monsterTotal=(uint)Math.Min(uint.MaxValue,(ulong)normal+champion+superChampion+boss);
-        var w=new PacketWriter(261+8*ownCount).U32(0).U32(1).U32(0).U32(0).U8(0);
+        // Native033D34E4..033D35A2: base clear EXP followed by rank bonus.
+        // Both components come from the single committed settlement award.
+        var w=new PacketWriter(261+8*ownCount+8*namedExperience.Count).U32(clearExperience).U32(rankExperience).U32(0).U32(0).U8(0);
         for(int i=0;i<22;i++)w.U32(0);
         w.U8(0).U8(0);
         for(int i=0;i<8;i++)w.U32(0);
-        w.U32(1).U32(champion).U32(superChampion).U32(boss).U32(0);
+        w.U32(1).U32(champion).U32(superChampion).U32(boss).U32((uint)namedExperience.Count);
+        foreach(var row in namedExperience)w.U32(row.Code).U32(row.Experience);
         // Groups belong to members. Item0 is the native gold reward tuple.
         // A real group is needed for the client to enter its card-choice stage.
         for(int i=0;i<8;i++)
         {
             w.U8(i==0?(byte)ownCount:(byte)0);
-            if(i==0)
+            if(i==0&&includeFreeCard)
             {
                 if(goldRow)w.U32(0).U32(freeGold);
                 foreach(var item in freeItems)w.U32(item.TemplateId).U32(item.Quantity);

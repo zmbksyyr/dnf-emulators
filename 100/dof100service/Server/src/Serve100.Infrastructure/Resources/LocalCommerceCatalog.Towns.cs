@@ -30,6 +30,9 @@ public sealed partial class LocalCommerceCatalog
         // Preparation-only cache, bounded by distinct IDs in the bounded shop
         // resources. No per-job reparse of the same item or entire product list.
         var products=new Dictionary<uint,LocalNpcOffer?>();
+        var productFailures=new Dictionary<uint,string>();
+        var purchaseTemplates=new Dictionary<uint,LocalItemTemplate>();
+        var reportedProducts=new HashSet<(uint Npc,uint Shop,uint Item)>();
         foreach(uint npc in _townScenes.Npcs.Order())
         {
             string? path=_resources.TryResolve("npc",npc);
@@ -48,6 +51,7 @@ public sealed partial class LocalCommerceCatalog
             {
                 if(!uint.TryParse(match.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint shop)||shop==0)continue;
                 string? shopPath=_resources.TryResolve("itemshop",shop);
+                if(shopPath is not null)shopPath=SeriaShop(npc,shop,shopPath);
                 string? shopScript=shopPath is null?null:_resources.OptionalText(shopPath);
                 if(shopScript is null){_townGaps.Add(new(npc,shop,shopPath??"","Shop resource is unavailable"));continue;}
                 if(!uint.TryParse(CommerceResourceTexts.Section(shopScript,"NPC").Trim(),out uint owner)||owner==0
@@ -58,6 +62,11 @@ public sealed partial class LocalCommerceCatalog
                 if(!_townShops.TryGetValue((owner,shop),out var placements))_townShops.Add((owner,shop),placements=[]);
                 placements.Add(npc);_merchantNpcs.Add(npc);
                 _repairNpcs.Add(npc);
+                if(npc==2&&shop==15&&shopPath!.Equals("itemshop/(r)equipmentshop7.shp",StringComparison.OrdinalIgnoreCase))
+                {
+                    try{PrepareSeriaExchange(shopScript,supported);}
+                    catch(InvalidDataException ex){_townGaps.Add(new(npc,shop,shopPath,ex.Message));}
+                }
                 string? failure=null;
                 for(byte job=0;job<16;job++)
                 {
@@ -67,19 +76,34 @@ public sealed partial class LocalCommerceCatalog
                     foreach(long id in ids)
                     {
                         uint item=(uint)id;
+                        if(SeriaExchange?.Product.TemplateId==item&&owner==2&&shop==15)continue;
                         if(!products.TryGetValue(item,out var product))
                         {
                             try
                             {
-                                var offer=shops.ReadProduct(id);
-                                product=new(item,checked((uint)offer.UnitPrice),offer.Equipment);
+                                try
+                                {
+                                    var offer=shops.ReadProduct(id);
+                                    product=UpgradeNpcPurchase(new(item,checked((uint)offer.UnitPrice),offer.Equipment),purchaseTemplates);
+                                }
+                                catch(InvalidDataException)
+                                {
+                                    product=ReadNpcPurchase(item,purchaseTemplates);
+                                }
                             }
-                            catch(InvalidDataException){/* Unsupported item price rules stay closed. */}
-                            catch(FileNotFoundException){failure="An offered item resource is unavailable";}
+                            catch(InvalidDataException ex){productFailures[item]=ex.Message;}
+                            catch(FileNotFoundException){productFailures[item]="An offered item resource is unavailable";}
                             products.Add(item,product);
                         }
-                        if(product is null)continue;
+                        if(product is null)
+                        {
+                            if(reportedProducts.Add((owner,shop,item)))
+                                _npcProductGaps.Add(new(owner,shop,item,shopPath!,productFailures.GetValueOrDefault(item,"Unsupported product")));
+                            continue;
+                        }
                         _npc[(owner,shop,job,item)]=product;supported.Add(item);
+                        if(product.Purchase is {} purchase)
+                            foreach(var payment in purchase.Payments)supported.Add(payment.Template.TemplateId);
                     }
                 }
                 if(failure is not null)_townGaps.Add(new(npc,shop,shopPath!,failure));

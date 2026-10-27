@@ -8,7 +8,7 @@ namespace Serve100.Infrastructure.Resources;
 public readonly record struct LocalItemRequirementToken(byte Type,int Value,string? Text=null);
 
 /// <summary>Only ordinary typed instances with confirmed container/core semantics. Get never loads PVF.</summary>
-public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSealCatalog, ILocalPotionCatalog, ILocalInventoryDiscardCatalog, ILocalExperienceItemCatalog, ILocalFatigueItemCatalog
+public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSealCatalog, ILocalPotionCatalog, ILocalInventoryDiscardCatalog, ILocalExperienceItemCatalog, ILocalFatigueItemCatalog, ILocalLevelTicketCatalog
 {
     // Preparation visits many item definitions. Keep these new grammar checks out of
     // Regex's small shared cache so they do not evict the ordinary item parser's patterns.
@@ -22,10 +22,12 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
     private readonly LocalPvfMagicSealCatalog _magicSeal;
     private readonly LocalPvfPotionCatalog _potions=new();
     private readonly LocalExperienceItemResources _experienceItems=new();
+    private readonly LocalLevelTicketResources _levelTickets=new();
     private readonly LocalFatigueItemResources _fatigueItems=new();
     private Dictionary<uint,LocalItemTemplate> _templates=[];
     private ImmutableDictionary<uint,LocalInventoryDiscardDefinition> _discard=ImmutableDictionary<uint,LocalInventoryDiscardDefinition>.Empty;
-    public LocalPvfItemTemplates(PvfResourceProvider resources){_resources=new(resources);_magicSeal=new(_resources);}
+    public LocalTeleportCatalog Teleports {get;}
+    public LocalPvfItemTemplates(PvfResourceProvider resources){_resources=new(resources);_magicSeal=new(_resources);Teleports=new(resources);}
     public int Prepare(IEnumerable<uint> ids)
     {
         // A regular dictionary avoids cloning the immutable HAMT on every
@@ -38,7 +40,10 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
             try
             {
                 var tokens=HasQualificationField(definition)?_resources.WeaponRequirementTokens(path):null;
-                next[id]=!equipment&&LocalPvfPotionCatalog.IsOculusPotion(id)
+                next[id]=!equipment&&definition.Contains("[teleport potion]",StringComparison.Ordinal)
+                    &&new GiftResourceScript(definition).Section("stackable type")=="`[teleport potion]` 0"
+                    ?ParseGm(id,false,definition,hash,tokens)!
+                    :!equipment&&(LocalPvfPotionCatalog.IsOculusPotion(id)||id==490014289)
                     ?LocalPvfGiftItemTemplates.Parse(id,false,definition,hash,tokens):Parse(id,equipment,definition,hash,tokens);
             }
             catch(InvalidDataException){/* Unsupported detail cannot become an ordinary core. */}
@@ -47,6 +52,8 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
             {
                 _potions.Prepare(prepared,definition);
                 _experienceItems.Prepare(prepared,definition);
+                _levelTickets.Prepare(prepared,definition);
+                Teleports.Prepare(prepared,definition);
                 _fatigueItems.Prepare(prepared,definition);
                 if(LocalPvfInventoryDiscard.Parse(prepared,definition) is {} discard)_discard=_discard.SetItem(id,discard);
             }
@@ -57,6 +64,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
     public LocalInventoryDiscardDefinition? GetDiscard(uint template)=>_discard.GetValueOrDefault(template);
     public LocalPotionDefinition? GetPotion(uint template)=>_potions.GetPotion(template);
     public LocalExperienceItemDefinition? GetExperienceItem(uint template)=>_experienceItems.GetExperienceItem(template);
+    public LocalLevelTicketDefinition? GetLevelTicket(uint template)=>_levelTickets.GetLevelTicket(template);
     public LocalFatigueItemDefinition? GetFatigueItem(uint template)=>_fatigueItems.GetFatigueItem(template);
     public void RegisterGiftTemplates(IEnumerable<LocalItemTemplate> templates)
     {
@@ -69,6 +77,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
                 if(!AddsGiftLifetime(existing,template))throw new InvalidDataException("Gift acquisition differs from the prepared ordinary template");
                 // Gift definitions own their complete creation policy. Keep existing shop/quest acquisition
                 // contracts and saved templates intact instead of changing every unrelated grant path.
+                PrepareDiscard(existing);
                 continue;
             }
             if(existing is null && template.Kind!=LocalItemKind.Stackable)
@@ -78,15 +87,24 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
                 _magicSeal.Prepare(template.TemplateId,_resources.Text(path),_resources.Hash(path));
             }
             next[template.TemplateId]=template;
+            PrepareDiscard(template);
             if(template.Kind==LocalItemKind.Stackable && template.FirstBagSlot==65)
             {
                 string definition=_resources.Text(_resources.Resolve("stackable",template.TemplateId));
                 _potions.Prepare(template,definition);
                 _experienceItems.Prepare(template,definition);
+                _levelTickets.Prepare(template,definition);
+                Teleports.Prepare(template,definition);
                 _fatigueItems.Prepare(template,definition);
             }
         }
         _templates=next;
+    }
+    private void PrepareDiscard(LocalItemTemplate template)
+    {
+        string path=_resources.Resolve(template.Kind==LocalItemKind.Stackable?"stackable":"equipment",template.TemplateId);
+        if(LocalPvfInventoryDiscard.Parse(template,_resources.Text(path)) is {} discard)
+            _discard=_discard.SetItem(template.TemplateId,discard);
     }
     private static bool AddsGiftLifetime(LocalItemTemplate existing,LocalItemTemplate gift)
         =>!existing.PvfGiftItem && gift.PvfGiftItem && gift with
@@ -190,6 +208,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
             // Pinned100 CharacterPackets.ActorSlot converts source internal slots into the native worn space.
             worn=label switch {"weapon"=>12,"title name"=>13,"coat"=>14,"shoulder"=>15,"pants"=>16,"waist"=>18,"shoes"=>17,
                 "amulet"=>19,"wrist"=>20,"ring"=>21,"support"=>22,"magic stone"=>23,"earring"=>25,"flag"=>32,
+                "support weapon"=>24,"name tag"=>30,"charm"=>31,"talisman"=>34,"talisman addition"=>35,"talisman third"=>36,"odd"=>37,
                 _=>throw new InvalidDataException("Special equipment requires an independent detail owner")};
             kind=label=="weapon"?LocalItemKind.Weapon:LocalItemKind.Equipment;first=9;last=64;limit=1;
             // Native flag equipment has no durability. Preserve its explicit
@@ -250,9 +269,10 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
             &&CommerceResourceTexts.Section(definition,"attach type").Trim().Length==0;
     private static uint OculusMonsterCardIndex(uint id)=>id switch {10312955=>526,10312957=>527,10312959=>528,
         10312985=>530,10312987=>529,10312989=>532,10312991=>531,10312993=>533,10312995=>534,_=>0};
-    private static bool OculusMonsterCard(uint id,string definition,uint minimum,ushort jobs)
+    private static bool PinnedMonsterCard(uint id,string definition,uint minimum,ushort jobs)
     {
         uint cardIndex=OculusMonsterCardIndex(id);
+        if(cardIndex==0)cardIndex=id switch {10320036=>668,10320038=>669,10320040=>670,_=>0};
         if(cardIndex==0)return false;
         if(minimum!=1||jobs!=ushort.MaxValue
             ||new GiftResourceScript(definition).Fields.Any(field=>Regex.IsMatch(field.Name,
@@ -263,7 +283,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
             ||CommerceResourceTexts.Section(definition,"item category").Trim()!="`monster card`"
             ||CommerceResourceTexts.Section(definition,"attach type").Trim().Length!=0
             ||!Regex.IsMatch(CommerceResourceTexts.Section(definition,"trade limit").Trim(),@"^1\s+`\[account\]`$"))
-            throw new InvalidDataException("Oculus card differs from its verified personal-bag and first-trade acquisition shape");
+            throw new InvalidDataException("Monster card differs from its verified personal-bag and first-trade acquisition shape");
         return true;
     }
     private static LocalWeaponQualification ParseQualification(string definition,LocalItemKind kind,ushort jobs,

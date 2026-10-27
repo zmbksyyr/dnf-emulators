@@ -60,6 +60,7 @@ public sealed record LocalAccountSnapshot(string Account, Guid OwnerGuid, long E
     LocalSceneTransition? LastSceneTransition=null, long AssetRevision=0) : IModuleState
 {
     public const string LocalAccount="local";
+    public long AccountCargoGold { get; init; }
     public LocalAccountPremium Premium { get; init; } = LocalAccountPremium.Empty;
     public LocalFateExchangeState Exchange { get; init; } = LocalFateExchangeState.Empty;
     public ImmutableArray<byte> GameOptions { get; init; } = [];
@@ -111,6 +112,8 @@ public interface ILocalEntryStore
 {
     Task InitializeLocalEntryAsync(CancellationToken token);
     Task<LocalAccountSnapshot> ReadLocalEntryAsync(Guid owner,long epoch,CancellationToken token);
+    Task<bool> IsLocalNameAvailableAsync(LocalAccountSnapshot expected,string name,CancellationToken token)
+        =>Task.FromResult(!expected.Characters.Any(c=>LocalEntryRules.NameKey(c.Name)==LocalEntryRules.NameKey(name)));
     ValueTask<IPreparedLocalEntryWrite> PrepareLoginAsync(Guid owner,CancellationToken token);
     ValueTask<IPreparedLocalEntryWrite> PrepareCreateAsync(LocalAccountSnapshot expected,string name,
         LocalCharacterTemplate template,uint created,CancellationToken token);
@@ -129,7 +132,7 @@ public sealed class LocalEntryPersistenceException(string phase,Exception inner)
 
 public static class LocalEntryRules
 {
-    public const int MaximumCharacters=32;
+    public const int MaximumCharacters=LocalCharacterSlots.MaximumCapacity;
     public const long InitialRevivalCoins=10;
     public static bool ValidName(string? name)
     {
@@ -165,6 +168,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
     private readonly FoundationExecutor _foundation=new();
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
+        if(command is LocalPartyLeaveCommand leave)return await LocalPartyLeave.ExecuteAsync(store,oculus,leave,context,token);
         if(command is ObserveFrameCommand)return await _foundation.ExecuteAsync(command,context,token);
         var existing=context.Snapshot.Get<LocalAccountSnapshot>();
         var before=existing ?? LocalAccountSnapshot.Empty(context.SessionId);
@@ -216,14 +220,14 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                 case LocalNameCheckCommand check:
                     if(!LocalEntryRules.CanManageRoster(before))return Result(LocalEntryStatus.InvalidPhase);
                     if(!LocalEntryRules.ValidName(check.Name))return Result(LocalEntryStatus.Invalid);
-                    return Result(current.Characters.Any(c=>LocalEntryRules.NameKey(c.Name)==LocalEntryRules.NameKey(check.Name))?LocalEntryStatus.NameTaken:LocalEntryStatus.NameAvailable);
+                    return Result(await store.IsLocalNameAvailableAsync(current,check.Name,token)?LocalEntryStatus.NameAvailable:LocalEntryStatus.NameTaken);
                 case LocalListCommand:
                     if(!LocalEntryRules.CanManageRoster(before))return Result(LocalEntryStatus.InvalidPhase);
                     return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.CharacterList,Selected=null},false,token),before,LocalEntryStatus.List,channel:channel with {Ready=false,Position=null});
                 case LocalCreateCommand create:
                     if(before.Phase!=LocalEntryPhase.CharacterList)return Result(LocalEntryStatus.InvalidPhase);
                     if(!LocalEntryRules.ValidName(create.Name) || create.Job>15 || create.GrowType>5)return Result(LocalEntryStatus.Invalid);
-                    if(current.Characters.Length>=LocalEntryRules.MaximumCharacters)return Result(LocalEntryStatus.CapacityReached);
+                    if(current.Characters.Length>=LocalCharacterSlots.Capacity(current.Premium))return Result(LocalEntryStatus.CapacityReached);
                     if(current.Characters.Any(c=>LocalEntryRules.NameKey(c.Name)==LocalEntryRules.NameKey(create.Name)))return Result(LocalEntryStatus.NameTaken);
                     var template=templates.Get(create.Job,create.GrowType);
                     if(template==null || template.Job!=create.Job || template.Gameplay.Progression.GrowType!=create.GrowType)
@@ -235,24 +239,31 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     var displayed=before.Characters[select.DisplayIndex];
                     var selected=current.Characters.FirstOrDefault(c=>c.Id==displayed.Id);
                     if(selected==null || selected.Revision!=displayed.Revision)return Result(LocalEntryStatus.LeaseLost);
+                    if(LocalCharacterRenameRules.State(selected).Pending)return Result(LocalEntryStatus.InvalidPhase);
                     if(duel && selected.Level<LocalDuelEntryRules.MinimumLevel)return Result(LocalEntryStatus.Invalid);
                     if(oculusChannel&&(!LocalOculusLobbyRules.Eligible(selected)||LocalOculusLobbyRules.RecruitPoint(oculus) is null))
                         return Result(LocalEntryStatus.OculusSelectionUnavailable);
                     // Character selection starts in the resource-backed home room.
-                    // Preserve the last outdoor position as the room's exit point;
-                    // dungeon movement and an interrupted login cannot choose it.
-                    if(channel.Kind==LocalChannelKind.Town && towns?.RoomEntry(selected) is {} home
-                        && !towns.IsRoom(selected.Town,selected.Area))
+                    // Keep the region, but leave via its resource-defined room
+                    // exit rather than teleporting back to the logout coordinates.
+                    if(channel.Kind==LocalChannelKind.Town && towns?.RoomEntry(selected) is {} home)
                     {
+                        bool inRoom=towns.IsRoom(selected.Town,selected.Area);
                         var outdoor=LocalTownRules.Point(selected);
+                        var roomReturn=towns.LoginRoomReturnPoint(selected);
                         if(!towns.IsRoom(home.Town,home.Area) || home.Direction>7
                             || !towns.AllowsPosition(selected,home)
-                            || !towns.AllowsPosition(selected,outdoor))
+                            || !towns.AllowsPosition(selected,outdoor)
+                            ||roomReturn!=selected.RoomReturnPoint && roomReturn is {} loginExit&&(loginExit.Direction>7||towns.IsRoom(loginExit.Town,loginExit.Area)||!towns.AllowsPosition(selected,loginExit)))
                             return Result(LocalEntryStatus.Invalid);
-                        selected=selected with {Town=home.Town,Area=home.Area,X=home.X,Y=home.Y,Direction=home.Direction,
-                            State=0,RoomReturnPoint=towns.RecordsRoomReturnFrom(selected.Town,selected.Area)?outdoor:selected.RoomReturnPoint,
-                            Revision=checked(selected.Revision+1)};
-                        current=current with {Characters=current.Characters.Select(c=>c.Id==selected.Id?selected:c).ToImmutableArray()};
+                        if(!inRoom||roomReturn!=selected.RoomReturnPoint)
+                        {
+                            selected=selected with {Town=inRoom?selected.Town:home.Town,Area=inRoom?selected.Area:home.Area,
+                                X=inRoom?selected.X:home.X,Y=inRoom?selected.Y:home.Y,Direction=inRoom?selected.Direction:home.Direction,
+                                State=inRoom?selected.State:(byte)0,RoomReturnPoint=roomReturn,
+                                Revision=checked(selected.Revision+1)};
+                            current=current with {Characters=current.Characters.Select(c=>c.Id==selected.Id?selected:c).ToImmutableArray()};
+                        }
                     }
                     return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.Selected,Selected=selected},false,token),before,LocalEntryStatus.Selected,
                         channel:channel with {Ready=false,Position=null,LastTransition=null,
@@ -282,7 +293,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(duel)return MoveDuel(position.X,position.Y);
                     if(oculusChannel)return MoveOculus(position.X,position.Y);
                     if(!LocalEntryRules.CanPosition(before,position))return Result(LocalEntryStatus.InvalidPhase);
-                    if(towns!=null && !towns.AllowsPosition(before.Selected!,LocalTownRules.Point(before.Selected!) with {X=position.X,Y=position.Y}))
+                    if(towns!=null && !towns.AllowsMovement(before.Selected!,LocalTownRules.Point(before.Selected!) with {X=position.X,Y=position.Y}))
                         return Result(LocalEntryStatus.Invalid);
                     // Native35 and623 use the same grid-axis producer. Scene
                     // projection direction is updated by a confirmed transition,
@@ -295,7 +306,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(oculusChannel)return MoveOculus(motion.X,motion.Y);
                     if(!LocalTownRules.CanMove(before))return Result(LocalEntryStatus.InvalidPhase);
                     if(towns==null)return Result(LocalEntryStatus.TownRouteUnavailable);
-                    if(!towns.AllowsPosition(before.Selected!,LocalTownRules.Point(before.Selected!) with {X=motion.X,Y=motion.Y}))return Result(LocalEntryStatus.Invalid);
+                    if(!towns.AllowsMovement(before.Selected!,LocalTownRules.Point(before.Selected!) with {X=motion.X,Y=motion.Y}))return Result(LocalEntryStatus.Invalid);
                     // Native35 and623 share the 1..9 grid axis; never store it in scene direction.
                     return await SaveTown(before.Selected! with {X=motion.X,Y=motion.Y,WireTail=motion.Speed,
                         Revision=checked(before.Selected!.Revision+1)},LocalEntryStatus.MotionSaved);

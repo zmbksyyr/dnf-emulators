@@ -9,6 +9,7 @@ public sealed class LocalEntryOptions
     public string ChannelScript { get; set; } = "";
     public string ClientDirectory { get; set; } = "";
     public string Launcher { get; set; } = "";
+    public bool NativeTownProfile140 {get;set;}
     private bool? _nativePartyNotices;
     public bool NativePartyNotices { get=>_nativePartyNotices??LocalAccountEnabled; set=>_nativePartyNotices=value; }
     public string[] GmAccounts { get; set; } = [];

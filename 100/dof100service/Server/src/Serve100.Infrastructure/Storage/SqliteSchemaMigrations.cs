@@ -207,6 +207,8 @@ internal static partial class SqliteSchemaMigrations
                 versions = IdentifyLegacy(db, transaction, tables);
             }
             string? legacyOculus=marked&&module==NextSchemaModule.LocalEntry ? await NormalizeLegacyOculusBranchAsync(db,transaction,versions,token) : null;
+            if(marked&&module==NextSchemaModule.LocalEntry)
+                await NormalizeLegacyCrystalBranchAsync(db,transaction,versions,steps,token);
             ValidateCatalog(db, transaction, versions, marked);
             if (!marked)
             {
@@ -353,13 +355,20 @@ internal static partial class SqliteSchemaMigrations
     {
         if (versions.ContainsKey("adjustment") && !versions.ContainsKey("counter")) throw Invalid("adjustment without counter tables");
         bool legacy=IsLegacyOculusBranch(db,transaction,versions);
+        bool legacyCrystal=IsLegacyCrystalBranch(db,transaction,versions);
         IReadOnlyDictionary<string,int> expectedVersions=legacy
-            ?new Dictionary<string,int>(versions){["local-entry"]=LegacyOculusBaseVersion(db,transaction,versions)!.Value}:versions;
+            ?new Dictionary<string,int>(versions){["local-entry"]=LegacyOculusBaseVersion(db,transaction,versions)!.Value}
+            :legacyCrystal?new Dictionary<string,int>(versions){["local-entry"]=versions["local-entry"]-1}:versions;
         using var reference = Reference(expectedVersions);
         if(legacy)
         {
             using var referenceTx=reference.BeginTransaction();
             UpgradeOculusBindingsAsync(reference,referenceTx,CancellationToken.None).GetAwaiter().GetResult();referenceTx.Commit();
+        }
+        if(legacyCrystal)
+        {
+            using var referenceTx=reference.BeginTransaction();
+            UpgradeCrystalPremiumAsync(reference,referenceTx,CancellationToken.None).GetAwaiter().GetResult();referenceTx.Commit();
         }
         ValidateCatalogAgainst(db,transaction,reference,marked);
     }

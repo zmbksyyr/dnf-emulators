@@ -16,10 +16,10 @@ public static class LocalFateExchangeModule
     public static byte[] CountsBody(IReadOnlyList<LocalFateExchangeCount> counts)
     {
         if(counts is null || counts is ImmutableArray<LocalFateExchangeCount> {IsDefault:true}
-            || counts.Count>LocalFateExchangePackets.MaximumAccountProducts
-            || counts.Any(row=>row is null || !LocalFateExchangeRules.Products.ContainsKey(row.Product)))
+            || counts.Count>LocalFateExchangePackets.MaximumNpcProducts
+            || counts.Any(row=>row is null))
             throw new ProtocolException("Activity purchase-count projection contains unsupported products");
-        return LocalFateExchangePackets.Counts707(counts.Select(row=>(row.Product,row.Purchased)).ToArray());
+        return LocalFateExchangePackets.NpcCounts707(counts.Select(row=>(row.Group,row.Product,row.Purchased)).ToArray());
     }
 
     private sealed class Handler : IFrameHandler

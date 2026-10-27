@@ -16,8 +16,50 @@ public sealed partial record LocalGameplayProfile
     public LocalSkillBuild? DuelSkills { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public ImmutableArray<byte>? CommandLocks {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableDictionary<ushort,ImmutableArray<byte>>? SkillCommands {get;init;}
 }
 
+public sealed record LocalSkillCommandUpdate(ushort Id,ImmutableArray<byte> Keys);
+
+public static class LocalSkillCommands
+{
+    public const int MaximumEntries=64,MaximumKeys=8;
+    public static void Validate(ImmutableDictionary<ushort,ImmutableArray<byte>>? commands)
+    {
+        if(commands is not {} map)return;
+        if(map.Count>MaximumEntries||map.Any(pair=>pair.Key==0||pair.Value.IsDefault
+            ||pair.Value.Length>MaximumKeys))throw new InvalidDataException("Invalid skill command configuration");
+    }
+    // The native save carries the complete desired command list: an empty list
+    // clears every custom command, a row with an empty key sequence removes that
+    // skill, and duplicate skill rows are rejected. The committed profile is the
+    // normalized list, so the ACK, JSON profile and login N19 projection agree.
+    public static LocalGameplayProfile Save(LocalGameplayProfile profile,IReadOnlyList<LocalSkillCommandUpdate> entries)
+    {
+        Validate(profile.SkillCommands);
+        if(!profile.Initialized)throw new LocalSkillRuleException("Skill profile is not initialized",7);
+        if(entries.Count>MaximumEntries)
+            throw new LocalSkillRuleException("Skill command list exceeds its native bound",7);
+        if(entries.Select(entry=>entry.Id).Distinct().Count()!=entries.Count)
+            throw new LocalSkillRuleException("Skill command list contains duplicate skills",7);
+        var learned=profile.Skills.Select(skill=>skill.Id).ToHashSet();
+        var map=ImmutableDictionary.CreateBuilder<ushort,ImmutableArray<byte>>();
+        foreach(var entry in entries)
+        {
+            if(entry.Id==0||!learned.Contains(entry.Id))
+                throw new LocalSkillRuleException("Skill command requires a learned skill",7);
+            if(entry.Keys.IsDefault||entry.Keys.Length>MaximumKeys)
+                throw new LocalSkillRuleException("Skill command sequence exceeds its native width",7);
+            if(entry.Keys.Length==0)continue;
+            map[entry.Id]=entry.Keys;
+        }
+        var next=map.ToImmutable();
+        var before=profile.SkillCommands??ImmutableDictionary<ushort,ImmutableArray<byte>>.Empty;
+        bool same=before.Count==next.Count&&next.All(pair=>before.TryGetValue(pair.Key,out var keys)&&keys.SequenceEqual(pair.Value));
+        return same?profile:profile with {SkillCommands=next};
+    }
+}
 public static class LocalSkillBuilds
 {
     public static bool IsDuel(LocalChannelState? channel)=>channel?.Kind is LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel;
@@ -26,6 +68,7 @@ public static class LocalSkillBuilds
     {
         LocalDungeonLuckRules.Validate(profile.Progression);
         LocalSkillCommandLocks.Validate(profile.CommandLocks);
+        LocalSkillCommands.Validate(profile.SkillCommands);
         if(profile.DuelSkills is {} duel){LocalSkillsRules.Validate(duel.Skills);LocalSkillCommandLocks.Validate(duel.CommandLocks);}
     }
     public static LocalGameplayProfile InitializeDuel(LocalGameplayProfile profile)
@@ -39,7 +82,9 @@ public static class LocalSkillBuilds
     {
         var build=profile.DuelSkills??Capture(profile);
         LocalSkillsRules.Validate(build.Skills);
-        return profile with {Skills=build.Skills,CommandLocks=build.CommandLocks,Progression=profile.Progression with {Sp=build.Sp,Tp=build.Tp},DuelSkills=null};
+        // Ordinary custom command codes are owned by the ordinary skill pages; the
+        // duel projection must not carry them into the duel pages or its N19 rows.
+        return profile with {Skills=build.Skills,CommandLocks=build.CommandLocks,Progression=profile.Progression with {Sp=build.Sp,Tp=build.Tp},DuelSkills=null,SkillStyles=null,SkillCommands=null};
     }
     public static LocalCharacter Display(LocalCharacter character,bool duel)=>duel?character with {Gameplay=ForDuel(character.Gameplay)}:character;
     public static LocalGameplayProfile SaveDuel(LocalGameplayProfile original,LocalGameplayProfile planned)=>original with {DuelSkills=Capture(planned)};
@@ -51,7 +96,11 @@ public static class LocalSkillBuilds
         if(duel is not null)duel=duel with {
             Sp=checked((ushort)(duel.Sp+next.Sp-before.Progression.Sp)),
             Tp=checked((ushort)(duel.Tp+next.Tp-before.Progression.Tp))};
-        return before with {Progression=next,DuelSkills=duel};
+        var styles=before.SkillStyles;
+        if(styles is not null)styles=styles with {Other=styles.Other with {
+            Sp=checked((ushort)(styles.Other.Sp+next.Sp-before.Progression.Sp)),
+            Tp=checked((ushort)(styles.Other.Tp+next.Tp-before.Progression.Tp))}};
+        return before with {Progression=next,DuelSkills=duel,SkillStyles=styles};
     }
 }
 

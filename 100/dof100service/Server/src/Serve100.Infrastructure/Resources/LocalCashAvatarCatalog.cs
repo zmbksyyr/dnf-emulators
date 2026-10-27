@@ -118,7 +118,7 @@ public sealed partial class LocalCashAvatarCatalog : ILocalCashAvatarCatalog
     }
 
     internal static ImmutableDictionary<byte,ushort> ParseSelectedAbilities(string equipment,
-        IReadOnlyDictionary<uint,ImmutableDictionary<byte,ushort>> cases)
+        IReadOnlyDictionary<uint,ImmutableDictionary<byte,ushort>> cases,bool allowDuplicateIds=false)
     {
         var fields=new GiftResourceScript(equipment).Fields;
         var inlineFields=fields.Where(f=>f.Name=="avatar select ability").ToArray();
@@ -151,7 +151,7 @@ public sealed partial class LocalCashAvatarCatalog : ILocalCashAvatarCatalog
             // Validate every declared table, then keep the last table rather than unioning IDs.
             abilities=ImmutableDictionary<byte,ushort>.Empty;
             int end=equipment.Replace("\r","").Length;
-            foreach(var field in inlineFields)abilities=ParseAbilities(field.Value,field.End==end);
+            foreach(var field in inlineFields)abilities=ParseAbilities(field.Value,field.End==end,allowDuplicateIds);
         }
         return abilities;
     }
@@ -170,9 +170,9 @@ public sealed partial class LocalCashAvatarCatalog : ILocalCashAvatarCatalog
         return cases.ToImmutable();
     }
 
-    private static ImmutableDictionary<byte,ushort> ParseAbilities(string text,bool allowTrailingDefaultNone=false)
+    private static ImmutableDictionary<byte,ushort> ParseAbilities(string text,bool allowTrailingDefaultNone=false,bool allowDuplicateIds=false)
     {
-        try{return ParseCompleteAbilities(text);}
+        try{return ParseCompleteAbilities(text,allowDuplicateIds);}
         catch(InvalidDataException) when(allowTrailingDefaultNone)
         {
             // Native05342B0A ignores an EOF string-read failure, then05342EFE inserts
@@ -181,13 +181,13 @@ public sealed partial class LocalCashAvatarCatalog : ILocalCashAvatarCatalog
             var tail=Regex.Match(text,@"\s+(\d+)\s*$",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
             if(!tail.Success || !byte.TryParse(tail.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out byte id) || id==255)
                 throw;
-            var complete=ParseCompleteAbilities(text[..tail.Index]);
+            var complete=ParseCompleteAbilities(text[..tail.Index],allowDuplicateIds);
             if(complete.ContainsKey(id))throw new InvalidDataException("Cash avatar default-none ability ID is duplicated");
             return complete.Add(id,ushort.MaxValue);
         }
     }
 
-    private static ImmutableDictionary<byte,ushort> ParseCompleteAbilities(string text)
+    private static ImmutableDictionary<byte,ushort> ParseCompleteAbilities(string text,bool allowDuplicateIds=false)
     {
         var rows=Regex.Matches(text,@"\G\s*(\d+)\s+`(\[[^\]]+\])`\s+`([^`]+)`\s+(-?\d+(?:\.\d+)?)(?:\s+(\d+)(?=\s+\d+\s+`|\s*$))?",
             RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
@@ -206,7 +206,7 @@ public sealed partial class LocalCashAvatarCatalog : ILocalCashAvatarCatalog
             }
             else if(row.Groups[5].Success || argument is not ("+" or "%" or "="))
                 throw new InvalidDataException("Cash avatar ability operator is unsupported");
-            if(!abilities.TryAdd(id,jobs))throw new InvalidDataException("Cash avatar ability ID is duplicated");
+            if(!abilities.TryAdd(id,jobs)&&!allowDuplicateIds)throw new InvalidDataException("Cash avatar ability ID is duplicated");
         }
         if(abilities.Count==0)throw new InvalidDataException("Cash avatar selectable abilities are absent");
         return abilities.ToImmutable();

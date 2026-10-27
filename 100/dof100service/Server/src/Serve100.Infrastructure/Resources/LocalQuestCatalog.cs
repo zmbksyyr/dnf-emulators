@@ -109,6 +109,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         string Tag(string name)=>LocalGameplayResourceText.Tag(LocalGameplayResourceText.Section(text,name));
         ImmutableArray<int> Data(string name)=>LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,name));
         int Scalar(string name,int fallback)=>LocalGameplayResourceText.Scalar(text,name,fallback);
+        bool legacyUpper=IsLegacyUpperAwakening(id,text);
         bool fateIntroduction=id is 8884 or 8885 && Scalar("event",0)==1 && Scalar("show quest on event",0)==4171
             && Tag("grade")=="special" && Tag("type")=="meet npc" && Scalar("npc index",0)==400001285
             && Scalar("complete npc index",0)==(id==8884?400001285:400001287)
@@ -120,7 +121,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             if(LocalGameplayResourceText.Section(text,name).Length>0)throw new InvalidDataException("Quest owner/reward is unsupported: "+name);
         // Native [account quest] is a presence flag and is commonly empty.
         if(LocalGameplayResourceText.Blocks(text,"account quest").Length>0 || Scalar("event",0)!=0 && !fateIntroduction
-            || Scalar("creature kind",-1)>=0 || Scalar("expert job type",-1)>=0 || Scalar("is event",0)!=0 || Scalar("is account",0)!=0 || Scalar("exposed by npc",1)==0)
+            || Scalar("creature kind",-1)>=0 || Scalar("expert job type",-1)>=0 || Scalar("is event",0)!=0 || Scalar("is account",0)!=0 || Scalar("exposed by npc",1)==0&&!legacyUpper)
             throw new InvalidDataException("Event/account/creature/profession/hidden quest eligibility is unsupported");
         // Native grade24 is mission, distinct from repeat4 and daily mission26.
         // Daily collection IDs use a character day cycle; event/account quests
@@ -156,7 +157,12 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                     &&Data("casecade clear").SequenceEqual(new[]{6413})
                     &&Data("level").SequenceEqual(new[]{100,10000})
                     &&Tag("reward type")=="item"&&Data("reward int data").SequenceEqual(new[]{10313702,1});
-                if(subtype!=-1&&!scroll||data.Length!=1||data[0]<=0)throw new InvalidDataException("Invalid meet-NPC objective");
+                bool oculusIntroduction=id==6225&&subtype==1&&grade=="episode"
+                    &&data.SequenceEqual(new[]{100000320})&&Scalar("npc index",0)==100000327
+                    &&Scalar("complete npc index",0)==100000320&&Data("pre required quest").SequenceEqual(new[]{12167})
+                    &&Data("level").SequenceEqual(new[]{100,10000})&&Tag("reward type")=="item"
+                    &&Data("reward int data").SequenceEqual(new[]{0,0});
+                if(subtype!=-1&&!scroll&&!oculusIntroduction||data.Length!=1||data[0]<=0)throw new InvalidDataException("Invalid meet-NPC objective");
                 break;
             case LocalQuestKind.ClearMap: if(subtype!=-1||data[0]<=0||!(data.Length==1||data.Length==2&&data[1]==-1))throw new InvalidDataException("Invalid clear-map objective");break;
             case LocalQuestKind.HuntEnemy: case LocalQuestKind.HuntMonster:
@@ -405,9 +411,11 @@ public sealed class LocalQuestExperienceTable
     public uint Calculate(LocalQuestExperiencePolicy policy,byte playerLevel)
     {
         if(policy.NoExperience)return 0;int level=policy.IgnoreLevel?playerLevel:policy.Level;
-        if(level<1||level>_base.Length||!_difficulty.TryGetValue(policy.Difficulty,out long rate))throw new InvalidDataException("Quest EXP level or difficulty is unsupported");
+        // Native100's paired table includes row zero: RVA 05AECEB6 reads
+        // [table + level * 8], with the level passed unchanged by 030057FF.
+        if(level<1||level>=_base.Length||!_difficulty.TryGetValue(policy.Difficulty,out long rate))throw new InvalidDataException("Quest EXP level or difficulty is unsupported");
         long penalty=policy.IgnoreLevel?100:_basic;int difference=playerLevel-level;
         if(!policy.IgnoreLevel)foreach(string color in new[]{"green","grey"}){var p=_penalties[(policy.Epic?"epic ":"")+color];if(difference>=p[0]&&difference<=p[1]){penalty=p[2];break;}}
-        return checked((uint)(checked(_base[level-1]*checked(1000+rate))/1000*penalty/100));
+        return checked((uint)(checked(_base[level]*checked(1000+rate))/1000*penalty/100));
     }
 }

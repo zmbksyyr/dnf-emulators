@@ -20,6 +20,8 @@ internal static partial class LocalGameplayRulesTests
         foreach(var test in ClassReplacementSkillCases())yield return test;
         yield return("Gameplay class replacement resource range prices and independent native777 wire",ClassReplacementResource);
         yield return("Gameplay class replacement shared transaction disposal rollback payment retry and replacement owner restore",ClassReplacementTransaction);
+        yield return("Gameplay class ticket preserves all awakening stages and independent skill pages",ClassTicketStages);
+        yield return("Gameplay class ticket atomic item debit rollback retry owner and reconnect",ClassTicketTransaction);
         yield return("Gameplay advancement skills use native branch stage caps and preserve free grants",AdvancementSkills);
         yield return("Gameplay first class change atomic branch grants stats rollback replay and owner fence",ClassChangeTransaction);
         yield return("Gameplay awakening three stages SQLite rollback grants discount cascade replay and reconnect",AwakeningTransaction);
@@ -266,7 +268,13 @@ internal static partial class LocalGameplayRulesTests
             Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(101,Reward(invalid)));
         string table="[difficulty]\n`10` 100\n[/difficulty]\n[exp reward table]\n100 -1\n200 -1\n[/exp reward table]\n";
         foreach(string name in new[]{"green","grey","epic green","epic grey"})table+="["+name+" level penalty]\n10 20 50\n";
-        Check.Equal(110U,LocalQuestExperienceTable.Parse(table).Calculate(new(1,"10",false,false,false),1));
+        var experienceTable=LocalQuestExperienceTable.Parse(table);
+        Check.Equal(220U,experienceTable.Calculate(new(1,"10",false,false,false),1));
+        Check.Equal(110U,experienceTable.Calculate(new(1,"10",false,false,false),11));
+        Check.Equal(220U,experienceTable.Calculate(new(12,"10",false,true,false),1));
+        Check.Equal(0U,experienceTable.Calculate(new(2,"10",false,false,true),2));
+        Check.Throws<InvalidDataException>(()=>experienceTable.Calculate(new(2,"10",false,false,false),2));
+        Check.Throws<InvalidDataException>(()=>experienceTable.Calculate(new(0,"10",false,false,false),1));
         // Ordinary recovery now also admits native subtype1, absent optional
         // group labels, instantaneous recovery and positive fractional amounts.
         foreach(string potion in new[]{SyntheticPotion,SyntheticPotion.Replace("hp recovery","mp recovery"),
@@ -375,7 +383,7 @@ internal static partial class LocalGameplayRulesTests
         string Facts()
         {
             using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=seeded.File,Mode=SqliteOpenMode.ReadOnly,Pooling=false}.ToString());db.Open();
-            using var command=db.CreateCommand();command.CommandText="SELECT revision,stats_json,gameplay_json,gold,coin,receipts_json FROM local_entry_characters";
+            using var command=db.CreateCommand();command.CommandText="SELECT revision,stats_json,gameplay_json,gold,coin,(SELECT r.receipts_json FROM local_character_receipts r WHERE r.character_id=local_entry_characters.id) FROM local_entry_characters";
             using var reader=command.ExecuteReader();Check.True(reader.Read());var facts=new object[reader.FieldCount];reader.GetValues(facts);return JsonSerializer.Serialize(facts);
         }
         void AssertSaved(ushort active,ushort other)
@@ -439,7 +447,7 @@ internal static partial class LocalGameplayRulesTests
         var unchanged=await store.ReadAssetsAsync(account,default);Check.Equal(2U,unchanged.Items.Single().Count);Check.True(account.Selected!.Gameplay.Quests.Active.ContainsKey(100));
         using(var db=new SqliteConnection(new SqliteConnectionStringBuilder {DataSource=seeded.File,Pooling=false}.ToString()))
         {
-            db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER synthetic_quest_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic receipt failure'); END;";sql.ExecuteNonQuery();
+            db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER synthetic_quest_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic receipt failure'); END;";sql.ExecuteNonQuery();
         }
         var failed=await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(account,assets,acceptReplay),default);Check.Equal(LocalGameplayStatus.PersistenceFailure,((LocalGameplayOutcome)failed.Outcome!).Result);
         Check.True(((LocalGameplayOutcome)failed.Outcome!).StateChanges.IsEmpty);

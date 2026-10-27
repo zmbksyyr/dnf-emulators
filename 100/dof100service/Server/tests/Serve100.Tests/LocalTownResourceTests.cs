@@ -391,7 +391,7 @@ internal static class LocalTownResourceTests
         Check.True(!routes.AllowsTransition(ConnectionCharacter(94,12121),airship,airshipRoom));
         Check.True(!routes.AllowsTransition(ConnectionCharacter(100),airship,airshipRoom));
         Check.True(!routes.AllowsTransition(airshipActor,airship,airshipRoom with {X=451}));
-        Check.True(routes.RoomEntry(airshipActor with {Town=76,Area=0}) is null);
+        Check.Equal(routes.RoomEntryPoint,routes.RoomEntry(airshipActor with {Town=76,Area=0}));
         var transportActor=ConnectionCharacter(100,12121,3427,3194,3515,3616,12102,12122,12126,12185,12143,12177,12172,12196,6071,3280);
         foreach(var destination in new[]{new LocalTownPoint(40,4,460,250,5),new(6,0,2782,230,5),new(11,1,315,215,5),
             new(6,5,271,247,5),new(80,1,379,258,5),new(80,1,221,188,5),new(38,5,226,323,5),new(78,0,1048,334,5)})

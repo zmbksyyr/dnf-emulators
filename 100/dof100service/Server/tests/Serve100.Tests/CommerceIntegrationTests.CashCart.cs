@@ -18,7 +18,7 @@ internal static partial class CommerceIntegrationTests
     {
         private readonly ILocalCommerceCatalog _ordinary=CommerceTests.FixtureCatalog(recoveryRows:
             "99 10 3 0 0 7 `first` 0 0 100 10 2 0 0 9 `second` 0 0 "+
-            "101 10 1 0 0 1 `unsupported` 1 0 102 10 160 0 0 1 `capacity` 0 0 104 10 1 0 0 44 `funds` 0 0");
+            "101 10 1 0 0 1 `unsupported` 1 0 102 10 190 0 0 1 `capacity` 0 0 104 10 1 0 0 44 `funds` 0 0");
         public LocalCashOffer ResolveCash(LocalCharacter c,uint commodity)=>commodity==101098
             ?new(101098,2660296,1,500){TargetBagExpansion=8}:_ordinary.ResolveCash(c,commodity);
         public LocalNpcOffer ResolveNpc(LocalCharacter c,uint npc,uint shop,uint template)=>_ordinary.ResolveNpc(c,npc,shop,template);
@@ -92,7 +92,7 @@ internal static partial class CommerceIntegrationTests
         byte[] malformed=CommerceTests.CashCartBody(99,100);malformed[21]=1;
         await Send(socket,64,malformed,sequence);Check.Bytes(CashCartFailure(99,20),(await Expected(socket,1,64,sequence)).Body);
         await CashCartBarrier(socket,++sequence);Check.Equal(facts,CashCartFacts(path));
-        Sql(path,"CREATE TRIGGER reject_second_cart_tcp BEFORE INSERT ON local_item_assets WHEN NEW.location=0 AND NEW.slot=66 BEGIN SELECT RAISE(ABORT,'cart TCP second insert rollback'); END");
+        Sql(path,"CREATE TRIGGER reject_second_cart_tcp BEFORE INSERT ON local_item_assets WHEN NEW.location=0 AND NEW.slot=4 BEGIN SELECT RAISE(ABORT,'cart TCP second insert rollback'); END");
         await Send(socket,64,CommerceTests.CashCartBody(99,99),++sequence);
         Check.Bytes(CashCartFailure(99,20),(await Expected(socket,1,64,sequence)).Body);
         await CashCartBarrier(socket,++sequence);Check.Equal(facts,CashCartFacts(path));
@@ -123,7 +123,7 @@ internal static partial class CommerceIntegrationTests
             Check.Equal(0,boundary.Preparations);Check.Equal(facts,CashCartFacts(path));
         }
         // The first row has already been inserted, and wallet/profile updated, before row two aborts.
-        Sql(path,"CREATE TRIGGER reject_second_cart_row BEFORE INSERT ON local_item_assets WHEN NEW.location=0 AND NEW.slot=66 BEGIN SELECT RAISE(ABORT,'cart second insert rollback'); END");
+        Sql(path,"CREATE TRIGGER reject_second_cart_row BEFORE INSERT ON local_item_assets WHEN NEW.location=0 AND NEW.slot=4 BEGIN SELECT RAISE(ABORT,'cart second insert rollback'); END");
         var failed=await Run(owner,new LocalCashBuyCommand(551,[99,99]));
         Check.Equal(LocalCommerceStatus.PersistenceFailure,failed.Result);Check.Equal("AssetsPrepare",failed.Reason);
         Check.Equal(1,boundary.Preparations);Check.Equal(facts,CashCartFacts(path));
@@ -181,7 +181,7 @@ internal static partial class CommerceIntegrationTests
             SELECT json_array((SELECT cera FROM local_entry_accounts),(SELECT asset_revision FROM local_entry_accounts),
                 (SELECT revision FROM local_entry_characters),(SELECT gold FROM local_entry_characters),
                 (SELECT coin FROM local_entry_characters),(SELECT bag_expansion FROM local_entry_characters),
-                (SELECT gameplay_json FROM local_entry_characters),(SELECT receipts_json FROM local_entry_characters),
+                (SELECT gameplay_json FROM local_entry_characters),(SELECT receipts_json FROM local_character_receipts),
                 (SELECT group_concat(instance_id||':'||count||':'||location||':'||slot||':'||hex(raw119)) FROM
                     (SELECT * FROM local_item_assets ORDER BY location,slot)));
             """;return (string)command.ExecuteScalar()!;

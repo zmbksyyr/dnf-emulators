@@ -56,6 +56,18 @@ public static class LocalDungeonPackets
     }
     public static void ReadLoaded(ReadOnlySpan<byte> body)
     {if(body.Length is not (8 or 16))throw new ProtocolException("Load completion must contain 8 or 16 bytes");}
+    public static (byte State,byte Kind) ReadSceneControl(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=2)throw new ProtocolException("Dungeon scene control must contain two bytes");
+        return(body[0],body[1]);
+    }
+    public static byte[] SceneControl(ushort actor,byte state)
+    {
+        if(state>1)throw new ProtocolException("Unsupported dungeon scene control state");
+        // AF044 N170/033D7DC0 reads actorU16, stateU8, kindU8. Kind0
+        // dispatches opposite scene-control branches for state0 and state1.
+        return [(byte)actor,(byte)(actor>>8),state,0];
+    }
     public static (byte X,byte Y,bool Layer) ReadMove(ReadOnlySpan<byte> body)
     {
         if(body.Length is not (64 or 100))throw new ProtocolException("Room movement must contain64 or100 bytes");
@@ -102,6 +114,12 @@ public static class LocalDungeonPackets
     public static byte[] Info(LocalDungeonWireRun run)=>new PacketWriter(36).U32(run.Dungeon).U8(run.Difficulty).U16(run.ChallengeStage)
         .U8(run.Maze).U8(run.BossX).U8(run.BossY).U8(run.Wisdom?run.BossX:(byte)255).U8(run.Wisdom?run.BossY:(byte)255).U8(run.Wisdom?run.HellType:(byte)0).U8(0).U16(0).U16(12)
         .Raw(new byte[2]).U32(uint.MaxValue).Raw(new byte[6]).U8(0).U8(0).Raw(new byte[4]).Bytes();
+    // AF044 N1774/033DE110 reads two U8 values and calls04407F10.
+    // N28's mode does not initialize the pillar's presentation globals.
+    // This compatibility projection fixes both values to the already frozen
+    // outcome:0 R,3 SR epic,6 SSR mythic. It performs no random draw.
+    public static byte[] WisdomPreparedDrop(byte type)=>type is 0 or 3 or 6
+        ?[type,type]:throw new ProtocolException("Unsupported Wisdom pillar presentation");
     public static byte[] Start(LocalDungeonWireRun run)
     {
         if(run.TransitionMode>2)throw new ProtocolException("Unsupported native scene transition");

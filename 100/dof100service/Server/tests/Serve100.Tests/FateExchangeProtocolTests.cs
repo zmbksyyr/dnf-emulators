@@ -70,7 +70,8 @@ internal static class FateExchangeProtocolTests
         foreach(var invalid in new (uint,int)[][]{[(0,0)],[(0x80000000,0)],[(uint.MaxValue,0)],[(1,-1)],[(1,0),(1,1)]})
             Check.Throws<ProtocolException>(()=>LocalFateExchangePackets.Counts707(invalid));
         Check.Throws<ProtocolException>(()=>LocalFateExchangePackets.Counts707(Enumerable.Range(1,8).Select(i=>((uint)i,0)).ToArray()));
-        Check.Throws<ProtocolException>(()=>LocalFateExchangeModule.CountsBody([new(1,0)]));
+        Check.Bytes(LocalFateExchangePackets.Counts707([(1u,0)]),LocalFateExchangeModule.CountsBody([new(1,0)]));
+        Check.Throws<ProtocolException>(()=>LocalFateExchangeModule.CountsBody([new(1,0){Group=4}]));
         Check.Throws<ProtocolException>(()=>LocalFateExchangeModule.CountsBody(default(ImmutableArray<LocalFateExchangeCount>)));
         return Task.CompletedTask;
     }

@@ -563,17 +563,38 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
     public LocalTownPoint? RoomEntry(LocalCharacter character)
     {
         var snapshot = Current(); var source = new AreaKey(character.Town, character.Area);
-        if (!snapshot.Areas.TryGetValue(source, out var outdoor) || character.Level < outdoor.Permission.Level
-            || !Position(snapshot, Home, character.Level, snapshot.RoomPoint.X, snapshot.RoomPoint.Y, character)) return null;
-        if (source.Town == 38 && source.Area is 0 or 2 or 3) return snapshot.RoomPoint;
-        return Position(snapshot, source, character.Level, character.X, character.Y, character)
-            && RoomReturnSource(snapshot, source) && Road(snapshot, source, Home, character.Level, character) ? snapshot.RoomPoint : null;
+        // Selection is a login placement policy, not a town36 road traversal.
+        // The saved outdoor point supplies the regional context for the shared
+        // Seria room and is committed with the room position by LocalEntry.
+        // Keep road/menu and level-only resource queries independent of it.
+        return character.Direction<=7
+            && Position(snapshot, source, character.Level, character.X, character.Y, character)
+            && Position(snapshot, Home, character.Level, snapshot.RoomPoint.X, snapshot.RoomPoint.Y, character)
+                ? snapshot.RoomPoint : null;
     }
     public LocalTownPoint? RoomExit(ushort town, ushort area, byte level)
     {
         var snapshot = Current();
         return new AreaKey(town, area) == Home && Position(snapshot, Home, level, 0, 0, null)
             && Position(snapshot, Outdoor, level, snapshot.Exit.X, snapshot.Exit.Y, null) ? snapshot.Exit : null;
+    }
+    public LocalTownPoint? LoginRoomReturnPoint(LocalCharacter character)
+    {
+        var snapshot=Current();
+        var origin=IsRoom(character.Town,character.Area)||!RecordsRoomReturnFrom(character.Town,character.Area)
+            ?character.RoomReturnPoint:LocalTownRules.Point(character);
+        if(origin is null)return null; // An untouched room already has its native default exit.
+        if(origin.Direction>7||!Position(snapshot,new(origin.Town,origin.Area),character.Level,origin.X,origin.Y,character))
+            return character.RoomReturnPoint; // Preserve invalid legacy context for the existing exit refusal.
+        var candidates=snapshot.RoomReturns.Where(r=>r.Key.Town==origin.Town)
+            .Select(r=>r.Value).Where(p=>p.Direction<=7&&Position(snapshot,new(p.Town,p.Area),character.Level,p.X,p.Y,character)).ToArray();
+        var exact=candidates.SingleOrDefault(p=>p.Area==origin.Area);
+        if(exact is not null)return exact;
+        if(candidates.Length==1)return candidates[0];
+        // No unambiguous qualified regional exit: use the resource default,
+        // never synthesize a gate or use the logout coordinates as an exit.
+        var fallback=snapshot.Exit;
+        return Position(snapshot,new(fallback.Town,fallback.Area),character.Level,fallback.X,fallback.Y,character)?fallback:null;
     }
     public int? DungeonGate(ushort town, ushort area)
     {

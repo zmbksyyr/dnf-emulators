@@ -197,16 +197,23 @@ internal static class Level100ResourceTests
     {
         string text=resources.ReadText("n_quest/questparameter.etc",1024*1024);
         var source=SourceSection(text,"exp reward table");string[] rows=SourceTokens(source);
-        Check.True(rows.Length>=200 && rows.Length%2==0,"Actual quest EXP source must contain the level100 pair");
-        long amount=long.Parse(rows[198],CultureInfo.InvariantCulture);Check.True(amount>0);Check.Equal("-1",rows[199]);
+        Check.True(rows.Length>=202 && rows.Length%2==0,"Actual quest EXP source must contain row zero and the level100 pair");
+        long amount=long.Parse(rows[200],CultureInfo.InvariantCulture);Check.True(amount>0);Check.Equal("-1",rows[201]);
         var difficulty=Regex.Match(SourceSection(text,"difficulty").Value,@"(?:^|\s)`10`\s+(-?\d+)(?=\s|$)");
         Check.True(difficulty.Success,"Actual quest EXP difficulty10 source row is absent");
         long rate=long.Parse(difficulty.Groups[1].Value,CultureInfo.InvariantCulture);
         uint expected=checked((uint)decimal.Floor(amount*(1+rate/1000m)));
         var policy=new LocalQuestExperiencePolicy(1,"10",false,true,false);
         var table=LocalQuestExperienceTable.Parse(text);Check.Equal(expected,table.Calculate(policy,100));
-        // This positional table has no level IDs: truncate after row99 so row101 cannot shift into row100.
-        string missing=WithSourceRows(text,source,rows.Take(198));
+        // Exercise the early mainline separately from the ignore-level cap path.
+        var mainlineDifficulty=Regex.Match(SourceSection(text,"difficulty").Value,@"(?:^|\s)`1`\s+(-?\d+)(?=\s|$)");
+        Check.True(mainlineDifficulty.Success);
+        long mainlineBase=long.Parse(rows[26],CultureInfo.InvariantCulture);
+        long mainlineRate=long.Parse(mainlineDifficulty.Groups[1].Value,CultureInfo.InvariantCulture);
+        uint mainlineExpected=checked((uint)decimal.Floor(mainlineBase*(1+mainlineRate/1000m)));
+        Check.Equal(mainlineExpected,table.Calculate(new(13,"1",true,false,false),14));
+        // Native100 uses level as the zero-based row index, including at the cap.
+        string missing=WithSourceRows(text,source,rows.Take(200));
         Check.Throws<InvalidDataException>(()=>LocalQuestExperienceTable.Parse(missing).Calculate(policy,100));
     }
 

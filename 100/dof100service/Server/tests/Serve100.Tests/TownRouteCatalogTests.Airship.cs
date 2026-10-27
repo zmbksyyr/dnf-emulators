@@ -21,7 +21,7 @@ internal static partial class TownRouteCatalogTests
         var origin = Point(76, 0, 2258, 295); var target = Point(38, 1, 450, 210);
         Check.True(routes.AllowsTransition(actor, origin, target));
         Check.True(routes.RecordsRoomReturnFrom(76, 0));
-        Check.True(routes.RoomEntry(actor with { Town = 76, Area = 0 }) is null, "The menu does not grant an automatic login entrance");
+        Check.Equal(routes.RoomEntryPoint,routes.RoomEntry(actor with { Town = 76, Area = 0 }));
         Check.True(!routes.AllowsTransition(actor with { Level = 94 }, origin, target));
         Check.True(!routes.AllowsTransition(Character(100), origin, target));
         foreach (var denied in new[] { target with { X = 449 }, target with { Y = 211 }, target with { Direction = 7 }, target with { Area = 0 } })

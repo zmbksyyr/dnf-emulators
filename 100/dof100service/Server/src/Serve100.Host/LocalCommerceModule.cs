@@ -43,7 +43,7 @@ public static class LocalCommerceModule
                     CharacterCashPurchasePolicies=catalog.CharacterCashPurchasePolicies},token);
             if(reportUnknown && context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets)
             {
-                uint[] unknown=assets.CashPurchases.Keys.Where(id=>!limits.ContainsKey(id)&&!catalog.AccountPurchaseCodes.Contains(id)).Order().ToArray();
+                uint[] unknown=assets.CashPurchases.Keys.Where(id=>!LocalNpcPurchaseRules.IsCounter(id)&&!limits.ContainsKey(id)&&!catalog.AccountPurchaseCodes.Contains(id)).Order().ToArray();
                 if(unknown.Length!=0)await context.RecordResultAsync("LocalCashPurchaseLimitsUnrecognized",
                     System.Text.Json.JsonSerializer.Serialize(new{Restrictions=unknown,Policy="History retained; unsupported products unavailable; snapshot contains qualified limits"}));
             }
@@ -70,36 +70,26 @@ public static class LocalCommerceModule
     }
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
-        foreach(ushort opcode in new ushort[]{18,20,21,22,23,26,64,95,96,134,160,305,306,393,510})
+        foreach(ushort opcode in new ushort[]{18,21,22,23,26,64,95,96,134,160,305,306,307,308,393,510})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode));
     }
     private sealed class Handler(ushort opcode) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            if(opcode==20)
-            {
-                // No use effect is implemented here. Reject without submitting an asset command.
-                // Malformed/unknown inventories follow the connection's protocol-error path;
-                // never echo an unchecked inventory into the native callback's pointer lookup.
-                var use=LocalItemUsePackets.ReadOrdinary(packet.Body);
-                const string reason="Ordinary item use effect is not implemented";
-                await context.RecordResultAsync("LocalItemUseRejected",System.Text.Json.JsonSerializer.Serialize(new
-                    {Opcode=opcode,use.List,use.Parameter3,use.Parameter4,Reason=reason,ClientUI="NOT_OBSERVED"}));
-                await Ack(LocalItemUsePackets.OrdinaryRejected());
-                return new("LocalItemUseRejected",reason);
-            }
             LocalCommerceCommand command;
             try{command=Parse(packet);}catch(ProtocolException ex)
             {
                 await context.RecordResultAsync("LocalCommerceRejected",System.Text.Json.JsonSerializer.Serialize(new{Opcode=opcode,Reason=ex.Message,ClientUI="NOT_OBSERVED"}));
-                await Ack(opcode==18?LocalInventoryDiscardPackets.Rejected():opcode==64?LocalCommercePackets.CashRejected(packet.Body.Length>=11?BinaryPrimitives.ReadUInt32LittleEndian(packet.Body.AsSpan(7)):0):LocalCommercePackets.Rejected(opcode is 23 or 393 || opcode==160 && packet.Body.Length==91?(ushort)0:(ushort)4));
+                await Ack(opcode==18?LocalInventoryDiscardPackets.Rejected():opcode==64?LocalCommercePackets.CashRejected(packet.Body.Length>=11?BinaryPrimitives.ReadUInt32LittleEndian(packet.Body.AsSpan(7)):0):LocalCommercePackets.Rejected(opcode is 23 or 393 || opcode==160 && packet.Body.Length==91?(ushort)0:opcode is 307 or 308?(ushort)10:(ushort)4));
                 return new("LocalCommerceRejected",ex.Message);
             }
             var result=await context.Session.SubmitAsync(command,token);var outcome=result.Outcome as LocalCommerceOutcome??throw new ProtocolException("Commerce owner omitted its result");
             await context.RecordResultAsync("LocalCommerce"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
             {Opcode=opcode,outcome.Reason,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
             if(outcome.Result==LocalCommerceStatus.LeaseLost)throw new ProtocolException("Commerce account owner is retired");
+            if(opcode is 307 or 308 && outcome.Result==LocalCommerceStatus.PersistenceFailure)
+            {await Ack(LocalCommercePackets.Rejected(10));return new("LocalCommercePersistenceFailure",outcome.Reason);}
             if(opcode is 305 or 306 && outcome.Result is LocalCommerceStatus.Rejected or LocalCommerceStatus.PersistenceFailure)
             {
                 await Ack(LocalCommercePackets.Rejected(outcome.Error));
@@ -107,7 +97,10 @@ public static class LocalCommerceModule
                 return new("LocalCommerce"+outcome.Result,outcome.Reason);
             }
             if(outcome.Result is LocalCommerceStatus.Rejected or LocalCommerceStatus.PersistenceFailure)
-            {await Ack(opcode==18?LocalInventoryDiscardPackets.Rejected():opcode==64?LocalCommercePackets.CashRejected(((LocalCashBuyCommand)command).Commodity,outcome.Result==LocalCommerceStatus.PersistenceFailure?(ushort)20:outcome.Error):LocalCommercePackets.Rejected(opcode is 23 or 393 || opcode==160 && packet.Body.Length==91?(ushort)0:outcome.Error));return new("LocalCommerce"+outcome.Result,outcome.Reason);}
+            {await Ack(opcode==18?LocalInventoryDiscardPackets.Rejected():opcode==64?LocalCommercePackets.CashRejected(((LocalCashBuyCommand)command).Commodity,outcome.Result==LocalCommerceStatus.PersistenceFailure?(ushort)20:outcome.Error):LocalCommercePackets.Rejected(opcode is 23 or 393 || opcode==160 && packet.Body.Length==91?(ushort)0:outcome.Error));
+                if(command is LocalInventoryDiscardCommand or LocalSellCommand)
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(InventoryFailure(command,outcome)));
+                return new("LocalCommerce"+outcome.Result,outcome.Reason);}
             var assets=outcome.Assets??throw new ProtocolException("Commerce result omitted its committed assets");
             switch(command)
             {
@@ -129,9 +122,12 @@ public static class LocalCommerceModule
                     // The result window reads the updated inventory; clear common command pending after the absolute update.
                     await Notice(14,update);await Ack([1]);break;
                 case LocalCashPackageOpenCommand open:
-                    if(opcode==160)await GiftResult(open.Slot);
+                    if(opcode==160&&outcome.CargoStageGiftApplied)await Ack(LocalCommercePackets.CargoStageGiftOpened(open.Slot));
+                    else if(opcode==160)await GiftResult(open.Slot);
                     else await Ack(LocalCommercePackets.CashPackageOpened(open.Slot));
-                    await GiftBags();break;
+                    await GiftBags();
+                    if(outcome.RefreshPersonalCargo)await Notice(13,LocalAssetsModule.CargoPacket(assets,2));
+                    break;
                 case LocalNpcBuyCommand:
                     if(outcome.Grants.IsDefaultOrEmpty)throw new ProtocolException("NPC purchase omitted actual grant rows");
                     var first=outcome.Grants[0];var row=LocalItemRules.All(assets).Single(r=>r.InstanceId==first.InstanceId);
@@ -141,19 +137,21 @@ public static class LocalCommerceModule
                     foreach(var extra in outcome.Grants.Skip(1))
                     {
                         var added=LocalItemRules.All(assets).Single(r=>r.InstanceId==extra.InstanceId);
-                        await Notice(14,new PacketWriter().U8(0).U16(1).Raw(LocalAssetsPackets.ItemRow(View(added))).Bytes());
+                        await Notice(14,new PacketWriter().U8(added.Location).U16(1).Raw(LocalAssetsPackets.ItemRow(View(added))).Bytes());
                     }
                     if(!outcome.ExchangeCounts.IsDefaultOrEmpty)
                     {
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,707,packet.Sequence,
                             LocalFateExchangeModule.CountsBody(outcome.ExchangeCounts)),token);
-                        await Notice(13,LocalAssetsModule.CommonInventoryPacket(assets));
                     }
+                    if(outcome.RefreshCommonInventory||!outcome.ExchangeCounts.IsDefaultOrEmpty)
+                        await Notice(13,LocalAssetsModule.CommonInventoryPacket(assets));
                     await Bag();break;
                 case LocalCashBuyCommand cash:
                     for(int i=0;i<cash.Commodities.Length;i++)
                         await Ack(LocalCommercePackets.CashBought(cash.Commodities[i],(uint)i,(uint)(cash.Commodities.Length-1),cash.Lines[i].Ordinary?-1:0));
                     await Notice(53,LocalEntryPackets.AccountWallet(assets.Cera));await Bag();
+                    if(outcome.RefreshCharacterSlots)await Notice(66,LocalPremiumPackets.CharacterSlots(LocalCharacterSlots.Capacity(assets.Premium)));
                     if(outcome.RefreshPersonalCargo)await Notice(13,LocalAssetsModule.CargoPacket(assets,2));
                     if(outcome.RefreshAccountCargo)await Notice(13,LocalAssetsModule.CargoPacket(assets,12));
                     if(outcome.RefreshAvatarCapacity || cash.Lines.Any(row=>!row.Ordinary))await Notice(13,LocalSpecialAssetsPackets.AvatarBag(
@@ -161,19 +159,31 @@ public static class LocalCommerceModule
                     if(outcome.RefreshNameTag)
                     {
                         var actor=LocalEntryModule.View(outcome.Account.Selected!);
-                        await Notice(2,LocalEntryPackets.Mode1(actor));await Notice(2,LocalEntryPackets.Mode0(actor));
+                        await Notice(2,LocalActorProjection.Mode1(context,actor));await Notice(2,LocalActorProjection.Mode0(context,actor));
+                    }
+                    if(outcome.RefreshSkillStyles)
+                    {
+                        // Native Mode1 skips the local actor style; Mode0 applies its durable entitlement.
+                        var actor=LocalEntryModule.View(outcome.Account.Selected!);
+                        await Notice(2,LocalActorProjection.Mode1(context,actor));
+                        await Notice(2,LocalActorProjection.Mode0(context,actor));
+                        await LocalSkillsModule.ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,token);
                     }
                     if(outcome.RefreshPets)
                     {
                         var special=outcome.Account.Selected!.Gameplay.SpecialAssets;
                         await Notice(13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets));
-                        await Notice(105,LocalSpecialAssetsPackets.Creatures(special.Items.Where(row=>row.Pet is not null).Select(row=>LocalSpecialAssetsModule.CreatureView(row,special.TownDisplay)).ToArray()));
+                        await Notice(105,LocalSpecialAssetsPackets.Creatures(special.Items.Where(row=>row.Pet is not null).Select(row=>LocalSpecialAssetsModule.CreatureView(row,special.TownDisplay,context.PetNames)).ToArray()));
                     }
                     if(assets.CashPurchases.Count!=0 || context.CharacterCashPurchaseLimits?.Count>0 || context.CashPurchasePolicies?.Count>0)
                         await Notice(851,CashLimitsPacket(assets,context.CashPurchaseLimits,
                             character:outcome.Account.Selected,characterLimits:context.CharacterCashPurchaseLimits,policies:context.CashPurchasePolicies,
                             characterPolicies:context.CharacterCashPurchasePolicies));
                     break;
+                case LocalAccountCargoGoldCommand transfer:
+                    await Ack(LocalAccountCargoPackets.GoldTransferred(transfer.Amount));
+                    // Native ACK mutates carried gold by delta; absolute projections must follow it.
+                    await Bag();await Notice(13,LocalAssetsModule.CargoPacket(assets,12));break;
                 case LocalAccountCargoUpgradeCommand:
                     await Ack(LocalAccountCargoPackets.Accepted());await Bag();
                     await Notice(13,LocalAssetsModule.CargoPacket(assets,12));break;
@@ -222,15 +232,36 @@ public static class LocalCommerceModule
                 if(outcome.GiftSpecialGrants.Any(row=>row.Template.Kind!=LocalSpecialItemKind.Avatar))
                 {
                     await Notice(13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets));
-                    await Notice(105,LocalSpecialAssetsPackets.Creatures(special.Items.Where(row=>row.Pet is not null).Select(row=>LocalSpecialAssetsModule.CreatureView(row,special.TownDisplay)).ToArray()));
+                    await Notice(105,LocalSpecialAssetsPackets.Creatures(special.Items.Where(row=>row.Pet is not null).Select(row=>LocalSpecialAssetsModule.CreatureView(row,special.TownDisplay,context.PetNames)).ToArray()));
                 }
             }
             ValueTask Mail(bool opening=false)=>ProjectMailboxAsync(context,packet.Sequence,outcome.Account,token,opening);
+        }
+        private static string InventoryFailure(LocalCommerceCommand command,LocalCommerceOutcome outcome)
+        {
+            string action=command switch
+            {
+                LocalSellCommand=>"出售",LocalInventoryDiscardCommand=>"丢弃",
+                _=>throw new InvalidOperationException("Unsupported inventory failure command")
+            };
+            string reason=outcome.Result==LocalCommerceStatus.PersistenceFailure?"物品保存失败，请稍后重试。":outcome.Reason switch
+            {
+                "Carried gold would exceed the prepared level limit"=>"角色携带金币已达到上限，请先存入金库或减少携带金币。",
+                "Sale product is unavailable or requires unsupported rules"=>"该物品不允许出售或出售规则尚未接入。",
+                "Inventory discard source template, quantity or resource permission changed"=>"该物品不允许丢弃，或物品状态已发生变化。",
+                "Asset source quantity, lock, expiry or identity changed"=>"物品已锁定、已到期或数量发生变化，请检查后重试。",
+                "Sale source is absent" or "Inventory discard source is absent"=>"该位置已没有物品，请重新打开背包。",
+                "Shop wire NPC has no visible qualified placement in the current area/story phase"=>"当前商店不可用，请重新打开可交易的NPC商店。",
+                _=>"当前物品状态不满足操作条件，请重新确认物品数量及所在位置。"
+            };
+            return action+"失败："+reason;
         }
         private LocalCommerceCommand Parse(WirePacket packet)
         {
             switch(opcode)
             {
+                case 307:case 308:
+                    return new LocalAccountCargoGoldCommand(packet.Sequence,opcode==307,LocalAccountCargoPackets.ReadGold(packet.Body));
                 case 305:case 306:
                     LocalAccountCargoPackets.Read(packet.Body);return new LocalAccountCargoUpgradeCommand(packet.Sequence,opcode==305);
                 case 18:
@@ -325,6 +356,17 @@ public static class LocalCommerceModule
         if(alarm is not null)await Notice(99,alarm);
         await context.Session.SubmitAsync(new LocalMailAlarmSentCommand(plan),token);
         ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,sequence,body),token);
+    }
+    public static async ValueTask ProjectMailAlarmAsync(RouteContext context,ushort sequence,LocalAccountSnapshot account,CancellationToken token)
+    {
+        var page=LocalMailboxRules.Project(account.Selected!.Gameplay.Mailbox);
+        var effect=await context.Session.SubmitAsync(new LocalMailAlarmCommand(),token);
+        var plan=(effect.Outcome as LocalMailAlarmOutcome)?.Plan??throw new ProtocolException("Mail alarm lost its notification owner");
+        if(plan.Next.Owner!=account.OwnerGuid||plan.Next.Epoch!=account.Epoch||plan.Next.CharacterId!=account.Selected.Id
+            ||plan.Revision!=account.Selected.Revision||plan.UnreadStamp!=page.UnreadStamp)
+            throw new ProtocolException("Mail alarm differs from its current committed mailbox");
+        if(plan.Count is {} count)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,99,sequence,LocalMailPackets.AlarmCount(count)),token);
+        await context.Session.SubmitAsync(new LocalMailAlarmSentCommand(plan),token);
     }
     private static LocalMailView[] Mails(LocalMailboxPage page)=>page.Mails.Select(m=>new LocalMailView(m.MailId,m.Sender,m.Body,m.Gold,m.Created,
         m.Attachments.Select(a=>new LocalMailAttachmentView(a.ClaimId,new(a.Asset.Slot,a.Asset.Template.TemplateId,a.Asset.Template.Kind==LocalItemKind.Stackable?a.Asset.Count:a.Asset.Attributes.QualitySeed,

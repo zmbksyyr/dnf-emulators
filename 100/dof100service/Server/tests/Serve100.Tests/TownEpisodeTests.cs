@@ -9,12 +9,13 @@ internal static class TownEpisodeTests
 {
     internal const string EnterBody="52000000007F01F0000516000000040052E2F50500";
     internal const string ReturnBody="16000000049102F200055200000000006001000000";
+    internal const string ObservedReturnBody="16000000049102FE00055200000000006001000000";
     internal static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Town episode native NPC target body16 preserves kind0 without ordinary route fallback",Wire);
         yield return("Town episode NPC pair composes accepted quest destination level fixed arrival and postcompletion return",Routes);
     }
-    internal static LocalTownRoutes Catalog(bool brokenNpc=false,bool missingSource=false)
+    internal static LocalTownRoutes Catalog(bool brokenNpc=false,bool missingSource=false,bool changedReturnPlacement=false)
     {
         var towns=new Dictionary<ushort,string>
         {
@@ -25,8 +26,8 @@ internal static class TownEpisodeTests
         var maps=new Dictionary<string,string>
         {
             ["synthetic/out.map"]="[town movable area]\n0 0 20 20 38 1\n[/town movable area]\n",
-            ["synthetic/home.map"]="[town movable area]\n858 103 30 300 38 0 433 311 0 0 -1 -1\n[/town movable area]\n",
-            ["synthetic/jelva.map"]=missingSource?"":"[NPC]\n352 `[left]` 657 212 0\n[/NPC]\n",
+            ["synthetic/home.map"]="[town movable area]\n858 103 30 300 38 0 433 311 0 0 22 4 640 230 0 0 -1 -1\n[/town movable area]\n",
+            ["synthetic/jelva.map"]=missingSource?"":"[NPC]\n352 `[left]` 657 "+(changedReturnPlacement?"213":"212")+" 0\n[/NPC]\n",
             ["synthetic/episode.map"]="[NPC]\n100000338 `[right]` 383 210 0\n[/NPC]\n"
         };
         var npcs=new Dictionary<uint,string>
@@ -43,6 +44,9 @@ internal static class TownEpisodeTests
         Check.Equal(100000338u,enter.CanonicalTargetNpcId);Check.Equal((byte)0,enter.CanonicalSeriaWarpKind);
         var leave=LocalEntryPackets.ReadTownChangeRequest(Convert.FromHexString(ReturnBody));
         Check.Equal(22u,leave.Town);Check.Equal((byte)4,leave.Area);Check.Equal(352u,leave.CanonicalTargetNpcId);
+        var observed=LocalEntryPackets.ReadTownChangeRequest(Convert.FromHexString(ObservedReturnBody));
+        Check.Equal(22u,observed.Town);Check.Equal((byte)4,observed.Area);Check.Equal((ushort)657,observed.X);
+        Check.Equal((ushort)254,observed.Y);Check.Equal(352u,observed.CanonicalTargetNpcId);
         foreach(int at in new[]{15,20})
         {
             byte[] body=Convert.FromHexString(EnterBody);body[at]=1;
@@ -73,10 +77,39 @@ internal static class TownEpisodeTests
         Check.True(!routes.AllowsNpcWarp(finished,sourcePoint,to,100000338));
         var inside=finished with {Town=82,Area=0,X=383,Y=240};
         Check.True(routes.AllowsNpcWarp(inside,to,new(22,4,657,242,5),352));
+        var nativeReturn=new LocalTownPoint(22,4,657,254,5);
+        Check.True(routes.AllowsNpcWarp(inside,to,nativeReturn,352));
+        foreach(var bad in new[]{nativeReturn with {X=658},nativeReturn with {Y=253},nativeReturn with {Y=255},
+            nativeReturn with {Direction=4},nativeReturn with {Area=3}})
+            Check.True(!routes.AllowsNpcWarp(inside,to,bad,352));
+        Check.True(!routes.AllowsNpcWarp(inside,to,nativeReturn,353));
+        Check.True(!routes.AllowsNpcWarp(inside,to with {Town=81},nativeReturn,352));
+        Check.True(!Catalog(brokenNpc:true).AllowsNpcWarp(inside,to,nativeReturn,352));
+        Check.True(!Catalog(missingSource:true).AllowsNpcWarp(inside,to,nativeReturn,352));
+        Check.True(!Catalog(changedReturnPlacement:true).AllowsNpcWarp(inside,to,nativeReturn,352));
         Check.True(!routes.AllowsPosition(inside,to));
+        Check.True(routes.AllowsMovement(inside,to with {X=59,Y=316}));
+        Check.True(routes.AllowsMovement(completed with {Town=82,Area=0},to));
+        Check.True(!routes.AllowsMovement(finished,to));
+        Check.True(!routes.AllowsMovement(inside,to with {Area=1}));
+        Check.True(!routes.AllowsMovement(inside,to with {X=32768}));
+        Check.True(!routes.AllowsMovement(inside,to with {Y=32768}));
+        Check.True(!routes.AllowsMovement(inside with {Level=94},to));
+        var unstarted=inside with {Gameplay=inside.Gameplay with {Quests=inside.Gameplay.Quests with
+            {Cleared=inside.Gameplay.Quests.Cleared.Remove(6420)}}};
+        Check.True(!routes.AllowsMovement(unstarted,to));
+        var activity=new MovementActivity();var composed=new LocalFateTownRoutes(routes,activity);
+        Check.True(composed.AllowsMovement(inside,to));
+        var camp=activity.Definition!.Town.Camp;
+        var camper=inside with {Town=camp.Town,Area=camp.Area};
+        Check.True(composed.AllowsMovement(camper,camp));
+        Check.True(!composed.AllowsMovement(inside,camp));
+        Check.True(!composed.AllowsMovement(camper,camp with {X=32768}));
+        Check.True(!composed.AllowsMovement(camper with {Level=0},camp));
         var noOutsidePermission=inside with {Gameplay=inside.Gameplay with {Quests=inside.Gameplay.Quests with
             {Cleared=inside.Gameplay.Quests.Cleared.Remove(3779)}}};
         Check.True(!routes.AllowsNpcWarp(noOutsidePermission,to,new(22,4,657,242,5),352));
+        Check.True(!routes.AllowsNpcWarp(noOutsidePermission,to,nativeReturn,352));
         return Task.CompletedTask;
     }
     internal static void Actual(LocalTownRoutes routes)
@@ -88,6 +121,10 @@ internal static class TownEpisodeTests
         var finished=c with {Town=82,Area=0,X=383,Y=240,Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with
             {Cleared=c.Gameplay.Quests.Cleared.Add(6423,1)}}};
         Check.True(!routes.AllowsPosition(finished,to));
+        Check.True(routes.AllowsMovement(finished,to with {X=59,Y=316}),"Actual completed episode must retain local movement");
         Check.True(routes.AllowsNpcWarp(finished,to,sourcePoint,352),"Actual completed episode must allow its explicit return NPC");
+        Check.True(routes.AllowsNpcWarp(finished,to,sourcePoint with {Y=254},352),"Observed native NPC352 return must match actual PVF route");
     }
+    private sealed class MovementActivity : ILocalFateCatalog
+    {public LocalFateDefinition? Definition {get;}=FateRulesTests.Definition();}
 }

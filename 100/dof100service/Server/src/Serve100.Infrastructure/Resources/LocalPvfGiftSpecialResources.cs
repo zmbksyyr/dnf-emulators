@@ -9,8 +9,16 @@ namespace Serve100.Infrastructure.Resources;
 // Resource-only construction facts. No UIDs, random seeds, serials or relative deadlines are allocated here.
 public static class LocalPvfGiftSpecialResources
 {
+    // Gift-only base creation policy for aura resources that have no cash-price models.
+    // An explicitly declared empty/broken price table is not an omitted table.
+    internal static bool HasDefaultAuraModel(string definition)
+    {
+        var script=new GiftResourceScript(definition);
+        return Regex.IsMatch(script.Section("equipment type"),@"^`\[aurora avatar\]`(?:\s+0)?$")
+            &&!script.Fields.Any(f=>f.Name=="avatar type select");
+    }
     public static LocalGiftSpecialProduct Parse(uint id,string definition,string hash,uint model=0,long resourcePeriod=0,
-        IReadOnlyDictionary<uint,ImmutableDictionary<byte,ushort>>? cases=null,byte? attachType=null,uint verifiedLifetimeSeconds=0)
+        IReadOnlyDictionary<uint,ImmutableDictionary<byte,ushort>>? cases=null,byte? attachType=null,uint verifiedLifetimeSeconds=0,bool gmDirect=false)
     {
         if(resourcePeriod is <int.MinValue or >int.MaxValue)throw new InvalidDataException("Gift resource period is outside its native field");
         var template=LocalPvfSpecialTemplates.ParseGift(id,definition,hash,out long ownPeriod,verifiedLifetimeSeconds);
@@ -20,8 +28,8 @@ public static class LocalPvfGiftSpecialResources
         var abilities=ImmutableDictionary<byte,ushort>.Empty;string petName="";
         if(template.Kind==LocalSpecialItemKind.Avatar)
         {
-            template=AvatarModel(template,definition,model,ref period);
-            abilities=LocalCashAvatarCatalog.ParseSelectedAbilities(definition,cases??ImmutableDictionary<uint,ImmutableDictionary<byte,ushort>>.Empty);
+            template=AvatarModel(template,definition,model,ref period,gmDirect);
+            abilities=LocalCashAvatarCatalog.ParseSelectedAbilities(definition,cases??ImmutableDictionary<uint,ImmutableDictionary<byte,ushort>>.Empty,gmDirect);
         }
         else
         {
@@ -38,7 +46,7 @@ public static class LocalPvfGiftSpecialResources
             _=>throw new InvalidDataException("Gift special attachment requires its verified native mapping")});
         return new(template,abilities,model,period,attachment){InitialPetName=petName};
     }
-    private static LocalSpecialTemplate AvatarModel(LocalSpecialTemplate template,string definition,uint model,ref long resourcePeriod)
+    private static LocalSpecialTemplate AvatarModel(LocalSpecialTemplate template,string definition,uint model,ref long resourcePeriod,bool gmDirect)
     {
         if(model==0)throw new InvalidDataException("Gift avatar needs an explicit resource creation model");
         string models=CommerceResourceTexts.Block(definition,"avatar type select");
@@ -51,23 +59,29 @@ public static class LocalPvfGiftSpecialResources
         {
             var selected=rows[checked((int)model)-1];
             foreach(int field in new[]{2,3,5,6})
-                if(selected.Groups[field].Value!="0")throw new InvalidDataException("Gift avatar creation model flags are unsupported");
+                // Direct GM creation does not purchase the declared gold-priced model.
+                // Its period and socket columns remain subject to the complete factory.
+                if(selected.Groups[field].Value!="0"&&!(gmDirect&&field==2))throw new InvalidDataException("Gift avatar creation model flags are unsupported");
             if(!long.TryParse(selected.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out long selectedPeriod) || selectedPeriod>int.MaxValue)
                 throw new InvalidDataException("Gift avatar creation period is invalid");
             if(selectedPeriod!=0)
             {
                 if(resourcePeriod!=0 && resourcePeriod!=selectedPeriod)throw new InvalidDataException("Gift avatar period differs from its creation model");
                 resourcePeriod=selectedPeriod;
-                // The matched cash model consumer defines rows1/2 as 7/30 days.
-                // This does not reinterpret the independent package-period column.
-                if(model==1 && selectedPeriod==7 || model==2 && selectedPeriod==30)
-                    template=template with {RelativeLifetimeSeconds=checked((uint)selectedPeriod*86400)};
+                // A gift selects the row's declared days, rather than the ordinary shop's
+                // restricted 7/30-day policies. The package-period column remains independent.
+                long seconds=selectedPeriod*86400;
+                if(seconds>int.MaxValue)throw new InvalidDataException("Gift avatar model lifetime exceeds the native seconds range");
+                if(template.RelativeLifetimeSeconds!=0&&template.RelativeLifetimeSeconds!=seconds)
+                    throw new InvalidDataException("Gift avatar model conflicts with its own acquisition lifetime");
+                template=template with {RelativeLifetimeSeconds=(uint)seconds};
             }
             if(!uint.TryParse(selected.Groups[7].Value,NumberStyles.None,CultureInfo.InvariantCulture,out count))
                 throw new InvalidDataException("Gift avatar socket count is invalid");
             labels=selected.Groups[8].Value.Trim();
         }
-        else if(model==4 && template.WornSlot is 9 or 10)
+        else if(model==4 && template.WornSlot is 9 or 10
+            ||model==3&&template.WornSlot==9&&rows.Count==0&&HasDefaultAuraModel(definition))
         {
             // These PVF aura/weapon gifts declare model4 without a fourth cash-price row.
             labels=CommerceResourceTexts.Block(definition,"emblem socket default").Trim();

@@ -21,7 +21,8 @@ public sealed record LocalFateExchangeState(long Total,ImmutableArray<LocalFateE
 public sealed record LocalFateExchangeInput(LocalFateExchangeOffer Offer,LocalFateExchangeShop Shop,
     LocalNpcBuyCommand Request,string PeriodKey,long PlannedAt,string ResourceHash);
 public sealed record LocalFateExchangeGrant(LocalItemTemplate Template,uint Count,uint Cost,LocalItemTemplate Material);
-public sealed record LocalFateExchangeCount(uint Product,int Purchased);
+public sealed record LocalFateExchangeCount(uint Product,int Purchased)
+{public byte Group {get;init;}=2;}
 public sealed record LocalFateExchangeQueryCommand(uint Npc) : SessionCommand;
 public enum LocalFateExchangeQueryStatus { Projected,Rejected,LeaseLost,PersistenceFailure }
 public sealed record LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus Result,LocalAccountSnapshot Account,
@@ -78,7 +79,7 @@ public static class LocalFateExchangeRules
             ValidateReceipt(row);
             if(row.AccountRevision==0 && row.Receipt.Revision==0 && row.Receipt.Grants.IsEmpty && pending){pendingRows++;continue;}
             if(row.AccountRevision<=0 || row.AccountRevision>accountRevision || row.Receipt.Revision<=0 || row.Receipt.Grants.Length!=1
-                || row.Receipt.Grants[0] is not {InstanceId:var uid,TemplateId:var product,Location:0,Granted:1,Slot:>=65 and <=120}
+                || row.Receipt.Grants[0] is not {InstanceId:var uid,TemplateId:var product,Location:0,Granted:1,Slot:>=3 and <=8 or >=65 and <=120}
                 || uid==Guid.Empty || product!=row.Product)throw new InvalidDataException("Account exchange receipt lacks committed complete grant identity");
         }
         if(pendingRows>1)throw new InvalidDataException("A plan cannot append multiple account purchases");

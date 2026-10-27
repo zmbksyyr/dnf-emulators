@@ -15,7 +15,8 @@ internal static partial class TownRouteCatalogTests
         yield return ("Town catalog synthetic high towns and areas preserve directed edges and legal signed exit rectangles", DirectedCatalog);
         yield return ("Town catalog area permissions preserve zero levels completed AND OR and forbidden quests", AreaQualifications);
         yield return ("Town catalog ordinary route AND OR close and unsupported conditions never grant unqualified roads", RouteQualifications);
-        yield return ("Town catalog shared room requires declared animated entrance and exact return source", SharedRoom);
+        yield return ("Town catalog login uses shared room from valid areas while ordinary room roads require their declared source", SharedRoom);
+        yield return ("Town login regional exit missing ambiguous and locked anchors use the qualified resource default", LoginReturns);
         yield return ("Town catalog missing maps unknown destinations and conflicting roads remain isolated gaps", CatalogIsolation);
         yield return ("Town catalog completed phase selects last sorted quest and falls back for missing slots", CompletedPhases);
         yield return ("Town catalog event phases retain only stable roads and completed phase takes priority", EventPhases);
@@ -195,8 +196,10 @@ internal static partial class TownRouteCatalogTests
         Check.Equal(Point(38, 1, 450, 234), routes.RoomEntryPoint);
         Check.Equal(routes.RoomEntryPoint, routes.RoomEntry(character));
         Check.True(routes.RoomEntry(character with { Gameplay = LocalGameplayProfile.Empty }) is null);
-        Check.True(routes.RoomEntry(character with { Town = 88, Area = 7 }) is null, "An animation alone does not establish its return source");
-        Check.True(routes.RoomEntry(character with { Town = 120, Area = 0 }) is null, "A return tuple and gate alone do not establish entrance");
+        Check.Equal(routes.RoomEntryPoint,routes.RoomEntry(character with { Town = 88, Area = 7 }));
+        Check.Equal(routes.RoomEntryPoint,routes.RoomEntry(character with { Town = 120, Area = 0 }));
+        foreach(var invalid in new[]{character with {Town=255},character with {X=32768},character with {Direction=8}})
+            Check.True(routes.RoomEntry(invalid) is null,"Invalid saved positions cannot establish login regional context");
         Check.True(routes.AllowsTransition(character, outside, Point(38, 1, 873, 253)));
         Check.True(routes.AllowsTransition(character, Point(38, 1), outside));
         Check.True(!routes.AllowsTransition(character, Point(88, 7), Point(38, 1)));
@@ -282,13 +285,44 @@ internal static partial class TownRouteCatalogTests
     {
         var f = new CatalogFixture();
         f.Maps[CatalogFixture.Path("outdoor")] = Ordinary("0 0 1 1 38 1", "0 0 1 1 40 3");
-        f.Maps[CatalogFixture.Path("seria_room")] = Ordinary("858 103 30 300 38 0 433 311 0 0 40 7 770 240 0 0 115 54 777 333 0 0 -1 -1");
+        f.Maps[CatalogFixture.Path("seria_room")] = Ordinary("858 103 30 300 38 0 433 311 0 0 40 3 501 211 0 0 40 7 770 240 0 0 115 54 812 347 0 0 115 0 600 400 0 0 -1 -1");
         f.Add(40, 3, "west_d", Ordinary("0 0 1 1 40 7", "0 0 1 1 38 0"), Permission("[need level]\n17\n" + Quests("need quest", 3159)));
         f.Add(40, 7, "sky_castle", Ordinary("0 0 1 1 40 3", "0 0 1 1 115 54") + Animated(38, 1),
             Permission("[need level]\n17\n" + Quests("need quest", 3161)), "`[dungeon gate]` 185");
         f.Add(115, 0, "high_gate", Ordinary("0 0 1 1 40 3"), marker: "`[gate]` 474 234");
         f.Add(115, 54, "high_source", Ordinary("0 0 1 1 40 7") + Animated(38, 1), Permission(Quests("need quest", 3161)));
         return f.Parse();
+    }
+    internal static LocalTownRoutes LoginRegionRoutes(bool lockedExit=false)
+    {
+        var f=new CatalogFixture();
+        f.Maps[CatalogFixture.Path("seria_room")]=Ordinary("858 103 30 300 38 0 433 311 0 0 11 0 433 311 0 0 39 0 434 312 0 0 40 0 435 313 0 0 115 1 436 314 0 0 -1 -1");
+        foreach(var (town,area) in new (ushort,ushort)[]{(11,2),(39,5),(40,4),(115,0),(11,0),(39,0),(40,0),(115,1)})
+            f.Add(town,area,$"login-{town}-{area}",Ordinary());
+        if(lockedExit)
+        {
+            f.Towns[38]=f.Towns[38].Replace("0 `map/synthetic/outdoor.map`", "0 `map/synthetic/outdoor.map`\n"+Permission("[need level]\n101\n"));
+            f.Towns[11]=f.Towns[11].Replace("0 `map/synthetic/login-11-0.map`", "0 `map/synthetic/login-11-0.map`\n"+Permission("[need level]\n101\n"));
+        }
+        return f.Parse();
+    }
+
+    private static Task LoginReturns()
+    {
+        foreach(string anchors in new[]{"", "88 1 500 200 0 0 88 2 600 200 0 0", "88 2 600 200 0 0"})
+        {
+            var f=new CatalogFixture();
+            f.Maps[CatalogFixture.Path("seria_room")]=Ordinary($"858 103 30 300 38 0 433 311 0 0 {anchors} -1 -1");
+            f.Add(88,0,"origin",Ordinary());f.Add(88,1,"anchor1",Ordinary());
+            f.Add(88,2,"anchor2",Ordinary(),Permission("[need level]\n100\n"));
+            var actor=Character(anchors.Contains("88 1")?(byte)100:(byte)99) with {Town=88,Area=0};
+            Check.Equal(new LocalTownPoint(38,0,433,311,5),f.Parse().LoginRoomReturnPoint(actor));
+        }
+        var routes=LoginRegionRoutes();
+        Check.Equal<LocalTownPoint?>(null,routes.LoginRoomReturnPoint(Character(100) with {Town=38,Area=1}));
+        Check.Equal<LocalTownPoint?>(null,routes.LoginRoomReturnPoint(Character(100) with {Town=255}));
+        Check.Equal(new LocalTownPoint(11,2,32768,200,5),routes.LoginRoomReturnPoint(Character(100) with {Town=38,Area=1,RoomReturnPoint=new(11,2,32768,200,5)}));
+        return Task.CompletedTask;
     }
 
     private const string CatalogWarpXui = """
@@ -307,7 +341,7 @@ internal static partial class TownRouteCatalogTests
     internal static LocalTownRoutes CatalogWarpRoutes(bool menu = true)
     {
         var f = new CatalogFixture();
-        f.Maps[CatalogFixture.Path("seria_room")] = Ordinary("858 103 30 300 38 0 433 311 0 0 39 0 1769 269 0 0 115 54 777 333 0 0 -1 -1")
+        f.Maps[CatalogFixture.Path("seria_room")] = Ordinary("858 103 30 300 38 0 433 311 0 0 39 0 1769 269 0 0 115 54 812 347 0 0 115 0 600 400 0 0 -1 -1")
             + "[town movable area with animation]\n[movable area]\n[area]\n363 327 150 40\n[is seria room warp]\n1\n[/movable area]\n[/town movable area with animation]\n";
         f.Add(39, 0, "menu_hendon", Ordinary() + Animated(38, 1),
             Permission("[need level]\n17\n" + Quests("need quest", 3156) + Quests("need quest or", 8101, 8102)));
@@ -366,7 +400,17 @@ internal static partial class TownRouteCatalogTests
         Check.Equal(507, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".map", StringComparison.OrdinalIgnoreCase)));
         Check.Equal(92, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".twn", StringComparison.OrdinalIgnoreCase)));
         Check.True(routes.DeclaredRouteCount > 800, "Whole catalog retains ordinary, animated and phase declarations");
-        var character = Character(100, 3156, 3159, 3161, 3223, 3248, 3280);
+        var character = Character(100, 3156, 3159, 3161, 3223, 3248, 3280, 3616, 3194, 3332);
+        foreach(var (town,area) in new (ushort,ushort)[]{(11,2),(39,5),(40,4)})
+            Check.Equal(new LocalTownPoint(town,0,433,311,5),routes.LoginRoomReturnPoint(character with {Town=town,Area=area,X=734,Y=251,Direction=7}));
+        int loginAreas=0;var loginTowns=new HashSet<ushort>();
+        for(ushort town=0;town<256;town++)for(ushort area=0;area<256;area++)
+        {
+            var saved=character with {Town=town,Area=area,X=734,Y=251,Direction=7};
+            if(!routes.AllowsPosition(saved,new(town,area,saved.X,saved.Y,saved.Direction)))continue;
+            Check.Equal(routes.RoomEntryPoint,routes.RoomEntry(saved));loginAreas++;loginTowns.Add(town);
+        }
+        Check.True(loginAreas>100&&loginTowns.Count>30,"Real PVF login policy must cover the qualified town catalog beyond room-door areas");
         foreach (var (from, to) in new[] { (Point(40, 3), Point(40, 7)), (Point(40, 7), Point(40, 3)),
                      (Point(39, 0), Point(41, 3)), (Point(42, 0), Point(42, 1)), (Point(42, 1), Point(42, 0)),
                      (Point(43, 0), Point(43, 1)), (Point(43, 1), Point(43, 0)) })
@@ -385,7 +429,7 @@ internal static partial class TownRouteCatalogTests
         File.WriteAllText(System.IO.Path.Combine(Program.Work, "actual-town-catalog.json"), JsonSerializer.Serialize(new
         {
             Mode = "ActualReadonlyTownCatalog", Program.Build, routes.TownCount, routes.DeclaredAreaCount,
-            PreparedBaseAreas = routes.Prepare(), routes.DeclaredRouteCount, ReadMapCount = 507,
+            PreparedBaseAreas = routes.Prepare(), routes.DeclaredRouteCount, ReadMapCount = 507,LoginAreas=loginAreas,LoginTowns=loginTowns.Count,
             routes.ResourceProbes, routes.CatalogGaps, ClientUI = "NOT_OBSERVED", Collision = "NOT_OBSERVED"
         }, new JsonSerializerOptions { WriteIndented = true }));
         return Task.CompletedTask;

@@ -5,6 +5,7 @@ using Microsoft.Data.Sqlite;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
@@ -14,7 +15,10 @@ internal static class ScriptTerminalTransactionTests
     {
         yield return("Awakening cinematic terminal SQLite rollback replay and historical town claim",()=>Lifecycle(false));
         yield return("Awakening ACT terminal requires three committed APC deaths before historical town claim",()=>Lifecycle(true));
+        yield return("Awakening loaded layer shares terminal identity rollback replay and historical claim",()=>Lifecycle(true,layer:true));
         yield return("Awakening terminal exact death replay remains valid after same-run quest claim",()=>Lifecycle(false,true));
+        yield return("Upper awakening6413 cinematic clears both actors with rollback replay and historical claim",()=>Lifecycle(false,upper:true));
+        yield return("Upper awakening6413 reversed cinematic deaths allow same-run claim",()=>Lifecycle(false,true,upper:true));
         yield return("Aganzo spice terminal preserves statistics and commits objective with rollback replay and town claim",()=>Lifecycle(false,spice:true));
         yield return("Aganzo spice terminal allows same-run claim and rejects mismatched source",()=>Lifecycle(false,true,true));
     }
@@ -23,10 +27,11 @@ internal static class ScriptTerminalTransactionTests
         public string Hash=>new('E',64);
         public uint Reward(uint monsterLevel,uint characterLevel,uint type,decimal multiplier)=>throw new InvalidOperationException("Script and APC deaths cannot request EXP");
     }
-    private static async Task Lifecycle(bool battle,bool claimInRun=false,bool spice=false)
+    private static async Task Lifecycle(bool battle,bool claimInRun=false,bool spice=false,bool upper=false,bool layer=false)
     {
-        ushort id=spice?(ushort)3213:battle?(ushort)6422:(ushort)12301;uint dungeon=spice?26U:battle?100000194U:100000325U;
-        uint map=spice?53529U:battle?100000355U:100001118U,target=spice?53529U:battle?100000442U:100001118U;
+        ushort id=upper?(ushort)6413:spice?(ushort)3213:battle?(ushort)6422:(ushort)12301;
+        uint dungeon=upper?100000175U:spice?26U:battle?100000194U:100000325U;
+        uint map=upper?100000443U:spice?53529U:battle?100000355U:100001118U,target=upper?map:spice?53529U:battle?100000442U:100001118U;
         byte x=spice?(byte)3:battle?(byte)1:(byte)0;
         var quest=LocalQuestCatalog.Parse(id,LocalGameplayRulesTests.MeetNpc.Replace("meet npc","clear map",StringComparison.Ordinal)
             .Replace("100\n[/int data]",target+"\n[/int data]",StringComparison.Ordinal)+"[dungeon info]\n"+dungeon+" -1\n[/dungeon info]\n")
@@ -47,9 +52,11 @@ internal static class ScriptTerminalTransactionTests
         {write.Commit();account=write.ProposedAccount;assets=write.ProposedAssets;}
         var dummy=spice?new LocalDungeonMonster(2004,32,3){AiScriptIndex=0}:new LocalDungeonMonster(107009972,100,3){Dummy=true};
         ImmutableArray<LocalDungeonMonster> monsters=battle?[dummy,new(25437,95,0){AiScriptIndex=0},
-            new(5449,95,0){AiScriptIndex=1},new(10456,95,0){AiScriptIndex=2}]:[dummy];
-        var room=new LocalDungeonRoom(x,0,map,monsters){MapAliases=battle?ImmutableHashSet.Create(target):ImmutableHashSet<uint>.Empty};
-        var definition=new LocalDungeonDefinition(dungeon,spice?(byte)29:(byte)95,spice?(byte)2:(byte)0,x,0,room)
+            new(5449,95,0){AiScriptIndex=1},new(10456,95,0){AiScriptIndex=2}]:upper?[dummy,new(109011017,100,0)]:[dummy];
+        var room=new LocalDungeonRoom(x,0,map,monsters){MapAliases=battle?ImmutableHashSet.Create(target):ImmutableHashSet<uint>.Empty,
+            CinematicDestroys=upper?[new(0,13803,null,new('C',64)),new(1,13803,null,new('C',64))]:[]};
+        if(layer)room=room with {CinematicLayer=new(x,0,100000442,[dummy],0)};
+        var definition=new LocalDungeonDefinition(dungeon,spice?(byte)29:(byte)95,upper?(byte)1:spice?(byte)2:(byte)0,x,0,room)
             {Rooms=[room],ResourceHash=new('D',64),QuestConnections=ImmutableHashSet.Create(id),DisableDrops=battle,UsesOrdinaryRewards=spice};
         var run=new LocalDungeonState(account.OwnerGuid,account.Epoch,account.Selected!.Id,LocalDungeonPhase.Ready,battle?186:185,[dungeon],definition)
             {RunId=Guid.NewGuid(),RewardLevel=100,Room=room,InitializedRooms=ImmutableHashSet.Create((x,(byte)0))};
@@ -88,11 +95,29 @@ internal static class ScriptTerminalTransactionTests
         void Trigger(bool enabled)
         {
             using var db=new SqliteConnection(new SqliteConnectionStringBuilder {DataSource=file,Pooling=false}.ToString());db.Open();using var sql=db.CreateCommand();
-            sql.CommandText=enabled?"CREATE TRIGGER terminal_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'terminal failure'); END;":"DROP TRIGGER terminal_failure";
+            sql.CommandText=enabled?"CREATE TRIGGER terminal_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'terminal failure'); END;":"DROP TRIGGER terminal_failure";
             sql.ExecuteNonQuery();
         }
         var terminalReport=Death(402,true);var invalid=terminalReport.CompleteBody.ToArray();invalid[68+14*invalid[30]]=battle||spice?(byte)7:(byte)0;
         await Deny(terminalReport with {CompleteBody=invalid.ToImmutableArray()});
+        if(upper)
+        {
+            // A plugin-style attributed kill cannot replace either cinematic report.
+            await Deny(Death(402,false));
+            var original=run;
+            foreach(var wrong in new[]{run with {Phase=LocalDungeonPhase.Loading},run with {Owner=Guid.NewGuid()},
+                run with {Epoch=run.Epoch+1},run with {InitializedRooms=ImmutableHashSet<(byte,byte)>.Empty},
+                run with {Definition=definition with {QuestConnections=ImmutableHashSet.Create((ushort)6412)}}})
+            {run=wrong;await Deny(terminalReport);}
+            run=original;
+            // Native scene destroys dummy then Liangyue. Cover reverse delivery too.
+            var first=claimInRun?Death(403,true):terminalReport;
+            terminalReport=claimInRun?terminalReport:Death(403,true);
+            await CommitDeath(first);Check.True(!run.DungeonCleared);
+            Check.Equal(1U,account.Selected!.Gameplay.Quests.Active[id].Remaining[0]);
+            var early=await questOwner.ExecuteAsync(new LocalQuestCompleteCommand(id),Context(),default);
+            Check.True(early.Prepared is null);Check.Equal(LocalGameplayStatus.Rejected,((LocalGameplayOutcome)early.Outcome!).Result);
+        }
         if(spice)
         {
             var originalRun=run;var originalAccount=account;
@@ -119,10 +144,36 @@ internal static class ScriptTerminalTransactionTests
             {Check.True(abandoned is not null);}
             Check.True((await store.ReadAssetsAsync(account,default)).Receipts.IsEmpty);
         }
+        var navigation=new LocalDungeonExecutor(store,null!,null!,new FoundationExecutor());
+        var layerMove=new LocalDungeonMoveCommand(x,0){Layer=true,Sequence=17};
+        if(layer)
+        {
+            var denied=(LocalDungeonOutcome)(await navigation.ExecuteAsync(layerMove,Context(),default)).Outcome!;
+            Check.Equal(LocalDungeonStatus.Rejected,denied.Result);Check.True(!denied.Apply);
+        }
         if(battle)for(ushort actor=403;actor<=405;actor++)
         {
             await Deny(terminalReport);await CommitDeath(Death(actor,false));Check.True(!run.DungeonCleared);
             Check.Equal(1U,account.Selected!.Gameplay.Quests.Active[id].Remaining[0]);
+        }
+        if(layer)
+        {
+            await Deny(terminalReport);
+            var moved=(LocalDungeonOutcome)(await navigation.ExecuteAsync(layerMove,Context(),default)).Outcome!;
+            Check.Equal(LocalDungeonStatus.RoomStarted,moved.Result);Check.True(moved.Apply);run=moved.Run;
+            Check.Equal((byte)1,run.TransitionMode);Check.Equal(100000442U,run.Scene!.MapId);
+            Check.True(run.CreateCurrentRoom);await Deny(terminalReport);
+            var repeatedMove=(LocalDungeonOutcome)(await navigation.ExecuteAsync(layerMove,Context(),default)).Outcome!;
+            Check.Equal(LocalDungeonStatus.Rejected,repeatedMove.Result);
+            var scene=run.Scene;
+            var wire=LocalDungeonPackets.Start(new(definition.Id,0,x,0,x,0,scene.MapId,run.Seed,
+                [new(dummy.Code,dummy.Level,dummy.Type)],LocalDungeonNavigation.SceneActorBase(run),true){TransitionMode=1});
+            Check.Equal((byte)1,wire[2]);Check.Equal((byte)1,wire[13]);Check.Equal(100000442U,BinaryPrimitives.ReadUInt32LittleEndian(wire.AsSpan(14)));
+            Check.Equal((byte)1,wire[18]);Check.Equal((ushort)402,BinaryPrimitives.ReadUInt16LittleEndian(wire.AsSpan(25)));
+            var loaded=(LocalDungeonOutcome)(await navigation.ExecuteAsync(new LocalDungeonLoadedCommand(),Context(),default)).Outcome!;
+            Check.Equal(LocalDungeonStatus.Loaded,loaded.Result);run=loaded.Run;
+            Check.Equal(LocalDungeonNavigation.ActorBase(run),LocalDungeonNavigation.SceneActorBase(run));
+            await Deny(Death(403,false));
         }
         int before=assets.Receipts.Count;Trigger(true);await Deny(terminalReport);Trigger(false);
         Check.Equal(before,(await store.ReadAssetsAsync(account,default)).Receipts.Count);Check.True(!run.DungeonCleared);
@@ -164,7 +215,8 @@ internal static class ScriptTerminalTransactionTests
         using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady},false,default)){write.Commit();account=write.Proposed;}
         assets=await store.ReadAssetsAsync(account,default);run=LocalDungeonState.Empty;
         Check.Equal(originRun,LocalQuestsRules.RequireCompletedScriptTerminal(account.Selected!,assets,quest,quests,account));
-        var missing=assets with {Receipts=assets.Receipts.Remove(assets.Receipts.Values.First(row=>row.Key.StartsWith("dungeon-death:",StringComparison.Ordinal)).Key)};
+        var missing=assets with {Receipts=assets.Receipts.Remove(assets.Receipts.Values.First(row=>row.Key.StartsWith("dungeon-death:",StringComparison.Ordinal)
+            &&(!upper||JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(row.Result)!.RoomCleared)).Key)};
         Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireCompletedScriptTerminal(account.Selected!,missing,quest,quests,account));
         Trigger(true);var failedClaim=await questOwner.ExecuteAsync(new LocalQuestCompleteCommand(id),Context(),default);Trigger(false);
         Check.True(failedClaim.Prepared is null);Check.True(!((await store.ReadAssetsAsync(account,default)).Receipts.ContainsKey("quest:"+id)));

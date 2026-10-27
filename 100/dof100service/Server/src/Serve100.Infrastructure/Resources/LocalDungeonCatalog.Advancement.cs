@@ -24,6 +24,8 @@ public sealed partial class LocalDungeonCatalog
         var result=ImmutableArray.CreateBuilder<AdvancementBranch>();
         foreach(var (gate,id,target,stage,exactQuest) in new (int,uint,uint,byte,ushort)[]
             {(7,7123,53546,1,0),(17,5100,95264,2,0),(186,100000194,100000442,0,6422),(185,100000325,100001118,0,12301),
+                (185,100000163,100000301,0,6226),(185,100000164,100000306,0,6227),
+                (185,100000165,100000311,0,6228),(185,100000175,100000443,0,6413),
                 (185,291100433,292106851,0,12155),(185,291100434,292106862,0,12156),(185,291100434,292106875,0,12157),
                 (185,100000006,292106897,0,12158),(185,100000006,292106906,0,12159),(185,291100434,292106886,0,12163),
                 (185,100000006,292106918,0,12164),(185,100000006,292106929,0,12165),(185,100000156,292106937,0,12166)})
@@ -49,6 +51,7 @@ public sealed partial class LocalDungeonCatalog
                     throw new InvalidDataException("Advancement maze no longer matches its target or reward restrictions");
                 definition=definition with {UsesOrdinaryRewards=false,UsesOrdinaryMonsterDrops=false};
                 if(id is 7123 or 100000194 or 100000325)definition=AwakeningActors(definition,maps);
+                if(id==7123)definition=FirstAwakeningTransfer(definition,maps);
                 foreach(var quest in candidates)
                 {
                     // The second-awakening maze has no local [quest connection].

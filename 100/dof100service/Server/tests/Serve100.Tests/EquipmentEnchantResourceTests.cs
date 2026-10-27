@@ -12,6 +12,7 @@ internal static class EquipmentEnchantResourceTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return ("Equipment enchant bead resolves card identity, permitted types, upgrades and target intersections",Definition);
+        yield return ("Equipment enchant bead resolves missing templates on demand and accepts expiring beads",OnDemand);
         yield return ("Equipment enchant resources reject ambiguous identities, unsupported use rules and malformed card tables",Reject);
         yield return ("Equipment craft material subtype1 admission and bead account-after-trade metadata stay explicit",Templates);
     }
@@ -29,6 +30,20 @@ internal static class EquipmentEnchantResourceTests
         var fallback=LocalEquipmentCraftCatalog.ParseEnchant(7001,Bead.Replace("[monster card id]","[enchant index]").Replace("[/monster card id]","[/enchant index]"),Hash,Card[..Card.IndexOf("[enchant table]",StringComparison.Ordinal)],CardHash);
         Check.Equal(7002U,fallback.CardTemplateId);Check.True(fallback.UpgradeLevels.SequenceEqual(new byte[]{0}));
         return Task.CompletedTask;
+    }
+    private static Task OnDemand()
+    {
+        // A bead granted after startup (mail/drop) must resolve without a second Prepare.
+        var texts=new Dictionary<string,string>{{"stackable/7001.stk",Bead},{"stackable/7002.stk",Card}};
+        var indices=new Dictionary<string,IReadOnlyDictionary<long,string>>
+        {
+            ["stackable"]=new Dictionary<long,string>{{7001,"stackable/7001.stk"},{7002,"stackable/7002.stk"}}
+        };
+        var catalog=LocalEquipmentCraftCatalog.Parse(texts,indices);
+        var resolved=catalog.FindEnchant(7001)??throw new InvalidDataException("On-demand bead missing");
+        Check.Equal(7002U,resolved.CardTemplateId);Check.True(catalog.FindEnchant(9999) is null);
+        var expiring=LocalEquipmentCraftCatalog.ParseEnchant(7001,Bead+"[expiration date]\n2030-12-09 06:00:00\n",Hash,Card,CardHash);
+        Check.Equal(7002U,expiring.CardTemplateId);return Task.CompletedTask;
     }
     private static Task Reject()
     {

@@ -8,7 +8,8 @@ namespace Serve100.Host;
 public sealed class LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests,Action<uint> prepareItem,Action<uint>? prepareApc=null)
 {
     public LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests,LocalPvfItemTemplates items,LocalPlayerMailPolicy carrying,
-        LocalCommerceCatalog? commerce=null,LocalCashAvatarCatalog? avatars=null,LocalGmApcCatalog? apcs=null)
+        LocalCommerceCatalog? commerce=null,LocalCashAvatarCatalog? avatars=null,LocalGmApcCatalog? apcs=null,
+        LocalEquipmentCraftCatalog? craft=null)
         :this(policy,quests,id=>
         {
             // A GM item may be absent from startup rewards, shops and saved bags.
@@ -17,8 +18,11 @@ public sealed class LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests
             avatars?.PrepareGiftBoxes(commerce is null?[id]:commerce.GiftTemplateIds.Append(id));
             commerce?.PrepareDyes(commerce.GiftTemplateIds.Append(id),items);
             items.Prepare([id]);
-            if(items.Get(id) is null)commerce?.PrepareGmSpecialItem(id);
+            items.PrepareGm(id);
+            if(items.GetGm(id) is null)commerce?.PrepareGmSpecialItem(id);
             carrying.Prepare(commerce is null?[id]:commerce.GiftTemplateIds.Append(id));
+            // A GM-granted ticket may arrive after the startup craft roots were read.
+            craft?.Prepare([id]);
         },apcs is null?null:apcs.Prepare) { }
     private readonly object _preparation=new();
     private readonly LocalGmPolicy _policy=policy;
@@ -86,7 +90,7 @@ public sealed class LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests
                 if(outcome.Operation==LocalGmOperation.Item)
                 {
                     await LocalAssetsModule.ProjectGameplayAsync(context,packet.Sequence,outcome.Account,assets,token);
-                    if(outcome.RefreshSpecialAssets)foreach(var projection in LocalSpecialAssetsModule.BuildProjection(character,assets))
+                    if(outcome.RefreshSpecialAssets)foreach(var projection in LocalSpecialAssetsModule.BuildProjection(character,assets,context.PetNames))
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,projection.Opcode,packet.Sequence,projection.Body),token);
                 }
                 else foreach(var projection in LocalQuestsModule.ProjectionPackets(character,assets,module._quests,

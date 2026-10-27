@@ -38,8 +38,11 @@ internal static class FateExchangeGameTests
             return new("ExchangeTestBoot",new BootOutcome([account,assets,LocalDungeonState.Empty,LocalTownRecovery.Empty]));
         }
     }
+    private sealed class NoItems:ILocalItemTemplates
+    {public LocalItemTemplate? Get(uint id)=>null;}
     internal static GameSession Session(SqliteStateStore store,Clock clock,ILocalAssetsStore? faults=null,ICommandExecutor? entry=null)
-        =>new(8,new LocalFateExchangeExecutor(faults??store,new Catalog(),new BootExecutor(store,entry),clock));
+        =>new(8,new LocalFateExchangeExecutor(faults??store,new Catalog(),new BootExecutor(store,
+            entry??new LocalCommerceExecutor(store,CommerceTests.FixtureCatalog(),new NoItems(),new FoundationExecutor())),clock));
     private static LocalNpcBuyCommand Buy(ushort seq=10,uint product=490023506)=>new(seq,product,1,400001285,400000197);
     private static LocalAccountSnapshot Account(GameSession session)=>session.Snapshot.Get<LocalAccountSnapshot>()!;
     private static LocalAssetsSnapshot Assets(GameSession session)=>session.Snapshot.Get<LocalAssetsSnapshot>()!;

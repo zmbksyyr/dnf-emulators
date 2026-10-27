@@ -549,7 +549,7 @@ internal static partial class OculusSettlementTests
     private static void Sql(string path,string text)
     {using var db=Open(path);using var command=db.CreateCommand();command.CommandText=text;command.ExecuteNonQuery();}
     private static void SaveReceipts(string path,ImmutableDictionary<string,LocalRewardReceipt> receipts)
-    {using var db=Open(path);using var command=db.CreateCommand();command.CommandText="UPDATE local_entry_characters SET receipts_json=$json WHERE id=1";command.Parameters.AddWithValue("$json",JsonSerializer.Serialize(receipts));Check.Equal(1,command.ExecuteNonQuery());}
+    {using var db=Open(path);using var command=db.CreateCommand();command.CommandText="UPDATE local_character_receipts SET receipts_json=$json WHERE character_id=1";command.Parameters.AddWithValue("$json",JsonSerializer.Serialize(receipts));Check.Equal(1,command.ExecuteNonQuery());}
     private static string Image(string path)
     {
         using var db=Open(path);var tables=new List<string>();

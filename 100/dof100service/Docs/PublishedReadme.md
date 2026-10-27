@@ -8,13 +8,13 @@
 
 需要更换客户端时运行 `一键启动.bat -SelectClient`，也可传入 `-ClientDirectory "D:\游戏\DNF100"`。`-CheckOnly` 仅检查并保存目录，不启动游戏或服务端。取消选择或兼容检查失败不会替换原保存目录。
 
-再次启动前请先退出游戏。一键启动会等待本包上一次服务端正常关闭、启动当前服务端并核对就绪身份后，再启动客户端；不会结束其他目录的同名进程。启动失败查看 runtime/logs 和 runtime/client-launch/runtime/logs。客户端启动失败或取消管理员提示时服务端仍运行，可以重试或执行 stop-server.bat。
+再次启动前请先退出游戏。一键启动会等待本包上一次服务端正常关闭、启动当前服务端并核对就绪身份后，再启动客户端；不会结束其他目录的同名进程。服务端就绪默认等待180秒，以容纳完整资源冷启动；可通过一键启动参数 `-ReadyTimeoutSeconds` 调整（5～300秒）。启动失败查看 runtime/logs 和 runtime/client-launch/runtime/logs。客户端启动失败或取消管理员提示时服务端仍运行，可以重试或执行 stop-server.bat。
 
 仅运行服务端时使用 start-server.bat，独立监听本机频道 7001、游戏 10019；无需选择或安装客户端。init-config.bat 可用于提前生成服务端配置。默认相对路径以本程序目录为根。
 
 当前匹配启动器和业务入口只支持已验收的本机地址，未宣称已适配远端。客户端启动器要求管理员权限，与服务端运行分开处理。
 
-退出游戏后运行 stop-server.bat 关闭服务端；前台独立服务端也可按 Ctrl+C。Release 不附带抓包入口和抓包查看工具，不打开抓包窗口。服务端内部诊断日志仍保留在 runtime/logs，数据为 runtime/data/next-local.db，就绪记录为 runtime/next-ready.json。
+通过一键启动进入游戏后，退出游戏会自动保存并关闭本次服务端，等待关闭完成即可再次启动。退出监视状态及失败原因见 runtime/game-session.json；也可手动运行 stop-server.bat 关闭服务端。独立 start-server.bat 启动的服务端不随游戏退出，前台运行时可按 Ctrl+C。启动锁 runtime/game-start.lock 自动删除；日志目录内的空 .lock 文件可以保留，服务端退出会释放其占用，不需要手动删除。Release 不附带抓包入口和抓包查看工具，不打开抓包窗口。服务端内部诊断日志仍保留在 runtime/logs，数据为 runtime/data/next-local.db，就绪记录为 runtime/next-ready.json。
 
 一键启动会先关闭所选客户端目录内的残留游戏和辅助进程，再正常关闭占用 127.0.0.1 的 7001、10019 端口的旧 Serve100 服务端（包括旧发布目录）。关闭前核对完整路径、PID、启动时间以及服务端就绪记录；等待服务端保存退出，不强杀服务端。无法确认归属的占用程序会报错提示，其他客户端目录和其他监听地址的实例保持运行。
 

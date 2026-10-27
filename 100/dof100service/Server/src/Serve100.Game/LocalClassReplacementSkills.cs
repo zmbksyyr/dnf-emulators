@@ -2,15 +2,16 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-/// <summary>Replaces an ordinary branch using saved paid ranks, never a reconstructed lifetime SP allowance.</summary>
+/// <summary>Replaces a branch at the same awakening stage using saved paid ranks.</summary>
 public static class LocalClassReplacementSkills
 {
     public static LocalGameplayProfile Replace(byte job,byte level,LocalGameplayProfile profile,byte targetGrow,ILocalSkillCatalog catalog)
     {
         byte oldGrow=profile.Progression.GrowType;
-        if(!profile.Initialized || job>15 || level==0 || oldGrow is <1 or >5 || targetGrow is <1 or >5
-            || oldGrow==targetGrow || !catalog.SupportsBranch(job,oldGrow) || !catalog.SupportsBranch(job,targetGrow))
-            throw new LocalSkillRuleException("Unsupported ordinary class replacement",7);
+        if(!profile.Initialized || job>15 || level==0 || oldGrow>0x35 || targetGrow>0x35
+            || (oldGrow&15) is <1 or >5 || (targetGrow&15) is <1 or >5 || (oldGrow>>4)!=(targetGrow>>4)
+            || oldGrow==targetGrow || !catalog.SupportsBranch(job,(byte)(oldGrow&15)) || !catalog.SupportsBranch(job,(byte)(targetGrow&15)))
+            throw new LocalSkillRuleException("Unsupported class replacement or changed awakening stage",7);
         LocalSkillsRules.Validate(profile.Skills);
         var initial=catalog.Initial(job);LocalSkillsRules.Validate(initial);
         var initialLevels=initial.ToDictionary(s=>s.Id,s=>s.Level);
@@ -56,7 +57,8 @@ public static class LocalClassReplacementSkills
         // satisfy a free grant; ordinary learning keeps its existing validation.
         var skills=rows.OrderBy(s=>s.Id).ToImmutableArray();LocalSkillsRules.Validate(skills);
         var duel=profile.DuelSkills is null?null:LocalSkillBuilds.Capture(Replace(job,level,LocalSkillBuilds.ForDuel(profile),targetGrow,catalog));
-        return profile with {Skills=skills,Progression=profile.Progression with {GrowType=targetGrow,Sp=(ushort)sp,Tp=(ushort)tp},DuelSkills=duel};
+        var styles=profile.SkillStyles is {} style?style with {Other=LocalSkillStyles.CapturePage(Replace(job,level,LocalSkillStyles.Other(profile),targetGrow,catalog))}:null;
+        return profile with {Skills=skills,Progression=profile.Progression with {GrowType=targetGrow,Sp=(ushort)sp,Tp=(ushort)tp},DuelSkills=duel,SkillStyles=styles};
 
         LocalSkillDefinition Definition(ushort id)
         {

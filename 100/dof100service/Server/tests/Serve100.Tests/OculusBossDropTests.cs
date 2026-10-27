@@ -262,7 +262,7 @@ internal static class OculusBossDropTests
         using(var db=OculusPartyTests.Database(f.Database))
         using(var command=db.CreateCommand())
         {
-            command.CommandText="UPDATE local_entry_characters SET receipts_json=$receipts WHERE id=1";
+            command.CommandText="UPDATE local_character_receipts SET receipts_json=$receipts WHERE character_id=1";
             command.Parameters.AddWithValue("$receipts",JsonSerializer.Serialize(legacy));Check.Equal(1,command.ExecuteNonQuery());
         }
         var cold=await Cold(f);

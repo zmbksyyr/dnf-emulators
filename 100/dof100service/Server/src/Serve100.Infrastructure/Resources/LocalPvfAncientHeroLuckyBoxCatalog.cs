@@ -28,13 +28,15 @@ public sealed class LocalPvfAncientHeroLuckyBoxCatalog:ILocalAncientHeroLuckyBox
             var definitions=_definitions.ToBuilder();var templates=_templates.ToBuilder();var unavailable=_unavailable.ToBuilder();
             foreach(uint id in roots.Distinct())
             {
-                if(!_prepared.Add(id))continue;
-                if(_prepared.Count>4096)throw new InvalidDataException("Lucky-box source snapshot exceeds its bounded catalog");
+                if(_prepared.Contains(id))continue;
                 string? path=_resources.TryResolve("stackable",id);if(path is null)continue;
                 string text=_resources.Text(path);var sourceScript=new GiftResourceScript(text);
-                if(sourceScript.Section("stackable type")!="`[lucky box]` 1"||sourceScript.Section("action type")!="`[ancient hero lucky box]`")continue;
+                if(!sourceScript.Fields.Any(field=>field.Name=="stackable type"&&field.Value=="`[lucky box]` 1"))continue;
+                if(_prepared.Count>=4096)throw new InvalidDataException("Lucky-box source snapshot exceeds its bounded catalog");
+                _prepared.Add(id);
                 try
                 {
+                    if(sourceScript.Section("stackable type")!="`[lucky box]` 1"||sourceScript.Section("action type")!="`[ancient hero lucky box]`")continue;
                     if(sourceScript.Section("action usable place")!="`[seria room]` `[dont use assult]`")
                         throw new InvalidDataException("Lucky-box source requires an unverified place policy");
                     var source=LocalPvfGiftItemTemplates.Parse(id,false,text,_resources.Hash(path));

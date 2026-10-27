@@ -34,7 +34,7 @@ internal static partial class CommerceIntegrationTests
     private static LocalAvatarBoxDefinition BoxDefinition(string? text=null)=>LocalCashAvatarCatalog.ParseAvatarBox(text??BoxText(),Hash,BoxEquipment,
         ImmutableDictionary<uint,ImmutableDictionary<byte,ushort>>.Empty);
     // Synthetic vector built independently; no raw player capture is checked in.
-    private static byte[] BoxBody(ushort slot=65)
+    private static byte[] BoxBody(ushort slot=3)
     {
         var body=new byte[91];BinaryPrimitives.WriteUInt16LittleEndian(body,slot);body[2]=1;body[6]=1;body[7]=1;body[44]=9;
         for(int i=0;i<9;i++)
@@ -45,19 +45,19 @@ internal static partial class CommerceIntegrationTests
         return body;
     }
     private static LocalAvatarBoxCommand BoxCommand(ushort sequence=900)
-        =>new(sequence,65,1,1,Enumerable.Range(0,9).Select(i=>new LocalAvatarBoxChoice((uint)(60100+i),(byte)(i%2))).ToImmutableArray());
+        =>new(sequence,3,1,1,Enumerable.Range(0,9).Select(i=>new LocalAvatarBoxChoice((uint)(60100+i),(byte)(i%2))).ToImmutableArray());
     private static byte[] BoxAck()
     {
         var body=new byte[108];body[0]=1;BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(2),490709620);
-        body[6]=65;body[8]=1;body[16]=9;
+        body[6]=3;body[8]=1;body[16]=9;
         for(int i=0;i<9;i++){BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(18+10*i),(uint)(60100+i));body[22+10*i]=1;body[27+10*i]=1;}
         return body;
     }
     private static Task AvatarBoxVectors()
     {
-        var body=BoxBody();var request=LocalAvatarBoxPackets.Read(body);Check.Equal((ushort)65,request.Slot);
+        var body=BoxBody();var request=LocalAvatarBoxPackets.Read(body);Check.Equal((ushort)3,request.Slot);
         Check.Equal((byte)1,request.Category);Check.Equal((byte)1,request.Color);Check.Equal(60108u,request.Choices[8].TemplateId);
-        Check.Bytes(BoxAck(),LocalCommercePackets.SelectionBoxOpened(490709620,65,request.Choices.Select(c=>new LocalSelectionBoxReward(c.TemplateId,1,1)).ToArray()));
+        Check.Bytes(BoxAck(),LocalCommercePackets.SelectionBoxOpened(490709620,3,request.Choices.Select(c=>new LocalSelectionBoxReward(c.TemplateId,1,1)).ToArray()));
         foreach(int offset in new[]{2,6,7,44,45,49,90})
         {
             byte[] malformed=(byte[])body.Clone();malformed[offset]=255;
@@ -85,7 +85,7 @@ internal static partial class CommerceIntegrationTests
             {
                 await Enter(socket);await Send(socket,64,CommerceTests.CashCartBody(106034),880);
                 await Expected(socket,1,64,880);await Expected(socket,0,53,880);await Expected(socket,0,13,880);
-                await Send(socket,510,[65,0,0],881);await Expected(socket,1,510,881);await Expected(socket,0,13,881);
+                await Send(socket,510,[3,0,0],881);await Expected(socket,1,510,881);await Expected(socket,0,13,881);
                 await CashCartBarrier(socket,882);
                 var before=await fixture.Store.ReadAssetsAsync(fixture.Account,default);string facts=CashCartFacts(path);
                 var account=fixture.Account;var source=before.Items.Single(r=>r.Template.TemplateId==490709620);

@@ -45,7 +45,11 @@ internal sealed class LocalMainlineDungeonCatalog
         if(!GateAllowed(gate,id,character)||!_dungeons.TryGetValue(id,out var mazes))return null;
         if(eligible.IsDefault||hint!=0&&(hint>ushort.MaxValue||!eligible.Contains((ushort)hint)))
             throw new InvalidDataException("Mainline maze hint has no server-qualified accepted quest");
-        var candidates=(hint==0?eligible.Distinct().Order():Enumerable.Repeat((ushort)hint,1)).Where(q=>Qualified(q,character));
+        // The native scenario card can send the parent while the PVF maze is
+        // connected to its child. Only already accepted, qualified children
+        // may follow that preference; the hint cannot grant child acceptance.
+        var candidates=(hint==0?eligible.Distinct().Order():eligible.Where(q=>q==hint||_quests.Get(q)?.Parent==hint)
+            .OrderBy(q=>q==hint?0:1).ThenBy(q=>q)).Where(q=>Qualified(q,character));
         foreach(ushort quest in candidates)
         {
             if(_blocked.TryGetValue((id,quest),out string? reason))throw new InvalidDataException("Mainline quest maze unavailable: "+reason);

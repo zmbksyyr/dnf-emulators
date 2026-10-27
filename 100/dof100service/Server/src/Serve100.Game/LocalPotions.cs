@@ -8,6 +8,9 @@ public sealed record LocalPotionRecovery(bool Percent,decimal Amount,uint Durati
     // Ordinary PVF recovery keeps its existing decimal resource calculation.
     public bool NativeFloatPercent {get;init;}
     public bool NativeWideMaximum {get;init;}
+    // Built-in1085/6500/6501 first multiply maximum by the integer percent,
+    // then multiply by the native float0.01; this has different rounding from item8.
+    public bool NativeMultiplyThenScale {get;init;}
 }
 // Raw PVF values executed by the delegated native client, never permanent Stats.
 public sealed record LocalPotionNativeSelfStats(int JumpPower,int AttackSpeed,int MoveSpeed,uint DurationMilliseconds);
@@ -71,6 +74,7 @@ public sealed record LocalPotionOutcome(LocalPotionStatus Result,LocalAccountSna
     string? Reason=null,bool Apply=false,LocalPotionReplay? Replay=null) : IModuleOutcome
 {
     public string Status=>Result.ToString();
+    public bool PetFed {get;init;}
     public LocalDungeonState? SummonRun {get;init;}
     public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null&&Replay is not null
         ?SummonRun is null?[Account,Assets,Replay]:[Account,Assets,Replay,SummonRun]:[];
@@ -196,14 +200,17 @@ public static class LocalPotionRules
     {
         if(maximum is <0 or >uint.MaxValue||current>maximum)throw new InvalidDataException("Potion health snapshot is outside its maximum");
         if(effect is null)return current;
-        if(effect.Amount<=0||effect.Percent&&effect.Amount>100||effect.DurationMilliseconds>int.MaxValue)
+        if(effect.Amount<=0||effect.Percent&&effect.Amount>100||effect.DurationMilliseconds>int.MaxValue
+            ||effect.NativeMultiplyThenScale&&!effect.NativeFloatPercent)
             throw new InvalidDataException("Potion recovery definition is invalid");
         decimal amount=effect.Percent?maximum*effect.Amount/100:effect.Amount*HealthUnitsPerPoint;
         if(effect.NativeFloatPercent)
         {
             if(!effect.Percent||!effect.NativeWideMaximum&&maximum>int.MaxValue)
                 throw new InvalidDataException("Native recovery requires a signed maximum and percentage effect");
-            float nativeAmount=MathF.Truncate((float)maximum*((float)effect.Amount/100f));
+            float nativeAmount=MathF.Truncate(effect.NativeMultiplyThenScale
+                ?((float)maximum*(float)effect.Amount)*0.01f
+                :(float)maximum*((float)effect.Amount/100f));
             if(nativeAmount>=2147483648f)throw new InvalidDataException("Native recovery amount exceeds signed I32");
             amount=checked((uint)nativeAmount);
         }

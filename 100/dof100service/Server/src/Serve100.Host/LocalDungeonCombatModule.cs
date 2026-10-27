@@ -59,10 +59,10 @@ public static class LocalDungeonCombatModule
     public static async ValueTask ProjectDeathAsync(LocalDungeonCombatOutcome outcome,ILocalQuestCatalog quests,RouteContext context,ushort sequence,CancellationToken token,bool drainPending=true)
     {
                 if(outcome.Result is not (LocalDungeonCombatStatus.Accepted or LocalDungeonCombatStatus.Replay))return;
-                // Quest3205/3210 scripts already emitted C39 followed by C33.
+                // Quest3205/3210/3258 scripts already emitted C39 followed by C33.
                 // Their U32 templates are not U16 instance keys;
                 // never truncate it into NOTI38 and delete an unrelated actor.
-                bool widePassive=outcome.PassiveObjectCode is 80458 or 80456
+                bool widePassive=outcome.PassiveObjectCode is 80458 or 80456 or 69268
                     &&outcome.ProvenanceVersion==LocalDungeonCombatRules.PassiveSourceVersion(outcome.PassiveObjectCode.Value);
                 var bodies=new List<(ushort Opcode,byte[] Body)>();
                 if(!widePassive)bodies.Add((38,LocalDungeonDropPackets.DeathNotice(outcome.Actor,
@@ -97,9 +97,13 @@ public static class LocalDungeonCombatModule
                     if(outcome.Result==LocalDungeonCombatStatus.Replay)
                         bodies.AddRange(LocalQuestsModule.ProjectionPackets(outcome.Account.Selected!,outcome.Assets!,quests,inDungeon:true));
                 }
+                if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.PetGrowth is {} petGrowth)
+                    bodies.Add((102,LocalPetGrowthPackets.Experience(petGrowth.Level,petGrowth.Mode,petGrowth.Experience)));
                 // Build every body before writing; replay never recalculates EXP.
                 var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,p.Opcode,sequence,p.Body,compressed:p.Opcode==356)).ToArray();
                 foreach(var frame in frames)await context.SendAsync(frame,token);
+                if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.AbaddonMailId!=0)
+                    await LocalAbaddonModule.ProjectMailAsync(outcome.Account,outcome.AbaddonMailId,context,sequence,token);
                 if(drainPending&&context.Session.Snapshot.Get<LocalDungeonState>() is {} queued&&queued.RunId==outcome.Run.RunId)
                     foreach(ushort actor in queued.PendingBossCleanup.Keys.Order().ToArray())
                     {

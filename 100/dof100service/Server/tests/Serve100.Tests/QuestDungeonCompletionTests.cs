@@ -207,7 +207,7 @@ internal static partial class QuestDungeonCompletionTests
         var abandoned=await f.Execute(new LocalQuestCompleteCommand(3145));Check.True(abandoned.Prepared is not null);
         using(abandoned.Prepared!){Check.True(Outcome(abandoned.Prepared!.Success).Assets!.Items.Single().InstanceId!=Guid.Empty);}
         Check.True(LocalItemRules.SameAssets(assets,await f.Store.ReadAssetsAsync(before,default)));
-        Sql(f.File,"CREATE TRIGGER quest_claim_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json LIKE '%quest:3145%' BEGIN SELECT RAISE(ABORT,'synthetic quest claim rollback'); END");
+        Sql(f.File,"CREATE TRIGGER quest_claim_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json LIKE '%quest:3145%' BEGIN SELECT RAISE(ABORT,'synthetic quest claim rollback'); END");
         try {Rejected(await f.Execute(new LocalQuestCompleteCommand(3145)),LocalGameplayStatus.PersistenceFailure);}
         finally {Sql(f.File,"DROP TRIGGER quest_claim_failure");}
         var durable=await f.Store.ReadLocalEntryAsync(before.OwnerGuid,before.Epoch,default);
@@ -448,7 +448,7 @@ internal static partial class QuestDungeonCompletionTests
         var lost=f.Run with {RunId=Guid.NewGuid()};
         Rejected(await f.Executor().ExecuteAsync(new LocalQuestCompleteCommand(3146),f.Context(run:lost),default));
         var abandoned=await f.Execute(new LocalQuestCompleteCommand(3146));Check.True(abandoned.Prepared is not null);abandoned.Prepared!.Dispose();
-        Sql(f.File,"CREATE TRIGGER parent_claim_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json LIKE '%quest:3146%' BEGIN SELECT RAISE(ABORT,'joint claim rollback'); END");
+        Sql(f.File,"CREATE TRIGGER parent_claim_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json LIKE '%quest:3146%' BEGIN SELECT RAISE(ABORT,'joint claim rollback'); END");
         try{Rejected(await f.Execute(new LocalQuestCompleteCommand(3146)),LocalGameplayStatus.PersistenceFailure);}
         finally{Sql(f.File,"DROP TRIGGER parent_claim_failure");}
         await f.Reload();Check.Equal(account.Selected!.Revision,f.Account.Selected!.Revision);

@@ -24,6 +24,7 @@ internal static partial class LocalGmHostTests
         yield return("GM launch readiness exposes explicit local account permission and disables nonlocal entry",LaunchReadiness);
         yield return("GM special direct grants TCP project avatar pet artifact containers and real creature serial",SpecialItems);
         yield return("GM APC real TCP spawn defaults repeated requests and explicit rejection feedback",Apc);
+        yield return("Teleport potion237 real TCP consumes once projects committed location replays and rejects cooldown",TeleportPotion);
     }
     private static async Task LaunchReadiness()
     {
@@ -41,6 +42,7 @@ internal static partial class LocalGmHostTests
     {
         yield return("GM actual PVF dynamic item preparation carries weight and persists TCP grant without bypassing rejection",ActualResources);
         yield return("GM special actual PVF dynamic direct grants prepare full products and project three categories",ActualSpecialItems);
+        yield return("GM actual PVF broad acquisition grants teleport111 title recipe emblem rune and timed special details",ActualBroadItems);
     }
     private sealed record BootstrapSeed : SessionCommand;
     private sealed record SeedOutcome(LocalGmGameTests.Fixture Fixture) : IModuleOutcome
@@ -60,6 +62,8 @@ internal static partial class LocalGmHostTests
         {Interlocked.Increment(ref PreparedWrites);return inner.PrepareAssetsAsync(expected,before,next,token);}
         public ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token)
         {Interlocked.Increment(ref PreparedWrites);return inner.PrepareGameplayChangeAsync(expected,before,character,next,token);}
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareTeleportAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalTeleportPlan plan,CancellationToken token)
+        {Interlocked.Increment(ref PreparedWrites);return inner.PrepareTeleportAsync(expected,before,plan,token);}
     }
     private sealed class Harness : IAsyncDisposable
     {
@@ -69,7 +73,8 @@ internal static partial class LocalGmHostTests
         public static async Task<Harness> New(string name,LocalGmPolicy policy,ILocalQuestCatalog? quests=null,
             Func<LocalGmGameTests.Fixture,Task>? seed=null,string? existing=null,bool invalidOwner=false,
             PvfResourceProvider? resources=null,long weight=1000,Func<uint,LocalGiftSpecialProduct?>? specialItems=null,bool specialResources=false,
-            Func<uint,LocalGmApcDefinition?>? apcs=null,Action<uint>? prepareApc=null)
+            Func<uint,LocalGmApcDefinition?>? apcs=null,Action<uint>? prepareApc=null,
+            ILocalTeleportCatalog? teleports=null,ILocalTownRoutes? teleportTowns=null)
         {
             var executor=new DelegatingExecutor();var owner=new GameSession(8,executor);
             try
@@ -83,7 +88,8 @@ internal static partial class LocalGmHostTests
                 if(seed is not null)await seed(fixture);
                 var store=new ObservedStore(fixture.Store);quests??=new LocalGameplayRulesTests.QuestCatalog();
                 executor.Inner=items is null?fixture.Executor(quests,policy,store,specialItems:specialItems,apcs:apcs)
-                    :new LocalGmExecutor(store,quests,items.Get,policy,new FoundationExecutor(),specialItems);executor.Fixture=fixture;
+                    :new LocalGmExecutor(store,quests,items.GetGm,policy,new FoundationExecutor(),specialItems);executor.Fixture=fixture;
+                if(teleports is not null)executor.Inner=new LocalTeleportExecutor(store,teleports,teleportTowns!,executor.Inner);
                 if(invalidOwner)fixture.Account=fixture.Account with {OwnerGuid=Guid.NewGuid()};
                 await owner.SubmitAsync(new BootstrapSeed());
                 var sink=new MemorySink();Harness? harness=null;
@@ -92,7 +98,7 @@ internal static partial class LocalGmHostTests
                     Interlocked.Increment(ref harness!.ResourcePreparations);
                     if(id!=110&&specialItems?.Invoke(id) is null)throw new InvalidDataException("Synthetic PVF has no requested item template");
                 },prepareApc);
-                var server=new TcpServer(new(){ChannelPort=0,GamePort=0},new RouteRegistry(gm.Routes()),sink,NullLogger.Instance,()=>owner);
+                var server=new TcpServer(new(){ChannelPort=0,GamePort=0},new RouteRegistry(gm.Routes().Concat(teleports is null?[]:LocalTeleportModule.Routes())),sink,NullLogger.Instance,()=>owner);
                 harness=new(){Fixture=fixture,Owner=owner,Store=store,Server=server,Sink=sink,Items=items,Carrying=carrying};
                 try{await server.StartAsync();return harness;}catch{await server.DisposeAsync();throw;}
             }
@@ -129,7 +135,7 @@ internal static partial class LocalGmHostTests
         using var deadline=new CancellationTokenSource(150);
         await Check.ThrowsAsync<OperationCanceledException>(async()=>await socket.ReceiveAsync(new byte[1],SocketFlags.None,deadline.Token));
     }
-    private static async Task AssertItemProjection(Socket socket,ushort sequence,uint count,uint template=110,ushort slot=65)
+    private static async Task AssertItemProjection(Socket socket,ushort sequence,uint count,uint template=110,ushort slot=3)
     {
         var bag=await LocalEntryTests.ReadExpected(socket,0,13,sequence);
         Check.Equal((byte)0,bag.Body[0]);Check.Equal((ushort)0,BinaryPrimitives.ReadUInt16LittleEndian(bag.Body.AsSpan(1)));
@@ -138,7 +144,7 @@ internal static partial class LocalGmHostTests
         int row=5+2*119;Check.Equal(slot,BinaryPrimitives.ReadUInt16LittleEndian(bag.Body.AsSpan(row)));
         Check.Equal(template,BinaryPrimitives.ReadUInt32LittleEndian(bag.Body.AsSpan(row+2)));Check.Equal(count,BinaryPrimitives.ReadUInt32LittleEndian(bag.Body.AsSpan(row+6)));
         var worn=await LocalEntryTests.ReadExpected(socket,0,14,sequence);Check.Equal((byte)3,worn.Body[0]);
-        Check.Equal((ushort)14,BinaryPrimitives.ReadUInt16LittleEndian(worn.Body.AsSpan(1)));Check.Equal(3+14*119,worn.Body.Length);
+        Check.Equal((ushort)15,BinaryPrimitives.ReadUInt16LittleEndian(worn.Body.AsSpan(1)));Check.Equal(3+15*119,worn.Body.Length);
         var wallet=await LocalEntryTests.ReadExpected(socket,0,53,sequence);Check.Equal(13,wallet.Body.Length);
         var cargo=await LocalEntryTests.ReadExpected(socket,0,13,sequence);Check.Equal((byte)2,cargo.Body[0]);
         Check.Equal((ushort)0,BinaryPrimitives.ReadUInt16LittleEndian(cargo.Body.AsSpan(3)));

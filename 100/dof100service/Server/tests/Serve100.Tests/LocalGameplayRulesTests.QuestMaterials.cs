@@ -13,14 +13,18 @@ internal static partial class LocalGameplayRulesTests
         +"[stackable type]\n`[material]` 1\n[item group name]\n`"+(id==3150?"mineral stuff":"stuff etc")+"`\n";
     private static IEnumerable<(string,Func<Task>)> QuestMaterialCases()
     {
+        yield return("Quest timed rewards freeze complete expiry and sealed cores with SQL rollback and reconnect replay",TimedQuestRewards);
         yield return("Queen Maya parent3249 projects ready and jointly claims letter with SQL rollback and reconnect replay",()=>QueenHandIn(false));
         yield return("Queen Maya parent3249 also accepts an already claimed terminal without charging the letter again",()=>QueenHandIn(true));
+        yield return("Snow parent3286 projects ready from saved Orca dialogue and jointly claims with SQL rollback and replay",()=>SnowParent(false));
+        yield return("Snow parent3286 accepts an already claimed dialogue terminal without duplicate rewards",()=>SnowParent(true));
         yield return("Quest hand-in materials pinned steel and hardener ordinary cores reject mismatched and unknown templates",QuestMaterialShapes);
         yield return("Quest hand-in materials acquisition multistack payment SQL rollback and reconnect replay preserve complete assets",QuestMaterialTransaction);
     }
     public static IEnumerable<(string,Func<Task>)> QuestMaterialFullCases()
     {
-        yield return("Queen Maya actual PVF3249 child3609 and letter hand-in3610 match the supported town chain",QueenHandInResources);
+        yield return("Wisdom product quest8722 actual PVF thirty-day box claim preserves expiry rollback and reconnect replay",WisdomProductQuest);
+        yield return("Queen Maya and Snow actual PVF parent3249 and3286 match their supported town chains",QueenHandInResources);
         yield return("Quest hand-in materials actual PVF awakening dependencies preheat steel and hardener without enabling production",QuestMaterialResources);
     }
     private static Task QuestMaterialShapes()
@@ -80,7 +84,7 @@ internal static partial class LocalGameplayRulesTests
         Check.Equal(0U,LocalQuestsRules.Remaining(account.Selected!,assets,q,catalog));
         var debits=LocalQuestsRules.Materials(assets,q);Check.Equal(3,debits.Length);
         void Sql(string text){using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=seeded.File,Pooling=false}.ToString());db.Open();using var command=db.CreateCommand();command.CommandText=text;command.ExecuteNonQuery();}
-        Sql("CREATE TRIGGER material_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic material failure'); END;");
+        Sql("CREATE TRIGGER material_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic material failure'); END;");
         var rejected=await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(account,assets),default);
         Check.True(rejected.Prepared is null);Check.Equal(LocalGameplayStatus.PersistenceFailure,((LocalGameplayOutcome)rejected.Outcome!).Result);
         Check.True(LocalItemRules.SameAssets(assets,await store.ReadAssetsAsync(account,default)));

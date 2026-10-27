@@ -20,14 +20,28 @@ internal static partial class CommerceTests
         foreach(var test in DisassemblyMaterialTests.Cases())yield return test;
         foreach(var test in CashGiftCatalogTests.Cases())yield return test;
         yield return("Commerce independent100 request and native153 ACK vectors",()=>Run(Wire));
-        yield return("Item use20 independent protobuf rejection and malformed envelope bounds",()=>Run(ItemUseWire));
+        yield return("Inventory sort20 independent protobuf success rejection and malformed envelope bounds",()=>Run(InventorySortWire));
         yield return("Commerce closed PVF NPC/shop/job/price and recovery restrictions",()=>Run(Catalog));
         yield return("Commerce equipment monetary value excludes skill container values",()=>Run(EquipmentValue));
+        yield return("Commerce zero-price disposal keeps purchase prices and forbidden sale closed",()=>Run(ZeroSaleValue));
         yield return("Player mail independent94/315/324 native fields and explicit reference padding",()=>Run(PlayerMailWire));
         yield return("Mailbox97 full64bit IDs text-only rows and continuation page boundaries",()=>Run(MailboxWire));
         yield return("Cash cart independent native ordinary rows and final-index24B ACK vectors",()=>Run(CashCartWire));
     }
     private static Task Run(Action action){action();return Task.CompletedTask;}
+    private static void ZeroSaleValue()
+    {
+        foreach(string suffix in new[]{"","[not for sale]\n1\n","[cannot sell]\n1\n","[price]\n-1\n"})
+        {
+            var catalog=FixtureCatalog(change:(texts,indices)=>
+            {
+                texts["stackable/local.stk"]=texts["stackable/local.stk"].Replace("[value]\n10\n","").Replace("[price]\n5\n","")+suffix;
+            });
+            catalog.PreheatItem(10);
+            if(suffix.Length==0)Check.Equal(0u,catalog.SalePrice(10));
+            else Check.Throws<InvalidDataException>(()=>catalog.SalePrice(10));
+        }
+    }
     private static void EquipmentValue()
     {
         // Matched 100070719 uses item value136960 and skill-level value2 in this container.
@@ -44,15 +58,21 @@ internal static partial class CommerceTests
             skill.Replace("[/all skill item container]\n",""),"[/all skill item container]\n", "[all skill item container]\n"+skill})
             Check.Throws<InvalidDataException>(()=>FixtureCatalog(equipment:true,equipmentSuffix:suffix).PreheatItem(20));
     }
-    private static void ItemUseWire()
+    private static void InventorySortWire()
     {
-        Check.Equal(new LocalItemUseRequest(0,1,0),LocalItemUsePackets.ReadOrdinary(Convert.FromHexString("06000000100018012000")));
-        Check.Equal(new LocalItemUseRequest(0,300,255),LocalItemUsePackets.ReadOrdinary(Convert.FromHexString("08000000100018AC0220FF01")));
-        Check.Bytes(Convert.FromHexString("0000000400000008001000"),LocalItemUsePackets.OrdinaryRejected());
+        Check.Equal(new LocalInventorySortRequest(0,1,0),LocalInventorySortPackets.Read(Convert.FromHexString("06000000100018012000")));
+        Check.Equal(new LocalInventorySortRequest(0,300,255),LocalInventorySortPackets.Read(Convert.FromHexString("08000000100018AC0220FF01")));
+        Check.Bytes(Convert.FromHexString("010400000008001000"),LocalInventorySortPackets.Accepted());
+        Check.Bytes(Convert.FromHexString("0000000400000008001000"),LocalInventorySortPackets.Rejected());
+        Check.Equal(new LocalInventorySortRequest(2,20,0),LocalInventorySortPackets.Read(Convert.FromHexString("06000000100218142000")));
+        Check.Bytes(Convert.FromHexString("010400000008021000"),LocalInventorySortPackets.Accepted(2));
+        Check.Bytes(Convert.FromHexString("0000000400000008021000"),LocalInventorySortPackets.Rejected(2));
+        Check.Throws<ProtocolException>(()=>LocalInventorySortPackets.Accepted(12));
+        Check.Throws<ProtocolException>(()=>LocalInventorySortPackets.Rejected(uint.MaxValue));
         foreach(string hex in new[]{"","0600000010001801","05000000100018012000","0700000010001801200000",
-            "06000000100118012000","06000000100018011800","06000000100018012080",
+            "06000000102F18012000","06000000100018011800","06000000100018012080",
             "0A000000100018FFFFFFFF102000","0B0000001000188080808080002000"})
-            Check.Throws<ProtocolException>(()=>LocalItemUsePackets.ReadOrdinary(Convert.FromHexString(hex)));
+            Check.Throws<ProtocolException>(()=>LocalInventorySortPackets.Read(Convert.FromHexString(hex)));
     }
     private static void Wire()
     {
@@ -70,6 +90,17 @@ internal static partial class CommerceTests
         var sale=LocalCommercePackets.ReadSale(Convert.FromHexString("0100000002000000010009000200000016000000"));
         Check.Equal(2u,sale.Rows[0].Count);Check.Equal(16,LocalCommercePackets.Sold(100,sale.Rows).Length);
         Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadSale(Convert.FromHexString("0100000002000000010009000200000015000000")));
+        var cubeSale=LocalCommercePackets.ReadSale(Convert.FromHexString("020000000F000000010070010A000000F5020000"));
+        Check.Equal(2u,cubeSale.Npc);Check.Equal(15u,cubeSale.Shop);Check.Equal(new LocalSaleRow(0,368,10,757),cubeSale.Rows.Single());
+        byte[] SaleSlot(ushort slot,byte list=0,uint count=1,uint? checksum=null)=>new PacketWriter().U32(2).U32(15).U8(1)
+            .U8(list).U16(slot).U32(count).U32(checksum??unchecked(((uint)list+slot+count)*2)).Bytes();
+        foreach(ushort slot in Enumerable.Range(363,12).Select(x=>(ushort)x))Check.Equal(slot,LocalCommercePackets.ReadSale(SaleSlot(slot)).Rows.Single().Slot);
+        foreach(ushort slot in new ushort[]{0,2,345,362,375,ushort.MaxValue})Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadSale(SaleSlot(slot)));
+        Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadSale(SaleSlot(368,list:2)));
+        Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadSale(SaleSlot(368,count:0)));
+        Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadSale(SaleSlot(368,checksum:757)));
+        byte[] duplicate=new PacketWriter().U32(2).U32(15).U8(2).Raw(SaleSlot(368).AsSpan(9)).Raw(SaleSlot(368).AsSpan(9)).Bytes();
+        Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadSale(duplicate));
         var dis=LocalCommercePackets.ReadDisassembly(Convert.FromHexString("00FFFF010000000209000A00"));Check.Equal((ushort)65535,dis.ToolSlot);
         Check.Equal(20,LocalCommercePackets.Disassembled(0,65535,dis.Slots,[(121,10,5)]).Length);
         byte[] cash=Convert.FromHexString("0000010000FF00329E01000000000000000000");Check.Equal(106034u,LocalCommercePackets.ReadCash(cash));
@@ -109,7 +140,7 @@ internal static partial class CommerceTests
                 string path="stackable/disguise-"+id+".stk";texts[path]=definition;
                 ((Dictionary<long,string>)indices["stackable"])[id]=path;
             }
-            texts["etc/(r)cerashop.etc"]+="[coin]\n100000 1 10 0 0 880 `10` 0 0 100001 1 30 0 0 2480 `30` 0 0\n[/coin]\n[discount list]\n100001 2640\n[/discount list]\n[creature]\n105016 63022 1 0 0 19800 `1` 0 0\n[/creature]\n";
+            texts["etc/(r)cerashop.etc"]+="[coin]\n100000 1 10 0 0 880 `10` 0 0 100001 1 30 0 0 2480 `30` 0 0 100004 1 1 0 0 100 `countdown` 0 0\n[/coin]\n[discount list]\n100001 2640\n[/discount list]\n[creature]\n105016 63022 1 0 0 19800 `1` 0 0\n[/creature]\n";
             texts["stackable/coin.stk"]="[stackable type]\n`[etc]` 0\n[attach type]\n`[trade delete]`\n[usable job]\n`[all]`\n";
             ((Dictionary<long,string>)indices["stackable"])[1]="stackable/coin.stk";
             texts["equipment/egg.equ"]="[equipment type]\n`[creature]` 0\n[sub type]\n1\n[attach type]\n`[sealing trade]`\n[minimum level]\n1\n[usable job]\n`[all]`\n";

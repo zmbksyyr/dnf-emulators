@@ -10,6 +10,23 @@ public sealed record LocalFateExchangeCountsRequest(uint Npc,LocalFateExchangeCo
 public static class LocalFateExchangePackets
 {
     public const int MaximumAccountProducts=7;
+    public const int MaximumNpcProducts=4096;
+
+    // The same native callback reads character-new, legacy, account-new, legacy.
+    // New and old PVF purchase-limit tags both populate the new-rule vectors.
+    public static byte[] NpcCounts707(IReadOnlyList<(byte Group,uint Product,int Purchased)> counts)
+    {
+        if(counts is null||counts.Count>MaximumNpcProducts||counts.Any(r=>r.Group>3||r.Product is 0 or >int.MaxValue||r.Purchased<0)
+            ||counts.Select(r=>(r.Group,r.Product)).Distinct().Count()!=counts.Count)
+            throw new ProtocolException("NPC purchase-count projection has invalid or duplicate rows");
+        var writer=new PacketWriter(17+8*counts.Count).U8(1);
+        for(byte group=0;group<4;group++)
+        {
+            var rows=counts.Where(r=>r.Group==group).OrderBy(r=>r.Product).ToArray();writer.I32(rows.Length);
+            foreach(var row in rows)writer.I32((int)row.Product).I32(row.Purchased);
+        }
+        return writer.Bytes();
+    }
 
     // AF044 sender2FBA540 writes exactly one U32. The matching reference's
     // eight-byte body is a separate compatibility form, never native padding.

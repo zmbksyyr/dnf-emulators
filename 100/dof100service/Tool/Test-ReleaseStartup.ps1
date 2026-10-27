@@ -52,6 +52,8 @@ try {
     # Orchestration fixtures do not bind production ports or depend on running user servers.
     $fixtureEntry=[IO.File]::ReadAllText((Join-Path $Root 'Tool/Release/Start-Game.ps1')).Replace('[int[]]$Ports = @(7001,10019)','[int[]]$Ports = @(0)')
     $fixtureEntry=$fixtureEntry.Replace('        Stop-ReleaseBlockingServers','        # Foreign production servers are not part of this orchestration fixture.')
+    # Synthetic helpers must retain the test owner's privilege level for identity checks.
+    $fixtureEntry=$fixtureEntry.Replace("if (!`$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { `$start.Verb = 'RunAs' }",'# Fixture helpers stay at the test owner privilege level.')
     [IO.File]::WriteAllText((Join-Path $testRoot 'Start-Game.ps1'),$fixtureEntry,[Text.UTF8Encoding]::new($true))
     [IO.Directory]::CreateDirectory((Join-Path $testRoot 'ClientTools/Launcher'))|Out-Null
     [IO.Directory]::CreateDirectory((Join-Path $testRoot 'ClientTools/ResourceCompatibility'))|Out-Null
@@ -75,7 +77,20 @@ public static class ReleaseFixture {
             if(File.Exists(Path.Combine(root,"fail-check")))return 7;
             if(!args.Contains("--check-only")) {
                 if(!File.Exists(Path.Combine(root,"runtime/next-ready.json")))return 8;
+                var instance=new JavaScriptSerializer().DeserializeObject(File.ReadAllText(Path.Combine(root,"runtime/client-launch/runtime/config/instance.json"))) as System.Collections.Generic.Dictionary<string,object>;
+                var client=instance["client"] as System.Collections.Generic.Dictionary<string,object>;
+                object native;
+                if(!client.TryGetValue("nativePartyNotices",out native)||!(native is bool)||!(bool)native)return 10;
                 File.AppendAllText(Path.Combine(root,"client-launched"),"launched\n");
+                string clientRoot=(string)client["directory"];
+                var start=new ProcessStartInfo(Path.Combine(clientRoot,"DNF.exe"),"--root \""+Path.Combine(root,"client-process")+"\"");
+                start.UseShellExecute=false;start.CreateNoWindow=true;
+                using(var game=Process.Start(start)) {
+                    string logs=Path.Combine(root,"runtime/client-launch/runtime/logs");Directory.CreateDirectory(logs);
+                    File.WriteAllText(Path.Combine(logs,"texture-path-latest.log"),
+                        "fixture OWNED_CHILD pid="+game.Id+" parent=0 createdFileTime="+game.StartTime.ToUniversalTime().ToFileTimeUtc()+" image="+Path.Combine(clientRoot,"DNF.exe")+" client=True\n"+
+                        "fixture MUSIC_ABSOLUTE_PATH_READY pid="+game.Id+" ready\nfixture NPK_ABSOLUTE_PATH_READY pid="+game.Id+" ready\nfixture RESOURCE_STARTUP_READY clients=1 ready\n");
+                }
             }
             return 0;
         }
@@ -84,12 +99,17 @@ public static class ReleaseFixture {
         string stop=Path.Combine(runtime,"stop.request");
         if(args.Contains("--request-stop")){File.WriteAllText(stop,"stop");return 0;}
         if(File.Exists(stop))File.Delete(stop);
+        if(Path.GetFileName(Process.GetCurrentProcess().MainModule.FileName)=="DNF.exe") {
+            DateTime end=DateTime.UtcNow.AddSeconds(90);
+            while(!File.Exists(stop)&&DateTime.UtcNow<end)Thread.Sleep(50);
+            return 0;
+        }
         if(File.Exists(Path.Combine(root,"fail-server")))return 9;
         string run="";for(int i=0;i<args.Length-1;i++)if(args[i]=="--run-id")run=args[i+1];
         using(var p=Process.GetCurrentProcess())using(var sha=SHA256.Create()) {
             string host=Path.Combine(root,"Serve100.Host.dll");
             var row=new {RunId=run,ProcessId=p.Id,StartedUtcTicks=p.StartTime.ToUniversalTime().Ticks,HostPath=host,
-                HostSha256=BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(host))).Replace("-",""),LocalEntry=true,LocalGmCommands=!File.Exists(Path.Combine(root,"gm-off")),ChannelPort=7001,GamePort=10019};
+                HostSha256=BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(host))).Replace("-",""),LocalEntry=true,LocalGmCommands=!File.Exists(Path.Combine(root,"gm-off")),NativePartyNotices=true,ChannelPort=7001,GamePort=10019};
             File.WriteAllText(Path.Combine(runtime,"next-ready.json"),new JavaScriptSerializer().Serialize(row));
         }
         DateTime deadline=DateTime.UtcNow.AddSeconds(90);
@@ -99,6 +119,7 @@ public static class ReleaseFixture {
 }
 '@
     Add-Type -TypeDefinition $fixture -ReferencedAssemblies @('System.Core','System.Web.Extensions') -OutputAssembly (Join-Path $testRoot 'Serve100.Host.exe') -OutputType ConsoleApplication
+    Copy-Item -LiteralPath (Join-Path $testRoot 'Serve100.Host.exe') -Destination (Join-Path $client 'DNF.exe') -Force
     Copy-Item -LiteralPath (Join-Path $testRoot 'Serve100.Host.exe') -Destination (Join-Path $testRoot 'ClientTools/ResourceCompatibility/DNF100ResourceLauncher.exe')
     $pluginRoot=Join-Path $testRoot 'Plugins/QuickTest100'
     $pluginRelease=Join-Path $pluginRoot 'releases/test'
@@ -138,6 +159,7 @@ function Invoke-QuickTestPlugin {
     $entry=Join-Path $testRoot 'Start-Game.ps1'
     & $shell -NoProfile -STA -File $entry -Root $testRoot -ClientDirectory $client -CheckOnly -NonInteractive
     Assert ($LASTEXITCODE -eq 0) 'Check-only failed'
+    Assert (![IO.File]::Exists((Join-Path $testRoot 'runtime/game-start.lock'))) 'Check-only left the startup lock file'
     Assert (![IO.File]::Exists((Join-Path $testRoot 'runtime/next-ready.json'))) 'Check-only started server'
     Assert (![IO.File]::Exists((Join-Path $testRoot 'plugin-loaded'))) 'Check-only loaded plugin'
     $lease=[IO.File]::Open((Join-Path $testRoot 'runtime/game-start.lock'),'OpenOrCreate','ReadWrite','None')
@@ -149,6 +171,7 @@ function Invoke-QuickTestPlugin {
     [IO.File]::WriteAllText((Join-Path $testRoot 'fail-check'),'fail')
     & $shell -NoProfile -STA -File $entry -Root $testRoot -ClientDirectory $client -CheckOnly -NonInteractive
     Assert ($LASTEXITCODE -ne 0) 'Rejected compatibility check reported success'
+    Assert (![IO.File]::Exists((Join-Path $testRoot 'runtime/game-start.lock'))) 'Failed startup left the startup lock file'
     Assert ([IO.File]::ReadAllText($config) -eq $before) 'Rejected compatibility check changed saved config'
     [IO.File]::Delete((Join-Path $testRoot 'fail-check'))
     & $shell -NoProfile -STA -File $entry -Root $testRoot -NonInteractive
@@ -156,10 +179,29 @@ function Invoke-QuickTestPlugin {
     $ready=Read-ReleaseJson (Join-Path $testRoot 'runtime/next-ready.json')
     $testServer=Get-ReleaseServer $ready $testRoot
     Assert ($null -ne $testServer) 'Current server identity was not recognized'
+    $firstSession=Read-ReleaseJson (Join-Path $testRoot 'runtime/game-session.json')
+    Assert ($firstSession.State -eq 'Watching') 'Exit watcher was not ready before startup completed'
+    $firstWatcher=Get-Process -Id $firstSession.WatcherProcessId
+    $null=$firstWatcher.Handle
+    Assert (![IO.File]::Exists((Join-Path $testRoot 'runtime/game-start.lock'))) 'Successful startup left the startup lock file'
     Must-Fail {Wait-ReleaseReady $testRoot $testServer 'wrong-run-id' 1} 'Stale readiness was accepted'
     Assert ([IO.File]::Exists((Join-Path $testRoot 'client-launched'))) 'Client helper not invoked after readiness'
     Assert ([IO.File]::Exists((Join-Path $testRoot 'plugin-loaded'))) 'Plugin not dispatched after client startup'
     Assert ((Read-ReleaseJson (Join-Path $testRoot 'runtime/client-launch/runtime/config/instance.json')).client.localGmCommands -eq $true) 'Authorized GM bridge was not enabled'
+    $native=(Read-ReleaseJson (Join-Path $testRoot 'runtime/client-launch/runtime/config/instance.json')).client.nativePartyNotices
+    Assert ($native -is [bool] -and $native) 'Native party bridge must carry the verified boolean profile'
+    $readyPath=Join-Path $testRoot 'runtime/next-ready.json'
+    foreach($badProfile in @('missing','false','string')) {
+        $invalid=Read-ReleaseJson $readyPath
+        switch($badProfile) {
+            'missing' {$invalid.PSObject.Properties.Remove('NativePartyNotices')}
+            'false' {$invalid.NativePartyNotices=$false}
+            'string' {$invalid.NativePartyNotices='true'}
+        }
+        Save-ReleaseJson $readyPath $invalid
+        try {Must-Fail {Wait-ReleaseReady $testRoot $testServer $ready.RunId 5} ('Invalid native party profile accepted: '+$badProfile)}
+        finally {Save-ReleaseJson $readyPath $ready}
+    }
     $oldPid=$testServer.Id
     $foreignRoot=Join-Path $testRoot 'foreign'
     Assert ($null -eq (Get-ReleaseServer $ready $foreignRoot)) 'Foreign root accepted'
@@ -169,17 +211,45 @@ function Invoke-QuickTestPlugin {
     & $shell -NoProfile -STA -File $entry -Root $testRoot -NonInteractive
     Assert ($LASTEXITCODE -eq 0) 'Repeated orchestrated startup failed'
     Assert ((Read-ReleaseJson (Join-Path $testRoot 'runtime/client-launch/runtime/config/instance.json')).client.localGmCommands -eq $false) 'Disabled GM bridge was enabled'
+    Assert ((Read-ReleaseJson (Join-Path $testRoot 'runtime/client-launch/runtime/config/instance.json')).client.nativePartyNotices -eq $true) 'Restart lost the native party bridge'
     Assert ($testServer.HasExited) 'Previous server was not shut down before replacement'
+    try { Assert ($firstWatcher.WaitForExit(10000)) 'Previous exit watcher leaked after server replacement' }
+    finally {$firstWatcher.Dispose()}
     $testServer.Dispose();$testServer=$null
     $ready=Read-ReleaseJson (Join-Path $testRoot 'runtime/next-ready.json')
     Assert ($ready.ProcessId -ne $oldPid) 'Repeat launch reused the previous process'
+    $sessionPath=Join-Path $testRoot 'runtime/game-session.json'
+    $session=Read-ReleaseJson $sessionPath
+    $testServer=Get-ReleaseServer $ready $testRoot
+    $watcher=Get-Process -Id $session.WatcherProcessId
+    $null=$watcher.Handle
+    try {
+        Must-Fail {Invoke-ReleaseExitWatch $testRoot 'stale-run'} 'Stale watcher accepted another run'
+        $badSession=Read-ReleaseJson $sessionPath
+        $badSession.Game.ProcessId=$PID;$badSession.Game.CreatedFileTime=1
+        Save-ReleaseJson $sessionPath $badSession
+        try { Must-Fail {Invoke-ReleaseExitWatch $testRoot $ready.RunId} 'Wrong game identity accepted' }
+        finally { Save-ReleaseJson $sessionPath $session }
+        Assert (!$testServer.HasExited) 'Rejected watcher stopped the server'
+        # A real synthetic game exits on its own; the detached watcher must drain its server and exit.
+        [IO.File]::WriteAllText((Join-Path $testRoot 'client-process/runtime/stop.request'),'exit game')
+        Assert ($testServer.WaitForExit(15000)) 'Normal game exit left the server running'
+        Assert ($watcher.WaitForExit(10000)) 'Exit watcher did not finish after shutdown'
+        Assert ((Read-ReleaseJson $sessionPath).State -eq 'Stopped') 'Graceful stop not recorded'
+        Assert ((Read-ReleaseJson $sessionPath).GameExit.ExitCode -eq 0) 'Observed synthetic game exit code was not retained'
+        Assert ((Read-ReleaseJson $sessionPath).GameExit.Hex -eq '00000000') 'Game exit code hexadecimal value was not retained'
+        Assert (![IO.File]::Exists((Join-Path $testRoot 'runtime/game-start.lock'))) 'Game exit left the startup lock file'
+    } finally { $watcher.Dispose();$testServer.Dispose();$testServer=$null }
+    & $shell -NoProfile -STA -File $entry -Root $testRoot -NonInteractive
+    Assert ($LASTEXITCODE -eq 0) 'Startup after normal game exit failed'
+    $ready=Read-ReleaseJson (Join-Path $testRoot 'runtime/next-ready.json')
     function Get-ReleasePortOwners { [pscustomobject]@{OwningProcess=$PID} }
     Must-Fail {Stop-ReleaseBlockingServers} 'Unknown port owner was accepted'
     function Get-ReleasePortOwners { [pscustomobject]@{OwningProcess=$ready.ProcessId} }
     Stop-ReleaseBlockingServers
     Assert ($null -eq (Get-ReleaseServer $ready $testRoot)) 'Verified conflicting server was not stopped'
     Remove-Item Function:Get-ReleasePortOwners
-    Copy-Item -LiteralPath (Join-Path $testRoot 'Serve100.Host.exe') -Destination (Join-Path $client 'DNF.exe') -Force
+    Stop-ReleaseClient $client
     $fakeClient=Start-Process -FilePath (Join-Path $client 'DNF.exe') -ArgumentList ('--root '+(Quote-ReleaseArgument (Join-Path $testRoot 'client-process'))) -WindowStyle Hidden -PassThru
     try {
         $null=$fakeClient.Handle
@@ -192,9 +262,10 @@ function Invoke-QuickTestPlugin {
     & $shell -NoProfile -STA -File $entry -Root $testRoot -NonInteractive
     Assert ($LASTEXITCODE -ne 0) 'Server failure reported success'
     Assert ([IO.File]::ReadAllText((Join-Path $testRoot 'client-launched')) -eq $before) 'Client launched after server failure'
-    Write-Host ('PASS: Release selection, cancellation, validation, saved path, startup ordering, restart, identity and failure boundaries. Evidence: '+$testRoot)
+    Write-Host ('PASS: Release selection, cancellation, validation, startup ordering, normal game exit, lock cleanup, restart, watcher identity and failure boundaries. Evidence: '+$testRoot)
 } finally {
     if($testServer){$testServer.Dispose()}
     $ready=Read-ReleaseJson (Join-Path $testRoot 'runtime/next-ready.json')
     if($ready){Stop-ReleaseServer $testRoot $ready}
+    Stop-ReleaseClient $client
 }

@@ -58,7 +58,8 @@ public sealed partial class LocalCashAvatarCatalog
         var source=LocalPvfGiftItemTemplates.Parse(sourceId,false,definition,hash);
         var skeleton=LocalPvfGiftBoxCatalog.Parse(source,definition,(id,count,reason)=>new(id,count,null,reason));
         if(skeleton.SelectionCount<0)throw new InvalidDataException("Avatar selection requires explicit resource categories");
-        if(!skeleton.Materials.IsEmpty || skeleton.UsableFrom is not null || skeleton.Usage is not null || skeleton.MaximumLevel!=byte.MaxValue)
+        if(!skeleton.Materials.IsEmpty || skeleton.UsableFrom is not null || skeleton.Usage is not null || skeleton.MaximumLevel!=byte.MaxValue
+            || skeleton.SetEpicExchangeInstanceType || skeleton.SetDisjointInstanceType || skeleton.SetBanTransportStone)
             throw new InvalidDataException("Avatar source usage policy requires the complete generic gift command");
         var categories=ImmutableArray.CreateBuilder<LocalAvatarBoxCategory>();
         var templates=new Dictionary<(uint,uint),LocalAvatarBoxProduct>();

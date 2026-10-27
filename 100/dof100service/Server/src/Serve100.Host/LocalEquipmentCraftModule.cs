@@ -7,7 +7,7 @@ public static class LocalEquipmentCraftModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
-        foreach(ushort opcode in new ushort[]{80,430,272})
+        foreach(ushort opcode in new ushort[]{80,430,272,205})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode));
     }
     private sealed class Handler(ushort opcode) : IFrameHandler
@@ -16,7 +16,7 @@ public static class LocalEquipmentCraftModule
         {
             LocalEquipmentCraftCommand command;
             try{command=Parse(packet);}catch(ProtocolException ex)
-            {await Send(1,opcode,LocalEquipmentCraftPackets.Rejected());return new("LocalEquipmentCraftRejected",ex.Message);}
+            {await Send(1,opcode,LocalEquipmentCraftPackets.Rejected(Error()));return new("LocalEquipmentCraftRejected",ex.Message);}
             var effect=await context.Session.SubmitAsync(command,token);
             var outcome=effect.Outcome as LocalEquipmentCraftOutcome??throw new ProtocolException("Crafting owner omitted its result");
             await context.RecordResultAsync("LocalEquipmentCraft"+outcome.Status,System.Text.Json.JsonSerializer.Serialize(new
@@ -25,20 +25,28 @@ public static class LocalEquipmentCraftModule
                     Revision=outcome.Assets?.Revision,Result=outcome.Result,ClientUI="NOT_OBSERVED"}));
             if(outcome.LeaseLost)throw new ProtocolException("Equipment crafting account owner is retired");
             if(outcome.Result is not {} result || outcome.Assets is not {} assets)
-            {await Send(1,opcode,LocalEquipmentCraftPackets.Rejected());return new("LocalEquipmentCraftRejected",outcome.Reason);}
+            {await Send(1,opcode,LocalEquipmentCraftPackets.Rejected(Error()));return new("LocalEquipmentCraftRejected",outcome.Reason);}
             byte[] ack;
             if(opcode==80)
             {
                 var receipt=assets.Receipts[$"equipment-craft:{assets.CharacterId}:{assets.Revision}"];
-                ack=LocalEquipmentCraftPackets.Upgraded(new(command.Method==LocalEquipmentCraftMethod.Reinforce?(byte)0:(byte)1,
+                byte method=command.Method switch{LocalEquipmentCraftMethod.Reinforce=>(byte)0,
+                    LocalEquipmentCraftMethod.Amplify=>(byte)1,LocalEquipmentCraftMethod.Ticket=>command.RawMethod,_=>(byte)0};
+                ack=LocalEquipmentCraftPackets.Upgraded(new(method,
                     command.List,command.Slot,result.MaterialSlot,result.MaterialRemaining,-1,0,result.PreviousLevel,result.ResultCode,result.NewLevel)
                 {Rewards=result.ResultCode==3?receipt.Grants.Select(grant=>new LocalEquipmentUpgradeReward(checked((short)grant.Slot),grant.TemplateId,grant.Granted)).ToArray():[]});
+            }
+            else if(opcode==205)
+            {
+                var target=LocalItemRules.All(assets).SingleOrDefault(row=>row.Location==0 && row.Slot==command.Slot);
+                ack=LocalEquipmentCraftPackets.AmplifyBooked(command.RawMethod,result.MaterialSlot,result.MaterialRemaining,
+                    checked((short)command.Slot),target?.Attributes.AmplificationType??0,result.NewLevel);
             }
             else ack=opcode==430?LocalEquipmentCraftPackets.Forged(command.List,command.Slot,result.MaterialSlot,result.MaterialRemaining,
                 result.PreviousLevel,result.Succeeded,result.NewLevel):LocalEquipmentCraftPackets.BeadSucceeded(command.List,command.Slot);
             // Prepare every projection before sending; no post-commit retry may draw
             // another outcome or charge the click again if a socket write fails.
-            if(opcode==80)
+            if(opcode is 80 or 205)
             {
                 var before=outcome.BeforeAssets??throw new ProtocolException("Upgrade omitted its committed inventory input");
                 var oldRows=LocalItemRules.All(before).Where(row=>row.Location==0)
@@ -52,8 +60,8 @@ public static class LocalEquipmentCraftModule
                 {
                     var target=assets.Worn.SingleOrDefault(row=>row.Slot==command.Slot);
                     wornDelta=LocalAssetsPackets.OrdinaryWornUpdate(command.Slot,target is null?null:LocalAssetsModule.ItemView(target));
-                    actorDelta=LocalEntryPackets.Mode1(LocalEntryModule.View(outcome.Account.Selected!),true);
-                    if(command.Slot==12)appearanceDelta=LocalEntryPackets.Mode0(LocalEntryModule.View(outcome.Account.Selected!));
+                    actorDelta=LocalActorProjection.Mode1(context,LocalEntryModule.View(outcome.Account.Selected!),true);
+                    if(command.Slot==12)appearanceDelta=LocalActorProjection.Mode0(context,LocalEntryModule.View(outcome.Account.Selected!));
                 }
                 // ACK80 changes the existing native item. NOTI13 would destroy
                 // that object and invalidate the still-open upgrade window.
@@ -64,13 +72,16 @@ public static class LocalEquipmentCraftModule
                 return new("LocalEquipmentCrafted");
             }
             byte[] bag=LocalAssetsModule.BagPacket(assets),worn=LocalAssetsModule.WornPacket(assets);
-            byte[] actor=LocalEntryPackets.Mode1(LocalEntryModule.View(outcome.Account.Selected!),true);
-            byte[]? appearance=command.List==3 && command.Slot==12?LocalEntryPackets.Mode0(LocalEntryModule.View(outcome.Account.Selected!)):null;
+            byte[] actor=LocalActorProjection.Mode1(context,LocalEntryModule.View(outcome.Account.Selected!),true);
+            byte[]? appearance=command.List==3 && command.Slot==12?LocalActorProjection.Mode0(context,LocalEntryModule.View(outcome.Account.Selected!)):null;
             if(opcode!=272)await Send(1,opcode,ack);
             await Send(0,13,bag);await Send(0,14,worn);await Send(0,2,actor);
             if(appearance is not null)await Send(0,2,appearance);
             if(opcode==272)await Send(1,opcode,ack);
             return new("LocalEquipmentCrafted");
+            // Native205 reports the shared inventory rejection code; the other
+            // crafting paths keep their reference error.
+            ushort Error()=>opcode==LocalEquipmentCraftPackets.AmplifyBookOpcode?(ushort)17:(ushort)19;
             ValueTask Send(byte @class,ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,@class,op,packet.Sequence,body),token);
         }
         private LocalEquipmentCraftCommand Parse(WirePacket packet)
@@ -78,9 +89,16 @@ public static class LocalEquipmentCraftModule
             if(opcode==80)
             {
                 var r=LocalEquipmentCraftPackets.ReadUpgrade(packet.Body);
-                if(r.Method>1)throw new ProtocolException("Advanced upgrade method is not supported");
-                return new(packet.Sequence,r.Method==0?LocalEquipmentCraftMethod.Reinforce:LocalEquipmentCraftMethod.Amplify,
-                    r.List,r.Slot,r.TemplateId,r.MaterialSlot,r.ProtectionSlot,r.Npc,r.NpcMaterialSlot,DisplayName:r.DisplayName);
+                var method=r.Method switch{0=>LocalEquipmentCraftMethod.Reinforce,1=>LocalEquipmentCraftMethod.Amplify,
+                    _=>LocalEquipmentCraftMethod.Ticket};
+                return new(packet.Sequence,method,r.List,r.Slot,r.TemplateId,r.MaterialSlot,r.ProtectionSlot,r.Npc,r.NpcMaterialSlot,
+                    DisplayName:r.DisplayName){RawMethod=r.Method};
+            }
+            if(opcode==205)
+            {
+                var r=LocalEquipmentCraftPackets.ReadAmplifyBook(packet.Body);
+                return new(packet.Sequence,LocalEquipmentCraftMethod.Ticket,0,checked((ushort)r.TargetSlot),checked((uint)r.TargetItemId),r.BookSlot,
+                    Selection:r.SelectedOption,DisplayName:r.DisplayName){RawMethod=r.Action,BookAction=r.Action};
             }
             if(opcode==430)
             {

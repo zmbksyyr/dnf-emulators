@@ -1238,12 +1238,14 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         // Prepared farming dungeons place level135 actors. The resource window is35 down /
         // 3 up and therefore includes grade100 equipment; do not clamp actors
         // to the player's cap or invent a different equipment pool.
-        if(levels.IsEmpty || levels.Any(level=>level<MinimumPoolLevel||level>MaximumPoolLevel&&level!=135))
+        if(levels.IsEmpty || levels.Any(level=>level<MinimumPoolLevel||level>MaximumPoolLevel&&level is not (134 or 135)))
             throw new InvalidDataException("The finite compatibility pool requires explicit expansion for this monster level");
         if(definitions.Any(d=>!LocalFarmingDungeonRules.Supported(d.Id)
             &&!(d.Id==LocalWisdomRules.Dungeon&&d.EntryTicketCount>0&&d.HellDungeon&&d.DisableClearReward)
             &&LocalDungeonNavigation.OrderedRooms(d).Any(r=>r.Monsters.Any(m=>m.Level==135))))
             throw new InvalidDataException("Level135 ground rewards require a prepared farming dungeon");
+        if(definitions.Any(d=>!LocalStormLaneRules.Supported(d.Id)&&LocalDungeonNavigation.OrderedRooms(d).Any(r=>r.Monsters.Any(m=>m.Level==134))))
+            throw new InvalidDataException("Level134 ground rewards require a prepared Storm Lane dungeon");
         return levels;
     }
     private static bool HashValid(string hash)=>hash is {Length:64} && hash.All(Uri.IsHexDigit);

@@ -8,7 +8,11 @@ public sealed record LocalCreatureView(uint TemplateId,uint NativeSerial,string 
     byte ModeFlag,byte Evolution,byte EvolutionProgress,byte TailFlag,bool TownDisplay=false,byte[]? Core119=null,int RemainingSeconds=-1);
 public sealed record LocalSpecialItemView(ushort Slot,uint TemplateId,uint QualitySeed,ushort Durability,byte[] Core153,
     LocalAvatarWireDetail? Avatar=null,LocalCreatureView? Pet=null,byte Reinforcement=0,byte Forge=0,byte AmplificationType=0,
-    ushort AmplificationValue=0,byte Binding=0);
+    ushort AmplificationValue=0,byte Binding=0)
+{
+    // Avatar Core+6 is lifetime, not equipment quality. Zero means permanent.
+    public int AvatarLifetimeSeconds {get;init;}
+}
 
 /// <summary>Avatar suffixes and creature details have separate native readers; the common row alone is insufficient.</summary>
 public static class LocalSpecialAssetsPackets
@@ -21,7 +25,9 @@ public static class LocalSpecialAssetsPackets
             throw new ProtocolException("Special row lacks its complete supported core");
         var raw=item.Core153.AsSpan(0,119).ToArray();BinaryPrimitives.WriteUInt16LittleEndian(raw,item.Slot);
         BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(2),item.TemplateId);
-        BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(6),item.Pet?.NativeSerial??item.QualitySeed);
+        if(item.Avatar is not null)
+            BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(6),item.AvatarLifetimeSeconds);
+        else BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(6),item.Pet?.NativeSerial??item.QualitySeed);
         if(item.Pet is not null)
         {if(item.Pet.NativeSerial==0 || item.Pet.TemplateId!=item.TemplateId)throw new ProtocolException("Pet core and serial detail disagree");
             // 038F3340 -> 03AEA491 -> 03ABD1F0: remaining seconds, not the serial. -1 is permanent.
@@ -69,16 +75,20 @@ public static class LocalSpecialAssetsPackets
     }
     // NOTI14 034185BF requires the existing object created by Mode1/3 before refreshing slot26.
     // NOTI105 updates serial details but cannot populate the worn inventory endpoint.
-    public static byte[] PetWorn(LocalSpecialItemView? pet)
+    public static byte[] PetWorn(LocalSpecialItemView? pet,LocalSpecialItemView? skin=null,bool includeSkin=false)
     {
         if(pet is not null && (pet.Slot!=26 || pet.Pet is null || pet.Avatar is not null))
             throw new ProtocolException("Worn creature must own slot26 and its serial detail");
-        return new PacketWriter(122).U8(3).U16(1).Raw(pet is null?Empty(26):Core(pet)).Bytes();
+        if(skin is not null && (skin.Slot!=33 || skin.Pet is null || skin.Avatar is not null))
+            throw new ProtocolException("Pet skin must own slot33 and its serial detail");
+        includeSkin|=skin is not null;
+        var writer=new PacketWriter(241).U8(3).U16(includeSkin?(ushort)2:(ushort)1).Raw(pet is null?Empty(26):Core(pet));
+        if(includeSkin)writer.Raw(skin is null?Empty(33):Core(skin));return writer.Bytes();
     }
     // Pinned100 33F6E90 consumes the independent serial and all pet fields. The serial is not a Guid hash or quality seed.
     public static byte[] Creatures(IReadOnlyList<LocalCreatureView> pets)
     {
-        if(pets.Count>161 || pets.Any(p=>p.NativeSerial==0 || p.Level is <1 or >100 || p.Satiety>100 || p.ModeFlag>1 || p.TailFlag>1)
+        if(pets.Count>162 || pets.Any(p=>p.NativeSerial==0 || p.Level is <1 or >100 || p.Satiety>100 || p.ModeFlag>1 || p.TailFlag>1)
             || pets.Select(p=>p.NativeSerial).Distinct().Count()!=pets.Count)throw new ProtocolException("Creature serial/detail fields are invalid");
         var w=new PacketWriter(10000).U8((byte)pets.Count);foreach(var p in pets.OrderBy(p=>p.NativeSerial))
         {
@@ -87,6 +97,12 @@ public static class LocalSpecialAssetsPackets
             w.U8(p.Level).Block(name).U8(p.TailFlag);
         }
         return w.Bytes();
+    }
+    // NOTI103, 033D5400: native serial U32, absolute satiety U32.
+    public static byte[] Satiety(uint serial,byte value)
+    {
+        if(serial==0||value>100)throw new ProtocolException("Invalid creature state notification");
+        return new PacketWriter(8).U32(serial).U32(value).Bytes();
     }
     private static byte[] Empty(ushort slot){byte[] row=new byte[119];BinaryPrimitives.WriteUInt16LittleEndian(row,slot);BinaryPrimitives.WriteUInt32LittleEndian(row.AsSpan(2),uint.MaxValue);return row;}
 }

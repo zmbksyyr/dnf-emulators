@@ -43,7 +43,7 @@ public static class LocalRandomBoxRules
             if(!LocalItemRules.SameBoxSourceTemplate(row.Template,template)||row.Count<request.Count
                 ||!LocalItemRules.OrdinaryNew(row)||row.Attributes.Locked
                 ||row.Attributes.ExpiresAt is {} end&&end<=now.ToUnixTimeSeconds()
-                ||slot<template.FirstBagSlot||slot>LocalItemRules.BagLastSlot(row,before)
+                ||!LocalItemQuickSlots.OpenInventory(row,before)
                 ||character.Level<template.MinimumLevel||character.Job>=16||(template.UsableJobs&(1<<character.Job))==0)
                 throw new InvalidDataException("Random-box source or key quantity, instance or character qualification is unavailable");
             return row;

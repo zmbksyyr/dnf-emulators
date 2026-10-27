@@ -6,6 +6,19 @@ namespace Serve100.Infrastructure.Resources;
 
 internal sealed partial class TownRouteCatalog
 {
+    public bool AllowsMovement(LocalCharacter character,LocalTownPoint point)
+    {
+        if(!LocalTownRules.SameArea(LocalTownRules.Point(character),point))return false;
+        var snapshot=Current();var key=new AreaKey(point.Town,point.Area);
+        if(Position(snapshot,key,character.Level,point.X,point.Y,character))return true;
+        // Completing 6423 closes admission, not movement in the saved episode.
+        // Retain every other resource condition and signed coordinate bound.
+        return key==new AreaKey(82,0) && character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)6423)>0
+            && point.X<=short.MaxValue && point.Y<=short.MaxValue && snapshot.Areas.TryGetValue(key,out var area)
+            && area.Permission.Except.SequenceEqual(new ushort[]{6423})
+            && (area.Permission with {Except=[]}).Allows(character.Level,character)
+            && EffectiveMaps(snapshot,area,character).All(path=>snapshot.Maps.ContainsKey(path));
+    }
     private sealed record NpcWarp(AreaKey Source,AreaKey Target,uint SourceNpc,uint TargetNpc,
         ushort SourceX,ushort SourceY,LocalTownPoint Destination,bool Entering);
     private static ImmutableArray<NpcWarp> ReadNpcWarps(IReadOnlyDictionary<AreaKey,Area> areas,
@@ -52,7 +65,13 @@ internal sealed partial class TownRouteCatalog
     {
         var snapshot=Current();
         var warp=snapshot.NpcWarps.SingleOrDefault(w=>w.TargetNpc==targetNpcId && w.Source==new AreaKey(from.Town,from.Area));
-        if(warp is null || to!=warp.Destination || from.Direction>7 || from.X>short.MaxValue || from.Y>short.MaxValue
+        // Observed native NPC352 return uses657/254, whereas this resource's
+        // map placement657/212 yields the independently supported657/242.
+        // Admit only this exact route and resource geometry, never a Y range.
+        bool nativeReturn=warp is {Entering:false,SourceX:383,SourceY:210}
+            && warp.TargetNpc==352 && warp.Destination==new LocalTownPoint(22,4,657,242,5)
+            && warp.Source==new AreaKey(82,0) && to==new LocalTownPoint(22,4,657,254,5);
+        if(warp is null || to!=warp.Destination && !nativeReturn || from.Direction>7 || from.X>short.MaxValue || from.Y>short.MaxValue
             || character.Town!=from.Town || character.Area!=from.Area
             || !Position(snapshot,warp.Target,character.Level,to.X,to.Y,character))return false;
         bool Cleared(ushort id)=>character.Gameplay.Quests.Cleared.GetValueOrDefault(id)>0;
@@ -66,7 +85,7 @@ internal sealed partial class TownRouteCatalog
         // After 6423 the episode area no longer admits entry. Its explicitly
         // declared return NPC remains usable to leave the persisted scene.
         return Present(warp.Source,warp.SourceNpc,warp.SourceX,warp.SourceY)
-            && Present(warp.Target,warp.TargetNpc,to.X,(ushort)(to.Y-30));
+            && Present(warp.Target,warp.TargetNpc,warp.Destination.X,(ushort)(warp.Destination.Y-30));
         bool Present(AreaKey key,uint npc,ushort x,ushort y)=>snapshot.Areas.TryGetValue(key,out var area)
             && EffectiveMaps(snapshot,area,character).All(path=>snapshot.Maps.TryGetValue(path,out var map)
                 && map.Npcs.Any(n=>n.Id==npc && n.X==x && n.Y==y));

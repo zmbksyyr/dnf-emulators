@@ -194,6 +194,8 @@ public static class LocalDungeonDropRules
         string deathKey=passive?LocalDungeonCombatRules.PassiveKey(run,room,actor):LocalDungeonCombatRules.DeathKey(run,room,actor);
         return selected.Select((reward,index)=>
         {
+            if(run.Definition?.Id==LocalWisdomRules.Dungeon&&reward.Template is {TemplateId:490020105,WeeklyDeletionDay:4} template)
+                reward=reward with {ExpiresAt=reward.ExpiresAt??LocalGiftBoxRules.Grant(template,reward.ItemCount,now??DateTimeOffset.UtcNow).Attributes.ExpiresAt};
             ValidateReward(reward);
             return new LocalDungeonGroundDrop(ObjectKey(actor,index),room.X,room.Y,actor,ownerActorKey,deathKey,reward)
                 {SceneSlot=checked((ushort)(run.NextGroundSlot+index))};
@@ -310,8 +312,14 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
         if(!run.InitializedRooms.Contains((room.X,room.Y)))return Reject("The pickup room was not confirmed loaded");
         try
         {
-            // This read also fences a stale durable owner, epoch or current revision before any replay.
-            assets=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();
+            string key=LocalDungeonDropRules.PickupKey(run,room,pickup.ObjectKey);
+            // A first pickup may plan from the current owner's immutable
+            // snapshot. PrepareGameplayChange revalidates the durable owner,
+            // revision and complete assets before granting anything. Replays
+            // and absent objects still read the actual committed state first.
+            if(assets is null||!assets.Current(account)||!run.GroundDrops.ContainsKey(pickup.ObjectKey)||assets.Receipts.ContainsKey(key))
+                assets=await store.ReadAssetsAsync(account,token);
+            token.ThrowIfCancellationRequested();
             LocalAssetsRules.Validate(assets,account);
             ushort actor=checked((ushort)(pickup.ObjectKey>>16));
             var source=LocalDungeonDropRules.ReadCommittedGroundOrigin(account,assets,run,room,actor);

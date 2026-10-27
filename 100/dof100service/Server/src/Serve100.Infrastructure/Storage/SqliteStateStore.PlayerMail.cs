@@ -34,7 +34,7 @@ public sealed partial class SqliteStateStore : ILocalPlayerMailStore
             || verified.MailId!=plan.MailId || verified.Fee!=plan.Fee)
             throw new InvalidDataException("Player mail qualification changed before the shared commit");
     }
-    private static async Task SavePlayerMailRecipient(SqliteConnection db,SqliteTransaction transaction,
+    private async Task SavePlayerMailRecipient(SqliteConnection db,SqliteTransaction transaction,
         LocalAccountSnapshot expected,long previousRevision,LocalCharacter recipient,CancellationToken token)
     {
         using var update=db.CreateCommand();update.Transaction=transaction;
@@ -44,7 +44,7 @@ public sealed partial class SqliteStateStore : ILocalPlayerMailStore
             AND EXISTS(SELECT 1 FROM local_entry_accounts WHERE account='local' AND owner=$owner AND epoch=$epoch
                 AND phase=$phase AND selected_id=$sender AND asset_revision=$assetRevision AND cera=$oldCera);
             """;
-        update.Parameters.AddWithValue("$nextRevision",recipient.Revision);update.Parameters.AddWithValue("$gameplay",JsonSerializer.Serialize(recipient.Gameplay));
+        update.Parameters.AddWithValue("$nextRevision",recipient.Revision);update.Parameters.AddWithValue("$gameplay",await SerializeGameplayAsync(db,transaction,recipient.Id,recipient.Gameplay,token));
         update.Parameters.AddWithValue("$recipient",recipient.Id);update.Parameters.AddWithValue("$revision",previousRevision);
         update.Parameters.AddWithValue("$sender",expected.Selected!.Id);update.Parameters.AddWithValue("$assetRevision",expected.AssetRevision);
         update.Parameters.AddWithValue("$oldCera",expected.Cera);LocalExpected(update,expected);
