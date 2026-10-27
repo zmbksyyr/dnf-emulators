@@ -341,6 +341,7 @@ public sealed class PvfResourceProvider : IResourceProvider
             _texts.Dispose();
             _commerceTexts.Dispose();
             _fateAbilityText.Dispose();
+            _textDiskCache?.Dispose();
             PvfArchive? archive;
             lock (_gate) archive = _archive;
             archive?.DrainChunkReads();
