@@ -34,15 +34,17 @@ public static class LocalAvatarAbilityChangeModule
                 if(outcome.Account.Selected is not {} character||outcome.Assets is not {} assets)
                     throw new ProtocolException("Avatar ability omitted its committed character or inventory");
                 LocalAssetsRules.Validate(assets,outcome.Account);
+                // ACK451's result dialog retains the existing avatar object.
+                // Replace that container before the callback obtains its pointer.
+                bodies.Add((0,13,LocalSpecialAssetsPackets.AvatarBag(character.Gameplay.SpecialAssets.Items.Where(x=>x.Location==1)
+                    .Select(LocalSpecialAssetsModule.ItemView).ToArray(),character.Gameplay.SpecialAssets.AvatarExpansion)));
                 bodies.Add((1,451,outcome.Result==LocalAvatarAbilityChangeStatus.Used
                     ?LocalAvatarAbilityChangePackets.Accepted(request.Avatar,request.Ability):LocalAvatarAbilityChangePackets.Rejected()));
                 bodies.Add((0,13,LocalAssetsModule.BagPacket(assets)));
-                bodies.Add((0,13,LocalSpecialAssetsPackets.AvatarBag(character.Gameplay.SpecialAssets.Items.Where(x=>x.Location==1)
-                    .Select(LocalSpecialAssetsModule.ItemView).ToArray(),character.Gameplay.SpecialAssets.AvatarExpansion)));
             }
             else bodies.Add((1,451,LocalAvatarAbilityChangePackets.Rejected()));
-            // The native ACK changes the existing avatar object. Publish the
-            // replacement containers afterwards; replay must not run it twice.
+            // Correct the source box count after the callback; never replace the
+            // avatar container after its result dialog has retained the target.
             var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);
             await context.RecordResultAsync("LocalAvatarAbilityChange"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new

@@ -29,7 +29,7 @@ internal static class AvatarAbilityChangeTests
         yield return("Avatar ability change preserves complete detail and rejects stale identity locked same skill choices",Rules);
         yield return("Avatar ability advanced rare artifact learned skill options preserve job and source grade eligibility",SkillChoices);
         yield return("Avatar ability change atomic debit core rollback forgery replay stale owner and reconnect",Storage);
-        yield return("Avatar ability451 actual Host handler prepares newly owned targets and ACK precedes both bags",()=>Handler());
+        yield return("Avatar ability451 result retains target identity with avatar refresh before ACK and source bag after",()=>Handler());
         yield return("Avatar ability451 learned skill handler debits once and persists selected core",()=>Handler(true));
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
@@ -168,12 +168,16 @@ internal static class AvatarAbilityChangeTests
         body[^1]=ability;
         var packet=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,451,451,body),TransportKind.Game,PacketDirection.ClientToServer);
         await handler.HandleAsync(packet,context,default);
-        Check.True(frames.Select(x=>(x.Class,x.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,451),(0,13),(0,13)}));
-        Check.Bytes([1,0,0,ability],frames[0].Body);Check.Equal(1,prepares);Check.Equal((byte)0,frames[1].Body[0]);Check.Equal((byte)1,frames[2].Body[0]);
+        Check.True(frames.Select(x=>(x.Class,x.Opcode)).SequenceEqual(new (byte,ushort)[]{(0,13),(1,451),(0,13)}));
+        Check.Equal((byte)1,frames[0].Body[0]);Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(frames[0].Body.AsSpan(3)));
+        Check.Equal((ushort)0,BinaryPrimitives.ReadUInt16LittleEndian(frames[0].Body.AsSpan(5)));
+        Check.Equal(100u,BinaryPrimitives.ReadUInt32LittleEndian(frames[0].Body.AsSpan(7)));
+        Check.Equal((ushort)ability,BinaryPrimitives.ReadUInt16LittleEndian(frames[0].Body.AsSpan(16)));
+        Check.Bytes([1,0,0,ability],frames[1].Body);Check.Equal(1,prepares);Check.Equal((byte)0,frames[2].Body[0]);
         Check.Equal(2u,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Count);
         Check.Equal((ushort)ability,Avatar(owner.Snapshot.Get<LocalAccountSnapshot>()!).Attributes.Durability);
         string facts=f.Facts();frames.Clear();await handler.HandleAsync(packet,context,default);
-        Check.Bytes([0],frames[0].Body);Check.Equal(3,frames.Count);Check.Equal(facts,f.Facts());
+        Check.Equal((byte)1,frames[0].Body[0]);Check.Bytes([0],frames[1].Body);Check.Equal((byte)0,frames[2].Body[0]);Check.Equal(3,frames.Count);Check.Equal(facts,f.Facts());
         Check.Equal(2u,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Count);
         frames.Clear();int beforeForged=prepares;body[2]++;
         var forged=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,451,452,body),TransportKind.Game,PacketDirection.ClientToServer);

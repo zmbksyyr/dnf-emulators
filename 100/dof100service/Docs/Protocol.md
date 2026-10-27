@@ -250,6 +250,12 @@ S2C/Game/class1/opcode507成功体8字节：result=1:U8、slot:U16、list=0:U8�
 
 507→23→24→真实35是复用匹配消费者及既有恢复屏障的服务端方案，未取得原版服务器的完整通讯器抓包。独立协议向量和Host用例见[MainlineCommunicatorTests](../Server/tests/Serve100.Tests/MainlineCommunicatorTests.cs)；客户端UI为NOT_OBSERVED，实际使用及会面由用户验收。
 
+## 装扮属性调整451与成功提示
+
+ACK451成功沿用`01 / avatarSlot U16 / ability U8`，失败外壳为`00`。匹配C1B772AC客户端、ImageBase0x140000000的只读text快照中，03879611读取U16、0387961F读取U8，0387962F通过03B22830取得目标装扮对象；03879651调用03AFE8D0应用选项，随后03879686把该对象指针置入R8，03879689..03879695以消息0x136交给完成弹窗。该回调依赖当前容器中的实际对象，不能在其后再全量重建装扮栏。
+
+本服在确定提交后先发包含已提交能力与完整详情的N13/list1，再发ACK451，最后N13/list0校正调整箱数量。重放同样先同步装扮、回失败外壳、再同步普通背包，不再次成功扣箱。包体和Core11含义不变，不修改模板／克隆外观或存档结构。原始字节及Capstone5.0.7有界反汇编保存在本机研究目录；未取得新的REA/Ghidra结果，静态对象引用与自动包序验证不代表实际游戏UI通过。
+
 ## 装扮属性自选礼盒160
 
 匹配客户端及哈希同上，以下为RVA。发送038B912A..038B9415经04FB2AA0/U16、04FB26C0/U32和04FB2680/U8写入本页160自选形状：ID数量由PVF类别决定，属性行独立带M计数。本服通用parser按N/M及资源完整校验，九件套专门适配器[LocalAvatarBoxPackets](../Server/src/Serve100.Protocol/LocalAvatarBoxPackets.cs)仍仅接受N=M=9、每个属性ID与所选模板对应、extraCount0的91B向量。2026-10-15两次实际请求与该九件形状一致；泛化其它N/M的原生依据是变长发送循环，不能称所有资源均已实机触发。
