@@ -327,7 +327,7 @@ internal static class ResourceCacheTests
         return Task.CompletedTask;
     }
 
-    private static string Write(string label, params (string Path, byte[] Body, int Type)[] entries)
+    internal static string Write(string label, params (string Path, byte[] Body, int Type)[] entries)
     {
         string file = Path.Combine(Program.Work, label + ".pvf");
         File.WriteAllBytes(file, Archive(entries));

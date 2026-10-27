@@ -398,13 +398,18 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             materialized=materialized with {Revision=revision,LastMove=next.LastMove,
                 AccountRevision=shared?checked(before.AccountRevision+1):before.AccountRevision,
                 Receipts=materialized.Receipts.SetItems(materialized.Receipts.Where(p=>!before.Receipts.ContainsKey(p.Key))
-                    .Select(p=>new KeyValuePair<string,LocalRewardReceipt>(p.Key,p.Value with {Revision=revision,Grants=LocalAssetMutations.Granted(before,materialized)})))};
+                    .Select(p=>new KeyValuePair<string,LocalRewardReceipt>(p.Key,p.Value with
+                    {Revision=revision,Grants=p.Value.MetadataOnly?[]:LocalAssetMutations.Granted(before,materialized)})))};
             materialized=materialized with {Exchange=LocalFateExchangeRules.Materialize(before,next,materialized),PendingExchange=null};
             battlePassCombat?.ValidateMaterialized(current,actual,materialized);
             var character=nextCharacter with {Revision=revision,Gameplay=nextCharacter.Gameplay.MaterializePendingAssets(Allocate)
                 .MaterializeSpecialAssets(Allocate,AllocatePetSerial)};
             if(!LocalSpecialAssetsRules.MatchesSpecialMaterialization(nextCharacter.Gameplay,character.Gameplay))
                 throw new InvalidDataException("Prepared special assets differ from their complete frozen plan");
+            materialized=materialized with {Receipts=materialized.Receipts.SetItems(materialized.Receipts
+                .Where(p=>!before.Receipts.ContainsKey(p.Key)&&!p.Value.SpecialGrants.IsDefault)
+                .Select(p=>new KeyValuePair<string,LocalRewardReceipt>(p.Key,p.Value with
+                {SpecialGrants=LocalSpecialReceiptRules.Materialize(p.Value.SpecialGrants,nextCharacter.Gameplay,character.Gameplay)})))};
             var proposed=LocalAssetsRules.ProposedGameplayAccount(expected,before,character,materialized);
             LocalCharacter? mailRecipient=null;
             if(playerMail is not null)

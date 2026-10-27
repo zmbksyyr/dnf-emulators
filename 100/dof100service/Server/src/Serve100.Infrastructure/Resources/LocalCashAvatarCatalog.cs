@@ -98,7 +98,10 @@ public sealed partial class LocalCashAvatarCatalog : ILocalCashAvatarCatalog
         if(Regex.IsMatch(equipment,@"(?im)^\[(?:daily delete item|weekly delete item|monthly delete item)\][ \t]*\r?$"))
             throw new InvalidDataException("Cash avatar has an additional deletion calendar");
         string typeRows=CommerceResourceTexts.Block(equipment,"avatar type select");
-        var prices=Regex.Matches(typeRows,@"\G\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)(?:\s+`\[[^\]]+\]`)*",
+        // Parse one physical row at a time. Using \G here makes the runtime's
+        // regex cache walk the entire PVF block and can fault on large native
+        // resource strings during host startup.
+        var prices=Regex.Matches(typeRows,@"(?m)^[ \t]*(\d+)[ \t]+(\d+)[ \t]+(\d+)[ \t]+(\d+)[ \t]+(\d+)[ \t]+(\d+)[ \t]+(\d+)(?:[ \t]+`\[[^\]]+\]`)*",
             RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
         RequireConsumed(typeRows,prices,"price models");
         if(model is not (1 or 2 or 3)||prices.Count<model)throw new InvalidDataException("Cash avatar creation model is absent");

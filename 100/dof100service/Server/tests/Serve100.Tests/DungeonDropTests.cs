@@ -8,14 +8,19 @@ using Serve100.Infrastructure.Storage;
 namespace Serve100.Tests;
 
 // Synthetic qualifications and independent SQLite files; no player database, PVF or client is used.
-internal static class DungeonDropTests
+internal static partial class DungeonDropTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Dungeon ground pickup commits equipment UID gold and complete permanent receipts once",PickupAndReceipt);
+        yield return("Dungeon sealed equipment survives ground pickup rollback and durable replay",SealedAcquisition);
         yield return("Dungeon pickup refuses stale room owner capacity and source replacement and rolls SQL back",RefusalsAndRollback);
         yield return("Dungeon pickup requires hex rule provenance and intact committed ground qualification",QualificationReceipt);
         yield return("Dungeon actual committed pickup with lost COMMIT result retires owner and restores once",UnknownCommit);
+        yield return("Dungeon timed selections freeze calendar and relative deadlines without reroll",TimedDeadlines);
+        yield return("Dungeon timed pickup preserves expiry across rollback replay and durable reload",TimedPickup);
+        yield return("Dungeon artifact pickup preserves complete special identity receipt rollback capacity and replay after move",ArtifactPickup);
+        yield return("Dungeon artifact unknown commit retires owner and restores the one committed special grant",ArtifactUnknownCommit);
     }
     private static LocalItemTemplate Weapon=>new(120,LocalItemKind.Weapon,9,64,12,1,45,1,1,new string('A',64));
     private static readonly LocalDungeonDropReward Equipment=new(0,Weapon,345678901,45);
@@ -41,9 +46,17 @@ internal static class DungeonDropTests
         Check.True(effect.Prepared is null);
         Check.Equal(LocalDungeonPickupStatus.Rejected,((LocalDungeonPickupOutcome)effect.Outcome!).Result);
     }
-    private static async Task PickupAndReceipt()
+    private static Task PickupAndReceipt()=>PickupAndReceipt(false);
+    private static async Task SealedAcquisition()
     {
-        var fixture=await Fixture.Create("receipt",[Equipment,Gold]);
+        await PickupAndReceipt(true);
+        await RefusalsAndRollback(true);
+    }
+    private static LocalDungeonDropReward EquipmentReward(bool sealedItem)=>sealedItem
+        ?Equipment with {Template=Weapon with {PvfGiftItem=true,InitialSealed=true}}:Equipment;
+    private static async Task PickupAndReceipt(bool sealedItem)
+    {
+        var fixture=await Fixture.Create("receipt",[EquipmentReward(sealedItem),Gold]);
         var equipment=fixture.Run.GroundDrops.Values.Single(drop=>drop.Reward.Template is not null);
         var gold=fixture.Run.GroundDrops.Values.Single(drop=>drop.Reward.Template is null);
         var command=Pickup(equipment.ObjectKey);var before=fixture.Assets;
@@ -57,6 +70,12 @@ internal static class DungeonDropTests
             Check.True(effect.Prepared.Commit() is null);fixture.Apply(proposed);
         }
         var weapon=fixture.Assets.Weapons.Single();var uid=weapon.Weapon.InstanceId;
+        var acquired=LocalItemRules.All(fixture.Assets).Single();
+        Check.Equal(sealedItem,acquired.Template.InitialSealed);
+        Check.Equal(sealedItem?(byte)1:(byte)0,acquired.Attributes.Binding);
+        Check.Equal(acquired.Attributes.Binding,acquired.Raw119[13]);
+        Check.True(acquired.Attributes.MagicSeal is null&&acquired.Raw119.Skip(0x47).Take(16).All(value=>value==0));
+        Check.Equal(acquired.Attributes.Binding,Serve100.Host.LocalDungeonDropsModule.Wire(equipment).Binding);
         Check.Equal(345678901U,weapon.Weapon.QualitySeed);Check.Equal((ushort)45,weapon.Weapon.Durability);
         Check.Equal((ushort)9,weapon.Slot);Check.Equal(1L,Scalar(fixture.File,"SELECT COUNT(*) FROM local_weapon_assets WHERE location=0 AND slot=9 AND quality_seed=345678901 AND durability=45"));
         Check.True(!fixture.Run.GroundDrops.ContainsKey(equipment.ObjectKey));Check.True(fixture.Run.GroundDrops.ContainsKey(gold.ObjectKey));
@@ -77,13 +96,15 @@ internal static class DungeonDropTests
         Rejected(await fixture.Execute(command with {CompleteBody=changed.ToImmutableArray()}));
         var durable=await fixture.Store.ReadLocalEntryAsync(fixture.Account.OwnerGuid,fixture.Account.Epoch,default);
         var durableAssets=await fixture.Store.ReadAssetsAsync(durable,default);
+        Check.True(LocalItemRules.Same(acquired,LocalItemRules.All(durableAssets).Single()));
         Check.Equal(revision,durable.Selected!.Revision);Check.Equal(uid,durableAssets.Weapons.Single().Weapon.InstanceId);
         Check.Equal(17L,durableAssets.Gold);Check.Equal(receipt.Input,durableAssets.Receipts[key].Input);
         Check.Equal(receipt.Result,durableAssets.Receipts[key].Result);
     }
-    private static async Task RefusalsAndRollback()
+    private static Task RefusalsAndRollback()=>RefusalsAndRollback(false);
+    private static async Task RefusalsAndRollback(bool sealedItem)
     {
-        var fixture=await Fixture.Create("rollback",[Equipment,Gold]);
+        var fixture=await Fixture.Create("rollback",[EquipmentReward(sealedItem),Gold]);
         var equipment=fixture.Run.GroundDrops.Values.Single(drop=>drop.Reward.Template is not null);
         var gold=fixture.Run.GroundDrops.Values.Single(drop=>drop.Reward.Template is null);
         var command=Pickup(equipment.ObjectKey);
@@ -149,7 +170,7 @@ internal static class DungeonDropTests
             command.ExecuteNonQuery();
         }
         var stack=new LocalItemTemplate(121,LocalItemKind.Stackable,65,120,ushort.MaxValue,100,0,1,1,new('A',64));
-        Check.Throws<InvalidDataException>(()=>LocalDungeonDropRules.ValidateReward(new(0,stack)));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonDropRules.ValidateReward(new(1,stack)));
         Check.Throws<InvalidDataException>(()=>LocalDungeonDropRules.ObjectKey(drop.MonsterActor,16));
         Check.True(LocalDungeonDropRules.ObjectKey(402,0)!=LocalDungeonDropRules.ObjectKey(403,0));
         await fixture.Commit(Pickup(drop.ObjectKey));Check.Equal(1,fixture.Assets.Weapons.Length);
@@ -195,8 +216,9 @@ internal static class DungeonDropTests
         public required LocalAccountSnapshot Account {get;set;}
         public LocalAssetsSnapshot Assets {get;set;}=null!;
         public LocalDungeonState Run {get;set;}=null!;
+        public TimeProvider Clock {get;init;}=TimeProvider.System;
         public static async Task<Fixture> Create(string name,ImmutableArray<LocalDungeonDropReward> rewards,
-            Guid owner=default,SqliteStateStore? store=null,string? file=null)
+            Guid owner=default,SqliteStateStore? store=null,string? file=null,TimeProvider? clock=null)
         {
             file??=PathFor(name);store??=new SqliteStateStore(file);await store.InitializeLocalEntryAsync(default);
             LocalAccountSnapshot account;
@@ -207,7 +229,7 @@ internal static class DungeonDropTests
             using(var write=await store.PrepareCreateAsync(account,"DropTest",template,1,default)){write.Commit();account=write.Proposed;}
             using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default))
             {write.Commit();account=write.Proposed;}
-            var fixture=new Fixture{File=file,Store=store,Account=account,Assets=await store.ReadAssetsAsync(account,default)};
+            var fixture=new Fixture{File=file,Store=store,Account=account,Assets=await store.ReadAssetsAsync(account,default),Clock=clock??TimeProvider.System};
             await fixture.IssueSource(rewards,402);return fixture;
         }
         public async Task IssueSource(ImmutableArray<LocalDungeonDropReward> rewards,ushort actor)
@@ -218,7 +240,7 @@ internal static class DungeonDropTests
             {RunId=Guid.NewGuid(),ActorFirst=actor,RewardLevel=1,Room=room,DeadActors=ImmutableHashSet.Create(actor),
                 InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0)),MonsterExperienceTotals=[25,0,0,0]};
             var selected=Account.Selected!;
-            var drops=LocalDungeonDropRules.Freeze(Run,room,actor,selected.Id,rewards);
+            var drops=LocalDungeonDropRules.Freeze(Run,room,actor,selected.Id,rewards,Clock.GetUtcNow());
             Run=Run with {GroundDrops=drops.ToImmutableDictionary(drop=>drop.ObjectKey)};
             var body=new byte[74];BinaryPrimitives.WriteUInt32LittleEndian(body,actor);
             BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),selected.Id);
@@ -236,7 +258,7 @@ internal static class DungeonDropTests
             new(true,0,null,ImmutableDictionary<Type,IModuleState>.Empty.Add(typeof(LocalAccountSnapshot),account??Account)
                 .Add(typeof(LocalAssetsSnapshot),Assets).Add(typeof(LocalDungeonState),run??Run)));
         public ValueTask<CommandEffect> Execute(LocalDungeonPickupCommand command,LocalAccountSnapshot? account=null,LocalDungeonState? run=null)
-            =>new LocalDungeonPickupExecutor(Store,new FoundationExecutor()).ExecuteAsync(command,Context(account,run),default);
+            =>new LocalDungeonPickupExecutor(Store,new FoundationExecutor(),Clock).ExecuteAsync(command,Context(account,run),default);
         public void Apply(LocalDungeonPickupOutcome outcome){Account=outcome.Account;Assets=outcome.Assets!;Run=outcome.Run;}
         public async Task Commit(LocalDungeonPickupCommand command)
         {

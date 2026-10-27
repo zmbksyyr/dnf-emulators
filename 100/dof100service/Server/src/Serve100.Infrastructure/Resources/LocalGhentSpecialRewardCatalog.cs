@@ -59,6 +59,11 @@ public sealed class LocalGhentSpecialRewardCatalog(PvfResourceProvider resources
             sources.Add(path);sources.Add(resources.Probe(path).Sha256);sources.Add(text);return text;
         }
         string special=Read("etc/dungeonspecialreward.etc");
+        // Validate and freeze the account/adventure sections as part of the
+        // same PVF source preparation. Their award owners are separate from
+        // this character daily-card catalog, so parsing them must not silently
+        // turn them into ordinary per-character grants.
+        _=LocalDungeonSpecialRewardNativeSource.Parse(special,resources.Probe("etc/dungeonspecialreward.etc").Sha256);
         string block=LocalGameplayResourceText.Blocks(special,"dungeon")
             .Single(row=>Regex.IsMatch(row,@"^\s*"+counter+@"\s"));
         int[] values=Numbers(block);
@@ -239,35 +244,7 @@ public sealed class LocalGhentSpecialRewardCatalog(PvfResourceProvider resources
             .Concat(source.Common).DistinctBy(row=>row.Template.TemplateId).OrderBy(row=>row.Template.TemplateId).ToImmutableArray();
     }
     internal static LocalItemTemplate ParseTemplate(uint id,bool equipment,string text,string hash,IReadOnlyList<LocalItemRequirementToken>? tokens)
-    {
-        // These three Ghent weapons use the older single-skill field. Freeze
-        // its real native I32 as the existing per-job equip qualification;
-        // acquisition never implies that the skill has already been learned.
-        (ushort Skill,string Jobs) legacy=id switch
-        {
-            102030571 or 102030573 or 102030575 or 102030576=>(34,"`[fighter]` `[at fighter]`"),
-            106040575 or 106040577 or 106040579 or 106040580=>(91,"`[mage]` `[at mage]` `[creator mage]`"),
-            109040369 or 109040371 or 109040373 or 109040374=>(83,"`[thief]`"),_=>default
-        };
-        if(legacy.Skill==0)return LocalPvfGiftItemTemplates.Parse(id,equipment,text,hash,tokens);
-        var script=new GiftResourceScript(text);
-        var fields=script.Fields.Where(field=>field.Name=="required skill").ToArray();
-        int[] starts=tokens is null?[]:Enumerable.Range(0,tokens.Count).Where(
-            index=>tokens[index].Type==3&&tokens[index].Text=="[required skill]").Take(2).ToArray();
-        int tokenStart=starts.Length==1?starts[0]:-1;
-        if(!equipment||fields.Length!=1||fields[0].Value.Trim()!=legacy.Skill.ToString(System.Globalization.CultureInfo.InvariantCulture)
-            ||Regex.Replace(script.Section("usable job").Trim(),@"\s+"," ")!=legacy.Jobs
-            ||script.Fields.Any(field=>field.Name is "required job skill" or "/required skill")
-            ||tokens is null||tokenStart<0||tokenStart+2>=tokens.Count||tokens[tokenStart+1].Type!=0
-            ||tokens[tokenStart+1].Value!=legacy.Skill||tokens[tokenStart+2].Type!=3)
-            throw new InvalidDataException("Ghent legacy weapon skill differs from its pinned native qualification");
-        string plain=text.Replace("\r","");plain=plain.Remove(fields[0].Start,fields[0].End-fields[0].Start);
-        var template=LocalPvfGiftItemTemplates.Parse(id,true,plain,hash,tokens);
-        if(template.Kind!=LocalItemKind.Weapon||template.MinimumLevel!=100)
-            throw new InvalidDataException("Ghent legacy skill is not on its level100 weapon");
-        return template with {WeaponQualification=new(true,Enumerable.Range(0,16).Where(job=>(template.UsableJobs&(1<<job))!=0)
-            .Select(job=>new LocalWeaponJobSkill((byte)job,legacy.Skill)).ToImmutableArray())};
-    }
+        =>LocalPvfGiftItemTemplates.Parse(id,equipment,text,hash,tokens);
     private static int[] Numbers(string text)
     {
         var tokens=text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);

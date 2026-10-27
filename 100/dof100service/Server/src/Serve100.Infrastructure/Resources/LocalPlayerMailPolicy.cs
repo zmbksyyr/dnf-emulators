@@ -33,8 +33,8 @@ public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
         foreach(uint id in ids.Distinct())
         {
             if(id==0 || weights.ContainsKey(id) && (attachments.ContainsKey(id) || _templates.Get(id) is null))continue;
-            if(!weights.ContainsKey(id) && weights.Count>=MaximumPreparedTemplates)
-                throw new InvalidDataException("Asset carry policy exceeds its prepared template budget");
+            // The current PVF equipment/stackable indices bound this owner-local snapshot.
+            // A fixed template quota must not reject a larger, otherwise valid drop catalog.
             string? path=_resources.TryResolve("equipment",id)??_resources.TryResolve("stackable",id);
             if(path is null)throw new InvalidDataException("Saved ordinary asset has no authoritative weight metadata");
             string text=_resources.Text(path);weights[id]=ParseWeight(text);
