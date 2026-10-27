@@ -119,7 +119,7 @@ public static class LocalAssetsModule
                 await Notice(context,packet.Sequence,13,MedalPacket(assets),token);
             foreach(byte list in new[]{move.SourceList,move.DestinationList}.Distinct().Where(list=>list is 2 or 12))
                 await Notice(context,packet.Sequence,13,CargoPacket(assets,list),token);
-            await Notice(context,packet.Sequence,14,WornPacket(assets),token);
+            await Notice(context,packet.Sequence,14,WornPacket(assets,move.SourceList==LocalMedalInventory.Location||move.DestinationList==LocalMedalInventory.Location),token);
             var view=LocalEntryModule.View(outcome.Account.Selected!);
             await Notice(context,packet.Sequence,2,LocalActorProjection.Mode1(context,view,true),token);
             // Full equipment updates do not refresh the town actor's appearance.
@@ -139,7 +139,7 @@ public static class LocalAssetsModule
         LocalItemRules.All(assets).Where(row=>row.Location==0).Select(ItemView).ToArray(),assets.BagExpansion);
     public static byte[] CargoPacket(LocalAssetsSnapshot assets,byte list)=>LocalAssetsPackets.Cargo(list,
         list==2?assets.PersonalCargoCapacity:assets.AccountCargoCapacity,LocalItemRules.All(assets).Where(row=>row.Location==list).Select(ItemView).ToArray(),list==12?checked((uint)assets.AccountCargoGold):0);
-    public static byte[] WornPacket(LocalAssetsSnapshot assets)=>LocalAssetsPackets.OrdinaryWornSet(assets.Worn.Select(ItemView).ToArray());
+    public static byte[] WornPacket(LocalAssetsSnapshot assets,bool compactMedal=false)=>LocalAssetsPackets.OrdinaryWornSet(assets.Worn.Select(ItemView).ToArray(),compactMedal);
     public static byte[] MedalPacket(LocalAssetsSnapshot assets)=>LocalMedalPackets.Inventory(
         assets.Items.Where(row=>row.Location==LocalMedalInventory.Location).Select(ItemView).ToArray());
     public static byte[] CommonInventoryPacket(LocalAssetsSnapshot assets)=>LocalCommonInventoryPackets.Full45(
@@ -167,9 +167,12 @@ public static class LocalAssetsModule
         // Fate bootstrap explicitly clears45 even when empty; actual shared
         // rows remain part of every complete gameplay asset synchronization.
         if(assets.Items.Any(row=>row.Location==LocalItemRules.CommonInventoryLocation))packets.Add((13,CommonInventoryPacket(assets)));
-        // Clear even an empty container on selection/recovery so a previous
-        // character's medals cannot remain visible in the native inventory.
-        packets.Add((13,MedalPacket(assets)));
+        // Preserve the native asset-sync order for ordinary characters. An
+        // empty medal container is not a required projection and changes the
+        // confirmation barrier seen by clients; medal changes are projected
+        // explicitly by move, reward, and commerce handlers below.
+        if(assets.Items.Any(row=>row.Location==LocalMedalInventory.Location))
+            packets.Add((13,MedalPacket(assets)));
         return packets.ToArray();
     }
     public static async ValueTask ProjectGameplayAsync(RouteContext context,ushort sequence,LocalAccountSnapshot account,
