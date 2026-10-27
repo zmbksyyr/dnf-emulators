@@ -135,6 +135,17 @@ public static class LocalPvfGiftItemTemplates
             // Native kind45 carries its coupon group in the resource, but acquires
             // through ordinary03B038E0. The selection is a C64 row, not item detail.
             string type=couponSource?"`[coupon]` 0":stackableType;
+            // AF044 kind1/subtype2 takes 039E85AF..85C8 ->03B038E0; it is an intact ordinary material.
+            bool ordinaryMaterial=stackableType=="`[material]` 2"
+                ||stackableType=="`[material]` 4"&&!LocalSharedMaterialRules.TrySlot(id,out _);
+            // AF044 resource kinds24/54/32 ->039E8575 ->03B038E0; kind1,
+            // subtype4 ->039E85AF ->03B038E0. These acquire intact ordinary
+            // items, retaining their later use data in the unchanged resource.
+            // Kind68(compass) is deliberately excluded: its container getter returns48.
+            bool intactOrdinary=stackableType is "`[disguise]` 0" or "`[gold kaleido]` 0" or "`[upgrade limit cube]` 0"
+                ||stackableType=="`[material]` 4"&&ordinaryMaterial;
+            if(intactOrdinary&&!monsterTemplateSource&&(script.Section("minimum level")!="1"||script.Section("usable job")!="`[all]`"))
+                throw new InvalidDataException("Intact gift source is outside its verified ordinary acquisition qualifications");
             var match=Regex.Match(type,monsterTemplateSource?@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|5|6|8|10)$":@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|6)$");
             if(!match.Success)throw new InvalidDataException("Gift acquisition stackable subtype is unsupported");
             bool throwable=match.Groups[1].Value=="throw"&&match.Groups[2].Value is "1" or "2" or "3";
@@ -155,7 +166,7 @@ public static class LocalPvfGiftItemTemplates
                 _=>false
             });
             if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed" or "recipe")
-                && !creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket&&!monsterSource
+                && !ordinaryMaterial&&!creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket&&!monsterCard&&!monsterSource
                 && !(match.Groups[2].Value=="1"&&match.Groups[1].Value=="waste"&&LocalPvfPotionCatalog.IsOculusStat(id))
                 && !((questTicket||levelTicket)&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(actionSource&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
@@ -176,6 +187,7 @@ public static class LocalPvfGiftItemTemplates
                 "random upgradable legacy" when keyedRandomBox=>"waste",
                 "lucky box" when ancientLuckyBox=>"waste",
                 "coupon" when couponSource=>"waste",
+                "disguise" or "gold kaleido" or "upgrade limit cube" when intactOrdinary=>"waste",
                 // Native kind12 shares the ordinary source core; rendering is a later use operation.
                 "only effect" when monsterSource=>"waste",
                 // AF044 legacy kind7 and etc kind11 use ordinary03B038E0 storage.
