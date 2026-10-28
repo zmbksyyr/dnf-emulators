@@ -537,6 +537,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
 {
     private readonly CancellationTokenSource _watchStop=new();
     private Task _watch=Task.CompletedTask;
+    private Task _corePreparation=Task.CompletedTask;
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         await store.InitializeAsync(cancellationToken);
@@ -554,8 +555,30 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 log.LogInformation("LocalResourcePreparationDeferred Mode=lazy Trigger=first-gameplay-request");
         }
         await server.StartAsync(cancellationToken);
+        if(localStore!=null&&preparation is not null&&(preparationOptions?.Mode??"lazy")!="full")
+        {
+            // Start the small account/roster index as soon as listeners are
+            // ready, without delaying server readiness.  The first client
+            // connection still joins this shared task, so the PVF work is
+            // overlapped with the external client/resource startup instead of
+            // being paid after the game socket connects.
+            _corePreparation=PrepareCoreInBackgroundAsync(preparation);
+        }
         await ClientLaunchPreparation.WriteReadyAsync(root,server,localStore!=null,cancellationToken,runtimeLog?.RunId,runtimeLog?.EventsPath,localGmCommands);
         _watch=WatchAsync();log.LogInformation("FoundationReady LocalEntry={LocalEntry} OtherGameplay=PENDING ClientUI=NOT_OBSERVED",localStore!=null);
+    }
+    private async Task PrepareCoreInBackgroundAsync(LocalPreparationGate gate)
+    {
+        try
+        {
+            await gate.EnsureCoreAsync().ConfigureAwait(false);
+            log.LogInformation("LocalResourceCorePreparationBackgroundFinished Trigger=server-ready");
+        }
+        catch(Exception error)
+        {
+            log.LogError(error,"LocalResourceCorePreparationBackgroundFailed Action=StopForSafety");
+            lifetime.StopApplication();
+        }
     }
     private async Task WatchAsync()
     {
@@ -586,5 +609,5 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
         catch(OperationCanceledException) when(_watchStop.IsCancellationRequested) { }
     }
     public async Task StopAsync(CancellationToken cancellationToken)
-    { _watchStop.Cancel();await _watch;await server.StopAsync();File.Delete(ClientLaunchPreparation.ReadyPath(root));_watchStop.Dispose(); }
+    { _watchStop.Cancel();await _watch;await server.StopAsync();try{await _corePreparation.ConfigureAwait(false);}catch{}File.Delete(ClientLaunchPreparation.ReadyPath(root));_watchStop.Dispose(); }
 }
