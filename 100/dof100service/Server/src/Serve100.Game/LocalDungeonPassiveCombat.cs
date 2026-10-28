@@ -24,18 +24,21 @@ public static partial class LocalDungeonCombatRules
     public const string Quest3210PassiveVersion="TrustedLocalClientQuest3210PassiveDeath/v1";
     public static string PassiveSourceVersion(uint code,bool nativeObject=false)=>nativeObject&&code<ushort.MaxValue?PassiveDropVersion:code switch {80458=>WidePassiveVersion,80456=>Quest3210PassiveVersion,_=>PassiveVersion};
     public static ushort WidePassiveQuest(uint code,uint dungeon,uint map)=>(code,dungeon,map) switch
-        {(80458,25,53493)=>3205,(80456,27,53508)=>3210,(69268,152,70092)=>3258,_=>0};
+        {(80458,25,53493)=>3205,(80456,27,53508)=>3210,(69268,152,70092)=>3258,
+            // 时空之门516 maze2 map91734(精灵之泉A)的宽被动109000551：任务3627首子
+            // 3682(hunt enemy kind3)要求摧毁它；该迷宫QuestConnections只登记父任务3627。
+            (109000551,516,91734)=>3682,_=>0};
     // The altar's native death follows the last monster and settlement entry.
     // This exception records only its task fact; combat and settlement stay frozen.
     public static bool IsSettlementAltar(LocalDungeonState run,LocalDungeonRoom room,uint code)
         =>code==69268&&SupportedWidePassive(run,room,code);
     public static bool SupportedWidePassive(LocalDungeonState run,LocalDungeonRoom room,uint code)
         =>run.Definition is {} definition&&WidePassiveQuest(code,definition.Id,room.MapId) is >0 and var quest
-            &&definition.QuestConnections.Contains(quest);
+            &&(definition.QuestConnections.Contains(quest)||quest==3682&&definition.QuestConnections.Contains((ushort)3627));
     public static string PassiveKey(LocalDungeonState run,LocalDungeonRoom room,uint code)=>
         $"dungeon-passive-death:{run.RunId:N}:{run.Definition!.MazeIndex}:{room.X}:{room.Y}:{code}";
     public static bool PassiveBodyMatches(LocalDungeonDeathCommand report)=>BodyMatches(report)
-        &&(report.ActorKey is >0 and <ushort.MaxValue or 80458 or 80456 or 69268)&&report.ReportedOwnerKey==ushort.MaxValue
+        &&(report.ActorKey is >0 and <ushort.MaxValue or 80458 or 80456 or 69268 or 109000551)&&report.ReportedOwnerKey==ushort.MaxValue
         &&report.CompleteBody.Length==74&&report.CompleteBody[30]==0
         &&report.CompleteBody.AsSpan(6,24).IndexOfAnyExcept((byte)0)<0;
     public static bool UniquePassive(LocalDungeonState run,LocalDungeonRoom room,uint code)

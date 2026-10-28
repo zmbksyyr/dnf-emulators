@@ -62,7 +62,7 @@ public static class LocalDungeonCombatModule
                 // Quest3205/3210/3258 scripts already emitted C39 followed by C33.
                 // Their U32 templates are not U16 instance keys;
                 // never truncate it into NOTI38 and delete an unrelated actor.
-                bool widePassive=outcome.PassiveObjectCode is 80458 or 80456 or 69268
+                bool widePassive=outcome.PassiveObjectCode is 80458 or 80456 or 69268 or 109000551
                     &&outcome.ProvenanceVersion==LocalDungeonCombatRules.PassiveSourceVersion(outcome.PassiveObjectCode.Value);
                 var bodies=new List<(ushort Opcode,byte[] Body)>();
                 if(!widePassive)bodies.Add((38,LocalDungeonDropPackets.DeathNotice(outcome.Actor,

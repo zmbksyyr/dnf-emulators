@@ -228,6 +228,10 @@ public static class LocalQuestsRules
             if(trigger!=0||account is null)throw new InvalidDataException("Unsupported completed parent callback");
             RequireCompletedTownTerminal(c,assets,q,catalog,account);return c;
         }
+        // 副本内被动的每次摧毁，客户端会额外发 trigger=0x40 的确认回调。
+        // 进度只由被动事件owner按目标码写入，这里只确认、不写任何进度。
+        if(trigger==0x40&&run is not null&&q.Kind==LocalQuestKind.HuntEnemy&&IsOrderedPassiveFirstChild(q,catalog))
+            return c;
         if(IsDungeonObjective(q)||run is not null&&q.Kind==LocalQuestKind.QuestClear)
         {
             if(trigger!=0)throw new InvalidDataException("Unsupported completed dungeon quest callback");
@@ -397,8 +401,8 @@ public static class LocalQuestsRules
                         ||input.Dungeon is 0 or >int.MaxValue||q.Data[at]!=-1&&input.Dungeon!=q.Data[at]
                         ||!q.DestinationDungeons.Contains(checked((int)input.Dungeon))||q.Data[at+1]!=-1
                         ||input.MapId==0||input.PassiveOrdinal<0||input.Class!=1||input.Opcode!=39
-                        ||!(input.Code is >0 and <ushort.MaxValue or 80458 or 80456 or 69268)||input.ResourceHash is not {Length:64}||!input.ResourceHash.All(Uri.IsHexDigit)
-                        ||input.Code>=ushort.MaxValue&&(!standalone||LocalDungeonCombatRules.WidePassiveQuest(input.Code,input.Dungeon,input.MapId)!=q.Id)
+                        ||!(input.Code is >0 and <ushort.MaxValue or 80458 or 80456 or 69268 or 109000551)||input.ResourceHash is not {Length:64}||!input.ResourceHash.All(Uri.IsHexDigit)
+                        ||input.Code>=ushort.MaxValue&&LocalDungeonCombatRules.WidePassiveQuest(input.Code,input.Dungeon,input.MapId)!=q.Id
                         ||key!=$"dungeon-passive-death:{input.RunId:N}:{input.MazeIndex}:{input.RoomX}:{input.RoomY}:{input.Code}"
                         ||result.Actor!=input.Code||result.ExperienceAward!=0||!result.QuestChanged)
                         throw new InvalidDataException("Town passive confirmation differs from its complete permanent source");
