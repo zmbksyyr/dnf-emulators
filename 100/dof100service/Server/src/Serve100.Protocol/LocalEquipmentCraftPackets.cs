@@ -5,6 +5,7 @@ namespace Serve100.Protocol;
 public sealed record LocalEquipmentUpgradeRequest(byte Method,byte List,ushort Slot,uint TemplateId,short MaterialSlot,
     short ProtectionSlot,string DisplayName,short Npc,short NpcMaterialSlot);
 public sealed record LocalEquipmentForgeRequest(byte List,ushort Slot,uint TemplateId,short MaterialSlot,string DisplayName,byte Mode);
+public sealed record LocalEquipmentRemodelRequest(byte Space,ushort Slot,uint ItemId,short MaterialSlot);
 public sealed record LocalEquipmentBeadRequest(byte SourceList,ushort SourceSlot,byte TargetList,ushort TargetSlot,int Selection);
 public sealed record LocalEquipmentAmplifyBookRequest(byte Action,short TargetSlot,uint TargetItemId,short BookSlot,
     uint BookItemId,byte SelectedOption,string DisplayName);
@@ -25,7 +26,7 @@ public sealed record LocalEquipmentUpgradeView(byte Method,byte List,ushort Slot
 /// <summary>Native100 equipment crafting bodies. These are decoded bodies without cipher padding.</summary>
 public static class LocalEquipmentCraftPackets
 {
-    public const ushort UpgradeOpcode=80,ForgeOpcode=430,BeadOpcode=272,AmplifyBookOpcode=205,ExpertEnchantOpcode=593;
+    public const ushort UpgradeOpcode=80,ForgeOpcode=430,BeadOpcode=272,AmplifyBookOpcode=205,ExpertEnchantOpcode=593,RemodelOpcode=1734;
     private static readonly Encoding TextEncoding=CreateEncoding();
     private static Encoding CreateEncoding()
     {Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);return Encoding.GetEncoding(936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);}
@@ -45,6 +46,16 @@ public static class LocalEquipmentCraftPackets
     {
         var r=new PacketReader(body);var list=r.U8();var slot=r.U16();var id=r.U32();var material=unchecked((short)r.U16());
         var result=new LocalEquipmentForgeRequest(list,slot,id,material,Name(ref r),r.U8());r.End();return result;
+    }
+    // Native1734 reads space/slot/item/material and pads the plain body to the
+    // cipher block with zero bytes. Both the unpadded and aligned forms occur.
+    public static LocalEquipmentRemodelRequest ReadRemodel(ReadOnlySpan<byte> body)
+    {
+        var r=new PacketReader(body);var space=r.U8();var slot=r.U16();var id=r.U32();var material=unchecked((short)r.U16());
+        if(space is not (0 or 3) || id==0)throw new ProtocolException("Unsupported equipment remodel request");
+        if(r.Remaining>0 && r.Raw(r.Remaining).IndexOfAnyExcept((byte)0)>=0)
+            throw new ProtocolException("Unexpected field tail");
+        return new(space,slot,id,material);
     }
     public static LocalEquipmentBeadRequest ReadBead(ReadOnlySpan<byte> body)
     {

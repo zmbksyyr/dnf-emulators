@@ -22,9 +22,9 @@ public sealed class LocalExperienceItemResources : ILocalExperienceItemCatalog
     public LocalExperienceItemDefinition? GetExperienceItem(uint template)=>_definitions.GetValueOrDefault(template);
     public bool Prepare(LocalItemTemplate template,string text)
     {
-        if(!text.Contains("[increase status type]",StringComparison.Ordinal))return false;
+        if(!LocalExperienceBookResources.IsBook(template.TemplateId)&&!text.Contains("[increase status type]",StringComparison.Ordinal))return false;
         LocalExperienceItemDefinition parsed;
-        try{parsed=Parse(template,text);}catch(InvalidDataException){return false;}
+        try{parsed=LocalExperienceBookResources.IsBook(template.TemplateId)?LocalExperienceBookResources.Parse(template,text):Parse(template,text);}catch(InvalidDataException){return false;}
         _definitions=_definitions.SetItem(template.TemplateId,parsed);return true;
     }
     public static LocalExperienceItemDefinition Parse(LocalItemTemplate template,string text)

@@ -48,11 +48,12 @@ public static class LocalRevivalModule
             // Real C2S35 is the native teardown barrier. Construct every body
             // before writing, and keep the complete restoration contiguous.
             // Ordinary entry projects a one-member N9 party for the dungeon.
-            // Retire it after scene teardown; Oculus owns its lobby party.
-            bool removeSoloParty=context.NativePartyNotices
+            // Refresh the same solo identity; kind3 removal displays disband.
+            // Oculus continues to own its lobby party.
+            bool refreshSoloParty=context.NativePartyNotices
                 &&context.Session.Snapshot.Get<LocalChannelState>()?.Kind!=LocalChannelKind.Oculus;
             (ushort Opcode,byte[] Body)[] bodies=[(2,LocalActorProjection.Mode0(context,actor)),(2,LocalActorProjection.Mode1(context,actor)),
-                ..(removeSoloParty?new (ushort,byte[])[]{(9,LocalActorProjection.ActorDisplayRemove(context,actor,true))}:[]),
+                ..(refreshSoloParty?new (ushort,byte[])[]{(9,LocalActorProjection.ActorDisplayAdd(context,actor,true))}:[]),
                 ..LocalAssetsModule.GameplayPackets(assets,context.CashPurchaseLimits,outcome.Account.Selected,context.CharacterCashPurchaseLimits,context.CashPurchasePolicies,context.CharacterCashPurchasePolicies),(2,LocalActorProjection.Mode1(context,actor,true)),
                 ..LocalSpecialAssetsModule.BuildProjection(outcome.Account.Selected!,assets,context.PetNames),
                 ..LocalCommerceModule.MailboxProjection(outcome.Account,announceUnread:false),

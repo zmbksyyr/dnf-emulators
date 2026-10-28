@@ -25,20 +25,15 @@ internal static partial class WisdomTests
     }
     private sealed class WisdomExperience:ILocalDungeonExperienceCatalog
     {public string Hash=>new('E',64);public uint Reward(uint m,uint p,uint t,decimal f)=>1;}
-    private sealed class WisdomDrops(LocalDungeonDropReward? stone=null):ILocalDungeonDropCatalog
+    private sealed class WisdomDrops:ILocalDungeonDropCatalog
     {
         public string Hash=>new('D',64);
         public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
-        {
-            if(monster.HellPhase!=3)return [];
-            ImmutableArray<LocalDungeonDropReward> rows=[new(0,new(120,LocalItemKind.Weapon,9,64,12,1,45,1,1,new('B',64)),123,45),
+            =>monster.HellPhase==3?[new(0,new(120,LocalItemKind.Weapon,9,64,12,1,45,1,1,new('B',64)),123,45),
                 new(0,new(490020105,LocalItemKind.Stackable,121,176,ushort.MaxValue,999999,0,1,ushort.MaxValue,new('F',64))
-                    {PvfGiftItem=true,WeeklyDeletionDay=4}){StackCount=1,PvfDungeonReward=true}];
-            return stone is null?rows:rows.Add(stone);
-        }
+                    {PvfGiftItem=true,WeeklyDeletionDay=4}){StackCount=1,PvfDungeonReward=true}]:[];
     }
-    private static Task Transactions()=>Transactions(false);
-    private static async Task Transactions(bool withStones)
+    private static async Task Transactions()
     {
         string file=Path.Combine(Program.Work,"wisdom-"+Guid.NewGuid().ToString("N")+".db");
         var store=new SqliteStateStore(file);await store.InitializeLocalEntryAsync(default);LocalAccountSnapshot account;
@@ -62,11 +57,9 @@ internal static partial class WisdomTests
         var lockedPass=LocalItemRules.WithItems(assets,LocalItemRules.All(assets).Append(pass with {Attributes=pass.Attributes with {Locked=true}}));
         Check.Equal(stoneUid,LocalWisdomRules.EntryDebits(lockedPass,18,[new(490014522,1)]).Single().InstanceId);
         var room=new LocalDungeonRoom(0,0,100,[new(1,5,0){HellPhase=1},new(2,5,3){HellPhase=3},new(109010702,5,0){HellPhase=8}]);
-        var groundStone=new LocalDungeonDropReward(0,stone){StackCount=3,PvfDungeonReward=true};
         var definition=new LocalDungeonDefinition(LocalWisdomRules.Dungeon,1,0,0,0,room)
-            {Rooms=[room],Difficulty=withStones?(byte)1:(byte)0,EntryTicketCount=18,EntryFatigueCost=8,RoomFatigueCost=0,ResourceHash=new('A',64),DisableClearReward=true,
-                SelectableDifficulties=[0,1],WisdomReward=new(LocalWisdomRules.Policy,new('D',64),999999,0,null)
-                    {AdventureMaterials=withStones?[groundStone]:[]}};
+            {Rooms=[room],EntryTicketCount=18,EntryFatigueCost=8,RoomFatigueCost=0,ResourceHash=new('A',64),DisableClearReward=true,
+                SelectableDifficulties=[0,1],WisdomReward=new(LocalWisdomRules.Policy,new('D',64),999999,0,null)};
         var run=new LocalDungeonState(account.OwnerGuid,account.Epoch,account.Selected!.Id,LocalDungeonPhase.Selecting,182,[LocalWisdomRules.Dungeon]);
         LocalDungeonSettlementState settlementState=LocalDungeonSettlementState.Empty;
         CommandContext Context()=>new(account.OwnerGuid,new(true,0,null,ImmutableDictionary<Type,IModuleState>.Empty
@@ -91,7 +84,7 @@ internal static partial class WisdomTests
             using var command=db.CreateCommand();command.CommandText=sql;command.ExecuteNonQuery();
         }
         var entry=new LocalDungeonExecutor(store,new WisdomTowns(),new WisdomDungeon(definition),new FoundationExecutor(),store,clientDelegatedCombat:true);
-        var enter=new LocalDungeonEnterCommand(LocalWisdomRules.Dungeon,true,0){Difficulty=definition.Difficulty};
+        var enter=new LocalDungeonEnterCommand(LocalWisdomRules.Dungeon,true,0);
         var nonpersistent=new LocalDungeonExecutor(store,new WisdomTowns(),new WisdomDungeon(definition),new FoundationExecutor(),clientDelegatedCombat:true);
         Check.Equal(LocalDungeonStatus.Rejected,((LocalDungeonOutcome)await Commit(nonpersistent,enter)).Result);
         Sql("CREATE TRIGGER abort_wisdom BEFORE UPDATE ON local_entry_characters BEGIN SELECT RAISE(ABORT,'wisdom rollback'); END");
@@ -113,7 +106,7 @@ internal static partial class WisdomTests
         Check.Equal(LocalDungeonSettlementStatus.Rejected,((LocalDungeonSettlementOutcome)await Commit(settlement,
             new LocalDungeonPlayResultCommand(0,new byte[42].ToImmutableArray()))).Result);
         var combat=new LocalDungeonCombatExecutor(store,new LocalGameplayRulesTests.QuestCatalog([]),new LocalGameplayRulesTests.ProgressionCatalog(),
-            new WisdomExperience(),new FoundationExecutor(),true,new WisdomDrops(withStones?groundStone:null),materialDrops:LocalAwakeningMaterialDropCatalog.Parse(
+            new WisdomExperience(),new FoundationExecutor(),true,new WisdomDrops(),materialDrops:LocalAwakeningMaterialDropCatalog.Parse(
                 AwakeningMaterialResourceTests.Source(),new uint[]{3051,3052}.Select(id=>new LocalItemTemplate(id,LocalItemKind.Stackable,121,176,
                     ushort.MaxValue,uint.MaxValue,0,1,ushort.MaxValue,new('B',64))),[definition with {WisdomReward=null}]));
         ushort first=LocalDungeonNavigation.ActorBase(run);
@@ -136,21 +129,6 @@ internal static partial class WisdomTests
         catch(LocalEntryPersistenceException){}
         Check.True(!run.DeadActors.Contains((ushort)(first+1)));Check.True(run.GroundDrops.IsEmpty);Sql("DROP TRIGGER abort_wisdom_death");
         Check.Equal(LocalDungeonCombatStatus.Accepted,((LocalDungeonCombatOutcome)await Commit(combat,boss)).Result);
-        if(withStones)
-        {
-            var receipt=assets.Receipts[LocalDungeonCombatRules.DeathKey(run,room,(ushort)(first+1))];
-            var input=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(receipt.Input)!;
-            var result=JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(receipt.Result)!;
-            LocalWisdomRules.RequireTimeGuideStoneDrop(assets,run,room,input,result);
-            Check.Equal(3U,result.Drops.Single(row=>row.Reward.Template?.TemplateId==LocalWisdomRules.Ticket).Reward.ItemCount);
-            Check.Throws<InvalidDataException>(()=>LocalWisdomRules.RequireTimeGuideStoneDrop(assets,run with {RunId=Guid.NewGuid()},room,input,result));
-            Check.Throws<InvalidDataException>(()=>LocalWisdomRules.RequireTimeGuideStoneDrop(assets,run,room,input with {Actor=first,Code=1},result));
-            var wrong=result with {Drops=result.Drops.Select(row=>row.Reward.Template?.TemplateId==LocalWisdomRules.Ticket
-                ?row with {Reward=row.Reward with {StackCount=4}}:row).ToImmutableArray()};
-            Check.Throws<InvalidDataException>(()=>LocalWisdomRules.RequireTimeGuideStoneDrop(assets,run,room,input,wrong));
-            var duplicate=result with {Drops=result.Drops.Add(result.Drops.Single(row=>row.Reward.Template?.TemplateId==LocalWisdomRules.Ticket))};
-            Check.Throws<InvalidDataException>(()=>LocalWisdomRules.RequireTimeGuideStoneDrop(assets,run,room,input,duplicate));
-        }
         var ground=run.GroundDrops.Values.Single(drop=>drop.Reward.Template!.TemplateId==120);
         var weekly=run.GroundDrops.Values.Single(drop=>drop.Reward.Template!.TemplateId==490020105);
         Check.True(weekly.Reward.ExpiresAt>DateTimeOffset.UtcNow.ToUnixTimeSeconds());revision=account.Selected.Revision;
@@ -180,14 +158,6 @@ internal static partial class WisdomTests
         Check.Equal(LocalDungeonPickupStatus.Accepted,((LocalDungeonPickupOutcome)await Commit(pickups,weeklyPickup)).Result);
         Check.Equal(LocalDungeonPickupStatus.Replay,((LocalDungeonPickupOutcome)await Commit(pickups,weeklyPickup)).Result);
         Check.Equal(LocalDungeonSettlementStatus.Rejected,((LocalDungeonSettlementOutcome)await Commit(settlement,new LocalDungeonFreeCardCommand())).Result);
-        if(withStones)
-        {
-            var row=run.GroundDrops.Values.Single(drop=>drop.Reward.Template!.TemplateId==LocalWisdomRules.Ticket);
-            BinaryPrimitives.WriteUInt32LittleEndian(pickupBody,row.ObjectKey);
-            var take=new LocalDungeonPickupCommand(row.ObjectKey,pickupBody.ToImmutableArray());
-            Check.Equal(LocalDungeonPickupStatus.Accepted,((LocalDungeonPickupOutcome)await Commit(pickups,take)).Result);
-            Check.Equal(LocalDungeonPickupStatus.Replay,((LocalDungeonPickupOutcome)await Commit(pickups,take)).Result);
-        }
         var clearedRun=run;
         Check.Equal(LocalDungeonSettlementStatus.ChoicePreview,((LocalDungeonSettlementOutcome)await Commit(settlement,
             new LocalDungeonSettlementExitCommand(2,2,ImmutableArray.Create((byte)2,(byte)2,(byte)1)))).Result);
@@ -197,7 +167,7 @@ internal static partial class WisdomTests
         Check.Equal(LocalDungeonSettlementStatus.ExitReplay,((LocalDungeonSettlementOutcome)await Commit(settlement,exit)).Result);
         Check.Equal(revision,account.Selected.Revision);
         cold=await new SqliteStateStore(file).ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);
-        var saved=await store.ReadAssetsAsync(cold,default);Check.Equal(withStones?21U:18U,LocalItemRules.All(saved).Single(item=>item.Template.TemplateId==LocalWisdomRules.Ticket).Count);
+        var saved=await store.ReadAssetsAsync(cold,default);Check.Equal((uint)18,LocalItemRules.All(saved).Single(item=>item.Template.TemplateId==LocalWisdomRules.Ticket).Count);
         Check.Equal(1,LocalItemRules.All(saved).Count(item=>item.Template.TemplateId==120&&item.InstanceId!=Guid.Empty));
         var savedWeekly=LocalItemRules.All(saved).Single(item=>item.Template.TemplateId==490020105);
         Check.Equal(weekly.Reward.ExpiresAt,savedWeekly.Attributes.ExpiresAt);

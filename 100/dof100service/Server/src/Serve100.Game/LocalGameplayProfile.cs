@@ -13,6 +13,10 @@ public sealed record LocalLearnedSkill(ushort Id,byte Level,ushort Slot);
 public sealed record LocalProgressionState(ulong Experience,ushort Sp,ushort Tp,byte GrowType,
     ushort Fatigue,ushort FatigueLimit,long FatigueDay,uint Hp,uint Mp)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int LuckPoints {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int LuckPlayMinutes {get;init;}
     public static LocalProgressionState Empty { get; }=new(0,0,0,0,156,156,0,0,0);
 }
 public sealed record LocalActiveQuest(string ObjectiveHash,ImmutableArray<uint> Remaining,
@@ -20,6 +24,8 @@ public sealed record LocalActiveQuest(string ObjectiveHash,ImmutableArray<uint> 
 public sealed record LocalQuestState(ImmutableDictionary<ushort,LocalActiveQuest> Active,
     ImmutableDictionary<ushort,byte> Cleared)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public long DailyDay {get;init;}
     public static LocalQuestState Empty { get; }=new(ImmutableDictionary<ushort,LocalActiveQuest>.Empty,
         ImmutableDictionary<ushort,byte>.Empty);
 }

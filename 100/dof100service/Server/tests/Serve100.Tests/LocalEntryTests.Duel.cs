@@ -47,7 +47,8 @@ internal static partial class LocalEntryTests
             foreach(ushort sequence in new ushort[]{4,4})
             {
                 await Send(client,120,[],sequence);Check.Bytes([0,0],(await ReadExpected(client,1,120,sequence)).Body);
-                await ReadExpected(client,0,2,sequence);
+                var update=WalkActor((await ReadExpected(client,0,2,sequence)).Body,1);
+                Check.Equal(id,update.Id);Check.Equal((ushort)0,update.BuffSkill);
             }
             // Sync is a dispatch/send barrier: movement must not invent ACKs.
             Check.Equal(new LocalTownPoint(10,area,450,234,5),owner.Snapshot.Get<LocalChannelState>()!.Position!);

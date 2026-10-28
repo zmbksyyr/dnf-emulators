@@ -61,7 +61,8 @@ public static partial class LocalDungeonCombatRules
 internal static class LocalDungeonPassiveQuestDrops
 {
     public static async ValueTask<CommandEffect> ExecuteAsync(ILocalAssetsStore store,ILocalQuestCatalog quests,LocalDungeonDeathCommand report,
-        LocalAccountSnapshot account,LocalAssetsSnapshot? assets,LocalDungeonState run,LocalDungeonRoom room,CancellationToken token,Func<uint,LocalItemTemplate?>? items)
+        LocalAccountSnapshot account,LocalAssetsSnapshot? assets,LocalDungeonState run,LocalDungeonRoom room,CancellationToken token,
+        Func<uint,LocalItemTemplate?>? items,bool enableServerQuestDropRolls=true)
     {
         ushort actor=checked((ushort)report.ActorKey);
         CommandEffect Reject(string reason)=>new("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Rejected,account,assets,run,actor,Reason:reason)
@@ -83,7 +84,9 @@ internal static class LocalDungeonPassiveQuestDrops
         LocalQuestDropPlan drop;LocalAssetsSnapshot next;
         try
         {
-            drop=LocalQuestDrops.Plan(account,assets,run,key,report.ActorKey,3,quests,items,repeatedPassive:true);
+            drop=enableServerQuestDropRolls
+                ?LocalQuestDrops.Plan(account,assets,run,key,report.ActorKey,3,quests,items,repeatedPassive:true)
+                :new([],null);
             if(drop.Receipt is null)return Reject("No current supported collection quest owns this room template");
             next=LocalAssetMutations.PlanChange(account,assets,[],drop.Grants,new(),new(key,input,
                 JsonSerializer.Serialize(new LocalDungeonPassiveDeathReceiptResult(actor,0,!drop.Grants.IsEmpty){QuestDrop=drop.Receipt})),account.Selected!);

@@ -115,9 +115,11 @@ public static class LocalAssetsModule
             await Notice(context,packet.Sequence,13,BagPacket(assets),token);
             if(move.SourceList==7||move.DestinationList==7)
                 await Notice(context,packet.Sequence,13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets),token);
+            if(move.SourceList==LocalMedalInventory.Location||move.DestinationList==LocalMedalInventory.Location)
+                await Notice(context,packet.Sequence,13,MedalPacket(assets),token);
             foreach(byte list in new[]{move.SourceList,move.DestinationList}.Distinct().Where(list=>list is 2 or 12))
                 await Notice(context,packet.Sequence,13,CargoPacket(assets,list),token);
-            await Notice(context,packet.Sequence,14,WornPacket(assets),token);
+            await Notice(context,packet.Sequence,14,WornPacket(assets,move.SourceList==LocalMedalInventory.Location||move.DestinationList==LocalMedalInventory.Location),token);
             // ACK19 and N14 update the existing dungeon equipment. Full N2
             // creates another actor; Mode0 belongs to the town appearance path.
             var run=context.Session.Snapshot.Get<LocalDungeonState>();
@@ -137,19 +139,21 @@ public static class LocalAssetsModule
     }
     public static LocalBagItemView ItemView(LocalItemAsset row)=>new(row.Slot,row.Template.TemplateId,
         row.Template.Kind==LocalItemKind.Stackable?row.Count:row.Attributes.QualitySeed,row.Attributes.Durability,ProjectedCore(row),
-        row.Template.Kind!=LocalItemKind.Stackable,row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.AmplificationType,
-        row.Attributes.AmplificationValue,row.Attributes.Binding){Emblem=LocalEmblemRules.IsEmblem(row.Template)};
+        row.Template.Kind!=LocalItemKind.Stackable,row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.VisibleAmplificationType,
+        row.Attributes.VisibleAmplificationValue,row.Attributes.Binding);
     public static byte[] BagPacket(LocalAssetsSnapshot assets)=>LocalAssetsPackets.OrdinaryBag(checked((uint)assets.Gold),checked((uint)assets.Coin),
         LocalItemRules.All(assets).Where(row=>row.Location==0).Select(ItemView).ToArray(),assets.BagExpansion);
     public static byte[] CargoPacket(LocalAssetsSnapshot assets,byte list)=>LocalAssetsPackets.Cargo(list,
         list==2?assets.PersonalCargoCapacity:assets.AccountCargoCapacity,LocalItemRules.All(assets).Where(row=>row.Location==list).Select(ItemView).ToArray(),list==12?checked((uint)assets.AccountCargoGold):0);
-    public static byte[] WornPacket(LocalAssetsSnapshot assets)=>LocalAssetsPackets.OrdinaryWornSet(assets.Worn.Select(ItemView).ToArray());
+    public static byte[] WornPacket(LocalAssetsSnapshot assets,bool compactMedal=false)=>LocalAssetsPackets.OrdinaryWornSet(assets.Worn.Select(ItemView).ToArray(),compactMedal);
+    public static byte[] MedalPacket(LocalAssetsSnapshot assets)=>LocalMedalPackets.Inventory(
+        assets.Items.Where(row=>row.Location==LocalMedalInventory.Location).Select(ItemView).ToArray());
     public static byte[] CommonInventoryPacket(LocalAssetsSnapshot assets)=>LocalCommonInventoryPackets.Full45(
         LocalItemRules.All(assets).Where(row=>row.Location==LocalItemRules.CommonInventoryLocation).Select(ItemView).ToArray());
     public static LocalEquipmentView EquipmentView(LocalItemAsset row)=>new(checked((byte)row.Slot),row.Template.TemplateId,
         row.Attributes.QualitySeed,row.Attributes.Durability,ProjectedCore(row))
-    {Reinforcement=row.Attributes.Reinforcement,Forge=row.Attributes.Forge,AmplificationType=row.Attributes.AmplificationType,
-        AmplificationValue=row.Attributes.AmplificationValue};
+    {Reinforcement=row.Attributes.Reinforcement,Forge=row.Attributes.Forge,AmplificationType=row.Attributes.VisibleAmplificationType,
+        AmplificationValue=row.Attributes.VisibleAmplificationValue};
     private static byte[] ProjectedCore(LocalItemAsset row)=>row.Attributes.MagicSeal is {} state
         ?LocalMagicSealPackets.UnsealedCore(row.Raw119.AsSpan(),state.Options.Select(o=>new LocalMagicSealOptionView(o.Id,o.FirstRatio,o.SecondRatio)).ToArray(),state.Seed)
         :row.Raw119.ToArray();
@@ -169,6 +173,12 @@ public static class LocalAssetsModule
         // Fate bootstrap explicitly clears45 even when empty; actual shared
         // rows remain part of every complete gameplay asset synchronization.
         if(assets.Items.Any(row=>row.Location==LocalItemRules.CommonInventoryLocation))packets.Add((13,CommonInventoryPacket(assets)));
+        // Preserve the native asset-sync order for ordinary characters. An
+        // empty medal container is not a required projection and changes the
+        // confirmation barrier seen by clients; medal changes are projected
+        // explicitly by move, reward, and commerce handlers below.
+        if(assets.Items.Any(row=>row.Location==LocalMedalInventory.Location))
+            packets.Add((13,MedalPacket(assets)));
         return packets.ToArray();
     }
     public static async ValueTask ProjectGameplayAsync(RouteContext context,ushort sequence,LocalAccountSnapshot account,

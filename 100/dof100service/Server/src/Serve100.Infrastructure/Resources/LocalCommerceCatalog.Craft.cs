@@ -22,6 +22,9 @@ public sealed partial class LocalCommerceCatalog
     public void RequireCraft(LocalCharacter character,LocalEquipmentCraftMethod method,short npc)
     {
         Ready();
+        // Native1734 carries no NPC identity and native100 validates remodeling
+        // through the item definition alone, so no town NPC gates this method.
+        if(method==LocalEquipmentCraftMethod.Remodel)return;
         if(!_craftNpcs.TryGetValue(method,out var candidates) || _townScenes is null || _visibility is null
             || !candidates.Any(placed=>(npc==-1 || placed==unchecked((ushort)npc))
                 && _townScenes.HasNpc(character,placed) && _visibility.Allows(character,placed)))

@@ -12,7 +12,10 @@ public sealed record LocalBagItemView(ushort Slot,uint TemplateId,uint CountOrQu
 /// <summary>Matched launcher inventory119 grammar; actor equipment continues using its independent56 grammar.</summary>
 public static class LocalAssetsPackets
 {
+    // Native worn replacement carries a fixed 15-slot equipment set.
+    // Medal moves use the compact native container form without slot24.
     private static readonly ushort[] OrdinaryWearSlots=[12,13,14,15,16,17,18,19,20,21,22,23,24,25,32];
+    private static readonly ushort[] CompactWearSlots=[12,13,14,15,16,17,18,19,20,21,22,23,25,32];
     private static readonly uint[] SharedMaterialTemplates=[3033,3034,3035,3036,3037,3262,10100115,10100116,10099773,10099774,10099775,10158124];
     private static bool BagPosition(LocalBagItemView row)=>row.Slot is >=3 and <=344
         ||row.Slot is >=345 and <=360&&!row.Equipment&&(row.Emblem||row.TemplateId is >=2500000 and <=2500004 or >=2510000 and <=2510004 or >=2520000 and <=2520004 or >=2530000 and <=2530004)
@@ -90,13 +93,14 @@ public static class LocalAssetsPackets
         if(!weapon.Equipment || weapon.Slot!=12)throw new ProtocolException("Ordinary weapon update requires native slot12");
         return new PacketWriter(122).U8(3).U16(1).Raw(ItemRow(weapon)).Bytes();
     }
-    public static byte[] OrdinaryWornSet(IReadOnlyList<LocalBagItemView> items)
+    public static byte[] OrdinaryWornSet(IReadOnlyList<LocalBagItemView> items,bool compactMedal=false)
     {
-        if(items.Count>OrdinaryWearSlots.Length || items.Select(row=>row.Slot).Distinct().Count()!=items.Count
-            || items.Any(row=>!row.Equipment || !OrdinaryWearSlots.Contains(row.Slot)))
+        var slots=compactMedal?CompactWearSlots:OrdinaryWearSlots;
+        if(items.Count>slots.Length || items.Select(row=>row.Slot).Distinct().Count()!=items.Count
+            || items.Any(row=>!row.Equipment || !slots.Contains(row.Slot)))
             throw new ProtocolException("Ordinary worn update requires distinct native equipment slots");
-        var w=new PacketWriter(3+OrdinaryWearSlots.Length*119).U8(3).U16(checked((ushort)OrdinaryWearSlots.Length));
-        foreach(ushort slot in OrdinaryWearSlots)
+        var w=new PacketWriter(3+slots.Length*119).U8(3).U16(checked((ushort)slots.Length));
+        foreach(ushort slot in slots)
         {
             if(items.SingleOrDefault(row=>row.Slot==slot) is {} item)w.Raw(ItemRow(item));
             else {var empty=new byte[119];BinaryPrimitives.WriteUInt16LittleEndian(empty,slot);

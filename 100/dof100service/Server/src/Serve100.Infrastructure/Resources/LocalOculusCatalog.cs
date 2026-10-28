@@ -153,7 +153,7 @@ public sealed class LocalOculusCatalog : ILocalOculusCatalog
             RequireReachable(definition,starts,warps);
             var plans=Plans(text,planKind);
             string hash=Hash("OculusBase/v1\n"+mode.ToString(CultureInfo.InvariantCulture)+"\n"+shared.SourceHash+"\n"+definition.ResourceHash);
-            definition=definition with {UsesOrdinaryRewards=false,EntryFatigueCost=rules.NeedFatigue,RoomFatigueCost=0,
+            definition=definition with {UsesOrdinaryRewards=false,UsesOrdinaryMonsterDrops=false,EntryFatigueCost=rules.NeedFatigue,RoomFatigueCost=0,
                 SelectableDifficulties=[4],ResourceHash=hash};
             var prepared=new LocalOculusModeDefinition(mode,definition,rules,shared)
             {
