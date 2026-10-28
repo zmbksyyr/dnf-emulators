@@ -414,6 +414,13 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         int width=checked((int)size[0]),height=checked((int)size[1]);int stride=grid.Length==width*height*2?2:1;
         if(grid.Length!=width*height*stride)throw new InvalidDataException("Invalid ordinary maze gates");
         int basis=checked((int)Scalar(text,"basis level",1));decimal multiplier=DecimalScalar(text,"experience increasing point",1);
+        // Native [difficulty level] declares which of the five difficulty slots
+        // this dungeon exposes (1=enabled). Ordinary free entry uses these flags.
+        var difficultyFlags=Numbers(Section(text,"difficulty level",optional:true));
+        if(difficultyFlags.Length!=0&&(difficultyFlags.Length!=5||difficultyFlags.Any(value=>value is not (0 or 1))))
+            throw new InvalidDataException("Dungeon difficulty flags require five native entries");
+        var selectableDifficulties=difficultyFlags.Length==0?ImmutableArray<byte>.Empty
+            :Enumerable.Range(0,5).Where(index=>difficultyFlags[index]==1).Select(index=>(byte)index).ToImmutableArray();
         if(multiplier<0)throw new InvalidDataException("Negative dungeon experience multiplier");
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
@@ -533,7 +540,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         }
         var definition=new LocalDungeonDefinition(id,Width(Scalar(text,"minimum required level",1)),(byte)maze,Width(boss[0]),Width(boss[1]),first)
             {Rooms=rooms.ToImmutable(),ExperienceMultiplier=multiplier,ResourceHash=Convert.ToHexString(hash.GetHashAndReset()),QuestConnections=QuestConnections(selected),
-                BasisLevel=Width(basis),Difficulty=Width(Scalar(text,"designate dungeon difficulty",0)),
+                BasisLevel=Width(basis),Difficulty=Width(Scalar(text,"designate dungeon difficulty",0)),SelectableDifficulties=selectableDifficulties,
                 StoryExperience=ParseStoryExperience(text,QuestConnections(selected)),
                 NamedMonsterCodes=ParseNamedMonsters(text,knownMonster),
                 DisableDrops=Match(text,@"^\[disable drop item\]").Success,
