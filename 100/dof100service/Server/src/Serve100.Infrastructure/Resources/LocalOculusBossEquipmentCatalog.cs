@@ -15,7 +15,14 @@ public sealed partial class LocalOculusBossEquipmentCatalog(PvfResourceProvider 
     :ILocalOculusBossEquipmentCatalog
 {
     private sealed record Candidate(uint Id,LocalItemTemplate? Template,uint Weight,ImmutableArray<byte[]> Options);
+    private sealed record MythologyProfile(string Hash,byte Count,ImmutableArray<byte[]> Options);
     private ImmutableDictionary<byte,ImmutableArray<Candidate>>? _pools;
+    private ImmutableDictionary<uint,MythologyProfile> _mythology=ImmutableDictionary<uint,MythologyProfile>.Empty;
+    // 智慧池只含35件神话装备，GM发放允许任意神话装备；按需解析其PVF词条档案，结果缓存复用。
+    private readonly object _mythologyGate=new();
+    private readonly Dictionary<int,(byte[] Variants,string Hash)> _mythologyOptions=new();
+    private CommerceResourceTexts? _mythologyText;
+    private IReadOnlyDictionary<int,string>? _mythologyIndex;
     private string? _hash;
     public string Hash=>_hash??throw new InvalidOperationException("Oculus equipment catalog is not prepared");
     public int Prepare()
@@ -34,23 +41,9 @@ public sealed partial class LocalOculusBossEquipmentCatalog(PvfResourceProvider 
         string type=Read("etc/customability/mythoptions.etc"),index=Read("etc/customability/mythoptions.lst");
         if(CommerceResourceTexts.Section(type,"custom ability type").Trim()!="`mythology enchant`")
             throw new InvalidDataException("Mythology type differs from its PVF catalog");
-        var root=Index(index);var optionCache=new Dictionary<int,(byte[] Variants,string Hash)>();
-        (byte[] Variants,string Hash) Option(int id)
-        {
-            if(optionCache.TryGetValue(id,out var cached))return cached;
-            if(!root.TryGetValue(id,out var relative))throw new InvalidDataException("Mythology EQU option is missing from its index");
-            string path=Path("etc/customability/",relative),sub=Read(path);var variants=Index(sub);
-            if(variants.Count is <1 or >256||variants.Keys.Any(key=>key is <0 or >255))throw new InvalidDataException("Mythology variant IDs exceed one byte");
-            var identity=new StringBuilder(text.Hash(path));
-            foreach(var row in variants)
-            {
-                string leaf=Path("etc/customability/mythoptions/",row.Value);
-                if(string.IsNullOrWhiteSpace(Read(leaf)))throw new InvalidDataException("Mythology variant is empty");
-                identity.Append('\n').Append(row.Key.ToString(CultureInfo.InvariantCulture)).Append(':').Append(text.Hash(leaf));
-            }
-            cached=(variants.Keys.Select(key=>checked((byte)key)).ToArray(),Sha(identity.ToString()));optionCache.Add(id,cached);return cached;
-        }
+        _mythologyText=text;_mythologyIndex=Index(index);
         var pools=ImmutableDictionary.CreateBuilder<byte,ImmutableArray<Candidate>>();
+        var mythology=ImmutableDictionary.CreateBuilder<uint,MythologyProfile>();
         var source=new StringBuilder(LocalOculusBossEquipmentRules.Policy).Append('\n').Append(epic).Append('\n').Append(mythic)
             .Append('\n').Append(text.Hash("etc/supportdropsystem.etc")).Append('\n').Append(text.Hash("etc/helldropepicitemtable.etc"));
         foreach(var pool in raw.OrderBy(row=>row.Key))
@@ -87,14 +80,9 @@ public sealed partial class LocalOculusBossEquipmentCatalog(PvfResourceProvider 
                 ImmutableArray<byte[]> options=[];
                 if(pool.Key==3)
                 {
-                    int count=Numbers(definition,"custom ability count").Single();var ids=Numbers(definition,"custom ability info list");
-                    if(count is not (3 or 4)||ids.Length!=count||ids.Distinct().Count()!=count
-                        ||CommerceResourceTexts.Section(definition,"custom ability type").Trim()!="`mythology enchant`")
-                        throw new InvalidDataException("Mythology equipment has an unsupported ordered option profile");
-                    var slots=ids.Select(Option).ToArray();options=slots.Select(slot=>slot.Variants).ToImmutableArray();
-                    string profile=Sha(text.Hash(path)+"\n"+text.Hash("etc/customability/mythoptions.etc")+"\n"+text.Hash("etc/customability/mythoptions.lst")
-                        +"\n"+string.Join('\n',ids.Zip(slots,(id,slot)=>id.ToString(CultureInfo.InvariantCulture)+":"+slot.Hash)));
-                    template=template with {MythologyHash=profile,MythologyOptions=checked((byte)count)};
+                    var profile=MythologyProfileOf(definition,path,text,true)!;options=profile.Options;
+                    template=template with {MythologyHash=profile.Hash,MythologyOptions=profile.Count};
+                    mythology[row.Id]=profile;
                 }
                 if(template.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment)||!LocalItemRules.ValidTemplate(template))
                     throw new InvalidDataException("Oculus equipment is not a complete ordinary instance");
@@ -104,7 +92,135 @@ public sealed partial class LocalOculusBossEquipmentCatalog(PvfResourceProvider 
             if(sum>uint.MaxValue)throw new InvalidDataException("Oculus equipment pool weight exceeds its bounded draw");
             pools.Add(pool.Key,candidates.ToImmutable());
         }
-        _pools=pools.ToImmutable();_hash=Sha(source.ToString());return _pools.Values.Sum(pool=>pool.Length);
+        _pools=pools.ToImmutable();_mythology=mythology.ToImmutable();_hash=Sha(source.ToString());
+        return _pools.Values.Sum(pool=>pool.Length);
+    }
+    /// <summary>Attaches the frozen mythology profile to a storage-only template. Operator mail
+    /// rebuilds the GM acquisition template but must reuse this exact declared EQU profile.
+    /// Items outside the Wisdom pool are resolved from their own PVF definition on first use.</summary>
+    public LocalItemTemplate WithMythology(LocalItemTemplate template)
+    {
+        if(template.MythologyHash is not null||template.Kind!=LocalItemKind.Equipment||template.MinimumLevel!=100)return template;
+        var profile=MythologyProfileFor(template.TemplateId);
+        return profile is null?template:template with {MythologyHash=profile.Hash,MythologyOptions=profile.Count};
+    }
+    /// <summary>Rolls one declared variant per mythology slot for the requested frozen EQU template.
+    /// Used by operator mail so granted mythology equipment carries its exclusive entries.</summary>
+    public LocalMythologyState? CreateMythology(LocalItemTemplate template,Func<uint,uint>? random=null)
+    {
+        if(_pools is null)throw new InvalidDataException("神话装备词条目录尚未准备");
+        if(template.MythologyHash is null)return null;
+        var profile=MythologyProfileFor(template.TemplateId);
+        if(profile is null
+            ||profile.Hash!=template.MythologyHash||profile.Count!=template.MythologyOptions||profile.Options.Length!=profile.Count)
+            throw new InvalidDataException("神话装备词条目录未包含该物品");
+        uint Next(uint bound)
+        {
+            uint selected=random is null?(uint)Random.Shared.Next(checked((int)bound)):random(bound);
+            return selected<bound?selected:throw new InvalidDataException("神话装备词条选择超出可选范围");
+        }
+        var values=new byte[5];
+        for(int slot=0;slot<profile.Options.Length;slot++)
+            values[slot]=profile.Options[slot][Next((uint)profile.Options[slot].Length)];
+        var state=new LocalMythologyState(template.MythologyHash,template.MythologyOptions,values[0],values[1],values[2],values[3],values[4]);
+        if(!LocalMythologyRules.Valid(template,state))throw new InvalidDataException("神话装备词条生成结果无效");
+        return state;
+    }
+    /// <summary>Rerolls exactly one declared mythology attribute. Deterministic in the frozen
+    /// request seed so persistence validation reproduces the committed variants.</summary>
+    public LocalMythologyState? RerollMythology(LocalItemTemplate template,LocalMythologyState current,ushort slot,uint seed)
+    {
+        var profile=Profile(template,current);
+        if(slot>=profile.Options.Length)throw new InvalidDataException("神话专属属性选择超出可选范围");
+        var values=current.Bytes();
+        values[slot]=Pick(profile.Options[slot],template.TemplateId,slot,seed);
+        return Build(template,profile,values);
+    }
+    /// <summary>Rerolls every declared mythology attribute; the native 1733 reset family.</summary>
+    public LocalMythologyState? RerollAllMythology(LocalItemTemplate template,LocalMythologyState current,uint seed)
+    {
+        var profile=Profile(template,current);
+        var values=new byte[5];
+        for(int slot=0;slot<profile.Options.Length;slot++)
+            values[slot]=Pick(profile.Options[slot],template.TemplateId,(uint)slot,seed);
+        return Build(template,profile,values);
+    }
+    private MythologyProfile Profile(LocalItemTemplate template,LocalMythologyState current)
+    {
+        if(_pools is null)throw new InvalidDataException("神话装备词条目录尚未准备");
+        var profile=template.MythologyHash is null?null:MythologyProfileFor(template.TemplateId);
+        if(profile is null||!current.Valid||current.SourceHash!=template.MythologyHash
+            ||profile.Hash!=template.MythologyHash||profile.Count!=template.MythologyOptions||profile.Options.Length!=profile.Count)
+            throw new InvalidDataException("神话装备词条目录未包含该物品");
+        return profile;
+    }
+    // 神话档案先查智慧池冻结结果；池外装备按需读取自身PVF装备定义并复用同一哈希算法。
+    private MythologyProfile? MythologyProfileFor(uint id)
+    {
+        if(_mythology.TryGetValue(id,out var profile))return profile;
+        lock(_mythologyGate)
+        {
+            if(_mythology.TryGetValue(id,out profile))return profile;
+            var text=_mythologyText??throw new InvalidDataException("神话装备词条目录尚未准备");
+            if(text.TryResolve("equipment",id) is not {} path)return null;
+            string definition=text.Text(path);
+            var levels=Numbers(definition,"minimum level");var rarities=Numbers(definition,"rarity");
+            if(levels.Length!=1||levels[0]!=100||rarities.Length!=1||rarities[0]!=7)return null;
+            profile=MythologyProfileOf(definition,path,text,false);
+            if(profile is not null)_mythology=_mythology.Add(id,profile);
+            return profile;
+        }
+    }
+    private MythologyProfile? MythologyProfileOf(string definition,string path,CommerceResourceTexts text,bool strict)
+    {
+        var counts=Numbers(definition,"custom ability count");var ids=Numbers(definition,"custom ability info list");
+        int count=counts.Length==1?counts[0]:0;
+        if(count is not (3 or 4)||ids.Length!=count||ids.Distinct().Count()!=count
+            ||CommerceResourceTexts.Section(definition,"custom ability type").Trim()!="`mythology enchant`")
+        {
+            if(strict)throw new InvalidDataException("Mythology equipment has an unsupported ordered option profile");
+            return null;
+        }
+        var slots=ids.Select(Option).ToArray();var options=slots.Select(slot=>slot.Variants).ToImmutableArray();
+        string hash=Sha(text.Hash(path)+"\n"+text.Hash("etc/customability/mythoptions.etc")+"\n"+text.Hash("etc/customability/mythoptions.lst")
+            +"\n"+string.Join('\n',ids.Zip(slots,(option,slot)=>option.ToString(CultureInfo.InvariantCulture)+":"+slot.Hash)));
+        return new(hash,checked((byte)count),options);
+    }
+    private (byte[] Variants,string Hash) Option(int id)
+    {
+        if(_mythologyOptions.TryGetValue(id,out var cached))return cached;
+        var text=_mythologyText??throw new InvalidDataException("神话装备词条目录尚未准备");
+        var root=_mythologyIndex??throw new InvalidDataException("神话装备词条目录尚未准备");
+        if(!root.TryGetValue(id,out var relative))throw new InvalidDataException("Mythology EQU option is missing from its index");
+        string path=Path("etc/customability/",relative),sub=text.Text(path);var variants=Index(sub);
+        if(variants.Count is <1 or >256||variants.Keys.Any(key=>key is <0 or >255))throw new InvalidDataException("Mythology variant IDs exceed one byte");
+        var identity=new StringBuilder(text.Hash(path));
+        foreach(var row in variants)
+        {
+            string leaf=Path("etc/customability/mythoptions/",row.Value);
+            if(string.IsNullOrWhiteSpace(text.Text(leaf)))throw new InvalidDataException("Mythology variant is empty");
+            identity.Append('\n').Append(row.Key.ToString(CultureInfo.InvariantCulture)).Append(':').Append(text.Hash(leaf));
+        }
+        cached=(variants.Keys.Select(key=>checked((byte)key)).ToArray(),Sha(identity.ToString()));_mythologyOptions.Add(id,cached);return cached;
+    }
+    private static LocalMythologyState Build(LocalItemTemplate template,MythologyProfile profile,byte[] values)
+    {
+        var state=new LocalMythologyState(template.MythologyHash!,template.MythologyOptions,
+            values[0],values[1],values[2],values[3],values[4]);
+        if(!LocalMythologyRules.Valid(template,state))throw new InvalidDataException("神话装备词条生成结果无效");
+        return state;
+    }
+    private static byte Pick(byte[] options,uint templateId,uint slot,uint seed)
+    {
+        ulong limit=(1UL<<32)/(uint)options.Length*(uint)options.Length;
+        string prefix=templateId.ToString(CultureInfo.InvariantCulture)+":"+slot.ToString(CultureInfo.InvariantCulture)+":"+seed.ToString(CultureInfo.InvariantCulture);
+        for(int attempt=0;attempt<64;attempt++)
+        {
+            uint value=BinaryPrimitives.ReadUInt32LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(
+                "quality:"+prefix+":"+attempt.ToString(CultureInfo.InvariantCulture))));
+            if(value<limit)return options[value%(uint)options.Length];
+        }
+        throw new InvalidDataException("神话装备词条绘制超出有界预算");
     }
     public LocalOculusBossEquipmentPlan Plan(Guid run,ushort actor,Func<uint,uint>? random=null)
     {

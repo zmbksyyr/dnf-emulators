@@ -23,6 +23,7 @@ public sealed record LocalDungeonSettlementState(Guid Owner,long Epoch,ushort Ch
         && CharacterId==account.Selected?.Id && ExitOption is not null && run.Phase==LocalDungeonPhase.Idle;
 }
 public sealed record LocalDungeonBossConfirmationCommand(ushort Actor,ushort ReportedOwnerKey,ImmutableArray<byte> CompleteBody) : SessionCommand;
+public sealed record LocalDungeonCinematicClearCommand : SessionCommand;
 public sealed record LocalDungeonTryConfirmPendingCommand : SessionCommand;
 public sealed record LocalDungeonPendingConfirmation(ushort Actor,ImmutableArray<byte> CompleteBody);
 public sealed record LocalDungeonPendingConfirmationState(Guid Owner,long Epoch,ushort CharacterId,Guid RunId,
@@ -166,9 +167,10 @@ public static class LocalDungeonSettlementRules
     }
     public static void ValidateConfirmationDeaths(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)
     {
-        var known=new HashSet<ushort>();int offset=run.ActorFirst;
+        var known=new HashSet<ushort>();
         foreach(var room in LocalDungeonNavigation.OrderedRooms(run.Definition!))
         {
+            int offset=LocalDungeonNavigation.ActorBase(run with {Room=room});
             for(int i=0;i<room.Monsters.Length;i++)
             {
                 ushort actor=checked((ushort)(offset+i));known.Add(actor);
@@ -176,16 +178,16 @@ public static class LocalDungeonSettlementRules
                 if(room.Monsters[i].Type>3)throw new InvalidDataException("Unknown category in the committed spawn");
                 LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,actor);
             }
-            offset=checked(offset+room.Monsters.Length+room.Companions.Length);
         }
         if(run.DeadActors.Any(actor=>!known.Contains(actor)))
             throw new InvalidDataException("Committed deaths contain an unknown generated actor");
     }
     public static uint RewardWeight(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)
     {
-        uint weight=0;int offset=run.ActorFirst;
+        uint weight=0;
         foreach(var room in LocalDungeonNavigation.OrderedRooms(run.Definition!))
         {
+            int offset=LocalDungeonNavigation.ActorBase(run with {Room=room});
             for(int i=0;i<room.Monsters.Length;i++)
             {
                 ushort actor=checked((ushort)(offset+i));
@@ -194,9 +196,21 @@ public static class LocalDungeonSettlementRules
                 if(death.CleanupBossActor!=0||death.ScriptedRemoval||death.UnattributedDeath)continue;
                 weight=checked(weight+(room.Monsters[i].Type==3?4U:room.Monsters[i].Type is 1 or 2?2U:1U));
             }
-            offset=checked(offset+room.Monsters.Length+room.Companions.Length);
         }
         return weight;
+    }
+    public static bool CinematicClearSupported(LocalDungeonState run)=>run.Definition is {Id:24,MazeIndex:2} definition
+        &&definition.QuestConnections.SetEquals([3204])&&run.Room is {MapId:53486,Monsters.Length:1} room
+        &&room.Monsters[0] is {Code:260,Type:3,Dummy:true}
+        &&room.CinematicDestroys.Length==1&&room.CinematicDestroys[0] is {Index:0,Movie:227,TriggerIndex:null};
+    public static ushort CinematicClearActor(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)
+    {
+        if(!CinematicClearSupported(run))throw new InvalidDataException("No supported hidden cinematic terminal");
+        ushort actor=LocalDungeonNavigation.ActorBase(run);
+        var death=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,run.Room!,actor);
+        if(!death.ScriptedRemoval||!death.DungeonCleared||death.ExperienceAward!=0)
+            throw new InvalidDataException("Cinematic terminal lacks committed zero-credit clear proof");
+        return actor;
     }
     public static LocalDungeonSettlementReceiptInput Proof(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
         LocalDungeonState run,ushort bossActor,ImmutableArray<byte> body,LocalOculusClearQualification? oculus=null)
@@ -216,14 +230,16 @@ public static class LocalDungeonSettlementRules
             || !run.DeadActors.Contains(bossActor))throw new InvalidDataException("Boss confirmation is outside this run's committed spawn");
         var totals=new ulong[4];bool clearReceipt=false;var known=ImmutableHashSet.CreateBuilder<ushort>();
         var named=new SortedDictionary<uint,ulong>();
-        int offset=run.ActorFirst;
         foreach(var candidate in LocalDungeonNavigation.OrderedRooms(definition))
         {
+            int offset=LocalDungeonNavigation.ActorBase(run with {Room=candidate});
             for(int i=0;i<candidate.Monsters.Length;i++)
             {
                 ushort actor=checked((ushort)(offset+i));known.Add(actor);
                 if(!run.DeadActors.Contains(actor))continue;
-                var death=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,candidate,actor);
+                LocalDungeonDeathReceiptResult death;
+                try{death=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,candidate,actor);}
+                catch(InvalidDataException ex){throw new InvalidDataException($"Settlement death proof map={candidate.MapId} actor={actor}: {ex.Message}",ex);}
                 byte type=candidate.Monsters[i].Type;
                 if(type>3)throw new InvalidDataException("Unknown experience category in committed spawn");
                 totals[type]+=death.ExperienceAward;
@@ -239,7 +255,6 @@ public static class LocalDungeonSettlementRules
                     clearReceipt=true;
                 }
             }
-            offset=checked(offset+candidate.Monsters.Length+candidate.Companions.Length);
         }
         if(named.Count>256)throw new InvalidDataException("Named experience exceeds native projection budget");
         if(!clearReceipt || run.DeadActors.Any(actor=>!known.Contains(actor))
@@ -613,7 +628,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             ||cards.Epoch!=account.Epoch||cards.Character!=account.Selected?.Id||cards.Run!=run.RunId
             ||old?.Current(account,run)==true&&old.ResultSent))_pendingCards=null;
         bool tryPending=command is LocalDungeonTryConfirmPendingCommand;
-        if(command is not (LocalDungeonBossConfirmationCommand or LocalDungeonTryConfirmPendingCommand or LocalOculusMovieCompletedCommand or LocalDungeonPlayResultCommand or LocalDungeonCardScrollCommand or LocalDungeonCardLayoutCommand or LocalDungeonFreeCardCommand or LocalDungeonCardTimeoutCommand or LocalDungeonPaidCardCommand or LocalDungeonSettlementExitCommand))
+        if(command is not (LocalDungeonCinematicClearCommand or LocalDungeonBossConfirmationCommand or LocalDungeonTryConfirmPendingCommand or LocalOculusMovieCompletedCommand or LocalDungeonPlayResultCommand or LocalDungeonCardScrollCommand or LocalDungeonCardLayoutCommand or LocalDungeonFreeCardCommand or LocalDungeonCardTimeoutCommand or LocalDungeonPaidCardCommand or LocalDungeonSettlementExitCommand))
         {
             // The native retry path sends a real15 then16 for the old dungeon.
             // Keep the completed target until a fresh run or explicit ordinary selector replaces it.
@@ -729,7 +744,18 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             var nextCharacter=account.Selected!;
             LocalDungeonSettlementState state;
             LocalDungeonSettlementStatus status;
-            if(confirmation is {} boss)
+            if(command is LocalDungeonCinematicClearCommand)
+            {
+                ushort actor=LocalDungeonSettlementRules.CinematicClearActor(account,assets,run);
+                input=LocalDungeonSettlementRules.Proof(account,assets,run,actor,
+                    System.Text.Encoding.UTF8.GetBytes("LocalTemplePeakCinematicClear/v1").ToImmutableArray());
+                key=LocalDungeonSettlementRules.EntryKey(run);
+                result=new(input.ElapsedMilliseconds,0,input.MonsterExperienceTotals);
+                state=old?.Current(account,run)==true?old:new(run.Owner,run.Epoch,run.CharacterId,run.RunId,actor,
+                    assets.Receipts.ContainsKey(LocalDungeonSettlementRules.ResultKey(run)));
+                replay=assets.Receipts.ContainsKey(key);status=replay?LocalDungeonSettlementStatus.EntryReplay:LocalDungeonSettlementStatus.Entered;
+            }
+            else if(confirmation is {} boss)
             {
                 var target=LocalDungeonSettlementRules.ConfirmationTarget(account,assets,run,boss);
                 var room=run.Room??run.Definition!.Start;
@@ -761,7 +787,14 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                         account,run,null,assets,Apply:true,Reason:"Pending boss confirmation; no death or clear decision")
                         {ConfirmationActor=boss.Actor,PendingConfirmation=saved});
                 }
-                input=LocalDungeonSettlementRules.Proof(account,assets,run,boss.Actor,boss.CompleteBody,OculusScope(context,account,assets,run));
+                var confirmationBody=boss.CompleteBody;
+                if(LocalDungeonSettlementRules.CinematicClearSupported(run))
+                {
+                    if(boss.Actor!=LocalDungeonSettlementRules.CinematicClearActor(account,assets,run))
+                        throw new InvalidDataException("Cinematic confirmation names another actor");
+                    confirmationBody=System.Text.Encoding.UTF8.GetBytes("LocalTemplePeakCinematicClear/v1").ToImmutableArray();
+                }
+                input=LocalDungeonSettlementRules.Proof(account,assets,run,boss.Actor,confirmationBody,OculusScope(context,account,assets,run));
                 key=LocalDungeonSettlementRules.EntryKey(run);
                 result=new(input.ElapsedMilliseconds,0,input.MonsterExperienceTotals);
                 state=old?.Current(account,run)==true?old:new(run.Owner,run.Epoch,run.CharacterId,run.RunId,boss.Actor,

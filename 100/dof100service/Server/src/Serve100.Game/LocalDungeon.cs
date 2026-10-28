@@ -91,6 +91,13 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     public LocalAbaddonMechanics? AbaddonMechanics {get;init;}
     public ImmutableArray<LocalAbaddonMailReward> AbaddonMailRewards {get;init;}=[];
     public ImmutableArray<LocalDungeonWarp> Warps {get;init;}=[];
+    // Ordinary fallback mazes (no accepted quest branch) may be entered at any
+    // difficulty enabled by the native [difficulty level] flags. Quest-designated
+    // mazes keep their frozen difficulty; the story-mode exp table only covers
+    // its declared slots, so it is cleared for the free difficulty selection.
+    public LocalDungeonDefinition? SelectDifficulty(byte difficulty)=>Difficulty==difficulty?this
+        :QuestConnections.IsEmpty&&SelectableDifficulties.Contains(difficulty)
+            ?this with {Difficulty=difficulty,StoryExperience=null}:null;
     public bool MatchesPreparedVariant(LocalDungeonDefinition candidate)=>candidate==this
         ||SelectableDifficulties.Contains(candidate.Difficulty)
             &&(ChallengeStages.IsEmpty?candidate.ChallengeStage==ChallengeStage:ChallengeStages.Contains(candidate.ChallengeStage))
@@ -504,7 +511,9 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(LocalAbaddonRules.Supported(enter.Dungeon)
                     &&(assetsStore is null||!definition.Abaddon||!LocalAbaddonRules.Allowed(character,enter.Dungeon)))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"Abaddon requires its durable qualified solo entrance");
-                if(enter.Difficulty!=definition.Difficulty)return Result(LocalDungeonStatus.Rejected,run,reason:"Requested difficulty differs from the frozen PVF dungeon");
+                if(definition.SelectDifficulty(enter.Difficulty) is not {} difficultyDefinition)
+                    return Result(LocalDungeonStatus.Rejected,run,reason:"Requested difficulty differs from the frozen PVF dungeon");
+                definition=difficultyDefinition;
                 if(enter.ChallengeStage!=definition.ChallengeStage)return Result(LocalDungeonStatus.Rejected,run,reason:"Requested challenge stage differs from the frozen PVF dungeon");
                 if(definition.Id!=selectedDungeon||!definition.QuestConnections.IsEmpty&&!definition.QuestConnections.Any(eligible.Contains))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"The selected maze has no current accepted quest qualification");

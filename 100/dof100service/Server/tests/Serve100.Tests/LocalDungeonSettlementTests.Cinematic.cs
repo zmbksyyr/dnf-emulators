@@ -15,7 +15,124 @@ internal static partial class LocalDungeonSettlementTests
     public static IEnumerable<(string,Func<Task>)> CinematicFullCases()
     {
         yield return("Dungeon cinematic actual PVF all prepared graphs bind unique movie destroys and quest3171 real TCP reaches settlement",()=>CinematicTcp(true));
+        yield return("Temple peak3204 delayed movie227 removes final dummy and completes map objective",TemplePeakCinematic);
         yield return("First-awakening actual PVF movie5108 room57791 and movie5112 transit53663 reach53545 without black screen",AwakeningEntryCinematic);
+        yield return("Captive believer3198 actual movie202 ACT destruction commits zero credit and opens penultimate room",CaptiveBelieverCinematic);
+    }
+    private static async Task CaptiveBelieverCinematic()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var resources=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var quests=new LocalQuestCatalog(resources);quests.Prepare();var quest=quests.Get(3198)!;
+        var character=TownRouteCatalogTests.Character(26,quest.Required.SelectMany(g=>g).ToArray());
+        character=character with {Gameplay=character.Gameplay with {Initialized=true,Quests=character.Gameplay.Quests with
+            {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(quest.Id,new(quest.Hash,[1],ImmutableHashSet<string>.Empty))}}};
+        var definition=new LocalDungeonCatalog(resources,quests).GetForCharacter(4,21,character,quest.Id,[quest.Id])
+            ??throw new InvalidDataException("Quest3198 maze unavailable");
+        var room=definition.Rooms.Single(r=>r.MapId==53363);
+        Check.Equal(10,room.Monsters.Length);Check.Equal(61103U,room.Monsters[9].Code);
+        Check.Equal(1,room.CinematicDestroys.Length);Check.True(room.CinematicDestroys[0] is {Index:9,Movie:202,TriggerIndex:null});
+        var fixtureQuests=new LocalGameplayRulesTests.QuestCatalog(new[]{quest}.Concat(quest.Required.SelectMany(g=>g).Distinct().Select(id=>quests.Get(id)!)).ToArray());
+        var f=await Seed("captive-believer3198",room,quests:fixtureQuests);
+        var selected=f.Account.Selected! with {Level=26,Gameplay=f.Account.Selected!.Gameplay with {Quests=character.Gameplay.Quests}};
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,selected,f.Assets,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        f.Run=f.Run with {Definition=definition,Room=room,Gate=4,RewardLevel=26,
+            InitializedRooms=ImmutableHashSet.Create((room.X,room.Y)),Visited=ImmutableHashSet.Create((room.X,room.Y))};
+        var report=CinematicReport(f,9);
+        CombatRejected(await Combat(f,CinematicReport(f,8)),"Reason7 must not remove another ordinary spawn");
+        Sql(f.Path,"CREATE TRIGGER captive_destroy_fail BEFORE UPDATE ON local_character_receipts WHEN NEW.receipts_json LIKE '%TrustedLocalClientCinematicDestroy/v1%' BEGIN SELECT RAISE(ABORT,'captive destroy rollback'); END");
+        CombatRejected(await Combat(f,report),"Failed destruction cannot remove blocker");Check.True(f.Run.DeadActors.IsEmpty);
+        Sql(f.Path,"DROP TRIGGER captive_destroy_fail");
+        var result=(LocalDungeonCombatOutcome)f.Apply(await Combat(f,report)).Outcome!;
+        Check.True(result.Result==LocalDungeonCombatStatus.Accepted,result.Reason??result.Status);
+        Check.Equal(0U,result.ExperienceAward);Check.True(result.Drops.IsEmpty);Check.True(!f.Run.ClearedRooms.Contains((3,0)));
+        long revision=f.Assets.Revision;
+        Check.Equal(LocalDungeonCombatStatus.Replay,((LocalDungeonCombatOutcome)f.Apply(await Combat(f,report)).Outcome!).Result);
+        Check.Equal(revision,f.Assets.Revision);
+        CombatRejected(await Combat(f,report with {CompleteBody=report.CompleteBody.SetItem(73,1)}),"Changed destruction replay");
+        ushort first=LocalDungeonNavigation.ActorBase(f.Run);
+        for(int i=0;i<9;i++)await Kill(f,(ushort)(first+i));
+        Check.True(f.Run.ClearedRooms.Contains((3,0)));Check.True(!f.Run.DungeonCleared);
+        var cold=await new SqliteStateStore(f.Path).ReadAssetsAsync(f.Account,default);
+        var proof=LocalDungeonCombatRules.ReadCommittedDeath(f.Account,cold,f.Run,room,(ushort)(first+9));
+        Check.True(proof.ScriptedRemoval);Check.Equal(0U,proof.ExperienceAward);
+        var navigation=new LocalDungeonExecutor(f.Store,new ExitTowns(),new ExitCatalog(definition),new FoundationExecutor(),f.Store,f.Quests,true);
+        var move=(LocalDungeonOutcome)f.Apply(await navigation.ExecuteAsync(new LocalDungeonMoveCommand(4,0){Sequence=100},f.Context,default)).Outcome!;
+        Check.True(move.Result==LocalDungeonStatus.RoomStarted,move.Reason??move.Status);Check.Equal(53364U,f.Run.Room!.MapId);
+    }
+    private static async Task TemplePeakCinematic()
+    {
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(60));var bootstrap=new SyntheticBootstrapExecutor();
+        await using var owner=new GameSession(8,bootstrap);
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var resources=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var quests=new LocalQuestCatalog(resources);quests.Prepare();var quest=quests.Get(3204)!;
+        var character=TownRouteCatalogTests.Character(28,quest.Required.SelectMany(g=>g).ToArray());
+        character=character with {Gameplay=character.Gameplay with {Initialized=true,Quests=character.Gameplay.Quests with
+            {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(quest.Id,new(quest.Hash,[1],ImmutableHashSet<string>.Empty))}}};
+        var definition=new LocalDungeonCatalog(resources,quests).GetForCharacter(4,24,character,quest.Id,[quest.Id])
+            ??throw new InvalidDataException("Quest3204 maze unavailable");
+        var room=definition.Rooms.Single(r=>r.MapId==53486);
+        Check.Equal(1,room.Monsters.Length);Check.True(room.Monsters[0] is {Code:260,Dummy:true,Type:3});
+        Check.Equal(1,room.CinematicDestroys.Length);Check.True(room.CinematicDestroys[0] is {Index:0,Movie:227,TriggerIndex:null});
+        var fixtureQuests=new LocalGameplayRulesTests.QuestCatalog(new[]{quest}.Concat(quest.Required.SelectMany(g=>g).Distinct().Select(id=>quests.Get(id)!)).ToArray());
+        var f=await Seed("temple-peak3204",room,quests:fixtureQuests,owner:owner.Id);
+        var selected=f.Account.Selected! with {Level=28,Gameplay=f.Account.Selected!.Gameplay with {Quests=character.Gameplay.Quests}};
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,selected,f.Assets,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        f.Run=f.Run with {Definition=definition,Room=room,Gate=4,RewardLevel=28,
+            InitializedRooms=ImmutableHashSet.Create((room.X,room.Y)),Visited=ImmutableHashSet.Create((room.X,room.Y))};
+        var report=CinematicReport(f,0);
+        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,new LocalDungeonCinematicClearCommand())).Result);
+        Sql(f.Path,"CREATE TRIGGER temple_destroy_fail BEFORE UPDATE ON local_character_receipts WHEN NEW.receipts_json LIKE '%TrustedLocalClientCinematicDestroy/v1%' BEGIN SELECT RAISE(ABORT,'temple rollback'); END");
+        CombatRejected(await Combat(f,report),"Failed movie commit must preserve objective");
+        Check.True(f.Run.DeadActors.IsEmpty);Check.Equal(1U,f.Account.Selected!.Gameplay.Quests.Active[3204].Remaining.Single());
+        Sql(f.Path,"DROP TRIGGER temple_destroy_fail");
+        var result=(LocalDungeonCombatOutcome)f.Apply(await Combat(f,report)).Outcome!;
+        Check.True(result.Result==LocalDungeonCombatStatus.Accepted,result.Reason??result.Status);
+        Check.Equal(0U,result.ExperienceAward);Check.True(result.Drops.IsEmpty);
+        Check.True(f.Run.DungeonCleared);Check.Equal(0U,f.Account.Selected!.Gameplay.Quests.Active[3204].Remaining.Single());
+        long revision=f.Assets.Revision;
+        Check.Equal(LocalDungeonCombatStatus.Replay,((LocalDungeonCombatOutcome)f.Apply(await Combat(f,report)).Outcome!).Result);
+        Check.Equal(revision,f.Assets.Revision);
+        CombatRejected(await Combat(f,report with {CompleteBody=report.CompleteBody.SetItem(73,1)}),"Changed movie replay");
+        var cold=await new SqliteStateStore(f.Path).ReadAssetsAsync(f.Account,default);
+        var proof=LocalDungeonCombatRules.ReadCommittedDeath(f.Account,cold,f.Run,room,LocalDungeonNavigation.ActorBase(f.Run));
+        Check.True(proof.ScriptedRemoval);Check.Equal(0U,proof.ExperienceAward);
+        Sql(f.Path,"CREATE TRIGGER temple_entry_fail BEFORE UPDATE ON local_character_receipts WHEN NEW.receipts_json LIKE '%dungeon-settlement%' BEGIN SELECT RAISE(ABORT,'temple entry rollback'); END");
+        var failedEntry=await Execute(f,new LocalDungeonCinematicClearCommand());
+        Check.True(failedEntry.Result==LocalDungeonSettlementStatus.PersistenceFailure,failedEntry.Reason??failedEntry.Status);
+        Check.True(!f.Assets.Receipts.ContainsKey(LocalDungeonSettlementRules.EntryKey(f.Run)));
+        Sql(f.Path,"DROP TRIGGER temple_entry_fail");
+        var sink=new MemorySink();TcpServer? server=null;using var entry=new LocalEntryModule(f.Store,[],()=>server!.GamePort);
+        var routes=LocalRevivalModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonCombatModule.Routes(entry.Routes(),f.Quests)),f.Quests);
+        server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes,false),sink,NullLogger.Instance,()=>owner);
+        bootstrap.Fixture=f;bootstrap.Inner=new LocalDungeonSettlementExecutor(f.Store,f.Store,new LocalRevivalExecutor(f.Store,
+            new LocalDungeonCombatExecutor(f.Store,f.Quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Exp(),
+                new LocalEntryExecutor(f.Store,new CommerceIntegrationTests.Characters()),true)));
+        using var client=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};using var registration=deadline.Token.Register(client.Dispose);
+        try
+        {
+            await server.StartAsync(deadline.Token);await client.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);
+            await owner.SubmitAsync(new SyntheticBootstrapCommand(),deadline.Token);
+            await LocalEntryTests.Send(client,39,report.CompleteBody.ToArray(),1);
+            bool entered=false;
+            for(int count=0;count<20&&!entered;count++)
+            {var packet=await LocalEntryTests.Read(client);if(packet.Class==0&&packet.Opcode==31)entered=true;}
+            Check.True(entered,"Hidden cinematic must enter settlement without C117");
+            await LocalEntryTests.Send(client,120,[],2);await LocalEntryTests.ReadExpected(client,1,120,2);
+            f.Account=owner.Snapshot.Get<LocalAccountSnapshot>()!;f.Assets=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
+            f.Settlement=owner.Snapshot.Get<LocalDungeonSettlementState>();
+        }
+        finally{client.Dispose();await server.DisposeAsync();}
+
+        revision=f.Assets.Revision;
+        Check.Equal(LocalDungeonSettlementStatus.EntryReplay,(await Execute(f,new LocalDungeonCinematicClearCommand())).Result);
+        Check.Equal(revision,f.Assets.Revision);
+        Check.Equal(LocalDungeonSettlementStatus.EntryReplay,(await Execute(f,Confirmation(LocalDungeonNavigation.ActorBase(f.Run),f.Account.Selected!.Id))).Result);
+        Check.Equal(LocalDungeonSettlementStatus.Completed,(await Execute(f,Play())).Result);
+
     }
     private static async Task AwakeningEntryCinematic()
     {

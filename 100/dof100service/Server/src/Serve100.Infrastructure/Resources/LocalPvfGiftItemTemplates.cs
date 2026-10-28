@@ -17,6 +17,7 @@ public static class LocalPvfGiftItemTemplates
         if(!equipment&&(LocalPvfItemTemplates.IsOculusMonsterCard(id)||LocalPvfItemTemplates.IsRubyMonsterCard(id)))
             return LocalPvfItemTemplates.Parse(id,false,definition,hash,tokens);
         var script=new GiftResourceScript(definition);
+        bool experienceBook=!equipment&&LocalExperienceBookResources.RequireMetadata(id,script);
         bool questRuneSource=!equipment&&LocalQuestRewardItems.RuneBoxSource(id,script);
         bool monsterSource=!equipment&&monsterTemplateSource&&LocalPvfMonsterSourceAcquisition.Matches(script);
         bool avatarSource=!equipment&&LocalPvfAvatarSourceAcquisition.RequireMetadata(script);
@@ -34,7 +35,9 @@ public static class LocalPvfGiftItemTemplates
             // ticket as the 100-percent family. Its use probability is resource data,
             // not a grant-time roll or an equipment attribute.
             if(tickets.Length!=1||!Regex.IsMatch(tickets[0].Value,@"^(7|10|11|12|13)\s+(50|90|100)\s+`fixed`\s+-1$",RegexOptions.CultureInvariant)
-                ||script.Section("stack limit") is not ("" or "1")||script.Fields.Any(f=>f.Name=="action type"))
+                ||script.Section("stack limit") is {Length:>0} stackLimit
+                    &&(!uint.TryParse(stackLimit,NumberStyles.None,CultureInfo.InvariantCulture,out uint maximum)||maximum==0)
+                ||script.Fields.Any(f=>f.Name=="action type"))
                 throw new InvalidDataException("Reinforcement ticket acquisition metadata is outside the verified intact source family");
         }
         if(questTicket)LocalQuestTicketResources.Parse(id,definition,hash);
@@ -65,6 +68,8 @@ public static class LocalPvfGiftItemTemplates
             throw new InvalidDataException("Gift emblem socket target is unsupported");
         string tradeLimit=script.Section("trade limit");
         string stackableType=script.Section("stackable type");bool feed=stackableType=="`[feed]` 1";
+        bool upgradeBuff=!equipment&&stackableType is "`[item upgrad buff usual upgrade]` 1000" or "`[item upgrad buff amplify upgrade]` 1000";
+        if(upgradeBuff)RequireUpgradeBuffSource(script,stackableType);
         bool monsterCard=!equipment&&stackableType=="`[material expert job]` 1"
             &&script.Section("item category")=="`monster card`";
         if(monsterCard)RequireFreshMonsterCard(script);
@@ -134,7 +139,18 @@ public static class LocalPvfGiftItemTemplates
         {
             // Native kind45 carries its coupon group in the resource, but acquires
             // through ordinary03B038E0. The selection is a C64 row, not item detail.
-            string type=couponSource?"`[coupon]` 0":stackableType;
+            string type=couponSource?"`[coupon]` 0":upgradeBuff?"`[waste]` 0":stackableType;
+            // AF044 kind1/subtype2 takes 039E85AF..85C8 ->03B038E0; it is an intact ordinary material.
+            bool ordinaryMaterial=stackableType=="`[material]` 2"
+                ||stackableType=="`[material]` 4"&&!LocalSharedMaterialRules.TrySlot(id,out _);
+            // AF044 resource kinds24/54/32 ->039E8575 ->03B038E0; kind1,
+            // subtype4 ->039E85AF ->03B038E0. These acquire intact ordinary
+            // items, retaining their later use data in the unchanged resource.
+            // Kind68(compass) is deliberately excluded: its container getter returns48.
+            bool intactOrdinary=stackableType is "`[disguise]` 0" or "`[gold kaleido]` 0" or "`[upgrade limit cube]` 0"
+                ||stackableType=="`[material]` 4"&&ordinaryMaterial;
+            if(intactOrdinary&&!monsterTemplateSource&&(script.Section("minimum level")!="1"||script.Section("usable job")!="`[all]`"))
+                throw new InvalidDataException("Intact gift source is outside its verified ordinary acquisition qualifications");
             var match=Regex.Match(type,monsterTemplateSource?@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|5|6|8|10)$":@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|6)$");
             if(!match.Success)throw new InvalidDataException("Gift acquisition stackable subtype is unsupported");
             bool throwable=match.Groups[1].Value=="throw"&&match.Groups[2].Value is "1" or "2" or "3";
@@ -155,7 +171,7 @@ public static class LocalPvfGiftItemTemplates
                 _=>false
             });
             if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed" or "recipe")
-                && !creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket&&!monsterSource
+                && !experienceBook&&!ordinaryMaterial&&!creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket&&!monsterCard&&!monsterSource
                 && !(match.Groups[2].Value=="1"&&match.Groups[1].Value=="waste"&&LocalPvfPotionCatalog.IsOculusStat(id))
                 && !((questTicket||levelTicket)&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(actionSource&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
@@ -176,6 +192,7 @@ public static class LocalPvfGiftItemTemplates
                 "random upgradable legacy" when keyedRandomBox=>"waste",
                 "lucky box" when ancientLuckyBox=>"waste",
                 "coupon" when couponSource=>"waste",
+                "disguise" or "gold kaleido" or "upgrade limit cube" when intactOrdinary=>"waste",
                 // Native kind12 shares the ordinary source core; rendering is a later use operation.
                 "only effect" when monsterSource=>"waste",
                 // AF044 legacy kind7 and etc kind11 use ordinary03B038E0 storage.
@@ -222,6 +239,24 @@ public static class LocalPvfGiftItemTemplates
     }
 
     private static string Default(string value,string fallback)=>value.Length==0?fallback:value;
+    private static void RequireUpgradeBuffSource(GiftResourceScript script,string type)
+    {
+        // These are intact stackable reward sources. The 1000 argument belongs
+        // to their use effect, not a special inventory/detail subtype. Acquiring
+        // one neither activates the effect nor changes equipment probabilities.
+        string group=type=="`[item upgrad buff usual upgrade]` 1000"?"351":"352";
+        if(script.Section("usable job")!="`[all]`"||script.Section("minimum level") is not ("" or "1")
+            ||script.Section("cool time")!="1800000"||script.Section("cooltime group")!=group
+            ||script.Section("cooltime maintenance")!="1 1 1"||script.Section("effect maintenance")!="1 1 1 0"
+            ||script.Section("stat change duration")!="1800000 `myself`"
+            ||script.Section("action usable place")!="`[village]` `[seria room]`"
+            ||script.Fields.Any(f=>f.Name is not ("name" or "explain" or "flavor text" or "grade" or "rarity"
+                or "usable job" or "/usable job" or "attach type" or "minimum level" or "cool time" or "cooltime group"
+                or "icon" or "field image" or "stackable type" or "item group name" or "move wav" or "expiration date"
+                or "stack limit" or "expert type" or "cooltime maintenance" or "effect maintenance" or "stat change duration"
+                or "action usable place" or "/action usable place")))
+            throw new InvalidDataException("Upgrade buff reward is outside its verified intact source family");
+    }
     private static void RequireFreshMonsterCard(GiftResourceScript script)
     {
         // AF044 material-expert kind2/subtype1 ->04095550 ->03B038E0 and the common

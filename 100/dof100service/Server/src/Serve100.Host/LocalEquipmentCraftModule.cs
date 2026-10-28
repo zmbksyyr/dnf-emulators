@@ -7,7 +7,7 @@ public static class LocalEquipmentCraftModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
-        foreach(ushort opcode in new ushort[]{80,430,272,205})
+        foreach(ushort opcode in new ushort[]{80,430,272,205,1734})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode));
     }
     private sealed class Handler(ushort opcode) : IFrameHandler
@@ -27,7 +27,7 @@ public static class LocalEquipmentCraftModule
             if(outcome.Result is not {} result || outcome.Assets is not {} assets)
             {await Send(1,opcode,LocalEquipmentCraftPackets.Rejected(Error()));return new("LocalEquipmentCraftRejected",outcome.Reason);}
             byte[] ack;
-            if(opcode==80)
+            if(opcode is 80 or 1734)
             {
                 var receipt=assets.Receipts[$"equipment-craft:{assets.CharacterId}:{assets.Revision}"];
                 byte method=command.Method switch{LocalEquipmentCraftMethod.Reinforce=>(byte)0,
@@ -46,7 +46,7 @@ public static class LocalEquipmentCraftModule
                 result.PreviousLevel,result.Succeeded,result.NewLevel):LocalEquipmentCraftPackets.BeadSucceeded(command.List,command.Slot);
             // Prepare every projection before sending; no post-commit retry may draw
             // another outcome or charge the click again if a socket write fails.
-            if(opcode is 80 or 205)
+            if(opcode is 80 or 205 or 1734)
             {
                 var before=outcome.BeforeAssets??throw new ProtocolException("Upgrade omitted its committed inventory input");
                 var oldRows=LocalItemRules.All(before).Where(row=>row.Location==0)
@@ -63,7 +63,7 @@ public static class LocalEquipmentCraftModule
                     actorDelta=LocalActorProjection.Mode1(context,LocalEntryModule.View(outcome.Account.Selected!),true);
                     if(command.Slot==12)appearanceDelta=LocalActorProjection.Mode0(context,LocalEntryModule.View(outcome.Account.Selected!));
                 }
-                // ACK80 changes the existing native item. NOTI13 would destroy
+                // ACK80/1734 changes the existing native item. NOTI13 would destroy
                 // that object and invalidate the still-open upgrade window.
                 await Send(1,opcode,ack);await Send(0,14,delta);
                 if(wornDelta is not null)await Send(0,14,wornDelta);
@@ -104,6 +104,11 @@ public static class LocalEquipmentCraftModule
             {
                 var r=LocalEquipmentCraftPackets.ReadForge(packet.Body);
                 return new(packet.Sequence,LocalEquipmentCraftMethod.Forge,r.List,r.Slot,r.TemplateId,r.MaterialSlot,DisplayName:r.DisplayName,Mode:r.Mode);
+            }
+            if(opcode==1734)
+            {
+                var r=LocalEquipmentCraftPackets.ReadRemodel(packet.Body);
+                return new(packet.Sequence,LocalEquipmentCraftMethod.Remodel,r.Space,r.Slot,r.ItemId,r.MaterialSlot);
             }
             var bead=LocalEquipmentCraftPackets.ReadBead(packet.Body);
             return new(packet.Sequence,LocalEquipmentCraftMethod.Enchant,bead.TargetList,bead.TargetSlot,0,

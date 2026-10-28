@@ -125,19 +125,18 @@ public sealed class LocalPvfAvatarAbilityChangeCatalog : ILocalAvatarAbilityChan
             selected=matches[0].Groups[2].Value;
         }
         else selected=script.Fields.Last(f=>f.Name=="avatar select ability").Value;
-        // Native enum initializer0007B5D0 assigns [SKILL_LEVEL] index43.
-        // UI0387A600 additionally qualifies that type through player virtual+1B38.
-        // Preserve every independently proven normal choice in mixed tables;
-        // skill choices remain unavailable until that separate qualification is supported.
-        var skills=new HashSet<byte>();
-        foreach(Match match in Regex.Matches(selected,@"(\d+)\s+`\[SKILL_LEVEL\]`",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)))
+        // Native0387A6CF distinguishes type43 and0387A6E8 checks the local
+        // player's skill through virtual+1B38. Preserve the exact option->skill
+        // mapping; Game checks prepared class / advancement availability rather
+        // than allocated points. This never trains or grants a skill rank.
+        var skills=ImmutableDictionary.CreateBuilder<byte,ushort>();
+        foreach(Match match in Regex.Matches(selected,@"(\d+)\s+`\[SKILL_LEVEL\]`\s+`\[[^\]]+\]`\s+(-?\d+(?:\.\d+)?)\s+\d+",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)))
         {
-            if(!byte.TryParse(match.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out byte skill))
-                throw new InvalidDataException("Avatar skill choice exceeds the native selection byte");
-            skills.Add(skill);
+            if(!byte.TryParse(match.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out byte option)
+                ||!ushort.TryParse(match.Groups[2].Value,NumberStyles.None,CultureInfo.InvariantCulture,out ushort skill)||skill is 0 or >=512
+                ||!choices.ContainsKey(option)||!skills.TryAdd(option,skill))
+                throw new InvalidDataException("Avatar skill choice has an invalid option or skill identity");
         }
-        var ordinary=choices.Keys.Where(k=>!skills.Contains(k)).ToImmutableHashSet();
-        if(ordinary.IsEmpty)throw new InvalidDataException("Avatar exposes only unverified skill-level ability changes");
-        return new(id,hash,grade,ordinary);
+        return new(id,hash,grade,choices.Keys.ToImmutableHashSet()){Jobs=choices,Skills=skills.ToImmutable()};
     }
 }

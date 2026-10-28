@@ -8,10 +8,11 @@ public sealed record LocalExperienceBand(byte MinimumLevel,byte MaximumLevel,uin
 public sealed record LocalExperienceItemDefinition(LocalItemTemplate Template,LocalExperienceItemKind Kind,uint Value,
     ImmutableArray<LocalExperienceBand> Bands,byte MaximumLevel,uint CooldownMilliseconds,uint? CooldownGroup,
     ImmutableArray<string> UsablePlaces)
-{public ushort ImpossibleJobs {get;init;}}
+{public ushort ImpossibleJobs {get;init;}public bool NativeBook {get;init;}}
 public interface ILocalExperienceItemCatalog { LocalExperienceItemDefinition? GetExperienceItem(uint template); }
 public sealed record LocalExperienceItemCommand(ushort Sequence,ushort Slot,byte List,uint NativeReference,uint TemplateId,
-    uint Reserved=0) : SessionCommand;
+    uint Reserved=0) : SessionCommand
+{public bool NativeBook {get;init;}}
 public enum LocalExperienceItemStatus { Used,Replay,Rejected,LeaseLost,PersistenceFailure }
 public sealed record LocalExperienceItemReplay(string Scene,LocalExperienceItemCommand Request,long Revision,long AccountRevision) : IModuleState;
 public sealed record LocalExperienceItemOutcome(LocalExperienceItemStatus Result,LocalAccountSnapshot Account,
@@ -46,7 +47,10 @@ public static class LocalExperienceItemRules
             throw new InvalidDataException("Experience item requires a living character in a ready town or loaded dungeon");
         bool inDungeon=run is not null&&LocalRevivalRules.Active(account,run);
         var template=definition.Template;
-        if(now<=0||use.List!=0||use.Reserved!=0||use.NativeReference==0||use.TemplateId!=template.TemplateId
+        if(now<=0||use.List!=0||use.Reserved!=0||use.TemplateId!=template.TemplateId
+            ||use.NativeBook!=definition.NativeBook
+            ||(use.NativeBook?use.NativeReference!=0||LocalExperienceBookRules.Amount(template.TemplateId)==0
+                ||definition.Kind!=LocalExperienceItemKind.Fixed||definition.Value!=LocalExperienceBookRules.Amount(template.TemplateId):use.NativeReference==0)
             ||!LocalItemRules.ValidTemplate(template)||template.Kind!=LocalItemKind.Stackable
             ||template.FirstBagSlot!=65||template.LastBagSlot!=120||template.ResourceHash is not {Length:64}
             ||!template.ResourceHash.All(Uri.IsHexDigit)||definition.CooldownMilliseconds>int.MaxValue
@@ -152,7 +156,8 @@ public sealed class LocalExperienceItemExecutor(ILocalAssetsStore store,ILocalEx
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is not LocalExperienceItemCommand use)return await inner.ExecuteAsync(command,context,token);
+        var use=command as LocalExperienceItemCommand;var book=command as LocalExperienceBookCommand;
+        if(use is null&&book is null)return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
         var run=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
@@ -166,10 +171,17 @@ public sealed class LocalExperienceItemExecutor(ILocalAssetsStore store,ILocalEx
         {
             assets=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(assets,account);
             string scene=LocalExperienceItemRules.Scene(account,run);
-            if(context.Snapshot.Get<LocalExperienceItemReplay>() is {} replay&&replay.Scene==scene&&replay.Request==use
+            if(context.Snapshot.Get<LocalExperienceItemReplay>() is {} replay&&replay.Scene==scene
+                &&(book is null?replay.Request==use:replay.Request.NativeBook&&replay.Request.Sequence==book.Sequence&&replay.Request.Slot==book.Slot)
                 &&replay.Revision==assets.Revision&&replay.AccountRevision==assets.AccountRevision)
                 return Reject(LocalExperienceItemStatus.Replay,"Already applied; return authoritative growth without applying the native callback twice");
-            var definition=catalog.GetExperienceItem(use.TemplateId)??throw new InvalidDataException("Experience item resource is unavailable or requires another action owner");
+            if(book is not null)
+            {
+                var source=LocalItemRules.All(assets).SingleOrDefault(i=>i.Location==0&&i.Slot==book.Slot)
+                    ??throw new InvalidDataException("Experience book source slot is empty");
+                use=new(book.Sequence,book.Slot,0,0,source.Template.TemplateId){NativeBook=true};
+            }
+            var definition=catalog.GetExperienceItem(use!.TemplateId)??throw new InvalidDataException("Experience item resource is unavailable or requires another action owner");
             var plan=LocalExperienceItemRules.Plan(account,assets,use,definition,progression,skills,towns,
                 (clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))(),token,run,recovery,settlement);
             var write=await store.PrepareGameplayChangeAsync(account,assets,plan.Character,plan.Assets,token);
