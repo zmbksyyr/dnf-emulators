@@ -264,9 +264,11 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await Notice(LocalEntryPackets.SceneIndexInitializeOpcode,LocalEntryPackets.SceneIndexInitialize());
                     await Notice(2,LocalActorProjection.Mode0(context,loading));await Notice(2,LocalActorProjection.Mode1(context,loading));
                     await Notice(LocalEntryPackets.SceneCompleteOpcode,LocalEntryPackets.SceneComplete());
-                    await Notice(LocalEntryPackets.ActorDisplayOpcode,context.NativePartyNotices&&outcome.Status==LocalEntryStatus.TownLoading
-                        ?LocalActorProjection.ActorDisplayAdd(context,loading,true)
-                        :LocalActorProjection.ActorDisplayRemove(context,loading,context.NativePartyNotices));
+                    // Native N9 kind0 creates a party, not merely an actor display.
+                    // Login clears the old projection; ordinary C15 prepares its
+                    // solo member only when the player actually opens the selector.
+                    await Notice(LocalEntryPackets.ActorDisplayOpcode,
+                        LocalActorProjection.ActorDisplayRemove(context,loading,context.NativePartyNotices));
                     await Notice(120,LocalEntryPackets.TownScene());
                     await Notice(22,LocalEntryPackets.Position(loading));await Notice(23,LocalEntryPackets.Area(loading));
                     await Wallet();

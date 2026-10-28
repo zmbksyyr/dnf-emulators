@@ -71,7 +71,11 @@ internal static partial class LocalEntryTests
                     var packet=await Read(client);
                     Check.True(!(packet.Class==0&&packet.Opcode==1),"Clock repeated during scene initialization");
                     if(packet.Class==0&&packet.Opcode==9)
-                    {Check.Equal((byte)0,packet.Body[6]);Check.Equal((byte)channel,packet.Body[7]);party=true;}
+                    {
+                        Check.Equal((byte)0,packet.Body[6]);Check.Equal((byte)channel,packet.Body[7]);
+                        Check.Equal(12,packet.Body.Length);Check.Equal((byte)3,packet.Body[9]);
+                        party=true;
+                    }
                     if(packet.Class!=0||packet.Opcode!=2||packet.Body[0] is not (0 or 1 or 3))continue;
                     Check.Equal((byte)0,packet.Body[3]);Check.Equal((byte)channel,packet.Body[4]);
                     appearance|=packet.Body[0]==0;attributes|=packet.Body[0]==1;
@@ -83,6 +87,7 @@ internal static partial class LocalEntryTests
                 {
                     var packet=await Read(client);
                     Check.True(!(packet.Class==0&&packet.Opcode==1),"Clock repeated during scene ready");
+                    if(packet.Class==0&&packet.Opcode==9)Check.Equal((byte)3,packet.Body[9]);
                     if(packet.Class==0&&packet.Opcode==2&&packet.Body[0]==1)
                     {Check.Equal((byte)0,packet.Body[3]);Check.Equal((byte)channel,packet.Body[4]);ready=true;}
                 }
