@@ -24,6 +24,7 @@ internal static class ResourceCacheTests
         yield return ("PVF path prefixes match literal separators and preserve ignorable member characters across cultures", LiteralPrefixes);
         yield return ("PVF replacement switches generation without reusing old text or index snapshots", ReloadGeneration);
         yield return ("PVF list indexes persist across provider restarts and invalidate after source replacement", PersistentIndex);
+        yield return ("PVF directory fingerprints cover the complete directory bytes", DirectoryFingerprint);
     }
 
     private static Task<T> Start<T>(Func<T> action) => Task.Factory.StartNew(action, CancellationToken.None,
@@ -110,6 +111,21 @@ internal static class ResourceCacheTests
             new(Text: _ => Interlocked.Increment(ref invalidatedTextLoads)), cache))
             Check.Equal("synthetic/value.txt", replaced.ReadIndex("item", 128).Entries[2]);
         Check.True(invalidatedTextLoads >= 1);
+        return Task.CompletedTask;
+    }
+
+    private static Task DirectoryFingerprint()
+    {
+        string file=Write("cache-directory-fingerprint",("synthetic/value.txt",Encoding.ASCII.GetBytes("before"),0),
+            ("list/item.lst",Encoding.ASCII.GetBytes("1 `synthetic/value.txt`"),0));
+        string first;
+        using(var archive=PvfArchive.Open(file)) first=archive.DirectoryFingerprint;
+        DateTime originalWrite=File.GetLastWriteTimeUtc(file);
+        File.WriteAllBytes(file,Archive(("synthetic/value.txt",Encoding.ASCII.GetBytes("before"),0),
+            ("synthetic/another.txt",Encoding.ASCII.GetBytes("extra"),0),
+            ("list/item.lst",Encoding.ASCII.GetBytes("1 `synthetic/value.txt`"),0)));
+        File.SetLastWriteTimeUtc(file,originalWrite);
+        using(var archive=PvfArchive.Open(file)) Check.True(!string.Equals(first,archive.DirectoryFingerprint,StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 

@@ -43,6 +43,8 @@ public sealed class PvfResourceProvider : IResourceProvider
         new(64*1024*1024,128,4,static index=>Math.Max(1,index.Entries.Count*48L),64*1024*1024);
     internal ResourceReadCacheInfo CommerceTextCacheInfo=>_commerceTexts.Info;
     private PvfArchive? _archive;
+    private FileSystemWatcher? _watcher;
+    private int _sourceChanged;
     private Lazy<PvfArchive>? _opening;
     private int _readers;
     private long _generation;
@@ -101,6 +103,7 @@ public sealed class PvfResourceProvider : IResourceProvider
                 _archive = archive;
                 _version = PvfResourceVersion.Read(_path, _generation);
             }
+            ArmSourceWatcher();
             return archive;
         }
         catch { archive.Dispose(); throw; }
@@ -145,8 +148,10 @@ public sealed class PvfResourceProvider : IResourceProvider
             ObjectDisposedException.ThrowIf(_closing, this);
             if (_version is null) return false;
             observed = PvfResourceVersion.Read(_path, _generation);
+            bool signaled=Interlocked.Exchange(ref _sourceChanged,0)!=0;
             if (observed.Length == _version.Length && observed.LastWriteUtcTicks == _version.LastWriteUtcTicks
-                && string.Equals(observed.SampleFingerprint, _version.SampleFingerprint, StringComparison.Ordinal))
+                && string.Equals(observed.SampleFingerprint, _version.SampleFingerprint, StringComparison.Ordinal)
+                && !signaled)
                 return false;
             _reloading = true;
             while (_readers != 0) Monitor.Wait(_gate);
@@ -170,6 +175,7 @@ public sealed class PvfResourceProvider : IResourceProvider
                 _opening = new Lazy<PvfArchive>(() => ready, LazyThreadSafetyMode.ExecutionAndPublication);
                 _generation = generation;
                 _version = next;
+                Volatile.Write(ref _sourceChanged,0);
                 _reloading = false;
                 replacement = null;
                 Monitor.PulseAll(_gate);
@@ -186,6 +192,33 @@ public sealed class PvfResourceProvider : IResourceProvider
                 Monitor.PulseAll(_gate);
             }
             throw;
+        }
+    }
+
+    private void ArmSourceWatcher()
+    {
+        try
+        {
+            string full=Path.GetFullPath(_path);
+            var watcher=new FileSystemWatcher(Path.GetDirectoryName(full)!,Path.GetFileName(full))
+            {
+                NotifyFilter=NotifyFilters.FileName|NotifyFilters.LastWrite|NotifyFilters.Size|NotifyFilters.CreationTime,
+                IncludeSubdirectories=false,
+                EnableRaisingEvents=true
+            };
+            FileSystemEventHandler changed=(_,_)=>Volatile.Write(ref _sourceChanged,1);
+            RenamedEventHandler renamed=(_,_)=>Volatile.Write(ref _sourceChanged,1);
+            watcher.Changed+=changed;watcher.Created+=changed;watcher.Deleted+=changed;watcher.Renamed+=renamed;
+            lock(_gate)
+            {
+                if(_closing){watcher.Dispose();return;}
+                _watcher?.Dispose();_watcher=watcher;
+            }
+        }
+        catch
+        {
+            // Size/mtime/sample polling remains the fallback when a watcher
+            // cannot be attached to the PVF directory.
         }
     }
 
@@ -516,6 +549,10 @@ public sealed class PvfResourceProvider : IResourceProvider
             _texts.Dispose();
             _commerceTexts.Dispose();
             _fateAbilityText.Dispose();
+            _indexes.Dispose();
+            FileSystemWatcher? watcher;
+            lock (_gate) { watcher=_watcher;_watcher=null; }
+            watcher?.Dispose();
             PvfArchive? archive;
             lock (_gate) archive = _archive;
             archive?.DrainChunkReads();

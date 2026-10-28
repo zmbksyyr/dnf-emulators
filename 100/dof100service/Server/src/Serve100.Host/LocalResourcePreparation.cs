@@ -204,7 +204,10 @@ internal sealed class LocalResourcePreparation(
             // Gift, lottery and crafting acquisition can add items after the
             // merchant/old-inventory pass. Freeze sale values for those items too.
             foreach(uint id in items.PreparedTemplateIds)commerce.PreheatItem(id);
-            commerce.PrepareQualityBoxes(items.PreparedTemplateIds.Concat(existingIds),items);
+            // Keep the main-branch Oculus equipment catalog in the quality-box
+            // preparation path.  This is a lazy equivalent of the old startup
+            // call and must retain the #122 resource adapter argument.
+            commerce.PrepareQualityBoxes(items.PreparedTemplateIds.Concat(existingIds),items,oculusEquipment);
             if(localStore is SqliteStateStore weaponStore)
             {weaponStore.BindWeaponTemplates(items);weaponStore.BindBattlePassDefinition(commerce.BattlePass);}
             int carryCount=mailPolicy?.Prepare(items.PreparedTemplateIds.Concat(existingIds))??0;

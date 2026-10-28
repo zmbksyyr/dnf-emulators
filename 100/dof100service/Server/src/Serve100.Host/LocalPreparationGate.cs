@@ -14,11 +14,13 @@ internal sealed record LocalPreparationOptions(string Mode);
 internal sealed class LocalPreparationGate
 {
     private readonly object _sync = new();
+    private readonly CancellationTokenSource _stop = new();
     private Func<CancellationToken, Task>? _prepareCore;
     private Func<CancellationToken, Task>? _prepareHeavy;
     private Task? _coreTask;
     private Task? _heavyTask;
     private bool _singleStage;
+    private bool _stopping;
 
     public void Configure(Func<CancellationToken, Task> prepareCore, Func<CancellationToken, Task>? prepareHeavy = null)
     {
@@ -40,13 +42,15 @@ internal sealed class LocalPreparationGate
         Task task;
         lock (_sync)
         {
+            if (_stopping) throw new OperationCanceledException(_stop.Token);
             if (_coreTask is null)
             {
                 if (_prepareCore is null)
                     throw new InvalidOperationException("Local resource preparation has not been configured");
-                // Preparation must survive a disconnect from the first client.
-                // The task is shared and is never cancelled by a request token.
-                _coreTask = Task.Run(() => _prepareCore(CancellationToken.None), CancellationToken.None);
+                // Preparation must survive a disconnect from the first client,
+                // but it must still stop with the host.  Request tokens only
+                // cancel the caller's wait; _stop is owned by this gate.
+                _coreTask = Task.Run(() => _prepareCore(_stop.Token), _stop.Token);
             }
             task = _coreTask;
         }
@@ -61,6 +65,7 @@ internal sealed class LocalPreparationGate
         Task task;
         lock (_sync)
         {
+            if (_stopping) throw new OperationCanceledException(_stop.Token);
             if (_heavyTask is null)
             {
                 if (_prepareHeavy is null)
@@ -70,12 +75,34 @@ internal sealed class LocalPreparationGate
                 _heavyTask = Task.Run(async () =>
                 {
                     await EnsureCoreAsync().ConfigureAwait(false);
-                    await _prepareHeavy(CancellationToken.None).ConfigureAwait(false);
-                }, CancellationToken.None);
+                    await _prepareHeavy(_stop.Token).ConfigureAwait(false);
+                }, _stop.Token);
             }
             task = _heavyTask;
         }
         return cancellationToken.CanBeCanceled ? task.WaitAsync(cancellationToken) : task;
+    }
+
+    /// <summary>
+    /// Stops admission and waits for every shared preparation task before the
+    /// provider is disposed.  The host passes CancellationToken.None here so
+    /// a shutdown timeout cannot leave a heavy PVF reader running in the
+    /// background after its dependencies have begun disposal.
+    /// </summary>
+    public async Task StopAsync(CancellationToken cancellationToken = default)
+    {
+        Task[] tasks;
+        lock (_sync)
+        {
+            if (!_stopping)
+            {
+                _stopping = true;
+                _stop.Cancel();
+            }
+            tasks = new[] { _coreTask, _heavyTask }.Where(task => task is not null).Cast<Task>().ToArray();
+        }
+        if (tasks.Length == 0) return;
+        await Task.WhenAll(tasks).WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 }
 

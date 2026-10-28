@@ -613,5 +613,28 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
         catch(OperationCanceledException) when(_watchStop.IsCancellationRequested) { }
     }
     public async Task StopAsync(CancellationToken cancellationToken)
-    { _watchStop.Cancel();await _watch;await server.StopAsync();try{await _corePreparation.ConfigureAwait(false);}catch{}File.Delete(ClientLaunchPreparation.ReadyPath(root));_watchStop.Dispose(); }
+    {
+        _watchStop.Cancel();
+        await _watch.ConfigureAwait(false);
+        await server.StopAsync().ConfigureAwait(false);
+        try
+        {
+            // Do not release the provider while a heavy catalog is still
+            // reading PVF.  The gate owns the cancellation token and waits
+            // for both core and heavy tasks, including failed tasks.
+            if(preparation is not null)
+                await preparation.StopAsync(CancellationToken.None).ConfigureAwait(false);
+            else
+                await _corePreparation.ConfigureAwait(false);
+        }
+        catch(Exception error)
+        {
+            log.LogError(error,"LocalResourcePreparationStopFailed Action=ContinueHostShutdown");
+        }
+        finally
+        {
+            try { File.Delete(ClientLaunchPreparation.ReadyPath(root)); }
+            finally { _watchStop.Dispose(); }
+        }
+    }
 }

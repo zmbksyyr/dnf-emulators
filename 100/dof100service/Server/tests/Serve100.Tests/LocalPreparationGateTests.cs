@@ -7,6 +7,7 @@ internal static class LocalPreparationGateTests
         yield return ("Local preparation gate shares one task across concurrent requests", SharesOneTask);
         yield return ("Local preparation gate keeps a failed task for all callers", KeepsFailure);
         yield return ("Local preparation gate runs the core snapshot before heavy resources", CorePrecedesHeavy);
+        yield return ("Local preparation gate waits for heavy preparation before shutdown", StopWaits);
     }
 
     private static async Task SharesOneTask()
@@ -51,5 +52,30 @@ internal static class LocalPreparationGateTests
         await Task.WhenAll(gate.EnsureCoreAsync(),gate.EnsureHeavyAsync());
         Check.Equal(2,order.Count);Check.Equal("core",order[0]);Check.Equal("heavy",order[1]);
         await gate.EnsureHeavyAsync();Check.Equal(2,order.Count);
+    }
+
+    private static async Task StopWaits()
+    {
+        var gate=new Serve100.Host.LocalPreparationGate();
+        var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        gate.Configure(async token =>
+        {
+            Check.True(token.CanBeCanceled);
+            entered.SetResult();
+            await release.Task.ConfigureAwait(false);
+        },async token =>
+        {
+            Check.True(token.CanBeCanceled);
+            await Task.Yield();
+        });
+        Task preparation=gate.EnsureHeavyAsync();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Task stopping=gate.StopAsync();
+        Check.True(!stopping.IsCompleted);
+        release.SetResult();
+        await stopping;
+        await preparation;
+        Check.Throws<OperationCanceledException>(()=>gate.EnsureCoreAsync());
     }
 }
