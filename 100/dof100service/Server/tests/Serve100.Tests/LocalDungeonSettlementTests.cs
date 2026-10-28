@@ -24,6 +24,7 @@ internal static partial class LocalDungeonSettlementTests
         yield return ("Dungeon free-card TCP claim and replay",FreeGoldTcp);
         yield return ("Dungeon paid-card TCP claim and replay",PaidRewardTcp);
         yield return ("Dungeon empty paid-card rollback and recovery",EmptyPaidFailures);
+        yield return("Dungeon treant breeding boss room native reason7 add cleanup reaches settlement",TreantBreedingBossCleanup);
     }
     private static Task Wire()
     {

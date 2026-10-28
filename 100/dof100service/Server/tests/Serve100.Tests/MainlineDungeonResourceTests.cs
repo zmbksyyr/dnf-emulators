@@ -189,6 +189,10 @@ internal static partial class MainlineDungeonResourceTests
         Check.True(LocalNoireCinematic.SharedLayer(noire,noireRoom));Check.True(LocalNoireCinematic.Quest(quests.Get(3275)!));
         Check.Equal(1,noireRoom.CinematicDestroys.Length);Check.Equal(426U,noireRoom.CinematicDestroys[0].Movie);
         Check.Equal((byte)0,noireRoom.CinematicDestroys[0].Index);Check.True(noireRoom.CinematicDestroys[0].TriggerIndex is null);
+        var treant=definitions.Single(d=>d.Id==164&&d.MazeIndex==4&&d.QuestConnections.SetEquals([3498]));
+        var treantRoom=treant.Rooms.Single(r=>r.MapId==91638);
+        Check.True(LocalDungeonCombatRules.TreantBreedingRoom(treantRoom));
+        Check.Equal(8,treantRoom.Monsters.Length);
         var guardQuest=quests.Get(3265)!;
         Check.Equal(LocalQuestKind.ClearMap,guardQuest.Kind);Check.True(guardQuest.Data.SequenceEqual(new[]{70174}));
         var guardDungeon=definitions.Single(d=>d.Id==154&&d.QuestConnections.Contains(3265));
