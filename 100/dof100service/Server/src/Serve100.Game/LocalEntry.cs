@@ -16,7 +16,7 @@ public enum LocalChannelKind { Town, FreeDuel, RankedDuel, Oculus }
 public sealed record LocalChannelState(LocalChannelKind Kind,bool Ready=false,LocalTownPoint? Position=null,
     LocalSceneTransition? LastTransition=null) : IModuleState
 {
-    // Session-only selection identity. A successful Oculus re-selection must
+    // Session-only selection identity. A successful character re-selection must
     // not inherit a party created for the previous selection of the same UID.
     public long SelectionGeneration { get; init; }
 }
@@ -168,6 +168,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
     private readonly FoundationExecutor _foundation=new();
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
+        if(command is LocalOrdinaryPartyCreateCommand createParty)return await LocalOrdinaryParty.CreateAsync(store,createParty,context,token);
         if(command is LocalPartyLeaveCommand leave)return await LocalPartyLeave.ExecuteAsync(store,oculus,leave,context,token);
         if(command is ObserveFrameCommand)return await _foundation.ExecuteAsync(command,context,token);
         var existing=context.Snapshot.Get<LocalAccountSnapshot>();
@@ -267,7 +268,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     }
                     return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.Selected,Selected=selected},false,token),before,LocalEntryStatus.Selected,
                         channel:channel with {Ready=false,Position=null,LastTransition=null,
-                            SelectionGeneration=oculusChannel?checked(channel.SelectionGeneration+1):channel.SelectionGeneration});
+                            SelectionGeneration=checked(channel.SelectionGeneration+1)});
                 case LocalTownSyncCommand sync:
                     if(!LocalEntryRules.CanTownSync(before))return Result(LocalEntryStatus.InvalidPhase);
                     if(duel && arcade)return Result(LocalEntryStatus.TownSyncIgnored);

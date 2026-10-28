@@ -4,11 +4,12 @@ namespace Serve100.Game;
 
 public sealed record LocalPartyLeaveCommand(uint Raw) : SessionCommand;
 public sealed record LocalPartyLeaveOutcome(bool Accepted,LocalAccountSnapshot Account,ushort? PartyIndex=null,
-    LocalOculusState? Retired=null,LocalChannelState? Channel=null,string? Reason=null) : IModuleOutcome
+    LocalOculusState? Retired=null,LocalChannelState? Channel=null,string? Reason=null,
+    LocalOrdinaryPartyState? Ordinary=null) : IModuleOutcome
 {
     public string Status=>Accepted?"Left":"Rejected";
-    public ImmutableArray<IModuleState> StateChanges=>!Accepted||Retired is null?[]
-        :Channel is null?[Retired]:[Retired,Channel];
+    public ImmutableArray<IModuleState> StateChanges=>!Accepted?[]:Ordinary is not null?[Ordinary]
+        :Retired is null?[]:Channel is null?[Retired]:[Retired,Channel];
 }
 
 public static class LocalPartyLeave
@@ -31,7 +32,12 @@ public static class LocalPartyLeave
             ||context.Snapshot.Get<LocalArcadeState>() is {Closed:false} arcade&&arcade.BelongsTo(account))
             return Reject("Leave requires a ready town without an active dungeon or recovery");
         if(channel is null||channel.Kind==LocalChannelKind.Town)
-            return new("LocalPartyLeave",new LocalPartyLeaveOutcome(true,account,character.Id));
+        {
+            var ordinary=context.Snapshot.Get<LocalOrdinaryPartyState>();
+            bool active=ordinary?.Current(account,channel)==true;
+            return new("LocalPartyLeave",new LocalPartyLeaveOutcome(true,account,active?character.Id:null,
+                Ordinary:active?ordinary! with {Active=false}:null));
+        }
         if(channel is not {Kind:LocalChannelKind.Oculus,Ready:true,Position:{}})
             return Reject("Party leave is unavailable in this channel");
         var party=context.Snapshot.Get<LocalOculusState>();

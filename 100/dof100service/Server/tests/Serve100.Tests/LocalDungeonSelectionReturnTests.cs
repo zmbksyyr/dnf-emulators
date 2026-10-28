@@ -19,7 +19,7 @@ internal static class LocalDungeonSelectionReturnTests
         yield return("Dungeon selector C132 cancellation preserves complete saved facts and uses the existing recovery barrier",Storage);
         yield return("Dungeon selector return SQL rollback and replacement lease never publish a cancelled selector",RollbackAndLease);
         yield return("Dungeon selector real TCP C132 teardown repeat and C35 restore complete assets skills and quests",()=>Tcp(false));
-        yield return("Dungeon selector native TCP restores self leadership after C35 removes the prior party",()=>Tcp(true));
+        yield return("Dungeon selector native TCP opens and returns without synthetic party notices",()=>Tcp(true));
     }
     private static readonly LocalQuestDefinition Quest=LocalQuestCatalog.Parse(100,LocalGameplayRulesTests.MeetNpc);
     private static readonly ILocalQuestCatalog Quests=new LocalGameplayRulesTests.QuestCatalog(Quest);
@@ -274,18 +274,15 @@ internal static class LocalDungeonSelectionReturnTests
             byte[] byteBuffer=new byte[1];Check.Equal(0,await socket.ReceiveAsync(byteBuffer,SocketFlags.None,deadline.Token));
         }
         Check.Equal(afterPosition,CharacterFacts(path));
-        IEnumerable<ushort> RecoveryPackets()=>new ushort[]{2,2}.Concat(nativePartyNotices?new ushort[]{9}:[])
+        IEnumerable<ushort> RecoveryPackets()=>new ushort[]{2,2}
             .Concat(new ushort[]{13,14,53,13,2,13,13,105,14,14,14,97,19,561,21});
         async Task OpenSelector(ushort sequence,bool verifyFacts=true)
         {
             string facts=Facts(path);
             await LocalEntryTests.Send(socket,15,new byte[4],sequence);
             Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,sequence)).Body);
-            // Independent native vector: one party, ordinary type, exactly the
-            // current UID in slot0, and the connection's group0/channel19.
-            if(nativePartyNotices)Check.Bytes(Convert.FromHexString(
-                "01000F2701000013000000000000000000000004000000000000000000000000000000000000000000000000010001000000000000000000000000000000000000000000000000000000"),
-                (await LocalEntryTests.ReadExpected(socket,0,9,sequence)).Body);
+            // Native solo leadership is initialized locally; N9 here would
+            // create a visible party. Strict packet reads reject any extra N9.
             foreach(ushort op in new ushort[]{36,5,27})await LocalEntryTests.ReadExpected(socket,0,op,sequence);
             if(verifyFacts)Check.True(facts==Facts(path),"Opening the selector changed saved character or asset facts");
         }

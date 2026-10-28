@@ -12,11 +12,13 @@
 
 | class1/C2S | 完整包体 | 原生发送依据 |
 |---|---|---|
-| 12，创建队伍 | `U8 titleStyleRaw / U8 headerRaw / U32 N / titleBytes[N] / U8 modeDerivedRaw / U32 dungeonIndex / U8 difficulty / U16 detailRaw6 / U8 detailRaw8 / U8 semiRaidType / U16 semiRaidMode / U8 optionsRaw`，共19+N字节 | 专用窗口022B0A50；022B0DA8构造12，022B0E92发送 |
+| 12，洞察创建队伍 | `U8 kindRaw / U8 titlePresetRaw=0 / U32 N / titleBytes[N] / U8 modeDerivedRaw / U32 dungeonIndex / U8 difficulty / U16 detailRaw6 / U8 detailRaw8 / U8 semiRaidType / U16 semiRaidMode / U8 optionsRaw`，共19+N字节 | 专用窗口022B0A50；022B0DA8构造12，022B0E92发送 |
 | 1735，失败请求 | 空体 | 007834F0～00783505；manager+8限制重复发送 |
 | 1736，开始请求 | 空体 | 025D46A6～025D46BB；模式来自当前队伍，不在请求中重复发送 |
 
 专用创建窗口观测为semiRaidType6、dungeonIndex0、difficulty5、两个detailRaw为0。支持的mode0使用modeDerivedRaw4，mode2和mode6使用1；mode6的1由匹配客户端实际请求确认，不能把022B0A50中mode2／其余分支的局部比较推广到所有创建入口。N9的成员槽循环上限也按普通4、引导／单人1投影。这些观测值由Host适配层核对，读取器保留全部raw字段和原始标题字节，严格拒绝截断、伪造长度或额外尾。标题文本转换不由Protocol猜测。C12标题的长度和字节不能直接复制为N9标题。
+
+普通创建窗口04AC3E35..04AC3FBC共用C12，但第二字节为非零预设队名时不写U32长度／队名块，完整正文仅15字节；预设0才是19+N。正式Host统一经[LocalPartyCreatePackets](../../Server/src/Serve100.Protocol/LocalPartyCreatePackets.cs)读取并按semiRaidType分流。普通type0不进入洞察owner；其他专用类型按条件失败回复，不借洞察创建成功。旧LocalOculusCreateRequest的TitleStyleRaw／HeaderRaw名称分别对应kindRaw／titlePresetRaw，不能据旧名称把第一字节当成N9标题预设。普通支持边界见[入口模块](../Modules/Entry.md#主动退出自身队伍)。
 
 033CCE80经033CCFB1注册ACK12消费者033C2160；消费者成功标志非零时直接返回，失败交现有错误处理。通用ACK框架复用既有依据，ACK本身不建立Oculus模式或队伍状态。
 
@@ -191,7 +193,9 @@ Host在真实免费领取的ACK71及资产投影之后发送N1771 `state5/subtyp
 
 ### 完整原生N9配置
 
-`Gameplay:NativePartyNotices`在正式本地账号默认true，显式false拒绝启动；非正式入口默认false，显式true同样拒绝。Host在每条连接的不可变RouteContext携带该配置，洞察C12成功及重放发送完整74B style0体；普通副本自身队伍沿[通用原生编码器](../../Server/src/Serve100.Protocol/LocalPartyPackets.cs)发送type0、slot0一个真实UID的74B体。共同kind3删除发送12B，包含action后仍需读取的两个公共header字节，不附加kind0尾。普通登录场景初始化用kind3清理旧投影，不以kind0自动创建队伍；普通C15选图才准备单人成员身份。普通副本真实C35回城恢复屏障后，用kind3移除临时单人成员投影，不再用kind0重新建队；普通入图仍保留加载所需身份，洞察等候区不走此清理。主动C13退队仍按真实退队发送kind3，洞察自身队伍生命周期保持原规则。这里不增加玩家、owner、入场或奖励事实。
+`Gameplay:NativePartyNotices`在正式本地账号默认true，显式false拒绝启动；非正式入口默认false，显式true同样拒绝。Host在每条连接的不可变RouteContext携带该配置，洞察C12成功及重放发送完整74B style0体；普通显式C12沿[通用原生编码器](../../Server/src/Serve100.Protocol/LocalPartyPackets.cs)发送type0、slot0一个真实UID的通知，预设非零70B／默认预设0为74B。共同kind3删除发送12B，包含action后仍需读取的两个公共header字节，不附加kind0尾。普通登录、C15选图、入图和C35回城不发送临时建队或删除；显式创建的队伍保留到实际退队或重选。主动C13只有当前真实队伍才发送kind3，洞察自身队伍生命周期保持原规则。这里不增加其他玩家、入场或奖励事实。
+
+2026-10-28只读核对当前运行客户端，磁盘保护映像SHA256 `C1B772ACB7C4C5086A4AD64DA619DEA3547B73BFD2D06DB93A24367186DD0E8B`，实际基址0x140000000。Capstone5.0.7核对03F98500重置后03F98595..03F985B1经03F9E2D0把自己注册slot0、leader0；03F9B0B0只比较自身槽位和leader，并不检查N9队伍对象。旧结论“选图队长检查要求先发N9”缺少这个单人初始化上下文。N9的034087AA..034087C4删除成员，0340A02F..0340A509在自身队伍消失时走消息分支，kind3对应dstr627及后续解散声音；两个公共raw头字节不提供该分支的静默开关。研究片段及地址／摘要记录在仓库外`Research/solo-party`，N9范围03407020+5000的SHA256为`EF5E93592CF04BE4B2A0927B412A778DD6CC0524CB572A9D3A3B3A0EAA096F5C`。本机REA历史入口不存在，本轮使用实时原字节与汇编，没有新的Ghidra结果或游戏UI验收。
 
 同一服务端启动桥写入`client.nativePartyNotices=true`，就绪记录发布`NativePartyNotices=true`。启动器创建游戏前核对配置、端口、进程创建时间和Host摘要，缺失、false、不一致或失效均拒绝启动。Host以`<服务端>/runtime/client-launch`为桥根时，读取所属服务端的`runtime/next-ready.json`，桥内残留记录不能覆盖它。N9全部21处字段读取固定保留原始字节，旧跳读和`OculusPartyType`代码已删除；历史槽保留为空，不移动其他兼容与资源经验锚点，也不安装新的类型写入代码。
 

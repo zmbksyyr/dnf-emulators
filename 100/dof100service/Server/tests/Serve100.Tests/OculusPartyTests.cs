@@ -29,6 +29,7 @@ internal static partial class OculusPartyTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Ordinary party native TCP preset create replay reject leave and reselection keep the connection and SQLite intact",OrdinaryPartyTcp);
         yield return("Party leave Oculus native TCP retires waiting membership replays recreates and refuses armed challenges",LeaveTcp);
         yield return("Oculus party actual one-member normal rejection and guide arm replays preserve independent SQLite",OwnerLifecycle);
         yield return("Oculus party rejects unsupported options other channels and insufficient fatigue without durable writes",OwnerRefusals);
@@ -157,7 +158,7 @@ internal static partial class OculusPartyTests
         Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,12,101)).Body);await ReadFailureNotice(socket,101,"请先选择角色再创建洞察之眼队伍。");
         await f.EnterTcp(socket);
         string baseline=DatabaseImage(f.Database);
-        var unsupported=NormalCreate.ToArray();unsupported[1]=1;
+        var unsupported=NormalCreate.ToArray();unsupported[^1]=0x80;
         await LocalEntryTests.Send(socket,12,unsupported,5);
         Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,12,5)).Body);await ReadFailureNotice(socket,5,"当前洞察之眼模式或建队选项不可用。");await Barrier(socket,6);
         await LocalEntryTests.Send(socket,1735,[],7);
@@ -524,15 +525,15 @@ internal static partial class OculusPartyTests
             await Entry(owner,new LocalTownSyncCommand(),duel?LocalEntryStatus.DuelReady:
                 kind==LocalChannelKind.Oculus?LocalEntryStatus.OculusReady:LocalEntryStatus.TownReady);return owner;
         }
-        public async Task<Socket> Open()
+        public async Task<Socket> Open(int channel=63)
         {
             var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};_sockets.Add(socket);
             _registrations.Add(Token.Register(socket.Dispose));
-            await socket.ConnectAsync(IPAddress.Loopback,Server!.GameChannelPort(63),Token);
+            await socket.ConnectAsync(IPAddress.Loopback,Server!.GameChannelPort(channel),Token);
             if(Server.NativeChannelInformation)await LocalEntryTests.ReadExpected(socket,0,1,0);
             var login=await LocalEntryTests.ReadExpected(socket,1,1,0);Check.Equal(54,login.Body.Length);
-            Check.Equal((byte)63,login.Body[3]);
-            Check.Equal((uint)Server.GameChannelPort(63),BinaryPrimitives.ReadUInt32LittleEndian(login.Body.AsSpan(22,4)));return socket;
+            Check.Equal(channel==63?(byte)63:(byte)1,login.Body[3]);
+            Check.Equal((uint)Server.GameChannelPort(channel),BinaryPrimitives.ReadUInt32LittleEndian(login.Body.AsSpan(22,4)));return socket;
         }
         public async Task EnterTcp(Socket socket,ushort sequence=1)
         {
@@ -540,7 +541,8 @@ internal static partial class OculusPartyTests
             Check.Equal(234,selected.Body.Length);Check.Equal(81U,BinaryPrimitives.ReadUInt32LittleEndian(selected.Body.AsSpan(206,4)));
             await LocalEntryTests.ReadExpected(socket,0,1378,sequence);
             await LocalEntryTests.Send(socket,120,[],++sequence);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,sequence)).Body);
-            foreach(ushort opcode in new ushort[]{376,2,2,124,9,120,22,23,53,24})
+            foreach(ushort opcode in new ushort[]{376,2,2,124}.Concat(Server!.NativePartyNotices?Array.Empty<ushort>():new ushort[]{9})
+                .Concat(new ushort[]{120,22,23,53,24}))
             {
                 var packet=await LocalEntryTests.ReadExpected(socket,0,opcode,sequence);
                 if(opcode==9&&Server!.NativePartyNotices)
