@@ -14,36 +14,104 @@ internal sealed record LocalPreparationOptions(string Mode);
 internal sealed class LocalPreparationGate
 {
     private readonly object _sync = new();
-    private Func<CancellationToken, Task>? _prepare;
-    private Task? _task;
+    private Func<CancellationToken, Task>? _prepareCore;
+    private Func<CancellationToken, Task>? _prepareHeavy;
+    private Task? _coreTask;
+    private Task? _heavyTask;
+    private bool _singleStage;
 
-    public void Configure(Func<CancellationToken, Task> prepare)
+    public void Configure(Func<CancellationToken, Task> prepareCore, Func<CancellationToken, Task>? prepareHeavy = null)
     {
-        ArgumentNullException.ThrowIfNull(prepare);
+        ArgumentNullException.ThrowIfNull(prepareCore);
+        bool singleStage=prepareHeavy is null;
+        prepareHeavy ??= prepareCore;
         lock (_sync)
         {
-            if (_prepare is not null && !ReferenceEquals(_prepare, prepare))
+            if (_prepareCore is not null && (!ReferenceEquals(_prepareCore, prepareCore) || !ReferenceEquals(_prepareHeavy, prepareHeavy)))
                 throw new InvalidOperationException("Local resource preparation was configured more than once");
-            _prepare = prepare;
+            _prepareCore = prepareCore;
+            _prepareHeavy = prepareHeavy;
+            _singleStage = singleStage;
         }
     }
 
-    public Task EnsureAsync(CancellationToken cancellationToken = default)
+    public Task EnsureCoreAsync(CancellationToken cancellationToken = default)
     {
         Task task;
         lock (_sync)
         {
-            if (_task is null)
+            if (_coreTask is null)
             {
-                if (_prepare is null)
+                if (_prepareCore is null)
                     throw new InvalidOperationException("Local resource preparation has not been configured");
                 // Preparation must survive a disconnect from the first client.
                 // The task is shared and is never cancelled by a request token.
-                _task = Task.Run(() => _prepare(CancellationToken.None), CancellationToken.None);
+                _coreTask = Task.Run(() => _prepareCore(CancellationToken.None), CancellationToken.None);
             }
-            task = _task;
+            task = _coreTask;
         }
         return cancellationToken.CanBeCanceled ? task.WaitAsync(cancellationToken) : task;
+    }
+
+    public Task EnsureAsync(CancellationToken cancellationToken = default) => EnsureHeavyAsync(cancellationToken);
+
+    public Task EnsureHeavyAsync(CancellationToken cancellationToken = default)
+    {
+        if (_singleStage) return EnsureCoreAsync(cancellationToken);
+        Task task;
+        lock (_sync)
+        {
+            if (_heavyTask is null)
+            {
+                if (_prepareHeavy is null)
+                    throw new InvalidOperationException("Local resource preparation has not been configured");
+                // Heavy preparation always follows the core snapshot.  It is
+                // shared across sessions and cannot be cancelled by a request.
+                _heavyTask = Task.Run(async () =>
+                {
+                    await EnsureCoreAsync().ConfigureAwait(false);
+                    await _prepareHeavy(CancellationToken.None).ConfigureAwait(false);
+                }, CancellationToken.None);
+            }
+            task = _heavyTask;
+        }
+        return cancellationToken.CanBeCanceled ? task.WaitAsync(cancellationToken) : task;
+    }
+}
+
+/// <summary>
+/// Keeps the account/roster commands available while the full gameplay
+/// executor is still being built.  The executor graph captures prepared
+/// catalog snapshots, so constructing it before the heavy task would either
+/// force the old startup stall or permanently omit late-loaded policies.
+/// </summary>
+internal sealed class DeferredGameplayExecutor(
+    ICommandExecutor core,
+    LocalPreparationGate preparation,
+    Func<ICommandExecutor> heavyFactory) : ICommandExecutor
+{
+    private readonly object _sync = new();
+    private ICommandExecutor? _heavy;
+
+    private static bool IsCore(SessionCommand command) => command is
+        LocalLoginCommand or LocalListCommand or LocalEmptyRosterProbeCommand or
+        LocalNameCheckCommand or LocalHeartbeatCommand or LocalAccountInfoCommand or
+        ObserveFrameCommand;
+
+    public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command, CommandContext context,
+        CancellationToken cancellationToken)
+    {
+        if (IsCore(command)) return core.ExecuteAsync(command, context, cancellationToken);
+        return ExecuteHeavyAsync(command, context, cancellationToken);
+    }
+
+    private async ValueTask<CommandEffect> ExecuteHeavyAsync(SessionCommand command, CommandContext context,
+        CancellationToken cancellationToken)
+    {
+        await preparation.EnsureHeavyAsync(cancellationToken).ConfigureAwait(false);
+        ICommandExecutor executor;
+        lock (_sync) executor = _heavy ??= heavyFactory();
+        return await executor.ExecuteAsync(command, context, cancellationToken).ConfigureAwait(false);
     }
 }
 
@@ -60,15 +128,23 @@ internal static class LocalPreparationModule
         // only game requests are allowed to trigger the lazy PVF preparation.
         return routes.Select(route => route.Key.Transport==TransportKind.Channel
             ? route
-            : new KeyValuePair<RouteKey, IFrameHandler>(route.Key, new Handler(route.Value, preparation)));
+            : new KeyValuePair<RouteKey, IFrameHandler>(route.Key, new Handler(route.Key, route.Value, preparation)));
     }
 
-    private sealed class Handler(IFrameHandler inner, LocalPreparationGate preparation) : IFrameHandler
+    private sealed class Handler(RouteKey key, IFrameHandler inner, LocalPreparationGate preparation) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(
             WirePacket packet, RouteContext context, CancellationToken cancellationToken)
         {
-            await preparation.EnsureAsync(cancellationToken);
+            // The roster and basic account probes do not touch drops, shops,
+            // mail or combat catalogs.  Keep these requests on the core path
+            // so the client can reach character selection immediately.  The
+            // first character selection or gameplay request takes the heavy
+            // path below.
+            if (key.Class==1 && key.Direction==PacketDirection.ClientToServer && key.Opcode is 8 or 679 or 692 or 63 or 1715)
+                await preparation.EnsureCoreAsync(cancellationToken);
+            else
+                await preparation.EnsureHeavyAsync(cancellationToken);
             return await inner.HandleAsync(packet, context, cancellationToken);
         }
     }

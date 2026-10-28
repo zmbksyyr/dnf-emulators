@@ -161,8 +161,18 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         {
             if(_snapshot is not null)return _snapshot.Candidates;
             if(_resources is null || _items is null)throw new InvalidOperationException("Synthetic drop snapshot is already prepared");
-            var sourceDefinitions=FirstHuntDefinitions(definitions);
-            var frozen=Definitions(sourceDefinitions.Where(definition=>definition.AllowsOrdinaryMonsterDrops));
+            // First-hunt metadata belongs only to definitions that actually
+            // use the ordinary monster-drop channel.  PreparedDefinitions()
+            // also contains special/scripted dungeons (Ruby, Abaddon, Storm,
+            // etc.) whose resource variants are valid for their own rules but
+            // are not first-hunt sources.  Passing those rows through the
+            // ordinary validator makes an otherwise valid game admission fail
+            // before the first gameplay request.
+            var sourceDefinitions=FirstHuntDefinitions(definitions.Where(definition=>
+                definition.AllowsOrdinaryMonsterDrops
+                &&(definition.ResourceVariant==0||definition.Id==LocalWisdomRules.Dungeon)
+                &&DropPreparationSource(definition)));
+            var frozen=Definitions(sourceDefinitions);
             var levels=Levels(frozen); // Reject unsupported expansion before resource I/O.
             string common=_resources.ReadText("etc/itemdropinfo_common.etc",Budget);
             string ground=_resources.ReadText("etc/itemdropinfo_monseter.etc",Budget); // Resource spelling is intentional.
@@ -1249,6 +1259,16 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         return levels;
     }
     private static bool HashValid(string hash)=>hash is {Length:64} && hash.All(Uri.IsHexDigit);
+    private static bool DropPreparationSource(LocalDungeonDefinition definition)
+    {
+        var levels=LocalDungeonNavigation.OrderedRooms(definition).SelectMany(room=>room.Monsters)
+            .Select(monster=>monster.Level).Distinct().ToArray();
+        if(levels.Length==0||levels.Any(level=>level<MinimumPoolLevel||level>MaximumPoolLevel&&level is not (134 or 135)))return false;
+        if(levels.Contains((byte)135)&&!LocalFarmingDungeonRules.Supported(definition.Id)
+            &&!(definition.Id==LocalWisdomRules.Dungeon&&definition.EntryTicketCount>0&&definition.HellDungeon&&definition.DisableClearReward))return false;
+        if(levels.Contains((byte)134)&&!LocalStormLaneRules.Supported(definition.Id))return false;
+        return true;
+    }
     private static int[] Integers(string text,string tag)
     {
         string body=LocalGameplayResourceText.Section(text,tag);

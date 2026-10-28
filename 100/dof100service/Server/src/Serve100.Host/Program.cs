@@ -120,7 +120,7 @@ public static class Program
                         sp.GetService<LocalGhentSpecialRewardCatalog>(),
                         sp.GetRequiredService<ILogger<LocalResourcePreparation>>()));
                     var gate=new LocalPreparationGate();
-                    gate.Configure(token=>lazy.Value.PrepareAsync(token));
+                    gate.Configure(token=>lazy.Value.PrepareCoreAsync(token),token=>lazy.Value.PrepareAsync(token));
                     return gate;
                 });
             }
@@ -281,8 +281,18 @@ public static class Program
                     if(kind==TransportKind.Channel)
                         return operatorService.Register(new GameSession(options.SessionQueueCapacity,
                             new ChannelEntryExecutor(new FoundationExecutor())));
-                    sp.GetRequiredService<LocalPreparationGate>().EnsureAsync().GetAwaiter().GetResult();
-                    return operatorService.Register(new GameSession(options.SessionQueueCapacity,GameplayExecutor(sp,gameplay.ClientDelegatedCombatEnabled)));
+                    var preparation=sp.GetRequiredService<LocalPreparationGate>();
+                    // Only the small account/roster index is needed to create
+                    // a game session.  The full executor graph is built after
+                    // character selection, once drops, shops and mail have
+                    // finished their own on-demand preparation.
+                    preparation.EnsureCoreAsync().GetAwaiter().GetResult();
+                    var core=new LocalEntryExecutor(sp.GetRequiredService<ILocalEntryStore>(),
+                        sp.GetRequiredService<ILocalCharacterTemplates>(),sp.GetRequiredService<ILocalTownRoutes>(),
+                        sp.GetRequiredService<ILocalQuestCatalog>(),sp.GetRequiredService<ILocalOculusCatalog>());
+                    var deferred=new DeferredGameplayExecutor(core,preparation,
+                        ()=>GameplayExecutor(sp,gameplay.ClientDelegatedCombatEnabled));
+                    return operatorService.Register(new GameSession(options.SessionQueueCapacity,deferred));
                 } : null));
             builder.Services.AddSingleton<IHostedService>(sp=>new FoundationService(sp.GetRequiredService<TcpServer>(),sp.GetRequiredService<IStateStore>(),
                 sp.GetRequiredService<IResourceProvider>(),sp.GetRequiredService<IHostApplicationLifetime>(),sp.GetRequiredService<ILogger<FoundationService>>(),probe,stop,

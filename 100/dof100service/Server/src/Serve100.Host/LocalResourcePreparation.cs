@@ -47,16 +47,27 @@ internal sealed class LocalResourcePreparation(
     LocalGhentSpecialRewardCatalog? ghentSpecial,
     ILogger<LocalResourcePreparation> log)
 {
-    public async Task PrepareAsync(CancellationToken cancellationToken)
+    private int _templateCount;
+    private int _townCount;
+    private int _questCount;
+    /// <summary>
+    /// Builds only the indexes needed to admit the account and render the
+    /// character list.  Drops, shops, mail and combat resources intentionally
+    /// stay out of this path; they are prepared by <see cref="PrepareAsync"/>
+    /// after character selection or on the first request that needs them.
+    /// </summary>
+    public Task PrepareCoreAsync(CancellationToken cancellationToken)
     {
         long started=System.Diagnostics.Stopwatch.GetTimestamp();
-        log.LogInformation("LocalResourcePreparationStarted Mode={Mode} Trigger={Trigger}",options.Mode,
+        log.LogInformation("LocalResourceCorePreparationStarted Mode={Mode} Trigger={Trigger}",options.Mode,
             string.Equals(options.Mode,"full",StringComparison.OrdinalIgnoreCase)?"before-listener":"first-gameplay-request");
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             int count=templates!.Prepare();
             int townCount=towns!.Prepare();
             int questCount=quests!.Prepare();
+            _templateCount=count;_townCount=townCount;_questCount=questCount;
             int arcadeCount=arcade?.Prepare()??0;
             log.LogInformation("LocalArcadeReady Definitions={Count} CombatSource=ClientDelegated Economy=RewardFree ClientUI=NOT_OBSERVED",arcadeCount);
             if(oculus is not null)
@@ -65,6 +76,24 @@ internal sealed class LocalResourcePreparation(
                 if(oculusRewards is not null)
                     log.LogInformation("LocalOculusRewardResourcesPrepared Templates={Templates} Period=RAW Consumption=PENDING ClientUI=NOT_OBSERVED",oculusRewards.Prepare(oculus.Modes));
             }
+            log.LogInformation("LocalResourceCorePreparationFinished ElapsedMs={ElapsedMs} Templates={Templates} Towns={Towns} Quests={Quests}",
+                System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds,count,townCount,questCount);
+            return Task.CompletedTask;
+        }
+        catch
+        {
+            log.LogInformation("LocalResourceCorePreparationFailed ElapsedMs={ElapsedMs}",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            throw;
+        }
+    }
+
+    public async Task PrepareAsync(CancellationToken cancellationToken)
+    {
+        long started=System.Diagnostics.Stopwatch.GetTimestamp();
+        log.LogInformation("LocalResourceHeavyPreparationStarted Mode={Mode} Trigger={Trigger}",options.Mode,
+            string.Equals(options.Mode,"full",StringComparison.OrdinalIgnoreCase)?"before-listener":"after-character-selection");
+        try
+        {
             if(wisdomEquipment is not null)log.LogInformation("LocalWisdomEquipmentPrepared Templates={Templates} Policy={Policy} NativeTriggerRates=UNCONFIRMED ClientUI=NOT_OBSERVED",
                 wisdomEquipment.Prepare(),LocalWisdomRules.Policy);
             int dungeonCount=dungeons is LocalDungeonCatalog preparedCatalog
@@ -177,13 +206,13 @@ internal sealed class LocalResourcePreparation(
             cancellationToken.ThrowIfCancellationRequested();
             foreach(var townResource in towns.ResourceProbes)
                 log.LogInformation("LocalTownResourceReady {Path} {Bytes} {Sha256}",townResource.Path,townResource.Bytes,townResource.Sha256);
-            log.LogInformation("LocalEntryReady Account=local Templates={Count} Tutorial=LocalDirectTown OtherGameplay=PENDING ClientUI=NOT_OBSERVED",count);
+            log.LogInformation("LocalEntryReady Account=local Templates={Count} Tutorial=LocalDirectTown OtherGameplay=PENDING ClientUI=NOT_OBSERVED",_templateCount);
             foreach(var gap in towns.CatalogGaps)
                 log.LogWarning("LocalTownRoutingGap Town={Town} Area={Area} Path={Path} Reason={Reason}",gap.Town,gap.Area,gap.Path,gap.Reason);
             log.LogInformation("LocalTownRoutesReady Towns={Towns} DeclaredAreas={Declared} PreparedAreas={Count} RouteDeclarations={Routes} Gaps={Gaps} SeriaWarp=QualifiedXuiMenu CollisionGeometry=PENDING",
-                towns.TownCount,towns.DeclaredAreaCount,townCount,towns.DeclaredRouteCount,towns.CatalogGaps.Length);
+                towns.TownCount,towns.DeclaredAreaCount,_townCount,towns.DeclaredRouteCount,towns.CatalogGaps.Length);
             log.LogInformation("LocalDungeonCatalogReady PreparedDefinitions={Count} Scope=OrdinaryRooms CombatSource={Source} ClientUI=NOT_OBSERVED",dungeonCount,dungeonExperience is null?"Disabled":"ClientDelegated");
-            log.LogInformation("LocalGameplayCatalogReady Skills={Skills} Quests={Quests} Commerce={Commerce} Items={Items} ClientUI=NOT_OBSERVED",skillCount,questCount,commerceCount,itemCount);
+            log.LogInformation("LocalGameplayCatalogReady Skills={Skills} Quests={Quests} Commerce={Commerce} Items={Items} ClientUI=NOT_OBSERVED",skillCount,_questCount,commerceCount,itemCount);
             if(commerce is not null)
             {
                 log.LogInformation("LocalTownCommerceReady Towns={Towns} Areas={Areas} Merchants={Merchants} Shops={Shops} SharedShopPlacements={SharedShopPlacements}",commerce.TownCount,commerce.AreaCount,commerce.MerchantCount,commerce.ShopCount,commerce.SharedShopPlacementCount);
@@ -196,7 +225,7 @@ internal sealed class LocalResourcePreparation(
         }
         finally
         {
-            log.LogInformation("LocalResourcePreparationFinished ElapsedMs={ElapsedMs}",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            log.LogInformation("LocalResourceHeavyPreparationFinished ElapsedMs={ElapsedMs}",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         }
     }
 }
