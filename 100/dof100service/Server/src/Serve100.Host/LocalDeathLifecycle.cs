@@ -44,6 +44,15 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                 var snapshot=context.Session.Snapshot;
                 var luckClock=snapshot.Get<LocalDungeonLuckClock>();
                 var account=snapshot.Get<LocalAccountSnapshot>();
+                // The connection clock is admitted before the character is
+                // selected.  A persisted luck cursor can therefore look due
+                // while the session is still on CharacterList; submitting a
+                // gameplay tick through the deferred executor at that point
+                // can retire the session before the roster response is sent.
+                // Luck and dungeon timers become meaningful only once the
+                // account has entered the town lifecycle.
+                if(account is not {Phase:LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady})
+                    continue;
                 if(dropSource?.LuckPolicy is not null&&LocalDungeonLuckClock.Due(luckClock,account,_time))
                 {
                     var tick=await context.Session.SubmitAsync(new LocalDungeonLuckTickCommand(account?.Selected?.Id??0,luckClock?.Timestamp??0),token);
@@ -132,7 +141,11 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
             // An uncertain COMMIT already retires GameSession. A transport or
             // other clock fault also retires this owner instead of retrying fees.
             context.Session.Cancel();
-            await context.RecordResultAsync("LocalDeathClockStopped",ex.GetType().Name);
+            // Keep the failure reason in the receipt.  The clock is a
+            // background helper and its type alone is not enough to explain
+            // why a newly admitted game session was retired while the client
+            // was still loading the roster.
+            await context.RecordResultAsync("LocalDeathClockStopped",$"{ex.GetType().Name}: {ex.Message}");
         }
     }
 }
