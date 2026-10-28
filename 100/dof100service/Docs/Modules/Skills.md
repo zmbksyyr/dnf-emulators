@@ -136,6 +136,10 @@ Y/Ctrl槽修复复用上述同哈希汇编证据，扩展现有槽位规则、SQ
 
 [独立加点规则测试](../../Server/tests/Serve100.Tests/LocalGameplayRulesTests.DuelBuilds.cs)覆盖旧JSON迁移、两套SP/TP与等级、升级增量、转职觉醒与任务退款；[决斗技能TCP测试](../../Server/tests/Serve100.Tests/GameplayFullFlowTests.DuelSkills.cs)覆盖一次复制失败回滚、自动重置与学习、快捷栏回滚、跨频道保存及重连的NOTI19/Actor投影。客户端UI为NOT_OBSERVED。
 
+## 鬼剑士默认指令优先级
+
+鬼剑士默认“三段斩：按住方向 + Z”和“上挑：Z”的重叠输入由[配套启动器](../../ClientTools/Launcher/README.md#启动边界)调整原生输入注册表的指令顺序。服务端 NOTI19 和锁定配置不为此新增字段，资源指令保持原样；实际输入匹配、技能资格与状态切换仍由原生流程负责，自定义指令保持原样。注册后和匹配前会复核默认指令顺序；本地已实测走路、跑步和单 Z 三种输入，其他流程不据此登记通过。
+
 ## 风云崛起道场技能
 
 任务2672/2674使用[训练技能owner](../../Server/src/Serve100.Game/LocalDuelTrainingSkills.cs)，与[训练任务](Quests.md#风云崛起第35步)共享阶段提交。动作2/3分别为临时重置/重置后自动加点，成功先NOTI19再ACK483；自动方案仍由客户端读取skill/autoskill的PVP列表，不把etc/pvpskilltree的分段当作角色等级。原生C29 mode3沿共同SP/TP/技能行格式，末尾mode3在0339EF20额外触发任务第一阶段。仅该owner接受mode3，mode2不是已证C29道场请求。
