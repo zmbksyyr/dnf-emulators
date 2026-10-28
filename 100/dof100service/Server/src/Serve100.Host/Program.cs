@@ -260,10 +260,7 @@ public static class Program
                     ? null
                     : RouteRegistry.Foundation(CounterModule.Routes(testModules.CounterEnabled).Concat(AdjustmentModule.Routes(testModules.SharedBoundaryEnabled)),preserveEntryEvidence:true),
                 sp.GetRequiredService<IDiagnosticSink>(),sp.GetRequiredService<ILogger<TcpServer>>(),gameplay.LocalAccountEnabled
-                    ? ()=>
-                    {
-                        return sp.GetRequiredService<LocalGmOperatorService>().Register(new GameSession(options.SessionQueueCapacity,GameplayExecutor(sp,gameplay.ClientDelegatedCombatEnabled)));
-                    }
+                    ? null
                     : testModules.CounterEnabled
                     ? ()=>new GameSession(options.SessionQueueCapacity,testModules.SharedBoundaryEnabled
                         ? new AdjustmentExecutor(sp.GetRequiredService<ICounterStore>(),sp.GetRequiredService<IAdjustmentStore>())
@@ -277,6 +274,14 @@ public static class Program
                     var preparation=sp.GetRequiredService<LocalPreparationGate>();
                     return RouteRegistry.Foundation(LocalPreparationModule.Routes(
                         GameplayRoutes(sp,gameplay.ClientDelegatedCombatEnabled),preparation),preserveEntryEvidence:false);
+                } : null,
+                transportSessionFactory:gameplay.LocalAccountEnabled ? kind =>
+                {
+                    var operatorService=sp.GetRequiredService<LocalGmOperatorService>();
+                    if(kind==TransportKind.Channel)
+                        return operatorService.Register(new GameSession(options.SessionQueueCapacity,new FoundationExecutor()));
+                    sp.GetRequiredService<LocalPreparationGate>().EnsureAsync().GetAwaiter().GetResult();
+                    return operatorService.Register(new GameSession(options.SessionQueueCapacity,GameplayExecutor(sp,gameplay.ClientDelegatedCombatEnabled)));
                 } : null));
             builder.Services.AddSingleton<IHostedService>(sp=>new FoundationService(sp.GetRequiredService<TcpServer>(),sp.GetRequiredService<IStateStore>(),
                 sp.GetRequiredService<IResourceProvider>(),sp.GetRequiredService<IHostApplicationLifetime>(),sp.GetRequiredService<ILogger<FoundationService>>(),probe,stop,

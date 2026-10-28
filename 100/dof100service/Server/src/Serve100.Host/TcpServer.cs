@@ -15,7 +15,7 @@ public sealed class TcpServer : IAsyncDisposable
     private readonly Lazy<RouteRegistry> _routes;
     private readonly IDiagnosticSink _diagnostics;
     private readonly ILogger _log;
-    private readonly Func<GameSession> _sessionFactory;
+    private readonly Func<TransportKind,GameSession> _sessionFactory;
     private readonly IConnectionLifecycle? _lifecycle;
     private readonly string _runId;
     private readonly CancellationTokenSource _stop = new();
@@ -46,7 +46,8 @@ public sealed class TcpServer : IAsyncDisposable
     public ILocalPetNameCatalog? PetNames { get; }
     public TcpServer(ServerOptions options, RouteRegistry? routes, IDiagnosticSink diagnostics, ILogger log,
         Func<GameSession>? sessionFactory = null, IConnectionLifecycle? lifecycle = null, string? runId = null,bool nativePartyNotices=false,bool nativeChannelInformation=false,
-        ILocalPetNameCatalog? petNames=null,bool nativeTownProfile140=false,Func<RouteRegistry>? routeFactory=null)
+        ILocalPetNameCatalog? petNames=null,bool nativeTownProfile140=false,Func<RouteRegistry>? routeFactory=null,
+        Func<TransportKind,GameSession>? transportSessionFactory=null)
     {
         options.Validate();
         if(routes is null && routeFactory is null)throw new ArgumentException("Either routes or routeFactory is required",nameof(routes));
@@ -54,7 +55,8 @@ public sealed class TcpServer : IAsyncDisposable
         if(nativeChannelInformation && options.AdditionalGameChannels.Keys.Any(id=>id is not
             (LocalChannelCatalog.FreeDuelId or LocalChannelCatalog.RankedDuelId or LocalChannelCatalog.OculusId)))
             throw new InvalidOperationException("Native channel information requires the published byte-sized local identities");
-        _sessionFactory=sessionFactory ?? (()=>new GameSession(options.SessionQueueCapacity,new FoundationExecutor()));
+        Func<GameSession> defaultFactory=sessionFactory ?? (()=>new GameSession(options.SessionQueueCapacity,new FoundationExecutor()));
+        _sessionFactory=transportSessionFactory ?? (_=>defaultFactory());
         _lifecycle=lifecycle;
         _runId=runId ?? RuntimeLogging.ProcessRunId;
         NativePartyNotices=nativePartyNotices;NativeChannelInformation=nativeChannelInformation;
@@ -105,7 +107,7 @@ public sealed class TcpServer : IAsyncDisposable
                     try {await _slots.WaitAsync(_stop.Token);ownsSlot=true;}
                     finally {Interlocked.Decrement(ref _waitingForSlot);}
                     _stop.Token.ThrowIfCancellationRequested();
-                    session=_sessionFactory() ?? throw new InvalidOperationException("Session factory returned null");
+                    session=_sessionFactory(kind) ?? throw new InvalidOperationException("Session factory returned null");
                     _stop.Token.ThrowIfCancellationRequested();
                     connection=new Connection(this,socket,kind,session,channelId);
                     if(!_connections.TryAdd(connection.Id,connection))throw new InvalidOperationException("Connection identity collision");
