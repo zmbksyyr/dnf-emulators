@@ -107,7 +107,11 @@ internal static class MonsterTemplateDropTests
         foreach(var (kind,subtype,first) in new[]{("material",2,121),("material",3,121),("material",4,121),("material",8,121),("material",10,121),("waste",1,65),("waste",3,65),("waste",4,65),("waste",5,65),("material expert job",1,233)})
         {
             string script=Script(kind,subtype);
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(123,false,script,Hash));
+            // Material2/4 also retain their independent intact-gift acquisition owner.
+            // Other monster-only subtypes still require the explicit source flag.
+            if(kind=="material"&&subtype is 2 or 4)
+                Check.Equal((ushort)121,LocalPvfGiftItemTemplates.Parse(123,false,script,Hash).FirstBagSlot);
+            else Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(123,false,script,Hash));
             var template=LocalPvfGiftItemTemplates.Parse(123,false,script,Hash,monsterTemplateSource:true);
             Check.Equal((ushort)first,template.FirstBagSlot);Check.True(template.PvfGiftItem&&LocalItemRules.ValidTemplate(template));
             LocalDungeonDropRules.ValidateReward(new(0,template){StackCount=1,PvfDungeonReward=true});

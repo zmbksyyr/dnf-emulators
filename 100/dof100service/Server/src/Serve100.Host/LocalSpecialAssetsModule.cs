@@ -36,7 +36,8 @@ public static class LocalSpecialAssetsModule
         if(row.Template.Kind==LocalSpecialItemKind.Pet)throw new InvalidDataException("Creature belongs to the dedicated actor endpoint");
         return new(checked((byte)row.Slot),row.Template.TemplateId,row.Attributes.QualitySeed,row.Attributes.Durability,row.Core153.AsSpan(0,119).ToArray())
         {Reinforcement=row.Attributes.Reinforcement,Forge=row.Attributes.Forge,AmplificationType=row.Attributes.VisibleAmplificationType,
-            AmplificationValue=row.Attributes.VisibleAmplificationValue,AvatarSockets=row.Avatar?.Sockets.ToArray()??[],AvatarColors=row.Avatar?.Colors.ToArray()??[]};
+            AmplificationValue=row.Attributes.VisibleAmplificationValue,AvatarSockets=row.Avatar?.Sockets.ToArray()??[],AvatarColors=row.Avatar?.Colors.ToArray()??[],
+            LinkedTemplateId=row.Template.WornSlot<=7&&row.Avatar is {Option:<uint.MaxValue} avatar?avatar.Option:0};
     }
     public static LocalCreatureView CreatureView(LocalSpecialAsset row,bool display=false,ILocalPetNameCatalog? names=null)
     {

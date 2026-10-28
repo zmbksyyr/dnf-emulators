@@ -27,8 +27,12 @@ internal static class AvatarAbilityChangeTests
     {
         yield return("Avatar ability451 independent wire vectors and strict resource source choice boundaries",ResourcesAndWire);
         yield return("Avatar ability change preserves complete detail and rejects stale identity locked same skill choices",Rules);
+        yield return("Avatar ability advanced rare artifact learned skill options preserve job and source grade eligibility",SkillChoices);
+        yield return("Avatar ability all four grades and pants permit eligible unlearned skills without granting ranks",UnlearnedChoices);
         yield return("Avatar ability change atomic debit core rollback forgery replay stale owner and reconnect",Storage);
-        yield return("Avatar ability451 actual Host handler ACK precedes both bags and replay preserves committed debit",Handler);
+        yield return("Avatar ability451 result retains target identity with avatar refresh before ACK and source bag after",()=>Handler());
+        yield return("Avatar ability451 learned skill handler debits once and persists selected core",()=>Handler(true));
+        yield return("Avatar ability451 unlearned skill handler uses prepared eligibility and never trains the skill",()=>Handler(true,true));
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual avatar ability three mall sources and native grade4 ordinary choices preserve NPC purchase material metadata",Actual);}
@@ -41,7 +45,7 @@ internal static class AvatarAbilityChangeTests
             Convert.FromHexString("41000000000002006400000003"),Convert.FromHexString("410022001A00020064000000FF")})
             Check.Throws<ProtocolException>(()=>LocalAvatarAbilityChangePackets.Read(bad));
         var target=LocalPvfAvatarAbilityChangeCatalog.ParseTarget(100,Target,Hash,"");
-        Check.True(target.Abilities.SetEquals(new byte[]{2,3}));
+        Check.True(target.Abilities.SetEquals(new byte[]{2,3,4}));Check.Equal((ushort)41,target.Skills[4]);Check.Equal((ushort)1,target.Jobs[4]);
         string shared="[equipment type]\n`[hat avatar]`\n[grade]\n4\n[ability case index]\n50\n";
         string cases="[ability case]\n50 2 `[MAGICAL_ATTACK]` `+` 25 3 `[CAST_SPEED]` `+` 12 4 `[SKILL_LEVEL]` `[swordman]` 41 1\n[/ability case]\n";
         Check.True(LocalPvfAvatarAbilityChangeCatalog.ParseTarget(100,shared,Hash,cases).Abilities.SetEquals(target.Abilities));
@@ -53,7 +57,9 @@ internal static class AvatarAbilityChangeTests
             "[use only with period avatar]\n","[hp recovery]\n30\n"})
             Check.Throws<InvalidDataException>(()=>LocalPvfAvatarAbilityChangeCatalog.ParseSource(7602,Source+suffix,Hash));
         Check.Throws<InvalidDataException>(()=>LocalPvfAvatarAbilityChangeCatalog.ParseTarget(100,"[equipment type]\n`[hat avatar]`\n[grade]\n4\n",Hash,""));
-        Check.Throws<InvalidDataException>(()=>LocalPvfAvatarAbilityChangeCatalog.ParseTarget(100,Target.Replace("2 `[MAGICAL_ATTACK]` `+` 25 3 `[CAST_SPEED]` `+` 12 ","",StringComparison.Ordinal),Hash,""));
+        Check.True(LocalPvfAvatarAbilityChangeCatalog.ParseTarget(100,Target.Replace("2 `[MAGICAL_ATTACK]` `+` 25 3 `[CAST_SPEED]` `+` 12 ","",StringComparison.Ordinal),Hash,"").Abilities.SetEquals(new byte[]{4}));
+        foreach(string badSkill in new[]{"0","-1","512","65536","1.5"})
+            Check.Throws<InvalidDataException>(()=>LocalPvfAvatarAbilityChangeCatalog.ParseTarget(100,Target.Replace("41 1",badSkill+" 1"),Hash,""));
         return Task.CompletedTask;
     }
     private static async Task<(QuestCinematicTests.Fixture F,Catalog C)> Create()
@@ -119,6 +125,24 @@ internal static class AvatarAbilityChangeTests
         await f.Reconnect(Guid.NewGuid());Check.True(LocalSpecialAssetsRules.Same(committed,Avatar(f.Account)));Check.Equal(2u,f.Assets.Items.Single().Count);
         Check.Equal(original.Avatar!.Option,Avatar(f.Account).Avatar!.Option);Check.Throws<InvalidDataException>(()=>Plan(f,c));
     }
+    private static async Task SkillChoices()
+    {
+        var(f,c)=await Create();var original=f.Account.Selected!;
+        f.Account=f.Account with {Selected=original with {Gameplay=original.Gameplay with
+            {Skills=original.Gameplay.Skills.Where(s=>s.Id!=41).Append(new LocalLearnedSkill(41,1,250)).ToImmutableArray()}}};
+        var request=Request() with {Ability=4};
+        foreach(var (grade,inclusive) in new[]{((byte)2,true),((byte)3,false),((byte)4,false)})
+        {
+            c.SourceRule=c.SourceRule with {Grade=grade,Inclusive=inclusive};c.TargetRule=c.TargetRule with {Grade=grade};
+            var plan=LocalAvatarAbilityChangeRules.Plan(f.Account,f.Assets,request,c,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            Check.Equal((ushort)4,Avatar(f.Account with {Selected=plan.Character}).Attributes.Durability);
+            Check.Equal(2u,plan.Assets.Items.Single().Count);Check.Equal((byte)1,plan.Character.Gameplay.Skills.Single(s=>s.Id==41).Level);
+        }
+        var jobs=c.TargetRule.Jobs;c.TargetRule=c.TargetRule with {Jobs=jobs.SetItem(4,2)};
+        Check.Throws<InvalidDataException>(()=>LocalAvatarAbilityChangeRules.Plan(f.Account,f.Assets,request,c,DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+        c.TargetRule=c.TargetRule with {Jobs=jobs};f.Account=f.Account with {Selected=original};
+        Check.Throws<InvalidDataException>(()=>LocalAvatarAbilityChangeRules.Plan(f.Account,f.Assets,request,c,DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+    }
     private sealed record Boot(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets):IModuleOutcome
     {public string Status=>"AbilityBoot";public ImmutableArray<IModuleState> StateChanges=>[Account,Assets];}
     private sealed class Bootstrap(QuestCinematicTests.Fixture f,ICommandExecutor inner):ICommandExecutor
@@ -126,26 +150,71 @@ internal static class AvatarAbilityChangeTests
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
             =>command is ObserveFrameCommand {Name:"AbilityBoot"}?ValueTask.FromResult(new CommandEffect("AbilityBoot",new Boot(f.Account,f.Assets))):inner.ExecuteAsync(command,context,token);
     }
-    private static async Task Handler()
+    private sealed class SelectionSkills:ILocalSkillCatalog
     {
-        var(f,c)=await Create();await using var owner=new GameSession(8,new Bootstrap(f,new LocalAvatarAbilityChangeExecutor(f.Store,c,new FoundationExecutor())));
+        public LocalSkillDefinition? Get(byte job,ushort id)=>job==0&&id==41
+            ?new(41,true,90,1,[3],[3,0,0,0,0,0],[],[],[],[1],[],0,Hash):null;
+        public ImmutableArray<LocalLearnedSkill> Initial(byte job)=>[];
+    }
+    private static async Task UnlearnedChoices()
+    {
+        var(f,c)=await Create();var account=f.Account;var original=account.Selected!;
+        Check.True(!original.Gameplay.Skills.Any(s=>s.Id==41));
+        var available=new LocalAvatarAbilityChangeSkillCatalog(c,new SelectionSkills());var request=Request() with {Ability=4};
+        foreach(string part in new[]{"hat avatar","pants avatar"})
+        foreach(byte grade in new byte[]{1,2,3,4})
+        {
+            c.SourceRule=c.SourceRule with {Grade=grade,Inclusive=grade==2};
+            c.TargetRule=LocalPvfAvatarAbilityChangeCatalog.ParseTarget(100,Target.Replace("hat avatar",part).Replace("[grade]\n4","[grade]\n"+grade),Hash,"");
+            var plan=LocalAvatarAbilityChangeRules.Plan(account,f.Assets,request,available,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            Check.Equal((ushort)4,Avatar(account with {Selected=plan.Character}).Attributes.Durability);
+            Check.True(plan.Character.Gameplay.Skills.SequenceEqual(original.Gameplay.Skills));Check.Equal(2u,plan.Assets.Items.Single().Count);
+        }
+        var forbidden=account with {Selected=original with {Gameplay=original.Gameplay with {Progression=original.Gameplay.Progression with {GrowType=1}}}};
+        Check.Throws<InvalidDataException>(()=>LocalAvatarAbilityChangeRules.Plan(forbidden,f.Assets,request,available,DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+        c.TargetRule=c.TargetRule with {Skills=c.TargetRule.Skills.SetItem(4,42)};
+        Check.Throws<InvalidDataException>(()=>LocalAvatarAbilityChangeRules.Plan(account,f.Assets,request,available,DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+    }
+    private static async Task Handler(bool skill=false,bool unlearned=false)
+    {
+        var(f,c)=await Create();byte ability=skill?(byte)4:(byte)3;
+        if(skill&&!unlearned)
+        {
+            var character=f.Account.Selected!;var changed=character with {Gameplay=character.Gameplay with
+                {Skills=character.Gameplay.Skills.Where(s=>s.Id!=41).Append(new LocalLearnedSkill(41,1,250)).ToImmutableArray()}};
+            var assets=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[],new(),nextCharacter:changed);
+            using var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,changed,assets,default);
+            write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;
+        }
+        ILocalAvatarAbilityChangeCatalog qualified=unlearned?new LocalAvatarAbilityChangeSkillCatalog(c,new SelectionSkills()):c;
+        await using var owner=new GameSession(8,new Bootstrap(f,new LocalAvatarAbilityChangeExecutor(f.Store,qualified,new FoundationExecutor())));
         await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("AbilityBoot"));
-        var handler=LocalAvatarAbilityChangeModule.Routes([]).Single().Value;var frames=new List<WirePacket>();
+        var target=c.TargetRule;c.TargetRule=null!;int prepares=0;
+        var handler=LocalAvatarAbilityChangeModule.Routes([],ids=>{Check.True(ids.SequenceEqual(new uint[]{7602,100}));c.TargetRule=target;prepares++;}).Single().Value;var frames=new List<WirePacket>();
         var context=new RouteContext(owner,(raw,_)=>{frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
         byte[] body=Convert.FromHexString("0300B21D000000006400000003");
+        body[^1]=ability;
         var packet=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,451,451,body),TransportKind.Game,PacketDirection.ClientToServer);
         await handler.HandleAsync(packet,context,default);
-        Check.True(frames.Select(x=>(x.Class,x.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,451),(0,13),(0,13)}));
-        Check.Bytes([1,0,0,3],frames[0].Body);Check.Equal((byte)0,frames[1].Body[0]);Check.Equal((byte)1,frames[2].Body[0]);
+        Check.True(frames.Select(x=>(x.Class,x.Opcode)).SequenceEqual(new (byte,ushort)[]{(0,13),(1,451),(0,13)}));
+        Check.Equal((byte)1,frames[0].Body[0]);Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(frames[0].Body.AsSpan(3)));
+        Check.Equal((ushort)0,BinaryPrimitives.ReadUInt16LittleEndian(frames[0].Body.AsSpan(5)));
+        Check.Equal(100u,BinaryPrimitives.ReadUInt32LittleEndian(frames[0].Body.AsSpan(7)));
+        Check.Equal((ushort)ability,BinaryPrimitives.ReadUInt16LittleEndian(frames[0].Body.AsSpan(16)));
+        Check.Bytes([1,0,0,ability],frames[1].Body);Check.Equal(1,prepares);Check.Equal((byte)0,frames[2].Body[0]);
         Check.Equal(2u,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Count);
-        Check.Equal((ushort)3,Avatar(owner.Snapshot.Get<LocalAccountSnapshot>()!).Attributes.Durability);
+        Check.Equal((ushort)ability,Avatar(owner.Snapshot.Get<LocalAccountSnapshot>()!).Attributes.Durability);
+        if(unlearned)Check.True(!owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Skills.Any(s=>s.Id==41));
         string facts=f.Facts();frames.Clear();await handler.HandleAsync(packet,context,default);
-        Check.Bytes([0],frames[0].Body);Check.Equal(3,frames.Count);Check.Equal(facts,f.Facts());
+        Check.Equal((byte)1,frames[0].Body[0]);Check.Bytes([0],frames[1].Body);Check.Equal((byte)0,frames[2].Body[0]);Check.Equal(3,frames.Count);Check.Equal(facts,f.Facts());
         Check.Equal(2u,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Count);
+        frames.Clear();int beforeForged=prepares;body[2]++;
+        var forged=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,451,452,body),TransportKind.Game,PacketDirection.ClientToServer);
+        await handler.HandleAsync(forged,context,default);Check.Equal(beforeForged,prepares);Check.Bytes([0],frames[0].Body);
     }
     private static Task Actual()
     {
-        using var config=EffectiveConfiguration.Load(Program.Root);using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        using var provider=new PvfResourceProvider(Path.Combine(Program.ExternalFixtures,"Script.pvf"),Path.Combine(Program.ExternalFixtures,"Client100Profile.json"));
         var catalog=new LocalPvfAvatarAbilityChangeCatalog(provider);
         uint[] targets=[405570076,413520234,406520106,414520196,415520177,401520115,416520144,409520099,402520102];
         catalog.Prepare(new uint[]{2660834,2660452,490706391,113550010,113550041}.Concat(targets));
@@ -158,6 +227,16 @@ internal static class AvatarAbilityChangeTests
         Check.Equal("0803FCB860374A747C32B1DDEFBF8DD44D1C3E0DD3530244EA2825953474B63F",rare.Source.ResourceHash);
         Check.Equal((byte)2,catalog.GetTarget(113550010)!.Grade);Check.True(catalog.GetTarget(113550010)!.Abilities.Count>1);
         Check.Equal((byte)3,catalog.GetTarget(113550041)!.Grade);Check.True(catalog.GetTarget(113550041)!.Abilities.Count>1);
+        Check.True(catalog.GetTarget(405560108) is null);catalog.Prepare([405560108,405500077]);
+        Check.True(catalog.GetTarget(405560108)!.Abilities.SetEquals(new byte[]{0,1,2,3,4}));
+        Check.Equal((ushort)261,catalog.GetTarget(405500077)!.Skills[91]);Check.Equal((ushort)(1<<5),catalog.GetTarget(405500077)!.Jobs[91]);
+        Check.Equal((ushort)260,catalog.GetTarget(405500077)!.Skills[90]);
+        catalog.Prepare([1650031]);Check.Equal((ushort)175,catalog.GetTarget(1650031)!.Skills[14]);
+        Check.Equal(ushort.MaxValue,catalog.GetTarget(1650031)!.Jobs[14]);
+        var skillCatalog=new LocalSkillCatalog(provider);skillCatalog.Prepare([5]);
+        var available=new LocalAvatarAbilityChangeSkillCatalog(catalog,skillCatalog);
+        Check.True(available.GetSkill(5,260)!.Cap(byte.MaxValue,36)>0);
+        Check.Equal(0,available.GetSkill(5,260)!.Cap(byte.MaxValue,33));
         foreach(uint id in targets)
         {
             var target=catalog.GetTarget(id);Check.True(target is not null,"Missing verified grade4 representative: "+id);

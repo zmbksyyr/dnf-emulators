@@ -58,8 +58,19 @@ public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentCraftCat
                 if(Regex.IsMatch(text,@"(?im)^\[(?:upgrade impossible|cannot upgrade|no upgrade|separate upgrade impossible)\]"))continue;
                 string[] impossible=Regex.Matches(CommerceResourceTexts.Block(text,"impossible contents"),@"`([^`]+)`")
                     .Select(m=>m.Groups[1].Value.ToLowerInvariant()).ToArray();
+                int remodelGroup=0;string remodel=CommerceResourceTexts.Section(text,"remodel group").Trim();
+                if(remodel.Length!=0 && (!int.TryParse(remodel,NumberStyles.None,CultureInfo.InvariantCulture,out remodelGroup)
+                    || remodelGroup is <1 or >255))
+                    throw new InvalidDataException("Craft equipment remodel group is invalid");
+                bool canRemodel=remodelGroup>0 && !impossible.Contains("remodel");
+                // A remodel group makes the item a wisdom product: native quotes accept
+                // exactly one of the ordinary upgrade methods or remodeling, never both.
+                bool remodelOnly=remodelGroup>0;
                 next.Add(id,new(id,_resources.Hash(path),type,slot,Integer("minimum level",1,100),Integer("grade",0,255),Integer("rarity",0,7))
-                {CanReinforce=!impossible.Contains("upgrade"),CanAmplify=!impossible.Contains("amplify upgrade"),CanForge=!impossible.Contains("separate upgrade")});
+                {CanReinforce=!remodelOnly && !impossible.Contains("upgrade"),
+                    CanAmplify=!remodelOnly && !impossible.Contains("amplify upgrade"),
+                    CanForge=!remodelOnly && !impossible.Contains("separate upgrade"),CanRemodel=canRemodel,
+                    RemodelGroup=canRemodel?remodelGroup:0});
             }
             catch(InvalidDataException){/* Unsupported item metadata does not authorize crafting. */}
         }

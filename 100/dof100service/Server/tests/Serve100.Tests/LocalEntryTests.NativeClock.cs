@@ -83,7 +83,7 @@ internal static partial class LocalEntryTests
                 {
                     var packet=await Read(client);
                     Check.True(!(packet.Class==0&&packet.Opcode==1),"Clock repeated during scene ready");
-                    if(packet.Class==0&&packet.Opcode==2&&packet.Body[0]==3)
+                    if(packet.Class==0&&packet.Opcode==2&&packet.Body[0]==1)
                     {Check.Equal((byte)0,packet.Body[3]);Check.Equal((byte)channel,packet.Body[4]);ready=true;}
                 }
                 Check.True(ready);

@@ -10,19 +10,27 @@ public sealed class LocalExperienceItemModule(ILocalExperienceItemCatalog catalo
         foreach(var route in inner)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:44}
                 ?new(route.Key,new Handler(catalog,quests,route.Value)):route;
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,30),new Handler(catalog,quests,null,true));
     }
-    private sealed class Handler(ILocalExperienceItemCatalog catalog,ILocalQuestCatalog quests,IFrameHandler inner):IFrameHandler
+    private sealed class Handler(ILocalExperienceItemCatalog catalog,ILocalQuestCatalog quests,IFrameHandler? inner,bool book=false):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            var use=LocalPotionPackets.Read(packet.Body);
-            if(catalog.GetExperienceItem(use.TemplateId) is null)return await inner.HandleAsync(packet,context,token);
-            var result=await context.Session.SubmitAsync(new LocalExperienceItemCommand(packet.Sequence,use.Slot,use.List,
-                use.NativeReference,use.TemplateId,use.Reserved),token);
+            var use=book?null:LocalPotionPackets.Read(packet.Body);
+            ushort slot=book?LocalExperienceBookPackets.Read(packet.Body):use!.Slot;
+            if(!book&&catalog.GetExperienceItem(use!.TemplateId) is null)return await inner!.HandleAsync(packet,context,token);
+            SessionCommand command=book?new LocalExperienceBookCommand(packet.Sequence,slot):new LocalExperienceItemCommand(packet.Sequence,use!.Slot,use.List,
+                use.NativeReference,use.TemplateId,use.Reserved);
+            var result=await context.Session.SubmitAsync(command,token);
             var outcome=result.Outcome as LocalExperienceItemOutcome??throw new ProtocolException("Experience item owner omitted its result");
             if(outcome.Result==LocalExperienceItemStatus.LeaseLost)throw new ProtocolException("Experience item account owner is retired");
             var bodies=new List<(byte Class,ushort Opcode,byte[] Body,bool Compressed)>
-                {(1,44,outcome.Result==LocalExperienceItemStatus.Used?LocalPotionPackets.Accepted(use):LocalPotionPackets.Rejected(use),false)};
+                {(1,book?(ushort)30:(ushort)44,book
+                    ?outcome.Result==LocalExperienceItemStatus.Used?LocalExperienceBookPackets.Accepted(slot,outcome.ExperienceAward):LocalExperienceBookPackets.Rejected()
+                    :outcome.Result==LocalExperienceItemStatus.Used?LocalPotionPackets.Accepted(use!):LocalPotionPackets.Rejected(use!),false)};
+            if(book&&outcome.Result is LocalExperienceItemStatus.Rejected or LocalExperienceItemStatus.PersistenceFailure)
+                bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                    outcome.Result==LocalExperienceItemStatus.PersistenceFailure?"经验书保存失败，请稍后重试。":"经验书无法使用，请确认角色未满100级、道具未锁定且在物品栏中。"),false));
             if(outcome.Result is LocalExperienceItemStatus.Used or LocalExperienceItemStatus.Replay)
             {
                 if(outcome.Account.Selected is not {} character||outcome.Assets is not {} assets)
@@ -52,7 +60,7 @@ public sealed class LocalExperienceItemModule(ILocalExperienceItemCatalog catalo
                 packet.Sequence,p.Body,compressed:p.Compressed)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);
             await context.RecordResultAsync("LocalExperienceItem"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
-                {use.TemplateId,use.Slot,outcome.ExperienceAward,outcome.InDungeon,outcome.Reason,
+                {TemplateId=use?.TemplateId,Slot=slot,NativeBook=book,outcome.ExperienceAward,outcome.InDungeon,outcome.Reason,
                     Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
             return new("LocalExperienceItem"+outcome.Result,outcome.Reason);
         }
