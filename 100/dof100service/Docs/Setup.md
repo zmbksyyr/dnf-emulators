@@ -41,7 +41,9 @@ Data/
   },
   "Resources": {
     "Pvf": "Data/Pvf/Script.pvf",
-    "ClientProfile": "Data/Pvf/Client100Profile.json"
+    "ClientProfile": "Data/Pvf/Client100Profile.json",
+    "PvfIdentityMode": "fast",
+    "PvfPreparationMode": "lazy"
   }
 }
 ```
@@ -56,7 +58,7 @@ ClientDelegatedCombatEnabled明确启用旧服本地战斗模式：客户端计�
 
 ## 编译与修复
 
-本地游戏启动入口先检查固定端口7001/10019，发现占用时报告PID和程序路径，并在客户端准备、编译之前停止；请关闭占用服务端所属目录的实例后重试，不自动终止其他实例。仅服务端模式保留自定义/临时端口，由Host校验。当前完整资源预热的就绪等待默认为180秒，可用 `ReadyTimeoutSeconds` 调整；仍保留就绪身份核对、截止时间和失败清理。
+本地游戏启动入口先检查固定端口7001/10019，发现占用时报告PID和程序路径，并在客户端准备、编译之前停止；请关闭占用服务端所属目录的实例后重试，不自动终止其他实例。仅服务端模式保留自定义/临时端口，由Host校验。普通启动默认使用 `Resources:PvfPreparationMode=lazy`：就绪前只初始化存储、PVF轻量身份和底层监听，首个游戏业务请求共享同一份目录准备任务；可设为 `full` 恢复监听前的完整准备，用于兼容和对比。目录准备失败会由所有等待请求看到同一个失败，不发布半成品快照。就绪等待默认为180秒，可用 `ReadyTimeoutSeconds` 调整；仍保留就绪身份核对、截止时间和失败清理。
 
 “编译并启动”先把启动时的源码复制到独立候选并核对字节，再编译和原子安装这份快照。构建期间主目录的后续编辑或提交留待下次编译，不使已经成功的候选失效。安装前仍检查候选源码未被修改、运行配置和资源未变化；失败时保留候选和日志，并恢复上一份产物。候选目录的 `source-snapshot.json` 与 `Server/runtime/installed-source.json` 记录本次实际使用的源码身份。
 

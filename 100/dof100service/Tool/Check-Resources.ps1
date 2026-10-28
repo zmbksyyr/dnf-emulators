@@ -80,6 +80,10 @@ try {
             if([string]::IsNullOrWhiteSpace($resourceIdentityMode)){$resourceIdentityMode='fast'}
             $resourceIdentityMode=$resourceIdentityMode.Trim().ToLowerInvariant()
             if($resourceIdentityMode -notin @('fast','strict')){throw 'Resources:PvfIdentityMode must be fast or strict.'}
+            $resourcePreparationMode=[string](Get-RuntimeValue $resourceNext 'Resources' 'PvfPreparationMode')
+            if([string]::IsNullOrWhiteSpace($resourcePreparationMode)){$resourcePreparationMode='lazy'}
+            $resourcePreparationMode=$resourcePreparationMode.Trim().ToLowerInvariant()
+            if($resourcePreparationMode -notin @('lazy','full')){throw 'Resources:PvfPreparationMode must be lazy or full.'}
             $resourceStrict=$resourceIdentityMode -eq 'strict' -or ![string]::IsNullOrWhiteSpace($resourceExpectedPvf)
             $resourcePvfHash=if($resourceStrict){Resource-SHA256 $resourcePath}else{Resource-SampleSHA256 $resourcePath}
             if(![string]::IsNullOrWhiteSpace($resourceExpectedPvf)) {
@@ -96,7 +100,7 @@ try {
                     throw 'Client and server Script.pvf resource identity differs; synchronize the intended files and restart both.'
                 }
             }
-            Write-Host ('Local PVF verified: '+$resourceName+' ('+$resourceFile.Length+' bytes) '+$(if($resourceStrict){'SHA256='}else{'Sample='})+$resourcePvfHash+' Mode='+$resourceIdentityMode)
+            Write-Host ('Local PVF verified: '+$resourceName+' ('+$resourceFile.Length+' bytes) '+$(if($resourceStrict){'SHA256='}else{'Sample='})+$resourcePvfHash+' IdentityMode='+$resourceIdentityMode+' PreparationMode='+$resourcePreparationMode)
             continue
         }
         $resourceDefault=[IO.Path]::GetFullPath((Join-Path $resourceNext ('Data/'+$resourceName)))

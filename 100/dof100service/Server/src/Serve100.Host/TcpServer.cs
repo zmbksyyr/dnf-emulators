@@ -12,7 +12,7 @@ public sealed class TcpServer : IAsyncDisposable
 {
     private static readonly System.Text.Json.JsonSerializerOptions JsonOptions=new(){MaxDepth=1024};
     private readonly ServerOptions _options;
-    private readonly RouteRegistry _routes;
+    private readonly Lazy<RouteRegistry> _routes;
     private readonly IDiagnosticSink _diagnostics;
     private readonly ILogger _log;
     private readonly Func<GameSession> _sessionFactory;
@@ -44,11 +44,13 @@ public sealed class TcpServer : IAsyncDisposable
     public bool NativeChannelInformation { get; }
     public bool NativeTownProfile140 {get;}
     public ILocalPetNameCatalog? PetNames { get; }
-    public TcpServer(ServerOptions options, RouteRegistry routes, IDiagnosticSink diagnostics, ILogger log,
+    public TcpServer(ServerOptions options, RouteRegistry? routes, IDiagnosticSink diagnostics, ILogger log,
         Func<GameSession>? sessionFactory = null, IConnectionLifecycle? lifecycle = null, string? runId = null,bool nativePartyNotices=false,bool nativeChannelInformation=false,
-        ILocalPetNameCatalog? petNames=null,bool nativeTownProfile140=false)
+        ILocalPetNameCatalog? petNames=null,bool nativeTownProfile140=false,Func<RouteRegistry>? routeFactory=null)
     {
-        options.Validate(); _options=options; _routes=routes;_diagnostics=diagnostics;_log=log;
+        options.Validate();
+        if(routes is null && routeFactory is null)throw new ArgumentException("Either routes or routeFactory is required",nameof(routes));
+        _options=options; _routes=new Lazy<RouteRegistry>(()=>routes??routeFactory!(),LazyThreadSafetyMode.ExecutionAndPublication);_diagnostics=diagnostics;_log=log;
         if(nativeChannelInformation && options.AdditionalGameChannels.Keys.Any(id=>id is not
             (LocalChannelCatalog.FreeDuelId or LocalChannelCatalog.RankedDuelId or LocalChannelCatalog.OculusId)))
             throw new InvalidOperationException("Native channel information requires the published byte-sized local identities");
@@ -507,7 +509,7 @@ public sealed class TcpServer : IAsyncDisposable
                         _dispatchSequence=packet.Sequence;
                         _dispatchPayload=payload=ProjectPayload(packet);
                         await Trace(raw,"DispatchStarted",payload:payload);
-                        if(!_server._routes.TryGet(packet.Key,out var handler))
+                        if(!_server._routes.Value.TryGet(packet.Key,out var handler))
                         {
                             await Trace(raw,"UnsupportedOpcode","PENDING; no reply sent",payload:payload);
                             await DispatchCompleted(raw,"UnsupportedOpcode","PENDING; no reply sent",payload);continue;

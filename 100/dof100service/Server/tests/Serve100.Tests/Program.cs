@@ -34,6 +34,7 @@ internal static class Program
             }
             var sqliteBoundary=OperatingSystem.IsWindows() && suite!="portable" ? SqlitePathBoundaryTests.Cases() : [];
             var tests=Group(nameof(NpcPurchaseTests),NpcPurchaseTests.Cases()).Concat(suite=="full"?Group(nameof(NpcPurchaseTests),NpcPurchaseTests.FullCases()):[]).Concat(Group(nameof(SeriaExchangeTests),SeriaExchangeTests.Cases())).Concat(suite=="full"?Group(nameof(SeriaExchangeTests),SeriaExchangeTests.FullCases()):[]).Concat(Group(nameof(BuildIdentity),BuildIdentity.Cases())).Concat(Group(nameof(GoldExpansionTests),GoldExpansionTests.Cases())).Concat(Group(nameof(ArchitectureTests),ArchitectureTests.Cases())).Concat(Group(nameof(ProtocolTests),ProtocolTests.Cases())).Concat(Group(nameof(LifecycleTests),lifecycle)).Concat(Group(nameof(TcpTests),TcpTests.Cases())).Concat(Group(nameof(CounterTests),CounterTests.Cases())).Concat(Group(nameof(LocalEntryTests),LocalEntryTests.Cases()))
+                .Concat(Group(nameof(LocalPreparationGateTests),LocalPreparationGateTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(DplQuestTicketTests),DplQuestTicketTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(LocalEntryTests),LocalEntryTests.FullCases()):[])
                 .Concat(Group(nameof(LocalChannelTests),LocalChannelTests.Cases()))

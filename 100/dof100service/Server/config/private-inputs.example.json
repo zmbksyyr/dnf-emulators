@@ -7,7 +7,8 @@
   "Resources": {
     "Pvf": "../private-inputs/Script.pvf",
     "ClientProfile": "../private-inputs/Client100Profile.json",
-    "PvfIdentityMode": "fast"
+    "PvfIdentityMode": "fast",
+    "PvfPreparationMode": "lazy"
   },
   "Verification": {
     "EvidenceRoot": "../private-evidence/ProtocolFixtures"
