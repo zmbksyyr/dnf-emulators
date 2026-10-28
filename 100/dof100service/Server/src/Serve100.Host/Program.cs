@@ -70,8 +70,59 @@ public static class Program
             {
                 options.ConfigureLocalGameChannels();
                 string? clientDirectory=string.IsNullOrWhiteSpace(gameplay.ClientDirectory)?null:Path.GetFullPath(gameplay.ClientDirectory,root);
-                var pvfIdentity=await PvfStartupIntegrity.CheckAsync(effective.PvfPath,clientDirectory,builder.Configuration["Resources:PvfSha256"]);
-                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {Kind="PvfStartupIdentity",Identity=pvfIdentity}));
+                string identityMode=(builder.Configuration["Resources:PvfIdentityMode"]??"fast").Trim().ToLowerInvariant();
+                if(identityMode is not ("fast" or "strict"))
+                    throw new InvalidDataException("Resources:PvfIdentityMode must be 'fast' or 'strict'");
+                string preparationMode=(builder.Configuration["Resources:PvfPreparationMode"]??"lazy").Trim().ToLowerInvariant();
+                if(preparationMode is not ("lazy" or "full"))
+                    throw new InvalidDataException("Resources:PvfPreparationMode must be 'lazy' or 'full'");
+                var pvfIdentity=identityMode=="strict"
+                    ?await PvfStartupIntegrity.CheckAsync(effective.PvfPath,clientDirectory,builder.Configuration["Resources:PvfSha256"])
+                    :await PvfStartupIntegrity.CheckFastAsync(effective.PvfPath,clientDirectory,builder.Configuration["Resources:PvfSha256"]);
+                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {Kind="PvfStartupIdentity",Mode=identityMode,Identity=pvfIdentity}));
+                builder.Services.AddSingleton(new LocalPreparationOptions(preparationMode));
+                builder.Services.AddSingleton(sp=>
+                {
+                    var lazy=new Lazy<LocalResourcePreparation>(()=>new LocalResourcePreparation(
+                        sp.GetRequiredService<LocalPreparationOptions>(),
+                        sp.GetRequiredService<ILocalEntryStore>(),
+                        sp.GetRequiredService<LocalCharacterTemplates>(),
+                        sp.GetRequiredService<LocalTownRoutes>(),
+                        sp.GetRequiredService<LocalQuestCatalog>(),
+                        sp.GetRequiredService<LocalArcadeCatalog>(),
+                        sp.GetRequiredService<LocalOculusCatalog>(),
+                        sp.GetRequiredService<LocalOculusRewardCatalog>(),
+                        sp.GetService<LocalWisdomEquipmentCatalog>(),
+                        sp.GetRequiredService<ILocalDungeonCatalog>(),
+                        sp.GetRequiredService<LocalFateCatalog>(),
+                        sp.GetRequiredService<LocalFateExchangeCatalog>(),
+                        sp.GetRequiredService<LocalFateRewardBoxCatalog>(),
+                        sp.GetService<LocalDungeonExperienceCatalog>(),
+                        sp.GetService<LocalDungeonDropCatalog>(),
+                        sp.GetService<LocalAwakeningMaterialDropCatalog>(),
+                        sp.GetService<LocalOculusBossEquipmentCatalog>(),
+                        sp.GetService<LocalDungeonCardRewardCatalog>(),
+                        sp.GetService<LocalDungeonPaidCardRewardCatalog>(),
+                        sp.GetService<LocalGhentPremiumCardRewardCatalog>(),
+                        sp.GetRequiredService<LocalSkillCatalog>(),
+                        sp.GetRequiredService<LocalProgressionCatalog>(),
+                        sp.GetRequiredService<LocalCommerceCatalog>(),
+                        sp.GetRequiredService<LocalPvfItemTemplates>(),
+                        sp.GetRequiredService<LocalPvfCharacterRenameCatalog>(),
+                        sp.GetRequiredService<LocalDisguiseCatalog>(),
+                        sp.GetRequiredService<LocalPvfContainerCouponCatalog>(),
+                        sp.GetRequiredService<LocalPvfCargoStageGiftCatalog>(),
+                        sp.GetRequiredService<LocalCashAvatarCatalog>(),
+                        sp.GetRequiredService<LocalPvfRandomBoxCatalog>(),
+                        sp.GetRequiredService<LocalPvfAncientHeroLuckyBoxCatalog>(),
+                        sp.GetRequiredService<LocalEquipmentCraftCatalog>(),
+                        sp.GetRequiredService<LocalPlayerMailPolicy>(),
+                        sp.GetService<LocalGhentSpecialRewardCatalog>(),
+                        sp.GetRequiredService<ILogger<LocalResourcePreparation>>()));
+                    var gate=new LocalPreparationGate();
+                    gate.Configure(token=>lazy.Value.PrepareCoreAsync(token),token=>lazy.Value.PrepareAsync(token));
+                    return gate;
+                });
             }
             string database=effective.OwnedRuntimePath("Storage:Database"),diagnostics=effective.OwnedRuntimePath("Diagnostics:Frames"),stop=effective.OwnedRuntimePath("Lifecycle:StopFile");
             string? testDatabase=testModules.CounterEnabled ? effective.OwnedRuntimePath("Storage:TestDatabase") : null;
@@ -106,7 +157,11 @@ public static class Program
                 var testStore=new SqliteStateStore(testDatabase);builder.Services.AddSingleton<ICounterStore>(testStore);
                 if(testModules.SharedBoundaryEnabled)builder.Services.AddSingleton<IAdjustmentStore>(testStore);
             }
-            builder.Services.AddSingleton(_=>new PvfResourceProvider(pvf,effective.ClientProfilePath));
+            // Durable indexes live under this server's owned runtime.  PVF
+            // itself remains read-only; replacing it invalidates entries by
+            // directory/source fingerprints and falls back to a fresh parse.
+            string pvfIndexCache=Path.Combine(root,"runtime","pvf-index-cache");
+            builder.Services.AddSingleton(_=>new PvfResourceProvider(pvf,effective.ClientProfilePath,pvfIndexCache));
             builder.Services.AddSingleton<LocalAvatarCompoundCatalog>();
             builder.Services.AddSingleton<LocalAbsoluteAvatarCatalog>();
             builder.Services.AddSingleton<LocalUniqueAvatarCatalog>();
@@ -205,11 +260,11 @@ public static class Program
             }
             builder.Services.AddSingleton(_=>new JsonLinesDiagnosticSink(diagnostics,ownedRoot:root));
             builder.Services.AddSingleton<IDiagnosticSink>(sp=>sp.GetRequiredService<JsonLinesDiagnosticSink>());
-            builder.Services.AddSingleton(sp=>new TcpServer(options,RouteRegistry.Foundation(gameplay.LocalAccountEnabled
-                    ? GameplayRoutes(sp,gameplay.ClientDelegatedCombatEnabled)
-                    : CounterModule.Routes(testModules.CounterEnabled).Concat(AdjustmentModule.Routes(testModules.SharedBoundaryEnabled)),preserveEntryEvidence:!gameplay.LocalAccountEnabled),
+            builder.Services.AddSingleton(sp=>new TcpServer(options,gameplay.LocalAccountEnabled
+                    ? null
+                    : RouteRegistry.Foundation(CounterModule.Routes(testModules.CounterEnabled).Concat(AdjustmentModule.Routes(testModules.SharedBoundaryEnabled)),preserveEntryEvidence:true),
                 sp.GetRequiredService<IDiagnosticSink>(),sp.GetRequiredService<ILogger<TcpServer>>(),gameplay.LocalAccountEnabled
-                    ? ()=>sp.GetRequiredService<LocalGmOperatorService>().Register(new GameSession(options.SessionQueueCapacity,GameplayExecutor(sp,gameplay.ClientDelegatedCombatEnabled)))
+                    ? null
                     : testModules.CounterEnabled
                     ? ()=>new GameSession(options.SessionQueueCapacity,testModules.SharedBoundaryEnabled
                         ? new AdjustmentExecutor(sp.GetRequiredService<ICounterStore>(),sp.GetRequiredService<IAdjustmentStore>())
@@ -217,45 +272,43 @@ public static class Program
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalDeathLifecycle>() : null,runId:runtimeLog!.RunId,
                 nativePartyNotices:gameplay.LocalAccountEnabled&&gameplay.NativePartyNotices,nativeChannelInformation:gameplay.LocalAccountEnabled,
                 petNames:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalPetNameCatalog>():null,
-                nativeTownProfile140:gameplay.NativeTownProfile140));
+                nativeTownProfile140:gameplay.NativeTownProfile140,
+                routeFactory:gameplay.LocalAccountEnabled ? ()=>
+                {
+                    var preparation=sp.GetRequiredService<LocalPreparationGate>();
+                    return RouteRegistry.Foundation(LocalPreparationModule.Routes(
+                        GameplayRoutes(sp,gameplay.ClientDelegatedCombatEnabled),preparation),preserveEntryEvidence:false);
+                } : null,
+                transportSessionFactory:gameplay.LocalAccountEnabled ? kind =>
+                {
+                    var operatorService=sp.GetRequiredService<LocalGmOperatorService>();
+                    if(kind==TransportKind.Channel)
+                        return operatorService.Register(new GameSession(options.SessionQueueCapacity,
+                            new ChannelEntryExecutor(new FoundationExecutor())));
+                    var preparation=sp.GetRequiredService<LocalPreparationGate>();
+                    // Only the small account/roster index is needed to create
+                    // a game session.  The full executor graph is built after
+                    // character selection, once drops, shops and mail have
+                    // finished their own on-demand preparation.
+                    preparation.EnsureCoreAsync().GetAwaiter().GetResult();
+                    var core=new LocalEntryExecutor(sp.GetRequiredService<ILocalEntryStore>(),
+                        sp.GetRequiredService<ILocalCharacterTemplates>(),sp.GetRequiredService<ILocalTownRoutes>(),
+                        sp.GetRequiredService<ILocalQuestCatalog>(),sp.GetRequiredService<ILocalOculusCatalog>());
+                    var deferred=new DeferredGameplayExecutor(core,preparation,
+                        ()=>GameplayExecutor(sp,gameplay.ClientDelegatedCombatEnabled));
+                    return operatorService.Register(new GameSession(options.SessionQueueCapacity,deferred));
+                } : null));
             builder.Services.AddSingleton<IHostedService>(sp=>new FoundationService(sp.GetRequiredService<TcpServer>(),sp.GetRequiredService<IStateStore>(),
                 sp.GetRequiredService<IResourceProvider>(),sp.GetRequiredService<IHostApplicationLifetime>(),sp.GetRequiredService<ILogger<FoundationService>>(),probe,stop,
                 testModules.CounterEnabled ? sp.GetRequiredService<ICounterStore>() : null,
                 testModules.SharedBoundaryEnabled ? sp.GetRequiredService<IAdjustmentStore>() : null,
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<ILocalEntryStore>() : null,
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalCharacterTemplates>() : null,root,
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalTownRoutes>() : null,
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<ILocalDungeonCatalog>() : null,
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalSkillCatalog>() : null,
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalProgressionCatalog>() : null,
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalQuestCatalog>() : null,
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalCommerceCatalog>() : null,
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfItemTemplates>() : null,runtimeLog,
-                gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalDungeonExperienceCatalog>() : null,
-                gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalDungeonDropCatalog>() : null,
-                gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalAwakeningMaterialDropCatalog>() : null,
-                gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalOculusBossEquipmentCatalog>() : null,
-                gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalDungeonCardRewardCatalog>() : null,
-                gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalDungeonPaidCardRewardCatalog>() : null,
-                gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalGhentPremiumCardRewardCatalog>() : null,
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPlayerMailPolicy>() : null,
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalCashAvatarCatalog>() : null,
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalFateCatalog>() : null,
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalFateExchangeCatalog>() : null,
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalFateRewardBoxCatalog>() : null,
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalArcadeCatalog>() : null,
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalEquipmentCraftCatalog>() : null,
-                gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalGhentSpecialRewardCatalog>() : null,
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalOculusCatalog>() : null,
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalOculusRewardCatalog>() : null,
-                gameplay.LocalAccountEnabled && sp.GetRequiredService<LocalGmPolicy>().CanUse(LocalAccountSnapshot.LocalAccount),
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfRandomBoxCatalog>() : null,
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfAncientHeroLuckyBoxCatalog>() : null,
-                 disguises:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalDisguiseCatalog>() : null,
-                 characterRenames:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfCharacterRenameCatalog>() : null,
-                 containerCoupons:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfContainerCouponCatalog>() : null,
-                 cargoStageGifts:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfCargoStageGiftCatalog>() : null,
-                 wisdomEquipment:gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<LocalWisdomEquipmentCatalog>():null));
+                root,
+                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPreparationGate>() : null,
+                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPreparationOptions>() : null,
+                runtimeLog,
+                localGmCommands:gameplay.LocalAccountEnabled && sp.GetRequiredService<LocalGmPolicy>().CanUse(LocalAccountSnapshot.LocalAccount),
+                pvfProvider:sp.GetRequiredService<PvfResourceProvider>()));
             if(gameplay.LocalAccountEnabled)builder.Services.AddSingleton<IHostedService>(sp=>sp.GetRequiredService<LocalGmOperatorService>());
             var host=builder.Build();Exception? primaryFailure=null;
             try
@@ -482,25 +535,13 @@ public static class Program
 }
 internal sealed class FoundationService(TcpServer server,IStateStore store,IResourceProvider resources,
     IHostApplicationLifetime lifetime,ILogger log,string probe,string stopFile,ICounterStore? counterStore,IAdjustmentStore? adjustmentStore,
-    ILocalEntryStore? localStore,LocalCharacterTemplates? templates,string root,LocalTownRoutes? towns=null,
-    ILocalDungeonCatalog? dungeons=null,LocalSkillCatalog? skills=null,LocalProgressionCatalog? progression=null,
-    LocalQuestCatalog? quests=null,LocalCommerceCatalog? commerce=null,LocalPvfItemTemplates? items=null,RuntimeLogging? runtimeLog=null,
-    LocalDungeonExperienceCatalog? dungeonExperience=null,LocalDungeonDropCatalog? dungeonDrops=null,
-    LocalAwakeningMaterialDropCatalog? awakeningMaterials=null,
-    LocalOculusBossEquipmentCatalog? oculusEquipment=null,
-    LocalDungeonCardRewardCatalog? cardRewards=null,LocalDungeonPaidCardRewardCatalog? paidCardRewards=null,
-    LocalGhentPremiumCardRewardCatalog? challengePaidCardRewards=null,
-    LocalPlayerMailPolicy? mailPolicy=null,LocalCashAvatarCatalog? cashAvatars=null,
-    LocalFateCatalog? fate=null,LocalFateExchangeCatalog? fateExchange=null,LocalFateRewardBoxCatalog? fateRewardBoxes=null,
-    LocalArcadeCatalog? arcade=null,LocalEquipmentCraftCatalog? equipmentCraft=null,LocalGhentSpecialRewardCatalog? ghentSpecial=null,
-    LocalOculusCatalog? oculus=null,LocalOculusRewardCatalog? oculusRewards=null,bool localGmCommands=false,
-    LocalPvfRandomBoxCatalog? randomBoxes=null,LocalPvfAncientHeroLuckyBoxCatalog? ancientHeroLuckyBoxes=null,
-    LocalDisguiseCatalog? disguises=null,LocalPvfCharacterRenameCatalog? characterRenames=null,
-    LocalPvfContainerCouponCatalog? containerCoupons=null,LocalPvfCargoStageGiftCatalog? cargoStageGifts=null,
-    LocalWisdomEquipmentCatalog? wisdomEquipment=null) : IHostedService
+    ILocalEntryStore? localStore,string root,
+    LocalPreparationGate? preparation=null,LocalPreparationOptions? preparationOptions=null,
+    RuntimeLogging? runtimeLog=null,bool localGmCommands=false,PvfResourceProvider? pvfProvider=null) : IHostedService
 {
     private readonly CancellationTokenSource _watchStop=new();
     private Task _watch=Task.CompletedTask;
+    private Task _corePreparation=Task.CompletedTask;
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         await store.InitializeAsync(cancellationToken);
@@ -512,156 +553,88 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
         if(localStore!=null)
         {
             await localStore.InitializeLocalEntryAsync(cancellationToken);
-            int count=templates!.Prepare();
-            int townCount=towns!.Prepare();
-            int questCount=quests!.Prepare();
-            int arcadeCount=arcade?.Prepare()??0;
-            log.LogInformation("LocalArcadeReady Definitions={Count} CombatSource=ClientDelegated Economy=RewardFree ClientUI=NOT_OBSERVED",arcadeCount);
-            if(oculus is not null)
-            {
-                log.LogInformation("LocalOculusResourcesPrepared Modes={Modes} EntryFatigue=SemiRaidResource Lifecycle=PENDING ClientUI=NOT_OBSERVED",oculus.Prepare());
-                if(oculusRewards is not null)
-                    log.LogInformation("LocalOculusRewardResourcesPrepared Templates={Templates} Period=RAW Consumption=PENDING ClientUI=NOT_OBSERVED",oculusRewards.Prepare(oculus.Modes));
-            }
-            if(wisdomEquipment is not null)log.LogInformation("LocalWisdomEquipmentPrepared Templates={Templates} Policy={Policy} NativeTriggerRates=UNCONFIRMED ClientUI=NOT_OBSERVED",
-                wisdomEquipment.Prepare(),LocalWisdomRules.Policy);
-            int dungeonCount=dungeons is LocalDungeonCatalog preparedCatalog
-                ?preparedCatalog.PreparedDefinitions().Length:dungeons!.Available(2,byte.MaxValue).Length;
-            if(dungeons is LocalDungeonCatalog coverage)
-                foreach(var issue in coverage.UnavailableMainlineMazes)
-                    log.LogWarning("LocalMainlineMazeUnavailable Dungeon={Dungeon} Maze={Maze} Reason={Reason}",issue.Dungeon,issue.Maze,issue.Reason);
-            int fateLayouts=fate?.Prepare()??0;
-            int fateExchangeCount=fateExchange?.Prepare(fate?.Definition)??0;
-            int fateRewardBoxCount=fateRewardBoxes?.Prepare(fateExchange?.Definition)??0;
-            dungeonExperience?.Prepare();
-            if(dungeonDrops is not null)
-            {
-                if(dungeons is not LocalDungeonCatalog preparedDungeons)
-                    throw new InvalidOperationException("Ground rewards require the prepared native dungeon definitions");
-                int pool=dungeonDrops.Prepare(preparedDungeons.PreparedDefinitions());
-                log.LogInformation("LocalDungeonDropsReady Policy={Policy} Candidates={Candidates} Unsupported={Unsupported} IndependentRecords={IndependentRecords} IndependentSupported={IndependentSupported} FarmingBossTemplates={FarmingBossTemplates} PvfRewardDungeons={PvfRewardDungeons} PvfRewardGroups={PvfRewardGroups} PvfCompletionDungeons={PvfCompletionDungeons} PvfCompletionGroups={PvfCompletionGroups} IndependentCardEntries={IndependentCardEntries} Hash={Hash} DropParameters=PVFServerParameter WeightModel=sum-positive-pvf-weights;without-replacement CompletionSource=PVF-secretshop-dungeon-npc-and-difficulty-pools ClientUI=NOT_OBSERVED",
-                    LocalDungeonDropCatalog.Policy,pool,dungeonDrops.UnsupportedCount,dungeonDrops.IndependentDropRecordCount,dungeonDrops.IndependentDropSupportedRecordCount,dungeonDrops.FarmingBossTemplateCount,dungeonDrops.PvfRewardDungeonCount,dungeonDrops.PvfRewardGroupCount,dungeonDrops.PvfCompletionDungeonCount,dungeonDrops.PvfCompletionGroupCount,dungeonDrops.IndependentCardEntryCount,dungeonDrops.Hash);
-                if(awakeningMaterials is not null)
-                {
-                    awakeningMaterials.Prepare(preparedDungeons.PreparedDefinitions(),oculus?.Modes);
-                    log.LogInformation("LocalAwakeningMaterialDropsReady Policy={Policy} Hash={Hash} Items={Items} Source=etc/worlddrop.etc+etc/independent_drop.etc ClientUI=NOT_OBSERVED",
-                        LocalAwakeningMaterialDropRules.Policy,awakeningMaterials.Hash,awakeningMaterials.PreparedItemCount);
-                }
-                if(oculusEquipment is not null)
-                    log.LogInformation("LocalOculusBossEquipmentReady Candidates={Candidates} Policy={Policy} EpicRate={EpicRate}/{Denominator} MythicRate={MythicRate}/{Denominator} Source=PVF-Wisdom-pools-with-explicit-fallback-rates ClientUI=NOT_OBSERVED",
-                        oculusEquipment.Prepare(),LocalOculusBossEquipmentRules.Policy,LocalOculusBossEquipmentRules.ReferenceEpic,
-                        LocalOculusBossEquipmentRules.Denominator,LocalOculusBossEquipmentRules.ReferenceMythic,LocalOculusBossEquipmentRules.Denominator);
-                if(cardRewards is not null)
-                    log.LogInformation("LocalFreeCardRewardsReady Levels={Levels} Candidates={Candidates} Unsupported={Unsupported} Policy={Policy} Hash={Hash} Source=itemdropinfo_clearreward.etc ClientUI=NOT_OBSERVED",
-                        cardRewards.Prepare(),cardRewards.EquipmentCandidateCount,cardRewards.UnsupportedEquipmentCount,LocalDungeonCardRewardCatalog.Policy,cardRewards.Hash);
-                if(paidCardRewards is not null)
-                    log.LogInformation("LocalPaidCardRewardsReady Candidates={Candidates} Unsupported={Unsupported} Policy={Policy} Hash={Hash} Source=itemdropinfo_clearreward.etc ClientUI=NOT_OBSERVED",
-                        paidCardRewards.Prepare(preparedDungeons.PreparedDefinitions()),paidCardRewards.PoolCount,LocalDungeonPaidCardRewardCatalog.Policy,paidCardRewards.Hash);
-                if(challengePaidCardRewards is not null)
-                    log.LogInformation("LocalChallengePaidCardRewardsReady Templates={Templates} Policy={Policy} Source=dungeonspecialreward.etc;section=dungeon premium card reward challenge;stageRows=1,2 ClientUI=NOT_OBSERVED",
-                        challengePaidCardRewards.Prepare(preparedDungeons.PreparedDefinitions()),LocalGhentPremiumCardRewardCatalog.ChallengePolicyPrefix);
-            }
-            byte[] jobs=Enumerable.Range(0,16).Select(i=>(byte)i).Where(job=>templates.Get(job) is not null).ToArray();
-            int skillCount=skills!.Prepare(jobs);progression!.Prepare(jobs);
-            int commerceCount=commerce!.Prepare();
-            items!.RegisterGiftTemplates(commerce.NpcPurchaseTemplates);
-            log.LogInformation("LocalNpcPurchasesReady Templates={Templates} UnsupportedProducts={Unsupported} ClientUI=NOT_OBSERVED",
-                commerce.NpcPurchaseTemplates.Length,commerce.ProductGaps.Length);
-            foreach(var gap in commerce.ProductGaps)
-                log.LogDebug("LocalNpcProductGap Npc={Npc} Shop={Shop} Item={Item} Path={Path} Reason={Reason}",gap.Npc,gap.Shop,gap.Item,gap.Path,gap.Reason);
-            characterRenames?.Prepare();
-            if(characterRenames is not null)items!.RegisterGiftTemplates(characterRenames.Templates);
-            disguises?.Prepare();
-            items!.RegisterGiftTemplates(commerce.BattlePassRewardTemplates);
-            containerCoupons?.Prepare();
-            if(containerCoupons is not null)items.RegisterGiftTemplates(containerCoupons.Templates);
-            cargoStageGifts?.Prepare();
-            if(cargoStageGifts?.Source is {} cargoStageSource)items.RegisterGiftTemplates([cargoStageSource]);
-            cashAvatars?.Prepare();
-            uint[] existingIds=localStore is SqliteStateStore sqlite?(await sqlite.ReadOwnedItemTemplateIdsAsync(cancellationToken)).ToArray():[];
-            if(randomBoxes is not null)
-            {
-                randomBoxes.Prepare(new uint[]{490708133}.Concat(commerce.TemplateIds).Concat(existingIds));
-                items!.RegisterGiftTemplates(randomBoxes.Templates);
-            }
-            if(ancientHeroLuckyBoxes is not null)
-            {
-                int luckyBoxCount=ancientHeroLuckyBoxes.Prepare(new uint[]{490708135}.Concat(commerce.TemplateIds).Concat(existingIds));
-                items!.RegisterGiftTemplates(ancientHeroLuckyBoxes.Templates);
-                foreach(var unavailable in ancientHeroLuckyBoxes.Unavailable)
-                    log.LogWarning("LocalAncientHeroLuckyBoxUnavailable Template={Template} Reason={Reason}",unavailable.Key,unavailable.Value);
-                log.LogInformation("LocalAncientHeroLuckyBoxReady Sources={Sources} Open=1829 Finish=1830 Gauge=1987 ClientUI=NOT_OBSERVED",luckyBoxCount);
-            }
-            int giftBoxes=commerce.PrepareGiftBoxes(quests.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds).Concat(dungeons?.RubyResources?.TreasureIds??[]),items);
-            cashAvatars?.PrepareGiftBoxes(quests.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds));
-            commerce.PrepareDyes((cashAvatars?.TemplateIds??[]).Concat(commerce.GiftTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds),items);
-            commerce.PrepareAvatarAbilityChanges((cashAvatars?.TemplateIds??[]).Concat(commerce.GiftTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds),items);
-            commerce.PreparePetHatches(existingIds);
-            commerce.PetCare.Prepare();
-            commerce.PetGrowth.Prepare();
-            commerce.PreparePetRenames(existingIds);
-            log.LogInformation("LocalGiftBoxesReady Boxes={Boxes} Templates={Templates} ClientUI=NOT_OBSERVED",giftBoxes,commerce.GiftTemplateIds.Count());
-            int itemCount=items!.Prepare(quests.RewardTemplateIds.Concat(quests.MaterialTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds).Concat(LocalDungeonCatalog.TournamentRewardTemplates)
-                .Concat(dungeons?.RubyResources?.TreasureIds??[]));
-            if(ghentSpecial is not null)
-            {
-                if(dungeons is not LocalDungeonCatalog nativeGhent)throw new InvalidOperationException("Ghent special rewards require prepared dungeon definitions");
-                int specialItems=ghentSpecial.Prepare(nativeGhent.PreparedDefinitions());
-                log.LogInformation("LocalGhentSpecialRewardsReady Templates={Templates} DailyLimit={Limit} Hash={Hash} ClientUI=NOT_OBSERVED",
-                    specialItems,ghentSpecial.GhentDailyLimit,ghentSpecial.Hash);
-                log.LogInformation("LocalMemoryLandSpecialRewardsReady DailyLimit={Limit} ClientUI=NOT_OBSERVED",
-                    ghentSpecial.DailyLimit(LocalDungeonSpecialRewardRules.MemoryLand));
-            }
-            foreach(uint id in quests.RewardTemplateIds.Concat(quests.MaterialTemplateIds).Concat(existingIds).Distinct().Where(id=>items.Get(id) is not null))
-                commerce.PreheatItem(id);
-            itemCount=items.Prepare(commerce.TemplateIds);
-            int lotteries=commerce.PrepareLottery(commerce.TemplateIds.Concat(commerce.GiftTemplateIds).Concat(existingIds),items);
-            log.LogInformation("LocalLotteryReady Sources={Sources} Unavailable={Unavailable} ClientUI=NOT_OBSERVED",lotteries,commerce.LotteryUnavailable.Count);
-            if(equipmentCraft is not null)
-            {
-                int craftEquipment=equipmentCraft.Prepare(items.PreparedTemplateIds.Concat(existingIds)
-                    .Concat(LocalEquipmentCraftCatalog.TicketTemplateIds));
-                itemCount=items.Prepare(equipmentCraft.TemplateIds);
-                log.LogInformation("LocalEquipmentCraftReady Equipment={Equipment} Policy=Native100Standard Upgrade=80 Forge=430 EnchantBead=272 ClientUI=NOT_OBSERVED",craftEquipment);
-            }
-            // Gift, lottery and crafting acquisition can add items after the
-            // merchant/old-inventory pass. Freeze sale values for those items too.
-            foreach(uint id in items.PreparedTemplateIds)commerce.PreheatItem(id);
-            commerce.PrepareQualityBoxes(items.PreparedTemplateIds.Concat(existingIds),items,oculusEquipment);
-            if(localStore is SqliteStateStore weaponStore)
-            {weaponStore.BindWeaponTemplates(items);weaponStore.BindBattlePassDefinition(commerce.BattlePass);}
-            int carryCount=mailPolicy?.Prepare(items.PreparedTemplateIds.Concat(existingIds))??0;
-            log.LogInformation("LocalMailCarryPolicyReady Templates={Templates} PlayerMail=SameAccount BagCapacity=Persisted ClientUI=NOT_OBSERVED",carryCount);
-            cancellationToken.ThrowIfCancellationRequested();
-            foreach(var townResource in towns.ResourceProbes)
-                log.LogInformation("LocalTownResourceReady {Path} {Bytes} {Sha256}",townResource.Path,townResource.Bytes,townResource.Sha256);
-            log.LogInformation("LocalEntryReady Account=local Templates={Count} Tutorial=LocalDirectTown OtherGameplay=PENDING ClientUI=NOT_OBSERVED",count);
-            foreach(var gap in towns.CatalogGaps)
-                log.LogWarning("LocalTownRoutingGap Town={Town} Area={Area} Path={Path} Reason={Reason}",gap.Town,gap.Area,gap.Path,gap.Reason);
-            log.LogInformation("LocalTownRoutesReady Towns={Towns} DeclaredAreas={Declared} PreparedAreas={Count} RouteDeclarations={Routes} Gaps={Gaps} SeriaWarp=QualifiedXuiMenu CollisionGeometry=PENDING",
-                towns.TownCount,towns.DeclaredAreaCount,townCount,towns.DeclaredRouteCount,towns.CatalogGaps.Length);
-            log.LogInformation("LocalDungeonCatalogReady PreparedDefinitions={Count} Scope=OrdinaryRooms CombatSource={Source} ClientUI=NOT_OBSERVED",dungeonCount,dungeonExperience is null?"Disabled":"ClientDelegated");
-            log.LogInformation("LocalGameplayCatalogReady Skills={Skills} Quests={Quests} Commerce={Commerce} Items={Items} ClientUI=NOT_OBSERVED",skillCount,questCount,commerceCount,itemCount);
-            if(commerce is not null)
-            {
-                log.LogInformation("LocalTownCommerceReady Towns={Towns} Areas={Areas} Merchants={Merchants} Shops={Shops} SharedShopPlacements={SharedShopPlacements}",commerce.TownCount,commerce.AreaCount,commerce.MerchantCount,commerce.ShopCount,commerce.SharedShopPlacementCount);
-                foreach(var gap in commerce.SceneGaps)log.LogWarning("LocalCommerceSceneGap Town={Town} Area={Area} Path={Path} Reason={Reason}",gap.Town,gap.Area,gap.Path,gap.Reason);
-                foreach(var gap in commerce.MerchantGaps)log.LogWarning("LocalCommerceMerchantGap Npc={Npc} Shop={Shop} Path={Path} Reason={Reason}",gap.Npc,gap.Shop,gap.Path,gap.Reason);
-            }
-            log.LogInformation("LocalFateReady Layouts={Layouts} Enabled={Enabled} ClientUI=NOT_OBSERVED",fateLayouts,fate?.Definition is not null);
-            log.LogInformation("LocalFateExchangeReady Enabled={Enabled} Products={Products} ClientUI=NOT_OBSERVED",fateExchangeCount!=0,fateExchange?.Definition?.Offers.Count??0);
-            log.LogInformation("LocalFateRewardBoxesReady Enabled={Enabled} Products={Products} ClientUI=NOT_OBSERVED",fateRewardBoxCount!=0,fateRewardBoxes?.Definition?.Boxes.Count??0);
+            if((preparationOptions?.Mode??"lazy")=="full")
+                await preparation!.EnsureAsync(cancellationToken);
+            else
+                log.LogInformation("LocalResourcePreparationDeferred Mode=lazy Trigger=first-gameplay-request");
         }
         await server.StartAsync(cancellationToken);
+        if(localStore!=null&&preparation is not null&&(preparationOptions?.Mode??"lazy")!="full")
+        {
+            // Start the small account/roster index as soon as listeners are
+            // ready, without delaying server readiness.  The first client
+            // connection still joins this shared task, so the PVF work is
+            // overlapped with the external client/resource startup instead of
+            // being paid after the game socket connects.
+            _corePreparation=PrepareCoreInBackgroundAsync(preparation);
+        }
         await ClientLaunchPreparation.WriteReadyAsync(root,server,localStore!=null,cancellationToken,runtimeLog?.RunId,runtimeLog?.EventsPath,localGmCommands);
         _watch=WatchAsync();log.LogInformation("FoundationReady LocalEntry={LocalEntry} OtherGameplay=PENDING ClientUI=NOT_OBSERVED",localStore!=null);
     }
+    private async Task PrepareCoreInBackgroundAsync(LocalPreparationGate gate)
+    {
+        try
+        {
+            await gate.EnsureCoreAsync().ConfigureAwait(false);
+            log.LogInformation("LocalResourceCorePreparationBackgroundFinished Trigger=server-ready");
+        }
+        catch(Exception error)
+        {
+            log.LogError(error,"LocalResourceCorePreparationBackgroundFailed Action=StopForSafety");
+            lifetime.StopApplication();
+        }
+    }
     private async Task WatchAsync()
     {
-        using var timer=new PeriodicTimer(TimeSpan.FromMilliseconds(100));
-        try { while(await timer.WaitForNextTickAsync(_watchStop.Token)) if(File.Exists(stopFile)) {lifetime.StopApplication();return;} }
+        using var timer=new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        try
+        {
+            while(await timer.WaitForNextTickAsync(_watchStop.Token))
+            {
+                if(File.Exists(stopFile)) {lifetime.StopApplication();return;}
+                if(pvfProvider is null) continue;
+                try
+                {
+                    if(pvfProvider.ReloadIfChanged())
+                    {
+                        log.LogWarning("PvfResourceVersionChanged Path={Path} Generation={Generation} Action=StopForSnapshotRebuild",pvfProvider.CurrentVersion?.FullPath,pvfProvider.CurrentVersion?.Generation);
+                        lifetime.StopApplication();
+                        return;
+                    }
+                }
+                catch(Exception error)
+                {
+                    log.LogError(error,"PvfResourceVersionCheckFailed Action=StopForSafety");
+                    lifetime.StopApplication();
+                    return;
+                }
+            }
+        }
         catch(OperationCanceledException) when(_watchStop.IsCancellationRequested) { }
     }
     public async Task StopAsync(CancellationToken cancellationToken)
-    { _watchStop.Cancel();await _watch;await server.StopAsync();File.Delete(ClientLaunchPreparation.ReadyPath(root));_watchStop.Dispose(); }
+    {
+        _watchStop.Cancel();
+        await _watch.ConfigureAwait(false);
+        await server.StopAsync().ConfigureAwait(false);
+        try
+        {
+            // Do not release the provider while a heavy catalog is still
+            // reading PVF.  The gate owns the cancellation token and waits
+            // for both core and heavy tasks, including failed tasks.
+            if(preparation is not null)
+                await preparation.StopAsync(CancellationToken.None).ConfigureAwait(false);
+            else
+                await _corePreparation.ConfigureAwait(false);
+        }
+        catch(Exception error)
+        {
+            log.LogError(error,"LocalResourcePreparationStopFailed Action=ContinueHostShutdown");
+        }
+        finally
+        {
+            try { File.Delete(ClientLaunchPreparation.ReadyPath(root)); }
+            finally { _watchStop.Dispose(); }
+        }
+    }
 }
