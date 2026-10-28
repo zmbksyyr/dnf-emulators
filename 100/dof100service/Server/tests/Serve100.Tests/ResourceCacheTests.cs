@@ -23,6 +23,7 @@ internal static class ResourceCacheTests
         yield return ("PVF startup commerce exact paths retain bounded larger resources without weakening public budgets", CommerceBounds);
         yield return ("PVF path prefixes match literal separators and preserve ignorable member characters across cultures", LiteralPrefixes);
         yield return ("PVF replacement switches generation without reusing old text or index snapshots", ReloadGeneration);
+        yield return ("PVF list indexes persist across provider restarts and invalidate after source replacement", PersistentIndex);
     }
 
     private static Task<T> Start<T>(Func<T> action) => Task.Factory.StartNew(action, CancellationToken.None,
@@ -67,6 +68,48 @@ internal static class ResourceCacheTests
         Check.True(!ReferenceEquals(first,second));
         Check.Equal("synthetic/value.txt",second.Entries[1]);
         Check.True(!reader.ReloadIfChanged());
+        return Task.CompletedTask;
+    }
+
+    private static Task PersistentIndex()
+    {
+        string file = Write("cache-persistent-index", ("synthetic/value.txt", Encoding.ASCII.GetBytes("before"), 0),
+            ("list/item.lst", Encoding.ASCII.GetBytes("1 `synthetic/value.txt`"), 0));
+        string cache = Path.Combine(Program.Work, "cache-persistent-index-store-" + Guid.NewGuid().ToString("N"));
+        int firstTextLoads = 0;
+        using (var first = new PvfResourceProvider(file, null, ResourceCacheSettings.Default,
+            new(Text: _ => Interlocked.Increment(ref firstTextLoads)), cache))
+        {
+            Check.Equal("synthetic/value.txt", first.ReadIndex("item", 128).Entries[1]);
+            Check.True(firstTextLoads >= 1);
+        }
+        Check.True(Directory.EnumerateFiles(cache, "*.json").Any());
+
+        int restartedTextLoads = 0;
+        using (var restarted = new PvfResourceProvider(file, null, ResourceCacheSettings.Default,
+            new(Text: _ => Interlocked.Increment(ref restartedTextLoads)), cache))
+            Check.Equal("synthetic/value.txt", restarted.ReadIndex("item", 128).Entries[1]);
+        Check.Equal(0, restartedTextLoads);
+
+        string cacheFile = Directory.EnumerateFiles(cache, "*.json").Single();
+        File.WriteAllText(cacheFile, "{ this is not a cache }");
+        int corruptCacheLoads = 0;
+        using (var recovered = new PvfResourceProvider(file, null, ResourceCacheSettings.Default,
+            new(Text: _ => Interlocked.Increment(ref corruptCacheLoads)), cache))
+            Check.Equal("synthetic/value.txt", recovered.ReadIndex("item", 128).Entries[1]);
+        Check.True(corruptCacheLoads >= 1);
+
+        DateTime originalWrite = File.GetLastWriteTimeUtc(file);
+        File.WriteAllBytes(file, Archive(("synthetic/value.txt", Encoding.ASCII.GetBytes("changed"), 0),
+            ("list/item.lst", Encoding.ASCII.GetBytes("2 `synthetic/value.txt`"), 0)));
+        // Keep the filesystem timestamp unchanged: the entry fingerprint,
+        // rather than mtime alone, must invalidate a replaced PVF.
+        File.SetLastWriteTimeUtc(file, originalWrite);
+        int invalidatedTextLoads = 0;
+        using (var replaced = new PvfResourceProvider(file, null, ResourceCacheSettings.Default,
+            new(Text: _ => Interlocked.Increment(ref invalidatedTextLoads)), cache))
+            Check.Equal("synthetic/value.txt", replaced.ReadIndex("item", 128).Entries[2]);
+        Check.True(invalidatedTextLoads >= 1);
         return Task.CompletedTask;
     }
 

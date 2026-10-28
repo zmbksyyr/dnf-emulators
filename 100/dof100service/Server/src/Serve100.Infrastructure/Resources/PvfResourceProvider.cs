@@ -14,11 +14,16 @@ public sealed record ResourceIndex(string SourcePath, IReadOnlyDictionary<long,s
 /// <summary>Cheap process-local identity for one PVF resource generation.</summary>
 public sealed record PvfResourceVersion(string FullPath, long Length, long LastWriteUtcTicks, long Generation)
 {
+    public string SampleFingerprint { get; init; } = "";
+
     internal static PvfResourceVersion Read(string path, long generation)
     {
         var info = new FileInfo(Path.GetFullPath(path));
         if (!info.Exists || info.Length <= 0) throw new FileNotFoundException("PVF resource not found", path);
-        return new(info.FullName, info.Length, info.LastWriteTimeUtc.Ticks, generation);
+        return new(info.FullName, info.Length, info.LastWriteTimeUtc.Ticks, generation)
+        {
+            SampleFingerprint = PvfResourceFingerprint.SampleFile(info.FullName)
+        };
     }
 }
 
@@ -30,6 +35,7 @@ public sealed class PvfResourceProvider : IResourceProvider
     private readonly string? _clientProfilePath;
     private readonly ResourceCacheSettings _settings;
     private readonly ResourceLoadObserver? _observer;
+    private readonly string? _persistentIndexCacheDirectory;
     private readonly ResourceReadCache<(long Generation,int Index), string> _texts;
     private readonly ResourceReadCache<(long Generation,int Index),string> _commerceTexts=new(2*1024*1024,1,1,static text=>text.Length,2*1024*1024);
     private readonly ResourceReadCache<(long Generation,int Index),string> _fateAbilityText=new(4*1024*1024,1,1,static text=>text.Length,4*1024*1024);
@@ -50,13 +56,23 @@ public sealed class PvfResourceProvider : IResourceProvider
     public PvfResourceProvider(string path, string? clientProfilePath = null)
         : this(path, clientProfilePath, ResourceCacheSettings.Default) { }
 
+    /// <summary>
+    /// Uses a runtime-owned directory for durable list indexes.  The cache is
+    /// optional so tools and tests can continue to use an entirely read-only
+    /// PVF without creating sidecar files next to it.
+    /// </summary>
+    public PvfResourceProvider(string path, string? clientProfilePath, string? persistentIndexCacheDirectory)
+        : this(path, clientProfilePath, ResourceCacheSettings.Default, null, persistentIndexCacheDirectory) { }
+
     internal PvfResourceProvider(string path, string? clientProfilePath, ResourceCacheSettings settings,
-        ResourceLoadObserver? observer = null)
+        ResourceLoadObserver? observer = null, string? persistentIndexCacheDirectory = null)
     {
         _path = path;
         _clientProfilePath = clientProfilePath;
         _settings = settings;
         _observer = observer;
+        _persistentIndexCacheDirectory = string.IsNullOrWhiteSpace(persistentIndexCacheDirectory)
+            ? null : Path.GetFullPath(persistentIndexCacheDirectory);
         _texts = new(settings.TextCharacters, settings.TextEntries, settings.TextLoads,
             static text => text.Length, settings.MaximumTextCharacters);
     }
@@ -129,7 +145,8 @@ public sealed class PvfResourceProvider : IResourceProvider
             ObjectDisposedException.ThrowIf(_closing, this);
             if (_version is null) return false;
             observed = PvfResourceVersion.Read(_path, _generation);
-            if (observed.Length == _version.Length && observed.LastWriteUtcTicks == _version.LastWriteUtcTicks)
+            if (observed.Length == _version.Length && observed.LastWriteUtcTicks == _version.LastWriteUtcTicks
+                && string.Equals(observed.SampleFingerprint, _version.SampleFingerprint, StringComparison.Ordinal))
                 return false;
             _reloading = true;
             while (_readers != 0) Monitor.Wait(_gate);
@@ -328,6 +345,11 @@ public sealed class PvfResourceProvider : IResourceProvider
         int[] objectIds=[490020148,109055638,72231];
         using var read=Acquire();var archive=read.Archive;
         int index=Entry(archive,path,1024*1024);
+        const string cacheCategory="__fate_portal";
+        string sourceFingerprint=archive.EntryFingerprint(index);
+        var persisted=PersistentPvfIndexCache.TryLoad(_persistentIndexCacheDirectory,cacheCategory,1024*1024,
+            path,archive.DirectoryFingerprint,sourceFingerprint);
+        if(persisted is not null){SourceCurrent(archive);return persisted;}
         if(archive.Items[index].DataType!=1)throw new InvalidDataException("Activity portal index must use native path tokens");
         byte[] raw=Raw(archive,index);
         if(raw.Length%5!=0)throw new InvalidDataException("Truncated activity portal index");
@@ -344,13 +366,21 @@ public sealed class PvfResourceProvider : IResourceProvider
             at+=5;
         }
         if(selected.Count!=objectIds.Length)throw new InvalidDataException("Activity passive object is absent from native index");
-        SourceCurrent(archive);return new(path,selected.ToImmutable());
+        var result=new ResourceIndex(path,selected.ToImmutable());
+        PersistentPvfIndexCache.TrySave(_persistentIndexCacheDirectory,cacheCategory,1024*1024,result,
+            archive.DirectoryFingerprint,sourceFingerprint);
+        SourceCurrent(archive);return result;
     }
     internal ResourceIndex ReadIndependentDropIndex()
     {
         const string path="etc/independentdrop.lst";
         using var read=Acquire();var archive=read.Archive;
         int index=Entry(archive,path,1024*1024);
+        const string cacheCategory="__independent_drop";
+        string sourceFingerprint=archive.EntryFingerprint(index);
+        var persisted=PersistentPvfIndexCache.TryLoad(_persistentIndexCacheDirectory,cacheCategory,1024*1024,
+            path,archive.DirectoryFingerprint,sourceFingerprint);
+        if(persisted is not null){SourceCurrent(archive);return persisted;}
         IReadOnlyDictionary<long,string> entries;
         if(archive.Items[index].DataType==1)entries=DecodeIndependentDropIndex(Raw(archive,index),archive.ResolveString);
         else
@@ -366,7 +396,10 @@ public sealed class PvfResourceProvider : IResourceProvider
             if(!string.IsNullOrWhiteSpace(text[consumed..]))throw new InvalidDataException("Independent-drop external index has trailing data");
             entries=rows.ToFrozenDictionary();
         }
-        SourceCurrent(archive);return new(path,entries); // Empty is valid for this version.
+        var result=new ResourceIndex(path,entries); // Empty is valid for this version.
+        PersistentPvfIndexCache.TrySave(_persistentIndexCacheDirectory,cacheCategory,1024*1024,result,
+            archive.DirectoryFingerprint,sourceFingerprint);
+        SourceCurrent(archive);return result;
     }
     internal static IReadOnlyDictionary<long,string> DecodeIndependentDropIndex(byte[] raw,Func<int,string> resolve)
     {
@@ -408,6 +441,14 @@ public sealed class PvfResourceProvider : IResourceProvider
             bool fullPaths=archive.Find($"list/{category}.lst")>=0;
             string sourcePath=fullPaths?$"list/{category}.lst":$"{category}/{category}.lst";
             int index = Entry(archive, sourcePath, maximumBytes);
+            string sourceFingerprint = archive.EntryFingerprint(index);
+            var persisted = PersistentPvfIndexCache.TryLoad(_persistentIndexCacheDirectory,
+                category.ToLowerInvariant(), maximumBytes, sourcePath, archive.DirectoryFingerprint, sourceFingerprint);
+            if (persisted is not null)
+            {
+                SourceCurrent(archive);
+                return persisted;
+            }
             int dataType=archive.Items[index].DataType;
             // Native startup indexes are lookup snapshots, not persistent mutable trees.
             // Build once and freeze; large PVF indexes have triggered a runtime failure
@@ -441,7 +482,10 @@ public sealed class PvfResourceProvider : IResourceProvider
             }
             if(entries.Count==0)throw new InvalidDataException("PVF list has no index entries: "+sourcePath);
             SourceCurrent(archive);
-            return new(sourcePath,entries.ToFrozenDictionary());
+            var result = new ResourceIndex(sourcePath,entries.ToFrozenDictionary());
+            PersistentPvfIndexCache.TrySave(_persistentIndexCacheDirectory, category.ToLowerInvariant(), maximumBytes,
+                result, archive.DirectoryFingerprint, sourceFingerprint);
+            return result;
         });
         using (var check=Acquire()) SourceCurrent(check.Archive);
         lock (_gate)

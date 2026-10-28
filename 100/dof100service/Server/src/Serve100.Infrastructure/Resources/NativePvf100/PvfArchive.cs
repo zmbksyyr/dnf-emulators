@@ -6,6 +6,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 
@@ -90,6 +91,8 @@ namespace Serve100.Infrastructure.Resources.NativePvf100
         public int NameSize { get; private set; }
         public string Format { get; private set; } = "unknown";
         public string SourcePath { get; private set; } = "";
+        /// <summary>Fingerprint of the PVF directory metadata and sampled directory chunks.</summary>
+        public string DirectoryFingerprint { get; private set; } = "";
         public IReadOnlyList<PvfEntry> Items => _items;
         public long ChunkCacheBytes
         {
@@ -196,6 +199,44 @@ namespace Serve100.Infrastructure.Resources.NativePvf100
             BuildStringBuffers(nameOffset, NameSize);
             BuildGroups(groupOffset);
             BuildItems(tableOffset);
+            DirectoryFingerprint = ComputeDirectoryFingerprint(tableOffset, tableBytes, tableOffset + tableBytes,
+                HashSize, nameOffset, NameSize, groupOffset, checked((long)GroupCount * GroupItemSize));
+        }
+
+        private string ComputeDirectoryFingerprint(long tableOffset, long tableBytes, long hashOffset, long hashBytes,
+            long nameOffset, long nameBytes, long groupOffset, long groupBytes)
+        {
+            using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            PvfResourceFingerprint.Append(digest, FileCount);
+            PvfResourceFingerprint.Append(digest, GroupCount);
+            PvfResourceFingerprint.Append(digest, HashSize);
+            PvfResourceFingerprint.Append(digest, NameSize);
+            SampleDirectoryRange(digest, tableOffset, tableBytes);
+            SampleDirectoryRange(digest, hashOffset, hashBytes);
+            SampleDirectoryRange(digest, nameOffset, nameBytes);
+            SampleDirectoryRange(digest, groupOffset, groupBytes);
+            return Convert.ToHexString(digest.GetHashAndReset());
+        }
+
+        private void SampleDirectoryRange(IncrementalHash digest, long offset, long length)
+        {
+            PvfResourceFingerprint.Append(digest, offset);
+            PvfResourceFingerprint.Append(digest, length);
+            if (length <= 0) return;
+            const long stride = 1024 * 1024;
+            const int sampleBytes = 32 * 1024;
+            for (long at = 0; at < length; at += stride)
+            {
+                var size = checked((int)Math.Min(sampleBytes, length - at));
+                PvfResourceFingerprint.Append(digest, at);
+                digest.AppendData(ReadRange(offset + at, size));
+            }
+            if (length > sampleBytes)
+            {
+                var at = length - sampleBytes;
+                PvfResourceFingerprint.Append(digest, at);
+                digest.AppendData(ReadRange(offset + at, sampleBytes));
+            }
         }
 
         private byte[] ReadRange(long offset, int length)
@@ -427,6 +468,13 @@ namespace Serve100.Infrastructure.Resources.NativePvf100
                 }
             }
             return result;
+        }
+
+        /// <summary>Hash one decoded entry for persistent index-cache validation.</summary>
+        public string EntryFingerprint(int idx)
+        {
+            if (idx < 0 || idx >= _items.Length) throw new ArgumentOutOfRangeException(nameof(idx));
+            return Convert.ToHexString(SHA256.HashData(ReadRaw(idx)));
         }
 
         public string ReadText(int idx)

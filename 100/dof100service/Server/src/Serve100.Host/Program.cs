@@ -157,7 +157,11 @@ public static class Program
                 var testStore=new SqliteStateStore(testDatabase);builder.Services.AddSingleton<ICounterStore>(testStore);
                 if(testModules.SharedBoundaryEnabled)builder.Services.AddSingleton<IAdjustmentStore>(testStore);
             }
-            builder.Services.AddSingleton(_=>new PvfResourceProvider(pvf,effective.ClientProfilePath));
+            // Durable indexes live under this server's owned runtime.  PVF
+            // itself remains read-only; replacing it invalidates entries by
+            // directory/source fingerprints and falls back to a fresh parse.
+            string pvfIndexCache=Path.Combine(root,"runtime","pvf-index-cache");
+            builder.Services.AddSingleton(_=>new PvfResourceProvider(pvf,effective.ClientProfilePath,pvfIndexCache));
             builder.Services.AddSingleton<LocalAvatarCompoundCatalog>();
             builder.Services.AddSingleton<LocalAbsoluteAvatarCatalog>();
             builder.Services.AddSingleton<LocalUniqueAvatarCatalog>();
