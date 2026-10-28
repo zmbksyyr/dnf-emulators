@@ -262,6 +262,22 @@ public static partial class LocalDungeonCombatRules
         }
         return true;
     }
+    // 参与者actor是否是同一副本内其它房间真实生成的普通怪（Boss/环境火从别的
+    // 房间造成死亡时原生会这样记录）。只用于无归属死亡的房间清理证明。
+    public static bool GeneratedOrdinaryActor(LocalDungeonState run,LocalDungeonRoom current,ushort actor)
+    {
+        try
+        {
+            foreach(var room in LocalDungeonNavigation.OrderedRooms(run.Definition!))
+            {
+                if(room.X==current.X&&room.Y==current.Y)continue;
+                int index=actor-LocalDungeonNavigation.ActorBase(run with {Room=room});
+                if(index>=0&&index<room.Monsters.Length&&room.Monsters[index] is {Type:<3,Dummy:false,AiScriptIndex:null})return true;
+            }
+        }
+        catch(InvalidDataException){return false;}
+        return false;
+    }
     // Enemy-only damage statistics are not player kill credit. Every participant
     // must be another ordinary monster from this exact generated room.
     public static bool UnattributedParticipantsInRoom(LocalDungeonState run,LocalDungeonRoom room,LocalDungeonDeathCommand report)
@@ -271,8 +287,19 @@ public static partial class LocalDungeonCombatRules
         for(int i=0;i<body[30];i++)
         {
             ushort actor=BinaryPrimitives.ReadUInt16LittleEndian(body.Slice(33+14*i,2));int index=actor-first;
-            if(actor==report.ActorKey||index<0||index>=room.Monsters.Length
-                ||room.Monsters[index] is not {Type:<3,Dummy:false,AiScriptIndex:null})return false;
+            if(actor==report.ActorKey)return false;
+            if(index>=0&&index<room.Monsters.Length)
+            {
+                if(room.Monsters[index] is not {Type:<3,Dummy:false,AiScriptIndex:null})return false;
+                continue;
+            }
+            // 房间外敌人造成的死亡（如克雷发电站101：前一个房间的普通怪被Boss房
+            // 业火之菲茨的火焰烧死，原生只给 0x0211 敌方统计行、owner=FFFF）。
+            // 只接受同一副本内其它房间真实生成的普通怪actor；凭空编造的参与者
+            // 仍然拒绝。这类统计行没有玩家/APC 归属，不能给奖励，但受害怪仍是
+            // 本房间的普通阻塞怪；允许记移除，否则最后一只永远卡住房门。
+            if(BinaryPrimitives.ReadUInt16LittleEndian(body.Slice(31+14*i,2))!=0x0211
+                ||!GeneratedOrdinaryActor(run,room,actor))return false;
         }
         return true;
     }
