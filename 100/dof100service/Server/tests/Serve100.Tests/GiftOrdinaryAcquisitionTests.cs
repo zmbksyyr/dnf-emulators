@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
@@ -17,7 +18,7 @@ internal static class GiftOrdinaryAcquisitionTests
     {
         yield return("Actual gift intact disguise quality cube and material rewards retain complete acquisition",Actual);
         yield return("Actual gift fresh monster cards retain resource identity and ordinary professional slots",ActualCards);
-        yield return("Actual revival coin gift credits the native coin wallet instead of template 42",ActualRevivalCoinGift);
+        yield return("Actual revival coin sources credit the coin wallet while non-target gift rewards keep identity",ActualRevivalCoinGift);
     }
     private static string Definition(string type)=>"[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n[stackable type]\n"+type+"\n[stack limit]\n1000\n[trade limit]\n1 `[account]`\n[usable period]\n30\n";
     private static Task Rules()
@@ -62,26 +63,54 @@ internal static class GiftOrdinaryAcquisitionTests
     }
     private static Task ActualRevivalCoinGift()
     {
-        // 490708568 is the native revival-coin gift box: [booster] 0 with a [cera]
-        // pool naming template42 for counts 2..6. Generic C2S30 item use is not
-        // implemented, so the parser must credit the native coin wallet instead of
-        // handing out a permanently unusable item (same policy as template id1).
+        // Template 42 is the native 复活币 consumable; gift reward rows name item
+        // templates, so every source that grants it hands out the same unusable
+        // stackable while generic C2S30 item use is not implemented. A full
+        // stackable scan found only 复活币 rewards referencing 42, so the
+        // identity-based wallet credit (same policy as native template id1) is
+        // narrower than a per-box list and covers every real source.
         using var config=EffectiveConfiguration.Load(Program.Root);
         using var resources=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
-        var catalog=new LocalPvfGiftBoxCatalog(resources);
-        catalog.Prepare([490708568u]);
-        var definition=catalog.Get(490708568u);
-        Check.True(definition is not null,catalog.UnavailableReasons.GetValueOrDefault(490708568u)??"available");
-        Check.True(definition!.RandomUse);
-        Check.Equal(1,definition.RandomPools.Length);
-        var entries=definition.RandomPools[0].Entries;
-        Check.Equal(5,entries.Length);
-        Check.True(entries.All(entry=>entry.Reward.TemplateId==1&&entry.Reward.Template is null));
-        Check.True(entries.All(entry=>entry.Reward.Count is >=2 and <=6));
-        Check.True(entries.All(entry=>entry.Reward.Wallet is {} wallet&&wallet.Coin==entry.Reward.Count));
+        var stackable=resources.ReadIndex("stackable",1<<20);
+        string revivalText=resources.ReadText(stackable.Entries[42],1<<20);
+        Check.True(Regex.IsMatch(revivalText,@"\[name\]\s*\r?\n\s*`复活币`"),"Template 42 must remain the revival coin item");
+        Check.True(Regex.IsMatch(revivalText,@"\[stackable type\]\s*\r?\n\s*`\[waste\]`"),"Template 42 must remain a consumable stackable");
+        uint[] ids=[490708568,490006988,490021775,490013880,763,7268];
+        var catalog=new LocalPvfGiftBoxCatalog(resources);catalog.Prepare(ids);
+        LocalGiftBoxDefinition Definition(uint id)
+        {
+            var definition=catalog.Get(id);
+            Check.True(definition is not null,catalog.UnavailableReasons.GetValueOrDefault(id)??"available");
+            return definition!;
+        }
+        LocalGiftBoxReward[] Rewards(uint id)=>Definition(id).RandomPools.SelectMany(pool=>pool.Entries).Select(entry=>entry.Reward).ToArray();
+        // Pure revival coin sources: every entry is the native coin wallet, counts preserved.
+        foreach(var (id,counts) in new (uint,uint[])[]{(490708568u,[2u,3u,4u,5u,6u]),(490006988u,[10u]),(490021775u,[1u,2u,3u,4u,5u])})
+        {
+            var rewards=Rewards(id);
+            Check.True(rewards.All(reward=>reward.TemplateId==1&&reward.Template is null&&reward.Wallet is {} wallet&&wallet.Coin==reward.Count&&wallet.Gold==0));
+            Check.True(rewards.Select(reward=>reward.Count).OrderBy(count=>count).SequenceEqual(counts));
+        }
+        // Mixed source: only the template42 rows become the coin wallet; every other
+        // ordinary reward keeps its own template identity and no wallet credit.
+        var mixed=Rewards(490013880);
+        var coinRows=mixed.Where(reward=>reward.TemplateId==1).ToArray();
+        Check.Equal(5,coinRows.Length);
+        Check.True(coinRows.All(reward=>reward.Template is null&&reward.Wallet is {} wallet&&wallet.Coin==reward.Count));
+        var ordinaryRows=mixed.Where(reward=>reward.TemplateId!=1).ToArray();
+        Check.True(ordinaryRows.Length>0);
+        Check.True(ordinaryRows.All(reward=>reward.Wallet is null));
+        Check.True(ordinaryRows.Select(reward=>reward.TemplateId).ToHashSet().SetEquals(new uint[]{24,490013846,10158964}));
+        // Non-target gift boxes never credit the wallet and retain the exact PVF rows.
+        var plain763=Rewards(763);
+        Check.True(plain763.All(reward=>reward.Wallet is null&&reward.TemplateId!=1));
+        Check.True(plain763.Any(reward=>reward.TemplateId==24&&reward.Count==500));
+        Check.True(plain763.Any(reward=>reward.TemplateId==15&&reward.Count==10));
+        var galantis=Rewards(7268);
+        Check.True(galantis.All(reward=>reward.Wallet is null&&reward.TemplateId!=1));
+        Check.True(galantis.Any(reward=>reward.TemplateId==36&&reward.Count==2));
         return Task.CompletedTask;
-    }
-    private static Task Cards()
+    }    private static Task Cards()
     {
         string text=Definition("`[material expert job]` 1")+"[sub type]\n1\n[item category]\n`monster card`\n[/item category]\n[int data]\n0 61128\n[/int data]\n";
         var template=LocalPvfGiftItemTemplates.Parse(900102,false,text,Hash);

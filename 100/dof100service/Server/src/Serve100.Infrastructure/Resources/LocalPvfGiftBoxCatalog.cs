@@ -142,10 +142,12 @@ public sealed class LocalPvfGiftBoxCatalog
                         if(target==0)return new(target,count,null){Wallet=new(Gold:count)};
                         if(target==1)return new(target,count,null){Wallet=new(Coin:count)};
                         if(target==2)return new(target,count,null,"Gift virtual reward requires its verified wallet policy");
-                        // Native stackable/cash/coin_general.stk is the revival-coin
-                        // consumable. Generic C2S30 item use is not implemented, so a
-                        // box would otherwise hand out a permanently unusable item;
-                        // credit the native coin wallet directly (same policy as id1).
+                        // Gift reward rows name item templates: 42 is the native 复活币
+                        // consumable (stackable 42), so every source that grants it hands
+                        // out the same unusable stackable while generic C2S30 item use is
+                        // not implemented. A full stackable scan found only 复活币 rewards
+                        // referencing 42, so credit the native coin wallet by item identity
+                        // (same policy as native template id1) instead of listing boxes.
                         if(target==42)return new(1,count,null){Wallet=new(Coin:count)};
                         // A complete intact container reward does not require expanding its own contents.
                         if(templates.TryGetValue(target,out var preparedReward) && attachTypes.TryGetValue(target,out byte preparedAttach))
