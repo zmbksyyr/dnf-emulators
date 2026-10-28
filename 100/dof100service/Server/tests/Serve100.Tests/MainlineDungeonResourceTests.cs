@@ -204,6 +204,28 @@ internal static partial class MainlineDungeonResourceTests
         Check.Equal(0U,guardCleared.Gameplay.Quests.Active[3265].Remaining[0]);
         Check.Equal(1,guardCleared.Gameplay.Quests.Active[3265].Receipts.Count);
         Check.Equal(1,LocalDungeonCombatRules.AdvanceRoom(guardCleared,guardAssets,guardRun,guardRoom,quests).Gameplay.Quests.Active[3265].Receipts.Count);
+        // 674/675 pin 勇士(2) in the hunt row and in [dungeon info]; the row is a minimum,
+        // so 王者(3) also counts while 普通/冒险 stay rejected.
+        foreach(var (id,data) in new (ushort,int[])[]{
+            (674,[163,2,63021,1,163,2,59018,1,163,2,59046,1]),(675,[82,2,61710,1,82,2,56503,1,82,2,56502,1])})
+        {
+            var difficultyQuest=quests.Get(id)!;
+            Check.True(difficultyQuest.UnsupportedReason is null,id+": "+(difficultyQuest.UnsupportedReason??"null"));
+            Check.Equal(LocalQuestKind.HuntMonster,difficultyQuest.Kind);
+            Check.True(difficultyQuest.Data.SequenceEqual(data),string.Join(",",difficultyQuest.Data));
+            Check.Equal(data[0],difficultyQuest.DestinationDungeons.Single());
+            var difficultyActor=TownRouteCatalogTests.Character(100) with {Gameplay=LocalGameplayProfile.Empty with {Initialized=true,
+                Quests=LocalQuestState.Empty with {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(id,
+                    new(difficultyQuest.Hash,ImmutableArray.Create(1U,1U,1U),ImmutableHashSet<string>.Empty))}}};
+            var difficultyAssets=new LocalAssetsSnapshot(Guid.NewGuid(),1,difficultyActor.Id,difficultyActor.Revision,[]);
+            foreach(int difficulty in new[]{2,3})
+                Check.Equal(0U,LocalQuestsRules.AdvanceDungeon(difficultyActor,difficultyAssets,
+                    new($"difficulty-{id}-{difficulty}",data[0],LocalQuestDungeonEventKind.MonsterKilled,data[2],Difficulty:difficulty),quests)
+                    .Gameplay.Quests.Active[id].Remaining[0]);
+            foreach(int difficulty in new[]{0,1})
+                Check.True(ReferenceEquals(difficultyActor,LocalQuestsRules.AdvanceDungeon(difficultyActor,difficultyAssets,
+                    new($"below-{id}-{difficulty}",data[0],LocalQuestDungeonEventKind.MonsterKilled,data[2],Difficulty:difficulty),quests)));
+        }
         QuestDungeonCompletionTests.MixedActualResources(quests,catalog);
         Check.True(definitions.Select(d=>d.Id).Distinct().Count()>100);Check.True(definitions.Length>300&&definitions.Length<=4096);
         foreach(uint id in new uint[]{14,15,17,21,31,80,310,291100268,100000325})Check.True(definitions.Any(d=>d.Id==id));

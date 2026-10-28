@@ -60,8 +60,11 @@ internal static class MainlineHuntSelectorTests
         Check.Equal((byte)57,q.MinimumLevel);Check.True(q.Required.Single().SequenceEqual(new ushort[]{3461}));
         foreach(int selector in new[]{-1,-2,-3,-4,-6,-11,0})
             Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(3462,Text.Replace("159 -1 -5 53",$"159 -1 {selector} 53",StringComparison.Ordinal)));
-        foreach(int difficulty in new[]{-2,0,1,2,3})
+        foreach(int difficulty in new[]{-2,5,6})
             Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(3462,Text.Replace("159 -1 -5 53",$"159 {difficulty} -5 53",StringComparison.Ordinal)));
+        // Hunt rows may pin a native difficulty (674/675 require 勇士 level 2); -1 stays "any".
+        foreach(int difficulty in new[]{0,1,2,3,4})
+            Check.Equal(difficulty,LocalQuestCatalog.Parse(3462,Text.Replace("159 -1 -5 53",$"159 {difficulty} -5 53",StringComparison.Ordinal)).Data[1]);
         Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(3462,Text.Replace("hunt monster","hunt enemy",StringComparison.Ordinal)
             .Replace("159 -1 -5 53","159 -1 -5 1 53",StringComparison.Ordinal)));
         var exact=LocalQuestCatalog.Parse(3462,Text.Replace("159 -1 -5 53","159 -1 65314 53",StringComparison.Ordinal));
@@ -104,7 +107,7 @@ internal static class MainlineHuntSelectorTests
             var q=basis with {Kind=kind,Data=kind==LocalQuestKind.HuntMonster?[159,requested,65314,53]:[159,requested,65314,1,53]};
             var c=Active(q);
             foreach(int actual in new[]{0,2,4})
-                Check.Equal(requested==-1||requested==actual?52U:53U,Remaining(Advance(c,q,Death() with {Difficulty=actual})));
+                Check.Equal(requested==-1||actual>=requested?52U:53U,Remaining(Advance(c,q,Death() with {Difficulty=actual})));
             foreach(int invalid in new[]{-1,5,255})Check.Throws<InvalidDataException>(()=>Advance(c,q,Death() with {Difficulty=invalid}));
         }
         foreach(int requested in new[]{-1,0,2})
@@ -112,11 +115,11 @@ internal static class MainlineHuntSelectorTests
             var q=basis with {Kind=LocalQuestKind.ClearCondition,Subtype=6,Data=[159,requested]};
             var c=Active(q,1);
             foreach(int actual in new[]{0,2,4})
-                Check.Equal(requested==-1||requested==actual?0U:1U,Remaining(Advance(c,q,
+                Check.Equal(requested==-1||actual>=requested?0U:1U,Remaining(Advance(c,q,
                     new("clear",159,LocalQuestDungeonEventKind.DungeonCleared,Difficulty:actual))));
             var rooms=q with {Subtype=11,Data=[159,requested,2]};
             foreach(int actual in new[]{0,2,4})
-                Check.Equal(requested==-1||requested==actual?1U:2U,Remaining(Advance(Active(rooms,2),rooms,
+                Check.Equal(requested==-1||actual>=requested?1U:2U,Remaining(Advance(Active(rooms,2),rooms,
                     new("room",159,LocalQuestDungeonEventKind.RoomCleared,Difficulty:actual))));
         }
         var wildcard=new LocalQuestDropRule(65314,1,159,-1,10164820,1,100,1);
