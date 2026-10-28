@@ -6,12 +6,15 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-// Inline independent rows use the verified old-server million-denominator
+// Retired narrow reader for explicit Parse compatibility fixtures and audits.
+// Formal LocalDungeonDropCatalog.Prepare uses LocalIndependentDropCatalog.
+// Inline independent rows use the recovered 100-version million-denominator
 // comparison. The threshold, difficulty columns and item weights remain PVF
-// inputs; this is a compatibility rule, not a claim of official probability.
+// inputs; this is a compatibility rule, not a claim that the original server
+// implementation has been recovered byte-for-byte.
 public sealed class LocalFarmingBossDropCatalog
 {
-    public const string Policy="FarmingBoss/PVF-inline-single-legendary100;old-server-million-comparison;stable-local-draw/v1";
+    public const string Policy="FarmingBoss/ordinary-seven-identities;PVF-inline-single-legendary100;old-server-million-comparison;stable-local-draw/production-v3";
     private sealed record Pool(ImmutableArray<uint> Probabilities,ImmutableArray<(LocalItemTemplate Template,uint Weight)> Items,uint Total);
     private readonly ImmutableDictionary<uint,Pool> _pools;
     private readonly ImmutableDictionary<(uint Id,byte Maze),LocalDungeonDefinition> _definitions;
@@ -20,8 +23,19 @@ public sealed class LocalFarmingBossDropCatalog
     private LocalFarmingBossDropCatalog(string hash,ImmutableDictionary<uint,Pool> pools,
         ImmutableDictionary<(uint,byte),LocalDungeonDefinition> definitions)
     {Hash=hash;_pools=pools;_definitions=definitions;}
-    private static bool Dungeon(uint id)=>id is 100000178 or 100000179 or 100000180 or 100000181;
-    private static uint Boss(uint id)=>id switch {100000178=>109010644,100000180=>109010729,100000179 or 100000181=>109010778,_=>0};
+    internal static bool SupportsDungeon(uint id)=>id is 100000002 or 100000176 or 100000177 or 100000178 or 100000179 or 100000180 or 100000181;
+    private static bool Dungeon(uint id)=>SupportsDungeon(id);
+    private static ImmutableArray<uint> Bosses(uint id)=>id switch
+    {
+        100000002=>[109009964],
+        100000176=>[109010704],
+        100000177=>[107002219,107002221,107002223],
+        100000178=>[109010644],
+        100000179=>[109010778],
+        100000180=>[109010729],
+        100000181=>[109010778],
+        _=>[]
+    };
 
     public static LocalFarmingBossDropCatalog Prepare(PvfResourceProvider resources,LocalPvfItemTemplates items,
         IEnumerable<LocalDungeonDefinition> definitions)
@@ -29,7 +43,8 @@ public sealed class LocalFarmingBossDropCatalog
         string source=resources.ReadText("etc/independent_drop.etc",1024*1024);
         var rows=LocalAwakeningMaterialDropCatalog.ParseIndependent(source);
         var selected=definitions.Where(definition=>Dungeon(definition.Id)).ToArray();
-        var ids=rows.InlinePools.Where(row=>selected.Any(definition=>Boss(definition.Id)==row.Header[1]))
+        var bossCodes=selected.SelectMany(definition=>Bosses(definition.Id)).ToHashSet();
+        var ids=rows.InlinePools.Where(row=>bossCodes.Contains((uint)row.Header[1]))
             .SelectMany(row=>row.Items.Select(item=>item.Id)).Distinct().ToArray();
         items.Prepare(ids);var text=new CommerceResourceTexts(resources);
         var templates=new List<LocalItemTemplate>();
@@ -52,12 +67,14 @@ public sealed class LocalFarmingBossDropCatalog
         if(prepared.Length>4096||prepared.Select(definition=>(definition.Id,definition.MazeIndex)).Distinct().Count()!=prepared.Length
             ||prepared.Any(definition=>!Dungeon(definition.Id)||!definition.UsesOrdinaryRewards||definition.DisableDrops
                 ||definition.ResourceHash is not {Length:64}||!definition.ResourceHash.All(Uri.IsHexDigit)
-                ||LocalDungeonNavigation.OrderedRooms(definition).Where(room=>room.X==definition.BossX&&room.Y==definition.BossY)
-                    .SelectMany(room=>room.Monsters).Count(monster=>monster.Code==Boss(definition.Id)&&monster.Type==3&&!monster.Dummy)!=1))
+                ||Bosses(definition.Id).Any(boss=>LocalDungeonNavigation.OrderedRooms(definition)
+                    .Where(room=>room.X==definition.BossX&&room.Y==definition.BossY)
+                    .SelectMany(room=>room.Monsters).Count(monster=>monster.Code==boss&&monster.Type==3&&!monster.Dummy)!=1)))
             throw new InvalidDataException("Farming Boss source differs from its supported frozen dungeon");
         var catalog=templates.ToImmutableDictionary(template=>template.TemplateId);
         var pools=ImmutableDictionary.CreateBuilder<uint,Pool>();
-        foreach(uint boss in prepared.Select(definition=>Boss(definition.Id)).Distinct())
+        var available=resource.InlinePools.Select(row=>(uint)row.Header[1]).ToHashSet();
+        foreach(uint boss in prepared.SelectMany(definition=>Bosses(definition.Id)).Distinct().Where(available.Contains))
         {
             var matches=resource.InlinePools.Where(row=>row.Header[1]==boss).ToArray();
             if(matches.Length!=1)throw new InvalidDataException("Farming Boss requires one complete inline independent row");
@@ -84,6 +101,25 @@ public sealed class LocalFarmingBossDropCatalog
             prepared.ToImmutableDictionary(definition=>(definition.Id,definition.MazeIndex)));
     }
 
+    /// <summary>
+    /// Identifies the exact Boss/room/source combination owned by this
+    /// dedicated PVF pool.  It deliberately returns false for stale or
+    /// partially prepared state so the normal independent table can remain
+    /// the only eligible source in that case.
+    /// </summary>
+    internal bool Covers(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
+    {
+        if(run.Definition is not {} definition||!Dungeon(definition.Id)||run.RunId==Guid.Empty
+            ||!_definitions.TryGetValue((definition.Id,definition.MazeIndex),out var prepared)
+            ||!prepared.MatchesPreparedVariant(definition)||definition.DisableDrops)
+            return false;
+        var room=run.Room??definition.Start;int index=actor-LocalDungeonNavigation.ActorBase(run);
+        return index>=0&&index<room.Monsters.Length&&room.Monsters[index]==monster
+            &&room.X==definition.BossX&&room.Y==definition.BossY&&monster.Type==3&&!monster.Dummy
+            &&monster.AiScriptIndex is null&&Bosses(definition.Id).Contains(monster.Code)
+            &&_pools.ContainsKey(monster.Code);
+    }
+
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,Func<uint,uint>? random=null)
     {
         if(run.Definition is not {} definition||!Dungeon(definition.Id))return [];
@@ -93,8 +129,9 @@ public sealed class LocalFarmingBossDropCatalog
         if(index<0||index>=room.Monsters.Length||room.Monsters[index]!=monster)
             throw new InvalidDataException("Farming Boss drop actor is not in the loaded room");
         if(definition.DisableDrops||room.X!=definition.BossX||room.Y!=definition.BossY||monster.Type!=3||monster.Dummy
-            ||monster.AiScriptIndex is not null||monster.Code!=Boss(definition.Id))return [];
-        var pool=_pools[monster.Code];var stable=new LocalDungeonDropCatalog.StableDraw(run.Seed,run.RunId,actor,monster,Hash);
+            ||monster.AiScriptIndex is not null||!Bosses(definition.Id).Contains(monster.Code)
+            ||!_pools.TryGetValue(monster.Code,out var pool))return [];
+        var stable=new LocalDungeonDropCatalog.StableDraw(run.Seed,run.RunId,actor,monster,Hash);
         uint Next(uint bound)
         {
             uint value=random is null?(uint)stable.Next(bound):random(bound);

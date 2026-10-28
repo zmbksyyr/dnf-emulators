@@ -6,7 +6,7 @@ internal static class EquipmentCraftPacketTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("Equipment craft native80 430 272 593 complete request boundaries",Requests);
+        yield return("Equipment craft native80 430 272 593 1734 complete request boundaries",Requests);
         yield return("Equipment craft independent success rejection and destruction tails",Responses);
         yield return("Equipment craft inventory delta independent rows and clear boundaries",InventoryDelta);
         yield return("Equipment craft worn delta single slot and clear boundaries",WornDelta);
@@ -23,6 +23,11 @@ internal static class EquipmentCraftPacketTests
         Check.Equal(new LocalEquipmentBeadRequest(0,65,0,9,-1),LocalEquipmentCraftPackets.ReadBead(Convert.FromHexString("004100000900FFFFFFFF")));
         Check.Equal(new LocalEquipmentExpertEnchantRequest(17,10015129,2,0,9,0,233),
             LocalEquipmentCraftPackets.ReadExpertEnchant(Convert.FromHexString("110099D198000200090000E900")));
+        // Native1734 pads the nine application bytes to the cipher block.
+        Check.Equal(new LocalEquipmentRemodelRequest(0,12,0x12345678,11),
+            LocalEquipmentCraftPackets.ReadRemodel(Convert.FromHexString("000C00785634120B00")));
+        Check.Equal(new LocalEquipmentRemodelRequest(3,12,0x12345678,11),
+            LocalEquipmentCraftPackets.ReadRemodel(Convert.FromHexString("030C00785634120B00000000")));
         // Invest and twist books carry no display name; only the random upgrade adds it.
         Check.Equal(new LocalEquipmentAmplifyBookRequest(0,26,100390336,73,1286,3,""),
             LocalEquipmentCraftPackets.ReadAmplifyBook(Convert.FromHexString("001A00C0D5FB0549000605000003")));
@@ -34,12 +39,15 @@ internal static class EquipmentCraftPacketTests
         foreach(var parser in new Func<byte[],object>[]
         {
             b=>LocalEquipmentCraftPackets.ReadUpgrade(b),b=>LocalEquipmentCraftPackets.ReadForge(b),
-            b=>LocalEquipmentCraftPackets.ReadBead(b),b=>LocalEquipmentCraftPackets.ReadExpertEnchant(b)
+            b=>LocalEquipmentCraftPackets.ReadBead(b),b=>LocalEquipmentCraftPackets.ReadExpertEnchant(b),
+            b=>LocalEquipmentCraftPackets.ReadRemodel(b)
         })Check.Throws<ProtocolException>(()=>parser([]));
         foreach(string hex in new[]{upgrade[..^2],upgrade+"00",upgrade[..24]+"FFFFFFFF"+upgrade[32..],
             upgrade[..32]+"0000"+upgrade[36..],upgrade[..32]+"81FF"+upgrade[36..]})
             Check.Throws<ProtocolException>(()=>LocalEquipmentCraftPackets.ReadUpgrade(Convert.FromHexString(hex)));
         Check.Throws<ProtocolException>(()=>LocalEquipmentCraftPackets.ReadForge(Convert.FromHexString("030C00785634120B00000000000000")));
+        foreach(string hex in new[]{"010C00785634120B00","000C00000000000B00","000C00785634120B00010000","000C0078563412"})
+            Check.Throws<ProtocolException>(()=>LocalEquipmentCraftPackets.ReadRemodel(Convert.FromHexString(hex)));
         Check.Throws<ProtocolException>(()=>LocalEquipmentCraftPackets.ReadBead(new byte[16]));
         Check.Throws<ProtocolException>(()=>LocalEquipmentCraftPackets.ReadExpertEnchant(new byte[16]));
         return Task.CompletedTask;

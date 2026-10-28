@@ -467,7 +467,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             ValidatePrepared(beforeAccount,before,plannedCharacter,planned,account,assets);
             var prior=LocalItemRules.All(before).ToDictionary(r=>r.InstanceId,r=>r.Count);
             foreach(var debit in giftDebits)prior[debit.InstanceId]=checked(prior[debit.InstanceId]-debit.Count);
-            var grants=LocalItemRules.All(assets).Where(r=>r.Location==0 && r.Count>prior.GetValueOrDefault(r.InstanceId))
+            var grants=LocalItemRules.All(assets).Where(r=>r.Location==LocalItemRules.BagLocation(r.Template) && r.Count>prior.GetValueOrDefault(r.InstanceId))
                 .Select(r=>new LocalAssetGrantResult(r.InstanceId,r.Template.TemplateId,r.Location,r.Slot,r.Count-prior.GetValueOrDefault(r.InstanceId))).OrderBy(r=>r.Slot).ToImmutableArray();
             var result=new LocalCommerceOutcome(status,account,assets,grants,claims,mailId,true)
                 {RefreshSkillStyles=beforeAccount.Selected!.Gameplay.SkillStyles is null&&account.Selected!.Gameplay.SkillStyles is not null,

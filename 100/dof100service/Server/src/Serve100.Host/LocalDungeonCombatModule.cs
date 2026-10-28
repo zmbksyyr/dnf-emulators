@@ -46,7 +46,7 @@ public static class LocalDungeonCombatModule
                 {Source=LocalDungeonCombatRules.Source,Version=outcome.ProvenanceVersion,outcome.Run.RunId,outcome.Actor,outcome.PassiveObjectCode,
                     report.ReportedOwnerKey,outcome.ExperienceAward,outcome.QuestChanged,outcome.Run.DungeonCleared,outcome.Reason,
                     DropRuleHash=outcome.DropRuleHash,Drops=outcome.Drops.Select(d=>new
-                    {d.ObjectKey,d.SceneSlot,Template=d.Reward.Template?.TemplateId,Count=d.Reward.ItemCount,d.Reward.Gold,d.Reward.QualitySeed,d.Reward.Durability}),
+                    {d.ObjectKey,d.SceneSlot,Template=d.Reward.Template?.TemplateId??d.Reward.Artifact?.TemplateId,Count=d.Reward.ItemCount,d.Reward.Gold,d.Reward.QualitySeed,d.Reward.Durability}),
                     ProjectedDropCount=outcome.Result==LocalDungeonCombatStatus.Accepted?outcome.Drops.Length:0,
                     Revision=outcome.Account.Selected?.Revision,UI="NOT_OBSERVED"}));
             if(outcome.Result==LocalDungeonCombatStatus.Rejected)
@@ -120,6 +120,14 @@ public static class LocalDungeonCombatModule
                 // after the death COMMIT; never wait inside117 for a future kill.
                 // The settlement executor consumes only a current bounded pending
                 // confirmation and revalidates permanent clear/death receipts.
+                if(outcome.Run.DungeonCleared&&LocalDungeonSettlementRules.CinematicClearSupported(outcome.Run))
+                {
+                    var clear=await context.Session.SubmitAsync(new LocalDungeonCinematicClearCommand(),token);
+                    var settlement=clear.Outcome as LocalDungeonSettlementOutcome
+                        ??throw new ProtocolException("Unexpected cinematic clear result");
+                    await context.RecordResultAsync("LocalDungeonCinematicClear"+settlement.Result,settlement.Reason);
+                    await LocalDungeonSettlementModule.ProjectConfirmationAsync(settlement,context,sequence,token);
+                }
                 var committed=context.Session.Snapshot;
                 if(outcome.Run.DungeonCleared && committed.Get<LocalAccountSnapshot>() is {} committedAccount
                     && committed.Get<LocalDungeonState>() is {} committedRun

@@ -73,7 +73,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         ids.AddRange(snapshot.Advancement.Where(row=>row.Gate==gate&&QualifiedAdvancement(row,character)).Select(row=>row.Dungeon.Id));
         ids.AddRange(snapshot.Mainline?.Available(gate,character)??[]);
         ids.AddRange(snapshot.Farming.Where(row=>row.Gate==gate&&FarmingAllowed(row,character)).Select(row=>row.Dungeon.Id));
-        if(gate==LocalWisdomRules.Gate&&wisdomEquipment?.RewardsAvailable==true&&!snapshot.Wisdom.IsEmpty&&WisdomAllowed(character))ids.Add(LocalWisdomRules.Dungeon);
+        if(gate==LocalWisdomRules.Gate&&!snapshot.Wisdom.IsEmpty&&WisdomAllowed(character))ids.Add(LocalWisdomRules.Dungeon);
         if(gate==LocalStormLaneRules.Gate&&LocalStormLaneRules.Allowed(character))ids.AddRange(snapshot.StormLane.Select(row=>row.Id));
         if(gate==LocalRubyCurse.Gate&&LocalRubyCurse.Allowed(character))ids.AddRange(snapshot.Ruby.Select(row=>row.Id));
         if(gate==LocalAbaddonRules.Gate)ids.AddRange(snapshot.Abaddon.Where(row=>LocalAbaddonRules.Allowed(character,row.Id)).Select(row=>row.Id));
@@ -84,6 +84,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty)
         =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,0);
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed)
+        =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,0);
+    public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage)
     {
         if(LocalAbaddonRules.Supported(id))
         {
@@ -97,12 +99,12 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             return gate==LocalRubyCurse.Gate&&LocalRubyCurse.Allowed(character)&&difficulty==2&&floors.Length!=0
                 ?floors[seed%(uint)floors.Length]:null;
         }
-        if(LocalStormLaneRules.Supported(id))return gate==LocalStormLaneRules.Gate&&LocalStormLaneRules.Allowed(character)&&difficulty==4
-            ?Current().StormLane.SingleOrDefault(row=>row.Id==id):null;
+        if(LocalStormLaneRules.Supported(id))
+            return gate==LocalStormLaneRules.Gate&&LocalStormLaneRules.Allowed(character)&&difficulty==4
+                ?Current().StormLane.SingleOrDefault(row=>row.Id==id):null;
         if(id==LocalWisdomRules.Dungeon&&gate==LocalWisdomRules.Gate)
         {
-            if(!WisdomAllowed(character)||difficulty>1||Current().Wisdom.IsEmpty||wisdomEquipment is null)return null;
-            if(!wisdomEquipment.RewardsAvailable)throw new InvalidDataException(LocalWisdomRules.RewardsUnavailable);
+            if(!WisdomAllowed(character)||challengeStage!=0||difficulty>1||Current().Wisdom.IsEmpty||wisdomEquipment is null)return null;
             var reward=wisdomEquipment.Plan(seed);LocalWisdomRules.Validate(reward);
             var variants=Current().Wisdom.Where(row=>row.Rooms.SelectMany(room=>room.Monsters)
                 .Any(monster=>monster.HellPhase==3&&monster.Code==(reward.Pool==3?109010633U:109010632U))).ToArray();
@@ -112,9 +114,12 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(farmingRows.Length!=0)
         {
             var farming=farmingRows[seed%(uint)farmingRows.Length];
-            return FarmingAllowed(farming,character)&&farming.Dungeon.SelectableDifficulties.Contains(difficulty)
-                ?farming.Dungeon with {Difficulty=difficulty}:null;
+            return FarmingAllowed(farming,character)
+                &&farming.Dungeon.SelectableDifficulties.Contains(difficulty)
+                &&(farming.Dungeon.ChallengeStages.IsEmpty?challengeStage==0:farming.Dungeon.ChallengeStages.Contains(challengeStage))
+                ?farming.Dungeon with {Difficulty=difficulty,ChallengeStage=challengeStage}:null;
         }
+        if(challengeStage!=0)return null;
         var advancement=Current().Advancement.Where(row=>row.Gate==gate&&row.Dungeon.Id==id).ToArray();
         if(advancement.Length!=0)
         {
@@ -123,8 +128,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             return advancement.Where(row=>(questHint==0||questHint==row.Quest.Id)&&eligibleQuests.Contains(row.Quest.Id)&&QualifiedAdvancement(row,character))
                 .OrderByDescending(row=>questHint==row.Quest.Id).ThenBy(row=>row.Quest.Id).Select(row=>row.Dungeon).FirstOrDefault();
         }
-        if(Current().Mainline is {} mainline&&mainline.Contains(gate,id))return mainline.Get(gate,id,character,questHint,eligibleQuests);
-        if(gate==TrainingGate)return Get(gate,id,character.Level);
+        if(Current().Mainline is {} mainline&&mainline.Contains(gate,id))return mainline.Get(gate,id,character,questHint,eligibleQuests,difficulty);
         if(gate==185)
         {
             if(id is not (11 or 12 or 13))return null;
@@ -240,7 +244,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             if(quests is not null)
                 foreach(uint id in FarmingIds)
                 {
-                    int gate=id==100000002?183:184;
+                    int gate=LocalFarmingDungeonRules.Gate(id);
                     farming=farming.AddRange(BuildFarming(resources.ReadText(worlds.Entries[gate],Budget),
                         resources.ReadText("etc/guidesystem/100lvfarmingguideregulartab.etc",Budget),
                         resources.ReadText(dungeons.Entries[id],Budget),
@@ -269,8 +273,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             string rubyParameters=quests is null?"":resources.ReadText("etc/curseofbloodyfruit/curseofbloodyfruitparameter.etc",Budget);
             var rubyRules=quests is null?null:ParseRubyRules(rubyParameters);
             var ruby=quests is null?ImmutableArray<LocalDungeonDefinition>.Empty:BuildRuby(resources.ReadText(worlds.Entries[180],Budget),
-                rubyParameters,id=>resources.ReadText(dungeons.Entries[id],Budget),
-                id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),code=>monsters.Entries.ContainsKey(code))
+                rubyParameters,id=>resources.ReadText(dungeons.Entries[id],Budget),id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),code=>monsters.Entries.ContainsKey(code))
                 .AddRange(BuildRubyHidden(rubyParameters,id=>resources.ReadText(dungeons.Entries[id],Budget),id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),code=>monsters.Entries.ContainsKey(code)))
                 .Select(row=>row with {RubyResources=rubyRules}).ToImmutableArray();
             var abaddonItems=itemTemplates??new LocalPvfItemTemplates(resources);
@@ -421,6 +424,13 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         int width=checked((int)size[0]),height=checked((int)size[1]);int stride=grid.Length==width*height*2?2:1;
         if(grid.Length!=width*height*stride)throw new InvalidDataException("Invalid ordinary maze gates");
         int basis=checked((int)Scalar(text,"basis level",1));decimal multiplier=DecimalScalar(text,"experience increasing point",1);
+        // Native [difficulty level] declares which of the five difficulty slots
+        // this dungeon exposes (1=enabled). Ordinary free entry uses these flags.
+        var difficultyFlags=Numbers(Section(text,"difficulty level",optional:true));
+        if(difficultyFlags.Length!=0&&(difficultyFlags.Length!=5||difficultyFlags.Any(value=>value is not (0 or 1))))
+            throw new InvalidDataException("Dungeon difficulty flags require five native entries");
+        var selectableDifficulties=difficultyFlags.Length==0?ImmutableArray<byte>.Empty
+            :Enumerable.Range(0,5).Where(index=>difficultyFlags[index]==1).Select(index=>(byte)index).ToImmutableArray();
         if(multiplier<0)throw new InvalidDataException("Negative dungeon experience multiplier");
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
@@ -540,25 +550,41 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         }
         var definition=new LocalDungeonDefinition(id,Width(Scalar(text,"minimum required level",1)),(byte)maze,Width(boss[0]),Width(boss[1]),first)
             {Rooms=rooms.ToImmutable(),ExperienceMultiplier=multiplier,ResourceHash=Convert.ToHexString(hash.GetHashAndReset()),QuestConnections=QuestConnections(selected),
-                Difficulty=Width(Scalar(text,"designate dungeon difficulty",0)),
+                BasisLevel=Width(basis),Difficulty=Width(Scalar(text,"designate dungeon difficulty",0)),SelectableDifficulties=selectableDifficulties,
                 StoryExperience=ParseStoryExperience(text,QuestConnections(selected)),
                 NamedMonsterCodes=ParseNamedMonsters(text,knownMonster),
                 DisableDrops=Match(text,@"^\[disable drop item\]").Success,
                 DisableClearReward=Match(text,@"^\[disable clear reward\]").Success,
                 DisableExperience=Match(text,@"^\[no experience monster and result\]").Success,
-                HellDungeon=Match(text,@"^\[hell dungeon\]").Success,
-                DifficultyDropItems=LocalStormLaneRules.Supported(id)||LocalRubyCurse.Supported(id)?DifficultyDropItems(text):[],
-                EntryFatigueCost=entryFatigue,RoomFatigueCost=roomFatigue};
+                HellDungeon=HellDungeonFlag(text),
+                TowerOfGrief=Match(text,@"(?im)^\[(?:tower of grief|towerofgrief)\]").Success
+                    ||text.Contains("tower of grief",StringComparison.OrdinalIgnoreCase),
+                EntryFatigueCost=entryFatigue,RoomFatigueCost=roomFatigue,
+                DifficultyDropItems=DifficultyDropItems(text)};
         LocalDungeonNavigation.OrderedRooms(definition);return definition;
+    }
+    private static bool HellDungeonFlag(string text)
+    {
+        // Native 0580E50D..0580E529 reads I32, compares with zero and writes
+        // the original dungeon resource at +594. It is a global resource
+        // field even when declared between maze sections; later values win.
+        bool enabled=false;
+        foreach(var declaration in Matches(text,@"^\[hell dungeon\]\s*(.*?)(?=^\[|\z)"))
+        {
+            if(!int.TryParse(declaration.Groups[1].Value.Trim(),NumberStyles.Integer,CultureInfo.InvariantCulture,out int value))
+                throw new InvalidDataException("Dungeon hell capability requires one native integer");
+            enabled=value!=0;
+        }
+        return enabled;
     }
     private static ImmutableArray<ImmutableArray<uint>> DifficultyDropItems(string text)
     {
         string body=Block(text,"difficulty dropitem list",optional:true);
         if(string.IsNullOrWhiteSpace(body))return [];
         long[] enabled=Numbers(Section(text,"difficulty level",optional:true));
-        // Storm Lane has one fixed difficulty and one item-info row, without
-        // a selectable five-slot declaration. Retain the existing item ids in
-        // that native slot; no drop probability is introduced here.
+        // These two fixed-difficulty PVF families carry an item-info row but
+        // omit the generic five-slot difficulty-level declaration. Preserve
+        // that native slot selection without inventing a probability rule.
         if(enabled.Length==0&&Match(text,@"^\[storm lane dungeon\]").Success&&Scalar(text,"designate dungeon difficulty",-1)==4)
             enabled=[0,0,0,0,1];
         if(enabled.Length==0&&Match(text,@"^\[curse of bloodyfruit dungeon\]").Success&&Scalar(text,"designate dungeon difficulty",-1)==2)
@@ -592,9 +618,6 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(!quests.Any(id=>id is >0 and <30000&&connections.Contains((ushort)id)))return null;
         long size=Scalar(story,"difficulty size",0);
         long[] rates=LocalGameplayResourceText.Integers(Section(story,"increase exp rate")).Select(n=>(long)n).ToArray();
-        // The matching archive has size1 and two rate cells (100,30). Only
-        // declared difficulty slots are selectable; the trailing cell is retained
-        // in the DGN resource hash, not interpreted as an extra multiplier.
         if(size is <1 or >5||rates.Length<size||rates.Length>size+1||rates.Any(n=>n is <0 or >100000))
             throw new InvalidDataException("Invalid story experience difficulty/rate table");
         return new(rates.Take((int)size).Select(n=>(uint)n).ToImmutableArray());

@@ -53,6 +53,10 @@ internal static class AvatarCloneMoveTests
             var plan=LocalAvatarCloneMoveRules.Plan(account,request,rules);
             var changed=plan.Character.Gameplay.SpecialAssets.Items.Single(x=>x.InstanceId==clone.InstanceId);
             Check.Equal(100u,changed.Avatar!.Option);
+            var projected=LocalSpecialAssetsModule.EquipmentView(changed);
+            Check.Equal(100u,projected.LinkedTemplateId);
+            Check.Equal(100u,BinaryPrimitives.ReadUInt32LittleEndian(LocalEquipmentPackets.ActorRow(projected).AsSpan(12)));
+            Check.Equal(100u,BinaryPrimitives.ReadUInt32LittleEndian(LocalEquipmentPackets.Summary(projected).AsSpan(10)));
             Check.True(LocalSpecialAssetsRules.Same(clone with {Location=3,Slot=part,Avatar=clone.Avatar! with {Option=100}},changed));
             Check.True(plan.Character.Gameplay.SpecialAssets.Items.Any(x=>x.Template.TemplateId==100&&x.Location==1&&x.Slot==clone.Slot));
         }
@@ -70,6 +74,8 @@ internal static class AvatarCloneMoveTests
         var broken=new Catalog();broken.Rows[201]=broken.Rows[201] with {Hash=new('B',64)};
         Check.Throws<InvalidDataException>(()=>LocalAvatarCloneMoveRules.Plan(f.Account,Move(),broken));
         var row=first.Character.Gameplay.SpecialAssets.Items.Single(x=>x.Location==3);var view=LocalSpecialAssetsModule.EquipmentView(row);
+        Check.Equal(0u,LocalSpecialAssetsModule.EquipmentView(row with {Avatar=row.Avatar! with {Option=uint.MaxValue}}).LinkedTemplateId);
+        Check.Equal(0u,LocalSpecialAssetsModule.EquipmentView(row with {Slot=8,Template=row.Template with {WornSlot=8}}).LinkedTemplateId);
         Check.Equal(100u,BinaryPrimitives.ReadUInt32LittleEndian(LocalEquipmentPackets.ActorRow(view).AsSpan(12)));
         Check.Bytes(Convert.FromHexString("00C90000000000000000640000000000000000"),LocalEquipmentPackets.Summary(view));
         var bag=LocalSpecialAssetsPackets.AvatarBag([LocalSpecialAssetsModule.ItemView(row with {Location=1,Slot=0})]);
@@ -112,7 +118,14 @@ internal static class AvatarCloneMoveTests
         using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);using var cancel=deadline.Token.Register(socket.Dispose);
         await socket.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);
         await LocalEntryTests.Send(socket,19,Request(),10);await LocalEntryTests.ReadExpected(socket,1,19,10);
-        foreach(var opcode in new ushort[]{13,2,13,14,2})await LocalEntryTests.ReadExpected(socket,0,opcode,10);
+        foreach(var opcode in new ushort[]{13,2,13,14,2})
+        {
+            var notice=await LocalEntryTests.ReadExpected(socket,0,opcode,10);
+            if(opcode!=2)continue;
+            // Independent native row prefixes retain template201 and borrowed appearance100.
+            byte[] expected=Convert.FromHexString(notice.Body[0]==1?"00C90000000000000000250064000000":"00C90000000000000000640000000000000000");
+            Check.True(notice.Body.AsSpan().IndexOf(expected)>=0,"Committed clone appearance must reach both full actor and town summary notices");
+        }
         var account=owner.Snapshot.Get<LocalAccountSnapshot>()!;Check.Equal(100u,account.Selected!.Gameplay.SpecialAssets.Items.Single(x=>x.Location==3).Avatar!.Option);
         string facts=f.Facts();await LocalEntryTests.Send(socket,19,Request(),10);await LocalEntryTests.ReadExpected(socket,1,19,10);
         foreach(var opcode in new ushort[]{13,2,13,14,2})await LocalEntryTests.ReadExpected(socket,0,opcode,10);

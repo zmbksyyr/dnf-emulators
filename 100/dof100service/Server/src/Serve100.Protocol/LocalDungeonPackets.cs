@@ -14,6 +14,7 @@ public sealed record LocalDungeonWireRun(uint Dungeon,byte Maze,byte BossX,byte 
 {
     public IReadOnlyList<LocalDungeonWireCompanion> Companions { get; init; }=[];
     public byte Difficulty { get; init; }
+    public ushort ChallengeStage {get;init;}
     public byte TransitionMode { get; init; }
     public bool Wisdom {get;init;}
     public byte HellType {get;init;}
@@ -44,21 +45,15 @@ public static class LocalDungeonPackets
         && request.Flag==0 && request.NativeExtension is null or 0;
     public static bool SupportedOptions(EnterDungeonRequest request)
     {
-        // AF044 C16 writes the Wisdom mode at offset7 (04F89E70),
-        // before the independent offset8 option (04F89EEC). The observed
-        // ordinary/adventure entry is (Field7,Field8)=(1,0).
-        if(request.Dungeon==100000151)
-            return request.Difficulty<=1
-                &&((request.Field7==1&&request.Field8==0)||(request.Field7==0&&request.Field8 is 0 or 1))
-                &&NormalOptions(request with {Difficulty=0,Field7=0,Field8=0});
-        return request.Difficulty<=4&&NormalOptions(request with {Difficulty=0});
+        if(request.Dungeon==100000151&&request.Difficulty<=1&&request.Field5==0&&request.Field7==0&&request.Field8 is 0 or 1)
+            return NormalOptions(request with {Difficulty=0,Field8=0});
+        if(request.Difficulty>4||request.Field5>5)return false;
+        // The native challenge selector keeps the ordinary option fields but
+        // sets Field7=6. It is a mode marker, not an unsupported extension;
+        // every other nonzero field remains rejected by NormalOptions.
+        if(request.Field7!=0&&!(request.Difficulty==4&&request.Field7==6))return false;
+        return NormalOptions(request with {Difficulty=0,Field5=0,Field7=0});
     }
-    /// <summary>The training room opens through the native selector but sets
-    /// Field8 to1 where the ordinary request leaves it0.</summary>
-    public static bool TrainingOptions(EnterDungeonRequest request)=>request.Field8==1
-        &&NormalOptions(request with {Field8=0});
-    public static bool SupportedTrainingOptions(EnterDungeonRequest request)=>request.Difficulty<=4
-        &&TrainingOptions(request with {Difficulty=0});
     public static void ReadLoaded(ReadOnlySpan<byte> body)
     {if(body.Length is not (8 or 16))throw new ProtocolException("Load completion must contain 8 or 16 bytes");}
     public static (byte State,byte Kind) ReadSceneControl(ReadOnlySpan<byte> body)
@@ -119,7 +114,7 @@ public static class LocalDungeonPackets
         foreach(uint id in ids)w.U32(id).U8(allowed(id)?(byte)1:(byte)0);
         return w.Bytes();
     }
-    public static byte[] Info(LocalDungeonWireRun run)=>new PacketWriter(36).U32(run.Dungeon).U8(run.Difficulty).U16(0)
+    public static byte[] Info(LocalDungeonWireRun run)=>new PacketWriter(36).U32(run.Dungeon).U8(run.Difficulty).U16(run.ChallengeStage)
         .U8(run.Maze).U8(run.BossX).U8(run.BossY).U8(run.Wisdom?run.BossX:(byte)255).U8(run.Wisdom?run.BossY:(byte)255).U8(run.Wisdom?run.HellType:(byte)0).U8(0).U16(0).U16(12)
         .Raw(new byte[2]).U32(uint.MaxValue).Raw(new byte[6]).U8(0).U8(0).Raw(new byte[4]).Bytes();
     // AF044 N1774/033DE110 reads two U8 values and calls04407F10.

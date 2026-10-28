@@ -11,7 +11,18 @@ internal static class DungeonAdvancementTests
     {
         yield return("Advancement selectors preserve exact in-progress conditions and native difficulty byte",Selectors);
         yield return("First-awakening APC boss keeps script row category8 separate from combat boss classification",ApcProjection);
+        yield return("Delayed entry cinematic requires a single bounded self trigger",DelayedEntryCinematic);
         yield return("First-awakening character entry cinematic accepts only its exact map trigger",EntryCinematic);
+    }
+    private static Task DelayedEntryCinematic()
+    {
+        const string trigger="[LIMIT] 1 [DELAY DO BEHAVIOR] [ME] 0 100";
+        Check.Equal((int?)0,LocalDungeonCinematicBindings.DelayedEntryBehavior(trigger));
+        foreach(string invalid in new[]{trigger.Replace("[LIMIT] 1","[LIMIT] 2"),trigger.Replace("100","101"),
+            trigger.Replace("[ME]","[CHECKUP OBJECT]"),trigger.Replace("0 100","-1 100"),
+            trigger.Replace("0 100","2147483648 100"),trigger+" [ON START MAP]",trigger+trigger})
+            Check.True(LocalDungeonCinematicBindings.DelayedEntryBehavior(invalid) is null);
+        return Task.CompletedTask;
     }
     private static Task EntryCinematic()
     {

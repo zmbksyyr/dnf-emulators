@@ -7,19 +7,31 @@ public sealed class LocalQualityBoxCatalog:ILocalQualityBoxCatalog
     private ImmutableDictionary<uint,LocalItemTemplate> _sources=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
     private ImmutableDictionary<uint,LocalItemTemplate> _targets=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
     private ImmutableDictionary<uint,LocalQualityBoxTargetFacts> _facts=ImmutableDictionary<uint,LocalQualityBoxTargetFacts>.Empty;
+    private LocalItemTemplate? _mythologySource;
+    private LocalOculusBossEquipmentCatalog? _mythology;
     public LocalQualityBoxCatalog(PvfResourceProvider resources)=>_resources=new(resources);
     internal LocalQualityBoxCatalog(CommerceResourceTexts resources)=>_resources=resources;
     public LocalItemTemplate? Source(uint id)=>_sources.GetValueOrDefault(id);
     public LocalItemTemplate? Target(uint id)=>_targets.GetValueOrDefault(id);
     public LocalQualityBoxTargetFacts? TargetFacts(uint id)=>_facts.GetValueOrDefault(id);
-    public static readonly ImmutableArray<uint> SourceIds=[15,897,10150860,10150861,10150862,10150863,10150903,10302434,490000155];
-    public IEnumerable<LocalItemTemplate> Templates=>_sources.Values;
-    public int Prepare(IEnumerable<uint> roots,LocalPvfItemTemplates items)
+    public LocalMythologyState? RerollMythology(LocalItemTemplate template,LocalMythologyState state,ushort slot,uint seed)
+        =>_mythology?.RerollMythology(template,state,slot,seed);
+    public LocalMythologyState? RerollAllMythology(LocalItemTemplate template,LocalMythologyState state,uint seed)
+        =>_mythology?.RerollAllMythology(template,state,seed);
+    public static readonly ImmutableArray<uint> SourceIds=[15,897,10150860,10150861,10150862,10150863,10150903,10302434,490000155,2683895,490013009,490013699];
+    // 490017880 is the only PVF stackable declaring `[action type] [mythology kaleido]`.
+    public const uint MythologySourceId=490017880;
+    public LocalItemTemplate? MythologySource(uint id)=>id==MythologySourceId?_mythologySource:null;
+    public IEnumerable<LocalItemTemplate> Templates=>_mythologySource is null?_sources.Values:_sources.Values.Append(_mythologySource);
+    public int Prepare(IEnumerable<uint> roots,LocalPvfItemTemplates items,LocalOculusBossEquipmentCatalog? mythology=null)
     {
+        _mythology=mythology??_mythology;
         var sources=ImmutableDictionary.CreateBuilder<uint,LocalItemTemplate>();
         foreach(uint id in SourceIds)
         {string path=_resources.Resolve("stackable",id);sources[id]=ParseSource(id,_resources.Text(path),_resources.Hash(path));}
         _sources=sources.ToImmutable();
+        string mythologyPath=_resources.Resolve("stackable",MythologySourceId);
+        _mythologySource=ParseMythologySource(_resources.Text(mythologyPath),_resources.Hash(mythologyPath));
         var targets=_targets.ToBuilder();var facts=_facts.ToBuilder();
         foreach(uint id in roots.Distinct())
         {
@@ -27,6 +39,9 @@ public sealed class LocalQualityBoxCatalog:ILocalQualityBoxCatalog
             if(template is not null&&template.Kind!=LocalItemKind.Stackable&&template.WornSlot is >=12 and <=25
                 &&(template.Kind==LocalItemKind.Weapon||template.WornSlotIsNative))
             {
+                // Stored mythology equipment carries the frozen EQU profile on its instance
+                // template; the shared item store does not, so mirror it before equality checks.
+                template=_mythology?.WithMythology(template)??template;
                 targets[id]=template;
                 string path=_resources.Resolve("equipment",id),hash=_resources.Hash(path);
                 if(hash!=template.ResourceHash)throw new InvalidDataException("Quality target resource identity changed");
@@ -47,8 +62,28 @@ public sealed class LocalQualityBoxCatalog:ILocalQualityBoxCatalog
         byte customType=type switch {""=>0,"`warriors dungeon`"=>1,"`epic production`"=>2,"`new warriors dungeon`"=>3,_=>byte.MaxValue};
         return new(hash,rarity,customCount,customType);
     }
+    public static LocalItemTemplate ParseMythologySource(string text,string hash)
+    {
+        var script=new GiftResourceScript(text);
+        string[] known=["name","explain","grade","rarity","usable job","/usable job","attach type","minimum level","cool time","icon",
+            "icon mark","stackable type","move wav","action type","/action type","check usable itemlevel","impossible contents","/impossible contents",
+            "item category","/item category","need material","/need material"];
+        foreach(var field in script.Fields)if(!known.Contains(field.Name))throw new InvalidDataException("Unknown mythology box source field: "+field.Name);
+        foreach(var name in script.Fields.Select(x=>x.Name).Distinct())_=script.Section(name);
+        // Only one stackable in this exact PVF snapshot declares `[mythology kaleido]`.
+        const string expectedHash="2E4B893E5C8CDB85E82894858B6B6A6CA5CA2745BF0212B99608790A00D03BC1";
+        if(hash!=expectedHash||script.Section("stackable type")!="`[etc]` 0"||script.Section("action type")!="`[mythology kaleido]`"
+            ||script.Section("check usable itemlevel")!="100 100"||script.Section("usable job")!="`[all]`"
+            ||script.Section("attach type")!="`[account]`"||script.Section("minimum level")!="1"||script.Section("grade")!="1"
+            ||script.Section("rarity")!="3"||script.Section("impossible contents")!="`gift`"
+            ||script.Section("item category")!="`event`"||script.Section("need material")!="490018223 100")
+            throw new InvalidDataException("Mythology box source differs from its verified native declaration");
+        // need material is NPC exchange metadata, not an extra debit.
+        return LocalPvfGiftItemTemplates.Parse(MythologySourceId,false,text,hash);
+    }
     public static LocalItemTemplate ParseSource(uint id,string text,string hash)
     {
+        if(id is 2683895 or 490013009 or 490013699)return ParseEventSource(id,text,hash);
         var script=new GiftResourceScript(text);
         bool gold=id==490000155;
         string[] known=["name","explain","grade","rarity","usable job","/usable job","attach type","minimum level","icon",
@@ -85,11 +120,53 @@ public sealed class LocalQualityBoxCatalog:ILocalQualityBoxCatalog
             throw new InvalidDataException("Gold quality box acquisition lost lifetime or stack metadata");
         return template;
     }
+    // 2683895/490013009/490013699 are the event kaleido family: they share the ten-byte C81
+    // request but declare their own target vector and quality band. Each is verified against
+    // its exact native declaration, then acquired through the same administrative template
+    // the stored instance uses so the saved snapshot and the prepared source never drift.
+    private static LocalItemTemplate ParseEventSource(uint id,string text,string hash)
+    {
+        var script=new GiftResourceScript(text);
+        string[] known=["name","explain","flavor text","grade","rarity","usable job","/usable job","attach type",
+            "minimum level","cool time","icon","icon mark","stackable type","move wav","usable equip type","/usable equip type",
+            "expiration date","action type","/action type","item category","/item category","impossible contents","/impossible contents",
+            "need material","/need material","purchase limit","/purchase limit"];
+        foreach(var field in script.Fields)if(!known.Contains(field.Name))throw new InvalidDataException("Unknown quality box source field: "+field.Name);
+        foreach(var name in script.Fields.Select(x=>x.Name).Distinct())_=script.Section(name);
+        (string Hash,string Stackable,string Attach,string Rarity,string Action,string Equipment,string Expiration,string Impossible) expected=id switch
+        {
+            2683895=>("3B79CF7F8EB288CBFAE383468DC581FAE1FAB013351B3BD8949BE21B61DFAAF8","`[gold kaleido]` 0","`[trade]`","3","","`[weapon]`","","`gift`"),
+            490013009=>("3B274B6ADFB81F20D9387986A5BC45E1048FADF389B2BDF808501B44BE033BC4","`[etc]` 0","`[account]`","3",
+                "`[fixed probability kaleido]` 80 99","","`2030-09-22 06:00:00`",""),
+            _=>("86395279AFB26BB84E1E34EF74DDD44D4ADDE9428ADF61AB3A6F4223E649EFE9","`[etc]` 0","`[account]`","4",
+                "`[fixed probability kaleido]` 100 100",
+                "`[weapon]` `[coat]` `[pants]` `[shoulder]` `[waist]` `[shoes]` `[amulet]` `[ring]` `[wrist]` `[support]` `[magic stone]` `[earring]`",
+                "`2030-01-14 06:00:00`","`gift`"),
+        };
+        if(hash!=expected.Hash||script.Section("stackable type")!=expected.Stackable||script.Section("attach type")!=expected.Attach
+            ||script.Section("rarity")!=expected.Rarity||script.Section("action type")!=expected.Action
+            ||script.Section("usable equip type")!=expected.Equipment||script.Section("expiration date")!=expected.Expiration
+            ||script.Section("impossible contents")!=expected.Impossible||script.Section("grade")!="1"
+            ||script.Section("usable job")!="`[all]`"||script.Section("minimum level")!="1")
+            throw new InvalidDataException("Quality box source differs from verified native source family");
+        // Only the silver box carries a cooldown and exchange metadata; an added section must not
+        // pass as native declaration.
+        bool silver=id==490013009;
+        if(silver?(script.Section("cool time")!="1000"||script.Section("need material").Length==0||script.Section("purchase limit").Length==0)
+            :script.Section("cool time").Length!=0||script.Section("need material").Length!=0||script.Section("purchase limit").Length!=0)
+            throw new InvalidDataException("Event quality box source metadata differs from its native declaration");
+        // need material and purchase limit stay exchange metadata, not an extra C81 debit.
+        var template=LocalPvfItemTemplates.ParseGm(id,false,text,hash)
+            ??throw new InvalidDataException("Quality box source template is unavailable");
+        if(!template.PvfGiftItem||template.ResourceHash!=expected.Hash)
+            throw new InvalidDataException("Quality box acquisition lost its intact source identity");
+        return template;
+    }
 }
 public sealed partial class LocalCommerceCatalog
 {
     private LocalQualityBoxCatalog? _qualityBoxes;
     public LocalQualityBoxCatalog QualityBoxes=>_qualityBoxes??=new(_resources);
-    public int PrepareQualityBoxes(IEnumerable<uint> roots,LocalPvfItemTemplates items)
-    {int count=QualityBoxes.Prepare(roots,items);items.RegisterGiftTemplates(QualityBoxes.Templates);return count;}
+    public int PrepareQualityBoxes(IEnumerable<uint> roots,LocalPvfItemTemplates items,LocalOculusBossEquipmentCatalog? mythology=null)
+    {int count=QualityBoxes.Prepare(roots,items,mythology);items.RegisterGiftTemplates(QualityBoxes.Templates);return count;}
 }

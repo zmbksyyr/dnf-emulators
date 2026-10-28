@@ -770,9 +770,9 @@ internal static partial class LocalEntryHostTests
     private static async Task ReadTownConfirmation(Socket socket,ushort sequence,ushort id,LocalCharacterTemplate template)
     {
         Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,sequence)).Body);
-        var mode3=await LocalEntryTests.ReadExpected(socket,0,2,sequence);Check.Equal((byte)3,mode3.Body[0]);
-        Check.Equal(92U,BinaryPrimitives.ReadUInt32LittleEndian(mode3.Body.AsSpan(23)));
-        LocalEntryTests.AssertEmptyActorBody(mode3.Body,3,id,hp:checked((uint)template.Stats.Get("hp_max")),mp:checked((uint)template.Stats.Get("mp_max")),channel:19);
+        var update=await LocalEntryTests.ReadExpected(socket,0,2,sequence);Check.Equal((byte)1,update.Body[0]);
+        Check.Equal(92U,BinaryPrimitives.ReadUInt32LittleEndian(update.Body.AsSpan(31)));
+        LocalEntryTests.AssertEmptyActorBody(update.Body,1,id,hp:checked((uint)template.Stats.Get("hp_max")),mp:checked((uint)template.Stats.Get("mp_max")),channel:19);
         await ReadFarmingCounts(socket,sequence);
     }
     private static async Task HeartbeatBarrier(Socket socket,ushort sequence,bool gaugeExpected=true)

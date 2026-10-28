@@ -62,6 +62,31 @@ internal sealed class LocalMainlineDungeonCatalog
         }
         return mazes.FirstOrDefault(d=>d.QuestConnections.IsEmpty&&character.Level>=d.MinimumLevel);
     }
+    internal LocalDungeonDefinition? Get(int gate,uint id,LocalCharacter character,uint hint,ImmutableArray<ushort> eligible,byte difficulty)
+    {
+        var selected=Get(gate,id,character,hint,eligible);
+        if(selected is null)return null;
+        // A quest maze keeps its own fixed difficulty and cannot fall back to
+        // an ordinary maze merely because a requested difficulty differs.
+        if(selected.SelectableDifficulties.IsEmpty)return selected.Difficulty==difficulty?selected:null;
+        return selected.SelectableDifficulties.Contains(difficulty)?selected with {Difficulty=difficulty}:null;
+    }
+    private static ImmutableArray<byte> OrdinaryDifficulties(string text)
+    {
+        var blocks=LocalGameplayResourceText.Blocks(text,"difficulty level");
+        if(blocks.Length==0)return [];
+        var rows=blocks.Select(LocalGameplayResourceText.Integers).ToArray();
+        if(rows.Any(flags=>flags.Length!=5||flags.Any(value=>value is not (0 or 1))))
+            throw new InvalidDataException("Mainline ordinary difficulty flags require five native entries");
+        var flags=rows[0];
+        // Matched dungeon151/291100319 repeat identical flags around their mazes.
+        // Preserve that one declaration; contradictory values grant no fallback.
+        if(rows.Skip(1).Any(row=>!row.SequenceEqual(flags)))
+            throw new InvalidDataException("Mainline ordinary difficulty flags conflict");
+        var selected=flags.Select((value,index)=>(value,index)).Where(row=>row.value==1).Select(row=>(byte)row.index).ToImmutableArray();
+        if(selected.IsEmpty)throw new InvalidDataException("Mainline ordinary difficulty flags enable no selectable mode");
+        return selected;
+    }
     internal static LocalMainlineDungeonCatalog Prepare(PvfResourceProvider resources,ILocalQuestCatalog quests,HashSet<uint> legacy)
     {
         var worlds=resources.ReadIndex("worldmap",Budget);var dungeons=resources.ReadIndex("dungeon",Budget);
@@ -94,13 +119,34 @@ internal sealed class LocalMainlineDungeonCatalog
             foreach(ushort dependency in quest.Children.Concat(quest.Required.SelectMany(group=>group)).Concat(quest.Answers.Select(answer=>answer.Quest)))
                 if(mainlineQuests.Add(dependency))pending.Enqueue(dependency);
         }
+        var worldTexts=worlds.Entries.ToDictionary(row=>checked((int)row.Key),row=>resources.ReadText(row.Value,Budget));
+        IncludeMissionCollectionSources(worldTexts,quests,mainline,mainlineQuests);
         mainline.ExceptWith(legacy);
         if(mainline.Count==0)return new(quests,ImmutableDictionary<int,ImmutableArray<LocalDungeonCatalog.SelectorRow>>.Empty,[],[],ImmutableDictionary<(uint,ushort),string>.Empty);
-        var worldTexts=worlds.Entries.ToDictionary(row=>checked((int)row.Key),row=>resources.ReadText(row.Value,Budget));
         return Parse(worldTexts,mainline,mainlineQuests,quests,
             id=>dungeons.Entries.TryGetValue(id,out string? path)?resources.ReadText(path,Budget):throw new InvalidDataException("Mainline dungeon index entry is missing"),
             id=>maps.Entries.TryGetValue(id,out string? path)?resources.ReadDungeonMapText(path,Budget):throw new InvalidDataException("Mainline map index entry is missing: "+id),
             id=>monsters.Entries.ContainsKey(id),id=>aics.Entries.ContainsKey(id));
+    }
+    internal static void IncludeMissionCollectionSources(IReadOnlyDictionary<int,string> worlds,ILocalQuestCatalog quests,
+        ISet<uint> destinations,ISet<ushort> connections)
+    {
+        // A prepared ordinary mission may own its own explicit in-progress
+        // selector without belonging to an epic dependency tree (6394).
+        // Destination metadata alone never grants a new dungeon entrance.
+        foreach(string world in worlds.Values)
+        {
+            ImmutableArray<LocalDungeonCatalog.SelectorRow> rows;
+            try{rows=LocalDungeonCatalog.ParseSkySelector(world);}
+            catch(InvalidDataException){continue;} // Parse still records unsupported world selectors.
+            foreach(var row in rows.Where(row=>row.InProgress))
+            {
+                if(quests.Get((ushort)row.Quest) is not {UnsupportedReason:null,Grade:"mission",Kind:LocalQuestKind.Seeking} quest
+                    ||!quest.DestinationDungeons.Contains(checked((int)row.Dungeon))
+                    ||!quest.DropRules.Any(source=>source.Dungeon==-1||source.Dungeon==row.Dungeon))continue;
+                destinations.Add(row.Dungeon);connections.Add(quest.Id);
+            }
+        }
     }
     internal static LocalMainlineDungeonCatalog Parse(IReadOnlyDictionary<int,string> worlds,IEnumerable<uint> ids,
         IReadOnlySet<ushort> mainlineQuests,ILocalQuestCatalog quests,Func<uint,string> readDungeon,Func<uint,string> readMap,Func<uint,bool> knownMonster,Func<uint,bool>? knownAic=null)
@@ -140,9 +186,13 @@ internal sealed class LocalMainlineDungeonCatalog
                         ??throw new InvalidDataException("Mainline maze is missing");
                     RequireReachable(definition);
                     if(definition.Difficulty>4)throw new InvalidDataException("Mainline dungeon difficulty exceeds the native range");
-                    // The ordinary reward pools are prepared only for normal difficulty.
-                    // Keep the actual designated difficulty and the independent quest clear.
-                    if(definition.Difficulty!=0)definition=definition with {UsesOrdinaryRewards=false};
+                    if(definition.QuestConnections.IsEmpty&&definition.Difficulty==0)
+                        definition=definition with {SelectableDifficulties=OrdinaryDifficulties(text)};
+                    // Fixed designated mazes keep their separate clear/card scope.
+                    // Ordinary selectable variants use the prepared ordinary owner;
+                    // monster drops retain the PVF disable marker in either path.
+                    if(definition.Difficulty!=0)
+                        definition=definition with {UsesOrdinaryRewards=false,UsesOrdinaryMonsterDrops=!definition.DisableDrops};
                     if(definition.Rooms.SelectMany(r=>r.Monsters).Any(m=>m.Level is <3 or >100))
                         throw new InvalidDataException("Mainline monster level is outside prepared rewards");
                     if(definitions.Count>=4096)throw new InvalidDataException("Mainline prepared maze capacity is exceeded");

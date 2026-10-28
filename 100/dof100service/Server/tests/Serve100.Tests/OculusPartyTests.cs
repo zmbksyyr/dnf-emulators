@@ -554,7 +554,8 @@ internal static partial class OculusPartyTests
                 if(opcode==24){Check.Equal((byte)81,packet.Body[0]);Check.Equal((byte)1,packet.Body[1]);}
             }
             await LocalEntryTests.Send(socket,120,[],++sequence);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,sequence)).Body);
-            var ready=await LocalEntryTests.ReadExpected(socket,0,2,sequence);Check.Equal((byte)3,ready.Body[0]);
+            var ready=await LocalEntryTests.ReadExpected(socket,0,2,sequence);Check.Equal((byte)1,ready.Body[0]);
+            Check.Equal(92U,System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(ready.Body.AsSpan(31)));
         }
         public async ValueTask DisposeAsync()
         {

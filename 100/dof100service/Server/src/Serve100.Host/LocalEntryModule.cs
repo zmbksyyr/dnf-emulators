@@ -119,8 +119,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case 15: command=new LocalDungeonSelectCommand(LocalDungeonPackets.ReadSelector(packet.Body));break;
                 case 16:
                     var dungeon=RequestParser.Enter(packet.Body);
-                    command=new LocalDungeonEnterCommand(dungeon.Dungeon,LocalDungeonPackets.SupportedOptions(dungeon),
-                        dungeon.QuestHint,LocalDungeonPackets.SupportedTrainingOptions(dungeon)){Difficulty=dungeon.Difficulty};break;
+                    command=new LocalDungeonEnterCommand(dungeon.Dungeon,LocalDungeonPackets.SupportedOptions(dungeon),dungeon.QuestHint)
+                        {Difficulty=dungeon.Difficulty,ChallengeStage=dungeon.Field5};break;
                 case 37: LocalDungeonPackets.ReadLoaded(packet.Body);command=new LocalDungeonLoadedCommand();break;
                 case 191: var control=LocalDungeonPackets.ReadSceneControl(packet.Body);command=new LocalDungeonSceneControlCommand(control.State,control.Kind);break;
                 case 45: var destination=LocalDungeonPackets.ReadMove(packet.Body);command=new LocalDungeonMoveCommand(destination.X,destination.Y){Layer=destination.Layer,Sequence=packet.Sequence};break;
@@ -254,15 +254,19 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await Wallet();await Notice(24,LocalEntryPackets.Town(duel));
                     await Notice(41,LocalDuelEntryPackets.EmptyRooms());
                     await context.RecordResultAsync("DuelProjectionSent",$"channel={context.ChannelId}; UI=NOT_OBSERVED");break;
+                // Native actor mode3 is an inspect response and opens personal info.
+                // Use the ordinary full actor update for ready-time synchronization.
                 case LocalEntryStatus.DuelReady:
-                    await Sync();await Notice(2,LocalActorProjection.Mode3(context,DuelView()));break;
+                    await Sync();await Notice(2,LocalActorProjection.Mode1(context,DuelView(),full:true));break;
                 case LocalEntryStatus.OculusLoading:
                 case LocalEntryStatus.TownLoading:
                     await Sync();var loading=outcome.Status==LocalEntryStatus.OculusLoading?OculusView():View(state.Selected!);
                     await Notice(LocalEntryPackets.SceneIndexInitializeOpcode,LocalEntryPackets.SceneIndexInitialize());
                     await Notice(2,LocalActorProjection.Mode0(context,loading));await Notice(2,LocalActorProjection.Mode1(context,loading));
                     await Notice(LocalEntryPackets.SceneCompleteOpcode,LocalEntryPackets.SceneComplete());
-                    await Notice(LocalEntryPackets.ActorDisplayOpcode,LocalActorProjection.ActorDisplayRemove(context,loading,context.NativePartyNotices));
+                    await Notice(LocalEntryPackets.ActorDisplayOpcode,context.NativePartyNotices&&outcome.Status==LocalEntryStatus.TownLoading
+                        ?LocalActorProjection.ActorDisplayAdd(context,loading,true)
+                        :LocalActorProjection.ActorDisplayRemove(context,loading,context.NativePartyNotices));
                     await Notice(120,LocalEntryPackets.TownScene());
                     await Notice(22,LocalEntryPackets.Position(loading));await Notice(23,LocalEntryPackets.Area(loading));
                     await Wallet();
@@ -271,7 +275,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         "Awaiting subsequent client synchronization; UI=NOT_OBSERVED");break;
                 case LocalEntryStatus.OculusReady:
                 case LocalEntryStatus.TownReady:
-                    await Sync();await Notice(2,LocalActorProjection.Mode3(context,outcome.Status==LocalEntryStatus.OculusReady?OculusView():View(state.Selected!)));
+                    await Sync();await Notice(2,LocalActorProjection.Mode1(context,outcome.Status==LocalEntryStatus.OculusReady?OculusView():View(state.Selected!),full:true));
                     await context.RecordResultAsync("TownSynchronizationConfirmed","Native visual loading barrier PENDING; UI=NOT_OBSERVED");break;
                 case LocalEntryStatus.AlreadyTownReady:
                 case LocalEntryStatus.TownSyncIgnored:await Sync();break;

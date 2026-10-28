@@ -16,7 +16,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
     public ImmutableArray<LocalQuestDefinition> All=>_quests.Values.OrderBy(q=>q.Id).ToImmutableArray();
     public ImmutableArray<uint> MaterialTemplateIds=>_quests.Values.Where(q=>q.UnsupportedReason is null)
         .SelectMany(q=>q.Materials).Select(m=>m.Template).Distinct().Order().ToImmutableArray();
-    public ImmutableArray<uint> RewardTemplateIds=>_quests.Values.Where(q=>q.UnsupportedReason is null).SelectMany(q=>q.Rewards.Concat(q.RewardRows.Select(r=>r.Item))).Select(r=>r.Template).Concat(_quests.Values.Where(q=>q.UnsupportedReason is null).SelectMany(q=>q.DropRules).Select(r=>r.Template)).Concat(_quests.Values.Where(q=>q.Id==2674&&q.Kind==LocalQuestKind.DuelTraining&&q.UnsupportedReason is null).Select(_=>LocalQuestDuelTraining.Manual)).Concat(TicketQuests.Where(q=>q.UnsupportedReason is null).SelectMany(q=>q.TitleRewards.Concat(q.LegacyUpperAwakening?q.Rewards.Select(r=>r.Template):[]))).Distinct().Order().ToImmutableArray();
+    public ImmutableArray<uint> RewardTemplateIds=>_quests.Values.Where(q=>q.UnsupportedReason is null).SelectMany(q=>q.Rewards.Concat(q.RewardRows.Select(r=>r.Item)).Concat(q.SelectionRewardRows.Select(r=>r.Item))).Select(r=>r.Template).Concat(_quests.Values.Where(q=>q.UnsupportedReason is null).SelectMany(q=>q.DropRules).Select(r=>r.Template)).Concat(_quests.Values.Where(q=>q.Id==2674&&q.Kind==LocalQuestKind.DuelTraining&&q.UnsupportedReason is null).Select(_=>LocalQuestDuelTraining.Manual)).Concat(TicketQuests.Where(q=>q.UnsupportedReason is null).SelectMany(q=>q.TitleRewards.Concat(q.LegacyUpperAwakening?q.Rewards.Select(r=>r.Template):[]))).Distinct().Order().ToImmutableArray();
     public LocalQuestDefinition? Get(ushort id)=>_quests.GetValueOrDefault(id);
     public int Prepare(IEnumerable<ushort>? ids=null)
     {
@@ -117,13 +117,19 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             && Data("level").SequenceEqual(new[]{100,10000}) && Scalar("synchronization account quest",0)==1
             && Data("pre required quest").SequenceEqual(id==8884?Array.Empty<int>():new[]{8884})
             && Tag("reward type")=="item" && Data("reward int data").SequenceEqual(new[]{0,100});
-        foreach(string name in new[]{"depend give item","reward selection int data","clear reward item","account collision quest","event quest","is account quest","expertjob level"})
+        foreach(string name in new[]{"clear reward item","account collision quest","event quest","is account quest","expertjob level"})
             if(LocalGameplayResourceText.Section(text,name).Length>0)throw new InvalidDataException("Quest owner/reward is unsupported: "+name);
         // Native [account quest] is a presence flag and is commonly empty.
         if(LocalGameplayResourceText.Blocks(text,"account quest").Length>0 || Scalar("event",0)!=0 && !fateIntroduction
             || Scalar("creature kind",-1)>=0 || Scalar("expert job type",-1)>=0 || Scalar("is event",0)!=0 || Scalar("is account",0)!=0 || Scalar("exposed by npc",1)==0&&!legacyUpper)
             throw new InvalidDataException("Event/account/creature/profession/hidden quest eligibility is unsupported");
-        string grade=Tag("grade");if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "achievement" or "common unique" or "realization" or "system" or "episode") && !fateIntroduction)throw new InvalidDataException("Repeated/daily or unknown quest grade is unsupported");
+        // Native grade24 is mission, distinct from repeat4 and daily mission26.
+        // Daily collection IDs use a character day cycle; event/account quests
+        // and other recurring objective owners are not opened by this parser.
+        string grade=Tag("grade");
+        bool dailyCollection=grade=="daily mission"&&LocalDailyQuestRules.IsKnown(id)&&Tag("type")=="seeking"
+            &&Data("main quest").IsEmpty&&Scalar("job change quest",0)==0&&Data("casecade clear").IsEmpty;
+        if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "mission" or "achievement" or "common unique" or "realization" or "system") && !fateIntroduction&&!dailyCollection)throw new InvalidDataException("Repeated/daily or unknown quest grade is unsupported");
         int subtype=Scalar("sub type",-1);var data=Data("int data");if(data.IsEmpty)throw new InvalidDataException("Quest objective data is empty");
         string type=Tag("type");var kind=type switch {"meet npc"=>LocalQuestKind.MeetNpc,"clear map"=>LocalQuestKind.ClearMap,
             "hunt enemy"=>LocalQuestKind.HuntEnemy,"hunt monster"=>LocalQuestKind.HuntMonster,"seeking"=>LocalQuestKind.Seeking,
@@ -161,8 +167,9 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             case LocalQuestKind.ClearMap: if(subtype!=-1||data[0]<=0||!(data.Length==1||data.Length==2&&data[1]==-1))throw new InvalidDataException("Invalid clear-map objective");break;
             case LocalQuestKind.HuntEnemy: case LocalQuestKind.HuntMonster:
                 int stride=kind==LocalQuestKind.HuntEnemy?5:4;
-                if(subtype!=-1||data.Length%stride!=0||data.Length/stride is <1 or >3 || data.Chunk(stride).Any(r=>(r[0]!=-1&&r[0]<=0)||r[1]!=-1||(r[2]<=0&&!(kind==LocalQuestKind.HuntMonster&&r[2]==-5))||r[^1] is <1 or >511||stride==5&&r[3] is not (1 or 2 or 3)))
-                    throw new InvalidDataException("Hunt objective requires ordinary difficulty, positive monster codes and one to three bounded rows");break;
+                if(subtype!=-1||data.Length%stride!=0||data.Length/stride is <1 or >3 || data.Chunk(stride).Any(r=>(r[0]!=-1&&r[0]<=0)||r[1] is < -1 or > 4||(r[2]<=0&&!(kind==LocalQuestKind.HuntMonster&&r[2]==-5))||r[^1] is <1 or >511||stride==5&&r[3] is not (1 or 2 or 3)))
+                    // Hunt rows may pin a native difficulty (674/675 require 勇士 level 2) or use -1 for any.
+                    throw new InvalidDataException("Hunt objective requires a native difficulty, positive monster codes and one to three bounded rows");break;
             case LocalQuestKind.Seeking: case LocalQuestKind.SeekAndMeetNpc:
                 int length=data.Length-(kind==LocalQuestKind.SeekAndMeetNpc?1:0);
                 if(kind==LocalQuestKind.Seeking&&subtype is not (-1 or 0) || kind==LocalQuestKind.SeekAndMeetNpc&&subtype!=-1 || length<2||length%2!=0||length/2>31||data.Any(n=>n<=0))throw new InvalidDataException("Invalid collection objective");
@@ -204,9 +211,15 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         var dungeonInfo=dungeonBlocks.Length==0?ImmutableArray<int>.Empty:dungeonBlocks[0];
         if(dungeonBlocks.Any(block=>!block.SequenceEqual(dungeonInfo)))
             throw new InvalidDataException("Conflicting quest dungeon info declarations");
-        if(dungeonInfo.Length%2!=0||dungeonInfo.Chunk(2).Any(row=>row[0]<=0||row[1]!=-1))
-            throw new InvalidDataException("Quest dungeon info requires positive dungeon/ordinary difficulty pairs");
+        bool collectionDifficulty=kind==LocalQuestKind.Seeking&&grade is "epic" or "side" or "mission" or "achievement" or "daily mission";
+        // Hunt rows carry their own native difficulty (674/675 pin 勇士 level 2), so the
+        // dungeon-info pair must accept the same 0..4 range for those quest kinds.
+        bool nativeDifficulty=collectionDifficulty
+            ||kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster&&grade is "epic" or "side" or "mission" or "achievement" or "daily mission";
+        if(dungeonInfo.Length%2!=0||dungeonInfo.Chunk(2).Any(row=>row[0]<=0||row[1] is < -1 or >4||!nativeDifficulty&&row[1]!=-1))
+            throw new InvalidDataException("Quest dungeon info requires positive dungeon and native difficulty pairs");
         var destinationDungeons=dungeonInfo.Where((_,index)=>index%2==0).Distinct().ToImmutableArray();
+        var destinationRequirements=dungeonInfo.Chunk(2).Select(row=>new LocalQuestDungeonRequirement(row[0],row[1])).Distinct().ToImmutableArray();
         if(kind==LocalQuestKind.Cinematic&&grade=="sub"&&(!destinationDungeons.SequenceEqual(new[]{163})||cinematicTarget is not null))
             throw new InvalidDataException("Mainline cinematic child differs from its frozen dungeon destination");
         if(cinematicTarget is not null&&!destinationDungeons.IsEmpty)
@@ -216,8 +229,10 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         var levels=Data("level");if(levels.Length>2 || levels.Any(n=>n<1))throw new InvalidDataException("Invalid quest level restriction");int low=levels.IsEmpty?1:levels[0],high=levels.Length<2?255:Math.Min(255,levels[1]);
         if(low>255||high<low)throw new InvalidDataException("Quest level restriction exceeds native level range");
         ushort IdValue(int n)=>n is >0 and <30000?(ushort)n:throw new InvalidDataException("Quest dependency ID is out of range");
-        var required=LocalGameplayResourceText.Blocks(text,"pre required quest").Select(b=>LocalGameplayResourceText.Integers(b).Select(IdValue).ToImmutableArray()).ToImmutableArray();
-        if(required.Any(g=>g.IsEmpty))throw new InvalidDataException("Empty prerequisite group would broaden eligibility");
+        // An empty [pre required quest] block is native "no prerequisite" (675),
+        // not an empty OR-group; drop it instead of broadening eligibility.
+        var required=LocalGameplayResourceText.Blocks(text,"pre required quest").Select(b=>LocalGameplayResourceText.Integers(b).Select(IdValue).ToImmutableArray())
+            .Where(g=>!g.IsEmpty).ToImmutableArray();
         if(id==3162&&kind==LocalQuestKind.ReachRange&&subtype==0&&(required.Length!=1||required[0].Length!=1||required[0][0]!=3161))
             throw new InvalidDataException("Supported NPC range3162 requires the original quest3161 prerequisite");
         var answers=ImmutableArray.CreateBuilder<(ushort,byte)>();
@@ -235,6 +250,8 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             throw new InvalidDataException("Conflicting or malformed quest parent declarations");
         int job=jobs.Length==0?-1:jobs[0],grow=Scalar("grow type",-1),awakening=Scalar("grow number",-1),parent=parents.Length==0?0:parents[0][0];
         if(grow is <-1 or >5 || awakening is <-1 or >5 || parent is <0 or >=30000)throw new InvalidDataException("Quest branch or parent is invalid");
+        if(dailyCollection&&(parent!=0||!children.IsEmpty||Tag("reward type")!="item"))
+            throw new InvalidDataException("Daily collection requires a standalone item-reward owner");
         var targets=StoryContinuationTargets(id,text);var nonTargets=Targets(text,"non target character");
         string reward=Tag("reward type"),rewardText=LocalGameplayResourceText.Section(text,"reward int data");var rewards=ImmutableArray<LocalQuestItemRequirement>.Empty;
         var rewardRows=ImmutableArray<LocalQuestRewardRow>.Empty;LocalQuestAwakening? award=null;
@@ -274,11 +291,43 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                 // with one manual consumed in the same quest-claim transaction.
                 tpAward=2;materials=[new(LocalQuestDuelTraining.Manual,1)];
             }
+            else if(reward.Length==0&&grade=="achievement"&&kind==LocalQuestKind.Seeking&&chain==2
+                &&LocalGameplayResourceText.Integers(rewardText).SequenceEqual(new[]{0,0}))
+            { /* Fifteen legacy awakening collections omit the type for an explicit empty item award. */ }
             else if(reward.Length>0||rewardText.Length>0)throw new InvalidDataException("Unknown quest reward type is unsupported");
         }
+        var selectionRows=ImmutableArray<LocalQuestRewardRow>.Empty;
+        var selectionBlocks=LocalGameplayResourceText.Blocks(text,"reward selection int data");
+        if(selectionBlocks.Length>1)throw new InvalidDataException("Duplicate selectable quest reward declaration");
+        if(selectionBlocks.Length==1&&selectionBlocks[0].Length>0)
+        {
+            if(Regex.Matches(text,@"(?im)^\[/reward selection int data\]\s*$").Count!=1
+                ||id!=6405||grade!="side"||kind!=LocalQuestKind.Seeking||reward!="item"
+                ||parent!=0||!children.IsEmpty||chain!=0||award is not null||!Data("casecade clear").IsEmpty)
+                throw new InvalidDataException("Selectable quest reward owner is unsupported");
+            (_,selectionRows)=ItemRewards(selectionBlocks[0],selection:true);
+            if(selectionRows.IsEmpty||selectionRows.Length>ushort.MaxValue)throw new InvalidDataException("Selectable quest reward rows are empty or exceed the wire index");
+        }
         return new(id,kind,subtype,data,Hash(text),(byte)low,(byte)high,job,grow,awakening,grade,(ushort)parent,required,answers.ToImmutable(),collisions,targets,nonTargets,children,materials,rewards,award)
-            {LegacyUpperAwakening=legacyUpper,FateIntroduction=fateIntroduction,GoldAward=goldAward,TpAward=tpAward,QuestionChoices=questionChoices,CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,text),
-                CascadeClear=Data("casecade clear").Select(IdValue).Distinct().ToImmutableArray(),SkillEffects=SkillEffects(text)};
+            {FateIntroduction=fateIntroduction,GoldAward=goldAward,TpAward=tpAward,QuestionChoices=questionChoices,CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,DestinationRequirements=destinationRequirements,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,destinationDungeons,text),
+                AcceptItems=ParseAcceptanceItems(text,kind,materials),SelectionRewardRows=selectionRows,CascadeClear=Data("casecade clear").Select(IdValue).Distinct().ToImmutableArray(),SkillEffects=SkillEffects(text)};
+    }
+    private static ImmutableArray<LocalQuestItemRequirement> ParseAcceptanceItems(string text,LocalQuestKind kind,
+        ImmutableArray<LocalQuestItemRequirement> materials)
+    {
+        var blocks=LocalGameplayResourceText.Blocks(text,"depend give item");
+        if(blocks.Length==0)return [];
+        if(blocks.Length!=1||Regex.Matches(text,@"(?im)^\[/depend give item\]\s*$").Count!=1)
+            throw new InvalidDataException("Duplicate or incomplete acceptance-item declaration");
+        var values=LocalGameplayResourceText.Integers(blocks[0]);
+        if(values.IsEmpty)return [];
+        if(kind!=LocalQuestKind.Seeking||values.Length%2!=0||values.Length>62
+            ||values.Chunk(2).Any(row=>row[0]<=0||row[1]<=0||!materials.Any(m=>m.Template==row[0]&&m.Count>=row[1])))
+            throw new InvalidDataException("Acceptance items require positive collection material pairs");
+        var rows=values.Chunk(2).Select(row=>new LocalQuestItemRequirement((uint)row[0],(uint)row[1])).ToImmutableArray();
+        if(rows.Select(row=>row.Template).Distinct().Count()!=rows.Length)
+            throw new InvalidDataException("Acceptance item templates must be unique");
+        return rows;
     }
     private static ImmutableArray<LocalSkillQuestEffect> SkillEffects(string text)
     {
@@ -302,7 +351,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
     // Native100/fd59e68 QuestItemRewards: template [job] job grow count;
     // unconditioned rows are template count, and only0 0 is a gold placeholder.
     // Validate every row before character filtering, including unselected jobs.
-    private static (ImmutableArray<LocalQuestItemRequirement>,ImmutableArray<LocalQuestRewardRow>) ItemRewards(string text)
+    private static (ImmutableArray<LocalQuestItemRequirement>,ImmutableArray<LocalQuestRewardRow>) ItemRewards(string text,bool selection=false)
     {
         var tokens=Regex.Matches(text,@"\G\s*(?<token>-?\d+|`\[job\]`)\s*");
         if(tokens.Count==0?text.Length!=0:tokens[^1].Index+tokens[^1].Length!=text.Length)throw new InvalidDataException("Quest item reward contains unsupported syntax");
@@ -318,7 +367,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                 if(jobValue is <0 or >15||growValue is <-1 or >5)throw new InvalidDataException("Quest reward job/grow condition is out of range");
                 job=(int)jobValue;grow=(int)growValue;
             }
-            long count=Integer();if(template==0&&count==0&&job==-1)continue;
+            long count=Integer();if(template==0&&count==0&&job==-1&&!selection)continue;
             if(template is <=0 or >uint.MaxValue||count is <=0 or >uint.MaxValue)throw new InvalidDataException("Gold or invalid item reward is unsupported");
             var item=new LocalQuestItemRequirement((uint)template,(uint)count);
             if(job==-1)plain.Add(item);rows.Add(new(item,job,grow));

@@ -35,9 +35,9 @@ public static class LocalSpecialAssetsModule
     {
         if(row.Template.Kind==LocalSpecialItemKind.Pet)throw new InvalidDataException("Creature belongs to the dedicated actor endpoint");
         return new(checked((byte)row.Slot),row.Template.TemplateId,row.Attributes.QualitySeed,row.Attributes.Durability,row.Core153.AsSpan(0,119).ToArray())
-        {Reinforcement=row.Attributes.Reinforcement,Forge=row.Attributes.Forge,AmplificationType=row.Attributes.AmplificationType,
-            AmplificationValue=row.Attributes.AmplificationValue,AvatarSockets=row.Avatar?.Sockets.ToArray()??[],AvatarColors=row.Avatar?.Colors.ToArray()??[],
-            AvatarLifetimeSeconds=AvatarLifetime(row,now),LinkedTemplateId=row.Template.WornSlot<=7&&row.Avatar is {Option:<uint.MaxValue} clone?clone.Option:0};
+        {Reinforcement=row.Attributes.Reinforcement,Forge=row.Attributes.Forge,AmplificationType=row.Attributes.VisibleAmplificationType,
+            AmplificationValue=row.Attributes.VisibleAmplificationValue,AvatarSockets=row.Avatar?.Sockets.ToArray()??[],AvatarColors=row.Avatar?.Colors.ToArray()??[],
+            LinkedTemplateId=row.Template.WornSlot<=7&&row.Avatar is {Option:<uint.MaxValue} avatar?avatar.Option:0};
     }
     public static LocalCreatureView CreatureView(LocalSpecialAsset row,bool display=false,ILocalPetNameCatalog? names=null)
     {
@@ -51,18 +51,11 @@ public static class LocalSpecialAssetsModule
             display&&remaining!=0,row.Core153.AsSpan(0,119).ToArray(),remaining);
     }
     public static LocalSpecialItemView ItemView(LocalSpecialAsset row)=>ItemView(row,DateTimeOffset.UtcNow);
+    public static int AvatarRemainingSeconds(LocalSpecialAsset row,long now)=>row.Attributes.ExpiresAt is {} expiry
+        ?checked((int)Math.Clamp(expiry-now,0,int.MaxValue)):0;
     public static LocalSpecialItemView ItemView(LocalSpecialAsset row,DateTimeOffset now)=>new(row.Slot,row.Template.TemplateId,row.Attributes.QualitySeed,row.Attributes.Durability,row.Core153.ToArray(),
         row.Avatar is {} avatar?new(avatar.Sockets.ToArray(),avatar.Colors.ToArray(),avatar.Option):null,row.Pet is null?null:CreatureView(row),
-        row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.AmplificationType,row.Attributes.AmplificationValue,row.Attributes.Binding)
-        {AvatarLifetimeSeconds=AvatarLifetime(row,now)};
-    public static int AvatarRemainingSeconds(LocalSpecialAsset row,long now)=>AvatarLifetime(row,DateTimeOffset.FromUnixTimeSeconds(now));
-    private static int AvatarLifetime(LocalSpecialAsset row,DateTimeOffset now)
-    {
-        if(row.Avatar is null || row.Attributes.ExpiresAt is not {} expiry)return 0;
-        long remaining=expiry-now.ToUnixTimeSeconds();
-        // Zero is permanent. A negative, nonzero duration takes the native timed-expired branch.
-        return remaining>0?checked((int)Math.Min(remaining,int.MaxValue)):-1;
-    }
+        row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.VisibleAmplificationType,row.Attributes.VisibleAmplificationValue,row.Attributes.Binding);
     // Every body is built before sending. Root can compose this with ordinary assets, actor, skills and scene restoration.
     public static byte[] PetBagPacket(LocalCharacter c,LocalAssetsSnapshot assets)=>LocalSpecialAssetsPackets.PetBag(
         c.Gameplay.SpecialAssets.Items.Where(r=>r.Location==7).Select(ItemView).ToArray(),

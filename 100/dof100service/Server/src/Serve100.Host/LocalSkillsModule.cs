@@ -52,6 +52,18 @@ public static class LocalSkillsModule
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,376,packet.Sequence,LocalSkillsPackets.CommandLocks(configuration)),token);
                 await ProjectAsync(context,packet.Sequence,character,token);
             }
+            // Apply committed conversion preferences after the final ready
+            // actor synchronization. Current main uses full Mode1 here, so
+            // retain that path instead of restoring the old inspect Mode3.
+            if(result.Outcome is "LocalEntryTownReady" or "LocalEntryDuelReady" or "LocalEntryOculusReady"
+                && context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} ready})
+            {
+                var displayed=LocalSkillBuilds.Display(ready,LocalSkillBuilds.IsDuel(context.Session.Snapshot.Get<LocalChannelState>()));
+                if(displayed.Gameplay.CommandLocks is {} configuration
+                    && LocalSkillsPackets.HasAttackTypeOverride(configuration.AsSpan()))
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,376,packet.Sequence,
+                        LocalSkillsPackets.CommandLocks(configuration.AsSpan())),token);
+            }
             return result;
         }
     }

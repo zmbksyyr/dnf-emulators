@@ -40,7 +40,7 @@ public sealed partial class LocalOculusExecutor
         // to this internal command; COMMIT publishes the admitted Loading run.
         var selection=previous.Phase==LocalDungeonPhase.Idle
             ?new LocalDungeonState(context.SessionId,account.Epoch,selected.Id,LocalDungeonPhase.Selecting,
-                OculusSelectorGate,[mode.Dungeon.Id],mode.Dungeon){RunId=party.PartyId}
+                OculusSelectorGate,[mode.Dungeon.Id],mode.Dungeon){RunId=party.PartyId,PartyMemberCount=checked((byte)party.Members.Length)}
             :previous;
         var effect=await Enter(new(mode.Dungeon.Id,true,0){Difficulty=4},context,account,token,selection);
         if(effect.Prepared is {} prepared)return new("LocalDungeon",Prepared:new CountdownPrepared(prepared,Failed));

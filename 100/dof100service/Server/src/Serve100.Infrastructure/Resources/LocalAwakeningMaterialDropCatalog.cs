@@ -34,6 +34,9 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
     private LocalAwakeningMaterialDropCatalog(Snapshot snapshot)=>_snapshot=snapshot;
     private Snapshot Current=>_snapshot??throw new InvalidOperationException("Awakening material drops must be prepared before listening");
     public string Hash=>Current.Hash;
+    /// <summary>Number of valid stackable templates admitted from worlddrop.etc.</summary>
+    public int PreparedItemCount=>Current.Templates.Count;
+    public bool HasPreparedItem(uint item)=>Current.Templates.ContainsKey(item);
 
     public void Prepare(IEnumerable<LocalDungeonDefinition> definitions,IEnumerable<LocalOculusModeDefinition>? oculus=null)
     {
@@ -43,10 +46,16 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
             if(_provider is null||_items is null)throw new InvalidOperationException("Synthetic material drops are already prepared");
             var resource=Parse(_provider.ReadText("etc/worlddrop.etc",1024*1024));
             var independent=ParseIndependent(_provider.ReadText("etc/independent_drop.etc",1024*1024));
-            ValidatePinnedIndependent(independent);
-            _items.Prepare(PrepareIds);
-            _snapshot=Create(resource,independent,PrepareIds.Select(id=>_items.Get(id)
-                ??throw new InvalidDataException("Awakening material template is unsupported: "+id)),definitions,oculus);
+            var ids=WorldItemIds(resource);
+            var index=_provider.ReadCommerceIndex("stackable").Entries;
+            // Resource selection never grants activity ownership. Keep these
+            // original weights but do not prepare their templates in this owner.
+            var ordinary=ids.Where(id=>index.TryGetValue(id,out var path)
+                &&!path.Replace('\\','/').Split('/').Any(part=>part.Equals("event",StringComparison.OrdinalIgnoreCase)
+                    ||part.Equals("cash",StringComparison.OrdinalIgnoreCase)));
+            var templates=LocalMonsterDropItemTemplates.Prepare(_provider,_items,ordinary).Values
+                .Where(LocalAwakeningMaterialDropRules.IsMaterialTemplate).ToArray();
+            _snapshot=Create(resource,independent,templates,definitions,oculus);
         }
     }
     public static LocalAwakeningMaterialDropCatalog Parse(string source,IEnumerable<LocalItemTemplate> templates,
@@ -58,13 +67,18 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
         IEnumerable<LocalDungeonDefinition> definitions,IEnumerable<LocalOculusModeDefinition>? oculus)
     {
         var items=templates.ToImmutableDictionary(item=>item.TemplateId);
-        if(items.Count!=2||PrepareIds.Any(id=>!items.TryGetValue(id,out var item)||!LocalAwakeningMaterialDropRules.IsSealReward(new(0,item))))
+        if(items.Values.Any(item=>!LocalAwakeningMaterialDropRules.IsMaterialTemplate(item))
+            ||PrepareIds.Any(id=>!items.TryGetValue(id,out var item)
+                ||!LocalAwakeningMaterialDropRules.IsMaterialTemplate(item)
+                ||!LocalAwakeningMaterialDropRules.IsSealReward(new(0,item))))
             throw new InvalidDataException("Awakening seal templates are not exact supported material cores");
         var inputs=definitions.Take(4097).ToArray();var sources=inputs.ToImmutableHashSet();
         if(sources.IsEmpty||inputs.Length>4096||sources.Any(d=>d.ResourceHash.Length!=64||!d.ResourceHash.All(Uri.IsHexDigit)))
             throw new InvalidDataException("Awakening material dungeon sources are missing or exceed capacity");
-        string text=LocalAwakeningMaterialDropRules.Policy+"\n"+resource.Hash+"\n"+independent.Hash+"\n"
-            +JsonSerializer.Serialize(items.OrderBy(pair=>pair.Key).Select(pair=>pair.Value))+"\n"
+        string text=LocalAwakeningMaterialDropRules.Policy+"\nWorldSource/terminated-pairs-empty-weights/v2\n"+resource.Hash+"\n"+independent.Hash+"\n"
+            // v4 binds every complete source template. Historical receipts
+            // keep their frozen hashes and are read through the v3 validator.
+            +JsonSerializer.Serialize(items.OrderBy(pair=>pair.Key))+"\n"
             +JsonSerializer.Serialize(sources.Select(d=>new {d.Id,d.MazeIndex,d.ResourceHash}).Distinct().OrderBy(d=>d.Id).ThenBy(d=>d.MazeIndex).ThenBy(d=>d.ResourceHash));
         var modes=(oculus??[]).Take(4).OrderBy(mode=>mode.Mode).ToImmutableArray();
         if(modes.Length>3||modes.Select(mode=>mode.Mode).Distinct().Count()!=modes.Length
@@ -80,6 +94,7 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
         if(run.RunId==Guid.Empty||run.Definition is not {} definition
             ||!(snapshot.Definitions.Contains(definition)
                 ||definition.Id==LocalWisdomRules.Dungeon&&snapshot.Definitions.Any(row=>row.MatchesPreparedVariant(definition))
+                ||definition.ChallengeStages.Contains(definition.ChallengeStage)&&snapshot.Definitions.Contains(definition with {ChallengeStage=0})
                 ||definition.Difficulty!=0&&definition.SelectableDifficulties.Contains(definition.Difficulty)
                 &&snapshot.Definitions.Contains(definition with {Difficulty=0})))
             throw new InvalidDataException("Material drop source is not a frozen dungeon definition");
@@ -111,9 +126,17 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
         BinaryPrimitives.WriteUInt32LittleEndian(source[22..],monster.Code);source[26]=monster.Level;source[27]=definition.Difficulty;
         Convert.FromHexString(snapshot.Hash).CopyTo(source[28..]);
         uint seed=BinaryPrimitives.ReadUInt32LittleEndian(SHA256.HashData(source));
-        return Sample(snapshot.World,snapshot.Independent,monster.Code,monster.Level,definition.Difficulty,seed)
-            .Select(id=>new LocalDungeonDropReward(0,snapshot.Templates[id])).ToImmutableArray();
+        return Sample(snapshot.World,snapshot.Independent,snapshot.Templates,monster.Code,monster.Level,definition.Difficulty,seed)
+            .Select(id=>
+            {
+                var template=snapshot.Templates[id];
+                return new LocalDungeonDropReward(0,template){StackCount=template.PvfGiftItem?1u:0u,PvfDungeonReward=template.PvfGiftItem};
+            }).ToImmutableArray();
     }
+
+    private static ImmutableArray<uint> WorldItemIds(LocalAwakeningMaterialResource resource)
+        =>resource.AllRows.SelectMany(row=>row.Columns.Skip(2).Where((_,index)=>(index&1)==0))
+            .Where(id=>id>0).Concat(PrepareIds).Distinct().Order().ToImmutableArray();
 
     internal static LocalAwakeningMaterialResource Parse(string source)
     {
@@ -122,35 +145,47 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
             RegexOptions.Singleline|RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
         if(!block.Success)throw new InvalidDataException("World-drop resource requires one complete block");
         string[] tokens=block.Groups[1].Value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
-        const int width=224;
-        if(tokens.Length!=200*(width+1))throw new InvalidDataException("World-drop row width or count changed");
-        var rows=ImmutableArray.CreateBuilder<LocalAwakeningMaterialResourceRow>(170);
+        // The pinned importer reads a level, an initial value, then item/rate
+        // pairs up to -1. It overwrites the initial value with their total;
+        // neither a fixed row width nor seal identity/weight is a PVF rule.
+        if(tokens.Length>200*(3+2*256))throw new InvalidDataException("World-drop token capacity exceeded");
+        var sources=new Dictionary<byte,LocalAwakeningMaterialResourceRow>();int cursor=0;
+        var rows=ImmutableArray.CreateBuilder<LocalAwakeningMaterialResourceRow>();
+        uint Unsigned()
+        {
+            if(cursor>=tokens.Length||!uint.TryParse(tokens[cursor++],NumberStyles.None,CultureInfo.InvariantCulture,out uint value))
+                throw new InvalidDataException("World-drop row contains an invalid unsigned integer");
+            return value;
+        }
+        while(cursor<tokens.Length)
+        {
+            uint key=Unsigned();
+            if(key is <1 or >200||sources.ContainsKey((byte)key)||cursor>=tokens.Length
+                ||!int.TryParse(tokens[cursor++],NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out int initial))
+                throw new InvalidDataException("World-drop row identity or initial value is invalid");
+            var columns=new List<uint>{key,unchecked((uint)initial)};long total=0;int pairs=0;
+            while(cursor<tokens.Length&&tokens[cursor]!="-1")
+            {
+                if(++pairs>256)throw new InvalidDataException("World-drop item-pair capacity exceeded");
+                uint item=Unsigned(),weight=Unsigned();total+=weight;
+                if(total>int.MaxValue)throw new InvalidDataException("World-drop cumulative weight exceeds the supported integer range");
+                columns.Add(item);columns.Add(weight);
+            }
+            if(cursor==tokens.Length)throw new InvalidDataException("World-drop row lacks its terminator");
+            cursor++;
+            var values=columns.ToImmutableArray();var seals=new List<(uint Item,uint Weight)>();
+            for(int at=2;at<values.Length;at+=2)
+                if(values[at] is 3051 or 3052)seals.Add((values[at],values[at+1]));
+            var first=seals.FirstOrDefault();
+            var row=new LocalAwakeningMaterialResourceRow((byte)key,first.Item,first.Weight,values);
+            sources.Add((byte)key,row);
+            // Legacy diagnostic projection only; sampling always uses the
+            // complete native row, including repeated and empty item entries.
+            foreach(var seal in seals)rows.Add(row with {Item=seal.Item,RawValue=seal.Weight});
+        }
         var all=ImmutableArray.CreateBuilder<LocalAwakeningMaterialResourceRow>(200);
         for(int level=1;level<=200;level++)
-        {
-            int start=(level-1)*(width+1);
-            if(tokens[start+width]!="-1")throw new InvalidDataException("World-drop row terminator changed");
-            var columns=ImmutableArray.CreateBuilder<uint>(width);
-            for(int column=0;column<width;column++)
-            {
-                if(!uint.TryParse(tokens[start+column],NumberStyles.None,CultureInfo.InvariantCulture,out uint value))
-                    throw new InvalidDataException("World-drop row contains an invalid integer");
-                columns.Add(value);
-            }
-            if(columns[0]!=level||columns[1]!=0||columns.Skip(width-6).Any(value=>value!=0))
-                throw new InvalidDataException("World-drop key, parameter or reserved tail changed");
-            var matches=new List<(uint Item,uint Value)>();
-            for(int column=2;column<width;column+=2)
-                if(columns[column] is 3051 or 3052)matches.Add((columns[column],columns[column+1]));
-            uint expected=level<31?0U:level<=40?3051U:3052U;
-            if(expected==0?matches.Count!=0:matches.Count!=1||matches[0]!=(expected,1000U))
-                throw new InvalidDataException("Awakening seal world-drop entry changed");
-            var row=new LocalAwakeningMaterialResourceRow((byte)level,expected,expected==0?0U:1000U,columns.MoveToImmutable());
-            long total=0;for(int column=2;column<width;column+=2)
-                if(row.Columns[column]>0)total+=row.Columns[column+1];
-            if(total>int.MaxValue)throw new InvalidDataException("World-drop cumulative weight exceeds A21 integer range");
-            all.Add(row);if(level>=31)rows.Add(row);
-        }
-        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source))),rows.MoveToImmutable()){AllRows=all.MoveToImmutable()};
+            all.Add(sources.TryGetValue((byte)level,out var row)?row:new((byte)level,0,0,[(uint)level,0]));
+        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source))),rows.ToImmutable()){AllRows=all.MoveToImmutable()};
     }
 }

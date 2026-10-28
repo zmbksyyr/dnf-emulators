@@ -12,9 +12,11 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
 {
     // Preparation visits many item definitions. Keep these new grammar checks out of
     // Regex's small shared cache so they do not evict the ordinary item parser's patterns.
-    private static readonly Regex QualificationField=new(@"(?im)^\[/?required job skill\]");
+    private static readonly Regex QualificationField=new(@"(?im)^\[/?required(?: job)? skill\]");
     private static readonly Regex QualificationStart=new(@"(?im)^\[required job skill\][ \t]*$");
     private static readonly Regex QualificationEnd=new(@"(?im)^\[/required job skill\][ \t]*$");
+    private static readonly Regex LegacyQualificationField=new(@"(?im)^\[/?required skill\]");
+    private static readonly Regex LegacyQualificationStart=new(@"(?im)^\[required skill\][ \t]*$");
     internal static bool HasQualificationField(string definition)=>QualificationField.IsMatch(definition);
     private readonly CommerceResourceTexts _resources;
     private readonly LocalPvfMagicSealCatalog _magicSeal;
@@ -22,13 +24,16 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
     private readonly LocalExperienceItemResources _experienceItems=new();
     private readonly LocalLevelTicketResources _levelTickets=new();
     private readonly LocalFatigueItemResources _fatigueItems=new();
-    private ImmutableDictionary<uint,LocalItemTemplate> _templates=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
+    private Dictionary<uint,LocalItemTemplate> _templates=[];
     private ImmutableDictionary<uint,LocalInventoryDiscardDefinition> _discard=ImmutableDictionary<uint,LocalInventoryDiscardDefinition>.Empty;
     public LocalTeleportCatalog Teleports {get;}
     public LocalPvfItemTemplates(PvfResourceProvider resources){_resources=new(resources);_magicSeal=new(_resources);Teleports=new(resources);}
     public int Prepare(IEnumerable<uint> ids)
     {
-        var next=_templates.ToBuilder();foreach(uint id in ids.Distinct())
+        // A regular dictionary avoids cloning the immutable HAMT on every
+        // startup batch. Freeze once after all PVF definitions are prepared;
+        // this keeps the resource snapshot contract while lowering peak memory.
+        var next=new Dictionary<uint,LocalItemTemplate>(_templates);foreach(uint id in ids.Distinct())
         {
             if(next.ContainsKey(id))continue;string? path=_resources.TryResolve("equipment",id);bool equipment=path is not null;path??=_resources.Resolve("stackable",id);
             string definition=_resources.Text(path),hash=_resources.Hash(path);
@@ -38,7 +43,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
                 next[id]=!equipment&&definition.Contains("[teleport potion]",StringComparison.Ordinal)
                     &&new GiftResourceScript(definition).Section("stackable type")=="`[teleport potion]` 0"
                     ?ParseGm(id,false,definition,hash,tokens)!
-                    :!equipment&&(LocalPvfPotionCatalog.IsOculusPotion(id)||id==490014289)
+                    :!equipment&&(LocalPvfPotionCatalog.IsOculusPotion(id)||LocalExperienceBookResources.IsBook(id)||id==490014289)
                     ?LocalPvfGiftItemTemplates.Parse(id,false,definition,hash,tokens):Parse(id,equipment,definition,hash,tokens);
             }
             catch(InvalidDataException){/* Unsupported detail cannot become an ordinary core. */}
@@ -53,7 +58,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
                 if(LocalPvfInventoryDiscard.Parse(prepared,definition) is {} discard)_discard=_discard.SetItem(id,discard);
             }
         }
-        _templates=next.ToImmutable();return _templates.Count;
+        _templates=next;return _templates.Count;
     }
     public LocalItemTemplate? Get(uint template)=>_templates.GetValueOrDefault(template);
     public LocalInventoryDiscardDefinition? GetDiscard(uint template)=>_discard.GetValueOrDefault(template);
@@ -63,7 +68,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
     public LocalFatigueItemDefinition? GetFatigueItem(uint template)=>_fatigueItems.GetFatigueItem(template);
     public void RegisterGiftTemplates(IEnumerable<LocalItemTemplate> templates)
     {
-        var next=_templates.ToBuilder();
+        var next=new Dictionary<uint,LocalItemTemplate>(_templates);
         foreach(var template in templates)
         {
             if(!LocalItemRules.ValidTemplate(template))throw new InvalidDataException("Prepared gift template is invalid");
@@ -93,7 +98,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
                 _fatigueItems.Prepare(template,definition);
             }
         }
-        _templates=next.ToImmutable();
+        _templates=next;
     }
     private void PrepareDiscard(LocalItemTemplate template)
     {
@@ -112,8 +117,8 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
         IReadOnlyList<LocalItemRequirementToken>? tokens=null)
     {
         definition=definition.Replace("\r","");
-        if(Regex.IsMatch(definition,@"(?im)^\[stack in account common item inventory\][ \t]*$"))
-            throw new InvalidDataException("Account-common item requires its complete container acquisition template");
+        if(LocalQuestRewardItems.IsCollection(id))
+            return LocalQuestRewardItems.Collection(id,equipment,definition,hash);
         if(id==10162711)return LocalQuestRewardItems.AlicesSpice(equipment,definition,hash);
         if(!equipment&&(CommerceResourceTexts.Section(definition,"hp recovery").Length!=0
                 ||CommerceResourceTexts.Section(definition,"mp recovery").Length!=0
@@ -131,9 +136,16 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
             >=2520000 and <=2520004=>"`[C socket]`",>=2530000 and <=2530004=>"`[D socket]`",_=>null};
         bool emblem=emblemTarget is not null;
         bool questWeapon=LocalPvfQuestRewardWeapons.Validate(id,equipment,definition);
+        bool monsterCard=!equipment&&MonsterCard(definition);
+        var avatarConditions=equipment&&definition.Contains("[avatar count in my pocket]",StringComparison.Ordinal)
+            ?FieldsInScope(definition,"avatar count in my pocket",["/if"])
+                .Where(field=>Regex.IsMatch(field.Value,@"^`(?:<|>|<=|>=)`\s+[0-9]+$")
+                    &&int.TryParse(field.Value[(field.Value.LastIndexOf('`')+1)..].Trim(),NumberStyles.None,CultureInfo.InvariantCulture,out _))
+                .Select(field=>field.Start).ToHashSet():[];
         foreach(Match tag in Regex.Matches(definition,@"(?im)^\[([^/\]\r\n]+)\][ \t]*$"))
             if(!(emblem && tag.Groups[1].Value.Equals("avatar emblem target type",StringComparison.OrdinalIgnoreCase))
-                && !(questWeapon && tag.Groups[1].Value.Equals("required skill",StringComparison.OrdinalIgnoreCase))
+                && !avatarConditions.Contains(tag.Index)
+                && !tag.Groups[1].Value.Equals("required skill",StringComparison.OrdinalIgnoreCase)
                 && !tag.Groups[1].Value.Equals("required job skill",StringComparison.OrdinalIgnoreCase)
                 && Regex.IsMatch(tag.Groups[1].Value,@"(?i)expiration|expiry|usable period|avatar|creature|artifact|package|contract|required skill|required job skill"))
                 throw new InvalidDataException("Item requires unsupported expiry, special detail or permission rules");
@@ -152,8 +164,13 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
             10100115 or 10100116 or 10099773 or 10099774 or 10099775 or 10158124=>0,_=>-1};
         bool sharedMaterial=sharedSubtype>=0;
         bool elementCrystal=id is 3166 or 3167;
-        bool craftMaterial=id is 3242 or 10313057 or 10313060;
-        bool pinnedCard=!equipment&&PinnedMonsterCard(id,definition,minimum,jobs);
+        // The level-100 farming material rows use the same ordinary
+        // tradeable mineral-material shape as the already supported
+        // 10313057 entry.  Keep all three PVF dungeon materials in this
+        // ordinary template owner so the PVF completion catalog can prepare
+        // them from secretshop.etc instead of silently dropping the rows.
+        bool craftMaterial=id is 3242 or 10313056 or 10313057 or 10313058 or 10313060;
+        bool oculusCard=!equipment&&OculusMonsterCard(id,definition,minimum,jobs);
         string? awakeningMaterialGroup=id switch {3150=>"`mineral stuff`",3155=>"`stuff etc`",_=>null};
         if(awakeningMaterialGroup is not null && (equipment || minimum!=1 || jobs!=ushort.MaxValue
             || CommerceResourceTexts.Section(definition,"minimum level").Trim()!="1"
@@ -194,13 +211,15 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
                 "support weapon"=>24,"name tag"=>30,"charm"=>31,"talisman"=>34,"talisman addition"=>35,"talisman third"=>36,"odd"=>37,
                 _=>throw new InvalidDataException("Special equipment requires an independent detail owner")};
             kind=label=="weapon"?LocalItemKind.Weapon:LocalItemKind.Equipment;first=9;last=64;limit=1;
-            durability=checked((ushort)Integer(CommerceResourceTexts.Section(definition,"durability"),0,ushort.MaxValue,fallback:45));
+            // Native flag equipment has no durability. Preserve its explicit
+            // resource zero instead of inventing wear or excluding the drop.
+            durability=checked((ushort)Integer(CommerceResourceTexts.Section(definition,"durability"),label=="flag"?0u:1u,ushort.MaxValue,fallback:45));
         }
         else
         {
             string type=CommerceResourceTexts.Section(definition,"stackable type").Trim();
             var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|2|4|8|10)$");if(!match.Success)throw new InvalidDataException("Stackable type grammar unsupported");
-            if(match.Groups[2].Value=="1" && !elementCrystal && !craftMaterial && !pinnedCard && awakeningMaterialGroup is null &&
+            if(match.Groups[2].Value=="1" && !elementCrystal && !craftMaterial && !oculusCard && !monsterCard && awakeningMaterialGroup is null &&
                 !(match.Groups[1].Value.Equals("waste",StringComparison.OrdinalIgnoreCase)&&BasicRecoveryPotion(definition)))
                 throw new InvalidDataException("Stackable subtype requires a verified ordinary material template");
             if(sharedMaterial && (!match.Groups[1].Value.Equals("material",StringComparison.OrdinalIgnoreCase)
@@ -222,17 +241,17 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
             first=(ushort)start;last=(ushort)end;
             kind=LocalItemKind.Stackable;limit=Integer(CommerceResourceTexts.Section(definition,"stack limit"),1,uint.MaxValue,fallback:uint.MaxValue);
         }
-        var qualification=ParseQualification(definition,kind,tokens);
+        var qualification=ParseQualification(definition,kind,jobs,tokens,questWeapon);
         var template=new LocalItemTemplate(id,kind,first,last,worn,limit,durability,(byte)minimum,jobs,hash)
-            {WornSlotIsNative=kind==LocalItemKind.Equipment,WeaponQualification=qualification};
-        if(pinnedCard||!equipment && CommerceResourceTexts.Section(definition,"stackable type").Trim()=="`[enchant waste]` 0")
+            {WornSlotIsNative=kind==LocalItemKind.Equipment,WeaponQualification=qualification,MonsterCard=monsterCard};
+        if(monsterCard||oculusCard||!equipment && CommerceResourceTexts.Section(definition,"stackable type").Trim()=="`[enchant waste]` 0")
         {
             string trade=CommerceResourceTexts.Section(definition,"trade limit").Trim();
             if(trade.Length!=0)
             {
                 if(!Regex.IsMatch(trade,@"^1\s+`\[account\]`$")
                     || CommerceResourceTexts.Section(definition,"attach type").Trim() is not ("" or "`[free]`"))
-                    throw new InvalidDataException("Enchant bead trade policy requires its existing verified fresh-instance shape");
+                    throw new InvalidDataException(monsterCard?"Monster card trade policy requires its native account-bound shape":"Enchant bead trade policy requires its existing verified fresh-instance shape");
                 template=template with {PvfGiftItem=true,AccountAfterFirstTrade=true};
             }
         }
@@ -243,8 +262,19 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
     // owner; this does not turn cards into directly usable enchant beads.
     internal static bool IsOculusMonsterCard(uint id)=>OculusMonsterCardIndex(id)!=0;
     internal static bool IsRubyMonsterCard(uint id)=>id is 10320036 or 10320038 or 10320040;
+    internal static bool IsMonsterCard(string definition)=>MonsterCard(definition);
+    private static bool MonsterCard(string definition)
+        =>CommerceResourceTexts.Section(definition,"item category").Trim()=="`monster card`"
+            &&CommerceResourceTexts.Section(definition,"stackable type").Trim()=="`[material expert job]` 1"
+            &&CommerceResourceTexts.Section(definition,"sub type").Trim()=="1"
+            &&CommerceResourceTexts.Section(definition,"attach type").Trim().Length==0;
     private static uint OculusMonsterCardIndex(uint id)=>id switch {10312955=>526,10312957=>527,10312959=>528,
         10312985=>530,10312987=>529,10312989=>532,10312991=>531,10312993=>533,10312995=>534,_=>0};
+    private static bool OculusMonsterCard(uint id,string definition,uint minimum,ushort jobs)
+    {
+        if(OculusMonsterCardIndex(id)==0)return false;
+        return PinnedMonsterCard(id,definition,minimum,jobs);
+    }
     private static bool PinnedMonsterCard(uint id,string definition,uint minimum,ushort jobs)
     {
         uint cardIndex=OculusMonsterCardIndex(id);
@@ -262,11 +292,19 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
             throw new InvalidDataException("Monster card differs from its verified personal-bag and first-trade acquisition shape");
         return true;
     }
-    private static LocalWeaponQualification ParseQualification(string definition,LocalItemKind kind,IReadOnlyList<LocalItemRequirementToken>? tokens)
+    private static LocalWeaponQualification ParseQualification(string definition,LocalItemKind kind,ushort jobs,
+        IReadOnlyList<LocalItemRequirementToken>? tokens,bool pinnedQuest)
     {
         const string open="[required job skill]",close="[/required job skill]";
         int starts=QualificationStart.Matches(definition).Count;
         int ends=QualificationEnd.Matches(definition).Count;
+        if(LegacyQualificationField.IsMatch(definition)
+            ||tokens?.Any(t=>t.Type==3&&t.Text is "[required skill]" or "[/required skill]")==true)
+        {
+            if(starts!=0||ends!=0||tokens?.Any(t=>t.Type==3&&t.Text is open or close)==true)
+                throw new InvalidDataException("Weapon cannot combine scalar and per-job skill qualifications");
+            return ParseLegacyQualification(definition,kind,jobs,tokens,pinnedQuest);
+        }
         if(starts==0 && ends==0)
         {
             if(HasQualificationField(definition) || tokens?.Any(t=>t.Type==3 && t.Text is open or close)==true)
@@ -297,6 +335,70 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
             throw new InvalidDataException("Decoded weapon requirement differs from its complete native vector");
         return new(true,rows.OrderBy(x=>x.Job).ToImmutableArray());
     }
+    private static LocalWeaponQualification ParseLegacyQualification(string definition,LocalItemKind kind,ushort jobs,
+        IReadOnlyList<LocalItemRequirementToken>? tokens,bool pinnedQuest)
+    {
+        // Native token0FF8 reads one I32 into equipment resource+748; the
+        // instance copies that static skill requirement from its template.
+        // Reuse the typed equip checks for the PVF's allowed jobs. A weapon
+        // may restrict one of these native families to a single job (for
+        // example a deep-abyss buff weapon); do not require the entire family.
+        string value=CommerceResourceTexts.Section(definition,"required skill").Trim();
+        if(kind!=LocalItemKind.Weapon||LegacyQualificationStart.Matches(definition).Count!=1
+            ||LegacyQualificationField.Matches(definition).Count!=1
+            ||FieldsInScope(definition,"required skill",[]).Count!=1
+            ||!ushort.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out ushort skill)
+            ||!LegacySkillJobs(skill,jobs))
+            throw new InvalidDataException("Legacy weapon skill differs from its verified native job family");
+        if(tokens is null)
+        {
+            // Preserve the existing exact-resource quest reward contract. Its
+            // template/job/skill tuple was already validated before this call;
+            // generic drop and gift candidates always require native tokens.
+            if(!pinnedQuest)throw new InvalidDataException("Legacy weapon skill requires its native I32 token");
+        }
+        else
+        {
+            var starts=Enumerable.Range(0,tokens.Count).Where(i=>tokens[i].Type==3&&tokens[i].Text=="[required skill]").ToArray();
+            int at=starts.Length==1?starts[0]:-1;
+            if(at<0||at+1>=tokens.Count||tokens[at+1].Type!=0||tokens[at+1].Value!=skill
+                ||at+2<tokens.Count&&tokens[at+2].Type!=3
+                ||tokens.Any(t=>t.Type==3&&t.Text=="[/required skill]"))
+                throw new InvalidDataException("Legacy weapon skill text and native scalar do not agree");
+        }
+        return new(true,Enumerable.Range(0,16).Where(job=>(jobs&(1<<job))!=0)
+            .Select(job=>new LocalWeaponJobSkill((byte)job,skill)).ToImmutableArray());
+    }
+    private static bool LegacySkillJobs(ushort skill,ushort jobs)
+    {
+        int family=skill switch
+        {
+            33=>(1<<0)|(1<<9),95=>1<<11,
+            34=>(1<<1)|(1<<7),91=>(1<<3)|(1<<8)|(1<<10),83=>1<<6,_=>0
+        };
+        return jobs!=0 && (jobs&family)==jobs;
+    }
+    private static IReadOnlyList<GiftResourceScript.Field> FieldsInScope(string definition,string name,string[] enclosing)
+    {
+        // Only an actual condition inside a closed [if] belongs to equipment
+        // effects; an avatar acquisition/detail field stays unsupported.
+        var fields=new GiftResourceScript(definition).Fields;
+        var closes=fields.Where(field=>field.Name.StartsWith('/')).Select(field=>field.Name).ToHashSet(StringComparer.Ordinal);
+        var scopes=new Stack<string>();var found=new List<GiftResourceScript.Field>();
+        foreach(var field in fields)
+        {
+            if(field.Name.StartsWith('/'))
+            {
+                if(scopes.Count==0||scopes.Pop()!=field.Name)throw new InvalidDataException("Item field has an unmatched scope");
+                continue;
+            }
+            if(field.Name==name&&scopes.SequenceEqual(enclosing))found.Add(field);
+            if(closes.Contains("/"+field.Name))scopes.Push("/"+field.Name);
+            else if(field.Name is "if" or "then" or "multiple then")throw new InvalidDataException("Item effect scope is incomplete");
+        }
+        if(scopes.Count!=0)throw new InvalidDataException("Item field has an incomplete scope");
+        return found;
+    }
     private static readonly string[] JobLabels=["swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter","at mage",
         "demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"];
     // Pinned PVF 1107/1113 use waste subtype 4 with the ordinary inventory core.
@@ -326,11 +428,20 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
     private static ushort Jobs(string value)
     {
         if(value.Trim().Length==0)throw new InvalidDataException("Item usable-job policy absent");
-        int consumed=0;ushort jobs=0;foreach(Match token in Regex.Matches(value,@"\G\s*`\[([^\]]+)\]`"))
+        int consumed=0;ushort jobs=0;
+        while(consumed<value.Length)
         {
-            string label=token.Groups[1].Value;if(label.Equals("all",StringComparison.OrdinalIgnoreCase))jobs=ushort.MaxValue;
+            while(consumed<value.Length&&char.IsWhiteSpace(value[consumed]))consumed++;
+            if(consumed>=value.Length)break;
+            if(value[consumed++]!='`'||consumed>=value.Length||value[consumed++]!='[')
+                throw new InvalidDataException("Item usable-job grammar unsupported");
+            int close=value.IndexOf(']',consumed);if(close<0||close==consumed)
+                throw new InvalidDataException("Item usable-job grammar unsupported");
+            string label=value[consumed..close];consumed=close+1;
+            if(consumed>=value.Length||value[consumed++]!='`')
+                throw new InvalidDataException("Item usable-job grammar unsupported");
+            if(label.Equals("all",StringComparison.OrdinalIgnoreCase))jobs=ushort.MaxValue;
             else {int index=Array.FindIndex(JobLabels,x=>x.Equals(label,StringComparison.OrdinalIgnoreCase));if(index<0)throw new InvalidDataException("Item usable-job label unknown");jobs|=(ushort)(1<<index);}
-            consumed=token.Index+token.Length;
         }
         if(jobs==0 || !string.IsNullOrWhiteSpace(value[consumed..]))throw new InvalidDataException("Item usable-job grammar unsupported");return jobs;
     }
