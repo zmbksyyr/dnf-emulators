@@ -279,7 +279,8 @@ public static class Program
                 {
                     var operatorService=sp.GetRequiredService<LocalGmOperatorService>();
                     if(kind==TransportKind.Channel)
-                        return operatorService.Register(new GameSession(options.SessionQueueCapacity,new FoundationExecutor()));
+                        return operatorService.Register(new GameSession(options.SessionQueueCapacity,
+                            new ChannelEntryExecutor(new FoundationExecutor())));
                     sp.GetRequiredService<LocalPreparationGate>().EnsureAsync().GetAwaiter().GetResult();
                     return operatorService.Register(new GameSession(options.SessionQueueCapacity,GameplayExecutor(sp,gameplay.ClientDelegatedCombatEnabled)));
                 } : null));
