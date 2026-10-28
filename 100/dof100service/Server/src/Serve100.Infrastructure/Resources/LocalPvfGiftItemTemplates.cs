@@ -17,6 +17,7 @@ public static class LocalPvfGiftItemTemplates
         if(!equipment&&(LocalPvfItemTemplates.IsOculusMonsterCard(id)||LocalPvfItemTemplates.IsRubyMonsterCard(id)))
             return LocalPvfItemTemplates.Parse(id,false,definition,hash,tokens);
         var script=new GiftResourceScript(definition);
+        bool experienceBook=!equipment&&LocalExperienceBookResources.RequireMetadata(id,script);
         bool questRuneSource=!equipment&&LocalQuestRewardItems.RuneBoxSource(id,script);
         bool monsterSource=!equipment&&monsterTemplateSource&&LocalPvfMonsterSourceAcquisition.Matches(script);
         bool avatarSource=!equipment&&LocalPvfAvatarSourceAcquisition.RequireMetadata(script);
@@ -170,7 +171,7 @@ public static class LocalPvfGiftItemTemplates
                 _=>false
             });
             if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed" or "recipe")
-                && !ordinaryMaterial&&!creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket&&!monsterCard&&!monsterSource
+                && !experienceBook&&!ordinaryMaterial&&!creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket&&!monsterCard&&!monsterSource
                 && !(match.Groups[2].Value=="1"&&match.Groups[1].Value=="waste"&&LocalPvfPotionCatalog.IsOculusStat(id))
                 && !((questTicket||levelTicket)&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(actionSource&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
