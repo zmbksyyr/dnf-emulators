@@ -114,6 +114,7 @@ public static class Program
             builder.Services.AddSingleton<LocalEmblemSocketCatalog>();
             builder.Services.AddSingleton<LocalAvatarConversionCatalog>();
             builder.Services.AddSingleton<LocalAvatarDisassemblyCatalog>();
+            builder.Services.AddSingleton<LocalEmblemCompoundCatalog>();
             builder.Services.AddSingleton<LocalAuraSkinCatalog>();
             builder.Services.AddSingleton<LocalPetNameCatalog>();
             builder.Services.AddSingleton<IResourceProvider>(sp=>sp.GetRequiredService<PvfResourceProvider>());
@@ -347,6 +348,7 @@ public static class Program
         routes=routes.Concat(LocalAvatarDisassemblyModule.Routes(services.GetRequiredService<LocalAvatarDisassemblyCatalog>().Prepare));
         routes=routes.Concat(LocalAvatarDrillModule.Routes(services.GetRequiredService<LocalAvatarDrillCatalog>().Prepare));
         routes=routes.Concat(LocalEmblemModule.Routes());
+        routes=routes.Concat(LocalEmblemCompoundModule.Routes(services.GetRequiredService<LocalEmblemCompoundCatalog>().Prepare));
         routes=routes.Select(x=>LocalUniqueAvatarModule.WithGauge(x,services.GetRequiredService<ILocalAssetsStore>())).Concat(LocalUniqueAvatarModule.Routes(services.GetRequiredService<LocalUniqueAvatarCatalog>().Prepare));
         routes=LocalPetHatchModule.Routes(routes);
         routes=LocalCharacterRenameModule.Routes(routes);
@@ -430,6 +432,7 @@ public static class Program
         executor=new LocalAvatarDisassemblyExecutor(assets,services.GetRequiredService<LocalAvatarDisassemblyCatalog>(),executor);
         executor=new LocalAvatarDrillExecutor(assets,services.GetRequiredService<LocalAvatarDrillCatalog>(),executor);
         executor=new LocalEmblemExecutor(assets,services.GetRequiredService<LocalEmblemSocketCatalog>(),executor);
+        executor=new LocalEmblemCompoundExecutor(assets,services.GetRequiredService<LocalEmblemCompoundCatalog>(),executor);
         executor=new LocalEquipmentEmblemExecutor(assets,services.GetRequiredService<LocalEmblemSocketCatalog>(),executor);
         executor=new LocalEquipmentSocketExecutor(assets,services.GetRequiredService<LocalEmblemSocketCatalog>(),executor);
         executor=new LocalUniqueAvatarExecutor(assets,services.GetRequiredService<LocalUniqueAvatarCatalog>(),executor);

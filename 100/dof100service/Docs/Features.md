@@ -4,6 +4,7 @@
 
 | 功能ID | 用例 | 代码入口 | 公共自动验证范围 | 当前候选客户端UI |
 | --- | --- | --- | --- | --- |
+| EMBLEM-COMPOUND | 同品质徽章合成256，包含PVF配置的徽章和碎片奖励 | LocalEmblemCompound；[范围](Modules/SpecialAssets.md#徽章合成256) | 独立字节、SQLite回滚/冷重连、真实TCP/重放、未知COMMIT；full实际PVF | NOT_OBSERVED；混合品质未接入 |
 | ENTRY-ACCOUNT | 本地账号与频道流程 | ChannelEntry/LocalEntry/LocalEntryModule | 合成资源、真实TCP与SQLite；按交付收据记录实际执行 | NOT_OBSERVED |
 | ENTRY-CHARACTER | 名称、16个基础职业及资源支持的转职分支创建、列表、选择和退出 | LocalEntry/LocalEntryPackets | 条件拒绝、提交、回滚、断线和恢复；full逐职业/分支实际PVF建角、重新登录与进城 | NOT_OBSERVED |
 | PARTY-LEAVE | 普通城镇自身退队、洞察未开始或已结束的单成员队伍退出及重新建队 | LocalPartyLeave/LocalPartyPackets；[范围](Modules/Entry.md#主动退出自身队伍) | 原生正文边界、真实TCP包序、重复/拒绝、持久lease及玩家存档不变 | NOT_OBSERVED；进行中的挑战须先结束，不包含多人或踢人 |
