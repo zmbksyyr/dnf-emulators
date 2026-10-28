@@ -29,7 +29,7 @@ internal static partial class GameplayFullFlowTests
         yield return("Gameplay new character ten revival coins TCP projection reconnect and existing balance preservation",NewCharacterRevivalCoins);
         yield return("Tournament native TCP four rounds fixed material claim rollback replay and reconnect",TournamentTcp);
         yield return("Gameplay synthetic real TCP create quest room clears settlement town reward reconnect coin replay and idle return",FullFlow);
-        yield return("Gameplay native N9 profile preserves town removal ordinary dungeon self party settlement reconnect and idle return",()=>FullFlow(true));
+        yield return("Gameplay native N9 solo identity survives ordinary entry return and reconnect without disband notices",()=>FullFlow(true));
         yield return("Gameplay synthetic real TCP settlement retry and select-other without town35 consume previous run",ExitTransitions);
         yield return("Gameplay synthetic real TCP in-room level-up sends only native EXP delta before upper door and restores saved level skills",RoomLevelTransition);
         yield return("Gameplay synthetic real TCP dungeon quest callback claim rollback replay and reconnect preserve run and reward UID",DungeonQuestClaim);
@@ -591,7 +591,7 @@ internal static partial class GameplayFullFlowTests
         var replacementState=await LocalEntryTests.ReadExpected(socket,0,1141,seq);initialized.Add(replacementState);
         Check.Bytes([f.Character.Gameplay.ClassReplacementCount,f.Character.Gameplay.Progression.GrowType>5?(byte)50:(byte)0,0,0,0,0],replacementState.Body);
         var town=initialized.Single(p=>p.Opcode==24);Check.Equal((byte)38,town.Body[0]);Check.Equal((byte)1,town.Body[1]);
-        if(f.Server.NativePartyNotices)NativePartyFacts(initialized.Single(p=>p.Opcode==9).Body,id,remove:true);
+        if(f.Server.NativePartyNotices)NativePartyFacts(initialized.Single(p=>p.Opcode==9).Body,id,remove:false);
         Check.Equal((ushort)450,BinaryPrimitives.ReadUInt16LittleEndian(town.Body.AsSpan(6)));
         AssertBag(initialized.First(p=>p.Opcode==13).Body,expectedGold,checked((uint)f.Assets.Coin));
         Check.True(initialized.Any(p=>p.Opcode==561));Check.True(initialized.Any(p=>p.Opcode==21));
@@ -638,11 +638,12 @@ internal static partial class GameplayFullFlowTests
         if(f.Server.NativePartyNotices)NativePartyFacts((await LocalEntryTests.ReadExpected(socket,0,9,seq)).Body,id,remove:false);
         foreach(ushort op in new ushort[]{36,5,27})await LocalEntryTests.ReadExpected(socket,0,op,seq);
         await LocalEntryTests.Send(socket,16,EnterBody(dungeon),++seq);
-        foreach(var (cls,op) in new (byte,ushort)[]{(0,9),(1,16),(0,5),(0,2),(0,2),(0,28),(0,29),(0,36),(0,2),(0,9),(0,120)})
+        var entryPackets=new (byte,ushort)[]{(0,9),(1,16),(0,5),(0,2),(0,2),(0,28),(0,29),(0,36),(0,2),(0,9),(0,120)};
+        foreach(var (cls,op) in f.Server.NativePartyNotices?entryPackets.Skip(1):entryPackets)
         {
             var p=await LocalEntryTests.ReadExpected(socket,cls,op,seq);
             if(op==29)AssertMap(p.Body,true,startMap,2);
-            if(op==9&&f.Server.NativePartyNotices)NativePartyFacts(p.Body,id,remove:p.Body[9]==3);
+            if(op==9&&f.Server.NativePartyNotices)NativePartyFacts(p.Body,id,remove:false);
             if(cls==1)Check.Bytes([1,3,(byte)id,(byte)(id>>8)],p.Body);
         }
         await Loaded(socket,++seq);Check.Equal(LocalDungeonPhase.Ready,f.Run.Phase);
@@ -768,7 +769,7 @@ internal static partial class GameplayFullFlowTests
         await LocalEntryTests.Send(socket,35,LocalEntryTests.Position(699,284),seq);
         var mode0=await LocalEntryTests.ReadExpected(socket,0,2,seq);var appearance=LocalEntryTests.WalkActor(mode0.Body,0);Check.Equal(id,appearance.Id);
         var mode1=await LocalEntryTests.ReadExpected(socket,0,2,seq);var actor=LocalEntryTests.WalkActor(mode1.Body,1);Check.Equal(id,actor.Id);
-        if(f.Server.NativePartyNotices)NativePartyFacts((await LocalEntryTests.ReadExpected(socket,0,9,seq)).Body,id,remove:true);
+        if(f.Server.NativePartyNotices)NativePartyFacts((await LocalEntryTests.ReadExpected(socket,0,9,seq)).Body,id,remove:false);
         AssertBag((await LocalEntryTests.ReadExpected(socket,0,13,seq)).Body,0,coin);
         var worn=await LocalEntryTests.ReadExpected(socket,0,14,seq);if(item!=null)AssertWorn(worn.Body,item);
         foreach(ushort op in new ushort[]{53,13})await LocalEntryTests.ReadExpected(socket,0,op,seq);

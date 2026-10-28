@@ -47,10 +47,9 @@ internal static class LocalDungeonFlow
                 await Reply(15,LocalEntryPackets.Ack());break;
             case LocalDungeonStatus.SelectorOpened:
                 await Reply(15,LocalEntryPackets.Ack());
-                // Town recovery retires the previous dungeon's solo N9 party.
                 // The native map-card entry handler requires the local member
                 // to be leader (04D83347 -> 03F9B0B0), before it sends C16.
-                // Rebind this accepted selector's one known current character;
+                // Refresh this accepted selector's one known current character;
                 // Oculus retains its own party through SelectorAcknowledged.
                 if(context.NativePartyNotices)await Notice(9,LocalActorProjection.ActorDisplayAdd(context,actor,true));
                 if(outcome.Run.Gate==LocalAbaddonRules.Gate)await AbaddonAsync(context,packet.Sequence,token);
@@ -131,9 +130,10 @@ internal static class LocalDungeonFlow
             {Companions=room.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),
                 Difficulty=definition.Difficulty,ChallengeStage=definition.ChallengeStage,
                 Wisdom=definition.Id==LocalWisdomRules.Dungeon,HellType=definition.WisdomReward?.Pool switch {3=>6,2=>3,_=>(byte)0}};
-        // The ordinary town N9 removes/replaces its self party. Oculus already
-        // owns a real type6 party, which must survive through native loading.
-        if(outcome.Oculus is null)await Notice(9,LocalActorProjection.ActorDisplayRemove(context,actor,context.NativePartyNotices));
+        // Native solo and Oculus identities survive loading. Only legacy scene
+        // display compatibility needs the remove/rebind pair.
+        if(outcome.Oculus is null&&!context.NativePartyNotices)
+            await Notice(9,LocalActorProjection.ActorDisplayRemove(context,actor,false));
         if(acknowledgeEntry)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,16,sequence,
             LocalDungeonPackets.EntryAccepted(actor.Id)),token);
         if(definition.Id==LocalWisdomRules.Dungeon&&outcome.Assets is {} assets)await Notice(13,LocalAssetsModule.BagPacket(assets));
