@@ -96,6 +96,7 @@ internal sealed class DeferredGameplayExecutor(
     private static bool IsCore(SessionCommand command) => command is
         LocalLoginCommand or LocalListCommand or LocalEmptyRosterProbeCommand or
         LocalNameCheckCommand or LocalHeartbeatCommand or LocalAccountInfoCommand or
+        LocalCreateCommand or LocalSelectCommand or
         ObserveFrameCommand;
 
     public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command, CommandContext context,
@@ -136,12 +137,17 @@ internal static class LocalPreparationModule
         public async ValueTask<RouteResult> HandleAsync(
             WirePacket packet, RouteContext context, CancellationToken cancellationToken)
         {
-            // The roster and basic account probes do not touch drops, shops,
-            // mail or combat catalogs.  Keep these requests on the core path
-            // so the client can reach character selection immediately.  The
-            // first character selection or gameplay request takes the heavy
-            // path below.
-            if (key.Class==1 && key.Direction==PacketDirection.ClientToServer && key.Opcode is 8 or 679 or 692 or 63 or 1715)
+            // Keep every request made before a character is selected on the
+            // core path.  The client sends auxiliary activity/telemetry
+            // reports (including opcode 1930) while it is still on the
+            // character list; treating those reports as gameplay would block
+            // the list for the full PVF parse and can make the client time
+            // out before a character can be selected.  Heavy resources are
+            // only needed once the account has entered the selected/town
+            // lifecycle.
+            var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+            bool rosterPhase=account is null || account.Phase is LocalEntryPhase.Authenticated or LocalEntryPhase.CharacterList;
+            if (rosterPhase || key.Class==1 && key.Direction==PacketDirection.ClientToServer && key.Opcode is 4 or 5 or 8 or 679 or 692 or 63 or 1715)
                 await preparation.EnsureCoreAsync(cancellationToken);
             else
                 await preparation.EnsureHeavyAsync(cancellationToken);

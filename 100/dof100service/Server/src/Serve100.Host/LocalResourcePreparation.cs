@@ -66,18 +66,14 @@ internal sealed class LocalResourcePreparation(
             cancellationToken.ThrowIfCancellationRequested();
             int count=templates!.Prepare();
             int townCount=towns!.Prepare();
-            int questCount=quests!.Prepare();
-            _templateCount=count;_townCount=townCount;_questCount=questCount;
-            int arcadeCount=arcade?.Prepare()??0;
-            log.LogInformation("LocalArcadeReady Definitions={Count} CombatSource=ClientDelegated Economy=RewardFree ClientUI=NOT_OBSERVED",arcadeCount);
-            if(oculus is not null)
-            {
-                log.LogInformation("LocalOculusResourcesPrepared Modes={Modes} EntryFatigue=SemiRaidResource Lifecycle=PENDING ClientUI=NOT_OBSERVED",oculus.Prepare());
-                if(oculusRewards is not null)
-                    log.LogInformation("LocalOculusRewardResourcesPrepared Templates={Templates} Period=RAW Consumption=PENDING ClientUI=NOT_OBSERVED",oculusRewards.Prepare(oculus.Modes));
-            }
-            log.LogInformation("LocalResourceCorePreparationFinished ElapsedMs={ElapsedMs} Templates={Templates} Towns={Towns} Quests={Quests}",
-                System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds,count,townCount,questCount);
+            _templateCount=count;_townCount=townCount;
+            // Quest, arcade and Oculus catalogs are gameplay resources.  They
+            // are intentionally prepared by PrepareAsync after character
+            // selection; parsing them here would turn the roster warm-up back
+            // into a full PVF scan and can block or crash the client before
+            // the character list is rendered.
+            log.LogInformation("LocalResourceCorePreparationFinished ElapsedMs={ElapsedMs} Templates={Templates} Towns={Towns} Quests=PENDING",
+                System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds,count,townCount);
             return Task.CompletedTask;
         }
         catch
@@ -94,6 +90,16 @@ internal sealed class LocalResourcePreparation(
             string.Equals(options.Mode,"full",StringComparison.OrdinalIgnoreCase)?"before-listener":"after-character-selection");
         try
         {
+            int questCount=quests!.Prepare();
+            _questCount=questCount;
+            int arcadeCount=arcade?.Prepare()??0;
+            log.LogInformation("LocalArcadeReady Definitions={Count} CombatSource=ClientDelegated Economy=RewardFree ClientUI=NOT_OBSERVED",arcadeCount);
+            if(oculus is not null)
+            {
+                log.LogInformation("LocalOculusResourcesPrepared Modes={Modes} EntryFatigue=SemiRaidResource Lifecycle=PENDING ClientUI=NOT_OBSERVED",oculus.Prepare());
+                if(oculusRewards is not null)
+                    log.LogInformation("LocalOculusRewardResourcesPrepared Templates={Templates} Period=RAW Consumption=PENDING ClientUI=NOT_OBSERVED",oculusRewards.Prepare(oculus.Modes));
+            }
             if(wisdomEquipment is not null)log.LogInformation("LocalWisdomEquipmentPrepared Templates={Templates} Policy={Policy} NativeTriggerRates=UNCONFIRMED ClientUI=NOT_OBSERVED",
                 wisdomEquipment.Prepare(),LocalWisdomRules.Policy);
             int dungeonCount=dungeons is LocalDungeonCatalog preparedCatalog
