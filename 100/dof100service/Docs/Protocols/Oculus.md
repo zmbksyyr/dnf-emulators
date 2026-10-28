@@ -191,7 +191,7 @@ Host在真实免费领取的ACK71及资产投影之后发送N1771 `state5/subtyp
 
 ### 完整原生N9配置
 
-`Gameplay:NativePartyNotices`在正式本地账号默认true，显式false拒绝启动；非正式入口默认false，显式true同样拒绝。Host在每条连接的不可变RouteContext携带该配置，洞察C12成功及重放发送完整74B style0体；普通副本自身队伍沿[通用原生编码器](../../Server/src/Serve100.Protocol/LocalPartyPackets.cs)发送type0、slot0一个真实UID的74B体。共同kind3删除发送12B，包含action后仍需读取的两个公共header字节，不附加kind0尾。普通登录场景初始化用kind3清理旧投影，不以kind0自动创建队伍；普通C15选图才准备单人成员身份。真实C35回城恢复屏障后，用kind0刷新已有的副本自身队伍身份，普通入图也保留该身份，避免把场景切换当主动解散。主动C13退队仍按真实退队发送kind3，洞察自身队伍生命周期保持原规则。这里不增加玩家、owner、入场或奖励事实。
+`Gameplay:NativePartyNotices`在正式本地账号默认true，显式false拒绝启动；非正式入口默认false，显式true同样拒绝。Host在每条连接的不可变RouteContext携带该配置，洞察C12成功及重放发送完整74B style0体；普通副本自身队伍沿[通用原生编码器](../../Server/src/Serve100.Protocol/LocalPartyPackets.cs)发送type0、slot0一个真实UID的74B体。共同kind3删除发送12B，包含action后仍需读取的两个公共header字节，不附加kind0尾。普通登录场景初始化用kind3清理旧投影，不以kind0自动创建队伍；普通C15选图才准备单人成员身份。普通副本真实C35回城恢复屏障后，用kind3移除临时单人成员投影，不再用kind0重新建队；普通入图仍保留加载所需身份，洞察等候区不走此清理。主动C13退队仍按真实退队发送kind3，洞察自身队伍生命周期保持原规则。这里不增加玩家、owner、入场或奖励事实。
 
 同一服务端启动桥写入`client.nativePartyNotices=true`，就绪记录发布`NativePartyNotices=true`。启动器创建游戏前核对配置、端口、进程创建时间和Host摘要，缺失、false、不一致或失效均拒绝启动。Host以`<服务端>/runtime/client-launch`为桥根时，读取所属服务端的`runtime/next-ready.json`，桥内残留记录不能覆盖它。N9全部21处字段读取固定保留原始字节，旧跳读和`OculusPartyType`代码已删除；历史槽保留为空，不移动其他兼容与资源经验锚点，也不安装新的类型写入代码。
 
