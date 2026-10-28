@@ -13,7 +13,7 @@ internal static partial class LocalGameplayRulesTests
     {
         using var p=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
             Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
-        var catalog=new LocalQuestCatalog(p);catalog.Prepare([3249,3609,3610,3286,3613,3614]);
+        var catalog=new LocalQuestCatalog(p);catalog.Prepare([3249,3609,3610,3286,3613,3614,3698,3758,3759,3699,3760,3761,3729,3762,3763,3736,3764,3765]);
         var parent=catalog.Get(3249)!;
         Check.True(LocalQuestTownHandInParent.Supported(parent,catalog));
         Check.Equal((byte)35,parent.MinimumLevel);
@@ -22,6 +22,24 @@ internal static partial class LocalGameplayRulesTests
         var snow=catalog.Get(3286)!;Check.True(LocalQuestTownHandInParent.Supported(snow,catalog));
         Check.Equal((byte)40,snow.MinimumLevel);Check.True(snow.Required.Single().SequenceEqual(new ushort[]{3285}));
         Check.True(catalog.Get(3613)!.Data.SequenceEqual(new[]{41}));Check.True(catalog.Get(3614)!.Data.SequenceEqual(new[]{40}));
+        var slough=catalog.Get(3698)!;Check.True(LocalQuestTownHandInParent.Supported(slough,catalog));
+        Check.Equal((byte)81,slough.MinimumLevel);Check.True(slough.Required.Single().SequenceEqual(new ushort[]{3697}));
+        Check.True(catalog.Get(3758)!.Data.SequenceEqual(new[]{59}));Check.True(catalog.Get(3759)!.Data.SequenceEqual(new[]{78,50,50}));
+        var slough04=catalog.Get(3699)!;Check.True(LocalQuestTownHandInParent.Supported(slough04,catalog));
+        Check.Equal((byte)81,slough04.MinimumLevel);Check.True(slough04.Required.Single().SequenceEqual(new ushort[]{3698}));
+        Check.Equal(LocalQuestKind.MeetNpc,catalog.Get(3760)!.Kind);Check.True(catalog.Get(3760)!.Data.SequenceEqual(new[]{76}));
+        Check.Equal(LocalQuestKind.MeetNpc,catalog.Get(3761)!.Kind);Check.True(catalog.Get(3761)!.Data.SequenceEqual(new[]{77}));
+        Check.True(!slough04.RewardRows.IsEmpty);
+        var research=catalog.Get(3729)!;Check.True(LocalQuestTownHandInParent.Supported(research,catalog));
+        Check.Equal((byte)81,research.MinimumLevel);Check.True(research.Required.Single().SequenceEqual(new ushort[]{3710}));
+        Check.Equal(LocalQuestKind.MeetNpc,catalog.Get(3762)!.Kind);Check.True(catalog.Get(3762)!.Data.SequenceEqual(new[]{79}));
+        Check.Equal(LocalQuestKind.SeekAndMeetNpc,catalog.Get(3763)!.Kind);
+        Check.True(catalog.Get(3763)!.Data.SequenceEqual(new[]{3033,200,3034,200,3035,200,3036,200,79}));
+        Check.Equal(1,research.RewardRows.Length);Check.Equal(10164775u,research.RewardRows[0].Item.Template);
+        var transfer=catalog.Get(3736)!;Check.True(LocalQuestTownHandInParent.Supported(transfer,catalog));
+        Check.Equal((byte)82,transfer.MinimumLevel);Check.True(transfer.Required.Single().SequenceEqual(new ushort[]{3735}));
+        Check.Equal(LocalQuestKind.SeekAndMeetNpc,catalog.Get(3764)!.Kind);Check.True(catalog.Get(3764)!.Data.SequenceEqual(new[]{10164801,50,136}));
+        Check.Equal(LocalQuestKind.MeetNpc,catalog.Get(3765)!.Kind);Check.True(catalog.Get(3765)!.Data.SequenceEqual(new[]{76}));
         return Task.CompletedTask;
     }
 
