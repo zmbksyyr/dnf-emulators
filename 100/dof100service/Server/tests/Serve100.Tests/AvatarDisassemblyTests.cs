@@ -27,7 +27,8 @@ internal static class AvatarDisassemblyTests
         yield return("Avatar disassembly independent C202 ACK vectors and every avatar part",Rules);
         yield return("Disassembly emblem projection covers slots345 through360 and cold login without deleting rewards",EmblemProjection);
         yield return("Avatar disassembly atomic removal rewards rollback forgery and cold recovery",Storage);
-        yield return("Avatar disassembly real TCP result absolute counts authoritative bags and replay",Tcp);
+        yield return("Avatar disassembly real TCP result absolute counts authoritative bags and replay",()=>Tcp(false));
+        yield return("Avatar disassembly real TCP high emblem slot345 preserves committed rewards and the connection",()=>Tcp(true));
         yield return("Avatar disassembly unknown COMMIT retires owner and retains actual facts",Unknown);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
@@ -115,10 +116,19 @@ internal static class AvatarDisassemblyTests
     private sealed class Bootstrap(QuestCinematicTests.Fixture f,ICommandExecutor inner):ICommandExecutor
     {public ValueTask<CommandEffect> ExecuteAsync(SessionCommand c,CommandContext context,CancellationToken token)=>c is ObserveFrameCommand {Name:"DisassemblyBoot"}
         ?ValueTask.FromResult(new CommandEffect("DisassemblyBoot",new Boot(f))):inner.ExecuteAsync(c,context,token);}
-    private static async Task Tcp()
+    private static async Task Tcp(bool highEmblem)
     {
         var(f,c)=await Create();using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var initial=LocalAssetsRules.PlanGrant(f.Account,f.Assets,LocalGiftBoxRules.Grant(c.Definition.Nodes[201].Leaf!,7,DateTimeOffset.UtcNow));
+        var leaf=c.Definition.Nodes[201].Leaf!;
+        if(highEmblem)
+        {
+            leaf=leaf with {TemplateId=2550037,FirstBagSlot=289,LastBagSlot=360};
+            c.Definition=c.Definition with {Nodes=ImmutableDictionary<uint,LocalAvatarDisassemblyNode>.Empty
+                .Add(leaf.TemplateId,new(leaf,[])).Add(1000,new(null,[new(3,[new(1,new(leaf.TemplateId,1,leaf))])]))};
+        }
+        // Fill the first56 native emblem slots. The partial stack in345 is
+        // then updated by a real C202 transaction, rather than a forged view.
+        var initial=LocalAssetsRules.PlanGrant(f.Account,f.Assets,LocalGiftBoxRules.Grant(leaf,highEmblem?56007u:7u,DateTimeOffset.UtcNow));
         using(var saved=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,initial,default)){saved.Commit();f.Account=saved.ProposedAccount;f.Assets=saved.ProposedAssets;}
         await using var owner=new GameSession(8,new Bootstrap(f,new LocalAvatarDisassemblyExecutor(f.Store,c,new FoundationExecutor())));
         await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("DisassemblyBoot"));
@@ -126,11 +136,16 @@ internal static class AvatarDisassemblyTests
         await server.StartAsync();using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
         using var cancel=deadline.Token.Register(socket.Dispose);await socket.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);
         await LocalEntryTests.Send(socket,202,Convert.FromHexString("000064000000"),202);
-        Check.Bytes(Convert.FromHexString("01000001000300C90000000A000000"),(await LocalEntryTests.ReadExpected(socket,1,202,202)).Body);
-        await LocalEntryTests.ReadExpected(socket,0,13,202);await LocalEntryTests.ReadExpected(socket,0,13,202);
+        Check.Bytes(Convert.FromHexString(highEmblem?"0100000100590115E926000A000000":"01000001000300C90000000A000000"),
+            (await LocalEntryTests.ReadExpected(socket,1,202,202)).Body);
+        var bag=await LocalEntryTests.ReadExpected(socket,0,13,202);
+        Check.Equal(highEmblem?7026:362,bag.Body.Length);
+        if(highEmblem)Check.Bytes(Convert.FromHexString("590115E926000A000000"),bag.Body.AsSpan(bag.Body.Length-119,10).ToArray());
+        await LocalEntryTests.ReadExpected(socket,0,13,202);
         await LocalEntryTests.Send(socket,202,Convert.FromHexString("000064000000"),202);
         Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,202,202)).Body);
-        Check.Equal(10u,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Count);
+        var reward=owner.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single(x=>x.Count<1000);
+        Check.Equal(10u,reward.Count);Check.Equal(highEmblem?(ushort)345:(ushort)3,reward.Slot);
     }
     private static async Task Unknown()
     {

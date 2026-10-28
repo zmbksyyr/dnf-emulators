@@ -134,7 +134,8 @@ public static class LocalAssetsModule
     public static LocalBagItemView ItemView(LocalItemAsset row)=>new(row.Slot,row.Template.TemplateId,
         row.Template.Kind==LocalItemKind.Stackable?row.Count:row.Attributes.QualitySeed,row.Attributes.Durability,ProjectedCore(row),
         row.Template.Kind!=LocalItemKind.Stackable,row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.VisibleAmplificationType,
-        row.Attributes.VisibleAmplificationValue,row.Attributes.Binding);
+        row.Attributes.VisibleAmplificationValue,row.Attributes.Binding)
+        {Emblem=LocalEmblemRules.IsEmblem(row.Template)};
     public static byte[] BagPacket(LocalAssetsSnapshot assets)=>LocalAssetsPackets.OrdinaryBag(checked((uint)assets.Gold),checked((uint)assets.Coin),
         LocalItemRules.All(assets).Where(row=>row.Location==0).Select(ItemView).ToArray(),assets.BagExpansion);
     public static byte[] CargoPacket(LocalAssetsSnapshot assets,byte list)=>LocalAssetsPackets.Cargo(list,
