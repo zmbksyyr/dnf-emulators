@@ -55,8 +55,12 @@ internal static class LocalPreparationModule
     {
         ArgumentNullException.ThrowIfNull(routes);
         ArgumentNullException.ThrowIfNull(preparation);
-        return routes.Select(route => new KeyValuePair<RouteKey, IFrameHandler>(
-            route.Key, new Handler(route.Value, preparation)));
+        // Channel discovery is a transport handshake, not gameplay.  It must
+        // remain available even when a later business catalog fails validation;
+        // only game requests are allowed to trigger the lazy PVF preparation.
+        return routes.Select(route => route.Key.Transport==TransportKind.Channel
+            ? route
+            : new KeyValuePair<RouteKey, IFrameHandler>(route.Key, new Handler(route.Value, preparation)));
     }
 
     private sealed class Handler(IFrameHandler inner, LocalPreparationGate preparation) : IFrameHandler
