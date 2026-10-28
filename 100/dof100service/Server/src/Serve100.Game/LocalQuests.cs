@@ -282,7 +282,14 @@ public static class LocalQuestsRules
             &&q.Materials.All(material=>q.AcceptItems.Any(item=>item.Template==material.Template&&item.Count>=material.Count)
                 ||q.DropRules.Any(row=>row.Template==material.Template
                     &&(row.Dungeon==-1||row.Dungeon==collection.Id)&&LocalQuestDrops.MeetsDifficulty(row.Difficulty,collection.Difficulty))))return;
-        if(!(IsDungeonObjective(q)||q.Kind==LocalQuestKind.QuestClear)||!q.Materials.IsEmpty||run.Definition is not {} definition)
+        if(run.Definition is not {} definition)throw new InvalidDataException("Only server-owned dungeon objectives without hand-in materials can be claimed in a dungeon");
+        // 副本内剧情NPC交材料任务(如3634「民兵队长贺加斯」，副本71 maze2 由地图
+        // 脚本放置的NPC)：NPC不在spawn列表，客户端以 op33 trigger=0x20 交付材料。
+        // 仅接受本迷宫 QuestConnections 声明的无父史诗任务，材料仍由完成事务扣除。
+        if(q.Kind==LocalQuestKind.SeekAndMeetNpc&&q.Parent==0&&q.Grade=="epic"&&!q.Materials.IsEmpty
+            &&definition.QuestConnections.Contains(q.Id)
+            &&(q.DestinationDungeons.IsEmpty||q.DestinationDungeons.Contains(checked((int)definition.Id))))return;
+        if(!(IsDungeonObjective(q)||q.Kind==LocalQuestKind.QuestClear)||!q.Materials.IsEmpty)
             throw new InvalidDataException("Only server-owned dungeon objectives without hand-in materials can be claimed in a dungeon");
         if(q.AwakeningAward is {} awakening&&(q.Kind!=LocalQuestKind.ClearMap||awakening.Stage is not (1 or 2)
             ||q.AdvancementChain!=awakening.Stage+1||!definition.QuestConnections.Contains(q.Id)))
@@ -317,6 +324,14 @@ public static class LocalQuestsRules
         {
             RequireDungeonObjective(q,run,catalog);
             if(Remaining(c,assets,q,catalog)!=0)throw new InvalidDataException("Dungeon collection materials are not complete");
+            return;
+        }
+        // 副本内NPC交材料：材料已持有且NPC已确认(NpcMet)才允许完成；材料由
+        // 完成事务(LocalQuestsRules.Materials)扣除并写入 quest: 回执。
+        if(q.Kind==LocalQuestKind.SeekAndMeetNpc&&run is not null)
+        {
+            RequireDungeonObjective(q,run,catalog);
+            if(Remaining(c,assets,q,catalog)!=0)throw new InvalidDataException("Dungeon NPC hand-in objective is not complete");
             return;
         }
         if(q.Kind==LocalQuestKind.QuestClear&&run is not null)
