@@ -262,7 +262,6 @@ public static class Program
                 sp.GetRequiredService<IDiagnosticSink>(),sp.GetRequiredService<ILogger<TcpServer>>(),gameplay.LocalAccountEnabled
                     ? ()=>
                     {
-                        sp.GetRequiredService<LocalPreparationGate>().EnsureAsync().GetAwaiter().GetResult();
                         return sp.GetRequiredService<LocalGmOperatorService>().Register(new GameSession(options.SessionQueueCapacity,GameplayExecutor(sp,gameplay.ClientDelegatedCombatEnabled)));
                     }
                     : testModules.CounterEnabled
@@ -276,7 +275,6 @@ public static class Program
                 routeFactory:gameplay.LocalAccountEnabled ? ()=>
                 {
                     var preparation=sp.GetRequiredService<LocalPreparationGate>();
-                    preparation.EnsureAsync().GetAwaiter().GetResult();
                     return RouteRegistry.Foundation(LocalPreparationModule.Routes(
                         GameplayRoutes(sp,gameplay.ClientDelegatedCombatEnabled),preparation),preserveEntryEvidence:false);
                 } : null));
