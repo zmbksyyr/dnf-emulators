@@ -51,6 +51,9 @@ public interface ILocalCommerceCatalog
     void RequireRepair(LocalCharacter character,uint npc)=>throw new InvalidDataException("NPC equipment repair is unavailable");
     LocalEquipmentRepairDefinition? FindRepair(uint template)=>null;
     LocalGiftBoxDefinition? FindGiftBox(uint template)=>null;
+    // A single owned box/package row may be admitted after startup; catalogs that can
+    // parse it override this. Pure fixtures keep the frozen snapshot behavior.
+    LocalGiftBoxDefinition? EnsureGiftBox(uint template)=>FindGiftBox(template);
     LocalCashPackageOffer ResolvePackage(uint template)=>throw new InvalidDataException("Cash package opening is unavailable");
     LocalNpcOffer ResolveNpc(LocalCharacter character,uint npc,uint shop,uint template);
     LocalCashOffer ResolveCash(LocalCharacter character,uint commodity);

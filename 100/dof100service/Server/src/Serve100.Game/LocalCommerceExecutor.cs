@@ -229,7 +229,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         giftAttachments=category.Products.Where(p=>selected.Any(c=>c.TemplateId==p.Template.TemplateId))
                             .ToImmutableDictionary(p=>p.Template.TemplateId,p=>p.AttachType);
                     }
-                    else if(catalog.FindGiftBox(box.Template.TemplateId) is {} gift)
+                    else if((catalog.FindGiftBox(box.Template.TemplateId)??catalog.EnsureGiftBox(box.Template.TemplateId)) is {} gift)
                     {
                         if(open.RequestOpcode!=gift.RequestOpcode || open.RandomRequest!=gift.RandomUse)
                             throw new InvalidDataException("Gift box request does not match its resource use type");
