@@ -21,6 +21,11 @@ internal sealed class LocalDungeonCinematicBindings(PvfResourceProvider resource
         var match=All(text,@"\A\s*\[ON START MAP\]\s*\[LIMIT\]\s*1\s*\[WHICH\]\s*\[CHARACTER\]\s*\[DO BEHAVIOR\]\s*\[CHECKUP OBJECT\]\s*(\d+)\s*\z");
         return match.Count==1&&int.TryParse(match[0].Groups[1].Value,out int behavior)?behavior:null;
     }
+    internal static int? DelayedEntryBehavior(string text)
+    {
+        var match=All(text,@"\A\s*\[LIMIT\]\s*1\s*\[DELAY DO BEHAVIOR\]\s*\[ME\]\s*(\d+)\s+100\s*\z");
+        return match.Count==1&&int.TryParse(match[0].Groups[1].Value,out int behavior)?behavior:null;
+    }
     public LocalDungeonDefinition Bind(LocalDungeonDefinition definition)
     {
         if(definition.QuestConnections.IsEmpty||definition.Id is 100000194 or 100000325)return definition;
@@ -67,14 +72,15 @@ internal sealed class LocalDungeonCinematicBindings(PvfResourceProvider resource
             var start=All(text,@"\A\s*(?:\[LIMIT\]\s*1\s*)?\[ON START MAP\]\s*\[DO BEHAVIOR\]\s*\[ME\]\s*(\d+)\s*\z");
             var dead=All(text,@"\A\s*(?:\[LIMIT\]\s*1\s*)?\[WHICH\]\s*\[MONSTER\]\s*\[CHECKUP\]\s*\[IS INDEX\]\s*(\d+)\s*\[/IS INDEX\]\s*\[HP\]\s*\[=\]\s*0\s*\[%\]\s*\[/CHECKUP\]\s*\[DO BEHAVIOR\]\s*\[ME\]\s*(\d+)\s*\z");
             int? characterEntry=FirstAwakeningEntryBehavior(room.MapId,text);
-            if(start.Count+dead.Count+(characterEntry is null?0:1)!=1)continue;
+            int? delayedEntry=DelayedEntryBehavior(text);
+            if(start.Count+dead.Count+(characterEntry is null?0:1)+(delayedEntry is null?0:1)!=1)continue;
             byte? dependency=null;int behavior;
             if(dead.Count==1)
             {
                 uint code=uint.Parse(dead[0].Groups[1].Value);var targets=room.Monsters.Select((m,i)=>(m,i)).Where(r=>r.m.Code==code&&r.m is {Type:3,Dummy:false,AiScriptIndex:null}).ToArray();
                 if(targets.Length!=1)continue;dependency=checked((byte)targets[0].i);behavior=int.Parse(dead[0].Groups[2].Value);
             }
-            else behavior=characterEntry??int.Parse(start[0].Groups[1].Value);
+            else behavior=characterEntry??delayedEntry??int.Parse(start[0].Groups[1].Value);
             if(behavior>=behaviors.Count)continue;
             string behaviorPattern=characterEntry is not null
                 ?@"\A\s*\[CINEMATIC\]\s*(\d+)\s*\[NAME HIDE ON\]\s*\z"
@@ -87,7 +93,7 @@ internal sealed class LocalDungeonCinematicBindings(PvfResourceProvider resource
             {
                 // In movie5108, SHOW DIE 1 actors emit ordinary reason0 deaths.
                 // Bind only the hidden removal that emits the strict reason7 report.
-                if(characterEntry is not null&&destroy.Groups[4].Value!="0")continue;
+                if((characterEntry is not null||delayedEntry is not null)&&destroy.Groups[4].Value!="0")continue;
                 if(!byte.TryParse(destroy.Groups[1].Value,out byte index)||index>=rows.Count||index==dependency
                     ||room.Monsters[index].AiScriptIndex is not null||room.Monsters[index].Code==107000909
                     ||room.Monsters[index].Code==107009972&&!(upperTerminal&&index==0&&movieId==13803&&dependency is null
