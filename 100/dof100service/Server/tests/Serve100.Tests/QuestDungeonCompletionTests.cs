@@ -31,6 +31,7 @@ internal static partial class QuestDungeonCompletionTests
         yield return("Real TCP unsupported quest reward returns explicit local feedback without mutation",UnsupportedRewardTcp);
         yield return("Quest dungeon committed claim with lost COMMIT result retires owner and restores receipt once",UnknownCommit);
         yield return("Ordered dungeon children confirm permanent passive death and accept late clear objectives across runs",OrderedChildren);
+        yield return("Dungeon ending cinematic boss death advances its hunt objective and confirms only the committed death",EndingCinematicHunt);
         yield return("Native last-child parent claim commits both flags receipts reward and growth atomically",ParentTransaction);
         yield return("Real TCP ordered child31 passive39 native33 and parent34 preserve receipt-backed completion and replay suppression",OrderedTcp);
         yield return("Quest companion death remains a valid town terminal source after reconnect and rejects attribution tampering",()=>TownClaim(true));

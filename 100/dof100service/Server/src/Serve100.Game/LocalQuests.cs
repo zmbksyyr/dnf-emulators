@@ -603,12 +603,31 @@ public static class LocalQuestsRules
         LocalDungeonState? run,LocalAccountSnapshot? account,int target=0)
     {
         int at=target*5;
-        if(q.Kind!=LocalQuestKind.HuntEnemy||target<0||q.Data.Length<at+5||q.Data[at+3]!=3||run?.Definition is not {} definition||account is null
+        // kind3=被动对象；kind1=普通/战斗怪（例如93阿登高地Boss 75043由结尾电影销毁，
+        // 客户端用同一个 trigger=0x10 回调确认该hunt目标）。
+        if(q.Kind!=LocalQuestKind.HuntEnemy||target<0||q.Data.Length<at+5||q.Data[at+3] is not (1 or 3)||run?.Definition is not {} definition||account is null
             ||q.Data[at]!=-1&&q.Data[at]!=definition.Id||!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active))
-            throw new InvalidDataException("Passive callback does not name the first current dungeon hunt target");
+            throw new InvalidDataException("Dungeon hunt callback does not name the first current task target");
         ValidateActive(q,active);
         if(active.Remaining[target]!=0)throw new InvalidDataException("Passive hunt target is not complete");
         uint code=checked((uint)q.Data[at+2]);
+        if(q.Data[at+3]==1)
+        {
+            // 普通目标：进度必须已由击杀owner提交；这里只核对当前run确有该spawn的
+            // 永久死亡收据（正常击杀或冻结电影销毁均可），不写新的进度事实。
+            foreach(var room in LocalDungeonNavigation.OrderedRooms(definition))
+            {
+                ushort first=LocalDungeonNavigation.ActorBase(run with {Room=room});
+                for(int i=0;i<room.Monsters.Length;i++)
+                {
+                    if(room.Monsters[i].Code!=code)continue;
+                    ushort actor=checked((ushort)(first+i));
+                    if(!run.DeadActors.Contains(actor))continue;
+                    if(LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,actor) is not null)return;
+                }
+            }
+            throw new InvalidDataException("Hunt confirmation has no committed current-run death");
+        }
         foreach(var room in LocalDungeonNavigation.OrderedRooms(definition).Where(room=>room.PassiveObjectCodes.Contains(code)))
         {
             string key=LocalDungeonCombatRules.PassiveKey(run,room,code);
