@@ -278,7 +278,7 @@ public sealed class PvfResourceProvider : IResourceProvider
         if(archive.Items[index].DataType==1)entries=DecodeIndependentDropIndex(Raw(archive,index),archive.ResolveString);
         else
         {
-            string text=Text(archive,index);var rows=new Dictionary<long,string>();int consumed=0;
+            string text=Text(archive,index,1024*1024);var rows=new Dictionary<long,string>();int consumed=0;
             foreach(Match row in Regex.Matches(text,@"\G\s*(\d+)\s+`([^`]+)`",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)))
             {
                 if(!int.TryParse(row.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out int id)
