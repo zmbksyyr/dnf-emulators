@@ -24,6 +24,7 @@ internal static partial class QuestDungeonCompletionTests
         yield return("Dungeon mainline acceptance preserves prerequisites scene fences and initial objectives across reconnect",MainlineAcceptance);
         yield return("Real TCP dungeon mainline accept31 projects once and rejects completion in the previous maze",MainlineAcceptanceTcp);
         yield return("Quest dungeon completion enforces loaded living current owner and saved objective evidence",Eligibility);
+        yield return("Dungeon NPC material hand-in admits only a connected parentless epic seek-and-meet goal and debits materials once",DungeonNpcHandIn);
         yield return("Quest completed dungeon callback is read-only and settlement permits exact permanent claim replay",ClaimAndReplay);
         yield return("Quest dungeon claim disposal SQL rollback capacity and reconnect preserve one complete reward",TransactionFailures);
         yield return("Real TCP quest reward capacity returns native visible error in town and dungeon without mutation",CapacityFeedbackTcp);
@@ -142,6 +143,56 @@ internal static partial class QuestDungeonCompletionTests
         Check.Equal(revision,durable.Selected!.Revision);Check.Equal(25UL,durable.Selected.Gameplay.Progression.Experience);
         Check.Equal(0U,durable.Selected.Gameplay.Quests.Active[3145].Remaining[0]);
         Check.True(assets.Items.IsEmpty);Check.True(!assets.Receipts.ContainsKey("quest:3145"));
+    }
+    // 3634「民兵队长贺加斯」: a map-scripted dungeon NPC hands in materials for a
+    // parentless epic seek-and-meet quest. The maze definition must declare that
+    // quest in QuestConnections; the completion transaction debits the materials.
+    private static async Task DungeonNpcHandIn()
+    {
+        var f=await Fixture.Create("npchand");
+        var quest=LocalQuestCatalog.Parse(3634,LocalGameplayRulesTests.MeetNpc
+            .Replace("`[normal]`","`[epic]`",StringComparison.Ordinal)
+            .Replace("`[meet npc]`","`[seek n meet npc]`",StringComparison.Ordinal)
+            .Replace("[int data]\n100\n[/int data]","[int data]\n123 1 100\n[/int data]",StringComparison.Ordinal)
+            +"[dungeon info]\n3 -1\n[/dungeon info]\n");
+        Check.True(quest is {Kind:LocalQuestKind.SeekAndMeetNpc,Parent:0,Grade:"epic"});
+        Check.Equal(123U,quest.Materials.Single().Template);
+        f.Run=f.Run with {Definition=f.Run.Definition! with {QuestConnections=ImmutableHashSet.Create((ushort)3634)}};
+        // The scripted NPC is outside the spawn list: only the maze that connects
+        // the quest owns its hand-in, and the destination dungeon must still match.
+        LocalQuestsRules.RequireDungeonObjective(quest,f.Run);
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireDungeonObjective(quest,
+            f.Run with {Definition=f.Run.Definition! with {QuestConnections=[]}}));
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireDungeonObjective(quest,
+            f.Run with {Definition=f.Run.Definition! with {Id=4}}));
+        foreach(var narrowed in new[]{quest with {Parent=3150},quest with {Grade="normal"},
+            quest with {Kind=LocalQuestKind.Seeking}})
+            Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireDungeonObjective(narrowed,f.Run));
+        // Accept in the current ready run, then require both the held material and
+        // the confirmed NPC callback before the completion transaction may debit it.
+        var clean=f.Account.Selected! with {Gameplay=f.Account.Selected!.Gameplay with {Quests=LocalQuestState.Empty}};
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,clean,f.Assets,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        f.Catalog=new LocalGameplayRulesTests.QuestCatalog(quest);
+        f.Adopt(Commit(await f.Execute(new LocalQuestAcceptCommand(3634))));
+        Rejected(await f.Execute(new LocalQuestCompleteCommand(3634)));
+        Rejected(await f.Executor().ExecuteAsync(new LocalQuestTriggerCommand(3634,0x20,0),
+            f.Context(run:f.Run with {Definition=f.Run.Definition! with {QuestConnections=[]}}),default));
+        var material=LocalAssetsRules.PlanChange(f.Account,f.Assets,[],[new(Reward,1,new(0,0))],new());
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,material,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireCompletedDungeonObjective(f.Account.Selected!,
+            f.Assets,quest,f.Catalog,f.Run,f.Account));
+        f.Adopt(Commit(await f.Execute(new LocalQuestTriggerCommand(3634,0x20,0))));
+        Rejected(await f.Executor().ExecuteAsync(new LocalQuestCompleteCommand(3634),
+            f.Context(run:f.Run with {Definition=f.Run.Definition! with {QuestConnections=[]}}),default));
+        f.Adopt(Commit(await f.Execute(new LocalQuestCompleteCommand(3634))));
+        Check.True(f.Assets.Items.IsEmpty);
+        Check.Equal((byte)1,f.Account.Selected!.Gameplay.Quests.Cleared[3634]);
+        Check.Equal(f.Run.RunId,JsonSerializer.Deserialize<LocalQuestCompletionReceipt>(
+            f.Assets.Receipts["quest:3634"].Result)!.DungeonRunId);
+        var replay=await f.Execute(new LocalQuestCompleteCommand(3634));
+        Check.True(replay.Prepared is null);Check.Equal(LocalGameplayStatus.Completed,Outcome(replay).Result);
     }
     private static async Task ClaimAndReplay()
     {
