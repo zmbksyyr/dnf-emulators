@@ -9,15 +9,18 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Serve100.Game;
+using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Host;
 
 public sealed record LocalGmOperatorReply(string Status,Guid OperationId,string? Reason=null,long CurrentCera=0,
     LocalGmCeraAuditResult? Grant=null,long CharacterRevision=0,long AccountRevision=0,bool ReadBack=false,
-    long CurrentGold=0,LocalGmWalletAuditResult? WalletGrant=null,LocalGmWisdomSupplyResult? WisdomSupply=null,ushort CurrentFatigue=0);
+    long CurrentGold=0,LocalGmWalletAuditResult? WalletGrant=null,LocalGmWisdomSupplyResult? WisdomSupply=null,ushort CurrentFatigue=0,
+    LocalGmMailAuditResult? MailGrant=null);
 
 /// <summary>Same-OS-user operator IPC submits to existing serial owners; it never opens or modifies player databases.</summary>
-public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy policy,ILogger<LocalGmOperatorService> log) : BackgroundService
+public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy policy,ILogger<LocalGmOperatorService> log,
+    LocalPvfItemTemplates? items=null) : BackgroundService
 {
     private const int MaximumFrame=4096;
     private static readonly JsonSerializerOptions Json=new(){MaxDepth=8,UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow};
@@ -88,6 +91,11 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
                 {
                     var intent=JsonSerializer.Deserialize<LocalGmWalletGrantCommand>(body,Json)??throw new InvalidDataException("Wallet intent is absent");
                     operationId=intent.OperationId;reply=await GrantWalletAsync(intent,requestToken);
+                }
+                else if(document.RootElement.TryGetProperty("TemplateId",out _))
+                {
+                    var intent=JsonSerializer.Deserialize<LocalGmMailGrantCommand>(body,Json)??throw new InvalidDataException("Mail intent is absent");
+                    operationId=intent.OperationId;reply=await GrantMailAsync(intent,requestToken);
                 }
                 else
                 {

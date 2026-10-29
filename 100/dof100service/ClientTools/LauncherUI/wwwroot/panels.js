@@ -1,7 +1,7 @@
 'use strict';
 window.createLauncherPanels = ({send}) => {
   const $ = id => document.getElementById(id), layer = $('panel-layer');
-  const assistPages = ['accounts', 'rapid', 'dps', 'saves', 'patches', 'logs', 'cache', 'resource-mods', 'script-mods'];
+  const assistPages = ['accounts', 'rapid', 'dps', 'saves', 'gm', 'patches', 'logs', 'cache', 'resource-mods', 'script-mods'];
   const assist = window.createLauncherAssist({send});
   const systemPages = ['general', 'client', 'wallpaper', 'about'];
   let active = '', dialog = null, previousFocus = null;
@@ -179,7 +179,41 @@ window.createLauncherPanels = ({send}) => {
       $('cache-progress').querySelector('p').textContent = next.cache.stage;
       $('cache-cancel').hidden = !next.cache.canCancel;
     }
+    if (active === 'gm') {
+      const gm = next.gm || {};
+      $('gm-ready-badge').textContent = gm.ready ? '资源已就绪' : '等待客户端解析';
+      $('gm-scan-status').textContent = gm.status || '选择客户端后自动解析 PVF、IM2 与本地数据库';
+      $('gm-scan-detail').textContent = gm.ready
+        ? `装备 ${gm.equipmentCount || 0} · 道具 ${gm.stackableCount || 0} · IM2/NPK ${gm.imagePackCount || 0} · 数据库 ${gm.databaseFileCount || 0} 个文件`
+        : '资源索引完成后才会开放发放操作';
+      const characterSelect = $('gm-character'), currentCharacter = characterSelect.value;
+      if (Array.isArray(gm.characters) && gm.characters.length) {
+        characterSelect.replaceChildren(...gm.characters.map(character => {
+          const option = document.createElement('option'); option.value = String(character.id);
+          option.textContent = `${character.name || '未命名角色'} · ID ${character.id}`; return option;
+        }));
+        if ([...characterSelect.options].some(option => option.value === currentCharacter)) characterSelect.value = currentCharacter;
+      }
+      $('gm-scan-dot').classList.toggle('ready', !!gm.ready);
+      document.querySelectorAll('[data-panel-command="gm-mail"],[data-panel-command="gm-wallet"]').forEach(b => b.disabled = next.busy || !gm.ready);
+    }
     document.querySelectorAll('[data-panel-command="export-logs"],[data-panel-command="patch-defaults"],[data-panel-command="refresh-saves"]').forEach(b => b.disabled = next.busy);
+  }
+  function gmResults(next) {
+    if (active !== 'gm' || !dialog) return;
+    const target = $('gm-results');
+    if (!next.items?.length) {
+      target.replaceChildren(Object.assign(document.createElement('p'), {className:'gm-results-empty', textContent:'没有找到匹配的 PVF 资源。'}));
+      return;
+    }
+    const fragment = document.createDocumentFragment();
+    for (const item of next.items) {
+      const row = document.createElement('button'); row.type = 'button'; row.className = 'gm-result-row'; row.dataset.gmTemplate = String(item.id);
+      const title = document.createElement('strong'); title.textContent = `${item.group || 'PVF 资源'} · ${item.id}`;
+      const path = document.createElement('small'); path.textContent = item.path || '未读取资源路径';
+      const arrow = document.createElement('b'); arrow.textContent = '›'; row.append(title, path, arrow); fragment.append(row);
+    }
+    target.replaceChildren(fragment);
   }
   layer.addEventListener('click', e => {
     if (e.target === layer || e.target.closest('[data-panel-close]')) { close(); return; }
@@ -193,7 +227,16 @@ window.createLauncherPanels = ({send}) => {
       if (!restoreState?.preview?.replacedAccountId) fields.password = $('restore-account-password').value;
       restoreBusy = true; refreshRestoreControls();
       send('panel-command', {command:'restore-account', ...fields});
-    } else if (b.dataset.panelCommand) send('panel-command', {command: b.dataset.panelCommand});
+    } else if (b.dataset.panelCommand === 'gm-mail') send('panel-command', {command:'gm-mail', character:$('gm-character').value, template:$('gm-template').value, count:$('gm-count').value, reason:$('gm-reason').value});
+    else if (b.dataset.panelCommand === 'gm-wallet') send('panel-command', {command:'gm-wallet', character:$('gm-character').value, cera:$('gm-cera').value, gold:$('gm-gold').value, reason:$('gm-reason').value});
+    else if (b.dataset.panelCommand === 'gm-search') send('panel-command', {command:'gm-search', query:$('gm-search').value, category:$('gm-category').value});
+    else if (b.dataset.gmTemplate) { $('gm-template').value = b.dataset.gmTemplate; document.querySelectorAll('.gm-result-row').forEach(row => row.classList.toggle('selected', row === b)); }
+    else if (b.dataset.panelCommand) send('panel-command', {command: b.dataset.panelCommand});
+  });
+  layer.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.id === 'gm-search') {
+      e.preventDefault(); send('panel-command', {command:'gm-search', query:e.target.value, category:$('gm-category').value});
+    }
   });
   layer.addEventListener('change', e => {
     const input = e.target;
@@ -219,5 +262,5 @@ window.createLauncherPanels = ({send}) => {
     if (e.shiftKey && (document.activeElement === first || !focusRoot.contains(document.activeElement))) { e.preventDefault(); last?.focus(); }
     else if (!e.shiftKey && (document.activeElement === last || !focusRoot.contains(document.activeElement))) { e.preventDefault(); first?.focus(); }
   });
-  return Object.freeze({open, close, receive, assistReply: assist.reply, get active() { return active; }});
+  return Object.freeze({open, close, receive, gmResults, assistReply: assist.reply, get active() { return active; }});
 };

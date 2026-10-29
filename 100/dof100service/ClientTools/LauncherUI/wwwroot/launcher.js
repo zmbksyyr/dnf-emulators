@@ -140,7 +140,7 @@
     $('login-submit').textContent = state.busy ? '正在登录…' : '登 录';
     $('operation-progress').hidden = !state.busy;
     for (const id of ['account', 'password', 'remember']) $(id).disabled = !!state.busy;
-    document.querySelectorAll('[data-action=browse],[data-action=check]').forEach(b => b.disabled = !!state.busy || !!state.game);
+    document.querySelectorAll('[data-action=browse],[data-action=check],[data-action=gm-open]').forEach(b => b.disabled = !!state.busy || !!state.game);
     state.accountReady = true;
     page('home');
     renderNews();
@@ -161,6 +161,7 @@
     if (message.type === 'account-saved' || message.type === 'assist-error') { panels.assistReply(message); return; }
     if (message.type === 'account-restored') { panels.open('accounts'); toast(message.message); return; }
     if (message.type === 'panel-state') { panels.receive(message); return; }
+    if (message.type === 'gm-results') { panels.gmResults(message); return; }
     if (message.type === 'state') { const initial = !state.initialized; state = { ...state, ...message, initialized: true }; if (initial) { $('account').value = state.account || ''; $('remember').checked = !!state.remember; } render(); }
     else if (message.type === 'error') { $('login-error').textContent = message.message; toast(message.message); }
     else if (message.type === 'toast') toast(message.message);
@@ -180,6 +181,7 @@
       const tool = button.dataset.tool;
       if (tool === 'settings') panels.open('general');
       else if (tool === 'mods') panels.open('mods');
+      else if (tool === 'gm') panels.open('gm');
       else if (tool === 'assist' || ['accounts','rapid','dps','saves','patches','logs','cache'].includes(tool)) panels.open(tool === 'assist' ? 'accounts' : tool);
       else if (tool === 'releases') news.open(button.dataset.version || '');
       return;
@@ -189,6 +191,7 @@
     if (button.dataset.login) { loginKind = button.dataset.login; $('password-fields').hidden = loginKind === 'saved'; $('saved-fields').hidden = loginKind !== 'saved'; $('login-error').textContent = ''; document.querySelectorAll('[data-login]').forEach(b => { b.classList.toggle('selected', b === button); b.setAttribute('aria-selected', String(b === button)); }); return; }
     const action = button.dataset.action;
     if (action === 'help') { news.openGuide(); return; }
+    if (action === 'gm-open') { desktop.closeMenu(); panels.open('gm'); return; }
     if (action === 'previous' || action === 'next') { showSlide(slide + (action === 'next' ? 1 : -1)); return; }
     if (action === 'logout') { state.accountReady = true; page('home'); }
     if (action) send(action);

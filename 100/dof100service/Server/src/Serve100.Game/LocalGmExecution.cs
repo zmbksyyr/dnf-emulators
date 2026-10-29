@@ -24,6 +24,8 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
             return await LocalGmWisdomSupplyExecution.ExecuteAsync(store,policy,items,supply,context,token);
         if(command is LocalGmWalletGrantCommand wallet)
             return await LocalGmWalletExecution.ExecuteAsync(store,policy,wallet,context,token);
+        if(command is LocalGmMailGrantCommand mail)
+            return await LocalGmMailExecution.ExecuteAsync(store,policy,items,mail,context,token);
         if(command is LocalGmCeraGrantCommand cera)
             return await LocalGmCeraExecution.ExecuteAsync(store,policy,cera,context,token);
         if(command is not (LocalGmCommand or LocalGmKillPlanCommand or LocalGmKillActorCommand))

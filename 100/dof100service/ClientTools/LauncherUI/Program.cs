@@ -46,6 +46,9 @@ internal sealed class LauncherForm : Form
     private CancellationTokenSource? updateCancellation;
     private Process? launchProcess;
     private bool startupUpdateCheckStarted;
+    private CancellationTokenSource? resourceScanCancellation;
+    private GmClientScanState gmScan = new();
+    private List<GmCatalogItem> gmCatalog = [];
 
     public LauncherForm(string[] args)
     {
@@ -69,6 +72,7 @@ internal sealed class LauncherForm : Form
         FormClosed += (_, _) =>
         {
             updateCancellation?.Cancel();
+            resourceScanCancellation?.Cancel();
             try
             {
                 if (launchProcess is { HasExited: false }) launchProcess.Kill(entireProcessTree: true);
@@ -168,8 +172,8 @@ internal sealed class LauncherForm : Form
                 case "maximize": WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized; SendState(); break;
                 case "drag": BeginDrag(); break;
                 case "resize": ResizeFromEdge(Read(message, "edge")); break;
-                case "browse": BrowseClient(); break;
-                case "check": CheckClient(); break;
+                case "browse": await BrowseClientAsync(); break;
+                case "check": await CheckClientAsync(); break;
                 case "setting": ApplySetting(message); SendState(); SendPanelState(); break;
                 case "render-mode": SendState(); break;
                 case "panel": currentPanel = Read(message, "page"); SendPanelState(); break;
@@ -195,24 +199,120 @@ internal sealed class LauncherForm : Form
         SendState();
     }
 
-    private void BrowseClient()
+    private async Task BrowseClientAsync()
     {
         using var dialog = new FolderBrowserDialog { Description = "选择完整客户端目录（包含 DNF.exe）", SelectedPath = Directory.Exists(client) ? client : "" };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         client = dialog.SelectedPath;
         SaveSettings();
-        stage = "已选择客户端目录";
+        stage = "已选择客户端，正在解析 PVF 与客户端资源";
+        gmScan = new GmClientScanState { Status = "正在解析客户端资源…" };
         SendState(); SendPanelState();
+        await ScanClientResourcesAsync();
     }
 
-    private void CheckClient()
+    private async Task CheckClientAsync()
     {
         var exe = string.IsNullOrWhiteSpace(client) ? "" : Path.Combine(client, "DNF.exe");
-        var ok = File.Exists(exe);
-        stage = ok ? "客户端检查通过" : "未找到 DNF.exe，请重新选择客户端目录";
+        var ok = File.Exists(exe) && File.Exists(Path.Combine(client, "Script.pvf")) && Directory.Exists(Path.Combine(client, "ImagePacks2"));
+        stage = ok ? "客户端文件检查通过，正在刷新资源索引" : "客户端缺少 DNF.exe、Script.pvf 或 ImagePacks2";
         Toast(stage);
         SendState(); SendPanelState();
+        if (ok) await ScanClientResourcesAsync();
     }
+
+    private async Task ScanClientResourcesAsync()
+    {
+        if (string.IsNullOrWhiteSpace(client)) return;
+        resourceScanCancellation?.Cancel();
+        resourceScanCancellation = new CancellationTokenSource();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(resourceScanCancellation.Token);
+        timeout.CancelAfter(TimeSpan.FromMinutes(10));
+        busy = true;
+        gmScan = new GmClientScanState { Status = "正在解析 Script.pvf、ImagePacks2 与本地数据库…" };
+        SendState(); SendPanelState();
+        try
+        {
+            var host = ResolveHostCommand();
+            if (host is null) throw new FileNotFoundException("找不到 Serve100.Host，无法使用共享 PVF 解析器。");
+            var output = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "S9A1", "LauncherUI", "gm-catalog.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+            var start = new ProcessStartInfo(host.Value.FileName)
+            {
+                WorkingDirectory = host.Value.WorkingDirectory,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            if (host.Value.Dll is not null) start.ArgumentList.Add(host.Value.Dll);
+            start.ArgumentList.Add("--gm-index"); start.ArgumentList.Add("--client"); start.ArgumentList.Add(client);
+            start.ArgumentList.Add("--output"); start.ArgumentList.Add(output);
+            start.ArgumentList.Add("--server-root"); start.ArgumentList.Add(root);
+            using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动共享 PVF 解析器。");
+            var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
+            var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
+            try { await process.WaitForExitAsync(timeout.Token); }
+            catch (OperationCanceledException) { try { if (!process.HasExited) process.Kill(true); } catch { } throw; }
+            var error = await stderr;
+            _ = await stdout;
+            if (process.ExitCode != 0) throw new InvalidDataException(string.IsNullOrWhiteSpace(error) ? "客户端资源解析失败。" : error.Trim());
+            if (!File.Exists(output)) throw new InvalidDataException("资源解析器没有生成索引文件。");
+            using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(output, timeout.Token));
+            var json = doc.RootElement;
+            var pvf = json.GetProperty("pvf"); var packs = json.GetProperty("imagePacks2"); var database = json.GetProperty("database");
+            gmCatalog = json.TryGetProperty("items", out var catalogItems) && catalogItems.ValueKind == JsonValueKind.Array
+                ? catalogItems.EnumerateArray().Select(row => new GmCatalogItem(
+                    row.TryGetProperty("id", out var id) && id.TryGetUInt32(out var itemId) ? itemId : 0,
+                    Read(row, "kind"), Read(row, "group"), Read(row, "path"))).Where(row => row.Id != 0).ToList()
+                : [];
+            gmScan = new GmClientScanState
+            {
+                Ready = json.TryGetProperty("ready", out var ready) && ready.GetBoolean(),
+                Status = "客户端资源已解析，可使用 GM 邮件发放",
+                CatalogPath = output,
+                EquipmentCount = GetInt(pvf, "equipmentCount"),
+                StackableCount = GetInt(pvf, "stackableCount"),
+                ImagePackCount = GetInt(packs, "fileCount"),
+                DatabaseFileCount = GetInt(database, "fileCount"),
+                PvfSha256 = Read(pvf, "sha256"),
+                Characters = database.TryGetProperty("characters", out var characterRows) && characterRows.ValueKind == JsonValueKind.Array
+                    ? characterRows.EnumerateArray().Select(row => new GmCharacterState(GetInt(row, "id"), Read(row, "name"))).ToList()
+                    : []
+            };
+            stage = gmScan.Status;
+            Toast($"资源解析完成：装备 {gmScan.EquipmentCount}，道具 {gmScan.StackableCount}");
+        }
+        catch (OperationCanceledException)
+        {
+            gmScan = new GmClientScanState { Status = "资源解析已取消" };
+            stage = gmScan.Status;
+        }
+        catch (Exception error)
+        {
+            gmScan = new GmClientScanState { Status = "资源解析失败：" + error.Message };
+            stage = gmScan.Status;
+            Toast(stage);
+        }
+        finally
+        {
+            busy = false;
+            resourceScanCancellation?.Dispose(); resourceScanCancellation = null;
+            SendState(); SendPanelState();
+        }
+    }
+
+    private (string FileName, string WorkingDirectory, string? Dll)? ResolveHostCommand()
+    {
+        foreach (var exe in new[] { Path.Combine(root, "Serve100.Host.exe"), Path.Combine(root, "Host", "Serve100.Host.exe"), Path.Combine(root, "Server", "Serve100.Host.exe") })
+            if (File.Exists(exe)) return (exe, Path.GetDirectoryName(exe)!, null);
+        foreach (var dll in new[] { Path.Combine(root, "Serve100.Host.dll"), Path.Combine(root, "Host", "Serve100.Host.dll"), Path.Combine(root, "Server", "Serve100.Host.dll"), Path.Combine(root, "Server", "artifacts", "bin", "Serve100.Host", "release", "Serve100.Host.dll"), Path.Combine(root, "Server", "artifacts", "bin", "Serve100.Host", "debug", "Serve100.Host.dll") })
+            if (File.Exists(dll)) return ("dotnet", Path.GetDirectoryName(dll)!, dll);
+        return null;
+    }
+
+    private static int GetInt(JsonElement element, string name)
+        => element.TryGetProperty(name, out var value) && value.TryGetInt32(out var result) ? result : 0;
 
     private async Task LaunchGameAsync()
     {
@@ -300,8 +400,111 @@ internal sealed class LauncherForm : Form
             case "open-logs": OpenFolder(Path.Combine(root, "Server", "runtime", "logs")); break;
             case "open-saves": OpenFolder(Path.Combine(root, "Server", "runtime", "data")); break;
             case "refresh-saves": SendPanelState(); break;
+            case "gm-mail": await RunGmCommandAsync(message, mail: true); break;
+            case "gm-wallet": await RunGmCommandAsync(message, mail: false); break;
+            case "gm-search": SearchGmCatalog(message); break;
             default: Toast("该功能暂未接入：" + command); break;
         }
+    }
+
+    private void SearchGmCatalog(JsonElement message)
+    {
+        string query = Read(message, "query").Trim();
+        string category = Read(message, "category");
+        var results = gmCatalog.Where(item => category is "" or "all" || item.Kind.Equals(category, StringComparison.OrdinalIgnoreCase))
+            .Where(item => query.Length == 0 || item.Id.ToString(System.Globalization.CultureInfo.InvariantCulture).Contains(query, StringComparison.OrdinalIgnoreCase)
+                || item.Path.Contains(query, StringComparison.OrdinalIgnoreCase))
+            .Take(200)
+            .Select(item => new { id = item.Id, kind = item.Kind, group = item.Group, path = item.Path })
+            .ToArray();
+        Send(new { type = "gm-results", query, category, count = results.Length, items = results });
+    }
+
+    private async Task RunGmCommandAsync(JsonElement message, bool mail)
+    {
+        if (busy) return;
+        if (!gmScan.Ready) { Toast("请先选择客户端并等待资源解析完成。"); return; }
+        var host = ResolveHostCommand();
+        if (host is null) { Toast("找不到 Serve100.Host，无法发送 GM 邮件。"); return; }
+        if (!TryGetUShort(message, "character", out var character) || character == 0)
+        { Toast("请输入有效的角色 ID。"); return; }
+        var reason = Read(message, "reason").Trim();
+        if (reason.Length == 0) reason = "S7 本地 GM 发放";
+        var operation = mail ? Guid.NewGuid() : CharacterBoundWalletOperation(character);
+        var start = new ProcessStartInfo(host.Value.FileName)
+        {
+            WorkingDirectory = host.Value.WorkingDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        if (host.Value.Dll is not null) start.ArgumentList.Add(host.Value.Dll);
+        start.ArgumentList.Add(mail ? "--gm-mail" : "--gm-wallet"); start.ArgumentList.Add(operation.ToString());
+        start.ArgumentList.Add("--root"); start.ArgumentList.Add(root);
+        start.ArgumentList.Add(mail ? "--template" : "--cera");
+        if (mail)
+        {
+            if (!TryGetUInt(message, "template", out var template) || template == 0 || !TryGetUInt(message, "count", out var count) || count == 0)
+            { Toast("请输入有效的 PVF 物品 ID 和数量。"); return; }
+            start.ArgumentList.Add(template.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            start.ArgumentList.Add("--count"); start.ArgumentList.Add(count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        else
+        {
+            if (!TryGetLong(message, "cera", out var cera) || !TryGetLong(message, "gold", out var gold) || cera < 0 || gold < 0 || cera == 0 && gold == 0)
+            { Toast("请输入点券或金币数量。"); return; }
+            start.ArgumentList.Add(cera.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            start.ArgumentList.Add("--gold"); start.ArgumentList.Add(gold.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        start.ArgumentList.Add("--account"); start.ArgumentList.Add("local");
+        start.ArgumentList.Add("--character"); start.ArgumentList.Add(character.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        start.ArgumentList.Add("--reason"); start.ArgumentList.Add(reason);
+        busy = true; stage = mail ? "正在准备 GM 邮件…" : "正在更新角色钱包…"; SendState(); SendPanelState();
+        try
+        {
+            using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 GM 操作进程。");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+            var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
+            var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
+            await process.WaitForExitAsync(timeout.Token);
+            var text = await stdout; var error = await stderr;
+            if (process.ExitCode != 0) throw new InvalidDataException(string.IsNullOrWhiteSpace(text) ? error.Trim() : text.Trim());
+            using var doc = JsonDocument.Parse(text);
+            var status = Read(doc.RootElement, "status"); var reasonText = Read(doc.RootElement, "reason");
+            if (status is "Granted" or "Replay")
+            {
+                stage = mail ? "GM 邮件已发送到角色邮箱" : "角色钱包已更新";
+                Toast(mail ? "装备 / 道具已发送到角色邮箱，请进游戏领取。" : stage);
+            }
+            else { stage = string.IsNullOrWhiteSpace(reasonText) ? "GM 操作被拒绝" : reasonText; Toast(stage); }
+        }
+        catch (OperationCanceledException) { stage = "GM 操作超时，请查看服务端日志"; Toast(stage); }
+        catch (Exception error) { stage = "GM 操作失败：" + error.Message; Toast(stage); }
+        finally { busy = false; SendState(); SendPanelState(); }
+    }
+
+    private static bool TryGetUInt(JsonElement element, string name, out uint value)
+    {
+        if (element.TryGetProperty(name, out var item) && (item.TryGetUInt32(out value) || uint.TryParse(item.GetString(), out value))) return true;
+        value = 0; return false;
+    }
+    private static bool TryGetUShort(JsonElement element, string name, out ushort value)
+    {
+        if (element.TryGetProperty(name, out var item) && (item.TryGetUInt16(out value) || ushort.TryParse(item.GetString(), out value))) return true;
+        value = 0; return false;
+    }
+    private static bool TryGetLong(JsonElement element, string name, out long value)
+    {
+        if (element.TryGetProperty(name, out var item) && (item.TryGetInt64(out value) || long.TryParse(item.GetString(), out value))) return true;
+        value = 0; return false;
+    }
+    private static Guid CharacterBoundWalletOperation(ushort character)
+    {
+        var bytes = Guid.NewGuid().ToByteArray();
+        bytes[0] = (byte)character; bytes[1] = (byte)(character >> 8);
+        bytes[2] = 0x57; bytes[3] = 0x31;
+        return new Guid(bytes);
     }
 
     private async Task CheckUpdateAsync(bool startup = false)
@@ -397,13 +600,13 @@ internal sealed class LauncherForm : Form
     private void SendState()
     {
         if (view.CoreWebView2 is null) return;
-        Send(new { type = "state", preview = false, authenticated, account = "local", accountReady = authenticated, remember, hasSavedPassword = false, savedAccount = "local", client, version = "S7 LauncherUI " + CurrentVersionText, serverUp = File.Exists(Path.Combine(root, "runtime", "next-ready.json")) || File.Exists(Path.Combine(root, "Server", "runtime", "next-ready.json")), busy, game = gameRunning, multiClient, renderMode = "d3d11", maximized = WindowState == FormWindowState.Maximized, stage, updateAvailable = update.Available && update.LauncherAvailable, serverUpdateAvailable = update.ServerAvailable, updateRunning = busy && update.Available, updatePercent = update.Percent, updateVersion = update.Version, serverVersion = update.ServerVersion, releases = Array.Empty<object>(), mods = new { } });
+        Send(new { type = "state", preview = false, authenticated, account = "local", accountReady = authenticated, remember, hasSavedPassword = false, savedAccount = "local", client, version = "S7 LauncherUI " + CurrentVersionText, serverUp = File.Exists(Path.Combine(root, "runtime", "next-ready.json")) || File.Exists(Path.Combine(root, "Server", "runtime", "next-ready.json")), busy, game = gameRunning, multiClient, renderMode = "d3d11", maximized = WindowState == FormWindowState.Maximized, stage, updateAvailable = update.Available && update.LauncherAvailable, serverUpdateAvailable = update.ServerAvailable, updateRunning = busy && update.Available, updatePercent = update.Percent, updateVersion = update.Version, serverVersion = update.ServerVersion, gmScan, releases = Array.Empty<object>(), mods = new { } });
     }
 
     private void SendPanelState()
     {
         if (view.CoreWebView2 is null || string.IsNullOrEmpty(currentPanel)) return;
-        Send(new { type = "panel-state", page = currentPanel, preview = false, busy, client, version = "S7 LauncherUI " + CurrentVersionText, settings = new { multiClient, remember, canRemember = true }, update, assist = new { accounts = Array.Empty<object>(), canLaunchAlt = false }, wallpaper = new { mode = "image", customPath = "", fileName = "", builtinAvailable = false, problem = "" }, saves = new { summary = "本地服务端存档", path = Path.Combine(root, "Server", "runtime", "data"), rows = Array.Empty<object>(), canBackup = false, canRestore = false, canDelete = false }, patches = Array.Empty<object>(), logs = new { text = "", details = false, server = "本地服务端", up = true, canToggle = false }, cache = new { status = "未建立", percent = (int?)null, stage = "", canBuild = false, canCancel = false } });
+        Send(new { type = "panel-state", page = currentPanel, preview = false, busy, client, version = "S7 LauncherUI " + CurrentVersionText, settings = new { multiClient, remember, canRemember = true }, update, gm = gmScan, assist = new { accounts = Array.Empty<object>(), canLaunchAlt = false }, wallpaper = new { mode = "image", customPath = "", fileName = "", builtinAvailable = false, problem = "" }, saves = new { summary = "本地服务端存档", path = Path.Combine(root, "Server", "runtime", "data"), rows = Array.Empty<object>(), canBackup = false, canRestore = false, canDelete = false }, patches = Array.Empty<object>(), logs = new { text = "", details = false, server = "本地服务端", up = true, canToggle = false }, cache = new { status = "未建立", percent = (int?)null, stage = "", canBuild = false, canCancel = false } });
     }
 
 
@@ -468,6 +671,21 @@ internal sealed class LauncherForm : Form
         public bool CanCancel { get; set; }
         public string DownloadedPath { get; set; } = "";
     }
+
+    private sealed class GmClientScanState
+    {
+        public bool Ready { get; set; }
+        public string Status { get; set; } = "尚未选择客户端";
+        public string CatalogPath { get; set; } = "";
+        public string PvfSha256 { get; set; } = "";
+        public int EquipmentCount { get; set; }
+        public int StackableCount { get; set; }
+        public int ImagePackCount { get; set; }
+        public int DatabaseFileCount { get; set; }
+        public List<GmCharacterState> Characters { get; set; } = [];
+    }
+    private sealed record GmCharacterState(int Id, string Name);
+    private sealed record GmCatalogItem(uint Id, string Kind, string Group, string Path);
 
     private static class NativeMethods
     {

@@ -110,6 +110,7 @@
           <div class="client-menu-heading"><span>本地客户端</span><small id="client-menu-path">未选择目录</small></div>
           <div class="client-menu-actions"><button type="button" data-action="browse">选择客户端</button><button type="button" data-action="check">检查文件</button></div>
         </div>
+        <button class="client-menu-gm" type="button" data-action="gm-open"><span>工具箱</span><small>搜索 PVF 资源并发送到角色邮箱</small><b>›</b></button>
         <div class="render-options">
           <button id="render-options-toggle" role="menuitem" aria-haspopup="menu" aria-expanded="false" aria-controls="render-options"><span>启动选项</span><span id="render-mode">DX11</span><span aria-hidden="true">›</span></button>
           <div id="render-options" role="menu" aria-label="画面渲染方式" hidden>
@@ -124,7 +125,7 @@
     <div class="operation-progress" id="operation-progress" hidden><i></i><button data-action="cancel">取消</button></div>
   </section>
 
-  <aside class="toolbox home-only" aria-hidden="true"><button id="toolbox-toggle" aria-haspopup="dialog" aria-expanded="false"><span>工具箱</span></button><div id="toolbox-panel" hidden><h2>工具箱</h2><div class="toolbox-entries"><button data-tool="assist">辅助设置</button></div></div></aside>
+  <aside class="toolbox home-only" hidden aria-hidden="true"><button id="toolbox-toggle" aria-haspopup="dialog" aria-expanded="false"><span>工具箱</span></button><div id="toolbox-panel" hidden></div></aside>
   <div id="panel-layer" hidden>
     <dialog id="system-dialog" class="settings-modal" tabindex="-1" aria-modal="true" aria-labelledby="system-title">
       <header class="settings-header"><h2 id="system-title">系统设置</h2><button class="settings-close" data-panel-close aria-label="关闭系统设置">×</button></header>
@@ -159,9 +160,9 @@
       </div>
     </dialog>
     <dialog id="assist-dialog" class="settings-modal" tabindex="-1" aria-modal="true" aria-labelledby="assist-title">
-      <header class="settings-header"><h2 id="assist-title">辅助设置</h2><button class="settings-close" data-panel-close aria-label="关闭辅助设置">×</button></header>
+      <header class="settings-header"><h2 id="assist-title">工具箱</h2><button class="settings-close" data-panel-close aria-label="关闭工具箱">×</button></header>
       <div class="settings-layout">
-        <nav class="settings-sidebar" aria-label="辅助设置分页"><button data-assist-tab="accounts">双开 / 小号</button><button data-assist-tab="rapid">按键连发</button><button data-assist-tab="dps">DPS 统计</button><button class="selected" data-assist-tab="saves" aria-current="page">存档管理</button><button data-assist-tab="patches">内存补丁</button><button data-assist-tab="logs">运行记录</button><button data-assist-tab="cache">建立缓存</button><button data-assist-tab="resource-mods">资源 MOD</button><button data-assist-tab="script-mods">脚本 MOD</button></nav>
+        <nav class="settings-sidebar" aria-label="工具箱分页"><button class="selected" data-assist-tab="gm" aria-current="page">GM 工具</button></nav>
         <div class="settings-content">
           <section data-assist-page="accounts" hidden>
             <div class="section-heading"><h3>双开 / 多开</h3><button id="setting-multi" class="red-switch" role="switch" aria-checked="false" aria-label="允许多开" data-setting="multiClient"><span>OFF</span><i></i></button></div>
@@ -181,6 +182,20 @@
             <div class="section-heading dps-heading"><h3>开启 DPS 统计</h3><button id="dps-toggle" class="red-switch" role="switch" aria-checked="false" aria-label="DPS 统计"><span>OFF</span><i></i></button></div>
             <div class="dps-colors" role="radiogroup" aria-label="DPS 颜色分配"><label><input type="radio" name="dps-color" value="byProfession" checked>按职业分配颜色</label><label><input type="radio" name="dps-color" value="byPlayerId">按玩家分配颜色</label><label><input type="radio" name="dps-color" value="uniform">相同颜色</label></div>
             <p class="panel-hint">在游戏内显示平均伤害输出及队伍伤害占比，修改后自动保存。</p><p id="dps-status" class="panel-hint"></p><p id="dps-error" class="assist-error" role="alert"></p>
+          </section>
+          <section data-assist-page="gm">
+            <div class="section-heading"><h3>GM 工具</h3><span id="gm-ready-badge" class="setting-badge">等待客户端解析</span></div>
+            <div class="gm-scan-card setting-card"><div class="gm-scan-glow"></div><div><strong id="gm-scan-status">选择客户端后自动解析 PVF、IM2 与本地数据库</strong><small id="gm-scan-detail">资源索引完成后才会开放发放操作</small></div><span id="gm-scan-dot" class="gm-scan-dot"></span></div>
+            <div class="gm-form-card setting-card">
+              <div class="gm-form-grid"><label><span>目标角色</span><select id="gm-character" class="assist-input"><option value="">先解析本地角色</option></select></label><label><span>发放原因</span><input id="gm-reason" class="assist-input" maxlength="256" value="S7 本地 GM 发放" placeholder="会显示在邮件正文"></label></div>
+              <div class="gm-search-row"><input id="gm-search" class="assist-input" type="search" placeholder="搜索 PVF ID 或资源路径"><select id="gm-category" class="assist-input"><option value="all">全部资源</option><option value="equipment">装备</option><option value="stackable">道具 / 材料</option></select><button class="panel-button" data-panel-command="gm-search">搜索 PVF</button></div>
+              <div id="gm-results" class="gm-results"><p class="gm-results-empty">选择类别或输入关键词，搜索客户端 PVF 资源。</p></div>
+              <div class="gm-form-grid"><label><span>选中 PVF 物品 ID</span><input id="gm-template" class="assist-input" type="number" min="1" placeholder="从搜索结果中选择"></label><label><span>数量</span><input id="gm-count" class="assist-input" type="number" min="1" value="1" placeholder="堆叠数量"></label></div>
+              <div class="gm-form-grid"><label><span>点券</span><input id="gm-cera" class="assist-input" type="number" min="0" value="0"></label><label><span>金币</span><input id="gm-gold" class="assist-input" type="number" min="0" value="0"></label></div>
+              <div class="panel-actions gm-actions"><button class="panel-button red" data-panel-command="gm-mail">发送到角色邮箱</button><button class="panel-button" data-panel-command="gm-wallet">发送点券 / 金币</button></div>
+            </div>
+            <p class="panel-hint">先按类别或关键词搜索 PVF，选中资源后再发送。装备、材料和普通道具会作为系统邮件附件投递，进入游戏后在邮箱领取；特殊时装、宠物和复杂礼包暂不开放。</p>
+            <p id="gm-error" class="assist-error" role="alert"></p>
           </section>
           <section data-assist-page="saves"><div class="section-heading"><h3>存档管理</h3><button class="text-button" data-panel-command="refresh-saves">刷新列表</button></div><div class="setting-card"><div class="setting-stack"><strong id="saves-summary">本机存档</strong><p id="saves-path" class="path-value"></p></div></div><div class="backup-table"><div class="backup-heading"><label><input type="checkbox" id="backup-all" aria-label="全选备份">备份时间</label><span>大小</span><span>文件</span></div><div id="backup-rows"></div><p id="backup-empty" class="panel-empty" hidden>暂无备份，点击“备份存档”保存当前进度</p></div><div class="panel-actions"><button class="panel-button red" data-panel-command="backup">备份存档</button><button class="panel-button" data-panel-command="restore">恢复存档</button><button class="panel-button" data-panel-command="delete-backups">删除备份</button><button class="panel-button" data-panel-command="open-saves">打开目录</button></div><p class="panel-hint">恢复前会自动备份当前存档；删除的备份可在回收站找回。</p></section>
           <section id="mods-page" data-assist-page="resource-mods script-mods" hidden>

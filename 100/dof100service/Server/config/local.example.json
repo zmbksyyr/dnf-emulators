@@ -3,7 +3,7 @@
     "LocalAccountEnabled": true,
     "ClientDelegatedCombatEnabled": true,
     "ExperienceMultiplier": 1,
-    "GmAccounts": [],
+    "GmAccounts": ["local"],
     "ChannelScript": "Data/channel_info.etc"
   },
   "Resources": {

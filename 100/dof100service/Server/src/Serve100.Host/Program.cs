@@ -24,6 +24,8 @@ public static class Program
             if(args.Contains("--create-release-database",StringComparer.Ordinal))return await ReleaseDatabaseCommand.RunAsync(args);
             if(args.Contains("--gm-cera",StringComparer.Ordinal))return await LocalGmOperatorService.RunClientAsync(args);
             if(args.Contains("--gm-wallet",StringComparer.Ordinal))return await LocalGmOperatorService.RunWalletClientAsync(args);
+            if(args.Contains("--gm-mail",StringComparer.Ordinal))return await LocalGmOperatorService.RunMailClientAsync(args);
+            if(args.Contains("--gm-index",StringComparer.Ordinal))return await GmClientIndexCommand.RunAsync(args);
             string root=Directory.GetCurrentDirectory();bool requestStop=false,prepareClient=false,checkInputs=false,boundedConsole=false;string? evidenceRoot=null,runId=null;
             for(int i=0;i<args.Length;i++)
             {
@@ -98,7 +100,7 @@ public static class Program
             if(gameplay.LocalAccountEnabled)
             {
                 builder.Services.AddSingleton(new LocalGmPolicy(gameplay.GmAccounts));
-                builder.Services.AddSingleton(sp=>new LocalGmOperatorService(root,sp.GetRequiredService<LocalGmPolicy>(),sp.GetRequiredService<ILogger<LocalGmOperatorService>>()));
+                builder.Services.AddSingleton(sp=>new LocalGmOperatorService(root,sp.GetRequiredService<LocalGmPolicy>(),sp.GetRequiredService<ILogger<LocalGmOperatorService>>(),sp.GetRequiredService<LocalPvfItemTemplates>()));
                 builder.Services.AddSingleton<ILocalEntryStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
                 builder.Services.AddSingleton<ILocalAssetsStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
                 builder.Services.AddSingleton<ILocalPlayerMailStore>(sp=>sp.GetRequiredService<SqliteStateStore>());

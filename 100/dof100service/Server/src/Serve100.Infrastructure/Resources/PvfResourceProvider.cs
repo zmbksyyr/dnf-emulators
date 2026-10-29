@@ -204,7 +204,7 @@ public sealed class PvfResourceProvider : IResourceProvider
         SourceCurrent(archive);
         return text;
     }
-    internal ResourceIndex ReadCommerceIndex(string category)
+    public ResourceIndex ReadCommerceIndex(string category)
         =>ReadIndexCore(category,category.Equals("equipment",StringComparison.OrdinalIgnoreCase)?4*1024*1024:1024*1024);
     internal IReadOnlyList<LocalItemRequirementToken> ReadWeaponRequirementTokens(string path)
     {
