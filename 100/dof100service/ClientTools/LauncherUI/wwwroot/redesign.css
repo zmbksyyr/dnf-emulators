@@ -107,7 +107,6 @@ body { font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif; overflow: hidd
 .window-controls button { color: rgba(255,255,255,.68) !important; border-radius: 8px !important; }
 .window-controls button:hover { color: var(--dnf-gold-bright) !important; background: rgba(255,255,255,.1) !important; }
 .window-controls .close:hover { color: #fff !important; background: rgba(182, 61, 81, .82) !important; }
-.window-controls [data-tool="settings"] { display: inline-grid !important; }
 
 .news-panel, .toolbox, #support-button, #news-toggle { display: none !important; }
 .overview-panel { position: absolute; left: calc(var(--rail-width) + 68px); top: 165px; z-index: 5; width: 670px; display: flex !important; flex-direction: column; align-items: flex-start; padding: 0 !important; transition: left .24s ease; }
