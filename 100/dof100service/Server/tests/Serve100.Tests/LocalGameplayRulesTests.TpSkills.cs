@@ -10,6 +10,7 @@ internal static partial class LocalGameplayRulesTests
     {
         yield return("Gameplay TP grammar separate balances final prerequisites refunds reset and replacement",TpSkills);
         yield return("Gameplay TP insufficient points caps invalid costs and protected ranks reject atomically",TpSkillRefusals);
+        yield return("Gameplay TP repeated feature scalar learns refunds and preserves prerequisite and cap guards",TpRepeatedFeature);
     }
     internal sealed class TpSkillsCatalog : ILocalSkillCatalog
     {
@@ -75,6 +76,28 @@ internal static partial class LocalGameplayRulesTests
             SkillError(217,()=>LocalSkillsRules.Train(0,100,before,new(0,0,[new(30,1,false)]),new DefinitionSkillsCatalog(special)));
         }
         Check.True(before.Skills.IsEmpty);Check.Equal((ushort)6,before.Progression.Tp);
+        return Task.CompletedTask;
+    }
+    private static Task TpRepeatedFeature()
+    {
+        const string text="[type]\n`[passive]`\n[required level]\n50\n[required level range]\n5\n[maximum level]\n7\n[growtype maximum level]\n5 5 5 5 5 5\n[feature skill type]\n1\n[special purchase cost]\n1\n[/special purchase cost]\n[pre required skill]\n30 1\n[/pre required skill]\n";
+        var definition=LocalSkillCatalog.Parse(143,text+"[feature skill type]\n1\n");
+        Check.True(definition.UsesTp && definition.Purchasable && !definition.OrdinarySp);
+        var catalog=new DefinitionSkillsCatalog(new(30,true,1,0,[1],[],[],[],[],[0],[],0,"SYNTHETIC"),definition);
+        var before=TpProfile(36) with {Skills=[new(30,1,0)]};
+        var learned=LocalSkillsRules.Train(0,95,before,new(0,0,[new(143,5,false)]),catalog);
+        Check.Equal((ushort)31,learned.Tp);Check.Equal(before.Progression.Sp,learned.Sp);
+        Check.Equal((byte)5,learned.Skills.Single(s=>s.Id==143).Level);
+        var after=ApplyTp(before,learned);
+        SkillError(217,()=>LocalSkillsRules.Train(0,95,after,new(0,0,[new(143,1,false)]),catalog));
+        SkillError(19,()=>LocalSkillsRules.Train(0,95,before with {Skills=[]},new(0,0,[new(143,1,false)]),catalog));
+        var refunded=LocalSkillsRules.Train(0,95,after,new(0,0,[new(143,2,true)]),catalog);
+        Check.Equal((ushort)33,refunded.Tp);Check.Equal((byte)3,refunded.Skills.Single(s=>s.Id==143).Level);
+        Check.Equal((ushort)36,LocalSkillResetRules.Reset(0,95,after,0,catalog).Tp);
+        foreach(string invalid in new[]{"2","","1 1"})
+            Check.Throws<InvalidDataException>(()=>LocalSkillCatalog.Parse(143,text+"[feature skill type]\n"+invalid+"\n"));
+        Check.Throws<InvalidDataException>(()=>LocalSkillCatalog.Parse(143,text+"[required level]\n50\n"));
+        Check.Equal((ushort)36,before.Progression.Tp);Check.Equal(1,before.Skills.Length);
         return Task.CompletedTask;
     }
 }

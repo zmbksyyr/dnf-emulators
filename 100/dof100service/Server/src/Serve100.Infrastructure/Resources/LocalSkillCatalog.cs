@@ -195,9 +195,14 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
             throw new InvalidDataException("Unknown or conflicting native skill type");
         bool fixedLevel=Regex.IsMatch(text,@"(?im)^[ \t]*\[fixed level skill\]");
         var specialCosts=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"special purchase cost"));
-        var feature=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"feature skill type"));
+        var features=LocalGameplayResourceText.Blocks(text,"feature skill type").Select(LocalGameplayResourceText.Integers).ToArray();
+        var feature=features.FirstOrDefault([]);
+        // Some native TP skills repeat the same scalar (Gunner/SilverBulletEx).
+        // Accept that redundancy without accepting conflicting declarations.
+        if(features.Length>1 && (feature.Length!=1 || features.Any(value=>!value.SequenceEqual(feature))))
+            throw new InvalidDataException("Conflicting or invalid repeated feature skill type");
         bool ordinary=!fixedLevel && specialCosts.All(n=>n==0)
-            && LocalGameplayResourceText.Section(text,"feature skill type").Length==0;
+            && feature.IsEmpty;
         bool tp=!fixedLevel && feature.SequenceEqual(new[]{1}) && !specialCosts.IsEmpty;
         var costs=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"purchase cost"));
         var max=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"maximum level"));
