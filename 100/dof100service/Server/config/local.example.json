@@ -8,8 +8,6 @@
   },
   "Resources": {
     "Pvf": "Data/Pvf/Script.pvf",
-    "ClientProfile": "Data/Pvf/Client100Profile.json",
-    "PvfIdentityMode": "fast",
-    "PvfPreparationMode": "lazy"
+    "ClientProfile": "Data/Pvf/Client100Profile.json"
   }
 }

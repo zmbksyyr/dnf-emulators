@@ -176,7 +176,7 @@ try{
             $rows+=@{Path=$name;Bytes=(Get-Item $path).Length;SHA256=(Get-FileHash $path).Hash;IncludedInGit=($name -ne 'Pvf/Script.pvf')}
         }
         Json (Join-Path $framework 'Data/resource-manifest.json') @{Schema=1;Files=$rows}
-        Json $f.Local @{Resources=@{Pvf='Data/Pvf/Script.pvf';ClientProfile='Data/Pvf/Client100Profile.json';PvfIdentityMode='fast';PvfPreparationMode='lazy'};Gameplay=@{ChannelScript='Data/channel_info.etc'}}
+        Json $f.Local @{Resources=@{Pvf='Data/Pvf/Script.pvf';ClientProfile='Data/Pvf/Client100Profile.json'};Gameplay=@{ChannelScript='Data/channel_info.etc'}}
         $shell=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
         $checker=Join-Path $Root 'Tool/Check-Resources.ps1'
         function Check-ResourceExit([int]$Expected) {

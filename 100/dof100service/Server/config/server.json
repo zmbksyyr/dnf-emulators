@@ -30,9 +30,7 @@
   "Resources": {
     "Pvf": "Data/Pvf/Script.pvf",
     "Probe": "character/exptable.tbl",
-    "ClientProfile": "Data/Pvf/Client100Profile.json",
-    "PvfIdentityMode": "fast",
-    "PvfPreparationMode": "lazy"
+    "ClientProfile": "Data/Pvf/Client100Profile.json"
   },
   "Lifecycle": {
     "StopFile": "runtime/stop.request"

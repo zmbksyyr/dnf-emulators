@@ -22,9 +22,6 @@ internal static class ResourceCacheTests
         yield return ("PVF adapter failures retry without cache poison and fixed archive identity rejects source changes", Failures);
         yield return ("PVF startup commerce exact paths retain bounded larger resources without weakening public budgets", CommerceBounds);
         yield return ("PVF path prefixes match literal separators and preserve ignorable member characters across cultures", LiteralPrefixes);
-        yield return ("PVF replacement switches generation without reusing old text or index snapshots", ReloadGeneration);
-        yield return ("PVF list indexes persist across provider restarts and invalidate after source replacement", PersistentIndex);
-        yield return ("PVF directory fingerprints cover the complete directory bytes", DirectoryFingerprint);
     }
 
     private static Task<T> Start<T>(Func<T> action) => Task.Factory.StartNew(action, CancellationToken.None,
@@ -48,84 +45,6 @@ internal static class ResourceCacheTests
             }
         }
         finally{System.Globalization.CultureInfo.CurrentCulture=original;}
-        return Task.CompletedTask;
-    }
-
-    private static Task ReloadGeneration()
-    {
-        string file=Write("cache-reload-generation",("synthetic/value.txt",Encoding.ASCII.GetBytes("before"),0),
-            ("list/item.lst",Encoding.ASCII.GetBytes("1 `synthetic/value.txt`"),0));
-        using var reader=new PvfResourceProvider(file);
-        Check.Equal("before",reader.ReadText("synthetic/value.txt",16));
-        var first=reader.ReadIndex("item",64);
-        DateTime changed=File.GetLastWriteTimeUtc(file).AddSeconds(10);
-        File.WriteAllBytes(file,Archive(("synthetic/value.txt",Encoding.ASCII.GetBytes("after!"),0),
-            ("list/item.lst",Encoding.ASCII.GetBytes("1 `synthetic/value.txt`"),0)));
-        File.SetLastWriteTimeUtc(file,changed);
-        Check.True(reader.ReloadIfChanged());
-        Check.Equal(1L,reader.CurrentVersion?.Generation);
-        Check.Equal("after!",reader.ReadText("synthetic/value.txt",16));
-        var second=reader.ReadIndex("item",64);
-        Check.True(!ReferenceEquals(first,second));
-        Check.Equal("synthetic/value.txt",second.Entries[1]);
-        Check.True(!reader.ReloadIfChanged());
-        return Task.CompletedTask;
-    }
-
-    private static Task PersistentIndex()
-    {
-        string file = Write("cache-persistent-index", ("synthetic/value.txt", Encoding.ASCII.GetBytes("before"), 0),
-            ("list/item.lst", Encoding.ASCII.GetBytes("1 `synthetic/value.txt`"), 0));
-        string cache = Path.Combine(Program.Work, "cache-persistent-index-store-" + Guid.NewGuid().ToString("N"));
-        int firstTextLoads = 0;
-        using (var first = new PvfResourceProvider(file, null, ResourceCacheSettings.Default,
-            new(Text: _ => Interlocked.Increment(ref firstTextLoads)), cache))
-        {
-            Check.Equal("synthetic/value.txt", first.ReadIndex("item", 128).Entries[1]);
-            Check.True(firstTextLoads >= 1);
-        }
-        Check.True(Directory.EnumerateFiles(cache, "*.json").Any());
-
-        int restartedTextLoads = 0;
-        using (var restarted = new PvfResourceProvider(file, null, ResourceCacheSettings.Default,
-            new(Text: _ => Interlocked.Increment(ref restartedTextLoads)), cache))
-            Check.Equal("synthetic/value.txt", restarted.ReadIndex("item", 128).Entries[1]);
-        Check.Equal(0, restartedTextLoads);
-
-        string cacheFile = Directory.EnumerateFiles(cache, "*.json").Single();
-        File.WriteAllText(cacheFile, "{ this is not a cache }");
-        int corruptCacheLoads = 0;
-        using (var recovered = new PvfResourceProvider(file, null, ResourceCacheSettings.Default,
-            new(Text: _ => Interlocked.Increment(ref corruptCacheLoads)), cache))
-            Check.Equal("synthetic/value.txt", recovered.ReadIndex("item", 128).Entries[1]);
-        Check.True(corruptCacheLoads >= 1);
-
-        DateTime originalWrite = File.GetLastWriteTimeUtc(file);
-        File.WriteAllBytes(file, Archive(("synthetic/value.txt", Encoding.ASCII.GetBytes("changed"), 0),
-            ("list/item.lst", Encoding.ASCII.GetBytes("2 `synthetic/value.txt`"), 0)));
-        // Keep the filesystem timestamp unchanged: the entry fingerprint,
-        // rather than mtime alone, must invalidate a replaced PVF.
-        File.SetLastWriteTimeUtc(file, originalWrite);
-        int invalidatedTextLoads = 0;
-        using (var replaced = new PvfResourceProvider(file, null, ResourceCacheSettings.Default,
-            new(Text: _ => Interlocked.Increment(ref invalidatedTextLoads)), cache))
-            Check.Equal("synthetic/value.txt", replaced.ReadIndex("item", 128).Entries[2]);
-        Check.True(invalidatedTextLoads >= 1);
-        return Task.CompletedTask;
-    }
-
-    private static Task DirectoryFingerprint()
-    {
-        string file=Write("cache-directory-fingerprint",("synthetic/value.txt",Encoding.ASCII.GetBytes("before"),0),
-            ("list/item.lst",Encoding.ASCII.GetBytes("1 `synthetic/value.txt`"),0));
-        string first;
-        using(var archive=PvfArchive.Open(file)) first=archive.DirectoryFingerprint;
-        DateTime originalWrite=File.GetLastWriteTimeUtc(file);
-        File.WriteAllBytes(file,Archive(("synthetic/value.txt",Encoding.ASCII.GetBytes("before"),0),
-            ("synthetic/another.txt",Encoding.ASCII.GetBytes("extra"),0),
-            ("list/item.lst",Encoding.ASCII.GetBytes("1 `synthetic/value.txt`"),0)));
-        File.SetLastWriteTimeUtc(file,originalWrite);
-        using(var archive=PvfArchive.Open(file)) Check.True(!string.Equals(first,archive.DirectoryFingerprint,StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 
@@ -388,11 +307,8 @@ internal static class ResourceCacheTests
         string indexFile = Write("cache-index-budget", ("list/item.lst", Encoding.ASCII.GetBytes(list), 0));
         using (var reader = new PvfResourceProvider(indexFile))
         {
-            var firstIndex=reader.ReadIndex("item", list.Length);
-            Check.Equal(First, firstIndex.Entries[1]);
-            var secondIndex=reader.ReadIndex("item", list.Length);
-            Check.Equal(First, secondIndex.Entries[1]);
-            Check.True(ReferenceEquals(firstIndex,secondIndex));
+            Check.Equal(First, reader.ReadIndex("item", list.Length).Entries[1]);
+            Check.Equal(First, reader.ReadIndex("item", list.Length).Entries[1]);
             Check.Equal(1L, reader.CacheInfo.Text.Loads);
             Check.Throws<InvalidDataException>(() => reader.ReadIndex("item", list.Length - 1));
             File.SetLastWriteTimeUtc(indexFile, File.GetLastWriteTimeUtc(indexFile).AddSeconds(5));

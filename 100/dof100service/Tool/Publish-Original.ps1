@@ -32,7 +32,7 @@ try {
     $taskConfig=Get-Content -LiteralPath (Join-Path $taskNext 'config/server.json') -Raw|ConvertFrom-Json
     $taskConfig.Gameplay.ChannelScript='Data/channel_info.etc';$taskConfig.Resources.Pvf='Data/Pvf/Script.pvf'
     [IO.File]::WriteAllText((Join-Path $taskOutput 'config/server.json'),($taskConfig|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
-    $taskExample=@{Resources=@{Pvf='Data/Pvf/Script.pvf';ClientProfile='Data/Pvf/Client100Profile.json';PvfIdentityMode='fast';PvfPreparationMode='lazy'};
+    $taskExample=@{Resources=@{Pvf='Data/Pvf/Script.pvf';ClientProfile='Data/Pvf/Client100Profile.json'};
         Gameplay=@{ChannelScript='Data/channel_info.etc';LocalAccountEnabled=$true;GmAccounts=@('local')}}
     [IO.File]::WriteAllText((Join-Path $taskOutput 'config/local.example.json'),($taskExample|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
     $taskInit="@echo off`r`nsetlocal`r`nif exist `"%~dp0config\local.json`" exit /b 0`r`ncopy /b `"%~dp0config\local.example.json`" `"%~dp0config\local.json`" >nul`r`nexit /b %errorlevel%`r`n"

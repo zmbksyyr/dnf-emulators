@@ -6,9 +6,7 @@
   },
   "Resources": {
     "Pvf": "../private-inputs/Script.pvf",
-    "ClientProfile": "../private-inputs/Client100Profile.json",
-    "PvfIdentityMode": "fast",
-    "PvfPreparationMode": "lazy"
+    "ClientProfile": "../private-inputs/Client100Profile.json"
   },
   "Verification": {
     "EvidenceRoot": "../private-evidence/ProtocolFixtures"
