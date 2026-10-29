@@ -26,6 +26,7 @@ internal static partial class DungeonCombatTests
         yield return("Dungeon Golem AIC2012 ordinary death retains companion transaction rollback and replay boundaries",()=>DeathTransaction(1,true,false,new(2012,23,5,1)));
         yield return("Dungeon Golem AIC6114 boss death retains companion transaction rollback and replay boundaries",()=>DeathTransaction(1,true,true,new(6114,23,5,0)));
         yield return("Dungeon passive770 collision reserves distinct monster identities and opens the next room once",()=>DeathTransaction(1,boss:false,passiveCollision:true));
+        yield return("Dungeon enemy-only death from another room removes the last blocking spawn without rewards",EnemyOnlyRoomDeath);
     }
     private const string Dungeon="""
         [basis level]
