@@ -90,7 +90,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
         string online=Regex.Replace(row.Value.Trim(),@"^(19\s+`[^`]*`\s+)\d+",m=>m.Groups[1].Value+"22");
         return Encoding.UTF8.GetBytes(text[..start]+"[server]\n0\n"+online+"\n[/server]\n");
     }
-    public static LocalCharacterView View(LocalCharacter c) => LocalSpecialAssetsModule.Decorate(c,new(c.Id,c.Name,c.Job,c.Level,c.Gameplay.Progression.GrowType,c.Created,Stats(c.Stats),true,
+    public static LocalCharacterView View(LocalCharacter c) => LocalSpecialAssetsModule.Decorate(c,new(c.Id,c.Name,c.Job,c.Level,c.Gameplay.Progression.GrowType,c.Created,Stats(c.Stats),!LocalTutorialRules.Pending(c),
         checked((byte)c.Town),checked((byte)c.Area),c.X,c.Y,c.Direction,c.State,
         Experience:c.Gameplay.Progression.Experience,
         FatigueUsed:c.Gameplay.Initialized?checked((ushort)(c.Gameplay.Progression.FatigueLimit-c.Gameplay.Progression.Fatigue)): (ushort)0,
@@ -136,7 +136,11 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     }
                     command=new LocalCreateCommand(create.Job,create.Name,LocalEntryPackets.ReadCreateGrowType(create.Job,create.Options));break;
                 case 4: command=new LocalSelectCommand(LocalEntryPackets.ReadSelectRequest(packet.Body).Index);break;
-                case 143: _=LocalEntryPackets.ReadBootstrapRequest(packet.Body);command=new LocalTownSyncCommand(BootstrapOnly:true);break;
+                case 143:
+                    var bootstrap=LocalEntryPackets.ReadBootstrapRequest(packet.Body);
+                    command=bootstrap.CompletesOpening
+                        &&context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} opening&&LocalTutorialRules.Pending(opening)
+                        ?new LocalTutorialCompleteCommand():new LocalTownSyncCommand(BootstrapOnly:true);break;
                 case 120: LocalEntryPackets.ReadEmptyRequest(packet.Body);command=new LocalTownSyncCommand();break;
                 case 63: LocalEntryPackets.ReadEmptyRequest(packet.Body);command=new LocalAccountInfoCommand();break;
                 case LocalGameOptionPackets.SaveOpcode:command=new LocalSaveGameOptionsCommand(LocalGameOptionPackets.ReadSave(packet.Body));break;
@@ -186,6 +190,14 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 }
                 await context.RecordResultAsync("LocalPartyLeave"+leave.Status,leave.Reason);
                 return new("LocalPartyLeave"+leave.Status,leave.Reason);
+            }
+            if(result.Outcome is LocalTutorialOutcome tutorial)
+            {
+                if(!tutorial.Completed)throw new ProtocolException("Tutorial completion rejected: "+tutorial.Reason);
+                await Reply(143,LocalEntryPackets.BootstrapAccepted());
+                await LocalTutorialModule.ProjectCompletionAsync(tutorial,context,packet.Sequence,token);
+                await context.RecordResultAsync("LocalTutorialCompleted","Opening completion saved; UI=NOT_OBSERVED");
+                return new("LocalTutorialCompleted");
             }
             if(result.Outcome is LocalDungeonOutcome dungeonOutcome)
                 return await LocalDungeonFlow.SendAsync(packet,dungeonOutcome,context,token);
@@ -243,7 +255,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await Reply(4,LocalEntryPackets.Select(selected,initialTown,
                         initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,DateTimeOffset.UtcNow),
                         initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.SkillMaster,DateTimeOffset.UtcNow),
-                        LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.Crystal,DateTimeOffset.UtcNow)));await Notice(1378,LocalEntryPackets.Level(selected));break;
+                        LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.Crystal,DateTimeOffset.UtcNow),nativeOpening:state.Selected!.Gameplay.Tutorial is not null));await Notice(1378,LocalEntryPackets.Level(selected));break;
                 case LocalEntryStatus.DuelLoading:
                     await Sync();var duel=DuelView();
                     await Notice(LocalEntryPackets.SceneIndexInitializeOpcode,LocalEntryPackets.SceneIndexInitialize());
@@ -268,6 +280,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     // solo actor. N9 is an actual party membership operation.
                     if(!context.NativePartyNotices)await Notice(LocalEntryPackets.ActorDisplayOpcode,
                         LocalActorProjection.ActorDisplayRemove(context,loading,false));
+                    if(outcome.Status==LocalEntryStatus.TownLoading&&LocalTutorialRules.Pending(state.Selected!))
+                    {await Wallet();break;} // Outer tutorial route starts after all initial projections.
                     await Notice(120,LocalEntryPackets.TownScene());
                     await Notice(22,LocalEntryPackets.Position(loading));await Notice(23,LocalEntryPackets.Area(loading));
                     await Wallet();

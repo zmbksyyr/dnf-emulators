@@ -148,7 +148,9 @@ public static class Program
                 builder.Services.AddSingleton<LocalInventorySortCatalog>();
                 builder.Services.AddSingleton(sp=>new LocalPlayerMailPolicy(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<ILocalItemTemplates>()));
                 builder.Services.AddSingleton<ILocalPlayerMailPolicy>(sp=>sp.GetRequiredService<LocalPlayerMailPolicy>());
-                builder.Services.AddSingleton<ILocalCharacterTemplates>(sp=>new LocalGameplayCharacterTemplates(sp.GetRequiredService<LocalCharacterTemplates>(),sp.GetRequiredService<ILocalSkillCatalog>(),sp.GetRequiredService<ILocalProgressionCatalog>()));
+                builder.Services.AddSingleton<LocalTutorialCatalog>();
+                builder.Services.AddSingleton<ILocalTutorialCatalog>(sp=>sp.GetRequiredService<LocalTutorialCatalog>());
+                builder.Services.AddSingleton<ILocalCharacterTemplates>(sp=>new LocalGameplayCharacterTemplates(sp.GetRequiredService<LocalCharacterTemplates>(),sp.GetRequiredService<ILocalSkillCatalog>(),sp.GetRequiredService<ILocalProgressionCatalog>(),tutorials:sp.GetRequiredService<ILocalTutorialCatalog>()));
                 builder.Services.AddSingleton(sp=>new LocalTownRoutes(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton<ILocalTeleportCatalog>(sp=>sp.GetRequiredService<LocalPvfItemTemplates>().Teleports);
                 builder.Services.AddSingleton(sp=>new LocalFateCatalog(sp.GetRequiredService<PvfResourceProvider>()));
@@ -159,7 +161,7 @@ public static class Program
                 builder.Services.AddSingleton<ILocalFateRewardBoxCatalog>(sp=>sp.GetRequiredService<LocalFateRewardBoxCatalog>());
                 builder.Services.AddSingleton<ILocalTownRoutes>(sp=>new LocalFateTownRoutes(sp.GetRequiredService<LocalTownRoutes>(),sp.GetRequiredService<ILocalFateCatalog>()));
                 builder.Services.AddSingleton<ILocalDungeonCatalog>(sp=>new LocalDungeonCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<ILocalQuestCatalog>(),
-                    gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<ILocalWisdomEquipmentCatalog>():null));
+                    gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<ILocalWisdomEquipmentCatalog>():null,tutorials:sp.GetRequiredService<ILocalTutorialCatalog>()));
                 builder.Services.AddSingleton(sp=>new LocalOculusCatalog(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton<ILocalOculusCatalog>(sp=>sp.GetRequiredService<LocalOculusCatalog>());
                 builder.Services.AddSingleton(sp=>new LocalOculusRewardCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalPvfItemTemplates>()));
@@ -255,7 +257,8 @@ public static class Program
                  characterRenames:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfCharacterRenameCatalog>() : null,
                  containerCoupons:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfContainerCouponCatalog>() : null,
                  cargoStageGifts:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfCargoStageGiftCatalog>() : null,
-                 wisdomEquipment:gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<LocalWisdomEquipmentCatalog>():null));
+                 wisdomEquipment:gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<LocalWisdomEquipmentCatalog>():null,
+                 tutorials:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalTutorialCatalog>():null));
             if(gameplay.LocalAccountEnabled)builder.Services.AddSingleton<IHostedService>(sp=>sp.GetRequiredService<LocalGmOperatorService>());
             var host=builder.Build();Exception? primaryFailure=null;
             try
@@ -370,8 +373,8 @@ public static class Program
         routes=LocalBuffRegistrationModule.Routes(routes);
         routes=LocalAuraSkinModule.PetUseRoutes(routes,services.GetRequiredService<LocalAuraSkinCatalog>().PreparePet);
         routes=routes.Concat(LocalUniqueAvatarActionModule.Routes(services.GetRequiredService<LocalUniqueAvatarActionCatalog>().Prepare));
-        return LocalInventoryAcquisitionModule.Routes(LocalPetCareModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule),
-            services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>()),services.GetRequiredService<LocalCommerceCatalog>().PetCare));
+        return LocalTutorialModule.Routes(LocalInventoryAcquisitionModule.Routes(LocalPetCareModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule),
+            services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>()),services.GetRequiredService<LocalCommerceCatalog>().PetCare)));
     }
     private static ICommandExecutor GameplayExecutor(IServiceProvider services,bool delegatedCombat)
     {
@@ -477,6 +480,7 @@ public static class Program
         executor=new LocalArcadeExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalArcadeCatalog>(),executor,delegatedCombat,services.GetRequiredService<ILocalQuestCatalog>());
         executor=new LocalOculusExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalOculusCatalog>(),executor,delegatedCombat,assetsStore:assets);
         if(delegatedCombat)executor=new LocalAbaddonMechanicsExecutor(assets,executor);
+        executor=new LocalTutorialExecutor(services.GetRequiredService<ILocalEntryStore>(),assets,services.GetRequiredService<ILocalTutorialCatalog>(),services.GetRequiredService<ILocalTownRoutes>(),executor);
         return new ChannelEntryExecutor(new LocalMailboxPresentationExecutor(executor));
     }
 }
@@ -497,7 +501,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
     LocalPvfRandomBoxCatalog? randomBoxes=null,LocalPvfAncientHeroLuckyBoxCatalog? ancientHeroLuckyBoxes=null,
     LocalDisguiseCatalog? disguises=null,LocalPvfCharacterRenameCatalog? characterRenames=null,
     LocalPvfContainerCouponCatalog? containerCoupons=null,LocalPvfCargoStageGiftCatalog? cargoStageGifts=null,
-    LocalWisdomEquipmentCatalog? wisdomEquipment=null) : IHostedService
+    LocalWisdomEquipmentCatalog? wisdomEquipment=null,LocalTutorialCatalog? tutorials=null) : IHostedService
 {
     private readonly CancellationTokenSource _watchStop=new();
     private Task _watch=Task.CompletedTask;
@@ -509,6 +513,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
         if(adjustmentStore!=null)
         {await adjustmentStore.InitializeAdjustmentAsync(cancellationToken);log.LogInformation("TestSharedBoundaryReady Mode=TEST_ONLY FormalGameplay=PENDING");}
         ResourceProbe result=resources.Probe(probe);log.LogInformation("ResourceReady {Format} {Count} {Path} {Bytes} {Sha256}",result.Format,result.FileCount,result.Path,result.Bytes,result.Sha256);
+        tutorials?.Prepare();
         if(localStore!=null)
         {
             await localStore.InitializeLocalEntryAsync(cancellationToken);

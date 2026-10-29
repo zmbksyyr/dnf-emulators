@@ -46,13 +46,14 @@ public static class LocalGameplayInitialization
 }
 
 public sealed class LocalGameplayCharacterTemplates(ILocalCharacterTemplates inner,ILocalSkillCatalog skills,
-    ILocalProgressionCatalog progression,Func<DateTimeOffset>? clock=null) : ILocalCharacterTemplates
+    ILocalProgressionCatalog progression,Func<DateTimeOffset>? clock=null,ILocalTutorialCatalog? tutorials=null) : ILocalCharacterTemplates
 {
     public LocalCharacterTemplate? Get(byte job)
     {
         var template=inner.Get(job);
         return template is null?null:template with {Gameplay=LocalGameplayInitialization.Initialize(job,template.Stats,
-            template.Gameplay,skills,progression,(clock??(()=>DateTimeOffset.UtcNow))())};
+            template.Gameplay,skills,progression,(clock??(()=>DateTimeOffset.UtcNow))()) with
+            {Tutorial=tutorials?.Get(job) is {} opening?new(opening.Dungeon.Id,opening.Hash,opening.ReturnPoint):null}};
     }
     public LocalCharacterTemplate? Get(byte job,byte growType)
     {

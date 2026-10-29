@@ -73,17 +73,22 @@ public sealed partial class SqliteStateStore
             if(await NameUnavailable(db,transaction,name,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),token))throw new LocalEntryNameTakenException();
             int slot=Enumerable.Range(0,LocalCharacterSlots.Capacity(current.Premium)).First(index=>current.Characters.All(c=>c.StorageSlot!=index));
             using var command=db.CreateCommand();command.Transaction=transaction;
-            // Initial town policy deliberately skips the old tutorial. No old skills,
-            // inventory, quest progress or later business implementation is copied.
+            // Existing templates keep their direct-town policy. New resource-backed
+            // openings retain their outdoor return point until completion.
             command.CommandText="""
                 INSERT INTO local_entry_characters(account,storage_slot,name,name_key,job,level,created,revision,
                     stats_json,resource_hash,town,area,x,y,direction,state,wire_tail,gameplay_json,bag_expansion,coin)
-                SELECT 'local',$slot,$name,$nameKey,$job,1,$created,0,$stats,$hash,38,1,450,234,5,3,100,$gameplay,0,$coin
+                SELECT 'local',$slot,$name,$nameKey,$job,1,$created,0,$stats,$hash,$town,$area,$x,$y,$direction,$state,100,$gameplay,0,$coin
                 WHERE EXISTS(SELECT 1 FROM local_entry_accounts WHERE account='local' AND owner=$owner AND epoch=$epoch AND phase=$phase);
                 """;
             command.Parameters.AddWithValue("$slot",slot);command.Parameters.AddWithValue("$name",name);command.Parameters.AddWithValue("$nameKey",key);
             command.Parameters.AddWithValue("$job",template.Job);command.Parameters.AddWithValue("$created",(long)created);
             command.Parameters.AddWithValue("$stats",JsonSerializer.Serialize(template.Stats));command.Parameters.AddWithValue("$hash",template.SourceHash);
+            var opening=template.Gameplay.Tutorial;
+            var point=opening?.ReturnPoint??new LocalTownPoint(38,1,450,234,5);
+            command.Parameters.AddWithValue("$town",point.Town);command.Parameters.AddWithValue("$area",point.Area);
+            command.Parameters.AddWithValue("$x",point.X);command.Parameters.AddWithValue("$y",point.Y);
+            command.Parameters.AddWithValue("$direction",point.Direction);command.Parameters.AddWithValue("$state",opening is null?3:0);
             command.Parameters.AddWithValue("$gameplay",JsonSerializer.Serialize(template.Gameplay));
             command.Parameters.AddWithValue("$coin",LocalEntryRules.InitialRevivalCoins);
             LocalExpected(command,expected);

@@ -116,6 +116,17 @@ internal static class LocalDungeonFlow
         await SendEntryAsync(outcome,context,0,false,token);
     }
 
+    internal static async ValueTask SendTutorialEntryAsync(LocalDungeonOutcome outcome,RouteContext context,ushort sequence,CancellationToken token)
+    {
+        if(outcome is not {Result:LocalDungeonStatus.EntryStarted,Apply:true,Account.Selected.Gameplay.Tutorial:{Completed:false} progress}
+            ||outcome.Run.Gate!=LocalTutorialRules.Gate||outcome.Run.Phase!=LocalDungeonPhase.Loading
+            ||!outcome.Run.Current(outcome.Account)||outcome.Run.Definition?.Id!=progress.Dungeon)
+            throw new ProtocolException("Automatic tutorial requires its committed pending opening admission");
+        await context.RecordResultAsync("LocalTutorialAutomaticEntry",$"dungeon={progress.Dungeon}; UI=NOT_OBSERVED");
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,27,sequence,LocalDungeonPackets.SelectorPreparation47()),token);
+        await SendEntryAsync(outcome,context,sequence,false,token);
+    }
+
     private static async ValueTask SendEntryAsync(LocalDungeonOutcome outcome,RouteContext context,ushort sequence,
         bool acknowledgeEntry,CancellationToken token)
     {
