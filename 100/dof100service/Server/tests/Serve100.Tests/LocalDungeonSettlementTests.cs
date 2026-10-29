@@ -25,6 +25,9 @@ internal static partial class LocalDungeonSettlementTests
         yield return ("Dungeon paid-card TCP claim and replay",PaidRewardTcp);
         yield return ("Dungeon empty paid-card rollback and recovery",EmptyPaidFailures);
         yield return("Dungeon treant breeding boss room native reason7 add cleanup reaches settlement",TreantBreedingBossCleanup);
+        yield return("Dungeon equipment movement allows living loaded combat while preserving loading recovery and cargo restrictions",ClearedEquipmentGates);
+        yield return("Dungeon combat and cleared equipment TCP wear unequip occupied swap replay SQL rollback and cold reload preserve receipts",ClearedEquipmentTcp);
+        yield return("Dungeon equipment TCP retains actor and scene across swap unequip replay and adjacent room loading",EquipmentRoomTcp);
     }
     private static Task Wire()
     {

@@ -120,6 +120,12 @@ public static class LocalAssetsModule
             foreach(byte list in new[]{move.SourceList,move.DestinationList}.Distinct().Where(list=>list is 2 or 12))
                 await Notice(context,packet.Sequence,13,CargoPacket(assets,list),token);
             await Notice(context,packet.Sequence,14,WornPacket(assets,move.SourceList==LocalMedalInventory.Location||move.DestinationList==LocalMedalInventory.Location),token);
+            // ACK19 and N14 update the existing dungeon equipment. Full N2
+            // creates another actor; Mode0 belongs to the town appearance path.
+            var run=context.Session.Snapshot.Get<LocalDungeonState>();
+            if(run is not null && run.Current(outcome.Account)
+                && run.Phase is LocalDungeonPhase.Loading or LocalDungeonPhase.Ready)
+                return new("LocalAssets"+outcome.Result);
             var view=LocalEntryModule.View(outcome.Account.Selected!);
             await Notice(context,packet.Sequence,2,LocalActorProjection.Mode1(context,view,true),token);
             // Full equipment updates do not refresh the town actor's appearance.
