@@ -773,8 +773,13 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(change.Level!=character.Level&&(change.Progression.GrowType&15)!=0&&skills is not null)
             nextCharacter=nextCharacter with {Gameplay=LocalSkillsRules.Advance(character.Job,change.Level,
                 nextCharacter.Gameplay,change.Progression.GrowType,skills)};
-        if(!removal)nextCharacter=LocalQuestsRules.AdvanceDungeon(nextCharacter,assets,
-            new(key,checked((int)run.Definition.Id),LocalQuestDungeonEventKind.MonsterKilled,checked((int)monster.Code),MonsterKind:monster.AiScriptIndex is null?1:2,MapId:room.MapId,Difficulty:run.Definition.Difficulty),quests);
+        // 结尾电影销毁的Boss(如93阿登高地 75043 黎明之眼安祖·赛弗)本身就是该副本的
+        // 击杀目标：客户端以冻结电影DESTROY上报(零奖励/零经验)，若目标正是进行中的
+        // hunt enemy 任务目标，也要在击杀owner里推进计数，否则任务永远0/1、回调被拒。
+        // Noire(3275)有独立电影任务路径，避免重复推进。
+        if(!removal||cinematic&&monster.Type==3&&!LocalNoireCinematic.Loaded(run))
+            nextCharacter=LocalQuestsRules.AdvanceDungeon(nextCharacter,assets,
+                new(key,checked((int)run.Definition.Id),LocalQuestDungeonEventKind.MonsterKilled,checked((int)monster.Code),MonsterKind:monster.AiScriptIndex is null?1:2,MapId:room.MapId,Difficulty:run.Definition.Difficulty),quests);
         if(cinematic&&LocalNoireCinematic.Loaded(run))nextCharacter=LocalNoireCinematic.Advance(nextCharacter,scriptProof!,key,quests);
         if(clear)nextCharacter=LocalDungeonCombatRules.AdvanceRoom(nextCharacter,assets,nextRun,room,quests);
         if(dungeonClear)nextCharacter=LocalQuestsRules.AdvanceDungeon(nextCharacter,assets,
