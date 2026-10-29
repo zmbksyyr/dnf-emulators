@@ -108,6 +108,8 @@ public sealed record LocalDungeonStoryExperience(ImmutableArray<uint> BonusPerce
 public interface ILocalDungeonCatalog
 {
     LocalRubyResources? RubyResources=>null;
+    // Diagnostic metadata only; never grants selector or entry permission.
+    byte? MinimumEntryLevel(int gate,uint id,LocalCharacter character)=>null;
     ImmutableArray<uint> Available(int gate, byte level);
     ImmutableArray<uint> AvailableForCharacter(int gate,LocalCharacter character)=>Available(gate,character.Level);
     LocalDungeonDefinition? Get(int gate, uint id, byte level);
@@ -197,11 +199,12 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
         && CharacterId == account.Selected?.Id && account.Phase == LocalEntryPhase.TownReady && Phase != LocalDungeonPhase.Idle;
 }
 public enum LocalDungeonStatus { SelectorOpened, EntryStarted, EntryReplay, RoomStarted, RoomReplay, Loaded, LoadReplay, Sync, Rejected, SelectorAcknowledged, EntryResumed, SceneControl }
-public enum LocalDungeonRejection { None, FatigueUnavailable, ChallengeFameUnavailable }
+public enum LocalDungeonRejection { None, FatigueUnavailable, LevelTooLow, ChallengeFameUnavailable }
 public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccountSnapshot Account,
     LocalDungeonState Run, bool Apply=false, string? Reason=null) : IModuleOutcome
 {
     public LocalDungeonRejection Rejection { get; init; }
+    public byte? RequiredEntryLevel { get; init; }
     public byte SceneControlState { get; init; }
     public LocalAssetsSnapshot? Assets { get; init; }
     public LocalDungeonActorSpace? ActorSpace { get; init; }
@@ -373,8 +376,16 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
         if(durable.Selected?.Id != character.Id || durable.Selected.Revision != character.Revision)
             throw new LocalEntryLeaseException();
         CommandEffect Result(LocalDungeonStatus status, LocalDungeonState state, bool apply=false, string? reason=null,LocalDungeonActorSpace? actorSpace=null,
-            LocalDungeonRejection rejection=LocalDungeonRejection.None)
-            => new("LocalDungeon",new LocalDungeonOutcome(status,account,state,apply,reason){ActorSpace=actorSpace,Rejection=rejection});
+            LocalDungeonRejection rejection=LocalDungeonRejection.None,byte? requiredEntryLevel=null)
+            => new("LocalDungeon",new LocalDungeonOutcome(status,account,state,apply,reason){ActorSpace=actorSpace,Rejection=rejection,RequiredEntryLevel=requiredEntryLevel});
+        CommandEffect Unavailable(uint target,string reason)
+        {
+            byte? required=towns.DungeonGate(character.Town,character.Area) is {} gate
+                ?catalog.MinimumEntryLevel(gate,target,character):null;
+            bool tooLow=required is {} minimum && character.Level<minimum;
+            return Result(LocalDungeonStatus.Rejected,run,reason:reason,
+                rejection:tooLow?LocalDungeonRejection.LevelTooLow:LocalDungeonRejection.None,requiredEntryLevel:tooLow?required:null);
+        }
         if(dungeonCommand&&context.Snapshot.Get<LocalDungeonSettlementState>()?.Current(account,run)==true)
             return Result(LocalDungeonStatus.Rejected,run,reason:"The run is already in settlement");
         if(loading && command is LocalTownSyncCommand)return Result(LocalDungeonStatus.Sync,run);
@@ -405,7 +416,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(gate is null)return Result(LocalDungeonStatus.Rejected,run,reason:"Current area is not a supported dungeon gate");
                 var permissions=catalog.AvailableForCharacter(gate.Value,character);
                 if(select.Target!=0 && !permissions.Contains(select.Target))
-                    return Result(LocalDungeonStatus.Rejected,run,reason:"Target is not permitted by this gate and level");
+                    return Unavailable(select.Target,"Target is not permitted by this gate and level");
                 // The native target handshake continues directly to entry. Reopening
                 // NOTI27 resets that prepared scene; retain only the existing grant.
                 if(select.Target!=0 && current && run.Phase==LocalDungeonPhase.Selecting
@@ -422,7 +433,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 return Result(LocalDungeonStatus.SelectorOpened,selector,true);
             case LocalDungeonEnterCommand enter:
                 if(!current || (!enter.NormalOptions&&!enter.TrainingOptions) || !run.Permissions.Contains(enter.Dungeon))
-                    return Result(LocalDungeonStatus.Rejected,run,reason:"Unsupported options or no current selector permission");
+                    return Unavailable(enter.Dungeon,"Unsupported options or no current selector permission");
                 if(LocalFarmingDungeonRules.Challenge(enter.Dungeon)
                     && !LocalFarmingDungeonRules.ChallengeFameEligible(character))
                     return Result(LocalDungeonStatus.Rejected,run,

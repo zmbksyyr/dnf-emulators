@@ -51,6 +51,16 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         ?Current().Training.TryGetValue(id,out var training)&&level>=training.MinimumLevel?training:null
         :gate==2
         &&Current().Gran.TryGetValue(id,out var rows)&&rows.Single(d=>d.QuestConnections.IsEmpty) is {} value&&level>=value.MinimumLevel?value:null;
+    public byte? MinimumEntryLevel(int gate,uint id,LocalCharacter character)
+    {
+        var snapshot=Current();
+        if(gate==185 && snapshot.PassOrdinary.TryGetValue(id,out var pass))
+            return character.Gameplay.Initialized && character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)3167)!=0
+                ?pass.MinimumLevel:null;
+        if(snapshot.Mainline?.Contains(gate,id)==true)return snapshot.Mainline.MinimumEntryLevel(gate,id,character);
+        // Gran/training ordinary definitions have no separate quest unlock here.
+        return Get(gate,id,100)?.MinimumLevel;
+    }
     public ImmutableArray<uint> AvailableForCharacter(int gate,LocalCharacter character)
     {
         var snapshot=Current();

@@ -50,6 +50,7 @@ internal static partial class GranForestTests
         yield return("Gran real TCP entrance selector entry load duplicate and motion preserve durable return point",EntryLoop);
         yield return("Gran real TCP target confirmation preserves the open selector before settings and entry",SelectorContinuation);
         yield return("Gran real TCP fatigue rejection is explicit repeatable read only and refresh permits entry",FatigueRejection);
+        yield return("Gran real TCP low level entry uses native error14 without custom notice consumption or entry grant",LevelRejection);
         yield return("Gran real TCP independent native C16 quest hint enters ordinary maze after rejected entry and durable town motion",OrdinaryQuestHintLoop);
         yield return("Gran real SQLite quest hints preserve eligible preference and cannot grant unqualified maze branches",QuestHintQualification);
         yield return("Gran replacement owner cannot inherit an earlier selector or dungeon run",Replacement);

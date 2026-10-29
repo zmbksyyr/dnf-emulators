@@ -36,6 +36,10 @@ internal sealed class LocalMainlineDungeonCatalog
     private bool GateAllowed(int gate,uint id,LocalCharacter character)=>character.Gameplay.Initialized
         &&_gates.TryGetValue(gate,out var rows)&&rows.Any(row=>row.Dungeon==id&&(row.InProgress
             ?Qualified((ushort)row.Quest,character):row.Quest==-1||character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)row.Quest)!=0));
+    internal byte? MinimumEntryLevel(int gate,uint id,LocalCharacter character)=>
+        !GateAllowed(gate,id,character)||!_dungeons.TryGetValue(id,out var mazes)?null:
+        mazes.Where(d=>d.QuestConnections.IsEmpty||d.QuestConnections.Any(q=>Qualified(q,character)))
+            .Select(d=>(byte?)d.MinimumLevel).Min();
     internal ImmutableArray<uint> Available(int gate,LocalCharacter character)=>!_gates.TryGetValue(gate,out var rows)?[]:
         rows.Select(row=>row.Dungeon).Distinct().Where(id=>GateAllowed(gate,id,character)&&_dungeons.TryGetValue(id,out var mazes)
             &&mazes.Any(d=>character.Level>=d.MinimumLevel&&(d.QuestConnections.IsEmpty||d.QuestConnections.Any(q=>Qualified(q,character)))))

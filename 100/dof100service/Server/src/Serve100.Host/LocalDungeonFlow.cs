@@ -16,20 +16,19 @@ internal static class LocalDungeonFlow
             foreach(var projection in LocalRubyProjection.Packets(rubyAssets,outcome.Run))
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,projection.Opcode,packet.Sequence,projection.Body),token);
         await context.RecordResultAsync("LocalDungeon"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
-        {outcome.Reason,outcome.Rejection,outcome.Run.Phase,outcome.Run.Gate,Character=selected.Id,Dungeon=outcome.Run.Definition?.Id,
+        {outcome.Reason,outcome.Rejection,outcome.RequiredEntryLevel,outcome.Run.Phase,outcome.Run.Gate,Character=selected.Id,Dungeon=outcome.Run.Definition?.Id,
             Map=outcome.Run.Scene?.MapId,outcome.Run.InCinematicLayer,outcome.Run.TransitionMode,
             Monsters=(outcome.Run.Room??outcome.Run.Definition?.Start)?.Monsters.Length,UI="NOT_OBSERVED"}));
         if(outcome.Result==LocalDungeonStatus.Rejected)
         {
             if(packet.Opcode==16)
             {
-                await Reply(16,outcome.Rejection==LocalDungeonRejection.FatigueUnavailable
-                    ?LocalDungeonPackets.EntryFatigueRejected():LocalDungeonPackets.EntryRejected());
-                // C16's generic error body only releases the pending entry
-                // request.  The matching client renders opcode 488 through
-                // its native right-side system-notice bar, so send the fame
-                // explanation through that existing server channel instead
-                // of inventing an unsupported C16 tail.
+                await Reply(16,outcome.Rejection switch
+                {
+                    LocalDungeonRejection.FatigueUnavailable=>LocalDungeonPackets.EntryFatigueRejected(),
+                    LocalDungeonRejection.LevelTooLow=>LocalDungeonPackets.EntryLevelRejected(),
+                    _=>LocalDungeonPackets.EntryRejected()
+                });
                 if(outcome.Rejection==LocalDungeonRejection.ChallengeFameUnavailable)
                     await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
                         $"名望不足，挑战模式需要名望{LocalFarmingDungeonRules.ChallengeFameRequirement}。"));
