@@ -208,7 +208,9 @@ public static class LocalQuestsRules
         }
         if(q.Kind==LocalQuestKind.Cinematic&&q.DungeonCinematicTarget is not null)
             return LocalQuestCinematic.Trigger(c,assets,q,trigger,run,account,hasExplicitTrigger);
-        if(trigger==0x10)
+        // 0x10 回调目前用于被动目标确认；SeekAndMeetNpc/MeetNpc 的 0x10 是 NPC 交付/见面确认，
+        // 交给后面的任务分支处理，不能落到“城镇被动确认”规则。
+        if(trigger==0x10&&q.Kind is not (LocalQuestKind.SeekAndMeetNpc or LocalQuestKind.MeetNpc))
         {
             if(run is null)
             {
@@ -252,7 +254,7 @@ public static class LocalQuestsRules
             if(active.NpcMet&&active.Remaining[0]==0)return c;
             active=active with {Remaining=[0],NpcMet=true};
         }
-        else if(q.Kind==LocalQuestKind.SeekAndMeetNpc&&trigger is 0 or 0x20)
+        else if(q.Kind==LocalQuestKind.SeekAndMeetNpc&&trigger is 0 or 0x10 or 0x20)
         {
             if(Requirements(q.Materials).Any(r=>Held(assets).GetValueOrDefault(r.Key)<r.Value))throw new InvalidDataException("NPC hand-in materials are missing");
             if(active.NpcMet)return c;
