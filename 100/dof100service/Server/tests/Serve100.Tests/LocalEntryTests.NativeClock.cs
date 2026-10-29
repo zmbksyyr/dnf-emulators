@@ -65,25 +65,28 @@ internal static partial class LocalEntryTests
             {
                 await Send(client,4,[0,0],2);await ReadExpected(client,1,4,2);await ReadExpected(client,0,1378,2);
                 await Send(client,120,[],3);
-                bool appearance=false,attributes=false,party=false;
-                for(int count=0;count<30 && !(attributes&&party);count++)
+                bool appearance=false,attributes=false,loaded=false;
+                for(int count=0;count<30 && !loaded;count++)
                 {
                     var packet=await Read(client);
                     Check.True(!(packet.Class==0&&packet.Opcode==1),"Clock repeated during scene initialization");
-                    if(packet.Class==0&&packet.Opcode==9)
-                    {Check.Equal((byte)0,packet.Body[6]);Check.Equal((byte)channel,packet.Body[7]);party=true;}
+                    if(channel==19)Check.True(packet.Class!=0||packet.Opcode!=9,"Solo login must not create or dissolve a party");
+                    else if(packet.Class==0&&packet.Opcode==9)
+                    {Check.Equal(12,packet.Body.Length);Check.Equal((byte)channel,packet.Body[7]);Check.Equal((byte)3,packet.Body[9]);}
+                    loaded=packet.Class==0&&packet.Opcode==24;
                     if(packet.Class!=0||packet.Opcode!=2||packet.Body[0] is not (0 or 1 or 3))continue;
                     Check.Equal((byte)0,packet.Body[3]);Check.Equal((byte)channel,packet.Body[4]);
                     appearance|=packet.Body[0]==0;attributes|=packet.Body[0]==1;
                 }
-                Check.True(appearance&&attributes&&party,"Native actor, attributes and party must share N1 identity");
+                Check.True(appearance&&attributes&&loaded,"Native actors must share N1 identity without party notices");
                 await Send(client,120,[],4);
                 bool ready=false;
                 for(int count=0;count<30&&!ready;count++)
                 {
                     var packet=await Read(client);
                     Check.True(!(packet.Class==0&&packet.Opcode==1),"Clock repeated during scene ready");
-                    if(packet.Class==0&&packet.Opcode==2&&packet.Body[0]==3)
+                    Check.True(packet.Class!=0||packet.Opcode!=9,"Solo ready must not change party membership");
+                    if(packet.Class==0&&packet.Opcode==2&&packet.Body[0]==1)
                     {Check.Equal((byte)0,packet.Body[3]);Check.Equal((byte)channel,packet.Body[4]);ready=true;}
                 }
                 Check.True(ready);

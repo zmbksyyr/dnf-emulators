@@ -209,7 +209,8 @@ public static partial class LocalAssetsRules
     public static bool CanMoveEquipment(LocalAccountSnapshot account,LocalDungeonState? run,LocalAssetMove move,LocalTownRecovery? recovery=null)
     {
         if(CanMove(account,run,recovery))return true;
-        // Equipment changes do not depend on the clear-state merchant; keep other containers town-only.
+        // Equipment may be exchanged while a loaded dungeon room is active;
+        // other containers remain town-only and still use the normal gate.
         if(!((move.SourceList==0 && move.DestinationList==3) || (move.SourceList==3 && move.DestinationList==0))
             || !LocalEntryRules.Owns(account,account.OwnerGuid) || recovery?.Current(account)==true
             || run is null || !run.Current(account) || run.Phase!=LocalDungeonPhase.Ready || run.RunId==Guid.Empty

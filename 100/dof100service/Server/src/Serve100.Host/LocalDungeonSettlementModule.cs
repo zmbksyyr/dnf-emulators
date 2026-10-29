@@ -66,7 +66,9 @@ public static class LocalDungeonSettlementModule
             var freeUpdates=LocalItemRules.All(freeAssets).Where(row=>row.Location==0&&freeIds.Contains(row.InstanceId))
                 .Select(LocalAssetsModule.ItemView).ToArray();
             await Notice(14,LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)freeAssets.Gold),freeUpdates));
-            if(outcome.Receipt.SpecialReward is not null||outcome.Receipt.OculusReward is not null)
+            if(outcome.Receipt.FreeCardReward?.Artifact is not null)
+                await Notice(13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,freeAssets));
+            if(outcome.Receipt.SpecialReward is not null||outcome.Receipt.CompletionReward is not null||outcome.Receipt.OculusReward is not null)
                 await Notice(13,LocalAssetsModule.BagPacket(freeAssets));
             if(outcome.Receipt.SpecialReward is {} special)
                 await context.RecordResultAsync("LocalDungeonSpecialRewardClaim",
@@ -82,7 +84,8 @@ public static class LocalDungeonSettlementModule
         ValueTask Reply(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,sequence,body),token);
         static LocalDungeonCardRewardView[] PaidRewards(LocalDungeonPaidCardRewardPlan reward)
             =>(reward.Gold==0?Enumerable.Empty<LocalDungeonCardRewardView>():[new LocalDungeonCardRewardView(0,reward.Gold)])
-                .Concat(reward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))).ToArray();
+                .Concat(reward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count)))
+                .Concat(reward.Artifact is {} paidArtifact?[new LocalDungeonCardRewardView(paidArtifact.Template.TemplateId,1)]:[]).ToArray();
     }
     private sealed class Handler : IFrameHandler
     {
@@ -134,7 +137,7 @@ public static class LocalDungeonSettlementModule
                     return new("LocalDungeonSettlement"+outcome.Result,outcome.Reason);
                 }
                 if(packet.Opcode==72&&(outcome.Run.Definition?.Tournament is not null||outcome.Settlement?.TournamentExit==true
-                        ||outcome.Run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(outcome.Run.Definition?.Id??0))
+                        ||outcome.Run.Definition?.Id==LocalWisdomRules.Dungeon)
                     &&outcome.Result is LocalDungeonSettlementStatus.Rejected or LocalDungeonSettlementStatus.PersistenceFailure)
                 {
                     await Reply(72,[0,4,0,0]);
@@ -149,13 +152,6 @@ public static class LocalDungeonSettlementModule
                 switch(outcome.Result)
                 {
                     case LocalDungeonSettlementStatus.NoResult:
-                        if(outcome.Apply&&outcome.Run.Definition?.Id==LocalWisdomRules.Dungeon)
-                        {
-                            await Notice(34,LocalDungeonSettlementPackets.PlayResult(character.Id,outcome.Run.ClearElapsedMilliseconds,outcome.NoResultRankPoint));
-                            await Notice(37,LocalDungeonSettlementPackets.CharacterState(character.Level,profile.Experience,profile.Sp,profile.Tp));
-                            await Notice(35,LocalDungeonSettlementPackets.ClearResultWithoutCards());
-                            await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));
-                        }
                         break;
                     case LocalDungeonSettlementStatus.Completed:
                     case LocalDungeonSettlementStatus.ResultReplay:
@@ -176,12 +172,21 @@ public static class LocalDungeonSettlementModule
                             break;
                         }
                         var totals=receipt.MonsterExperienceTotals;
+                        var clearItems=(receipt.OculusReward?.Reward is {} oculusReward
+                                ? oculusReward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))
+                                : receipt.SpecialReward?.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))
+                                    ??Enumerable.Empty<LocalDungeonCardRewardView>())
+                            .Concat(receipt.CompletionReward?.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))
+                                ??Enumerable.Empty<LocalDungeonCardRewardView>())
+                            .ToArray();
+                        var freeItems=receipt.FreeCardReward?.Items.IsDefaultOrEmpty==false
+                            ?receipt.FreeCardReward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))
+                            :Enumerable.Empty<LocalDungeonCardRewardView>();
+                        if(receipt.FreeCardReward?.Artifact is {} artifact)
+                            freeItems=freeItems.Append(new(artifact.Template.TemplateId,1));
                         await Notice(35,LocalDungeonSettlementPackets.ClearReward(totals[0],totals[1],totals[2],totals[3],receipt.FreeCardReward?.Gold ?? 0,receipt.PaidCardReward?.Cost ?? 0,
-                            receipt.OculusReward?.Reward is {} oculusReward
-                                ? oculusReward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count)).ToArray()
-                                : receipt.SpecialReward?.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count)).ToArray(),
-                            clearExperience:receipt.ClearExperienceAward,rankExperience:receipt.RankExperienceAward,
-                            namedExperience:receipt.NamedExperience?.Select(row=>new LocalDungeonNamedExperienceView(row.Code,row.Experience)).ToArray()));
+                            freeItems.Concat(clearItems).ToArray(),receipt.ClearExperienceAward,receipt.RankExperienceAward,
+                            receipt.NamedExperience?.Select(row=>new LocalDungeonNamedExperienceView(row.Code,row.Experience)).ToArray()));
                         if(receipt.PaidCardReward is {Surprise:true}&&outcome.Settlement?.PaidCardRevealed!=true)
                             await Notice(LocalDungeonSettlementPackets.SurpriseCardNotification,LocalDungeonSettlementPackets.SurpriseCard());
                         await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));break;
@@ -205,6 +210,8 @@ public static class LocalDungeonSettlementModule
                             var updates=LocalItemRules.All(paidAssets).Where(item=>item.Location==0&&grantIds.Contains(item.InstanceId))
                                 .Select(LocalAssetsModule.ItemView).ToArray();
                             await Notice(14,LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)paidAssets.Gold),updates));
+                            if(paidReward.Artifact is not null)
+                                await Notice(13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,paidAssets));
                             await Notice(13,LocalAssetsModule.BagPacket(paidAssets));
                         }
                         break;
@@ -232,7 +239,8 @@ public static class LocalDungeonSettlementModule
                 ValueTask Reply(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,body),token);
                 static LocalDungeonCardRewardView[] PaidRewards(LocalDungeonPaidCardRewardPlan reward)
                     =>(reward.Gold==0?Enumerable.Empty<LocalDungeonCardRewardView>():[new LocalDungeonCardRewardView(0,reward.Gold)])
-                        .Concat(reward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))).ToArray();
+                        .Concat(reward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count)))
+                .Concat(reward.Artifact is {} paidArtifact?[new LocalDungeonCardRewardView(paidArtifact.Template.TemplateId,1)]:[]).ToArray();
         }
     }
 }

@@ -23,6 +23,7 @@ public sealed record LocalDungeonSettlementState(Guid Owner,long Epoch,ushort Ch
         && CharacterId==account.Selected?.Id && ExitOption is not null && run.Phase==LocalDungeonPhase.Idle;
 }
 public sealed record LocalDungeonBossConfirmationCommand(ushort Actor,ushort ReportedOwnerKey,ImmutableArray<byte> CompleteBody) : SessionCommand;
+public sealed record LocalDungeonCinematicClearCommand : SessionCommand;
 public sealed record LocalDungeonTryConfirmPendingCommand : SessionCommand;
 public sealed record LocalDungeonPendingConfirmation(ushort Actor,ImmutableArray<byte> CompleteBody);
 public sealed record LocalDungeonPendingConfirmationState(Guid Owner,long Epoch,ushort CharacterId,Guid RunId,
@@ -68,6 +69,8 @@ public sealed record LocalDungeonSettlementReceiptResult(uint ElapsedMillisecond
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalOculusClearRewardPlan? OculusReward { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonCompletionRewardPlan? CompletionReward { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalDungeonClearExperienceProof? ClearExperience { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalAbaddonFixedReward? AbaddonReward {get;init;}
@@ -81,11 +84,21 @@ public sealed record LocalDungeonFreeCardReceiptInput(string Version,Guid Owner,
 {
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalDungeonSpecialRewardPlan? SpecialReward { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonCompletionRewardPlan? CompletionReward { get; init; }
 }
-public sealed record LocalDungeonFreeCardReceiptResult(uint Gold);
+public sealed record LocalDungeonFreeCardReceiptResult(uint Gold)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonCardLuckClaim? Luck {get;init;}
+}
 public sealed record LocalDungeonPaidCardReceiptInput(string Version,Guid Owner,long Epoch,ushort CharacterId,Guid RunId,
     string ResultKey,byte Member,string Body);
-public sealed record LocalDungeonPaidCardReceiptResult(uint Cost,uint Gold,uint ItemCount);
+public sealed record LocalDungeonPaidCardReceiptResult(uint Cost,uint Gold,uint ItemCount)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonCardLuckClaim? Luck {get;init;}
+}
 public sealed record LocalDungeonPaidRewardReceiptInput(string Version,Guid Owner,long Epoch,ushort CharacterId,Guid RunId,
     string ResultKey,byte Member,string Body,LocalDungeonPaidCardRewardPlan Reward);
 public sealed record LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus Result,LocalAccountSnapshot Account,
@@ -114,6 +127,8 @@ public sealed record LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus 
 
 public static class LocalDungeonSettlementRules
 {
+    public const string SpecificPaidPolicy="PVFSpecificPaidCard/v1";
+    public const string ChallengePremiumPolicyPrefix="LocalFarmingChallengeResourcePremium/v1";
     // The matched native phase4 displays four seconds (04D32391..04D323C7).
     // The local single-player server owns timeout selection; this clock starts
     // at the first C70, after Oculus movie completion, never at boss death.
@@ -152,9 +167,10 @@ public static class LocalDungeonSettlementRules
     }
     public static void ValidateConfirmationDeaths(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)
     {
-        var known=new HashSet<ushort>();int offset=run.ActorFirst;
+        var known=new HashSet<ushort>();
         foreach(var room in LocalDungeonNavigation.OrderedRooms(run.Definition!))
         {
+            int offset=LocalDungeonNavigation.ActorBase(run with {Room=room});
             for(int i=0;i<room.Monsters.Length;i++)
             {
                 ushort actor=checked((ushort)(offset+i));known.Add(actor);
@@ -162,16 +178,16 @@ public static class LocalDungeonSettlementRules
                 if(room.Monsters[i].Type>3)throw new InvalidDataException("Unknown category in the committed spawn");
                 LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,actor);
             }
-            offset=checked(offset+room.Monsters.Length+room.Companions.Length);
         }
         if(run.DeadActors.Any(actor=>!known.Contains(actor)))
             throw new InvalidDataException("Committed deaths contain an unknown generated actor");
     }
     public static uint RewardWeight(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)
     {
-        uint weight=0;int offset=run.ActorFirst;
+        uint weight=0;
         foreach(var room in LocalDungeonNavigation.OrderedRooms(run.Definition!))
         {
+            int offset=LocalDungeonNavigation.ActorBase(run with {Room=room});
             for(int i=0;i<room.Monsters.Length;i++)
             {
                 ushort actor=checked((ushort)(offset+i));
@@ -180,9 +196,21 @@ public static class LocalDungeonSettlementRules
                 if(death.CleanupBossActor!=0||death.ScriptedRemoval||death.UnattributedDeath)continue;
                 weight=checked(weight+(room.Monsters[i].Type==3?4U:room.Monsters[i].Type is 1 or 2?2U:1U));
             }
-            offset=checked(offset+room.Monsters.Length+room.Companions.Length);
         }
         return weight;
+    }
+    public static bool CinematicClearSupported(LocalDungeonState run)=>run.Definition is {Id:24,MazeIndex:2} definition
+        &&definition.QuestConnections.SetEquals([3204])&&run.Room is {MapId:53486,Monsters.Length:1} room
+        &&room.Monsters[0] is {Code:260,Type:3,Dummy:true}
+        &&room.CinematicDestroys.Length==1&&room.CinematicDestroys[0] is {Index:0,Movie:227,TriggerIndex:null};
+    public static ushort CinematicClearActor(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)
+    {
+        if(!CinematicClearSupported(run))throw new InvalidDataException("No supported hidden cinematic terminal");
+        ushort actor=LocalDungeonNavigation.ActorBase(run);
+        var death=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,run.Room!,actor);
+        if(!death.ScriptedRemoval||!death.DungeonCleared||death.ExperienceAward!=0)
+            throw new InvalidDataException("Cinematic terminal lacks committed zero-credit clear proof");
+        return actor;
     }
     public static LocalDungeonSettlementReceiptInput Proof(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
         LocalDungeonState run,ushort bossActor,ImmutableArray<byte> body,LocalOculusClearQualification? oculus=null)
@@ -202,14 +230,16 @@ public static class LocalDungeonSettlementRules
             || !run.DeadActors.Contains(bossActor))throw new InvalidDataException("Boss confirmation is outside this run's committed spawn");
         var totals=new ulong[4];bool clearReceipt=false;var known=ImmutableHashSet.CreateBuilder<ushort>();
         var named=new SortedDictionary<uint,ulong>();
-        int offset=run.ActorFirst;
         foreach(var candidate in LocalDungeonNavigation.OrderedRooms(definition))
         {
+            int offset=LocalDungeonNavigation.ActorBase(run with {Room=candidate});
             for(int i=0;i<candidate.Monsters.Length;i++)
             {
                 ushort actor=checked((ushort)(offset+i));known.Add(actor);
                 if(!run.DeadActors.Contains(actor))continue;
-                var death=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,candidate,actor);
+                LocalDungeonDeathReceiptResult death;
+                try{death=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,candidate,actor);}
+                catch(InvalidDataException ex){throw new InvalidDataException($"Settlement death proof map={candidate.MapId} actor={actor}: {ex.Message}",ex);}
                 byte type=candidate.Monsters[i].Type;
                 if(type>3)throw new InvalidDataException("Unknown experience category in committed spawn");
                 totals[type]+=death.ExperienceAward;
@@ -225,7 +255,6 @@ public static class LocalDungeonSettlementRules
                     clearReceipt=true;
                 }
             }
-            offset=checked(offset+candidate.Monsters.Length+candidate.Companions.Length);
         }
         if(named.Count>256)throw new InvalidDataException("Named experience exceeds native projection budget");
         if(!clearReceipt || run.DeadActors.Any(actor=>!known.Contains(actor))
@@ -256,7 +285,7 @@ public static class LocalDungeonSettlementRules
     {
         string key=ResultKey(run);
         if(!assets.Receipts.TryGetValue(key,out var receipt) || receipt.Key!=key || receipt.Revision<=0
-            || receipt.Revision>assets.Revision || !receipt.Grants.IsEmpty)
+            || receipt.Revision>assets.Revision)
             throw new InvalidDataException("Settlement result has no matching permanent receipt");
         try
         {
@@ -266,8 +295,9 @@ public static class LocalDungeonSettlementRules
                 ??throw new InvalidDataException("Settlement result is absent");
             if(!receipt.Grants.IsEmpty)
             {
-                if(result.AbaddonReward is {} fixedMaterial)LocalAbaddonRules.ValidateGrants(fixedMaterial,receipt.Grants);
-                else throw new InvalidDataException("Settlement result carries an unexpected immediate grant");
+                if(result.FreeCardReward is not null||result.CompletionReward is null||result.SpecialReward is not null)
+                    throw new InvalidDataException("Settlement result carries an unexpected immediate grant");
+                LocalDungeonCompletionRewardRules.ValidateCombinedGrants(null,result.CompletionReward,receipt.Grants);
             }
             byte[] body=Convert.FromBase64String(input.Body);
             bool compact=body.Length>=42 && (body.Length-42)%7==0;
@@ -281,14 +311,11 @@ public static class LocalDungeonSettlementRules
                 || !result.MonsterExperienceTotals.SequenceEqual(entry.MonsterExperienceTotals)
                 || !LocalDungeonNamedExperienceRules.Same(result.NamedExperience,entry.NamedExperience))
                 throw new InvalidDataException("Settlement result differs from its complete frozen entry and report");
-            LocalDungeonClearExperienceRules.Validate(result,run);
-            if(result.FreeCardReward is {} reward && (reward.Gold==0 || string.IsNullOrWhiteSpace(reward.Policy)
-                || reward.Policy.Length>512 || reward.ResourceHash is not {Length:64} || reward.ResourceHash.Any(c=>!Uri.IsHexDigit(c))))
-                throw new InvalidDataException("Frozen free-card reward is invalid");
+            if(result.FreeCardReward is {} reward)ValidateFreePlan(reward);
             if(result.PaidCardReward is {} paid)
             {
                 ValidatePaidPlan(paid);
-                if(paid.Surprise&&(run.Definition is null||LocalDungeonSpecialRewardRules.CounterDungeon(run.Definition.Id)!=PremiumDungeon(paid)))
+                if(paid.Surprise&&(run.Definition is null||!PremiumDungeonMatches(run.Definition.Id,paid)))
                     throw new InvalidDataException("Ghent surprise card belongs to a different dungeon");
             }
             if(result.SpecialReward is {} special)
@@ -297,16 +324,24 @@ public static class LocalDungeonSettlementRules
                 if(run.Definition?.Id!=LocalDungeonSpecialRewardRules.Dungeon(special)||result.FreeCardReward is null)
                     throw new InvalidDataException("Special-card qualification belongs to a different dungeon");
             }
+            if(result.CompletionReward is {} completion)
+            {
+                LocalDungeonCompletionRewardRules.Validate(completion);
+                if(run.Definition?.Id!=completion.DungeonId||run.Definition.MazeIndex!=completion.Maze
+                    ||result.OculusReward is not null)
+                    throw new InvalidDataException("Completion reward belongs to a different settlement");
+            }
             if(result.OculusReward is {} oculus)
             {
                 LocalOculusRewardEntitlements.Validate(oculus);
                 if(entry.Oculus is null||oculus.DungeonId!=run.Definition?.Id||result.FreeCardReward is not null
-                    ||result.PaidCardReward is not null||result.SpecialReward is not null)
+                    ||result.PaidCardReward is not null||result.SpecialReward is not null||result.CompletionReward is not null)
                     throw new InvalidDataException("Oculus reward does not belong to its qualified clear");
             }
             else if(entry.Oculus is not null)throw new InvalidDataException("Oculus result omitted its frozen reward eligibility");
             if((run.Definition is not {} definition||definition.DisableClearReward||!definition.UsesOrdinaryRewards)
-                &&(result.FreeCardReward is not null||result.PaidCardReward is not null||result.SpecialReward is not null))
+                &&(result.FreeCardReward is not null||result.PaidCardReward is not null||result.SpecialReward is not null
+                    ||result.CompletionReward is not null))
                 throw new InvalidDataException("Restricted dungeon has a forbidden frozen card reward");
             if(result.AbaddonReward is {} abaddonReward)
             {
@@ -323,27 +358,100 @@ public static class LocalDungeonSettlementRules
         catch(Exception error) when(error is JsonException or FormatException)
         {throw new InvalidDataException("Settlement result receipt is malformed",error);}
     }
-    public static LocalRewardReceipt FreeCardReceipt(LocalDungeonState run,LocalDungeonCardRewardPlan reward,LocalDungeonSpecialRewardPlan? special=null)
+    public static LocalRewardReceipt FreeCardReceipt(LocalDungeonState run,LocalDungeonCardRewardPlan reward,
+        LocalDungeonSpecialRewardPlan? special=null,LocalDungeonCompletionRewardPlan? completion=null,LocalDungeonCardLuckClaim? luck=null)
     {
-        var input=new LocalDungeonFreeCardReceiptInput(special is null?"local100-free-gold-v1":LocalDungeonSpecialRewardRules.FreeVersion,
-            run.Owner,run.Epoch,run.CharacterId,run.RunId,ResultKey(run),0,reward){SpecialReward=special};
-        return new(FreeCardKey(run),JsonSerializer.Serialize(input),JsonSerializer.Serialize(new LocalDungeonFreeCardReceiptResult(reward.Gold)));
+        var version=reward.Artifact is not null?"local100-free-artifact-v1":special is not null?LocalDungeonSpecialRewardRules.FreeVersion:
+            completion is not null?LocalDungeonCompletionRewardRules.CompletionVersion:
+                reward.Items.IsDefaultOrEmpty?"local100-free-gold-v1":"local100-free-card-v2";
+        var input=new LocalDungeonFreeCardReceiptInput(version,run.Owner,run.Epoch,run.CharacterId,run.RunId,
+            ResultKey(run),0,reward){SpecialReward=special,CompletionReward=completion};
+        return new(FreeCardKey(run),JsonSerializer.Serialize(input),JsonSerializer.Serialize(new LocalDungeonFreeCardReceiptResult(reward.Gold){Luck=luck}));
     }
     public static bool HasFreeCardClaim(LocalAssetsSnapshot assets,LocalDungeonState run,LocalDungeonSettlementReceiptResult result)
     {
         if(result.OculusReward is {} oculus)return LocalOculusRewardEntitlements.HasClaim(assets,run,oculus);
         if(!assets.Receipts.TryGetValue(FreeCardKey(run),out var previous))return false;
         if(result.FreeCardReward is not {} reward)throw new InvalidDataException("Free-card claim has no frozen reward");
-        var expected=FreeCardReceipt(run,reward,result.SpecialReward);
+        var claim=JsonSerializer.Deserialize<LocalDungeonFreeCardReceiptResult>(previous.Result)
+            ??throw new InvalidDataException("Free-card claim result is absent");
+        LocalDungeonCardLuckRules.ValidateClaim(reward.Luck,claim.Luck);
+        var expected=FreeCardReceipt(run,reward,result.SpecialReward,result.CompletionReward,claim.Luck);
         if(previous.Key!=expected.Key || previous.Revision<=0 || previous.Revision>assets.Revision
             || previous.Input!=expected.Input || previous.Result!=expected.Result)
             throw new InvalidDataException("Free-card claim conflicts with its original committed reward");
-        LocalDungeonSpecialRewardRules.ValidateGrants(result.SpecialReward,previous.Grants);
+        ValidateFreeGrants(reward,result.SpecialReward,result.CompletionReward,previous.Grants);
+        LocalDungeonCardArtifactRules.ValidateReceipt(reward,previous.SpecialGrants);
         if(result.SpecialReward is {Ordinal:>0} special
             &&(!assets.Receipts.TryGetValue(LocalDungeonSpecialRewardRules.Key(special.Day,special.Ordinal,LocalDungeonSpecialRewardRules.Dungeon(special)),out var counter)
                 ||!LocalItemRules.SameReceipt(previous with {Key=counter.Key},counter)))
             throw new InvalidDataException("Free-card special rewards lack their jointly committed daily ordinal");
         return true;
+    }
+    public const string ZeroGoldFreePolicy="PVFFreeZeroGold/v1";
+    public const string RandomPaidStackablePolicy="PVFNormalPaidStackableCard/v1";
+    public const string GroupPaidPolicy="PVFNormalPaidGroupCard/v1";
+
+    public static void ValidateFreePlan(LocalDungeonCardRewardPlan reward)
+    {
+        if(reward is null||reward.Gold==0&&reward.Policy!=ZeroGoldFreePolicy
+            ||reward is {Policy:ZeroGoldFreePolicy,Gold:>0}||string.IsNullOrWhiteSpace(reward.Policy)||reward.Policy.Length>512
+            ||reward.ResourceHash is not {Length:64}||reward.ResourceHash.Any(c=>!Uri.IsHexDigit(c)))
+            throw new InvalidDataException("Frozen free-card reward is invalid");
+        LocalDungeonCardLuckRules.Validate(reward.Luck,reward.Items);
+        LocalDungeonCardArtifactRules.Validate(reward);
+        if(reward.Items.IsDefaultOrEmpty)
+        {
+            if(reward.Policy=="PVFFreeCard/v2")
+                throw new InvalidDataException("Native free-card plan lost its equipment result");
+            return;
+        }
+        if(reward.Items.Length>126)throw new InvalidDataException("Free-card item count exceeds native capacity");
+        foreach(var item in reward.Items)
+        {
+            if(item is null||item.Template is null||!LocalItemRules.ValidTemplate(item.Template)
+                ||item.Raw119.IsDefault||item.Raw119.Length!=119||item.Detail.IsDefault||!item.Detail.IsEmpty
+                ||item.Attributes.Durability>item.Template.MaximumDurability)
+                throw new InvalidDataException("Free-card item qualification is invalid");
+            if(item.Template.Kind==LocalItemKind.Stackable)
+            {
+                if(item.StackCount is not uint count||count==0||count>item.Template.StackLimit
+                    ||item.Attributes.QualitySeed!=0||item.Attributes.Durability!=0
+                    ||!LocalItemRules.OrdinaryNew(new(Guid.Empty,item.Template,count,0,item.Template.FirstBagSlot,item.Attributes,item.Raw119,item.Detail)))
+                    throw new InvalidDataException("Free-card blank item qualification is invalid");
+                continue;
+            }
+            if(item.StackCount is not null||item.Template.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment)
+                ||item.Attributes.QualitySeed is 0 or >=999999999
+                ||!LocalItemRules.OrdinaryNew(new(Guid.Empty,item.Template,1,0,item.Template.FirstBagSlot,item.Attributes,item.Raw119,item.Detail)))
+                throw new InvalidDataException("Free-card equipment qualification is invalid");
+        }
+    }
+    internal static void ValidateFreeGrants(LocalDungeonCardRewardPlan free,LocalDungeonSpecialRewardPlan? special,
+        LocalDungeonCompletionRewardPlan? completion,ImmutableArray<LocalAssetGrantResult> grants)
+    {
+        ValidateFreePlan(free);if(grants.IsDefault)throw new InvalidDataException("Free-card actual grants are absent");
+        var expected=new Dictionary<uint,long>();var templates=new Dictionary<uint,LocalItemTemplate>();
+        if(!free.Items.IsDefaultOrEmpty)
+            foreach(var item in free.Items)
+            {expected[item.Template.TemplateId]=expected.GetValueOrDefault(item.Template.TemplateId)+item.Count;templates[item.Template.TemplateId]=item.Template;}
+        if(special is not null)
+        {
+            LocalDungeonSpecialRewardRules.Validate(special);
+            foreach(var item in special.Items){expected[item.Template.TemplateId]=expected.GetValueOrDefault(item.Template.TemplateId)+item.Count;templates[item.Template.TemplateId]=item.Template;}
+        }
+        if(completion is not null)
+        {
+            LocalDungeonCompletionRewardRules.Validate(completion);
+            foreach(var item in completion.Items){expected[item.Template.TemplateId]=expected.GetValueOrDefault(item.Template.TemplateId)+item.Count;templates[item.Template.TemplateId]=item.Template;}
+        }
+        if(expected.Count==0){if(!grants.IsEmpty)throw new InvalidDataException("Free-card acquired an unexpected item");return;}
+        if(grants.Any(grant=>grant.InstanceId==Guid.Empty||grant.Granted==0||!expected.ContainsKey(grant.TemplateId)
+                ||!LocalDungeonCompletionRewardRules.GrantSlot(templates[grant.TemplateId],grant.Location,grant.Slot))
+            ||grants.Select(grant=>grant.InstanceId).Distinct().Count()!=grants.Length
+            ||grants.Select(grant=>grant.TemplateId).Distinct().Count()!=expected.Count
+            ||grants.GroupBy(grant=>grant.TemplateId).Any(group=>group.Sum(row=>(long)row.Granted)!=expected[group.Key]))
+            throw new InvalidDataException("Free-card actual grants differ from its frozen item plan");
     }
     public static uint PremiumDungeon(LocalDungeonPaidCardRewardPlan reward)=>reward.Policy switch
     {
@@ -352,26 +460,80 @@ public static class LocalDungeonSettlementRules
         "LocalMemoryLandResourcePremium/v1"=>LocalDungeonSpecialRewardRules.MemoryLand,
         "LocalCryptOfPainResourcePremium/v1"=>LocalDungeonSpecialRewardRules.CryptOfPain,
         "LocalDarkTempleResourcePremium/v1"=>LocalDungeonSpecialRewardRules.DarkTemple,
+        _ when reward.Policy.StartsWith(ChallengePremiumPolicyPrefix+"/",StringComparison.Ordinal)
+            &&uint.TryParse(reward.Policy[(ChallengePremiumPolicyPrefix.Length+1)..].Split('/')[0],out uint challenge)=>challenge,
         _=>0
     };
+    public static bool PremiumDungeonMatches(uint dungeon,LocalDungeonPaidCardRewardPlan reward)
+        =>LocalFarmingDungeonRules.Challenge(dungeon)?PremiumDungeon(reward)==dungeon:
+            LocalDungeonSpecialRewardRules.CounterDungeon(dungeon)==PremiumDungeon(reward);
+    private static bool SpecificPaidSource(string policy)=>OrdinaryPaidSource(policy,SpecificPaidPolicy);
+    internal static bool OrdinaryPaidSource(string policy,string expectedInner)
+    {
+        const string marker=";ordinary=";
+        // Preserve the full frozen policy/hash. Only the decorators emitted
+        // by our prepared premium owners may retain an inner [item] source.
+        // Every iteration shortens the already bounded (512-character) policy.
+        while(true)
+        {
+            int at=policy.IndexOf(marker,StringComparison.Ordinal);
+            if(at<0)return policy==expectedInner;
+            string outer=policy[..at];
+            bool known=outer is "LocalGhentResourcePremium/v1" or "LocalMemoryLandResourcePremium/v1"
+                or "LocalMineOfAbyssResourcePremium/v1" or "LocalCryptOfPainResourcePremium/v1" or "LocalDarkTempleResourcePremium/v1";
+            if(!known&&outer.StartsWith(ChallengePremiumPolicyPrefix+"/",StringComparison.Ordinal))
+            {
+                var parts=outer[(ChallengePremiumPolicyPrefix.Length+1)..].Split('/');
+                known=parts.Length==2&&uint.TryParse(parts[0],out uint dungeon)&&LocalFarmingDungeonRules.Challenge(dungeon)
+                    &&parts[0]==dungeon.ToString(System.Globalization.CultureInfo.InvariantCulture)&&parts[1] is "1" or "2" or "3" or "4" or "5";
+            }
+            if(!known)return false;
+            policy=policy[(at+marker.Length)..];
+        }
+    }
     public static void ValidatePaidPlan(LocalDungeonPaidCardRewardPlan reward)
     {
         if(string.IsNullOrWhiteSpace(reward.Policy) || reward.Policy.Length>512 || reward.ResourceHash is not {Length:64}
             || reward.ResourceHash.Any(c=>!Uri.IsHexDigit(c)) || reward.Items.IsDefault || reward.Items.Length>126
             || reward.UnavailableReason is {} reason && (string.IsNullOrWhiteSpace(reason) || reason.Length>512
-                || reward.Cost!=0 || reward.Gold!=0 || !reward.Items.IsEmpty)
-            || reward.UnavailableReason is null && (reward.Cost==0 || reward.Gold==0 && reward.Items.IsEmpty))
+                || reward.Cost!=0 || reward.Gold!=0 || !reward.Items.IsEmpty || reward.Artifact is not null)
+            || reward.UnavailableReason is null && (reward.Cost==0 || reward.Gold==0 && reward.Items.IsEmpty&&reward.Artifact is null))
             throw new InvalidDataException("Frozen paid-card reward or no-charge unsupported plan is invalid");
         if(reward.Items.Any(item=>item is null||item.Template is null))
             throw new InvalidDataException("Paid-card item qualification is absent");
+        LocalDungeonCardLuckRules.Validate(reward.Luck,reward.Items);
+        LocalDungeonCardArtifactRules.Validate(reward);
+        bool specific=SpecificPaidSource(reward.Policy);
+        bool groupSource=OrdinaryPaidSource(reward.Policy,GroupPaidPolicy);
+        if(groupSource&&(reward.Surprise||reward.UnavailableReason is not null||reward.Gold!=0||reward.Items.Length!=1
+            ||reward.Items[0].Count is 0 or >1000000||LocalDungeonDropRules.HasLifetime(reward.Items[0].Template)
+            ||reward.Items[0].Template.Kind is not (LocalItemKind.Stackable or LocalItemKind.Weapon or LocalItemKind.Equipment)
+            ||reward.Items[0].Template.Kind!=LocalItemKind.Stackable&&reward.Items[0].Count!=1))
+            throw new InvalidDataException("Paid group card requires one complete static weighted outcome");
+        bool stackableSource=OrdinaryPaidSource(reward.Policy,RandomPaidStackablePolicy);
+        if(stackableSource&&(reward.Surprise||reward.UnavailableReason is not null||reward.Gold!=0||reward.Items.Length!=1
+            ||reward.Items[0].Count!=1||reward.Items[0].Template.Kind!=LocalItemKind.Stackable
+            ||LocalDungeonDropRules.HasLifetime(reward.Items[0].Template)))
+            throw new InvalidDataException("Random paid stackable card requires one complete static source item");
+        if(specific&&(reward.Surprise||reward.UnavailableReason is not null||reward.Gold!=0||reward.Items.Length!=1
+            ||reward.Items[0].Count!=1||reward.Items[0].Template.Kind is not (LocalItemKind.Stackable or LocalItemKind.Weapon or LocalItemKind.Equipment)
+            ||LocalDungeonDropRules.HasLifetime(reward.Items[0].Template)))
+            throw new InvalidDataException("Specific paid card requires one complete dungeon-source item");
+        bool challengeSurprise=reward.Policy.StartsWith(LocalDungeonSettlementRules.ChallengePremiumPolicyPrefix+"/",StringComparison.Ordinal);
         if(reward.Surprise&&(PremiumDungeon(reward)==0||reward.UnavailableReason is not null
-            ||reward.Gold!=0||reward.Items.Length!=1||reward.Items[0].Template.Kind!=LocalItemKind.Stackable))
-            throw new InvalidDataException("Ghent surprise card requires one complete material reward");
+            ||reward.Gold!=0||reward.Items.Length!=1
+            ||!challengeSurprise&&reward.Items[0].Template.Kind!=LocalItemKind.Stackable
+            ||challengeSurprise&&reward.Items[0].Template.Kind is not (LocalItemKind.Stackable or LocalItemKind.Equipment)))
+            throw new InvalidDataException("Premium surprise card requires one complete reward");
         foreach(var item in reward.Items)
         {
             bool material=item.Template.Kind==LocalItemKind.Stackable;
-            if(!LocalItemRules.ValidTemplate(item.Template)||material!=reward.Surprise
-                ||material&&(item.StackCount is null||item.Count is 0 or >1000000
+            bool challengeItem=challengeSurprise&&item.Template.Kind==LocalItemKind.Equipment;
+            if(!LocalItemRules.ValidTemplate(item.Template)
+                ||!reward.Surprise&&!specific&&!stackableSource&&!groupSource&&material
+                ||reward.Surprise&&!challengeSurprise&& !material
+                ||challengeItem&&item.StackCount is not null
+                ||material&&(reward.Surprise||specific||stackableSource||groupSource)&&(item.StackCount is null||item.Count is 0 or >1000000
                     ||item.Attributes.QualitySeed!=0||item.Attributes.Durability!=0)
                 ||!material&&(item.StackCount is not null||item.Attributes.QualitySeed is 0 or >=999999999)
                 || item.Raw119.IsDefault || item.Raw119.Length!=119 || item.Detail.IsDefault || !item.Detail.IsEmpty
@@ -380,15 +542,15 @@ public static class LocalDungeonSettlementRules
                 throw new InvalidDataException("Paid-card plan contains an unsupported ordinary item core or detail");
         }
     }
-    public static LocalRewardReceipt PaidCardReceipt(LocalDungeonState run,LocalDungeonSettlementReceiptResult? result=null)
+    public static LocalRewardReceipt PaidCardReceipt(LocalDungeonState run,LocalDungeonSettlementReceiptResult? result=null,LocalDungeonCardLuckClaim? luck=null)
     {
         if(result?.PaidCardReward is {} reward)
         {
             ValidatePaidPlan(reward);
-            var paidInput=new LocalDungeonPaidRewardReceiptInput("local100-paid-card-v2",run.Owner,run.Epoch,run.CharacterId,
+            var paidInput=new LocalDungeonPaidRewardReceiptInput(reward.Artifact is null?"local100-paid-card-v2":"local100-paid-artifact-v1",run.Owner,run.Epoch,run.CharacterId,
                 run.RunId,ResultKey(run),0,Convert.ToBase64String(new byte[]{1,0}),reward);
             return new(PaidCardKey(run),JsonSerializer.Serialize(paidInput),JsonSerializer.Serialize(
-                new LocalDungeonPaidCardReceiptResult(reward.Cost,reward.Gold,checked((uint)reward.Items.Length))));
+                new LocalDungeonPaidCardReceiptResult(reward.Cost,reward.Gold,checked((uint)reward.Items.Length+(reward.Artifact is null?0U:1U))){Luck=luck}));
         }
         var input=new LocalDungeonPaidCardReceiptInput("local100-zero-price-empty-paid-v1",run.Owner,run.Epoch,run.CharacterId,
             run.RunId,ResultKey(run),0,Convert.ToBase64String(new byte[]{1,0}));
@@ -397,12 +559,16 @@ public static class LocalDungeonSettlementRules
     public static bool HasPaidCardClaim(LocalAssetsSnapshot assets,LocalDungeonState run,LocalDungeonSettlementReceiptResult? result=null)
     {
         if(!assets.Receipts.TryGetValue(PaidCardKey(run),out var previous))return false;
-        var expected=PaidCardReceipt(run,result);
+        var claim=JsonSerializer.Deserialize<LocalDungeonPaidCardReceiptResult>(previous.Result)
+            ??throw new InvalidDataException("Paid-card claim result is absent");
+        LocalDungeonCardLuckRules.ValidateClaim(result?.PaidCardReward?.Luck,claim.Luck);
+        var expected=PaidCardReceipt(run,result,claim.Luck);
         if(previous.Key!=expected.Key || previous.Revision<=0 || previous.Revision>assets.Revision
             || previous.Input!=expected.Input || previous.Result!=expected.Result || previous.Grants.IsDefault)
             throw new InvalidDataException("Paid-card claim conflicts with its original frozen entitlement");
+        LocalDungeonCardArtifactRules.ValidatePaidReceipt(result?.PaidCardReward,previous.SpecialGrants);
         var items=result?.PaidCardReward?.Items??ImmutableArray<LocalDungeonPaidCardItemReward>.Empty;
-        if(result?.PaidCardReward is {Surprise:true} surprise)
+        if(result?.PaidCardReward is {} surprise&&(surprise.Surprise||OrdinaryPaidSource(surprise.Policy,GroupPaidPolicy)))
         {
             ValidatePaidPlan(surprise);var item=items.Single();
             if(previous.Grants.IsEmpty||previous.Grants.Any(grant=>grant.InstanceId==Guid.Empty||grant.Location!=0
@@ -410,7 +576,7 @@ public static class LocalDungeonSettlementRules
                     ||grant.Slot<item.Template.FirstBagSlot||grant.Slot>item.Template.LastBagSlot)
                 ||previous.Grants.Select(grant=>grant.InstanceId).Distinct().Count()!=previous.Grants.Length
                 ||previous.Grants.Sum(grant=>(long)grant.Granted)!=item.Count)
-                throw new InvalidDataException("Surprise-card actual material grants differ from its frozen quantity");
+                throw new InvalidDataException("Paid weighted-card actual grants differ from their frozen quantity");
             return true;
         }
         if(previous.Grants.Length!=items.Length || previous.Grants.Any(g=>g.InstanceId==Guid.Empty || g.Granted!=1 || g.Location!=0)
@@ -434,6 +600,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
     ILocalDungeonCardRewardCatalog? cardRewards=null,ILocalDungeonPaidCardRewardCatalog? paidCardRewards=null,
     ILocalDungeonSpecialRewardCatalog? specialRewards=null,TimeProvider? timeProvider=null,
     ILocalOculusCatalog? oculus=null,ILocalOculusRewardCatalog? oculusRewards=null,
+    ILocalDungeonCompletionRewardCatalog? completionRewards=null,ILocalDungeonLuckPolicy? luck=null,
     ILocalDungeonClearExperienceCatalog? clearExperience=null,ILocalProgressionCatalog? progression=null,
     ILocalSkillCatalog? skills=null) : ICommandExecutor
 {
@@ -442,6 +609,11 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
     // or durable entitlement. Known rollback keeps it; committed ResultSent or
     // replacement of the run/owner releases it. The executor dies with session.
     private LocalOculusPendingReward? _pendingReward;
+    private sealed record PendingCards(Guid Owner,long Epoch,ushort Character,Guid Run,string Body,uint Weight,byte Rank,
+        LocalDungeonCardRewardPlan? Free,LocalDungeonPaidCardRewardPlan? Paid);
+    // Bounded to this session's two previews. Known rollback never rerolls
+    // them against a later timer tick; no durable assets exist before COMMIT.
+    private PendingCards? _pendingCards;
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
         var account=context.Snapshot.Get<LocalAccountSnapshot>();
@@ -452,8 +624,11 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         if(_pendingReward is {} draft&&(account is null||!run.Current(account)
             ||draft.Qualification.RunId!=run.RunId||party?.Phase!=LocalOculusPhase.Cleared
             ||old?.Current(account,run)==true&&old.ResultSent))_pendingReward=null;
+        if(_pendingCards is {} cards&&(account is null||!run.Current(account)||cards.Owner!=account.OwnerGuid
+            ||cards.Epoch!=account.Epoch||cards.Character!=account.Selected?.Id||cards.Run!=run.RunId
+            ||old?.Current(account,run)==true&&old.ResultSent))_pendingCards=null;
         bool tryPending=command is LocalDungeonTryConfirmPendingCommand;
-        if(command is not (LocalDungeonBossConfirmationCommand or LocalDungeonTryConfirmPendingCommand or LocalOculusMovieCompletedCommand or LocalDungeonPlayResultCommand or LocalDungeonCardScrollCommand or LocalDungeonCardLayoutCommand or LocalDungeonFreeCardCommand or LocalDungeonCardTimeoutCommand or LocalDungeonPaidCardCommand or LocalDungeonSettlementExitCommand))
+        if(command is not (LocalDungeonCinematicClearCommand or LocalDungeonBossConfirmationCommand or LocalDungeonTryConfirmPendingCommand or LocalOculusMovieCompletedCommand or LocalDungeonPlayResultCommand or LocalDungeonCardScrollCommand or LocalDungeonCardLayoutCommand or LocalDungeonFreeCardCommand or LocalDungeonCardTimeoutCommand or LocalDungeonPaidCardCommand or LocalDungeonSettlementExitCommand))
         {
             // The native retry path sends a real15 then16 for the old dungeon.
             // Keep the completed target until a fresh run or explicit ordinary selector replaces it.
@@ -482,14 +657,14 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 return await ExitAsync(exit,context,account,run,old,token);
             if(run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(run.Definition?.Id??0))
             {
-                if(tryPending)return Fail(LocalDungeonSettlementStatus.ConfirmationSkipped,"Wisdom has no result-board confirmation queue");
+                if(tryPending)return Fail(LocalDungeonSettlementStatus.ConfirmationSkipped,"Special dungeon has no result-board confirmation queue");
                 if(command is LocalDungeonBossConfirmationCommand or LocalDungeonPlayResultCommand)
                 {
                     if(!LocalEntryRules.Owns(account,context.SessionId))throw new LocalEntryLeaseException();
                     var current=await entryStore.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);
                     if(current.Selected?.Id!=account.Selected?.Id||current.Selected?.Revision!=account.Selected?.Revision)throw new LocalEntryLeaseException();
                     var currentAssets=await assetsStore.ReadAssetsAsync(account,token);
-                    if(LocalRubyCurse.Supported(run.Definition!.Id))LocalRubyCurse.RequireEntry(currentAssets,run);
+                    if(LocalRubyCurse.Supported(run.Definition?.Id??0))LocalRubyCurse.RequireEntry(currentAssets,run);
                     else LocalWisdomRules.RequireEntry(currentAssets,run);
                     if(command is LocalDungeonBossConfirmationCommand objectConfirmation)
                     {
@@ -497,27 +672,26 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                         return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.ObjectConfirmed,
                             account,run,old,currentAssets){ConfirmationActor=objectConfirmation.Actor});
                     }
-                    var wisdomResult=(LocalDungeonPlayResultCommand)command;
-                    int length=wisdomResult.CompleteBody.Length;
-                    if(length<42||length>46+7*byte.MaxValue||(length-42)%7!=0&&(length-46)%7!=0||wisdomResult.CompleteBody[10]!=wisdomResult.RankPoint)
+                    var specialResult=(LocalDungeonPlayResultCommand)command;
+                    int length=specialResult.CompleteBody.Length;
+                    if(length<42||length>46+7*byte.MaxValue||(length-42)%7!=0&&(length-46)%7!=0||specialResult.CompleteBody[10]!=specialResult.RankPoint)
                         return Fail(LocalDungeonSettlementStatus.Rejected,"Wisdom C46 shape is unsupported");
-                    if(LocalRubyCurse.Supported(run.Definition!.Id))_=LocalRubyCurse.RequireClear(account,currentAssets,run);
+                    if(LocalRubyCurse.Supported(run.Definition?.Id??0))_=LocalRubyCurse.RequireClear(account,currentAssets,run);
                     else LocalWisdomRules.RequireClear(account,currentAssets,run);
-                    bool project=run.Definition.Id==LocalWisdomRules.Dungeon&&!(old?.Current(account,run)==true&&old.ResultSent);
-                    var prompt=project?new LocalDungeonSettlementState(run.Owner,run.Epoch,run.CharacterId,run.RunId,
-                        LocalWisdomRules.RequireClear(account,currentAssets,run),ResultSent:true):old;
-                    return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.NoResult,account,run,prompt,currentAssets,Apply:project)
-                        {NoResultRankPoint=wisdomResult.RankPoint});
+                    // Native clear can send C46 even with result-board=0.
+                    // Consume only: no unproved ACK, result/card entitlement or clear EXP.
+                    return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.NoResult,account,run,old,currentAssets)
+                        {NoResultRankPoint=specialResult.RankPoint});
                 }
                 if(run.Definition?.Id==LocalWisdomRules.Dungeon&&old?.Current(account,run)==true&&old.ResultSent
                     &&command is LocalDungeonCardScrollCommand or LocalDungeonCardLayoutCommand)
                 {
-                    var currentAssets=await assetsStore.ReadAssetsAsync(account,token);
-                    LocalWisdomRules.RequireClear(account,currentAssets,run);
-                    return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(command is LocalDungeonCardScrollCommand
-                        ?LocalDungeonSettlementStatus.Scroll:LocalDungeonSettlementStatus.Layout,account,run,old,currentAssets));
+                    var currentAssets=await assetsStore.ReadAssetsAsync(account,token);LocalWisdomRules.RequireClear(account,currentAssets,run);
+                    return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(
+                        command is LocalDungeonCardScrollCommand?LocalDungeonSettlementStatus.Scroll:LocalDungeonSettlementStatus.Layout,
+                        account,run,old,currentAssets));
                 }
-                return Fail(LocalDungeonSettlementStatus.Rejected,"Wisdom PVF disables the result board and reward cards");
+                return Fail(LocalDungeonSettlementStatus.Rejected,"Special PVF disables the result board and reward cards");
             }
             if(!LocalEntryRules.Owns(account,context.SessionId))throw new LocalEntryLeaseException();
             // Native C42 can finish returning before the old result window's
@@ -570,7 +744,18 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             var nextCharacter=account.Selected!;
             LocalDungeonSettlementState state;
             LocalDungeonSettlementStatus status;
-            if(confirmation is {} boss)
+            if(command is LocalDungeonCinematicClearCommand)
+            {
+                ushort actor=LocalDungeonSettlementRules.CinematicClearActor(account,assets,run);
+                input=LocalDungeonSettlementRules.Proof(account,assets,run,actor,
+                    System.Text.Encoding.UTF8.GetBytes("LocalTemplePeakCinematicClear/v1").ToImmutableArray());
+                key=LocalDungeonSettlementRules.EntryKey(run);
+                result=new(input.ElapsedMilliseconds,0,input.MonsterExperienceTotals);
+                state=old?.Current(account,run)==true?old:new(run.Owner,run.Epoch,run.CharacterId,run.RunId,actor,
+                    assets.Receipts.ContainsKey(LocalDungeonSettlementRules.ResultKey(run)));
+                replay=assets.Receipts.ContainsKey(key);status=replay?LocalDungeonSettlementStatus.EntryReplay:LocalDungeonSettlementStatus.Entered;
+            }
+            else if(confirmation is {} boss)
             {
                 var target=LocalDungeonSettlementRules.ConfirmationTarget(account,assets,run,boss);
                 var room=run.Room??run.Definition!.Start;
@@ -602,7 +787,14 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                         account,run,null,assets,Apply:true,Reason:"Pending boss confirmation; no death or clear decision")
                         {ConfirmationActor=boss.Actor,PendingConfirmation=saved});
                 }
-                input=LocalDungeonSettlementRules.Proof(account,assets,run,boss.Actor,boss.CompleteBody,OculusScope(context,account,assets,run));
+                var confirmationBody=boss.CompleteBody;
+                if(LocalDungeonSettlementRules.CinematicClearSupported(run))
+                {
+                    if(boss.Actor!=LocalDungeonSettlementRules.CinematicClearActor(account,assets,run))
+                        throw new InvalidDataException("Cinematic confirmation names another actor");
+                    confirmationBody=System.Text.Encoding.UTF8.GetBytes("LocalTemplePeakCinematicClear/v1").ToImmutableArray();
+                }
+                input=LocalDungeonSettlementRules.Proof(account,assets,run,boss.Actor,confirmationBody,OculusScope(context,account,assets,run));
                 key=LocalDungeonSettlementRules.EntryKey(run);
                 result=new(input.ElapsedMilliseconds,0,input.MonsterExperienceTotals);
                 state=old?.Current(account,run)==true?old:new(run.Owner,run.Epoch,run.CharacterId,run.RunId,boss.Actor,
@@ -655,18 +847,40 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     }
                     // A replay consumes the original plan, including legacy empty results.
                     // It must not reroll or acquire a reward after a catalog update.
+                    uint rewardWeight=replay?0:LocalDungeonSettlementRules.RewardWeight(account,assets,run);
+                    LocalDungeonCardRewardPlan? freeCard=null;LocalDungeonPaidCardRewardPlan? paidCard=null;
+                    if(!replay&&!run.Definition!.DisableClearReward&&run.Definition.UsesOrdinaryRewards&&rewardWeight!=0)
+                    {
+                        if(_pendingCards is {} frozen)
+                        {
+                            if(frozen.Body!=input.Body||frozen.Weight!=rewardWeight||frozen.Rank!=play.RankPoint)
+                                throw new InvalidDataException("Card retry changed its original clear qualification");
+                            freeCard=frozen.Free;paidCard=frozen.Paid;
+                        }
+                        else
+                        {
+                            freeCard=cardRewards?.Plan(run,rewardWeight,play.RankPoint,account.Selected!,luck);
+                            paidCard=paidCardRewards?.Plan(run,rewardWeight,account.Selected!,luck);
+                            if(freeCard?.Luck is not null||paidCard?.Luck is not null)
+                                _pendingCards=new(account.OwnerGuid,account.Epoch,account.Selected!.Id,run.RunId,input.Body,rewardWeight,play.RankPoint,freeCard,paidCard);
+                        }
+                    }
                     result=replay ? LocalDungeonSettlementRules.ReadResult(assets,run,entry)
-                        : new(entry.ElapsedMilliseconds,play.RankPoint,entry.MonsterExperienceTotals,FreeCardReward:
-                            run.Definition!.DisableClearReward||!run.Definition.UsesOrdinaryRewards?null:cardRewards?.Plan(run,LocalDungeonSettlementRules.RewardWeight(account,assets,run)),PaidCardReward:
-                            run.Definition.DisableClearReward||!run.Definition.UsesOrdinaryRewards?null:paidCardRewards?.Plan(run,LocalDungeonSettlementRules.RewardWeight(account,assets,run)))
-                        {NamedExperience=entry.NamedExperience,SpecialReward=run.Definition.DisableClearReward||!run.Definition.UsesOrdinaryRewards?null:
-                            specialRewards?.Plan(account,assets,run,_time.GetUtcNow()),OculusReward=oculusPlan,AbaddonReward=run.Definition.Abaddon?LocalAbaddonRules.Reward(assets,run):null};
-                    if((run.Definition!.DisableClearReward||!run.Definition.UsesOrdinaryRewards)&&(result.FreeCardReward is not null||result.PaidCardReward is not null))
+                        : new(entry.ElapsedMilliseconds,play.RankPoint,entry.MonsterExperienceTotals,FreeCardReward:freeCard,PaidCardReward:paidCard)
+                        {NamedExperience=entry.NamedExperience,
+                         SpecialReward=run.Definition!.DisableClearReward||!run.Definition.UsesOrdinaryRewards||rewardWeight==0?null:
+                            specialRewards?.Plan(account,assets,run,_time.GetUtcNow()),
+                          CompletionReward=run.Definition.DisableClearReward||!run.Definition.UsesOrdinaryRewards?null:
+                            completionRewards?.Plan(run,rewardWeight==0?1:rewardWeight),
+                          OculusReward=oculusPlan,
+                          AbaddonReward=run.Definition.Abaddon?LocalAbaddonRules.Reward(assets,run):null};
+                    if((run.Definition!.DisableClearReward||!run.Definition.UsesOrdinaryRewards)&&(result.FreeCardReward is not null||result.PaidCardReward is not null
+                        ||result.SpecialReward is not null||result.CompletionReward is not null))
                         throw new InvalidDataException("Settlement violates the dungeon clear-reward restriction");
                     if(result.PaidCardReward is {} paidPlan)
                     {
                         LocalDungeonSettlementRules.ValidatePaidPlan(paidPlan);
-                        if(paidPlan.Surprise&&LocalDungeonSpecialRewardRules.CounterDungeon(run.Definition.Id)!=LocalDungeonSettlementRules.PremiumDungeon(paidPlan))
+                        if(paidPlan.Surprise&&!LocalDungeonSettlementRules.PremiumDungeonMatches(run.Definition.Id,paidPlan))
                             throw new InvalidDataException("Surprise-card planning belongs to a different dungeon");
                     }
                     if(result.SpecialReward is {} specialPlan)LocalDungeonSpecialRewardRules.Validate(specialPlan);
@@ -699,8 +913,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                         || !result.MonsterExperienceTotals.SequenceEqual(entry.MonsterExperienceTotals))
                         throw new InvalidDataException("Play result conflicts with its frozen settlement");
                     status=replay?LocalDungeonSettlementStatus.ResultReplay:LocalDungeonSettlementStatus.Completed;
-                    state=state with {ResultSent=true,EmptyCardRevealed=state.EmptyCardRevealed
-                        ||run.Definition.Abaddon
+                    bool immediateCompletion=!replay&&result.FreeCardReward is null&&result.CompletionReward is not null;
+                    state=state with {ResultSent=true,EmptyCardRevealed=state.EmptyCardRevealed||run.Definition.Abaddon||immediateCompletion
                         || (result.OculusReward is null||replay)&&LocalDungeonSettlementRules.HasFreeCardClaim(assets,run,result)};
                 }
                 else
@@ -733,13 +947,13 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             if(replay)
             {
                 var prior=assets.Receipts[key];
-                if(prior.Revision<=0 || prior.Input!=receipt.Input || prior.Result!=receipt.Result || !prior.Grants.IsEmpty)
+                if(prior.Revision<=0 || prior.Input!=receipt.Input || prior.Result!=receipt.Result)
                     throw new InvalidDataException("Settlement duplicate conflicts with the original complete input or result");
-                if(result.AbaddonMail is {} committedMail)LocalAbaddonMailRules.RequireMail(account.Selected!,committedMail);
                 if(!prior.Grants.IsEmpty)
                 {
-                    if(result.AbaddonReward is {} abaddonReward)LocalAbaddonRules.ValidateGrants(abaddonReward,prior.Grants);
-                    else throw new InvalidDataException("Settlement result carries an unexpected immediate grant");
+                    if(result.FreeCardReward is not null||result.CompletionReward is null)
+                        throw new InvalidDataException("Settlement result carries an unexpected immediate grant");
+                    LocalDungeonCompletionRewardRules.ValidateCombinedGrants(null,result.CompletionReward,prior.Grants);
                 }
                 return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(status,account,run,state,assets,result,true)
                     {ConfirmationActor=confirmation?.Actor??0,Oculus=input.Oculus is not null&&party?.Phase==LocalOculusPhase.Cleared?party:null,
@@ -755,7 +969,13 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             if(command is LocalDungeonPlayResultCommand&&run.Definition!.Abaddon)
                 result=result with {AbaddonTimes=LocalAbaddonMailRules.Times(await assetsStore.ReadAbaddonHistoryAsync(account,token),run,result.ElapsedMilliseconds)};
             receipt=receipt with {Result=JsonSerializer.Serialize(result)};
-            var planned=LocalAssetMutations.PlanChange(account,assets,[],[],new(),receipt,resultCharacter);
+            // A clear reward must not depend on the optional free-card gold plan.
+            // If the kill weight is zero (for example a fully scripted cleanup),
+            // the PVF completion material is committed with the result receipt so
+            // it still reaches the bag exactly once and remains replay-fenced.
+            var immediateGrants=!replay&&result.FreeCardReward is null&&result.CompletionReward is {} completion
+                ?LocalDungeonCompletionRewardRules.Grants(completion):ImmutableArray<LocalAssetGrant>.Empty;
+            var planned=LocalAssetMutations.PlanChange(account,assets,[],immediateGrants,new(),receipt,resultCharacter);
             if(result.AbaddonReward is {} awardedMaterial)planned=LocalAbaddonRules.AttachReward(planned,run,key,awardedMaterial,true);
             var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,resultCharacter,planned,token);
             try
@@ -805,12 +1025,16 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         if(assets.Gold<(reward?.Cost??0))throw new InvalidDataException("Paid-card price exceeds the payment-before-reward wallet");
         ImmutableArray<LocalAssetGrant> grants=reward is null?[]:reward.Items.Select(item=>
             new LocalAssetGrant(item.Template,item.Count,item.Attributes,item.Raw119,item.Detail)).ToImmutableArray();
-        var planned=LocalAssetMutations.PlanChange(account,assets,[],grants,new(Gold:(long)(reward?.Gold??0)-(reward?.Cost??0)),
-            LocalDungeonSettlementRules.PaidCardReceipt(run,result));
-        var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,account.Selected!,planned,token);
+        var cardLuck=LocalDungeonCardLuckRules.Claim(account.Selected!,reward?.Luck,reward?.Items??[],luck);
+        var receipt=LocalDungeonSettlementRules.PaidCardReceipt(run,result,cardLuck.Proof);
+        ImmutableArray<LocalSpecialAsset> specialGrants=default;var cardCharacter=cardLuck.Character;
+        if(reward is not null)cardCharacter=LocalDungeonCardArtifactRules.Grant(cardCharacter,reward,out specialGrants);
+        if(!specialGrants.IsDefault)receipt=receipt with {SpecialGrants=specialGrants};
+        var planned=LocalAssetMutations.PlanChange(account,assets,[],grants,new(Gold:(long)(reward?.Gold??0)-(reward?.Cost??0)),receipt);
+        var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,cardCharacter,planned,token);
         try
         {
-            LocalPreparedGameplayProof.Validate(write,account,assets,account.Selected!,planned);
+            LocalPreparedGameplayProof.Validate(write,account,assets,cardCharacter,planned);
             if(!LocalDungeonSettlementRules.HasPaidCardClaim(write.ProposedAssets,run,result))
                 throw new InvalidDataException("Prepared paid-card transaction omitted its complete committed grant receipt");
             var success=Success(write.ProposedAccount,write.ProposedAssets);
@@ -857,8 +1081,11 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         if(result.FreeCardReward is not {} reward)return Success(account,assets);
         // Automatic [00] and manual [00,00] name the same member's entitlement.
         // The clicked visual card is retained by the client and is not on the wire.
-        var receipt=LocalDungeonSettlementRules.FreeCardReceipt(run,reward,result.SpecialReward);
         if(LocalDungeonSettlementRules.HasFreeCardClaim(assets,run,result))return Success(account,assets);
+        var cardLuck=LocalDungeonCardLuckRules.Claim(account.Selected!,reward.Luck,reward.Items,luck);
+        var receipt=LocalDungeonSettlementRules.FreeCardReceipt(run,reward,result.SpecialReward,result.CompletionReward,cardLuck.Proof);
+        var cardCharacter=LocalDungeonCardArtifactRules.Grant(cardLuck.Character,reward,out var artifactGrants);
+        if(!artifactGrants.IsDefault)receipt=receipt with {SpecialGrants=artifactGrants};
         if(result.SpecialReward is {} special)
         {
             LocalDungeonSpecialRewardRules.Validate(special);
@@ -869,14 +1096,21 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             if(special.Ordinal==0?used<special.Limit:used!=special.Ordinal-1)
                 throw new InvalidDataException("Special-card daily qualification changed since the frozen clear");
         }
-        var planned=LocalAssetMutations.PlanChange(account,assets,[],LocalDungeonSpecialRewardRules.Grants(result.SpecialReward),new(Gold:reward.Gold),receipt);
+        LocalDungeonSettlementRules.ValidateFreePlan(reward);
+        var grants=reward.Items.IsDefaultOrEmpty?ImmutableArray<LocalAssetGrant>.Empty:reward.Items.Select(item=>
+            new LocalAssetGrant(item.Template,item.Count,item.Attributes,item.Raw119,item.Detail)).ToImmutableArray();
+        grants=grants.AddRange(LocalDungeonSpecialRewardRules.Grants(result.SpecialReward))
+            .AddRange(LocalDungeonCompletionRewardRules.Grants(result.CompletionReward));
+        var planned=LocalAssetMutations.PlanChange(account,assets,[],grants,new(Gold:reward.Gold),receipt);
         if(result.SpecialReward is {Ordinal:>0} grantedSpecial)
             planned=LocalAssetMutations.PlanChange(account,planned,[],[],new(),
                 receipt with {Key=LocalDungeonSpecialRewardRules.Key(grantedSpecial.Day,grantedSpecial.Ordinal,LocalDungeonSpecialRewardRules.Dungeon(grantedSpecial))});
-        var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,account.Selected!,planned,token);
+        var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,cardCharacter,planned,token);
         try
         {
-            LocalPreparedGameplayProof.Validate(write,account,assets,account.Selected!,planned);
+            LocalPreparedGameplayProof.Validate(write,account,assets,cardCharacter,planned);
+            if(!LocalDungeonSettlementRules.HasFreeCardClaim(write.ProposedAssets,run,result))
+                throw new InvalidDataException("Prepared free-card transaction omitted its frozen entitlement");
             var success=Success(write.ProposedAccount,write.ProposedAssets);
             var failure=new CommandEffect("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(
                 LocalDungeonSettlementStatus.PersistenceFailure,account,run,state,Reason:"Free-card claim rolled back"));
@@ -959,19 +1193,20 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         var durable=await entryStore.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);
         if(durable.Selected?.Id!=account.Selected?.Id||durable.Selected?.Revision!=account.Selected?.Revision)throw new LocalEntryLeaseException();
         var before=await assetsStore.ReadAssetsAsync(account,token);
-        ushort boss=LocalRubyCurse.Supported(run.Definition!.Id)?LocalRubyCurse.RequireClear(account,before,run):LocalWisdomRules.RequireClear(account,before,run);
+        ushort boss=LocalRubyCurse.Supported(run.Definition?.Id??0)
+            ?LocalRubyCurse.RequireClear(account,before,run):LocalWisdomRules.RequireClear(account,before,run);
         if(command.Option==0&&LocalProgressionRules.RefreshFatigue(account.Selected!.Gameplay.Progression,_time.GetUtcNow()).Fatigue==0)
-            return Reject("No fatigue available for a Wisdom retry");
+            return Reject("No fatigue available for a special dungeon retry");
         if(command.Action==2)return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(
             LocalDungeonSettlementStatus.ChoicePreview,account,run,old,before));
         // This is an exit projection, never a fabricated result/card receipt.
         var state=new LocalDungeonSettlementState(run.Owner,run.Epoch,run.CharacterId,run.RunId,boss)
-            {ExitOption=command.Option,ExitBody=Convert.ToBase64String(command.CompleteBody.AsSpan()),ExitDungeon=run.Definition.Id,ExitGate=run.Gate};
+            {ExitOption=command.Option,ExitBody=Convert.ToBase64String(command.CompleteBody.AsSpan()),ExitDungeon=run.Definition!.Id,ExitGate=run.Gate};
         var inner=await next.ExecuteAsync(new LocalDungeonReturnCommand(),context,token);
         CommandEffect Project(CommandEffect effect)
         {
             if(effect.Outcome is not LocalRevivalOutcome returned||returned.Result!=LocalRevivalStatus.Returned)
-                return Reject("The Wisdom town return did not commit");
+                return Reject("The special dungeon town return did not commit");
             if(command.Option is 0 or 1)returned=returned with {Recovery=null};
             return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.Exited,
                 returned.Account,returned.Run,state,returned.Assets,Apply:true){Return=returned});

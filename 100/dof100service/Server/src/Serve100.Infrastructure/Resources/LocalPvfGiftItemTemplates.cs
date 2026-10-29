@@ -8,7 +8,7 @@ namespace Serve100.Infrastructure.Resources;
 public static class LocalPvfGiftItemTemplates
 {
     public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash,IReadOnlyList<LocalItemRequirementToken>? tokens=null,
-        bool battlePassSource=false)
+        bool battlePassSource=false,bool monsterTemplateSource=false)
     {
         if(!equipment && id is 0 or 1 or 2)
             throw new InvalidDataException("Gift virtual balance requires its wallet owner, not an ordinary inventory instance");
@@ -17,6 +17,9 @@ public static class LocalPvfGiftItemTemplates
         if(!equipment&&(LocalPvfItemTemplates.IsOculusMonsterCard(id)||LocalPvfItemTemplates.IsRubyMonsterCard(id)))
             return LocalPvfItemTemplates.Parse(id,false,definition,hash,tokens);
         var script=new GiftResourceScript(definition);
+        bool experienceBook=!equipment&&LocalExperienceBookResources.RequireMetadata(id,script);
+        bool questRuneSource=!equipment&&LocalQuestRewardItems.RuneBoxSource(id,script);
+        bool monsterSource=!equipment&&monsterTemplateSource&&LocalPvfMonsterSourceAcquisition.Matches(script);
         bool avatarSource=!equipment&&LocalPvfAvatarSourceAcquisition.RequireMetadata(script);
         bool actionSource=!equipment&&LocalPvfActionSourceAcquisition.RequireMetadata(script);
         bool plainUnlimited=!equipment&&LocalPvfAvatarSourceAcquisition.PlainUnlimited(script);
@@ -25,14 +28,16 @@ public static class LocalPvfGiftItemTemplates
         bool passReward=!equipment&&battlePassSource&&LocalPvfBattlePassRewardAcquisition.Matches(script);
         bool reinforcementTicket=!equipment&&script.Section("stackable type")=="`[etc]` 1"
             &&(script.Fields.Any(f=>f.Name=="equipment reinforcement ticket")||script.Fields.Any(f=>f.Name=="equipment amplify reinforcement ticket"));
-        if(reinforcementTicket)
+        if(reinforcementTicket&&!monsterSource)
         {
             var tickets=script.Fields.Where(f=>f.Name is "equipment reinforcement ticket" or "equipment amplify reinforcement ticket").ToArray();
             // The 50/90-percent monthly rewards acquire the same intact ordinary
             // ticket as the 100-percent family. Its use probability is resource data,
             // not a grant-time roll or an equipment attribute.
             if(tickets.Length!=1||!Regex.IsMatch(tickets[0].Value,@"^(7|10|11|12|13)\s+(50|90|100)\s+`fixed`\s+-1$",RegexOptions.CultureInvariant)
-                ||script.Section("stack limit") is not ("" or "1")||script.Fields.Any(f=>f.Name=="action type"))
+                ||script.Section("stack limit") is {Length:>0} stackLimit
+                    &&(!uint.TryParse(stackLimit,NumberStyles.None,CultureInfo.InvariantCulture,out uint maximum)||maximum==0)
+                ||script.Fields.Any(f=>f.Name=="action type"))
                 throw new InvalidDataException("Reinforcement ticket acquisition metadata is outside the verified intact source family");
         }
         if(questTicket)LocalQuestTicketResources.Parse(id,definition,hash);
@@ -54,20 +59,22 @@ public static class LocalPvfGiftItemTemplates
         }
         catch(InvalidDataException) when(equipment || tokens is null && !LocalPvfItemTemplates.HasQualificationField(definition)){/* Only previously unsupported intact gift items enter the fallback. */}
         bool emblem=script.Section("stackable type")=="`[avatar emblem]` 0";
-        if(emblem)
-        {
-            string target=script.Section("avatar emblem target type");
-            var sockets=Regex.Matches(target,@"`\[([ABCDSM]) socket\]`",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
-            if(sockets.Count is <1 or >6||sockets.Select(x=>x.Value).Distinct().Count()!=sockets.Count
-                ||Regex.Replace(target,@"`\[([ABCDSM]) socket\]`", "",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)).Trim().Length!=0)
-                throw new InvalidDataException("Gift emblem socket target is unsupported");
-        }
+        // Matched N9 resource parsing consumes each token and ORs its socket mask
+        // at052EBF20..052EBF50; multi-color emblems declare several targets.
+        // These are resource permissions, not per-instance acquisition detail.
+        var emblemTargets=script.Fields.Where(field=>field.Name=="avatar emblem target type").ToArray();
+        if(emblem && (emblemTargets.Length==0||emblemTargets.Any(field=>!Regex.IsMatch(field.Value,
+            @"^`\[[ABCDSM] socket\]`(?:\s+`\[[ABCDSM] socket\]`)*$",RegexOptions.CultureInvariant))))
+            throw new InvalidDataException("Gift emblem socket target is unsupported");
         string tradeLimit=script.Section("trade limit");
         string stackableType=script.Section("stackable type");bool feed=stackableType=="`[feed]` 1";
-        bool monsterCard=!equipment&&stackableType=="`[material expert job]` 1";
+        bool upgradeBuff=!equipment&&stackableType is "`[item upgrad buff usual upgrade]` 1000" or "`[item upgrad buff amplify upgrade]` 1000";
+        if(upgradeBuff)RequireUpgradeBuffSource(script,stackableType);
+        bool monsterCard=!equipment&&stackableType=="`[material expert job]` 1"
+            &&script.Section("item category")=="`monster card`";
         if(monsterCard)RequireFreshMonsterCard(script);
         // These intact ordinary reward sources occur in the Battle Pass reward table.
-        bool lotterySource=!equipment&&stackableType=="`[upgradable legacy]` 1";
+        bool lotterySource=!equipment&&(battlePassSource||monsterSource)&&stackableType=="`[upgradable legacy]` 1";
         // Their use effects remain outside this acquisition path.
         // Matched action29/275 sources use039E9EC0 -> ordinary03B038E0 independently of Battle Pass; use has its own owner.
         bool keyedRandomBox=!equipment&&stackableType=="`[random upgradable legacy]` 1"&&script.Section("action type")=="`[randombox]` 1";
@@ -93,6 +100,7 @@ public static class LocalPvfGiftItemTemplates
                 && field.Name!="expiration date" && field.Name is not ("avatar" or "creature" or "special avatar"
                     or "avatar package preview info" or "avatar booster preview" or "trade limit max" or "daily delete item" or "weekly delete item" or "fatiguetime monthly delete")
                 && !(emblem && field.Name=="avatar emblem target type")
+                && !(monsterSource&&field.Name=="maintain socket stat")
                 && !(avatarSource && field.Name is "avatar gift type" or "avatar select ability change" or "use only with period avatar")
                 && !((feed||creatureConsumable) && field.Name=="creature minimum level")
                 && !(field.Name=="trade limit" && accountAfterFirstTrade))
@@ -131,7 +139,7 @@ public static class LocalPvfGiftItemTemplates
         {
             // Native kind45 carries its coupon group in the resource, but acquires
             // through ordinary03B038E0. The selection is a C64 row, not item detail.
-            string type=couponSource?"`[coupon]` 0":stackableType;
+            string type=couponSource?"`[coupon]` 0":upgradeBuff?"`[waste]` 0":stackableType;
             // AF044 kind1/subtype2 takes 039E85AF..85C8 ->03B038E0; it is an intact ordinary material.
             bool ordinaryMaterial=stackableType=="`[material]` 2"
                 ||stackableType=="`[material]` 4"&&!LocalSharedMaterialRules.TrySlot(id,out _);
@@ -141,35 +149,54 @@ public static class LocalPvfGiftItemTemplates
             // Kind68(compass) is deliberately excluded: its container getter returns48.
             bool intactOrdinary=stackableType is "`[disguise]` 0" or "`[gold kaleido]` 0" or "`[upgrade limit cube]` 0"
                 ||stackableType=="`[material]` 4"&&ordinaryMaterial;
-            if(intactOrdinary&&(script.Section("minimum level")!="1"||script.Section("usable job")!="`[all]`"))
+            if(intactOrdinary&&!monsterTemplateSource&&(script.Section("minimum level")!="1"||script.Section("usable job")!="`[all]`"))
                 throw new InvalidDataException("Intact gift source is outside its verified ordinary acquisition qualifications");
-            var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|2|4|6)$");
+            var match=Regex.Match(type,monsterTemplateSource?@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|5|6|8|10)$":@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|6)$");
             if(!match.Success)throw new InvalidDataException("Gift acquisition stackable subtype is unsupported");
+            bool throwable=match.Groups[1].Value=="throw"&&match.Groups[2].Value is "1" or "2" or "3";
             bool recovery=match.Groups[1].Value=="waste"&&match.Groups[2].Value is "1" or "4"
                 &&LocalPvfItemTemplates.BasicRecoveryPotion(definition);
+            // Old .mob item declarations still reference ordinary material,
+            // profession-material and consumable source classes. Acquire their
+            // intact standard core only; do not claim their use effects work.
+            // Material8 includes ordinary seal/cube resources. N9 stores the
+            // material class separately from that parameter and constructs it
+            // through035B53A0 -> ordinary03B038E0. Epic-piece identity belongs
+            // to epicpieceinfo.etc, not the material subtype number.
+            bool monsterOrdinary=monsterTemplateSource&&(match.Groups[1].Value switch
+            {
+                "material"=>match.Groups[2].Value is "2" or "3" or "4" or "8" or "10",
+                "material expert job"=>match.Groups[2].Value=="1",
+                "waste"=>match.Groups[2].Value is "1" or "3" or "4" or "5",
+                _=>false
+            });
             if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed" or "recipe")
-                && !ordinaryMaterial&&!creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket&&!monsterCard
+                && !experienceBook&&!ordinaryMaterial&&!creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket&&!monsterCard&&!monsterSource
                 && !(match.Groups[2].Value=="1"&&match.Groups[1].Value=="waste"&&LocalPvfPotionCatalog.IsOculusStat(id))
                 && !((questTicket||levelTicket)&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(actionSource&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(passReward&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
-                && !(match.Groups[2].Value=="6" && match.Groups[1].Value=="booster selection")&&!recovery)
+                && !(match.Groups[2].Value=="6" && match.Groups[1].Value=="booster selection")&&!recovery&&!throwable&&!monsterOrdinary)
                 throw new InvalidDataException("Gift acquisition stackable subtype requires an unsupported item owner");
             string storageType=match.Groups[1].Value switch
             {
                 "material"=>"material","quest"=>"quest","material expert job"=>"material expert job","avatar emblem" when emblem=>"waste","feed" when feed=>"waste",
-                // Matching Client100 ordinary-item acquisition maps recipe to kind2,
-                // the same main-bag65..120 storage owner as waste. This grants the
-                // intact recipe; it does not execute its crafting/use effects.
-                "recipe" when match.Groups[2].Value=="1"=>"waste",
+                // AF044 recipe/throw sources share039E85EF ->04097CD0;
+                // the parser stores the recipe class independently of its0/1 parameter,
+                // which only calls ordinary03B038E0 and replaces the vtable.
+                // Acquire the intact source in65..120; do not run its use effect.
+                "recipe" when match.Groups[2].Value=="1"||monsterTemplateSource&&match.Groups[2].Value=="0"=>"waste",
+                "throw" when throwable=>"waste",
                 "creature" when creatureConsumable=>"waste",
                 "upgradable legacy" when lotterySource=>"waste",
                 "random upgradable legacy" when keyedRandomBox=>"waste",
                 "lucky box" when ancientLuckyBox=>"waste",
                 "coupon" when couponSource=>"waste",
                 "disguise" or "gold kaleido" or "upgrade limit cube" when intactOrdinary=>"waste",
+                // Native kind12 shares the ordinary source core; rendering is a later use operation.
+                "only effect" when monsterSource=>"waste",
                 // AF044 legacy kind7 and etc kind11 use ordinary03B038E0 storage.
-                "legacy" when passReward=>"waste",
+                "legacy" when passReward||questRuneSource=>"waste",
                 // Native kinds33/18 use the same ordinary constructor with no selected use target.
                 "avatar gift" when avatarSource=>"waste","unlimited waste" when plainUnlimited=>"waste",
                 "waste" or "etc" or "expert town potion" or "booster selection" or "booster"
@@ -212,6 +239,24 @@ public static class LocalPvfGiftItemTemplates
     }
 
     private static string Default(string value,string fallback)=>value.Length==0?fallback:value;
+    private static void RequireUpgradeBuffSource(GiftResourceScript script,string type)
+    {
+        // These are intact stackable reward sources. The 1000 argument belongs
+        // to their use effect, not a special inventory/detail subtype. Acquiring
+        // one neither activates the effect nor changes equipment probabilities.
+        string group=type=="`[item upgrad buff usual upgrade]` 1000"?"351":"352";
+        if(script.Section("usable job")!="`[all]`"||script.Section("minimum level") is not ("" or "1")
+            ||script.Section("cool time")!="1800000"||script.Section("cooltime group")!=group
+            ||script.Section("cooltime maintenance")!="1 1 1"||script.Section("effect maintenance")!="1 1 1 0"
+            ||script.Section("stat change duration")!="1800000 `myself`"
+            ||script.Section("action usable place")!="`[village]` `[seria room]`"
+            ||script.Fields.Any(f=>f.Name is not ("name" or "explain" or "flavor text" or "grade" or "rarity"
+                or "usable job" or "/usable job" or "attach type" or "minimum level" or "cool time" or "cooltime group"
+                or "icon" or "field image" or "stackable type" or "item group name" or "move wav" or "expiration date"
+                or "stack limit" or "expert type" or "cooltime maintenance" or "effect maintenance" or "stat change duration"
+                or "action usable place" or "/action usable place")))
+            throw new InvalidDataException("Upgrade buff reward is outside its verified intact source family");
+    }
     private static void RequireFreshMonsterCard(GiftResourceScript script)
     {
         // AF044 material-expert kind2/subtype1 ->04095550 ->03B038E0 and the common

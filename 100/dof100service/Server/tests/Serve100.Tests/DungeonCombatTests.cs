@@ -26,6 +26,7 @@ internal static partial class DungeonCombatTests
         yield return("Dungeon Golem AIC2012 ordinary death retains companion transaction rollback and replay boundaries",()=>DeathTransaction(1,true,false,new(2012,23,5,1)));
         yield return("Dungeon Golem AIC6114 boss death retains companion transaction rollback and replay boundaries",()=>DeathTransaction(1,true,true,new(6114,23,5,0)));
         yield return("Dungeon passive770 collision reserves distinct monster identities and opens the next room once",()=>DeathTransaction(1,boss:false,passiveCollision:true));
+        yield return("Dungeon enemy-only death from another room removes the last blocking spawn without rewards",EnemyOnlyRoomDeath);
     }
     private const string Dungeon="""
         [basis level]
@@ -75,6 +76,17 @@ internal static partial class DungeonCombatTests
         Check.True(dummyBoss.Dummy);Check.Equal((byte)3,dummyBoss.Type);Check.True(dummyBoss.BlocksRoom);
         Check.Throws<InvalidDataException>(()=>LocalDungeonCatalog.ParseDefinition(3,Dungeon,
             id=>id==102?Map.Replace("`[normal]` `[boss]`","`[fixed]` `[dummy]`",StringComparison.Ordinal):"",id=>true));
+        Check.True(definition.SelectableDifficulties.IsEmpty);
+        var flagged=LocalDungeonCatalog.ParseDefinition(3,Dungeon+"\n[difficulty level]\n1 1 1 1 0\n",id=>id==102?Map:"",id=>true)!;
+        Check.True(flagged.SelectableDifficulties.SequenceEqual(new byte[]{0,1,2,3}));
+        Check.Equal((byte)0,flagged.SelectDifficulty(0)!.Difficulty);
+        Check.Equal((byte)3,flagged.SelectDifficulty(3)!.Difficulty);
+        Check.True(flagged.SelectDifficulty(3)!.StoryExperience is null);
+        Check.True(flagged.SelectDifficulty(4) is null);
+        var frozenQuest=flagged with {QuestConnections=ImmutableHashSet.Create((ushort)3145)};
+        Check.True(frozenQuest.SelectDifficulty(3) is null);
+        Check.Throws<InvalidDataException>(()=>LocalDungeonCatalog.ParseDefinition(3,Dungeon+"\n[difficulty level]\n1 1 0\n",id=>id==102?Map:"",id=>true));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonCatalog.ParseDefinition(3,Dungeon+"\n[difficulty level]\n1 1 2 1 0\n",id=>id==102?Map:"",id=>true));
         var same=LocalDungeonCatalog.ParseDefinition(3,Dungeon,id=>id==102?Map:"",id=>true)!;
         Check.Equal(definition.ResourceHash,same.ResourceHash);
         var changed=LocalDungeonCatalog.ParseDefinition(3,Dungeon,id=>id==102?Map.Replace("\r\n","\n",StringComparison.Ordinal).Replace("1 0\n","1 1\n",StringComparison.Ordinal):"",id=>true)!;

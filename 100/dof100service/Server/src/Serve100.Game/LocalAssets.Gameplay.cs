@@ -35,15 +35,15 @@ public static partial class LocalAssetsRules
         =>LocalAssetMutations.Consume(account,before,debits);
     public static LocalAssetsSnapshot PlanChange(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         ImmutableArray<LocalAssetDebit> debits,ImmutableArray<LocalAssetGrant> grants,LocalWalletChange wallet,
-        LocalRewardReceipt? receipt=null,LocalCharacter? nextCharacter=null)
-        =>LocalAssetMutations.PlanChange(account,before,debits,grants,wallet,receipt,nextCharacter);
+        LocalRewardReceipt? receipt=null,LocalCharacter? nextCharacter=null,bool preferQuickSlots=true)
+        =>LocalAssetMutations.PlanChange(account,before,debits,grants,wallet,receipt,nextCharacter,preferQuickSlots);
 
     public static (LocalAssetsSnapshot Next,LocalAssetMoveResult Result) PlanContainerMove(LocalAccountSnapshot account,
         LocalAssetsSnapshot before,LocalAssetMove request,bool allowPremium=true)
     {
         Validate(before,account);
         if(request.ActorIndex!=uint.MaxValue || request.State0!=0 || request.State1!=0
-            || request.SourceList is not (0 or 2 or 3 or 7 or 12) || request.DestinationList is not (0 or 2 or 3 or 7 or 12)
+            || request.SourceList is not (0 or 2 or 3 or 7 or 12 or 38) || request.DestinationList is not (0 or 2 or 3 or 7 or 12 or 38)
             || request.SourceList==request.DestinationList && request.SourceSlot==request.DestinationSlot)
             throw new InvalidDataException("Unsupported inventory/container move fields");
         var rows=LocalItemRules.All(before).ToList();
@@ -54,8 +54,8 @@ public static partial class LocalAssetsRules
         {
             if(source is null || request.DestinationList==3 || request.DestinationTemplate!=0)
                 throw new InvalidDataException("Automatic container destination is invalid");
-            int first=request.DestinationList is 0 or 7?source.Template.FirstBagSlot:0;
-            int last=request.DestinationList is 0 or 7?LocalItemRules.BagLastSlot(source.Template,before):(request.DestinationList==2?before.PersonalCargoCapacity:before.AccountCargoCapacity)-1;
+            int first=request.DestinationList is 0 or 7 or 38?LocalItemRules.BagFirstSlot(source.Template):0;
+            int last=request.DestinationList is 0 or 7 or 38?LocalItemRules.BagLastSlot(source.Template,before):(request.DestinationList==2?before.PersonalCargoCapacity:before.AccountCargoCapacity)-1;
             if(last<first)throw new InvalidDataException("Destination container has no capacity");
             var merge=request.Count>0?rows.Where(x=>x.Location==request.DestinationList
                 && (x.Slot>=first && x.Slot<=last || request.SourceList is 2 or 12 && request.DestinationList==0
@@ -97,9 +97,10 @@ public static partial class LocalAssetsRules
         void Position(LocalItemAsset row,byte list,ushort slot)
         {
             var moved=row with {Location=list,Slot=slot};
-            if(!LocalItemRules.Position(moved,before) || list==0 && !LocalSharedMaterialRules.IsShared(moved) && slot>LocalItemRules.BagLastSlot(moved,before)
-                || list==3 && (!LocalPremiumRules.AllowsLevel(account,row.Template.MinimumLevel,LocalPremiumRules.Eligible(row.Template),DateTimeOffset.FromUnixTimeSeconds(now),allowPremium)
-                || (row.Template.UsableJobs&(1<<account.Selected!.Job))==0
+            if(!LocalItemRules.Position(moved,before) || list==0&&LocalMedalInventory.IsMedal(row.Template)
+                || list==0 && !LocalSharedMaterialRules.IsShared(moved) && slot>LocalItemRules.BagLastSlot(moved,before)
+                || list==3 && (row.Attributes.HasUnidentifiedAmplification||account.Selected!.Level<row.Template.MinimumLevel
+                || (row.Template.UsableJobs&(1<<account.Selected.Job))==0
                 || row.Template.Kind==LocalItemKind.Weapon && !row.Template.WeaponQualification.Allows(account.Selected.Job,account.Selected.Gameplay.Skills)
                 || slot==LocalOffhandWeaponRules.Slot&&!LocalOffhandWeaponRules.Allows(account.Selected!,row.Template)
                 || !LocalQuestRewardWeapons.CanEquip(row.Template.TemplateId,account.Selected)))throw new InvalidDataException("Asset does not fit destination category, capacity or wearer");
@@ -113,7 +114,7 @@ public static partial class LocalAssetsRules
             if(source is not null)rows[rows.IndexOf(source)]=source with {Location=request.DestinationList,Slot=destination};
             if(target is not null)rows[rows.IndexOf(target)]=target with {Location=request.SourceList,Slot=request.SourceSlot};
         }
-        else if(source is null && target is not null && request.SourceList==0 && request.DestinationList==3
+        else if(source is null && target is not null && request.SourceList==LocalItemRules.BagLocation(target.Template) && request.DestinationList==3
             && count==1 && LocalItemRules.WearSlot(target))
         {
             // Native ordinary unequip puts the empty bag slot first and the worn

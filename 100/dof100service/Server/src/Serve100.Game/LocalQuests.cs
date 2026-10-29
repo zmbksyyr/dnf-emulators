@@ -13,6 +13,7 @@ public sealed record LocalQuestDungeonEvent(string Key,int Dungeon,LocalQuestDun
 public sealed record LocalQuestTarget(int Job,int Grow,int Awakening)
 {public bool Matches(LocalCharacter c)=> (Job<0||Job==c.Job)&&(Grow<0||Grow==(c.Gameplay.Progression.GrowType&15))&&(Awakening<0||Awakening==(c.Gameplay.Progression.GrowType>>4));}
 public sealed record LocalQuestItemRequirement(uint Template,uint Count);
+public sealed record LocalQuestDungeonRequirement(int Dungeon,int MinimumDifficulty);
 public sealed record LocalQuestRewardRow(LocalQuestItemRequirement Item,int Job=-1,int Grow=-1);
 public sealed record LocalQuestAwakening(int Job,int Grow,byte Stage=1);
 public sealed record LocalQuestNpcRangeTarget(uint NpcId,ushort Town,ushort Area,ushort X,ushort Y,string ResourceHash)
@@ -33,11 +34,14 @@ public sealed record LocalQuestDefinition(ushort Id,LocalQuestKind Kind,int Subt
     public LocalQuestChildRangeBinding? ChildRangeBinding {get;init;}
     public bool CanAbandon {get;init;}=true;
     public ImmutableArray<LocalQuestDropRule> DropRules {get;init;}=[];
+    public ImmutableArray<LocalQuestItemRequirement> AcceptItems {get;init;}=[];
     public int AdvancementChain {get;init;}
     public ImmutableArray<LocalSkillQuestEffect> SkillEffects {get;init;}=[];
     public ImmutableArray<ushort> CascadeClear {get;init;}=[];
     public ImmutableArray<LocalQuestRewardRow> RewardRows {get;init;}=[];
+    public ImmutableArray<LocalQuestRewardRow> SelectionRewardRows {get;init;}=[];
     public ImmutableArray<int> DestinationDungeons {get;init;}=[];
+    public ImmutableArray<LocalQuestDungeonRequirement> DestinationRequirements {get;init;}=[];
     public LocalQuestNpcRangeTarget? NpcRangeTarget {get;init;}
     public LocalQuestTownCinematicTarget? TownCinematicTarget {get;init;}
     public LocalQuestDungeonCinematicTarget? DungeonCinematicTarget {get;init;}
@@ -71,6 +75,8 @@ public sealed record LocalQuestCompletionReceipt(ushort QuestId,string Objective
     public uint GoldAward { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public uint DiscardedGoldAward { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public long DailyDay {get;init;}
 }
 
 public static class LocalQuestsRules
@@ -202,7 +208,9 @@ public static class LocalQuestsRules
         }
         if(q.Kind==LocalQuestKind.Cinematic&&q.DungeonCinematicTarget is not null)
             return LocalQuestCinematic.Trigger(c,assets,q,trigger,run,account,hasExplicitTrigger);
-        if(trigger==0x10)
+        // 0x10 回调目前用于被动目标确认；SeekAndMeetNpc/MeetNpc 的 0x10 是 NPC 交付/见面确认，
+        // 交给后面的任务分支处理，不能落到“城镇被动确认”规则。
+        if(trigger==0x10&&q.Kind is not (LocalQuestKind.SeekAndMeetNpc or LocalQuestKind.MeetNpc))
         {
             if(run is null)
             {
@@ -222,6 +230,10 @@ public static class LocalQuestsRules
             if(trigger!=0||account is null)throw new InvalidDataException("Unsupported completed parent callback");
             RequireCompletedTownTerminal(c,assets,q,catalog,account);return c;
         }
+        // 副本内被动的每次摧毁，客户端会额外发 trigger=0x40 的确认回调。
+        // 进度只由被动事件owner按目标码写入，这里只确认、不写任何进度。
+        if(trigger==0x40&&run is not null&&q.Kind==LocalQuestKind.HuntEnemy&&IsOrderedPassiveFirstChild(q,catalog))
+            return c;
         if(IsDungeonObjective(q)||run is not null&&q.Kind==LocalQuestKind.QuestClear)
         {
             if(trigger!=0)throw new InvalidDataException("Unsupported completed dungeon quest callback");
@@ -246,7 +258,7 @@ public static class LocalQuestsRules
             if(active.NpcMet&&active.Remaining[0]==0)return c;
             active=active with {Remaining=[0],NpcMet=true};
         }
-        else if(q.Kind==LocalQuestKind.SeekAndMeetNpc&&trigger is 0 or 0x20)
+        else if(q.Kind==LocalQuestKind.SeekAndMeetNpc&&trigger is 0 or 0x10 or 0x20)
         {
             if(Requirements(q.Materials).Any(r=>Held(assets).GetValueOrDefault(r.Key)<r.Value))throw new InvalidDataException("NPC hand-in materials are missing");
             if(active.NpcMet)return c;
@@ -270,12 +282,20 @@ public static class LocalQuestsRules
         // Mainline collection progress is the authoritative inventory, not a
         // synthetic kill counter. Every hand-in material must have a frozen
         // drop source in this dungeon; NPC hand-ins retain their town contract.
-        if(q.Kind==LocalQuestKind.Seeking&&q.Grade=="epic"&&q.Parent==0&&q.AwakeningAward is null
+        if(q.Kind==LocalQuestKind.Seeking&&(q.Grade is "epic" or "side" or "mission" or "achievement" or "daily mission")&&q.AwakeningAward is null
             &&!q.Materials.IsEmpty&&!q.DropRules.IsDefaultOrEmpty&&run.Definition is {} collection
-            &&(q.DestinationDungeons.IsEmpty||q.DestinationDungeons.Contains(checked((int)collection.Id)))
-            &&q.Materials.All(material=>q.DropRules.Any(row=>row.Template==material.Template
-                &&(row.Dungeon==-1||row.Dungeon==collection.Id)&&(row.Difficulty==-1||row.Difficulty==collection.Difficulty))))return;
-        if(!(IsDungeonObjective(q)||q.Kind==LocalQuestKind.QuestClear)||!q.Materials.IsEmpty||run.Definition is not {} definition)
+            &&LocalQuestDrops.BelongsToDungeon(q,collection.Id,collection.Difficulty)
+            &&q.Materials.All(material=>q.AcceptItems.Any(item=>item.Template==material.Template&&item.Count>=material.Count)
+                ||q.DropRules.Any(row=>row.Template==material.Template
+                    &&(row.Dungeon==-1||row.Dungeon==collection.Id)&&LocalQuestDrops.MeetsDifficulty(row.Difficulty,collection.Difficulty))))return;
+        if(run.Definition is not {} definition)throw new InvalidDataException("Only server-owned dungeon objectives without hand-in materials can be claimed in a dungeon");
+        // 副本内剧情NPC交材料任务(如3634「民兵队长贺加斯」，副本71 maze2 由地图
+        // 脚本放置的NPC)：NPC不在spawn列表，客户端以 op33 trigger=0x20 交付材料。
+        // 仅接受本迷宫 QuestConnections 声明的无父史诗任务，材料仍由完成事务扣除。
+        if(q.Kind==LocalQuestKind.SeekAndMeetNpc&&q.Parent==0&&q.Grade=="epic"&&!q.Materials.IsEmpty
+            &&definition.QuestConnections.Contains(q.Id)
+            &&(q.DestinationDungeons.IsEmpty||q.DestinationDungeons.Contains(checked((int)definition.Id))))return;
+        if(!(IsDungeonObjective(q)||q.Kind==LocalQuestKind.QuestClear)||!q.Materials.IsEmpty)
             throw new InvalidDataException("Only server-owned dungeon objectives without hand-in materials can be claimed in a dungeon");
         if(q.AwakeningAward is {} awakening&&(q.Kind!=LocalQuestKind.ClearMap||awakening.Stage is not (1 or 2)
             ||q.AdvancementChain!=awakening.Stage+1||!definition.QuestConnections.Contains(q.Id)))
@@ -310,6 +330,14 @@ public static class LocalQuestsRules
         {
             RequireDungeonObjective(q,run,catalog);
             if(Remaining(c,assets,q,catalog)!=0)throw new InvalidDataException("Dungeon collection materials are not complete");
+            return;
+        }
+        // 副本内NPC交材料：材料已持有且NPC已确认(NpcMet)才允许完成；材料由
+        // 完成事务(LocalQuestsRules.Materials)扣除并写入 quest: 回执。
+        if(q.Kind==LocalQuestKind.SeekAndMeetNpc&&run is not null)
+        {
+            RequireDungeonObjective(q,run,catalog);
+            if(Remaining(c,assets,q,catalog)!=0)throw new InvalidDataException("Dungeon NPC hand-in objective is not complete");
             return;
         }
         if(q.Kind==LocalQuestKind.QuestClear&&run is not null)
@@ -390,8 +418,8 @@ public static class LocalQuestsRules
                         ||input.Dungeon is 0 or >int.MaxValue||q.Data[at]!=-1&&input.Dungeon!=q.Data[at]
                         ||!q.DestinationDungeons.Contains(checked((int)input.Dungeon))||q.Data[at+1]!=-1
                         ||input.MapId==0||input.PassiveOrdinal<0||input.Class!=1||input.Opcode!=39
-                        ||!(input.Code is >0 and <ushort.MaxValue or 80458 or 80456 or 69268)||input.ResourceHash is not {Length:64}||!input.ResourceHash.All(Uri.IsHexDigit)
-                        ||input.Code>=ushort.MaxValue&&(!standalone||LocalDungeonCombatRules.WidePassiveQuest(input.Code,input.Dungeon,input.MapId)!=q.Id)
+                        ||!(input.Code is >0 and <ushort.MaxValue or 80458 or 80456 or 69268 or 109000551)||input.ResourceHash is not {Length:64}||!input.ResourceHash.All(Uri.IsHexDigit)
+                        ||input.Code>=ushort.MaxValue&&LocalDungeonCombatRules.WidePassiveQuest(input.Code,input.Dungeon,input.MapId)!=q.Id
                         ||key!=$"dungeon-passive-death:{input.RunId:N}:{input.MazeIndex}:{input.RoomX}:{input.RoomY}:{input.Code}"
                         ||result.Actor!=input.Code||result.ExperienceAward!=0||!result.QuestChanged)
                         throw new InvalidDataException("Town passive confirmation differs from its complete permanent source");
@@ -596,12 +624,31 @@ public static class LocalQuestsRules
         LocalDungeonState? run,LocalAccountSnapshot? account,int target=0)
     {
         int at=target*5;
-        if(q.Kind!=LocalQuestKind.HuntEnemy||target<0||q.Data.Length<at+5||q.Data[at+3]!=3||run?.Definition is not {} definition||account is null
+        // kind3=被动对象；kind1=普通/战斗怪（例如93阿登高地Boss 75043由结尾电影销毁，
+        // 客户端用同一个 trigger=0x10 回调确认该hunt目标）。
+        if(q.Kind!=LocalQuestKind.HuntEnemy||target<0||q.Data.Length<at+5||q.Data[at+3] is not (1 or 3)||run?.Definition is not {} definition||account is null
             ||q.Data[at]!=-1&&q.Data[at]!=definition.Id||!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active))
-            throw new InvalidDataException("Passive callback does not name the first current dungeon hunt target");
+            throw new InvalidDataException("Dungeon hunt callback does not name the first current task target");
         ValidateActive(q,active);
         if(active.Remaining[target]!=0)throw new InvalidDataException("Passive hunt target is not complete");
         uint code=checked((uint)q.Data[at+2]);
+        if(q.Data[at+3]==1)
+        {
+            // 普通目标：进度必须已由击杀owner提交；这里只核对当前run确有该spawn的
+            // 永久死亡收据（正常击杀或冻结电影销毁均可），不写新的进度事实。
+            foreach(var room in LocalDungeonNavigation.OrderedRooms(definition))
+            {
+                ushort first=LocalDungeonNavigation.ActorBase(run with {Room=room});
+                for(int i=0;i<room.Monsters.Length;i++)
+                {
+                    if(room.Monsters[i].Code!=code)continue;
+                    ushort actor=checked((ushort)(first+i));
+                    if(!run.DeadActors.Contains(actor))continue;
+                    if(LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,actor) is not null)return;
+                }
+            }
+            throw new InvalidDataException("Hunt confirmation has no committed current-run death");
+        }
         foreach(var room in LocalDungeonNavigation.OrderedRooms(definition).Where(room=>room.PassiveObjectCodes.Contains(code)))
         {
             string key=LocalDungeonCombatRules.PassiveKey(run,room,code);
@@ -706,25 +753,46 @@ public static class LocalQuestsRules
                 for(int i=0;i<next.Length;i++)
                 {
                     var row=q.Data.AsSpan(i*stride,stride);int code=row[2],kind=q.Kind==LocalQuestKind.HuntEnemy?row[3]:1;
-                    if((row[0]==-1||row[0]==evidence.Dungeon)&&(row[1]==-1||row[1]==evidence.Difficulty)&&(code>0&&code==evidence.MonsterCode||q.Kind==LocalQuestKind.HuntMonster&&code==-5&&evidence.MonsterKind==1&&evidence.MonsterCode>0)&&kind==evidence.MonsterKind&&next[i]>0){next[i]--;changed=true;}
+                    // The row names the minimum difficulty ("勇士级以上"); a harder clear
+                    // also satisfies it. Exact equality dropped 王者/地狱 kills.
+                    if((row[0]==-1||row[0]==evidence.Dungeon)&&(row[1]==-1||row[1]<=evidence.Difficulty)&&(code>0&&code==evidence.MonsterCode||q.Kind==LocalQuestKind.HuntMonster&&code==-5&&evidence.MonsterKind==1&&evidence.MonsterCode>0)&&kind==evidence.MonsterKind&&next[i]>0){next[i]--;changed=true;}
                 }
             }
             // [clear map] names a room map, whereas hunt/clear-condition rows
             // name a dungeon. Only a server-confirmed cleared room owns it.
             else if(q.Kind==LocalQuestKind.ClearMap&&evidence.Kind==LocalQuestDungeonEventKind.RoomCleared&&q.Data[0]==evidence.MapId
                 &&(q.DestinationDungeons.IsEmpty||q.DestinationDungeons.Contains(evidence.Dungeon))&&next[0]>0){next[0]=0;changed=true;}
-            else if(q.Kind==LocalQuestKind.ClearCondition&&q.Data[0]==evidence.Dungeon&&(q.Data[1]==-1||q.Data[1]==evidence.Difficulty)&&next[0]>0
+            else if(q.Kind==LocalQuestKind.ClearCondition&&q.Data[0]==evidence.Dungeon&&(q.Data[1]==-1||q.Data[1]<=evidence.Difficulty)&&next[0]>0
                 &&(q.Subtype==11&&q.Data[2]>1?evidence.Kind==LocalQuestDungeonEventKind.RoomCleared:evidence.Kind==LocalQuestDungeonEventKind.DungeonCleared))
             {next[0]--;changed=true;}
             if(changed)c=Set(c,q.Id,active with {Remaining=next.ToImmutableArray(),Receipts=active.Receipts.Add(evidence.Key)});
         }
         return c;
     }
-    public static ImmutableArray<LocalQuestItemRequirement> Rewards(LocalCharacter c,LocalQuestDefinition q)
+    public static ImmutableArray<LocalQuestItemRequirement> Rewards(LocalCharacter c,LocalQuestDefinition q,ushort selection=ushort.MaxValue)
     {
         byte packed=c.Gameplay.Progression.GrowType;int grow=packed&15;
         if(c.Job>15||packed>0x3f||grow>5)throw new InvalidDataException("Quest reward character branch is invalid");
-        return q.RewardRows.IsEmpty?q.Rewards:q.RewardRows.Where(r=>r.Job==-1||r.Job==c.Job&&(r.Grow==-1||r.Grow==grow)).Select(r=>r.Item).ToImmutableArray();
+        bool Matches(LocalQuestRewardRow r)=>r.Job==-1||r.Job==c.Job&&(r.Grow==-1||r.Grow==grow);
+        var rewards=q.RewardRows.IsEmpty?q.Rewards:q.RewardRows.Where(Matches).Select(r=>r.Item).ToImmutableArray();
+        if(q.SelectionRewardRows.IsEmpty)
+        {
+            if(selection!=ushort.MaxValue)throw new InvalidDataException("Quest has no selectable reward");
+            return rewards;
+        }
+        if(q.Id!=6405||q.Kind!=LocalQuestKind.Seeking||q.Grade!="side"||q.Parent!=0||!q.Children.IsEmpty
+            ||q.AdvancementChain!=0||q.AwakeningAward is not null||!q.CascadeClear.IsEmpty)
+            throw new InvalidDataException("Selectable quest reward has no supported owner");
+        if(selection==ushort.MaxValue)
+        {
+            if(q.SelectionRewardRows.Any(Matches))throw new InvalidDataException("Quest requires a reward selection");
+            return rewards;
+        }
+        // Native C34 carries the original resource-row index. Do not compact
+        // the list by job/grow before interpreting the index sent by the UI.
+        if(selection>=q.SelectionRewardRows.Length||!Matches(q.SelectionRewardRows[selection]))
+            throw new InvalidDataException("Selected quest reward does not match this character");
+        return rewards.Add(q.SelectionRewardRows[selection].Item);
     }
     public static ImmutableArray<LocalAssetDebit> Materials(LocalAssetsSnapshot assets,LocalQuestDefinition q)
     {
@@ -774,8 +842,7 @@ public static class LocalQuestsRules
 }
 
 public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatalog quests,ILocalProgressionCatalog progression,
-    Func<uint,LocalItemTemplate?> items,ICommandExecutor inner,ILocalTownRoutes? towns=null,ILocalSkillCatalog? skills=null,bool delegatedCombat=false,
-    Func<DateTimeOffset>? clock=null) : ICommandExecutor
+    Func<uint,LocalItemTemplate?> items,ICommandExecutor inner,ILocalTownRoutes? towns=null,ILocalSkillCatalog? skills=null,bool delegatedCombat=false,Func<DateTimeOffset>? clock=null) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -824,13 +891,17 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             // it does not confirm that objective in the current dungeon.
             bool mainlineAcceptance=command is LocalQuestAcceptCommand&&q.Parent==0&&q.Grade=="epic";
             if(inDungeon&&!mainlineAcceptance)LocalQuestsRules.RequireDungeonObjective(q,run!,quests);
-            var selected=account.Selected!;var character=selected;var next=before;uint experience=0;LocalGameplayStatus status;
+            var originalSelected=account.Selected!;
+            var refreshed=LocalDailyQuestRules.Refresh(originalSelected.Gameplay,quests,(clock??(()=>DateTimeOffset.UtcNow))(),LocalDailyQuestRules.Supported(q));
+            var selected=ReferenceEquals(refreshed,originalSelected.Gameplay)?originalSelected:originalSelected with {Gameplay=refreshed};
+            var character=selected;var next=before;uint experience=0;LocalGameplayStatus status;
             var replay=LocalQuestAcceptReplay.For(account,context.Snapshot.Get<LocalQuestAcceptReplay>());
             if(command is LocalQuestAcceptCommand)
             {
                 if(inDungeon&&!mainlineAcceptance&&(q.DungeonCinematicTarget is null||q.Parent!=0)&&!(q.Kind==LocalQuestKind.QuestClear&&selected.Gameplay.Quests.Active.ContainsKey(id)))
                     LocalQuestsRules.RequireDungeonChildAcceptance(selected,before,q,quests,run!,account);
                 character=LocalQuestsRules.Accept(selected,before,q,quests,towns,advanceTownRange:!inDungeon);
+                if(!ReferenceEquals(character,selected))next=LocalQuestAcceptanceItems.Plan(account,before,character,q,items);
                 if(inDungeon&&!mainlineAcceptance&&q.DungeonCinematicTarget is null&&!ReferenceEquals(character,selected))character=LocalQuestsRules.ApplyClearedRoomToNewChild(account,character,before,q,quests,run!);
                 status=LocalGameplayStatus.Accepted;
             }
@@ -852,8 +923,10 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                         claimed:selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0);
                 if(q.Kind==LocalQuestKind.UseItemAndMeetNpc)
                     LocalCommunicatorRules.RequireUsed(selected,before,q,selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0);
-                if(complete.Selection!=ushort.MaxValue || complete.Multiplier!=1 || complete.Tail!=ushort.MaxValue)throw new InvalidDataException("Selection or multiplied quest rewards are unsupported");
-                string key="quest:"+id;string input=JsonSerializer.Serialize(complete);
+                if(complete.Multiplier!=1||complete.Tail!=ushort.MaxValue
+                    ||complete.Selection!=ushort.MaxValue&&q.SelectionRewardRows.IsEmpty)
+                    throw new InvalidDataException("Selection or multiplied quest rewards are unsupported");
+                string key=LocalDailyQuestRules.CompletionKey(selected.Gameplay,q);string input=JsonSerializer.Serialize(complete);
                 if(before.Receipts.TryGetValue(key,out var prior))
                 {
                     if(prior.Key!=key||prior.Revision<=0||prior.Revision>before.Revision||prior.Input!=input
@@ -862,6 +935,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     try{frozen=JsonSerializer.Deserialize<LocalQuestCompletionReceipt>(prior.Result)??throw new InvalidDataException("Quest receipt result is missing");}
                     catch(JsonException ex){throw new InvalidDataException("Quest receipt result is invalid",ex);}
                     if(frozen.QuestId!=id||frozen.ObjectiveHash!=q.Hash||frozen.Rewards.IsDefault
+                        ||frozen.DailyDay!=(LocalDailyQuestRules.Supported(q)?selected.Gameplay.Quests.DailyDay:0)
                         ||inDungeon&&frozen.DungeonRunId!=Guid.Empty&&frozen.DungeonRunId!=run!.RunId)
                         throw new InvalidDataException("Quest receipt result differs from its frozen objective or dungeon run");
                     LocalQuestQuestions.ValidateCompletion(selected,q,frozen);
@@ -920,7 +994,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                         &&LocalQuestsRules.AcceptanceIssue(character,claimed,quests) is {} advancementIssue)
                         throw new InvalidDataException(advancementIssue);
                     var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();
-                    foreach(var reward in LocalQuestsRules.Rewards(character,claimed))
+                    foreach(var reward in LocalQuestsRules.Rewards(character,claimed,claimed.Id==complete.Id?complete.Selection:ushort.MaxValue))
                     {
                         var template=items(reward.Template)??throw new InvalidDataException(LocalQuestsRules.UnsupportedRewardReason);
                         byte[] hash=SHA256.HashData(Encoding.UTF8.GetBytes("quest:"+claimed.Id+":"+claimed.Hash+":"+reward.Template));
@@ -962,15 +1036,16 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                         claim.Quest.Id==id?experience:claim.Award,character.Level,character.Gameplay.Progression.Sp,character.Gameplay.Progression.GrowType,claim.Grants)
                         {QuestionAnswer=claim.Quest.Kind==LocalQuestKind.Question?LocalQuestQuestions.RequireAnswered(selected,claim.Quest):null,
                             DungeonRunId=completionRun,ParentQuestId=claim.Quest.Id!=id?id:(ushort)0,
-                            TerminalQuestId=claim.Quest.Id==id?terminal?.Id??0:(ushort)0,GoldAward=gold,DiscardedGoldAward=claim.Quest.GoldAward-gold});
+                            TerminalQuestId=claim.Quest.Id==id?terminal?.Id??0:(ushort)0,GoldAward=gold,DiscardedGoldAward=claim.Quest.GoldAward-gold,
+                            DailyDay=LocalDailyQuestRules.Supported(claim.Quest)?character.Gameplay.Quests.DailyDay:0});
                     next=LocalAssetsRules.PlanChange(account,next,LocalQuestsRules.Materials(next,claim.Quest),claim.Grants,new(Gold:gold),
-                        new("quest:"+claim.Quest.Id,claim.Quest.Id==id?input:JsonSerializer.Serialize(new LocalQuestCompleteCommand(claim.Quest.Id)),result),character);
+                        new(LocalDailyQuestRules.CompletionKey(character.Gameplay,claim.Quest),claim.Quest.Id==id?input:JsonSerializer.Serialize(new LocalQuestCompleteCommand(claim.Quest.Id)),result),character);
                 }
                 status=LocalGameplayStatus.Completed;
                 if(terminal is not null)replay=replay.Forget(terminal.Id);
             }
             uint remaining=status is LocalGameplayStatus.Completed or LocalGameplayStatus.Abandoned?0:LocalQuestsRules.Remaining(character,next,q,quests,inDungeon);
-            if(ReferenceEquals(character,selected))
+            if(ReferenceEquals(character,originalSelected))
             {
                 // This client's already-active op31 replay consumes one ACK,
                 // then no further replies. Full projections re-trigger its

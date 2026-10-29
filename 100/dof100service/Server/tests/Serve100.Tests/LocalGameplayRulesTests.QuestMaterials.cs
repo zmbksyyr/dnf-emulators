@@ -18,6 +18,10 @@ internal static partial class LocalGameplayRulesTests
         yield return("Queen Maya parent3249 also accepts an already claimed terminal without charging the letter again",()=>QueenHandIn(true));
         yield return("Snow parent3286 projects ready from saved Orca dialogue and jointly claims with SQL rollback and replay",()=>SnowParent(false));
         yield return("Snow parent3286 accepts an already claimed dialogue terminal without duplicate rewards",()=>SnowParent(true));
+        yield return("Slough parent3698 projects ready from NPC arrival and validates the frozen chain",()=>SloughParent(false));
+        yield return("Slough parent3699 projects ready from the frozen chain and grants the parent reward",()=>SloughParent04());
+        yield return("Slough parent3729 hands in the four crystal stacks and completes the research chain",()=>SloughParent05());
+        yield return("Slough parent3736 turns in the research magic stone and completes the transfer chain",()=>SloughParent06());
         yield return("Quest hand-in materials pinned steel and hardener ordinary cores reject mismatched and unknown templates",QuestMaterialShapes);
         yield return("Quest hand-in materials acquisition multistack payment SQL rollback and reconnect replay preserve complete assets",QuestMaterialTransaction);
     }

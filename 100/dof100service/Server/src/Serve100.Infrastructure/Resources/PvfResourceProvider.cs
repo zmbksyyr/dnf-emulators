@@ -269,6 +269,51 @@ public sealed class PvfResourceProvider : IResourceProvider
         if(selected.Count!=objectIds.Length)throw new InvalidDataException("Activity passive object is absent from native index");
         SourceCurrent(archive);return new(path,selected.ToImmutable());
     }
+    internal ResourceIndex ReadIndependentDropIndex()
+    {
+        const string path="etc/independentdrop.lst";
+        using var read=Acquire();var archive=read.Archive;
+        int index=Entry(archive,path,1024*1024);
+        IReadOnlyDictionary<long,string> entries;
+        if(archive.Items[index].DataType==1)entries=DecodeIndependentDropIndex(Raw(archive,index),archive.ResolveString);
+        else
+        {
+            string text=Text(archive,index);var rows=new Dictionary<long,string>();int consumed=0;
+            foreach(Match row in Regex.Matches(text,@"\G\s*(\d+)\s+`([^`]+)`",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)))
+            {
+                if(!int.TryParse(row.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out int id)
+                    ||rows.Count>=4096||!rows.TryAdd(id,IndependentDropPath(row.Groups[2].Value)))
+                    throw new InvalidDataException("Independent-drop external index identity is invalid");
+                consumed=row.Index+row.Length;
+            }
+            if(!string.IsNullOrWhiteSpace(text[consumed..]))throw new InvalidDataException("Independent-drop external index has trailing data");
+            entries=rows.ToFrozenDictionary();
+        }
+        SourceCurrent(archive);return new(path,entries); // Empty is valid for this version.
+    }
+    internal static IReadOnlyDictionary<long,string> DecodeIndependentDropIndex(byte[] raw,Func<int,string> resolve)
+    {
+        if(raw.Length%10!=0||raw.Length/10>4096)throw new InvalidDataException("Independent-drop external index is truncated or exceeds capacity");
+        var rows=new Dictionary<long,string>();
+        for(int at=0;at<raw.Length;at+=10)
+        {
+            int id=BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(at+1));
+            if(raw[at]!=0||raw[at+5] is not (6 or 8)||id<0)
+                throw new InvalidDataException("Independent-drop external index token is invalid");
+            string path=IndependentDropPath(resolve(BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(at+6))));
+            if(!rows.TryAdd(id,path))throw new InvalidDataException("Independent-drop external index repeats an identity");
+        }
+        return rows.ToFrozenDictionary();
+    }
+    private static string IndependentDropPath(string value)
+    {
+        string path=value.Replace('\\','/');
+        if(!path.StartsWith("etc/",StringComparison.OrdinalIgnoreCase))path="etc/"+path;
+        if(!path.StartsWith("etc/independentdrop/",StringComparison.OrdinalIgnoreCase)
+            ||path.Split('/').Any(part=>part.Length==0||part is "." or ".."||part.Contains(':')))
+            throw new InvalidDataException("Independent-drop external path is outside its resource directory");
+        return path;
+    }
     public ResourceIndex ReadIndex(string category,int maximumBytes)
     {
         Budget(maximumBytes);

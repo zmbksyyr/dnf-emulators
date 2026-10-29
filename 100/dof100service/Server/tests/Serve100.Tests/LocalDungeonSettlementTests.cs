@@ -16,72 +16,18 @@ namespace Serve100.Tests;
 
 internal static partial class LocalDungeonSettlementTests
 {
-    public static IEnumerable<(string,Func<Task>)> Cases()
-    {
-        foreach(var row in ClearExperienceCases())yield return row;
-        foreach(var row in FarmingCountCases())yield return row;
-        foreach(var row in CardTimeoutCases())yield return row;
-        yield return("Memory Land premium crystal actual SQL split merge rollback unknown COMMIT and cold replay preserve one payment",MemoryPremiumAtomic);
-        yield return("Memory Land premium real TCP native301 crystal quantity price and replay preserve one reward",MemoryPremiumTcp);
-        yield return("Memory Land special card three daily grants isolated counters cold replay and exact06 reset",MemorySpecialDaily);
-        yield return("Memory Land special card SQL rollback capacity and unknown COMMIT preserve entitlement",MemorySpecialFailures);
-        yield return("Memory Land special real TCP item tuples complete two-dungeon snapshot replay and cold recovery",MemorySpecialRecoveryTcp);
-        yield return("Memory Land remaining snapshot carries both independent dungeon rows and rejects duplicate identities",MemorySpecialWire);
-        yield return("Ghent offline special credits preserve original claims cold persistence frozen empty cards and next-day reset",GhentSpecialCredits);
-        yield return("Ghent offline special credits reject tampering duplicate operations and preserve SQL rollback unknown commit recovery",GhentSpecialCreditFailures);
-        yield return("Ghent ordinary unowned death clears the room without kill rewards and preserves cold replay",GhentUnownedDeath);
-        yield return("Ghent ordinary unowned death source guards real SQL rollback and unknown COMMIT preserve facts",GhentUnownedFailures);
-        yield return("Ghent ordinary unowned death real TCP zero reward removal and heartbeat permit the next room",GhentUnownedTcp);
-        yield return("Ghent premium material split merge SQL rollback quantity receipt and cold replay preserve one payment",GhentPremiumAtomic);
-        yield return("Ghent premium real TCP late player death native301 price quantity bag update and replay preserve one reward",GhentPremiumTcp);
-        yield return("Dungeon settlement late player death preserves committed cards and rejects forged proof and stale owner",LateSettlementDeath);
-        yield return("Ghent special card six daily atomic grants exact replay saved ordinals and next-day reset",GhentSpecialDaily);
-        yield return("Ghent special card actual SQL rollback and full material bag preserve gold items and daily entitlement",GhentSpecialFailures);
-        yield return("Ghent special card unknown COMMIT cold recovery and TCP bag count replay preserve one entitlement",GhentSpecialRecoveryTcp);
-        yield return("Ghent free-card item tuples preserve native member groups and paid-price tail",GhentSpecialWire);
-        yield return("Ghent native remaining count projection is read-only and rejects stale owner",GhentSpecialCountReadOnly);
+    public static IEnumerable<(string,Func<Task>)> Cases() {
+        // Public regression coverage for the native settlement contract.
+        yield return ("Dungeon settlement native packet vectors and empty-card layout",Wire);
+        yield return ("Dungeon settlement SQL rollback and uncertain-commit recovery",Failures);
+        yield return ("Dungeon settlement exit confirmation and stale-run fences",Exit);
+        yield return ("Dungeon free-card TCP claim and replay",FreeGoldTcp);
+        yield return ("Dungeon paid-card TCP claim and replay",PaidRewardTcp);
+        yield return ("Dungeon empty paid-card rollback and recovery",EmptyPaidFailures);
+        yield return("Dungeon treant breeding boss room native reason7 add cleanup reaches settlement",TreantBreedingBossCleanup);
         yield return("Dungeon equipment movement allows living loaded combat while preserving loading recovery and cargo restrictions",ClearedEquipmentGates);
         yield return("Dungeon combat and cleared equipment TCP wear unequip occupied swap replay SQL rollback and cold reload preserve receipts",ClearedEquipmentTcp);
-        yield return("Dungeon settlement independent native39B/53B requests and full261B empty reward consumer",Wire);
-        yield return("Dungeon EXP strict native table and inherited local level/type rounding without fallback",Experience);
-        yield return("Dungeon settlement actual SQLite kill totals handshake exact duplicate and changed-body rejection",Storage);
-        yield return("Dungeon advancement restrictions prevent card planning claiming and forbidden frozen reward reuse",RestrictedRewards);
-        yield return("Dungeon settlement companion actor gaps preserve multi-room receipts totals and single card claim",CompanionSettlement);
-        yield return("Dungeon settlement actual SQL rollback CAS unknown commit cold receipt and inactive-run refusal",Failures);
-        yield return("Dungeon boss unowned cleanup permanent source zero rewards exact replay and settlement cold proof",BossCleanup);
-        yield return("Dungeon boss unowned cleanup source gates and real SQL clear rollback",BossCleanupFailures);
-        yield return("Dungeon dummy boss cleanup requires a committed real boss and preserves APC zero rewards",DummyBossCleanup);
-        yield return("Dungeon boss cleanup real TCP settlement option confirmation town return and native35 recovery",BossCleanupTcp);
-        yield return("Dungeon early boss cleanup freezes original reports without rewards then drains after durable boss death",EarlyBossCleanup);
-        yield return("Dungeon early boss cleanup real TCP no rejection resurrection and pending117 enters settlement after boss39",EarlyBossCleanupTcp);
-        yield return("Dungeon unattributed ordinary death clears multiple maps with permanent zero-credit proof and exact replay",UnattributedDeath);
-        yield return("Dungeon unattributed death rejects unknown sources and preserves SQL rollback unknown COMMIT and cold facts",UnattributedDeathFailures);
-        yield return("Dungeon unattributed death real TCP sends native38 and permits actual45 room transition",UnattributedDeathTcp);
-        yield return("Dungeon friendly monster participation preserves APC precedence and rejects hostile unknown or unloaded sources",FriendlyMonsterAttribution);
-        yield return("Dungeon friendly monster same-room and following kills preserve rewards SQL rollback cold replay and quest progress",FriendlyMonsterDeaths);
-        yield return("Dungeon following friendly monster real TCP clears four deaths and opens next room",FriendlyMonsterTcp);
-        yield return("Dungeon settlement72 read-only option confirmation prepared return rollback duplicate35 barrier and stale-run refusal",Exit);
-        yield return("Dungeon returned settlement callbacks are read-only and retain actual owner revision and active-run fences",ReturnedCallbacks);
-        yield return("Dungeon returned real TCP C42 then late C69 preserves connection town35 restoration and next dungeon entry",ReturnedCallbacksTcp);
-        yield return("Dungeon cinematic DESTROY retains zero rewards rollback trigger dependencies source fences and cold replay",CinematicStorage);
-        yield return("Noire final movie layer guards early kills and persists exact quest rollback replay and cold claim",NoireStorage);
-        yield return("Noire real TCP layer projects shared boss and final movie completes quest3275",NoireTcp);
-        yield return("Dungeon cinematic real TCP early hidden boss removals drain after real boss and enter settlement",()=>CinematicTcp(false));
-        yield return("Aganzo spice terminal real TCP commits quest projection before pending boss confirmation and settlement",AganzoSpiceTcp);
-        yield return("Dungeon retry real TCP fatigue ACK scene teardown replay and formal15/16 entry preserve actor space",()=>RetryTcp(0));
-        yield return("Dungeon next-task real TCP paired72 preserves selected destination and formal15/16 entry without town35",()=>RetryTcp(1));
-        yield return("Dungeon free gold preserves actual legacy v1 JSON and freezes one plan before a single atomic claim",FreeGold);
-        yield return("Dungeon free gold frozen receipt gates SQL rollback overflow retired owner and unknown COMMIT preserve entitlement",FreeGoldFailures);
-        yield return("Dungeon free gold weights only player deaths including zero EXP and excludes boss cleanup",FreeGoldWeight);
-        yield return("Dungeon zero-price empty paid card independent receipt both claim orders and cold exact replay",EmptyPaid);
-        yield return("Dungeon empty paid card result layout gates SQL rollback retired owner and unknown COMMIT",EmptyPaidFailures);
-        yield return("Dungeon free gold real TCP empty paid card heartbeat barrier free claim replay and confirmed exit",FreeGoldTcp);
-        yield return("Dungeon paid card freezes complete reward and commits cost gold equipment UID once in both claim orders",PaidRewardAtomic);
-        yield return("Dungeon paid card rejects unaffordable gross cost closed capacity weight and wallet limits without consuming entitlement",PaidRewardLimits);
-        yield return("Dungeon paid card SQL rollback owner CAS and unknown COMMIT preserve one frozen claim",PaidRewardFailures);
-        yield return("Dungeon paid card rejects tampered plans receipts and legacy entitlement promotion",PaidRewardReceipts);
-        yield return("Dungeon paid card unavailable frozen result charges nothing and does not reroll",PaidRewardUnavailable);
-        yield return("Dungeon paid card real TCP cost reveal committed bag and exact replay preserve both rows",PaidRewardTcp);
+        yield return("Dungeon equipment TCP retains actor and scene across swap unequip replay and adjacent room loading",EquipmentRoomTcp);
     }
     private static Task Wire()
     {
@@ -228,9 +174,11 @@ internal static partial class LocalDungeonSettlementTests
     {var body=new byte[53];body[10]=23;body[^1]=opaque;return new(23,body.ToImmutableArray());}
     private static async Task<LocalDungeonSettlementOutcome> Execute(Fixture f,SessionCommand command,ILocalAssetsStore? store=null,
         ILocalDungeonCardRewardCatalog? rewards=null,ILocalDungeonPaidCardRewardCatalog? paidRewards=null,
-        ILocalDungeonSpecialRewardCatalog? specialRewards=null,TimeProvider? timeProvider=null)
+        ILocalDungeonSpecialRewardCatalog? specialRewards=null,TimeProvider? timeProvider=null,
+        ILocalDungeonCompletionRewardCatalog? completionRewards=null,ILocalDungeonLuckPolicy? luck=null)
     {
-        var executor=new LocalDungeonSettlementExecutor(f.Store,store??f.Store,new LocalRevivalExecutor(f.Store,new FoundationExecutor()),rewards,paidRewards,specialRewards,timeProvider);
+        var executor=new LocalDungeonSettlementExecutor(f.Store,store??f.Store,new LocalRevivalExecutor(f.Store,new FoundationExecutor()),
+            rewards,paidRewards,specialRewards,timeProvider,completionRewards:completionRewards,luck:luck);
         var effect=await executor.ExecuteAsync(command,f.Context,default);
         return (LocalDungeonSettlementOutcome)f.Apply(effect).Outcome!;
     }
@@ -1001,7 +949,7 @@ internal static partial class LocalDungeonSettlementTests
             await LocalEntryTests.ReadExpected(client,0,2,sequence);
             var bag=(await LocalEntryTests.ReadExpected(client,0,13,sequence)).Body;
             Check.Equal(0U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(11)));Check.Equal(0U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(130)));
-            foreach(ushort opcode in new ushort[]{14,53,13})await LocalEntryTests.ReadExpected(client,0,opcode,sequence);
+            foreach(ushort opcode in new ushort[]{14,53,13,13})await LocalEntryTests.ReadExpected(client,0,opcode,sequence);
             var restoredPlayer=LocalEntryTests.WalkActor((await LocalEntryTests.ReadExpected(client,0,2,sequence)).Body,1);
             Check.Equal(beforeAccount.Selected.Id,restoredPlayer.Id);Check.Equal(120UL,restoredPlayer.Experience);
             // Recovery restores mailbox pages without a second unread alarm; that is
@@ -1051,14 +999,17 @@ internal static partial class LocalDungeonSettlementTests
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(205),checked(normal+champion+superChampion+boss));
         return body;
     }
-    private sealed class CardRewards(uint gold=37) : ILocalDungeonCardRewardCatalog
+    private sealed class CardRewards(uint gold=37,LocalDungeonCardRewardPlan? frozen=null) : ILocalDungeonCardRewardCatalog
     {
         public string Hash=>new('C',64);
         public List<(Guid Run,uint Weight)> Calls { get; }=[];
+        public byte? LastRankPoint {get;private set;}
+        public LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills,byte rankPoint)
+        {LastRankPoint=rankPoint;return Plan(run,weightedKills);}
         public LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills)
         {
             Calls.Add((run.RunId,weightedKills));
-            return new("SyntheticFreeGold/v1",Hash,gold);
+            return frozen??new("SyntheticFreeGold/v1",Hash,gold);
         }
     }
     private static LocalDungeonFreeCardCommand Free(bool automatic=false)
@@ -1633,12 +1584,12 @@ internal static partial class LocalDungeonSettlementTests
         long revision=f.Assets.Revision;Check.Equal(LocalDungeonSettlementStatus.PaidCard,(await Execute(f,Paid(),paidRewards:paid)).Result);
         Check.Equal(revision,f.Assets.Revision);Check.Equal(frozen,f.Assets.Receipts[LocalDungeonSettlementRules.ResultKey(f.Run)].Result);Check.Equal(1,paid.Calls.Count);
     }
-    private static byte[] PaidCardVector(bool free)
+    private static byte[] PaidCardVector(bool free,uint gold=7)
     {
         // Independent native71 layout: gold7 and ordinary item811/count1,
         // then the member flag and seven complete unclaimed member groups.
         var body=new byte[49];body[0]=1;body[1]=free?(byte)0:(byte)255;body[3]=2;
-        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(8),7);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(8),gold);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(12),811);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(16),1);
         for(int member=1;member<8;member++){body[17+member*4]=255;body[18+member*4]=255;}

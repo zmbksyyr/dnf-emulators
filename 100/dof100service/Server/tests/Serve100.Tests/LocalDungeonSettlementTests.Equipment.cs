@@ -123,8 +123,7 @@ internal static partial class LocalDungeonSettlementTests
             {
                 Check.Equal((byte)1,(await LocalEntryTests.ReadExpected(client,1,19,sequence)).Body[0]);
                 await LocalEntryTests.ReadExpected(client,0,13,sequence);await LocalEntryTests.ReadExpected(client,0,14,sequence);
-                LocalEntryTests.WalkActor((await LocalEntryTests.ReadExpected(client,0,2,sequence)).Body,1);
-                if(slot==12)LocalEntryTests.WalkActor((await LocalEntryTests.ReadExpected(client,0,2,sequence)).Body,0);
+                Check.Equal(f.Run,owner.Snapshot.Get<LocalDungeonState>()!);
             }
         }
         static byte[] MoveBody(LocalAssetMove move)=>new PacketWriter(28).U8(move.SourceList).U16(move.SourceSlot)

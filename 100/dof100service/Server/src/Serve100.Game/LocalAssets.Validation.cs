@@ -67,14 +67,20 @@ public static partial class LocalAssetsRules
             || !LocalItemRules.SameCashPurchases(before,next) && next.Cera>=before.Cera && freePurchase is null && seriaPurchase is null && npcPurchase is null)
             throw new InvalidDataException("Account cash purchase history must advance with the same committed payment");
         foreach(var pair in next.Receipts.Where(p=>!before.Receipts.ContainsKey(p.Key)))
+        {
             if(pair.Key!=pair.Value.Key || string.IsNullOrWhiteSpace(pair.Key) || pair.Key.Length>256 || pair.Value.Input.Length>65536
                 || pair.Value.Result.Length>65536 || pair.Value.Revision!=0 || !pair.Value.Grants.IsEmpty)
                 throw new InvalidDataException("New receipt must contain a bounded frozen input/result and no uncommitted identities");
+            LocalSpecialReceiptRules.ValidatePending(pair.Value.SpecialGrants);
+        }
         var oldItems=LocalItemRules.All(before);var oldReserved=previous.Gameplay.ReservedAssets();
         ValidateMailHistory(previous.Gameplay.Mailbox,character.Gameplay.Mailbox);
         var transferred=ValidateMailTransfers(previous.Gameplay.Mailbox,character.Gameplay.Mailbox,before,next);
         var original=oldItems.Concat(oldReserved).ToDictionary(x=>x.InstanceId);
         var inventory=LocalItemRules.All(next);var reserved=character.Gameplay.ReservedAssets();
+        foreach(var row in inventory.Where(row=>row.Location==0&&LocalMedalInventory.IsMedal(row.Template)))
+            if(!oldItems.Any(old=>LocalItemRules.Same(old,row)))
+                throw new InvalidDataException("A medal grant or move must use its native inventory38");
         var previouslyWornWeapons=oldItems.Where(row=>row.Location==3&&row.Template.Kind==LocalItemKind.Weapon)
             .Select(row=>row.InstanceId).ToHashSet();
         foreach(var row in inventory.Where(row=>row.Location==3&&row.Template.Kind==LocalItemKind.Weapon
@@ -208,7 +214,8 @@ public static partial class LocalAssetsRules
         return planned.Receipts.All(pair=>actual.Receipts.TryGetValue(pair.Key,out var receipt)
             && (before.Receipts.ContainsKey(pair.Key)?LocalItemRules.SameReceipt(pair.Value,receipt):
                 pair.Value.Key==receipt.Key && pair.Value.Input==receipt.Input && pair.Value.Result==receipt.Result
-                && receipt.Revision==actual.Revision && receipt.Grants.SequenceEqual(grants)));
+                && receipt.Revision==actual.Revision && receipt.Grants.SequenceEqual(pair.Value.MetadataOnly?[]:grants)
+                && LocalSpecialReceiptRules.Matches(pair.Value.SpecialGrants,receipt.SpecialGrants)));
         static IEnumerable<string> Cargo(LocalAssetsSnapshot assets)=>LocalItemRules.All(assets).Where(x=>LocalItemRules.SharedLocation(x.Location)||LocalSharedMaterialRules.IsShared(x))
             .OrderBy(x=>x.Slot).Select(x=>System.Text.Json.JsonSerializer.Serialize(x));
     }

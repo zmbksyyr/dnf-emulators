@@ -22,11 +22,34 @@ public static class LocalOculusModule
             SessionCommand command;
             if(packet.Opcode==12)
             {
-                var create=LocalOculusPackets.ReadCreate(packet.Body);
-                bool supported=create.HeaderRaw==0&&create.DungeonIndex==0&&create.Difficulty==5
+                var create=LocalPartyCreatePackets.Read(packet.Body);
+                if(create.SemiRaidType!=6)
+                {
+                    var ordinary=await context.Session.SubmitAsync(new LocalOrdinaryPartyCreateCommand(create.KindRaw,create.TitleStyle,
+                        create.TitleBytes.ToImmutableArray(),create.Capacity,create.Difficulty,create.DetailRaw8,create.OptionsRaw,
+                        context.NativePartyNotices&&create.SemiRaidType==0&&create.SemiRaidMode==0&&create.Dungeon==0&&create.DetailRaw6==0),token);
+                    var party=ordinary.Outcome as LocalOrdinaryPartyOutcome??throw new ProtocolException("Unexpected ordinary party owner result");
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,12,packet.Sequence,
+                        party.Accepted?LocalOculusPackets.CommandAccepted():LocalOculusPackets.CommandRejected()),token);
+                    if(party.Accepted)
+                    {
+                        var state=party.Party!;
+                        var view=new LocalOculusPartySelfView(9999,state.Character,0,
+                            context.NativeChannelInformation?LocalActorProjection.Channel(context):(byte)0,0,state.Character,
+                            0,state.Difficulty,state.TitleStyle,0,0,new(0,0,0),
+                            new(state.KindRaw,0,state.Capacity,0,state.DetailRaw8,0,0,0,0,0,0,0,0,0,0),
+                            new(0,0,0,0,0,0,0),new(0,0,0,0,0,0,0,0,0));
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,9,packet.Sequence,
+                            LocalPartyPackets.Self(view)),token);
+                    }
+                    else await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,488,packet.Sequence,
+                        LocalServerNoticePackets.Announcement("当前无法创建普通队伍，请在普通城镇中结束挑战并退出已有队伍后重试。")),token);
+                    return new("LocalOrdinaryParty"+(party.Accepted?"Created":"Rejected"),party.Reason);
+                }
+                bool supported=create.TitleStyle==0&&create.Dungeon==0&&create.Difficulty==5
                     &&create.DetailRaw6==0&&create.DetailRaw8==0&&create.SemiRaidType==6
-                    &&create.ModeDerivedRaw==(create.SemiRaidMode is 2 or 6?1:4);
-                command=new LocalOculusCreateCommand(create.SemiRaidMode,create.TitleStyleRaw,
+                    &&create.Capacity==(create.SemiRaidMode is 2 or 6?1:4);
+                command=new LocalOculusCreateCommand(create.SemiRaidMode,create.KindRaw,
                     create.TitleBytes.ToImmutableArray(),create.OptionsRaw,supported);
             }
             else if(packet.Opcode==1736){LocalOculusPackets.ReadStart(packet.Body);command=new LocalOculusStartCommand();}

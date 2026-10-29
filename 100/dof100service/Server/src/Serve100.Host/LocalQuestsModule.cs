@@ -126,7 +126,10 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
             var awakening=packet.Opcode==34&&outcome.Result==LocalGameplayStatus.Completed
                 ?module._quests.Get(outcome.QuestId)?.AwakeningAward:null;
             byte[] body=outcome.Result is LocalGameplayStatus.Rejected or LocalGameplayStatus.PersistenceFailure?LocalQuestsPackets.Rejected(outcome.Error)
-                :packet.Opcode switch {31=>LocalQuestsPackets.Accepted(outcome.QuestId,outcome.Remaining),32=>LocalQuestsPackets.Abandoned(outcome.QuestId),
+                :packet.Opcode switch {31=>LocalQuestsPackets.Accepted(outcome.QuestId,outcome.Remaining,
+                    LocalQuestAcceptanceItems.Project(module._quests.Get(outcome.QuestId)??throw new ProtocolException("Accepted quest is absent"),
+                        outcome.Assets??throw new ProtocolException("Accepted quest assets are absent"))
+                        .Select(i=>new LocalQuestAcceptItemWire(i.Slot,i.Template,i.Count)).ToArray()),32=>LocalQuestsPackets.Abandoned(outcome.QuestId),
                     33=>LocalQuestsPackets.Triggered(outcome.QuestId,outcome.Remaining),
                     34 when awakening is not null=>LocalQuestsPackets.AwakeningCompleted(outcome.QuestId,outcome.ExperienceAward,awakening.Stage,
                         outcome.Account.Selected!.Gameplay.Skills.Select(row=>new LocalSkillWireRow(row.Slot,row.Id,row.Level)).ToArray()),
@@ -144,6 +147,8 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
             if(outcome.QuestReply==LocalQuestReply.FullProjection && outcome.Assets is {} assets&&outcome.Result is not (LocalGameplayStatus.Rejected or LocalGameplayStatus.PersistenceFailure))
             {
                 await module.ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,assets,token);
+                if(outcome.Result==LocalGameplayStatus.Accepted&&module._quests.Get(outcome.QuestId) is {AcceptItems.IsEmpty:false})
+                    await module._assetsProjection(context,packet.Sequence,outcome.Account,assets,token);
                 if(outcome.Result==LocalGameplayStatus.Completed)
                 {
                     if(inDungeon)

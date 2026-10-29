@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-public enum LocalEquipmentCraftMethod { Reinforce,Amplify,Forge,Enchant,Ticket }
+public enum LocalEquipmentCraftMethod { Reinforce,Amplify,Forge,Enchant,Ticket,Remodel }
 public enum LocalEquipmentTicketKind { Reinforce,Amplify,Book }
 public sealed record LocalEquipmentTicketDefinition(uint TemplateId,LocalEquipmentTicketKind Kind,byte Level,
     ImmutableArray<(int Value,int Weight)> RandomValues,string ResourceHash)
@@ -26,11 +26,17 @@ public sealed record LocalEquipmentCraftEquipmentDefinition(uint TemplateId,stri
     public bool CanReinforce {get;init;}=true;
     public bool CanAmplify {get;init;}=true;
     public bool CanForge {get;init;}=true;
+    // Wisdom-product remodelling is keyed by the equipment resource's remodel
+    // group; zero means the item has no upgrade_remodel row.
+    public bool CanRemodel {get;init;}
+    public int RemodelGroup {get;init;}
 }
 public sealed record LocalEquipmentCraftQuote(long Gold,uint MaterialId,uint MaterialCount,int FailureWeight,int PenaltyType,
     int PenaltyLoss,ImmutableDictionary<uint,uint> DestroyRewards)
 {
     public string ResourceHash {get;init;}="";
+    // Remodelling has per-stage failure penalties instead of a single penalty.
+    public ImmutableArray<(int Loss,int Weight)> RemodelPenalties {get;init;}=ImmutableArray<(int Loss,int Weight)>.Empty;
 }
 public sealed record LocalEquipmentEnchantDefinition(uint BeadTemplateId,uint CardTemplateId,ImmutableArray<byte> UpgradeLevels,
     ImmutableArray<string> EquipmentTypes,ImmutableArray<uint> TargetTemplateIds,ImmutableArray<uint> LimitedTemplateIds,
@@ -96,10 +102,14 @@ public static class LocalEquipmentCraftRules
             && BinaryPrimitives.ReadUInt16LittleEndian(row.Raw119.AsSpan(20,2))==row.Attributes.AmplificationValue
             && BinaryPrimitives.ReadUInt32LittleEndian(row.Raw119.AsSpan(14,4))==row.Attributes.Enchantment
             && row.Raw119[18]==row.Attributes.EnchantUpgradeCount
-            // Mythology variants are owner data like sockets: the 114..118 tail stays
-            // untouched while ordinary crafting fields remain exactly validated.
-            && (LocalItemRules.OrdinaryNew(ordinary) || LocalMythologyRules.SupportedNew(ordinary));
+            && LocalItemRules.OrdinaryNew(row with {Raw119=raw.ToImmutableArray(),Attributes=row.Attributes with
+                {Reinforcement=0,Forge=0,AmplificationType=0,AmplificationValue=0,InitialAmplification=false,Enchantment=0,EnchantUpgradeCount=0}});
     }
+    // Wisdom products own an opaque five-byte custom-ability record in Detail.
+    // Remodelling preserves it, so only its length is constrained here.
+    public static bool Remodelable(LocalItemAsset row)
+        =>(row.Detail.IsDefault || row.Detail.Length is 0 or 5)
+            &&Ordinary(row with {Detail=ImmutableArray<byte>.Empty});
     public static LocalItemAsset WithAttributes(LocalItemAsset item,LocalItemAttributes attributes)
     {
         var raw=item.Raw119.ToArray();raw[10]=attributes.Reinforcement;raw[0x57]=attributes.Forge;
@@ -119,7 +129,8 @@ public static class LocalEquipmentCraftRules
             || command.MaterialSlot< -1 || ticket && command.MaterialSlot<0)throw new InvalidDataException("Unsupported equipment crafting mode, ticket or context");
         var source=LocalItemRules.All(before).SingleOrDefault(row=>row.Location==command.List && row.Slot==command.Slot)
             ??throw new InvalidDataException("Crafting equipment slot is empty");
-        if(!Ordinary(source) || source.Location==0 && source.Slot>LocalItemRules.BagLastSlot(source,before)
+        if(!(command.Method==LocalEquipmentCraftMethod.Remodel?Remodelable(source):Ordinary(source))
+            || source.Location==0 && source.Slot>LocalItemRules.BagLastSlot(source,before)
             || command.TemplateId!=0 && command.TemplateId!=source.Template.TemplateId
             || source.Attributes.Durability==0&&source.Template.MaximumDurability>0)
             throw new InvalidDataException("Crafting equipment is locked, broken, expired, unsupported or changed");
@@ -154,13 +165,22 @@ public static class LocalEquipmentCraftRules
             if(source.Attributes.Durability!=source.Template.MaximumDurability
                 || command.Method==LocalEquipmentCraftMethod.Forge && old>=8
                 || command.Method is LocalEquipmentCraftMethod.Reinforce or LocalEquipmentCraftMethod.Amplify && old>=31
+                || command.Method==LocalEquipmentCraftMethod.Remodel && (old>=31 || source.Attributes.AmplificationType!=0)
                 || command.Method==LocalEquipmentCraftMethod.Forge && (source.Template.Kind!=LocalItemKind.Weapon || !definition.CanForge)
                 || command.Method==LocalEquipmentCraftMethod.Reinforce && !definition.CanReinforce
                 || command.Method==LocalEquipmentCraftMethod.Amplify && !definition.CanAmplify
+                || command.Method==LocalEquipmentCraftMethod.Remodel && !definition.CanRemodel
                 || command.Method==LocalEquipmentCraftMethod.Reinforce && source.Attributes.AmplificationType!=0
                 || command.Method==LocalEquipmentCraftMethod.Amplify && (source.Attributes.AmplificationType is <1 or >4 || source.Attributes.AmplificationValue==0))
                 throw new InvalidDataException("Equipment is not eligible for this crafting method");
             quote=command.Method==LocalEquipmentCraftMethod.Forge?catalog.QuoteForge(definition,old):catalog.QuoteUpgrade(definition,old,command.Method);
+            if(command.Method==LocalEquipmentCraftMethod.Remodel)
+            {
+                // A remodel stage may destroy the item; its group break bonus is the only return.
+                foreach(var reward in quote.DestroyRewards)
+                    if(reward.Value==0 || templates.Get(reward.Key) is not {Kind:LocalItemKind.Stackable})
+                        throw new InvalidDataException("Remodel destruction return template is unavailable");
+            }
             if(quote.PenaltyType==3)
             {
                 // Freeze an independent destruction seed before the attempt. An
@@ -186,7 +206,9 @@ public static class LocalEquipmentCraftRules
         }
         if(draw is <0 or >=100000 || quote.Gold<0 || quote.MaterialId is 0 or uint.MaxValue || quote.MaterialCount==0
             || quote.FailureWeight is <0 or >100000 || quote.PenaltyType is <1 or >3 || quote.PenaltyLoss<0
-            || quote.ResourceHash is not {Length:64})throw new InvalidDataException("Crafting quote or random draw is invalid");
+            || quote.RemodelPenalties.Length>8 || quote.ResourceHash is not {Length:64})
+            throw new InvalidDataException("Crafting quote or random draw is invalid");
+        if(command.Method==LocalEquipmentCraftMethod.Remodel)RemodelPenaltyLoss(quote.RemodelPenalties,0);
         if(before.Gold<quote.Gold)throw new InvalidDataException("Insufficient gold for equipment crafting");
         var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();
         if(bead is not null)debits.Add(new(bead.InstanceId,1,bead));
@@ -220,9 +242,19 @@ public static class LocalEquipmentCraftRules
             foreach(var row in rows)LocalItemRules.Validate(row,hypothetical,pending:row.InstanceId==Guid.Empty);
             LocalAssetCarryingRules.ValidateTransition(account,before,hypothetical);
         }
-        bool success=draw>=quote.FailureWeight;byte level=success?checked((byte)(old+1)):quote.PenaltyType==2
-            ?checked((byte)Math.Max(0,old-quote.PenaltyLoss)):quote.PenaltyType==3?(byte)0:old;
-        bool destroyed=!success && quote.PenaltyType==3;
+        bool success=draw>=quote.FailureWeight;byte level;byte code;bool destroyed;
+        if(success){level=checked((byte)(old+1));code=0;destroyed=false;}
+        else if(command.Method==LocalEquipmentCraftMethod.Remodel)
+        {
+            // Remodel failures pick one weighted penalty (-1 destroys, 0 keeps, otherwise loses stages).
+            int loss=RemodelPenaltyLoss(quote.RemodelPenalties,rewardSeed);
+            destroyed=loss<0;level=destroyed?(byte)0:checked((byte)Math.Max(0,old-loss));code=destroyed?(byte)3:loss==0?(byte)1:(byte)2;
+        }
+        else
+        {
+            level=quote.PenaltyType==2?checked((byte)Math.Max(0,old-quote.PenaltyLoss)):quote.PenaltyType==3?(byte)0:old;
+            destroyed=quote.PenaltyType==3;code=destroyed?(byte)3:quote.PenaltyType==2?(byte)2:(byte)1;
+        }
         var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();
         if(destroyed)
         {
@@ -248,7 +280,7 @@ public static class LocalEquipmentCraftRules
         var material=debits[0].Expected!;short materialSlot=checked((short)material.Slot);
         uint remaining=LocalItemRules.All(next).SingleOrDefault(row=>row.InstanceId==material.InstanceId)?.Count??0;
         var result=new LocalEquipmentCraftResult(success,old,command.Method==LocalEquipmentCraftMethod.Enchant?old:level,
-            success?(byte)0:destroyed?(byte)3:quote.PenaltyType==2?(byte)2:(byte)1,materialSlot,remaining,quote.MaterialId,
+            command.Method==LocalEquipmentCraftMethod.Enchant?(success?(byte)0:(byte)1):code,materialSlot,remaining,quote.MaterialId,
             enchant?.CardTemplateId??0,bead?.Raw119[18]??0);
         string key=Key(before);var input=new LocalEquipmentCraftInput(command,source.InstanceId,draw,quote,source.Template.ResourceHash,enchant?.CardResourceHash??""){RewardSeed=rewardSeed};
         next=next with {Receipts=next.Receipts.Add(key,new(key,JsonSerializer.Serialize(input),JsonSerializer.Serialize(result)))};
@@ -377,6 +409,21 @@ public static class LocalEquipmentCraftRules
         long target=(long)draw*total/100000;long cumulative=0;
         foreach(var pair in ticket.RandomValues){cumulative+=pair.Weight;if(target<cumulative)return checked((byte)pair.Value);}
         return checked((byte)ticket.RandomValues[^1].Value);
+    }
+    private static int RemodelPenaltyLoss(ImmutableArray<(int Loss,int Weight)> penalties,int seed)
+    {
+        if(penalties.IsDefaultOrEmpty)return 0;
+        long total=0;
+        foreach(var penalty in penalties)
+        {
+            if(penalty.Loss is < -1 or >31 || penalty.Weight is <=0 or >100000)
+                throw new InvalidDataException("Remodel penalty is invalid");
+            total+=penalty.Weight;
+        }
+        if(total!=100000)throw new InvalidDataException("Remodel penalty weights are incomplete");
+        long target=(long)(unchecked((uint)seed)&int.MaxValue)%total,cumulative=0;
+        foreach(var penalty in penalties){cumulative+=penalty.Weight;if(target<cumulative)return penalty.Loss;}
+        return penalties[^1].Loss;
     }
     public static ImmutableHashSet<Guid> ValidateTransition(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,
         LocalAssetsSnapshot next,ILocalEquipmentCraftCatalog? catalog,ILocalItemTemplates? templates)

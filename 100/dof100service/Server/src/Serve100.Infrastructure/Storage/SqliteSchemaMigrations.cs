@@ -173,7 +173,8 @@ internal static partial class SqliteSchemaMigrations
              new(29, "保存账号角色栏扩展并开放原生角色容量", UpgradeCharacterSlotsAsync),
              new(30, "保存流浪武士副武器槽并保留完整武器身份", UpgradeOffhandWeaponAsync),
              Sql(31,"保存账号金库共享金币余额","ALTER TABLE local_entry_accounts ADD COLUMN cargo_gold INTEGER NOT NULL DEFAULT 0 CHECK(typeof(cargo_gold)='integer' AND cargo_gold BETWEEN 0 AND 2147483647);"),
-             new(32,"分离永久回执与频繁更新的角色状态",UpgradeCharacterReceiptsAsync)])
+             new(32,"分离永久回执与频繁更新的角色状态",UpgradeCharacterReceiptsAsync),
+             new(33,"恢复原生勋章容器并保留旧实例",UpgradeMedalInventoryAsync)])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>

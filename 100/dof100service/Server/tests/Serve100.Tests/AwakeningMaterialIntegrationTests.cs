@@ -71,8 +71,11 @@ internal static partial class DungeonDropIntegrationTests
             Check.Equal(LocalAwakeningMaterialDropRules.Policy,proof.Policy);Check.Equal(start,proof.FirstDrop);Check.Equal(3,proof.Count);
             Check.Equal(ordinary?f.Drops.Hash:"",proof.OrdinaryHash);Check.Equal(seals.Hash,proof.MaterialHash);
             Check.Equal(start+3,LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,f.Run.Room!,402).Drops.Length);
+            var historical=f.Assets with {Receipts=f.Assets.Receipts.SetItem(key,receipt with {Result=JsonSerializer.Serialize(frozen with
+                {MaterialPolicy=proof with {Policy="AwakeningSeals/v3;user-authorized-A21-port;independent-plus-world",SelectionHash=null}})})};
+            Check.Equal(start+3,LocalDungeonCombatRules.ReadCommittedDeath(f.Account,historical,f.Run,f.Run.Room!,402).Drops.Length);
             foreach(var invalid in new[]{proof with {Policy="unknown"},proof with {FirstDrop=start+1},proof with {Count=2},
-                proof with {FirstDrop=start+1,Count=2},
+                proof with {FirstDrop=start+1,Count=2},proof with {SelectionHash=null},proof with {SelectionHash=new('0',64)},
                 proof with {MaterialHash=new('C',64)},proof with {OrdinaryHash="bad"}})
             {
                 var assets=f.Assets with {Receipts=f.Assets.Receipts.SetItem(key,receipt with {Result=JsonSerializer.Serialize(frozen with {MaterialPolicy=invalid})})};
@@ -205,14 +208,15 @@ internal static partial class DungeonDropIntegrationTests
     private static void SealFailure(Fixture f,bool enabled)=>Sql(f.Database,enabled?
         "CREATE TRIGGER seal_transaction_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'seal rollback'); END;":
         "DROP TRIGGER seal_transaction_failure");
-    private static void AssertSealGround(byte[] body,ushort actor,ushort owner,uint key,ushort slot,uint template)
+    private static void AssertSealGround(byte[] body,ushort actor,ushort owner,uint key,ushort slot,uint template,int expiry=0,uint quantity=1)
     {
         var expected=new byte[135];BinaryPrimitives.WriteUInt16LittleEndian(expected,actor);BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(2),1);
-        BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(4),key);Core(slot,template,1,0).CopyTo(expected,8);
+        BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(4),key);Core(slot,template,quantity,0).CopyTo(expected,8);
+        BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(64),expiry);
         BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(127),ushort.MaxValue);BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(129),owner);expected[133]=255;
         Check.Bytes(expected,body);
     }
-    private static async Task<(byte[] Update,byte[] Bag)> PickupSeal(Socket socket,byte[] body,ushort seq,ushort id,ushort slot,uint template,uint quantity,bool replay=false)
+    private static async Task<(byte[] Update,byte[] Bag)> PickupSeal(Socket socket,byte[] body,ushort seq,ushort id,ushort slot,uint template,uint quantity,bool replay=false,int expiry=0)
     {
         await LocalEntryTests.Send(socket,43,body,seq);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,43,seq)).Body);
         if(!replay)
@@ -222,10 +226,11 @@ internal static partial class DungeonDropIntegrationTests
             Check.Bytes(expected,(await LocalEntryTests.ReadExpected(socket,0,39,seq)).Body);
         }
         byte[] update=(await LocalEntryTests.ReadExpected(socket,0,14,seq)).Body;
-        Check.Equal(122,update.Length);Check.Bytes([0,1,0],update[..3]);Check.Bytes(Core(slot,template,quantity,0),update[3..]);
+        var core=Core(slot,template,quantity,0);BinaryPrimitives.WriteInt32LittleEndian(core.AsSpan(56),expiry);
+        Check.Equal(122,update.Length);Check.Bytes([0,1,0],update[..3]);Check.Bytes(core,update[3..]);
         byte[] bag=(await LocalEntryTests.ReadExpected(socket,0,13,seq)).Body;int count=BinaryPrimitives.ReadUInt16LittleEndian(bag.AsSpan(3));
         Check.Equal(5+count*119,bag.Length);
         var row=Enumerable.Range(0,count).Select(i=>bag.AsSpan(5+i*119,119).ToArray()).Single(x=>BinaryPrimitives.ReadUInt16LittleEndian(x)==slot);
-        Check.Bytes(Core(slot,template,quantity,0),row);return(update,bag);
+        Check.Bytes(core,row);return(update,bag);
     }
 }

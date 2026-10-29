@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
@@ -70,12 +71,21 @@ public sealed partial class LocalAwakeningMaterialDropCatalog
             if(++records>4096)throw new InvalidDataException("Independent-drop record capacity exceeded");
             int[] row=new int[17];for(int i=0;i<row.Length;i++)row[i]=Number();
             if(row[0] is not (0 or 1)||row[1]<=0||row[2]<0||row.Skip(3).Take(12).Any(value=>value<0)
-                ||row[15] is <-1 or >4||row[16] is not (0 or 1 or 5))
+                ||row[15] is <-1 or >4||row[16] is not (0 or 1 or 2 or 5))
                 throw new InvalidDataException("Independent-drop header is unsupported");
             if(row[16] is 1 or 5)
             {
                 Tag("[list]");var items=Pairs("[/list]");
                 if(row[16]==1)inline.Add(new(row.ToImmutableArray(),items));
+            }
+            if(row[16]==2&&Peek()=="[list]")
+            {
+                // This owner does not award external-list outcomes, but must
+                // consume their reference IDs before parsing the next row.
+                Tag("[list]");int count=0;
+                while(Peek()!="[/list]")
+                    if(Number()<0||++count>256)throw new InvalidDataException("External independent-list references are invalid");
+                Tag("[/list]");if(count==0)throw new InvalidDataException("External independent-list references are empty");
             }
             if(row[16]==5)
             {
@@ -87,7 +97,7 @@ public sealed partial class LocalAwakeningMaterialDropCatalog
                 if(Number()!=1||Number()!=2)throw new InvalidDataException("Replacement condition mode changed");
                 Pairs("[/replace list]");
             }
-            if(!Seal(row[2]))continue;
+            if(row[16]==2||!Seal(row[2]))continue;
             if(row[0]!=0||row[16]!=0||row[13]!=0||row[14]!=0||row.Skip(8).Take(5).Any(value=>value!=1)
                 ||row.Skip(3).Take(5).Any(value=>value>1000000))
                 throw new InvalidDataException("Seal independent entry requires direct unrestricted single-item quantities");
@@ -100,17 +110,12 @@ public sealed partial class LocalAwakeningMaterialDropCatalog
             {InlinePools=inline.ToImmutable()};
     }
 
-    private static void ValidatePinnedIndependent(LocalAwakeningIndependentResource resource)
-    {
-        uint[] monsters=[56107,61400,56411,61007,56418,56410,61421,61424,61401,61153,56419,61116];
-        if(resource.RecordCount!=2000||resource.ReplacementCount!=9||resource.Seals.Length!=24
-            ||resource.Seals.Any(entry=>!monsters.Contains(entry.Monster)||entry.Difficulty!=-1||entry.Probabilities.Any(value=>value!=20000))
-            ||monsters.Any(code=>resource.Seals.Count(entry=>entry.Monster==code)!=2))
-            throw new InvalidDataException("Pinned100 independent seal declarations changed");
-    }
-
     internal static ImmutableArray<uint> Sample(LocalAwakeningMaterialResource world,LocalAwakeningIndependentResource independent,
         uint monster,byte level,byte difficulty,uint seed)
+        =>Sample(world,independent,null,monster,level,difficulty,seed);
+
+    internal static ImmutableArray<uint> Sample(LocalAwakeningMaterialResource world,LocalAwakeningIndependentResource independent,
+        IReadOnlyDictionary<uint,LocalItemTemplate>? templates,uint monster,byte level,byte difficulty,uint seed)
     {
         var random=new LocalAwakeningLcg(seed);var result=ImmutableArray.CreateBuilder<uint>(3);
         foreach(var entry in independent.Seals)
@@ -121,18 +126,25 @@ public sealed partial class LocalAwakeningMaterialDropCatalog
             // every admitted seal entry has all five counts pinned to one.
             if(probability>0&&probability>random.Next(1000000))result.Add(entry.Item);
         }
+        // A21's level stream is defined for 1..199; the PVF row 200 is kept
+        // as a resource sentinel and is not an eligible monster level.
         if(level is <1 or >199)return result.ToImmutable();
         var row=world.AllRows[level-1];int total=0;
-        for(int i=2;i<row.Columns.Length;i+=2)if(row.Columns[i]>0)total=checked(total+(int)row.Columns[i+1]);
+        for(int i=2;i<row.Columns.Length;i+=2)total=checked(total+(int)row.Columns[i+1]);
         if(total<=0||total<=random.Next(100000))return result.ToImmutable();
         int draw=random.Next(total),cumulative=0;
         for(int i=2;i<row.Columns.Length;i+=2)
         {
-            if(row.Columns[i]==0||row.Columns[i+1]==0)continue;
+            if(row.Columns[i+1]==0)continue;
             cumulative=checked(cumulative+(int)row.Columns[i+1]);
             if(draw>=cumulative)continue;
-            if(row.Columns[i] is 3051 or 3052)result.Add(row.Columns[i]);
-            break; // Non-seal outcomes are discarded, never rerolled.
+            uint item=row.Columns[i];
+            // A missing template is an unsupported PVF outcome. Preserve the
+            // native single draw and discard it; never reroll to bias the
+            // world-drop table. The legacy overload keeps its old seal-only
+            // behavior for synthetic receipt tests.
+            if(templates is null ? item is 3051 or 3052 : templates.ContainsKey(item))result.Add(item);
+            break;
         }
         return result.ToImmutable();
     }
