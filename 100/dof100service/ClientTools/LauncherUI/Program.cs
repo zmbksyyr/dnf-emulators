@@ -49,7 +49,7 @@ internal sealed class LauncherForm : Form
 
     public LauncherForm(string[] args)
     {
-        Text = "S9A1 本地登录器";
+        Text = "S7 本地登录器";
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(1280, 760);
@@ -59,7 +59,7 @@ internal sealed class LauncherForm : Form
         instanceMutex = new Mutex(true, mutexName, out var ownsMutex);
         if (!ownsMutex)
         {
-            MessageBox.Show(this, "S9A1 登录器已经在运行。", "S9A1 登录器", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, "S7 登录器已经在运行。", "S7 登录器", MessageBoxButtons.OK, MessageBoxIcon.Information);
             Shown += (_, _) => Close();
             return;
         }
@@ -141,7 +141,7 @@ internal sealed class LauncherForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "WebView2 初始化失败：" + ex.Message, "S9A1 登录器", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, "WebView2 初始化失败：" + ex.Message, "S7 登录器", MessageBoxButtons.OK, MessageBoxIcon.Error);
             Close();
         }
     }
@@ -174,7 +174,7 @@ internal sealed class LauncherForm : Form
                 case "render-mode": SendState(); break;
                 case "panel": currentPanel = Read(message, "page"); SendPanelState(); break;
                 case "login": LocalLogin(); break;
-                case "logout": authenticated = false; stage = "已退出本地模式"; SendState(); break;
+                case "logout": authenticated = true; stage = "本地 S7 模式已就绪"; SendState(); break;
                 case "launch":
                     if (update.ServerAvailable) await UpdateServerAndRestartAsync();
                     else await LaunchGameAsync();
@@ -226,7 +226,7 @@ internal sealed class LauncherForm : Form
             : File.Exists(Path.Combine(root, "Start-Game.ps1"))
                 ? Path.Combine(root, "Start-Game.ps1")
                 : Path.Combine(root, "Tool", "Release", "Start-Game.ps1");
-        if (!File.Exists(script)) { Toast("找不到 S9A1 的一键启动脚本：" + script); return; }
+        if (!File.Exists(script)) { Toast("找不到 S7 的一键启动脚本：" + script); return; }
         busy = true; stage = sourceMode ? "正在准备本地服务端资源，首次启动可能需要几分钟" : "正在启动本地服务端和游戏"; SendState();
         try
         {
@@ -238,7 +238,7 @@ internal sealed class LauncherForm : Form
             if (sourceMode) { start.ArgumentList.Add("-Mode"); start.ArgumentList.Add("Start"); start.ArgumentList.Add("-NoCapture"); }
             start.ArgumentList.Add("-ReadyTimeoutSeconds"); start.ArgumentList.Add("300");
             start.ArgumentList.Add("-NonInteractive");
-            var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 S9A1 启动脚本。");
+            var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 S7 启动脚本。");
             launchProcess = process;
             gameRunning = true;
             _ = Task.Run(async () =>
@@ -346,7 +346,7 @@ internal sealed class LauncherForm : Form
     private async Task PromptLauncherUpdateAsync()
     {
         if (IsDisposed || !IsHandleCreated) return;
-        var answer = MessageBox.Show(this, $"发现登录器新版本 {update.Version}。\n\n是否立即下载并安装？", "S9A1 登录器更新", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+        var answer = MessageBox.Show(this, $"发现登录器新版本 {update.Version}。\n\n是否立即下载并安装？", "S7 登录器更新", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
         if (answer != DialogResult.Yes) return;
         await DownloadUpdateAsync();
         if (update.CanInstall) InstallUpdate();
@@ -397,13 +397,13 @@ internal sealed class LauncherForm : Form
     private void SendState()
     {
         if (view.CoreWebView2 is null) return;
-        Send(new { type = "state", preview = false, authenticated, account = "local", accountReady = authenticated, remember, hasSavedPassword = false, savedAccount = "local", client, version = "S9A1 LauncherUI " + CurrentVersionText, serverUp = File.Exists(Path.Combine(root, "runtime", "next-ready.json")) || File.Exists(Path.Combine(root, "Server", "runtime", "next-ready.json")), busy, game = gameRunning, multiClient, renderMode = "d3d11", maximized = WindowState == FormWindowState.Maximized, stage, updateAvailable = update.Available && update.LauncherAvailable, serverUpdateAvailable = update.ServerAvailable, updateRunning = busy && update.Available, updatePercent = update.Percent, updateVersion = update.Version, serverVersion = update.ServerVersion, releases = Array.Empty<object>(), mods = new { } });
+        Send(new { type = "state", preview = false, authenticated, account = "local", accountReady = authenticated, remember, hasSavedPassword = false, savedAccount = "local", client, version = "S7 LauncherUI " + CurrentVersionText, serverUp = File.Exists(Path.Combine(root, "runtime", "next-ready.json")) || File.Exists(Path.Combine(root, "Server", "runtime", "next-ready.json")), busy, game = gameRunning, multiClient, renderMode = "d3d11", maximized = WindowState == FormWindowState.Maximized, stage, updateAvailable = update.Available && update.LauncherAvailable, serverUpdateAvailable = update.ServerAvailable, updateRunning = busy && update.Available, updatePercent = update.Percent, updateVersion = update.Version, serverVersion = update.ServerVersion, releases = Array.Empty<object>(), mods = new { } });
     }
 
     private void SendPanelState()
     {
         if (view.CoreWebView2 is null || string.IsNullOrEmpty(currentPanel)) return;
-        Send(new { type = "panel-state", page = currentPanel, preview = false, busy, client, version = "S9A1 LauncherUI " + CurrentVersionText, settings = new { multiClient, remember, canRemember = true }, update, assist = new { accounts = Array.Empty<object>(), canLaunchAlt = false }, wallpaper = new { mode = "image", customPath = "", fileName = "", builtinAvailable = false, problem = "" }, saves = new { summary = "本地服务端存档", path = Path.Combine(root, "Server", "runtime", "data"), rows = Array.Empty<object>(), canBackup = false, canRestore = false, canDelete = false }, patches = Array.Empty<object>(), logs = new { text = "", details = false, server = "本地服务端", up = true, canToggle = false }, cache = new { status = "未建立", percent = (int?)null, stage = "", canBuild = false, canCancel = false } });
+        Send(new { type = "panel-state", page = currentPanel, preview = false, busy, client, version = "S7 LauncherUI " + CurrentVersionText, settings = new { multiClient, remember, canRemember = true }, update, assist = new { accounts = Array.Empty<object>(), canLaunchAlt = false }, wallpaper = new { mode = "image", customPath = "", fileName = "", builtinAvailable = false, problem = "" }, saves = new { summary = "本地服务端存档", path = Path.Combine(root, "Server", "runtime", "data"), rows = Array.Empty<object>(), canBackup = false, canRestore = false, canDelete = false }, patches = Array.Empty<object>(), logs = new { text = "", details = false, server = "本地服务端", up = true, canToggle = false }, cache = new { status = "未建立", percent = (int?)null, stage = "", canBuild = false, canCancel = false } });
     }
 
 

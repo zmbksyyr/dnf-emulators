@@ -5,12 +5,12 @@
   const railToggle = $('rail-toggle');
   const VERSION_THEMES = Object.freeze({
     'hope-light': Object.freeze({
-      accent: '#e8bd70', accentBright: '#ffe6ad', accentAlt: '#afa0df',
-      deep: '#090a18', deepSoft: '#14142b', panel: 'rgba(17, 16, 32, .76)',
-      railStart: 'rgba(8, 8, 20, .94)', railEnd: 'rgba(15, 12, 28, .78)',
+      accent: '#e1b96e', accentBright: '#f7dfad', accentAlt: '#a8bff0',
+      deep: '#080f22', deepSoft: '#142044', panel: 'rgba(10, 17, 38, .78)',
+      railStart: 'rgba(5, 9, 24, .95)', railEnd: 'rgba(13, 23, 53, .82)',
       image: 'url("assets/s9a1-hope-light-bg.png")',
       overlay: 'linear-gradient(90deg, rgba(8, 7, 18, .8) 0%, rgba(9, 10, 22, .2) 34%, rgba(8, 7, 18, .03) 74%), linear-gradient(0deg, rgba(8, 8, 17, .84), transparent 34%, rgba(11, 10, 24, .1))',
-      brandStart: '#ffc35c', brandMid: '#e97754', brandEnd: '#b75ca1'
+      brandStart: '#75bfff', brandMid: '#9e9ce6', brandEnd: '#d39bc4'
     })
   });
   function applyVersionTheme(key = 'hope-light') {
@@ -38,12 +38,12 @@
   document.addEventListener("launcher-news-open",()=>{panels.close();desktop.closeMenu();$("toolbox-panel").hidden=true;});
   document.addEventListener("launcher-panel-open",()=>news.close());
   const slides = [
-    ['本地冒险<br>现在开始', 'S9A1 单机环境已准备就绪', '47% 42%'],
+    ['本地冒险<br>现在开始', 'S7 单机环境已准备就绪', '47% 42%'],
     ['资源按需准备<br>启动更轻量', 'PVF 索引自动复用，减少重复等待', '83% 30%'],
     ['存档留在本机<br>更新由你掌控', '服务端与登录器支持在线同步', '15% 35%']
   ];
   const defaults = [
-    { kind: 'release', tag: '更新', title: 'S9A1 本地服务端更新', date: '本地', tool: 'releases', version: 'local' },
+    { kind: 'release', tag: '更新', title: 'S7 本地服务端更新', date: '本地', tool: 'releases', version: 'local' },
     { kind: 'guide', tag: '指南', title: '选择客户端目录并检查文件', date: '本地', guide: 'getting-started' },
     { kind: 'guide', tag: '指南', title: '存档备份与恢复', date: '本地', guide: 'saves' }
   ];
@@ -79,6 +79,7 @@
     clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 4200);
   }
   function page(value) {
+    value = 'home';
     if (stage.dataset.page !== value) { panels.close(); news.close(); desktop.closeMenu(); $('login-error').textContent = ''; }
     stage.dataset.page = value;
     $('toolbox-panel').hidden = true; $('toolbox-toggle').setAttribute('aria-expanded', 'false');
@@ -117,7 +118,9 @@
     document.querySelectorAll('[data-slide]').forEach(b => { b.classList.toggle('selected', Number(b.dataset.slide) === slide); b.setAttribute('aria-pressed', String(Number(b.dataset.slide) === slide)); });
   }
   function render() {
-    $('profile-account').textContent = state.account || '本地账号';
+    $('profile-account').textContent = 'S7 · 希望之光';
+    const clientMenuPath = $('client-menu-path');
+    if (clientMenuPath) clientMenuPath.textContent = state.client || '未选择目录';
     $('saved-account').textContent = state.hasSavedPassword ? state.savedAccount : '暂无保存的账号';
     $('saved-hint').textContent = state.hasSavedPassword ? '使用此设备上保存的登录凭据' : '登录时勾选记住密码，下次即可快捷登录';
     $('operation-status').textContent = state.stage || '准备好开始新的冒险';
@@ -138,7 +141,8 @@
     $('operation-progress').hidden = !state.busy;
     for (const id of ['account', 'password', 'remember']) $(id).disabled = !!state.busy;
     document.querySelectorAll('[data-action=browse],[data-action=check]').forEach(b => b.disabled = !!state.busy || !!state.game);
-    page(state.accountReady ? 'home' : 'login');
+    state.accountReady = true;
+    page('home');
     renderNews();
   }
   function receive(message) {
@@ -168,7 +172,7 @@
     if (button.dataset.railAction === 'home') {
       document.querySelectorAll('[data-rail-action]').forEach(item => item.classList.toggle('selected', item === button));
       applyVersionTheme(button.dataset.theme);
-      if (state.accountReady) page('home'); else page('login');
+      page('home');
       return;
     }
     if (button.dataset.guide) { news.openGuide(button.dataset.guide); return; }
@@ -186,7 +190,7 @@
     const action = button.dataset.action;
     if (action === 'help') { news.openGuide(); return; }
     if (action === 'previous' || action === 'next') { showSlide(slide + (action === 'next' ? 1 : -1)); return; }
-    if (action === 'logout') { $('password').value = ''; autofilledAccount = ''; state.accountReady = false; page('login'); }
+    if (action === 'logout') { state.accountReady = true; page('home'); }
     if (action) send(action);
   });
   $('login-form').addEventListener('submit', e => {
