@@ -13,15 +13,14 @@
   document.addEventListener("launcher-news-open",()=>{panels.close();desktop.closeMenu();$("toolbox-panel").hidden=true;});
   document.addEventListener("launcher-panel-open",()=>news.close());
   const slides = [
-    ['重返阿拉德<br>冒险，再次启程', '115 级版本 · 本地冒险之旅', '47% 42%'],
-    ['熟悉的世界<br>全新的征程', '查看版本更新，继续你的冒险', '83% 30%'],
-    ['守护每段冒险<br>记录每次成长', '本地存档管理 · 随时整装出发', '15% 35%']
+    ['本地冒险<br>现在开始', 'S9A1 单机环境已准备就绪', '47% 42%'],
+    ['资源按需准备<br>启动更轻量', 'PVF 索引自动复用，减少重复等待', '83% 30%'],
+    ['存档留在本机<br>更新由你掌控', '服务端与登录器支持在线同步', '15% 35%']
   ];
   const defaults = [
-    { kind: 'release', tag: '更新', title: '1.0.2 版本更新说明', date: '10/10', tool: 'releases', version: '1.0.2' },
-    { kind: 'guide', tag: '指南', title: '选择客户端目录，开启阿拉德冒险', date: '本地', guide: 'getting-started' },
-    { kind: 'guide', tag: '指南', title: '存档备份与恢复，保留你的冒险进度', date: '本地', guide: 'saves' },
-    { kind: 'guide', tag: 'MOD', title: '脚本 MOD 制作规范、示例与 Lua API 手册', date: 'API 1.0', guide: 'script-mod' }
+    { kind: 'release', tag: '更新', title: 'S9A1 本地服务端更新', date: '本地', tool: 'releases', version: 'local' },
+    { kind: 'guide', tag: '指南', title: '选择客户端目录并检查文件', date: '本地', guide: 'getting-started' },
+    { kind: 'guide', tag: '指南', title: '存档备份与恢复', date: '本地', guide: 'saves' }
   ];
   const pinnedNotices = [
     { kind: 'release', tag: '置顶', title: '免责声明', date: '置顶', tool: 'releases', version: 'disclaimer' },

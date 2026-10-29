@@ -4,8 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://wallpaper.example; media-src https://wallpaper.example; font-src 'self'; connect-src 'none'; object-src 'none'; frame-src 'self' about:; base-uri 'none'; form-action 'none'">
-  <title>台改DOF</title>
+  <title>S9A1 本地冒险中心</title>
   <link rel="stylesheet" href="launcher.css">
+  <link rel="stylesheet" href="redesign.css">
   <script src="assist.js" defer></script>
   <script src="panels.js" defer></script>
   <script src="mods.js" defer></script>
@@ -22,7 +23,7 @@
   <div class="wallpaper" aria-hidden="true"><video id="background-video" muted loop playsinline preload="auto" disablepictureinpicture></video></div><div class="vignette" aria-hidden="true"></div>
   <div id="drag-region" aria-hidden="true"></div>
   <header class="topbar">
-    <img class="brand" src="assets/app-logo-login-mqasHnSv.png" alt="地下城与勇士：创新世纪">
+    <div class="brand" aria-label="S9A1 本地冒险中心"><span class="brand-mark">S9</span><span class="brand-copy"><strong>S9A1</strong><small>LOCAL ADVENTURE</small></span></div>
     <div class="media-controls" aria-label="界面与背景控制">
       <button id="news-toggle" class="media-button" type="button" aria-label="隐藏公告" aria-expanded="true" aria-controls="news-panel" title="隐藏公告"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="news-slash" d="m3 3 18 18"/></svg></button>
       <div class="volume-control">
@@ -32,7 +33,6 @@
       <button id="video-toggle" class="media-button" aria-label="暂停背景视频" aria-pressed="false" title="暂停背景视频"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="camera" d="M3 6h12v12H3zM15 10l6-4v12l-6-4z"/><path class="video-slash" d="m2 2 20 20"/></svg></button>
     </div>
     <div class="window-controls">
-      <button id="support-button" data-action="support" type="button" title="客服 · 打开论坛" aria-label="客服（使用默认浏览器打开论坛）"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13V10a8 8 0 0 1 16 0v3M4 11H2v8h4v-8H4zm16 0h2v8h-4v-8h2zM20 19v1a2 2 0 0 1-2 2h-5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <button data-tool="settings" title="设置" aria-label="设置"><svg viewBox="0 0 24 24"><path d="m9 3-.6 2.5-2 .9-2.3-.7-2 3.5L4 11v2l-1.9 1.8 2 3.5 2.3-.7 2 .9L9 21h4l.6-2.5 2-.9 2.3.7 2-3.5L18 13v-2l1.9-1.8-2-3.5-2.3.7-2-.9L13 3z"/><circle cx="11" cy="12" r="3"/></svg></button>
       <span></span><button data-action="minimize" title="最小化" aria-label="最小化"><svg viewBox="0 0 24 24"><path d="M5 16h14"/></svg></button>
       <button id="maximize-toggle" data-action="maximize" title="最大化" aria-label="最大化"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="maximize-icon" d="M5 5h14v14H5z"/><path class="restore-icon" d="M8 8h11v11H8zM5 15V5h10"/></svg></button>
@@ -40,7 +40,7 @@
     </div>
   </header>
 
-  <section id="news-panel" class="news-panel" aria-label="版本公告">
+  <section id="news-panel" class="news-panel" aria-label="版本公告" hidden>
     <div class="banner" id="banner" role="group" aria-label="版本介绍">
       <div class="banner-art"></div><div class="banner-shade"></div>
       <span class="banner-kicker">DUNGEON &amp; FIGHTER</span>
@@ -56,8 +56,20 @@
     </div>
   </section>
 
+  <section class="overview-panel" aria-label="本地运行状态">
+    <div class="overview-eyebrow"><span class="pulse-dot"></span> S9A1 / LOCAL NODE</div>
+    <h1>本地冒险，<br><em>从这里开始。</em></h1>
+    <p class="overview-intro">一个轻量、可维护的本地单机登录器。客户端、服务端和更新包都由你掌控。</p>
+    <div class="overview-grid">
+      <article><span class="overview-index">01</span><strong>本地模式</strong><small>无需外部账号服务器</small></article>
+      <article><span class="overview-index">02</span><strong>按需资源</strong><small>PVF 索引自动复用</small></article>
+      <article><span class="overview-index">03</span><strong>在线更新</strong><small>登录器与服务端同步</small></article>
+    </div>
+    <div class="overview-line"><span>BUILD</span><strong>100CN / SINGLE PLAYER</strong><i></i><span>STATUS</span><strong>READY</strong></div>
+  </section>
+
   <section class="login-panel login-only" aria-labelledby="login-title">
-    <div class="login-emblem"><img src="assets/icon-collection-header-CqPWxZDl.png" alt="DNF"></div>
+    <div class="login-emblem"><span>S9</span></div>
     <div class="login-tabs" role="tablist"><button class="selected" role="tab" aria-selected="true" data-login="password">账号登录</button><button role="tab" aria-selected="false" data-login="saved">快捷登录</button></div>
     <h2 id="login-title" class="sr-only">登录本地账号</h2>
     <form id="login-form" novalidate>
@@ -69,7 +81,7 @@
       <div class="login-options"><label><input type="checkbox" id="remember">记住密码</label><button type="button" data-action="help">登录帮助</button></div>
       <p id="login-error" role="alert"></p>
       <button class="gold-button login-submit" id="login-submit" type="submit">登 录</button>
-      <p class="login-note">登录账号，开启阿拉德冒险</p>
+      <p class="login-note">进入本地世界，继续你的冒险</p>
     </form>
     <footer class="login-footer"><span class="status-dot"></span>本地账号登录</footer>
   </section>
@@ -97,7 +109,7 @@
     <div class="operation-progress" id="operation-progress" hidden><i></i><button data-action="cancel">取消</button></div>
   </section>
 
-  <aside class="toolbox home-only"><button id="toolbox-toggle" aria-haspopup="dialog" aria-expanded="false"><img src="assets/icon-toolbox-wrench-NIwi5Nqa.svg" alt=""><span>工具箱</span></button><div id="toolbox-panel" hidden><h2>冒险工具箱</h2><div class="toolbox-entries"><button data-tool="assist"><span>⚙</span>辅助设置</button><button data-action="gm"><span>♜</span>GM 控制台</button></div></div></aside>
+  <aside class="toolbox home-only" aria-hidden="true"><button id="toolbox-toggle" aria-haspopup="dialog" aria-expanded="false"><span>工具箱</span></button><div id="toolbox-panel" hidden><h2>工具箱</h2><div class="toolbox-entries"><button data-tool="assist">辅助设置</button></div></div></aside>
   <div id="panel-layer" hidden>
     <dialog id="system-dialog" class="settings-modal" tabindex="-1" aria-modal="true" aria-labelledby="system-title">
       <header class="settings-header"><h2 id="system-title">系统设置</h2><button class="settings-close" data-panel-close aria-label="关闭系统设置">×</button></header>
@@ -123,7 +135,7 @@
             <p class="panel-hint">支持 MP4、M4V、WebM，或 Wallpaper Engine 视频项目的 project.json。选择后立即应用；请保留视频原文件。</p>
             <p class="panel-hint">音量与播放暂停可在窗口右上角调整。</p>
           </section>
-          <section data-system-page="about" hidden><div class="about-brand"><img src="assets/app-logo-login-mqasHnSv.png" alt="地下城与勇士"><h3>地下城与勇士 · 登录器</h3><p id="settings-version"></p><p>by @喵喵<span data-author-version></span></p><small>美术 © NEOPLE</small></div>
+          <section data-system-page="about" hidden><div class="about-brand"><div class="about-mark">S9</div><h3>S9A1 本地登录器</h3><p id="settings-version"></p><p>原创本地单机发行版<span data-author-version></span></p><small>界面与服务端配置由本项目维护</small></div>
             <div class="setting-card"><div class="setting-stack"><strong>在线更新</strong><p id="update-status" role="status">检查登录器与本地服务端的新版本</p><progress id="update-progress" max="100" hidden aria-label="更新下载进度"></progress><pre id="update-notes" style="white-space:pre-wrap;font:inherit;max-height:130px;overflow:auto" hidden></pre></div></div>
             <div class="panel-actions"><button class="panel-button" data-panel-command="update-check">检查更新</button><button class="panel-button" data-panel-command="update-download" disabled>下载更新</button><button class="panel-button red" data-panel-command="update-install" disabled>安装并重启</button><button id="update-cancel" class="panel-button" data-action="cancel" hidden>取消下载</button></div>
             <p class="panel-hint">登录器与本地服务端一起更新，保留存档、已有配置和客户端资源。游戏运行时不可安装。</p>
@@ -268,7 +280,7 @@
     </div>
     </dialog>
   </div>
-  <footer class="author-credit">by @喵喵<span data-author-version></span></footer>
+  <footer class="author-credit">S9A1 · LOCAL EDITION<span data-author-version></span></footer>
   <div id="toast" role="status" hidden></div>
 </main>
 <dialog id="news-dialog" class="news-reader" aria-label="更新公告">
