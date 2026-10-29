@@ -2,10 +2,19 @@
 (() => {
   const $ = id => document.getElementById(id);
   const stage = $('stage');
+  const railToggle = $('rail-toggle');
   const host = window.chrome?.webview;
   let state = { preview: !host, account: '', busy: false, accountReady: false, hasSavedPassword: false };
   let loginKind = 'password', newsKind = 'all', slide = 0, toastTimer;
   let autofilledAccount = '', loginEdited = false;
+  const savedRailState = localStorage.getItem('s9a1-rail-collapsed') === '1';
+  if (savedRailState) stage.classList.add('rail-collapsed');
+  function updateRailToggle() {
+    const collapsed = stage.classList.contains('rail-collapsed');
+    railToggle?.setAttribute('aria-expanded', String(!collapsed));
+    railToggle?.setAttribute('aria-label', collapsed ? '展开版本导航' : '收起版本导航');
+    railToggle && (railToggle.title = collapsed ? '展开版本导航' : '收起版本导航');
+  }
   const panels = window.createLauncherPanels({send, toast, getState: () => state});
   const mods = window.createLauncherMods({send});
   const desktop = window.createLauncherDesktop({send, toast});
@@ -106,6 +115,7 @@
     mods.receive(state.mods);
     $('launch-text').textContent = state.busy ? (state.updateRunning ? (state.updatePercent == null ? '正在准备更新' : '正在更新 ' + state.updatePercent + '%') : state.cachePreparing ? '准备缓存 ' + (state.cachePercent || 0) + '%' : '操作进行中') : state.game ? '游戏运行中' : state.updateAvailable ? '更新游戏' : '启动游戏';
     document.querySelectorAll('[data-author-version]').forEach(node => node.textContent = state.creditVersion ? ' · ' + state.creditVersion : '');
+    document.querySelectorAll('[data-live-version]').forEach(node => node.textContent = state.creditVersion || 'v0.4.2');
     $('launch').disabled = !!state.busy || !!state.game;
     $('login-submit').disabled = !!state.busy;
     $('login-submit').textContent = state.busy ? '正在登录…' : '登 录';
@@ -139,6 +149,11 @@
   host?.addEventListener('message', e => receive(e.data));
   document.addEventListener('click', e => {
     const button = e.target.closest('button'); if (!button || button.disabled) return;
+    if (button.dataset.railAction === 'home') {
+      document.querySelectorAll('[data-rail-action]').forEach(item => item.classList.toggle('selected', item === button));
+      if (state.accountReady) page('home'); else page('login');
+      return;
+    }
     if (button.dataset.guide) { news.openGuide(button.dataset.guide); return; }
     if (button.dataset.tool) {
       const tool = button.dataset.tool;
@@ -176,6 +191,12 @@
     }
   });
   $('password').addEventListener('input', () => { loginEdited = true; autofilledAccount = ''; });
+  railToggle?.addEventListener('click', () => {
+    const collapsed = stage.classList.toggle('rail-collapsed');
+    localStorage.setItem('s9a1-rail-collapsed', collapsed ? '1' : '0');
+    updateRailToggle();
+  });
+  updateRailToggle();
   $('news-toggle').addEventListener('click', () => {
     const hidden = !$('news-panel').hidden;
     $('news-panel').hidden = hidden;

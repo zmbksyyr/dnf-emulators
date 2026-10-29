@@ -14,6 +14,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3179.45" />
     <Content Include="wwwroot\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Always" />
+    <Content Update="wwwroot\assets\s9a1-hope-light-bg.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Always" />
     <None Include="Updater.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Always" />
   </ItemGroup>
 </Project>

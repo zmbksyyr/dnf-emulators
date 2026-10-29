@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://wallpaper.example; media-src https://wallpaper.example; font-src 'self'; connect-src 'none'; object-src 'none'; frame-src 'self' about:; base-uri 'none'; form-action 'none'">
-  <title>S9A1 本地冒险中心</title>
+  <title>DNF 希望之光 · S9A1 本地启动器</title>
   <link rel="stylesheet" href="launcher.css">
   <link rel="stylesheet" href="redesign.css">
   <script src="assist.js" defer></script>
@@ -20,10 +20,25 @@
 </head>
 <body>
 <main id="stage" data-page="login">
+  <aside id="navigation-rail" class="navigation-rail" aria-label="版本导航">
+    <div class="rail-brand" aria-label="DNF 希望之光">
+      <div class="rail-brand-mark">DNF</div>
+      <div class="rail-brand-copy"><strong>希望之光</strong><small>LOCAL LAUNCHER</small></div>
+    </div>
+    <button id="rail-toggle" class="rail-toggle" type="button" aria-expanded="true" aria-label="收起版本导航" title="收起版本导航"><span class="rail-toggle-icon">‹</span><span class="rail-toggle-label">收起</span></button>
+    <div class="rail-section-title">版本 / VERSIONS</div>
+    <button class="rail-version selected" type="button" data-rail-action="home" aria-current="page">
+      <span class="rail-version-art">✦</span><span class="rail-version-copy"><strong>希望之光</strong><small>HOPE OF LIGHT</small><em>S9A1 · <span data-live-version>v0.4.2</span></em></span><span class="rail-version-state">●</span>
+    </button>
+    <div class="rail-divider"></div>
+    <div class="rail-future"><span class="rail-future-icon">＋</span><span><strong>更多版本</strong><small>可继续添加版本包</small></span></div>
+    <div class="rail-bottom"><span class="rail-status-dot"></span><span class="rail-status-text">本地服务端已就绪</span></div>
+  </aside>
   <div class="wallpaper" aria-hidden="true"><video id="background-video" muted loop playsinline preload="auto" disablepictureinpicture></video></div><div class="vignette" aria-hidden="true"></div>
   <div id="drag-region" aria-hidden="true"></div>
   <header class="topbar">
-    <div class="brand" aria-label="S9A1 本地冒险中心"><span class="brand-mark">S9</span><span class="brand-copy"><strong>S9A1</strong><small>LOCAL ADVENTURE</small></span></div>
+    <div class="brand" aria-label="S9A1 本地启动器"><span class="brand-mark">S9</span><span class="brand-copy"><strong>S9A1</strong><small>LOCAL LAUNCHER</small></span></div>
+    <div class="topbar-context"><span>DNF · 希望之光</span><small>本地版本中心 / <span data-live-version>v0.4.2</span></small></div>
     <div class="media-controls" aria-label="界面与背景控制">
       <button id="news-toggle" class="media-button" type="button" aria-label="隐藏公告" aria-expanded="true" aria-controls="news-panel" title="隐藏公告"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="news-slash" d="m3 3 18 18"/></svg></button>
       <div class="volume-control">
@@ -56,20 +71,17 @@
     </div>
   </section>
 
-  <section class="overview-panel" aria-label="本地运行状态">
-    <div class="overview-eyebrow"><span class="pulse-dot"></span> S9A1 / LOCAL NODE</div>
-    <h1>本地冒险，<br><em>从这里开始。</em></h1>
-    <p class="overview-intro">一个轻量、可维护的本地单机登录器。客户端、服务端和更新包都由你掌控。</p>
-    <div class="overview-grid">
-      <article><span class="overview-index">01</span><strong>本地模式</strong><small>无需外部账号服务器</small></article>
-      <article><span class="overview-index">02</span><strong>按需资源</strong><small>PVF 索引自动复用</small></article>
-      <article><span class="overview-index">03</span><strong>在线更新</strong><small>登录器与服务端同步</small></article>
-    </div>
-    <div class="overview-line"><span>BUILD</span><strong>100CN / SINGLE PLAYER</strong><i></i><span>STATUS</span><strong>READY</strong></div>
+  <section class="overview-panel" aria-label="希望之光版本信息">
+    <div class="hero-kicker"><span class="pulse-dot"></span><span>DNF / DUNGEON &amp; FIGHTER</span><i></i><small>LOCAL EDITION</small></div>
+    <div class="hero-season">HOPE OF LIGHT</div>
+    <h1>希望之光<small>本地版本中心</small></h1>
+    <p class="overview-intro">阿拉德的冒险，由你掌控。</p>
+    <div class="hero-tags"><span>本地服务端</span><span>PVF 持久缓存</span><span>在线同步</span></div>
+    <div class="hero-meta"><span>SEASON</span><strong>S9A1</strong><i></i><span>STATUS</span><strong>READY</strong></div>
   </section>
 
   <section class="login-panel login-only" aria-labelledby="login-title">
-    <div class="login-emblem"><span>S9</span></div>
+    <div class="login-emblem"><span>DNF</span></div>
     <div class="login-tabs" role="tablist"><button class="selected" role="tab" aria-selected="true" data-login="password">账号登录</button><button role="tab" aria-selected="false" data-login="saved">快捷登录</button></div>
     <h2 id="login-title" class="sr-only">登录本地账号</h2>
     <form id="login-form" novalidate>
@@ -81,7 +93,7 @@
       <div class="login-options"><label><input type="checkbox" id="remember">记住密码</label><button type="button" data-action="help">登录帮助</button></div>
       <p id="login-error" role="alert"></p>
       <button class="gold-button login-submit" id="login-submit" type="submit">登 录</button>
-      <p class="login-note">进入本地世界，继续你的冒险</p>
+      <p class="login-note">连接阿拉德本地世界，继续你的冒险</p>
     </form>
     <footer class="login-footer"><span class="status-dot"></span>本地账号登录</footer>
   </section>
@@ -280,7 +292,7 @@
     </div>
     </dialog>
   </div>
-  <footer class="author-credit">S9A1 · LOCAL EDITION<span data-author-version></span></footer>
+  <footer class="author-credit">DNF · 希望之光 · S9A1<span data-author-version></span></footer>
   <div id="toast" role="status" hidden></div>
 </main>
 <dialog id="news-dialog" class="news-reader" aria-label="更新公告">
