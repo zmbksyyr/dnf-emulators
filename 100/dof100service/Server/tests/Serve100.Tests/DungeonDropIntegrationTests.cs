@@ -42,6 +42,7 @@ internal static partial class DungeonDropIntegrationTests
         yield return("Amplified weapon and equipment TCP preserve hidden result death pickup rollback replay and reconnect",AmplificationDropsTcp);
         yield return("Artifact TCP ground and pickup use native item fields and replace pet bag without replaying increments",ArtifactDrops);
         yield return("Dungeon synthetic TCP unknown death COMMIT sends no ground notification and reloads frozen receipt",UnknownDeathCommit);
+        yield return("Pickup death qualification keeps quest-granted items separate from ordinary ground rewards",DeathGrantQualification);
         yield return("Awakening seals TCP death and pickup rollback replay preserve stack UID and durable quantity",AwakeningSealTransactions);
         yield return("Awakening seals TCP full material bag retains ground reward",AwakeningSealFullBag);
         yield return("Awakening seals TCP excludes disabled drops APC and dummy actors",AwakeningSealExclusions);
@@ -176,6 +177,33 @@ internal static partial class DungeonDropIntegrationTests
         Check.Bytes(death,Convert.FromBase64String(JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(receipt.Input)!.Body));
         Check.True(receipt.Grants.IsEmpty);Check.Equal(0L,Scalar(f.Database,"SELECT COUNT(*) FROM local_item_assets"));
         await LocalEntryTests.Send(reconnect,43,ItemPickup,34);Check.Bytes([0,4,0],(await LocalEntryTests.ReadExpected(reconnect,1,43,34)).Body);await Barrier(reconnect,35);
+    }
+    private static Task DeathGrantQualification()
+    {
+        var template=new LocalItemTemplate(900001,LocalItemKind.Stackable,65,120,ushort.MaxValue,100,0,1,ushort.MaxValue,new string('A',64));
+        var room=new LocalDungeonRoom(0,0,100,[]);
+        var run=LocalDungeonState.Empty with {RunId=Guid.NewGuid(),Definition=new LocalDungeonDefinition(3,1,1,0,0,room){Rooms=[room]}};
+        var drop=new LocalDungeonGroundDrop(1,0,0,402,1,LocalDungeonCombatRules.DeathKey(run,room,402),new LocalDungeonDropReward(0,template));
+        var questGrant=new LocalRewardReceipt(drop.DeathKey,"in","out",5){Grants=[new(Guid.NewGuid(),900002,0,70,1)]};
+        Check.True(!LocalDungeonDropRules.DeathQualificationInvalid(run,room,drop,questGrant,10));
+        var sameTemplate=questGrant with {Grants=[new(Guid.NewGuid(),900001,0,70,1)]};
+        Check.True(LocalDungeonDropRules.DeathQualificationInvalid(run,room,drop,sameTemplate,10));
+        Check.True(LocalDungeonDropRules.DeathQualificationInvalid(run,room,drop,questGrant,4));
+        Check.True(LocalDungeonDropRules.DeathQualificationInvalid(run,room,drop,questGrant with {Key="other"},10));
+        var gold=new LocalDungeonGroundDrop(2,0,0,402,1,drop.DeathKey,new LocalDungeonDropReward(700));
+        Check.True(!LocalDungeonDropRules.DeathQualificationInvalid(run,room,gold,questGrant,10));
+        // Legacy passive v1 ground rows keep their monster-style alias key while
+        // the validated passive receipt is the actual authority.
+        var legacy=new LocalDungeonGroundDrop(3,0,0,900,1,LocalDungeonCombatRules.DeathKey(run,room,900),
+            new LocalDungeonDropReward(0,template));
+        var passiveReceipt=new LocalRewardReceipt(LocalDungeonCombatRules.PassiveKey(run,room,900),"in","out",5)
+            {Grants=[new(Guid.NewGuid(),900002,0,70,1)]};
+        Check.True(!LocalDungeonDropRules.DeathQualificationInvalid(run,room,legacy,passiveReceipt,10));
+        var nativePassive=new LocalDungeonGroundDrop(4,0,0,900,1,LocalDungeonCombatRules.PassiveKey(run,room,900),
+            new LocalDungeonDropReward(0,template));
+        Check.True(!LocalDungeonDropRules.DeathQualificationInvalid(run,room,nativePassive,passiveReceipt,10));
+        Check.True(!LocalDungeonDropRules.DeathQualificationInvalid(run,room,drop,questGrant with {Grants=default},10));
+        return Task.CompletedTask;
     }
 
     private static async Task ConsumableDrops()

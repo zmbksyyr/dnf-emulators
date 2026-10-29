@@ -290,6 +290,19 @@ public static class LocalDungeonDropRules
             throw new InvalidDataException("Pickup receipt lacks its actual committed inventory identity");
         return granted;
     }
+    // A death can pre-grant quest items (honey, quest receipts) in the same
+    // transaction that freezes ordinary ground drops. Those grant rows only
+    // fence the quest-item owner; an ordinary ground reward is still pickup
+    // owned unless the exact ground template was already granted. Both source
+    // readers validate the actual receipt key first, including the legacy
+    // passive v1 alias whose drop row keeps the monster-style death key.
+    public static bool DeathQualificationInvalid(LocalDungeonState run,LocalDungeonRoom room,
+        LocalDungeonGroundDrop drop,LocalRewardReceipt deathReceipt,long assetsRevision)
+        => deathReceipt.Revision>assetsRevision
+            ||deathReceipt.Key!=drop.DeathKey
+                &&deathReceipt.Key!=LocalDungeonCombatRules.PassiveKey(run,room,drop.MonsterActor)
+            ||drop.Reward.Template is {} template&&!deathReceipt.Grants.IsDefault
+                &&deathReceipt.Grants.Any(grant=>grant.TemplateId==template.TemplateId);
 }
 
 /// <summary>Consumes a committed ground qualification once through the same owner and actual asset transaction.</summary>
@@ -328,7 +341,11 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
             var drop=source.Drops.SingleOrDefault(row=>row.ObjectKey==pickup.ObjectKey);
             if(drop is null)return Reject("The object is not a reward of this room's committed ground source");
             // Both source readers validate their actual permanent receipt and
-            // quest-grant proof. Such prior grants do not consume ground loot.
+            // quest-grant proof. Such prior grants do not consume ground loot;
+            // only an untrusted revision or the same already-granted template
+            // fences this ordinary ground reward.
+            if(LocalDungeonDropRules.DeathQualificationInvalid(run,room,drop,source.Receipt,assets.Revision))
+                return Reject("The death reward qualification has an invalid committed revision or grant");
             string input=LocalDungeonDropRules.PickupInput(account,run,room,drop,source.DropRuleHash,source.Receipt,pickup);
             if(assets.Receipts.TryGetValue(key,out var prior))
             {
