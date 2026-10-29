@@ -47,11 +47,8 @@ internal static class LocalDungeonFlow
                 await Reply(15,LocalEntryPackets.Ack());break;
             case LocalDungeonStatus.SelectorOpened:
                 await Reply(15,LocalEntryPackets.Ack());
-                // The native map-card entry handler requires the local member
-                // to be leader (04D83347 -> 03F9B0B0), before it sends C16.
-                // Refresh this accepted selector's one known current character;
-                // Oculus retains its own party through SelectorAcknowledged.
-                if(context.NativePartyNotices)await Notice(9,LocalActorProjection.ActorDisplayAdd(context,actor,true));
+                // The native solo manager keeps self in slot0 with leader0
+                // (03F98595..03F985B1). Entry does not require a synthetic N9 party.
                 if(outcome.Run.Gate==LocalAbaddonRules.Gate)await AbaddonAsync(context,packet.Sequence,token);
                 await Notice(36,LocalEntryPackets.Fatigue(actor));
                 // Keep the PVF challenge row native-selectable. The client
@@ -160,7 +157,7 @@ internal static class LocalDungeonFlow
         }
         await Notice(36,LocalEntryPackets.Fatigue(actor));
         await Notice(2,LocalActorProjection.Mode1(context,actor,full:true));
-        if(outcome.Oculus is null)await Notice(9,LocalActorProjection.ActorDisplayAdd(context,actor,context.NativePartyNotices));
+        if(outcome.Oculus is null&&!context.NativePartyNotices)await Notice(9,LocalActorProjection.ActorDisplayAdd(context,actor,false));
         await Notice(120,LocalEntryPackets.TownScene());
         if(outcome.Oculus is {} party)await Notice(1771,LocalOculusModule.RunningState(party));
         if(outcome.OculusEntryCounts is {} counts)await Notice(1769,LocalOculusModule.EntryCounters(counts));

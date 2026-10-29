@@ -20,7 +20,10 @@ internal static partial class LocalEntryTests
         foreach(ushort sequence in new ushort[]{30,31})
         {
             await Send(socket,13,new byte[4],sequence);Check.Bytes([1],(await ReadExpected(socket,1,13,sequence)).Body);
-            Check.Bytes(Convert.FromHexString("01000F270100000000030000"),(await ReadExpected(socket,0,9,sequence)).Body);
+            // No current explicit party: acknowledge the replay without an N9
+            // disband message. The next reply is a deterministic wire barrier.
+            await Send(socket,63,[],(ushort)(sequence+10));await ReadExpected(socket,1,63,(ushort)(sequence+10));
+            await ReadExpected(socket,0,53,(ushort)(sequence+10));
             Check.Equal(before,owner.Snapshot.Get<LocalAccountSnapshot>()!);Check.Equal(facts,DatabaseRows(f.Database));
         }
         await Send(socket,13,[1,0,0,0],32);Check.Bytes([0,0,0],(await ReadExpected(socket,1,13,32)).Body);

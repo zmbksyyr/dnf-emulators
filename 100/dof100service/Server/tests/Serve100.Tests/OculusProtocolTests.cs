@@ -7,6 +7,7 @@ internal static class OculusProtocolTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Party C12 native preset and custom title branches reject every truncation and surplus",OrdinaryCreateVector);
         yield return("Oculus C12 preserves the complete native 19+N body and opaque title bytes",CreateVector);
         yield return("Oculus C12 rejects truncation, surplus bytes and invalid title lengths",CreateBoundaries);
         yield return("Oculus C1735 and C1736 accept only empty native command bodies",EmptyCommands);
@@ -18,6 +19,27 @@ internal static class OculusProtocolTests
         yield return("Oculus N9 preserves both title-style branches including the default name length",PartyVector);
         yield return("Oculus N9 paired launcher projection omits skipped extensions without losing type or member identity",PartyLauncherVector);
         yield return("Native N9 ordinary self party and common kind3 removal retain complete original fields",NativeOrdinaryParty);
+    }
+
+    private static Task OrdinaryCreateVector()
+    {
+        byte[] preset=Convert.FromHexString("000604000000000500000000000007");
+        var request=LocalPartyCreatePackets.Read(preset);
+        Check.Equal((byte)6,request.TitleStyle);Check.Equal((byte)4,request.Capacity);
+        Check.Equal(0U,request.Dungeon);Check.Equal((byte)5,request.Difficulty);
+        Check.Equal((byte)0,request.SemiRaidType);Check.Equal((byte)7,request.OptionsRaw);
+        Check.Equal(0,request.TitleBytes.Length);
+        byte[] custom=Convert.FromHexString("00000300000041424304000000000500000000000007");
+        Check.Bytes([65,66,67],LocalPartyCreatePackets.Read(custom).TitleBytes);
+        foreach(var vector in new[]{preset,custom})
+        {
+            for(int size=0;size<vector.Length;size++)
+            {int prefix=size;Check.Throws<ProtocolException>(()=>LocalPartyCreatePackets.Read(vector.AsSpan(0,prefix)));}
+            Check.Throws<ProtocolException>(()=>LocalPartyCreatePackets.Read([..vector,0]));
+        }
+        byte[] bad=(byte[])custom.Clone();bad[2]=255;
+        Check.Throws<ProtocolException>(()=>LocalPartyCreatePackets.Read(bad));
+        return Task.CompletedTask;
     }
 
     private static Task CreateVector()
