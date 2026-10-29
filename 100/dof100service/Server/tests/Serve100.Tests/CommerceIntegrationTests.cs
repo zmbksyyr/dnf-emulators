@@ -52,7 +52,8 @@ internal static partial class CommerceIntegrationTests
         yield return("Player mail real TCP94/315/324 cross-character debit escrow reconnect and full64bit claim",PlayerMailTcp);
         yield return("Quests real TCP town and completion clearflags retain marker16 and independent native plaintext",QuestProjectionTcp);
         yield return("Mail pure capacity identity content conflicts and forbidden asset deletion",Rules);
-        yield return("Commerce ordinary equipment disassembly preserves full batch on reward SQL failure",Disassembly);
+        yield return("Commerce ordinary equipment disassembly preserves full batch on reward SQL failure",()=>Disassembly());
+        yield return("Commerce reinforced sealed equipment disassembly retains atomic rewards and exact replay",()=>Disassembly(2));
         foreach(var test in CashCartCases())yield return test;
         foreach(var test in AvatarBoxCases())yield return test;
         foreach(var test in CashAvatarCases())yield return test;
@@ -113,9 +114,9 @@ internal static partial class CommerceIntegrationTests
         byte[] raw=new byte[119];BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(2),10);BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(6),3);
         return new("系统","补发","邮件测试",123,[new(new Items().Get(10)!,3,new(0,0),raw.ToImmutableArray())]);
     }
-    private static async Task Disassembly()
+    private static async Task Disassembly(byte reinforcement=0)
     {
-        string path=Path.Combine(Program.Work,"commerce-disassembly.db");await Seed(path);var store=new SqliteStateStore(path);
+        string path=Path.Combine(Program.Work,"commerce-disassembly-"+reinforcement+".db");await Seed(path);var store=new SqliteStateStore(path);
         var catalog=CommerceTests.FixtureCatalog(equipment:true,change:(texts,indices)=>
         {
             texts["etc/disjoint.etc"]=texts["etc/disjoint.etc"].Replace("[additional result]\n0 0 0 0 0 0 0 0","[additional result]\n1 3166 0 0 0 0 0 0 0")
@@ -123,8 +124,20 @@ internal static partial class CommerceIntegrationTests
             texts["stackable/crystal.stk"]=DisassemblyMaterialTests.Definition;
             ((Dictionary<long,string>)indices["stackable"])[3166]="stackable/crystal.stk";
         });
+        if(reinforcement!=0)
+        {
+            await using(var seedOwner=new GameSession(8,new LocalCommerceExecutor(store,catalog,new Items(),new LocalEntryExecutor(store,new Characters()))))
+            {await Enter(seedOwner);Check.Equal(LocalCommerceStatus.Bought,(await Run(seedOwner,new LocalNpcBuyCommand(60,20,0,1,2))).Result);}
+            using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false}.ToString());db.Open();
+            using var read=db.CreateCommand();read.CommandText="SELECT raw119,attributes_json FROM local_weapon_assets";
+            byte[] raw;string attributes;using(var rows=read.ExecuteReader()){Check.True(rows.Read());raw=(byte[])rows.GetValue(0);attributes=rows.GetString(1);}
+            raw[10]=reinforcement;var json=System.Text.Json.Nodes.JsonNode.Parse(attributes)!;json["Reinforcement"]=reinforcement;
+            using var update=db.CreateCommand();update.CommandText="UPDATE local_weapon_assets SET raw119=$raw,attributes_json=$attributes";
+            update.Parameters.AddWithValue("$raw",raw);update.Parameters.AddWithValue("$attributes",json.ToJsonString());update.ExecuteNonQuery();
+        }
         await using var owner=new GameSession(8,new LocalCommerceExecutor(store,catalog,new Items(),new LocalEntryExecutor(store,new Characters())));await Enter(owner);
-        var bought=await Run(owner,new LocalNpcBuyCommand(60,20,0,1,2));Check.Equal(LocalCommerceStatus.Bought,bought.Result);var input=bought.Assets!.Weapons.Single();Check.Equal((ushort)9,input.Slot);Check.Equal(400L,bought.Assets.Gold);
+        var bought=reinforcement==0?await Run(owner,new LocalNpcBuyCommand(60,20,0,1,2)):
+            new LocalCommerceOutcome(LocalCommerceStatus.Bought,Account(owner),await store.ReadAssetsAsync(Account(owner),default));Check.Equal(LocalCommerceStatus.Bought,bought.Result);var input=bought.Assets!.Weapons.Single();Check.Equal((ushort)9,input.Slot);Check.Equal(400L,bought.Assets.Gold);
         Sql(path,"CREATE TRIGGER reject_disassembly_reward BEFORE INSERT ON local_item_assets BEGIN SELECT RAISE(ABORT,'disassembly rollback'); END");
         var rejected=await Run(owner,new LocalDisassembleCommand(61,0,ushort.MaxValue,1,[9]));Check.Equal(LocalCommerceStatus.PersistenceFailure,rejected.Result);
         var restored=await store.ReadAssetsAsync(Account(owner),default);Check.Equal(input.Weapon.InstanceId,restored.Weapons.Single().Weapon.InstanceId);Check.Equal(0,restored.Items.Length);Check.Equal(400L,restored.Gold);
