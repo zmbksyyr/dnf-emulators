@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory = $true)][string]$Target,
     [int]$ProcessId = 0,
     [string]$Restart = '',
-    [string]$Root = ''
+    [string]$Root = '',
+    [string]$ServerVersion = ''
 )
 $ErrorActionPreference = 'Stop'
 
@@ -64,6 +65,12 @@ try {
             $moved.Add($relative)
         }
         Copy-Item -LiteralPath $file.FullName -Destination $destination -Force
+    }
+    if ($ServerVersion) {
+        $serverVersionPath = Join-Path $targetRoot 'runtime\server-version.json'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $serverVersionPath) | Out-Null
+        @{ version = $ServerVersion; updatedAt = [DateTimeOffset]::UtcNow.ToString('O') } |
+            ConvertTo-Json -Compress | Set-Content -LiteralPath $serverVersionPath -Encoding UTF8
     }
     Remove-Item -LiteralPath $packagePath -Force -ErrorAction SilentlyContinue
     Start-Again

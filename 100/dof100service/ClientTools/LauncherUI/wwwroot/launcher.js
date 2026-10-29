@@ -3,6 +3,22 @@
   const $ = id => document.getElementById(id);
   const stage = $('stage');
   const railToggle = $('rail-toggle');
+  const VERSION_THEMES = Object.freeze({
+    'hope-light': Object.freeze({
+      accent: '#e8bd70', accentBright: '#ffe6ad', accentAlt: '#afa0df',
+      deep: '#090a18', deepSoft: '#14142b', panel: 'rgba(17, 16, 32, .76)',
+      railStart: 'rgba(8, 8, 20, .94)', railEnd: 'rgba(15, 12, 28, .78)',
+      image: 'url("assets/s9a1-hope-light-bg.png")',
+      overlay: 'linear-gradient(90deg, rgba(8, 7, 18, .8) 0%, rgba(9, 10, 22, .2) 34%, rgba(8, 7, 18, .03) 74%), linear-gradient(0deg, rgba(8, 8, 17, .84), transparent 34%, rgba(11, 10, 24, .1))',
+      brandStart: '#ffc35c', brandMid: '#e97754', brandEnd: '#b75ca1'
+    })
+  });
+  function applyVersionTheme(key = 'hope-light') {
+    const theme = VERSION_THEMES[key] || VERSION_THEMES['hope-light'];
+    stage.dataset.theme = VERSION_THEMES[key] ? key : 'hope-light';
+    for (const [name, value] of Object.entries(theme)) stage.style.setProperty('--theme-' + name, value);
+  }
+  applyVersionTheme(stage.dataset.theme);
   const host = window.chrome?.webview;
   let state = { preview: !host, account: '', busy: false, accountReady: false, hasSavedPassword: false };
   let loginKind = 'password', newsKind = 'all', slide = 0, toastTimer;
@@ -113,7 +129,7 @@
     if (state.maximized) resizeCursor(0);
     desktop.receive(state);
     mods.receive(state.mods);
-    $('launch-text').textContent = state.busy ? (state.updateRunning ? (state.updatePercent == null ? '正在准备更新' : '正在更新 ' + state.updatePercent + '%') : state.cachePreparing ? '准备缓存 ' + (state.cachePercent || 0) + '%' : '操作进行中') : state.game ? '游戏运行中' : state.updateAvailable ? '更新游戏' : '启动游戏';
+    $('launch-text').textContent = state.busy ? (state.updateRunning ? (state.updatePercent == null ? '正在准备更新' : '正在更新 ' + state.updatePercent + '%') : state.cachePreparing ? '准备缓存 ' + (state.cachePercent || 0) + '%' : '操作进行中') : state.game ? '游戏运行中' : state.serverUpdateAvailable ? '更新游戏' : state.updateAvailable ? '更新登录器' : '启动游戏';
     document.querySelectorAll('[data-author-version]').forEach(node => node.textContent = state.creditVersion ? ' · ' + state.creditVersion : '');
     document.querySelectorAll('[data-live-version]').forEach(node => node.textContent = state.creditVersion || 'v0.4.2');
     $('launch').disabled = !!state.busy || !!state.game;
@@ -151,6 +167,7 @@
     const button = e.target.closest('button'); if (!button || button.disabled) return;
     if (button.dataset.railAction === 'home') {
       document.querySelectorAll('[data-rail-action]').forEach(item => item.classList.toggle('selected', item === button));
+      applyVersionTheme(button.dataset.theme);
       if (state.accountReady) page('home'); else page('login');
       return;
     }

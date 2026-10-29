@@ -34,10 +34,13 @@ dotnet publish .\ClientTools\LauncherUI\LauncherUI.csproj -c Release -r win-x64 
   "version": "0.2.0",
   "packageUrl": "https://example.invalid/S9A1-win-x64-0.2.0.zip",
   "sha256": "填入 ZIP 的 SHA-256",
+  "serverVersion": "0.2.0",
+  "serverPackageUrl": "https://example.invalid/S9A1-server-win-x64-0.2.0.zip",
+  "serverSha256": "服务端 ZIP 的 SHA-256",
   "notes": "更新说明"
 }
 ```
 
-下载后会进行 SHA-256 校验，再调用 `Updater.ps1` 等待登录器退出、解压并更新文件。`runtime`、本地配置和 `Server/Data/Pvf/Script.pvf` 会保留。
+登录器启动后会自动检查清单；登录器有新版本时弹出安装提示。服务端有新版本时，首页右下角按钮会变为“更新游戏”，点击后下载、校验并安装，完成重启后恢复为“启动游戏”。清单也可以使用 `server` 对象代替 `serverVersion`、`serverPackageUrl` 和 `serverSha256` 三个字段。下载后会进行 SHA-256 校验，再调用 `Updater.ps1` 等待登录器退出、解压并更新文件。`runtime`、本地配置和 `Server/Data/Pvf/Script.pvf` 会保留；服务端成功安装后会在 `runtime/server-version.json` 写入已安装版本。
 
 发布新版本时同步修改项目文件中的 `<Version>`，登录器会从程序集版本读取当前版本，再与 `latest.json` 比较。服务端会将匹配 PVF 的已解码文本缓存到 `runtime/cache`，PVF 或解析器版本变化后自动重建；原生 `DNF100Launcher.exe` 与 `ResourceCompatibility` 必须来自同一发布构建。

@@ -186,3 +186,62 @@ body { font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif; overflow: hidd
   .login-panel { right: 34px !important; width: 360px !important; }
   .launch-area { right: 34px !important; }
 }
+
+/* Theme tokens: each release supplies its own palette and background. */
+#stage {
+  --theme-accent: #e8bd70;
+  --theme-accent-bright: #ffe6ad;
+  --theme-accent-alt: #afa0df;
+  --theme-deep: #090a18;
+  --theme-deep-soft: #14142b;
+  --theme-panel: rgba(17, 16, 32, .76);
+  --theme-rail-start: rgba(8, 8, 20, .94);
+  --theme-rail-end: rgba(15, 12, 28, .78);
+  --theme-brand-start: #ffc35c;
+  --theme-brand-mid: #e97754;
+  --theme-brand-end: #b75ca1;
+  --theme-image: url("assets/s9a1-hope-light-bg.png");
+  --theme-overlay: linear-gradient(90deg, rgba(8, 7, 18, .8) 0%, rgba(9, 10, 22, .2) 34%, rgba(8, 7, 18, .03) 74%), linear-gradient(0deg, rgba(8, 8, 17, .84), transparent 34%, rgba(11, 10, 24, .1));
+  --dnf-gold: var(--theme-accent);
+  --dnf-gold-bright: var(--theme-accent-bright);
+  --dnf-violet: var(--theme-accent-alt);
+  background: var(--theme-overlay), var(--theme-image) center / cover no-repeat !important;
+}
+.navigation-rail { background: linear-gradient(180deg, var(--theme-rail-start), var(--theme-rail-end)); border-right-color: color-mix(in srgb, var(--theme-accent) 18%, transparent); }
+.rail-brand-mark { background: linear-gradient(135deg, var(--theme-brand-start), var(--theme-brand-mid) 55%, var(--theme-brand-end)); box-shadow: 0 6px 20px color-mix(in srgb, var(--theme-accent) 26%, transparent); }
+.rail-toggle { width: 43px; height: 38px; top: 31px; right: 14px; border: 1px solid color-mix(in srgb, var(--theme-accent) 42%, rgba(255,255,255,.25)); border-radius: 12px; color: var(--theme-accent-bright); background: linear-gradient(145deg, color-mix(in srgb, var(--theme-accent) 18%, transparent), rgba(255,255,255,.04)); box-shadow: inset 0 1px rgba(255,255,255,.18), 0 7px 18px rgba(0,0,0,.24); transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease, background .2s ease; }
+.rail-toggle:hover { color: #fff; border-color: var(--theme-accent-bright); background: linear-gradient(145deg, color-mix(in srgb, var(--theme-accent) 32%, transparent), rgba(255,255,255,.08)); box-shadow: inset 0 1px rgba(255,255,255,.28), 0 8px 22px color-mix(in srgb, var(--theme-accent) 20%, transparent); }
+.rail-toggle:active { transform: translateY(1px); }
+.rail-toggle::after { content: "SIDEBAR"; position: absolute; right: -2px; top: 43px; padding: 4px 6px; border: 1px solid rgba(255,255,255,.14); border-radius: 6px; color: rgba(255,255,255,.72); background: rgba(10,9,21,.9); font: 8px/1 "Segoe UI"; letter-spacing: .12em; opacity: 0; pointer-events: none; transition: opacity .15s ease; }
+.rail-toggle:hover::after { opacity: 1; }
+.rail-toggle-icon { font-size: 30px; color: currentColor; }
+.rail-version { border-color: transparent; box-shadow: inset 0 1px rgba(255,255,255,.04), 0 5px 12px rgba(0,0,0,.12); }
+.rail-version:hover { border-color: color-mix(in srgb, var(--theme-accent) 25%, transparent); background: linear-gradient(105deg, color-mix(in srgb, var(--theme-accent) 12%, transparent), rgba(255,255,255,.05)); box-shadow: inset 0 1px rgba(255,255,255,.12), 0 8px 18px rgba(0,0,0,.2); }
+.rail-version.selected { border-color: color-mix(in srgb, var(--theme-accent) 48%, rgba(255,255,255,.18)); background: linear-gradient(105deg, color-mix(in srgb, var(--theme-accent) 23%, transparent), color-mix(in srgb, var(--theme-accent-alt) 12%, transparent)); box-shadow: inset 3px 0 var(--theme-accent), inset 0 1px rgba(255,255,255,.16), 0 9px 21px rgba(0,0,0,.2); }
+.rail-version-art { color: var(--theme-accent-bright); background: radial-gradient(circle at 35% 28%, color-mix(in srgb, var(--theme-accent-bright) 88%, white), var(--theme-accent-alt) 52%, var(--theme-deep-soft)); box-shadow: inset 0 0 0 1px rgba(255,255,255,.25), inset 0 6px 12px rgba(255,255,255,.13), 0 5px 11px rgba(0,0,0,.2); }
+.rail-version-copy em { color: var(--theme-accent); }
+.rail-future { padding: 9px 11px; border: 1px dashed rgba(255,255,255,.18); border-radius: 13px; transition: border-color .2s ease, background .2s ease, color .2s ease; }
+.rail-future:hover { color: rgba(255,255,255,.7); border-color: color-mix(in srgb, var(--theme-accent) 34%, transparent); background: rgba(255,255,255,.04); }
+.rail-future-icon { border: 0; background: rgba(255,255,255,.04); box-shadow: inset 0 1px rgba(255,255,255,.12); }
+.hero-kicker small, .hero-meta strong { color: var(--theme-accent); }
+.pulse-dot { background: var(--theme-accent); box-shadow: 0 0 0 6px color-mix(in srgb, var(--theme-accent) 18%, transparent), 0 0 14px var(--theme-accent); }
+.hero-season { color: color-mix(in srgb, var(--theme-accent-bright) 78%, white); text-shadow: 0 0 18px color-mix(in srgb, var(--theme-accent) 40%, transparent); }
+.hero-tags span { border-color: color-mix(in srgb, var(--theme-accent) 22%, rgba(255,255,255,.19)); box-shadow: inset 0 1px rgba(255,255,255,.1), 0 4px 12px rgba(0,0,0,.12); }
+.login-panel { background: linear-gradient(145deg, color-mix(in srgb, var(--theme-panel) 90%, transparent), rgba(10,10,22,.54)) !important; border-color: color-mix(in srgb, var(--theme-accent) 28%, rgba(255,255,255,.2)) !important; box-shadow: 0 20px 65px rgba(0,0,0,.3), inset 0 1px color-mix(in srgb, var(--theme-accent-bright) 22%, transparent); }
+.login-emblem { border-color: color-mix(in srgb, var(--theme-accent) 72%, rgba(255,255,255,.3)) !important; background: linear-gradient(145deg, color-mix(in srgb, var(--theme-accent) 24%, transparent), color-mix(in srgb, var(--theme-accent-alt) 22%, transparent)) !important; box-shadow: 0 0 28px color-mix(in srgb, var(--theme-accent) 16%, transparent), inset 0 1px rgba(255,255,255,.2) !important; }
+.login-emblem span { color: var(--theme-accent-bright); }
+.login-tabs .selected { color: var(--theme-accent-bright) !important; }
+.login-tabs .selected:after { background: var(--theme-accent) !important; }
+.input-box:focus-within { border-color: color-mix(in srgb, var(--theme-accent) 75%, rgba(255,255,255,.35)) !important; box-shadow: 0 0 0 3px color-mix(in srgb, var(--theme-accent) 14%, transparent); }
+.login-options button { color: var(--theme-accent) !important; }
+.login-submit { color: #24160b !important; background: linear-gradient(105deg, var(--theme-brand-start), var(--theme-accent-bright) 52%, var(--theme-brand-start)) !important; box-shadow: 0 10px 28px color-mix(in srgb, var(--theme-accent) 26%, transparent), inset 0 1px rgba(255,255,255,.38), inset 0 -2px rgba(117,63,24,.16) !important; }
+.login-submit:hover { filter: brightness(1.1) saturate(1.05); box-shadow: 0 13px 32px color-mix(in srgb, var(--theme-accent) 34%, transparent), inset 0 1px rgba(255,255,255,.5), inset 0 -2px rgba(117,63,24,.14) !important; }
+.profile { border-color: color-mix(in srgb, var(--theme-accent) 25%, rgba(255,255,255,.13)); box-shadow: inset 0 1px rgba(255,255,255,.1), 0 8px 18px rgba(0,0,0,.16); }
+.profile::before { border-color: color-mix(in srgb, var(--theme-accent) 62%, rgba(255,255,255,.3)); color: var(--theme-accent-bright); }
+.launch-capsule { border-color: color-mix(in srgb, var(--theme-accent) 66%, rgba(12,10,20,.72)) !important; box-shadow: 0 9px 30px rgba(0,0,0,.32), 0 0 0 1px color-mix(in srgb, var(--theme-accent-bright) 55%, transparent), inset 0 1px rgba(255,255,255,.18); }
+.start-button { background: linear-gradient(105deg, var(--theme-brand-start), var(--theme-accent-bright) 52%, var(--theme-brand-start)) !important; box-shadow: inset 0 1px rgba(255,255,255,.45), inset 0 -3px rgba(115,61,20,.14); }
+.start-button:hover:not(:disabled) { filter: brightness(1.1) saturate(1.05); box-shadow: inset 0 1px rgba(255,255,255,.58), inset 0 -3px rgba(115,61,20,.1), 0 0 18px color-mix(in srgb, var(--theme-accent) 25%, transparent); }
+#launch-menu-toggle { box-shadow: inset 0 1px rgba(255,255,255,.11); }
+#launch-menu-toggle:hover { color: var(--theme-accent-bright) !important; background: color-mix(in srgb, var(--theme-accent) 15%, rgba(12,11,20,.78)) !important; }
+#stage.rail-collapsed .rail-toggle { right: 22px; transform: none; }
+#stage.rail-collapsed .rail-toggle .rail-toggle-icon { transform: rotate(180deg); }
