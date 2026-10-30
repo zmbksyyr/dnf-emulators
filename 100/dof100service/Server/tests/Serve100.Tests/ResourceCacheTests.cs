@@ -136,8 +136,8 @@ internal static class ResourceCacheTests
     {
         string file = Two("cache-shared-text");
         using var entered = new ManualResetEventSlim(); using var release = new ManualResetEventSlim();
-        using var reader = new PvfResourceProvider(file, null, new(TextLoads: 2),
-            new(Text: index => { if (index == 0) Pause(entered, release); }));
+        using var reader = new PvfResourceProvider(file, null, new ResourceCacheSettings(TextLoads: 2),
+            new ResourceLoadObserver(Text: index => { if (index == 0) Pause(entered, release); }));
         Task<string> first = Start(() => reader.ReadText(First, 8));
         Task<string>? same = null, other = null;
         try
@@ -165,8 +165,8 @@ internal static class ResourceCacheTests
     {
         string file = Two("cache-shared-chunk");
         using var entered = new ManualResetEventSlim(); using var release = new ManualResetEventSlim();
-        using var reader = new PvfResourceProvider(file, null, new(ChunkLoads: 2),
-            new(Chunk: index => { if (index == 0) Pause(entered, release); }));
+        using var reader = new PvfResourceProvider(file, null, new ResourceCacheSettings(ChunkLoads: 2),
+            new ResourceLoadObserver(Chunk: index => { if (index == 0) Pause(entered, release); }));
         Task<byte[]> first = Start(() => reader.Read(First, 8));
         Task<byte[]>? same = null, other = null;
         try
@@ -232,8 +232,8 @@ internal static class ResourceCacheTests
         string file = Two(text ? "cache-close-text" : "cache-close-chunk");
         using var entered = new ManualResetEventSlim(); using var release = new ManualResetEventSlim();
         Action<int> pause = index => { if (index == 0) Pause(entered, release); };
-        using var reader = new PvfResourceProvider(file, null, new(TextLoads: 1, ChunkLoads: 1),
-            text ? new(Text: pause) : new(Chunk: pause));
+        using var reader = new PvfResourceProvider(file, null, new ResourceCacheSettings(TextLoads: 1, ChunkLoads: 1),
+            text ? new ResourceLoadObserver(Text: pause) : new ResourceLoadObserver(Chunk: pause));
         Task<byte[]> first = Start(() => text ? Encoding.ASCII.GetBytes(reader.ReadText(First, 8)) : reader.Read(First, 8));
         Task<bool>? waiting = null, closing = null, repeatedClose = null;
         try
