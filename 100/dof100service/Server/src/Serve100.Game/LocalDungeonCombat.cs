@@ -417,7 +417,7 @@ public static partial class LocalDungeonCombatRules
     // 剧情 Boss 由客户端 ACT 脚本终结：零参与者、owner=FFFF、完整 C39、尾部 reason0，
     // 没有可归属的玩家击杀行。只在 291100420..291100460 这批剧情副本里按脚本死亡接受。
     public static bool IsScriptedStoryBossDeath(LocalDungeonDeathCommand report,LocalDungeonMonster monster,uint dungeonId)
-        =>(dungeonId is 100000006 or >=100000326 and <=100000999 or >=291100420 and <=291100460)&&monster is {Type:3,Dummy:false}
+        =>(dungeonId is 100000006 or >=100000326 or >=291100420 and <=291100460)&&monster is {Type:3,Dummy:false}
             &&BodyMatches(report)&&report.ReportedOwnerKey==ushort.MaxValue&&report.CompleteBody.Length==74
             &&report.CompleteBody[30]==0&&report.CompleteBody[68]==0;    public static bool IsUnattributedDeath(LocalDungeonDeathCommand report,LocalDungeonMonster monster)
     {
@@ -568,7 +568,7 @@ public static partial class LocalDungeonCombatRules
             // reason6/7；非 Boss 房、无 Boss 依赖、零奖励，接受为移除，否则房间不清、
             // 门不开（实测 291100423 map292106599 剩余占位怪、100000326 maze4
             // map100001160 的移动剧情 Boss 109011603）。
-            if((definition.Id is (>=291100420 and <=291100460) or 100000006 or (>=100000326 and <=100000999))&&cleanupActor!=0
+            if((definition.Id is (>=291100420 and <=291100460) or 100000006 or >=100000326)&&cleanupActor!=0
                 &&endingReport is {CompleteBody.Length:74} storyArc
                 &&storyArc.CompleteBody[30]==0&&storyArc.CompleteBody[68] is 6 or 7)return cleanupActor;
             // 夜之魔天楼(291100373) 是一条剧情走廊：各房间里的剧情 NPC（嗅猎者凯

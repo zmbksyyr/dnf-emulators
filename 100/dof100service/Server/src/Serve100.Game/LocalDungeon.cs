@@ -671,7 +671,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 {
                     if(move.X!=room.X||move.Y!=room.Y||room.CinematicLayer is null||run.Phase!=LocalDungeonPhase.Ready
                         ||run.LastLayerSequence==move.Sequence||!run.InitializedRooms.Contains((room.X,room.Y))
-                        ||!run.InCinematicLayer&&run.InitializedLayers.Contains((room.X,room.Y))&&run.Definition is not {Id:100000006 or >=100000326 and <=100000999 or >=291100428 and <=291100460})
+                        ||!run.InCinematicLayer&&run.InitializedLayers.Contains((room.X,room.Y))&&run.Definition is not {Id:100000006 or >=100000326 or >=291100428 and <=291100460})
                         return Result(LocalDungeonStatus.Rejected,run,reason:"No new qualified cinematic layer transition");
                     if(!run.InCinematicLayer&&LocalDungeonScriptTerminal.SharedAwakeningLayer(run.Definition,room)
                         &&!LocalDungeonScriptTerminal.AwakeningBattleEnded(run,room))
@@ -709,7 +709,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     // MOVE_MAP mode0 直接从起始房(1,0)走到 Boss 房(0,0)，不走回基座
                     // 场景；拒绝会卡在 "The cinematic must return to its base scene"。
                     bool leavesByOrdinaryMove=run.Definition is {Id:53,MazeIndex:2}&&room is {X:1,Y:2,MapId:76383}
-                        ||run.Definition is {Id:9609 or 100000006 or >=100000326 and <=100000999 or >=291100428 and <=291100460};
+                        ||run.Definition is {Id:9609 or 100000006 or >=100000326 or >=291100428 and <=291100460};
                     if(!leavesByOrdinaryMove)
                         return Result(LocalDungeonStatus.Rejected,run,reason:"The cinematic must return to its base scene");
                     run=run with {InCinematicLayer=false,TransitionMode=0};
