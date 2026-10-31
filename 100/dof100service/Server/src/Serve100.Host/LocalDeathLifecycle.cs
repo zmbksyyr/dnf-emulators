@@ -85,6 +85,8 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                                 await LocalDungeonSpecialRewardsModule.ProjectAsync(context,0,token,dungeon);
                             await context.RecordResultAsync("LocalDungeonSettlementAutomaticFreeCard",$"run={outcome.Run.RunId}; UI=NOT_OBSERVED");
                         }
+                        else if(outcome.Result==LocalDungeonSettlementStatus.CardTimeoutBlocked)
+                            await context.RecordResultAsync("LocalDungeonSettlementAutomaticFreeCardBlocked",$"run={outcome.Run.RunId}; reason={outcome.Reason}; UI=NOT_OBSERVED");
                         else if(outcome.Result!=LocalDungeonSettlementStatus.CardTimeoutSkipped)
                             throw new ProtocolException("Card timer stopped: "+outcome.Result+"; "+outcome.Reason);
                     }

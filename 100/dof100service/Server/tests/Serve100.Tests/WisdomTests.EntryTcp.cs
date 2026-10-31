@@ -14,7 +14,167 @@ namespace Serve100.Tests;
 
 internal static partial class WisdomTests
 {
-    private sealed record FundEntry : SessionCommand;
+    private static async Task FinishFeedbackTcp()
+    {
+        foreach(byte exitOption in new byte[]{0,1,2})
+        {
+            using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(40));
+            var store=new SqliteStateStore(Path.Combine(Program.Work,"wisdom-finish-"+Guid.NewGuid().ToString("N")+".db"));
+            await store.InitializeLocalEntryAsync(deadline.Token);
+            var room=new LocalDungeonRoom(0,0,100,[new(1,5,0){HellPhase=1},new(2,5,3){HellPhase=3},new(109010702,5,0){HellPhase=8}]);
+            var definition=new LocalDungeonDefinition(LocalWisdomRules.Dungeon,1,0,0,0,room)
+                {Rooms=[room],EntryTicketCount=18,EntryFatigueCost=8,RoomFatigueCost=0,ResourceHash=new('A',64),DisableClearReward=true,
+                    WisdomReward=new(LocalWisdomRules.Policy,new('D',64),999999,0,null)};
+            await using var owner=new GameSession(8,new EntryExecutor(store,definition,false,false));
+            foreach(var command in new SessionCommand[]{new LocalLoginCommand(),new LocalListCommand(),new LocalCreateCommand(0,"FINISHCHECK"),
+                new LocalSelectCommand(0),new LocalTownSyncCommand(),new LocalTownSyncCommand(),new FundEntry(),
+                new LocalDungeonSelectCommand(0),new LocalDungeonEnterCommand(LocalWisdomRules.Dungeon,true,0),new LocalDungeonLoadedCommand()})
+                await owner.SubmitAsync(command,deadline.Token);
+            ushort character=owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Id;
+            ushort first=LocalDungeonNavigation.ActorBase(owner.Snapshot.Get<LocalDungeonState>()!);
+            // Fixture commits ordinary phase and boss facts; terminal C39 and
+            // result/exit projection below travel through the real TCP routes.
+            for(int i=0;i<2;i++)
+            {
+                var body=DeathBody((ushort)(first+i),character);
+                var death=await owner.SubmitAsync(new LocalDungeonDeathCommand((uint)(first+i),character,body.ToImmutableArray()),deadline.Token);
+                Check.Equal(LocalDungeonCombatStatus.Accepted,((LocalDungeonCombatOutcome)death.Outcome!).Result);
+            }
+            using var entry=new LocalEntryModule(store,[1],()=>0);
+            var routes=LocalRevivalModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonCombatModule.Routes(entry.Routes(),new LocalGameplayRulesTests.QuestCatalog([]))));
+            await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes,false),new MemorySink(),NullLogger.Instance,()=>owner);
+            using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
+            using var cancellation=deadline.Token.Register(socket.Dispose);
+            await server.StartAsync(deadline.Token);await socket.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);
+            await LocalEntryTests.Send(socket,39,DeathBody((ushort)(first+2),ushort.MaxValue),10);
+            await LocalEntryTests.ReadExpected(socket,0,38,10);
+            Check.Bytes([0],(await LocalEntryTests.ReadExpected(socket,0,31,10)).Body);
+            var run=owner.Snapshot.Get<LocalDungeonState>()!;Check.True(run.DungeonCleared);
+            var account=owner.Snapshot.Get<LocalAccountSnapshot>()!;
+            var before=await store.ReadAssetsAsync(account,deadline.Token);
+            var play=new byte[42];play[10]=42;
+            await LocalEntryTests.Send(socket,46,play,11);
+            var result=await LocalEntryTests.ReadExpected(socket,0,34,11);
+            Check.Equal(16,result.Body.Length);Check.Equal((byte)42,result.Body[6]);
+            Check.Equal(character,BinaryPrimitives.ReadUInt16LittleEndian(result.Body.AsSpan(9)));
+            Check.Equal(run.ClearElapsedMilliseconds,BinaryPrimitives.ReadUInt32LittleEndian(result.Body.AsSpan(1)));
+            var growth=await LocalEntryTests.ReadExpected(socket,0,37,11);
+            Check.Equal(account.Selected!.Gameplay.Progression.Experience,BinaryPrimitives.ReadUInt64LittleEndian(growth.Body.AsSpan(1)));
+            var noCards=new byte[261];noCards[139]=1;noCards[195]=1;
+            Check.Bytes(noCards,(await LocalEntryTests.ReadExpected(socket,0,35,11)).Body);
+            await LocalEntryTests.ReadExpected(socket,0,36,11);
+            await LocalEntryTests.Send(socket,46,play,12);
+            await LocalEntryTests.Send(socket,120,[],13);
+            Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,13)).Body);
+            Check.True(owner.Snapshot.Get<LocalDungeonSettlementState>()!.ResultSent);
+            Check.Equal(account.Selected.Revision,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
+            Check.Equal(JsonSerializer.Serialize(before),JsonSerializer.Serialize(await store.ReadAssetsAsync(account,deadline.Token)));
+            Check.True(!before.Receipts.ContainsKey(LocalDungeonSettlementRules.ResultKey(run)));
+            await LocalEntryTests.Send(socket,69,[],14);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,69,14)).Body);
+            await LocalEntryTests.Send(socket,70,[],15);Check.Equal(17,(await LocalEntryTests.ReadExpected(socket,1,70,15)).Body.Length);
+            await LocalEntryTests.Send(socket,72,new byte[]{2,exitOption,1},16);
+            Check.Bytes(new byte[]{1,2,exitOption},(await LocalEntryTests.ReadExpected(socket,1,72,16)).Body);
+            await LocalEntryTests.Send(socket,72,new byte[]{1,exitOption,1},17);
+            if(exitOption==0)await LocalEntryTests.ReadExpected(socket,0,36,17);
+            Check.Bytes(new byte[]{1,1,exitOption},(await LocalEntryTests.ReadExpected(socket,1,72,17)).Body);
+            await LocalEntryTests.ReadExpected(socket,0,23,17);await LocalEntryTests.ReadExpected(socket,0,24,17);
+            Check.Equal(LocalDungeonPhase.Idle,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
+        }
+        static byte[] DeathBody(ushort actor,ushort owner)
+        {var body=new byte[74];BinaryPrimitives.WriteUInt32LittleEndian(body,actor);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),owner);return body;}
+    }
+
+    private static async Task AdmissionFeedbackTcp()
+    {
+        foreach(byte difficulty in new byte[]{0,1})
+        {
+            using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(40));
+            var store=new SqliteStateStore(Path.Combine(Program.Work,"wisdom-admission-"+Guid.NewGuid().ToString("N")+".db"));
+            await store.InitializeLocalEntryAsync(deadline.Token);
+            var room=new LocalDungeonRoom(0,0,100,[new(1,5,0){HellPhase=1}]);
+            var definition=new LocalDungeonDefinition(LocalWisdomRules.Dungeon,1,0,0,0,room)
+                {Rooms=[room],Difficulty=difficulty,SelectableDifficulties=[0,1],EntryTicketCount=18,EntryFatigueCost=8,
+                    RoomFatigueCost=0,ResourceHash=new('A',64),DisableClearReward=true,
+                    WisdomReward=new(LocalWisdomRules.Policy,new('D',64),999999,0,null)};
+            await using var owner=new GameSession(8,new EntryExecutor(store,definition,false,false));
+            foreach(var command in new SessionCommand[]{new LocalLoginCommand(),new LocalListCommand(),new LocalCreateCommand(0,"ENTRYCHECK"),
+                new LocalSelectCommand(0),new LocalTownSyncCommand(),new LocalTownSyncCommand()})
+                await owner.SubmitAsync(command,deadline.Token);
+            using var entry=new LocalEntryModule(store,[1],()=>0);
+            await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(entry.Routes(),false),
+                new MemorySink(),NullLogger.Instance,()=>owner,nativePartyNotices:true);
+            using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
+            using var cancellation=deadline.Token.Register(socket.Dispose);
+            await server.StartAsync(deadline.Token);await socket.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);
+            await LocalEntryTests.Send(socket,15,new byte[4],10);
+            Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,10)).Body);
+            foreach(ushort op in new ushort[]{36,5,27})await LocalEntryTests.ReadExpected(socket,0,op,10);
+            byte[] body=Convert.FromHexString(difficulty==0?"97E1F5050000000100FFFF00000000000000000000":"97E1F5050100000100FFFF00000000000000000000");
+            // Independent text/length expectation; do not reuse the notice builder.
+            System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+            var message=System.Text.Encoding.GetEncoding(936).GetBytes("时间引导石不足，进入智慧的引导需要18个，请补足材料或使用有效通行证。");
+            var expected=new byte[5+message.Length];BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(1),(uint)message.Length);message.CopyTo(expected,5);
+            Check.Bytes(expected,(await LocalEntryTests.ReadExpected(socket,0,488,10)).Body);
+            var beforeTarget=await Facts();var target=new byte[4];BinaryPrimitives.WriteUInt32LittleEndian(target,LocalWisdomRules.Dungeon);
+            await LocalEntryTests.Send(socket,15,target,20);
+            Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,20)).Body);
+            Check.Bytes(expected,(await LocalEntryTests.ReadExpected(socket,0,488,20)).Body);
+            Check.Equal(beforeTarget,await Facts());
+            var malformed=body.ToArray();malformed[7]=2;
+            await LocalEntryTests.Send(socket,16,malformed,22);
+            Check.Bytes([0,4,0,0],(await LocalEntryTests.ReadExpected(socket,1,16,22)).Body);
+            await LocalEntryTests.Send(socket,120,[],23);
+            Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,23)).Body);
+            Check.Equal(beforeTarget,await Facts());
+            foreach(ushort sequence in new ushort[]{11,12,13})
+            {
+                if(sequence==12)await owner.SubmitAsync(new FundEntry(17),deadline.Token);
+                var before=await Facts();
+                await LocalEntryTests.Send(socket,16,body,sequence);
+                Check.Bytes([0,4,0,0],(await LocalEntryTests.ReadExpected(socket,1,16,sequence)).Body);
+                Check.Bytes(expected,(await LocalEntryTests.ReadExpected(socket,0,488,sequence)).Body);
+                Check.Equal(before,await Facts());Check.Equal(LocalDungeonPhase.Selecting,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
+            }
+            await owner.SubmitAsync(new FundEntry(18),deadline.Token);var funded=await Facts();
+            await LocalEntryTests.Send(socket,15,new byte[4],18);
+            await LocalEntryTests.ReadExpected(socket,1,15,18);
+            foreach(ushort op in new ushort[]{36,5,27})await LocalEntryTests.ReadExpected(socket,0,op,18);
+            await LocalEntryTests.Send(socket,15,target,21);
+            Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,21)).Body);
+            await LocalEntryTests.Send(socket,120,[],19);
+            Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,19)).Body);Check.Equal(funded,await Facts());
+            ushort actor=owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Id;
+            await LocalEntryTests.Send(socket,16,body,14);
+            Check.Bytes([1,3,(byte)actor,(byte)(actor>>8)],(await LocalEntryTests.ReadExpected(socket,1,16,14)).Body);
+            foreach(ushort op in new ushort[]{13,5,2,2,28,1774,29,36,2,120})
+            {
+                var packet=await LocalEntryTests.ReadExpected(socket,0,op,14);
+                if(op==28)Check.Equal(difficulty,packet.Body[4]);
+            }
+            var admitted=await Facts();Check.Equal(funded.Stones-18,admitted.Stones);
+            Check.Equal((ushort)(funded.Fatigue-8),admitted.Fatigue);Check.Equal(funded.Receipts+1,admitted.Receipts);
+            await LocalEntryTests.Send(socket,16,body,15);
+            Check.Bytes([1,3,(byte)actor,(byte)(actor>>8)],(await LocalEntryTests.ReadExpected(socket,1,16,15)).Body);
+            Check.Equal(admitted,await Facts());
+            await LocalEntryTests.Send(socket,37,new byte[8],16);
+            foreach(var (cls,op) in new (byte,ushort)[]{(1,37),(0,37),(0,30),(0,120),(0,36),(0,3)})
+                await LocalEntryTests.ReadExpected(socket,cls,op,16);
+            await LocalEntryTests.Send(socket,120,[],17);
+            Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,17)).Body);
+            Check.Equal(LocalDungeonPhase.Ready,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
+            async Task<(long Revision,ushort Fatigue,uint Stones,int Receipts)> Facts()
+            {
+                var current=owner.Snapshot.Get<LocalAccountSnapshot>()!;
+                var cold=await store.ReadLocalEntryAsync(owner.Id,current.Epoch,deadline.Token);
+                var assets=await store.ReadAssetsAsync(cold,deadline.Token);
+                return(cold.Selected!.Revision,cold.Selected.Gameplay.Progression.Fatigue,
+                    checked((uint)LocalItemRules.All(assets).Where(item=>item.Template.TemplateId==LocalWisdomRules.Ticket).Sum(item=>(long)item.Count)),
+                    assets.Receipts.Keys.Count(key=>key.StartsWith("wisdom-entry:",StringComparison.Ordinal)));
+            }
+        }
+    }
+
+    private sealed record FundEntry(uint Count=36) : SessionCommand;
     private sealed record EntryFunded(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets) : IModuleOutcome
     {
         public string Status=>"EntryFunded";
@@ -45,10 +205,10 @@ internal static partial class WisdomTests
                 &&room.Monsters.Select((m,i)=>(m,i)).Any(row=>row.m.HellPhase==3&&report.ActorKey==checked((uint)(LocalDungeonNavigation.ActorBase(run)+row.i))))
                 command=new LocalGmKillActorCommand(run.RunId,checked((ushort)report.ActorKey));
             if(command is LocalDungeonPickupCommand)return await new LocalDungeonPickupExecutor(store,inner).ExecuteAsync(command,context,token);
-            if(command is not FundEntry)return await inner.ExecuteAsync(command,context,token);
+            if(command is not FundEntry fund)return await inner.ExecuteAsync(command,context,token);
             var account=context.Snapshot.Get<LocalAccountSnapshot>()!;var assets=await store.ReadAssetsAsync(account,token);
             var stone=new LocalItemTemplate(LocalWisdomRules.Ticket,LocalItemKind.Stackable,121,176,ushort.MaxValue,999999,0,1,ushort.MaxValue,new('C',64));
-            var plan=LocalAssetMutations.PlanChange(account,assets,[],[new(stone,36,new(0,0))],new());
+            var plan=LocalAssetMutations.PlanChange(account,assets,[],[new(stone,fund.Count,new(0,0))],new());
             return new("Fixture",Prepared:new EntryFunding(await store.PrepareGameplayChangeAsync(account,assets,account.Selected!,plan,token)));
         }
     }

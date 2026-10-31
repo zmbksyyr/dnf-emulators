@@ -304,7 +304,7 @@ public static class LocalQuestsRules
         {
             LocalQuestKind.ClearMap=>(q.Data.Length==1||q.Data.Length==2&&q.Data[1]==-1)&&q.Data[0]>0
                 &&(q.DestinationDungeons.IsEmpty||q.DestinationDungeons.Any(id=>id==definition.Id))
-                &&LocalDungeonNavigation.OrderedRooms(definition).Any(room=>LocalDungeonCombatRules.RoomMaps(room).Contains((uint)q.Data[0])),
+                &&LocalWisdomStory.CombatRooms(definition).Any(room=>LocalDungeonCombatRules.RoomMaps(room).Contains((uint)q.Data[0])),
             LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster=>q.Data.Chunk(q.Kind==LocalQuestKind.HuntEnemy?5:4)
                 .Any(row=>row.Length==(q.Kind==LocalQuestKind.HuntEnemy?5:4)&&(row[0]==-1||row[0]==definition.Id)),
             LocalQuestKind.ClearCondition=>!q.Data.IsEmpty&&q.Data[0]==definition.Id,
@@ -363,7 +363,7 @@ public static class LocalQuestsRules
         if(run is not null&&q.Kind==LocalQuestKind.ClearMap&&account is not null)
         {
             var active=c.Gameplay.Quests.Active[q.Id];
-            if(!LocalDungeonNavigation.OrderedRooms(run.Definition!).Any(room=>run.ClearedRooms.Contains((room.X,room.Y))
+            if(!LocalWisdomStory.CombatRooms(run.Definition!).Any(room=>run.ClearedRooms.Contains((room.X,room.Y))
                 &&LocalDungeonCombatRules.RoomMaps(room).Contains((uint)q.Data[0])
                 &&active.Receipts.Contains(LocalDungeonCombatRules.RoomKey(run,room)+":"+q.Data[0])
                 &&RequireCommittedRoomClear(account,c,assets,run,room)))
@@ -710,7 +710,7 @@ public static class LocalQuestsRules
         LocalQuestDefinition q,ILocalQuestCatalog catalog,LocalDungeonState run)
     {
         if(q.Kind!=LocalQuestKind.ClearMap)return c;
-        foreach(var room in LocalDungeonNavigation.OrderedRooms(run.Definition!).Where(room=>LocalDungeonCombatRules.RoomMaps(room).Contains((uint)q.Data[0])
+        foreach(var room in LocalWisdomStory.CombatRooms(run.Definition!).Where(room=>LocalDungeonCombatRules.RoomMaps(room).Contains((uint)q.Data[0])
             &&run.ClearedRooms.Contains((room.X,room.Y))))
         {
             RequireCommittedRoomClear(account,c,assets,run,room);

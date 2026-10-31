@@ -28,6 +28,10 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Dungeon equipment movement allows living loaded combat while preserving loading recovery and cargo restrictions",ClearedEquipmentGates);
         yield return("Dungeon combat and cleared equipment TCP wear unequip occupied swap replay SQL rollback and cold reload preserve receipts",ClearedEquipmentTcp);
         yield return("Dungeon equipment TCP retains actor and scene across swap unequip replay and adjacent room loading",EquipmentRoomTcp);
+        foreach(var test in CardTimeoutCases())yield return test;
+        yield return("Wisdom story battle layer terminal quest proof rollback replay settlement and return",WisdomStorySynthetic);
+        yield return("Wisdom story deferred layer rollback stale request and room return",()=>WisdomStorySynthetic(true));
+        yield return("Wisdom story early layer TCP waits for committed death and preserves sequence",WisdomStoryDeferredTcp);
     }
     private static Task Wire()
     {
@@ -1692,12 +1696,13 @@ internal static partial class LocalDungeonSettlementTests
         }
     }
     private static Task FreeGoldTcp()=>FreeGoldTcp(false);
-    private static async Task FreeGoldTcp(bool automatic,uint gold=37,bool clearExp=false,bool namedRank=false)
+    private static async Task FreeGoldTcp(bool automatic,uint gold=37,bool clearExp=false,bool namedRank=false,bool blocked=false)
     {
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(40));
         var sink=new MemorySink();var bootstrap=new SyntheticBootstrapExecutor();var rewards=new CardRewards(gold);
         await using var owner=new GameSession(8,bootstrap);
-        var f=await Seed("free-tcp",namedRank?new(0,0,901,[new(50000,1,0),new(12,1,3)]):null,owner:owner.Id,token:deadline.Token);
+        var f=await Seed("free-tcp",namedRank?new(0,0,901,[new(50000,1,0),new(12,1,3)]):null,owner:owner.Id,token:deadline.Token,
+            carryPolicy:blocked?new PaidCarryPolicy(gold-1):null);
         var play=namedRank?RankedPlay():Play();
         var quests=new LocalGameplayRulesTests.QuestCatalog();
         TcpServer? server=null;
@@ -1738,6 +1743,13 @@ internal static partial class LocalDungeonSettlementTests
             await LocalEntryTests.Send(client,70,[],seq);
             Check.Bytes(Convert.FromHexString("019000FFFFFFFFFFFFFFFFFFFFFFFFFFFF"),(await LocalEntryTests.ReadExpected(client,1,70,seq)).Body);seq++;
             var beforePaid=owner.Snapshot.Get<LocalAccountSnapshot>()!;long resultRevision=beforePaid.Selected!.Revision;
+            if(blocked)
+            {
+                await LocalEntryTests.Send(client,71,[0,0],seq);
+                Check.Bytes(Convert.FromHexString("000000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000"),
+                    (await LocalEntryTests.ReadExpected(client,1,71,seq)).Body);seq++;
+                Check.Equal(resultRevision,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
+            }
             await LocalEntryTests.Send(client,71,[1,0],seq);
             Check.Bytes(EmptyCardVector(false,true),(await LocalEntryTests.ReadExpected(client,1,71,seq)).Body);seq++;
             // A positive heartbeat barrier catches any unintended wallet, EXP,
@@ -1753,6 +1765,34 @@ internal static partial class LocalDungeonSettlementTests
             Check.Equal(before.Selected!.Revision,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
             Check.Equal(run,owner.Snapshot.Get<LocalDungeonState>()!);Check.True(owner.Snapshot.Get<LocalDungeonSettlementState>()!.ExitOption is null);
             Check.True(owner.Snapshot.Get<LocalTownRecovery>()?.Current(before)!=true);Check.True(owner.Snapshot.Active);Check.Equal(1,server.ActiveConnections);
+            if(blocked)
+            {
+                var unclaimed=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
+                while(owner.Snapshot.Get<LocalDungeonSettlementState>()?.FreeCardTimeoutBlocked!=true)
+                {
+                    Check.True(owner.Snapshot.Active,"Card capacity refusal disconnected its owner");
+                    await Task.Delay(25,deadline.Token);
+                }
+                await LocalEntryTests.Send(client,120,[],seq);
+                Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(client,1,120,seq)).Body);seq++;
+                Check.Equal(unclaimed.Revision,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Revision);
+                Check.Equal(JsonSerializer.Serialize(unclaimed.Receipts),JsonSerializer.Serialize(owner.Snapshot.Get<LocalAssetsSnapshot>()!.Receipts));
+                Check.True(!owner.Snapshot.Get<LocalDungeonSettlementState>()!.EmptyCardRevealed);
+                await LocalEntryTests.Send(client,72,[1,2,1],seq);
+                Check.Bytes([1,1,2],(await LocalEntryTests.ReadExpected(client,1,72,seq)).Body);
+                await LocalEntryTests.ReadExpected(client,0,23,seq);await LocalEntryTests.ReadExpected(client,0,24,seq);seq++;
+                await LocalEntryTests.Send(client,120,[],seq);
+                Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(client,1,120,seq)).Body);
+                Check.Equal(LocalDungeonPhase.Idle,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
+                Check.True(owner.Snapshot.Active);Check.Equal(1,server.ActiveConnections);
+                var returned=await f.Store.ReadLocalEntryAsync(owner.Id,f.Account.Epoch,deadline.Token);
+                var savedAssets=await f.Store.ReadAssetsAsync(returned,deadline.Token);
+                Check.Equal(0L,savedAssets.Gold);
+                Check.True(!savedAssets.Receipts.ContainsKey(LocalDungeonSettlementRules.FreeCardKey(run)));
+                Check.True(savedAssets.Receipts.ContainsKey(LocalDungeonSettlementRules.ResultKey(run)));
+                Check.True(savedAssets.Receipts.ContainsKey(LocalDungeonSettlementRules.PaidCardKey(run)));
+                return;
+            }
             var wallet=new byte[122];wallet[1]=1;BinaryPrimitives.WriteUInt32LittleEndian(wallet.AsSpan(9),gold);
             // This positive response barrier also catches premature23/24 caused by preview.
             if(!automatic)await LocalEntryTests.Send(client,71,[0,0],seq);Check.Bytes(EmptyCardVector(true,true),(await LocalEntryTests.ReadExpected(client,1,71,automatic?(ushort)0:seq)).Body);

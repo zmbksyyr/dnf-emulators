@@ -22,12 +22,14 @@ internal static partial class LocalDungeonSettlementTests
     {
         yield return("Card timeout native four-second selection arms once after layout in all five farming dungeons",CardTimeoutFarming);
         yield return("Card timeout fences old runs owners manual races and SQL rollback without paid grants",CardTimeoutFences);
+        yield return("Card timeout carrying refusal preserves reward and permits manual retry without repeated automatic claims",CardTimeoutCapacity);
+        yield return("Card timeout real TCP gold limit after manual refusal keeps heartbeat and town return alive",()=>FreeGoldTcp(true,blocked:true));
         yield return("Card timeout real TCP empty gold card preserves native participant and grants zero gold",()=>FreeGoldTcp(true,0));
         yield return("Card timeout real TCP automatically reveals free card without a client71 and releases its connection clock",()=>FreeGoldTcp(true));
     }
-    private static async Task<Fixture> CardTimeoutFixture(string name,CardClock clock,uint dungeon=100000002)
+    private static async Task<Fixture> CardTimeoutFixture(string name,CardClock clock,uint dungeon=100000002,ILocalAssetCarryPolicy? carryPolicy=null)
     {
-        var f=await Seed(name);f.Run=f.Run with {Definition=f.Run.Definition! with {Id=dungeon}};
+        var f=await Seed(name,carryPolicy:carryPolicy);f.Run=f.Run with {Definition=f.Run.Definition! with {Id=dungeon}};
         await Kill(f,402);await Kill(f,403);await Execute(f,Boss(),timeProvider:clock);
         await Execute(f,Play(),rewards:new CardRewards(),timeProvider:clock);
         Check.True(f.Settlement!.FreeCardOpenedAt is null);
@@ -69,5 +71,31 @@ internal static partial class LocalDungeonSettlementTests
         await Execute(f,Free(),timeProvider:clock);revision=f.Assets.Revision;
         Check.Equal(LocalDungeonSettlementStatus.CardTimeoutSkipped,(await Execute(f,command,timeProvider:clock)).Result);
         Check.Equal(revision,f.Assets.Revision);Check.Equal(37L,f.Assets.Gold);
+    }
+    private static async Task CardTimeoutCapacity()
+    {
+        var clock=new CardClock();var f=await CardTimeoutFixture("card-timer-capacity",clock,carryPolicy:new PaidCarryPolicy(100));
+        await SaveAssets(f,LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[],new(Gold:100)));
+        long revision=f.Assets.Revision;string receipts=JsonSerializer.Serialize(f.Assets.Receipts);
+        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,Free(),timeProvider:clock)).Result);
+        Check.True(!f.Settlement!.FreeCardTimeoutBlocked);clock.Tick=4000;
+        var command=new LocalDungeonCardTimeoutCommand(f.Run.RunId,0);
+        var blocked=await Execute(f,command,timeProvider:clock);
+        Check.Equal(LocalDungeonSettlementStatus.CardTimeoutBlocked,blocked.Result);
+        Check.Equal(1,blocked.StateChanges.Length);Check.True(blocked.StateChanges[0] is LocalDungeonSettlementState);
+        Check.True(f.Settlement!.FreeCardTimeoutBlocked);Check.True(!f.Settlement.EmptyCardRevealed);
+        Check.Equal(revision,f.Assets.Revision);Check.Equal(100L,f.Assets.Gold);
+        Check.Equal(receipts,JsonSerializer.Serialize(f.Assets.Receipts));
+        await Execute(f,new LocalDungeonCardLayoutCommand(),timeProvider:clock);clock.Tick=8000;
+        Check.True(!LocalDungeonSettlementRules.CardTimeoutDue(f.Settlement,f.Run,clock));
+        Check.Equal(LocalDungeonSettlementStatus.CardTimeoutSkipped,(await Execute(f,command,timeProvider:clock)).Result);
+        // Freeing wallet space uses the normal asset transaction; the original
+        // frozen reward can then be claimed exactly once through manual C71.
+        await SaveAssets(f,LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[],new(Gold:-100)));
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Execute(f,Free(),timeProvider:clock)).Result);
+        Check.Equal(37L,f.Assets.Gold);revision=f.Assets.Revision;
+        await Execute(f,Free(),timeProvider:clock);
+        Check.Equal(37L,f.Assets.Gold);Check.Equal(revision,f.Assets.Revision);
+        Check.Equal(1,f.Assets.Receipts.Keys.Count(key=>key.StartsWith("dungeon-free-card:",StringComparison.Ordinal)));
     }
 }

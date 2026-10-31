@@ -144,8 +144,10 @@ internal static partial class WisdomTests
         Check.True(run.Death is null);Check.Equal(revision,account.Selected.Revision);
         var resultBody=new byte[42].ToImmutableArray();
         Check.Equal(LocalDungeonSettlementStatus.Rejected,((LocalDungeonSettlementOutcome)await Commit(settlement,new LocalDungeonPlayResultCommand(1,resultBody))).Result);
-        Check.Equal(LocalDungeonSettlementStatus.NoResult,((LocalDungeonSettlementOutcome)await Commit(settlement,new LocalDungeonPlayResultCommand(0,resultBody))).Result);
-        Check.Equal(LocalDungeonSettlementStatus.NoResult,((LocalDungeonSettlementOutcome)await Commit(settlement,new LocalDungeonPlayResultCommand(0,resultBody))).Result);
+        var finish=(LocalDungeonSettlementOutcome)await Commit(settlement,new LocalDungeonPlayResultCommand(0,resultBody));
+        Check.Equal(LocalDungeonSettlementStatus.NoResult,finish.Result);Check.True(finish.Apply&&settlementState.ResultSent);
+        var finishReplay=(LocalDungeonSettlementOutcome)await Commit(settlement,new LocalDungeonPlayResultCommand(0,resultBody));
+        Check.Equal(LocalDungeonSettlementStatus.NoResult,finishReplay.Result);Check.True(!finishReplay.Apply);
         Check.Equal(revision,account.Selected.Revision);
         Check.True(!assets.Receipts.ContainsKey(LocalDungeonSettlementRules.ResultKey(run)));
         var pickupBody=new byte[20];BinaryPrimitives.WriteUInt32LittleEndian(pickupBody,ground.ObjectKey);

@@ -32,6 +32,7 @@ internal static class LocalDungeonFlow
                 if(outcome.Rejection==LocalDungeonRejection.ChallengeFameUnavailable)
                     await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
                         $"名望不足，挑战模式需要名望{LocalFarmingDungeonRules.ChallengeFameRequirement}。"));
+                if(outcome.Rejection==LocalDungeonRejection.WisdomTicketUnavailable)await MissingWisdomTickets();
             }
             else if(packet.Opcode==15)await Reply(15,LocalEntryPackets.Failure(4));
             else if(packet.Opcode==45)await Reply(45,[0,4,0]);
@@ -43,7 +44,8 @@ internal static class LocalDungeonFlow
             case LocalDungeonStatus.SceneControl:
                 await Notice(170,LocalDungeonPackets.SceneControl(actor.Id,outcome.SceneControlState));break;
             case LocalDungeonStatus.SelectorAcknowledged:
-                await Reply(15,LocalEntryPackets.Ack());break;
+                await Reply(15,LocalEntryPackets.Ack());
+                if(outcome.RequiredEntryTickets>0)await MissingWisdomTickets();break;
             case LocalDungeonStatus.SelectorOpened:
                 await Reply(15,LocalEntryPackets.Ack());
                 // The native solo manager keeps self in slot0 with leader0
@@ -57,7 +59,8 @@ internal static class LocalDungeonFlow
                 // a zero permission bit only changes selector visibility and
                 // does not represent the 9885 warning.
                 await Notice(5,LocalDungeonPackets.Permissions(outcome.Run.Permissions));
-                await Notice(27,LocalDungeonPackets.SelectorPreparation47());break;
+                await Notice(27,LocalDungeonPackets.SelectorPreparation47());
+                if(outcome.RequiredEntryTickets>0)await MissingWisdomTickets();break;
             case LocalDungeonStatus.EntryStarted:
                 await SendEntryAsync(outcome,context,packet.Sequence,true,token);break;
             case LocalDungeonStatus.EntryResumed:
@@ -69,16 +72,7 @@ internal static class LocalDungeonFlow
                     await Notice(27,LocalDungeonPackets.SelectorPreparation47());
                 await SendEntryAsync(outcome,context,packet.Sequence,true,token);break;
             case LocalDungeonStatus.RoomStarted:
-                var next=outcome.Run.Scene!;var dungeon=outcome.Run.Definition!;
-                await Reply(45,LocalEntryPackets.Ack());
-                if(outcome.Oculus is {Layout:not null} roomParty)
-                    await Notice(1770,LocalOculusModule.Rooms(roomParty,outcome.Run));
-                if(dungeon.Id==LocalWisdomRules.Dungeon&&outcome.Run.CreateCurrentRoom)
-                    await Notice(1774,LocalDungeonPackets.WisdomPreparedDrop(WisdomDropType(dungeon)));
-                await Notice(29,LocalDungeonPackets.Start(new(dungeon.Id,dungeon.MazeIndex,dungeon.BossX,dungeon.BossY,next.X,next.Y,next.MapId,outcome.Run.Seed,
-                    next.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase}).ToArray(),LocalDungeonNavigation.SceneActorBase(outcome.Run),outcome.Run.CreateCurrentRoom)
-                    {Companions=next.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),TransitionMode=outcome.Run.TransitionMode}));
-                await Notice(36,LocalEntryPackets.Fatigue(actor));break;
+                await SendRoomAsync(outcome,context,packet.Sequence,token);break;
             case LocalDungeonStatus.RoomReplay:await Reply(45,LocalEntryPackets.Ack());break;
             case LocalDungeonStatus.Loaded:
                 await Reply(37,LocalEntryPackets.Ack());
@@ -98,6 +92,24 @@ internal static class LocalDungeonFlow
         return new("LocalDungeon"+outcome.Result);
         ValueTask Reply(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,op,packet.Sequence,body),token);
         ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body),token);
+        ValueTask MissingWisdomTickets()=>Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+            $"时间引导石不足，进入智慧的引导需要{outcome.RequiredEntryTickets}个，请补足材料或使用有效通行证。"));
+    }
+
+    internal static async ValueTask SendRoomAsync(LocalDungeonOutcome outcome,RouteContext context,ushort sequence,CancellationToken token)
+    {
+        var next=outcome.Run.Scene!;var dungeon=outcome.Run.Definition!;
+        var actor=LocalEntryModule.View(outcome.Account.Selected!);
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,45,sequence,LocalEntryPackets.Ack()),token);
+        if(outcome.Oculus is {Layout:not null} roomParty)
+            await Notice(1770,LocalOculusModule.Rooms(roomParty,outcome.Run));
+        if(dungeon.Id==LocalWisdomRules.Dungeon&&outcome.Run.CreateCurrentRoom)
+            await Notice(1774,LocalDungeonPackets.WisdomPreparedDrop(WisdomDropType(dungeon)));
+        await Notice(29,LocalDungeonPackets.Start(new(dungeon.Id,dungeon.MazeIndex,dungeon.BossX,dungeon.BossY,next.X,next.Y,next.MapId,outcome.Run.Seed,
+            next.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase}).ToArray(),LocalDungeonNavigation.SceneActorBase(outcome.Run),outcome.Run.CreateCurrentRoom)
+            {Companions=next.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),TransitionMode=outcome.Run.TransitionMode}));
+        await Notice(36,LocalEntryPackets.Fatigue(actor));
+        ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,sequence,body),token);
     }
 
     internal static async ValueTask SendAutomaticEntryAsync(LocalDungeonOutcome outcome,RouteContext context,CancellationToken token)
