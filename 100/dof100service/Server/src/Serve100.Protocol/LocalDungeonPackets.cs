@@ -45,8 +45,11 @@ public static class LocalDungeonPackets
         && request.Flag==0 && request.NativeExtension is null or 0;
     public static bool SupportedOptions(EnterDungeonRequest request)
     {
-        if(request.Dungeon==100000151&&request.Difficulty<=1&&request.Field5==0&&request.Field7==0&&request.Field8 is 0 or 1)
-            return NormalOptions(request with {Difficulty=0,Field8=0});
+        // The matched native Wisdom sender writes its mode at offset7.
+        // Retain the existing (0,0)/(0,1) forms without accepting (1,1).
+        if(request.Dungeon==100000151&&request.Difficulty<=1&&request.Field5==0
+            &&(request.Field7,request.Field8) is (0,0) or (0,1) or (1,0))
+            return NormalOptions(request with {Difficulty=0,Field7=0,Field8=0});
         if(request.Difficulty>4||request.Field5>5)return false;
         // The native challenge selector keeps the ordinary option fields but
         // sets Field7=6. It is a mode marker, not an unsupported extension;

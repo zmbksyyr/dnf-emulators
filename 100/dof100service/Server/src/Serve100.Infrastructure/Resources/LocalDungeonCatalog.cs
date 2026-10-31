@@ -484,6 +484,19 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             if(gate is <'A' or >'P'||stride==2&&grid[at+1]!=gate)throw new InvalidDataException("Unsupported ordinary maze gate shape");
             var aliases=specs.Where(row=>row.Kind=="layered"&&row.X==x&&row.Y==y).Select(row=>row.Map).ToImmutableHashSet();
             LocalDungeonRoom? cinematic=null;
+            if(mainline&&id==100000197&&maze==0&&map==100000485&&x==2&&y==0)
+            {
+                if(!aliases.SetEquals([100000656])||actors.Count!=1||actors[0] is not {Code:109011083,Level:135,Type:0,Dummy:false})
+                    throw new InvalidDataException("Wisdom story battle declaration changed");
+                string layerText=readMap(100000656);
+                if(!knownMonster(107002770)||!Regex.IsMatch(Block(layerText,"monster"),@"\A\s*107002770\s+1\s+0\s+-?\d+\s+-?\d+\s+-?\d+\s+1\s+1\s+`\[fixed\]`\s+`\[dummy\]`\s+`\[boss\]`\s*\z")
+                    ||!string.IsNullOrWhiteSpace(Block(layerText,"ai character",optional:true)))
+                    throw new InvalidDataException("Wisdom story layer terminal declaration changed");
+                hash.AppendData(BitConverter.GetBytes(100000656U));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(layerText)));
+                cinematic=new(Width(x),Width(y),100000656,[new(107002770,135,3){Dummy=true}],0)
+                    {PassiveObjectCodes=PassiveObjects(layerText,allowZero:true),NpcTemplates=UnconditionalNpcs(layerText)};
+                aliases=aliases.Remove(100000656);
+            }
             if(mainline&&id==239&&maze==2&&map==70168&&x==5&&y==0)
             {
                 if(!aliases.SetEquals([70171])||actors.Count!=1

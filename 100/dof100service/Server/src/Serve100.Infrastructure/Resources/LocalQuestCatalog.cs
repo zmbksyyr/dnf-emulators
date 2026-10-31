@@ -129,7 +129,10 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         string grade=Tag("grade");
         bool dailyCollection=grade=="daily mission"&&LocalDailyQuestRules.IsKnown(id)&&Tag("type")=="seeking"
             &&Data("main quest").IsEmpty&&Scalar("job change quest",0)==0&&Data("casecade clear").IsEmpty;
-        if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "mission" or "achievement" or "common unique" or "realization" or "system") && !fateIntroduction&&!dailyCollection)throw new InvalidDataException("Repeated/daily or unknown quest grade is unsupported");
+        // Only the five confirmed Wisdom introduction episodes use the ordinary
+        // character quest owner. Event/account/hidden-owner guards still apply.
+        bool wisdomEpisode=grade=="episode"&&id is >=12173 and <=12177;
+        if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "mission" or "achievement" or "common unique" or "realization" or "system") && !fateIntroduction&&!dailyCollection&&!wisdomEpisode)throw new InvalidDataException("Repeated/daily or unknown quest grade is unsupported");
         int subtype=Scalar("sub type",-1);var data=Data("int data");if(data.IsEmpty)throw new InvalidDataException("Quest objective data is empty");
         string type=Tag("type");var kind=type switch {"meet npc"=>LocalQuestKind.MeetNpc,"clear map"=>LocalQuestKind.ClearMap,
             "hunt enemy"=>LocalQuestKind.HuntEnemy,"hunt monster"=>LocalQuestKind.HuntMonster,"seeking"=>LocalQuestKind.Seeking,

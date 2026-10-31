@@ -89,15 +89,17 @@ internal static class QuestAdvancementTests
         Check.True(collection.Materials.SequenceEqual(new[]{new LocalQuestItemRequirement(3052,10)}));
         Check.Equal((byte)0x11,LocalQuestAdvancement.RewardGrowType(Character(1),collection));
         string episode=LocalGameplayRulesTests.MeetNpc.Replace("[normal]","[episode]",StringComparison.Ordinal);
-        Check.Equal("episode",LocalQuestCatalog.Parse(6229,episode).Grade);
+        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(6229,episode));
         foreach(string flag in new[]{"[account quest]\n","[event]\n1\n","[exposed by npc]\n0\n"})
-            Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(6229,episode+flag));
+            Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(12173,episode+flag));
         Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(6229,episode.Replace("[episode]","[daily]",StringComparison.Ordinal)));
         string introduction=episode.Replace("[sub type]\n-1","[sub type]\n1",StringComparison.Ordinal)
             .Replace("100\n[/int data]","100000320\n[/int data]",StringComparison.Ordinal)
             .Replace("1 90","100 10000",StringComparison.Ordinal)
             +"[npc index]\n100000327\n[complete npc index]\n100000320\n[pre required quest]\n12167\n[/pre required quest]\n[reward type]\n`[item]`\n[reward int data]\n0 0\n[/reward int data]\n";
-        Check.Equal(LocalQuestKind.MeetNpc,LocalQuestCatalog.Parse(6225,introduction).Kind);
+        // This PR admits only Wisdom 12173..12177 episodes. The existing
+        // Oculus objective-shape branch does not grant a grade exception.
+        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(6225,introduction));
         Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(6226,introduction));
         Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(6225,introduction.Replace("100000320","100000321",StringComparison.Ordinal)));
         return Task.CompletedTask;

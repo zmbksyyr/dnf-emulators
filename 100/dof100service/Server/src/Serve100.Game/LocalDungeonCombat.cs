@@ -359,8 +359,9 @@ public static partial class LocalDungeonCombatRules
                     throw new InvalidDataException("Script terminal is not a valid dependency or room target");
                 LocalDungeonScriptTerminal.ValidateCommitted(input,result,receipt,dependency=>
                 {
-                    var dependencyResult=ReadCommittedDeath(account,assets,run,room,dependency,false);
-                    var dependencyReceipt=assets.Receipts[DeathKey(run,room,dependency)];
+                    var dependencyRoom=input.ScriptTerminal.QuestId==12176?run.Definition.Rooms.Single(r=>r.MapId==100000485):room;
+                    var dependencyResult=ReadCommittedDeath(account,assets,run,dependencyRoom,dependency,false);
+                    var dependencyReceipt=assets.Receipts[DeathKey(run,dependencyRoom,dependency)];
                     var dependencyInput=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(dependencyReceipt.Input)
                         ??throw new InvalidDataException("Script terminal dependency input is absent");
                     return(dependencyInput,dependencyResult,dependencyReceipt);
@@ -461,11 +462,11 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(!enabled&&!report.GmAuthorized)return Result(LocalDungeonCombatStatus.Rejected,reason:"Local client combat delegation is disabled");
         if(LocalAbaddonMechanicsRules.Failed(run))return Result(LocalDungeonCombatStatus.Rejected,reason:"Abaddon attempt has failed");
         if(!LocalEntryRules.Owns(account,context.SessionId)||!run.Current(account)||run.Phase!=LocalDungeonPhase.Ready
-            ||run.InCinematicLayer&&!LocalDungeonScriptTerminal.AwakeningLayerLoaded(run)&&!LocalNoireCinematic.Loaded(run)||run.RunId==Guid.Empty||run.Death is not null||account.Selected is not {Gameplay.Initialized:true} character
+            ||run.InCinematicLayer&&!LocalDungeonScriptTerminal.AwakeningLayerLoaded(run)&&!LocalNoireCinematic.Loaded(run)&&!LocalWisdomStory.Loaded(run)||run.RunId==Guid.Empty||run.Death is not null||account.Selected is not {Gameplay.Initialized:true} character
             ||character.Gameplay.Progression.Hp==0)return Result(LocalDungeonCombatStatus.Rejected,reason:"No living player in a current loaded run");
         if(!LocalDungeonCombatRules.BodyMatches(report)||report.ActorKey==0)
             return Result(LocalDungeonCombatStatus.Rejected,reason:"Report identity or complete body is invalid");
-        var room=run.Room??run.Definition!.Start;
+        var room=LocalWisdomStory.Room(run);
         if(!run.InitializedRooms.Contains((room.X,room.Y)))return Result(LocalDungeonCombatStatus.Rejected,reason:"The current room was not confirmed loaded");
         if(context.Snapshot.Get<LocalDungeonSettlementState>() is {} settlement&&settlement.Current(account,run)
             &&(settlement.ExitOption is not null||!run.DungeonCleared||!LocalDungeonCombatRules.IsSettlementAltar(run,room,report.ActorKey)))
@@ -475,7 +476,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                 nativeDropOnly?false:enableServerQuestDropRolls,objectDrops);
         if(report.ActorKey>=ushort.MaxValue)return Result(LocalDungeonCombatStatus.Rejected,reason:"Generated actor exceeds its native identity range");
         ushort actor=checked((ushort)report.ActorKey);
-        if(run.InCinematicLayer&&actor!=LocalDungeonNavigation.ActorBase(run))
+        if(run.InCinematicLayer&&actor!=LocalDungeonNavigation.ActorBase(run with {Room=room}))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Only the shared script terminal belongs to this layer");
         if(run.Definition?.Id==LocalWisdomRules.Dungeon)
         {
@@ -498,7 +499,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(replay?LocalDungeonCombatStatus.Replay:LocalDungeonCombatStatus.Accepted,
                 account,assets,run with {DeadActors=run.DeadActors.Add(actor)},actor,Apply:!replay){ProvenanceVersion="LocalGmApc/v1"});
         }
-        ushort first=LocalDungeonNavigation.ActorBase(run);
+        ushort first=LocalDungeonNavigation.ActorBase(run with {Room=room});
         int index=actor-first;
         if(index<0||index>=room.Monsters.Length)return Result(LocalDungeonCombatStatus.Rejected,actor,"Object is not a generated spawn in this room");
         var monster=room.Monsters[index];
@@ -755,7 +756,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             NativeSummon=summoned is null?run.NativeSummon:new(summoned.AuthorizationKey,summoned.Actor),
             GroundDrops=run.GroundDrops.AddRange(ground.Select(d=>new KeyValuePair<uint,LocalDungeonGroundDrop>(d.ObjectKey,d))),
             NextGroundSlot=checked(run.NextGroundSlot+ground.Length)};
-        bool clear=LocalDungeonCombatRules.RoomCleared(nextRun,room)&&!run.ClearedRooms.Contains((room.X,room.Y));
+        bool clear=LocalDungeonCombatRules.RoomCleared(nextRun,room)
+            &&(LocalWisdomStory.Loaded(run)?!run.DungeonCleared:!run.ClearedRooms.Contains((room.X,room.Y)));
         if(clear)nextRun=nextRun with {ClearedRooms=nextRun.ClearedRooms.Add((room.X,room.Y))};
         bool dungeonClear=!run.DungeonCleared&&clear&&room.X==run.Definition.BossX&&room.Y==run.Definition.BossY
             &&(run.Definition.Tournament is not null?LocalTournamentRules.Completed(nextRun)

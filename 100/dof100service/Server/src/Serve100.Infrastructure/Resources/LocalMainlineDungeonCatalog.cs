@@ -120,6 +120,7 @@ internal sealed class LocalMainlineDungeonCatalog
                 if(mainlineQuests.Add(dependency))pending.Enqueue(dependency);
         }
         var worldTexts=worlds.Entries.ToDictionary(row=>checked((int)row.Key),row=>resources.ReadText(row.Value,Budget));
+        IncludeWisdomIntroduction(quests,mainline,mainlineQuests);
         IncludeMissionCollectionSources(worldTexts,quests,mainline,mainlineQuests);
         mainline.ExceptWith(legacy);
         if(mainline.Count==0)return new(quests,ImmutableDictionary<int,ImmutableArray<LocalDungeonCatalog.SelectorRow>>.Empty,[],[],ImmutableDictionary<(uint,ushort),string>.Empty);
@@ -127,6 +128,33 @@ internal sealed class LocalMainlineDungeonCatalog
             id=>dungeons.Entries.TryGetValue(id,out string? path)?resources.ReadText(path,Budget):throw new InvalidDataException("Mainline dungeon index entry is missing"),
             id=>maps.Entries.TryGetValue(id,out string? path)?resources.ReadDungeonMapText(path,Budget):throw new InvalidDataException("Mainline map index entry is missing: "+id),
             id=>monsters.Entries.ContainsKey(id),id=>aics.Entries.ContainsKey(id));
+    }
+    internal static void IncludeWisdomIntroduction(ILocalQuestCatalog quests,ISet<uint> destinations,ISet<ushort> connections)
+    {
+        // This episode is not in the epic dependency closure. Its native
+        // world17 in-progress row and maze connection still own admission.
+        foreach(var (id,dungeon,map,previous) in new (ushort,uint,int,ushort)[]{(12174,100000195,100000482,12173),(12176,100000197,100000656,12175)})
+        {
+            if(quests.Get(id) is not {UnsupportedReason:null,Grade:"episode",Kind:LocalQuestKind.ClearMap,Subtype:-1,MinimumLevel:96} quest
+                ||!quest.Data.SequenceEqual([map])||!quest.DestinationDungeons.SequenceEqual([checked((int)dungeon)])
+                ||quest.Required.Length!=1||!quest.Required[0].SequenceEqual(new ushort[]{previous}))continue;
+            destinations.Add(dungeon);connections.Add(id);
+        }
+    }
+    private static void RequireWisdomIntroduction(LocalDungeonDefinition definition)
+    {
+        // Keep the resource's level135 actors and disabled drops without
+        // opening every high-level episode or adding it to ordinary loot pools.
+        bool sequel=definition.Id==100000197;
+        uint start=sequel?100000483U:100000480U;
+        if(definition.MazeIndex!=0||definition.MinimumLevel!=96||definition.BasisLevel!=135||definition.Difficulty!=0
+            ||!definition.QuestConnections.SetEquals([sequel?(ushort)12176:(ushort)12174])||!definition.DisableDrops
+            ||definition.Start.MapId!=start||definition.BossX!=2||definition.BossY!=0
+            ||!definition.Rooms.OrderBy(room=>room.X).Select(room=>(room.X,room.Y,room.MapId))
+                .SequenceEqual(new (byte,byte,uint)[]{(0,0,start),(1,0,start+1),(2,0,start+2)})
+            ||sequel&&!LocalWisdomStory.Layer(definition,definition.Rooms.Single(room=>room.X==2))
+            ||definition.Rooms.SelectMany(room=>room.Monsters).Any(monster=>monster.Level!=135))
+            throw new InvalidDataException("Wisdom introduction quest maze declaration changed");
     }
     internal static void IncludeMissionCollectionSources(IReadOnlyDictionary<int,string> worlds,ILocalQuestCatalog quests,
         ISet<uint> destinations,ISet<ushort> connections)
@@ -193,7 +221,8 @@ internal sealed class LocalMainlineDungeonCatalog
                     // monster drops retain the PVF disable marker in either path.
                     if(definition.Difficulty!=0)
                         definition=definition with {UsesOrdinaryRewards=false,UsesOrdinaryMonsterDrops=!definition.DisableDrops};
-                    if(definition.Rooms.SelectMany(r=>r.Monsters).Any(m=>m.Level is <3 or >100))
+                    if(id is 100000195 or 100000197)RequireWisdomIntroduction(definition);
+                    else if(definition.Rooms.SelectMany(r=>r.Monsters).Any(m=>m.Level is <3 or >100))
                         throw new InvalidDataException("Mainline monster level is outside prepared rewards");
                     if(definitions.Count>=4096)throw new InvalidDataException("Mainline prepared maze capacity is exceeded");
                     definitions.Add(definition);if(values.Length==0)ordinary=true;

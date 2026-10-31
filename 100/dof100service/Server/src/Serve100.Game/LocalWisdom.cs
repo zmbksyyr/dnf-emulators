@@ -80,6 +80,8 @@ public static partial class LocalWisdomRules
         foreach(var material in reward.NormalMaterials.Concat(reward.AdventureMaterials))LocalDungeonDropRules.ValidateReward(material);
     }
     public static ImmutableArray<LocalAssetDebit> EntryDebits(LocalAssetsSnapshot assets,uint count,ImmutableArray<LocalWisdomPass> passes=default)
+        =>TryEntryDebits(assets,count,passes,out var debits)?debits:throw new InvalidDataException("Not enough time guide stones for Wisdom entry");
+    public static bool TryEntryDebits(LocalAssetsSnapshot assets,uint count,ImmutableArray<LocalWisdomPass> passes,out ImmutableArray<LocalAssetDebit> debits)
     {
         if(count==0)throw new InvalidDataException("Wisdom ticket cost is absent");
         if(!passes.IsDefault)
@@ -88,7 +90,7 @@ public static partial class LocalWisdomRules
                 var source=LocalItemRules.All(assets).Where(item=>item.Location==0&&item.Template.TemplateId==pass.Item&&item.Count>=pass.Count
                     &&!item.Attributes.Locked&&(item.Attributes.ExpiresAt is null||item.Attributes.ExpiresAt>DateTimeOffset.UtcNow.ToUnixTimeSeconds()))
                     .OrderBy(item=>item.Slot).FirstOrDefault();
-                if(source is not null)return [new(source.InstanceId,pass.Count,source)];
+                if(source is not null){debits=[new(source.InstanceId,pass.Count,source)];return true;}
             }
         var result=ImmutableArray.CreateBuilder<LocalAssetDebit>();uint remaining=count;
         foreach(var item in LocalItemRules.All(assets).Where(item=>item.Location==0&&item.Template.TemplateId==Ticket).OrderBy(item=>item.Slot))
@@ -96,7 +98,7 @@ public static partial class LocalWisdomRules
             uint take=Math.Min(remaining,item.Count);if(take==0)break;
             result.Add(new(item.InstanceId,take,item));remaining-=take;
         }
-        if(remaining!=0)throw new InvalidDataException("Not enough time guide stones for Wisdom entry");
-        return result.ToImmutable();
+        debits=remaining==0?result.ToImmutable():[];
+        return remaining==0;
     }
 }

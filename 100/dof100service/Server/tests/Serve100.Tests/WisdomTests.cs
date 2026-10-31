@@ -11,6 +11,8 @@ internal static partial class WisdomTests
     {
         yield return("Wisdom explicit reference intervals and attached native spawn bytes preserve ordinary grammar",Intervals);
         yield return("Wisdom entry and pillar deaths share SQL rollback replay pickup and cold-load contracts",Transactions);
+        yield return("Wisdom native entry TCP missing stones notice funding admission and replay",AdmissionFeedbackTcp);
+        yield return("Wisdom cleared TCP no-card result progresses once and all exit choices return",FinishFeedbackTcp);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual Wisdom prepares all native maps phases product epic mythology pools and fixed outcomes",Actual);}
@@ -30,6 +32,15 @@ internal static partial class WisdomTests
         Check.True(LocalDungeonPackets.SupportedOptions(entry));
         Check.True(!LocalDungeonPackets.SupportedOptions(entry with {Dungeon=3}));
         Check.True(!LocalDungeonPackets.SupportedOptions(entry with {Field8=2}));
+        foreach(byte difficulty in new byte[]{0,1})
+        {
+            var native=RequestParser.Enter(Convert.FromHexString(difficulty==0?"97E1F5050000000100FFFF00000000000000000000":"97E1F5050100000100FFFF00000000000000000000"));
+            Check.True(LocalDungeonPackets.SupportedOptions(native));
+            foreach(var invalid in new[]{native with {Dungeon=3},native with {Difficulty=2},native with {Field5=1},
+                native with {Field7=2},native with {Field8=1},native with {Field9=1},native with {Field11=1},
+                native with {Field15=1},native with {Flag=1},native with {NativeExtension=1}})
+                Check.True(!LocalDungeonPackets.SupportedOptions(invalid));
+        }
         return Task.CompletedTask;
     }
     private static Task Actual()

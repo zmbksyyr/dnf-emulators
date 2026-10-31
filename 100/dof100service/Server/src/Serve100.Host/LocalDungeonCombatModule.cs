@@ -116,6 +116,19 @@ public static class LocalDungeonCombatModule
                         if(cleanup.Result is not (LocalDungeonCombatStatus.Accepted or LocalDungeonCombatStatus.Replay))break;
                         await ProjectDeathAsync(cleanup,quests,context,sequence,token,drainPending:false);
                     }
+                // Wisdom's native dying movie can request its layer before C39.
+                // Re-enter the same serial owner after the committed death and
+                // its projection; preserve the original C45 response sequence.
+                if(drainPending&&context.Session.Snapshot.Get<LocalDungeonState>() is {PendingWisdomLayer:{} pending} layerRun
+                    &&layerRun.RunId==outcome.Run.RunId)
+                {
+                    var drained=await context.Session.SubmitAsync(new LocalDungeonDrainWisdomLayerCommand(layerRun.RunId,pending.Sequence),token);
+                    var layer=drained.Outcome as LocalDungeonOutcome??throw new ProtocolException("Unexpected deferred Wisdom layer result");
+                    await context.RecordResultAsync("LocalDungeonDeferredWisdomLayer"+layer.Result,
+                        $"run={layer.Run.RunId}; sequence={pending.Sequence}; reason={layer.Reason}; UI=NOT_OBSERVED");
+                    if(layer.Result==LocalDungeonStatus.RoomStarted)
+                        await LocalDungeonFlow.SendRoomAsync(layer,context,pending.Sequence,token);
+                }
                 // Native117 can arrive before39. Re-enter the same serial owner
                 // after the death COMMIT; never wait inside117 for a future kill.
                 // The settlement executor consumes only a current bounded pending

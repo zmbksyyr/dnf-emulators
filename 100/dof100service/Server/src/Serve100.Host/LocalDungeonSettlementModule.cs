@@ -152,6 +152,13 @@ public static class LocalDungeonSettlementModule
                 switch(outcome.Result)
                 {
                     case LocalDungeonSettlementStatus.NoResult:
+                        if(outcome.Apply&&outcome.Run.Definition?.Id==LocalWisdomRules.Dungeon)
+                        {
+                            await Notice(34,LocalDungeonSettlementPackets.PlayResult(character.Id,outcome.Run.ClearElapsedMilliseconds,outcome.NoResultRankPoint));
+                            await Notice(37,LocalDungeonSettlementPackets.CharacterState(character.Level,profile.Experience,profile.Sp,profile.Tp));
+                            await Notice(35,LocalDungeonSettlementPackets.ClearResultWithoutCards());
+                            await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));
+                        }
                         break;
                     case LocalDungeonSettlementStatus.Completed:
                     case LocalDungeonSettlementStatus.ResultReplay:
