@@ -763,7 +763,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
 
         if(!LocalEntryRules.Owns(account,context.SessionId)||!run.Current(account)||run.Phase!=LocalDungeonPhase.Ready
             ||run.InCinematicLayer&&!LocalDungeonScriptTerminal.AwakeningLayerLoaded(run)&&!LocalNoireCinematic.Loaded(run)&&!LocalWisdomStory.Loaded(run)||run.RunId==Guid.Empty||run.Death is not null||account.Selected is not {Gameplay.Initialized:true} character
-            ||character.Gameplay.Progression.Hp==0)return Result(LocalDungeonCombatStatus.Rejected,reason:"No living player in a current loaded run");
+            ||character.Gameplay.Progression.Hp==0)return Result(LocalDungeonCombatStatus.Rejected,
+                reason:$"No living player in a current loaded run [actor={report.ActorKey},owner={report.ReportedOwnerKey},body={report.CompleteBody.Length},run={run.RunId:N},phase={(int)run.Phase},layer={run.InCinematicLayer},death={run.Death is not null},hp={account.Selected?.Gameplay.Progression.Hp},current={run.Current(account)},phaseAcct={(int)account.Phase}]");
         if(!LocalDungeonCombatRules.BodyMatches(report)||report.ActorKey==0)
             return Result(LocalDungeonCombatStatus.Rejected,reason:"Report identity or complete body is invalid");
         var room=LocalWisdomStory.Room(run);
