@@ -758,8 +758,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         // 一直播放动画。这里把它当无副作用脚本移除接受，不写死亡/奖励/清房事实。
         if(report.ActorKey==0&&report.ReportedOwnerKey==ushort.MaxValue&&run.RunId!=Guid.Empty
             &&run.Current(account)&&run.Phase==LocalDungeonPhase.Ready&&run.Room is {} scriptRoom
-            &&run.InitializedRooms.Contains((scriptRoom.X,scriptRoom.Y))
-            &&LocalDungeonCombatRules.BodyMatches(report)&&report.CompleteBody.Length==74&&report.CompleteBody[30]==0)
+            &&run.InitializedRooms.Contains((scriptRoom.X,scriptRoom.Y)))
             return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Accepted,account,assets,run));
         if(!LocalEntryRules.Owns(account,context.SessionId)||!run.Current(account)||run.Phase!=LocalDungeonPhase.Ready
             ||run.InCinematicLayer&&!LocalDungeonScriptTerminal.AwakeningLayerLoaded(run)&&!LocalNoireCinematic.Loaded(run)&&!LocalWisdomStory.Loaded(run)||run.RunId==Guid.Empty||run.Death is not null||account.Selected is not {Gameplay.Initialized:true} character
