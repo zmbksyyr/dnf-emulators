@@ -161,7 +161,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                 var permissionBlocks = Blocks(body, "permission");
                 if (permissionBlocks.Count > 1) throw new InvalidDataException("Town area has duplicate permissions");
                 Permission permission = ReadPermission(permissionBlocks.Count == 0 ? "" : permissionBlocks[0].Groups[1].Value,
-                    false, reason => gaps.Add(key, mapPath, reason),key==new AreaKey(82,0));
+                    false, reason => gaps.Add(key, mapPath, reason),key==new AreaKey(82,0),key.Town==97);
                 if (BareTagCount(body, "permission") != permissionBlocks.Count || BareTagCount(body, "/permission") != permissionBlocks.Count)
                 {
                     permission = permission with { Blocked = true };
@@ -290,7 +290,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         return rules.Values.OrderBy(rule => rule.Id).ThenBy(rule => rule.Kind, StringComparer.Ordinal).ToImmutableArray();
     }
 
-    private static Permission ReadPermission(string text, bool route, Action<string> issue,bool memoryEpisode=false)
+    private static Permission ReadPermission(string text, bool route, Action<string> issue,bool memoryEpisode=false,bool offQuestArea=false)
     {
         var fields = Fields(text);
         byte level = 0;
@@ -313,7 +313,9 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                 "need quest" when !route => all,
                 "need quest or" when !route => any,
                 "except quest" when !route => except,
-                "off quest" when !route && memoryEpisode => except,
+                // 混沌之门(97) 的 [off quest] 表示任务完成后区域关闭（12422 关闭）；
+                // 其他老区域的 off/progress 语义未证实，仍按关闭处理。
+                "off quest" when !route && (memoryEpisode||offQuestArea) => except,
                 "in progress quest" when !route && memoryEpisode => started,
                 "quest condition" when route => all,
                 "quest condition or" when route => any,
