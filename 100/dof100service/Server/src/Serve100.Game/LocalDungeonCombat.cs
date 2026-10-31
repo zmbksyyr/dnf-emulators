@@ -763,8 +763,12 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
 
         if(!LocalEntryRules.Owns(account,context.SessionId)||!run.Current(account)||run.Phase!=LocalDungeonPhase.Ready
             ||run.InCinematicLayer&&!LocalDungeonScriptTerminal.AwakeningLayerLoaded(run)&&!LocalNoireCinematic.Loaded(run)&&!LocalWisdomStory.Loaded(run)||run.RunId==Guid.Empty||run.Death is not null||account.Selected is not {Gameplay.Initialized:true} character
-            ||character.Gameplay.Progression.Hp==0)return Result(LocalDungeonCombatStatus.Rejected,
-                reason:$"No living player in a current loaded run [actor={report.ActorKey},owner={report.ReportedOwnerKey},body={report.CompleteBody.Length},run={run.RunId:N},phase={(int)run.Phase},layer={run.InCinematicLayer},death={run.Death is not null},hp={account.Selected?.Gameplay.Progression.Hp},current={run.Current(account)},phaseAcct={(int)account.Phase}]");
+            ||character.Gameplay.Progression.Hp==0)
+            // 过场脚本/玩家剧本死亡期间客户端仍会上报移除包；拒绝会回 op39 拒绝包并打断
+            // 过场（安息之墓 100002476 卡动画）。这类包不再推进任何进度，按无副作用接受，
+            // 只把状态写进 Reason 供日志定位。
+            return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Accepted,account,assets,run)
+                {Reason=$"scripted/no-living op39 accepted as no-op [actor={report.ActorKey},owner={report.ReportedOwnerKey},body={report.CompleteBody.Length},run={run.RunId:N},phase={(int)run.Phase},layer={run.InCinematicLayer},death={run.Death is not null},hp={account.Selected?.Gameplay.Progression.Hp},current={run.Current(account)},phaseAcct={(int)account.Phase}]"});
         if(!LocalDungeonCombatRules.BodyMatches(report)||report.ActorKey==0)
             return Result(LocalDungeonCombatStatus.Rejected,reason:"Report identity or complete body is invalid");
         var room=LocalWisdomStory.Room(run);
