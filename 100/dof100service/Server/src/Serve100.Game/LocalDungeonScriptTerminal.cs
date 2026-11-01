@@ -42,8 +42,11 @@ public static class LocalDungeonScriptTerminal
             ||monster.Code==2004&&run.Definition is {Id:26} definition&&definition.QuestConnections.Contains(3213);
 
     public static bool ReportMatches(LocalDungeonDeathCommand report,LocalDungeonState run)
-        =>ReportMatches(report,run.Definition?.Id switch {100000325=>12301,9=>3148,26=>3213,_=>(ushort)6422},run.CharacterId);
-    private static bool ReportMatches(LocalDungeonDeathCommand report,ushort quest,ushort character)=>!report.GmAuthorized
+        =>ReportMatches(report,run.Definition?.Id switch {100000325=>12301,9=>3148,26=>3213,100000197=>12176,_=>(ushort)6422},run.CharacterId);
+    private static bool ReportMatches(LocalDungeonDeathCommand report,ushort quest,ushort character)=>quest==12176
+        ?!report.GmAuthorized&&LocalDungeonCombatRules.BodyMatches(report)&&report.CompleteBody.Length==74&&report.CompleteBody[30]==0
+            &&(report.ReportedOwnerKey==ushort.MaxValue||report.ReportedOwnerKey==character)&&report.CompleteBody[68] is 0 or 7
+        :!report.GmAuthorized
         &&LocalDungeonCombatRules.BodyMatches(report)
         // The two DESTROY terminals require the uncredited owner; Aganzo (3213)
         // also accepts the current player owner, which is what the client sent
@@ -152,8 +155,10 @@ public static class LocalDungeonScriptTerminal
         var binding=Binding(input.Dungeon,input.MazeIndex,input.RoomX,input.RoomY,input.MapId,input.Maps);
         var storedBody=Convert.FromBase64String(input.Body).ToImmutableArray();
         // Aganzo receipts may carry either FFFF or the player owner; replay must
-        // rebuild the same owner the durable body recorded.
-        ushort storedOwner=input.Version==AganzoVersion?BinaryPrimitives.ReadUInt16LittleEndian(storedBody.AsSpan()[4..])
+        // rebuild the same owner the durable body recorded. 智慧剧情层(12176) 同样按
+        // 收据 body 内的 owner 回放（PR#166）。
+        ushort storedOwner=input.Version==AganzoVersion||binding.Quest==12176&&storedBody.Length>=6
+            ?BinaryPrimitives.ReadUInt16LittleEndian(storedBody.AsSpan()[4..])
             :binding.Quest is 12301 or 3148?ushort.MaxValue:input.Character;
         var report=new LocalDungeonDeathCommand(input.Actor,storedOwner,storedBody);
         if(input.Source!=LocalDungeonCombatRules.Source||input.Version!=SourceVersion(proof)||input.Class!=1||input.Opcode!=39

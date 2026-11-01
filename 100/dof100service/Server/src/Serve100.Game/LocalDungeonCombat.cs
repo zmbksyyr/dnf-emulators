@@ -212,6 +212,14 @@ public static partial class LocalDungeonCombatRules
     }
     public static bool DungeonClearEvidence(LocalDungeonState next,LocalDungeonRoom room,bool cinematic)
     {
+        // 智慧剧情(12176, dungeon 100000197) 的基础房清空不算通关：只有剧情层里
+        // Type3 终端(107002770)被击杀才写入 DungeonCleared（上游 PR#166 语义）。
+        if(next.Definition is {Id:100000197})
+        {
+            ushort storyFirst=LocalDungeonNavigation.SceneActorBase(next);
+            return room.Monsters.Select((m,i)=>(m,i)).Any(row=>row.m.Type==3
+                &&next.DeadActors.Contains(checked((ushort)(storyFirst+row.i))));
+        }
         ushort first=LocalDungeonNavigation.ActorBase(next with {Room=room});
         bool dead(int index)=>next.DeadActors.Contains(checked((ushort)(first+index)));
         if(room.Monsters.Select((m,i)=>(m,i)).Any(row=>row.m.Type==3&&dead(row.i)))return true;
@@ -239,7 +247,8 @@ public static partial class LocalDungeonCombatRules
             new(RoomKey(run,room)+":"+map,checked((int)run.Definition!.Id),LocalQuestDungeonEventKind.RoomCleared,MapId:map,Difficulty:run.Definition.Difficulty),quests);
         // 结尾电影舞台层地图也算清图事实：中央竞技场 quest6305 的 [clear map] 目标就是
         // 电影层 655508（客户端在结算后不会真正进入层，但原生清图目标按层地图记）。
-        if(room.CinematicLayer is {} layer)
+        // 智慧剧情(12176)例外：层地图 100000656 的清图必须由层内 Type3 终端击杀推进。
+        if(room.CinematicLayer is {} layer&&!LocalWisdomStory.Layer(run.Definition,room))
             character=LocalQuestsRules.AdvanceDungeon(character,assets,
                 new(RoomKey(run,room)+":"+layer.MapId,checked((int)run.Definition!.Id),LocalQuestDungeonEventKind.RoomCleared,MapId:layer.MapId,Difficulty:run.Definition.Difficulty),quests);
         return character;
@@ -773,11 +782,17 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(!LocalEntryRules.Owns(account,context.SessionId)||!run.Current(account)||run.Phase!=LocalDungeonPhase.Ready
             ||run.InCinematicLayer&&!LocalDungeonScriptTerminal.AwakeningLayerLoaded(run)&&!LocalNoireCinematic.Loaded(run)&&!LocalWisdomStory.Loaded(run)||run.RunId==Guid.Empty||run.Death is not null||account.Selected is not {Gameplay.Initialized:true} character
             ||character.Gameplay.Progression.Hp==0)
+        {
+            // 智慧剧情(12176, dungeon 100000197)：层未加载/未准备好前必须拒绝，等客户端在
+            // 层内提交终端击杀，不能按本地过场 no-op 接受（上游 PR#166 语义）。
+            if(run.Definition is {Id:100000197})
+                return Result(LocalDungeonCombatStatus.Rejected,reason:"No living player in a current loaded run");
             // 过场脚本/玩家剧本死亡期间客户端仍会上报移除包；拒绝会回 op39 拒绝包并打断
             // 过场（安息之墓 100002476 卡动画）。这类包不再推进任何进度，按无副作用接受，
             // 只把状态写进 Reason 供日志定位。
             return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Accepted,account,assets,run)
                 {Reason=$"scripted/no-living op39 accepted as no-op [actor={report.ActorKey},owner={report.ReportedOwnerKey},body={report.CompleteBody.Length},run={run.RunId:N},phase={(int)run.Phase},layer={run.InCinematicLayer},death={run.Death is not null},hp={account.Selected?.Gameplay.Progression.Hp},current={run.Current(account)},phaseAcct={(int)account.Phase}]"});
+        }
         if(!LocalDungeonCombatRules.BodyMatches(report)||report.ActorKey==0)
             return Result(LocalDungeonCombatStatus.Rejected,reason:"Report identity or complete body is invalid");
         var room=LocalWisdomStory.Room(run);
@@ -1107,7 +1122,10 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         // 击杀事实记入任务（零奖励/零掉落），并可放行本房间通关。
         bool questTargetRemoval=removal&&monster.Type==3
             &&LocalQuestsRules.IsPendingMonsterKillTarget(character,quests,run,monster.Code);
-        bool clear=LocalDungeonCombatRules.RoomCleared(nextRun,room)&&!run.ClearedRooms.Contains((room.X,room.Y))
+        // 智慧剧情层(PR#166)复用同一房间的多段层内收尾，按 DungeonCleared 判断一次性清房；
+        // 其它房间仍按 ClearedRooms 去重。
+        bool clear=LocalDungeonCombatRules.RoomCleared(nextRun,room)
+            &&(LocalWisdomStory.Loaded(run)?!run.DungeonCleared:!run.ClearedRooms.Contains((room.X,room.Y)))
             &&(!pendingKill||questTargetRemoval||!removal&&LocalQuestsRules.CompletesPendingMonsterKillInRoom(character,quests,run,room,monster.Code));
         if(clear)nextRun=nextRun with {ClearedRooms=nextRun.ClearedRooms.Add((room.X,room.Y))};
         bool dungeonClear=!run.DungeonCleared&&clear&&room.X==run.Definition.BossX&&room.Y==run.Definition.BossY
