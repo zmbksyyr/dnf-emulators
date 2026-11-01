@@ -280,9 +280,9 @@ public static class LocalDungeonSettlementRules
             }
         }
         // 没有 Type3 Boss 的 Boss 房只靠单只脚本标记怪（Type0，如诞生之圣所5109
-        // map312116 的 74669）触发通关：阻塞生成物全灭后用它自己的普通击杀收据补确认。
-        if(room.Monsters.Length>0&&room.Monsters.All(m=>m.Type!=3)
-            &&room.Monsters.Select((m,i)=>(m,i)).All(row=>!row.m.BlocksRoom||run.DeadActors.Contains(checked((ushort)(first+row.i)))))
+        // map312116 的 74669）触发通关：只对白名单副本放行（与 DungeonClearEvidence 一致）。
+        if(LocalDungeonCombatRules.MarkerRoomClear(definition,room,
+            i=>run.DeadActors.Contains(checked((ushort)(first+i)))))
         {
             for(int i=0;i<room.Monsters.Length;i++)
                 if(room.Monsters[i].BlocksRoom)return checked((ushort)(first+i));
@@ -346,13 +346,13 @@ public static class LocalDungeonSettlementRules
                 &&LocalDungeonCombatRules.DungeonClearPlaceholderRoom(definition,room);
             if(!placeholderClear&&(bossIndex<0 || bossIndex>=room.Monsters.Length || !run.DeadActors.Contains(bossActor)))
                 throw new InvalidDataException("Boss confirmation is outside this run's committed spawn");
-            // 单只 Type0 脚本标记 Boss（诞生之圣所5109 map312116 的74669）：没有真 Type3
-            // Boss 时它的普通击杀收据就是副本通关确认。
+            // 单只 Type0 脚本标记 Boss（诞生之圣所5109 map312116 的74669）：只对白名单副本放行，
+            // 与 DungeonClearEvidence 同一约束。
             bool markerClear=bossIndex>=0&&bossIndex<room.Monsters.Length
                 &&room.Monsters[bossIndex] is {Type:0,BlocksRoom:true,Dummy:false}
                 &&run.DeadActors.Contains(bossActor)
-                &&room.X==definition.BossX&&room.Y==definition.BossY&&room.Monsters.All(m=>m.Type!=3)
-                &&room.Monsters.Select((m,i)=>(m,i)).All(row=>!row.m.BlocksRoom||run.DeadActors.Contains(checked((ushort)(LocalDungeonNavigation.ActorBase(run)+row.i))));
+                &&LocalDungeonCombatRules.MarkerRoomClear(definition,room,
+                    n=>run.DeadActors.Contains(checked((ushort)(LocalDungeonNavigation.ActorBase(run)+n))));
             // 电影销毁的剧本 Boss 房里唯一阻塞怪可能不是 Type3（格兰迪 104 map76617 的
             // Type0 61273 + movie2521）：它的电影销毁收据就是通关事实，允许它作确认目标。
             // 没有电影销毁规则的 Type3 之外生成物仍然拒绝。

@@ -166,6 +166,18 @@ public static partial class LocalDungeonCombatRules
             &&room.X==definition.BossX&&room.Y==definition.BossY
             &&room.Monsters.Length>0&&room.Monsters.Any(m=>m.BlocksRoom&&m.Dummy)
             &&room.Monsters.All(m=>!m.BlocksRoom||m.Type!=3||m.Dummy);
+    // 单只 Type0 脚本标记 Boss 房白名单：只有核对过的副本/地图与模板码才按"阻塞全灭即通关"
+    // 处理。新增副本必须在这里显式登记，避免把普通 Type0 房判成通关。
+    public static bool MarkerRoomClear(LocalDungeonDefinition definition,LocalDungeonRoom room,Func<int,bool> dead)
+    {
+        bool known=(definition.Id,room.MapId) switch
+        {
+            (5109,312116)=>room.Monsters.Any(m=>m.Code==74669),
+            _=>false
+        };
+        return known&&room.Monsters.Length>0&&room.Monsters.All(m=>m.Type!=3)
+            &&room.Monsters.Select((m,i)=>(m,i)).All(row=>!row.m.BlocksRoom||dead(row.i));
+    }
     // 通往结算的通关依据。除真实 Type3 Boss 死亡外还有两种剧本形状：
     // 1) 剧情清图 Boss 房没有任何 Type3 生成物（如任务3343 map76317 只有 Type0
     //    脚本对象），结束电影销毁后客户端完成 [clear map] —— 电影销毁本身已由
@@ -203,11 +215,11 @@ public static partial class LocalDungeonCombatRules
         if(room.Monsters.Select((m,i)=>(m,i)).Any(row=>row.m.Type==3&&dead(row.i)))return true;
         if(ForgottenForestRoom(next.Definition,room))return room.Monsters.Select((m,i)=>(m,i)).All(row=>dead(row.i));
         if(cinematic&&room.Monsters.All(m=>m.Type!=3))return true;
-        // 新副本 Boss 房常用单只脚本标记怪（Type0，如诞生之圣所5109 map312116 的74669）
-        // 作为通关触发：没有真 Type3 Boss 时，阻塞生成物全灭即副本通关。
+        // 单只 Type0 脚本标记 Boss 房（诞生之圣所 5109 map312116 的 74669）作为通关触发：
+        // 只放行明确核对过的副本/地图，普通 Type0 房不能靠"阻塞生成物全灭"蒙混通关
+        // （评审意见；负例见 DungeonClearEvidenceRules）。
         if(next.Definition is {} markerDefinition&&room.X==markerDefinition.BossX&&room.Y==markerDefinition.BossY
-            &&room.Monsters.Length>0&&room.Monsters.All(m=>m.Type!=3)
-            &&room.Monsters.Select((m,i)=>(m,i)).All(row=>!row.m.BlocksRoom||dead(row.i)))return true;
+            &&MarkerRoomClear(markerDefinition,room,dead))return true;
         // 通关占位怪 Boss 房：阻塞生成物全是 dummy 占位怪（Type0 或 Type3）。
         if(DungeonClearPlaceholderRoom(next.Definition,room))
             return room.Monsters.Select((m,i)=>(m,i)).All(row=>!row.m.BlocksRoom||dead(row.i));

@@ -276,16 +276,16 @@ internal static partial class LocalDungeonSettlementTests
         Check.True(!LocalDungeonCombatRules.PlayerAssistedKill(playerStatistics,new LocalDungeonMonster(2004,32,3),2));
         // 读回/结算复核路径必须用玩家角色 id 而不是怪物 actor id 放行：owner=FFFF 的
         // 助手尾刀提交成功后，结算死亡复核曾拿 actor 当玩家 uid → 永远拒绝（I-0127，
-        // 恐怖的信息地 312 map76918 actor1369）。整条提交→读回→结算必须能走通。
+        // 恐怖的信息地 312 map76918 actor1369）。这里只验证"提交→读回"这条链路：
+        // 普通 Type0 房不再自动判通关（评审意见：DungeonClear 不得对普通 Type0 房放行）。
         var room=new LocalDungeonRoom(0,0,901,[new LocalDungeonMonster(65740,90,0)]);
         var f=await Seed("dungeon-assisted-kill-settlement",room);
         var owner=f.Account.Selected!.Id;
         var effect=await Combat(f,Report(402,ushort.MaxValue,0,(0x0111,owner,180,24,0)));
         var outcome=(LocalDungeonCombatOutcome)f.Apply(effect).Outcome!;
         Check.Equal(LocalDungeonCombatStatus.Accepted,outcome.Result);
-        Check.True(f.Run.DungeonCleared);
-        var entered=await Execute(f,Confirmation(402,owner));
-        Check.Equal(LocalDungeonSettlementStatus.Entered,entered.Result);
+        Check.True(!f.Run.DungeonCleared,"An ordinary Type0 room must not auto-clear");
+        Check.True(LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,room,402).DungeonCleared==false);
         await Task.CompletedTask;
     }
 }
