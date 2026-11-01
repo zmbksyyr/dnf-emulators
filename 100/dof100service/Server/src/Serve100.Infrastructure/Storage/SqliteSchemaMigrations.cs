@@ -174,7 +174,12 @@ internal static partial class SqliteSchemaMigrations
              new(30, "保存流浪武士副武器槽并保留完整武器身份", UpgradeOffhandWeaponAsync),
              Sql(31,"保存账号金库共享金币余额","ALTER TABLE local_entry_accounts ADD COLUMN cargo_gold INTEGER NOT NULL DEFAULT 0 CHECK(typeof(cargo_gold)='integer' AND cargo_gold BETWEEN 0 AND 2147483647);"),
              new(32,"分离永久回执与频繁更新的角色状态",UpgradeCharacterReceiptsAsync),
-             new(33,"恢复原生勋章容器并保留旧实例",UpgradeMedalInventoryAsync)])
+             new(33,"恢复原生勋章容器并保留旧实例",UpgradeMedalInventoryAsync),
+
+             new(34, "保存账号成长契约截止时间", UpgradeGrowthPremiumAsync),
+             // 兼容已升级存档：按键映射功能整条线已撤销，但数据库版本不能回退，
+             // 保留一个同版本、同列的占位迁移，运行时不再读写 hotkey_blob。
+             Sql(35,"已撤销的按键映射列占位（运行时不再使用）","ALTER TABLE local_entry_accounts ADD COLUMN hotkey_blob BLOB NOT NULL DEFAULT X'' CHECK(length(hotkey_blob) BETWEEN 0 AND 4096);")])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>

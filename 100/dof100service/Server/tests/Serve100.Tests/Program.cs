@@ -287,6 +287,7 @@ internal static class Program
                 .Concat(Group(nameof(MainlineNpcRangeTests),MainlineNpcRangeTests.Cases()))
                 .Concat(Group(nameof(MainlineChildNpcRangeTests),MainlineChildNpcRangeTests.Cases()))
                 .Concat(Group(nameof(MainlineCommunicatorTests),MainlineCommunicatorTests.Cases()))
+                .Concat(Group(nameof(LocalVideoCommunicationTests),LocalVideoCommunicationTests.Cases()))
                 .Concat(Group(nameof(MainlineHuntSelectorTests),MainlineHuntSelectorTests.Cases()))
                 .Concat(Group(nameof(MainlineQuestDropTests),MainlineQuestDropTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(MainlineQuestDropTests),MainlineQuestDropTests.FullCases()):[])

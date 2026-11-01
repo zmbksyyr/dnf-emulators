@@ -30,6 +30,7 @@ public sealed partial class SqliteStateStore
             LocalPremiumRules.Conqueror=>state with {ConquerorExpiresAt=rows.GetInt64(1)},
             LocalPremiumRules.SkillMaster=>state with {SkillMasterExpiresAt=rows.GetInt64(1)},
             LocalPremiumRules.Crystal=>state with {CrystalExpiresAt=rows.GetInt64(1)},
+            LocalPremiumRules.Growth=>state with {GrowthExpiresAt=rows.GetInt64(1)},
             _=>throw new InvalidDataException("Unimplemented saved account premium type")
         };
         await rows.DisposeAsync();
@@ -70,7 +71,9 @@ public sealed partial class SqliteStateStore
             pass.Parameters.AddWithValue("$state",System.Text.Json.JsonSerializer.Serialize(next.Premium.BattlePass));
             if(await pass.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
         }
-        foreach(byte type in new[]{LocalPremiumRules.Conqueror,LocalPremiumRules.SkillMaster,LocalPremiumRules.Crystal})
+        // 成长契约(84)必须一起落库：漏掉它会让回读的 premium 与内存快照不一致，
+        // 开带成长契约的礼包时整笔被判定为 "Stored gameplay facts differ" 而拒绝（客户端看到物品栏空间不足并断线）。
+        foreach(byte type in new[]{LocalPremiumRules.Conqueror,LocalPremiumRules.SkillMaster,LocalPremiumRules.Crystal,LocalPremiumRules.Growth})
         {
             long previous=LocalPremiumRules.Deadline(before.Premium,type),expiry=LocalPremiumRules.Deadline(next.Premium,type);
             if(previous==expiry)continue;

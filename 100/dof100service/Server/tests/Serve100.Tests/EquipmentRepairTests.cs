@@ -35,7 +35,7 @@ internal static class EquipmentRepairTests
     {
         yield return("Equipment repair independent native23 fields and scalar-float cost rounding",WireAndCost);
         yield return("Equipment repair exact batch payment UID guards rollback poison plan and reconnect",Storage);
-        yield return("Equipment repair real TCP23 single all replay rejection and SQL rollback",CommerceIntegrationTests.EquipmentRepairTcp);
+        yield return("Equipment repair real TCP23 and 217 single all replay rejection and SQL rollback",CommerceIntegrationTests.EquipmentRepairTcp);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Equipment repair actual PVF rusty katana price grade durability rate and Linus menu",Actual);}
@@ -49,6 +49,9 @@ internal static class EquipmentRepairTests
         Check.Bytes(Convert.FromHexString("01E8030000030C000000"),LocalEquipmentRepairPackets.Repaired(1000,3,12));
         foreach(string hex in new[]{"","00000000000000","030C00010000000000","010C000100000000"})
             Check.Throws<ProtocolException>(()=>LocalEquipmentRepairPackets.Read(Convert.FromHexString(hex)));
+        foreach(string hex in new[]{"012700","002600","01B101"})LocalEquipmentRepairPackets.ReadAll(Convert.FromHexString(hex));
+        foreach(string hex in new[]{"","0127","01270000"})
+            Check.Throws<ProtocolException>(()=>LocalEquipmentRepairPackets.ReadAll(Convert.FromHexString(hex)));
         var definition=new Catalog().FindRepair(20)!;
         Check.Equal(113u,LocalEquipmentRepairRules.Cost(definition,0));
         Check.Equal(88u,LocalEquipmentRepairRules.Cost(definition,10));
@@ -70,6 +73,10 @@ internal static class EquipmentRepairTests
             ?row with {Location=3,Slot=14}:row));
         using(var write=await f.Store.PrepareAssetsAsync(f.Account,f.Assets,worn,default))
         {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var seal=new LocalMagicSealState(new(74,23,24),null,null,244,1300,Hash);
+        string sealJson=JsonSerializer.Serialize(seal).Replace("'","''");
+        f.Sql($"UPDATE local_item_assets SET attributes_json=json_set(attributes_json,'$.MagicSeal',json('{sealJson}')) WHERE location=3");
+        await f.Reconnect(Guid.NewGuid());
         var before=f.Assets;var command=new LocalEquipmentRepairCommand(1,0,65535,65535,0,0);var catalog=new Catalog();
         Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Plan(f.Account,before,command,new Catalog(38)));
         Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Plan(f.Account with {Selected=f.Account.Selected! with {Area=1}},before,command,catalog));

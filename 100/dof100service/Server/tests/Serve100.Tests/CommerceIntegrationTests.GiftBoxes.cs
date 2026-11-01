@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+﻿using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
@@ -401,7 +401,9 @@ internal static partial class CommerceIntegrationTests
             var cleared=await Run(fixture.Sessions.Last(),new LocalSellCommand(938,1,2,[new(0,4,5)]));Check.Equal(LocalCommerceStatus.Sold,cleared.Result);
             await Send(socket,160,open,939);
             byte[] ack=(await Expected(socket,1,160,939)).Body;
-            Check.Bytes(Convert.FromHexString("010061AE0A0003000100000000000000030062AE0A0005000000000562AE0A0002000000000563AE0A00090000000000"),ack);
+            // 回包现在按礼包定义本次实际抽到的奖励投影：契约/帐号共同库存合并行不会漏项，
+            // 因此同一模板的合并发放聚合成一条(7)而不是旧反推的两条(5+2)。
+            Check.Bytes(Convert.FromHexString("010061AE0A0003000100000000000000020062AE0A0007000000000563AE0A00090000000000"),ack);
             byte[] bag=(await Expected(socket,0,13,939)).Body;AssertBag(bag,9085,180);Check.Equal((ushort)41,BinaryPrimitives.ReadUInt16LittleEndian(bag.AsSpan(3)));
             await CashCartBarrier(socket,940);committed=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
             Check.Equal(7L,committed.Items.Where(row=>row.Template.TemplateId==GiftStackId).Sum(row=>(long)row.Count));

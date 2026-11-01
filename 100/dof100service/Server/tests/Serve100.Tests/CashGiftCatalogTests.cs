@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+﻿using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
@@ -56,6 +56,11 @@ internal static class CashGiftCatalogTests
     private static LocalCharacter Character=>new(1,0,"test",0,1,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"");
     private static Task Resources()
     {
+        // 成长/晶契约道具用 [contract] 0；开包按普通主背包堆叠物取得，再折算账号特权。
+        string contract="[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n[attach type]\n`[trade]`\n[stackable type]\n`[contract]` 0\n[stack limit]\n1\n";
+        var contractTemplate=LocalPvfGiftItemTemplates.Parse(810020,false,contract,new string('D',64));
+        Check.Equal(LocalItemKind.Stackable,contractTemplate.Kind);
+        Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(810021,false,contract.Replace("`[contract]` 0","`[contract]` 1"),new string('D',64)));
         var catalog=Catalog();var offer=catalog.ResolveCash(Character,Sku);
         Check.Equal(Box,offer.TemplateId);Check.Equal(7u,offer.Cera);Check.Equal(940u,offer.AccountRestriction);Check.Equal(2u,offer.AccountLimit);
         Check.Equal(310u,catalog.ResolveCash(Character,106036).AccountRestriction);

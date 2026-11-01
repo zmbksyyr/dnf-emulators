@@ -137,7 +137,13 @@ internal static class ScriptTerminalTransactionTests
             account=account with {Selected=account.Selected! with {Gameplay=account.Selected.Gameplay with {Quests=LocalQuestState.Empty}}};
             await Deny(terminalReport);account=originalAccount;
             var attributed=terminalReport.CompleteBody.ToArray();BinaryPrimitives.WriteUInt16LittleEndian(attributed.AsSpan(4),account.Selected!.Id);
-            await Deny(terminalReport with {ReportedOwnerKey=account.Selected.Id,CompleteBody=attributed.ToImmutableArray()});
+            // The 2026-10-25 real client capture reports an ordinary Aganzo kill
+            // with the current player owner; both that and the uncredited FFFF
+            // terminal are accepted, while any other owner stays rejected.
+            using(var playerOwner=(await combat.ExecuteAsync(terminalReport with {ReportedOwnerKey=account.Selected.Id,CompleteBody=attributed.ToImmutableArray()},Context(),default)).Prepared)
+                Check.True(playerOwner is not null);
+            var wrongOwner=terminalReport.CompleteBody.ToArray();BinaryPrimitives.WriteUInt16LittleEndian(wrongOwner.AsSpan(4),12345);
+            await Deny(terminalReport with {ReportedOwnerKey=12345,CompleteBody=wrongOwner.ToImmutableArray()});
             var malformed=terminalReport.CompleteBody.ToArray();malformed[30]=1;
             await Deny(terminalReport with {CompleteBody=malformed.ToImmutableArray()});
             using(var abandoned=(await combat.ExecuteAsync(terminalReport,Context(),default)).Prepared!)

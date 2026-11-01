@@ -125,7 +125,10 @@ internal static partial class LocalCrystalPremiumTests
             Check.Equal("["+SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).Count+"]",Rows(db,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));Check.Equal("",Rows(db,"SELECT * FROM crystal_audit"));
             Sql(db,"INSERT INTO local_account_premium VALUES('local',97,1800000003)");
             Check.Equal("[97]",Rows(db,"SELECT * FROM crystal_audit"));Check.Equal("[97,1800000003]",Rows(db,"SELECT * FROM crystal_indirect_view WHERE premium_type=97"));
-            foreach(int invalid in new[]{0,84,96,98})Check.Throws<SqliteException>(()=>Sql(db,$"INSERT INTO local_account_premium VALUES('local',{invalid},1)"));
+            // 契约修复：premium_type 84（成长之契约）已是合法类型，非法值集合相应收缩。
+            foreach(int invalid in new[]{0,96,98})Check.Throws<SqliteException>(()=>Sql(db,$"INSERT INTO local_account_premium VALUES('local',{invalid},1)"));
+            Sql(db,"INSERT INTO local_account_premium VALUES('local',84,1800000004)");
+            Check.Equal("[84,1800000004]",Rows(db,"SELECT * FROM crystal_indirect_view WHERE premium_type=84"));
             Check.Equal("",Rows(db,"PRAGMA foreign_key_check"));
             string stable=Image(db);await SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,default);Check.Equal(stable,Image(db));
         }
@@ -142,6 +145,24 @@ internal static partial class LocalCrystalPremiumTests
             if(cancel)await Check.ThrowsAsync<OperationCanceledException>(()=>SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,steps,cts.Token));
             else await Check.ThrowsAsync<InvalidOperationException>(()=>SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,steps,default));
             Check.Equal(prior,Image(db));Check.Equal("",Rows(db,"PRAGMA foreign_key_check"));
+        }
+        // v34（成长契约 premium 84 重建表）同样必须在失败/取消时原子回滚到迁移前镜像，
+        // 且不能把版本标记推进到新版本（评审要求：迁移回滚在最新主线上验证）。
+        foreach(bool cancel in new[]{false,true})
+        {
+            using var db=await V25();string prior=Image(db);using var cts=new CancellationTokenSource();
+            var steps=SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).ToArray();
+            int growth=Array.FindIndex(steps,step=>step.Version==34);var published=steps[growth];
+            steps[growth]=published with {Apply=async(connection,tx,token)=>
+            {
+                await published.Apply(connection,tx,token);
+                if(cancel){cts.Cancel();token.ThrowIfCancellationRequested();}
+                throw new InvalidOperationException("growth premium migration failure after rebuild");
+            }};
+            if(cancel)await Check.ThrowsAsync<OperationCanceledException>(()=>SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,steps,cts.Token));
+            else await Check.ThrowsAsync<InvalidOperationException>(()=>SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,steps,default));
+            Check.Equal(prior,Image(db));Check.Equal("",Rows(db,"PRAGMA foreign_key_check"));
+            Check.Equal("[25]",Rows(db,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
         }
         using(var db=await V25())
         {

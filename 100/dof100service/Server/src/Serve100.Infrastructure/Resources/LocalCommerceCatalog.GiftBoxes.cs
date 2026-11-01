@@ -1,4 +1,4 @@
-using Serve100.Game;
+﻿using Serve100.Game;
 using System.Collections.Immutable;
 using System.Text.Json;
 
@@ -29,10 +29,13 @@ public sealed partial class LocalCommerceCatalog
     public LocalClassTicketDefinition? FindClassTicket(uint template)=>_giftBoxes?.GetClassTicket(template);
     public IReadOnlyDictionary<uint,string> GiftBoxUnavailableReasons=>_giftBoxes?.UnavailableReasons
         ??System.Collections.Immutable.ImmutableDictionary<uint,string>.Empty;
+    private bool _contractsScanned;
     public int PrepareGiftBoxes(IEnumerable<uint> roots,LocalPvfItemTemplates? items=null)
     {
         _giftBoxes??=new(_resources);
         int count=_giftBoxes.Prepare(roots);
+        // 礼包根集不一定覆盖全部契约礼包；直接扫 stackable/cash 契约定义把映射登记齐全。
+        if(!_contractsScanned){_contractsScanned=true;LocalPvfContractResources.Scan(_resources);}
         items?.RegisterGiftTemplates(_giftBoxes.Templates.Values);
         return count;
     }

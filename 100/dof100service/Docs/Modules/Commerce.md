@@ -423,3 +423,5 @@ C707在当前有资格的商店投影本职业商品的角色和账号次数；�
 仍明确拒绝：缺失资源、未知完整实例、专业/PVP等未闭合分类、动态/可变费用、退款规则、独立虚拟钱包和装备作为材料、未确认活动资格及多段sell info组合。`ProductGaps`逐商品记录具体产物或支付材料的失败原因，启动记录`LocalNpcPurchasesReady`及调试级`LocalNpcProductGap`；不以目录绑定数量宣称全部商品可买。限期历史活动商品仍遵守PVF绝对到期时间，不自动复活活动或改写资源。
 
 验证入口为`TEST.bat --suite full --group NpcPurchaseTests,SeriaExchangeTests`及受影响的Commerce/Town/Dungeon/Fate/资产回归。覆盖真实资源、SQLite原子失败/重连/旧owner、限购周期及实际TCP完整包序；客户端UI为NOT_OBSERVED，由用户验证不同NPC的购买、限购显示、扣材和到账。
+
+礼包开出的霸王/达人/晶/成长契约道具由 `LocalPvfContractResources` 在启动准备礼包时登记（并直接扫描 `stackable/cash/contract_*.stk` 把22/27/84/97全部档位补齐），开包后 `LocalCommerceExecutor.ActivateContracts` 只按本次实际抽到的奖励把天数折算到账号到期时间并从主背包移除，走 `PrepareContractGrantAsync` 专用资产证明；N66 状态推送加入84成长契约。魔王契约补注册PVF可购槽位1/2/5（双倍袖珍罐100539、任务助手100540、免费解除虚弱100538），整单加购不再因缺商品被拒。来源：玩家「契约修复包-20261025」，2026-10-25 并入并按本地代码基线重验；未并入同包名称卡禁用、复活币独立钱包、礼包诊断文件和启动埋点等无关改动。

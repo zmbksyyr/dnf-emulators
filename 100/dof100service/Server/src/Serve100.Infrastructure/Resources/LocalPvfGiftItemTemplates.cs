@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text.RegularExpressions;
 using Serve100.Game;
 
@@ -200,6 +200,9 @@ public static class LocalPvfGiftItemTemplates
                 // Native kinds33/18 use the same ordinary constructor with no selected use target.
                 "avatar gift" when avatarSource=>"waste","unlimited waste" when plainUnlimited=>"waste",
                 "waste" or "etc" or "expert town potion" or "booster selection" or "booster"
+                    // 契约道具(成长/晶)的 stackable type 是 [contract] 0，原生按普通主背包堆叠物取得；
+                    // 开包后由 ActivateContracts 折算成账号特权并移出背包，不做任何使用效果。
+                    or "contract"
                     or "usable cera package" or "cera package" or "cera booster" or "booster random"
                     // Native kinds37/46 use039E8050's ordinary03B038E0 constructor.
                     // Their use effects do not allocate special detail when acquiring the source.

@@ -48,12 +48,17 @@ public static class LocalEquipmentRepairRules
             || request.Slot==ushort.MaxValue && request.List!=0)
             throw new InvalidDataException("Only ordinary NPC full-durability equipment repair is supported");
     }
+    private static bool Ordinary(LocalItemAsset row)
+    {
+        var withoutSeal=row with {Attributes=row.Attributes with {MagicSeal=null}};
+        return LocalItemRules.OrdinaryNew(withoutSeal) || LocalEquipmentCraftRules.Ordinary(withoutSeal);
+    }
     private static void RequireSource(LocalItemAsset row,LocalAssetsSnapshot assets)
     {
         if(row.Template.Kind==LocalItemKind.Stackable || row.Location is not (0 or 3)
             || row.Location==0 && row.Slot>LocalItemRules.BagLastSlot(row,assets)
             || row.Attributes.Locked || row.Attributes.ExpiresAt is not null
-            || !LocalItemRules.OrdinaryNew(row) && !LocalEquipmentCraftRules.Ordinary(row))
+            || !Ordinary(row))
             throw new InvalidDataException("Equipment repair requires an ordinary unmodified unlocked equipment instance");
     }
     public static LocalAssetsSnapshot Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalEquipmentRepairCommand request,
@@ -70,7 +75,7 @@ public static class LocalEquipmentRepairRules
         {
             RequireSource(row,before);
             var definition=catalog.FindRepair(row.Template.TemplateId)??throw new InvalidDataException("Equipment repair definition is unavailable");
-            if(!LocalItemRules.OrdinaryNew(row) && !definition.SupportsCrafted)
+            if(!Ordinary(row) && !definition.SupportsCrafted)
                 throw new InvalidDataException("Modified equipment repair requires verified resource multipliers");
             if(definition.TemplateId!=row.Template.TemplateId || definition.ResourceHash!=row.Template.ResourceHash
                 || definition.MaximumDurability!=row.Template.MaximumDurability)
@@ -137,7 +142,7 @@ public static class LocalEquipmentRepairRules
             RequireSource(old,before);
             if(catalog.FindRepair(old.Template.TemplateId)!=line.Definition)
                 throw new InvalidDataException("Equipment repair quote differs from the prepared resource catalog");
-            if(!LocalItemRules.OrdinaryNew(old) && !line.Definition.SupportsCrafted)
+            if(!Ordinary(old) && !line.Definition.SupportsCrafted)
                 throw new InvalidDataException("Modified equipment repair multipliers are unavailable");
             if(old.Attributes.Durability!=line.PreviousDurability || old.Attributes.Durability>=old.Template.MaximumDurability
                 || line.Definition.TemplateId!=old.Template.TemplateId || line.Definition.ResourceHash!=old.Template.ResourceHash

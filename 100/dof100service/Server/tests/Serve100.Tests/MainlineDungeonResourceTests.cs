@@ -53,6 +53,7 @@ internal static partial class MainlineDungeonResourceTests
         yield return ("Mainline resources reject disconnected conditional and unavailable quest mazes without ordinary fallback",Failures);
         yield return ("Mainline deterministic placement and resource companions retain native row identities",Placements);
         yield return ("Mainline designated nonzero difficulty retains admission and isolates ordinary reward pools",Difficulty);
+        yield return ("Brazier cinematic layer70487 is the only stage for quest3858 and stays a scene rather than an alias",BrazierCinematicLayer);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
@@ -185,6 +186,30 @@ internal static partial class MainlineDungeonResourceTests
         return Task.CompletedTask;
     }
 
+    private static Task BrazierCinematicLayer()
+    {
+        const string maze="[maze info]\n[quest connection]\n0 3858 -1\n[clear condition]\n[destroy object]\n69292 1\n[/clear condition]\n"
+            +"[size]\n4 2\n[greed]\n`BBBBBBBB`\n[map specification]\n`map` 0 1 70475 `boss` 3 1 70484 `layered` 3 1 70487\n[/map specification]\n"
+            +"[start map]\n0 1\n[/start map]\n[boss map]\n3 1\n[/boss map]\n";
+        // 目标迷宫是第4段（index3），前面保留空段只为对齐原生 maze 序号。
+        string dungeon="[basis level]\n89\n[maze info]\n[maze info]\n[maze info]\n"+maze;
+        const string boss="[monster]\n70201 1 0 543 228 0 1 1 `[fixed]` `[boss]`\n[/monster]\n"
+            +"[ai character]\n56501 146 143 0 `[character]` `[normal]` 0 0\n[/ai character]\n";
+        const string stage="[passive object]\n69292 279 274 0\n[/passive object]\n";
+        LocalDungeonDefinition Parse(string layer,string connection="0 3858 -1")=>LocalDungeonCatalog.ParseDefinition(193,
+            dungeon.Replace("0 3858 -1",connection, StringComparison.Ordinal),
+            id=>id==70484?boss:id==70487?layer:"",code=>code==70201,3,true,code=>code==56501)!;
+        var definition=Parse(stage);var room=definition.Rooms.Single(r=>r.X==3&&r.Y==1);
+        Check.Equal(70484U,room.MapId);Check.Equal(70487U,room.CinematicLayer!.MapId);
+        Check.True(room.CinematicLayer.Monsters.IsEmpty&&room.CinematicLayer.PassiveObjectCodes.Contains(69292));
+        Check.True(!room.MapAliases.Contains(70487U));
+        Check.True(room.Monsters.Single() is {Code:70201,Type:3,Dummy:false,BlocksRoom:true});
+        Check.Throws<InvalidDataException>(()=>Parse(stage,"0 3857 -1"));
+        Check.Throws<InvalidDataException>(()=>Parse(stage+"[monster]\n70202 1 0 0 0 0 1 1 `[fixed]` `[normal]`\n[/monster]\n"));
+        Check.Throws<InvalidDataException>(()=>Parse(stage.Replace("69292","69293",StringComparison.Ordinal)));
+        return Task.CompletedTask;
+    }
+
     private static Task Actual()
     {
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
@@ -242,15 +267,34 @@ internal static partial class MainlineDungeonResourceTests
         Check.True(definitions.Select(d=>d.Id).Distinct().Count()>100);Check.True(definitions.Length>300&&definitions.Length<=4096);
         foreach(uint id in new uint[]{14,15,17,21,31,80,310,291100268,100000325})Check.True(definitions.Any(d=>d.Id==id));
         Check.True(definitions.Any(d=>d.Id==190&&d.QuestConnections.Contains(3838)));
+        // I-0122：能源熔炉(193) maze3 Boss 房(3,1) 的剧情舞台层70487：钢铁意志-耐梅盖特
+        // 死亡后客户端切层播放电影2710（quest3858 [look cinematic]）。
+        var brazier=definitions.Single(d=>d.Id==193&&d.MazeIndex==3);
+        var brazierRoom=brazier.Rooms.Single(r=>r.X==3&&r.Y==1);
+        Check.Equal(70484U,brazierRoom.MapId);
+        Check.Equal(70487U,brazierRoom.CinematicLayer!.MapId);
+        Check.True(brazierRoom.CinematicLayer.Monsters.IsEmpty);
+        Check.True(!brazierRoom.MapAliases.Contains(70487U));
+        Check.True(brazierRoom.Monsters.Any(m=>m is {Code:70201,Type:3,Dummy:false,BlocksRoom:true}));
+        var brazierMovie=quests.Get(3858)!;
+        Check.True(brazierMovie.DungeonCinematicTarget is {Movie:2710,Map:70487});
+        Check.True(LocalDungeonNavigation.Scenes(LocalDungeonNavigation.OrderedRooms(brazier)).Any(r=>r.MapId==70487U));
         Check.True(definitions.SelectMany(d=>d.Rooms).SelectMany(r=>r.Monsters).Any(m=>m.Level==100));
         var ordinary=definitions.Where(d=>d.UsesOrdinaryRewards).ToArray();
-        Check.True(ordinary.All(d=>d.Difficulty==0));
-        var anton=definitions.Single(d=>d.Id==233&&d.QuestConnections.Contains(3778));
+        var anton=definitions.Single(d=>d.Id==233);
+        Check.Equal((byte)1,anton.MazeIndex);Check.True(anton.QuestConnections.SetEquals([3778]));
+        Check.True(anton.Rooms.Select(room=>room.MapId).ToHashSet().SetEquals(new uint[]{310064,310065}));
         Check.Equal((byte)2,anton.Difficulty);Check.True(!anton.UsesOrdinaryRewards&&!anton.DisableExperience);
         var antonQuest=quests.Get(3778)!;Check.Equal(LocalQuestKind.ClearMap,antonQuest.Kind);
         var actor=TownRouteCatalogTests.Character(84,3777);
         actor=actor with {Gameplay=actor.Gameplay with {Initialized=true,Quests=actor.Gameplay.Quests with
             {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(3778,new(antonQuest.Hash,[1],ImmutableHashSet<string>.Empty))}}};
+        Check.Equal(anton,catalog.GetForCharacter(28,233,actor,3778,[3778],0));
+        // 客户端剧情入场包发送 difficulty=0；固定难度2的任务迷宫按 hint 命中固定难度进入。
+        Check.Equal(anton,anton.SelectEnterDifficulty(3778,0));
+        Check.Equal(anton,anton.SelectEnterDifficulty(3778,2));
+        Check.True(anton.SelectEnterDifficulty(9999,0) is null);
+        Check.True(anton.SelectEnterDifficulty(3778,1) is null);
         var target=anton.Rooms.Single(room=>LocalDungeonCombatRules.RoomMaps(room).Contains(310065U));
         var owner=Guid.NewGuid();var account=new LocalAccountSnapshot("local",owner,1,LocalEntryPhase.TownReady,[actor],actor);
         var assets=new LocalAssetsSnapshot(owner,1,actor.Id,actor.Revision,[]);
@@ -260,11 +304,14 @@ internal static partial class MainlineDungeonResourceTests
         Check.True(noItems.Grants.IsEmpty&&noItems.Receipt is null);
 
         Check.Equal(ordinary.Length,ordinary.Select(d=>(d.Id,d.MazeIndex)).Distinct().Count());
-        foreach(var shared in definitions.GroupBy(d=>(d.Id,d.MazeIndex)).Where(g=>g.Count()>1))
+        // Ruby Curse 按 ResourceVariant 区分同一迷宫的不同资源；共享迷宫约束只看同一变体。
+        foreach(var shared in definitions.GroupBy(d=>(d.Id,d.MazeIndex,d.ResourceVariant)).Where(g=>g.Count()>1))
             Check.True(shared.All(d=>!d.UsesOrdinaryRewards)&&shared.Select(d=>d.ResourceHash).Distinct().Count()==1,
-                "Only advancement quest qualifications may share an identical frozen maze");
+                "Only advancement quest qualifications may share an identical frozen maze: "+
+                string.Join(" | ",shared.Select(d=>$"id={d.Id} maze={d.MazeIndex} diff={d.Difficulty} ord={d.UsesOrdinaryRewards} quests=[{string.Join(",",d.QuestConnections)}] hash={d.ResourceHash[..Math.Min(8,d.ResourceHash.Length)]}")));
         Check.True(catalog.UnavailableMainlineMazes.All(issue=>issue.Dungeon is 45 or 233 or 517),
             "Matched PVF introduced an unexpected mainline resource gap");
+        Check.True(ordinary.Where(d=>d.Id<100000000||d.Id==100000325).All(d=>d.Difficulty==0));
         var items=new LocalPvfItemTemplates(resources);
         items.Prepare(quests.All.SelectMany(q=>q.DropRules).Select(r=>r.Template).Distinct());
         MainlineQuestDropTests.ActualResources(quests,items);

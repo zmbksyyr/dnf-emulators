@@ -86,7 +86,61 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
                 await context.RecordResultAsync("LocalQuestTownRangeArrived",System.Text.Json.JsonSerializer.Serialize(new
                     {QuestId=quest.Id,current.Town,current.Area,current.X,current.Y,current.Revision,SourceOpcode=packet.Opcode,ClientUI="NOT_OBSERVED"}));
             }
+            // 城镇移动/回房时再补一次：隐藏子任务的完成按钮常常要等一次位置变更才恢复。
+            if(after.Phase==LocalEntryPhase.TownReady&&context.Session.Snapshot.Get<LocalDungeonState>() is null or {Phase:LocalDungeonPhase.Idle})
+                await AutoCompleteSatisfiedDeliveryChildren(module,context,packet.Sequence,token);
             return result;
+        }
+    }
+    // Delivery/clear-map children of a joint [quest clear] parent can finish their
+    // server-owned objective without the client ever sending the hidden child's
+    // completion. Complete the child and its parent together on town readiness
+    // (3466/3475/3521/3525/3640 observed stuck at 0/1 or a dead 完成 button).
+    private static async ValueTask AutoCompleteSatisfiedDeliveryChildren(LocalQuestsModule module,RouteContext context,
+        ushort sequence,CancellationToken token)
+    {
+        var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+        var assets=context.Session.Snapshot.Get<LocalAssetsSnapshot>();
+        if(account?.Selected is not {} character||assets is null)return;
+        foreach(var quest in module._quests.All)
+        {
+            if(quest is not {Parent:not 0})continue;
+            bool delivery=quest.Kind is LocalQuestKind.Seeking or LocalQuestKind.ClearMap;
+            bool npcHandIn=quest.Kind==LocalQuestKind.SeekAndMeetNpc;
+            if(!delivery&&!npcHandIn)continue;
+            if(!character.Gameplay.Quests.Active.ContainsKey(quest.Id)
+                ||module._quests.Get(quest.Parent) is not {Kind:LocalQuestKind.QuestClear,Subtype:2} parent)continue;
+            // 副本内 NPC 交材料的末子(如3640→3688)：回城时目标已完成(NpcMet+材料持有)，
+            // 客户端常常不会自己发完成请求，这里按同一完成事务补交并连父任务完成。
+            if(npcHandIn&&!LocalQuestsRules.IsDungeonNpcHandInParent(parent,module._quests))continue;
+            uint remaining;
+            try{remaining=LocalQuestsRules.Remaining(character,assets,quest,module._quests);}
+            catch(InvalidDataException){continue;}
+            if(remaining!=0)continue;
+            foreach(ushort id in new[]{quest.Id,parent.Id})
+            {
+                try
+                {
+                    var result=await context.Session.SubmitAsync(new LocalQuestCompleteCommand(id),token);
+                    var outcome=result.Outcome as LocalGameplayOutcome;
+                    if(outcome is null)break;
+                    await context.RecordResultAsync("LocalQuestsTownAutoComplete"+outcome.Result,
+                        $"quest={id}; reason={outcome.Reason}; UI=NOT_OBSERVED");
+                    if(outcome.Result!=LocalGameplayStatus.Completed||outcome.Account.Selected is not {} nextCharacter
+                        ||outcome.Assets is not {} nextAssets)break;
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,34,sequence,
+                        LocalQuestsPackets.Completed(id,outcome.ExperienceAward)),token);
+                    await module.ProjectAsync(context,sequence,nextCharacter,nextAssets,token);
+                    await module._assetsProjection(context,sequence,outcome.Account,nextAssets,token);
+                }
+                catch(InvalidDataException error)
+                {
+                    await context.RecordResultAsync("LocalQuestsTownAutoCompleteRejected",
+                        $"quest={id}; reason={error.Message}; UI=NOT_OBSERVED");
+                    break;
+                }
+            }
+            break;
         }
     }
     private sealed class Projection(LocalQuestsModule module,IFrameHandler entry) : IFrameHandler
@@ -99,6 +153,11 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
             if(result.Outcome is "LocalEntryTownLoading" or "LocalEntryDuelLoading" or "LocalEntryOculusLoading" && context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character}
                 &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets)
                 await module.ProjectAsync(context,packet.Sequence,character,assets,token);
+            // Quest interactions require a READY town：在 Loading 阶段提交完成命令会被
+            // "Quest interactions require a ready town" 拒掉（3466 实测），所以自动完成
+            // 放到 TownReady 这一刻。
+            if(result.Outcome=="LocalEntryTownReady")
+                await AutoCompleteSatisfiedDeliveryChildren(module,context,packet.Sequence,token);
             return result;
         }
     }
@@ -168,6 +227,9 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
                     await module._assetsProjection(context,packet.Sequence,outcome.Account,assets,token);
                 }
             }
+            if(outcome.Result is LocalGameplayStatus.Progressed or LocalGameplayStatus.Completed&&inDungeon
+                &&module._quests.Get(outcome.QuestId) is {Kind:LocalQuestKind.Cinematic})
+                await LocalDungeonCombatModule.TryCinematicMovieSettlementAsync(context,packet.Sequence,module._quests,token,questCallback:true);
             return new("LocalQuests"+outcome.Result,outcome.Reason);
         }
     }

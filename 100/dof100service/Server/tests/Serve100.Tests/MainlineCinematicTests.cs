@@ -12,6 +12,7 @@ internal static class MainlineCinematicTests
     {
         yield return("Mainline town cinematic3187 freezes movie122 town guide and native implicit callback",Town);
         yield return("Mainline dungeon cinematic commits loaded map receipt and recovers one claim after new owner reconnect",Dungeon);
+        yield return("Mainline dungeon movie plays in its cinematic stage layer and freezes the scene map",DungeonLayer);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
@@ -133,5 +134,50 @@ internal static class MainlineCinematicTests
         await f.Reconnect(Guid.NewGuid());saved=f.Facts();
         await Apply(new LocalQuestCompleteCommand(3272),null,LocalGameplayStatus.Completed);Check.Equal(saved,f.Facts());
         Check.Equal(2,f.Assets.Receipts.Count);
+    }
+
+    // I-0122：能源熔炉193 maze3 的钢铁意志-耐梅盖特死亡后，客户端 MOVE_MAP mode1 切到
+    // 剧情舞台层70487播放电影2710；回调到达时 run.Room 仍是基础房70484，必须按 Scene
+    // （舞台层）匹配任务 DungeonCinematicTarget.Map=70487，否则永久差1。
+    private static Task DungeonLayer()
+    {
+        var q=LocalQuestCatalog.Parse(3858,Core.Replace("122","2710",StringComparison.Ordinal)+"[dungeon info]\n193 -1\n[/dungeon info]\n")
+            with {DungeonCinematicTarget=new(2710,70487,new string('A',64))};
+        var catalog=new LocalGameplayRulesTests.QuestCatalog(q);
+        var start=new LocalDungeonRoom(0,1,70475,[]);
+        var stage=new LocalDungeonRoom(3,1,70487,[]);
+        var boss=new LocalDungeonRoom(3,1,70484,[new LocalDungeonMonster(70201,89,3,true)]){CinematicLayer=stage};
+        var definition=new LocalDungeonDefinition(193,89,3,3,1,start){Rooms=[start,boss],ResourceHash=new string('B',64)};
+        var character=TownRouteCatalogTests.Character(100) with {Revision=1,Gameplay=new LocalGameplayProfile([],new(0,13,0,0,156,156,0,100,80),
+            LocalQuestState.Empty with {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty
+                .Add(3858,new(q.Hash,[1],ImmutableHashSet<string>.Empty))},true)};
+        Guid owner=Guid.NewGuid();
+        var account=new LocalAccountSnapshot("local",owner,1,LocalEntryPhase.TownReady,[character],character);
+        var assets=new LocalAssetsSnapshot(owner,1,character.Id,character.Revision,[]);
+        var run=new LocalDungeonState(owner,1,character.Id,LocalDungeonPhase.Ready,9,[193],definition)
+            {Room=boss,RunId=Guid.NewGuid(),InCinematicLayer=true,
+                InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)1),((byte)3,(byte)1)),
+                InitializedLayers=ImmutableHashSet.Create(((byte)3,(byte)1))};
+        Check.Equal(LocalQuestKind.Cinematic,q.Kind);Check.True(q.Data.SequenceEqual(new[]{2710}));
+        Check.True(q.DungeonCinematicTarget is {Movie:2710,Map:70487});
+        Check.True(q.TownCinematicTarget is null);Check.True(q.Materials.IsEmpty&&q.AwakeningAward is null);
+        Check.True(q.DestinationDungeons.Contains(193));
+        Check.True(LocalDungeonNavigation.Scenes(LocalDungeonNavigation.OrderedRooms(definition)).Any(r=>r.MapId==70487U));
+        var progressed=LocalQuestsRules.Trigger(character,assets,q,0,0,catalog,run,account);
+        Check.Equal(0U,LocalQuestsRules.Remaining(progressed,assets,q,catalog));
+        var recorded=LocalQuestCinematic.Record(account,assets,progressed,q,run);
+        var receipt=recorded.Receipts.Single().Value;
+        Check.True(receipt.Key.StartsWith("dungeon-cinematic:2710:",StringComparison.Ordinal));
+        Check.True(receipt.Input.Contains("\"Map\":70487",StringComparison.Ordinal));
+        // 直接调用 Record 不经提交队列，回执 revision 默认为0；补成执行器提交后的值再验收。
+        var durable=recorded with {Receipts=recorded.Receipts.SetItem(receipt.Key,receipt with {Revision=character.Revision})};
+        LocalQuestCinematic.RequireCompleted(progressed,durable,q,run,account);
+        // 舞台层没有初始化、或仍在基础房时都不能用层地图确认电影结束。
+        foreach(var bad in new[]{run with {InitializedLayers=ImmutableHashSet<(byte,byte)>.Empty},run with {InCinematicLayer=false},
+            run with {Room=start},run with {Phase=LocalDungeonPhase.Loading}})
+            Check.Throws<InvalidDataException>(()=>LocalQuestsRules.Trigger(character,assets,q,0,0,catalog,bad,account));
+        var baseOnly=q with {DungeonCinematicTarget=q.DungeonCinematicTarget! with {Map=70484}};
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.Trigger(character,assets,baseOnly,0,0,catalog,run,account));
+        return Task.CompletedTask;
     }
 }

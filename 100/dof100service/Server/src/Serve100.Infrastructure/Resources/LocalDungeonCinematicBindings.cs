@@ -97,7 +97,67 @@ internal sealed class LocalDungeonCinematicBindings(PvfResourceProvider resource
             var dead=All(text,@"\A\s*(?:\[LIMIT\]\s*1\s*)?\[WHICH\]\s*\[MONSTER\]\s*\[CHECKUP\]\s*\[IS INDEX\]\s*(\d+)\s*\[/IS INDEX\]\s*\[HP\]\s*\[=\]\s*0\s*\[%\]\s*\[/CHECKUP\]\s*\[DO BEHAVIOR\]\s*\[ME\]\s*(\d+)\s*\z");
             int? characterEntry=FirstAwakeningEntryBehavior(room.MapId,text);
             int? delayedEntry=DelayedEntryBehavior(text);
-            if(start.Count+dead.Count+(characterEntry is null?0:1)+(delayedEntry is null?0:1)!=1)continue;
+            // 剧情房开场电影：ON START MAP -> [LIMIT] 1 -> CINEMATIC，电影结尾用
+            // GROUP DESTROY 销毁整房对象（如斯卡萨之巢 3327 电影544）。
+            var startCinematic=All(text,@"\A\s*\[ON START MAP\]\s*\[LIMIT\]\s*1\s*\[WHICH\]\s*\[CHARACTER\]\s*\[DO BEHAVIOR\]\s*\[ME\]\s*(\d+)\s*\z");
+            // HP 阈值触发：某只怪血量降到 N POINT 以下时播电影（如 AT-5T 56021
+            // HP<=10 触发电影2211），电影结尾同样是 GROUP DESTROY。
+            var hpCinematic=All(text,@"\A\s*(?:\[LIMIT\]\s*1\s*)?\[WHICH\]\s*\[MONSTER\]\s*\[CHECKUP\]\s*\[IS INDEX\]\s*(\d+)\s*\[/IS INDEX\]\s*\[HP\]\s*\[<=\]\s*(\d+)\s*\[POINT\]\s*\[/CHECKUP\]\s*\[DO BEHAVIOR\]\s*\[ME\]\s*(\d+)\s*\z");
+            if(start.Count+dead.Count+(characterEntry is null?0:1)+(delayedEntry is null?0:1)+startCinematic.Count+hpCinematic.Count!=1)continue;
+            if(startCinematic.Count==1||hpCinematic.Count==1)
+            {
+                int groupBehavior;
+                if(startCinematic.Count==1)
+                {
+                    if(!int.TryParse(startCinematic[0].Groups[1].Value,out groupBehavior))continue;
+                }
+                // [IS INDEX] 后面跟的是怪物 code（如 56021），不是生成行号：
+                // 只用来确认房间确实生成了这只非 AI 脚本的怪。
+                else if(!int.TryParse(hpCinematic[0].Groups[3].Value,out groupBehavior)
+                    ||!uint.TryParse(hpCinematic[0].Groups[1].Value,out uint hpTriggerCode)
+                    ||!room.Monsters.Any(m=>m.Code==hpTriggerCode&&m.AiScriptIndex is null))continue;
+                if(groupBehavior<0||groupBehavior>=behaviors.Count)continue;
+                var cinematic=All(behaviors[groupBehavior].Groups[1].Value,@"\A\s*\[CINEMATIC\]\s*(\d+)\s*\z");
+                if(cinematic.Count!=1||!uint.TryParse(cinematic[0].Groups[1].Value,out uint groupMovie)||groupMovie==0
+                    ||!_movies.Entries.TryGetValue(groupMovie,out string? groupMoviePath))continue;
+                string groupMovieText=resources.ReadText(groupMoviePath,Budget);
+                var groupMaps=All(groupMovieText,@"^\[MAP\]\s*(\d+)\s*");
+                if(groupMaps.Count!=1||uint.Parse(groupMaps[0].Groups[1].Value)!=room.MapId)continue;
+                string groupHash=Hash(string.Join('\n',mapPath,Hash(map),actionPath,Hash(action),groupMoviePath,Hash(groupMovieText)));
+                // GROUP DESTROY 一次性销毁整组：组内每个成员都是一条独立规则。
+                // 只绑 [IS SHOW DIE] 0 的成员 —— 它们上报零行 owner=FFFF reason7；
+                // SHOW DIE 1 的成员上报 reason0（普通死亡形状），不能按脚本移除处理。
+                foreach(Match group in All(groupMovieText,
+                    @"\[ACTOR\]\s*\[TYPE\]\s*\[GROUP\](.*?)\[GROUP INFO\](.*?)\[/GROUP INFO\](.*?)\[/ACTOR\](.*?)\[DESTROY\]\s*\[IS SHOW DIE\]\s*([01])\s*(?:\[IS REWARD\]\s*[01]\s*)?\[/DESTROY\]"))
+                {
+                    if(group.Groups[5].Value!="0")continue;
+                    foreach(Match member in All(group.Groups[2].Value,@"\[ACTOR\]\s*\[TYPE\]\s*\[MONSTER\]\s*\[INDEX\]\s*(\d+)"))
+                    {
+                        if(!byte.TryParse(member.Groups[1].Value,out byte memberIndex)||memberIndex>=rows.Count
+                            ||room.Monsters[memberIndex].AiScriptIndex is not null
+                            ||room.Monsters[memberIndex].Code==107000909
+                            ||rows[memberIndex].Groups[1].Value!=room.Monsters[memberIndex].Code.ToString())continue;
+                        var memberRule=new LocalDungeonCinematicDestroyRule(memberIndex,groupMovie,null,groupHash);
+                        if(rules.TryGetValue(memberIndex,out var memberPrior)&&memberPrior!=memberRule)ambiguous.Add(memberIndex);
+                        else rules[memberIndex]=memberRule;
+                    }
+                }
+                // 同一部电影在组销毁之外还可能有单片 [ACTOR]…[DESTROY]（如 2211 的
+                // dummy 63821）。组没覆盖到的生成行仍按单片规则绑定。
+                foreach(Match destroy in All(groupMovieText,
+                    @"\[ACTOR\]\s*\[TYPE\]\s*\[MONSTER\]\s*\[INDEX\]\s*(\d+)\s*\[POS\]\s*(-?\d+)\s+(-?\d+)\s*\[/ACTOR\]\s*\[DESTROY\]\s*\[IS SHOW DIE\]\s*([01])\s*(?:\[IS REWARD\]\s*[01]\s*)?\[/DESTROY\]"))
+                {
+                    if(destroy.Groups[4].Value!="0")continue;
+                    if(!byte.TryParse(destroy.Groups[1].Value,out byte singleIndex)||singleIndex>=rows.Count
+                        ||room.Monsters[singleIndex].AiScriptIndex is not null
+                        ||room.Monsters[singleIndex].Code==107000909
+                        ||rows[singleIndex].Groups[1].Value!=room.Monsters[singleIndex].Code.ToString())continue;
+                    var singleRule=new LocalDungeonCinematicDestroyRule(singleIndex,groupMovie,null,groupHash);
+                    if(rules.TryGetValue(singleIndex,out var singlePrior)&&singlePrior!=singleRule)ambiguous.Add(singleIndex);
+                    else rules[singleIndex]=singleRule;
+                }
+                continue;
+            }
             byte? dependency=null;int behavior;
             if(dead.Count==1)
             {

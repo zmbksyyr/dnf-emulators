@@ -21,6 +21,9 @@ internal static partial class DungeonPassiveCombatTests
         yield return("Passive death SQLite prepare commit rollback replay reopen and old owner preserve one no-reward quest receipt",Transaction);
         yield return("Passive committed receipt rejects altered identity provenance body progress and rewards",StrictReceipt);
         yield return("Passive quest3627 wide object109000551 counts ordered first child3682 and confirms 0x40 once in town",Quest3627WidePassive);
+        yield return("Passive quest5947 saves ten wide slaves109034854 across the full-eclipse map set",Quest5947WideSlaves);
+        yield return("Passive quest5947 counts two wide slaves in the same room with distinct reports",Quest5947WideSlavesDuplicateRoom);
+        yield return("Passive quest5964 saves fifteen wide sacrifices109022849 across the dark city map set",Quest5964WideSacrifices);
         foreach(ushort id in new ushort[]{3205,3210,3258})
         {
             ushort questId=id;

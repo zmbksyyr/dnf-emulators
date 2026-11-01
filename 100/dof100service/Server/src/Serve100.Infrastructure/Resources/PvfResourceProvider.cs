@@ -146,6 +146,12 @@ public sealed class PvfResourceProvider : IResourceProvider
         return result;
     }
 
+    /// <summary>把 PVF 文本里的本地化引用（&lt;table::key&gt;）解析成显示名；非引用原样返回。</summary>
+    public string LocalizedText(string value)
+    {
+        using var read = Acquire();
+        return Serve100.Infrastructure.Resources.NativePvf100.NativePvf100.LocalizedStrings.Resolve(read.Archive,value);
+    }
     public ResourceProbe Probe(string resourcePath)
     {
         using var read = Acquire();

@@ -1,4 +1,4 @@
-using System.Collections.Immutable;
+﻿using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Serve100.Game;
@@ -104,6 +104,8 @@ public sealed class LocalPvfGiftBoxCatalog
                 }
                 catch(InvalidDataException ex){unavailable[id]=ex.Message;return;}
                 var script=new GiftResourceScript(text);string attach=script.Section("attach type");
+                // 契约道具（霸王/达人/晶/成长）：登记到运行时契约表，开礼包时按天数激活。
+                if(!equipment)LocalPvfContractResources.Register(_resources,id,script);
                 if(attach=="`[account]`")attachTypes[id]=5;
                 else if(attach is "" or "`[free]`")attachTypes[id]=0;
                 else if(attach=="`[trade]`")attachTypes[id]=1;

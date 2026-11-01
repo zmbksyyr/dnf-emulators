@@ -7,7 +7,7 @@ public static partial class LocalAssetsRules
     public static void ValidateGameplayPlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,
         ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null,
         LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null,LocalSeriaExchangeProof? seriaPurchase=null,ILocalCommerceCatalog? seriaCatalog=null,LocalNpcPurchaseProof? npcPurchase=null,ILocalCommerceCatalog? npcCatalog=null,
-        ImmutableHashSet<Guid>? socketedAvatars=null,ImmutableHashSet<Guid>? socketedItems=null)
+        ImmutableHashSet<Guid>? socketedAvatars=null,ImmutableHashSet<Guid>? socketedItems=null,LocalContractGrantProof? contractGrant=null)
     {
         LocalNpcPurchaseRules.RequireUnchanged(account,before,character,next,npcPurchase,seriaPurchase);
         if(npcPurchase is not null)LocalNpcPurchaseRules.Validate(account,before,character,next,npcPurchase,
@@ -26,7 +26,8 @@ public static partial class LocalAssetsRules
         LocalCharacterServiceRules.Validate(account.Premium.Services,character.Gameplay.CharacterServices);
         if(character.Gameplay.CharacterServices!=previous.Gameplay.CharacterServices)
             throw new InvalidDataException("Character service uses require their dedicated atomic proof");
-        if(before.Premium!=next.Premium)throw new InvalidDataException("Account premium changes require their dedicated purchase proof");
+        if(before.Premium!=next.Premium&&(contractGrant is null||next.Premium!=contractGrant.Premium))
+            throw new InvalidDataException("Account premium changes require their dedicated purchase proof");
         LocalCharacterRenameRules.RequireUnchanged(previous,character);
         if(previous.Gameplay.AuraSkinUnlocked!=character.Gameplay.AuraSkinUnlocked||previous.Gameplay.PetSkinUnlocked!=character.Gameplay.PetSkinUnlocked)
             throw new InvalidDataException("Aura skin unlock requires its dedicated ticket proof");

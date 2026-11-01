@@ -1,4 +1,4 @@
-using System.Collections.Immutable;
+﻿using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.RegularExpressions;
 
@@ -27,6 +27,12 @@ internal sealed class CommerceResourceTexts
     public IReadOnlyDictionary<long,string> OptionalIndex(string category)=>_provider is null&&!_indices.ContainsKey(category)
         ?ImmutableDictionary<long,string>.Empty:Index(category);
     public string? TryResolve(string category,long id)=>Index(category).GetValueOrDefault(id);
+    /// <summary>把 PVF 文本里的本地化引用（&lt;table::key&gt;）解析成显示名；非引用原样返回。</summary>
+    public string LocalizedText(string value)
+    {
+        if(_provider is null)return value;
+        return _provider.LocalizedText(value);
+    }
     public string Text(string path)
     {
         if(_provider is null)return _syntheticTexts.TryGetValue(path,out var value)?value:throw new InvalidDataException("Synthetic catalog text is absent: "+path);

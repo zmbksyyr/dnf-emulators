@@ -309,7 +309,25 @@ internal static partial class DungeonCombatTests
             if(boss)Check.Equal(actor,LocalDungeonCombatRules.CommittedCleanupBoss(account,assets,run,room));
             else Check.Equal(destination,LocalDungeonNavigation.Destination(run,2,0));
         }
-        else Check.True(!assets.Receipts[key].Input.Contains("\"CompanionActor\":",StringComparison.Ordinal));
+        else
+        {
+            Check.True(!assets.Receipts[key].Input.Contains("\"CompanionActor\":",StringComparison.Ordinal));
+            var legacyBody=(byte[])body.Clone();
+            BinaryPrimitives.WriteUInt16LittleEndian(legacyBody.AsSpan(4),ushort.MaxValue);
+            BinaryPrimitives.WriteUInt16LittleEndian(legacyBody.AsSpan(31),0x0111);
+            BinaryPrimitives.WriteUInt16LittleEndian(legacyBody.AsSpan(33),account.Selected!.Id);
+            BinaryPrimitives.WriteUInt64LittleEndian(legacyBody.AsSpan(35),668);
+            BinaryPrimitives.WriteUInt16LittleEndian(legacyBody.AsSpan(43),11);
+            legacyBody[^1]=0;
+            var legacy=input with {Body=Convert.ToBase64String(legacyBody)};
+            var legacyReport=new LocalDungeonDeathCommand(actor,ushort.MaxValue,legacyBody.ToImmutableArray());
+            // Type3(Boss/AIC) 的 owner=FFFF 不得借用助手补尾刀规则（剧情终点合同）；
+            // 普通怪物(前置房间)的玩家 0x0111 参战统计仍应被接受（黑色火山前置房间）。
+            Check.Equal(!boss,LocalDungeonCombatRules.PlayerAssistedKill(legacyReport,room.Monsters[actor-actorFirst],account.Selected!.Id));
+            var historical=assets with {Receipts=assets.Receipts.SetItem(key,assets.Receipts[key] with {Input=JsonSerializer.Serialize(legacy)})};
+            if(boss)Check.Throws<InvalidDataException>(()=>LocalDungeonCombatRules.ReadCommittedDeath(account,historical,run,room,actor));
+            else Check.Equal(boss,LocalDungeonCombatRules.ReadCommittedDeath(account,historical,run,room,actor).DungeonCleared);
+        }
         long revision=account.Selected.Revision;
         int rolls=drops?.Calls??0;
         var replay=await combat.ExecuteAsync(command,Context(),default);Check.True(replay.Prepared is null);Check.Equal(LocalDungeonCombatStatus.Replay,((LocalDungeonCombatOutcome)replay.Outcome!).Result);

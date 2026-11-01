@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
@@ -336,7 +336,7 @@ internal sealed class LauncherForm : Form
             start.ArgumentList.Add("-NoProfile"); start.ArgumentList.Add("-ExecutionPolicy"); start.ArgumentList.Add("Bypass");
             start.ArgumentList.Add("-File"); start.ArgumentList.Add(script); start.ArgumentList.Add("-Root"); start.ArgumentList.Add(root); start.ArgumentList.Add("-ClientDirectory"); start.ArgumentList.Add(client);
             if (sourceMode) { start.ArgumentList.Add("-Mode"); start.ArgumentList.Add("Start"); start.ArgumentList.Add("-NoCapture"); }
-            start.ArgumentList.Add("-ReadyTimeoutSeconds"); start.ArgumentList.Add("300");
+            start.ArgumentList.Add("-ReadyTimeoutSeconds"); start.ArgumentList.Add("600");
             start.ArgumentList.Add("-NonInteractive");
             var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 S7 启动脚本。");
             launchProcess = process;

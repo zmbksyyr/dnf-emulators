@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Text.Json;
 
@@ -41,12 +42,15 @@ public static class LocalDungeonScriptTerminal
             ||monster.Code==2004&&run.Definition is {Id:26} definition&&definition.QuestConnections.Contains(3213);
 
     public static bool ReportMatches(LocalDungeonDeathCommand report,LocalDungeonState run)
-        =>ReportMatches(report,run.Definition?.Id switch {100000325=>12301,9=>3148,26=>3213,100000197=>12176,_=>(ushort)6422},run.CharacterId);
-    private static bool ReportMatches(LocalDungeonDeathCommand report,ushort quest,ushort character)=>quest==12176
-        ?!report.GmAuthorized&&LocalDungeonCombatRules.BodyMatches(report)&&report.CompleteBody.Length==74&&report.CompleteBody[30]==0
-            &&(report.ReportedOwnerKey==ushort.MaxValue||report.ReportedOwnerKey==character)&&report.CompleteBody[68] is 0 or 7
-        :!report.GmAuthorized
-        &&LocalDungeonCombatRules.BodyMatches(report)&&report.ReportedOwnerKey==(quest is 12301 or 3148 or 3213?ushort.MaxValue:character)
+        =>ReportMatches(report,run.Definition?.Id switch {100000325=>12301,9=>3148,26=>3213,_=>(ushort)6422},run.CharacterId);
+    private static bool ReportMatches(LocalDungeonDeathCommand report,ushort quest,ushort character)=>!report.GmAuthorized
+        &&LocalDungeonCombatRules.BodyMatches(report)
+        // The two DESTROY terminals require the uncredited owner; Aganzo (3213)
+        // also accepts the current player owner, which is what the client sent
+        // for an ordinary kill (102-byte N2 report captured 2026-10-25), while
+        // the spice-set-HP terminal still uses FFFF.
+        &&(quest is 12301 or 3148?report.ReportedOwnerKey==ushort.MaxValue
+            :report.ReportedOwnerKey==character||quest==3213&&report.ReportedOwnerKey==ushort.MaxValue)
         &&character is >0 and <ushort.MaxValue&&(quest==3213||report.CompleteBody.Length==74&&report.CompleteBody[30]==0)
         &&report.CompleteBody[68+14*report.CompleteBody[30]]==(quest is 12301 or 3148?7:0);
 
@@ -146,10 +150,12 @@ public static class LocalDungeonScriptTerminal
         var proof=input.ScriptTerminal??throw new InvalidDataException("Script terminal receipt omits its qualification");
         if(proof.Cinematic is not null){LocalDungeonCinematicDestroy.ValidateCommitted(input,result,receipt,readDependency);return;}
         var binding=Binding(input.Dungeon,input.MazeIndex,input.RoomX,input.RoomY,input.MapId,input.Maps);
-        var bytes=Convert.FromBase64String(input.Body).ToImmutableArray();
-        var report=new LocalDungeonDeathCommand(input.Actor,binding.Quest==12176&&bytes.Length>=6
-            ?System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan()[4..])
-            :binding.Quest is 12301 or 3148 or 3213?ushort.MaxValue:input.Character,bytes);
+        var storedBody=Convert.FromBase64String(input.Body).ToImmutableArray();
+        // Aganzo receipts may carry either FFFF or the player owner; replay must
+        // rebuild the same owner the durable body recorded.
+        ushort storedOwner=input.Version==AganzoVersion?BinaryPrimitives.ReadUInt16LittleEndian(storedBody.AsSpan()[4..])
+            :binding.Quest is 12301 or 3148?ushort.MaxValue:input.Character;
+        var report=new LocalDungeonDeathCommand(input.Actor,storedOwner,storedBody);
         if(input.Source!=LocalDungeonCombatRules.Source||input.Version!=SourceVersion(proof)||input.Class!=1||input.Opcode!=39
             ||input.Code!=binding.Code||input.Level!=binding.Level||!SpawnMatches(binding.Quest,
                 new(input.Code,input.Level,input.Type,input.BlocksRoom){Dummy=input.Dummy,AiScriptIndex=input.AiScriptIndex})

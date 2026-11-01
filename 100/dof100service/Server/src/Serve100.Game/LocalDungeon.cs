@@ -98,6 +98,14 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     public LocalDungeonDefinition? SelectDifficulty(byte difficulty)=>Difficulty==difficulty?this
         :QuestConnections.IsEmpty&&SelectableDifficulties.Contains(difficulty)
             ?this with {Difficulty=difficulty,StoryExperience=null}:null;
+    // 剧情/任务固定难度迷宫（如安徒恩心脏 233 剧情迷宫，PVF 固定难度2）在客户端没有
+    // 难度选择，原生入场包发送 difficulty=0；仅当 quest hint 命中该固定迷宫声明的
+    // 任务连接时按定义难度进入，其余请求仍按原规则拒绝。
+    public LocalDungeonDefinition? SelectEnterDifficulty(uint hint,byte difficulty)
+        =>SelectDifficulty(difficulty) is {} selected?selected
+            :difficulty==0&&!QuestConnections.IsEmpty&&SelectableDifficulties.IsEmpty
+                &&hint is >0 and <=ushort.MaxValue&&QuestConnections.Contains((ushort)hint)
+                ?this:null;
     public bool MatchesPreparedVariant(LocalDungeonDefinition candidate)=>candidate==this
         ||SelectableDifficulties.Contains(candidate.Difficulty)
             &&(ChallengeStages.IsEmpty?candidate.ChallengeStage==ChallengeStage:ChallengeStages.Contains(candidate.ChallengeStage))
@@ -208,6 +216,7 @@ public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccount
     public byte? RequiredEntryLevel { get; init; }
     public uint RequiredEntryTickets { get; init; }
     public byte SceneControlState { get; init; }
+    public byte SceneControlKind { get; init; }
     public LocalAssetsSnapshot? Assets { get; init; }
     public LocalDungeonActorSpace? ActorSpace { get; init; }
     public LocalOculusState? Oculus { get; init; }
@@ -301,7 +310,7 @@ public static class LocalDungeonNavigation
         // room's actors onto a previously allocated network key.
         var scenes=Scenes(rooms).ToArray();
         if(rooms.Any(r=>r.CinematicLayer is {} layer&&(layer.CinematicLayer is not null||layer.X!=r.X||layer.Y!=r.Y
-                ||layer.MapId==r.MapId||!layer.Monsters.IsEmpty&&!LocalDungeonScriptTerminal.SharedAwakeningLayer(definition,r)&&!LocalNoireCinematic.SharedLayer(definition,r)&&!LocalWisdomStory.Layer(definition,r)
+                ||layer.MapId==r.MapId||!layer.Monsters.IsEmpty&&definition.Id!=100000326&&!LocalDungeonScriptTerminal.SharedAwakeningLayer(definition,r)&&!LocalNoireCinematic.SharedLayer(definition,r)
                 ||layer.Companions.Any(c=>c.CreditsPlayerKills))))
             throw new InvalidDataException("Cinematic layer must be a distinct noncombat scene in the same room");
         if(rooms.Length>256 || scenes.Any(r=>r.Monsters.Length+r.Companions.Length>byte.MaxValue
@@ -348,10 +357,17 @@ public static class LocalDungeonNavigation
         }
         throw new InvalidDataException("Room actor range is unavailable");
     }
-    public static ushort SceneActorBase(LocalDungeonState run)=>checked((ushort)(ActorBase(run)
-        +(run.InCinematicLayer&&!LocalDungeonScriptTerminal.SharedAwakeningLayer(run.Definition,run.Room??run.Definition!.Start)
-            &&!LocalNoireCinematic.SharedLayer(run.Definition,run.Room??run.Definition!.Start)
-            ?((run.Room??run.Definition!.Start).Monsters.Length+(run.Room??run.Definition!.Start).Companions.Length):0)));
+    public static ushort SceneActorBase(LocalDungeonState run)
+    {
+        var room=run.Room??run.Definition!.Start;
+        // 剧情战斗舞台层（天空之城下层颠倒的世界）在 Loaded 后会把 Room 换成舞台层；
+        // 客户端生成怪物时用的 actor 键必须与换层后的 ActorBase 一致。
+        if(run.InCinematicLayer&&run.Definition!.Id==100000326&&room.CinematicLayer?.MapId==100001178U)return ActorBase(run);
+        return checked((ushort)(ActorBase(run)
+            +(run.InCinematicLayer&&!LocalDungeonScriptTerminal.SharedAwakeningLayer(run.Definition,room)
+                &&!LocalNoireCinematic.SharedLayer(run.Definition,room)
+                ?(room.Monsters.Length+room.Companions.Length):0)));
+    }
 }
 
 /// <summary>Transient run owned by the existing serial session. Town is the durable reconnect point;
@@ -432,12 +448,13 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
         switch(command)
         {
             case LocalDungeonSceneControlCommand control:
-                if(!loading||run.Scene is null||run.Death is not null||control.State>1||control.Kind!=0)
+                // kind0: 原生普通场景同步；kind3: 天空之城下层「颠倒的世界」等
+                // 剧情地图的场景翻转（客户端 C191 body = state,kind，实测 kind=3）。
+                // 两者都只做外观同步，不推进加载/房间清空/任务收据/持久数据。
+                if(!loading||run.Scene is null||run.Death is not null||control.State>1||control.Kind is not (0 or 3))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"No current scene or unsupported scene control");
-                // Cosmetic synchronization only: repeat the notice without advancing
-                // loading, room clears, quest receipts or any persistent character data.
                 return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.SceneControl,account,run)
-                    {SceneControlState=control.State});
+                    {SceneControlState=control.State,SceneControlKind=control.Kind});
             case LocalDungeonSelectCommand select:
                 if(loading&&run.DungeonCleared&&LocalRubyCurse.Supported(run.Definition!.Id)&&assetsStore is not null)
                 {
@@ -559,7 +576,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(LocalAbaddonRules.Supported(enter.Dungeon)
                     &&(assetsStore is null||!definition.Abaddon||!LocalAbaddonRules.Allowed(character,enter.Dungeon)))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"Abaddon requires its durable qualified solo entrance");
-                if(definition.SelectDifficulty(enter.Difficulty) is not {} difficultyDefinition)
+                if(definition.SelectEnterDifficulty(hint,enter.Difficulty) is not {} difficultyDefinition)
                     return Result(LocalDungeonStatus.Rejected,run,reason:"Requested difficulty differs from the frozen PVF dungeon");
                 definition=difficultyDefinition;
                 if(enter.ChallengeStage!=definition.ChallengeStage)return Result(LocalDungeonStatus.Rejected,run,reason:"Requested challenge stage differs from the frozen PVF dungeon");
@@ -654,7 +671,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 {
                     if(move.X!=room.X||move.Y!=room.Y||room.CinematicLayer is null||run.Phase!=LocalDungeonPhase.Ready
                         ||run.LastLayerSequence==move.Sequence||!run.InitializedRooms.Contains((room.X,room.Y))
-                        ||!run.InCinematicLayer&&run.InitializedLayers.Contains((room.X,room.Y)))
+                        ||!run.InCinematicLayer&&run.InitializedLayers.Contains((room.X,room.Y))&&run.Definition is not {Id:100000006 or >=100000326 and <=100000999 or >=291100428 and <=291100460})
                         return Result(LocalDungeonStatus.Rejected,run,reason:"No new qualified cinematic layer transition");
                     if(!run.InCinematicLayer&&LocalDungeonScriptTerminal.SharedAwakeningLayer(run.Definition,room)
                         &&!LocalDungeonScriptTerminal.AwakeningBattleEnded(run,room))
@@ -682,7 +699,21 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         TransitionMode=run.InCinematicLayer?(byte)2:(byte)1,LastLayerSequence=move.Sequence,PendingWisdomLayer=null,Phase=LocalDungeonPhase.Loading},true);
                 }
                 bool scriptExit=run.InCinematicLayer&&LocalDungeonScriptTransfers.IsExit(run,room,move.X,move.Y);
-                if(run.InCinematicLayer&&!scriptExit)return Result(LocalDungeonStatus.Rejected,run,reason:"The cinematic must return to its base scene");
+                // Native MOVE_MAP mode0 leaves a cinematic layer. Ordinary cinematic scenes
+                // still require their base return (GranForestTests pins that), but 疑惑之村(53)
+                // exits its elevator layer with a plain move — rejecting it leaves the scene
+                // descending forever, so only that exact room gets the mode0 reset.
+                if(run.InCinematicLayer&&!scriptExit)
+                {
+                    // 中央竞技场(9609)：开场演出舞台层 655501 播完后，客户端用普通
+                    // MOVE_MAP mode0 直接从起始房(1,0)走到 Boss 房(0,0)，不走回基座
+                    // 场景；拒绝会卡在 "The cinematic must return to its base scene"。
+                    bool leavesByOrdinaryMove=run.Definition is {Id:53,MazeIndex:2}&&room is {X:1,Y:2,MapId:76383}
+                        ||run.Definition is {Id:9609 or 100000006 or >=100000326 and <=100000999 or >=291100428 and <=291100460};
+                    if(!leavesByOrdinaryMove)
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"The cinematic must return to its base scene");
+                    run=run with {InCinematicLayer=false,TransitionMode=0};
+                }
                 if(move.X==room.X&&move.Y==room.Y)return run.Phase==LocalDungeonPhase.Loading?Result(LocalDungeonStatus.RoomReplay,run)
                     :Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary scene change at the current coordinates");
                 if(run.DungeonCleared)return Result(LocalDungeonStatus.Rejected,run,reason:"The completed run is awaiting settlement or return");
@@ -711,13 +742,25 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     return Result(LocalDungeonStatus.Rejected,run,reason:"No run is awaiting load completion");
                 var loadedRoom=run.Room??run.Definition!.Start;
                 if(run.InCinematicLayer)
-                    return run.Phase==LocalDungeonPhase.Ready?Result(LocalDungeonStatus.LoadReplay,run)
-                        :Result(LocalDungeonStatus.Loaded,run with {Phase=LocalDungeonPhase.Ready,
-                            InitializedLayers=run.InitializedLayers.Add((loadedRoom.X,loadedRoom.Y))},true);
+                {
+                    if(run.Phase==LocalDungeonPhase.Ready)return Result(LocalDungeonStatus.LoadReplay,run);
+                    if(run.Definition!.Id==100000326&&loadedRoom.CinematicLayer is {} combatLayer&&combatLayer.MapId==100001178U)
+                    {
+                        // 颠倒的世界等剧情战斗舞台层：Loaded 后把 Room 换成舞台层，按普通房间战斗；
+                        // 舞台层地图 100001178 同时是任务12308 的 [clear map] 目标。
+                        var swapped=run with {Phase=LocalDungeonPhase.Ready,Room=combatLayer,
+                            InCinematicLayer=false,TransitionMode=0,
+                            InitializedRooms=run.InitializedRooms.Add((combatLayer.X,combatLayer.Y))};
+                        return Result(LocalDungeonStatus.Loaded,swapped,true);
+                    }
+                    return Result(LocalDungeonStatus.Loaded,run with {Phase=LocalDungeonPhase.Ready,
+                        InitializedLayers=run.InitializedLayers.Add((loadedRoom.X,loadedRoom.Y))},true);
+                }
                 var ready=run with {Phase=LocalDungeonPhase.Ready,InitializedRooms=run.InitializedRooms.Add((loadedRoom.X,loadedRoom.Y))};
                 var loadedStatus=run.Phase==LocalDungeonPhase.Ready?LocalDungeonStatus.LoadReplay:LocalDungeonStatus.Loaded;
                 if(clientDelegatedCombat&&assetsStore is not null&&quests is not null&&loadedRoom.Monsters.All(m=>!m.BlocksRoom)
-                    &&!run.ClearedRooms.Contains((loadedRoom.X,loadedRoom.Y)))
+                    &&!run.ClearedRooms.Contains((loadedRoom.X,loadedRoom.Y))
+                    &&!LocalQuestsRules.HasPendingMonsterKillInRoom(character,quests,ready,loadedRoom))
                 {
                     var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
                     if(assets is null||!assets.Current(account))assets=await assetsStore.ReadAssetsAsync(account,token);
@@ -729,6 +772,19 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     var nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[],new(),new(key,input,"room-cleared:no-blocking-spawns"));
                     var nextCharacter=LocalDungeonCombatRules.AdvanceRoom(character,assets,ready,loadedRoom,quests);
                     ready=ready with {ClearedRooms=ready.ClearedRooms.Add((loadedRoom.X,loadedRoom.Y))};
+                    // 无阻塞 spawn 的 Boss 房是剧本/脚本清场：进入即视为通关，写入与战斗清场
+                    // 相同的 DungeonCleared 事实并推进 DungeonCleared 任务事件，后续由 Host
+                    // 合成原生 C117 进结算（3260 黄金矿洞 map70107 只有友方 NPC）。
+                    if(loadedRoom.X==run.Definition!.BossX&&loadedRoom.Y==run.Definition.BossY)
+                    {
+                        long clearedAt=System.Diagnostics.Stopwatch.GetTimestamp();
+                        uint elapsed=run.StartedAtTimestamp<=0||clearedAt<run.StartedAtTimestamp?0
+                            :(uint)Math.Min(uint.MaxValue,(clearedAt-run.StartedAtTimestamp)*1000d/System.Diagnostics.Stopwatch.Frequency);
+                        ready=ready with {DungeonCleared=true,ClearElapsedMilliseconds=elapsed};
+                        nextCharacter=LocalQuestsRules.AdvanceDungeon(nextCharacter,assets,
+                            new($"dungeon-clear:{run.RunId:N}",checked((int)run.Definition.Id),LocalQuestDungeonEventKind.DungeonCleared,
+                                MapId:loadedRoom.MapId,Difficulty:run.Definition.Difficulty),quests);
+                    }
                     var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,nextCharacter,nextAssets,token);
                     try{LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);return new("LocalDungeon",
                         Prepared:new EntryPrepared(write,ready,loadedStatus,account,assets,run));}catch{write.Dispose();throw;}
