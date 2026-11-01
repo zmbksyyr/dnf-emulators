@@ -170,6 +170,24 @@ internal static partial class LocalDungeonSettlementTests
         var entered=await Execute(f,Confirmation(402,owner));
         Check.Equal(LocalDungeonSettlementStatus.Entered,entered.Result);
     }
+    // 混沌王座(100002481) Boss房100003308：最终Boss 109013171由剧情以零行
+    // owner=FFFF reason7终结；只放行该生成行，不误放行同房的另一只Type3。
+    private static async Task DungeonChaosThroneScriptedBoss()
+    {
+        var room=new LocalDungeonRoom(0,0,100003308,[new(107002267,100,3),new(109013171,100,3)]);
+        var f=await Seed("dungeon-chaos-throne-cinematic",room,dungeonId:100002481);
+        var owner=f.Account.Selected!.Id;
+        await Kill(f,402);
+        Check.True(!f.Run.DungeonCleared);
+        var wrong=await Combat(f,Report(402,ushort.MaxValue,7));
+        Check.Equal(LocalDungeonCombatStatus.Rejected,((LocalDungeonCombatOutcome)wrong.Outcome!).Result);
+        var effect=await Combat(f,Report(403,ushort.MaxValue,7));
+        var outcome=(LocalDungeonCombatOutcome)f.Apply(effect).Outcome!;
+        Check.True(outcome.Result==LocalDungeonCombatStatus.Accepted,outcome.Reason??"chaos throne scripted boss rejected");
+        Check.True(f.Run.DungeonCleared);
+        var entered=await Execute(f,Confirmation(403,owner));
+        Check.True(entered.Result==LocalDungeonSettlementStatus.Entered,entered.Reason??"settlement rejected");
+    }
     // 夜之摩天楼中心(291100374) map292106200：Boss 房 [monster team]=0 0，全部生成物
     // 非阻塞；任务目标 dummy Boss 107009977 被上报后房间通关，客户端不发 C117，
     // 服务端用它自己的收据合成确认进入结算。

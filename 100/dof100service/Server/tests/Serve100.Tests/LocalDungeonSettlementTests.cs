@@ -43,6 +43,7 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Dungeon 312 lone Type3 boss killed by script accepts zero-row reason7 and settles",DungeonScriptedBossKill);
         yield return("Dungeon 291100308 dark city cinematic Type3 boss accepts zero-row reason7 and settles",DungeonDarkCityCinematicBoss);
         yield return("Dungeon 291100317 royal casino cinematic Type3 boss accepts zero-row reason7 and settles",DungeonRoyalCasinoScriptedBoss);
+        yield return("Dungeon 100002481 chaos throne final boss accepts its bound zero-row reason7 and settles",DungeonChaosThroneScriptedBoss);
         yield return("Dungeon all-nonblocking dummy boss room settles through its own committed receipt",DungeonNonBlockingDummyBossSettlement);
         yield return("Dungeon 291100373 SniffK story removal clears the non-boss room",DungeonSniffKStoryRemoval);
         yield return("Dungeon 291100373 second story room removals clear before the boss door",DungeonSniffKSecondStoryRoom);

@@ -110,9 +110,11 @@ public static partial class LocalDungeonCombatRules
         {
             var body=Convert.FromBase64String(input.Body).ToImmutableArray();
             var report=new LocalDungeonDeathCommand(input.Actor,ushort.MaxValue,body);
-            if(!IsUnattributedDeath(report,new(input.Code,input.Level,input.Type,input.BlocksRoom){Dummy=input.Dummy,AiScriptIndex=input.AiScriptIndex})
+            var monster=new LocalDungeonMonster(input.Code,input.Level,input.Type,input.BlocksRoom){Dummy=input.Dummy,AiScriptIndex=input.AiScriptIndex};
+            if(!IsUnattributedDeath(report,monster)
                 &&!IsScriptedBossDeath(report,input.Type,input.Dungeon)
-                &&!IsScriptedStoryBossDeath(report,new(input.Code,input.Level,input.Type,input.BlocksRoom){Dummy=input.Dummy,AiScriptIndex=input.AiScriptIndex},input.Dungeon)
+                &&!IsChaosThroneBossDeath(report,new(input.RoomX,input.RoomY,input.MapId,[monster]),0,input.Dungeon)
+                &&!IsScriptedStoryBossDeath(report,monster,input.Dungeon)
                 &&!IsTransformedBossRemoval(report,input.Code,input.Dungeon)
                 ||input.ExperienceAward!=0||result.ExperienceAward!=0||result.Drops.IsDefault||!result.Drops.IsEmpty
                 ||result.DropRuleHash.Length!=0||result.QuestDrop is not null||result.MaterialPolicy is not null)
@@ -372,6 +374,13 @@ public static partial class LocalDungeonCombatRules
     // reason7（107002763，房内唯一 Type3），任务5962 是 ClearMap 59593，按同规则放行。
     public static bool IsScriptedBossDeath(LocalDungeonDeathCommand report,byte monsterType,uint dungeonId)
         =>dungeonId is 312 or 291100308 or 291100317&&monsterType>=3
+            &&BodyMatches(report)&&report.ReportedOwnerKey==ushort.MaxValue&&report.CompleteBody.Length==74
+            &&report.CompleteBody[30]==0&&report.CompleteBody[68]==7;
+    // 混沌王座(100002481)最终Boss 109013171在剧情终结时只报零行owner=FFFF reason7。
+    // 同房还有另一只真实战斗Boss，因此仅绑定其地图和生成代码，不放宽其它Boss。
+    public static bool IsChaosThroneBossDeath(LocalDungeonDeathCommand report,LocalDungeonRoom room,int index,uint dungeonId)
+        =>dungeonId==100002481&&room.MapId==100003308&&index>=0&&index<room.Monsters.Length
+            &&room.Monsters[index] is {Code:109013171,Type:3,Dummy:false,AiScriptIndex:null}
             &&BodyMatches(report)&&report.ReportedOwnerKey==ushort.MaxValue&&report.CompleteBody.Length==74
             &&report.CompleteBody[30]==0&&report.CompleteBody[68]==7;
     // 结尾电影销毁的 Type3 Boss 只认零行 owner=FFFF reason7 这一种原生形状，
@@ -662,7 +671,7 @@ public static partial class LocalDungeonCombatRules
                 // 跨房间击杀（克雷 101）与场景 NPC/环境道具走 InOtherRooms。否则会出现
                 // "第一次提交成功、读回收据时却拒"的拆台行为。
                 bool selfInflicted=SelfParticipantDeath(report)&&AllowsSelfInflictedDeath(room.Monsters[index]);
-                bool scriptedBoss=IsScriptedBossDeath(report,room.Monsters[index].Type,input.Dungeon);
+                bool scriptedBoss=IsScriptedBossDeath(report,room.Monsters[index].Type,input.Dungeon)||IsChaosThroneBossDeath(report,room,index,input.Dungeon);
                 bool transformedBoss=IsTransformedBossRemoval(report,room.Monsters[index].Code,input.Dungeon);
                 bool aicBoss=IsScriptedStoryBossDeath(report,room.Monsters[index],input.Dungeon);
                 if(!scriptedBoss&&!transformedBoss&&!aicBoss&&(room.X==run.Definition!.BossX&&room.Y==run.Definition.BossY&&!selfInflicted
@@ -830,8 +839,9 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         // 怪物代码允许走这条无归属免奖励清房路径，避免任意怪物伪造自伤。
         bool selfOnly=LocalDungeonCombatRules.SelfParticipantDeath(report);
         bool selfDestruct=selfOnly&&LocalDungeonCombatRules.AllowsSelfInflictedDeath(monster);
-        bool scriptedBoss=!terminal&&!stormCleanup&&!cinematic&&run.Definition!.Id is 312 or 291100308 or 291100317&&monster.Type>=3
-            &&LocalDungeonCombatRules.IsScriptedBossDeath(report,monster.Type,run.Definition.Id);
+        bool scriptedBoss=!terminal&&!stormCleanup&&!cinematic&&(run.Definition!.Id is 312 or 291100308 or 291100317&&monster.Type>=3
+            &&LocalDungeonCombatRules.IsScriptedBossDeath(report,monster.Type,run.Definition.Id)
+            ||LocalDungeonCombatRules.IsChaosThroneBossDeath(report,room,index,run.Definition.Id));
         bool transformedBoss=!terminal&&!stormCleanup&&!cinematic&&run.Definition!.Id==5114&&room.MapId==312205&&index==0
             &&LocalDungeonCombatRules.IsTransformedBossRemoval(report,monster.Code,run.Definition.Id);
         bool aicBoss=LocalDungeonCombatRules.IsScriptedStoryBossDeath(report,monster,run.Definition!.Id);
