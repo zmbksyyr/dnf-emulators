@@ -753,8 +753,19 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                             InitializedRooms=run.InitializedRooms.Add((combatLayer.X,combatLayer.Y))};
                         return Result(LocalDungeonStatus.Loaded,swapped,true);
                     }
-                    return Result(LocalDungeonStatus.Loaded,run with {Phase=LocalDungeonPhase.Ready,
-                        InitializedLayers=run.InitializedLayers.Add((loadedRoom.X,loadedRoom.Y))},true);
+                    // 混沌之门内部(100002482) 的 layered 结局舞台 100003347（「倒塌的王座」）：
+                    // 层内只有遮挡 dummy/傀儡领主等不可击杀对象，客户端进入后不会产生任何战斗/
+                    // 收尾包。按结局 Boss 房处理（Room=层并退出过场态），走“无阻塞 spawn 的
+                    // Boss 房进入即通关”路径：写清房 + DungeonCleared 事实、给任务12421 的
+                    // [clear map]100003347 记清图，随后由 Host 合成原生确认进结算。
+                    if(run.Definition!.Id==100002482&&loadedRoom.CinematicLayer is {} finaleLayer&&finaleLayer.MapId==100003347U)
+                    {
+                        run=run with {InCinematicLayer=false,TransitionMode=0,Room=finaleLayer};
+                        loadedRoom=finaleLayer;
+                    }
+                    else
+                        return Result(LocalDungeonStatus.Loaded,run with {Phase=LocalDungeonPhase.Ready,
+                            InitializedLayers=run.InitializedLayers.Add((loadedRoom.X,loadedRoom.Y))},true);
                 }
                 var ready=run with {Phase=LocalDungeonPhase.Ready,InitializedRooms=run.InitializedRooms.Add((loadedRoom.X,loadedRoom.Y))};
                 var loadedStatus=run.Phase==LocalDungeonPhase.Ready?LocalDungeonStatus.LoadReplay:LocalDungeonStatus.Loaded;
