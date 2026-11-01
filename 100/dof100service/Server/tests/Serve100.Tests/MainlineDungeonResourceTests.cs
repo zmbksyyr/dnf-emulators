@@ -281,6 +281,9 @@ internal static partial class MainlineDungeonResourceTests
         Check.True(LocalDungeonNavigation.Scenes(LocalDungeonNavigation.OrderedRooms(brazier)).Any(r=>r.MapId==70487U));
         Check.True(definitions.SelectMany(d=>d.Rooms).SelectMany(r=>r.Monsters).Any(m=>m.Level==100));
         var ordinary=definitions.Where(d=>d.UsesOrdinaryRewards).ToArray();
+        var destructionSong=definitions.Single(d=>d.Id==100002476);
+        var cinematicRoom=destructionSong.Rooms.Single(room=>room.MapId==100003288);
+        Check.True(cinematicRoom.Monsters.Single().Code==109013068&&!cinematicRoom.Monsters[0].BlocksRoom);
         var anton=definitions.Single(d=>d.Id==233);
         Check.Equal((byte)1,anton.MazeIndex);Check.True(anton.QuestConnections.SetEquals([3778]));
         Check.True(anton.Rooms.Select(room=>room.MapId).ToHashSet().SetEquals(new uint[]{310064,310065}));

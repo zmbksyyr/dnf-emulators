@@ -491,6 +491,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 for(int i=0;i<actors.Count;i++)
                     if(actors[i] is {Type:3,Dummy:true,BlocksRoom:true})
                         actors[i]=actors[i] with {BlocksRoom=false};
+            if(id==100002476&&maze==0&&map==100003288)
+                actors[0]=actors[0] with {BlocksRoom=false};
             var companions=mainline?MainlineCompanions(mapText,basis,actors,knownAic):SkyCompanions(id,maze,map,mapText,basis);
             if(actors.Count+companions.Length>byte.MaxValue||maze>byte.MaxValue)throw new InvalidDataException("Dungeon projection exceeds native width");
             int x=checked((int)group.Key.X),y=checked((int)group.Key.Y);
