@@ -247,7 +247,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     // Character selection starts in the resource-backed home room.
                     // Keep the region, but leave via its resource-defined room
                     // exit rather than teleporting back to the logout coordinates.
-                    if(channel.Kind==LocalChannelKind.Town && towns?.RoomEntry(selected) is {} home)
+                    if(channel.Kind==LocalChannelKind.Town && !LocalTutorialRules.Pending(selected) && towns?.RoomEntry(selected) is {} home)
                     {
                         bool inRoom=towns.IsRoom(selected.Town,selected.Area);
                         var outdoor=LocalTownRules.Point(selected);

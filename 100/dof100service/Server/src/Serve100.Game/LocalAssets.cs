@@ -62,6 +62,8 @@ public interface IPreparedLocalAssetsWrite : IDisposable
 }
 public interface ILocalAssetsStore
 {
+    ValueTask<IPreparedLocalAssetsWrite> PrepareTutorialCompletionAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalTutorialCompletionPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Tutorial completion requires an atomic durable store");
     ValueTask<IPreparedLocalAssetsWrite> PrepareNpcPurchaseAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalCharacter character,LocalAssetsSnapshot next,LocalNpcPurchaseProof proof,ILocalCommerceCatalog catalog,CancellationToken token)
         =>throw new NotSupportedException("NPC purchase requires catalog-revalidated storage");
@@ -91,6 +93,8 @@ public interface ILocalAssetsStore
         =>throw new NotSupportedException("Avatar conversion storage is unavailable");
     ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarDisassemblyAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAvatarDisassemblyPlan plan,CancellationToken token)
         =>throw new NotSupportedException("Avatar disassembly storage unavailable");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareEmblemCompoundAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalEmblemCompoundPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Emblem compound storage unavailable");
     Task<ImmutableArray<LocalAbaddonHistory>> ReadAbaddonHistoryAsync(LocalAccountSnapshot expected,CancellationToken token)
         =>throw new NotSupportedException("Abaddon requires account-wide admission history");
     ValueTask<IPreparedLocalAssetsWrite> PrepareAncientHeroLuckyBoxAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,

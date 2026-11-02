@@ -81,7 +81,11 @@ public sealed partial class LocalCommerceCatalog
             "reset monthly purchase item","purchase minimum level","expiration date","usable period","use custom buy confirm msg"];
         foreach(var field in script.Fields.Where(field=>!field.Name.StartsWith('/')))
             if(Regex.IsMatch(field.Name,@"(?i)purchase|buy|currency|cash|cera|exchange|need material|trade price|coin price|price type|price unit|limit count|sell limit|one a day|usable period|expiration date")
-                &&!acquisition.Contains(field.Name,StringComparer.Ordinal))
+                &&!acquisition.Contains(field.Name,StringComparer.Ordinal)
+                // "set disjoint/epic exchange instance type" are empty native instance
+                // markers rendered by the client, not acquisition pricing rules; the
+                // shop still grants the intact source and later use keeps its own owner.
+                &&!Regex.IsMatch(field.Name,@"(?i)^set .+ instance type$"))
                 throw new InvalidDataException("NPC product requires unsupported acquisition rule: "+field.Name);
         string materialText=script.Section("need material");
         if(materialText.Length==0&&script.Fields.Any(field=>field.Name=="need material"))
@@ -112,14 +116,14 @@ public sealed partial class LocalCommerceCatalog
         string minimum=script.Section("purchase minimum level");
         uint minimumLevel=minimum.Length==0?0:Number(minimum,"purchase minimum level");
         if(minimumLevel>byte.MaxValue)throw new InvalidDataException("NPC purchase minimum level is outside native range");
-        var product=ReadTemplate(item);
+        var product=ReadTemplate(item,shopProduct:true);
         return new(item,price,equipment)
         {
             Materials=payments.Select(payment=>new LocalNpcMaterialCost(payment.Template.TemplateId,payment.Count)).ToImmutableArray(),
             Purchase=new(product,payments.ToImmutable(),limits.FirstOrDefault(),(byte)minimumLevel){AdditionalLimits=limits.Skip(1).ToImmutableArray()}
         };
 
-        LocalItemTemplate ReadTemplate(uint id)
+        LocalItemTemplate ReadTemplate(uint id,bool shopProduct=false)
         {
             if(id==490011648&&id==item)throw new InvalidDataException("Guild coin acquisition requires its guild-cap owner");
             if(templates.TryGetValue(id,out var ready))return ready;
@@ -138,7 +142,7 @@ public sealed partial class LocalCommerceCatalog
             }
             var tokens=LocalPvfItemTemplates.HasQualificationField(text)?_resources.WeaponRequirementTokens(resource):null;
             LocalItemTemplate template;
-            try{template=LocalPvfGiftItemTemplates.Parse(id,isEquipment,text,_resources.Hash(resource),tokens);}
+            try{template=LocalPvfGiftItemTemplates.Parse(id,isEquipment,text,_resources.Hash(resource),tokens,shopProductSource:shopProduct);}
             catch(InvalidDataException ex)
             {throw new InvalidDataException($"NPC {(id==item?"product":"payment")} {id} has an incomplete acquisition template: {ex.Message}",ex);}
             templates.Add(id,template);return template;

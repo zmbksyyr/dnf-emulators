@@ -4,7 +4,12 @@ namespace Serve100.Protocol;
 
 public sealed record LocalCreateCharacterRequest(byte Job, string Name, byte[] Options);
 public sealed record LocalSelectCharacterRequest(ushort Index);
-public sealed record LocalBootstrapRequest(byte[] Opaque);
+public sealed record LocalBootstrapRequest(byte[] Opaque)
+{
+    // Native tutorial sender: U8(0), U32(stage), U8(1). Other guide stages
+    // remain opaque and must not complete a pending opening.
+    public bool CompletesOpening=>Opaque is [0,31,0,0,0,1];
+}
 public sealed record LocalExitRequest(byte Reason);
 public sealed record LocalPingRequest(byte[] Opaque, uint Tick);
 public sealed record LocalQuestAcceptRequest(ushort QuestId);
@@ -354,7 +359,7 @@ public static class LocalEntryPackets
         }
         return writer.U8(1).U8(0).U32(0).U32(0).Bytes();
     }
-    public static byte[] Select(LocalCharacterView character,uint initialTown=0,ulong conquerorRemaining=0,ulong skillMasterRemaining=0,ulong crystalRemaining=0)
+    public static byte[] Select(LocalCharacterView character,uint initialTown=0,ulong conquerorRemaining=0,ulong skillMasterRemaining=0,ulong crystalRemaining=0,bool nativeOpening=false)
     {
         Validate(character);
         if(conquerorRemaining>253402300799UL||skillMasterRemaining>253402300799UL||crystalRemaining>253402300799UL)throw new ProtocolException("Premium duration exceeds supported native range");
@@ -367,10 +372,16 @@ public static class LocalEntryPackets
         if(crystalRemaining!=0)writer.U8(97).U64(crystalRemaining);
         writer.U32(0);
         for(int index=0;index<30;index++)writer.U16(ushort.MaxValue).U32(0);
-        writer.U32(0).U32(initialTown).Raw(new byte[12]).U8(38).U8(0);
+        if(nativeOpening)
+        {
+            // 0338CAED's installed TownByte reader consumes one byte. The next
+            // reader 04F19250 consumes flag/count followed by completed U8 keys.
+            writer.U32(0).U8(checked((byte)initialTown)).U8(0);
+        }
+        else writer.U32(0).U32(initialTown).Raw(new byte[12]).U8(38).U8(0);
         if(character.TutorialDone)writer.U8(1).U8(31);else writer.U8(0);
-        // TutorialDone is an explicit local-town creation policy, not proof
-        // that the unimplemented tutorial was played or completed by a client.
+        // Legacy profiles retain their direct-town policy. Native opening
+        // profiles project the persisted pending/completed state instead.
         return writer.U16(0).U16(0).U8(0).U16(0).U8(0).Bytes();
     }
     public static byte[] Level(LocalCharacterView character)

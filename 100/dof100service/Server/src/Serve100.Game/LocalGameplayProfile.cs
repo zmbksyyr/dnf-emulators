@@ -8,6 +8,8 @@ public sealed partial record LocalGameplayProfile(ImmutableArray<LocalLearnedSki
 {
     public static LocalGameplayProfile Empty { get; }=new([],LocalProgressionState.Empty,LocalQuestState.Empty);
     public byte ClassReplacementCount { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalTutorialProgress? Tutorial {get;init;}
 }
 public sealed record LocalLearnedSkill(ushort Id,byte Level,ushort Slot);
 public sealed record LocalProgressionState(ulong Experience,ushort Sp,ushort Tp,byte GrowType,

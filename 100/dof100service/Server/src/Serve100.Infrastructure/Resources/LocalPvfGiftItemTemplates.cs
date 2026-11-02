@@ -8,7 +8,7 @@ namespace Serve100.Infrastructure.Resources;
 public static class LocalPvfGiftItemTemplates
 {
     public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash,IReadOnlyList<LocalItemRequirementToken>? tokens=null,
-        bool battlePassSource=false,bool monsterTemplateSource=false)
+        bool battlePassSource=false,bool monsterTemplateSource=false,bool shopProductSource=false)
     {
         if(!equipment && id is 0 or 1 or 2)
             throw new InvalidDataException("Gift virtual balance requires its wallet owner, not an ordinary inventory instance");
@@ -74,7 +74,9 @@ public static class LocalPvfGiftItemTemplates
             &&script.Section("item category")=="`monster card`";
         if(monsterCard)RequireFreshMonsterCard(script);
         // These intact ordinary reward sources occur in the Battle Pass reward table.
-        bool lotterySource=!equipment&&(battlePassSource||monsterSource)&&stackableType=="`[upgradable legacy]` 1";
+        // Ordinary NPC shop products acquire the intact source into the main inventory;
+        // random loot stays a later use effect owned by its own consumer.
+        bool lotterySource=!equipment&&(battlePassSource||monsterSource||shopProductSource)&&stackableType=="`[upgradable legacy]` 1";
         // Their use effects remain outside this acquisition path.
         // Matched action29/275 sources use039E9EC0 -> ordinary03B038E0 independently of Battle Pass; use has its own owner.
         bool keyedRandomBox=!equipment&&stackableType=="`[random upgradable legacy]` 1"&&script.Section("action type")=="`[randombox]` 1";

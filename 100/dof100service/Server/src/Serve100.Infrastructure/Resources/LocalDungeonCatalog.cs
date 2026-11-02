@@ -10,7 +10,7 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>Gran selector permissions remain ordinary worldmap rows. A supported
 /// quest maze requires an accepted server-qualified quest in the same dungeon.</summary>
 public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQuestCatalog? quests=null,
-    ILocalWisdomEquipmentCatalog? wisdomEquipment=null,LocalPvfItemTemplates? itemTemplates=null) : ILocalDungeonCatalog
+    ILocalWisdomEquipmentCatalog? wisdomEquipment=null,LocalPvfItemTemplates? itemTemplates=null,ILocalTutorialCatalog? tutorials=null) : ILocalDungeonCatalog
 {
     private const int Budget=1024*1024;
     private const int TrainingGate=102;
@@ -63,6 +63,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     }
     public ImmutableArray<uint> AvailableForCharacter(int gate,LocalCharacter character)
     {
+        if(gate==LocalTutorialRules.Gate)return LocalTutorialRules.Match(character,tutorials) is {} opening?[opening.Dungeon.Id]:[];
         var snapshot=Current();
         var ids=Available(gate,character.Level).ToBuilder();
         if(gate==185)
@@ -87,6 +88,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,0);
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage)
     {
+        if(gate==LocalTutorialRules.Gate)return difficulty==0&&challengeStage==0&&LocalTutorialRules.Match(character,tutorials) is {} opening&&opening.Dungeon.Id==id?opening.Dungeon:null;
         if(LocalAbaddonRules.Supported(id))
         {
             var prison=Current().Abaddon.SingleOrDefault(row=>row.Id==id);

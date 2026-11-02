@@ -17,6 +17,7 @@ namespace Serve100.Tests;
 internal static partial class LocalDungeonSettlementTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases() {
+        foreach(var test in ClearExperienceCases())yield return test;
         // Public regression coverage for the native settlement contract.
         yield return ("Dungeon settlement native packet vectors and empty-card layout",Wire);
         yield return ("Dungeon settlement SQL rollback and uncertain-commit recovery",Failures);

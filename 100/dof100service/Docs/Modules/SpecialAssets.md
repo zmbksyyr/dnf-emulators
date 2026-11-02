@@ -1,5 +1,17 @@
 # 时装、宠物与宠物装备
 
+## 徽章合成256
+
+`LocalEmblemCompoundModule/Executor/Catalog`接入原生徽章合成。当前支持同grade、不同颜色或相同堆叠的材料：从`etc/emblemcompound_chn.etc`的`emblem compound info`读取grade、最大数量及2～最大数量的booster。当前PVF的grade1/2/3支持2～5个，grade4/7支持2个；混合grade的`emblem compound upper rate`尚未解释，明确拒绝且不扣材料。
+
+递归读取原始booster抽取次数、候选权重、数量及职业/等级/转职条件，不另写奖励概率。普通叶为徽章，CHN同品级结果还包含材料类“劣化的徽章碎片”，两者一并授予；中间booster不入背包。没有已核实费用声明，当前合成不改金币或点券。资源准备在owner/writer外完成，目录有32768节点/来源上限，图深度8、单次4096步及32种结果上限；抽取使用冻结seed和时刻，写入前复验相同结果。
+
+仅接受存活且已就绪的城镇角色。来源必须为普通徽章背包内的真实模板及槽，完整资源字段和摘要一致、未锁、未过期，重复槽总数不超过实际数量。材料扣除与全部产物、完整实例和角色/账号版本在原有SQLite prepared事务一次保存；容量、重量、资源和持久身份校验失败均不扣材料。普通与礼盒取得物品只保留各自创建策略标志，其他资源字段仍严格核对。未知COMMIT保留原因并退休owner，重连读取事实；提交后发送失败不重抽或再次扣除。
+
+原生回复和通知顺序见[协议](../Protocol.md#徽章合成256)。自动验证覆盖独立字节、同叠聚合、非法/不足/锁定材料、同编号产物、计划篡改、SQLite回滚与冷重连、真实TCP及即时重放、COMMIT前后故障；full只读当前PVF核对华丽五材料与白金两材料奖励链及碎片。未逐项观察的UI/动画仍由用户验收；不修改客户端、启动器或PVF。
+
+合成奖励可进入345～360高位徽章格，普通库存共用投影按完整模板的徽章类别设置既有Emblem标记，不再只依赖旧编号白名单；该标记不新增线上字段、不迁移存档，非徽章及越界仍拒绝。真实TCP覆盖合成后奖励进入345格，并继续收取重复请求，确认已提交奖励和连接保持。用户已确认本地候选的游戏内徽章合成测试通过；不扩大到混合品质或全部素材组合。
+
 本模块移植 Serve100 `fd59e68` 已有的普通容器交换、穿戴、卸下与重新加载。实现落在现有五层：[完整 Game 模型](../../Server/src/Serve100.Game/LocalSpecialAssets.cs)、[移动规则](../../Server/src/Serve100.Game/LocalSpecialAssets.Moves.cs)、[会话执行器](../../Server/src/Serve100.Game/LocalSpecialAssetsExecutor.cs)、[显式模板预热](../../Server/src/Serve100.Infrastructure/Resources/LocalPvfSpecialTemplates.cs)、[专用协议](../../Server/src/Serve100.Protocol/LocalSpecialAssetsPackets.cs)和 [Host](../../Server/src/Serve100.Host/LocalSpecialAssetsModule.cs)。没有第二套 owner、独立库或 handler 自行写库。
 
 ## 完整身份与共同事务

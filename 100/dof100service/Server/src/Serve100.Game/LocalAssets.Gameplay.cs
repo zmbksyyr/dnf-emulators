@@ -92,8 +92,13 @@ public static partial class LocalAssetsRules
             target=rows.SingleOrDefault(x=>x.Location==request.DestinationList&&x.Slot==destination);
         }
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        foreach(var item in new[]{source,target}.OfType<LocalItemAsset>())
-            if(item.Attributes.Locked || item.Attributes.ExpiresAt is {} end&&end<=now)throw new InvalidDataException("Move source is locked or expired");
+        // Expiry forbids wearing an item, not removing it: expired worn gear must
+        // still be swapable/unequippable. Locks continue to freeze every move.
+        bool Expired(LocalItemAsset item)=>item.Attributes.ExpiresAt is {} end&&end<=now;
+        if(source is not null && (source.Attributes.Locked || Expired(source) && request.DestinationList==3))
+            throw new InvalidDataException("Move source is locked or expired");
+        if(target is not null && (target.Attributes.Locked || Expired(target) && request.SourceList==3))
+            throw new InvalidDataException("Move source is locked or expired");
         void Position(LocalItemAsset row,byte list,ushort slot)
         {
             var moved=row with {Location=list,Slot=slot};
