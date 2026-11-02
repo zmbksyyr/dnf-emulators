@@ -377,8 +377,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     {
                         var row=LocalItemRules.All(before).SingleOrDefault(a=>a.Location==0 && a.Slot==slot)??throw new InvalidDataException("Disassembly source is absent");
                         if(row.Attributes.DisjointRestricted)throw new InvalidDataException("Acquired equipment forbids disassembly");
-                        if(slot is <9 or >64 || row.Count!=1 || row.Template.Kind==LocalItemKind.Stackable || row.Attributes.Reinforcement!=0 || row.Attributes.Forge!=0
-                            || row.Attributes.AmplificationType!=0 || row.Attributes.AmplificationValue!=0 || row.Raw119[10]!=0 || row.Raw119[19]!=0 || row.Raw119[20]!=0 || row.Raw119[21]!=0 || row.Raw119[0x57]!=0)
+                        if(slot is <9 or >64 || row.Count!=1 || row.Template.Kind==LocalItemKind.Stackable || row.Attributes.Reinforcement>31 || row.Attributes.Forge!=0
+                            || row.Attributes.AmplificationType!=0 || row.Attributes.AmplificationValue!=0 || row.Raw119[10]!=row.Attributes.Reinforcement || row.Raw119[19]!=0 || row.Raw119[20]!=0 || row.Raw119[21]!=0 || row.Raw119[0x57]!=0)
                             throw new InvalidDataException("Disassembly requires ordinary unmodified equipment");
                         consumes.Add(new(row.InstanceId,1,row));foreach(var reward in catalog.DisassemblyRewards(row.Template.TemplateId))rewards[reward.Key]=checked(rewards.GetValueOrDefault(reward.Key)+reward.Value);
                     }
@@ -424,7 +424,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         catch(InvalidDataException ex)
         {
             bool capacity=ex.Message.Contains("full",StringComparison.OrdinalIgnoreCase) || ex.Data.Contains(nameof(LocalAssetLimitKind));
-            ushort error=ex.Data["CashError"] is ushort cashError?cashError:(ushort)(commerce switch {LocalEquipmentRepairCommand=>0,LocalCashPackageOpenCommand when capacity=>22,LocalCashBuyCommand when capacity=>4,LocalCashBuyCommand=>20,_=>4});
+            ushort error=ex.Data["CashError"] is ushort cashError?cashError:(ushort)(commerce switch {LocalEquipmentRepairCommand=>0,LocalDisassembleCommand when !capacity=>0,LocalCashPackageOpenCommand when capacity=>22,LocalCashBuyCommand when capacity=>4,LocalCashBuyCommand=>20,_=>4});
             if(commerce is LocalAccountCargoGoldCommand)
                 error=ex.Message switch {"Account cargo gold limit exceeded"=>95,"Carried gold would exceed the prepared level limit"=>94,_=>10};
             return Failure(LocalCommerceStatus.Rejected,ex.Message,error);

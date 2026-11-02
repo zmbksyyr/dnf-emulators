@@ -276,7 +276,7 @@ internal static class ResourceCacheTests
         string file = Two("cache-retry");
         int textCalls = 0, chunkCalls = 0;
         using (var reader = new PvfResourceProvider(file, null, ResourceCacheSettings.Default,
-            new(Text: _ => { if (Interlocked.Increment(ref textCalls) == 1) throw new InvalidDataException("Synthetic text failure"); },
+            new ResourceLoadObserver(Text: _ => { if (Interlocked.Increment(ref textCalls) == 1) throw new InvalidDataException("Synthetic text failure"); },
                 Chunk: _ => { if (Interlocked.Increment(ref chunkCalls) == 1) throw new InvalidDataException("Synthetic chunk failure"); })))
         {
             Check.Throws<InvalidDataException>(() => reader.ReadText(First, 8));
