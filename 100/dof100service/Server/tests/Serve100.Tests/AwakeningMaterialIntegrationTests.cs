@@ -202,6 +202,22 @@ internal static partial class DungeonDropIntegrationTests
                 Check.True(f.Run.DeadActors.Contains(actor));
             }
             var durable=await f.Store.ReadAssetsAsync(f.Account,f.Token);Check.True(durable.Items.IsEmpty);Check.Equal(monsters.Length,durable.Receipts.Count);
+            if(disabled)
+            {
+                // A reward-free opening must still commit its last blocking
+                // death and allow the native C45 transition to the next room.
+                Check.True(f.Run.ClearedRooms.Contains((0,0)));Check.True(!f.Run.DungeonCleared);
+                long revision=f.Character.Revision;
+                await LocalEntryTests.Send(socket,39,Death(402,id),24);
+                Check.Bytes([146,1,0,0,0,0,255,0],(await LocalEntryTests.ReadExpected(socket,0,38,24)).Body);
+                await Barrier(socket,25);Check.Equal(revision,f.Character.Revision);Check.Equal(0,seals.Calls);
+                var move=new byte[100];move[0]=1;await LocalEntryTests.Send(socket,45,move,26);
+                Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,45,26)).Body);
+                var start=(await LocalEntryTests.ReadExpected(socket,0,29,26)).Body;Check.Equal((byte)1,start[0]);Check.Equal((byte)0,start[1]);
+                await LocalEntryTests.ReadExpected(socket,0,36,26);
+                Check.Equal(LocalDungeonPhase.Loading,f.Run.Phase);Check.Equal((byte)1,f.Run.Room!.X);
+                Check.Equal(1,(await f.Store.ReadAssetsAsync(f.Account,f.Token)).Receipts.Count);
+            }
         }
     }
 
