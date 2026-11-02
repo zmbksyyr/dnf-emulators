@@ -17,6 +17,7 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Dungeon cinematic actual PVF all prepared graphs bind unique movie destroys and quest3171 real TCP reaches settlement",()=>CinematicTcp(true));
         yield return("Temple peak3204 delayed movie227 removes final dummy and completes map objective",TemplePeakCinematic);
         yield return("First-awakening actual PVF movie5108 room57791 and movie5112 transit53663 reach53545 without black screen",AwakeningEntryCinematic);
+        yield return("First-awakening non-transfer movie room exits cinematic layer by ordinary MOVE_MAP to 53545",AwakeningNonTransferLayerExit);
         yield return("Captive believer3198 actual movie202 ACT destruction commits zero credit and opens penultimate room",CaptiveBelieverCinematic);
     }
     private static async Task CaptiveBelieverCinematic()

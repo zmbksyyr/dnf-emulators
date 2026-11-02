@@ -682,7 +682,14 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         TransitionMode=run.InCinematicLayer?(byte)2:(byte)1,LastLayerSequence=move.Sequence,PendingWisdomLayer=null,Phase=LocalDungeonPhase.Loading},true);
                 }
                 bool scriptExit=run.InCinematicLayer&&LocalDungeonScriptTransfers.IsExit(run,room,move.X,move.Y);
-                if(run.InCinematicLayer&&!scriptExit)return Result(LocalDungeonStatus.Rejected,run,reason:"The cinematic must return to its base scene");
+                // 第一次觉醒剧情副本(7123) 的 (3,0) 房间常只有剧情层 53663、没有
+                // ScriptTransfer：剧情 ACT 播完后客户端按原生流程发普通 MOVE_MAP 到
+                // (3,1)/53545。拒绝会把角色永久卡在过场层，Boss 房与任务结算都到不了。
+                bool firstAwakeningExit=run.InCinematicLayer&&!scriptExit
+                    &&run.Definition is {Id:7123}&&room is {X:3,Y:0}&&room.CinematicLayer is {MapId:53663};
+                if(run.InCinematicLayer&&!scriptExit&&!firstAwakeningExit)
+                    return Result(LocalDungeonStatus.Rejected,run,reason:"The cinematic must return to its base scene");
+                if(firstAwakeningExit)run=run with {InCinematicLayer=false,TransitionMode=0};
                 if(move.X==room.X&&move.Y==room.Y)return run.Phase==LocalDungeonPhase.Loading?Result(LocalDungeonStatus.RoomReplay,run)
                     :Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary scene change at the current coordinates");
                 if(run.DungeonCleared)return Result(LocalDungeonStatus.Rejected,run,reason:"The completed run is awaiting settlement or return");
