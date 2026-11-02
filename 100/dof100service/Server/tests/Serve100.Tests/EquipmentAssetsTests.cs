@@ -87,13 +87,15 @@ internal static class EquipmentAssetsTests
                 move with {Count=2},move with {SourceSlot=65},move with {SourceSlot=ushort.MaxValue},move with {ActorIndex=0},
                 move with {State0=1},move with {State1=1},move with {SourceList=2}})
                 Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(account,before,invalid));
-            foreach(var forbidden in new[]{worn with {Attributes=worn.Attributes with {Locked=true}},
-                worn with {Attributes=worn.Attributes with {ExpiresAt=0}}})
-            {
-                var blocked=LocalItemRules.WithItems(empty,[forbidden]);var blockedCharacter=character with {Weapon=blocked.Equipped,Worn=blocked.Worn};
-                var blockedAccount=account with {Selected=blockedCharacter,Characters=[blockedCharacter]};
-                Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(blockedAccount,blocked,move));
-            }
+            var lockedWorn=worn with {Attributes=worn.Attributes with {Locked=true}};
+            var blocked=LocalItemRules.WithItems(empty,[lockedWorn]);var blockedCharacter=character with {Weapon=blocked.Equipped,Worn=blocked.Worn};
+            var blockedAccount=account with {Selected=blockedCharacter,Characters=[blockedCharacter]};
+            Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(blockedAccount,blocked,move));
+            // Expiry forbids wearing, not removing: the worn instance must unequip.
+            var expiredWorn=worn with {Attributes=worn.Attributes with {ExpiresAt=0}};
+            var expired=LocalItemRules.WithItems(empty,[expiredWorn]);var expiredCharacter=character with {Weapon=expired.Equipped,Worn=expired.Worn};
+            var expiredAccount=account with {Selected=expiredCharacter,Characters=[expiredCharacter]};
+            Check.Equal(0,LocalAssetsRules.Plan(expiredAccount,expired,move).Next.Worn.Length);
             var bag=worn with {Location=0,Slot=11};var unrelated=LocalItemRules.WithItems(empty,[bag]);
             Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(emptyAccount,unrelated,move with {DestinationList=0,DestinationSlot=11}));
             Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(emptyAccount,empty,move));
