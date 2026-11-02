@@ -135,7 +135,7 @@ internal static class Program
                 .Concat(suite=="full"?Group(nameof(AvatarCloneMoveTests),AvatarCloneMoveTests.FullCases()):[])
                 .Concat(Group(nameof(AvatarDrillTests),AvatarDrillTests.Cases()))
                 .Concat(Group(nameof(AvatarDisassemblyTests),AvatarDisassemblyTests.Cases()))
-                .Concat(Group(nameof(AvatarEmblemTests),AvatarEmblemTests.Cases()))
+                .Concat(Group(nameof(AvatarEmblemTests),AvatarEmblemTests.Cases())).Concat(Group(nameof(EmblemCompoundTests),EmblemCompoundTests.Cases())).Concat(suite=="full"?Group(nameof(EmblemCompoundTests),EmblemCompoundTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(AvatarDisassemblyTests),AvatarDisassemblyTests.FullCases()):[])
                 .Concat(Group(nameof(AuraSkinTests),AuraSkinTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(AuraSkinTests),AuraSkinTests.FullCases()):[])
