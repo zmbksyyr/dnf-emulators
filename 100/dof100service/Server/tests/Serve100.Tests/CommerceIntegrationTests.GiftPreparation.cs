@@ -5,7 +5,7 @@ namespace Serve100.Tests;
 internal static partial class CommerceIntegrationTests
 {
     private const uint GiftUseOuter=970001,GiftUseEgg=970002,GiftUsePet=970003,GiftUseInner=970004,
-        GiftUseAvatar=970005,GiftUseDisabledAvatar=970006,GiftUseUnrelatedAvatar=970007,GiftUseUnsupportedEgg=970008;
+        GiftUseAvatar=970005,GiftUseDisabledAvatar=970006,GiftUseUnrelatedAvatar=970007,GiftUseUnsupportedEgg=970008,GiftUseOnDemand=970009;
 
     private static string GiftUseBox(string kind,string rows)=>
         "[stackable type]\n`[booster selection]` 0\n[attach type]\n`[account]`\n[minimum level]\n1\n"
@@ -42,6 +42,25 @@ internal static partial class CommerceIntegrationTests
             commerce.PreparePetHatches([]);
             Check.Equal(GiftUsePet,commerce.PetHatches.Get(GiftUseEgg)!.Pet.TemplateId);
         }
+        return Task.CompletedTask;
+    }
+
+    private static Task GiftOnlyOnDemandPreparation()
+    {
+        var commerce=CommerceTests.FixtureCatalog(change:(texts,indices)=>
+        {
+            texts["stackable/gift-use-ondemand.stk"]=GiftUseBox("etc","970004 1\n970008 1");
+            ((Dictionary<long,string>)indices["stackable"])[GiftUseOnDemand]="stackable/gift-use-ondemand.stk";
+        });
+        Check.True(commerce.FindGiftBox(GiftUseOnDemand) is null);
+        var gift=commerce.EnsureGiftBox(GiftUseOnDemand);
+        Check.True(gift is not null,commerce.GiftBoxUnavailableReasons.GetValueOrDefault(GiftUseOnDemand)??"available");
+        Check.True(commerce.FindGiftBox(GiftUseOnDemand) is not null);
+        Check.True(ReferenceEquals(gift,commerce.EnsureGiftBox(GiftUseOnDemand)));
+        // An unindexed row keeps its recorded failure reason and is not reparsed.
+        Check.True(commerce.EnsureGiftBox(970010) is null);
+        Check.True(commerce.GiftBoxUnavailableReasons.ContainsKey(970010));
+        Check.True(commerce.EnsureGiftBox(970010) is null);
         return Task.CompletedTask;
     }
 

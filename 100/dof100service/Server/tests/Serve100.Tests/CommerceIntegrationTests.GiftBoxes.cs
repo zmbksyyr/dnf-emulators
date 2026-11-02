@@ -21,6 +21,8 @@ internal static partial class CommerceIntegrationTests
         yield return("Gift box synthetic PVF keeps required and unknown rewards and rejects malformed source categories",GiftBoxResources);
         yield return("Gift-only nested pet eggs prepare hatching before ownership without admitting unsupported outputs",GiftOnlyHatchPreparation);
         yield return("Gift-only avatar rewards prepare dye targets before ownership without scanning unrelated equipment",GiftOnlyDyePreparation);
+        yield return("Gift owner prepares a single post-startup row on demand then reuses it",GiftOnlyOnDemandPreparation);
+        yield return("Gift box post-startup row opens through the on-demand owner fallback",GiftOnDemandOpen);
         yield return("Gift item PVF preserves ordinary templates and rejects malformed absolute expiration",GiftItemResources);
         yield return("Gift box independent native160 request and ordinary result vectors",GiftBoxWire);
         yield return("Gift box real TCP160 ACK before inventory wrong choice full bag and reconnect",GiftBoxTcp);
@@ -423,6 +425,35 @@ internal static partial class CommerceIntegrationTests
         public uint SalePrice(uint template)=>inner.SalePrice(template);
         public IReadOnlyDictionary<uint,uint> DisassemblyRewards(uint template,Random? random=null)=>inner.DisassemblyRewards(template,random);
         public void RequireNpc(LocalCharacter character,uint npc)=>inner.RequireNpc(character,npc);
+    }
+    // A row admitted after startup has no frozen FindGiftBox entry yet. The executor must
+    // fall back to the single-template on-demand owner instead of the fixed-package route.
+    private sealed class OnDemandGiftCatalog(LocalGiftBoxDefinition definition) : ILocalCommerceCatalog
+    {
+        private readonly ILocalCommerceCatalog inner=CommerceTests.FixtureCatalog();
+        public LocalGiftBoxDefinition? FindGiftBox(uint template)=>null;
+        public LocalGiftBoxDefinition? EnsureGiftBox(uint template)=>template==definition.Template.TemplateId?definition:inner.FindGiftBox(template);
+        public LocalCashOffer ResolveCash(LocalCharacter character,uint commodity)=>commodity==900001?new(commodity,GiftBoxId,1,7):inner.ResolveCash(character,commodity);
+        public LocalCashPackageOffer ResolvePackage(uint template)=>inner.ResolvePackage(template);
+        public LocalNpcOffer ResolveNpc(LocalCharacter character,uint npc,uint shop,uint template)=>inner.ResolveNpc(character,npc,shop,template);
+        public uint SalePrice(uint template)=>inner.SalePrice(template);
+        public IReadOnlyDictionary<uint,uint> DisassemblyRewards(uint template,Random? random=null)=>inner.DisassemblyRewards(template,random);
+        public void RequireNpc(LocalCharacter character,uint npc)=>inner.RequireNpc(character,npc);
+    }
+    private static async Task GiftOnDemandOpen()
+    {
+        string path=Path.Combine(Program.Work,"gift-ondemand-"+Guid.NewGuid().ToString("N")+".db");await Seed(path);
+        var store=new SqliteStateStore(path);var catalog=new OnDemandGiftCatalog(GiftDefinition(2));
+        await using var owner=new GameSession(8,new LocalCommerceExecutor(store,catalog,new GiftTemplates(),
+            new LocalEntryExecutor(store,new Characters()),clock:()=>GiftNow));
+        await Enter(owner);
+        var purchased=await Run(owner,new LocalCashBuyCommand(910,900001));Check.Equal(LocalCommerceStatus.CashBought,purchased.Result);
+        var source=purchased.Assets!.Items.Single();var beforeRevision=purchased.Account.Selected!.Revision;
+        var opened=await Run(owner,GiftCommand(911,source.Slot,2));
+        Check.Equal(LocalCommerceStatus.PackageOpened,opened.Result);
+        Check.Equal(beforeRevision+1,opened.Account.Selected!.Revision);
+        Check.True(LocalItemRules.All(opened.Assets!).All(row=>row.Template.TemplateId!=GiftBoxId));
+        Check.True(LocalItemRules.All(opened.Assets!).Any(row=>row.Template.TemplateId==GiftStackId));
     }
     private static async Task GiftBoxStorage(int selectionCount)
     {
