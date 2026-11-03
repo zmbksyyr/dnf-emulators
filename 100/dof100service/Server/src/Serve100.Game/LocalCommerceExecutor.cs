@@ -1,4 +1,4 @@
-using System.Collections.Immutable;
+﻿using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -60,6 +60,9 @@ public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccoun
     public ImmutableDictionary<uint,byte> GiftRewardAttachTypes { get; init; }=ImmutableDictionary<uint,byte>.Empty;
     public ImmutableArray<LocalFateExchangeCount> ExchangeCounts { get; init; }=[];
     public ImmutableArray<LocalSpecialAsset> GiftSpecialGrants { get; init; }=[];
+    // 开包实际抽到的完整奖励列表。回包必须用它，不能从背包差异反推：
+    // 帐号共同库存/共享材料的合并行不在 Location==0，反推会漏项，导致回包空或数量不符。
+    public ImmutableArray<LocalGiftBoxReward> GiftRewards { get; init; }=[];
     public uint GiftCoins { get; init; }
     public uint GiftGold { get; init; }
     public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null?[]:Replay is null?[Account,Assets]:[Account,Assets,Replay];
@@ -173,7 +176,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             LocalSkillStylePurchase? skillStylePurchase=null;
             LocalCommerceStatus status;ImmutableArray<(long Mail,long Claim)> claims=[];long mailId=0;bool refreshPets=false;
             uint openedBoxTemplate=0;var giftAttachments=ImmutableDictionary<uint,byte>.Empty;
+            ImmutableArray<LocalGiftBoxReward> giftRewards=[];
             ImmutableArray<LocalAssetDebit> giftDebits=[];
+            LocalContractGrantProof? contractGrant=null;
             LocalItemTemplate Template(uint id)=>templates.Get(id)??throw new InvalidDataException("Ordinary item template is unavailable or needs a special detail owner");
             LocalAssetGrant Grant(uint id,uint count)
             {
@@ -229,7 +234,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         giftAttachments=category.Products.Where(p=>selected.Any(c=>c.TemplateId==p.Template.TemplateId))
                             .ToImmutableDictionary(p=>p.Template.TemplateId,p=>p.AttachType);
                     }
-                    else if(catalog.FindGiftBox(box.Template.TemplateId) is {} gift)
+                    else if((catalog.FindGiftBox(box.Template.TemplateId)??catalog.EnsureGiftBox(box.Template.TemplateId)) is {} gift)
                     {
                         if(open.RequestOpcode!=gift.RequestOpcode || open.RandomRequest!=gift.RandomUse)
                             throw new InvalidDataException("Gift box request does not match its resource use type");
@@ -242,7 +247,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         }
                         else if(!open.Candidates.IsEmpty)throw new InvalidDataException("Non-selection gift cannot accept choice vectors");
                         var plan=LocalGiftBoxRules.Plan(account,before,open.Slot,choices.Items,gift,openTime,open.Category,open.Subcategory,choices.Attributes);
-                        next=plan.Assets;nextCharacter=plan.Character;giftDebits=plan.Debits;
+                        next=plan.Assets;nextCharacter=plan.Character;giftDebits=plan.Debits;giftRewards=plan.Rewards;
                         if(plan.Rewards.GroupBy(r=>r.TemplateId).Any(g=>g.Select(r=>r.AttachType).Distinct().Count()!=1))
                             throw new InvalidDataException("Gift reward identity has incompatible attachment variants");
                         giftAttachments=plan.Rewards.GroupBy(r=>r.TemplateId).ToImmutableDictionary(g=>g.Key,g=>g.First().AttachType);
@@ -253,7 +258,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                             throw new InvalidDataException("Fixed cash package cannot accept choices");
                         next=LocalCashPackageRules.Open(account,before,open.Slot,catalog.ResolvePackage(box.Template.TemplateId),openTime);
                     }
-                    status=LocalCommerceStatus.PackageOpened;break;
+                    status=LocalCommerceStatus.PackageOpened;
+                    (next,contractGrant)=ActivateContracts(before,next,giftRewards,openTime);
+                    break;
                 case LocalMailReadCommand:
                     LocalMailboxRules.Validate(character.Gameplay.Mailbox);return new("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.MailRead,account,before));
                 case LocalNpcBuyCommand {Npc:2,Shop:15,Template:LocalSeriaExchangeRules.Product} seria when catalog.SeriaExchange is not null:
@@ -413,9 +420,11 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 ?await store.PrepareFreeCashPurchaseAsync(account,before,nextCharacter,next,freePurchase,catalog,templates,token)
                 :commerce is LocalEquipmentRepairCommand
                 ?await store.PrepareEquipmentRepairAsync(account,before,next,repairCatalog,token)
+                :contractGrant is not null
+                ?await store.PrepareContractGrantAsync(account,before,nextCharacter,next,contractGrant,token)
                 :await store.PrepareGameplayChangeAsync(account,before,nextCharacter,next,token);
             try{return new("LocalCommerce",Prepared:new Prepared(write,account,before,nextCharacter,next,status,claims,mailId,
-                commerce is LocalSystemMailCommand?null:request,scene,refreshPets,openedBoxTemplate,giftAttachments,giftDebits,seriaPurchase,clock,catalog));}catch{write.Dispose();throw;}
+                commerce is LocalSystemMailCommand?null:request,scene,refreshPets,openedBoxTemplate,giftAttachments,giftRewards,giftDebits,seriaPurchase,clock,catalog));}catch{write.Dispose();throw;}
         }
         catch(LocalEntryLeaseException){return Failure(LocalCommerceStatus.LeaseLost);}
         catch(LocalEntryPersistenceException ex){return Failure(LocalCommerceStatus.PersistenceFailure,ex.Phase);}
@@ -459,7 +468,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         public CommandEffect Success {get;}
         public Prepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot beforeAccount,LocalAssetsSnapshot before,LocalCharacter plannedCharacter,
             LocalAssetsSnapshot planned,LocalCommerceStatus status,ImmutableArray<(long Mail,long Claim)> claims,long mailId,string? request,string scene,bool refreshPets,
-            uint openedBoxTemplate,ImmutableDictionary<uint,byte> giftAttachments,ImmutableArray<LocalAssetDebit> giftDebits,LocalSeriaExchangeProof? seria,Func<DateTimeOffset>? clock,ILocalCommerceCatalog catalog)
+            uint openedBoxTemplate,ImmutableDictionary<uint,byte> giftAttachments,ImmutableArray<LocalGiftBoxReward> giftRewards,ImmutableArray<LocalAssetDebit> giftDebits,LocalSeriaExchangeProof? seria,Func<DateTimeOffset>? clock,ILocalCommerceCatalog catalog)
         {
             _seria=seria;_clock=clock;
             _write=write;var account=write.ProposedAccount;var assets=write.ProposedAssets;
@@ -478,7 +487,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     RefreshAvatarCapacity=account.Selected!.Gameplay.SpecialAssets.AvatarExpansion!=beforeAccount.Selected!.Gameplay.SpecialAssets.AvatarExpansion,
                     RefreshNameTag=account.Selected!.Gameplay.NameTag!=beforeAccount.Selected!.Gameplay.NameTag,
                     PremiumChanged=account.Premium!=beforeAccount.Premium,
-                    OpenedBoxTemplate=openedBoxTemplate,GiftRewardAttachTypes=giftAttachments,
+                    OpenedBoxTemplate=openedBoxTemplate,GiftRewardAttachTypes=giftAttachments,GiftRewards=giftRewards,
                     GiftCoins=openedBoxTemplate!=0?checked((uint)Math.Max(0,assets.Coin-before.Coin)):0,
                     GiftGold=openedBoxTemplate!=0?checked((uint)Math.Max(0,assets.Gold-before.Gold)):0,
                     GiftSpecialGrants=openedBoxTemplate==0?[]:account.Selected!.Gameplay.SpecialAssets.Items
@@ -527,4 +536,45 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         if(!LocalAssetsRules.SameAccountFacts(expected,normalizedActual))throw new InvalidDataException("Prepared commerce changed unrelated account or character facts");
         LocalAssetsRules.Validate(actual,actualAccount);LocalMailboxRules.Validate(actualAccount.Selected.Gameplay.Mailbox);
     }
+
+    /// <summary>
+    /// 契约道具直接生效：开礼包后把主背包里的契约道具折算成账号到期时间并移出背包。
+    /// 参照90版premium.ActivateInventoryContracts的累加到到期时间+移除道具做法，
+    /// 这样不会因为重复开包而重复叠加，也不需要客户端再点一次"使用"。
+    /// </summary>
+    private static (LocalAssetsSnapshot Assets,LocalContractGrantProof? Proof) ActivateContracts(
+        LocalAssetsSnapshot before,LocalAssetsSnapshot next,ImmutableArray<LocalGiftBoxReward> rewards,DateTimeOffset now)
+    {
+        if(rewards.IsDefaultOrEmpty)return (next,null);
+        var pending=new Dictionary<uint,int>();
+        foreach(var reward in rewards)
+        {
+            if(reward.Wallet is not null||reward.Count==0||!LocalContractRegistry.TryGet(reward.TemplateId,out _))continue;
+            int count=(int)Math.Min((long)reward.Count,int.MaxValue);
+            pending[reward.TemplateId]=pending.TryGetValue(reward.TemplateId,out int seen)?checked(seen+count):count;
+        }
+        if(pending.Count==0)return (next,null);
+        var fresh=before.Items.Select(r=>r.InstanceId).ToHashSet();
+        var order=next.Items.Where(r=>r.Location==0&&pending.ContainsKey(r.Template.TemplateId))
+            .OrderBy(r=>fresh.Contains(r.InstanceId)?1:0).ThenBy(r=>r.Slot).ToArray();
+        var premium=next.Premium;int granted=0;
+        var removed=new HashSet<Guid>();var kept=new Dictionary<Guid,uint>();
+        foreach(var row in order)
+        {
+            if(!pending.TryGetValue(row.Template.TemplateId,out int need)||need<=0)continue;
+            if(!LocalContractRegistry.TryGet(row.Template.TemplateId,out var grant))continue;
+            int take=(int)Math.Min(need,(long)row.Count);
+            long seconds=checked((long)grant.Days*86400L*take);
+            if(seconds<=0||seconds>int.MaxValue)throw new InvalidDataException("Contract grant quantity exceeds the supported range");
+            premium=LocalPremiumRules.Grant(premium,grant.PremiumType,(int)seconds,now);
+            granted+=take;
+            if(need==take)pending.Remove(row.Template.TemplateId);else pending[row.Template.TemplateId]=need-take;
+            if(row.Count==(uint)take)removed.Add(row.InstanceId);else kept[row.InstanceId]=row.Count-(uint)take;
+        }
+        if(granted==0)return (next,null);
+        var items=next.Items.Where(r=>!removed.Contains(r.InstanceId))
+            .Select(r=>kept.TryGetValue(r.InstanceId,out uint left)?r with {Count=left}:r).ToImmutableArray();
+        return (next with {Items=items,Premium=premium},new LocalContractGrantProof(premium,granted));
+    }
+
 }

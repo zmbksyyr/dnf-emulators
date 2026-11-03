@@ -54,6 +54,24 @@ internal static partial class GranForestTests
             noireLayer.Replace("6517","6518",StringComparison.Ordinal),noireLayer+noireBase,noireBase,
             noireLayer.Replace("`[boss]`","`[dummy]` `[boss]`",StringComparison.Ordinal)})
             Check.Throws<InvalidDataException>(()=>Noire(bad));
+        // Quest3452 蘑菇庄园(156): the story start room carries two layered maps;
+        // both must be accepted as one noncombat scene.
+        const string mushroom="[basis level]\n57\n[maze info]\n[quest connection]\n0 3452 -1\n[size]\n2 5\n[greed]\n`BBBBBBBBBBBBBBBBBBBB`\n"
+            +"[map specification]\n`map` 0 4 70193 `boss` 1 4 70201 `layered` 0 4 70202 70351\n[/map specification]\n"
+            +"[start map]\n0 4\n[/start map]\n[boss map]\n1 4\n[/boss map]\n";
+        const string mushroomLayerA="[passive object]\n52800 1 0 0\n15208 2 0 0\n[/passive object]\n[NPC]\n1000 `[left]` 0 0 0\n[/NPC]\n";
+        const string mushroomLayerB="[passive object]\n839 1 0 0\n52800 2 0 0\n[/passive object]\n[NPC]\n1001 `[left]` 0 0 0\n[/NPC]\n";
+        LocalDungeonDefinition Mushroom(string a,string b)=>LocalDungeonCatalog.ParseDefinition(156,mushroom+mushroom,
+            id=>id==70202?a:id==70351?b:"",_=>true,1,true,_=>true)!;
+        var mushroomDefinition=Mushroom(mushroomLayerA,mushroomLayerB);
+        var mushroomLayer=mushroomDefinition.Start.CinematicLayer!;
+        Check.Equal(70202U,mushroomLayer.MapId);Check.True(mushroomLayer.Monsters.IsEmpty);
+        Check.True(mushroomLayer.PassiveObjectCodes.SequenceEqual(new uint[]{839,15208,52800}));
+        Check.Equal(2,mushroomLayer.NpcTemplates.Count);
+        Check.True(!mushroomDefinition.Start.MapAliases.Contains(70202)&&!mushroomDefinition.Start.MapAliases.Contains(70351));
+        Check.True(mushroomDefinition.ResourceHash!=Mushroom(mushroomLayerA+"\n",mushroomLayerB).ResourceHash);
+        Check.Throws<InvalidDataException>(()=>LocalDungeonCatalog.ParseDefinition(156,mushroom.Replace("70351","70349")+mushroom.Replace("70351","70349"),
+            id=>id==70202?mushroomLayerA:id==70351?mushroomLayerB:"",_=>true,1,true,_=>true));
         var start=definition.Start with {CinematicLayer=scene with {PassiveObjectCodes=[403]}};
         var guarded=definition with {Start=start,Rooms=[start,definition.Rooms[1]]};
         Guid owner=Guid.NewGuid();var allocation=new LocalDungeonActorSpace(owner).Reserve(owner,guarded);

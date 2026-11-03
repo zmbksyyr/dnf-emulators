@@ -7,7 +7,7 @@ param(
     [switch]$NonInteractive,
     [switch]$Library,
     [string]$WatchRunId = '',
-    [ValidateRange(5,300)][int]$ReadyTimeoutSeconds = 180
+    [ValidateRange(5,900)][int]$ReadyTimeoutSeconds = 900
 )
 $ErrorActionPreference = 'Stop'
 if (!$Root) { $Root = $PSScriptRoot }

@@ -157,10 +157,40 @@ public sealed partial class SqliteStateStore
         return true;
     }
 
-    private void SaveReceiptJson(SqliteConnection db,SqliteTransaction tx,long character,
+    // 副本回执（dungeon-death/room-clear/pickup/passive/settlement/free-card…）按局累积且
+    // 永不清理：单个角色回执曾涨到 33MB，超过 ReceiptJsonByteLimit 后每次读取都要完整
+    // 反序列化（服务端打满一个核心、客户端延迟）。保存时只保留最近 N 局的副本回执，
+    // 其它非副本回执（任务/商店/通讯等）全部保留。
+    private const int RetainedDungeonRuns=8;
+    // 只有历史回执确实过大（约 20k 条 / ≳30MB）才裁剪；日常小存档完全不受影响。
+    private const int ReceiptPruneThreshold=20000;
+    private static ImmutableDictionary<string,LocalRewardReceipt> PruneReceipts(ImmutableDictionary<string,LocalRewardReceipt> values)
+    {
+        if(values.Count<=ReceiptPruneThreshold)return values;
+        const string prefix="dungeon-";
+        var runs=new Dictionary<Guid,long>();
+        foreach(var (key,receipt) in values)
+            if(key.StartsWith(prefix,StringComparison.Ordinal)&&KeyRun(key) is {} run)
+                runs[run]=Math.Max(receipt.Revision,runs.GetValueOrDefault(run));
+        if(runs.Count<=RetainedDungeonRuns)return values;
+        var keep=runs.OrderByDescending(pair=>pair.Value).Take(RetainedDungeonRuns).Select(pair=>pair.Key).ToHashSet();
+        var builder=ImmutableDictionary.CreateBuilder<string,LocalRewardReceipt>();
+        foreach(var pair in values)
+            if(!pair.Key.StartsWith(prefix,StringComparison.Ordinal)||KeyRun(pair.Key) is not {} run||keep.Contains(run))
+                builder[pair.Key]=pair.Value;
+        return builder.ToImmutable();
+    }
+    private static Guid? KeyRun(string key)
+    {
+        foreach(string part in key.Split(':'))
+            if(Guid.TryParseExact(part,"N",out var run)&&run!=Guid.Empty)return run;
+        return null;
+    }    private void SaveReceiptJson(SqliteConnection db,SqliteTransaction tx,long character,
         ImmutableDictionary<string,LocalRewardReceipt> values,ReceiptJson? before,CancellationToken token)
     {
-        var write=WriteReceiptJson(values,before);
+        var pruned=PruneReceipts(values);
+        // 裁剪后不再是旧内容的超集：强制全量重写，避免增量追加把旧键留在磁盘上。
+        var write=WriteReceiptJson(pruned,ReferenceEquals(pruned,values)?before:null);
         if(write.Utf8 is null||TryWriteReceiptSuffix(db,tx,character,write,token))return;
         using var update=db.CreateCommand();update.Transaction=tx;
         string payload=write.PrefixLength.HasValue

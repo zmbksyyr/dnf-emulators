@@ -139,7 +139,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             "seek n meet npc"=>LocalQuestKind.SeekAndMeetNpc,"quest clear"=>LocalQuestKind.QuestClear,"reach the range"=>LocalQuestKind.ReachRange,
             "condition under clear"=>LocalQuestKind.ClearCondition,"look cinematic"=>LocalQuestKind.Cinematic,"question"=>LocalQuestKind.Question,"use item n meet npc"=>LocalQuestKind.UseItemAndMeetNpc,"custom multi condition" when LocalQuestDuelTraining.IsKnown(id)=>LocalQuestKind.DuelTraining,
             _=>throw new InvalidDataException("Quest objective has no migrated owner: "+type)};
-        var materials=ImmutableArray<LocalQuestItemRequirement>.Empty;var children=ImmutableArray<ushort>.Empty;
+        var materials=ImmutableArray<LocalQuestItemRequirement>.Empty;var children=ImmutableArray<ushort>.Empty;uint goldRequirement=0;
         LocalQuestTownCinematicTarget? cinematicTarget=null;byte questionChoices=0;
         switch(kind)
         {
@@ -175,8 +175,28 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                     throw new InvalidDataException("Hunt objective requires a native difficulty, positive monster codes and one to three bounded rows");break;
             case LocalQuestKind.Seeking: case LocalQuestKind.SeekAndMeetNpc:
                 int length=data.Length-(kind==LocalQuestKind.SeekAndMeetNpc?1:0);
-                if(kind==LocalQuestKind.Seeking&&subtype is not (-1 or 0) || kind==LocalQuestKind.SeekAndMeetNpc&&subtype!=-1 || length<2||length%2!=0||length/2>31||data.Any(n=>n<=0))throw new InvalidDataException("Invalid collection objective");
-                materials=Enumerable.Range(0,length/2).Select(i=>new LocalQuestItemRequirement((uint)data[i*2],(uint)data[i*2+1])).ToImmutableArray();break;
+                if(kind==LocalQuestKind.Seeking&&subtype is not (-1 or 0) || kind==LocalQuestKind.SeekAndMeetNpc&&subtype!=-1 || length<2||length%2!=0||length/2>32)throw new InvalidDataException("Invalid collection objective");
+                // Native slot-expansion collection quests (649/650/2636) declare the gold
+                // requirement as a template-0 row; every other row is an item template.
+                {
+                    var collection=ImmutableArray.CreateBuilder<LocalQuestItemRequirement>();
+                    for(int row=0;row<length/2;row++)
+                    {
+                        int template=data[row*2],count=data[row*2+1];
+                        if(count<=0)throw new InvalidDataException("Invalid collection objective");
+                        if(template==0)
+                        {
+                            if(goldRequirement!=0)throw new InvalidDataException("Duplicate quest gold requirement");
+                            goldRequirement=checked((uint)count);
+                            continue;
+                        }
+                        if(template<0)throw new InvalidDataException("Invalid collection objective");
+                        collection.Add(new LocalQuestItemRequirement((uint)template,(uint)count));
+                    }
+                    if(collection.Count==0&&goldRequirement==0)throw new InvalidDataException("Invalid collection objective");
+                    materials=collection.ToImmutable();
+                }
+                break;
             case LocalQuestKind.QuestClear: if(subtype!=2||data.Length>511||data.Any(n=>n is <=0 or >=30000)||data.Distinct().Count()!=data.Length)throw new InvalidDataException("Invalid quest-clear children");children=data.Select(n=>(ushort)n).ToImmutableArray();break;
             case LocalQuestKind.ReachRange:
                 if(subtype==0)
@@ -297,6 +317,17 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             else if(reward.Length==0&&grade=="achievement"&&kind==LocalQuestKind.Seeking&&chain==2
                 &&LocalGameplayResourceText.Integers(rewardText).SequenceEqual(new[]{0,0}))
             { /* Fifteen legacy awakening collections omit the type for an explicit empty item award. */ }
+            else if(reward=="slot expansion")
+            {
+                // Native equipment-slot unlock quests (support/magic stone/earring):
+                // materials are gold plus item stacks and the cleared quest itself is the
+                // durable unlock fact (LocalEquipmentSlotRules.UnlockMask). No item rows.
+                var rewardData=LocalGameplayResourceText.Integers(rewardText);
+                if(kind!=LocalQuestKind.Seeking||subtype!=-1||grade!="side"||rewardData.Length!=1
+                    ||rewardData[0] is <0 or >2||materials.IsEmpty||goldRequirement==0
+                    ||Tag("attribute") is not ("slot expansion" or "magic stone"))
+                    throw new InvalidDataException("Unsupported slot expansion reward shape");
+            }
             else if(reward.Length>0||rewardText.Length>0)throw new InvalidDataException("Unknown quest reward type is unsupported");
         }
         var selectionRows=ImmutableArray<LocalQuestRewardRow>.Empty;
@@ -312,7 +343,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             if(selectionRows.IsEmpty||selectionRows.Length>ushort.MaxValue)throw new InvalidDataException("Selectable quest reward rows are empty or exceed the wire index");
         }
         return new(id,kind,subtype,data,Hash(text),(byte)low,(byte)high,job,grow,awakening,grade,(ushort)parent,required,answers.ToImmutable(),collisions,targets,nonTargets,children,materials,rewards,award)
-            {FateIntroduction=fateIntroduction,GoldAward=goldAward,TpAward=tpAward,QuestionChoices=questionChoices,CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,DestinationRequirements=destinationRequirements,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,destinationDungeons,text),
+            {FateIntroduction=fateIntroduction,GoldAward=goldAward,GoldRequirement=goldRequirement,TpAward=tpAward,QuestionChoices=questionChoices,CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,DestinationRequirements=destinationRequirements,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,destinationDungeons,text),
                 AcceptItems=ParseAcceptanceItems(text,kind,materials),SelectionRewardRows=selectionRows,CascadeClear=Data("casecade clear").Select(IdValue).Distinct().ToImmutableArray(),SkillEffects=SkillEffects(text)};
     }
     private static ImmutableArray<LocalQuestItemRequirement> ParseAcceptanceItems(string text,LocalQuestKind kind,

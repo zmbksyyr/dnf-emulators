@@ -22,23 +22,46 @@ public static partial class LocalDungeonCombatRules
     public const string PassiveDropVersion="TrustedLocalClientPassiveObjectDropDeath/v2";
     public const string WidePassiveVersion="TrustedLocalClientQuest3205PassiveDeath/v2";
     public const string Quest3210PassiveVersion="TrustedLocalClientQuest3210PassiveDeath/v1";
-    public static string PassiveSourceVersion(uint code,bool nativeObject=false)=>nativeObject&&code<ushort.MaxValue?PassiveDropVersion:code switch {80458=>WidePassiveVersion,80456=>Quest3210PassiveVersion,_=>PassiveVersion};
+    // 水晶矿脉146 map53627 的仪式宽被动 80454 是任务3446 的唯一房间目标：它的移除
+    // 收据带独立来源版本，结算要等它推进完任务再合成（I-0145）。
+    public const string Quest3446PassiveVersion="TrustedLocalClientQuest3446PassiveDeath/v1";
+    public static string PassiveSourceVersion(uint code,bool nativeObject=false)=>nativeObject&&code<ushort.MaxValue?PassiveDropVersion:code switch {80458=>WidePassiveVersion,80456=>Quest3210PassiveVersion,80454=>Quest3446PassiveVersion,_=>PassiveVersion};
+    // U32 模板码的宽被动对象没有 U16 实例 actor，不能投影 N38 死亡通知（会把无关
+    // actor 删掉并让客户端断线）。Host 用它决定是否跳过 N38；109034854 是 I-0130
+    // 全蚀市场任务5947 的奴隶。
+    public static bool IsWidePassiveWire(LocalDungeonCombatOutcome outcome)
+        =>outcome.PassiveObjectCode is {} code
+            &&(code>=ushort.MaxValue||code is 80458 or 80456 or 69268 or 80454)
+            &&outcome.ProvenanceVersion==PassiveSourceVersion(code);
+    // I-0052 109001851 poison bog destroy-3 wide passive -> quest3425
+    // I-0062 80454 crystal vein purification altar -> quest3446
+    // I-0096 109000551 spirit spring A -> quest3682 (child of 3627, see WidePassiveParentQuest)
+    // I-0130 109034854 全蚀市场 slaves (10 saves, maps 292105331..292105339) -> quest5947
     public static ushort WidePassiveQuest(uint code,uint dungeon,uint map)=>(code,dungeon,map) switch
         {(80458,25,53493)=>3205,(80456,27,53508)=>3210,(69268,152,70092)=>3258,
-            // 时空之门516 maze2 map91734(精灵之泉A)的宽被动109000551：任务3627首子
-            // 3682(hunt enemy kind3)要求摧毁它；该迷宫QuestConnections只登记父任务3627。
-            (109000551,516,91734)=>3682,_=>0};
+         (109001851,61,76331)=>3425,(80454,146,53627)=>3446,(109000551,516,91734)=>3682,
+         (109034854,291100293,_)=>5947,(109022849,291100308,_)=>5964,_=>0};
+    // Some wide passthrough objectives live on a subtype-2 parent's child. The maze only
+    // declares the parent in QuestConnections, so the gate has to accept that hop too.
+    public static ushort WidePassiveParentQuest(uint quest)=>quest switch {3682=>3627,_=>(ushort)0};
     // The altar's native death follows the last monster and settlement entry.
     // This exception records only its task fact; combat and settlement stay frozen.
     public static bool IsSettlementAltar(LocalDungeonState run,LocalDungeonRoom room,uint code)
         =>code==69268&&SupportedWidePassive(run,room,code);
     public static bool SupportedWidePassive(LocalDungeonState run,LocalDungeonRoom room,uint code)
-        =>run.Definition is {} definition&&WidePassiveQuest(code,definition.Id,room.MapId) is >0 and var quest
-            &&(definition.QuestConnections.Contains(quest)||quest==3682&&definition.QuestConnections.Contains((ushort)3627));
+    {
+        if(run.Definition is not {} definition)return false;
+        ushort quest=WidePassiveQuest(code,definition.Id,room.MapId);
+        if(quest==0)return false;
+        if(definition.QuestConnections.Contains(quest))return true;
+        ushort parent=WidePassiveParentQuest(quest);
+        return parent!=0&&definition.QuestConnections.Contains(parent);
+    }
     public static string PassiveKey(LocalDungeonState run,LocalDungeonRoom room,uint code)=>
         $"dungeon-passive-death:{run.RunId:N}:{run.Definition!.MazeIndex}:{room.X}:{room.Y}:{code}";
     public static bool PassiveBodyMatches(LocalDungeonDeathCommand report)=>BodyMatches(report)
-        &&(report.ActorKey is >0 and <ushort.MaxValue or 80458 or 80456 or 69268 or 109000551)&&report.ReportedOwnerKey==ushort.MaxValue
+        &&(report.ActorKey is >0 and <ushort.MaxValue or 80458 or 80456 or 69268
+            or 109001851 or 80454 or 109000551 or 109034854 or 109022849)&&report.ReportedOwnerKey==ushort.MaxValue
         &&report.CompleteBody.Length==74&&report.CompleteBody[30]==0
         &&report.CompleteBody.AsSpan(6,24).IndexOfAnyExcept((byte)0)<0;
     public static bool UniquePassive(LocalDungeonState run,LocalDungeonRoom room,uint code)
@@ -62,9 +85,15 @@ public static partial class LocalDungeonCombatRules
     public static LocalDungeonCombatOutcome? ReadCommittedPassiveDeath(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
         LocalDungeonState run,LocalDungeonRoom room,uint code)
     {
-        string key=PassiveKey(run,room,code);
-        if(!assets.Receipts.TryGetValue(key,out var receipt))return null;
-        if(!run.Current(account)||!assets.Current(account)||run.RunId==Guid.Empty||!UniquePassive(run,room,code)
+        bool repeated=RepeatedQuestPassive(run,room,code);
+        string baseKey=PassiveKey(run,room,code);
+        // 同码多实例（3519 根特外围铁笼、3455 蚂蚁窝）每次放置各自提交一条事件，
+        // 收据 key 带实例摘要后缀；读取时按前缀匹配到那一条。
+        string? key=repeated
+            ?assets.Receipts.Keys.FirstOrDefault(saved=>saved.StartsWith(baseKey+":",StringComparison.Ordinal))
+            :baseKey;
+        if(key is null||!assets.Receipts.TryGetValue(key,out var receipt))return null;
+        if(!run.Current(account)||!assets.Current(account)||run.RunId==Guid.Empty||!UniquePassive(run,room,code)&&!repeated
             ||!run.DeadPassiveObjects.Contains((room.X,room.Y,code))||receipt.Key!=key
             ||receipt.Revision<=0||receipt.Revision>assets.Revision||receipt.Grants.IsDefault)
             throw new InvalidDataException("Committed passive object qualification is invalid");
@@ -114,22 +143,36 @@ internal static class LocalDungeonPassiveCombat
         LocalDungeonState run,LocalDungeonRoom room,CancellationToken token,Func<uint,LocalItemTemplate?>? questItems=null,
         bool enableServerQuestDropRolls=true,ILocalDungeonObjectDropCatalog? objectDrops=null)
     {
+        bool duplicateHunt=room.PassiveObjectCodes.Count(code=>code==report.ActorKey)>1
+            &&LocalQuestsRules.IsActiveHuntPassiveTarget(account,quests,run,report.ActorKey);
+        // U32 宽被动任务目标（5947 全蚀市场奴隶）同一房间可能有多个放置：仍要求宽被动
+        // 白名单与冻结房间，但不再强制唯一；重复放置走带正文摘要的独立收据逐只计数。
         if(report.ActorKey>=ushort.MaxValue&&(!LocalDungeonCombatRules.SupportedWidePassive(run,room,report.ActorKey)
-            ||room.PassiveObjectCodes.Count(code=>code==report.ActorKey)!=1))
+            ||room.PassiveObjectCodes.Count(code=>code==report.ActorKey)!=1&&!duplicateHunt))
             return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Rejected,account,assets,run,
                 Reason:"Wide passive object has no supported unique scene source"));
-        if(room.PassiveObjectCodes.Count(code=>code==report.ActorKey)>1)
+        if(room.PassiveObjectCodes.Count(code=>code==report.ActorKey)>1&&!duplicateHunt)
             return await LocalDungeonPassiveQuestDrops.ExecuteAsync(store,quests,report,account,assets,run,room,token,questItems,
                 enableServerQuestDropRolls);
         ushort actor=report.ActorKey<ushort.MaxValue?(ushort)report.ActorKey:(ushort)0;
         CommandEffect Reject(string reason)=>new("LocalDungeonCombat",new LocalDungeonCombatOutcome(
             LocalDungeonCombatStatus.Rejected,account,assets,run,actor,Reason:reason)
             {ProvenanceVersion=LocalDungeonCombatRules.PassiveVersion});
-        if(!LocalDungeonCombatRules.PassiveBodyMatches(report)||!LocalDungeonCombatRules.UniquePassive(run,room,report.ActorKey)
+        // 同码多实例的任务目标（如 3455 蚂蚁窝两个 18568）用重复行形状校验，
+        // 仍然要求冻结房间完全一致；其它重复实例继续走房间模板掉落路径。
+        bool frozenUnique=duplicateHunt?LocalDungeonCombatRules.RepeatedQuestPassive(run,room,report.ActorKey)
+            :LocalDungeonCombatRules.UniquePassive(run,room,report.ActorKey);
+        if(!LocalDungeonCombatRules.PassiveBodyMatches(report)||!frozenUnique
             ||run.Definition!.ResourceHash.Length!=64||!run.Definition.ResourceHash.All(Uri.IsHexDigit))
             return Reject("Passive identity, attribution or frozen room provenance is invalid");
         assets=await store.ReadAssetsAsync(account,token);
-        string key=LocalDungeonCombatRules.PassiveKey(run,room,report.ActorKey);
+        string baseKey=LocalDungeonCombatRules.PassiveKey(run,room,report.ActorKey);
+        int placements=room.PassiveObjectCodes.Count(code=>code==report.ActorKey);
+        // 同码多实例（3519 铁笼、3455 蚂蚁窝）在 actor 码上无法区分，但原生报告正文
+        // 带唯一实例尾巴；用它的摘要做 key 后缀，让每个放置各提交一条持久事件。
+        string key=duplicateHunt
+            ?baseKey+":"+Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(report.CompleteBody.AsSpan()))
+            :baseKey;
         if(assets.Receipts.TryGetValue(key,out var prior))
         {
             try
@@ -142,8 +185,11 @@ internal static class LocalDungeonPassiveCombat
             }
             catch(InvalidDataException error){return Reject(error.Message);}
         }
-        if(run.DungeonCleared&&!LocalDungeonCombatRules.IsSettlementAltar(run,room,report.ActorKey)
-            ||run.DeadPassiveObjects.Contains((room.X,room.Y,report.ActorKey)))
+        // 同码多实例按房间放置数封顶：每个放置一条收据，到顶即视为消耗完。
+        bool consumed=duplicateHunt
+            ?assets.Receipts.Keys.Count(saved=>saved.StartsWith(baseKey+":",StringComparison.Ordinal))>=placements
+            :run.DeadPassiveObjects.Contains((room.X,room.Y,report.ActorKey));
+        if(run.DungeonCleared&&!LocalDungeonCombatRules.IsSettlementAltar(run,room,report.ActorKey)||consumed)
             return Reject("The passive event is already consumed or the run is complete");
         var character=account.Selected!;
         bool nativeObject=objectDrops?.SupportsObject(run,room,report.ActorKey)==true;
@@ -157,7 +203,8 @@ internal static class LocalDungeonPassiveCombat
             var quest=quests.Get(id);
             if(quest is not {Kind:LocalQuestKind.HuntEnemy}||quest.UnsupportedReason is not null
                 ||!quest.DestinationDungeons.Contains(checked((int)run.Definition.Id)))continue;
-            bool standalone=LocalQuestsRules.IsStandalonePassiveObjective(quest)&&run.Definition.QuestConnections.Contains(quest.Id);
+            bool standalone=(LocalQuestsRules.IsStandalonePassiveObjective(quest)||LocalQuestsRules.IsDungeonStandaloneHuntPassive(quest))
+                &&run.Definition.QuestConnections.Contains(quest.Id);
             var parent=quest.Parent==0?null:quests.Get(quest.Parent);
             if(!standalone&&(parent is not {Kind:LocalQuestKind.QuestClear,Subtype:2}
                 ||!run.Definition.QuestConnections.Contains(quest.Parent)||!parent.Children.Contains(id)

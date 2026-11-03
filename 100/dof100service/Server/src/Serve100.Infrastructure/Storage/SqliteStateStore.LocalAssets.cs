@@ -136,6 +136,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,nextCharacter,next,null,token);
+    public async ValueTask<IPreparedLocalAssetsWrite> PrepareContractGrantAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,LocalContractGrantProof proof,CancellationToken token)
+        =>await PrepareGameplayChangeCore(expected,before,nextCharacter,next,null,token,contractGrant:proof);
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarCloneMoveAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAvatarCloneMovePlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,before,null,token,cloneMove:plan);
@@ -222,7 +225,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         LocalAvatarCompoundPlan? compound=null,LocalAbsoluteAvatarPlan? absoluteCompound=null,LocalUniqueAvatarPlan? uniqueAvatar=null,
         LocalAvatarDrillPlan? drill=null,LocalAvatarConversionPlan? conversion=null,LocalAvatarDisassemblyPlan? avatarDisassembly=null,LocalEmblemCompoundPlan? emblemCompound=null,LocalAuraSkinPlan? auraSkin=null,
         LocalQualityBoxPlan? qualityBox=null,LocalContainerCouponPlan? containerCoupon=null,LocalCargoStageGiftPlan? cargoStageGift=null,LocalSeriaExchangeProof? seriaPurchase=null,ILocalCommerceCatalog? seriaCatalog=null,LocalNpcPurchaseProof? npcPurchase=null,ILocalCommerceCatalog? npcCatalog=null,LocalAvatarCloneMovePlan? cloneMove=null,LocalAccountCargoGoldCommand? accountCargoGold=null,
-        LocalEmblemPlan? emblem=null,LocalEquipmentEmblemPlan? equipmentEmblem=null,LocalEquipmentSocketPlan? equipmentSocket=null,LocalTutorialCompletionPlan? tutorial=null)
+        LocalEmblemPlan? emblem=null,LocalEquipmentEmblemPlan? equipmentEmblem=null,LocalEquipmentSocketPlan? equipmentSocket=null,
+        LocalContractGrantProof? contractGrant=null,LocalTutorialCompletionPlan? tutorial=null)
     {
         LocalAssetsRules.Validate(before,expected);
         if(tutorial is not null)LocalTutorialRules.Validate(expected,before,tutorial);
@@ -311,7 +315,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         if(equipmentEmblem is not null)socketedItems=LocalEquipmentEmblemRules.SocketedItems(equipmentEmblem);
         if(equipmentSocket is not null)socketedItems=(socketedItems??ImmutableHashSet<Guid>.Empty).Union(LocalEquipmentSocketRules.SocketedItems(equipmentSocket));
         LocalAssetsRules.ValidateGameplayPlan(expected,before,verifiedCharacter,verifiedAssets,repairCatalog,craftCatalog,craftTemplates,freePurchase,freeCatalog,freeTemplates,seriaPurchase,seriaCatalog,npcPurchase,npcCatalog,
-            emblem is null?null:LocalEmblemRules.SocketedAvatars(emblem),socketedItems);
+            emblem is null?null:LocalEmblemRules.SocketedAvatars(emblem),socketedItems,contractGrant);
         LocalAssetCarryingRules.ValidateTransition(expected,before,next,nextCharacter);
         if(playerMail is not null)LocalPlayerMailValidation.ValidatePlan(expected,before,playerMail);
         if(battlePassCombat is not null)_=battlePassCombat.Events(expected,before,next);

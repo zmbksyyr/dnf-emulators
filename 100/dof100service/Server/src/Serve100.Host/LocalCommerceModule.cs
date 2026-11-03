@@ -70,7 +70,7 @@ public static class LocalCommerceModule
     }
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
-        foreach(ushort opcode in new ushort[]{18,21,22,23,26,64,95,96,134,160,305,306,307,308,393,510})
+        foreach(ushort opcode in new ushort[]{18,21,22,23,26,64,95,96,134,160,217,305,306,307,308,393,510})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode));
     }
     private sealed class Handler(ushort opcode) : IFrameHandler
@@ -210,19 +210,53 @@ public static class LocalCommerceModule
             }
             ValueTask GiftResult(ushort sourceSlot)
             {
-                var ordinary=outcome.Grants.Select(grant=>
+                List<LocalSelectionBoxReward> all;
+                if(!outcome.GiftRewards.IsDefaultOrEmpty)
                 {
-                    var item=LocalItemRules.All(assets).Single(r=>r.InstanceId==grant.InstanceId);
-                    return new LocalSelectionBoxReward(grant.TemplateId,item.Template.Kind==LocalItemKind.Stackable?grant.Granted:item.Attributes.QualitySeed,
-                        outcome.GiftRewardAttachTypes[grant.TemplateId]);
-                });
-                var special=outcome.GiftSpecialGrants.Select(row=>new LocalSelectionBoxReward(row.Template.TemplateId,
-                    row.Template.Kind==LocalSpecialItemKind.Avatar?1:row.Pet?.NativeSerial??row.Attributes.QualitySeed,
-                    outcome.GiftRewardAttachTypes[row.Template.TemplateId]));
-                var wallet=new List<LocalSelectionBoxReward>();
-                if(outcome.GiftGold>0)wallet.Add(new(0,outcome.GiftGold,0));
-                if(outcome.GiftCoins>0)wallet.Add(new(1,outcome.GiftCoins,0));
-                return Ack(LocalCommercePackets.SelectionBoxOpened(outcome.OpenedBoxTemplate,sourceSlot,ordinary.Concat(special).Concat(wallet).ToArray()));
+                    // 以实际抽到的奖励为准。背包差异反推会漏掉帐号共同库存/共享材料的合并行
+                    // （那些行不在Location==0），导致回包缺项或为空、客户端断线。
+                    var grantedById=new Dictionary<uint,LocalAssetGrantResult>();
+                    foreach(var g in outcome.Grants)grantedById.TryAdd(g.TemplateId,g);
+                    var specialById=new Dictionary<uint,LocalSpecialAsset>();
+                    foreach(var s in outcome.GiftSpecialGrants)specialById.TryAdd(s.Template.TemplateId,s);
+                    all=new List<LocalSelectionBoxReward>();
+                    foreach(var r in outcome.GiftRewards)
+                    {
+                        if(r.Wallet is {} w)
+                        {
+                            if(w.Gold>0)all.Add(new(0,(uint)w.Gold,0));
+                            if(w.Coin>0)all.Add(new(1,(uint)w.Coin,0));
+                            continue;
+                        }
+                        byte attach=outcome.GiftRewardAttachTypes.GetValueOrDefault(r.TemplateId,r.AttachType);
+                        uint quantity;
+                        if(r.SpecialProduct is {} sp)
+                            quantity=sp.Template.Kind==LocalSpecialItemKind.Avatar?1u:
+                                specialById.TryGetValue(r.TemplateId,out var sa)?sa.Pet?.NativeSerial??sa.Attributes.QualitySeed:0u;
+                        else if(r.Template is {Kind:LocalItemKind.Stackable})
+                            quantity=r.Count;
+                        else
+                            quantity=grantedById.TryGetValue(r.TemplateId,out var g)?g.Granted:r.Count;
+                        all.Add(new(r.TemplateId,quantity,attach));
+                    }
+                }
+                else
+                {
+                    var ordinary=outcome.Grants.Select(grant=>
+                    {
+                        var item=LocalItemRules.All(assets).Single(r=>r.InstanceId==grant.InstanceId);
+                        return new LocalSelectionBoxReward(grant.TemplateId,item.Template.Kind==LocalItemKind.Stackable?grant.Granted:item.Attributes.QualitySeed,
+                            outcome.GiftRewardAttachTypes[grant.TemplateId]);
+                    });
+                    var special=outcome.GiftSpecialGrants.Select(row=>new LocalSelectionBoxReward(row.Template.TemplateId,
+                        row.Template.Kind==LocalSpecialItemKind.Avatar?1:row.Pet?.NativeSerial??row.Attributes.QualitySeed,
+                        outcome.GiftRewardAttachTypes[row.Template.TemplateId]));
+                    var wallet=new List<LocalSelectionBoxReward>();
+                    if(outcome.GiftGold>0)wallet.Add(new(0,outcome.GiftGold,0));
+                    if(outcome.GiftCoins>0)wallet.Add(new(1,outcome.GiftCoins,0));
+                    all=ordinary.Concat(special).Concat(wallet).ToList();
+                }
+                return Ack(LocalCommercePackets.SelectionBoxOpened(outcome.OpenedBoxTemplate,sourceSlot,all.ToArray()));
             }
             async ValueTask GiftBags()
             {
@@ -275,6 +309,11 @@ public static class LocalCommerceModule
                         ?new LocalSkillMaterialConsumeCommand(packet.Sequence,discard.List,discard.Context,discard.State,rows)
                         :new LocalInventoryDiscardCommand(packet.Sequence,discard.List,discard.Context,discard.State,rows);
                 case 23:var repair=LocalEquipmentRepairPackets.Read(packet.Body);return new LocalEquipmentRepairCommand(packet.Sequence,repair.List,repair.Slot,repair.Npc,repair.Mode,repair.Quick);
+                // 本版客户端修理机/一键修理入口发送217（body 3字节，实测 01 27 00）。
+                // 该入口语义为全部修理：沿用同一修理事务、目录资格与耐久/金币校验，
+                // NPC 资格仍由 LocalEquipmentRepairRules.Plan 的 RequireRepair 从可视
+                // 修理NPC目录判定，因此所有具备修理功能的NPC/场所共用这一条入口。
+                case 217:LocalEquipmentRepairPackets.ReadAll(packet.Body);return new LocalEquipmentRepairCommand(packet.Sequence,0,ushort.MaxValue,ushort.MaxValue,0,0);
                 case 393:var unseal=LocalMagicSealPackets.ReadUnseal(packet.Body);return new LocalMagicSealCommand(packet.Sequence,unseal.EquipmentSlot,unseal.ScrollSlot);
                 case 160:var selected=LocalCommercePackets.ReadGiftBoxUse(packet.Body);return new LocalCashPackageOpenCommand(packet.Sequence,selected.Slot)
                     {RequestOpcode=160,Category=selected.Category,Subcategory=selected.Subcategory,RandomRequest=selected.Random,

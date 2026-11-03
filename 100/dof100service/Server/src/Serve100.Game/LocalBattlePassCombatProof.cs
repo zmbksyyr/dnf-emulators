@@ -53,7 +53,9 @@ public sealed record LocalBattlePassCombatProof(LocalDungeonState BeforeRun,Loca
         var definition=BeforeRun.Definition!;
         bool dungeonClear=!BeforeRun.DungeonCleared&&roomClear&&Room.X==definition.BossX&&Room.Y==definition.BossY
             &&(definition.Tournament is not null?LocalTournamentRules.Completed(NextRun)
-                :Room.Monsters.Select((m,i)=>(m,i)).Any(row=>row.m.Type==3&&NextRun.DeadActors.Contains(checked((ushort)(first+row.i)))));
+                // 必须与战斗提交用同一套通关依据，否则假 Boss 75100 这类场景
+                // 两边算出不同的 DungeonCleared，校验抛异常会直接打断连接。
+                :LocalDungeonCombatRules.DungeonClearEvidence(NextRun,Room,cinematic:false));
         if(result.RoomCleared!=roomClear||result.DungeonCleared!=dungeonClear||NextRun.DungeonCleared!=(BeforeRun.DungeonCleared||dungeonClear)
             ||!NextRun.ClearedRooms.SetEquals(roomClear?BeforeRun.ClearedRooms.Add((Room.X,Room.Y)):BeforeRun.ClearedRooms))
             throw new InvalidDataException("Battle Pass combat clear fact differs from the accepted run transition");

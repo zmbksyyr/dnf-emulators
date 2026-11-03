@@ -29,6 +29,36 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Dungeon equipment movement allows living loaded combat while preserving loading recovery and cargo restrictions",ClearedEquipmentGates);
         yield return("Dungeon combat and cleared equipment TCP wear unequip occupied swap replay SQL rollback and cold reload preserve receipts",ClearedEquipmentTcp);
         yield return("Dungeon equipment TCP retains actor and scene across swap unequip replay and adjacent room loading",EquipmentRoomTcp);
+        yield return("Dungeon 85 counter attack fleeing soldiers commit uncredited script removal",CounterAttackFleeCleanup);
+        yield return("Dungeon 141 dummy-only boss room self-dependent reason7 cleanup reaches settlement",DummyOnlyBossRoomCleanup);
+        yield return("Dungeon 92 haze city ending movie boss counts as boss-room cleanup",HazeCityEndingMovieBossCleanup);
+        yield return("Dungeon self-inflicted death of a known bomb template cleans its own room",SelfInflictedDeathCleanup);
+        yield return("Dungeon client local helper final blow keeps the player statistics alive",PlayerAssistedKillReport);
+        yield return("Dungeon 3190 palace of load ending movie boss counts as boss-room cleanup",PalaceOfLoadEndingBossCleanup);
+        yield return("Dungeon fake boss and scripted all-Type0 boss rooms clear without a Type3 spawn",DungeonClearEvidenceRules);
+        yield return("Dungeon clear fake boss 75100 counts its committed kill as the clear and accepts its victim confirmation",DungeonClearFakeBoss);
+        yield return("Dungeon clear placeholder boss rooms settle through their committed dummy kill",DungeonClearPlaceholderBoss);
+        yield return("Dungeon clear placeholder boss with ordinary adds still counts as its committed dummy kill",DungeonClearPlaceholderMixed);
+        yield return("Dungeon empty boss room after earlier deaths still synthesizes its actor0 confirmation",DungeonClearEmptyBossAfterEarlierDeaths);
+        yield return("Dungeon single Type0 scripted boss marker counts as its committed clear",DungeonClearScriptedBossMarker);
+        yield return("Dungeon 312 lone Type3 boss killed by script accepts zero-row reason7 and settles",DungeonScriptedBossKill);
+        yield return("Dungeon 291100308 dark city cinematic Type3 boss accepts zero-row reason7 and settles",DungeonDarkCityCinematicBoss);
+        yield return("Dungeon 291100317 royal casino cinematic Type3 boss accepts zero-row reason7 and settles",DungeonRoyalCasinoScriptedBoss);
+        yield return("Dungeon 100002481 chaos throne final boss accepts its bound zero-row reason7 and settles",DungeonChaosThroneScriptedBoss);
+        yield return("Dungeon all-nonblocking dummy boss room settles through its own committed receipt",DungeonNonBlockingDummyBossSettlement);
+        yield return("Dungeon 291100373 SniffK story removal clears the non-boss room",DungeonSniffKStoryRemoval);
+        yield return("Dungeon 291100373 second story room removals clear before the boss door",DungeonSniffKSecondStoryRoom);
+        yield return("Dungeon 9610 arena ending dummy is non-blocking so the boss kill clears the run",DungeonArenaEndingDummyNonBlocking);
+        yield return("Dungeon cinema layer map satisfies the arena clear-map objective",DungeonArenaCinematicLayerAdvancesClearMap);
+        yield return("Dungeon 291100420 scripted AIC boss removal clears and settles",DungeonScriptedAicBoss);
+        yield return("Dungeon 291100421 scripted palace boss removal clears and settles",DungeonScriptedPalaceBoss);
+        yield return("Dungeon 291100423 story arc cleanup reopens the room and ignores companion removals",DungeonStoryArcCleanupAndCompanion);
+        yield return("Dungeon 291100434 scripted oculus boss removal clears and settles",DungeonScriptedOculusBoss);
+        yield return("Dungeon 100000326 scripted moving boss cleanup reopens the room",DungeonSkyCastleScriptedCleanup);
+        yield return("Dungeon 5114 transformed first-phase boss removal satisfies dummy cleanup and settles",DungeonTransformedBossRemoval);
+        yield return("Dungeon scripted empty boss room settles through a synthesized actor0 confirmation",ScriptedClearSettlement);
+        yield return("Dungeon crystal vein146 scripted clear settles through the synthesized actor0 confirmation",CrystalVein146ScriptedClear);
+        yield return("Dungeon 236 Anton upper Type0 body script removal clears once the boss receipt exists",AntonTowerUpperCleanup);
         foreach(var test in CardTimeoutCases())yield return test;
         yield return("Wisdom story battle layer terminal quest proof rollback replay settlement and return",WisdomStorySynthetic);
         yield return("Wisdom story deferred layer rollback stale request and room return",()=>WisdomStorySynthetic(true));
@@ -136,7 +166,7 @@ internal static partial class LocalDungeonSettlementTests
         }
     }
     private static async Task<Fixture> Seed(string name,LocalDungeonRoom? room=null,ulong initialExperience=0,
-        ILocalQuestCatalog? quests=null,Guid? owner=null,CancellationToken token=default,ILocalAssetCarryPolicy? carryPolicy=null)
+        ILocalQuestCatalog? quests=null,Guid? owner=null,CancellationToken token=default,ILocalAssetCarryPolicy? carryPolicy=null,uint dungeonId=3)
     {
         string path=System.IO.Path.Combine(Program.Work,"settlement-"+name+"-"+Guid.NewGuid().ToString("N")+".sqlite");
         var store=new SqliteStateStore(path,carryPolicy);await store.InitializeLocalEntryAsync(token);LocalAccountSnapshot account;
@@ -153,8 +183,8 @@ internal static partial class LocalDungeonSettlementTests
         {db.Open();using var command=db.CreateCommand();command.CommandText="UPDATE local_entry_characters SET coin=0";command.ExecuteNonQuery();}
         using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters[0]},false,token)){write.Commit();account=write.Proposed;}
         room??=new LocalDungeonRoom(0,0,901,[new(11,1,0),new(12,1,3)]);
-        var definition=new LocalDungeonDefinition(3,1,0,0,0,room){ResourceHash=new('A',64),ExperienceMultiplier=1};
-        var run=new LocalDungeonState(account.OwnerGuid,account.Epoch,account.Selected!.Id,LocalDungeonPhase.Ready,2,[3],definition,123)
+        var definition=new LocalDungeonDefinition(dungeonId,1,0,0,0,room){ResourceHash=new('A',64),ExperienceMultiplier=1};
+        var run=new LocalDungeonState(account.OwnerGuid,account.Epoch,account.Selected!.Id,LocalDungeonPhase.Ready,2,[dungeonId],definition,123)
             {RunId=Guid.NewGuid(),Room=room,RewardLevel=1,StartedAtTimestamp=Stopwatch.GetTimestamp(),Visited=ImmutableHashSet.Create(((byte)0,(byte)0)),InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
         return new(){Path=path,Store=store,Account=account,Assets=await store.ReadAssetsAsync(account,token),Run=run,Quests=quests};
     }

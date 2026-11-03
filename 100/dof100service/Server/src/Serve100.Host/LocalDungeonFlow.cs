@@ -42,7 +42,7 @@ internal static class LocalDungeonFlow
         switch(outcome.Result)
         {
             case LocalDungeonStatus.SceneControl:
-                await Notice(170,LocalDungeonPackets.SceneControl(actor.Id,outcome.SceneControlState));break;
+                await Notice(170,LocalDungeonPackets.SceneControl(actor.Id,outcome.SceneControlState,outcome.SceneControlKind));break;
             case LocalDungeonStatus.SelectorAcknowledged:
                 await Reply(15,LocalEntryPackets.Ack());
                 if(outcome.RequiredEntryTickets>0)await MissingWisdomTickets();break;

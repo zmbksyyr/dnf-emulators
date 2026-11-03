@@ -66,6 +66,7 @@ internal sealed class LocalMainlineDungeonCatalog
     {
         var selected=Get(gate,id,character,hint,eligible);
         if(selected is null)return null;
+        if(id==233&&hint==3778&&difficulty==0)return selected;
         // A quest maze keeps its own fixed difficulty and cannot fall back to
         // an ordinary maze merely because a requested difficulty differs.
         if(selected.SelectableDifficulties.IsEmpty)return selected.Difficulty==difficulty?selected:null;
@@ -124,10 +125,17 @@ internal sealed class LocalMainlineDungeonCatalog
         IncludeMissionCollectionSources(worldTexts,quests,mainline,mainlineQuests);
         mainline.ExceptWith(legacy);
         if(mainline.Count==0)return new(quests,ImmutableDictionary<int,ImmutableArray<LocalDungeonCatalog.SelectorRow>>.Empty,[],[],ImmutableDictionary<(uint,ushort),string>.Empty);
+        // Native [is clear quest] selector rows are the region's post-clear repeatable loop
+        // dungeons (Abnoba 7147 精灵之森 unlocks after epic 3440 is cleared). Include them
+        // only for worlds that already own a mainline destination so unrelated hidden
+        // dungeons stay outside this admission catalog.
+        var optionalLoop=ExpandClearedLoopDungeons(worldTexts,mainline,mainlineQuests,legacy,
+            id=>dungeons.Entries.TryGetValue(id,out string? path)?path:null);
         return Parse(worldTexts,mainline,mainlineQuests,quests,
             id=>dungeons.Entries.TryGetValue(id,out string? path)?resources.ReadText(path,Budget):throw new InvalidDataException("Mainline dungeon index entry is missing"),
             id=>maps.Entries.TryGetValue(id,out string? path)?resources.ReadDungeonMapText(path,Budget):throw new InvalidDataException("Mainline map index entry is missing: "+id),
-            id=>monsters.Entries.ContainsKey(id),id=>aics.Entries.ContainsKey(id));
+            id=>monsters.Entries.ContainsKey(id),id=>aics.Entries.ContainsKey(id),
+            new LocalMonsterObjectTypes(resources,monsters.Entries).Lookup,optionalLoop);
     }
     internal static void IncludeWisdomIntroduction(ILocalQuestCatalog quests,ISet<uint> destinations,ISet<ushort> connections)
     {
@@ -177,7 +185,8 @@ internal sealed class LocalMainlineDungeonCatalog
         }
     }
     internal static LocalMainlineDungeonCatalog Parse(IReadOnlyDictionary<int,string> worlds,IEnumerable<uint> ids,
-        IReadOnlySet<ushort> mainlineQuests,ILocalQuestCatalog quests,Func<uint,string> readDungeon,Func<uint,string> readMap,Func<uint,bool> knownMonster,Func<uint,bool>? knownAic=null)
+        IReadOnlySet<ushort> mainlineQuests,ILocalQuestCatalog quests,Func<uint,string> readDungeon,Func<uint,string> readMap,Func<uint,bool> knownMonster,Func<uint,bool>? knownAic=null,
+        Func<uint,string?>? objectTypes=null,IReadOnlySet<uint>? optionalLoop=null)
     {
         var wanted=ids.ToHashSet();var gates=ImmutableDictionary.CreateBuilder<int,ImmutableArray<LocalDungeonCatalog.SelectorRow>>();
         var issues=ImmutableArray.CreateBuilder<LocalDungeonResourceIssue>();
@@ -198,7 +207,7 @@ internal sealed class LocalMainlineDungeonCatalog
         foreach(uint id in gates.Values.SelectMany(rows=>rows).Select(row=>row.Dungeon).Distinct().Order())
         {
             string text;
-            try{text=readDungeon(id);}catch(InvalidDataException e){issues.Add(new(id,-1,e.Message));continue;}
+            try{text=readDungeon(id);}catch(InvalidDataException e){if(optionalLoop?.Contains(id)!=true)issues.Add(new(id,-1,e.Message));continue;}
             var mazes=Regex.Split(text,@"(?im)^\[maze info\]\s*$").Skip(1).ToArray();bool ordinary=false;
             for(int maze=0;maze<mazes.Length;maze++)
             {
@@ -210,7 +219,7 @@ internal sealed class LocalMainlineDungeonCatalog
                 {
                     foreach(ushort q in linked)if(quests.Get(q) is not {} task||task.UnsupportedReason is not null)
                         throw new InvalidDataException("Quest"+q+": "+(quests.Get(q)?.UnsupportedReason??"quest is unprepared"));
-                    var definition=LocalDungeonCatalog.ParseDefinition(id,text,readMap,knownMonster,maze,mainline:true,knownAic:knownAic)
+                    var definition=LocalDungeonCatalog.ParseDefinition(id,text,readMap,knownMonster,maze,mainline:true,knownAic:knownAic,objectTypes:objectTypes)
                         ??throw new InvalidDataException("Mainline maze is missing");
                     RequireReachable(definition);
                     if(definition.Difficulty>4)throw new InvalidDataException("Mainline dungeon difficulty exceeds the native range");
@@ -229,11 +238,29 @@ internal sealed class LocalMainlineDungeonCatalog
                 }
                 catch(Exception e) when(e is InvalidDataException or FileNotFoundException or KeyNotFoundException or OverflowException)
                 {
-                    issues.Add(new(id,maze,e.Message));foreach(ushort q in linked)blocked[(id,q)]=e.Message;
+                    if(optionalLoop?.Contains(id)!=true)issues.Add(new(id,maze,e.Message));foreach(ushort q in linked)blocked[(id,q)]=e.Message;
                 }
             }
         }
         return new(quests,gates.ToImmutable(),definitions.ToImmutable(),issues.ToImmutable(),blocked.ToImmutable());
+    }
+    private static ImmutableHashSet<uint> ExpandClearedLoopDungeons(IReadOnlyDictionary<int,string> worlds,HashSet<uint> mainline,
+        IReadOnlySet<ushort> mainlineQuests,HashSet<uint> legacy,Func<uint,string?> dungeonPath)
+    {
+        var added=ImmutableHashSet.CreateBuilder<uint>();
+        foreach(string text in worlds.Values)
+        {
+            ImmutableArray<LocalDungeonCatalog.SelectorRow> rows;
+            try{rows=LocalDungeonCatalog.ParseSkySelector(text);}
+            catch(InvalidDataException){continue;}
+            if(!rows.Any(row=>mainline.Contains(row.Dungeon)))continue;
+            foreach(var row in rows)
+                if(!row.InProgress&&row.Quest is >0 and <30000&&mainlineQuests.Contains((ushort)row.Quest)&&!legacy.Contains(row.Dungeon)
+                    &&dungeonPath(row.Dungeon)?.Contains("RingOfCirculation",StringComparison.OrdinalIgnoreCase)==true
+                    &&mainline.Add(row.Dungeon))
+                    added.Add(row.Dungeon);
+        }
+        return added.ToImmutable();
     }
     internal static void RequireReachable(LocalDungeonDefinition definition)
     {

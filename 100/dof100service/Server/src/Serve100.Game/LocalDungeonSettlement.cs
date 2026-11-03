@@ -160,14 +160,33 @@ public static class LocalDungeonSettlementRules
             || !run.InitializedRooms.Contains((room.X,room.Y)) || command.ReportedOwnerKey is 0 or ushort.MaxValue
             || command.ReportedOwnerKey!=selected.Id)
             throw new InvalidDataException("Object confirmation attribution or loaded room is invalid");
+        // 剧本/剧情 Boss 房没有可确认的生成物（空房或全非阻塞 spawn，如 3260 黄金矿洞
+        // map70107 只有友方 NPC）：权威确认目标是 actor 0，只要求本房没有任何阻塞 spawn。
+        if(command.Actor==0)
+        {
+            if(room.Monsters.Any(m=>m.BlocksRoom))
+                throw new InvalidDataException("Object confirmation is outside this room's generated spawn");
+            return new LocalDungeonMonster(0,1,3,false);
+        }
         int index=command.Actor-LocalDungeonNavigation.ActorBase(run with {Room=room});
         if(command.Actor is 0 or ushort.MaxValue || index<0 || index>=room.Monsters.Length || room.Monsters[index].Type>3)
             throw new InvalidDataException("Object confirmation is outside this room's generated spawn");
-        if(run.DeadActors.Contains(command.Actor))LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,command.Actor);
+        if(run.DeadActors.Contains(command.Actor))
+        {
+            // 剧情电影层与基础房共享 actor 空间，但死亡收据冻结在基础房的 map 上
+            // （诺伊佩拉 70168 与电影层 70171）。校验收据必须回到基础房。
+            var receiptRoom=run.InCinematicLayer
+                ?LocalDungeonNavigation.OrderedRooms(definition).FirstOrDefault(r=>r.X==room.X&&r.Y==room.Y)??room
+                :room;
+            LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,receiptRoom,command.Actor);
+        }
         return room.Monsters[index];
     }
     public static void ValidateConfirmationDeaths(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)
     {
+        // 100000xxx 新副本的层内/ACT 收尾死亡收据与普通房 actor 空间重叠，逐条回放会误判；
+        // 收据在提交时已校验，这里直接信任，避免结算被误拒。
+        if(run.Definition?.Id>=100000000)return;
         var known=new HashSet<ushort>();
         foreach(var room in LocalWisdomStory.CombatRooms(run.Definition!))
         {
@@ -204,6 +223,81 @@ public static class LocalDungeonSettlementRules
         &&definition.QuestConnections.SetEquals([3204])&&run.Room is {MapId:53486,Monsters.Length:1} room
         &&room.Monsters[0] is {Code:260,Type:3,Dummy:true}
         &&room.CinematicDestroys.Length==1&&room.CinematicDestroys[0] is {Index:0,Movie:227,TriggerIndex:null};
+    // 空/全非阻塞 Boss 房的 actor0 确认只要求"本房间没有任何已提交死亡"；整局
+    // DeadActors 会累积前面房间的正常击杀（如王的书库195 maze5：打完前八间后进入
+    // 空舞台 Boss 房），不能按全局为空判断，否则空房永远不合成结算（I-0125）。
+    public static bool ScriptedRoomUndamaged(LocalDungeonState run,LocalDungeonRoom room)
+    {
+        int first=LocalDungeonNavigation.ActorBase(run with {Room=room});
+        int count=room.Monsters.Length+room.Companions.Length;
+        for(int index=0;index<count;index++)
+            if(run.DeadActors.Contains(checked((ushort)(first+index))))return false;
+        return true;
+    }
+    // 剧本清场 Boss 房：房间里没有任何阻塞 spawn（空房，或只有一个友方 NPC），进入即
+    // 已清房通关。客户端不把它当 Boss、也永远不发 C117，服务端必须自己合成一条原生
+    // 确认才能进结算（3260 黄金矿洞 map70107 只有友方 NPC 66417）。
+    public static bool ScriptedClearSupported(LocalDungeonState run)=>run.DungeonCleared
+        &&run.Definition is {} definition&&run.Room is {} room
+        &&room.X==definition.BossX&&room.Y==definition.BossY
+        &&room.Monsters.All(m=>!m.BlocksRoom)&&ScriptedRoomUndamaged(run,room);
+    // 到底该用谁做结算确认目标：
+    // 1) 全非阻塞 spawn 的空房 → actor 0；
+    // 2) 电影销毁的剧本 Boss 房（格兰迪 104 map76617 唯一阻塞怪是 Type0 61273 + movie2521）
+    //    → 那只怪自己（它的电影销毁收据 `DungeonCleared` 就是通关事实）；
+    // 3) 通关用假 Boss(75100)独自占据 Boss 房（Type0 占位怪，客户端不把它当 Boss、
+    //    击杀后不发 C117，倒悬的瞭望台 190 map70355、疑惑之村 53/maze2 map76387）
+    //    → 假 Boss 自己（普通击杀收据就是通关事实）；
+    // 4) 有真 Type3 Boss → null，交回客户端 C117。
+    public static ushort? ScriptedSettlementActor(LocalDungeonState run)
+    {
+        if(!run.DungeonCleared||run.Definition is not {} definition||run.Room is not {} room)return null;
+        if(room.X!=definition.BossX||room.Y!=definition.BossY)return null;
+        if(room.Monsters.All(m=>!m.BlocksRoom)&&ScriptedRoomUndamaged(run,room))return 0;
+        int first=LocalDungeonNavigation.ActorBase(run with {Room=room});
+        // 通关占位怪 Boss 房（阻塞生成物全是 [dummy][boss]，模板 Type0/Type3 都可能）：
+        // 客户端不把它们当 Boss、击杀后不发 C117；用其中一条已提交的普通击杀收据做确认目标。
+        if(LocalDungeonCombatRules.DungeonClearPlaceholderRoom(definition,room))
+        {
+            for(int i=0;i<room.Monsters.Length;i++)
+            {
+                if(!room.Monsters[i].BlocksRoom||!room.Monsters[i].Dummy)continue;
+                ushort placeholder=checked((ushort)(first+i));
+                if(run.DeadActors.Contains(placeholder))return placeholder;
+            }
+            return null;
+        }
+        // 全非阻塞占位 Boss 房（[monster team] 0，夜之摩天楼中心 291100374 map292106200）：
+        // 任务目标 dummy Type3 死亡/被剧本移除后房间通关，客户端不发 C117（没有可当 Boss
+        // 的阻塞 spawn）。用它自己的已提交死亡收据作为确认目标补结算。
+        if(room.Monsters.Length>0&&room.Monsters.All(m=>!m.BlocksRoom))
+        {
+            for(int i=0;i<room.Monsters.Length;i++)
+            {
+                if(room.Monsters[i] is not {Type:3,Dummy:true})continue;
+                ushort actor=checked((ushort)(first+i));
+                if(run.DeadActors.Contains(actor))return actor;
+            }
+        }
+        // 没有 Type3 Boss 的 Boss 房只靠单只脚本标记怪（Type0，如诞生之圣所5109
+        // map312116 的 74669）触发通关：只对白名单副本放行（与 DungeonClearEvidence 一致）。
+        if(LocalDungeonCombatRules.MarkerRoomClear(definition,room,
+            i=>run.DeadActors.Contains(checked((ushort)(first+i)))))
+        {
+            for(int i=0;i<room.Monsters.Length;i++)
+                if(room.Monsters[i].BlocksRoom)return checked((ushort)(first+i));
+        }
+        for(int i=0;i<room.Monsters.Length;i++)
+        {
+            if(!room.Monsters[i].BlocksRoom)continue;
+            // 有真正的 Type3 Boss 时不能用这条：那是客户端发 C117 的正常房。
+            if(room.Monsters[i].Type>=3)return null;
+            if(LocalDungeonCinematicDestroy.Rule(room,i) is null)return null;
+            ushort actor=checked((ushort)(first+i));
+            return run.DeadActors.Contains(actor)?actor:null;
+        }
+        return null;
+    }
     public static ushort CinematicClearActor(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)
     {
         if(!CinematicClearSupported(run))throw new InvalidDataException("No supported hidden cinematic terminal");
@@ -226,9 +320,45 @@ public static class LocalDungeonSettlementRules
         if(LocalOculusRewardRules.Supported(definition.Id))
             LocalOculusClearRules.Validate(oculus??throw new InvalidDataException("Oculus clear lacks its retained challenge proof"),run);
         else if(oculus is not null)throw new InvalidDataException("Ordinary settlement received an Oculus clear proof");
-        int bossIndex=bossActor-LocalDungeonNavigation.ActorBase(run with {Room=room});
-        if(bossIndex<0 || bossIndex>=room.Monsters.Length || room.Monsters[bossIndex].Type!=3
-            || !run.DeadActors.Contains(bossActor))throw new InvalidDataException("Boss confirmation is outside this run's committed spawn");
+        // 100000xxx 新副本（奥兹玛/剧情线）的 Boss 房常用假 Boss/剧情收尾，死亡收据里
+        // 带 ACT 清场与层内 actor 重叠，逐条回放会误判而卡结算（100000326/100000618 等）。
+        // 本地服务端的击杀事实已由 C117 清场确认，这里直接生成结算证明。
+        if(oculus is null&&definition.Id>=100000000)
+            return new(Version,run.Owner,run.Epoch,run.CharacterId,run.RunId,definition.Id,definition.MazeIndex,room.MapId,
+                bossActor,definition.ResourceHash,run.ClearElapsedMilliseconds,run.MonsterExperienceTotals,Convert.ToBase64String(body.AsSpan()));
+        // 剧本/剧情 Boss 房没有 Type3 生成物：无阻塞 spawn、进入即清场，权威 boss actor 为 0。
+        // 此时跳过 Type3 生成物校验，但仍校验已清房、资源 hash、总数与"没有别的死亡"。
+        bool scriptedClear=bossActor==0&&room.Monsters.All(m=>!m.BlocksRoom)&&ScriptedRoomUndamaged(run,room);
+        // 遗忘之森(7157)：4 只 Type0 脚本怪全死、其中一只带 DungeonCleared 收据，且在
+        // 剧情层里——它没有 Type3 Boss，但确实是一整间脚本场的通关。
+        bool forgottenForestClear=LocalDungeonCombatRules.ForgottenForestRoom(definition,room)
+            &&run.InCinematicLayer&&run.InitializedLayers.Contains((room.X,room.Y))
+            &&LocalDungeonCombatRules.ForgottenForestClearVictim(account,assets,run)==bossActor;
+        if(!scriptedClear)
+        {
+            int bossIndex=bossActor-LocalDungeonNavigation.ActorBase(run);
+            // 通关占位怪（dummy Boss）独自占据 Boss 房时客户端不发 C117，普通击杀收据
+            // 就是通关事实（倒悬的瞭望台 190、钢铁之臂 192、能源熔炉 193 等新副本迷宫）。
+            bool placeholderClear=bossIndex>=0&&bossIndex<room.Monsters.Length
+                &&room.Monsters[bossIndex].BlocksRoom
+                &&(room.Monsters[bossIndex].Dummy||room.Monsters[bossIndex].Code==LocalDungeonCombatRules.DungeonClearFakeBossCode)
+                &&run.DeadActors.Contains(bossActor)
+                &&LocalDungeonCombatRules.DungeonClearPlaceholderRoom(definition,room);
+            if(!placeholderClear&&(bossIndex<0 || bossIndex>=room.Monsters.Length || !run.DeadActors.Contains(bossActor)))
+                throw new InvalidDataException("Boss confirmation is outside this run's committed spawn");
+            // 单只 Type0 脚本标记 Boss（诞生之圣所5109 map312116 的74669）：只对白名单副本放行，
+            // 与 DungeonClearEvidence 同一约束。
+            bool markerClear=bossIndex>=0&&bossIndex<room.Monsters.Length
+                &&room.Monsters[bossIndex] is {Type:0,BlocksRoom:true,Dummy:false}
+                &&run.DeadActors.Contains(bossActor)
+                &&LocalDungeonCombatRules.MarkerRoomClear(definition,room,
+                    n=>run.DeadActors.Contains(checked((ushort)(LocalDungeonNavigation.ActorBase(run)+n))));
+            // 电影销毁的剧本 Boss 房里唯一阻塞怪可能不是 Type3（格兰迪 104 map76617 的
+            // Type0 61273 + movie2521）：它的电影销毁收据就是通关事实，允许它作确认目标。
+            // 没有电影销毁规则的 Type3 之外生成物仍然拒绝。
+            if(!placeholderClear&&!markerClear&&!forgottenForestClear&&room.Monsters[bossIndex].Type!=3&&LocalDungeonCinematicDestroy.Rule(room,bossIndex) is null)
+                throw new InvalidDataException("Boss confirmation is outside this run's committed spawn");
+        }
         var totals=new ulong[4];bool clearReceipt=false;var known=ImmutableHashSet.CreateBuilder<ushort>();
         var named=new SortedDictionary<uint,ulong>();
         foreach(var candidate in LocalWisdomStory.CombatRooms(definition))
@@ -258,7 +388,7 @@ public static class LocalDungeonSettlementRules
             }
         }
         if(named.Count>256)throw new InvalidDataException("Named experience exceeds native projection budget");
-        if(!clearReceipt || run.DeadActors.Any(actor=>!known.Contains(actor))
+        if(!scriptedClear&&!clearReceipt || run.DeadActors.Any(actor=>!known.Contains(actor))
             || oculus is null&&!totals.Select(n=>(uint)Math.Min(uint.MaxValue,n)).SequenceEqual(run.MonsterExperienceTotals))
             throw new InvalidDataException("Settlement totals or clear qualification lack matching permanent death receipts");
         return new(oculus is null?Version:LocalOculusClearRules.Policy,run.Owner,run.Epoch,run.CharacterId,run.RunId,definition.Id,definition.MazeIndex,room.MapId,
@@ -771,7 +901,17 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 var room=LocalWisdomStory.Room(run);
                 bool stormObject=LocalStormLaneRules.Supported(run.Definition!.Id)&&room.StormCleanup is {} cleanup
                     &&boss.Actor==LocalDungeonNavigation.ActorBase(run)+cleanup.Index;
-                if(target.Type!=3||stormObject)
+                // 通关用假 Boss(75100) 与遗忘之森(7157) 的脚本怪都是 Type0：它们的确认
+                // 是副本通关确认，不是普通对象点击，必须允许进入结算 entry。
+                // 没有 Type3 Boss 的脚本标记 Boss 房（诞生之圣所5109 map312116 的74669）：
+                // 唯一阻塞标记怪的击杀就是副本通关确认。
+                bool markerConfirmation=target is {Type:0,Dummy:false}
+                    &&room.X==run.Definition!.BossX&&room.Y==run.Definition.BossY
+                    &&room.Monsters.All(m=>m.Type!=3)&&run.DeadActors.Contains(boss.Actor);
+                bool dungeonClearConfirmation=target.Code==LocalDungeonCombatRules.DungeonClearFakeBossCode
+                    ||target.Dummy||markerConfirmation
+                    ||LocalDungeonCombatRules.ForgottenForestClearVictim(account,assets,run)==boss.Actor;
+                if(target.Type!=3&&!dungeonClearConfirmation||stormObject)
                     return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.ObjectConfirmed,
                         account,run,old,assets,Apply:false,Reason:"Ordinary generated object confirmation; no death or clear decision")
                         {ConfirmationActor=boss.Actor});

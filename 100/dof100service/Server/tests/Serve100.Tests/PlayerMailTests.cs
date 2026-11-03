@@ -316,6 +316,9 @@ internal static class PlayerMailTests
         var policy=LocalPlayerMailPolicy.Parse(texts,indices,new Templates(Stack with {ResourceHash=hash}));policy.Prepare([110,111]);
         Check.Equal(12L,policy.ItemWeight(110));Check.Equal(15L,policy.ItemWeight(111));Check.Equal(LocalMailAttachmentRule.Free,policy.Attachment(110)!.Rule);
         Check.True(policy.Attachment(111) is null);Check.Throws<InvalidDataException>(()=>policy.ItemWeight(999));
+        // A post-startup gift reward can be weighed from its single frozen row.
+        var lazy=LocalPlayerMailPolicy.Parse(texts,indices,new Templates(Stack with {ResourceHash=hash}));
+        Check.Equal(12L,lazy.ItemWeight(110));Check.Equal(15L,lazy.ItemWeight(111));Check.True(lazy.Attachment(110) is null);
         foreach(var (tail,rule) in new[]{("[trade limit max]\n1\n",LocalMailAttachmentRule.TradeLimit),
             ("[trade limit]\n1 `[account]`\n",LocalMailAttachmentRule.TradeLimit),
             ("[explain]\n`Localized prose\n[trade limit max]\n1\n`\n",LocalMailAttachmentRule.Free)})

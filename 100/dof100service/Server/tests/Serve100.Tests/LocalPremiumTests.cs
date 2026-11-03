@@ -55,7 +55,8 @@ internal static class LocalPremiumTests
     {
         Check.True(LocalPremiumPackets.Status(22,604800).AsSpan().SequenceEqual(Convert.FromHexString("020016803A090000000000")));
         Check.True(LocalPremiumPackets.Status(22,0).AsSpan().SequenceEqual(Convert.FromHexString("0200160000000000000000")));
-        Check.Throws<ProtocolException>(()=>LocalPremiumPackets.Status(84,1));
+        Check.Bytes(Convert.FromHexString("0200540100000000000000"),LocalPremiumPackets.Status(84,1));
+        Check.Throws<ProtocolException>(()=>LocalPremiumPackets.Status(85,1));
         var view=new LocalCharacterView(1,"contract",0,20,0,123,new byte[92],true);
         byte[] empty=LocalEntryPackets.Select(view),active=LocalEntryPackets.Select(view,conquerorRemaining:604800);
         Check.Equal((byte)0,empty[17]);Check.Equal((byte)1,active[17]);Check.Equal(empty.Length+9,active.Length);
@@ -69,6 +70,19 @@ internal static class LocalPremiumTests
         Check.True(LocalPremiumRules.AllowsLevel(a,30,true,now));Check.True(!LocalPremiumRules.AllowsLevel(a,31,true,now));
         Check.True(!LocalPremiumRules.AllowsLevel(a,30,false,now));Check.True(!LocalPremiumRules.AllowsLevel(a,30,true,now,false));
         Check.True(!LocalPremiumRules.AllowsLevel(a,30,true,now.AddSeconds(1)));
+        // 契约道具登记表：名称->(premium 类型, 天数)，只认 PVF 登记过的契约名。
+        Check.True(LocalContractRegistry.Parse("成长之契约(3天)",out var growth));
+        Check.Equal(LocalPremiumRules.Growth,growth.PremiumType);Check.Equal(3,growth.Days);
+        Check.True(LocalContractRegistry.Parse("霸王之契约(30天)",out var conqueror));
+        Check.Equal(LocalPremiumRules.Conqueror,conqueror.PremiumType);Check.Equal(30,conqueror.Days);
+        Check.True(!LocalContractRegistry.Parse("普通道具",out _));
+        Check.True(!LocalContractRegistry.Parse("成长之契约(0天)",out _));
+        // 魔王契约槽位 1/2/5：Offer 必须与钉死的 chn_characpremium 参数完全一致才延期。
+        var devilOffer=new LocalPremiumOffer(LocalDoubleJarService.PurchaseType,LocalPremiumRules.Duration,LocalDoubleJarService.SourceHash);
+        var extended=LocalDoubleJarService.Extend(LocalAccountPremium.Empty,devilOffer,now);
+        Check.Equal(now.ToUnixTimeSeconds()+LocalPremiumRules.Duration,extended.Services.Get(LocalDoubleJarService.Slot));
+        Check.Throws<InvalidDataException>(()=>LocalDoubleJarService.Extend(LocalAccountPremium.Empty,devilOffer with {Seconds=1},now));
+        Check.Throws<InvalidDataException>(()=>LocalQuestHelperService.Extend(LocalAccountPremium.Empty,new LocalPremiumOffer(LocalQuestHelperService.PurchaseType,LocalPremiumRules.Duration,"stale"),now));
         return Task.CompletedTask;
     }
     private static async Task Storage()

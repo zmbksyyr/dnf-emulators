@@ -32,7 +32,144 @@ public static class LocalDungeonCombatModule
                 foreach(var projection in LocalQuestsModule.ProjectionPackets(character,assets,quests,inDungeon:true))
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,projection.Opcode,packet.Sequence,
                         projection.Body,compressed:projection.Opcode==356),token);
+            // 空 Boss 房是"加载即通关"，没有死亡事件，也不会收到 C117 —— 必须在这里补一次。
+            if(result.Outcome is "LocalDungeonLoaded" or "LocalDungeonLoadReplay")
+            {
+                await TryScriptedSettlementAsync(context,packet.Sequence,quests,token);
+                await TryForgottenForestSettlementAsync(context,packet.Sequence,token);
+                await TryCinematicMovieSettlementAsync(context,packet.Sequence,quests,token,questCallback:false);
+            }
             return result;
+        }
+    }
+    // 遗忘之森(7157)：整间脚本场（4 只 Type0 全死 + 清场条件被动对象），客户端不发
+    // 普通 Boss 的 C117。已经在剧情层里通关时自己合成确认；若客户端先发了确认，
+    // 直接消费那条 pending，不再重复合成。
+    // 能源熔炉(193) maze3 这类“Boss 死亡→切剧情舞台层→电影→任务完成”的流程：
+    // 客户端在切层加载期间发来的 C117 会因 run.Phase=Loading 被拒且不再重发，导致
+    // 电影播完、任务完成后仍不结算（实测 run 0e7a7b7f，victim=453 被拒）。电影回调
+    // 提交后（任务目标已归零、已回到可结算状态）由服务端用 Boss 的已提交死亡收据
+    // 补一条 39 字节确认，进入同一结算 entry 事务。
+    internal static async ValueTask<bool> TryCinematicMovieSettlementAsync(RouteContext context,ushort sequence,
+        ILocalQuestCatalog quests,CancellationToken token,bool questCallback)
+    {
+        var snapshot=context.Session.Snapshot;
+        var run=snapshot.Get<LocalDungeonState>();
+        var room=run?.Room??run?.Definition?.Start;
+        var account=snapshot.Get<LocalAccountSnapshot>();
+        if(run is not {Phase:LocalDungeonPhase.Ready,DungeonCleared:true}||run.Definition is not {} definition
+            ||room is null||room.CinematicLayer is null||room.X!=definition.BossX||room.Y!=definition.BossY
+            ||account?.Selected is not {} character||snapshot.Get<LocalAssetsSnapshot>() is null
+            ||snapshot.Get<LocalDungeonPendingConfirmationState>()?.Current(account,run)==true
+            ||LocalQuestsRules.HasPendingRoomObjective(character,quests,run,room))return false;
+        // 舞台层加载完成时若还有本副本的电影任务在跑，必须等 op33 电影回调；
+        // 没有电影任务的重刷局（任务已清）才允许加载后直接补结算。
+        if(!questCallback&&HasActiveDungeonCinematicQuest(character,quests,definition))return false;
+        ushort? victim=null;int first=LocalDungeonNavigation.ActorBase(run);
+        for(int i=0;i<room.Monsters.Length;i++)
+        {
+            if(room.Monsters[i] is not {Type:3,Dummy:false,BlocksRoom:true})continue;
+            ushort actor=checked((ushort)(first+i));
+            if(!run.DeadActors.Contains(actor))continue;
+            if(victim is not null)return false;
+            victim=actor;
+        }
+        if(victim is not {} target)return false;
+        var body=new byte[39];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(body,character.Id);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),target);
+        try
+        {
+            var entry=await context.Session.SubmitAsync(new LocalDungeonBossConfirmationCommand(target,character.Id,
+                System.Collections.Immutable.ImmutableArray.Create(body)),token);
+            var settlement=entry.Outcome as LocalDungeonSettlementOutcome
+                ??throw new ProtocolException("Unexpected cinematic settlement owner result");
+            await context.RecordResultAsync("LocalDungeonCinematicSettlement"+settlement.Result,
+                $"run={settlement.Run.RunId}; victim={target}; reason={settlement.Reason}; UI=NOT_OBSERVED");
+            if(settlement.Result is LocalDungeonSettlementStatus.Entered or LocalDungeonSettlementStatus.EntryReplay)
+                await LocalDungeonSettlementModule.ProjectConfirmationAsync(settlement,context,sequence,token);
+            return settlement.Result is LocalDungeonSettlementStatus.Entered or LocalDungeonSettlementStatus.EntryReplay;
+        }
+        catch(InvalidDataException error)
+        {
+            await context.RecordResultAsync("LocalDungeonCinematicSettlementRejected",
+                $"run={run.RunId}; victim={target}; reason={error.Message}; UI=NOT_OBSERVED");
+            return false;
+        }
+    }
+    private static bool HasActiveDungeonCinematicQuest(LocalCharacter character,ILocalQuestCatalog quests,LocalDungeonDefinition definition)
+    {
+        foreach(ushort id in character.Gameplay.Quests.Active.Keys)
+            if(quests.Get(id) is {Kind:LocalQuestKind.Cinematic} quest&&quest.DungeonCinematicTarget is not null
+                &&quest.DestinationDungeons.Contains(checked((int)definition.Id)))return true;
+        return false;
+    }
+    private static async ValueTask TryForgottenForestSettlementAsync(RouteContext context,ushort sequence,CancellationToken token)
+    {
+        var snapshot=context.Session.Snapshot;var run=snapshot.Get<LocalDungeonState>();
+        var account=snapshot.Get<LocalAccountSnapshot>();var assets=snapshot.Get<LocalAssetsSnapshot>();
+        if(run is not {Phase:LocalDungeonPhase.Ready,InCinematicLayer:true,DungeonCleared:true}
+            ||account?.Selected is not {} character||assets is null)return;
+        bool pending=snapshot.Get<LocalDungeonPendingConfirmationState>()?.Current(account,run)==true;
+        ushort victim=0;
+        try
+        {
+            if(LocalDungeonCombatRules.ForgottenForestClearVictim(account,assets,run) is not {} clearVictim)return;
+            victim=clearVictim;
+            var body=new byte[39];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(body,character.Id);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),victim);
+            SessionCommand command=pending
+                ?new LocalDungeonTryConfirmPendingCommand()
+                :new LocalDungeonBossConfirmationCommand(victim,character.Id,System.Collections.Immutable.ImmutableArray.Create(body));
+            var entry=await context.Session.SubmitAsync(command,token);
+            var settlement=entry.Outcome as LocalDungeonSettlementOutcome
+                ??throw new ProtocolException("Unexpected Forgotten Forest settlement owner result");
+            await context.RecordResultAsync("LocalDungeonForgottenForestSettlement"+settlement.Result,
+                $"run={settlement.Run.RunId}; victim={victim}; reason={settlement.Reason}; UI=NOT_OBSERVED");
+            if(settlement.Result is LocalDungeonSettlementStatus.Entered or LocalDungeonSettlementStatus.EntryReplay)
+                await LocalDungeonSettlementModule.ProjectConfirmationAsync(settlement,context,sequence,token);
+        }
+        catch(InvalidDataException error)
+        {
+            await context.RecordResultAsync("LocalDungeonForgottenForestSettlementRejected",
+                $"run={run.RunId}; victim={victim}; reason={error.Message}; UI=NOT_OBSERVED");
+        }
+    }
+    // 剧情脚本 Boss 房（无阻塞 spawn、进入即通关）客户端不会发 C117：服务端用 actor 0
+    // 合成原生 39 字节确认，进同一结算 entry 事务。房间里还有未解决的任务目标时先等
+    // 原生移除报告把任务推进（Abnoba 水晶矿脉 146 的 80454 本身就是任务目标）。
+    private static async ValueTask<bool> TryScriptedSettlementAsync(RouteContext context,ushort sequence,
+        ILocalQuestCatalog quests,CancellationToken token)
+    {
+        var snapshot=context.Session.Snapshot;
+        var run=snapshot.Get<LocalDungeonState>();
+        var room=run?.Room??run?.Definition?.Start;
+        var account=snapshot.Get<LocalAccountSnapshot>();
+        if(run is null||room is null||account?.Selected is not {} character
+            ||snapshot.Get<LocalDungeonPendingConfirmationState>()?.Current(account,run)==true
+            ||LocalQuestsRules.HasPendingRoomObjective(character,quests,run,room)
+            ||LocalDungeonSettlementRules.ScriptedSettlementActor(run) is not {} target)return false;
+        var body=new byte[39];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(body,character.Id);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),target);
+        try
+        {
+            var entry=await context.Session.SubmitAsync(new LocalDungeonBossConfirmationCommand(target,character.Id,
+                System.Collections.Immutable.ImmutableArray.Create(body)),token);
+            var scripted=entry.Outcome as LocalDungeonSettlementOutcome
+                ??throw new ProtocolException("Unexpected scripted empty-room settlement owner result");
+            await context.RecordResultAsync("LocalDungeonScriptedSettlement"+scripted.Result,
+                $"run={scripted.Run.RunId}; victim={target}; reason={scripted.Reason}; UI=NOT_OBSERVED");
+            if(scripted.Result is LocalDungeonSettlementStatus.Entered or LocalDungeonSettlementStatus.EntryReplay)
+                await LocalDungeonSettlementModule.ProjectConfirmationAsync(scripted,context,sequence,token);
+            return true;
+        }
+        catch(InvalidDataException error)
+        {
+            await context.RecordResultAsync("LocalDungeonScriptedSettlementRejected",
+                $"run={run.RunId}; victim={target}; reason={error.Message}; UI=NOT_OBSERVED");
+            return false;
         }
     }
     private sealed class Handler(ILocalQuestCatalog quests) : IFrameHandler
@@ -62,8 +199,12 @@ public static class LocalDungeonCombatModule
                 // Quest3205/3210/3258 scripts already emitted C39 followed by C33.
                 // Their U32 templates are not U16 instance keys;
                 // never truncate it into NOTI38 and delete an unrelated actor.
-                bool widePassive=outcome.PassiveObjectCode is 80458 or 80456 or 69268 or 109000551
-                    &&outcome.ProvenanceVersion==LocalDungeonCombatRules.PassiveSourceVersion(outcome.PassiveObjectCode.Value);
+                // 宽被动对象（U32 模板码，没有 U16 实例 actor）不产生 N38 死亡通知：
+                // 3425 的 109001851、3446 的 80454、3682 的 109000551、5947 的 109034854
+                // 与旧 3205/3210/3258 同样只走任务投影，硬发 N38 会把无关 actor 删掉并断线。
+                // Actor 0 是"无原生 actor 的脚本移除"（如剧情同伴移除）：N38 会要求
+                // 活的 native actor key，硬发会协议异常并断线（同宽被动处理）。
+                bool widePassive=outcome.Actor==0||LocalDungeonCombatRules.IsWidePassiveWire(outcome);
                 var bodies=new List<(ushort Opcode,byte[] Body)>();
                 if(!widePassive)bodies.Add((38,LocalDungeonDropPackets.DeathNotice(outcome.Actor,
                     outcome.Result==LocalDungeonCombatStatus.Accepted?outcome.Drops.Select(LocalDungeonDropsModule.Wire).ToArray():[],
@@ -140,6 +281,101 @@ public static class LocalDungeonCombatModule
                         ??throw new ProtocolException("Unexpected cinematic clear result");
                     await context.RecordResultAsync("LocalDungeonCinematicClear"+settlement.Result,settlement.Reason);
                     await LocalDungeonSettlementModule.ProjectConfirmationAsync(settlement,context,sequence,token);
+                }
+                // 战斗把房间清成"全非阻塞"时走同一条合成路径；纯空房没有死亡事件，
+                // 由 op37 的 Loaded 路由补一次。两条路径都会跳过已有 pending 的情况。
+                if(outcome.Run.DungeonCleared)
+                    await TryScriptedSettlementAsync(context,sequence,quests,token);
+                // 结尾电影把 Boss 房的阻塞怪全换成 dummy 销毁时（3243 暗精灵墓地这类），
+                // 客户端不会发真实 Boss 的 C117，服务端按那条电影销毁收据自己合成确认。
+                // 只认这一个精确形状：电影销毁来源 + 阻塞怪全是 dummy + Boss 坐标 + 无待确认。
+                if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.Run.DungeonCleared
+                    &&!outcome.Run.InCinematicLayer&&outcome.ProvenanceVersion==LocalDungeonCinematicDestroy.Version
+                    &&(outcome.Run.Room??outcome.Run.Definition?.Start) is {} movieRoom
+                    &&movieRoom.Monsters.Length>0&&movieRoom.Monsters.Any(m=>m.BlocksRoom)
+                    &&movieRoom.Monsters.Where(m=>m.BlocksRoom).All(m=>m.Dummy)
+                    &&outcome.Run.Definition is {} movieDefinition
+                    &&movieRoom.X==movieDefinition.BossX&&movieRoom.Y==movieDefinition.BossY
+                    &&outcome.Account.Selected is {} movieCharacter
+                    &&context.Session.Snapshot.Get<LocalDungeonPendingConfirmationState>()?.Current(outcome.Account,outcome.Run)!=true)
+                {
+                    var movieBody=new byte[39];
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(movieBody,movieCharacter.Id);
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(movieBody.AsSpan(2),outcome.Actor);
+                    try
+                    {
+                        var entry=await context.Session.SubmitAsync(new LocalDungeonBossConfirmationCommand(outcome.Actor,
+                            movieCharacter.Id,System.Collections.Immutable.ImmutableArray.Create(movieBody)),token);
+                        var scripted=entry.Outcome as LocalDungeonSettlementOutcome
+                            ??throw new ProtocolException("Unexpected scripted settlement owner result");
+                        await context.RecordResultAsync("LocalDungeonScriptedSettlement"+scripted.Result,
+                            $"run={scripted.Run.RunId}; victim={scripted.ConfirmationActor}; reason={scripted.Reason}; UI=NOT_OBSERVED");
+                        if(scripted.Result is LocalDungeonSettlementStatus.Entered or LocalDungeonSettlementStatus.EntryReplay)
+                            await LocalDungeonSettlementModule.ProjectConfirmationAsync(scripted,context,sequence,token);
+                    }
+                    catch(InvalidDataException error)
+                    {
+                        await context.RecordResultAsync("LocalDungeonScriptedSettlementRejected",
+                            $"run={outcome.Run.RunId}; victim={outcome.Actor}; reason={error.Message}; UI=NOT_OBSERVED");
+                    }
+                }
+                // 真实 Boss + dummy 控制器混合房（绿都格罗兹尼 3335 的 75067 + 75100）：
+                // 击杀真 Boss 后客户端既不发 dummy 上报、也不发 C117。补发 dummy 的空掉落
+                // N38 让它在本客户端也视为已清除，再用真 Boss 那条 DungeonCleared 收据
+                // 合成原生确认进结算。诺伊佩拉 239 有专有契约，排除。
+                if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.Run.DungeonCleared
+                    &&outcome.ProvenanceVersion==LocalDungeonCombatRules.Version
+                    &&outcome.Run.Definition is {} mixedDefinition
+                    &&(outcome.Run.Room??mixedDefinition.Start) is {} mixedRoom
+                    &&mixedDefinition.Id is not (100000194 or 100000325 or 239)
+                    &&mixedRoom.X==mixedDefinition.BossX&&mixedRoom.Y==mixedDefinition.BossY
+                    &&mixedRoom.Monsters.Any(m=>m.Type==3&&!m.Dummy)
+                    &&mixedRoom.Monsters.Any(m=>m.Type==3&&m.Dummy))
+                {
+                    var mixedSnapshot=context.Session.Snapshot;
+                    ushort mixedFirst=LocalDungeonNavigation.ActorBase(outcome.Run with {Room=mixedRoom});
+                    int mixedClearIndex=outcome.Actor-mixedFirst;
+                    if(mixedClearIndex>=0&&mixedClearIndex<mixedRoom.Monsters.Length
+                        &&mixedRoom.Monsters[mixedClearIndex] is {Type:3,Dummy:false}
+                        &&outcome.Account.Selected is {} mixedCharacter
+                        &&mixedSnapshot.Get<LocalDungeonState>() is {} mixedRun
+                        &&outcome.Assets is {} mixedAssets
+                        &&mixedSnapshot.Get<LocalDungeonPendingConfirmationState>()?.Current(outcome.Account,mixedRun)!=true)
+                    {
+                        bool mixedClear;
+                        try{mixedClear=LocalDungeonCombatRules.ReadCommittedDeath(outcome.Account,mixedAssets,mixedRun,mixedRoom,outcome.Actor).DungeonCleared;}
+                        catch(InvalidDataException){mixedClear=false;}
+                        if(mixedClear)
+                        {
+                            for(int i=0;i<mixedRoom.Monsters.Length;i++)
+                            {
+                                if(mixedRoom.Monsters[i] is not {Type:3,Dummy:true})continue;
+                                ushort dummyActor=checked((ushort)(mixedFirst+i));
+                                if(mixedRun.DeadActors.Contains(dummyActor))continue;
+                                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,38,
+                                    sequence,LocalDungeonDropPackets.DeathNotice(dummyActor,[],mixedCharacter.Id)),token);
+                            }
+                            var mixedBody=new byte[39];
+                            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(mixedBody,mixedCharacter.Id);
+                            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(mixedBody.AsSpan(2),outcome.Actor);
+                            try
+                            {
+                                var entry=await context.Session.SubmitAsync(new LocalDungeonBossConfirmationCommand(outcome.Actor,
+                                    mixedCharacter.Id,System.Collections.Immutable.ImmutableArray.Create(mixedBody)),token);
+                                var mixed=entry.Outcome as LocalDungeonSettlementOutcome
+                                    ??throw new ProtocolException("Unexpected mixed dummy boss settlement result");
+                                await context.RecordResultAsync("LocalDungeonMixedDummySettlement"+mixed.Result,
+                                    $"run={mixed.Run.RunId}; victim={outcome.Actor}; reason={mixed.Reason}; UI=NOT_OBSERVED");
+                                if(mixed.Result is LocalDungeonSettlementStatus.Entered or LocalDungeonSettlementStatus.EntryReplay)
+                                    await LocalDungeonSettlementModule.ProjectConfirmationAsync(mixed,context,sequence,token);
+                            }
+                            catch(InvalidDataException error)
+                            {
+                                await context.RecordResultAsync("LocalDungeonMixedDummySettlementRejected",
+                                    $"run={outcome.Run.RunId}; victim={outcome.Actor}; reason={error.Message}; UI=NOT_OBSERVED");
+                            }
+                        }
+                    }
                 }
                 var committed=context.Session.Snapshot;
                 if(outcome.Run.DungeonCleared && committed.Get<LocalAccountSnapshot>() is {} committedAccount

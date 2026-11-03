@@ -13,7 +13,7 @@ public static class LocalQuestCinematic
     private static string Prefix(LocalQuestDefinition q)=>$"dungeon-cinematic:{q.Data[0]}:";
     private static string Key(LocalQuestDefinition q,LocalDungeonState run)=>$"{Prefix(q)}{run.RunId:N}:{q.Id}";
     private static string Input(LocalQuestDefinition q,LocalDungeonState run)=>JsonSerializer.Serialize(new Fact(run.Owner,run.Epoch,run.CharacterId,
-        run.RunId,q.Id,q.Hash,run.Definition!.Id,run.Definition.MazeIndex,run.Room!.MapId,run.Room.X,run.Room.Y,
+        run.RunId,q.Id,q.Hash,run.Definition!.Id,run.Definition.MazeIndex,run.Scene!.MapId,run.Scene.X,run.Scene.Y,
         run.Definition.ResourceHash,q.DungeonCinematicTarget!.Movie,q.DungeonCinematicTarget.ResourceHash));
     public static void RequireDefinition(LocalQuestDefinition q,LocalDungeonState run)
     {
@@ -22,17 +22,19 @@ public static class LocalQuestCinematic
             ||target.ResourceHash is not {Length:64}||!target.ResourceHash.All(Uri.IsHexDigit)||q.TownCinematicTarget is not null
             ||!q.Materials.IsEmpty||q.AwakeningAward is not null||run.Definition is not {} definition
             ||!q.DestinationDungeons.Contains(checked((int)definition.Id))
-            ||!LocalDungeonNavigation.OrderedRooms(definition).Any(room=>room.MapId==target.Map))
+            ||!LocalDungeonNavigation.Scenes(LocalDungeonNavigation.OrderedRooms(definition)).Any(room=>room.MapId==target.Map))
             throw new InvalidDataException("Cinematic movie does not belong to this frozen dungeon definition");
     }
     private static void RequireCurrent(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,LocalDungeonState? run,LocalAccountSnapshot? account)
     {
         if(run is null||account is null||!run.Current(account)||run.Phase!=LocalDungeonPhase.Ready||run.RunId==Guid.Empty
             ||!assets.Current(account)||c.Id!=run.CharacterId||c.Gameplay.Progression.Hp==0||run.Death is not null
-            ||run.Room is not {} room||!run.InitializedRooms.Contains((room.X,room.Y)))
+            ||run.Scene is not {} room||!run.InitializedRooms.Contains((room.X,room.Y))
+            ||run.InCinematicLayer&&!run.InitializedLayers.Contains((room.X,room.Y)))
             throw new InvalidDataException("Movie callback requires the current living owner in a loaded dungeon room");
         RequireDefinition(q,run);
-        if(run.Room.MapId!=q.DungeonCinematicTarget!.Map)
+        // 电影舞台层（能源熔炉193 maze3 的70487）里 run.Room 仍是基础房，按 Scene 判定。
+        if(run.Scene!.MapId!=q.DungeonCinematicTarget!.Map)
             throw new InvalidDataException("Movie callback is outside its resource map");
     }
     public static void ValidateActive(LocalQuestDefinition q,LocalActiveQuest active)

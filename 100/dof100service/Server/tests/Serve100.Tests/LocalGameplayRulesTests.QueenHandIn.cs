@@ -13,7 +13,7 @@ internal static partial class LocalGameplayRulesTests
     {
         using var p=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
             Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
-        var catalog=new LocalQuestCatalog(p);catalog.Prepare([3249,3609,3610,3286,3613,3614,3698,3758,3759,3699,3760,3761,3729,3762,3763,3736,3764,3765]);
+        var catalog=new LocalQuestCatalog(p);catalog.Prepare([3249,3609,3610,3286,3613,3614,3698,3758,3759,3699,3760,3761,3729,3762,3763,3736,3764,3765,3830,3831,3832,3851,3852,3853]);
         var parent=catalog.Get(3249)!;
         Check.True(LocalQuestTownHandInParent.Supported(parent,catalog));
         Check.Equal((byte)35,parent.MinimumLevel);
@@ -40,6 +40,26 @@ internal static partial class LocalGameplayRulesTests
         Check.Equal((byte)82,transfer.MinimumLevel);Check.True(transfer.Required.Single().SequenceEqual(new ushort[]{3735}));
         Check.Equal(LocalQuestKind.SeekAndMeetNpc,catalog.Get(3764)!.Kind);Check.True(catalog.Get(3764)!.Data.SequenceEqual(new[]{10164801,50,136}));
         Check.Equal(LocalQuestKind.MeetNpc,catalog.Get(3765)!.Kind);Check.True(catalog.Get(3765)!.Data.SequenceEqual(new[]{76}));
+        // I-0118: 3830「为了前往寂静城」：3831 见皇女艾丽婕(133)，3832 到达克洛诺斯岛
+        // 临时机场的纳维罗·尤尔根(344)范围；到达后由父任务白名单确认并联合完成。
+        var silent=catalog.Get(3830)!;Check.True(LocalQuestTownHandInParent.Supported(silent,catalog));
+        Check.Equal((byte)85,silent.MinimumLevel);Check.True(silent.Required.Single().SequenceEqual(new ushort[]{3779}));
+        Check.Equal(LocalQuestKind.MeetNpc,catalog.Get(3831)!.Kind);Check.True(catalog.Get(3831)!.Data.SequenceEqual(new[]{133}));
+        Check.Equal(LocalQuestKind.ReachRange,catalog.Get(3832)!.Kind);Check.True(catalog.Get(3832)!.Data.SequenceEqual(new[]{344,200,200}));
+        Check.True(LocalQuestChildNpcRanges.Supported(catalog.Get(3832)));
+        var silentRange=catalog.Get(3832)!.NpcRangeTarget!;
+        Check.Equal((ushort)344,silentRange.NpcId);Check.Equal((ushort)22,silentRange.Town);
+        Check.Equal((ushort)1,silentRange.Area);Check.Equal((ushort)681,silentRange.X);Check.Equal((ushort)241,silentRange.Y);
+        // I-0121: 3851「能源熔炉」：3852 在副本 193 清图 70486 完成，3853 回城找梅丽(347)；
+        // 父任务由白名单确认后与末子 3853 联合完成。
+        var furnace=catalog.Get(3851)!;Check.True(LocalQuestTownHandInParent.Supported(furnace,catalog));
+        Check.Equal((byte)85,furnace.MinimumLevel);Check.True(furnace.Required.Single().SequenceEqual(new ushort[]{3850}));
+        Check.True(furnace.DestinationDungeons.SequenceEqual(new[]{193}));
+        Check.Equal(LocalQuestKind.ClearMap,catalog.Get(3852)!.Kind);
+        Check.True(catalog.Get(3852)!.Data.SequenceEqual(new[]{70486}));
+        Check.True(catalog.Get(3852)!.DestinationDungeons.SequenceEqual(new[]{193}));
+        Check.Equal(LocalQuestKind.MeetNpc,catalog.Get(3853)!.Kind);
+        Check.True(catalog.Get(3853)!.Data.SequenceEqual(new[]{347}));
         return Task.CompletedTask;
     }
 

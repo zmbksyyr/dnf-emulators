@@ -1,4 +1,4 @@
-# Windows x64 Release 使用说明
+﻿# Windows x64 Release 使用说明
 
 完整解压后保留 Serve100.Host.exe、DLL、原生依赖、ClientTools、Plugins、config 和 Licenses。服务端、客户端启动工具和测试插件加载器均为自包含程序，不需要另装 .NET Runtime 或 SDK。游戏客户端需自行准备，与包内 PVF 保持匹配。
 
@@ -8,7 +8,7 @@
 
 需要更换客户端时运行 `一键启动.bat -SelectClient`，也可传入 `-ClientDirectory "D:\游戏\DNF100"`。`-CheckOnly` 仅检查并保存目录，不启动游戏或服务端。取消选择或兼容检查失败不会替换原保存目录。
 
-再次启动前请先退出游戏。一键启动会等待本包上一次服务端正常关闭、启动当前服务端并核对就绪身份后，再启动客户端；不会结束其他目录的同名进程。服务端就绪默认等待180秒，以容纳完整资源冷启动；可通过一键启动参数 `-ReadyTimeoutSeconds` 调整（5～300秒）。启动失败查看 runtime/logs 和 runtime/client-launch/runtime/logs。客户端启动失败或取消管理员提示时服务端仍运行，可以重试或执行 stop-server.bat。
+再次启动前请先退出游戏。一键启动会等待本包上一次服务端正常关闭、启动当前服务端并核对就绪身份后，再启动客户端；不会结束其他目录的同名进程。服务端就绪默认等待600秒，以容纳完整资源冷启动；可通过一键启动参数 `-ReadyTimeoutSeconds` 调整（5～900秒）。启动失败查看 runtime/logs 和 runtime/client-launch/runtime/logs。客户端启动失败或取消管理员提示时服务端仍运行，可以重试或执行 stop-server.bat。
 
 仅运行服务端时使用 start-server.bat，独立监听本机频道 7001、游戏 10019；无需选择或安装客户端。init-config.bat 可用于提前生成服务端配置。默认相对路径以本程序目录为根。
 

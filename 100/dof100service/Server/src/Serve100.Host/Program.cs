@@ -339,6 +339,7 @@ public static class Program
             .Select(LocalGoldExpansionModule.WithState).Concat(LocalGoldExpansionModule.Routes());
         routes=new LocalQuestQuestionModule(quests).Routes(routes);
         routes=LocalCommunicatorModule.Routes(routes);
+        routes=new LocalVideoCommunicationModule(quests).Routes(routes);
         routes=LocalArcadeModule.Routes(routes);
         routes=LocalOculusModule.Routes(routes,services.GetRequiredService<ILocalOculusCatalog>());
         routes=new LocalQuestTicketModule(quests).Routes(routes);
@@ -616,6 +617,15 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 log.LogInformation("LocalAncientHeroLuckyBoxReady Sources={Sources} Open=1829 Finish=1830 Gauge=1987 ClientUI=NOT_OBSERVED",luckyBoxCount);
             }
             int giftBoxes=commerce.PrepareGiftBoxes(quests!.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds).Concat(dungeons?.RubyResources?.TreasureIds??[]),items);
+            // 契约道具登记结果只写结构化日志：开礼包时靠登记表把契约折算成账号特权，
+            // 登记不全就会留在背包里；不在运行目录落盘额外文件（PR #152 评审意见）。
+            try
+            {
+                var contracts=LocalContractRegistry.Snapshot();
+                log.LogInformation("LocalContractsReady Contracts={Contracts} Types={Types} ClientUI=NOT_OBSERVED",
+                    contracts.Length,string.Join(',',contracts.Select(c=>c.PremiumType).Distinct().OrderBy(t=>t)));
+            }
+            catch(Exception contractError){log.LogWarning(contractError,"LocalContractsProbeFailed");}
             cashAvatars?.PrepareGiftBoxes(quests.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds));
             commerce.PrepareDyes((cashAvatars?.TemplateIds??[]).Concat(commerce.GiftTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds),items);
             commerce.PrepareAvatarAbilityChanges((cashAvatars?.TemplateIds??[]).Concat(commerce.GiftTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds),items);

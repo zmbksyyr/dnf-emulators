@@ -64,12 +64,14 @@ public static class LocalDungeonPackets
         if(body.Length!=2)throw new ProtocolException("Dungeon scene control must contain two bytes");
         return(body[0],body[1]);
     }
-    public static byte[] SceneControl(ushort actor,byte state)
+    public static byte[] SceneControl(ushort actor,byte state,byte kind=0)
     {
         if(state>1)throw new ProtocolException("Unsupported dungeon scene control state");
+        if(kind is not (0 or 3))throw new ProtocolException("Unsupported dungeon scene control kind");
         // AF044 N170/033D7DC0 reads actorU16, stateU8, kindU8. Kind0
-        // dispatches opposite scene-control branches for state0 and state1.
-        return [(byte)actor,(byte)(actor>>8),state,0];
+        // dispatches opposite scene-control branches for state0 and state1;
+        // kind3 is the story-map scene flip used by 天空之城下层 (颠倒的世界).
+        return [(byte)actor,(byte)(actor>>8),state,kind];
     }
     public static (byte X,byte Y,bool Layer) ReadMove(ReadOnlySpan<byte> body)
     {

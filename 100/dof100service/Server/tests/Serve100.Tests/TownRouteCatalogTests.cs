@@ -112,6 +112,8 @@ internal static partial class TownRouteCatalogTests
         f.Add(88, 4, "closed", Ordinary(), Permission(Quests("except quest", 507, 508)));
         f.Add(88, 5, "off", Ordinary(), Permission(Quests("off quest", 509)));
         f.Add(88, 6, "progress", Ordinary(), Permission(Quests("in progress quest", 510)));
+        // 混沌之门(97)：[off quest] 与记忆篇章同语义——任务完成后区域关闭，未完成则开放。
+        f.Add(97, 0, "chaos", Ordinary(), Permission(Quests("off quest", 12422)));
         var routes = f.Parse();
         Check.True(routes.AllowsPosition(Character(0), Point(38, 0)), "No permission means level-zero unrestricted");
         Check.True(routes.AllowsPosition(Character(0), Point(88, 0)), "Explicit need level zero is valid");
@@ -134,6 +136,11 @@ internal static partial class TownRouteCatalogTests
         Check.True(!routes.AllowsPosition(active, Point(88, 1)), "Active with zero remaining is not cleared");
         Check.True(!routes.AllowsPosition(Character(100, 509, 510), Point(88, 5)) && !routes.AllowsPosition(active, Point(88, 6)));
         Gap(routes, 88, 5, "off"); Gap(routes, 88, 6, "progress");
+        // 97 的 off quest 不再记为 unsupported gap：12422 未完成时区域可进，完成后关闭。
+        Check.True(routes.AllowsPosition(Character(0), Point(97, 0)), "Town 97 off quest keeps the area open before completion");
+        Check.True(routes.AllowsPosition(Character(100, 12423), Point(97, 0)), "An unrelated cleared quest does not close town 97");
+        Check.True(!routes.AllowsPosition(Character(100, 12422), Point(97, 0)), "Completed off quest closes town 97");
+        Check.True(!routes.CatalogGaps.Any(g => g.Town == 97), "Town 97 off quest must not be reported as unsupported");
         return Task.CompletedTask;
     }
 

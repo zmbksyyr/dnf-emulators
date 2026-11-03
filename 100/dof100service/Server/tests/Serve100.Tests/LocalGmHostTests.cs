@@ -197,7 +197,10 @@ internal static partial class LocalGmHostTests
         using var effective=EffectiveConfiguration.Load(Program.Root);
         using var resources=new PvfResourceProvider(effective.PvfPath,effective.ClientProfilePath);
         await using var h=await Harness.New("actual-3330",new LocalGmPolicy(["local"]),resources:resources);
-        Check.True(h.Items!.Get(3330) is null);Check.Throws<InvalidDataException>(()=>h.Carrying!.ItemWeight(3330));
+        Check.True(h.Items!.Get(3330) is null);
+        // Weight is a single authoritative resource scalar resolved on demand; the mail
+        // attachment permission still comes only from the handler's prepared snapshot.
+        Check.Equal(0L,h.Carrying!.ItemWeight(3330));Check.True(h.Carrying.Attachment(3330) is null);
         using var socket=await h.Connect();await Send(socket,"//item 3330 11",70);
         await AssertItemProjection(socket,70,11,3330,121);await h.Dispatched(70,"LocalGmGranted");
         Check.Equal(0L,h.Carrying!.ItemWeight(3330));Check.Equal(LocalItemKind.Stackable,h.Items.Get(3330)!.Kind);
@@ -219,7 +222,8 @@ internal static partial class LocalGmHostTests
             using var denied=await forbidden.Connect();facts=Facts(forbidden.Fixture.Path);
             await Send(denied,"//item 3330 11",72);await forbidden.Dispatched(72,"LocalGmForbidden");await NoReply(denied);
             Check.Equal(facts,Facts(forbidden.Fixture.Path));Check.Equal(0,forbidden.Store.PreparedWrites);Check.Equal(0,forbidden.Sink.Count("Sent"));
-            Check.True(forbidden.Items!.Get(3330) is null);Check.Throws<InvalidDataException>(()=>forbidden.Carrying!.ItemWeight(3330));
+            Check.True(forbidden.Items!.Get(3330) is null);
+            Check.Equal(0L,forbidden.Carrying!.ItemWeight(3330));Check.True(forbidden.Carrying.Attachment(3330) is null);
         }
         await using(var heavy=await Harness.New("actual-weight",new LocalGmPolicy(["local"]),resources:resources,weight:0))
         {

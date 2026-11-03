@@ -61,7 +61,24 @@ public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
         _weight=weights.ToImmutable();_attachments=attachments.ToImmutable();return _weight.Count;
     }
     public long GoldCarryLimit(byte level)=>_gold.TryGetValue(level,out long value)?value:throw new InvalidDataException("Asset gold limit requires a prepared actual level 0..100");
-    public long ItemWeight(uint templateId)=>_weight.TryGetValue(templateId,out long value)?value:throw new InvalidDataException("Asset weight metadata was not prepared");
+    public long ItemWeight(uint templateId)
+    {
+        if(_weight.TryGetValue(templateId,out long value))return value;
+        // A gift/reward template acquired after startup is not in the frozen weight
+        // snapshot. Its PVF row remains authoritative; weigh exactly that one template
+        // on demand instead of failing the whole open. Never invent a default weight.
+        lock(_prepareGate)
+        {
+            if(_weight.TryGetValue(templateId,out value))return value;
+            if(templateId==0||_weight.Count>=MaximumPreparedTemplates)
+                throw new InvalidDataException("Asset weight metadata was not prepared");
+            string? path=_resources.TryResolve("equipment",templateId)??_resources.TryResolve("stackable",templateId);
+            if(path is null)throw new InvalidDataException("Saved ordinary asset has no authoritative weight metadata");
+            value=ParseWeight(_resources.Text(path));
+            _weight=_weight.SetItem(templateId,value);
+            return value;
+        }
+    }
     public LocalPlayerMailAttachmentPolicy? Attachment(uint templateId)=>_attachments.GetValueOrDefault(templateId);
     public static long ParseWeight(string text)
     {

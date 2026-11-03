@@ -7,7 +7,7 @@ param(
     [switch]$NoCapture,
     [switch]$NonInteractive,
     [string]$ClientDirectory='',
-    [ValidateRange(5,300)][int]$ReadyTimeoutSeconds=180,
+    [ValidateRange(5,900)][int]$ReadyTimeoutSeconds=600,
     [string]$StoppedDataBackup=''
 )
 $ErrorActionPreference='Stop'

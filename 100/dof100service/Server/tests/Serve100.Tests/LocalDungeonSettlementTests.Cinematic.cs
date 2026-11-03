@@ -19,6 +19,7 @@ internal static partial class LocalDungeonSettlementTests
         yield return("First-awakening actual PVF movie5108 room57791 and movie5112 transit53663 reach53545 without black screen",AwakeningEntryCinematic);
         yield return("First-awakening non-transfer movie room exits cinematic layer by ordinary MOVE_MAP to 53545",AwakeningNonTransferLayerExit);
         yield return("Captive believer3198 actual movie202 ACT destruction commits zero credit and opens penultimate room",CaptiveBelieverCinematic);
+        yield return("Dungeon cinematic actual PVF mushroom garden156 quest3452 layered room toggles in and back without freeze",MushroomGardenLayer);
     }
     private static async Task CaptiveBelieverCinematic()
     {
@@ -351,5 +352,46 @@ internal static partial class LocalDungeonSettlementTests
         {throw new InvalidDataException(string.Join('\n',sink.Traces.Where(t=>t.Outcome.Contains("Reject",StringComparison.Ordinal)||t.Exception is not null)
             .Select(t=>$"{t.Opcode} {t.Outcome} {t.Detail} {t.Exception}")),error);}
         finally{client.Dispose();await server.DisposeAsync();}
+    }
+    // Quest3452 Mushroom Garden(156) story start room(0,4)=70193 carries two layered
+    // cutscene maps; native client asks MOVE_MAP mode1 and freezes the hidden actor
+    // when the server has no CinematicLayer. Real PVF only: the merged scene must be
+    // noncombat and the real transition must toggle into 70202 and back to 70193.
+    private static async Task MushroomGardenLayer()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var resources=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var quests=new LocalQuestCatalog(resources);quests.Prepare();
+        var definition=new LocalDungeonCatalog(resources,quests).PreparedDefinitions().Single(d=>d.Id==156&&d.MazeIndex==1);
+        Check.True(definition.QuestConnections.SetEquals(new ushort[]{3452}));
+        var room=definition.Start;
+        Check.Equal((byte)0,room.X);Check.Equal((byte)4,room.Y);Check.Equal(70193U,room.MapId);
+        Check.True(room.MapAliases.IsEmpty);
+        var layer=room.CinematicLayer??throw new InvalidDataException("Mushroom Garden quest3452 room has no cinematic layer");
+        Check.Equal(70202U,layer.MapId);Check.Equal((byte)0,layer.X);Check.Equal((byte)4,layer.Y);
+        Check.True(layer.Monsters.IsEmpty);
+        Check.True(layer.PassiveObjectCodes.SequenceEqual(new uint[]{839,15208,15336,52800,52801,109002770}));
+        Check.True(layer.NpcTemplates.IsEmpty);Check.True(layer.ScriptTransfer is null);
+        var f=await Seed("mushroom-garden-layer",room);
+        f.Run=f.Run with {Definition=definition,Room=room,RewardLevel=100,Phase=LocalDungeonPhase.Ready,
+            InitializedRooms=ImmutableHashSet.Create((room.X,room.Y)),Visited=ImmutableHashSet.Create((room.X,room.Y))};
+        var navigation=new LocalDungeonExecutor(f.Store,new ExitTowns(),new ExitCatalog(definition),new FoundationExecutor(),f.Store,f.Quests,true);
+        async Task<LocalDungeonOutcome> Navigate(SessionCommand command)
+            =>(LocalDungeonOutcome)f.Apply(await navigation.ExecuteAsync(command,f.Context,default)).Outcome!;
+        var enter=await Navigate(new LocalDungeonMoveCommand(room.X,room.Y){Layer=true,Sequence=1});
+        Check.True(enter.Result==LocalDungeonStatus.RoomStarted,enter.Reason??enter.Status);
+        Check.True(f.Run.InCinematicLayer);Check.Equal((byte)1,f.Run.TransitionMode);
+        Check.Equal(70202U,f.Run.Scene!.MapId);Check.True(f.Run.Scene.Monsters.IsEmpty);
+        Check.True(!f.Run.Scene.PassiveObjectCodes.IsEmpty);
+        Check.Equal(LocalDungeonStatus.Loaded,(await Navigate(new LocalDungeonLoadedCommand())).Result);
+        Check.True(f.Run.InCinematicLayer);Check.True(f.Run.InitializedLayers.Contains((room.X,room.Y)));
+        var back=await Navigate(new LocalDungeonMoveCommand(room.X,room.Y){Layer=true,Sequence=2});
+        Check.True(back.Result==LocalDungeonStatus.RoomStarted,back.Reason??back.Status);
+        Check.True(!f.Run.InCinematicLayer);Check.Equal((byte)2,f.Run.TransitionMode);
+        Check.Equal(70193U,f.Run.Scene!.MapId);
+        Check.Equal(LocalDungeonStatus.Loaded,(await Navigate(new LocalDungeonLoadedCommand())).Result);
+        Check.True(!f.Run.InCinematicLayer);
+        Check.Equal(LocalDungeonStatus.Rejected,(await Navigate(new LocalDungeonMoveCommand(room.X,room.Y){Layer=true,Sequence=2})).Result);
+        Check.Equal(LocalDungeonStatus.Rejected,(await Navigate(new LocalDungeonMoveCommand(room.X,room.Y){Layer=true,Sequence=3})).Result);
     }
 }

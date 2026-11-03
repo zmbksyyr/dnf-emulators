@@ -12,6 +12,7 @@ internal static partial class GranForestTests
         Check.Equal(((byte)1,(byte)0),LocalDungeonPackets.ReadSceneControl([1,0]));
         Check.Bytes([0x34,0x12,0,0],LocalDungeonPackets.SceneControl(0x1234,0));
         Check.Bytes([0x34,0x12,1,0],LocalDungeonPackets.SceneControl(0x1234,1));
+        Check.Bytes([0x34,0x12,1,3],LocalDungeonPackets.SceneControl(0x1234,1,3));
         foreach(var bad in new byte[][]{[],[0],[0,0,0]})
             Check.Throws<ProtocolException>(()=>LocalDungeonPackets.ReadSceneControl(bad));
         Check.Throws<ProtocolException>(()=>LocalDungeonPackets.SceneControl(1,2));
@@ -26,7 +27,8 @@ internal static partial class GranForestTests
         Check.Equal(LocalDungeonPhase.Loading,f.Owner.Snapshot.Get<LocalDungeonState>()!.Phase);
         await LocalEntryTests.Send(socket,37,new byte[8],28);await Until(socket,0,3);
         await Accepted(0,30);await Accepted(1,32);await Accepted(1,34);await Accepted(0,36);
-        await Rejected([2,0],38);await Rejected([1,1],40);await Rejected([1,255],42);
+        await AcceptedKind(0,3,38);await AcceptedKind(1,3,40);
+        await Rejected([2,0],42);await Rejected([1,1],44);await Rejected([1,255],46);
 
         var account=f.Account;var owner=f.Owner;var run=owner.Snapshot.Get<LocalDungeonState>()!;
         var executor=new LocalDungeonExecutor(f.Store,Routes(),new SyntheticCatalog(),
@@ -57,6 +59,14 @@ internal static partial class GranForestTests
             Check.Equal(before,f.Account);Check.Equal(scene,f.Owner.Snapshot.Get<LocalDungeonState>());
             Check.Equal(System.Text.Json.JsonSerializer.Serialize(before.Selected),
                 System.Text.Json.JsonSerializer.Serialize((await f.Store.ReadLocalEntryAsync(f.Owner.Id,before.Epoch,default)).Selected));
+        }
+        async Task AcceptedKind(byte state,byte kind,ushort sequence)
+        {
+            var before=f.Account;var scene=f.Owner.Snapshot.Get<LocalDungeonState>();
+            await LocalEntryTests.Send(socket,191,[state,kind],sequence);
+            Check.Bytes([(byte)id,(byte)(id>>8),state,kind],(await LocalEntryTests.ReadExpected(socket,0,170,sequence)).Body);
+            await Barrier((ushort)(sequence+1));
+            Check.Equal(before,f.Account);Check.Equal(scene,f.Owner.Snapshot.Get<LocalDungeonState>());
         }
         async Task Rejected(byte[] body,ushort sequence)
         {
