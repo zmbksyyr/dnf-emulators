@@ -1,0 +1,103 @@
+'use strict';
+// Pure DOM contract probe. No browser, WebView, desktop or game is launched.
+const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
+const root = path.resolve(__dirname, '../ClientTools/LauncherUI/wwwroot');
+const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+class Element {
+  constructor(tag = 'div', attrs = {}) {
+    this.tagName = tag; this.attrs = attrs; this.id = attrs.id; this.hidden = 'hidden' in attrs;
+    this.children = []; this.value = ''; this.textContent = ''; this.dataset = {};
+    for (const [key, value] of Object.entries(attrs)) if (key.startsWith('data-'))
+      this.dataset[key.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = value;
+    this.classList = {toggle() {}};
+  }
+  setAttribute(name, value) { this.attrs[name] = value; }
+  removeAttribute(name) { delete this.attrs[name]; }
+  querySelector() { return new Element(); }
+  addEventListener() {}
+  focus() {}
+  show() { this.open = true; }
+  close() { this.open = false; }
+  replaceChildren(...nodes) { this.children = nodes; }
+  append(...nodes) { this.children.push(...nodes); }
+  get options() { return this.children; }
+}
+const elements = [...html.matchAll(/<([a-z][\w-]*)\b([^>]*)>/gi)].map(([, tag, attributes]) => {
+  const attrs = {};
+  for (const [, name, value] of attributes.matchAll(/([\w-]+)(?:="([^"]*)")?/g)) attrs[name] = value ?? '';
+  return new Element(tag, attrs);
+});
+const ids = new Map();
+for (const element of elements) if (element.id) {
+  assert(!ids.has(element.id), 'Duplicate HTML id: ' + element.id);
+  ids.set(element.id, element);
+}
+for (const file of ['launcher.js', 'desktop.js', 'panels.js', 'origin.js']) {
+  const code = fs.readFileSync(path.join(root, file), 'utf8');
+  for (const [, id] of code.matchAll(/\$\(['"]([^'"]+)['"]\)/g))
+    assert(ids.has(id), file + ' references missing #' + id);
+}
+assert(!ids.has('toolbox-panel') && !ids.has('toolbox-toggle'), 'Empty toolbox returned');
+function queryAll(selector) {
+  return elements.filter(element => selector.split(',').some(part => {
+    const match = part.trim().match(/^\[([\w-]+)(?:=["']?([^"'\]]+)["']?)?\]$/);
+    return match && match[1] in element.attrs && (match[2] === undefined || element.attrs[match[1]] === match[2]);
+  }));
+}
+const document = {
+  getElementById: id => ids.get(id) ?? null,
+  querySelectorAll: queryAll,
+  querySelector: selector => queryAll(selector)[0] ?? null,
+  createElement: tag => new Element(tag),
+  createDocumentFragment: () => new Element(),
+  dispatchEvent() {}, addEventListener() {}, activeElement: null
+};
+const messages = [];
+const context = {document, window:{createLauncherAssist:()=>({closeEditor(){},receive(){},reply(){}})},
+  Event:class{}, CustomEvent:class{}, setTimeout, clearTimeout};
+vm.createContext(context);
+vm.runInContext(fs.readFileSync(path.join(root,'origin.js'),'utf8'),context);
+vm.runInContext(fs.readFileSync(path.join(root,'panels.js'),'utf8'),context);
+const panels=context.window.createLauncherPanels({send:(action, payload)=>messages.push({action,...payload})});
+const state = {page:'gm', client:'E:/客户端 path', busy:false, sourceMode:true,
+  settings:{multiClient:false}, gm:{ready:false,characters:[]}, origin:{canSync:false}};
+panels.open('gm'); panels.receive(state);
+assert.equal(messages.at(-1).page,'gm');
+assert.equal(ids.get('gm-client-path').textContent,state.client);
+assert(queryAll('[data-panel-command="gm-mail"]')[0].disabled);
+panels.receive({...state,gm:{ready:true,characters:[{id:2,name:'Fixture Hero'}]}});
+assert.equal(ids.get('gm-character').options[0].textContent,'Fixture Hero · ID 2');
+assert.equal(queryAll('[data-panel-command="gm-mail"]')[0].disabled,false);
+panels.receive(state);
+assert.equal(ids.get('gm-character').options[0].value,'');
+assert(queryAll('[data-panel-command="gm-wallet"]')[0].disabled);
+panels.open('about');
+const update={supported:true,status:'sync fixture',notes:'',canCheck:false,canDownload:false,canInstall:false};
+panels.receive({...state,page:'about',update});
+assert.equal(ids.get('origin-sync-actions').hidden,false);
+assert.equal(ids.get('package-update-actions').hidden,true);
+assert.equal(queryAll('[data-panel-command="origin-sync"]')[0].disabled,true);
+const commit={hash:'a'.repeat(40),short:'aaaaaaaa',subject:'中文标题',author:'Fixture author',date:'2026-11-04T12:00:00+08:00',message:'完整正文\n<script>not HTML</script>'};
+const reviewed={checked:true,canSync:true,current:commit,incoming:[commit,commit],outgoing:[commit],stage:'检查完成'};
+panels.receive({...state,page:'about',update,origin:reviewed});
+assert.equal(ids.get('origin-head').children[0].children[0].textContent,'aaaaaaaa  中文标题');
+assert.equal(ids.get('origin-incoming-list').children.length,2);
+assert(ids.get('origin-incoming-list').children[0].children[1].textContent.includes(commit.message));
+assert.equal(queryAll('[data-panel-command="origin-sync"]')[0].disabled,false);
+assert.equal(ids.get('origin-outgoing').hidden,false);
+panels.receive({...state,page:'about',update,busy:true,originBusy:true,originChecking:true,originElapsedSeconds:12,origin:{...reviewed,stage:'获取远端提交',detail:'Receiving objects: 45%'}});
+assert(ids.get('origin-stage').textContent.includes('12 秒'));
+assert.equal(ids.get('origin-detail').textContent,'Receiving objects: 45%');
+assert.equal(ids.get('origin-progress').hidden,false);
+panels.receive({...state,page:'about',update,origin:{...reviewed,codeUpdated:true,canSync:false,stage:'更新与启动完成'}});
+assert.equal(ids.get('origin-incoming-title').textContent,'本次更新 · 2 个提交');
+assert.equal(ids.get('origin-progress').hidden,true);
+panels.receive({...state,page:'about',update,origin:{current:commit,stage:'检查失败',errorSummary:'请检查 Git 代理',canSync:false}});
+assert.equal(ids.get('origin-error').hidden,false);
+assert.equal(queryAll('[data-panel-command="origin-sync"]')[0].disabled,true);
+panels.receive({...state,page:'about',update,busy:true});
+assert.equal(queryAll('[data-panel-command="origin-sync"]')[0].disabled,true);
+panels.receive({...state,page:'about',update,sourceMode:false});
+assert.equal(ids.get('origin-sync-actions').hidden,true);
+assert.equal(ids.get('package-update-actions').hidden,false);
+console.log('PASS HTML IDs, production GM path/character refresh, source/Release sync controls; no UI launched');

@@ -21,7 +21,6 @@ window.createLauncherDesktop = ({send, toast}) => {
   toggle.addEventListener('click', () => {
     const open = menu.hidden; closeMenu();
     if (open) {
-      $('toolbox-panel').hidden = true; $('toolbox-toggle').setAttribute('aria-expanded', 'false');
       menu.hidden = false; toggle.setAttribute('aria-expanded', 'true');
     }
   });

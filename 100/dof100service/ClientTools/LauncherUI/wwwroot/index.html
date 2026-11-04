@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="launcher.css">
   <link rel="stylesheet" href="redesign.css">
   <script src="assist.js" defer></script>
+  <script src="origin.js" defer></script>
   <script src="panels.js" defer></script>
   <script src="mods.js" defer></script>
   <link rel="stylesheet" href="mods.css">
@@ -32,6 +33,7 @@
     </button>
     <div class="rail-divider"></div>
     <div class="rail-future"><span class="rail-future-icon">＋</span><span><strong>更多版本</strong><small>可继续添加版本包</small></span></div>
+    <nav class="rail-tools" aria-label="本地工具"><button type="button" data-action="gm-open" title="GM 工具"><span class="rail-tool-icon">GM</span><span class="rail-tool-label">GM 工具</span></button><button type="button" data-action="sync-open" title="在线同步"><span class="rail-tool-icon">↻</span><span class="rail-tool-label">在线同步</span></button></nav>
     <div class="rail-bottom"><span class="rail-status-dot"></span><span class="rail-status-text">本地服务端已就绪</span></div>
   </aside>
   <div class="wallpaper" aria-hidden="true"><video id="background-video" muted loop playsinline preload="auto" disablepictureinpicture></video></div><div class="vignette" aria-hidden="true"></div>
@@ -110,7 +112,7 @@
           <div class="client-menu-heading"><span>本地客户端</span><small id="client-menu-path">未选择目录</small></div>
           <div class="client-menu-actions"><button type="button" data-action="browse">选择客户端</button><button type="button" data-action="check">检查文件</button></div>
         </div>
-        <button class="client-menu-gm" type="button" data-action="gm-open"><span>工具箱</span><small>搜索 PVF 资源并发送到角色邮箱</small><b>›</b></button>
+        <button class="client-menu-gm" type="button" data-action="gm-open"><span>GM 工具</span><small>搜索 PVF 资源并发送到角色邮箱</small><b>›</b></button>
         <div class="render-options">
           <button id="render-options-toggle" role="menuitem" aria-haspopup="menu" aria-expanded="false" aria-controls="render-options"><span>启动选项</span><span id="render-mode">DX11</span><span aria-hidden="true">›</span></button>
           <div id="render-options" role="menu" aria-label="画面渲染方式" hidden>
@@ -125,7 +127,6 @@
     <div class="operation-progress" id="operation-progress" hidden><i></i><button data-action="cancel">取消</button></div>
   </section>
 
-  <aside class="toolbox home-only" hidden aria-hidden="true"><button id="toolbox-toggle" aria-haspopup="dialog" aria-expanded="false"><span>工具箱</span></button><div id="toolbox-panel" hidden></div></aside>
   <div id="panel-layer" hidden>
     <dialog id="system-dialog" class="settings-modal" tabindex="-1" aria-modal="true" aria-labelledby="system-title">
       <header class="settings-header"><h2 id="system-title">系统设置</h2><button class="settings-close" data-panel-close aria-label="关闭系统设置">×</button></header>
@@ -151,16 +152,29 @@
             <p class="panel-hint">支持 MP4、M4V、WebM，或 Wallpaper Engine 视频项目的 project.json。选择后立即应用；请保留视频原文件。</p>
             <p class="panel-hint">音量与播放暂停可在窗口右上角调整。</p>
           </section>
-          <section data-system-page="about" hidden><div class="about-brand"><div class="about-mark">S7</div><h3>S7 本地登录器</h3><p id="settings-version"></p><p>原创本地单机发行版<span data-author-version></span></p><small>界面与服务端配置由本项目维护</small></div>
-            <div class="setting-card"><div class="setting-stack"><strong>在线更新</strong><p id="update-status" role="status">检查登录器与本地服务端的新版本</p><progress id="update-progress" max="100" hidden aria-label="更新下载进度"></progress><pre id="update-notes" style="white-space:pre-wrap;font:inherit;max-height:130px;overflow:auto" hidden></pre></div></div>
-            <div class="panel-actions"><button class="panel-button" data-panel-command="update-check">检查更新</button><button class="panel-button" data-panel-command="update-download" disabled>下载更新</button><button class="panel-button red" data-panel-command="update-install" disabled>安装并重启</button><button id="update-cancel" class="panel-button" data-action="cancel" hidden>取消下载</button></div>
+          <section data-system-page="about" hidden><div id="about-brand" class="about-brand"><div class="about-mark">S7</div><h3>S7 本地登录器</h3><p id="settings-version"></p><p>原创本地单机发行版<span data-author-version></span></p><small>界面与服务端配置由本项目维护</small></div>
+            <div id="package-update-info" class="setting-card"><div class="setting-stack"><strong>在线更新</strong><p id="update-status" role="status">检查登录器与本地服务端的新版本</p><progress id="update-progress" max="100" hidden aria-label="更新下载进度"></progress><pre id="update-notes" style="white-space:pre-wrap;font:inherit;max-height:130px;overflow:auto" hidden></pre></div></div>
+            <section id="origin-view" hidden>
+              <h3>在线同步</h3>
+              <p class="origin-caption">当前 HEAD</p><div id="origin-head"></div>
+              <p id="origin-transition" class="origin-caption" hidden></p>
+              <p id="origin-stage" role="status"></p><progress id="origin-progress" max="100" hidden></progress>
+              <p id="origin-detail" class="origin-caption"></p>
+              <p class="origin-caption">访问 origin 可能需要代理/VPN，请确认 Git 也能通过该代理联网。</p>
+              <p class="origin-caption">按 origin 覆盖源码；本地改动先备份，存档与配置保留。</p>
+              <p id="origin-error" class="assist-error" role="alert" hidden></p>
+              <details id="origin-incoming" open><summary id="origin-incoming-title">待更新提交</summary><div id="origin-incoming-list" class="origin-list"></div></details>
+              <details id="origin-outgoing" hidden><summary id="origin-outgoing-title">本地独有提交</summary><div id="origin-outgoing-list" class="origin-list"></div></details>
+            </section>
+            <div id="origin-sync-actions" class="panel-actions" hidden><button class="panel-button" data-panel-command="origin-check">检查更新</button><button class="panel-button red" data-panel-command="origin-sync">同步并编译启动</button><button id="origin-cancel" class="panel-button" data-action="cancel" hidden>取消检查</button></div>
+            <div id="package-update-actions" class="panel-actions"><button class="panel-button" data-panel-command="update-check">检查更新</button><button class="panel-button" data-panel-command="update-download" disabled>下载更新</button><button class="panel-button red" data-panel-command="update-install" disabled>安装并重启</button><button id="update-cancel" class="panel-button" data-action="cancel" hidden>取消下载</button></div>
             <p class="panel-hint">登录器与本地服务端一起更新，保留存档、已有配置和客户端资源。游戏运行时不可安装。</p>
           </section>
         </div>
       </div>
     </dialog>
     <dialog id="assist-dialog" class="settings-modal" tabindex="-1" aria-modal="true" aria-labelledby="assist-title">
-      <header class="settings-header"><h2 id="assist-title">工具箱</h2><button class="settings-close" data-panel-close aria-label="关闭工具箱">×</button></header>
+      <header class="settings-header"><h2 id="assist-title">GM 工具</h2><button class="settings-close" data-panel-close aria-label="关闭工具箱">×</button></header>
       <div class="settings-layout">
         <nav class="settings-sidebar" aria-label="工具箱分页"><button class="selected" data-assist-tab="gm" aria-current="page">GM 工具</button></nav>
         <div class="settings-content">
@@ -185,6 +199,7 @@
           </section>
           <section data-assist-page="gm">
             <div class="section-heading"><h3>GM 工具</h3><span id="gm-ready-badge" class="setting-badge">等待客户端解析</span></div>
+            <div class="gm-client-card setting-card"><div><strong>当前客户端</strong><p id="gm-client-path">尚未选择客户端</p></div><div class="panel-actions"><button class="panel-button" data-action="browse">更换目录</button><button class="panel-button" data-action="check">重新解析</button></div></div>
             <div class="gm-scan-card setting-card"><div class="gm-scan-glow"></div><div><strong id="gm-scan-status">选择客户端后自动解析 PVF、IM2 与本地数据库</strong><small id="gm-scan-detail">资源索引完成后才会开放发放操作</small></div><span id="gm-scan-dot" class="gm-scan-dot"></span></div>
             <div class="gm-form-card setting-card">
               <div class="gm-form-grid"><label><span>目标角色</span><select id="gm-character" class="assist-input"><option value="">先解析本地角色</option></select></label><label><span>发放原因</span><input id="gm-reason" class="assist-input" maxlength="256" value="S7 本地 GM 发放" placeholder="会显示在邮件正文"></label></div>

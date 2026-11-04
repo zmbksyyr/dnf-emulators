@@ -35,7 +35,7 @@
   const mods = window.createLauncherMods({send});
   const desktop = window.createLauncherDesktop({send, toast});
   const news = window.createLauncherNews({send});
-  document.addEventListener("launcher-news-open",()=>{panels.close();desktop.closeMenu();$("toolbox-panel").hidden=true;});
+  document.addEventListener("launcher-news-open",()=>{panels.close();desktop.closeMenu();});
   document.addEventListener("launcher-panel-open",()=>news.close());
   const slides = [
     ['本地冒险<br>现在开始', 'S7 单机环境已准备就绪', '47% 42%'],
@@ -82,7 +82,6 @@
     value = 'home';
     if (stage.dataset.page !== value) { panels.close(); news.close(); desktop.closeMenu(); $('login-error').textContent = ''; }
     stage.dataset.page = value;
-    $('toolbox-panel').hidden = true; $('toolbox-toggle').setAttribute('aria-expanded', 'false');
   }
   function send(action, extra = {}) {
     if (host) host.postMessage({ action, ...extra });
@@ -191,6 +190,7 @@
     if (button.dataset.login) { loginKind = button.dataset.login; $('password-fields').hidden = loginKind === 'saved'; $('saved-fields').hidden = loginKind !== 'saved'; $('login-error').textContent = ''; document.querySelectorAll('[data-login]').forEach(b => { b.classList.toggle('selected', b === button); b.setAttribute('aria-selected', String(b === button)); }); return; }
     const action = button.dataset.action;
     if (action === 'help') { news.openGuide(); return; }
+    if (action === 'sync-open') { desktop.closeMenu(); panels.open('about'); return; }
     if (action === 'gm-open') { desktop.closeMenu(); panels.open('gm'); return; }
     if (action === 'previous' || action === 'next') { showSlide(slide + (action === 'next' ? 1 : -1)); return; }
     if (action === 'logout') { state.accountReady = true; page('home'); }
@@ -229,7 +229,6 @@
     $('news-toggle').setAttribute('aria-label', `${label}公告`);
     $('news-toggle').title = `${label}公告`;
   });
-  $('toolbox-toggle').addEventListener('click', () => { desktop.closeMenu(); const open = $('toolbox-panel').hidden; $('toolbox-panel').hidden = !open; $('toolbox-toggle').setAttribute('aria-expanded', String(open)); });
   $('drag-region').addEventListener('pointerdown', e => { if (e.button === 0) send('drag'); });
   // WebView 子窗口会先收到边缘鼠标事件；捕获阶段接管，公告模态窗打开时也能缩放。
   document.addEventListener('pointermove', e => resizeCursor(resizeEdge(e)), true);

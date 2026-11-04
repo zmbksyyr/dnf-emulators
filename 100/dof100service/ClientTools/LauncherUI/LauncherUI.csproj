@@ -17,4 +17,10 @@
     <Content Update="wwwroot\assets\s9a1-hope-light-bg.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Always" />
     <None Include="Updater.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Always" />
   </ItemGroup>
+  <!-- The package adds both UI frameworks. This host only uses WinForms. -->
+  <Target Name="RemoveUnusedWebViewWpfReference" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
 </Project>

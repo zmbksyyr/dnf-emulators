@@ -1,0 +1,106 @@
+using System.Diagnostics;
+using System.Text.Json;
+
+namespace S9A1.LauncherUI;
+
+internal sealed partial class LauncherForm
+{
+    private OriginUpdateReport origin = new();
+    private string originReportPath = "";
+    private bool originChecking;
+    private CancellationTokenSource? originCheckCancellation;
+    private readonly System.Windows.Forms.Timer originTimer = new() { Interval = 1000 };
+    private DateTimeOffset originStarted;
+    private int originElapsedSeconds;
+
+    private void StartOriginMonitor()
+    {
+        originStarted = DateTimeOffset.UtcNow;
+        originElapsedSeconds = 0;
+        originTimer.Start();
+    }
+
+    private void RefreshOriginReport()
+    {
+        if (IsDisposed || Disposing) return;
+        if (!string.IsNullOrEmpty(originReportPath) && File.Exists(originReportPath))
+        {
+            try
+            {
+                origin = JsonSerializer.Deserialize<OriginUpdateReport>(File.ReadAllText(originReportPath),
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? origin;
+            }
+            catch (IOException) { } // Atomic replacement may overlap a poll.
+            catch (JsonException) { }
+        }
+        if (originTimer.Enabled) originElapsedSeconds = (int)(DateTimeOffset.UtcNow - originStarted).TotalSeconds;
+        if (originChecking || syncingOrigin) stage = origin.Stage;
+        SendPanelState();
+        SendState();
+    }
+
+    private void FinishOriginMonitor(int exitCode)
+    {
+        if (IsDisposed || Disposing) return;
+        RefreshOriginReport();
+        originTimer.Stop();
+        if (exitCode != 0 && string.IsNullOrEmpty(origin.Error))
+        {
+            origin.State = "Failed";
+            origin.Stage = "操作失败";
+            origin.Error = "更新进程未完成，请重试或查看本地启动日志。";
+        }
+    }
+
+    private async Task CheckOriginAsync(bool fetch)
+    {
+        if (busy || !SourceMode) return;
+        busy = true; originChecking = true;
+        // Each checked plan has its own receipt; a completed sync remains reviewable.
+        originReportPath = Path.Combine(root, "Work", "OriginSync", Guid.NewGuid().ToString("N"), "sync.json");
+        origin = new OriginUpdateReport { Current = origin.Current, Stage = fetch ? "连接 origin，检查更新" : "读取当前 HEAD" };
+        StartOriginMonitor(); SendState(); SendPanelState();
+        originCheckCancellation = new CancellationTokenSource(TimeSpan.FromMinutes(10));
+        try
+        {
+            var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
+                "WindowsPowerShell", "v1.0", "powershell.exe"))
+            {
+                WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true
+            };
+            foreach (var arg in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                Path.Combine(root, "Tool", "Check-OriginUpdate.ps1"), "-Root", root, "-ReportPath", originReportPath })
+                start.ArgumentList.Add(arg);
+            if (fetch) start.ArgumentList.Add("-Fetch");
+            using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动更新检查。");
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+            try { await process.WaitForExitAsync(originCheckCancellation.Token); }
+            catch (OperationCanceledException)
+            {
+                if (!process.HasExited) process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync();
+                _ = await stdout; _ = await stderr;
+                throw;
+            }
+            _ = await stdout;
+            var error = await stderr;
+            RefreshOriginReport();
+            if (process.ExitCode != 0 && string.IsNullOrEmpty(origin.Error)) origin.Error = error;
+            FinishOriginMonitor(process.ExitCode);
+        }
+        catch (Exception error)
+        {
+            origin.State = "Failed"; origin.Stage = error is OperationCanceledException ? "检查已取消" : "检查失败";
+            origin.Error = error is OperationCanceledException ? "未修改本地代码，可重新检查。" : error.Message;
+        }
+        finally
+        {
+            if (!IsDisposed && !Disposing) originTimer.Stop();
+            originChecking = false; busy = false;
+            originCheckCancellation.Dispose(); originCheckCancellation = null;
+            if (!IsDisposed && !Disposing) { SendState(); SendPanelState(); }
+        }
+    }
+}

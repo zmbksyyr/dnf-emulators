@@ -3,6 +3,7 @@ window.createLauncherPanels = ({send}) => {
   const $ = id => document.getElementById(id), layer = $('panel-layer');
   const assistPages = ['accounts', 'rapid', 'dps', 'saves', 'gm', 'patches', 'logs', 'cache', 'resource-mods', 'script-mods'];
   const assist = window.createLauncherAssist({send});
+  const originView = window.createOriginView();
   const systemPages = ['general', 'client', 'wallpaper', 'about'];
   let active = '', dialog = null, previousFocus = null;
   let restoreState = null, restoreSession = '', restoreRequest = 0, restoreTimer = 0, restoreBusy = false, restoreTargetEdited = false;
@@ -31,7 +32,6 @@ window.createLauncherPanels = ({send}) => {
       for (const node of $('stage').children) if (node !== layer && node.id !== 'toast') { inertBefore.set(node, node.inert); node.inert = true; }
     } else if (dialog !== next) dialog.close();
     assist.closeEditor(); active = page; dialog = next; layer.hidden = false; $('toast').hidden = true;
-    $('toolbox-panel').hidden = true; $('toolbox-toggle').setAttribute('aria-expanded', 'false');
     if (!dialog.open) dialog.show();
     document.querySelectorAll(`[data-${group}-tab]`).forEach(b => {
       const selected = b.dataset[group + 'Tab'] === page;
@@ -86,12 +86,17 @@ window.createLauncherPanels = ({send}) => {
   function receive(next) {
     if (next.page !== active || !dialog) return;
     assist.receive(next);
-    setSwitch($('setting-multi'), next.settings.multiClient); setSwitch($('setting-remember'), next.settings.remember);
-    $('setting-multi').disabled = next.busy; $('setting-remember').disabled = !next.settings.canRemember;
+    setSwitch($('setting-multi'), next.settings.multiClient);
+    $('setting-multi').disabled = next.busy;
     $('settings-client-path').textContent = next.client || '尚未选择客户端';
     $('settings-version').textContent = '版本 ' + next.version;
     if (active === 'about' && next.update) {
       const update = next.update;
+      $('origin-sync-actions').hidden = !next.sourceMode;
+      $('package-update-actions').hidden = !!next.sourceMode;
+      $('origin-view').hidden = !next.sourceMode;
+      $('about-brand').hidden = $('package-update-info').hidden = !!next.sourceMode;
+      if (next.sourceMode) originView.receive(next);
       $('update-status').textContent = update.supported || next.preview ? update.status : '开发版不执行在线替换，请使用支持在线更新的完整独立包';
       $('update-notes').textContent = update.notes; $('update-notes').hidden = !update.notes;
       $('update-progress').hidden = update.percent == null; $('update-progress').value = update.percent || 0;
@@ -181,6 +186,9 @@ window.createLauncherPanels = ({send}) => {
     }
     if (active === 'gm') {
       const gm = next.gm || {};
+      $('gm-client-path').textContent = next.client || '尚未选择客户端，请选择包含 DNF.exe 的目录';
+      $('gm-client-path').title = next.client || '';
+      document.querySelectorAll('.gm-client-card button').forEach(b => b.disabled = !!next.busy);
       $('gm-ready-badge').textContent = gm.ready ? '资源已就绪' : '等待客户端解析';
       $('gm-scan-status').textContent = gm.status || '选择客户端后自动解析 PVF、IM2 与本地数据库';
       $('gm-scan-detail').textContent = gm.ready
@@ -194,6 +202,7 @@ window.createLauncherPanels = ({send}) => {
         }));
         if ([...characterSelect.options].some(option => option.value === currentCharacter)) characterSelect.value = currentCharacter;
       }
+      else characterSelect.replaceChildren(Object.assign(document.createElement('option'), {value:'', textContent:'先解析本地角色'}));
       $('gm-scan-dot').classList.toggle('ready', !!gm.ready);
       document.querySelectorAll('[data-panel-command="gm-mail"],[data-panel-command="gm-wallet"]').forEach(b => b.disabled = next.busy || !gm.ready);
     }

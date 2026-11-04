@@ -6,6 +6,8 @@ param(
     [switch]$ServerOnly,
     [switch]$NoCapture,
     [switch]$NonInteractive,
+    [switch]$SyncOrigin,
+    [string]$OriginPlan='',
     [string]$ClientDirectory='',
     [ValidateRange(5,900)][int]$ReadyTimeoutSeconds=600,
     [string]$StoppedDataBackup=''
@@ -13,9 +15,11 @@ param(
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
 . (Join-Path $PSScriptRoot 'Read-MiniDump.ps1') -Library
+. (Join-Path $PSScriptRoot 'Launcher-UI.ps1')
 if(!$Root){$Root=Split-Path -Parent $PSScriptRoot}
 $Root=[IO.Path]::GetFullPath($Root).TrimEnd('\','/')
 $isolated=![string]::IsNullOrWhiteSpace($ServerRoot)
+if($SyncOrigin -and ($isolated -or $ServerOnly -or !$NonInteractive -or $Mode -ne 'BuildRun')){throw 'SyncOrigin requires default-root BuildRun -NonInteractive.'}
 if($PSBoundParameters.ContainsKey('StoppedDataBackup') -and [string]::IsNullOrWhiteSpace($StoppedDataBackup)){throw 'StoppedDataBackup must name a backup directory.'}
 if($StoppedDataBackup -and ($isolated -or $Mode -notin @('Start','BuildRun'))){throw 'StoppedDataBackup requires a normal default-root Start or BuildRun.'}
 $next=if($isolated){[IO.Path]::GetFullPath($ServerRoot).TrimEnd('\','/')}else{Join-Path $Root 'Server'}
@@ -29,6 +33,7 @@ $shell=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe
 $dotnet=(Get-Command dotnet -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $lifecycleLock=$null
 $attemptStarted=$false
+$originSyncReceipt=''
 . (Join-Path $PSScriptRoot 'Bounded-Logs.ps1')
 . (Join-Path $PSScriptRoot 'Capture-Source.ps1')
 $diagnosticSession=$null
@@ -403,6 +408,10 @@ try{
     . (Join-Path $PSScriptRoot 'Client-Selection.ps1')
     . (Join-Path $PSScriptRoot 'Runtime-Config.ps1')
     . (Join-Path $Root 'ClientTools/Resource-Launcher.ps1')
+    if($SyncOrigin){
+        . (Join-Path $Root 'Tool/Sync-Origin.ps1')
+        if($OriginPlan){Assert-OriginReportPath $Root $OriginPlan; $originSyncReceipt=$OriginPlan}
+    }
     Assert-LocalCandidateNoReparse $Root $next
     Assert-LocalCandidateNoReparse $next $runtime
     # Shared start/stop lock prevents double clicks from starting competing sessions.
@@ -414,14 +423,39 @@ try{
         $servers=@(Find-Servers);$clients=@(Owned-Clients (Read-Json $receiptFile))
         Write-Host ('Project status: server processes='+$servers.Count+'; client processes='+$clients.Count);exit 0
     }
+    # Interactive daily entries open the UI; its NonInteractive handoff runs
+    # the existing start pipeline directly and must not close its own window.
+    $openLauncherUI=!$ServerOnly -and !$NonInteractive -and $Mode -in @('Start','BuildRun')
+    if(!$ServerOnly -and ($Mode -eq 'Stop' -or $openLauncherUI)){Stop-LauncherUI $Root}
+    if($originSyncReceipt){
+        $pendingPlan=Read-LauncherUIJson $originSyncReceipt
+        if(!$pendingPlan -or $pendingPlan.State -ne 'Ready' -or !$pendingPlan.Checked){throw '请先检查更新并查看提交列表。'}
+        Set-OriginProgress $originSyncReceipt 'Ready' '关闭旧游戏会话'
+    }
     Stop-Local
     if($Mode -eq 'Stop'){exit 0}
+    if($openLauncherUI){
+        Start-LauncherUI $Root $Mode $ClientDirectory ([bool]$NoCapture) $ReadyTimeoutSeconds $StoppedDataBackup
+        exit 0
+    }
     # The matching game launcher requires these fixed loopback endpoints. Server-only
     # runs may configure other/ephemeral ports and retain the Host's own validation.
     if(!$ServerOnly){Assert-LocalGamePortsAvailable}
+    if($SyncOrigin){
+        . (Join-Path $Root 'Tool/Sync-Origin.ps1')
+        $originSyncReceipt=Invoke-OriginSourceSync $Root $OriginPlan
+        # Refresh helpers from the fetched source; the lifecycle lock stays held.
+        . (Join-Path $Root 'Tool/Build-LocalCandidate.ps1') -Root $Root
+        . (Join-Path $Root 'Tool/Client-Selection.ps1')
+        . (Join-Path $Root 'Tool/Runtime-Config.ps1')
+        . (Join-Path $Root 'ClientTools/Resource-Launcher.ps1')
+        Set-OriginProgress $originSyncReceipt 'Building' '编译登录器'
+        [void](Get-LauncherUIPackage $Root -Force)
+    }
     [Serve100.Infrastructure.Diagnostics.BoundedLogFile]::MaintainRuntimeHistory($next,(Get-FramePath $next),[string[]](Get-BoundedProtectedPaths $next))
     if($StoppedDataBackup){Assert-LocalCandidateStoppedDataBackup $Root $StoppedDataBackup}
     if(!$isolated){
+        if($originSyncReceipt){Set-OriginProgress $originSyncReceipt 'Building' '准备资源与编译客户端工具'}
         $clientInfo=Prepare-LocalConfig
         if(!(Test-Path -LiteralPath (Join-Path $Root '.git'))){
             & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Tool/Start-Source.ps1') --snapshot-only
@@ -434,10 +468,12 @@ try{
         if($LASTEXITCODE -ne 0){throw 'Could not identify the current source.'}
         $reuse=$installed -and (Test-Path -LiteralPath $hostFile) -and $installed.SourceDigest -eq [string]$digest -and $installed.HostSHA256 -eq (Get-FileHash -LiteralPath $hostFile).Hash
         if($Mode -eq 'BuildRun' -or !$reuse){
+            if($originSyncReceipt){Set-OriginProgress $originSyncReceipt 'Building' '编译服务端'}
             & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Tool/Build-LocalCandidate.ps1') -Root $Root
             if($LASTEXITCODE -ne 0){throw 'Candidate build failed; no server was started.'}
         }else{Write-Host 'Current source matches the installed build; reusing artifacts.'}
     }else{$clientInfo=$null}
+    if($originSyncReceipt){Set-OriginProgress $originSyncReceipt 'Starting' '启动服务端，等待就绪'}
     if(!(Test-Path -LiteralPath $hostFile)){throw 'Missing server host artifact.'}
     # Config preparation and a requested build must not invalidate the frozen
     # backup. The lifecycle lock remains held before the Host can open its DB.
@@ -512,6 +548,7 @@ try{
         Start-Sleep -Milliseconds 200
     }while($true)
     Write-Host ('Server ready. PID='+$server.Id)
+    if($originSyncReceipt){Set-OriginProgress $originSyncReceipt 'Starting' '服务端已就绪，启动游戏'}
     if(!$NoCapture){Start-CaptureWindow $receipt $captureStartOffset $captureStartFileIdentity}
     else{Write-Host 'Capture window disabled; complete server frame logging remains enabled.'}
     if($receipt.Capture){$diagnosticSession.Capture=[ordered]@{PacketLogPath=$receipt.Capture.PacketLog;ViewerLogPath=$receipt.Capture.ErrorLog;StatusPath=(Join-Path $receipt.Capture.Directory 'status.json')};Save-DiagnosticSession}
@@ -552,12 +589,25 @@ try{
             }
         }
     }
+    if($originSyncReceipt){
+        $syncResult=Read-LauncherUIJson $originSyncReceipt
+        $syncResult.State='Started';$syncResult.Stage='更新与启动完成';$syncResult.Detail=''
+        Write-LauncherUIJson $originSyncReceipt $syncResult
+    }
     exit 0
 }catch [OperationCanceledException]{
     Write-Host $_.Exception.Message
     exit 0
 }catch{
     [Console]::Error.WriteLine($_.Exception.Message)
+    if($originSyncReceipt){
+        $syncFailure=$_.Exception.ToString()
+        try{
+            $syncResult=Read-LauncherUIJson $originSyncReceipt
+            $syncResult.State='StartupFailed';$syncResult.Stage='同步或启动失败';$syncResult.Error=$syncFailure
+            Write-LauncherUIJson $originSyncReceipt $syncResult
+        }catch{[Console]::Error.WriteLine('Sync receipt: '+$_.Exception.Message)}
+    }
     if($diagnosticSessionFile){
         try{
             $incidentPath=Join-Path (Split-Path -Parent $diagnosticSessionFile) ('startup-failure-'+[guid]::NewGuid().ToString('N')+'.json')

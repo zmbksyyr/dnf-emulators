@@ -109,15 +109,6 @@ body { font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif; overflow: hidd
 .window-controls .close:hover { color: #fff !important; background: rgba(182, 61, 81, .82) !important; }
 
 .news-panel, .toolbox, #support-button, #news-toggle { display: none !important; }
-.toolbox { display: block !important; right: 430px; bottom: 98px; z-index: 30; }
-#toolbox-toggle { width: 72px !important; height: 72px !important; border: 1px solid rgba(202,220,255,.24) !important; background: linear-gradient(145deg, rgba(36,47,87,.72), rgba(17,18,38,.78)) !important; box-shadow: inset 0 1px rgba(255,255,255,.2), 0 12px 28px rgba(4,8,24,.32); transition: transform .2s ease, border-color .2s ease, background .2s ease, box-shadow .2s ease; }
-#toolbox-toggle:hover, #toolbox-toggle[aria-expanded=true] { transform: translateY(-2px); border-color: var(--theme-accent-bright) !important; background: linear-gradient(145deg, rgba(116,157,226,.38), rgba(88,69,137,.45)) !important; box-shadow: inset 0 1px rgba(255,255,255,.3), 0 16px 32px rgba(58,85,160,.28); }
-#toolbox-toggle span { color: rgba(235,242,255,.82) !important; font-size: 11px !important; letter-spacing: .08em; }
-#toolbox-panel { border-color: rgba(188,216,255,.18) !important; background: linear-gradient(145deg, rgba(17,22,48,.94), rgba(13,13,29,.94)) !important; box-shadow: inset 0 1px rgba(255,255,255,.12), 0 20px 48px rgba(0,0,0,.4) !important; }
-#toolbox-panel h2 { color: rgba(243,247,255,.92); letter-spacing: .08em; }
-.toolbox-entries button { border: 1px solid rgba(194,218,255,.13); background: rgba(109,151,224,.1) !important; color: rgba(235,242,255,.82); transition: transform .18s ease, border-color .18s ease, background .18s ease, box-shadow .18s ease; }
-.toolbox-entries button:hover, .toolbox-entries button:focus-visible { transform: translateY(-1px); border-color: var(--theme-accent-bright); background: linear-gradient(145deg, rgba(119,174,255,.28), rgba(147,111,202,.2)) !important; box-shadow: inset 0 1px rgba(255,255,255,.2), 0 8px 18px rgba(65,94,170,.2); }
-.toolbox-entries button small { color: rgba(205,222,255,.5); font-size: 10px; }
 .overview-panel { position: absolute; left: calc(var(--rail-width) + 68px); top: 165px; z-index: 5; width: 670px; display: flex !important; flex-direction: column; align-items: flex-start; padding: 0 !important; transition: left .24s ease; }
 .hero-kicker { width: 620px; display: flex; align-items: center; gap: 11px; color: rgba(255,255,255,.68); font: 10px/1 "Segoe UI"; letter-spacing: .23em; }
 .hero-kicker i { flex: 0 1 150px; height: 1px; background: linear-gradient(90deg, rgba(255,255,255,.35), transparent); }
@@ -371,3 +362,24 @@ body { font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif; overflow: hidd
 .launch-capsule { background: linear-gradient(120deg, rgba(70,117,184,.22), rgba(41,48,105,.42)) !important; }
 .start-button { color: #0d1933 !important; background: linear-gradient(105deg, color-mix(in srgb, var(--theme-brand-start) 84%, transparent), color-mix(in srgb, var(--theme-brand-mid) 88%, transparent) 50%, color-mix(in srgb, var(--theme-accent) 84%, transparent)) !important; box-shadow: inset 0 1px rgba(255,255,255,.62), inset 0 -3px rgba(38,62,112,.2), 0 0 18px rgba(152,196,255,.14); }
 .start-button:hover:not(:disabled) { color: #08142e !important; background: linear-gradient(105deg, color-mix(in srgb, var(--theme-brand-start) 96%, white), color-mix(in srgb, var(--theme-brand-mid) 96%, white) 50%, color-mix(in srgb, var(--theme-accent) 96%, white)) !important; box-shadow: inset 0 1px rgba(255,255,255,.78), inset 0 -3px rgba(38,62,112,.13), 0 0 27px rgba(158,204,255,.28); }
+
+/* Stable navigation entries replace the empty floating toolbox. */
+.rail-tools { display: grid; gap: 8px; margin: 22px 0 54px; }
+.rail-tools button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; border: 1px solid rgba(194,218,255,.18); border-radius: 12px; background: rgba(18,30,53,.7); color: #e2eafa; text-align: left; }
+.rail-tools button:hover, .rail-tools button:focus-visible { border-color: var(--theme-accent); background: rgba(83,107,151,.3); }
+.rail-tool-icon { display: grid; place-items: center; width: 28px; height: 28px; font: 14px sans-serif; color: var(--theme-accent-bright); flex-shrink: 0; }
+#stage.rail-collapsed .rail-tool-label { display: none; }
+#stage.rail-collapsed .rail-tools button { justify-content: center; padding: 10px 0; }
+.gm-client-card { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; justify-content: space-between; }
+.gm-client-card > div:first-child { flex: 1; min-width: 180px; }
+#gm-client-path { margin: 8px 0 0; font: 12px/1.5 sans-serif; color: #b9c7dc; overflow-wrap: anywhere; }
+.gm-client-card .panel-actions { margin: 0; }
+
+.origin-caption { font-size: 12px; line-height: 1.6; color: #adbcd2; overflow-wrap: anywhere; }
+#origin-stage { margin: 14px 0 5px; }
+#origin-progress { width: 100%; height: 5px; }
+.origin-list { max-height: 220px; overflow-y: auto; margin: 8px 0 14px; }
+.origin-commit { padding: 8px 0; border-bottom: 1px solid #ffffff12; }
+.origin-commit summary { cursor: pointer; font: 13px/1.6 sans-serif; overflow-wrap: anywhere; }
+.origin-commit pre { white-space: pre-wrap; overflow-wrap: anywhere; color: #b9c7dc; font: 12px/1.6 sans-serif; margin: 8px 0; }
+#origin-incoming > summary, #origin-outgoing > summary { cursor: pointer; font-size: 13px; margin-top: 12px; }
