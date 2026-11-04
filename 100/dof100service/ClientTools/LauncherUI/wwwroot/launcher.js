@@ -128,7 +128,8 @@
     $('server-stop').disabled = !!state.busy || !state.serverUp || !state.canControlServer;
     $('operation-status').textContent = state.stage || '准备好开始新的冒险';
     $('operation-status').title = state.stage || '';
-    $('operation-status').hidden = !state.busy;
+    window.renderStartupProgress(state.runProgress);
+    $('operation-status').hidden = !state.busy || !!state.runProgress;
     $('maximize-toggle').setAttribute('aria-pressed', String(!!state.maximized));
     $('maximize-toggle').setAttribute('aria-label', state.maximized ? '还原窗口' : '最大化');
     $('maximize-toggle').title = state.maximized ? '还原窗口' : '最大化';
@@ -141,7 +142,7 @@
     $('launch').disabled = !!state.busy || !!state.game;
     $('login-submit').disabled = !!state.busy;
     $('login-submit').textContent = state.busy ? '正在登录…' : '登 录';
-    $('operation-progress').hidden = !state.busy;
+    $('operation-progress').hidden = !state.busy || !!state.runProgress;
     for (const id of ['account', 'password', 'remember']) $(id).disabled = !!state.busy;
     document.querySelectorAll('[data-action=gm-open]').forEach(b => b.disabled = !!state.busy);
     document.querySelectorAll('[data-action=browse],[data-action=check]').forEach(b => b.disabled = !!state.busy || !!state.game);

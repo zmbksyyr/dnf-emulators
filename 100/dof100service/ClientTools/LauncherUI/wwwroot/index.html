@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="popup-motion.css">
   <script src="news.js" defer></script>
   <script src="mock-bridge.js" defer></script>
+  <script src="startup-progress.js" defer></script>
   <script src="launcher.js" defer></script>
 </head>
 <body>
@@ -123,6 +124,12 @@
       </div>
       <p>下次启动游戏时生效</p>
     </div>
+<section id="startup-progress" class="startup-progress" aria-label="启动进度" hidden>
+      <div class="startup-heading" role="status"><strong id="startup-stage">准备启动</strong><b id="startup-percent">0%</b></div>
+      <progress id="startup-bar" max="100" value="0" aria-label="启动阶段进度"></progress>
+      <p id="startup-detail"></p>
+      <div class="startup-meta"><span>阶段进度</span><span id="startup-elapsed"></span></div>
+    </section>
 <p id="operation-status" class="launch-operation" role="status" hidden></p>
     <div class="operation-progress" id="operation-progress" hidden><i></i><button data-action="cancel">取消</button></div>
   </section>

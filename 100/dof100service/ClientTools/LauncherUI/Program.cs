@@ -78,10 +78,10 @@ internal sealed partial class LauncherForm : Form
         serverTimer.Tick += (_, _) => RefreshServerStatus(); serverTimer.Start();
         originTimer.Tick += (_, _) => RefreshOriginReport();
         Shown += async (_, _) => await InitializeWebViewAsync();
-        FormClosing += (_, e) => { if (syncingOrigin || serverChanging) { e.Cancel = true; Toast("正在同步和编译，请等待完成后关闭。"); } };
+        FormClosing += (_, e) => { if (syncingOrigin || serverChanging || runProgress.Active) { e.Cancel = true; Toast("正在执行启动或更新任务，请等待完成后关闭。"); } };
         FormClosed += (_, _) =>
         {
-            serverTimer.Stop(); serverTimer.Dispose();
+            serverTimer.Stop(); serverTimer.Dispose(); runProgress.Cleanup();
             updateCancellation?.Cancel();
             originCheckCancellation?.Cancel(); originTimer.Stop(); originTimer.Dispose();
             resourceScanCancellation?.Cancel();
@@ -359,6 +359,7 @@ internal sealed partial class LauncherForm : Form
                 ? Path.Combine(root, "Start-Game.ps1")
                 : Path.Combine(root, "Tool", "Release", "Start-Game.ps1");
         if (!File.Exists(script)) { Toast("找不到 S7 的一键启动脚本：" + script); return; }
+        runProgress.Clear();
         syncingOrigin = syncOrigin;
         if (syncOrigin) StartOriginMonitor();
         busy = true; stage = syncOrigin ? "正在同步 origin 最新代码，随后编译并启动；请勿关闭登录器" : sourceMode ? "正在准备本地服务端资源，首次启动可能需要几分钟" : "正在启动本地服务端和游戏"; SendState(); SendPanelState();
@@ -366,7 +367,7 @@ internal sealed partial class LauncherForm : Form
         {
             var logDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "S9A1", "LauncherUI", "logs");
             Directory.CreateDirectory(logDirectory);
-            var start = startup.CreateCommand(root, client, syncOrigin, syncOrigin ? originReportPath : null);
+            var start = startup.CreateCommand(root, client, syncOrigin, syncOrigin ? originReportPath : null, sourceMode && !syncOrigin ? BeginRunProgress() : null);
             var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 S7 启动脚本。");
             launchProcess = process;
             gameRunning = true;
@@ -387,6 +388,9 @@ internal sealed partial class LauncherForm : Form
                             busy = false;
                             syncingOrigin = false;
                             stage = exitCode == 0 ? (syncOrigin ? "同步、编译及游戏启动完成；新版登录器下次打开生效" : sourceMode ? "游戏启动完成" : "游戏已退出") : syncOrigin ? "同步或启动失败，请查看 Work/OriginSync 中的记录" : "游戏启动失败，请查看本地启动日志";
+                            bool ready = LauncherServerControl.IsReady(root);
+                            if (exitCode == 0 && sourceMode && !ready) stage = "启动脚本已退出，但服务端未就绪，请查看启动日志";
+                            runProgress.Finish(exitCode == 0 && ready, stage);
                             if (exitCode != 0) Reply("toast", stage);
                             SendState(); SendPanelState();
                         });
@@ -394,12 +398,12 @@ internal sealed partial class LauncherForm : Form
                 }
                 catch (Exception error)
                 {
-                    if (!IsDisposed && IsHandleCreated) BeginInvoke(() => { if (syncOrigin) FinishOriginMonitor(-1); gameRunning = false; busy = false; syncingOrigin = false; stage = "启动脚本异常：" + error.Message; SendState(); SendPanelState(); });
+                    if (!IsDisposed && IsHandleCreated) BeginInvoke(() => { if (syncOrigin) FinishOriginMonitor(-1); gameRunning = false; busy = false; syncingOrigin = false; stage = "启动脚本异常：" + error.Message; runProgress.Finish(false, stage); SendState(); SendPanelState(); });
                 }
                 finally { process.Dispose(); if (ReferenceEquals(launchProcess, process)) launchProcess = null; }
             });
         }
-        catch (Exception ex) { if (syncOrigin) FinishOriginMonitor(-1); busy = false; syncingOrigin = false; stage = "启动失败"; Reply("error", ex.Message); SendState(); SendPanelState(); }
+        catch (Exception ex) { if (syncOrigin) FinishOriginMonitor(-1); busy = false; syncingOrigin = false; stage = "启动失败"; runProgress.Finish(false, ex.Message); Reply("error", ex.Message); SendState(); SendPanelState(); }
     }
 
     private void ApplySetting(JsonElement message)
@@ -653,7 +657,7 @@ internal sealed partial class LauncherForm : Form
     private void SendState()
     {
         if (view.CoreWebView2 is null) return;
-        Send(new { type = "state", serverUp, serverChanging, canControlServer = SourceMode, preview = false, authenticated, account = "local", accountReady = authenticated, remember, hasSavedPassword = false, savedAccount = "local", client, version = "S7 LauncherUI " + CurrentVersionText, busy, game = gameRunning, multiClient, renderMode = "d3d11", maximized = WindowState == FormWindowState.Maximized, stage, updateAvailable = update.Available && update.LauncherAvailable, serverUpdateAvailable = update.ServerAvailable, updateRunning = busy && update.Available, updatePercent = update.Percent, updateVersion = update.Version, serverVersion = update.ServerVersion, gmScan, releases = Array.Empty<object>(), mods = new { } });
+        Send(new { type = "state", runProgress = runProgress.View, serverUp, serverChanging, canControlServer = SourceMode, preview = false, authenticated, account = "local", accountReady = authenticated, remember, hasSavedPassword = false, savedAccount = "local", client, version = "S7 LauncherUI " + CurrentVersionText, busy, game = gameRunning, multiClient, renderMode = "d3d11", maximized = WindowState == FormWindowState.Maximized, stage, updateAvailable = update.Available && update.LauncherAvailable, serverUpdateAvailable = update.ServerAvailable, updateRunning = busy && update.Available, updatePercent = update.Percent, updateVersion = update.Version, serverVersion = update.ServerVersion, gmScan, releases = Array.Empty<object>(), mods = new { } });
     }
 
     private void SendPanelState()

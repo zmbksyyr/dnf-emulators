@@ -8,6 +8,7 @@ param(
     [switch]$NonInteractive,
     [switch]$SyncOrigin,
     [string]$OriginPlan='',
+    [string]$ProgressFile='',
     [string]$ClientDirectory='',
     [ValidateRange(5,900)][int]$ReadyTimeoutSeconds=600,
     [string]$StoppedDataBackup=''
@@ -34,6 +35,16 @@ $dotnet=(Get-Command dotnet -CommandType Application -ErrorAction Stop | Select-
 $lifecycleLock=$null
 $attemptStarted=$false
 $originSyncReceipt=''
+$progressReady=$false
+$progressPercent=0
+$progressStage='准备启动'
+function Set-LocalRunProgress([int]$Percent,[string]$Stage,[string]$Detail='',[string]$State='Running'){
+    if(!$progressReady){return}
+    $script:progressPercent=$Percent;$script:progressStage=$Stage
+    # Display transport must never turn a successful lifecycle operation into a failure.
+    try{Write-LauncherUIJson $ProgressFile @{Schema=1;Percent=$Percent;Stage=$Stage;Detail=$Detail;State=$State}}
+    catch{Write-Warning ('Startup progress unavailable: '+$_.Exception.Message)}
+}
 . (Join-Path $PSScriptRoot 'Bounded-Logs.ps1')
 . (Join-Path $PSScriptRoot 'Capture-Source.ps1')
 $diagnosticSession=$null
@@ -414,6 +425,14 @@ try{
     }
     Assert-LocalCandidateNoReparse $Root $next
     Assert-LocalCandidateNoReparse $next $runtime
+    if($ProgressFile){
+        $progressDirectory=[IO.Path]::GetFullPath((Join-Path $Root 'Work/LocalRun/progress'))
+        $ProgressFile=[IO.Path]::GetFullPath($ProgressFile)
+        if(!([IO.Path]::GetDirectoryName($ProgressFile).Equals($progressDirectory,[StringComparison]::OrdinalIgnoreCase)) -or [IO.Path]::GetFileName($ProgressFile) -notmatch '^[0-9a-f]{32}\.json$'){throw 'Invalid startup progress path.'}
+        Assert-LocalCandidateNoReparse $Root $ProgressFile
+        $progressReady=$true
+        Set-LocalRunProgress 5 '检查启动环境' '检查目录和本项目启动锁'
+    }
     # Shared start/stop lock prevents double clicks from starting competing sessions.
     $lockDirectory=Join-Path $Root 'Work/LocalRun'
     [void][IO.Directory]::CreateDirectory($lockDirectory)
@@ -432,8 +451,9 @@ try{
         if(!$pendingPlan -or $pendingPlan.State -ne 'Ready' -or !$pendingPlan.Checked){throw '请先检查更新并查看提交列表。'}
         Set-OriginProgress $originSyncReceipt 'Ready' '关闭旧游戏会话'
     }
+    Set-LocalRunProgress 10 '关闭旧会话' '正在保存数据并等待旧服务退出'
     Stop-Local
-    if($Mode -eq 'Stop'){exit 0}
+    if($Mode -eq 'Stop'){Set-LocalRunProgress 100 '本地服务端已关闭' '' 'Complete';exit 0}
     if($openLauncherUI){
         Start-LauncherUI $Root $Mode $ClientDirectory ([bool]$NoCapture) $ReadyTimeoutSeconds $StoppedDataBackup
         exit 0
@@ -456,24 +476,29 @@ try{
     if($StoppedDataBackup){Assert-LocalCandidateStoppedDataBackup $Root $StoppedDataBackup}
     if(!$isolated){
         if($originSyncReceipt){Set-OriginProgress $originSyncReceipt 'Building' '准备资源与编译客户端工具'}
+        Set-LocalRunProgress 20 '准备配置和客户端工具' '首次启动可能需要编译配套工具'
         $clientInfo=Prepare-LocalConfig
         if(!(Test-Path -LiteralPath (Join-Path $Root '.git'))){
             & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Tool/Start-Source.ps1') --snapshot-only
             if($LASTEXITCODE -ne 0){throw 'Could not import the source archive.'}
         }
+        Set-LocalRunProgress 30 '检查运行资源' '检查 PVF 和运行所需文件'
         & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Tool/Check-Resources.ps1') -Root $Root -FrameworkRoot $next
         if($LASTEXITCODE -ne 0){throw 'Resource check failed.'}
+        Set-LocalRunProgress 40 '检查服务端版本' '核对源码与已安装产物，判断是否需要编译'
         $installed=Read-Json (Join-Path $runtime 'installed-source.json')
         $digest=& $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Tool/Build-LocalCandidate.ps1') -Root $Root -DigestOnly
         if($LASTEXITCODE -ne 0){throw 'Could not identify the current source.'}
         $reuse=$installed -and (Test-Path -LiteralPath $hostFile) -and $installed.SourceDigest -eq [string]$digest -and $installed.HostSHA256 -eq (Get-FileHash -LiteralPath $hostFile).Hash
         if($Mode -eq 'BuildRun' -or !$reuse){
             if($originSyncReceipt){Set-OriginProgress $originSyncReceipt 'Building' '编译服务端'}
+            Set-LocalRunProgress 45 '编译并部署服务端' '首次编译可能需要几分钟；依赖下载受网络影响，请保持网络可用'
             & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Tool/Build-LocalCandidate.ps1') -Root $Root
             if($LASTEXITCODE -ne 0){throw 'Candidate build failed; no server was started.'}
         }else{Write-Host 'Current source matches the installed build; reusing artifacts.'}
     }else{$clientInfo=$null}
     if($originSyncReceipt){Set-OriginProgress $originSyncReceipt 'Starting' '启动服务端，等待就绪'}
+    Set-LocalRunProgress 70 '准备启动服务端' '服务端产物已准备，检查运行配置'
     if(!(Test-Path -LiteralPath $hostFile)){throw 'Missing server host artifact.'}
     # Config preparation and a requested build must not invalidate the frozen
     # backup. The lifecycle lock remains held before the Host can open its DB.
@@ -511,7 +536,9 @@ try{
     $receipt=[ordered]@{Schema=2;ProjectRoot=$Root;ServerRoot=$next;RunId=$runId;Server=$null;ClientDirectory=$diagnosticSession.ClientDirectory;ClientProcesses=@();DiagnosticSessionFile=$diagnosticSessionFile;DiagnosticMonitor=$null}
     Save-Json $receiptFile $receipt
     $attemptStarted=$true
+    Set-LocalRunProgress 75 '启动诊断服务' '等待诊断服务就绪'
     Start-DiagnosticMonitor $receipt
+    Set-LocalRunProgress 80 '创建服务端进程' '正在启动本地服务端'
     # WMI creates a detached process with no inherited entry-console pipes.
     # Start-Process redirects can keep a calling automation's output pipe alive
     # after PowerShell exits; CMD owns only the two project log file handles.
@@ -539,6 +566,7 @@ try{
     $identity|Add-Member BuildId $buildIdentity.BuildId
     $receipt.Server=$identity;$diagnosticSession.Server=$identity;Save-DiagnosticSession
     Save-Json $receiptFile $receipt
+    Set-LocalRunProgress 85 '等待服务端初始化' ('进程已启动，等待资源加载与就绪确认；最长 '+$ReadyTimeoutSeconds+' 秒')
     $deadline=[DateTime]::UtcNow.AddSeconds($ReadyTimeoutSeconds)
     do{
         $ready=Read-Json $readyFile
@@ -547,12 +575,14 @@ try{
         if([DateTime]::UtcNow -gt $deadline){throw ('Server readiness timed out after '+$ReadyTimeoutSeconds+' seconds. See '+(Join-Path $runtime 'local-server.stderr.log'))}
         Start-Sleep -Milliseconds 200
     }while($true)
+    Set-LocalRunProgress 95 '本地服务端已就绪' '就绪信息已核验，正在完成启动流程'
     Write-Host ('Server ready. PID='+$server.Id)
     if($originSyncReceipt){Set-OriginProgress $originSyncReceipt 'Starting' '服务端已就绪，启动游戏'}
     if(!$NoCapture){Start-CaptureWindow $receipt $captureStartOffset $captureStartFileIdentity}
     else{Write-Host 'Capture window disabled; complete server frame logging remains enabled.'}
     if($receipt.Capture){$diagnosticSession.Capture=[ordered]@{PacketLogPath=$receipt.Capture.PacketLog;ViewerLogPath=$receipt.Capture.ErrorLog;StatusPath=(Join-Path $receipt.Capture.Directory 'status.json')};Save-DiagnosticSession}
     if(!$ServerOnly){
+        Set-LocalRunProgress 98 '启动游戏' '服务端已就绪，等待客户端资源兼容准备完成'
         $prepared=@(& $dotnet $hostFile --prepare-client --root $next)
         if($LASTEXITCODE -ne 0){throw 'Client launch preparation failed.'}
         $receipt.ClientDirectory=$clientInfo.Client
@@ -594,11 +624,14 @@ try{
         $syncResult.State='Started';$syncResult.Stage='更新与启动完成';$syncResult.Detail=''
         Write-LauncherUIJson $originSyncReceipt $syncResult
     }
+    Set-LocalRunProgress 100 '启动完成' '' 'Complete'
     exit 0
 }catch [OperationCanceledException]{
+    Set-LocalRunProgress $progressPercent $progressStage $_.Exception.Message 'Cancelled'
     Write-Host $_.Exception.Message
     exit 0
 }catch{
+    Set-LocalRunProgress $progressPercent $progressStage $_.Exception.Message 'Failed'
     [Console]::Error.WriteLine($_.Exception.Message)
     if($originSyncReceipt){
         $syncFailure=$_.Exception.ToString()

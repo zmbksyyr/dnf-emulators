@@ -21,7 +21,7 @@ internal static class LauncherServerControl
         catch (Exception error) when (error is IOException or JsonException or ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or KeyNotFoundException)
         { return false; }
     }
-    internal static ProcessStartInfo Command(string root, string client, bool start, int timeout)
+    internal static ProcessStartInfo Command(string root, string client, bool start, int timeout, string? progressFile = null)
     {
         string script = Path.Combine(root, "Tool", "Local-Run.ps1");
         if (!File.Exists(script)) throw new InvalidOperationException("此版本缺少独立服务端管理入口。");
@@ -30,6 +30,7 @@ internal static class LauncherServerControl
         foreach (string arg in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Root", root,
             "-Mode", start ? "Start" : "Stop", "-ServerOnly", "-NonInteractive", "-NoCapture", "-ReadyTimeoutSeconds", timeout.ToString() }) result.ArgumentList.Add(arg);
         if (!string.IsNullOrWhiteSpace(client)) { result.ArgumentList.Add("-ClientDirectory"); result.ArgumentList.Add(client); }
+        if (progressFile != null) { result.ArgumentList.Add("-ProgressFile"); result.ArgumentList.Add(progressFile); }
         return result;
     }
 }

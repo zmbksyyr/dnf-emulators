@@ -28,6 +28,7 @@ $Root='E:/synthetic repository';$ClientDirectory='E:/synthetic client';$NoCaptur
 function Record($Text){[IO.File]::AppendAllText($Output,$Text+[Environment]::NewLine)}
 function Stop-LauncherUI {Record 'stop-ui'}
 function Stop-Local {Record 'stop-game'}
+function Set-LocalRunProgress {}
 function Start-LauncherUI {Record 'open-ui'}
 '@
 $fixture=Join-Path $run 'route.ps1'
@@ -45,6 +46,20 @@ foreach($case in $cases) {
     Assert ($LASTEXITCODE -eq 0) 'Routing shell failed'
     Assert (([IO.File]::ReadAllLines($output) -join ',') -ceq $case.Expected) ('Unexpected route: '+$case.Mode+' '+$case.Flags)
 }
+# Exercise the real progress writer without running lifecycle effects.
+$ast=[Management.Automation.Language.Parser]::ParseInput($text,[ref]$null,[ref]$null)
+$writer=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Set-LocalRunProgress'},$true)
+. ([scriptblock]::Create($writer.Extent.Text))
+$progressReady=$true;$ProgressFile=Join-Path $run 'progress.json'
+Set-LocalRunProgress 45 '编译服务端' '依赖下载中'
+$snapshot=Read-LauncherUIJson $ProgressFile
+Assert ($snapshot.Percent -eq 45 -and $snapshot.State -eq 'Running' -and $snapshot.Detail -eq '依赖下载中') 'Progress stage not persisted'
+Set-LocalRunProgress $progressPercent $progressStage '模拟失败' 'Failed'
+$snapshot=Read-LauncherUIJson $ProgressFile
+Assert ($snapshot.Percent -eq 45 -and $snapshot.State -eq 'Failed' -and $snapshot.Detail -eq '模拟失败') 'Failure lost last stage'
+Set-LocalRunProgress 100 '已就绪' '' 'Complete'
+Assert ((Read-LauncherUIJson $ProgressFile).Percent -eq 100) 'Completion missing'
+$progressReady=$false
 # Real cache hashing and atomic pointer; synthetic publisher permits controlled
 # failure/corruption tests without launching any UI or game.
 $synthetic=Join-Path $run '源码 空格';$source=Join-Path $synthetic 'ClientTools/LauncherUI'
@@ -109,8 +124,9 @@ Assert ($script:stops -eq 1) 'Foreign repository was stopped'
 $probe=Join-Path $run 'probe';[void][IO.Directory]::CreateDirectory($probe)
 $linked=[Security.SecurityElement]::Escape((Join-Path $Root 'ClientTools/LauncherUI/LauncherStartup.cs'))
 $context=[Security.SecurityElement]::Escape((Join-Path $Root 'ClientTools/LauncherUI/LauncherClientContext.cs'))
+$progressModel=[Security.SecurityElement]::Escape((Join-Path $Root 'ClientTools/LauncherUI/LauncherRunProgress.cs'))
 $reportModel=[Security.SecurityElement]::Escape((Join-Path $Root 'ClientTools/LauncherUI/OriginUpdateReport.cs'))
-[IO.File]::WriteAllText((Join-Path $probe 'Probe.csproj'),('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup><ItemGroup><Compile Include="'+$linked+'" Link="LauncherStartup.cs" /><Compile Include="'+$context+'" Link="LauncherClientContext.cs" /><Compile Include="'+$reportModel+'" Link="OriginUpdateReport.cs" /></ItemGroup></Project>'))
+[IO.File]::WriteAllText((Join-Path $probe 'Probe.csproj'),('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup><ItemGroup><Compile Include="'+$linked+'" Link="LauncherStartup.cs" /><Compile Include="'+$context+'" Link="LauncherClientContext.cs" /><Compile Include="'+$progressModel+'" Link="LauncherRunProgress.cs" /><Compile Include="'+$reportModel+'" Link="OriginUpdateReport.cs" /></ItemGroup></Project>'))
 $code=@'
 using S9A1.LauncherUI;
 using System.Diagnostics;
@@ -119,7 +135,23 @@ File.WriteAllText(Path.Combine(root,"Tool","Local-Run.ps1"),"synthetic");
 void Assert(bool value){if(!value)throw new Exception("Command handoff assertion failed");}
 string Value(ProcessStartInfo p,string flag)=>p.ArgumentList[p.ArgumentList.IndexOf(flag)+1];
 var options=LauncherStartup.Parse(["--source-mode","BuildRun","--client-directory","E:/client & 中文","--no-capture","--ready-timeout-seconds","450","--stopped-data-backup","E:/backup"]);
-var p=options.CreateCommand(root,options.ClientDirectory!);
+var progress = new LauncherRunProgress();
+var progressPath = progress.Begin(root);
+Assert(progress.Active && progress.Report!.Percent == 0);
+void Progress(int percent, string state, string detail="") => File.WriteAllText(progressPath,
+    System.Text.Json.JsonSerializer.Serialize(new RunProgressReport(1,percent,"测试阶段",detail,state)));
+Progress(45,"Running"); progress.Poll(); Assert(progress.Report!.Percent == 45);
+File.WriteAllText(progressPath,"partial {"); progress.Poll(); Assert(progress.Report!.Percent == 45);
+Progress(100,"Complete"); progress.Poll(); Assert(progress.Report!.Percent == 99);
+progress.Finish(false,"未收到就绪状态"); Assert(!progress.Active && progress.Report!.State=="Failed" && progress.Report.Percent<100);
+Assert(progress.Begin(root)==progressPath && !File.Exists(progressPath));
+Progress(85,"Failed","资源初始化失败"); progress.Finish(true,"脚本退出");
+Assert(progress.Report!.State=="Failed" && progress.Report.Detail=="资源初始化失败");
+progress.Begin(root); Progress(20,"Cancelled","用户取消"); progress.Finish(true,"结束"); Assert(progress.Report!.State=="Cancelled");
+progress.Begin(root); Progress(100,"Complete"); progress.Finish(true,"服务端就绪"); Assert(progress.Report!.Percent==100 && progress.Report.State=="Complete");
+progress.Clear(); Assert(progress.View is null); progress.Cleanup(); Assert(!File.Exists(progressPath));
+var p=options.CreateCommand(root,options.ClientDirectory!,progressFile:progressPath);
+Assert(Value(p,"-ProgressFile")==progressPath);
 Assert(Value(p,"-File")==Path.Combine(root,"Tool","Local-Run.ps1"));
 Assert(Value(p,"-Mode")=="BuildRun" && p.ArgumentList.Contains("-NonInteractive") && p.ArgumentList.Contains("-NoCapture"));
 Assert(Value(p,"-ClientDirectory")=="E:/client & 中文" && Value(p,"-Root")==root && Value(p,"-ReadyTimeoutSeconds")=="450" && Value(p,"-StoppedDataBackup")=="E:/backup");

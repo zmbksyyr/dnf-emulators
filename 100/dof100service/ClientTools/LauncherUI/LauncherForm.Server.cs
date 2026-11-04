@@ -6,11 +6,17 @@ internal sealed partial class LauncherForm
 {
     private readonly System.Windows.Forms.Timer serverTimer = new() { Interval = 2000 };
     private bool serverUp, serverChanging;
+    private readonly LauncherRunProgress runProgress = new();
     private void RefreshServerStatus()
     {
         bool actual = LauncherServerControl.IsReady(root);
+        if (runProgress.Active) { runProgress.Poll(); SendState(); }
         if (actual == serverUp) return;
         serverUp = actual; SendState(); SendPanelState();
+    }
+    private string BeginRunProgress()
+    {
+        string path = runProgress.Begin(root); SendState(); return path;
     }
     private async Task SetServerAsync(bool start)
     {
@@ -22,15 +28,16 @@ internal sealed partial class LauncherForm
         SendState();
         try
         {
-            using var process = Process.Start(LauncherServerControl.Command(root, client, start, startup.ReadyTimeoutSeconds))
+            using var process = Process.Start(LauncherServerControl.Command(root, client, start, startup.ReadyTimeoutSeconds, BeginRunProgress()))
                 ?? throw new InvalidOperationException("无法运行服务端管理入口。");
             await process.WaitForExitAsync();
             RefreshServerStatus();
             if (process.ExitCode != 0 || serverUp != start) throw new InvalidOperationException("服务端状态未达到预期，请查看 Server/runtime/local-server.stderr.log。");
             stage = start ? "本地服务端已就绪" : "本地服务端已关闭";
+            runProgress.Finish(true, stage);
             Toast(stage);
         }
-        catch (Exception error) { stage = "服务端操作失败：" + error.Message; Toast(stage); }
+        catch (Exception error) { runProgress.Finish(false, error.Message); stage = "服务端操作失败：" + error.Message; Toast(stage); }
         finally { busy = serverChanging = false; RefreshServerStatus(); SendState(); SendPanelState(); }
     }
 }

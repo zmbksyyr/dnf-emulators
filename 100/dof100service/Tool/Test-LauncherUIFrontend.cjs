@@ -32,7 +32,7 @@ for (const element of elements) if (element.id) {
   assert(!ids.has(element.id), 'Duplicate HTML id: ' + element.id);
   ids.set(element.id, element);
 }
-for (const file of ['launcher.js', 'desktop.js', 'panels.js', 'origin.js']) {
+for (const file of ['launcher.js', 'desktop.js', 'panels.js', 'origin.js', 'startup-progress.js']) {
   const code = fs.readFileSync(path.join(root, file), 'utf8');
   for (const [, id] of code.matchAll(/\$\(['"]([^'"]+)['"]\)/g))
     assert(ids.has(id), file + ' references missing #' + id);
@@ -120,3 +120,14 @@ panels.receive({...state,page:'about',update,sourceMode:false});
 assert.equal(ids.get('origin-sync-actions').hidden,true);
 assert.equal(ids.get('package-update-actions').hidden,false);
 console.log('PASS HTML IDs, production GM path/character refresh, source/Release sync controls; no UI launched');
+
+vm.runInContext(fs.readFileSync(path.join(root,'startup-progress.js'),'utf8'),context);
+context.window.renderStartupProgress(null); assert(ids.get('startup-progress').hidden);
+context.window.renderStartupProgress({percent:45,stage:'编译服务端',detail:'首次编译需要几分钟',state:'Running',active:true,seconds:71});
+assert.equal(ids.get('startup-percent').textContent,'45%'); assert.equal(ids.get('startup-bar').value,45);
+assert.equal(ids.get('startup-stage').textContent,'编译服务端'); assert.equal(ids.get('startup-elapsed').textContent,'已用 1 分 11 秒');
+context.window.renderStartupProgress({percent:85,stage:'等待就绪',detail:'连接超时',state:'Failed',active:false,seconds:600});
+assert.equal(ids.get('startup-progress').dataset.state,'failed'); assert.equal(ids.get('startup-detail').textContent,'连接超时'); assert(!ids.get('startup-progress').hidden);
+context.window.renderStartupProgress({percent:100,stage:'服务端已就绪',detail:'',state:'Complete',active:false,seconds:25});
+assert.equal(ids.get('startup-bar').value,100); assert.equal(ids.get('startup-progress').dataset.state,'complete');
+console.log('PASS startup progress stage, percentage, elapsed time, failure retention and completion');
