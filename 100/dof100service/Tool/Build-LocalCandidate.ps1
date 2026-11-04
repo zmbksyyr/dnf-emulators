@@ -68,19 +68,21 @@ function Assert-LocalCandidateNoReparse([string]$Boundary, [string]$Path) {
         !$absolute.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
         throw ('Path is outside its permitted directory: ' + $absolute)
     }
+    # This runs for every source file and artifact. Native attribute reads avoid
+    # repeated PowerShell provider discovery, while rechecking every ancestor
+    # on every call (no stale directory-identity cache across a build).
     $current = $base
-    if (Test-Path -LiteralPath $current) {
-        if (((Get-Item -LiteralPath $current -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-            throw ('Reparse points are not supported in the build/deployment path: ' + $current)
-        }
+    $parts = @('')
+    if ($absolute.Length -gt $prefix.Length) {
+        $parts += $absolute.Substring($prefix.Length).Split([char[]]@([char]92, [char]47), [StringSplitOptions]::RemoveEmptyEntries)
     }
-    if ($absolute.Length -le $prefix.Length) { return }
-    foreach ($part in $absolute.Substring($prefix.Length).Split([char[]]@([char]92, [char]47), [StringSplitOptions]::RemoveEmptyEntries)) {
-        $current = Join-Path $current $part
-        if (Test-Path -LiteralPath $current) {
-            if (((Get-Item -LiteralPath $current -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-                throw ('Reparse points are not supported in the build/deployment path: ' + $current)
-            }
+    foreach ($part in $parts) {
+        if ($part) { $current = [IO.Path]::Combine($current, $part) }
+        try { $attributes = [IO.File]::GetAttributes($current) }
+        catch [IO.FileNotFoundException] { continue }
+        catch [IO.DirectoryNotFoundException] { continue }
+        if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw ('Reparse points are not supported in the build/deployment path: ' + $current)
         }
     }
 }
@@ -90,11 +92,11 @@ function Get-LocalCandidateChildPath([string]$Boundary, [string]$Relative) {
         throw ('Expected a relative source path: ' + $Relative)
     }
     $parts = $Relative.Replace('\', '/').Split('/')
-    if (@($parts | Where-Object { $_ -eq '..' -or $_ -eq '.' -or $_ -eq '' }).Count -ne 0) {
-        throw ('Invalid relative source path: ' + $Relative)
+    foreach ($part in $parts) {
+        if ($part -eq '..' -or $part -eq '.' -or $part -eq '') { throw ('Invalid relative source path: ' + $Relative) }
     }
     $base = [IO.Path]::GetFullPath($Boundary).TrimEnd('\', '/')
-    $absolute = [IO.Path]::GetFullPath((Join-Path $base $Relative))
+    $absolute = [IO.Path]::GetFullPath([IO.Path]::Combine($base, $Relative))
     if (!$absolute.StartsWith($base + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
         throw ('Source path escaped its permitted directory: ' + $Relative)
     }

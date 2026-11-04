@@ -94,8 +94,10 @@ function Get-StartupClientConfig{
         [switch]$ServerOnly,
         [switch]$NonInteractive,
         [switch]$PrepareRuntimeInputs,
+        [switch]$ReadOnly,
         [switch]$ForceClientToolsBuild
     )
+    if($ReadOnly -and (!$NonInteractive -or $PrepareRuntimeInputs -or $ServerOnly -or $ForceClientToolsBuild)){throw 'ReadOnly requires noninteractive client selection without preparation.'}
     $framework=Join-Path $Root 'Server'
     $localFile=Join-Path $framework 'config/local.json'
     if([IO.File]::Exists($localFile)){$config=[IO.File]::ReadAllText($localFile)|ConvertFrom-Json}
@@ -166,6 +168,7 @@ function Get-StartupClientConfig{
         Write-Host '配套启动器缺失或版本不匹配，请选择 DNF100Launcher.exe。'
         $launcher=Select-StartupFile '请选择配套的 DNF100Launcher.exe' 'DNF100Launcher.exe' $client
     }
+    if($ReadOnly){return [pscustomobject]@{Client=$client;Launcher=$launcher}}
     Save-StartupPvf $pvfPlan
     $config.Gameplay|Add-Member ClientDirectory ([IO.Path]::GetFullPath($client)) -Force
     $config.Gameplay|Add-Member Launcher ([IO.Path]::GetFullPath($launcher)) -Force

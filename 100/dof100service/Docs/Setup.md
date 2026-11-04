@@ -92,3 +92,5 @@ PRECHECK_INPUTS.bat、--check-inputs、--prepare-client和Tool/Commands/LAUNCH_C
 `--check-inputs` 输入预检对客户端和服务端PVF均不要求固定SHA256或大小；只记录当前摘要，并检查文件非空、读取期间稳定，服务端继续做格式及必需资源只读准备。其他固定客户端文件、profile、频道脚本及冻结的33文件原始证据仍按各自身份校验。记录PVF摘要不代表匹配历史输入；未指定原始证据的full资源回归与冻结证据预检分别记录。
 
 服务端产物可复用时，启动仅校验服务端范围的源码/构建输入和完整 Host 产物，不再复制候选、创建 worktree、编译或部署。该校验仍读取文件内容，不能仅凭时间戳跳过变更；仓库其他资源和登录器素材不参与服务端复用扫描。`Server/runtime/local-start-timing.json` 中 `BuildCheckSeconds` 单独记录校验耗时，`PreparationSeconds` 记录关闭旧会话、资源准备和校验至启动前的总耗时；冷编译及服务端初始化分别统计，不能把整个流程保证为固定十秒。
+
+已就绪服务端的登录器交接另有 `ServerReused` 标记，`StartupSeconds=0` 表示没有创建新服务端，不能当作冷启动耗时。输入检查仍按内容读取，不以时间戳替代；路径检查使用原生文件属性逐级拒绝重解析点，减少重复 PowerShell 路径解析开销。交接行为见[分开启动](ClientStartup.md)。

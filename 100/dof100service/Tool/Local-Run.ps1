@@ -6,6 +6,7 @@ param(
     [switch]$ServerOnly,
     [switch]$NoCapture,
     [switch]$NonInteractive,
+    [switch]$PreferExistingServer,
     [switch]$SyncOrigin,
     [string]$OriginPlan='',
     [string]$ProgressFile='',
@@ -34,11 +35,13 @@ $shell=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe
 $dotnet=(Get-Command dotnet -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $lifecycleLock=$null
 $attemptStarted=$false
+$reusingServer=$false
 $originSyncReceipt=''
 $progressReady=$false
 $progressPercent=0
 $progressStage='准备启动'
 $buildTimer=$null;$serverStartTimer=$null;$buildSeconds=$null;$startupSeconds=$null;$buildReused=$false
+if($PreferExistingServer -and (!$NonInteractive -or $ServerOnly -or $SyncOrigin -or $Mode -notin @('Start','BuildRun'))){throw 'PreferExistingServer requires a normal noninteractive game handoff.'}
 $operationStartedUtc=[DateTime]::UtcNow.ToString('o')
 $preparationTimer=[Diagnostics.Stopwatch]::StartNew();$buildCheckSeconds=$null;$preparationSeconds=$null
 function Set-LocalRunProgress([int]$Percent,[string]$Stage,[string]$Detail='',[string]$State='Running'){
@@ -47,7 +50,7 @@ function Set-LocalRunProgress([int]$Percent,[string]$Stage,[string]$Detail='',[s
     if($buildTimer -and ($Percent -ge 70 -or $State -in @('Failed','Cancelled'))){$buildTimer.Stop();$script:buildSeconds=[Math]::Round($buildTimer.Elapsed.TotalSeconds,2)}
     if($serverStartTimer -and ($Percent -ge 95 -or $State -in @('Failed','Cancelled'))){$serverStartTimer.Stop();$script:startupSeconds=[Math]::Round($serverStartTimer.Elapsed.TotalSeconds,2)}
     if($Percent -eq 70 -and $State -eq 'Running'){$script:preparationSeconds=[Math]::Round($preparationTimer.Elapsed.TotalSeconds,2)}
-    $report=@{BuildCheckSeconds=$buildCheckSeconds;PreparationSeconds=$preparationSeconds;Schema=1;Percent=$Percent;Stage=$Stage;Detail=$Detail;State=$State;BuildSeconds=$buildSeconds;StartupSeconds=$startupSeconds;BuildReused=$buildReused;StartedUtc=$operationStartedUtc;UpdatedUtc=[DateTime]::UtcNow.ToString('o')}
+    $report=@{ServerReused=$reusingServer;BuildCheckSeconds=$buildCheckSeconds;PreparationSeconds=$preparationSeconds;Schema=1;Percent=$Percent;Stage=$Stage;Detail=$Detail;State=$State;BuildSeconds=$buildSeconds;StartupSeconds=$startupSeconds;BuildReused=$buildReused;StartedUtc=$operationStartedUtc;UpdatedUtc=[DateTime]::UtcNow.ToString('o')}
     if($lifecycleLock -and !$isolated -and $Mode -ne 'Status'){
         try{Write-LauncherUIJson (Join-Path $runtime 'local-start-timing.json') $report}catch{Write-Warning ('Startup timing unavailable: '+$_.Exception.Message)}
     }
@@ -228,6 +231,44 @@ function Is-Server($p){
     # Windows accepts both separators, including mixed paths from direct Host starts.
     $commandLine=([string]$p.CommandLine).Replace('/','\')
     return $commandLine -match ('(?:^|\s)"?'+[regex]::Escape($hostFile)+'"?(?=\s|$)') -and $commandLine -match ('(?:^|\s)--root\s+"?'+[regex]::Escape($next)+'"?(?=\s|$)')
+}
+function Get-RunInputsDigest {
+    # Hash effective file inputs, including custom resource paths and environment
+    # overrides. Never include mutable player databases or diagnostic output.
+    $paths=@((Join-Path $next 'config/server.json'),(Join-Path $next 'config/local.json'))
+    foreach($key in @(@('Resources','Pvf'),@('Resources','ClientProfile'),@('Gameplay','ChannelScript'))){
+        $path=Resolve-StartupPath ([string](Get-RuntimeValue $next $key[0] $key[1])) $next
+        if($path){$paths+=$path;if($key[1] -eq 'Pvf'){$paths+=(Join-Path (Split-Path -Parent $path) 'sk.dat')}}
+    }
+    $client=Resolve-StartupPath ([string](Get-RuntimeValue $next 'Gameplay' 'ClientDirectory')) $next
+    if($client){$paths+=(Join-Path $client 'Script.pvf')}
+    $records=@($paths | Sort-Object -Unique | ForEach-Object {
+        [pscustomobject]@{Path=$_;SHA256=$(if([IO.File]::Exists($_)){(Get-FileHash -LiteralPath $_).Hash}else{'<MISSING>'})}
+    })
+    $environment=@(Get-ChildItem Env: | Where-Object {$_.Name -like 'SERVE100_NEXT_*'} | Sort-Object Name | ForEach-Object {[ordered]@{Name=$_.Name;Value=$_.Value}})
+    $bytes=[Text.Encoding]::UTF8.GetBytes(([ordered]@{Files=$records;Environment=$environment}|ConvertTo-Json -Depth 8 -Compress))
+    $hash=[Security.Cryptography.SHA256]::Create()
+    try{return [BitConverter]::ToString($hash.ComputeHash($bytes)).Replace('-','')}finally{$hash.Dispose()}
+}
+function Get-ReusableReadyServer {
+    if($StoppedDataBackup){return $null}
+    $saved=Read-Json $receiptFile;$ready=Read-Json $readyFile
+    if(!$saved -or !$ready -or !$saved.RuntimeInputsDigest -or !$saved.Server){return $null}
+    if(!(Same-Path $saved.ProjectRoot $Root) -or !(Same-Path $saved.ServerRoot $next) -or
+        $ready.RunId -ne $saved.RunId -or $ready.ProcessId -ne $saved.Server.ProcessId -or
+        $ready.StartedUtcTicks -ne $saved.Server.StartedUtcTicks -or !(Same-Path $ready.HostPath $hostFile) -or
+        $ready.GamePort -ne 10019 -or $ready.ChannelPort -ne 7001){return $null}
+    if(!(Is-Server (Match-Identity $saved.Server)) -or !(Match-Identity $saved.DiagnosticMonitor)){return $null}
+    if($ready.HostSha256 -ne (Get-FileHash -LiteralPath $hostFile).Hash){return $null}
+    $sessionPath=Get-DiagnosticSessionPath $saved
+    $status=Read-Json (Join-Path (Split-Path -Parent $sessionPath) 'status.json')
+    if(!$status -or $status.State -ne 'Ready' -or $status.RunId -ne $saved.RunId -or $status.ProcessId -ne $saved.DiagnosticMonitor.ProcessId){return $null}
+    $configuredClient=Resolve-StartupPath ([string](Get-RuntimeValue $next 'Gameplay' 'ClientDirectory')) $next
+    if(!$configuredClient -or !(Same-Path $configuredClient $saved.ClientDirectory) -or
+        ($ClientDirectory -and !(Same-Path $configuredClient $ClientDirectory))){return $null}
+    if(!(Test-LocalServerBuildReusable $Root (Read-Json (Join-Path $runtime 'installed-source.json')))){return $null}
+    if((Get-RunInputsDigest) -ne $saved.RuntimeInputsDigest){return $null}
+    return $saved
 }
 function Find-Servers{
     $found=@{}
@@ -463,8 +504,15 @@ try{
         if(!$pendingPlan -or $pendingPlan.State -ne 'Ready' -or !$pendingPlan.Checked){throw '请先检查更新并查看提交列表。'}
         Set-OriginProgress $originSyncReceipt 'Ready' '关闭旧游戏会话'
     }
-    Set-LocalRunProgress 10 '关闭旧会话' '正在保存数据并等待旧服务退出'
-    Stop-Local
+    $reuseCheckTimer=[Diagnostics.Stopwatch]::StartNew()
+    $reusableReceipt=if($PreferExistingServer){Get-ReusableReadyServer}else{$null}
+    if($reusableReceipt){
+        $reusingServer=$true;$buildReused=$true;$startupSeconds=0;$preparationSeconds=[Math]::Round($preparationTimer.Elapsed.TotalSeconds,2);$buildCheckSeconds=[Math]::Round($reuseCheckTimer.Elapsed.TotalSeconds,2)
+        Set-LocalRunProgress 95 '复用已就绪的服务端' '版本、资源、配置与进程身份一致，仅启动客户端'
+    }else{
+        Set-LocalRunProgress 10 '关闭旧会话' '正在保存数据并等待旧服务退出'
+        Stop-Local
+    }
     if($Mode -eq 'Stop'){Set-LocalRunProgress 100 '本地服务端已关闭' '' 'Complete';exit 0}
     if($openLauncherUI){
         Start-LauncherUI $Root $Mode $ClientDirectory ([bool]$NoCapture) $ReadyTimeoutSeconds $StoppedDataBackup
@@ -472,6 +520,7 @@ try{
     }
     # The matching game launcher requires these fixed loopback endpoints. Server-only
     # runs may configure other/ephemeral ports and retain the Host's own validation.
+    if(!$reusingServer){
     if(!$ServerOnly){Assert-LocalGamePortsAvailable}
     if($SyncOrigin){
         . (Join-Path $Root 'Tool/Sync-Origin.ps1')
@@ -542,14 +591,14 @@ try{
     }
     $installed=Read-Json (Join-Path $runtime 'installed-source.json')
     $buildIdentity=Read-Json (Join-Path $next 'artifacts/build/identity.json')
-    $diagnosticSession=[ordered]@{Schema=1;ProjectRoot=$Root;ServerRoot=$next;RunId=$runId;StartUtc=[DateTime]::UtcNow.ToString('o');ClientDirectory=$(if($ServerOnly){''}else{$clientInfo.Client});Server=$null;Launcher=$null;ClientProcesses=@();
+    $diagnosticSession=[ordered]@{Schema=1;ProjectRoot=$Root;ServerRoot=$next;RunId=$runId;StartUtc=[DateTime]::UtcNow.ToString('o');ClientDirectory=$(if($ServerOnly){Resolve-StartupPath ([string](Get-RuntimeValue $next 'Gameplay' 'ClientDirectory')) $next}else{$clientInfo.Client});Server=$null;Launcher=$null;ClientProcesses=@();
         SourceCommit=(& git -C $Root rev-parse HEAD 2>$null);SourceDigest=$installed.SourceDigest;BuildId=$buildIdentity.BuildId;
         FrameLogPath=$framePath;FrameStartOffset=$captureStartOffset;FrameStartFileIdentity=$captureStartFileIdentity;StandardOutPath=(Join-Path $runtime 'local-server.stdout.log');StandardOutStartOffset=(File-Length (Join-Path $runtime 'local-server.stdout.log'));StandardOutStartFileIdentity=(Log-FileIdentity (Join-Path $runtime 'local-server.stdout.log'));
         StandardErrPath=(Join-Path $runtime 'local-server.stderr.log');StandardErrStartOffset=(File-Length (Join-Path $runtime 'local-server.stderr.log'));StandardErrStartFileIdentity=(Log-FileIdentity (Join-Path $runtime 'local-server.stderr.log'));
         ServerEventsPath=(Join-Path $runtime ('logs/server/'+$runId+'/events.jsonl'));ServerEventsStartOffset=0;
         ClientMonitorLogPath=(Join-Path $sessionDir 'monitor.jsonl');ClientMonitorStartOffset=0;LauncherLogPath=$launcherLog;LauncherLogStartOffset=0;LauncherLogSnapshots=$launcherArchives;Capture=$null}
     Save-DiagnosticSession
-    $receipt=[ordered]@{Schema=2;ProjectRoot=$Root;ServerRoot=$next;RunId=$runId;Server=$null;ClientDirectory=$diagnosticSession.ClientDirectory;ClientProcesses=@();DiagnosticSessionFile=$diagnosticSessionFile;DiagnosticMonitor=$null}
+    $receipt=[ordered]@{RuntimeInputsDigest=(Get-RunInputsDigest);Schema=2;ProjectRoot=$Root;ServerRoot=$next;RunId=$runId;Server=$null;ClientDirectory=$diagnosticSession.ClientDirectory;ClientProcesses=@();DiagnosticSessionFile=$diagnosticSessionFile;DiagnosticMonitor=$null}
     Save-Json $receiptFile $receipt
     $attemptStarted=$true
     Set-LocalRunProgress 75 '启动诊断服务' '等待诊断服务就绪'
@@ -597,6 +646,18 @@ try{
     if(!$NoCapture){Start-CaptureWindow $receipt $captureStartOffset $captureStartFileIdentity}
     else{Write-Host 'Capture window disabled; complete server frame logging remains enabled.'}
     if($receipt.Capture){$diagnosticSession.Capture=[ordered]@{PacketLogPath=$receipt.Capture.PacketLog;ViewerLogPath=$receipt.Capture.ErrorLog;StatusPath=(Join-Path $receipt.Capture.Directory 'status.json')};Save-DiagnosticSession}
+    }else{
+        $receipt=$reusableReceipt
+        $diagnosticSessionFile=Get-DiagnosticSessionPath $receipt
+        $diagnosticSession=Read-Json $diagnosticSessionFile
+        if(@(Owned-Clients $receipt | Where-Object {[IO.Path]::GetFileName($_.ExecutablePath) -ieq 'DNF.exe'}).Count){
+            Set-LocalRunProgress 100 '游戏已经运行' '已保留当前服务端和游戏会话' 'Complete'
+            exit 0
+        }
+        $clientInfo=Get-StartupClientConfig -Root $Root -ClientDirectory $ClientDirectory -NonInteractive -ReadOnly
+        if((Get-RunInputsDigest) -ne $receipt.RuntimeInputsDigest){throw '客户端配置发生变化，请先关闭服务端后重新启动。现有服务端已保留。'}
+        if(!(Is-Server (Match-Identity $receipt.Server))){throw '原服务端已退出，请重试启动。'}
+    }
     if(!$ServerOnly){
         Set-LocalRunProgress 98 '启动游戏' '服务端已就绪，等待客户端资源兼容准备完成'
         $prepared=@(& $dotnet $hostFile --prepare-client --root $next)
@@ -665,6 +726,7 @@ try{
         }catch{[Console]::Error.WriteLine('Startup diagnostic bundle failed: '+$_.Exception.ToString())}
     }
     # Close only identities created by this attempt, never a name-based process set.
+    if($reusingServer -and $receipt -and $launcherIdentity){try{foreach($ownedClient in @(Owned-Clients $receipt)){Stop-Verified $ownedClient}}catch{[Console]::Error.WriteLine('Client cleanup: '+$_.Exception.Message)}}
     if($attemptStarted -and $lifecycleLock){try{Stop-Local}catch{[Console]::Error.WriteLine('Cleanup: '+$_.Exception.Message)}}
     exit 1
 }finally{if($lifecycleLock){$lifecycleLock.Dispose()};Pop-Location}

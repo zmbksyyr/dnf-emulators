@@ -13,7 +13,8 @@ window.renderStartupProgress = function (report) {
   const timings = [];
   if (report.buildReused) timings.push('编译：已复用');
   else if (report.buildSeconds != null) timings.push('编译部署：' + Number(report.buildSeconds).toFixed(1) + ' 秒');
-  if (report.startupSeconds != null) timings.push('服务启动：' + Number(report.startupSeconds).toFixed(1) + ' 秒');
+  if (report.serverReused) timings.push('服务端：已复用');
+  else if (report.startupSeconds != null) timings.push('服务启动：' + Number(report.startupSeconds).toFixed(1) + ' 秒');
   $('startup-timings').textContent = timings.join(' · ');
   $('startup-timings').hidden = !timings.length;
   const seconds = Math.max(0, Number(report.seconds) || 0);

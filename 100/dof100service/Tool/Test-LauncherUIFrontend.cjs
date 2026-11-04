@@ -189,3 +189,7 @@ assert.equal(ids.get('startup-timings').textContent,'编译部署：46.4 秒 · 
 context.window.renderStartupProgress({percent:100,stage:'已就绪',detail:'',state:'Complete',active:false,seconds:8,buildReused:true,startupSeconds:5.8});
 assert.equal(ids.get('startup-timings').textContent,'编译：已复用 · 服务启动：5.8 秒');
 console.log('PASS separate build/start timing and cached-build display');
+
+context.window.renderStartupProgress({percent:100,stage:'已就绪',state:'Complete',active:false,seconds:8,buildReused:true,serverReused:true,startupSeconds:0});
+assert.equal(ids.get('startup-timings').textContent,'编译：已复用 · 服务端：已复用');
+console.log('PASS live-server reuse display');

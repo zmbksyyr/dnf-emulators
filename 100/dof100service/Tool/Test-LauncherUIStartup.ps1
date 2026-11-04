@@ -23,11 +23,13 @@ $text=[IO.File]::ReadAllText((Join-Path $Root 'Tool/Local-Run.ps1'))
 $from=$text.IndexOf('    # Interactive daily entries');$to=$text.IndexOf('    # The matching game launcher',$from)
 Assert ($from -gt 0 -and $to -gt $from) 'Daily routing block missing'
 $prefix=@'
-param([string]$Mode,[switch]$ServerOnly,[switch]$NonInteractive,[string]$Output)
+param([string]$Mode,[switch]$ServerOnly,[switch]$NonInteractive,[switch]$PreferExistingServer,[switch]$ReadyServer,[string]$Output)
 $Root='E:/synthetic repository';$ClientDirectory='E:/synthetic client';$NoCapture=$true;$ReadyTimeoutSeconds=600;$StoppedDataBackup=''
 function Record($Text){[IO.File]::AppendAllText($Output,$Text+[Environment]::NewLine)}
 function Stop-LauncherUI {Record 'stop-ui'}
 function Stop-Local {Record 'stop-game'}
+function Get-ReusableReadyServer {if($ReadyServer){return @{Server='ready'}}}
+$preparationTimer=[Diagnostics.Stopwatch]::StartNew()
 function Set-LocalRunProgress {}
 function Start-LauncherUI {Record 'open-ui'}
 '@
@@ -38,6 +40,8 @@ $cases=@(
     @{Mode='BuildRun';Flags=@();Expected='stop-ui,stop-game,open-ui'},
     @{Mode='Start';Flags=@('-NonInteractive');Expected='stop-game,direct'},
     @{Mode='BuildRun';Flags=@('-ServerOnly');Expected='stop-game,direct'},
+    @{Mode='Start';Flags=@('-NonInteractive','-PreferExistingServer','-ReadyServer');Expected='direct'},
+    @{Mode='Start';Flags=@('-NonInteractive','-PreferExistingServer');Expected='stop-game,direct'},
     @{Mode='Stop';Flags=@();Expected='stop-ui,stop-game'},
     @{Mode='Stop';Flags=@('-ServerOnly');Expected='stop-game'})
 foreach($case in $cases) {
@@ -158,9 +162,10 @@ Assert(progress.Report!.State=="Failed" && progress.Report.Detail=="资源初始
 progress.Begin(root); Progress(20,"Cancelled","用户取消"); progress.Finish(true,"结束"); Assert(progress.Report!.State=="Cancelled");
 progress.Begin(root); Progress(100,"Complete"); progress.Finish(true,"服务端就绪"); Assert(progress.Report!.Percent==100 && progress.Report.State=="Complete");
 progress.Begin(root); File.WriteAllText(progressPath,System.Text.Json.JsonSerializer.Serialize(new RunProgressReport(1,95,"已就绪","","Running",46.4,5.8,true))); progress.Finish(true,"完成"); Assert(progress.Report!.BuildReused && progress.Report.StartupSeconds==5.8 && progress.Report.BuildSeconds==46.4);
+progress.Begin(root); File.WriteAllText(progressPath,System.Text.Json.JsonSerializer.Serialize(new RunProgressReport(1,100,"复用","","Complete",null,0,true,true))); progress.Finish(true,"完成"); Assert(progress.Report!.ServerReused && progress.Report.StartupSeconds==0);
 progress.Clear(); Assert(progress.View is null); progress.Cleanup(); Assert(!File.Exists(progressPath));
 var p=options.CreateCommand(root,options.ClientDirectory!,progressFile:progressPath);
-Assert(Value(p,"-ProgressFile")==progressPath);
+Assert(Value(p,"-ProgressFile")==progressPath && p.ArgumentList.Contains("-PreferExistingServer"));
 Assert(Value(p,"-File")==Path.Combine(root,"Tool","Local-Run.ps1"));
 Assert(Value(p,"-Mode")=="BuildRun" && p.ArgumentList.Contains("-NonInteractive") && p.ArgumentList.Contains("-NoCapture"));
 Assert(Value(p,"-ClientDirectory")=="E:/client & 中文" && Value(p,"-Root")==root && Value(p,"-ReadyTimeoutSeconds")=="450" && Value(p,"-StoppedDataBackup")=="E:/backup");
@@ -175,6 +180,7 @@ report.State="Failed";report.Error="Git fetch 失败：secret remote url";
 Assert(!report.CanSync && report.ErrorSummary.Contains("代理") && !report.ErrorSummary.Contains("secret"));
 report.State="Ready";report.Current!.Hash="changed";Assert(!report.CanSync);
 
+Assert(!sync.ArgumentList.Contains("-PreferExistingServer"));
 Assert(Value(sync,"-Mode")=="BuildRun" && sync.ArgumentList.Contains("-SyncOrigin") && sync.ArgumentList.Contains("-NonInteractive"));
 Environment.SetEnvironmentVariable("SERVE100_NEXT_Gameplay__ClientDirectory",null);
 Assert(LauncherClientContext.ServerRoot(root)==Path.Combine(root,"Server"));

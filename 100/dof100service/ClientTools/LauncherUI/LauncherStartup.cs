@@ -45,6 +45,7 @@ internal sealed record LauncherStartup(string Mode, string? ClientDirectory, boo
             start.ArgumentList.Add("-Mode"); start.ArgumentList.Add(syncOrigin ? "BuildRun" : Mode);
             if (syncOrigin) { start.ArgumentList.Add("-SyncOrigin"); if (!string.IsNullOrEmpty(originPlan)) { start.ArgumentList.Add("-OriginPlan"); start.ArgumentList.Add(originPlan); } }
             if (progressFile != null) { start.ArgumentList.Add("-ProgressFile"); start.ArgumentList.Add(progressFile); }
+            if (!syncOrigin) start.ArgumentList.Add("-PreferExistingServer");
             if (NoCapture) start.ArgumentList.Add("-NoCapture");
             if (!string.IsNullOrWhiteSpace(StoppedDataBackup))
             { start.ArgumentList.Add("-StoppedDataBackup"); start.ArgumentList.Add(StoppedDataBackup); }
