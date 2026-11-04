@@ -39,7 +39,7 @@ public static class ReleaseDatabaseSeed
                 command.CommandText="""
                     UPDATE local_entry_accounts SET cera=$cera
                     WHERE account='local' AND cera=0 AND owner IS NULL AND epoch=0 AND phase=5
-                        AND selected_id IS NULL AND asset_revision=0 AND length(game_options)=0
+                        AND selected_id IS NULL AND asset_revision=0 AND length(game_options)=0 AND length(hotkeys)=0
                         AND NOT EXISTS(SELECT 1 FROM local_entry_characters)
                         AND NOT EXISTS(SELECT 1 FROM foundation_state);
                     """;

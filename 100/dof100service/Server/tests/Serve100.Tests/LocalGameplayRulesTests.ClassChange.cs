@@ -26,11 +26,14 @@ internal static partial class LocalGameplayRulesTests
         foreach(byte[] bad in new byte[][]{[],[1],raw[..^1],[..raw,0]})
             Check.Throws<ProtocolException>(()=>LocalClassChangePackets.Read(bad));
         var seed=await Seed("CLASS",true);var store=seed.Store;var account=seed.Account;
+        var keys=ImmutableArray.Create<byte>(88,9,10);
         var options=Enumerable.Range(0,372).Select(i=>(byte)(i%251)).ToImmutableArray();
-        using(var ready=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,GameOptions=options},false,default))
+        using(var ready=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,GameOptions=options,Hotkeys=keys},false,default))
         {ready.Commit();account=ready.Proposed;}
         var reread=await store.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);
         Check.True(account.GameOptions!=reread.GameOptions);
+        Check.True(account.Hotkeys!=reread.Hotkeys);
+        Check.True(!LocalAssetsRules.SameAccountFacts(account,reread with {Hotkeys=keys.SetItem(0,90)}));
         Check.True(LocalAssetsRules.SameAccountFacts(account,reread));
         Check.True(!LocalAssetsRules.SameAccountFacts(account,reread with {GameOptions=options.SetItem(104,255)}));
         Check.True(!LocalAssetsRules.SameAccountFacts(account,reread with {GameOptions=[]}));
@@ -62,6 +65,7 @@ internal static partial class LocalGameplayRulesTests
         var committed=Commit(await executor.ExecuteAsync(new LocalClassChangeCommand(1),Context(account,before),default));
         Check.Equal(LocalGameplayStatus.ClassChanged,committed.Result);
         Check.Bytes(options.ToArray(),committed.Account.GameOptions.ToArray());
+        Check.Bytes(keys.ToArray(),committed.Account.Hotkeys.ToArray());
         var character=committed.Account.Selected!;
         Check.Equal((byte)1,character.Gameplay.Progression.GrowType);Check.Equal(account.Selected!.Revision+1,character.Revision);
         Check.Equal(account.Selected.Gameplay.Progression.Sp,character.Gameplay.Progression.Sp);

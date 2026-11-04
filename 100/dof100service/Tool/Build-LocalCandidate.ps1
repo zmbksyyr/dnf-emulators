@@ -166,7 +166,11 @@ function Get-LocalCandidateSourceState([string]$Repository, [string[]]$Scope = @
 # The deployment snapshot remains repository-wide. Only the server build cache
 # excludes unrelated launcher/docs changes; actual binaries are verified separately.
 function Get-LocalServerBuildDigest([string]$Repository, $SourceState=$null) {
-    if(!$SourceState){$SourceState=Get-LocalCandidateSourceState $Repository}
+    if(!$SourceState){
+        # Avoid hashing launcher binaries/assets and unrelated documentation on every start.
+        $scope=@('Server','Tool/Build-Source.ps1',':(top,glob)*.props',':(top,glob)*.targets',':(top,glob)*.rsp',':(top,glob)*.json',':(top,glob)*.config','.editorconfig','.gitignore')
+        $SourceState=Get-LocalCandidateSourceState $Repository $scope
+    }
     $records=@($SourceState.Files | Where-Object {
         $_.Path.StartsWith('Server/',[StringComparison]::Ordinal) -or
         $_.Path -eq 'Tool/Build-Source.ps1' -or

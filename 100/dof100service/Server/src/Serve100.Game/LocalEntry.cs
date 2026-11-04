@@ -64,6 +64,7 @@ public sealed record LocalAccountSnapshot(string Account, Guid OwnerGuid, long E
     public LocalAccountPremium Premium { get; init; } = LocalAccountPremium.Empty;
     public LocalFateExchangeState Exchange { get; init; } = LocalFateExchangeState.Empty;
     public ImmutableArray<byte> GameOptions { get; init; } = [];
+    public ImmutableArray<byte> Hotkeys { get; init; } = [];
     public static LocalAccountSnapshot Empty(Guid owner)=>new(LocalAccount,owner,0,LocalEntryPhase.Exited,[],null);
 }
 public sealed record LocalEntryOutcome(LocalEntryStatus Status, LocalAccountSnapshot State, bool ApplyState=false,
@@ -91,6 +92,7 @@ public sealed record LocalListCommand : SessionCommand;
 public sealed record LocalEmptyRosterProbeCommand : SessionCommand;
 public sealed record LocalAccountInfoCommand : SessionCommand;
 public sealed record LocalHeartbeatCommand : SessionCommand;
+public sealed record LocalSaveHotkeysCommand(ImmutableArray<byte> Keys) : SessionCommand;
 public sealed record LocalSaveGameOptionsCommand(ImmutableArray<byte> Options) : SessionCommand;
 public sealed record LocalDuelChannelInfoCommand : SessionCommand;
 public sealed record LocalNameCheckCommand(string Name) : SessionCommand;
@@ -202,6 +204,10 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                         || !LocalFateExchangeRules.Same(before.Exchange,current.Exchange))return Result(LocalEntryStatus.LeaseLost);
                     return Result(LocalEntryStatus.AccountInfo);
                 case LocalHeartbeatCommand:return Result(LocalEntryStatus.Heartbeat);
+                case LocalSaveHotkeysCommand hotkeys:
+                    if(hotkeys.Keys.IsDefaultOrEmpty || hotkeys.Keys.Length>=1400)return Result(LocalEntryStatus.Invalid);
+                    if(current.Hotkeys.AsSpan().SequenceEqual(hotkeys.Keys.AsSpan()))return Result(LocalEntryStatus.OptionsSaved);
+                    return Prepared(await store.PrepareSaveAsync(before,current with {Hotkeys=hotkeys.Keys},false,token),before,LocalEntryStatus.OptionsSaved);
                 case LocalSaveGameOptionsCommand options:
                     if(options.Options.IsDefault || options.Options.Length!=372)return Result(LocalEntryStatus.Invalid);
                     if(current.GameOptions.AsSpan().SequenceEqual(options.Options.AsSpan()))return Result(LocalEntryStatus.OptionsSaved);

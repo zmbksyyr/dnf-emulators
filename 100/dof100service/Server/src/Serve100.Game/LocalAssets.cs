@@ -1,4 +1,4 @@
-﻿using System.Collections.Immutable;
+using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
@@ -292,8 +292,9 @@ public static partial class LocalAssetsRules
             && row.Slot==other.Slot && row.Raw119.AsSpan().SequenceEqual(other.Raw119.AsSpan())));
     public static bool SameAccountFacts(LocalAccountSnapshot left,LocalAccountSnapshot right)
     {
-        if((left with {Characters=right.Characters,Selected=right.Selected,Exchange=right.Exchange,GameOptions=right.GameOptions})!=right
+        if((left with {Characters=right.Characters,Selected=right.Selected,Exchange=right.Exchange,GameOptions=right.GameOptions,Hotkeys=right.Hotkeys})!=right
             || !left.GameOptions.AsSpan().SequenceEqual(right.GameOptions.AsSpan())
+            || !left.Hotkeys.AsSpan().SequenceEqual(right.Hotkeys.AsSpan())
             || !LocalFateExchangeRules.Same(left.Exchange,right.Exchange) || left.Characters.Length!=right.Characters.Length
             || (left.Selected is null)!=(right.Selected is null))return false;
         if(left.Selected is {} selected && !SameCharacter(selected,right.Selected!))return false;

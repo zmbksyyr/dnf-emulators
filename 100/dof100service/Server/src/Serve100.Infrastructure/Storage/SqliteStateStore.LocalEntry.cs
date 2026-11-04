@@ -195,13 +195,14 @@ public sealed partial class SqliteStateStore
             }
             using var account=db.CreateCommand();account.Transaction=transaction;
             account.CommandText="""
-                UPDATE local_entry_accounts SET phase=$nextPhase,selected_id=$selected,owner=$nextOwner,game_options=$gameOptions
+                UPDATE local_entry_accounts SET phase=$nextPhase,selected_id=$selected,owner=$nextOwner,game_options=$gameOptions,hotkeys=$hotkeys
                 WHERE account='local' AND owner=$owner AND epoch=$epoch AND phase=$phase
                 AND (selected_id=$beforeSelected OR (selected_id IS NULL AND $beforeSelected IS NULL));
                 """;
             account.Parameters.AddWithValue("$nextPhase",(int)next.Phase);account.Parameters.AddWithValue("$selected",next.Selected is { } value?(object)(long)value.Id:DBNull.Value);
             account.Parameters.AddWithValue("$nextOwner",releaseOwner?DBNull.Value:expected.OwnerGuid.ToString("N"));
             account.Parameters.AddWithValue("$gameOptions",next.GameOptions.ToArray());
+            account.Parameters.AddWithValue("$hotkeys",next.Hotkeys.ToArray());
             account.Parameters.AddWithValue("$beforeSelected",expected.Selected is { } old?(object)(long)old.Id:DBNull.Value);LocalExpected(account,expected);
             if(await account.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
             var proposed=await ReadLocalSnapshot(db,transaction,token);
@@ -258,15 +259,15 @@ public sealed partial class SqliteStateStore
     }
     private async Task<LocalAccountSnapshot> ReadLocalSnapshot(SqliteConnection db,SqliteTransaction transaction,CancellationToken token)
     {
-        Guid owner;long epoch,cera,assetRevision,cargoGold;LocalEntryPhase phase;ushort? selectedId;ImmutableArray<byte> gameOptions;
+        Guid owner;long epoch,cera,assetRevision,cargoGold;LocalEntryPhase phase;ushort? selectedId;ImmutableArray<byte> gameOptions,hotkeys;
         using(var account=db.CreateCommand())
         {
-            account.Transaction=transaction;account.CommandText="SELECT owner,epoch,phase,selected_id,cera,asset_revision,game_options,cargo_gold FROM local_entry_accounts WHERE account='local'";
+            account.Transaction=transaction;account.CommandText="SELECT owner,epoch,phase,selected_id,cera,asset_revision,game_options,cargo_gold,hotkeys FROM local_entry_accounts WHERE account='local'";
             using var reader=await account.ExecuteReaderAsync(token);if(!await reader.ReadAsync(token))throw new LocalEntryLeaseException();
             owner=reader.IsDBNull(0)?Guid.Empty:Guid.ParseExact(reader.GetString(0),"N");epoch=reader.GetInt64(1);phase=(LocalEntryPhase)reader.GetInt32(2);
             selectedId=reader.IsDBNull(3)?null:checked((ushort)reader.GetInt64(3));cera=reader.GetInt64(4);
             assetRevision=reader.GetInt64(5);
-            gameOptions=ImmutableArray.CreateRange((byte[])reader.GetValue(6));cargoGold=reader.GetInt64(7);
+            gameOptions=ImmutableArray.CreateRange((byte[])reader.GetValue(6));cargoGold=reader.GetInt64(7);hotkeys=ImmutableArray.CreateRange((byte[])reader.GetValue(8));
         }
         var characters=ImmutableArray.CreateBuilder<LocalCharacter>();
         using(var command=db.CreateCommand())
@@ -355,7 +356,7 @@ public sealed partial class SqliteStateStore
         LocalCharacter? selected=selectedId is { } id?entries.Single(c=>c.Id==id):null;
         var exchange=await ReadFateExchange(db,transaction,assetRevision,token);
         var premium=await ReadPremium(db,transaction,token);
-        var snapshot=new LocalAccountSnapshot(LocalAccountSnapshot.LocalAccount,owner,epoch,phase,entries,selected,cera,AssetRevision:assetRevision) {Exchange=exchange,GameOptions=gameOptions,Premium=premium,AccountCargoGold=cargoGold};
+        var snapshot=new LocalAccountSnapshot(LocalAccountSnapshot.LocalAccount,owner,epoch,phase,entries,selected,cera,AssetRevision:assetRevision) {Exchange=exchange,GameOptions=gameOptions,Hotkeys=hotkeys,Premium=premium,AccountCargoGold=cargoGold};
         _=await ReadGlobalAssetIdentityIndex(db,transaction,snapshot,token);return snapshot;
     }
     private sealed class LocalWrite(SqliteConnection db,SqliteTransaction transaction,LocalAccountSnapshot proposed) : IPreparedLocalEntryWrite

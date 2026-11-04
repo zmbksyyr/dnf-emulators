@@ -9,7 +9,8 @@ namespace Serve100.Tests;
 internal static class DplQuestTicketTests
 {
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("DPL actual PVF channel and upper awakening coupons project native targets and preserve follow-up eligibility",ActualResources);}
+    {yield return("Episode saved objectives actual PVF6061 and12408 TCP restore progress and reconnect",GameplayFullFlowTests.EpisodeActualLogin);
+        yield return("DPL actual PVF channel and upper awakening coupons project native targets and preserve follow-up eligibility",ActualResources);}
 
     private static async Task ActualResources()
     {

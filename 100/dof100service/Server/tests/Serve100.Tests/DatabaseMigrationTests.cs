@@ -78,6 +78,7 @@ internal static class DatabaseMigrationTests
         yield return ("Next schema v6 allocator DDL failure preserves v5 assets and leases before retry", SpecialAllocatorUpgrade);
         yield return ("Next schema v7 bag capacity preserves v6 wallet mailbox receipt UID and rolls back full DDL failure", BagCapacityUpgrade);
         yield return ("Next schema v9 cash purchase limits preserve v8 player data roll back DDL failure and survive repeated initialization", CashPurchaseLimitsUpgrade);
+        yield return ("Next schema v35 hotkeys preserve v34 data rollback constraints and reopen", HotkeysUpgrade);
         yield return ("Next schema v10 game options preserve v9 data and roll back failed DDL", GameOptionsUpgrade);
         yield return ("Next schema enabled local entry restores only an empty missing account and preserves existing leases", EmptyLocalSeed);
     }
@@ -546,7 +547,11 @@ internal static class DatabaseMigrationTests
             Check.Equal(facts[table],Values(path,"SELECT "+projection+" FROM "+table));
         }
         Check.Equal(0L,Number(path,"SELECT COUNT(*) FROM local_cash_purchases"));
+        string beforeRead=Image(path);
         var account=await store.ReadLocalEntryAsync(Owner,7,default);var assets=await store.ReadAssetsAsync(account,default);
+        Check.Equal(beforeRead,Image(path));
+        Check.True(!account.Selected!.Gameplay.Initialized && account.Selected.Gameplay.Progression is null);
+        Check.Throws<InvalidDataException>(()=>LocalSkillBuilds.Validate(account.Selected.Gameplay with {Initialized=true}));
         Check.Equal(0,assets.CashPurchases.Count);Check.Equal(123456L,assets.Gold);Check.Equal(78L,assets.Coin);
         Check.Equal(500L,assets.Cera);Check.Equal((ushort)16,assets.BagExpansion);
 
@@ -582,4 +587,40 @@ internal static class DatabaseMigrationTests
         string upgraded=Image(path);await store.InitializeLocalEntryAsync(default);Check.Equal(upgraded,Image(path));
         Check.Equal(372,(await new SqliteStateStore(path).ReadLocalEntryAsync(Owner,7,default)).GameOptions.Length);
     }
+    private static async Task HotkeysUpgrade()
+    {
+        string path=await PublishedV4();var steps=SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).ToArray();
+        using(var db=Open(path))using(var tx=db.BeginTransaction())
+        {
+            for(int index=4;index<34;index++)await steps[index].Apply(db,tx,default);
+            Sql(db,"UPDATE next_schema_modules SET version=34 WHERE module='local-entry'; UPDATE local_entry_accounts SET game_options=zeroblob(372)",tx);tx.Commit();
+        }
+        string taskProgress=Values(path,"SELECT gameplay_json,receipts_json FROM local_entry_characters");
+        string permanentReceipts=Values(path,"SELECT * FROM local_character_receipts");
+        string original=Image(path),characters=CharacterValues(path),lease=LeaseValues(path);var published=steps[34];
+        steps[34]=published with {Apply=async(db,tx,token)=>
+        {await published.Apply(db,tx,token);throw new InvalidOperationException("hotkeys DDL fault");}};
+        using(var db=Open(path))await Check.ThrowsAsync<InvalidOperationException>(()=>SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,steps,default));
+        Check.Equal(original,Image(path));
+        using(var cancelled=new CancellationTokenSource())
+        {
+            steps[34]=published with {Apply=async(db,tx,token)=>{await published.Apply(db,tx,token);cancelled.Cancel();}};
+            using(var db=Open(path))await Check.ThrowsAsync<OperationCanceledException>(()=>SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,steps,cancelled.Token));
+        }
+        Check.Equal(original,Image(path));
+        var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
+        Check.Equal(characters,CharacterValues(path));Check.Equal(lease,LeaseValues(path));
+        Check.Equal(372L,Number(path,"SELECT length(game_options) FROM local_entry_accounts"));
+        var account=await store.ReadLocalEntryAsync(Owner,7,default);Check.Equal(0,account.Hotkeys.Length);
+        foreach(string value in new[]{"zeroblob(1400)","'text'","NULL"})
+            Check.Throws<SqliteException>(()=>Sql(path,"UPDATE local_entry_accounts SET hotkeys="+value));
+        using(var save=await store.PrepareSaveAsync(account,account with {Hotkeys=[88,9,10]},false,default))save.Commit();
+        Check.Equal(taskProgress,Values(path,"SELECT gameplay_json,receipts_json FROM local_entry_characters"));
+        Check.Equal(permanentReceipts,Values(path,"SELECT * FROM local_character_receipts"));
+        string upgraded=Image(path);
+        // Host initializes foundation first: it must accept an already published v35 database.
+        await store.InitializeAsync(default);await store.InitializeLocalEntryAsync(default);Check.Equal(upgraded,Image(path));
+        Check.Bytes([88,9,10],(await new SqliteStateStore(path).ReadLocalEntryAsync(Owner,7,default)).Hotkeys.ToArray());
+    }
+
 }

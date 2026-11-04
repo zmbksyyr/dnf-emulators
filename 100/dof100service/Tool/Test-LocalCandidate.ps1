@@ -62,6 +62,7 @@ Write-Output ('Synthetic compilation: ' + $Mode)
 '@
     [void](Invoke-LocalCandidateGit $fixture @('add', '.'))
     [void](Invoke-LocalCandidateGit $fixture @('-c', 'user.name=Candidate Snapshot Test', '-c', 'user.email=candidate@example.invalid', 'commit', '-qm', 'synthetic fixture'))
+    Assert-Fixture ((Get-LocalServerBuildDigest $fixture) -eq (Get-LocalServerBuildDigest $fixture (Get-LocalCandidateSourceState $fixture))) 'Scoped reuse fingerprint differs from the full candidate fingerprint'
     $frozen = Get-LocalCandidateSourceState $fixture
     [void](Invoke-LocalCandidateGit $fixture @('-c', 'user.name=Candidate Snapshot Test', '-c', 'user.email=candidate@example.invalid', 'commit', '--allow-empty', '-qm', 'metadata only'))
     Assert-LocalCandidateSourceFrozen $frozen

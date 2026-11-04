@@ -51,6 +51,7 @@ $ast=[Management.Automation.Language.Parser]::ParseInput($text,[ref]$null,[ref]$
 $writer=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Set-LocalRunProgress'},$true)
 . ([scriptblock]::Create($writer.Extent.Text))
 $progressReady=$true;$ProgressFile=Join-Path $run 'progress.json'
+$preparationTimer=[Diagnostics.Stopwatch]::StartNew()
 Set-LocalRunProgress 45 '编译服务端' '依赖下载中'
 $snapshot=Read-LauncherUIJson $ProgressFile
 Assert ($snapshot.Percent -eq 45 -and $snapshot.State -eq 'Running' -and $snapshot.Detail -eq '依赖下载中') 'Progress stage not persisted'
@@ -59,6 +60,7 @@ $snapshot=Read-LauncherUIJson $ProgressFile
 Assert ($snapshot.Percent -eq 45 -and $snapshot.State -eq 'Failed' -and $snapshot.Detail -eq '模拟失败') 'Failure lost last stage'
 Set-LocalRunProgress 70 '准备启动' ''
 Assert ($buildSeconds -ge 0) 'Build elapsed time missing'
+Assert ($preparationSeconds -ge 0 -and (Read-LauncherUIJson $ProgressFile).PreparationSeconds -ge 0) 'Preparation timing missing'
 Set-LocalRunProgress 80 '创建进程' ''
 Set-LocalRunProgress 85 '等待初始化' ''
 Set-LocalRunProgress 85 '等待初始化' '模拟启动失败' 'Failed'

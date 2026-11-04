@@ -176,7 +176,8 @@ internal static partial class SqliteSchemaMigrations
              new(32,"分离永久回执与频繁更新的角色状态",UpgradeCharacterReceiptsAsync),
              new(33,"恢复原生勋章容器并保留旧实例",UpgradeMedalInventoryAsync),
 
-             new(34, "保存账号成长契约截止时间", UpgradeGrowthPremiumAsync)])
+             new(34, "保存账号成长契约截止时间", UpgradeGrowthPremiumAsync),
+             Sql(35,"保存账号原生快捷键设置","ALTER TABLE local_entry_accounts ADD COLUMN hotkeys BLOB NOT NULL DEFAULT X'' CHECK(typeof(hotkeys)='blob' AND length(hotkeys)<1400);")])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>
@@ -307,8 +308,10 @@ internal static partial class SqliteSchemaMigrations
                 if (rows.GetValue(0) is not string key || rows.GetValue(1) is not long version)
                     throw Invalid("invalid module version marker");
                 var definition = Modules.SingleOrDefault(item => item.Key == key);
-                if (definition == null || version < 1 || version > definition.Steps.Length || !versions.TryAdd(key, (int)version))
-                    throw Invalid("unknown module or unsupported module version");
+                if (definition == null) throw Invalid("unknown module: " + key);
+                if (version < 1 || version > definition.Steps.Length)
+                    throw Invalid($"module {key} version {version} is not supported by this build (supported: 1..{definition.Steps.Length}); use matching or newer server code; the database was not downgraded");
+                if (!versions.TryAdd(key, (int)version)) throw Invalid("duplicate module version: " + key);
             }
         }
         return versions;

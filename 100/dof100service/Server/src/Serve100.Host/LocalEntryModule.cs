@@ -21,7 +21,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     {
         foreach(ushort op in new ushort[]{8,679,692,5,4,120,143,63,1715,35,7,3,13,LocalEntryPackets.QuestAcceptOpcode,
             LocalEntryPackets.TownChangeOpcode,LocalEntryPackets.RoomReturnOpcode,LocalEntryPackets.MotionOpcode,15,16,37,45,191,
-            LocalDuelEntryPackets.ChannelInfoOpcode,LocalGameOptionPackets.SaveOpcode})
+            LocalDuelEntryPackets.ChannelInfoOpcode,LocalGameOptionPackets.SaveOpcode,LocalHotkeyPackets.SaveOpcode})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler(this));
         foreach(ushort op in new ushort[]{11,9,17})
             yield return new(new(TransportKind.Channel,PacketDirection.ClientToServer,0,op),new Handler(this));
@@ -63,6 +63,9 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             if(!outcome.State.GameOptions.IsDefaultOrEmpty)
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalGameOptionPackets.NotificationOpcode,0,
                     LocalGameOptionPackets.Restore(outcome.State.GameOptions.AsSpan())),token);
+            if(!outcome.State.Hotkeys.IsDefaultOrEmpty)
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalHotkeyPackets.NotificationOpcode,0,
+                    LocalHotkeyPackets.Restore(outcome.State.Hotkeys.AsSpan())),token);
         }
         finally {_admission.Release();}
     }
@@ -143,6 +146,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         ?new LocalTutorialCompleteCommand():new LocalTownSyncCommand(BootstrapOnly:true);break;
                 case 120: LocalEntryPackets.ReadEmptyRequest(packet.Body);command=new LocalTownSyncCommand();break;
                 case 63: LocalEntryPackets.ReadEmptyRequest(packet.Body);command=new LocalAccountInfoCommand();break;
+                case LocalHotkeyPackets.SaveOpcode:command=new LocalSaveHotkeysCommand(LocalHotkeyPackets.ReadSave(packet.Body));break;
                 case LocalGameOptionPackets.SaveOpcode:command=new LocalSaveGameOptionsCommand(LocalGameOptionPackets.ReadSave(packet.Body));break;
                 case LocalDuelEntryPackets.ChannelInfoOpcode:
                     LocalEntryPackets.ReadEmptyRequest(packet.Body);command=new LocalDuelChannelInfoCommand();break;

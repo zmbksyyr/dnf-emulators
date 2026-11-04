@@ -36,6 +36,9 @@ internal static partial class LocalEntryTests
         yield return("Party leave native request TCP replay preserves town facts and rejects active or retired owners",PartyLeaveTcp);
         yield return("Native channel clock rejects truncated identities and preserves unrelated actor fields",NativeClockVectors);
         yield return("Native channel clock real TCP admission reconnect and all published identities precede ACK1",NativeClockConnections);
+        yield return("Hotkeys native vectors and malformed length boundaries",HotkeyVectors);
+        yield return("Hotkeys TCP save reconnect replace duplicate and character isolation",HotkeyRoundTrip);
+        yield return("Hotkeys prepare COMMIT rollback and retired owner fence",HotkeyRollback);
         yield return("Game options native vectors and malformed save boundaries",GameOptionVectors);
         yield return("Game options TCP save reconnect disable and duplicate preserve character",GameOptionRoundTrip);
         yield return("Game options prepare COMMIT rollback and retired owner fence",GameOptionRollback);

@@ -26,6 +26,7 @@ internal static partial class GameplayFullFlowTests
     private const uint RewardItem=10165055;
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Episode saved objectives TCP login preserves pending completed counters and receipts through reconnect",EpisodeSavedLogin);
         yield return("Gameplay new character ten revival coins TCP projection reconnect and existing balance preservation",NewCharacterRevivalCoins);
         yield return("Tournament native TCP four rounds fixed material claim rollback replay and reconnect",TournamentTcp);
         yield return("Gameplay synthetic real TCP create quest room clears settlement town reward reconnect coin replay and idle return",FullFlow);

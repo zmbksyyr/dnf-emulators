@@ -66,7 +66,10 @@ public static class LocalSkillBuilds
     public static LocalSkillBuild Capture(LocalGameplayProfile profile)=>new(profile.Skills,profile.Progression.Sp,profile.Progression.Tp){CommandLocks=profile.CommandLocks};
     public static void Validate(LocalGameplayProfile profile)
     {
-        LocalDungeonLuckRules.Validate(profile.Progression);
+        // Historical uninitialized gameplay JSON has no progression yet. Reading
+        // it must not invent progress or prevent the database upgrade from reopening.
+        if(profile.Progression is {} progression)LocalDungeonLuckRules.Validate(progression);
+        else if(profile.Initialized)throw new InvalidDataException("Initialized gameplay profile is missing progression");
         LocalSkillCommandLocks.Validate(profile.CommandLocks);
         LocalSkillCommands.Validate(profile.SkillCommands);
         if(profile.DuelSkills is {} duel){LocalSkillsRules.Validate(duel.Skills);LocalSkillCommandLocks.Validate(duel.CommandLocks);}

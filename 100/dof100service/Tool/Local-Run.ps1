@@ -40,12 +40,14 @@ $progressPercent=0
 $progressStage='准备启动'
 $buildTimer=$null;$serverStartTimer=$null;$buildSeconds=$null;$startupSeconds=$null;$buildReused=$false
 $operationStartedUtc=[DateTime]::UtcNow.ToString('o')
+$preparationTimer=[Diagnostics.Stopwatch]::StartNew();$buildCheckSeconds=$null;$preparationSeconds=$null
 function Set-LocalRunProgress([int]$Percent,[string]$Stage,[string]$Detail='',[string]$State='Running'){
     if($Percent -eq 45 -and $State -eq 'Running'){$script:buildTimer=[Diagnostics.Stopwatch]::StartNew()}
     if($Percent -eq 80 -and $State -eq 'Running'){$script:serverStartTimer=[Diagnostics.Stopwatch]::StartNew()}
     if($buildTimer -and ($Percent -ge 70 -or $State -in @('Failed','Cancelled'))){$buildTimer.Stop();$script:buildSeconds=[Math]::Round($buildTimer.Elapsed.TotalSeconds,2)}
     if($serverStartTimer -and ($Percent -ge 95 -or $State -in @('Failed','Cancelled'))){$serverStartTimer.Stop();$script:startupSeconds=[Math]::Round($serverStartTimer.Elapsed.TotalSeconds,2)}
-    $report=@{Schema=1;Percent=$Percent;Stage=$Stage;Detail=$Detail;State=$State;BuildSeconds=$buildSeconds;StartupSeconds=$startupSeconds;BuildReused=$buildReused;StartedUtc=$operationStartedUtc;UpdatedUtc=[DateTime]::UtcNow.ToString('o')}
+    if($Percent -eq 70 -and $State -eq 'Running'){$script:preparationSeconds=[Math]::Round($preparationTimer.Elapsed.TotalSeconds,2)}
+    $report=@{BuildCheckSeconds=$buildCheckSeconds;PreparationSeconds=$preparationSeconds;Schema=1;Percent=$Percent;Stage=$Stage;Detail=$Detail;State=$State;BuildSeconds=$buildSeconds;StartupSeconds=$startupSeconds;BuildReused=$buildReused;StartedUtc=$operationStartedUtc;UpdatedUtc=[DateTime]::UtcNow.ToString('o')}
     if($lifecycleLock -and !$isolated -and $Mode -ne 'Status'){
         try{Write-LauncherUIJson (Join-Path $runtime 'local-start-timing.json') $report}catch{Write-Warning ('Startup timing unavailable: '+$_.Exception.Message)}
     }
@@ -497,7 +499,9 @@ try{
         if($LASTEXITCODE -ne 0){throw 'Resource check failed.'}
         Set-LocalRunProgress 40 '检查服务端版本' '核对源码与已安装产物，判断是否需要编译'
         $installed=Read-Json (Join-Path $runtime 'installed-source.json')
+        $buildCheckTimer=[Diagnostics.Stopwatch]::StartNew()
         $reuse=Test-LocalServerBuildReusable $Root $installed
+        $buildCheckTimer.Stop();$buildCheckSeconds=[Math]::Round($buildCheckTimer.Elapsed.TotalSeconds,2)
         if(!$reuse){
             if($originSyncReceipt){Set-OriginProgress $originSyncReceipt 'Building' '编译服务端'}
             Set-LocalRunProgress 45 '编译并部署服务端' '正在编译并部署；优先使用本机依赖缓存，仅缺少依赖时需要联网下载'
