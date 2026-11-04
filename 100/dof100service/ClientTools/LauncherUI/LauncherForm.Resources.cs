@@ -44,7 +44,7 @@ internal sealed partial class LauncherForm
         try
         {
             if (await EnsureClientAsync(explain: true)) _ = ScanClientResourcesAsync();
-            _ = CheckUpdateAsync(startup: true);
+            if (SourceMode) _ = CheckOriginAsync(fetch: false);
         }
         catch (Exception error) { ShowOperationFailure("首次初始化失败：" + error.Message, null, error); }
     }

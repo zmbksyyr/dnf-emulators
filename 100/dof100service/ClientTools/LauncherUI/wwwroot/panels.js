@@ -93,11 +93,11 @@ window.createLauncherPanels = ({send}) => {
     if (active === 'about' && next.update) {
       const update = next.update;
       $('origin-sync-actions').hidden = !next.sourceMode;
-      $('package-update-actions').hidden = !!next.sourceMode;
+      $('package-update-actions').hidden = !!next.sourceMode || !update.supported;
       $('origin-view').hidden = !next.sourceMode;
       $('about-brand').hidden = $('package-update-info').hidden = !!next.sourceMode;
       if (next.sourceMode) originView.receive(next);
-      $('update-status').textContent = update.supported || next.preview ? update.status : '开发版不执行在线替换，请使用支持在线更新的完整独立包';
+      $('update-status').textContent = update.status;
       $('update-notes').textContent = update.notes; $('update-notes').hidden = !update.notes;
       $('update-progress').hidden = update.percent == null; $('update-progress').value = update.percent || 0;
       $('update-cancel').hidden = !update.canCancel;

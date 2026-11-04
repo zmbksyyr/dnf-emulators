@@ -10,7 +10,7 @@ Git源码分发包含代码、文档、入口和三个配套资源，不包含Sc
 
 一键入口经 `Tool/Build-Release.ps1` 冻结当前源码（包含未提交的源码修改），复用 `Publish-Original.ps1` 在独立 Git worktree 构建。默认输出 `dist/Server100-win-x64-时间戳/`、同名 `.zip` 和 `.zip.sha256`；`-Output 'dist/自定义名称'` 可指定仓库 dist 内尚不存在的目录。已有目录或归档拒绝覆盖，失败不替换旧发布包。成功/失败日志和源码快照留在 `Work/ReleaseBuilds/<id>/`，临时检出在结束时移除。不会覆盖 `Server/artifacts`，不启动或停止现有游戏及服务端，也不执行开发测试。
 
-发布包包含独立服务端、自包含的成对客户端启动器与资源兼容工具、试用版 `LauncherUI` 以及“一键启动.bat”和“!启动登录器.bat”；不包含游戏客户端、抓包入口或抓包查看工具。`LauncherUI` 只负责本地单机界面、客户端目录选择、现有 `Start-Game.ps1` 编排和在线更新入口；原生 `DNF100Launcher.exe` 与 `DNF100ResourceLauncher.exe` 仍必须成对使用。启动器先编译，实际 EXE 的 SHA256 编入资源兼容工具，两个工具均无需目标机器安装 .NET。它复用本地 `Server/Data/Pvf/Script.pvf` 及三个 Git 配套资源；个人配置、运行数据和抓包不进入源码快照或发布包。当前源码未提交时，发布清单保留 `SourceDirty` 与实际源码摘要，不能只用 HEAD 当作完整产物身份。
+发布包包含独立服务端、自包含的成对客户端启动器与资源兼容工具、试用版 `LauncherUI` 以及“一键启动.bat”和“!启动登录器.bat”；不包含游戏客户端、抓包入口或抓包查看工具。`LauncherUI` 只负责本地单机界面、客户端目录选择、现有 `Start-Game.ps1` 编排；发布包在线更新检测及下载安装已停用；原生 `DNF100Launcher.exe` 与 `DNF100ResourceLauncher.exe` 仍必须成对使用。启动器先编译，实际 EXE 的 SHA256 编入资源兼容工具，两个工具均无需目标机器安装 .NET。它复用本地 `Server/Data/Pvf/Script.pvf` 及三个 Git 配套资源；个人配置、运行数据和抓包不进入源码快照或发布包。当前源码未提交时，发布清单保留 `SourceDirty` 与实际源码摘要，不能只用 HEAD 当作完整产物身份。
 
 发布包同时从冻结源码编译测试插件，放入 `Plugins/QuickTest100/releases/bundled`，自包含加载器随包分发。`Tool/Publish-QuickTest.ps1` 只构建、打包和校验文件，不执行开发测试。Zig 按 `-PluginCompiler` / `QUICKTEST100_COMPILER`、插件 Work/Toolchain、最近通过的插件构建记录、PATH 顺序寻找；隔离构建前解析为完整路径传给发布脚本，不复制工具链。插件 manifest Schema 2 标记 `QuickTestSelfContained`，枚举并校验整个托管/原生运行文件集；已有五文件 Schema 1 运行包继续可用。
 

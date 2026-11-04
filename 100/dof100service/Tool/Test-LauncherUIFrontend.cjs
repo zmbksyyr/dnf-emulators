@@ -141,6 +141,11 @@ assert.equal(queryAll('[data-panel-command="origin-sync"]')[0].disabled,true);
 panels.receive({...state,page:'about',update,sourceMode:false});
 assert.equal(ids.get('origin-sync-actions').hidden,true);
 assert.equal(ids.get('package-update-actions').hidden,false);
+panels.receive({...state,page:'about',sourceMode:false,update:{supported:false,status:'已停用发布包在线更新',canCheck:false,canDownload:false,canInstall:false}});
+assert.equal(ids.get('package-update-actions').hidden,true);
+assert.equal(ids.get('update-status').textContent,'已停用发布包在线更新');
+for(const command of ['update-check','update-download','update-install'])
+  assert.equal(queryAll(`[data-panel-command="${command}"]`)[0].disabled,true);
 console.log('PASS HTML IDs, production GM path/character refresh, source/Release sync controls; no UI launched');
 
 vm.runInContext(fs.readFileSync(path.join(root,'startup-progress.js'),'utf8'),context);

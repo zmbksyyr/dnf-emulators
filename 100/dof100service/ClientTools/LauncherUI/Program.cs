@@ -22,7 +22,7 @@ internal static class Program
 internal sealed partial class LauncherForm : Form
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
-    private const string DefaultUpdateManifestUrl = "https://codeberg.org/Ferromancy/DNFS7A1/raw/branch/main/latest.json";
+
     private static readonly Version CurrentVersion = ResolveCurrentVersion();
     private static string CurrentVersionText => CurrentVersion.ToString(3);
     private readonly WebView2 view = new() { Dock = DockStyle.Fill };
@@ -30,24 +30,24 @@ internal sealed partial class LauncherForm : Form
     private readonly string settingsPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "S9A1", "LauncherUI", "settings.json");
-    private readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(20) };
+
     private readonly string root;
     private readonly LauncherStartup startup;
     private readonly Mutex instanceMutex;
     private string client = "";
-    private string updateUrl = "";
+
     private bool authenticated = true;
     private bool remember = true;
     private bool multiClient;
     private bool busy;
-    private bool downloadingUpdate;
+
     private bool gameRunning;
     private string currentPanel = "";
     private string stage = "本地单机模式已就绪";
-    private UpdateState update = new();
-    private CancellationTokenSource? updateCancellation;
+    private readonly UpdateState update = new();
+
     private Process? launchProcess;
-    private bool startupUpdateCheckStarted;
+    private bool catalogInitializationStarted;
     private bool syncingOrigin;
     private bool SourceMode => File.Exists(Path.Combine(root, "Tool", "Local-Run.ps1"));
     private CancellationTokenSource? resourceScanCancellation;
@@ -96,7 +96,7 @@ internal sealed partial class LauncherForm : Form
         FormClosed += (_, _) =>
         {
             serverTimer.Stop(); serverTimer.Dispose(); runProgress.Cleanup();
-            updateCancellation?.Cancel();
+
             originCheckCancellation?.Cancel(); originTimer.Stop(); originTimer.Dispose();
             resourceScanCancellation?.Cancel();
             try
@@ -134,20 +134,17 @@ internal sealed partial class LauncherForm : Form
             using var doc = JsonDocument.Parse(File.ReadAllText(settingsPath));
             var json = doc.RootElement;
             if (json.TryGetProperty("client", out var c)) client = c.GetString() ?? "";
-            if (json.TryGetProperty("updateUrl", out var u)) updateUrl = u.GetString() ?? "";
+
             if (json.TryGetProperty("remember", out var r)) remember = r.GetBoolean();
             if (json.TryGetProperty("multiClient", out var m)) multiClient = m.GetBoolean();
         }
         catch { }
-        var environmentUpdateUrl = Environment.GetEnvironmentVariable("S9A1_LAUNCHER_MANIFEST_URL")?.Trim();
-        if (!string.IsNullOrWhiteSpace(environmentUpdateUrl)) updateUrl = environmentUpdateUrl;
-        if (string.IsNullOrWhiteSpace(updateUrl)) updateUrl = DefaultUpdateManifestUrl;
     }
 
     private void SaveSettings()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(settingsPath)!);
-        File.WriteAllText(settingsPath, JsonSerializer.Serialize(new { client, updateUrl, remember, multiClient }, new JsonSerializerOptions { WriteIndented = true }));
+        File.WriteAllText(settingsPath, JsonSerializer.Serialize(new { client, remember, multiClient }, new JsonSerializerOptions { WriteIndented = true }));
     }
 
     private async Task InitializeWebViewAsync()
@@ -190,9 +187,9 @@ internal sealed partial class LauncherForm : Form
                 case "server-stop": await SetServerAsync(false); break;
                 case "ready":
                     SendState(); SendPanelState();
-                    if (!startupUpdateCheckStarted)
+                    if (!catalogInitializationStarted)
                     {
-                        startupUpdateCheckStarted = true;
+                        catalogInitializationStarted = true;
                         _ = InitializeCatalogAsync();
                     }
                     break;
@@ -212,10 +209,9 @@ internal sealed partial class LauncherForm : Form
                 case "login": LocalLogin(); break;
                 case "logout": authenticated = true; stage = "本地 S7 模式已就绪"; SendState(); break;
                 case "launch":
-                    if (update.ServerAvailable) await UpdateServerAndRestartAsync();
-                    else await LaunchGameAsync();
+                    await LaunchGameAsync();
                     break;
-                case "cancel": originCheckCancellation?.Cancel(); updateCancellation?.Cancel(); break;
+                case "cancel": originCheckCancellation?.Cancel(); break;
                 case "panel-command": await HandlePanelCommandAsync(message); break;
                 default: Toast("暂未接入：" + action); break;
             }
@@ -313,15 +309,6 @@ internal sealed partial class LauncherForm : Form
         SaveSettings();
     }
 
-    private async Task UpdateServerAndRestartAsync()
-    {
-        if (busy) return;
-        if (update.CanInstall && !string.IsNullOrWhiteSpace(update.DownloadedPath)) { InstallUpdate(); return; }
-        if (!update.CanDownload) { Toast("更新清单没有提供可用的服务端安装包。"); return; }
-        await DownloadUpdateAsync();
-        if (update.CanInstall) InstallUpdate();
-    }
-
     private async Task HandlePanelCommandAsync(JsonElement message)
     {
         var command = Read(message, "command");
@@ -329,9 +316,7 @@ internal sealed partial class LauncherForm : Form
         {
             case "origin-check": await CheckOriginAsync(fetch: true); break;
             case "origin-sync": if (SourceMode) await LaunchGameAsync(syncOrigin: true); break;
-            case "update-check": await CheckUpdateAsync(); break;
-            case "update-download": await DownloadUpdateAsync(); break;
-            case "update-install": InstallUpdate(); break;
+            case "update-check": case "update-download": case "update-install": Toast("已停用发布包在线更新，继续使用本地版本。"); break;
             case "open-logs": OpenFolder(lastOperationLog is null ? Path.Combine(LauncherClientContext.ServerRoot(root), "runtime") : Path.GetDirectoryName(lastOperationLog)!); break;
             case "open-saves": OpenFolder(Path.Combine(LauncherClientContext.ServerRoot(root), "runtime", "data")); break;
             case "refresh-saves": SendPanelState(); break;
@@ -457,105 +442,10 @@ internal sealed partial class LauncherForm : Form
         return new Guid(bytes);
     }
 
-    private async Task CheckUpdateAsync(bool startup = false)
-    {
-        if (SourceMode)
-        {
-            update = new UpdateState { Supported = true, Status = "源码版：从 origin 强制同步后编译启动", Notes = "使用当前分支对应的 origin 分支。同步前保存本地提交和未提交文件的恢复记录；配置、PVF 和玩家存档保留。", CanCheck = false };
-            await CheckOriginAsync(fetch: false); return;
-        }
-        if (busy) return;
-        if (string.IsNullOrWhiteSpace(updateUrl)) { update = new UpdateState { Supported = false, Status = "未配置更新清单地址", Notes = "设置 S9A1_LAUNCHER_MANIFEST_URL，或编辑本机 LauncherUI 配置。" }; SendPanelState(); return; }
-        try
-        {
-            if (!startup) busy = true; update = new UpdateState { Supported = true, Status = "正在检查更新…", CanCancel = true }; SendState(); SendPanelState();
-            var json = await ReadRemoteTextAsync(updateUrl, CancellationToken.None);
-            using var doc = JsonDocument.Parse(json); var r = doc.RootElement;
-            var version = Read(r, "version"); var package = Read(r, "packageUrl"); var sha = Read(r, "sha256");
-            var serverVersion = Read(r, "serverVersion"); var serverPackage = Read(r, "serverPackageUrl"); var serverSha = Read(r, "serverSha256");
-            if (r.TryGetProperty("server", out var server) && server.ValueKind == JsonValueKind.Object)
-            {
-                serverVersion = string.IsNullOrWhiteSpace(serverVersion) ? Read(server, "version") : serverVersion;
-                serverPackage = string.IsNullOrWhiteSpace(serverPackage) ? Read(server, "packageUrl") : serverPackage;
-                serverSha = string.IsNullOrWhiteSpace(serverSha) ? Read(server, "sha256") : serverSha;
-            }
-            if (string.IsNullOrWhiteSpace(serverVersion)) serverVersion = version;
-            if (string.IsNullOrWhiteSpace(serverPackage)) serverPackage = package;
-            if (string.IsNullOrWhiteSpace(serverSha)) serverSha = sha;
-            var current = CurrentVersion; var remote = Version.TryParse(version.TrimStart('v'), out var parsed) ? parsed : current;
-            var localServer = ReadInstalledServerVersion();
-            var remoteServer = Version.TryParse(serverVersion.TrimStart('v'), out var serverParsed) ? serverParsed : localServer;
-            var launcherAvailable = remote > current;
-            var serverAvailable = remoteServer > localServer;
-            var available = launcherAvailable || serverAvailable;
-            var selectedPackage = launcherAvailable && !string.IsNullOrWhiteSpace(package) ? package : serverPackage;
-            var selectedSha = launcherAvailable && !string.IsNullOrWhiteSpace(package) ? sha : serverSha;
-            var status = launcherAvailable && serverAvailable ? $"登录器 {version}、服务端 {serverVersion} 均有更新"
-                : launcherAvailable ? "发现登录器新版本 " + version
-                : serverAvailable ? "发现服务端新版本 " + serverVersion
-                : "当前已是最新版本";
-            update = new UpdateState { Supported = true, Available = available, LauncherAvailable = launcherAvailable, ServerAvailable = serverAvailable, Version = version, ServerVersion = serverVersion, PackageUrl = selectedPackage, Sha256 = selectedSha, Status = status, Notes = Read(r, "notes"), CanCheck = true, CanDownload = available && !string.IsNullOrWhiteSpace(selectedPackage) };
-        }
-        catch (Exception ex) { update = new UpdateState { Supported = true, Status = "检查更新失败", Notes = ex.Message, CanCheck = true }; }
-        finally { if (!startup) busy = false; update.CanCancel = false; SendState(); SendPanelState(); }
-        if (startup && !busy && update.LauncherAvailable && update.CanDownload) await PromptLauncherUpdateAsync();
-    }
-
-    private async Task PromptLauncherUpdateAsync()
-    {
-        if (IsDisposed || !IsHandleCreated) return;
-        var answer = MessageBox.Show(this, $"发现登录器新版本 {update.Version}。\n\n是否立即下载并安装？", "S7 登录器更新", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
-        if (answer != DialogResult.Yes) return;
-        await DownloadUpdateAsync();
-        if (update.CanInstall) InstallUpdate();
-    }
-
-    private async Task DownloadUpdateAsync()
-    {
-        if (busy || !update.Available || string.IsNullOrWhiteSpace(update.PackageUrl)) return;
-        updateCancellation = new CancellationTokenSource(); var token = updateCancellation.Token;
-        var temp = Path.Combine(Path.GetTempPath(), "S9A1", "updates", Guid.NewGuid().ToString("N") + ".zip");
-        try
-        {
-            busy = downloadingUpdate = true; update.Status = "正在下载更新…"; update.CanCancel = true; SendState(); SendPanelState(); Directory.CreateDirectory(Path.GetDirectoryName(temp)!);
-            using var response = await http.GetAsync(update.PackageUrl, HttpCompletionOption.ResponseHeadersRead, token); response.EnsureSuccessStatusCode();
-            var total = response.Content.Headers.ContentLength; await using var input = await response.Content.ReadAsStreamAsync(token); var buffer = new byte[128 * 1024]; long read = 0; int count;
-            await using (var output = File.Create(temp))
-            {
-                while ((count = await input.ReadAsync(buffer, token)) > 0) { await output.WriteAsync(buffer.AsMemory(0, count), token); read += count; update.Percent = total > 0 ? (int)(read * 100 / total.Value) : null; SendState(); SendPanelState(); }
-                await output.FlushAsync(token);
-            }
-            if (!string.IsNullOrWhiteSpace(update.Sha256)) { using var stream = File.OpenRead(temp); var hash = Convert.ToHexString(await SHA256.HashDataAsync(stream, token)); if (!hash.Equals(update.Sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("更新包 SHA-256 校验失败。"); }
-            update.DownloadedPath = temp; update.Status = "更新包已下载并通过校验"; update.Percent = 100; update.CanInstall = true; update.CanDownload = false;
-        }
-        catch (OperationCanceledException) { update.Status = "已取消下载"; if (File.Exists(temp)) File.Delete(temp); }
-        catch (Exception ex) { update.Status = "下载失败"; update.Notes = ex.Message; if (File.Exists(temp)) File.Delete(temp); }
-        finally { busy = downloadingUpdate = false; update.CanCancel = false; updateCancellation?.Dispose(); updateCancellation = null; SendState(); SendPanelState(); }
-    }
-
-    private void InstallUpdate()
-    {
-        if (busy || string.IsNullOrWhiteSpace(update.DownloadedPath) || !File.Exists(update.DownloadedPath)) return;
-        var script = Path.Combine(AppContext.BaseDirectory, "Updater.ps1");
-        if (!File.Exists(script)) { Toast("缺少 Updater.ps1"); return; }
-        var start = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, WorkingDirectory = root };
-        start.ArgumentList.Add("-NoProfile"); start.ArgumentList.Add("-ExecutionPolicy"); start.ArgumentList.Add("Bypass"); start.ArgumentList.Add("-File"); start.ArgumentList.Add(script);
-        start.ArgumentList.Add("-Package"); start.ArgumentList.Add(update.DownloadedPath); start.ArgumentList.Add("-Target"); start.ArgumentList.Add(root); start.ArgumentList.Add("-ProcessId"); start.ArgumentList.Add(Environment.ProcessId.ToString()); start.ArgumentList.Add("-Restart"); start.ArgumentList.Add(Environment.ProcessPath ?? ""); start.ArgumentList.Add("-Root"); start.ArgumentList.Add(root);
-        if (!string.IsNullOrWhiteSpace(update.ServerVersion)) { start.ArgumentList.Add("-ServerVersion"); start.ArgumentList.Add(update.ServerVersion); }
-        Process.Start(start); Close();
-    }
-
-    private async Task<string> ReadRemoteTextAsync(string address, CancellationToken token)
-    {
-        if (Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeFile) return await File.ReadAllTextAsync(uri.LocalPath, token);
-        if (File.Exists(address)) return await File.ReadAllTextAsync(address, token);
-        return await http.GetStringAsync(address, token);
-    }
-
     private void SendState()
     {
         if (view.CoreWebView2 is null) return;
-        Send(new { type = "state", runProgress = runProgress.View, serverUp, serverChanging, canControlServer = SourceMode, preview = false, authenticated, account = "local", accountReady = authenticated, remember, hasSavedPassword = false, savedAccount = "local", client, version = "S7 LauncherUI " + CurrentVersionText, busy, game = gameRunning, multiClient, renderMode = "d3d11", maximized = WindowState == FormWindowState.Maximized, stage, updateAvailable = update.Available && update.LauncherAvailable, serverUpdateAvailable = update.ServerAvailable, updateRunning = downloadingUpdate, updatePercent = update.Percent, updateVersion = update.Version, serverVersion = update.ServerVersion, gmScan, releases = Array.Empty<object>(), mods = new { } });
+        Send(new { type = "state", runProgress = runProgress.View, serverUp, serverChanging, canControlServer = SourceMode, preview = false, authenticated, account = "local", accountReady = authenticated, remember, hasSavedPassword = false, savedAccount = "local", client, version = "S7 LauncherUI " + CurrentVersionText, busy, game = gameRunning, multiClient, renderMode = "d3d11", maximized = WindowState == FormWindowState.Maximized, stage, updateAvailable = update.Available && update.LauncherAvailable, serverUpdateAvailable = update.ServerAvailable, updateRunning = false, updatePercent = update.Percent, updateVersion = update.Version, serverVersion = update.ServerVersion, gmScan, releases = Array.Empty<object>(), mods = new { } });
     }
 
     private void SendPanelState()
@@ -567,32 +457,6 @@ internal sealed partial class LauncherForm : Form
         Send(new { type = "panel-state", page = currentPanel, preview = false, busy, client, sourceMode = SourceMode, origin, originElapsedSeconds, originChecking, originBusy = originChecking || syncingOrigin, version = "S7 LauncherUI " + CurrentVersionText, settings = new { multiClient, remember, canRemember = true }, update, gm = gmScan, assist = new { accounts = Array.Empty<object>(), canLaunchAlt = false }, wallpaper = new { mode = "image", customPath = "", fileName = "", builtinAvailable = false, problem = "" }, saves = new { summary = "本地服务端存档", path = Path.Combine(root, "Server", "runtime", "data"), rows = Array.Empty<object>(), canBackup = false, canRestore = false, canDelete = false }, patches = Array.Empty<object>(), logs = new { text = "", details = false, server = "本地服务端", up = serverUp, canToggle = false }, cache = new { status = "未建立", percent = (int?)null, stage = "", canBuild = false, canCancel = false } });
     }
 
-
-    private Version ReadInstalledServerVersion()
-    {
-        var candidates = new[]
-        {
-            Path.Combine(root, "runtime", "server-version.json"),
-            Path.Combine(root, "Server", "runtime", "server-version.json"),
-            Path.Combine(root, "server-version.json")
-        };
-        foreach (var path in candidates)
-        {
-            try
-            {
-                if (!File.Exists(path)) continue;
-                var text = File.ReadAllText(path).Trim();
-                if (text.StartsWith("{"))
-                {
-                    using var doc = JsonDocument.Parse(text);
-                    text = Read(doc.RootElement, "version");
-                }
-                if (Version.TryParse(text.TrimStart('v'), out var parsed)) return parsed;
-            }
-            catch { }
-        }
-        return CurrentVersion;
-    }
 
     private static Version ResolveCurrentVersion()
     {
@@ -624,10 +488,10 @@ internal sealed partial class LauncherForm : Form
         public string ServerVersion { get; set; } = "";
         public string PackageUrl { get; set; } = "";
         public string Sha256 { get; set; } = "";
-        public string Status { get; set; } = "尚未检查";
-        public string Notes { get; set; } = "";
+        public string Status { get; set; } = "已停用发布包在线更新";
+        public string Notes { get; set; } = "使用本地已编译版本，不检测、下载或安装远端发布包。";
         public int? Percent { get; set; }
-        public bool CanCheck { get; set; } = true;
+        public bool CanCheck { get; set; }
         public bool CanDownload { get; set; }
         public bool CanInstall { get; set; }
         public bool CanCancel { get; set; }
