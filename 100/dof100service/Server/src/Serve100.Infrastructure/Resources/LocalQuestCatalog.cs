@@ -2,6 +2,8 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Serve100.Game;
 
@@ -18,18 +20,46 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         .SelectMany(q=>q.Materials).Select(m=>m.Template).Distinct().Order().ToImmutableArray();
     public ImmutableArray<uint> RewardTemplateIds=>_quests.Values.Where(q=>q.UnsupportedReason is null).SelectMany(q=>q.Rewards.Concat(q.RewardRows.Select(r=>r.Item)).Concat(q.SelectionRewardRows.Select(r=>r.Item))).Select(r=>r.Template).Concat(_quests.Values.Where(q=>q.UnsupportedReason is null).SelectMany(q=>q.DropRules).Select(r=>r.Template)).Concat(_quests.Values.Where(q=>q.Id==2674&&q.Kind==LocalQuestKind.DuelTraining&&q.UnsupportedReason is null).Select(_=>LocalQuestDuelTraining.Manual)).Concat(TicketQuests.Where(q=>q.UnsupportedReason is null).SelectMany(q=>q.TitleRewards.Concat(q.LegacyUpperAwakening?q.Rewards.Select(r=>r.Template):[]))).Distinct().Order().ToImmutableArray();
     public LocalQuestDefinition? Get(ushort id)=>_quests.GetValueOrDefault(id);
+
+    private sealed record PreparedRows(ImmutableDictionary<ushort,LocalQuestDefinition> Quests,
+        ImmutableDictionary<ushort,LocalQuestExperiencePolicy> Experience,ImmutableArray<LocalPastQuestDefinition> Past,
+        ImmutableArray<LocalQuestTicketQuestDefinition> Tickets);
+    private sealed record CachedRows([property:JsonConverter(typeof(PreparedRowsConverter))] PreparedRows Value);
+
+    // Answer requirements are value tuples in the three quest definition types.
+    private sealed class PreparedRowsConverter : JsonConverter<PreparedRows>
+    {
+        private static readonly JsonSerializerOptions QuestJson=new(){IncludeFields=true,MaxDepth=128};
+        public PreparedRowsConverter(){ }
+        public override PreparedRows? Read(ref Utf8JsonReader reader,Type type,JsonSerializerOptions options)
+            =>JsonSerializer.Deserialize<PreparedRows>(ref reader,QuestJson);
+        public override void Write(Utf8JsonWriter writer,PreparedRows value,JsonSerializerOptions options)
+            =>JsonSerializer.Serialize(writer,value,QuestJson);
+    }
+
     public int Prepare(IEnumerable<ushort>? ids=null)
     {
         // Native100 indexes quests in list/quest.lst. Its full entries point
         // into n_quest/; the script directory is not the index category.
         var index=resources.ReadIndex("quest",1024*1024);var selected=ids?.ToHashSet();
-        var rows=ImmutableDictionary.CreateBuilder<ushort,LocalQuestDefinition>();var policies=ImmutableDictionary.CreateBuilder<ushort,LocalQuestExperiencePolicy>();
-        var past=ImmutableArray.CreateBuilder<LocalPastQuestDefinition>();
-        var tickets=ImmutableArray.CreateBuilder<LocalQuestTicketQuestDefinition>();
         const string ticketPolicyPath="etc/chn_questclearcoupon.etc";
         try{TicketPolicy=ParseTicketPolicy(resources.ReadText(ticketPolicyPath,1024*1024),resources.Probe(ticketPolicyPath).Sha256);}
         catch(FileNotFoundException){TicketPolicy=LocalQuestTicketPolicy.Empty with {UnsupportedReason="Native action110 table is absent"};}
         _table=LocalQuestExperienceTable.Parse(resources.ReadText("n_quest/questparameter.etc",1024*1024));
+        // The full directory depends only on this provider's immutable resources.
+        // Explicit subsets still read just their own rows and title rewards.
+        var prepared=selected is null
+            ?resources.Cached("quest-catalog","all",()=>new CachedRows(PrepareRows(index,null))).Value
+            :PrepareRows(index,selected);
+        _quests=prepared.Quests;_experience=prepared.Experience;PastQuests=prepared.Past;TicketQuests=prepared.Tickets;
+        return _quests.Count;
+    }
+
+    private PreparedRows PrepareRows(ResourceIndex index,HashSet<ushort>? selected)
+    {
+        var rows=ImmutableDictionary.CreateBuilder<ushort,LocalQuestDefinition>();var policies=ImmutableDictionary.CreateBuilder<ushort,LocalQuestExperiencePolicy>();
+        var past=ImmutableArray.CreateBuilder<LocalPastQuestDefinition>();
+        var tickets=ImmutableArray.CreateBuilder<LocalQuestTicketQuestDefinition>();
         foreach(var entry in index.Entries)
         {
             if(entry.Key is <=0 or >=30000 || selected is not null&&!selected.Contains((ushort)entry.Key))continue;
@@ -91,7 +121,8 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             catch(InvalidDataException ex){rows.Add(id,Unsupported(id,text,ex.Message));}
             catch(FileNotFoundException ex) when(id is 3162 or 3868 or 3869 or 12122||MainlineNpcRangeResources.IsKnown(id)||LocalQuestChildRangeResources.IsKnown(id)){rows.Add(id,Unsupported(id,text,ex.Message));}
         }
-        _quests=rows.ToImmutable();_experience=policies.ToImmutable();PastQuests=past.OrderBy(q=>q.Id).ToImmutableArray();TicketQuests=PrepareTicketTitles(tickets.OrderBy(q=>q.Id).ToImmutableArray());return _quests.Count;
+        return new(rows.ToImmutable(),policies.ToImmutable(),past.OrderBy(q=>q.Id).ToImmutableArray(),
+            PrepareTicketTitles(tickets.OrderBy(q=>q.Id).ToImmutableArray()));
     }
     public uint ExperienceReward(LocalQuestDefinition quest,byte level)
     {

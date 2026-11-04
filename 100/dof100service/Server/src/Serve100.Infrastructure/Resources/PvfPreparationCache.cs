@@ -57,6 +57,7 @@ internal sealed class PvfPreparationCache : IDisposable
         return result;
     }
     private static long Cost(string key,byte[] bytes)=>Encoding.UTF8.GetByteCount(key)+bytes.Length+40L;
+    internal void WarmUp(){lock(_gate){ObjectDisposedException.ThrowIf(_disposed,this);Load();}}
     private void Load()
     {
         if(_loaded)return;_loaded=true;

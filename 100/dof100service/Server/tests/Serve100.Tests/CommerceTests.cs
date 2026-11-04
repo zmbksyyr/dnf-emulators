@@ -185,9 +185,12 @@ internal static partial class CommerceTests
         Check.Throws<InvalidDataException>(()=>FixtureCatalog("[purchase limit]\n1\n").ResolveNpc(c,1,2,10));
         Check.Throws<InvalidDataException>(()=>FixtureCatalog(priceSuffix:"[expiration date]\n2021 12 9\n").ResolveNpc(c,1,2,10));
         Check.Throws<InvalidDataException>(()=>FixtureCatalog(cashSuffix:"[discount list]\n99 50\n[/discount list]\n").ResolveCash(c,99));
-        var sameLine=FixtureCatalog(recoveryRows:"99 10 3 0 0 7 `ordinary` 0 0 100 10 2 0 0 9 `second` 0 0 101 10 1 0 0 11 `special` 1 0");
+        var sameLine=FixtureCatalog(recoveryRows:"99 10 3 0 0 7 `ordinary` 0 0 100 10 2 0 0 9 `second` 0 0 101 10 1 0 0 11 `special` 1 0 102 10 1 0 0 13 `bonus` 0 0",
+            change:(texts,_)=>texts["etc/chn_cerashop_multibonus.etc"]="102");
         Check.Equal(2u,sameLine.ResolveCash(c,100).Count);Check.Equal(9u,sameLine.ResolveCash(c,100).Cera);
         Check.Throws<InvalidDataException>(()=>sameLine.ResolveCash(c,101));
+        Check.Throws<InvalidDataException>(()=>sameLine.ResolveCash(c,102));
+        CashRecoveryPolicyOrder(c);
         Check.Throws<InvalidDataException>(()=>FixtureCatalog(recoveryRows:"99 10 3 0 0 7 `ordinary` 0 0 99 10 2 0 0 9 `duplicate` 0 0"));
         Check.Throws<InvalidDataException>(()=>FixtureCatalog(recoveryRows:"99 10 3 0 0 7 `ordinary` 0 0 truncated"));
         Check.Throws<InvalidDataException>(()=>FixtureCatalog(recoveryRows:""));
@@ -200,5 +203,30 @@ internal static partial class CommerceTests
         Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(3038,false,cube,new string('A',64)));
         Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(3037,false,cube.Replace("cube stuff","special"),new string('A',64)));
         Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(3037,false,cube.Replace("[free]","[account]"),new string('A',64)));
+    }
+
+    private static void CashRecoveryPolicyOrder(LocalCharacter character)
+    {
+        var resources=new CommerceResourceTexts(new Dictionary<string,string>
+        {
+            ["etc/(r)cerashop.etc"]="[recoveryitem]\n99 10 1 0 0 7 `limited` 0 0 100 11 1 0 0 7 `points` 0 0 "
+                +"101 10 1 0 0 7 `special` 1 0 102 10 1 0 0 7 `discount` 0 0\n[/recoveryitem]\n"
+                +"[buy restrict item]\n7 99 101 1 1\n[/buy restrict item]\n[buy only cera point]\n11\n[/buy only cera point]\n"
+                +"[discount list]\n102\n[/discount list]\n"
+        },ImmutableDictionary<string,IReadOnlyDictionary<long,string>>.Empty);
+        var catalog=new LocalPvfCashShopCatalog(resources);
+        for(int pass=0;pass<2;pass++)
+        {
+            Reject(99,"Cash commodity requires unsupported limits or point payment");
+            Reject(100,"Cash commodity requires unsupported limits or point payment");
+            Reject(101,"Cash commodity has unsupported currency, limits or delivery flags");
+            Reject(102,"Cash commodity discount rules are unsupported");
+        }
+        void Reject(uint commodity,string reason)
+        {
+            try{catalog.Resolve(character,commodity);}
+            catch(InvalidDataException error){Check.Equal(reason,error.Message);return;}
+            throw new InvalidOperationException("Expected cash recovery policy to reject the commodity");
+        }
     }
 }

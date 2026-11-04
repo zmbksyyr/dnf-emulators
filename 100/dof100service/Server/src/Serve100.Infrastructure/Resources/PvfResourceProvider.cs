@@ -17,11 +17,16 @@ public sealed class PvfResourceProvider : IResourceProvider
     private readonly object _gate = new();
     private readonly string _path;
     private readonly string? _clientProfilePath;
+    private readonly bool _stableSource;
+    private readonly string? _sourceSha256;
     private readonly PvfTextDiskCache? _textDiskCache;
     private readonly PvfPreparationCache? _preparationCache;
     private readonly ResourceCacheSettings _settings;
     private readonly ResourceLoadObserver? _observer;
     private readonly ResourceReadCache<int, string> _texts;
+    private readonly ResourceReadCache<(int Entry,string Category),ResourceIndex> _indices=new(64*1024*1024,64,4,
+        static value=>value.Entries.Sum(row=>48L+row.Value.Length*2L));
+    internal ResourceReadCacheInfo IndexCacheInfo=>_indices.Info;
     private readonly ResourceReadCache<int,string> _commerceTexts=new(2*1024*1024,1,1,static text=>text.Length,2*1024*1024);
     private readonly ResourceReadCache<int,string> _fateAbilityText=new(4*1024*1024,1,1,static text=>text.Length,4*1024*1024);
     internal ResourceReadCacheInfo CommerceTextCacheInfo=>_commerceTexts.Info;
@@ -31,13 +36,14 @@ public sealed class PvfResourceProvider : IResourceProvider
     private bool _closing;
     private bool _disposed;
 
-    public PvfResourceProvider(string path, string? clientProfilePath = null, string? cacheDirectory = null, string? sourceSha256 = null)
-        : this(path, clientProfilePath, ResourceCacheSettings.Default, null, cacheDirectory, sourceSha256) { }
+    public PvfResourceProvider(string path, string? clientProfilePath = null, string? cacheDirectory = null, string? sourceSha256 = null, bool stableSource = false)
+        : this(path, clientProfilePath, ResourceCacheSettings.Default, null, cacheDirectory, sourceSha256, stableSource) { }
 
     internal PvfResourceProvider(string path, string? clientProfilePath, ResourceCacheSettings settings,
-        ResourceLoadObserver? observer = null, string? cacheDirectory = null, string? sourceSha256 = null)
+        ResourceLoadObserver? observer = null, string? cacheDirectory = null, string? sourceSha256 = null, bool stableSource = false)
     {
         _path = path;
+        _stableSource=stableSource;_sourceSha256=sourceSha256;
         _clientProfilePath = clientProfilePath;
         if(!string.IsNullOrWhiteSpace(cacheDirectory)&&!string.IsNullOrWhiteSpace(sourceSha256))
         {
@@ -83,13 +89,35 @@ public sealed class PvfResourceProvider : IResourceProvider
         }
     }
 
+    public (double Archive,double ParsedCache,double TextCache) StartupMilliseconds {get;private set;}
     private PvfArchive OpenArchive()
     {
         _observer?.Opening?.Invoke();
-        var archive = new PvfArchive(_settings, _observer?.Chunk);
+        var archive = new PvfArchive(_settings, _observer?.Chunk, _stableSource);
         try
         {
-            archive.Load(_path, _clientProfilePath);
+            double archiveMs=0,parsedMs=0,textMs=0;
+            static double Measure(Action work){var timer=System.Diagnostics.Stopwatch.StartNew();work();return timer.Elapsed.TotalMilliseconds;}
+            // All three jobs have one provider owner and finish before publication.
+            // Parallel.Invoke joins every job on success or failure; nothing outlives opening.
+            try
+            {
+                Parallel.Invoke(new ParallelOptions {MaxDegreeOfParallelism=3},
+                    ()=>archiveMs=Measure(()=>archive.Load(_path,_clientProfilePath)),
+                    ()=>parsedMs=Measure(()=>_preparationCache?.WarmUp()),
+                    ()=>textMs=Measure(()=>_textDiskCache?.WarmUp()));
+            }
+            catch(AggregateException error) when(error.InnerExceptions.Count==1)
+            {System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error.InnerExceptions[0]).Throw();throw;}
+            StartupMilliseconds=(archiveMs,parsedMs,textMs);
+            if(_stableSource&&!string.IsNullOrWhiteSpace(_sourceSha256))
+            {
+                // Bind cached facts to the bytes protected by the read-only handle,
+                // including a change between preflight hashing and archive opening.
+                using var input=File.OpenRead(_path);
+                if(!Convert.ToHexString(SHA256.HashData(input)).Equals(_sourceSha256,StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("PVF changed between integrity check and archive opening");
+            }
             lock (_gate) _archive = archive;
             return archive;
         }
@@ -361,6 +389,12 @@ public sealed class PvfResourceProvider : IResourceProvider
             bool fullPaths=archive.Find($"list/{category}.lst")>=0;
             string sourcePath=fullPaths?$"list/{category}.lst":$"{category}/{category}.lst";
             int index = Entry(archive, sourcePath, maximumBytes);
+            var result=_indices.Get((index,category),()=>ReadIndexEntries(archive,index,category,sourcePath,fullPaths,maximumBytes));
+            SourceCurrent(archive);return result;
+        }
+    }
+    private ResourceIndex ReadIndexEntries(PvfArchive archive,int index,string category,string sourcePath,bool fullPaths,int maximumBytes)
+    {
             int dataType=archive.Items[index].DataType;
             // Native startup indexes are lookup snapshots, not persistent mutable trees.
             // Build once and freeze; large PVF indexes have triggered a runtime failure
@@ -395,7 +429,6 @@ public sealed class PvfResourceProvider : IResourceProvider
             if(entries.Count==0)throw new InvalidDataException("PVF list has no index entries: "+sourcePath);
             SourceCurrent(archive);
             return new(sourcePath,entries.ToFrozenDictionary());
-        }
     }
     private static string IndexPath(string category,bool fullPaths,string path)
     {
@@ -415,6 +448,7 @@ public sealed class PvfResourceProvider : IResourceProvider
         }
         try
         {
+            _indices.Dispose();
             _texts.Dispose();
             _commerceTexts.Dispose();
             _fateAbilityText.Dispose();

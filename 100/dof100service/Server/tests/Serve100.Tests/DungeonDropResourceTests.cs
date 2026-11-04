@@ -333,11 +333,16 @@ internal static partial class DungeonDropResourceTests
                 var unsupported=StackCandidate(12,script+suffix);
                 Check.True(unsupported.Template is null);Check.Equal(1U,unsupported.CreationWeight);
             }
-            var weighted=LocalDungeonDropCatalog.Parse(Common,oneStackChannel,[row,row with {Id=12,CreationWeight=3,Template=null}],[definition]);
+            var weighted=LocalDungeonDropCatalog.Parse(Common,oneStackChannel,
+                [row with {Id=13,CreationWeight=0,Template=null},row with {Id=12,CreationWeight=3,Template=null},row],[definition]);
+            Check.Equal(2,weighted.PoolCount);
             bool acquired=false,empty=false;
             for(uint seed=0;seed<64;seed++)
             {
-                var sample=weighted.Roll(run with {Seed=seed},402,definition.Start.Monsters[0]);
+                var seededRun=run with {Seed=seed};
+                var sample=weighted.Roll(seededRun,402,definition.Start.Monsters[0]);
+                // Gold, channel chance and rarity draws precede the weighted pick.
+                Check.Equal(ReferenceDraw(seededRun,weighted.Hash,3,4)==0?1:0,sample.Length);
                 if(sample.IsEmpty)empty=true;else{acquired=true;Check.Equal(11U,sample.Single().Template!.TemplateId);}
             }
             Check.True(acquired&&empty,"Unsupported selected entries keep their source weight without rerolling");

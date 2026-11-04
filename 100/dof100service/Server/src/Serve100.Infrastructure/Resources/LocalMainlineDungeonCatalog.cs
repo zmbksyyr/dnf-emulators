@@ -1,5 +1,8 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Serve100.Game;
 
@@ -12,6 +15,31 @@ public sealed record LocalDungeonResourceIssue(uint Dungeon,int Maze,string Reas
 internal sealed class LocalMainlineDungeonCatalog
 {
     private const int Budget=1024*1024;
+    private static readonly JsonSerializerOptions SnapshotJson=new(){IncludeFields=true,MaxDepth=128};
+    private sealed record BlockedMaze(uint Dungeon,ushort Quest,string Reason);
+    private sealed record PreparedMainline(ImmutableDictionary<int,ImmutableArray<LocalDungeonCatalog.SelectorRow>> Gates,
+        ImmutableArray<LocalDungeonDefinition> Definitions,ImmutableArray<LocalDungeonResourceIssue> Issues,
+        ImmutableArray<BlockedMaze> Blocked)
+    {
+        internal LocalMainlineDungeonCatalog Bind(ILocalQuestCatalog quests)
+            =>new(quests,Gates,Definitions,Issues,Blocked.ToImmutableDictionary(row=>(row.Dungeon,row.Quest),row=>row.Reason));
+    }
+    private sealed record CachedMainline([property:JsonConverter(typeof(PreparedMainlineConverter))] PreparedMainline Value);
+    private sealed class PreparedMainlineConverter : JsonConverter<PreparedMainline>
+    {
+        public PreparedMainlineConverter(){ }
+        public override PreparedMainline? Read(ref Utf8JsonReader reader,Type type,JsonSerializerOptions options)
+        {
+            var snapshot=JsonSerializer.Deserialize<PreparedMainline>(ref reader,SnapshotJson);
+            if(snapshot is null)return null;
+            // The ordinary parser shares Start with its room in the grid. Room
+            // equality relies on that sharing for immutable monster collections.
+            return snapshot with {Definitions=snapshot.Definitions.Select(definition=>definition with
+                {Start=definition.Rooms.Single(room=>room.X==definition.Start.X&&room.Y==definition.Start.Y)}).ToImmutableArray()};
+        }
+        public override void Write(Utf8JsonWriter writer,PreparedMainline value,JsonSerializerOptions options)
+            =>JsonSerializer.Serialize(writer,value,SnapshotJson);
+    }
     private readonly ILocalQuestCatalog _quests;
     private readonly ImmutableDictionary<int,ImmutableArray<LocalDungeonCatalog.SelectorRow>> _gates;
     private readonly ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>> _dungeons;
@@ -90,15 +118,28 @@ internal sealed class LocalMainlineDungeonCatalog
     }
     internal static LocalMainlineDungeonCatalog Prepare(PvfResourceProvider resources,ILocalQuestCatalog quests,HashSet<uint> legacy)
     {
+        var questRows=quests.All;
+        if(quests is not LocalQuestCatalog)return PrepareCore(resources,quests,legacy,questRows).Bind(quests);
+        // Explicit quest subsets and legacy exclusions change the prepared gates
+        // and maze graph even when the archive itself is the same.
+        string key=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            new {Quests=questRows,Legacy=legacy.Order().ToArray()},SnapshotJson)));
+        return resources.Cached("mainline-dungeon-catalog",key,()=>new CachedMainline(PrepareCore(resources,quests,legacy,questRows)))
+            .Value.Bind(quests);
+    }
+
+    private static PreparedMainline PrepareCore(PvfResourceProvider resources,ILocalQuestCatalog quests,HashSet<uint> legacy,
+        ImmutableArray<LocalQuestDefinition> questRows)
+    {
         var worlds=resources.ReadIndex("worldmap",Budget);var dungeons=resources.ReadIndex("dungeon",Budget);
         var maps=resources.ReadIndex("map",Budget);var monsters=resources.ReadIndex("monster",Budget);
         var aics=resources.ReadIndex("aicharacter",Budget);
-        var mainline=quests.All.Where(q=>q.Grade=="epic").SelectMany(q=>q.DestinationDungeons).Select(id=>(uint)id).ToHashSet();
-        var mainlineQuests=quests.All.Where(q=>q.Grade=="epic").Select(q=>q.Id).ToHashSet();
+        var mainline=questRows.Where(q=>q.Grade=="epic").SelectMany(q=>q.DestinationDungeons).Select(id=>(uint)id).ToHashSet();
+        var mainlineQuests=questRows.Where(q=>q.Grade=="epic").Select(q=>q.Id).ToHashSet();
         // Unsupported() deliberately clears executable metadata. Read only its original grade
         // and destination declarations for coverage reporting, never to grant quest acceptance.
         var questIndex=resources.ReadIndex("quest",Budget);
-        foreach(var quest in quests.All.Where(q=>q.UnsupportedReason is not null))
+        foreach(var quest in questRows.Where(q=>q.UnsupportedReason is not null))
         {
             if(!questIndex.Entries.TryGetValue(quest.Id,out string? path))continue;
             string script=resources.ReadText(path,Budget);
@@ -124,14 +165,14 @@ internal sealed class LocalMainlineDungeonCatalog
         IncludeWisdomIntroduction(quests,mainline,mainlineQuests);
         IncludeMissionCollectionSources(worldTexts,quests,mainline,mainlineQuests);
         mainline.ExceptWith(legacy);
-        if(mainline.Count==0)return new(quests,ImmutableDictionary<int,ImmutableArray<LocalDungeonCatalog.SelectorRow>>.Empty,[],[],ImmutableDictionary<(uint,ushort),string>.Empty);
+        if(mainline.Count==0)return new(ImmutableDictionary<int,ImmutableArray<LocalDungeonCatalog.SelectorRow>>.Empty,[],[],[]);
         // Native [is clear quest] selector rows are the region's post-clear repeatable loop
         // dungeons (Abnoba 7147 精灵之森 unlocks after epic 3440 is cleared). Include them
         // only for worlds that already own a mainline destination so unrelated hidden
         // dungeons stay outside this admission catalog.
         var optionalLoop=ExpandClearedLoopDungeons(worldTexts,mainline,mainlineQuests,legacy,
             id=>dungeons.Entries.TryGetValue(id,out string? path)?path:null);
-        return Parse(worldTexts,mainline,mainlineQuests,quests,
+        return ParseCore(worldTexts,mainline,mainlineQuests,quests,
             id=>dungeons.Entries.TryGetValue(id,out string? path)?resources.ReadText(path,Budget):throw new InvalidDataException("Mainline dungeon index entry is missing"),
             id=>maps.Entries.TryGetValue(id,out string? path)?resources.ReadDungeonMapText(path,Budget):throw new InvalidDataException("Mainline map index entry is missing: "+id),
             id=>monsters.Entries.ContainsKey(id),id=>aics.Entries.ContainsKey(id),
@@ -187,6 +228,11 @@ internal sealed class LocalMainlineDungeonCatalog
     internal static LocalMainlineDungeonCatalog Parse(IReadOnlyDictionary<int,string> worlds,IEnumerable<uint> ids,
         IReadOnlySet<ushort> mainlineQuests,ILocalQuestCatalog quests,Func<uint,string> readDungeon,Func<uint,string> readMap,Func<uint,bool> knownMonster,Func<uint,bool>? knownAic=null,
         Func<uint,string?>? objectTypes=null,IReadOnlySet<uint>? optionalLoop=null)
+        =>ParseCore(worlds,ids,mainlineQuests,quests,readDungeon,readMap,knownMonster,knownAic,objectTypes,optionalLoop).Bind(quests);
+
+    private static PreparedMainline ParseCore(IReadOnlyDictionary<int,string> worlds,IEnumerable<uint> ids,
+        IReadOnlySet<ushort> mainlineQuests,ILocalQuestCatalog quests,Func<uint,string> readDungeon,Func<uint,string> readMap,Func<uint,bool> knownMonster,Func<uint,bool>? knownAic,
+        Func<uint,string?>? objectTypes,IReadOnlySet<uint>? optionalLoop)
     {
         var wanted=ids.ToHashSet();var gates=ImmutableDictionary.CreateBuilder<int,ImmutableArray<LocalDungeonCatalog.SelectorRow>>();
         var issues=ImmutableArray.CreateBuilder<LocalDungeonResourceIssue>();
@@ -242,7 +288,8 @@ internal sealed class LocalMainlineDungeonCatalog
                 }
             }
         }
-        return new(quests,gates.ToImmutable(),definitions.ToImmutable(),issues.ToImmutable(),blocked.ToImmutable());
+        return new(gates.ToImmutable(),definitions.ToImmutable(),issues.ToImmutable(),
+            blocked.Select(row=>new BlockedMaze(row.Key.Item1,row.Key.Item2,row.Value)).ToImmutableArray());
     }
     private static ImmutableHashSet<uint> ExpandClearedLoopDungeons(IReadOnlyDictionary<int,string> worlds,HashSet<uint> mainline,
         IReadOnlySet<ushort> mainlineQuests,HashSet<uint> legacy,Func<uint,string?> dungeonPath)

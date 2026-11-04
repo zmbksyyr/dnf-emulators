@@ -3,6 +3,8 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
@@ -28,6 +30,48 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         public ImmutableArray<LocalDungeonDefinition> StormLane {get;init;}=[];
         public ImmutableArray<LocalDungeonDefinition> Ruby {get;init;}=[];
         public ImmutableArray<LocalDungeonDefinition> Abaddon {get;init;}=[];
+    }
+    private sealed record PreparedRuby([property:JsonConverter(typeof(RubyDefinitionsConverter))] ImmutableArray<LocalDungeonDefinition> Values);
+    private sealed class RubyDefinitionsConverter : JsonConverter<ImmutableArray<LocalDungeonDefinition>>
+    {
+        private static readonly JsonSerializerOptions Options=new(){IncludeFields=true,MaxDepth=128};
+        private sealed record Row(LocalDungeonDefinition Definition,ImmutableArray<int> Rooms,int Start);
+        private sealed record Table(ImmutableArray<LocalDungeonRoom> Rooms,ImmutableArray<Row> Definitions);
+        public RubyDefinitionsConverter(){ }
+        public override ImmutableArray<LocalDungeonDefinition> Read(ref Utf8JsonReader reader,Type type,JsonSerializerOptions options)
+        {
+            var table=JsonSerializer.Deserialize<Table>(ref reader,Options)??throw new JsonException("Missing Ruby room table");
+            return table.Definitions.Select(row=>
+            {
+                if(row.Rooms.IsDefaultOrEmpty||row.Start<0||row.Start>=row.Rooms.Length
+                    ||row.Rooms.Any(index=>index<0||index>=table.Rooms.Length))throw new JsonException("Invalid Ruby room reference");
+                var rooms=row.Rooms.Select(index=>table.Rooms[index]).ToImmutableArray();
+                return row.Definition with {Rooms=rooms,Start=rooms[row.Start]};
+            }).ToImmutableArray();
+        }
+        public override void Write(Utf8JsonWriter writer,ImmutableArray<LocalDungeonDefinition> value,JsonSerializerOptions options)
+        {
+            // The 600 floor variants share a few hundred immutable room definitions.
+            // Only the cold writer compares complete serialized room contents; no
+            // hash-only deduplication or player/run state enters this table.
+            var lookup=new Dictionary<string,int>(StringComparer.Ordinal);
+            var rooms=ImmutableArray.CreateBuilder<LocalDungeonRoom>();
+            var rows=ImmutableArray.CreateBuilder<Row>();
+            foreach(var definition in value)
+            {
+                var indices=ImmutableArray.CreateBuilder<int>();int start=-1;
+                foreach(var room in definition.Rooms)
+                {
+                    string key=JsonSerializer.Serialize(room,Options);
+                    if(!lookup.TryGetValue(key,out int index)){index=rooms.Count;lookup.Add(key,index);rooms.Add(room);}
+                    if(room.X==definition.Start.X&&room.Y==definition.Start.Y)start=indices.Count;
+                    indices.Add(index);
+                }
+                if(start<0)throw new JsonException("Ruby start room is absent");
+                rows.Add(new(definition with {Rooms=[],Start=null!},indices.ToImmutable(),start));
+            }
+            JsonSerializer.Serialize(writer,new Table(rooms.ToImmutable(),rows.ToImmutable()),Options);
+        }
     }
     private Snapshot? _snapshot;
     public LocalRubyResources? RubyResources=>Current().Ruby.FirstOrDefault()?.RubyResources;
@@ -275,10 +319,11 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                     path=>resources.ReadText(path,Budget));
             string rubyParameters=quests is null?"":resources.ReadText("etc/curseofbloodyfruit/curseofbloodyfruitparameter.etc",Budget);
             var rubyRules=quests is null?null:ParseRubyRules(rubyParameters);
-            var ruby=quests is null?ImmutableArray<LocalDungeonDefinition>.Empty:BuildRuby(resources.ReadText(worlds.Entries[180],Budget),
-                rubyParameters,id=>resources.ReadText(dungeons.Entries[id],Budget),id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),code=>monsters.Entries.ContainsKey(code))
+            var ruby=quests is null?ImmutableArray<LocalDungeonDefinition>.Empty:resources.Cached("ruby-dungeon-catalog","all",()=>new PreparedRuby(
+                BuildRuby(resources.ReadText(worlds.Entries[180],Budget),
+                    rubyParameters,id=>resources.ReadText(dungeons.Entries[id],Budget),id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),code=>monsters.Entries.ContainsKey(code))
                 .AddRange(BuildRubyHidden(rubyParameters,id=>resources.ReadText(dungeons.Entries[id],Budget),id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),code=>monsters.Entries.ContainsKey(code)))
-                .Select(row=>row with {RubyResources=rubyRules}).ToImmutableArray();
+                .ToImmutableArray())).Values.Select(row=>row with {RubyResources=rubyRules}).ToImmutableArray();
             var abaddonItems=itemTemplates??new LocalPvfItemTemplates(resources);
             if(quests is not null)abaddonItems.Prepare([10313060,490014289]);
             var abaddon=quests is null?ImmutableArray<LocalDungeonDefinition>.Empty:BuildAbaddon(resources.ReadText(worlds.Entries[100],Budget),
@@ -988,8 +1033,9 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     {var m=Match(text,@"^\["+Regex.Escape(tag)+@"\]\s*(.*?)(?=^\[|\z)");return m.Success?m.Groups[1].Value:optional?"":throw new InvalidDataException("Maze section missing: "+tag);}
     private static string Block(string text,string tag,bool optional=false)
     {var m=Match(text,@"^\["+Regex.Escape(tag)+@"\]\s*(.*?)^\[/"+Regex.Escape(tag)+@"\]");return m.Success?m.Groups[1].Value:optional?"":throw new InvalidDataException("Dungeon resource block is missing: "+tag);}
-    private static Match Match(string text,string expression)=>Regex.Match(text,expression,
-        RegexOptions.Multiline|RegexOptions.Singleline|RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
-    private static IEnumerable<Match> Matches(string text,string expression)=>Regex.Matches(text,expression,
-        RegexOptions.Multiline|RegexOptions.Singleline|RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)).Cast<Match>();
+    private static readonly ResourceReadCache<string,Regex> GrammarPatterns=new(128,128,4,static _=>1);
+    private static Regex Grammar(string expression)=>GrammarPatterns.Get(expression,()=>new Regex(expression,
+        RegexOptions.Multiline|RegexOptions.Singleline|RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)));
+    private static Match Match(string text,string expression)=>Grammar(expression).Match(text);
+    private static IEnumerable<Match> Matches(string text,string expression)=>Grammar(expression).Matches(text).Cast<Match>();
 }

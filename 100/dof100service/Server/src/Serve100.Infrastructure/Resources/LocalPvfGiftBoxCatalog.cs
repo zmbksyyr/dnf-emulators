@@ -1,4 +1,4 @@
-﻿using System.Collections.Immutable;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Serve100.Game;
@@ -75,6 +75,7 @@ public sealed class LocalPvfGiftBoxCatalog
     {
         lock(_prepareGate)return PrepareCore(roots);
     }
+    private sealed record PreparedGiftTemplate(LocalItemTemplate? Template,string? Error);
     private int PrepareCore(IEnumerable<uint> roots,uint? specialRoot=null)
     {
         var definitions=_definitions.ToBuilder();var templates=_templates.ToBuilder();var unavailable=_unavailable.ToBuilder();
@@ -99,8 +100,17 @@ public sealed class LocalPvfGiftBoxCatalog
                 LocalItemTemplate template;
                 try
                 {
-                    var tokens=LocalPvfItemTemplates.HasQualificationField(text)?_resources.WeaponRequirementTokens(path):null;
-                    template=LocalPvfGiftItemTemplates.Parse(id,equipment,text,hash,tokens);templates[id]=template;
+                    var parsed=_resources.Cached("gift-template",id.ToString(CultureInfo.InvariantCulture)+"|"+path,()=>
+                    {
+                        try
+                        {
+                            var tokens=LocalPvfItemTemplates.HasQualificationField(text)?_resources.WeaponRequirementTokens(path):null;
+                            return new PreparedGiftTemplate(LocalPvfGiftItemTemplates.Parse(id,equipment,text,hash,tokens),null);
+                        }
+                        catch(InvalidDataException error){return new PreparedGiftTemplate(null,error.Message);}
+                    });
+                    template=parsed.Template??throw new InvalidDataException(parsed.Error);
+                    templates[id]=template;
                 }
                 catch(InvalidDataException ex){unavailable[id]=ex.Message;return;}
                 var script=new GiftResourceScript(text);string attach=script.Section("attach type");

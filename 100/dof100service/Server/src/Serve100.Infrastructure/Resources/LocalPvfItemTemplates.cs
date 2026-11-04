@@ -31,12 +31,12 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
     private sealed record PreparedOrdinaryTemplate(LocalItemTemplate? Template);
     public int Prepare(IEnumerable<uint> ids)
     {
-        // A regular dictionary avoids cloning the immutable HAMT on every
-        // startup batch. Freeze once after all PVF definitions are prepared;
-        // this keeps the resource snapshot contract while lowering peak memory.
-        var next=new Dictionary<uint,LocalItemTemplate>(_templates);foreach(uint id in ids.Distinct())
+        // Publish only after the whole batch is prepared. Batches containing
+        // already registered or unsupported items need no replacement dictionary.
+        Dictionary<uint,LocalItemTemplate>? next=null;
+        foreach(uint id in ids.Distinct())
         {
-            if(next.ContainsKey(id))continue;string? path=_resources.TryResolve("equipment",id);bool equipment=path is not null;path??=_resources.Resolve("stackable",id);
+            if((next??_templates).ContainsKey(id))continue;string? path=_resources.TryResolve("equipment",id);bool equipment=path is not null;path??=_resources.Resolve("stackable",id);
             string definition=_resources.Text(path),hash=_resources.Hash(path);
             var parsed=_resources.Cached("ordinary-template",id.ToString(CultureInfo.InvariantCulture)+"|"+path,()=>
             {
@@ -52,19 +52,18 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
                 }
                 catch(InvalidDataException){return new PreparedOrdinaryTemplate(null);}
             });
-            if(parsed.Template is not null)next[id]=parsed.Template;
-            if(equipment && next.ContainsKey(id))_magicSeal.Prepare(id,definition,hash);
-            if(next.TryGetValue(id,out var prepared))
-            {
-                _potions.Prepare(prepared,definition);
-                _experienceItems.Prepare(prepared,definition);
-                _levelTickets.Prepare(prepared,definition);
-                Teleports.Prepare(prepared,definition);
-                _fatigueItems.Prepare(prepared,definition);
-                if(LocalPvfInventoryDiscard.Parse(prepared,definition) is {} discard)_discard=_discard.SetItem(id,discard);
-            }
+            if(parsed.Template is not {} prepared)continue;
+            (next??=new Dictionary<uint,LocalItemTemplate>(_templates))[id]=prepared;
+            if(equipment)_magicSeal.Prepare(id,definition,hash);
+            _potions.Prepare(prepared,definition);
+            _experienceItems.Prepare(prepared,definition);
+            _levelTickets.Prepare(prepared,definition);
+            Teleports.Prepare(prepared,definition);
+            _fatigueItems.Prepare(prepared,definition);
+            if(LocalPvfInventoryDiscard.Parse(prepared,definition) is {} discard)_discard=_discard.SetItem(id,discard);
         }
-        _templates=next;return _templates.Count;
+        if(next is not null)_templates=next;
+        return _templates.Count;
     }
     public LocalItemTemplate? Get(uint template)=>_templates.GetValueOrDefault(template);
     public LocalInventoryDiscardDefinition? GetDiscard(uint template)=>_discard.GetValueOrDefault(template);

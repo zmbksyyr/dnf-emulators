@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Serve100.Game;
@@ -15,7 +17,62 @@ internal static class LocalSkillMasterTests
         yield return("SkillMaster27 native +5 rank gate guild exclusion and two-page exact expiration refunds",Rules);
         yield return("SkillMaster27 expiry respects PVF maxima branch awakening and independent page refunds",Caps);
         yield return("SkillMaster27 atomic purchase rollback renewal cold restore and expiry proof",Storage);
+        yield return("PVF preparation cache restores skill definitions and rejections with current character grants",PreparationCache);
     }
+
+    private static Task PreparationCache()
+    {
+        const string skill="[type]\n`[active]`\n[maximum level]\n5\n[purchase cost]\n3 5\n";
+        const string initialSkill=skill+"[pre required skill]\n30 1\n[sp discount quest]\n200 1 2\n";
+        string Create(string label,byte rank,bool advancement)=>ResourceCacheTests.Write(label,
+            Entry("skill/skilllist.lst","0 `local.lst`\n"),Entry("skill/local.lst","10 `initial.skl`\n20 `unknown.skl`\n30 `advancement.skl`\n"),
+            Entry("skill/initial.skl",initialSkill),Entry("skill/unknown.skl","[type]\n`[unknown]`\n"),Entry("skill/advancement.skl",skill),
+            Entry("list/character.lst","0 `character/local.chr`\n"),Entry("character/local.chr",
+                $"[initial value]\n[skill]\n10 {rank} 1\n[/skill]\n[growtype 1]\n[growtype 2]\n[skill]\n"
+                +(advancement?"30 1 1\n":"")+"[/skill]\n[growtype name]\n`Base` `Branch`\n"));
+        string source=Create("skill-preparation",1,true);
+        string directory=Path.Combine(Program.Work,"skill-preparation-cache");
+        PvfResourceProvider Open(string path)=>new(path,cacheDirectory:directory,sourceSha256:Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))));
+        void CheckCatalog(PvfResourceProvider resources,byte rank,bool advancement)
+        {
+            var catalog=new LocalSkillCatalog(resources);
+            Check.Equal(advancement?2:1,catalog.Prepare([0]));
+            var definition=catalog.Get(0,10)!;
+            Check.Equal(rank,definition.FreeLevel);Check.Equal(1,definition.RequiredLevel);
+            Check.True(definition.Costs.SequenceEqual(new[]{3,5}));
+            Check.Equal(new LocalSkillRequirement(30,1),definition.Prerequisites.Single());
+            Check.Equal((ushort)200,definition.QuestDiscount!.QuestId);
+            Check.True(definition.QuestDiscount.Amounts.SequenceEqual(new[]{1,2}));
+            Check.Equal(new LocalLearnedSkill(10,rank,0),catalog.Initial(0).Single());
+            Check.True(catalog.Get(0,20) is null);
+            Check.Equal("job=0, id=20, path=skill/unknown.skl: Unknown or conflicting native skill type",catalog.Unsupported[(0,20)]);
+            if(advancement)
+            {
+                Check.Equal(1,catalog.Get(0,30)!.RequiredLevel);
+                Check.Equal(new LocalSkillRequirement(30,1),catalog.AdvancementGrants(0,1,1).Single());
+            }
+            else Check.True(catalog.Get(0,30) is null&&catalog.Unsupported.ContainsKey((0,30)));
+        }
+        using(var cold=Open(source))
+        {
+            CheckCatalog(cold,1,true);
+            cold.FlushPreparationCache();
+        }
+        using(var warm=Open(source))
+        {
+            CheckCatalog(warm,1,true);
+            Check.True(warm.PreparationCacheInfo is {Hits:3,Misses:0});
+        }
+        using(var changed=Open(Create("skill-preparation-changed",2,false)))
+        {
+            CheckCatalog(changed,2,false);
+            Check.Equal(0L,changed.PreparationCacheInfo.Hits);
+        }
+        return Task.CompletedTask;
+    }
+
+    private static (string Path,byte[] Body,int Type) Entry(string path,string text)=>(path,Encoding.ASCII.GetBytes(text),0);
+
     internal static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual100 SkillMaster105771 source duration effect and refund explanation",Actual);}
     private static readonly DateTimeOffset Now=DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);

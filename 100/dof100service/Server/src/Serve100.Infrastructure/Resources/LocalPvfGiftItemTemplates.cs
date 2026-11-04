@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Serve100.Game;
 
@@ -304,7 +304,8 @@ internal sealed class GiftResourceScript
     internal IReadOnlyList<Field> Fields { get; }
     internal GiftResourceScript(string text)
     {
-        _text=text.Replace("\r","");var markers=new List<(string Name,int Start,int End)>();
+        _text=text.Replace("\r","");
+        var markers=new List<(string Name,int Start,int End)>();
         for(int at=0;at<_text.Length;at++)
         {
             if(_text[at]=='`')
@@ -327,10 +328,17 @@ internal sealed class GiftResourceScript
     }
     internal string Section(string name)
     {
-        var fields=Fields.Where(f=>f.Name==name).ToArray();
-        // Dragon gift sources repeat the same scalar assignment; do not generalize to other tags or conflicting values.
-        if(name=="attach type"&&fields.Length>1&&fields.All(f=>f.Value==fields[0].Value))return fields[0].Value;
-        return fields.Length switch {0=>"",1=>fields[0].Value,_=>throw new InvalidDataException("Ambiguous gift resource field: "+name)};
+        string? value=null;
+        foreach(var field in Fields)
+        {
+            if(field.Name!=name)continue;
+            if(value is null){value=field.Value;continue;}
+            // Only identical attachment assignments may repeat; all other
+            // duplicate fields retain the same refusal.
+            if(name!="attach type"||field.Value!=value)
+                throw new InvalidDataException("Ambiguous gift resource field: "+name);
+        }
+        return value??"";
     }
     internal static uint[] Integers(string value,bool allowEmpty=false)
     {

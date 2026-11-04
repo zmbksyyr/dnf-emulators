@@ -6,17 +6,29 @@ namespace Serve100.Infrastructure.Resources;
 
 internal static class LocalGameplayResourceText
 {
+    // Resource grammar uses hundreds of tags; Regex's process-wide 15-entry
+    // cache otherwise reparses these patterns for nearly every field.
+    private sealed record BlockPatterns(Regex Open,Regex Close);
+    private static readonly ResourceReadCache<(string Tag,string Culture),BlockPatterns> Patterns=
+        new(256,256,4,static _=>1);
+    private static readonly Regex NextField=new(@"(?m)^[ \t]*\[/?[^\]\r\n]+\]");
     public static string[] Blocks(string text,string tag)
     {
-        var starts=Regex.Matches(text,@"(?im)^[ \t]*\["+Regex.Escape(tag)+@"\][ \t]*");
+        BlockPatterns Create()=>new(new Regex(@"(?im)^[ \t]*\["+Regex.Escape(tag)+@"\][ \t]*"),
+            new Regex(@"(?im)^[ \t]*\[/"+Regex.Escape(tag)+@"\][ \t]*"));
+        var patterns=tag.Length<=256?Patterns.Get((tag,CultureInfo.CurrentCulture.Name),Create):Create();
+        var starts=patterns.Open.Matches(text);
         var result=new List<string>();
         foreach(Match start in starts)
         {
             int at=start.Index+start.Length;
-            var close=Regex.Match(text[at..],@"(?im)^[ \t]*\[/"+Regex.Escape(tag)+@"\][ \t]*");
-            var next=Regex.Match(text[at..],@"(?m)^[ \t]*\[/?[^\]\r\n]+\]");
-            int length=close.Success ? close.Index : next.Success ? next.Index : text.Length-at;
-            result.Add(text.Substring(at,length).Trim());
+            // Match the same sliced input (including its start-of-input anchor)
+            // without copying the entire remainder for every field.
+            ReadOnlySpan<char> tail=text.AsSpan(at);
+            var close=patterns.Close.EnumerateMatches(tail);
+            var next=NextField.EnumerateMatches(tail);
+            int length=close.MoveNext()?close.Current.Index:next.MoveNext()?next.Current.Index:tail.Length;
+            result.Add(tail[..length].Trim().ToString());
         }
         return result.ToArray();
     }

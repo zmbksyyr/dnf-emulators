@@ -21,7 +21,57 @@ internal static class ResourceCacheTests
         yield return ("PVF adapter closing waits for shared archive opening before releasing its handle", CloseOpening);
         yield return ("PVF adapter failures retry without cache poison and fixed archive identity rejects source changes", Failures);
         yield return ("PVF startup commerce exact paths retain bounded larger resources without weakening public budgets", CommerceBounds);
+        yield return ("PVF stable source lease denies mutation and validates preflight identity", StableSource);
+        yield return ("Resource field parsers preserve whitespace duplicate culture and nested field boundaries", Fields);
         yield return ("PVF path prefixes match literal separators and preserve ignorable member characters across cultures", LiteralPrefixes);
+    }
+
+    private static Task StableSource()
+    {
+        string file=Two("stable-source");
+        string hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)));
+        using(var reader=new PvfResourceProvider(file,sourceSha256:hash,stableSource:true))
+        {
+            Check.Equal("aaaaaaaa",reader.ReadText(First,16));
+            if(OperatingSystem.IsWindows())
+            {
+                Check.Throws<IOException>(()=>{using var writer=File.Open(file,FileMode.Open,FileAccess.Write,FileShare.ReadWrite);});
+                Check.Throws<IOException>(()=>File.Move(file,file+".moved"));
+            }
+            Check.Equal("aaaaaaaa",reader.ReadText(First,16));
+        }
+        using(var writer=File.Open(file,FileMode.Open,FileAccess.Write,FileShare.ReadWrite)){ }
+        using(var stale=new PvfResourceProvider(file,sourceSha256:new string('0',64),stableSource:true))
+            Check.Throws<IOException>(()=>stale.ReadText(First,16));
+        return Task.CompletedTask;
+    }
+    private static Task Fields()
+    {
+        Check.Equal("x",new GiftResourceScript("[attach type]\nx\n[attach type]\nx").Section("attach type"));
+        Check.Equal("",new GiftResourceScript("[attach type]\n[attach type]\n").Section("attach type"));
+        Check.Throws<InvalidDataException>(()=>new GiftResourceScript("[attach type]\nx\n[attach type]\ny").Section("attach type"));
+        Check.Throws<InvalidDataException>(()=>new GiftResourceScript("[name]\nx\n[name]\nx").Section("name"));
+        foreach(var row in new (string Text,string Tag,string Value)[]{
+            ("[tag]\n one \n[next]\ntwo","tag","one"),
+            ("[TAG]\n[inner]\n 7\n[/inner]\n[/TAG]","tag","[inner]\n 7\n[/inner]"),
+            ("[tag] [inline]\n7","tag",""),
+            ("[tag]\n1\n[/tag]\n[tag]\n2","missing","")})
+            Check.Equal(row.Value,LocalGameplayResourceText.Section(row.Text,row.Tag));
+        Check.Throws<InvalidDataException>(()=>LocalGameplayResourceText.Section("[tag]\n1\n[tag]\n2","tag"));
+        Check.Equal(" 1\n",CommerceResourceTexts.Section("[Tag] \t\n 1\n [next]\n2","tag"));
+        Check.Equal("",CommerceResourceTexts.Section(" [tag]\n1","tag"));
+        Check.Throws<InvalidDataException>(()=>CommerceResourceTexts.Section("[tag]\n1\n[TAG] \t\n2","tag"));
+        var culture=System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture=System.Globalization.CultureInfo.GetCultureInfo("en-US");
+            Check.Equal("one",LocalGameplayResourceText.Section("[FILE]\none","file"));
+            System.Globalization.CultureInfo.CurrentCulture=System.Globalization.CultureInfo.GetCultureInfo("tr-TR");
+            Check.Equal("",LocalGameplayResourceText.Section("[FILE]\none","file"));
+            Check.Equal("one",LocalGameplayResourceText.Section("[FİLE]\none","file"));
+        }
+        finally{System.Globalization.CultureInfo.CurrentCulture=culture;}
+        return Task.CompletedTask;
     }
 
     private static Task<T> Start<T>(Func<T> action) => Task.Factory.StartNew(action, CancellationToken.None,
@@ -70,6 +120,9 @@ internal static class ResourceCacheTests
             Check.Throws<InvalidDataException>(()=>reader.ReadIndex("equipment",ordinary));
             Check.Equal(cash,resources.Text("etc/(r)cerashop.etc"));Check.Equal(cash,resources.Text("etc/(r)cerashop.etc"));
             Check.Equal("equipment/one.equ",resources.Index("equipment")[1]);
+            var shared=new CommerceResourceTexts(reader).Index("equipment");
+            Check.True(ReferenceEquals(shared,resources.Index("equipment")));
+            Check.True(reader.IndexCacheInfo is {Loads:1,Hits:1,Entries:1});
             Check.True(resources.TextCacheInfo is {Loads:1,Hits:1,Entries:1,Size:<=8*ordinary});
             Check.True(reader.CommerceTextCacheInfo is {Loads:1,Entries:1,Size:<=2*ordinary});
             Check.Throws<InvalidDataException>(()=>reader.ReadText("etc/(r)cerashop.etc",ordinary));

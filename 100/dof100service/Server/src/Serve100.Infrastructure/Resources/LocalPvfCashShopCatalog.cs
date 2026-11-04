@@ -13,16 +13,17 @@ internal sealed class LocalPvfCashShopCatalog(CommerceResourceTexts resources)
     public sealed record Offer(uint Commodity, long Item, long Count, long Cera);
     private sealed record RecoveryRow(uint Commodity,long Item,long Count,long Reserved1,long Reserved2,long Cera,long Flag1,long Flag2);
     private ImmutableDictionary<uint,RecoveryRow>? _recovery;
+    private double[]? _restrictions,_pointItems,_discounts,_bonuses;
     private ImmutableDictionary<uint,RecoveryRow> Recovery=>_recovery??=RecoveryRows(resources.Text("etc/(r)cerashop.etc"));
     public IEnumerable<uint> Commodities=>Recovery.Keys.Order();
 
     public Offer Resolve(LocalCharacter character, uint commodity)
     {
-        string script = resources.Text("etc/(r)cerashop.etc").Replace("\r", "");
+        string script = resources.Text("etc/(r)cerashop.etc");
         if(!Recovery.TryGetValue(commodity,out var row))throw new InvalidDataException("Cash commodity is not an ordinary recovery product");
         var offer = Ordinary(row);
         RejectSpecialRules(script, commodity, offer.Item);
-        string definition = resources.Text(resources.Resolve("stackable", offer.Item)).Replace("\r", "");
+        string definition = resources.Text(resources.Resolve("stackable", offer.Item));
         if (!Regex.IsMatch(CommerceResourceTexts.Section(definition, "stackable type"), @"^\s*`\[waste\]`\s+0\s*$"))
             throw new InvalidDataException("Cash product requires a special delivery owner");
         foreach (Match tag in Regex.Matches(definition, @"(?im)^\[([^/\]\r\n]+)\]\s*$"))
@@ -32,8 +33,7 @@ internal sealed class LocalPvfCashShopCatalog(CommerceResourceTexts resources)
         if (character.Level < minimum || CommerceResourceTexts.Section(definition, "usable job").Trim() != "`[all]`")
             throw new InvalidDataException("Cash product does not permit the selected character");
         // Explicit per-product bonuses cannot disappear at checkout.
-        string bonuses = resources.Text("etc/chn_cerashop_multibonus.etc");
-        if (CommerceResourceTexts.Numbers(bonuses).Contains(commodity))
+        if (HasBonus(commodity))
             throw new InvalidDataException("Cash product bonus delivery is not supported");
         return offer;
     }
@@ -74,7 +74,7 @@ internal sealed class LocalPvfCashShopCatalog(CommerceResourceTexts resources)
             try
             {
                 var parsed=Ordinary(row);RejectSpecialRules(script,row.Commodity,parsed.Item,parsed.Cera);
-                if(parsed.Item!=1 || CommerceResourceTexts.Numbers(resources.Text("etc/chn_cerashop_multibonus.etc")).Contains(row.Commodity))continue;
+                if(parsed.Item!=1 || HasBonus(row.Commodity))continue;
                 offer=new(row.Commodity,1,(uint)parsed.Count,(uint)parsed.Cera){RevivalCoins=true};
             }
             catch(InvalidDataException){continue;}
@@ -91,7 +91,7 @@ internal sealed class LocalPvfCashShopCatalog(CommerceResourceTexts resources)
             try
             {
                 var parsed=Ordinary(row);RejectSpecialRules(script,row.Commodity,parsed.Item);
-                if(parsed.Count!=1 || CommerceResourceTexts.Numbers(resources.Text("etc/chn_cerashop_multibonus.etc")).Contains(row.Commodity))continue;
+                if(parsed.Count!=1 || HasBonus(row.Commodity))continue;
                 string? path=resources.TryResolve("equipment",parsed.Item);if(path is null)continue;
                 string definition=resources.Text(path);
                 if(CommerceResourceTexts.Section(definition,"equipment type").Trim()!="`[creature]` 0"
@@ -116,17 +116,30 @@ internal sealed class LocalPvfCashShopCatalog(CommerceResourceTexts resources)
     private static long Integer(Match row, int group)
         => long.TryParse(row.Groups[group].Value,NumberStyles.None,CultureInfo.InvariantCulture,out long value)?value:throw new InvalidDataException("Cash recovery integer exceeds its supported range");
 
-    private static void RejectSpecialRules(string script, uint commodity, long item,long? coinPrice=null)
+    private void RejectSpecialRules(string script, uint commodity, long item,long? coinPrice=null)
     {
-        var restricted = CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(script, "buy restrict item"));
-        if (restricted.Length % 5 != 0) throw new InvalidDataException("Cash purchase restriction grammar is unsupported");
+        var restricted = _restrictions??=ReadRuleRows(script,"buy restrict item",5,"Cash purchase restriction grammar is unsupported");
         if (Enumerable.Range(0, restricted.Length / 5).Any(i => restricted[i * 5 + 1] == commodity)
-            || CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(script, "buy only cera point")).Contains(item))
+            || (_pointItems??=CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(script,"buy only cera point"))).Contains(item))
             throw new InvalidDataException("Cash commodity requires unsupported limits or point payment");
-        var discounts = CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(script, "discount list"));
+        const string invalidDiscount="Cash commodity discount rules are unsupported";
+        var discounts = _discounts??=ReadRuleRows(script,"discount list",2,invalidDiscount);
         var matched=Enumerable.Range(0,discounts.Length/2).Where(i=>discounts[i*2]==commodity).ToArray();
-        if (discounts.Length % 2 != 0 || matched.Length>1
+        if (matched.Length>1
             || matched.Any(i=>coinPrice is null || discounts[i*2+1]<coinPrice || discounts[i*2+1]>int.MaxValue))
-            throw new InvalidDataException("Cash commodity discount rules are unsupported");
+            throw new InvalidDataException(invalidDiscount);
+    }
+
+    private static double[] ReadRuleRows(string script,string section,int columns,string error)
+    {
+        var rows=CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(script,section));
+        if(rows.Length%columns!=0)throw new InvalidDataException(error);
+        return rows;
+    }
+
+    private bool HasBonus(uint commodity)
+    {
+        string text=resources.Text("etc/chn_cerashop_multibonus.etc");
+        return (_bonuses??=CommerceResourceTexts.Numbers(text)).Contains(commodity);
     }
 }

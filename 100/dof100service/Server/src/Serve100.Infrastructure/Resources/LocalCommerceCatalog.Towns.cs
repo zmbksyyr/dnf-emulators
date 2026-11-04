@@ -22,6 +22,7 @@ public sealed partial class LocalCommerceCatalog
     public int SharedShopPlacementCount=>_townShops.Sum(row=>row.Value.Count(npc=>npc!=row.Key.Npc));
     public ImmutableArray<TownRoutingGap> SceneGaps=>_townScenes?.Gaps??[];
     public ImmutableArray<TownCommerceGap> MerchantGaps=>_townGaps.ToImmutableArray();
+    private sealed record PreparedShopProducts(long[] Values);
     private void PrepareTownMerchants(HashSet<uint> supported)
     {
         _townScenes=TownRouteCatalog.CommerceScenes.Read(_resources);
@@ -70,8 +71,9 @@ public sealed partial class LocalCommerceCatalog
                 string? failure=null;
                 for(byte job=0;job<16;job++)
                 {
-                    HashSet<long> ids;
-                    try{ids=LocalPvfNpcShopCatalog.ParseProducts(shopScript,job);}
+                    long[] ids;
+                    try{ids=_resources.Cached("shop-products",shopPath+"|"+job.ToString(CultureInfo.InvariantCulture),
+                        ()=>new PreparedShopProducts(LocalPvfNpcShopCatalog.ParseProducts(shopScript,job).ToArray())).Values;}
                     catch(InvalidDataException ex){failure=ex.Message;break;}
                     foreach(long id in ids)
                     {

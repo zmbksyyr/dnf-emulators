@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
@@ -7,21 +8,35 @@ public sealed partial class LocalEquipmentCraftCatalog
 {
     private DestructionRules? _destructionRules;
     private ImmutableDictionary<uint,DestructionDefinition> _destructionDefinitions=ImmutableDictionary<uint,DestructionDefinition>.Empty;
+    private sealed record DestructionPreparation(bool Supported,uint CubeCount,bool SuppressSoul,ImmutableDictionary<uint,uint>? Fixed);
     public ImmutableArray<uint> DestructionTemplateIds=>_destructionDefinitions.Values.SelectMany(d=>d.OutputIds).Distinct().Order().ToImmutableArray();
 
     public void PrepareDestruction(IEnumerable<uint> ids)
     {
-        _destructionRules??=ParseDestructionRules(_resources.Text("etc/disjoint.etc"),_resources.Text("equipment/pricetable.tbl"),
+        var rules=_destructionRules??=ParseDestructionRules(_resources.Text("etc/disjoint.etc"),_resources.Text("equipment/pricetable.tbl"),
             _resources.Text("etc/epicpieceinfo.etc"));
         var next=_destructionDefinitions.ToBuilder();
         foreach(uint id in ids.Distinct())
         {
             if(next.ContainsKey(id) || !_equipment.TryGetValue(id,out var equipment))continue;
-            string path=_resources.Resolve("equipment",id),text=_resources.Text(path);
-            try{next.Add(id,_destructionRules.Prepare(equipment,text));}
-            catch(InvalidDataException){/* A missing complete destruction recipe rejects the entire at-risk attempt. */}
+            string path=_resources.Resolve("equipment",id);
+            var prepared=_resources.Cached("craft-destruction",id.ToString(CultureInfo.InvariantCulture)+"|"+path,
+                ()=>ReadDestruction(rules,equipment,path));
+            if(prepared.Supported)
+                next.Add(id,new(equipment,rules.CubeId,prepared.CubeCount,rules.Rows[equipment.Rarity],prepared.SuppressSoul,prepared.Fixed));
         }
         _destructionDefinitions=next.ToImmutable();
+    }
+
+    private DestructionPreparation ReadDestruction(DestructionRules rules,LocalEquipmentCraftEquipmentDefinition equipment,string path)
+    {
+        string text=_resources.Text(path);
+        try
+        {
+            var parsed=rules.Prepare(equipment,text);
+            return new(true,parsed.CubeCount,parsed.SuppressSoul,parsed.Fixed);
+        }
+        catch(InvalidDataException){return new(false,0,false,null);} // Incomplete recipes cannot authorize destruction.
     }
 
     public ImmutableDictionary<uint,uint> DestructionRewards(LocalEquipmentCraftEquipmentDefinition equipment,int seed)

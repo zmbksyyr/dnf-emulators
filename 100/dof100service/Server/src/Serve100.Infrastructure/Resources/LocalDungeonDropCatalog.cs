@@ -197,12 +197,10 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             // PreparedCandidate resolves it; ordinary Parse alone omits them.
             _items.RegisterGiftTemplates(candidates.Where(row=>!row.Equipment&&row.Template?.PvfGiftItem==true)
                 .Select(row=>row.Template!));
-            // Small batches reuse the provider's bounded text cache between
-            // centralized template preparation and metadata/hash verification.
-            foreach(uint[] batch in candidates.Where(row=>row.Template is not null).Select(row=>row.Id).Distinct().Chunk(32))
-            {
-                _items.Prepare(batch);
-            }
+            // Prepare publishes one replacement template dictionary. Splitting this
+            // into 32-item batches repeatedly copied the entire growing dictionary.
+            // Provider text/chunk budgets still bound each resource read.
+            _items.Prepare(candidates.Where(row=>row.Template is not null).Select(row=>row.Id).Distinct());
             var prepared=candidates.Select(row=>PreparedCandidate(row,_items)).ToImmutableArray();
             var snapshot=Create(common,ground,prepared,frozen,nativeMode:true);
             snapshot=WithNative(snapshot,ParseNative(ground,_resources.Probe("etc/itemdropinfo_monseter.etc").Sha256));
@@ -677,21 +675,29 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
                         || template.ResourceHash!=row.DefinitionHash))
                 throw new InvalidDataException("Drop candidate metadata or ordinary qualification is invalid");
         }
+        // Keep ID order within each channel so seeded weighted draws replay identically.
+        var byRarityAndChannel=new List<LocalDungeonDropCandidate>?[8,5];
+        foreach(var row in rows)
+        {
+            if(row.CreationWeight==0)continue;
+            for(int channel=1;channel<=4;channel++)
+                if(MatchesChannel(row,channel))
+                    (byRarityAndChannel[row.Rarity,channel]??=[]).Add(row);
+        }
         var pools=ImmutableDictionary.CreateBuilder<(byte,int,int),ImmutableArray<LocalDungeonDropCandidate>>();
         foreach(byte level in levels)
         {
             if(!gold.ContainsKey(level) || !windows.TryGetValue(level,out var window))
                 throw new InvalidDataException("Supported monster level is missing its drop table rows");
+            int minimumGrade=Math.Max(1,level-window.Down),maximumGrade=Math.Min(201,level+window.Up);
             for(int r=0;r<8;r++)
                 for(int channel=1;channel<=4;channel++)
-                    pools[(level,r,channel)]=rows.Where(row=>MatchesChannel(row,channel)&&row.CreationWeight>0 && row.Rarity==r
-                        && row.Grade>=Math.Max(1,level-window.Down)
-                        && row.Grade<Math.Min(201,level+window.Up)
+                    pools[(level,r,channel)]=byRarityAndChannel[r,channel]?.Where(row=>row.Grade>=minimumGrade && row.Grade<maximumGrade
                         && (nativeMode||row.MinimumLevel<=level+2)
                         && (nativeMode||level>=21 || !Level21EquipmentIds.Contains(row.Id))
                         && (nativeMode||level>=22 || !Level22EquipmentIds.Contains(row.Id))
                         && (nativeMode||level>=23 || !ExtendedEquipmentIds.Contains(row.Id)))
-                        .ToImmutableArray();
+                        .ToImmutableArray()??[];
         }
         var eligible=pools.Values.SelectMany(pool=>pool).DistinctBy(row=>row.Id).ToArray();
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);

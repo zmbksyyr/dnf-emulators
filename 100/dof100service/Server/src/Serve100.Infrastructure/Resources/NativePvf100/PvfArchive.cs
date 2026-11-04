@@ -68,6 +68,7 @@ namespace Serve100.Infrastructure.Resources.NativePvf100
         private byte[] _decodedEnvelope;
 
         private readonly object _loadSync = new();
+        private readonly bool _stableSource;
         private readonly ResourceReadCache<int, byte[]> _chunkCache;
         private readonly long _chunkCacheLimitBytes;
         private readonly Action<int> _beforeChunkLoad;
@@ -76,8 +77,9 @@ namespace Serve100.Infrastructure.Resources.NativePvf100
 
         public PvfArchive() : this(ResourceCacheSettings.Default, null) { }
 
-        internal PvfArchive(ResourceCacheSettings settings, Action<int> beforeChunkLoad)
+        internal PvfArchive(ResourceCacheSettings settings, Action<int> beforeChunkLoad, bool stableSource = false)
         {
+            _stableSource=stableSource;
             _chunkCacheLimitBytes = settings.ChunkBytes;
             _beforeChunkLoad = beforeChunkLoad;
             _chunkCache = new(settings.ChunkBytes, settings.ChunkEntries, settings.ChunkLoads,
@@ -105,6 +107,9 @@ namespace Serve100.Infrastructure.Resources.NativePvf100
             {
                 if (string.IsNullOrWhiteSpace(SourcePath) || _handle == null || _handle.IsClosed)
                     return false;
+                // Windows sharing denies both mutation and replacement for the
+                // lifetime of this handle. Other platforms retain metadata checks.
+                if(_stableSource&&OperatingSystem.IsWindows())return true;
                 var info = new FileInfo(SourcePath);
                 return info.Exists &&
                        info.Length == _fileLength &&
@@ -143,7 +148,7 @@ namespace Serve100.Infrastructure.Resources.NativePvf100
                 throw new InvalidOperationException("PVF 路径为空");
 
             var sourceInfo = new FileInfo(SourcePath);
-            _handle = File.OpenHandle(SourcePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, FileOptions.RandomAccess);
+            _handle = File.OpenHandle(SourcePath, FileMode.Open, FileAccess.Read, _stableSource?FileShare.Read:FileShare.ReadWrite, FileOptions.RandomAccess);
             _fileLength = sourceInfo.Length;
             _sourceLastWriteUtcTicks = sourceInfo.LastWriteTimeUtc.Ticks;
             if (_fileLength < HeaderSize)
@@ -616,6 +621,7 @@ namespace Serve100.Infrastructure.Resources.NativePvf100
         }
 
         private static readonly Encoding Gb18030 = CreateGb18030();
+        private static readonly UTF8Encoding StrictUtf8 = new(false,true);
 
         private static Encoding CreateGb18030()
         {
@@ -626,7 +632,7 @@ namespace Serve100.Infrastructure.Resources.NativePvf100
         public static string DecodeByteText(ReadOnlySpan<byte> raw)
         {
             if (raw.Length == 0) return "";
-            try { return new UTF8Encoding(false, true).GetString(raw); }
+            try { return StrictUtf8.GetString(raw); }
             catch { }
             if (Gb18030 != null) { try { return Gb18030.GetString(raw); } catch { } }
             return Encoding.Latin1.GetString(raw);
@@ -642,6 +648,12 @@ namespace Serve100.Infrastructure.Resources.NativePvf100
             while (value.StartsWith("./", StringComparison.Ordinal) || value.StartsWith('/'))
                 value = value.StartsWith("./", StringComparison.Ordinal) ? value[2..] : value[1..];
             if (value.Length == 0) return "";
+            // Most archive paths are already canonical. Preserve literal separator
+            // semantics while avoiding a list and one string per component.
+            if(value is not ("." or "..") && !value.EndsWith('/') &&
+                !value.Contains("//",StringComparison.Ordinal) && !value.Contains("/./",StringComparison.Ordinal) &&
+                !value.Contains("/../",StringComparison.Ordinal) && !value.EndsWith("/.",StringComparison.Ordinal) &&
+                !value.EndsWith("/..",StringComparison.Ordinal))return value;
             var parts = new List<string>();
             // Avoid the runtime's params-array Split path here.  The large
             // protected archive can contain malformed/unterminated name

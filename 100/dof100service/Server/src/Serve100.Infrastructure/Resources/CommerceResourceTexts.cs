@@ -62,8 +62,8 @@ internal sealed class CommerceResourceTexts
         for(int at=0;at<=text.Length;)
         {
             int lineEnd=text.IndexOf('\n',at);if(lineEnd<0)lineEnd=text.Length;
-            string line=text[at..lineEnd].TrimEnd(' ','\t');
-            if(line.Equals(header,StringComparison.OrdinalIgnoreCase))
+            ReadOnlySpan<char> line=text.AsSpan(at,lineEnd-at).TrimEnd(" \t");
+            if(line.Equals(header.AsSpan(),StringComparison.OrdinalIgnoreCase))
             {
                 if(headerStart>=0)throw new InvalidDataException("Ambiguous commerce field: "+tag);
                 headerStart=at;contentStart=lineEnd<text.Length?lineEnd+1:lineEnd;
@@ -74,15 +74,19 @@ internal sealed class CommerceResourceTexts
         for(int at=contentStart;at<=text.Length;)
         {
             int lineEnd=text.IndexOf('\n',at);if(lineEnd<0)lineEnd=text.Length;
-            if(text[at..lineEnd].TrimStart(' ','\t').StartsWith("[",StringComparison.Ordinal))
+            if(text.AsSpan(at,lineEnd-at).TrimStart(" \t").StartsWith("[",StringComparison.Ordinal))
                 return text.Substring(contentStart,at-contentStart);
             if(lineEnd>=text.Length)break;at=lineEnd+1;
         }
         return text[contentStart..];
     }
+    private static readonly ResourceReadCache<string,Regex> BlockPatterns=new(128,128,4,static _=>1);
     public static string Block(string text,string tag)
     {
-        text=text.Replace("\r","");var matches=Regex.Matches(text,@"(?ims)^\["+Regex.Escape(tag)+@"\]\s*(.*?)^\[/"+Regex.Escape(tag)+@"\]",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+        text=text.Replace("\r","");
+        Regex Create()=>new(@"(?ims)^\["+Regex.Escape(tag)+@"\]\s*(.*?)^\[/"+Regex.Escape(tag)+@"\]",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+        var pattern=tag.Length<=256?BlockPatterns.Get(tag,Create):Create();
+        var matches=pattern.Matches(text);
         return matches.Count switch {0=>Section(text,tag),1=>matches[0].Groups[1].Value,_=>throw new InvalidDataException("Ambiguous commerce block: "+tag)};
     }
     public static double[] Numbers(string text)

@@ -42,6 +42,7 @@ internal static partial class MainlineDungeonResourceTests
     };
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("PVF preparation cache restores mainline dungeon rooms and quest gates without reusing owners",PreparationCache);
         yield return ("Wisdom introduction episode requires its accepted quest and keeps unrelated high level mazes closed",WisdomIntroduction);
         yield return ("Wisdom episode whitelist accepts only 12173 through 12177 and retains owner and objective refusals",WisdomEpisodeWhitelist);
         yield return ("Los Chest farming admission preserves Mine Pain Dark aliases quests difficulty fatigue and maze qualification",LosChestFarmingAdmission);

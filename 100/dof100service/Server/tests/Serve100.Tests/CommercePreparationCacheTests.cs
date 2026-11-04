@@ -10,6 +10,27 @@ internal static class CommercePreparationCacheTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return ("PVF preparation cache restores commerce and mail facts without reopening item chunks",Reopen);
+        yield return ("PVF ordinary template batches reuse unchanged snapshots and publish additions only on success",TemplateBatches);
+    }
+
+    private static Task TemplateBatches()
+    {
+        const string material="[stackable type]\n`[material]` 0\n[attach type]\n`[free]`\n[usable job]\n`[all]`\n[minimum level]\n1\n[stack limit]\n100\n";
+        string source=ResourceCacheTests.Write("ordinary-template-batches",
+            Entry("list/equipment.lst","20 `equipment/unused.equ`\n"),
+            Entry("list/stackable.lst","10 `stackable/first.stk`\n11 `stackable/second.stk`\n12 `stackable/unsupported.stk`\n"),
+            Entry("stackable/first.stk",material),Entry("stackable/second.stk",material),Entry("stackable/unsupported.stk","[stackable type]\n`[unknown]` 0\n"));
+        using var provider=new PvfResourceProvider(source);
+        var items=new LocalPvfItemTemplates(provider);
+        Check.Equal(1,items.Prepare([10]));
+        var prepared=items.PreparedTemplateIds;
+        Check.Equal(1,items.Prepare([10,10,12]));
+        Check.True(ReferenceEquals(prepared,items.PreparedTemplateIds));
+        Check.Throws<InvalidDataException>(()=>items.Prepare([11,999]));
+        Check.True(items.Get(11) is null&&ReferenceEquals(prepared,items.PreparedTemplateIds));
+        Check.Equal(2,items.Prepare([11]));
+        Check.True(items.Get(11) is not null&&prepared.SequenceEqual(new uint[]{10}));
+        return Task.CompletedTask;
     }
 
     private static Task Reopen()

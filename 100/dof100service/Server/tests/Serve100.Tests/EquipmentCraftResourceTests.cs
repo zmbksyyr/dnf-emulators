@@ -1,5 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
@@ -18,6 +20,7 @@ internal static class EquipmentCraftResourceTests
         yield return("Equipment craft destruction rejects weighted dedicated and epic-piece wallet recipes",()=>Run(DestructionRestrictions));
         yield return("Equipment craft wisdom product remodel tables key groups select weighted failure penalties",()=>Run(RemodelQuotes));
         yield return("Equipment craft remodel grammar rejects invalid weights losses and duplicate groups",()=>Run(RemodelMalformed));
+        yield return("Equipment craft preparation cache preserves metadata destruction recipes and source IO failures",()=>Run(PreparationCache));
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Equipment craft actual100 beamsword101040585 and wisdom sword101040708 prices materials penalties and forging limits",ActualResources);}
@@ -25,6 +28,62 @@ internal static class EquipmentCraftResourceTests
 
     private static LocalEquipmentCraftEquipmentDefinition Equipment(short slot=12,int level=100,int grade=50,int rarity=4)
         =>new(100,"synthetic-equipment",slot==12?"[weapon]":"[coat]",slot,level,grade,rarity);
+
+    private static void PreparationCache()
+    {
+        const string item="[equipment type]\n`[weapon]`\n[minimum level]\n100\n[grade]\n50\n[rarity]\n6\n[value]\n10000\n";
+        const string accepted=item+"[impossible contents]\n`separate upgrade`\n";
+        static (string Path,byte[] Body,int Type) Entry(string path,string body)=>(path,Encoding.ASCII.GetBytes(body),0);
+        string source=ResourceCacheTests.Write("craft-equipment-cache",
+            Entry("list/equipment.lst","100 `equipment/accepted.equ`\n101 `equipment/ambiguous.equ`\n102 `equipment/disabled.equ`\n103 `equipment/absent.equ`\n"
+                +"104 `equipment/dedicated.equ`\n105 `equipment/no-recipe.equ`\n"),
+            Entry("list/stackable.lst","999 `stackable/unused.stk`\n"),
+            Entry("equipment/accepted.equ",accepted),
+            Entry("equipment/ambiguous.equ",item+"[grade]\n50\n"),
+            Entry("equipment/disabled.equ",item+"[no upgrade]\n"),
+            Entry("equipment/dedicated.equ",item),
+            Entry("equipment/no-recipe.equ",item+"[value]\n10000\n"),
+            Entry("etc/upgrade.etc",UpgradeText()),
+            Entry("etc/amplifyupgrade.etc",UpgradeText().Replace("`normal`","`amplify`",StringComparison.Ordinal)
+                +"[amplification const]\n"+string.Join(' ',Enumerable.Repeat("0",128))+"\n"),
+            Entry("etc/upgrade_separate.etc",ForgeText()),
+            Entry("etc/upgrade_remodel.etc",RemodelText()),
+            Entry("etc/disjoint.etc",DestructionText()+"104 3333 42\n"),
+            Entry("equipment/pricetable.tbl","[rate]\n500 300 200\n"),
+            Entry("etc/epicpieceinfo.etc",PiecesText()));
+        string directory=Path.Combine(Program.Work,"craft-equipment-cache");
+        string identity=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(source)));
+        var expected=Equipment(rarity:6) with {ResourceHash=Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(accepted))),CanForge=false};
+        PvfResourceProvider Open()=>new(source,cacheDirectory:directory,sourceSha256:identity);
+
+        void PrepareAndCheck(LocalEquipmentCraftCatalog catalog)
+        {
+            Check.Equal(3,catalog.Prepare([100,101,102,104,105]));
+            Check.Equal(expected,catalog.FindEquipment(100));
+            Check.True(catalog.FindEquipment(101) is null && catalog.FindEquipment(102) is null);
+            Check.Equal(75u,catalog.DestructionRewards(expected,1)[3037]);
+            Check.Equal(42u,catalog.DestructionRewards(catalog.FindEquipment(104)!,1)[3333]);
+            Check.Throws<InvalidDataException>(()=>catalog.DestructionRewards(catalog.FindEquipment(105)!,1));
+            Check.Throws<InvalidDataException>(()=>catalog.DestructionRewards(expected with {Grade=51},1));
+        }
+
+        using(var cold=Open())
+        {
+            PrepareAndCheck(new(cold));
+            cold.FlushPreparationCache();
+        }
+        using(var warm=Open())
+        {
+            var catalog=new LocalEquipmentCraftCatalog(warm);
+            Check.Equal(0,catalog.Prepare([]));
+            long before=warm.PreparationCacheInfo.Hits;
+            PrepareAndCheck(catalog);
+            Check.Equal(before+8,warm.PreparationCacheInfo.Hits);
+            Check.Equal(0L,warm.PreparationCacheInfo.Misses);
+            Check.Throws<FileNotFoundException>(()=>catalog.Prepare([103]));
+            Check.True(catalog.FindEquipment(103) is null);
+        }
+    }
 
     private static Task ActualResources()
     {

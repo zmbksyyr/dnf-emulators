@@ -19,6 +19,7 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
     private readonly Dictionary<(byte,ushort),LocalSkillDefinition> _definitions=[];
     private readonly Dictionary<(byte,ushort),string> _unsupported=[];
     private readonly HashSet<byte> _prepared=[];
+    private sealed record PreparedSkill(LocalSkillDefinition? Definition,string? Rejection);
     public IReadOnlyDictionary<(byte Job,ushort Id),string> Unsupported=>_unsupported;
     public int Prepare(IEnumerable<byte> jobs)
     {
@@ -35,8 +36,16 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
                 foreach(var row in list)
                 {
                     if(row.Key is <=0 or >ushort.MaxValue)continue;ushort id=(ushort)row.Key;
-                    try{_definitions[(job,id)]=Parse(id,resources.ReadText(row.Value,1024*1024),grants.GetValueOrDefault(id),resources.Probe(row.Value).Sha256,advancementIds.Contains(id));}
-                    catch(InvalidDataException ex){_unsupported[(job,id)]=$"job={job}, id={id}, path={row.Value}: {ex.Message}";}
+                    byte freeLevel=grants.GetValueOrDefault(id);bool advancement=advancementIds.Contains(id);
+                    string path=row.Value;
+                    string key=string.Create(System.Globalization.CultureInfo.InvariantCulture,$"{job}|{id}|{freeLevel}|{advancement}|{path}");
+                    var parsed=resources.Cached("skill-definition",key,()=>
+                    {
+                        try{return new PreparedSkill(Parse(id,resources.ReadText(path,1024*1024),freeLevel,resources.Probe(path).Sha256,advancement),null);}
+                        catch(InvalidDataException ex){return new PreparedSkill(null,ex.Message);}
+                    });
+                    if(parsed.Definition is {} definition)_definitions[(job,id)]=definition;
+                    else _unsupported[(job,id)]=$"job={job}, id={id}, path={path}: {parsed.Rejection}";
                 }
                 _prepared.Add(job);
                 try{_ = Initial(job);}
