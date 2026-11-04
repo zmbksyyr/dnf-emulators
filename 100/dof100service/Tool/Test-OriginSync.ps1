@@ -53,6 +53,14 @@ Put $local 'Server/Data/Pvf/Script.pvf' 'local pvf'
 Put $seed 'code.txt' 'origin latest';[void](Git $seed @('add','.'));[void](Git $seed @('commit','-m','remote latest'))
 [void](Git $seed @('push','origin','main'))
 $expected=Git $seed @('rev-parse','HEAD')
+$localPlanPath=Join-Path $local 'Work/OriginSync/local-preview/sync.json'
+[void](Get-OriginUpdatePlan $local $localPlanPath -Fetch)
+$localPlan=Read-LauncherUIJson $localPlanPath
+Assert ($localPlan.LocalBranch -ceq 'local-play' -and $localPlan.Branch -ceq 'refs/heads/main') 'Local and tracked branches were confused'
+Assert ($localPlan.LocalChangesRead -and @($localPlan.LocalChanges).Count -eq 2) 'Local preview included ignored data or lost changes'
+Assert (@($localPlan.LocalChanges | Where-Object {$_.Path -ceq 'code.txt' -and $_.Status -ceq 'MM'}).Count -eq 1) 'Staged and unstaged status was not preserved'
+Assert (@($localPlan.LocalChanges | Where-Object {$_.Path -ceq 'draft 中文.txt' -and $_.Status -ceq '??'}).Count -eq 1) 'UTF-8 untracked path was not preserved'
+Assert ($localPlan.TargetCommit.Hash -ceq $expected -and @($localPlan.Files | Where-Object {$_.Path -ceq 'local-commit.txt' -and $_.Status -ceq 'D'}).Count -eq 1) 'Target metadata or divergent deletion missing'
 $receiptPath=Invoke-OriginSourceSync $local;$receipt=Read-LauncherUIJson $receiptPath
 Assert ((Git $local @('rev-parse','HEAD')) -ceq $expected) 'Did not force current tracked origin branch'
 Assert ((Git $local @('branch','--show-current')) -ceq 'local-play') 'Changed local branch name'
@@ -65,6 +73,7 @@ Assert ((Git $local @('show',($receipt.WorktreeRef+'^3:draft 中文.txt'))) -ceq
 Assert ([IO.File]::ReadAllText((Join-Path $local 'Server/runtime/data/player.ignored')) -ceq 'player progress') 'Player data changed'
 Assert ([IO.File]::ReadAllText((Join-Path $local 'Server/config/local.json')) -ceq '{"fixture":"local config"}') 'Local config changed'
 Assert ([IO.File]::ReadAllText((Join-Path $local 'Server/Data/Pvf/Script.pvf')) -ceq 'local pvf') 'Local PVF changed'
+Assert (@($receipt.LocalChanges).Count -eq 2 -and @($receipt.Files).Count -eq 2 -and $receipt.TargetCommit.Hash -ceq $expected) 'Sync lost preview and recovery metadata'
 Assert ($receipt.State -eq 'Synced') 'Missing committed sync receipt'
 $repeat=Read-LauncherUIJson (Invoke-OriginSourceSync $local)
 Assert ($repeat.Target -ceq $expected -and !$repeat.WorktreeRef) 'Clean repeat incorrectly stashed'
@@ -95,6 +104,7 @@ Reject {Invoke-OriginSourceSync $review $planPath} '远端已有新提交'
 Assert ((Git $review @('rev-parse','HEAD')) -ceq $expected) 'Stale review changed local source'
 [void](Get-OriginUpdatePlan $review $planPath -Fetch)
 $plan=Read-LauncherUIJson $planPath
+Assert (@($plan.Files | Where-Object {$_.Status -ceq 'A'}).Count -eq 2 -and $plan.TargetCommit.Subject -ceq '更新二') 'Incoming files or target commit missing'
 Assert (@($plan.Incoming).Count -eq 2 -and $plan.Incoming[1].Message.Contains('完整正文 <script> & special characters') -and $plan.Incoming[1].Author -eq 'Launcher fixture') 'Commit list or multiline UTF-8 metadata lost'
 [void](Invoke-OriginSourceSync $review $planPath)
 $applied=Read-LauncherUIJson $planPath

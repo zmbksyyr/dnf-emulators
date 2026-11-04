@@ -18,15 +18,32 @@ function Get-OriginCommits([string]$Root,[string]$Revision,[switch]$Single){
         [pscustomobject]@{Hash=$fields[$at];Short=$fields[$at+1];Author=$fields[$at+2];Date=$fields[$at+3];Subject=($message -split "\r?\n")[0];Message=$message}
     }
 }
+function Get-OriginLocalChanges([string]$Root){
+    # NUL delimiters preserve spaces, Chinese and newlines in file names. Disable
+    # rename detection so every source/destination remains an independent path.
+    $raw=Invoke-OriginGit $Root @('status','--porcelain=v1','-z','--no-renames','--untracked-files=all')
+    if(!$raw){return}
+    foreach($entry in $raw.Split([char]0)){
+        if($entry.Length -ge 4){[pscustomobject]@{Status=$entry.Substring(0,2);Path=$entry.Substring(3)}}
+    }
+}
+function Get-OriginChangedFiles([string]$Root,[string]$Before,[string]$Target){
+    $raw=Invoke-OriginGit $Root @('diff','--name-status','-z','--no-renames',$Before,$Target,'--')
+    if(!$raw){return}
+    $fields=$raw.Split([char]0)
+    for($at=0;$at+1 -lt $fields.Length;$at+=2){
+        [pscustomobject]@{Status=$fields[$at];Path=$fields[$at+1]}
+    }
+}
 function Get-OriginRepository([string]$Root){
         $top=Invoke-OriginGit $Root @('rev-parse','--show-toplevel')
-        if(!(Test-OriginPathEqual $top $Root)){throw '在线同步要求在源码仓库根目录运行。'}
+        if(!(Test-OriginPathEqual $top $Root)){throw '同步服务端最新代码要求在源码仓库根目录运行。'}
         $branch=Invoke-OriginGit $Root @('symbolic-ref','--quiet','--short','HEAD')
         $before=Invoke-OriginGit $Root @('rev-parse','HEAD')
         foreach($state in @('MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD','rebase-merge','rebase-apply')){
             $statePath=Invoke-OriginGit $Root @('rev-parse','--git-path',$state)
             if(![IO.Path]::IsPathRooted($statePath)){$statePath=Join-Path $Root $statePath}
-            if(Test-Path -LiteralPath $statePath){throw '仓库正在合并或变基，不能执行在线同步。'}
+            if(Test-Path -LiteralPath $statePath){throw '仓库正在合并或变基，不能执行同步服务端最新代码。'}
         }
         # Respect an origin tracking branch; otherwise use the current branch name.
         $config=Invoke-OriginGit $Root @('config','--local','--list')
@@ -39,11 +56,11 @@ function Get-OriginRepository([string]$Root){
         [void](Invoke-OriginGit $Root @('check-ref-format',$remoteBranch))
         $tracking='refs/remotes/origin/'+$remoteBranch.Substring(11)
 
-    return [pscustomobject]@{Before=$before;Branch=$remoteBranch;Tracking=$tracking}
+    return [pscustomobject]@{Before=$before;Branch=$remoteBranch;Tracking=$tracking;LocalBranch=$branch}
 }
 function New-OriginReport([string]$Root){
     return [ordered]@{Schema=2;Root=$Root;State='Inspecting';Stage='读取当前 HEAD';Detail='';StartedUtc=[DateTime]::UtcNow.ToString('o');
-        Branch='';Before='';Target='';Current=$null;Incoming=@();Outgoing=@();CodeUpdated=$false;Checked=$false;
+        Branch='';LocalBranch='';Before='';Target='';Current=$null;TargetCommit=$null;Files=@();LocalChanges=@();LocalChangesRead=$false;Incoming=@();Outgoing=@();CodeUpdated=$false;Checked=$false;
         BackupRef='';WorktreeRef='';Error=''}
 }
 function Assert-OriginReportPath([string]$Root,[string]$Path){
@@ -63,12 +80,15 @@ function Get-OriginUpdatePlan([string]$Root,[string]$Path,[switch]$Fetch){
         $report.Current=@(Get-OriginCommits $Root $report.Before -Single)[0]
         Write-LauncherUIJson $Path $report
         $repository=Get-OriginRepository $Root
-        $report.Branch=$repository.Branch
+        $report.Branch=$repository.Branch;$report.LocalBranch=$repository.LocalBranch
+        $report.LocalChanges=@(Get-OriginLocalChanges $Root);$report.LocalChangesRead=$true
         if($Fetch){
             $report.State='Fetching';$report.Stage='连接 origin，检查最新提交'
             Write-LauncherUIJson $Path $report
             [void](Invoke-OriginGit $Root @('fetch','--progress','--no-tags','origin',('+'+$repository.Branch+':'+$repository.Tracking)) $Path)
             $report.Target=Invoke-OriginGit $Root @('rev-parse',($repository.Tracking+'^{commit}'))
+            $report.TargetCommit=@(Get-OriginCommits $Root $report.Target -Single)[0]
+            $report.Files=@(Get-OriginChangedFiles $Root $report.Before $report.Target)
             $report.Incoming=@(Get-OriginCommits $Root ($report.Before+'..'+$report.Target))
             $report.Outgoing=@(Get-OriginCommits $Root ($report.Target+'..'+$report.Before))
             $report.State='Ready';$report.Stage='检查完成';$report.Checked=$true
@@ -157,7 +177,8 @@ function Invoke-OriginSourceSync([string]$Root,[string]$PlanPath='') {
     try {
         $repository=Get-OriginRepository $Root
         $before=$repository.Before;$remoteBranch=$repository.Branch;$tracking=$repository.Tracking
-        $receipt.Branch=$remoteBranch;$receipt.Before=$before
+        $receipt.Branch=$remoteBranch;$receipt.LocalBranch=$repository.LocalBranch;$receipt.Before=$before
+        $receipt.LocalChanges=@(Get-OriginLocalChanges $Root);$receipt.LocalChangesRead=$true
         $receipt.Current=@(Get-OriginCommits $Root $before -Single)[0]
         if($plan -and ($plan.Before -cne $before -or $plan.Branch -cne $remoteBranch)){throw '本地 HEAD 或分支已变化，请重新检查更新。'}
         $receipt.State='Fetching';$receipt.Stage='再次核对 origin'
@@ -166,6 +187,8 @@ function Invoke-OriginSourceSync([string]$Root,[string]$PlanPath='') {
         [void](Invoke-OriginGit $Root @('fetch','--progress','--no-tags','origin',('+'+$remoteBranch+':'+$tracking)) $receiptPath)
         $target=Invoke-OriginGit $Root @('rev-parse',($tracking+'^{commit}'))
         $receipt.Target=$target
+        $receipt.TargetCommit=@(Get-OriginCommits $Root $target -Single)[0]
+        $receipt.Files=@(Get-OriginChangedFiles $Root $before $target)
         $receipt.Incoming=@(Get-OriginCommits $Root ($before+'..'+$target))
         $receipt.Outgoing=@(Get-OriginCommits $Root ($target+'..'+$before))
         if($plan -and $plan.Target -cne $target){throw '远端已有新提交，请重新检查更新后再同步。'}

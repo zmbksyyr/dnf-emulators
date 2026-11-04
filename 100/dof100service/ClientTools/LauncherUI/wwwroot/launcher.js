@@ -40,7 +40,7 @@
   const slides = [
     ['本地冒险<br>现在开始', 'S7 单机环境已准备就绪', '47% 42%'],
     ['资源按需准备<br>启动更轻量', 'PVF 索引自动复用，减少重复等待', '83% 30%'],
-    ['存档留在本机<br>更新由你掌控', '服务端与登录器支持在线同步', '15% 35%']
+    ['存档留在本机<br>更新由你掌控', '同步服务端最新代码，查看每次版本变化', '15% 35%']
   ];
   const defaults = [
     { kind: 'release', tag: '更新', title: 'S7 本地服务端更新', date: '本地', tool: 'releases', version: 'local' },
@@ -196,7 +196,7 @@
     if (button.dataset.login) { loginKind = button.dataset.login; $('password-fields').hidden = loginKind === 'saved'; $('saved-fields').hidden = loginKind !== 'saved'; $('login-error').textContent = ''; document.querySelectorAll('[data-login]').forEach(b => { b.classList.toggle('selected', b === button); b.setAttribute('aria-selected', String(b === button)); }); return; }
     const action = button.dataset.action;
     if (action === 'help') { news.openGuide(); return; }
-    if (action === 'sync-open') { desktop.closeMenu(); panels.open('about'); return; }
+    if (action === 'sync-open') { desktop.closeMenu(); panels.close(); send('sync-open'); return; }
     if (action === 'server-start' || action === 'server-stop') { send(action); return; }
     if (action === 'gm-open') { desktop.closeMenu(); panels.open('gm'); return; }
     if (action === 'previous' || action === 'next') { showSlide(slide + (action === 'next' ? 1 : -1)); return; }

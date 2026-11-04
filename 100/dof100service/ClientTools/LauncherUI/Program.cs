@@ -171,6 +171,7 @@ internal sealed partial class LauncherForm : Form
             var action = Read(message, "action");
             switch (action)
             {
+                case "sync-open": await OpenOriginWindowAsync(); break;
                 case "server-start": await SetServerAsync(true); break;
                 case "server-stop": await SetServerAsync(false); break;
                 case "ready":
@@ -662,6 +663,9 @@ internal sealed partial class LauncherForm : Form
 
     private void SendPanelState()
     {
+        originWindow?.Send(JsonSerializer.Serialize(new { type = "sync-state", root, client, version = CurrentVersionText,
+            sourceMode = SourceMode, serverUp, busy, origin, originReportPath, originElapsedSeconds,
+            originChecking, originBusy = originChecking || syncingOrigin }, JsonOptions));
         if (view.CoreWebView2 is null || string.IsNullOrEmpty(currentPanel)) return;
         Send(new { type = "panel-state", page = currentPanel, preview = false, busy, client, sourceMode = SourceMode, origin, originElapsedSeconds, originChecking, originBusy = originChecking || syncingOrigin, version = "S7 LauncherUI " + CurrentVersionText, settings = new { multiClient, remember, canRemember = true }, update, gm = gmScan, assist = new { accounts = Array.Empty<object>(), canLaunchAlt = false }, wallpaper = new { mode = "image", customPath = "", fileName = "", builtinAvailable = false, problem = "" }, saves = new { summary = "本地服务端存档", path = Path.Combine(root, "Server", "runtime", "data"), rows = Array.Empty<object>(), canBackup = false, canRestore = false, canDelete = false }, patches = Array.Empty<object>(), logs = new { text = "", details = false, server = "本地服务端", up = serverUp, canToggle = false }, cache = new { status = "未建立", percent = (int?)null, stage = "", canBuild = false, canCancel = false } });
     }
@@ -702,7 +706,11 @@ internal sealed partial class LauncherForm : Form
     }
 
     private void Toast(string message) => Reply("toast", message);
-    private void Reply(string type, string message) => Send(new { type, message });
+    private void Reply(string type, string message)
+    {
+        Send(new { type, message });
+        originWindow?.Send(JsonSerializer.Serialize(new { type, message }, JsonOptions));
+    }
     private void Send(object value) => view.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(value, JsonOptions));
     private static string Read(JsonElement element, string name) => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
     private void OpenFolder(string path) { Directory.CreateDirectory(path); Process.Start(new ProcessStartInfo("explorer.exe", path) { UseShellExecute = true }); }

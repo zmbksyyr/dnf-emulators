@@ -367,6 +367,7 @@ body { font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif; overflow: hidd
 .rail-tools { display: grid; gap: 8px; margin: 22px 0 54px; }
 .rail-tools button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; border: 1px solid rgba(194,218,255,.18); border-radius: 12px; background: rgba(18,30,53,.7); color: #e2eafa; text-align: left; }
 .rail-tools button:hover, .rail-tools button:focus-visible { border-color: var(--theme-accent); background: rgba(83,107,151,.3); }
+.rail-tool-label { min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }
 .rail-tool-icon { display: grid; place-items: center; width: 28px; height: 28px; font: 14px sans-serif; color: var(--theme-accent-bright); flex-shrink: 0; }
 #stage.rail-collapsed .rail-tool-label { display: none; }
 #stage.rail-collapsed .rail-tools button { justify-content: center; padding: 10px 0; }

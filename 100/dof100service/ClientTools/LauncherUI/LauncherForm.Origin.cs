@@ -12,6 +12,42 @@ internal sealed partial class LauncherForm
     private readonly System.Windows.Forms.Timer originTimer = new() { Interval = 1000 };
     private DateTimeOffset originStarted;
     private int originElapsedSeconds;
+    private OriginSyncForm? originWindow;
+
+    private async Task OpenOriginWindowAsync()
+    {
+        if (originWindow is { IsDisposed: false })
+        {
+            if (originWindow.WindowState == FormWindowState.Minimized) originWindow.WindowState = FormWindowState.Normal;
+            originWindow.Activate();
+            return;
+        }
+        var window = new OriginSyncForm();
+        originWindow = window;
+        window.FormClosed += (_, _) => { if (ReferenceEquals(originWindow, window)) originWindow = null; };
+        window.Show(this);
+        try { await window.InitializeAsync(view.CoreWebView2.Environment, uiPath, OnOriginWindowMessage); }
+        catch (Exception error)
+        {
+            if (!window.IsDisposed) { window.Close(); Reply("error", "同步窗口初始化失败：" + error.Message); }
+        }
+    }
+
+    private async void OnOriginWindowMessage(object? sender, Microsoft.Web.WebView2.Core.CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(e.WebMessageAsJson);
+            switch (Read(doc.RootElement, "action"))
+            {
+                case "sync-ready": SendPanelState(); break;
+                case "sync-check": await CheckOriginAsync(fetch: true); break;
+                case "sync-apply": if (SourceMode) await LaunchGameAsync(syncOrigin: true); break;
+                case "sync-cancel": originCheckCancellation?.Cancel(); break;
+            }
+        }
+        catch (Exception error) { Reply("error", error.Message); }
+    }
 
     private void StartOriginMonitor()
     {

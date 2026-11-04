@@ -132,6 +132,58 @@ context.window.renderStartupProgress({percent:100,stage:'服务端已就绪',det
 assert.equal(ids.get('startup-bar').value,100); assert.equal(ids.get('startup-progress').dataset.state,'complete');
 console.log('PASS startup progress stage, percentage, elapsed time, failure retention and completion');
 
+// Exercise the standalone window's real script against its own HTML and host bridge.
+const mainElements = [...elements], mainIds = new Map(ids);
+const syncHtml = fs.readFileSync(path.join(root, 'sync.html'), 'utf8');
+elements.length = 0; ids.clear();
+for (const [, tag, attributes] of syncHtml.matchAll(/<([a-z][\w-]*)\b([^>]*)>/gi)) {
+  const attrs = {};
+  for (const [, name, value] of attributes.matchAll(/([\w-]+)(?:="([^"]*)")?/g)) attrs[name] = value ?? '';
+  const element = new Element(tag, attrs); elements.push(element);
+  if (element.id) { assert(!ids.has(element.id), 'Duplicate sync ID'); ids.set(element.id, element); }
+}
+for (const file of ['origin.js','sync.js']) {
+  for (const [, id] of fs.readFileSync(path.join(root,file),'utf8').matchAll(/\$\(['"]([^'"]+)['"]\)/g))
+    assert(ids.has(id), file + ' references missing standalone #' + id);
+}
+let syncReceive;
+context.window.chrome = {webview:{postMessage:message=>messages.push(message),addEventListener:(name,handler)=>syncReceive=handler}};
+vm.runInContext(fs.readFileSync(path.join(root,'sync.js'),'utf8'),context);
+assert.equal(messages.at(-1).action,'sync-ready');
+const syncState={type:'sync-state',sourceMode:true,root:'E:/fixture',client:'E:/客户端',version:'0.3.1',serverUp:true,
+  originReportPath:'E:/fixture/Work/OriginSync/test/sync.json',origin:{...reviewed,localBranch:'local-play',branch:'refs/heads/main',
+    targetCommit:commit,files:[{status:'D',path:'旧 中文.txt'}],localChangesRead:true,localChanges:[{status:'MM',path:'<script>.txt'}]}};
+syncReceive({data:syncState});
+assert.equal(ids.get('sync-root').textContent,'E:/fixture');
+assert.equal(ids.get('sync-branch').textContent,'local-play');
+assert.equal(ids.get('sync-tracking').textContent,'origin/main');
+assert(ids.get('sync-target').textContent.includes(commit.message));
+assert.equal(ids.get('origin-head').children[0].open,true);
+assert.equal(ids.get('sync-files').children[0].children[0].textContent,'删除');
+assert.equal(ids.get('sync-files').children[0].children[1].textContent,'旧 中文.txt');
+assert.equal(ids.get('sync-local').children[0].children[1].textContent,'<script>.txt');
+assert.equal(ids.get('sync-apply').disabled,false);
+ids.get('sync-refresh').listeners.click(); assert.equal(messages.at(-1).action,'sync-check');
+ids.get('sync-apply').listeners.click(); assert.equal(messages.at(-1).action,'sync-apply');
+syncReceive({data:{...syncState,busy:true,originChecking:true,originBusy:true}});
+assert(ids.get('sync-apply').disabled && ids.get('sync-refresh').disabled && !ids.get('origin-cancel').hidden);
+ids.get('origin-cancel').listeners.click(); assert.equal(messages.at(-1).action,'sync-cancel');
+syncReceive({data:{...syncState,origin:{...syncState.origin,codeUpdated:true,canSync:false,backupRef:'refs/backup/head',worktreeRef:'refs/backup/worktree'}}});
+assert.equal(ids.get('sync-backup').textContent,'refs/backup/head');
+assert.equal(ids.get('sync-worktree').textContent,'refs/backup/worktree');
+assert.match(ids.get('sync-local-title').textContent,/已备份/);
+syncReceive({data:{...syncState,origin:{error:'full failure',errorSummary:'failure',canSync:false}}});
+assert.equal(ids.get('sync-error').textContent,'full failure');
+assert.equal(ids.get('sync-error-details').hidden,false);
+assert.equal(ids.get('sync-local').children[0].textContent,'尚未读取本地改动。');
+syncReceive({data:{type:'toast',message:'请先选择客户端目录'}});
+assert.equal(ids.get('sync-message').textContent,'请先选择客户端目录');
+syncReceive({data:{...syncState,sourceMode:false}});
+assert(!ids.get('sync-unavailable').hidden && ids.get('sync-apply').disabled && ids.get('sync-refresh').disabled);
+console.log('PASS independent sync window metadata, file lists, bridge commands, busy/release gating and recovery/failure details');
+elements.splice(0, elements.length, ...mainElements); ids.clear();
+for (const [id, element] of mainIds) ids.set(id, element);
+
 context.window.renderStartupProgress({percent:100,stage:'已就绪',detail:'',state:'Complete',active:false,seconds:70,buildSeconds:46.41,startupSeconds:5.8});
 assert.equal(ids.get('startup-timings').textContent,'编译部署：46.4 秒 · 服务启动：5.8 秒');
 context.window.renderStartupProgress({percent:100,stage:'已就绪',detail:'',state:'Complete',active:false,seconds:8,buildReused:true,startupSeconds:5.8});

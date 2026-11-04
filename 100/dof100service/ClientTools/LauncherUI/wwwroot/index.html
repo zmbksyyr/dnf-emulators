@@ -34,7 +34,7 @@
     </button>
     <div class="rail-divider"></div>
     <div class="rail-future"><span class="rail-future-icon">＋</span><span><strong>更多版本</strong><small>可继续添加版本包</small></span></div>
-    <nav class="rail-tools" aria-label="本地工具"><button type="button" data-action="gm-open" title="GM 工具"><span class="rail-tool-icon">GM</span><span class="rail-tool-label">GM 工具</span></button><button type="button" data-action="sync-open" title="在线同步"><span class="rail-tool-icon">↻</span><span class="rail-tool-label">在线同步</span></button></nav>
+    <nav class="rail-tools" aria-label="本地工具"><button type="button" data-action="gm-open" title="GM 工具"><span class="rail-tool-icon">GM</span><span class="rail-tool-label">GM 工具</span></button><button type="button" data-action="sync-open" title="同步服务端最新代码"><span class="rail-tool-icon">↻</span><span class="rail-tool-label">同步服务端最新代码</span></button></nav>
     <div class="rail-bottom"><div class="rail-server-state"><span id="server-status-dot" class="rail-status-dot"></span><span id="server-status-text" class="rail-status-text" role="status">正在检查服务端</span></div><div class="rail-server-actions"><button id="server-start" data-action="server-start" type="button">开启服务端</button><button id="server-stop" data-action="server-stop" type="button">关闭服务端</button></div></div>
   </aside>
   <div class="wallpaper" aria-hidden="true"><video id="background-video" muted loop playsinline preload="auto" disablepictureinpicture></video></div><div class="vignette" aria-hidden="true"></div>
@@ -78,7 +78,7 @@
     <div class="hero-season">LIGHT OF DAWN</div>
     <h1>黎明之光<small>本地版本中心</small></h1>
     <p class="overview-intro">阿拉德的冒险，由你掌控。</p>
-    <div class="hero-tags"><span>本地服务端</span><span>PVF 持久缓存</span><span>在线同步</span></div>
+    <div class="hero-tags"><span>本地服务端</span><span>PVF 持久缓存</span><span>同步服务端最新代码</span></div>
     <div class="hero-meta"><span>SEASON</span><strong>S7</strong><i></i><span>STATUS</span><strong>READY</strong></div>
   </section>
 
@@ -163,7 +163,7 @@
           <section data-system-page="about" hidden><div id="about-brand" class="about-brand"><div class="about-mark">S7</div><h3>S7 本地登录器</h3><p id="settings-version"></p><p>原创本地单机发行版<span data-author-version></span></p><small>界面与服务端配置由本项目维护</small></div>
             <div id="package-update-info" class="setting-card"><div class="setting-stack"><strong>在线更新</strong><p id="update-status" role="status">检查登录器与本地服务端的新版本</p><progress id="update-progress" max="100" hidden aria-label="更新下载进度"></progress><pre id="update-notes" style="white-space:pre-wrap;font:inherit;max-height:130px;overflow:auto" hidden></pre></div></div>
             <section id="origin-view" hidden>
-              <h3>在线同步</h3>
+              <h3>同步服务端最新代码</h3><button class="panel-button" data-action="sync-open">打开独立同步窗口</button>
               <p class="origin-caption">当前 HEAD</p><div id="origin-head"></div>
               <p id="origin-transition" class="origin-caption" hidden></p>
               <p id="origin-stage" role="status"></p><progress id="origin-progress" max="100" hidden></progress>
