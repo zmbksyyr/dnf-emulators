@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
@@ -166,6 +167,8 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             var levels=Levels(frozen); // Reject unsupported expansion before resource I/O.
             string common=_resources.ReadText("etc/itemdropinfo_common.etc",Budget);
             string ground=_resources.ReadText("etc/itemdropinfo_monseter.etc",Budget); // Resource spelling is intentional.
+            var candidates=_resources.Cached("drop-pool","all",()=>
+            {
             var equipmentIndex=_resources.ReadCommerceIndex("equipment").Entries;
             var stackableIndex=_resources.ReadCommerceIndex("stackable").Entries;
             var entries=equipmentIndex.Select(pair=>(Id:checked((uint)pair.Key),pair.Value,Equipment:true))
@@ -174,17 +177,21 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             var candidates=ImmutableArray.CreateBuilder<LocalDungeonDropCandidate>(Math.Min(entries.Length,MaximumCandidates));
             foreach(var entry in entries)
             {
-                string script;
-                try{script=_resources.ReadText(entry.Value,Budget);}
-                catch(InvalidDataException){continue;}
                 LocalDungeonDropCandidate? row;
-                try{row=entry.Equipment?ReadEquipmentCandidate(_resources,entry.Id,entry.Value,script):ParseStackable(entry.Id,script,_resources.Probe(entry.Value).Sha256);}
+                try
+                {
+                    string script=_resources.ReadText(entry.Value,Budget);
+                    row=entry.Equipment?ReadEquipmentCandidateCore(_resources,entry.Id,entry.Value,script)
+                        :ParseStackable(entry.Id,script,_resources.Probe(entry.Value).Sha256);
+                }
                 catch(InvalidDataException){continue;}
                 if(row is null)continue;
                 candidates.Add(row);
                 if(candidates.Count>MaximumCandidates)
                     throw new InvalidDataException("PVF ordinary drop candidate count exceeds the bounded preparation capacity");
             }
+                return new PreparedCandidatePool(candidates.ToImmutable());
+            }).Values;
             // Native recipes/throws use the existing intact ordinary-source
             // acquisition owner. Register the complete parsed template before
             // PreparedCandidate resolves it; ordinary Parse alone omits them.
@@ -339,7 +346,26 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
                 string.Join('\n',secondary.Sources.Select(source=>source.Hash)))))};
     }
 
+    private sealed record PreparedCandidatePool(ImmutableArray<LocalDungeonDropCandidate> Values);
+    private sealed record PreparedCandidateResult(LocalDungeonDropCandidate? Value,string? Rejection);
+    private static PreparedCandidateResult CachedCandidateResult(PvfResourceProvider resources,uint id,string path,Func<LocalDungeonDropCandidate?> parse)
+    {
+        return resources.Cached("drop-candidate",id.ToString(CultureInfo.InvariantCulture)+"|"+path,()=>
+        {
+            try{return new PreparedCandidateResult(parse(),null);}
+            catch(InvalidDataException error){return new PreparedCandidateResult(null,error.Message);}
+        });
+    }
+    private static LocalDungeonDropCandidate? CachedCandidate(PvfResourceProvider resources,uint id,string path,Func<LocalDungeonDropCandidate?> parse)
+    {
+        var result=CachedCandidateResult(resources,id,path,parse);
+        if(result.Rejection is not null)throw new InvalidDataException(result.Rejection);
+        return result.Value;
+    }
     internal static LocalDungeonDropCandidate ReadEquipmentCandidate(PvfResourceProvider resources,uint id,string path,string script)
+        =>CachedCandidate(resources,id,path,()=>ReadEquipmentCandidateCore(resources,id,path,script))!;
+
+    private static LocalDungeonDropCandidate ReadEquipmentCandidateCore(PvfResourceProvider resources,uint id,string path,string script)
     {
         IReadOnlyList<LocalItemRequirementToken>? tokens=null;
         if(LocalPvfItemTemplates.HasQualificationField(script))

@@ -12,7 +12,7 @@ function Resolve-Resource([string]$Value) {
     return [IO.Path]::GetFullPath((Join-Path $resourceNext $Value))
 }
 function Resource-SHA256([string]$Path) {
-    $resourceHash=[Security.Cryptography.SHA256]::Create()
+    $resourceHash=if($PSVersionTable.PSEdition -eq 'Desktop'){[Security.Cryptography.SHA256CryptoServiceProvider]::new()}else{[Security.Cryptography.SHA256]::Create()}
     $resourceStream=[IO.File]::OpenRead($Path)
     try {return [BitConverter]::ToString($resourceHash.ComputeHash($resourceStream)).Replace('-','')}
     finally {$resourceStream.Dispose();$resourceHash.Dispose()}

@@ -43,9 +43,10 @@ public sealed class LocalQualityBoxCatalog:ILocalQualityBoxCatalog
                 // template; the shared item store does not, so mirror it before equality checks.
                 template=_mythology?.WithMythology(template)??template;
                 targets[id]=template;
-                string path=_resources.Resolve("equipment",id),hash=_resources.Hash(path);
-                if(hash!=template.ResourceHash)throw new InvalidDataException("Quality target resource identity changed");
-                facts[id]=ParseTargetFacts(_resources.Text(path),hash);
+                string path=_resources.Resolve("equipment",id);
+                var targetFacts=_resources.Cached("quality-box-target",path,()=>ParseTargetFacts(_resources.Text(path),_resources.Hash(path)));
+                if(targetFacts.ResourceHash!=template.ResourceHash)throw new InvalidDataException("Quality target resource identity changed");
+                facts[id]=targetFacts;
             }
         }
         _targets=targets.ToImmutable();_facts=facts.ToImmutable();return _targets.Count;

@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([string]$Root='', [string]$ServerRoot='', [string]$RunId='', [string]$SessionFile='',
     [ValidateRange(1,10)][int]$PostExitSeconds=8, [ValidateRange(50,1000)][int]$PollMilliseconds=200,
     [ValidateRange(15,120)][int]$ShutdownBudgetSeconds=45,
@@ -386,13 +386,30 @@ function New-DiagnosticIncident($Record){
     $planned=$stopUtc -and $stopUtc -le $time
     $code=$Record.Handle.ExitCode
     $kind=if($planned){'PLANNED_STOP'}elseif($null -ne $code -and $code -ne 0){'ABNORMAL_EXIT'}elseif($Record.Identity.Role -in @('Launcher','Server','ClientChild') -and $code -eq 0){'NORMAL_EXIT'}else{'UNEXPLAINED_EXIT'}
-    $id=[Guid]::NewGuid().ToString('N');$directory=Join-Path $sessionDirectory ('incidents/'+$id);[IO.Directory]::CreateDirectory((Convert-DiagnosticIOPath $directory))|Out-Null
-    $value=[ordered]@{Schema=1;Id=$id;RunId=$RunId;TimeUtc=$time.ToString('o');ProcessId=$Record.Identity.ProcessId;ExecutablePath=$Record.Identity.ExecutablePath;StartedUtcTicks=$Record.Identity.StartedUtcTicks;ExitCode=$code;Kind=$kind;Classification=$kind;Reason=$(if($planned){'Explicit stop.request preceded the actual exit.'}elseif($code -eq 0){'Exit code is zero; client self-exit has no confirmed exception.'}else{'Nonzero exit code; exception and root cause require additional evidence.'});RootCause='UNKNOWN';Process=$Record.Identity;Timeline=@($Record.Timeline)+@(@{TimeUtc=$time.ToString('o');State='Exited';ExitCode=$code});Health=$Record.Health.ToArray();Modules=$Record.Modules;ModuleStatus=$Record.ModuleStatus;Artifacts=@();MissingEvidence=@();Evidence=@{ApplicationEvents='Pending';NativeCrashFiles='Pending';MiniDump='Pending'};Collection=@{State='Waiting';ObservedUtc=$now.ToString('o');DeadlineUtc=$now.AddSeconds($PostExitSeconds).ToString('o');BudgetSeconds=$PostExitSeconds;EventCorrelation='EXACT_PID_PATH_TIME_OR_LINKED_REPORT_ID';UnchangedPreexistingCrashFilesExcluded=$baselineFiles.Count};Bundle=@{State='Pending'}}
-    $value['HealthRetention']=@{TotalSamples=$Record.TotalHealthSamples;RetainedSamples=$Record.Health.Count;MemoryRetention='MOST_RECENT_120';CompleteHistoryPath=$logPath;FilterProcessId=$Record.Identity.ProcessId;FilterStartedUtcTicks=$Record.Identity.StartedUtcTicks}
-    $value['ModuleSnapshot']=@{LastSampleUtc=$(if($Record.LastModuleSample -ne [DateTime]::MinValue){$Record.LastModuleSample.ToString('o')}else{$null});PeriodSeconds=15;CompleteChangeHistoryPath=$logPath;Snapshot='LAST_OBSERVED_BEFORE_EXIT';ExactLoaderTimes='NOT_AVAILABLE'}
-    $incident=@{Value=$value;Directory=$directory;Path=(Join-Path $sessionDirectory ('exit-'+$id+'.json'));Deadline=$now.AddSeconds($PostExitSeconds);Finalized=$false;EventKeys=@{};ReportIds=@()}
+    $key=[string]$Record.Identity.ProcessId+':'+$Record.Identity.StartedUtcTicks
+    $coverage=$receiptCoverage[$Record.Identity.Role]
+    $receiptBound=$coverage -and $coverage.State -eq 'Bound' -and $coverage.IdentityKey -eq $key
+    $metadataOnly=$receiptBound -and $Record.Identity.Role -eq 'Server' -and $exitTicks -and $planned -and $null -ne $code -and $code -eq 0
+    $id=[Guid]::NewGuid().ToString('N')
+    $value=[ordered]@{Schema=1;Id=$id;RunId=$RunId;TimeUtc=$time.ToString('o');ProcessId=$Record.Identity.ProcessId;ExecutablePath=$Record.Identity.ExecutablePath;StartedUtcTicks=$Record.Identity.StartedUtcTicks;ExitCode=$code;Kind=$kind;Classification=$kind;Reason=$(if($planned){'Explicit stop.request preceded the actual exit.'}elseif($code -eq 0){'Exit code is zero; client self-exit has no confirmed exception.'}else{'Nonzero exit code; exception and root cause require additional evidence.'});RootCause='UNKNOWN';Process=$Record.Identity;Timeline=@($Record.Timeline)+@(@{TimeUtc=$time.ToString('o');State='Exited';ExitCode=$code});Artifacts=@();MissingEvidence=@()}
+    $incident=@{Value=$value;Path=(Join-Path $sessionDirectory ('exit-'+$id+'.json'));Deadline=$now;Finalized=$metadataOnly}
+    if($metadataOnly){
+        $value.Evidence=@{ApplicationEvents='NotCollectedPlannedServerStop';NativeCrashFiles='NotCollectedPlannedServerStop';MiniDump='NotCollectedPlannedServerStop'}
+        $value.Collection=@{State='MetadataOnly';ObservedUtc=$now.ToString('o');CompletedUtc=$now.ToString('o');StopRequestedUtc=$stopUtc.ToString('o');BudgetSeconds=0}
+        $value.Bundle=@{State='NotRequired'}
+    }else{
+        $incident.Directory=Join-Path $sessionDirectory ('incidents/'+$id)
+        [void][IO.Directory]::CreateDirectory((Convert-DiagnosticIOPath $incident.Directory))
+        $incident.Deadline=$now.AddSeconds($PostExitSeconds);$incident.EventKeys=@{};$incident.ReportIds=@()
+        $value.Health=$Record.Health.ToArray();$value.Modules=$Record.Modules;$value.ModuleStatus=$Record.ModuleStatus
+        $value.HealthRetention=@{TotalSamples=$Record.TotalHealthSamples;RetainedSamples=$Record.Health.Count;MemoryRetention='MOST_RECENT_120';CompleteHistoryPath=$logPath;FilterProcessId=$Record.Identity.ProcessId;FilterStartedUtcTicks=$Record.Identity.StartedUtcTicks}
+        $value.ModuleSnapshot=@{LastSampleUtc=$(if($Record.LastModuleSample -ne [DateTime]::MinValue){$Record.LastModuleSample.ToString('o')}else{$null});PeriodSeconds=15;CompleteChangeHistoryPath=$logPath;Snapshot='LAST_OBSERVED_BEFORE_EXIT';ExactLoaderTimes='NOT_AVAILABLE'}
+        $value.Evidence=@{ApplicationEvents='Pending';NativeCrashFiles='Pending';MiniDump='Pending'}
+        $value.Collection=@{State='Waiting';ObservedUtc=$now.ToString('o');DeadlineUtc=$incident.Deadline.ToString('o');BudgetSeconds=$PostExitSeconds;EventCorrelation='EXACT_PID_PATH_TIME_OR_LINKED_REPORT_ID';UnchangedPreexistingCrashFilesExcluded=$baselineFiles.Count}
+        $value.Bundle=@{State='Pending'}
+    }
     $incidents.Add($incident);$script:totalIncidentCount++;$Record.ExitObserved=$true;$Record.ExitUtc=$time
-    if($Record.Identity.Role -in @('Launcher','Server') -and $receiptCoverage[$Record.Identity.Role].IdentityKey -eq ([string]$Record.Identity.ProcessId+':'+$Record.Identity.StartedUtcTicks)){$receiptCoverage[$Record.Identity.Role].State='ExitObserved'}
+    if($receiptBound){$coverage.State='ExitObserved'}
     Write-DiagnosticLog ('EXIT '+$id+' '+$value.Kind+' PID='+$value.ProcessId+' exit='+$value.ExitCode)
     Write-DiagnosticJson $incident.Path $value
     return $incident
@@ -679,7 +696,16 @@ public sealed class ClientDiagnosticBirthSource : IDisposable {
         }
         if($state -eq 'Draining'){
             if(@($tracked.Values|Where-Object{!$_.Handle.HasExited}).Count -or @($receiptCoverage.Values|Where-Object{$_.State -notin @('None','Bound','ExitObserved')}).Count){$drainDeadline=$null}
-            elseif(!$drainDeadline){$drainDeadline=$now.AddSeconds($PostExitSeconds);Write-DiagnosticLog 'DRAIN_ALL_OWNED_EXITED'}
+            elseif(!$drainDeadline){
+                # Preserve the observation window if any client receipt, birth,
+                # earlier incident or unresolved observation could need it.
+                $cleanServerOnly=$totalIncidentCount -eq 1 -and $incidents.Count -eq 1 -and
+                    $incidents[0].Value.Collection.State -eq 'MetadataOnly' -and $tracked.Count -eq 1 -and
+                    !$session.Launcher -and !$session.ClientProcesses -and !$pending.Count -and !$issues.Count -and
+                    (!$source -or ($source.Queue.IsEmpty -and $source.Errors.IsEmpty))
+                if($cleanServerOnly){$drainDeadline=$now;Write-DiagnosticLog 'DRAIN_PLANNED_SERVER_STOP'}
+                else{$drainDeadline=$now.AddSeconds($PostExitSeconds);Write-DiagnosticLog 'DRAIN_ALL_OWNED_EXITED'}
+            }
         }
         if($now -ge $lastHeartbeat.AddSeconds(1)){Save-DiagnosticStatus $(if($state -eq 'Draining'){'Draining'}else{'Ready'});$lastHeartbeat=$now}
         if($drainDeadline -and $now -ge $drainDeadline -and !@($incidents|Where-Object{!$_.Finalized -or $_.Value.Bundle.State -eq 'Running'}).Count){break}

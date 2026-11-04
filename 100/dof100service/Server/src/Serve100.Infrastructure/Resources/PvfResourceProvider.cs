@@ -18,6 +18,7 @@ public sealed class PvfResourceProvider : IResourceProvider
     private readonly string _path;
     private readonly string? _clientProfilePath;
     private readonly PvfTextDiskCache? _textDiskCache;
+    private readonly PvfPreparationCache? _preparationCache;
     private readonly ResourceCacheSettings _settings;
     private readonly ResourceLoadObserver? _observer;
     private readonly ResourceReadCache<int, string> _texts;
@@ -38,13 +39,37 @@ public sealed class PvfResourceProvider : IResourceProvider
     {
         _path = path;
         _clientProfilePath = clientProfilePath;
-        _textDiskCache = string.IsNullOrWhiteSpace(cacheDirectory) || string.IsNullOrWhiteSpace(sourceSha256)
-            ? null : new PvfTextDiskCache(cacheDirectory, sourceSha256);
+        if(!string.IsNullOrWhiteSpace(cacheDirectory)&&!string.IsNullOrWhiteSpace(sourceSha256))
+        {
+            string Fingerprint(string? file)=>file is not null&&File.Exists(file)
+                ?Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file))):"<MISSING>";
+            string identity=Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join("\n",
+                sourceSha256.ToUpperInvariant(),Fingerprint(clientProfilePath),Fingerprint(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!,"sk.dat")),
+                typeof(PvfResourceProvider).Module.ModuleVersionId,typeof(LocalItemTemplate).Module.ModuleVersionId,
+                typeof(System.Text.Json.JsonSerializer).Module.ModuleVersionId,CultureInfo.CurrentCulture.Name))));
+            _textDiskCache=new(cacheDirectory,identity);
+            _preparationCache=new(cacheDirectory,identity);
+        }
         _settings = settings;
         _observer = observer;
         _texts = new(settings.TextCharacters, settings.TextEntries, settings.TextLoads,
             static text => text.Length, settings.MaximumTextCharacters);
     }
+
+    internal T Cached<T>(string category,string key,Func<T> factory) where T:class
+    {
+        if(_preparationCache is null)return factory();
+        using var read=Acquire();SourceCurrent(read.Archive);
+        T value=_preparationCache.Cached(category,key,factory);
+        SourceCurrent(read.Archive);return value;
+    }
+    public void FlushPreparationCache()
+    {
+        if(_preparationCache is null)return;
+        using var read=Acquire();SourceCurrent(read.Archive);_preparationCache.Flush();SourceCurrent(read.Archive);
+    }
+    public string PreparationCacheSkipped=>_preparationCache?.Skipped??"";
+    public (int Entries,long Bytes,long Hits,long Misses) PreparationCacheInfo=>_preparationCache?.Info??default;
 
     internal ResourceProviderCacheInfo CacheInfo
     {
@@ -152,7 +177,8 @@ public sealed class PvfResourceProvider : IResourceProvider
         using var read = Acquire();
         return Serve100.Infrastructure.Resources.NativePvf100.NativePvf100.LocalizedStrings.Resolve(read.Archive,value);
     }
-    public ResourceProbe Probe(string resourcePath)
+    public ResourceProbe Probe(string resourcePath)=>Cached("probe",resourcePath,()=>ProbeCore(resourcePath));
+    private ResourceProbe ProbeCore(string resourcePath)
     {
         using var read = Acquire();
         var archive = read.Archive;
@@ -397,6 +423,7 @@ public sealed class PvfResourceProvider : IResourceProvider
             lock (_gate) archive = _archive;
             archive?.DrainChunkReads();
             lock (_gate) { while (_readers != 0) Monitor.Wait(_gate); archive = _archive; }
+            _preparationCache?.Dispose();
             archive?.Dispose();
         }
         finally { lock (_gate) { _disposed = true; Monitor.PulseAll(_gate); } }

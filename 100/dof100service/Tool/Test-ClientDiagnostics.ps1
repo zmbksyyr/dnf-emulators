@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([string]$Root='',[string]$Work='')
 $ErrorActionPreference='Stop'
 if($PSVersionTable.PSVersion.Major -gt 5){
@@ -186,6 +186,13 @@ public static class DiagnosticFixture {
             File.AppendAllText(Path.Combine(root,"LagLog.txt"),"native-health-new\r\n",System.Text.Encoding.ASCII);
             return Int32.Parse(args[1]);
         }
+        if(args.Length>0 && args[0]=="server-stop-file") {
+            for(int attempt=0;attempt<1200;attempt++) {
+                if(File.Exists(Path.Combine(root,args[1]))) return 0;
+                Thread.Sleep(50);
+            }
+            return 41;
+        }
         Thread.Sleep(60000);return 0;
     }
 }
@@ -246,9 +253,34 @@ public static class DiagnosticFixture {
     $deadline=[DateTime]::UtcNow.AddSeconds(40)
     while(!$watcher.HasExited -and [DateTime]::UtcNow -lt $deadline){Test-DiagnosticBudget;Start-Sleep -Milliseconds 100}
     Assert-DiagnosticTest ($watcher.HasExited -and $watcher.ExitCode -eq 0 -and (Read-DiagnosticTestStatus).State -eq 'Stopped') 'Explicit stop drains accepted incidents and releases the hidden monitor'
-    Assert-DiagnosticTest (@(Read-DiagnosticTestIncidents|Where-Object{$_.Process.Role -eq 'Server' -and $_.Kind -eq 'PLANNED_STOP'}).Count -eq 1) 'A stop request preceding server termination is planned, not an inferred crash'
+    $forcedExit=@(Read-DiagnosticTestIncidents|Where-Object{$_.Process.Role -eq 'Server' -and $_.Kind -eq 'PLANNED_STOP'})
+    Assert-DiagnosticTest ($forcedExit.Count -eq 1 -and $null -ne $forcedExit[0].ExitCode -and $forcedExit[0].ExitCode -ne 0 -and $forcedExit[0].Collection.State -eq 'Completed' -and $forcedExit[0].Bundle.State -eq 'Completed') 'A nonzero server exit after a stop request still completes evidence collection and packaging'
     $logLines=@([IO.File]::ReadAllLines($session.ClientMonitorLogPath)|ForEach-Object{$_|ConvertFrom-Json})
     Assert-DiagnosticTest ($logLines.Count -gt 0 -and !@($logLines|Where-Object{!$_.TimeUtc -or $_.RunId -ne $runId}).Count) 'Monitor log is valid JSONL with UTC and exact run identity'
+
+    $cleanRunId=[Guid]::NewGuid().ToString('N');$sessionDirectory=Join-Path $serverRoot ('runtime/diagnostics/sessions/'+$cleanRunId);[void][IO.Directory]::CreateDirectory($sessionDirectory)
+    $sessionPath=Join-Path $sessionDirectory 'session.json';$statusPath=Join-Path $sessionDirectory 'status.json'
+    $cleanServer=Start-Process -FilePath $serverPath -ArgumentList @('server-stop-file','clean-stop.signal') -WindowStyle Hidden -PassThru
+    $cleanServerIdentity=Add-DiagnosticTestOwned $cleanServer
+    $cleanSession=@{Schema=1;RunId=$cleanRunId;ProjectRoot=$Root;ServerRoot=$serverRoot;ClientDirectory='';StartUtc=[DateTime]::UtcNow.ToString('o');Launcher=$null;Server=$cleanServerIdentity;ClientProcesses=@();ClientMonitorLogPath=(Join-Path $sessionDirectory 'monitor.jsonl')}
+    Write-DiagnosticTestJson $sessionPath $cleanSession
+    $command="& '"+$entry.Replace("'","''")+"' -Root '"+$Root.Replace("'","''")+"' -ServerRoot '"+$serverRoot.Replace("'","''")+"' -RunId '"+$cleanRunId+"' -SessionFile '"+$sessionPath.Replace("'","''")+"' -PostExitSeconds 10 -PollMilliseconds 100; exit `$LASTEXITCODE"
+    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    $watcher=Start-Process -FilePath $powershell -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand',$encoded) -WindowStyle Hidden -RedirectStandardOutput (Join-Path $Work 'clean-watcher.stdout.txt') -RedirectStandardError (Join-Path $Work 'clean-watcher.stderr.txt') -PassThru
+    $null=Add-DiagnosticTestOwned $watcher
+    Wait-DiagnosticTest {$status=Read-DiagnosticTestStatus;$status -and $status.ReceiptCoverage.Server.State -eq 'Bound'} 'Clean server identity was not bound' 10
+    [IO.File]::WriteAllText((Join-Path $sessionDirectory 'stop.request'),'fixture planned stop',$utf8)
+    [IO.File]::WriteAllText((Join-Path $serverRoot 'clean-stop.signal'),'fixture normal exit',$utf8)
+    $deadline=[DateTime]::UtcNow.AddSeconds(25)
+    while(!$watcher.HasExited -and [DateTime]::UtcNow -lt $deadline){Test-DiagnosticBudget;Start-Sleep -Milliseconds 100}
+    $cleanStatus=Read-DiagnosticTestStatus
+    $cleanExits=@(Read-DiagnosticTestIncidents)
+    Assert-DiagnosticTest ($watcher.HasExited -and $watcher.ExitCode -eq 0 -and $cleanStatus.State -eq 'Stopped' -and $cleanStatus.ReceiptCoverage.Server.State -eq 'ExitObserved' -and $cleanStatus.PendingIncidents -eq 0 -and $cleanExits.Count -eq 1) 'A bound, planned zero-exit server drains to Stopped with a single persisted exit'
+    $cleanExit=$cleanExits[0]
+    Assert-DiagnosticTest ($cleanExit.Kind -eq 'PLANNED_STOP' -and $cleanExit.ExitCode -eq 0 -and $cleanExit.Process.Role -eq 'Server' -and $cleanExit.ProcessId -eq $cleanServerIdentity.ProcessId -and $cleanExit.ExecutablePath -eq $cleanServerIdentity.ExecutablePath -and $cleanExit.StartedUtcTicks -eq $cleanServerIdentity.StartedUtcTicks -and ([DateTime]$cleanExit.Collection.StopRequestedUtc) -le ([DateTime]$cleanExit.TimeUtc)) 'The normal stop records the actual exit time, stop request, exit code and exact server identity'
+    $cleanLog=@([IO.File]::ReadAllLines($cleanSession.ClientMonitorLogPath)|ForEach-Object{$_|ConvertFrom-Json})
+    Assert-DiagnosticTest ($cleanExit.Collection.State -eq 'MetadataOnly' -and $cleanExit.Collection.BudgetSeconds -eq 0 -and $cleanExit.Bundle.State -eq 'NotRequired' -and !$cleanExit.Artifacts.Count -and ($cleanLog.Outcome -contains 'DRAIN_PLANNED_SERVER_STOP') -and ($cleanLog.Outcome -notcontains 'COLLECTED') -and ![IO.Directory]::Exists((Join-Path $sessionDirectory 'bundles'))) 'The server-only normal stop uses the immediate drain and creates no incident bundle'
+
     # A non-null but incomplete root receipt is different from the initially
     # empty startup receipt: it must prevent a false all-owned-exited result.
     $badRunId=[Guid]::NewGuid().ToString('N');$sessionDirectory=Join-Path $serverRoot ('runtime/diagnostics/sessions/'+$badRunId);[IO.Directory]::CreateDirectory($sessionDirectory)|Out-Null

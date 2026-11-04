@@ -28,6 +28,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
     private ImmutableDictionary<uint,LocalInventoryDiscardDefinition> _discard=ImmutableDictionary<uint,LocalInventoryDiscardDefinition>.Empty;
     public LocalTeleportCatalog Teleports {get;}
     public LocalPvfItemTemplates(PvfResourceProvider resources){_resources=new(resources);_magicSeal=new(_resources);Teleports=new(resources);}
+    private sealed record PreparedOrdinaryTemplate(LocalItemTemplate? Template);
     public int Prepare(IEnumerable<uint> ids)
     {
         // A regular dictionary avoids cloning the immutable HAMT on every
@@ -37,16 +38,21 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
         {
             if(next.ContainsKey(id))continue;string? path=_resources.TryResolve("equipment",id);bool equipment=path is not null;path??=_resources.Resolve("stackable",id);
             string definition=_resources.Text(path),hash=_resources.Hash(path);
-            try
+            var parsed=_resources.Cached("ordinary-template",id.ToString(CultureInfo.InvariantCulture)+"|"+path,()=>
             {
+                try
+                {
                 var tokens=HasQualificationField(definition)?_resources.WeaponRequirementTokens(path):null;
-                next[id]=!equipment&&definition.Contains("[teleport potion]",StringComparison.Ordinal)
+                var template=!equipment&&definition.Contains("[teleport potion]",StringComparison.Ordinal)
                     &&new GiftResourceScript(definition).Section("stackable type")=="`[teleport potion]` 0"
                     ?ParseGm(id,false,definition,hash,tokens)!
                     :!equipment&&(LocalPvfPotionCatalog.IsOculusPotion(id)||LocalExperienceBookResources.IsBook(id)||id==490014289)
                     ?LocalPvfGiftItemTemplates.Parse(id,false,definition,hash,tokens):Parse(id,equipment,definition,hash,tokens);
-            }
-            catch(InvalidDataException){/* Unsupported detail cannot become an ordinary core. */}
+                return new PreparedOrdinaryTemplate(template);
+                }
+                catch(InvalidDataException){return new PreparedOrdinaryTemplate(null);}
+            });
+            if(parsed.Template is not null)next[id]=parsed.Template;
             if(equipment && next.ContainsKey(id))_magicSeal.Prepare(id,definition,hash);
             if(next.TryGetValue(id,out var prepared))
             {

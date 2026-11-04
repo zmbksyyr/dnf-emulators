@@ -1,10 +1,13 @@
-using System.Collections.Immutable;
+﻿using System.Collections.Immutable;
 
 namespace Serve100.Infrastructure.Resources;
 
 public sealed partial class LocalDungeonCardRewardCatalog
 {
+    private sealed record PreparedCreaturePool(ImmutableArray<LocalDungeonDropCandidate> Values);
     internal static ImmutableArray<LocalDungeonDropCandidate> PrepareCreatureCandidates(PvfResourceProvider resources)
+        =>resources.Cached("card-creatures","all",()=>new PreparedCreaturePool(ReadCreatureCandidates(resources))).Values;
+    private static ImmutableArray<LocalDungeonDropCandidate> ReadCreatureCandidates(PvfResourceProvider resources)
     {
         var result=ImmutableArray.CreateBuilder<LocalDungeonDropCandidate>();
         // Equipment indexes contain ordinary, creature and unsupported entries.

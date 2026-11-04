@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Serve100.Game;
 
@@ -14,6 +15,9 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     private readonly Dictionary<uint,LocalCashOffer> _cash=[];
     private readonly Dictionary<uint,uint> _sale=[];
     private readonly Dictionary<uint,LocalDisassemblyRecipe> _disassembly=[];
+    // Includes templates with no usable result. IDs come from this catalog's fixed PVF indices.
+    private readonly HashSet<uint> _preheatedItems=[];
+    private sealed record CommerceItemPreheat(uint? SalePrice,LocalDisassemblyRecipe? Disassembly,LocalEquipmentRepairDefinition? Repair);
     private bool _prepared;
     public LocalAccountCargoDefinition? AccountCargo {get;private set;}
     public LocalBattlePassDefinition? BattlePass {get;private set;}
@@ -209,21 +213,41 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     // Explicit startup preload also covers already saved ordinary instances and reward inputs.
     public void PreheatItem(uint id)
     {
-        bool equipment=_resources.TryResolve("equipment",id) is {};string text=_resources.Text(_resources.Resolve(equipment?"equipment":"stackable",id));
-        if(equipment)PrepareEquipmentRepair(id,_resources.Resolve("equipment",id),text);
+        if(_preheatedItems.Contains(id))return;
+        var item=_resources.Cached("commerce-item",id.ToString(CultureInfo.InvariantCulture),()=>ParseItemPreheat(id));
+        if(item.SalePrice is {} price)_sale.Add(id,price);
+        if(item.Disassembly is {} recipe)_disassembly.Add(id,recipe);
+        if(item.Repair is {} repair)_repairItems.Add(id,repair);
+        _preheatedItems.Add(id);
+    }
+    private CommerceItemPreheat ParseItemPreheat(uint id)
+    {
+        string? equipmentPath=_resources.TryResolve("equipment",id);
+        string text=_resources.Text(equipmentPath??_resources.Resolve("stackable",id));
+        var repair=equipmentPath is null?null:ParseEquipmentRepair(id,equipmentPath,text);
         double raw=CommerceResourceTexts.ItemValue(text);
         // Intact stackable items without monetary fields have a native zero sale
         // value (for example the account-bound avatar binder). Do not change
         // ItemValue's missing-price result used by purchase validation.
-        if(!equipment && CommerceResourceTexts.Section(text,"value").Trim().Length==0
+        if(equipmentPath is null && CommerceResourceTexts.Section(text,"value").Trim().Length==0
             && CommerceResourceTexts.Section(text,"price").Trim().Length==0)raw=0;
-        if(raw<0 || raw>uint.MaxValue || raw!=Math.Truncate(raw) || CommerceResourceTexts.Number(text,"not for sale")!=0 || CommerceResourceTexts.Number(text,"cannot sell")!=0)return;
-        long value=(long)raw;if(equipment)
-        {var rates=CommerceResourceTexts.Numbers(CommerceResourceTexts.Section(_resources.Text("equipment/pricetable.tbl"),"rate"));if(rates.Length==0 || rates[0] is <=0 or >1000 || rates[0]!=Math.Truncate(rates[0]))throw new InvalidDataException("Equipment sell rate invalid");_sale[id]=(uint)Math.Max(1,checked(value*(long)rates[0])/1000);
-            try{var recipe=LocalDisassemblyRecipe.Parse(id,text,_resources.Text("etc/disjoint.etc"));foreach(uint reward in recipe.Additional.Append(recipe.Cube).Append(recipe.Expanded).Where(x=>x!=0))
-                    if(_resources.TryResolve("equipment",reward)!=null || _resources.TryResolve("stackable",reward)==null)throw new InvalidDataException("Disassembly reward is not stackable");
-                _disassembly[id]=recipe;}catch(InvalidDataException){ }}
-        else _sale[id]=(uint)(value/5);
+        if(raw<0 || raw>uint.MaxValue || raw!=Math.Truncate(raw) || CommerceResourceTexts.Number(text,"not for sale")!=0 || CommerceResourceTexts.Number(text,"cannot sell")!=0)
+            return new(null,null,repair);
+        long value=(long)raw;
+        if(equipmentPath is null)return new((uint)(value/5),null,null);
+        var rates=CommerceResourceTexts.Numbers(CommerceResourceTexts.Section(_resources.Text("equipment/pricetable.tbl"),"rate"));
+        if(rates.Length==0 || rates[0] is <=0 or >1000 || rates[0]!=Math.Truncate(rates[0]))
+            throw new InvalidDataException("Equipment sell rate invalid");
+        uint price=(uint)Math.Max(1,checked(value*(long)rates[0])/1000);
+        try
+        {
+            var recipe=LocalDisassemblyRecipe.Parse(id,text,_resources.Text("etc/disjoint.etc"));
+            foreach(uint reward in recipe.Additional.Append(recipe.Cube).Append(recipe.Expanded).Where(x=>x!=0))
+                if(_resources.TryResolve("equipment",reward)!=null || _resources.TryResolve("stackable",reward)==null)
+                    throw new InvalidDataException("Disassembly reward is not stackable");
+            return new(price,recipe,repair);
+        }
+        catch(InvalidDataException){return new(price,null,repair);}
     }
     private void Ready(){if(!_prepared)throw new InvalidOperationException("Commerce catalog must be prepared before accepting requests");}
     public void RequireNpc(LocalCharacter character,uint npc)

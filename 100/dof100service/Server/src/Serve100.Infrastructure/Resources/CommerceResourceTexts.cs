@@ -1,4 +1,4 @@
-﻿using System.Collections.Immutable;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.RegularExpressions;
 
@@ -45,6 +45,8 @@ internal sealed class CommerceResourceTexts
         try{return Text(path);}catch(FileNotFoundException){return null;}
         catch(IOException ex) when(ex.InnerException is FileNotFoundException){return null;}
     }
+    internal T Cached<T>(string category,string key,Func<T> factory) where T:class
+        =>_provider is null?factory():_provider.Cached(category,key,factory);
     public string Hash(string path)
     {
         if(_provider is null)return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Text(path))));

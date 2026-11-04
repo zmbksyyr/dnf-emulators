@@ -60,48 +60,124 @@ function Invoke-LocalCandidateGit([string]$Repository, [string[]]$Arguments) {
     return $result.Stdout
 }
 
-function Assert-LocalCandidateNoReparse([string]$Boundary, [string]$Path) {
-    $base = [IO.Path]::GetFullPath($Boundary).TrimEnd('\', '/')
-    $absolute = [IO.Path]::GetFullPath($Path)
-    $prefix = $base + [IO.Path]::DirectorySeparatorChar
-    if (![string]::Equals($absolute.TrimEnd('\', '/'), $base, [StringComparison]::OrdinalIgnoreCase) -and
-        !$absolute.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
-        throw ('Path is outside its permitted directory: ' + $absolute)
-    }
-    # This runs for every source file and artifact. Native attribute reads avoid
-    # repeated PowerShell provider discovery, while rechecking every ancestor
-    # on every call (no stale directory-identity cache across a build).
-    $current = $base
-    $parts = @('')
-    if ($absolute.Length -gt $prefix.Length) {
-        $parts += $absolute.Substring($prefix.Length).Split([char[]]@([char]92, [char]47), [StringSplitOptions]::RemoveEmptyEntries)
-    }
-    foreach ($part in $parts) {
-        if ($part) { $current = [IO.Path]::Combine($current, $part) }
-        try { $attributes = [IO.File]::GetAttributes($current) }
-        catch [IO.FileNotFoundException] { continue }
-        catch [IO.DirectoryNotFoundException] { continue }
-        if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-            throw ('Reparse points are not supported in the build/deployment path: ' + $current)
+function Initialize-LocalCandidateFileReader {
+    if ('Serve100.Tools.LocalCandidateFileReader' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Security.Cryptography;
+
+namespace Serve100.Tools
+{
+    public static class LocalCandidateFileReader
+    {
+        private static readonly char[] Separators = { '\\', '/' };
+
+        public sealed class Record
+        {
+            public string Path { get; internal set; }
+            public bool Exists { get; internal set; }
+            public string SHA256 { get; internal set; }
+        }
+
+        private static string NormalizeBoundary(string boundary)
+        {
+            return Path.GetFullPath(boundary).TrimEnd(Separators);
+        }
+
+        public static void AssertNoReparse(string boundary, string path)
+        {
+            CheckAttributes(NormalizeBoundary(boundary), Path.GetFullPath(path));
+        }
+
+        private static FileAttributes? CheckAttributes(string boundary, string path)
+        {
+            string prefix = boundary + Path.DirectorySeparatorChar;
+            if (!path.TrimEnd(Separators).Equals(boundary, StringComparison.OrdinalIgnoreCase) &&
+                !path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Path is outside its permitted directory: " + path);
+
+            // Check the current ancestors for every file, including after a build.
+            FileAttributes? attributes = ReadAttributes(boundary);
+            string current = boundary;
+            if (path.Length > prefix.Length)
+            {
+                foreach (string part in path.Substring(prefix.Length).Split(Separators, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    current = Path.Combine(current, part);
+                    attributes = ReadAttributes(current);
+                }
+            }
+            return attributes;
+        }
+
+        private static FileAttributes? ReadAttributes(string path)
+        {
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(path); }
+            catch (FileNotFoundException) { return null; }
+            catch (DirectoryNotFoundException) { return null; }
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Reparse points are not supported in the build/deployment path: " + path);
+            return attributes;
+        }
+
+        public static string GetChildPath(string boundary, string relative)
+        {
+            string root = NormalizeBoundary(boundary);
+            string path = ResolveChildPath(root, relative);
+            CheckAttributes(root, path);
+            return path;
+        }
+
+        private static string ResolveChildPath(string boundary, string relative)
+        {
+            if (string.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative))
+                throw new IOException("Expected a relative source path: " + relative);
+            foreach (string part in relative.Split(Separators))
+                if (part == ".." || part == "." || part.Length == 0)
+                    throw new IOException("Invalid relative source path: " + relative);
+
+            string path = Path.GetFullPath(Path.Combine(boundary, relative));
+            if (!path.StartsWith(boundary + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Source path escaped its permitted directory: " + relative);
+            return path;
+        }
+
+        public static Record[] ReadSourceFiles(string boundary, string[] paths, SHA256 algorithm)
+        {
+            string root = NormalizeBoundary(boundary);
+            var records = new Record[paths.Length];
+            for (int i = 0; i < paths.Length; i++)
+            {
+                string relative = paths[i];
+                string path = ResolveChildPath(root, relative);
+                FileAttributes? attributes = CheckAttributes(root, path);
+                if (attributes.HasValue && (attributes.Value & FileAttributes.Directory) != 0)
+                    throw new IOException("Git submodules/directories are not supported as source files: " + relative);
+                string hash = "<DELETED>";
+                if (attributes.HasValue)
+                {
+                    using (var stream = File.OpenRead(path))
+                        hash = BitConverter.ToString(algorithm.ComputeHash(stream)).Replace("-", "");
+                }
+                records[i] = new Record { Path = relative, Exists = attributes.HasValue, SHA256 = hash };
+            }
+            return records;
         }
     }
 }
+'@
+}
+
+function Assert-LocalCandidateNoReparse([string]$Boundary, [string]$Path) {
+    Initialize-LocalCandidateFileReader
+    [Serve100.Tools.LocalCandidateFileReader]::AssertNoReparse($Boundary, $Path)
+}
 
 function Get-LocalCandidateChildPath([string]$Boundary, [string]$Relative) {
-    if ([string]::IsNullOrWhiteSpace($Relative) -or [IO.Path]::IsPathRooted($Relative)) {
-        throw ('Expected a relative source path: ' + $Relative)
-    }
-    $parts = $Relative.Replace('\', '/').Split('/')
-    foreach ($part in $parts) {
-        if ($part -eq '..' -or $part -eq '.' -or $part -eq '') { throw ('Invalid relative source path: ' + $Relative) }
-    }
-    $base = [IO.Path]::GetFullPath($Boundary).TrimEnd('\', '/')
-    $absolute = [IO.Path]::GetFullPath([IO.Path]::Combine($base, $Relative))
-    if (!$absolute.StartsWith($base + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-        throw ('Source path escaped its permitted directory: ' + $Relative)
-    }
-    Assert-LocalCandidateNoReparse $base $absolute
-    return $absolute
+    Initialize-LocalCandidateFileReader
+    return [Serve100.Tools.LocalCandidateFileReader]::GetChildPath($Boundary, $Relative)
 }
 
 function Test-LocalCandidateSourcePath([string]$Relative) {
@@ -119,10 +195,17 @@ function Test-LocalCandidateSourcePath([string]$Relative) {
 }
 
 function Get-LocalCandidateFileHash([string]$Path) {
-    $algorithm = [Security.Cryptography.SHA256]::Create()
-    $stream = [IO.File]::OpenRead($Path)
-    try { return [BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '') }
-    finally { $stream.Dispose(); $algorithm.Dispose() }
+    $algorithm = New-LocalCandidateSha256
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        try { return [BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '') }
+        finally { $stream.Dispose() }
+    } finally { $algorithm.Dispose() }
+}
+
+function New-LocalCandidateSha256 {
+    if ($PSVersionTable.PSEdition -eq 'Desktop') { return [Security.Cryptography.SHA256CryptoServiceProvider]::new() }
+    return [Security.Cryptography.SHA256]::Create()
 }
 
 function Get-LocalCandidateManifestDigest($Records) {
@@ -139,11 +222,12 @@ function Get-LocalCandidateSourceState([string]$Repository, [string[]]$Scope = @
     $repositoryPath = [IO.Path]::GetFullPath($Repository).TrimEnd('\', '/')
     if (![IO.Directory]::Exists($repositoryPath)) { throw ('Repository does not exist: ' + $repositoryPath) }
     Assert-LocalCandidateNoReparse $repositoryPath $repositoryPath
-    $gitRoot = (Invoke-LocalCandidateGit $repositoryPath @('rev-parse', '--show-toplevel')).TrimEnd("`r", "`n")
+    $identity = (Invoke-LocalCandidateGit $repositoryPath @('rev-parse', '--show-toplevel', '--verify', 'HEAD')).TrimEnd("`r", "`n") -split '\r?\n'
+    $gitRoot = $identity[0]
     if (![string]::Equals([IO.Path]::GetFullPath($gitRoot).TrimEnd('\', '/'), $repositoryPath, [StringComparison]::OrdinalIgnoreCase)) {
         throw 'The build Root must be the exact Git repository root, not a directory inside another checkout.'
     }
-    $commit = (Invoke-LocalCandidateGit $repositoryPath @('rev-parse', '--verify', 'HEAD')).TrimEnd("`r", "`n")
+    $commit = $identity[1]
     if ($commit -notmatch '^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$') { throw 'A committed Git HEAD is required for the detached candidate.' }
     $text = Invoke-LocalCandidateGit $repositoryPath (@('ls-files', '--cached', '--others', '--exclude-standard', '-z', '--') + $Scope)
     $names = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
@@ -153,16 +237,11 @@ function Get-LocalCandidateSourceState([string]$Repository, [string[]]$Scope = @
     }
     [string[]]$paths = @($names)
     [Array]::Sort($paths, [StringComparer]::Ordinal)
-    $records = New-Object 'Collections.Generic.List[object]'
-    foreach ($relative in $paths) {
-        $path = Get-LocalCandidateChildPath $repositoryPath $relative
-        if ([IO.Directory]::Exists($path)) { throw ('Git submodules/directories are not supported as source files: ' + $relative) }
-        $exists = [IO.File]::Exists($path)
-        $sha = if ($exists) { Get-LocalCandidateFileHash $path } else { '<DELETED>' }
-        $records.Add([pscustomobject]@{ Path = $relative; Exists = $exists; SHA256 = $sha })
-    }
-    $digest = Get-LocalCandidateManifestDigest $records.ToArray()
-    return [pscustomobject]@{ Root = $repositoryPath; SourceCommit = $commit; SourceDigest = $digest; Files = @($records.ToArray()) }
+    $algorithm = New-LocalCandidateSha256
+    try { $records = [Serve100.Tools.LocalCandidateFileReader]::ReadSourceFiles($repositoryPath, $paths, $algorithm) }
+    finally { $algorithm.Dispose() }
+    $digest = Get-LocalCandidateManifestDigest $records
+    return [pscustomobject]@{ Root = $repositoryPath; SourceCommit = $commit; SourceDigest = $digest; Files = $records }
 }
 
 # The deployment snapshot remains repository-wide. Only the server build cache
@@ -193,7 +272,7 @@ function Get-LocalServerBuildDigest([string]$Repository, $SourceState=$null) {
     return Get-LocalCandidateManifestDigest $records
 }
 function Get-LocalServerArtifacts([string]$Repository) {
-    $directory=Join-Path $Repository 'Server/artifacts/bin/Serve100.Host/release'
+    $directory=Get-LocalCandidateChildPath $Repository 'Server/artifacts/bin/Serve100.Host/release'
     if(![IO.File]::Exists((Join-Path $directory 'Serve100.Host.dll'))){return @()}
     return @(Get-ChildItem -LiteralPath $directory -File -Recurse | Sort-Object FullName | ForEach-Object {
         Assert-LocalCandidateNoReparse $directory $_.FullName

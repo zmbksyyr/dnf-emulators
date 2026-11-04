@@ -243,7 +243,7 @@ function Get-RunInputsDigest {
     $client=Resolve-StartupPath ([string](Get-RuntimeValue $next 'Gameplay' 'ClientDirectory')) $next
     if($client){$paths+=(Join-Path $client 'Script.pvf')}
     $records=@($paths | Sort-Object -Unique | ForEach-Object {
-        [pscustomobject]@{Path=$_;SHA256=$(if([IO.File]::Exists($_)){(Get-FileHash -LiteralPath $_).Hash}else{'<MISSING>'})}
+        [pscustomobject]@{Path=$_;SHA256=$(if([IO.File]::Exists($_)){(Get-LocalCandidateFileHash $_)}else{'<MISSING>'})}
     })
     $environment=@(Get-ChildItem Env: | Where-Object {$_.Name -like 'SERVE100_NEXT_*'} | Sort-Object Name | ForEach-Object {[ordered]@{Name=$_.Name;Value=$_.Value}})
     $bytes=[Text.Encoding]::UTF8.GetBytes(([ordered]@{Files=$records;Environment=$environment}|ConvertTo-Json -Depth 8 -Compress))

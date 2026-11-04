@@ -22,9 +22,8 @@ public sealed partial class LocalCommerceCatalog
     }
     public LocalEquipmentRepairDefinition? FindRepair(uint template)
     {Ready();return _repairItems.GetValueOrDefault(template);}
-    private void PrepareEquipmentRepair(uint id,string path,string text)
+    private LocalEquipmentRepairDefinition? ParseEquipmentRepair(uint id,string path,string text)
     {
-        if(_repairItems.ContainsKey(id))return;
         try
         {
             var fields=new GiftResourceScript(text).Fields;
@@ -36,14 +35,14 @@ public sealed partial class LocalCommerceCatalog
             string priceText=Unique("repair price"),gradeText=Unique("grade"),durabilityText=Unique("durability");
             if(!int.TryParse(priceText,NumberStyles.None,CultureInfo.InvariantCulture,out int price)
                 || !int.TryParse(gradeText,NumberStyles.None,CultureInfo.InvariantCulture,out int grade)
-                || !ushort.TryParse(durabilityText,NumberStyles.None,CultureInfo.InvariantCulture,out ushort durability))return;
+                || !ushort.TryParse(durabilityText,NumberStyles.None,CultureInfo.InvariantCulture,out ushort durability))return null;
             if(!_repairRatePrepared)
             {
                 var rates=new GiftResourceScript(_resources.Text("equipment/pricetable.tbl")).Fields.Where(field=>field.Name=="repair cost").ToArray();
                 if(rates.Length==1 && float.TryParse(rates[0].Value.Trim(),NumberStyles.Float,CultureInfo.InvariantCulture,out float parsed))_repairRate=parsed;
                 _repairRatePrepared=true;
             }
-            if(_repairRate is not {} rate)return;
+            if(_repairRate is not {} rate)return null;
             if(!_craftedRepairPrepared)
             {
                 bool UnitRates(string path)
@@ -57,9 +56,9 @@ public sealed partial class LocalCommerceCatalog
             }
             var definition=new LocalEquipmentRepairDefinition(id,_resources.Hash(path),grade,price,durability,rate){SupportsCrafted=_craftedRepair};
             _=LocalEquipmentRepairRules.Cost(definition,0);
-            _repairItems.Add(id,definition);
+            return definition;
         }
-        catch(InvalidDataException){/* Unsupported repair inputs do not grant a free or guessed repair. */}
-        catch(OverflowException){/* Native signed cost arithmetic must not overflow. */}
+        catch(InvalidDataException){return null;}
+        catch(OverflowException){return null;}
     }
 }

@@ -82,13 +82,21 @@ Write-Output ('Synthetic compilation: ' + $Mode)
     Assert-Fixture (!(Test-LocalServerBuildReusable $fixture $receipt)) 'Later server source must invalidate reuse'
     Write-Fixture 'Server/src/example.cs' 'initial source'
     Assert-Fixture (Test-LocalServerBuildReusable $fixture $receipt) 'Unchanged server must reuse despite README edits'
+    $sourceFile = Join-Path $fixture 'Server/src/example.cs'
+    $sourceWriteTime = [IO.File]::GetLastWriteTimeUtc($sourceFile)
+    Write-Fixture 'Server/src/example.cs' 'changed source'
+    [IO.File]::SetLastWriteTimeUtc($sourceFile, $sourceWriteTime)
+    Assert-Fixture (!(Test-LocalServerBuildReusable $fixture $receipt)) 'Changed source with the original size and timestamp was reused'
+    Write-Fixture 'Server/src/example.cs' 'initial source'
     Write-Fixture 'ClientTools/LauncherUI/Program.cs' 'unrelated launcher edit'
     Assert-Fixture (Test-LocalServerBuildReusable $fixture $receipt) 'Launcher-only edit invalidated server cache'
     Write-Fixture 'Directory.Build.props' '<Project />'
     Assert-Fixture (!(Test-LocalServerBuildReusable $fixture $receipt)) 'Build configuration edit did not invalidate cache'
     [IO.File]::Delete((Join-Path $fixture 'Directory.Build.props'))
-    [IO.File]::WriteAllText($hostFile,'corrupt artifact')
-    Assert-Fixture (!(Test-LocalServerBuildReusable $fixture $receipt)) 'Corrupt artifact was reused'
+    $hostWriteTime = [IO.File]::GetLastWriteTimeUtc($hostFile)
+    [IO.File]::WriteAllText($hostFile,'corrupt source')
+    [IO.File]::SetLastWriteTimeUtc($hostFile, $hostWriteTime)
+    Assert-Fixture (!(Test-LocalServerBuildReusable $fixture $receipt)) 'Changed artifact with the original size and timestamp was reused'
     [IO.File]::WriteAllText($hostFile,'initial source')
     $extraArtifact=Join-Path (Split-Path -Parent $hostFile) 'unexpected.dll'
     [IO.File]::WriteAllText($extraArtifact,'unexpected')

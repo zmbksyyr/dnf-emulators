@@ -2,6 +2,7 @@
 param([string]$Root='')
 $ErrorActionPreference='Stop'
 if(!$Root){$Root=Split-Path -Parent $PSScriptRoot}
+. (Join-Path $Root 'Tool/Build-LocalCandidate.ps1') -Root $Root
 $source=[IO.File]::ReadAllText((Join-Path $Root 'Tool/Local-Run.ps1'))
 $ast=[Management.Automation.Language.Parser]::ParseInput($source,[ref]$null,[ref]$null)
 foreach($name in @('Same-Path','Get-ReusableReadyServer','Get-RunInputsDigest')){
