@@ -143,6 +143,7 @@ $diagnostics=[Security.SecurityElement]::Escape((Join-Path $Root 'ClientTools/La
 $code=@'
 using S9A1.LauncherUI;
 using System.Diagnostics;
+if(args.Length==2 && args[0]=="--background") {File.WriteAllText(args[1],Environment.ProcessId.ToString());Thread.Sleep(45000);return;}
 var root=Path.Combine(AppContext.BaseDirectory,"source 中文 space");Directory.CreateDirectory(Path.Combine(root,"Tool"));
 File.WriteAllText(Path.Combine(root,"Tool","Local-Run.ps1"),"synthetic");
 void Assert(bool value){if(!value)throw new Exception("Command handoff assertion failed");}
@@ -199,6 +200,7 @@ File.Delete(Path.Combine(root,"Tool","Local-Run.ps1"));File.WriteAllText(Path.Co
 Assert(LauncherClientContext.ServerRoot(root)==root);
 bool rejected=false;try{options.CreateCommand(root,"client",syncOrigin:true);}catch(InvalidOperationException){rejected=true;}Assert(rejected);
 var release=options.CreateCommand(root,"client");Assert(Value(release,"-File")==Path.Combine(root,"Start-Game.ps1"));
+Assert(Value(options.CreateCommand(root,"client",progressFile:progressPath),"-ProgressFile")==progressPath);
 Assert(!release.ArgumentList.Contains("-Mode") && !release.ArgumentList.Contains("-NoCapture") && !release.ArgumentList.Contains("-StoppedDataBackup"));
 var releaseConfig=Path.Combine(root,"config");Directory.CreateDirectory(releaseConfig);
 File.WriteAllText(Path.Combine(releaseConfig,"client.local.json"),"""{"ClientDirectory":"release selected client"}""");
@@ -221,9 +223,32 @@ foreach(var fixture in new[]{("Write-Output '标准输出中文'; [Console]::Err
     foreach(var argument in new[]{"-NoProfile","-ExecutionPolicy","Bypass","-File",script})command.ArgumentList.Add(argument);
     using var child=Process.Start(LauncherDiagnostics.Capture(command,log))!;
     if(!child.WaitForExit(30000)){child.Kill(true);child.WaitForExit();throw new Exception("Synthetic log capture timed out");}
-    var captured=File.ReadAllText(log);
-    Assert(child.ExitCode==fixture.Item2 && captured.Contains("启动脚本退出码："+fixture.Item2));
+    var receipt=File.ReadAllText(log);
+    var captured=File.ReadAllText(log+".stdout.log")+File.ReadAllText(log+".stderr.log");
+    Assert(child.ExitCode==fixture.Item2 && receipt.Contains("启动脚本退出码："+fixture.Item2));
     Assert(fixture.Item2==7 ? captured.Contains("标准输出中文")&&captured.Contains("标准错误中文") : captured.Contains(fixture.Item1.StartsWith("throw")?"异常详情中文":"ParserError"));
+}
+// A living descendant inherits output handles. The UI must finish when the
+// script exits, without waiting for that descendant to close its output.
+string Ps(string value)=>"'"+value.Replace("'","''")+"'";
+var marker=Path.Combine(client,"background.pid");var detach=Path.Combine(client,"detach.ps1");var detachedLog=Path.Combine(client,"detached.log");
+File.WriteAllText(detach,"param([string]$Marker,[switch]$Verify)\nif(!$Verify){throw 'switch lost'}; $p=[Diagnostics.ProcessStartInfo]::new("+Ps(Environment.ProcessPath!)+",('--background '+[char]34+$Marker+[char]34));$p.UseShellExecute=$false;$p.CreateNoWindow=$true;[void][Diagnostics.Process]::Start($p);Write-Output 'parent complete'",new System.Text.UTF8Encoding(true));
+var detachedStart=new ProcessStartInfo(release.FileName){UseShellExecute=false,WorkingDirectory=client};
+foreach(var argument in new[]{"-NoProfile","-File",detach,"-Marker",marker,"-Verify"})detachedStart.ArgumentList.Add(argument);
+using(var wrapper=Process.Start(LauncherDiagnostics.Capture(detachedStart,detachedLog))!)
+{
+    try
+    {
+        Assert(wrapper.WaitForExit(20000));Assert(wrapper.ExitCode==0);
+        for(int wait=0;wait<100&&!File.Exists(marker);wait++)Thread.Sleep(50);
+        using var background=Process.GetProcessById(int.Parse(File.ReadAllText(marker)));
+        Assert(!background.HasExited && File.ReadAllText(detachedLog).Contains("启动脚本退出码：0"));
+    }
+    finally
+    {
+        if(!wrapper.HasExited){wrapper.Kill(true);wrapper.WaitForExit();}
+        if(File.Exists(marker)){using var background=Process.GetProcessById(int.Parse(File.ReadAllText(marker)));if(!background.HasExited && background.MainModule!.FileName==Environment.ProcessPath){background.Kill();background.WaitForExit();}}
+    }
 }
 foreach(var bad in new[]{new[]{"--source-mode","Stop"},new[]{"--ready-timeout-seconds","0"},new[]{"--client-directory"}}){bool failed=false;try{LauncherStartup.Parse(bad);}catch(ArgumentException){failed=true;}Assert(failed);}
 Console.WriteLine("PASS production UI source/Release handoff, Git sync mode, configured GM paths, bounds and nonrecursive startup");

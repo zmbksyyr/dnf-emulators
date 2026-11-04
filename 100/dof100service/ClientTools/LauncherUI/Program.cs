@@ -40,6 +40,7 @@ internal sealed partial class LauncherForm : Form
     private bool remember = true;
     private bool multiClient;
     private bool busy;
+    private bool downloadingUpdate;
     private bool gameRunning;
     private string currentPanel = "";
     private string stage = "本地单机模式已就绪";
@@ -265,7 +266,7 @@ internal sealed partial class LauncherForm : Form
         {
             lastOperationLog = LauncherDiagnostics.CreateLog(root, "启动游戏");
             string logPath = lastOperationLog;
-            var start = startup.CreateCommand(root, client, syncOrigin, syncOrigin ? originReportPath : null, sourceMode && !syncOrigin ? BeginRunProgress() : null);
+            var start = startup.CreateCommand(root, client, syncOrigin, syncOrigin ? originReportPath : null, !syncOrigin ? BeginRunProgress() : null);
             var process = Process.Start(LauncherDiagnostics.Capture(start, logPath)) ?? throw new InvalidOperationException("无法启动 S7 启动脚本。");
             launchProcess = process;
             gameRunning = true;
@@ -281,7 +282,7 @@ internal sealed partial class LauncherForm : Form
                         BeginInvoke(() =>
                         {
                             if (syncOrigin) FinishOriginMonitor(exitCode);
-                            gameRunning = false;
+                            gameRunning = !sourceMode && LauncherServerControl.IsGameRunning(root, client);
                             busy = false;
                             syncingOrigin = false;
                             stage = exitCode == 0 ? (syncOrigin ? "同步、编译及游戏启动完成；新版登录器下次打开生效" : "游戏启动完成") : syncOrigin ? "同步或启动失败，请查看 Work/OriginSync 中的记录" : "游戏启动失败，请查看本地启动日志";
@@ -516,7 +517,7 @@ internal sealed partial class LauncherForm : Form
         var temp = Path.Combine(Path.GetTempPath(), "S9A1", "updates", Guid.NewGuid().ToString("N") + ".zip");
         try
         {
-            busy = true; update.Status = "正在下载更新…"; update.CanCancel = true; SendState(); SendPanelState(); Directory.CreateDirectory(Path.GetDirectoryName(temp)!);
+            busy = downloadingUpdate = true; update.Status = "正在下载更新…"; update.CanCancel = true; SendState(); SendPanelState(); Directory.CreateDirectory(Path.GetDirectoryName(temp)!);
             using var response = await http.GetAsync(update.PackageUrl, HttpCompletionOption.ResponseHeadersRead, token); response.EnsureSuccessStatusCode();
             var total = response.Content.Headers.ContentLength; await using var input = await response.Content.ReadAsStreamAsync(token); var buffer = new byte[128 * 1024]; long read = 0; int count;
             await using (var output = File.Create(temp))
@@ -529,7 +530,7 @@ internal sealed partial class LauncherForm : Form
         }
         catch (OperationCanceledException) { update.Status = "已取消下载"; if (File.Exists(temp)) File.Delete(temp); }
         catch (Exception ex) { update.Status = "下载失败"; update.Notes = ex.Message; if (File.Exists(temp)) File.Delete(temp); }
-        finally { busy = false; update.CanCancel = false; updateCancellation?.Dispose(); updateCancellation = null; SendState(); SendPanelState(); }
+        finally { busy = downloadingUpdate = false; update.CanCancel = false; updateCancellation?.Dispose(); updateCancellation = null; SendState(); SendPanelState(); }
     }
 
     private void InstallUpdate()
@@ -554,7 +555,7 @@ internal sealed partial class LauncherForm : Form
     private void SendState()
     {
         if (view.CoreWebView2 is null) return;
-        Send(new { type = "state", runProgress = runProgress.View, serverUp, serverChanging, canControlServer = SourceMode, preview = false, authenticated, account = "local", accountReady = authenticated, remember, hasSavedPassword = false, savedAccount = "local", client, version = "S7 LauncherUI " + CurrentVersionText, busy, game = gameRunning, multiClient, renderMode = "d3d11", maximized = WindowState == FormWindowState.Maximized, stage, updateAvailable = update.Available && update.LauncherAvailable, serverUpdateAvailable = update.ServerAvailable, updateRunning = busy && update.Available, updatePercent = update.Percent, updateVersion = update.Version, serverVersion = update.ServerVersion, gmScan, releases = Array.Empty<object>(), mods = new { } });
+        Send(new { type = "state", runProgress = runProgress.View, serverUp, serverChanging, canControlServer = SourceMode, preview = false, authenticated, account = "local", accountReady = authenticated, remember, hasSavedPassword = false, savedAccount = "local", client, version = "S7 LauncherUI " + CurrentVersionText, busy, game = gameRunning, multiClient, renderMode = "d3d11", maximized = WindowState == FormWindowState.Maximized, stage, updateAvailable = update.Available && update.LauncherAvailable, serverUpdateAvailable = update.ServerAvailable, updateRunning = downloadingUpdate, updatePercent = update.Percent, updateVersion = update.Version, serverVersion = update.ServerVersion, gmScan, releases = Array.Empty<object>(), mods = new { } });
     }
 
     private void SendPanelState()

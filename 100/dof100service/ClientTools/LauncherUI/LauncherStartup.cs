@@ -40,11 +40,11 @@ internal sealed record LauncherStartup(string Mode, string? ClientDirectory, boo
         foreach (var arg in new[] { "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", script,
             "-Root", root, "-ClientDirectory", client, "-ReadyTimeoutSeconds", ReadyTimeoutSeconds.ToString(), "-NonInteractive" })
             start.ArgumentList.Add(arg);
+        if (progressFile != null) { start.ArgumentList.Add("-ProgressFile"); start.ArgumentList.Add(progressFile); }
         if (source)
         {
             start.ArgumentList.Add("-Mode"); start.ArgumentList.Add(syncOrigin ? "BuildRun" : Mode);
             if (syncOrigin) { start.ArgumentList.Add("-SyncOrigin"); if (!string.IsNullOrEmpty(originPlan)) { start.ArgumentList.Add("-OriginPlan"); start.ArgumentList.Add(originPlan); } }
-            if (progressFile != null) { start.ArgumentList.Add("-ProgressFile"); start.ArgumentList.Add(progressFile); }
             if (!syncOrigin) start.ArgumentList.Add("-PreferExistingServer");
             if (NoCapture) start.ArgumentList.Add("-NoCapture");
             if (!string.IsNullOrWhiteSpace(StoppedDataBackup))

@@ -5,6 +5,23 @@ namespace S9A1.LauncherUI;
 
 internal static class LauncherServerControl
 {
+    internal static bool IsGameRunning(string root, string client)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(LauncherClientContext.ServerRoot(root), "runtime", "game-session.json")));
+            var receipt = doc.RootElement;
+            if (receipt.GetProperty("State").GetString() != "Watching") return false;
+            var game = receipt.GetProperty("Game");
+            string expected = Path.GetFullPath(Path.Combine(client, "DNF.exe"));
+            if (!string.Equals(Path.GetFullPath(game.GetProperty("Path").GetString()!), expected, StringComparison.OrdinalIgnoreCase)) return false;
+            using var process = Process.GetProcessById(game.GetProperty("ProcessId").GetInt32());
+            return !process.HasExited && process.StartTime.ToUniversalTime().ToFileTimeUtc() == game.GetProperty("CreatedFileTime").GetInt64()
+                && string.Equals(process.MainModule?.FileName, expected, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception error) when (error is IOException or JsonException or ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or KeyNotFoundException)
+        { return false; }
+    }
     internal static bool IsReady(string root)
     {
         try

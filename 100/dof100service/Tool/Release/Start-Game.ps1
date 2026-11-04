@@ -7,11 +7,24 @@ param(
     [switch]$NonInteractive,
     [switch]$Library,
     [string]$WatchRunId = '',
+    [string]$ProgressFile = '',
     [ValidateRange(5,900)][int]$ReadyTimeoutSeconds = 900
 )
 $ErrorActionPreference = 'Stop'
 if (!$Root) { $Root = $PSScriptRoot }
 $script:releaseEntryPath = $PSCommandPath
+$script:releaseStage='准备启动'
+$script:releasePercent=0
+$script:releaseStartupTimer=$null
+
+function Set-ReleaseProgress([int]$Percent,[string]$Stage,[string]$Detail='',[string]$State='Running') {
+    $script:releasePercent=$Percent;$script:releaseStage=$Stage
+    if(!$ProgressFile){return}
+    $elapsed=$null
+    if($script:releaseStartupTimer){$elapsed=[Math]::Round($script:releaseStartupTimer.Elapsed.TotalSeconds,2)}
+    try { Save-ReleaseJson $ProgressFile @{Schema=1;Percent=$Percent;Stage=$Stage;Detail=$Detail;State=$State;BuildReused=$true;StartupSeconds=$elapsed} }
+    catch { Write-Warning ('进度写入失败：'+$_.Exception.Message) }
+}
 
 function Open-ReleaseStartLease([string]$PackageRoot) {
     # Delete through the owning handle, without an unlock/delete race with the next launch.
@@ -339,6 +352,7 @@ function Invoke-ReleaseStart {
     $lease = $null
     $server = $null
     try {
+        Set-ReleaseProgress 5 '检查发布包及客户端' '使用已编译的 Release，无需重新编译。'
         try { $lease = Open-ReleaseStartLease $packageRoot }
         catch { throw '本发布包的启动操作正在进行，请勿重复点击。' }
         $clientConfig = Join-Path $packageRoot 'config/client.local.json'
@@ -362,6 +376,7 @@ function Invoke-ReleaseStart {
             client=@{directory=$client;initialGamePort=0;localGmCommands=$false;nativePartyNotices=$false}
         }
         $arguments = @('--client-dir',$client,'--delegate-launcher',$launcher,'--project',$bridge,'--server-verified')
+        Set-ReleaseProgress 15 '校验客户端资源' '正在检查客户端与配套启动工具。'
         & $resource @arguments --check-only
         if ($LASTEXITCODE -ne 0) { throw '客户端兼容检查失败；未保存新目录、未启动服务端，请查看 runtime/client-launch/runtime/logs。' }
         if ($plugin) {
@@ -370,7 +385,8 @@ function Invoke-ReleaseStart {
         }
         # Commit the selection only after the paired tools and matching client pass validation.
         Save-ReleaseJson $clientConfig @{Schema=1;ClientDirectory=$client}
-        if ($CheckOnly) { Write-Host '检查通过，客户端目录已保存；未启动游戏或服务端。'; return }
+        if ($CheckOnly) { Set-ReleaseProgress 100 '客户端检查完成' '' 'Complete'; Write-Host '检查通过，客户端目录已保存；未启动游戏或服务端。'; return }
+        Set-ReleaseProgress 30 '关闭旧会话并检查端口' '等待已确认归属的旧服务端保存退出。'
         Stop-ReleaseClient $client
         $local = Join-Path $packageRoot 'config/local.json'
         if (![IO.File]::Exists($local)) { [IO.File]::Copy((Join-Path $packageRoot 'config/local.example.json'), $local, $false) }
@@ -381,10 +397,13 @@ function Invoke-ReleaseStart {
         $startupLogs = Join-Path $runtime ('logs/startup/' + $runId)
         [IO.Directory]::CreateDirectory($startupLogs) | Out-Null
         Write-Host ('正在启动服务端，请稍候……启动日志目录：' + $startupLogs)
+        $script:releaseStartupTimer=[Diagnostics.Stopwatch]::StartNew()
+        $cachePresent=[IO.File]::Exists((Join-Path $runtime 'cache/pvf-prepared-v1.bin'))
+        Set-ReleaseProgress 50 '初始化服务端资源' $(if($cachePresent){'正在校验并加载 PVF 缓存；百分比表示启动阶段。'}else{'本发布目录首次启动，需要构建 PVF 缓存，可能需要一两分钟；后续启动会复用。'})
         # Windows PowerShell Start-Process passes file handles to the child;
         # output continues to the files after this short-lived launcher exits.
         $server = Start-Process -FilePath (Join-Path $packageRoot 'Serve100.Host.exe') -ArgumentList ('--root ' + (Quote-ReleaseArgument $packageRoot) + ' --run-id ' + $runId + ' --bounded-console') -WorkingDirectory $packageRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $startupLogs 'server.stdout.log') -RedirectStandardError (Join-Path $startupLogs 'server.stderr.log')
-        try { $ready = Wait-ReleaseReady $packageRoot $server $runId $ReadyTimeoutSeconds }
+        try { $ready = Wait-ReleaseReady $packageRoot $server $runId $ReadyTimeoutSeconds; $script:releaseStartupTimer.Stop() }
         catch {
             $original = $_
             try {
@@ -403,6 +422,7 @@ function Invoke-ReleaseStart {
         $bridgeConfig.client | Add-Member -NotePropertyName nativeTownProfile140 -NotePropertyValue ($ready.PSObject.Properties.Name -contains 'NativeTownProfile140' -and $ready.NativeTownProfile140 -eq $true) -Force
         Save-ReleaseJson (Join-Path $bridge 'runtime/config/instance.json') $bridgeConfig
         Write-Host '服务端已就绪，正在启动游戏；如出现管理员权限提示，请允许。'
+        Set-ReleaseProgress 85 '服务端已就绪，启动游戏' '正在等待客户端兼容检查完成。'
         $start = @{FilePath=$resource;ArgumentList=(($arguments | ForEach-Object { Quote-ReleaseArgument $_ }) -join ' ');WorkingDirectory=$client;WindowStyle='Hidden';PassThru=$true}
         $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
         if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { $start.Verb = 'RunAs' }
@@ -421,9 +441,11 @@ function Invoke-ReleaseStart {
         } finally { $clientProcess.Dispose() }
         $resourceLog = Join-Path $bridge 'runtime/logs/texture-path-latest.log'
         $game = Get-QuickTestLaunchRecords $client $resourceLog $clientStarted
+        Set-ReleaseProgress 95 '完成游戏启动交接' '正在建立退出监视并加载插件。'
         Start-ReleaseExitWatch $packageRoot $ready $game
         if ($plugin) { Invoke-QuickTestPlugin -PluginRoot $pluginRoot -ClientRoot $client -ResourceLog $resourceLog -StartedAfterUtcTicks $clientStarted }
         Write-Host '启动完成。退出游戏后将自动保存并关闭本次服务端。'
+        Set-ReleaseProgress 100 '游戏启动完成' '' 'Complete'
     } finally {
         if ($server) { $server.Dispose() }
         if ($lease) { $lease.Dispose() }
@@ -435,5 +457,5 @@ if (!$Library) {
         else { Invoke-ReleaseStart }
         exit 0
     }
-    catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
+    catch { Set-ReleaseProgress $script:releasePercent $script:releaseStage $_.Exception.Message 'Failed'; [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
 }

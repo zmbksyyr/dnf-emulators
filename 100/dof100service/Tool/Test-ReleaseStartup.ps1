@@ -207,12 +207,14 @@ function Invoke-QuickTestPlugin {
     Assert ([IO.File]::ReadAllText($config) -eq $before) 'Rejected compatibility check changed saved config'
     [IO.File]::Delete((Join-Path $testRoot 'fail-check'))
     [IO.File]::WriteAllText((Join-Path $testRoot 'session-read-fault'),'2')
-    & $shell -NoProfile -STA -File $entry -Root $testRoot -NonInteractive
+    & $shell -NoProfile -STA -File $entry -Root $testRoot -NonInteractive -ProgressFile (Join-Path $testRoot 'progress.json')
     Assert ($LASTEXITCODE -eq 0) 'First orchestrated startup failed'
     Assert (![IO.File]::Exists((Join-Path $testRoot 'session-read-fault'))) 'Receipt read retries did not exercise both sharing and incomplete JSON failures'
     $ready=Read-ReleaseJson (Join-Path $testRoot 'runtime/next-ready.json')
     $testServer=Get-ReleaseServer $ready $testRoot
     Assert ($null -ne $testServer) 'Current server identity was not recognized'
+    $progress=Read-ReleaseJson (Join-Path $testRoot 'progress.json')
+    Assert ($progress.State -eq 'Complete' -and $progress.Percent -eq 100 -and $progress.BuildReused -and $progress.StartupSeconds -ge 0) 'Release progress did not finish'
     $hostOutput=Join-Path $testRoot ('runtime/logs/startup/'+$ready.RunId+'/server.stdout.log')
     [IO.File]::WriteAllText((Join-Path $testRoot 'emit-log'),'emit after launcher exit')
     $logDeadline=[DateTime]::UtcNow.AddSeconds(3)
@@ -248,7 +250,7 @@ function Invoke-QuickTestPlugin {
     $bad=$ready|Select-Object *;$bad.StartedUtcTicks=1
     Assert ($null -eq (Get-ReleaseServer $bad $testRoot)) 'Stale PID creation time accepted'
     [IO.File]::WriteAllText((Join-Path $testRoot 'gm-off'),'off')
-    & $shell -NoProfile -STA -File $entry -Root $testRoot -NonInteractive
+    & $shell -NoProfile -STA -File $entry -Root $testRoot -NonInteractive -ProgressFile (Join-Path $testRoot 'progress.json')
     Assert ($LASTEXITCODE -eq 0) 'Repeated orchestrated startup failed'
     Assert ((Read-ReleaseJson (Join-Path $testRoot 'runtime/client-launch/runtime/config/instance.json')).client.localGmCommands -eq $false) 'Disabled GM bridge was enabled'
     Assert ((Read-ReleaseJson (Join-Path $testRoot 'runtime/client-launch/runtime/config/instance.json')).client.nativePartyNotices -eq $true) 'Restart lost the native party bridge'
@@ -280,7 +282,7 @@ function Invoke-QuickTestPlugin {
         Assert ((Read-ReleaseJson $sessionPath).GameExit.Hex -eq '00000000') 'Game exit code hexadecimal value was not retained'
         Assert (![IO.File]::Exists((Join-Path $testRoot 'runtime/game-start.lock'))) 'Game exit left the startup lock file'
     } finally { $watcher.Dispose();$testServer.Dispose();$testServer=$null }
-    & $shell -NoProfile -STA -File $entry -Root $testRoot -NonInteractive
+    & $shell -NoProfile -STA -File $entry -Root $testRoot -NonInteractive -ProgressFile (Join-Path $testRoot 'progress.json')
     Assert ($LASTEXITCODE -eq 0) 'Startup after normal game exit failed'
     $ready=Read-ReleaseJson (Join-Path $testRoot 'runtime/next-ready.json')
     function Get-ReleasePortOwners { [pscustomobject]@{OwningProcess=$PID} }
@@ -300,9 +302,11 @@ function Invoke-QuickTestPlugin {
     [IO.File]::WriteAllText((Join-Path $testRoot 'fail-server'),'fail')
     $before=[IO.File]::ReadAllText((Join-Path $testRoot 'client-launched'))
     $savedPreference=$ErrorActionPreference
-    try {$ErrorActionPreference='Continue';$failureOutput=@(& $shell -NoProfile -STA -File $entry -Root $testRoot -NonInteractive 2>&1);$failureExit=$LASTEXITCODE}
+    try {$ErrorActionPreference='Continue';$failureOutput=@(& $shell -NoProfile -STA -File $entry -Root $testRoot -NonInteractive -ProgressFile (Join-Path $testRoot 'progress.json') 2>&1);$failureExit=$LASTEXITCODE}
     finally {$ErrorActionPreference=$savedPreference}
     Assert ($failureExit -ne 0) 'Server failure reported success'
+    $progress=Read-ReleaseJson (Join-Path $testRoot 'progress.json')
+    Assert ($progress.State -eq 'Failed' -and $progress.Percent -eq 50 -and $progress.Detail -match '9') 'Release failure lost stage or detail'
     $failureText=($failureOutput|ForEach-Object{[string]$_}) -join "`n"
     Assert ($failureText.Contains('服务端启动失败') -and $failureText.Contains((Join-Path $testRoot 'runtime/logs/startup/'))) 'Early exit masked its startup error or exact log directory'
     Assert (!$failureText.Contains('null-valued expression')) 'Cleanup replaced the original startup failure'

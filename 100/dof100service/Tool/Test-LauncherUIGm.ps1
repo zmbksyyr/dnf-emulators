@@ -9,6 +9,7 @@ $links=@('GmCatalogIndex.cs','GmCommandWire.cs','LauncherClientContext.cs','Laun
 $code=@'
 using System.Text.Json;
 using S9A1.LauncherUI;
+if(args.Length==1 && args[0]=="--game-fixture"){Thread.Sleep(45000);return;}
 int checks=0;
 void Assert(bool value,string message){if(!value)throw new Exception(message);checks++;}
 var rows=new List<GmCatalogItem>{new(1,"equipment","装备","equipment/one.equ","圣耀救赎太刀"),new(2,"equipment","装备","equipment/two.equ","太刀"),new(3,"stackable","道具","stackable/potion.stk","恢复药剂")};
@@ -56,6 +57,22 @@ using(var self=System.Diagnostics.Process.GetCurrentProcess())
     Assert(!LauncherServerControl.IsReady(serverRoot),"Stale PID identity rejected");
 }
 File.WriteAllText(ready,"{partial");Assert(!LauncherServerControl.IsReady(serverRoot),"Partial ready file is not ready");
+string fakeGame=Path.Combine(AppContext.BaseDirectory,"DNF.exe");File.Copy(Environment.ProcessPath!,fakeGame,true);
+using(var game=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(fakeGame,"--game-fixture"){UseShellExecute=false,CreateNoWindow=true})!)
+{
+    string session=Path.Combine(serverRoot,"Server","runtime","game-session.json");
+    void Receipt(string state,long created,string? image=null)=>File.WriteAllText(session,JsonSerializer.Serialize(new{State=state,Game=new{ProcessId=game.Id,CreatedFileTime=created,Path=image??fakeGame}}));
+    try
+    {
+        long created=game.StartTime.ToUniversalTime().ToFileTimeUtc();
+        Receipt("Watching",created);Assert(LauncherServerControl.IsGameRunning(serverRoot,AppContext.BaseDirectory),"Live matching game receipt");
+        Receipt("Starting",created);Assert(!LauncherServerControl.IsGameRunning(serverRoot,AppContext.BaseDirectory),"Incomplete handoff not completed");
+        Receipt("Watching",1);Assert(!LauncherServerControl.IsGameRunning(serverRoot,AppContext.BaseDirectory),"Reused game PID rejected");
+        Receipt("Watching",created,Path.Combine(serverRoot,"DNF.exe"));Assert(!LauncherServerControl.IsGameRunning(serverRoot,AppContext.BaseDirectory),"Foreign client rejected");
+        Receipt("Watching",created);game.Kill();game.WaitForExit();Assert(!LauncherServerControl.IsGameRunning(serverRoot,AppContext.BaseDirectory),"Exited game cleared");
+    }
+    finally {if(!game.HasExited){game.Kill();game.WaitForExit();}}
+}
 Console.WriteLine($"PASS {checks} GM search and wire checks; no UI launched");
 if(args.Length > 0)
 {

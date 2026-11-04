@@ -59,7 +59,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $taskRoot 'ClientTools/QuickTest-Plugin.ps1') -Destination (Join-Path $taskOutput 'ClientTools/QuickTest-Plugin.ps1')
     Copy-Item -LiteralPath (Join-Path $taskRoot 'Tool/Release/Start-Game.ps1') -Destination $taskOutput
     Copy-Item -LiteralPath (Join-Path $taskRoot 'Tool/Release/Start-Game.bat') -Destination (Join-Path $taskOutput '一键启动.bat')
-    [IO.File]::WriteAllText((Join-Path $taskOutput '启动登录器.bat'),("@echo off`r`nsetlocal`r`nstart `"`" `"%~dp0LauncherUI\S9A1LauncherUI.exe`" --root `"%~dp0.`"`r`nexit /b 0`r`n"),[Text.UTF8Encoding]::new($true))
+    [IO.File]::WriteAllText((Join-Path $taskOutput '!启动登录器.bat'),("@echo off`r`nsetlocal`r`nstart `"`" `"%~dp0LauncherUI\S9A1LauncherUI.exe`" --root `"%~dp0.`"`r`nexit /b 0`r`n"),[Text.UTF8Encoding]::new($true))
     Copy-Item -LiteralPath (Join-Path $taskRoot 'Docs/PublishedReadme.md') -Destination (Join-Path $taskOutput 'README.md')
     Copy-Item -LiteralPath (Join-Path $taskRoot 'LICENSE_STATUS.md') -Destination $taskOutput
     [IO.Directory]::CreateDirectory((Join-Path $taskOutput 'Licenses'))|Out-Null

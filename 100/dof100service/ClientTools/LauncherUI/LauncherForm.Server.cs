@@ -10,8 +10,11 @@ internal sealed partial class LauncherForm
     private void RefreshServerStatus()
     {
         bool actual = LauncherServerControl.IsReady(root);
+        bool game = !SourceMode && LauncherServerControl.IsGameRunning(root, client);
+        bool gameChanged = !busy && gameRunning != game;
+        if (!busy) gameRunning = game;
         if (runProgress.Active) { runProgress.Poll(); SendState(); }
-        if (actual == serverUp) return;
+        if (actual == serverUp && !gameChanged) return;
         serverUp = actual; SendState(); SendPanelState();
     }
     private string BeginRunProgress()
