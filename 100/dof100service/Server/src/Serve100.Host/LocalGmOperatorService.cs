@@ -64,6 +64,19 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
     }
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        var pipe = RunPipeAsync(lifetime.Token);
+        var mail = PumpMailAsync(lifetime.Token);
+        try { await await Task.WhenAny(pipe, mail); }
+        finally
+        {
+            await lifetime.CancelAsync();
+            try { await Task.WhenAll(pipe, mail); }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        }
+    }
+    private async Task RunPipeAsync(CancellationToken stoppingToken)
+    {
         if(!OperatingSystem.IsWindows()){log.LogWarning("Operator CERA pipe is supported only on Windows");return;}
         string name=PipeName(root);
         log.LogInformation("OperatorCeraPipeReady {PipeName} Access=CurrentWindowsUser GMPolicyRequired=true",name);

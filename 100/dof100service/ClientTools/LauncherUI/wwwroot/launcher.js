@@ -117,11 +117,15 @@
     document.querySelectorAll('[data-slide]').forEach(b => { b.classList.toggle('selected', Number(b.dataset.slide) === slide); b.setAttribute('aria-pressed', String(Number(b.dataset.slide) === slide)); });
   }
   function render() {
-    $('profile-account').textContent = 'S7 · 希望之光';
+    $('profile-account').textContent = 'S7 · 黎明之光';
     const clientMenuPath = $('client-menu-path');
     if (clientMenuPath) clientMenuPath.textContent = state.client || '未选择目录';
     $('saved-account').textContent = state.hasSavedPassword ? state.savedAccount : '暂无保存的账号';
     $('saved-hint').textContent = state.hasSavedPassword ? '使用此设备上保存的登录凭据' : '登录时勾选记住密码，下次即可快捷登录';
+    $('server-status-text').textContent = state.serverChanging ? '服务端操作中…' : state.serverUp ? '本地服务端已就绪' : '本地服务端未启动';
+    $('server-status-dot').classList.toggle('ready', !!state.serverUp);
+    $('server-start').disabled = !!state.busy || !!state.serverUp || !state.canControlServer;
+    $('server-stop').disabled = !!state.busy || !state.serverUp || !state.canControlServer;
     $('operation-status').textContent = state.stage || '准备好开始新的冒险';
     $('operation-status').title = state.stage || '';
     $('operation-status').hidden = !state.busy;
@@ -192,6 +196,7 @@
     const action = button.dataset.action;
     if (action === 'help') { news.openGuide(); return; }
     if (action === 'sync-open') { desktop.closeMenu(); panels.open('about'); return; }
+    if (action === 'server-start' || action === 'server-stop') { send(action); return; }
     if (action === 'gm-open') { desktop.closeMenu(); panels.open('gm'); return; }
     if (action === 'previous' || action === 'next') { showSlide(slide + (action === 'next' ? 1 : -1)); return; }
     if (action === 'logout') { state.accountReady = true; page('home'); }

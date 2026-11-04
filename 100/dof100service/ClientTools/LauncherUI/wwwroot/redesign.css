@@ -383,3 +383,14 @@ body { font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif; overflow: hidd
 .origin-commit summary { cursor: pointer; font: 13px/1.6 sans-serif; overflow-wrap: anywhere; }
 .origin-commit pre { white-space: pre-wrap; overflow-wrap: anywhere; color: #b9c7dc; font: 12px/1.6 sans-serif; margin: 8px 0; }
 #origin-incoming > summary, #origin-outgoing > summary { cursor: pointer; font-size: 13px; margin-top: 12px; }
+
+/* Readable, live local-server controls. */
+#navigation-rail .rail-bottom{display:flex;flex-direction:column;align-items:stretch;gap:10px;padding:14px 12px}
+.rail-server-state{display:flex;align-items:center;gap:8px}
+#navigation-rail .rail-status-text{font-size:14px;line-height:1.5;color:#e6e9f2;font-weight:500}
+#server-status-dot{background:#9ca3af;box-shadow:none;flex-shrink:0}
+#server-status-dot.ready{background:#9ed6b5;box-shadow:0 0 9px #9ed6b577}
+.rail-server-actions{display:flex;gap:6px}
+.rail-server-actions button{flex:1;padding:8px 3px;border:1px solid #ffffff30;border-radius:7px;background:#ffffff0b;color:#e6e9f2;font-family:inherit;font-size:12px;cursor:pointer}
+.rail-server-actions button:disabled{opacity:.4;cursor:default}
+#stage.rail-collapsed .rail-server-actions{display:none}

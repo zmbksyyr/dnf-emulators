@@ -27,15 +27,19 @@ dotnet publish .\ClientTools\LauncherUI\LauncherUI.csproj -c Release -r win-x64 
 
 发布后运行 `Work\LauncherUI\S9A1LauncherUI.exe`。发布目录的上级目录需要包含 S9A1 发布包的 `Serve100.Host.exe`、`Start-Game.ps1`、`ClientTools` 和 `Server`；源码运行时用 `--root` 指定仓库根目录。
 
+## 服务端开关与状态
+
+登录器名称统一为“黎明之光”。左下角以 14px 显示服务端实际状态，核对就绪记录对应的进程 ID、启动时间及本项目 Host 路径；失效的旧就绪文件不再显示绿色就绪。源码版提供“开启服务端 / 关闭服务端”，复用 `Tool/Local-Run.ps1 -ServerOnly -NonInteractive -NoCapture` 的准备、构建、归属检查和关闭流程，不启动客户端；发布包没有该源码入口时不开放这两个按钮。关闭操作会使正在连接该服务端的游戏断线，按现有关闭流程等待保存。
+
 ## GM 工具与客户端目录
 
 左侧导航固定提供“GM 工具”和“在线同步”，不再显示空的悬浮工具箱。GM 页面显示当前客户端目录；登录器启动时自动加载已选客户端的名称索引，打开 GM 页面时刷新角色列表，也可更换目录或重新解析。目录优先级为显式启动参数、项目运行配置（含环境变量覆盖）、登录器保存的目录。源码模式只将本项目的 `Server` 目录交给索引器，索引输出按项目隔离；切换客户端时清除旧目录的搜索结果和角色列表。
 
 支持物品名称的部分匹配、空格分隔的多个关键词，以及 ID / 路径搜索；结果显示名称、ID、类别和资源路径，完整匹配优先。超过 200 项显示总数并提示缩小范围。名称目录保存在 `%LOCALAPPDATA%/S9A1/LauncherUI/catalogs/<项目标识>/item-index.json`，绑定 PVF 内容 SHA-256、客户端解析配置摘要及解析器版本；每次加载核对内容，匹配则复用，变更或损坏则原子重建。内存字符索引按候选集合搜索，切换客户端时替换；没有名称的条目仍可按 ID / 路径查找。每个项目保留一份当前索引；上限为 60 万条、64 Mi 字符和 256 MiB 文件，单项名称最多 4096 字符，超限明确拒绝或将异常名称保留为无名项。索引是可删除重建的资源投影，不包含玩家存档。
 
-角色列表只读服务端实际配置的数据库，不扫描备份库。选定角色须在线且在城镇，账号须有 GM 权限；发放走服务端既有角色队列和邮件事务。成功提示包含目标角色、物品、数量和邮件号，确认永久收据后才报告成功；本次登录器会话中结果未确认的邮件必须用原参数重试，复用同一操作编号。角色重选、新建后重新打开 GM 页面刷新列表。装备数量为 1，道具数量遵守 PVF 堆叠上限；不支持的特殊实例由服务端拒绝。游戏内邮件显示和领取由用户验收。
+角色列表只读服务端实际配置的数据库，不扫描备份库。账号须有 GM 权限。角色在线且在城镇时立即投递；服务端未启动或目标角色离线时，将稳定操作编号、目标角色和发放参数写入 `Server/runtime/gm-mail-outbox`（发布包为根目录 `runtime/gm-mail-outbox`），提示“离线投递已保存”。角色上线进入城镇后自动经过现有角色队列和邮件事务投递，不在离线时直接修改玩家数据库。成功提示包含目标角色、物品、数量和邮件号，确认永久收据后才报告成功；本次登录器会话中结果未确认的邮件必须用原参数重试，复用同一操作编号。角色重选、新建后重新打开 GM 页面刷新列表。装备数量为 1，道具数量遵守 PVF 堆叠上限；不支持的特殊实例由服务端拒绝。小晶体和灵魂共 12 类共享材料在邮件领取后进入账号固定共享槽，可跨角色读取；普通武器、称号、材料、配方、徽章、符文来源及宠物消耗品沿已支持附件规则发放。时装、宠物及宠物装备仍须使用游戏内 GM 专用发放，普通邮件入口明确拒绝。游戏内邮件显示和领取由用户验收。
 
-验证：`powershell -NoProfile -File Tool/Test-LauncherUIGm.ps1`、`node Tool/Test-LauncherUIFrontend.cjs`，以及 `Tool/Commands/TEST.bat --group GmItemCatalogTests,LocalGmHostTests --case "GM name catalog" --case "GM launcher mail"`。均不启动客户端。
+验证：`powershell -NoProfile -File Tool/Test-LauncherUIGm.ps1`、`node Tool/Test-LauncherUIFrontend.cjs`，以及 `Tool/Commands/TEST.bat --group GmItemCatalogTests,LocalGmHostTests --case "GM name catalog" --case "GM launcher mail"`。均不启动客户端。实际 PVF 与共享仓库回归可用 `Tool/Commands/TEST.bat --suite full --group LocalGmHostTests,LocalGmGameTests,SharedMaterialRulesTests,SharedMaterialStorageTests,SharedMaterialSourcesTests,SharedMaterialResourceTests`，只读实际资源、使用独立测试库。
 
 ## 源码版在线同步
 

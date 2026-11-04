@@ -1,0 +1,35 @@
+using System.Diagnostics;
+using System.Text.Json;
+
+namespace S9A1.LauncherUI;
+
+internal static class LauncherServerControl
+{
+    internal static bool IsReady(string root)
+    {
+        try
+        {
+            string server = Path.GetFullPath(LauncherClientContext.ServerRoot(root));
+            using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(server, "runtime", "next-ready.json")));
+            var value = doc.RootElement;
+            string host = Path.GetFullPath(value.GetProperty("HostPath").GetString()!);
+            if (!host.StartsWith(server + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                || Path.GetFileName(host) != "Serve100.Host.dll" || !File.Exists(host)) return false;
+            using var process = Process.GetProcessById(value.GetProperty("ProcessId").GetInt32());
+            return !process.HasExited && process.StartTime.ToUniversalTime().Ticks == value.GetProperty("StartedUtcTicks").GetInt64();
+        }
+        catch (Exception error) when (error is IOException or JsonException or ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or KeyNotFoundException)
+        { return false; }
+    }
+    internal static ProcessStartInfo Command(string root, string client, bool start, int timeout)
+    {
+        string script = Path.Combine(root, "Tool", "Local-Run.ps1");
+        if (!File.Exists(script)) throw new InvalidOperationException("此版本缺少独立服务端管理入口。");
+        var result = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe"))
+        { WorkingDirectory = root, UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden };
+        foreach (string arg in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Root", root,
+            "-Mode", start ? "Start" : "Stop", "-ServerOnly", "-NonInteractive", "-NoCapture", "-ReadyTimeoutSeconds", timeout.ToString() }) result.ArgumentList.Add(arg);
+        if (!string.IsNullOrWhiteSpace(client)) { result.ArgumentList.Add("-ClientDirectory"); result.ArgumentList.Add(client); }
+        return result;
+    }
+}

@@ -37,6 +37,12 @@ for (const file of ['launcher.js', 'desktop.js', 'panels.js', 'origin.js']) {
   for (const [, id] of code.matchAll(/\$\(['"]([^'"]+)['"]\)/g))
     assert(ids.has(id), file + ' references missing #' + id);
 }
+assert(!html.includes('希望之光') && html.includes('黎明之光'),'Launcher brand');
+assert.equal(ids.get('server-start').dataset.action,'server-start');
+assert.equal(ids.get('server-stop').dataset.action,'server-stop');
+assert(!ids.get('server-status-text').textContent.includes('已就绪'),'Initial status must not assert readiness');
+const style=fs.readFileSync(path.join(root,'redesign.css'),'utf8');
+assert.match(style,/#navigation-rail \.rail-status-text\{font-size:14px/);
 assert(!ids.has('toolbox-panel') && !ids.has('toolbox-toggle'), 'Empty toolbox returned');
 function queryAll(selector) {
   return elements.filter(element => selector.split(',').some(part => {

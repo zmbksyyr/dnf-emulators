@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://wallpaper.example; media-src https://wallpaper.example; font-src 'self'; connect-src 'none'; object-src 'none'; frame-src 'self' about:; base-uri 'none'; form-action 'none'">
-  <title>DNF 希望之光 · S7 本地启动器</title>
+  <title>DNF 黎明之光 · S7 本地启动器</title>
   <link rel="stylesheet" href="launcher.css">
   <link rel="stylesheet" href="redesign.css">
   <script src="assist.js" defer></script>
@@ -22,25 +22,25 @@
 <body>
 <main id="stage" data-page="home" data-theme="hope-light">
   <aside id="navigation-rail" class="navigation-rail" aria-label="版本导航">
-    <div class="rail-brand" aria-label="DNF 希望之光">
+    <div class="rail-brand" aria-label="DNF 黎明之光">
       <div class="rail-brand-mark">DNF</div>
-      <div class="rail-brand-copy"><strong>希望之光</strong><small>LOCAL LAUNCHER</small></div>
+      <div class="rail-brand-copy"><strong>黎明之光</strong><small>LOCAL LAUNCHER</small></div>
     </div>
     <button id="rail-toggle" class="rail-toggle" type="button" aria-expanded="true" aria-label="收起版本导航" title="收起版本导航"><span class="rail-toggle-icon">‹</span><span class="rail-toggle-label">收起侧栏</span></button>
     <div class="rail-section-title">版本 / VERSIONS</div>
     <button class="rail-version selected" type="button" data-rail-action="home" data-theme="hope-light" aria-current="page">
-      <span class="rail-version-art">✦</span><span class="rail-version-copy"><strong>希望之光</strong><small>HOPE OF LIGHT</small><em>S7 · <span data-live-version>v0.4.2</span></em></span><span class="rail-version-state">●</span>
+      <span class="rail-version-art">✦</span><span class="rail-version-copy"><strong>黎明之光</strong><small>LIGHT OF DAWN</small><em>S7 · <span data-live-version>v0.4.2</span></em></span><span class="rail-version-state">●</span>
     </button>
     <div class="rail-divider"></div>
     <div class="rail-future"><span class="rail-future-icon">＋</span><span><strong>更多版本</strong><small>可继续添加版本包</small></span></div>
     <nav class="rail-tools" aria-label="本地工具"><button type="button" data-action="gm-open" title="GM 工具"><span class="rail-tool-icon">GM</span><span class="rail-tool-label">GM 工具</span></button><button type="button" data-action="sync-open" title="在线同步"><span class="rail-tool-icon">↻</span><span class="rail-tool-label">在线同步</span></button></nav>
-    <div class="rail-bottom"><span class="rail-status-dot"></span><span class="rail-status-text">本地服务端已就绪</span></div>
+    <div class="rail-bottom"><div class="rail-server-state"><span id="server-status-dot" class="rail-status-dot"></span><span id="server-status-text" class="rail-status-text" role="status">正在检查服务端</span></div><div class="rail-server-actions"><button id="server-start" data-action="server-start" type="button">开启服务端</button><button id="server-stop" data-action="server-stop" type="button">关闭服务端</button></div></div>
   </aside>
   <div class="wallpaper" aria-hidden="true"><video id="background-video" muted loop playsinline preload="auto" disablepictureinpicture></video></div><div class="vignette" aria-hidden="true"></div>
   <div id="drag-region" aria-hidden="true"></div>
   <header class="topbar">
     <div class="brand" aria-label="S7 本地启动器"><span class="brand-mark">S7</span><span class="brand-copy"><strong>S7</strong><small>LOCAL LAUNCHER</small></span></div>
-    <div class="topbar-context"><span>DNF · 希望之光</span><small>本地版本中心 / <span data-live-version>v0.4.2</span></small></div>
+    <div class="topbar-context"><span>DNF · 黎明之光</span><small>本地版本中心 / <span data-live-version>v0.4.2</span></small></div>
     <div class="media-controls" aria-label="界面与背景控制">
       <button id="news-toggle" class="media-button" type="button" aria-label="隐藏公告" aria-expanded="true" aria-controls="news-panel" title="隐藏公告"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="news-slash" d="m3 3 18 18"/></svg></button>
       <div class="volume-control">
@@ -72,10 +72,10 @@
     </div>
   </section>
 
-  <section class="overview-panel" aria-label="希望之光版本信息">
+  <section class="overview-panel" aria-label="黎明之光版本信息">
     <div class="hero-kicker"><span class="pulse-dot"></span><span>DNF / DUNGEON &amp; FIGHTER</span><i></i><small>LOCAL EDITION</small></div>
-    <div class="hero-season">HOPE OF LIGHT</div>
-    <h1>希望之光<small>本地版本中心</small></h1>
+    <div class="hero-season">LIGHT OF DAWN</div>
+    <h1>黎明之光<small>本地版本中心</small></h1>
     <p class="overview-intro">阿拉德的冒险，由你掌控。</p>
     <div class="hero-tags"><span>本地服务端</span><span>PVF 持久缓存</span><span>在线同步</span></div>
     <div class="hero-meta"><span>SEASON</span><strong>S7</strong><i></i><span>STATUS</span><strong>READY</strong></div>
@@ -99,7 +99,7 @@
     <footer class="login-footer"><span class="status-dot"></span>本地账号登录</footer>
   </section>
 
-  <section class="profile home-only" aria-label="当前版本"><img src="assets/default-avatar-DoKtAENr.png" alt=""><div><span class="profile-caption">当前本地版本</span><strong id="profile-account">S7 · 希望之光</strong></div><button data-action="logout" title="切换账号" aria-label="切换账号" hidden><img src="assets/icon-loginfo-menu-change-DbIaQofh.png" alt=""></button></section>
+  <section class="profile home-only" aria-label="当前版本"><img src="assets/default-avatar-DoKtAENr.png" alt=""><div><span class="profile-caption">当前本地版本</span><strong id="profile-account">S7 · 黎明之光</strong></div><button data-action="logout" title="切换账号" aria-label="切换账号" hidden><img src="assets/icon-loginfo-menu-change-DbIaQofh.png" alt=""></button></section>
   <section class="launch-area home-only" aria-label="开始游戏">
     <div class="launch-capsule">
       <button id="launch" class="start-button" data-action="launch"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13"/><path d="m13 9 10 7-10 7z"/></svg><span id="launch-text">启动游戏</span></button>
@@ -135,7 +135,7 @@
         <div class="settings-content">
           <section data-system-page="general">
             <h3>基础设置</h3>
-            <div class="setting-card"><div class="setting-row"><div><strong>本地单机模式</strong><small>启动器直接进入 S7 希望之光本地版本</small></div><span class="setting-badge">已启用</span></div></div>
+            <div class="setting-card"><div class="setting-row"><div><strong>本地单机模式</strong><small>启动器直接进入 S7 黎明之光本地版本</small></div><span class="setting-badge">已启用</span></div></div>
             <h3>关闭设置</h3><div class="setting-card"><div class="setting-row"><div><strong>游戏运行时关闭窗口</strong><small>登录器最小化到系统托盘，保持游戏运行</small></div><span class="setting-badge">当前行为</span></div></div>
           </section>
           <section data-system-page="client" hidden><h3>游戏客户端</h3><div class="setting-card"><div class="setting-stack"><strong>客户端目录</strong><p id="settings-client-path" class="path-value"></p><div class="panel-actions"><button class="panel-button" data-action="browse">更改目录</button><button class="panel-button red" data-action="check">检查文件</button></div></div></div><p class="panel-hint">选择 DNF.exe 所在的目录。检查文件会核对当前客户端的版本与完整性。</p></section>
@@ -209,7 +209,7 @@
               <div class="gm-form-grid"><label><span>点券</span><input id="gm-cera" class="assist-input" type="number" min="0" value="0"></label><label><span>金币</span><input id="gm-gold" class="assist-input" type="number" min="0" value="0"></label></div>
               <div class="panel-actions gm-actions"><button class="panel-button red" data-panel-command="gm-mail">发送到角色邮箱</button><button class="panel-button" data-panel-command="gm-wallet">发送点券 / 金币</button></div>
             </div>
-            <p class="panel-hint">目标角色需在线并进入城镇，服务端须启用 GM 权限。按名称搜索并选中物品后发送。装备、材料和普通道具会作为系统邮件附件投递，进入游戏后在邮箱领取；特殊时装、宠物和复杂礼包暂不开放。</p>
+            <p class="panel-hint">支持离线投递：请求落盘保存，目标角色上线进入城镇后自动送达。服务端须启用 GM 权限。按名称搜索并选中物品后发送。装备、材料和普通道具会作为系统邮件附件投递，进入游戏后在邮箱领取；特殊时装、宠物和复杂礼包暂不开放。</p>
             <p id="gm-error" class="assist-error" role="alert"></p>
           </section>
           <section data-assist-page="saves"><div class="section-heading"><h3>存档管理</h3><button class="text-button" data-panel-command="refresh-saves">刷新列表</button></div><div class="setting-card"><div class="setting-stack"><strong id="saves-summary">本机存档</strong><p id="saves-path" class="path-value"></p></div></div><div class="backup-table"><div class="backup-heading"><label><input type="checkbox" id="backup-all" aria-label="全选备份">备份时间</label><span>大小</span><span>文件</span></div><div id="backup-rows"></div><p id="backup-empty" class="panel-empty" hidden>暂无备份，点击“备份存档”保存当前进度</p></div><div class="panel-actions"><button class="panel-button red" data-panel-command="backup">备份存档</button><button class="panel-button" data-panel-command="restore">恢复存档</button><button class="panel-button" data-panel-command="delete-backups">删除备份</button><button class="panel-button" data-panel-command="open-saves">打开目录</button></div><p class="panel-hint">恢复前会自动备份当前存档；删除的备份可在回收站找回。</p></section>
@@ -325,7 +325,7 @@
     </div>
     </dialog>
   </div>
-  <footer class="author-credit">DNF · 希望之光 · S7<span data-author-version></span></footer>
+  <footer class="author-credit">DNF · 黎明之光 · S7<span data-author-version></span></footer>
   <div id="toast" role="status" hidden></div>
 </main>
 <dialog id="news-dialog" class="news-reader" aria-label="更新公告">

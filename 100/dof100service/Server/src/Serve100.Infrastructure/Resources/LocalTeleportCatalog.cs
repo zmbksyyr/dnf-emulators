@@ -37,10 +37,11 @@ public sealed class LocalTeleportCatalog : ILocalTeleportCatalog
         var script=new GiftResourceScript(text);
         string[] fields=["name","explain","flavor text","grade","rarity","usable job","attach type","minimum level","weight","cool time",
             "icon","field image","stackable type","item group name","move wav","string data","int data","expert type","stack limit",
-            "expiration date","usable period","daily delete item","weekly delete item"];
+            "expiration date","usable period","daily delete item","weekly delete item","price"];
         if(script.Section("stackable type")!="`[teleport potion]` 0"
             ||script.Fields.Any(f=>!fields.Contains(f.Name.TrimStart('/'),StringComparer.Ordinal))
             ||script.Fields.GroupBy(f=>f.Name).Any(g=>g.Count()!=1)
+            ||script.Section("price") is {Length:>0} price && (!uint.TryParse(price,NumberStyles.None,CultureInfo.InvariantCulture,out uint amount)||amount>int.MaxValue)
             ||!uint.TryParse(script.Section("cool time"),NumberStyles.None,CultureInfo.InvariantCulture,out uint cooldown)||cooldown>int.MaxValue)
             throw new InvalidDataException("Teleport type, attributes or cooldown are unsupported");
         // Use the strict ordinary parser for level/job eligibility; GM's permissive acquisition fallback is not a use permission.

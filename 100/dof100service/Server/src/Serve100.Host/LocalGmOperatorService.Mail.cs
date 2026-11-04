@@ -11,8 +11,16 @@ public sealed partial class LocalGmOperatorService
 {
     public async Task<LocalGmOperatorReply> GrantMailAsync(LocalGmMailGrantCommand intent, CancellationToken token)
     {
+        await mailGate.WaitAsync(token);
+        try { return await GrantMailCoreAsync(intent, token); }
+        finally { mailGate.Release(); }
+    }
+    private async Task<LocalGmOperatorReply> GrantMailCoreAsync(LocalGmMailGrantCommand intent, CancellationToken token)
+    {
         if (!policy.CanUse(intent.Account))
             return new("Forbidden", intent.OperationId, "Account is not authorized for operator mail grants");
+        if (mailOutbox.Read(intent.OperationId) is { } pending && pending.Intent != intent)
+            return new("Rejected", intent.OperationId, "Mail operation conflicts with its saved intent");
         if (items is null)
             return new("Rejected", intent.OperationId, "PVF item catalog is unavailable");
         try
@@ -20,6 +28,8 @@ public sealed partial class LocalGmOperatorService
             items.PrepareGm(intent.TemplateId);
             if (items.GetGm(intent.TemplateId) is null)
                 return new("Rejected", intent.OperationId, "PVF item or equipment ID is unknown or unsupported");
+            if (mailOutbox.Read(intent.OperationId) is { } queued && queued.ResourceHash != items.GetGm(intent.TemplateId)!.ResourceHash)
+                return new("Rejected", intent.OperationId, "物品资源已变化，原离线投递未执行，请重新选择物品发送。");
         }
         catch (Exception error) when (error is InvalidDataException or IOException)
         {
@@ -30,8 +40,9 @@ public sealed partial class LocalGmOperatorService
             && LocalEntryRules.Owns(account, session.Id)
             && account.Account == intent.Account
             && account.Selected?.Id == intent.Character).ToArray();
-        if (candidates.Length != 1)
-            return new("Rejected", intent.OperationId, "Exactly one selected online owner is required for the target");
+        if (candidates.Length == 0 || candidates.Length == 1 && candidates[0].Snapshot.Get<LocalAccountSnapshot>()!.Phase != LocalEntryPhase.TownReady)
+            return QueueMail(intent);
+        if (candidates.Length != 1) return new("Rejected", intent.OperationId, "目标角色存在多个在线会话，未执行发放。");
         var session = candidates[0];
         var first = (await session.SubmitAsync(intent, token)).Outcome as LocalGmOutcome
             ?? throw new InvalidDataException("Unexpected mail owner result");
@@ -56,7 +67,9 @@ public sealed partial class LocalGmOperatorService
     {
         using var pipe = new NamedPipeClientStream(".", PipeName(root), PipeDirection.InOut,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        await pipe.ConnectAsync(5000, token);
+        try { await pipe.ConnectAsync(1000, token); }
+        catch (Exception error) when (error is TimeoutException or IOException or UnauthorizedAccessException)
+        { return new("NotConnected", intent.OperationId, "未连接到服务端；请求尚未发送。"); }
         await WriteFrameAsync(pipe, JsonSerializer.SerializeToUtf8Bytes(intent, Json), token);
         return JsonSerializer.Deserialize<LocalGmOperatorReply>(await ReadFrameAsync(pipe, token), Json)
             ?? throw new InvalidDataException("Mail response is absent");
@@ -78,8 +91,15 @@ public sealed partial class LocalGmOperatorService
             throw new ArgumentException("Invalid mail arguments");
         var intent = new LocalGmMailGrantCommand(Value("--account"), character, template, count, operation, Value("--reason"));
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var result = await CallMailAsync(values.GetValueOrDefault("--root", Directory.GetCurrentDirectory()), intent, timeout.Token);
+        string root = values.GetValueOrDefault("--root", Directory.GetCurrentDirectory());
+        var result = await CallMailAsync(root, intent, timeout.Token);
+        if (result.Status == "NotConnected")
+        {
+            try { result = QueueDisconnectedMail(root, intent); }
+            catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or ArgumentException)
+            { result = new("NotSent", operation, "离线投递未保存：" + error.Message); }
+        }
         Console.WriteLine(JsonSerializer.Serialize(result));
-        return (result.Status is "Granted" or "Replay") && result.ReadBack ? 0 : 1;
+        return (result.Status is "Granted" or "Replay" or "Queued") && result.ReadBack ? 0 : 1;
     }
 }

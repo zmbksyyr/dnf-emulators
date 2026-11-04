@@ -27,8 +27,8 @@ internal static partial class LocalGmHostTests
         try
         {
             var intent = new LocalGmMailGrantCommand("local", fixture.Account.Selected!.Id, 110, 3, Guid.NewGuid(), "Launcher mail test");
-            var wrong = await LocalGmOperatorService.CallMailAsync(root, intent with { Character = checked((ushort)(intent.Character + 1)) }, deadline.Token);
-            Check.Equal("Rejected", wrong.Status);
+            var wrong = await LocalGmOperatorService.CallMailAsync(root, intent with { Character = checked((ushort)(intent.Character + 1)), OperationId = Guid.NewGuid() }, deadline.Token);
+            Check.Equal("Queued", wrong.Status); // Another/offline target must never be delivered to the selected owner.
             Check.Equal(0, owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Mailbox.Mails.Length);
             var sent = await LocalGmOperatorService.CallMailAsync(root, intent, deadline.Token);
             Check.True(sent.Status == "Granted", sent.Status + ": " + sent.Reason); Check.True(sent.ReadBack);

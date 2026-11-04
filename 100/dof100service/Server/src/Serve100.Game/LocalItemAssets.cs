@@ -136,7 +136,7 @@ public static class LocalItemRules
         && (!t.PetConsumable || t.Kind==LocalItemKind.Stackable && !t.AccountCommonInventory && !t.FateCollection
             && t.FirstBagSlot==FirstPetConsumableSlot && t.LastBagSlot==LastPetConsumableSlot)
         && (t.Kind==LocalItemKind.Stackable ? t.WornSlot==ushort.MaxValue && t.MaximumDurability==0
-            : t.StackLimit==1 && (t.MaximumDurability>0 || t is {Kind:LocalItemKind.Equipment,WornSlotIsNative:true,WornSlot:32})
+            : t.StackLimit==1 && (t.MaximumDurability>0 || t.Kind==LocalItemKind.Weapon || t is {Kind:LocalItemKind.Equipment,WornSlotIsNative:true,WornSlot:32})
                 && t.WornSlot is >=12 and <=32);
     public static bool Position(LocalItemAsset item,LocalAssetsSnapshot assets)=>item.Template.FateCollection
         ?item.Location==44 && item.Slot<24 && item.Count==1

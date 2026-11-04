@@ -18,6 +18,7 @@ internal static partial class LocalGmHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("GM offline mail CLI persists intent and later online owner delivers exactly once",OfflineMail);
         yield return("GM launcher mail pipe selected target cold readback replay and conflict",LauncherMail);
         yield return("GM real TCP item projection unknown text class rejection and reconnect retain committed UID",Items);
         yield return("GM real TCP forbidden and invalid owner never prepare resources or write player facts",Forbidden);
@@ -41,6 +42,7 @@ internal static partial class LocalGmHostTests
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
+        yield return("GM actual PVF mailbox twelve shared materials and ordinary categories claim merge replay and switch",ActualMailMatrix);
         yield return("GM actual PVF dynamic item preparation carries weight and persists TCP grant without bypassing rejection",ActualResources);
         yield return("GM special actual PVF dynamic direct grants prepare full products and project three categories",ActualSpecialItems);
         yield return("GM actual PVF broad acquisition grants teleport111 title recipe emblem rune and timed special details",ActualBroadItems);

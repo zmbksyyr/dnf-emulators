@@ -4,7 +4,7 @@ $ErrorActionPreference='Stop'
 if(!$Root){$Root=Split-Path -Parent $PSScriptRoot}
 $run=Join-Path $Root ('Work/LauncherUIGmTests/'+[guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($run)
-$links=@('GmCatalogIndex.cs','GmCommandWire.cs') | ForEach-Object {'<Compile Include="'+[Security.SecurityElement]::Escape((Join-Path $Root ('ClientTools/LauncherUI/'+$_)))+'" Link="'+$_+'" />'}
+$links=@('GmCatalogIndex.cs','GmCommandWire.cs','LauncherClientContext.cs','LauncherServerControl.cs') | ForEach-Object {'<Compile Include="'+[Security.SecurityElement]::Escape((Join-Path $Root ('ClientTools/LauncherUI/'+$_)))+'" Link="'+$_+'" />'}
 [IO.File]::WriteAllText((Join-Path $run 'Probe.csproj'),('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup><ItemGroup>'+($links -join '')+'</ItemGroup></Project>'))
 $code=@'
 using System.Text.Json;
@@ -34,6 +34,28 @@ Assert(!GmCommandWire.Confirmed(reply,operation,1,2),"Wrong quantity");
 Assert(!GmCommandWire.Confirmed(reply with{ReadBack=false},operation,1,3),"Cold readback required");
 Assert(GmCommandWire.Confirmed(reply with{Status="Replay"},operation,1,3),"Idempotent retry");
 Assert(!GmCommandWire.Confirmed(reply with{Status="Rejected"},operation,1,3),"Rejected grants");
+Assert(!GmCommandWire.Confirmed(reply with{Status="Queued"},operation,1,3),"Queued is not delivered");
+string serverRoot=Path.Combine(AppContext.BaseDirectory,"server-control-fixture");
+Directory.CreateDirectory(Path.Combine(serverRoot,"Tool")); File.WriteAllText(Path.Combine(serverRoot,"Tool","Local-Run.ps1"),"# fixture");
+foreach(bool start in new[]{false,true})
+{
+    var command=LauncherServerControl.Command(serverRoot,"client with spaces",start,600);
+    Assert(command.ArgumentList.Contains("-ServerOnly")&&command.ArgumentList.Contains("-NonInteractive"),"Server controls must not launch client or UI");
+    Assert(command.ArgumentList.Contains(start?"Start":"Stop"),"Correct server action");
+    Assert(command.WindowStyle==System.Diagnostics.ProcessWindowStyle.Hidden,"Hidden command");
+}
+Assert(!LauncherServerControl.IsReady(serverRoot),"Missing ready file is offline");
+Directory.CreateDirectory(Path.Combine(serverRoot,"Server","runtime"));
+string host=Path.Combine(serverRoot,"Server","Serve100.Host.dll");File.WriteAllText(host,"fixture");
+string ready=Path.Combine(serverRoot,"Server","runtime","next-ready.json");
+using(var self=System.Diagnostics.Process.GetCurrentProcess())
+{
+    File.WriteAllText(ready,JsonSerializer.Serialize(new{HostPath=host,ProcessId=self.Id,StartedUtcTicks=self.StartTime.ToUniversalTime().Ticks}));
+    Assert(LauncherServerControl.IsReady(serverRoot),"Matching live process identity");
+    File.WriteAllText(ready,JsonSerializer.Serialize(new{HostPath=host,ProcessId=self.Id,StartedUtcTicks=1L}));
+    Assert(!LauncherServerControl.IsReady(serverRoot),"Stale PID identity rejected");
+}
+File.WriteAllText(ready,"{partial");Assert(!LauncherServerControl.IsReady(serverRoot),"Partial ready file is not ready");
 Console.WriteLine($"PASS {checks} GM search and wire checks; no UI launched");
 if(args.Length > 0)
 {

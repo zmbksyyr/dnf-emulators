@@ -25,6 +25,7 @@ public sealed partial class LocalPvfItemTemplates
         int bytes=JsonSerializer.SerializeToUtf8Bytes(template).Length;
         if(_gmItems.Count>=32768||_gmItemBytes+bytes>16*1024*1024)throw new InvalidDataException("GM acquisition catalog exceeds its prepared item budget");
         if(Get(id) is null)RegisterGiftTemplates([template]);
+        Teleports.Prepare(template,definition);
         _gmItems=_gmItems.SetItem(id,template);_gmItemBytes+=bytes;
     }
 

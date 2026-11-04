@@ -8,8 +8,18 @@ internal static class LocalGmAcquisitionTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("GM zero durability weapons retain resource zero while other invalid equipment remains rejected",ZeroDurability);
         yield return("GM timed intact sources retain expiry on replay and pet consumables use their real container",TimedSources);
         foreach(var test in ZeroDurabilityMigrationTests.Cases())yield return test;
+    }
+    private static Task ZeroDurability()
+    {
+        const string text="[equipment type]\n`[weapon]`\n[usable job]\n`[all]`\n[durability]\n0\n";
+        var item=LocalPvfItemTemplates.ParseGm(33900,true,text,new string('A',64))!;
+        Check.Equal((ushort)0,item.MaximumDurability);Check.True(LocalItemRules.ValidTemplate(item));
+        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.ParseGm(33900,true,text.Replace("\n0\n","\n-1\n"),new string('A',64)));
+        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.ParseGm(33900,true,text.Replace("[weapon]","[coat]"),new string('A',64)));
+        return Task.CompletedTask;
     }
     private static async Task TimedSources()
     {

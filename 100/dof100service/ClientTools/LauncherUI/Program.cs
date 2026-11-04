@@ -56,7 +56,7 @@ internal sealed partial class LauncherForm : Form
 
     public LauncherForm(string[] args)
     {
-        Text = "S7 本地登录器";
+        Text = "黎明之光 · S7 本地登录器";
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(1280, 760);
@@ -74,11 +74,14 @@ internal sealed partial class LauncherForm : Form
         LoadSettings();
         client = LauncherClientContext.Resolve(root, startup.ClientDirectory, client);
         Controls.Add(view);
+        serverUp = LauncherServerControl.IsReady(root);
+        serverTimer.Tick += (_, _) => RefreshServerStatus(); serverTimer.Start();
         originTimer.Tick += (_, _) => RefreshOriginReport();
         Shown += async (_, _) => await InitializeWebViewAsync();
-        FormClosing += (_, e) => { if (syncingOrigin) { e.Cancel = true; Toast("正在同步和编译，请等待完成后关闭。"); } };
+        FormClosing += (_, e) => { if (syncingOrigin || serverChanging) { e.Cancel = true; Toast("正在同步和编译，请等待完成后关闭。"); } };
         FormClosed += (_, _) =>
         {
+            serverTimer.Stop(); serverTimer.Dispose();
             updateCancellation?.Cancel();
             originCheckCancellation?.Cancel(); originTimer.Stop(); originTimer.Dispose();
             resourceScanCancellation?.Cancel();
@@ -168,6 +171,8 @@ internal sealed partial class LauncherForm : Form
             var action = Read(message, "action");
             switch (action)
             {
+                case "server-start": await SetServerAsync(true); break;
+                case "server-stop": await SetServerAsync(false); break;
                 case "ready":
                     SendState(); SendPanelState();
                     if (!startupUpdateCheckStarted)
@@ -508,7 +513,13 @@ internal sealed partial class LauncherForm : Form
                 stage = mail ? $"邮件已发送：角色 {character}，物品 {template} × {count}，邮件号 {reply.MailGrant!.MailId}" : "角色钱包已更新";
                 Toast(stage);
             }
-            else if (reply.OperationId == operation && reply.Status is "Rejected" or "Forbidden")
+            else if (mail && reply.OperationId == operation && reply.Status == "Queued" && reply.ReadBack)
+            {
+                pendingMail = null;
+                stage = $"离线投递已保存：角色 {character}，物品 {template} × {count}；进入城镇后自动送达。";
+                Toast(stage);
+            }
+            else if (reply.OperationId == operation && reply.Status is "Rejected" or "Forbidden" or "NotSent" or "NotConnected")
             {
                 if (mail) pendingMail = null;
                 stage = reply.Status == "Forbidden" ? "服务端未授权本地账号使用 GM，请配置 Gameplay.GmAccounts 后重启服务端。"
@@ -642,13 +653,13 @@ internal sealed partial class LauncherForm : Form
     private void SendState()
     {
         if (view.CoreWebView2 is null) return;
-        Send(new { type = "state", preview = false, authenticated, account = "local", accountReady = authenticated, remember, hasSavedPassword = false, savedAccount = "local", client, version = "S7 LauncherUI " + CurrentVersionText, serverUp = File.Exists(Path.Combine(root, "runtime", "next-ready.json")) || File.Exists(Path.Combine(root, "Server", "runtime", "next-ready.json")), busy, game = gameRunning, multiClient, renderMode = "d3d11", maximized = WindowState == FormWindowState.Maximized, stage, updateAvailable = update.Available && update.LauncherAvailable, serverUpdateAvailable = update.ServerAvailable, updateRunning = busy && update.Available, updatePercent = update.Percent, updateVersion = update.Version, serverVersion = update.ServerVersion, gmScan, releases = Array.Empty<object>(), mods = new { } });
+        Send(new { type = "state", serverUp, serverChanging, canControlServer = SourceMode, preview = false, authenticated, account = "local", accountReady = authenticated, remember, hasSavedPassword = false, savedAccount = "local", client, version = "S7 LauncherUI " + CurrentVersionText, busy, game = gameRunning, multiClient, renderMode = "d3d11", maximized = WindowState == FormWindowState.Maximized, stage, updateAvailable = update.Available && update.LauncherAvailable, serverUpdateAvailable = update.ServerAvailable, updateRunning = busy && update.Available, updatePercent = update.Percent, updateVersion = update.Version, serverVersion = update.ServerVersion, gmScan, releases = Array.Empty<object>(), mods = new { } });
     }
 
     private void SendPanelState()
     {
         if (view.CoreWebView2 is null || string.IsNullOrEmpty(currentPanel)) return;
-        Send(new { type = "panel-state", page = currentPanel, preview = false, busy, client, sourceMode = SourceMode, origin, originElapsedSeconds, originChecking, originBusy = originChecking || syncingOrigin, version = "S7 LauncherUI " + CurrentVersionText, settings = new { multiClient, remember, canRemember = true }, update, gm = gmScan, assist = new { accounts = Array.Empty<object>(), canLaunchAlt = false }, wallpaper = new { mode = "image", customPath = "", fileName = "", builtinAvailable = false, problem = "" }, saves = new { summary = "本地服务端存档", path = Path.Combine(root, "Server", "runtime", "data"), rows = Array.Empty<object>(), canBackup = false, canRestore = false, canDelete = false }, patches = Array.Empty<object>(), logs = new { text = "", details = false, server = "本地服务端", up = true, canToggle = false }, cache = new { status = "未建立", percent = (int?)null, stage = "", canBuild = false, canCancel = false } });
+        Send(new { type = "panel-state", page = currentPanel, preview = false, busy, client, sourceMode = SourceMode, origin, originElapsedSeconds, originChecking, originBusy = originChecking || syncingOrigin, version = "S7 LauncherUI " + CurrentVersionText, settings = new { multiClient, remember, canRemember = true }, update, gm = gmScan, assist = new { accounts = Array.Empty<object>(), canLaunchAlt = false }, wallpaper = new { mode = "image", customPath = "", fileName = "", builtinAvailable = false, problem = "" }, saves = new { summary = "本地服务端存档", path = Path.Combine(root, "Server", "runtime", "data"), rows = Array.Empty<object>(), canBackup = false, canRestore = false, canDelete = false }, patches = Array.Empty<object>(), logs = new { text = "", details = false, server = "本地服务端", up = serverUp, canToggle = false }, cache = new { status = "未建立", percent = (int?)null, stage = "", canBuild = false, canCancel = false } });
     }
 
 
