@@ -163,6 +163,44 @@ function Get-LocalCandidateSourceState([string]$Repository, [string[]]$Scope = @
     return [pscustomobject]@{ Root = $repositoryPath; SourceCommit = $commit; SourceDigest = $digest; Files = @($records.ToArray()) }
 }
 
+# The deployment snapshot remains repository-wide. Only the server build cache
+# excludes unrelated launcher/docs changes; actual binaries are verified separately.
+function Get-LocalServerBuildDigest([string]$Repository, $SourceState=$null) {
+    if(!$SourceState){$SourceState=Get-LocalCandidateSourceState $Repository}
+    $records=@($SourceState.Files | Where-Object {
+        $_.Path.StartsWith('Server/',[StringComparison]::Ordinal) -or
+        $_.Path -eq 'Tool/Build-Source.ps1' -or
+        ($_.Path -notmatch '/' -and $_.Path -match '(?i)(\.(props|targets|rsp|json|config)$|^\.editorconfig$|^\.gitignore$)')
+    })
+    $sdk=Invoke-LocalCandidateNative 'dotnet' @('--version') $Repository
+    if($sdk.ExitCode -ne 0){throw 'Cannot determine server build SDK.'}
+    $records+=@([pscustomobject]@{Path='@sdk';SHA256=$sdk.Stdout.Trim()})
+    # Include inherited build settings above the checkout, without machine paths.
+    $ancestor=[IO.Directory]::GetParent($Repository);$depth=0
+    while($ancestor){
+        foreach($name in @('global.json','NuGet.Config','Directory.Build.props','Directory.Build.targets','Directory.Build.rsp','Directory.Packages.props','Directory.Packages.targets','.editorconfig')){
+            $file=Join-Path $ancestor.FullName $name
+            $records+=@([pscustomobject]@{Path=('@ancestor/'+$depth+'/'+$name);SHA256=$(if([IO.File]::Exists($file)){Get-LocalCandidateFileHash $file}else{'<MISSING>'})})
+        }
+        $ancestor=$ancestor.Parent;$depth++
+    }
+    return Get-LocalCandidateManifestDigest $records
+}
+function Get-LocalServerArtifacts([string]$Repository) {
+    $directory=Join-Path $Repository 'Server/artifacts/bin/Serve100.Host/release'
+    if(![IO.File]::Exists((Join-Path $directory 'Serve100.Host.dll'))){return @()}
+    return @(Get-ChildItem -LiteralPath $directory -File -Recurse | Sort-Object FullName | ForEach-Object {
+        Assert-LocalCandidateNoReparse $directory $_.FullName
+        [pscustomobject]@{Path=$_.FullName.Substring($directory.Length+1).Replace('\','/');SHA256=(Get-LocalCandidateFileHash $_.FullName)}
+    })
+}
+function Test-LocalServerBuildReusable([string]$Repository, $Receipt) {
+    if(!$Receipt -or !$Receipt.ServerBuildDigest -or !$Receipt.ServerArtifacts){return $false}
+    if($Receipt.ServerBuildDigest -ne (Get-LocalServerBuildDigest $Repository)){return $false}
+    $files=@(Get-LocalServerArtifacts $Repository)
+    return $files.Count -gt 0 -and (Get-LocalCandidateManifestDigest $files) -eq (Get-LocalCandidateManifestDigest $Receipt.ServerArtifacts)
+}
+
 function Get-LocalCandidateDeploymentState([string]$Repository) {
     # These files remain in the main checkout when only artifacts are installed.
     # Include the ignored local configuration and PVF without copying either.
@@ -427,6 +465,7 @@ try {
     Assert-LocalCandidateNoReparse $run $candidate
 
     $initial = Copy-LocalCandidateSource $initial $candidate
+    $serverBuildDigest = Get-LocalServerBuildDigest $initial.Root $initial
     $snapshot = Get-LocalCandidateSourceState $candidate
     [IO.File]::WriteAllText((Get-LocalCandidateChildPath $run 'source-snapshot.json'),
         ([ordered]@{ Schema = 1; SourceCommit = $initial.SourceCommit; SourceDigest = $initial.SourceDigest; Files = $initial.Files; CandidateDigest = $snapshot.SourceDigest; Deployment = $deployment } | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
@@ -459,7 +498,7 @@ try {
     $pendingReceipt = Get-LocalCandidateChildPath $runtime ('.installed-source-' + $runName + '.tmp')
     $previousReceipt = Get-LocalCandidateChildPath $run 'previous-installed-source.json'
     $failedReceipt = Get-LocalCandidateChildPath $run 'failed-installed-source.json'
-    $receiptJson = ([ordered]@{ Schema = 1; SourceDigest = $initial.SourceDigest; SourceCommit = $initial.SourceCommit; CandidateDigest = $snapshot.SourceDigest; DeploymentDigest = $deployment.SourceDigest; HostSHA256 = $hostHash } | ConvertTo-Json)
+    $receiptJson = ([ordered]@{ Schema = 1; SourceDigest = $initial.SourceDigest; SourceCommit = $initial.SourceCommit; CandidateDigest = $snapshot.SourceDigest; DeploymentDigest = $deployment.SourceDigest; HostSHA256 = $hostHash; ServerBuildDigest = $serverBuildDigest; ServerArtifacts = @(Get-LocalServerArtifacts $candidate) } | ConvertTo-Json -Depth 6)
     [IO.File]::WriteAllText($pendingReceipt, $receiptJson, [Text.UTF8Encoding]::new($false))
     $oldArtifactsMoved = $false
     $newArtifactsMoved = $false

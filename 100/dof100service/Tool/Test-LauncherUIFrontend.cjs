@@ -131,3 +131,9 @@ assert.equal(ids.get('startup-progress').dataset.state,'failed'); assert.equal(i
 context.window.renderStartupProgress({percent:100,stage:'服务端已就绪',detail:'',state:'Complete',active:false,seconds:25});
 assert.equal(ids.get('startup-bar').value,100); assert.equal(ids.get('startup-progress').dataset.state,'complete');
 console.log('PASS startup progress stage, percentage, elapsed time, failure retention and completion');
+
+context.window.renderStartupProgress({percent:100,stage:'已就绪',detail:'',state:'Complete',active:false,seconds:70,buildSeconds:46.41,startupSeconds:5.8});
+assert.equal(ids.get('startup-timings').textContent,'编译部署：46.4 秒 · 服务启动：5.8 秒');
+context.window.renderStartupProgress({percent:100,stage:'已就绪',detail:'',state:'Complete',active:false,seconds:8,buildReused:true,startupSeconds:5.8});
+assert.equal(ids.get('startup-timings').textContent,'编译：已复用 · 服务启动：5.8 秒');
+console.log('PASS separate build/start timing and cached-build display');

@@ -57,6 +57,12 @@ Assert ($snapshot.Percent -eq 45 -and $snapshot.State -eq 'Running' -and $snapsh
 Set-LocalRunProgress $progressPercent $progressStage '模拟失败' 'Failed'
 $snapshot=Read-LauncherUIJson $ProgressFile
 Assert ($snapshot.Percent -eq 45 -and $snapshot.State -eq 'Failed' -and $snapshot.Detail -eq '模拟失败') 'Failure lost last stage'
+Set-LocalRunProgress 70 '准备启动' ''
+Assert ($buildSeconds -ge 0) 'Build elapsed time missing'
+Set-LocalRunProgress 80 '创建进程' ''
+Set-LocalRunProgress 85 '等待初始化' ''
+Set-LocalRunProgress 85 '等待初始化' '模拟启动失败' 'Failed'
+Assert ($startupSeconds -ge 0 -and (Read-LauncherUIJson $ProgressFile).State -eq 'Failed') 'Failed startup timing missing'
 Set-LocalRunProgress 100 '已就绪' '' 'Complete'
 Assert ((Read-LauncherUIJson $ProgressFile).Percent -eq 100) 'Completion missing'
 $progressReady=$false
@@ -149,6 +155,7 @@ Progress(85,"Failed","资源初始化失败"); progress.Finish(true,"脚本退�
 Assert(progress.Report!.State=="Failed" && progress.Report.Detail=="资源初始化失败");
 progress.Begin(root); Progress(20,"Cancelled","用户取消"); progress.Finish(true,"结束"); Assert(progress.Report!.State=="Cancelled");
 progress.Begin(root); Progress(100,"Complete"); progress.Finish(true,"服务端就绪"); Assert(progress.Report!.Percent==100 && progress.Report.State=="Complete");
+progress.Begin(root); File.WriteAllText(progressPath,System.Text.Json.JsonSerializer.Serialize(new RunProgressReport(1,95,"已就绪","","Running",46.4,5.8,true))); progress.Finish(true,"完成"); Assert(progress.Report!.BuildReused && progress.Report.StartupSeconds==5.8 && progress.Report.BuildSeconds==46.4);
 progress.Clear(); Assert(progress.View is null); progress.Cleanup(); Assert(!File.Exists(progressPath));
 var p=options.CreateCommand(root,options.ClientDirectory!,progressFile:progressPath);
 Assert(Value(p,"-ProgressFile")==progressPath);

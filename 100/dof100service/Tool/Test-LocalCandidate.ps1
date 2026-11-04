@@ -78,6 +78,28 @@ Write-Output ('Synthetic compilation: ' + $Mode)
     $snapshotFiles = @(Get-ChildItem -LiteralPath (Join-Path $fixture 'Work/LocalBuilds') -Filter 'source-snapshot.json' -Recurse)
     Assert-Fixture ($snapshotFiles.Count -eq 1) 'Frozen source manifest was not retained'
     $passed++; Write-Output 'PASS: concurrent main source and documentation edits preserve the installed snapshot'
+    Assert-Fixture (!(Test-LocalServerBuildReusable $fixture $receipt)) 'Later server source must invalidate reuse'
+    Write-Fixture 'Server/src/example.cs' 'initial source'
+    Assert-Fixture (Test-LocalServerBuildReusable $fixture $receipt) 'Unchanged server must reuse despite README edits'
+    Write-Fixture 'ClientTools/LauncherUI/Program.cs' 'unrelated launcher edit'
+    Assert-Fixture (Test-LocalServerBuildReusable $fixture $receipt) 'Launcher-only edit invalidated server cache'
+    Write-Fixture 'Directory.Build.props' '<Project />'
+    Assert-Fixture (!(Test-LocalServerBuildReusable $fixture $receipt)) 'Build configuration edit did not invalidate cache'
+    [IO.File]::Delete((Join-Path $fixture 'Directory.Build.props'))
+    [IO.File]::WriteAllText($hostFile,'corrupt artifact')
+    Assert-Fixture (!(Test-LocalServerBuildReusable $fixture $receipt)) 'Corrupt artifact was reused'
+    [IO.File]::WriteAllText($hostFile,'initial source')
+    $extraArtifact=Join-Path (Split-Path -Parent $hostFile) 'unexpected.dll'
+    [IO.File]::WriteAllText($extraArtifact,'unexpected')
+    Assert-Fixture (!(Test-LocalServerBuildReusable $fixture $receipt)) 'Changed artifact set was reused'
+    [IO.File]::Delete($extraArtifact)
+    Assert-Fixture (Test-LocalServerBuildReusable $fixture $receipt) 'Restored build should reuse'
+    Assert-Fixture (!(Test-LocalServerBuildReusable $fixture ([pscustomobject]@{SourceDigest=$receipt.SourceDigest}))) 'Legacy incomplete receipt must rebuild'
+    Write-Fixture 'Server/src/added.cs' 'new source'
+    Assert-Fixture (!(Test-LocalServerBuildReusable $fixture $receipt)) 'Added source did not invalidate reuse'
+    [IO.File]::Delete((Join-Path $fixture 'Server/src/added.cs'))
+    Write-Fixture 'Server/src/example.cs' 'later source'
+    $passed++; Write-Output 'PASS: unchanged server reuse, launcher/docs isolation, source/config and full artifact invalidation'
     $hostHash = Get-LocalCandidateFileHash $hostFile
     $receiptHash = Get-LocalCandidateFileHash $receiptFile
     foreach ($scenario in @('CandidateChange', 'CandidateAdded', 'ConfigChange', 'LocalConfigChange', 'ResourceChange')) {

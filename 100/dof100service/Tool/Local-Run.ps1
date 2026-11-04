@@ -38,11 +38,21 @@ $originSyncReceipt=''
 $progressReady=$false
 $progressPercent=0
 $progressStage='准备启动'
+$buildTimer=$null;$serverStartTimer=$null;$buildSeconds=$null;$startupSeconds=$null;$buildReused=$false
+$operationStartedUtc=[DateTime]::UtcNow.ToString('o')
 function Set-LocalRunProgress([int]$Percent,[string]$Stage,[string]$Detail='',[string]$State='Running'){
-    if(!$progressReady){return}
+    if($Percent -eq 45 -and $State -eq 'Running'){$script:buildTimer=[Diagnostics.Stopwatch]::StartNew()}
+    if($Percent -eq 80 -and $State -eq 'Running'){$script:serverStartTimer=[Diagnostics.Stopwatch]::StartNew()}
+    if($buildTimer -and ($Percent -ge 70 -or $State -in @('Failed','Cancelled'))){$buildTimer.Stop();$script:buildSeconds=[Math]::Round($buildTimer.Elapsed.TotalSeconds,2)}
+    if($serverStartTimer -and ($Percent -ge 95 -or $State -in @('Failed','Cancelled'))){$serverStartTimer.Stop();$script:startupSeconds=[Math]::Round($serverStartTimer.Elapsed.TotalSeconds,2)}
+    $report=@{Schema=1;Percent=$Percent;Stage=$Stage;Detail=$Detail;State=$State;BuildSeconds=$buildSeconds;StartupSeconds=$startupSeconds;BuildReused=$buildReused;StartedUtc=$operationStartedUtc;UpdatedUtc=[DateTime]::UtcNow.ToString('o')}
+    if($lifecycleLock -and !$isolated -and $Mode -ne 'Status'){
+        try{Write-LauncherUIJson (Join-Path $runtime 'local-start-timing.json') $report}catch{Write-Warning ('Startup timing unavailable: '+$_.Exception.Message)}
+    }
     $script:progressPercent=$Percent;$script:progressStage=$Stage
+    if(!$progressReady){return}
     # Display transport must never turn a successful lifecycle operation into a failure.
-    try{Write-LauncherUIJson $ProgressFile @{Schema=1;Percent=$Percent;Stage=$Stage;Detail=$Detail;State=$State}}
+    try{Write-LauncherUIJson $ProgressFile $report}
     catch{Write-Warning ('Startup progress unavailable: '+$_.Exception.Message)}
 }
 . (Join-Path $PSScriptRoot 'Bounded-Logs.ps1')
@@ -487,15 +497,17 @@ try{
         if($LASTEXITCODE -ne 0){throw 'Resource check failed.'}
         Set-LocalRunProgress 40 '检查服务端版本' '核对源码与已安装产物，判断是否需要编译'
         $installed=Read-Json (Join-Path $runtime 'installed-source.json')
-        $digest=& $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Tool/Build-LocalCandidate.ps1') -Root $Root -DigestOnly
-        if($LASTEXITCODE -ne 0){throw 'Could not identify the current source.'}
-        $reuse=$installed -and (Test-Path -LiteralPath $hostFile) -and $installed.SourceDigest -eq [string]$digest -and $installed.HostSHA256 -eq (Get-FileHash -LiteralPath $hostFile).Hash
-        if($Mode -eq 'BuildRun' -or !$reuse){
+        $reuse=Test-LocalServerBuildReusable $Root $installed
+        if(!$reuse){
             if($originSyncReceipt){Set-OriginProgress $originSyncReceipt 'Building' '编译服务端'}
-            Set-LocalRunProgress 45 '编译并部署服务端' '首次编译可能需要几分钟；依赖下载受网络影响，请保持网络可用'
+            Set-LocalRunProgress 45 '编译并部署服务端' '正在编译并部署；优先使用本机依赖缓存，仅缺少依赖时需要联网下载'
             & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Tool/Build-LocalCandidate.ps1') -Root $Root
             if($LASTEXITCODE -ne 0){throw 'Candidate build failed; no server was started.'}
-        }else{Write-Host 'Current source matches the installed build; reusing artifacts.'}
+        }else{
+            $buildReused=$true
+            Set-LocalRunProgress 65 '复用已编译的服务端' '服务端源码、构建配置及产物校验一致，跳过编译'
+            Write-Host 'Current server source matches the verified installed build; reusing artifacts.'
+        }
     }else{$clientInfo=$null}
     if($originSyncReceipt){Set-OriginProgress $originSyncReceipt 'Starting' '启动服务端，等待就绪'}
     Set-LocalRunProgress 70 '准备启动服务端' '服务端产物已准备，检查运行配置'

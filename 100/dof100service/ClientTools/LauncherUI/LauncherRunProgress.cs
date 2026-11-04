@@ -3,7 +3,8 @@ using System.Text.Json;
 
 namespace S9A1.LauncherUI;
 
-internal sealed record RunProgressReport(int Schema, int Percent, string Stage, string Detail, string State);
+internal sealed record RunProgressReport(int Schema, int Percent, string Stage, string Detail, string State,
+    double? BuildSeconds = null, double? StartupSeconds = null, bool BuildReused = false);
 
 // One bounded status file per launcher instance; the scripts remain the lifecycle owner.
 internal sealed class LauncherRunProgress
@@ -15,7 +16,8 @@ internal sealed class LauncherRunProgress
     internal object? View => Report is null ? null : new
     {
         percent = Report.Percent, stage = Report.Stage, detail = Report.Detail,
-        state = Report.State, active = Active, seconds = (int)elapsed.Elapsed.TotalSeconds
+        state = Report.State, active = Active, seconds = (int)elapsed.Elapsed.TotalSeconds,
+        buildSeconds = Report.BuildSeconds, startupSeconds = Report.StartupSeconds, buildReused = Report.BuildReused
     };
     internal void Cleanup()
     {
@@ -51,9 +53,11 @@ internal sealed class LauncherRunProgress
         if (!Active) return;
         Poll(); Active = false; elapsed.Stop();
         bool completed = success && Report?.State is not ("Failed" or "Cancelled");
+        var previous = Report;
         Report = completed ? new(1, 100, message, "", "Complete")
             : new(1, Math.Min(Report?.Percent ?? 0, 99), Report?.Stage ?? "启动失败",
                 Report?.State is "Failed" or "Cancelled" ? Report.Detail : message,
                 Report?.State == "Cancelled" ? "Cancelled" : "Failed");
+        Report = Report with { BuildSeconds = previous?.BuildSeconds, StartupSeconds = previous?.StartupSeconds, BuildReused = previous?.BuildReused ?? false };
     }
 }
