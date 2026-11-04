@@ -8,6 +8,7 @@ internal sealed partial class LauncherForm
     private OriginUpdateReport origin = new();
     private string originReportPath = "";
     private bool originChecking;
+    private bool originCheckBlocksLaunch;
     private CancellationTokenSource? originCheckCancellation;
     private readonly System.Windows.Forms.Timer originTimer = new() { Interval = 1000 };
     private DateTimeOffset originStarted;
@@ -70,7 +71,7 @@ internal sealed partial class LauncherForm
             catch (JsonException) { }
         }
         if (originTimer.Enabled) originElapsedSeconds = (int)(DateTimeOffset.UtcNow - originStarted).TotalSeconds;
-        if (originChecking || syncingOrigin) stage = origin.Stage;
+        if (originChecking && originCheckBlocksLaunch || syncingOrigin) stage = origin.Stage;
         SendPanelState();
         SendState();
     }
@@ -90,8 +91,10 @@ internal sealed partial class LauncherForm
 
     private async Task CheckOriginAsync(bool fetch)
     {
-        if (busy || !SourceMode) return;
-        busy = true; originChecking = true;
+        if (busy || originChecking || !SourceMode) return;
+        if (fetch) busy = true;
+        originCheckBlocksLaunch = fetch;
+        originChecking = true;
         // Each checked plan has its own receipt; a completed sync remains reviewable.
         originReportPath = Path.Combine(root, "Work", "OriginSync", Guid.NewGuid().ToString("N"), "sync.json");
         origin = new OriginUpdateReport { Current = origin.Current, Stage = fetch ? "连接 origin，检查更新" : "读取当前 HEAD" };
@@ -134,7 +137,7 @@ internal sealed partial class LauncherForm
         finally
         {
             if (!IsDisposed && !Disposing) originTimer.Stop();
-            originChecking = false; busy = false;
+            originChecking = false; originCheckBlocksLaunch = false; if (fetch) busy = false;
             originCheckCancellation.Dispose(); originCheckCancellation = null;
             if (!IsDisposed && !Disposing) { SendState(); SendPanelState(); }
         }

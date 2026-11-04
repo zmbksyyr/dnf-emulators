@@ -50,6 +50,10 @@ internal sealed partial class LauncherForm : Form
     private bool syncingOrigin;
     private bool SourceMode => File.Exists(Path.Combine(root, "Tool", "Local-Run.ps1"));
     private CancellationTokenSource? resourceScanCancellation;
+    private Task resourceScanTask = Task.CompletedTask;
+    private string scanningClient = "";
+    private bool closingAfterScan;
+    private string? lastOperationLog;
     private GmClientScanState gmScan = new();
     private GmCatalogIndex gmCatalog = new([]);
     private (string Key, Guid Operation)? pendingMail;
@@ -78,7 +82,16 @@ internal sealed partial class LauncherForm : Form
         serverTimer.Tick += (_, _) => RefreshServerStatus(); serverTimer.Start();
         originTimer.Tick += (_, _) => RefreshOriginReport();
         Shown += async (_, _) => await InitializeWebViewAsync();
-        FormClosing += (_, e) => { if (syncingOrigin || serverChanging || runProgress.Active) { e.Cancel = true; Toast("正在执行启动或更新任务，请等待完成后关闭。"); } };
+        FormClosing += async (_, e) =>
+        {
+            if (syncingOrigin || serverChanging || runProgress.Active || busy) { e.Cancel = true; Toast("正在执行启动或更新任务，请等待完成后关闭。"); return; }
+            if (!closingAfterScan && !resourceScanTask.IsCompleted)
+            {
+                e.Cancel = true; resourceScanCancellation?.Cancel();
+                await resourceScanTask;
+                closingAfterScan = true; if (!IsDisposed) Close();
+            }
+        };
         FormClosed += (_, _) =>
         {
             serverTimer.Stop(); serverTimer.Dispose(); runProgress.Cleanup();
@@ -157,7 +170,7 @@ internal sealed partial class LauncherForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "WebView2 初始化失败：" + ex.Message, "S7 登录器", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            ShowOperationFailure("WebView2 初始化失败：" + ex.Message, null, ex);
             Close();
         }
     }
@@ -206,7 +219,7 @@ internal sealed partial class LauncherForm : Form
                 default: Toast("暂未接入：" + action); break;
             }
         }
-        catch (Exception ex) { Reply("error", ex.Message); }
+        catch (Exception ex) { Reply("error", ex.Message); ShowOperationFailure("登录器操作失败：" + ex.Message, null, ex); }
     }
 
     private void LocalLogin()
@@ -215,123 +228,6 @@ internal sealed partial class LauncherForm : Form
         stage = "本地单机模式已就绪";
         Send(new { type = "account-ready", message = "本地模式" });
         SendState();
-    }
-
-    private async Task BrowseClientAsync()
-    {
-        if (busy) return;
-        using var dialog = new FolderBrowserDialog { Description = "选择完整客户端目录（包含 DNF.exe）", SelectedPath = Directory.Exists(client) ? client : "" };
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
-        client = dialog.SelectedPath;
-        SaveSettings();
-        stage = "已选择客户端，正在解析 PVF 与客户端资源";
-        gmScan = new GmClientScanState { Status = "正在解析客户端资源…" };
-        SendState(); SendPanelState();
-        await ScanClientResourcesAsync();
-    }
-
-    private async Task CheckClientAsync()
-    {
-        if (busy) return;
-        var exe = string.IsNullOrWhiteSpace(client) ? "" : Path.Combine(client, "DNF.exe");
-        var ok = File.Exists(exe) && File.Exists(Path.Combine(client, "Script.pvf")) && Directory.Exists(Path.Combine(client, "ImagePacks2"));
-        stage = ok ? "客户端文件检查通过，正在刷新资源索引" : "客户端缺少 DNF.exe、Script.pvf 或 ImagePacks2";
-        Toast(stage);
-        SendState(); SendPanelState();
-        if (ok) await ScanClientResourcesAsync();
-    }
-
-    private async Task InitializeCatalogAsync()
-    {
-        await CheckUpdateAsync(startup: true);
-        await ScanClientResourcesAsync();
-    }
-
-    private async Task ScanClientResourcesAsync()
-    {
-        if (busy) return;
-        if (string.IsNullOrWhiteSpace(client)) { SendPanelState(); return; }
-        gmCatalog = new([]);
-        Send(new { type = "gm-results", items = Array.Empty<object>() });
-        resourceScanCancellation?.Cancel();
-        resourceScanCancellation = new CancellationTokenSource();
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(resourceScanCancellation.Token);
-        timeout.CancelAfter(TimeSpan.FromMinutes(10));
-        busy = true;
-        gmScan = new GmClientScanState { Status = "正在校验 PVF 并加载物品索引；首次构建需要稍候…" };
-        SendState(); SendPanelState();
-        try
-        {
-            var host = ResolveHostCommand();
-            if (host is null) throw new FileNotFoundException("找不到 Serve100.Host，无法使用共享 PVF 解析器。");
-            var output = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "S9A1", "LauncherUI", "catalogs", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(root.ToLowerInvariant())))[..24], "gm-catalog.json");
-            Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-            var start = new ProcessStartInfo(host.Value.FileName)
-            {
-                WorkingDirectory = host.Value.WorkingDirectory,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
-            if (host.Value.Dll is not null) start.ArgumentList.Add(host.Value.Dll);
-            start.ArgumentList.Add("--gm-index"); start.ArgumentList.Add("--client"); start.ArgumentList.Add(client);
-            start.ArgumentList.Add("--output"); start.ArgumentList.Add(output);
-            start.ArgumentList.Add("--server-root"); start.ArgumentList.Add(LauncherClientContext.ServerRoot(root));
-            using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动共享 PVF 解析器。");
-            var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
-            var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
-            try { await process.WaitForExitAsync(timeout.Token); }
-            catch (OperationCanceledException) { try { if (!process.HasExited) process.Kill(true); await process.WaitForExitAsync(); } catch { } throw; }
-            var error = await stderr;
-            _ = await stdout;
-            if (process.ExitCode != 0) throw new InvalidDataException(string.IsNullOrWhiteSpace(error) ? "客户端资源解析失败。" : error.Trim());
-            if (!File.Exists(output)) throw new InvalidDataException("资源解析器没有生成索引文件。");
-            if (new FileInfo(output).Length > 256L * 1024 * 1024) throw new InvalidDataException("资源索引超过容量，请检查 PVF。");
-            var catalogText = await File.ReadAllTextAsync(output, timeout.Token);
-            using var doc = await Task.Run(() => JsonDocument.Parse(catalogText), timeout.Token);
-            var json = doc.RootElement;
-            var pvf = json.GetProperty("pvf"); var packs = json.GetProperty("imagePacks2"); var database = json.GetProperty("database");
-            gmCatalog = await Task.Run(() => new GmCatalogIndex(json.TryGetProperty("items", out var catalogItems) && catalogItems.ValueKind == JsonValueKind.Array
-                ? catalogItems.EnumerateArray().Select(row => new GmCatalogItem(
-                    row.TryGetProperty("id", out var id) && id.TryGetUInt32(out var itemId) ? itemId : 0,
-                    Read(row, "kind"), Read(row, "group"), Read(row, "path"), Read(row, "name"))).Where(row => row.Id != 0).ToArray()
-                : [], timeout.Token), timeout.Token);
-            gmScan = new GmClientScanState
-            {
-                Ready = json.TryGetProperty("ready", out var ready) && ready.GetBoolean(),
-                Status = (pvf.TryGetProperty("cacheHit", out var cached) && cached.GetBoolean() ? "已加载 PVF 名称索引" : "PVF 名称索引已构建并保存")
-                    + (GetInt(pvf, "unnamedCount") > 0 ? $"（{GetInt(pvf, "unnamedCount")} 项无名称，可按 ID 搜索）" : ""),
-                CatalogPath = output,
-                EquipmentCount = GetInt(pvf, "equipmentCount"),
-                StackableCount = GetInt(pvf, "stackableCount"),
-                ImagePackCount = GetInt(packs, "fileCount"),
-                DatabaseFileCount = GetInt(database, "fileCount"),
-                PvfSha256 = Read(pvf, "sha256"),
-                Characters = database.TryGetProperty("characters", out var characterRows) && characterRows.ValueKind == JsonValueKind.Array
-                    ? characterRows.EnumerateArray().Select(row => new GmCharacterState(GetInt(row, "id"), Read(row, "name"))).ToList()
-                    : []
-            };
-            stage = gmScan.Status;
-            Toast($"资源解析完成：装备 {gmScan.EquipmentCount}，道具 {gmScan.StackableCount}");
-        }
-        catch (OperationCanceledException)
-        {
-            gmScan = new GmClientScanState { Status = "资源解析已取消" };
-            stage = gmScan.Status;
-        }
-        catch (Exception error)
-        {
-            gmScan = new GmClientScanState { Status = "资源解析失败：" + error.Message };
-            stage = gmScan.Status;
-            Toast(stage);
-        }
-        finally
-        {
-            busy = false;
-            resourceScanCancellation?.Dispose(); resourceScanCancellation = null;
-            SendState(); SendPanelState();
-        }
     }
 
     private (string FileName, string WorkingDirectory, string? Dll)? ResolveHostCommand()
@@ -352,24 +248,25 @@ internal sealed partial class LauncherForm : Form
         if (syncOrigin && !origin.CanSync) { Toast("请先检查更新并查看提交列表。"); return; }
         if (launchProcess is { HasExited: false }) { Toast("已经有一个启动任务在进行，请等待它完成。"); return; }
         if (!authenticated) { Toast("请先进入本地模式。"); return; }
-        if (!File.Exists(Path.Combine(client, "DNF.exe"))) { Toast("请先选择包含 DNF.exe 的客户端目录。"); return; }
+        if (!await EnsureClientAsync(explain: true)) return;
         var sourceMode = File.Exists(Path.Combine(root, "Tool", "Local-Run.ps1"));
         var script = sourceMode
             ? Path.Combine(root, "Tool", "Local-Run.ps1")
             : File.Exists(Path.Combine(root, "Start-Game.ps1"))
                 ? Path.Combine(root, "Start-Game.ps1")
                 : Path.Combine(root, "Tool", "Release", "Start-Game.ps1");
-        if (!File.Exists(script)) { Toast("找不到 S7 的一键启动脚本：" + script); return; }
+        if (!File.Exists(script)) { ShowOperationFailure("找不到 S7 的一键启动脚本：" + script, null); return; }
         runProgress.Clear();
         syncingOrigin = syncOrigin;
         if (syncOrigin) StartOriginMonitor();
         busy = true; stage = syncOrigin ? "正在同步 origin 最新代码，随后编译并启动；请勿关闭登录器" : sourceMode ? "正在准备本地服务端资源，首次启动可能需要几分钟" : "正在启动本地服务端和游戏"; SendState(); SendPanelState();
+        lastOperationLog = null;
         try
         {
-            var logDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "S9A1", "LauncherUI", "logs");
-            Directory.CreateDirectory(logDirectory);
+            lastOperationLog = LauncherDiagnostics.CreateLog(root, "启动游戏");
+            string logPath = lastOperationLog;
             var start = startup.CreateCommand(root, client, syncOrigin, syncOrigin ? originReportPath : null, sourceMode && !syncOrigin ? BeginRunProgress() : null);
-            var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 S7 启动脚本。");
+            var process = Process.Start(LauncherDiagnostics.Capture(start, logPath)) ?? throw new InvalidOperationException("无法启动 S7 启动脚本。");
             launchProcess = process;
             gameRunning = true;
             _ = Task.Run(async () =>
@@ -378,8 +275,7 @@ internal sealed partial class LauncherForm : Form
                 {
                     await process.WaitForExitAsync();
                     var exitCode = process.ExitCode;
-                    File.WriteAllText(Path.Combine(logDirectory, "last-start.stdout.log"), "启动脚本已通过管理员权限运行。退出码=" + exitCode);
-                    File.WriteAllText(Path.Combine(logDirectory, "last-start.stderr.log"), "");
+
                     if (!IsDisposed && IsHandleCreated)
                     {
                         BeginInvoke(() =>
@@ -388,23 +284,23 @@ internal sealed partial class LauncherForm : Form
                             gameRunning = false;
                             busy = false;
                             syncingOrigin = false;
-                            stage = exitCode == 0 ? (syncOrigin ? "同步、编译及游戏启动完成；新版登录器下次打开生效" : sourceMode ? "游戏启动完成" : "游戏已退出") : syncOrigin ? "同步或启动失败，请查看 Work/OriginSync 中的记录" : "游戏启动失败，请查看本地启动日志";
+                            stage = exitCode == 0 ? (syncOrigin ? "同步、编译及游戏启动完成；新版登录器下次打开生效" : "游戏启动完成") : syncOrigin ? "同步或启动失败，请查看 Work/OriginSync 中的记录" : "游戏启动失败，请查看本地启动日志";
                             bool ready = LauncherServerControl.IsReady(root);
                             if (exitCode == 0 && sourceMode && !ready) stage = "启动脚本已退出，但服务端未就绪，请查看启动日志";
                             runProgress.Finish(exitCode == 0 && ready, stage);
-                            if (exitCode != 0) Reply("toast", stage);
+                            if (exitCode != 0 || sourceMode && !ready) ShowOperationFailure(stage + "（退出码 " + exitCode + "）", logPath);
                             SendState(); SendPanelState();
                         });
                     }
                 }
                 catch (Exception error)
                 {
-                    if (!IsDisposed && IsHandleCreated) BeginInvoke(() => { if (syncOrigin) FinishOriginMonitor(-1); gameRunning = false; busy = false; syncingOrigin = false; stage = "启动脚本异常：" + error.Message; runProgress.Finish(false, stage); SendState(); SendPanelState(); });
+                    if (!IsDisposed && IsHandleCreated) BeginInvoke(() => { if (syncOrigin) FinishOriginMonitor(-1); gameRunning = false; busy = false; syncingOrigin = false; stage = "启动脚本异常：" + error.Message; runProgress.Finish(false, stage); ShowOperationFailure(stage, logPath, error); SendState(); SendPanelState(); });
                 }
                 finally { process.Dispose(); if (ReferenceEquals(launchProcess, process)) launchProcess = null; }
             });
         }
-        catch (Exception ex) { if (syncOrigin) FinishOriginMonitor(-1); busy = false; syncingOrigin = false; stage = "启动失败"; runProgress.Finish(false, ex.Message); Reply("error", ex.Message); SendState(); SendPanelState(); }
+        catch (Exception ex) { if (syncOrigin) FinishOriginMonitor(-1); busy = false; syncingOrigin = false; stage = "启动失败"; runProgress.Finish(false, ex.Message); ShowOperationFailure("启动失败：" + ex.Message, lastOperationLog, ex); SendState(); SendPanelState(); }
     }
 
     private void ApplySetting(JsonElement message)
@@ -435,8 +331,8 @@ internal sealed partial class LauncherForm : Form
             case "update-check": await CheckUpdateAsync(); break;
             case "update-download": await DownloadUpdateAsync(); break;
             case "update-install": InstallUpdate(); break;
-            case "open-logs": OpenFolder(Path.Combine(root, "Server", "runtime", "logs")); break;
-            case "open-saves": OpenFolder(Path.Combine(root, "Server", "runtime", "data")); break;
+            case "open-logs": OpenFolder(lastOperationLog is null ? Path.Combine(LauncherClientContext.ServerRoot(root), "runtime") : Path.GetDirectoryName(lastOperationLog)!); break;
+            case "open-saves": OpenFolder(Path.Combine(LauncherClientContext.ServerRoot(root), "runtime", "data")); break;
             case "refresh-saves": SendPanelState(); break;
             case "gm-mail": await RunGmCommandAsync(message, mail: true); break;
             case "gm-wallet": await RunGmCommandAsync(message, mail: false); break;
@@ -536,7 +432,7 @@ internal sealed partial class LauncherForm : Form
             else throw new InvalidDataException(reply.Reason ?? "服务端未确认发放结果");
         }
         catch (OperationCanceledException) { stage = "GM 操作超时，结果未确认；邮件原参数重试会复用操作编号"; Toast(stage); }
-        catch (Exception error) { stage = "GM 操作未完成确认：" + error.Message; Toast(stage); }
+        catch (Exception error) { stage = "GM 操作未完成确认：" + error.Message; ShowOperationFailure(stage, null, error); }
         finally { busy = false; SendState(); SendPanelState(); }
     }
 
@@ -571,7 +467,7 @@ internal sealed partial class LauncherForm : Form
         if (string.IsNullOrWhiteSpace(updateUrl)) { update = new UpdateState { Supported = false, Status = "未配置更新清单地址", Notes = "设置 S9A1_LAUNCHER_MANIFEST_URL，或编辑本机 LauncherUI 配置。" }; SendPanelState(); return; }
         try
         {
-            busy = true; update = new UpdateState { Supported = true, Status = "正在检查更新…", CanCancel = true }; SendState(); SendPanelState();
+            if (!startup) busy = true; update = new UpdateState { Supported = true, Status = "正在检查更新…", CanCancel = true }; SendState(); SendPanelState();
             var json = await ReadRemoteTextAsync(updateUrl, CancellationToken.None);
             using var doc = JsonDocument.Parse(json); var r = doc.RootElement;
             var version = Read(r, "version"); var package = Read(r, "packageUrl"); var sha = Read(r, "sha256");
@@ -600,8 +496,8 @@ internal sealed partial class LauncherForm : Form
             update = new UpdateState { Supported = true, Available = available, LauncherAvailable = launcherAvailable, ServerAvailable = serverAvailable, Version = version, ServerVersion = serverVersion, PackageUrl = selectedPackage, Sha256 = selectedSha, Status = status, Notes = Read(r, "notes"), CanCheck = true, CanDownload = available && !string.IsNullOrWhiteSpace(selectedPackage) };
         }
         catch (Exception ex) { update = new UpdateState { Supported = true, Status = "检查更新失败", Notes = ex.Message, CanCheck = true }; }
-        finally { busy = false; update.CanCancel = false; SendState(); SendPanelState(); }
-        if (startup && update.LauncherAvailable && update.CanDownload) await PromptLauncherUpdateAsync();
+        finally { if (!startup) busy = false; update.CanCancel = false; SendState(); SendPanelState(); }
+        if (startup && !busy && update.LauncherAvailable && update.CanDownload) await PromptLauncherUpdateAsync();
     }
 
     private async Task PromptLauncherUpdateAsync()
@@ -740,6 +636,7 @@ internal sealed partial class LauncherForm : Form
     private sealed class GmClientScanState
     {
         public bool Ready { get; set; }
+        public bool Loading { get; set; }
         public string Status { get; set; } = "尚未选择客户端";
         public string CatalogPath { get; set; } = "";
         public string PvfSha256 { get; set; } = "";

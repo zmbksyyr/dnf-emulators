@@ -26,9 +26,11 @@ internal sealed partial class LauncherForm
         busy = serverChanging = true;
         stage = start ? "正在开启本地服务端，首次编译可能需要几分钟…" : "正在关闭服务端并保存数据…";
         SendState();
+        string? logPath = null;
         try
         {
-            using var process = Process.Start(LauncherServerControl.Command(root, client, start, startup.ReadyTimeoutSeconds, BeginRunProgress()))
+            lastOperationLog = logPath = LauncherDiagnostics.CreateLog(root, start ? "开启服务端" : "关闭服务端");
+            using var process = Process.Start(LauncherDiagnostics.Capture(LauncherServerControl.Command(root, client, start, startup.ReadyTimeoutSeconds, BeginRunProgress()), logPath))
                 ?? throw new InvalidOperationException("无法运行服务端管理入口。");
             await process.WaitForExitAsync();
             RefreshServerStatus();
@@ -37,7 +39,7 @@ internal sealed partial class LauncherForm
             runProgress.Finish(true, stage);
             Toast(stage);
         }
-        catch (Exception error) { runProgress.Finish(false, error.Message); stage = "服务端操作失败：" + error.Message; Toast(stage); }
+        catch (Exception error) { runProgress.Finish(false, error.Message); stage = "服务端操作失败：" + error.Message; ShowOperationFailure(stage, logPath, error); }
         finally { busy = serverChanging = false; RefreshServerStatus(); SendState(); SendPanelState(); }
     }
 }

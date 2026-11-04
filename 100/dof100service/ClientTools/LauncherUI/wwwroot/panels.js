@@ -189,11 +189,11 @@ window.createLauncherPanels = ({send}) => {
       $('gm-client-path').textContent = next.client || '尚未选择客户端，请选择包含 DNF.exe 的目录';
       $('gm-client-path').title = next.client || '';
       document.querySelectorAll('.gm-client-card button').forEach(b => b.disabled = !!next.busy);
-      $('gm-ready-badge').textContent = gm.ready ? '资源已就绪' : '等待客户端解析';
+      $('gm-ready-badge').textContent = gm.ready ? '资源已就绪' : gm.loading ? '后台加载中' : '等待客户端解析';
       $('gm-scan-status').textContent = gm.status || '选择客户端后自动解析 PVF、IM2 与本地数据库';
       $('gm-scan-detail').textContent = gm.ready
         ? `装备 ${gm.equipmentCount || 0} · 道具 ${gm.stackableCount || 0} · IM2/NPK ${gm.imagePackCount || 0} · 数据库 ${gm.databaseFileCount || 0} 个文件`
-        : '资源索引完成后才会开放发放操作';
+        : '索引完成后开放 GM 发放；后台加载不影响启动游戏';
       const characterSelect = $('gm-character'), currentCharacter = characterSelect.value;
       if (Array.isArray(gm.characters) && gm.characters.length) {
         characterSelect.replaceChildren(...gm.characters.map(character => {

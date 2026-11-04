@@ -21,8 +21,10 @@ function Open-ReleaseStartLease([string]$PackageRoot) {
 }
 
 function Read-ReleaseJson([string]$Path) {
-    if ([IO.File]::Exists($Path)) { return ([IO.File]::ReadAllText($Path) | ConvertFrom-Json) }
-    return $null
+    if (![IO.File]::Exists($Path)) { return $null }
+    $stream=[IO.FileStream]::new($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+    $reader=[IO.StreamReader]::new($stream)
+    try { return ($reader.ReadToEnd() | ConvertFrom-Json) } finally { $reader.Dispose() }
 }
 function Save-ReleaseJson([string]$Path, $Value) {
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path)) | Out-Null
@@ -133,9 +135,13 @@ function Stop-ReleaseClient([string]$Client) {
     }
     Assert-ReleaseClientIdle $Client
 }
-function Get-ReleasePortOwners {
+function Get-ReleasePortOwners([int[]]$Ports = @(7001,10019)) {
+    # The release server binds IPv4 loopback. An IPv6-only :: listener can
+    # coexist on the same port and must never be treated as an owned conflict.
+    # After these IPv4 owners drain, Assert-ReleasePortsAvailable performs the
+    # authoritative IPv4 bind check; a real dual-stack conflict is still refused.
     @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object {
-        $_.LocalPort -in @(7001,10019) -and $_.LocalAddress -in @('127.0.0.1','0.0.0.0','::')
+        $_.LocalPort -in $Ports -and $_.LocalAddress -in @('127.0.0.1','0.0.0.0')
     })
 }
 function Stop-ReleaseBlockingServers {
@@ -280,13 +286,25 @@ function Start-ReleaseExitWatch([string]$PackageRoot, $Ready, $Game) {
     try {
         $null = $watcher.Handle
         $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        $readError = $null
         do {
-            $session = Read-ReleaseJson $sessionPath
+            $session = $null
+            try { $session = Read-ReleaseJson $sessionPath; $readError = $null }
+            catch {
+                $cause=$_.Exception
+                while($cause.InnerException){$cause=$cause.InnerException}
+                if($cause -isnot [IO.IOException] -and $cause -isnot [ArgumentException]){throw}
+                $readError=$cause # An overlapping atomic update is retried only within this deadline.
+            }
             if ($session -and $session.Server.RunId -eq $Ready.RunId -and $session.State -eq 'Watching' -and !$watcher.HasExited) { return }
-            if ($watcher.HasExited) { throw '游戏退出监视启动失败，请查看 runtime/game-session.json；可用 stop-server.bat 停服。' }
+            if ($watcher.HasExited) {
+                if($readError){throw [IO.IOException]::new(('游戏退出监视启动失败，无法读取记录：'+$sessionPath),$readError)}
+                throw ('游戏退出监视启动失败，请查看 '+$sessionPath+'；可用 stop-server.bat 停服。')
+            }
             Start-Sleep -Milliseconds 100
         } while ([DateTime]::UtcNow -lt $deadline)
-        throw '游戏退出监视启动超时；可用 stop-server.bat 停服。'
+        if($readError){throw [IO.IOException]::new(('读取游戏退出监视记录持续失败：'+$sessionPath),$readError)}
+        throw ('游戏退出监视启动超时，请查看 '+$sessionPath+'；可用 stop-server.bat 停服。')
     } catch {
         # Retained handle identifies only the helper created by this call.
         if (!$watcher.HasExited) { $watcher.Kill(); [void]$watcher.WaitForExit(5000) }
@@ -295,9 +313,10 @@ function Start-ReleaseExitWatch([string]$PackageRoot, $Ready, $Game) {
 }
 function Wait-ReleaseReady([string]$PackageRoot, $Process, [string]$RunId, [int]$Seconds) {
     $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+    $startupLogs = Join-Path $PackageRoot ('runtime/logs/startup/' + $RunId)
     $hostHash = (Get-FileHash -LiteralPath (Join-Path $PackageRoot 'Serve100.Host.dll') -Algorithm SHA256).Hash
     do {
-        if ($Process.HasExited) { throw ('服务端启动失败，退出码：' + $Process.ExitCode + '；请查看 runtime/logs。') }
+        if ($Process.HasExited) { throw ('服务端启动失败，退出码：' + $Process.ExitCode + '；启动日志目录：' + $startupLogs) }
         $ready = $null
         try { $ready = Read-ReleaseJson (Join-Path $PackageRoot 'runtime/next-ready.json') } catch { } # Writer may still be completing the receipt.
         if ($ready -and $ready.RunId -eq $RunId -and $ready.ProcessId -eq $Process.Id -and
@@ -311,7 +330,7 @@ function Wait-ReleaseReady([string]$PackageRoot, $Process, [string]$RunId, [int]
         }
         Start-Sleep -Milliseconds 200
     } while ([DateTime]::UtcNow -lt $deadline)
-    throw '等待当前服务端就绪超时；未启动客户端，请查看 runtime/logs。'
+    throw ('等待当前服务端就绪超时；未启动客户端。启动日志目录：' + $startupLogs)
 }
 function Invoke-ReleaseStart {
     $packageRoot = [IO.Path]::GetFullPath($Root).TrimEnd('\','/')
@@ -359,13 +378,23 @@ function Invoke-ReleaseStart {
         Stop-ReleaseBlockingServers
         Assert-ReleasePortsAvailable
         $runId = [guid]::NewGuid().ToString('N')
-        Write-Host '正在启动服务端，请稍候……'
-        $server = Start-Process -FilePath (Join-Path $packageRoot 'Serve100.Host.exe') -ArgumentList ('--root ' + (Quote-ReleaseArgument $packageRoot) + ' --run-id ' + $runId + ' --bounded-console') -WorkingDirectory $packageRoot -WindowStyle Hidden -PassThru
+        $startupLogs = Join-Path $runtime ('logs/startup/' + $runId)
+        [IO.Directory]::CreateDirectory($startupLogs) | Out-Null
+        Write-Host ('正在启动服务端，请稍候……启动日志目录：' + $startupLogs)
+        # Windows PowerShell Start-Process passes file handles to the child;
+        # output continues to the files after this short-lived launcher exits.
+        $server = Start-Process -FilePath (Join-Path $packageRoot 'Serve100.Host.exe') -ArgumentList ('--root ' + (Quote-ReleaseArgument $packageRoot) + ' --run-id ' + $runId + ' --bounded-console') -WorkingDirectory $packageRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $startupLogs 'server.stdout.log') -RedirectStandardError (Join-Path $startupLogs 'server.stderr.log')
         try { $ready = Wait-ReleaseReady $packageRoot $server $runId $ReadyTimeoutSeconds }
         catch {
             $original = $_
-            $owned = @{HostPath=(Join-Path $packageRoot 'Serve100.Host.dll');ProcessId=$server.Id;StartedUtcTicks=$server.StartTime.ToUniversalTime().Ticks}
-            try { Stop-ReleaseServer $packageRoot $owned } catch { Write-Warning $_.Exception.Message }
+            try {
+                # A failed Host may already be gone before StartTime can be read.
+                # Cleanup must never replace the original startup error or logs.
+                if (!$server.HasExited) {
+                    $owned = @{HostPath=(Join-Path $packageRoot 'Serve100.Host.dll');ProcessId=$server.Id;StartedUtcTicks=$server.StartTime.ToUniversalTime().Ticks}
+                    Stop-ReleaseServer $packageRoot $owned
+                }
+            } catch { Write-Warning $_.Exception.Message }
             throw $original
         }
         $bridgeConfig = Read-ReleaseJson (Join-Path $bridge 'runtime/config/instance.json')

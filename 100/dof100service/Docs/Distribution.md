@@ -20,6 +20,10 @@ Git源码分发包含代码、文档、入口和三个配套资源，不包含Sc
 
 首次一键启动选择含 DNF.exe 的完整客户端目录，静态兼容检查通过后原子保存 config/client.local.json；路径失效重新选择，`-SelectClient` 主动更换，`-ClientDirectory` 显式指定，`-CheckOnly` 只检查和保存目录。正式启动先核对身份并关闭所选客户端目录的残留进程，正常关闭本包上次服务端及占用所需本地端口的已核对旧 Serve100 服务端，再探测端口可用性；未知占用不自动结束。等待新进程、启动时间、RunId、Host 路径/哈希和端口就绪匹配后，要求就绪记录的 NativePartyNotices 为布尔 true，并将该实际值写入启动桥的 client.nativePartyNotices，再调用配套客户端工具。缺失、false 或非布尔值均在启动游戏前拒绝。客户端 UAC 取消或启动失败保留服务端供重试。Release 不打开抓包窗口，服务端内建诊断日志继续记录。真实客户端界面与游戏流程由用户验收。
 
+每次服务端启动的 stdout/stderr 独立保存到 `runtime/logs/startup/<RunId>/server.stdout.log` 和 `server.stderr.log`；Host 在配置读取或初始化早期退出时也保留输出，失败及超时信息列出该次绝对日志目录。启动脚本退出后，已启动的 Host 继续写入自己的日志文件。
+
+发布启动按实际 IPv4 回环绑定核对端口。其他程序的 IPv6-only `::` 监听可以与 `127.0.0.1` 同端口共存，不作为需要关闭的旧服务端；真正阻塞 IPv4 的双栈监听仍由绑定检查拒绝，并报告占用信息，不自动关闭未知程序。
+
 本地程序包与 `git archive` 源码ZIP的资源范围不同：后者不含PVF，运行或发布前按[Setup](Setup.md)自行提供并校验。此前四资源交接包属于历史范围，本次Git调整未更改那些包。
 
 源码与程序目录的相对路径根不同：源码以Server，程序包以发布目录。发布配置使用服务端自己的Data/channel_info.etc与Data/Pvf目录。生成的init-config.bat创建本机配置，其他资源位置再修改。程序机器不要求游戏客户端或启动器；不要把个人local.json、玩家数据或清单以外的资源混入输出。

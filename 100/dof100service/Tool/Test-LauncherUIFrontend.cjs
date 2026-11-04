@@ -71,6 +71,21 @@ panels.open('gm'); panels.receive(state);
 assert.equal(messages.at(-1).page,'gm');
 assert.equal(ids.get('gm-client-path').textContent,state.client);
 assert(queryAll('[data-panel-command="gm-mail"]')[0].disabled);
+panels.receive({...state,gm:{ready:false,loading:true,status:'后台索引加载',characters:[]}});
+assert.equal(ids.get('gm-ready-badge').textContent,'后台加载中');
+assert(queryAll('[data-panel-command="gm-mail"]')[0].disabled);
+// Exercise the production homepage render with an active GM background scan.
+// Only unrelated media/news helpers are stubbed; launch/server gating is real.
+const launcherCode=fs.readFileSync(path.join(root,'launcher.js'),'utf8');
+const renderCode=launcherCode.slice(launcherCode.indexOf('  function render() {'),launcherCode.indexOf('  function receive(message)'));
+const renderContext=vm.createContext({document,window:{renderStartupProgress(){}},$:id=>ids.get(id),
+  state:{...state,gm:{loading:true},canControlServer:true},desktop:{receive(){}},mods:{receive(){}},page(){},renderNews(){},resizeCursor(){}});
+vm.runInContext(renderCode+'\nrender();',renderContext);
+assert.equal(ids.get('launch').disabled,false);
+assert.equal(ids.get('server-start').disabled,false);
+renderContext.state.busy=true;vm.runInContext('render();',renderContext);
+assert.equal(ids.get('launch').disabled,true);
+assert.equal(ids.get('server-start').disabled,true);
 panels.receive({...state,gm:{ready:true,characters:[{id:2,name:'Fixture Hero'}]}});
 assert.equal(ids.get('gm-character').options[0].textContent,'Fixture Hero · ID 2');
 assert.equal(queryAll('[data-panel-command="gm-mail"]')[0].disabled,false);

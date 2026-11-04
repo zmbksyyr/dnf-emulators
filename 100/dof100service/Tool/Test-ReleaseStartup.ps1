@@ -7,6 +7,11 @@ $testRoot=Join-Path $Root ('Work/ReleaseStartupTests/'+[guid]::NewGuid().ToStrin
 [IO.Directory]::CreateDirectory($testRoot)|Out-Null
 . (Join-Path $Root 'Tool/Release/Start-Game.ps1') -Root $Root -Library
 function Assert($Condition,[string]$Message){if(!$Condition){throw $Message}}
+function Read-ActiveLog([string]$Path) {
+    $stream=[IO.FileStream]::new($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
+    $reader=[IO.StreamReader]::new($stream)
+    try {return $reader.ReadToEnd()} finally {$reader.Dispose()}
+}
 function Must-Fail([scriptblock]$Action,[string]$Message){$failed=$false;try{& $Action}catch{$failed=$true};Assert $failed $Message}
 $testServer=$null
 try {
@@ -49,9 +54,33 @@ try {
         Assert ($portFixture.Server.IsBound) 'Port check stopped the foreign listener'
     } finally {$portFixture.Stop()}
     Assert-ReleasePortsAvailable @($occupiedPort)
+    # An IPv6-only wildcard and the server's IPv4 loopback can share a port.
+    # This real listener must not enter the process-shutdown candidate list.
+    $ipv6Fixture=[Net.Sockets.TcpListener]::new([Net.IPAddress]::IPv6Any,0)
+    $ipv6Fixture.Server.DualMode=$false
+    $ipv6Fixture.Start()
+    try {
+        $ipv6Port=$ipv6Fixture.LocalEndpoint.Port
+        Assert (@(Get-ReleasePortOwners @($ipv6Port)).Count -eq 0) 'IPv6 wildcard was treated as an IPv4 process owner'
+        Assert-ReleasePortsAvailable @($ipv6Port)
+        Assert ($ipv6Fixture.Server.IsBound) 'IPv6 conflict check stopped the foreign listener'
+    } finally {$ipv6Fixture.Stop()}
     # Orchestration fixtures do not bind production ports or depend on running user servers.
     $fixtureEntry=[IO.File]::ReadAllText((Join-Path $Root 'Tool/Release/Start-Game.ps1')).Replace('[int[]]$Ports = @(7001,10019)','[int[]]$Ports = @(0)')
     $fixtureEntry=$fixtureEntry.Replace('        Stop-ReleaseBlockingServers','        # Foreign production servers are not part of this orchestration fixture.')
+    $injectedRead=@'
+function Read-ReleaseJson([string]$Path) {
+    $faultPath=Join-Path $Root 'session-read-fault'
+    if (!$WatchRunId -and $Path.EndsWith('game-session.json') -and [IO.File]::Exists($faultPath)) {
+        if ([IO.File]::ReadAllText($faultPath) -eq '2') {
+            [IO.File]::WriteAllText($faultPath,'1')
+            throw [IO.IOException]::new('Synthetic sharing overlap')
+        }
+        [IO.File]::Delete($faultPath)
+        return ('{' | ConvertFrom-Json)
+    }
+'@
+    $fixtureEntry=$fixtureEntry.Replace('function Read-ReleaseJson([string]$Path) {',$injectedRead)
     # Synthetic helpers must retain the test owner's privilege level for identity checks.
     $fixtureEntry=$fixtureEntry.Replace("if (!`$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { `$start.Verb = 'RunAs' }",'# Fixture helpers stay at the test owner privilege level.')
     [IO.File]::WriteAllText((Join-Path $testRoot 'Start-Game.ps1'),$fixtureEntry,[Text.UTF8Encoding]::new($true))
@@ -104,7 +133,7 @@ public static class ReleaseFixture {
             while(!File.Exists(stop)&&DateTime.UtcNow<end)Thread.Sleep(50);
             return 0;
         }
-        if(File.Exists(Path.Combine(root,"fail-server")))return 9;
+        if(File.Exists(Path.Combine(root,"fail-server"))){Console.Error.WriteLine("SYNTHETIC_RELEASE_STARTUP_FAILURE");return 9;}
         string run="";for(int i=0;i<args.Length-1;i++)if(args[i]=="--run-id")run=args[i+1];
         using(var p=Process.GetCurrentProcess())using(var sha=SHA256.Create()) {
             string host=Path.Combine(root,"Serve100.Host.dll");
@@ -112,8 +141,11 @@ public static class ReleaseFixture {
                 HostSha256=BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(host))).Replace("-",""),LocalEntry=true,LocalGmCommands=!File.Exists(Path.Combine(root,"gm-off")),NativePartyNotices=true,ChannelPort=7001,GamePort=10019};
             File.WriteAllText(Path.Combine(runtime,"next-ready.json"),new JavaScriptSerializer().Serialize(row));
         }
-        DateTime deadline=DateTime.UtcNow.AddSeconds(90);
-        while(!File.Exists(stop)&&DateTime.UtcNow<deadline)Thread.Sleep(50);
+        DateTime deadline=DateTime.UtcNow.AddSeconds(90);bool logged=false;
+        while(!File.Exists(stop)&&DateTime.UtcNow<deadline) {
+            if(!logged&&File.Exists(Path.Combine(root,"emit-log"))){Console.Out.WriteLine("HOST_LOG_AFTER_LAUNCHER_EXIT");Console.Out.Flush();logged=true;}
+            Thread.Sleep(50);
+        }
         return 0;
     }
 }
@@ -174,11 +206,19 @@ function Invoke-QuickTestPlugin {
     Assert (![IO.File]::Exists((Join-Path $testRoot 'runtime/game-start.lock'))) 'Failed startup left the startup lock file'
     Assert ([IO.File]::ReadAllText($config) -eq $before) 'Rejected compatibility check changed saved config'
     [IO.File]::Delete((Join-Path $testRoot 'fail-check'))
+    [IO.File]::WriteAllText((Join-Path $testRoot 'session-read-fault'),'2')
     & $shell -NoProfile -STA -File $entry -Root $testRoot -NonInteractive
     Assert ($LASTEXITCODE -eq 0) 'First orchestrated startup failed'
+    Assert (![IO.File]::Exists((Join-Path $testRoot 'session-read-fault'))) 'Receipt read retries did not exercise both sharing and incomplete JSON failures'
     $ready=Read-ReleaseJson (Join-Path $testRoot 'runtime/next-ready.json')
     $testServer=Get-ReleaseServer $ready $testRoot
     Assert ($null -ne $testServer) 'Current server identity was not recognized'
+    $hostOutput=Join-Path $testRoot ('runtime/logs/startup/'+$ready.RunId+'/server.stdout.log')
+    [IO.File]::WriteAllText((Join-Path $testRoot 'emit-log'),'emit after launcher exit')
+    $logDeadline=[DateTime]::UtcNow.AddSeconds(3)
+    while([DateTime]::UtcNow -lt $logDeadline -and (Read-ActiveLog $hostOutput).IndexOf('HOST_LOG_AFTER_LAUNCHER_EXIT') -lt 0){Start-Sleep -Milliseconds 50}
+    Assert ((Read-ActiveLog $hostOutput).Contains('HOST_LOG_AFTER_LAUNCHER_EXIT')) 'Host output was lost after launcher process exit'
+    [IO.File]::Delete((Join-Path $testRoot 'emit-log'))
     $firstSession=Read-ReleaseJson (Join-Path $testRoot 'runtime/game-session.json')
     Assert ($firstSession.State -eq 'Watching') 'Exit watcher was not ready before startup completed'
     $firstWatcher=Get-Process -Id $firstSession.WatcherProcessId
@@ -259,9 +299,16 @@ function Invoke-QuickTestPlugin {
     } finally {if(!$fakeClient.HasExited){$fakeClient.Kill();$fakeClient.WaitForExit()};$fakeClient.Dispose()}
     [IO.File]::WriteAllText((Join-Path $testRoot 'fail-server'),'fail')
     $before=[IO.File]::ReadAllText((Join-Path $testRoot 'client-launched'))
-    & $shell -NoProfile -STA -File $entry -Root $testRoot -NonInteractive
-    Assert ($LASTEXITCODE -ne 0) 'Server failure reported success'
+    $savedPreference=$ErrorActionPreference
+    try {$ErrorActionPreference='Continue';$failureOutput=@(& $shell -NoProfile -STA -File $entry -Root $testRoot -NonInteractive 2>&1);$failureExit=$LASTEXITCODE}
+    finally {$ErrorActionPreference=$savedPreference}
+    Assert ($failureExit -ne 0) 'Server failure reported success'
+    $failureText=($failureOutput|ForEach-Object{[string]$_}) -join "`n"
+    Assert ($failureText.Contains('服务端启动失败') -and $failureText.Contains((Join-Path $testRoot 'runtime/logs/startup/'))) 'Early exit masked its startup error or exact log directory'
+    Assert (!$failureText.Contains('null-valued expression')) 'Cleanup replaced the original startup failure'
     Assert ([IO.File]::ReadAllText((Join-Path $testRoot 'client-launched')) -eq $before) 'Client launched after server failure'
+    $failedLogs=@(Get-ChildItem -LiteralPath (Join-Path $testRoot 'runtime/logs/startup') -Recurse -Filter 'server.stderr.log' | Where-Object {[IO.File]::ReadAllText($_.FullName).Contains('SYNTHETIC_RELEASE_STARTUP_FAILURE')})
+    Assert ($failedLogs.Count -eq 1) 'Early host failure stderr was not retained in its independent startup log'
     Write-Host ('PASS: Release selection, cancellation, validation, startup ordering, normal game exit, lock cleanup, restart, watcher identity and failure boundaries. Evidence: '+$testRoot)
 } finally {
     if($testServer){$testServer.Dispose()}

@@ -138,6 +138,7 @@ $linked=[Security.SecurityElement]::Escape((Join-Path $Root 'ClientTools/Launche
 $context=[Security.SecurityElement]::Escape((Join-Path $Root 'ClientTools/LauncherUI/LauncherClientContext.cs'))
 $progressModel=[Security.SecurityElement]::Escape((Join-Path $Root 'ClientTools/LauncherUI/LauncherRunProgress.cs'))
 $reportModel=[Security.SecurityElement]::Escape((Join-Path $Root 'ClientTools/LauncherUI/OriginUpdateReport.cs'))
+$diagnostics=[Security.SecurityElement]::Escape((Join-Path $Root 'ClientTools/LauncherUI/LauncherDiagnostics.cs'))
 [IO.File]::WriteAllText((Join-Path $probe 'Probe.csproj'),('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup><ItemGroup><Compile Include="'+$linked+'" Link="LauncherStartup.cs" /><Compile Include="'+$context+'" Link="LauncherClientContext.cs" /><Compile Include="'+$progressModel+'" Link="LauncherRunProgress.cs" /><Compile Include="'+$reportModel+'" Link="OriginUpdateReport.cs" /></ItemGroup></Project>'))
 $code=@'
 using S9A1.LauncherUI;
@@ -199,10 +200,37 @@ Assert(LauncherClientContext.ServerRoot(root)==root);
 bool rejected=false;try{options.CreateCommand(root,"client",syncOrigin:true);}catch(InvalidOperationException){rejected=true;}Assert(rejected);
 var release=options.CreateCommand(root,"client");Assert(Value(release,"-File")==Path.Combine(root,"Start-Game.ps1"));
 Assert(!release.ArgumentList.Contains("-Mode") && !release.ArgumentList.Contains("-NoCapture") && !release.ArgumentList.Contains("-StoppedDataBackup"));
+var releaseConfig=Path.Combine(root,"config");Directory.CreateDirectory(releaseConfig);
+File.WriteAllText(Path.Combine(releaseConfig,"client.local.json"),"""{"ClientDirectory":"release selected client"}""");
+Assert(LauncherClientContext.Resolve(root,"","old saved client")=="release selected client");
+Assert(LauncherClientContext.ValidationError(null) is not null);
+Assert(LauncherClientContext.ValidationError(root)!.Contains("DNF.exe"));
+var client=Path.Combine(root,"客户端 & ' $ test");Directory.CreateDirectory(client);
+foreach(var file in new[]{"DNF.exe","DNFBase.dll","TenProxy.dll","Script.pvf","sk.dat","dstr.dat","D3DX9_43.dll","fmodex64.dll"}) File.WriteAllText(Path.Combine(client,file),"fixture");
+foreach(var folder in new[]{"ImagePacks2","Music","SoundPacks"}) Directory.CreateDirectory(Path.Combine(client,folder));
+Assert(LauncherClientContext.ValidationError(client) is null);
+File.WriteAllText(Path.Combine(client,"DNF.exe"),"");Assert(LauncherClientContext.ValidationError(client)!.Contains("DNF.exe"));
+Assert(LauncherClientContext.ValidationError(Path.Combine(client,"ImagePacks2")) is not null);
+// Run only synthetic scripts through the actual Windows PowerShell 5.1 capture
+// wrapper. No elevation, WinForms, client, server or player data is involved.
+foreach(var fixture in new[]{("Write-Output '标准输出中文'; [Console]::Error.WriteLine('标准错误中文'); exit 7",7), ("throw '异常详情中文'",1), ("if (",1)})
+{
+    var script=Path.Combine(client,"fixture.ps1");var log=Path.Combine(client,"诊断日志.log");
+    File.WriteAllText(script,fixture.Item1,new System.Text.UTF8Encoding(true));File.WriteAllText(log,"header\n",new System.Text.UTF8Encoding(true));
+    var command=new ProcessStartInfo(release.FileName){UseShellExecute=false,WorkingDirectory=client,CreateNoWindow=true};
+    foreach(var argument in new[]{"-NoProfile","-ExecutionPolicy","Bypass","-File",script})command.ArgumentList.Add(argument);
+    using var child=Process.Start(LauncherDiagnostics.Capture(command,log))!;
+    if(!child.WaitForExit(30000)){child.Kill(true);child.WaitForExit();throw new Exception("Synthetic log capture timed out");}
+    var captured=File.ReadAllText(log);
+    Assert(child.ExitCode==fixture.Item2 && captured.Contains("启动脚本退出码："+fixture.Item2));
+    Assert(fixture.Item2==7 ? captured.Contains("标准输出中文")&&captured.Contains("标准错误中文") : captured.Contains(fixture.Item1.StartsWith("throw")?"异常详情中文":"ParserError"));
+}
 foreach(var bad in new[]{new[]{"--source-mode","Stop"},new[]{"--ready-timeout-seconds","0"},new[]{"--client-directory"}}){bool failed=false;try{LauncherStartup.Parse(bad);}catch(ArgumentException){failed=true;}Assert(failed);}
 Console.WriteLine("PASS production UI source/Release handoff, Git sync mode, configured GM paths, bounds and nonrecursive startup");
 '@
 [IO.File]::WriteAllText((Join-Path $probe 'Program.cs'),$code,[Text.UTF8Encoding]::new($false))
+$projectPath=Join-Path $probe 'Probe.csproj'
+[IO.File]::WriteAllText($projectPath,([IO.File]::ReadAllText($projectPath).Replace('</ItemGroup>','<Compile Include="'+$diagnostics+'" Link="LauncherDiagnostics.cs" /></ItemGroup>')))
 & dotnet run --project (Join-Path $probe 'Probe.csproj') --configuration Release
 Assert ($LASTEXITCODE -eq 0) 'Command probe failed'
 Write-Output "PASS Windows PowerShell $($PSVersionTable.PSVersion): $checks startup, cache, failure and handoff checks. No UI or game started."

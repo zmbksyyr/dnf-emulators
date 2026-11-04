@@ -8,6 +8,8 @@
 
 需要更换客户端时运行 `一键启动.bat -SelectClient`，也可传入 `-ClientDirectory "D:\游戏\DNF100"`。`-CheckOnly` 仅检查并保存目录，不启动游戏或服务端。取消选择或兼容检查失败不会替换原保存目录。
 
+也可运行“启动登录器.bat”。没有有效客户端时，登录器会引导选择直接包含 DNF.exe、Script.pvf、ImagePacks2 的完整目录，并列出缺失文件。GM 的 PVF 名称索引在后台加载，可同时点击启动游戏。操作失败时弹窗显示本次详细日志路径，并可选择打开所在目录；启动脚本输出位于 `%LOCALAPPDATA%/S9A1/LauncherUI/logs/<项目标识>/`，服务端初始化输出位于本包 `runtime/logs/startup/<启动标识>/`。
+
 再次启动前请先退出游戏。一键启动会等待本包上一次服务端正常关闭、启动当前服务端并核对就绪身份后，再启动客户端；不会结束其他目录的同名进程。服务端就绪默认等待600秒，以容纳完整资源冷启动；可通过一键启动参数 `-ReadyTimeoutSeconds` 调整（5～900秒）。启动失败查看 runtime/logs 和 runtime/client-launch/runtime/logs。客户端启动失败或取消管理员提示时服务端仍运行，可以重试或执行 stop-server.bat。
 
 仅运行服务端时使用 start-server.bat，独立监听本机频道 7001、游戏 10019；无需选择或安装客户端。init-config.bat 可用于提前生成服务端配置。默认相对路径以本程序目录为根。
