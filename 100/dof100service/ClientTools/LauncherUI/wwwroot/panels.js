@@ -211,14 +211,17 @@ window.createLauncherPanels = ({send}) => {
   function gmResults(next) {
     if (active !== 'gm' || !dialog) return;
     const target = $('gm-results');
+    $('gm-result-count').textContent = `匹配 ${next.count || 0} 项${next.count > 200 ? '，显示前 200 项，请增加关键词' : ''}`;
+    $('gm-template').value = '';
+    $('gm-selected-name').textContent = '未选择物品';
     if (!next.items?.length) {
       target.replaceChildren(Object.assign(document.createElement('p'), {className:'gm-results-empty', textContent:'没有找到匹配的 PVF 资源。'}));
       return;
     }
     const fragment = document.createDocumentFragment();
     for (const item of next.items) {
-      const row = document.createElement('button'); row.type = 'button'; row.className = 'gm-result-row'; row.dataset.gmTemplate = String(item.id);
-      const title = document.createElement('strong'); title.textContent = `${item.group || 'PVF 资源'} · ${item.id}`;
+      const row = document.createElement('button'); row.type = 'button'; row.className = 'gm-result-row'; row.dataset.gmTemplate = String(item.id); row.dataset.gmName = item.name || '未命名物品';
+      const title = document.createElement('strong'); title.textContent = `${item.name || '未命名物品'} · ${item.id} · ${item.group || 'PVF 资源'}`;
       const path = document.createElement('small'); path.textContent = item.path || '未读取资源路径';
       const arrow = document.createElement('b'); arrow.textContent = '›'; row.append(title, path, arrow); fragment.append(row);
     }
@@ -239,7 +242,7 @@ window.createLauncherPanels = ({send}) => {
     } else if (b.dataset.panelCommand === 'gm-mail') send('panel-command', {command:'gm-mail', character:$('gm-character').value, template:$('gm-template').value, count:$('gm-count').value, reason:$('gm-reason').value});
     else if (b.dataset.panelCommand === 'gm-wallet') send('panel-command', {command:'gm-wallet', character:$('gm-character').value, cera:$('gm-cera').value, gold:$('gm-gold').value, reason:$('gm-reason').value});
     else if (b.dataset.panelCommand === 'gm-search') send('panel-command', {command:'gm-search', query:$('gm-search').value, category:$('gm-category').value});
-    else if (b.dataset.gmTemplate) { $('gm-template').value = b.dataset.gmTemplate; document.querySelectorAll('.gm-result-row').forEach(row => row.classList.toggle('selected', row === b)); }
+    else if (b.dataset.gmTemplate) { $('gm-template').value = b.dataset.gmTemplate; $('gm-selected-name').textContent = b.dataset.gmName; document.querySelectorAll('.gm-result-row').forEach(row => row.classList.toggle('selected', row === b)); }
     else if (b.dataset.panelCommand) send('panel-command', {command: b.dataset.panelCommand});
   });
   layer.addEventListener('keydown', e => {

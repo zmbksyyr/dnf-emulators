@@ -51,7 +51,8 @@ internal sealed partial class LauncherForm : Form
     private bool SourceMode => File.Exists(Path.Combine(root, "Tool", "Local-Run.ps1"));
     private CancellationTokenSource? resourceScanCancellation;
     private GmClientScanState gmScan = new();
-    private List<GmCatalogItem> gmCatalog = [];
+    private GmCatalogIndex gmCatalog = new([]);
+    private (string Key, Guid Operation)? pendingMail;
 
     public LauncherForm(string[] args)
     {
@@ -172,7 +173,7 @@ internal sealed partial class LauncherForm : Form
                     if (!startupUpdateCheckStarted)
                     {
                         startupUpdateCheckStarted = true;
-                        _ = CheckUpdateAsync(startup: true);
+                        _ = InitializeCatalogAsync();
                     }
                     break;
                 case "close": Close(); break;
@@ -186,7 +187,7 @@ internal sealed partial class LauncherForm : Form
                 case "render-mode": SendState(); break;
                 case "panel":
                     currentPanel = Read(message, "page"); SendPanelState();
-                    if (currentPanel == "gm" && !gmScan.Ready && !busy) await ScanClientResourcesAsync();
+                    if (currentPanel == "gm" && !busy) await ScanClientResourcesAsync();
                     break;
                 case "login": LocalLogin(); break;
                 case "logout": authenticated = true; stage = "本地 S7 模式已就绪"; SendState(); break;
@@ -234,18 +235,24 @@ internal sealed partial class LauncherForm : Form
         if (ok) await ScanClientResourcesAsync();
     }
 
+    private async Task InitializeCatalogAsync()
+    {
+        await CheckUpdateAsync(startup: true);
+        await ScanClientResourcesAsync();
+    }
+
     private async Task ScanClientResourcesAsync()
     {
         if (busy) return;
         if (string.IsNullOrWhiteSpace(client)) { SendPanelState(); return; }
-        gmCatalog.Clear();
+        gmCatalog = new([]);
         Send(new { type = "gm-results", items = Array.Empty<object>() });
         resourceScanCancellation?.Cancel();
         resourceScanCancellation = new CancellationTokenSource();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(resourceScanCancellation.Token);
         timeout.CancelAfter(TimeSpan.FromMinutes(10));
         busy = true;
-        gmScan = new GmClientScanState { Status = "正在解析 Script.pvf、ImagePacks2 与本地数据库…" };
+        gmScan = new GmClientScanState { Status = "正在校验 PVF 并加载物品索引；首次构建需要稍候…" };
         SendState(); SendPanelState();
         try
         {
@@ -274,18 +281,21 @@ internal sealed partial class LauncherForm : Form
             _ = await stdout;
             if (process.ExitCode != 0) throw new InvalidDataException(string.IsNullOrWhiteSpace(error) ? "客户端资源解析失败。" : error.Trim());
             if (!File.Exists(output)) throw new InvalidDataException("资源解析器没有生成索引文件。");
-            using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(output, timeout.Token));
+            if (new FileInfo(output).Length > 256L * 1024 * 1024) throw new InvalidDataException("资源索引超过容量，请检查 PVF。");
+            var catalogText = await File.ReadAllTextAsync(output, timeout.Token);
+            using var doc = await Task.Run(() => JsonDocument.Parse(catalogText), timeout.Token);
             var json = doc.RootElement;
             var pvf = json.GetProperty("pvf"); var packs = json.GetProperty("imagePacks2"); var database = json.GetProperty("database");
-            gmCatalog = json.TryGetProperty("items", out var catalogItems) && catalogItems.ValueKind == JsonValueKind.Array
+            gmCatalog = await Task.Run(() => new GmCatalogIndex(json.TryGetProperty("items", out var catalogItems) && catalogItems.ValueKind == JsonValueKind.Array
                 ? catalogItems.EnumerateArray().Select(row => new GmCatalogItem(
                     row.TryGetProperty("id", out var id) && id.TryGetUInt32(out var itemId) ? itemId : 0,
-                    Read(row, "kind"), Read(row, "group"), Read(row, "path"))).Where(row => row.Id != 0).ToList()
-                : [];
+                    Read(row, "kind"), Read(row, "group"), Read(row, "path"), Read(row, "name"))).Where(row => row.Id != 0).ToArray()
+                : [], timeout.Token), timeout.Token);
             gmScan = new GmClientScanState
             {
                 Ready = json.TryGetProperty("ready", out var ready) && ready.GetBoolean(),
-                Status = "客户端资源已解析，可使用 GM 邮件发放",
+                Status = (pvf.TryGetProperty("cacheHit", out var cached) && cached.GetBoolean() ? "已加载 PVF 名称索引" : "PVF 名称索引已构建并保存")
+                    + (GetInt(pvf, "unnamedCount") > 0 ? $"（{GetInt(pvf, "unnamedCount")} 项无名称，可按 ID 搜索）" : ""),
                 CatalogPath = output,
                 EquipmentCount = GetInt(pvf, "equipmentCount"),
                 StackableCount = GetInt(pvf, "stackableCount"),
@@ -429,13 +439,9 @@ internal sealed partial class LauncherForm : Form
     {
         string query = Read(message, "query").Trim();
         string category = Read(message, "category");
-        var results = gmCatalog.Where(item => category is "" or "all" || item.Kind.Equals(category, StringComparison.OrdinalIgnoreCase))
-            .Where(item => query.Length == 0 || item.Id.ToString(System.Globalization.CultureInfo.InvariantCulture).Contains(query, StringComparison.OrdinalIgnoreCase)
-                || item.Path.Contains(query, StringComparison.OrdinalIgnoreCase))
-            .Take(200)
-            .Select(item => new { id = item.Id, kind = item.Kind, group = item.Group, path = item.Path })
-            .ToArray();
-        Send(new { type = "gm-results", query, category, count = results.Length, items = results });
+        var result = gmCatalog.Search(query, category);
+        Send(new { type = "gm-results", query, category, count = result.Total,
+            items = result.Items.Select(i => new { id = i.Id, kind = i.Kind, group = i.Group, path = i.Path, name = i.Name }) });
     }
 
     private async Task RunGmCommandAsync(JsonElement message, bool mail)
@@ -444,11 +450,18 @@ internal sealed partial class LauncherForm : Form
         if (!gmScan.Ready) { Toast("请先选择客户端并等待资源解析完成。"); return; }
         var host = ResolveHostCommand();
         if (host is null) { Toast("找不到 Serve100.Host，无法发送 GM 邮件。"); return; }
-        if (!TryGetUShort(message, "character", out var character) || character == 0)
-        { Toast("请输入有效的角色 ID。"); return; }
+        if (!TryGetUShort(message, "character", out var character) || character == 0 || !gmScan.Characters.Any(c => c.Id == character))
+        { Toast("请选择本地角色列表中的目标角色。"); return; }
         var reason = Read(message, "reason").Trim();
         if (reason.Length == 0) reason = "S7 本地 GM 发放";
-        var operation = mail ? Guid.NewGuid() : CharacterBoundWalletOperation(character);
+        uint template = 0, count = 0;
+        if (mail && (!TryGetUInt(message, "template", out template) || !gmCatalog.Contains(template)
+            || !TryGetUInt(message, "count", out count) || count is 0 or > 1_000_000))
+        { Toast("请从搜索结果选择物品，并输入有效数量。"); return; }
+        string mailKey = $"{character}|{template}|{count}|{reason}";
+        if (mail && pendingMail is { } pending && pending.Key != mailKey)
+        { Toast("上一封邮件结果尚未确认，请使用原角色、物品、数量和原因重试，避免重复发放。"); return; }
+        var operation = mail ? pendingMail?.Operation ?? Guid.NewGuid() : CharacterBoundWalletOperation(character);
         var start = new ProcessStartInfo(host.Value.FileName)
         {
             WorkingDirectory = host.Value.WorkingDirectory,
@@ -459,12 +472,10 @@ internal sealed partial class LauncherForm : Form
         };
         if (host.Value.Dll is not null) start.ArgumentList.Add(host.Value.Dll);
         start.ArgumentList.Add(mail ? "--gm-mail" : "--gm-wallet"); start.ArgumentList.Add(operation.ToString());
-        start.ArgumentList.Add("--root"); start.ArgumentList.Add(root);
+        start.ArgumentList.Add("--root"); start.ArgumentList.Add(LauncherClientContext.ServerRoot(root));
         start.ArgumentList.Add(mail ? "--template" : "--cera");
         if (mail)
         {
-            if (!TryGetUInt(message, "template", out var template) || template == 0 || !TryGetUInt(message, "count", out var count) || count == 0)
-            { Toast("请输入有效的 PVF 物品 ID 和数量。"); return; }
             start.ArgumentList.Add(template.ToString(System.Globalization.CultureInfo.InvariantCulture));
             start.ArgumentList.Add("--count"); start.ArgumentList.Add(count.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
@@ -485,38 +496,46 @@ internal sealed partial class LauncherForm : Form
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
             var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
             var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
-            await process.WaitForExitAsync(timeout.Token);
+            if (mail) pendingMail = (mailKey, operation);
+            try { await process.WaitForExitAsync(timeout.Token); }
+            catch (OperationCanceledException) { try { if (!process.HasExited) process.Kill(true); await process.WaitForExitAsync(); } catch { } throw; }
             var text = await stdout; var error = await stderr;
-            if (process.ExitCode != 0) throw new InvalidDataException(string.IsNullOrWhiteSpace(text) ? error.Trim() : text.Trim());
-            using var doc = JsonDocument.Parse(text);
-            var status = Read(doc.RootElement, "status"); var reasonText = Read(doc.RootElement, "reason");
-            if (status is "Granted" or "Replay")
+            if (string.IsNullOrWhiteSpace(text)) throw new InvalidDataException(error.Trim());
+            var reply = GmCommandWire.ParseReply(text);
+            if (GmCommandWire.Confirmed(reply, operation, template, count) && process.ExitCode == 0)
             {
-                stage = mail ? "GM 邮件已发送到角色邮箱" : "角色钱包已更新";
-                Toast(mail ? "装备 / 道具已发送到角色邮箱，请进游戏领取。" : stage);
+                if (mail) pendingMail = null;
+                stage = mail ? $"邮件已发送：角色 {character}，物品 {template} × {count}，邮件号 {reply.MailGrant!.MailId}" : "角色钱包已更新";
+                Toast(stage);
             }
-            else { stage = string.IsNullOrWhiteSpace(reasonText) ? "GM 操作被拒绝" : reasonText; Toast(stage); }
+            else if (reply.OperationId == operation && reply.Status is "Rejected" or "Forbidden")
+            {
+                if (mail) pendingMail = null;
+                stage = reply.Status == "Forbidden" ? "服务端未授权本地账号使用 GM，请配置 Gameplay.GmAccounts 后重启服务端。"
+                    : reply.Reason?.Contains("online owner", StringComparison.Ordinal) == true ? "目标角色未在线，请用选定角色进入城镇后再发送。"
+                    : reply.Reason?.Contains("ready town owner", StringComparison.Ordinal) == true ? "目标角色需要返回城镇后再发送。"
+                    : string.IsNullOrWhiteSpace(reply.Reason) ? "GM 操作被拒绝" : reply.Reason;
+                Toast(stage);
+            }
+            else throw new InvalidDataException(reply.Reason ?? "服务端未确认发放结果");
         }
-        catch (OperationCanceledException) { stage = "GM 操作超时，请查看服务端日志"; Toast(stage); }
-        catch (Exception error) { stage = "GM 操作失败：" + error.Message; Toast(stage); }
+        catch (OperationCanceledException) { stage = "GM 操作超时，结果未确认；邮件原参数重试会复用操作编号"; Toast(stage); }
+        catch (Exception error) { stage = "GM 操作未完成确认：" + error.Message; Toast(stage); }
         finally { busy = false; SendState(); SendPanelState(); }
     }
 
     private static bool TryGetUInt(JsonElement element, string name, out uint value)
     {
-        if (element.TryGetProperty(name, out var item) && (item.TryGetUInt32(out value) || uint.TryParse(item.GetString(), out value))) return true;
-        value = 0; return false;
+        bool valid = GmCommandWire.TryInteger(element, name, out long number) && number is >= 0 and <= uint.MaxValue;
+        value = valid ? (uint)number : 0; return valid;
     }
     private static bool TryGetUShort(JsonElement element, string name, out ushort value)
     {
-        if (element.TryGetProperty(name, out var item) && (item.TryGetUInt16(out value) || ushort.TryParse(item.GetString(), out value))) return true;
-        value = 0; return false;
+        bool valid = GmCommandWire.TryInteger(element, name, out long number) && number is >= 0 and <= ushort.MaxValue;
+        value = valid ? (ushort)number : (ushort)0; return valid;
     }
     private static bool TryGetLong(JsonElement element, string name, out long value)
-    {
-        if (element.TryGetProperty(name, out var item) && (item.TryGetInt64(out value) || long.TryParse(item.GetString(), out value))) return true;
-        value = 0; return false;
-    }
+        => GmCommandWire.TryInteger(element, name, out value);
     private static Guid CharacterBoundWalletOperation(ushort character)
     {
         var bytes = Guid.NewGuid().ToByteArray();
@@ -708,7 +727,6 @@ internal sealed partial class LauncherForm : Form
         public List<GmCharacterState> Characters { get; set; } = [];
     }
     private sealed record GmCharacterState(int Id, string Name);
-    private sealed record GmCatalogItem(uint Id, string Kind, string Group, string Path);
 
     private static class NativeMethods
     {

@@ -68,7 +68,9 @@ internal static class LocalGmMailExecution
             var write = await store.PrepareGameplayChangeAsync(account, assets, nextCharacter, planned, token);
             try
             {
-                LocalPreparedGameplayProof.Validate(write, account, assets, nextCharacter, planned);
+                // Mail attachments receive their durable instance IDs inside the prepared transaction.
+                // Use the existing mailbox proof, which verifies those IDs and all unrelated facts.
+                LocalCommerceExecutor.ValidatePrepared(account, assets, nextCharacter, planned, write.ProposedAccount, write.ProposedAssets);
                 var success = new CommandEffect("LocalGm", new LocalGmOutcome(LocalGmStatus.Granted,
                     write.ProposedAccount, write.ProposedAssets, LocalGmOperation.Item, command.TemplateId, command.Count, Apply: true));
                 return new("LocalGm", Prepared: new LocalDungeonPreparedEffect(write, success,

@@ -139,7 +139,8 @@
     $('login-submit').textContent = state.busy ? '正在登录…' : '登 录';
     $('operation-progress').hidden = !state.busy;
     for (const id of ['account', 'password', 'remember']) $(id).disabled = !!state.busy;
-    document.querySelectorAll('[data-action=browse],[data-action=check],[data-action=gm-open]').forEach(b => b.disabled = !!state.busy || !!state.game);
+    document.querySelectorAll('[data-action=gm-open]').forEach(b => b.disabled = !!state.busy);
+    document.querySelectorAll('[data-action=browse],[data-action=check]').forEach(b => b.disabled = !!state.busy || !!state.game);
     state.accountReady = true;
     page('home');
     renderNews();

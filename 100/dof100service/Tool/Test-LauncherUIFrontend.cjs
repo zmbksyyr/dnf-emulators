@@ -14,7 +14,7 @@ class Element {
   setAttribute(name, value) { this.attrs[name] = value; }
   removeAttribute(name) { delete this.attrs[name]; }
   querySelector() { return new Element(); }
-  addEventListener() {}
+  addEventListener(name, handler) { (this.listeners ??= {})[name] = handler; }
   focus() {}
   show() { this.open = true; }
   close() { this.open = false; }
@@ -71,6 +71,19 @@ assert.equal(queryAll('[data-panel-command="gm-mail"]')[0].disabled,false);
 panels.receive(state);
 assert.equal(ids.get('gm-character').options[0].value,'');
 assert(queryAll('[data-panel-command="gm-wallet"]')[0].disabled);
+panels.gmResults({count:240,items:[{id:88,name:'圣耀救赎太刀',group:'装备',path:'equipment/example.equ'}]});
+assert.match(ids.get('gm-result-count').textContent,/240.*200/);
+const resultRow=ids.get('gm-results').children[0].children[0];
+assert.match(resultRow.children[0].textContent,/圣耀救赎太刀.*88/);
+const layer=ids.get('panel-layer');
+layer.listeners.click({target:{closest:selector=>selector==='button'?resultRow:null}});
+assert.equal(ids.get('gm-template').value,'88');
+assert.equal(ids.get('gm-selected-name').textContent,'圣耀救赎太刀');
+panels.receive({...state,gm:{ready:true,characters:[{id:2,name:'Fixture Hero'}]}});
+ids.get('gm-character').value='2'; ids.get('gm-count').value='3';
+layer.listeners.click({target:{closest:selector=>selector==='button'?queryAll('[data-panel-command="gm-mail"]')[0]:null}});
+assert.equal(messages.at(-1).template,'88'); assert.equal(messages.at(-1).count,'3'); assert.equal(messages.at(-1).character,'2');
+panels.gmResults({count:0,items:[]}); assert.equal(ids.get('gm-template').value,'');
 panels.open('about');
 const update={supported:true,status:'sync fixture',notes:'',canCheck:false,canDownload:false,canInstall:false};
 panels.receive({...state,page:'about',update});
