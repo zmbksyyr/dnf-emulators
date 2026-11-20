@@ -1,0 +1,11 @@
+# .NET build outputs
+bin/
+obj/
+.vs/
+# Databases / local state
+*.db
+*.db-wal
+*.db-shm
+# OS / editor
+.DS_Store
+Thumbs.db
