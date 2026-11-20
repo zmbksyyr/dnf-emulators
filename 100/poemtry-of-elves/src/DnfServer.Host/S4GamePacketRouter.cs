@@ -532,7 +532,7 @@ public sealed class S4GamePacketRouter
             character.Name, character.Job, character.GrowType, character.Level,
             _accounts.GetAdventureName(_session.Account.Id) ?? "", rows);
         byte[] sub1 = Type1Packet.Build(groupId, channelId, (ushort)_session.ServerId,
-            exp: (ulong)character.Exp, hp: Leveling.MaxHp(character.Level), mp: Leveling.MaxMp(character.Level));
+            exp: (ulong)character.Exp, hp: Leveling.MaxHp(character.Level), mp: Leveling.MaxMp(character.Level), appearances: rows);
         byte[] enter = TownEntryPackets.TownEnter(townId, areaId, x, y);
         var positions = room.Members.Select(m => (m.X, m.Y)).ToList();
         byte[] townRoster = TownEntryPackets.TownRoster(townId, positions);
@@ -896,8 +896,10 @@ public sealed class S4GamePacketRouter
         if (leveledUp)
         {
             _session.CurrentMp = (int)Leveling.MaxMp(newLevel);
+            IReadOnlyDictionary<int, IReadOnlyList<AppearanceRow>> expAppearances = _characters.LoadAppearances(new[] { character });
+            IReadOnlyList<AppearanceRow> expRows = expAppearances.TryGetValue(character.Id, out var expFound) ? expFound : Array.Empty<AppearanceRow>();
             byte[] sub1 = Type1Packet.Build(1, (byte)_session.ChannelId, (ushort)_session.ServerId,
-                (ulong)total, Leveling.MaxHp(newLevel), Leveling.MaxMp(newLevel));
+                (ulong)total, Leveling.MaxHp(newLevel), Leveling.MaxMp(newLevel), appearances: expRows);
             replies.Add(new GameReply(S4Opcodes.UserInfo, 0, sub1));
             Console.WriteLine($"[s4] session={_session.Id} exp +{amount} ({source}): LEVEL UP {character.Level} -> {newLevel}, total={total}, hp={Leveling.MaxHp(newLevel)} mp={Leveling.MaxMp(newLevel)}");
         }
@@ -1203,7 +1205,7 @@ public sealed class S4GamePacketRouter
             character.Name, character.Job, character.GrowType, character.Level,
             advName, rows);
         byte[] sub1 = Type1Packet.Build(groupId, channelId, (ushort)_session.ServerId,
-            exp: (ulong)character.Exp, hp: Leveling.MaxHp(character.Level), mp: Leveling.MaxMp(character.Level));
+            exp: (ulong)character.Exp, hp: Leveling.MaxHp(character.Level), mp: Leveling.MaxMp(character.Level), appearances: rows);
         byte[] enter = TownEntryPackets.TownEnter(townId, areaId, x, y);
         var positions = room.Members.Select(m => (m.X, m.Y)).ToList();
         byte[] townRoster = TownEntryPackets.TownRoster(townId, positions);
