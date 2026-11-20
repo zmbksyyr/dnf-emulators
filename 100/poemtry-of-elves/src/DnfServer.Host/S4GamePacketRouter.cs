@@ -84,7 +84,12 @@ public sealed class S4GamePacketRouter
                 return HandleUserInfo(body);
             case S4Opcodes.SelectCharacter: // op4 select character -> town entry
                 return HandleCharacterSelect(body);
-            case 120: // Observed client scene-ready opcode.
+            case 120: // S4 op120 REQUEST_BLACKLIST (CSV) -- NOT scene-ready.
+                // The client sends it once to check the blacklist; it does not
+                // accept noti 124 from it. Log only, no reply. Only op37
+                // (FINISH_LOADING) triggers HandleFinishLoading.
+                Console.WriteLine($"[s4] session={_session.Id} op120 request blacklist ({body.Length}B); request received");
+                return Array.Empty<GameReply>();
             case S4Opcodes.FinishLoading: // op37 finish loading -> noti 124
                 return HandleFinishLoading(body);
             case S4Opcodes.EnterSelectDungeon: // op15 enter dungeon selection
@@ -1193,10 +1198,10 @@ public sealed class S4GamePacketRouter
         IReadOnlyList<AppearanceRow> rows = appearances.TryGetValue(character.Id, out var found) ? found : Array.Empty<AppearanceRow>();
         byte groupId = 1;
         byte channelId = (byte)(_session.ChannelId);
-        string mid = _session.Account?.Mid ?? ExpectedMid;
+        string advName = _session.Account == null ? "" : _accounts.GetAdventureName(_session.Account.Id) ?? "";
         byte[] sub0 = SelfProfilePacket.Build(groupId, channelId, (ushort)_session.ServerId,
             character.Name, character.Job, character.GrowType, character.Level,
-            mid, rows);
+            advName, rows);
         byte[] sub1 = Type1Packet.Build(groupId, channelId, (ushort)_session.ServerId,
             exp: (ulong)character.Exp, hp: Leveling.MaxHp(character.Level), mp: Leveling.MaxMp(character.Level));
         byte[] enter = TownEntryPackets.TownEnter(townId, areaId, x, y);

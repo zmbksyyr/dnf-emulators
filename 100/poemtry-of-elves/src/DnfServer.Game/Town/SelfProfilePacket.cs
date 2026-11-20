@@ -1,7 +1,8 @@
 // Client38 USERINFO subtype0. Native dispatcher RVA3363330; row reader RVA336a3a0.
-// Header: subtype, u16 count, group/channel, 140 fixed bytes, u16 entity ID.
-// Immediately following the ID: job, grow type, level and appearance fields.
-// There is no length-prefixed character name between entity ID and job.
+// Header: subtype, u16 count, group/channel, 140 fixed bytes, u16 entity ID,
+// then [u32 name length][GBK character name] (client reads it only when
+// 0 < len < 31, RVA336a3a0 -> 0x4954440), then job, grow type, level and
+// appearance fields. Same layout as 37.8 WriteDstr(name).
 using System.Text;
 
 namespace DnfServer.Game.Town;
@@ -41,6 +42,16 @@ public static class SelfProfilePacket
         w.Write(fields);
 
         w.Write(serverId);
+
+        // Character name: [u32 GBK length][GBK bytes]. The client reads this
+        // right after the entity ID (RVA336a3a0) and only then job/grow/level.
+        // Without it the client reads job/grow/level as the name length and
+        // everything after shifts by 4 bytes (level reads as 0), so the town
+        // never finishes loading and op37 is never sent.
+        byte[] nameBytes = gbk.GetBytes(characterName ?? "");
+        int nameLen = Math.Min(nameBytes.Length, 30);
+        w.Write((uint)nameLen);
+        w.Write(nameBytes, 0, nameLen);
 
         w.Write(job);
         w.Write(growType);
