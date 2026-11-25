@@ -1,8 +1,0 @@
-<Solution>
-  <Folder Name="/src/">
-    <Project Path="src/DnfServer.Game/DnfServer.Game.csproj" />
-    <Project Path="src/DnfServer.Host/DnfServer.Host.csproj" />
-    <Project Path="src/DnfServer.Infrastructure/DnfServer.Infrastructure.csproj" />
-    <Project Path="src/DnfServer.Protocol/DnfServer.Protocol.csproj" />
-  </Folder>
-</Solution>
