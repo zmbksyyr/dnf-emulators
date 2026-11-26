@@ -15,12 +15,73 @@ def check(name, ok, detail=""):
     print(("PASS " if ok else "FAIL ") + name + (" | " + str(detail) if detail else ""), flush=True)
 
 # --- byte references from ~/workspace/probe/s100-packets.log (S100 live capture) ---
-# roster op2: request=33, 1 char "test" Lv1 job 0, 186B
-ROSTER186 = bytes.fromhex("0201052000200001000000000001000000040000007465737400000000010000030C7E9B050600000000000000000000000000000000000000000EA0280000000000000000000000000000000000000000000010703000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000010000000001000000000000000000")
+# roster op2: request=33, 1 char "test" Lv1 job 0, 261B (was 186B with 3
+# equipment rows; now 6 rows x 25B = +75B). The probe character is job 0
+# (Swordman): the op5 body carries job=0 right after the name; the
+# trailing U32 (=5) is the advancement pick, not the roster job.
+ROSTER261 = bytes.fromhex("0201052000200001000000000001000000040000007465737400000000010000060c7e9b050600000000000000000000000000000000000000000d4038000000000000000000000000000000000000000000000ea028000000000000000000000000000000000000000000000f1040000000000000000000000000000000000000000000001070300000000000000000000000000000000000000000000012e04700000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000010000000001000000000000000000")
+# --- starter equipment (per job, PVF Character/<Job>/<Job>.chr) ---
+# (equipSlot, itemId, actorSlot) for the 6 starter pieces, equip-slot order.
+# Probe character is job 0 (Swordman, greatsword 101030782); armor is the
+# universal 残破的牛皮 set.
+PROBE_EQUIP6 = [(11, 101030782, 12), (12, 14400, 13), (13, 10400, 14),
+                (14, 16400, 15), (15, 12400, 16), (16, 18400, 18)]
+# Mode1 row durability per actorSlot (S100 log template: weapon 45,
+# jacket 33, pants 27; new armor rows clone the jacket's 33).
+PROBE_MODE1_DUR = {12: 45, 13: 33, 14: 33, 15: 33, 16: 27, 18: 33}
+def check_mode1(body, template, char_id, label):
+    # Mode1 (decompile CharacterPackets.Mode1 -> EquipmentRows, full):
+    # U8 count then one 115B row per equipped item (slot order). The
+    # 6-row form is 894B; prefix [0..132] and trailing [479..] are the
+    # log template's (Id patched at [26..27]).
+    if len(body) != 894 or body[133] != 6:
+        return False, f"{label} len={len(body)} count={body[133] if len(body) > 133 else None}"
+    if body[:26] != template[:26] or body[28:133] != template[28:133]:
+        return False, f"{label} prefix mismatch"
+    if int.from_bytes(body[26:28], "little") != char_id:
+        return False, f"{label} id={int.from_bytes(body[26:28], 'little')} want={char_id}"
+    for i, (eslot, item, aslot) in enumerate(PROBE_EQUIP6):
+        off = 134 + i * 115
+        row = body[off:off+115]
+        if row[0] != aslot or int.from_bytes(row[1:5], "little") != item:
+            return False, f"{label} row{i} slot={row[0]} id={int.from_bytes(row[1:5], 'little')}"
+        if int.from_bytes(row[5:9], "little") != 999999998:
+            return False, f"{label} row{i} quality"
+        if int.from_bytes(row[10:12], "little") != PROBE_MODE1_DUR[aslot]:
+            return False, f"{label} row{i} dur={int.from_bytes(row[10:12], 'little')}"
+    if body[134+6*115:] != template[479:]:
+        return False, f"{label} trailing mismatch"
+    return True, f"{label} ok 894B 6 rows"
+def check_op13_main(body, template, label, gold=None):
+    # op13 type-0 main inventory is the plain S100 template (town 464B
+    # count 3, dungeon 311B count 2), NO equipment rows -- the 6 equipped
+    # rows used to be appended here (1382B count 9 / 1229B count 8),
+    # which duplicated the starter gear into the backpack; the equipped
+    # display lives in op2 only (2026-11-26 fix4).
+    # Gold row (row0, count U32LE at offset 11..14) is DYNAMIC since the
+    # gold/cera fix: it carries the character's stored gold, not the
+    # template's frozen S100 value (51 town / 0 dungeon). Mask it out of
+    # the byte comparison; when `gold` is given, assert it separately.
+    if len(body) != len(template) or int.from_bytes(body[3:5], "little") != int.from_bytes(template[3:5], "little"):
+        return False, f"{label} len={len(body)} want={len(template)} count={int.from_bytes(body[3:5], 'little') if len(body) >= 5 else None} want={int.from_bytes(template[3:5], 'little')}"
+    exp = bytearray(template)
+    got = bytearray(body)
+    exp[11:15] = b"\x00\x00\x00\x00"
+    got[11:15] = b"\x00\x00\x00\x00"
+    if bytes(got) != bytes(exp):
+        return False, f"{label} base rows changed"
+    if gold is not None:
+        got_gold = struct.unpack_from("<I", body, 11)[0]
+        if got_gold != gold:
+            return False, f"{label} gold={got_gold} want={gold}"
+    return True, f"{label} ok {len(template)}B count={int.from_bytes(template[3:5], 'little')} gold={struct.unpack_from('<I', body, 11)[0] if gold is None else gold}"
 # op19 SKILLINFO: request=79, 73B protobuf, skills 5/1 46/1 169/1 190/1 174/1 179/7 511/1
 SKILL19_73 = bytes.fromhex("4500000008131241080010001A060800100518011A060801102E18011A07080210A90118011A07080610BE0118011A07086610AE0118011A07086710B30118071A07086810FF031801")
-# Town variant of op19 (S100 town burst): [9]=0x1E, [54]=0x02 (skill 174 Lv2).
-SKILL19_73_TOWN = bytearray(SKILL19_73); SKILL19_73_TOWN[9] = 0x1E; SKILL19_73_TOWN[54] = 0x02; SKILL19_73_TOWN = bytes(SKILL19_73_TOWN)
+# Town variant of op19 for the probe's Lv.1 character: [9]=SP=0, [54]=0x02
+# (skill 174 Lv2 in town). S100 log's town op19 had [9]=0x1E because that
+# character was Lv.2 (SP=30); [9] is the SP field (inner field1), not a
+# fixed town marker -- see Packets.SkillInfo. Do not "fix" it back to 0x1E.
+SKILL19_73_TOWN = bytearray(SKILL19_73); SKILL19_73_TOWN[54] = 0x02; SKILL19_73_TOWN = bytes(SKILL19_73_TOWN)
 # op28 DUNGEON_INFO: request=45, dungeon 7115, 38B
 OP28_38 = bytes.fromhex("CB1B0000000000000300FFFF000000000C000000FFFFFFFF0000000000000000000000000000")
 # op29 START_MAP: request=45, map 53127 room (0,0), seed FAADFD1F, 89B
@@ -49,7 +110,12 @@ OP36_BODY = bytes.fromhex("26000000008D06DE00052600000001000000000000")
 # Quest accept replies (log request=127, quest 3145).
 QUEST_ACK31 = bytes.fromhex("01490C0100000000")
 QUEST_NOTI561 = bytes.fromhex("01000000490C01000000")
-QUEST_OP21 = bytes.fromhex("0C00000008151002180220C918209E4C")
+# op21 after accepting 3145: fields 2/3 are the CHARACTER LEVEL (S100
+# decompile QuestPackets.Available + S100 log select case), NOT the quest
+# count. The probe character is Lv.1 here, so fields are 1 -- the old
+# value (fields=2) was copied from the S100 log where the character was
+# already Lv.2 at the accept.
+QUEST_OP21 = bytes.fromhex("0C00000008151001180120C918209E4C")
 QUEST_SNAP342 = bytes.fromhex("789CEDC1310100000C02202359CEFE2BB113E80200000000000000000000000000000000000000000000000000000000902F0703B700A6")
 
 # --- checksum table: same construction as the server ---
@@ -192,10 +258,14 @@ class GameConn:
                 ok1363 = (body == want1363)
         ok = [x[0] for x in got] == [108, 1588, 1631, 1363, 1767] and ok1363
         check(name, ok, f"got={got} op1363_named={ok1363}")
-    def drain_select_burst(self, name, char_id):
+    def drain_select_burst(self, name, char_id, op561=bytes(4)):
         # Select burst, byte-for-byte the S100 log request=35 (S2C seq 26-54),
         # sent after the 246B op4 ACK. op2-637 embeds the account, so only
         # length + char name are asserted for it; op2-204 is account-free.
+        # op561 is the ACTIVE (accepted) quest list, so its bytes depend
+        # on the character: a fresh character has none (4B zeros, the
+        # S100 log's select); a character holding 3145 sends the 10B
+        # QUEST_NOTI561. Pass the right one per call site.
         exp = [
             (0, 376, log_body(35, 376)), (0, 440, log_body(35, 440)),
             (0, 402, log_body(35, 402)), (0, 426, log_body(35, 426)),
@@ -209,7 +279,7 @@ class GameConn:
             (0, 344, log_body(35, 344, 4)), (0, 1585, log_body(35, 1585)),
             (0, 362, log_body(35, 362)), (0, 1, log_body(35, 1)),
             (0, 105, b"\x00"), (0, 2, "len637"), (0, 2, "op2-204"),
-            (0, 345, bytes(20)), (0, 561, bytes(4)),
+            (0, 345, bytes(20)), (0, 561, op561),
             (0, 342, QUEST_SNAP342), (0, 21, log_body(35, 21)),
             (0, 124, struct.pack("<I", char_id)), (0, 118, log_body(35, 118)),
         ]
@@ -242,8 +312,9 @@ class GameConn:
         # op2-549 and op86 embed the character Id ([26..27] / [1]), so the
         # expected bodies are patched to this connection's char_id before
         # comparing (the S100 log reference is Id=1; M4's g2 has Id=2).
-        exp549 = bytearray(log_body(45, 2, 1))
-        exp549[26] = char_id & 0xFF; exp549[27] = (char_id >> 8) & 0xFF
+        # op2-549 is checked structurally (check_mode1, 6-row 894B form)
+        # and the op13 main structurally (check_op13_main, 1229B), not
+        # byte-compared to the 3-row / no-equipment log templates.
         exp86 = bytearray(log_body(45, 86))
         exp86[1] = char_id & 0xFF
         exp = [
@@ -251,8 +322,8 @@ class GameConn:
             (1, 16, bytes([1, 3]) + struct.pack("<H", char_id)),
             (0, 5, log_body(45, 5)), (0, 105, b"\x00"), (0, 2, "len637"),
             (0, 13, log_body(45, 13, 0)), (0, 1437, log_body(45, 1437)),
-            (0, 13, log_body(45, 13, 1)), (0, 2, bytes(exp549)),
-            (0, 13, log_body(45, 13, 2)), (0, 13, log_body(45, 13, 3)),
+            (0, 13, log_body(45, 13, 1)), (0, 2, "mode1"),
+            (0, 13, "op13main"), (0, 13, log_body(45, 13, 3)),
             (0, 13, log_body(45, 13, 4)), (0, 13, log_body(45, 13, 5)),
             (0, 13, log_body(45, 13, 6)), (0, 13, log_body(45, 13, 7)),
             (0, 205, log_body(45, 205)),
@@ -280,6 +351,14 @@ class GameConn:
             if want == "len637":
                 if not (len(body) == 637 and body[151:155] == b"test"):
                     ok = False; bad.append(f"#{i} op2-637 len={len(body)} name={body[151:155] if len(body) > 155 else b''}")
+            elif want == "mode1":
+                ok549, msg549 = check_mode1(body, log_body(45, 2, 1), char_id, "op2-549")
+                if not ok549:
+                    ok = False; bad.append(f"#{i} {msg549}")
+            elif want == "op13main":
+                ok13, msg13 = check_op13_main(body, log_body(45, 13, 2), "op13-main", gold=0)
+                if not ok13:
+                    ok = False; bad.append(f"#{i} {msg13}")
             elif want == "startmap":
                 ref29 = bytearray(OP29_53127); ref29[3:7] = struct.pack("<I", 0x1F2E3D4C)
                 if body != bytes(ref29):
@@ -481,13 +560,13 @@ def main():
         char_id = struct.unpack_from("<H", b, 1)[0] if b else 0
         body = g.expect("M1.roster-after-create", 2)
         g.drain_burst_named("M1.roster-after-create-burst", "test")
-        check("M1.roster-count1", body == ROSTER186, f"len={len(body)} want=186 equal={body == ROSTER186}")
+        check("M1.roster-count1", body == ROSTER261, f"len={len(body)} want=261 equal={body == ROSTER261}")
         g.send(8)
         body = g.expect("M1.roster-list-again", 2)
         g.drain_burst_named("M1.roster-list-again-burst", "test")
         # new layout parse: header 15B, then per char U16 idx + Str(U32 len + name)
         nm = body[21:21+struct.unpack_from("<I", body, 17)[0]].decode() if len(body) > 21 else ""
-        check("M1.roster-fields", body == ROSTER186 and nm == "test", f"name={nm}")
+        check("M1.roster-fields", body == ROSTER261 and nm == "test", f"name={nm}")
         # op1363 named form: once an adventure-group name is set (op684), the
         # roster burst's op1363 must carry the name; the empty 5B form made
         # the client pop the naming dialog again after creation (user 2026-11-25).
@@ -544,7 +623,7 @@ def main():
             (0, 9, log_body(121, 9)), (0, 105, log_body(121, 105)),
             (0, 2, "len637"), (0, 13, log_body(121, 13, 0)),
             (0, 1437, log_body(121, 1437)), (0, 13, log_body(121, 13, 1)),
-            (0, 2, "len549"), (0, 13, log_body(121, 13, 2)),
+            (0, 2, "len549"), (0, 13, "op13main"),
             (0, 13, log_body(121, 13, 3)), (0, 13, log_body(121, 13, 4)),
             (0, 13, log_body(121, 13, 5)), (0, 13, log_body(121, 13, 6)),
             (0, 13, log_body(121, 13, 7)),
@@ -569,6 +648,12 @@ def main():
             (0, 1361, log_body(121, 1361)), (0, 172, log_body(121, 172)),
             (0, 174, log_body(121, 174)), (0, 528, log_body(121, 528)),
             (0, 473, log_body(121, 473)),
+            # WorldTree state (noti 2163, 238B, initial all-zero), sent
+            # after op473 at the end of the town burst. S100 regression
+            # test asserts the town sends native N2163 after publishing
+            # the event catalog; FreshRoot never sent it and the client
+            # faults opening the 9758 WorldTree entry-quest popup.
+            (0, 2163, bytes(238)),
         ]
         got_ops = []
         town_ok = True
@@ -585,11 +670,68 @@ def main():
                 if not (len(body) == 637 and body[151:155] == b"test"):
                     town_ok = False; town_bad.append(f"#{i} op2-637 len={len(body)} name={body[151:155] if len(body) > 155 else b''}")
             elif want == "len549":
-                if body != log_body(121, 2, 1):
-                    town_ok = False; town_bad.append(f"#{i} op2-549 mismatch len={len(body)}")
+                ok549, msg549 = check_mode1(body, log_body(121, 2, 1), char_id, "op2-549")
+                if not ok549:
+                    town_ok = False; town_bad.append(f"#{i} {msg549}")
+            elif want == "op13main":
+                ok13, msg13 = check_op13_main(body, log_body(121, 13, 2), "op13-main", gold=0)
+                if not ok13:
+                    town_ok = False; town_bad.append(f"#{i} {msg13}")
             elif body != want:
                 town_ok = False; town_bad.append(f"#{i} op={op} len={len(body)} want={len(want)}")
         check("M2.town-seq-121-bytes", town_ok, f"ops={got_ops} bad={town_bad[:4]}")
+        # op36 area round-trip (2026-11-25 Seria-room re-entry fix):
+        # C2S op36 [4] is the target Area (S100 TownChange: b[4]).
+        # FreshRoot used to skip [4], so s.Area stayed 0 and every op23
+        # carried area=0 -- the client always loaded Elvenguard no matter
+        # which door was used. Send op36 into the Seria room (area 1,
+        # 450,234) and verify the first two burst packets carry area=1.
+        # op23 CORRECT layout (S100 ScenePackets.Area):
+        #   U16 Id [0..1], U32 town [2..5], U8 area [6], U16 x [7..8],
+        #   U16 y [9..10], U8 dir [11], U8 area_state [12].
+        # op24 CORRECT layout (S100 CharacterPackets.Town):
+        #   U32 town [0..3], U8 area [4], U16 count [5..6], U16 Id [7..8],
+        #   U16 x [9..10], U16 y [11..12], U8 dir [13], U8 state [14], U8 1 [15].
+        # NOTE: op24 [4] used to be hardcoded 0 -- the client reads area
+        # from op24 too, so op23=1 + op24=0 still loaded Elvenguard.
+        # (S100 answers op36 with a minimal TownArrival of op23+op24
+        # only, but FreshRoot keeps the full burst here: the probe's M2
+        # flow enters town via op36 and needs the burst, and the op24
+        # area fix is the proven bug. Revisit minimal arrival only if
+        # the user still lands in Elvenguard after this fix.)
+        # After op23+op24, drain the remaining 37 burst packets.
+        op36_seria = bytes.fromhex("2600000001c201ea00052600000000000000000000")
+        g.send(36, op36_seria)
+        cls, op, body = g.recv()
+        area_ok = (cls == 0 and op == 23 and len(body) == 13
+                   and body[2:6] == struct.pack("<I", 38)
+                   and body[6] == 1
+                   and body[7:9] == struct.pack("<H", 450)
+                   and body[9:11] == struct.pack("<H", 234))
+        check("M2.op36-area1-op23", area_ok,
+              f"cls={cls} op={op} len={len(body)} town={struct.unpack_from('<I', body, 2)[0] if len(body) >= 6 else None} area={body[6] if len(body) >= 7 else None} x={struct.unpack_from('<H', body, 7)[0] if len(body) >= 9 else None} y={struct.unpack_from('<H', body, 9)[0] if len(body) >= 11 else None}")
+        cls, op, body = g.recv()
+        area24_ok = (cls == 0 and op == 24 and len(body) == 16
+                     and body[0:4] == struct.pack("<I", 38)
+                     and body[4] == 1
+                     and body[7:9] == struct.pack("<H", char_id)
+                     and body[9:11] == struct.pack("<H", 450)
+                     and body[11:13] == struct.pack("<H", 234))
+        check("M2.op36-area1-op24", area24_ok,
+              f"cls={cls} op={op} len={len(body)} town={struct.unpack_from('<I', body, 0)[0] if len(body) >= 4 else None} area={body[4] if len(body) >= 5 else None} x={struct.unpack_from('<H', body, 9)[0] if len(body) >= 11 else None} y={struct.unpack_from('<H', body, 11)[0] if len(body) >= 13 else None}")
+        for _ in range(37):
+            g.recv()
+        # WorldTree state (noti 2163, 238B, initial all-zero) is the 40th
+        # town-burst packet, sent after op473. EVIDENCE: S100 regression
+        # test asserts the town sends native N2163 after publishing the
+        # event catalog (WorldTreePackets.State = 18x13B slots + U32
+        # points = 238B); FreshRoot never sent it, and the client faults
+        # opening the 9758 WorldTree entry-quest popup with no WorldTree
+        # state. Consume + verify it here so it does not leak into the
+        # next test's packet stream.
+        cls, op, body = g.recv()
+        check("M2.town-worldtree2163", cls == 0 and op == 2163 and len(body) == 238 and body == bytes(238),
+              f"cls={cls} op={op} len={len(body)}")
         g.send(485)
         cls, op, body = g.recv()
         check("M2.skill19-7-skills-179lv7", op == 19 and body == SKILL19_73_TOWN, f"op={op} len={len(body)} equal={body == SKILL19_73_TOWN}")
@@ -727,19 +869,26 @@ def main():
         # that kicked the live player to town with monsters still alive
         # (user 2026-11-25 12:19). Now: 2nd op43 -> op14[9]=34, no op31;
         # 3rd op43 -> op14[9]=51, op31.
-        g.send(43, bytes.fromhex("9f01000000018d0380017d6bb8036a01491dae18"))
+        # 2nd op43 uses a DIFFERENT drop objectKey (S100 req=110: obj 422,
+        # total 34). The old probe replayed the req=97 body (obj 415) three
+        # times; that contradicts S100's consume-drop rule (a picked drop
+        # cannot be picked again) and the gold/cera fix dedups by objectKey.
+        # Real client pickups always carry distinct keys (415/422/421).
+        g.send(43, bytes.fromhex("a601000000013e0225015e402c021c0193621b06"))
         cls, op, b43 = g.recv()
         ok43 = (cls == 1 and op == 43 and b43 == bytes([1]))
         cls, op, b39 = g.recv()
-        ok39 = (cls == 0 and op == 39 and len(b39) == 55 and struct.unpack_from("<H", b39, 0)[0] == 415)
+        ok39 = (cls == 0 and op == 39 and len(b39) == 55 and struct.unpack_from("<H", b39, 0)[0] == 422)
         cls, op, b14 = g.recv()
         ok14 = (cls == 0 and op == 14 and len(b14) == 156 and b14[9] == 34)
         check("M3.op43-room4-first-no-clear", ok43 and ok39 and ok14, f"ack={ok43} op39={ok39} op14={ok14}")
-        g.send(43, bytes.fromhex("9f01000000018d0380017d6bb8036a01491dae18"))
+        # 3rd op43: S100 req=114 body (obj 421), total 51 + op31. Same
+        # distinct-key note as above (old probe replayed obj 415).
+        g.send(43, bytes.fromhex("a5010000000165035001b85e9103610152126708"))
         cls, op, b43 = g.recv()
         ok43 = (cls == 1 and op == 43 and b43 == bytes([1]))
         cls, op, b39 = g.recv()
-        ok39 = (cls == 0 and op == 39 and len(b39) == 55 and struct.unpack_from("<H", b39, 0)[0] == 415)
+        ok39 = (cls == 0 and op == 39 and len(b39) == 55 and struct.unpack_from("<H", b39, 0)[0] == 421)
         cls, op, b14 = g.recv()
         ok14 = (cls == 0 and op == 14 and len(b14) == 156 and b14[9] == 51)
         cls, op, b31 = g.recv()
@@ -749,9 +898,12 @@ def main():
         g.send(46, bytes.fromhex("004f000101000500000063630000000003000000fbffffff8006000079060000860600009506000009010000008e1300004d71e538"))
         cls, op, b46 = g.recv()
         check("M3.op46-clear", cls == 1 and op == 46 and b46 == bytes([0, 0, 0]), f"cls={cls} op={op} body={b46.hex() if b46 else None}")
-        # op42 exit: town-entry sequence + ACK.
+        # op42 exit: town-entry sequence + ACK. op561 here is the ACTIVE
+        # list: the character accepted 3145 in M2, so it is the 10B
+        # QUEST_NOTI561, not the 4B zeros of the S100 log's return-to-
+        # town (req 121, where that character had accepted nothing yet).
         g.send(42)
-        want42 = [(23, 13), (24, 16), (2086, 4), (1734, 46), (345, 20), (561, 4), (342, 55), (21, 16)]
+        want42 = [(23, 13), (24, 16), (2086, 4), (1734, 46), (345, 20), (561, 10), (342, 55), (21, 16)]
         ok42 = True
         for wop, wlen in want42:
             cls, op, bb = g.recv()
@@ -777,7 +929,10 @@ def main():
         # (zero padding) and is NOT what is sent now.
         check("M3.reselect-ack-247-finished", b4 is not None and len(b4) == 247 and b4[236] == 1 and b4[237] == 31,
               f"len={len(b4) if b4 else 0} b236={b4[236] if b4 and len(b4) > 236 else None} b237={b4[237] if b4 and len(b4) > 237 else None}")
-        g.drain_select_burst("M3.reselect-burst-35", char_id)
+        # Reselect after finishing the tutorial: the character accepted
+        # 3145 in M2, so the select burst's op561 is the 10B Active
+        # list (QUEST_NOTI561), not the 4B zeros of a fresh character.
+        g.drain_select_burst("M3.reselect-burst-35", char_id, op561=QUEST_NOTI561)
         # Finished character: the server also sends one extra town-variant
         # op19 (73B) right after the select burst (2026-11-25 21:05 --
         # the client enters town directly on the flag-31 path without

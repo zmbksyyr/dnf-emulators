@@ -29,6 +29,19 @@ public static class Program
             var log = new FileLog(root);
             var cmd = args.FirstOrDefault() ?? "status";
             var cfg = AppConfig.Load(root, log);
+            // --game-ip <ip> overrides the advertised public address
+            // (config.json publicAddress). Listeners already bind
+            // IPAddress.Any, so this only changes what the server tells
+            // clients to connect to (channel directory + op1 login body).
+            int gi = Array.IndexOf(args, "--game-ip");
+            if (gi >= 0)
+            {
+                if (gi + 1 >= args.Length) throw new ArgumentException("--game-ip requires an IP address");
+                var ipText = args[gi + 1].Trim();
+                if (!IPAddress.TryParse(ipText, out _)) throw new ArgumentException($"--game-ip invalid IP address: {args[gi + 1]}");
+                cfg.PublicAddress = ipText;
+                log.Write("config game-ip override public=" + cfg.PublicAddress);
+            }
             switch (cmd)
             {
                 case "run": return await RunAsync(root, cfg, log);
@@ -61,6 +74,7 @@ public static class Program
                 }
                 default:
                     Console.WriteLine("Commands: run | start | stop | status | preflight | initialize-db | validate-db | create-account <account> <password>");
+                    Console.WriteLine("Options: --root <dir>  --game-ip <ip>  (overrides config.json publicAddress for run)");
                     return 1;
             }
         }
@@ -112,10 +126,25 @@ public static class Program
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
         var channel = new ChannelServer(cfg, table, log, _ => 0);
-        var game = new GameServer(cfg, store, log);
+        // Launcher auth: the launcher POSTs {account, password} to
+        // 127.0.0.1:5052 before starting the client; the next game
+        // session takes that Mid as its account (GameServer). The pending
+        // login is shared here so both sides see the same registry.
+        var pending = new AuthPending();
+        var game = new GameServer(cfg, store, log, pending);
+        var authHost = new AuthHttpHost(store, log, pending);
+        var authTask = authHost.RunAsync(cts.Token);
+        // GM named pipe (phase 1). Windows-only; on Linux it logs and
+        // skips. Start before the listeners so a GM client can query
+        // status while the game server is up.
+        var gmApp = new GmApplication(store, game, log);
+        var gmHost = new GmPipeHost(root, gmApp, log);
+        gmHost.Start();
         var t1 = channel.RunAsync(channelListener, cts.Token);
         var gameTasks = gameListeners.Select(l => game.RunAsync(l, cts.Token)).ToArray();
-        try { await Task.WhenAll(new[] { t1 }.Concat(gameTasks)); } catch (OperationCanceledException) { }
+        try { await Task.WhenAll(new[] { t1, authTask }.Concat(gameTasks)); } catch (OperationCanceledException) { }
+        authHost.Stop();
+        await gmHost.StopAsync();
         channelListener.Stop();
         foreach (var l in gameListeners) l.Stop();
         try { File.Delete(ReadyPath(root)); } catch { }
