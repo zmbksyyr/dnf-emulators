@@ -1,0 +1,1009 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GM 网页控制台</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:"Microsoft YaHei","PingFang SC","Segoe UI",sans-serif;margin:0;background:#edf0f3;color:#1f2937;font-size:14px;line-height:1.6;display:flex;flex-direction:column;min-height:100vh}
+/* ===== 顶栏 ===== */
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:16px;background:#1f2937;color:#fff;padding:12px 20px;flex-shrink:0}
+.brand{display:flex;align-items:center;gap:12px;min-width:0}
+.logo{width:44px;height:44px;border-radius:10px;background:#2563eb;color:#fff;font-size:17px;font-weight:800;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.brand-text h1{margin:0;font-size:20px;line-height:1.3;color:#fff}
+.brand-text p{margin:3px 0 0;color:#cbd5e1;font-size:12px;line-height:1.5}
+.topbadges{display:flex;gap:10px;flex-shrink:0}
+.topbadge{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#e5e7eb;background:#111827;border:1px solid #374151;border-radius:999px;padding:6px 12px;white-space:nowrap}
+.topbadge .dot{width:7px;height:7px;border-radius:50%;background:#22c55e;flex-shrink:0}
+/* ===== 左右布局 ===== */
+.shell{flex:1;display:flex;align-items:flex-start}
+.sidebar{width:216px;flex-shrink:0;background:#0f172a;color:#cbd5e1;position:sticky;top:0;max-height:100vh;overflow-y:auto;padding:16px 0 20px;display:flex;flex-direction:column}
+.side-nav{flex:1}
+.nav-group{padding:14px 20px 6px;font-size:12px;color:#64748b}
+.nav-group:first-child{padding-top:2px}
+.nav-item{display:flex;align-items:center;margin:1px 10px;border-radius:8px}
+.nav-item button{flex:1;display:flex;align-items:center;gap:10px;background:none;border:0;color:#cbd5e1;padding:9px 10px;cursor:pointer;font-size:14px;line-height:1.4;text-align:left;border-radius:8px;font-family:inherit;min-width:0}
+.nav-item button:hover{background:#1e293b;color:#fff}
+.nav-item button.active{background:#1d4ed8;color:#fff}
+.nav-item:has(>button.active){background:#1d4ed8}
+.nav-item button:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.nav-item button svg{order:-1}
+.ic{width:16px;height:16px;flex-shrink:0}
+.tag{margin-right:10px;font-size:11px;line-height:1.4;color:#fbbf24;background:#1e293b;border:1px solid #334155;padding:1px 6px;border-radius:4px;white-space:nowrap}
+.side-foot{margin-top:auto;padding:18px 20px 0;border-top:1px solid #1e293b;font-size:12px;color:#64748b}
+.side-foot p{margin:5px 0}
+/* ===== 主内容区 ===== */
+main{flex:1;min-width:0;padding:20px 24px 28px}
+.note{background:#fffbeb;border:1px solid #e8c87a;border-radius:8px;font-size:13px;line-height:1.7;color:#713f12;margin-bottom:16px;padding:12px 14px}
+.note summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.note summary::-webkit-details-marker{display:none}
+.note-lead{flex:1;min-width:0}
+.note summary .tog-close{display:none}
+.note[open ] summary .tog-open{display:none}
+.note[open ] summary .tog-close{display:inline}
+.tog-open,.tog-close{color:#b45309;white-space:nowrap;font-weight:600}
+.note-body{margin-top:8px;padding-top:8px;border-top:1px dashed #e8c87a}
+.content-wrap{display:flex;gap:20px;align-items:flex-start}
+.panels{flex:1;min-width:0}
+.rail{width:300px;flex-shrink:0;display:flex;flex-direction:column;gap:16px}
+.panel{display:none}
+.panel.active{display:block}
+/* ===== 页头 ===== */
+.page-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:16px}
+.crumb{font-size:12px;color:#6b7280;margin-bottom:2px}
+.page-head h2{margin:0;font-size:26px;line-height:1.3;color:#111827}
+.page-desc{margin:6px 0 0;color:#4b5563;font-size:14px;max-width:660px}
+.page-desc.err{color:#b00020}
+/* ===== 卡片 ===== */
+.card{background:#fff;border:1px solid #d8dee6;border-radius:10px;padding:18px 20px;box-shadow:0 1px 3px rgba(16,24,40,.06);margin-bottom:16px}
+.card:last-child{margin-bottom:0}
+.card-title{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.card-icon{width:32px;height:32px;border-radius:8px;background:#dbeafe;color:#2563eb;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.card-icon svg{width:17px;height:17px}
+.card-title h3{margin:0;font-size:16px;line-height:1.4;color:#111827}
+.card p{margin:0 0 12px;color:#4b5563}
+.card p:last-child{margin-bottom:0}
+.badge{display:inline-block;font-size:11px;font-weight:600;line-height:1.5;color:#1d4ed8;background:#dbeafe;border:1px solid #bfdbfe;padding:1px 7px;border-radius:4px}
+.badge-optional{color:#475569;background:#f1f5f9;border-color:#e2e8f0}
+code{background:#f1f5f9;border:1px solid #e2e8f0;border-radius:4px;padding:0 5px;font-size:12px;font-family:Consolas,"Courier New",monospace;color:#334155}
+/* ===== 表单（沿用原有样式） ===== */
+label{display:block;margin:14px 0 5px;font-size:13px;font-weight:600;color:#374151}
+.label-line{display:flex;align-items:baseline;gap:8px;margin:14px 0 5px}
+.label-line label{margin:0}
+.label-hint{font-size:12px;font-weight:400;color:#6b7280}
+input,select{padding:8px 10px;width:100%;max-width:460px;border:1px solid #cbd5e1;border-radius:6px;font-size:14px;line-height:1.5;background:#fff;color:#1f2937}
+input:focus,select:focus{border-color:#2563eb;outline:none;box-shadow:0 0 0 3px rgba(37,99,235,.15)}
+.field-icon{position:relative;width:100%;max-width:760px}
+.field-icon svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);width:15px;height:15px;color:#94a3b8;pointer-events:none}
+.field-icon input{padding-left:32px;max-width:none}
+button.go{margin:4px 8px 4px 0;padding:8px 18px;background:#2563eb;color:#fff;border:1px solid #2563eb;border-radius:6px;cursor:pointer;font-size:14px;line-height:1.5}
+button.go:hover{background:#1d4ed8;border-color:#1d4ed8}
+button.go:disabled{opacity:.5;cursor:default}
+button.go.secondary{background:#fff;color:#1f2937;border-color:#cbd5e1}
+button.go.secondary:hover{background:#f3f4f6;border-color:#9ca3af}
+button:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.btn-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center}
+.btn-row button.go{margin:0}
+.hint{font-size:12px;color:#6b7280;margin:10px 0 0}
+/* ===== 结果区（沿用原有样式） ===== */
+pre{white-space:pre-wrap;word-break:break-all;background:#f8fafc;border:1px solid #e2e8f0;padding:12px;border-radius:6px;min-height:40px;margin:12px 0 0;font-family:Consolas,"Courier New",monospace;font-size:13px;line-height:1.6;color:#334155}
+pre.ok{color:#0a6b2d;background:#f0fdf4;border-color:#bbf7d0}
+pre.err{color:#b00020;background:#fef2f2;border-color:#fecaca}
+.err{color:#b00020}
+.ok{color:#0a6b2d}
+table{border-collapse:collapse;width:100%;margin-top:12px;font-size:13px}
+th,td{border:1px solid #e2e8f0;padding:7px 10px;text-align:left}
+th{background:#f1f5f9;font-weight:600;color:#334155}
+table tr:nth-child(even) td{background:#f8fafc}
+table tr:hover td{background:#eff6ff}
+table button{padding:4px 10px;font-size:12px;border:1px solid #cbd5e1;background:#fff;border-radius:4px;cursor:pointer;color:#1f2937}
+table button:hover{background:#f3f4f6;border-color:#9ca3af}
+.picker{border:1px solid #d8dee6;border-radius:6px;padding:12px;margin-top:12px;background:#fbfcfe}
+#pickerList{margin-top:8px}
+#pickerList button{display:block;width:100%;text-align:left;background:none;border:0;padding:6px 8px;cursor:pointer;font-size:14px;color:#1d4ed8;border-radius:4px}
+#pickerList button:hover{background:#eff6ff}
+#itemResults,#questResults,#questActive,#charsTable{margin-top:12px}
+#itemResults p,#questResults p,#questActive p{margin:0 0 8px;color:#4b5563}
+/* ===== 右栏卡片 ===== */
+.rail .card{margin-bottom:0}
+.card-sub{font-size:13px;color:#6b7280;margin:0 0 6px}
+.patch-table{border-collapse:collapse;width:100%;font-size:13px;margin-top:4px}
+.patch-table td{padding:9px 2px;border-bottom:1px solid #f1f5f9;text-align:left}
+.patch-table tr:last-child td{border-bottom:0}
+.patch-table td:last-child{text-align:right;white-space:nowrap}
+.st-ok{color:#15803d}
+.st-warn{color:#b45309;font-weight:600}
+.steps{list-style:none;margin:10px 0 0;padding:0}
+.steps li{display:flex;gap:10px;margin-bottom:12px;font-size:13px;line-height:1.7;color:#374151}
+.steps li:last-child{margin-bottom:0}
+.steps .num{flex-shrink:0;width:20px;height:20px;border-radius:50%;background:#dbeafe;color:#1d4ed8;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;margin-top:2px}
+.foot-note{margin:20px 0 0;font-size:12px;color:#9ca3af}
+@media (max-width:960px){
+  .content-wrap{flex-direction:column}
+  .rail{width:100%}
+  .sidebar{width:188px}
+  .topbadges{display:none}
+}
+/* ===== 当前角色选择器（2026-11-06 新增） ===== */
+.char-picker{margin:0 10px 12px;padding:12px;background:#1e293b;border:1px solid #334155;border-radius:10px}
+.char-picker-title{font-size:12px;font-weight:700;color:#94a3b8;margin-bottom:8px}
+.char-picker select{width:100%;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:7px 8px;font-size:13px;margin-bottom:8px;font-family:inherit}
+.char-picker select:disabled{opacity:.55}
+.char-picker-status{font-size:12px;color:#94a3b8;line-height:1.6;margin:2px 0 8px}
+.char-picker .go{padding:5px 12px;font-size:12px;margin:0}
+/* ===== 侧边栏子分类（2026-11-06 新增） ===== */
+.nav-item button.nav-caret{flex:0 0 auto;padding:9px 8px 9px 2px;color:#94a3b8;font-size:12px}
+.nav-item button.nav-caret:hover{background:none;color:#fff}
+.nav-item button.nav-caret.open{transform:rotate(180deg)}
+.nav-sub{margin:2px 10px 8px 30px}
+.nav-sub button{display:block;width:100%;text-align:left;background:none;border:0;color:#cbd5e1;padding:7px 10px;cursor:pointer;font-size:13px;line-height:1.5;border-radius:6px;font-family:inherit}
+.nav-sub button:hover{background:#1e293b;color:#fff}
+.nav-sub button.active{background:#1d4ed8;color:#fff}
+.nav-sub button:disabled{color:#64748b;cursor:default;background:none}
+.nav-sub button:disabled:hover{background:none;color:#64748b}
+.nav-sub-note{font-size:11px;color:#64748b;margin-left:6px}
+.nav-sub button.active .nav-sub-note{color:#bfdbfe}
+/* ===== 分类提示（2026-11-06 新增） ===== */
+.cat-hint{font-size:12px;color:#6b7280;margin:10px 0 0}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">GM</div>
+    <div class="brand-text">
+      <h1>GM 网页控制台</h1>
+      <p>本地运行，只走 GM 管道，不直接改数据库文件。服务器在运行时改数据是安全的，因为库归服务器管。</p>
+    </div>
+  </div>
+  <div class="topbadges">
+    <span class="topbadge"><span class="dot"></span>仅本机访问 · 127.0.0.1</span>
+    <span class="topbadge">✓ 本页无需补丁</span>
+  </div>
+</header>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="char-picker" id="gmCharPicker">
+      <div class="char-picker-title">当前角色</div>
+      <select id="gmAccountSel" onchange="onAccountChange()"><option value="">先选账号…</option></select>
+      <select id="gmCharSel" onchange="onCharChange()" disabled><option value="">先选账号…</option></select>
+      <div class="char-picker-status" id="gmCharStatus">未选角色：各页仍需手动填 cid。</div>
+      <button class="go" onclick="loadCharPicker()">刷新列表</button>
+    </div>
+    <nav id="tabs" class="side-nav">
+      <div class="nav-group">服务器</div>
+      <div class="nav-item"><button data-tab="config" class="active">数据源<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><ellipse cx="8" cy="3.2" rx="5.8" ry="2.2"/><path d="M2.2 3.2v9.6c0 1.2 2.6 2.2 5.8 2.2s5.8-1 5.8-2.2V3.2"/><path d="M2.2 8c0 1.2 2.6 2.2 5.8 2.2s5.8-1 5.8-2.2"/></svg></button></div>
+      <div class="nav-item"><button data-tab="status">状态<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8h3l1.8-4.5 3 9 1.7-4.5h3.5"/></svg></button></div>
+      <div class="nav-group">角色相关</div>
+      <div class="nav-item"><button data-tab="chars">角色<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="5" r="2.8"/><path d="M2.5 14c.6-3 2.8-4.6 5.5-4.6s4.9 1.6 5.5 4.6"/></svg></button></div>
+      <div class="nav-item"><button data-tab="inbox">邮箱<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="1.5" y="3.5" width="13" height="9" rx="1.2"/><path d="M2.2 4.5 8 9l5.8-4.5"/></svg></button></div>
+      <div class="nav-item"><button data-tab="fatigue">疲劳<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2 11a6 6 0 1 1 12 0"/><path d="M8 11 11 6.5"/><circle cx="8" cy="11" r="1" fill="currentColor" stroke="none"/></svg></button><span class="tag">v2/v3</span></div>
+      <div class="nav-item"><button data-tab="level">等级<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 13.5v-5M8 13.5V4M13 13.5v-8"/></svg></button><span class="tag">v2/v3</span></div>
+      <div class="nav-item"><button data-tab="gold">金币<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="2.4"/></svg></button><span class="tag">v2/v3</span></div>
+      <div class="nav-item"><button data-tab="cera">点券<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M2 5h12v2.5a1.5 1.5 0 0 0 0 3V13H2v-2.5a1.5 1.5 0 0 0 0-3z"/></svg></button><span class="tag">v2/v3</span></div>
+      <div class="nav-group">物品与经济</div>
+      <div class="nav-item"><button data-tab="item">发放物品<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M2 5.2 8 2.5l6 2.7v5.6L8 13.5 2 10.8z"/><path d="M2 5.2 8 7.8l6-2.6M8 7.8v5.7"/></svg></button><button class="nav-caret" id="gmCaretItem" aria-expanded="false" title="展开分类" onclick="toggleNavSub('gmSubItem', this)">▾</button></div>
+      <div class="nav-sub" id="gmSubItem" hidden>
+        <button id="gmItemCat-all" data-kind="" onclick="setItemCat('', '全部', this)">全部</button>
+        <button id="gmItemCat-material" disabled title="堆叠类（材料/消耗品）在索引里只有 kind=stackable，未分子类型，分不开；要分开需后端索引存堆叠子类型。">材料<span class="nav-sub-note">索引未覆盖</span></button>
+        <button id="gmItemCat-equipment" data-kind="equipment" onclick="setItemCat('equipment', '装备', this)">装备</button>
+        <button id="gmItemCat-questitem" disabled title="纯任务物品没有物品文件，不在物品索引里；要覆盖需按 quest.lst 扫 .qst 提取（后端二期）。">任务物品<span class="nav-sub-note">索引未覆盖</span></button>
+        <button id="gmItemCat-creature" data-kind="creature" onclick="setItemCat('creature', '宠物', this)">宠物</button>
+        <button id="gmItemCat-skin" data-kind="skin" onclick="setItemCat('skin', '皮肤', this)">皮肤</button>
+        <button id="gmItemCat-consumable" disabled title="堆叠类（材料/消耗品）在索引里只有 kind=stackable，未分子类型，分不开；要分开需后端索引存堆叠子类型。">消耗品<span class="nav-sub-note">索引未覆盖</span></button>
+      </div>
+      <div class="nav-group">玩法</div>
+      <div class="nav-item"><button data-tab="quest">任务<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="2.5" width="10" height="11.5" rx="1.2"/><path d="M6 2.5h4v2H6zM5.5 7.5l1.5 1.5 3-3.5"/></svg></button><span class="tag">v3</span><button class="nav-caret" id="gmCaretQuest" aria-expanded="false" title="展开分类" onclick="toggleNavSub('gmSubQuest', this)">▾</button></div>
+      <div class="nav-sub" id="gmSubQuest" hidden>
+        <button id="gmQuestCat-all" data-cat="" onclick="setQuestCat('', this)">全部</button>
+        <button id="gmQuestCat-main" data-cat="主线" onclick="setQuestCat('主线', this)">主线</button>
+        <button id="gmQuestCat-side" data-cat="支线" onclick="setQuestCat('支线', this)">支线</button>
+        <button id="gmQuestCat-awaken" data-cat="觉醒" onclick="setQuestCat('觉醒', this)">觉醒</button>
+        <button id="gmQuestCat-subjob" data-cat="副职业" onclick="setQuestCat('副职业', this)">副职业</button>
+        <button id="gmQuestCat-other" data-cat="其他" onclick="setQuestCat('其他', this)">其他</button>
+      <div class="nav-item"><button data-tab="dungeon">副本次数<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5 14 5v6l-6 3.5L2 11V5z"/><path d="M2 5l6 3.5L14 5M8 8.5V14"/></svg></button></div>
+      </div>
+    </nav>
+    <div class="side-foot">
+      <p>• FreshRoot GM · 本地管道</p>
+      <p>• GM 管道已内置在 FreshRoot 里，不用装补丁</p>
+    </div>
+  </aside>
+  <main>
+    <details class="note">
+      <summary>
+        <span class="note-lead">✓ GM 功能已内置在 FreshRoot 里：状态、角色、疲劳、金币、点券、等级、任务页都能直接用，不用装补丁。邮箱、发放物品是第二期，暂不支持。</span>
+        <span class="tog-open">展开安装步骤 ⌄</span>
+        <span class="tog-close">收起安装步骤 ⌃</span>
+      </summary>
+      <div class="note-body">FreshRoot 自带 GM 管道（GmPipeHost + GmApplication），不用装任何补丁。数据源里填服务器根目录下 state\store.json 的完整路径，只用来算管道名。</div>
+    </details>
+    <div class="content-wrap">
+      <div class="panels">
+
+<div class="panel active" id="panel-config">
+  <div class="page-head">
+    <div>
+      <div class="crumb">服务器</div>
+      <h2>数据源</h2>
+      <p class="page-desc">先告诉控制台去哪里找服，之后所有页面都通过这条管道读写。两个路径都可以直接粘贴，路径里有空格也没关系。</p>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-title"><span class="card-icon"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><ellipse cx="8" cy="3.2" rx="5.8" ry="2.2"/><path d="M2.2 3.2v9.6c0 1.2 2.6 2.2 5.8 2.2s5.8-1 5.8-2.2V3.2"/><path d="M2.2 8c0 1.2 2.6 2.2 5.8 2.2s5.8-1 5.8-2.2"/></svg></span><h3>store.json 路径</h3><span class="badge">必填</span></div>
+    <p>这里填服务器根目录下 state\store.json 的完整路径，原样粘贴，只用来算管道名，不直接打开这个文件。</p>
+    <div class="label-line"><label>完整路径</label><span class="label-hint">含盘符与文件名，原样粘贴即可</span></div>
+    <div class="field-icon"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M1.5 4.5a1 1 0 0 1 1-1h3l1.5 2h6.5a1 1 0 0 1 1 1V13a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/></svg><input id="dbPath" placeholder="例如 D:\BaiduNetdiskDownload\DNF100\rename-pack-ready\server\bin\Release\net10.0\Data\inventory.db"></div>
+    <div class="btn-row"><button class="go secondary" onclick="openPicker('dbPath')">浏览文件夹…</button> <button class="go" onclick="saveConfig()">保存数据源</button></div>
+    <p class="hint">· 保存后立即生效，不需要重启服务器；换服时把路径重新粘贴一次即可。</p>
+  </div>
+  <div class="card">
+    <div class="card-title"><span class="card-icon"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M4 1.5h5.5L13 5v9.5H4z"/><path d="M9 1.5V5h4"/></svg></span><h3>PVF 路径</h3><span class="badge badge-optional">可选</span></div>
+    <p>物品按名字搜索用，不填就用服务器 Data\Pvf\Script.pvf。填了能搜到更多中文名，也更快。</p>
+    <div class="label-line"><label>PVF 文件路径</label><span class="label-hint">留空则按服务器目录下的默认位置查找</span></div>
+    <div class="field-icon"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M1.5 4.5a1 1 0 0 1 1-1h3l1.5 2h6.5a1 1 0 0 1 1 1V13a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/></svg><input id="pvfPath" placeholder="例如 D:\BaiduNetdiskDownload\DNF100\rename-pack-ready\server\bin\Release\net10.0\Data\Pvf\Script.pvf"></div>
+    <div class="btn-row"><button class="go secondary" onclick="openPicker('pvfPath')">浏览文件夹…</button> <button class="go" onclick="savePvf()">保存 PVF 路径</button></div>
+    <p class="hint">· 只读取物品名与编号做索引，不会改动 PVF 文件本身。</p>
+  </div>
+  <pre id="configOut"></pre>
+  <div id="picker" class="picker" style="display:none">
+    <div><strong>选择文件</strong> <span id="pickerCurrent"></span> <button class="go secondary" onclick="closePicker()">关闭</button></div>
+    <div id="pickerList"></div>
+  </div>
+</div>
+
+<div class="panel" id="panel-status">
+  <div class="page-head">
+    <div>
+      <div class="crumb">服务器</div>
+      <h2>服务器状态</h2>
+    </div>
+  </div>
+  <div class="card">
+    <button class="go" onclick="run('status',{},'statusOut')">查看状态</button>
+    <pre id="statusOut"></pre>
+  </div>
+</div>
+
+<div class="panel" id="panel-chars">
+  <div class="page-head">
+    <div>
+      <div class="crumb">角色相关</div>
+      <h2>角色列表</h2>
+      <p class="page-desc">先记下你要改的角色编号（cid），后面各页都要填它。</p>
+    </div>
+  </div>
+  <div class="card">
+    <button class="go" onclick="loadChars()">查看角色</button>
+    <div id="charsTable"></div>
+    <pre id="charsOut"></pre>
+  </div>
+</div>
+
+<div class="panel" id="panel-inbox">
+  <div class="page-head">
+    <div>
+      <div class="crumb">角色相关</div>
+      <h2>邮箱</h2>
+    </div>
+  </div>
+  <div class="card">
+    <label>角色编号 cid</label><input id="inboxCid" inputmode="numeric">
+    <button class="go" onclick="run('inbox',{characterId:num('inboxCid')},'inboxOut')">查看邮箱</button>
+    <pre id="inboxOut"></pre>
+  </div>
+</div>
+
+<div class="panel" id="panel-item">
+  <div class="page-head">
+    <div>
+      <div class="crumb">物品与经济</div>
+      <h2>发放物品（进游戏邮箱领取）</h2>
+      <p class="page-desc">发放走游戏内邮箱，在线也能发，进游戏打开邮箱领取。不知道编号就用名字搜：第一次先点“导出字符串表”，再点“生成物品+任务索引”，它用服务器 Data 目录下的秘钥配置打开 PVF，把装备、材料、宠物、皮肤的名字都读出来存成本地索引（要几分钟，生成一次以后就不用再生成）。秘钥本身不会显示、不会发到网页上。</p>
+    </div>
+  </div>
+  <div class="card">
+    <label>按名字或编号搜索物品</label>
+    <input id="itemSearch" placeholder="名字或编号，也可输 itemId=3051（例如 无色小晶块）">
+    <div id="gmItemCatHint" class="cat-hint">当前分类：全部 — 直接列出索引里的全部物品，每页 50 条；也可以在上面输入名字或编号再点搜索。</div>
+    <div class="btn-row"><button class="go secondary" onclick="searchItems()">搜索</button>
+    <button class="go secondary" onclick="buildIndex()">生成物品+任务索引</button>
+    <button class="go secondary" onclick="dumpStrings()">导出字符串表</button></div>
+    <pre id="indexOut"></pre>
+    <div id="itemResults"></div>
+    <label>角色编号 cid</label><input id="itemCid" inputmode="numeric">
+    <label>物品编号</label><input id="itemId" inputmode="numeric">
+    <label>数量</label><input id="itemCount" value="1" inputmode="numeric">
+    <label>强化 / 增幅等级（0 = 不强化，1-31）</label><input id="itemEnhance" value="0" inputmode="numeric">
+    <label>增幅属性（只在增幅时选，强化选无）</label>
+    <select id="itemAmp"><option value="None">无（强化或不强化）</option><option value="Strength">力量 Strength</option><option value="Intelligence">智力 Intelligence</option><option value="Vitality">体力 Vitality</option><option value="Spirit">精神 Spirit</option></select>
+    <div class="btn-row"><button class="go" onclick="run('mail',{characterId:num('itemCid'),itemId:num('itemId'),count:num('itemCount'),enhance:num('itemEnhance'),amp:val('itemAmp')},'itemOut')">发放到邮箱</button></div>
+    <pre id="itemOut"></pre>
+  </div>
+</div>
+
+<div class="panel" id="panel-fatigue">
+  <div class="page-head">
+    <div>
+      <div class="crumb">角色相关</div>
+      <h2>疲劳</h2>
+      <p class="page-desc">FreshRoot 内置 GM 管道。城镇在线可以改，副本里会被拒绝。</p>
+    </div>
+  </div>
+  <div class="card">
+    <label>角色编号 cid</label><input id="fatCid" inputmode="numeric">
+    <button class="go secondary" onclick="run('fatigue-status',{characterId:num('fatCid')},'fatOut')">查看疲劳</button>
+    <button class="go" onclick="run('fatigue',{characterId:num('fatCid'),full:true},'fatOut')">补满疲劳</button>
+    <label>疲劳数值</label><input id="fatAmt" inputmode="numeric">
+    <button class="go" onclick="run('fatigue',{characterId:num('fatCid'),amount:num('fatAmt')},'fatOut')">设置疲劳数值</button>
+    <pre id="fatOut"></pre>
+  </div>
+</div>
+
+<div class="panel" id="panel-gold">
+  <div class="page-head">
+    <div>
+      <div class="crumb">角色相关</div>
+      <h2>金币</h2>
+      <p class="page-desc err">FreshRoot 内置 GM 管道，角色必须离线（退到选角界面），在线改会被服务器拒绝。</p>
+    </div>
+  </div>
+  <div class="card">
+    <label>角色编号 cid</label><input id="goldCid" inputmode="numeric">
+    <button class="go secondary" onclick="run('gold-status',{characterId:num('goldCid')},'goldOut')">查看金币</button>
+    <label>金额</label><input id="goldAmt" inputmode="numeric">
+    <button class="go" onclick="run('gold',{characterId:num('goldCid'),amount:num('goldAmt'),set:true},'goldOut')">设为该金额</button>
+    <button class="go" onclick="run('gold',{characterId:num('goldCid'),amount:num('goldAmt'),set:false},'goldOut')">增加该金额</button>
+    <pre id="goldOut"></pre>
+  </div>
+</div>
+
+<div class="panel" id="panel-cera">
+  <div class="page-head">
+    <div>
+      <div class="crumb">角色相关</div>
+      <h2>点券</h2>
+      <p class="page-desc err">FreshRoot 内置 GM 管道，角色必须离线（退到选角界面），在线改会被服务器拒绝。</p>
+    </div>
+  </div>
+  <div class="card">
+    <label>角色编号 cid</label><input id="ceraCid" inputmode="numeric">
+    <button class="go secondary" onclick="run('cera-status',{characterId:num('ceraCid')},'ceraOut')">查看点券</button>
+    <label>金额</label><input id="ceraAmt" inputmode="numeric">
+    <button class="go" onclick="run('cera',{characterId:num('ceraCid'),amount:num('ceraAmt'),set:true},'ceraOut')">设为该金额</button>
+    <button class="go" onclick="run('cera',{characterId:num('ceraCid'),amount:num('ceraAmt'),set:false},'ceraOut')">增加该金额</button>
+    <pre id="ceraOut"></pre>
+  </div>
+</div>
+
+<div class="panel" id="panel-level">
+  <div class="page-head">
+    <div>
+      <div class="crumb">角色相关</div>
+      <h2>等级</h2>
+      <p class="page-desc">FreshRoot 内置 GM 管道，角色必须离线。等级改了，SP 按等级自动对上；TP 在 50 级以下本来就是 0。</p>
+    </div>
+  </div>
+  <div class="card">
+    <label>角色编号 cid</label><input id="lvCid" inputmode="numeric">
+    <label>目标等级（1-100）</label><input id="lvNum" inputmode="numeric">
+    <button class="go" onclick="run('level',{characterId:num('lvCid'),level:num('lvNum')},'lvOut')">设置等级</button>
+    <pre id="lvOut"></pre>
+  </div>
+</div>
+
+<div class="panel" id="panel-quest">
+  <div class="page-head">
+    <div>
+      <div class="crumb">玩法</div>
+      <h2>任务（主线 + 支线）</h2>
+      <p class="page-desc err">FreshRoot 内置 GM 管道，角色必须离线（退到选角界面），在线会被服务器拒绝。管理完成只把任务标记为已完成，不发任务奖励经验/金币/物品，不处理转职/觉醒/称号，不授予副职业；副职业、转职任务想真正授予，必须正常做任务。完成后重新登录查看任务栏。</p>
+    </div>
+  </div>
+  <div class="card">
+    <label>角色编号 cid</label><input id="questCid" inputmode="numeric">
+    <div class="btn-row"><button class="go secondary" onclick="loadQuests()">查看这个角色的任务</button></div>
+    <div id="questActive"></div>
+    <pre id="questOut"></pre>
+    <label>按名字或编号搜索任务</label>
+    <input id="questSearch" placeholder="例如 寻找帝国公主，或者直接填编号 3171">
+    <div id="gmQuestCatHint" class="cat-hint">当前分类：全部（搜到的任务都会显示）。</div>
+    <div class="btn-row"><button class="go secondary" onclick="searchQuests()">搜索任务</button></div>
+    <div id="questResults"></div>
+    <label>要完成的任务编号（多个用英文逗号隔开，一次最多 50 个）</label>
+    <input id="questIds" placeholder="例如 3171,3172">
+    <div class="btn-row"><button class="go" onclick="completeQuests()">完成任务（离线）</button></div>
+    <pre id="questCompleteOut"></pre>
+    <label>一键完成（按分类，离线）</label>
+    <div class="btn-row"><button class="go" id="gmQuestCompleteAllMain" onclick="completeAllQuests('main', '全部主线')">一键完成全部主线</button><button class="go" id="gmQuestCompleteAllSide" onclick="completeAllQuests('side', '全部支线')">一键完成全部支线</button></div>
+    <div class="cat-hint">只取主线/支线分类（与上方分类一致），觉醒、副职业、其他不在内。点按后先统计数量让你确认，确认后再执行；中途失败可以再点一次，会跳过已完成的。</div>
+    <pre id="gmQuestCompleteAllOut"></pre>
+    <label>取消任务完成（离线，2026-11-09 新增）</label>
+    <div class="cat-hint">把一个已完成的任务改回未完成，可以重新接。账号共享任务会同时影响同账号的角色。角色必须离线（退到选角界面）。</div>
+    <label>要取消完成的任务编号</label>
+    <input id="questUncompleteId" placeholder="例如 3171" inputmode="numeric">
+    <div class="btn-row"><button class="go secondary" onclick="uncompleteQuest()">取消完成（离线）</button></div>
+    <pre id="questUncompleteOut"></pre>
+  </div>
+</div>
+
+<div class="panel" id="panel-dungeon">
+  <div class="page-head">
+    <div>
+      <div class="crumb">玩法</div>
+      <h2>副本次数</h2>
+      <p class="page-desc err">看这个角色每个限次本还剩几次：次数用完了点“重置”回满，想多给几次就在那行填数字点“发放”（在上限之外多给，今天生效）。角色必须离线（退到选角界面），在线会被拒绝；改完重新登录生效。魔界大战（5428）和团本都在这张表里。</p>
+    </div>
+  </div>
+  <div class="card">
+    <label>角色编号 cid</label><input id="dungeonCid" inputmode="numeric">
+    <div class="btn-row"><button class="go secondary" onclick="loadDungeonLimits()">查看这个角色的副本次数</button></div>
+    <div id="dungeonList"></div>
+    <pre id="dungeonOut"></pre>
+  </div>
+</div>
+
+      </div>
+      <aside class="rail">
+        <div class="card">
+          <div class="card-title"><span class="card-icon"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M5.5 4h8M5.5 8h8M5.5 12h8"/><circle cx="2.5" cy="4" r="1" fill="currentColor" stroke="none"/><circle cx="2.5" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="2.5" cy="12" r="1" fill="currentColor" stroke="none"/></svg></span><h3>功能对照</h3></div>
+          <p class="card-sub">GM 功能都在 FreshRoot 里内置了，不用装补丁；邮箱、发放物品是第二期。</p>
+          <table class="patch-table">
+            <tr><td>数据源</td><td class="st-ok">不需要补丁</td></tr>
+            <tr><td>状态</td><td class="st-ok">不需要补丁</td></tr>
+            <tr><td>角色</td><td class="st-ok">不需要补丁</td></tr>
+            <tr><td>邮箱</td><td class="st-ok">不需要补丁</td></tr>
+            <tr><td>发放物品</td><td class="st-ok">不需要补丁</td></tr>
+            <tr><td>疲劳</td><td class="st-ok">已内置</td></tr>
+            <tr><td>金币</td><td class="st-ok">已内置</td></tr>
+            <tr><td>点券</td><td class="st-ok">已内置</td></tr>
+            <tr><td>等级</td><td class="st-ok">已内置</td></tr>
+            <tr><td>任务</td><td class="st-ok">已内置</td></tr>
+          </table>
+        </div>
+        <div class="card">
+          <div class="card-title"><span class="card-icon"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6.2"/><path d="M8 7.2V11"/><circle cx="8" cy="5" r=".9" fill="currentColor" stroke="none"/></svg></span><h3>用之前先看三条</h3></div>
+          <ol class="steps">
+            <li><span class="num">1</span><span>不用装补丁：GM 管道随服务器一起启动，服务器在运行就能用。</span></li>
+            <li><span class="num">2</span><span>数据源填服务器根目录下 state\store.json 的完整路径，只用来算管道名。</span></li>
+            <li><span class="num">3</span><span>金币、点券、等级、任务完成要求角色离线（退到选角界面）；疲劳在副本里不改。</span></li>
+          </ol>
+        </div>
+      </aside>
+    </div>
+    <p class="foot-note">两个路径都只保存在本机&nbsp;&nbsp;|&nbsp;&nbsp;不写入游戏存档文件&nbsp;&nbsp;|&nbsp;&nbsp;管道名由 store.json 路径自动推导</p>
+  </main>
+</div>
+<script>
+document.querySelectorAll('#tabs button').forEach(function(b){
+  if (!b.dataset.tab) return; // 子分类/展开钮不走页签切换（2026-11-06 新增）
+  b.addEventListener('click', function(){
+    document.querySelectorAll('#tabs button').forEach(function(x){x.classList.remove('active')});
+    document.querySelectorAll('.panel').forEach(function(x){x.classList.remove('active')});
+    b.classList.add('active');
+    document.getElementById('panel-' + b.dataset.tab).classList.add('active');
+  });
+});
+function val(id){ return document.getElementById(id).value.trim(); }
+function num(id){
+  var v = parseInt(val(id), 10);
+  if (isNaN(v)) throw new Error('请先填数字：' + id);
+  return v;
+}
+function show(outId, data){
+  var el = document.getElementById(outId);
+  if (data && data.success) {
+    el.className = 'ok';
+    var payload = (data.data !== undefined) ? data.data : data.result;
+    el.textContent = '成功：\n' + JSON.stringify(payload, null, 2);
+  } else {
+    el.className = 'err';
+    el.textContent = '失败：' + ((data && data.error) || '未知错误');
+  }
+}
+async function run(op, payload, outId){
+  var el = document.getElementById(outId);
+  el.textContent = '执行中…';
+  try {
+    var res = await fetch('/api/call', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({operation: op, payload: payload})});
+    var data = await res.json();
+    show(outId, data);
+  } catch (e) { el.className = 'err'; el.textContent = '失败：' + e.message; }
+}
+async function loadChars(){
+  var el = document.getElementById('charsOut');
+  el.textContent = '执行中…';
+  try {
+    var res = await fetch('/api/call', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({operation:'characters', payload:{}})});
+    var data = await res.json();
+    show('charsOut', data);
+    var box = document.getElementById('charsTable');
+    box.innerHTML = '';
+    var rows = (data && data.success) ? ((data.data !== undefined) ? data.data : data.result) : null;
+    if (Array.isArray(rows) && rows.length) {
+      var keys = [];
+      rows.forEach(function(row){ Object.keys(row).forEach(function(k){ if (keys.indexOf(k) < 0) keys.push(k); }); });
+      var t = '<table><tr>' + keys.map(function(k){ return '<th>' + k + '</th>'; }).join('') + '</tr>';
+      rows.forEach(function(row){
+        t += '<tr>' + keys.map(function(k){ return '<td>' + (row[k] == null ? '' : row[k]) + '</td>'; }).join('') + '</tr>';
+      });
+      box.innerHTML = t + '</table>';
+    }
+  } catch (e) { el.className = 'err'; el.textContent = '失败：' + e.message; }
+}
+async function saveConfig(){
+  var el = document.getElementById('configOut');
+  el.textContent = '保存中…';
+  try {
+    var res = await fetch('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({dbPath: val('dbPath')})});
+    var data = await res.json();
+    el.textContent = data.success ? '已保存数据源。' : ('失败：' + (data.error || '未知错误'));
+  } catch (e) { el.textContent = '失败：' + e.message; }
+}
+var pickerTarget = null;
+var pickerPath = '';
+function joinPath(dir, name){
+  if (!dir) return name;
+  return dir.endsWith('\\') ? (dir + name) : (dir + '\\' + name);
+}
+function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+async function openPicker(target){
+  pickerTarget = target;
+  pickerPath = '';
+  document.getElementById('picker').style.display = 'block';
+  await loadPicker('');
+}
+function closePicker(){ document.getElementById('picker').style.display = 'none'; }
+async function loadPicker(path){
+  var box = document.getElementById('pickerList');
+  box.textContent = '读取中…';
+  try {
+    var res = await fetch('/api/browse?path=' + encodeURIComponent(path || ''));
+    var data = await res.json();
+    if (data.error) { box.textContent = '失败：' + data.error; return; }
+    pickerPath = data.current || '';
+    document.getElementById('pickerCurrent').textContent = pickerPath || '我的电脑';
+    var html = '';
+    if (data.parent) html += '<div><button onclick=\'loadPicker(' + JSON.stringify(data.parent) + ')\'>↑ 上一级</button></div>';
+    (data.directories || []).forEach(function(d){
+      var full = joinPath(pickerPath, d);
+      html += '<div><button onclick=\'loadPicker(' + JSON.stringify(full) + ')\'>📁 ' + esc(d) + '</button></div>';
+    });
+    (data.files || []).forEach(function(f){
+      var full = joinPath(pickerPath, f);
+      html += '<div><button onclick=\'pickFile(' + JSON.stringify(full) + ')\'>📄 ' + esc(f) + '（选用）</button></div>';
+    });
+    if (!html) html = '这个文件夹里没有可用的数据库、PVF 或秘钥相关文件。';
+    box.innerHTML = html;
+  } catch (e) { box.textContent = '失败：' + e.message; }
+}
+function pickFile(full){
+  if (pickerTarget) document.getElementById(pickerTarget).value = full;
+  closePicker();
+}
+async function savePvf(){
+  var el = document.getElementById('configOut');
+  el.textContent = '保存中…';
+  try {
+    var res = await fetch('/api/web-config', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({pvfPath: val('pvfPath')})});
+    var data = await res.json();
+    el.textContent = data.success ? '已保存 PVF 路径。' : '保存失败。';
+  } catch (e) { el.textContent = '失败：' + e.message; }
+}
+async function buildIndex(){
+  var el = document.getElementById('indexOut');
+  el.textContent = '开始生成索引…';
+  try {
+    var res = await fetch('/api/build-item-index', {method:'POST'});
+    var data = await res.json();
+    if (!data.success) { el.textContent = '失败：' + (data.error || '未知错误'); return; }
+    el.textContent = '正在生成索引，PVF 解密要几分钟，别关网页，隔一会儿点一次“查看索引状态”。';
+    pollIndex();
+  } catch (e) { el.textContent = '失败：' + e.message; }
+}
+async function dumpStrings(){
+  var el = document.getElementById('indexOut');
+  el.textContent = '正在从 PVF 导出字符串表…';
+  try {
+    var res = await fetch('/api/dump-strings', {method:'POST'});
+    var data = await res.json();
+    if (!data.success) { el.textContent = '导出失败：' + (data.error || '未知错误'); return; }
+    if (data.dumping) { el.textContent = '正在导出，别重复点。'; return; }
+    var files = '';
+    if (data.files) { data.files.forEach(function(f){ files += f.path + '（' + f.count + ' 条）；'; }); }
+    el.textContent = '字符串表已导出：共 ' + data.count + ' 条，重复键 ' + (data.duplicateKeys || 0) + ' 个。文件：' + files + '抽查：name_2600474 = ' + (data.sampleName2600474 || '（没找到）') + '；chn_name_1 = ' + (data.sampleChnName1 || '（没找到）') + '。导出完再点一次“生成物品+任务索引”，搜中文名就该有了。';
+  } catch (e) { el.textContent = '失败：' + e.message; }
+}
+async function pollIndex(){
+  var el = document.getElementById('indexOut');
+  try {
+    var res = await fetch('/api/item-index-status');
+    var data = await res.json();
+    if (data.building) {
+      el.textContent = '正在生成索引：' + data.processed + ' / ' + data.total + '，请稍后再点一次查看。';
+      setTimeout(pollIndex, 5000);
+    } else if (data.error) {
+      el.textContent = '生成失败：' + data.error;
+    } else if (data.exists) {
+      el.textContent = '索引已就绪：共 ' + data.count + ' 个物品（目录 ' + (data.itemTotal || 0) + ' 项，跳过 ' + (data.itemSkipped || 0) + ' 项）、' + (data.questCount || 0) + ' 个任务（目录 ' + (data.questTotal || 0) + ' 项，跳过 ' + (data.questSkipped || 0) + ' 项），可以按名字搜索了。' + (data.stringsNewerThanIndex ? '注意：字符串表比索引新，建议重新点一次“生成物品+任务索引”，否则新导出的中文名可能搜不到。' : '');
+    } else {
+      el.textContent = '还没有索引，点“生成物品索引”。';
+    }
+  } catch (e) { el.textContent = '失败：' + e.message; }
+}
+// ---- 发放物品浏览模式（2026-11-06）：点分类直接列出该类，不用先输关键词；
+// 点“全部”列出索引里的全部物品，每页 50 条；分类过滤在服务端做。
+var gmItemPage = 0;
+var gmItemPageSize = 50;
+var gmItemTotal = 0;
+async function searchItems(page){
+  if (page === undefined || page === null) page = 0;
+  if (page < 0) page = 0;
+  gmItemPage = page;
+  var q = val('itemSearch');
+  var box = document.getElementById('itemResults');
+  box.textContent = '读取中\u2026';
+  try {
+    var res = await fetch('/api/items?q=' + encodeURIComponent(q) + '&kind=' + encodeURIComponent(itemKindFilter) + '&limit=' + gmItemPageSize + '&offset=' + (gmItemPage * gmItemPageSize));
+    var data = await res.json();
+    if (!data.success) { box.innerHTML = '<p class="err">失败：' + esc(data.error || '未知错误') + '</p>'; return; }
+    gmItemTotal = data.total || 0;
+    if (!data.items || !data.items.length) {
+      box.innerHTML = q
+        ? '<p>没搜到。换个词试试，或者先点“生成物品索引”。</p>'
+        : '<p>这个分类下没有物品。' + (itemKindFilter ? '换个分类，或点“全部”看索引里的全部物品。' : '先点“生成物品索引”。') + '</p>';
+      return;
+    }
+    var pageCount = Math.max(1, Math.ceil(gmItemTotal / gmItemPageSize));
+    var scope = q
+      ? '关键词“' + esc(q) + '”' + (itemKindFilter ? ' + 分类“' + esc(itemKindLabel(itemKindFilter)) + '”' : '')
+      : (itemKindFilter ? '分类“' + esc(itemKindLabel(itemKindFilter)) + '”' : '全部物品');
+    var countLine = '共 ' + gmItemTotal + ' 条（' + scope + '），第 ' + (gmItemPage + 1) + ' 页 / 共 ' + pageCount + ' 页，每页 ' + gmItemPageSize + ' 条：';
+    var t = '<p>' + countLine + '</p><table><tr><th>编号</th><th>名字</th><th>种类</th><th></th></tr>';
+    data.items.forEach(function(it){
+      t += '<tr><td>' + it.id + '</td><td>' + esc(it.name) + '</td><td>' + esc(it.kind) + '</td>' +
+        '<td><button onclick="document.getElementById(\'itemId\').value=' + it.id + ';window.scrollTo(0,0);">选用</button></td></tr>';
+    });
+    t += '</table>';
+    t += '<div class="btn-row"><button class="go secondary" onclick="gmItemPrevPage()"' + (gmItemPage <= 0 ? ' disabled' : '') + '>上一页</button>' +
+      '<span>第 ' + (gmItemPage + 1) + ' 页 / 共 ' + pageCount + ' 页（共 ' + gmItemTotal + ' 条）</span>' +
+      '<button class="go secondary" onclick="gmItemNextPage()"' + ((gmItemPage + 1) * gmItemPageSize >= gmItemTotal ? ' disabled' : '') + '>下一页</button></div>';
+    box.innerHTML = t;
+  } catch (e) { box.textContent = '失败：' + e.message; }
+}
+function gmItemPrevPage(){ if (gmItemPage > 0) searchItems(gmItemPage - 1); }
+function gmItemNextPage(){ if ((gmItemPage + 1) * gmItemPageSize < gmItemTotal) searchItems(gmItemPage + 1); }
+async function loadQuests(){
+  var box = document.getElementById('questActive');
+  var out = document.getElementById('questOut');
+  box.textContent = '读取中…';
+  try {
+    var res = await fetch('/api/call', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({operation:'quests', payload:{characterId: num('questCid')}})});
+    var data = await res.json();
+    if (!data.success) { box.innerHTML = '<p class="err">失败：' + esc(data.error || '未知错误') + '</p>'; out.textContent = ''; return; }
+    var d = data.data || data.result || {};
+    out.textContent = '已完成 ' + (d.completedCount || 0) + ' 个任务，在线：' + (d.online ? '是' : '否') + '。';
+    if (!d.active || !d.active.length) { box.innerHTML = '<p>当前没有进行中的任务。</p>'; return; }
+    var t = '<table><tr><th>槽位</th><th>编号</th><th>名字</th><th>进度</th><th></th></tr>';
+    for (var i = 0; i < d.active.length; i++) {
+      var a = d.active[i];
+      var nm = '';
+      try {
+        var nr = await fetch('/api/quest-name?id=' + a.questId);
+        var nd = await nr.json();
+        if (nd.found) nm = nd.name;
+      } catch (e) {}
+      t += '<tr><td>' + a.slot + '</td><td>' + a.questId + '</td><td>' + esc(nm) + '</td><td>' + a.triggerValue + '</td>' +
+        '<td><button onclick="document.getElementById(\'questIds\').value=' + a.questId + '">选用</button></td></tr>';
+    }
+    box.innerHTML = t + '</table>';
+  } catch (e) { box.textContent = '失败：' + e.message; }
+}
+async function searchQuests(){
+  var q = val('questSearch');
+  var box = document.getElementById('questResults');
+  box.textContent = '搜索中…';
+  try {
+    var res = await fetch('/api/quests?q=' + encodeURIComponent(q) + '&limit=50');
+    var data = await res.json();
+    if (!data.success) { box.innerHTML = '<p class="err">失败：' + esc(data.error || '未知错误') + '</p>'; return; }
+    if (!data.quests || !data.quests.length) { box.innerHTML = '<p>没搜到。换个词试试，或者先点“生成物品+任务索引”。</p>'; return; }
+    var list = data.quests;
+    var countLine;
+    if (questCatFilter) {
+      list = list.filter(function(it){ return questCategory(it) === questCatFilter; });
+      if (!list.length) { box.innerHTML = '<p>这次搜索的 ' + data.total + ' 个结果里没有“' + esc(questCatFilter) + '”分类的任务。换个词试试，或点“全部”清除分类。</p>'; return; }
+      countLine = '共 ' + data.total + ' 个结果，分类“' + esc(questCatFilter) + '”后剩 ' + list.length + ' 个（只过滤返回的前 50 条，搜得太泛时先收窄关键词）：';
+    } else {
+      countLine = '共 ' + data.total + ' 个结果，只显示前 ' + list.length + ' 个：';
+    }
+    var t = '<p>' + countLine + '</p><table><tr><th>编号</th><th>名字</th><th>类型</th><th>等级</th><th>分类</th><th></th></tr>';
+    list.forEach(function(it){
+      t += '<tr><td>' + it.id + '</td><td>' + esc(it.name) + '</td><td>' + esc(it.type) + '</td><td>' + esc(it.grade) + '</td><td>' + esc(questCategory(it)) + '</td>' +
+        '<td><button onclick="document.getElementById(\'questIds\').value=' + it.id + '">选用</button></td></tr>';
+    });
+    box.innerHTML = t + '</table>';
+  } catch (e) { box.textContent = '失败：' + e.message; }
+}
+async function completeQuests(){
+  var raw = val('questIds');
+  var ids = raw.split(',').map(function(x){ return parseInt(x.trim(), 10); }).filter(function(x){ return !isNaN(x) && x > 0; });
+  var out = document.getElementById('questCompleteOut');
+  if (!ids.length) { out.textContent = '先填任务编号，多个用英文逗号隔开。'; return; }
+  if (ids.length > 50) { out.textContent = '一次最多 50 个，太多了拆开分两次。'; return; }
+  out.textContent = '提交中…（角色必须离线，否则服务器会拒绝）';
+  try {
+    var res = await fetch('/api/call', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({operation:'quest-complete', payload:{characterId: num('questCid'), questIds: ids}})});
+    var data = await res.json();
+    if (!data.success) { out.textContent = '失败：' + (data.error || '未知错误'); return; }
+    var d = data.data || data.result || {};
+    out.textContent = '成功：新完成 ' + JSON.stringify(d.completed || []) + '，之前已完成 ' + JSON.stringify(d.alreadyCompleted || []) +
+      '，称号 ' + (d.titlesDelivered || 0) + ' 个，转职/觉醒变化：' + (d.growChanged ? '有' : '无') + '。' + (d.note || '');
+  } catch (e) { out.textContent = '失败：' + e.message; }
+}
+async function completeAllQuests(category, label){
+  var cid = num('questCid');
+  var out = document.getElementById('gmQuestCompleteAllOut');
+  var btnMain = document.getElementById('gmQuestCompleteAllMain');
+  var btnSide = document.getElementById('gmQuestCompleteAllSide');
+  if (!cid || cid <= 0) { out.textContent = '先选账号和角色（或在上面填 cid）。'; return; }
+  btnMain.disabled = true; btnSide.disabled = true;
+  out.textContent = '正在统计' + label + '任务数量…';
+  try {
+    var res = await fetch('/api/quest-complete-all-count?characterId=' + cid + '&category=' + category);
+    var data = await res.json();
+    if (!data.success) { out.textContent = '统计失败：' + (data.error || '未知错误'); btnMain.disabled = false; btnSide.disabled = false; return; }
+    if (!data.toComplete) {
+      out.textContent = label + '任务索引里共 ' + data.total + ' 个，都已完成，无需再做。';
+      btnMain.disabled = false; btnSide.disabled = false; return;
+    }
+    var msg = label + '任务索引里共 ' + data.total + ' 个，其中已完成 ' + data.alreadyCompleted + ' 个，将新完成 ' + data.toComplete + ' 个。\n角色必须离线（退到选角界面），在线会失败。管理完成不发任务奖励经验/金币/物品，也不授予副职业。\n确定要一键完成吗？';
+    if (data.online) msg = '注意：该角色当前在线，请先退到选角界面再点，否则会失败。\n' + msg;
+    if (!confirm(msg)) { out.textContent = '已取消，没有改动。'; btnMain.disabled = false; btnSide.disabled = false; return; }
+    out.textContent = '执行中…（' + data.toComplete + ' 个任务，按 100 个一批提交，约需 1 分钟，请勿重复点击）';
+    var res2 = await fetch('/api/quests-complete-all', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({characterId: cid, category: category})});
+    var data2 = await res2.json();
+    if (!data2.success) {
+      out.textContent = '失败：' + (data2.error || '未知错误') + '。已新完成 ' + (data2.completed || 0) + ' 个，失败 ' + (data2.failed || 0) + ' 个；中途失败可以再点一次，会跳过已完成的。';
+      btnMain.disabled = false; btnSide.disabled = false; return;
+    }
+    out.textContent = '成功：' + label + '共 ' + data2.total + ' 个，之前已完成 ' + data2.alreadyCompleted + ' 个，本次新完成 ' + data2.completed + ' 个，失败 ' + data2.failed + ' 个；称号 ' + (data2.titlesDelivered || 0) + ' 个，转职/觉醒变化：' + (data2.growChanged ? '有' : '无') + '。完成后重新登录查看任务栏。' + ((data2.errors && data2.errors.length) ? '\n失败原因：' + data2.errors.join('；') : '');
+    loadQuests();
+  } catch (e) { out.textContent = '失败：' + e.message; }
+  btnMain.disabled = false; btnSide.disabled = false;
+}
+// ---- 取消任务完成（2026-11-09 新增）----
+async function uncompleteQuest(){
+  var out = document.getElementById('questUncompleteOut');
+  var cid = num('questCid');
+  var qid = num('questUncompleteId');
+  if (!cid || !qid) { out.textContent = '角色编号和任务编号都要填。'; return; }
+  if (!confirm('确定要取消任务 ' + qid + ' 的完成状态吗？取消后可以重新接这个任务。账号共享任务会同时影响同账号的角色。')) return;
+  out.textContent = '取消中…（角色必须离线，否则会失败）';
+  try {
+    var res = await fetch('/api/quest-uncomplete', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({characterId: cid, questId: qid})});
+    var data = await res.json();
+    out.textContent = data.success ? (data.message || '已取消完成。') : ('失败：' + (data.error || '未知错误'));
+    if (data.success) loadQuests();
+  } catch (e) { out.textContent = '失败：' + e.message; }
+}
+// ---- 侧边栏子分类 + 账号/角色选择器（2026-11-06 新增）----
+var itemKindFilter = '';
+function itemKindLabel(k){
+  if (k === 'equipment') return '装备';
+  if (k === 'creature') return '宠物';
+  if (k === 'skin') return '皮肤';
+  if (k === 'stackable') return '堆叠类';
+  return k || '全部';
+}
+function setItemCat(kind, label, btn){
+  itemKindFilter = kind;
+  showPanelTab('item');
+  document.querySelectorAll('#gmSubItem button').forEach(function(x){x.classList.remove('active')});
+  if (btn) btn.classList.add('active');
+  var hint = document.getElementById('gmItemCatHint');
+  if (hint) {
+    if (kind) hint.textContent = '当前分类：' + label + ' — 直接列出该类物品，每页 50 条；也可以在上面输入名字或编号再点搜索，关键词+分类一起过滤。';
+    else hint.textContent = '当前分类：全部 — 直接列出索引里的全部物品，每页 50 条；也可以在上面输入名字或编号再点搜索。';
+  }
+  searchItems(0);
+}
+var questCatFilter = '';
+// 任务分类（只用任务索引已有的 grade/name 字段；判定顺序写死，
+// 每个任务恰好落在一类里）：名字带“觉醒”→觉醒；名字带副职业名→副职业；
+// grade 是 epic→主线；grade 非空非 epic→支线；grade 为空且名字无匹配→其他。
+function questCategory(q){
+  var name = q.name || '';
+  var grade = q.grade || '';
+  if (name.indexOf('觉醒') >= 0) return '觉醒';
+  if (name.indexOf('分解师') >= 0 || name.indexOf('附魔师') >= 0 || name.indexOf('炼金术师') >= 0 || name.indexOf('控偶师') >= 0 || name.indexOf('副职业') >= 0) return '副职业';
+  if (grade === 'epic') return '主线';
+  if (grade !== '') return '支线';
+  return '其他';
+}
+function setQuestCat(cat, btn){
+  questCatFilter = cat;
+  showPanelTab('quest');
+  document.querySelectorAll('#gmSubQuest button').forEach(function(x){x.classList.remove('active')});
+  if (btn) btn.classList.add('active');
+  var hint = document.getElementById('gmQuestCatHint');
+  if (hint) {
+    if (cat) hint.textContent = val('questSearch') ? ('当前分类：' + cat + ' — 搜索结果只显示该类（只过滤返回的前 50 条）；点“全部”清除分类。') : ('当前分类：' + cat + ' — 在上面输入名字或编号再点搜索，结果只显示该类。');
+    else hint.textContent = '当前分类：全部（搜到的任务都会显示）。';
+  }
+  if (val('questSearch')) searchQuests();
+}
+function showPanelTab(tab){
+  document.querySelectorAll('#tabs button').forEach(function(x){x.classList.remove('active')});
+  document.querySelectorAll('.panel').forEach(function(x){x.classList.remove('active')});
+  var b = document.querySelector('#tabs button[data-tab="' + tab + '"]');
+  if (b) b.classList.add('active');
+  var p = document.getElementById('panel-' + tab);
+  if (p) p.classList.add('active');
+}
+function toggleNavSub(subId, caret){
+  var sub = document.getElementById(subId);
+  if (!sub) return;
+  if (sub.hasAttribute('hidden')) { sub.removeAttribute('hidden'); if (caret) { caret.setAttribute('aria-expanded', 'true'); caret.classList.add('open'); } }
+  else { sub.setAttribute('hidden', ''); if (caret) { caret.setAttribute('aria-expanded', 'false'); caret.classList.remove('open'); } }
+}
+function expandNavSub(subId, caret){
+  var sub = document.getElementById(subId);
+  if (sub) sub.removeAttribute('hidden');
+  if (caret) { caret.setAttribute('aria-expanded', 'true'); caret.classList.add('open'); }
+}
+document.querySelector('#tabs button[data-tab="item"]').addEventListener('click', function(){ expandNavSub('gmSubItem', document.getElementById('gmCaretItem')); });
+document.querySelector('#tabs button[data-tab="quest"]').addEventListener('click', function(){ expandNavSub('gmSubQuest', document.getElementById('gmCaretQuest')); });
+// 账号→角色选择器：/api/accounts 列账号，/api/account-characters 列该账号角色
+// （Program.cs 新增的两个只读接口，直读 inventory.db，不写库）。
+// 选好角色后把 cid 写进各页的 cid 输入框，提交时走原有 num('...')，
+// 手动改 cid 输入框仍有效（选择器只是帮填，不锁死）。
+var selectedCid = null;
+var charPickerRows = [];
+async function loadCharPicker(){
+  var st = document.getElementById('gmCharStatus');
+  var accSel = document.getElementById('gmAccountSel');
+  var chSel = document.getElementById('gmCharSel');
+  selectedCid = null;
+  charPickerRows = [];
+  if (st) st.textContent = '读取账号列表…';
+  try {
+    var res = await fetch('/api/accounts');
+    var data = await res.json();
+    if (!data.success) { if (st) st.textContent = '读不到账号：' + (data.error || '未知错误') + '。各页仍可手动填 cid。'; return; }
+    var accounts = data.accounts || [];
+    if (!accounts.length) { if (st) st.textContent = '账号表是空的。先确认数据源里的库就是服务器用的库；各页仍可手动填 cid。'; return; }
+    accSel.innerHTML = '<option value="">选账号…</option>';
+    accounts.forEach(function(a){
+      var o = document.createElement('option');
+      o.value = a.accountId;
+      o.textContent = (a.mId || ('账号 ' + a.accountId)) + '（' + a.accountId + '）';
+      accSel.appendChild(o);
+    });
+    chSel.innerHTML = '<option value="">先选账号…</option>';
+    chSel.disabled = true;
+    if (st) st.textContent = '已读到 ' + accounts.length + ' 个账号。先选账号，再选角色。';
+  } catch (e) { if (st) st.textContent = '读取失败：' + e.message + '。各页仍可手动填 cid。'; }
+}
+async function onAccountChange(){
+  var accSel = document.getElementById('gmAccountSel');
+  var chSel = document.getElementById('gmCharSel');
+  var st = document.getElementById('gmCharStatus');
+  var aid = accSel.value;
+  selectedCid = null;
+  charPickerRows = [];
+  chSel.innerHTML = '<option value="">选角色…</option>';
+  chSel.disabled = true;
+  if (!aid) { if (st) st.textContent = '未选角色：各页仍需手动填 cid。'; return; }
+  if (st) st.textContent = '读取该账号下的角色…';
+  try {
+    var res = await fetch('/api/account-characters?accountId=' + encodeURIComponent(aid));
+    var data = await res.json();
+    if (!data.success) { if (st) st.textContent = '读不到角色：' + (data.error || '未知错误') + '。各页仍可手动填 cid。'; return; }
+    var list = data.characters || [];
+    if (!list.length) { if (st) st.textContent = '这个账号下没有角色（或都删了）。'; return; }
+    charPickerRows = list;
+    list.forEach(function(r){
+      var o = document.createElement('option');
+      o.value = r.characterId;
+      o.textContent = (r.name || ('角色 ' + r.characterId)) + ' · Lv' + r.level + ' · cid ' + r.characterId;
+      chSel.appendChild(o);
+    });
+    chSel.disabled = false;
+    if (st) st.textContent = '账号 ' + aid + ' 下 ' + list.length + ' 个角色，选一个。';
+  } catch (e) { if (st) st.textContent = '读取失败：' + e.message + '。各页仍可手动填 cid。'; }
+}
+function onCharChange(){
+  var chSel = document.getElementById('gmCharSel');
+  var st = document.getElementById('gmCharStatus');
+  var cid = chSel.value;
+  if (!cid) { selectedCid = null; if (st) st.textContent = '未选角色：各页仍需手动填 cid。'; return; }
+  selectedCid = parseInt(cid, 10);
+  ['inboxCid','itemCid','fatCid','goldCid','ceraCid','lvCid','questCid','dungeonCid'].forEach(function(id){
+    var el = document.getElementById(id);
+    if (el) el.value = cid;
+  });
+  var row = null;
+  charPickerRows.forEach(function(r){ if (String(r.characterId) === String(cid)) row = r; });
+  if (st) st.textContent = '当前角色：' + (row && row.name ? row.name : '') + '（cid ' + cid + '）— 各页 cid 已自动填好，仍可手动改。';
+}
+// 副本次数（2026-11-07 新增）：查表 + 按本重置
+async function loadDungeonLimits(){
+  var cid = parseInt(document.getElementById('dungeonCid').value, 10);
+  var out = document.getElementById('dungeonOut');
+  var list = document.getElementById('dungeonList');
+  if (!cid) { if (out) out.textContent = '先选角色或填 cid。'; return; }
+  if (out) out.textContent = '正在查…';
+  try {
+    var res = await fetch('/api/dungeon-limits?characterId=' + cid);
+    var data = await res.json();
+    if (!data.success) { if (out) out.textContent = '失败：' + (data.error || '未知错误'); if (list) list.innerHTML = ''; return; }
+    if (out) out.textContent = '';
+    var rows = data.limits || [];
+    if (!rows.length) { if (list) list.innerHTML = '<p class="hint">这个库里还没有配置限次本（dungeon_limit_config 为空）。</p>'; return; }
+    var html = '<table class="patch-table"><tr><th>副本</th><th>上限</th><th>已用</th><th>剩余</th><th>重置</th><th>发放次数</th></tr>';
+    rows.forEach(function(r){
+      html += '<tr><td>' + r.name + '（' + r.dgnId + '）</td><td>' + r.limit + '</td><td>' + r.used + '</td><td>' + r.remaining + '</td><td><button class="go secondary" onclick="resetDungeonLimit(' + r.dgnId + ', \'' + r.name + '\')">重置</button></td><td><input id="grant-' + r.dgnId + '" type="number" min="1" max="99" value="1" style="width:56px"> <button class="go secondary" onclick="grantDungeonLimit(' + r.dgnId + ', \'' + r.name + '\')">发放</button></td></tr>';
+    });
+    html += '</table>';
+    if (list) list.innerHTML = html;
+  } catch (e) { if (out) out.textContent = '失败：' + e.message; }
+}
+async function grantDungeonLimit(dgnId, name){
+  var cid = parseInt(document.getElementById('dungeonCid').value, 10);
+  var out = document.getElementById('dungeonOut');
+  if (!cid) { if (out) out.textContent = '先选角色或填 cid。'; return; }
+  var input = document.getElementById('grant-' + dgnId);
+  var count = input ? parseInt(input.value, 10) : NaN;
+  if (!count || count < 1 || count > 99) { if (out) out.textContent = '发放次数填 1-99。'; return; }
+  if (!confirm('确定给「' + name + '（' + dgnId + '）」多发 ' + count + ' 次吗？在上限之外多给，今天生效，角色必须离线，发放后重新登录生效。')) return;
+  if (out) out.textContent = '正在发放…';
+  try {
+    var res = await fetch('/api/dungeon-limit-grant', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ characterId: cid, dgnId: dgnId, count: count }) });
+    var data = await res.json();
+    if (out) out.textContent = data.success ? ('成功：' + (data.message || '')) : ('失败：' + (data.error || '未知错误'));
+    if (data.success) loadDungeonLimits();
+  } catch (e) { if (out) out.textContent = '失败：' + e.message; }
+}
+async function resetDungeonLimit(dgnId, name){
+  var cid = parseInt(document.getElementById('dungeonCid').value, 10);
+  var out = document.getElementById('dungeonOut');
+  if (!cid) { if (out) out.textContent = '先选角色或填 cid。'; return; }
+  if (!confirm('确定把「' + name + '（' + dgnId + '）」的入场次数重置回满吗？角色必须离线，重置后重新登录生效。')) return;
+  if (out) out.textContent = '正在重置…';
+  try {
+    var res = await fetch('/api/dungeon-limit-reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ characterId: cid, dgnId: dgnId }) });
+    var data = await res.json();
+    if (out) out.textContent = data.success ? ('成功：' + (data.message || '')) : ('失败：' + (data.error || '未知错误'));
+    if (data.success) loadDungeonLimits();
+  } catch (e) { if (out) out.textContent = '失败：' + e.message; }
+}
+loadCharPicker();
+(async function(){
+  try {
+    var res = await fetch('/api/config');
+    var data = await res.json();
+    if (data.configured) {
+      document.getElementById('dbPath').value = data.dbPath || '';
+      document.getElementById('configOut').textContent = '当前数据源已保存。';
+    } else {
+      document.getElementById('configOut').textContent = '还没保存数据源：填好上面的 store.json 路径，点“保存数据源”。';
+    }
+    var wres = await fetch('/api/web-config');
+    var wdata = await wres.json();
+    if (wdata.pvfPath) document.getElementById('pvfPath').value = wdata.pvfPath;
+    else if (wdata.derivedPvfPath) document.getElementById('pvfPath').value = wdata.derivedPvfPath;
+  } catch (e) {}
+})();
+</script>
+</body>
+</html>

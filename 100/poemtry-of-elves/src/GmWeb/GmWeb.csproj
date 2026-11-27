@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <AssemblyName>GmWeb</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="tool-pvflib\PvfLib.csproj" />
+    <!-- 账号/角色选择器直读 inventory.db 用（2026-11-06 新增，只 SELECT）。
+         版本与服务端 DfoServer.csproj 一致（10.0.9），用户编过服务端，本地
+         NuGet 缓存里已有，不用联网也能还原。若还原失败，删掉本行 + Program.cs
+         里 /api/accounts、/api/account-characters 两段，前端退回手动填 cid。 -->
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
+  </ItemGroup>
+  <!-- PvfLib 是用项目引用进来的，它自己的源码不能再被 GmWeb 的默认通配编译，
+       否则会把 tool-pvflib 下的 AssemblyInfo.cs 和 unsafe 代码也编进 GmWeb，
+       导致特性重复（CS0579）和 unsafe 报错（CS0227）。 -->
+  <ItemGroup>
+    <Compile Remove="tool-pvflib\**" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="index.html">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+</Project>
