@@ -1,13 +1,24 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <AssemblyName>FreshRoot</AssemblyName>
+    <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>FreshRoot</AssemblyName>
-    <RootNamespace>FreshRoot</RootNamespace>
   </PropertyGroup>
+  <PropertyGroup>
+    <LangVersion>14.0</LangVersion>
+    <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
+    <CheckForOverflowUnderflow>False</CheckForOverflowUnderflow>
+  </PropertyGroup>
+  <PropertyGroup />
+  <ItemGroup />
   <ItemGroup>
-    <PackageReference Include="Npgsql" Version="10.0.4" />
+    <Reference Include="Npgsql">
+      <HintPath>..\..\..\FreshRoot\bin-prebuilt\Npgsql.dll</HintPath>
+    </Reference>
   </ItemGroup>
-</Project>
+  <ItemGroup><EmbeddedResource Include="gift-resources.json.gz" /><EmbeddedResource Include="equipment-kinds.json.gz" /></ItemGroup>
+<ItemGroup><EmbeddedResource Include="aura-travel.json" /></ItemGroup><ItemGroup><EmbeddedResource Include="quest-catalog.json" /></ItemGroup><ItemGroup><EmbeddedResource Include="swordman-skills.json" /></ItemGroup><ItemGroup><EmbeddedResource Include="branch-grants.json" /></ItemGroup><ItemGroup><EmbeddedResource Include="past-quests.json" /></ItemGroup></Project>
+
+
+

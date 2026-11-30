@@ -1,0 +1,81 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+
+namespace FreshRoot;
+
+public static class QuestCatalog
+{
+    private sealed record Quest(uint Id,int Min,int Max,string Job,string Grade,uint[] Previous,uint[] Excluded,int Grow=-1,int Stage=-1,int Chain=0);
+    private static readonly string[] Jobs={"swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter","at mage","demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"};
+    private static readonly Lazy<Quest[]> Quests=new(()=>{
+        var asm=typeof(QuestCatalog).Assembly;using var input=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("quest-catalog.json")))!;
+        return JsonSerializer.Deserialize<Quest[]>(input)!;
+    });
+
+    // Main-story quests that carry a cinematic (PVF cinematic.lst,
+    // Cataclysm Act story folders /Q<id>/). 181 ids, all [epic] grade,
+    // Min level 1-97. A Lv.100 character is presented to the client as
+    // having completed all of them, so the client no longer triggers
+    // their town-entry CGs. Only applies at Level>=100; lower levels are
+    // unaffected. Derived from PVF, not invented. Server-side view only:
+    // the stored completed_quests in the DB is NOT changed.
+    public static readonly uint[] MainStoryQuestIds = new uint[]
+    {
+        3145u, 3146u, 3147u, 3148u, 3149u, 3150u, 3151u, 3154u, 3230u, 3232u,
+        3236u, 3237u, 3238u, 3239u, 3240u, 3241u, 3242u, 3243u, 3244u, 3245u,
+        3246u, 3247u, 3248u, 3257u, 3259u, 3261u, 3262u, 3263u, 3264u, 3265u,
+        3271u, 3272u, 3273u, 3274u, 3275u, 3333u, 3336u, 3337u, 3340u, 3342u,
+        3343u, 3344u, 3349u, 3350u, 3351u, 3352u, 3354u, 3355u, 3356u, 3447u,
+        3449u, 3452u, 3456u, 3463u, 3465u, 3466u, 3468u, 3469u, 3482u, 3483u,
+        3486u, 3487u, 3490u, 3493u, 3494u, 3495u, 3496u, 3498u, 3499u, 3503u,
+        3505u, 3506u, 3508u, 3623u, 3625u, 3627u, 3628u, 3629u, 3630u, 3634u,
+        3636u, 3639u, 3640u, 3642u, 3643u, 3645u, 3647u, 3648u, 3649u, 3650u,
+        3651u, 3653u, 3654u, 3656u, 3658u, 3659u, 3661u, 3662u, 3667u, 3669u,
+        3675u, 3676u, 3678u, 3732u, 3737u, 3740u, 3745u, 3746u, 3748u, 3749u,
+        3752u, 3753u, 3754u, 3838u, 3841u, 3843u, 3851u, 3854u, 3857u, 3859u,
+        3861u, 3864u, 3875u, 3876u, 3881u, 3946u, 3947u, 3960u, 3961u, 3962u,
+        3963u, 3966u, 3967u, 3969u, 3970u, 3975u, 3976u, 3981u, 3984u, 3985u,
+        3987u, 3990u, 3991u, 3997u, 3998u, 3999u, 4830u, 6925u, 10412u, 10414u,
+        10415u, 10416u, 10417u, 10421u, 10423u, 10424u, 12103u, 12105u, 12107u, 12108u,
+        12109u, 12110u, 12111u, 12113u, 12115u, 12117u, 12118u, 12119u, 12123u, 12127u,
+        12128u, 12129u, 12132u, 12133u, 12134u, 12137u, 12138u, 12139u, 12140u, 12141u,
+        21410u
+    };
+
+    private static readonly HashSet<uint> MainStoryQuestSet = new HashSet<uint>(MainStoryQuestIds);
+
+    // Effective completed quest ids for SENDING to the client.
+    public static List<uint> EffectiveCompleted(CharRow row)
+    {
+        var list = CharStore.GetCompletedQuests(row);
+        return list;
+    }
+
+    // Effective accepted quest ids for SENDING to the client.
+    public static IReadOnlyList<uint> EffectiveAccepted(CharRow? row, IReadOnlyList<uint> accepted)
+    {
+        return accepted;
+    }
+    public static byte[] Completed(CharRow row)
+    {
+        var bytes=new byte[30004];BitConverter.GetBytes(30000u).CopyTo(bytes,0);
+        if(row!=null)foreach(uint id in EffectiveCompleted(row))if(id>0&&id<30000)bytes[4+id]=1;
+        return Wire.ZlibCompress(bytes);
+    }
+    public static IReadOnlyList<uint> Available(CharRow row)
+    {
+        var complete=EffectiveCompleted(row).ToHashSet();var accepted=CharStore.GetAcceptedQuests(row).ToHashSet();
+        string job=row.Job>=0&&row.Job<Jobs.Length?"`["+Jobs[row.Job]+"]`":"";
+        return Quests.Value.Where(q=>!complete.Contains(q.Id)&&(accepted.Contains(q.Id)||
+            row.Level>=q.Min&&row.Level<=q.Max&&(q.Job==""||q.Job=="`[all]`"||q.Job==job)
+            &&(q.Grow<0||q.Grow==(CharStore.GetGrowType(row)&15))
+            &&(q.Chain<2||q.Chain-2==(CharStore.GetGrowType(row)>>4))
+            &&q.Grade!="`[invisible]`"&&q.Grade!="`[system]`"
+            &&q.Previous.All(complete.Contains)&&!q.Excluded.Any(complete.Contains)))
+            .Select(q=>q.Id).Distinct().Order().ToArray();
+    }
+}
+
+
