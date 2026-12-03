@@ -1,10 +1,14 @@
-# S5A9 服务端协作源码
+<h1 align="center">S5A9 服务端协作源码</h1>
 
 <p align="center">
   <img src="docs/assets/demo.gif" alt="95 联机演示" width="240">
 </p>
 
-本仓库用于与共同爱好者共同修复 95 联机模式的服务端问题，单机请移至其他版本，仅供讨论。
+<p align="center">与共同爱好者一起修复 95 联机模式的服务端，单机请移至其他版本。</p>
+
+---
+
+## 简介
 
 源码快照取自 2026-12-03 凌晨已部署版本，包含完整服务端、内置自测、PVF 解析库和架构检查工具。源码采用 **C# / .NET 10**，数据库使用 **SQLite**。
 
@@ -17,6 +21,7 @@
 | 95 开源原始仓库（原作者） | https://gitgud.io/licocon/servers5a9 |
 | 客户端网盘 | https://pan.baidu.com/s/1H1E-3PzqUQT4nkEjDeIYMA?pwd=ng5n （提取码 `ng5n`） |
 | 客户端 PVF / EXE 发布 | https://github.com/skyhen/95JP-Store/releases |
+| 部署与客户端安装指南 | [AGENT.md](AGENT.md) |
 
 ## 快速开始
 
