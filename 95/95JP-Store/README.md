@@ -18,7 +18,7 @@
 
 | 内容 | 地址 |
 | --- | --- |
-| 95 底板开源仓库 | https://gitgud.io/licocon/servers5a9 |
+| 95 上游开源仓库（底板来源） | https://gitgud.io/licocon/servers5a9 |
 | 客户端网盘 | https://pan.baidu.com/s/1H1E-3PzqUQT4nkEjDeIYMA?pwd=ng5n （提取码 `ng5n`） |
 | 客户端 PVF / EXE 发布 | https://github.com/skyhen/95JP-Store/releases |
 | 部署与客户端安装指南 | [AGENT.md](AGENT.md) |
@@ -102,5 +102,6 @@ dotnet ./Server/DfoServer/bin/Release/net10.0/DfoServer.dll --selftest-core
 
 - 特别鸣谢「某位不愿留名的人流大夫」为 95 的长期付出。
 - 服务端底板：**95JP 全体开发组**
+- 本仓库在底板基础上继续做 95 联机修复、整理与发布，维护者同属 95JP 开发组
 - PVF 修改参考：**王富贵**
 
