@@ -12,7 +12,7 @@
 
 客户端 PVF / EXE 版本发布见 Releases：https://github.com/skyhen/95JP-Store/releases
 
-特别鸣谢「不愿留名的人流大夫」为 95 的长期付出。
+特别鸣谢「某位不愿留名的人流大夫」为 95 的长期付出。
 
 ## 从这里开始
 
