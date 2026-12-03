@@ -4,13 +4,13 @@
   <img src="docs/assets/demo.gif" alt="95 联机演示" width="240">
 </p>
 
-<p align="center">与共同爱好者一起修复 95 联机模式的服务端，单机请移至其他版本。</p>
+<p align="center">与共同爱好者一起修复 95 联机模式的服务端，开服 or 单机请移至其他版本。</p>
 
 ---
 
 ## 简介
 
-源码快照取自 2026-12-03 凌晨已部署版本，包含完整服务端、内置自测、PVF 解析库和架构检查工具。源码采用 **C# / .NET 10**，数据库使用 **SQLite**。
+源码包含完整服务端、内置自测、PVF 解析库和架构检查工具。源码采用 **C# / .NET 10**，数据库使用 **SQLite**。
 
 > **使用范围**：本项目及基于它的联机服务仅供自己人小范围研究与修复使用，请勿对外宣传、引流或公开开服，也不要用于任何售卖；单机体验请支持原作者发布的单机版本，尊重原作者的劳动成果。
 
@@ -19,7 +19,7 @@
 | 内容 | 地址 |
 | --- | --- |
 | 95 上游开源仓库（底板来源） | https://gitgud.io/licocon/servers5a9 |
-| 客户端网盘 | https://pan.baidu.com/s/1H1E-3PzqUQT4nkEjDeIYMA?pwd=ng5n （提取码 `ng5n`） |
+| 客户端网盘 | https://pan.baidu.com/s/1H1E-3PzqUQT4nkEjDeIYMA?pwd=ng5n |
 | 客户端 PVF / EXE 发布 | https://github.com/skyhen/95JP-Store/releases |
 | 部署与客户端安装指南 | [AGENT.md](AGENT.md) |
 
@@ -102,6 +102,6 @@ dotnet ./Server/DfoServer/bin/Release/net10.0/DfoServer.dll --selftest-core
 
 - 特别鸣谢「某位不愿留名的人流大夫」为 95 的长期付出。
 - 服务端底板：**95JP 全体开发组**
-- 本仓库在底板基础上继续做 95 联机修复、整理与发布，维护者同属 95JP 开发组
+- 本仓库在底板基础上继续做 95 联机修复、整理与发布
 - PVF 修改参考：**王富贵**
 
