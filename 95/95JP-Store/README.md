@@ -10,6 +10,8 @@
 
 客户端链接: https://pan.baidu.com/s/1ABq0nWJjksPBzUiLGwFl3g?pwd=YBNB 提取码: YBNB
 
+客户端 PVF / EXE 版本发布见 Releases：https://github.com/skyhen/95JP-Store/releases
+
 ## 从这里开始
 
 1. 安装稳定版 .NET 10 SDK（仅安装 Runtime 不能编译）。首次还原需要可访问 NuGet。
