@@ -18,7 +18,7 @@
 
 | 内容 | 地址 |
 | --- | --- |
-| 95 开源原始仓库（原作者） | https://gitgud.io/licocon/servers5a9 |
+| 95 底板开源仓库 | https://gitgud.io/licocon/servers5a9 |
 | 客户端网盘 | https://pan.baidu.com/s/1H1E-3PzqUQT4nkEjDeIYMA?pwd=ng5n （提取码 `ng5n`） |
 | 客户端 PVF / EXE 发布 | https://github.com/skyhen/95JP-Store/releases |
 | 部署与客户端安装指南 | [AGENT.md](AGENT.md) |
@@ -98,6 +98,8 @@ dotnet ./Server/DfoServer/bin/Release/net10.0/DfoServer.dll --selftest-core
 
 源码保留默认开发账号及其演示口令摘要，详见 `Server/DfoServer/Game/Auth/LoginCredentials.cs` 和 `Server/DfoServer/Game/Auth/AuthenticationService.cs`；它们属于现有业务行为。共享源码后，团队成员可以看到该默认入口；如果要对外部署，请先评估并处理开发登录入口。不要把生产账号和令牌写回源码。
 
-## 鸣谢
+## 来源与鸣谢
 
-特别鸣谢「某位不愿留名的人流大夫」为 95 的长期付出。
+- 服务端底板：**95JP 全体开发组**
+- PVF 修改：**富贵**
+- 特别鸣谢「某位不愿留名的人流大夫」为 95 的长期付出。
