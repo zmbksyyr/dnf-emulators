@@ -71,6 +71,19 @@ internal static class TradeRegistryTests
         That(split is not null && split.First.After.Gold == 80 && split.Second.After.Gold == 40 &&
             split.First.After.Items.Single().Core.Count == 3 && split.Second.After.Items.Single().Core.Count == 2 &&
             split.Second.After.Items.Single().Uid == 0, "拆分交易纯规划保留双方金币和堆叠数量");
+        That(split!.FirstReceived.SequenceEqual([(TradeSlot: (ushort)0, Destination: new InventorySlot(InventoryListType.Main, 0))]) &&
+            split.SecondReceived.SequenceEqual([(TradeSlot: (ushort)0, Destination: new InventorySlot(InventoryListType.Main, 0)),
+                (TradeSlot: (ushort)3, Destination: split.Second.After.Items.Single().Position)]),
+            "混合成交回执先列金币行再列实际物品目的槽");
+        var goldOnlyTicket = new TradeTicket(first, second, new(34, []), new(0, []));
+        var goldOnly = TradeSettlement.Plan(firstCharacter, secondCharacter, goldOnlyTicket);
+        That(goldOnly is not null && goldOnly.First.After.Gold == 66 && goldOnly.Second.After.Gold == 53 &&
+            goldOnly.FirstReceived.IsEmpty &&
+            goldOnly.SecondReceived.SequenceEqual([(TradeSlot: (ushort)0, Destination: new InventorySlot(InventoryListType.Main, 0))]),
+            "纯金币成交仅收款方有金币回执行并按收到的报价扣手续费");
+        var failedGoldOnly = TradeSettlement.Plan(firstCharacter,
+            secondCharacter with { Inventory = secondCharacter.Inventory with { Gold = int.MaxValue } }, goldOnlyTicket);
+        That(failedGoldOnly is null, "第二方余额溢出时不产出任何成功计划或成交回执");
         That(TradeSettlement.Plan(firstCharacter with { Inventory = firstCharacter.Inventory with { Items = [] } },
             secondCharacter, splitTicket) is null, "报价物品被移动或使用后不可结算");
         var tooMuch = new TradeTicket(first, second, new(101, []), new(0, []));

@@ -13,9 +13,41 @@ internal static class GmAccountLimitsTests
     public static void RunCore()
     {
         int before = Count;
+        AtomicReplacement();
         FatiguePersistence();
         CombinedReset();
         Console.WriteLine($"PASS GmAccountLimitsTests ({Count - before} checks)");
+    }
+
+    static void AtomicReplacement()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "S5A9-atomic-replace-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        string target = Path.Combine(root, "settings.json"), temporary = target + ".tmp";
+        try
+        {
+            File.WriteAllText(target, "old");
+            File.WriteAllText(temporary, "new");
+            AtomicFileReplace.Move(temporary, target);
+            That(File.ReadAllText(target) == "new" && !File.Exists(temporary), "配置原子替换发布完整新文件并消耗临时文件");
+            Reject<FileNotFoundException>(() => AtomicFileReplace.Move(temporary, target), "非共享冲突沿原异常返回");
+            That(File.ReadAllText(target) == "new", "缺失临时文件不改写已发布配置");
+            if (OperatingSystem.IsWindows())
+            {
+                File.WriteAllText(temporary, "later");
+                bool rejected = false;
+                using (var held = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    try { AtomicFileReplace.Move(temporary, target); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException) { rejected = true; }
+                }
+                That(rejected, "目标持续占用时有限重试后报告共享或访问失败");
+                That(File.ReadAllText(target) == "new" && File.ReadAllText(temporary) == "later", "替换耗尽保留原配置和恢复源");
+                AtomicFileReplace.Move(temporary, target);
+                That(File.ReadAllText(target) == "later", "解除占用后相同临时文件可完成原子替换");
+            }
+        }
+        finally { TestFiles.DeleteDirectory(root, true); }
     }
 
     static void FatiguePersistence()
