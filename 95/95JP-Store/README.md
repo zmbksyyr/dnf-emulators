@@ -80,3 +80,5 @@ dotnet ./Server/DfoServer/bin/Release/net10.0/DfoServer.dll --selftest-core
 缺少 PVF 时，个别资源检查会显示 `SKIP`；退出码、首个失败及实际运行范围都要保留，不可将 `SKIP` 写成通过。本次交付实际构建和测试结果见 `docs/VALIDATION.md`。
 
 源码保留默认开发账号及其演示口令摘要，详见 `Server/DfoServer/Game/Auth/LoginCredentials.cs` 和 `Server/DfoServer/Game/Auth/AuthenticationService.cs`；它们属于现有业务行为。共享源码后，团队成员可以看到该默认入口；如果要对外部署，请先评估并处理开发登录入口。不要把生产账号和令牌写回源码。
+
+> 某条贱狗：贴吧发个贴记得婊我一下就行 说我为了95 天天做人流
