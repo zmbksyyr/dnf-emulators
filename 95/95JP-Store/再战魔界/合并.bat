@@ -2,21 +2,29 @@
 setlocal
 cd /d "%~dp0"
 
-set ARCHIVE=再战魔界.7z
-if exist "%ARCHIVE%" (
-  echo %ARCHIVE% 已存在，请先移走或删除后再运行。
-  pause
-  exit /b 1
-)
+call :join "PVF\Script无魔改.pvf"
+call :join "PVF\Script魔改.pvf"
+call :join "EXE\DNF95__h2_20261003.exe"
 
-copy /b "再战魔界.7z.001"+"再战魔界.7z.002"+"再战魔界.7z.003"+"再战魔界.7z.004" "%ARCHIVE%"
-if errorlevel 1 (
-  echo 合并失败，请检查分卷文件是否齐全。
-  pause
-  exit /b 1
-)
-
-echo 合并完成：%ARCHIVE%
-certutil -hashfile "%ARCHIVE%" SHA256
-echo 请将上面的 SHA256 与 说明.txt 中的值核对一致。
+echo.
+echo 生成完毕，可核对 SHA256：
+certutil -hashfile "Script无魔改.pvf" SHA256
+certutil -hashfile "Script魔改.pvf" SHA256
+certutil -hashfile "DNF95__h2_20261003.exe" SHA256
 pause
+exit /b 0
+
+:join
+set "TARGET=%~1"
+if exist "%TARGET%" (
+  echo %TARGET% 已存在，跳过。
+  exit /b 0
+)
+copy /b "%TARGET%.001"+"%TARGET%.002" "%TARGET%" >nul
+if errorlevel 1 (
+  echo 合并失败：%TARGET%
+  pause
+  exit /b 1
+)
+echo 已生成 %TARGET%
+exit /b 0
