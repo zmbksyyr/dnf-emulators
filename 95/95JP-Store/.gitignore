@@ -1,0 +1,52 @@
+# Build outputs
+**/[Bb]in/
+**/[Oo]bj/
+/artifacts/
+/build/
+/dist/
+/publish/
+
+# Local runtime, resources and saves
+/runtime/
+/local/
+# Non-private runtime resources may be versioned; databases and PVF are excluded below.
+**/Logs/
+**/captures/
+**/backups/
+*.pvf
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.bak
+*.log
+*.jsonl
+stop.request
+ready.json
+
+# Secrets and machine-specific files
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.pem
+*.key
+*.cer
+*.crt
+*.user
+*.suo
+.vs/
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# Packaged binary releases
+*.zip
+*.7z
+*.dll
+*.exe
+*.pdb
