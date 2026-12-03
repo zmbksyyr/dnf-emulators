@@ -1,4 +1,4 @@
-# S5A9 服务端协作源码
+                                                                                      # S5A9 服务端协作源码
 
 本仓库用于与共同爱好者共同修复 95 联机模式的服务端问题，单机请移至其他版本，仅供讨论。
 
@@ -8,7 +8,7 @@
 
 源码快照取自 2026-12-03 凌晨已部署版本，包含完整服务端、内置自测、PVF 解析库和架构检查工具。源码采用 C# / .NET 10，数据库使用 SQLite。
 
-客户端链接: https://pan.baidu.com/s/1ABq0nWJjksPBzUiLGwFl3g?pwd=YBNB 提取码: YBNB
+客户端链接: https://pan.baidu.com/s/1H1E-3PzqUQT4nkEjDeIYMA?pwd=ng5n 提取码: ng5n 
 
 客户端 PVF / EXE 版本发布见 Releases：https://github.com/skyhen/95JP-Store/releases
 
