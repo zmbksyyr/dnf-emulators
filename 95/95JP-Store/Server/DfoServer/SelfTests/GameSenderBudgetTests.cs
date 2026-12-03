@@ -4,7 +4,7 @@ using DfoServer.Testing;
 
 namespace DfoServer;
 
-internal static class GameSenderBudgetTests
+internal static partial class GameSenderBudgetTests
 {
     public static async Task RunAsync()
     {
@@ -27,6 +27,7 @@ internal static class GameSenderBudgetTests
         await QueuedPartyCommandAsync();
         await AcceptedPostAsync();
         await ConfirmedAreaAsync();
+        await RunBatchAsync();
         Console.WriteLine($"PASS {TestCheck.Count - checks} game sender budget assertions");
     }
 
@@ -483,8 +484,9 @@ internal static class GameSenderBudgetTests
         Task barrier = sender.Send(1, 1347, [1], "barrier");
         stream.Release.TrySetResult();
         await Task.WhenAll(held, barrier).WaitAsync(TimeSpan.FromSeconds(5));
-        TestCheck.That(stream.Frames.Count == 6 && sender.PendingBytes == 0, "精确成员仅离场一次并释放区域消息预算");
-        TestCheck.Bytes(stream.Frames[4], GameFrame.Build(0, 23, 4, area), "普通切区发送目标区域而非销毁队伍引用的NOTI6");
+        TestCheck.That(sender.PendingBytes == 0, "切区离场及过期成员消息处理后预算归零");
+        TestCheck.That(stream.Frames.Count == 4, "空区域入场仅发资料，精确成员仅离场一次");
+        TestCheck.Bytes(stream.Frames[2], GameFrame.Build(0, 23, 2, area), "普通切区发送目标区域而非销毁队伍引用的NOTI6");
         sender.Enter(Actor(1, 3, 1, 1, 1));
         await sender.Send(1, 1347, [1], "reenter");
         int before = stream.Frames.Count;
@@ -518,10 +520,11 @@ internal static class GameSenderBudgetTests
             Task barrier = sender.Send(1,1347,[1],"barrier");
             stream.Release.TrySetResult();
             await Task.WhenAll(held,cleared,barrier).WaitAsync(TimeSpan.FromSeconds(5));
-            TestCheck.That(sender.PendingBytes == 0 && stream.Frames.Count == (staleView ? 2 : 6),
-                "旧视图不会产生幽灵实体或删除未见Actor，所有阶段消息释放原额度");
+            TestCheck.That(sender.PendingBytes == 0, "所有阶段消息处理后释放原额度");
+            TestCheck.That(stream.Frames.Count == (staleView ? 2 : 4),
+                "空区域入场仅发资料，旧视图不会产生幽灵实体或删除未见Actor");
             if (!staleView)
-                TestCheck.Bytes(stream.Frames[4],GameFrame.Build(0,3,4,[2,1,0,1,1,0,0]),
+                TestCheck.Bytes(stream.Frames[2],GameFrame.Build(0,3,2,[2,1,0,1,1,0,0]),
                     "精确membership只隐藏一次且在同帧恢复城镇状态，没有NOTI6");
             sender.Enter(Actor(1,3,1,1,1));
             await sender.Send(1,1347,[1],"reenter");
