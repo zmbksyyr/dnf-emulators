@@ -12,6 +12,8 @@
 
 客户端 PVF / EXE 版本发布见 Releases：https://github.com/skyhen/95JP-Store/releases
 
+特别鸣谢「不愿留名的人流大夫」为 95 的长期付出。
+
 ## 从这里开始
 
 1. 安装稳定版 .NET 10 SDK（仅安装 Runtime 不能编译）。首次还原需要可访问 NuGet。
@@ -81,4 +83,3 @@ dotnet ./Server/DfoServer/bin/Release/net10.0/DfoServer.dll --selftest-core
 
 源码保留默认开发账号及其演示口令摘要，详见 `Server/DfoServer/Game/Auth/LoginCredentials.cs` 和 `Server/DfoServer/Game/Auth/AuthenticationService.cs`；它们属于现有业务行为。共享源码后，团队成员可以看到该默认入口；如果要对外部署，请先评估并处理开发登录入口。不要把生产账号和令牌写回源码。
 
-特别鸣谢「某条贱狗」为 95 的长期付出。
