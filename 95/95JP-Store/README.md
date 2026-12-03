@@ -18,7 +18,7 @@
 
 | 内容 | 地址 |
 | --- | --- |
-| 95 上游开源仓库（底板来源） | https://gitgud.io/licocon/servers5a9 |
+| 原95上游开源仓库（底板来源） | https://gitgud.io/licocon/servers5a9 |
 | 客户端网盘 | https://pan.baidu.com/s/1H1E-3PzqUQT4nkEjDeIYMA?pwd=ng5n |
 | 客户端 PVF / EXE 发布 | https://github.com/skyhen/95JP-Store/releases |
 | 部署与客户端安装指南 | [AGENT.md](AGENT.md) |
