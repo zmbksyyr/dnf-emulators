@@ -100,6 +100,7 @@ dotnet ./Server/DfoServer/bin/Release/net10.0/DfoServer.dll --selftest-core
 
 ## 来源与鸣谢
 
-- 服务端底板：**95JP 全体开发组**
-- PVF 修改：**富贵**
 - 特别鸣谢「某位不愿留名的人流大夫」为 95 的长期付出。
+- 服务端底板：**95JP 全体开发组**
+- PVF 修改参考：**王富贵**
+
