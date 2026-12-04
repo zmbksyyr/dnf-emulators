@@ -65,6 +65,25 @@ internal static class ClearAvatarTests
             !items.Get(115580222).CloneAvatar, "真实透明上衣及光环接入关联，random clear avatar不误入透明路径");
     }
 
+    public static void RunCleanupExpiryCore()
+    {
+        var catalog = new ItemCatalog(null!, new Dictionary<int, string>(), new Dictionary<int, string>(), 0);
+        catalog.PrefillTemplates(new[] { Template(3), Template(3, true) }.ToDictionary(item => item.Id));
+        var source = Avatar(31, new(InventoryListType.Avatar, 0), 103, new() { ExpireTime = 1000 });
+        var linked = Avatar(33, new(InventoryListType.Equipment, 3), 203,
+            new() { ClearAvatarId = 103, ClearAvatarSourceUid = source.Uid, Color1 = 7, Color2 = 8 });
+        var character = Role([source, linked]);
+        That(InventoryCloneAppearanceService.PlanCleanup(character, catalog, 999).Plan is { Changed: false },
+            "克隆来源到期前仍保留借用外观");
+        var cleanup = InventoryCloneAppearanceService.PlanCleanup(character, catalog, 1000);
+        That(cleanup.Plan is { Changed: true } plan &&
+            plan.After.Find(linked.Position)!.Avatar == InventoryCloneAppearanceService.Clear(linked.Avatar!) &&
+            plan.After.Find(source.Position) == source,
+            "原件到期边界清除借用外观和染色，不删除或改写原件");
+        That(InventoryCloneAppearanceService.PlanCleanup(character with { Inventory = cleanup.Plan!.After }, catalog, 1000).Plan is { Changed: false },
+            "到期来源清理幂等");
+    }
+
     public static void RunCore()
     {
         int checks = Count;
@@ -206,6 +225,7 @@ internal static class ClearAvatarTests
         }
         That(InventoryCloneAppearanceService.PlanCleanup(Role([originalSource, duplicate, linked]), catalog).Plan is { Changed: false },
             "重选时原件仍存在则保留克隆效果与全部详情");
+        RunCleanupExpiryCore();
         var legacy = linked with { Avatar = linked.Avatar! with { ClearAvatarSourceUid = 0 } };
         That(InventoryCloneAppearanceService.PlanCleanup(Role([originalSource, legacy]), catalog).Plan!.After.Find(linked.Position)!.Avatar!.ClearAvatarId == 0,
             "历史无来源UID的克隆清理外观，不猜测同模板原件");
@@ -287,9 +307,9 @@ internal static class ClearAvatarTests
                 reader.ReadUInt32() == 8 && reader.ReadUInt64() == 0x1122334455667788 && reader.ReadByte() == 3,
                 "Player前两扩展及中间字节使用本版固定读宽");
             That(reader.ReadUInt32() == 5 && reader.ReadUInt32() == 0x55667788 && reader.ReadByte() == 0x44 &&
-                reader.ReadUInt32() == 1 && reader.ReadByte() == 0x99 && reader.ReadUInt32() == 4 && reader.ReadInt32() == 0xAA,
-                "末三RAW严格为5/1/4，不把Extension110插入流或用5B覆盖1B局部变量");
-            That(reader.BaseStream.Position - start == (slot == 9 ? 164 : 130), "连续装扮条目精确闭合，不靠读取器吞掉越界字节");
+                reader.ReadUInt32() == 1 && reader.ReadByte() == 0x99 && reader.ReadUInt32() == 1 && reader.ReadByte() == 0xAA,
+                "末三RAW按基底官方样本记录为5/1/1，不把Extension110插入流或把byte写为int32");
+            That(reader.BaseStream.Position - start == (slot == 9 ? 161 : 127), "连续装扮条目精确闭合，不靠读取器吞掉越界字节");
         }
         That(reader.BaseStream.Position == body.Length, "独立读器消费完整Player穿戴列表");
     }

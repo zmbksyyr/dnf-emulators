@@ -458,10 +458,25 @@ internal static class CargoTests
                     result.Plan.After.Find(target.Position) == actualTarget with { Core = actualTarget.Core with { Value = 6 } },
                     "两仓自动取出兼容0及真实模板回显，完整合堆保原UID、目标排序锁和源余量 " + list);
             }
-            That(!InventoryMoveService.Plan(role, request with { DestinationItemId = 202 }, catalog, 0).Accepted &&
-                !InventoryMoveService.Plan(role with { Inventory = role.Inventory with
-                    { Items = [source, target with { Core = new(202, template.Kind, 4) }] } }, request, catalog, 0).Accepted,
-                "自动取出零回显不放宽未知非零编号或不同模板 " + list);
+            That(!InventoryMoveService.Plan(role, request with { DestinationItemId = 202 }, catalog, 0).Accepted,
+                "取出回显兼容仍拒绝无权威源格对应的未知编号 " + list);
+            var differentTarget = target with { Core = new(202, template.Kind, 4) };
+            var differentHolder = role with { Inventory = role.Inventory with { Items = [source, differentTarget] } };
+            var redirected = InventoryMoveService.Plan(differentHolder, request, catalog, 0);
+            That(redirected.Accepted && redirected.Plan!.After.Find(differentTarget.Position) == differentTarget &&
+                redirected.Plan.After.Find(source.Position) == source with { Core = source.Core with { Value = 4 } } &&
+                redirected.Plan.After.Items.Where(item => item.Core.ItemId == 201).Sum(item => item.Core.Value) == 6 &&
+                redirected.Plan.After.Items.Count(item => item.Uid == differentTarget.Uid) == 1,
+                "零回显取出遇不同模板改投合法格，保留占用实例并守恒数量 " + list);
+            var mirror = new InventoryItem(900, new(list, 5), new(202, template.Kind, 3));
+            var mirroredTarget = target with { Position = new(InventoryListType.Main, 5) };
+            var mirroredHolder = role with { Inventory = role.Inventory with { Items = [source, mirroredTarget, mirror] } };
+            var mirrored = InventoryMoveService.Plan(mirroredHolder,
+                request with { Destination = mirroredTarget.Position, DestinationItemId = mirror.Core.ItemId }, catalog, 0);
+            That(mirrored.Accepted && mirrored.Plan!.After.Find(mirror.Position) == mirror &&
+                mirrored.Plan.After.Find(mirroredTarget.Position) == mirroredTarget with { Core = mirroredTarget.Core with { Value = 6 } } &&
+                mirrored.Plan.After.Find(source.Position) == source with { Core = source.Core with { Value = 4 } },
+                "源仓同号格模板回显只解释请求，不移动镜像格且保留合堆目标身份 " + list);
             foreach (var blockedCore in new[] { target.Core with { Value = 100 }, target.Core with { Attr = 1 } })
             {
                 var blocked = target with { Core = blockedCore };

@@ -107,10 +107,15 @@ internal sealed class GameConnectionSender : IAsyncDisposable
         bool written = false;
         var outer = queuedPublication.Value?.Invoke();
         bool Current() => (outer?.Invoke() ?? true) && canSend();
-        if (!owner.Execute(Current)) return false;
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!Enqueue(new(Epoch, new(kind, opcode, body, action, done, Current, Written: () => written = true))))
+        var message = new Message(Epoch, new(kind, opcode, body, action, done, Current, Written: () => written = true));
+        var admission = Admit(message, body.Length + 16L, Current);
+        if (admission == Admission.Stale) return false;
+        if (admission == Admission.Unavailable)
+        {
+            RejectQueue(message);
             done.TrySetException(new IOException("Game send queue unavailable"));
+        }
         await done.Task;
         return written;
     }
@@ -121,9 +126,10 @@ internal sealed class GameConnectionSender : IAsyncDisposable
         if (queuedPublication.Value is not { } captureCurrent) return SendProtected(kind, opcode, body, action, canSend);
         var outer = captureCurrent();
         bool Current() => outer() && canSend();
-        if (!owner.Execute(Current)) return Task.CompletedTask;
-        return Enqueue(new(Epoch, new(kind, opcode, body, action, CanSend: Current, Protected: true)))
-            ? Task.CompletedTask : Task.FromException(new IOException("Game send queue unavailable"));
+        var message = new Message(Epoch, new(kind, opcode, body, action, CanSend: Current, Protected: true));
+        if (Admit(message, body.Length + 16L, Current) != Admission.Unavailable) return Task.CompletedTask;
+        RejectQueue(message);
+        return Task.FromException(new IOException("Game send queue unavailable"));
     }
 
     // Written仅用于成功写帧后的本人owner内展示记账，不得执行网络等待或SQL。
@@ -163,11 +169,12 @@ internal sealed class GameConnectionSender : IAsyncDisposable
 
     Task QueuePublished(byte kind, ushort opcode, byte[] body, string action, Func<bool>? canSend, Func<bool> current, bool protectedFrame = false)
     {
-        if (!owner.Execute(() => current() && (canSend?.Invoke() ?? true))) return Task.CompletedTask;
         // 本人已提交消息必须在FIFO中的后续清场前写出；不能因同一命令推进场景就丢掉传送效果或奖励。
-        return Enqueue(new(Epoch, new(kind, opcode, body, action,
-            CanSend: current, Protected: protectedFrame)))
-            ? Task.CompletedTask : Task.FromException(new IOException("Game send queue unavailable"));
+        var message = new Message(Epoch, new(kind, opcode, body, action, CanSend: current, Protected: protectedFrame));
+        if (Admit(message, body.Length + 16L, () => current() && (canSend?.Invoke() ?? true)) != Admission.Unavailable)
+            return Task.CompletedTask;
+        RejectQueue(message);
+        return Task.FromException(new IOException("Game send queue unavailable"));
     }
 
     // 批量帧共用一次准入：整批同生共死，避免跨连接的交错切场把一组快照拆开。
@@ -195,24 +202,38 @@ internal sealed class GameConnectionSender : IAsyncDisposable
             var frame = frames[index];
             if (frame.Kind > 1 || frame.Body.Length > 65520) throw new InvalidDataException("Frame bounds");
             bytes = checked(bytes + frame.Body.Length + 16);
-            if (bytes > MaxPendingBytes) throw new IOException("Game send batch byte budget exceeded");
+            if (bytes > MaxPendingBytes)
+            {
+                RejectQueue(new(Epoch));
+                throw new IOException("Game send batch byte budget exceeded");
+            }
             copy[index] = frame with { Body = frame.Body.ToArray() };
         }
 
         var outer = queuedPublication.Value?.Invoke();
         bool Current() => !connection.IsCancellationRequested && (outer?.Invoke() ?? true) && current();
-        if (!owner.Execute(() => Current() && canAdmit())) return Task.FromResult(false);
         var done = confirm ? new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously) : null;
-        var batch = new Batch(copy, Current, done, bytes);
-        if (!Enqueue(new(Epoch, Group: batch)))
-        {
-            var failure = new IOException("Game send queue unavailable");
-            if (done is null) throw failure;
-            done.TrySetException(failure);
-            return done.Task;
-        }
-        return done?.Task;
+        var message = new Message(Epoch, Group: new(copy, Current, done, bytes));
+        var admission = Admit(message, bytes, () => Current() && canAdmit(), rejectCanceled: true);
+        if (admission == Admission.Stale) return Task.FromResult(false);
+        if (admission == Admission.Accepted) return done?.Task;
+        RejectQueue(message);
+        var failure = new IOException("Game send queue unavailable");
+        if (done is null) throw failure;
+        done.TrySetException(failure);
+        return done.Task;
     }
+
+    enum Admission { Stale, Accepted, Unavailable }
+
+    // receipt复验与入队共用本人owner，避免后续资产提交越过已获准的旧消息。
+    Admission Admit(Message message, long bytes, Func<bool> current, bool rejectCanceled = false) => owner.Execute(() =>
+    {
+        if (!current()) return rejectCanceled && connection.IsCancellationRequested ? Admission.Unavailable : Admission.Stale;
+        if (SuppressesTownJump(message)) return Admission.Accepted;
+        lock (queueGate)
+            return TryEnqueue(message with { Bytes = bytes }, bytes) ? Admission.Accepted : Admission.Unavailable;
+    });
 
     public Task ClearScene(SceneActorClear actors = SceneActorClear.Delete)
     {
@@ -301,9 +322,7 @@ internal sealed class GameConnectionSender : IAsyncDisposable
     bool Enqueue(Message message)
     {
         // 城内换区的 1707 与官方抓包不一致；只吞掉本次 Join 同步入队的非可靠 town_jump_enable。
-        if (message.Own is { Opcode: (ushort)NotiPacketType.DOODLE_JUMP, Action: "town_jump_enable", Done: null } &&
-            Volatile.Read(ref suppressedTownJumps) > 0)
-            return true;
+        if (SuppressesTownJump(message)) return true;
         long bytes = message.Group is { } group ? group.Bytes :
             message.Own is { } own ? own.Body.Length + 16L :
             message.Enter is { } enter ? ActorBytes(enter) :
@@ -319,12 +338,18 @@ internal sealed class GameConnectionSender : IAsyncDisposable
         lock (queueGate)
             accepted = TryEnqueue(message with { Bytes = bytes }, bytes);
         // 标记取消并异步执行回调，不能从源账号/成员锁内重入另一账号。
-        if (!accepted)
-        {
-            ReportFailure("queue", new IOException($"Game send queue rejected action={message.Own?.Action ?? "scene"} pending={queue.Reader.Count} bytes={PendingBytes}"));
-            Cancel();
-        }
+        if (!accepted) RejectQueue(message);
         return accepted;
+    }
+
+    bool SuppressesTownJump(Message message) =>
+        message.Own is { Opcode: (ushort)NotiPacketType.DOODLE_JUMP, Action: "town_jump_enable", Done: null } &&
+        Volatile.Read(ref suppressedTownJumps) > 0;
+
+    void RejectQueue(Message message)
+    {
+        ReportFailure("queue", new IOException($"Game send queue rejected action={message.Own?.Action ?? (message.Group is null ? "scene" : "batch")} pending={queue.Reader.Count} bytes={PendingBytes}"));
+        Cancel();
     }
 
     bool TryEnqueue(Message message, long bytes)
@@ -429,6 +454,7 @@ internal sealed class GameConnectionSender : IAsyncDisposable
                 active = message;
                 RemoteTownActor? latest = null;
                 long activeBytes = message.Bytes;
+                bool batchWritten = false;
                 lock (queueGate)
                     if (message.Move is { } move && moves.Remove(move, out latest))
                         activeBytes = ActorBytes(latest);
@@ -449,18 +475,21 @@ internal sealed class GameConnectionSender : IAsyncDisposable
                     }
                     else if (message.Group is { } group)
                     {
-                        // 整批只在同一owner作用域内连续写出；中途身份失效即整条连接失败，绝不写出半批。
-                        bool written = false;
-                        if (owner.Execute(group.Current))
+                        // 批内不穿插后续消息；在途帧无法回滚，身份失效后终止剩余帧及成功确认。
+                        bool current = owner.Execute(group.Current);
+                        connection.Token.ThrowIfCancellationRequested();
+                        if (current)
                         {
                             foreach (var frame in group.Frames)
                             {
                                 if (!owner.Execute(group.Current)) throw new InvalidOperationException("Game send batch scope expired");
+                                connection.Token.ThrowIfCancellationRequested();
                                 await Write(frame.Kind, frame.Opcode, frame.Body, frame.Action, frame.Protected);
-                                written = true;
+                                connection.Token.ThrowIfCancellationRequested();
+                                if (!owner.Execute(group.Current)) throw new InvalidOperationException("Game send batch scope expired");
                             }
+                            batchWritten = true;
                         }
-                        group.Done?.TrySetResult(written);
                     }
                     else if (message.IsClear)
                     {
@@ -547,6 +576,7 @@ internal sealed class GameConnectionSender : IAsyncDisposable
                 }
 
                 message.Own?.Done?.TrySetResult();
+                message.Group?.Done?.TrySetResult(batchWritten);
                 message.Barrier?.TrySetResult();
                 active = null;
             }

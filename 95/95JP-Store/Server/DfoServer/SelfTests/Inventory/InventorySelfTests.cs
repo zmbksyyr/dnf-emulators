@@ -335,7 +335,7 @@ internal static class InventorySelfTests
                     valid &= reader.ReadByte() == core.Extension109;
                     valid &= reader.ReadUInt32() == 5 && reader.ReadUInt32() == core.Extension114.Value && reader.ReadByte() == core.Extension114.Flag;
                     valid &= reader.ReadUInt32() == 1 && reader.ReadByte() == core.Extension119;
-                    valid &= reader.ReadUInt32() == 4 && reader.ReadInt32() == core.Extension120;
+                    valid &= reader.ReadUInt32() == 1 && reader.ReadByte() == core.Extension120;
                 }
                 That(valid && stream.Position == stream.Length, message);
             }

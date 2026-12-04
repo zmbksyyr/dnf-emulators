@@ -61,6 +61,7 @@ internal static class AuctionBuyTests
         Parsing();
         Wire();
         Planning();
+        TradeLimit();
         Coupon();
         Commit();
         DepositAccounting();
@@ -1091,6 +1092,45 @@ internal static class AuctionBuyTests
             BuyerOwner.Dispose();
             TestFiles.DeleteDirectory(root, true);
         }
+    }
+
+    static void TradeLimit()
+    {
+        using var f = new Fixture();
+        const int equipmentId = 10401, stackId = 10014752;
+        var equipment = Templates[SampleTemplate] with { Id = equipmentId, AttachType = "[trade limit]" };
+        var stack = Templates[StackTemplate] with { Id = stackId, AttachType = "[trade limit]" };
+        f.Catalog.PrefillTemplates(new Dictionary<int, ItemTemplate> { [equipmentId] = equipment, [stackId] = stack });
+        var equipmentCore = InventoryRewardGrantService.Create(equipment, 1) with { Attr = (1 << 5) | 5 };
+        var stackCore = InventoryRewardGrantService.Create(stack, 4) with { Attr = (2 << 5) | 7 };
+        var exhaustedCore = equipmentCore with { Attr = 5 };
+        f.Repository.InsertListings([
+            new(f.Seller.Id, f.Seller.Name, equipmentId, (byte)equipmentCore.Kind, 1,
+                AuctionPackets.ItemEntrySnapshot(equipmentCore), 19_000, 20_000, f.Now, f.Now + 86_400),
+            new(f.Seller.Id, f.Seller.Name, stackId, (byte)stackCore.Kind, 4,
+                AuctionPackets.ItemEntrySnapshot(stackCore), 9_000, 10_000, f.Now, f.Now + 86_400),
+            new(f.Seller.Id, f.Seller.Name, equipmentId, (byte)exhaustedCore.Kind, 1,
+                AuctionPackets.ItemEntrySnapshot(exhaustedCore), 19_000, 20_000, f.Now, f.Now + 86_400)
+        ]);
+        int firstId = (int)f.QueryLong("SELECT min(listing_id) FROM auction_listings");
+        var single = f.Service.PlanBuy(f.Buyer, f.Service.FindListing(firstId),
+            AuctionBuyRequest.Parse(Body(firstId, 20_000, equipmentId, f.Now + 86_400)), f.Now);
+        That(single.Error == AuctionBuyError.None && single.Options!.Custody.Single(mail => mail.Gold == 0).Items.Single().Core.Attr == 5,
+            "拍卖整件购买仅扣一次交易次数，最后一次归零并保留低五位");
+        var partial = f.Service.PlanBuyApiece(f.Buyer, f.Service.FindListing(firstId + 1),
+            AuctionBuyApieceRequest.Parse(ApieceBody(firstId + 1, 20_000, 2, stackId, f.Now + 86_400)), f.Now);
+        That(partial.Error == AuctionBuyError.None && partial.Options!.Custody.Single(mail => mail.Gold == 0).Items.Single().Core is
+            { Attr: (1 << 5) | 7, Count: 2 } && partial.Options.RemainingCount == 2,
+            "拍卖拆买仅扣转出部分的交易次数并保持数量");
+        var exhausted = f.Service.PlanBuy(f.Buyer, f.Service.FindListing(firstId + 2),
+            AuctionBuyRequest.Parse(Body(firstId + 2, 20_000, equipmentId, f.Now + 86_400)), f.Now);
+        That(exhausted.Error == AuctionBuyError.Unavailable && exhausted.Options is null,
+            "零次挂牌拒绝成交，不下溢成七次");
+        var original = f.Service.FindListing(firstId + 1)!;
+        That(original.ItemCount == 4 && original.ItemEntry.AsSpan().SequenceEqual(AuctionPackets.ItemEntrySnapshot(stackCore)) &&
+            partial.Options!.RemainingItemEntry.AsSpan().SequenceEqual(AuctionPackets.ItemEntrySnapshot(stackCore with { Value = 2 })) &&
+            f.QueryLong("SELECT count(*) FROM mailbox_messages") == 0,
+            "拍卖只读规划不修改余货次数、挂牌数量或托管邮件");
     }
 
     /// <summary>与运行中实例无关的预置模板：整件装备 + 一堆材料（取值即断言的依据）。</summary>

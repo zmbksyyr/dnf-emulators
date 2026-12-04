@@ -51,6 +51,8 @@ internal static class TradeSettlement
                 items[index] = line.Item with { Core = line.Item.Core with { Value = line.Item.Core.Count - line.Count } };
         }
         var destinations = ImmutableArray.CreateBuilder<(ushort, InventorySlot)>();
+        if (incoming.Gold != 0)
+            destinations.Add((0, new(InventoryListType.Main, 0)));
         var used = items.Select(item => item.Position).ToHashSet();
         foreach (var line in incoming.Items)
         {
