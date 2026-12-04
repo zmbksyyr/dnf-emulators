@@ -24,6 +24,29 @@ namespace DfoServer;
 
 internal static partial class QuestTicketTests
 {
+    internal static void RunLevelClearSafetyCore()
+    {
+        var raw = QuestEligibilityTests.Quest(100);
+        StoryQuest[] definitions = [raw,
+            raw with { Id=101, Definition=raw.Definition! with { IsEvent=true } },
+            raw with { Id=102, Definition=raw.Definition! with { HardcoreOnly=true } },
+            raw with { Id=103, Definition=raw.Definition! with { JobChange=1 } },
+            raw with { Id=104, RewardType="[grow type]" },
+            raw with { Id=105, RewardType="[awakening type]" },
+            raw with { Id=106, Grade="[achievement]", RewardType="[title]", Condition="[question]" }];
+        var quests = new QuestCatalog(definitions.ToDictionary(row => row.Id));
+        var role = new Character(1,0,"Safety",0,new(1,0,1,1),null)
+        {
+            Level=20, Inventory=new([new(10,Bag(65),new(TicketId,ItemKind.Consumable,1))])
+        };
+        var definition = new QuestTicketDefinition(TicketId,0,95,ushort.MaxValue,new())
+            { ActionIndex=QuestTicketDefinition.LevelAction, CompletionLevel=90 };
+        var source = QuestTicketSource.Create(role,Bag(65),definition,100);
+        That(QuestQuickClearPlan.TryCreateTicket(role,Guid.NewGuid(),quests,source,
+            ImmutableDictionary<int,byte>.Empty,out var plan,out var reason) && plan!.ScopeQuestIds.SequenceEqual([100]),
+            "定级券排除活动、硬核、职业变化及无法授予的称号，仅保留安全主线: "+reason);
+    }
+
     static async Task RunFixedLevelTicketAsync(TownCatalog towns,PvfArchive pvf,CharacterCatalog characters,ItemResources items,
         SkillLearningCatalog skills,CharacterGrowthCatalog growth,QuestRewardParameterCatalog parameters)
     {

@@ -739,7 +739,7 @@ internal sealed partial class AuctionService(IAuctionListingStore store, Auction
         var custody = ImmutableArray.CreateBuilder<AuctionCustodyMail>();
         if (TransferBlocked(core, template) is { } transferError)
             return AuctionBuyDecision.Reject(AuctionBuyError.Unavailable, transferError);
-        core = StackableTradePolicy.AfterTransfer(core, template);
+        core = AfterAuctionTransfer(core, template);
         var itemText = $"- 恭喜您成功竞拍到[{template.Name}]。";
         var overlong = AuctionCustodyMail.TextTooLong(SystemSender, itemText);
         if (overlong is not null)
@@ -872,7 +872,7 @@ internal sealed partial class AuctionService(IAuctionListingStore store, Auction
 
         int remainingCount = listing.ItemCount - request.Count;
         var purchasedCore = core.IsStackable ? core with { Value = request.Count } : core;
-        purchasedCore = StackableTradePolicy.AfterTransfer(purchasedCore, template);
+        purchasedCore = AfterAuctionTransfer(purchasedCore, template);
         var remainingEntry = remainingCount > 0
             ? itemEntrySnapshot(core with { Value = remainingCount }).ToImmutableArray()
             : ImmutableArray<byte>.Empty;
@@ -1162,6 +1162,14 @@ internal sealed partial class AuctionService(IAuctionListingStore store, Auction
             _ when attach.Contains("account", StringComparison.Ordinal) => "账号绑定道具不能上架",
             _ => "该道具的交易类型不允许上架"
         };
+    }
+
+    static ItemCore AfterAuctionTransfer(ItemCore core, ItemTemplate template)
+    {
+        core = StackableTradePolicy.AfterTransfer(core, template);
+        if (NormalizeAttachType(template.AttachType) == TradeLimit && core.Attr >> 5 is > 0 and var remaining)
+            core = core with { Attr = (byte)((core.Attr & 0x1F) | ((remaining - 1) << 5)) };
+        return core;
     }
 
     /// <summary>把 PVF 的 `[free]` / `[trade limit]` 之类的书写归一成小写裸词（与邮箱模块同一套写法）。</summary>

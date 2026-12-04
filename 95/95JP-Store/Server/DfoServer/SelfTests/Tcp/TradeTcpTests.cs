@@ -73,7 +73,8 @@ internal static class TradeTcpTests
         invitee.Expect(0, 16);
         inviter.Barrier();
         invitee.Barrier();
-        GoldTrade(fixture, inviter, invitee, token, firstItem, secondItem);
+        GoldAndItemsTrade(fixture, inviter, invitee, token, firstItem, secondItem);
+        GoldOnlyTrade(fixture, inviter, invitee, token);
         InsufficientGold(fixture, inviter, invitee, token);
         WriteFailure(fixture, inviter, invitee, token, secondItem.Uid);
         MovedItem(fixture, inviter, invitee, token, secondItem.Uid);
@@ -299,7 +300,7 @@ internal static class TradeTcpTests
         return saved.Inventory.Items.Single(item => item.Core.ItemId == itemId && !existing.Contains(item.Uid));
     }
 
-    private static void GoldTrade(TcpTestFixture fixture, TcpPeer inviter, TcpPeer invitee, uint token,
+    private static void GoldAndItemsTrade(TcpTestFixture fixture, TcpPeer inviter, TcpPeer invitee, uint token,
         InventoryItem firstItem, InventoryItem secondItem)
     {
         inviter.Send(10, Build(writer =>
@@ -342,10 +343,10 @@ internal static class TradeTcpTests
         invitee.Expect(0, 655, []);
         Confirm(inviter, invitee);
         Confirm(invitee, inviter);
-        inviter.Expect(0, 18);
-        invitee.Expect(0, 18);
-        inviter.Expect(0, 1681);
-        invitee.Expect(0, 1681);
+        var firstFinish = inviter.Expect(0, 18).Body;
+        var secondFinish = invitee.Expect(0, 18).Body;
+        ExpectTradeBalance(inviter, 974);
+        ExpectTradeBalance(invitee, 1023);
         inviter.Barrier();
         invitee.Barrier();
         inviter.NoFrame(150, "成交后不能发送取消通知", (0, 16));
@@ -363,6 +364,46 @@ internal static class TradeTcpTests
             second.Inventory.Items.All(item => item.Uid != secondItem.Uid) &&
             second.Inventory.Items.Any(item => item.Uid == firstItem.Uid && item.Core.Count == firstItem.Core.Count),
             "成交后双方物品与数量交换且来源消失");
+        var firstReceived = first.Inventory.Items.Single(item => item.Uid == secondItem.Uid);
+        var secondReceived = second.Inventory.Items.Single(item => item.Uid == firstItem.Uid);
+        That(first.Inventory.Gold == 974 && second.Inventory.Gold == 1023,
+            "混合成交按收到的金币各扣 3% 并向下取整，取回的报价不计费");
+        Bytes(firstFinish,
+            [2, 0, 0, 0, 0, 0, 3, 0, (byte)firstReceived.Position.Index, (byte)(firstReceived.Position.Index >> 8)],
+            "混合交易的收款收货方收到金币行和实际物品目的槽");
+        Bytes(secondFinish,
+            [2, 0, 0, 0, 0, 0, 3, 0, (byte)secondReceived.Position.Index, (byte)(secondReceived.Position.Index >> 8)],
+            "反向收款收货方收到金币行和实际物品目的槽");
+    }
+
+    private static void GoldOnlyTrade(TcpTestFixture fixture, TcpPeer first, TcpPeer second, uint token)
+    {
+        first.Send(10, Build(writer => { writer.Write(second.Id); writer.Write((byte)1); writer.Write(token); writer.Write(new byte[4]); }));
+        first.Expect(1, 10, [1]);
+        second.Expect(0, 7);
+        second.Send(11, Build(writer => { writer.Write(first.Id); writer.Write((byte)1); writer.Write(0u); }));
+        second.Expect(1, 11);
+        first.Expect(0, 8);
+        MoveGold(first, second, 0, 4, 34, 34);
+        first.Send(24, [5]); first.Expect(1, 24, [1]); second.Expect(0, 17);
+        second.Send(24, [5]); second.Expect(1, 24, [1]); first.Expect(0, 17);
+        first.Expect(0, 655, []); second.Expect(0, 655, []);
+        Confirm(first, second);
+        Confirm(second, first);
+        first.Expect(0, 18, [0, 0]);
+        second.Expect(0, 18, [1, 0, 0, 0, 0, 0]);
+        ExpectTradeBalance(first, 940);
+        ExpectTradeBalance(second, 1056);
+        That(Convert.ToInt64(fixture.Query("SELECT gold FROM characters WHERE id=$p0", first.Id)[0][0]) == 940 &&
+            Convert.ToInt64(fixture.Query("SELECT gold FROM characters WHERE id=$p0", second.Id)[0][0]) == 1056,
+            "纯金币单向成交扣除 1 金币手续费，金币行仅给收款方");
+    }
+
+    private static void ExpectTradeBalance(TcpPeer peer, uint gold)
+    {
+        var delta = peer.Expect(0, 1681).Body;
+        That(delta.Length >= 126 && delta[0] == 0 && U16(delta, 3) == 0 && U32(delta, 5) == 0 &&
+            U32(delta, 9) == gold, "成交后主背包金币行同步实际余额");
     }
 
     private static void LimitedCardTrade(TcpTestFixture fixture, TcpPeer first, TcpPeer second, uint token, InventoryItem source)

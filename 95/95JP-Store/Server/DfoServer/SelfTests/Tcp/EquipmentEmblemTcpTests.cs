@@ -17,6 +17,10 @@ internal static class EquipmentEmblemTcpTests
         var targetTemplate = resources.Characters.Get(0).Equipment
             .Select(row => row.Template).First(template => template.EquipmentSlot == 14);
         var emblemTemplate = SelectGreenEmblem(resources);
+        var openerTemplate = SelectSocketOpener(resources);
+        short openerSlot = ItemSlotBoundService.Range(ItemKind.Consumable, InventorySnapshot.Empty).Start;
+        var opener = InventoryRewardGrantService.CreateItem(openerTemplate,
+            new(InventoryListType.Main, openerSlot), InventoryRewardGrantService.Create(openerTemplate, 1));
         const short targetSlot = 9;
         short materialSlot = ItemSlotBoundService.Range(ItemKind.Emblem, InventorySnapshot.Empty).Start;
         var targetCore = InventoryRewardGrantService.Create(targetTemplate) with
@@ -30,12 +34,12 @@ internal static class EquipmentEmblemTcpTests
         var target = InventoryRewardGrantService.CreateItem(targetTemplate,
             new(InventoryListType.Main, targetSlot), targetCore);
         var material = InventoryRewardGrantService.CreateItem(emblemTemplate,
-            new(InventoryListType.Main, materialSlot), InventoryRewardGrantService.Create(emblemTemplate, 3));
+            new(InventoryListType.Main, materialSlot), InventoryRewardGrantService.Create(emblemTemplate, 2));
         byte[] openBody = Build(writer =>
         {
             writer.Write(targetSlot);
             writer.Write(targetTemplate.Id);
-            writer.Write(materialSlot);
+            writer.Write(openerSlot);
         });
         byte[] useBody = Build(writer =>
         {
@@ -58,7 +62,7 @@ internal static class EquipmentEmblemTcpTests
                     Level = 95,
                     AcceptedStoryLevel = 1,
                     Skills = resources.Characters.Get(0).Skills,
-                    Inventory = new([target, material])
+                    Inventory = new([target, material, opener])
                 });
         string original = Snapshot();
         string originalTargetUid = TargetUid();
@@ -100,7 +104,7 @@ internal static class EquipmentEmblemTcpTests
             That(openedRow[60] == 2 && I32(openedRow, 61) == -1 && I32(openedRow, 65) == -1 &&
                 openedRow[10] == targetCore.Attr && U16(openedRow, 11) == targetCore.Durability,
                 "C916先投影目标完整核心并把上衣两个孔初始化为-1");
-            peer.Expect(1, 916, [1, (byte)targetSlot, 0, (byte)materialSlot, (byte)(materialSlot >> 8)]);
+            peer.Expect(1, 916, [1, (byte)targetSlot, 0, (byte)openerSlot, (byte)(openerSlot >> 8)]);
             peer.Barrier();
             That(MaterialCount() == 2 && SocketState() is [[2L, -1L, -1L]],
                 "C916 ACK处理材料槽，数据库同次提交保存开放孔位和剩余数量");
@@ -162,7 +166,8 @@ internal static class EquipmentEmblemTcpTests
         using (var owner = new AccountOwners().Acquire(fixture.Options.DevelopmentAccount, () => { }))
         {
             var saved = new CharacterRepository(fixture.Database).List(owner).Single();
-            That(saved.Inventory.Find(new(InventoryListType.Main, materialSlot)) is null &&
+            That(saved.Inventory.Find(new(InventoryListType.Main, openerSlot)) is null &&
+                saved.Inventory.Find(new(InventoryListType.Main, materialSlot)) is null &&
                 saved.Inventory.Find(new(InventoryListType.Main, targetSlot))!.Core ==
                 targetCore with
                 {
@@ -199,6 +204,18 @@ internal static class EquipmentEmblemTcpTests
             fixture.Snapshot("SELECT * FROM character_inventory_slots ORDER BY item_uid") +
             fixture.Snapshot("SELECT * FROM inventory_audit_log ORDER BY audit_id") +
             fixture.Snapshot("SELECT * FROM sqlite_sequence ORDER BY name");
+    }
+
+    static ItemTemplate SelectSocketOpener(TcpTestResources resources)
+    {
+        var stackable = PvfScript.List(resources.Archive.ReadText("stackable/stackable.lst"));
+        foreach (int itemId in stackable.Where(row =>
+                     row.Value.Contains("makesocket", StringComparison.OrdinalIgnoreCase)).Select(row => row.Key))
+        {
+            var template = resources.ItemResources.Items.Get(itemId);
+            if (template.IsEquipmentSocketOpener) return template;
+        }
+        throw new InvalidDataException("现场stackable名册没有合法镶嵌栏开启装置");
     }
 
     static ItemTemplate SelectGreenEmblem(TcpTestResources resources)

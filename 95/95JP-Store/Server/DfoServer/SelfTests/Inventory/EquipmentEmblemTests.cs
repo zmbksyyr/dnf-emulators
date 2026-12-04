@@ -49,15 +49,15 @@ internal static class EquipmentEmblemTests
         {
             writer.Write((short)9);
             writer.Write(100);
-            writer.Write((short)121);
+            writer.Write((short)65);
         });
-        That(EquipmentEmblemRequests.Open(openBody) == new EquipmentSocketRequest(9, 100, 121),
+        That(EquipmentEmblemRequests.Open(openBody) == new EquipmentSocketRequest(9, 100, 65),
             "C916固定8字节解析目标与开孔材料槽");
         Reject<InvalidDataException>(() => EquipmentEmblemRequests.Open(openBody[..^1]),
             "C916拒绝非8字节正文");
         That(Convert.ToHexString(EquipmentEmblemPackets.Used(
                 [new(289, 2), new(290, 0)])) == "0102210102000000220100000000" &&
-            Convert.ToHexString(EquipmentEmblemPackets.SocketOpened(9, 121)) == "0109007900" &&
+            Convert.ToHexString(EquipmentEmblemPackets.SocketOpened(9, 65)) == "0109004100" &&
             Convert.ToHexString(EquipmentEmblemPackets.Failure()) == "000400",
             "S5A9成功ACK使用绝对剩余数量，失败按u16错误码输出3字节");
 
@@ -71,20 +71,41 @@ internal static class EquipmentEmblemTests
         int now = 1_800_000_000;
         var closed = fixture.Character(
             fixture.Equipment(1, new(InventoryListType.Main, 9), 100, expiry: now + 10),
-            fixture.Stack(2, new(InventoryListType.Main, 121), 500, ItemKind.Material, 2, expiry: now + 20));
-        var opened = fixture.Service.OpenSockets(closed, new(9, 100, 121),
+            fixture.Stack(2, new(InventoryListType.Main, 65), 500, ItemKind.Consumable, 2, expiry: now + 20));
+        var opened = fixture.Service.OpenSockets(closed, new(9, 100, 65),
             out var openReceipt, out var openRejection, now);
         var openedTarget = opened.Plan!.After.Find(new(InventoryListType.Main, 9))!;
         That(opened.Accepted && openRejection is null &&
-            openReceipt == new EquipmentSocketReceipt(new(InventoryListType.Main, 9), 121) &&
+            openReceipt == new EquipmentSocketReceipt(new(InventoryListType.Main, 9), 65) &&
             openedTarget.Core is { EmblemSocketCount: 2, Emblem1: -1, Emblem2: -1, Attr: 7, Durability: 44 } &&
-            opened.Plan.After.Find(new(InventoryListType.Main, 121))?.Core.Count == 1 &&
+            opened.Plan.After.Find(new(InventoryListType.Main, 65))?.Core.Count == 1 &&
             opened.Plan.CharacterPrecondition!.Matches(closed, now + 9) &&
             !opened.Plan.CharacterPrecondition.Matches(closed, now + 10),
             "普通装备开两孔、扣一件材料、保留完整核心并冻结最早期限");
         That(closed.Inventory.Find(new(InventoryListType.Main, 9))!.Core.EmblemSocketCount == 0 &&
-            closed.Inventory.Find(new(InventoryListType.Main, 121))!.Core.Count == 2,
+            closed.Inventory.Find(new(InventoryListType.Main, 65))!.Core.Count == 2,
             "开孔仅生成不可变计划，不修改原角色快照");
+
+        foreach (int itemId in new[] { 102, 103 })
+        {
+            var invalidTarget = fixture.Character(
+                fixture.Equipment(1, new(InventoryListType.Main, 9), itemId),
+                fixture.Stack(2, new(InventoryListType.Main, 65), 500, ItemKind.Consumable, 2));
+            var denied = fixture.Service.OpenSockets(invalidTarget, new(9, itemId, 65), out _, out _, now);
+            That(!denied.Accepted && denied.Plan is null, "武器及决斗场免费装备不能开孔");
+        }
+        var ordinaryMaterial = fixture.Character(
+            fixture.Equipment(1, new(InventoryListType.Main, 9), 100),
+            fixture.Stack(2, new(InventoryListType.Main, 65), 501, ItemKind.Consumable, 2));
+        That(!fixture.Service.OpenSockets(ordinaryMaterial, new(9, 100, 65), out _, out _, now).Accepted &&
+            ordinaryMaterial.Inventory.Find(new(InventoryListType.Main, 65))!.Core.Count == 2,
+            "普通材料不能冒充开孔器且不扣除");
+
+        var rental = fixture.Equipment(1, new(InventoryListType.Main, 9), 100);
+        rental = rental with { Core = rental.Core with { IsRental = true } };
+        That(!fixture.Service.OpenSockets(fixture.Character(rental,
+                fixture.Stack(2, new(InventoryListType.Main, 65), 500, ItemKind.Consumable, 2)),
+            new(9, 100, 65), out _, out _, now).Accepted, "租赁装备不能开孔");
 
         var openCharacter = fixture.Character(
             fixture.Equipment(1, new(InventoryListType.Main, 9), 100, sockets: 2, emblem1: -1, emblem2: -1),
@@ -134,8 +155,8 @@ internal static class EquipmentEmblemTests
             fixture.Service.OpenSockets(closed with
             {
                 Inventory = new([fixture.Equipment(1, new(InventoryListType.Main, 9), 100, locked: true),
-                    fixture.Stack(2, new(InventoryListType.Main, 121), 500, ItemKind.Material, 2)])
-            }, new(9, 100, 121), out _, out _, now),
+                    fixture.Stack(2, new(InventoryListType.Main, 65), 500, ItemKind.Consumable, 2)])
+            }, new(9, 100, 65), out _, out _, now),
             fixture.Service.OpenSockets(openCharacter, new(9, 100, 289), out _, out _, now)
         })
             That(!denied.Accepted && denied.Plan is null && denied.Error == InventoryEquipmentEmblemService.Rejection,
@@ -172,7 +193,10 @@ internal static class EquipmentEmblemTests
                 [300] = Template(300, ItemKind.Emblem, mask: 4),
                 [301] = Template(301, ItemKind.Emblem, mask: 1),
                 [302] = Template(302, ItemKind.Emblem, mask: 16),
-                [500] = Template(500, ItemKind.Material)
+                [500] = Template(500, ItemKind.Consumable) with { IsEquipmentSocketOpener = true },
+                [501] = Template(501, ItemKind.Consumable),
+                [102] = Template(102, ItemKind.Equipment, 13),
+                [103] = Template(103, ItemKind.Equipment, 14) with { PvpFreeEquipment = true }
             });
             Service = new(Items);
         }

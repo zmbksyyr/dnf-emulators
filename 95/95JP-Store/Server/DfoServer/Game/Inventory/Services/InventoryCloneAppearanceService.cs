@@ -37,6 +37,7 @@ internal static class InventoryCloneAppearanceService
 
     public static InventoryResult PlanCleanup(Character character, ItemCatalog catalog, long? utcSeconds = null)
     {
+        long now = utcSeconds ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var before = character.Inventory;
         var index = new InventoryIndex(before);
         var changed = false;
@@ -59,7 +60,7 @@ internal static class InventoryCloneAppearanceService
                 return item;
             var source = avatar.ClearAvatarSourceUid > 0 ? index.FindUid(avatar.ClearAvatarSourceUid) : null;
             if (avatar.ClearAvatarId > 0 && source is { Avatar: not null, Position.List: InventoryListType.Avatar } &&
-                source.Uid != item.Uid && source.Core.ItemId == avatar.ClearAvatarId)
+                source.Uid != item.Uid && source.Core.ItemId == avatar.ClearAvatarId && !source.IsExpired(now))
                 return item;
             changed = true;
             return item with { Avatar = Clear(avatar) };
@@ -71,6 +72,6 @@ internal static class InventoryCloneAppearanceService
             {
                 CloneTitleItemIdAfter = CloneTitleAfter(character, after, catalog)
             }));
-        return WithOrphanCloneTitleCleanup(character, result, utcSeconds ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        return WithOrphanCloneTitleCleanup(character, result, now);
     }
 }

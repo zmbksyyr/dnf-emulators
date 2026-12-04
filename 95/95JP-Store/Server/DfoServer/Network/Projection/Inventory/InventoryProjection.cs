@@ -515,6 +515,14 @@ internal sealed partial class InventoryProjection(CharacterStatComputer stats, T
         IEnumerable<InventorySlot> slots, InventorySnapshot? before = null, Func<bool>? canSend = null,
         InventoryIndex? currentIndex = null, InventoryIndex? beforeIndex = null)
     {
+        foreach (var frame in LockFrames(inventory, slots, context.Session.InventoryUtcSeconds, before, currentIndex, beforeIndex))
+            await context.Sender.Send(frame.Kind, frame.Opcode, frame.Body.ToArray(), frame.Action, canSend);
+    }
+
+    static IEnumerable<GameConnectionSender.BatchFrame> LockFrames(InventorySnapshot inventory,
+        IEnumerable<InventorySlot> slots, long utcSeconds, InventorySnapshot? before = null,
+        InventoryIndex? currentIndex = null, InventoryIndex? beforeIndex = null)
+    {
         currentIndex ??= new(inventory);
         beforeIndex ??= before is null ? null : new(before);
         var locked = new List<InventoryItem>();
@@ -531,14 +539,14 @@ internal sealed partial class InventoryProjection(CharacterStatComputer stats, T
                 bool visible = item.Core.SortLockFlag != 0 && slot.List != InventoryListType.Equipment;
                 var operation = visible ? InventoryLockOperation.SortLock : InventoryLockOperation.SortUnlock;
                 var opcode = visible ? CmdPacketType.REQUEST_ITEM_SORT_LOCK : CmdPacketType.REQUEST_ITEM_SORT_UNLOCK;
-                await context.Reply(opcode, InventoryLockPackets.Ack(slot, operation, new(true, 0)), "restore_sort_lock", canSend);
+                yield return new(1, (ushort)opcode, InventoryLockPackets.Ack(slot, operation, new(true, 0)), "restore_sort_lock");
             }
             if (item.Core.EquipmentLockId != 0)
                 locked.Add(item);
             else if (old is not null && old.Core.EquipmentLockId != 0)
-                await context.Notify(NotiPacketType.ITEM_UNLOCK, InventoryLockPackets.Unlocked(slot), "clear_previous_equipment_lock", canSend);
+                yield return new(0, (ushort)NotiPacketType.ITEM_UNLOCK, InventoryLockPackets.Unlocked(slot), "clear_previous_equipment_lock");
         }
         if (locked.Count != 0)
-            await context.Notify(NotiPacketType.ITEM_LOCK_LIST, InventoryLockPackets.Locked(locked, context.Session.InventoryUtcSeconds), "restore_equipment_locks", canSend);
+            yield return new(0, (ushort)NotiPacketType.ITEM_LOCK_LIST, InventoryLockPackets.Locked(locked, utcSeconds), "restore_equipment_locks");
     }
 }

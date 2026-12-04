@@ -52,16 +52,16 @@ internal static class InventoryMoveService
             request.Count == 1 && request.DestinationItemId == 0 &&
             source is { Core.Kind: ItemKind.Avatar, Avatar: not null } &&
             destination is { Core.Kind: ItemKind.Avatar, Avatar: not null };
-        // 仓库自动取出会把已占用的同模板背包堆回显为0；完整合堆条件仍由后续规则校验。
+        // 取出请求可能回显0或源仓同号格模板；实际目标及合堆资格仍以权威快照和后续规则为准。
         bool cargoStackTargetEcho = IsCargo(request.Source.List) && request.Destination.List == InventoryListType.Main &&
-            request.DestinationItemId == 0 && source is { Core.IsStackable: true } &&
-            destination is { Core.IsStackable: true } && source.Core.ItemId == destination.Core.ItemId;
+            (request.DestinationItemId == 0 || sourceContainerEcho) && source is { Core.IsStackable: true } &&
+            destination is not null;
         bool destinationMatches = destination is null && (CargoCell(request.Destination, request.DestinationItemId) || sourceContainerEcho) ||
             (destination?.Core.ItemId ?? 0) == request.DestinationItemId || avatarEmptyTargetEcho || cargoStackTargetEcho ||
             destination is not null && IsCargo(request.Destination.List) &&
             (request.DestinationItemId == 0 || CargoCell(request.Destination, request.DestinationItemId) || sourceContainerEcho);
         bool throwOntoOccupied = source is not null && destination is not null && destinationMatches &&
-            IsCargo(request.Destination.List) &&
+            (IsCargo(request.Destination.List) || cargoStackTargetEcho) &&
             destination.Core.ItemId != request.DestinationItemId &&
             (request.DestinationItemId == 0 || CargoCell(request.Destination, request.DestinationItemId) || sourceContainerEcho);
         // 空源格与真实卸装无法区分，必须执行真实移动，不能按入城时间吞掉玩家操作。
