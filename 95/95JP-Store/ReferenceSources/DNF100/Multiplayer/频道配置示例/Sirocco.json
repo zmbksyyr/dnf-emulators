@@ -1,0 +1,35 @@
+{
+  "ListenHost": "127.0.0.1",
+  "ListenPort": 27130,
+  "BackendHost": "127.0.0.2",
+  "BackendPort": 10067,
+  "LogPath": "C:\\DNF100\\Logs\\channel-67.jsonl",
+  "EnableTownMirror": true,
+  "EnableNativeCarrier": true,
+  "EnablePeerState": true,
+  "EnablePeerMenu": true,
+  "LauncherAuthentication": {
+    "CertificatePath": "C:\\DNF100\\State\\accounts\\server.crt",
+    "PrivateKeyPath": "C:\\DNF100\\State\\accounts\\server.key",
+    "SessionUrl": "https://127.0.0.1:19444/launcher/v1/session"
+  },
+  "EnableAuthenticatedRaidRecruitment": true,
+  "EnableRaidLobbyDiagnostics": true,
+  "PublicAreas": [
+    "83/0",
+    "83/1"
+  ],
+  "EnablePartyTransport": true,
+  "EnableUdpProbe": true,
+  "RelayBindHost": "127.0.0.1",
+  "RelayAdvertisedHost": "127.0.0.1",
+  "RelayPortBase": 30800,
+  "RelayPortCount": 192,
+  "ProbeFirstPort": 12319,
+  "ProbeSecondPort": 12320,
+  "AuthenticatedRaidCombat": {
+    "HostStackConfigPath": "C:\\DNF100\\State\\stack.json",
+    "PvfDirectory": "C:\\DNF100\\ServerCN100\\Data\\Pvf",
+    "OzmaAuctionFeeBasisPoints": null
+  }
+}

@@ -8,6 +8,12 @@
 
 ---
 
+## 2026-12-04 源码整合范围
+
+- 已整合 `integrate/dnf95-increments-20261203` 的资产一致性修复及 `sync/gameplay-fixes-20261204` 的玩法修复，保留 95JP 旧数据兼容逻辑。
+- `ReferenceSources/DNF100/Adventure` 与 `ReferenceSources/DNF100/Multiplayer` 保存用户提供的冒险团及组队团本参考源码，不参与 `Server/DfoServer` 构建。它们面向 DNF100，协议、数据库及宿主程序集与本项目不同，不能直接覆盖 95JP 实现；原说明、依赖清单和第三方许可随源码保留。
+- `Tools/ClientPatches/20261203-display` 收录显示补丁工具及精确增量，相关说明位于 `docs/模块/`。此次仅收录源码和补丁资料，未运行客户端补丁，未修改客户端、PVF 或部署环境。附件中的 `server-reference` 与 `recovery-evidence` 不作为生产源码合入。
+
 ## 简介
 
 源码包含完整服务端、内置自测、PVF 解析库和架构检查工具。源码采用 **C# / .NET 10**，数据库使用 **SQLite**。

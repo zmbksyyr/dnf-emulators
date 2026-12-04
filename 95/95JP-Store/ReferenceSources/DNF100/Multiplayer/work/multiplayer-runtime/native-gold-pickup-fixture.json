@@ -1,0 +1,8 @@
+{
+  "source": "reserved native account direct pickup observation, 2026-11-08 CN",
+  "handlerRva": "33fe400",
+  "nativeHex": "010000000300012B000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+  "nativeKey": 1,
+  "actor": 3,
+  "expectedAmount": 43
+}

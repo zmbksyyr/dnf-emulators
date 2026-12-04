@@ -1,0 +1,36 @@
+{
+  "ListenHost": "127.0.0.1",
+  "ListenPort": 27127,
+  "BackendHost": "127.0.0.2",
+  "BackendPort": 10011,
+  "LogPath": "C:\\DNF100\\Logs\\channel-11.jsonl",
+  "EnableTownMirror": true,
+  "EnableNativeCarrier": true,
+  "EnablePeerState": true,
+  "EnablePeerMenu": true,
+  "LauncherAuthentication": {
+    "CertificatePath": "C:\\DNF100\\State\\accounts\\server.crt",
+    "PrivateKeyPath": "C:\\DNF100\\State\\accounts\\server.key",
+    "SessionUrl": "https://127.0.0.1:19444/launcher/v1/session"
+  },
+  "UsePvfPublicScenes": true,
+  "GuardPeerProfile": true,
+  "EnableInvitations": true,
+  "EnableParties": true,
+  "EnablePartyTransport": true,
+  "EnableUdpProbe": true,
+  "RelayBindHost": "127.0.0.1",
+  "RelayAdvertisedHost": "127.0.0.1",
+  "RelayPortBase": 30600,
+  "RelayPortCount": 192,
+  "ProbeFirstPort": 12317,
+  "ProbeSecondPort": 12318,
+  "EnableSharedDungeonDiagnostics": true,
+  "EnablePeerInspection": true,
+  "AuthenticatedChannel11": {
+    "HostStackConfigPath": "C:\\DNF100\\State\\stack.json",
+    "PvfDirectory": "C:\\DNF100\\ServerCN100\\Data\\Pvf",
+    "AuctionDeposit": 0,
+    "AuctionFeePercent": 5
+  }
+}

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><AssemblyName>DNF100-NetworkBridge</AssemblyName><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../multiplayer-runtime/NativeWire.cs" Link="NativeWire.cs" />
+    <Compile Include="../multiplayer-runtime/ExtraCiphers.cs" Link="ExtraCiphers.cs" />
+    <Compile Include="../multiplayer-runtime/CipherTables.generated.cs" Link="CipherTables.generated.cs" />
+    <Compile Include="../multiplayer-runtime/ChannelUdpHello.cs" Link="ChannelUdpHello.cs" />
+    <Compile Include="../multiplayer-runtime/PartyUdpRegistration.cs" Link="PartyUdpRegistration.cs" />
+    <Reference Include="DfoServer"><HintPath>../helper-modern-gm/DfoServer.dll</HintPath><Private>true</Private></Reference>
+    <Reference Include="PvfLib"><HintPath>../helper-modern-gm/PvfLib.dll</HintPath><Private>true</Private></Reference>
+  </ItemGroup>
+</Project>

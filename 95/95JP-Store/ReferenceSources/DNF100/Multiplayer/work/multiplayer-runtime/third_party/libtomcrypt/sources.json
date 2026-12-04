@@ -1,0 +1,30 @@
+{
+  "source": "https://github.com/libtom/libtomcrypt/tree/v1.18.2",
+  "files": [
+    {
+      "file": "kasumi.c",
+      "sha256": "352a8dab3560526b2052db82f9d065870147e775d0792fbf00cd897590da19b8",
+      "bytes": 10005
+    },
+    {
+      "file": "khazad.c",
+      "sha256": "3ab5a48e420d67d00016663710954f98f3696ecc64346e7205ebd42690f743b5",
+      "bytes": 71316
+    },
+    {
+      "file": "anubis.c",
+      "sha256": "c73d5f11647ce3b8b25e114bd7f789ea8d832da368ceae8aefd0b99901029633",
+      "bytes": 68409
+    },
+    {
+      "file": "multi2.c",
+      "sha256": "2e5e50354105770e12bc4d79b076e3e18c5f0064038c680a351d66d729fb0d28",
+      "bytes": 7367
+    },
+    {
+      "file": "LICENSE",
+      "sha256": "8f196cb13afd271f5e267fd29543fc454596382ad580e7592709492843996ac8",
+      "bytes": 719
+    }
+  ]
+}
