@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.Json;
 using DfoServer.Game.Characters;
 using DfoServer.Game.Inventory.Models;
@@ -330,7 +331,20 @@ internal static class AvatarPresetTests
             "首部位可互换但后部位资格不符时，不提交前面的成功步骤");
         var missing = target with { Inventory = target.Inventory with
             { AvatarPresets = AvatarPresetState.Empty.With(new AvatarPreset(0, "缺件", [Part(0, 999, 1003)])) } };
-        That(!service.PlanSelect(missing, 0).Accepted, "预设引用的时装已不存在时整笔拒绝");
+        var healed = service.PlanSelect(missing, 0);
+        That(healed.Accepted && healed.Plan!.After.AvatarPresets.Find(0)!.Parts.IsEmpty &&
+            healed.Plan.After.Items.All(item => item.Position.List != InventoryListType.Equipment),
+            "预设引用的时装已不存在时移除失效引用并应用空预设");
+        var duplicate = target with { Inventory = target.Inventory with
+        {
+            Items = target.Inventory.Items.Add(worn0 with { Position = new(InventoryListType.Avatar, 30),
+                Core = new(1001, ItemKind.Consumable, 1) }),
+            AvatarPresets = AvatarPresetState.Empty.With(new AvatarPreset(0, "重复", [Part(0, 10, 1001)]))
+        } };
+        That(!service.PlanSelect(duplicate, 0).Accepted, "相同UID即使只有一件为装扮也整笔拒绝");
+        var damaged = duplicate with { Inventory = duplicate.Inventory with
+            { Items = duplicate.Inventory.Items.Where(item => item.Position != worn0.Position).ToImmutableArray() } };
+        That(!service.PlanSelect(damaged, 0).Accepted, "预设UID仍存在但类型损坏时拒绝，不视为缺件清理");
         var wrongKind = Role(worn0, worn1, bagA, bagB, bagC) with
         {
             Inventory = character.Inventory with
@@ -370,6 +384,15 @@ internal static class AvatarPresetTests
             new(InventoryListType.Equipment, 0), 1001, 1, new(InventoryListType.Avatar, 4), 0, 0, 0, 0, 0), items, 0);
         That(unequip.Accepted, "卸下装扮的移动规划成功");
         var synced = AvatarPresetService.SyncActive(unequip);
+        var returned = activeCharacter with { Inventory = unequip.Plan!.After };
+        var shifted = InventoryMoveService.Plan(returned, new InventoryMoveRequest(
+            new(InventoryListType.Avatar, 4), 1001, 1, new(InventoryListType.Avatar, 30), 0, 0, 0, 0, 0), items, 0);
+        That(shifted.Accepted && AvatarPresetService.SyncActive(shifted).Plan!.After.AvatarPresets
+            .Same(activeCharacter.Inventory.AvatarPresets), "背包移动不以当前穿戴覆盖尚未同步的预设");
+        var townChange = InventoryMoveService.Plan(returned, new InventoryMoveRequest(
+            new(InventoryListType.Equipment, 1), 1002, 1, new(InventoryListType.Avatar, 5), 0, 0, 0, 0, 0), items, 0);
+        That(townChange.Accepted && AvatarPresetService.SyncActive(townChange).Plan!.After.AvatarPresets
+            .Find(0) is { Parts.Length: 0 }, "真实穿戴变化仍实时保存整套搭配");
         That(synced.Plan!.After.AvatarPresets.Find(0) is { Parts.Length: 1 } syncedPreset &&
             syncedPreset.Parts[0].ItemUid == 11 && synced.Plan.After.AvatarPresets.ActiveSlot == 0,
             "已选橱窗后卸下装扮实时回写该槽部位");

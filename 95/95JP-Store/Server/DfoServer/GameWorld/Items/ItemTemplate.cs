@@ -96,6 +96,7 @@ internal sealed record ItemTemplate(int Id, ItemKind Kind, byte EquipmentSlot, b
     public bool CannotBeHiddenByCloneTitle { get; init; }
     public int? AvatarGiftType { get; init; }
     public ushort EmblemTargetSockets { get; init; }
+    public bool IsEquipmentSocketOpener { get; init; }
     public ImmutableHashSet<string> GuardianGemEffects { get; init; } = [];
 }
 

@@ -780,6 +780,10 @@ internal sealed partial class ItemCatalog
             CannotBeHiddenByCloneTitle = isEquipment && text.ContainsString("item category", "cannot be hidden by clone title"),
             AvatarGiftType = isEquipment ? null : AvatarTypeSelectionFile.GiftType(text),
             EmblemTargetSockets = kind == ItemKind.Emblem ? ReadEmblemTargetSockets(text) : (ushort)0,
+            IsEquipmentSocketOpener = !isEquipment && kind == ItemKind.Consumable &&
+                normalizedStackableType == "[etc] 0" && !text.Has("action type") && !text.Has("booster info") &&
+                (name is "镶嵌栏开启装置" or "[活动]镶嵌栏开启装置" ||
+                 Path.GetFileNameWithoutExtension(path ?? "").Contains("makesocket", StringComparison.OrdinalIgnoreCase)),
             GuardianGemEffects = kind == ItemKind.GuardianGem ? ReadGuardianGemEffects(text) : [],
             ExperiencePercent = isEquipment ? ReadExperiencePercent(text) : 0,
             QuickSlotEquipment = isEquipment && slot == QuickSlotEquipmentDefinition.EquipmentType

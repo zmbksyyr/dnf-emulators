@@ -85,6 +85,7 @@ internal static partial class QuestTicketTests
             answered.OperationId == first.OperationId && ReferenceEquals(answered.Ticket,source),"零基答案沿原操作和source，只完成真实选择分支");
         Console.WriteLine($"PASS {Count-checks} 普通77券协议、等级范围、问题和实例消费规划断言");
         RunAchievementCore();
+        RunLevelClearSafetyCore();
     }
 
     public static async Task RunAsync(TownCatalog towns,PvfArchive pvf,CharacterCatalog characters,ItemResources items,
