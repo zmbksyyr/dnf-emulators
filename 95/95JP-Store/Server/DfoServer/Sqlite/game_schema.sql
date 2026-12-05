@@ -1249,6 +1249,24 @@ CREATE TABLE character_collectbox_expirations(
     PRIMARY KEY(character_id,box_index),
     FOREIGN KEY(character_id,account) REFERENCES characters(id,account) ON DELETE CASCADE
 );
+CREATE TABLE account_collectbox_state(
+    account TEXT PRIMARY KEY REFERENCES accounts(account_id) ON DELETE CASCADE,
+    selected_box INTEGER NOT NULL CHECK(selected_box BETWEEN 0 AND 255)
+);
+CREATE TABLE account_collectbox_slots(
+    account TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+    box_index INTEGER NOT NULL CHECK(box_index BETWEEN 1 AND 255),
+    slot_index INTEGER NOT NULL CHECK(slot_index BETWEEN 0 AND 65535),
+    item_id INTEGER NOT NULL CHECK(item_id BETWEEN 1 AND 2147483647),
+    PRIMARY KEY(account,box_index,slot_index),
+    UNIQUE(account,box_index,item_id)
+);
+CREATE TABLE account_collectbox_expirations(
+    account TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+    box_index INTEGER NOT NULL CHECK(box_index BETWEEN 1 AND 255),
+    expires_at INTEGER NOT NULL CHECK(expires_at>0),
+    PRIMARY KEY(account,box_index)
+);
 CREATE TABLE character_skill_switch_inventory(
     character_id INTEGER PRIMARY KEY,
     account TEXT NOT NULL,

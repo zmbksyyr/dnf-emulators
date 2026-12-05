@@ -783,7 +783,7 @@ internal sealed class PromotionConsumerValidation(ItemCatalog items, BoosterCata
             {
                 foreach (var box in boxes)
                 {
-                    if (!box.IsPermanentSpring2020) throw new InvalidDataException("collect_box_permanent_contract");
+                    if (!box.IsPermanent) throw new InvalidDataException("collect_box_permanent_contract");
                     // 一个可达珠子要求完整九槽，而不是只检查抽中/首个叶。
                     foreach (var slot in box.Slots)
                     {

@@ -216,6 +216,6 @@ internal sealed partial class CharacterRepository
             character = Read(reader);
         }
 
-        return ReadProgress(db, character, tx, reuseInventory: reuseInventory);
+        return ReadProgress(db, account, character, tx, reuseInventory: reuseInventory);
     }
 }

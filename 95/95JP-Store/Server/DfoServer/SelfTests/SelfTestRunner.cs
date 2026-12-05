@@ -13,6 +13,7 @@ internal static class SelfTestRunner
 {
     public static async Task RunCoreAsync(string? songPvfPath = null, bool loadSongPvf = true)
     {
+        CollectBoxAccountSharingTests.RunCore();
         await PreyGuideWaitingReturnTests.RunCoreAsync();
         Testing.RaidClearAnnouncementTests.RunCore();
         Testing.FiendwarResidentEncounterTests.RunCore();

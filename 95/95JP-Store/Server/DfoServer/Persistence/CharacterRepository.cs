@@ -46,7 +46,7 @@ internal sealed partial class CharacterRepository(string path, DfoServer.GameWor
             return [];
         var shared = ReadAccountInventory(db, owner.Account, transaction);
         var accountQuests = ReadAccountQuests(db, rows[0].Id, transaction);
-        return rows.Select(character => ReadProgress(db, character, transaction, shared, accountQuests)).ToArray();
+        return rows.Select(character => ReadProgress(db, owner.Account, character, transaction, shared, accountQuests)).ToArray();
     });
     public bool NameExists(string name)
     {
@@ -274,7 +274,7 @@ internal sealed partial class CharacterRepository(string path, DfoServer.GameWor
         CloneTitleItemId = checked((uint)reader.GetInt64(reader.GetOrdinal("clone_title_item_id"))),
         BlacklistCount = reader.GetInt32(reader.GetOrdinal("blacklist_count"))
     };
-    static Character ReadProgress(SqliteConnection db, Character character, SqliteTransaction? transaction = null, AccountInventory? shared = null,
+    static Character ReadProgress(SqliteConnection db, string account, Character character, SqliteTransaction? transaction = null, AccountInventory? shared = null,
         (int[] Completed, System.Collections.Immutable.ImmutableDictionary<int,int> Daily, System.Collections.Immutable.ImmutableDictionary<int,byte> Answers)? accountQuests = null,
         InventorySnapshot? reuseInventory = null)
     {
@@ -320,7 +320,7 @@ internal sealed partial class CharacterRepository(string path, DfoServer.GameWor
             ExpertMachineEndurance = expertMeta.Endurance,
             TitleProgress = ReadTitleProgress(db, character.Id, transaction),
             TitleSections = ReadTitleSections(db, character.Id, transaction),
-            CollectBox = ReadCollectBox(db, character.Id, transaction),
+            CollectBox = ReadCollectBox(db, account, transaction),
             EpicProduction = ReadEpicProduction(db, character.Id, transaction),
             EpicWishes = ReadEpicWish(db, character.Id, transaction),
             PvpTrainingSkills = ReadPvpTrainingSkills(db,character.Id,transaction),

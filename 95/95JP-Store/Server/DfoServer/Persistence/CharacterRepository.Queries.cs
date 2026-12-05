@@ -94,7 +94,7 @@ internal sealed partial class CharacterRepository
                 throw new InvalidDataException("Slot not found");
             character = Read(reader);
         }
-        return ReadProgress(db, character, transaction);
+        return ReadProgress(db, owner.Account, character, transaction);
     });
 
     // 仅在一次完整列表读取中共享，不跨请求缓存账号余额、限购或仓库。
