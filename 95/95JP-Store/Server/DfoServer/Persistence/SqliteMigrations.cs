@@ -407,6 +407,11 @@ internal static class SqliteMigrations
         // v218 已在公网按固定 7 层建出；本步只放宽层数 CHECK，保留已部署库的进度与通关回执。
         new(219, "眩惑之塔层数上限放宽", DazzlementTowerSchema.UpgradeLayerLimit),
         new(220, "历史冒险团胶囊储备及永久迁入凭据", LegacyCapsuleSchema.Upgrade),
+        // v221–v223 曾用于已下线功能；按连续编号保留空迁移，兼容已升级的数据库。
+        new(221, "预留：已下线功能", static (db, tx) => { }),
+        new(222, "预留：已下线功能", static (db, tx) => { }),
+        new(223, "预留：已下线功能", static (db, tx) => { }),
+        new(224, "账号角色共享宝珠收集箱", UpgradeAccountCollectBox),
     ];
 
     static void UpgradeFatigueBattery209(SqliteConnection db, SqliteTransaction tx)
@@ -865,6 +870,62 @@ internal static class SqliteMigrations
         query.CommandText = "SELECT count(*) FROM pragma_table_info('character_expert_job') WHERE name='expertness'";
         if (query.ExecuteScalar() is 0L)
             Execute(db, tx, "ALTER TABLE character_expert_job ADD COLUMN expertness INTEGER NOT NULL DEFAULT 0 CHECK(expertness>=0)");
+    }
+
+    static void UpgradeAccountCollectBox(SqliteConnection db, SqliteTransaction tx)
+    {
+        Execute(db, tx, AccountCollectBoxSchema.Replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", StringComparison.Ordinal));
+        // Check the union of legacy and any already-present canonical rows before merging.
+        // One account state cannot represent conflicting physical slots; never silently discard.
+        using (var conflicts = db.CreateCommand())
+        {
+            conflicts.Transaction = tx;
+            conflicts.CommandText = """
+                WITH all_slots AS (
+                    SELECT account,box_index,slot_index,item_id FROM character_collectbox_slots
+                    UNION ALL
+                    SELECT account,box_index,slot_index,item_id FROM account_collectbox_slots
+                )
+                SELECT EXISTS(
+                    SELECT 1 FROM all_slots
+                    GROUP BY account,box_index,slot_index HAVING COUNT(DISTINCT item_id)>1
+                ) OR EXISTS(
+                    SELECT 1 FROM all_slots
+                    GROUP BY account,box_index,item_id HAVING COUNT(DISTINCT slot_index)>1
+                )
+                """;
+            if (Convert.ToInt64(conflicts.ExecuteScalar()) != 0)
+                throw new InvalidDataException("账号共享收集箱迁移中止：同账号角色旧记录存在槽位冲突；迁移已回滚，旧数据未更改");
+        }
+
+        Execute(db, tx, """
+            INSERT OR IGNORE INTO account_collectbox_state(account,selected_box)
+            SELECT c.account,COALESCE((
+                SELECT s.selected_box FROM character_collectbox_state s
+                WHERE s.account=c.account ORDER BY s.character_id LIMIT 1
+            ),0)
+            FROM characters c GROUP BY c.account
+            HAVING EXISTS(SELECT 1 FROM character_collectbox_state s WHERE s.account=c.account)
+                OR EXISTS(SELECT 1 FROM character_collectbox_slots s WHERE s.account=c.account)
+                OR EXISTS(SELECT 1 FROM character_collectbox_expirations e WHERE e.account=c.account);
+
+            INSERT OR IGNORE INTO account_collectbox_slots(account,box_index,slot_index,item_id)
+            SELECT account,box_index,slot_index,item_id FROM character_collectbox_slots
+            GROUP BY account,box_index,slot_index,item_id;
+
+            INSERT OR IGNORE INTO account_collectbox_expirations(account,box_index,expires_at)
+            SELECT account,box_index,MAX(expires_at) FROM character_collectbox_expirations
+            GROUP BY account,box_index;
+
+            UPDATE account_collectbox_expirations
+            SET expires_at=(SELECT MAX(e.expires_at) FROM character_collectbox_expirations e
+                            WHERE e.account=account_collectbox_expirations.account
+                              AND e.box_index=account_collectbox_expirations.box_index)
+            WHERE EXISTS(SELECT 1 FROM character_collectbox_expirations e
+                         WHERE e.account=account_collectbox_expirations.account
+                           AND e.box_index=account_collectbox_expirations.box_index
+                           AND e.expires_at>account_collectbox_expirations.expires_at);
+            """);
     }
 
     static void UpgradeCollectBoxState(SqliteConnection db, SqliteTransaction tx)
@@ -2859,6 +2920,19 @@ internal static class SqliteMigrations
                 DungeonFrozenLootSchema.Definition(DungeonObjectKeySchema.Definition(ClearRewardDeliverySchema.Definition(expected, table), table), table), table),table))
                 throw new InvalidDataException("关键表的约束或外键不是已确认结构: " + table);
         }
+        foreach (var (table, expected) in new[]
+        {
+            ("account_collectbox_state", AccountCollectBoxStateSchema),
+            ("account_collectbox_slots", AccountCollectBoxSlotsSchema),
+            ("account_collectbox_expirations", AccountCollectBoxExpirationSchema),
+        })
+        {
+            using var query = db.CreateCommand(); query.Transaction = tx;
+            query.CommandText = "SELECT sql FROM sqlite_schema WHERE type='table' AND name=$table";
+            query.Parameters.AddWithValue("$table", table);
+            if (query.ExecuteScalar() is not string actual || NormalizeTable(actual, table) != NormalizeTable(expected, table))
+                throw new InvalidDataException("账号共享收集箱表结构不兼容: " + table);
+        }
         PvpRatingSchema.ValidateIndex(db, tx);
         MonsterMockBattleSchema.Validate(db, tx);
         AccountMaterialSchema.ValidateIndex(db, tx);
@@ -2962,6 +3036,9 @@ internal static class SqliteMigrations
         "SELECT character_id,account,selected_box FROM character_collectbox_state LIMIT 0",
         "SELECT character_id,account,box_index,slot_index,item_id FROM character_collectbox_slots LIMIT 0",
         "SELECT character_id,account,box_index,expires_at FROM character_collectbox_expirations LIMIT 0",
+        "SELECT account,selected_box FROM account_collectbox_state LIMIT 0",
+        "SELECT account,box_index,slot_index,item_id FROM account_collectbox_slots LIMIT 0",
+        "SELECT account,box_index,expires_at FROM account_collectbox_expirations LIMIT 0",
         "SELECT character_id,account,skill_id FROM character_skill_switch_inventory LIMIT 0",
         "SELECT character_id,equipment_part,item_uid,item_id FROM character_skill_switch_inventory_items LIMIT 0",
         "SELECT account,black_diamond_expires,gold_card_expires,revision FROM account_card_memberships LIMIT 0",
@@ -3063,6 +3140,35 @@ internal static class SqliteMigrations
         "SELECT [character_id],[day],[amount] FROM [mailbox_sent_gold] LIMIT 0",
         "SELECT [audit_id],[mail_id],[account],[character_id],[generation],[action_name],[created_at],[assets] FROM [mailbox_audit_log] LIMIT 0",
     ];
+
+    internal const string AccountCollectBoxStateSchema = """
+        CREATE TABLE account_collectbox_state(
+            account TEXT PRIMARY KEY REFERENCES accounts(account_id) ON DELETE CASCADE,
+            selected_box INTEGER NOT NULL CHECK(selected_box BETWEEN 0 AND 255)
+        );
+        """;
+
+    internal const string AccountCollectBoxSlotsSchema = """
+        CREATE TABLE account_collectbox_slots(
+            account TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+            box_index INTEGER NOT NULL CHECK(box_index BETWEEN 1 AND 255),
+            slot_index INTEGER NOT NULL CHECK(slot_index BETWEEN 0 AND 65535),
+            item_id INTEGER NOT NULL CHECK(item_id BETWEEN 1 AND 2147483647),
+            PRIMARY KEY(account,box_index,slot_index),
+            UNIQUE(account,box_index,item_id)
+        );
+        """;
+
+    internal const string AccountCollectBoxExpirationSchema = """
+        CREATE TABLE account_collectbox_expirations(
+            account TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+            box_index INTEGER NOT NULL CHECK(box_index BETWEEN 1 AND 255),
+            expires_at INTEGER NOT NULL CHECK(expires_at>0),
+            PRIMARY KEY(account,box_index)
+        );
+        """;
+
+    internal const string AccountCollectBoxSchema = AccountCollectBoxStateSchema + AccountCollectBoxSlotsSchema + AccountCollectBoxExpirationSchema;
 
     internal const string CollectBoxStateTableSchema = """
         CREATE TABLE character_collectbox_state(

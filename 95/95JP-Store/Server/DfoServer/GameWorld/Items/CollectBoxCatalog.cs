@@ -10,13 +10,10 @@ internal sealed record CollectBoxExtensionDefinition(int ItemId, int RequiredCou
 
 internal sealed class CollectBoxEntry
 {
-    static readonly int[] Spring2020BeadIds =
-        [490705309, 490705314, 490705310, 490705307, 490705306, 490705308, 490705312, 490705313, 490705311];
-    readonly bool isPermanentSpring2020;
     readonly ImmutableDictionary<int, CollectBoxSlotDefinition> slotsByItem;
     readonly ImmutableDictionary<int, CollectBoxExtensionDefinition> extensionsByItem;
 
-    internal bool IsPermanentSpring2020 => isPermanentSpring2020;
+    internal bool IsPermanent => true;
     public byte Index { get; }
     public int Rows { get; }
     public int SlotsPerRow { get; }
@@ -35,9 +32,6 @@ internal sealed class CollectBoxEntry
         MaximumExpiration = maximumExpiration;
         Slots = slots.ToImmutableArray();
         Extensions = extensions.ToImmutableArray();
-        isPermanentSpring2020 = index == 8 && rows == 3 && slotsPerRow == 3 && Extensions.IsEmpty &&
-            Slots.Length == Spring2020BeadIds.Length && Slots.Select((slot, at) =>
-                slot.PhysicalSlot == at && slot.ItemId == Spring2020BeadIds[at] && slot.Metadata == 6).All(match => match);
         slotsByItem = Slots.Where(slot => slot.ItemId > 0).ToImmutableDictionary(slot => slot.ItemId);
         extensionsByItem = Extensions.ToImmutableDictionary(extension => extension.ItemId);
     }
@@ -48,11 +42,11 @@ internal sealed class CollectBoxEntry
 
     public long? ResolveExpiration(long? saved)
     {
-        // 2020春节原九珠收集箱按常驻政策解析有效期限，资源日期与历史存档保持原值。
-        if (isPermanentSpring2020 || (BaseExpiration is null && MaximumExpiration is null))
-            return null;
-        long? resolved = saved ?? BaseExpiration ?? MaximumExpiration;
-        return resolved is { } value && MaximumExpiration is { } maximum ? Math.Min(value, maximum) : resolved;
+        // 当前版本的收集箱统一按常驻处理。PVF 中的 2014–2020 活动截止日期是旧服活动元数据，
+        // 不应让现行收集箱状态包把这些箱全部编码成 uint.MaxValue（客户端“已过期”）。
+        // 保留 PVF 日期与角色历史期限供诊断/兼容读取，但不再作为运行时有效期限。
+        _ = saved;
+        return null;
     }
 }
 

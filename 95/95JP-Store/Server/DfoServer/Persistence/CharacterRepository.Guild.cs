@@ -94,7 +94,7 @@ internal sealed partial class CharacterRepository : IGuildDirectoryStore
                 return (Character?)null;
             character = Read(reader);
         }
-        return ReadProgress(db, character, transaction);
+        return ReadProgress(db, owner.Account, character, transaction);
     });
 
     /// <summary>

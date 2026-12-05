@@ -8,14 +8,14 @@ namespace DfoServer.Persistence;
 
 internal sealed partial class CharacterRepository
 {
-    static CollectBoxState ReadCollectBox(SqliteConnection db, ushort characterId, SqliteTransaction? transaction)
+    static CollectBoxState ReadCollectBox(SqliteConnection db, string account, SqliteTransaction? transaction)
     {
         byte selected = 0;
         using (var command = db.CreateCommand())
         {
             command.Transaction = transaction;
-            command.CommandText = "SELECT selected_box FROM character_collectbox_state WHERE character_id=$id";
-            command.Parameters.AddWithValue("$id", characterId);
+            command.CommandText = "SELECT selected_box FROM account_collectbox_state WHERE account=$account";
+            command.Parameters.AddWithValue("$account", account);
             if (command.ExecuteScalar() is long value)
                 selected = checked((byte)value);
         }
@@ -25,10 +25,10 @@ internal sealed partial class CharacterRepository
         {
             command.Transaction = transaction;
             command.CommandText = """
-                SELECT box_index,slot_index,item_id FROM character_collectbox_slots
-                WHERE character_id=$id ORDER BY box_index,slot_index
+                SELECT box_index,slot_index,item_id FROM account_collectbox_slots
+                WHERE account=$account ORDER BY box_index,slot_index
                 """;
-            command.Parameters.AddWithValue("$id", characterId);
+            command.Parameters.AddWithValue("$account", account);
             using var reader = command.ExecuteReader();
             while (reader.Read())
                 items.Add(new(checked((byte)reader.GetInt32(0)), checked((ushort)reader.GetInt32(1)), reader.GetInt32(2)));
@@ -39,10 +39,10 @@ internal sealed partial class CharacterRepository
         {
             command.Transaction = transaction;
             command.CommandText = """
-                SELECT box_index,expires_at FROM character_collectbox_expirations
-                WHERE character_id=$id ORDER BY box_index
+                SELECT box_index,expires_at FROM account_collectbox_expirations
+                WHERE account=$account ORDER BY box_index
                 """;
-            command.Parameters.AddWithValue("$id", characterId);
+            command.Parameters.AddWithValue("$account", account);
             using var reader = command.ExecuteReader();
             while (reader.Read())
                 expirations.Add(new(checked((byte)reader.GetInt32(0)), reader.GetInt64(1)));
@@ -85,32 +85,30 @@ internal sealed partial class CharacterRepository
 
         using var command = db.CreateCommand();
         command.Transaction = transaction;
-        command.Parameters.AddWithValue("$id", current.Id);
+        command.Parameters.AddWithValue("$account", owner.Account);
         command.CommandText = """
-            DELETE FROM character_collectbox_slots WHERE character_id=$id;
-            DELETE FROM character_collectbox_expirations WHERE character_id=$id;
-            DELETE FROM character_collectbox_state WHERE character_id=$id;
+            DELETE FROM account_collectbox_slots WHERE account=$account;
+            DELETE FROM account_collectbox_expirations WHERE account=$account;
+            DELETE FROM account_collectbox_state WHERE account=$account;
             """;
         command.ExecuteNonQuery();
 
         command.Parameters.Clear();
         command.CommandText = """
-            INSERT INTO character_collectbox_state(character_id,account,selected_box)
-            VALUES($id,$account,$selected);
+            INSERT INTO account_collectbox_state(account,selected_box)
+            VALUES($account,$selected);
             """;
-        command.Parameters.AddWithValue("$id", current.Id);
         command.Parameters.AddWithValue("$account", owner.Account);
         command.Parameters.AddWithValue("$selected", plan.After.SelectedBox);
         command.ExecuteNonQuery();
 
         command.CommandText = """
-            INSERT INTO character_collectbox_slots(character_id,account,box_index,slot_index,item_id)
-            VALUES($id,$account,$box,$slot,$item);
+            INSERT INTO account_collectbox_slots(account,box_index,slot_index,item_id)
+            VALUES($account,$box,$slot,$item);
             """;
         foreach (var item in plan.After.Items)
         {
             command.Parameters.Clear();
-            command.Parameters.AddWithValue("$id", current.Id);
             command.Parameters.AddWithValue("$account", owner.Account);
             command.Parameters.AddWithValue("$box", item.Box);
             command.Parameters.AddWithValue("$slot", item.PhysicalSlot);
@@ -119,13 +117,12 @@ internal sealed partial class CharacterRepository
         }
 
         command.CommandText = """
-            INSERT INTO character_collectbox_expirations(character_id,account,box_index,expires_at)
-            VALUES($id,$account,$box,$expires);
+            INSERT INTO account_collectbox_expirations(account,box_index,expires_at)
+            VALUES($account,$box,$expires);
             """;
         foreach (var expiration in plan.After.Expirations)
         {
             command.Parameters.Clear();
-            command.Parameters.AddWithValue("$id", current.Id);
             command.Parameters.AddWithValue("$account", owner.Account);
             command.Parameters.AddWithValue("$box", expiration.Box);
             command.Parameters.AddWithValue("$expires", expiration.ExpiresAt);
