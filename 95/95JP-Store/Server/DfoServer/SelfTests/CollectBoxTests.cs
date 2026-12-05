@@ -167,6 +167,8 @@ internal static class CollectBoxTests
         {
             string path = Path.Combine(root, "game.db");
             var repository = new CharacterRepository(path);
+            using (var db = Open(path))
+                Execute(db, "INSERT INTO accounts(account_id,salt,password_hash,iterations) VALUES('collectbox',x'01',x'02',1)");
             using var owner = new AccountOwners().Acquire("collectbox", () => { });
             var current = repository.Create(owner, new("CollectRole", towns.Room, towns.InitialReturn)
             {
@@ -196,7 +198,7 @@ internal static class CollectBoxTests
             var remove = service.Remove(current, new(box.Index, slot.ItemId), now);
             That(remove.Accepted, "取出可合并或分配标准背包槽");
             using (var db = Open(path))
-                Execute(db, "CREATE TRIGGER fail_collectbox_state BEFORE INSERT ON character_collectbox_state BEGIN SELECT RAISE(ABORT,'collectbox rollback'); END");
+                Execute(db, "CREATE TRIGGER fail_collectbox_state BEFORE INSERT ON account_collectbox_state BEGIN SELECT RAISE(ABORT,'collectbox rollback'); END");
             var rollback = current;
             Reject<SqliteException>(() => repository.CommitCollectBox(owner, remove.Plan!), "收集箱晚期状态写失败");
             current = repository.LoadCharacter(owner, rollback.Slot);
@@ -210,27 +212,14 @@ internal static class CollectBoxTests
                 "取出成功归还一件模板物品");
 
             var ticket = current.Inventory.Items.Single(item => item.Core.ItemId == extension.ItemId);
+            int ticketBefore = ticket.Core.Count;
             var extend = service.Extend(current,
                 new(box.Index, checked((ushort)ticket.Position.Index), extension.ItemId), now);
-            var extendPlan = extend.Plan ?? throw new InvalidDataException("续期成功却缺少原子提交规划");
-            That(extend.Accepted && extendPlan.After.Expiration(box.Index) ==
-                Math.Min(box.BaseExpiration.Value + 86400, box.MaximumExpiration ?? long.MaxValue),
-                "续期从当前基础期限增加24小时并按PVF上限截断");
-            using (var db = Open(path))
-                Execute(db, "CREATE TRIGGER fail_collectbox_expiry BEFORE INSERT ON character_collectbox_expirations BEGIN SELECT RAISE(ABORT,'expiry rollback'); END");
-            rollback = current;
-            Reject<SqliteException>(() => repository.CommitCollectBox(owner, extendPlan), "期限晚期写入失败");
-            current = repository.LoadCharacter(owner, rollback.Slot);
-            That(current.Revision == rollback.Revision && current.CollectBox.Same(rollback.CollectBox) &&
-                current.Inventory.Items.SequenceEqual(rollback.Inventory.Items), "续期券扣减、期限、审计和revision原子回滚");
-            using (var db = Open(path))
-                Execute(db, "DROP TRIGGER fail_collectbox_expiry");
-            current = repository.CommitCollectBox(owner, extendPlan);
-            var restored = new CharacterRepository(path).LoadCharacter(owner, current.Slot);
-            That(restored.CollectBox.SelectedBox == box.Index &&
-                restored.CollectBox.Expiration(box.Index) == extendPlan.After.Expiration(box.Index) &&
-                (restored.Inventory.Items.SingleOrDefault(item => item.Core.ItemId == extension.ItemId)?.Core.Count ?? 0) == 0,
-                "选择、期限与续期券消耗在仓储重开后保持");
+            That(extend.Error == CollectBoxService.ErrorMissing && !extend.Accepted && extend.Plan is null,
+                "常驻箱续期一律拒绝且不产生提交规划");
+            That(repository.LoadCharacter(owner, current.Slot).Inventory.Items
+                    .Single(item => item.Core.ItemId == extension.ItemId).Core.Count == ticketBefore,
+                "拒绝续期不消耗续期券");
 
             var finalSource = current.Inventory.Items.Single(item => item.Core.ItemId == slot.ItemId);
             var finalAdd = service.Add(current,
@@ -239,13 +228,11 @@ internal static class CollectBoxTests
                 finalAdd.Plan ?? throw new InvalidDataException("删除回归准备收集箱槽位失败"));
             repository.Delete(owner, repository.LoadDeletionTarget(owner, current.Slot));
             using (var db = Open(path))
-                That(Scalar(db, """
-                    SELECT
-                        (SELECT count(*) FROM characters) +
-                        (SELECT count(*) FROM character_collectbox_state) +
-                        (SELECT count(*) FROM character_collectbox_slots) +
-                        (SELECT count(*) FROM character_collectbox_expirations)
-                    """) == 0, "角色仓储删除显式清理选择、模板槽和期限三张收集箱子表");
+                That(Scalar(db, "SELECT count(*) FROM characters") == 0 &&
+                    Scalar(db, "SELECT count(*) FROM account_collectbox_state") == 1 &&
+                    Scalar(db, "SELECT count(*) FROM account_collectbox_slots") == 1 &&
+                    Scalar(db, "SELECT count(*) FROM account_collectbox_expirations") == 0,
+                    "角色删除清空角色行，账号级收集箱按共享设计保留且不随角色级联");
         }
         finally
         {

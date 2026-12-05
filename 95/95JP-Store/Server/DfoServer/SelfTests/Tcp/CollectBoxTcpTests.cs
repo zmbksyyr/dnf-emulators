@@ -36,6 +36,9 @@ internal static partial class CollectBoxTcpTests
         var now = DateTimeOffset.FromUnixTimeSeconds(Math.Max(1, box.BaseExpiration!.Value - 3600));
         var clock = new FixedClock(now);
         await using var fixture = new TcpTestFixture(source, Path.Combine(root, "collectbox"), resources: resources, clock: clock);
+        // 账号级收集箱外键指向登录 accounts 表；测试登录不注册账号行，按真实开发账号契约补一行。
+        new DfoServer.Game.Auth.AuthenticationService(
+            new DfoServer.Persistence.AuthenticationRepository(fixture.Database)).EnsureDevelopmentAccount();
 
         var draft = new Character(1, 0, "CollectTcpDraft", 0, resources.Towns.Room, resources.Towns.InitialReturn);
         draft = Grant(draft, collectedTemplate, Math.Min(2, collectedTemplate.StackLimit), now, itemResources.EpicPieces);
@@ -50,8 +53,8 @@ internal static partial class CollectBoxTcpTests
                 Inventory = draft.Inventory,
                 AcceptedStoryLevel = 1
             });
-        fixture.Sql("INSERT INTO character_collectbox_expirations(character_id,account,box_index,expires_at) VALUES($p0,$p1,$p2,$p3)",
-            created.Id, fixture.Options.DevelopmentAccount, spring.Index, springHistoricalExpiry);
+        fixture.Sql("INSERT INTO account_collectbox_expirations(account,box_index,expires_at) VALUES($p0,$p1,$p2)",
+            fixture.Options.DevelopmentAccount, spring.Index, springHistoricalExpiry);
         var springItem = created.Inventory.Items.Single(item => item.Core.ItemId == springSlot.ItemId);
         ushort springSourceSlot = checked((ushort)springItem.Position.Index);
         int springCount = springItem.Core.Count;
@@ -60,8 +63,6 @@ internal static partial class CollectBoxTcpTests
         ushort sourceSlot = checked((ushort)sourceItem.Position.Index);
         ushort ticketSlot = checked((ushort)ticket.Position.Index);
         int sourceCount = sourceItem.Core.Count;
-        long expectedExpiry = Math.Min(box.BaseExpiration.Value + 86400, box.MaximumExpiration ?? long.MaxValue);
-        long historicalDeadline = box.MaximumExpiration ?? box.BaseExpiration.Value;
 
         await fixture.StartAsync();
         using (var peer = Open(fixture))
@@ -70,27 +71,23 @@ internal static partial class CollectBoxTcpTests
             peer.Expect(1, 1023, [0, 0x5F, 0]);
             peer.Select();
             var initial = Box(peer, box.Index);
-            That(U32(initial.Body, 2) == 3600 && initial.Body[7] == 0,
-                "进城按PVF基础期限初始化全部空箱");
+            That(initial.Body.Length == 8 && initial.Body[1] == 1 && initial.Body[6] == 1 &&
+                U32(initial.Body, 2) == 0 && initial.Body[7] == 0,
+                "进城按常驻模型初始化空箱：默认选中首个箱、永久位1、剩余0、无物品");
 
             peer.Send(1024, Add(box.Index, sourceSlot, slot.ItemId, reserved: 1));
             peer.Expect(1, 1024, [0, 0x12, 0]);
             peer.Send(1023, [box.Index]);
             peer.Expect(1, 1023, [box.Index, box.Index]);
-            That(fixture.Query("SELECT selected_box FROM character_collectbox_state WHERE character_id=$p0", created.Id)
-                is [[long selected]] && selected == box.Index, "SELECT提交角色级选中箱");
+            That(fixture.Query("SELECT selected_box FROM account_collectbox_state WHERE account=$p0", fixture.Options.DevelopmentAccount)
+                is [[long selected]] && selected == box.Index, "SELECT提交账号级选中箱");
 
-            clock.Now = DateTimeOffset.FromUnixTimeSeconds(checked(historicalDeadline + 1));
-            peer.ExpectUnusedDailyBoosterReset();
             peer.Send(1024, Add(box.Index, sourceSlot, slot.ItemId));
             Delta(peer, sourceSlot, slot.ItemId, sourceCount - 1);
             var state = peer.Expect(0, 1030);
-            ValidateState(state, box.Index, slot.ItemId, selected: true);
-            That(U32(state.Body, 2) == uint.MaxValue, "历史活动期限保持过期显示但不阻断宝珠放入");
+            ValidateState(state, box.Index, slot.ItemId, selected: true, permanent: true);
             peer.Expect(1, 1024, [1]);
-            // 收集箱请求尾部完成后才回拨，已公布的新服务日不因回拨再次清零。
             peer.Barrier();
-            clock.Now = now;
             peer.Send(1024, Add(box.Index, sourceSlot, slot.ItemId));
             peer.Expect(1, 1024, [0, 0x17, 0]);
             peer.Send(1025, Remove(box.Index, int.MaxValue));
@@ -105,21 +102,12 @@ internal static partial class CollectBoxTcpTests
 
             peer.Send(1024, Add(box.Index, sourceSlot, slot.ItemId));
             Delta(peer, sourceSlot, slot.ItemId, sourceCount - 1);
-            ValidateState(peer.Expect(0, 1030), box.Index, slot.ItemId, selected: true);
+            ValidateState(peer.Expect(0, 1030), box.Index, slot.ItemId, selected: true, permanent: true);
             peer.Expect(1, 1024, [1]);
 
+            // 常驻模型：续期券不再生效，EXTEND一律拒绝且不消耗物品。
             peer.Send(1026, Add(box.Index, ticketSlot, extension.ItemId));
-            Delta(peer, ticketSlot, -1, 0);
-            state = peer.Expect(0, 1030);
-            ValidateState(state, box.Index, slot.ItemId, selected: true);
-            That(U32(state.Body, 2) == expectedExpiry - now.ToUnixTimeSeconds(),
-                "EXTEND通知使用提交后的绝对期限换算剩余秒");
-            peer.Expect(1, 1026, Build(writer =>
-            {
-                writer.Write((byte)1);
-                writer.Write(box.Index);
-                writer.Write(extension.ItemId);
-            }));
+            peer.Expect(1, 1026, [0, 0x04, 0]);
             peer.Send(1026, [box.Index, 0]);
             peer.Expect(1, 1026, [0, 0x12, 0]);
             peer.Barrier();
@@ -129,14 +117,13 @@ internal static partial class CollectBoxTcpTests
         {
             peer.Select();
             var restored = Box(peer, box.Index);
-            ValidateState(restored, box.Index, slot.ItemId, selected: true);
-            That(U32(restored.Body, 2) == expectedExpiry - now.ToUnixTimeSeconds() &&
-                fixture.Query("SELECT expires_at FROM character_collectbox_expirations WHERE character_id=$p0 AND box_index=$p1",
-                    created.Id, box.Index) is [[long expiry]] && expiry == expectedExpiry,
-                "重连恢复选择、收藏模板和v52期限");
+            ValidateState(restored, box.Index, slot.ItemId, selected: true, permanent: true);
+            That(fixture.Query("SELECT expires_at FROM account_collectbox_expirations WHERE account=$p0 AND box_index=$p1",
+                    fixture.Options.DevelopmentAccount, box.Index) is [],
+                "常驻箱重连恢复选择与收藏模板，不写历史期限行");
 
             string before = Snapshot();
-            fixture.Sql("CREATE TRIGGER fail_collectbox_tcp BEFORE INSERT ON character_collectbox_state BEGIN SELECT RAISE(ABORT,'collectbox tcp rollback'); END");
+            fixture.Sql("CREATE TRIGGER fail_collectbox_tcp BEFORE INSERT ON account_collectbox_state BEGIN SELECT RAISE(ABORT,'collectbox tcp rollback'); END");
             peer.Send(1025, Remove(box.Index, slot.ItemId));
             peer.Closed();
             That(Snapshot() == before, "晚期收集箱写失败不先成功，背包、审计、revision与模板槽整笔回滚");
@@ -146,12 +133,12 @@ internal static partial class CollectBoxTcpTests
         using (var peer = Open(fixture))
         {
             peer.Select();
-            ValidateState(Box(peer, box.Index), box.Index, slot.ItemId, selected: true);
+            ValidateState(Box(peer, box.Index), box.Index, slot.ItemId, selected: true, permanent: true);
             peer.Send(1025, Remove(box.Index, slot.ItemId));
             Delta(peer, sourceSlot, slot.ItemId, sourceCount);
             var state = peer.Expect(0, 1030);
-            That(state.Body[7] == 0 && U32(state.Body, 2) == expectedExpiry - now.ToUnixTimeSeconds(),
-                "失败后重连仍可取出，期限与模板槽独立");
+            That(state.Body[7] == 0 && state.Body[6] == 1 && U32(state.Body, 2) == 0,
+                "失败后重连仍可取出，常驻位与模板槽独立");
             peer.Expect(1, 1025, [1]);
             peer.Barrier();
         }
@@ -164,8 +151,8 @@ internal static partial class CollectBoxTcpTests
             var initialSpring = Box(peer, spring.Index);
             That(initialSpring.Body.Length == 8 && initialSpring.Body[1] == 0 && initialSpring.Body[6] == 1 &&
                 initialSpring.Body[7] == 0 && U32(initialSpring.Body, 2) == 0 &&
-                fixture.Query("SELECT expires_at FROM character_collectbox_expirations WHERE character_id=$p0 AND box_index=$p1",
-                    created.Id, spring.Index) is [[long savedSpringExpiry]] && savedSpringExpiry == springHistoricalExpiry,
+                fixture.Query("SELECT expires_at FROM account_collectbox_expirations WHERE account=$p0 AND box_index=$p1",
+                    fixture.Options.DevelopmentAccount, spring.Index) is [[long savedSpringExpiry]] && savedSpringExpiry == springHistoricalExpiry,
                 "九珠历史过期库进城仍发永久位1剩余0，历史记录不被重写");
 
             peer.Send(1024, Add(spring.Index, springSourceSlot, springSlot.ItemId));
@@ -194,23 +181,23 @@ internal static partial class CollectBoxTcpTests
             Delta(peer, springSourceSlot, springSlot.ItemId, springCount);
             var removedSpring = peer.Expect(0, 1030);
             That(removedSpring.Body[7] == 0 && removedSpring.Body[6] == 1 && U32(removedSpring.Body, 2) == 0 &&
-                fixture.Query("SELECT expires_at FROM character_collectbox_expirations WHERE character_id=$p0 AND box_index=$p1",
-                    created.Id, spring.Index) is [[long savedSpringExpiry]] && savedSpringExpiry == springHistoricalExpiry,
+                fixture.Query("SELECT expires_at FROM account_collectbox_expirations WHERE account=$p0 AND box_index=$p1",
+                    fixture.Options.DevelopmentAccount, spring.Index) is [[long savedSpringExpiry]] && savedSpringExpiry == springHistoricalExpiry,
                 "九珠重连后正常取回，历史期限仍独立保存");
             peer.Expect(1, 1025, [1]);
             peer.Barrier();
         }
-        That(fixture.Query("SELECT count(*) FROM character_collectbox_slots WHERE character_id=$p0", created.Id) is [[0L]] &&
-            fixture.Query("SELECT selected_box FROM character_collectbox_state WHERE character_id=$p0", created.Id)
+        That(fixture.Query("SELECT count(*) FROM account_collectbox_slots WHERE account=$p0", fixture.Options.DevelopmentAccount) is [[0L]] &&
+            fixture.Query("SELECT selected_box FROM account_collectbox_state WHERE account=$p0", fixture.Options.DevelopmentAccount)
                 is [[long persistedSelection]] && persistedSelection == box.Index &&
             fixture.Query("PRAGMA integrity_check") is [["ok"]] && fixture.Query("PRAGMA foreign_key_check").Length == 0,
             "完整链路最终状态、选择和数据库外键一致");
 
         string Snapshot() =>
             fixture.Snapshot("SELECT id,revision FROM characters WHERE id=$p0", created.Id) +
-            fixture.Snapshot("SELECT * FROM character_collectbox_state WHERE character_id=$p0", created.Id) +
-            fixture.Snapshot("SELECT * FROM character_collectbox_slots WHERE character_id=$p0 ORDER BY box_index,slot_index", created.Id) +
-            fixture.Snapshot("SELECT * FROM character_collectbox_expirations WHERE character_id=$p0 ORDER BY box_index", created.Id) +
+            fixture.Snapshot("SELECT * FROM account_collectbox_state WHERE account=$p0", fixture.Options.DevelopmentAccount) +
+            fixture.Snapshot("SELECT * FROM account_collectbox_slots WHERE account=$p0 ORDER BY box_index,slot_index", fixture.Options.DevelopmentAccount) +
+            fixture.Snapshot("SELECT * FROM account_collectbox_expirations WHERE account=$p0 ORDER BY box_index", fixture.Options.DevelopmentAccount) +
             fixture.Snapshot("SELECT item_uid,item_core FROM character_inventory_items WHERE character_id=$p0 ORDER BY item_uid", created.Id) +
             fixture.Snapshot("SELECT list_type,slot_index,item_uid FROM character_inventory_slots WHERE character_id=$p0 ORDER BY list_type,slot_index", created.Id) +
             fixture.Snapshot("SELECT action_name,list_type,slot_index,count_before,count_after FROM inventory_audit_log WHERE character_id=$p0 ORDER BY audit_id", created.Id);
