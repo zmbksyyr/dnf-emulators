@@ -19,9 +19,9 @@ internal static class TradePacketTests
         Bytes(TradePackets.MoveAck(0, 9, 1, 4, 3), Convert.FromHexString("0100090001000000040300"), "放入物品ACK");
         Bytes(TradePackets.MoveAck(4, 3, 1, 0, 9), Convert.FromHexString("0104030001000000000900"), "取回物品ACK");
         Bytes(TradePackets.MoveAck(4, 0, 1111, 0, 0), Convert.FromHexString("0104000057040000000000"), "取回金币ACK");
-        var item = TradePackets.ChangedItem(3, 27800, 0x047ddcef, 45);
-        That(item.Length == 123 && item.AsSpan(0, 12).SequenceEqual(Convert.FromHexString("0300986C0000EFDC7D04002D")) &&
-            !item.AsSpan(12).ContainsAnyExcept((byte)0), "交易物品展示行保留大端耐久和固定宽度");
+        var item = TradePackets.ChangedItem(3, 27800, 1, 45);
+        That(item.Length == 123 && item.AsSpan(0, 12).SequenceEqual(Convert.FromHexString("0300986C000001000000002D")) &&
+            !item.AsSpan(12).ContainsAnyExcept((byte)0), "交易物品展示行编码本次提交数量且保留耐久和固定宽度");
         var gold = TradePackets.ChangedGold(100);
         That(gold.Length == 123 && gold.AsSpan(0, 10).SequenceEqual(Convert.FromHexString("00000000000064000000")) &&
             !gold.AsSpan(10).ContainsAnyExcept((byte)0), "交易金币行编码金额");

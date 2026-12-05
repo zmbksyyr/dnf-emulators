@@ -32,12 +32,12 @@ internal static class TradePackets
     public static byte[] StateAck() => [1];
     public static byte[] RegisterFinished() => [];
 
-    public static byte[] ChangedItem(ushort tradeSlot, uint templateId, uint marker, ushort durability)
+    public static byte[] ChangedItem(ushort tradeSlot, uint templateId, uint value, ushort durability)
     {
         var body = new byte[123];
         BinaryPrimitives.WriteUInt16LittleEndian(body, tradeSlot);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(2), templateId);
-        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(6), marker);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(6), value);
         BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(10), durability);
         return body;
     }

@@ -484,8 +484,9 @@ internal static class TradeTcpTests
         }));
         var update = other.Expect(0, 15).Body;
         That(update.Length == 123 && BitConverter.ToUInt16(update, 0) == 3 &&
-            BitConverter.ToUInt32(update, 2) == (take ? uint.MaxValue : (uint)item.Core.ItemId),
-            "交易物品放入和取回同步对方行号与模板");
+            BitConverter.ToUInt32(update, 2) == (take ? uint.MaxValue : (uint)item.Core.ItemId) &&
+            BitConverter.ToUInt32(update, 6) == (take ? 0u : count),
+            "交易物品放入和取回同步对方行号、模板与实际提交数量");
     }
 
     private static void MoveGold(TcpPeer actor, TcpPeer other, byte source, byte destination, uint amount, uint offered)

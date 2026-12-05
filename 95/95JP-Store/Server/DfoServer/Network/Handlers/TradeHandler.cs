@@ -214,7 +214,7 @@ internal sealed class TradeHandler(TradeRegistry trades, OnlineSessionDirectory 
                 trades.Put(capture.Value.Participant, item, (int)amount, out var tradeSlot, view.Id))
             {
                 destination = tradeSlot;
-                notice = TradePackets.ChangedItem(tradeSlot, itemId, TradePackets.TradeOfferMarker, item.Core.Durability);
+                notice = TradePackets.ChangedItem(tradeSlot, itemId, amount, item.Core.Durability);
             }
         }
         if (notice is null)
