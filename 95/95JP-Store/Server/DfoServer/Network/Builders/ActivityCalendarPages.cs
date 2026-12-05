@@ -11,6 +11,19 @@ internal static class ActivityCalendarPages
         {
             // 312 强者之路在 2.2.2 客户端有原生独立界面；再投影通用日历页会盖掉它（222 同规则）。
             if (id == 312) continue;
+            if (id == 2365)
+            {
+                // 马战原生竞猜界面：官方日历页类型 0/5、空路由、全年时段、带开始/结束公告（A21 播种口径）。
+                var beijing = TimeSpan.FromHours(8);
+                var today = DateTimeOffset.UtcNow.ToOffset(beijing);
+                var yearStart = new DateTimeOffset(today.Year, 1, 1, 0, 0, 0, beijing);
+                var yearEnd = new DateTimeOffset(today.Year, 12, 31, 23, 59, 59, beijing);
+                pages.Add(new(2365, 0, "活动 - 正在进行[骑士马战大竞猜]活动！", "活动 - [骑士马战大竞猜]活动已结束！",
+                    0, 5, "骑士马战大竞猜", "骑士马战大竞猜", "",
+                    (uint)yearStart.ToUnixTimeSeconds(), (uint)yearEnd.ToUnixTimeSeconds(), "",
+                    "\n[骑士马战大竞猜]\n*活动时间：每天10:00开始，共7期。\n*倍率随动。\n*所有骑士均分胜负率。", true));
+                continue;
+            }
             var definition = ServerEventDefinition.Find(id);
             string title = id == 2484 ? "DNF礼遇特权" : definition?.Name ?? throw new InvalidDataException("未登记的日历活动");
             var (route, description) = id switch

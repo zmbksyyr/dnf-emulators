@@ -57,6 +57,7 @@ internal sealed class ServerEventService(IServerEventStore store, TimeProvider? 
     public bool IsEndlessAdventureActive(DateTimeOffset now) => Volatile.Read(ref endlessAdventureSchedule).IsActive(now);
     public const ushort BattlePassId = 2520;
     public const ushort EpicRoadId = 10005;
+    public const ushort JoustId = 2365;
     ServerEventSchedule battlePassSchedule = new(BattlePassId);
     DateTimeOffset? battlePassStart, battlePassEnd;
     bool battlePassDefaultEnabled, battlePassMissionsPrepared;
@@ -80,7 +81,8 @@ internal sealed class ServerEventService(IServerEventStore store, TimeProvider? 
     public const ushort JonathanVisibilityId = 2395;
     public const ushort WeeklyDungeonVisibilityId = 2514;
     public const ushort PumpkinballAmplifierId = PumpkinballAmplifierPolicy.EventId;
-    public static bool DefaultActive(ushort id) => IsRegistered(id);
+    // 马战(2365)默认关闭：赛事需生产环境显式装配（GM开启或落库覆盖行）；默认关闭使全默认目录/测试夹具不引入额外日历页与进城推送。
+    public static bool DefaultActive(ushort id) => IsRegistered(id) && id != JoustId;
     long promotionRevision;
     public long PromotionRevision => Interlocked.Read(ref promotionRevision);
     public void NotifyPromotionChanged()

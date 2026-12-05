@@ -26,7 +26,8 @@ internal sealed partial class TownProjection(TownCatalog towns, CharacterStatCom
     MarriageProjection? marriage = null, ServerEventService? events = null, MileageShopCatalog? mileageShop = null,
     Func<CashShopPromotionCatalog>? promotionCatalog = null, CashShopPromotionPageService? promotionPages = null, ItemCatalog? items = null,
     DfoServer.Game.Inventory.Services.InventoryKnightShieldService? knightShields = null, bool epicRoadAvailable = false,
-    CashShopCatalog? cashShop = null, PublicProfileStatBonus? publicProfileStats = null, ServerLog? log = null)
+    CashShopCatalog? cashShop = null, PublicProfileStatBonus? publicProfileStats = null, ServerLog? log = null,
+    DfoServer.GameWorld.Joust.JoustCatalog? joust = null)
 {
     const ushort JonathanVisibleEvent = 2395;
     internal const ushort BattlePassEventId = 2520;
@@ -125,6 +126,9 @@ internal sealed partial class TownProjection(TownCatalog towns, CharacterStatCom
         if (battlePass) openEvents = [.. openEvents, BattlePassEventId];
         bool epicRoad = EpicRoadAvailable && events?.Read(ServerEventService.EpicRoadId).Active == true;
         if (epicRoad) openEvents = [.. openEvents, ServerEventService.EpicRoadId];
+        // 马战原生入口需要目录播报2365 + 进城状态推送共同唤醒；仅目录项不出界面，仅推送不出现入口。
+        bool joustActive = joust is not null && events?.Read(ServerEventService.JoustId).Active == true;
+        if (joustActive) openEvents = [.. openEvents, ServerEventService.JoustId];
         IReadOnlyList<EventInfoDesignPage> designPages = [];
         bool CalendarCurrent() => canSend?.Invoke() != false &&
             (context.ServerEvents?.CalendarRevision ?? 0) == calendarRevision && context.Session.EndlessAdventureActive == endless;
@@ -157,6 +161,7 @@ internal sealed partial class TownProjection(TownCatalog towns, CharacterStatCom
         if (weeklyEnabled) calendarEvents.Add(ServerEventService.WeeklyAttendanceId);
         if (battlePass) calendarEvents.Add(BattlePassEventId);
         if (epicRoad) calendarEvents.Add(ServerEventService.EpicRoadId);
+        if (joustActive) calendarEvents.Add(ServerEventService.JoustId);
         if (doubleGold) calendarEvents.Add(ServerEventService.DoubleGoldCardId);
         if (events?.Read(ServerEventService.Strongway2019Id).Active == true) calendarEvents.Add(ServerEventService.Strongway2019Id);
         designPages = [.. designPages, .. ActivityCalendarPages.Create(calendarEvents)];
@@ -176,6 +181,7 @@ internal sealed partial class TownProjection(TownCatalog towns, CharacterStatCom
             eventValues[ServerEventService.NolanVisibilityId] = [0, Game.MonsterMockBattle.MockBattleAccount.HeartLimit, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         }
         if (battlePass) activeEvents.Add(BattlePassEventId);
+        if (joustActive) activeEvents.Add(ServerEventService.JoustId);
         var firstValues = new Dictionary<ushort, uint>();
         if (battlePass) firstValues[BattlePassEventId] = checked((uint)BattlePassMissions!.End.ToUnixTimeSeconds());
         if (attendanceEnabled) firstValues[ServerEventService.DailyAttendanceId] = GameWorld.OnlineEvents.DailyAttendanceCatalog.ClearTarget;
@@ -438,6 +444,16 @@ internal sealed partial class TownProjection(TownCatalog towns, CharacterStatCom
         // 本人的未过期申请就推 NOTI 0x2AD。公会规则归 GuildPermitDelivery，这里只调用可选投递器。
         if (guildPermits is not null)
             await guildPermits.DeliverPendingAsync(context);
+        // 马战原生界面按进城状态推送唤醒（活动2365）：排在整段进城序列之后，不扰动既有包序与测试断言。
+        if (joust is not null && events?.Read(ServerEventService.JoustId).Active == true)
+        {
+            var joustTimeline = DfoServer.Game.Joust.JoustTimeline.At(timer.GetUtcNow());
+            var joustOpening = DfoServer.Game.Joust.JoustLogic.Opening(joust, joustTimeline.Round, [c.Joust]);
+            uint joustPersonal = c.Joust.ActiveRound(joustTimeline.Round) ? c.Joust.Amount : 0;
+            await context.Notify(NotiPacketType.JOUST_STATE, JoustPackets.State(joustTimeline.Round, joustTimeline.State), "joust_town_state");
+            await context.Notify(NotiPacketType.JOUST_BETTING_INFO, JoustPackets.Pool(joustOpening, joustPersonal), "joust_town_pool");
+            await context.Notify(NotiPacketType.JOUST_INFO, JoustPackets.Roster(joustOpening), "joust_town_roster");
+        }
         // 返回实际用于普通Actor/Player/技能投影的快照，不能拿随后变化的Selected冒充客户端已安装资料。
         return new(c, appearanceTime);
     }

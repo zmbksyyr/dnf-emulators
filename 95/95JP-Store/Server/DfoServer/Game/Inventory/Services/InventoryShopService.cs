@@ -162,10 +162,12 @@ internal sealed class InventoryShopService(ItemCatalog catalog, NpcShopCatalog s
 
     public ShopPurchaseCount[]? PurchaseCounts(Character character, int npcId, DateTimeOffset? utcNow = null)
     {
-        if (!shops.Shops.Values.Any(shop => shop.NpcId == npcId) && !shops.IsTradingNpc(npcId))
+        var eventShop = shops.EventShops.Values.FirstOrDefault(shop => shop.NpcId == npcId);
+        if (!shops.Shops.Values.Any(shop => shop.NpcId == npcId) && eventShop is null && !shops.IsTradingNpc(npcId))
             return null;
         int today = ShopPurchaseCount.Today(utcNow ?? Clock.GetUtcNow());
         var stock = shops.Shops.Values.Where(shop => shop.NpcId == npcId || shop.Raid).SelectMany(shop => shop.Items).ToHashSet();
+        if (eventShop is not null) stock.UnionWith(eventShop.Items);
         if (shops.Trading.TryGetValue(npcId, out var trading)) stock.UnionWith(trading.Keys);
         var legacy = character.Inventory.ShopPurchases.Where(row => row.Period == ItemPurchasePeriod.Legacy &&
             row.NpcId != 0 && (row.NpcId == npcId || stock.Contains(row.ItemId)) && row.Effective(today) > 0 &&
@@ -210,6 +212,9 @@ internal sealed class InventoryShopService(ItemCatalog catalog, NpcShopCatalog s
         // 时装穿戴后位于 Equipment，不能只靠容器排除；宠物蛋和成宠仍按原事务出售。
         if (template.Kind == ItemKind.Avatar || template.PvpFreeEquipment)
             return InventoryResult.Reject();
+        // 马战骑士币回收：每枚返还 900 无色小晶块（买入1000/卖出900，价差10%），而不是金币。
+        if (source.Core.ItemId == JoustKnightCoinId)
+            return SellJoustKnightCoin(character, request, source, count, now);
         // 交易商人按名册收购价结算；名册只列兑换/特殊交易或不在名册内的商品沿用模板价。
         int price = shops.TradingSellGold(request.NpcContext, source.Core.ItemId)
             ?? template.ShopPrice.GetSellGold(source.Core.Durability, template.Durability);
@@ -234,6 +239,25 @@ internal sealed class InventoryShopService(ItemCatalog catalog, NpcShopCatalog s
         if (!deletion.Accepted)
             return deletion;
         return new(true, 0, new(before, deletion.Plan!.After with { Gold = checked((uint)gold) }, "npc_shop_sell", new(character, deadline, Clock)), count);
+    }
+
+    // 马战骑士币回收：删除骑士币并在同一计划内发放无色小晶块（每枚 1000）。
+    const int JoustKnightCoinId = 490002916;
+    const int ColorlessCrystalId = 3037;
+    const int JoustCoinCrystalYield = 900;
+
+    InventoryResult SellJoustKnightCoin(Character character, SellItemRequest request, InventoryItem source, int count, DateTimeOffset now)
+    {
+        var before = character.Inventory;
+        var deletion = InventoryDeleteService.Plan(before, request.Position, source.Core.Value, count);
+        if (!deletion.Accepted)
+            return deletion;
+        var granted = InventoryRewardGrantService.TryGrantBatch(character with { Inventory = deletion.Plan!.After },
+            [new InventoryReward(ColorlessCrystalId, checked(JoustCoinCrystalYield * count))],
+            catalog, goldLimits, pieces, now);
+        if (!granted.Accepted)
+            return InventoryResult.Reject(granted.Error);
+        return new(true, 0, new(before, granted.Plan!.After, "npc_shop_sell_joust_coin", new(character, null, Clock)), count);
     }
 
     InventoryResult SellWalletCube(Character character, SellItemRequest request, CurrencyKind kind, int itemId)

@@ -196,4 +196,10 @@ internal interface ICharacterRepository
         throw new NotSupportedException("仓库不支持角色成长胶囊");
     Character ConvertPvpPrivateToNormal(AccountOwners.Lease owner, Character expected) =>
         throw new NotSupportedException("仓库不支持决斗专用角色转普通角色");
+    Character CommitJoustBet(AccountOwners.Lease owner, Character expected, DfoServer.Game.Joust.JoustCharacterState state,
+        DateTimeOffset now) => throw new NotSupportedException("仓库不支持马战下注");
+    Character CommitJoustSettlement(AccountOwners.Lease owner, Character expected,
+        byte champion, DateTimeOffset now) => throw new NotSupportedException("仓库不支持马战结算");
+    IReadOnlyList<(ushort Round, byte Champion, float Multiplier)> ReadJoustRounds(AccountOwners.Lease owner, int limit) =>
+        throw new NotSupportedException("仓库不支持马战战绩");
 }

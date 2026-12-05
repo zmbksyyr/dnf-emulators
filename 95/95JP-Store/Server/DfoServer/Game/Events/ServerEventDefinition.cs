@@ -37,7 +37,9 @@ internal sealed record ServerEventDefinition(ushort Id, string Name, string Purp
         new(228, "累积在线得好礼", "按当前客户端资源累计在线并通过系统邮件发放每日和累计奖励。",
             "活动关闭时暂停计时但保留账号进度；奖励按账号幂等领取。", false, "默认开启"),
         new(10005, "星河裂缝配置", "管理星河裂缝活动时段和新入场资格。",
-            "需要完整接入活动资源、城镇入口、NPC及专属奖励链后开放；命令成功仅表示配置已提交。", true, "完整活动装配后默认开启，之后保留设置")
+            "需要完整接入活动资源、城镇入口、NPC及专属奖励链后开放；命令成功仅表示配置已提交。", true, "完整活动装配后默认开启，之后保留设置"),
+        new(2365, "竞技大赛（马战竞猜）", "开放原生骑士马战竞猜界面、赛事状态与下注流程。",
+            "需要当前PVF包含马战事件资源；关闭后停止推送赛事状态，保留已下注与结算记录。", false, "默认开启")
     ];
 
     public static ServerEventDefinition? Find(int id) => Registered.FirstOrDefault(entry => entry.Id == id);

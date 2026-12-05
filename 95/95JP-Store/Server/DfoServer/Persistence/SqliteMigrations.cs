@@ -407,7 +407,28 @@ internal static class SqliteMigrations
         // v218 已在公网按固定 7 层建出；本步只放宽层数 CHECK，保留已部署库的进度与通关回执。
         new(219, "眩惑之塔层数上限放宽", DazzlementTowerSchema.UpgradeLayerLimit),
         new(220, "历史冒险团胶囊储备及永久迁入凭据", LegacyCapsuleSchema.Upgrade),
+        new(221, "马战竞猜下注与结算状态", static (db, tx) =>
+            Execute(db, tx, JoustStateSchema.Sql.Replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", StringComparison.Ordinal))),
+        new(222, "马战每期冠军战绩", static (db, tx) =>
+            Execute(db, tx, JoustRoundSchema.Sql.Replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", StringComparison.Ordinal))),
+        new(223, "马战奖池快照与倍率", static (db, tx) =>
+        {
+            if (!HasColumn(db, tx, "joust_rounds", "winner_support"))
+                Execute(db, tx, "ALTER TABLE joust_rounds ADD COLUMN winner_support INTEGER NOT NULL DEFAULT 0");
+            if (!HasColumn(db, tx, "joust_rounds", "total_pool"))
+                Execute(db, tx, "ALTER TABLE joust_rounds ADD COLUMN total_pool INTEGER NOT NULL DEFAULT 0");
+        }),
     ];
+
+    static bool HasColumn(SqliteConnection db, SqliteTransaction tx, string table, string column)
+    {
+        using var query = db.CreateCommand();
+        query.Transaction = tx;
+        query.CommandText = "SELECT COUNT(*) FROM pragma_table_info($table) WHERE name=$column";
+        query.Parameters.AddWithValue("$table", table);
+        query.Parameters.AddWithValue("$column", column);
+        return query.ExecuteScalar() is 1L;
+    }
 
     static void UpgradeFatigueBattery209(SqliteConnection db, SqliteTransaction tx)
     {
@@ -2803,6 +2824,8 @@ internal static class SqliteMigrations
             ("character_quest_stage_claims",QuestStageSchema.ClaimSql),
             ("character_skill_switch_inventory",SkillSwitchInventoryStateSchema),
             ("character_permanent_stats",PermanentStatSchema.Sql),
+            ("character_joust",JoustStateSchema.Sql.Replace(" IF NOT EXISTS", "", StringComparison.Ordinal)),
+        ("joust_rounds",JoustRoundSchema.Sql.Replace(" IF NOT EXISTS", "", StringComparison.Ordinal)),
             ("character_skill_switch_inventory_items",SkillSwitchInventoryItemsSchema),
             (EvildomWarRewardSchema.Table,EvildomWarRewardSchema.Definition.Replace(" IF NOT EXISTS", "", StringComparison.Ordinal)),
             (Strongway2019RewardSchema.Table,Strongway2019RewardSchema.Definition),

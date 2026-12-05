@@ -302,6 +302,7 @@ internal sealed partial class CharacterRepository(string path, DfoServer.GameWor
             ActiveMainQuests = ReadActiveMainQuests(db, character.Id, transaction),
             Learning = ReadLearning(db, character.Id, transaction),
             PermanentStats = ReadPermanentStats(db, character.Id, transaction),
+            Joust = ReadJoust(db, character.Id, transaction),
             Inventory = ReadInventory(db, character.Id, transaction, shared, reuseInventory),
             SkillSwitchInventory = ReadSkillSwitchInventory(db, character.Id, transaction),
             DungeonState = ReadDungeonState(db, character.Id, transaction),

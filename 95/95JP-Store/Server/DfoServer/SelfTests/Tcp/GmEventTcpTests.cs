@@ -91,6 +91,10 @@ internal static partial class GmEventTcpTests
             "228即使时间格式和确认合法也明确拒绝schedule");
         That(Data((await Get("/api/events?id=228")).Body).GetRawText() == before,
             "拒绝时间表不改变228开关与revision");
+        // 马战(2365)进城状态推送不在本组全默认目录样本内；显式关闭避免登录校验引入额外通知。
+        await State(2365, "auto", false);
+        await Post(new { id = 2365, op = "off", confirm = true });
+        await State(2365, "off", false);
         VerifyAllDefaultsLogin(fixture);
         await fixture.StopAsync();
         That(fixture.Query("PRAGMA integrity_check") is [["ok"]] && fixture.Query("PRAGMA foreign_key_check").Length == 0,
