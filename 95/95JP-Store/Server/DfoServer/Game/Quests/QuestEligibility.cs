@@ -15,7 +15,8 @@ internal static class QuestEligibility
     // 活动时代遗留外传的移除清单：不再进入任务列表(21)，接取/续接一律拒绝；
     // 已完成的角色保留完成历史，不影响其他任务链。
     // 阿比斯的呼唤(8618)：2017-11-16 地城日活动外传，正式配置不再投放。
-    public static readonly ImmutableArray<int> RetiredQuestIds = [8618];
+    // [超时空之战]宇宙恶魔的入侵(1/2)(8641)：超时空之战入口外传，正式配置不再投放。
+    public static readonly ImmutableArray<int> RetiredQuestIds = [8618, 8641];
 
     private static readonly string[] Jobs =
     [
