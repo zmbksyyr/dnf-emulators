@@ -1,0 +1,37 @@
+{
+  "readonly_check": true,
+  "install_hashes": true,
+  "personal_config_preserved": true,
+  "idempotent": true,
+  "rollback_exact": true,
+  "wrong_baseline_refused": true,
+  "cmd_ascii_crlf": true,
+  "source_private_path_scan": true,
+  "commands": [
+    {
+      "mode": "--check",
+      "exit": 0,
+      "output": "第1步：核对运行包与客户端基线。\r\n【通过】包内摘要、EXE、95JP、PVF基线匹配。\r\n待安装：AutoFire.dll\r\n待安装：ImagePacks2/sprite_interface.NPK\r\n待安装：ImagePacks2/sprite_interface2_cs_shop_cs_privilege.NPK\r\n待安装：ImagePacks2/sprite_interface2_hud.NPK\r\n待安装：ImagePacks2/sprite_interface2_keyoption.NPK\r\n待安装：ImagePacks2/sprite_interface_actionpointsystem.NPK\r\n待安装：ImagePacks2/sprite_interface_privateactivity010.NPK\r\n待安装：ImagePacks2/sprite_interface_rsfeatures_bottom.NPK\r\n待安装：RS.dll\r\n待安装：RSFeatures/Activity.xui\r\n待安装：RSFeatures/HudBar.xui\r\n待安装：RSFeatures/Keyboard.xui\r\n待安装：RSFeatures/Stats.xui\r\n待安装：Script.pvf\r\n【检查结束】待安装文件：14。此检查未修改任何文件。\r\n服务端协议、游戏内显示和Win7兼容性需要另行验收，文件检查不代表业务成功。\r\n"
+    },
+    {
+      "mode": "--install",
+      "exit": 0,
+      "output": "第1步：核对运行包与客户端基线。\r\n【通过】包内摘要、EXE、95JP、PVF基线匹配。\r\n第2步：先完整备份全部将改动文件。\r\n第3步：安装并逐文件验哈，中途不要关闭窗口。\r\n【好了】安装并验哈通过。请保留原登录器和服务器配置启动游戏。\r\n统计和活跃度要求服务端已接入配套协议；本工具不部署服务端。\r\n需要恢复时双击Rollback.cmd，或把客户端目录拖到该入口。\r\n"
+    },
+    {
+      "mode": "--install",
+      "exit": 0,
+      "output": "第1步：核对运行包与客户端基线。\r\n【通过】包内摘要、EXE、95JP、PVF基线匹配。\r\n【好了】文件已经一致，无需重复安装。\r\n"
+    },
+    {
+      "mode": "--rollback",
+      "exit": 0,
+      "output": "第1步：核对运行包与客户端基线。\r\n【已回滚】已恢复安装前文件。服务器地址和个人按键未改动。\r\n"
+    },
+    {
+      "mode": "--check",
+      "exit": 1,
+      "output": "第1步：核对运行包与客户端基线。\r\n【未完成】EXE不是本包适用基线，已停止，不能跨版本覆盖。\r\n"
+    }
+  ]
+}

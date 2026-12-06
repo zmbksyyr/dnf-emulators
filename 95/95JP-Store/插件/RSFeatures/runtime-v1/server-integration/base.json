@@ -1,0 +1,28 @@
+{
+  "base_commit": "410b7ecca1618eb65425bee5f7f53b8b0895ab7e",
+  "new_files": [
+    "Network/Protocol/NativeChannel.AccountStats.cs",
+    "Network/Protocol/NativeChannel.Activity.cs",
+    "Persistence/CharacterRepository.AccountStats.cs",
+    "Persistence/CharacterRepository.Activity.cs",
+    "Game/Activity/Activeness.cs",
+    "Game/Activity/ActivenessConfig.cs",
+    "Game/Activity/ActivenessService.cs",
+    "SelfTests/AccountStatsTests.cs",
+    "SelfTests/ActivenessTests.cs"
+  ],
+  "integration_files": [
+    "Network/Protocol/NativeChannel.cs",
+    "Infrastructure/ServerRuntime.cs",
+    "Persistence/CharacterRepository.DungeonOwner.cs",
+    "Persistence/CharacterRepository.Fatigue.cs",
+    "Persistence/CharacterRepository.Growth.cs",
+    "Persistence/CharacterRepository.Settlement.cs",
+    "Persistence/CharacterRepository.Inventory.cs",
+    "Persistence/CharacterRepository.AntonRaidLifecycle.cs",
+    "Persistence/CharacterRepository.LukeRaidLifecycle.cs",
+    "Persistence/SqliteMigrations.cs",
+    "Sqlite/game_schema.sql",
+    "SelfTests/SelfTestRunner.cs"
+  ]
+}
