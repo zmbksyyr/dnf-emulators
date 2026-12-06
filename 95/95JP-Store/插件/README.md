@@ -10,8 +10,8 @@
 
 - `README.md`：用途、支持的客户端 EXE 版本、构建方式、使用与验证步骤
 - 来源与授权说明（原始出处、作者、许可证或授权范围）
-- `release/`：经测试的 DLL 与配置，附 `SHA256SUMS.txt`
-- 可选：`src/`、`tests/`、构建脚本
+- 面向研发的插件以源码、构建入口、测试、接入说明和依赖清单为主体；AI 接手约束放在 `AGENTS.md`，详细开发说明放在 `DEVELOPMENT.md`，实际位置由各插件 README 导航
+- 运行成品不是研发源码交付的必需项；若另行提供 Release，须附载荷摘要、适用版本和验收状态，不在源码目录重复堆放整套运行包
 
 ## 提交要求
 
@@ -25,3 +25,4 @@
 | 目录 | 说明 |
 | --- | --- |
 | `ST/` | Alt + 方向键顺图客户端插件（Windows x86，候选版本，默认 DryRun） |
+| [RSFeatures/](RSFeatures/README.md) | 面向 AI / 研发的 95JP/ARAD 三功能源码；顶层 src/tests、resources、host-reference、server 与 installer 参考；[开发说明](RSFeatures/DEVELOPMENT.md)，不是玩家安装包 |

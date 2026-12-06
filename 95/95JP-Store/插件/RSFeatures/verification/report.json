@@ -1,0 +1,9 @@
+{
+  "version": "v2",
+  "full_pvf_included": false,
+  "payload_files": 15,
+  "installer_sha256": "037fbb3d0f3a64fa9bd3715fc928bd9953c4527064a041272cce473cce2e398b",
+  "pvf_kernel_sha256": "ca59d8a43e2eee9e315ae4ff2954009e91bbac55903723c24fc8ddc440e096f4",
+  "game_test": "未进行",
+  "upload": "未上传；pvf内核随包分发授权需维护者核实后再公开发布"
+}

@@ -4,10 +4,10 @@
     "parent": "ROOT/CONTROL",
     "insert": "before </CONTROL>",
     "nodes": [
-      "<CNUIControlImage ID=\"STR:5099\" ImagePack=\"STR:interface2/HUD/hud.img\" Pos=\"VECTOR:-100, -100\" Size=\"VECTOR:1, 1\" imageIndex=\"NUM:0\" isVirtualSize=\"BOOL:true\" IsVisible=\"BOOL:false\" IsEnable=\"BOOL:false\" />\n\n\n            \n\n        \n\n    \n",
-      "<CNButton ButtonDrawType=\"STR:NORMALIMAGE\" DisableImg=\"NUM:3\" DownImg=\"NUM:2\" ID=\"STR:65001\" ImagePack=\"STR:interface/rsfeatures_bottom/stats.img\" OverImg=\"NUM:1\" Pos=\"VECTOR:429, 15\" Size=\"VECTOR:20, 20\" UpImg=\"NUM:0\" IsVisible=\"BOOL:true\" IsEnable=\"BOOL:true\" />\n",
-      "<CNButton ButtonDrawType=\"STR:NORMALIMAGE\" DisableImg=\"NUM:3\" DownImg=\"NUM:2\" ID=\"STR:65002\" ImagePack=\"STR:interface/rsfeatures_bottom/activity.img\" OverImg=\"NUM:1\" Pos=\"VECTOR:449, 15\" Size=\"VECTOR:20, 20\" UpImg=\"NUM:0\" IsVisible=\"BOOL:true\" IsEnable=\"BOOL:true\" />\n",
-      "<CNButton ButtonDrawType=\"STR:NORMALIMAGE\" DisableImg=\"NUM:3\" DownImg=\"NUM:2\" ID=\"STR:65003\" ImagePack=\"STR:interface/rsfeatures_bottom/keyrepeat.img\" OverImg=\"NUM:1\" Pos=\"VECTOR:469, 15\" Size=\"VECTOR:20, 20\" UpImg=\"NUM:0\" IsVisible=\"BOOL:true\" IsEnable=\"BOOL:true\" />\n"
+      "<CNUIControlImage ID=\"STR:5099\" ImagePack=\"STR:interface2/HUD/hud.img\" Pos=\"VECTOR:-100, -100\" Size=\"VECTOR:1, 1\" imageIndex=\"NUM:0\" isVirtualSize=\"BOOL:true\" IsVisible=\"BOOL:false\" IsEnable=\"BOOL:false\" />",
+      "<CNButton ButtonDrawType=\"STR:NORMALIMAGE\" DisableImg=\"NUM:3\" DownImg=\"NUM:2\" ID=\"STR:65001\" ImagePack=\"STR:interface/rsfeatures_bottom/stats.img\" OverImg=\"NUM:1\" Pos=\"VECTOR:429, 15\" Size=\"VECTOR:20, 20\" UpImg=\"NUM:0\" IsVisible=\"BOOL:true\" IsEnable=\"BOOL:true\" />",
+      "<CNButton ButtonDrawType=\"STR:NORMALIMAGE\" DisableImg=\"NUM:3\" DownImg=\"NUM:2\" ID=\"STR:65002\" ImagePack=\"STR:interface/rsfeatures_bottom/activity.img\" OverImg=\"NUM:1\" Pos=\"VECTOR:449, 15\" Size=\"VECTOR:20, 20\" UpImg=\"NUM:0\" IsVisible=\"BOOL:true\" IsEnable=\"BOOL:true\" />",
+      "<CNButton ButtonDrawType=\"STR:NORMALIMAGE\" DisableImg=\"NUM:3\" DownImg=\"NUM:2\" ID=\"STR:65003\" ImagePack=\"STR:interface/rsfeatures_bottom/keyrepeat.img\" OverImg=\"NUM:1\" Pos=\"VECTOR:469, 15\" Size=\"VECTOR:20, 20\" UpImg=\"NUM:0\" IsVisible=\"BOOL:true\" IsEnable=\"BOOL:true\" />"
     ]
   },
   {
@@ -15,10 +15,10 @@
     "parent": "ROOT/CONTROL",
     "insert": "before </CONTROL>",
     "nodes": [
-      "<CNUIControlImage ID=\"STR:5099\" ImagePack=\"STR:interface2/HUD/hud.img\" Pos=\"VECTOR:-100, -100\" Size=\"VECTOR:1, 1\" imageIndex=\"NUM:0\" isVirtualSize=\"BOOL:true\" IsVisible=\"BOOL:false\" IsEnable=\"BOOL:false\" />\n\n\n            \n\n        \n\n    \n",
-      "<CNButton ButtonDrawType=\"STR:NORMALIMAGE\" DisableImg=\"NUM:3\" DownImg=\"NUM:2\" ID=\"STR:65001\" ImagePack=\"STR:interface/rsfeatures_bottom/stats.img\" OverImg=\"NUM:1\" Pos=\"VECTOR:415, 17\" Size=\"VECTOR:20, 20\" UpImg=\"NUM:0\" IsVisible=\"BOOL:true\" IsEnable=\"BOOL:true\" />\n",
-      "<CNButton ButtonDrawType=\"STR:NORMALIMAGE\" DisableImg=\"NUM:3\" DownImg=\"NUM:2\" ID=\"STR:65002\" ImagePack=\"STR:interface/rsfeatures_bottom/activity.img\" OverImg=\"NUM:1\" Pos=\"VECTOR:435, 17\" Size=\"VECTOR:20, 20\" UpImg=\"NUM:0\" IsVisible=\"BOOL:true\" IsEnable=\"BOOL:true\" />\n",
-      "<CNButton ButtonDrawType=\"STR:NORMALIMAGE\" DisableImg=\"NUM:3\" DownImg=\"NUM:2\" ID=\"STR:65003\" ImagePack=\"STR:interface/rsfeatures_bottom/keyrepeat.img\" OverImg=\"NUM:1\" Pos=\"VECTOR:455, 17\" Size=\"VECTOR:20, 20\" UpImg=\"NUM:0\" IsVisible=\"BOOL:true\" IsEnable=\"BOOL:true\" />\n"
+      "<CNUIControlImage ID=\"STR:5099\" ImagePack=\"STR:interface2/HUD/hud.img\" Pos=\"VECTOR:-100, -100\" Size=\"VECTOR:1, 1\" imageIndex=\"NUM:0\" isVirtualSize=\"BOOL:true\" IsVisible=\"BOOL:false\" IsEnable=\"BOOL:false\" />",
+      "<CNButton ButtonDrawType=\"STR:NORMALIMAGE\" DisableImg=\"NUM:3\" DownImg=\"NUM:2\" ID=\"STR:65001\" ImagePack=\"STR:interface/rsfeatures_bottom/stats.img\" OverImg=\"NUM:1\" Pos=\"VECTOR:415, 17\" Size=\"VECTOR:20, 20\" UpImg=\"NUM:0\" IsVisible=\"BOOL:true\" IsEnable=\"BOOL:true\" />",
+      "<CNButton ButtonDrawType=\"STR:NORMALIMAGE\" DisableImg=\"NUM:3\" DownImg=\"NUM:2\" ID=\"STR:65002\" ImagePack=\"STR:interface/rsfeatures_bottom/activity.img\" OverImg=\"NUM:1\" Pos=\"VECTOR:435, 17\" Size=\"VECTOR:20, 20\" UpImg=\"NUM:0\" IsVisible=\"BOOL:true\" IsEnable=\"BOOL:true\" />",
+      "<CNButton ButtonDrawType=\"STR:NORMALIMAGE\" DisableImg=\"NUM:3\" DownImg=\"NUM:2\" ID=\"STR:65003\" ImagePack=\"STR:interface/rsfeatures_bottom/keyrepeat.img\" OverImg=\"NUM:1\" Pos=\"VECTOR:455, 17\" Size=\"VECTOR:20, 20\" UpImg=\"NUM:0\" IsVisible=\"BOOL:true\" IsEnable=\"BOOL:true\" />"
     ]
   }
 ]

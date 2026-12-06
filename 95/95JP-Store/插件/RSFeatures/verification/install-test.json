@@ -1,0 +1,23 @@
+{
+  "unrelated_entry_preserved": true,
+  "hud_unrelated_attributes_controls_preserved": true,
+  "id_conflict_no_payload_write": true,
+  "npk_conflict_no_payload_write": true,
+  "damaged_cli_no_payload_write": true,
+  "wrong_exe_refused": true,
+  "check_no_files_written": true,
+  "idempotent": true,
+  "rollback_exact": true,
+  "pvf_variants_installed": 2,
+  "game_test": "未进行",
+  "evidence_note": "两种PVF与功能断言执行通过；原测试随后因Check.cmd换行格式失败。已修正CMD并单独复核ASCII CRLF；最终安装器另完成安装、深检、重复安装和精确回滚。原完整执行日志留本地，公开证据移除本地绝对路径。",
+  "cmd_ascii_crlf": true,
+  "privacy_scan": true,
+  "final_setup_sha256": "037fbb3d0f3a64fa9bd3715fc928bd9953c4527064a041272cce473cce2e398b",
+  "final_deep_gate_install_idempotency_rollback": [
+    "第1步：核对载荷、EXE及宿主；PVF不锁整包SHA。\r\n【兼容检查通过】待合并PVF条目：4，待安装文件：13。\r\n第2步：在临时目录合并候选PVF，不覆盖原档。中途请勿关闭。\r\n格式        alternate\n条目数      1594561\n原文件      168880766 字节\n重打包      168880766 字节\n字节一致性  一致（无损往返）\n解码失败    0 个\n\r\n第3步：完整备份后安装，每份文件原子替换。\r\n【好了】增量安装完成，原PVF SHA：764146674377c82dd808a92d49e15c5dd2799c0856f6373081945cb92ab7f2fe\r\n当前PVF SHA：314bbbae7782138980f1970db6a91f0554a78f548f62792c060e1bb91ebfc773。SHA仅记录身份，不作为整包准入条件。\r\n原登录器、服务器地址与个人按键未改。需要恢复请用Rollback.cmd；游戏与服务端接入仍需验收。\r\n",
+    "第1步：核对载荷、EXE及宿主；PVF不锁整包SHA。\r\n【兼容检查通过】待合并PVF条目：0，待安装文件：0。\r\n【好了】已安装，无需重复操作。\r\n",
+    "【已回滚】已恢复最近一次安装前文件。\r\n"
+  ],
+  "earlier_functional_output": "--check 0 第1步：核对载荷、EXE及宿主；PVF不锁整包SHA。\n\n【兼容检查通过】待合并PVF条目：4，待安装文件：13。\n\n【检查结束】未写文件、未产生日志。安装时才生成独立PVF候选并深检；游戏内仍待验收。\n\n\n--install 0 第2步：在临时目录合并候选PVF，不覆盖原档。中途请勿关闭。\n\n格式        alternate\n条目数      1594562\n原文件      168880916 字节\n重打包      168880916 字节\n字节一致性  一致（无损往返）\n解码失败    0 个\n\n\n第3步：完整备份后安装，每份文件原子替换。\n\n【好了】增量安装完成，原PVF SHA：cc5e4fd83c9b5fe22b412b4a9799149ddd0d64b9f71bbacd45790491201f694e\n\n当前PVF SHA：17052fe70b434153aa501ab92d337b8ee867a60ef5a16ac7f5715edfc0ad05c0。SHA仅记录身份，不作为整包准入条件。\n\n原登录器、服务器地址与个人按键未改。需要恢复请用Rollback.cmd；游戏与服务端接入仍需验收。\n\n\n--install 0 第1步：核对载荷、EXE及宿主；PVF不锁整包SHA。\n\n【兼容检查通过】待合并PVF条目：0，待安装文件：0。\n\n【好了】已安装，无需重复操作。\n\n\n--rollback 0 【已回滚】已恢复最近一次安装前文件。\n\n\n--install 1 第1步：核对载荷、EXE及宿主；PVF不锁整包SHA。\n\n【未完成】控件ID冲突：ui/hud/hud.xui / 65001\n\n请把桌面日志发给维护者：rsfeatures-20261206-230457-256.txt\n\n\n--install 1 第1步：核对载荷、EXE及宿主；PVF不锁整包SHA。\n\n【未完成】资源包同名但内容不同，禁止覆盖：ImagePacks2/sprite_interface.NPK。请维护者按IMG合并。\n\n请把桌面日志发给维护者：rsfeatures-20261206-230510-328.txt\n\n\n--install 1 第1步：核对载荷、EXE及宿主；PVF不锁整包SHA。\n\n【未完成】包内文件损坏：tools/pvf.exe\n\n请把桌面日志发给维护者：rsfeatures-20261206-230528-691.txt\n\n\n--check 1 第1步：核对载荷、EXE及宿主；PVF不锁整包SHA。\n\n【未完成】EXE不是适用基线，已停止。\n\n\n--install 0 第2步：在临时目录合并候选PVF，不覆盖原档。中途请勿关闭。\n\n格式        alternate\n条目数      1594561\n原文件      168880766 字节\n重打包      168880766 字节\n字节一致性  一致（无损往返）\n解码失败    0 个\n\n\n第3步：完整备份后安装，每份文件原子替换。\n\n【好了】增量安装完成，原PVF SHA：764146674377c82dd808a92d49e15c5dd2799c0856f6373081945cb92ab7f2fe\n\n当前PVF SHA：314bbbae7782138980f1970db6a91f0554a78f548f62792c060e1bb91ebfc773。SHA仅记录身份，不作为整包准入条件。\n\n原登录器、服务器地址与个人按键未改。需要恢复请用Rollback.cmd；游戏与服务端接入仍需验收。\n\n\n--rollback 0 【已回滚】已恢复最近一次安装前文件。\n\n\n"
+}

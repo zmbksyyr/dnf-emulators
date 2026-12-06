@@ -1,10 +1,10 @@
-# Agent 接手入口
+# AI / 研发接手顺序与边界
 
-1. 先读本目录 README.md、PVF与NPK接入.md、server/README.md，再定位实际源码；不要假定本插件已集成到仓库主工程。
-2. 本目录为增量示例与交付，src 可独立编译 RS.dll，但运行依赖明确版本的 ARAD.exe、95JP.dll 和 AutoFire 能力。严禁绕过模块 SHA 校验套用旧地址。
-3. 目标PVF只导入本目录列出的7个内部文件；两套 HUD 和菜单以控件 ID 做语义合并，完整参考文件不能覆盖其他有效功能。新增 UI 不需要物品.lst登记。
-4. `server/new/` 与 `server/integration.patch` 是配套C#服务端实现；先检查当前分支是否已有等价实现。不得重复加入221/222迁移，也不能导入其他本地项目的未提交修改。
-5. 修改后运行 build.cmd 与 tests/verify.cmd。验证输出在 build/，不提交编译缓存、日志、数据库、凭据、完整PVF、宿主二进制或本地绝对路径。
-6. 本次HUD/resize旧功能已实机确认；最新统计节流只完成构建与隔离回归，仍待游戏验收。不要将测试结论扩展成部署或游戏验收结论。
-7. 未经用户当次明确授权，不启动游戏、不替换原始玩家文件、不上传Release、不部署服务端。所有改包输出独立目录，先备份后操作。
-8. 文件摘要见 MANIFEST.sha256；修改后重生成摘要。新增资源必须同时更新路径/帧号说明和实际文件，不以截图或文字代替交付。
+1. 先读 [README.md](README.md)、[DEVELOPMENT.md](DEVELOPMENT.md)、[PVF与NPK接入.md](PVF与NPK接入.md)、[server/README.md](server/README.md)、[host-reference/README.md](host-reference/README.md) 和 [来源与授权.md](来源与授权.md)。完整仓库内还须遵循父级 AGENT.md / CONTRIBUTING.md。
+2. 唯一研发入口是顶层 `src/`、`tests/`、`build.cmd`，没有第二套开发目录。修改前读实际函数和调用方，保留有效源码、宿主参考与生成素材；不得绕过 EXE/95JP SHA256 守卫来复用旧地址。
+3. PVF 唯一权威在 `resources/pvf-overlay/`。现有 HUD/菜单按控件 ID 与父容器做语义合并；不能以完整参考 XUI 覆盖目标其他功能。新增 UI 无物品登记变化，不重复登记 `.lst`。资源清单与真实文件同步变更。
+4. C# 接入来自 `server/new/` 和 `server/integration.patch`。核对接收分支和 base.json，先排查已有等价功能及迁移 221/222，合并时保留现有事务、资产、会话和回包语义；不直接覆盖生产服务。
+5. 构建依赖 VS2022 C++ v143 / Windows SDK；测试还需 Python 3。运行根目录 `build.cmd` 和 `tests\verify.cmd`。输出只在 ignored build；不交付 EXE/DLL/PDB/缓存、日志、数据库、凭据、完整 PVF 或开发机个人路径。
+6. `installer/` 只保留安装器研发参考。保持 Installer.cs 的 .NET 2.0 兼容与现有业务逻辑；外置 PVF CLI、完整载荷和独立包清单须由维护者另行授权组装，不得说源码 ZIP 双击即用。
+7. 阅读 [verification/README.md](verification/README.md) 区分源码检查、本次隔离回归、历史安装证据和尚未实机验收；不将文件检查或历史通过扩展为当前组合游戏通过。
+8. 未获授权不得 commit/push、发布、部署或启动游戏。完成后检查本地 Markdown 链接、工程引用、资源映射、敏感信息；所有保留文件调整完再统一重算 MANIFEST.sha256 并对解压结果逐文件验哈。

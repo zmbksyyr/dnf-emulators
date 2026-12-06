@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-07",
+  "scope": "源码优先目录调整后的研发接手验证，不是游戏内验收",
+  "client_build": {"command": "build.cmd", "configuration": "Release|Win32", "exit_code": 0, "warnings": 0, "errors": 0},
+  "regression": {"command": "tests\\verify.cmd", "exit_code": 0, "passed": ["stats: coalescing, serial requests, cooldown, stale results, failure state, queue failure, missing endpoint, tick rollover", "resize: stale cache stays closed; live registered panel reopens; closed panel stays closed", "HUD: three bindings, repeat-sync idempotence, recreated controls, missing dispatcher, foreign owner, shared-reference releases"]},
+  "installer_source_compile": {"command": "installer\\build-installer.cmd", "exit_code": 0, "note": "仅编译参考算法，不代表本源码目录可直接安装"},
+  "game_test": "未进行",
+  "server_csharp_compile": "未进行；本包仅提供补丁，需要目标宿主源码与依赖",
+  "delivery": "源码、接入说明、7份PVF XUI增量及2份新增NPK；不含游戏EXE、宿主DLL、编译产物、完整PVF或PVF CLI"
+}

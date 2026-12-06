@@ -1,6 +1,0 @@
-LIBRARY RS
-EXPORTS
-    ClearRSInfo @1
-    ClearRSInfo2=ClearRSInfo @2
-    PutRSInfo @3
-    PutRSInfo2=PutRSInfo @4
