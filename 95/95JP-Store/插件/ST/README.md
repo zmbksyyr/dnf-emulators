@@ -20,13 +20,13 @@ Windows x86 / C++17。当前为候选版本，游戏内过图验收尚未完成�
 从仓库根目录执行（将编译器路径替换为实际路径）：
 
 ```powershell
-.\Plugins\ST\build.ps1 -Compiler 'C:\toolchains\llvm-mingw\bin\i686-w64-mingw32-g++.exe'
+.\插件\ST\build.ps1 -Compiler 'C:\toolchains\llvm-mingw\bin\i686-w64-mingw32-g++.exe'
 ```
 
 若 PATH 中已有 `g++.exe`，且同目录有上述 x86 编译器，也可省略 `-Compiler`。若 Windows 执行策略阻止脚本，可仅对本次构建进程临时放行，不更改系统策略：
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Plugins\ST\build.ps1 -Compiler 'C:\toolchains\llvm-mingw\bin\i686-w64-mingw32-g++.exe'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\插件\ST\build.ps1 -Compiler 'C:\toolchains\llvm-mingw\bin\i686-w64-mingw32-g++.exe'
 ```
 
 脚本依次运行策略断言、版本签名断言、DLL 编译、隔离错误宿主加载和 PE 检查；已有部分输出会备份至 `backup/`。PE 报告输出为 `build/pe-verification.json`。
@@ -34,8 +34,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Plugins\ST\build.ps1 -
 构建不会自动覆盖已审核的交付目录。确认测试通过后，显式更新交付：
 
 ```powershell
-Copy-Item .\Plugins\ST\build\ST.dll .\Plugins\ST\release\ST.dll
-Copy-Item .\Plugins\ST\src\ST.ini .\Plugins\ST\release\ST.ini
+Copy-Item .\插件\ST\build\ST.dll .\插件\ST\release\ST.dll
+Copy-Item .\插件\ST\src\ST.ini .\插件\ST\release\ST.ini
 ```
 
 随后重新生成 `release/SHA256SUMS.txt`，记录验证结果，再一起提交。
@@ -45,7 +45,7 @@ Copy-Item .\Plugins\ST\src\ST.ini .\Plugins\ST\release\ST.ini
 普通构建不需要执行。必须自行合法持有两个完全匹配的 EXE；仓库不分发它们。使用显式参数，未保留原开发机路径：
 
 ```powershell
-python .\Plugins\ST\tests\generate_signatures.py --analysis-exe 'C:\test-client\analysis.exe' --client-exe 'C:\test-client\ARAD.exe'
+python .\插件\ST\tests\generate_signatures.py --analysis-exe 'C:\test-client\analysis.exe' --client-exe 'C:\test-client\ARAD.exe'
 ```
 
 脚本验证固定 SHA256、代码片段一致性及重定位约束，再覆盖 `src/version_signatures.hpp`。不要以重新生成签名的方式跳过版本检查；生成后必须复查差异并重跑测试。

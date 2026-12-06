@@ -72,6 +72,7 @@ dotnet run --project Tools/ArchitectureCheck/ArchitectureCheck.csproj -c Release
 | `Tools/PvfLib` | 只读 PVF 解析库 |
 | `Tools/ArchitectureCheck` | 随主项目构建执行的分层分析器及其自测 |
 | `docs` | 版本来源、已知问题、交付验证与文件校验清单 |
+| `插件/` | 可选的第三方客户端 DLL 插件，每个插件一个子目录，不参与服务端构建 |
 
 保留了已部署的组队 UDP 中继、漩涡退场／撤退和黑白世界入口置灰修复。完整 Boss 流程仍待验证；详细边界见 `docs/KNOWN_ISSUES.md`。
 
