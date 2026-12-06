@@ -12,6 +12,13 @@ internal sealed record QuestResourceAccess(QuestResourceEntry Entry, string Reas
 // 仅从已装载的领域快照与共享资源计算，不拥有在线角色或访问数据库。
 internal static class QuestEligibility
 {
+    // 活动时代遗留外传的移除清单：不再进入任务列表(21)，接取/续接一律拒绝；
+    // 已完成的角色保留完成历史，不影响其他任务链。
+    // 阿比斯的呼唤(8618)：2017-11-16 地城日活动外传，正式配置不再投放。
+    // [超时空之战]宇宙恶魔的入侵(1/2)(8641)：超时空之战入口外传，正式配置不再投放。
+    // 向月轮山出发(13700)：月轮山章节[meet npc]外传，入口NPC不可达，正式配置不再投放。
+    public static readonly ImmutableArray<int> RetiredQuestIds = [8618, 8641, 13700];
+
     private static readonly string[] Jobs =
     [
         "[swordman]", "[fighter]", "[gunner]", "[mage]", "[priest]", "[at gunner]", "[thief]", "[at fighter]",
@@ -111,6 +118,7 @@ internal static class QuestEligibility
         QuestEligibilityMode mode = QuestEligibilityMode.Ordinary, bool strongway2019Active = false,
         bool epicRoad2019Active = false)
     {
+        if (RetiredQuestIds.Contains(quest.Id)) return Reject("已退役活动任务，不再开放");
         var access = InspectResource(quest, strongway2019Active, epicRoad2019Active);
         if (access.Entry is QuestResourceEntry.Invalid or QuestResourceEntry.OutsideLevels or QuestResourceEntry.Event)
             return Reject(access.Reason);
