@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+
+
+
+<ROOT ScriptVer="1.0">
+
+
+
+    <TOOL ToolVer="1.0.0.1" />
+
+
+
+    <CONTROL>
+
+
+
+        <CNButton ButtonDrawType="STR:NORMALIMAGE" DisableImg="NUM:93" DownImg="NUM:7" ID="STR:myinfo_button" ImagePack="STR:interface2/HUD/hud.img" OverImg="NUM:6" Pos="VECTOR:274, 54" Size="VECTOR:24, 29" UpImg="NUM:5" highlightImg="NUM:98" />
+
+
+
+        <CNButton ButtonDrawType="STR:NORMALIMAGE" DisableImg="NUM:94" DownImg="NUM:10" ID="STR:inventory_button" ImagePack="STR:interface2/HUD/hud.img" OverImg="NUM:9" Pos="VECTOR:299, 54" Size="VECTOR:24, 29" UpImg="NUM:8" highlightImg="NUM:98" />
+
+
+
+        <CNButton ButtonDrawType="STR:NORMALIMAGE" DisableImg="NUM:95" DownImg="NUM:13" ID="STR:quest_button" ImagePack="STR:interface2/HUD/hud.img" OverImg="NUM:12" Pos="VECTOR:324, 54" Size="VECTOR:24, 29" UpImg="NUM:11" highlightImg="NUM:98" />
+
+
+
+        <CNButton ButtonDrawType="STR:NORMALIMAGE" DisableImg="NUM:96" DownImg="NUM:16" ID="STR:skill_button" ImagePack="STR:interface2/HUD/hud.img" OverImg="NUM:15" Pos="VECTOR:349, 54" Size="VECTOR:24, 29" UpImg="NUM:14" highlightImg="NUM:98" />
+
+
+
+        <CNButton ButtonDrawType="STR:NORMALIMAGE" DisableImg="NUM:97" DownImg="NUM:19" ID="STR:auction_button" ImagePack="STR:interface2/HUD/hud.img" OverImg="NUM:18" Pos="VECTOR:374, 54" Size="VECTOR:24, 29" UpImg="NUM:17" highlightImg="NUM:98" />
+
+
+
+        <CNButton ButtonDrawType="STR:NORMALIMAGE" DisableImg="NUM:151" DownImg="NUM:150" ID="STR:library_button" ImagePack="STR:interface2/HUD/hud.img" IsVisible="BOOL:false" OverImg="NUM:149" Pos="VECTOR:324, 54" Size="VECTOR:24, 29" UpImg="NUM:148" highlightImg="NUM:98" />
+
+
+
+        <CNButton ButtonDrawType="STR:NORMALIMAGE" DisableImg="NUM:155" DownImg="NUM:154" ID="STR:achievement_button" ImagePack="STR:interface2/HUD/hud.img" IsVisible="BOOL:false" OverImg="NUM:153" Pos="VECTOR:374, 54" Size="VECTOR:24, 29" UpImg="NUM:152" highlightImg="NUM:98" />
+
+
+
+        <CNButton ButtonDrawType="STR:NORMALIMAGE" DisableImg="NUM:30" DownImg="NUM:32" ID="STR:exp_toggle_button" ImagePack="STR:interface2/HUD/hud.img" OverImg="NUM:31" Pos="VECTOR:77, 80" Size="VECTOR:12, 13" UpImg="NUM:30" />
+
+
+
+        <CNButton ButtonDrawType="STR:NORMALIMAGE" DisableImg="NUM:71" DownImg="NUM:70" ID="STR:main_menu" ImagePack="STR:interface2/HUD/hud.img" OverImg="NUM:69" Pos="VECTOR:399, 54" Size="VECTOR:54, 29" UpImg="NUM:68" />
+
+
+
+        <CNButton ButtonDrawType="STR:NORMALIMAGE" DisableImg="NUM:75" DownImg="NUM:74" ID="STR:cerashop_button" ImagePack="STR:interface2/HUD/hud.img" OverImg="NUM:73" Pos="VECTOR:454, 54" Size="VECTOR:54, 29" UpImg="NUM:72" />
+
+
+
+        <CNButton ButtonDrawType="STR:NORMALIMAGE" DisableImg="NUM:55" DownImg="NUM:54" ID="STR:skill1_button" ImagePack="STR:interface2/HUD/hud.img" OverImg="NUM:53" Pos="VECTOR:514, 53" Size="VECTOR:15, 32" UpImg="NUM:52" />
+
+
+
+        <CNButton ButtonDrawType="STR:NORMALIMAGE" DisableImg="NUM:59" DownImg="NUM:58" ID="STR:skill2_button" ImagePack="STR:interface2/HUD/hud.img" OverImg="NUM:57" Pos="VECTOR:514, 53" Size="VECTOR:15, 32" UpImg="NUM:56" />
+
+
+
+        <CNUIControlImage ID="STR:aura_gauge_lineardodge" ImagePack="STR:interface2/HUD/hud.img" ImageXScale="NUM:0.620" ImageYScale="NUM:0.620" Pos="VECTOR:-2, 60" Size="VECTOR:48, 48" effectType="STR:LINEARDODGE" imageAutoResize="BOOL:false" imageIndex="NUM:85" isVirtualSize="BOOL:true" />
+
+
+
+        <CNUIControlAnimationForRDAR AnimationPath="STR:UI/Event/FatigueAcceleratePopupWindow/event_window_fire.ani" AnimationXScaleStr="NUM:1" AnimationYScaleStr="NUM:1" ID="STR:active_fatigue_accel_fire" IsEnable="BOOL:false" IsVisible="BOOL:false" Pos="VECTOR:897, 262" Size="VECTOR:126, 90" StartAniIndex="NUM:0" />
+
+
+
+        <CNCheckBox CaptionType="STR:Right" CheckImgIndex="NUM:113" DisableImgIndex="NUM:114" ID="STR:fatigue_accel_checkbox" ImagePack="STR:interface2/HUD/hud.img" IsCheck="BOOL:false" IsVisible="BOOL:false" OverImgIndex="NUM:112" Pos="VECTOR:277, 40" Size="VECTOR:67, 11" UncheckImgIndex="NUM:111" />
+
+
+
+        <CNUIControlAnimationForRDAR AnimationPath="STR:UI/HUD/HUD_bar.ani" AnimationXScaleStr="NUM:1" AnimationYScaleStr="NUM:1" ID="STR:active_fatigue_accel" IsEnable="BOOL:false" IsVisible="BOOL:false" Pos="VECTOR:335, 40" Size="VECTOR:240, 27" StartAniIndex="NUM:0" />
+
+
+
+        <CNUIControlAnimationForRDAR AnimationPath="STR:UI/HUD/Animation/hud_new.ani" AnimationXScaleStr="NUM:1" AnimationYScaleStr="NUM:1" ID="STR:newly_skill" IsVisible="BOOL:false" Pos="VECTOR:348, 42" Size="VECTOR:26, 17" StartAniIndex="NUM:0" />
+
+
+
+        <CNUIControlImage ID="STR:privilege_teleport_icon" ImagePack="STR:Interface2/cs_shop/cs_privilege/privilege_teleport.img" IsVisible="BOOL:false" Pos="VECTOR:-2, 10" Size="VECTOR:32, 32" imageAutoResize="BOOL:true" imageIndex="NUM:0" isVirtualSize="BOOL:true" />
+
+
+
+        <CNUIControlAnimationForRDAR AnimationPath="STR:UI/Event/chn_event_2019/190122_Privilege/Animation/privilege_teleport_effect.ani" AnimationXScaleStr="NUM:1" AnimationYScaleStr="NUM:1" ID="STR:privilege_teleport_effect" IsEnable="BOOL:false" Pos="VECTOR:1, 14" Size="VECTOR:44, 44" />
+
+
+
+        <CNUIControlImage ID="STR:5099" ImagePack="STR:interface2/HUD/hud.img" Pos="VECTOR:-100, -100" Size="VECTOR:1, 1" imageIndex="NUM:0" isVirtualSize="BOOL:true" IsVisible="BOOL:false" IsEnable="BOOL:false" />
+
+
+            
+
+        
+
+    
+<CNButton ButtonDrawType="STR:NORMALIMAGE" DisableImg="NUM:3" DownImg="NUM:2" ID="STR:65001" ImagePack="STR:interface/rsfeatures_bottom/stats.img" OverImg="NUM:1" Pos="VECTOR:415, 17" Size="VECTOR:20, 20" UpImg="NUM:0" IsVisible="BOOL:true" IsEnable="BOOL:true" />
+<CNButton ButtonDrawType="STR:NORMALIMAGE" DisableImg="NUM:3" DownImg="NUM:2" ID="STR:65002" ImagePack="STR:interface/rsfeatures_bottom/activity.img" OverImg="NUM:1" Pos="VECTOR:435, 17" Size="VECTOR:20, 20" UpImg="NUM:0" IsVisible="BOOL:true" IsEnable="BOOL:true" />
+<CNButton ButtonDrawType="STR:NORMALIMAGE" DisableImg="NUM:3" DownImg="NUM:2" ID="STR:65003" ImagePack="STR:interface/rsfeatures_bottom/keyrepeat.img" OverImg="NUM:1" Pos="VECTOR:455, 17" Size="VECTOR:20, 20" UpImg="NUM:0" IsVisible="BOOL:true" IsEnable="BOOL:true" />
+</CONTROL>
+
+
+
+</ROOT>
+
+
+
