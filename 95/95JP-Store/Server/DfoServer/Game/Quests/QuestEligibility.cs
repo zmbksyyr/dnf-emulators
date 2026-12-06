@@ -16,7 +16,8 @@ internal static class QuestEligibility
     // 已完成的角色保留完成历史，不影响其他任务链。
     // 阿比斯的呼唤(8618)：2017-11-16 地城日活动外传，正式配置不再投放。
     // [超时空之战]宇宙恶魔的入侵(1/2)(8641)：超时空之战入口外传，正式配置不再投放。
-    public static readonly ImmutableArray<int> RetiredQuestIds = [8618, 8641];
+    // 向月轮山出发(13700)：月轮山章节[meet npc]外传，入口NPC不可达，正式配置不再投放。
+    public static readonly ImmutableArray<int> RetiredQuestIds = [8618, 8641, 13700];
 
     private static readonly string[] Jobs =
     [
