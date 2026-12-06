@@ -1,0 +1,20 @@
+[
+  {
+    "npk": "sprite_interface_rsfeatures_bottom.NPK",
+    "required_images": [
+      "sprite/interface/rsfeatures_bottom/stats.img",
+      "sprite/interface/rsfeatures_bottom/activity.img",
+      "sprite/interface/rsfeatures_bottom/keyrepeat.img"
+    ]
+  },
+  {
+    "npk": "sprite_interface_privateactivity010.NPK",
+    "required_images": [
+      "sprite/interface/privateactivity010/activity.img",
+      "sprite/interface/privateactivity010/rsactivityhalf.img",
+      "sprite/interface/privateactivity010/rsbgactivity.img",
+      "sprite/interface/privateactivity010/rsbgstats.img",
+      "sprite/interface/privateactivity010/rsbgkeyboard.img"
+    ]
+  }
+]
