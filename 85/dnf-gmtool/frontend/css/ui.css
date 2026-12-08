@@ -1,0 +1,83 @@
+/* =====================================================================
+ * ui.js 公共组件样式：<gm-table> / v-loading / 轻提示 / 确认框 / <gm-dialog>
+ * 表格本体沿用 minimal.css 的 .mt / .mt-wrap / .mt-empty；颜色只用主题变量。
+ * Blink 60：不用 flex gap / inset。
+ * ===================================================================== */
+
+/* ---------- gm-table ---------- */
+/* 固定表头靠 ui.js stickHead 平移（Miniblink 不支持 sticky），这里只负责盖住下面的行 */
+.mt-wrap.gm-table .mt th { position: relative; z-index: 3; }
+.mt th.is-left, .mt td.is-left { text-align: left; }
+.mt th.is-center, .mt td.is-center { text-align: center; }
+.mt th.is-right, .mt td.is-right { text-align: right; }
+.mt th.gm-sel, .mt td.gm-sel { padding: 0; text-align: center; text-overflow: clip; }
+.mt .gm-sel input { margin: 0; vertical-align: middle; cursor: pointer; }
+.mt .gm-sort { margin-left: 3px; font-size: 9px; color: var(--accent-text); }
+.mt tbody.gm-pad td,
+.mt tbody.gm-pad tr:hover td { padding: 0; border: 0; background: transparent; }
+.mt td .item-cell { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.mt td .item-cell .item-icon { vertical-align: middle; margin-right: 6px; }
+.mt td .item-cell .item-icon img { max-width: 20px; max-height: 20px; }
+.mt td .mini-btn, .mt td .btn { height: 20px; line-height: 18px; padding: 0 8px; font-size: 12px; }
+.mt td input[type="text"], .mt td input[type="number"], .mt td select { height: 20px; padding: 0 4px; font-size: 12px; }
+
+/* ---------- v-loading ---------- */
+.gm-loading-host { position: relative; }
+.gm-loading-mask {
+  position: absolute;
+  top: 0; right: 0; bottom: 0; left: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--mask-bg);
+}
+.gm-spin {
+  display: block;
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--border-subtle);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: gm-spin 0.8s linear infinite;
+}
+@keyframes gm-spin { to { transform: rotate(360deg); } }
+
+/* ---------- 轻提示 ---------- */
+#gm-toast {
+  position: fixed;
+  top: 12px;
+  left: 0;
+  right: 0;
+  z-index: 3000;
+  pointer-events: none;
+}
+.gm-toast-item {
+  display: table;
+  max-width: 520px;
+  margin: 0 auto 6px;
+  padding: 6px 14px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--text-1);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  border-radius: 3px;
+  box-shadow: var(--shadow-pop);
+}
+.gm-toast-item.success { border-left-color: var(--ok); }
+.gm-toast-item.warning { border-left-color: var(--warn); }
+.gm-toast-item.error { border-left-color: var(--danger); color: var(--danger-text); }
+.gm-toast-item.info { border-left-color: var(--accent); }
+
+/* ---------- 确认框 ---------- */
+.gm-confirm { z-index: 2500; }
+.gm-confirm-box { width: 420px; }
+.gm-confirm-text { margin: 6px 0 0; color: var(--text-2); font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; }
+
+/* ---------- gm-dialog ---------- */
+.gm-dialog { max-height: 90vh; overflow-y: auto; }
+.gm-dialog .dlg-form label > span { flex: 0 0 72px; color: var(--text-2); }

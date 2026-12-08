@@ -1,0 +1,88 @@
+﻿<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">x86</Platform>
+    <ProjectGuid>{B14F3A01-7C11-4E50-A101-112233445501}</ProjectGuid>
+    <OutputType>Library</OutputType>
+    <RootNamespace>GmTool.Core</RootNamespace>
+    <AssemblyName>GmTool.Core</AssemblyName>
+    <TargetFrameworkVersion>v3.5</TargetFrameworkVersion>
+    <FileAlignment>512</FileAlignment>
+    <PlatformTarget>x86</PlatformTarget>
+    <LangVersion>7.3</LangVersion>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|x86' ">
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <OutputPath>bin\Debug\</OutputPath>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+    <PlatformTarget>x86</PlatformTarget>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|x86' ">
+    <DebugType>pdbonly</DebugType>
+    <Optimize>true</Optimize>
+    <OutputPath>bin\Release\</OutputPath>
+    <DefineConstants>TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+    <PlatformTarget>x86</PlatformTarget>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Data" />
+    <Reference Include="System.Xml" />
+    <Reference Include="MySql.Data">
+      <HintPath>..\..\vendor\net35\MySql.Data.dll</HintPath>
+    </Reference>
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>..\..\vendor\net35\Newtonsoft.Json.dll</HintPath>
+    </Reference>
+    <Reference Include="Renci.SshNet">
+      <HintPath>..\..\vendor\net35\Renci.SshNet.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Utils\StringHelper.cs" />
+    <Compile Include="Utils\ZlibHelper.cs" />
+    <Compile Include="Utils\PngHelper.cs" />
+    <Compile Include="Utils\ZipHelper.cs" />
+    <Compile Include="Utils\DnfEncoding.cs" />
+    <Compile Include="Utils\RsaHelper.cs" />
+    <Compile Include="Utils\PerfTrace.cs" />
+    <Compile Include="Utils\FileStamp.cs" />
+    <Compile Include="Utils\AppVersion.cs" />
+    <Compile Include="Models\DnfItemSlot.cs" />
+    <Compile Include="Models\DomainModels.cs" />
+    <Compile Include="Services\LogService.cs" />
+    <Compile Include="Services\DiagService.cs" />
+    <Compile Include="Services\ConfigService.cs" />
+    <Compile Include="Services\DbService.cs" />
+    <Compile Include="Services\PvfService.cs" />
+    <Compile Include="Services\PvfService.Incremental.cs" />
+    <Compile Include="Services\IconService.cs" />
+    <Compile Include="Services\CharService.cs" />
+    <Compile Include="Services\AccountService.cs" />
+    <Compile Include="Services\InventoryService.cs" />
+    <Compile Include="Services\MailService.cs" />
+    <Compile Include="Services\LauncherService.cs" />
+    <Compile Include="Services\EventService.cs" />
+    <Compile Include="Services\MiscService.cs" />
+    <Compile Include="Services\QuestService.cs" />
+    <Compile Include="Services\ServerService.cs" />
+    <Compile Include="Services\IndexService.cs" />
+    <Compile Include="Services\SearchService.cs" />
+    <Compile Include="Services\CharBackupService.cs" />
+    <Compile Include="Services\BackupService.cs" />
+    <Compile Include="Services\ServerItemRules.cs" />
+    <Compile Include="Services\PvfCheckService.cs" />
+    <Compile Include="Services\CrashService.cs" />
+    <Compile Include="Services\WelfareService.cs" />
+    <Compile Include="Services\GmApiDispatcher.cs" />
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>

@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>DNF登录器</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="css/launcher.css">
+  <script>window.__MB_PREFIX__ = "ln_";</script>
+  <script src="js/polyfill.js"></script>
+</head>
+<body>
+  <div id="app" class="stage">
+    <div class="pnl reg" v-if="showReg && view === 'login'">
+      <div class="ttl">新用户注册</div>
+      <div class="row"><span class="lbl">用户名称</span><input class="ipt" v-model="reg.account"></div>
+      <div class="row"><span class="lbl">登陆密码</span><input class="ipt" type="password" v-model="reg.password" @keydown.enter="register"></div>
+      <div class="chks">
+        <label><input type="checkbox" v-model="form.give_cera"> 赠送点券</label>
+        <label><input type="checkbox" v-model="form.give_cera_point"> 赠送代币</label>
+        <label><input type="checkbox" v-model="form.give_avatar_coin"> 时装硬币</label>
+      </div>
+      <div class="acts"><button class="btn" type="button" :disabled="busy" @click="register">确认注册</button></div>
+    </div>
+
+    <div class="pnl main" v-if="view === 'login'">
+      <div class="top">
+        <span class="ttl">DNF游戏登陆</span>
+        <button class="btn sm" type="button" @click="showReg = !showReg">{{ showReg ? '隐藏注册' : '新用户注册' }}</button>
+      </div>
+      <div class="lbl-line">服务器地址：</div>
+      <input class="ipt addr" v-model="form.server_address" placeholder="未填写" @blur="save">
+      <div class="field"><span class="lbl">账 号：</span><input class="ipt" v-model="form.account" @keydown.enter="login"></div>
+      <div class="field"><span class="lbl">密 码：</span><input class="ipt" type="password" v-model="form.password" @keydown.enter="login"></div>
+      <div class="opts">
+        <label><input type="checkbox" v-model="form.kill_dnf" @change="save"> 结束游戏</label>
+        <label><input type="checkbox" v-model="form.copy_pvf" @change="save"> 自动复制</label>
+      </div>
+      <div class="acts">
+        <button class="btn act" type="button" :disabled="busy" @click="login">登 陆</button>
+        <button class="btn act" type="button" @click="view = 'set'">功能区</button>
+      </div>
+    </div>
+
+    <div class="pnl main" v-else-if="view === 'set'">
+      <div class="top">
+        <span class="ttl">功能区</span>
+      </div>
+      <div class="lbl-line">客户端目录：</div>
+      <div class="dir">
+        <input class="ipt" v-model="form.client_dir" @blur="save">
+        <button class="btn sm" type="button" @click="pickDir">浏览</button>
+      </div>
+      <div class="opts">
+        <label><input type="checkbox" v-model="form.remember_password" @change="save"> 记住密码</label>
+      </div>
+      <div class="acts">
+        <button class="btn act" type="button" :disabled="busy" @click="copyPvf">复制PVF</button>
+        <button class="btn act" type="button" @click="view = 'login'">返 回</button>
+      </div>
+      <button class="keydot" type="button" @click="view = 'key'"></button>
+    </div>
+
+    <div class="keys" v-else-if="view === 'key'">
+      <div class="krow">
+        <select v-model="form.token_mode" @change="save">
+          <option value="public">公钥</option>
+          <option value="private">私钥</option>
+        </select>
+        <input v-model="form.fixed_token" placeholder="固定Token" @blur="save">
+        <button class="btn sm" type="button" @click="importDir">导入目录</button>
+        <button class="btn sm" type="button" @click="view = 'set'">返回</button>
+      </div>
+      <textarea v-model="form.public_key" spellcheck="false" placeholder="公钥" @blur="save"></textarea>
+      <textarea v-model="form.private_key" spellcheck="false" placeholder="私钥" @blur="save"></textarea>
+    </div>
+
+    <div class="msg" :class="{ err: msgErr }" v-if="msg" @click="msg = ''">{{ msg }}</div>
+  </div>
+
+  <script src="assets/vendor/vue.global.prod.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/launcher.js"></script>
+</body>
+</html>

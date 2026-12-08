@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "graceSeconds": 120,
+  "schemes": [],
+  "templates": [
+    {
+      "id": "d0fdbe17ff58",
+      "name": "在线福利",
+      "enabled": true,
+      "sort": 0,
+      "drawMode": "all",
+      "drawCount": 1,
+      "sender": "GMTOOL2021",
+      "message": "领个锤子的福利快卸载游戏吧",
+      "rewards": [],
+      "created": "2026-09-15 15:26:07",
+      "updated": "2026-09-15 15:26:07"
+    }
+  ],
+  "savedAt": "2026-09-15 15:29:16"
+}
