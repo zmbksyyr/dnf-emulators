@@ -12,6 +12,8 @@ namespace GmTool.Core.Services
     public interface IUiDialogBridge
     {
         string PickOpenFile(string filter, string title);
+        /// <summary>多选文件，取消返回空数组。</summary>
+        string[] PickOpenFiles(string filter, string title);
         string PickSaveFile(string filter, string defaultFileName, string title);
         string PickFolder(string description);
         bool GetTopMost();
@@ -647,6 +649,81 @@ namespace GmTool.Core.Services
 
                 case "server_run_script":
                     return Server.RunScript(ArgStr(args, 0, "start"));
+
+                case "server_send_key":
+                    return Server.SendKey(ArgStr(args, 0));
+
+                case "server_profile_add":
+                    return Server.AddProfile(ArgObj(args, 0));
+
+                case "server_profile_delete":
+                    return Server.DeleteProfile(ArgStr(args, 0));
+
+                case "server_profile_select":
+                    return Server.SelectProfile(ArgStr(args, 0));
+
+                case "server_exec":
+                    return Server.Exec(ArgStr(args, 0), ArgInt(args, 1, 120));
+
+                // ---- 文件管理（SFTP）----
+                case "server_ls":
+                    return Server.ListDir(ArgStr(args, 0));
+
+                case "server_mkdir":
+                    return Server.MakeDir(ArgStr(args, 0));
+
+                case "server_rename":
+                    return Server.Rename(ArgStr(args, 0), ArgStr(args, 1));
+
+                case "server_delete":
+                    return Server.Delete(ArgStrList(args, 0));
+
+                case "server_chmod":
+                    return Server.Chmod(ArgStrList(args, 0), ArgStr(args, 1));
+
+                case "server_read_text":
+                    return Server.ReadText(ArgStr(args, 0));
+
+                case "server_write_text":
+                    return Server.WriteText(ArgStr(args, 0), ArgStr(args, 1), ArgStr(args, 2, "utf-8"), ArgBool(args, 3, false));
+
+                case "server_upload":
+                {
+                    // args: 远程目录, 方式("files" 多选文件 / "folder" 选文件夹 / "paths" 直接给本地路径数组), 是否压缩, [本地路径数组]
+                    string mode = ArgStr(args, 1, "files");
+                    var locals = new List<string>();
+                    if (mode == "folder")
+                    {
+                        string d = PickFolderSafe("选择要上传的文件夹（整个文件夹会传到服务器当前目录下）");
+                        if (!string.IsNullOrEmpty(d)) locals.Add(d);
+                    }
+                    else if (mode == "paths")
+                    {
+                        locals = ArgStrList(args, 3);
+                    }
+                    else if (UiBridge != null)
+                    {
+                        locals.AddRange(UiBridge.PickOpenFiles("所有文件|*.*", "选择要上传的文件（可多选）") ?? new string[0]);
+                    }
+                    if (locals.Count == 0) return new Dictionary<string, object> { { "cancelled", true } };
+                    return Server.Upload(locals, ArgStr(args, 0), ArgBool(args, 2, true));
+                }
+
+                case "server_download":
+                {
+                    string d = PickFolderSafe("下载到哪个本地文件夹");
+                    if (string.IsNullOrEmpty(d)) return new Dictionary<string, object> { { "cancelled", true } };
+                    return Server.Download(ArgStrList(args, 0), d, ArgBool(args, 1, true));
+                }
+
+                case "server_transfers":
+                    return Server.ListTransfers();
+
+                case "server_transfer_cancel":
+                    return Server.CancelTransfer(ArgInt(args, 0));
+
+                case "server_transfers_clear":
+                    return Server.ClearTransfers();
 
                 case "server_poll_log":
                     return Server.PollLog(ArgInt(args, 0, 0));

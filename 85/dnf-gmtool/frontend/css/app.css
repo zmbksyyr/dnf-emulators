@@ -1563,6 +1563,68 @@ body.is-resizing-log-side .log-split { background: var(--accent); width: 2px; }
   background: var(--term-bg) !important;
 }
 
+/* 服务器页（多服务器 / 终端 / 文件 / 传输） */
+.srv-main { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--bg-surface); }
+.srv-tabs { flex: 0 0 auto; display: flex; align-items: center; padding: 0 8px; }
+.srv-main > .srv-term { border: 0; border-radius: 0; }
+.srv-pick { min-width: 140px; max-width: 220px; height: 26px; }
+.srv-card-title-row { display: flex; align-items: center; }
+.srv-card-title-row > .btn + .btn { margin-left: 4px; }
+.srv-check { display: inline-flex; align-items: center; font-size: 12px; color: var(--text-2); cursor: pointer; white-space: nowrap; }
+.srv-check > input { margin: 0 5px 0 0; }
+.srv-snips { display: flex; flex-wrap: wrap; margin: -3px; }
+.srv-snips > * { margin: 3px; }
+.srv-snip {
+  max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  border: 1px solid var(--border); border-radius: 4px; background: var(--bg-elevated);
+  padding: 3px 8px; font-size: 12px; color: var(--text-1); cursor: pointer; font-family: inherit;
+}
+.srv-snip:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-text); }
+.srv-snip:disabled { color: var(--text-3); cursor: default; }
+.srv-snip-edit { width: 100%; height: 130px; resize: vertical; font-family: Consolas, monospace; font-size: 12px; white-space: pre; }
+.srv-cmdline { flex: 0 0 auto; display: flex; align-items: center; padding: 6px 8px; background: var(--bg-elevated); border-top: 1px solid var(--border); }
+.srv-cmdline > * + * { margin-left: 6px; }
+.srv-cmdline > input { flex: 1 1 0; min-width: 0; font-family: Consolas, monospace; }
+.srv-cmdline > .srv-cmd-prefix { margin-right: 0; }
+
+.srv-files { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
+.srv-pathbar, .srv-filebar { flex: 0 0 auto; display: flex; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--border-subtle, var(--border)); }
+.srv-pathbar > * + *, .srv-filebar > * + * { margin-left: 6px; }
+.srv-pathbar .btn { min-width: 30px; }
+.srv-path-input { flex: 1 1 0; min-width: 0; font-family: Consolas, monospace; }
+.srv-crumbs { flex: 0 0 auto; padding: 4px 10px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-3); border-bottom: 1px solid var(--border-subtle, var(--border)); }
+.srv-crumb { color: var(--accent-text); cursor: pointer; padding: 0 2px; }
+.srv-crumb:hover { text-decoration: underline; }
+.srv-crumb-sep { margin: 0 1px; }
+.srv-file-table { flex: 1 1 0; min-height: 0; }
+.srv-fname { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+.srv-fname.dir { font-weight: 600; }
+.srv-ficon { font-style: normal; margin-right: 6px; font-size: 12px; }
+.srv-file-foot { flex: 0 0 auto; padding: 4px 10px; font-size: 11.5px; color: var(--text-3); border-top: 1px solid var(--border-subtle, var(--border)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.srv-xfer-toggle { border: 0; background: transparent; color: var(--accent-text); font-size: 12px; cursor: pointer; font-family: inherit; padding: 4px 6px; }
+.srv-xfers { flex: 0 0 auto; max-height: 190px; display: flex; flex-direction: column; border-top: 1px solid var(--border); background: var(--bg-elevated); }
+.srv-xfers-head { flex: 0 0 auto; display: flex; align-items: center; padding: 4px 10px; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.srv-xfer-list { flex: 1 1 auto; overflow-y: auto; padding: 0 8px 6px; }
+.srv-xfer { display: flex; align-items: center; padding: 5px 4px; border-top: 1px solid var(--border-subtle, var(--border)); }
+.srv-xfer-kind { flex: 0 0 22px; font-weight: 700; color: var(--accent-text); text-align: center; }
+.srv-xfer-main { flex: 1 1 0; min-width: 0; margin: 0 8px; }
+.srv-xfer-title { font-size: 12px; color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.srv-xfer-bar { height: 4px; margin: 3px 0; border-radius: 2px; background: var(--border); overflow: hidden; }
+.srv-xfer-bar > i { display: block; height: 100%; background: var(--accent); }
+.srv-xfer.done .srv-xfer-bar > i { background: var(--ok); }
+.srv-xfer.error .srv-xfer-bar > i { background: var(--danger); width: 100% !important; }
+.srv-xfer.cancelled .srv-xfer-bar > i { background: var(--text-3); }
+.srv-xfer-sub { font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.srv-xfer.error .srv-xfer-sub { color: var(--danger-text); }
+
+.srv-editor {
+  display: block; width: 100%; height: 60vh; resize: vertical;
+  font-family: Consolas, "Courier New", monospace; font-size: 12.5px; line-height: 1.5;
+  white-space: pre; overflow: auto; tab-size: 4;
+}
+
 /* ---------- Page 13: PVF Cache Manager ---------- */
 .pvf-cache-workspace { padding: 10px 12px; }
 .pvf-cache-workspace > * + * { margin-top: 10px; }

@@ -1,7 +1,7 @@
 # GM 工具（.NET 3.5 + Miniblink）—— 给智能体的项目说明
 
 - **写代码前先看 [共用函数.md](共用函数.md)**：前端组件（GmUI）、页面工具（gmUtil / gmItem）、167 个后端接口、C# 公共方法都在里面。两处以上会用到的逻辑放公共模块，并在那里登记。
-- 最近一次改动记录：[交接日志_版本号与PVF增量_20261208.md](交接日志_版本号与PVF增量_20261208.md)（版本号 / 跟随登录器 / PVF·NPK 增量加载；更早的看其它 `交接日志*.md`）。
+- 最近一次改动记录：[交接日志_服务器页SSH_20261208.md](交接日志_服务器页SSH_20261208.md)（服务器页 SSH / SFTP / tar 压缩传输）；再往前 [交接日志_版本号与PVF增量_20261208.md](交接日志_版本号与PVF增量_20261208.md)（更早的看其它 `交接日志*.md`）。
 - **版本号**：`日期_序号`（如 `20261208_1`），在 `src/GmTool.Core/Utils/AppVersion.cs`。**每次发布到 dist 前**运行 `powershell -ExecutionPolicy Bypass -File devtools\bump_version.ps1` 再编译（同一天递增序号，换天从 _1 开始）。
 - **正式服数据库在公网**：每条 SQL 多一个网络来回，常用操作要用 `DbService.TryQueryBatch` 合并查询，别一条一条查；`GMTOOL_TRACE=1` 能看每个接口查了几次库。
 

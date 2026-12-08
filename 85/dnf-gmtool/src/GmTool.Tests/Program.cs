@@ -34,6 +34,7 @@ namespace GmTool.Tests
             TestZlibAndCrc32();
             TestPngEncoder();
             TestZipRoundTrip();
+            TestTarRoundTrip();
             TestDnfItemSlotPackUnpack();
             TestDnfEncodingAndLatin1RoundTrip();
             TestBatchSimplifyAndFileStamp();
@@ -64,6 +65,49 @@ namespace GmTool.Tests
             rgba[0] = 255; rgba[1] = 0; rgba[2] = 0; rgba[3] = 255;
             byte[] png = PngHelper.EncodeRgba(2, 2, rgba);
             Assert(png.Length > 24 && png[0] == 137 && png[1] == 80 && png[2] == 78 && png[3] == 71, "PngHelper PNG signature");
+        }
+
+        private static void TestTarRoundTrip()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "gm_tar_test_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string src = Path.Combine(root, "源目录");
+                string deep = Path.Combine(Path.Combine(src, new string('a', 60)), new string('b', 60));
+                Directory.CreateDirectory(deep);
+                Directory.CreateDirectory(Path.Combine(src, "空目录"));
+                File.WriteAllText(Path.Combine(src, "中文文件.txt"), "你好 tar", Encoding.UTF8);
+                byte[] big = new byte[700 * 1024 + 13];
+                new Random(1).NextBytes(big);
+                File.WriteAllBytes(Path.Combine(deep, "long_name_file.bin"), big);
+                File.WriteAllBytes(Path.Combine(src, "empty.dat"), new byte[0]);
+
+                var entries = GmTool.Core.Utils.TarArchive.Collect(new[] { src });
+                Assert(entries.Count == 7, "TarArchive.Collect counts dirs + files");
+                foreach (bool gz in new[] { false, true })
+                {
+                    string pkg = Path.Combine(root, gz ? "p.tgz" : "p.tar");
+                    using (var fs = File.Create(pkg)) GmTool.Core.Utils.TarArchive.Write(fs, entries, gz, null, null);
+                    string outDir = Path.Combine(root, gz ? "out_gz" : "out_tar");
+                    int n;
+                    using (var fs = File.OpenRead(pkg)) n = GmTool.Core.Utils.TarArchive.Extract(fs, outDir, null, null);
+                    string o = Path.Combine(outDir, "源目录");
+                    bool ok = n == 3
+                        && File.ReadAllText(Path.Combine(o, "中文文件.txt"), Encoding.UTF8) == "你好 tar"
+                        && Directory.Exists(Path.Combine(o, "空目录"))
+                        && new FileInfo(Path.Combine(o, "empty.dat")).Length == 0;
+                    byte[] back = File.ReadAllBytes(Path.Combine(Path.Combine(o, new string('a', 60)), Path.Combine(new string('b', 60), "long_name_file.bin")));
+                    ok = ok && back.Length == big.Length;
+                    for (int i = 0; ok && i < big.Length; i++) if (back[i] != big[i]) ok = false;
+                    Assert(ok, "TarArchive roundtrip (gzip=" + gz + ", 中文名 / GNU 长名 / 空文件)");
+                }
+                Assert(!GmTool.Core.Utils.TarArchive.WorthCompressing(GmTool.Core.Utils.TarArchive.Collect(new[] { Path.Combine(deep, "long_name_file.bin") })),
+                    "TarArchive.WorthCompressing: random data not worth gzip");
+            }
+            finally
+            {
+                try { Directory.Delete(root, true); } catch { }
+            }
         }
 
         private static void TestZipRoundTrip()
@@ -456,6 +500,7 @@ namespace GmTool.Tests
         {
             public bool TopMostState;
             public string PickOpenFile(string filter, string title) => "";
+            public string[] PickOpenFiles(string filter, string title) => new string[0];
             public string PickSaveFile(string filter, string defaultFileName, string title) => "";
             public string PickFolder(string description) => "";
             public bool GetTopMost() => TopMostState;

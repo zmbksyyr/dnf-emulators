@@ -51,6 +51,7 @@
     <Compile Include="Utils\ZlibHelper.cs" />
     <Compile Include="Utils\PngHelper.cs" />
     <Compile Include="Utils\ZipHelper.cs" />
+    <Compile Include="Utils\TarArchive.cs" />
     <Compile Include="Utils\DnfEncoding.cs" />
     <Compile Include="Utils\RsaHelper.cs" />
     <Compile Include="Utils\PerfTrace.cs" />
@@ -74,6 +75,7 @@
     <Compile Include="Services\MiscService.cs" />
     <Compile Include="Services\QuestService.cs" />
     <Compile Include="Services\ServerService.cs" />
+    <Compile Include="Services\ServerService.Files.cs" />
     <Compile Include="Services\IndexService.cs" />
     <Compile Include="Services\SearchService.cs" />
     <Compile Include="Services\CharBackupService.cs" />

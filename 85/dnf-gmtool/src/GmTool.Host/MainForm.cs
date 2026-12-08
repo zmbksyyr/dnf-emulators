@@ -446,6 +446,20 @@ namespace GmTool.Host
                 });
             }
 
+            public string[] PickOpenFiles(string filter, string title)
+            {
+                return RunOnUi(() =>
+                {
+                    using (var dlg = new OpenFileDialog())
+                    {
+                        dlg.Multiselect = true;
+                        dlg.Filter = string.IsNullOrEmpty(filter) ? "所有文件|*.*" : filter;
+                        dlg.Title = string.IsNullOrEmpty(title) ? "请选择文件" : title;
+                        return dlg.ShowDialog(_owner) == DialogResult.OK ? dlg.FileNames : new string[0];
+                    }
+                });
+            }
+
             public string PickSaveFile(string filter, string defaultFileName, string title)
             {
                 return RunOnUi(() =>
