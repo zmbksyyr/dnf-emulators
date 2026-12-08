@@ -274,8 +274,6 @@ internal static class ServerEventTests
         events.ConfigureBattlePass(now.AddDays(-1), now.AddDays(1), true);
         foreach (var definition in ServerEventService.Definitions)
         {
-            // 马战(2365)默认关闭：赛事需生产环境显式装配，不参与"全登记缺省开启"断言。
-            if (definition.Id == ServerEventService.JoustId) continue;
             var state = events.Read(definition.Id);
             That(state is { Active: true, Schedule.Revision: 0 }, "所有已登记活动缺省开启且只读不写库");
             var off = events.Override(definition.Id, false);

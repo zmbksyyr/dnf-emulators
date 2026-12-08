@@ -51,7 +51,6 @@ internal sealed partial class CharacterRepository
         new("character_luke_normal_drop_claims", "character_id", "character_id,account,day,source_monster_id,first_event_id,first_instance_id"),
         new("character_luke_normal_progress", "character_id", "character_id,account,day,progress"),
         new("character_permanent_stats", "character_id", "character_id,account,max_hp,max_mp,strength,vitality,intelligence,spirit,move_speed,all_element_resistance"),
-        new("character_joust", "character_id", "character_id,account,round,knight,amount,source_item_id,pending,last_bet_unix,winner,payout,settled_unix,knight_amounts"),
         new("character_prey_normal_progress", "character_id", "character_id,account,day,branch,progress"),
         new("character_pvp_daily_missions", "character_id", "character_id,account,service_day,state_json"),
         new("character_pvp_mission_facts", "character_id", "character_id,account,kind,job,parameter,instance_id"),

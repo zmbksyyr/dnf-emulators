@@ -46,7 +46,6 @@ internal sealed record Character(ushort Id, ushort Slot, string Name, long Revis
     public CharacterLearningState Learning { get; init; } = CharacterLearningState.Uninitialized;
     public DfoServer.Game.Pvp.PvpTrainingSkills? PvpTrainingSkills { get; init; }
     public PermanentStatBonuses PermanentStats { get; init; } = PermanentStatBonuses.Empty;
-    public DfoServer.Game.Joust.JoustCharacterState Joust { get; init; } = DfoServer.Game.Joust.JoustCharacterState.Empty;
     public InventorySnapshot Inventory { get; init; } = InventorySnapshot.Empty;
     public SkillSwitchInventoryState SkillSwitchInventory { get; init; } = SkillSwitchInventoryState.Empty;
     public DfoServer.Game.CollectBox.CollectBoxState CollectBox { get; init; } = DfoServer.Game.CollectBox.CollectBoxState.Empty;

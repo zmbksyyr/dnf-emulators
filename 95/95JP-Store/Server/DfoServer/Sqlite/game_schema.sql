@@ -119,31 +119,6 @@ CREATE TABLE character_permanent_stats(
   all_element_resistance INTEGER NOT NULL CHECK(all_element_resistance BETWEEN 0 AND 32767),
   FOREIGN KEY(character_id,account) REFERENCES characters(id,account)
 ) STRICT;
-CREATE TABLE character_joust(
-  character_id INTEGER PRIMARY KEY,
-  account TEXT NOT NULL,
-  round INTEGER NOT NULL CHECK(round BETWEEN 0 AND 65535),
-  knight INTEGER NOT NULL CHECK(knight BETWEEN 0 AND 255),
-  amount INTEGER NOT NULL CHECK(amount BETWEEN 0 AND 4294967295),
-  source_item_id INTEGER NOT NULL,
-  pending INTEGER NOT NULL CHECK(pending IN (0,1)),
-  last_bet_unix INTEGER NOT NULL,
-  winner INTEGER NOT NULL CHECK(winner BETWEEN 0 AND 255),
-  payout INTEGER NOT NULL CHECK(payout BETWEEN 0 AND 4294967295),
-  settled_unix INTEGER NOT NULL,
-  knight_amounts TEXT NOT NULL DEFAULT '{}',
-  FOREIGN KEY(character_id,account) REFERENCES characters(id,account)
-) STRICT;
-
-CREATE TABLE joust_rounds(
-  round INTEGER PRIMARY KEY,
-  champion INTEGER NOT NULL CHECK(champion BETWEEN 0 AND 255),
-  multiplier REAL NOT NULL,
-  settled_unix INTEGER NOT NULL,
-  winner_support INTEGER NOT NULL DEFAULT 0,
-  total_pool INTEGER NOT NULL DEFAULT 0
-) STRICT;
-
 CREATE TABLE character_assault_daily(
   character_id INTEGER PRIMARY KEY,
   account TEXT NOT NULL,

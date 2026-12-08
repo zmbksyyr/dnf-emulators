@@ -36,59 +36,28 @@ internal sealed class NpcShopCatalog
                 resolved = new[] { "itemshop/(r)" + path, "itemshop/(f)" + path }.FirstOrDefault(pvf.Contains)
                     ?? throw new InvalidDataException("PVF 商店文件缺失: " + path);
             string text = pvf.ReadText(resolved);
-            if (ParseShop(text) is not { } shop)
+            int npc = Integers(Section(text, "NPC")).FirstOrDefault(-1);
+            // 攻坚商店没有[NPC]声明，靠 [type] `[etc shop]` 与商人的[raid shop]角色位识别。
+            bool raid = npc < 0 && Regex.IsMatch(Section(text, "type"), @"`\[etc shop\]`", RegexOptions.IgnoreCase);
+            if (npc < 0 && !raid)
                 continue;
-            shops.Add(id, shop);
+            // 职业分页只是商品展示；递归收集各页，不能据此禁止跨职业购买。
+            string sell = string.Join("\n", Regex.Matches(text, @"\[sell info\](.*?)\[/sell info\]", RegexOptions.Singleline | RegexOptions.IgnoreCase)
+                .Select(match => match.Groups[1].Value));
+            var items = Regex.Matches(sell, @"\[item list\](.*?)\[/item list\]", RegexOptions.Singleline | RegexOptions.IgnoreCase)
+                .SelectMany(match => Integers(match.Groups[1].Value)).Where(item => item > 0)
+                .Concat(Integers(Section(text, "one a day item")).Where(item => item > 0)).ToFrozenSet();
+            shops.Add(id, new(npc, items) { Raid = raid });
         }
-        // 马战活动商店(2026-12 移植)：95 时代 itemshop.lst 已不再登记马战商家，
-        // 商店窗口由客户端按NPC角色位商店号打开（标准[etc]外观），商品由服务端按商店文件下发。
-        // 为避免改变既有商店目录（竞拍等字节断言依赖其形状），登记走独立只读表，不进 Shops。
-        if (pvf.Contains(MasangShopPath) && ParseShop(pvf.ReadText(MasangShopPath)) is { } masang)
-            EventShops = new Dictionary<int, NpcShop> { [MasangShopId] = masang }.ToFrozenDictionary();
         if (shops.Count == 0 || EquipmentSellRate < 0)
             throw new InvalidDataException("PVF 商店或售价表无效");
         Shops = shops.ToFrozenDictionary();
     }
 
-    // 商店编号=马战NPC角色位里 `[item shop]` 的引用值；文件内[NPC]段为归属商人。
-    public const int MasangShopId = 101262;
-    public const string MasangShopPath = "itemshop/chn_masang_shop_2017.shp";
-    // 活动商店（不进主目录）：打开商店时按编号解析，购买校验与库存在此表里查到即为有效。
-    public IReadOnlyDictionary<int, NpcShop> EventShops { get; } = FrozenDictionary<int, NpcShop>.Empty;
-
-    public bool TryGetEventShop(int shopId, out NpcShop shop)
-    {
-        if (EventShops.TryGetValue(shopId, out var found))
-        {
-            shop = found;
-            return true;
-        }
-        shop = null!;
-        return false;
-    }
-
-    static NpcShop? ParseShop(string text)
-    {
-        int npc = Integers(Section(text, "NPC")).FirstOrDefault(-1);
-        // 攻坚商店没有[NPC]声明，靠 [type] `[etc shop]` 与商人的[raid shop]角色位识别。
-        bool raid = npc < 0 && Regex.IsMatch(Section(text, "type"), @"`\[etc shop\]`", RegexOptions.IgnoreCase);
-        if (npc < 0 && !raid)
-            return null;
-        // 职业分页只是商品展示；递归收集各页，不能据此禁止跨职业购买。
-        string sell = string.Join("\n", Regex.Matches(text, @"\[sell info\](.*?)\[/sell info\]", RegexOptions.Singleline | RegexOptions.IgnoreCase)
-            .Select(match => match.Groups[1].Value));
-        var items = Regex.Matches(sell, @"\[item list\](.*?)\[/item list\]", RegexOptions.Singleline | RegexOptions.IgnoreCase)
-            .SelectMany(match => Integers(match.Groups[1].Value)).Where(item => item > 0)
-            .Concat(Integers(Section(text, "one a day item")).Where(item => item > 0)).ToFrozenSet();
-        return new(npc, items) { Raid = raid };
-    }
-
     // 交易窗口客户端固定发 ShopId=-1，此时只核对交易名册内的商人-商品对；普通商店仍校验 .shp。
     public bool Allows(int npcId, int shopId, int itemId) => shopId < 0
         ? Trading.TryGetValue(npcId, out var trading) && trading.ContainsKey(itemId)
-        : Shops.TryGetValue(shopId, out var shop)
-            ? shop.Items.Contains(itemId) && (shop.Raid || shop.NpcId == npcId)
-            : EventShops.TryGetValue(shopId, out var eventShop) && eventShop.Items.Contains(itemId) && eventShop.NpcId == npcId;
+        : Shops.TryGetValue(shopId, out var shop) && shop.Items.Contains(itemId) && (shop.Raid || shop.NpcId == npcId);
 
     // 交易名册覆盖买价，普通商店沿用模板价。名册只列材料兑换的商品没有金币买价，
     // 模板也没有[need material]时无价可付，必须拒绝，不能退化成免费购买。

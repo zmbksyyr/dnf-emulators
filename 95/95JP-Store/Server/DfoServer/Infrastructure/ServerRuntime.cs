@@ -252,7 +252,6 @@ internal static class ServerRuntime
         var questParameters = QuestRewardParameterCatalog.Load(pvf);
         var questConnections = QuestConnectionCatalog.Load(pvf);
         var imageCommunication = ImageCommunicationCatalog.Load(pvf, towns);
-        var joustCatalog = GameWorld.Joust.JoustCatalog.Load(pvf);
         // 公会参数（建会花费、仓库格数、等级经验曲线）：数值只从 PVF 读，业务层不写死常数。
         var guildParameters = new GameWorld.Guilds.GuildParameterCatalog(pvf);
         foreach (var repair in repository.RepairGuildLevels(guildParameters))
@@ -403,7 +402,7 @@ internal static class ServerRuntime
             ? new PromotionPageProjection(promotions!, promotionPageService) : null;
         var publicProfileStats = new Game.Characters.PublicProfileStatBonus(
             itemResources.RecoveryConsumables.VariousBuffs, itemResources.CharacterInvestmentMetadata.ReadPublicStatEffects);
-        var projection = new TownProjection(towns, stats, presence, itemResources.EpicPieces, mailboxProjection, settingsProjection, questProjection, learning, titleProjection, adventureProjection, clock, guildPermitDelivery, devil, collectBoxProjection, weaponSkinProjection, parties: parties, epicProduction: epicProductionProjection, dungeons: dungeonCatalog, marriage: marriageProjection, events: events, mileageShop: itemResources.CashShop.Mileage, promotionCatalog: promotionPageService is null ? null : promotions, promotionPages: promotionPageService, items: itemResources.Items, knightShields: knightShields, epicRoadAvailable: epicRoad2019Enabled, cashShop: itemResources.CashShop, publicProfileStats: publicProfileStats, log: log, joust: joustCatalog);
+        var projection = new TownProjection(towns, stats, presence, itemResources.EpicPieces, mailboxProjection, settingsProjection, questProjection, learning, titleProjection, adventureProjection, clock, guildPermitDelivery, devil, collectBoxProjection, weaponSkinProjection, parties: parties, epicProduction: epicProductionProjection, dungeons: dungeonCatalog, marriage: marriageProjection, events: events, mileageShop: itemResources.CashShop.Mileage, promotionCatalog: promotionPageService is null ? null : promotions, promotionPages: promotionPageService, items: itemResources.Items, knightShields: knightShields, epicRoadAvailable: epicRoad2019Enabled, cashShop: itemResources.CashShop, publicProfileStats: publicProfileStats, log: log);
         var creatures = new Game.Creatures.CreatureService(itemResources.Creatures, clock, towns, itemResources.Items);
         var creatureProjection = new CreatureProjection(creatures, presence, questProjection);
         var inventoryProjection = new InventoryProjection(stats, projection, itemResources.EpicPieces, creatureProjection, weaponSkinProjection);
@@ -1210,7 +1209,6 @@ internal static class ServerRuntime
         if (weeklyAttendance is not null) new WeeklyAttendanceHandler().Register(commands);
         new Strongway2019EventHandler(strongwayEvent).Register(commands);
         if (monsterMockBattle is not null) new MonsterMockBattleHandler(log).Register(commands);
-        if (joustCatalog is not null) new JoustHandler(joustCatalog, itemResources.Items, mailbox, log, clock).Register(commands);
         commands.Seal();
         log.Write("startup", new { Stage = "Command registration", State = "complete", Commands = commands.Count });
         var login = new LoginHandler(options, owners, accounts, channels, log);

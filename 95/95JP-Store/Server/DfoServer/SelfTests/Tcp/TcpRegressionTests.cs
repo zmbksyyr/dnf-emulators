@@ -725,7 +725,6 @@ internal static class TcpRegressionTests
         ("settings-storage", (_, _, _) => { ClientSettingsStoreTests.Run(); return Task.CompletedTask; }),
         ("epic-wish-storage", (_, _, _) => { EpicWishTests.RunCore(); return Task.CompletedTask; }),
         ("epic-wish", EpicWishTcpTests.RunAsync),
-        ("joust", JoustTcpTests.RunAsync),
         ("cera-package", CeraPackageTcpTests.RunAsync),
         ("premium-contract", PremiumContractTcpTests.RunAsync),
         ("premium-login", PremiumContractTcpTests.RunLoginBannersAsync),
