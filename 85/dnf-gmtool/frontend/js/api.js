@@ -113,7 +113,7 @@ window.gmApi = {
     if (name === "get_db_form") {
       // 浏览器预览兜底：没有 pywebview 就没有后端，给一个可自由编辑的表单。
       return {
-        host: window.localStorage.getItem("gmPreviewHost") || "127.0.0.19.153",
+        host: window.localStorage.getItem("gmPreviewHost") || "127.0.0.1",
         port: Number(window.localStorage.getItem("gmPreviewPort") || 3306),
         user: window.localStorage.getItem("gmPreviewUser") || "game",
         password: "",
