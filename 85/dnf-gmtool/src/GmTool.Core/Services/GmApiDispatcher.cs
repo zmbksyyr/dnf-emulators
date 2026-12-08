@@ -122,7 +122,7 @@ namespace GmTool.Core.Services
                 case "get_app_info":
                     return new Dictionary<string, object>
                     {
-                        { "name", "定制工具" },
+                        { "name", "老唐GMTool" },
                         { "author", "很大丶1184582324" },
                         { "version", ReadVersion() },
                         { "db_connected", Db.IsConnected },
@@ -486,6 +486,17 @@ namespace GmTool.Core.Services
                 }
 
 
+
+                case "launcher_list_pvf":
+                    return Launcher.ListPvf(ArgStr(args, 0));
+
+                case "launcher_pick_pvf_dir":
+                {
+                    string d = PickFolderSafe("选择放 PVF 的目录（里面的 .pvf 都会列出来选，复制到客户端时一律改名 Script.pvf）");
+                    return string.IsNullOrEmpty(d)
+                        ? new Dictionary<string, object> { { "cancelled", true }, { "path", "" } }
+                        : new Dictionary<string, object> { { "cancelled", false }, { "path", d } };
+                }
 
                 case "launcher_pick_config_dir":
                 {

@@ -100,7 +100,7 @@ window.gmApi = {
     if (name === "ping") return { pong: true };
     if (name === "get_app_info") {
       return {
-        name: "定制工具",
+        name: "老唐GMTool",
         author: "很大丶1184582324",
         version: "20260914",
         db_connected: false,

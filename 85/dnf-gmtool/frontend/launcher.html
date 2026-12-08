@@ -50,6 +50,23 @@
         <input class="ipt" v-model="form.client_dir" @blur="save">
         <button class="btn sm" type="button" @click="pickDir">浏览</button>
       </div>
+      <div class="lbl-line" title="目录里的 .pvf 都列在下拉里，默认 Script.pvf；不管选的叫什么，复制到客户端都改名 Script.pvf">PVF 目录（复制后改名 Script.pvf）：</div>
+      <div class="dir">
+        <input class="ipt" :value="form.pvf_dir" placeholder="放 PVF 的目录" @change="onPvfDirChange">
+        <button class="btn sm" type="button" @click="pickPvfDir">浏览</button>
+      </div>
+      <div class="dir">
+        <select class="ipt" :value="form.pvf_source_path" :title="form.pvf_source_path" @change="onPvfPick($event.target.value)">
+          <option value="" v-if="!form.pvf_source_path">{{ pvfHint }}</option>
+          <option v-if="pvfOptions.missing" :value="pvfOptions.missing">（已不存在）{{ pvfBaseName(pvfOptions.missing) }}</option>
+          <optgroup label="当前目录" v-if="pvfOptions.inDir.length">
+            <option v-for="o in pvfOptions.inDir" :key="o.path" :value="o.path">{{ o.label }}</option>
+          </optgroup>
+          <optgroup label="历史选择" v-if="pvfOptions.history.length">
+            <option v-for="o in pvfOptions.history" :key="o.path" :value="o.path">{{ o.label }}</option>
+          </optgroup>
+        </select>
+      </div>
       <div class="opts">
         <label><input type="checkbox" v-model="form.remember_password" @change="save"> 记住密码</label>
       </div>
@@ -79,6 +96,7 @@
 
   <script src="assets/vendor/vue.global.prod.js"></script>
   <script src="js/api.js"></script>
+  <script src="js/pvf-pick.js"></script>
   <script src="js/launcher.js"></script>
 </body>
 </html>

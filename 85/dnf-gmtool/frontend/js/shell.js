@@ -18,6 +18,8 @@
         connId: "",
         connecting: false,
         expanded: false,
+        // 打码：IP / 端口 / 用户 / 密码全部显示成圆点（截图、录屏时用）；默认明文。记在本机 localStorage
+        mask: (function () { try { return localStorage.getItem("gm-conn-mask") === "1"; } catch (_e) { return false; } })(),
       };
     },
     computed: {
@@ -37,6 +39,9 @@
       },
     },
     watch: {
+      mask(val) {
+        try { localStorage.setItem("gm-conn-mask", val ? "1" : "0"); } catch (_e) { /* 无痕环境 */ }
+      },
       "info.db_connected"(val) {
         if (val) {
           this.expanded = false;
@@ -128,10 +133,10 @@
       <div class="cb-row">
         <template v-if="compact">
           <span class="dot on"></span>
-          <span class="cb-summary" :title="form.user + '@' + form.host + ':' + form.port">
-            <b v-if="currentConnName">{{ currentConnName }}</b>
-            <span>{{ form.host }}:{{ form.port }}</span>
-            <span class="cb-dim">{{ form.user }}</span>
+          <span class="cb-summary" :title="mask ? '' : (form.user + '@' + form.host + ':' + form.port)">
+            <b v-if="currentConnName && !mask">{{ currentConnName }}</b>
+            <span>{{ mask ? '******' : (form.host + ':' + form.port) }}</span>
+            <span class="cb-dim">{{ mask ? '***' : form.user }}</span>
           </span>
           <button class="tbtn" type="button" @click="expanded = true">切换</button>
           <button class="tbtn" type="button" @click="disconnect(false)">断开</button>
@@ -139,18 +144,19 @@
         <template v-else>
           <select class="cin cb-hist" v-model="connId" @change="pickConn">
             <option value="">历史连接</option>
-            <option v-for="c in connections" :key="c.id" :value="c.id">{{ (c.name ? c.name + '  ' : '') + c.host + ':' + (c.port || 3306) }}</option>
+            <option v-for="(c, ci) in connections" :key="c.id" :value="c.id">{{ mask ? ('连接 ' + (ci + 1)) : ((c.name ? c.name + '  ' : '') + c.host + ':' + (c.port || 3306)) }}</option>
           </select>
-          <input class="cin" style="width:120px" v-model="form.host" @keydown.enter="connect" placeholder="IP">
-          <input class="cin" style="width:52px" v-model="form.port" @keydown.enter="connect" placeholder="端口">
-          <input class="cin" style="width:76px" v-model="form.user" @keydown.enter="connect" placeholder="用户">
-          <input class="cin" style="width:92px" type="password" v-model="form.password" @keydown.enter="connect" placeholder="密码">
+          <input class="cin" style="width:120px" :type="mask ? 'password' : 'text'" v-model="form.host" @keydown.enter="connect" placeholder="IP">
+          <input class="cin" style="width:52px" :type="mask ? 'password' : 'text'" v-model="form.port" @keydown.enter="connect" placeholder="端口">
+          <input class="cin" style="width:76px" :type="mask ? 'password' : 'text'" v-model="form.user" @keydown.enter="connect" placeholder="用户">
+          <input class="cin" style="width:92px" :type="mask ? 'password' : 'text'" v-model="form.password" @keydown.enter="connect" placeholder="密码">
           <label class="cb-chk"><input type="checkbox" v-model="form.remember">记住</label>
           <label class="cb-chk"><input type="checkbox" v-model="form.auto_login" @change="toggleAutoLogin">自动</label>
           <button class="cbtn primary" type="button" :disabled="connecting" @click="connect">{{ connecting ? '连接中' : '连接' }}</button>
           <button v-if="connected" class="tbtn" type="button" @click="disconnect(false)">断开</button>
           <button v-if="connected" class="tbtn" type="button" @click="expanded = false">收起</button>
         </template>
+        <label class="cb-chk" title="勾上后 IP、端口、账号、密码全部打码（截图 / 录屏时用）"><input type="checkbox" v-model="mask">打码</label>
         <button class="tbtn" type="button" @click="$emit('open', 'login')">连接管理</button>
 
         <span class="cb-spacer"></span>

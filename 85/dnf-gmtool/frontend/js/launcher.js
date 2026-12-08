@@ -14,6 +14,7 @@
   var timer = null;
 
   var vmRoot = Vue.createApp({
+    mixins: [window.GmPvfPick],
     data: function () {
       return {
         view: "login", // login | set | key
@@ -24,6 +25,10 @@
         form: {
           server_address: "",
           client_dir: "",
+          pvf_dir: "",
+          pvf_source_path: "",
+          pvf_history: [],
+          pvf_dir_history: [],
           account: "",
           password: "",
           remember_password: true,
@@ -47,6 +52,9 @@
       if (window.gmOn) window.gmOn("launcher", function () { self.load(); });
     },
     methods: {
+      pvfSay: function (text, isErr) {
+        this.say(text, isErr);
+      },
       say: function (text, isErr) {
         var self = this;
         this.msg = text || "";

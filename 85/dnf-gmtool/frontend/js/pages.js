@@ -204,10 +204,8 @@
         if (!row || this.sending) return;
         const payload = this.quickPayload(row, num);
         const label = (row.name || row.id) + " x" + num;
-        if (target === "online") {
-          const ok = await U.confirm(label + "  发给全部在线角色", "在线发放", "warning");
-          if (!ok) return;
-        } else if (!U.requireChar(this.current)) {
+        // 发给在线角色不再弹确认（本工具基本是单机调试用，直接发）
+        if (target !== "online" && !U.requireChar(this.current)) {
           return;
         }
         this.sending = true;
@@ -472,8 +470,6 @@
         if (this.sending) return;
         const payload = this.buildDlgPayload();
         if (this.sendDlg.targetMode === "online") {
-          const ok = await U.confirm("将把此邮件发放给全部在线角色，确定？", "确认群发在线", "warning");
-          if (!ok) return;
           this.sending = true;
           try {
             const data = await window.gmApi.call("send_mail_online", payload);
@@ -4537,7 +4533,7 @@
         <div class="about-hero">
           <div class="about-badge">GM</div>
           <div class="about-hero-text">
-            <h1>{{ info.name || '定制工具' }}</h1>
+            <h1>{{ info.name || '老唐GMTool' }}</h1>
             <p>定制版 DNF GM 运维工作台（Miniblink + .NET Framework 3.5 重构版），完整保留全套业务能力，绿色免安装、无需 Python 或 WebView2 运行时，原生兼容 Windows 7+。</p>
           </div>
         </div>
@@ -4546,7 +4542,7 @@
           <section class="about-card">
             <h3>系统与架构规格</h3>
             <div class="about-kv">
-              <div class="about-kv-row"><span>工具名称</span><b>{{ info.name || '定制工具' }}</b></div>
+              <div class="about-kv-row"><span>工具名称</span><b>{{ info.name || '老唐GMTool' }}</b></div>
               <div class="about-kv-row"><span>核心版本</span><b>{{ info.version || 'NET 3.5' }}</b></div>
               <div class="about-kv-row"><span>作者署名</span><b>{{ info.author || '很大丶1184582324' }}</b></div>
               <div class="about-kv-row"><span>前端框架</span><b>Vue 3 + 自带轻量组件（免构建）</b></div>

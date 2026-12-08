@@ -7,6 +7,6 @@ namespace GmTool.Core.Utils
     /// </summary>
     public static class AppVersion
     {
-        public const string Value = "20261208_1";
+        public const string Value = "20261208_2";
     }
 }

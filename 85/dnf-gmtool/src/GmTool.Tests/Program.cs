@@ -563,6 +563,29 @@ namespace GmTool.Tests
                     var third = (Dictionary<string, object>)disp.Dispatch("launcher_copy_pvf", new JArray(new JObject()));
                     Assert(StringHelper.AsBool(third["copied"]) && File.ReadAllText(dstPvf) == "PVF_TEST_CONTENT_67890",
                         "launcher_copy_pvf overwrites when content differs");
+
+                    // PVF 目录：列出所有 .pvf，默认 Script.pvf；选 111.pvf 复制过去也叫 Script.pvf；历史记录
+                    string pvfDir = Path.Combine(tmpRoot, "pvfs");
+                    Directory.CreateDirectory(pvfDir);
+                    File.WriteAllText(Path.Combine(pvfDir, "Script.pvf"), "DIR_SCRIPT");
+                    File.WriteAllText(Path.Combine(pvfDir, "111.pvf"), "DIR_111");
+                    File.WriteAllText(Path.Combine(pvfDir, "note.txt"), "x");
+                    disp.Dispatch("launcher_save_settings", new JArray(new JObject { { "pvf_dir", pvfDir }, { "pvf_source_path", "" } }));
+                    var list = (Dictionary<string, object>)disp.Dispatch("launcher_list_pvf", new JArray(pvfDir));
+                    var files = (System.Collections.IList)list["files"];
+                    Assert(files.Count == 2 && StringHelper.AsText(list["selected"]).EndsWith("Script.pvf"), "launcher_list_pvf lists .pvf only, defaults to Script.pvf");
+                    var cDef = (Dictionary<string, object>)disp.Dispatch("launcher_copy_pvf", new JArray(new JObject()));
+                    Assert(File.ReadAllText(dstPvf) == "DIR_SCRIPT", "copy with only pvf_dir uses its Script.pvf");
+                    string p111 = Path.Combine(pvfDir, "111.pvf");
+                    disp.Dispatch("launcher_save_settings", new JArray(new JObject { { "pvf_dir", pvfDir }, { "pvf_source_path", p111 } }));
+                    var c111 = (Dictionary<string, object>)disp.Dispatch("launcher_copy_pvf", new JArray(new JObject()));
+                    Assert(File.ReadAllText(dstPvf) == "DIR_111" && !File.Exists(Path.Combine(clientDir, "111.pvf")), "selected 111.pvf is copied as client Script.pvf");
+                    var hist = (System.Collections.IList)((Dictionary<string, object>)disp.Dispatch("launcher_get_settings", new JArray()))["pvf_history"];
+                    Assert(hist.Count >= 2 && StringHelper.AsText(hist[0]) == p111, "pvf_history keeps recent picks, newest first");
+                    File.Delete(p111);
+                    bool threw = false;
+                    try { disp.Dispatch("launcher_copy_pvf", new JArray(new JObject())); } catch (Exception) { threw = true; }
+                    Assert(threw && File.ReadAllText(dstPvf) == "DIR_111", "missing selected PVF errors instead of silently copying another");
                 }
             }
             finally

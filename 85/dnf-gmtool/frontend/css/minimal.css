@@ -754,11 +754,64 @@ body,.shell,.shell *,.dlg,.dlg *,.acct-ctx,.acct-ctx *,.fw,.fw * {
 .lp-checks { display: flex; flex-wrap: wrap; padding: 2px 0 4px 72px; }
 .lp-checks .check { margin-right: 14px; }
 .lp-acts { display: flex; justify-content: flex-end; }
+/* 登录器页：左栏设置卡片，右边「复制的 PVF」文件表（最近目录 + 翻页） */
+/* 两个分区：上「登录器设置」，下「PVF 管理」 */
+.page-launcher { padding: 10px; box-sizing: border-box; }
+.lp-zone { flex: 0 0 auto; display: flex; flex-direction: column; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 6px; }
+.lp-zone + .lp-zone { margin-top: 10px; }
+.lp-zone-pvf { flex: 1 1 0; min-height: 0; overflow: hidden; }
+.lp-zone-pvf > .ops-split { border-top: 1px solid var(--border-subtle); }
+.lp-zone-head { flex: 0 0 auto; display: flex; align-items: center; padding: 7px 12px; border-bottom: 1px solid var(--border-subtle); }
+.lp-zone-pvf > .lp-zone-head { border-bottom: 0; }
+.lp-zone-head > .btn { margin-left: 6px; }
+.lp-zone-title { font-size: 13px; font-weight: 700; color: var(--text-1); white-space: nowrap; }
+.lp-zone-sub { margin-left: 14px; min-width: 0; font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lp-zone-sub b { color: var(--ok-text); }
+.lp-zone-sub.warn b { color: var(--warn-text); }
+.lp-zone-body { padding: 8px 12px 4px; }
+.lp-line { display: flex; align-items: center; margin-bottom: 7px; font-size: 12px; }
+.lp-line > * + * { margin-left: 6px; }
+.lp-line .check { white-space: nowrap; margin-right: 10px; }
+.lp-lbl { flex: 0 0 72px; color: var(--text-2); white-space: nowrap; }
+.lp-lbl.lp-lbl-s { flex: 0 0 auto; margin-left: 14px; }
+.lp-grow { flex: 1 1 0; min-width: 200px; height: 26px; }
+.lp-in-addr { width: 160px; height: 26px; }
+.lp-in-acc { width: 130px; height: 26px; }
+.lp-login-btn { min-width: 88px; }
+.lp-side { flex: 0 0 300px; }
+.lp-dir-box { flex: 0 0 auto; padding: 8px 10px; border-bottom: 1px solid var(--border-subtle); }
+.lp-dir-input { display: block; width: 100%; box-sizing: border-box; resize: none; font-size: 12px; line-height: 1.5; word-break: break-all; }
+.lp-hist { flex: 1 1 0; min-height: 0; overflow-y: auto; padding: 4px 0; }
+.lp-hist-item { padding: 6px 12px; cursor: pointer; border-left: 2px solid transparent; }
+.lp-hist-item:hover { background: var(--bg-hover); }
+.lp-hist-item.on { background: var(--bg-selected); border-left-color: var(--accent); }
+.lp-hist-name { font-size: 12.5px; color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lp-hist-item.on .lp-hist-name { color: var(--accent-text); font-weight: 600; }
+.lp-hist-path { font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+.lp-hist-empty { padding: 12px; font-size: 12px; color: var(--text-3); }
+.lp-dlg-checks { display: flex; flex-wrap: wrap; padding: 4px 0 0 72px; }
+.lp-dlg-checks .check { margin-right: 14px; font-size: 12px; }
+.lp-pvf-table th.sortable { cursor: pointer; }
+.lp-pvf-table th.sortable:hover { color: var(--accent-text); }
+.lp-pvf-search { width: 150px; height: 24px; }
+.lp-pvf-table tbody tr { cursor: default; }
+.lp-pvf-table td.lp-fname { text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lp-pvf-table td.num { text-align: right; }
+.lp-tag { margin-left: 6px; padding: 0 5px; border: 1px solid var(--border); border-radius: 3px; font-size: 11px; color: var(--text-3); }
+.lp-pvf-table tr.lp-empty-row td { color: var(--text-3); text-align: center; cursor: default; }
+.lp-pvf-foot { flex: 0 0 auto; display: flex; align-items: center; padding: 5px 10px; border-top: 1px solid var(--border-subtle); font-size: 12px; color: var(--text-2); }
+.lp-pvf-foot > * + * { margin-left: 6px; }
+.lp-foot-tip { color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lp-pvf-table td.lp-op { text-align: center; }
+.lp-pvf-table td.lp-op .btn { height: 20px; line-height: 18px; padding: 0 12px; }
+.lp-using { display: inline-block; padding: 0 8px; line-height: 18px; border-radius: 3px; font-size: 11.5px; color: var(--ok-text); background: var(--ok-soft); border: 1px solid var(--ok); }
+.lp-pvf-table tr.picked td { font-weight: 600; }
+.lp-pvf-table tr.picked td:first-child { box-shadow: inset 3px 0 0 var(--ok); }
 .lp-acts .btn { min-width: 80px; }
 .lp-keys-toggle { margin: -4px 0 6px; }
 .lp-link { padding: 0; border: 0; background: none; color: var(--text-2); font-size: 11px; opacity: 0.5; cursor: pointer; }
 .lp-link:hover { opacity: 1; color: var(--accent); }
-.lp-keys { width: 730px; }
+.lp-keys { width: auto; }
 .lp-keys textarea { display: block; width: 100%; height: 110px; margin-top: 6px; resize: vertical; font: 11px Consolas, monospace; box-sizing: border-box; }
 
 /* =====================================================================

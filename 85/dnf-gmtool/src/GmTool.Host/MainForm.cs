@@ -17,7 +17,7 @@ namespace GmTool.Host
 
         public MainForm()
         {
-            Text = "定制工具 v" + GmTool.Core.Utils.AppVersion.Value;
+            Text = "老唐GMTool v" + GmTool.Core.Utils.AppVersion.Value;
             // 默认 4:3 标准尺寸 1200×900（放不下就按工作区等比缩），之后记住用户上次关闭时的位置大小
             var wa = Screen.PrimaryScreen != null ? Screen.PrimaryScreen.WorkingArea : new Rectangle(0, 0, 1600, 900);
             int initW = 1200, initH = 900;

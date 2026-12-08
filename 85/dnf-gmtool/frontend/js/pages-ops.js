@@ -18,26 +18,107 @@
   /** 登录器配置页：和悬浮登录器共用同一份配置（state.launcher），任一边保存另一边自动刷新。 */
   window.PageLauncher = {
     name: "page-launcher",
+    mixins: [window.GmPvfPick],
     props: ["info", "current", "launcher", "syncSeq"],
     emits: ["launcher-changed", "save-launcher", "reload-launcher"],
     data() {
       return {
         busy: false,
-        showKeys: false,
+        regDlg: false,
+        keyDlg: false,
         reg: { account: "", password: "" },
+        pvfKeyword: "",
+        pvfPage: 1,
+        pvfPageSize: 20,
+        pvfSort: "name", // name / size / mtime（后两个从大到新）
+        pvfCursor: "", // 单击只是选中这一行，点「使用」才真正设为复制源（防误触）
       };
     },
     computed: {
       form() {
         return this.launcher || {};
       },
+      pvfFiltered() {
+        const k = String(this.pvfKeyword || "").trim().toLowerCase();
+        const list = k ? this.pvfFiles.filter((f) => f.name.toLowerCase().indexOf(k) >= 0) : this.pvfFiles.slice();
+        const by = this.pvfSort;
+        if (by === "size") list.sort((a, b) => b.size - a.size);
+        else if (by === "mtime") list.sort((a, b) => (a.mtime < b.mtime ? 1 : a.mtime > b.mtime ? -1 : 0));
+        return list;
+      },
+      pvfPageCount() {
+        return Math.max(1, Math.ceil(this.pvfFiltered.length / this.pvfPageSize));
+      },
+      pvfPageStart() {
+        return (Math.min(this.pvfPage, this.pvfPageCount) - 1) * this.pvfPageSize;
+      },
+      pvfPageRows() {
+        return this.pvfFiltered.slice(this.pvfPageStart, this.pvfPageStart + this.pvfPageSize);
+      },
+      pickedName() {
+        return this.form.pvf_source_path ? this.pvfBaseName(this.form.pvf_source_path) : "";
+      },
+      pickedOutside() {
+        const cur = this.form.pvf_source_path;
+        return !!cur && !this.pvfFiles.some((f) => this.pvfSame(f.path, cur));
+      },
+    },
+    watch: {
+      pvfKeyword() {
+        this.pvfPage = 1;
+      },
+      pvfSort() {
+        this.pvfPage = 1;
+      },
     },
     mounted() {
       this.$emit("reload-launcher");
+      const wrap = this.$refs.pvfWrap;
+      if (wrap) {
+        this._fit = U.watchFitRows(wrap, (n) => this.onFitRows(n));
+        this._unwheel = U.wheelPager(wrap, (d) => this.stepPvfPage(d));
+      }
+    },
+    beforeUnmount() {
+      if (this._fit) this._fit.stop();
+      if (this._unwheel) this._unwheel();
     },
     methods: {
+      formatSize: U.formatSize,
       save() {
         this.$emit("save-launcher", true);
+      },
+      pvfSay(text, isErr) {
+        U.toast(isErr ? "error" : "success", text);
+      },
+      onFitRows(n) {
+        const start = this.pvfPageStart;
+        this.pvfPageSize = n;
+        this.pvfPage = Math.floor(start / n) + 1;
+      },
+      stepPvfPage(d) {
+        const next = Math.max(1, Math.min(this.pvfPageCount, this.pvfPage + d));
+        if (next !== this.pvfPage) this.pvfPage = next;
+      },
+      /** 目录列表刷新后翻到选中文件那一页。 */
+      onPvfListLoaded() {
+        const cur = this.form.pvf_source_path;
+        const idx = this.pvfFiltered.findIndex((f) => this.pvfSame(f.path, cur));
+        this.pvfPage = idx >= 0 ? Math.floor(idx / this.pvfPageSize) + 1 : 1;
+      },
+      isCursor(f) {
+        return this.pvfSame(f.path, this.pvfCursor);
+      },
+      usePvf(f) {
+        if (!f || this.isPicked(f)) return;
+        this.pvfCursor = f.path;
+        this.onPvfPick(f.path);
+      },
+      isPicked(f) {
+        return this.pvfSame(f.path, this.form.pvf_source_path);
+      },
+      isScript(f) {
+        return f.name.toLowerCase() === "script.pvf";
       },
       payload(extra) {
         const p = Object.assign({}, this.form, { _from: window.__MB_PREFIX__ || "mb_" }, extra || {});
@@ -73,6 +154,7 @@
           this.form.password = pwd;
           this.reg = { account: "", password: "" };
           U.toast("success", (data && data.message) || "注册成功");
+          this.regDlg = false;
           this.save();
         });
       },
@@ -82,6 +164,9 @@
           const data = await window.gmApi.call("launcher_copy_pvf", { client_dir: this.form.client_dir });
           U.toast("success", (data && data.message) || "完成");
         });
+      },
+      openClientDir() {
+        if (this.form.client_dir) window.gmApi.call("open_path", this.form.client_dir).catch(() => {});
       },
       async pickDir() {
         try {
@@ -106,44 +191,148 @@
       },
     },
     template: `
-      <div class="ops-workspace page-launcher lp">
-        <div class="lp-grid">
-          <section class="lp-box">
-            <div class="lp-head"><span>登录</span><button class="btn" type="button" @click="$root.openLauncher">悬浮窗</button></div>
-            <label class="lp-row"><span>服务器地址</span><input v-model="form.server_address" @blur="save"></label>
-            <label class="lp-row"><span>账号</span><input v-model="form.account" @blur="save" @keydown.enter="login"></label>
-            <label class="lp-row"><span>密码</span><input type="password" v-model="form.password" @blur="save" @keydown.enter="login"></label>
-            <div class="lp-checks">
-              <label class="check"><input type="checkbox" v-model="form.kill_dnf" @change="save"> 结束游戏</label>
-              <label class="check"><input type="checkbox" v-model="form.copy_pvf" @change="save"> 自动复制</label>
-              <label class="check"><input type="checkbox" v-model="form.remember_password" @change="save"> 记住密码</label>
-            </div>
-            <div class="lp-acts"><button class="btn primary" type="button" :disabled="busy" @click="login">登陆</button></div>
-          </section>
-
-          <section class="lp-box">
-            <div class="lp-head"><span>客户端</span></div>
-            <div class="lp-row">
-              <span>客户端目录</span>
-              <input v-model="form.client_dir" @blur="save">
+      <div class="ops-workspace page-launcher">
+        <section class="lp-zone">
+          <div class="lp-zone-head">
+            <span class="lp-zone-title">登录器设置</span>
+            <span class="spacer"></span>
+            <button class="btn" type="button" @click="regDlg = true">注册账号</button>
+            <button class="btn" type="button" @click="keyDlg = true">密钥</button>
+            <button class="btn" type="button" @click="$root.openLauncher">悬浮窗</button>
+          </div>
+          <div class="lp-zone-body">
+            <div class="lp-line">
+              <span class="lp-lbl">客户端目录</span>
+              <input class="lp-grow" v-model="form.client_dir" :title="form.client_dir" placeholder="DNF.exe 所在目录" @blur="save">
               <button class="btn" type="button" @click="pickDir">浏览</button>
+              <button class="btn" type="button" :disabled="!form.client_dir" @click="openClientDir">打开目录</button>
             </div>
-            <div class="lp-acts"><button class="btn" type="button" :disabled="busy" @click="copyPvf">复制PVF</button></div>
+            <div class="lp-line">
+              <span class="lp-lbl">服务器地址</span>
+              <input class="lp-in-addr" v-model="form.server_address" @blur="save">
+              <span class="lp-lbl lp-lbl-s">账号</span>
+              <input class="lp-in-acc" v-model="form.account" @blur="save" @keydown.enter="login">
+              <span class="lp-lbl lp-lbl-s">密码</span>
+              <input class="lp-in-acc" type="password" v-model="form.password" @blur="save" @keydown.enter="login">
+            </div>
+            <div class="lp-line">
+              <span class="lp-lbl"></span>
+              <label class="check"><input type="checkbox" v-model="form.kill_dnf" @change="save"> 结束游戏</label>
+              <label class="check" title="每次登录前把「使用中」的 PVF 复制到客户端（改名 Script.pvf）"><input type="checkbox" v-model="form.copy_pvf" @change="save"> 登录前自动复制 PVF</label>
+              <label class="check"><input type="checkbox" v-model="form.remember_password" @change="save"> 记住密码</label>
+              <span class="spacer"></span>
+              <button class="btn" type="button" :disabled="busy" title="把「使用中」的 PVF 复制到客户端目录，改名 Script.pvf" @click="copyPvf">复制PVF</button>
+              <button class="btn primary lp-login-btn" type="button" :disabled="busy" @click="login">登 陆</button>
+            </div>
+          </div>
+        </section>
 
-            <div class="lp-head lp-sub"><span>注册</span></div>
-            <label class="lp-row"><span>账号</span><input v-model="reg.account"></label>
-            <label class="lp-row"><span>密码</span><input type="password" v-model="reg.password" @keydown.enter="register"></label>
-            <div class="lp-checks">
-              <label class="check"><input type="checkbox" v-model="form.give_cera" @change="save"> 点券</label>
-              <label class="check"><input type="checkbox" v-model="form.give_cera_point" @change="save"> 代币</label>
-              <label class="check"><input type="checkbox" v-model="form.give_avatar_coin" @change="save"> 时装币</label>
+        <section class="lp-zone lp-zone-pvf">
+          <div class="lp-zone-head">
+            <span class="lp-zone-title">PVF 管理</span>
+            <span class="lp-zone-sub" :class="{ warn: !pickedName }" :title="form.pvf_source_path">
+              使用中：<b>{{ pickedName || '未选择（用工具当前加载的 PVF）' }}</b><template v-if="pickedOutside">（在其它目录）</template>　复制到客户端时改名 Script.pvf
+            </span>
+          </div>
+        <div class="ops-split">
+          <div class="ops-pane side lp-side">
+            <div class="pane-head cb-pane-head">
+              <span>PVF 目录</span>
+              <span class="spacer"></span>
+              <button class="btn mini-btn" type="button" @click="pickPvfDir">选择</button>
+              <button class="btn mini-btn" type="button" :disabled="!form.pvf_dir" @click="openPvfDir">打开</button>
             </div>
-            <div class="lp-acts"><button class="btn" type="button" :disabled="busy" @click="register">注册</button></div>
-          </section>
+            <div class="lp-dir-box">
+              <textarea class="lp-dir-input" rows="2" spellcheck="false" :value="form.pvf_dir" :title="form.pvf_dir" placeholder="放 PVF 的目录（可粘贴路径后回车）" @change="onPvfDirChange" @keydown.enter.prevent="$event.target.blur()"></textarea>
+            </div>
+            <div class="pane-head cb-pane-head lp-hist-head">
+              <span>历史路径</span>
+              <span class="cb-count" v-if="pvfDirs.length">{{ pvfDirs.length }} 个</span>
+            </div>
+            <div class="lp-hist">
+              <div
+                v-for="d in pvfDirs"
+                :key="d"
+                class="lp-hist-item"
+                :class="{ on: pvfSame(d, form.pvf_dir) }"
+                :title="d"
+                @click="setPvfDir(d)"
+              >
+                <div class="lp-hist-name">{{ pvfBaseName(d) || d }}</div>
+                <div class="lp-hist-path">{{ d }}</div>
+              </div>
+              <div v-if="!pvfDirs.length" class="lp-hist-empty">选过的目录会记在这里，点一下切换</div>
+            </div>
+          </div>
+
+          <div class="ops-pane wide lp-pvf">
+            <div class="pane-head cb-pane-head">
+              <span>PVF 文件</span>
+              <span class="cb-count" v-if="pvfFiles.length">共 {{ pvfFiles.length }} 个{{ pvfKeyword ? '，筛出 ' + pvfFiltered.length + ' 个' : '' }}</span>
+              <span class="spacer"></span>
+              <input class="lp-pvf-search" v-model="pvfKeyword" placeholder="筛选文件名">
+              <button class="btn mini-btn" type="button" @click="loadPvfList">刷新</button>
+            </div>
+            <div class="ops-table mt-wrap lp-pvf-table" ref="pvfWrap">
+              <table class="mt">
+                <colgroup><col style="width:52px"><col><col style="width:90px"><col style="width:140px"><col style="width:84px"></colgroup>
+                <thead><tr>
+                  <th class="no"></th>
+                  <th class="sortable" title="按文件名排序" @click="pvfSort = 'name'">文件名{{ pvfSort === 'name' ? ' ▲' : '' }}</th>
+                  <th class="sortable" title="按大小排序（大的在前）" @click="pvfSort = 'size'">大小{{ pvfSort === 'size' ? ' ▼' : '' }}</th>
+                  <th class="sortable" title="按修改时间排序（新的在前）" @click="pvfSort = 'mtime'">修改时间{{ pvfSort === 'mtime' ? ' ▼' : '' }}</th>
+                  <th>操作</th>
+                </tr></thead>
+                <tbody>
+                  <tr v-for="(f, i) in pvfPageRows" :key="f.path" :class="{ on: isCursor(f), picked: isPicked(f) }" :title="f.path" @click="pvfCursor = f.path">
+                    <td class="no">{{ pvfPageStart + i + 1 }}</td>
+                    <td class="lp-fname">
+                      <span>{{ f.name }}</span>
+                      <span v-if="isScript(f)" class="lp-tag">默认名</span>
+                    </td>
+                    <td class="num">{{ formatSize(f.size) }}</td>
+                    <td>{{ f.mtime }}</td>
+                    <td class="lp-op">
+                      <span v-if="isPicked(f)" class="lp-using">使用中</span>
+                      <button v-else class="btn mini-btn" type="button" @click.stop="usePvf(f)">使用</button>
+                    </td>
+                  </tr>
+                  <tr v-if="!pvfFiltered.length" class="lp-empty-row">
+                    <td colspan="5">{{ pvfKeyword ? '没有匹配的文件' : (pvfErr || (form.pvf_dir ? '这个目录里没有 .pvf 文件' : '先在左边选一个放 PVF 的目录')) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="lp-pvf-foot">
+              <span class="lp-foot-tip">单击行只是选中，点「使用」才设为复制源</span>
+              <span class="spacer"></span>
+              <template v-if="pvfPageCount > 1">
+                <button class="tbtn" type="button" :disabled="pvfPage <= 1" @click="stepPvfPage(-1)">上一页</button>
+                <span class="bp-stat">{{ Math.min(pvfPage, pvfPageCount) }} / {{ pvfPageCount }}</span>
+                <button class="tbtn" type="button" :disabled="pvfPage >= pvfPageCount" @click="stepPvfPage(1)">下一页</button>
+              </template>
+            </div>
+          </div>
         </div>
+        </section>
 
-        <div class="lp-keys-toggle"><button class="lp-link" type="button" @click="showKeys = !showKeys">密钥</button></div>
-        <section class="lp-box lp-keys" v-if="showKeys">
+        <gm-dialog v-model="regDlg" title="注册账号" width="380px">
+          <div class="dlg-form">
+            <label><span>账号</span><input v-model="reg.account"></label>
+            <label><span>密码</span><input type="password" v-model="reg.password" @keydown.enter="register"></label>
+          </div>
+          <div class="lp-dlg-checks">
+            <label class="check"><input type="checkbox" v-model="form.give_cera" @change="save"> 送点券</label>
+            <label class="check"><input type="checkbox" v-model="form.give_cera_point" @change="save"> 送代币</label>
+            <label class="check"><input type="checkbox" v-model="form.give_avatar_coin" @change="save"> 送时装币</label>
+          </div>
+          <template #footer>
+            <button class="btn" type="button" @click="regDlg = false">取消</button>
+            <button class="btn primary" type="button" :disabled="busy" @click="register">注册</button>
+          </template>
+        </gm-dialog>
+
+        <gm-dialog v-model="keyDlg" title="登录密钥" width="720px">
           <div class="lp-row">
             <select v-model="form.token_mode" @change="save">
               <option value="public">公钥</option>
@@ -152,9 +341,14 @@
             <input v-model="form.fixed_token" placeholder="固定Token" @blur="save">
             <button class="btn" type="button" @click="importDir">导入目录</button>
           </div>
-          <textarea v-model="form.public_key" spellcheck="false" placeholder="公钥" @blur="save"></textarea>
-          <textarea v-model="form.private_key" spellcheck="false" placeholder="私钥" @blur="save"></textarea>
-        </section>
+          <div class="lp-keys">
+            <textarea v-model="form.public_key" spellcheck="false" placeholder="公钥" @blur="save"></textarea>
+            <textarea v-model="form.private_key" spellcheck="false" placeholder="私钥" @blur="save"></textarea>
+          </div>
+          <template #footer>
+            <button class="btn primary" type="button" @click="keyDlg = false">关闭</button>
+          </template>
+        </gm-dialog>
       </div>
     `,
   };

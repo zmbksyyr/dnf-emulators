@@ -321,7 +321,7 @@ namespace GmTool.Host.Miniblink
         private void OnAlertBox(IntPtr webView, IntPtr param, IntPtr msgStr)
         {
             string msg = WkeApi.PtrToUtf8(WkeApi.wkeGetString(msgStr));
-            MessageBox.Show(this, msg, "定制工具", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, msg, "老唐GMTool", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private bool OnConfirmBox(IntPtr webView, IntPtr param, IntPtr msgStr)

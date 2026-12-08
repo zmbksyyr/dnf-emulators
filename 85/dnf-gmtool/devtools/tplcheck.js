@@ -25,7 +25,7 @@ const win = { document, localStorage: storage, sessionStorage: storage, navigato
   matchMedia() { return { matches: false, addListener() {} }; }, open() {}, Promise, Map, Set, JSON, Math, Date };
 win.window = win; win.self = win; win.globalThis = win;
 const ctx = vm.createContext(win);
-const order = ["assets/vendor/vue.global.prod.js", "js/polyfill.js", "js/ui.js", "js/api.js", "js/util.js", "js/menu.js", "js/pages.js", "js/pages-ops.js", "js/pages-server.js", "js/shell.js"];
+const order = ["assets/vendor/vue.global.prod.js", "js/polyfill.js", "js/ui.js", "js/api.js", "js/util.js", "js/menu.js", "js/pvf-pick.js", "js/pages.js", "js/pages-ops.js", "js/pages-server.js", "js/shell.js"];
 for (const f of order) {
   const p = path.join(root, f);
   if (!fs.existsSync(p)) continue;

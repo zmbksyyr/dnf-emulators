@@ -61,7 +61,7 @@ namespace GmTool.Core.Services
                 { "connected", IsConnected },
                 { "connections", _config.GetDbConnections() },
                 { "servers", new object[0] },
-                { "title", "定制工具" },
+                { "title", "老唐GMTool" },
                 { "author", "很大丶1184582324" }
             };
         }

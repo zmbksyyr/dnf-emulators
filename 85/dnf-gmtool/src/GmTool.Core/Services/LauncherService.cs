@@ -60,6 +60,9 @@ namespace GmTool.Core.Services
                 { "client_dir", clientDir },
                 { "client_path", clientPathRaw },
                 { "pvf_source_path", StringHelper.AsText(raw["pvf_source_path"], "") },
+                { "pvf_dir", PvfDirOf(raw) },
+                { "pvf_history", PvfHistory(raw) },
+                { "pvf_dir_history", PvfDirHistory(raw) },
                 { "account", StringHelper.AsText(raw["account"], "") },
                 { "password", StringHelper.AsBool(raw["remember_password"]) ? StringHelper.AsText(raw["password"], "") : "" },
                 { "uid", StringHelper.AsText(raw["uid"], "") },
@@ -85,13 +88,21 @@ namespace GmTool.Core.Services
             bool rememberPwd = payload["remember_password"] == null || StringHelper.AsBool(payload["remember_password"]);
             string[] copyKeys =
             {
-                "server_address", "client_path", "pvf_source_path", "account", "uid", "fixed_token",
+                "server_address", "client_path", "pvf_source_path", "pvf_dir", "account", "uid", "fixed_token",
                 "token_mode", "public_key", "private_key", "config_dir"
             };
+            string oldPvf = StringHelper.AsText(cfg["pvf_source_path"], "");
+            string oldDir = StringHelper.AsText(cfg["pvf_dir"], "");
             foreach (string k in copyKeys)
             {
                 if (payload[k] != null) cfg[k] = StringHelper.AsText(payload[k], "");
             }
+            string newPvf = StringHelper.AsText(cfg["pvf_source_path"], "").Trim();
+            if (newPvf != "" && !string.Equals(newPvf, oldPvf, StringComparison.OrdinalIgnoreCase))
+                PushPvfHistory(cfg, newPvf);
+            string newDir = StringHelper.AsText(cfg["pvf_dir"], "").Trim();
+            if (newDir != "" && !string.Equals(newDir, oldDir, StringComparison.OrdinalIgnoreCase))
+                PushPathList(cfg, "pvf_dir_history", newDir);
             if (payload["client_dir"] != null)
             {
                 string dir = StringHelper.AsText(payload["client_dir"], "").Trim().Trim('"');
@@ -183,6 +194,8 @@ namespace GmTool.Core.Services
                             if (File.Exists(pvfCandidate))
                             {
                                 cfg["pvf_source_path"] = pvfCandidate;
+                                cfg["pvf_dir"] = Path.GetDirectoryName(pvfCandidate) ?? "";
+                                PushPvfHistory(cfg, pvfCandidate);
                                 cfg["copy_pvf"] = true;
                             }
                         }
@@ -209,7 +222,11 @@ namespace GmTool.Core.Services
                         if (key.Contains("client") && File.Exists(val))
                             cfg["client_path"] = val;
                         else if (key.Contains("pvf") && File.Exists(val))
+                        {
                             cfg["pvf_source_path"] = val;
+                            cfg["pvf_dir"] = Path.GetDirectoryName(val) ?? "";
+                            PushPvfHistory(cfg, val);
+                        }
                     }
                 }
                 catch { }
@@ -260,15 +277,162 @@ namespace GmTool.Core.Services
             return exe;
         }
 
-        /// <summary>复制用的 PVF：优先工具当前加载的 PVF，其次登录器里单独设置过的。</summary>
+        /// <summary>
+        /// 复制用的源 PVF：登录器里选中的文件（文件名随意，复制过去一律叫 Script.pvf）
+        /// → 选的目录里的 Script.pvf → 老配置兼容：工具当前加载的 PVF。
+        /// </summary>
         private string EffectivePvfSource()
         {
-            string p = _config.GetString("PVF_PATH", "").Trim();
-            if (!string.IsNullOrEmpty(p) && File.Exists(p)) return p;
-            var raw = _config.RawConfig["launcher"] as JObject;
-            p = raw != null ? StringHelper.AsText(raw["pvf_source_path"], "").Trim() : "";
-            if (!string.IsNullOrEmpty(p) && File.Exists(p)) return p;
-            throw new FileNotFoundException("工具还没有加载 PVF");
+            var raw = _config.RawConfig["launcher"] as JObject ?? new JObject();
+            string p = StringHelper.AsText(raw["pvf_source_path"], "").Trim();
+            if (p != "")
+            {
+                if (File.Exists(p)) return p;
+                throw new FileNotFoundException("选中的 PVF 不存在了：" + p + "，请在登录器里重新选择");
+            }
+            string dir = PvfDirOf(raw);
+            if (dir != "")
+            {
+                string def = FindScriptPvf(dir);
+                if (def != "") return def;
+                throw new FileNotFoundException("PVF 目录里还没选要复制的 PVF：" + dir);
+            }
+            string loaded = _config.GetString("PVF_PATH", "").Trim();
+            if (loaded != "" && File.Exists(loaded)) return loaded;
+            throw new FileNotFoundException("还没选要复制的 PVF：在登录器「PVF 目录」里选一个");
+        }
+
+        /// <summary>PVF 目录：设置过就用设置的，否则用选中文件所在目录。</summary>
+        private static string PvfDirOf(JObject raw)
+        {
+            if (raw == null) return "";
+            string d = StringHelper.AsText(raw["pvf_dir"], "").Trim().Trim('"');
+            if (d != "") return d;
+            string p = StringHelper.AsText(raw["pvf_source_path"], "").Trim();
+            if (p == "") return "";
+            try { return Path.GetDirectoryName(p) ?? ""; } catch { return ""; }
+        }
+
+        private static string FindScriptPvf(string dir)
+        {
+            try
+            {
+                if (!Directory.Exists(dir)) return "";
+                foreach (string f in Directory.GetFiles(dir, "*.pvf"))
+                    if (string.Equals(Path.GetFileName(f), "Script.pvf", StringComparison.OrdinalIgnoreCase)) return f;
+            }
+            catch { }
+            return "";
+        }
+
+        private const int PvfHistoryMax = 10;
+
+        /// <summary>历史选择（最近在前，已不存在的文件不返回）。</summary>
+        private static List<string> PvfHistory(JObject raw)
+        {
+            var list = new List<string>();
+            var arr = raw != null ? raw["pvf_history"] as JArray : null;
+            if (arr == null) return list;
+            foreach (JToken t in arr)
+            {
+                string p = StringHelper.AsText(t, "").Trim();
+                if (p != "" && File.Exists(p) && !list.Exists(x => string.Equals(x, p, StringComparison.OrdinalIgnoreCase))) list.Add(p);
+            }
+            return list;
+        }
+
+        /// <summary>最近用过的 PVF 目录（最近在前；没单独记过时从历史文件推出来；已不存在的不返回）。</summary>
+        private static List<string> PvfDirHistory(JObject raw)
+        {
+            var list = new List<string>();
+            var src = new List<string> { PvfDirOf(raw) }; // 当前目录也算一个
+            var arr = raw != null ? raw["pvf_dir_history"] as JArray : null;
+            if (arr != null) foreach (JToken t in arr) src.Add(StringHelper.AsText(t, ""));
+            foreach (string f in PvfHistory(raw)) { try { src.Add(Path.GetDirectoryName(f) ?? ""); } catch { } }
+            foreach (string raw0 in src)
+            {
+                string d = (raw0 ?? "").Trim();
+                if (d == "" || list.Count >= PvfHistoryMax) continue;
+                if (list.Exists(x => string.Equals(x, d, StringComparison.OrdinalIgnoreCase))) continue;
+                try { if (!Directory.Exists(d)) continue; } catch { continue; }
+                list.Add(d);
+            }
+            return list;
+        }
+
+        private static void PushPvfHistory(JObject cfg, string path)
+        {
+            PushPathList(cfg, "pvf_history", path);
+            try { PushPathList(cfg, "pvf_dir_history", Path.GetDirectoryName(path) ?? ""); } catch { }
+        }
+
+        private static void PushPathList(JObject cfg, string key, string path)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            var old = cfg[key] as JArray ?? new JArray();
+            var arr = new JArray(path);
+            foreach (JToken t in old)
+            {
+                string p = StringHelper.AsText(t, "");
+                if (p == "" || string.Equals(p, path, StringComparison.OrdinalIgnoreCase)) continue;
+                if (arr.Count >= PvfHistoryMax) break;
+                arr.Add(p);
+            }
+            cfg[key] = arr;
+        }
+
+        /// <summary>
+        /// 列出目录里的 .pvf 给用户选。selected：当前选中的（在这个目录里）→ Script.pvf → 最新修改的。
+        /// </summary>
+        public Dictionary<string, object> ListPvf(string dir)
+        {
+            var raw = _config.RawConfig["launcher"] as JObject ?? new JObject();
+            string d = (dir ?? "").Trim().Trim('"');
+            if (d == "") d = PvfDirOf(raw);
+            var files = new List<Dictionary<string, object>>();
+            string selected = "";
+            string err = "";
+            if (d != "")
+            {
+                try
+                {
+                    if (!Directory.Exists(d)) err = "目录不存在";
+                    else
+                    {
+                        var infos = new List<FileInfo>();
+                        foreach (string f in Directory.GetFiles(d, "*.pvf")) infos.Add(new FileInfo(f));
+                        infos.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+                        string cur = StringHelper.AsText(raw["pvf_source_path"], "").Trim();
+                        DateTime newest = DateTime.MinValue;
+                        string newestPath = "";
+                        foreach (var fi in infos)
+                        {
+                            files.Add(new Dictionary<string, object>
+                            {
+                                { "name", fi.Name },
+                                { "path", fi.FullName },
+                                { "size", fi.Length },
+                                { "mtime", fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm") },
+                            });
+                            if (string.Equals(fi.FullName, cur, StringComparison.OrdinalIgnoreCase)) selected = fi.FullName;
+                            if (fi.LastWriteTimeUtc > newest) { newest = fi.LastWriteTimeUtc; newestPath = fi.FullName; }
+                        }
+                        if (selected == "") selected = FindScriptPvf(d);
+                        if (selected == "") selected = newestPath;
+                        if (infos.Count == 0) err = "目录里没有 .pvf 文件";
+                    }
+                }
+                catch (Exception ex) { err = ex.Message; }
+            }
+            return new Dictionary<string, object>
+            {
+                { "dir", d },
+                { "files", files },
+                { "selected", selected },
+                { "history", PvfHistory(raw) },
+                { "dir_history", PvfDirHistory(raw) },
+                { "error", err },
+            };
         }
 
         public Dictionary<string, object> CopyPvfToClient(JObject payload = null)

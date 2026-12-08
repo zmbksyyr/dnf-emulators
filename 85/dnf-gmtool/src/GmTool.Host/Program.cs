@@ -22,7 +22,7 @@ namespace GmTool.Host
             Application.ThreadException += (s, e) =>
             {
                 LogService.Append("UI未处理异常: " + e.Exception.Message, "error", "UI");
-                MessageBox.Show("发生异常:\n" + e.Exception.Message, "定制工具 错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("发生异常:\n" + e.Exception.Message, "老唐GMTool 错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
             };
 
             string nodeDll = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "node.dll");
