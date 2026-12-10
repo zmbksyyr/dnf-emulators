@@ -27,6 +27,7 @@ public final class CombatService {
         RoomMonster monster = s.room().kill(req.monsterSeqId());
         if (monster == null) {
             reportUnknownMonster(s, req);
+            confirmUnknownDeath(s, req.monsterSeqId());
             return;
         }
         checkKillReport(s, req);
@@ -147,6 +148,21 @@ public final class CombatService {
         s.hack().count(HackType.KILL_MONSTER_UNKNOWN_ID, 0, req.monsterSeqId(),
                 "连续 " + MonsterKillWindow.UNKNOWN_ID_STREAK
                         + " 次上报房间里没有的怪，最后一只报的是 #" + req.monsterSeqId());
+    }
+
+    /**
+     * 服务端房间名单里没有的怪（怪物召唤出来的、换房 / 通关后才报死的）也回一条空掉落的 NOTI 38。
+     * 客户端报了 CMD 42 就一直等这条死亡确认，收不到怪就留成白色尸体。不给经验、不掉东西。
+     * 已经确认过死亡的怪（重复上报）不再回。
+     */
+    private static void confirmUnknownDeath(GameSession s, int seqId) {
+        if (!ServerConfig.DIE_MONSTER_REPLY || !s.inDungeon() || s.room().wasKilled(seqId)) {
+            return;
+        }
+        byte[] body = Noti38Body.withDrops(seqId, List.of()).toBytes();
+        for (GameSession member : partyMembers(s)) {
+            member.sendNow(Noti38Body.PACKET_ID, body);
+        }
     }
 
     private static final int HIT_COUNT_LIMIT = 1500;

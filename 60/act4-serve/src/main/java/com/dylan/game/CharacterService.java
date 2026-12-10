@@ -61,13 +61,18 @@ public final class CharacterService {
         }
     }
 
-    public static boolean kickDuplicateLogin(GameSession s) {
+    /**
+     * 同一账号还有一条连接在册（多半是网络中断后没断干净的旧连接）：给旧连接发重复登录并断开，
+     * 返回旧连接。新连接要等旧连接存完盘、从名单里注销（{@link #previousGone}）再继续登录，
+     * 否则直接回 0x12，玩家重进频道时被拒、选不到角色。
+     */
+    public static GameSession kickDuplicateLogin(GameSession s) {
         if (s.account() == null) {
-            return false;
+            return null;
         }
         GameSession previous = SessionRegistry.findByAccountId(s.account().mId(), s);
         if (previous == null) {
-            return false;
+            return null;
         }
 
         previous.run(() -> {
@@ -77,9 +82,16 @@ public final class CharacterService {
                 previous.fail("同一个账号在别处登录（照官方的断连信号）");
             }
         });
+        return previous;
+    }
 
+    /** 旧连接的断线清理（存盘 → SessionRegistry.leave）做完了没有。 */
+    public static boolean previousGone(GameSession previous) {
+        return !SessionRegistry.all().contains(previous);
+    }
+
+    public static void rejectDuplicateLogin(GameSession s) {
         s.replyNow(Cmd1ReplyBody.PACKET_ID, Cmd1ReplyBody.rejected(ERROR_DUPLICATE_LOGIN));
-        return true;
     }
 
     public static final int ERROR_DUPLICATE_LOGIN = 0x12;
@@ -465,6 +477,7 @@ public final class CharacterService {
         A4WorldEntry.afterEnterWorld(s);
         FriendService.onEnterWorld(s);
         PvpLobby.onEnterWorld(s);
+        PartyInviteService.onEnterWorld(s);
         s.flush();
     }
 

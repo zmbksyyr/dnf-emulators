@@ -138,6 +138,11 @@ public final class IncreaseStatusService {
         }
         int itemId = (int) item.itemId();
 
+        if (GrowScrollService.isScroll(itemId)) {
+            Outcome refused = GrowScrollService.use(session, itemId);
+            return refused != null ? refused : silent("秘籍转职完成（台服成功不回 REPLY 32）");
+        }
+
         if (com.dylan.net.ServerConfig.A4 && itemId == A4_FATIGUE_POTION) {
             return a4FatiguePotion(slot, itemId);
         }

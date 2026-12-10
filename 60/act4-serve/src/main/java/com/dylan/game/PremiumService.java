@@ -298,6 +298,14 @@ public final class PremiumService {
         return isAffected(PREMIUM_BLACK_DIAMOND);
     }
 
+    /** 黑钻仍按生效计算，但到期时间已过（有期限的会员重读后会变成 ENDED）。 */
+    public boolean blackDiamondLapsed(long now) {
+        Row row = rows.get(PREMIUM_BLACK_DIAMOND);
+        var entry = entryOf(PREMIUM_BLACK_DIAMOND);
+        return row != null && row.state() == State.ACTIVE && entry != null && entry.termDays() != 0
+                && row.end() > 0 && row.end() <= now;
+    }
+
     public static int nameBadgeFor(boolean blackDiamond, int override) {
         if (override >= 0) {
             return override;

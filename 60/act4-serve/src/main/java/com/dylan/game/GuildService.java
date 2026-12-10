@@ -249,15 +249,158 @@ public final class GuildService {
             notice = java.util.Arrays.copyOf(notice, 0xFF);
         }
         int members = db(s).members(g.id()).size();
-        return new PacketWriter(40 + n.length + notice.length)
+        PacketWriter w = new PacketWriter(40 + n.length + notice.length)
                 .u32(n.length).bytes(n)
                 .u8(0).u8(Math.max(0, g.level() - 1)).u8(0).u16(members)
                 .u8(0).u32(0).u8(0)
-                .u32(Math.max(0, g.exp())).u16(0)
-                .u8(0)
-                .u32(notice.length).bytes(notice)
+                .u32(Math.max(0, g.exp())).u16(skillPoints(s, g));
+        // 0042BD7F：u8 条数 + n×(u32 技能号, u8 等级) = 公会已学的公会技能
+        java.util.SortedMap<Integer, Integer> skills = db(s).skills(g.id());
+        w.u8(skills.size());
+        skills.forEach((id, lv) -> w.u32(id).u8(lv));
+        return w.u32(notice.length).bytes(notice)
                 .u32(0)
                 .toArray();
+    }
+
+    private static final int MAX_LIST_MEMBERS = 0xFF;
+
+    // ---- 公会技能（CMD 31 技能号 200..211） ----
+    /** A4 客户端 REPLY 31 槽 0xFF 时把公会技能 200..211 放进槽 204..215（dword_CD78C8 → dword_CD7898）。 */
+    static final int GUILD_SKILL_SLOT_BASE = 204;
+    static final int GUILD_SKILL_FIRST = 200;
+    /** 经验加成的公会技能（台服 gainGuildSkillExp 固定查 0xC9）。 */
+    static final int GUILD_SKILL_EXPERIENCE = 0xC9;
+
+    private static com.dylan.pvf.script.SkillScript guildSkillScript(GameSession s, int skillId) {
+        var scripts = s.scripts();
+        var row = s.character();
+        if (scripts == null || scripts.skills() == null || row == null) {
+            return null;
+        }
+        return scripts.skills().skill(row.job(), skillId).orElse(null);
+    }
+
+    /**
+     * 公会可用的公会技能点（NOTI 70 exp 后面的 u16，客户端存在公会管理器 +0x58）。
+     * 台服 CGuild::GuildLevelUp 每升一级 GuildSkillPointUp(1)，BuyGuildSkill 扣 [purchase gsp]。
+     * 这里按「(公会等级 - 1) - 已学各级花掉的点数」算，结果相同。
+     */
+    static int skillPoints(GameSession s, GuildStore.Guild g) {
+        int spent = 0;
+        for (var e : db(s).skills(g.id()).entrySet()) {
+            var skill = guildSkillScript(s, e.getKey());
+            for (int lv = 1; lv <= e.getValue(); lv++) {
+                spent += skill == null ? 1 : Math.max(0, skill.guildPointForLevel(lv));
+            }
+        }
+        return Math.max(0, Math.min(0xFFFF, g.level() - 1 - spent));
+    }
+
+    /** 公会技能等级（没公会 / 没学返回 0）。 */
+    public static int skillLevel(GameSession s, int skillId) {
+        Optional<GuildStore.Guild> g = guildOf(s);
+        return g.isEmpty() ? 0 : db(s).skills(g.get().id()).getOrDefault(skillId, 0);
+    }
+
+    /**
+     * NOTI 19 里的公会技能条目：槽 204 + (技能号 - 200)、技能号、等级（台服 send_skill_info 在角色技能后面追加
+     * 公会的 m_skills）。客户端 NOTI 19（004237D0）按技能号找技能对象写等级。
+     */
+    public static List<com.dylan.protocol.body.Noti19SkillInfoBody.Skill> skillInfoEntries(GameSession s) {
+        Optional<GuildStore.Guild> g = guildOf(s);
+        if (g.isEmpty()) {
+            return List.of();
+        }
+        List<com.dylan.protocol.body.Noti19SkillInfoBody.Skill> out = new java.util.ArrayList<>();
+        db(s).skills(g.get().id()).forEach((id, lv) -> out.add(new com.dylan.protocol.body.Noti19SkillInfoBody.Skill(
+                GUILD_SKILL_SLOT_BASE + id - GUILD_SKILL_FIRST, id, lv)));
+        return out;
+    }
+
+    /** 公会技能经验加成 = 台服 CUser::gainGuildSkillExp：经验 × ExperienceUp 当前等级的 [level info] ÷ 100。 */
+    public static int experienceBonus(GameSession s, int exp) {
+        if (exp <= 0 || !s.hasCharacter() || s.store() == null) {
+            return 0;
+        }
+        int lv = skillLevel(s, GUILD_SKILL_EXPERIENCE);
+        var skill = lv <= 0 ? null : guildSkillScript(s, GUILD_SKILL_EXPERIENCE);
+        return skill == null ? 0 : (int) ((long) exp * skill.levelInfo(lv, 0) / 100);
+    }
+
+    /** 重发 NOTI 19（角色技能 + 公会技能）。进出公会、公会技能升级后用。 */
+    static void resendSkills(GameSession o) {
+        if (o == null || !o.isActive() || !o.hasCharacter()) {
+            return;
+        }
+        o.send(com.dylan.protocol.body.Noti19SkillInfoBody.PACKET_ID, o.skills().skillInfo().toBytes());
+    }
+
+    /**
+     * CMD 31 学公会技能 = 台服 CUser::master_new_skill 公会分支 → SkillSlot::master_new_guild_skill：
+     * 会长 / 副会长才处理（别人台服直接不回）；满级回 0x12，公会技能点不够 0x16，金币不够 0x5b，
+     * 公会等级不够 0x5c。公会等级门槛 = [required level] + (目标级 - 1) × [required level range]，
+     * 和客户端技能窗口 sub_892F80 / sub_532190 一样拿公会等级比。
+     * 金币：台服扣公会资金，A4 没有公会资金，客户端（sub_892F80）比的是自己身上的金币，所以扣学的人的金币。
+     * 成功：REPLY 31（槽 0xFF）→ 扣金币刷新背包 → 在线会员重发 NOTI 70（技能点 / 技能表）和 NOTI 19（技能等级）。
+     */
+    public static void learnSkill(GameSession s, int skillId) {
+        Optional<GuildStore.Guild> g = guildOf(s);
+        if (g.isEmpty()) {
+            return;
+        }
+        int grade = clientGrade(s, g.get());
+        if (grade != 1 && grade != 2) {
+            return;
+        }
+        var skill = guildSkillScript(s, skillId);
+        if (skill == null) {
+            s.reply(com.dylan.protocol.body.Cmd31ReplyBody.PACKET_ID,
+                    com.dylan.protocol.body.Cmd31ReplyBody.rejected(0x15));
+            return;
+        }
+        int current = db(s).skills(g.get().id()).getOrDefault(skillId, 0);
+        int target = current + 1;
+        int packed = Math.max(0, s.character().growType());
+        int max = skill.maxLevelFor(StatService.firstGrow(packed), StatService.secondGrow(packed));
+        int error = 0;
+        int gold = skill.goldForLevel(target);
+        int point = skill.guildPointForLevel(target);
+        if (max < target) {
+            error = 0x12;
+        } else if (gold < 0 || s.inventory().money() < gold) {
+            error = 0x5b;
+        } else if (point < 0 || skillPoints(s, g.get()) < point) {
+            error = 0x16;
+        } else if (g.get().level() < skill.requiredLevelFor(target)) {
+            error = 0x5c;
+        }
+        if (error != 0) {
+            System.out.println("[公会] " + s.characName() + " 学公会技能 #" + skillId + " 到 " + target
+                    + " 级失败，错误 0x" + Integer.toHexString(error) + "（公会 " + g.get().level() + " 级，技能点 "
+                    + skillPoints(s, g.get()) + "，金币 " + s.inventory().money() + "）");
+            s.reply(com.dylan.protocol.body.Cmd31ReplyBody.PACKET_ID,
+                    com.dylan.protocol.body.Cmd31ReplyBody.rejected(error));
+            return;
+        }
+        s.inventory().setMoney(s.inventory().money() - gold);
+        s.inventory().save();
+        db(s).setSkill(g.get().id(), skillId, target);
+        s.reply(com.dylan.protocol.body.Cmd31ReplyBody.PACKET_ID,
+                com.dylan.protocol.body.Cmd31ReplyBody.accepted(s.skills().remainSp(),
+                        com.dylan.protocol.body.Cmd31ReplyBody.SLOT_GUILD_SKILL, skillId, target));
+        s.inventory().sendItemList(ItemListType.LIST_MAIN, "学公会技能扣金币");
+        System.out.println("[公会] " + s.characName() + " 给公会 " + g.get().name() + " 学了公会技能 #" + skillId
+                + " 到 " + target + " 级，扣 " + gold + " 金币、" + point + " 点公会技能点");
+        GuildStore.Guild now = db(s).guildOf(s.characNo()).orElse(g.get());
+        for (GameSession o : online(g.get().id(), s)) {
+            o.send(70, noti70(o, now));
+            if (o != s) {
+                resendSkills(o);
+            }
+            o.flush();
+        }
+        s.flush();
     }
 
     // ---- CMD 70 / 150 公会信息 ----
@@ -276,6 +419,13 @@ public final class GuildService {
         // 包体都是空的。所以 CMD 70 只回在线成员，CMD 150 回全部。以前两个都回全部 → 勾不勾一样。
         List<GuildStore.Member> members = cmd == 150 ? all
                 : all.stream().filter(m -> SessionRegistry.findByName(m.name()) != null).toList();
+        // 本包成员数是 u8：超过 255 人时在线的排前面，只发前 255 个（总人数 u16 照实填）
+        if (members.size() > MAX_LIST_MEMBERS) {
+            members = members.stream()
+                    .sorted(java.util.Comparator.comparingInt(
+                            (GuildStore.Member m) -> SessionRegistry.findByName(m.name()) != null ? 0 : 1))
+                    .limit(MAX_LIST_MEMBERS).toList();
+        }
         byte[] name = g.get().name().getBytes(PacketWriter.DEFAULT_CHARSET);
         PacketWriter w = new PacketWriter(16 + name.length + members.size() * 30);
         // REPLY 70（00418796）：u8 1, u32 公会号, str 名, u32 0, u16 会员总数, u8 本包成员数, n × 成员
@@ -284,7 +434,9 @@ public final class GuildService {
             byte[] mn = m.name().getBytes(PacketWriter.DEFAULT_CHARSET);
             GameSession on = SessionRegistry.findByName(m.name());
             boolean online = on != null;
-            // 成员：str 名, str 空, u16 等级, u8 职业, u8 转职, u8 频道(ff = 不在线), u8 0, u8 0, u8 职位, u32 角色号
+            // 成员：str 名, str 空, u16 等级, u8 职业, u8 转职, u8 频道(ff = 不在线), u8 0, u8 0, u8 职位, u32 离线秒数
+            // 最后的 u32 经 sub_9B3420 → sub_9B2B30 第 14 参存成员 +0xD0（009B2BE5）。列表（0x8D8AC0）对不在线的人：
+            // 不到 86400 显示「N小时之前」（N = 秒 / 3600 + 1，文字 169），不到 365 天「N天之前」（170），再久文字 171。
             // 第 4 个字节客户端 004189B9 存到成员 +0x30，0xFF 存成 -1 = 不在线（和好友名单的频道字节一样），
             // 列表里"在线 / N小时之前"按它画。官方实抓里只有看的人自己在线，所以看起来像"是不是自己"；
             // 以前照那个填，别的在线会员全显示成离线（B 服截图：已连接 2 人，列表只有自己在线）。
@@ -294,7 +446,7 @@ public final class GuildService {
             // 不同屏的在线会员 +0x38 为空，客户端本身就画灰色、靠"在线"文字区分。
             w.u32(mn.length).bytes(mn).u32(0).u16(m.level()).u8(m.job()).u8(m.growType())
                     .u8(online ? FriendService.channelOf(on) : 0xFF).u8(0).u8(0)
-                    .u8(listGrade(g.get(), m)).u32(m.characNo());
+                    .u8(listGrade(g.get(), m)).u32(online ? 0 : (int) Math.min(m.offlineSeconds(), 0x7FFF_FFFFL));
         }
         s.reply(cmd, w.toArray());
     }
@@ -396,6 +548,7 @@ public final class GuildService {
             // 第二段是名字（格式串第一个 %s），第一段是公会名。
             s.reply(164, secedeOk(1, s.characName(), g.get().name()));
             CharacterService.resendOwnCharacterInfo(s, "退出公会");
+            resendSkills(s);
             for (GameSession o : online(g.get().id(), s)) {
                 if (o != s) {
                     ChatService.system(o, s.characName() + " 离开了公会");
@@ -404,9 +557,21 @@ public final class GuildService {
             s.flush();
             return;
         }
+        // 台服 Dispatcher_RequestGuildSecede：带名字时会长、副会长才能踢，否则回 0x24（客户端提示 0x19C5）。
+        // 副会长只能踢普通成员。
+        boolean subMaster = !master && clientGrade(s, g.get()) == 2;
+        if (!master && !subMaster) {
+            s.reply(164, fail(E_INVITE_NO_RIGHT));
+            return;
+        }
         GuildStore.Member victim = db(s).members(g.get().id()).stream()
                 .filter(m -> m.name().equals(target)).findFirst().orElse(null);
-        if (!master || victim == null || victim.characNo() == s.characNo()) {
+        if (victim != null && !master
+                && (victim.characNo() == g.get().master() || listGrade(g.get(), victim) != 0)) {
+            s.reply(164, fail(E_INVITE_NO_RIGHT));
+            return;
+        }
+        if (victim == null || victim.characNo() == s.characNo()) {
             // 0x57 的提示是「会长不能退」。名字不在会里不要用这个码。
             // 错误码 0：减 3 之后 00419075 的无符号比较落在表外，客户端丢掉、不读穿。
             s.reply(164, fail(0));
@@ -419,6 +584,7 @@ public final class GuildService {
         GameSession v = SessionRegistry.findByName(target);
         if (v != null) {
             CharacterService.resendOwnCharacterInfo(v, "被请出公会");
+            resendSkills(v);
             ChatService.system(v, "你被请出了公会");
             v.flush();
         }
@@ -467,6 +633,7 @@ public final class GuildService {
         // 每个成员重发自己的 NOTI 2/0（公会号清 0），announceIdentity 会发给同区域所有人
         for (GameSession o : members) {
             CharacterService.resendOwnCharacterInfo(o, "公会解散");
+            resendSkills(o);
             o.flush();
         }
         s.send(139, new byte[]{5});
@@ -521,14 +688,17 @@ public final class GuildService {
         }
         db(s).join(s.characNo(), g.get().id());
         inviter.sendNow(160, new PacketWriter(5 + me.length).u8(1).u32(me.length).bytes(me).toArray());
-        // NOTI 58（0042B65D）：u32 公会号, u32 角色号, str 名字, str 公会名 → "[%s]已加入[%s]公会"
+        // NOTI 58（0042B65D）：u32 公会号, u32 角色号, str 公会名, str 名字（各 0x1F）。
+        // 0x2A6「[%s]已加入[%s]公会」按 (第二段, 第一段) 格式化（0042B6D3..0042B6FB），所以公会名在前。
         byte[] gn = g.get().name().getBytes(PacketWriter.DEFAULT_CHARSET);
         byte[] noti58 = new PacketWriter(16 + me.length + gn.length).u32(g.get().id()).u32(s.characNo())
-                .u32(me.length).bytes(me).u32(gn.length).bytes(gn).toArray();
+                .u32(gn.length).bytes(gn).u32(me.length).bytes(me).toArray();
         for (GameSession o : online(g.get().id(), s)) {
             o.sendNow(58, noti58);
         }
         CharacterService.resendOwnCharacterInfo(s, "加入公会");
+        s.send(70, noti70(s, g.get()));
+        resendSkills(s);
         s.flush();
     }
 
@@ -603,6 +773,25 @@ public final class GuildService {
             online.flush();
         }
         System.out.println("[公会] " + s.characName() + " 把 " + to.name() + " 设为职位 " + grade);
+        s.flush();
+    }
+
+    /**
+     * 外部管理工具改了公会（拉人、踢人、改职位、换会长、改名、解散）后，让在线角色马上看到：
+     * 重发本人角色信息（头顶公会名），有公会补发职位 NOTI 139 和公会信息 NOTI 70，没公会发职位 5。
+     */
+    public static void refreshFromAdmin(GameSession s) {
+        if (!s.hasCharacter()) {
+            return;
+        }
+        CharacterService.resendOwnCharacterInfo(s, "管理工具改了公会");
+        Optional<GuildStore.Guild> g = guildOf(s);
+        if (g.isEmpty()) {
+            s.send(139, new byte[]{(byte) CLIENT_GRADE_MEMBER});
+        } else {
+            s.send(139, new byte[]{(byte) clientGrade(s, g.get())});
+            s.send(70, noti70(s, g.get()));
+        }
         s.flush();
     }
 

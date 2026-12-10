@@ -82,6 +82,11 @@ public final class SkillHandler implements CommandHandler {
             return;
         }
 
+        if (Cmd31ReplyBody.isGuildSkillId(req.skillId())) {
+            // 台服 CUser::master_new_skill：200..208 走公会技能（A4 客户端表是 200..211）
+            com.dylan.game.GuildService.learnSkill(session, req.skillId());
+            return;
+        }
         SkillService.BuyOutcome outcome = session.skills().masterNewSkill(req.skillId());
         if (!outcome.ok()) {
             int wire = SkillService.wireError(outcome.error());

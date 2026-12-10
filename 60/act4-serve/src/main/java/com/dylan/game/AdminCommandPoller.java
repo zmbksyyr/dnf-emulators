@@ -73,6 +73,7 @@ public final class AdminCommandPoller {
                 refreshOnlineSnapshot(s);
             } catch (RuntimeException ignored) {
             }
+            expireBlackDiamond();
         }
         if (now - lastPaodianCheckMs >= PAODIAN_CHECK_INTERVAL_MS) {
             lastPaodianCheckMs = now;
@@ -80,6 +81,17 @@ public final class AdminCommandPoller {
                 processPaodian(s, now);
             } catch (RuntimeException e) {
                 System.err.println("[泡点] 轮询异常：" + e.getMessage());
+            }
+        }
+    }
+
+    /** 黑钻在线期间到期：名牌、疲劳上限和经验加成随之收回，不等重登。 */
+    private static void expireBlackDiamond() {
+        long now = java.time.Instant.now().getEpochSecond();
+        for (GameSession session : SessionRegistry.all()) {
+            if (session.isActive() && session.hasCharacter() && session.account() != null
+                    && session.premium().blackDiamondLapsed(now)) {
+                session.run(() -> reloadPremium(session));
             }
         }
     }
@@ -167,6 +179,16 @@ public final class AdminCommandPoller {
                         refreshed > 0 ? "已刷新在线会员 " + refreshed + " 个连接" : "账号当前不在线，下次登录生效");
                 continue;
             }
+            if ("guild_refresh".equalsIgnoreCase(cmd.cmd())) {
+                s.admin().markCommandDone(cmd.seq(), AdminStore.STATUS_DONE, refreshGuild(cmd.reason()));
+                continue;
+            }
+            if ("quest_finish".equalsIgnoreCase(cmd.cmd()) || "quest_clear_below".equalsIgnoreCase(cmd.cmd())) {
+                QuestResult r = runQuestCommand(cmd);
+                s.admin().markCommandDone(cmd.seq(), r.ok() ? AdminStore.STATUS_DONE : AdminStore.STATUS_FAILED,
+                        r.text());
+                continue;
+            }
             if (!"kick".equalsIgnoreCase(cmd.cmd())) {
                 s.admin().markCommandDone(cmd.seq(), AdminStore.STATUS_FAILED,
                         "不支持的命令：" + cmd.cmd());
@@ -188,9 +210,91 @@ public final class AdminCommandPoller {
         }
     }
 
+    /** reason = "all"（所有在线角色）或角色号列表（逗号隔开）。 */
+    private static String refreshGuild(String reason) {
+        String text = reason == null ? "" : reason.trim();
+        boolean all = text.isEmpty() || "all".equalsIgnoreCase(text);
+        java.util.Set<Integer> targets = new java.util.HashSet<>();
+        if (!all) {
+            for (String part : text.split("[,\\s]+")) {
+                try {
+                    targets.add(Integer.parseInt(part.trim()));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        int n = 0;
+        for (GameSession session : SessionRegistry.playing()) {
+            if (session.isActive() && session.hasCharacter() && (all || targets.contains(session.characNo()))) {
+                n++;
+                session.run(() -> GuildService.refreshFromAdmin(session));
+            }
+        }
+        return "已刷新在线角色 " + n + " 个";
+    }
+
+    private record QuestResult(boolean ok, String text) {
+    }
+
     /**
-     * 外部程序直接改了 member_premium / member_info.black_diamond_end，
-     * 这里让在线角色重读会员，并按进世界时的同一布局补发 NOTI 66（kind 2），再刷新本人角色信息。
+     * quest_finish：m_id = 角色号，reason = 任务号列表（逗号隔开，空 = 全部进行中），完成并发奖励。
+     * quest_clear_below：m_id = 角色号，reason = 等级，把这个等级以下的任务记为已完成（不发奖励）。
+     * 都要角色在游戏里，在角色会话线程里执行，最多等 10 秒拿结果。
+     */
+    private static QuestResult runQuestCommand(AdminStore.CommandRow cmd) {
+        int characNo = (int) cmd.mId();
+        GameSession target = null;
+        for (GameSession session : SessionRegistry.playing()) {
+            if (session.isActive() && session.hasCharacter() && session.characNo() == characNo) {
+                target = session;
+                break;
+            }
+        }
+        if (target == null) {
+            return new QuestResult(false, "角色不在游戏中（要角色进游戏后再操作）");
+        }
+        String arg = cmd.reason() == null ? "" : cmd.reason().trim();
+        java.util.function.Supplier<String> job;
+        GameSession t = target;
+        if ("quest_finish".equalsIgnoreCase(cmd.cmd())) {
+            List<Integer> ids = new ArrayList<>();
+            for (String part : arg.split("[,\\s]+")) {
+                try {
+                    if (!part.isBlank()) {
+                        ids.add(Integer.parseInt(part.trim()));
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            job = () -> QuestService.adminFinishWithReward(t, ids);
+        } else {
+            int level;
+            try {
+                level = Integer.parseInt(arg);
+            } catch (NumberFormatException e) {
+                return new QuestResult(false, "等级填得不对：" + arg);
+            }
+            job = () -> QuestService.adminClearBelow(t, level);
+        }
+        java.util.concurrent.CompletableFuture<String> result = new java.util.concurrent.CompletableFuture<>();
+        target.run(() -> {
+            try {
+                result.complete(job.get());
+            } catch (RuntimeException e) {
+                result.complete("执行出错：" + e.getMessage());
+            }
+        });
+        try {
+            return new QuestResult(true, result.get(10, TimeUnit.SECONDS));
+        } catch (Exception e) {
+            return new QuestResult(false, "等待角色执行超时");
+        }
+    }
+
+    /**
+     * 外部程序直接改了 member_premium / member_info.black_diamond_end，或黑钻在线期间到期时，
+     * 让在线角色重读会员：按新上限补发 NOTI 36 疲劳，重发本人角色信息（同屏名牌跟着变）。
+     * 黑钻仍有效时再按进世界时的同一布局补发 NOTI 66（kind 2）和剩余天数。
      */
     private static void reloadPremium(GameSession session) {
         if (session.account() == null || !session.hasCharacter()) {
@@ -198,9 +302,12 @@ public final class AdminCommandPoller {
         }
         PremiumService premium = session.premium();
         premium.load(session.account().mId());
+        session.fatigue().refreshPremiumCap();
         long now = java.time.Instant.now().getEpochSecond();
         var row = premium.rows().get(PremiumService.PREMIUM_BLACK_DIAMOND);
         if (row == null || row.end() <= now) {
+            CharacterService.resendOwnCharacterInfo(session, "黑钻失效");
+            session.flush();
             return;
         }
         int wireType = premium.wireType(PremiumService.PREMIUM_BLACK_DIAMOND);

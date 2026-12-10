@@ -353,6 +353,49 @@ public final class AuditStore extends DomainStore {
         return new PaodianConfig(enabled, type, intervalSec, amount, msg);
     }
 
+    /**
+     * 通关播报设置（外部管理工具写 s1a5_gateway.config）：
+     * clear_notice_enabled = 1 开；clear_notice_dungeons = 副本号列表（逗号 / 空格隔开），空 = 全部副本。
+     */
+    public record ClearNoticeConfig(boolean enabled, java.util.Set<Integer> dungeons) {
+        public boolean covers(int dungeonId) {
+            return enabled && (dungeons.isEmpty() || dungeons.contains(dungeonId));
+        }
+    }
+
+    public ClearNoticeConfig readClearNoticeConfig() {
+        if (!mysql) {
+            return new ClearNoticeConfig(false, java.util.Set.of());
+        }
+        boolean enabled = false;
+        java.util.Set<Integer> dungeons = new java.util.HashSet<>();
+        try (Connection c = connection();
+             PreparedStatement ps = c.prepareStatement(
+                     "SELECT `key`, `value` FROM s1a5_gateway.config WHERE `key` LIKE 'clear_notice_%'");
+             java.sql.ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                String k = rs.getString(1);
+                String v = rs.getString(2) == null ? "" : rs.getString(2).trim();
+                if ("clear_notice_enabled".equals(k)) {
+                    enabled = "1".equals(v);
+                } else if ("clear_notice_dungeons".equals(k)) {
+                    for (String part : v.split("[,，;；\\s]+")) {
+                        try {
+                            if (!part.isBlank()) {
+                                dungeons.add(Integer.parseInt(part.trim()));
+                            }
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            System.err.println("[通关播报] 查询配置表失败：" + e.getMessage());
+            return new ClearNoticeConfig(false, java.util.Set.of());
+        }
+        return new ClearNoticeConfig(enabled, java.util.Set.copyOf(dungeons));
+    }
+
     // ---------- 商城限购（shop_limit 由外部写入，这里只读；购买次数记 shop_limit_count） ----------
 
     private volatile boolean shopLimitTablesReady;

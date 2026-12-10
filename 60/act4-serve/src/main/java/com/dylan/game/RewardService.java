@@ -98,6 +98,7 @@ public final class RewardService {
         }
         s.dungeonClear().recordClear(run.dungeonIndex(), run.difficulty(), rank);
         AuditRecorder.recordDungeonRun(s, "clear", rank == null ? "" : rank.name());
+        ClearNotice.onClear(s, run.dungeonIndex(), run.difficulty());
     }
 
     private static ClearExpBonus grantClearExperience(GameSession s, ClearRank rank) {

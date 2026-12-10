@@ -81,10 +81,37 @@ public final class ConnectionHandler implements CommandHandler {
 
         CharacterService.resolveAccount(s);
 
-        if (CharacterService.kickDuplicateLogin(s)) {
+        GameSession previous = CharacterService.kickDuplicateLogin(s);
+        if (previous != null) {
+            continueAfterPrevious(s, previous, 0);
             return;
         }
 
+        finishLogin(s);
+    }
+
+    private static final int PREVIOUS_WAIT_STEP_MS = 100;
+
+    private static final int PREVIOUS_WAIT_STEPS = 50;
+
+    /** 等同账号的旧连接清理完再放行；5 秒还没清完按重复登录拒绝。 */
+    private static void continueAfterPrevious(GameSession s, GameSession previous, int step) {
+        if (!s.isActive()) {
+            return;
+        }
+        if (CharacterService.previousGone(previous)) {
+            finishLogin(s);
+            s.flush();
+            return;
+        }
+        if (step >= PREVIOUS_WAIT_STEPS) {
+            CharacterService.rejectDuplicateLogin(s);
+            return;
+        }
+        s.schedule(() -> continueAfterPrevious(s, previous, step + 1), PREVIOUS_WAIT_STEP_MS);
+    }
+
+    private static void finishLogin(GameSession s) {
         CharacterService.sendLoginReply(s);
 
         s.connectionCheck().start();

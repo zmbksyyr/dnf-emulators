@@ -91,6 +91,11 @@ public final class DungeonRoom {
         return living.isEmpty() && dead.isEmpty();
     }
 
+    /** 这个房间里已经确认死亡的怪（发过 NOTI 38）。 */
+    public boolean wasKilled(int seqId) {
+        return dead.containsKey(seqId);
+    }
+
     public RoomMonster kill(int seqId) {
         RoomMonster monster = living.remove(seqId);
         if (monster != null) {

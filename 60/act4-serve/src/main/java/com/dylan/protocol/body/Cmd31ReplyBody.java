@@ -19,7 +19,8 @@ public final class Cmd31ReplyBody {
 
     public static final int GUILD_SKILL_ID_FIRST = 0xC8;
 
-    public static final int GUILD_SKILL_ID_LAST = 0xD0;
+    /** A4 客户端 REPLY 31 槽 0xFF 的公会技能表（dword_CD78C8）是 200..211。 */
+    public static final int GUILD_SKILL_ID_LAST = 0xD3;
 
     private Cmd31ReplyBody() {
     }

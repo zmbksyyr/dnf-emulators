@@ -22,6 +22,19 @@ public final class CharacterStore extends DomainStore {
 
     public static final int DEFAULT_COIN_ON_CREATE = 5;
 
+    /** 角色下线（断线 / 回选角）时记 charac_info.last_play_time，本地时间存。 */
+    public void markLastPlay(int characNo) {
+        String sql = "UPDATE charac_info SET last_play_time = datetime('now','localtime') WHERE charac_no = ?";
+        try (Connection c = connection();
+             PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setInt(1, characNo);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw new StoreException("写 charac_no=" + characNo + " 的下线时间失败："
+                    + e.getMessage(), e);
+        }
+    }
+
     public Optional<Long> characterCreateTime(int characNo) {
         String sql = "SELECT CAST(strftime('%s', create_time, 'utc') AS INTEGER) FROM charac_info WHERE charac_no = ?";
         try (Connection c = connection();

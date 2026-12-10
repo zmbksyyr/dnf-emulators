@@ -172,11 +172,20 @@ public final class SkillService {
         return skills == null ? 0 : (int) skills.remainSp();
     }
 
+    /** NOTI 19：角色技能 + 所在公会的公会技能（台服 send_skill_info 同样在后面追加公会技能）。 */
     public Noti19SkillInfoBody skillInfo() {
         SkillSlots current = slots();
-        return current == null
+        Noti19SkillInfoBody own = current == null
                 ? Noti19SkillInfoBody.empty(0)
                 : toSkillInfo(current, remainSp());
+        List<Noti19SkillInfoBody.Skill> guild = session == null || !session.hasCharacter()
+                ? List.of() : GuildService.skillInfoEntries(session);
+        if (guild.isEmpty()) {
+            return own;
+        }
+        List<Noti19SkillInfoBody.Skill> all = new ArrayList<>(own.skills());
+        all.addAll(guild);
+        return new Noti19SkillInfoBody(own.skillPoints(), all, own.levelCaps());
     }
 
     private static final long SP_MAX = Integer.MAX_VALUE;

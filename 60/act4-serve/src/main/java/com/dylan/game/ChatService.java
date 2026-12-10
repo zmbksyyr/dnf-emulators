@@ -51,7 +51,7 @@ public final class ChatService {
         }
         AuditRecorder.recordChat(s, channelLabel(type), "", text);
         if (ServerConfig.A4 && ChatType.spendsItem(type)) {
-            return megaphone(s, type, text, request.itemSlot());
+            return megaphone(s, type, text, request.targetUserId(), request.itemSlot());
         }
         if (ChatType.spendsItem(type) || type == ChatType.MEMBER || type == ChatType.GUILD) {
             // 频道号写出来：师徒 / 附近这些页签发的号还没对上（CMD 17 发包点在 VMP 段 011001CE，静态看不到页签映射）
@@ -90,20 +90,31 @@ public final class ChatService {
      * 喇叭（CMD 17 频道 13/14/15/34）。B 服实抓 {@code 0D 0000 <u32 背包槽> <u32 长度> 正文}：
      * u32 是背包里喇叭所在的格子（0x2A/0x30/0x36/0x41，都在消耗品页 41..72）。
      * 扣 1 个喇叭 → 全服在线角色收 NOTI 65（带名字；NOTI 12 只带 uid，别的区域的人客户端找不到名字）。
+     * 扣喇叭照台服 use_stackable 回 REPLY 47 {@code 01 u16 槽 u8 容器}（u16 字段就是容器号）：
+     * 客户端 0x416710 收到后自己扣 1，并在这一格是喇叭（0x24 / 0x25 / 0x460）时退出喇叭输入状态；
+     * 收不到就一直停在喇叭频道，之后打的字全当喇叭发。
      */
-    private static int megaphone(GameSession s, int type, String text, int slot) {
+    private static int megaphone(GameSession s, int type, String text, int space, int slot) {
         var inv = s.inventory();
         var items = inv == null ? null : inv.inventory();
         if (items == null || slot < BagLayout.FIRST_ITEM_SLOT || slot >= items.inventory().slots()
                 || items.inventory().get(slot).isEmpty()) {
+            s.reply(com.dylan.protocol.body.Cmd47ReplyBody.PACKET_ID,
+                    com.dylan.protocol.body.Cmd47ReplyBody.rejected(
+                            com.dylan.protocol.body.Cmd47ReplyBody.ERROR_SILENT, space));
             system(s, "没有找到喇叭道具");
             return 0;
         }
         int itemId = (int) items.inventory().get(slot).itemId();
         if (inv.deleteItem(com.dylan.protocol.body.ItemListType.LIST_MAIN, slot, itemId, 1) <= 0) {
+            s.reply(com.dylan.protocol.body.Cmd47ReplyBody.PACKET_ID,
+                    com.dylan.protocol.body.Cmd47ReplyBody.rejected(
+                            com.dylan.protocol.body.Cmd47ReplyBody.ERROR_SILENT, space));
             system(s, "喇叭道具扣除失败");
             return 0;
         }
+        s.reply(com.dylan.protocol.body.Cmd47ReplyBody.PACKET_ID,
+                com.dylan.protocol.body.Cmd47ReplyBody.used(slot, space));
         inv.sendItemUpdate(com.dylan.protocol.body.ItemListType.LIST_MAIN, "用喇叭", slot);
         byte[] body = new Noti65WhisperBody(type, 0, s.characName(), text).toBytes();
         int[] sent = {0};
@@ -226,11 +237,31 @@ public final class ChatService {
             }
             to.addAll(GuildService.chatRecipients(s));
         }
-        byte[] body = Noti12MessageBody.from(type, s.uniqueId(), text).toBytes();
+        int packetId = Noti12MessageBody.PACKET_ID;
+        byte[] body;
+        if (isCreatureLine(s, type, text)) {
+            // 宠物台词：客户端 0x4220A2 收 NOTI 131 时按宠物名显示，NOTI 12 会显示成角色在说话。
+            packetId = Noti131CreatureScriptMessageBody.PACKET_ID;
+            body = Noti131CreatureScriptMessageBody.from(type, s.uniqueId(), text).toBytes();
+        } else {
+            body = Noti12MessageBody.from(type, s.uniqueId(), text).toBytes();
+        }
         for (GameSession o : to) {
-            o.sendNow(Noti12MessageBody.PACKET_ID, body);
+            o.sendNow(packetId, body);
         }
         return to.size();
+    }
+
+    /**
+     * A4 宠物台词和玩家打字走同一个 CMD 132（DNF.exe 007E3070 挑台词 → 007E1270 发包），
+     * 只能按正文认：带着宠物、正文是 PVF 宠物台词表里的句子。
+     */
+    static boolean isCreatureLine(GameSession s, int type, String text) {
+        if (type == 0 || s.inventory() == null || s.inventory().equippedCreature() == null) {
+            return false;
+        }
+        var scripts = s.scripts();
+        return scripts != null && scripts.creatureWords().matches(text);
     }
 
     /**

@@ -47,11 +47,60 @@ public final class QuestService {
     }
 
     public static void sendAcceptableQuests(GameSession s, String why) {
+        skipOutleveledEpics(s);
         int level = s.level();
         List<Integer> ids = com.dylan.net.ServerConfig.QUEST_LIST
                 ? acceptableQuestIds(s) : List.of();
         byte[] body = new Noti21QuestListBody(clampLevel(level), ids).toBytes();
         s.send(Noti21QuestListBody.PACKET_ID, body);
+    }
+
+    /**
+     * 主线（[epic]）里带等级上限的任务，角色已经超过上限、前置都满足但还没做的，直接记为已完成（不发奖励）。
+     *
+     * <p>A4 客户端收到 NOTI 21 后（sub_5273D0）只显示 最低等级 ≤ 当前等级 ≤ 上限 的任务，
+     * 超了上限 NPC 那里就看不到。主线是一条链，例如 101→102→103→…→110→116，103 只能 2～5 级接，
+     * 升过 5 级还没接的人后面整条链都接不到，116 不接冰霜幽暗密林也不会出现在地图上。
+     * 链上后面的任务如果也超了上限，一并跳过。
+     */
+    static void skipOutleveledEpics(GameSession s) {
+        GameScripts scripts = s.scripts();
+        CharacterQuests quests = s.quests();
+        CharacterRow row = s.character();
+        if (scripts == null || quests == null || row == null || quests.characNo() <= 0) {
+            return;
+        }
+        int level = s.level();
+        int job = row.job();
+        int grow = StatService.firstGrow(row.growType());
+        int awakening = StatService.secondGrow(row.growType());
+        Set<Integer> finished = new HashSet<>(quests.cleared().clearedIds());
+        Set<Integer> running = new HashSet<>(quests.runningIds());
+        List<Integer> skipped = new ArrayList<>();
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (var quest : scripts.quests().values()) {
+                int id = quest.id();
+                if (quest.grade() != com.dylan.pvf.script.QuestGrade.EPIC || quest.isRepeatable()
+                        || !quest.exposedByNpc() || quest.maxLevel() <= 0 || level <= quest.maxLevel()
+                        || finished.contains(id) || running.contains(id)) {
+                    continue;
+                }
+                if (!quest.checkPossible(quest.maxLevel(), job, grow, awakening, 0)
+                        || !quest.meetsPreRequired(finished) || !quest.meetsCollision(finished)) {
+                    continue;
+                }
+                quests.cleared().setCleared(id);
+                finished.add(id);
+                skipped.add(id);
+                changed = true;
+            }
+        }
+        if (!skipped.isEmpty()) {
+            persist(s, "跳过超等级的主线任务 " + skipped);
+            System.out.println("[任务] " + s.characName() + "（" + level + " 级）超过等级上限的主线任务记为已完成：" + skipped);
+        }
     }
 
     public static List<Integer> acceptableQuestIds(GameSession s) {
@@ -867,6 +916,101 @@ public final class QuestService {
             persist(s, "GM 把 " + readied.size() + " 个任务的进度清零");
         }
         return new GmQuestDoneResult(readied, notRunning);
+    }
+
+    // ---- 外部管理工具（管理指令轮询调用，在角色自己的会话线程里跑） ----
+
+    /**
+     * 完成进行中的任务并照常发奖励（物品、金币、经验、转职等），不查进度、不收任务材料。
+     * {@code ids} 为空 = 全部进行中的任务。有可选奖励的任务不选可选奖励。背包放不下的任务留在任务栏。
+     */
+    public static String adminFinishWithReward(GameSession s, List<Integer> ids) {
+        CharacterQuests quests = s.quests();
+        if (quests == null || s.scripts() == null) {
+            return "角色任务数据没加载";
+        }
+        List<Integer> wanted = ids.isEmpty() ? quests.runningIds() : ids;
+        List<Integer> done = new ArrayList<>();
+        List<Integer> failed = new ArrayList<>();
+        List<Integer> notRunning = new ArrayList<>();
+        for (int id : wanted) {
+            int slot = quests.slotOf(id);
+            QuestScript quest = questOf(s, id);
+            if (slot < 0 || quest == null) {
+                notRunning.add(id);
+                continue;
+            }
+            Cmd36FinishQuestRequest req = new Cmd36FinishQuestRequest(id,
+                    Cmd36FinishQuestRequest.NO_REWARD_SELECTION, Cmd36FinishQuestRequest.SINGLE);
+            settle(s, quests, quest, req, slot, true);
+            if (quests.slotOf(id) < 0) {
+                done.add(id);
+            } else {
+                failed.add(id);
+            }
+        }
+        s.flush();
+        StringBuilder sb = new StringBuilder("已完成并发奖励 ").append(done.size()).append(" 个");
+        if (!done.isEmpty()) {
+            sb.append(done);
+        }
+        if (!failed.isEmpty()) {
+            sb.append("；背包放不下没完成 ").append(failed);
+        }
+        if (!notRunning.isEmpty()) {
+            sb.append("；不在进行中 ").append(notRunning);
+        }
+        if (!done.isEmpty()) {
+            System.out.println("[任务] 管理工具给 " + s.characName() + " 完成任务并发奖励：" + done);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 把最低等级低于 {@code belowLevel} 的一次性任务全部记为已完成，不发奖励；进行中的一并去掉。
+     * 只处理这个角色的职业 / 转职能做的任务。转职、觉醒、副职业任务不动（不做会拿不到转职）。
+     */
+    public static String adminClearBelow(GameSession s, int belowLevel) {
+        GameScripts scripts = s.scripts();
+        CharacterQuests quests = s.quests();
+        CharacterRow row = s.character();
+        if (scripts == null || quests == null || row == null) {
+            return "角色任务数据没加载";
+        }
+        int job = row.job();
+        int grow = StatService.firstGrow(row.growType());
+        int awakening = StatService.secondGrow(row.growType());
+        List<Integer> cleared = new ArrayList<>();
+        int released = 0;
+        for (var quest : scripts.quests().values()) {
+            int id = quest.id();
+            QuestRewardType kind = quest.rewardType();
+            if (quest.isRepeatable() || !quest.exposedByNpc() || quest.minLevel() >= belowLevel
+                    || id == QuestScript.ALWAYS_ACCEPTABLE_QUEST_ID
+                    || kind == QuestRewardType.GROW_TYPE || kind == QuestRewardType.AWAKENING
+                    || kind == QuestRewardType.EXPERT_JOB
+                    || quests.cleared().isCleared(id)
+                    || !quest.checkPossible(Math.max(1, quest.minLevel()), job, grow, awakening, 0xFF)) {
+                continue;
+            }
+            int slot = quests.slotOf(id);
+            if (slot >= 0) {
+                quests.release(slot);
+                released++;
+            }
+            quests.cleared().setCleared(id);
+            cleared.add(id);
+        }
+        if (cleared.isEmpty()) {
+            return belowLevel + " 级以下没有要清理的任务";
+        }
+        persist(s, "管理工具清理 " + belowLevel + " 级以下任务");
+        sendAcceptableQuests(s, "管理工具清理任务后刷新");
+        s.flush();
+        System.out.println("[任务] 管理工具清理 " + s.characName() + " " + belowLevel + " 级以下任务 "
+                + cleared.size() + " 个：" + cleared);
+        return "已清理 " + cleared.size() + " 个任务（其中进行中 " + released + " 个），不发奖励。"
+                + "玩家要小退重新选角色，任务栏和已完成列表才会更新";
     }
 
     private static QuestScript questOf(GameSession s, int questId) {

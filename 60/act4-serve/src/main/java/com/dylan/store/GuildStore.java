@@ -21,7 +21,9 @@ public final class GuildStore extends DomainStore {
     public record Guild(int id, String name, String domain, int master, int level, int exp, String notice) {
     }
 
-    public record Member(int characNo, int grade, String name, int level, int job, int growType) {
+    /** {@code offlineSeconds}：距 charac_info.last_play_time 的秒数（从没记过下线时间时很大）。 */
+    public record Member(int characNo, int grade, String name, int level, int job, int growType,
+                         long offlineSeconds) {
     }
 
     public static final int GRADE_MASTER = 1;
@@ -81,6 +83,7 @@ public final class GuildStore extends DomainStore {
     }
 
     public void dismiss(int guildId) {
+        update("DELETE FROM guild_skill WHERE guild_id = ?", guildId);
         update("DELETE FROM guild_member WHERE guild_id = ?", guildId);
         update("DELETE FROM guild WHERE guild_id = ?", guildId);
     }
@@ -151,8 +154,41 @@ public final class GuildStore extends DomainStore {
         }
     }
 
+    /** 公会已学的公会技能：技能号 → 等级（按技能号排序）。 */
+    public java.util.SortedMap<Integer, Integer> skills(int guildId) {
+        java.util.SortedMap<Integer, Integer> out = new java.util.TreeMap<>();
+        try (Connection c = connection();
+             PreparedStatement ps = c.prepareStatement(
+                     "SELECT skill_id, level FROM guild_skill WHERE guild_id = ? AND level > 0")) {
+            ps.setInt(1, guildId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    out.put(rs.getInt(1), rs.getInt(2));
+                }
+            }
+        } catch (SQLException e) {
+            throw new StoreException("读公会技能失败：" + e.getMessage(), e);
+        }
+        return out;
+    }
+
+    public void setSkill(int guildId, int skillId, int level) {
+        try (Connection c = connection();
+             PreparedStatement ps = c.prepareStatement(
+                     "INSERT OR REPLACE INTO guild_skill(guild_id, skill_id, level) VALUES(?, ?, ?)")) {
+            ps.setInt(1, guildId);
+            ps.setInt(2, skillId);
+            ps.setInt(3, level);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw new StoreException("写公会技能失败：" + e.getMessage(), e);
+        }
+    }
+
     public List<Member> members(int guildId) {
-        String sql = "SELECT m.charac_no, m.grade, c.charac_name, c.lev, c.job, c.grow_type"
+        String sql = "SELECT m.charac_no, m.grade, c.charac_name, c.lev, c.job, c.grow_type,"
+                + " CAST(strftime('%s','now','localtime') AS INTEGER)"
+                + " - CAST(strftime('%s', c.last_play_time) AS INTEGER)"
                 + " FROM guild_member m JOIN charac_info c ON c.charac_no = m.charac_no"
                 + " WHERE m.guild_id = ? ORDER BY m.grade DESC, m.charac_no";
         List<Member> out = new ArrayList<>();
@@ -162,7 +198,7 @@ public final class GuildStore extends DomainStore {
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     out.add(new Member(rs.getInt(1), rs.getInt(2), rs.getString(3), rs.getInt(4),
-                            rs.getInt(5), rs.getInt(6)));
+                            rs.getInt(5), rs.getInt(6), Math.max(0L, rs.getLong(7))));
                 }
             }
         } catch (SQLException e) {

@@ -520,8 +520,15 @@ public record ItemScript(int id, String path, String name, int durability, int s
                 continue;
             }
             switch (token.text().toLowerCase()) {
-                case "name2" -> {
+                case "name" -> {
                     if (i + 1 < tokens.size()
+                            && (tokens.get(i + 1).kind() == ScriptReader.Kind.STRING
+                                || tokens.get(i + 1).kind() == ScriptReader.Kind.WORD)) {
+                        name = tokens.get(i + 1).text().trim();
+                    }
+                }
+                case "name2" -> {
+                    if (name.isEmpty() && i + 1 < tokens.size()
                             && tokens.get(i + 1).kind() == ScriptReader.Kind.STRING) {
                         name = tokens.get(i + 1).text().trim();
                     }

@@ -143,6 +143,16 @@ public final class GameScripts implements Closeable {
 
     private StringTable etcStrings = StringTable.empty();
 
+    /** string.lst：`<编号::键>` 里的编号 → 对应的 .str 文件。 */
+    public static final String STRING_LIST = "string.lst";
+
+    private static final java.util.regex.Pattern LINK =
+            java.util.regex.Pattern.compile("<\\s*(\\d+)\\s*::\\s*([^>]+?)\\s*>");
+
+    private volatile Map<Integer, String> stringFiles;
+
+    private final Map<Integer, StringTable> linkedStrings = new ConcurrentHashMap<>();
+
     private GameScripts(PvfArchive archive, ScriptList dungeons, ScriptList maps,
                         ScriptList jobs, ScriptList questList, ScriptList monsterList,
                         SkillTable skills, TownTable towns, StringTable questStrings,
@@ -943,11 +953,59 @@ public final class GameScripts implements Closeable {
         return aiCharacters;
     }
 
+    private volatile com.dylan.pvf.script.CreatureWords creatureWords;
+
+    /** 全部宠物台词（第一次用时从 creature/script/*.wrd 读出并展开字符串引用）。 */
+    public com.dylan.pvf.script.CreatureWords creatureWords() {
+        var cached = creatureWords;
+        if (cached != null) {
+            return cached;
+        }
+        synchronized (this) {
+            if (creatureWords == null) {
+                creatureWords = loadCreatureWords();
+            }
+            return creatureWords;
+        }
+    }
+
+    private com.dylan.pvf.script.CreatureWords loadCreatureWords() {
+        List<String> lines = new ArrayList<>();
+        try {
+            var list = ScriptList.load(archive, com.dylan.pvf.script.CreatureWords.LIST_PATH);
+            for (String path : list.entries().values()) {
+                String text;
+                try {
+                    text = archive.readText(PvfPath.normalize(path));
+                } catch (RuntimeException ex) {
+                    continue;
+                }
+                java.util.regex.Matcher m = LINK.matcher(text);
+                while (m.find()) {
+                    String line = resolveDisplayName(m.group());
+                    if (!line.isBlank() && !line.equals(m.group())) {
+                        lines.add(line);
+                    }
+                }
+            }
+        } catch (RuntimeException ex) {
+            return com.dylan.pvf.script.CreatureWords.empty();
+        }
+        return com.dylan.pvf.script.CreatureWords.of(lines);
+    }
+
     public String resolveDisplayName(String raw) {
         if (raw == null || raw.isBlank()) {
             return "";
         }
         String clean = raw.trim();
+        java.util.regex.Matcher link = LINK.matcher(clean);
+        if (link.find()) {
+            String hit = linkedTable(Integer.parseInt(link.group(1))).get(link.group(2)).orElse(null);
+            if (hit != null && !hit.isBlank()) {
+                return hit.trim();
+            }
+        }
         if (etcStrings != null) {
             clean = etcStrings.resolve(clean).orElse(clean);
         }
@@ -955,6 +1013,52 @@ public final class GameScripts implements Closeable {
             clean = questStrings.resolve(clean).orElse(clean);
         }
         return clean.trim();
+    }
+
+    private StringTable linkedTable(int index) {
+        Map<Integer, String> files = stringFiles;
+        if (files == null) {
+            files = loadStringFiles();
+            stringFiles = files;
+        }
+        String path = files.get(index);
+        if (path == null) {
+            return StringTable.empty();
+        }
+        return linkedStrings.computeIfAbsent(index, k -> {
+            try {
+                return StringTable.load(archive, path);
+            } catch (RuntimeException ex) {
+                return StringTable.empty();
+            }
+        });
+    }
+
+    private Map<Integer, String> loadStringFiles() {
+        Map<Integer, String> out = new java.util.HashMap<>();
+        try {
+            String text = new String(archive.read(STRING_LIST), java.nio.charset.StandardCharsets.ISO_8859_1);
+            for (String line : text.split("\\r?\\n")) {
+                String t = line.trim();
+                if (t.isEmpty() || t.startsWith("//")) {
+                    continue;
+                }
+                int q1 = t.indexOf('`');
+                int q2 = q1 < 0 ? -1 : t.indexOf('`', q1 + 1);
+                if (q1 <= 0 || q2 < 0) {
+                    continue;
+                }
+                try {
+                    out.put(Integer.parseInt(t.substring(0, q1).trim()),
+                            PvfPath.normalize(t.substring(q1 + 1, q2)));
+                } catch (NumberFormatException ignored) {
+                    // 不是 编号 `路径` 的行
+                }
+            }
+        } catch (RuntimeException ex) {
+            // 没有 string.lst 的包：只靠 etc / quest 两张表
+        }
+        return Map.copyOf(out);
     }
 
     public String dungeonName(int id) {

@@ -245,10 +245,16 @@ public record QuestScript(
                 && !checkMatchedGrowType(job, grow)) {
             return false;
         }
-        if (level < minLevel || level > maxLevel) {
+        if (level < minLevel || (level > maxLevel && capsMaxLevel())) {
             return false;
         }
         return pvpRank == 0 || pvpRank <= pvpGrade;
+    }
+
+    /** [level] 上限：可重复 / 每日任务才卡（-Ds1a5.questMaxLevel=1 时全部卡，同官方）。 */
+    private boolean capsMaxLevel() {
+        return com.dylan.net.ServerConfig.QUEST_MAX_LEVEL_ALL
+                || grade == null || grade.repeatable() || grade == QuestGrade.DAILY;
     }
 
     public static final int JOB_CHANGE_SKIP_GROW_A = 10;

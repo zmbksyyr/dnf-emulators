@@ -163,6 +163,8 @@ public final class DungeonRunSummary {
 
     private int maxDamage;
 
+    private long totalDamage;
+
     private int dungeonId;
 
     private String dungeonName = "";
@@ -216,6 +218,7 @@ public final class DungeonRunSummary {
         monstersSpawned = 0;
         roomsEntered = 0;
         maxDamage = 0;
+        totalDamage = 0L;
         dungeonId = 0;
         dungeonName = "";
         difficulty = 0;
@@ -298,6 +301,7 @@ public final class DungeonRunSummary {
         if (damage > maxDamage) {
             maxDamage = damage;
         }
+        totalDamage += Math.max(0, damage);
         killStats.computeIfAbsent(monsterId, id -> new MonsterKillStat(id, wireType))
                 .add(monsterName, Math.max(0, damage), Math.max(0, hitCount));
         if (currentRoom != null && currentRoom.kills.size() < MAX_KILLS_PER_ROOM) {
@@ -392,6 +396,11 @@ public final class DungeonRunSummary {
 
     public int maxDamage() {
         return maxDamage;
+    }
+
+    /** 本局打死的怪受到的伤害之和（CMD 42 每只怪的总伤害相加）。 */
+    public long totalDamage() {
+        return totalDamage;
     }
 
     public int dungeonId() {

@@ -441,6 +441,12 @@ public final class ServerConfig {
      */
     public static final boolean PARTY_EXP_DIVIDE = flag("partyExpDivide", false);
 
+    /**
+     * 任务 [level] 上限只卡可重复 / 每日任务；主线、支线这类只做一次的任务超过上限照样能接，
+     * 免得练级快的人错过任务奖励（SP 书等）。1 = 照官方，超过上限的任务一律不出现。
+     */
+    public static final boolean QUEST_MAX_LEVEL_ALL = flag("questMaxLevel", false);
+
     public static final String EXP_PENALTY_TABLE = str("expPenalty", "");
 
     public static final int MAX_CHARACTER_LEVEL = num("maxLevel", 60);

@@ -47,6 +47,12 @@ public final class PlayerPresence {
         } catch (RuntimeException e) {
             // 同上
         }
+        try {
+            // 公会成员列表的「N小时之前 / N天之前」按这个时间算。
+            store.character().markLastPlay(characNo);
+        } catch (RuntimeException e) {
+            // 记不上只影响离线时长显示
+        }
     }
 
     /** 服务端启动时清空整表：上一个进程可能崩溃退出，残留行会让 GM 误判成"还在游戏里"。 */

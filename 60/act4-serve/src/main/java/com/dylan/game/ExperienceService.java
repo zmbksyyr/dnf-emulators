@@ -243,7 +243,7 @@ public final class ExperienceService {
     }
 
     private static int guildSkillBonus(GameSession s, int amount) {
-        return 0;
+        return GuildService.experienceBonus(s, amount);
     }
 
     static LevelUpResult checkLevelUp(ExpTable table, int startLevel, long startExp, int amount,

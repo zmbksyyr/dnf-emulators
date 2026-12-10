@@ -103,15 +103,18 @@ public final class PartyInviteService {
             s.reply(10, TradePackets.fail(BlacklistService.E_BLOCKED, TradePackets.KIND_PARTY));
             return;
         }
-        // 台服 DisPatcher_ReqPeer::dispatch_sig case 0 只有「双方都有队伍」才回 0x12，自己没队伍、对方有队伍 =
-        // 申请加入对方队伍。但 A4 客户端右键只有"邀请组队"，对方看到的确认框（NOTI 7 kind 0 → 窗口 0x27）也不分
-        // 邀请 / 申请，同意后反而是邀请人进了对方的队。用户决定：对方有队伍就直接回 0x12「对方已有队伍」。
+        // 台服 DisPatcher_ReqPeer::dispatch_sig case 0：只有「双方都有队伍」才回 0x12。
+        // 自己没队伍、对方有队伍 = 申请加入对方队伍。A4 客户端发这一包的 sub_53B4A0 也是这样判的
+        // （双方都有队伍本地拦下；只有对方有队伍时照发，提示语换成申请），队伍详情窗口 sub_8B4BB0 的
+        // 「加入」按钮也走这里，发给那支队伍的队长。
         TownParty mine = PARTIES.get(s);
-        if (PARTIES.containsKey(target)) {
+        TownParty theirs = PARTIES.get(target);
+        if (mine != null && theirs != null) {
             s.reply(10, TradePackets.fail(E_HAS_PARTY, TradePackets.KIND_PARTY));
             return;
         }
-        if (mine != null && members(s).size() >= mine.userMax) {
+        TownParty joining = mine != null ? mine : theirs;
+        if (joining != null && memberCount(joining) >= joining.userMax) {
             s.reply(10, TradePackets.fail(E_FULL, TradePackets.KIND_PARTY));
             return;
         }
@@ -135,18 +138,21 @@ public final class PartyInviteService {
         // 台服 DisPatcher_ResPeer::dispatch_sig case 0（s = 应答方，inviter = 发起方）：
         //   都没队伍 → 新队伍，发起方当队长，应答方加入；
         //   发起方有队伍、应答方没有 → 应答方加入发起方的队伍；
-        //   应答方有队伍 → REPLY 11 `00 12 00`（台服是发起方加入应答方的队，A4 用户决定不要）；满员 → `00 04 00`。
+        //   应答方有队伍、发起方没有 → 发起方加入应答方的队伍（申请入队）；
+        //   双方都有队伍 → REPLY 11 `00 12 00`；满员 → `00 04 00`。
         TownParty p;
         int err = 0;
         synchronized (LOCK) {
             TownParty mineP = PARTIES.get(s);
             TownParty theirs = PARTIES.get(inviter);
             GameSession joiner;
-            // 应答方已有队伍（邀请发出后才进的队）也拒绝，和 invite 的规则一致，不把邀请人拉进应答方的队
-            if (mineP != null) {
+            if (mineP != null && theirs != null) {
                 p = null;
                 joiner = null;
                 err = E_HAS_PARTY;
+            } else if (mineP != null) {
+                p = mineP;
+                joiner = inviter;
             } else if (theirs != null) {
                 p = theirs;
                 joiner = s;
@@ -557,11 +563,11 @@ public final class PartyInviteService {
             now = List.copyOf(p.members);
             h = header(p);
         }
-        byte[] body = Noti9PartyInfoBody.of(new Noti9PartyInfoBody.Entry(p.index,
-                Noti9PartyInfoBody.HEADER_ONLY, h, null)).toBytes();
-        for (GameSession m : now) {
-            m.sendNow(Noti9PartyInfoBody.PACKET_ID, body);
+        if (now.isEmpty()) {
+            return;
         }
+        sendWorld(Noti9PartyInfoBody.of(new Noti9PartyInfoBody.Entry(p.index,
+                Noti9PartyInfoBody.HEADER_ONLY, h, null)).toBytes());
     }
 
     private static Noti9PartyInfoBody.Header header(TownParty p) {
@@ -640,10 +646,19 @@ public final class PartyInviteService {
         UdpPartyRelay.forget(accOf(s));
     }
 
-    /** s 离队：s 收 NOTI 9 类型 3；剩 1 人就解散（也收类型 3），否则其余人收新名单（第一个人当队长）。 */
+    /**
+     * s 离队 = 台服 CParty::leave_user(user, 2)（CMD 13 退队、CMD 14 踢人、断线都走这里）：
+     * <ul>
+     * <li>队里只剩他自己 → destroy：全频道收 NOTI 9 类型 3，队伍删掉；</li>
+     * <li>否则把他从名单拿掉（他是队长就按槽位顺序换第一个人），全频道收 NOTI 9 类型 2。
+     *     他自己的客户端看到名单里没有自己了，走 PARTY_LEAVE；剩下的人收 NOTI 26 主机槽 + NOTI 165。
+     *     剩 1 个人的队伍照样留着，别人可以申请加入。</li>
+     * </ul>
+     */
     private static boolean depart(GameSession s) {
         TownParty p;
         List<GameSession> rest;
+        int mgr;
         synchronized (LOCK) {
             p = PARTIES.remove(s);
             if (p == null) {
@@ -652,31 +667,30 @@ public final class PartyInviteService {
             p.members.remove(s);
             rest = List.copyOf(p.members);
             if (p.manager == s) {
-                // 原版 change_manager()：队长走了，按槽位顺序第一个有效队员接任
                 p.manager = rest.isEmpty() ? null : rest.get(0);
             }
-            if (rest.size() <= 1) {
-                for (GameSession o : rest) {
-                    PARTIES.remove(o);
-                }
-                p.members.clear();
-            }
-        }
-        byte[] clear = Noti9PartyInfoBody.disband(p.index).toBytes();
-        if (s.isActive()) {
-            s.sendNow(Noti9PartyInfoBody.PACKET_ID, clear);
+            mgr = managerSlot(p);
         }
         leaveTownDungeonParty(s);
-        if (rest.size() <= 1) {
-            for (GameSession o : rest) {
-                o.sendNow(Noti9PartyInfoBody.PACKET_ID, clear);
-                leaveTownDungeonParty(o);
-            }
-        } else {
-            broadcast(p);
-            sendHostInfo(p);
-        }
         UdpPartyRelay.forget(accOf(s));
+        if (rest.isEmpty()) {
+            sendWorld(Noti9PartyInfoBody.disband(p.index).toBytes());
+            if (s.isActive() && SessionRegistry.presenceOf(s) == null) {
+                s.sendNow(Noti9PartyInfoBody.PACKET_ID, Noti9PartyInfoBody.disband(p.index).toBytes());
+            }
+            return true;
+        }
+        byte[] body = Noti9PartyInfoBody.of(new Noti9PartyInfoBody.Entry(p.index,
+                Noti9PartyInfoBody.ROSTER_ONLY, null, roster(rest, mgr))).toBytes();
+        sendWorld(body);
+        if (s.isActive() && SessionRegistry.presenceOf(s) == null) {
+            s.sendNow(Noti9PartyInfoBody.PACKET_ID, body);
+        }
+        sendHostInfo(p);
+        byte[] realtime = realtimeBody(rest);
+        for (GameSession m : rest) {
+            m.sendNow(NOTI_REALTIME, realtime);
+        }
         return true;
     }
 
@@ -693,8 +707,10 @@ public final class PartyInviteService {
      */
     public static void onLeftDungeonParty(GameSession leaver, Party.Departure gone) {
         TownParty p;
+        boolean town;
         synchronized (LOCK) {
             p = PARTIES.remove(leaver);
+            town = p != null;
             if (p != null) {
                 p.members.remove(leaver);
                 int ms = gone.view().managerSlot();
@@ -709,7 +725,12 @@ public final class PartyInviteService {
             }
         }
         int index = p != null ? p.index : gone.view().partyIndex();
-        if (leaver.isActive()) {
+        boolean leaverInWorld = leaver.isActive() && SessionRegistry.presenceOf(leaver) != null;
+        if (town && p == null) {
+            // 城镇队伍只剩他一个：全频道删掉这支队伍
+            sendWorld(Noti9PartyInfoBody.disband(index).toBytes());
+        }
+        if (leaver.isActive() && (!town || p == null || !leaverInWorld)) {
             leaver.sendNow(Noti9PartyInfoBody.PACKET_ID, Noti9PartyInfoBody.disband(index).toBytes());
         }
         UdpPartyRelay.forget(accOf(leaver));
@@ -730,8 +751,15 @@ public final class PartyInviteService {
                 Noti9PartyInfoBody.ROSTER_ONLY, null, new Noti9PartyInfoBody.Roster(roster, managerSlot))).toBytes();
         byte[] host = new com.dylan.protocol.body.Noti26Body(managerSlot).toBytes();
         byte[] realtime = rest.isEmpty() ? null : realtimeBody(rest);
+        boolean world = town && p != null;
+        if (world) {
+            // 全频道更新这支队伍的名单（他自己看到名单里没有自己 = 离队）
+            sendWorld(body);
+        }
         for (GameSession m : rest) {
-            m.sendNow(Noti9PartyInfoBody.PACKET_ID, body);
+            if (!world) {
+                m.sendNow(Noti9PartyInfoBody.PACKET_ID, body);
+            }
             if (gone.managerChanged()) {
                 m.sendNow(com.dylan.protocol.body.Noti26Body.PACKET_ID, host);
             }
@@ -828,11 +856,11 @@ public final class PartyInviteService {
             now = List.copyOf(p.members);
             mgr = managerSlot(p);
         }
-        byte[] body = Noti9PartyInfoBody.of(new Noti9PartyInfoBody.Entry(p.index,
-                Noti9PartyInfoBody.ROSTER_ONLY, null, roster(now, mgr))).toBytes();
-        for (GameSession m : now) {
-            m.sendNow(Noti9PartyInfoBody.PACKET_ID, body);
+        if (now.isEmpty()) {
+            return;
         }
+        sendWorld(Noti9PartyInfoBody.of(new Noti9PartyInfoBody.Entry(p.index,
+                Noti9PartyInfoBody.ROSTER_ONLY, null, roster(now, mgr))).toBytes());
     }
 
     private static Noti9PartyInfoBody.Roster roster(List<GameSession> now, int managerSlot) {
@@ -853,19 +881,55 @@ public final class PartyInviteService {
             mgr = managerSlot(p);
             h = header(p);
         }
-        List<Noti9PartyInfoBody.Member> roster = new ArrayList<>(now.size());
-        for (GameSession m : now) {
-            SessionRegistry.Presence pr = SessionRegistry.presenceOf(m);
-            roster.add(Noti9PartyInfoBody.Member.of(m.uniqueId(), pr == null ? -1 : pr.sex()));
+        if (now.isEmpty()) {
+            return;
         }
-        byte[] body = Noti9PartyInfoBody.full(p.index,
-                h,
-                Noti9PartyInfoBody.Roster.of(roster, mgr)).toBytes();
+        sendWorld(Noti9PartyInfoBody.full(p.index, h, roster(now, mgr)).toBytes());
         // 名单之后马上补 NOTI 165（各人体力），客户端就不用等 30 秒再发 CMD 177 才显示队员（A21 也是名单后再发 0x99）
         byte[] realtime = realtimeBody(now);
         for (GameSession m : now) {
-            m.sendNow(Noti9PartyInfoBody.PACKET_ID, body);
             m.sendNow(NOTI_REALTIME, realtime);
+        }
+    }
+
+    /**
+     * NOTI 9 发给本频道所有在世界里的人 = 台服 GameWorld::send_party_info_to_all → send_all。
+     * A4 客户端（NOTI 9 处理 00420F64）按队伍编号在 dword_D7F284 里给每支队伍建档：收到的队伍里没有自己
+     * 就只登记不弹界面；自己从名单里消失走 PARTY_LEAVE。点别人时（sub_53B4A0）、队伍列表 / 详情窗口
+     * （sub_8B54A0 / sub_8B4BB0 的「加入」按钮）都靠这份登记判断对方有没有队伍、还有没有空位。
+     */
+    private static void sendWorld(byte[] noti9) {
+        for (GameSession o : SessionRegistry.playing()) {
+            if (o.isActive() && SessionRegistry.presenceOf(o) != null) {
+                o.sendNow(Noti9PartyInfoBody.PACKET_ID, noti9);
+            }
+        }
+    }
+
+    private static int memberCount(TownParty p) {
+        synchronized (LOCK) {
+            return p.members.size();
+        }
+    }
+
+    /**
+     * 进世界时发一次全频道的队伍表 = 台服 CGameManager::SendPartyList（insert_game_world 里调）：
+     * 一个 NOTI 9，每支队伍一条类型 0（头段 + 名单）。
+     */
+    public static void onEnterWorld(GameSession s) {
+        List<Noti9PartyInfoBody.Entry> entries = new ArrayList<>();
+        synchronized (LOCK) {
+            java.util.Set<TownParty> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            for (TownParty p : PARTIES.values()) {
+                if (p.members.isEmpty() || !seen.add(p)) {
+                    continue;
+                }
+                entries.add(new Noti9PartyInfoBody.Entry(p.index, Noti9PartyInfoBody.FULL, header(p),
+                        roster(List.copyOf(p.members), managerSlot(p))));
+            }
+        }
+        if (!entries.isEmpty()) {
+            s.send(Noti9PartyInfoBody.PACKET_ID, new Noti9PartyInfoBody(entries).toBytes());
         }
     }
 }

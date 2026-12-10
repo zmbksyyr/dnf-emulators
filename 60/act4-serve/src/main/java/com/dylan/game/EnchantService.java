@@ -612,6 +612,11 @@ public final class EnchantService {
                 return;
             }
         }
+        boolean useScroll = consumesScroll(mission, needed);
+        if (useScroll && InventoryService.countOf(bag, recipe.id()) < 1) {
+            failEnchant(mission, type, operator, EnchantError.NOT_IN_INVENTORY);
+            return;
+        }
 
         boolean success = drawEnchant(mission, recipe);
 
@@ -620,6 +625,13 @@ public final class EnchantService {
         for (RecipeInfo.Material need : needed) {
             for (InventoryService.Taken taken
                     : InventoryService.consume(bag, need.itemId(), need.count())) {
+                changes.add(new Cmd179TryEnchantReplyBody.MaterialChange(
+                        ItemListType.LIST_MAIN, taken.slot(), taken.count()));
+                touched.add(taken.slot());
+            }
+        }
+        if (useScroll) {
+            for (InventoryService.Taken taken : InventoryService.consume(bag, recipe.id(), 1)) {
                 changes.add(new Cmd179TryEnchantReplyBody.MaterialChange(
                         ItemListType.LIST_MAIN, taken.slot(), taken.count()));
                 touched.add(taken.slot());
@@ -660,6 +672,19 @@ public final class EnchantService {
         boolean enchanted = success;
         beneficiary.run(() ->
                 beneficiary.enchant().beneficiarySide(mission, type, operator, enchanted));
+    }
+
+    /** A4 窗口附魔（单人 CMD 180 / 邀请附魔）成功失败都扣一张配方卷轴；材料表里已经有卷轴就不重复扣。 */
+    private static boolean consumesScroll(EnchantMission mission, List<RecipeInfo.Material> needed) {
+        if (!com.dylan.net.ServerConfig.A4 || !(mission.replyOn180() || mission.a4Invite())) {
+            return false;
+        }
+        for (RecipeInfo.Material m : needed) {
+            if (m.itemId() == mission.recipeItemId()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     void beneficiarySide(EnchantMission mission, int type, GameSession operator,
@@ -838,8 +863,12 @@ public final class EnchantService {
         if (index == ExpertJobScript.NO_RECIPE) {
             return EnchantError.WRONG_MATERIAL;
         }
+        // A4 没有「学配方」：配方卷轴在背包里右键不发包，附魔师每次把卷轴放进附魔窗（CMD 180 带卷轴槽），
+        // 用一次扣一张。只要配方在本副职业 [items] 表里、等级差在 [compound rate] 范围内就能用。
+        // 台服（后期客户端）才要求先学会配方（CExpertJob::IsLearnRecipe）。
         var bitmap = enchanter.expertJob().recipes();
-        if ((bitmap == null || !bitmap.has(index)) && !enchanter.gmMode()) {
+        if (!com.dylan.net.ServerConfig.A4
+                && (bitmap == null || !bitmap.has(index)) && !enchanter.gmMode()) {
             return EnchantError.WRONG_MATERIAL;
         }
         return EnchantError.NONE;

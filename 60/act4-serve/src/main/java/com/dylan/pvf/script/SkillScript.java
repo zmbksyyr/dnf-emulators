@@ -259,6 +259,36 @@ public final class SkillScript {
         return sum;
     }
 
+    /** 公会技能学到第 level 级要的公会技能点（[purchase gsp]，按级一行，超出按最后一行）；没有这一段返回 -1。 */
+    public int guildPointForLevel(int level) {
+        return valueAtLevel(purchaseGsp, level);
+    }
+
+    /** 公会技能学到第 level 级要的金币（[purchase gold]）；没有这一段返回 -1。 */
+    public int goldForLevel(int level) {
+        return valueAtLevel(purchaseGold, level);
+    }
+
+    /**
+     * 公会技能 [level info]：第一个数是每级的列数，后面按级逐行。返回第 level 级第 column 列；没有返回 0。
+     * 例：ExperienceUp 1 列（经验加成百分比），StatusUp 4 列（力量 体力 智力 精神）。
+     */
+    public int levelInfo(int level, int column) {
+        if (levelInfo.isEmpty() || level <= 0) {
+            return 0;
+        }
+        int columns = levelInfo.get(0);
+        int index = 1 + (level - 1) * columns + column;
+        return columns <= 0 || column < 0 || column >= columns || index >= levelInfo.size() ? 0 : levelInfo.get(index);
+    }
+
+    private static int valueAtLevel(List<Integer> values, int level) {
+        if (values.isEmpty() || level <= 0) {
+            return -1;
+        }
+        return values.get(Math.min(level, values.size()) - 1);
+    }
+
     private int costAtLevel(int level) {
         return purchaseCost.get(Math.min(level, purchaseCost.size()) - 1);
     }

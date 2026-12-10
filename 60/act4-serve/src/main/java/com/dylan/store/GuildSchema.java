@@ -25,5 +25,14 @@ final class GuildSchema {
               grade     INT NOT NULL DEFAULT 0
             )
             """,
+            // 公会学到的公会技能（台服 STGuildDBInfoOnly::m_skills：技能号 + 等级，记在公会上，全体会员生效）
+            """
+            CREATE TABLE IF NOT EXISTS guild_skill (
+              guild_id INT NOT NULL,
+              skill_id INT NOT NULL,
+              level    INT NOT NULL DEFAULT 0,
+              PRIMARY KEY (guild_id, skill_id)
+            )
+            """,
     };
 }
