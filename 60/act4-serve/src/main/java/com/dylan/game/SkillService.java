@@ -225,20 +225,71 @@ public final class SkillService {
         if (skills == null) {
             return -1;
         }
+        SkillSlots before = skills.primary();
+        long remainBefore = remainSp();
         SkillSlots fresh = initialSlots(session == null ? null : session.scripts(), job());
-        var total = SkillChanger.totalSp(store(), scripts(), clearedQuests(), level);
-        long sp = total.total();
-        remainSp();
-        fresh.learnedCount();
-        skills = new CharacterSkills(skills.characNo(), sp, fresh, skills.secondary());
-        dirty = true;
-
         restoreGrowTypeSkills(fresh);
         if (withExpertJob) {
             restoreExpertJobSkills(fresh);
         }
 
+        long sp = refundSp(before, remainBefore, fresh, level);
+        skills = new CharacterSkills(skills.characNo(), sp, fresh, skills.secondary());
+        dirty = true;
         return (int) sp;
+    }
+
+    /**
+     * 洗点后的剩余 SP：「洗点前剩余 + 已点到技能上的」，和按等级成长表 + 任务 SP 书算出的总量取大。
+     * 这样道具吃出来的 SP（1031/1038 等）洗点后照样返还。
+     */
+    private long refundSp(SkillSlots before, long remainBefore, SkillSlots freeBaseline, int level) {
+        long spent = spentSp(before, freeBaseline);
+        var total = SkillChanger.totalSp(store(), scripts(), clearedQuests(), level);
+        return Math.min(SP_MAX, Math.max(remainBefore + spent, total.total()));
+    }
+
+    /**
+     * 已花在技能上的 SP：按每个技能的当前等级，从洗点后免费给的等级起逐级累加 [purchase cost]。
+     * 洗点后免费补回的初始 / 转职 / 副职业技能不计费。
+     */
+    private long spentSp(SkillSlots current, SkillSlots freeBaseline) {
+        java.util.Map<Integer, Integer> have = levelsOf(current);
+        java.util.Map<Integer, Integer> free = levelsOf(freeBaseline);
+        java.util.function.IntFunction<SkillScript> lookup = lookup(job());
+        long spent = 0L;
+        for (var entry : have.entrySet()) {
+            int skillId = entry.getKey();
+            int level = entry.getValue();
+            int freeLevel = free.getOrDefault(skillId, 0);
+            if (level <= freeLevel) {
+                continue;
+            }
+            SkillScript skill = lookup.apply(skillId);
+            if (skill == null) {
+                continue;
+            }
+            int cost = skill.needSpForLevel(freeLevel, level);
+            if (cost > 0) {
+                spent += cost;
+            }
+        }
+        return spent;
+    }
+
+    private static java.util.Map<Integer, Integer> levelsOf(SkillSlots slots) {
+        java.util.Map<Integer, Integer> out = new java.util.HashMap<>();
+        if (slots == null) {
+            return out;
+        }
+        for (int slot = 0; slot < SkillSlots.SLOTS; slot++) {
+            int id = slots.skillIndexAt(slot);
+            int level = slots.levelAt(slot);
+            if (id > 0 && level > 0) {
+                out.merge(id, level, Math::max);
+            }
+        }
+        return out;
     }
 
     private com.dylan.store.QuestClearFlags clearedQuests() {
@@ -324,14 +375,14 @@ public final class SkillService {
             return List.of();
         }
 
+        SkillSlots before = skills.primary();
+        long remainBefore = remainSp();
         SkillSlots target;
         List<CharacterScript.InitialSkill> give;
         if (secondGrow == 0) {
             target = initialSlots(scripts, job);
             var total = SkillChanger.totalSp(store(), scripts(), clearedQuests(), level);
-            long sp = total.total();
-            remainSp();
-            skills = new CharacterSkills(skills.characNo(), sp, target, skills.secondary());
+            skills = new CharacterSkills(skills.characNo(), total.total(), target, skills.secondary());
             give = script.growTypeSkills(firstGrow);
         } else {
             target = slots();
@@ -344,6 +395,10 @@ public final class SkillService {
             if (slot > 0) {
                 out.add(new GrownSkill(slot, entry.skillId(), entry.level()));
             }
+        }
+        if (secondGrow == 0) {
+            long sp = refundSp(before, remainBefore, skills.primary(), level);
+            skills = new CharacterSkills(skills.characNo(), sp, skills.primary(), skills.secondary());
         }
         dirty = true;
         return out;
