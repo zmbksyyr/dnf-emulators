@@ -1,4 +1,4 @@
-// 副本次数页：读 store.json 显示各角色的洞察之眼 / 魔界大战次数，
+// 副本次数页：读 store.json 显示各角色的洞察之眼 / 魔界大战 / 流放者山脉次数，
 // 并提供“全服增加可用次数”操作。
 // store.json 存的是【已用次数】（0 = 还没进），所以增加可用次数 =
 // 把已用次数减掉（下限 0）。2026-12-04 用户实测指出旧版写反了：
@@ -43,6 +43,9 @@ class _DungeonCountsPageState extends State<DungeonCountsPage> {
   final _txtOculusReward = TextEditingController(text: '1');
   final _txtFiendDaily = TextEditingController(text: '1');
   final _txtFiendWeekly = TextEditingController(text: '1');
+  final _txtExileDaily = TextEditingController(text: '1');
+  final _txtExileWeekly = TextEditingController(text: '1');
+  final _txtExileReward = TextEditingController(text: '1');
 
   // 本页上一次保存的结果（显示在本页，不走共用的底部状态栏，
   // 免得和活动管理的“已保存（Revision N → N+1）”混淆）。
@@ -61,6 +64,9 @@ class _DungeonCountsPageState extends State<DungeonCountsPage> {
     _txtOculusReward.dispose();
     _txtFiendDaily.dispose();
     _txtFiendWeekly.dispose();
+    _txtExileDaily.dispose();
+    _txtExileWeekly.dispose();
+    _txtExileReward.dispose();
     super.dispose();
   }
 
@@ -121,7 +127,7 @@ class _DungeonCountsPageState extends State<DungeonCountsPage> {
     await showMessage(context, r.message);
   }
 
-  Future<void> _clearEntry() async {
+  Future<void> _clearAll() async {
     if (_busy) return;
     if (_serverRunning) {
       await showMessage(context, '服务端正在运行，先停服再改次数。');
@@ -129,13 +135,13 @@ class _DungeonCountsPageState extends State<DungeonCountsPage> {
     }
     final ok = await confirmDialog(
       context,
-      '确定要把全服 ${_rows.length} 个角色的入场次数全部清零吗？\n'
-      '（只清洞察每日/每周、魔界每日/每周；洞察每周 Boss 奖励领取计数不动。'
+      '确定要把全服 ${_rows.length} 个角色的全部副本次数统一重置吗？\n'
+      '（洞察、魔界、流放者山脉的入场次数和奖励领取次数全部清零。'
       '写回前会先备份 store.json。）',
     );
     if (!ok || !mounted) return;
     setState(() => _busy = true);
-    final r = DungeonCountsStore.clearEntryToAll(widget.cfg.storeJsonPath);
+    final r = DungeonCountsStore.clearAllToAll(widget.cfg.storeJsonPath);
     widget.onOpLog(r.message);
     if (!mounted) return;
     setState(() {
@@ -146,35 +152,7 @@ class _DungeonCountsPageState extends State<DungeonCountsPage> {
     if (!mounted) return;
     await showMessage(
       context,
-      r.ok ? '入场次数已清零。${r.message}' : r.message,
-    );
-  }
-
-  Future<void> _clearReward() async {
-    if (_busy) return;
-    if (_serverRunning) {
-      await showMessage(context, '服务端正在运行，先停服再改次数。');
-      return;
-    }
-    final ok = await confirmDialog(
-      context,
-      '确定要把全服 ${_rows.length} 个角色的洞察每周 Boss 奖励领取次数全部清零吗？\n'
-      '（只清 oculus_reward_weekly；入场次数不动。写回前会先备份 store.json。）',
-    );
-    if (!ok || !mounted) return;
-    setState(() => _busy = true);
-    final r = DungeonCountsStore.clearRewardToAll(widget.cfg.storeJsonPath);
-    widget.onOpLog(r.message);
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _lastSaveMessage = r.message;
-    });
-    await _refresh();
-    if (!mounted) return;
-    await showMessage(
-      context,
-      r.ok ? '奖励领取次数已清零。${r.message}' : r.message,
+      r.ok ? '全服次数已统一重置。${r.message}' : r.message,
     );
   }
 
@@ -201,7 +179,7 @@ class _DungeonCountsPageState extends State<DungeonCountsPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const SectionTitle('副本次数（洞察之眼 / 魔界大战）'),
+          const SectionTitle('副本次数（洞察之眼 / 魔界大战 / 流放者山脉）'),
           const SizedBox(height: 8),
           if (!_statusChecked)
             const HintText('正在检测服务端状态…')
@@ -217,7 +195,8 @@ class _DungeonCountsPageState extends State<DungeonCountsPage> {
             ),
           const SizedBox(height: 8),
           const HintText(
-            '上限（PVF）：洞察单人每日 1、每周 2、每周 Boss 奖励 1；魔界大战每日 1、每周 1。'
+            '上限（PVF）：洞察单人每日 1、每周 2、每周 Boss 奖励 1；魔界大战每日 1、每周 1；'
+            '流放者山脉每日 1、每周 3、每周 Boss 奖励 2。'
             '日计数每天 06:00 重置，周计数每周四 06:00 重置。'
             '表里显示的是【已用次数】（0 = 还没进，1 = 已进过一次）。',
           ),
@@ -254,6 +233,9 @@ class _DungeonCountsPageState extends State<DungeonCountsPage> {
                 3: FlexColumnWidth(1.2),
                 4: FlexColumnWidth(1),
                 5: FlexColumnWidth(1),
+                6: FlexColumnWidth(1),
+                7: FlexColumnWidth(1),
+                8: FlexColumnWidth(1.2),
               },
               border: TableBorder.all(color: AppColors.border),
               children: [
@@ -277,6 +259,9 @@ class _DungeonCountsPageState extends State<DungeonCountsPage> {
         _Cell('洞察奖励每周', style: style),
         _Cell('魔界每日', style: style),
         _Cell('魔界每周', style: style),
+        _Cell('流放者每日', style: style),
+        _Cell('流放者每周', style: style),
+        _Cell('流放者奖励每周', style: style),
       ],
     );
   }
@@ -290,6 +275,9 @@ class _DungeonCountsPageState extends State<DungeonCountsPage> {
         _Cell('${r.oculusRewardWeekly}'),
         _Cell('${r.fiendDaily}'),
         _Cell('${r.fiendWeekly}'),
+        _Cell('${r.exileDaily}'),
+        _Cell('${r.exileWeekly}'),
+        _Cell('${r.exileBossRewardWeekly}'),
       ],
     );
   }
@@ -372,25 +360,49 @@ class _DungeonCountsPageState extends State<DungeonCountsPage> {
                     )
                 : null,
           ),
+          const SizedBox(height: 8),
+          _applyRow(
+            label: '流放者每日',
+            controller: _txtExileDaily,
+            onPressed: canEdit
+                ? () => _applyAvailable(
+                      DungeonCountDelta(exileDaily: _parseAmount(_txtExileDaily)),
+                      '流放者每日可用次数 +${_parseAmount(_txtExileDaily)}',
+                    )
+                : null,
+          ),
+          const SizedBox(height: 8),
+          _applyRow(
+            label: '流放者每周',
+            controller: _txtExileWeekly,
+            onPressed: canEdit
+                ? () => _applyAvailable(
+                      DungeonCountDelta(exileWeekly: _parseAmount(_txtExileWeekly)),
+                      '流放者每周可用次数 +${_parseAmount(_txtExileWeekly)}',
+                    )
+                : null,
+          ),
+          const SizedBox(height: 8),
+          _applyRow(
+            label: '流放者奖励每周',
+            controller: _txtExileReward,
+            onPressed: canEdit
+                ? () => _applyAvailable(
+                      DungeonCountDelta(
+                        exileBossRewardWeekly: _parseAmount(_txtExileReward),
+                      ),
+                      '流放者奖励每周可用次数 +${_parseAmount(_txtExileReward)}',
+                    )
+                : null,
+          ),
           const SizedBox(height: 12),
-          Row(
-            children: [
-              DangerButton(
-                '全服清零入场次数',
-                onPressed: canEdit ? _clearEntry : null,
-              ),
-              const SizedBox(width: 12),
-              DangerButton(
-                '全服清零奖励次数',
-                onPressed: canEdit ? _clearReward : null,
-              ),
-            ],
+          DangerButton(
+            '全服统一重置次数',
+            onPressed: canEdit ? _clearAll : null,
           ),
           const SizedBox(height: 8),
           const HintText(
-            '“清零入场次数”只清洞察每日/每周、魔界每日/每周，奖励领取计数不动；'
-            '“清零奖励次数”只清洞察每周 Boss 奖励领取计数，入场次数不动。'
-            '两个都点 = 以前那个“全服清零”。',
+            '“全服统一重置次数”把洞察、魔界、流放者山脉的入场次数和奖励领取次数全部清零。',
           ),
         ],
       ),

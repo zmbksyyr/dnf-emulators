@@ -5,8 +5,10 @@
 //   dungeon_counts_day / dungeon_counts_week（yyyyMMdd，字符串）
 //   oculus_daily / oculus_weekly / oculus_reward_weekly
 //   fiend_daily / fiend_weekly
+//   exile_daily / exile_weekly / exile_boss_reward_weekly
 // 上限（PVF）：洞察单人每日 1、每周 2、每周 Boss 奖励 1；
-// 魔界大战每日 1、每周 1（入场上限即奖励上限）。
+// 魔界大战每日 1、每周 1（入场上限即奖励上限）；
+// 流放者山脉每日 1、每周 3、每周 Boss 奖励 2。
 // 所以“增加可用次数” = 把已用次数减掉（下限 0），不是加上。
 // 2026-12-04 用户实测指出旧版写反了：已用 0 的魔界点“增加”后变已用 1，
 // 直接满上限进不去了。本文件只保留底层 applyToAll（delta 直接加到
@@ -29,6 +31,9 @@ class DungeonCountRow {
   final int oculusRewardWeekly;
   final int fiendDaily;
   final int fiendWeekly;
+  final int exileDaily;
+  final int exileWeekly;
+  final int exileBossRewardWeekly;
   final String dayKey;
   final String weekKey;
 
@@ -42,6 +47,9 @@ class DungeonCountRow {
     required this.oculusRewardWeekly,
     required this.fiendDaily,
     required this.fiendWeekly,
+    required this.exileDaily,
+    required this.exileWeekly,
+    required this.exileBossRewardWeekly,
     required this.dayKey,
     required this.weekKey,
   });
@@ -57,6 +65,9 @@ class DungeonCountDelta {
   final int oculusRewardWeekly;
   final int fiendDaily;
   final int fiendWeekly;
+  final int exileDaily;
+  final int exileWeekly;
+  final int exileBossRewardWeekly;
 
   const DungeonCountDelta({
     this.oculusDaily = 0,
@@ -64,6 +75,9 @@ class DungeonCountDelta {
     this.oculusRewardWeekly = 0,
     this.fiendDaily = 0,
     this.fiendWeekly = 0,
+    this.exileDaily = 0,
+    this.exileWeekly = 0,
+    this.exileBossRewardWeekly = 0,
   });
 
   /// 取反：可用次数 +N = 已用次数 -N。
@@ -73,6 +87,9 @@ class DungeonCountDelta {
         oculusRewardWeekly: -oculusRewardWeekly,
         fiendDaily: -fiendDaily,
         fiendWeekly: -fiendWeekly,
+        exileDaily: -exileDaily,
+        exileWeekly: -exileWeekly,
+        exileBossRewardWeekly: -exileBossRewardWeekly,
       );
 
   bool get isZero =>
@@ -80,7 +97,10 @@ class DungeonCountDelta {
       oculusWeekly == 0 &&
       oculusRewardWeekly == 0 &&
       fiendDaily == 0 &&
-      fiendWeekly == 0;
+      fiendWeekly == 0 &&
+      exileDaily == 0 &&
+      exileWeekly == 0 &&
+      exileBossRewardWeekly == 0;
 
   @override
   String toString() {
@@ -92,6 +112,11 @@ class DungeonCountDelta {
     }
     if (fiendDaily != 0) parts.add('魔界每日 ${_signed(fiendDaily)}');
     if (fiendWeekly != 0) parts.add('魔界每周 ${_signed(fiendWeekly)}');
+    if (exileDaily != 0) parts.add('流放者每日 ${_signed(exileDaily)}');
+    if (exileWeekly != 0) parts.add('流放者每周 ${_signed(exileWeekly)}');
+    if (exileBossRewardWeekly != 0) {
+      parts.add('流放者奖励每周 ${_signed(exileBossRewardWeekly)}');
+    }
     return parts.join('、');
   }
 
@@ -166,15 +191,21 @@ class DungeonCountsStore {
         var oculusReward = _readCount(state, 'oculus_reward_weekly');
         var fiendDaily = _readCount(state, 'fiend_daily');
         var fiendWeekly = _readCount(state, 'fiend_weekly');
+        var exileDaily = _readCount(state, 'exile_daily');
+        var exileWeekly = _readCount(state, 'exile_weekly');
+        var exileBossReward = _readCount(state, 'exile_boss_reward_weekly');
         // 日/周键变了就归零（只在内存里归零显示，不写回）。
         if (_readString(state, 'dungeon_counts_day') != day) {
           oculusDaily = 0;
           fiendDaily = 0;
+          exileDaily = 0;
         }
         if (_readString(state, 'dungeon_counts_week') != week) {
           oculusWeekly = 0;
           oculusReward = 0;
           fiendWeekly = 0;
+          exileWeekly = 0;
+          exileBossReward = 0;
         }
         rows.add(
           DungeonCountRow(
@@ -187,6 +218,9 @@ class DungeonCountsStore {
             oculusRewardWeekly: oculusReward,
             fiendDaily: fiendDaily,
             fiendWeekly: fiendWeekly,
+            exileDaily: exileDaily,
+            exileWeekly: exileWeekly,
+            exileBossRewardWeekly: exileBossReward,
             dayKey: day,
             weekKey: week,
           ),
@@ -239,14 +273,20 @@ class DungeonCountsStore {
         var oculusReward = _readCount(state, 'oculus_reward_weekly');
         var fiendDaily = _readCount(state, 'fiend_daily');
         var fiendWeekly = _readCount(state, 'fiend_weekly');
+        var exileDaily = _readCount(state, 'exile_daily');
+        var exileWeekly = _readCount(state, 'exile_weekly');
+        var exileBossReward = _readCount(state, 'exile_boss_reward_weekly');
         if (_readString(state, 'dungeon_counts_day') != day) {
           oculusDaily = 0;
           fiendDaily = 0;
+          exileDaily = 0;
         }
         if (_readString(state, 'dungeon_counts_week') != week) {
           oculusWeekly = 0;
           oculusReward = 0;
           fiendWeekly = 0;
+          exileWeekly = 0;
+          exileBossReward = 0;
         }
         state['dungeon_counts_day'] = day;
         state['dungeon_counts_week'] = week;
@@ -260,6 +300,12 @@ class DungeonCountsStore {
             (fiendDaily + delta.fiendDaily).clamp(0, 1 << 30);
         state['fiend_weekly'] =
             (fiendWeekly + delta.fiendWeekly).clamp(0, 1 << 30);
+        state['exile_daily'] =
+            (exileDaily + delta.exileDaily).clamp(0, 1 << 30);
+        state['exile_weekly'] =
+            (exileWeekly + delta.exileWeekly).clamp(0, 1 << 30);
+        state['exile_boss_reward_weekly'] =
+            (exileBossReward + delta.exileBossRewardWeekly).clamp(0, 1 << 30);
         c['StateJson'] = jsonEncode(state);
         changed++;
       }
@@ -322,7 +368,8 @@ class DungeonCountsStore {
   }
 
   /// 全服清零【入场次数】：只清 oculus_daily / oculus_weekly /
-  /// fiend_daily / fiend_weekly，奖励领取计数（oculus_reward_weekly）
+  /// fiend_daily / fiend_weekly / exile_daily / exile_weekly，
+  /// 奖励领取计数（oculus_reward_weekly / exile_boss_reward_weekly）
   /// 不动。以前单个“全服清零”会把奖励也清掉（用户 2026-12-04 指出），
   /// 现在分开，恢复入场资格不用再搭上奖励。
   static ({bool ok, String message, int changed}) clearEntryToAll(
@@ -335,6 +382,8 @@ class DungeonCountsStore {
         oculusWeekly: -1000000,
         fiendDaily: -1000000,
         fiendWeekly: -1000000,
+        exileDaily: -1000000,
+        exileWeekly: -1000000,
       ),
     );
     if (!r.ok) return r;
@@ -344,19 +393,28 @@ class DungeonCountsStore {
     return (
       ok: true,
       message: '已把 ${r.changed} 个角色的入场次数清零'
-          '（洞察每日/每周、魔界每日/每周；store.json 的奖励领取计数没动）。$backupNote',
+          '（洞察每日/每周、魔界每日/每周、流放者每日/每周；store.json 的奖励领取计数没动）。$backupNote',
       changed: r.changed,
     );
   }
 
-  /// 全服清零【奖励领取次数】：只清 oculus_reward_weekly（洞察每周 Boss 奖励），
-  /// 入场次数不动。
-  static ({bool ok, String message, int changed}) clearRewardToAll(
+  /// 全服统一重置：入场次数和奖励领取次数全部清零
+  /// （洞察、魔界、流放者山脉的每日/每周/奖励计数一起清）。
+  static ({bool ok, String message, int changed}) clearAllToAll(
     String storeJsonPath,
   ) {
     final r = applyToAll(
       storeJsonPath,
-      const DungeonCountDelta(oculusRewardWeekly: -1000000),
+      const DungeonCountDelta(
+        oculusDaily: -1000000,
+        oculusWeekly: -1000000,
+        oculusRewardWeekly: -1000000,
+        fiendDaily: -1000000,
+        fiendWeekly: -1000000,
+        exileDaily: -1000000,
+        exileWeekly: -1000000,
+        exileBossRewardWeekly: -1000000,
+      ),
     );
     if (!r.ok) return r;
     final backupNote = r.message.contains('原文件已备份到')
@@ -364,7 +422,31 @@ class DungeonCountsStore {
         : '';
     return (
       ok: true,
-      message: '已把 ${r.changed} 个角色的洞察每周 Boss 奖励领取次数清零'
+      message: '已把 ${r.changed} 个角色的全部副本次数重置'
+          '（洞察、魔界、流放者山脉的入场和奖励领取计数都清零）。$backupNote',
+      changed: r.changed,
+    );
+  }
+
+  /// 全服清零【奖励领取次数】：只清 oculus_reward_weekly（洞察每周 Boss 奖励）
+  /// 和 exile_boss_reward_weekly（流放者每周 Boss 奖励），入场次数不动。
+  static ({bool ok, String message, int changed}) clearRewardToAll(
+    String storeJsonPath,
+  ) {
+    final r = applyToAll(
+      storeJsonPath,
+      const DungeonCountDelta(
+        oculusRewardWeekly: -1000000,
+        exileBossRewardWeekly: -1000000,
+      ),
+    );
+    if (!r.ok) return r;
+    final backupNote = r.message.contains('原文件已备份到')
+        ? '原文件已备份到 ${r.message.split('原文件已备份到 ').last}'
+        : '';
+    return (
+      ok: true,
+      message: '已把 ${r.changed} 个角色的洞察和流放者每周 Boss 奖励领取次数清零'
           '（store.json 的入场次数没动）。$backupNote',
       changed: r.changed,
     );
