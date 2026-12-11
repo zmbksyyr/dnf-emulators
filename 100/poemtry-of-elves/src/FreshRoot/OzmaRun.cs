@@ -1,0 +1,143 @@
+using System;
+using System.Linq;
+using System.Collections.Generic;
+namespace FreshRoot;
+// Ozma raid run state: one object shared by every member (cf. EvildomRun).
+// All numbers from the client Script.pvf Contents/2021/Ozma_Raid/etc/ozma.etc
+// (8586 lines, extracted 2026-12-07):
+//   PHASE MAX 2, PHASE TIME OVER 1800 1200, PHASE BREAK TIME 300,
+//   RAID MEMBER MAX 12, RAID START MINIMUM MEMBER 1, RAID PARTY MAX 3,
+//   DISCONN MEMBER WAIT TIME 300, ENTRY COST 490021188 x1, RETRY 1,
+//   WEEKLY CLEAR COUNT 2, REVIVAL TIME 20 20,
+//   SANITY START 100 / MAX 100 / LIMIT EXPAND MAX 130 /
+//   THRONE OF THE CHAOS ENTER LIMIT 80 / RETURN VILLAGE 10 / REVIVAL COIN 50.
+// Unlock rules: INIT STATE open/hide per dungeon (see Phase1Open); the
+// cross-dungeon unlock chain (liberation -> main, area_1 -> area_2) is the
+// simplified rule from the wiki flow — ozma.etc does not spell out the exact
+// unlock edges, so this is 待真机验证 (see ozma-flow report §8).
+public sealed class OzmaRun {
+ public const long EntryCostItem = 490021188L;
+ public const int EntryCostCount = 1;
+ public const int WeeklyClearCap = 2;
+ public const int DailyEntryCap = 1;
+ public const int Phase1Seconds = 1800;
+ public const int Phase2Seconds = 1200;
+ public const int BreakSeconds = 300;
+ public const int MemberMax = 12;
+ public const int MinLevel = 100;
+ public const int ElinosDelaySeconds = 300;
+ public const int SanityStart = 100;
+ public const int SanityMax = 100;
+ public const int SanityExpandMax = 130;
+ public const int ThroneEnterSanity = 80;
+ public static readonly uint[] Phase1Dungeons = { 100000607u, 100000592u, 100000594u, 100000595u, 100000593u, 100000596u, 100000597u, 100000599u, 100000600u, 100000598u, 100000601u, 100000602u, 100000604u, 100000606u, 100000605u, 100000603u };
+ public static readonly uint[] Phase1Open = { 100000592u, 100000593u, 100000594u, 100000595u, 100000602u, 100000604u, 100000605u, 100000606u };
+ public static readonly uint[] Phase1Main = { 100000596u, 100000601u, 100000603u };
+ public static readonly uint[] Phase1Chaos = { 100000595u, 100000600u, 100000606u };
+ public static readonly uint[] Phase2Dungeons = { 100000610u, 100000611u, 100000612u, 100000608u, 100000609u };
+ public static readonly uint[] Phase2Throne = { 100000610u, 100000611u, 100000612u };
+ public static bool IsOzmaDungeon(uint id) => id is >= 100000592u and <= 100000612u;
+ public static bool IsPhase1(uint id) => Phase1Dungeons.Contains(id);
+ public static bool IsPhase2(uint id) => Phase2Dungeons.Contains(id);
+ public uint Id;
+ public byte Phase;
+ public bool InBreak;
+ public bool Finished;
+ public bool Failed;
+ public DateTimeOffset PhaseStartedAt;
+ public DateTimeOffset ExpiresAt;
+ public DateTimeOffset BreakEndsAt;
+ public readonly HashSet<uint> Cleared = new();
+ public readonly HashSet<uint> Unlocked = new();
+ public int ChaosLevel;
+ public int Sanity = SanityStart;
+ public int Deaths;
+ public readonly Dictionary<uint, byte> Symbols = new();
+ public OzmaRun(uint leaderCharId, DateTimeOffset now) {
+  Id = 0xC80000u | (leaderCharId & 0xFFFFu);
+  Phase = 1; PhaseStartedAt = now; ExpiresAt = now.AddSeconds(Phase1Seconds);
+  foreach (var d in Phase1Open) Unlocked.Add(d);
+ }
+ public void Tick(DateTimeOffset now) {
+  if (Finished || Failed) return;
+  if (InBreak && now >= BreakEndsAt) { InBreak = false; Phase = 2; PhaseStartedAt = now; ExpiresAt = now.AddSeconds(Phase2Seconds); Unlocked.Clear(); foreach (var d in new uint[] { 100000610u, 100000609u }) Unlocked.Add(d); }
+  else if (!InBreak && now >= ExpiresAt) Failed = true;
+ }
+ public uint Remaining(DateTimeOffset now) {
+  if (Finished || Failed) return 0;
+  var end = InBreak ? BreakEndsAt : ExpiresAt;
+  return (uint)Math.Clamp(Math.Ceiling((end - now).TotalSeconds), 0, 3000);
+ }
+ public bool PhaseComplete => Phase == 1 && Phase1Main.All(m => Cleared.Contains(m));
+ public bool RaidComplete => Phase == 2 && Cleared.Contains(100000612u);
+ public byte Status(uint id) => Cleared.Contains(id) ? (byte)2 : Unlocked.Contains(id) ? (byte)0 : (byte)1;
+ public bool CanEnter(uint id, DateTimeOffset now) {
+  Tick(now);
+  if (Finished || Failed || InBreak) return false;
+  if (!IsOzmaDungeon(id) || Cleared.Contains(id) || !Unlocked.Contains(id)) return false;
+  if (Phase == 1 && !IsPhase1(id)) return false;
+  if (Phase == 2 && !IsPhase2(id)) return false;
+  if (id == 100000607u && (now - PhaseStartedAt).TotalSeconds < ElinosDelaySeconds) return false;
+  if (Phase2Throne.Contains(id) && Sanity < ThroneEnterSanity) return false;
+  return Remaining(now) > 0;
+ }
+ // Returns true when this clear newly unlocks something or ends a phase.
+ public bool MarkCleared(uint id, DateTimeOffset now) {
+  if (!Cleared.Add(id)) return false;
+  if (Phase1Chaos.Contains(id)) ChaosLevel = Math.Min(3, ChaosLevel + 1);
+  if (id == 100000594u) Unlocked.Add(100000596u);
+  if (id == 100000599u) Unlocked.Add(100000601u);
+  if (id == 100000604u) Unlocked.Add(100000603u);
+  if (id == 100000592u) foreach (var d in new uint[] { 100000597u, 100000598u, 100000599u, 100000600u }) Unlocked.Add(d);
+  if (Phase == 1 && PhaseComplete) { InBreak = true; BreakEndsAt = now.AddSeconds(BreakSeconds); return true; }
+  if (Phase == 2) {
+   if (id == 100000610u) Unlocked.Add(100000611u);
+   if (id == 100000611u) Unlocked.Add(100000608u);
+   if (id == 100000608u) Unlocked.Add(100000612u);
+   if (id == 100000612u) { Finished = true; return true; }
+  }
+  return true;
+ }
+ // RAID_SET_TIMER (S4 noti 597) body, S100 AntonPackets.Timer format:
+ // U8 kind / U32 dungeon / U32 due(unix) / U32 remaining.
+ public byte[] TimerPacket(DateTimeOffset now) {
+  Tick(now);
+  var p = new List<byte> { 0 };
+  Wire.PutU32(p, 0);
+  long due = (InBreak ? BreakEndsAt : ExpiresAt).ToUnixTimeSeconds();
+  Wire.PutU32(p, (uint)Math.Max(0, due));
+  Wire.PutU32(p, Remaining(now));
+  return p.ToArray();
+ }
+ // RAID_ENTRY_COST_INFO (S4 noti 599) body, S100 AntonPackets.Cost format:
+ // U32 1 / U16 charId / U8 ready / U16 itemCount.
+ public static byte[] CostPacket(ushort charId, bool ready, long itemCount) {
+  var p = new List<byte>();
+  Wire.PutU32(p, 1); Wire.PutU16(p, charId); p.Add(ready ? (byte)1 : (byte)0);
+  Wire.PutU16(p, (ushort)Math.Clamp(itemCount, 0, 65535));
+  return p.ToArray();
+ }
+ // RAID_RESULT (S4 noti 602) body, S100 AntonPackets.Result format:
+ // U8 0 / U8 phase / U32 clearSeconds / U16 deaths / U8 rank+2 / U8 0.
+ // Rank from the P1 dead-count table (ozma.etc CONDITION FOR RANK):
+ // 0-1 -> 0, 2-5 -> 1, 6-9 -> 2, 10-14 -> 3.
+ public byte[] ResultPacket(long clearSeconds) {
+  int rank = Deaths <= 1 ? 0 : Deaths <= 5 ? 1 : Deaths <= 9 ? 2 : 3;
+  var p = new List<byte> { 0, Phase };
+  Wire.PutU32(p, (uint)Math.Max(0, clearSeconds));
+  Wire.PutU16(p, (ushort)Math.Min(Deaths, 65535));
+  p.Add((byte)(rank + 2)); p.Add(0);
+  return p.ToArray();
+ }
+ // RAID_REWARD_LIST (S4 noti 601) body for one card, S100 AntonPackets.Reward:
+ // U8 type / U8 hasLoot / [U16 charId / U8 card / Str name / U8 job /
+ // U8 hasCount / [U8 flags / U32 itemId / U16 count / U8 0 / U32 0 / U32 0]].
+ public static byte[] RewardPacket(ushort charId, string name, byte job, int type, int card, long itemId, long count) {
+  var p = new List<byte> { (byte)type, 1 };
+  Wire.PutU16(p, charId); p.Add((byte)card);
+  Wire.PutStr(p, name); p.Add(job); p.Add(1);
+  p.Add(0); Wire.PutU32(p, (uint)itemId); Wire.PutU16(p, (ushort)Math.Min(count, 65535));
+  p.Add(0); Wire.PutU32(p, 0); Wire.PutU32(p, 0);
+  return p.ToArray();
+ }
+}

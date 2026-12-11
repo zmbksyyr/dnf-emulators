@@ -1,0 +1,148 @@
+﻿using System;using System.IO;using System.Linq;using System.Collections.Generic;using System.Threading.Tasks;
+namespace FreshRoot;
+// fix-card-shared-round: 翻牌是全队共享一套牌，不是每人各翻各的。
+// 一个队伍共用一个 SettlementCardRound（成员、每人奖励、谁翻了哪张、截止时间）。
+// 某人翻了一张牌（手动 op71 / 超时自动翻 / 离开结算时补翻），都要立刻把“谁翻了哪张”
+// 发给全队其他人（op71 SendCardOwnersAsync），让他们的界面当时就更新，不是等到最后汇总。
+public sealed class SettlementCardRound {
+ public readonly GameSession[] Members;
+ public readonly Dictionary<int,uint> Rewards;
+ public readonly Dictionary<int,uint> Gold;
+ public const int PaidCost=4000;
+ public readonly Dictionary<int,uint> PaidRewards;
+ public readonly Dictionary<int,int> FreeOwners=new(),PaidOwners=new();
+ public readonly Dictionary<GameSession,HashSet<int>> PublishedFree=new(),PublishedPaid=new();
+ public DateTimeOffset Deadline;
+ public SettlementCardRound(GameSession[] members){Members=members;PaidRewards=members.Select((p,i)=>(i,Item:DungeonRewards.Card(p.Selected.Level))).ToDictionary(x=>x.i,x=>x.Item);Gold=members.Select((p,i)=>(i,Amount:(uint)Random.Shared.Next(Math.Max(1,p.Selected.Level)*170,Math.Max(1,p.Selected.Level)*230+1))).ToDictionary(x=>x.i,x=>x.Amount);Rewards=members.Select((p,i)=>(i,p.CardEquipment)).ToDictionary(x=>x.i,x=>x.CardEquipment);}
+}
+public sealed partial class GameServer {
+ private void EnsureCardRound(GameSession s){
+  if(s.CardRound!=null)return;
+  var members=CardMembers(s);
+  foreach(var p in members)if(p.CardEquipment==0&&p.SpecialRunKind!=6)p.CardEquipment=DungeonRewards.Card(p.Selected.Level);
+  var round=new SettlementCardRound(members);foreach(var p in members)p.CardRound=round;
+ }
+ private async Task ReviveClearedPartyAsync(GameSession s){
+  if(!s.SettlementStarted)return;
+  foreach(var member in CardMembers(s).Where(p=>p.PlayerDead&&p.CardRound==s.CardRound&&p.Phase=="Dungeon"&&p.MapId==s.MapId&&p.DungeonId==s.DungeonId)){
+   member.PlayerDead=false;
+   foreach(var viewer in CardMembers(s).Where(p=>p.Stream!=null&&p.Phase=="Dungeon"&&p.MapId==s.MapId))
+    await SendToSessionAsync(viewer,0,32,PlayerLife32(member),"settlement-free-revive32");
+   _log.Write($"DIAG settlement-free-revive char={member.Selected.Id} dungeon={s.DungeonId} coins=unchanged");
+  }
+ }
+
+ private GameSession[] CardMembers(GameSession s){
+  if(s.CardRound!=null)return s.CardRound.Members;
+  if(s.PartyId!=0){var members=SpecialMembers(s);if(members.Length>0&&members.All(p=>p.Phase is "Dungeon" or "DungeonSelect"&&p.DungeonId==s.DungeonId&&p.MapId==s.MapId))return members;}
+  return new[]{s};
+ }
+ private int CardMemberSlot(GameSession s)=>Array.IndexOf(CardMembers(s),s);
+ private byte[] BuildCardLayout(GameSession s){var party=CardMembers(s);var b=new List<byte>{1};for(int i=0;i<8;i++)Wire.PutU16(b,i<party.Length?(ushort)CharStore.GetFatigue(party[i].Selected):ushort.MaxValue);return b.ToArray();}
+ private byte[] BuildCardOwners(GameSession s)=>EncodeCardOwners(s,null);
+ private byte[] EncodeCardOwners(GameSession s,GameSession? viewer){
+  var party=CardMembers(s);var b=new List<byte>{1};
+  for(int card=0;card<8;card++){
+   int free=s.CardRound?.FreeOwners.GetValueOrDefault(card,-1)??Array.FindIndex(party,p=>p.FreeCardClaimed&&p.FreeCardIndex==card);
+   int paid=s.CardRound?.PaidOwners.GetValueOrDefault(card,-1)??Array.FindIndex(party,p=>p.PaidCardRevealed&&p.PaidCardIndex==card);
+   // FF means no new selection. Repeating an owner restarts native animations.
+   if(viewer!=null&&s.CardRound!=null){
+    if(s.CardRound.PublishedFree.TryGetValue(viewer,out var pf)&&pf.Contains(card))free=-1;
+    if(s.CardRound.PublishedPaid.TryGetValue(viewer,out var pp)&&pp.Contains(card))paid=-1;
+   }
+   b.Add(free<0?(byte)255:(byte)free);b.Add(paid<0?(byte)255:(byte)paid);
+   // Native kind-3 uses the same gold-first reward layout as N35.
+   b.Add(paid<0?(byte)0:(byte)2);
+   if(paid>=0){Wire.PutU32(b,0);Wire.PutU32(b,0);Wire.PutU32(b,s.CardRound!.PaidRewards[paid]);Wire.PutU32(b,1);}
+   b.Add(0);
+  }return b.ToArray();
+ }
+ private async Task SendCardOwnersAsync(Stream stream,GameSession s){
+  var round=s.CardRound;if(round==null)return;
+  foreach(var viewer in CardMembers(s).Where(p=>p.CardLayoutReady&&p.Phase=="Dungeon"&&p.CardRound==round)){
+   if(!round.PublishedFree.TryGetValue(viewer,out var free))round.PublishedFree[viewer]=free=new();
+   if(!round.PublishedPaid.TryGetValue(viewer,out var paid))round.PublishedPaid[viewer]=paid=new();
+   if(viewer!=s&&round.FreeOwners.Keys.All(free.Contains)&&round.PaidOwners.Keys.All(paid.Contains))continue;
+   await SendAsync(viewer.Stream,viewer,1,71,EncodeCardOwners(s,viewer),"settle-party-card71");
+   free.UnionWith(round.FreeOwners.Keys);paid.UnionWith(round.PaidOwners.Keys);
+  }
+ }
+ private async Task SelectSettlementCardAsync(Stream stream,GameSession s,byte[] body){
+  if(!s.CardLayoutReady||!s.SettlementPublished||s.Phase!="Dungeon"||s.Selected==null||s.Account!=s.Selected.AccountId)return;
+  bool shape=body.Length==1&&body[0]<4||body.Length==2&&body[0]<=1&&body[1]<4;
+  if(!shape){await SendAsync(stream,s,1,71,Packets.Fail(20),"card-invalid71");return;}
+  EnsureCardRound(s);
+  bool paid=body.Length==2&&body[0]==1;int card=body[^1];
+  if(paid){if(!await ClaimPaidCardAsync(stream,s,card)){await SendAsync(stream,s,1,71,Packets.Fail(22),"card-paid-unavailable71");return;}}
+  else if(!await ClaimFreeCardAsync(stream,s,"manual",card)){await SendAsync(stream,s,1,71,Packets.Fail(22),"card-unavailable71");return;}
+  await SendCardOwnersAsync(stream,s);
+ }
+ private async Task<bool> ClaimPaidCardAsync(Stream stream,GameSession s,int card){
+  if(s.PaidCardRevealed)return s.PaidCardIndex==card;
+  if(!s.Authed||s.CardRound==null||s.CardRound.PaidOwners.ContainsKey(card))return false;
+  int slot=CardMemberSlot(s);uint reward=s.CardRound.PaidRewards[slot];
+  var before=CharStore.GetInventory(s.Selected);
+  var row=_store.GrantDungeonLoot(s.Selected,$"paid-card:{s.DungeonEnteredAt.UtcTicks}",new List<(long,long)>{(reward,1)},goldCost:SettlementCardRound.PaidCost);
+  if(row==null)return false;
+  ApplyTicketRow(s,row);s.PaidCardIndex=card;s.PaidCardRevealed=true;s.CardRound.PaidOwners[card]=slot;
+  var item=CharStore.GetInventory(row).First(i=>i.ItemId==reward&&!before.Contains(i));
+  await SendAsync(stream,s,0,14,Packets.UpdateItem14(item.Slot,item.ItemId,item.Count,CharStore.GetUnsealed(row),CharStore.GetDurability(row)),"settle-paid-reward14");
+  await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(row)),"settle-paid-cost14");
+  _log.Write($"DIAG paid-card-claimed char={row.Id} card={card} item={reward} cost={SettlementCardRound.PaidCost}");return true;
+ }
+ private static int PickRandomFreeCard(SettlementCardRound round){
+  var available=Enumerable.Range(0,4).Where(i=>!round.FreeOwners.ContainsKey(i)).ToArray();
+  return available.Length==0?-1:available[Random.Shared.Next(available.Length)];
+ }
+ private async Task<bool> ClaimFreeCardAsync(Stream stream,GameSession s,string reason,int requested=-1){
+  if(s.FreeCardClaimed){
+   // Dedicated rewards can be granted before card selection (Oculus/Wisdom).
+   // Reveal them once without granting again or moving an already chosen card.
+   if(s.FreeCardIndex>=0)return requested<0||requested==s.FreeCardIndex;
+   EnsureCardRound(s);
+   int reveal=requested<0?PickRandomFreeCard(s.CardRound):requested;
+   if(reveal<0||reveal>3||s.CardRound.FreeOwners.ContainsKey(reveal))return false;
+   var goldRow=_store.GrantDungeonLoot(s.Selected,$"card:{s.DungeonEnteredAt.UtcTicks}",new List<(long,long)>(),checked((int)s.CardRound.Gold[CardMemberSlot(s)]));
+   if(goldRow==null)return false;ApplyTicketRow(s,goldRow);await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(goldRow)),"settle-card-gold14");
+   s.FreeCardIndex=reveal;s.CardRound.FreeOwners[reveal]=CardMemberSlot(s);s.AutoCardDue=default;
+   return true;
+  }
+  if(!s.Authed||s.Phase!="Dungeon"||!s.SettlementPublished||!s.CardLayoutReady||s.Selected==null||s.Account!=s.Selected.AccountId||s.CardEquipment==0)return false;
+  EnsureCardRound(s);var used=s.CardRound!.FreeOwners.Keys.ToHashSet();
+  int card=requested<0?PickRandomFreeCard(s.CardRound!):requested;
+  if(card<0||card>3||used.Contains(card))return false;
+  var before=CharStore.GetInventory(s.Selected);var row=_store.GrantDungeonLoot(s.Selected,$"card:{s.DungeonEnteredAt.UtcTicks}",new List<(long,long)>{(s.CardEquipment,1)},checked((int)s.CardRound.Gold[CardMemberSlot(s)]));
+  if(row==null){s.AutoCardDue=DateTimeOffset.UtcNow.AddSeconds(5);_log.Write($"DIAG card-claim-deferred char={s.Selected.Id} reason=inventory-full");return false;}
+  ApplyTicketRow(s,row);s.FreeCardIndex=card;s.FreeCardClaimed=true;s.AutoCardDue=default;s.CardRound!.FreeOwners[card]=CardMemberSlot(s);
+  var item=CharStore.GetInventory(row).FirstOrDefault(i=>i.ItemId==s.CardEquipment&&!before.Contains(i));if(item.ItemId>0)await SendAsync(stream,s,0,14,Packets.UpdateItem14(item.Slot,item.ItemId,item.Count,CharStore.GetUnsealed(row),CharStore.GetDurability(row)),"settle-free-reward14");
+  await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(row)),"settle-card-gold14");
+  _log.Write($"DIAG card-claimed char={row.Id} slot={CardMemberSlot(s)} card={card} item={s.CardEquipment} reason={reason}");return true;
+ }
+ private async Task MaybeAutomaticCardAsync(Stream stream,GameSession s,DateTimeOffset now){
+  // Idle socket ticks must use the same serialization as incoming card requests.
+  bool owns=!_testCommandContext.Value;
+  if(owns){await _testCommandGate.WaitAsync();_testCommandContext.Value=true;}
+  try{await AutomaticCardsCoreAsync(stream,s,now);}
+  finally{if(owns){_testCommandContext.Value=false;_testCommandGate.Release();}}
+ }
+ private async Task AutomaticCardsCoreAsync(Stream stream,GameSession s,DateTimeOffset now){
+  var due=s.CardRound?.Deadline??s.AutoCardDue;
+  if(due==default||now<due||s.Phase!="Dungeon"||!s.SettlementPublished||!s.CardLayoutReady)return;
+  bool changed=false;var round=s.CardRound;
+  foreach(var member in CardMembers(s)){
+   if(member.CardRound!=round||member.FreeCardIndex>=0||!member.CardLayoutReady||member.AutoCardDue==default||now<member.AutoCardDue||member.Phase!="Dungeon")continue;
+   changed|=await ClaimFreeCardAsync(member.Stream,member,"timeout");
+  }
+  if(changed)await SendCardOwnersAsync(stream,s);
+ }
+ // fix-card-autoflip-exit: 离开结算界面（op42 回城，或 op16 进新图）时，没翻的免费牌不能丢。
+ // 10 秒超时自动翻只在玩家一直停在结算界面时才生效；玩家一回城，Phase 变成 Town，
+ // 超时自动翻的守卫（Phase=="Dungeon"）就再也不会触发，免费牌就丢了。
+ // 所以在结算状态被清掉之前先补翻。只翻未翻的牌（FreeCardClaimed 的 ClaimFreeCardAsync
+ // 自己会跳过），奖励走现有翻牌逻辑，翻完立刻把“谁翻了哪张”同步给全队（op71）。
+ private async Task ClaimFreeCardOnExitAsync(Stream stream,GameSession s,string reason){
+  if(s.FreeCardIndex>=0||!s.SettlementPublished||s.Phase!="Dungeon"||s.Selected==null||s.CardEquipment==0)return;
+  s.CardLayoutReady=true;
+  if(await ClaimFreeCardAsync(stream,s,reason))await SendCardOwnersAsync(stream,s);
+ }
+}

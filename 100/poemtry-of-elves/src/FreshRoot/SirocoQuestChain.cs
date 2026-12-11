@@ -1,0 +1,23 @@
+﻿using System;using System.IO;using System.Linq;using System.Text.Json;using System.Collections.Generic;
+namespace FreshRoot;
+public static class SirocoQuestChain {
+ public sealed record Room(uint Id,byte X,byte Y,bool Layer);
+ public sealed record Layout(uint Quest,uint Dungeon,uint First,uint Boss,uint Target,Room[] Rooms,byte Maze=255);
+ public static readonly Lazy<Layout[]> Layouts=new(()=>{using var input=typeof(SirocoQuestChain).Assembly.GetManifestResourceStream("FreshRoot.siroco-quest-layouts.json")!;return JsonSerializer.Deserialize<Layout[]>(input)!;});
+ public static bool Handles(uint quest)=>ExileRange(quest)!=null||quest is 12302 or 12312 or 12314||Layouts.Value.Any(l=>l.Quest==quest);
+ public static Layout ForQuest(uint quest)=>Layouts.Value.SingleOrDefault(l=>l.Quest==quest);
+ public static Layout ForDungeon(uint dungeon,IEnumerable<uint> accepted)=>Layouts.Value.FirstOrDefault(l=>l.Dungeon==dungeon&&accepted.Contains(l.Quest));
+ public static void ApplyDungeonInfo(byte[] packet, Layout layout){
+  if(layout==null)return;
+  var mazes=Layouts.Value.Where(l=>l.Dungeon==layout.Dungeon).ToArray();
+  packet[7]=layout.Maze!=255?layout.Maze:checked((byte)Array.FindIndex(mazes,l=>l.Quest==layout.Quest));
+  var boss=layout.Rooms.First(r=>r.Id==layout.Boss);
+  packet[8]=boss.X;packet[9]=boss.Y;
+ }
+ public static int[] ExileRange(uint q)=>q switch{12350=>new[]{39,1,192,194,520,155},12354 or 12383=>new[]{92,0,11,176,2000,230},12385=>new[]{80,0,1000,180,400,200},12388=>new[]{80,3,160,110,400,230},12392 or 12395 or 12399=>new[]{80,0,11,176,2000,230},12363=>new[]{39,0,725,155,1000,300},12364=>new[]{92,0,7,137,2000,400},_=>null};
+ public static bool RangeReached(GameSession s,uint quest){
+  if(!s.Authed||s.Selected==null||s.Account!=s.Selected.AccountId||s.Phase!="Town"||!s.AcceptedQuests.Contains(quest)||!QuestCatalog.CharacterEligible(s.Selected,quest))return false;
+  var r=ExileRange(quest);if(r!=null)return s.Town==r[0]&&s.Area==r[1]&&s.X>=r[2]&&s.X<=r[2]+r[4]&&s.Y>=r[3]&&s.Y<=r[3]+r[5];
+  return quest is 12302 or 12312 or 12314&&s.Town==40&&s.Area==3&&Math.Abs(s.X-515)<=2000&&Math.Abs(s.Y-102)<=2000;
+ }
+}

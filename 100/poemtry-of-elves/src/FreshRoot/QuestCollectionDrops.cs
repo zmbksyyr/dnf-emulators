@@ -1,0 +1,62 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+namespace FreshRoot;
+public static class QuestCollectionDrops {
+ public sealed record Definition(uint Id,int[] Requirements,int[] Dungeons,int[][] Rules);
+ private static readonly Lazy<Dictionary<uint,Definition>> Catalog=new(()=>{
+  var asm=typeof(QuestCollectionDrops).Assembly;using var file=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("quest-collection-drops.json")));
+  return JsonSerializer.Deserialize<Definition[]>(file).ToDictionary(q=>q.Id);
+ });
+ public static bool Handles(uint quest)=>Catalog.Value.ContainsKey(quest);
+ public static Definition Get(uint quest)=>Catalog.Value.GetValueOrDefault(quest);
+ public static Dictionary<long,long> Required(Definition q) {
+  var result=new Dictionary<long,long>();for(int i=0;i<q.Requirements.Length;i+=2)result[q.Requirements[i]]=result.GetValueOrDefault(q.Requirements[i])+q.Requirements[i+1];return result;
+ }
+ public static long Held(CharRow row,long item)=>CharStore.GetInventory(row).Where(i=>i.ItemId==item).Sum(i=>i.Count);
+ public static uint Remaining(CharRow row,uint quest) {
+  var q=Get(quest);if(q==null)return 1;var required=Required(q);uint mask=0;
+  for(int i=0;i<q.Requirements.Length;i+=2)if(Held(row,q.Requirements[i])<required[q.Requirements[i]])mask|=1u<<(i/2);
+  return mask;
+ }
+ public static bool Matches(Definition q,int[] r,uint dungeon,int difficulty,uint code,int kind) {
+  bool destinations=q.Dungeons.Length==0;
+  for(int i=0;i+1<q.Dungeons.Length;i+=2)if(q.Dungeons[i]==dungeon&&(q.Dungeons[i+1]<0||difficulty>=q.Dungeons[i+1]))destinations=true;
+  return destinations&&r[0]==code&&r[1]==kind&&(r[2]==-1||r[2]==dungeon)&&(r[3]<0||difficulty>=r[3]);
+ }
+}
+public sealed partial class CharStore {
+ public (CharRow Row,List<(int Slot,long Item,long Count)> Updates) GrantQuestCollections(CharRow expected,uint dungeon,int difficulty,uint code,int kind=1,Func<int> draw=null) {
+  var updates=new Dictionary<int,(int Slot,long Item,long Count)>();if(expected==null||difficulty<0||difficulty>4)return(null,new());
+  var inv=GetInventory(expected);bool changed=false;
+  foreach(uint id in GetAcceptedQuests(expected).Distinct()) {
+   var q=QuestCollectionDrops.Get(id);if(q==null||!QuestCatalog.CharacterEligible(expected,id)||GetCompletedQuests(expected).Contains(id))continue;
+   var required=QuestCollectionDrops.Required(q);
+   foreach(var r in q.Rules) {
+    if(!QuestCollectionDrops.Matches(q,r,dungeon,difficulty,code,kind))continue;
+    long held=inv.Where(i=>i.ItemId==r[4]).Sum(i=>i.Count);long limit=r[7]<0?required[r[4]]:Math.Min(required[r[4]],r[7]);
+    if(held>=limit)continue;int awarded=0;
+    for(int trial=0;trial<r[5];trial++)if(r[6]==100||r[6]>0&&(draw==null?Random.Shared.Next(100):draw())<r[6])awarded++;
+    long count=Math.Min(awarded,limit-held);if(count<=0)continue;
+    int index=inv.FindIndex(i=>i.ItemId==r[4]);int slot;
+    if(index>=0){var old=inv[index];slot=old.Slot;inv[index]=(slot,old.ItemId,old.Count+count);updates[slot]=(slot,old.ItemId,old.Count+count);}
+    else{slot=FirstFreeSlot(inv.Select(i=>i.Slot).ToHashSet(),177,232);if(slot<0)return(null,new());inv.Add((slot,r[4],count));updates[slot]=(slot,r[4],count);}
+    changed=true;
+   }
+  }
+  if(!changed)return(expected,new());var committed=CommitCharacterState(expected,WithInventory(expected.StateJson,inv));return(committed,committed==null?new():updates.Values.ToList());
+ }
+ public (CharRow Row,List<(int Slot,long Item,long Count)> Updates) FinishQuestCollection(CharRow expected,uint quest) {
+  var updates=new List<(int Slot,long Item,long Count)>();var q=QuestCollectionDrops.Get(quest);
+  if(expected==null||q==null||!GetAcceptedQuests(expected).Contains(quest)||GetCompletedQuests(expected).Contains(quest)||!QuestCatalog.CharacterEligible(expected,quest)||QuestCollectionDrops.Remaining(expected,quest)!=0)return(null,updates);
+  var inv=GetInventory(expected);
+  foreach(var need in QuestCollectionDrops.Required(q)) {
+   long remaining=need.Value;
+   for(int i=inv.Count-1;i>=0&&remaining>0;i--)if(inv[i].ItemId==need.Key){var item=inv[i];long used=Math.Min(remaining,item.Count);remaining-=used;long left=item.Count-used;inv.RemoveAt(i);if(left>0)inv.Add((item.Slot,item.ItemId,left));updates.Add((item.Slot,left>0?item.ItemId:4294967295L,left));}
+   if(remaining>0)return(null,new());
+  }
+  var accepted=GetAcceptedQuests(expected).Where(id=>id!=quest).ToList();var completed=GetCompletedQuests(expected);completed.Add(quest);
+  var row=CommitCharacterState(expected,WithCompletedQuests(WithAcceptedQuests(WithInventory(expected.StateJson,inv),accepted),completed));return(row,row==null?new():updates);
+ }
+}

@@ -1,0 +1,152 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Collections.Concurrent;
+using System.IO;
+using System.Threading;
+
+namespace FreshRoot;
+
+public sealed class GameSession
+{
+	public uint SirocoChainQuest;
+	public string? Account;
+
+	public string? Mac;
+
+	public bool IsLoopback;
+
+	public string? AdventureGroup;
+
+	public int Peer;
+
+	public int GamePort;
+
+	public bool Authed;
+
+	public int TicketProjectionCharacter;
+
+    public byte[]? LastOculusCounts;
+    public bool ChannelReconnect;
+
+    public bool ChannelEntryAreaPending;
+
+    public bool EntryQuestSyncPending;
+
+    public byte[]? AuctionSearchRequest;
+    public ushort AuctionSearchOpcode=186;
+
+    public string? RemoteAddress;
+
+	public List<CharRow> Roster = new List<CharRow>();
+
+	public CharRow? Selected;
+
+	public string Phase = "CharacterList";
+
+	public uint Town = 38u;
+
+	public uint Area;
+
+	public int X = 1677;
+
+	public int Y = 222;
+
+	public byte Dir = 5;
+
+	// DIAG fix-exit-return: town position before entering the dungeon, so
+	// op42 returns the player to the pre-entry spot (defaults = old hardcoded
+	// Elvenguard point, used only if op16 never saved a position).
+	public uint PreDungeonTown = 38u;
+
+	public uint PreDungeonArea = 2u;
+
+	public int PreDungeonX = 131;
+
+	public int PreDungeonY = 249;
+
+	public byte PreDungeonDir = 5;
+
+	// DIAG fix-boss-clear: noti 31 already sent for this dungeon run.
+	public bool SettlementStarted = false;
+
+	public bool SettlementPublished = false;
+	public SettlementCardRound? CardRound;
+	public int FreeCardIndex=-1, PaidCardIndex=-1;
+	public bool CardScrollReady;
+
+	// DIAG ticket507-awaken: UTC time of the last successful ticket use
+	// (awakening tickets, 1000ms cooldown per S100 UseCompletionTicket).
+	public DateTimeOffset LastTicketUse;
+	public DateTimeOffset AutoCardDue; public bool CardLayoutReady;
+	public bool FreeCardClaimed;
+	public bool PaidCardRevealed;
+
+	// DIAG fix-settle31: UTC time the current dungeon run started (stamped
+	// in op16). op46 uses it for the PLAY_RESULT clear time (elapsed ms).
+	public DateTimeOffset DungeonEnteredAt;
+
+	// DIAG fix-exit-avatar2: op2 sent on op42 exit is discarded by the client
+	// mid-transition (fashion stays missing in town). Re-send it on the
+	// client's first op31 after entering town, when the client is fully in
+	// town and consumes the refresh.
+	public bool NeedTownAvatarResend = false;
+
+	public uint DungeonId;
+
+	public byte DungeonDifficulty;
+
+	public bool OculusMovieDone; public int OculusNotifyState=-1; public (uint Item,uint Count)[] OculusRewards=Array.Empty<(uint,uint)>();
+	public DateTimeOffset OculusGridReplayDue; public uint OculusGridReplayMap;
+	public bool SpecialPeerActorsInitialized;
+    public HashSet<int> ThroneVisibleActors = new();
+	public uint SpecialPeerReadyMap, SpecialPeerPublishedMap; public bool PlayerDead; public Dictionary<uint,DungeonGroundDrop> GroundDrops=new(); public uint CardEquipment; public bool WisdomLootGranted; public DungeonRewards.WisdomPlan? WisdomRewardPlan; public bool WisdomPillarInitialized; public List<(long Item,long Count)>? WisdomLootPlan; public uint WisdomBossMap; public uint MapId;
+
+	public int Kills;
+
+	public int Room;
+
+	public int Op43Count;
+
+	public HashSet<uint> PickedDrops = new HashSet<uint>();
+
+	public HashSet<uint> RoomKills = new HashSet<uint>();
+
+	// DIAG fix-cleared-room: actor IDs killed per MapId in this dungeon run.
+	// A room re-entered after all its monsters died stays empty.
+	public Dictionary<uint, HashSet<uint>> KilledByMap = new Dictionary<uint, HashSet<uint>>();
+
+	public bool Op31Sent;
+
+	public uint PartyId;
+    public ushort SpecialPartyMode;
+    public int SpecialRunMembers; public uint SpecialRunPartyId; public byte SpecialRunKind; public EvildomRun Evildom; public OculusRun Oculus;
+	public OzmaRun? Ozma;
+	public PreyRun? Prey;
+	public AntonRaid? Anton;
+	public Guid AntonVisitToken;
+	public ExileRun? Exile;
+	public BlackCrowRun? BlackCrow;
+	public SiroccoChallengeRun? SiroccoChallenge;
+	public SiroccoRun? Sirocco;
+
+    public readonly ConcurrentDictionary<int,byte> KnownTownActors = new();
+
+	public Stream? Stream;
+
+	public readonly SemaphoreSlim SendLock = new SemaphoreSlim(1, 1);
+
+	public PartyUdp.UdpEndpoint? UdpEndpoint;
+
+	public byte? LastUdpHostSlot;
+
+	public List<uint> AcceptedQuests = new List<uint>();
+
+	public bool BackpackInitSent;
+
+    public bool TownAvatarRefreshPending;
+
+	internal readonly Dictionary<ushort, int> InteractionTraceCounts = new();
+
+	public ushort Seq;
+}
+
