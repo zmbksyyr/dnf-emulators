@@ -19,25 +19,44 @@ def check(name, ok, detail=""):
 # equipment rows; now 6 rows x 25B = +75B). The probe character is job 0
 # (Swordman): the op5 body carries job=0 right after the name; the
 # trailing U32 (=5) is the advancement pick, not the roster job.
-ROSTER261 = bytes.fromhex("0201052000200001000000000001000000040000007465737400000000010000060c7e9b050600000000000000000000000000000000000000000d4038000000000000000000000000000000000000000000000ea028000000000000000000000000000000000000000000000f1040000000000000000000000000000000000000000000001070300000000000000000000000000000000000000000000012e04700000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000010000000001000000000000000000")
+ROSTER261 = bytes.fromhex("0201052000200001000000000001000000040000007465737400000000010000060c7e9b050600000000000000000000000000000000000000000ea028000000000000000000000000000000000000000000000f4038000000000000000000000000000000000000000000001070300000000000000000000000000000000000000000000011e0470000000000000000000000000000000000000000000012104000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000010000000001000000000000000000")
 # --- starter equipment (per job, PVF Character/<Job>/<Job>.chr) ---
 # (equipSlot, itemId, actorSlot) for the 6 starter pieces, equip-slot order.
 # Probe character is job 0 (Swordman, greatsword 101030782); armor is the
-# universal 残破的牛皮 set.
-PROBE_EQUIP6 = [(11, 101030782, 12), (12, 14400, 13), (13, 10400, 14),
-                (14, 16400, 15), (15, 12400, 16), (16, 18400, 18)]
+# universal 残破的牛皮 set. actorSlot is the CLIENT's worn-slot numbering
+# (2026-11-27: shoulder 15, waist 18, shoes 17 -- NOT the S100 decompile's
+# 13/15/18; the decompile's values put the shoulder in the title spot).
+# Weapon 12 / coat 14 / pants 16 are unchanged (proven by the S100 log).
+PROBE_EQUIP6 = [(11, 101030782, 12), (12, 14400, 15), (13, 10400, 14),
+                (14, 16400, 18), (15, 12400, 16), (16, 18400, 17)]
 # Mode1 row durability per actorSlot (S100 log template: weapon 45,
 # jacket 33, pants 27; new armor rows clone the jacket's 33).
-PROBE_MODE1_DUR = {12: 45, 13: 33, 14: 33, 15: 33, 16: 27, 18: 33}
-def check_mode1(body, template, char_id, label):
+PROBE_MODE1_DUR = {12: 45, 15: 33, 14: 33, 18: 33, 16: 27, 17: 33}
+def check_mode1(body, template, char_id, label, exp=None, skills=None):
     # Mode1 (decompile CharacterPackets.Mode1 -> EquipmentRows, full):
     # U8 count then one 115B row per equipped item (slot order). The
     # 6-row form is 894B; prefix [0..132] and trailing [479..] are the
     # log template's (Id patched at [26..27]).
+    # Dynamic fields (2026-11-27, option C): exp [28..35] and the skill
+    # table in the trailing section come from the character's stored
+    # state (Packets.Mode1Dynamic), not the frozen template -- the S100
+    # log's town 549 (174 Lv.2, exp 1000) vs dungeon 549 (174 Lv.1, exp
+    # 0) differ because the character leveled 1->2 in between (fixed-
+    # level rule on level-up), not a town/dungeon quirk. Pass exp (U64
+    # total) and skills ([(id, level)] sorted by Id) to assert them;
+    # omit either to fall back to the template byte-compare.
     if len(body) != 894 or body[133] != 6:
         return False, f"{label} len={len(body)} count={body[133] if len(body) > 133 else None}"
-    if body[:26] != template[:26] or body[28:133] != template[28:133]:
+    if body[:26] != template[:26]:
         return False, f"{label} prefix mismatch"
+    if exp is None:
+        if body[28:133] != template[28:133]:
+            return False, f"{label} prefix mismatch"
+    else:
+        if struct.unpack_from("<Q", body, 28)[0] != exp:
+            return False, f"{label} exp={struct.unpack_from('<Q', body, 28)[0]} want={exp}"
+        if body[36:133] != template[36:133]:
+            return False, f"{label} stats mismatch"
     if int.from_bytes(body[26:28], "little") != char_id:
         return False, f"{label} id={int.from_bytes(body[26:28], 'little')} want={char_id}"
     for i, (eslot, item, aslot) in enumerate(PROBE_EQUIP6):
@@ -49,8 +68,28 @@ def check_mode1(body, template, char_id, label):
             return False, f"{label} row{i} quality"
         if int.from_bytes(row[10:12], "little") != PROBE_MODE1_DUR[aslot]:
             return False, f"{label} row{i} dur={int.from_bytes(row[10:12], 'little')}"
-    if body[134+6*115:] != template[479:]:
-        return False, f"{label} trailing mismatch"
+    # Trailing (6 rows end at 824): 26B pre-skill block, tree0 count +
+    # 3B/skill, tree1 count 0, 21B zero tail.
+    if skills is None:
+        if body[134+6*115:] != template[479:]:
+            return False, f"{label} trailing mismatch"
+    else:
+        trail = 134 + 6 * 115
+        if body[trail:trail+26] != template[479:505]:
+            return False, f"{label} trailing pre-skill mismatch"
+        if body[trail+26] != len(skills):
+            return False, f"{label} skill count={body[trail+26]} want={len(skills)}"
+        for i, (sid, slv) in enumerate(skills):
+            off = trail + 27 + i * 3
+            got_id = int.from_bytes(body[off:off+2], "little")
+            got_lv = body[off+2]
+            if got_id != sid or got_lv != slv:
+                return False, f"{label} skill{i} id={got_id} lv={got_lv} want={sid}:{slv}"
+        t1 = trail + 27 + 3 * len(skills)
+        if body[t1] != 0:
+            return False, f"{label} tree1 count={body[t1]} want=0"
+        if body[t1+1:] != template[528:549]:
+            return False, f"{label} trailing tail mismatch"
     return True, f"{label} ok 894B 6 rows"
 def check_op13_main(body, template, label, gold=None):
     # op13 type-0 main inventory is the plain S100 template (town 464B
@@ -77,11 +116,20 @@ def check_op13_main(body, template, label, gold=None):
     return True, f"{label} ok {len(template)}B count={int.from_bytes(template[3:5], 'little')} gold={struct.unpack_from('<I', body, 11)[0] if gold is None else gold}"
 # op19 SKILLINFO: request=79, 73B protobuf, skills 5/1 46/1 169/1 190/1 174/1 179/7 511/1
 SKILL19_73 = bytes.fromhex("4500000008131241080010001A060800100518011A060801102E18011A07080210A90118011A07080610BE0118011A07086610AE0118011A07086710B30118071A07086810FF031801")
-# Town variant of op19 for the probe's Lv.1 character: [9]=SP=0, [54]=0x02
-# (skill 174 Lv2 in town). S100 log's town op19 had [9]=0x1E because that
-# character was Lv.2 (SP=30); [9] is the SP field (inner field1), not a
-# fixed town marker -- see Packets.SkillInfo. Do not "fix" it back to 0x1E.
-SKILL19_73_TOWN = bytearray(SKILL19_73); SKILL19_73_TOWN[54] = 0x02; SKILL19_73_TOWN = bytes(SKILL19_73_TOWN)
+# Town op19 for the probe's Lv.1 character is IDENTICAL to the dungeon
+# one (174 Lv.1, SP 0). It used to patch [54] to 0x02 (174 Lv.2 in
+# town) -- that reading was WRONG: the S100 log's town op19 (req 121,
+# 174 Lv.2, SP 30) vs dungeon op19 (req 55-100, 174 Lv.1, SP 0) differ
+# because the character LEVELED 1->2 in between and the fixed-level rule
+# raised 174 on level-up (NO buy-skill request between req 100 and 121);
+# the decompile has ONE Skills builder (ScenePackets.Skills, real levels,
+# real SP) with no town/dungeon branch. A Lv.1 character's town op19 says
+# 174 Lv.1, matching its stored state (see Packets.SkillInfoTown).
+SKILL19_73_TOWN = SKILL19_73
+# Expected skills of the probe's fresh character, sorted by Id (stored
+# state: 174 Lv.1 -- the S100 template's Lv.2 is that character's state
+# at capture, after its level-up).
+PROBE_SKILLS = [(5, 1), (46, 1), (169, 1), (174, 1), (179, 7), (190, 1), (511, 1)]
 # op28 DUNGEON_INFO: request=45, dungeon 7115, 38B
 OP28_38 = bytes.fromhex("CB1B0000000000000300FFFF000000000C000000FFFFFFFF0000000000000000000000000000")
 # op29 START_MAP: request=45, map 53127 room (0,0), seed FAADFD1F, 89B
@@ -352,7 +400,7 @@ class GameConn:
                 if not (len(body) == 637 and body[151:155] == b"test"):
                     ok = False; bad.append(f"#{i} op2-637 len={len(body)} name={body[151:155] if len(body) > 155 else b''}")
             elif want == "mode1":
-                ok549, msg549 = check_mode1(body, log_body(45, 2, 1), char_id, "op2-549")
+                ok549, msg549 = check_mode1(body, log_body(45, 2, 1), char_id, "op2-549", exp=0, skills=PROBE_SKILLS)
                 if not ok549:
                     ok = False; bad.append(f"#{i} {msg549}")
             elif want == "op13main":
@@ -617,7 +665,8 @@ def main():
         g.send(36, OP36_BODY)
         # Expected sequence: the 36 S2C packets of log request=121 in order.
         # No trailing op1367: S100 has 0 occurrences (removed 2026-11-25).
-        # op19 here is the TOWN variant ([9]=0x1E, [54]=02).
+        # op19 here sends the stored levels (174 Lv.1 for the Lv.1 probe
+        # char); the S100 town Lv.2 was a level-up effect, not a town marker.
         exp_seq = [
             (0, 23, log_body(121, 23)), (0, 24, log_body(121, 24)),
             (0, 9, log_body(121, 9)), (0, 105, log_body(121, 105)),
@@ -670,7 +719,7 @@ def main():
                 if not (len(body) == 637 and body[151:155] == b"test"):
                     town_ok = False; town_bad.append(f"#{i} op2-637 len={len(body)} name={body[151:155] if len(body) > 155 else b''}")
             elif want == "len549":
-                ok549, msg549 = check_mode1(body, log_body(121, 2, 1), char_id, "op2-549")
+                ok549, msg549 = check_mode1(body, log_body(121, 2, 1), char_id, "op2-549", exp=0, skills=PROBE_SKILLS)
                 if not ok549:
                     town_ok = False; town_bad.append(f"#{i} {msg549}")
             elif want == "op13main":
@@ -951,6 +1000,18 @@ def main():
         bc12 = g.expect("M3.reselect-cargo12-direct", 13)
         check("M3.reselect-cargo12-direct-9", bc12 is not None and bc12 == bytes([12, 0, 0, 0, 0, 0, 0, 0, 0]),
               f"body={bc12.hex() if bc12 else None}")
+        # Direct-entry tail also carries the town op2-549 (894B, the 6
+        # starter pieces) + the main op13 right after cargo12 (2026-11-27
+        # issue 1b: the 549 used to arrive only with the lazy C2S-op2
+        # trigger, so a direct-entry character's equipment appeared ~6s
+        # late; S100's town burst sends op2-549 + op13-main immediately
+        # on entry). Drain them here so they do not pollute M4's reads.
+        b549 = g.expect("M3.reselect-op2-549-direct", 2)
+        check("M3.reselect-op2-549-direct-894", b549 is not None and len(b549) == 894 and b549[133] == 6,
+              f"len={len(b549) if b549 else 0} count133={b549[133] if b549 and len(b549) > 133 else None}")
+        b13d = g.expect("M3.reselect-op13-main-direct", 13)
+        check("M3.reselect-op13-main-direct-464", b13d is not None and len(b13d) == 464,
+              f"len={len(b13d) if b13d else 0}")
         # ---------- M4: party ----------
         g2 = GameConn()
         # No hello on connect (see M1); second connection = peer 2.
