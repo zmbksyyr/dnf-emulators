@@ -620,6 +620,23 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         =>FindDisassembly(template,allowIndependent:false).Roll(random);
     public IReadOnlyDictionary<uint,uint> NpcDisassemblyRewards(uint template,Random? random=null)
         =>FindDisassembly(template,allowIndependent:true).Roll(random);
+    public IReadOnlyDictionary<uint,uint> PetArtifactDisassemblyRewards(LocalSpecialTemplate template)
+    {
+        Ready();
+        string? path=_resources.BudgetPolicy.IsClient110?_resources.TryResolve("equipment",template.TemplateId):null;
+        if(path is null || _resources.Hash(path)!=template.ResourceHash)
+            throw new InvalidDataException("Pet equipment disassembly resource does not match the saved source");
+        string text=_resources.Text(path);
+        var live=LocalPvfSpecialTemplates.ParseGift(template.TemplateId,text,template.ResourceHash,out _);
+        if(live.Kind!=LocalSpecialItemKind.PetArtifact || live.WornSlot!=template.WornSlot)
+            throw new InvalidDataException("Pet equipment disassembly resource type does not match the saved source");
+        var recipe=LocalDisassemblyRecipe.Parse(template.TemplateId,text,_disassemblyConfiguration.Value);
+        foreach(uint reward in recipe.OutputIds)
+            if(_resources.TryResolve("equipment",reward) is not null || _resources.TryResolve("stackable",reward) is null)
+                throw new InvalidDataException("Pet equipment disassembly reward is not stackable");
+        return recipe.Roll(null);
+    }
+
     public LocalProfessionalDisassemblyQuote QuoteProfessionalDisassembly(uint template,Random? random=null)
     {
         var recipe=FindDisassembly(template,allowIndependent:true);

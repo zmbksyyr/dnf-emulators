@@ -285,6 +285,7 @@ public static class Client110AssetsSkillsModule
             if (LocalSpecialMoveRules.IsSpecialRoute(command))
                 return await HandleSpecialMoveAsync(packet, context, dto, command, prepareClones, token);
 
+            var beforeAssets = context.Session.Snapshot.Get<LocalAssetsSnapshot>();
             var result = await context.Session.SubmitAsync(new LocalAssetsMoveCommand(command), token);
             var outcome = result.Outcome as LocalAssetsOutcome
                 ?? throw new ProtocolException("Asset owner returned an unexpected result");
@@ -309,7 +310,7 @@ public static class Client110AssetsSkillsModule
 
             if (outcome.Result is LocalAssetsStatus.Rejected or LocalAssetsStatus.PersistenceFailure)
             {
-                await ReplyAsync(context, 19, packet.Sequence, LocalAssetsPackets.MoveRejected(dto.SourceList, dto.DestinationList), token);
+                await ReplyAsync(context, 19, packet.Sequence, LocalAssetsPackets.MoveRejected110(dto.SourceList, dto.DestinationList), token);
                 if (outcome.ReassertMoveSlots && outcome.Assets is { } checkedAssets
                     && context.Session.Snapshot.Get<LocalAccountSnapshot>() is { } owner
                     && checkedAssets.Current(owner) && checkedAssets.AccountRevision == owner.AssetRevision)
@@ -369,6 +370,14 @@ public static class Client110AssetsSkillsModule
                 if (outcome.Result == LocalAssetsStatus.Replayed)
                 {
                     await ReassertOrdinaryMoveSlots110Async(context, packet.Sequence, assets, command, move, token);
+                }
+                else if (move.Count != command.Count
+                    || (command.DestinationSlot != ushort.MaxValue && move.DestinationSlot != command.DestinationSlot))
+                {
+                    // MergeCargoStacks may spill remainder into extra destination slots while ACK19 only
+                    // carries (firstSlot, firstCount). Emit compact 188B N14 deltas for changed slots so
+                    // client memory never diverges from the server snapshot.
+                    await ReassertOrdinaryMoveDelta110Async(context, packet.Sequence, beforeAssets, assets, command, move, token);
                 }
                 return new("Client110Assets" + outcome.Result);
             }
@@ -464,6 +473,53 @@ public static class Client110AssetsSkillsModule
             }
         }
 
+        private static async ValueTask ReassertOrdinaryMoveDelta110Async(
+            RouteContext context,
+            ushort sequence,
+            LocalAssetsSnapshot? beforeAssets,
+            LocalAssetsSnapshot afterAssets,
+            LocalAssetMove command,
+            LocalAssetMoveResult move,
+            CancellationToken token)
+        {
+            if (beforeAssets is null)
+            {
+                await ReassertOrdinaryMoveSlots110Async(context, sequence, afterAssets, command, move, token);
+                return;
+            }
+
+            var beforeRows = LocalItemRules.All(beforeAssets);
+            var afterRows = LocalItemRules.All(afterAssets);
+            foreach (byte list in new[] { move.SourceList, move.DestinationList }.Distinct())
+            {
+                var beforeBySlot = beforeRows.Where(row => row.Location == list).ToDictionary(row => row.Slot);
+                var afterBySlot = afterRows.Where(row => row.Location == list).ToDictionary(row => row.Slot);
+                var changedSlots = new HashSet<ushort>();
+                if (list == move.SourceList) changedSlots.Add(move.SourceSlot);
+                if (list == move.DestinationList) changedSlots.Add(move.DestinationSlot);
+
+                foreach (var (slot, afterRow) in afterBySlot)
+                {
+                    if (!beforeBySlot.TryGetValue(slot, out var beforeRow) || !LocalItemRules.Same(beforeRow, afterRow))
+                        changedSlots.Add(slot);
+                }
+                foreach (ushort slot in beforeBySlot.Keys)
+                {
+                    if (!afterBySlot.ContainsKey(slot))
+                        changedSlots.Add(slot);
+                }
+                if (changedSlots.Count == 0) continue;
+
+                var present = changedSlots
+                    .Where(afterBySlot.ContainsKey)
+                    .Select(slot => LocalAssetsModule.ItemView(afterBySlot[slot]))
+                    .ToArray();
+                ushort[] cleared = changedSlots.Where(slot => !afterBySlot.ContainsKey(slot)).ToArray();
+                await NoticeAsync(context, sequence, 14,
+                    Client110AssetsPackets.OrdinaryBagDelta(list, present, cleared), token);
+            }
+        }
+
         private static async ValueTask<RouteResult> HandleSpecialMoveAsync(
             WirePacket packet,
             RouteContext context,
@@ -484,7 +540,7 @@ public static class Client110AssetsSkillsModule
                     try { await Task.Run(() => prepareClones(ids), token); }
                     catch (InvalidDataException ex)
                     {
-                        await ReplyAsync(context, 19, packet.Sequence, LocalAssetsPackets.MoveRejected(dto.SourceList, dto.DestinationList), token);
+                        await ReplyAsync(context, 19, packet.Sequence, LocalAssetsPackets.MoveRejected110(dto.SourceList, dto.DestinationList), token);
                         return new("Client110SpecialAssetsRejected", ex.Message);
                     }
                 }
@@ -510,7 +566,7 @@ public static class Client110AssetsSkillsModule
 
             if (result.Result is LocalSpecialAssetsStatus.Rejected or LocalSpecialAssetsStatus.PersistenceFailure)
             {
-                await ReplyAsync(context, 19, packet.Sequence, LocalAssetsPackets.MoveRejected(dto.SourceList, dto.DestinationList), token);
+                await ReplyAsync(context, 19, packet.Sequence, LocalAssetsPackets.MoveRejected110(dto.SourceList, dto.DestinationList), token);
                 return new("Client110SpecialAssets" + result.Result, result.Reason);
             }
 

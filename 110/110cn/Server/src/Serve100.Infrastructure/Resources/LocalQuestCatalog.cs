@@ -87,7 +87,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         _goldTable=LocalQuestGoldTable.Parse(parameters);
         // The full directory depends only on this provider's immutable resources.
         // Explicit subsets still read just their own rows and title rewards.
-        string cacheKey=resources.BudgetPolicy.IsClient110?"character-eligibility-siroco-phase-110v12":"character-eligibility-siroco-phase";
+        string cacheKey=resources.BudgetPolicy.IsClient110?"character-eligibility-siroco-phase-110v13":"character-eligibility-siroco-phase";
         var prepared=selected is null
             ?resources.Cached("quest-catalog",cacheKey,()=>new CachedRows(PrepareRows(index,null))).Value
             :PrepareRows(index,selected);
@@ -276,7 +276,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             ||!fateIntroduction&&(Scalar("event",0)!=0||Scalar("show quest on event",0)!=0
                 ||Scalar("synchronization account quest",0)!=0&&!WeiyangCharacterIntroduction(id,text))
             ||Scalar("creature kind",-1)>=0||Scalar("expert job type",-1)>=0||Scalar("is event",0)!=0||Scalar("is account",0)!=0);
-        unsupportedEligibility|=isClient110&&LocalAccountStoryRules.Client110HiddenQuests.ContainsKey(id)&&!hiddenStory;
+        unsupportedEligibility|=isClient110&&id==LocalAccountStoryRules.Client110SeonHiddenQuest&&!hiddenStory;
         if(unsupportedEligibility&&!retainUnsupportedEligibility)
             throw new InvalidDataException(LocalQuestsRules.UnsupportedEligibilityReason);
         // Episode is a narrative grade, not the event/account ownership flag.
@@ -671,7 +671,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         }
         return new(id,kind,subtype,data,sourceHash,(byte)low,(byte)high,job,grow,awakening,grade,(ushort)parent,required,answers.ToImmutable(),collisions,targets,nonTargets,children,materials,rewards,award)
             {ExpertJobAward=expertJobAward,ExpertTutorialJob=expertTutorialJob,FateIntroduction=fateIntroduction,HasUnsupportedEligibility=unsupportedEligibility,AccountStory=accountStory,GoldAward=goldAward,GoldRequirement=goldRequirement,TpAward=tpAward,QuestionChoices=questionChoices,CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,DestinationRequirements=destinationRequirements,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,destinationDungeons,text,isClient110),
-                LegacyUpperAwakening=legacyUpper,AcceptItems=ParseAcceptanceItems(text,kind,materials,isClient110),SelectionRewardRows=selectionRows,CascadeClear=Data("casecade clear").Select(IdValue).Where(cid=>!isClient110||cid!=id).Distinct().ToImmutableArray(),SkillEffects=SkillEffects(text,isClient110),Client110Verified=isClient110,HiddenFromNpc=isClient110&&(hiddenStory||Scalar("exposed by npc",1)==0||isLegacyEvent),ObjectiveType=isClient110?type:null,PercentExperienceAward=percentExpAward,
+                LegacyUpperAwakening=legacyUpper,AcceptItems=ParseAcceptanceItems(text,kind,materials,isClient110),SelectionRewardRows=selectionRows,CascadeClear=Data("casecade clear").Select(IdValue).Where(cid=>!isClient110||cid!=id).Distinct().ToImmutableArray(),SkillEffects=SkillEffects(text,isClient110),Client110Verified=isClient110,HiddenFromNpc=isClient110&&(LocalSeonHiddenQuestRules.MatchesSource(id,sourceHash)||Scalar("exposed by npc",1)==0||isLegacyEvent),ObjectiveType=isClient110?type:null,PercentExperienceAward=percentExpAward,
                 CreatureRequirement=creatureRequirement,CreatureEvolutionAward=creatureEvolutionAward};
     }
     private static ImmutableArray<LocalQuestItemRequirement> ParseAcceptanceItems(string text,LocalQuestKind kind,

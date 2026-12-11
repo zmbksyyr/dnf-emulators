@@ -1010,6 +1010,8 @@ internal static class Program
                 .Concat(Group(nameof(Client110ActiveEventsFixTests),Client110ActiveEventsFixTests.Cases()))
                 .Concat(Group(nameof(Client110CloudAuditBatch6Tests),Client110CloudAuditBatch6Tests.Cases()))
                 .Concat(Group(nameof(Client110CloudAuditBatch7Tests),Client110CloudAuditBatch7Tests.Cases()))
+                .Concat(Group(nameof(Client110CloudAuditBatch8Tests),Client110CloudAuditBatch8Tests.Cases()))
+                .Concat(Group(nameof(Client110SewingMachineTests),Client110SewingMachineTests.Cases()))
                 .Concat(Group(nameof(Client110CloudLogFixesTests),Client110CloudLogFixesTests.Cases()))
                 .Concat(Group(nameof(Client110StormWrathWeeklyTests),Client110StormWrathWeeklyTests.Cases()))
                 .Concat(Group(nameof(Client110GoldAndStormDropsTests),Client110GoldAndStormDropsTests.Cases()))

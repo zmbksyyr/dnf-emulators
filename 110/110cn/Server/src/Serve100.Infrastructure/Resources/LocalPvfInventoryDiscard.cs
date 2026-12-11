@@ -11,7 +11,7 @@ internal static class LocalPvfInventoryDiscard
     // restrictions and unknown lifecycle fields still do not grant permission.
     internal static LocalInventoryDiscardDefinition? Parse(LocalItemTemplate template,string text,bool isClient110=false)
     {
-        string normalized=LocalPvfItemTemplates.NormalizeGmFields(text);
+        string normalized=isClient110?LocalPvfItemTemplates.NormalizeGmFields(text):text;
         string attach=(template.PvfGiftItem?new GiftResourceScript(normalized).Section("attach type"):CommerceResourceTexts.Section(normalized,"attach type")).Trim();
         // Some fully parsed one-trade gifts omit attach type. Their frozen trade
         // policy is explicit; absence of this field is not a deletion restriction.

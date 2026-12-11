@@ -427,7 +427,7 @@ public sealed class LocalRaidSharedModule
                                     var directReq=Client110BakalRaidPackets.ReadDungeonDirectMove(packet.Body);
                                     if(directReq.DungeonId>0)requestedDungeon=(uint)directReq.DungeonId;
                                     if(directReq.DungeonId<=0||fence is null||projection.Run is not {Entered:true} directBoardRun
-                                        ||!LocalRaidOzmaModeRules.SupportsBoardDungeonTransition(runtime.Reservation.Program,directBoardRun))
+                                        ||!LocalRaidOzmaModeRules.SupportsBoardDungeonTransition(runtime.Reservation.Program,directBoardRun,requestedDungeon))
                                     {
                                         await Reply(Client110BakalRaidPackets.Ack2061DirectMoveRejected(4));
                                         string dmReason="Direct-move requires an active board-transition raid dungeon";
@@ -436,55 +436,79 @@ public sealed class LocalRaidSharedModule
                                         break;
                                     }
                                     bool publishDirectMove=false;
-                                    var retEffect=await context.Session.SubmitAsync(new LocalRaidSharedForwardCommand(
-                                        new LocalRaidSharedReturnInput(fence,packet.Sequence){AreaTransition=true}),token);
-                                    var retOutcome=(retEffect.Outcome as LocalRaidSharedForwardOutcome)?.Shared
-                                        ??throw new ProtocolException("The shared raid owner omitted its direct-move return result");
-                                    if(retOutcome.Result==LocalRaidSharedRuntimeStatus.Rejected)
+                                    LocalRaidSharedRuntimeOutcome entOutcome;
+                                    LocalRaidSharedRun selectedDirectRun;
+                                    bool clearedCombatBoardMove=directBoardRun.Cleared
+                                        &&!LocalRaidOzmaModeRules.IsNormalAreaDungeon(runtime.Reservation.Program,directBoardRun);
+                                    if(clearedCombatBoardMove)
                                     {
-                                        await Reply(Client110BakalRaidPackets.Ack2061DirectMoveRejected(4));
-                                        await RecordRaw("SharedRaidDirectMoveRejected",retOutcome.Reason,runtime,projection.Run);
-                                        result=new("SharedRaidDirectMoveRejected",retOutcome.Reason);
-                                        break;
+                                        var effect=await context.Session.SubmitAsync(new LocalRaidSharedForwardCommand(
+                                            new LocalRaidSharedReturnInput(fence,packet.Sequence)
+                                            {AreaTransition=true,ClearedBoardDestination=requestedDungeon}),token);
+                                        entOutcome=(effect.Outcome as LocalRaidSharedForwardOutcome)?.Shared
+                                            ??throw new ProtocolException("The shared raid owner omitted its cleared board move result");
+                                        if(entOutcome.Result!=LocalRaidSharedRuntimeStatus.Entered||entOutcome.Run is not {} enteredBoardRun)
+                                        {
+                                            await Reply(Client110BakalRaidPackets.Ack2061DirectMoveRejected(4));
+                                            await RecordRaw("SharedRaidDirectMoveRejected",entOutcome.Reason,runtime,directBoardRun);
+                                            result=new("SharedRaidDirectMoveRejected",entOutcome.Reason);
+                                            break;
+                                        }
+                                        selectedDirectRun=enteredBoardRun;
                                     }
-                                    publishDirectMove|=retOutcome.Changed;
-                                    await SynchronizeAsync(context.Session,token);
+                                    else
+                                    {
+                                        var retEffect=await context.Session.SubmitAsync(new LocalRaidSharedForwardCommand(
+                                            new LocalRaidSharedReturnInput(fence,packet.Sequence){AreaTransition=true}),token);
+                                        var retOutcome=(retEffect.Outcome as LocalRaidSharedForwardOutcome)?.Shared
+                                            ??throw new ProtocolException("The shared raid owner omitted its direct-move return result");
+                                        if(retOutcome.Result==LocalRaidSharedRuntimeStatus.Rejected)
+                                        {
+                                            await Reply(Client110BakalRaidPackets.Ack2061DirectMoveRejected(4));
+                                            await RecordRaw("SharedRaidDirectMoveRejected",retOutcome.Reason,runtime,projection.Run);
+                                            result=new("SharedRaidDirectMoveRejected",retOutcome.Reason);
+                                            break;
+                                        }
+                                        publishDirectMove|=retOutcome.Changed;
+                                        await SynchronizeAsync(context.Session,token);
 
-                                    var selEffect=await context.Session.SubmitAsync(new LocalRaidSharedForwardCommand(
-                                        new LocalRaidSharedSelectInput(runtime.RaidId,runtime.Generation,(uint)directReq.DungeonId,packet.Sequence)),token);
-                                    var selOutcome=(selEffect.Outcome as LocalRaidSharedForwardOutcome)?.Shared
-                                        ??throw new ProtocolException("The shared raid owner omitted its direct-move select result");
-                                    if(selOutcome.Result==LocalRaidSharedRuntimeStatus.Rejected||selOutcome.Run is not {} selectedDirectRun)
-                                    {
-                                        if(publishDirectMove)owner.delivery.Publish();
-                                        await Reply(Client110BakalRaidPackets.Ack2061DirectMoveRejected(4));
-                                        await RecordRaw("SharedRaidDirectMoveRejected",selOutcome.Reason,runtime,selOutcome.Run);
-                                        result=new("SharedRaidDirectMoveRejected",selOutcome.Reason);
-                                        break;
-                                    }
-                                    publishDirectMove|=selOutcome.Changed;
-                                    await SynchronizeAsync(context.Session,token);
+                                        var selEffect=await context.Session.SubmitAsync(new LocalRaidSharedForwardCommand(
+                                            new LocalRaidSharedSelectInput(runtime.RaidId,runtime.Generation,(uint)directReq.DungeonId,packet.Sequence)),token);
+                                        var selOutcome=(selEffect.Outcome as LocalRaidSharedForwardOutcome)?.Shared
+                                            ??throw new ProtocolException("The shared raid owner omitted its direct-move select result");
+                                        if(selOutcome.Result==LocalRaidSharedRuntimeStatus.Rejected||selOutcome.Run is not {} pendingDirectRun)
+                                        {
+                                            if(publishDirectMove)owner.delivery.Publish();
+                                            await Reply(Client110BakalRaidPackets.Ack2061DirectMoveRejected(4));
+                                            await RecordRaw("SharedRaidDirectMoveRejected",selOutcome.Reason,runtime,selOutcome.Run);
+                                            result=new("SharedRaidDirectMoveRejected",selOutcome.Reason);
+                                            break;
+                                        }
+                                        selectedDirectRun=pendingDirectRun;
+                                        publishDirectMove|=selOutcome.Changed;
+                                        await SynchronizeAsync(context.Session,token);
 
-                                    var enterProjection=context.Session.Snapshot.Get<LocalRaidSharedPlayerProjection>();
-                                    if(enterProjection?.Fence is not {} directEnterFence)
-                                    {
-                                        if(publishDirectMove)owner.delivery.Publish();
-                                        await Reply(Client110BakalRaidPackets.Ack2061DirectMoveRejected(4));
-                                        await RecordRaw("SharedRaidDirectMoveRejected","Missing direct-move enter fence",runtime,selectedDirectRun);
-                                        result=new("SharedRaidDirectMoveRejected","Missing direct-move enter fence");
-                                        break;
-                                    }
-                                    var entEffect=await context.Session.SubmitAsync(new LocalRaidSharedForwardCommand(
-                                        new LocalRaidSharedEnterInput(directEnterFence,packet.Sequence)),token);
-                                    var entOutcome=(entEffect.Outcome as LocalRaidSharedForwardOutcome)?.Shared
-                                        ??throw new ProtocolException("The shared raid owner omitted its direct-move enter result");
-                                    if(entOutcome.Result==LocalRaidSharedRuntimeStatus.Rejected)
-                                    {
-                                        if(publishDirectMove)owner.delivery.Publish();
-                                        await Reply(Client110BakalRaidPackets.Ack2061DirectMoveRejected(4));
-                                        await RecordRaw("SharedRaidDirectMoveRejected",entOutcome.Reason,runtime,selectedDirectRun);
-                                        result=new("SharedRaidDirectMoveRejected",entOutcome.Reason);
-                                        break;
+                                        var enterProjection=context.Session.Snapshot.Get<LocalRaidSharedPlayerProjection>();
+                                        if(enterProjection?.Fence is not {} directEnterFence)
+                                        {
+                                            if(publishDirectMove)owner.delivery.Publish();
+                                            await Reply(Client110BakalRaidPackets.Ack2061DirectMoveRejected(4));
+                                            await RecordRaw("SharedRaidDirectMoveRejected","Missing direct-move enter fence",runtime,selectedDirectRun);
+                                            result=new("SharedRaidDirectMoveRejected","Missing direct-move enter fence");
+                                            break;
+                                        }
+                                        var entEffect=await context.Session.SubmitAsync(new LocalRaidSharedForwardCommand(
+                                            new LocalRaidSharedEnterInput(directEnterFence,packet.Sequence)),token);
+                                        entOutcome=(entEffect.Outcome as LocalRaidSharedForwardOutcome)?.Shared
+                                            ??throw new ProtocolException("The shared raid owner omitted its direct-move enter result");
+                                        if(entOutcome.Result==LocalRaidSharedRuntimeStatus.Rejected)
+                                        {
+                                            if(publishDirectMove)owner.delivery.Publish();
+                                            await Reply(Client110BakalRaidPackets.Ack2061DirectMoveRejected(4));
+                                            await RecordRaw("SharedRaidDirectMoveRejected",entOutcome.Reason,runtime,selectedDirectRun);
+                                            result=new("SharedRaidDirectMoveRejected",entOutcome.Reason);
+                                            break;
+                                        }
                                     }
                                     publishDirectMove|=entOutcome.Changed;
                                     await SynchronizeAsync(context.Session,token);
@@ -524,7 +548,9 @@ public sealed class LocalRaidSharedModule
                                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,5,packet.Sequence,
                                         LocalDungeonPackets.Permissions([selectedDirectRun.Prepared.Dungeon])),token);
                                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,27,packet.Sequence,
-                                        Client110DungeonPackets.DirectMoveN27()),token);
+                                        Client110DungeonPackets.DirectMoveN27(clearedCombatBoardMove
+                                            ?Client110DungeonPackets.DirectMoveEnableMask
+                                            :Client110DungeonPackets.DirectMoveKeepAllStateMask)),token);
                                     if(publishDirectMove)owner.delivery.Publish();
                                     result=await Record(entOutcome);
                                 }

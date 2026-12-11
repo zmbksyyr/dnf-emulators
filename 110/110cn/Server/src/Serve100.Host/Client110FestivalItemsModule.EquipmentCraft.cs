@@ -181,7 +181,8 @@ public static partial class Client110FestivalItemsModule
             var beforeGameplay = context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Gameplay;
             var command = new LocalDisassembleCommand(packet.Sequence, dis.List, dis.ToolSlot, dis.Npc, dis.Slots.ToImmutableArray())
             {
-                Body = ImmutableArray.Create(packet.Body.ToArray())
+                Body = ImmutableArray.Create(packet.Body.ToArray()),
+                AllowClient110PetArtifacts = dis.List == 7
             };
             var effect = await context.Session.SubmitAsync(command, token);
             var outcome = effect.Outcome as LocalCommerceOutcome
@@ -204,6 +205,8 @@ public static partial class Client110FestivalItemsModule
             await Client110AssetsSkillsModule.ProjectCommonInventoryChange110Async(context, packet.Sequence, beforeAssets, assets, token,
                 force: outcome.Grants.Any(g => g.Location == LocalItemRules.CommonInventoryLocation));
             await Client110AssetsSkillsModule.ProjectWeiyangInventoryChanges110Async(context, packet.Sequence, beforeAssets, assets, token);
+            if (dis.List == 7 && outcome.Account.Selected is { } character)
+                await Client110AssetsSkillsModule.ProjectPetBagAndCreatures110Async(context, packet.Sequence, character, assets, token);
             var afterGameplay = outcome.Account.Selected?.Gameplay;
             if (LocalCustomOptionCollectionRules.HasChanged(beforeGameplay, afterGameplay))
             {

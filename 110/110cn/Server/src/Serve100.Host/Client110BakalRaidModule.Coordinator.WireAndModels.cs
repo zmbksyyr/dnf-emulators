@@ -967,7 +967,10 @@ public static partial class Client110BakalRaidModule
             byte GrowType,
             byte Level,
             byte ServerGroup,
-            bool IsInvite = false);
+            bool IsInvite = false)
+        {
+            public LocalPartyIdentity? RecruitmentIdentity { get; init; }
+        }
 
         private sealed record BakalPartyMemberSnapshot(
             Guid SessionId,

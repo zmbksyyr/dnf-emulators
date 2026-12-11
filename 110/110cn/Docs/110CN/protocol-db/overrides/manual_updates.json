@@ -2191,6 +2191,60 @@
         "0x13f5590"
       ],
       "transport": "game"
+    },
+    {
+      "transport": "game",
+      "direction": "NOTI",
+      "opcode": 22,
+      "name_cn": "城镇坐标与移动推演广播",
+      "name_en": "ENUM_NOTIPACKET_USER_POSITION",
+      "domain": "entry_assets",
+      "logical_len": "9",
+      "server_status": "implemented",
+      "server_handler": "Client110SocialModule.VisibilityHandler -> LocalEntryPackets.Position",
+      "wire_layout": "U16(actorId) + U16(x) + U16(y) + U8(grid[1..9], 5=停步) + U16(speed)",
+      "notes": "DNF.exe 0x14400f500 实证：读取 9B 后直接调用 actor->vtable[+0x960](x, y, grid, speed) 进行城镇连续移动推演。必须透传 C35 真实的 grid(1..9) 与 speed，严禁硬编码 speed=100 或误填静态朝向 character.Direction。",
+      "verified_source": "DNF.exe RVA 0x400f500 disassembly + LocalEntryPackets.cs + Client110SocialModule.cs",
+      "expects_ack": 0,
+      "client_rvas": [
+        "0x400f500"
+      ]
+    },
+    {
+      "transport": "game",
+      "direction": "NOTI",
+      "opcode": 546,
+      "name_cn": "城镇移动与视觉动作状态广播",
+      "name_en": "ENUM_NOTIPACKET_USER_STATE_MOTION",
+      "domain": "entry_assets",
+      "logical_len": "15",
+      "server_status": "implemented",
+      "server_handler": "Client110SocialModule.VisibilityHandler -> Client110SocialPackets.MotionNotice",
+      "wire_layout": "U16(actorId) + U16(x) + U16(y) + U8(grid[1..9]) + U16(speed) + U8(visualState) + U16(stateParam) + U8(0) + U16(0)",
+      "notes": "DNF.exe 0x14400f9c0 实证：对应 C623(13B) 的 15B 城镇广播包（加密槽 slot=0 BigEndianXtea bs=16B）。先调 actor->vtable[+0x960](x, y, grid, speed) 同步移动推演，再在 visualState==6 时调 0x144783830(stateParam) 并调 0x144784f10(visualState) 同步动作状态。",
+      "verified_source": "DNF.exe RVA 0x400f9c0 disassembly + Client110SocialPackets.cs + Client110SocialModule.cs",
+      "expects_ack": 0,
+      "client_rvas": [
+        "0x400f9c0"
+      ]
+    },
+    {
+      "transport": "game",
+      "direction": "ACK",
+      "opcode": 19,
+      "name_cn": "物品移动应答(110CN失败码0x11解锁铁律)",
+      "name_en": "ACK_MOVE_ITEM",
+      "domain": "inventory",
+      "logical_len": "成功变长; 失败9B: U8(0)+U16(errCode)+U8(srcList)+U8(dstList)+U32(0)",
+      "server_status": "implemented",
+      "server_handler": "Client110AssetsSkillsModule.MoveHandler + LocalAssetsPackets.MoveRejected110",
+      "wire_layout": "失败分支: U8(status=0) + U16(errorCode=0x11) + U8(srcList) + U8(dstList) + U32(extra=0)",
+      "notes": "110CN失败分支在0x143f8cb0c仅当errorCode==0x11(17)时才调0x46775b0弹出[CNRDItemManager+0x1a8..+0x1b0]源/目标事务锁; 若回4则事务锁永久泄漏, 导致一键转移失效与邮箱C95弹0xa5c3(请关闭正在使用的其它窗口后再尝试). 另跨槽溢出拆堆(move.Count!=command.Count)或目标槽被改写时须紧跟下发受影响槽位188B N14.",
+      "verified_source": "DNF.exe RVA 0x3f8caa6/0x3f8cb0c/0x46775b0/0x467d140/0x4af7b80 + Serve100.Protocol/LocalAssetsPackets.cs + Serve100.Host/Client110AssetsSkillsModule.cs",
+      "client_rvas": [
+        "0x3f8caa6",
+        "0x3f8cb0c"
+      ]
     }
   ],
   "functions": [
@@ -3145,6 +3199,98 @@
       "verified_source": "110CN DNF.exe mapped.bin RVA 0x30d8ec0..0x30d8f1e / 0x120a5b2..0x120a649 / 0x15f3135 反汇编",
       "related_opcodes": [
         "N578"
+      ]
+    },
+    {
+      "rva": "0x3f8caa6",
+      "name": "RecvAck19_FailBranch",
+      "class_or_module": "CNRDItemManager",
+      "domain": "inventory",
+      "summary_cn": "ACK19失败分支: 读src/dst/extra(9B), 若isStackableMoving则减计数, 仅当errorCode==0x11(0x143f8cb0c)才调0x46775b0弹出容器事务锁",
+      "key_offsets": "CNRDItemManager+0x1a8..+0x1b0(pending lock vec, item=0x70B)",
+      "verified_source": "DNF.exe RVA 0x3f8caa6/0x3f8cb0c",
+      "related_opcodes": [
+        "C19",
+        "ACK19"
+      ]
+    },
+    {
+      "rva": "0x46775b0",
+      "name": "CNRDItemManager::PopPendingItemMoveLock",
+      "class_or_module": "CNRDItemManager",
+      "domain": "inventory",
+      "summary_cn": "弹出源/目标容器[CNRDItemManager+0x1a8..+0x1b0]中type=4待确认事务锁",
+      "key_offsets": "CNRDItemManager+0x1a8..+0x1b0",
+      "verified_source": "DNF.exe RVA 0x46775b0",
+      "related_opcodes": [
+        "C19",
+        "ACK19"
+      ]
+    },
+    {
+      "rva": "0x467d140",
+      "name": "CNRDItemManager::HasPendingItemMoveLock",
+      "class_or_module": "CNRDItemManager",
+      "domain": "inventory",
+      "summary_cn": "返回[CNRDItemManager+0x1a8..+0x1b0]待确认事务锁数量; >0时拦截一键转移(0x143714cc2)与邮箱领取C95(0x144af7c7a弹0xa5c3)",
+      "key_offsets": "CNRDItemManager+0x1a8..+0x1b0",
+      "verified_source": "DNF.exe RVA 0x467d140/0x3714cc2/0x4af7c7a",
+      "related_opcodes": [
+        "C19",
+        "ACK19",
+        "C95"
+      ]
+    },
+    {
+      "rva": "0x468cf40",
+      "name": "CNRDItemManager::CollectStackableMovesToCargo",
+      "class_or_module": "CNRDItemManager",
+      "domain": "inventory",
+      "summary_cn": "金库一键转移扫描消耗品(0x41)/材料(0x79)/副职业(0xe9)同名可堆叠队列, 配合ProgressDialog(0x37144b0)每50ms调0x4697680发C19",
+      "key_offsets": "ConfirmDialog_OnOk=0x3714c00, ProgressDialog::Update=0x37144b0, SendNext=0x4697680",
+      "verified_source": "DNF.exe RVA 0x468cf40/0x3714c00/0x37144b0/0x4697680",
+      "related_opcodes": [
+        "C19",
+        "ACK19"
+      ]
+    },
+    {
+      "rva": "0x4af7b80",
+      "name": "MailBox::SendClaimMail_C95",
+      "class_or_module": "MailBox",
+      "domain": "mail",
+      "summary_cn": "领取邮件C95入口: 0x144af7c7a检查0x467d140>0时拦截并弹StringTable 0xa5c3(请关闭正在使用的其它窗口后再尝试)",
+      "key_offsets": "StringTable=0xa5c3",
+      "verified_source": "DNF.exe RVA 0x4af7b80/0x4af7c7a",
+      "related_opcodes": [
+        "C95",
+        "ACK19"
+      ]
+    },
+    {
+      "rva": "0x1ef72c0",
+      "name": "SewingMachineUI::SendDraw_C208",
+      "class_or_module": "SewingMachineUI",
+      "domain": "mall",
+      "summary_cn": "奇迹缝纫机抽取发包点: 校验背包490712829>=1与490712830>=2, 发5B C208(U8(0)+U16(sewingSlot)+U16(threadSlot))",
+      "key_offsets": "hardcoded itemId=0x1d3faefd(490712829), [this+0x474]=490712830, [this+0x470]=2",
+      "verified_source": "DNF.exe RVA 0x1ef72c0/0x1ef73db..0x1ef741f",
+      "related_opcodes": [
+        "C208",
+        "ACK208"
+      ]
+    },
+    {
+      "rva": "0x3f63360",
+      "name": "RecvAck208_SewingMachineBranch",
+      "class_or_module": "RandomBox",
+      "domain": "mall",
+      "summary_cn": "ACK208奇迹缝纫机特判: 命中490712829后扣1缝纫机+2线团, 关0x355, 调0x3f66830解析188B奖励, 0x3f6351b弹专属结果窗UI 0x8e6",
+      "key_offsets": "0x3f63360 cmp eax,0x1d3faefd; 0x3f6351b OpenUI(0x8e6)",
+      "verified_source": "DNF.exe RVA 0x3f630a0/0x3f63360/0x3f6351b/0x3f66830",
+      "related_opcodes": [
+        "C208",
+        "ACK208"
       ]
     }
   ],
@@ -4931,6 +5077,73 @@
         "0x49fd4bd",
         "0x4a00da0",
         "0x4a01740"
+      ]
+    },
+    {
+      "flow_id": "weiyang_party_peer_mode1_and_shared_death_recovery",
+      "domain": "weiyang_party",
+      "title": "110CN 未央组队队友可见性(N2 PeerMode1早于N27)、共享死亡收据位图恢复与免疲劳策略",
+      "sequence_summary": "1) LocalWeiyangModule.ProjectAdmissionAsync 在 SendWeiyangEntryAsync 发出 N27 之前，为 roster>=2 的每位队友补发 Client110Mode0 + Client110PeerMode1; 2) LocalPartyDungeonCoordinator 在生成 canonical 时将所有同 RunId 成员 DeadActors 取并集并写入 cohort，Project() 同步保留同 RunId 并集; 3) LocalDungeonCombatExecutor 对共享组队副本(GuildParty/IsSharedCombatRun)在 !DeadActors.Contains(actor) 且永久收据 prior.Input==input 时补回位图并返回 Replay(Apply=true); 4) LocalWeiyangEntryRules.Freeze 取消 MinimumFatigue 门槛并按 cost=0 结算疲劳，RequireCommitted 同时接受旧扣费与零消耗回执",
+      "pitfalls": "绝不对自己下发 PeerMode1(110CN Mode1在磨损槽为空时会清空自己38个已穿戴部位); Coordinator 必须在生成 canonical 时一并取全员 DeadActors 并集，否则仅在 Project() 取并集会导致成员 Run 与 cohort.Run 在下一条指令的 SameProjection/SameGuildWorld(DeadActors.SetEquals) 校验中报分歧拒单; 单人 run 保持严格 Rejected 契约不走共享收据位图恢复分支",
+      "verified_source": "LocalWeiyangModule.cs, LocalDungeonCombat.Executor.cs, LocalPartyDungeonCoordinator.cs, LocalWeiyangEntry.cs, Client110HostWeiyangTests.cs"
+    },
+    {
+      "flow_id": "town_selector_return_visibility_and_realtime_motion",
+      "domain": "entry_assets",
+      "title": "110CN 选图退出/回城落地同屏重投影与城镇实时移动广播(N22/N546+中途无盘更新)",
+      "sequence_summary": "1) 组队 C15 打开选图(N27)后 C132 退出或副本回城(N23+N24仅自己)并挂起 LocalTownRecovery; 2) 客户端落地发首条 C35/C623 经 TownRecoveryHandler 解除 LocalTownRecovery 时，外层 Client110SocialModule.VisibilityHandler 检测到 recoveredToTown==true 立即触发双向同屏重建(普通城镇 N2 Mode0 + N24 TownSnapshot，特殊大厅 N2 Mode0 + N23 Area); 3) 普通城镇移动 C35 透传真实 (grid,speed) 广播 9B N22，C623 透传完整 13B 广播 15B 原生 N546; 4) 110CN 普通城镇中途走步(grid!=5) 通过 SkipTransientPersistence=true 仅更新会话内存 LocalTownLivePosition 不阻塞写 MySQL，停步(grid==5)/范围任务/切区/离场照常持久化",
+      "pitfalls": "1) 绝不能将未落盘坐标写入 LocalAccountSnapshot(会导致后续资产/装备事务 SameAccountFacts 校验失败)，必须独立存 LocalTownLivePosition 并在 CaptureReady 叠加; 2) N22/N546 严禁硬编码 speed=100 或将静态朝向 character.Direction 填入 grid(1..9); 3) recoveredToTown 分支即使在边界忽略结果下也须放行双向重投影",
+      "verified_source": "DNF.exe RVA 0x400f500/0x400f9c0 + Client110SocialModule.cs + LocalEntry.cs + Client110HostM5Tests.cs",
+      "related_rvas": [
+        "0x400f500",
+        "0x400f9c0"
+      ]
+    },
+    {
+      "flow_id": "cargo-batch-move-ack19-0x11-lock-rule",
+      "domain": "inventory",
+      "title": "110CN金库一键转移与邮箱锁死全链路(ACK19=0x11铁律)",
+      "sequence_summary": "ConfirmDialog_OnOk(0x3714c00)->CollectStackableMoves(0x468cf40)->每50ms SendNext(0x4697680)压入type=4锁并发C19->服务端MoveHandler成功回ACK19(溢出/改写槽位紧跟补发188B N14), 拒绝必须回MoveRejected110(errorCode=0x11)->RecvAck19_FailBranch(0x3f8caa6)在0x143f8cb0c命中0x11后调0x46775b0解锁",
+      "pitfalls": "1) 110CN C19拒绝绝不可回100级错误码4, 否则事务锁永久泄漏导致后续一键转移静默跳过且邮箱C95弹请关闭正在使用的其它窗口; 2) 跨容器堆叠应允许未加锁源并入已加安全锁/整理锁的同名目标并保留目标锁状态; 3) 跨槽溢出拆堆(move.Count!=command.Count)时ACK19仅描述首槽, 必须补发受影响槽位188B N14.",
+      "verified_source": "DNF.exe反汇编 + 云服4d6572c3/e56fd089日志 + Client110AssetsSkillsModule.cs",
+      "related_opcodes": [
+        "C19",
+        "ACK19",
+        "N14",
+        "C95"
+      ],
+      "related_rvas": [
+        "0x3714c00",
+        "0x468cf40",
+        "0x4697680",
+        "0x3f8caa6",
+        "0x46775b0",
+        "0x467d140",
+        "0x4af7b80"
+      ]
+    },
+    {
+      "flow_id": "miracle-sewing-machine-490712829-c208",
+      "domain": "mall",
+      "title": "110CN奇迹缝纫机(490712829)与奇迹线团(490712830)抽取闭环",
+      "sequence_summary": "右键490712829(0x457a61e->0xfb)打开缝纫机UI(不依赖N108)->点击抽取(0x1ef72c0)发5B C208(mode=0,sewingSlot,threadSlot)->服务端LocalSewingMachineExecutor扣1缝纫机+2线团按[grouped random box info]四组(S:1.5%/A:4%/B:30%/D:64.5%)抽取, S/A入背包List=0, B/D入装扮栏List=1->回188B ACK208触发UI 0x8e6展示并刷新N13/N14",
+      "pitfalls": "1) DNF.exe 12处硬编码490712829, 仅最新期支持完整原生UI与0x8e6结果弹窗; 2) 需清除490712829/490712830及S/A组49个套装礼盒的2023-05-25过期时间; 3) 达芙妮拆解etc/avatardismantle.etc原生即产490712830.",
+      "verified_source": "DNF.exe反汇编 + Script.pvf chn_490712829.stk + LocalSewingMachine.cs + Client110SewingMachineCatalog.cs",
+      "related_opcodes": [
+        "C208",
+        "ACK208",
+        "N13",
+        "N14",
+        "C64"
+      ],
+      "related_rvas": [
+        "0x1ef72c0",
+        "0x1ef7f10",
+        "0x3f630a0",
+        "0x3f63360",
+        "0x3f6351b",
+        "0x4572498",
+        "0x457a61e"
       ]
     }
   ]

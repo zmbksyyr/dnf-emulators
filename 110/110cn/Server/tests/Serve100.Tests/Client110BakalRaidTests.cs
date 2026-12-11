@@ -6325,6 +6325,8 @@ public static partial class Client110BakalRaidTests
             EntryTicketItemId: Client110EndgameEntryCostHelper.BakalEntryTicketItemId,
             EnforceEntryTicket: true);
         var coordinator = new Client110BakalRaidModule.Client110BakalRaidCoordinator(options);
+        await using var partyWorld = new LocalPartyWorld();
+        var party = new LocalPartyModule(partyWorld, bakalRaid: coordinator);
 
         var ticketTemplate = new LocalItemTemplate(
             Client110EndgameEntryCostHelper.BakalEntryTicketItemId,
@@ -6428,7 +6430,7 @@ public static partial class Client110BakalRaidTests
         var baseProgression = new LocalProgressionState(0, 50, 0, 1, 156, 156, 20261129, 10000, 8000);
         var baseProfile = new LocalGameplayProfile([new LocalLearnedSkill(1, 1, 0)], baseProgression, LocalQuestState.Empty, Initialized: true);
 
-        async Task<RouteContext> SpawnAsync(ushort uid, string name, uint ticketCount, uint peerKey, ushort port)
+        async Task<RouteContext> SpawnAsync(ushort uid, string name, uint ticketCount, uint peerKey, ushort port, ushort area = 1)
         {
             var store = new InMemoryBakalMailStore();
             ICommandExecutor chain = new LocalEntryExecutor(store, new LocalEntryTests.SyntheticTemplates(), towns, quests);
@@ -6446,10 +6448,10 @@ public static partial class Client110BakalRaidTests
             var list = new List<WirePacket>();
             framesBySession[session.Id] = list;
 
-            var ch = new LocalCharacter(uid, 0, name, 0, 110, 1700000000, 1, stats, 152, 1, 480, 240, 0, 0, SampleHash) { Gameplay = baseProfile };
+            var ch = new LocalCharacter(uid, 0, name, 0, 110, 1700000000, 1, stats, 152, area, 480, 240, 0, 0, SampleHash) { Gameplay = baseProfile };
             var assets = BuildAssetsWithTickets(session, ch, ticketCount);
             var account = new LocalAccountSnapshot($"cloud:{uid}", session.Id, 1, LocalEntryPhase.Selected, [ch], ch);
-            var chan = new LocalChannelState(LocalChannelKind.SpecialLobby, Ready: true, Position: new LocalTownPoint(152, 1, 480, 240, 0))
+            var chan = new LocalChannelState(LocalChannelKind.SpecialLobby, Ready: true, Position: new LocalTownPoint(152, area, 480, 240, 0))
             {
                 SpecialChannelId = Client110BakalRaidPackets.ChannelId,
                 PendingPlacement = false
@@ -6471,6 +6473,8 @@ public static partial class Client110BakalRaidTests
                 AuthenticatedAccount = account.Account,
                 ChannelId = Client110BakalRaidPackets.ChannelId,
                 Client110Bridge = true,
+                NativeChannelInformation = true,
+                NativePartyNotices = true,
                 NativePeerKey = peerKey,
                 OnlinePeers = () => allContexts,
                 FindOnlinePeer = id => allContexts.FirstOrDefault(c => c.Session.Id == id),
@@ -6511,7 +6515,7 @@ public static partial class Client110BakalRaidTests
         {
             // [1] 成员 A 持有 2 张不灭之火花意志，成员 B 持有 0 张
             var pA = await SpawnAsync(9201, "TicketLead", ticketCount: 2, peerKey: 5201u, port: 19201);
-            var pB = await SpawnAsync(9202, "TicketMate", ticketCount: 0, peerKey: 5202u, port: 19202);
+            var pB = await SpawnAsync(9202, "TicketMate", ticketCount: 0, peerKey: 5202u, port: 19202, area: 0);
 
             // A 建团 -> 立刻收到真实门票 N585 [(9201, ready=1, owned=2)]
             var createRes = await DispatchAsync(pA, Client110BakalRaidPackets.CreateOpcode, BuildC656(8, "TicketPanelTest"), 1);
@@ -6523,9 +6527,35 @@ public static partial class Client110BakalRaidTests
             Check.Equal((byte)1, createRows[0].ReadyFlag);
             Check.Equal((ushort)2, createRows[0].OwnedCount);
 
+            ClearAll();
+            var unspecificCost = await DispatchAsync(pB, 650, [0], 80);
+            Check.Equal("Client110BakalCostsPreview", unspecificCost.Outcome);
+            Check.True(framesBySession[pB.Session.Id].All(f => f.Opcode != 585));
+            ClearAll();
+            await DispatchAsync(pB, 1353, new PacketWriter(5).U8(1).U32(raidId).Bytes(), 81);
+            Check.True(!framesBySession[pB.Session.Id].Any(f => f.Class == 1 && f.Opcode == 1353));
+            await DispatchAsync(pB, 650, [0], 82);
+            var preview = framesBySession[pB.Session.Id].Where(f => f.Opcode is 650 or 585).ToArray();
+            Check.Equal(2, preview.Length);
+            Check.Equal((ushort)650, preview[0].Opcode);
+            Check.True(preview[0].Body.AsSpan().SequenceEqual(new byte[]{1}));
+            Check.Equal((ushort)585, preview[1].Opcode);
+            Check.Equal(((ushort)9201, (byte)1, (ushort)2), ParseN585Rows(preview[1].Body).Single());
+            Check.True(!framesBySession[pA.Session.Id].Any(f => f.Opcode == 585));
+
+            ValueTask<RouteResult> PreviewApplicant()
+                => party.HandleAsync(new WirePacket(TransportKind.Game, PacketDirection.ClientToServer, 1, 10, 83,
+                    false, new PacketWriter(13).U16(9202).U8(15).U32(0).U16(0).U32(0).Bytes(), []),
+                    null, pA, CancellationToken.None);
+
+            Check.Equal("LocalNearbyMenuRejected", (await PreviewApplicant()).Outcome);
             // B 申请并由 A 批准入团 -> A 和 B 同时收到全团最新 N585：A(1,2) + B(0,0)
             ClearAll();
             await DispatchAsync(pB, LocalRaidRecruitPackets.ApplyOpcode, BuildC10Apply110(9201), 2);
+            ClearAll();
+            Check.Equal("LocalNearbyMenuQueued", (await PreviewApplicant()).Outcome);
+            Check.True(framesBySession[pA.Session.Id].Any(f => f is { Class: 0, Opcode: 7 } && f.Body[2] == 15));
+            Check.Equal(0, framesBySession[pB.Session.Id].Count);
             ClearAll();
             var approveRes = await DispatchAsync(pA, LocalRaidRecruitPackets.ReplyOpcode, BuildC11Reply(9202, accepted: true), 3);
             Check.Equal("Client110BakalApproved", approveRes.Outcome);

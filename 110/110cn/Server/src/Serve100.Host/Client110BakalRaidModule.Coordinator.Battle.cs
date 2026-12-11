@@ -15,6 +15,10 @@ public static partial class Client110BakalRaidModule
         public async ValueTask<RouteResult> HandleRequestRaidInfoAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
             var req = Client110BakalRaidPackets.ReadRequestRaidInfo(packet.Body);
+            if (req.Mode == 1)
+                await CaptureRecruitmentPreviewAsync(context, req.RaidId, token);
+            else
+                lock (_gate) _recruitmentPreviews.Remove(context.Session);
             await context.RecordResultAsync("Client110RaidInfoObserved", $"mode={req.Mode}; raidId={req.RaidId}");
             return new("Client110RaidInfoObserved", $"mode={req.Mode}; raidId={req.RaidId}");
         }

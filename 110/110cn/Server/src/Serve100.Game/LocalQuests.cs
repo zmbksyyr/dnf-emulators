@@ -800,9 +800,6 @@ public static partial class LocalQuestsRules
     public static bool HasPendingMonsterKillInRoom(LocalCharacter c,ILocalQuestCatalog quests,LocalDungeonState run,LocalDungeonRoom room)
     {
         if(run.Definition is not {} definition||room.Monsters.IsDefaultOrEmpty)return false;
-        ushort first=LocalDungeonNavigation.ActorBase(run with {Room=room});
-        bool Alive(uint code)=>room.Monsters.Select((monster,index)=>(monster,index)).Any(row=>row.monster.Code==code
-            &&!run.DeadActors.Contains(checked((ushort)(first+row.index))));
         foreach(var (id,active) in c.Gameplay.Quests.Active)
         {
             if(quests.Get(id) is not {} quest||active.Remaining.IsDefault||LocalDailyHuntQuestRules.Supported(quest)
@@ -812,7 +809,7 @@ public static partial class LocalQuestsRules
                 for(int row=0;row<quest.Data.Length/4&&row<active.Remaining.Length;row++)
                     if(active.Remaining[row]>0&&(quest.Data[row*4]==-1||quest.Data[row*4]==definition.Id)
                         &&(quest.Data[row*4+1]==-1||quest.Data[row*4+1]==definition.Difficulty)
-                        &&Alive(checked((uint)quest.Data[row*4+2])))return true;
+                        &&room.Monsters.Any(m=>m.Code==checked((uint)quest.Data[row*4+2])))return true;
             }
             else if(quest.Kind==LocalQuestKind.HuntEnemy&&quest.Client110Verified)
             {
@@ -820,7 +817,7 @@ public static partial class LocalQuestsRules
                     if(active.Remaining[row]>0&&quest.Data[row*5+3]==1
                         &&(quest.Data[row*5]==-1||quest.Data[row*5]==definition.Id)
                         &&(quest.Data[row*5+1]==-1||quest.Data[row*5+1]==definition.Difficulty)
-                        &&Alive(checked((uint)quest.Data[row*5+2])))return true;
+                        &&room.Monsters.Any(m=>m.Code==checked((uint)quest.Data[row*5+2])))return true;
             }
         }
         return false;
@@ -1652,10 +1649,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             var candidate=old?.BelongsTo(account)==true?old:null;
             var before=await store.ReadAssetsAsync(account,candidate,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
             var q=quests.Get(id)??throw new InvalidDataException("Unknown quest");if(q.UnsupportedReason is {} issue)throw new InvalidDataException(issue);
-            bool hidden = id == LocalAccountStoryRules.Client110SeonHiddenQuest
-                || q.Client110Verified && LocalAccountStoryRules.Client110HiddenQuests.ContainsKey(id);
-            if (hidden && (inDungeon || specialLobby || !q.AccountStory || !q.Client110Verified
-                || !LocalAccountStoryRules.Client110HiddenSource(q.Id,q.Hash)))
+            bool hidden = LocalSeonHiddenQuestRules.Supported(q);
+            if (hidden && (inDungeon || specialLobby))
                 throw new InvalidDataException("Hidden quest requires its supported native town scene");
             if(q.Kind==LocalQuestKind.RaidPhaseClear&&q.Id==8746&&store is not ILocalSirocoQuestStore)throw new InvalidDataException("Siroco phase settlement store is unavailable");
             if(command is not LocalQuestAbandonCommand&&LocalExpertJobTutorialRules.Eligibility(account.Selected!,q) is {} tutorialIssue)
@@ -1690,6 +1685,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             {
                 if (request.OpenHidden != hidden)
                     throw new InvalidDataException("Hidden quest requires its supported native town opening");
+                if (hidden && !LocalSeonHiddenQuestRules.CanOpen(selected,q))
+                    throw new InvalidDataException("Hidden quest opening is outside its source NPC area");
                 if (hidden && LocalQuestsRules.AcceptanceIssue(selected,q,quests) is {} hiddenIssue)
                     throw new InvalidDataException(hiddenIssue);
                 if(q.Kind==LocalQuestKind.RaidPhaseClear&&selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0)
@@ -1710,6 +1707,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             else if(command is LocalQuestAbandonCommand){character=LocalQuestsRules.Abandon(selected,id,quests);status=LocalGameplayStatus.Abandoned;}
             else if(command is LocalQuestTriggerCommand trigger)
             {
+                if (hidden && !LocalSeonHiddenQuestRules.CanTalk(selected,q))
+                    throw new InvalidDataException("Hidden quest dialogue is outside its destination NPC area");
                 character=q.Kind==LocalQuestKind.DuelTraining
                     ?LocalQuestDuelTraining.Trigger(account,before,q,trigger,arcade,delegatedCombat)
                     :LocalQuestsRules.Trigger(selected,before,q,trigger.Trigger,trigger.Increment,quests,inDungeon?run:null,account,trigger.HasExplicitTrigger,towns);

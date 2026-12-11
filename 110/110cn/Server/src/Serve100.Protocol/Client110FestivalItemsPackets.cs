@@ -771,10 +771,10 @@ public static class Client110FestivalItemsPackets
             throw new ProtocolException("110CN C26 disassembly request is truncated");
         int logicalLength = 8 + 2 * body[7];
         if (body.Length == logicalLength)
-            return LocalCommercePackets.ReadDisassembly(body);
+            return LocalCommercePackets.ReadDisassembly(body,allowPetArtifacts:true);
         if (body.Length > logicalLength && body.Length - logicalLength <= 15
             && body.Slice(logicalLength).IndexOfAnyExcept((byte)0) < 0)
-            return LocalCommercePackets.ReadDisassembly(body.Slice(0, logicalLength));
+            return LocalCommercePackets.ReadDisassembly(body.Slice(0, logicalLength),allowPetArtifacts:true);
         throw new ProtocolException("110CN C26 disassembly request length mismatch");
     }
 

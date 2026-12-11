@@ -262,6 +262,7 @@ public static class Client110PacketCodec
             Client110PreferencePackets.TitleBookPutOpcode => Client110PreferencePackets.TitleBookPutBytes,
             Client110TitleBookPackets.GetOpcode => Client110TitleBookPackets.GetRequestBytes,
             408 => 6,
+            375 => 8,
             410 => 3,
             Client110TitleBookPackets.OtherUserListOpcode => Client110TitleBookPackets.OtherUserListRequestBytes,
             416 => Client110SocialPackets.TryLinkedChatLength(decryptedBody),
@@ -490,6 +491,7 @@ public static class Client110PacketCodec
             1946 => 6,
             1947 => 6,
             1978 => 36,
+            1984 when decryptedBody.AsSpan().IndexOfAnyExcept((byte)0) < 0 => 0,
             Client110MainMissionPackets.Command => Client110MainMissionPackets.RequestBytes,
             1987 or 1988 or 1989 or 1990 or 1991 or 2008 or 2009 or 2036 or 2098 or 2099 or 2127 or 2130 or 2132
                 => Client110AdvancedDungeonPackets.TryKnownC2SLength(opcode, decryptedBody),
