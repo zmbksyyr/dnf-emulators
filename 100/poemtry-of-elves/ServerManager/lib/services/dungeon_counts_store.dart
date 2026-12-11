@@ -241,8 +241,9 @@ class DungeonCountsStore {
   /// 不要调这个，调 applyAvailableToAll。
   static ({bool ok, String message, int changed}) applyToAll(
     String storeJsonPath,
-    DungeonCountDelta delta,
-  ) {
+    DungeonCountDelta delta, {
+    bool backup = true,
+  }) {
     if (delta.isZero) {
       return (ok: false, message: '增加量全是 0，没什么可改的。', changed: 0);
     }
@@ -312,7 +313,15 @@ class DungeonCountsStore {
       if (changed == 0) {
         return (ok: false, message: 'store.json 里一个角色都没有。', changed: 0);
       }
-      // 备份再写回。
+      // 备份再写回（backup=false 时不备份，直接写回）。
+      if (!backup) {
+        f.writeAsStringSync(jsonEncode(doc));
+        return (
+          ok: true,
+          message: '已给 $changed 个角色${delta.toString()}（已用次数）。',
+          changed: changed,
+        );
+      }
       final now = DateTime.now();
       final stamp =
           '${now.year.toString().padLeft(4, '0')}'
@@ -415,15 +424,13 @@ class DungeonCountsStore {
         exileWeekly: -1000000,
         exileBossRewardWeekly: -1000000,
       ),
+      backup: false,
     );
     if (!r.ok) return r;
-    final backupNote = r.message.contains('原文件已备份到')
-        ? '原文件已备份到 ${r.message.split('原文件已备份到 ').last}'
-        : '';
     return (
       ok: true,
       message: '已把 ${r.changed} 个角色的全部副本次数重置'
-          '（洞察、魔界、流放者山脉的入场和奖励领取计数都清零）。$backupNote',
+          '（洞察、魔界、流放者山脉的入场和奖励领取计数都清零）。',
       changed: r.changed,
     );
   }
