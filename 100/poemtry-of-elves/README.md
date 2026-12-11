@@ -50,7 +50,6 @@ python3 tools/probe_freshroot.py <空目录> <FreshRoot.dll 路径>
 | 路径 | 内容 |
 | --- | --- |
 | `src/FreshRoot` | 服务端源码（频道服、游戏服、存档、发包、协议）和数据 JSON |
-| `src/S100Launcher` | 旧的控制台版启动器源码 |
 | `GmWeb` | 网页版 GM 工具源码 |
 | `ServerManager` | 服务端管理器源码（Flutter，开服停服、拍卖行、GM） |
 | `tools` | 测试探针与资源读取工具 |
