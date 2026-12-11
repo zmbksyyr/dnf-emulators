@@ -32,7 +32,7 @@ dotnet src/FreshRoot/bin/Release/net10.0/FreshRoot.dll run
 
 默认连接 `127.0.0.1`，频道端口 `7001`、游戏端口 `10019`。当前连接方案用于本机运行。客户端放在服务端目录的同级目录下，用启动器启动（见下）。
 
-启动器在 `src/S100Launcher/`，编译后按相对路径找到服务端与客户端，设置好频道地址与账号即可进游戏。
+现在用的 2.0 登录器源码不在这个仓库里。`src/S100Launcher/` 是旧的控制台版启动器，只作备用。怎么开服、怎么进游戏看根目录 `说明.md`。
 
 ## 编译与测试
 
@@ -49,14 +49,17 @@ python3 tools/probe_freshroot.py <空目录> <FreshRoot.dll 路径>
 
 | 路径 | 内容 |
 | --- | --- |
-| `src/FreshRoot` | 服务端源码（频道服、游戏服、存档、发包、协议） |
-| `src/S100Launcher` | 客户端启动器源码 |
+| `src/FreshRoot` | 服务端源码（频道服、游戏服、存档、发包、协议）和数据 JSON |
+| `src/S100Launcher` | 旧的控制台版启动器源码（备用，现在用的 2.0 登录器不在仓库里） |
+| `GmWeb` | 网页版 GM 工具源码 |
+| `ServerManager` | 服务端管理器源码（Flutter，开服停服、拍卖行、GM） |
 | `tools` | 测试探针与资源读取工具 |
-| `channel_info.etc` | 频道列表数据 |
+| `channel_info.etc` 等 | 频道列表数据 |
 | `config.json` | 服务端配置 |
-| `state` | 本地文件存档（角色与账号数据） |
+| `一键编译.bat` / `一键启动.bat` / `停止服务器.bat` | 双击编译、开服、停服 |
+| `说明.md` | 功能、测了哪些、怎么用 |
 
-玩家存档默认位于 `state/store.json`；服务端日志位于 `log/server.log`。
+玩家存档第一次开服时自动生成在 `state/store.json`（不在仓库里）；服务端日志在 `log/server.log`。
 
 ## 仓库范围
 
