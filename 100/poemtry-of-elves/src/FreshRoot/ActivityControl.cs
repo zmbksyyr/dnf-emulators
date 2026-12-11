@@ -1,0 +1,70 @@
+﻿using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+namespace FreshRoot;
+
+// Owns the activity configuration. All GM mutations persist before publishing the new snapshot.
+public sealed class ActivityControl
+{
+    public sealed record Entry(ushort Id, string Name, bool Enabled, DateTimeOffset? StartUtc = null, DateTimeOffset? EndUtc = null);
+    public sealed record Snapshot(long Revision, bool MasterEnabled, Entry[] Events);
+    private readonly object _gate = new();
+    private readonly string _path;
+    private Snapshot _state;
+    public ActivityControl(string stateDir)
+    {
+        _path = Path.Combine(stateDir, "activities.json");
+        _state = File.Exists(_path)
+            ? JsonSerializer.Deserialize<Snapshot>(File.ReadAllText(_path)) ?? throw new InvalidDataException("活动设置为空")
+            : new Snapshot(0, false, new[]{new Entry(368,"升级加速作战",true),new Entry(389,"与土罐携手·阿拉德流浪之旅",false),new Entry(427,"奇迹缝纫机",false),new Entry(601,"像素勇士大创造",false),new Entry(615,"土罐的特别袖珍罐商店",false),new Entry(851,"升级加速作战·任务奖励",true),new Entry(2208,"累计签到",false),new Entry(2347,"在线福利",false),new Entry(2365,"骑士大竞猜",false),new Entry(2370,"赛丽亚的花篮",false),new Entry(2483,"DNF优享礼遇特权·主入口",true),new Entry(2484,"DNF优享礼遇特权",true),new Entry(2520,"阿拉德探险记",false),new Entry(2535,"云上长安战未央",true),new Entry(2552,"冥域时空",true),new Entry(2557,"飞空艇传说",false),new Entry(2615,"每周任务",false),new Entry(2636,"土罐的笔记本",false),new Entry(4171,"命运抉择Ⅱ：混沌的余响",false),new Entry(4180,"精灵战歌",false),new Entry(4181,"精灵宝戒",false),new Entry(4182,"精灵传说·世界树",false),new Entry(4188,"精灵之森大冒险",false)}.ToArray());
+        Validate(_state.Events);
+        if(_state.Revision<0) throw new InvalidDataException("活动版本号无效");
+    }
+    private static void Validate(Entry[] entries)
+    {
+        if(entries==null || entries.Length>256 || entries.Any(e=>e==null || e.Id==0 || string.IsNullOrWhiteSpace(e.Name) || e.Name.Length>80)
+            || entries.Select(e=>e.Id).Distinct().Count()!=entries.Length)
+            throw new InvalidDataException("活动编号必须在1~65535之间且不能重复，名称1~80字，最多256项");
+        if(entries.Any(e=>e.StartUtc.HasValue && e.EndUtc.HasValue && e.StartUtc.Value>=e.EndUtc.Value))
+            throw new InvalidDataException("活动开始时间必须早于结束时间");
+    }
+    public Snapshot Read() { lock(_gate) return _state with {Events=_state.Events.ToArray()}; }
+    public Snapshot Update(long revision, bool masterEnabled, IReadOnlyList<Entry> changes)
+    {
+        lock(_gate)
+        {
+            if(revision!=_state.Revision) throw new InvalidDataException("活动设置已被其他操作修改，请刷新后重试");
+            var changed=changes.ToArray();Validate(changed);
+            var map=_state.Events.ToDictionary(e=>e.Id);
+            foreach(var entry in changed) map[entry.Id]=entry with {Name=entry.Name.Trim()};
+            var next=new Snapshot(checked(_state.Revision+1),masterEnabled,map.Values.OrderBy(e=>e.Id).ToArray());
+            Validate(next.Events);
+            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+            var temp=_path+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try {File.WriteAllText(temp,JsonSerializer.Serialize(next,new JsonSerializerOptions{WriteIndented=true}));File.Move(temp,_path,true);}
+            finally {if(File.Exists(temp)) File.Delete(temp);}
+            _state=next;
+            return Read();
+        }
+    }
+    // Same N108 row layout as the existing four-event packet; one extras tail after all rows.
+    public byte[] VisibilityPacket()
+    {
+        var snapshot=Read();var now=DateTimeOffset.UtcNow;
+        var active=snapshot.MasterEnabled?snapshot.Events.Where(e=>e.Enabled && (e.StartUtc==null || now>=e.StartUtc.Value) && (e.EndUtc==null || now<e.EndUtc.Value)).Select(e=>e.Id).ToArray():Array.Empty<ushort>();
+        var bytes=new List<byte>();Wire.PutU16(bytes,(ushort)active.Length);
+        foreach(var id in active) {Wire.PutU16(bytes,id);bytes.Add(1);Wire.PutU32(bytes,0);Wire.PutU32(bytes,0);Wire.PutU32(bytes,0);}
+        // Current client33B7750 reads U8 extras, then U16 id and twelve I32s.
+        // Event2520 routes the first absolute Unix timestamp to DE3900.
+        // An unset end stays unlimited in storage; 2038 is only the signed-I32 display horizon.
+        if(active.Contains((ushort)2520)) {
+            var pass=snapshot.Events.Single(e=>e.Id==2520);
+            long ends=pass.EndUtc?.ToUnixTimeSeconds()??int.MaxValue;
+            bytes.Add(1);Wire.PutU16(bytes,2520);Wire.PutU32(bytes,(uint)Math.Clamp(ends,0L,int.MaxValue));
+            bytes.AddRange(new byte[44]);
+        } else bytes.Add(0);
+        return bytes.ToArray();
+    }
+}
