@@ -485,7 +485,8 @@ public static class GameplayRoutes
                 clock110,
                 itemTemplates: itemTemplates110,
                 prepareItems: pvf110 is null ? null : ids => _ = pvf110.Prepare(ids),
-                advancedStore: advStore110),
+                advancedStore: advStore110,
+                quests: quests110),
             "Client110Elvenmere");
         builder.ApplyAdapter(
             routes => Client110NoblesseCodeModule.Routes(
@@ -596,7 +597,8 @@ public static class GameplayRoutes
             battlePass: battlePass110,
             clock: clock110,
             growthSupportCatalog: growthSupportCatalog110,
-            expertJobs: expertJobs110);
+            expertJobs: expertJobs110,
+            elvenmereStore: advStore110);
 
         builder.WrapManyGame([LocalEntryPackets.SyncOpcode, LocalEntryPackets.BootstrapOpcode], friends110.WrapEntry);
         builder.WrapManyGame([LocalEntryPackets.SyncOpcode, LocalEntryPackets.BootstrapOpcode], communityStatus110.WrapEntry);
