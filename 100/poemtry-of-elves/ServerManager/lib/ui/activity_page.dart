@@ -113,6 +113,41 @@ class _ActivityPageState extends State<ActivityPage> {
   bool get _effectiveMaster =>
       _masterEdited ? _masterValue : (_snapshot?.masterEnabled ?? false);
 
+  // 合金战士成长活动 = 升级加速作战 368 + 任务奖励 851，一个开关同时管两个。
+  static const _alloyIds = [368, 851];
+
+  ActivityEntry? _entryById(int id) {
+    for (final e in _snapshot?.events ?? const <ActivityEntry>[]) {
+      if (e.id == id) return e;
+    }
+    return null;
+  }
+
+  bool get _alloyPresent => _alloyIds.every((id) => _entryById(id) != null);
+
+  bool get _alloyOn =>
+      _alloyPresent &&
+      _alloyIds.every((id) => _effectiveEnabled(_entryById(id)!));
+
+  bool get _alloyMixed =>
+      _alloyPresent &&
+      !_alloyOn &&
+      _alloyIds.any((id) => _effectiveEnabled(_entryById(id)!));
+
+  void _setAlloy(bool v) {
+    setState(() {
+      for (final id in _alloyIds) {
+        final e = _entryById(id);
+        if (e == null) continue;
+        if (v == e.enabled) {
+          _edited.remove(id);
+        } else {
+          _edited[id] = v;
+        }
+      }
+    });
+  }
+
   Future<void> _apply() async {
     if (_busy || _snapshot == null || !_dirty) return;
     final snap = _snapshot!;
@@ -236,6 +271,27 @@ class _ActivityPageState extends State<ActivityPage> {
               ),
             ],
           ),
+          const SizedBox(height: 8),
+            Row(
+              children: [
+                const Text('合金战士成长活动：'),
+                Switch(
+                  value: _alloyOn,
+                  onChanged: (_snapshot == null || _busy || !_alloyPresent)
+                      ? null
+                      : _setAlloy,
+                ),
+                Text(
+                  !_alloyPresent
+                      ? '活动列表里没有 368/851'
+                      : _alloyMixed
+                          ? '368/851 状态不一致，拨一下统一开关'
+                          : _alloyOn
+                              ? '开（升级加速作战 368 + 任务奖励 851）'
+                              : '关（升级加速作战 368 + 任务奖励 851）',
+                ),
+              ],
+            ),
         ],
       ),
     );
