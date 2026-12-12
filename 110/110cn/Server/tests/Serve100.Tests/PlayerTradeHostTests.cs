@@ -506,7 +506,8 @@ internal static class PlayerTradeHostTests
             await f.Send(f.Left,10,new PacketWriter().U16(2).U8(15).U32(0).U32(0).Bytes());
             foreach(ushort op in new ushort[]{140,666,1438,1841,1842,1907,2078,Client110PartyPackets.ConnectReportOpcode})
                 await f.Send(f.Left,op,[]);
-            Check.Equal(beforeFallback+9,f.Fallback);
+            await f.Send(f.Left,1786,new PacketWriter(20).Raw(new byte[16]).U32(3).Bytes());
+            Check.Equal(beforeFallback+10,f.Fallback);
             Check.True(f.State(f.Left) is {Active:true,Accepted:true}&&f.State(f.Right) is {Active:true,Accepted:true});
 
             // 小晶块上架交易栏 -> 撤回兼容 dstSlot=0 与 dstSlot=0xFFFF 自动归位原槽 367
@@ -550,7 +551,7 @@ internal static class PlayerTradeHostTests
                 f.Frames[s.Id].Add(decoded);return ValueTask.CompletedTask;
             },(_,_)=>ValueTask.CompletedTask){OnlinePeers=()=>[f.Left,f.Right],Client110Bridge=client110,ChannelId=channelId};
             f.Left=Context(left);f.Right=Context(right);
-            f.Routes=module.Routes(new ushort[]{2,10,11,17,19,24,35,101,140,416,623,666,100,585,1270,1438,1841,1842,1907,1930,1952,2078,Client110PartyPackets.ConnectReportOpcode}.Select(op=>new KeyValuePair<RouteKey,IFrameHandler>(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new FallbackHandler(f)))).ToDictionary();
+            f.Routes=module.Routes(new ushort[]{2,10,11,17,19,24,35,101,140,416,623,666,100,585,1270,1438,1786,1841,1842,1907,1930,1952,2078,Client110PartyPackets.ConnectReportOpcode}.Select(op=>new KeyValuePair<RouteKey,IFrameHandler>(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new FallbackHandler(f)))).ToDictionary();
             await left.SubmitAsync(new ObserveFrameCommand("Boot"));await right.SubmitAsync(new ObserveFrameCommand("Boot"));return f;
         }
         public LocalPlayerTradeState? State(RouteContext c)=>c.Session.Snapshot.Get<LocalPlayerTradeState>();

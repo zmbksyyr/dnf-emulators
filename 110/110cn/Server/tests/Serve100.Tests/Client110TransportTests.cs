@@ -1121,6 +1121,8 @@ internal static class Client110TransportTests
         Check.True(keys.Contains(new(TransportKind.Game, PacketDirection.ClientToServer, 1, LocalChatPackets.Opcode)), "bridge C17 chat route");
         Check.True(keys.Contains(new(TransportKind.Game, PacketDirection.ClientToServer, 1, Client110SocialPackets.LinkedChatOpcode)), "bridge C416 linked chat route");
         Check.True(keys.Contains(new(TransportKind.Game, PacketDirection.ClientToServer, 1, 19)), "bridge C19 asset move route");
+        Check.Equal(1,routes.Count(r=>r.Key==new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,1786)));
+        Check.True(!Client110BridgeModule.ObservedNoReplyOpcodes.Contains((ushort)1786));
         Check.True(keys.Contains(new(TransportKind.Game, PacketDirection.ClientToServer, 1, Client110AssetsPackets.SortCommandOpcode)), "bridge C20 sort route");
         Check.True(keys.Contains(new(TransportKind.Game, PacketDirection.ClientToServer, 1, Client110SkillsMailPackets.OpenMailboxOpcode)), "bridge C96 mailbox route");
         Check.True(keys.Contains(new(TransportKind.Game, PacketDirection.ClientToServer, 1, Client110SkillsMailPackets.ReceiveMailOpcode)), "bridge C95 receive mail route");

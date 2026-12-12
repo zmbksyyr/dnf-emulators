@@ -72,6 +72,46 @@ public static class Client110SocialModule
         LocalRaidRecruiting? raids = null)
         => new VisibilityHandler(inner, parties, bakalRaid, raids);
 
+    internal static IFrameHandler WrapAvatarAppearance(IFrameHandler inner, LocalPartyWorld? parties = null,
+        Client110BakalRaidModule.Client110BakalRaidCoordinator? bakalRaid = null, LocalRaidRecruiting? raids = null)
+        => new AvatarAppearanceHandler(inner, parties, bakalRaid, raids);
+
+    private sealed class AvatarAppearanceHandler(IFrameHandler inner, LocalPartyWorld? parties,
+        Client110BakalRaidModule.Client110BakalRaidCoordinator? bakalRaid, LocalRaidRecruiting? raids) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
+        {
+            var priorMove = context.Session.Snapshot.Get<LocalSpecialMoveReplay>();
+            var result = await inner.HandleAsync(packet, context, token);
+            if (context.OnlinePeers is null)
+                return result;
+            var snapshot = context.Session.Snapshot;
+            var move = snapshot.Get<LocalSpecialMoveReplay>();
+            bool changedSuit = result.Outcome == "Client110SpecialAssetsMoved" && move != priorMove
+                && move?.Request is { SourceList: 3, SourceSlot: < 8 } or { DestinationList: 3, DestinationSlot: < 8 };
+            if (!changedSuit && result.Outcome != "LocalUniqueAvatarActionApplied")
+                return result;
+            var actor = CaptureReady(context, snapshot, requireTownScene: true);
+            if (actor is null || IsSeriaPrivateRoom(actor.Town, actor.Area))
+                return result;
+            byte[]? frame = null;
+            foreach (var peer in CollectOtherReadyTownPeers(context))
+            {
+                var target = peer.Context;
+                if (target.TrySendBatch is not { } enqueue
+                    || !CanSeePeerInScene(context, actor, target, peer.Character, parties, bakalRaid, raids))
+                    continue;
+                frame ??= NoticeFrame(2, LocalActorProjection.Client110Mode0(context, snapshot, BuildView(context, actor)), 0);
+                enqueue([frame], () =>
+                    CaptureReady(context, requireTownScene: true) is { } source && source.Id == actor.Id
+                    && source.Town == actor.Town && source.Area == actor.Area
+                    && CaptureReady(target, requireTownScene: true) is { } viewer && viewer.Id == peer.Character.Id
+                    && CanSeePeerInScene(context, source, target, viewer, parties, bakalRaid, raids));
+            }
+            return result;
+        }
+    }
+
     internal static IEnumerable<KeyValuePair<RouteKey, IFrameHandler>> CommandRoutes(
         Client110GmBridge? gmBridge = null,
         LocalPartyWorld? parties = null,

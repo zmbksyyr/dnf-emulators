@@ -522,6 +522,9 @@ public static class GameplayRoutes
         builder.AddRangeUnique(
             Client110SocialModule.CommandRoutes(gmBridge110, parties110, guilds110, prepareGmItem110, bakalCoordinator110, raids110),
             "Client110Social");
+        builder.AddRangeUnique(LocalUniqueAvatarActionModule.Routes(), "Client110UniqueAvatarAction");
+        builder.WrapManyGame([19,1786],
+            inner => Client110SocialModule.WrapAvatarAppearance(inner, parties110, bakalCoordinator110, raids110));
         builder.WrapManyGame(
             Client110SocialModule.NonEntryVisibilityOpcodes,
             inner => Client110SocialModule.WrapVisibility(inner, parties110, bakalCoordinator110, raids110));

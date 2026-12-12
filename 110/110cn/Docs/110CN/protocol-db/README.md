@@ -1,17 +1,17 @@
 # 110CN 协议与函数知识库 (`dnf110_knowledge.db`)
 
-> 生成时间：`2026-12-12T05:57:14Z` | 构建耗时：`3.02s` | 目标二进制：`DNF.exe` (ImageBase `0x140000000`)
+> 生成时间：`2026-12-12T09:02:02Z` | 构建耗时：`12.65s` | 目标二进制：`DNF.exe` (ImageBase `0x140000000`)
 
 ## 1. 数据总览
 
 | 维度 | 数量 | 说明 |
 | :--- | ---: | :--- |
 | **协议总记录 (`packets`)** | **4184** | C2S: 1317 / ACK: 1156 / NOTI: 1711 |
-| **客户端函数 (`functions`)** | **778** | 含 Ghidra 符号、精标函数及关键反序列化原语 |
-| **关键流程/避坑 (`flows`)** | **203** | 跨包顺序、13B基类头、dl_flag 极性等核心规则 |
+| **客户端函数 (`functions`)** | **794** | 含 Ghidra 符号、精标函数及关键反序列化原语 |
+| **关键流程/避坑 (`flows`)** | **207** | 跨包顺序、13B基类头、dl_flag 极性等核心规则 |
 | **DNF.exe 二进制直扫** | C2S 1297 / ACK 1147 / NOTI 1708 | 附官方枚举名表 CMD 2163 + NOTI 2475 |
-| **C2S 服务端对接状态** | implemented 439 / silent 26 / missing 852 | 自动解析 `GameplayRoutes.CreateClient110BridgeRoutes` 与 `Client110BridgeModule` |
-| **协议验证层级** | curated 829 / index_asset 108 / auto_binary 3243 / auto_server 4 | 合并优先级：`overrides/*.json` > `index-110cn` > 二进制/源码自动扫描 |
+| **C2S 服务端对接状态** | implemented 440 / silent 25 / missing 852 | 自动解析 `GameplayRoutes.CreateClient110BridgeRoutes` 与 `Client110BridgeModule` |
+| **协议验证层级** | curated 830 / index_asset 108 / auto_binary 3242 / auto_server 4 | 合并优先级：`overrides/*.json` > `index-110cn` > 二进制/源码自动扫描 |
 
 ## 2. 常用秒查与增量回写命令
 
@@ -48,9 +48,9 @@ python build_knowledge_db.py --no-cache
 | `dungeon_combat` | 728 | 220 | 159 | 349 | 39 | 5 | 101 |
 | `events_misc` | 359 | 69 | 75 | 215 | 10 | 2 | 23 |
 | `quest_adventure` | 271 | 108 | 97 | 66 | 30 | 2 | 64 |
-| `inventory_assets` | 265 | 93 | 91 | 81 | 41 | 0 | 52 |
+| `inventory_assets` | 264 | 93 | 90 | 81 | 41 | 0 | 52 |
 | `social_guild` | 182 | 60 | 78 | 44 | 19 | 0 | 30 |
-| `entry_assets` | 150 | 80 | 31 | 39 | 73 | 7 | 150 |
+| `entry_assets` | 151 | 80 | 32 | 39 | 74 | 6 | 151 |
 | `entry_system` | 146 | 41 | 44 | 61 | 3 | 1 | 8 |
 | `commerce_mall` | 133 | 38 | 39 | 56 | 2 | 4 | 4 |
 | `bakal_legion` | 128 | 44 | 29 | 55 | 40 | 1 | 121 |

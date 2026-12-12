@@ -3442,7 +3442,7 @@ public static partial class Client110BakalRaidTests
     // -------------------------------------------------------------------------
     private static async Task BakalCoopProjectionBidirectionalMoveDeadRoomLeaveRetreatHpLockAndSilentOpcodes()
     {
-        // (9) C1289 (10B) / C1786 (20B) / C2068 (121B) 编解码去填充与静默观察路由验证
+        // (9) 三条协议均去填充，C1786 由神器装扮模块独占。
         {
             byte[] material = Enumerable.Range(0, LocalChannelInformationPackets.CodecMaterialLength)
                 .Select(i => (byte)((i * 31 + 5) & 0xFF))
@@ -3472,6 +3472,11 @@ public static partial class Client110BakalRaidTests
                 Check.Equal(expectedLen, decoded.Body.Length);
                 Check.Bytes(logical, decoded.Body);
 
+                if (opcode == 1786)
+                {
+                    Check.True(!bridgeRoutes.ContainsKey(opcode));
+                    continue;
+                }
                 Check.True(bridgeRoutes.TryGetValue(opcode, out var handler), $"Silent route C{opcode} must be registered in Client110BridgeModule");
                 silentOutbound.Clear();
                 var res = await handler!.HandleAsync(decoded, silentCtx, CancellationToken.None);
