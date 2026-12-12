@@ -17,6 +17,10 @@ public sealed record LocalDungeonSettlementState(Guid Owner,long Epoch,ushort Ch
     public bool TournamentExit {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool WeiyangExit {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool WeiyangReservedReturn {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool WeiyangSelectorPrepared {get;init;}
     public bool OculusMovieCompleted {get;init;}
     public long? FreeCardOpenedAt {get;init;}
     public bool FreeCardTimeoutBlocked {get;init;}
@@ -72,7 +76,10 @@ public sealed record LocalDungeonCardTimeoutCommand(Guid RunId,long OpenedAt) : 
     public bool Client110Bridge { get; init; }
 }
 public sealed record LocalDungeonPaidCardCommand(byte Member,ImmutableArray<byte> CompleteBody) : SessionCommand;
-public sealed record LocalDungeonSettlementExitCommand(byte Action,byte Option,ImmutableArray<byte> CompleteBody) : SessionCommand;
+public sealed record LocalDungeonSettlementExitCommand(byte Action,byte Option,ImmutableArray<byte> CompleteBody) : SessionCommand
+{
+    public bool WeiyangReservedReturn {get;init;}
+}
 public enum LocalDungeonSettlementStatus { Entered,EntryReplay,Completed,ResultReplay,Scroll,Layout,FreeCard,EmptyPaidCard,ChoicePreview,Exited,ExitReplay,Rejected,LeaseLost,PersistenceFailure,ObjectConfirmed,PendingConfirmation,ConfirmationSkipped,PaidCard,ExitConfirmed,MovieCompleted,MovieReplay,CardTimeoutSkipped,RetiredWindow,NoResult,CardTimeoutBlocked,CardSkipObserved,WeiyangCompleted,ResultDeferred }
 public sealed record LocalDungeonSettlementReceiptInput(string Version,Guid Owner,long Epoch,ushort CharacterId,Guid RunId,
     uint Dungeon,byte Maze,uint BossMap,ushort BossActor,string ResourceHash,uint ElapsedMilliseconds,

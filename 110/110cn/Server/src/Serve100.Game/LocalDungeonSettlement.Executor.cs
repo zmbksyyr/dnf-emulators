@@ -894,6 +894,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         // This is an exit projection, never a fabricated result/card receipt.
         var state=new LocalDungeonSettlementState(run.Owner,run.Epoch,run.CharacterId,run.RunId,boss)
             {ExitOption=command.Option,ExitBody=body,ExitDungeon=run.Definition!.Id,ExitGate=run.Gate,
+                WeiyangReservedReturn=run.WeiyangEntry is not null&&command.WeiyangReservedReturn,
                 WeiyangExit=run.WeiyangEntry is not null,ResultSent=run.WeiyangEntry is not null&&old?.Current(account,run)==true&&old.ResultSent};
         // Pass only the already-read candidate to the nested return operation;
         // this context is not published, and the return still owns its transaction.
