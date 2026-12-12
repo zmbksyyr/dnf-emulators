@@ -44,6 +44,17 @@ public sealed partial class GameServer
                         await DispatchCoreAsync(member.Stream,member,"local-test-tool",39,body);
                 if(party.All(p=>p.KilledByMap.TryGetValue(map,out var dead)&&dead.Contains(actor)))count++;
             }
+            if(count==0 && actors.Count>0)
+            {
+                // Replay N38 death for all room actors so clients that spawned late or missed a kill packet still clear.
+                foreach(var actor in actors)
+                {
+                    byte[] replay = new byte[] { (byte)actor, (byte)(actor >> 8), 0, 0, 0, 0, 255, 0, 0 };
+                    foreach(var member in party)
+                        if(member.Stream!=null && member.Phase=="Dungeon" && member.MapId==map)
+                            await SendAsync(member.Stream, member, 0, 38, replay, "clear-room-replay38");
+                }
+            }
             _log.Write($"TEST clear-room-now charId={charId} map={map} killed={count}");
             return new {charId,mapId=map,killed=count,members=party.Length};
         }

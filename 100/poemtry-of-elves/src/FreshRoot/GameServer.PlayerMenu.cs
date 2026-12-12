@@ -10,10 +10,11 @@ public sealed partial class GameServer
         if(session.PartyId==0)return;
         await RefreshPartyEndpointsAsync(session,includeHosts:false);
         var members=_parties.Members(session.PartyId);
-        foreach(var m in members)if(_online.TryGetValue((int)m.Item2,out var viewer)&&CurrentPlayer(viewer))
-            await SendToSessionAsync(viewer,0,9,NativePartyInfo(viewer),"appearance-party-restore9");
-        foreach(var m in members)if(_online.TryGetValue((int)m.Item2,out var viewer)&&CurrentPlayer(viewer))
-        {viewer.LastUdpHostSlot=byte.MaxValue;await SendPartyHostAsync(viewer,members);}
+        if(CurrentPlayer(session)){
+            await SendToSessionAsync(session,0,9,NativePartyInfo(session,refresh:true),"appearance-party-restore9");
+            session.LastUdpHostSlot=byte.MaxValue;
+            await SendPartyHostAsync(session,members);
+        }
     }
     private async Task HandlePlayerMenuAsync(Stream stream, GameSession session, byte[] body)
     {

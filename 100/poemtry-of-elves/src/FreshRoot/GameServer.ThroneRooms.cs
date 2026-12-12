@@ -42,25 +42,32 @@ public sealed partial class GameServer {
   var present=party.Where(p=>p.Phase=="Dungeon"&&p.DungeonId==s.DungeonId&&p.MapId==s.MapId&&p.SpecialPeerReadyMap==s.MapId).ToArray();
   foreach(var viewer in present){
    var peersHere=present.Where(p=>p!=viewer).ToArray();
-   // N2 Mode0 resets an existing peer's scene object through 3A7CED0.
-   // Profiles were supplied before this viewer's N29; never destroy them here.
-   // N9 also reinitializes party connections and is unnecessary for room presence.
-   if(!viewer.ThroneVisibleActors.SetEquals(peersHere.Select(p=>p.Selected.Id))){
-    await RefreshPartyEndpointsAsync(viewer,includeHosts:false);
-    viewer.SpecialPeerActorsInitialized=true;
+   bool needInit=!viewer.SpecialPeerActorsInitialized&&peersHere.Length>0;
+   if(needInit){
+    foreach(var peer in peersHere){
+     await SendToSessionAsync(viewer,0,2,DungeonUserInfo637For(peer, peer: true),"throne-room-peer0");
+     await SendToSessionAsync(viewer,0,2,DungeonUserInfo549For(peer),"throne-room-peer1");
+    }
    }
-   viewer.ThroneVisibleActors.Clear();
-   foreach(var peer in peersHere)viewer.ThroneVisibleActors.Add(peer.Selected.Id);
-   // Update loaded states without rebuilding profiles or party connections.
+   // Update loaded states so peers become visible in the native actor registry.
    if(peersHere.Length>0){
     var states=new List<byte>{checked((byte)peersHere.Length)};
     foreach(var peer in peersHere){Wire.PutU16(states,checked((ushort)peer.Selected.Id));states.Add(S100LogBytes.DungeonOp3[3]);}
     await SendToSessionAsync(viewer,0,3,states.ToArray(),"throne-room-peer-loaded3");
    }
-   // N29 starts a fresh scene context. Restore the existing party-wide host
-   // for this loader, even if cached, without electing a room-based leader.
-   // Existing viewers keep their context and need no duplicate initialization.
-   await SendPartyHostAsync(viewer,_parties.Members(viewer.PartyId),initializeScene:viewer==s);
+   if(needInit){
+    await RefreshPartyEndpointsAsync(viewer,includeHosts:false);
+    await SendToSessionAsync(viewer,0,9,NativePartyInfo(viewer),"throne-room-members9");
+    viewer.LastUdpHostSlot=byte.MaxValue;
+    await SendPartyHostAsync(viewer,_parties.Members(viewer.PartyId));
+    viewer.SpecialPeerActorsInitialized=true;
+   }else{
+    if(!viewer.ThroneVisibleActors.SetEquals(peersHere.Select(p=>p.Selected.Id)))
+     await RefreshPartyEndpointsAsync(viewer,includeHosts:false);
+    await SendPartyHostAsync(viewer,_parties.Members(viewer.PartyId),initializeScene:viewer==s);
+   }
+   viewer.ThroneVisibleActors.Clear();
+   foreach(var peer in peersHere)viewer.ThroneVisibleActors.Add(peer.Selected.Id);
    foreach(var peer in present.Where(p=>p!=viewer&&p.PlayerDead))await SendToSessionAsync(viewer,0,32,PlayerLife32(peer),"throne-room-dead32");
    viewer.SpecialPeerPublishedMap=s.MapId;
   }

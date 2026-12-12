@@ -30,7 +30,7 @@ public sealed partial class GameServer
             if(!seen.Add(id)||refund>1||n==0||def==null){await Fail("skill/direction");return;}
             skills.TryGetValue(id,out var old);int target=old.Level+(refund==1?-n:n);
             int floor=floors.TryGetValue(id,out var minimum)?minimum:0;
-            if(target<floor||target<0||(refund==0&&target>SkillCatalog.Cap(def,row.Level))){await Fail("rank bounds");return;}
+            if(target<floor||target<0||(refund==0&&target>SkillCatalog.Cap(def,row.Level+(_store.PremiumExpirations(row.AccountId).GetValueOrDefault((byte)27)>DateTimeOffset.UtcNow.ToUnixTimeSeconds()?5:0)))){await Fail("rank bounds");return;}
             long cost=0;for(int r=Math.Min(target,old.Level)+1;r<=Math.Max(target,old.Level);r++)cost+=SkillCatalog.Cost(def,r);
             if(refund==1)cost=-cost;
             if(def.UsesTp)tpDelta+=checked((int)cost);else spDelta+=cost;
@@ -54,3 +54,4 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,19,Packets.SkillInfoTown(sp,SkillList(s),tp),"skill29-sync");
     }
 }
+

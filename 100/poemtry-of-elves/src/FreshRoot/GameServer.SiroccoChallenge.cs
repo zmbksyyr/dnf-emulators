@@ -196,7 +196,12 @@ public sealed partial class GameServer
             return s.Selected;
         }
         var rewards = new List<(long, long)> { (10312874L, 10L) };
-        if (s.DungeonId == 100000539u) rewards.Add((10312874L, 20L));
+        if (s.DungeonId == 100000539u)
+        {
+            rewards.Add((10312874L, 20L));
+            rewards.Add((10319559L, Random.Shared.Next(21, 31))); // 神识之种 21~30
+            rewards.Add((10316031L, Random.Shared.Next(5, 11)));  // 紫英花瓣 5~10
+        }
         var before = CharStore.GetInventory(recorded);
         var loot = _store.GrantDungeonLoot(recorded, $"sirocco-challenge:{s.DungeonEnteredAt.UtcTicks}:{s.DungeonId}", rewards);
         if (loot == null)

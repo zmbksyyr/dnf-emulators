@@ -11,6 +11,17 @@ public static class EvildomBossRewards {
   for(int i=0;i<count;i++){int roll=random.Next(10000);foreach(var pool in Data.Value.Pools){if(roll<pool.Weight){result.Add((pool.Items[random.Next(pool.Items.Length)],1));break;}roll-=pool.Weight;}}
   if(bright>0)result.Add((10310787,bright));return result;
  }
+ public static int RuneRarity(uint itemId){foreach(var p in Data.Value.Pools)if(Array.IndexOf(p.Items,(int)itemId)>=0)return p.Rarity;return 1;}
+ public static int MaxRuneRarity => Data.Value.Pools.Max(p=>p.Rarity);
+ public static uint DrawRune(int targetRarity,Random random){
+  var pool=Data.Value.Pools.FirstOrDefault(p=>p.Rarity==targetRarity)??throw new InvalidDataException("Rune rarity pool unavailable");
+  return (uint)pool.Items[random.Next(pool.Items.Length)];
+ }
+ public static uint DrawRandomRune(Random random){
+  int roll=random.Next(10000);
+  foreach(var pool in Data.Value.Pools){if(roll<pool.Weight)return (uint)pool.Items[random.Next(pool.Items.Length)];roll-=pool.Weight;}
+  var fallback=Data.Value.Pools[0];return (uint)fallback.Items[random.Next(fallback.Items.Length)];
+ }
 }
 public static partial class Packets {
  public static bool IsRoomBossActor(uint map,ushort actor)=>StartMapRooms.TryGetValue(map,out var room)&&room.Item3.Any(m=>m.Item1==actor&&m.Item4==3);

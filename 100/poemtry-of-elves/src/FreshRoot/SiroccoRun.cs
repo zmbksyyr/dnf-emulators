@@ -24,6 +24,7 @@ public sealed class SiroccoRun
     public DateTimeOffset ExpiresAt;
     public DateTimeOffset BreakEndsAt;
     public readonly HashSet<uint> Cleared = new();
+    public readonly Dictionary<uint, byte> Symbols = new();
     public int CoinsUsed;
 
     public SiroccoRun(uint leaderCharId, DateTimeOffset now)
@@ -54,14 +55,23 @@ public sealed class SiroccoRun
         return (uint)Math.Clamp(Math.Ceiling((end - now).TotalSeconds), 0, 3000);
     }
 
-    // Flip reward eligibility: >= 2 dungeon clears (guides).
+    // Flip reward eligibility: >= 2 dungeon clears (official).
     public bool FlipEligible => Cleared.Count >= 2;
 
     public bool CanEnter(uint id, DateTimeOffset now)
     {
         Tick(now);
-        if (Finished || Failed || InBreak) return false;
+        if (Finished || Failed) return false;
         if (!SiroccoDungeons.IsRaidDungeon(id) || Cleared.Contains(id)) return false;
+        // Allow entering Phase 2 immediately if player starts a Phase 2 map during break
+        if (InBreak && SiroccoDungeons.IsPhase2(id))
+        {
+            InBreak = false;
+            Phase = 2;
+            PhaseStartedAt = now;
+            ExpiresAt = now.AddSeconds(SiroccoDungeons.Phase2Seconds);
+        }
+        if (InBreak) return false;
         if (Phase == 1 && !SiroccoDungeons.IsPhase1(id)) return false;
         if (Phase == 2 && !SiroccoDungeons.IsPhase2(id)) return false;
         return Remaining(now) > 0;
@@ -70,8 +80,50 @@ public sealed class SiroccoRun
     public bool MarkCleared(uint id, DateTimeOffset now)
     {
         if (!Cleared.Add(id)) return false;
-        if (Phase == 1 && id == 100000246u) { InBreak = true; BreakEndsAt = now.AddSeconds(SiroccoDungeons.BreakSeconds); return true; }
-        if (Phase == 2 && id == 100000275u) { Finished = true; return true; }
+        CoinsUsed = 0;
+        if (Phase == 1 && SiroccoDungeons.IsPhase1Final(id))
+        {
+            InBreak = true;
+            BreakEndsAt = now.AddSeconds(SiroccoDungeons.BreakSeconds);
+            return true;
+        }
+        if (Phase == 2 && SiroccoDungeons.IsPhase2Final(id))
+        {
+            Finished = true;
+            return true;
+        }
         return true;
+    }
+
+    // RAID_SET_TIMER (noti 597): U8 kind / U32 dungeon / U32 due(unix) / U32 remaining.
+    public byte[] TimerPacket(DateTimeOffset now)
+    {
+        Tick(now);
+        var p = new List<byte> { 0 };
+        Wire.PutU32(p, 0);
+        long due = (InBreak ? BreakEndsAt : ExpiresAt).ToUnixTimeSeconds();
+        Wire.PutU32(p, (uint)Math.Max(0, due));
+        Wire.PutU32(p, Remaining(now));
+        return p.ToArray();
+    }
+
+    // RAID_ENTRY_COST_INFO (noti 599): U32 1 / U16 charId / U8 ready / U16 itemCount.
+    public static byte[] CostPacket(ushort charId, bool ready, long itemCount)
+    {
+        var p = new List<byte>();
+        Wire.PutU32(p, 1);
+        Wire.PutU16(p, charId);
+        p.Add(ready ? (byte)1 : (byte)0);
+        Wire.PutU16(p, (ushort)Math.Clamp(itemCount, 0, 65535));
+        return p.ToArray();
+    }
+
+    // RAID_RESULT (noti 602): U8 kind / U32 raidId / U8 result (1=clear, 2=fail).
+    public byte[] ResultPacket(bool cleared)
+    {
+        var p = new List<byte> { 0 };
+        Wire.PutU32(p, Id);
+        p.Add(cleared ? (byte)1 : (byte)2);
+        return p.ToArray();
     }
 }

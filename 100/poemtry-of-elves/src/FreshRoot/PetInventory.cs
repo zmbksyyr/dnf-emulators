@@ -17,18 +17,24 @@ public static class PetInventory
         return doc.RootElement.TryGetProperty("pet_inventory", out var pets)
             ? JsonSerializer.Deserialize<List<PetItem>>(pets.GetRawText()) ?? new() : new();
     }
+    public static bool IsCreatureSlot(int slot) => (slot >= 0 && slot <= 159) || slot == 1000 || slot == 1001;
+    public static bool IsArtifactSlot(int slot) => slot >= 160 && slot <= 215;
+    public static bool IsFoodSlot(int slot) => slot >= 216 && slot <= 271;
     public static string Write(string state, IReadOnlyList<PetItem> pets)
     {
-        if(pets.Count > 162 || pets.Any(p=>p.Serial==0 || p.Item==0 || (p.Slot<0 || p.Slot>159)&&p.Slot!=1000&&p.Slot!=1001)
-            || pets.Select(p=>p.Slot).Distinct().Count()!=pets.Count || pets.Select(p=>p.Serial).Distinct().Count()!=pets.Count)
+        var creatures = pets.Where(p => IsCreatureSlot(p.Slot)).ToArray();
+        if(pets.Count > 274 || pets.Any(p=>p.Serial==0 || p.Item==0 || (p.Slot<0 || p.Slot>271)&&p.Slot!=1000&&p.Slot!=1001)
+            || pets.Select(p=>p.Slot).Distinct().Count()!=pets.Count || creatures.Select(p=>p.Serial).Distinct().Count()!=creatures.Length)
             throw new InvalidDataException("Invalid pet inventory");
         var json=JsonNode.Parse(state)!.AsObject();json["pet_inventory"]=JsonSerializer.SerializeToNode(pets);return json.ToJsonString();
     }
     public static byte[] Core(PetItem p, int? slot=null)
     {
-        var b=new byte[153];BitConverter.GetBytes((ushort)(slot??p.Slot)).CopyTo(b,0);
-        BitConverter.GetBytes(p.Item).CopyTo(b,2);BitConverter.GetBytes(p.Serial).CopyTo(b,6);
-        BitConverter.GetBytes(-1).CopyTo(b,22);return b;
+        int s = slot ?? p.Slot;
+        var b=new byte[153];BitConverter.GetBytes((ushort)s).CopyTo(b,0);
+        BitConverter.GetBytes(p.Item).CopyTo(b,2);BitConverter.GetBytes(IsArtifactSlot(s) ? 1u : p.Serial).CopyTo(b,6);
+        if(IsCreatureSlot(p.Slot)) BitConverter.GetBytes(-1).CopyTo(b,22);
+        return b;
     }
     public static byte[] Actor(byte[] packet, CharRow row)
     {
@@ -72,8 +78,9 @@ public static class PetInventory
     }
     public static byte[] Details(IReadOnlyList<PetItem> pets)
     {
-        using var ms=new MemoryStream();using var w=new BinaryWriter(ms);w.Write((byte)pets.Count);
-        foreach(var p in pets){w.Write(p.Serial);w.Write(p.Satiety);w.Write((byte)0);w.Write(p.Exp);w.Write(p.Level);var name=System.Text.Encoding.GetEncoding(54936).GetBytes(p.Name);w.Write(name.Length);w.Write(name);w.Write((byte)0);}return ms.ToArray();
+        var creatures = pets.Where(p => IsCreatureSlot(p.Slot)).ToArray();
+        using var ms=new MemoryStream();using var w=new BinaryWriter(ms);w.Write((byte)creatures.Length);
+        foreach(var p in creatures){w.Write(p.Serial);w.Write(p.Satiety);w.Write((byte)0);w.Write(p.Exp);w.Write(p.Level);var name=System.Text.Encoding.GetEncoding(54936).GetBytes(p.Name);w.Write(name.Length);w.Write(name);w.Write((byte)0);}return ms.ToArray();
     }
     public static byte[] Worn(IReadOnlyList<PetItem> pets,bool skinUnlocked=false)
     {
@@ -98,15 +105,22 @@ public sealed partial class GameServer
     }
     private MoveOutcome MovePet(GameSession s,byte src,ushort from,byte dst,ushort to,uint count)
     {
-        if((src==7&&from>159)||(dst==7&&to>159&&to!=ushort.MaxValue))return MoveFail("Pet bag slot out of range");
-        if(count!=1 || !((src==7 && (dst==7 || dst==3))||(src==3&&dst==7)))return MoveFail("Unsupported pet route");
+        if((src==7&&from>271)||(dst==7&&to>271&&to!=ushort.MaxValue))return MoveFail("Pet bag slot out of range");
+        if((src==3||dst==3)&&(count!=1 || (src==7&&from>159) || (dst==7&&to>159&&to!=ushort.MaxValue)))return MoveFail("Unsupported pet equip route");
+        if(!((src==7 && (dst==7 || dst==3))||(src==3&&dst==7)))return MoveFail("Unsupported pet route");
         if(((src==3&&from==33)||(dst==3&&to==33))&&(CharStore.GetEquipSlotStat(s.Selected)&32)==0)return MoveFail("Pet skin slot locked");
         var pets=PetInventory.Read(s.Selected!);int origin=src==3?(from==33?1001:1000):from;
         if(src==3&&from!=26&&from!=33)return MoveFail("Invalid pet worn slot");
         int target=dst==3?(to==33?1001:1000):to;
         if(dst==3&&to!=26&&to!=33&&to!=ushort.MaxValue)return MoveFail("Invalid pet target slot");
-        if(target==ushort.MaxValue)target=CharStore.FirstFreeSlot(pets.Where(p=>p.Slot<1000&&p.Slot!=1001).Select(p=>p.Slot).ToHashSet(),0,159);
-        if(target<0 || (target>159&&target!=1000&&target!=1001)||origin==target)return MoveFail("Pet bag full or invalid slot");
+        if(target==ushort.MaxValue)target=CharStore.FirstFreeSlot(pets.Where(p=>p.Slot<160).Select(p=>p.Slot).ToHashSet(),0,159);
+        if(target<0 || (target>271&&target!=1000&&target!=1001)||origin==target)return MoveFail("Pet bag full or invalid slot");
+        if(src==7&&dst==7){
+            bool sameZone=(PetInventory.IsCreatureSlot(origin)&&PetInventory.IsCreatureSlot(target))
+                ||(PetInventory.IsArtifactSlot(origin)&&PetInventory.IsArtifactSlot(target))
+                ||(PetInventory.IsFoodSlot(origin)&&PetInventory.IsFoodSlot(target));
+            if(!sameZone)return MoveFail("Cross-category pet bag move");
+        }
         var pet=pets.SingleOrDefault(p=>p.Slot==origin);
         var other=pets.SingleOrDefault(p=>p.Slot==target);
         if(pet==null&&other==null)return MoveFail("Both pet slots are empty");

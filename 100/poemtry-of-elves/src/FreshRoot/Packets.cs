@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -11216,7 +11216,7 @@ public static partial class Packets
 	// DIAG fix4-sealed: 115B rows carry unseal. S100 NativeEquipmentFields.CreateRow:
 	// count at [38] (raw[71]), then per attr 3B (id/w1/w2), then raw[81], 255 (raw[82]).
 	// Row length = 115 + 3N + 2; tail after [39] shifts right. unsealed keyed by EquipSlot.
-	public static byte[] Mode1WithEquipment(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars, System.Collections.Generic.Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed,Dictionary<int,CharStore.CraftState>? craft=null)
+	public static byte[] Mode1WithEquipment(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars, System.Collections.Generic.Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed,Dictionary<int,CharStore.CraftState>? craft=null,Dictionary<int,int>? durability=null,Dictionary<int,CharStore.ChangeAbilityState>? abilities=null)
 	{
 		byte[] array = template.AsSpan(134, 115).ToArray();
 		byte[] array2 = template.AsSpan(249, 115).ToArray();
@@ -11282,7 +11282,10 @@ public static partial class Packets
 				}).ToArray();
 				array4[0] = (byte)num;
 				Array.Copy(BitConverter.GetBytes(item2), 0, array4, 1, 4);
-				if(craft!=null&&craft.TryGetValue(65536+item,out var c)&&c.Item==item2){array4[9]=(byte)c.Upgrade;array4[18]=(byte)(c.Type>=128?128:c.Type);BitConverter.GetBytes((ushort)(c.Type>=128?0:c.Value)).CopyTo(array4,19);}
+				array4[10] = 0; array4[11] = 0;
+				ApplyDurability153(array4, 65536 + item, item2, durability, 10);
+				if(craft!=null&&craft.TryGetValue(65536+item,out var c)&&c.Item==item2){if(c.Quality>0)BitConverter.GetBytes(c.Quality).CopyTo(array4,5);if(c.Myth.Length==10)Convert.FromHexString(c.Myth).CopyTo(array4,74);array4[9]=(byte)c.Upgrade;array4[18]=(byte)(c.Type>=128?128:c.Type);BitConverter.GetBytes((ushort)(c.Type>=128?0:c.Value)).CopyTo(array4,19);}
+				if(abilities!=null&&abilities.TryGetValue(65536+item,out var ab)&&ab.Item==item2){BitConverter.GetBytes(ab.Packed).CopyTo(array4,102);}
 				// fix4-sealed: insert unseal segment at [39]; count at [38].
 				// fix5-seal: worn seal is keyed 65536 + EquipSlot (canonical).
 				if (unsealed != null && TryGetWornUnsealed(unsealed, item, out var u) && u.Count > 0)
@@ -11385,9 +11388,9 @@ public static partial class Packets
 	// at offset 132, the byte right after the stats block — S100
 	// CharacterPackets.Mode1: U32(statsLen).Raw(stats).U8(slotState).
 	// The client reads it to unlock the aux/magic-stone/earring UI.
-	public static byte[] Mode1Dynamic(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, IReadOnlyList<(int Skill, int Level)> skills, ulong totalExp, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars, System.Collections.Generic.Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed, int job, int level, int growType, int equipSlotStat = 0,Dictionary<int,CharStore.CraftState>? craft=null)
+	public static byte[] Mode1Dynamic(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, IReadOnlyList<(int Skill, int Level)> skills, ulong totalExp, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars, System.Collections.Generic.Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed, int job, int level, int growType, int equipSlotStat = 0,Dictionary<int,CharStore.CraftState>? craft=null,Dictionary<int,int>? durability=null,Dictionary<int,CharStore.ChangeAbilityState>? abilities=null)
 	{
-		byte[] array = Mode1WithEquipment(equipment, template, wornAvatars, unsealed,craft);
+		byte[] array = Mode1WithEquipment(equipment, template, wornAvatars, unsealed,craft,durability,abilities);
 		int num = equipment.Sum(((int EquipSlot, uint ItemId) e) => Mode1RowLength(e.EquipSlot, unsealed));
 		int length = 134 + num + 26;
 		List<byte> list = new List<byte>();
@@ -12546,7 +12549,7 @@ private static readonly Dictionary<uint, int> DungeonBasisLevel = new Dictionary
 	// the default free reward (item 1107 x1) = 277 bytes
 	// (261 fixed + 8 per reward tuple). champion/super/boss/monster EXP
 	// are 0: per-kill EXP is already granted via op39/op37.
-	public static byte[] ClearReward(uint clearExp,uint equipment=0,int memberSlot=0,IReadOnlyDictionary<int,uint>? partyRewards=null,IReadOnlyDictionary<int,(uint Item,uint Count)[]>? materialRewards=null,IReadOnlyDictionary<int,uint>? goldRewards=null,IReadOnlyDictionary<int,uint>? paidRewards=null,uint paidCost=0)
+	public static byte[] ClearReward(uint clearExp,uint equipment=0,int memberSlot=0,IReadOnlyDictionary<int,uint>? partyRewards=null,IReadOnlyDictionary<int,(uint Item,uint Count)[]>? materialRewards=null,IReadOnlyDictionary<int,uint>? goldRewards=null,IReadOnlyDictionary<int,uint>? paidRewards=null,uint paidCost=0,IReadOnlyDictionary<int,(uint Item,uint Count)[]>? group5Rewards=null)
 	{
 		List<byte> list = new List<byte>();
 		Wire.PutU32(list, clearExp);
@@ -12587,8 +12590,12 @@ private static readonly Dictionary<uint, int> DungeonBasisLevel = new Dictionary
 		Wire.PutU32(list, 0u);
 		// 8 member slot styles (all 0, single player).
 		for (int i = 0; i < 8; i++) list.Add(0);
-		// 5 x 8 groups (group types 3,4,5,6,7): all empty.
-		for (int i = 0; i < 40; i++) PutRewardList(list, Array.Empty<(uint, uint)>(), goldPlaceholder: true);
+		// 5 x 8 groups (group types 3,4,5,6,7): group 5 (indices 16..23) carries Exile talisman bonus cards when present.
+		for (int i = 0; i < 40; i++)
+		{
+			var g5 = i >= 16 && i < 24 && group5Rewards != null ? group5Rewards.GetValueOrDefault(i - 16) ?? Array.Empty<(uint, uint)>() : Array.Empty<(uint, uint)>();
+			PutRewardList(list, g5, goldPlaceholder: true);
+		}
 		return list.ToArray();
 	}
 

@@ -47,9 +47,22 @@ public static class QuestCatalog
     private static readonly HashSet<uint> MainStoryQuestSet = new HashSet<uint>(MainStoryQuestIds);
 
     // Effective completed quest ids for SENDING to the client.
+    // Auto-unlock raid channel prerequisite quests (etc/enterablespecialchannel.etc):
+    //   Lv95+: 8672 (超时空漩涡), 8935 ([伊希斯攻坚战]前往夜之摩天楼)
+    //   Lv100+: 12312 (希洛克攻坚战), 12422 (混沌之奥兹玛攻坚战)
     public static List<uint> EffectiveCompleted(CharRow row)
     {
         var list = CharStore.GetCompletedQuests(row);
+        if (row != null && row.Level >= 95)
+        {
+            if (!list.Contains(8672u)) list.Add(8672u);
+            if (!list.Contains(8935u)) list.Add(8935u);
+        }
+        if (row != null && row.Level >= 100)
+        {
+            if (!list.Contains(12312u)) list.Add(12312u);
+            if (!list.Contains(12422u)) list.Add(12422u);
+        }
         return list;
     }
 
@@ -85,7 +98,7 @@ public static class QuestCatalog
         var complete=EffectiveCompleted(row).ToHashSet();var accepted=CharStore.GetAcceptedQuests(row).ToHashSet();
         return Quests.Value.Where(q=>!complete.Contains(q.Id)&&FactionQuests.Visible(row,q.Id)&&CharacterEligible(row,q)&&(accepted.Contains(q.Id)||
             row.Level>=q.Min&&row.Level<=q.Max&&q.Grade!="`[invisible]`"&&q.Grade!="`[system]`"
-            &&(q.Id==12312?complete.Contains(12311u)||complete.Contains(12323u):q.Id==12392?complete.Contains(12391u)||complete.Contains(12401u):q.Id==12418?complete.Contains(12417u)||complete.Contains(12427u):q.Id==12420?complete.Contains(12419u)||complete.Contains(12428u):q.Previous.All(complete.Contains))&&!q.Excluded.Any(complete.Contains)))
+            &&(q.Id==8935?true:q.Id==12312?complete.Contains(12311u)||complete.Contains(12323u):q.Id==12392?complete.Contains(12391u)||complete.Contains(12401u):q.Id==12418?complete.Contains(12417u)||complete.Contains(12427u):q.Id==12420?complete.Contains(12419u)||complete.Contains(12428u):q.Previous.All(complete.Contains))&&!q.Excluded.Any(complete.Contains)))
             .Select(q=>q.Id).Distinct().Order().ToArray();
     }
 }

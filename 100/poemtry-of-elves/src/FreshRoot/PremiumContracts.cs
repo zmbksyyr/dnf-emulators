@@ -20,5 +20,24 @@ public sealed partial class CharStore {
  }
 }
 public sealed partial class GameServer {
- private async Task SendPremiumContractsAsync(Stream stream,GameSession s){if(s.Selected==null)return;long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var active=_store.PremiumExpirations(s.Account).Where(p=>p.Value>now).OrderBy(p=>p.Key).ToArray();if(active.Length==0)return;var b=new List<byte>{(byte)active.Length};foreach(var p in active){b.Add(p.Key);b.AddRange(BitConverter.GetBytes((ulong)(p.Value-now)));}await SendAsync(stream,s,0,1755,b.ToArray(),"premium-active1755");foreach(var p in active){var change=new List<byte>{2,0,p.Key};change.AddRange(BitConverter.GetBytes((ulong)(p.Value-now)));await SendAsync(stream,s,0,66,change.ToArray(),"premium-change66");}}
+ private readonly System.Collections.Concurrent.ConcurrentDictionary<string,(int Day,bool Login,bool Box)> _pcRoomClaimed=new();
+ private (int Day,bool Login,bool Box) GetPcRoomState(string account){int day=(int)(DateTimeOffset.UtcNow.ToUnixTimeSeconds()/86400);var st=_pcRoomClaimed.GetOrAdd(account,_=>(day,false,false));if(st.Day!=day){st=(day,false,false);_pcRoomClaimed[account]=st;}return st;}
+ private async Task SendPremiumContractsAsync(Stream stream,GameSession s){if(s.Selected==null||s.Account==null)return;long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var active=_store.PremiumExpirations(s.Account).Where(p=>p.Value>now).OrderBy(p=>p.Key).ToList();var list=new List<(byte Type,ulong Remaining)>();foreach(var p in active)list.Add((p.Key,(ulong)(p.Value-now)));if(!list.Any(x=>x.Type==128))list.Add((128,uint.MaxValue));var b=new List<byte>{(byte)list.Count};foreach(var p in list){b.Add(p.Type);b.AddRange(BitConverter.GetBytes(p.Remaining));}await SendAsync(stream,s,0,1755,b.ToArray(),"premium-active1755");foreach(var p in active){var change=new List<byte>{2,0,p.Key};change.AddRange(BitConverter.GetBytes((ulong)(p.Value-now)));await SendAsync(stream,s,0,66,change.ToArray(),"premium-change66");}var pc=GetPcRoomState(s.Account);await SendAsync(stream,s,0,1505,new byte[]{0,0,0,0,pc.Login?(byte)1:(byte)0},"pcroom-login1505");await SendAsync(stream,s,0,1627,new byte[]{pc.Box?(byte)1:(byte)0},"pcroom-rentalbox1627");await SendAsync(stream,s,0,1740,new byte[]{1},"pcroom-rental1740");}
+ private async Task HandlePcRoomRewardAsync(Stream stream,GameSession s,ushort op){
+  if(!CurrentPlayer(s)||s.Selected==null||s.Account==null){await SendAsync(stream,s,1,op,new byte[]{0,19,0,1,0,0,0},"pcroom-reward-fail");return;}
+  var st=GetPcRoomState(s.Account);
+  bool isLogin=op==1542;
+  if((isLogin&&st.Login)||(!isLogin&&st.Box)){await SendAsync(stream,s,1,op,new byte[]{0,19,0,1,0,0,0},"pcroom-reward-already");return;}
+  long rewardItem=isLogin?490007905L:490018656L;
+  var added=_store.AddInventoryItem(s.Account,s.Selected.Id,rewardItem,1);
+  if(added.Row==null||added.Slot<0){await SendAsync(stream,s,1,op,new byte[]{0,19,0,3,0,0,0},"pcroom-reward-full");return;}
+  ApplyTicketRow(s,added.Row);
+  st=isLogin?(st.Day,true,st.Box):(st.Day,st.Login,true);
+  _pcRoomClaimed[s.Account]=st;
+  await SendAsync(stream,s,1,op,new byte[]{1,0,0,0,0},"pcroom-reward-ack");
+  await SendAsync(stream,s,0,14,Packets.UpdateItem14(added.Slot,rewardItem,added.NewCount,CharStore.GetUnsealed(added.Row),CharStore.GetDurability(added.Row)),"pcroom-reward-item14");
+  await SendAsync(stream,s,0,1505,new byte[]{0,0,0,0,st.Login?(byte)1:(byte)0},"pcroom-login1505");
+  await SendAsync(stream,s,0,1627,new byte[]{st.Box?(byte)1:(byte)0},"pcroom-rentalbox1627");
+  _log.Write($"DIAG pcroom-reward-ok op={op} char={s.Selected.Id} item={rewardItem} slot={added.Slot} count={added.NewCount}");
+ }
 }

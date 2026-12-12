@@ -22,16 +22,32 @@ public static class SiroccoDungeons
 {
     public const byte Kind = 10;
     public const int MinLevel = 100;
-    public const int CoinLimit = 4; // .dgn [coin limit] 4 (all 31 guide dungeons)
-    public const int Phase1Seconds = 2400; // 40 min (guides)
-    public const int Phase2Seconds = 2400; // 40 min (guides)
-    public const int BreakSeconds = 300; // 5 min standby between phases (guides)
+    public const int MemberMax = 16;
+    public const long EntryCostItem = 10316036L; // 净化之圣物
+    public const int EntryCostCount = 1;
+    public const int DailyEntryCap = 1;
+    public const int WeeklyClearCap = 2;
+    public const int CoinLimit = 4; // .dgn [coin limit] 4
+    public const int Phase1Seconds = 2400; // 40 min
+    public const int Phase2Seconds = 2400; // 40 min
+    public const int BreakSeconds = 300; // 5 min standby between phases
 
-    public static bool IsRaidDungeon(uint id) =>
-        id is >= 100000231u and <= 100000246u or >= 100000261u and <= 100000275u;
+    public static bool IsPhase1(uint id) =>
+        id is (>= 100000231u and <= 100000246u) // Normal / Hard
+           or (>= 100000387u and <= 100000402u) // Guide
+           or (>= 100000447u and <= 100000462u) // Squad (APC)
+           or (>= 100000343u and <= 100000358u) or 100000550u; // Hard CHN
 
-    public static bool IsPhase1(uint id) => id is >= 100000231u and <= 100000246u;
-    public static bool IsPhase2(uint id) => id is >= 100000261u and <= 100000275u;
+    public static bool IsPhase2(uint id) =>
+        id is (>= 100000261u and <= 100000275u) // Normal / Hard
+           or (>= 100000403u and <= 100000416u) // Guide
+           or (>= 100000463u and <= 100000476u) // Squad (APC)
+           or (>= 100000359u and <= 100000372u); // Hard CHN
+
+    public static bool IsPhase1Final(uint id) => id is 100000246u or 100000402u or 100000462u or 100000358u;
+    public static bool IsPhase2Final(uint id) => id is 100000274u or 100000275u or 100000416u or 100000476u or 100000372u;
+
+    public static bool IsRaidDungeon(uint id) => IsPhase1(id) || IsPhase2(id);
 
     public static uint Entry(byte kind, ushort mode) => kind == 10 ? 100000231u : 0u;
 

@@ -57,6 +57,7 @@ public sealed partial class GameServer
         await RefreshPartyEndpointsAsync(to, includeHosts:false);
         foreach(var member in joined.Members)if(_online.TryGetValue((int)member.Item2,out var s))await SendToSessionAsync(s,0,9,NativePartyInfo(s),"party-members9");
         foreach(var member in joined.Members)if(_online.TryGetValue((int)member.Item2,out var s))await SendPartyHostAsync(s,joined.Members);
+        await SyncRecruitingRaidPartyAsync(leader);
         }finally{_partyGate.Release();}
     }
     private async Task HandlePartyCreateAsync(Stream stream,GameSession s,byte[] body)
@@ -84,24 +85,33 @@ public sealed partial class GameServer
     }
     private byte[] NativePartyRemoval(GameSession s,uint partyId)
     {var channel=ChannelOp1For(s);var b=new List<byte>();Wire.PutU16(b,1);Wire.PutU16(b,9999);Wire.PutU16(b,(ushort)partyId);b.Add(channel[7]);b.Add(channel[9]);b.Add(0);b.Add(3);b.Add(0);return b.ToArray();}
-    private byte[] NativePartyInfo(GameSession s)
+    private byte[] NativePartyInfo(GameSession s, bool refresh = false)
     {
-        var channel=ChannelOp1For(s);var b=new List<byte>();Wire.PutU16(b,1);Wire.PutU16(b,s.PartyId==0?(ushort)9999:(ushort)s.PartyId);Wire.PutU16(b,(ushort)s.PartyId);b.Add(channel[7]);b.Add(channel[9]);b.Add(0);b.Add(s.PartyId==0?(byte)3:(byte)0);b.Add(0);
+        var channel=ChannelOp1For(s);var b=new List<byte>();Wire.PutU16(b,1);Wire.PutU16(b,s.PartyId==0?(ushort)9999:(ushort)s.PartyId);Wire.PutU16(b,(ushort)s.PartyId);b.Add(channel[7]);b.Add(channel[9]);b.Add(0);b.Add(s.PartyId==0?(byte)3:refresh?(byte)1:(byte)0);b.Add(0);
         if(s.PartyId==0)return b.ToArray();
         // This client reads wire[14] as party+5C (capacity / free-slot check).
         // wire[13] and the roster-tail repeat hold the minimum member count.
         byte capacity=(byte)Math.Clamp(_parties.Capacity(s.PartyId),1,4);
-        byte minimum=(byte)(SpecialPartyKind(s)!=0&&s.SpecialPartyMode is not (2 or 5 or 6)?Math.Min(2,(int)capacity):1);
-        // Same-channel native3068570: detail0/titleStyle1, no title string.
-        b.Add(0);b.Add(1);b.Add(minimum);b.Add(capacity);Wire.PutU32(b,0);b.Add(0);Wire.PutU16(b,0);b.Add(0);b.Add(0);Wire.PutU16(b,0);b.AddRange(new byte[4]);Wire.PutU32(b,0);b.AddRange(new byte[5]);
-        var members=_parties.Members(s.PartyId);b.Add((byte)members.Count);int slot=0;
-        foreach(var m in members){b.Add((byte)slot++);Wire.PutU16(b,(ushort)m.Item2);b.AddRange(new byte[6]);Wire.PutU32(b,0);}
+        var members=_parties.Members(s.PartyId);
         byte kind=SpecialPartyKind(s);
-        // Current-client roster tail (11B): 0, minimum,
-        // leaderSlot=0, Z(5), kind@+8, mode@+9..10. The old tail (U32(0)+0) sat where S100 puts
-        // U32(count)+fatigue rows, so the client read no fatigue and no Fiend War counts.
-        int rosterStart=b.Count;
-        b.Add(0);b.Add(minimum);b.AddRange(new byte[9]);
+        // Black Purgatory (kind 11) start dialog (DNF.exe 0x0087A43D) hard-requires
+        // currentMembers >= party+0x5C (wire[14]). Keep wire[14]=capacity in area 1
+        // so leaders can recruit up to 4 members, and shrink wire[14] to members.Count
+        // in area 2 (歌兰蒂斯 start room) when 2-4 players are ready to start.
+        byte clientMax=(kind==11&&s.Town==85&&s.Area==2&&s.SpecialPartyMode==0&&members.Count is >=2 and <=4)?(byte)members.Count:capacity;
+        byte minimum=(byte)(kind!=0&&s.SpecialPartyMode is not (2 or 5 or 6)?Math.Min(2,(int)capacity):1);
+        // Same-channel native3068570: detail0/titleStyle1, no title string.
+        b.Add(0);b.Add(1);b.Add(minimum);b.Add(clientMax);Wire.PutU32(b,0);b.Add(0);Wire.PutU16(b,0);b.Add(0);b.Add(0);Wire.PutU16(b,0);b.AddRange(new byte[4]);Wire.PutU32(b,0);b.AddRange(new byte[5]);
+        int rosterStart=-1;
+        if(!refresh){
+            b.Add((byte)members.Count);int slot=0;
+            foreach(var m in members){b.Add((byte)slot++);Wire.PutU16(b,(ushort)m.Item2);b.AddRange(new byte[6]);Wire.PutU32(b,0);}
+            // Current-client roster tail (11B): 0, minimum,
+            // leaderSlot=0, Z(5), kind@+8, mode@+9..10. The old tail (U32(0)+0) sat where S100 puts
+            // U32(count)+fatigue rows, so the client read no fatigue and no Fiend War counts.
+            rosterStart=b.Count;
+            b.Add(0);b.Add(minimum);b.AddRange(new byte[9]);
+        }
         // Fatigue rows: U32(count) then U16(used)+U16(max) per member (used = limit - remaining).
         // ContentKind: 5 = Fiend War (U32 daily + U32 weekly per member), 14 = Exile (U16/U16/U32/U32).
         var now=DateTimeOffset.UtcNow;
@@ -126,14 +136,17 @@ public sealed partial class GameServer
         b.Add(contentKind);
         if(kind==5){
             Wire.PutU32(b,(uint)members.Count);
-            foreach(var st in statuses){Wire.PutU32(b,(uint)Math.Max(0,st.Daily));Wire.PutU32(b,(uint)Math.Max(0,st.Weekly));}
+            foreach(var st in statuses){Wire.PutU16(b,st.Used);Wire.PutU16(b,st.Max);Wire.PutU32(b,(uint)Math.Max(0,st.Daily));Wire.PutU32(b,(uint)Math.Max(0,st.Weekly));}
         }else if(kind==7){
             Wire.PutU32(b,(uint)members.Count);
             foreach(var st in statuses){Wire.PutU16(b,st.Used);Wire.PutU16(b,st.Max);Wire.PutU32(b,(uint)Math.Max(0,st.Daily));Wire.PutU32(b,(uint)Math.Max(0,st.Weekly));}
         }
         var packet=b.ToArray();
-        if(kind!=0){packet[23]=kind;packet[rosterStart+8]=kind;BitConverter.GetBytes(s.SpecialPartyMode).CopyTo(packet,24);BitConverter.GetBytes(s.SpecialPartyMode).CopyTo(packet,rosterStart+9);}
-        _log.Write($"DIAG party-op9 char={s.Selected?.Id} party={s.PartyId} capacity={capacity} clientMaxMembers={packet[14]} minMembers={minimum} members={members.Count} kind={kind} contentKind={contentKind}");
+        // Client 0x03A8C3E0 checks word [party+0x92] in {5=Evildom, 6=Oculus, 7=Exile, 8=BlackCrow}.
+        // FreshRoot uses internal SpecialPartyKind=11 for BlackCrow, so map 11 -> 8 on the wire.
+        byte wireKind=kind==11?(byte)8:kind;
+        if(wireKind!=0){packet[23]=wireKind;BitConverter.GetBytes(s.SpecialPartyMode).CopyTo(packet,24);if(rosterStart>=0){packet[rosterStart+8]=wireKind;BitConverter.GetBytes(s.SpecialPartyMode).CopyTo(packet,rosterStart+9);}}
+        _log.Write($"DIAG party-op9 char={s.Selected?.Id} party={s.PartyId} refresh={(refresh?1:0)} capacity={capacity} clientMaxMembers={packet[14]} minMembers={minimum} members={members.Count} kind={kind} wireKind={wireKind} contentKind={contentKind}");
         return packet;
     }
 }

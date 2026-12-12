@@ -35,15 +35,17 @@ public sealed class PreyRun {
  public const int CoinLimit = 4;
  // P1 reward threshold: clear >= 2 P1 maps. P2: kill-boss clear >= 1 map.
  public const int Phase1RewardClears = 2;
- public static readonly uint[] Phase1Dungeons = { 4988u, 4989u, 4990u, 4991u, 4992u, 4993u, 4994u, 4995u, 4996u, 4997u, 4998u };
+ public static readonly uint[] Phase1Dungeons = { 4988u, 4989u, 4990u, 4991u, 4992u, 4993u, 4994u, 4995u, 4996u, 4997u, 4998u, 400000032u, 400000033u, 400000034u, 400000035u, 400000036u, 400000037u, 400000038u, 400000039u, 400000040u, 400000041u, 400000042u };
  public static readonly uint[] Sanctuaries = { 4995u, 4996u, 4997u, 4998u };
- public static readonly uint[] Courtyards = { 4991u, 4992u };
- public static readonly uint[] Phase2Dungeons = { 4999u, 5001u, 5002u, 5003u };
- public static readonly uint[] Phase2Gated = { 4999u, 5001u };
- public static bool IsPreyDungeon(uint id) => id is >= 4988u and <= 4999u or >= 5001u and <= 5003u;
+ public static readonly uint[] NormalSanctuaries = { 400000039u, 400000040u, 400000041u, 400000042u };
+ public static readonly uint[] Courtyards = { 4991u, 4992u, 400000035u, 400000036u };
+ public static readonly uint[] Phase2Dungeons = { 4999u, 5001u, 5002u, 5003u, 400000043u, 400000044u, 400000045u, 400000046u };
+ public static readonly uint[] Phase2Gated = { 4999u, 5001u, 400000043u, 400000044u };
+ public static bool IsPreyDungeon(uint id) => id is (>= 4988u and <= 4999u) or (>= 5001u and <= 5003u) or (>= 400000032u and <= 400000046u);
  public static bool IsPhase1(uint id) => Phase1Dungeons.Contains(id);
  public static bool IsPhase2(uint id) => Phase2Dungeons.Contains(id);
- public static bool IsSanctuary(uint id) => Sanctuaries.Contains(id);
+ public static bool IsSanctuary(uint id) => Sanctuaries.Contains(id) || NormalSanctuaries.Contains(id);
+ public static bool IsSkyNest(uint id) => id is 5003u or 400000046u;
  public uint Id;
  public byte Phase;
  public bool Finished;
@@ -60,6 +62,7 @@ public sealed class PreyRun {
  public readonly HashSet<uint> ClearedP2BossByChar = new();
  // Raid markers set by clients via cmd 663 RAID_SET_SYMBOL (key -> value).
  public readonly Dictionary<uint, byte> Symbols = new();
+ public int CoinsUsed;
  public PreyRun(uint leaderCharId, DateTimeOffset now) {
   Id = 0xC90000u | (leaderCharId & 0xFFFFu);
   Phase = 1; StartedAt = now; ExpiresAt = now.AddSeconds(TotalSeconds);
@@ -72,8 +75,8 @@ public sealed class PreyRun {
   if (Finished || Failed) return 0;
   return (uint)Math.Clamp(Math.Ceiling((ExpiresAt - now).TotalSeconds), 0, TotalSeconds);
  }
- public bool PhaseComplete => Phase == 1 && Sanctuaries.All(s => Cleared.Contains(s));
- public bool RaidComplete => Phase == 2 && Cleared.Contains(5003u);
+ public bool PhaseComplete => Phase == 1 && (Sanctuaries.All(s => Cleared.Contains(s)) || NormalSanctuaries.All(s => Cleared.Contains(s)));
+ public bool RaidComplete => Phase == 2 && (Cleared.Contains(5003u) || Cleared.Contains(400000046u));
  public bool CanEnter(uint id, DateTimeOffset now) {
   Tick(now);
   if (Finished || Failed || !IsPreyDungeon(id) || Cleared.Contains(id)) return false;
@@ -87,13 +90,14 @@ public sealed class PreyRun {
  public bool MarkCleared(uint id, uint charId, DateTimeOffset now) {
   if (charId != 0) {
    if (IsPhase1(id)) ClearedP1ByChar[charId] = ClearedP1ByChar.TryGetValue(charId, out int n) ? n + 1 : 1;
-   else if (id == 5003u) ClearedP2BossByChar.Add(charId);
+   else if (IsSkyNest(id)) ClearedP2BossByChar.Add(charId);
   }
-  if (id == 5003u) NestEntered = true;
+  if (IsSkyNest(id)) NestEntered = true;
   if (!Cleared.Add(id)) return false;
+  CoinsUsed = 0;
   if (Courtyards.Contains(id)) CourtyardsCleared++;
   if (Phase == 1 && PhaseComplete) { Phase = 2; return true; }
-  if (id == 5003u) { Finished = true; return true; }
+  if (IsSkyNest(id)) { Finished = true; return true; }
   return true;
  }
  public bool RewardEligible(uint charId) =>

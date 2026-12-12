@@ -36,9 +36,14 @@ public sealed class OzmaRun {
  public static readonly uint[] Phase1Chaos = { 100000595u, 100000600u, 100000606u };
  public static readonly uint[] Phase2Dungeons = { 100000610u, 100000611u, 100000612u, 100000608u, 100000609u };
  public static readonly uint[] Phase2Throne = { 100000610u, 100000611u, 100000612u };
- public static bool IsOzmaDungeon(uint id) => id is >= 100000592u and <= 100000612u;
- public static bool IsPhase1(uint id) => Phase1Dungeons.Contains(id);
- public static bool IsPhase2(uint id) => Phase2Dungeons.Contains(id);
+ public static readonly uint[] GuidePhase1 = { 400001551u, 400001552u, 400001553u, 400001554u };
+ public static readonly uint[] SquadPhase1 = { 400001556u, 400001557u, 400001558u, 400001559u };
+ public static bool IsGuideDungeon(uint id) => id is >= 400001551u and <= 400001555u;
+ public static bool IsSquadDungeon(uint id) => id is >= 400001556u and <= 400001560u;
+ public static bool IsOzmaDungeon(uint id) => id is (>= 100000592u and <= 100000612u) or (>= 400001551u and <= 400001560u);
+ public static bool IsPhase1(uint id) => Phase1Dungeons.Contains(id) || GuidePhase1.Contains(id) || SquadPhase1.Contains(id);
+ public static bool IsPhase2(uint id) => Phase2Dungeons.Contains(id) || id is 400001555u or 400001560u;
+ public static bool IsPhase2Final(uint id) => id is 100000612u or 400001555u or 400001560u;
  public uint Id;
  public byte Phase;
  public bool InBreak;
@@ -57,10 +62,12 @@ public sealed class OzmaRun {
   Id = 0xC80000u | (leaderCharId & 0xFFFFu);
   Phase = 1; PhaseStartedAt = now; ExpiresAt = now.AddSeconds(Phase1Seconds);
   foreach (var d in Phase1Open) Unlocked.Add(d);
+  foreach (var d in GuidePhase1) Unlocked.Add(d);
+  foreach (var d in SquadPhase1) Unlocked.Add(d);
  }
  public void Tick(DateTimeOffset now) {
   if (Finished || Failed) return;
-  if (InBreak && now >= BreakEndsAt) { InBreak = false; Phase = 2; PhaseStartedAt = now; ExpiresAt = now.AddSeconds(Phase2Seconds); Unlocked.Clear(); foreach (var d in new uint[] { 100000610u, 100000609u }) Unlocked.Add(d); }
+  if (InBreak && now >= BreakEndsAt) { InBreak = false; Phase = 2; PhaseStartedAt = now; ExpiresAt = now.AddSeconds(Phase2Seconds); Unlocked.Clear(); foreach (var d in new uint[] { 100000610u, 100000609u, 400001555u, 400001560u }) Unlocked.Add(d); }
   else if (!InBreak && now >= ExpiresAt) Failed = true;
  }
  public uint Remaining(DateTimeOffset now) {
@@ -68,12 +75,14 @@ public sealed class OzmaRun {
   var end = InBreak ? BreakEndsAt : ExpiresAt;
   return (uint)Math.Clamp(Math.Ceiling((end - now).TotalSeconds), 0, 3000);
  }
- public bool PhaseComplete => Phase == 1 && Phase1Main.All(m => Cleared.Contains(m));
- public bool RaidComplete => Phase == 2 && Cleared.Contains(100000612u);
+ public bool PhaseComplete => Phase == 1 && (Phase1Main.All(m => Cleared.Contains(m)) || GuidePhase1.All(m => Cleared.Contains(m)) || SquadPhase1.All(m => Cleared.Contains(m)));
+ public bool RaidComplete => Phase == 2 && (Cleared.Contains(100000612u) || Cleared.Contains(400001555u) || Cleared.Contains(400001560u));
  public byte Status(uint id) => Cleared.Contains(id) ? (byte)2 : Unlocked.Contains(id) ? (byte)0 : (byte)1;
  public bool CanEnter(uint id, DateTimeOffset now) {
   Tick(now);
-  if (Finished || Failed || InBreak) return false;
+  if (Finished || Failed) return false;
+  if (InBreak && IsPhase2(id)) { InBreak = false; Phase = 2; PhaseStartedAt = now; ExpiresAt = now.AddSeconds(Phase2Seconds); Unlocked.Clear(); foreach (var d in new uint[] { 100000610u, 100000609u, 400001555u, 400001560u }) Unlocked.Add(d); }
+  if (InBreak) return false;
   if (!IsOzmaDungeon(id) || Cleared.Contains(id) || !Unlocked.Contains(id)) return false;
   if (Phase == 1 && !IsPhase1(id)) return false;
   if (Phase == 2 && !IsPhase2(id)) return false;
@@ -94,7 +103,7 @@ public sealed class OzmaRun {
    if (id == 100000610u) Unlocked.Add(100000611u);
    if (id == 100000611u) Unlocked.Add(100000608u);
    if (id == 100000608u) Unlocked.Add(100000612u);
-   if (id == 100000612u) { Finished = true; return true; }
+   if (IsPhase2Final(id)) { Finished = true; return true; }
   }
   return true;
  }

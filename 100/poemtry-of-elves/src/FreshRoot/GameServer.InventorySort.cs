@@ -16,12 +16,20 @@ public sealed partial class CharStore {
   if(mapping.All(x=>x.Key==x.Value))return expected;
   var next=inv.Select(i=>mapping.TryGetValue(i.Slot,out int slot)?(Slot:slot,i.ItemId,i.Count):i).ToList();
   var root=JsonNode.Parse(WithInventory(expected.StateJson,next)).AsObject();
-  foreach(string key in new[]{"unsealed","durability","equipment_craft"})if(root[key] is JsonObject attributes){
+  foreach(string key in new[]{"unsealed","durability","equipment_craft","change_ability"})if(root[key] is JsonObject attributes){
    var saved=mapping.Keys.ToDictionary(i=>i,i=>attributes[i.ToString()]?.DeepClone());
    foreach(int slot in mapping.Keys)attributes.Remove(slot.ToString());
    foreach(var pair in mapping)if(saved[pair.Key]!=null)attributes[pair.Value.ToString()]=saved[pair.Key];
   }
   return CommitCharacterState(expected,root.ToJsonString());
+ }
+ public CharRow SortTalismanInventory(CharRow expected,uint order){
+  if(expected==null||order!=0)return null;
+  var bag=GetTalismanItems(expected);var result=bag.Where(i=>i.Slot>=320).ToList();
+  foreach(var group in new[]{bag.Where(i=>i.Slot<80).OrderBy(i=>i.Item),bag.Where(i=>i.Slot>=80&&i.Slot<320).OrderBy(i=>i.Item)}){
+   int at=group.Any()&&group.First().Slot>=80?80:0;foreach(var item in group)result.Add(item with{Slot=at++});
+  }
+  return CommitTalismanMove(expected,result,GetWornTalismans(expected));
  }
  public CharRow SortPersonalCargo(CharRow expected,uint order){
   if(expected==null||order!=0)return null;
@@ -29,7 +37,7 @@ public sealed partial class CharStore {
   if(items.Length>GetCargoCapacity(expected)||items.Select(i=>i.Slot).Distinct().Count()!=items.Length)return null;
   var root=JsonNode.Parse(expected.StateJson).AsObject();
   root["personal_cargo_items"]=new JsonArray(items.Select((i,n)=>(JsonNode)new JsonArray(n,i.ItemId,i.Count)).ToArray());
-  foreach(string name in new[]{"unsealed","durability","equipment_craft"})if(root[name] is JsonObject attributes){
+  foreach(string name in new[]{"unsealed","durability","equipment_craft","change_ability"})if(root[name] is JsonObject attributes){
    var saved=items.ToDictionary(i=>i.Slot,i=>attributes[(131072+i.Slot).ToString()]?.DeepClone());
    foreach(var item in items)attributes.Remove((131072+item.Slot).ToString());
    for(int i=0;i<items.Length;i++)if(saved[items[i].Slot]!=null)attributes[(131072+i).ToString()]=saved[items[i].Slot];
@@ -50,11 +58,12 @@ public sealed partial class GameServer {
    if(body.Length<10||body.Length>22||BitConverter.ToUInt32(body,0)!=body.Length-4)throw new InvalidDataException();
    int at=4;list=SortField(body,ref at,16);uint category=SortField(body,ref at,24),order=SortField(body,ref at,32);
    if(at!=body.Length)throw new InvalidDataException();
-   if(CurrentPlayer(s)&&s.Phase=="Town")row=list==0?_store.SortInventory(s.Selected,category,order):list==2?_store.SortPersonalCargo(s.Selected,order):null;
+   if(CurrentPlayer(s)&&s.Phase=="Town")row=list==0?_store.SortInventory(s.Selected,category,order):list==2?_store.SortPersonalCargo(s.Selected,order):list==46?_store.SortTalismanInventory(s.Selected,order):null;
   }catch(InvalidDataException){}
   if(row==null){await SendAsync(stream,s,1,20,SortAck(false,list),"sort20-rejected");return;}
   ApplyTicketRow(s,row);
-  if(list==2)await SendAsync(stream,s,0,13,Packets.PersonalCargo13(row),"sort-cargo13");
+  if(list==46)await SendAsync(stream,s,0,13,TalismanInventory(row),"sort-talisman13");
+  else if(list==2)await SendAsync(stream,s,0,13,Packets.PersonalCargo13(row),"sort-cargo13");
   else await SendAsync(stream,s,0,13,Packets.ItemMain13Town((uint)Math.Max(0,CharStore.GetGold(row)),CharStore.GetInventory(row),CharStore.GetExpansionExtraSlots(row),CharStore.GetUnsealed(row),CharStore.GetDurability(row)),"sort-main13");
   await SendAsync(stream,s,1,20,SortAck(true,list),"sort20");
  }

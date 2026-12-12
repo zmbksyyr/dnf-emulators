@@ -45,12 +45,17 @@ public static class GiftCatalog
         var cells=text.Split((char[])null,StringSplitOptions.RemoveEmptyEntries);
         return cells.Select(c=>long.TryParse(c,out var n)?n:throw new InvalidDataException("Gift contains a nonnumeric reward field")).ToArray();
     }
+    private static readonly HashSet<long> CreatureConsumableIds = new(){ 24L, 25L, 26L };
+    public static bool IsCreatureConsumable(long id) => CreatureConsumableIds.Contains(id);
+    public static bool IsCreatureArtifact(long id) => Kinds.Value.TryGetValue(id, out var kind) && kind.Contains("artifact");
     private static string Kind(long id,string declared)
     {
         if(AvatarSlot(id)>=0)return "avatar";
+        if(IsCreatureConsumable(id))return "creature_food";
         if(Kinds.Value.TryGetValue(id,out var kind))
         {
             if(kind.Contains("creature"))return "creature";
+            if(kind.Contains("artifact"))return "creature_artifact";
             if(kind.Contains("avatar"))throw new InvalidDataException("Unrecognized special avatar kind: "+kind);
             return "equipment";
         }
@@ -119,14 +124,42 @@ public static class GiftCatalog
         {
                         if(reward.Kind=="premium")continue;
                         if(reward.Kind=="coin"){long balance=inventory.Where(i=>i.ItemId==1).Sum(i=>i.Count);inventory.RemoveAll(i=>i.ItemId==1);inventory.Add((1,1,checked(balance+reward.Count)));continue;}
-                        if(reward.Kind=="creature")
+            if(reward.Kind=="creature")
             {
                 for(long n=0;n<reward.Count;n++)
                 {
-                    int free=CharStore.FirstFreeSlot(pets.Where(p=>p.Slot!=1000).Select(p=>p.Slot).ToHashSet(),0,159);
+                    int free=CharStore.FirstFreeSlot(pets.Where(p=>p.Slot>=0&&p.Slot<=159).Select(p=>p.Slot).ToHashSet(),0,159);
                     if(free<0)throw new InvalidDataException("Pet inventory is full");
-                    uint serial=checked(pets.Select(p=>p.Serial).DefaultIfEmpty(0u).Max()+1);
+                    uint serial=checked(pets.Where(p=>PetInventory.IsCreatureSlot(p.Slot)).Select(p=>p.Serial).DefaultIfEmpty(0u).Max()+1);
                     pets.Add(new PetItem(free,(uint)reward.Item,serial));
+                }
+                continue;
+            }
+            if(reward.Kind=="creature_artifact")
+            {
+                for(long n=0;n<reward.Count;n++)
+                {
+                    int free=CharStore.FirstFreeSlot(pets.Where(p=>PetInventory.IsArtifactSlot(p.Slot)).Select(p=>p.Slot).ToHashSet(),160,215);
+                    if(free<0)throw new InvalidDataException("Pet artifact inventory is full");
+                    pets.Add(new PetItem(free,(uint)reward.Item,1u));
+                }
+                continue;
+            }
+            if(reward.Kind=="creature_food")
+            {
+                int existingFood=pets.FindIndex(p=>PetInventory.IsFoodSlot(p.Slot)&&p.Item==(uint)reward.Item);
+                if(existingFood>=0)
+                {
+                    var oldFood=pets[existingFood];
+                    long total=checked((long)oldFood.Serial+reward.Count);
+                    if(total>int.MaxValue)throw new InvalidDataException("Pet food stack capacity exceeded");
+                    pets[existingFood]=oldFood with{Serial=(uint)total};
+                }
+                else
+                {
+                    int free=CharStore.FirstFreeSlot(pets.Where(p=>PetInventory.IsFoodSlot(p.Slot)).Select(p=>p.Slot).ToHashSet(),216,271);
+                    if(free<0)throw new InvalidDataException("Pet food inventory is full");
+                    pets.Add(new PetItem(free,(uint)reward.Item,(uint)reward.Count));
                 }
                 continue;
             }
@@ -157,11 +190,10 @@ public static class GiftCatalog
                 {
                     for(long n=0;n<(equipment?reward.Count:1);n++)
                     {
-                        var range=equipment?(Start:9,End:64):CharStore.CategoryRange(reward.Item);
+                        var range=equipment?(Start:9,End:64):reward.Kind=="emblem"?(Start:289,End:344):CharStore.CategoryRange(reward.Item);
                         if(CharStore.IsRune(reward.Item)||CharStore.IsTalisman(reward.Item))throw new InvalidDataException("Unsupported gift reward container");
                         var used=inventory.Select(i=>i.Slot).ToHashSet();
-                        int free=range.Start==65&&range.End==120?CharStore.FirstFreeSlot(used,3,8):-1;
-                        if(free<0)free=CharStore.FirstFreeSlot(used,range.Start,range.End);
+                        int free=CharStore.FirstFreeSlot(used,range.Start,range.End);
                         if(free<0)throw new InvalidDataException("Main inventory is full");
                         inventory.Add((free,reward.Item,equipment?1:reward.Count));
                     }
