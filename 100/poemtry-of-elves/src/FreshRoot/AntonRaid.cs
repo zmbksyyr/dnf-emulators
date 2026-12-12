@@ -30,6 +30,7 @@ public sealed class AntonRaid
 {
     public Guid Instance { get; set; } = Guid.NewGuid();
     public uint Id { get; set; }
+    public byte RaidType { get; set; }
     public int CharacterId { get; set; }
     public string Title { get; set; } = "安徒恩攻坚队";
     public AntonState State { get; set; } = AntonState.Recruiting;

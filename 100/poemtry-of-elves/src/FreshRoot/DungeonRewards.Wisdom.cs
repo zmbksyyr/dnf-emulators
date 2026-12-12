@@ -94,6 +94,19 @@ public static partial class DungeonRewards
         return new WisdomPlan(rainbow ? (byte)6 : epicHit ? (byte)3 : (byte)0, pillar, rewards);
     }
 
+    public static long RollWisdomEquipment(bool mythic)
+    {
+        var pool = WisdomPools.Value[mythic ? "2" : "1"];
+        long total = pool.Sum(r => (long)r.Weight);
+        long ticket = Random.Shared.NextInt64(total);
+        foreach (var row in pool)
+        {
+            if (ticket < row.Weight) return row.Id;
+            ticket -= row.Weight;
+        }
+        return pool[^1].Id;
+    }
+
     // A positive conditional binomial, calibrated so P(at least one epic) stays configured.
     public static int WisdomEpicCount(int attempts, double hitProbability, double roll)
     {

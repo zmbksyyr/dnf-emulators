@@ -1,14 +1,18 @@
 // 副本次数管理：直接读写 store.json 里各角色 StateJson 的
-// 洞察之眼 / 魔界大战计数字段。
+// 洞察之眼 / 魔界大战 / 流放者山脉 / 黑鸦之境计数字段。
 // 字段（与服务端 CharStore.DungeonCounts.cs 同款）存的是【已用次数】，
 // 不是剩余次数：
 //   dungeon_counts_day / dungeon_counts_week（yyyyMMdd，字符串）
 //   oculus_daily / oculus_weekly / oculus_reward_weekly
 //   fiend_daily / fiend_weekly
 //   exile_daily / exile_weekly / exile_boss_reward_weekly
+//   blackcrow_daily / blackcrow_weekly / blackcrow_reward_weekly /
+//   blackcrow_final_daily / blackcrow_daily_522~525
 // 上限（PVF）：洞察单人每日 1、每周 2、每周 Boss 奖励 1；
 // 魔界大战每日 1、每周 1（入场上限即奖励上限）；
-// 流放者山脉每日 1、每周 3、每周 Boss 奖励 2。
+// 流放者山脉每日 1、每周 3、每周 Boss 奖励 2；
+// 黑鸦之境每日入场、每周入场 3、每周奖励 2、最终奖励每日 1、
+// 四个每日图（522~525）各 1。
 // 所以“增加可用次数” = 把已用次数减掉（下限 0），不是加上。
 // 2026-12-04 用户实测指出旧版写反了：已用 0 的魔界点“增加”后变已用 1，
 // 直接满上限进不去了。本文件只保留底层 applyToAll（delta 直接加到
@@ -34,6 +38,14 @@ class DungeonCountRow {
   final int exileDaily;
   final int exileWeekly;
   final int exileBossRewardWeekly;
+  final int blackCrowDaily;
+  final int blackCrowWeekly;
+  final int blackCrowRewardWeekly;
+  final int blackCrowFinalDaily;
+  final int blackCrowDaily522;
+  final int blackCrowDaily523;
+  final int blackCrowDaily524;
+  final int blackCrowDaily525;
   final String dayKey;
   final String weekKey;
 
@@ -50,6 +62,14 @@ class DungeonCountRow {
     required this.exileDaily,
     required this.exileWeekly,
     required this.exileBossRewardWeekly,
+    required this.blackCrowDaily,
+    required this.blackCrowWeekly,
+    required this.blackCrowRewardWeekly,
+    required this.blackCrowFinalDaily,
+    required this.blackCrowDaily522,
+    required this.blackCrowDaily523,
+    required this.blackCrowDaily524,
+    required this.blackCrowDaily525,
     required this.dayKey,
     required this.weekKey,
   });
@@ -68,6 +88,14 @@ class DungeonCountDelta {
   final int exileDaily;
   final int exileWeekly;
   final int exileBossRewardWeekly;
+  final int blackCrowDaily;
+  final int blackCrowWeekly;
+  final int blackCrowRewardWeekly;
+  final int blackCrowFinalDaily;
+  final int blackCrowDaily522;
+  final int blackCrowDaily523;
+  final int blackCrowDaily524;
+  final int blackCrowDaily525;
 
   const DungeonCountDelta({
     this.oculusDaily = 0,
@@ -78,6 +106,14 @@ class DungeonCountDelta {
     this.exileDaily = 0,
     this.exileWeekly = 0,
     this.exileBossRewardWeekly = 0,
+    this.blackCrowDaily = 0,
+    this.blackCrowWeekly = 0,
+    this.blackCrowRewardWeekly = 0,
+    this.blackCrowFinalDaily = 0,
+    this.blackCrowDaily522 = 0,
+    this.blackCrowDaily523 = 0,
+    this.blackCrowDaily524 = 0,
+    this.blackCrowDaily525 = 0,
   });
 
   /// 取反：可用次数 +N = 已用次数 -N。
@@ -90,6 +126,14 @@ class DungeonCountDelta {
         exileDaily: -exileDaily,
         exileWeekly: -exileWeekly,
         exileBossRewardWeekly: -exileBossRewardWeekly,
+        blackCrowDaily: -blackCrowDaily,
+        blackCrowWeekly: -blackCrowWeekly,
+        blackCrowRewardWeekly: -blackCrowRewardWeekly,
+        blackCrowFinalDaily: -blackCrowFinalDaily,
+        blackCrowDaily522: -blackCrowDaily522,
+        blackCrowDaily523: -blackCrowDaily523,
+        blackCrowDaily524: -blackCrowDaily524,
+        blackCrowDaily525: -blackCrowDaily525,
       );
 
   bool get isZero =>
@@ -100,7 +144,15 @@ class DungeonCountDelta {
       fiendWeekly == 0 &&
       exileDaily == 0 &&
       exileWeekly == 0 &&
-      exileBossRewardWeekly == 0;
+      exileBossRewardWeekly == 0 &&
+      blackCrowDaily == 0 &&
+      blackCrowWeekly == 0 &&
+      blackCrowRewardWeekly == 0 &&
+      blackCrowFinalDaily == 0 &&
+      blackCrowDaily522 == 0 &&
+      blackCrowDaily523 == 0 &&
+      blackCrowDaily524 == 0 &&
+      blackCrowDaily525 == 0;
 
   @override
   String toString() {
@@ -116,6 +168,26 @@ class DungeonCountDelta {
     if (exileWeekly != 0) parts.add('流放者每周 ${_signed(exileWeekly)}');
     if (exileBossRewardWeekly != 0) {
       parts.add('流放者奖励每周 ${_signed(exileBossRewardWeekly)}');
+    }
+    if (blackCrowDaily != 0) parts.add('黑鸦每日 ${_signed(blackCrowDaily)}');
+    if (blackCrowWeekly != 0) parts.add('黑鸦每周 ${_signed(blackCrowWeekly)}');
+    if (blackCrowRewardWeekly != 0) {
+      parts.add('黑鸦奖励每周 ${_signed(blackCrowRewardWeekly)}');
+    }
+    if (blackCrowFinalDaily != 0) {
+      parts.add('黑鸦最终奖励每日 ${_signed(blackCrowFinalDaily)}');
+    }
+    if (blackCrowDaily522 != 0) {
+      parts.add('黑鸦每日522 ${_signed(blackCrowDaily522)}');
+    }
+    if (blackCrowDaily523 != 0) {
+      parts.add('黑鸦每日523 ${_signed(blackCrowDaily523)}');
+    }
+    if (blackCrowDaily524 != 0) {
+      parts.add('黑鸦每日524 ${_signed(blackCrowDaily524)}');
+    }
+    if (blackCrowDaily525 != 0) {
+      parts.add('黑鸦每日525 ${_signed(blackCrowDaily525)}');
     }
     return parts.join('、');
   }
@@ -194,11 +266,25 @@ class DungeonCountsStore {
         var exileDaily = _readCount(state, 'exile_daily');
         var exileWeekly = _readCount(state, 'exile_weekly');
         var exileBossReward = _readCount(state, 'exile_boss_reward_weekly');
+        var blackCrowDaily = _readCount(state, 'blackcrow_daily');
+        var blackCrowWeekly = _readCount(state, 'blackcrow_weekly');
+        var blackCrowReward = _readCount(state, 'blackcrow_reward_weekly');
+        var blackCrowFinal = _readCount(state, 'blackcrow_final_daily');
+        var blackCrowDaily522 = _readCount(state, 'blackcrow_daily_522');
+        var blackCrowDaily523 = _readCount(state, 'blackcrow_daily_523');
+        var blackCrowDaily524 = _readCount(state, 'blackcrow_daily_524');
+        var blackCrowDaily525 = _readCount(state, 'blackcrow_daily_525');
         // 日/周键变了就归零（只在内存里归零显示，不写回）。
         if (_readString(state, 'dungeon_counts_day') != day) {
           oculusDaily = 0;
           fiendDaily = 0;
           exileDaily = 0;
+          blackCrowDaily = 0;
+          blackCrowFinal = 0;
+          blackCrowDaily522 = 0;
+          blackCrowDaily523 = 0;
+          blackCrowDaily524 = 0;
+          blackCrowDaily525 = 0;
         }
         if (_readString(state, 'dungeon_counts_week') != week) {
           oculusWeekly = 0;
@@ -206,6 +292,8 @@ class DungeonCountsStore {
           fiendWeekly = 0;
           exileWeekly = 0;
           exileBossReward = 0;
+          blackCrowWeekly = 0;
+          blackCrowReward = 0;
         }
         rows.add(
           DungeonCountRow(
@@ -221,6 +309,14 @@ class DungeonCountsStore {
             exileDaily: exileDaily,
             exileWeekly: exileWeekly,
             exileBossRewardWeekly: exileBossReward,
+            blackCrowDaily: blackCrowDaily,
+            blackCrowWeekly: blackCrowWeekly,
+            blackCrowRewardWeekly: blackCrowReward,
+            blackCrowFinalDaily: blackCrowFinal,
+            blackCrowDaily522: blackCrowDaily522,
+            blackCrowDaily523: blackCrowDaily523,
+            blackCrowDaily524: blackCrowDaily524,
+            blackCrowDaily525: blackCrowDaily525,
             dayKey: day,
             weekKey: week,
           ),
@@ -277,10 +373,24 @@ class DungeonCountsStore {
         var exileDaily = _readCount(state, 'exile_daily');
         var exileWeekly = _readCount(state, 'exile_weekly');
         var exileBossReward = _readCount(state, 'exile_boss_reward_weekly');
+        var blackCrowDaily = _readCount(state, 'blackcrow_daily');
+        var blackCrowWeekly = _readCount(state, 'blackcrow_weekly');
+        var blackCrowReward = _readCount(state, 'blackcrow_reward_weekly');
+        var blackCrowFinal = _readCount(state, 'blackcrow_final_daily');
+        var blackCrowDaily522 = _readCount(state, 'blackcrow_daily_522');
+        var blackCrowDaily523 = _readCount(state, 'blackcrow_daily_523');
+        var blackCrowDaily524 = _readCount(state, 'blackcrow_daily_524');
+        var blackCrowDaily525 = _readCount(state, 'blackcrow_daily_525');
         if (_readString(state, 'dungeon_counts_day') != day) {
           oculusDaily = 0;
           fiendDaily = 0;
           exileDaily = 0;
+          blackCrowDaily = 0;
+          blackCrowFinal = 0;
+          blackCrowDaily522 = 0;
+          blackCrowDaily523 = 0;
+          blackCrowDaily524 = 0;
+          blackCrowDaily525 = 0;
         }
         if (_readString(state, 'dungeon_counts_week') != week) {
           oculusWeekly = 0;
@@ -288,6 +398,8 @@ class DungeonCountsStore {
           fiendWeekly = 0;
           exileWeekly = 0;
           exileBossReward = 0;
+          blackCrowWeekly = 0;
+          blackCrowReward = 0;
         }
         state['dungeon_counts_day'] = day;
         state['dungeon_counts_week'] = week;
@@ -307,6 +419,22 @@ class DungeonCountsStore {
             (exileWeekly + delta.exileWeekly).clamp(0, 1 << 30);
         state['exile_boss_reward_weekly'] =
             (exileBossReward + delta.exileBossRewardWeekly).clamp(0, 1 << 30);
+        state['blackcrow_daily'] =
+            (blackCrowDaily + delta.blackCrowDaily).clamp(0, 1 << 30);
+        state['blackcrow_weekly'] =
+            (blackCrowWeekly + delta.blackCrowWeekly).clamp(0, 1 << 30);
+        state['blackcrow_reward_weekly'] =
+            (blackCrowReward + delta.blackCrowRewardWeekly).clamp(0, 1 << 30);
+        state['blackcrow_final_daily'] =
+            (blackCrowFinal + delta.blackCrowFinalDaily).clamp(0, 1 << 30);
+        state['blackcrow_daily_522'] =
+            (blackCrowDaily522 + delta.blackCrowDaily522).clamp(0, 1 << 30);
+        state['blackcrow_daily_523'] =
+            (blackCrowDaily523 + delta.blackCrowDaily523).clamp(0, 1 << 30);
+        state['blackcrow_daily_524'] =
+            (blackCrowDaily524 + delta.blackCrowDaily524).clamp(0, 1 << 30);
+        state['blackcrow_daily_525'] =
+            (blackCrowDaily525 + delta.blackCrowDaily525).clamp(0, 1 << 30);
         c['StateJson'] = jsonEncode(state);
         changed++;
       }
@@ -377,8 +505,10 @@ class DungeonCountsStore {
   }
 
   /// 全服清零【入场次数】：只清 oculus_daily / oculus_weekly /
-  /// fiend_daily / fiend_weekly / exile_daily / exile_weekly，
-  /// 奖励领取计数（oculus_reward_weekly / exile_boss_reward_weekly）
+  /// fiend_daily / fiend_weekly / exile_daily / exile_weekly /
+  /// blackcrow_daily / blackcrow_weekly / blackcrow_daily_522~525，
+  /// 奖励领取计数（oculus_reward_weekly / exile_boss_reward_weekly /
+  /// blackcrow_reward_weekly / blackcrow_final_daily）
   /// 不动。以前单个“全服清零”会把奖励也清掉（用户 2026-12-04 指出），
   /// 现在分开，恢复入场资格不用再搭上奖励。
   static ({bool ok, String message, int changed}) clearEntryToAll(
@@ -393,6 +523,12 @@ class DungeonCountsStore {
         fiendWeekly: -1000000,
         exileDaily: -1000000,
         exileWeekly: -1000000,
+        blackCrowDaily: -1000000,
+        blackCrowWeekly: -1000000,
+        blackCrowDaily522: -1000000,
+        blackCrowDaily523: -1000000,
+        blackCrowDaily524: -1000000,
+        blackCrowDaily525: -1000000,
       ),
     );
     if (!r.ok) return r;
@@ -402,13 +538,13 @@ class DungeonCountsStore {
     return (
       ok: true,
       message: '已把 ${r.changed} 个角色的入场次数清零'
-          '（洞察每日/每周、魔界每日/每周、流放者每日/每周；store.json 的奖励领取计数没动）。$backupNote',
+          '（洞察每日/每周、魔界每日/每周、流放者每日/每周、黑鸦每日/每周/每日522~525；store.json 的奖励领取计数没动）。$backupNote',
       changed: r.changed,
     );
   }
 
   /// 全服统一重置：入场次数和奖励领取次数全部清零
-  /// （洞察、魔界、流放者山脉的每日/每周/奖励计数一起清）。
+  /// （洞察、魔界、流放者山脉、黑鸦之境的每日/每周/奖励计数一起清）。
   static ({bool ok, String message, int changed}) clearAllToAll(
     String storeJsonPath,
   ) {
@@ -423,6 +559,14 @@ class DungeonCountsStore {
         exileDaily: -1000000,
         exileWeekly: -1000000,
         exileBossRewardWeekly: -1000000,
+        blackCrowDaily: -1000000,
+        blackCrowWeekly: -1000000,
+        blackCrowRewardWeekly: -1000000,
+        blackCrowFinalDaily: -1000000,
+        blackCrowDaily522: -1000000,
+        blackCrowDaily523: -1000000,
+        blackCrowDaily524: -1000000,
+        blackCrowDaily525: -1000000,
       ),
       backup: false,
     );
@@ -430,13 +574,15 @@ class DungeonCountsStore {
     return (
       ok: true,
       message: '已把 ${r.changed} 个角色的全部副本次数重置'
-          '（洞察、魔界、流放者山脉的入场和奖励领取计数都清零）。',
+          '（洞察、魔界、流放者山脉、黑鸦之境的入场和奖励领取计数都清零）。',
       changed: r.changed,
     );
   }
 
-  /// 全服清零【奖励领取次数】：只清 oculus_reward_weekly（洞察每周 Boss 奖励）
-  /// 和 exile_boss_reward_weekly（流放者每周 Boss 奖励），入场次数不动。
+  /// 全服清零【奖励领取次数】：只清 oculus_reward_weekly（洞察每周 Boss 奖励）、
+  /// exile_boss_reward_weekly（流放者每周 Boss 奖励）、
+  /// blackcrow_reward_weekly（黑鸦每周奖励）和
+  /// blackcrow_final_daily（黑鸦最终奖励每日），入场次数不动。
   static ({bool ok, String message, int changed}) clearRewardToAll(
     String storeJsonPath,
   ) {
@@ -445,6 +591,8 @@ class DungeonCountsStore {
       const DungeonCountDelta(
         oculusRewardWeekly: -1000000,
         exileBossRewardWeekly: -1000000,
+        blackCrowRewardWeekly: -1000000,
+        blackCrowFinalDaily: -1000000,
       ),
     );
     if (!r.ok) return r;
@@ -453,7 +601,7 @@ class DungeonCountsStore {
         : '';
     return (
       ok: true,
-      message: '已把 ${r.changed} 个角色的洞察和流放者每周 Boss 奖励领取次数清零'
+      message: '已把 ${r.changed} 个角色的洞察、流放者和黑鸦奖励领取次数清零'
           '（store.json 的入场次数没动）。$backupNote',
       changed: r.changed,
     );

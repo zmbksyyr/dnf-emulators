@@ -1,0 +1,34 @@
+using System;
+using System.Text.Json.Nodes;
+
+namespace FreshRoot;
+
+public sealed partial class CharStore
+{
+    // Sirocco Raid (kind 10): daily entry cap 1, weekly clear cap 2 (Thursday 06:00 reset).
+    public CharRow RecordSiroccoRaidEntry(CharRow expected, DateTimeOffset now, out bool granted)
+    {
+        granted = false;
+        if (expected == null) return null;
+        string state = NormalizeDungeonCountsState(expected.StateJson, now, out var counts);
+        if (counts.SiroccoRaidDaily >= SiroccoDungeons.DailyEntryCap || counts.SiroccoRaidWeekly >= SiroccoDungeons.WeeklyClearCap)
+            return expected;
+        var root = JsonNode.Parse(state)!.AsObject();
+        root["sirocco_raid_daily"] = counts.SiroccoRaidDaily + 1;
+        granted = true;
+        return CommitCharacterState(expected, root.ToJsonString());
+    }
+
+    public CharRow RecordSiroccoRaidClear(CharRow expected, DateTimeOffset now, out bool granted)
+    {
+        granted = false;
+        if (expected == null) return null;
+        string state = NormalizeDungeonCountsState(expected.StateJson, now, out var counts);
+        if (counts.SiroccoRaidWeekly >= SiroccoDungeons.WeeklyClearCap)
+            return expected;
+        var root = JsonNode.Parse(state)!.AsObject();
+        root["sirocco_raid_weekly"] = counts.SiroccoRaidWeekly + 1;
+        granted = true;
+        return CommitCharacterState(expected, root.ToJsonString());
+    }
+}

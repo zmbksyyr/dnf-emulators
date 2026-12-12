@@ -1193,7 +1193,19 @@ public sealed partial class CharStore
 					long num3 = ((item[2].ValueKind == JsonValueKind.Number) ? item[2].GetInt64() : 0);
 					if ((num >= 3 || num == 1 && num2 == 1) && num2 > 0 && num3 > 0)
 					{
-						list.Add((num, num2, num3));
+						int fixedSlot = FixedCubeSlot(num2);
+						if (fixedSlot >= 369)
+						{
+							int existing = list.FindIndex(x => x.Item1 == fixedSlot && x.Item2 == num2);
+							if (existing >= 0)
+								list[existing] = (fixedSlot, num2, Math.Min(2147483647L, list[existing].Item3 + num3));
+							else
+								list.Add((fixedSlot, num2, num3));
+						}
+						else
+						{
+							list.Add((num, num2, num3));
+						}
 					}
 				}
 			}
@@ -1726,6 +1738,13 @@ public sealed partial class CharStore
 		case 3035: return 365;
 		case 3036: return 366;
 		case 3037: return 367;
+		// 灵魂仓库固定槽 (NativeFixedItemSlots: 369..374): 普通/高级/稀有/神器/史诗/传说灵魂
+		case 10100115: return 369;
+		case 10100116: return 370;
+		case 10099773: return 371;
+		case 10099774: return 372;
+		case 10099775: return 373;
+		case 10158124: return 374;
 		default: return -1;
 		}
 	}
@@ -1771,6 +1790,7 @@ public sealed partial class CharStore
 	public static (int Start, int End) CategoryRange(long itemId)
 	{
 		// 小晶块 3033-3037 固定槽 363-367（2026-12-02 用户定 Route A：留在小晶块仓库，	// 不进材料栏），保留原有行为不动。
+		if (itemId == 490023247) return (Start: 65, End: 120);
 		int fixedSlot = FixedCubeSlot(itemId);
 		if (fixedSlot >= 0)
 		{

@@ -19,7 +19,7 @@ public sealed partial class GameServer {
  private void EnsureCardRound(GameSession s){
   if(s.CardRound!=null)return;
   var members=CardMembers(s);
-  foreach(var p in members)if(p.CardEquipment==0&&p.SpecialRunKind!=6)p.CardEquipment=DungeonRewards.Card(p.Selected.Level);
+  foreach(var p in members)if(p.CardEquipment==0&&p.SpecialRunKind is not (6 or 7 or 8 or 9 or 10 or 12)&&!CosmoFiendWarRun.IsNormalSpaceMap(p.DungeonId)&&(p.SpecialRunKind!=11||p.BlackCrowRewards.Length==0))p.CardEquipment=DungeonRewards.Card(p.Selected.Level);
   var round=new SettlementCardRound(members);foreach(var p in members)p.CardRound=round;
  }
  private async Task ReviveClearedPartyAsync(GameSession s){
@@ -107,16 +107,19 @@ public sealed partial class GameServer {
    s.FreeCardIndex=reveal;s.CardRound.FreeOwners[reveal]=CardMemberSlot(s);s.AutoCardDue=default;
    return true;
   }
-  if(!s.Authed||s.Phase!="Dungeon"||!s.SettlementPublished||!s.CardLayoutReady||s.Selected==null||s.Account!=s.Selected.AccountId||s.CardEquipment==0)return false;
+  if(!s.Authed||s.Phase!="Dungeon"||!s.SettlementPublished||!s.CardLayoutReady||s.Selected==null||s.Account!=s.Selected.AccountId||(s.CardEquipment==0&&s.ExileRewards.Length==0&&s.BlackCrowRewards.Length==0&&s.SiroccoRewards.Length==0&&s.OzmaRewards.Length==0&&s.PreyRewards.Length==0&&s.CosmoFiendRewards.Length==0))return false;
   EnsureCardRound(s);var used=s.CardRound!.FreeOwners.Keys.ToHashSet();
   int card=requested<0?PickRandomFreeCard(s.CardRound!):requested;
   if(card<0||card>3||used.Contains(card))return false;
-  var before=CharStore.GetInventory(s.Selected);var row=_store.GrantDungeonLoot(s.Selected,$"card:{s.DungeonEnteredAt.UtcTicks}",new List<(long,long)>{(s.CardEquipment,1)},checked((int)s.CardRound.Gold[CardMemberSlot(s)]));
+  var grantList=s.ExileRewards.Length>0?s.ExileRewards.Select(r=>((long)r.Item,(long)r.Count)).ToList():s.BlackCrowRewards.Length>0?s.BlackCrowRewards.Select(r=>((long)r.Item,(long)r.Count)).ToList():s.SiroccoRewards.Length>0?s.SiroccoRewards.Select(r=>((long)r.Item,(long)r.Count)).ToList():s.OzmaRewards.Length>0?s.OzmaRewards.Select(r=>((long)r.Item,(long)r.Count)).ToList():s.PreyRewards.Length>0?s.PreyRewards.Select(r=>((long)r.Item,(long)r.Count)).ToList():s.CosmoFiendRewards.Length>0?s.CosmoFiendRewards.Select(r=>((long)r.Item,(long)r.Count)).ToList():new List<(long,long)>{(s.CardEquipment,1)};
+  var before=CharStore.GetInventory(s.Selected);var row=_store.GrantDungeonLoot(s.Selected,$"card:{s.DungeonEnteredAt.UtcTicks}",grantList,checked((int)s.CardRound.Gold[CardMemberSlot(s)]));
   if(row==null){s.AutoCardDue=DateTimeOffset.UtcNow.AddSeconds(5);_log.Write($"DIAG card-claim-deferred char={s.Selected.Id} reason=inventory-full");return false;}
   ApplyTicketRow(s,row);s.FreeCardIndex=card;s.FreeCardClaimed=true;s.AutoCardDue=default;s.CardRound!.FreeOwners[card]=CardMemberSlot(s);
-  var item=CharStore.GetInventory(row).FirstOrDefault(i=>i.ItemId==s.CardEquipment&&!before.Contains(i));if(item.ItemId>0)await SendAsync(stream,s,0,14,Packets.UpdateItem14(item.Slot,item.ItemId,item.Count,CharStore.GetUnsealed(row),CharStore.GetDurability(row)),"settle-free-reward14");
+  var afterInv=CharStore.GetInventory(row);
+  foreach(var changed in afterInv.Where(i=>!before.Contains(i)))
+   await SendAsync(stream,s,0,14,Packets.UpdateItem14(changed.Slot,changed.ItemId,changed.Count,CharStore.GetUnsealed(row),CharStore.GetDurability(row)),"settle-free-reward14");
   await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(row)),"settle-card-gold14");
-  _log.Write($"DIAG card-claimed char={row.Id} slot={CardMemberSlot(s)} card={card} item={s.CardEquipment} reason={reason}");return true;
+  _log.Write($"DIAG card-claimed char={row.Id} slot={CardMemberSlot(s)} card={card} items={grantList.Count} reason={reason}");return true;
  }
  private async Task MaybeAutomaticCardAsync(Stream stream,GameSession s,DateTimeOffset now){
   // Idle socket ticks must use the same serialization as incoming card requests.
@@ -141,7 +144,7 @@ public sealed partial class GameServer {
  // 所以在结算状态被清掉之前先补翻。只翻未翻的牌（FreeCardClaimed 的 ClaimFreeCardAsync
  // 自己会跳过），奖励走现有翻牌逻辑，翻完立刻把“谁翻了哪张”同步给全队（op71）。
  private async Task ClaimFreeCardOnExitAsync(Stream stream,GameSession s,string reason){
-  if(s.FreeCardIndex>=0||!s.SettlementPublished||s.Phase!="Dungeon"||s.Selected==null||s.CardEquipment==0)return;
+  if(s.FreeCardIndex>=0||!s.SettlementPublished||s.Phase!="Dungeon"||s.Selected==null||(s.CardEquipment==0&&s.ExileRewards.Length==0&&s.BlackCrowRewards.Length==0&&s.SiroccoRewards.Length==0&&s.OzmaRewards.Length==0&&s.PreyRewards.Length==0&&s.CosmoFiendRewards.Length==0))return;
   s.CardLayoutReady=true;
   if(await ClaimFreeCardAsync(stream,s,reason))await SendCardOwnersAsync(stream,s);
  }

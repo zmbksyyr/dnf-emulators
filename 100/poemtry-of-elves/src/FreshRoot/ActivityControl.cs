@@ -49,11 +49,20 @@ public sealed class ActivityControl
             return Read();
         }
     }
+    // Always-on raid channel open event IDs checked by DNF_unpacked.exe
+    // (0x03604D30, 0x022F04D0, 0x022F65F0 -> EventMgr::IsActive / 0x033B4870):
+    //   414  (0x19E) = 普雷·伊希斯 (ch_type=50)
+    //   462  (0x1CE) = 希洛克攻坚战 (ch_type=67)
+    //   482  (0x1E2) = 混沌之奥兹玛 (ch_type=76)
+    //   2449 (0x991) = 超时空漩涡   (ch_type=45)
+    private static readonly ushort[] PermanentRaidEventIds = new ushort[] { 414, 462, 482, 2449 };
+
     // Same N108 row layout as the existing four-event packet; one extras tail after all rows.
     public byte[] VisibilityPacket()
     {
         var snapshot=Read();var now=DateTimeOffset.UtcNow;
-        var active=snapshot.MasterEnabled?snapshot.Events.Where(e=>e.Enabled && (e.StartUtc==null || now>=e.StartUtc.Value) && (e.EndUtc==null || now<e.EndUtc.Value)).Select(e=>e.Id).ToArray():Array.Empty<ushort>();
+        var activeEvents=snapshot.MasterEnabled?snapshot.Events.Where(e=>e.Enabled && (e.StartUtc==null || now>=e.StartUtc.Value) && (e.EndUtc==null || now<e.EndUtc.Value)).Select(e=>e.Id):Array.Empty<ushort>();
+        var active=activeEvents.Concat(PermanentRaidEventIds).Distinct().OrderBy(id=>id).ToArray();
         var bytes=new List<byte>();Wire.PutU16(bytes,(ushort)active.Length);
         foreach(var id in active) {Wire.PutU16(bytes,id);bytes.Add(1);Wire.PutU32(bytes,0);Wire.PutU32(bytes,0);Wire.PutU32(bytes,0);}
         // Current client33B7750 reads U8 extras, then U16 id and twelve I32s.

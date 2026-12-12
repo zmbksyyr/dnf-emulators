@@ -14,14 +14,14 @@ public sealed class ChannelTable
 
 	private const int FieldsPerChannel = 16;
 
-	public static readonly uint[] DirectoryGroupOrder = new uint[21]
+	public static readonly uint[] DirectoryGroupOrder = new uint[25]
 	{
 		1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 99u,
 		100u, 101u, 111u, 103u, 104u, 105u, 106u, 107u, 108u, 110u,
-		102u
+		102u, 115u, 114u, 113u, 109u
 	};
 
-	private static readonly HashSet<int> SpecialTypes = new HashSet<int> { 63, 69, 71, 72, 73, 74, 75, 76 };
+	private static readonly HashSet<int> SpecialTypes = new HashSet<int> { 45, 50, 63, 67, 69, 71, 72, 73, 74, 75, 76 };
 
 	private const string Group111Block = "[server]\n111\n1 `魔界大战` 54 `[evildom_war]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.95~100`\n[/server]\n";
 

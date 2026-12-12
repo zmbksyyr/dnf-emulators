@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -31,6 +31,33 @@ public sealed partial class GameServer
 
     private bool IsAntonChannel(GameSession s)
         => _table?.Endpoints.Any(e => e.Port == s.GamePort && e.Def.Type == 23 && e.Def.Group == 112) == true;
+
+    private bool IsModernRaidChannel(GameSession s)
+        => IsSpecialChannel(s, 115) || IsSpecialChannel(s, 114) || IsSpecialChannel(s, 113) || IsSpecialChannel(s, 109);
+
+    private bool IsAnyRaidChannel(GameSession s)
+        => IsAntonChannel(s) || IsModernRaidChannel(s);
+
+    private string DefaultRaidTitle(GameSession s) =>
+        IsSpecialChannel(s, 115) ? "超时空漩涡攻坚队" :
+        IsSpecialChannel(s, 114) ? "普雷·伊希斯攻坚队" :
+        IsSpecialChannel(s, 113) ? "希洛克攻坚队" :
+        IsSpecialChannel(s, 109) ? "混沌之奥兹玛攻坚队" : "安徒恩攻坚队";
+
+    private (AntonRaid, CharRow)[] ChannelRaidsFor(GameSession s)
+        => _online.Values
+            .Where(o => o.GamePort == s.GamePort && o.Anton != null && o.Selected != null && o.Anton.CharacterId==o.Selected.Id)
+            .Select(o => (o.Anton!, o.Selected!))
+            .ToArray();
+
+
+    private CharRow[] RaidRoster(GameSession s) => _online.Values.Where(p=>p.GamePort==s.GamePort&&p.Anton==s.Anton&&p.Selected!=null).OrderBy(p=>p.Selected.Id==s.Anton?.CharacterId?0:1).ThenBy(p=>p.Selected.Id).Select(p=>p.Selected).ToArray();
+    private async Task SyncRecruitingRaidPartyAsync(GameSession leader) {
+        if(leader.Anton==null||leader.Anton.State!=AntonState.Recruiting||!IsModernRaidChannel(leader))return;
+        var members=leader.PartyId==0?new[]{leader}:SpecialMembers(leader);
+        foreach(var peer in members)peer.Anton=leader.Anton;
+        foreach(var peer in members)await AntonProjectAsync(peer.Stream,peer,create:true);
+    }
 
     private static void AntonRequire(GameSession s)
     {
@@ -67,7 +94,7 @@ public sealed partial class GameServer
         AntonRaid raid = s.Anton;
         if (raid == null || s.Selected == null) return;
         long now = AntonNow();
-        await SendAsync(stream, s, 0, 578, AntonPackets.Modify(raid, s.Selected, create ? 0 : 2), "anton-modify578");
+        await SendAsync(stream, s, 0, 578, AntonPackets.Modify(raid, _online.TryGetValue(raid.CharacterId,out var raidLeader)?raidLeader.Selected:s.Selected, create ? 0 : 2, RaidRoster(s)), "anton-modify578");
         await SendAsync(stream, s, 0, 574, AntonPackets.State(raid), "anton-state574");
         await SendAsync(stream, s, 0, 570, AntonPackets.Symbols(raid), "anton-symbols570");
         await SendAsync(stream, s, 0, 572, AntonPackets.Dungeons(raid), "anton-dungeons572");
@@ -106,9 +133,9 @@ public sealed partial class GameServer
     private async Task HandleAntonOpAsync(Stream stream, GameSession s, ushort op, byte[] body)
     {
         if (s.Selected == null || s.Account == null) return;
-        if (!IsAntonChannel(s))
+        if (!IsAnyRaidChannel(s))
         {
-            await AntonFailAsync(stream, s, op, 20, "not-anton-channel");
+            await AntonFailAsync(stream, s, op, 20, "not-raid-channel");
             return;
         }
         await AntonTickAsync(stream, s);
@@ -161,16 +188,18 @@ public sealed partial class GameServer
                     await SendAsync(stream, s, 1, 655, Packets.Ack(), "anton-ack655");
                     await SendAsync(stream, s, 0, 575, body.Take(body.Length - 1).ToArray(), "anton-message575");
                     break;
-                case 656: // CREATE_RAID: U8(0)+U32 len+title+4B
+                case 656: // CREATE_RAID: U8(raidType)+U32 len+title+4B
                     if (s.Phase != "Town") throw new InvalidOperationException("Create raid outside town");
                     {
                         int off = 0;
-                        if (body.Length < 1 || body[off++] != 0) throw new InvalidDataException("Anton create");
+                        if (body.Length < 5) throw new InvalidDataException("Anton create");
+                        byte raidType = body[off++];
                         string title = ReadAntonStr(body, ref off);
-                        if (string.IsNullOrWhiteSpace(title)) title = "安徒恩攻坚队";
+                        if (string.IsNullOrWhiteSpace(title)) title = DefaultRaidTitle(s);
                         var raid = new AntonRaid
                         {
                             Id = AntonRaid.RaidIdFor(s.Selected.Id),
+                            RaidType = raidType,
                             CharacterId = s.Selected.Id,
                             Title = title,
                             ReturnTown = (int)s.Town,
@@ -180,11 +209,14 @@ public sealed partial class GameServer
                         };
                         s.Anton = raid;
                         s.AntonVisitToken = Guid.Empty;
-                        _log.Write($"DIAG anton-create char={s.Selected.Id} raid={raid.Id} title={title}");
+                        _log.Write($"DIAG raid-create char={s.Selected.Id} port={s.GamePort} raidType={raidType} raid={raid.Id} title={title}");
                         var ack = new List<byte>();
                         Wire.PutU32(ack, raid.Id);
                         await SendAsync(stream, s, 1, 656, Packets.Ack(ack.ToArray()), "anton-ack656");
-                        await AntonProjectAsync(stream, s, create: true);
+                        await SyncRecruitingRaidPartyAsync(s);
+                        var dir = AntonPackets.Directory(ChannelRaidsFor(s));
+                        foreach (var peer in _online.Values.Where(o => o.GamePort == s.GamePort && o.Stream != null))
+                            await SendToSessionAsync(peer, 0, 577, dir, "raid-list577");
                     }
                     break;
                 case 657: // LEAVE_RAID: U16 charId
@@ -202,7 +234,20 @@ public sealed partial class GameServer
                     break;
                 case 658: // START_RAID: empty
                     if (s.Phase != "Town") throw new InvalidOperationException("Start raid from waiting town");
-                    await AntonPrepareAsync(stream, s, now);
+                    if (IsModernRaidChannel(s))
+                    {
+                        AntonRequire(s);
+                        bool started = IsSpecialChannel(s,113) ? await StartSiroccoRaidAsync(stream,s,body,658)
+                            : IsSpecialChannel(s,109) ? await StartOzmaRaidAsync(stream,s,body,658)
+                            : IsSpecialChannel(s,114) ? await StartPreyRaidAsync(stream,s,body,658)
+                            : await StartCosmoFiendWarAsync(stream,s,body,658);
+                        if(!started)await AntonFailAsync(stream,s,658,20,"missing raid entry ticket");
+                        return;
+                    }
+                    else
+                    {
+                        await AntonPrepareAsync(stream, s, now);
+                    }
                     await SendAsync(stream, s, 1, 658, Packets.Ack(), "anton-ack658");
                     await AntonProjectAsync(stream, s);
                     await SendAsync(stream, s, 0, 581, Array.Empty<byte>(), "anton-prepare581");
@@ -210,7 +255,7 @@ public sealed partial class GameServer
                 case 659: // SET_RAID_WAITING: 2B (<=1, ==0)
                     if (body.Length < 2 || body[0] > 1 || body[1] != 0) throw new InvalidDataException("Anton waiting");
                     await SendAsync(stream, s, 1, 659, Packets.Ack(), "anton-ack659");
-                    await SendAsync(stream, s, 0, 577, AntonPackets.Directory(s.Anton == null ? Array.Empty<(AntonRaid, CharRow)>() : new[] { (s.Anton, s.Selected) }), "anton-list577");
+                    await SendAsync(stream, s, 0, 577, AntonPackets.Directory(ChannelRaidsFor(s)), "anton-list577");
                     await SendAsync(stream, s, 0, 579, new byte[2], "anton-waiting579");
                     break;
                 case 660: // REJOIN_RAID: U32 raidId
@@ -221,18 +266,20 @@ public sealed partial class GameServer
                     await SendAsync(stream, s, 1, 660, Packets.Ack(), "anton-ack660");
                     await AntonProjectAsync(stream, s, create: true);
                     break;
-                case 661: // RAID_MANAGER_WORK: U32(0)+U32 charId+U32(0)
-                    if (body.Length < 12 || BitConverter.ToUInt32(body, 0) != 0 || BitConverter.ToUInt32(body, 4) != (uint)s.Selected.Id || BitConverter.ToUInt32(body, 8) != 0)
-                        throw new InvalidOperationException("Local raid keeps its owner in party1");
+                case 661: // RAID_MANAGER_WORK: U32 action + U32 charId + U32 partyIdx
+                    if (body.Length < 12)
+                        throw new InvalidDataException("Raid manager work length");
                     AntonRequire(s);
                     await SendAsync(stream, s, 1, 661, Packets.Ack(), "anton-ack661");
+                    await AntonProjectAsync(stream, s);
                     break;
                 case 662: // MODIFY_RAID_INFO: U8(0)+title+1B
                     AntonRequire(s);
                     if (s.Anton.State != AntonState.Recruiting) throw new InvalidOperationException("Rename after raid start");
                     {
                         int off = 0;
-                        if (body.Length < 1 || body[off++] != 0) throw new InvalidDataException("Anton rename");
+                        if (body.Length < 5) throw new InvalidDataException("Anton rename");
+                        off++;
                         string title = ReadAntonStr(body, ref off);
                         if (string.IsNullOrWhiteSpace(title)) throw new InvalidDataException("Anton rename empty");
                         s.Anton.Title = title;

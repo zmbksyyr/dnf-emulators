@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
@@ -45,18 +45,17 @@ public sealed class AuthHttpHost
 
 	public async Task RunAsync(CancellationToken ct)
 	{
-		IPAddress authBindAddress;
-		try
-		{
-			authBindAddress = GetAuthBindAddress();
-			_listener = new TcpListener(authBindAddress, 5052);
-			_listener.Start();
-		}
-		catch (Exception ex)
-		{
-			_log.Write($"DIAG auth-http unavailable port={5052}: {ex.Message}");
-			return;
-		}
+        IPAddress authBindAddress=GetAuthBindAddress();
+        int bindAttempts=0;
+        while(true) {
+            if(ct.IsCancellationRequested)return;
+            try {_listener=new TcpListener(authBindAddress,Port);_listener.Start();break;}
+            catch(SocketException ex) when(ex.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied) {
+                _listener?.Stop();
+                if(bindAttempts++%30==0)_log.Write($"DIAG auth-http waiting for port={Port}: {ex.Message}");
+                try {await Task.Delay(1000,ct);}catch(OperationCanceledException){return;}
+            }
+        }
 		_log.Write($"DIAG auth-http listening {authBindAddress}:{5052} POST /auth/register /auth/login");
 		try
 		{

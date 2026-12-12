@@ -1,5 +1,5 @@
 // 副本次数页：只留一个“全服统一重置次数”按钮。
-// 点一次把洞察、魔界、流放者山脉的入场次数和奖励领取次数全部清零。
+// 点一次把洞察、魔界、流放者山脉、黑鸦之境的入场次数和奖励领取次数全部清零。
 // 改 store.json 时服务端必须停着：跑着就禁用按钮；停着才能改。
 // 重置不备份 store.json（用户 2026-12-11 定）。
 import 'package:flutter/material.dart';
@@ -50,7 +50,7 @@ class _DungeonCountsPageState extends State<DungeonCountsPage> {
     final ok = await confirmDialog(
       context,
       '确定要把全服全部副本次数统一重置吗？\n'
-      '（洞察、魔界、流放者山脉的入场次数和奖励领取次数全部清零，不备份。）',
+      '（洞察、魔界、流放者山脉、黑鸦之境的入场次数和奖励领取次数全部清零，不备份。）',
     );
     if (!ok || !mounted) return;
     setState(() => _busy = true);
@@ -94,7 +94,7 @@ class _DungeonCountsPageState extends State<DungeonCountsPage> {
               ),
             const SizedBox(height: 8),
             const HintText(
-              '点按钮把洞察、魔界、流放者山脉的入场次数和奖励领取次数全部清零。',
+              '点按钮把洞察、魔界、流放者山脉、黑鸦之境的入场次数和奖励领取次数全部清零。',
             ),
             if (_lastSaveMessage.isNotEmpty) ...[
               const SizedBox(height: 8),

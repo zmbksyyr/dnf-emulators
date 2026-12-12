@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -72,7 +72,7 @@ public static class AntonPackets
     {
         Wire.PutU32(w, raid.Id);
         PutStr(w, raid.Title, 80);
-        w.Add(0);
+        w.Add(raid.RaidType);
         w.Add((byte)raid.State);
         w.Add((byte)raid.Phase);
         Wire.PutU32(w, 0);
@@ -82,12 +82,12 @@ public static class AntonPackets
         Member(w, row);
     }
 
-    // noti 577 RAID_LIST (directory): U32(0/1) + [Object + U8(1)] per raid.
+    // noti 577 RAID_LIST (directory): U32(count) + [Object + U8(1)] per raid.
     public static byte[] Directory(IEnumerable<(AntonRaid Raid, CharRow Row)> raids)
     {
         List<byte> w = new();
         var list = raids.ToArray();
-        Wire.PutU32(w, list.Length == 0 ? 0u : 1u);
+        Wire.PutU32(w, (uint)list.Length);
         foreach (var (raid, row) in list)
         {
             Object(w, raid, row);
@@ -97,7 +97,7 @@ public static class AntonPackets
     }
 
     // noti 578 RAID_MODIFY, kind 0 = create (Object + members), 2 = object only.
-    public static byte[] Modify(AntonRaid raid, CharRow row, int kind)
+    public static byte[] Modify(AntonRaid raid, CharRow row, int kind, IReadOnlyList<CharRow>? members=null)
     {
         List<byte> w = new();
         Wire.PutU32(w, raid.Id);
@@ -105,7 +105,9 @@ public static class AntonPackets
         if (kind == 0)
         {
             Object(w, raid, row);
-            w.Add(1);
+            var roster=members??new[]{row};
+            w.Add((byte)roster.Count);
+            foreach(var member in roster)Member(w, member);
         }
         else if (kind == 2)
         {

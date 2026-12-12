@@ -40,7 +40,7 @@ public sealed partial class CharStore
     // per daily dungeon per day, 06:00 reset). Dailies pay only the generic
     // 1 fatigue at op16, no weekly count.
 
-    public sealed record DungeonCounts(int OculusDaily, int OculusWeekly, int OculusRewardWeekly, int FiendDaily, int FiendWeekly, int OculusAbyssRewardDaily, int OzmaDaily, int OzmaWeekly, int PreyDaily, int PreyWeekly, int ExileDaily, int ExileWeekly, int ExileBossRewardWeekly, int BlackCrowWeekly, int BlackCrowRewardWeekly, int BlackCrowFinalDaily, int BlackCrowDaily522, int BlackCrowDaily523, int BlackCrowDaily524, int BlackCrowDaily525, int BlackCrowDaily = 0);
+    public sealed record DungeonCounts(int OculusDaily, int OculusWeekly, int OculusRewardWeekly, int FiendDaily, int FiendWeekly, int OculusAbyssRewardDaily, int OzmaDaily, int OzmaWeekly, int PreyDaily, int PreyWeekly, int ExileDaily, int ExileWeekly, int ExileBossRewardWeekly, int BlackCrowWeekly, int BlackCrowRewardWeekly, int BlackCrowFinalDaily, int BlackCrowDaily522, int BlackCrowDaily523, int BlackCrowDaily524, int BlackCrowDaily525, int BlackCrowDaily = 0, int SiroccoRaidDaily = 0, int SiroccoRaidWeekly = 0, int CosmoFiendDaily = 0, int CosmoFiendWeekly = 0);
 
     public static string DungeonCountsDay(DateTimeOffset now) => FatigueDay(now);
 
@@ -108,20 +108,24 @@ public sealed partial class CharStore
         int blackCrowDaily523 = ReadCount(root, "blackcrow_daily_523");
         int blackCrowDaily524 = ReadCount(root, "blackcrow_daily_524");
         int blackCrowDaily525 = ReadCount(root, "blackcrow_daily_525");
+        int siroccoRaidDaily = ReadCount(root, "sirocco_raid_daily");
+        int siroccoRaidWeekly = ReadCount(root, "sirocco_raid_weekly");
+        int cosmoFiendDaily = ReadCount(root, "cosmofiend_daily");
+        int cosmoFiendWeekly = ReadCount(root, "cosmofiend_weekly");
         bool changed = false;
         if (!string.Equals(prevDay, day, StringComparison.Ordinal))
         {
-            oculusDaily = 0; oculusAbyssReward = 0; fiendDaily = 0; ozmaDaily = 0; preyDaily = 0; exileDaily = 0; blackCrowDaily = 0; blackCrowFinal = 0; blackCrowDaily522 = 0; blackCrowDaily523 = 0; blackCrowDaily524 = 0; blackCrowDaily525 = 0; changed = true;
+            oculusDaily = 0; oculusAbyssReward = 0; fiendDaily = 0; ozmaDaily = 0; preyDaily = 0; exileDaily = 0; blackCrowDaily = 0; blackCrowFinal = 0; blackCrowDaily522 = 0; blackCrowDaily523 = 0; blackCrowDaily524 = 0; blackCrowDaily525 = 0; siroccoRaidDaily = 0; cosmoFiendDaily = 0; changed = true;
         }
         if (!string.Equals(prevWeek, week, StringComparison.Ordinal))
         {
-            oculusWeekly = 0; oculusReward = 0; fiendWeekly = 0; ozmaWeekly = 0; exileWeekly = 0; exileBossReward = 0; blackCrowWeekly = 0; blackCrowReward = 0; changed = true;
+            oculusWeekly = 0; oculusReward = 0; fiendWeekly = 0; ozmaWeekly = 0; exileWeekly = 0; exileBossReward = 0; blackCrowWeekly = 0; blackCrowReward = 0; siroccoRaidWeekly = 0; cosmoFiendWeekly = 0; changed = true;
         }
         if (!string.Equals(prevPreyWeek, preyWeek, StringComparison.Ordinal))
         {
             preyWeekly = 0; changed = true;
         }
-        counts = new DungeonCounts(oculusDaily, oculusWeekly, oculusReward, fiendDaily, fiendWeekly, oculusAbyssReward, ozmaDaily, ozmaWeekly, preyDaily, preyWeekly, exileDaily, exileWeekly, exileBossReward, blackCrowWeekly, blackCrowReward, blackCrowFinal, blackCrowDaily522, blackCrowDaily523, blackCrowDaily524, blackCrowDaily525, blackCrowDaily);
+        counts = new DungeonCounts(oculusDaily, oculusWeekly, oculusReward, fiendDaily, fiendWeekly, oculusAbyssReward, ozmaDaily, ozmaWeekly, preyDaily, preyWeekly, exileDaily, exileWeekly, exileBossReward, blackCrowWeekly, blackCrowReward, blackCrowFinal, blackCrowDaily522, blackCrowDaily523, blackCrowDaily524, blackCrowDaily525, blackCrowDaily, siroccoRaidDaily, siroccoRaidWeekly, cosmoFiendDaily, cosmoFiendWeekly);
         if (!changed) return state;
         root["dungeon_counts_day"] = day;
         root["dungeon_counts_week"] = week;
@@ -147,6 +151,10 @@ public sealed partial class CharStore
         root["blackcrow_daily_523"] = blackCrowDaily523;
         root["blackcrow_daily_524"] = blackCrowDaily524;
         root["blackcrow_daily_525"] = blackCrowDaily525;
+        root["sirocco_raid_daily"] = siroccoRaidDaily;
+        root["sirocco_raid_weekly"] = siroccoRaidWeekly;
+        root["cosmofiend_daily"] = cosmoFiendDaily;
+        root["cosmofiend_weekly"] = cosmoFiendWeekly;
         return root.ToJsonString();
     }
 

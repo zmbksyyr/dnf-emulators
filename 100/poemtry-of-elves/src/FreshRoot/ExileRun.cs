@@ -22,23 +22,45 @@ namespace FreshRoot;
 // 帧延迟) 未查到, 暂用 5 秒, 明确标为 placeholder.
 public sealed class ExileRun
 {
-    public const ushort ModeSolo = 0;
-    public const ushort ModePartyA = 2;
-    public const ushort ModePartyB = 6;
+    public const ushort ModeNormal = 0;
+    public const ushort ModeGuide = 2;
+    public const ushort ModeSolo = 6;
     public const int DailyCap = 1;
     public const int WeeklyCap = 3;
     public const int WeeklyBossRewardCap = 2;
     public const int FatigueCost = 30;
     public const int PlaySeconds = 3600; // 60 分钟限时
-    public const int CountdownSeconds = 5; // PLACEHOLDER: S100 倒计时取自 start_count_down.ani, 未查到
+    public const int CountdownSeconds = 0; // 直接进入 Active 态, 选图界面立即可见且全部亮起
 
-    public const uint MapWilderness = 100000491u; // subtype 0
-    public const uint MapMountain = 100000492u; // subtype 0
-    public const uint MapChaosNight = 100000493u; // subtype 0
-    public const uint MapNemesis = 100000494u; // subtype 1
-    public const uint MapExtinction = 100000495u; // subtype 2
+    // Normal (mode 0, 2-4人)
+    public const uint MapWilderness = 100000377u; // subtype 0
+    public const uint MapMountain = 100000490u;   // subtype 0
+    public const uint MapChaosNight = 100000379u; // subtype 0
+    public const uint MapNemesis = 100000380u;    // subtype 1
+    public const uint MapExtinction = 100000381u; // subtype 2
 
-    public static bool IsExileDungeon(uint id) => id is >= 100000491u and <= 100000495u;
+    // Guide (mode 2, 1人)
+    public const uint GuideWilderness = 100000382u;
+    public const uint GuideMountain = 100000383u;
+    public const uint GuideChaosNight = 100000384u;
+    public const uint GuideNemesis = 100000385u;
+    public const uint GuideExtinction = 100000386u;
+
+    // Normal_1p / Solo (mode 6, 1人)
+    public const uint SoloWilderness = 100002664u;
+    public const uint SoloMountain = 100002665u;
+    public const uint SoloChaosNight = 100002666u;
+    public const uint SoloNemesis = 100002667u;
+    public const uint SoloExtinction = 100002668u;
+
+    public static bool IsExileDungeon(uint id) =>
+        id is MapWilderness or MapMountain or MapChaosNight or MapNemesis or MapExtinction
+           or (>= 100000382u and <= 100000386u)
+           or (>= 100002664u and <= 100002668u)
+           or (>= 100000491u and <= 100000495u);
+
+    public static bool IsFinalDungeon(uint id) =>
+        id is MapExtinction or GuideExtinction or SoloExtinction or 100000495u;
 
     // noti 1948 Phase: 0 Recruiting / 1 Countdown / 2 Active / 3 Completed / 4 NativeState4 / 5 Failed
     public const byte PhaseRecruiting = 0;
@@ -62,19 +84,23 @@ public sealed class ExileRun
 
     public ushort Mode { get; }
     public byte Phase { get; private set; }
+    public byte LastPublishedPhase { get; set; }
     public int Revision { get; private set; }
     public DateTimeOffset StartsAt { get; }
     public DateTimeOffset ExpiresAt { get; }
     public ExileMap[] Maps { get; private set; }
     public uint ActiveDungeon { get; set; }
     public Guid ActiveBattle { get; set; }
+    public uint NemesisDungeonId { get; }
+    public uint ExtinctionDungeonId { get; }
 
     public ExileRun(ushort mode, DateTimeOffset now)
     {
         Mode = mode;
-        Phase = PhaseCountdown;
+        Phase = PhaseActive;
+        LastPublishedPhase = PhaseActive;
         Revision = 1;
-        StartsAt = now.AddSeconds(CountdownSeconds);
+        StartsAt = now;
         ExpiresAt = StartsAt.AddSeconds(PlaySeconds);
         // 3 张 subtype-0 图的角色随机打乱, 恰好一个 Main / 一个 Passive / 一个 Active.
         var roles = new[] { RoleMain, RolePassive, RoleActive };
@@ -83,13 +109,21 @@ public sealed class ExileRun
             int j = Random.Shared.Next(i + 1);
             (roles[i], roles[j]) = (roles[j], roles[i]);
         }
+        var (w, m, c, n, e) = mode switch
+        {
+            ModeGuide => (GuideWilderness, GuideMountain, GuideChaosNight, GuideNemesis, GuideExtinction),
+            ModeSolo => (SoloWilderness, SoloMountain, SoloChaosNight, SoloNemesis, SoloExtinction),
+            _ => (MapWilderness, MapMountain, MapChaosNight, MapNemesis, MapExtinction),
+        };
+        NemesisDungeonId = n;
+        ExtinctionDungeonId = e;
         Maps = new[]
         {
-            new ExileMap(MapWilderness, 0, roles[0], StatusAvailable),
-            new ExileMap(MapMountain, 0, roles[1], StatusAvailable),
-            new ExileMap(MapChaosNight, 0, roles[2], StatusAvailable),
-            new ExileMap(MapNemesis, 1, RoleMain, StatusSealed),
-            new ExileMap(MapExtinction, 2, RoleMain, StatusSealed),
+            new ExileMap(w, 0, roles[0], StatusAvailable),
+            new ExileMap(m, 0, roles[1], StatusAvailable),
+            new ExileMap(c, 0, roles[2], StatusAvailable),
+            new ExileMap(n, 1, RoleMain, StatusSealed),
+            new ExileMap(e, 2, RoleMain, StatusSealed),
         };
     }
 
@@ -122,8 +156,9 @@ public sealed class ExileRun
     public bool CanEnterMap(uint dungeonId, DateTimeOffset now)
     {
         Advance(now);
+        if (Phase == PhaseCountdown) Phase = PhaseActive;
         if (Phase != PhaseActive) return false;
-        if (now < StartsAt || now >= ExpiresAt) return false;
+        if (now >= ExpiresAt) return false;
         if (ActiveDungeon != 0 && ActiveDungeon != dungeonId) return false;
         var map = FindMap(dungeonId);
         return map != null && map.Status == StatusAvailable;
@@ -132,23 +167,24 @@ public sealed class ExileRun
     public bool CanEnter(uint dungeonId, DateTimeOffset now)
     {
         Advance(now);
+        if (Phase == PhaseCountdown) Phase = PhaseActive;
         if (Phase != PhaseActive) return false;
-        if (now < StartsAt || now >= ExpiresAt) return false;
+        if (now >= ExpiresAt) return false;
         if (ActiveDungeon != 0) return false;
         var map = FindMap(dungeonId);
         return map != null && map.Status == StatusAvailable;
     }
 
-    // 标记一张图已清, 按解锁链推进. 返回 true 表示战役已完成 (清掉 495).
+    // 标记一张图已清, 按解锁链推进. 返回 true 表示战役已完成 (清掉最终图).
     public bool MarkCleared(uint dungeonId)
     {
         var map = FindMap(dungeonId);
         if (map == null || map.Status == StatusCleared) return Phase == PhaseCompleted;
         Maps = Maps.Select(m => m.DungeonId == dungeonId ? m with { Status = StatusCleared } : m).ToArray();
         if (map.Subtype == 0 && map.Role == RoleMain)
-            Maps = Maps.Select(m => m.DungeonId == MapNemesis ? m with { Status = StatusAvailable } : m).ToArray();
+            Maps = Maps.Select(m => m.DungeonId == NemesisDungeonId ? m with { Status = StatusAvailable } : m).ToArray();
         else if (map.Subtype == 1)
-            Maps = Maps.Select(m => m.DungeonId == MapExtinction ? m with { Status = StatusAvailable } : m).ToArray();
+            Maps = Maps.Select(m => m.DungeonId == ExtinctionDungeonId ? m with { Status = StatusAvailable } : m).ToArray();
         else if (map.Subtype == 2)
         {
             Phase = PhaseCompleted;

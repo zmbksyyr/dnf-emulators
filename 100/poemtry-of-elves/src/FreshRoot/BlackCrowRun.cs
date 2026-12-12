@@ -55,13 +55,67 @@ public sealed class BlackCrowRun
     public uint EntryDungeon { get; }
     public ushort Mode { get; }
     public DateTimeOffset StartedAt { get; }
+    public uint CoinLimit { get; }
+    public uint CoinsUsed { get; set; }
+    public uint RewardStage { get; set; }
+    public bool InvasionTriggered { get; set; }
+    public uint LastMapId { get; set; }
+    public System.Collections.Generic.HashSet<uint> EmpoweredMaps { get; } = new();
+    public System.Collections.Generic.Dictionary<uint, System.Collections.Generic.HashSet<uint>> SavedKills { get; } = new();
+
+    // 3 岔路暗黑骑士相遇（怪物强化）领主房间：周常 100000521 (4,0)/(8,0)/(13,0) 与单人 100002663 对应三房.
+    public static bool IsEmpowermentMap(uint mapId)
+        => mapId is 100001854u or 100001856u or 100001866u or 100003914u or 100003916u or 100003926u;
+
+    // 营救 APC 岔路房间（官网/PVF: 暗黑骑士闯入 8%）.
+    public static bool IsApcRescueMap(uint mapId)
+        => mapId is 100001857u or 100003917u;
+
+    // 3 岔路追随者相遇领主房间（官网/PVF: 暗黑骑士闯入按阶段 5% / 12% / 27%）.
+    public static bool IsInvasionCandidateMap(uint mapId)
+        => mapId is 100001859u or 100001861u or 100001868u or 100003919u or 100003921u or 100003928u;
+
+    public bool TryRecordEmpowerment(uint mapId)
+    {
+        if (IsEmpowermentMap(mapId))
+        {
+            if (!EmpoweredMaps.Add(mapId)) return false;
+            if (RewardStage < 3u) RewardStage++;
+            return true;
+        }
+        if (IsApcRescueMap(mapId))
+        {
+            if (!EmpoweredMaps.Add(mapId)) return false;
+            if (RewardStage < 3u && Random.Shared.Next(100) < 8)
+            {
+                RewardStage++;
+                InvasionTriggered = true;
+                return true;
+            }
+            return false;
+        }
+        if (IsInvasionCandidateMap(mapId))
+        {
+            if (!EmpoweredMaps.Add(mapId)) return false;
+            int chance = RewardStage == 0u ? 5 : RewardStage == 1u ? 12 : 27;
+            if (RewardStage < 3u && Random.Shared.Next(100) < chance)
+            {
+                RewardStage++;
+                InvasionTriggered = true;
+                return true;
+            }
+        }
+        return false;
+    }
 
     public BlackCrowRun(uint entryDungeon, ushort mode, DateTimeOffset now)
     {
         EntryDungeon = entryDungeon;
         Mode = mode;
         StartedAt = now;
+        CoinLimit = IsSoloDungeon(entryDungeon) ? 8u : 12u;
     }
 
+    public uint RemainingSeconds(DateTimeOffset now) => (uint)Math.Clamp(Math.Ceiling(3600.0 - (now - StartedAt).TotalSeconds), 0, 3600);
     public bool CanEnter(uint dungeonId) => dungeonId == EntryDungeon;
 }
