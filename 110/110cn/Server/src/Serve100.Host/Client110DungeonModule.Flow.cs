@@ -63,6 +63,8 @@ public static partial class Client110DungeonModule
             switch (packet.Opcode)
             {
                 case 15:
+                    if (await TryPrepareWeiyangSelectorAsync(packet, context, token) is { } reserved)
+                        return reserved;
                     command = new LocalDungeonSelectCommand(LocalDungeonPackets.ReadSelector(packet.Body))
                     {
                         DirectMoveReplaceActive = client110LegionFlow,

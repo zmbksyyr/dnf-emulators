@@ -49,6 +49,8 @@ public sealed class LocalPartyDungeonHost(LocalPartyWorld world,LocalPartyDungeo
             return null;
         }
         bool admission=packet.Opcode is 15 or 16&&(active||world.RequiresSharedAdmission(source.Session.Id));
+        if(admission&&packet.Opcode==15&&await Client110DungeonModule.TryPrepareWeiyangSelectorAsync(packet,source,token) is {} reserved)
+            return reserved;
         if(active&&packet.Opcode is 13 or 14&&coordinator.ForSession(source.Session.Id) is {} ordinary&&LocalOperationHopeAdmission.IsOrdinaryPartyRun(ordinary.Run))
         {
             uint form=packet.Opcode==13?LocalPartyPackets.ReadLeave(packet.Body):0;
