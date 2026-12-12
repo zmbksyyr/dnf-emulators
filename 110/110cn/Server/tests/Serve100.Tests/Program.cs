@@ -1051,6 +1051,9 @@ internal static class Program
                 // These cases each bootstrap and dispose two or three independent MySQL schemas.
                 if(test.Group=="FatigueItemMySql" && test.Name is FatigueItemTests.RollbackCase or FatigueItemTests.DailyUsesCase)
                     timeoutSeconds=360;
+                // Each Storm Wrath case provisions and disposes six isolated MySQL schemas.
+                if(test.Group=="LocalDungeonSettlementMySql" && test.Name is LocalDungeonSettlementTests.StormWrathReturnCase or LocalDungeonSettlementTests.StormWrathMenuCase)
+                    timeoutSeconds=600;
                 if(test.Name==DungeonDropIntegrationTests.LargeHistoryEntryCase)timeoutSeconds=330;
                 if(test.Name==MySqlSchemaLifecycleTests.DdlPrefixesCase)
                     timeoutSeconds=checked((int)MySqlSchemaLifecycleTests.DdlPrefixesDeadline.TotalSeconds+30);
