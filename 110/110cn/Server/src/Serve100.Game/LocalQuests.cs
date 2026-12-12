@@ -333,7 +333,7 @@ public static partial class LocalQuestsRules
         if(!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active))throw new InvalidDataException("Quest is not active");ValidateActive(q,active);
         if(q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster or LocalQuestKind.DuelTraining or LocalQuestKind.RaidPhaseClear)
         {uint packed=0;for(int i=0;i<active.Remaining.Length;i++)packed|=active.Remaining[i]<<(9*i);return packed;}
-        if(q.Kind==LocalQuestKind.UseItemAndMeetNpc)return active.Remaining[0]|(active.NpcMet?0u:1u<<9);
+        if(q.Kind==LocalQuestKind.UseItemAndMeetNpc)return active.Remaining[0]|(active.NpcMet||LocalCommunicatorRules.Client110UseOnly(q)?0u:1u<<9);
         if(q.Kind is LocalQuestKind.Seeking or LocalQuestKind.SeekAndMeetNpc)
         {
             var held=Held(assets);uint mask=0;var requirements=Requirements(q.Materials);
@@ -397,7 +397,7 @@ public static partial class LocalQuestsRules
         }
         if(q.Kind==LocalQuestKind.UseItemAndMeetNpc)
         {
-            if(!hasExplicitTrigger)throw new InvalidDataException("Communicator callback requires its explicit native trigger");
+            if(!hasExplicitTrigger&&!LocalCommunicatorRules.Client110UseOnly(q))throw new InvalidDataException("Communicator callback requires its explicit native trigger");
             return LocalCommunicatorRules.Trigger(c,assets,q,trigger,increment,towns);
         }
         if(q.Kind==LocalQuestKind.Cinematic&&q.DungeonCinematicTarget is not null)
@@ -627,8 +627,14 @@ public static partial class LocalQuestsRules
                  &&dungeonParent.Children.Contains(q.Id))))return;
         if(!(IsDungeonObjective(q)||q.Kind==LocalQuestKind.QuestClear)||!q.Materials.IsEmpty)
             throw new InvalidDataException("Only server-owned dungeon objectives without hand-in materials can be claimed in a dungeon");
+        // The two 110CN independent-class awakenings declare an award but no [job change quest].
+        // Their actual Northmyre mazes still carry distinct quest connection rows.
+        bool northmyreIndependentAwakening=q.Client110Verified&&q.AdvancementChain==0&&definition.Id==7123
+            &&q.Data.SequenceEqual([100008696])
+            &&(q.Id==3423&&q.AwakeningAward is {Job:9,Grow:0,Stage:1}
+                ||q.Id==3424&&q.AwakeningAward is {Job:10,Grow:0,Stage:1});
         if(q.AwakeningAward is {} awakening&&(q.Kind!=LocalQuestKind.ClearMap||awakening.Stage is not (1 or 2)
-            ||q.AdvancementChain!=awakening.Stage+1||!definition.QuestConnections.Contains(q.Id)))
+            ||q.AdvancementChain!=awakening.Stage+1&&!northmyreIndependentAwakening||!definition.QuestConnections.Contains(q.Id)))
             throw new InvalidDataException("Dungeon awakening requires its exact connected first or second awakening map quest");
         int stride=HuntStride(q);
         bool matches=q.Kind switch
@@ -1722,7 +1728,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 if(q.DungeonCinematicTarget is not null)
                     LocalQuestCinematic.RequireCompleted(selected,before,q,inDungeon?run:null,account,
                         claimed:selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0);
-                if(q.Kind==LocalQuestKind.UseItemAndMeetNpc)
+                bool previousCommunicatorClaim=q.Kind==LocalQuestKind.UseItemAndMeetNpc&&LocalCommunicatorRules.HasPreviousClaim(selected,before,q);
+                if(q.Kind==LocalQuestKind.UseItemAndMeetNpc&&!previousCommunicatorClaim)
                     LocalCommunicatorRules.RequireUsed(selected,before,q,selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0);
                 if(complete.Multiplier!=1||complete.Tail!=ushort.MaxValue
                     ||complete.Selection!=ushort.MaxValue&&q.SelectionRewardRows.IsEmpty)
@@ -1742,7 +1749,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     LocalQuestCompletionReceipt frozen;
                     try{frozen=JsonSerializer.Deserialize<LocalQuestCompletionReceipt>(prior.Result)??throw new InvalidDataException("Quest receipt result is missing");}
                     catch(JsonException ex){throw new InvalidDataException("Quest receipt result is invalid",ex);}
-                    if(frozen.QuestId!=id||frozen.ObjectiveHash!=q.Hash||frozen.Rewards.IsDefault
+                    if(frozen.QuestId!=id||frozen.ObjectiveHash!=q.Hash&&!previousCommunicatorClaim||frozen.Rewards.IsDefault
                         ||frozen.DailyDay!=receiptDay
                         ||inDungeon&&frozen.DungeonRunId!=Guid.Empty&&frozen.DungeonRunId!=run!.RunId)
                         throw new InvalidDataException("Quest receipt result differs from its frozen objective or dungeon run");

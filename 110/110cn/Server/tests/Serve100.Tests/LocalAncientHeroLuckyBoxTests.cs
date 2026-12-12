@@ -30,6 +30,7 @@ internal static class LocalAncientHeroLuckyBoxTests
         yield return("Lucky-box ten-open grade floor doubles only selected ordinary result with sequential gauge",Ten);
         yield return("Lucky-box frozen proof rejects changed rewards gauge source quantities and unrelated state",Proof);
         yield return("Danjin lucky-box activates contracts without temporary bag slots",DanjinContractsAtCapacity);
+        yield return("Danjin ten-open reports six in the requested slot even when another stack holds more",DanjinInsufficientSource);
     }
     private sealed class DanjinCatalog(LocalAncientHeroLuckyBoxDefinition definition):ILocalAncientHeroLuckyBoxCatalog
     {
@@ -52,6 +53,30 @@ internal static class LocalAncientHeroLuckyBoxTests
             LimitedRewards=[new(Template(DanjinPrizeId),1,100000,0)]
         };
         return new DanjinCatalog(definition);
+    }
+
+    private static Task DanjinInsufficientSource()
+    {
+        var (account, assets) = PlanningInputs();
+        var jar = assets.Items.Single();
+        var before = assets with
+        {
+            Items = [jar with { Slot = 92, Count = 6 }, jar with { InstanceId = Guid.NewGuid(), Slot = 93, Count = 1000 }]
+        };
+        var command = new LocalAncientHeroLuckyBoxOpenCommand(17, 1, 92, jar.Template.TemplateId, 0);
+        try
+        {
+            _ = LocalAncientHeroLuckyBoxRules.Plan(account, before, command, DanjinContractCatalog(),
+                new Towns(), DateTimeOffset.UtcNow, _ => throw new InvalidOperationException("Must reject before drawing"));
+            throw new InvalidOperationException("The request must debit from its source slot");
+        }
+        catch (InvalidDataException error)
+        {
+            Check.Equal("Lucky-box source quantity is below requested count", error.Message);
+        }
+        Check.Equal(6u, before.Items[0].Count);
+        Check.Equal(1000u, before.Items[1].Count);
+        return Task.CompletedTask;
     }
 
     private static Task DanjinContractsAtCapacity()

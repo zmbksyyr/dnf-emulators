@@ -10,6 +10,7 @@ internal static class PlayerTradeHostTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("PlayerTradeHostTests disconnect between lookup and reservation preserves the requester",RecipientLeavesDuringLookup);
+        yield return("110CN trade refuses an invitation when the target switches characters during reservation",SelectionDuringInvite);
         yield return("Player trade binds an accepted invitation by a single indexed session lookup",IndexedResponse);
         yield return("Weiyang trade real C19 quotation withdrawal cancellation rollback and complete preserve native cores",WeiyangTrade);
         yield return("Player trade invitation projects actors and preserves mode0 fallback",Invitation);
@@ -107,6 +108,25 @@ internal static class PlayerTradeHostTests
             Check.Equal(kind==2?1L:0L,f.Store.Participants["cloud:2"].Account.AssetRevision);
             if(kind==2){await f.Accept();await f.Move(f.Right,48,received.Slot,received.Template.TemplateId,1,4,0);Check.True(f.State(f.Right)!.Offers.IsEmpty);}
         }
+    }
+    private sealed record SwitchTrader : SessionCommand;
+    private static async Task SelectionDuringInvite()
+    {
+        await using var f=await Fixture.Create(client110:true);
+        var gate=LocalSessionProjectionGate.For(f.Right.Session);
+        await gate.WaitAsync();
+        var invite=f.Invite();
+        try
+        {
+            Check.True(!invite.IsCompleted);
+            await f.Right.Session.SubmitAsync(new SwitchTrader());
+        }
+        finally {gate.Release();}
+        await invite;
+        Check.True(f.State(f.Left) is not {Active:true} && f.State(f.Right) is not {Active:true});
+        Check.Equal((byte)0,f.Frames[f.Left.Session.Id].Single(p=>p.Class==1&&p.Opcode==10).Body[0]);
+        Check.Equal(0,f.Frames[f.Right.Session.Id].Count);
+        Check.Equal(0,f.Store.Commits);
     }
     private sealed record EnterPrivateRoom : SessionCommand;
     private static async Task PrivateRoomTrades()
@@ -548,6 +568,17 @@ internal static class PlayerTradeHostTests
     {
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
         {
+            if(command is SwitchTrader)
+            {
+                var current=context.Snapshot.Get<LocalAccountSnapshot>()!;
+                var replacement=current.Selected! with {Id=3,Name="Trader3",StorageSlot=1};
+                var next=current with {Selected=replacement,Characters=current.Characters.Add(replacement)};
+                var inventory=new LocalAssetsSnapshot(context.SessionId,next.Epoch,3,0,[]){Gold=10000};
+                store.Participants[next.Account]=new(next,inventory);
+                var channel=context.Snapshot.Get<LocalChannelState>()!;
+                return ValueTask.FromResult(new CommandEffect("Reselect",new LocalSocialOutcome("Reselect",
+                    [next,inventory,channel with {SelectionGeneration=channel.SelectionGeneration+1}])));
+            }
             if(command is EnterPrivateRoom)
             {
                 var current=context.Snapshot.Get<LocalAccountSnapshot>()!;

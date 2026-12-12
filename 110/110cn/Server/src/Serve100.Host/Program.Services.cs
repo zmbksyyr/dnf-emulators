@@ -245,6 +245,7 @@ public static partial class Program
             builder.Services.AddSingleton<ILocalCashAvatarCatalog>(sp=>sp.GetRequiredService<LocalCashAvatarCatalog>());
             builder.Services.AddSingleton(sp=>new LocalPvfItemTemplates(sp.GetRequiredService<PvfResourceProvider>()));
             builder.Services.AddSingleton<ILocalItemTemplates>(sp=>sp.GetRequiredService<LocalPvfItemTemplates>());
+            builder.Services.AddSingleton<LocalClient110WorkshopCatalog>();
             builder.Services.AddSingleton(sp=>new LocalCargoTransportCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<ILocalItemTemplates>(),sp.GetRequiredService<LocalCommerceCatalog>()));
             builder.Services.AddSingleton<ILocalCargoTransportCatalog>(sp=>sp.GetRequiredService<LocalCargoTransportCatalog>());
             builder.Services.AddSingleton(sp=>new LocalMileageResources(sp.GetRequiredService<PvfResourceProvider>()));
@@ -585,9 +586,10 @@ public static partial class Program
                 rewardCatalog:sp.GetRequiredService<ILocalBlackExileRewardCatalog>()));
             builder.Services.AddSingleton<LocalBlackExileModule>();
         }
-        builder.Services.AddSingleton(sp=>new TcpServer(options,RouteRegistry.Foundation(gameplay.LocalAccountEnabled
+        builder.Services.AddSingleton(sp=>RouteRegistry.Foundation(gameplay.LocalAccountEnabled
                 ? GameplayRoutes.Create(sp,gameplay.ClientDelegatedCombatEnabled,gameplay.RaidLobbiesEnabled,client110Bridge:bridge110)
-                : CounterModule.Routes(testModules.CounterEnabled).Concat(AdjustmentModule.Routes(testModules.SharedBoundaryEnabled)),preserveEntryEvidence:!gameplay.LocalAccountEnabled),
+                : CounterModule.Routes(testModules.CounterEnabled).Concat(AdjustmentModule.Routes(testModules.SharedBoundaryEnabled)),preserveEntryEvidence:!gameplay.LocalAccountEnabled));
+        builder.Services.AddSingleton(sp=>new TcpServer(options,sp.GetRequiredService<RouteRegistry>(),
             sp.GetRequiredService<IDiagnosticSink>(),sp.GetRequiredService<ILogger<TcpServer>>(),gameplay.LocalAccountEnabled
                 ? ()=>sp.GetRequiredService<LocalGmOperatorService>().Register(new GameSession(options.SessionQueueCapacity,GameplayExecutor(sp,gameplay.ClientDelegatedCombatEnabled,gameplay.RaidLobbiesEnabled)))
                 : testModules.CounterEnabled

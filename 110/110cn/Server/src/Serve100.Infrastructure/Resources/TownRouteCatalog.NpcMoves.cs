@@ -64,6 +64,9 @@ internal sealed partial class TownRouteCatalog
                 var roleBlocks=Blocks(text,"role");
                 if(roleBlocks.Count!=1||BareTagCount(text,"role")!=1||BareTagCount(text,"/role")!=1)continue;
                 var tokens=Tokens(roleBlocks[0].Groups[1].Value);
+                // Dr Lee offers two different actions. Only the move-town action leads back to the hall.
+                if(isClient110&&id==400001093&&tokens is ["`[move town]`","400001092","`[enter town]`","400001114"])
+                    tokens=tokens[..2];
                 static bool IsTransferRole(string token,bool client110)
                     => token.Equals("`[move town]`",StringComparison.OrdinalIgnoreCase)
                     || (client110 && (token.Equals("`[enter town]`",StringComparison.OrdinalIgnoreCase)
@@ -140,7 +143,8 @@ internal sealed partial class TownRouteCatalog
                 // 110CN 活动城镇（如新春福气饺子馆 Town 127/0）在目标城镇放有静态 [enter town] NPC（如 500000036），
                 // 其配对 NPC（如 500000035）动态投放在赛丽亚房 (38,1)，静态 new_seria_room.map 并不包含该活动 NPC。
                 // 为该配对双向补建赛丽亚房 <-> 活动城镇的 NPC 路由，落点坐标仍由运行时 Position() 严格校验。
-                if(isClient110&&areas.ContainsKey(Home)&&areas.ContainsKey(row.Area)&&row.Area!=Home
+                if(isClient110&&row.Npc is not (400001092 or 400001093)
+                    &&areas.ContainsKey(Home)&&areas.ContainsKey(row.Area)&&row.Area!=Home
                     &&maps.Values.Any(m=>m.Npcs.Any(n=>n.Id==row.Npc)))
                 {
                     result.Add(new(Home,target,row.Npc,new LocalTownPoint(row.Area.Town,row.Area.Area,0,0,0)));

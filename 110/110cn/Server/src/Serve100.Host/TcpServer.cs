@@ -583,6 +583,7 @@ public sealed class TcpServer : IAsyncDisposable
                 or "LocalEquipmentDurabilityApplied"
                 or "Client110DiscardSkillMaterialConsumed" or "Client110DiscardEquipmentMaterialConsumed"
                 or "Client110DiscardSettlementIgnored" or "Client110DiscardReplayed"
+                or "Client110ReturnChnMissionAcknowledged"
                 or "LocalAncientHeroLuckyBoxOpened" or "LocalEntryOptionsSaved"
                 or "Client110AssetsMoved" or "Client110DungeonSpecialRewardCount"
                 or "LocalDungeonSelectorOpened" or "Client110DungeonSelectorOpened"
@@ -595,7 +596,7 @@ public sealed class TcpServer : IAsyncDisposable
                 return true;
             }
             if(outcome=="DispatchCompleted"
-                && op is 15 or 16 or 18 or 19 or 35 or 37 or 38 or 39 or 43 or 45 or 46 or 48 or 69 or 70 or 72 or 117 or 171 or 197 or 283 or 468 or 585 or 623 or 782 or 943 or 1122 or 1256 or 1314 or 1426 or 1561 or 1952 or 2039 or 2059 or 2159 or 2161
+                && op is 15 or 16 or 18 or 19 or 35 or 37 or 38 or 39 or 43 or 45 or 46 or 48 or 69 or 70 or 72 or 117 or 171 or 197 or 283 or 468 or 585 or 623 or 782 or 943 or 1122 or 1256 or 1314 or 1426 or 1561 or 1952 or 2039 or 2055 or 2059 or 2159 or 2161
                 && IsCleanDispatchDetail(detail))
             {
                 return true;
@@ -1296,8 +1297,10 @@ public sealed class TcpServer : IAsyncDisposable
                 bytes+=raw.Length;
                 if(bytes>_server._options.MaximumFrameBytes)throw new ProtocolException("Required projection exceeds its bounded batch byte capacity");
                 var correlation=new Correlation(Guid.NewGuid().ToString("N"),null,null,null,null);
-                // 广播帧在构造后只读共享，免去对每个同屏接收者逐一 Clone 的 GC 分配。
-                batch[index]=new(raw,correlation,state,guard,index==count-1?sent:null);
+                // Required broadcasts share immutable bytes. A projection caller may reuse its
+                // buffers as soon as enqueue returns, including frames before the final callback.
+                var queued=sent is null?raw:(byte[])raw.Clone();
+                batch[index]=new(queued,correlation,state,guard,index==count-1?sent:null);
             }
             if(!TryReserveOutboundBytes(bytes))
             {

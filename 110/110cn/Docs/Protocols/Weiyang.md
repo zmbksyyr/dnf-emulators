@@ -43,3 +43,5 @@ C26分解为list U8 / tool U16 / NPC U32 / count U8 / slots U16×count，长度8
 字段依据：Mode1的0374DD48调用033EDC30；033EEAFB读取既有U32，033EEE0F读取玉count，033EEE43/4C/69逐项读取槽/模板/16B，033EEE99→00BBD3A0绑定，033EEEB6/EC3通知重算。主角绑定在00BBD41F/422取真实list47对象，没有库存时不伪造玉。全部RVA复用下述同客户端哈希及.text快照SHA256 `DBF5826883B138768F3698A6823976DFAAEACEB620291527D7E391D602AA2EA1`，Capstone5.0.7核对有界原始字节；本次没有实时进程读取或新Ghidra结果。
 
 依据绑定DNF.exe SHA256 C1B772ACB7C4C5086A4AD64DA619DEA3547B73BFD2D06DB93A24367186DD0E8B、ImageBase0x140000000。关键读取/生成链包括038EE5B0、030D8D90、00398D70；祭坛延迟名单经00B7C070→03B55840→00C38560，仅八种模板被接收，实际生成保留原ActorKey。祭坛SET_STATE走UDP/P2P独立7B头及subop5，不能增加虚构Game C5路由。使用Capstone5.0.7与有地址映射的原始代码段交叉核对；配置REA入口不存在，未取得REA/Ghidra结果。静态分析及自动协议验证不代表客户端UI已验收。
+
+110CN 频道 69 在 126/2 收到四字节零体 C15 时，已确认到达且副本空闲，或同一角色的未央回城已提交但位置尚待确认，均只回现有成功 ACK15。原有 C35 位置确认、C1782 司南预览与入场事务继续负责准入；ACK15 不建立普通副本选择状态。

@@ -299,6 +299,12 @@ public static class GameplayRoutes
                 cargoTransportCatalog110 is null ? null : ids => cargoTransportCatalog110.Prepare(ids)),
             "Client110CargoTransport");
         builder.Wrap(RouteTableBuilder.GameKey(Client110CargoTransportPackets.Opcode), LocalSessionProjectionGate.Serialize);
+        if (services.GetService<LocalClient110WorkshopCatalog>() is { } workshop110)
+        {
+            builder.AddRangeUnique(Client110RecipeEnchantModule.Routes(workshop110), "Client110RecipeEnchant");
+            builder.Wrap(RouteTableBuilder.GameKey(Client110RecipeEnchantPackets.RecipeOpcode), LocalSessionProjectionGate.Serialize);
+            builder.Wrap(RouteTableBuilder.GameKey(Client110RecipeEnchantPackets.PortableEnchantOpcode), LocalSessionProjectionGate.Serialize);
+        }
         foreach (var kvp in Client110ConsumablesModule.BuildCommandHandlers(services))
             builder.AddUnique(RouteTableBuilder.GameKey(kvp.Key), kvp.Value, "Client110Consumables");
         if (services.GetService<LocalAuraEmblemMoveCatalog>() is { } auraEmblemMove110)

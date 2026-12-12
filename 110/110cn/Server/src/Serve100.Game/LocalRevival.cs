@@ -18,7 +18,10 @@ public sealed record LocalCoinRevivalCommand(ushort Target) : SessionCommand
     public string? SponsoredDeathInput { get; init; }
 }
 public sealed record LocalPhaseRevivalCommand(ushort Target) : SessionCommand;
-public sealed record LocalDungeonReturnCommand(bool Expired=false) : SessionCommand;
+public sealed record LocalDungeonReturnCommand(bool Expired=false) : SessionCommand
+{
+    public bool Client110Native {get;init;}
+}
 public sealed record LocalDungeonSelectionReturnCommand : SessionCommand;
 public sealed record LocalRestoreTownVitalsCommand : SessionCommand;
 public sealed record LocalDeathExpiryCommand(Guid Run,uint Cycle) : SessionCommand;

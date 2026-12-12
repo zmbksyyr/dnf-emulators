@@ -87,7 +87,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         _goldTable=LocalQuestGoldTable.Parse(parameters);
         // The full directory depends only on this provider's immutable resources.
         // Explicit subsets still read just their own rows and title rewards.
-        string cacheKey=resources.BudgetPolicy.IsClient110?"character-eligibility-siroco-phase-110v13":"character-eligibility-siroco-phase";
+        string cacheKey=resources.BudgetPolicy.IsClient110?"character-eligibility-siroco-phase-110v14":"character-eligibility-siroco-phase";
         var prepared=selected is null
             ?resources.Cached("quest-catalog",cacheKey,()=>new CachedRows(PrepareRows(index,null))).Value
             :PrepareRows(index,selected);
@@ -128,7 +128,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                 if(LocalQuestChildRangeResources.IsKnown(id))quest=LocalQuestChildRangeResources.Prepare(resources,quest);
                 if(quest.Kind==LocalQuestKind.UseItemAndMeetNpc)
                 {
-                    if(isClient110)
+                    if(isClient110&&!LocalCommunicatorRules.Client110UseOnly(quest))
                     {
                         try{quest=LocalCommunicatorResources.Prepare(resources,quest);}
                         catch(Exception ex) when(ex is InvalidDataException or FileNotFoundException){quest=quest with {Kind=LocalQuestKind.ClientAction};}
@@ -325,6 +325,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             "custom quest" when id is 11009 or 11015 or 11018=>LocalQuestKind.ExpertTutorial,
             "self disjoint item" when id==10021=>LocalQuestKind.ExpertTutorial,
             "look cinematic"=>LocalQuestKind.Cinematic,"question"=>LocalQuestKind.Question,"use item n meet npc"=>LocalQuestKind.UseItemAndMeetNpc,
+            "use item" when isClient110&&id==12122=>LocalQuestKind.UseItemAndMeetNpc,
             "custom multi condition" when LocalQuestDuelTraining.IsKnown(id)=>LocalQuestKind.DuelTraining,
             _ when isClient110&&IsClient110ActionType(type)=>LocalQuestKind.ClientAction,
             _=>throw new InvalidDataException("Quest objective has no migrated owner: "+type)};
@@ -354,7 +355,9 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                     throw new InvalidDataException("Training quest differs from the supported native chain");
                 break;
             case LocalQuestKind.UseItemAndMeetNpc:
-                if(isClient110)
+                if(isClient110&&id==12122&&type=="use item")
+                    LocalCommunicatorResources.Parse(id,grade,subtype,data,text,useOnly:true);
+                else if(isClient110)
                 {
                     try{LocalCommunicatorResources.Parse(id,grade,subtype,data,text);}
                     catch(InvalidDataException){kind=LocalQuestKind.ClientAction;}

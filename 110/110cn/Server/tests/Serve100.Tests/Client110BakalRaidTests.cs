@@ -2120,7 +2120,16 @@ public static partial class Client110BakalRaidTests
 
             ClearAllFrames();
             byte[] c35Move = new PacketWriter(7).U16(520).U16(225).U8(5).U16(100).Bytes();
+            // The first C35 after C2073 completes town recovery and reintroduces the actor.
+            Check.True(p1.Session.Snapshot.Get<LocalTownRecovery>()?.Current(p1.Session.Snapshot.Get<LocalAccountSnapshot>()!) == true);
             await DispatchAsync(p1, 35, c35Move, 53);
+            Check.True(framesBySession[p2.Session.Id].Any(f => f.Class == 0 && f.Opcode == LocalEntryPackets.RosterOpcode),
+                "Same raid member must see the returning actor");
+            Check.True(framesBySession[p2.Session.Id].Any(f => f.Class == 0 && f.Opcode == 23),
+                "Returning camp member must be projected to same raid");
+            Check.Equal(0, framesBySession[raidBLead.Session.Id].Count);
+            ClearAllFrames();
+            await DispatchAsync(p1, 35, new PacketWriter(7).U16(524).U16(225).U8(5).U16(100).Bytes(), 55);
             Check.True(framesBySession[p2.Session.Id].Any(f => f.Class == 0 && f.Opcode == LocalEntryPackets.PositionOpcode), "Same raid member in camp must see movement");
             Check.Equal(0, framesBySession[raidBLead.Session.Id].Count);
 
