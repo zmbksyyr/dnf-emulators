@@ -5,7 +5,7 @@ public static class EquipmentCraftCatalog {
  public static readonly Lazy<Config> Data=new(()=>{using var f=typeof(EquipmentCraftCatalog).Assembly.GetManifestResourceStream("FreshRoot.equipment-craft.json.gz")!;using var z=new GZipStream(f,CompressionMode.Decompress);return JsonSerializer.Deserialize<Config>(z)!;});
 }
 public sealed partial class CharStore {
- public sealed record CraftState(long Item,int Type=0,int Value=0,int Upgrade=0,uint Quality=0,string Myth="");
+ public sealed record CraftState(long Item,int Type=0,int Value=0,int Upgrade=0,uint Quality=0,string Myth="",string Gems="",uint[] Emblems=null);
  public static Dictionary<int,CraftState> GetCraftState(CharRow row){if(row==null)return new();return JsonNode.Parse(row.StateJson)?["equipment_craft"]?.Deserialize<Dictionary<int,CraftState>>()??new();}
  private static string WithCraftState(string state,Dictionary<int,CraftState> values){var root=JsonNode.Parse(state)!.AsObject();root["equipment_craft"]=JsonSerializer.SerializeToNode(values);return root.ToJsonString();}
  private static string ForgetMissingCraft(string state,List<(int Slot,long ItemId,long Count)> inv){var row=new CharRow(0,"",0,"",1,0,state);var all=GetCraftState(row);foreach(var key in all.Keys.Where(k=>k<65536&&!inv.Any(i=>i.Slot==k&&i.ItemId==all[k].Item)).ToArray())all.Remove(key);return WithCraftState(state,all);}

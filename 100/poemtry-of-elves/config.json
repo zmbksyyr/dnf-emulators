@@ -1,7 +1,7 @@
 {
   "publicAddress": "127.0.0.1",
-  "channelPort": 17101,
-  "gamePort": 10119,
+  "channelPort": 7001,
+  "gamePort": 10019,
   "gmPort": 18081,
   "channelScriptPath": "channel_info.etc",
   "database": {
