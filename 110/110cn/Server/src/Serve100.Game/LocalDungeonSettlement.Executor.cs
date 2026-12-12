@@ -491,7 +491,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     status=replay?LocalDungeonSettlementStatus.ResultReplay:LocalDungeonSettlementStatus.Completed;
                     bool immediateCompletion=!replay&&result.FreeCardReward is null&&result.CompletionReward is not null;
                     bool noCardSpecial=run.Definition.Abaddon||run.Definition.Id==LocalDungeonCombatRules.ArbitratorDungeonId;
-                    state=state with {ResultSent=true,EmptyCardRevealed=state.EmptyCardRevealed||noCardSpecial||immediateCompletion
+                    state=state with {ResultSent=true,PlayResultReported=true,EmptyCardRevealed=state.EmptyCardRevealed||noCardSpecial||immediateCompletion
                         || (result.OculusReward is null||replay)&&LocalDungeonSettlementRules.HasFreeCardClaim(assets,run,result)};
                 }
                 else
@@ -559,6 +559,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 }
                 return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(status,account,run,state,assets,result,true)
                     {ConfirmationActor=confirmation?.Actor??0,Oculus=input.Oculus is not null&&party?.Phase==LocalOculusPhase.Cleared?party:null,
+                        RepeatedPlayResult=status==LocalDungeonSettlementStatus.ResultReplay
+                            &&old is {PlayResultReported:true}&&old.Current(account,run),
                         Rechallenge=status is LocalDungeonSettlementStatus.Completed or LocalDungeonSettlementStatus.ResultReplay
                             ?LocalDungeonSettlementRules.Rechallenge(account.Selected!,assets,run.Definition,_time.GetUtcNow()):null,
                         PendingConfirmation=confirmation is not null && pending is {Confirmations.IsDefaultOrEmpty:false}?LocalDungeonPendingConfirmationState.Empty:null});

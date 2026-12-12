@@ -21,6 +21,8 @@ public sealed record LocalDungeonSettlementState(Guid Owner,long Epoch,ushort Ch
     public long? FreeCardOpenedAt {get;init;}
     public bool FreeCardTimeoutBlocked {get;init;}
     public bool CardSkipReported {get;init;}
+    // Entry recovery can set ResultSent from a durable receipt before this session receives C46.
+    [JsonIgnore] internal bool PlayResultReported {get;init;}
     public bool Current(LocalAccountSnapshot account,LocalDungeonState run)=>Owner==account.OwnerGuid && Epoch==account.Epoch
         && CharacterId==account.Selected?.Id && RunId==run.RunId && run.Current(account);
     public bool Exited(LocalAccountSnapshot account,LocalDungeonState run)=>Owner==account.OwnerGuid && Epoch==account.Epoch
@@ -142,6 +144,7 @@ public sealed record LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus 
     LocalDungeonSettlementReceiptResult? Receipt=null,bool Apply=false,string? Reason=null) : IModuleOutcome
 {
     public byte NoResultRankPoint {get;init;}
+    [JsonIgnore] public bool RepeatedPlayResult {get;init;}
     public LocalDungeonRechallengeStatus? Rechallenge {get;init;}
     public ushort? MenuFatigue { get; init; }
     public bool HopeMissionClaimed {get;init;}
