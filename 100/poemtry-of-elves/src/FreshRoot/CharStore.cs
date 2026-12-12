@@ -1616,6 +1616,7 @@ public sealed partial class CharStore
 
 	public static int WornSlotForEquipment(long itemId)
 	{
+        if (MedalDaphne.Data.Value.Flags.ContainsKey(itemId)) return 32;
         if (GiftCatalog.IsTitle(itemId)) return 17;
 		switch (itemId)
 		{
@@ -1868,6 +1869,7 @@ public sealed partial class CharStore
 		{
 			return (Row: null, Slot: -1, NewCount: 0L, IsNew: false);
 		}
+		if(MedalDaphne.Dedicated(itemId))return AddMedal(charRow,itemId,count);
 		List<(int Slot, long ItemId, long Count)> items = GetInventory(charRow);        if(itemId==1&&count>0){long total=checked(items.Where(i=>i.ItemId==1).Sum(i=>i.Count)+count);if(total>int.MaxValue)return(null,-1,0,false);items.RemoveAll(i=>i.ItemId==1);items.Add((1,1,total));var saved=CommitCharacterState(charRow,WithInventory(charRow.StateJson,items));return(saved,saved==null?-1:1,total,false);}
 		int num = items.FindIndex(((int Slot, long ItemId, long Count) i) => i.ItemId == itemId);
 		int num2;

@@ -1176,7 +1176,8 @@ public sealed partial class GameServer
 		if(srcList==12||dstList==12){await HandleAccountCargoMoveAsync(stream,s,srcList,srcSlot,dstList,num3,num2,num);return;}
         if(srcList==2||dstList==2){await HandlePersonalCargoMoveAsync(stream,s,srcList,srcSlot,dstList,num3,num2,num);return;}
         MoveOutcome outcome;
-		if(srcList==7 || dstList==7)
+        if(srcList==38||dstList==38){outcome=MoveMedalItemspace(s,srcList,srcSlot,dstList,num3,num2);}
+        else if(srcList==7 || dstList==7)
         { outcome=MovePet(s,srcList,srcSlot,dstList,num3,num2); }
         else if (srcList == 1 || dstList == 1)
 		{
@@ -1211,6 +1212,7 @@ public sealed partial class GameServer
 			}
 		}
 		await SendAsync(stream, s, 1, 19, Packets.MoveItemspaceAck(srcListOrig, srcSlotOrig, outcome.MoveValue, dstListOrig, outcome.DstSlot), "ack-op19-move");
+        if(srcListOrig==38||dstListOrig==38)await SendAsync(stream,s,0,13,MedalInventory(s.Selected),"medal-move-bag13");
         if(srcList==7 || dstList==7){await SendPetsAsync(stream,s);
         await SendJadesAsync(stream,s);if(s.Phase=="Town"){await SendAsync(stream,s,0,2,UserInfo637For(s,2),"pet-scene");await SendAsync(stream,s,0,2,TownUserInfo549For(s),"pet-actor");}}
 		if (outcome.MainBagChanged && (object)s.Selected != null)
@@ -1708,6 +1710,7 @@ public sealed partial class GameServer
 
 	private async Task TownBurstAsync(Stream stream, GameSession s)
 	{
+        if(s.Selected!=null)ApplyTicketRow(s,_store.MigrateMedals(s.Selected));
 		byte[] array = Packets.UserArea((uint)(s.Selected?.Id ?? 0), s.Town, s.Area, s.X, s.Y, s.Dir);
 		_log.Write($"DIAG op23-layout id={s.Selected?.Id} town={s.Town} area={s.Area} x={s.X} y={s.Y} bytes={BitConverter.ToString(array)}");
 		await SendAsync(stream, s, 0, 23, array, "town-area23");
@@ -1752,7 +1755,7 @@ public sealed partial class GameServer
         await SendPetsAsync(stream,s);
 		// Pet bag has already been restored above.
 		await SendAsync(stream, s, 0, 13, Packets.ItemContainer13(31u), "town-item13-c31");
-		await SendAsync(stream, s, 0, 13, Packets.ItemContainer13(38u), "town-item13-c38");
+		await SendAsync(stream, s, 0, 13, MedalInventory(s.Selected), "town-item13-c38");
 		await SendAsync(stream, s, 0, 13, TalismanInventory(s.Selected), "town-item13-c46");
 		if (s.Selected != null)
 		{
@@ -1833,6 +1836,9 @@ public sealed partial class GameServer
 		if(op>=650&&op<=662){await HandleAntonOpAsync(stream,s,op,body);return;}
 		switch (op)
 		{
+        case 21: await HandleDaphneBuyAsync(stream,s,body);break;
+        case 817: case 826: await HandleMedalGemAsync(stream,s,op,body);break;
+        case 880: case 881: case 889: case 890: await HandleEquipmentEmblemAsync(stream,s,op,body);break;
         case 81: case 1538: case 1733: case 1826: await HandleAdjustmentAsync(stream,s,op,body);break;
         case 1767:await HandleBattlePassMissionAsync(stream,s,body);break;
         case 1768:await HandleBattlePassRewardAsync(stream,s,body);break;
@@ -3022,7 +3028,7 @@ public sealed partial class GameServer
 			_log.Write($"DIAG dungeon-item13-main id={s.Selected?.Id} count={2 + dungeonInv.Count} gold={sid} extraSlots={noti} (no equip rows, equipped stays in op2)");
 			await SendAsync(stream, s, 0, 13, Packets.ItemContainer13(7u), "dungeon-item13-c7");
 			await SendAsync(stream, s, 0, 13, Packets.ItemContainer13(31u), "dungeon-item13-c31");
-			await SendAsync(stream, s, 0, 13, Packets.ItemContainer13(38u), "dungeon-item13-c38");
+			await SendAsync(stream, s, 0, 13, MedalInventory(s.Selected), "dungeon-item13-c38");
 			await SendAsync(stream, s, 0, 13, TalismanInventory(s.Selected), "dungeon-item13-c46");
             foreach(var wt in CharStore.GetWornTalismans(s.Selected))await SendAsync(stream,s,0,14,TalismanWorn14(wt),"dungeon-talisman-worn14");
 			await SendAsync(stream, s, 0, 13, Packets.ItemContainer13(48u), "dungeon-item13-c48");

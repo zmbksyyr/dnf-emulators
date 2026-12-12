@@ -1,4 +1,4 @@
-using System;using System.IO;using System.Collections.Generic;using System.Linq;using System.Threading.Tasks;
+﻿using System;using System.IO;using System.Collections.Generic;using System.Linq;using System.Threading.Tasks;
 namespace FreshRoot;
 public sealed partial class GameServer {
  private static byte[] TalismanRow(CharStore.TalismanItem item){var row=new byte[153];BitConverter.GetBytes((ushort)item.Slot).CopyTo(row,0);BitConverter.GetBytes(item.Item).CopyTo(row,2);BitConverter.GetBytes(CharStore.IsTalisman(item.Item)?999999998u:1u).CopyTo(row,6);if(item.Sockets!=null)item.Sockets.AsSpan(0,Math.Min(item.Sockets.Length,5)).CopyTo(row.AsSpan(114));return row;}
@@ -31,7 +31,7 @@ public sealed partial class GameServer {
    int rowLen;
    if(actorSlot<=11)rowLen=123;
    else if(actorSlot==26||actorSlot==33)rowLen=119;
-   else{int n=packet[offset+38];rowLen=115+(n>0?3*n+2:0);}
+   else{int extra=packet[offset+35]*4;int n=packet[offset+38+extra];rowLen=115+extra+(n>0?3*n+2:0);}
    offset+=rowLen;
   }
   if(offset+5>packet.Length)return packet;
