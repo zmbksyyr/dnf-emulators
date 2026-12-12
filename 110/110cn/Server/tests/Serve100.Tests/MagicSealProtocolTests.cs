@@ -42,6 +42,15 @@ internal static class MagicSealProtocolTests
         // Cargo2 header is five bytes, followed by the independent 153-byte row and a trailing zero.
         Check.Bytes(inventory.AsSpan(0x47,16).ToArray(),cargo.AsSpan(5+0x47,16).ToArray());
         Check.True(!LocalItemRules.OrdinaryNew(row));
+        string reinforcedHash=new('B',64);
+        var reinforcedRaw=new byte[119];reinforcedRaw[10]=3;
+        var reinforced=new LocalItemAsset(Guid.NewGuid(),new(20,LocalItemKind.Equipment,9,64,21,1,0,1,ushort.MaxValue,reinforcedHash){WornSlotIsNative=true},1,0,9,
+            new LocalItemAttributes(1,0){Reinforcement=3},reinforcedRaw.ToImmutableArray(),[]);
+        Check.True(LocalItemRules.MagicSealSource(reinforced));
+        Check.True(!LocalItemRules.OrdinaryNew(reinforced));
+        Check.True(!LocalItemRules.MagicSealSource(reinforced with {Attributes=reinforced.Attributes with {Reinforcement=1}}));
+        LocalMagicSealRules.ValidateState(reinforced with {Attributes=reinforced.Attributes with {
+            MagicSeal=new(new(15,20,25),null,null,77,80,reinforcedHash)}});
         return Task.CompletedTask;
     }
 }

@@ -86,7 +86,7 @@ public static class LocalMagicSealRules
     private static void RequireSource(LocalItemAsset row)
     {
         if(row.Location!=0 || row.Template.Kind==LocalItemKind.Stackable || row.Count!=1 || row.InstanceId==Guid.Empty
-            || row.Attributes.MagicSeal is not null || !LocalItemRules.OrdinaryNew(row))
+            || row.Attributes.MagicSeal is not null || !LocalItemRules.MagicSealSource(row))
             throw new InvalidDataException("Magic-seal removal requires an unmodified unlocked sealed equipment instance");
     }
     public static void ValidateState(LocalItemAsset row)
@@ -96,7 +96,7 @@ public static class LocalMagicSealRules
         if(state.First is null || state.Third is not null && state.Second is null || state.PolicyVersion!=1 || state.GoldCost==0
             || state.ResourceHash!=row.Template.ResourceHash || options.Any(o=>o.Id==0 || o.FirstRatio>100 || o.SecondRatio>100)
             || options.Select(o=>o.Id).Distinct().Count()!=options.Length || row.Template.Kind==LocalItemKind.Stackable
-            || !LocalItemRules.OrdinaryNew(row with {Attributes=row.Attributes with {MagicSeal=null}}))
+            || !LocalItemRules.MagicSealSource(row with {Attributes=row.Attributes with {MagicSeal=null}}))
             throw new InvalidDataException("Saved magic-seal state is invalid or conflicts with opaque equipment fields");
     }
     // The sole frozen-asset exception: one original bag UID, one typed first unseal, exact debit, no other mutation.
