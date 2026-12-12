@@ -10,8 +10,15 @@ public static class QuestCatalog
     private sealed record Quest(uint Id,int Min,int Max,string Job,string Grade,uint[] Previous,uint[] Excluded,int Grow=-1,int Stage=-1,int Chain=0,int[][] Targets=null,int[][] NonTargets=null);
     private static readonly string[] Jobs={"swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter","at mage","demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"};
     private static readonly Lazy<Quest[]> Quests=new(()=>{
-        var asm=typeof(QuestCatalog).Assembly;using var input=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("quest-catalog.json")))!;
-        return JsonSerializer.Deserialize<Quest[]>(input)!;
+        var asm=typeof(QuestCatalog).Assembly;using var input=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith(".quest-catalog.json")||n=="quest-catalog.json"))!;
+        var main=JsonSerializer.Deserialize<Quest[]>(input)!;
+        // DIAG blade-song-quests: 合并刃影专属任务目录（blade-quest-catalog.json，
+        // 12450-12461 剧情链 + 12443-12446 指引；12486-12497 无原文不进目录）。
+        // 主目录已有的 ID 以主目录为准，不覆盖。
+        var known=main.Select(q=>q.Id).ToHashSet();
+        var blade=BladeSongRestrictions.QuestEntries.Where(e=>!known.Contains(e.Id))
+            .Select(e=>new Quest(e.Id,e.Min,e.Max,e.Job,e.Grade,e.Previous,Array.Empty<uint>(),e.Grow,-1,0,Array.Empty<int[]>(),Array.Empty<int[]>()));
+        return main.Concat(blade).ToArray();
     });
 
     // Main-story quests that carry a cinematic (PVF cinematic.lst,
@@ -74,6 +81,10 @@ public static class QuestCatalog
     }
     public static bool CharacterEligible(CharRow row,uint id)
     {
+        // DIAG blade-song-quests: 专属任务只有活动角色可接；12486-12497 无 PVF 原文，
+        // 条件没查到，一律不可接（不猜等级/前置）。
+        if(BladeSongRestrictions.IsUnmappedBladeQuest(id))return false;
+        if(BladeSongRestrictions.IsBladeQuest(id)&&!BladeSongRestrictions.IsBladeSongChar(row))return false;
         var q=Quests.Value.FirstOrDefault(q=>q.Id==id);
         return q==null || CharacterEligible(row,q);
     }
@@ -96,7 +107,9 @@ public static class QuestCatalog
     public static IReadOnlyList<uint> Available(CharRow row)
     {
         var complete=EffectiveCompleted(row).ToHashSet();var accepted=CharStore.GetAcceptedQuests(row).ToHashSet();
-        return Quests.Value.Where(q=>!complete.Contains(q.Id)&&FactionQuests.Visible(row,q.Id)&&CharacterEligible(row,q)&&(accepted.Contains(q.Id)||
+        // DIAG blade-song-quests: 限制中的活动角色可接列表只剩 etc [acceptable quest list]；
+        // 非活动角色看不到专属任务。活动结束的转换在角色列表阶段已落标记，这里不用再判结束。
+        return Quests.Value.Where(q=>!complete.Contains(q.Id)&&BladeSongRestrictions.CanAcceptQuest(row,q.Id)&&FactionQuests.Visible(row,q.Id)&&CharacterEligible(row,q)&&(accepted.Contains(q.Id)||
             row.Level>=q.Min&&row.Level<=q.Max&&q.Grade!="`[invisible]`"&&q.Grade!="`[system]`"
             &&(q.Id==8935?true:q.Id==12312?complete.Contains(12311u)||complete.Contains(12323u):q.Id==12392?complete.Contains(12391u)||complete.Contains(12401u):q.Id==12418?complete.Contains(12417u)||complete.Contains(12427u):q.Id==12420?complete.Contains(12419u)||complete.Contains(12428u):q.Previous.All(complete.Contains))&&!q.Excluded.Any(complete.Contains)))
             .Select(q=>q.Id).Distinct().Order().ToArray();

@@ -16,9 +16,16 @@ public sealed class ActivityControl
     public ActivityControl(string stateDir)
     {
         _path = Path.Combine(stateDir, "activities.json");
+        // 刃影之歌 2107：PVF songofbladespeceventscript.evt 的 [control panel]
+        // 原文 `event_2107_song_of_blade` 给出的编号候选，命名规律未逐一核对完、
+        // 未实测证实（protocol/FINDINGS.md §1）。默认关，用户审核后才开。
+        // 注意：activities.json 一旦已存在，本默认表不生效——部署时必须走 GM
+        // events-update 把 2107 写进线上 activities.json（或停服改文件），
+        // 并同时打开 MasterEnabled，单改这里客户端看不到入口。
+        // 368/851 是升级加速作战（用户定：先不要开），本改动不碰它们。
         _state = File.Exists(_path)
             ? JsonSerializer.Deserialize<Snapshot>(File.ReadAllText(_path)) ?? throw new InvalidDataException("活动设置为空")
-            : new Snapshot(0, false, new[]{new Entry(368,"升级加速作战",true),new Entry(389,"与土罐携手·阿拉德流浪之旅",false),new Entry(427,"奇迹缝纫机",false),new Entry(601,"像素勇士大创造",false),new Entry(615,"土罐的特别袖珍罐商店",false),new Entry(851,"升级加速作战·任务奖励",true),new Entry(2208,"累计签到",false),new Entry(2347,"在线福利",false),new Entry(2365,"骑士大竞猜",false),new Entry(2370,"赛丽亚的花篮",false),new Entry(2483,"DNF优享礼遇特权·主入口",true),new Entry(2484,"DNF优享礼遇特权",true),new Entry(2520,"阿拉德探险记",false),new Entry(2535,"云上长安战未央",true),new Entry(2552,"冥域时空",true),new Entry(2557,"飞空艇传说",false),new Entry(2615,"每周任务",false),new Entry(2636,"土罐的笔记本",false),new Entry(4171,"命运抉择Ⅱ：混沌的余响",false),new Entry(4180,"精灵战歌",false),new Entry(4181,"精灵宝戒",false),new Entry(4182,"精灵传说·世界树",false),new Entry(4188,"精灵之森大冒险",false)}.ToArray());
+            : new Snapshot(0, false, new[]{new Entry(368,"升级加速作战",true),new Entry(389,"与土罐携手·阿拉德流浪之旅",false),new Entry(427,"奇迹缝纫机",false),new Entry(601,"像素勇士大创造",false),new Entry(615,"土罐的特别袖珍罐商店",false),new Entry(851,"升级加速作战·任务奖励",true),new Entry(2107,"刃影之歌",false),new Entry(2208,"累计签到",false),new Entry(2347,"在线福利",false),new Entry(2365,"骑士大竞猜",false),new Entry(2370,"赛丽亚的花篮",false),new Entry(2483,"DNF优享礼遇特权·主入口",true),new Entry(2484,"DNF优享礼遇特权",true),new Entry(2520,"阿拉德探险记",false),new Entry(2535,"云上长安战未央",true),new Entry(2552,"冥域时空",true),new Entry(2557,"飞空艇传说",false),new Entry(2615,"每周任务",false),new Entry(2636,"土罐的笔记本",false),new Entry(4171,"命运抉择Ⅱ：混沌的余响",false),new Entry(4180,"精灵战歌",false),new Entry(4181,"精灵宝戒",false),new Entry(4182,"精灵传说·世界树",false),new Entry(4188,"精灵之森大冒险",false)}.ToArray());
         Validate(_state.Events);
         if(_state.Revision<0) throw new InvalidDataException("活动版本号无效");
     }

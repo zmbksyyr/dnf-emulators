@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.IO;
@@ -19,6 +19,8 @@ public sealed partial class GameServer
     {
         await _partyGate.WaitAsync();try{
         if(!IsPartyInvitePayload(body)||!CurrentPlayer(from)||!_online.TryGetValue(BitConverter.ToUInt16(body,0),out var to)||!CurrentPlayer(to)||from==to||!SharesTown(from,to)||from.Town==38&&from.Area==1)return;
+        // DIAG blade-song-party: Lv100前活动角色不能组队（etc [system constraints] [party]），邀请/申请双方都挡。
+        if(BladeSongRestricted(from)||BladeSongRestricted(to)){_log.Write($"DIAG blade-song-party-rejected invite from={from.Selected.Id} to={to.Selected.Id}");return;}
         bool application=from.PartyId==0&&to.PartyId!=0;
         if(application){var head=_parties.Members(to.PartyId).FirstOrDefault();if(!_online.TryGetValue((int)head.Item2,out var leader)||!CurrentPlayer(leader)||leader.PartyId!=to.PartyId||!SharesTown(from,leader))return;to=leader;}
         else if(to.PartyId!=0)return;
@@ -38,6 +40,8 @@ public sealed partial class GameServer
         await _partyGate.WaitAsync();try{
         if(body.Length!=7||body[2]!=0||BitConverter.ToUInt32(body,3)>255||!CurrentPlayer(to)||!_invitations.TryGetValue(to.Selected.Id,out var invite)||invite.To!=to||invite.From.Selected?.Id!=BitConverter.ToUInt16(body,0))return;
         _invitations.Remove(to.Selected.Id);var from=invite.From;if(invite.Expires<=DateTime.UtcNow||!CurrentPlayer(from)||!SharesTown(from,to))return;
+        // DIAG blade-song-party: 接受组队时再挡一次限制中的活动角色。
+        if(BladeSongRestricted(from)||BladeSongRestricted(to)){_log.Write($"DIAG blade-song-party-rejected reply from={from.Selected.Id} to={to.Selected.Id}");return;}
         var leader=invite.Application?to:from;var applicant=invite.Application?from:to;
         if(applicant.PartyId!=0||leader.PartyId!=invite.PartyId||leader.Account==applicant.Account)return;
         uint choice=BitConverter.ToUInt32(body,3);
@@ -62,6 +66,8 @@ public sealed partial class GameServer
     }
     private async Task HandlePartyCreateAsync(Stream stream,GameSession s,byte[] body)
     {
+        // DIAG blade-song-party: 限制中的活动角色不能建队（含特殊频道建队路径）。
+        if(BladeSongRestricted(s)){_log.Write($"DIAG blade-song-party-rejected create char={s.Selected.Id}");await SendAsync(stream,s,1,12,Packets.Fail(20),"blade-song-party-create-rejected");return;}
         if(await HandleOculusCreateAsync(stream,s,body))return;
         // Native preset ordinary party; never reinterpret an untrusted U32 as a join permission.
         await _partyGate.WaitAsync();try{

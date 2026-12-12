@@ -362,9 +362,11 @@ public sealed partial class GameServer
 	private async Task SendRosterAsync(Stream stream, GameSession s)
 	{
 		s.Roster = _store.ListCharacters(s.Account);
+		// DIAG blade-song-convert: 满100/活动结束未满100的活动角色在名单阶段转正常（幂等）。
+		BladeSongConvertRoster(s);
 		await SendAsync(stream, s, 0, 2, Packets.Roster(s.Roster), "roster");
 		await SendAsync(stream, s, 0, 108, Wire.ZlibCompress(Activities.VisibilityPacket()), "roster-activities108", compressed: true);
-		await SendAsync(stream, s, 0, 1588, Convert.FromHexString("0000FFFFFFFF000000"), "roster-burst1588");
+		await SendAsync(stream, s, 0, 1588, BladeSongRosterBody(s), "roster-bladesong1588"); // 刃影之歌真实状态（活动关着时为旧未参加空包）
 		await SendAsync(stream, s, 0, 1631, Convert.FromHexString("FFFFFFFF0200000000000000"), "roster-burst1631");
 		string adventureGroup = s.AdventureGroup;
 		if (string.IsNullOrEmpty(adventureGroup) && s.Account != null)
@@ -1810,6 +1812,7 @@ public sealed partial class GameServer
 		s.Phase = "Town";
         s.TownAvatarRefreshPending = false;
         await PublishBattlePassAsync(stream,s);
+        await PublishBladeSongAsync(stream,s); // 刃影之歌进城 noti1589+2085（活动关着不发）
 	}
 
     public static bool CanRetryWisdom(GameSession s)=>s.Selected!=null&&s.Account==s.Selected.AccountId&&CharStore.GetFatigue(s.Selected)>0&&CharStore.GetInventory(s.Selected).Where(i=>i.ItemId==10312874).Sum(i=>i.Count)>=18;
@@ -1840,6 +1843,8 @@ public sealed partial class GameServer
         case 817: case 826: await HandleMedalGemAsync(stream,s,op,body);break;
         case 880: case 881: case 889: case 890: await HandleEquipmentEmblemAsync(stream,s,op,body);break;
         case 81: case 1538: case 1733: case 1826: await HandleAdjustmentAsync(stream,s,op,body);break;
+        case 680:await HandleBladeSongRewardAsync(stream,s,body);break; // 刃影之歌领奖
+        case 681:await HandleBladeSongRequestAsync(stream,s,body);break; // 刃影之歌指定角色/偏好/查询
         case 1767:await HandleBattlePassMissionAsync(stream,s,body);break;
         case 1768:await HandleBattlePassRewardAsync(stream,s,body);break;
         case 1772:await HandleBattlePassCommunityAsync(stream,s,body);break;
@@ -2172,7 +2177,11 @@ public sealed partial class GameServer
 				Wire.ReadU16(body, ref off2);
 				int num24 = (int)((body.Length >= off2 + 4) ? Wire.ReadU32(body, ref off2) : 0);
 				string name = ((num24 > 0 && off2 + num24 <= body.Length) ? Encoding.GetEncoding(54936).GetString(body, off2, num24) : "");
-				int? deletedId = (string.IsNullOrEmpty(name) ? ((int?)null) : _store.DeleteCharacterByName(s.Account, name));
+				// DIAG blade-song-delete: 活动期间活动角色禁删（CharStore 另有兜底）。
+				CharRow deleteTarget = string.IsNullOrEmpty(name) ? null : _store.ListCharacters(s.Account).FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.Ordinal));
+				bool bladeDeleteBlocked = deleteTarget != null && BladeSongRestrictions.IsRestricted(deleteTarget, BladeSongEventEnded());
+				if (bladeDeleteBlocked) _log.Write($"DIAG blade-song-delete-blocked op6 char={deleteTarget.Id} name={name} level={deleteTarget.Level}");
+				int? deletedId = (string.IsNullOrEmpty(name) || bladeDeleteBlocked ? ((int?)null) : _store.DeleteCharacterByName(s.Account, name));
 				if (!deletedId.HasValue)
 				{
 					await SendAsync(stream, s, 1, 6, Packets.Fail(20), "fail-delete");
@@ -2205,6 +2214,23 @@ public sealed partial class GameServer
             s.AuctionSearchRequest = null;
 			s.Selected = s.Roster[num32];
             s.TicketProjectionCharacter = 0;
+            // DIAG blade-song-channel: 选角先做满100/活动结束转换；仍限制中的活动角色
+            // 不能进特殊频道（etc [system constraints] [move special channel]）。
+            // 普通频道放行，专属城镇落点由核心线处理。
+            {
+                var (convertedRow, convertedChanged, _) = _store.BladeSongConvertIfNeeded(s.Selected, BladeSongEventEnded());
+                if (convertedChanged && convertedRow != null) { s.Selected = convertedRow; s.Roster[num32] = convertedRow; }
+                bool specialChannel = SpecialPartyKind(s) != 0 || IsAntonChannel(s)
+                    || IsSpecialChannel(s,109) || IsSpecialChannel(s,110) || IsSpecialChannel(s,113)
+                    || IsSpecialChannel(s,114) || IsSpecialChannel(s,115);
+                if (specialChannel && BladeSongRestricted(s))
+                {
+                    _log.Write($"DIAG blade-song-channel-rejected char={s.Selected.Id} level={s.Selected.Level} port={s.GamePort}");
+                    s.Selected = null;
+                    await SendAsync(stream, s, 1, 4, Packets.Fail(20), "blade-song-special-channel-rejected");
+                    break;
+                }
+            }
 			UnregisterOnline(s);
 			RegisterOnline(s);
 			if ((object)s.Selected != null && s.Account != null)
@@ -2649,6 +2675,14 @@ public sealed partial class GameServer
                 if(choice==null){await SendAsync(stream,s,1,31,Packets.Fail(7),"faction-choice-rejected31");break;}
                 ApplyTicketRow(s,choice);
             }
+            // DIAG blade-song-quests: 专属任务只有活动角色可接；限制中只能接 acceptable list；
+            // 12486-12497 无原文不可接。
+            if (s.Selected != null && !BladeSongRestrictions.CanAcceptQuest(s.Selected,noti,BladeSongEventEnded()))
+            {
+                _log.Write($"DIAG blade-song-quest-rejected char={s.Selected.Id} quest={noti} blade={BladeSongRestrictions.IsBladeSongChar(s.Selected)} restricted={BladeSongRestricted(s)}");
+                await SendAsync(stream,s,1,31,Packets.Fail(20),"blade-song-quest31-rejected");
+                break;
+            }
             if (s.Selected == null || (!PastQuests.CanAcceptKnownQuest(s.Selected,noti)||!QuestCatalog.CharacterEligible(s.Selected,noti)))
             {
                 await SendAsync(stream,s,1,31,Packets.Fail(20),"quest-accept31-ineligible");
@@ -2832,12 +2866,23 @@ public sealed partial class GameServer
             }
             else
             {
+                uint prevTown = s.Town, prevArea = s.Area; int prevX = s.X, prevY = s.Y;
                 int off12 = 0;
                 s.Town = Wire.ReadU32(body, ref off12);
                 s.Area = body[off12++];
                 s.X = Wire.ReadU16(body, ref off12);
                 s.Y = Wire.ReadU16(body, ref off12);
                 if (body.Length > off12) s.Dir = body[off12];
+                // DIAG blade-song-town: 限制中的活动角色城镇白名单接入点。
+                // 专属城镇 town id 在 PVF 没查到，blade-shop.json AllowedTowns 为空时不拦截、只记日志；
+                // 核心线定下城镇后填配置即生效，越界移动纠正回原城镇。
+                if (BladeSongRestricted(s) && !BladeSongRestrictions.TownAllowed(s.Town))
+                {
+                    _log.Write($"DIAG blade-song-town-rejected char={s.Selected.Id} target={s.Town}/{s.Area} keep={prevTown}/{prevArea}");
+                    s.Town = prevTown; s.Area = prevArea; s.X = prevX; s.Y = prevY;
+                }
+                else if (BladeSongRestricted(s))
+                    _log.Write($"DIAG blade-song-town-move char={s.Selected.Id} town={s.Town}/{s.Area} whitelist={(BladeSongRestrictions.AllowedTowns.Length == 0 ? "unset" : "set")}");
             }
 			if(IsOculusChannel(s)&&s.Town!=81||IsSpecialChannel(s,111)&&s.Town!=67||IsSpecialChannel(s,107)&&s.Town!=85){SetChannelEntryTown(s);_log.Write($"DIAG special-portal-route char={s.Selected.Id} target={s.Town}/{s.Area} xy={s.X},{s.Y}");}
             _log.Write($"DIAG op36-set-area id={s.Selected?.Id} town={s.Town} area={s.Area} x={s.X} y={s.Y} dir={s.Dir}");
@@ -2908,7 +2953,8 @@ public sealed partial class GameServer
 			}
 			            if(s.Phase!="Town")break;
             if(await HandleAntonEnterAsync(stream,s,body))break;
-            if(!await ValidateSpecialSelectionAsync(stream,s,body))break;
+            // DIAG blade-song: 刃影图无特殊玩法 run, 跳过 ValidateSpecialSelection (否则 Find 命中被拒); 单人限制见下方 blade-song 分支.
+            if(!BladeSongDungeons.IsBladeSongDungeon(System.BitConverter.ToUInt32(body,0))&&!await ValidateSpecialSelectionAsync(stream,s,body))break;
             if(SiroccoChallengeDungeons.IsChallengeDungeon(System.BitConverter.ToUInt32(body,0))){if(!await ValidateSiroccoChallengeEntryAsync(stream,s,body))break;}
             var wisdomPlan=System.BitConverter.ToUInt32(body,0)==100000151u?DungeonRewards.PrepareWisdom(body[4]):null;
             if(System.BitConverter.ToUInt32(body,0)==100000151u){
@@ -2961,11 +3007,15 @@ public sealed partial class GameServer
 				await TownBurstAsync(stream, s);
 				break;
 			}
+            // DIAG blade-song: 专属地下城单人限制 (.dgn [limit party count] 1 / etc [party] 约束).
+            var bladeLayout=BladeSongDungeons.Find(s.DungeonId);
+            if(bladeLayout!=null&&_parties.Members(s.PartyId).Count>bladeLayout.LimitParty){_log.Write($"DIAG blade-song-party-rejected char={s.Selected?.Id} dungeon={s.DungeonId} members={_parties.Members(s.PartyId).Count} limit={bladeLayout.LimitParty}");await SendAsync(stream,s,1,16,Packets.Fail(20),"blade-song-party-rejected16");break;}
+            if(bladeLayout!=null)_log.Write($"DIAG blade-song-enter char={s.Selected?.Id} dungeon={s.DungeonId} kind={bladeLayout.Kind} stage={bladeLayout.Stage} area={bladeLayout.Area} basis={bladeLayout.BasisLevel} rooms={bladeLayout.Rooms.Length} fatiguePerRoom={BladeSongDungeons.FatiguePerRoom(s.DungeonId)}");
 			int cargoNewCapacity64 = (((object)s.Selected == null) ? 156 : CharStore.GetFatigue(s.Selected));
 			int cargoNewStage64 = (((object)s.Selected == null) ? 156 : CharStore.GetFatigueLimit(s.Selected));
-			if (s.DungeonId != 7115 && (SpecialDungeons.Find(s.DungeonId)==null || BlackCrowRun.IsDailyDungeon(s.DungeonId)) && !ExileRun.IsExileDungeon(s.DungeonId) && !BlackCrowRun.IsChargedDungeon(s.DungeonId) && !AntonRaidCatalog.IsAntonRaidDungeon((int)s.DungeonId) && (object)s.Selected != null)
+			if (s.DungeonId != 7115 && (SpecialDungeons.Find(s.DungeonId)==null || BlackCrowRun.IsDailyDungeon(s.DungeonId) || BladeSongDungeons.FatiguePerRoom(s.DungeonId)>0) && !ExileRun.IsExileDungeon(s.DungeonId) && !BlackCrowRun.IsChargedDungeon(s.DungeonId) && !AntonRaidCatalog.IsAntonRaidDungeon((int)s.DungeonId) && (object)s.Selected != null)
 			{
-				(int, int) tuple3 = _store.ChargeFatigue(s.Account, s.Selected.Id);
+				(int, int) tuple3 = _store.ChargeFatigue(s.Account, s.Selected.Id, BladeSongDungeons.IsBladeSongDungeon(s.DungeonId)?BladeSongDungeons.FatiguePerRoom(s.DungeonId):1); // DIAG blade-song: 每房间1疲劳, 进图先扣首房
 				cargoNewCapacity64 = tuple3.Item1;
 				int item5 = tuple3.Item2;
 				cargoNewStage64 = CharStore.GetFatigueLimit(s.Selected);
@@ -3058,7 +3108,7 @@ public sealed partial class GameServer
             if(s.DungeonId==100000151u)await SendAsync(stream,s,0,1774,new byte[]{s.WisdomRewardPlan!.NativeType,s.WisdomRewardPlan.PillarType},"wisdom-pillar-prepared1774");
 			if(s.SpecialRunKind==6)await SendSpecialRunningAsync(stream,s);
             if(SpecialDungeons.Find(s.DungeonId)!=null&&!s.SpecialPeerActorsInitialized)await SendPreMap29PeersAsync(s);
-            await SendAsync(stream, s, 0, 29, StartMapFor(s,s.MapId,null), "start-map29");
+            await SendAsync(stream, s, 0, 29, BladeSongDungeons.ApplyMonsterLevel(StartMapFor(s,s.MapId,null),s.DungeonId), "start-map29"); // DIAG blade-song: 怪物等级按 basis 改写
 			await SendAsync(stream, s, 0, 36, Packets.Fatigue(cargoNewStage64 - cargoNewCapacity64, cargoNewStage64), "dungeon-fatigue36");
 			await SendAsync(stream, s, 0, 120, S100LogBytes.TownOp120Noti.ToArray(), "dungeon-noti120");
 			break;
@@ -3151,6 +3201,8 @@ public sealed partial class GameServer
 				else
 				{
 					killExp = Packets.MonsterKillExp(monLevel, s.Selected?.Level ?? 1, 1.0, s.DungeonDifficulty);
+					// DIAG blade-song: 击杀经验走 etc 修正表 (basis 等级 + exp bonus/penalty).
+					if(BladeSongDungeons.IsBladeSongDungeon(s.DungeonId)&&monSpecial!=1&&monCode!=56718u){killExp=Packets.BladeKillExp(BladeSongDungeons.BasisLevel(s.DungeonId),s.Selected?.Level??1,s.DungeonDifficulty);_log.Write($"DIAG blade-song-kill-exp char={s.Selected?.Id} dungeon={s.DungeonId} basis={BladeSongDungeons.BasisLevel(s.DungeonId)} charLevel={s.Selected?.Level} killExp={killExp}");}
 				}
 			}
             if(s.Selected!=null && !Packets.IsExtendedFriend(s.MapId,sid) && TryGetRoomMonsterFor(s,(ushort)sid,out var dropMonster,out _,out _)) {
@@ -3292,7 +3344,7 @@ public sealed partial class GameServer
 			// DIAG fix-boss-clear: boss room fully cleared -> noti 31 opens the
 			// dungeon-clear (settlement) screen. S100 sends ENABLE_CLEAR_DUNGEON
 			// (noti 31, 1-byte body) when RoomCleared && BossRoom.
-			if (!s.SettlementStarted && s.DungeonId != 7115 && (Packets.IsBossRoom(s.MapId)||SirocoQuestChain.ForQuest(s.SirocoChainQuest)?.Target==s.MapId) && (s.SirocoChainQuest==0||SirocoQuestChain.ForQuest(s.SirocoChainQuest)?.Target==s.MapId))
+			if (!s.SettlementStarted && s.DungeonId != 7115 && (Packets.IsBossRoom(s.MapId)||BladeSongDungeons.IsBossRoom(s.DungeonId,s.MapId)||SirocoQuestChain.ForQuest(s.SirocoChainQuest)?.Target==s.MapId) && (s.SirocoChainQuest==0||SirocoQuestChain.ForQuest(s.SirocoChainQuest)?.Target==s.MapId))
 			{
 				int roomCount = Packets.RoomMonsterCount(s.MapId);
 				if (roomCount > 0 && Packets.ClearedEnemyCount(s.MapId,killedInRoom) >= roomCount)
@@ -3369,6 +3421,9 @@ public sealed partial class GameServer
 				}
 				room29 = StartMapFor(s,num62,killedForRoom,s.DungeonId==100000151u?s.WisdomRewardPlan?.NativeType??(byte)0:(byte)0);
 				_log.Write($"DIAG next-room45 id={s.Selected?.Id} dungeon={s.DungeonId} tx={b2} ty={b3} roomIdx={num63} mapId={num62}");
+                // DIAG blade-song: 每房间1疲劳, 切房扣1点并刷新 Selected (下方 fatigue36 才准).
+                if(BladeSongDungeons.FatiguePerRoom(s.DungeonId)>0&&s.Selected!=null&&s.Account!=null){var bladeFatigue=_store.ChargeFatigue(s.Account,s.Selected.Id,BladeSongDungeons.FatiguePerRoom(s.DungeonId));var bladeRefreshed=_store.ListCharacters(s.Account).FirstOrDefault((CharRow c)=>c.Id==s.Selected.Id);if(bladeRefreshed!=null){s.Selected=bladeRefreshed;int bladeRi=s.Roster.FindIndex((CharRow c)=>c.Id==bladeRefreshed.Id);if(bladeRi>=0)s.Roster[bladeRi]=bladeRefreshed;}_log.Write($"DIAG blade-song-room-fatigue char={s.Selected.Id} dungeon={s.DungeonId} map={s.MapId} remaining={bladeFatigue.Remaining} used={bladeFatigue.Used}");}
+                room29=BladeSongDungeons.ApplyMonsterLevel(room29,s.DungeonId); // DIAG blade-song: 怪物等级按 basis 改写
 			}
 			s.RoomKills.Clear();
             s.SpecialPeerReadyMap=s.SpecialPeerPublishedMap=0;
@@ -3470,6 +3525,7 @@ public sealed partial class GameServer
             else if((s.SpecialRunKind==12&&s.CosmoFiend!=null&&CosmoFiendWarRun.IsCosmoFiendDungeon(s.DungeonId))||CosmoFiendWarRun.IsNormalSpaceMap(s.DungeonId))counted=await GrantCosmoFiendLootAsync(stream,s);
             else if(s.SpecialRunKind==10&&s.Sirocco!=null&&SiroccoDungeons.IsRaidDungeon(s.DungeonId))counted=await GrantSiroccoRaidLootAsync(stream,s);
             else if(AntonRaidCatalog.IsAntonRaidDungeon((int)s.DungeonId))counted=s.Selected;
+            else if(BladeSongDungeons.IsBladeSongDungeon(s.DungeonId)){counted=_store.RecordDungeonClear(s.Selected,s.DungeonId,DateTimeOffset.UtcNow);_log.Write($"DIAG blade-song-clear char={s.Selected.Id} dungeon={s.DungeonId} basis={BladeSongDungeons.BasisLevel(s.DungeonId)}");} // DIAG blade-song: 通关计数照常记录 (探险记/阶段进度用), 不吃特殊图跳过
             else counted=SpecialDungeons.Find(s.DungeonId)!=null?s.Selected:_store.RecordDungeonClear(s.Selected,s.DungeonId,DateTimeOffset.UtcNow);
             if(counted==null)_log.Write($"DIAG dungeon-count-save-failed id={s.Selected.Id} dungeon={s.DungeonId}");
             else if(!ReferenceEquals(counted,s.Selected)){s.Selected=counted;int ri=s.Roster.FindIndex((CharRow c)=>c.Id==s.Selected.Id);if(ri>=0)s.Roster[ri]=s.Selected;_log.Write($"DIAG dungeon-count-clear id={s.Selected.Id} dungeon={s.DungeonId}");}
@@ -3486,7 +3542,7 @@ public sealed partial class GameServer
 				if (elapsedMs < 0) elapsedMs = 0;
 				if (elapsedMs > 2147483647L) elapsedMs = 2147483647L;
 			}
-			uint clearExp = s.Selected.Level >= 100 ? 0u : Packets.ClearExpFor(s.DungeonId, 1.0, s.DungeonDifficulty);
+			uint clearExp = s.Selected.Level >= 100 ? 0u : BladeSongDungeons.IsBladeSongDungeon(s.DungeonId) ? Packets.BladeClearExp(s.DungeonId,s.Selected.Level,s.DungeonDifficulty) : Packets.ClearExpFor(s.DungeonId, 1.0, s.DungeonDifficulty); // DIAG blade-song: 通关经验按 basis+etc修正
 			int newLevel = s.Selected.Level;
 			ulong newTotalExp = CharStore.GetExp(s.Selected);
 			if (clearExp > 0)

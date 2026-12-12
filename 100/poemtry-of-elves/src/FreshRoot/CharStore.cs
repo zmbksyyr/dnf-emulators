@@ -22,6 +22,7 @@ public sealed partial class CharStore
 
 		public int NextCharId { get; set; } = 1;
         public Dictionary<string,BattlePassState> BattlePass {get;set;} = new();
+        public Dictionary<string,BladeSongState> BladeSong {get;set;} = new(); // 刃影之歌账号状态，旧存档缺此节=默认值
         public Dictionary<string,Dictionary<byte,long>> PremiumExpirations {get;set;} = new();
         public Dictionary<string,string> AccountCargoItems {get;set;} = new();
         public Dictionary<string,int> AccountCargoCapacity {get;set;} = new();
@@ -2863,6 +2864,18 @@ public sealed partial class CharStore
 		}
 	}
 
+	// DIAG blade-song-delete: 活动期间（限制中）活动角色禁删的存储层兜底，
+	// 防 GM/其它路径误删。活动结束的转换在角色列表阶段落标记，这里只看标记+等级；
+	// 未转换前一律不删（fail-safe）。GM 强删是否放行待用户定，现不留后门。
+	private bool BladeSongDeleteBlocked(string accountId, int charId, string stateJson)
+	{
+		var (level, job) = ParseState(stateJson);
+		var probe = new CharRow(charId, accountId, 0, "", level, job, stateJson);
+		if (!BladeSongRestrictions.IsRestricted(probe)) return false;
+		_log.Write($"DIAG blade-song-delete-blocked char={charId} account={accountId} level={level}");
+		return true;
+	}
+
 	public bool DeleteCharacter(string accountId, int charId)
 	{
 		//IL_002a: Unknown result type (might be due to invalid IL or missing references)
@@ -2877,7 +2890,16 @@ public sealed partial class CharStore
 				try
 				{
 					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("DELETE FROM characters WHERE id=@id AND account_id=@a", val);
+					using (NpgsqlCommand probe = new NpgsqlCommand("SELECT state_json FROM characters WHERE id=@id AND account_id=@a", val))
+				{
+					probe.Parameters.AddWithValue("id", (object)charId);
+					probe.Parameters.AddWithValue("a", (object)accountId);
+					if (((DbCommand)(object)probe).ExecuteScalar() is string probeState && BladeSongDeleteBlocked(accountId, charId, probeState))
+					{
+						return false;
+					}
+				}
+				NpgsqlCommand val2 = new NpgsqlCommand("DELETE FROM characters WHERE id=@id AND account_id=@a", val);
 					try
 					{
 						val2.Parameters.AddWithValue("id", (object)charId);
@@ -2902,6 +2924,11 @@ public sealed partial class CharStore
 		}
 		lock (_gate)
 		{
+			CharRow existing = _file.Characters.FirstOrDefault((CharRow c) => c.Id == charId && c.AccountId == accountId);
+			if (existing != null && BladeSongDeleteBlocked(accountId, charId, existing.StateJson))
+			{
+				return false;
+			}
 			int num = _file.Characters.RemoveAll((CharRow c) => c.Id == charId && c.AccountId == accountId);
 			if (num > 0)
 			{
@@ -2925,7 +2952,17 @@ public sealed partial class CharStore
 				try
 				{
 					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("DELETE FROM characters WHERE account_id=@a AND name=@n RETURNING id", val);
+					using (NpgsqlCommand probe = new NpgsqlCommand("SELECT id,state_json FROM characters WHERE account_id=@a AND name=@n", val))
+				{
+					probe.Parameters.AddWithValue("a", (object)accountId);
+					probe.Parameters.AddWithValue("n", (object)name);
+					using NpgsqlDataReader probeReader = probe.ExecuteReader();
+					if (((DbDataReader)(object)probeReader).Read() && BladeSongDeleteBlocked(accountId, ((DbDataReader)(object)probeReader).GetInt32(0), ((DbDataReader)(object)probeReader).GetString(1)))
+					{
+						return null;
+					}
+				}
+				NpgsqlCommand val2 = new NpgsqlCommand("DELETE FROM characters WHERE account_id=@a AND name=@n RETURNING id", val);
 					try
 					{
 						val2.Parameters.AddWithValue("a", (object)accountId);
@@ -2954,6 +2991,10 @@ public sealed partial class CharStore
 		{
 			int num = _file.Characters.FindIndex((CharRow c) => c.AccountId == accountId && string.Equals(c.Name, name, StringComparison.Ordinal));
 			if (num < 0)
+			{
+				return null;
+			}
+			if (BladeSongDeleteBlocked(accountId, _file.Characters[num].Id, _file.Characters[num].StateJson))
 			{
 				return null;
 			}
