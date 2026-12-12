@@ -212,7 +212,7 @@ internal static class Client110EntrySyncPipeline
                 await Client110AchievementModule.ProjectAsync(packet, effectiveContext, token);
             if (adventureCollectionEnabled && (LocalEntryModule.IsInitialTownProjection(result)
                 || beforeAccount?.Phase != LocalEntryPhase.TownReady))
-                await Client110AdventureCollectionModule.ProjectTownAsync(effectiveContext, packet.Sequence, token);
+                await Client110AdventureCollectionModule.ProjectTownAsync(effectiveContext, packet.Sequence, token, quests);
             if (monsterCollectionCatalog is not null && (LocalEntryModule.IsInitialTownProjection(result)
                 || beforeAccount?.Phase != LocalEntryPhase.TownReady))
                 await Client110MonsterCollectionModule.ProjectTownAsync(effectiveContext, packet.Sequence, monsterCollectionCatalog, token);
