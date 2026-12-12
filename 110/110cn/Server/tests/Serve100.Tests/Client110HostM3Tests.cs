@@ -556,15 +556,8 @@ public static class Client110HostM3Tests
                 [inc.Id] = inc,
                 [question.Id] = question
             };
-            foreach (var (id, hash) in LocalAccountStoryRules.Client110HiddenQuests)
-                _byId.Add(id, MakeQuest(id, LocalQuestKind.MeetNpc) with
-                {
-                    Hash = hash,
-                    Grade = "hidden",
-                    AccountStory = true,
-                    Client110Verified = true,
-                    HiddenFromNpc = true
-                });
+            foreach (var quest in new AccountStoryQuestTests.HiddenQuestCatalog().All.Where(q => q.AccountStory))
+                _byId.Add(quest.Id, quest);
             All = _byId.Values.ToImmutableArray();
         }
 

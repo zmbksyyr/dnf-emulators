@@ -806,6 +806,9 @@ public static partial class LocalQuestsRules
     public static bool HasPendingMonsterKillInRoom(LocalCharacter c,ILocalQuestCatalog quests,LocalDungeonState run,LocalDungeonRoom room)
     {
         if(run.Definition is not {} definition||room.Monsters.IsDefaultOrEmpty)return false;
+        ushort first=LocalDungeonNavigation.ActorBase(run with {Room=room});
+        bool Alive(uint code)=>room.Monsters.Select((monster,index)=>(monster,index)).Any(row=>row.monster.Code==code
+            &&!run.DeadActors.Contains(checked((ushort)(first+row.index))));
         foreach(var (id,active) in c.Gameplay.Quests.Active)
         {
             if(quests.Get(id) is not {} quest||active.Remaining.IsDefault||LocalDailyHuntQuestRules.Supported(quest)
@@ -815,7 +818,7 @@ public static partial class LocalQuestsRules
                 for(int row=0;row<quest.Data.Length/4&&row<active.Remaining.Length;row++)
                     if(active.Remaining[row]>0&&(quest.Data[row*4]==-1||quest.Data[row*4]==definition.Id)
                         &&(quest.Data[row*4+1]==-1||quest.Data[row*4+1]==definition.Difficulty)
-                        &&room.Monsters.Any(m=>m.Code==checked((uint)quest.Data[row*4+2])))return true;
+                        &&Alive(checked((uint)quest.Data[row*4+2])))return true;
             }
             else if(quest.Kind==LocalQuestKind.HuntEnemy&&quest.Client110Verified)
             {
@@ -823,7 +826,7 @@ public static partial class LocalQuestsRules
                     if(active.Remaining[row]>0&&quest.Data[row*5+3]==1
                         &&(quest.Data[row*5]==-1||quest.Data[row*5]==definition.Id)
                         &&(quest.Data[row*5+1]==-1||quest.Data[row*5+1]==definition.Difficulty)
-                        &&room.Monsters.Any(m=>m.Code==checked((uint)quest.Data[row*5+2])))return true;
+                        &&Alive(checked((uint)quest.Data[row*5+2])))return true;
             }
         }
         return false;
@@ -1970,6 +1973,12 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             LocalContractGrantProof? questContractGrant=null;
             if(status==LocalGameplayStatus.Completed)
                 (next,questContractGrant)=LocalContractActivation.ActivateNewInventoryContracts(before,next,clock?.Invoke()??DateTimeOffset.UtcNow);
+            // Q8717 opens its [clear] illustration when the NPC objective reaches zero.
+            // ACK33 updates that objective in place while the client handles the dialogue.
+            bool illustratedHandIn = remaining == 0 && q is
+                { Client110Verified: true, Id: 8717, Kind: LocalQuestKind.MeetNpc, Data: [2] };
+            var questReply = command is LocalQuestTriggerCommand && (q.Kind == LocalQuestKind.ReachRange || illustratedHandIn)
+                ? LocalQuestReply.AckOnly : LocalQuestReply.FullProjection;
             var write=questContractGrant is not null
                 ?await store.PrepareContractGrantAsync(account,before,character,next,questContractGrant,token)
                 :await store.PrepareGameplayChangeAsync(account,before,character,next,token);
@@ -1977,7 +1986,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 (a,b)=>new LocalGameplayOutcome(status,a,b,QuestId:id,Remaining:remaining,ExperienceAward:experience,Apply:true)
                 {QuestReplay=command is LocalQuestTriggerCommand changed
                     ?replay.Confirm(a,b,q,changed.Trigger,remaining,inDungeon?run:null).Replay:replay,
-                    QuestReply=command is LocalQuestTriggerCommand && q.Kind==LocalQuestKind.ReachRange?LocalQuestReply.AckOnly:LocalQuestReply.FullProjection,
+                    QuestReply=questReply,
                     PremiumChanged=a.Premium!=account.Premium}));}
             catch{write.Dispose();throw;}
         }

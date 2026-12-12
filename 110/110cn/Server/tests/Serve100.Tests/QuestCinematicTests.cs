@@ -310,8 +310,9 @@ internal static class QuestCinematicTests
         public required LocalAccountSnapshot Account {get;set;}
         public required LocalAssetsSnapshot Assets {get;set;}
         public LocalQuestAcceptReplay Replay {get;set;}=LocalQuestAcceptReplay.Empty;
+        public ILocalProgressionCatalog Progression { get; set; } = new LocalGameplayRulesTests.ProgressionCatalog();
         public LocalQuestsExecutor Executor(ILocalQuestCatalog? catalog=null)=>new(AssetsStore,catalog??Catalog,
-            new LocalGameplayRulesTests.ProgressionCatalog(),_=>null,new FoundationExecutor());
+            Progression,_=>null,new FoundationExecutor());
         public CommandContext Context(LocalAccountSnapshot? account=null)=>QuestCinematicTests.Context(account??Account,Assets,Replay);
         public async Task<LocalGameplayOutcome> Apply(SessionCommand command,LocalGameplayStatus expected)
         {
