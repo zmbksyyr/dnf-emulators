@@ -6,12 +6,15 @@ public sealed partial class CharStore {
  public static bool WisdomReady(CharRow row,uint quest)=>row!=null&&WisdomQuest(quest)&&JsonNode.Parse(row.StateJson)?["wisdom_map_ready"]?[quest.ToString()]?.GetValue<bool>()==true;
  public CharRow SetWisdomReady(CharRow expected,uint quest,bool ready) {
   if(expected==null||!WisdomQuest(quest))return null;
-  var root=JsonNode.Parse(expected.StateJson).AsObject();var flags=root["wisdom_map_ready"] as JsonObject??new JsonObject();
-  flags[quest.ToString()]=ready;root["wisdom_map_ready"]=flags;return CommitCharacterState(expected,root.ToJsonString());
+  var current=ListCharacters(expected.AccountId).FirstOrDefault(c=>c.Id==expected.Id)??expected;
+  var root=JsonNode.Parse(current.StateJson).AsObject();var flags=root["wisdom_map_ready"] as JsonObject??new JsonObject();
+  flags[quest.ToString()]=ready;root["wisdom_map_ready"]=flags;return CommitCharacterState(current,root.ToJsonString());
  }
  public CharRow FinishWisdom(CharRow expected,uint quest) {
-  if(!WisdomReady(expected,quest)||!GetAcceptedQuests(expected).Contains(quest)||GetCompletedQuests(expected).Contains(quest))return null;
-  var state=WithCompletedQuests(WithAcceptedQuests(expected.StateJson,GetAcceptedQuests(expected).Where(q=>q!=quest).ToList()),GetCompletedQuests(expected).Append(quest).ToList());
-  var root=JsonNode.Parse(state).AsObject();(root["wisdom_map_ready"] as JsonObject)?.Remove(quest.ToString());return CommitCharacterState(expected,root.ToJsonString());
+  if(expected==null)return null;
+  var current=ListCharacters(expected.AccountId).FirstOrDefault(c=>c.Id==expected.Id)??expected;
+  if(!WisdomReady(current,quest)||!GetAcceptedQuests(current).Contains(quest)||GetCompletedQuests(current).Contains(quest))return null;
+  var state=WithCompletedQuests(WithAcceptedQuests(current.StateJson,GetAcceptedQuests(current).Where(q=>q!=quest).ToList()),GetCompletedQuests(current).Append(quest).ToList());
+  var root=JsonNode.Parse(state).AsObject();(root["wisdom_map_ready"] as JsonObject)?.Remove(quest.ToString());return CommitCharacterState(current,root.ToJsonString());
  }
 }

@@ -2030,11 +2030,10 @@ public sealed partial class GameServer
 					if (targetExp475 > curExp475) expDelta475 = targetExp475 - curExp475;
 				}
 				(lvl475, totExp475) = _store.AddExp(s.Account, s.Selected.Id, expDelta475);
+				var refreshed475 = _store.ListCharacters(s.Account).FirstOrDefault((CharRow c) => c.Id == s.Selected.Id);
+				if (refreshed475 != null) ApplyTicketRow(s, refreshed475);
 				if (lvl475 != level2)
 				{
-					s.Selected = s.Selected with { Level = lvl475 };
-					int ri475 = s.Roster.FindIndex((CharRow c) => c.Id == s.Selected.Id);
-					if (ri475 >= 0) s.Roster[ri475] = s.Selected;
 					_log.Write($"DIAG exp-levelup id={s.Selected.Id} level={level2}->{lvl475} totalExp={totExp475}");
 				}
 			}
@@ -3667,7 +3666,8 @@ public sealed partial class GameServer
 			if (clearExp > 0)
 			{
 				(newLevel, newTotalExp) = _store.AddExp(s.Account, s.Selected.Id, clearExp);
-				s.Selected = s.Selected with { Level = newLevel };
+				var refreshedExp = _store.ListCharacters(s.Account).FirstOrDefault((CharRow c) => c.Id == s.Selected.Id);
+				s.Selected = refreshedExp ?? (s.Selected with { Level = newLevel });
 				int ri = s.Roster.FindIndex((CharRow c) => c.Id == s.Selected.Id);
 				if (ri >= 0) s.Roster[ri] = s.Selected;
 			}
