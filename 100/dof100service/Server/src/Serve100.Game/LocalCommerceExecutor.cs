@@ -1,0 +1,580 @@
+﻿using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace Serve100.Game;
+
+public abstract record LocalCommerceCommand(ushort Sequence) : SessionCommand;
+public sealed record LocalCashPackageOpenCommand(ushort Seq,ushort Slot) : LocalCommerceCommand(Seq)
+{
+    public ImmutableArray<LocalGiftBoxSelection> Selections { get; init; }=[];
+    public ushort RequestOpcode { get; init; }=510;
+    public byte Category { get; init; }
+    public byte Subcategory { get; init; }
+    public bool RandomRequest { get; init; }
+    public ImmutableArray<LocalGiftBoxRequestChoices> Candidates { get; init; }=[];
+}
+public sealed record LocalNpcBuyCommand(ushort Seq,uint Template,uint Count,uint Npc,uint Shop) : LocalCommerceCommand(Seq);
+public sealed record LocalCashBuyCommand(ushort Seq,ImmutableArray<uint> Commodities) : LocalCommerceCommand(Seq)
+{
+    public LocalCashBuyCommand(ushort seq,uint commodity) : this(seq,[commodity]) { }
+    public uint Commodity=>Commodities.IsDefaultOrEmpty?0:Commodities[0];
+    public ImmutableArray<LocalCashBuySelection> Selections {get;init;}=[];
+    public ImmutableArray<LocalCashBuySelection> Lines=>Selections.IsDefaultOrEmpty
+        ?Commodities.Select(id=>new LocalCashBuySelection(id,0,255,0)).ToImmutableArray():Selections;
+}
+public sealed record LocalCashBuySelection(uint Commodity,byte AvatarFlag,byte AbilityId,byte PurchaseModel)
+{
+    public uint CouponTemplate { get; init; }
+    public ushort CouponSlot { get; init; }
+    public bool Ordinary=>AvatarFlag==0 && AbilityId==255 && PurchaseModel is 0 or 255;
+}
+public sealed record LocalSaleInput(byte List,ushort Slot,uint Count);
+public sealed record LocalSellCommand(ushort Seq,uint Npc,uint Shop,ImmutableArray<LocalSaleInput> Rows) : LocalCommerceCommand(Seq);
+public sealed record LocalDisassembleCommand(ushort Seq,byte List,ushort Tool,uint Npc,ImmutableArray<ushort> Slots) : LocalCommerceCommand(Seq);
+public sealed record LocalMailReadCommand() : LocalCommerceCommand(0);
+public sealed record LocalMailClaimCommand(ushort Seq,ImmutableArray<long> Ids) : LocalCommerceCommand(Seq);
+public sealed record LocalMailChangeCommand(ushort Seq,ImmutableArray<long> Ids,ushort State) : LocalCommerceCommand(Seq);
+public sealed record LocalSystemMailCommand(string DeliveryKey,LocalSystemMailDraft Draft,uint Created) : LocalCommerceCommand(0);
+public enum LocalCommerceStatus { Bought,CashBought,PackageOpened,Sold,Disassembled,MailRead,MailClaimed,MailChanged,MailDelivered,Replayed,Rejected,LeaseLost,PersistenceFailure,MagicSealRemoved,AvatarBoxOpened,GoldExpanded,EquipmentRepaired,InventoryDiscarded,SkillMaterialConsumed,AccountCargoUpgraded,AccountCargoGoldTransferred }
+public sealed record LocalCommerceReplay(string Request,long Revision,long AccountRevision,LocalCommerceOutcome Result) : IModuleState
+{
+    public string Scene { get; init; }="";
+}
+public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
+    ImmutableArray<LocalAssetGrantResult> Grants=default,ImmutableArray<(long Mail,long Claim)> Claims=default,long MailId=0,
+    bool Apply=false,string? Reason=null,ushort Error=4,LocalCommerceReplay? Replay=null) : IModuleOutcome
+{
+    public string Status=>Result.ToString();
+    public bool RefreshSkillStyles {get;init;}
+    public bool RefreshCharacterSlots {get;init;}
+    public bool RefreshPets { get; init; }
+    public bool RefreshCommonInventory {get;init;}
+    public bool RefreshPersonalCargo { get; init; }
+    public bool CargoStageGiftApplied { get; init; }
+    public bool RefreshAccountCargo { get; init; }
+    public bool RefreshAvatarCapacity { get; init; }
+    public bool RefreshNameTag { get; init; }
+    public bool PremiumChanged { get; init; }
+    public uint OpenedBoxTemplate { get; init; }
+    public ImmutableDictionary<uint,byte> GiftRewardAttachTypes { get; init; }=ImmutableDictionary<uint,byte>.Empty;
+    public ImmutableArray<LocalFateExchangeCount> ExchangeCounts { get; init; }=[];
+    public ImmutableArray<LocalSpecialAsset> GiftSpecialGrants { get; init; }=[];
+    // 开包实际抽到的完整奖励列表。回包必须用它，不能从背包差异反推：
+    // 帐号共同库存/共享材料的合并行不在 Location==0，反推会漏项，导致回包空或数量不符。
+    public ImmutableArray<LocalGiftBoxReward> GiftRewards { get; init; }=[];
+    public uint GiftCoins { get; init; }
+    public uint GiftGold { get; init; }
+    public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null?[]:Replay is null?[Account,Assets]:[Account,Assets,Replay];
+}
+
+/// <summary>All commerce goes through the existing session and the shared actual asset prepared transaction.</summary>
+public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerceCatalog catalog,ILocalItemTemplates templates,ICommandExecutor inner,
+    ILocalCashAvatarCatalog? avatars=null,Func<DateTimeOffset>? clock=null,
+    ILocalOculusCatalog? oculus=null,TimeProvider? timeProvider=null,ILocalSkillCatalog? skills=null) : ICommandExecutor
+{
+    private readonly TimeProvider _time=timeProvider??TimeProvider.System;
+    public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+    {
+        if(command is LocalFateExchangeQueryCommand query)
+        {
+            var current=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
+            if(!LocalEntryRules.Owns(current,context.SessionId))return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.LeaseLost,current,[]));
+            try
+            {
+                var queryRun=context.Snapshot.Get<LocalDungeonState>();
+                bool queryTown=LocalAssetsRules.CanMove(current,queryRun,context.Snapshot.Get<LocalTownRecovery>());
+                if(!queryTown&&LocalDungeonCommerceRules.CurrentRoom(current,queryRun,context.Snapshot.Get<LocalTownRecovery>()) is null)
+                    throw new InvalidDataException("NPC count query requires a qualified merchant scene");
+                var assets=await store.ReadAssetsAsync(current,token);LocalAssetsRules.Validate(assets,current);
+                return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Projected,current,LocalNpcPurchaseExecutor.Counts(catalog,current.Selected!,assets,query.Npc,clock?.Invoke()??DateTimeOffset.UtcNow,queryTown?null:queryRun)));
+            }
+            catch(LocalEntryLeaseException){return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.LeaseLost,current,[]));}
+            catch(Exception error) when(error is InvalidDataException or LocalEntryPersistenceException)
+            {return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Rejected,current,[],error.Message));}
+        }
+        if(command is not LocalCommerceCommand commerce)return await inner.ExecuteAsync(command,context,token);
+        if(commerce is LocalSkillMaterialConsumeCommand)return await new LocalSkillMaterialConsumeExecutor(store,templates).ExecuteAsync(command,context,token);
+        var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
+        var published=context.Snapshot.Get<LocalAssetsSnapshot>();
+        CommandEffect Failure(LocalCommerceStatus result,string? reason=null,ushort error=4)=>new("LocalCommerce",new LocalCommerceOutcome(result,account,published,Reason:reason,Error:error));
+        if(!LocalEntryRules.Owns(account,context.SessionId))return Failure(LocalCommerceStatus.LeaseLost);
+        var run=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
+        bool oculusScene=LocalOculusCommerceRules.IsDungeon(run)||context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus;
+        bool town=!oculusScene&&LocalAssetsRules.CanMove(account,run,recovery);
+        bool deathCoin=commerce is LocalCashBuyCommand && run is not null && LocalRevivalRules.Active(account,run)
+            && run.Death is not null && !LocalRevivalRules.Due(run,_time.GetTimestamp(),_time.TimestampFrequency)
+            && recovery?.Current(account)!=true && account.Selected!.Gameplay.Initialized && account.Selected.Gameplay.Progression.Hp==0
+            && context.Snapshot.Get<LocalDungeonSettlementState>()?.Current(account,run)!=true
+            && run.Room is {} deathRoom && run.InitializedRooms.Contains((deathRoom.X,deathRoom.Y))
+            && LocalDungeonNavigation.OrderedRooms(run.Definition!).Contains(deathRoom);
+        try
+        {
+            var dungeonRoom=town||oculusScene||deathCoin?null:LocalDungeonCommerceRules.CurrentRoom(account,run,recovery);
+            if(!town && !deathCoin && ((!oculusScene&&dungeonRoom is null)
+                ||commerce is not (LocalNpcBuyCommand or LocalSellCommand)&&!(oculusScene&&commerce is LocalEquipmentRepairCommand)))
+                return Failure(LocalCommerceStatus.Rejected,"Commerce requires a ready town or qualified dungeon merchant",commerce is LocalCashBuyCommand?(ushort)20:(ushort)4);
+            if(!oculusScene&&commerce is LocalEquipmentRepairCommand && (run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle
+                || recovery is not null && recovery.Current(account)))
+                return Failure(LocalCommerceStatus.Rejected,"Equipment repair is unavailable during dungeon selection or town recovery",0);
+            if(commerce is LocalEquipmentRepairCommand repairInput)
+            {LocalEquipmentRepairRules.RequireRequest(repairInput);if(!oculusScene)catalog.RequireRepair(account.Selected!,repairInput.Npc);}
+            var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
+            ILocalCommerceCatalog repairCatalog=catalog;
+            if(oculusScene&&!deathCoin)
+            {
+                dungeonRoom=LocalOculusCommerceRules.RequireRoom(account,before,context.Snapshot.Get<LocalChannelState>(),
+                    context.Snapshot.Get<LocalOculusState>(),run,recovery,
+                    oculus??throw new InvalidDataException("Oculus merchant scene rules are unavailable"),_time.GetTimestamp(),_time.TimestampFrequency);
+                if(commerce is LocalEquipmentRepairCommand)
+                    repairCatalog=new LocalOculusRepairCatalog(catalog,account,before,context.Snapshot.Get<LocalChannelState>(),
+                        context.Snapshot.Get<LocalOculusState>(),run,recovery,oculus,_time);
+            }
+            // Validate the current merchant before replay too: a cached transaction
+            // cannot authorize another room, run or NPC with the same frame sequence.
+            if(dungeonRoom is not null&&commerce is not LocalEquipmentRepairCommand)
+            {
+                var (npc,shop)=commerce switch
+                {LocalNpcBuyCommand buy=>(buy.Npc,buy.Shop),LocalSellCommand sale=>(sale.Npc,sale.Shop),_=>throw new InvalidDataException("Dungeon commerce command is unsupported")};
+                if(oculusScene&&npc!=oculus!.Get(context.Snapshot.Get<LocalOculusState>()!.Mode)!.Rules.ShopNpcId)
+                    throw new InvalidDataException("Oculus merchant differs from this admitted mode's NPC resource");
+                catalog.RequireDungeonShop(account.Selected!,run!.Definition!,dungeonRoom,npc,shop);
+            }
+            string scene=deathCoin?$"death-coin:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{run!.RunId:N}:{run.DeathCycle}"
+                :dungeonRoom is null?$"town:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}"
+                :$"dungeon:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{run!.RunId:N}:{run.Definition!.Id}:{run.Definition.MazeIndex}:{dungeonRoom.X}:{dungeonRoom.Y}:{dungeonRoom.MapId}:{run.Definition.ResourceHash}";
+            // Default ImmutableArray cannot be serialized. Reject malformed public commands before freezing their request.
+            if(commerce is LocalCashPackageOpenCommand boxInput && (boxInput.Selections.IsDefault || boxInput.Selections.Length>255 || boxInput.Selections.Any(s=>s is null)
+                    || boxInput.Candidates.IsDefault || boxInput.Candidates.Length>255
+                    || boxInput.Candidates.Any(c=>c is null || c.Items.IsDefault || c.Attributes.IsDefault || c.Items.Any(i=>i is null) || c.Attributes.Any(a=>a is null)))
+                || commerce is LocalAvatarBoxCommand avatarInput && (avatarInput.Choices.IsDefaultOrEmpty || avatarInput.Choices.Length>255 || avatarInput.Choices.Any(c=>c is null))
+                || commerce is LocalSellCommand saleInput && (saleInput.Rows.IsDefault || saleInput.Rows.Any(r=>r is null))
+                || commerce is LocalDisassembleCommand disInput && disInput.Slots.IsDefault
+                || commerce is LocalInventoryDiscardCommand discardInput && (discardInput.Rows.IsDefault || discardInput.Rows.Length>64 || discardInput.Rows.Any(r=>r is null))
+                || commerce is LocalMailClaimCommand claimInput && claimInput.Ids.IsDefault
+                || commerce is LocalMailChangeCommand changeInput && changeInput.Ids.IsDefault
+                || commerce is LocalCashBuyCommand cashInput && (cashInput.Commodities.IsDefaultOrEmpty || cashInput.Commodities.Length>255
+                    || cashInput.Commodities.Any(id=>id is 0 or uint.MaxValue) || cashInput.Selections.IsDefault
+                    || !cashInput.Selections.IsEmpty && (cashInput.Selections.Length!=cashInput.Commodities.Length
+                        || cashInput.Selections.Where((row,i)=>row is null || row.Commodity!=cashInput.Commodities[i] || row.AvatarFlag>1).Any())))
+                throw new InvalidDataException("Commerce batch is unavailable");
+            // Native death-dialog C64 buys the single countdown coin, not a general dungeon shopping cart.
+            if(deathCoin && commerce is LocalCashBuyCommand deathCash && (deathCash.Lines.Length!=1
+                || deathCash.Lines[0] is not {Commodity:100004,Ordinary:true,CouponTemplate:0,CouponSlot:0}))
+                throw new InvalidDataException("Death purchase requires the single countdown revival coin");
+            var seriaTime=clock?.Invoke()??DateTimeOffset.UtcNow;
+            if(commerce is LocalNpcBuyCommand {Npc:2,Shop:15,Template:LocalSeriaExchangeRules.Product})
+                scene+=$":seria:{LocalCashPurchaseLimits.DayStart(seriaTime)}";
+            string request=commerce is LocalSystemMailCommand or LocalMailReadCommand?string.Empty:JsonSerializer.Serialize(commerce,commerce.GetType());
+            if(commerce is not (LocalSystemMailCommand or LocalMailReadCommand) && context.Snapshot.Get<LocalCommerceReplay>() is {} replay
+                && replay.Scene==scene && replay.Request==request && replay.Revision==before.Revision && replay.AccountRevision==before.AccountRevision)
+                return new("LocalCommerce",replay.Result with {Result=LocalCommerceStatus.Replayed,Account=account,Assets=before,Apply=true,Replay=replay});
+            var character=account.Selected!;var nextCharacter=character;LocalAssetsSnapshot next=before;
+            LocalSeriaExchangeProof? seriaPurchase=null;
+            LocalCashFreePurchaseProof? freePurchase=null;
+            LocalPremiumPurchase? premiumPurchase=null;
+            LocalSkillStylePurchase? skillStylePurchase=null;
+            LocalCommerceStatus status;ImmutableArray<(long Mail,long Claim)> claims=[];long mailId=0;bool refreshPets=false;
+            uint openedBoxTemplate=0;var giftAttachments=ImmutableDictionary<uint,byte>.Empty;
+            ImmutableArray<LocalGiftBoxReward> giftRewards=[];
+            ImmutableArray<LocalAssetDebit> giftDebits=[];
+            LocalContractGrantProof? contractGrant=null;
+            LocalItemTemplate Template(uint id)=>templates.Get(id)??throw new InvalidDataException("Ordinary item template is unavailable or needs a special detail owner");
+            LocalAssetGrant Grant(uint id,uint count)
+            {
+                var t=Template(id);uint quality=t.Kind==LocalItemKind.Stackable?0u:(uint)RandomNumberGenerator.GetInt32(1,999999999);
+                return new(t,count,new(quality,t.MaximumDurability));
+            }
+            switch(commerce)
+            {
+                case LocalAccountCargoGoldCommand goldTransfer:
+                    next=LocalAccountCargoGoldRules.Plan(account,before,goldTransfer,catalog.AccountCargo??throw new InvalidDataException("Account cargo resource is unavailable"));
+                    status=LocalCommerceStatus.AccountCargoGoldTransferred;break;
+                case LocalAccountCargoUpgradeCommand cargo:
+                    next=LocalAccountCargoUpgradeRules.Plan(account,before,cargo.Open,catalog.AccountCargo??throw new InvalidDataException("Account cargo resource is unavailable"));
+                    status=LocalCommerceStatus.AccountCargoUpgraded;break;
+                case LocalInventoryDiscardCommand discard:
+                    next=LocalInventoryDiscardRules.Plan(account,before,discard,templates);status=LocalCommerceStatus.InventoryDiscarded;break;
+                case LocalEquipmentRepairCommand repair:
+                    next=LocalEquipmentRepairRules.Plan(account,before,repair,repairCatalog);status=LocalCommerceStatus.EquipmentRepaired;break;
+                case LocalGoldExpansionCommand expansion:
+                    if(before.Gold<LocalGoldExpansionRules.Cost)
+                        return Failure(LocalCommerceStatus.Rejected,"Insufficient gold for gold expansion",1);
+                    var expanded=LocalGoldExpansionRules.Plan(account,before,expansion.Stage);
+                    nextCharacter=expanded.Character;next=expanded.Assets;status=LocalCommerceStatus.GoldExpanded;break;
+                case LocalAvatarBoxCommand avatarBox:
+                    openedBoxTemplate=LocalItemRules.All(before).SingleOrDefault(row=>row.Location==0 && row.Slot==avatarBox.Slot)?.Template.TemplateId
+                        ??throw new InvalidDataException("Avatar box source slot is empty");
+                    var avatarDefinition=avatars?.FindBox(openedBoxTemplate)
+                        ??throw new InvalidDataException("Avatar box resources are unavailable");
+                    nextCharacter=LocalAvatarBoxRules.Plan(account,before,avatarBox,avatarDefinition,clock?.Invoke()??DateTimeOffset.UtcNow,out next);
+                    giftAttachments=avatarDefinition.Categories.Single(c=>c.Index==avatarBox.Category && c.Color==avatarBox.Color).Products
+                        .Where(p=>avatarBox.Choices.Any(c=>c.TemplateId==p.Template.TemplateId)).ToImmutableDictionary(p=>p.Template.TemplateId,p=>p.AttachType);
+                    status=LocalCommerceStatus.AvatarBoxOpened;break;
+                case LocalMagicSealCommand unseal:
+                    next=LocalMagicSealRules.Plan(account,before,unseal,templates as ILocalMagicSealCatalog
+                        ??throw new InvalidDataException("Magic-seal resources are unavailable"));
+                    status=LocalCommerceStatus.MagicSealRemoved;break;
+                case LocalCashPackageOpenCommand open:
+                    var box=LocalItemRules.All(before).SingleOrDefault(row=>row.Location==0 && row.Slot==open.Slot)
+                        ??throw new InvalidDataException("Cash package source slot is empty");
+                    var openTime=clock?.Invoke()??DateTimeOffset.UtcNow;
+                    openedBoxTemplate=box.Template.TemplateId;
+                    if(catalog.FindGiftBox(box.Template.TemplateId) is null && avatars?.FindBox(box.Template.TemplateId) is {} avatarGift)
+                    {
+                        if(open.RequestOpcode!=160 || open.RandomRequest)throw new InvalidDataException("Avatar gift requires its selection request");
+                        var category=avatarGift.Categories.SingleOrDefault(c=>c.Index==open.Category && c.Color==open.Subcategory)
+                            ??throw new InvalidDataException("Avatar gift category is unavailable");
+                        var choices=LocalGiftBoxRules.ResolveChoices(open,avatarGift.SelectionCount==0?category.Products.Length:avatarGift.SelectionCount);
+                        if(choices.Attributes.Any(a=>!choices.Items.Any(i=>i.TemplateId==a.TemplateId)))
+                            throw new InvalidDataException("Avatar gift attribute is not selected");
+                        var selected=choices.Items.Select(item=>new LocalAvatarBoxChoice(item.TemplateId,
+                            choices.Attributes.SingleOrDefault(a=>a.TemplateId==item.TemplateId)?.Ability??(byte)0)).ToImmutableArray();
+                        nextCharacter=LocalAvatarBoxRules.Plan(account,before,new(open.Sequence,open.Slot,open.Category,open.Subcategory,selected),avatarGift,openTime,out next);
+                        giftAttachments=category.Products.Where(p=>selected.Any(c=>c.TemplateId==p.Template.TemplateId))
+                            .ToImmutableDictionary(p=>p.Template.TemplateId,p=>p.AttachType);
+                    }
+                    else if((catalog.FindGiftBox(box.Template.TemplateId)??catalog.EnsureGiftBox(box.Template.TemplateId)) is {} gift)
+                    {
+                        if(open.RequestOpcode!=gift.RequestOpcode || open.RandomRequest!=gift.RandomUse)
+                            throw new InvalidDataException("Gift box request does not match its resource use type");
+                        var choices=new LocalGiftBoxRequestChoices(open.Selections,[]);
+                        if(!gift.RandomUse && gift.SelectionCount>=0)
+                        {
+                            var category=gift.Categories.SingleOrDefault(c=>c.Index==open.Category && c.SubIndex==open.Subcategory)
+                                ??throw new InvalidDataException("Gift category is unavailable");
+                            choices=LocalGiftBoxRules.ResolveChoices(open,gift.SelectionCount==0?category.Rewards.Length:gift.SelectionCount);
+                        }
+                        else if(!open.Candidates.IsEmpty)throw new InvalidDataException("Non-selection gift cannot accept choice vectors");
+                        var plan=LocalGiftBoxRules.Plan(account,before,open.Slot,choices.Items,gift,openTime,open.Category,open.Subcategory,choices.Attributes);
+                        next=plan.Assets;nextCharacter=plan.Character;giftDebits=plan.Debits;giftRewards=plan.Rewards;
+                        if(plan.Rewards.GroupBy(r=>r.TemplateId).Any(g=>g.Select(r=>r.AttachType).Distinct().Count()!=1))
+                            throw new InvalidDataException("Gift reward identity has incompatible attachment variants");
+                        giftAttachments=plan.Rewards.GroupBy(r=>r.TemplateId).ToImmutableDictionary(g=>g.Key,g=>g.First().AttachType);
+                    }
+                    else
+                    {
+                        if(open.RequestOpcode!=510 || !open.Selections.IsEmpty || !open.Candidates.IsEmpty || open.RandomRequest)
+                            throw new InvalidDataException("Fixed cash package cannot accept choices");
+                        next=LocalCashPackageRules.Open(account,before,open.Slot,catalog.ResolvePackage(box.Template.TemplateId),openTime);
+                    }
+                    status=LocalCommerceStatus.PackageOpened;
+                    (next,contractGrant)=ActivateContracts(before,next,giftRewards,openTime);
+                    break;
+                case LocalMailReadCommand:
+                    LocalMailboxRules.Validate(character.Gameplay.Mailbox);return new("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.MailRead,account,before));
+                case LocalNpcBuyCommand {Npc:2,Shop:15,Template:LocalSeriaExchangeRules.Product} seria when catalog.SeriaExchange is not null:
+                    if(dungeonRoom is not null||!town)throw new InvalidDataException("Seria exchange requires a ready town");
+                    seriaPurchase=new(seria,seriaTime);
+                    next=LocalSeriaExchangeRules.Plan(account,before,seriaPurchase,catalog);status=LocalCommerceStatus.Bought;break;
+                case LocalNpcBuyCommand buy:
+                    var offer=dungeonRoom is null?catalog.ResolveNpc(character,buy.Npc,buy.Shop,buy.Template)
+                        :catalog.ResolveDungeonNpc(character,run!.Definition!,dungeonRoom,buy.Npc,buy.Shop,buy.Template);
+                    if(offer.Purchase is not null)
+                        return await new LocalNpcPurchaseExecutor(store,catalog,clock).ExecuteAsync(account,before,buy,context,token,dungeonRoom is null?null:run);
+                    uint count=offer.Equipment?buy.Count<=1?1u:throw new InvalidDataException("Equipment purchase requires one instance"):buy.Count;
+                    if(count is <1 or >ushort.MaxValue)throw new InvalidDataException("NPC purchase amount outside native range");
+                    long debit=checked((long)offer.UnitPrice*count);if(debit>before.Gold)throw new InvalidDataException("Insufficient gold");
+                    if(dungeonRoom is not null && (character.Level<Template(offer.TemplateId).MinimumLevel
+                        || (Template(offer.TemplateId).UsableJobs&(1<<character.Job))==0))
+                        throw new InvalidDataException("Dungeon product does not permit selected character");
+                    LocalAssetGrant npcGrant;
+                    if(offer.TemplateId is 490016725 or 490016727)
+                    {
+                        var product=Template(offer.TemplateId);
+                        long expiry=new DateTimeOffset(2030,11,30,6,0,0,TimeSpan.FromHours(8)).ToUnixTimeSeconds();
+                        if(dungeonRoom is not null||buy.Npc!=2||buy.Shop!=15||offer.UnitPrice!=1||offer.Equipment||offer.Materials.IsDefault||!offer.Materials.IsEmpty
+                            ||product.Kind!=LocalItemKind.Stackable||!product.PvfGiftItem||product.ResourceExpiration!=expiry
+                            ||product.RelativeLifetimeSeconds!=0||product.DailyDeletion||product.WeeklyDeletionDay is not null)
+                            throw new InvalidDataException("DPL lifetime purchase requires its exact Seria product and acquisition policy");
+                        npcGrant=LocalGiftBoxRules.Grant(product,count,clock?.Invoke()??DateTimeOffset.UtcNow);
+                    }
+                    else if(offer.TemplateId is 10312870 or 10313330 or 10313331 or 10313949
+                        or 490015880 or 490015881 or 490015882 or 490015883)
+                    {
+                        var product=Template(offer.TemplateId);bool normal=offer.TemplateId is 10312870 or 10313330 or 10313331 or 10313949;
+                        if(dungeonRoom is null||buy.Template!=offer.TemplateId||offer.Equipment
+                            ||buy.Npc!=(normal?100000277u:400001123u)||buy.Shop!=(normal?100000075u:400000105u)
+                            ||(normal?run!.Definition!.Id is not (100000007 or 100002669):run!.Definition!.Id!=400000389)
+                            ||offer.Materials.IsDefault||!offer.Materials.IsEmpty||!product.PvfGiftItem
+                            ||product.Kind!=LocalItemKind.Stackable||product.WeeklyDeletionDay!=4
+                            ||product.DailyDeletion||product.RelativeLifetimeSeconds!=0)
+                            throw new InvalidDataException("Oculus recovery purchase requires its exact dungeon merchant and deletion policy");
+                        npcGrant=LocalGiftBoxRules.Grant(product,count,clock?.Invoke()??DateTimeOffset.UtcNow);
+                    }
+                    else npcGrant=Grant(offer.TemplateId,count);
+                    next=LocalAssetMutations.PlanChange(account,before,PurchaseMaterials(before,offer,count),[npcGrant],new(Gold:-debit));status=LocalCommerceStatus.Bought;break;
+                case LocalCashBuyCommand cash:
+                    var purchaseTime=clock?.Invoke()??DateTimeOffset.UtcNow;
+                    var cashLines=cash.Lines;
+                    var ordinaryLines=cashLines.Where(row=>row.Ordinary).ToImmutableArray();
+                    var cashOffers=ordinaryLines.Select(row=>catalog.ResolveCash(character,row.Commodity)).ToImmutableArray();
+                    if(deathCoin && cashOffers[0] is not {RevivalCoins:true,TemplateId:1,Count:1})
+                        throw new InvalidDataException("Countdown product is not a single revival coin");
+                    if(cashOffers.Where((offer,i)=>offer.Commodity!=ordinaryLines[i].Commodity || offer.Count==0
+                        ||!offer.NativeFreePointOnly&&(offer.Cera==0&&offer.Gold==0||offer.Cera!=0&&offer.Gold!=0)).Any())
+                        throw new InvalidDataException("Cash catalog offer differs from requested cart identity or quantity");
+                    foreach(var paymentOffer in cashOffers)LocalCashPaymentRules.RequireOffer(paymentOffer);
+                    if(cashLines.Any(row=>!row.Ordinary&&(row.CouponTemplate!=0||row.CouponSlot!=0)))
+                        throw new InvalidDataException("Avatar coupon purchase requires its own verified product qualification");
+                    var couponDebits=LocalCashCouponRules.Debits(account,before,ordinaryLines,cashOffers,purchaseTime);
+                    foreach(var cashOffer in cashOffers)LocalCashOwnedItems.RequirePurchase(before,cashOffer);
+                    if(cashOffers.Any(offer=>offer.Premium is not null||offer.BattlePass is not null||offer.CharacterSlot is not null))
+                        premiumPurchase=new(cashLines,purchaseTime);
+                    if(cashOffers.Any(offer=>offer.TargetAvatarExpansion!=0))
+                    {
+                        if(cashLines.Length!=1)throw new InvalidDataException("Avatar capacity requires its single next-stage purchase");
+                        var avatarCapacity=LocalCashAvatarCapacityRules.PlanPurchase(account,before,cashOffers[0]);
+                        nextCharacter=avatarCapacity.Character;next=avatarCapacity.Assets;status=LocalCommerceStatus.CashBought;break;
+                    }
+                    for(int i=0;i<cashOffers.Length;i++)if(cashOffers[i].NameTag is {} nameTag)
+                    {
+                        // Native 02C00930 / 02C00AA1 excludes visual kind17 from the shopping basket.
+                        if(cashLines.Length!=1)throw new InvalidDataException("Name tags require a single immediate purchase");
+                        var line=ordinaryLines[i];var nameTagOffer=cashOffers[i];
+                        if(line.PurchaseModel!=255 || nameTagOffer.TemplateId!=nameTag.Template.TemplateId || nameTagOffer.Commodity!=nameTag.Commodity
+                            || nameTagOffer.Cera!=nameTag.Cera || nameTagOffer.Count!=1 || nameTagOffer.BonusItems.Length!=0 || nameTagOffer.RevivalCoins
+                            || nameTagOffer.PetTemplate is not null || nameTagOffer.AccountRestriction!=0 || nameTagOffer.CharacterRestriction!=0)
+                            throw new InvalidDataException("Name tag purchase differs from its native visual row");
+                        LocalCashNameTagRules.RequireBuyer(character,nameTag);
+                    }
+                    if(cashOffers.Any(offer=>offer.TargetAccountCargoCapacity!=0))
+                    {
+                        if(cashLines.Length!=1)throw new InvalidDataException("Account cargo expansion requires its single next-stage purchase");
+                        next=LocalCashAccountCargoRules.PlanPurchase(account,before,cashOffers[0]);status=LocalCommerceStatus.CashBought;break;
+                    }
+                    if(cashOffers.Any(offer=>offer.TargetPersonalCargoCapacity!=0))
+                    {
+                        if(cashLines.Length!=1)throw new InvalidDataException("Personal cargo expansion requires its single next-stage purchase");
+                        next=LocalCashCargoRules.PlanPurchase(account,before,cashOffers[0]);status=LocalCommerceStatus.CashBought;break;
+                    }
+                    if(cashOffers.Any(offer=>offer.TargetBagExpansion!=0))
+                    {
+                        if(cashLines.Length!=1)throw new InvalidDataException("Inventory expansion requires its single-stage purchase");
+                        var cashOffer=cashOffers[0];
+                        if(before.Cera<cashOffer.Cera)return Failure(LocalCommerceStatus.Rejected,"Insufficient CERA",11);
+                        next=LocalInventoryExpansionRules.PlanPurchase(account,before,cashOffer);status=LocalCommerceStatus.CashBought;break;
+                    }
+                    var cartPlan=LocalCashCartRules.Plan(account,before,cashLines,purchaseTime,catalog,templates,avatars,skills:skills);
+                    next=cartPlan.Assets;nextCharacter=cartPlan.Character;refreshPets=cartPlan.RefreshPets;
+                    if(cashOffers.Any(offer=>offer.SkillStyle is not null))
+                        skillStylePurchase=new(cashLines,purchaseTime,cartPlan.QualitySeeds);
+                    if(premiumPurchase is not null)premiumPurchase=premiumPurchase with {QualitySeeds=cartPlan.QualitySeeds};
+                    if(next.Cera==before.Cera&&!LocalItemRules.SameCashPurchases(before,next))
+                        freePurchase=new(cashLines,purchaseTime);
+                    status=LocalCommerceStatus.CashBought;break;
+                case LocalSellCommand sale:
+                    if(dungeonRoom is null)catalog.RequireSale(character,sale.Npc,sale.Shop);
+                    if(sale.Rows.IsDefault || sale.Rows.Length is <1 or >255 || sale.Rows.Select(r=>(r.List,r.Slot)).Distinct().Count()!=sale.Rows.Length)throw new InvalidDataException("Sale sources invalid or repeated");
+                    var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();long credit=0;
+                    foreach(var line in sale.Rows)
+                    {
+                        if(line.List!=0 || line.Count==0)throw new InvalidDataException("Sale requires ordinary inventory");
+                        var row=LocalItemRules.All(before).SingleOrDefault(a=>a.Location==0 && a.Slot==line.Slot)??throw new InvalidDataException("Sale source is absent");
+                        if(line.Count>row.Count || row.Template.Kind!=LocalItemKind.Stackable && line.Count!=1)throw new InvalidDataException("Sale amount exceeds source quantity");
+                        credit=checked(credit+(long)catalog.SalePrice(row.Template.TemplateId)*line.Count);debits.Add(new(row.InstanceId,line.Count,row));
+                    }
+                    next=LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),[],new(Gold:credit));status=LocalCommerceStatus.Sold;break;
+                case LocalDisassembleCommand dis:
+                    catalog.RequireDisassembly(character,dis.Npc);
+                    if(dis.List!=0 || dis.Tool!=ushort.MaxValue || dis.Slots.IsDefault || dis.Slots.Length is <1 or >56 || dis.Slots.Distinct().Count()!=dis.Slots.Length)
+                        throw new InvalidDataException("Unsupported NPC disassembly list/tool/source");
+                    var consumes=ImmutableArray.CreateBuilder<LocalAssetDebit>();var rewards=new Dictionary<uint,uint>();
+                    foreach(ushort slot in dis.Slots)
+                    {
+                        var row=LocalItemRules.All(before).SingleOrDefault(a=>a.Location==0 && a.Slot==slot)??throw new InvalidDataException("Disassembly source is absent");
+                        if(row.Attributes.DisjointRestricted)throw new InvalidDataException("Acquired equipment forbids disassembly");
+                        if(slot is <9 or >64 || row.Count!=1 || row.Template.Kind==LocalItemKind.Stackable || row.Attributes.Reinforcement>31 || row.Attributes.Forge!=0
+                            || row.Attributes.AmplificationType!=0 || row.Attributes.AmplificationValue!=0 || row.Raw119[10]!=row.Attributes.Reinforcement || row.Raw119[19]!=0 || row.Raw119[20]!=0 || row.Raw119[21]!=0 || row.Raw119[0x57]!=0)
+                            throw new InvalidDataException("Disassembly requires ordinary unmodified equipment");
+                        consumes.Add(new(row.InstanceId,1,row));foreach(var reward in catalog.DisassemblyRewards(row.Template.TemplateId))rewards[reward.Key]=checked(rewards.GetValueOrDefault(reward.Key)+reward.Value);
+                    }
+                    if(rewards.Count==0 || rewards.Keys.Any(id=>Template(id).Kind!=LocalItemKind.Stackable))throw new InvalidDataException("Disassembly reward pool is invalid");
+                    next=LocalAssetMutations.PlanChange(account,before,consumes.ToImmutable(),rewards.Select(r=>Grant(r.Key,r.Value)).ToImmutableArray(),new());status=LocalCommerceStatus.Disassembled;break;
+                case LocalMailClaimCommand claim:
+                    var transferPlan=LocalMailboxRules.ClaimIntoInventory(account,before,claim.Ids);var claimPlan=transferPlan.Claim;
+                    next=transferPlan.Assets;
+                    nextCharacter=character with {Gameplay=character.Gameplay with {Mailbox=claimPlan.Mailbox}};claims=claimPlan.Claims;status=LocalCommerceStatus.MailClaimed;break;
+                case LocalMailChangeCommand change:
+                    var mailbox=LocalMailboxRules.Change(character.Gameplay.Mailbox,change.Ids,change.State);
+                    nextCharacter=character with {Gameplay=character.Gameplay with {Mailbox=mailbox}};status=LocalCommerceStatus.MailChanged;break;
+                case LocalSystemMailCommand delivery:
+                    var delivered=LocalMailboxRules.Deliver(character.Id,character.Gameplay.Mailbox,delivery.DeliveryKey,delivery.Draft,delivery.Created);mailId=delivered.MailId;
+                    if(!delivered.Created)return new("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.MailDelivered,account,before,MailId:mailId));
+                    nextCharacter=character with {Gameplay=character.Gameplay with {Mailbox=delivered.Next}};status=LocalCommerceStatus.MailDelivered;break;
+                default:throw new InvalidDataException("Commerce operation is unsupported");
+            }
+            if(LocalItemRules.SameAssets(before,next) && LocalItemRules.SameProfile(character.Gameplay,nextCharacter.Gameplay))
+                return new("LocalCommerce",new LocalCommerceOutcome(status,account,before,Claims:claims,MailId:mailId));
+            var write=commerce is LocalAccountCargoGoldCommand goldTransferCommand
+                ?await store.PrepareAccountCargoGoldAsync(account,before,next,goldTransferCommand,catalog,token)
+                :commerce is LocalAccountCargoUpgradeCommand cargoUpgrade
+                ?await store.PrepareAccountCargoUpgradeAsync(account,before,next,cargoUpgrade.Open,catalog,token)
+                :skillStylePurchase is not null
+                ?await store.PrepareSkillStyleCartAsync(account,before,nextCharacter,next,skillStylePurchase,catalog,templates,avatars,skills!,token)
+                :premiumPurchase is not null
+                ?await store.PreparePremiumCartAsync(account,before,nextCharacter,next,premiumPurchase,catalog,templates,avatars,token)
+                :seriaPurchase is not null
+                ?await store.PrepareSeriaExchangeAsync(account,before,next,seriaPurchase,catalog,token)
+                :freePurchase is not null
+                ?await store.PrepareFreeCashPurchaseAsync(account,before,nextCharacter,next,freePurchase,catalog,templates,token)
+                :commerce is LocalEquipmentRepairCommand
+                ?await store.PrepareEquipmentRepairAsync(account,before,next,repairCatalog,token)
+                :contractGrant is not null
+                ?await store.PrepareContractGrantAsync(account,before,nextCharacter,next,contractGrant,token)
+                :await store.PrepareGameplayChangeAsync(account,before,nextCharacter,next,token);
+            try{return new("LocalCommerce",Prepared:new Prepared(write,account,before,nextCharacter,next,status,claims,mailId,
+                commerce is LocalSystemMailCommand?null:request,scene,refreshPets,openedBoxTemplate,giftAttachments,giftRewards,giftDebits,seriaPurchase,clock,catalog));}catch{write.Dispose();throw;}
+        }
+        catch(LocalEntryLeaseException){return Failure(LocalCommerceStatus.LeaseLost);}
+        catch(LocalEntryPersistenceException ex){return Failure(LocalCommerceStatus.PersistenceFailure,ex.Phase);}
+        catch(LocalSkillRuleException ex){return Failure(LocalCommerceStatus.Rejected,ex.Message,
+            commerce is LocalCashBuyCommand?(ushort)20:ex.Code);}
+        catch(InvalidDataException ex)
+        {
+            bool capacity=ex.Message.Contains("full",StringComparison.OrdinalIgnoreCase) || ex.Data.Contains(nameof(LocalAssetLimitKind));
+            ushort error=ex.Data["CashError"] is ushort cashError?cashError:(ushort)(commerce switch {LocalEquipmentRepairCommand=>0,LocalDisassembleCommand when !capacity=>0,LocalCashPackageOpenCommand when capacity=>22,LocalCashBuyCommand when capacity=>4,LocalCashBuyCommand=>20,_=>4});
+            if(commerce is LocalAccountCargoGoldCommand)
+                error=ex.Message switch {"Account cargo gold limit exceeded"=>95,"Carried gold would exceed the prepared level limit"=>94,_=>10};
+            return Failure(LocalCommerceStatus.Rejected,ex.Message,error);
+        }
+        catch(OverflowException){return Failure(LocalCommerceStatus.Rejected,"Commerce quantity or wallet overflow",commerce is LocalCashBuyCommand?(ushort)20:(ushort)4);}
+    }
+    private static ImmutableArray<LocalFateExchangeCount> SeriaCounts(LocalAssetsSnapshot assets,DateTimeOffset now)
+        =>[new(LocalSeriaExchangeRules.Product,(int)Math.Min(1u,LocalSeriaExchangeRules.Purchased(assets,now)))];
+    private static ImmutableArray<LocalAssetDebit> PurchaseMaterials(LocalAssetsSnapshot assets,LocalNpcOffer offer,uint count)
+    {
+        if(offer.Materials.IsDefault || offer.Materials.Length>2 || offer.Materials.Any(m=>m.TemplateId==0 || m.Count==0)
+            || offer.Materials.Select(m=>m.TemplateId).Distinct().Count()!=offer.Materials.Length)
+            throw new InvalidDataException("NPC material purchase cost is invalid");
+        var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();
+        foreach(var material in offer.Materials)
+        {
+            ulong left=checked((ulong)material.Count*count);
+            foreach(var row in LocalItemRules.All(assets).Where(r=>r.Location==0 && r.Template.Kind==LocalItemKind.Stackable
+                && r.Template.TemplateId==material.TemplateId && !r.Attributes.Locked
+                && (r.Attributes.ExpiresAt is null || r.Attributes.ExpiresAt>DateTimeOffset.UtcNow.ToUnixTimeSeconds())).OrderBy(r=>r.Slot))
+            {
+                uint take=(uint)Math.Min(left,row.Count);if(take>0)debits.Add(new(row.InstanceId,take,row));left-=take;if(left==0)break;
+            }
+            if(left!=0)throw new InvalidDataException("Insufficient NPC purchase materials");
+        }
+        return debits.ToImmutable();
+    }
+    private sealed class Prepared : IPreparedCommandEffect
+    {
+        private readonly IPreparedLocalAssetsWrite _write;private readonly CommandEffect _failure;private int _disposed;
+        private readonly LocalSeriaExchangeProof? _seria;private readonly Func<DateTimeOffset>? _clock;
+        public CommandEffect Success {get;}
+        public Prepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot beforeAccount,LocalAssetsSnapshot before,LocalCharacter plannedCharacter,
+            LocalAssetsSnapshot planned,LocalCommerceStatus status,ImmutableArray<(long Mail,long Claim)> claims,long mailId,string? request,string scene,bool refreshPets,
+            uint openedBoxTemplate,ImmutableDictionary<uint,byte> giftAttachments,ImmutableArray<LocalGiftBoxReward> giftRewards,ImmutableArray<LocalAssetDebit> giftDebits,LocalSeriaExchangeProof? seria,Func<DateTimeOffset>? clock,ILocalCommerceCatalog catalog)
+        {
+            _seria=seria;_clock=clock;
+            _write=write;var account=write.ProposedAccount;var assets=write.ProposedAssets;
+            planned=LocalBattlePassGameplayProgress.Normalize(write,beforeAccount,before,plannedCharacter,planned);
+            ValidatePrepared(beforeAccount,before,plannedCharacter,planned,account,assets);
+            var prior=LocalItemRules.All(before).ToDictionary(r=>r.InstanceId,r=>r.Count);
+            foreach(var debit in giftDebits)prior[debit.InstanceId]=checked(prior[debit.InstanceId]-debit.Count);
+            var grants=LocalItemRules.All(assets).Where(r=>r.Location==LocalItemRules.BagLocation(r.Template) && r.Count>prior.GetValueOrDefault(r.InstanceId))
+                .Select(r=>new LocalAssetGrantResult(r.InstanceId,r.Template.TemplateId,r.Location,r.Slot,r.Count-prior.GetValueOrDefault(r.InstanceId))).OrderBy(r=>r.Slot).ToImmutableArray();
+            var result=new LocalCommerceOutcome(status,account,assets,grants,claims,mailId,true)
+                {RefreshSkillStyles=beforeAccount.Selected!.Gameplay.SkillStyles is null&&account.Selected!.Gameplay.SkillStyles is not null,
+                    RefreshCharacterSlots=before.Premium.CharacterSlotExpansion!=assets.Premium.CharacterSlotExpansion,
+                    ExchangeCounts=seria is null?[]:LocalNpcPurchaseExecutor.Counts(catalog,account.Selected!,assets,2,seria.PurchasedAt),
+                    RefreshPets=refreshPets,RefreshPersonalCargo=assets.PersonalCargoCapacity!=before.PersonalCargoCapacity,
+                    RefreshAccountCargo=assets.AccountCargoCapacity!=before.AccountCargoCapacity,
+                    RefreshAvatarCapacity=account.Selected!.Gameplay.SpecialAssets.AvatarExpansion!=beforeAccount.Selected!.Gameplay.SpecialAssets.AvatarExpansion,
+                    RefreshNameTag=account.Selected!.Gameplay.NameTag!=beforeAccount.Selected!.Gameplay.NameTag,
+                    PremiumChanged=account.Premium!=beforeAccount.Premium,
+                    OpenedBoxTemplate=openedBoxTemplate,GiftRewardAttachTypes=giftAttachments,GiftRewards=giftRewards,
+                    GiftCoins=openedBoxTemplate!=0?checked((uint)Math.Max(0,assets.Coin-before.Coin)):0,
+                    GiftGold=openedBoxTemplate!=0?checked((uint)Math.Max(0,assets.Gold-before.Gold)):0,
+                    GiftSpecialGrants=openedBoxTemplate==0?[]:account.Selected!.Gameplay.SpecialAssets.Items
+                        .Where(row=>!beforeAccount.Selected!.Gameplay.SpecialAssets.Items.Any(old=>old.InstanceId==row.InstanceId))
+                        .OrderBy(row=>row.Location).ThenBy(row=>row.Slot).ToImmutableArray()};
+            var replay=request is null?null:new LocalCommerceReplay(request,assets.Revision,assets.AccountRevision,result){Scene=scene};
+            Success=new("LocalCommerce",result with {Replay=replay});_failure=new("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.PersistenceFailure,beforeAccount,before,Reason:"Commit"));
+        }
+        public CommandEffect? Commit(){if(_seria is not null&&LocalCashPurchaseLimits.DayStart(_clock?.Invoke()??DateTimeOffset.UtcNow)!=LocalCashPurchaseLimits.DayStart(_seria.PurchasedAt)){Dispose();return _failure;}try{_write.Commit();return null;}catch(LocalEntryPersistenceException){Dispose();return _failure;}}
+        public void Dispose(){if(Interlocked.Exchange(ref _disposed,1)==0)_write.Dispose();}
+    }
+    public static void ValidatePrepared(LocalAccountSnapshot beforeAccount,LocalAssetsSnapshot before,LocalCharacter plannedCharacter,
+        LocalAssetsSnapshot planned,LocalAccountSnapshot actualAccount,LocalAssetsSnapshot actual)
+    {
+        if(!LocalAssetsRules.MatchesMaterialization(before,planned,actual))
+            throw new InvalidDataException("Prepared commerce wallets, capacity, receipts or revision differ from plan");
+        var actualRows=LocalItemRules.All(actual);var plannedRows=LocalItemRules.All(planned);var priorIds=LocalItemRules.All(before).Concat(beforeAccount.Selected!.Gameplay.ReservedAssets()).Select(r=>r.InstanceId).ToHashSet();
+        if(actualRows.Length!=plannedRows.Length || actualRows.Any(r=>r.InstanceId==Guid.Empty) || actualRows.Select(r=>r.InstanceId).Distinct().Count()!=actualRows.Length)
+            throw new InvalidDataException("Prepared commerce identities differ from complete plan");
+        foreach(var row in plannedRows)
+        {
+            var match=actualRows.SingleOrDefault(r=>r.Location==row.Location && r.Slot==row.Slot);
+            if(match is null || row.InstanceId==Guid.Empty && priorIds.Contains(match.InstanceId) || !LocalItemRules.Same(row with {InstanceId=match.InstanceId},match)
+                || row.InstanceId!=Guid.Empty && row.InstanceId!=match.InstanceId)throw new InvalidDataException("Prepared commerce asset core/detail differs from plan");
+        }
+        if(!LocalSpecialAssetsRules.MatchesSpecialMaterialization(plannedCharacter.Gameplay,actualAccount.Selected!.Gameplay))
+            throw new InvalidDataException("Prepared commerce special instance, core or detail differs from plan");
+        var normalized=actualAccount.Selected.Gameplay with {SpecialAssets=plannedCharacter.Gameplay.SpecialAssets,Mailbox=actualAccount.Selected.Gameplay.Mailbox with {Mails=actualAccount.Selected.Gameplay.Mailbox.Mails.Select(mail=>
+        {
+            var plan=plannedCharacter.Gameplay.Mailbox.Mails.SingleOrDefault(m=>m.MailId==mail.MailId);if(plan is null)return mail;
+            return mail with {Attachments=mail.Attachments.Select(a=>plan.Attachments.SingleOrDefault(p=>p.ClaimId==a.ClaimId) is {Asset.InstanceId:var id} && id==Guid.Empty
+                ?a with {Asset=a.Asset with {InstanceId=Guid.Empty}}:a).ToImmutableArray()};
+        }).ToImmutableArray()}};
+        if(!LocalItemRules.SameProfile(normalized,plannedCharacter.Gameplay))throw new InvalidDataException("Prepared commerce profile differs from plan");
+        var reserved=actualAccount.Selected.Gameplay.ReservedAssets();
+        if(reserved.Any(r=>r.InstanceId==Guid.Empty) || reserved.Select(r=>r.InstanceId).Concat(actualRows.Select(r=>r.InstanceId)).Distinct().Count()!=reserved.Length+actualRows.Length)
+            throw new InvalidDataException("Prepared mailbox attachment identity is empty or has another owner");
+        foreach(var mail in plannedCharacter.Gameplay.Mailbox.Mails)
+            foreach(var attachment in mail.Attachments.Where(a=>a.Asset.InstanceId==Guid.Empty))
+            {
+                var committed=actualAccount.Selected.Gameplay.Mailbox.Mails.Single(m=>m.MailId==mail.MailId).Attachments.Single(a=>a.ClaimId==attachment.ClaimId).Asset;
+                if(committed.InstanceId==Guid.Empty || priorIds.Contains(committed.InstanceId))throw new InvalidDataException("New mail attachment reused an existing asset identity");
+            }
+        var expected=LocalAssetsRules.ProposedGameplayAccount(beforeAccount,before,plannedCharacter,actual);
+        var normalizedActual=actualAccount with {Selected=actualAccount.Selected with {Gameplay=plannedCharacter.Gameplay},Characters=actualAccount.Characters.Select(c=>c.Id==plannedCharacter.Id?c with {Gameplay=plannedCharacter.Gameplay}:c).ToImmutableArray()};
+        if(!LocalAssetsRules.SameAccountFacts(expected,normalizedActual))throw new InvalidDataException("Prepared commerce changed unrelated account or character facts");
+        LocalAssetsRules.Validate(actual,actualAccount);LocalMailboxRules.Validate(actualAccount.Selected.Gameplay.Mailbox);
+    }
+
+    /// <summary>
+    /// 契约道具直接生效：开礼包后把主背包里的契约道具折算成账号到期时间并移出背包。
+    /// 参照90版premium.ActivateInventoryContracts的累加到到期时间+移除道具做法，
+    /// 这样不会因为重复开包而重复叠加，也不需要客户端再点一次"使用"。
+    /// </summary>
+    private static (LocalAssetsSnapshot Assets,LocalContractGrantProof? Proof) ActivateContracts(
+        LocalAssetsSnapshot before,LocalAssetsSnapshot next,ImmutableArray<LocalGiftBoxReward> rewards,DateTimeOffset now)
+    {
+        if(rewards.IsDefaultOrEmpty)return (next,null);
+        var pending=new Dictionary<uint,int>();
+        foreach(var reward in rewards)
+        {
+            if(reward.Wallet is not null||reward.Count==0||!LocalContractRegistry.TryGet(reward.TemplateId,out _))continue;
+            int count=(int)Math.Min((long)reward.Count,int.MaxValue);
+            pending[reward.TemplateId]=pending.TryGetValue(reward.TemplateId,out int seen)?checked(seen+count):count;
+        }
+        if(pending.Count==0)return (next,null);
+        var fresh=before.Items.Select(r=>r.InstanceId).ToHashSet();
+        var order=next.Items.Where(r=>r.Location==0&&pending.ContainsKey(r.Template.TemplateId))
+            .OrderBy(r=>fresh.Contains(r.InstanceId)?1:0).ThenBy(r=>r.Slot).ToArray();
+        var premium=next.Premium;int granted=0;
+        var removed=new HashSet<Guid>();var kept=new Dictionary<Guid,uint>();
+        foreach(var row in order)
+        {
+            if(!pending.TryGetValue(row.Template.TemplateId,out int need)||need<=0)continue;
+            if(!LocalContractRegistry.TryGet(row.Template.TemplateId,out var grant))continue;
+            int take=(int)Math.Min(need,(long)row.Count);
+            long seconds=checked((long)grant.Days*86400L*take);
+            if(seconds<=0||seconds>int.MaxValue)throw new InvalidDataException("Contract grant quantity exceeds the supported range");
+            premium=LocalPremiumRules.Grant(premium,grant.PremiumType,(int)seconds,now);
+            granted+=take;
+            if(need==take)pending.Remove(row.Template.TemplateId);else pending[row.Template.TemplateId]=need-take;
+            if(row.Count==(uint)take)removed.Add(row.InstanceId);else kept[row.InstanceId]=row.Count-(uint)take;
+        }
+        if(granted==0)return (next,null);
+        var items=next.Items.Where(r=>!removed.Contains(r.InstanceId))
+            .Select(r=>kept.TryGetValue(r.InstanceId,out uint left)?r with {Count=left}:r).ToImmutableArray();
+        return (next with {Items=items,Premium=premium},new LocalContractGrantProof(premium,granted));
+    }
+
+}

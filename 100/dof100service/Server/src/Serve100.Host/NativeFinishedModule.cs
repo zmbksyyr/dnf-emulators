@@ -1,0 +1,138 @@
+using System.Runtime.CompilerServices;
+using Serve100.Game;
+using Serve100.Protocol;
+using Serve100.Protocol.Native;
+
+namespace Serve100.Host;
+
+/// <summary>
+/// 原生客户端（Server:NativeGameCodec=true）需要的回包和推送，字节来自 NativeFinishedTemplates（由抓包生成）。
+/// 1c：客户端会发、原本没有路由的请求，回固定包。
+/// 1d：原生服务端在选角、1/63、进城、1/143 之后主动推送的包，挂在原处理器之后补发。
+/// 关闭 NativeGameCodec 时路由原样返回，不影响 S9A1 原有行为。
+/// </summary>
+public static class NativeFinishedModule
+{
+    private sealed class Flags {public bool Bootstrap;public readonly List<byte[]> Deferred=new();}
+    public static void Defer(GameSession session,byte[] frame)
+    {var flags=Sessions.GetOrCreateValue(session);lock(flags)flags.Deferred.Add(frame);}
+    private static async ValueTask FlushDeferred(RouteContext context,CancellationToken token)
+    {
+        var flags=Sessions.GetOrCreateValue(context.Session);byte[][] frames;
+        lock(flags){frames=[..flags.Deferred];flags.Deferred.Clear();}
+        foreach(var frame in frames)await context.SendAsync(frame,token);
+    }
+    private static readonly ConditionalWeakTable<GameSession,Flags> Sessions=new();
+
+    /// <summary>
+    /// 原生服务端有两种会话包序。首登模式（新角色能进教程）：
+    /// 1/8 后发 0/2+0/1767+0/173+0/108，回 1/433、1/637、1/2，选角后推 0/13 + 17 个账号包，1/63 后推 0/53…0/1547，
+    /// 1/1499、1/1873 有固定回包（1/1873 之后客户端才发 1/37 加载完成）。
+    /// 再登模式选角后只发 0/1378+0/1734，走不到 1/37，不能当参照。
+    /// 默认首登模式；SERVE100_NATIVE_FIRST_LOGIN_MODE=0 关闭。
+    /// </summary>
+    public static bool FirstLoginMode {get;} = Environment.GetEnvironmentVariable("SERVE100_NATIVE_FIRST_LOGIN_MODE")!="0";
+
+    // 1/8 的角色列表 0/2 之后紧跟 0/1767（16 字节 0）和 0/108（活动列表，与选角后那份相同）。
+    // 首登顺序：0/2、0/1767、0/173（已存客户端设置）、0/108。0/173 登录时不发（LocalEntryModule），只在这里发一次。
+    private static NativeFinishedTemplates.Push[] AfterList(RouteContext context)
+    {
+        var options=context.Session.Snapshot.Get<LocalAccountSnapshot>()?.GameOptions??default;
+        var list=new List<NativeFinishedTemplates.Push>{new(1767,"00000000000000000000000000000000")};
+        if(!options.IsDefaultOrEmpty)
+            list.Add(new(LocalGameOptionPackets.NotificationOpcode,Convert.ToHexString(LocalGameOptionPackets.Restore(options.AsSpan()))));
+        list.Add(NativeFinishedTemplates.AfterSelect.First(p=>p.Opcode==108));
+        return [..list];
+    }
+    // 1/4 回包之后第一个推送是 0/13 = 02 18 …。
+    private static readonly NativeFinishedTemplates.Push[] AfterSelect=
+        [new(13,"0218000000000000"),..NativeFinishedTemplates.AfterSelect];
+
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes)
+    {
+        if(!NativeGameCodec.Enabled){foreach(var route in routes)yield return route;yield break;}
+        var registered=new HashSet<RouteKey>();
+        foreach(var route in routes)
+        {
+            registered.Add(route.Key);
+            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:4 or 8 or 63 or 120 or 143}
+                ? new(route.Key,new PushAfter(route.Value)) : route;
+        }
+        foreach(var (op,hex) in FirstLoginMode ? NativeFinishedTemplates.FixedReplies : new Dictionary<ushort,string>())
+        {
+            RouteKey key=new(TransportKind.Game,PacketDirection.ClientToServer,1,op);
+            if(!registered.Contains(key))yield return new(key,new FixedReply(op,Convert.FromHexString(hex)));
+        }
+        // 1/19 移动物品：末尾两个 U8 常为 0，会被当成块补齐裁掉，需要按解析结果选真实长度。
+        BodyProbes.Register(19,new ParseProbe(body=>RequestParser.Move(body)));
+        // 1/44 用药：保留字段全 0，同样会被裁短。
+        BodyProbes.Register(44,new ParseProbe(body=>LocalPotionPackets.Read(body)));
+        // 1/117 首领/对象确认：40 字节，末尾两个字节为 0，不注册会被裁成 38 字节并判协议错误断线。
+        BodyProbes.Register(117,new ParseProbe(body=>LocalDungeonSettlementPackets.ReadBossConfirmation(body)));
+    }
+
+    private sealed class ParseProbe(ParseProbe.Parse parse) : IBodyProbe
+    {
+        public delegate void Parse(ReadOnlySpan<byte> body);
+        public bool Accepts(WirePacket packet)
+        {
+            try {parse(packet.Body);return true;}
+            catch(ProtocolException) {return false;}
+        }
+    }
+
+    // 教程副本里 1/1873 回 01 之后紧跟 0/2035（376 字节），客户端随后才发 1/37 加载完成。
+    private const string After1873Hex="0100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008C361E6B0000000000000000000000000000000000000000B0040000000000000000000000000000010000000000000000000000000000000000000000000000201C000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000A3230000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+
+    private sealed class FixedReply(ushort opcode,byte[] body) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,body),token);
+            if(opcode==1873)
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2035,packet.Sequence,Convert.FromHexString(After1873Hex)),token);
+            return new("NativeFinishedFixedReply",$"op={opcode}; reply copied from finished-server capture");
+        }
+    }
+
+    private sealed class PushAfter(IFrameHandler inner) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            // 首登：这 32 个城镇推送全部在 1/143 回包之前发完，1/143 是最后一个回包。
+            // 先回 1/143 再推的话客户端不会发 1/1873，所以先推再交给原处理器回 1/143。
+            if(packet.Opcode==143&&InTown(context.Session)&&FirstBootstrap(context.Session))
+            {
+                foreach(var push in NativeFinishedTemplates.AfterBootstrap)
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,push.Opcode,packet.Sequence,push.Body),token);
+                await context.RecordResultAsync("NativeFinishedPushes",$"before=1/143; count={NativeFinishedTemplates.AfterBootstrap.Length}");
+                return await inner.HandleAsync(packet,context,token);
+            }
+            var result=await inner.HandleAsync(packet,context,token);
+            await FlushDeferred(context,token);
+            NativeFinishedTemplates.Push[]? pushes=packet.Opcode switch
+            {
+                8 when FirstLoginMode&&result.Outcome.Contains("List",StringComparison.Ordinal)=>AfterList(context),
+                4 when FirstLoginMode&&result.Outcome.Contains("Selected",StringComparison.Ordinal)=>AfterSelect,
+                63 when FirstLoginMode&&result.Outcome.Contains("AccountInfo",StringComparison.Ordinal)=>NativeFinishedTemplates.AfterAccountInfo,
+                // 再登模式进城没有 0/342、0/1367、0/1330，且 0/1141 已由原处理器发出，补发会重复。
+                120 when FirstLoginMode&&result.Outcome.Contains("TownLoading",StringComparison.Ordinal)=>NativeFinishedTemplates.AfterTownLoading,
+                // 这 32 个推送对应城镇里的首个 1/143；新角色的首个 1/143 在教程副本里，
+                // 此时推城镇包会让客户端加载副本失败、被踢回选角。只在城镇里发。
+                _=>null
+            };
+            if(pushes is null)return result;
+            foreach(var push in pushes)
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,push.Opcode,packet.Sequence,push.Body),token);
+            await context.RecordResultAsync("NativeFinishedPushes",$"after=1/{packet.Opcode}; count={pushes.Length}");
+            return result;
+        }
+        private static bool InTown(GameSession session)=>
+            session.Snapshot.Get<LocalDungeonState>()?.Phase is null or LocalDungeonPhase.Idle;
+        private static bool FirstBootstrap(GameSession session)
+        {
+            var flags=Sessions.GetOrCreateValue(session);
+            lock(flags){if(flags.Bootstrap)return false;flags.Bootstrap=true;return true;}
+        }
+    }
+}

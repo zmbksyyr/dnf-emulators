@@ -1,0 +1,40 @@
+using Serve100.Game;
+using Serve100.Protocol;
+
+namespace Serve100.Host;
+
+public static class LocalPotionModule
+{
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
+    {yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,44),new Handler());}
+    private sealed class Handler : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var use=LocalPotionPackets.Read(packet.Body);
+            var command=new LocalPotionUseCommand(packet.Sequence,use.Slot,use.List,use.NativeReference,use.TemplateId,use.Reserved);
+            var result=await context.Session.SubmitAsync(command,token);
+            var outcome=result.Outcome as LocalPotionOutcome??throw new ProtocolException("Potion owner omitted its result");
+            if(outcome.Result==LocalPotionStatus.LeaseLost)throw new ProtocolException("Potion account owner is retired");
+            var bodies=new List<(byte Class,ushort Opcode,byte[] Body)>
+                {(1,44,outcome.Result==LocalPotionStatus.Used?LocalPotionPackets.Accepted(use):LocalPotionPackets.Rejected(use))};
+            if(outcome.Result is LocalPotionStatus.Used or LocalPotionStatus.Replay)
+            {
+                var assets=outcome.Assets??throw new ProtocolException("Potion omitted its committed inventory");
+                // Complete the native callback while its old source still exists; effect timing depends on the native item kind.
+                // Replace the bag only afterwards. A repeated request must not execute that callback again.
+                if(outcome.PetFed)
+                {
+                    var pet=outcome.Account.Selected!.Gameplay.SpecialAssets.Items.Single(x=>x.Location==3&&x.Slot==26).Pet!;
+                    bodies.Add((0,103,LocalSpecialAssetsPackets.Satiety(pet.NativeSerial,pet.Satiety)));
+                }
+                bodies.Add((0,13,outcome.PetFed?LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets):LocalAssetsModule.BagPacket(assets)));
+            }
+            var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();
+            foreach(var frame in frames)await context.SendAsync(frame,token);
+            await context.RecordResultAsync("LocalPotion"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
+                {use.TemplateId,use.Slot,outcome.Reason,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
+            return new("LocalPotion"+outcome.Result,outcome.Reason);
+        }
+    }
+}

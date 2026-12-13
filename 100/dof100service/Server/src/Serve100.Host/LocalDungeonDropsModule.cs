@@ -1,0 +1,81 @@
+using Serve100.Game;
+using Serve100.Protocol;
+
+namespace Serve100.Host;
+
+/// <summary>Included inside LocalRevivalModule's existing shared projection gate.</summary>
+public static class LocalDungeonDropsModule
+{
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
+    {
+        foreach(var route in inner)
+            if(route.Key is not {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:43})yield return route;
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,43),new Handler());
+    }
+    public static LocalDungeonWireDrop Wire(LocalDungeonGroundDrop drop)=>new(drop.ObjectKey,drop.SceneSlot,
+        drop.Reward.Template?.TemplateId??drop.Reward.Artifact?.TemplateId??0,drop.Reward.IsGold?drop.Reward.Gold:drop.Reward.ItemCount,
+        drop.Reward.IsGold,drop.Reward.QualitySeed,drop.Reward.Durability)
+        {IsStackable=drop.Reward.Template?.Kind==LocalItemKind.Stackable,Reinforcement=drop.Reward.Reinforcement,
+            AmplificationType=LocalItemAmplificationRules.VisibleType(drop.Reward.AmplificationType),
+            AmplificationValue=LocalItemAmplificationRules.VisibleValue(drop.Reward.AmplificationType,drop.Reward.AmplificationValue),
+            ExpiresAt=drop.Reward.ExpiresAt is {} expiry?checked((int)expiry):null,
+            Binding=drop.Reward.Template?.InitialSealed==true||drop.Reward.Artifact?.InitialSealed==true?(byte)1:(byte)0};
+    private sealed class Handler : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var dto=LocalDungeonDropPackets.ReadPickup(packet.Body);
+            var result=await context.Session.SubmitAsync(new LocalDungeonPickupCommand(dto.ObjectKey,dto.CompleteBody),token);
+            var outcome=result.Outcome as LocalDungeonPickupOutcome??throw new ProtocolException("Unexpected ground pickup owner result");
+            await context.RecordResultAsync("LocalDungeonPickup"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
+            {
+                outcome.Run.RunId,dto.ObjectKey,outcome.Reason,Revision=outcome.Account.Selected?.Revision,
+                Template=outcome.Drop?.Reward.Template?.TemplateId??outcome.Drop?.Reward.Artifact?.TemplateId,Gold=outcome.Drop?.Reward.Gold,Count=outcome.Drop?.Reward.ItemCount,
+                Instance=outcome.Granted?.InstanceId??outcome.SpecialGranted?.InstanceId,Slot=outcome.Granted?.Slot??outcome.SpecialGranted?.Slot,UI="NOT_OBSERVED"
+            }));
+            if(outcome.Result==LocalDungeonPickupStatus.Rejected)
+            {
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,43,packet.Sequence,
+                    LocalDungeonDropPackets.PickupRejected()),token);
+                return new("LocalDungeonPickupRejected",outcome.Reason);
+            }
+            if(outcome.Assets is not {} assets||outcome.Drop is not {} drop)
+                throw new ProtocolException("Pickup omitted its committed asset projection");
+            // If a duplicate arrives after that item was moved/sold, do not
+            // resurrect its historical inventory row. Always replace with the
+            // current complete bag following the ground-object acknowledgement.
+            var identities=outcome.GrantedRows.Select(row=>row.InstanceId).ToHashSet();
+            LocalBagItemView[] updates=LocalItemRules.All(assets).Where(row=>row.Location==0&&identities.Contains(row.InstanceId))
+                .OrderBy(row=>row.Slot).Select(LocalAssetsModule.ItemView).ToArray();
+            var packets=new List<(byte Class,ushort Opcode,byte[] Body)>{(1,43,LocalDungeonDropPackets.PickupAccepted())};
+            // NOTI39 is an increment/ground feedback, not an absolute snapshot.
+            // Once the native object is gone, its gold reader falls back to a
+            // 19-byte absent-object branch. Do not replay a55-byte gold update.
+            if(outcome.Result==LocalDungeonPickupStatus.Accepted)
+            {
+                // The native pickup acknowledgement reports the ordinary
+                // category's first slot if a legacy committed stack remains
+                // in a client quick position (3..8). The inventory delta
+                // below still carries the committed real slot.
+                ushort destination=outcome.Granted?.Slot??outcome.SpecialGranted?.Slot??0;
+                if(outcome.Granted is {} granted&&drop.Reward.Template is {Kind:LocalItemKind.Stackable,AccountCommonInventory:false} stackTemplate
+                    &&granted.Slot<LocalItemRules.BagFirstSlot(stackTemplate))
+                    destination=LocalItemRules.BagFirstSlot(stackTemplate);
+                packets.Add((0,39,LocalDungeonDropPackets.PickupResult(Wire(drop),outcome.Account.Selected!.Id,destination)));
+            }
+            packets.Add((0,14,LocalAssetsPackets.OrdinaryBagUpdate(drop.Reward.IsGold?checked((uint)assets.Gold):null,updates)));
+            if(drop.Reward.Artifact is not null)
+                packets.Add((0,13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets)));
+            if(drop.Reward.Template is {} template&&LocalMedalInventory.IsMedal(template))
+            {
+                packets.Add((0,14,LocalMedalPackets.Inventory(assets.Items.Where(row=>row.Location==LocalMedalInventory.Location
+                    &&identities.Contains(row.InstanceId)).Select(LocalAssetsModule.ItemView).ToArray())));
+                packets.Add((0,13,LocalAssetsModule.MedalPacket(assets)));
+            }
+            packets.Add((0,13,LocalAssetsModule.BagPacket(assets)));
+            var frames=packets.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();
+            foreach(var frame in frames)await context.SendAsync(frame,token);
+            return new("LocalDungeonPickup"+outcome.Result,outcome.Reason);
+        }
+    }
+}
