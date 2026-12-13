@@ -2017,14 +2017,24 @@ public sealed partial class GameServer
 		case 475:
 		{
 			await SendAsync(stream, s, 1, 475, new byte[1] { 1 }, "ack-op475");
-			int lvl475 = 1;
+			int lvl475 = s.Selected?.Level ?? 1;
 			ulong totExp475 = 0uL;
-			if ((object)s.Selected != null)
+			if ((object)s.Selected != null && s.Account != null)
 			{
 				int level2 = s.Selected.Level;
-				(lvl475, totExp475) = _store.AddExp(s.Account, s.Selected.Id, 0uL);
+				ulong expDelta475 = 0uL;
+				if (TutorialCatalog.IsTutorial(s.DungeonId) && level2 < 2)
+				{
+					ulong targetExp475 = CharStore.TotalExpForLevel(2);
+					ulong curExp475 = CharStore.GetExp(s.Selected);
+					if (targetExp475 > curExp475) expDelta475 = targetExp475 - curExp475;
+				}
+				(lvl475, totExp475) = _store.AddExp(s.Account, s.Selected.Id, expDelta475);
 				if (lvl475 != level2)
 				{
+					s.Selected = s.Selected with { Level = lvl475 };
+					int ri475 = s.Roster.FindIndex((CharRow c) => c.Id == s.Selected.Id);
+					if (ri475 >= 0) s.Roster[ri475] = s.Selected;
 					_log.Write($"DIAG exp-levelup id={s.Selected.Id} level={level2}->{lvl475} totalExp={totExp475}");
 				}
 			}
@@ -2054,13 +2064,22 @@ public sealed partial class GameServer
 				await SendAsync(stream, s, 0, 170, body2, "ack-op191-170");
 				if (body[0] == 1)
 				{
-					await SendAsync(stream, s, 0, 3, new byte[4]
+					// Same native 399446A AV guard as finish-op3 (case 37): non-7115 tutorials
+					// crash if USER_STATE=1 (op3) is replayed after tutorial bootstrap.
+					if (s.DungeonId == 7115 || !TutorialCatalog.IsTutorial(s.DungeonId))
 					{
-						1,
-						(byte)noti,
-						0,
-						1
-					}, "ack-op191-op3");
+						await SendAsync(stream, s, 0, 3, new byte[4]
+						{
+							1,
+							(byte)(noti & 0xFF),
+							(byte)((noti >> 8) & 0xFF),
+							1
+						}, "ack-op191-op3");
+					}
+					else
+					{
+						await CompleteNativeTutorialRoomAsync(stream, s);
+					}
 				}
 				_log.Write($"DIAG op191 body={body[0]:X2}{body[1]:X2} id={s.Selected.Id}");
 			}
@@ -2317,7 +2336,7 @@ public sealed partial class GameServer
 			_log.Write($"DIAG select-ack246 id={noti} created={num34} char={s.Selected?.Id} name={s.Selected?.Name}");
 			await SendAsync(stream, s, 1, 4, array5, "ack-select246");
 			await SelectBurstAsync(stream, s);
-            if (s.Selected != null && (s.ChannelReconnect || CharStore.IsTutorialFinished(s.Selected)))
+            if (s.Selected != null)
             {
                 s.ChannelEntryAreaPending = s.ChannelReconnect;
                 s.ChannelReconnect = false;
@@ -2977,14 +2996,38 @@ public sealed partial class GameServer
 					_log.Write($"DIAG cutscene-flag143-scope1 account={s.Account} flag={flagS1} added={addedS1}");
 				}
 			}
-			if (s.DungeonId != 7115 || s.Room != 2)
+			if (s.DungeonId == 7115 && s.Room == 2)
 			{
-				await SendAsync(stream, s, 1, 143, new byte[2] { 1, 0 }, "ack-tutorial-flag143");
+				await SendAsync(stream, s, 1, 143, S100LogBytes.Op143_Room3_12, "ack-tutorial-flag143-room3");
+				await SendAsync(stream, s, 0, 13, S100LogBytes.Op13_Room3_464, "tutorial-room3-op13");
+				_log.Write($"DIAG op143 room3 char={s.Selected?.Id} sent op13 464B (clear trigger)");
 				break;
 			}
-			await SendAsync(stream, s, 1, 143, S100LogBytes.Op143_Room3_12, "ack-tutorial-flag143-room3");
-			await SendAsync(stream, s, 0, 13, S100LogBytes.Op13_Room3_464, "tutorial-room3-op13");
-			_log.Write($"DIAG op143 room3 char={s.Selected?.Id} sent op13 464B (clear trigger)");
+			if (s.DungeonId != 7115 && TutorialCatalog.IsTutorial(s.DungeonId) && body.Length == 6 && body[0] == 0 && body[5] == 1 && BitConverter.ToUInt32(body, 1) == 38u && s.Selected != null && s.Account != null)
+			{
+				var grantTut = _store.AddInventoryItem(s.Account, s.Selected.Id, 8474L, 1L);
+				if (grantTut.Row != null)
+				{
+					s.Selected = grantTut.Row;
+					int riTut = s.Roster.FindIndex(c => c.Id == grantTut.Row.Id);
+					if (riTut >= 0) s.Roster[riTut] = grantTut.Row;
+					byte[] ackTut143 = new byte[12]
+					{
+						1, 1,
+						(byte)(grantTut.Slot & 0xFF), (byte)((grantTut.Slot >> 8) & 0xFF),
+						0x1A, 0x21, 0x00, 0x00,
+						1, 0, 0, 0
+					};
+					await SendAsync(stream, s, 1, 143, ackTut143, "ack-tutorial-flag143-item38");
+					if (grantTut.IsNew)
+						await SendAsync(stream, s, 0, 916, Packets.NewItem916(grantTut.Slot, 8474u, grantTut.NewCount), "tutorial-item38-noti916");
+					else
+						await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(grantTut.Slot, 8474u, grantTut.NewCount), "tutorial-item38-noti14");
+					_log.Write($"DIAG op143 tutorial-item38 char={s.Selected.Id} dungeon={s.DungeonId} slot={grantTut.Slot} count={grantTut.NewCount}");
+					break;
+				}
+			}
+			await SendAsync(stream, s, 1, 143, new byte[2] { 1, 0 }, "ack-tutorial-flag143");
 			break;
 		case 15:
             if(s.Selected!=null && s.Phase=="Selected" && !CharStore.IsTutorialFinished(s.Selected))s.Phase="TutorialPreview";
@@ -3002,8 +3045,9 @@ public sealed partial class GameServer
 				break;
 			}
 			            if(body.Length>=5 && s.Selected!=null && (s.Phase=="Selected"||s.Phase=="TutorialPreview") && !CharStore.IsTutorialFinished(s.Selected)){
-                var route=TutorialCatalog.For(s.Selected);
-                if(BitConverter.ToUInt32(body,0)!=route.Dungeon){await SendAsync(stream,s,1,16,Packets.Fail(20),"tutorial-route-mismatch16");break;}
+                uint reqTutDungeon=BitConverter.ToUInt32(body,0);
+                bool validTutRoute=TutorialCatalog.Routes.Any(x=>x.Job==s.Selected.Job&&x.Dungeon==reqTutDungeon);
+                if(!validTutRoute){await SendAsync(stream,s,1,16,Packets.Fail(20),"tutorial-route-mismatch16");break;}
                 s.Phase="Town";
             }
             if(s.Phase!="Town")break;
@@ -3047,7 +3091,7 @@ public sealed partial class GameServer
 			s.PreDungeonX = s.X;
 			s.PreDungeonY = s.Y;
 			s.PreDungeonDir = s.Dir;
-			if (s.DungeonId == 7115 && (object)s.Selected != null && CharStore.IsTutorialFinished(s.Selected))
+			if (TutorialCatalog.IsTutorial(s.DungeonId) && (object)s.Selected != null && CharStore.IsTutorialFinished(s.Selected))
 			{
 				s.Town = 38u;
 				s.Area = 1u;
@@ -3118,7 +3162,9 @@ public sealed partial class GameServer
 			List<byte> list5 = new List<byte> { 1, 3 };
 			Wire.PutU16(list5, (ushort)(s.Selected?.Id ?? 0));
 			await SendAsync(stream, s, 1, 16, list5.ToArray(), "ack-select-dungeon16");
-			await SendAsync(stream, s, 0, 5, S100LogBytes.DungeonOp5.ToArray(), "dungeon-op5");
+			var dungeonPermission = S100LogBytes.DungeonOp5.ToArray();
+			System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(dungeonPermission.AsSpan(2), s.DungeonId);
+			await SendAsync(stream, s, 0, 5, dungeonPermission, "dungeon-op5");
 			await SendAsync(stream, s, 0, 105, new byte[1], "dungeon-105");
 			await SendAsync(stream, s, 0, 2, DungeonUserInfo637For(s), "dungeon-userinfo637");
 			await SendAsync(stream, s, 0, 13, Packets.ItemHead13(), "dungeon-item13-head");
@@ -3179,12 +3225,9 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 0, 120, S100LogBytes.TownOp120Noti.ToArray(), "finish-noti120");
 			await SendAsync(stream, s, 0, 36, FatiguePacketFor(s), "finish-fatigue36");
 			byte[] array2 = S100LogBytes.DungeonOp3.ToArray();
-			array2[1] = (byte)s.Selected.Id;
-			// Tutorial map entry has already initialized the actor through N29/C37.
-            // Replaying the legacy USER_STATE=1 here calls native 3994020 with
-            // a null scene-manager after a tutorial bootstrap (399446A AV).
-            if(s.DungeonId==7115 || !TutorialCatalog.IsTutorial(s.DungeonId))
-                await SendAsync(stream, s, 0, 3, array2, "finish-op3");
+			array2[1] = (byte)(s.Selected.Id & 0xFF);
+			array2[2] = (byte)((s.Selected.Id >> 8) & 0xFF);
+			await SendAsync(stream, s, 0, 3, array2, "finish-op3");
 			await SendAsync(stream, s, 0, 172, S100LogBytes.Town172.ToArray(), "finish-172");
 			await SendAsync(stream, s, 0, 174, S100LogBytes.Town174.ToArray(), "finish-174");
 			await SendAsync(stream, s, 0, 528, S100LogBytes.Town528.ToArray(), "finish-528");
@@ -3710,6 +3753,11 @@ public sealed partial class GameServer
 			}
 			_log.Write($"DIAG op117-bossdiecheck id={s.Selected?.Id} dungeon={s.DungeonId} actor={bossActor}");
 			await SendAsync(stream, s, 0, 115, new byte[4] { 1, 1, (byte)(bossActor & 0xFF), (byte)(bossActor >> 8) }, "ack-bossdiecheck115");
+			if (s.DungeonId != 7115 && TutorialCatalog.IsTutorial(s.DungeonId) && bossActor != 0)
+			{
+				s.RoomKills.Add(bossActor);
+				await CompleteNativeTutorialRoomAsync(stream, s);
+			}
 			break;
 		}
 		case 42:
@@ -3718,7 +3766,7 @@ public sealed partial class GameServer
 			// 10 秒超时自动翻只在 Phase=="Dungeon" 时触发；这里 Phase 一变成 Town 就再也不会触发。
 			await ClaimFreeCardOnExitAsync(stream,s,"exit");
 			await TryIssueDamagedCompassMailAsync(s);
-			if (s.DungeonId == 7115)
+			if (TutorialCatalog.IsTutorial(s.DungeonId))
 			{
 				MarkTutorialFinished(s);
 			}
