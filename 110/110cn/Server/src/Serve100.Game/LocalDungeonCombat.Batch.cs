@@ -7,6 +7,32 @@ public sealed partial class LocalDungeonCombatExecutor
 {
     public const int MaximumBatchItems = 32;
 
+    // A normal town entrance retains its positive gate number throughout combat.
+    // Both the collector and the session owner must agree before merging reports.
+    public static bool CanBatchDeaths(LocalDungeonState? run)
+    {
+        if (run is not { Phase: LocalDungeonPhase.Ready, InCinematicLayer: false, Death: null,
+                DungeonCleared: false, PartyMemberCount: 1, GuildParty: null, WeiyangEntry: null,
+                RubyEntry: null, AbaddonEntry: null, ExileEntry: null, BlackPurgatoryEntry: null,
+                EvildomWarProof: null, EvildomChallengeProof: null, Client110SpecialLobbyEntry: false,
+                Definition: { } definition }
+            || run.RunId == Guid.Empty || run.SharedPartyGeneration != Guid.Empty
+            || definition.Id is (>= 100003149u and <= 100003165u) or 100003219u or LocalWisdomRules.Dungeon
+            || LocalOculusRewardRules.Supported(definition.Id) || definition.Tournament is not null
+            || definition.Abaddon || run.Room is { MapId: 100008790u })
+            return false;
+
+        // Grandine and other ordinary maps may declare [hell dungeon] globally.
+        // Actual hell-phase actors are delegated individually during planning.
+        return run.Gate == 0
+            || run.Gate is > 0 and < 1000 and not (LocalGuildDungeonRules.Gate or LocalOperationHopeAdmission.Gate)
+                && !LocalWisdomRules.SupportedGate(run.Gate)
+                && !definition.IsTrainingRoom
+                && LocalOperationHopeAdmission.OrdinaryDungeonDefinition(definition, allowHellCapable: true)
+                && !LocalStormLaneRules.Supported(definition.Id) && !LocalStormWrathWeeklyRules.Supports(definition.Id)
+                && !LocalGuildDungeonRules.Supported(definition.Id) && !Client110AdvancedClearCards.IsBossOnlyDropDungeon(definition.Id);
+    }
+
     private sealed record PlannedBatchStep(
         ushort Actor,
         LocalDungeonState NextRun,
@@ -59,22 +85,10 @@ public sealed partial class LocalDungeonCombatExecutor
             || account.Selected is not { Gameplay.Initialized: true } initialCharacter
             || initialCharacter.Gameplay.Progression.Hp == 0
             || !run.Current(account)
-            || run.Phase != LocalDungeonPhase.Ready
-            || run.RunId == Guid.Empty
-            || run.InCinematicLayer
-            || run.Death is not null
-            || run.DungeonCleared
+            || !CanBatchDeaths(run)
             || LocalAbaddonMechanicsRules.Failed(run)
             || context.Snapshot.Get<LocalDungeonSettlementState>()?.Current(account, run) == true
-            || run.SharedPartyGeneration != Guid.Empty
-            || run.GuildParty is not null
-            || run.WeiyangEntry is not null
-            || run.Gate != 0
             || run.Definition is not { } definition
-            || definition.Id == LocalWisdomRules.Dungeon
-            || LocalOculusRewardRules.Supported(definition.Id)
-            || definition.Tournament is not null
-            || definition.Abaddon
             || definition.ResourceHash.Length != 64
             || experience.Hash.Length != 64
             || run.MonsterExperienceTotals.Length != 4)
@@ -283,7 +297,7 @@ public sealed partial class LocalDungeonCombatExecutor
         var monster = room.Monsters[index];
         if (definition.Id == 100000177 && monster.Code == 0)
             return null;
-        if (definition.Id == LocalDungeonCombatRules.ArbitratorDungeonId && monster.HellPhase > 0)
+        if (monster.HellPhase > 0 && (run.Gate != 0 || definition.Id == LocalDungeonCombatRules.ArbitratorDungeonId))
             return null;
         if (LocalStormLaneRules.Supported(definition.Id) && room.StormCleanup?.Index == index
             || LocalStormLaneRules.IsArrival(run, room, index, report))
