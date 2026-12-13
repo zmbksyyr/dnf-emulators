@@ -30,14 +30,16 @@ public sealed partial class GameServer {
   ApplyTicketRow(s,row);var ack=new List<byte>{1};Wire.PutU16(ack,12177);Wire.PutU32(ack,0);
   await SendAsync(stream,s,1,33,ack.ToArray(),"wisdom-range33");await SendAsync(stream,s,0,561,Packets.ActiveQuestList(s.AcceptedQuests,row),"wisdom-range561");
  }
- private async Task FinishWisdomAsync(Stream stream,GameSession s,uint quest) {
+ private async Task FinishWisdomAsync(Stream stream,GameSession s,uint quest,ushort rewardChoice=0xFFFF) {
   var row=s.Selected!=null&&s.Account==s.Selected.AccountId?_store.FinishWisdom(s.Selected,quest):null;
   if(row==null){await SendAsync(stream,s,1,34,Packets.Fail(7),"wisdom-finish-rejected34");return;}
   ApplyTicketRow(s,row);s.AcceptedQuests.Remove(quest);
-  var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)quest);ack.Add(0);Wire.PutU32(ack,0);ack.AddRange(new byte[3]);
+  uint grantedExp=await GrantQuestRewardsAsync(stream,s,quest,rewardChoice);
+  var latest=s.Selected??row;
+  var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)quest);ack.Add(0);Wire.PutU32(ack,grantedExp);ack.AddRange(new byte[3]);
   await SendAsync(stream,s,1,34,ack.ToArray(),"wisdom-finish34");
-  await SendAsync(stream,s,0,342,QuestCatalog.Completed(row),"wisdom-completed342",compressed:true);
-  await SendAsync(stream,s,0,561,Packets.ActiveQuestList(s.AcceptedQuests,row),"wisdom-active561");
-  await SendAsync(stream,s,0,21,Packets.QuestList(row.Level,QuestCatalog.Available(row)),"wisdom-next21");
+  await SendAsync(stream,s,0,342,QuestCatalog.Completed(latest),"wisdom-completed342",compressed:true);
+  await SendAsync(stream,s,0,561,Packets.ActiveQuestList(s.AcceptedQuests,latest),"wisdom-active561");
+  await SendAsync(stream,s,0,21,Packets.QuestList(latest.Level,QuestCatalog.Available(latest)),"wisdom-next21");
  }
 }

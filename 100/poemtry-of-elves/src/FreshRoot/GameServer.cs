@@ -2741,9 +2741,11 @@ public sealed partial class GameServer
 				await SendAsync(stream, s, 0, 21, Packets.QuestList(s.Selected?.Level ?? 1, s.Selected==null?Array.Empty<uint>():QuestCatalog.Available(s.Selected)), "quest-list21");
 				break;
 			}
-			if (!s.AcceptedQuests.Contains(noti)) s.AcceptedQuests.Add(noti);
+			bool alreadyAccepted31 = s.AcceptedQuests.Contains(noti);
+			if (!alreadyAccepted31) s.AcceptedQuests.Add(noti);
 			PersistAcceptedQuests(s);
 			await SendAsync(stream, s, 1, 31, Packets.AcceptQuestAck(noti), "ack-accept31");
+			if (alreadyAccepted31) break;
 			await SendAsync(stream, s, 0, 345, new byte[20], "quest-zero345");
 			_log.Write($"DIAG accept-quest561 id={s.Selected?.Id} quest={noti} active=[{string.Join(",", s.AcceptedQuests)}]");
 			await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected), "quest-active561");
@@ -2824,15 +2826,17 @@ public sealed partial class GameServer
 		{
 			int off3 = 2;
 			ushort item4 = Wire.ReadU16(body, ref off3);
+			ushort rewardChoice = body.Length >= 6 ? BitConverter.ToUInt16(body, 4) : (ushort)0xFFFF;
             if(item4==CharStore.EnlightenmentQuest){await FinishEnlightenmentScrollAsync(stream,s,body);break;}
             if(AwakeningDialogue.Handles(item4)){await FinishRoyDialogueAsync(stream,s,item4,body);break;}
-            if(NpcQuests.Handles(item4)){await FinishQuestNpcAsync(stream,s,item4);break;}
+            if(NpcQuests.Handles(item4)){await FinishQuestNpcAsync(stream,s,item4,rewardChoice);break;}
             if(QuestCollectionDrops.Handles(item4)) {
                 var finish=_store.FinishQuestCollection(s.Selected,item4);
                 if(finish.Row==null) {await SendAsync(stream,s,1,34,Packets.Fail(7),"collection-finish34-rejected");break;}
-                s.Selected=finish.Row;s.AcceptedQuests.Remove(item4);
+                ApplyTicketRow(s,finish.Row);s.AcceptedQuests.Remove(item4);
                 foreach(var change in finish.Updates)await SendAsync(stream,s,0,14,Packets.UpdateItem14(change.Slot,change.Item,change.Count),"collection-consume14");
-                var ack=new List<byte>{1};Wire.PutU16(ack,item4);ack.Add(0);Wire.PutU32(ack,0);ack.AddRange(new byte[3]);
+                uint colExp=await GrantQuestRewardsAsync(stream,s,item4,rewardChoice);
+                var ack=new List<byte>{1};Wire.PutU16(ack,item4);ack.Add(0);Wire.PutU32(ack,colExp);ack.AddRange(new byte[3]);
                 await SendAsync(stream,s,1,34,ack.ToArray(),"collection-finish34");
                 await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"collection-finish561");
                 await SendAsync(stream,s,0,342,QuestCatalog.Completed(s.Selected),"collection-finish342",compressed:true);
@@ -2843,7 +2847,8 @@ public sealed partial class GameServer
                 var hrow=s.Selected!=null&&s.Account==s.Selected.AccountId?_store.FinishEpicHunt(s.Selected,item4):null;
                 if(hrow==null){await SendAsync(stream,s,1,34,Packets.Fail(7),"epic-hunt-finish34-rejected");break;}
                 ApplyTicketRow(s,hrow);s.AcceptedQuests.Remove(item4);
-                var ack=new List<byte>{1};Wire.PutU16(ack,item4);ack.Add(0);Wire.PutU32(ack,0);ack.AddRange(new byte[3]);
+                uint huntExp=await GrantQuestRewardsAsync(stream,s,item4,rewardChoice);
+                var ack=new List<byte>{1};Wire.PutU16(ack,item4);ack.Add(0);Wire.PutU32(ack,huntExp);ack.AddRange(new byte[3]);
                 await SendAsync(stream,s,1,34,ack.ToArray(),"epic-hunt-finish34");
                 await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"epic-hunt-finish561");
                 await SendAsync(stream,s,0,342,QuestCatalog.Completed(s.Selected),"epic-hunt-finish342",compressed:true);
@@ -2852,7 +2857,7 @@ public sealed partial class GameServer
             }
             if(EpicQuests.IsQuestClear(item4)) {
                 if(s.Selected==null||!s.AcceptedQuests.Contains(item4)||!EpicQuests.QuestClearReady(s.Selected,item4)){await SendAsync(stream,s,1,34,Packets.Fail(7),"epic-qclear-finish34-rejected");break;}
-            } else if(CharStore.WisdomQuest(item4)){await FinishWisdomAsync(stream,s,item4);break;}
+            } else if(CharStore.WisdomQuest(item4)){await FinishWisdomAsync(stream,s,item4,rewardChoice);break;}
             if(item4==SirocoStory.Quest){await FinishSirocoStoryQuestAsync(stream,s);break;}
 
 			if (item4 == 5154 && (s.Selected == null || !s.AcceptedQuests.Contains(5154) || !CharStore.GhostHuntReady(s.Selected)))
@@ -2860,28 +2865,24 @@ public sealed partial class GameServer
 
 			s.AcceptedQuests.Remove(item4);
 			PersistAcceptedQuests(s);
-			if (item4 == 5154)
-			{
-				var completedAck = new List<byte> { 1 }; Wire.PutU16(completedAck,item4);
-				completedAck.Add(0); Wire.PutU32(completedAck,0); completedAck.AddRange(new byte[3]);
-				await SendAsync(stream,s,1,34,completedAck.ToArray(),"hunt-finish34");
-			}
-			else await SendAsync(stream, s, 1, 34, Packets.Ack(), "ack-finish34");
 			if ((object)s.Selected != null && s.Account != null)
 			{
 				var done34 = _store.CompleteQuests(s.Account, s.Selected.Id, new uint[]{ (uint)item4 });
 				if ((object)done34.Row != null)
 				{
-					s.Selected = done34.Row;
-					int idx34 = s.Roster.FindIndex((CharRow c) => c.Id == done34.Row.Id);
-					if (idx34 >= 0)
-					{
-						s.Roster[idx34] = done34.Row;
-					}
+					ApplyTicketRow(s, done34.Row);
 				}
+				uint genExp = await GrantQuestRewardsAsync(stream, s, item4, rewardChoice);
+				var completedAck = new List<byte> { 1 }; Wire.PutU16(completedAck, item4);
+				completedAck.Add(0); Wire.PutU32(completedAck, genExp); completedAck.AddRange(new byte[3]);
+				await SendAsync(stream, s, 1, 34, completedAck.ToArray(), item4 == 5154 ? "hunt-finish34" : "ack-finish34");
 				_log.Write($"DIAG finish-quest34 id={s.Selected.Id} quest={item4} completed=[{string.Join(",", done34.Completed)}] already=[{string.Join(",", done34.AlreadyCompleted)}]");
 				await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected), "finish-quest-active561");
 				await SendAsync(stream, s, 0, 342, QuestCatalog.Completed(s.Selected), "finish-quest-snapshot342", compressed: true);
+			}
+			else
+			{
+				await SendAsync(stream, s, 1, 34, Packets.Ack(), "ack-finish34");
 			}
 			await SendAsync(stream, s, 0, 21, Packets.QuestList(s.Selected?.Level ?? 1, s.Selected==null?Array.Empty<uint>():QuestCatalog.Available(s.Selected)), "quest-list21");
 			break;
