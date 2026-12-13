@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
@@ -646,23 +646,23 @@ public sealed partial class CharStore
 	{
 		return job switch
 		{
-			0 => 101030782u, 
-			1 => 102040571u, 
-			2 => 104010559u, 
-			3 => 106020596u, 
-			4 => 108000525u, 
-			5 => 104010559u, 
-			6 => 109000493u, 
-			7 => 102040571u, 
-			8 => 106020596u, 
-			9 => 101030782u, 
-			10 => 106040493u, 
-			11 => 101030782u, 
-			12 => 101030782u, 
-			13 => 114000248u, 
-			14 => 108000525u, 
-			15 => 116000011u, 
-			_ => 101030782u, 
+			0 => 101030782u,
+			1 => 102040571u,
+			2 => 104010559u,
+			3 => 106020596u,
+			4 => 108000525u,
+			5 => 104010559u,
+			6 => 109000493u,
+			7 => 102040571u,
+			8 => 106020596u,
+			9 => 101030782u,
+			10 => 106040493u,
+			11 => 101030782u,
+			12 => 101030782u,
+			13 => 114000248u,
+			14 => 108000525u,
+			15 => 116000011u,
+			_ => 101030782u,
 		};
 	}
 
@@ -684,13 +684,13 @@ public sealed partial class CharStore
 		return equipSlot switch
 		{
 			17 => 13,
-            11 => 12, 
-			12 => 15, 
-			13 => 14, 
-			14 => 18, 
-			15 => 16, 
-			16 => 17, 
-			24 => 11, 
+            11 => 12,
+			12 => 15,
+			13 => 14,
+			14 => 18,
+			15 => 16,
+			16 => 17,
+			24 => 11,
 			// fix-slot507: new slots (actor = S100 EquipmentSlotLayout).
 			// 18 aux -> 22, 19 magic stone -> 23, 20 earring -> 25;
 			// 21 necklace(amulet) -> 19, 22 bracelet(wrist) -> 20, 23 ring -> 21.
@@ -700,7 +700,7 @@ public sealed partial class CharStore
 			21 => 19,
 			22 => 20,
 			23 => 21,
-			_ => equipSlot, 
+			_ => equipSlot,
 		};
 	}
 
@@ -775,7 +775,7 @@ public sealed partial class CharStore
 							list2.Add(value2);
 						}
 					}
-					if (list2.Count == 2 && ((list2[0] >= 0 && list2[0] <= 23) || list2[0] == 24) && list2[1] > 0)
+					if (list2.Count == 2 && ((list2[0] >= 0 && list2[0] <= 23) || list2[0] == 24 || list2[0] == 32) && list2[1] > 0)
 					{
 						list.Add(((int)list2[0], (uint)list2[1]));
 					}
@@ -1792,7 +1792,7 @@ public sealed partial class CharStore
 	public static (int Start, int End) CategoryRange(long itemId)
 	{
 		// 小晶块 3033-3037 固定槽 363-367（2026-12-02 用户定 Route A：留在小晶块仓库，	// 不进材料栏），保留原有行为不动。
-		if (itemId == 490023247) return (Start: 65, End: 120);
+		if (itemId is 490023247 or 490025698) return (Start: 121, End: 176);
 		int fixedSlot = FixedCubeSlot(itemId);
 		if (fixedSlot >= 0)
 		{
@@ -3327,6 +3327,7 @@ public sealed partial class CharStore
 		}
 	}
 }
+
 
 
 

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -22,7 +22,7 @@ public sealed class ActivityControl
         // 注意：activities.json 一旦已存在，本默认表不生效——部署时必须走 GM
         // events-update 把 2107 写进线上 activities.json（或停服改文件），
         // 并同时打开 MasterEnabled，单改这里客户端看不到入口。
-        // 368/851 是升级加速作战（用户定：先不要开），本改动不碰它们。
+        // 368 保留原设置；刃影配置2107在下发时联动选角368和任务851。
         _state = File.Exists(_path)
             ? JsonSerializer.Deserialize<Snapshot>(File.ReadAllText(_path)) ?? throw new InvalidDataException("活动设置为空")
             : new Snapshot(0, false, new[]{new Entry(368,"升级加速作战",true),new Entry(389,"与土罐携手·阿拉德流浪之旅",false),new Entry(427,"奇迹缝纫机",false),new Entry(601,"像素勇士大创造",false),new Entry(615,"土罐的特别袖珍罐商店",false),new Entry(851,"升级加速作战·任务奖励",true),new Entry(2107,"刃影之歌",false),new Entry(2208,"累计签到",false),new Entry(2347,"在线福利",false),new Entry(2365,"骑士大竞猜",false),new Entry(2370,"赛丽亚的花篮",false),new Entry(2483,"DNF优享礼遇特权·主入口",true),new Entry(2484,"DNF优享礼遇特权",true),new Entry(2520,"阿拉德探险记",false),new Entry(2535,"云上长安战未央",true),new Entry(2552,"冥域时空",true),new Entry(2557,"飞空艇传说",false),new Entry(2615,"每周任务",false),new Entry(2636,"土罐的笔记本",false),new Entry(4171,"命运抉择Ⅱ：混沌的余响",false),new Entry(4180,"精灵战歌",false),new Entry(4181,"精灵宝戒",false),new Entry(4182,"精灵传说·世界树",false),new Entry(4188,"精灵之森大冒险",false)}.ToArray());
@@ -69,7 +69,11 @@ public sealed class ActivityControl
     {
         var snapshot=Read();var now=DateTimeOffset.UtcNow;
         var activeEvents=snapshot.MasterEnabled?snapshot.Events.Where(e=>e.Enabled && (e.StartUtc==null || now>=e.StartUtc.Value) && (e.EndUtc==null || now<e.EndUtc.Value)).Select(e=>e.Id):Array.Empty<ushort>();
-        var active=activeEvents.Concat(PermanentRaidEventIds).Distinct().OrderBy(id=>id).ToArray();
+        // Native SongOfBlade HUD (A1D8BD) and info2085 (58F8F3) use event851.
+        // 2107 is the PVF control-panel name, retained as the GM/storage key.
+        // N1588 (12ACBC0) resolves 368 before updating the character selection UI.
+        activeEvents=activeEvents.SelectMany(id=>id==2107 ? new ushort[]{368,851} : new ushort[]{id});
+        var active=activeEvents.Concat(PermanentRaidEventIds).Append(WorldTreeStory.PortalEvent).Distinct().OrderBy(id=>id).ToArray();
         var bytes=new List<byte>();Wire.PutU16(bytes,(ushort)active.Length);
         foreach(var id in active) {Wire.PutU16(bytes,id);bytes.Add(1);Wire.PutU32(bytes,0);Wire.PutU32(bytes,0);Wire.PutU32(bytes,0);}
         // Current client33B7750 reads U8 extras, then U16 id and twelve I32s.

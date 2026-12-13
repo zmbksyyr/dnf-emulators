@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Text.Json;
 using System.Linq;
@@ -15,12 +15,27 @@ public sealed partial class CharStore
         string state=WithAvatarInventory(WithInventory(expected.StateJson,plan.Inventory),plan.Avatars);
         state=PetInventory.Write(state,plan.Pets);
         var previous=GetInventory(expected);
+        var invClean=new System.Collections.Generic.List<(int Slot,long ItemId,long Count)>();
+        var miangJades=JadeInventory.ReadState(state);
+        var miangCompasses=JadeInventory.ReadCompassState(state);
+        bool miangChanged=false;
         foreach(var item in plan.Inventory) {
+            bool isNew=!previous.Any(old=>old.Slot==item.Slot&&old.ItemId==item.ItemId);
+            if(isNew && JadeInventory.IsCompass(item.ItemId)) {
+                for(long c=0;c<item.Count;c++){int cs=JadeInventory.FreeCompassSlot(miangCompasses);if(cs<0)return null;var raw=JadeInventory.CreateCompass(item.ItemId);BitConverter.GetBytes((ushort)cs).CopyTo(raw,0);miangCompasses.Add(new(cs,item.ItemId,raw));}
+                miangChanged=true;continue;
+            }
+            if(isNew && JadeInventory.IsJade(item.ItemId)) {
+                for(long c=0;c<item.Count;c++){int js=JadeInventory.FreeSlot(miangJades);if(js<0)return null;var raw=JadeInventory.Create(item.ItemId,1);BitConverter.GetBytes((ushort)js).CopyTo(raw,0);miangJades.Add(new(js,item.ItemId,raw));}
+                miangChanged=true;continue;
+            }
+            invClean.Add(item);
             int maximum=RepairCatalog.MaxDurability((int)item.ItemId);
-            if(maximum>0&&!previous.Any(old=>old.Slot==item.Slot&&old.ItemId==item.ItemId))state=WithDurability(state,item.Slot,maximum);
+            if(maximum>0&&isNew)state=WithDurability(state,item.Slot,maximum);
         }
+        if(miangChanged){state=WithInventory(state,invClean);state=JadeInventory.WriteState(state,miangJades);state=JadeInventory.WriteCompassState(state,miangCompasses);}
         var candidate=expected with {StateJson=state};
-        if(!GetInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(plan.Inventory.OrderBy(i=>i.Slot))
+        if(!GetInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(invClean.OrderBy(i=>i.Slot))
             || !GetAvatarInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(plan.Avatars.OrderBy(i=>i.Slot))
             || !PetInventory.Read(candidate).OrderBy(i=>i.Slot).SequenceEqual(plan.Pets.OrderBy(i=>i.Slot)))return null;
         return plan.Rewards.Any(r=>r.Kind=="premium")?CommitPremiumGift(expected,state,plan.Rewards):CommitCharacterState(expected,state);

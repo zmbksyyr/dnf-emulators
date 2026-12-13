@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -33,7 +33,7 @@ public static class AntonPackets
     }
 
     // One raid member (used by the directory Object and the Modify create body).
-    private static void Member(List<byte> w, CharRow row)
+    private static void Member(List<byte> w, CharRow row, uint raidId)
     {
         Wire.PutU16(w, (ushort)row.Id);
         w.Add(1);
@@ -43,7 +43,8 @@ public static class AntonPackets
         w.Add(0);
         w.Add(0);
         Wire.PutU32(w, (uint)row.Id);
-        Z(w, 2);
+        w.Add((byte)(raidId >> 16));
+        w.Add((byte)(raidId >> 24));
         w.Add((byte)row.Level);
         Wire.PutU32(w, 0);
         Wire.PutU16(w, 0);
@@ -78,8 +79,8 @@ public static class AntonPackets
         Wire.PutU32(w, 0);
         Z(w, 8);
         w.Add(7);
-        Z(w, 3);
-        Member(w, row);
+        Z(w, 2);
+        Member(w, row, raid.Id);
     }
 
     // noti 577 RAID_LIST (directory): U32(count) + [Object + U8(1)] per raid.
@@ -107,7 +108,7 @@ public static class AntonPackets
             Object(w, raid, row);
             var roster=members??new[]{row};
             w.Add((byte)roster.Count);
-            foreach(var member in roster)Member(w, member);
+            foreach(var member in roster)Member(w, member, raid.Id);
         }
         else if (kind == 2)
         {

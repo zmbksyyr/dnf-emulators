@@ -23,6 +23,7 @@ public sealed partial class GameServer
         // kind15 then calls469F420 ->4696BA0 to open the pending player menu.
         if (body.Length != 13 || session.Selected == null || session.Phase != "Town") return;
         if(body[2]==0){await HandlePartyInviteAsync(session,body);return;}
+        if(body[2]==10){await HandleRaidInviteAsync(session,body);return;}
         if(body[2]!=15)return;
         for (int i = 3; i < body.Length; i++) if (body[i] != 0) return;
         ushort targetId = BitConverter.ToUInt16(body, 0);

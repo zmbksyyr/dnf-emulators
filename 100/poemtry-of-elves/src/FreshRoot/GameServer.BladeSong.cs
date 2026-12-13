@@ -7,25 +7,10 @@ using System.Threading.Tasks;
 
 namespace FreshRoot;
 
-// 刃影之歌核心协议（活动编号候选 2107，默认关，用户审核后开）。
-//
-// 证据（protocol-evidence.md §2/§3、protocol/FINDINGS.md）：
-// - noti1588 选角 9B、noti1589 进城 43B、noti2085 任务 808B、
-//   cmd680 EVENT_REWARD / cmd681 EVENT_REQUEST 的包体形状来自 S100 参考
-//   的 368/851 线。368/851 是升级加速作战（用户定：先不要开），这里只借
-//   形状，活动号字段填 2107。官方线活动号字段是否填 2107 未证实，待实测；
-//   所以每条 cmd680/681 都打 DIAG blade-song 记录原始字段，实测时看日志
-//   就知道客户端实际填的活动号。活动号不是 2107 的包只记日志、不回包
-//   （可能是别的活动的流量，不能乱回）。
-// - 2107 本身是 PVF control panel 原文 `event_2107_song_of_blade` 的候选，
-//   未实测证实。opcode 编号随客户端版本漂移，1588/1589/2085/680/681 在
-//   当前客户端是否同号未证实，待实测。
-// - noti2111 CHARAC_GROWTH_PASS_INFO、noti806/807：只有枚举名、无字节
-//   证据（S4 表里 806/807 是别的含义），不发、不猜。缺口，见 FINDINGS §2。
-// - 首奖物品、等级奖励表、修炼表、徽记兑换表：PVF 原文没查到，不编，
-//   对应路径回失败或不发并打 DIAG，见 BladeSongCatalog 缺口注释。
-// - 2085 行号 = PVF 任务 index（1..57），0 与 58..99 恒 0。行号映射
-//   （index 本身还是 index-1）无直接证据，待实测。
+// BladeSong uses native event851: SongOfBladeEventHudUI A1D8BD and
+// info2085 callback58F8F3 both resolve EventMgr851. GM/storage key2107
+// remains stable; it is the PVF control-panel name, not the native event ID.
+// The creation state1588/1589 shares the level-up event machinery.
 public sealed partial class GameServer
 {
     private const ushort BladeSongActivityId = BladeSongCatalog.ActivityId;
@@ -54,6 +39,13 @@ public sealed partial class GameServer
         => row != null && row.Job == BladeSongJob
             && (CharStore.GetGrowType(row) & 15) == BladeSongBranch;
 
+    private static bool CanRegisterBlade(CharRow target, int candidateId, int boundId)
+    {
+        if (!IsBladeSongChar(target)) return false;
+        if (boundId != 0) return target.Id == boundId;
+        return target.Level == 100 || (target.Level == 1 && candidateId == target.Id);
+    }
+
     // ---- noti1588 选角（9B）----
     // U8 首奖已发 + U8 已指定 + U32 角色下标（未参加 0xFFFFFFFF）
     // + U16 指定时初始等级 + U8 0。
@@ -77,7 +69,7 @@ public sealed partial class GameServer
             BitConverter.GetBytes((uint)index).CopyTo(body, 2);
             BitConverter.GetBytes((ushort)state.InitialLevel).CopyTo(body, 6);
         }
-        _log.Write($"DIAG blade-song roster1588 account={s.Account} open=True char={state.CharId} index={index} initialLevel={state.InitialLevel} firstReward={state.FirstRewardSent}");
+        _log.Write($"DIAG blade-song roster1588 account={s.Account} open=True events=368,851 char={state.CharId} index={index} initialLevel={state.InitialLevel} firstReward={state.FirstRewardSent}");
         return body;
     }
 
@@ -180,14 +172,14 @@ public sealed partial class GameServer
     // 失败：U8 0 + U16 19 + U32 活动号；cmd681 共 47B（再加 40B 0），
     // cmd680 共 7B。
     private async Task SendBladeSongReplyAsync(Stream stream, GameSession s, ushort op, bool ok,
-        bool preferenceAction = false, uint preferenceValue = 0)
+        bool preferenceAction = false, uint preferenceValue = 0, uint eventId = 851)
     {
         byte[] body;
         if (ok)
         {
             body = new byte[45];
             body[0] = 1;
-            BitConverter.GetBytes((uint)BladeSongActivityId).CopyTo(body, 1);
+            BitConverter.GetBytes(eventId).CopyTo(body, 1);
             BitConverter.GetBytes(preferenceAction ? 1u : 0u).CopyTo(body, 5);
             BitConverter.GetBytes(preferenceValue).CopyTo(body, 9);
         }
@@ -196,7 +188,7 @@ public sealed partial class GameServer
             body = new byte[op == 681 ? 47 : 7];
             body[0] = 0;
             BitConverter.GetBytes((ushort)19).CopyTo(body, 1);
-            BitConverter.GetBytes((uint)BladeSongActivityId).CopyTo(body, 3);
+            BitConverter.GetBytes(eventId).CopyTo(body, 3);
         }
         await SendAsync(stream, s, 1, op, body, ok ? $"blade-song-reply{op}" : $"blade-song-reject{op}");
     }
@@ -216,10 +208,11 @@ public sealed partial class GameServer
     {
         var f = BladeSongFields(body);
         _log.Write($"DIAG blade-song cmd681 account={s.Account ?? "-"} phase={s.Phase} len={body.Length} fields=[{string.Join(",", f)}] hex={Convert.ToHexString(body)}");
-        if (!BladeSongOpen() || f.Length == 0 || f[0] != BladeSongActivityId) return;
+        if (!BladeSongOpen() || f.Length == 0 || (f[0] != 368 && f[0] != 851 && f[0] != BladeSongActivityId)) return;
+        uint replyEvent = f[0] == 368 ? 368u : 851u;
         if (!s.Authed || string.IsNullOrEmpty(s.Account))
         {
-            await SendBladeSongReplyAsync(stream, s, 681, false);
+            await SendBladeSongReplyAsync(stream, s, 681, false, eventId: replyEvent);
             return;
         }
 
@@ -233,8 +226,7 @@ public sealed partial class GameServer
             var target = index >= 0 && index < s.Roster.Count ? s.Roster[index] : null;
             var state = _store.GetBladeSong(s.Account);
             bool wasRegistered = state.CharId != 0;
-            bool ok = target != null && IsBladeSongChar(target)
-                && (state.CharId == 0 || state.CharId == target.Id);
+            bool ok = target != null && CanRegisterBlade(target, s.NewBladeCandidateId, state.CharId);
             if (ok && state.CharId == 0)
             {
                 state.CharId = target.Id;
@@ -267,7 +259,7 @@ public sealed partial class GameServer
                 // 首奖物品原文没查到，不发邮件，FirstRewardSent 保持 false。
                 await SendAsync(stream, s, 0, 1588, BladeSongRosterBody(s), "blade-song-register1588");
             }
-            await SendBladeSongReplyAsync(stream, s, 681, ok);
+            await SendBladeSongReplyAsync(stream, s, 681, ok, eventId: replyEvent);
             return;
         }
 
@@ -277,7 +269,7 @@ public sealed partial class GameServer
             state.GuidePreference = f[2] == 1;
             bool ok = _store.SaveBladeSong(state);
             _log.Write($"DIAG blade-song preference account={s.Account} value={f[2]} ok={ok}");
-            await SendBladeSongReplyAsync(stream, s, 681, ok, preferenceAction: true, preferenceValue: f[2]);
+            await SendBladeSongReplyAsync(stream, s, 681, ok, preferenceAction: true, preferenceValue: f[2], eventId: replyEvent);
             return;
         }
 
@@ -287,12 +279,12 @@ public sealed partial class GameServer
             if (s.Selected != null && s.Selected.Id == state.CharId && state.CharId != 0)
                 RefreshBladeSongProgress(state, s.Selected);
             await SendBladeSongInfoAsync(stream, s, state);
-            await SendBladeSongReplyAsync(stream, s, 681, true);
+            await SendBladeSongReplyAsync(stream, s, 681, true, eventId: replyEvent);
             return;
         }
 
         _log.Write($"DIAG blade-song cmd681-unmatched account={s.Account} len={body.Length} fields=[{string.Join(",", f)}]");
-        await SendBladeSongReplyAsync(stream, s, 681, false);
+        await SendBladeSongReplyAsync(stream, s, 681, false, eventId: replyEvent);
     }
 
     // ---- cmd680 EVENT_REWARD ----
@@ -306,7 +298,7 @@ public sealed partial class GameServer
     {
         var f = BladeSongFields(body);
         _log.Write($"DIAG blade-song cmd680 account={s.Account ?? "-"} phase={s.Phase} len={body.Length} fields=[{string.Join(",", f)}] hex={Convert.ToHexString(body)}");
-        if (!BladeSongOpen() || f.Length == 0 || f[0] != BladeSongActivityId) return;
+        if (!BladeSongOpen() || f.Length == 0 || (f[0] != 851 && f[0] != BladeSongActivityId)) return;
         if (body.Length != 8 || !CurrentPlayer(s))
         {
             await SendBladeSongReplyAsync(stream, s, 680, false);

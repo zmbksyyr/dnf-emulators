@@ -217,7 +217,7 @@ async Task HandleAsync(HttpListenerContext ctx)
             if (string.IsNullOrWhiteSpace(pvf)) pvf = DerivePvfPath(ReadDbPath());
             if (string.IsNullOrWhiteSpace(pvf) || !File.Exists(pvf))
             {
-                await WriteJsonAsync(ctx, 400, "{\"success\":false,\"error\":\"先在数据源里选好 Script.pvf（或确认服务器 Data\\Pvf\\Script.pvf 存在）。\"}");
+                await WriteJsonAsync(ctx, 400, "{\"success\":false,\"error\":\"先在数据源里选好 Script.pvf（或确认服务器 Data\\\\Pvf\\\\Script.pvf 存在）。\"}");
                 return;
             }
             bool alreadyBuilding;

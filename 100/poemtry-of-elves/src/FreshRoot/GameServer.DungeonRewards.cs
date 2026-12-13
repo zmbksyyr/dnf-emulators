@@ -1,8 +1,8 @@
-﻿using System;using System.IO;using System.Linq;using System.Collections.Generic;using System.Threading.Tasks;
+using System;using System.IO;using System.Linq;using System.Collections.Generic;using System.Threading.Tasks;
 namespace FreshRoot;
-public sealed record DungeonGroundDrop(uint Key,ushort Scene,long Item,long Count,uint Map,bool Picked=false,int Slot=-1);
+public sealed record DungeonGroundDrop(uint Key,ushort Scene,long Item,long Count,uint Map,bool Picked=false,int Slot=-1,byte[]? Raw=null);
 public static partial class Packets {
- public static byte[] GroundDeath(ushort actor,ushort owner,IEnumerable<DungeonGroundDrop> drops){var rows=drops.ToArray();var b=new List<byte>();Wire.PutU16(b,actor);Wire.PutU16(b,(ushort)rows.Length);foreach(var d in rows){Wire.PutU32(b,d.Key);var row=new byte[153];BitConverter.GetBytes(d.Scene).CopyTo(row,0);BitConverter.GetBytes((uint)d.Item).CopyTo(row,2);BitConverter.GetBytes((uint)d.Count).CopyTo(row,6);BitConverter.GetBytes((ushort)RepairCatalog.MaxDurability((int)d.Item)).CopyTo(row,11);b.AddRange(row);Wire.PutU16(b,ushort.MaxValue);Wire.PutU16(b,owner);}b.AddRange(new byte[]{0,0,255,0,0});return b.ToArray();}
+ public static byte[] GroundDeath(ushort actor,ushort owner,IEnumerable<DungeonGroundDrop> drops){var rows=drops.ToArray();var b=new List<byte>();Wire.PutU16(b,actor);Wire.PutU16(b,(ushort)rows.Length);foreach(var d in rows){Wire.PutU32(b,d.Key);byte[] row;if(d.Raw!=null&&d.Raw.Length==153){row=(byte[])d.Raw.Clone();BitConverter.GetBytes(d.Scene).CopyTo(row,0);}else{row=new byte[153];BitConverter.GetBytes(d.Scene).CopyTo(row,0);BitConverter.GetBytes((uint)d.Item).CopyTo(row,2);BitConverter.GetBytes((uint)d.Count).CopyTo(row,6);BitConverter.GetBytes((ushort)RepairCatalog.MaxDurability((int)d.Item)).CopyTo(row,11);}b.AddRange(row);Wire.PutU16(b,ushort.MaxValue);Wire.PutU16(b,owner);}b.AddRange(new byte[]{0,0,255,0,0});return b.ToArray();}
  public static byte[] GroundPicked(DungeonGroundDrop d,ushort owner,int slot){var b=new List<byte>();Wire.PutU32(b,d.Key);Wire.PutU16(b,owner);b.AddRange(new byte[8]);Wire.PutU16(b,owner);Wire.PutU16(b,(ushort)slot);b.Add(0);return b.ToArray();}
 }
 public sealed partial class GameServer {
@@ -14,11 +14,24 @@ public sealed partial class GameServer {
  }
  private async Task<bool> HandleDungeonPickupAsync(Stream stream,GameSession s,byte[] body){if(body.Length<4)return false;if(!s.GroundDrops.TryGetValue(BitConverter.ToUInt32(body,0),out var drop)){if(s.DungeonId is not (100000151u or 100000003u))return false;await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-unknown43");return true;}
   if(s.Phase!="Dungeon"||s.Selected==null||s.Account!=s.Selected.AccountId||drop.Map!=s.MapId)return true;
-  if(!drop.Picked){var specialBefore=CharStore.GetTalismanItems(s.Selected);var before=CharStore.GetInventory(s.Selected);var row=_store.GrantDungeonLoot(s.Selected,$"pickup:{s.DungeonEnteredAt.UtcTicks}:{drop.Key}",new List<(long,long)>{(drop.Item,drop.Count)});if(row==null){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-full43");return true;}ApplyTicketRow(s,row);
-   if(CharStore.IsRune(drop.Item)||CharStore.IsTalisman(drop.Item)){
-    var next=CharStore.GetTalismanItems(row).First(i=>i.Item==drop.Item&&specialBefore.All(old=>old.Slot!=i.Slot));drop=drop with{Picked=true,Slot=next.Slot};
-    await SendAsync(stream,s,0,13,TalismanInventory(row),"ground-rune-inventory46");
-   }else{var next=CharStore.GetInventory(row).First(i=>i.ItemId==drop.Item&&!before.Contains(i));drop=drop with{Picked=true,Slot=next.Slot};await SendAsync(stream,s,0,14,Packets.UpdateItem14(next.Slot,next.ItemId,next.Count,CharStore.GetUnsealed(row),CharStore.GetDurability(row)),"ground-item14");}
+  if(!drop.Picked){
+   if(JadeInventory.IsJade(drop.Item)){
+    var raw=drop.Raw??JadeInventory.Create(drop.Item,s.MiangRun?.Compass.Floor??1);
+    int jslot=JadeInventory.FreeSlot(s.Selected);if(jslot<0){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-jade-full43");return true;}
+    var jrow=_store.AddJadeItem(s.Account!,s.Selected.Id,drop.Item,raw);if(jrow==null){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-jade-fail43");return true;}
+    ApplyTicketRow(s,jrow);drop=drop with{Picked=true,Slot=jslot};await SendJadesAsync(stream,s);
+   }else if(JadeInventory.IsCompass(drop.Item)){
+    var raw=drop.Raw??JadeInventory.CreateCompass(drop.Item);
+    int cslot=JadeInventory.FreeCompassSlot(s.Selected);if(cslot<0){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-compass-full43");return true;}
+    var crow=_store.AddCompassItem(s.Account!,s.Selected.Id,drop.Item,raw);if(crow==null){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-compass-fail43");return true;}
+    ApplyTicketRow(s,crow);drop=drop with{Picked=true,Slot=cslot};await SendCompassesAsync(stream,s);
+   }else{
+    var specialBefore=CharStore.GetTalismanItems(s.Selected);var before=CharStore.GetInventory(s.Selected);var row=_store.GrantDungeonLoot(s.Selected,$"pickup:{s.DungeonEnteredAt.UtcTicks}:{drop.Key}",new List<(long,long)>{(drop.Item,drop.Count)});if(row==null){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-full43");return true;}ApplyTicketRow(s,row);
+    if(CharStore.IsRune(drop.Item)||CharStore.IsTalisman(drop.Item)){
+     var next=CharStore.GetTalismanItems(row).First(i=>i.Item==drop.Item&&specialBefore.All(old=>old.Slot!=i.Slot));drop=drop with{Picked=true,Slot=next.Slot};
+     await SendAsync(stream,s,0,13,TalismanInventory(row),"ground-rune-inventory46");
+    }else{var next=CharStore.GetInventory(row).First(i=>i.ItemId==drop.Item&&!before.Contains(i));drop=drop with{Picked=true,Slot=next.Slot};await SendAsync(stream,s,0,14,Packets.UpdateItem14(next.Slot,next.ItemId,next.Count,CharStore.GetUnsealed(row),CharStore.GetDurability(row)),"ground-item14");}
+   }
    s.GroundDrops[drop.Key]=drop;}
   await SendAsync(stream,s,1,43,new byte[]{1},"ground-pick43");await SendAsync(stream,s,0,39,Packets.GroundPicked(drop,(ushort)s.Selected.Id,drop.Slot),"ground-remove39");return true;
  }

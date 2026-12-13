@@ -40,10 +40,10 @@ dotnet src/FreshRoot/bin/Release/net10.0/FreshRoot.dll run
 
 ```bash
 dotnet build src/FreshRoot/FreshRoot.csproj -c Release
-python3 tools/probe_freshroot.py <空目录> <FreshRoot.dll 路径>
+python tools/probe_creation.py src/FreshRoot/bin/Release/net10.0/FreshRoot.dll
 ```
 
-探针用独立合成数据验证登录、选角、副本、城镇、技能、仓库、组队等流程，不需要客户端。每次改完服务端先跑一遍，全部通过再部署。注意每次用全新的空目录，复用目录会返回不完整的计数。
+创建角色探针自动创建并清理独立临时目录，验证登录、异常参数失败应答、连接存活及两个职业的新建角色流程，不需要客户端，也不读取玩家存档。完整的 `probe_freshroot.py` 另外需要本地参考抓包 `s100_index.json`；该文件不随仓库提供，不能作为干净检出的默认测试。
 
 ## 目录与数据
 

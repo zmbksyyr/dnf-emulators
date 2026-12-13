@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Collections.Generic;
 using System.Text.Json;
@@ -31,6 +31,7 @@ public sealed partial class CharStore {
   var root=JsonNode.Parse(row.StateJson).AsObject();(root["npc_quest_ready"] as JsonObject)?.Remove(id.ToString());return CommitCharacterState(row,root.ToJsonString());
  }
  public (CharRow Row,List<(int Slot,long Item,long Count)> Updates) FinishQuestNpc(CharRow row,uint id){
+  if(WorldTreeStory.Handles(id))return FinishWorldTreeStory(row,id);
   var updates=new List<(int Slot,long Item,long Count)>();if(!NpcQuests.Eligible(row,id)||NpcQuests.Remaining(row,id)!=0)return(null,updates);
   var inv=GetInventory(row);var data=NpcQuests.Items(id);
   for(int j=0;j<data.Length;j+=2){long left=data[j+1];for(int i=inv.Count-1;i>=0&&left>0;i--)if(inv[i].ItemId==data[j]){var item=inv[i];long used=Math.Min(left,item.Count);left-=used;inv.RemoveAt(i);if(item.Count>used)inv.Add((item.Slot,item.ItemId,item.Count-used));updates.Add((item.Slot,item.Count>used?item.ItemId:4294967295L,item.Count-used));}if(left>0)return(null,new());}

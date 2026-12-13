@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -35,11 +35,14 @@ public sealed partial class GameServer
         await SendAsync(stream,s,1,opcode,opcode==510?Packets.CeraPackageOpened510(plan.Slot):GiftCatalog.Opened(plan),"gift-open-ack");
         // Publish only changed slots: an unrelated quickbar item must not be re-announced.
         var seals=CharStore.GetUnsealed(updated);var durability=CharStore.GetDurability(updated);
-        foreach(int slot in previous.Select(i=>i.Slot).Union(plan.Inventory.Select(i=>i.Slot)).OrderBy(i=>i)) {
-            var old=previous.SingleOrDefault(i=>i.Slot==slot);var next=plan.Inventory.SingleOrDefault(i=>i.Slot==slot);
+        var finalInv=CharStore.GetInventory(updated);
+        foreach(int slot in previous.Select(i=>i.Slot).Union(finalInv.Select(i=>i.Slot)).OrderBy(i=>i)) {
+            var old=previous.SingleOrDefault(i=>i.Slot==slot);var next=finalInv.SingleOrDefault(i=>i.Slot==slot);
             if(old==next)continue;
             await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,next.ItemId>0?next.ItemId:uint.MaxValue,next.Count,seals,durability),"gift-open-item14-delta");
         }
+        if(plan.Rewards.Any(r=>JadeInventory.IsCompass(r.Item)))await SendCompassesAsync(stream,s);
+        if(plan.Rewards.Any(r=>JadeInventory.IsJade(r.Item)))await SendJadesAsync(stream,s);
         foreach(int slot in plan.NewAvatarSlots)
         {
             var row=plan.Avatars.Single(a=>a.Slot==slot);

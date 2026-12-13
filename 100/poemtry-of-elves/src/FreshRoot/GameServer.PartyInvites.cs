@@ -17,6 +17,7 @@ public sealed partial class GameServer
         && BitConverter.ToUInt32(body,9) == 0;
     private async Task HandlePartyInviteAsync(GameSession from,byte[] body)
     {
+        if(body.Length==13&&body[2]==10){await HandleRaidInviteAsync(from,body);return;}
         await _partyGate.WaitAsync();try{
         if(!IsPartyInvitePayload(body)||!CurrentPlayer(from)||!_online.TryGetValue(BitConverter.ToUInt16(body,0),out var to)||!CurrentPlayer(to)||from==to||!SharesTown(from,to)||from.Town==38&&from.Area==1)return;
         // DIAG blade-song-party: Lv100前活动角色不能组队（etc [system constraints] [party]），邀请/申请双方都挡。
@@ -37,6 +38,7 @@ public sealed partial class GameServer
     }
     private async Task HandlePartyReplyAsync(Stream stream,GameSession to,byte[] body)
     {
+        if(body.Length==7&&body[2]==10){await HandleRaidReplyAsync(stream,to,body);return;}
         await _partyGate.WaitAsync();try{
         if(body.Length!=7||body[2]!=0||BitConverter.ToUInt32(body,3)>255||!CurrentPlayer(to)||!_invitations.TryGetValue(to.Selected.Id,out var invite)||invite.To!=to||invite.From.Selected?.Id!=BitConverter.ToUInt16(body,0))return;
         _invitations.Remove(to.Selected.Id);var from=invite.From;if(invite.Expires<=DateTime.UtcNow||!CurrentPlayer(from)||!SharesTown(from,to))return;

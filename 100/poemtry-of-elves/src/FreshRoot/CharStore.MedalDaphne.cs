@@ -38,6 +38,7 @@ public sealed partial class CharStore {
   var bag=GetMedals(row);var source=bag.FirstOrDefault(i=>i.Slot==material&&i.Item==gem&&i.Count>0);if(source==null)return null;
   if((rule.Medals.Length>0||MedalDaphne.Data.Value.Flags.GetValueOrDefault(medal))&&!rule.Medals.Contains(medal))return null;
   var states=GetCraftState(row);var state=states.GetValueOrDefault(65568)??new CraftState(medal);var bytes=state.Gems.Length==16?Convert.FromHexString(state.Gems):new byte[8];
+  if(BitConverter.ToInt16(bytes,socket*2)==gem-89999)return null;
   for(int i=0;i<4;i++)if(i!=socket){int old=BitConverter.ToInt16(bytes,i*2);if(old>0&&MedalDaphne.Data.Value.Gems.TryGetValue(old+89999,out var existing)&&existing.Attributes.Intersect(rule.Attributes).Any())return null;}
   BitConverter.GetBytes(checked((short)(gem-89999))).CopyTo(bytes,socket*2);states[65568]=state with{Gems=Convert.ToHexString(bytes)};bag.Remove(source);if(source.Count>1)bag.Add(source with{Count=source.Count-1});return CommitCharacterState(row,WithCraftState(WithMedals(row.StateJson,bag),states));
  }

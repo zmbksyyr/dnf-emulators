@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -174,6 +174,7 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
     <nav id="tabs" class="side-nav">
       <div class="nav-group">服务器</div>
       <div class="nav-item"><button data-tab="config" class="active">数据源<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><ellipse cx="8" cy="3.2" rx="5.8" ry="2.2"/><path d="M2.2 3.2v9.6c0 1.2 2.6 2.2 5.8 2.2s5.8-1 5.8-2.2V3.2"/><path d="M2.2 8c0 1.2 2.6 2.2 5.8 2.2s5.8-1 5.8-2.2"/></svg></button></div>
+      <div class="nav-item"><button data-tab="events">活动管理</button></div>
       <div class="nav-item"><button data-tab="status">状态<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8h3l1.8-4.5 3 9 1.7-4.5h3.5"/></svg></button></div>
       <div class="nav-group">角色相关</div>
       <div class="nav-item"><button data-tab="chars">角色<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="5" r="2.8"/><path d="M2.5 14c.6-3 2.8-4.6 5.5-4.6s4.9 1.6 5.5 4.6"/></svg></button></div>
@@ -250,6 +251,36 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
   <div id="picker" class="picker" style="display:none">
     <div><strong>选择文件</strong> <span id="pickerCurrent"></span> <button class="go secondary" onclick="closePicker()">关闭</button></div>
     <div id="pickerList"></div>
+  </div>
+</div>
+
+<div class="panel" id="panel-events">
+  <div class="page-head"><div><div class="crumb">服务器</div><h2>活动管理</h2><p class="page-desc">统一控制活动启用，并保留每个活动的独立设置。</p></div></div>
+  <div class="card">
+    <label style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="eventsMaster" style="width:auto">活动总开关</label>
+    <p id="eventsSummary" role="status">尚未读取设置</p>
+    <p>关闭总开关会暂停全部活动，不清除各活动勾选。保存后需完全退出游戏并重新登录生效。</p>
+    <p class="cat-hint">每行可设开始 / 结束时间（留空表示不限）；到时间后活动自动从客户端列表隐藏或显示，无需重启服务端。</p>
+    <p class="cat-hint">这些开关控制客户端活动启用；活动奖励和玩法仍取决于本服支持情况。未列出的活动可按编号添加。</p>
+    <div class="btn-row"><button class="go" id="eventsSave" disabled onclick="saveEvents()">保存设置</button><button class="go secondary" id="eventsRefresh" onclick="loadEvents()">读取 / 刷新</button></div>
+    <pre id="eventsOut" aria-live="polite"></pre>
+  </div>
+  <div class="card">
+    <section style="margin:16px 0;padding:16px;background:#f3f7ff;border-radius:10px">
+      <strong>刃影之歌 · 创建活动角色</strong>
+      <p id="bladeStatus" role="status">等待服务端设置</p>
+      <p>玩家在游戏选角界面创建活动角色，每个账号限一个。保存后请重新登录游戏。</p>
+      <div class="btn-row"><button class="go secondary" type="button" onclick="document.getElementById('eventsSearch').value='2107';renderEvents()">查看刃影开关和时间</button>
+      <button class="go secondary" type="button" onclick="document.getElementById('eventsSearch').value='';renderEvents()">全部活动</button></div>
+    </section>
+    <label for="eventsSearch">搜索活动名称或编号</label><input id="eventsSearch" placeholder="例如 368" oninput="renderEvents()">
+    <div id="eventsList"></div>
+  </div>
+  <div class="card">
+    <h3>添加活动开关</h3>
+    <label for="eventAddId">活动编号</label><input id="eventAddId" type="number" min="1" max="65535" placeholder="1~65535">
+    <label for="eventAddName">活动名称</label><input id="eventAddName" maxlength="80" placeholder="便于识别的名称">
+    <button class="go secondary" id="eventsAdd" disabled onclick="addEventSwitch()">添加（默认关闭）</button>
   </div>
 </div>
 
@@ -485,6 +516,77 @@ document.querySelectorAll('#tabs button').forEach(function(b){
     document.getElementById('panel-' + b.dataset.tab).classList.add('active');
   });
 });
+let eventsModel=null, eventsChanges=new Map(), eventsBusy=false;
+async function eventsCall(operation,payload){
+  const response=await fetch('/api/call',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation,payload})});
+  const result=await response.json();if(!result.success)throw new Error(result.error||'操作失败');return result.data;
+}
+function eventsSetBusy(busy){eventsBusy=busy;['eventsSave','eventsAdd','eventsMaster'].forEach(id=>document.getElementById(id).disabled=busy||!eventsModel);document.getElementById('eventsRefresh').disabled=busy;renderEvents();}
+async function loadEvents(){
+ if(eventsBusy)return;
+ eventsSetBusy(true);document.getElementById('eventsOut').textContent='正在读取…';
+ try{eventsModel=await eventsCall('events-status',{});eventsChanges.clear();document.getElementById('eventsMaster').checked=eventsModel.masterEnabled;document.getElementById('eventsOut').textContent='已读取服务端设置。';}
+ catch(error){document.getElementById('eventsOut').textContent='读取失败：'+error.message;}
+ finally{eventsSetBusy(false);}
+}
+function eventDateToLocal(iso){if(!iso)return '';const d=new Date(iso);if(isNaN(d))return '';const p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes());}
+function eventDateToUtc(local){if(!local)return null;const d=new Date(local);if(isNaN(d))return null;return d.toISOString();}
+function eventDateStatus(entry){const now=Date.now();if(entry.startUtc&&now<new Date(entry.startUtc).getTime())return '未开始';if(entry.endUtc&&now>=new Date(entry.endUtc).getTime())return '已结束';if(entry.startUtc||entry.endUtc)return '进行中';return '不限期';}
+function renderEvents(){
+ const list=document.getElementById('eventsList');list.replaceChildren();if(!eventsModel)return;
+ const master=document.getElementById('eventsMaster').checked;
+ const blade=eventsModel.events.find(e=>e.id===2107);
+ document.getElementById('bladeStatus').textContent=(eventsChanges.has(2107)||master!==eventsModel.masterEnabled?'待保存 · ':'')+
+  (!blade?'未配置活动 2107':!master?'活动总开关已关闭':!blade.enabled?'刃影之歌已关闭':'已启用 · '+eventDateStatus(blade))+
+  (blade?' ｜ '+(eventDateToLocal(blade.startUtc).replace('T',' ')||'不限开始时间')+' 至 '+(eventDateToLocal(blade.endUtc).replace('T',' ')||'不限结束时间'):'');
+ const enabled=eventsModel.events.filter(e=>e.enabled).length;
+ document.getElementById('eventsSummary').textContent=(master?'总开关已开启':'总开关已关闭')+' · 已勾选 '+enabled+' / '+eventsModel.events.length+' 项 · '+(master?'保存后启用勾选活动':'全部活动暂停，各项设置保留');
+ const q=document.getElementById('eventsSearch').value.trim().toLowerCase();
+ const rows=eventsModel.events.filter(e=>(e.id+' '+e.name).toLowerCase().includes(q));
+ if(!rows.length){list.textContent='没有匹配的活动。';return;}
+ rows.forEach(entry=>{
+  const row=document.createElement('div');row.style.cssText='padding:12px 0;border-bottom:1px solid #e5e7eb';
+  const line1=document.createElement('div');line1.style.cssText='display:flex;align-items:center;gap:12px';
+  const toggle=document.createElement('input');toggle.type='checkbox';toggle.checked=entry.enabled;toggle.disabled=eventsBusy;toggle.style.width='auto';toggle.setAttribute('aria-label','启用活动 '+entry.id);
+  toggle.onchange=()=>{entry.enabled=toggle.checked;eventsChanges.set(entry.id,entry);renderEvents();};
+  const number=document.createElement('span');number.textContent='#'+entry.id;number.style.minWidth='65px';
+  const name=document.createElement('input');name.value=entry.name;name.maxLength=80;name.disabled=eventsBusy;name.setAttribute('aria-label','活动 '+entry.id+' 的名称');name.oninput=()=>{entry.name=name.value;eventsChanges.set(entry.id,entry);};
+  const status=document.createElement('span');status.textContent=entry.enabled?(master?eventDateStatus(entry):'总开关暂停'):'已关闭';status.style.whiteSpace='nowrap';
+  line1.append(toggle,number,name,status);
+  const line2=document.createElement('div');line2.style.cssText='display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap';
+  const startLabel=document.createElement('span');startLabel.textContent='开始';startLabel.style.whiteSpace='nowrap';
+  const start=document.createElement('input');start.type='datetime-local';start.value=eventDateToLocal(entry.startUtc);start.disabled=eventsBusy;start.setAttribute('aria-label','活动 '+entry.id+' 开始时间');
+  start.onchange=()=>{entry.startUtc=eventDateToUtc(start.value);eventsChanges.set(entry.id,entry);renderEvents();};
+  const endLabel=document.createElement('span');endLabel.textContent='结束';endLabel.style.whiteSpace='nowrap';
+  const end=document.createElement('input');end.type='datetime-local';end.value=eventDateToLocal(entry.endUtc);end.disabled=eventsBusy;end.setAttribute('aria-label','活动 '+entry.id+' 结束时间');
+  end.onchange=()=>{entry.endUtc=eventDateToUtc(end.value);eventsChanges.set(entry.id,entry);renderEvents();};
+  const dateStatus=document.createElement('span');dateStatus.textContent=eventDateStatus(entry);dateStatus.style.whiteSpace='nowrap';
+  const unlimited=document.createElement('button');unlimited.type='button';unlimited.textContent='长期开放';unlimited.disabled=eventsBusy;
+  unlimited.onclick=()=>{entry.startUtc=null;entry.endUtc=null;entry.enabled=true;eventsChanges.set(entry.id,entry);renderEvents();document.getElementById('eventsOut').textContent='已设为长期开放，请保存设置。总开关也需开启。';};
+  line2.append(startLabel,start,endLabel,end,dateStatus,unlimited);
+  if(entry.id===2520){const hint=document.createElement('span');hint.textContent='战令时间留空表示不限期；可随时修改开关与时间。修改开放时间不会重置进度。';hint.style.cssText='width:100%;color:#6b7280;font-size:13px';line2.append(hint);}
+  row.append(line1,line2);list.append(row);
+ });
+}
+document.getElementById('eventsMaster').addEventListener('change',renderEvents);
+document.querySelector('[data-tab="events"]').addEventListener('click',()=>{if(!eventsModel)loadEvents();});
+function addEventSwitch(){
+ if(!eventsModel||eventsBusy)return;const id=Number(document.getElementById('eventAddId').value),name=document.getElementById('eventAddName').value.trim();
+ const out=document.getElementById('eventsOut');
+ if(!Number.isInteger(id)||id<1||id>65535||!name||name.length>80){out.textContent='请填写1~65535的活动编号和1~80字的名称。';return;}
+ if(eventsModel.events.some(e=>e.id===id)){out.textContent='此编号已存在，请直接修改该活动。';return;}
+ if(eventsModel.events.length>=256){out.textContent='最多支持256个活动开关。';return;}
+ const entry={id,name,enabled:false,startUtc:null,endUtc:null};eventsModel.events.push(entry);eventsModel.events.sort((a,b)=>a.id-b.id);eventsChanges.set(id,entry);document.getElementById('eventsSearch').value='';renderEvents();out.textContent='已添加，点击保存设置后生效。';
+}
+async function saveEvents(){
+ if(!eventsModel||eventsBusy)return;const out=document.getElementById('eventsOut');
+ if([...eventsChanges.values()].some(e=>!e.name.trim())){out.textContent='活动名称不能为空。';return;}
+ const payload={revision:eventsModel.revision,masterEnabled:document.getElementById('eventsMaster').checked,changes:[...eventsChanges.values()]};
+ eventsSetBusy(true);out.textContent='正在保存…';
+ try{eventsModel=await eventsCall('events-update',payload);eventsChanges.clear();out.textContent='保存成功。请完全退出游戏并重新登录；无需重启服务端。';}
+ catch(error){out.textContent='保存失败：'+error.message;}
+ finally{eventsSetBusy(false);}
+}
 function val(id){ return document.getElementById(id).value.trim(); }
 function num(id){
   var v = parseInt(val(id), 10);

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -43,8 +43,10 @@ public sealed partial class GameServer {
   foreach(var viewer in present){
    var peersHere=present.Where(p=>p!=viewer).ToArray();
    bool needInit=!viewer.SpecialPeerActorsInitialized&&peersHere.Length>0;
-   if(needInit){
-    foreach(var peer in peersHere){
+   // Independent movement clears the scene-local actors. Re-publish each
+   // newly present peer even when the party networking is already initialized.
+   {
+    foreach(var peer in peersHere.Where(p=>!viewer.ThroneVisibleActors.Contains(p.Selected.Id))){
      await SendToSessionAsync(viewer,0,2,DungeonUserInfo637For(peer, peer: true),"throne-room-peer0");
      await SendToSessionAsync(viewer,0,2,DungeonUserInfo549For(peer),"throne-room-peer1");
     }

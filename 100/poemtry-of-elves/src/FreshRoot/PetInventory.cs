@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -7,7 +7,7 @@ using System.Text.Json.Nodes;
 
 namespace FreshRoot;
 
-public sealed record PetItem(int Slot, uint Item, uint Serial, string Name = "", byte Level = 1, uint Exp = 0, byte Satiety = 100);
+public sealed record PetItem(int Slot, uint Item, uint Serial, string Name = "", byte Level = 1, uint Exp = 0, byte Satiety = 100, uint EnchantCard = 0, byte EnchantStage = 0);
 
 public static class PetInventory
 {
@@ -33,7 +33,7 @@ public static class PetInventory
         int s = slot ?? p.Slot;
         var b=new byte[153];BitConverter.GetBytes((ushort)s).CopyTo(b,0);
         BitConverter.GetBytes(p.Item).CopyTo(b,2);BitConverter.GetBytes(IsArtifactSlot(s) ? 1u : p.Serial).CopyTo(b,6);
-        if(IsCreatureSlot(p.Slot)) BitConverter.GetBytes(-1).CopyTo(b,22);
+        if(IsCreatureSlot(p.Slot)) { BitConverter.GetBytes(-1).CopyTo(b,22); BitConverter.GetBytes(p.EnchantCard).CopyTo(b,14); b[18]=p.EnchantStage; }
         return b;
     }
     public static byte[] Actor(byte[] packet, CharRow row)
@@ -51,7 +51,8 @@ public static class PetInventory
             int actorSlot=packet[offset];
             int rowLen;
             if(actorSlot<=11) rowLen=123;
-            else { int n=packet[offset+38]; rowLen=115+(n>0?3*n+2:0); }
+            else if(actorSlot==26||actorSlot==33)rowLen=119;
+            else {int extra=packet[offset+35]*4;int n=packet[offset+38+extra];rowLen=115+extra+(n>0?3*n+2:0);}
             offset+=rowLen;
         }
         var records=new List<byte>();if(p!=null)records.AddRange(ActorRow(p,26));if(skin!=null)records.AddRange(ActorRow(skin,33));
@@ -60,7 +61,7 @@ public static class PetInventory
     public static byte[] ActorRow(PetItem pet,byte slot){
         // Native fields contain length-prefixed late blocks. Padding with 119 zero
         // bytes changes where the native reader finds the next equipment row.
-        var row=Convert.FromHexString("1abba1e617020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000008000000000000000000000000050000000000000000010000000001000000000100000000000000000400000000000000050000000000000000");row[0]=slot;BitConverter.GetBytes(pet.Item).CopyTo(row,1);BitConverter.GetBytes(pet.Serial).CopyTo(row,5);BitConverter.GetBytes(uint.MaxValue).CopyTo(row,30);return row;
+        var row=Convert.FromHexString("1abba1e617020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000008000000000000000000000000050000000000000000010000000001000000000100000000000000000400000000000000050000000000000000");row[0]=slot;BitConverter.GetBytes(pet.EnchantCard).CopyTo(row,13);row[17]=pet.EnchantStage;BitConverter.GetBytes(pet.Item).CopyTo(row,1);BitConverter.GetBytes(pet.Serial).CopyTo(row,5);BitConverter.GetBytes(uint.MaxValue).CopyTo(row,30);return row;
     }
 
     public static byte[] Scene(byte[] packet,CharRow row)

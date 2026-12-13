@@ -7256,6 +7256,7 @@ public sealed partial class GameServer
         if (!CurrentPlayer(s)) { await SendAsync(stream, s, 1, 26, Packets.Fail(20), "disjoint-unauth"); return; }
         if (body.Length < 8) { await SendAsync(stream, s, 1, 26, Packets.Fail(20), "disjoint-badbody"); return; }
         byte list = body[0];
+        if (list == 47) { await HandleMiangDisassembleAsync(stream, s, body); return; }
         ushort toolSlot = (ushort)(body[1] | (body[2] << 8));
         uint context = BitConverter.ToUInt32(body, 3);
         int count = body[7];

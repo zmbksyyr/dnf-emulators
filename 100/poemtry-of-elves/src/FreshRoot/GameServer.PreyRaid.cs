@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -88,7 +88,7 @@ public sealed partial class GameServer {
   try {
    // Solo players have no party yet: create one (same Join as op12 special create).
    if (s.PartyId == 0) s.PartyId = _parties.Join(0, s.Account, (uint)s.Selected.Id).PartyId;
-   var party = SpecialMembers(s);
+   var party = RaidStartMembers(s);
    bool leader = party.Length > 0 && party[0] == s;
    bool waiting = party.All(p => p.Phase == "Town");
    if (!leader || !waiting || party.Length < (s.SpecialPartyMode is 2 or 5 or 6 ? 1 : 2) || party.Length > PreyRun.MemberMax) { await SendAsync(stream, s, 1, ackOp, Packets.Fail(20), "prey-start-members667"); return true; }
@@ -117,8 +117,8 @@ public sealed partial class GameServer {
     party[i].Prey = run;
     party[i].PreyRewards = Array.Empty<(uint, uint)>();
     party[i].SpecialRunKind = 9;
-    party[i].SpecialRunPartyId = s.PartyId;
-    party[i].SpecialRunMembers = party.Length;
+    party[i].SpecialRunPartyId = party[i].PartyId;
+    party[i].SpecialRunMembers = _parties.Members(party[i].PartyId).Count;
     party[i].SpecialPartyMode = 0;
     ApplyTicketRow(party[i], rows[i]);
    }

@@ -13,13 +13,17 @@ public sealed partial class GameServer {
   if(row==null){await SendAsync(stream,s,1,op,Packets.Fail(1),"medal-gem-rejected");return;}ApplyTicketRow(s,row);await SendAsync(stream,s,0,13,MedalInventory(row),"medal-gem-bag13");await SendAsync(stream,s,0,14,Packets.WornUpdate14(32,32,CharStore.GetEquipment(row).First(e=>e.EquipSlot==32).ItemId),"medal-gem-worn14");await SendAsync(stream,s,0,2,TownUserInfo549For(s),"medal-gem-actor2");await SendAsync(stream,s,1,op,new byte[]{1},"medal-gem-success");
  }
  private async Task HandleDaphneBuyAsync(Stream stream,GameSession s,byte[] body){
-  var before=s.Selected;var result=CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==17&&body[16]==0?_store.BuyDaphne(before,BitConverter.ToUInt32(body,12),BitConverter.ToUInt32(body,8),BitConverter.ToUInt32(body,0),BitConverter.ToUInt32(body,4)):null;
-  if(result==null){await SendAsync(stream,s,1,21,new byte[]{0,4,0},"npc-buy-rejected21");return;}ApplyTicketRow(s,result.Row);var ack=new List<byte>{1};Wire.PutU32(ack,(uint)CharStore.GetGold(result.Row));Wire.PutU32(ack,0);Wire.PutU32(ack,0);Wire.PutU32(ack,(uint)CharStore.GetCera(result.Row));ack.AddRange(Packets.UpdateItem14(result.Slot,result.Item,result.Count).AsSpan(3).ToArray());ack.Add(0);await SendAsync(stream,s,1,21,ack.ToArray(),"daphne-buy21");await SendCraftChangesAsync(stream,s,before);await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(result.Row)),"daphne-gold14");
+  var before=s.Selected;CharStore.NpcBuyResult? result=null;
+  if(CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==17&&body[16]==0){
+   uint item=BitConverter.ToUInt32(body,0),qty=BitConverter.ToUInt32(body,4),shop=BitConverter.ToUInt32(body,8),npc=BitConverter.ToUInt32(body,12);
+   result=_store.BuyDaphne(before,npc,shop,item,qty)??_store.BuyMiangShop(before,npc,shop,item,qty,DateTimeOffset.UtcNow);
+  }
+  if(result==null){await SendAsync(stream,s,1,21,new byte[]{0,4,0},"npc-buy-rejected21");return;}ApplyTicketRow(s,result.Row);var ack=new List<byte>{1};Wire.PutU32(ack,(uint)CharStore.GetGold(result.Row));Wire.PutU32(ack,0);Wire.PutU32(ack,0);Wire.PutU32(ack,(uint)CharStore.GetCera(result.Row));ack.AddRange(Packets.UpdateItem14(result.Slot,result.Item,result.Count).AsSpan(3).ToArray());ack.Add(0);await SendAsync(stream,s,1,21,ack.ToArray(),"daphne-buy21");await SendCraftChangesAsync(stream,s,before);if(JadeInventory.IsCompass(result.Item))await SendCompassesAsync(stream,s);else if(JadeInventory.IsJade(result.Item))await SendJadesAsync(stream,s);await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(result.Row)),"daphne-gold14");
  }
  private async Task HandleEquipmentEmblemAsync(Stream stream,GameSession s,ushort op,byte[] body){
   CharRow row=null;var before=s.Selected;
   if(CurrentPlayer(s)&&s.Phase=="Town"){
-   if((op==890||op==881)&&body.Length==8)row=_store.EquipmentSockets(before,BitConverter.ToUInt16(body,0),BitConverter.ToUInt32(body,2),BitConverter.ToUInt16(body,6),null);
+   if((op==908||op==890||op==881)&&body.Length==8)row=_store.EquipmentSockets(before,BitConverter.ToUInt16(body,0),BitConverter.ToUInt32(body,2),BitConverter.ToUInt16(body,6),null);
    else if((op==889||op==880)&&body.Length>=7&&body[6]>=1&&body[6]<=2&&body.Length==7+7*body[6]){var entries=new List<(ushort,uint,byte)>();for(int i=0;i<body[6];i++){int at=7+7*i;entries.Add((BitConverter.ToUInt16(body,at),BitConverter.ToUInt32(body,at+2),body[at+6]));}row=_store.EquipmentSockets(before,BitConverter.ToUInt16(body,0),BitConverter.ToUInt32(body,2),0,entries.ToArray());}
   }
   if(row==null){await SendAsync(stream,s,1,op,Packets.Fail(1),"equipment-emblem-rejected");return;}ApplyTicketRow(s,row);await SendCraftChangesAsync(stream,s,before);await SendAsync(stream,s,1,op,new byte[]{1},"equipment-emblem-success");

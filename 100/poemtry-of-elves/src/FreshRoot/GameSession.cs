@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.Concurrent;
 using System.IO;
@@ -8,6 +8,7 @@ namespace FreshRoot;
 
 public sealed class GameSession
 {
+	public int NewBladeCandidateId;
 	public uint SirocoChainQuest;
 	public string? Account;
 
@@ -20,6 +21,7 @@ public sealed class GameSession
 	public int Peer;
 
 	public int GamePort;
+    public bool RaidWaiting;
 
 	public bool Authed;
 
@@ -103,6 +105,9 @@ public sealed class GameSession
 	public (uint Item,uint Count)[] OzmaRewards=Array.Empty<(uint,uint)>();
 	public (uint Item,uint Count)[] PreyRewards=Array.Empty<(uint,uint)>();
 	public CosmoFiendWarRun CosmoFiend; public (uint Item,uint Count)[] CosmoFiendRewards=Array.Empty<(uint,uint)>();
+	public int MiangPlacedSlot = -1;
+	public int MiangFundingPrice = 0;
+	public MiangRunState? MiangRun;
 	public DateTimeOffset OculusGridReplayDue; public uint OculusGridReplayMap;
 	public bool SpecialPeerActorsInitialized;
     public HashSet<int> ThroneVisibleActors = new();

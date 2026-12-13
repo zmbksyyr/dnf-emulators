@@ -149,7 +149,8 @@ def login54_ref(peer):
     return bytes(b)
 # Full S100 log index (request -> S2C bodies), so the probe compares the
 # town/quest bytes against the log itself instead of a second hand copy.
-S100IDX = json.loads((Path(__file__).resolve().parent.parent / "s100_index.json").read_text())
+INDEX_PATH = Path(__file__).resolve().parent.parent / "s100_index.json"
+S100IDX = json.loads(INDEX_PATH.read_text(encoding="utf-8")) if INDEX_PATH.exists() else []
 def log_body(req, op, nth=0, cls=0):
     ms = [e for e in S100IDX if e.get("request") == req and e["dir"] == "S2C" and e["op"] == op and e["cls"] == cls]
     return bytes.fromhex(ms[nth]["hex"])
@@ -448,6 +449,8 @@ class GameConn:
 CFG = None
 def main():
     global CFG
+    if not S100IDX:
+        raise SystemExit("Full reference probe requires s100_index.json. Run tools/probe_creation.py for the self-contained creation regression.")
     ROOT.mkdir(parents=True, exist_ok=True)
     # Channel fixture: Serve100's OWN table (repo root channel_info_s100.etc),
     # 21 groups / 367 rows; the server filters + ports it to S100's real msg 18
@@ -461,7 +464,7 @@ def main():
                         "username": "serve100", "password": "arad100test"},
            "maxCharactersPerAccount": 32, "logPath": "log/server.log"}
     (ROOT / "config.json").write_text(json.dumps(CFG, indent=2))
-    DOTNET = os.path.expanduser("~/.dotnet-sdk10/dotnet")
+    DOTNET = os.environ.get("DOTNET_EXE") or shutil.which("dotnet") or os.path.expanduser("~/.dotnet-sdk10/dotnet")
     exe = EXE  # path to FreshRoot.dll; run through the SDK dotnet (no global runtime)
     def run_cli(*a):
         r = subprocess.run([DOTNET, exe, *a, "--root", str(ROOT)], capture_output=True, text=True, timeout=60)

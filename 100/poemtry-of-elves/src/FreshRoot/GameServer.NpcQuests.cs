@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -6,14 +6,14 @@ namespace FreshRoot;
 public sealed partial class GameServer {
  private bool NpcQuestSession(GameSession s)=>s.Authed&&s.Selected!=null&&s.Account==s.Selected.AccountId&&s.Phase=="Town";
  private async Task HandleQuestNpcAsync(Stream stream,GameSession s,ushort quest,byte[] body){
-  var row=NpcQuestSession(s)&&body[^1]==0&&(quest!=6229||IsOculusChannel(s)&&s.Town==81&&s.Area==3)?_store.MeetQuestNpc(s.Selected,quest):null;
+  var row=NpcQuestSession(s)&&WorldTreeStory.CanSpeak(s,quest)&&body[^1]==0&&(quest!=6229||IsOculusChannel(s)&&s.Town==81&&s.Area==3)?_store.MeetQuestNpc(s.Selected,quest):null;
   if(row==null){await SendAsync(stream,s,1,33,Packets.Fail(7),"npc-quest33-rejected");return;}
   ApplyTicketRow(s,row);var ack=new List<byte>{1};Wire.PutU16(ack,quest);Wire.PutU32(ack,NpcQuests.Remaining(row,quest));
   await SendAsync(stream,s,1,33,ack.ToArray(),"npc-quest33");
   await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row,s.AcceptedQuests),row),"npc-quest561");
  }
  private async Task FinishQuestNpcAsync(Stream stream,GameSession s,ushort quest){
-  var result=NpcQuestSession(s)?_store.FinishQuestNpc(s.Selected,quest):(Row:(CharRow)null,Updates:new List<(int Slot,long Item,long Count)>());
+  var result=NpcQuestSession(s)&&WorldTreeStory.CanSpeak(s,quest)?_store.FinishQuestNpc(s.Selected,quest):(Row:(CharRow)null,Updates:new List<(int Slot,long Item,long Count)>());
   if(result.Row==null){await SendAsync(stream,s,1,34,Packets.Fail(7),"npc-quest34-rejected");return;}
   ApplyTicketRow(s,result.Row);
   foreach(var change in result.Updates)await SendAsync(stream,s,0,14,Packets.UpdateItem14(change.Slot,change.Item,change.Count),"npc-quest-reward-or-consume14");
