@@ -24,3 +24,6 @@ s100_*.log
 # Local / private
 *.user
 .vs/
+
+# Local activity-switch backups
+成长活动保留/backups/

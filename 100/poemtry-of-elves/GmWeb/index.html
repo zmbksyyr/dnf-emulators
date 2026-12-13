@@ -256,6 +256,17 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
 
 <div class="panel" id="panel-events">
   <div class="page-head"><div><div class="crumb">服务器</div><h2>活动管理</h2><p class="page-desc">统一控制活动启用，并保留每个活动的独立设置。</p></div></div>
+  <div class="card" style="border:1px solid #bfdbfe;background:#f8fbff">
+    <h3 style="margin-top:0">成长活动模式一键切换（刃影之歌 / 加速成长）</h3>
+    <p id="growthModeSummary" role="status" style="font-weight:600">点击刷新读取当前成长活动模式…</p>
+    <p class="cat-hint" id="growthModeDetail">两套活动共用选角资源，不能同时开启。请先停止服务端和游戏客户端，再点下方按钮一键切换（会自动同步服务端/客户端 Script.pvf、切换活动 2107 / 368 / 851 开关，并在“成长活动保留\backups”中自动备份）。</p>
+    <div class="btn-row">
+      <button class="go" id="growthBtnBlade" type="button" onclick="switchGrowthMode('blade')">一键切换到「刃影之歌」</button>
+      <button class="go secondary" id="growthBtnSpeed" type="button" onclick="switchGrowthMode('speed')">一键切换到「加速成长」</button>
+      <button class="go secondary" id="growthBtnRefresh" type="button" onclick="loadGrowthModeStatus()">刷新状态</button>
+    </div>
+    <pre id="growthModeOut" aria-live="polite"></pre>
+  </div>
   <div class="card">
     <label style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="eventsMaster" style="width:auto">活动总开关</label>
     <p id="eventsSummary" role="status">尚未读取设置</p>
@@ -569,7 +580,70 @@ function renderEvents(){
  });
 }
 document.getElementById('eventsMaster').addEventListener('change',renderEvents);
-document.querySelector('[data-tab="events"]').addEventListener('click',()=>{if(!eventsModel)loadEvents();});
+document.querySelector('[data-tab="events"]').addEventListener('click',()=>{if(!eventsModel)loadEvents();loadGrowthModeStatus();});
+let growthBusy=false;
+function setGrowthBusy(b){
+ growthBusy=b;
+ ['growthBtnBlade','growthBtnSpeed','growthBtnRefresh'].forEach(id=>{const el=document.getElementById(id);if(el)el.disabled=b;});
+}
+function renderGrowthStatus(data){
+ const sum=document.getElementById('growthModeSummary');
+ const det=document.getElementById('growthModeDetail');
+ if(!data||!data.success){
+  sum.textContent='无法读取成长活动模式：'+(data&&data.error?data.error:'未知错误');
+  return;
+ }
+ const modeMap={blade:'刃影之歌 (blade)',speed:'加速成长 (speed)',mismatch:'服务端与客户端 PVF 不一致',unknown:'自定义/已更新 PVF（非预设版本）'};
+ const ev=data.events||{};
+ const sw=`开关：2107(刃影)=${ev.ev2107?'开':'关'} ｜ 368=${ev.ev368?'开':'关'} ｜ 851=${ev.ev851?'开':'关'} ｜ 总开关=${data.masterEnabled?'开':'关'}`;
+ const proc=(data.running&&data.running.length)?('⚠️ 检测到运行中：'+data.running.join('、')+'（切换前请先停止）'):'✅ 游戏与服务端均已停止，可直接切换';
+ sum.textContent='当前资源模式：'+(modeMap[data.pvfMode]||data.pvfMode);
+ det.textContent=sw+' ｜ '+proc;
+ const bBlade=document.getElementById('growthBtnBlade');
+ const bSpeed=document.getElementById('growthBtnSpeed');
+ if(bBlade)bBlade.disabled=growthBusy||!data.canSwitch||data.pvfMode==='blade';
+ if(bSpeed)bSpeed.disabled=growthBusy||!data.canSwitch||data.pvfMode==='speed';
+}
+async function loadGrowthModeStatus(){
+ if(growthBusy)return;
+ setGrowthBusy(true);
+ try{
+  const res=await fetch('/api/growth-mode/status');
+  const data=await res.json();
+  setGrowthBusy(false);
+  renderGrowthStatus(data);
+ }catch(e){
+  setGrowthBusy(false);
+  document.getElementById('growthModeSummary').textContent='读取成长活动模式失败：'+e.message;
+ }
+}
+async function switchGrowthMode(mode){
+ if(growthBusy)return;
+ const label=mode==='blade'?'刃影之歌':'加速成长';
+ if(!confirm('确认一键切换到【'+label+'】模式？\n\n将自动同步服务端和客户端的 Script.pvf、更新活动开关并保留备份。'))return;
+ const out=document.getElementById('growthModeOut');
+ setGrowthBusy(true);
+ out.className='';
+ out.textContent='正在校验并切换到【'+label+'】，处理约需 1~3 秒，请勿关闭窗口…';
+ try{
+  const res=await fetch('/api/growth-mode/switch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode})});
+  const data=await res.json();
+  setGrowthBusy(false);
+  if(data&&data.success){
+   out.className='ok';
+   out.textContent=data.message||'切换完成。';
+   if(data.status)renderGrowthStatus(data.status);
+  }else{
+   out.className='err';
+   out.textContent='切换失败：'+((data&&data.error)||'未知错误');
+   loadGrowthModeStatus();
+  }
+ }catch(e){
+  setGrowthBusy(false);
+  out.className='err';
+  out.textContent='切换请求失败：'+e.message;
+ }
+}
 function addEventSwitch(){
  if(!eventsModel||eventsBusy)return;const id=Number(document.getElementById('eventAddId').value),name=document.getElementById('eventAddName').value.trim();
  const out=document.getElementById('eventsOut');

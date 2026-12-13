@@ -3180,7 +3180,11 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 0, 36, FatiguePacketFor(s), "finish-fatigue36");
 			byte[] array2 = S100LogBytes.DungeonOp3.ToArray();
 			array2[1] = (byte)s.Selected.Id;
-			await SendAsync(stream, s, 0, 3, array2, "finish-op3");
+			// Tutorial map entry has already initialized the actor through N29/C37.
+            // Replaying the legacy USER_STATE=1 here calls native 3994020 with
+            // a null scene-manager after a tutorial bootstrap (399446A AV).
+            if(s.DungeonId==7115 || !TutorialCatalog.IsTutorial(s.DungeonId))
+                await SendAsync(stream, s, 0, 3, array2, "finish-op3");
 			await SendAsync(stream, s, 0, 172, S100LogBytes.Town172.ToArray(), "finish-172");
 			await SendAsync(stream, s, 0, 174, S100LogBytes.Town174.ToArray(), "finish-174");
 			await SendAsync(stream, s, 0, 528, S100LogBytes.Town528.ToArray(), "finish-528");
