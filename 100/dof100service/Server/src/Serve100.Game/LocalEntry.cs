@@ -42,11 +42,13 @@ public sealed record LocalCharacterStats(ImmutableDictionary<string,long> Values
 public sealed record LocalCharacterTemplate(byte Job, LocalCharacterStats Stats, string SourceHash)
 {
     public LocalGameplayProfile Gameplay { get; init; } = LocalGameplayProfile.Empty;
+    public ImmutableArray<LocalItemTemplate> StarterEquipment { get; init; } = [];
 }
 public interface ILocalCharacterTemplates
 {
     LocalCharacterTemplate? Get(byte job);
     LocalCharacterTemplate? Get(byte job,byte growType)=>growType==0?Get(job):null;
+    ImmutableArray<LocalItemTemplate> GetStarterEquipment(byte job,byte growType)=>[];
 }
 public sealed record LocalCharacter(ushort Id, byte StorageSlot, string Name, byte Job, byte Level, uint Created,
     long Revision, LocalCharacterStats Stats, ushort Town, ushort Area, ushort X, ushort Y, byte Direction, byte State,

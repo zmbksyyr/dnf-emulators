@@ -62,8 +62,11 @@ public sealed class LocalGameplayCharacterTemplates(ILocalCharacterTemplates inn
         // Explicit new-character policy: level one in the selected profession.
         // Reuse resource grants at that level; do not grant awakening, quest
         // completion, level15 rewards or alter existing characters.
-        return template is null || growType==0?template:template with
-        {Gameplay=LocalSkillsRules.Advance(job,1,template.Gameplay,growType,skills)};
+        return template is null?null:template with
+        {
+            Gameplay=growType==0?template.Gameplay:LocalSkillsRules.Advance(job,1,template.Gameplay,growType,skills),
+            StarterEquipment=inner.GetStarterEquipment(job,growType)
+        };
     }
 }
 

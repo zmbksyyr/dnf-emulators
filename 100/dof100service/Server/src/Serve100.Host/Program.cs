@@ -707,6 +707,8 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             Phase("GiftDependencies");
             int itemCount=items!.Prepare(quests.RewardTemplateIds.Concat(quests.MaterialTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds).Concat(LocalDungeonCatalog.TournamentRewardTemplates)
                 .Concat(dungeons?.RubyResources?.TreasureIds??[]));
+            int starterLoadouts=templates!.PrepareStarterEquipment(items);
+            log.LogInformation("LocalStarterEquipmentReady Loadouts={Loadouts} Source=PVF-character-create-equipment-list",starterLoadouts);
             Phase("ItemTemplates");
             if(ghentSpecial is not null)
             {

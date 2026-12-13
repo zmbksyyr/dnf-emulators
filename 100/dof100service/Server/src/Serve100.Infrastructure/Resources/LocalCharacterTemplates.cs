@@ -12,6 +12,8 @@ public sealed class LocalCharacterTemplates(PvfResourceProvider resources) : ILo
 {
     private readonly object _gate=new();
     private ImmutableDictionary<byte,LocalCharacterTemplate>? _templates;
+    private ImmutableDictionary<(byte Job,byte Grow),ImmutableArray<LocalItemTemplate>> _starterEquipment=
+        ImmutableDictionary<(byte,byte),ImmutableArray<LocalItemTemplate>>.Empty;
     private static readonly (string Tag,string Key)[] Fields =
     [
         ("HP MAX","hp_max"),("MP MAX","mp_max"),("physical attack","strength"),("physical defense","vitality"),
@@ -30,6 +32,60 @@ public sealed class LocalCharacterTemplates(PvfResourceProvider resources) : ILo
         }
     }
     public int Prepare() { lock(_gate) {_templates ??=Load();return _templates.Count;} }
+    public int PrepareStarterEquipment(LocalPvfItemTemplates items)
+    {
+        var declarations=resources.ReadIndex("character",1024*1024).Entries
+            .Where(row=>row.Key is >=0 and <=15)
+            .Select(row=>(Job:(byte)row.Key,Rows:ParseStarterEquipment(resources.ReadText(row.Value,1024*1024))))
+            .ToArray();
+        items.Prepare(declarations.SelectMany(job=>job.Rows).SelectMany(row=>row.Ids).Where(id=>id!=0));
+        var prepared=ImmutableDictionary.CreateBuilder<(byte,byte),ImmutableArray<LocalItemTemplate>>();
+        foreach(var (job,rows) in declarations)
+        for(byte grow=0;grow<6;grow++)
+        {
+            var gear=ImmutableArray.CreateBuilder<LocalItemTemplate>();
+            foreach(var (slot,ids) in rows)
+            {
+                uint id=ids[grow];
+                if(id==0)continue;
+                if(items.Get(id) is not {} item || !LocalStarterEquipment.Accepts(job,slot,item))
+                    throw new InvalidDataException($"Starter equipment {id} is invalid for job {job}, grow {grow}, slot {slot}");
+                gear.Add(item);
+            }
+            if(gear.Count!=0)prepared.Add((job,grow),gear.ToImmutable());
+        }
+        lock(_gate)_starterEquipment=prepared.ToImmutable();
+        return prepared.Count;
+    }
+    public ImmutableArray<LocalItemTemplate> GetStarterEquipment(byte job,byte growType)
+    {
+        lock(_gate)return _starterEquipment.GetValueOrDefault((job,growType),[]);
+    }
+    internal static ImmutableArray<(ushort Slot,ImmutableArray<uint> Ids)> ParseStarterEquipment(string text)
+    {
+        var blocks=Regex.Matches(text,@"(?im)^\[create equipment list\][ \t]*\r?\n([\s\S]*?)^\[/create equipment list\][ \t]*\r?$");
+        if(blocks.Count==0&&!Regex.IsMatch(text,@"(?im)^\[/?create equipment list\]"))return [];
+        if(blocks.Count!=1)throw new InvalidDataException("Invalid create equipment list section");
+        var rows=ImmutableArray.CreateBuilder<(ushort,ImmutableArray<uint>)>();
+        var tokens=blocks[0].Groups[1].Value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        if(tokens.Length is not (0 or 42))throw new InvalidDataException("Starter equipment requires six slots with six branch values each");
+        var seen=new HashSet<ushort>();
+        for(int i=0;i<tokens.Length;i+=7)
+        {
+            ushort slot=tokens[i] switch {"`[weapon]`"=>12,"`[coat]`"=>14,"`[shoulder]`"=>15,
+                "`[pants]`"=>16,"`[shoes]`"=>17,"`[waist]`"=>18,_=>throw new InvalidDataException("Unknown starter equipment slot")};
+            if(!seen.Add(slot))throw new InvalidDataException("Duplicate starter equipment slot");
+            var ids=ImmutableArray.CreateBuilder<uint>(6);
+            for(int branch=0;branch<6;branch++)
+            {
+                if(!uint.TryParse(tokens[i+1+branch],NumberStyles.None,CultureInfo.InvariantCulture,out uint id))
+                    throw new InvalidDataException("Invalid starter equipment template ID");
+                ids.Add(id);
+            }
+            rows.Add((slot,ids.MoveToImmutable()));
+        }
+        return rows.ToImmutable();
+    }
     private ImmutableDictionary<byte,LocalCharacterTemplate> Load()
     {
         var index=resources.ReadIndex("character",1024*1024);

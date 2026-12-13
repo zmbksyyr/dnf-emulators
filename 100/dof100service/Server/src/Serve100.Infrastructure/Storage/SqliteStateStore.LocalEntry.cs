@@ -79,7 +79,8 @@ public sealed partial class SqliteStateStore
                 INSERT INTO local_entry_characters(account,storage_slot,name,name_key,job,level,created,revision,
                     stats_json,resource_hash,town,area,x,y,direction,state,wire_tail,gameplay_json,bag_expansion,coin)
                 SELECT 'local',$slot,$name,$nameKey,$job,1,$created,0,$stats,$hash,$town,$area,$x,$y,$direction,$state,100,$gameplay,0,$coin
-                WHERE EXISTS(SELECT 1 FROM local_entry_accounts WHERE account='local' AND owner=$owner AND epoch=$epoch AND phase=$phase);
+                WHERE EXISTS(SELECT 1 FROM local_entry_accounts WHERE account='local' AND owner=$owner AND epoch=$epoch AND phase=$phase)
+                RETURNING id;
                 """;
             command.Parameters.AddWithValue("$slot",slot);command.Parameters.AddWithValue("$name",name);command.Parameters.AddWithValue("$nameKey",key);
             command.Parameters.AddWithValue("$job",template.Job);command.Parameters.AddWithValue("$created",(long)created);
@@ -92,7 +93,16 @@ public sealed partial class SqliteStateStore
             command.Parameters.AddWithValue("$gameplay",JsonSerializer.Serialize(template.Gameplay));
             command.Parameters.AddWithValue("$coin",LocalEntryRules.InitialRevivalCoins);
             LocalExpected(command,expected);
-            if(await command.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
+            if(await command.ExecuteScalarAsync(token) is not long newId)throw new LocalEntryLeaseException();
+            ushort characterId=checked((ushort)newId);
+            if(!template.StarterEquipment.IsDefaultOrEmpty)
+            {
+                var (used,_)=await ReadGlobalAssetIdentityIndex(db,transaction,current,token);
+                Guid Allocate(){Guid id;do{id=Guid.NewGuid();}while(!used.Add(id));return id;}
+                var empty=new LocalAssetsSnapshot(expected.OwnerGuid,expected.Epoch,characterId,0,[]);
+                var outfitted=LocalStarterEquipment.Materialize(empty,template,Allocate);
+                await SaveAssetRows(db,transaction,empty,outfitted,token);
+            }
             var proposed=await ReadLocalSnapshot(db,transaction,token);
             if(!SameSharedAccount(expected,proposed))throw new InvalidDataException("Character creation cannot change shared account facts");
             token.ThrowIfCancellationRequested();
