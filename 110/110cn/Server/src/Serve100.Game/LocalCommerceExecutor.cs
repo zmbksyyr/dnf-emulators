@@ -87,7 +87,7 @@ public sealed record LocalCommerceOwnerScope(string Account, Guid Owner, long Ep
             && account.Epoch == Epoch && account.Selected?.Id == CharacterId
             && (channel?.SelectionGeneration ?? 0) == SelectionGeneration;
 }
-public enum LocalCommerceStatus { Bought,CashBought,PackageOpened,Sold,Disassembled,MailRead,MailClaimed,MailChanged,MailDelivered,Replayed,Rejected,LeaseLost,PersistenceFailure,MagicSealRemoved,AvatarBoxOpened,GoldExpanded,EquipmentRepaired,InventoryDiscarded,SkillMaterialConsumed,AccountCargoUpgraded,AccountCargoGoldTransferred,EquipmentMaterialConsumed,GoldDebited,EndgameAdmitted }
+public enum LocalCommerceStatus { Bought,CashBought,PackageOpened,Sold,Disassembled,MailRead,MailClaimed,MailChanged,MailDelivered,Replayed,Rejected,LeaseLost,PersistenceFailure,MagicSealRemoved,AvatarBoxOpened,GoldExpanded,EquipmentRepaired,InventoryDiscarded,SkillMaterialConsumed,AccountCargoUpgraded,AccountCargoGoldTransferred,EquipmentMaterialConsumed,GoldDebited,EndgameAdmitted,MagicSealChanged }
 public enum LocalNpcPurchaseStage { Owner, SceneEligibility, ReadAssets, MerchantEligibility, ProductCatalog, PurchaseRules, Prepare, Commit }
 public sealed record LocalCommerceReplay(string Request,long Revision,long AccountRevision,LocalCommerceOutcome Result) : IModuleState
 {
@@ -449,6 +449,10 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     next=LocalMagicSealRules.Plan(account,before,unseal,templates as ILocalMagicSealCatalog
                         ??throw new InvalidDataException("Magic-seal resources are unavailable"));
                     status=LocalCommerceStatus.MagicSealRemoved;break;
+                case LocalMagicSealChangeCommand change:
+                    next=LocalMagicSealRules.PlanChange(account,before,change,templates as ILocalMagicSealCatalog
+                        ??throw new InvalidDataException("Magic-seal resources are unavailable"));
+                    status=LocalCommerceStatus.MagicSealChanged;break;
                 case LocalCashPackageOpenCommand open:
                     var box=LocalItemRules.All(before).SingleOrDefault(row=>row.Location==0 && row.Slot==open.Slot)
                         ??throw LocalGiftBoxRules.Reject(LocalGiftFailure.MissingSource,"Cash package source slot is empty");

@@ -4,6 +4,22 @@
     {
       "transport": "game",
       "direction": "C2S",
+      "opcode": 429,
+      "name_cn": "变换封印属性",
+      "name_en": "ChangeMagicSealOption",
+      "domain": "equipment",
+      "logical_len": "6",
+      "server_status": "implemented",
+      "server_handler": "Client110MallGiftModule.MagicSealChangeHandler",
+      "wire_layout": "U16(equipmentSlot)+U16(0)+U8(0)+U8(optionIndex)；cipher block 16，尾部零填充。两条词条选前一条是第6字节01，选后一条是00",
+      "notes": "变换封印属性窗口的变换按钮。只替换指定下标的一条词条，金币取 RandomizedOptionOverall2.etc [option modification]。成功先 N14（金币钱包行+188B装备行）再 ACK429 01；拒绝 ACK429 00 00 00。解封仍是 C393。",
+      "verified_source": "frames.jsonl 2026-12-13T09:02:49Z C429 + Client110MallGiftModule.CargoAndUtility.cs",
+      "expects_ack": 1,
+      "client_rvas": []
+    },
+    {
+      "transport": "game",
+      "direction": "C2S",
       "opcode": 462,
       "name_cn": "光环瞬间移动请求",
       "name_en": "ENUM_CMDPACKET_SOLO_TELEPOART",
