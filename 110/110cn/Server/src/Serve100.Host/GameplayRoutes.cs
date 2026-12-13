@@ -278,7 +278,8 @@ public static class GameplayRoutes
             chnWeeklyMissionCatalog: chnWeeklyMissionCatalog110,
             expertJobs: expertJobs110,
             disguises: services.GetService<LocalDisguiseCatalog>(),
-            prepareEpicDesign: services.GetService<LocalEpicDesignCatalog>() is { } epicDesign110 ? epicDesign110.Prepare : null);
+            prepareEpicDesign: services.GetService<LocalEpicDesignCatalog>() is { } epicDesign110 ? epicDesign110.Prepare : null,
+            ridingPotions: services.GetService<LocalPvfItemTemplates>() is { } ridingTemplates110 ? ridingTemplates110.FindRidingPotion : null);
         var festivalProjector = Client110FestivalItemsModule.CreateEntryProjector(festival110, collectBoxes110, clock110, battlePass110);
         foreach (var kvp in festivalCommands)
         {
@@ -363,7 +364,7 @@ public static class GameplayRoutes
             ? services.GetService<IClient110AdventureCollectionStore>()
             : null;
         if (advCollectionStore is not null)
-            builder.AddRangeUnique(Client110AdventureCollectionModule.Routes(), "Client110AdventureCollection");
+            builder.AddRangeUnique(Client110AdventureCollectionModule.Routes(quests110), "Client110AdventureCollection");
         var monsterCollectionStore110 = monsterCollectionCatalog110 is not null
             ? services.GetService<IClient110MonsterCollectionStore>()
             : null;
@@ -488,7 +489,8 @@ public static class GameplayRoutes
                 clock110,
                 itemTemplates: itemTemplates110,
                 prepareItems: pvf110 is null ? null : ids => _ = pvf110.Prepare(ids),
-                advancedStore: advStore110),
+                advancedStore: advStore110,
+                quests: quests110),
             "Client110Elvenmere");
         builder.ApplyAdapter(
             routes => Client110NoblesseCodeModule.Routes(
@@ -599,7 +601,8 @@ public static class GameplayRoutes
             battlePass: battlePass110,
             clock: clock110,
             growthSupportCatalog: growthSupportCatalog110,
-            expertJobs: expertJobs110);
+            expertJobs: expertJobs110,
+            elvenmereStore: advStore110);
 
         builder.WrapManyGame([LocalEntryPackets.SyncOpcode, LocalEntryPackets.BootstrapOpcode], friends110.WrapEntry);
         builder.WrapManyGame([LocalEntryPackets.SyncOpcode, LocalEntryPackets.BootstrapOpcode], communityStatus110.WrapEntry);
