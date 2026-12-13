@@ -155,7 +155,7 @@ public static partial class Program
             towns:services.GetRequiredService<ILocalTownRoutes>());
         executor=new LocalHpMpRecoveryExecutor(assets,executor);
         executor=new LocalPotionExecutor(assets,services.GetRequiredService<LocalPvfItemTemplates>(),executor,
-            clientDelegatedCombatEnabled:delegatedCombat,towns:services.GetRequiredService<ILocalTownRoutes>());
+            clientDelegatedCombatEnabled:delegatedCombat,towns:services.GetRequiredService<ILocalTownRoutes>(),quests:quests);
         executor=new LocalRidingPotionExecutor(assets,services.GetRequiredService<LocalPvfItemTemplates>(),executor);
         executor=new LocalRaidEffectCoinExecutor(assets,services.GetRequiredService<ILocalItemTemplates>(),
             services.GetRequiredService<ILocalTownRoutes>(),executor,

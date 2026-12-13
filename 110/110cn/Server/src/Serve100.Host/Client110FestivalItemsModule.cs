@@ -77,10 +77,11 @@ public static partial class Client110FestivalItemsModule
     {
         var collectHandler = new CollectBoxHandler(catalog, collectBoxes, clock);
         var disguiseFollowUpHandler = new DisguiseFollowUpHandler();
+        var potionHandler = new PotionHandler(experienceItems, quests, unlockSpecialChannelQuests, expertJobs, disguises);
         return new Dictionary<ushort, IFrameHandler>
         {
             [Client110FestivalItemsPackets.DisassembleOpcode] = new DisassembleHandler(battlePass),
-            [Client110FestivalItemsPackets.PotionOpcode] = new PotionHandler(experienceItems, quests, unlockSpecialChannelQuests, expertJobs, disguises),
+            [Client110FestivalItemsPackets.PotionOpcode] = potionHandler,
             [211] = disguiseFollowUpHandler,
             [212] = disguiseFollowUpHandler,
             [Client110FestivalItemsPackets.UpgradeOpcode] = new Upgrade80Handler(prepareCraft),
@@ -518,6 +519,12 @@ public static partial class Client110FestivalItemsModule
                 return new("Client110Disguise" + disguiseOutcome.Result, disguiseOutcome.Reason);
             }
 
+            return await ConsumeAsync(use, packet, context, token);
+        }
+
+        private async ValueTask<RouteResult> ConsumeAsync(
+            LocalPotionUseRequest use, WirePacket packet, RouteContext context, CancellationToken token)
+        {
             var command = new LocalPotionUseCommand(packet.Sequence, use.Slot, use.List, use.NativeReference, use.TemplateId, use.Reserved)
             {
                 NativeRequestPosition = context.NativeRequestPosition,
@@ -563,6 +570,15 @@ public static partial class Client110FestivalItemsModule
 
                 if (outcome.Result == LocalPotionStatus.Used && outcome.WatcherGaugeChanged)
                     bodies.Add((0, LocalWatcherPackets.GaugeOpcode110, LocalWatcherPackets.Gauge(LocalWatcherGaugeRules.Read(character.Gameplay))));
+                if (outcome.Result == LocalPotionStatus.Used && outcome.QuestProgressChanged && quests is not null)
+                {
+                    bool inDungeon = context.Session.Snapshot.Get<LocalDungeonState>() is
+                    {
+                        Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready
+                    };
+                    bodies.Add((0, Client110QuestPackets.ActiveQuestsOpcode,
+                        Client110DungeonModule.BuildActiveQuestsN561(character, assets, quests, inDungeon)));
+                }
             }
 
             await SendAllAsync(context, packet.Sequence, bodies, token);

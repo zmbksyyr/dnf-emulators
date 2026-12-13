@@ -1494,6 +1494,24 @@ public static partial class LocalQuestsRules
         }
         return debits.ToImmutable();
     }
+    // 110CN [use stackable] 的进度由使用成功写入。客户端只在物品确认标记通过时才发 C33，
+    // 属性药这条路径不会上报，所以扣药事务直接把列出该模板的进行中目标记为完成。
+    public static LocalCharacter RecordClient110StackableUse(LocalCharacter c,ILocalQuestCatalog catalog,uint templateId)
+    {
+        if(templateId==0||catalog is null)return c;
+        foreach(var (id,active) in c.Gameplay.Quests.Active)
+        {
+            if(catalog.Get(id) is not {Client110Verified:true,Kind:LocalQuestKind.ClientAction,ObjectiveType:"use stackable"} quest)continue;
+            if(quest.Data.IsDefaultOrEmpty||!quest.Data.Any(id=>id>0&&(uint)id==templateId))continue;
+            if(active.Remaining.IsDefaultOrEmpty||active.Remaining.Length!=1||active.Remaining[0]==0)continue;
+            c=Set(c,id,active with
+            {
+                Remaining=[0],
+                Receipts=(active.Receipts??ImmutableHashSet<string>.Empty).Add("stackable-use:"+templateId.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            });
+        }
+        return c;
+    }
     public static LocalCharacter MarkCompleted(LocalCharacter c,LocalQuestDefinition q)
     {
         if(q.HasUnsupportedEligibility)throw new InvalidDataException(UnsupportedEligibilityReason);
