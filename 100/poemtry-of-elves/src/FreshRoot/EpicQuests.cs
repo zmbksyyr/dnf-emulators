@@ -11,12 +11,14 @@ public static class EpicQuests
     public sealed record HuntTarget(int Dungeon, int Monster, int Count);
     public sealed record HuntDef(uint Quest, HuntTarget[] Targets);
     public sealed record QuestClearDef(uint Quest, int SubType, uint[] Required);
+    public sealed record SubMapClearDef(uint Parent, uint SubQuest, uint MapId);
     private sealed record Meta(
         Dictionary<string, int[]> Ranges,
         uint[] NpcRanges,
         HuntDef[] Hunts,
         QuestClearDef[] QuestClears,
-        uint[] SimpleTriggers);
+        uint[] SimpleTriggers,
+        SubMapClearDef[]? SubMapClears = null);
 
     private static readonly Lazy<Meta> Data = new(() =>
     {
@@ -31,6 +33,38 @@ public static class EpicQuests
     private static readonly Lazy<Dictionary<uint, HuntDef>> HuntMap = new(() => Data.Value.Hunts.ToDictionary(h => h.Quest));
     private static readonly Lazy<Dictionary<uint, QuestClearDef>> QuestClearMap = new(() => Data.Value.QuestClears.ToDictionary(q => q.Quest));
     private static readonly Lazy<HashSet<uint>> SimpleSet = new(() => Data.Value.SimpleTriggers.ToHashSet());
+    private static readonly Lazy<SubMapClearDef[]> SubMapClearList = new(() => Data.Value.SubMapClears ?? Array.Empty<SubMapClearDef>());
+
+    public static uint[] RequiredSubs(uint parentQuest) =>
+        QuestClearMap.Value.TryGetValue(parentQuest, out var def) ? def.Required : Array.Empty<uint>();
+
+    private static readonly Lazy<Dictionary<uint, uint>> SubToParentMap = new(() =>
+    {
+        var map = new Dictionary<uint, uint>();
+        foreach (var qc in Data.Value.QuestClears)
+            foreach (uint sub in qc.Required)
+                map[sub] = qc.Quest;
+        return map;
+    });
+
+    public static bool IsSubOfCompletedParent(uint questId, HashSet<uint> completed) =>
+        SubToParentMap.Value.TryGetValue(questId, out uint parent) && completed.Contains(parent);
+
+    public static List<(uint Parent, uint SubQuest, uint[] Siblings)> FindSubMapClears(uint mapId, uint chainQuest, uint chainBoss, IEnumerable<uint> accepted)
+    {
+        var result = new List<(uint, uint, uint[])>();
+        var acceptedSet = accepted as HashSet<uint> ?? accepted.ToHashSet();
+        var seenParents = new HashSet<uint>();
+        foreach (var d in SubMapClearList.Value)
+        {
+            if (!acceptedSet.Contains(d.Parent) || !seenParents.Add(d.Parent)) continue;
+            if (d.MapId == mapId || (chainQuest == d.Parent && chainBoss != 0 && chainBoss == mapId))
+                result.Add((d.Parent, d.SubQuest, RequiredSubs(d.Parent)));
+            else
+                seenParents.Remove(d.Parent);
+        }
+        return result;
+    }
 
     public static int[]? Range(uint quest) => RangeMap.Value.GetValueOrDefault(quest);
     public static bool IsNpcRange(uint quest) => NpcRangeSet.Value.Contains(quest);

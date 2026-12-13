@@ -53,6 +53,23 @@ public sealed partial class GameServer
                 _log.Write($"DIAG quest-reward-levelup id={s.Selected.Id} quest={questId} level={oldLv}->{newLv} totalExp={totalExp}");
             }
         }
+        int nextEpicMin = QuestCatalog.NextBlockedEpicMinLevel(s.Selected);
+        if (nextEpicMin > s.Selected.Level)
+        {
+            ulong needExp = CharStore.TotalExpForLevel(nextEpicMin);
+            ulong curExp = CharStore.GetExp(s.Selected);
+            if (needExp > curExp)
+            {
+                ulong bonus = needExp - curExp;
+                int oldLv = s.Selected.Level;
+                var (newLv, totalExp) = _store.AddExp(s.Account, s.Selected.Id, bonus);
+                var refreshed = _store.ListCharacters(s.Account).FirstOrDefault(c => c.Id == s.Selected.Id);
+                if (refreshed != null) ApplyTicketRow(s, refreshed);
+                grantedExp = (uint)Math.Min(uint.MaxValue, (ulong)grantedExp + bonus);
+                await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)newLv, totalExp, (ushort)AvailableSp(s, newLv)), "quest-reward-topup37");
+                _log.Write($"DIAG quest-epic-topup id={s.Selected.Id} quest={questId} level={oldLv}->{newLv} bonus={bonus} totalExp={totalExp}");
+            }
+        }
 
         _log.Write($"DIAG quest-reward id={s.Selected.Id} quest={questId} exp={grantedExp} gold={gold} items={items.Count}");
         return grantedExp;

@@ -1374,7 +1374,7 @@ public sealed partial class GameServer
 		}
 		// DIAG fix-slot507: worn slots now run 11..23 (11-17 old + 18 aux,
 		// 19 magic stone, 20 earring, 21 necklace, 22 bracelet, 23 ring).
-		if (wornSlot < 11 || wornSlot > 23)
+		if ((wornSlot < 11 || wornSlot > 23) && wornSlot != CharStore.OffHandSlot)
 		{
 			return MoveFail($"worn slot {num} is not equipment (internal {wornSlot})");
 		}
@@ -1418,7 +1418,7 @@ public sealed partial class GameServer
 				return MoveFail($"unknown equipment item {item4.Item2} (no PVF worn slot)");
 			}
 			if (CharStore.IsNewDerivationItem(item4.Item2)) _log.Write($"DIAG fix4-wornslot id={selected.Id} item={item4.Item2} slot={num3}");
-			if (num3 != wornSlot)
+			if (wornSlot == CharStore.OffHandSlot ? !CharStore.CanUseOffHand(selected, item4.Item2) : num3 != wornSlot)
 			{
 				return MoveFail($"item {item4.Item2} does not fit worn slot {wornSlot} (its slot is {num3})");
 			}
@@ -2282,6 +2282,27 @@ public sealed partial class GameServer
 				{
 					_log.Write($"DIAG equip-grant id={s.Selected.Id} job={s.Selected.Job} weapon={CharStore.StarterWeaponForJob(s.Selected.Job)} slots=11-16");
 				}
+				int expectedLv = CharStore.LevelForTotalExp(CharStore.GetExp(s.Selected));
+				if (expectedLv > s.Selected.Level)
+				{
+					_store.AddExp(s.Account, s.Selected.Id, 0uL);
+					var leveledRow = _store.ListCharacters(s.Account).FirstOrDefault(c => c.Id == s.Selected.Id);
+					if (leveledRow != null) { s.Selected = leveledRow; s.Roster[num32] = leveledRow; }
+					_log.Write($"DIAG login-level-reconcile id={s.Selected.Id} level={s.Selected.Level} exp={CharStore.GetExp(s.Selected)}");
+				}
+				int nextEpicMin = QuestCatalog.NextBlockedEpicMinLevel(s.Selected);
+				if (nextEpicMin > s.Selected.Level)
+				{
+					ulong needExp = CharStore.TotalExpForLevel(nextEpicMin);
+					ulong curExp = CharStore.GetExp(s.Selected);
+					if (needExp > curExp)
+					{
+						_store.AddExp(s.Account, s.Selected.Id, needExp - curExp);
+						var toppedRow = _store.ListCharacters(s.Account).FirstOrDefault(c => c.Id == s.Selected.Id);
+						if (toppedRow != null) { s.Selected = toppedRow; s.Roster[num32] = toppedRow; }
+						_log.Write($"DIAG login-epic-topup id={s.Selected.Id} level={s.Selected.Level} exp={CharStore.GetExp(s.Selected)}");
+					}
+				}
 			}
             ApplyTicketRow(s,_store.RepairMissingGuideReward(s.Selected));
 			s.AcceptedQuests = CharStore.GetAcceptedQuests(s.Selected);
@@ -2864,10 +2885,12 @@ public sealed partial class GameServer
 			{ await SendAsync(stream,s,1,34,Packets.Fail(7),"hunt-quest-finish34-unproven"); break; }
 
 			s.AcceptedQuests.Remove(item4);
+			foreach (uint subQ in EpicQuests.RequiredSubs(item4)) s.AcceptedQuests.Remove(subQ);
 			PersistAcceptedQuests(s);
 			if ((object)s.Selected != null && s.Account != null)
 			{
-				var done34 = _store.CompleteQuests(s.Account, s.Selected.Id, new uint[]{ (uint)item4 });
+				var toComplete = EpicQuests.RequiredSubs(item4).Prepend((uint)item4).Distinct().ToArray();
+				var done34 = _store.CompleteQuests(s.Account, s.Selected.Id, toComplete);
 				if ((object)done34.Row != null)
 				{
 					ApplyTicketRow(s, done34.Row);
@@ -3311,6 +3334,7 @@ public sealed partial class GameServer
 				else
 				{
 					killExp = Packets.MonsterKillExp(monLevel, s.Selected?.Level ?? 1, 1.0, s.DungeonDifficulty);
+					if (killExp > 0) killExp = (uint)Math.Min(uint.MaxValue, (ulong)killExp * 2uL);
 					// DIAG blade-song: 击杀经验走 etc 修正表 (basis 等级 + exp bonus/penalty).
 					if(BladeSongDungeons.IsBladeSongDungeon(s.DungeonId)&&monSpecial!=1&&monCode!=56718u){killExp=Packets.BladeKillExp(BladeSongDungeons.BasisLevel(s.DungeonId),s.Selected?.Level??1,s.DungeonDifficulty);_log.Write($"DIAG blade-song-kill-exp char={s.Selected?.Id} dungeon={s.DungeonId} basis={BladeSongDungeons.BasisLevel(s.DungeonId)} charLevel={s.Selected?.Level} killExp={killExp}");}
 				}
@@ -3384,12 +3408,9 @@ public sealed partial class GameServer
 			}
 			else
 			{
-				List<byte> list12 = new List<byte>();
-				Wire.PutU16(list12, (ushort)sid);
-				Wire.PutU32(list12, 0u);
-				list12.Add(byte.MaxValue);
-				Wire.PutU16(list12, 0);
-				await SendAsync(stream, s, 0, 38, list12.ToArray(), "die-monster38");
+				var loot = RollStoryDrops(s, (ushort)sid);
+				await SendAsync(stream, s, 0, 38, Packets.GroundDeath((ushort)sid, 0, loot),
+					loot.Count == 0 ? "die-monster38" : "story-ground38");
 			}
 			int num59 = s.Selected?.Level ?? 1;
 			ulong advExpb = (ulong)s.Kills * killExp;
@@ -3473,6 +3494,23 @@ public sealed partial class GameServer
                         if(ready==null)break;
                         ApplyTicketRow(s,ready);
                         await SendAsync(stream,s,0,561,Packets.ActiveQuestList(s.AcceptedQuests,ready),"wisdom-clear561");
+                    }
+                    if(s.Selected!=null&&s.Account==s.Selected.AccountId) {
+                        var subClears=EpicQuests.FindSubMapClears(s.MapId,s.SirocoChainQuest,SirocoQuestChain.ForQuest(s.SirocoChainQuest)?.Boss??0u,s.AcceptedQuests);
+                        if(subClears.Count>0) {
+                            var completedSubs=subClears.Select(x=>x.SubQuest).Distinct().ToArray();
+                            var doneSub=_store.CompleteQuests(s.Account,s.Selected.Id,completedSubs);
+                            if(doneSub.Row!=null)ApplyTicketRow(s,doneSub.Row);
+                            bool droppedAny=false;
+                            foreach(var sc in subClears) {
+                                if(s.AcceptedQuests.Remove(sc.SubQuest))droppedAny=true;
+                                foreach(uint sib in sc.Siblings)if(s.AcceptedQuests.Remove(sib))droppedAny=true;
+                            }
+                            if(droppedAny)PersistAcceptedQuests(s);
+                            _log.Write($"DIAG sub-map-clear id={s.Selected.Id} map={s.MapId} subs=[{string.Join(",",completedSubs)}]");
+                            await SendAsync(stream,s,0,342,QuestCatalog.Completed(s.Selected),"sub-clear-snapshot342",compressed:true);
+                            await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"sub-clear-active561");
+                        }
                     }
                     s.SettlementStarted = true;
                     await ReviveClearedPartyAsync(s);
@@ -3661,7 +3699,8 @@ public sealed partial class GameServer
 				if (elapsedMs < 0) elapsedMs = 0;
 				if (elapsedMs > 2147483647L) elapsedMs = 2147483647L;
 			}
-			uint clearExp = s.Selected.Level >= 100 ? 0u : BladeSongDungeons.IsBladeSongDungeon(s.DungeonId) ? Packets.BladeClearExp(s.DungeonId,s.Selected.Level,s.DungeonDifficulty) : Packets.ClearExpFor(s.DungeonId, 1.0, s.DungeonDifficulty); // DIAG blade-song: 通关经验按 basis+etc修正
+			uint clearExp = s.Selected.Level >= 100 ? 0u : BladeSongDungeons.IsBladeSongDungeon(s.DungeonId) ? Packets.BladeClearExp(s.DungeonId,s.Selected.Level,s.DungeonDifficulty) : (uint)Math.Min(uint.MaxValue, (ulong)Packets.ClearExpFor(s.DungeonId, 1.0, s.DungeonDifficulty) * 3uL); // DIAG blade-song: 通关经验按 basis+etc修正
+			int oldLevel46 = s.Selected.Level;
 			int newLevel = s.Selected.Level;
 			ulong newTotalExp = CharStore.GetExp(s.Selected);
 			if (clearExp > 0)
@@ -3696,6 +3735,8 @@ public sealed partial class GameServer
 				: null;
 			await SendAsync(stream, s, 0, 35, Packets.ClearReward(clearExp,s.CardEquipment,CardMemberSlot(s),s.CardRound!.Rewards,clearMaterials,s.CardRound.Gold,s.CardRound.PaidRewards,SettlementCardRound.PaidCost,clearGroup5), "settle-clear35");
 			await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected), "settle-quest561");
+			if (newLevel > oldLevel46)
+				await SendAsync(stream, s, 0, 21, Packets.QuestList(newLevel, QuestCatalog.Available(s.Selected)), "settle-levelup21");
 			await SendAsync(stream, s, 0, 36, FatiguePacketFor(s), "settle-fatigue36");
 			break;
 		}

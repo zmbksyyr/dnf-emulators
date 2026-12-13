@@ -12,8 +12,20 @@ public sealed partial class GameServer {
   s.WisdomLootPlan??=(s.WisdomRewardPlan??=DungeonRewards.PrepareWisdom(s.DungeonDifficulty)).Rewards;ushort scene=500;foreach(var item in s.WisdomLootPlan){uint key=(uint)(10000+scene);s.GroundDrops[key]=new(key,scene++,item.Item,item.Count,s.MapId);}s.WisdomLootGranted=true;
   await SendAsync(stream,s,0,38,Packets.GroundDeath((ushort)actor,0,s.GroundDrops.Values.Where(d=>d.Map==s.MapId&&!d.Picked)),"wisdom-ground38");return true;
  }
- private async Task<bool> HandleDungeonPickupAsync(Stream stream,GameSession s,byte[] body){if(body.Length<4)return false;if(!s.GroundDrops.TryGetValue(BitConverter.ToUInt32(body,0),out var drop)){if(s.DungeonId is not (100000151u or 100000003u))return false;await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-unknown43");return true;}
+ private async Task<bool> HandleDungeonPickupAsync(Stream stream,GameSession s,byte[] body){if(body.Length<4)return IsStoryDropRoom(s);if(!s.GroundDrops.TryGetValue(BitConverter.ToUInt32(body,0),out var drop)){if(!IsStoryDropRoom(s) && s.DungeonId is not (100000151u or 100000003u))return false;await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-unknown43");return true;}
   if(s.Phase!="Dungeon"||s.Selected==null||s.Account!=s.Selected.AccountId||drop.Map!=s.MapId)return true;
+  if(drop.Item==0){
+   if(!drop.Picked){
+    var credited=_store.GrantDungeonLoot(s.Selected,$"pickup:{s.DungeonEnteredAt.UtcTicks}:{drop.Key}",new List<(long,long)>(),gold:checked((int)drop.Count));
+    if(credited==null){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-gold-fail43");return true;}
+    ApplyTicketRow(s,credited);
+    s.GroundDrops[drop.Key]=drop with{Picked=true};
+   }
+   await SendAsync(stream,s,1,43,new byte[]{1},"ground-gold43");
+   await SendAsync(stream,s,0,39,Packets.PickupGoldResult39(drop.Key,(ushort)s.Selected.Id,(uint)drop.Count),"ground-gold39");
+   await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(s.Selected)),"ground-gold14");
+   return true;
+  }
   if(!drop.Picked){
    if(JadeInventory.IsJade(drop.Item)){
     var raw=drop.Raw??JadeInventory.Create(drop.Item,s.MiangRun?.Compass.Floor??1);

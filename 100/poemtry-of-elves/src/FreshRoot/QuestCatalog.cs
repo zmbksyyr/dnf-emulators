@@ -109,9 +109,27 @@ public static class QuestCatalog
         var complete=EffectiveCompleted(row).ToHashSet();var accepted=CharStore.GetAcceptedQuests(row).ToHashSet();
         // DIAG blade-song-quests: 限制中的活动角色可接列表只剩 etc [acceptable quest list]；
         // 非活动角色看不到专属任务。活动结束的转换在角色列表阶段已落标记，这里不用再判结束。
-        return Quests.Value.Where(q=>!complete.Contains(q.Id)&&BladeSongRestrictions.CanAcceptQuest(row,q.Id)&&FactionQuests.Visible(row,q.Id)&&CharacterEligible(row,q)&&(accepted.Contains(q.Id)||
+        return Quests.Value.Where(q=>!complete.Contains(q.Id)&&!EpicQuests.IsSubOfCompletedParent(q.Id,complete)&&BladeSongRestrictions.CanAcceptQuest(row,q.Id)&&FactionQuests.Visible(row,q.Id)&&CharacterEligible(row,q)&&(accepted.Contains(q.Id)||
             row.Level>=q.Min&&row.Level<=q.Max&&q.Grade!="`[invisible]`"&&q.Grade!="`[system]`"
             &&(q.Id==8935?true:q.Id==12312?complete.Contains(12311u)||complete.Contains(12323u):q.Id==12392?complete.Contains(12391u)||complete.Contains(12401u):q.Id==12418?complete.Contains(12417u)||complete.Contains(12427u):q.Id==12420?complete.Contains(12419u)||complete.Contains(12428u):q.Previous.All(complete.Contains))&&!q.Excluded.Any(complete.Contains)))
             .Select(q=>q.Id).Distinct().Order().ToArray();
+    }
+    public static int NextBlockedEpicMinLevel(CharRow? row)
+    {
+        if (row == null || row.Level >= 100) return 0;
+        var complete = EffectiveCompleted(row).ToHashSet();
+        var accepted = CharStore.GetAcceptedQuests(row).ToHashSet();
+        bool hasEpicNow = Quests.Value.Any(q => q.Grade == "`[epic]`" && !complete.Contains(q.Id) && CharacterEligible(row, q)
+            && (accepted.Contains(q.Id) || (row.Level >= q.Min && row.Level <= q.Max && q.Previous.All(complete.Contains) && !q.Excluded.Any(complete.Contains))));
+        if (hasEpicNow) return 0;
+        int best = int.MaxValue;
+        foreach (var q in Quests.Value)
+        {
+            if (q.Grade != "`[epic]`" || q.Previous.Length == 0 || q.Min <= row.Level || q.Min > 100 || q.Min - row.Level > 5) continue;
+            if (complete.Contains(q.Id) || q.Excluded.Any(complete.Contains)) continue;
+            if (!q.Previous.All(complete.Contains) || !CharacterEligible(row, q)) continue;
+            if (q.Min < best) best = q.Min;
+        }
+        return best == int.MaxValue ? 0 : best;
     }
 }

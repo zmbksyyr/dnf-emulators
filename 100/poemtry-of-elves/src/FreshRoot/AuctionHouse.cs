@@ -7125,32 +7125,14 @@ public sealed partial class GameServer
         string account = s.Account!;
         var row0 = _store.FindCharacter(charId);
         if (row0 == null) { await SendAsync(stream, s, 1, 22, Packets.Fail(20), "sell-nochar"); return; }
-        var inv = CharStore.GetInventory(row0);
-        long total = 0;
-        var sold = new List<(byte List, ushort Slot, uint Count)>();
-        CharRow? after = row0;
-        foreach (var (list, slot, cnt) in items)
-        {
-            var it = inv.FirstOrDefault(i => i.Slot == slot);
-            if (it.ItemId <= 0 || it.Count < cnt) { await SendAsync(stream, s, 1, 22, Packets.Fail(20), "sell-nosuch"); return; }
-            if (CharStore.IsKnownEquipment(it.ItemId) && cnt != 1) { await SendAsync(stream, s, 1, 22, Packets.Fail(20), "sell-equipcount"); return; }
-            long price;
-            if (CharStore.IsKnownEquipment(it.ItemId))
-            {
-                long pv = EquipmentSellPrice((uint)it.ItemId);
-                price = pv > 0 ? pv : 1000L; // 在表里按 value/5；不在表里沿用 1000 占位
-            }
-            else price = 10L;
-            total += price * cnt;
-            var rem = _store.RemoveInventoryItem(account, charId, it.ItemId, cnt);
-            if (!rem.Ok || rem.Row == null) { await SendAsync(stream, s, 1, 22, Packets.Fail(20), "sell-removefail"); return; }
-            after = rem.Row;
-            inv = CharStore.GetInventory(after);
-            sold.Add((list, slot, cnt));
-        }
-        long goldAfter = CharStore.GetGold(after!) + total;
-        after = SetGoldClamped(account, charId, goldAfter);
-        if (after != null) s.Selected = after;
+        if (row0.AccountId != account || !CharStore.TryPrepareSale(row0, items, out var state, out var total, out var detail))
+        { await SendAsync(stream, s, 1, 22, Packets.Fail(20), "sell-invalid"); return; }
+        var after = _store.CommitSale(row0, state);
+        if (after == null)
+        { await SendAsync(stream, s, 1, 22, Packets.Fail(20), "sell-conflict"); return; }
+        s.Selected = after;
+        var goldAfter = CharStore.GetGold(after);
+        var sold = items;
         var w = new List<byte> { 1 };
         Wire.PutU32(w, (uint)Math.Max(0L, goldAfter));
         Wire.PutU32(w, (uint)sold.Count);
@@ -7162,7 +7144,7 @@ public sealed partial class GameServer
         }
         await SendAsync(stream, s, 1, 22, w.ToArray(), "sell-sold");
         await SendItemMain13Async(stream, s);
-        _log.Write($"DIAG fix3-sell char={charId} sold={sold.Count} gold+{total} goldAfter={goldAfter}");
+        _log.Write($"DIAG fix3-sell char={charId} sold={sold.Count} gold+{total} goldAfter={goldAfter} items={detail}");
     }
 
     // ---- op18 丢弃：Protobuf 请求 [U32 LE len=body-5][proto][末字节 0/1]；回成功 [U8 1][U32 protoLen][proto] / 失败 [U8 0][U16 19][U32 protoLen][proto]，再发 noti op13（S100 DeleteItemRequest / DeleteItemPackets / InventoryUseHandler:1819）----
@@ -7201,34 +7183,9 @@ public sealed partial class GameServer
     }
 
     // ---- 分解奖励（S100 CommerceService.DisassemblyRewards，按 PVF disjoint.etc + pricetable.tbl）----
-    // 分解现按用户定的随机规则（见 DisassemblyRewards）；下表仅用于卖价（value/5）与品级判定。
-    // S100 公式备查：[cube creation const]=150,1.12,1.35,0.07,1.48,1.8,0.7,1.53,1.8；[rate] rate[0]=200；主产物 3037（[no element]）。
-    // 装备 [value] 实测自 PVF .equ（Script.pvf MD5 66100041…），均为 rarity=2、minLv=100。
-    private static readonly double[] DisjointCubeConst = { 150, 1.12, 1.35, 0.07, 1.48, 1.8, 0.7, 1.53, 1.8 };
-    private static readonly Dictionary<uint, (long Value, int Rarity, int MinLv)> DisjointValueTable = new()
-    {
-        // 皮甲密制水牛皮革
-        { 100160672u, (48960, 2, 100) }, { 100060745u, (65280, 2, 100) }, { 100110732u, (57120, 2, 100) }, { 100210696u, (40800, 2, 100) }, { 100260712u, (40800, 2, 100) },
-        // 布甲密制耐勒克斯制服
-        { 100150755u, (40800, 2, 100) }, { 100050884u, (57120, 2, 100) }, { 100100785u, (48960, 2, 100) }, { 100200729u, (32640, 2, 100) }, { 100250747u, (32640, 2, 100) },
-        // 轻甲密制暗街
-        { 100170653u, (57120, 2, 100) }, { 100070686u, (73440, 2, 100) }, { 100120678u, (65280, 2, 100) }, { 100220653u, (48960, 2, 100) }, { 100270650u, (48960, 2, 100) },
-        // 重甲密制伯勒姆甲
-        { 100180658u, (65280, 2, 100) }, { 100080709u, (81600, 2, 100) }, { 100130690u, (73440, 2, 100) }, { 100230661u, (57120, 2, 100) }, { 100280653u, (57120, 2, 100) },
-        // 板甲密制钒合金
-        { 100190477u, (73440, 2, 100) }, { 100090511u, (97920, 2, 100) }, { 100140506u, (81600, 2, 100) }, { 100240484u, (65280, 2, 100) }, { 100290497u, (65280, 2, 100) },
-        // 武器 密制克罗索刀
-        { 101011020u, (114240, 2, 100) },
-    };
-    // 卖店价 = value/5（S100 ShopSellPrice / EquipmentBaseValue）；不在表里返回 -1。
-    private static long EquipmentSellPrice(uint itemId)
-    {
-        if (!DisjointValueTable.TryGetValue(itemId, out var attr)) return -1;
-        return Math.Max(1L, attr.Value / 5);
-    }
     // 分解：白/蓝/紫装统一按随机规则（用户 2026-12-01 15:29 定，替代 S100 公式）：
     // 固定给无色小晶块 3037，数量随机 5~10；再随机出一种有色小晶块（3033 暗/3034 光/3035 火/3036 水），数量随机 1~5。
-    // 白装（rarity 0）按 S100 无附加产物，只给无色。DisjointValueTable 仍用于卖价与品级判定。
+    // 白装（rarity 0）按 S100 无附加产物，只给无色。
     private static readonly uint[] DisjointColoredCubes = { 3033u, 3034u, 3035u, 3036u };
     private static List<(uint ItemId, uint Qty)> DisassemblyRewards(uint itemId, Random rnd, out bool known)
     {

@@ -11278,7 +11278,7 @@ public static partial class Packets
 				byte[] array4 = (item switch
 				{
 					15 => (IEnumerable<byte>)array3, 
-					11 => array, 
+					11 or CharStore.OffHandSlot => array, 
 					_ => array2, 
 				}).ToArray();
 				array4[0] = (byte)num;

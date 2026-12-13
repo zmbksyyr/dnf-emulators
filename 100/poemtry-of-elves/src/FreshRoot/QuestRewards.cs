@@ -9,7 +9,7 @@ namespace FreshRoot;
 public static class QuestRewards
 {
     public sealed record QuestEntry(int Lv, uint Exp, long Diff, int Epic, int Ign, long Gold, long[][] Fix, long[][] Sel);
-    private sealed record Payload(long[] ExpTable, int[] GoldTable, Dictionary<string, QuestEntry> Quests);
+    private sealed record Payload(long[] ExpTable, int[] GoldTable, Dictionary<string, QuestEntry> Quests, Dictionary<string, int>? ItemCats = null);
 
     private static readonly Lazy<Payload> Data = new(() =>
     {
@@ -18,6 +18,37 @@ public static class QuestRewards
         using var gz = new GZipStream(raw, CompressionMode.Decompress);
         return JsonSerializer.Deserialize<Payload>(gz)!;
     });
+
+    private static readonly Lazy<Dictionary<long, int>> ItemCatMap = new(() =>
+    {
+        var dict = new Dictionary<long, int>();
+        var src = Data.Value.ItemCats;
+        if (src != null)
+        {
+            foreach (var kv in src)
+                if (long.TryParse(kv.Key, out long id))
+                    dict[id] = kv.Value;
+        }
+        return dict;
+    });
+
+    public static bool IsEquipment(long itemId) =>
+        ItemCatMap.Value.TryGetValue(itemId, out int cat) && cat == 1;
+
+    public static (int Start, int End)? CategoryRange(long itemId)
+    {
+        if (!ItemCatMap.Value.TryGetValue(itemId, out int cat)) return null;
+        return cat switch
+        {
+            1 => (9, 64),
+            2 => (65, 120),
+            3 => (121, 176),
+            4 => (177, 232),
+            5 => (233, 288),
+            6 => (289, 344),
+            _ => null
+        };
+    }
 
     public static (uint Exp, uint Gold, List<(long Item, long Count)> Items) Resolve(CharRow? row, uint questId, ushort selection)
     {
@@ -37,6 +68,11 @@ public static class QuestRewards
             else
             {
                 exp = q.Exp;
+            }
+            if (q.Epic != 0 && exp > 0)
+            {
+                ulong mult = q.Lv <= 10 ? 6uL : 4uL;
+                exp = (uint)Math.Min(uint.MaxValue, (ulong)exp * mult);
             }
         }
 

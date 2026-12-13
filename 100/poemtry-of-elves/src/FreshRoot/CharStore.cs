@@ -690,7 +690,8 @@ public sealed partial class CharStore
 			14 => 18, 
 			15 => 16, 
 			16 => 17, 
-			24 => 11, 
+			24 => 11,
+			OffHandSlot => 24, 
 			// fix-slot507: new slots (actor = S100 EquipmentSlotLayout).
 			// 18 aux -> 22, 19 magic stone -> 23, 20 earring -> 25;
 			// 21 necklace(amulet) -> 19, 22 bracelet(wrist) -> 20, 23 ring -> 21.
@@ -728,6 +729,8 @@ public sealed partial class CharStore
 			return 18;
 		case 23:
 			return 19;
+		case 24:
+			return OffHandSlot;
 		case 25:
 			return 20;
 		case 19:
@@ -775,7 +778,7 @@ public sealed partial class CharStore
 							list2.Add(value2);
 						}
 					}
-					if (list2.Count == 2 && ((list2[0] >= 0 && list2[0] <= 23) || list2[0] == 24 || list2[0] == 32) && list2[1] > 0)
+					if (list2.Count == 2 && ((list2[0] >= 0 && list2[0] <= 23) || list2[0] == 24 || list2[0] == OffHandSlot || list2[0] == 32) && list2[1] > 0)
 					{
 						list.Add(((int)list2[0], (uint)list2[1]));
 					}
@@ -1100,13 +1103,8 @@ public sealed partial class CharStore
 		{
 			return 0uL;
 		}
-		ulong num = 0uL;
-		int num2 = Math.Min(level - 1, ExpThresholds.Length);
-		for (int i = 0; i < num2; i++)
-		{
-			num += (ulong)ExpThresholds[i];
-		}
-		return num;
+		int idx = Math.Min(level - 2, ExpThresholds.Length - 1);
+		return (ulong)ExpThresholds[idx];
 	}
 
 	public static int GetGold(CharRow row)
@@ -1618,6 +1616,8 @@ public sealed partial class CharStore
 	public static int WornSlotForEquipment(long itemId)
 	{
         if (MedalDaphne.Data.Value.Flags.ContainsKey(itemId)) return 32;
+        int pvfSlot = EquipmentMetadata.WornSlot(itemId);
+        if (pvfSlot >= 0) return pvfSlot;
         if (GiftCatalog.IsTitle(itemId)) return 17;
 		switch (itemId)
 		{
@@ -1798,7 +1798,7 @@ public sealed partial class CharStore
 		{
 			return (Start: fixedSlot, End: fixedSlot);
 		}
-		if (MailEquipIds.Contains(itemId))
+		if (EquipmentMetadata.WornSlot(itemId) >= 0 || MailEquipIds.Contains(itemId))
 		{
 			return (Start: 9, End: 64);
 		}
@@ -1817,6 +1817,11 @@ public sealed partial class CharStore
 		if (MailAvatarEmblemIds.Contains(itemId) || AdditionalGiftEmblems.Contains(itemId))
 		{
 			return (Start: 289, End: 344);
+		}
+		var questRange = QuestRewards.CategoryRange(itemId);
+		if (questRange.HasValue)
+		{
+			return questRange.Value;
 		}
 		// 其余可堆叠（设计图、消耗品、时装盒子等）默认 65-120。注意：符文/护石也会落到
 		// 这里，但 AddInventoryItem 在新放入前已先拦截（IsRune/IsTalisman -> 返回失败），
@@ -3098,14 +3103,12 @@ public sealed partial class CharStore
 		}
 	}
 
-	private static int LevelForTotalExp(ulong total)
+	public static int LevelForTotalExp(ulong total)
 	{
-		ulong num = 0uL;
 		int val = 1;
 		for (int i = 0; i < ExpThresholds.Length; i++)
 		{
-			num += (ulong)ExpThresholds[i];
-			if (total < num)
+			if (total < (ulong)ExpThresholds[i])
 			{
 				break;
 			}
