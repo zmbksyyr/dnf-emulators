@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -11047,7 +11047,7 @@ public static partial class Packets
 		foreach (uint num2 in array2)
 		{
 			Wire.PutU16(list, (ushort)num2);
-			Wire.PutU32(list, row != null && CharStore.WisdomReady(row,num2) ? 0u : row != null && AwakeningDialogue.Handles(num2) ? AwakeningDialogue.Remaining(row,num2) : row != null && NpcQuests.Handles(num2) ? NpcQuests.Remaining(row,num2) : row != null && QuestCollectionDrops.Handles(num2) ? QuestCollectionDrops.Remaining(row,num2) : row != null && ((num2 == 5154 && CharStore.GhostHuntReady(row)) || (num2==SirocoStory.Quest&&CharStore.SirocoStoryReady(row)) || (num2==CharStore.EnlightenmentQuest&&CharStore.EnlightenmentReady(row))) ? 0u : 1u);
+			Wire.PutU32(list, row != null && CharStore.WisdomReady(row,num2) ? 0u : row != null && AwakeningDialogue.Handles(num2) ? AwakeningDialogue.Remaining(row,num2) : row != null && NpcQuests.Handles(num2) ? NpcQuests.Remaining(row,num2) : row != null && QuestCollectionDrops.Handles(num2) ? QuestCollectionDrops.Remaining(row,num2) : row != null && EpicQuests.IsHunt(num2) ? EpicQuests.HuntRemaining(row,num2) : row != null && EpicQuests.IsQuestClear(num2) ? (EpicQuests.QuestClearReady(row,num2) ? 0u : 1u) : row != null && ((num2 == 5154 && CharStore.GhostHuntReady(row)) || (num2==SirocoStory.Quest&&CharStore.SirocoStoryReady(row)) || (num2==CharStore.EnlightenmentQuest&&CharStore.EnlightenmentReady(row))) ? 0u : 1u);
 		}
 		return list.ToArray();
 	}
@@ -11276,9 +11276,9 @@ public static partial class Packets
 			{
 				byte[] array4 = (item switch
 				{
-					15 => (IEnumerable<byte>)array3,
-					11 => array,
-					_ => array2,
+					15 => (IEnumerable<byte>)array3, 
+					11 => array, 
+					_ => array2, 
 				}).ToArray();
 				array4[0] = (byte)num;
 				Array.Copy(BitConverter.GetBytes(item2), 0, array4, 1, 4);
@@ -11727,7 +11727,7 @@ public static partial class Packets
 		bossY = 0;
         if(dungeonId==400000186u){bossX=6;bossY=1;return true;}
         if(dungeonId==100000197u){bossX=2;return true;}
-
+        
 		foreach (uint mapId in DungeonRooms(dungeonId))
 		{
 			if (!StartMapRooms.TryGetValue(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
@@ -11846,491 +11846,491 @@ public static partial class Packets
             400000186u => new uint[]{400000710u,400000713u,400000712u,400000711u,400000714u,400000715u,400000716u,400000717u,400000709u},
             100000197u => new uint[]{100000483u,100000484u,100000485u},
             100000195u => new uint[]{100000480u,100000481u,100000482u},
-
+            
             100000175u => new uint[]{100000443u},
             100000194u => new uint[]{100000354u,100000355u},
             // dungeon 100000176 (Dungeon/KContents3/TheMineOfAbyss/TheMineOfAbyss.dgn) basisLv=135 minLv=98 — 德洛斯矿山（切斯特小镇）。首房 100000356(0,0) 空房；Boss 房 100000364(6,0) 109010704。
-            100000176u => new uint[7] { 100000356u, 100000357u, 100000359u, 100000361u, 100000362u, 100000363u, 100000364u },
+            100000176u => new uint[7] { 100000356u, 100000357u, 100000359u, 100000361u, 100000362u, 100000363u, 100000364u }, 
             // dungeon 100000177 (Dungeon/KContents3/TheLandofMemory/TheLandofMemory.dgn) basisLv=135 minLv=98 — 记忆之地。首房 100000384(0,1) 空房；Boss 房 100000383(5,0) 三领主 107002219/107002221/107002223。
-            100000177u => new uint[11] { 100000384u, 100000383u, 100000385u, 100000386u, 100000387u, 100000388u, 100000389u, 100000390u, 100000391u, 100000392u, 100000393u },
+            100000177u => new uint[11] { 100000384u, 100000383u, 100000385u, 100000386u, 100000387u, 100000388u, 100000389u, 100000390u, 100000391u, 100000392u, 100000393u }, 
             // dungeon 100000178 (Dungeon/KContents3/CryptofPain/CryptofPain.dgn) basisLv=135 minLv=100 — 痛苦地下室。首房 100000009(0,0) 空房；Boss 房 100000016(7,0) 109010644。
-            100000178u => new uint[8] { 100000009u, 100000010u, 100000011u, 100000012u, 100000013u, 100000014u, 100000015u, 100000016u },
+            100000178u => new uint[8] { 100000009u, 100000010u, 100000011u, 100000012u, 100000013u, 100000014u, 100000015u, 100000016u }, 
             // dungeon 100000179 (Dungeon/KContents3/DarkTemple/DarkTemple_0.dgn) basisLv=135 minLv=100 — 黑暗神殿 _0。首房 100000365(0,1) 空房；Boss 房 100000371(5,0) 109010778。
-            100000179u => new uint[7] { 100000365u, 100000366u, 100000367u, 100000368u, 100000369u, 100000370u, 100000371u },
+            100000179u => new uint[7] { 100000365u, 100000366u, 100000367u, 100000368u, 100000369u, 100000370u, 100000371u }, 
             // dungeon 100000180 (Dungeon/KContents3/DarkTemple/DarkTemple_1.dgn) basisLv=135 minLv=100 — 黑暗神殿 _1（_0 的镜像）。首房 100000378(5,0) 空房；Boss 房 100000372(0,1) 109010729。
-            100000180u => new uint[7] { 100000378u, 100000372u, 100000373u, 100000374u, 100000375u, 100000376u, 100000377u },
+            100000180u => new uint[7] { 100000378u, 100000372u, 100000373u, 100000374u, 100000375u, 100000376u, 100000377u }, 
             // dungeon 100000181 (Dungeon/KContents3/DarkTemple/DarkTemple_2.dgn) basisLv=135 minLv=100 — 黑暗神殿 _2（短版）。首房 100000382(3,0) 空房；Boss 房 100000379(0,0) 109010778。
-            100000181u => new uint[4] { 100000382u, 100000379u, 100000380u, 100000381u },
-			7115u => new uint[4] { 53127u, 53128u, 53129u, 53130u },
-			3u => new uint[6] { 58548u, 58549u, 58550u, 58551u, 58552u, 58553u },
+            100000181u => new uint[4] { 100000382u, 100000379u, 100000380u, 100000381u }, 
+			7115u => new uint[4] { 53127u, 53128u, 53129u, 53130u }, 
+			3u => new uint[6] { 58548u, 58549u, 58550u, 58551u, 58552u, 58553u }, 
 			// dungeon 210 (dungeon/anton/phase1/210_blacksmoke.dgn) basisLv=130 minLv=100
-			210u => new uint[4] { 32200u, 32202u, 32201u, 32204u },
+			210u => new uint[4] { 32200u, 32202u, 32201u, 32204u }, 
 			// dungeon 211 (dungeon/anton/phase1/211_blacksmoke.dgn) basisLv=130 minLv=100
-			211u => new uint[4] { 32205u, 32207u, 32206u, 32208u },
+			211u => new uint[4] { 32205u, 32207u, 32206u, 32208u }, 
 			// dungeon 212 (dungeon/anton/phase1/212_strongleg_high.dgn) basisLv=130 minLv=100
-			212u => new uint[4] { 32223u, 32221u, 32220u, 32222u },
+			212u => new uint[4] { 32223u, 32221u, 32220u, 32222u }, 
 			// dungeon 213 (dungeon/anton/phase1/213_strongleg_lower.dgn) basisLv=130 minLv=100
-			213u => new uint[5] { 32235u, 32236u, 32230u, 32233u, 32232u },
+			213u => new uint[5] { 32235u, 32236u, 32230u, 32233u, 32232u }, 
 			// dungeon 214 (dungeon/anton/phase1/214_strongleg_high.dgn) basisLv=130 minLv=100
-			214u => new uint[4] { 32243u, 32241u, 32240u, 32242u },
+			214u => new uint[4] { 32243u, 32241u, 32240u, 32242u }, 
 			// dungeon 215 (dungeon/anton/phase1/215_strongleg_lower.dgn) basisLv=130 minLv=100
-			215u => new uint[5] { 32255u, 32256u, 32250u, 32253u, 32252u },
+			215u => new uint[5] { 32255u, 32256u, 32250u, 32253u, 32252u }, 
 			// dungeon 216 (dungeon/anton/phase1/216_fleet_fire.dgn) basisLv=130 minLv=100
-			216u => new uint[2] { 32260u, 32261u },
+			216u => new uint[2] { 32260u, 32261u }, 
 			// dungeon 218 (dungeon/anton/phase2/218_energycut.dgn) basisLv=130 minLv=100
-			218u => new uint[20] { 19123u, 19100u, 19101u, 19102u, 19103u, 19104u, 19105u, 19106u, 19107u, 19109u, 19110u, 19112u, 19113u, 19114u, 19115u, 19116u, 19117u, 19118u, 19119u, 19120u },
+			218u => new uint[20] { 19123u, 19100u, 19101u, 19102u, 19103u, 19104u, 19105u, 19106u, 19107u, 19109u, 19110u, 19112u, 19113u, 19114u, 19115u, 19116u, 19117u, 19118u, 19119u, 19120u }, 
 			// dungeon 219 (dungeon/anton/phase2/219_blackvolcano.dgn) basisLv=130 minLv=100
 			// WARNING d219: no room matches [start map] [0, 1] — spec order used
-			219u => new uint[6] { 19201u, 19202u, 19203u, 19204u, 19205u, 19200u },
+			219u => new uint[6] { 19201u, 19202u, 19203u, 19204u, 19205u, 19200u }, 
 			// dungeon 220 (dungeon/anton/phase2/220_antonheart.dgn) basisLv=130 minLv=100
-			220u => new uint[2] { 17193u, 17194u },
+			220u => new uint[2] { 17193u, 17194u }, 
 			// dungeon 221 (dungeon/anton/phase2/221_hatchery1.dgn) basisLv=130 minLv=100
-			221u => new uint[4] { 17183u, 17400u, 17182u, 17181u },
+			221u => new uint[4] { 17183u, 17400u, 17182u, 17181u }, 
 			// dungeon 222 (dungeon/anton/phase2/222_hatchery2.dgn) basisLv=130 minLv=100
-			222u => new uint[4] { 17186u, 17401u, 17185u, 17184u },
+			222u => new uint[4] { 17186u, 17401u, 17185u, 17184u }, 
 			// dungeon 223 (dungeon/anton/phase2/223_hatchery3.dgn) basisLv=130 minLv=100
-			223u => new uint[4] { 17187u, 17402u, 17188u, 17189u },
+			223u => new uint[4] { 17187u, 17402u, 17188u, 17189u }, 
 			// dungeon 224 (dungeon/anton/phase2/224_hatchery4.dgn) basisLv=130 minLv=100
-			224u => new uint[4] { 17190u, 17403u, 17191u, 17192u },
+			224u => new uint[4] { 17190u, 17403u, 17191u, 17192u }, 
 			// dungeon 6 (Dungeon/Act1/SunderLandPoison.dgn) basisLv=8 minLv=5
-			6u => new uint[7] { 58562u, 58563u, 58564u, 58565u, 58566u, 58567u, 58568u },
+			6u => new uint[7] { 58562u, 58563u, 58564u, 58565u, 58566u, 58567u, 58568u }, 
 			// dungeon 7 (Dungeon/Act1/GrakKarak.dgn) basisLv=13 minLv=11
-			7u => new uint[7] { 58576u, 58577u, 58578u, 58579u, 58580u, 58581u, 58582u },
+			7u => new uint[7] { 58576u, 58577u, 58578u, 58579u, 58580u, 58581u, 58582u }, 
 			// dungeon 8 (Dungeon/Act1/GrakKarakBurning.dgn) basisLv=15 minLv=13
-			8u => new uint[7] { 58583u, 58584u, 58585u, 58586u, 58587u, 58588u, 58589u },
+			8u => new uint[7] { 58583u, 58584u, 58585u, 58586u, 58587u, 58588u, 58589u }, 
 			// dungeon 9 (Dungeon/Act1/MirkWoodFrost.dgn) basisLv=11 minLv=8
-			9u => new uint[7] { 58569u, 58570u, 58571u, 58572u, 58573u, 58574u, 58575u },
+			9u => new uint[7] { 58569u, 58570u, 58571u, 58572u, 58573u, 58574u, 58575u }, 
 			// dungeon 11 (Dungeon/Act2/DraconianTower.dgn) basisLv=20 minLv=17
-			11u => new uint[8] { 58597u, 58598u, 58599u, 58601u, 58602u, 58603u, 58604u, 58605u },
+			11u => new uint[8] { 58597u, 58598u, 58599u, 58601u, 58602u, 58603u, 58604u, 58605u }, 
 			// dungeon 12 (Dungeon/Act2/Hallofdoll.dgn) basisLv=21 minLv=19
-			12u => new uint[8] { 58606u, 58607u, 58608u, 58609u, 58610u, 58611u, 58612u, 58613u },
+			12u => new uint[8] { 58606u, 58607u, 58608u, 58609u, 58610u, 58611u, 58612u, 58613u }, 
 			// dungeon 13 (Dungeon/Act2/GolemTower.dgn) basisLv=22 minLv=20
-			13u => new uint[9] { 58614u, 58615u, 58616u, 58617u, 58618u, 58619u, 58620u, 58621u, 58630u },
+			13u => new uint[9] { 58614u, 58615u, 58616u, 58617u, 58618u, 58619u, 58620u, 58621u, 58630u }, 
 			// dungeon 14 (Dungeon/Act2/DarkEntrance.dgn) basisLv=23 minLv=21
-			14u => new uint[8] { 58622u, 58623u, 58624u, 58625u, 58626u, 58627u, 58628u, 58629u },
+			14u => new uint[8] { 58622u, 58623u, 58624u, 58625u, 58626u, 58627u, 58628u, 58629u }, 
 			// dungeon 15 (Dungeon/Act2/PalaceOfLoad.dgn) basisLv=25 minLv=23
-			15u => new uint[8] { 58639u, 58640u, 58641u, 58642u, 58643u, 58644u, 58645u, 58646u },
+			15u => new uint[8] { 58639u, 58640u, 58641u, 58642u, 58643u, 58644u, 58645u, 58646u }, 
 			// dungeon 17 (Dungeon/Act2/FloatingCastle.dgn) basisLv=24 minLv=22
-			17u => new uint[8] { 58631u, 58632u, 58633u, 58634u, 58635u, 58636u, 58637u, 58638u },
+			17u => new uint[8] { 58631u, 58632u, 58633u, 58634u, 58635u, 58636u, 58637u, 58638u }, 
 			// dungeon 21 (Dungeon/Act3/OuterWall.dgn) basisLv=26 minLv=24
-			21u => new uint[10] { 58647u, 58648u, 58649u, 58650u, 58651u, 58652u, 58653u, 58654u, 58655u, 58656u },
+			21u => new uint[10] { 58647u, 58648u, 58649u, 58650u, 58651u, 58652u, 58653u, 58654u, 58655u, 58656u }, 
 			// dungeon 22 (Dungeon/Act3/Jungle.dgn) basisLv=27 minLv=25
-			22u => new uint[10] { 58657u, 58658u, 58659u, 58660u, 58661u, 58662u, 58663u, 58664u, 58665u, 58666u },
+			22u => new uint[10] { 58657u, 58658u, 58659u, 58660u, 58661u, 58662u, 58663u, 58664u, 58665u, 58666u }, 
 			// dungeon 23 (Dungeon/Act3/Darkhell.dgn) basisLv=28 minLv=26
-			23u => new uint[10] { 58667u, 58668u, 58669u, 58670u, 58671u, 58672u, 58673u, 58674u, 58675u, 58676u },
+			23u => new uint[10] { 58667u, 58668u, 58669u, 58670u, 58671u, 58672u, 58673u, 58674u, 58675u, 58676u }, 
 			// dungeon 24 (Dungeon/Act3/WhiteNight.dgn) basisLv=29 minLv=27
-			24u => new uint[10] { 58677u, 58678u, 58679u, 58680u, 58681u, 58682u, 58683u, 58684u, 58685u, 58686u },
+			24u => new uint[10] { 58677u, 58678u, 58679u, 58680u, 58681u, 58682u, 58683u, 58684u, 58685u, 58686u }, 
 			// dungeon 25 (Dungeon/Act3/1stBackbone.dgn) basisLv=30 minLv=28
-			25u => new uint[10] { 58687u, 58688u, 58689u, 58690u, 58691u, 58692u, 58693u, 58694u, 58695u, 58696u },
+			25u => new uint[10] { 58687u, 58688u, 58689u, 58690u, 58691u, 58692u, 58693u, 58694u, 58695u, 58696u }, 
 			// dungeon 26 (Dungeon/Act3/2ndBackbone.dgn) basisLv=32 minLv=29
-			26u => new uint[10] { 58707u, 58708u, 58709u, 58710u, 58711u, 58712u, 58713u, 58714u, 58715u, 58716u },
+			26u => new uint[10] { 58707u, 58708u, 58709u, 58710u, 58711u, 58712u, 58713u, 58714u, 58715u, 58716u }, 
 			// dungeon 27 (Dungeon/Act3/BloodHell.dgn) basisLv=31 minLv=29
-			27u => new uint[10] { 58700u, 58697u, 58698u, 58699u, 58701u, 58702u, 58703u, 58704u, 58705u, 58706u },
+			27u => new uint[10] { 58700u, 58697u, 58698u, 58699u, 58701u, 58702u, 58703u, 58704u, 58705u, 58706u }, 
 			// dungeon 31 (Dungeon/Act4/ShallowKeep.dgn) basisLv=32 minLv=30
-			31u => new uint[10] { 58717u, 58718u, 58719u, 58720u, 58721u, 58722u, 58723u, 58724u, 58725u, 58726u },
+			31u => new uint[10] { 58717u, 58718u, 58719u, 58720u, 58721u, 58722u, 58723u, 58724u, 58725u, 58726u }, 
 			// dungeon 32 (Dungeon/Act4/MarpissaLair.dgn) basisLv=33 minLv=31
-			32u => new uint[10] { 58727u, 58728u, 58729u, 58730u, 58731u, 58732u, 58733u, 58734u, 58735u, 58736u },
+			32u => new uint[10] { 58727u, 58728u, 58729u, 58730u, 58731u, 58732u, 58733u, 58734u, 58735u, 58736u }, 
 			// dungeon 33 (Dungeon/Ancient/N_KingsRuins.dgn) basisLv=41 minLv=39
-			33u => new uint[7] { 70139u, 70140u, 70141u, 70142u, 70143u, 70144u, 70145u },
+			33u => new uint[7] { 70139u, 70140u, 70141u, 70142u, 70143u, 70144u, 70145u }, 
 			// dungeon 34 (Dungeon/Act4/MagmaCave.dgn) basisLv=37 minLv=35
-			34u => new uint[10] { 58829u, 58830u, 58831u, 58832u, 58833u, 58834u, 58835u, 58836u, 58837u, 58838u },
+			34u => new uint[10] { 58829u, 58830u, 58831u, 58832u, 58833u, 58834u, 58835u, 58836u, 58837u, 58838u }, 
 			// dungeon 35 (Dungeon/Act4/DarkelfCemetary.dgn) basisLv=36 minLv=34
-			35u => new uint[9] { 58820u, 58821u, 58822u, 58823u, 58824u, 58825u, 58826u, 58827u, 58828u },
+			35u => new uint[9] { 58820u, 58821u, 58822u, 58823u, 58824u, 58825u, 58826u, 58827u, 58828u }, 
 			// dungeon 36 (Dungeon/Act4/Underfoot.dgn) basisLv=37 minLv=35
-			36u => new uint[13] { 58839u, 58840u, 58841u, 58842u, 58843u, 58844u, 58845u, 58846u, 58847u, 58848u, 58849u, 58850u, 58851u },
+			36u => new uint[13] { 58839u, 58840u, 58841u, 58842u, 58843u, 58844u, 58845u, 58846u, 58847u, 58848u, 58849u, 58850u, 58851u }, 
 			// dungeon 40 (Dungeon/Act5/CharnakRidge.dgn) basisLv=42 minLv=40
-			40u => new uint[10] { 5601u, 5602u, 5603u, 5604u, 5605u, 5605u, 5606u, 5609u, 5610u, 5611u },
+			40u => new uint[10] { 5601u, 5602u, 5603u, 5604u, 5605u, 5605u, 5606u, 5609u, 5610u, 5611u }, 
 			// dungeon 41 (Dungeon/Act5/TheBoyWithColdheart.dgn) basisLv=43 minLv=41
-			41u => new uint[11] { 58880u, 58881u, 58882u, 58883u, 58884u, 58885u, 58886u, 58887u, 58888u, 58889u, 58890u },
+			41u => new uint[11] { 58880u, 58881u, 58882u, 58883u, 58884u, 58885u, 58886u, 58887u, 58888u, 58889u, 58890u }, 
 			// dungeon 42 (Dungeon/Act5/RicuCeiling.dgn) basisLv=44 minLv=42
-			42u => new uint[10] { 9002u, 9000u, 9001u, 9003u, 9005u, 9007u, 9008u, 9009u, 9010u, 9011u },
+			42u => new uint[10] { 9002u, 9000u, 9001u, 9003u, 9005u, 9007u, 9008u, 9009u, 9010u, 9011u }, 
 			// dungeon 43 (Dungeon/Act5/WhiteLand.dgn) basisLv=45 minLv=43
-			43u => new uint[10] { 58891u, 58892u, 58893u, 58894u, 58895u, 58896u, 58897u, 58898u, 58899u, 58900u },
+			43u => new uint[10] { 58891u, 58892u, 58893u, 58894u, 58895u, 58896u, 58897u, 58898u, 58899u, 58900u }, 
 			// dungeon 45 (Dungeon/Act5/ScasaLair.dgn) basisLv=47 minLv=45
-			45u => new uint[1] { 9310u },
+			45u => new uint[1] { 9310u }, 
 			// dungeon 46 (Dungeon/Act5/SnowForest.dgn) basisLv=43 minLv=41
-			46u => new uint[9] { 92030u, 92031u, 92032u, 92033u, 92034u, 92035u, 92036u, 92037u, 92038u },
+			46u => new uint[9] { 92030u, 92031u, 92032u, 92033u, 92034u, 92035u, 92036u, 92037u, 92038u }, 
 			// dungeon 50 (Dungeon/Act6/AstrayThief.dgn) basisLv=49 minLv=47
-			50u => new uint[12] { 6201u, 6204u, 6203u, 6202u, 6205u, 6206u, 6207u, 6204u, 6208u, 6212u, 6209u, 6211u },
+			50u => new uint[12] { 6201u, 6204u, 6203u, 6202u, 6205u, 6206u, 6207u, 6204u, 6208u, 6212u, 6209u, 6211u }, 
 			// dungeon 51 (Dungeon/Act6/VillageOfTemptation.dgn) basisLv=50 minLv=48
-			51u => new uint[13] { 58901u, 58902u, 58903u, 58904u, 58905u, 58906u, 58907u, 58952u, 58953u, 58954u, 58911u, 58912u, 58913u },
+			51u => new uint[13] { 58901u, 58902u, 58903u, 58904u, 58905u, 58906u, 58907u, 58952u, 58953u, 58954u, 58911u, 58912u, 58913u }, 
 			// dungeon 52 (Dungeon/Act6/DanceingButterfly.dgn) basisLv=50 minLv=48
-			52u => new uint[11] { 58914u, 58915u, 58916u, 58917u, 58918u, 58919u, 58920u, 58921u, 58922u, 58923u, 58924u },
+			52u => new uint[11] { 58914u, 58915u, 58916u, 58917u, 58918u, 58919u, 58920u, 58921u, 58922u, 58923u, 58924u }, 
 			// dungeon 61 (Dungeon/Village/CartelArad/Grozni.dgn) basisLv=48 minLv=46
-			61u => new uint[10] { 36201u, 36209u, 36212u, 36213u, 36222u, 36221u, 36220u, 36215u, 36218u, 36217u },
+			61u => new uint[10] { 36201u, 36209u, 36212u, 36213u, 36222u, 36221u, 36220u, 36215u, 36218u, 36217u }, 
 			// dungeon 70 (Dungeon/timegate/conflagration.dgn) basisLv=80 minLv=75
-			70u => new uint[14] { 95178u, 95179u, 95180u, 95181u, 95182u, 95183u, 95184u, 95185u, 95186u, 95187u, 95188u, 95189u, 95190u, 95191u },
+			70u => new uint[14] { 95178u, 95179u, 95180u, 95181u, 95182u, 95183u, 95184u, 95185u, 95186u, 95187u, 95188u, 95189u, 95190u, 95191u }, 
 			// dungeon 71 (Dungeon/timegate/epidemic_r.dgn) basisLv=79 minLv=76
-			71u => new uint[15] { 95192u, 95193u, 95194u, 95195u, 95196u, 95197u, 95198u, 95199u, 95200u, 95201u, 95202u, 95203u, 95204u, 95205u, 95206u },
+			71u => new uint[15] { 95192u, 95193u, 95194u, 95195u, 95196u, 95197u, 95198u, 95199u, 95200u, 95201u, 95202u, 95203u, 95204u, 95205u, 95206u }, 
 			// dungeon 72 (Dungeon/timegate/formacartel_r.dgn) basisLv=80 minLv=77
-			72u => new uint[14] { 95207u, 95208u, 95209u, 95210u, 95211u, 95212u, 95213u, 95214u, 95215u, 95216u, 95217u, 95218u, 95219u, 95220u },
+			72u => new uint[14] { 95207u, 95208u, 95209u, 95210u, 95211u, 95212u, 95213u, 95214u, 95215u, 95216u, 95217u, 95218u, 95219u, 95220u }, 
 			// dungeon 74 (Dungeon/timegate/TopSecretArea_r.dgn) basisLv=81 minLv=78
-			74u => new uint[14] { 95235u, 95236u, 95237u, 95238u, 95239u, 95240u, 95241u, 95242u, 95243u, 95244u, 95245u, 95246u, 95247u, 95248u },
+			74u => new uint[14] { 95235u, 95236u, 95237u, 95238u, 95239u, 95240u, 95241u, 95242u, 95243u, 95244u, 95245u, 95246u, 95247u, 95248u }, 
 			// dungeon 75 (Dungeon/timegate/OldScreamingCave_r.dgn) basisLv=82 minLv=79
-			75u => new uint[11] { 23381u, 23382u, 23383u, 23384u, 23385u, 23386u, 23387u, 23388u, 23389u, 23390u, 23391u },
+			75u => new uint[11] { 23381u, 23382u, 23383u, 23384u, 23385u, 23386u, 23387u, 23388u, 23389u, 23390u, 23391u }, 
 			// dungeon 76 (Dungeon/timegate/beginning.dgn) basisLv=83 minLv=80
-			76u => new uint[12] { 95249u, 95250u, 95251u, 95252u, 95253u, 95254u, 95255u, 95256u, 95257u, 95258u, 95259u, 95260u },
+			76u => new uint[12] { 95249u, 95250u, 95251u, 95252u, 95253u, 95254u, 95255u, 95256u, 95257u, 95258u, 95259u, 95260u }, 
 			// dungeon 77 (Dungeon/timegate/consciousness.dgn) basisLv=83 minLv=80
-			77u => new uint[18] { 15303u, 15267u, 15268u, 15304u, 15306u, 15307u, 15308u, 15309u, 15310u, 15310u, 15311u, 15314u, 15315u, 15318u, 15319u, 15312u, 15269u, 15313u },
+			77u => new uint[18] { 15303u, 15267u, 15268u, 15304u, 15306u, 15307u, 15308u, 15309u, 15310u, 15310u, 15311u, 15314u, 15315u, 15318u, 15319u, 15312u, 15269u, 15313u }, 
 			// dungeon 78 (Dungeon/Cataclysm/ACT13/West_forest.dgn) basisLv=80 minLv=75
-			78u => new uint[9] { 91751u, 91752u, 91753u, 91754u, 91755u, 91756u, 91758u, 91759u, 91757u },
+			78u => new uint[9] { 91751u, 91752u, 91753u, 91754u, 91755u, 91756u, 91758u, 91759u, 91757u }, 
 			// dungeon 80 (Dungeon/Act7/OuterGent_r.dgn) basisLv=66 minLv=63
-			80u => new uint[11] { 95138u, 95139u, 95140u, 95141u, 95142u, 95143u, 95144u, 95145u, 95146u, 95147u, 95148u },
+			80u => new uint[11] { 95138u, 95139u, 95140u, 95141u, 95142u, 95143u, 95144u, 95145u, 95146u, 95147u, 95148u }, 
 			// dungeon 81 (Dungeon/Act7/GentEastGate_r.dgn) basisLv=67 minLv=64
-			81u => new uint[12] { 95126u, 95127u, 95128u, 95129u, 95130u, 95131u, 95132u, 95133u, 95134u, 95135u, 95136u, 95137u },
+			81u => new uint[12] { 95126u, 95127u, 95128u, 95129u, 95130u, 95131u, 95132u, 95133u, 95134u, 95135u, 95136u, 95137u }, 
 			// dungeon 82 (Dungeon/Act7/GentSouthGate_r.dgn) basisLv=68 minLv=65
-			82u => new uint[12] { 95114u, 95115u, 95116u, 95117u, 95118u, 95119u, 95120u, 95121u, 95122u, 95123u, 95124u, 95125u },
+			82u => new uint[12] { 95114u, 95115u, 95116u, 95117u, 95118u, 95119u, 95120u, 95121u, 95122u, 95123u, 95124u, 95125u }, 
 			// dungeon 83 (Dungeon/Act7/NightAssault_r.dgn) basisLv=71 minLv=68
-			83u => new uint[11] { 21328u, 21329u, 21330u, 21334u, 21336u, 21331u, 21351u, 21337u, 21335u, 21338u, 21339u },
+			83u => new uint[11] { 21328u, 21329u, 21330u, 21334u, 21336u, 21331u, 21351u, 21337u, 21335u, 21338u, 21339u }, 
 			// dungeon 84 (Dungeon/Act7/Supplycut_r.dgn) basisLv=72 minLv=69
-			84u => new uint[10] { 21352u, 21353u, 21354u, 21355u, 21356u, 21359u, 21358u, 21357u, 21363u, 21360u },
+			84u => new uint[10] { 21352u, 21353u, 21354u, 21355u, 21356u, 21359u, 21358u, 21357u, 21363u, 21360u }, 
 			// dungeon 85 (Dungeon/Act7/CounterAttack_r.dgn) basisLv=73 minLv=70
-			85u => new uint[14] { 21415u, 21418u, 21422u, 21420u, 21426u, 21419u, 21427u, 21425u, 21421u, 21443u, 21423u, 21440u, 21424u, 21428u },
+			85u => new uint[14] { 21415u, 21418u, 21422u, 21420u, 21426u, 21419u, 21427u, 21425u, 21421u, 21443u, 21423u, 21440u, 21424u, 21428u }, 
 			// dungeon 86 (Dungeon/Cataclysm/ACT15/86_pirateonthetrain.dgn) basisLv=74 minLv=71
-			86u => new uint[9] { 20307u, 20314u, 20302u, 20318u, 20304u, 20305u, 20306u, 20308u, 20309u },
+			86u => new uint[9] { 20307u, 20314u, 20302u, 20318u, 20304u, 20305u, 20306u, 20308u, 20309u }, 
 			// dungeon 87 (Dungeon/Cataclysm/ACT15/87_seatrainretaking.dgn) basisLv=75 minLv=72
-			87u => new uint[9] { 20321u, 20320u, 20322u, 20324u, 20325u, 20326u, 20327u, 20328u, 20329u },
+			87u => new uint[9] { 20321u, 20320u, 20322u, 20324u, 20325u, 20326u, 20327u, 20328u, 20329u }, 
 			// dungeon 88 (Dungeon/Act7/gentnorthgate_r.dgn) basisLv=69 minLv=66
-			88u => new uint[12] { 22428u, 22430u, 22432u, 22434u, 22435u, 22436u, 22437u, 22438u, 22439u, 22440u, 22443u, 22443u },
+			88u => new uint[12] { 22428u, 22430u, 22432u, 22434u, 22435u, 22436u, 22437u, 22438u, 22439u, 22440u, 22443u, 22443u }, 
 			// dungeon 89 (Dungeon/Act7/GentDefence_r.dgn) basisLv=70 minLv=67
-			89u => new uint[14] { 21301u, 21322u, 21311u, 21309u, 21303u, 21312u, 21305u, 21323u, 21302u, 21324u, 21313u, 21308u, 21307u, 21314u },
+			89u => new uint[14] { 21301u, 21322u, 21311u, 21309u, 21303u, 21312u, 21305u, 21323u, 21302u, 21324u, 21313u, 21308u, 21307u, 21314u }, 
 			// dungeon 90 (Dungeon/Act7/InsideCanyon.dgn) basisLv=70 minLv=67
-			90u => new uint[10] { 92300u, 92306u, 92301u, 92302u, 92303u, 92304u, 92305u, 92307u, 92308u, 92309u },
+			90u => new uint[10] { 92300u, 92306u, 92301u, 92302u, 92303u, 92304u, 92305u, 92307u, 92308u, 92309u }, 
 			// dungeon 91 (Dungeon/Cataclysm/ACT15/91_ghosttrain.dgn) basisLv=76 minLv=73
-			91u => new uint[5] { 70072u, 70074u, 70075u, 70076u, 70077u },
+			91u => new uint[5] { 70072u, 70074u, 70075u, 70076u, 70077u }, 
 			// dungeon 92 (Dungeon/Cataclysm/ACT15/92_haze.dgn) basisLv=76 minLv=73
-			92u => new uint[14] { 95149u, 95150u, 95151u, 95152u, 95153u, 95154u, 95155u, 95156u, 95157u, 95158u, 95159u, 95160u, 95164u, 95161u },
+			92u => new uint[14] { 95149u, 95150u, 95151u, 95152u, 95153u, 95154u, 95155u, 95156u, 95157u, 95158u, 95159u, 95160u, 95164u, 95161u }, 
 			// dungeon 93 (Dungeon/Cataclysm/ACT15/93_Arden.dgn) basisLv=77 minLv=74
-			93u => new uint[13] { 95165u, 95166u, 95167u, 95168u, 95169u, 95170u, 95171u, 95172u, 95173u, 95174u, 95175u, 95176u, 95177u },
+			93u => new uint[13] { 95165u, 95166u, 95167u, 95168u, 95169u, 95170u, 95171u, 95172u, 95173u, 95174u, 95175u, 95176u, 95177u }, 
 			// dungeon 94 (Dungeon/Cataclysm/ACT15/94_cartelcommand.dgn) basisLv=77 minLv=74
-			94u => new uint[9] { 53310u, 53311u, 53312u, 53313u, 53314u, 53315u, 53316u, 53317u, 53318u },
+			94u => new uint[9] { 53310u, 53311u, 53312u, 53313u, 53314u, 53315u, 53316u, 53317u, 53318u }, 
 			// dungeon 96 (Dungeon/Cataclysm/ACT15/96_ArmyPost.dgn) basisLv=77 minLv=74
-			96u => new uint[2] { 76112u, 76114u },
+			96u => new uint[2] { 76112u, 76114u }, 
 			// dungeon 101 (Dungeon/Act9/KohlePowerStation.dgn) basisLv=82 minLv=81
-			101u => new uint[11] { 42101u, 42102u, 42103u, 42104u, 42105u, 42106u, 42107u, 42108u, 42109u, 42110u, 42111u },
+			101u => new uint[11] { 42101u, 42102u, 42103u, 42104u, 42105u, 42106u, 42107u, 42108u, 42109u, 42110u, 42111u }, 
 			// dungeon 102 (Dungeon/Act9/Fruz_Station.dgn) basisLv=82 minLv=81
-			102u => new uint[11] { 42151u, 42152u, 42155u, 42157u, 42154u, 42158u, 42153u, 42159u, 42164u, 42160u, 42165u },
+			102u => new uint[11] { 42151u, 42152u, 42155u, 42157u, 42154u, 42158u, 42153u, 42159u, 42164u, 42160u, 42165u }, 
 			// dungeon 103 (Dungeon/Act9/Trombe.dgn) basisLv=83 minLv=82
-			103u => new uint[9] { 42051u, 42052u, 42053u, 42054u, 42055u, 42056u, 42057u, 42058u, 42060u },
+			103u => new uint[9] { 42051u, 42052u, 42053u, 42054u, 42055u, 42056u, 42057u, 42058u, 42060u }, 
 			// dungeon 104 (Dungeon/Act9/grandine.dgn) basisLv=84 minLv=83
-			104u => new uint[9] { 42001u, 42002u, 42003u, 42004u, 42005u, 42006u, 42007u, 42008u, 42009u },
+			104u => new uint[9] { 42001u, 42002u, 42003u, 42004u, 42005u, 42006u, 42007u, 42008u, 42009u }, 
 			// dungeon 141 (Dungeon/Act5/Bwanga.dgn) basisLv=46 minLv=44
-			141u => new uint[10] { 16010u, 16011u, 16012u, 16013u, 16014u, 16015u, 16016u, 16017u, 16018u, 16019u },
+			141u => new uint[10] { 16010u, 16011u, 16012u, 16013u, 16014u, 16015u, 16016u, 16017u, 16018u, 16019u }, 
 			// dungeon 144 (Dungeon/StormOfMetastasis/Abnoba/Redcrystal_Forest.dgn) basisLv=53 minLv=50
-			144u => new uint[12] { 58925u, 58926u, 58927u, 58928u, 58929u, 58930u, 58931u, 58932u, 58933u, 58934u, 58935u, 58936u },
+			144u => new uint[12] { 58925u, 58926u, 58927u, 58928u, 58929u, 58930u, 58931u, 58932u, 58933u, 58934u, 58935u, 58936u }, 
 			// dungeon 145 (Dungeon/StormOfMetastasis/Abnoba/Icecrystal_Forest.dgn) basisLv=54 minLv=51
-			145u => new uint[15] { 58937u, 58938u, 58939u, 58940u, 58941u, 58942u, 58943u, 58944u, 58945u, 58946u, 58947u, 58948u, 58949u, 58950u, 58951u },
+			145u => new uint[15] { 58937u, 58938u, 58939u, 58940u, 58941u, 58942u, 58943u, 58944u, 58945u, 58946u, 58947u, 58948u, 58949u, 58950u, 58951u }, 
 			// dungeon 146 (Dungeon/StormOfMetastasis/Abnoba/Lightcrystal_Forest.dgn) basisLv=55 minLv=52
-			146u => new uint[13] { 58955u, 58956u, 58957u, 58958u, 58959u, 58960u, 58961u, 58962u, 58963u, 58964u, 58965u, 58966u, 58967u },
+			146u => new uint[13] { 58955u, 58956u, 58957u, 58958u, 58959u, 58960u, 58961u, 58962u, 58963u, 58964u, 58965u, 58966u, 58967u }, 
 			// dungeon 148 (Dungeon/StormOfMetastasis/Abnoba/Prison1.dgn) basisLv=56 minLv=53
-			148u => new uint[14] { 58968u, 58969u, 58970u, 58971u, 58972u, 58973u, 58974u, 58975u, 58976u, 58977u, 58978u, 58979u, 58980u, 58981u },
+			148u => new uint[14] { 58968u, 58969u, 58970u, 58971u, 58972u, 58973u, 58974u, 58975u, 58976u, 58977u, 58978u, 58979u, 58980u, 58981u }, 
 			// dungeon 150 (Dungeon/StormOfMetastasis/DriftCave/spider_kingom.dgn) basisLv=34 minLv=32
-			150u => new uint[10] { 58737u, 58738u, 58739u, 58740u, 58741u, 58742u, 58743u, 58744u, 58745u, 58746u },
+			150u => new uint[10] { 58737u, 58738u, 58739u, 58740u, 58741u, 58742u, 58743u, 58744u, 58745u, 58746u }, 
 			// dungeon 151 (Dungeon/StormOfMetastasis/DriftCave/Tomb_of_the_Heroes.dgn) basisLv=35 minLv=33
-			151u => new uint[9] { 58757u, 58758u, 58759u, 58760u, 58761u, 58762u, 58763u, 58764u, 58765u },
+			151u => new uint[9] { 58757u, 58758u, 58759u, 58760u, 58761u, 58762u, 58763u, 58764u, 58765u }, 
 			// dungeon 152 (Dungeon/StormOfMetastasis/DriftCave/Despot_king_altar.dgn) basisLv=38 minLv=36
-			152u => new uint[11] { 14077u, 14075u, 14076u, 14078u, 14079u, 14080u, 14081u, 14082u, 14083u, 14084u, 14074u },
+			152u => new uint[11] { 14077u, 14075u, 14076u, 14078u, 14079u, 14080u, 14081u, 14082u, 14083u, 14084u, 14074u }, 
 			// dungeon 153 (Dungeon/StormOfMetastasis/DriftCave/Gold_cave.dgn) basisLv=39 minLv=37
-			153u => new uint[12] { 58852u, 58853u, 58854u, 58855u, 58856u, 58857u, 58858u, 58859u, 58860u, 58861u, 58862u, 58863u },
+			153u => new uint[12] { 58852u, 58853u, 58854u, 58855u, 58856u, 58857u, 58858u, 58859u, 58860u, 58861u, 58862u, 58863u }, 
 			// dungeon 154 (Dungeon/StormOfMetastasis/DriftCave/Ancient_times_heart.dgn) basisLv=40 minLv=38
-			154u => new uint[14] { 58864u, 58865u, 58866u, 58867u, 58868u, 58869u, 58870u, 58871u, 58872u, 58873u, 58874u, 58875u, 58876u, 58877u },
+			154u => new uint[14] { 58864u, 58865u, 58866u, 58867u, 58868u, 58869u, 58870u, 58871u, 58872u, 58873u, 58874u, 58875u, 58876u, 58877u }, 
 			// dungeon 156 (Dungeon/StormOfMetastasis/Meltdown/MushroomGarden.dgn) basisLv=57 minLv=54
-			156u => new uint[12] { 58982u, 58983u, 58984u, 58985u, 58986u, 58987u, 58988u, 58989u, 58990u, 58991u, 58992u, 58993u },
+			156u => new uint[12] { 58982u, 58983u, 58984u, 58985u, 58986u, 58987u, 58988u, 58989u, 58990u, 58991u, 58992u, 58993u }, 
 			// dungeon 157 (Dungeon/StormOfMetastasis/Meltdown/Salif.dgn) basisLv=58 minLv=55
-			157u => new uint[15] { 58994u, 58995u, 58996u, 58997u, 58998u, 95001u, 95002u, 95003u, 95004u, 95005u, 95006u, 95007u, 95008u, 95009u, 95010u },
+			157u => new uint[15] { 58994u, 58995u, 58996u, 58997u, 58998u, 95001u, 95002u, 95003u, 95004u, 95005u, 95006u, 95007u, 95008u, 95009u, 95010u }, 
 			// dungeon 158 (Dungeon/StormOfMetastasis/Meltdown/DecayArea.dgn) basisLv=59 minLv=56
-			158u => new uint[14] { 95011u, 95012u, 95013u, 95014u, 95015u, 95016u, 95017u, 95018u, 95019u, 95020u, 95021u, 95022u, 95023u, 95024u },
+			158u => new uint[14] { 95011u, 95012u, 95013u, 95014u, 95015u, 95016u, 95017u, 95018u, 95019u, 95020u, 95021u, 95022u, 95023u, 95024u }, 
 			// dungeon 159 (Dungeon/StormOfMetastasis/Meltdown/Old_town.dgn) basisLv=60 minLv=57
-			159u => new uint[13] { 95025u, 95026u, 95027u, 95028u, 95029u, 95030u, 95031u, 95032u, 95033u, 95034u, 95035u, 95036u, 95037u },
+			159u => new uint[13] { 95025u, 95026u, 95027u, 95028u, 95029u, 95030u, 95031u, 95032u, 95033u, 95034u, 95035u, 95036u, 95037u }, 
 			// dungeon 160 (Dungeon/StormOfMetastasis/Meltdown/Chessboard_despair.dgn) basisLv=60 minLv=57
-			160u => new uint[10] { 95038u, 95039u, 95040u, 95041u, 95042u, 95043u, 95044u, 95045u, 95046u, 95047u },
+			160u => new uint[10] { 95038u, 95039u, 95040u, 95041u, 95042u, 95043u, 95044u, 95045u, 95046u, 95047u }, 
 			// dungeon 161 (Dungeon/StormOfMetastasis/Falls_to_the_sky/durban.dgn) basisLv=61 minLv=58
-			161u => new uint[15] { 95048u, 95049u, 95050u, 95051u, 95052u, 95053u, 95054u, 95055u, 95056u, 95057u, 95058u, 95059u, 95060u, 95061u, 95062u },
+			161u => new uint[15] { 95048u, 95049u, 95050u, 95051u, 95052u, 95053u, 95054u, 95055u, 95056u, 95057u, 95058u, 95059u, 95060u, 95061u, 95062u }, 
 			// dungeon 162 (Dungeon/StormOfMetastasis/Falls_to_the_sky/Humiliation_reef.dgn) basisLv=62 minLv=59
-			162u => new uint[14] { 95063u, 95065u, 95067u, 95068u, 95069u, 95070u, 95071u, 95072u, 95073u, 95074u, 95075u, 95076u, 95077u, 95078u },
+			162u => new uint[14] { 95063u, 95065u, 95067u, 95068u, 95069u, 95070u, 95071u, 95072u, 95073u, 95074u, 95075u, 95076u, 95077u, 95078u }, 
 			// dungeon 163 (Dungeon/StormOfMetastasis/Behemoth/goddesstemple.dgn) basisLv=63 minLv=60
-			163u => new uint[17] { 95079u, 95080u, 95081u, 95082u, 95083u, 95084u, 95085u, 95086u, 95087u, 95088u, 95089u, 95090u, 95091u, 95092u, 95093u, 95094u, 95095u },
+			163u => new uint[17] { 95079u, 95080u, 95081u, 95082u, 95083u, 95084u, 95085u, 95086u, 95087u, 95088u, 95089u, 95090u, 95091u, 95092u, 95093u, 95094u, 95095u }, 
 			// dungeon 164 (Dungeon/StormOfMetastasis/Behemoth/Breeding.dgn) basisLv=64 minLv=61
-			164u => new uint[14] { 95096u, 95098u, 95099u, 95100u, 95101u, 95102u, 95103u, 95105u, 95107u, 95108u, 95109u, 95110u, 95111u, 95112u },
+			164u => new uint[14] { 95096u, 95098u, 95099u, 95100u, 95101u, 95102u, 95103u, 95105u, 95107u, 95108u, 95109u, 95110u, 95111u, 95112u }, 
 			// dungeon 165 (Dungeon/StormOfMetastasis/Behemoth/Roters_nest.dgn) basisLv=65 minLv=62
-			165u => new uint[7] { 32100u, 32101u, 32103u, 32104u, 32105u, 32106u, 91669u },
+			165u => new uint[7] { 32100u, 32101u, 32103u, 32104u, 32105u, 32106u, 91669u }, 
 			// dungeon 190 (Dungeon/CastleoftheDead\Wahchtower\Watchtower.dgn) basisLv=88 minLv=85
-			190u => new uint[16] { 38134u, 58483u, 58484u, 58485u, 58486u, 58487u, 58488u, 58489u, 58490u, 58491u, 58492u, 58493u, 58494u, 58495u, 58496u, 38136u },
+			190u => new uint[16] { 38134u, 58483u, 58484u, 58485u, 58486u, 58487u, 58488u, 58489u, 58490u, 58491u, 58492u, 58493u, 58494u, 58495u, 58496u, 38136u }, 
 			// dungeon 191 (Dungeon/CastleoftheDead\LukeRinje\LukeRinje.dgn) basisLv=88 minLv=85
-			191u => new uint[14] { 38145u, 58497u, 58498u, 58499u, 58500u, 58501u, 58502u, 58503u, 58504u, 58505u, 58506u, 58507u, 58508u, 38154u },
+			191u => new uint[14] { 38145u, 58497u, 58498u, 58499u, 58500u, 58501u, 58502u, 58503u, 58504u, 58505u, 58506u, 58507u, 58508u, 38154u }, 
 			// dungeon 192 (Dungeon/CastleoftheDead\MetalsBrakium\MetalsBrakium.dgn) basisLv=88 minLv=85
-			192u => new uint[12] { 38158u, 38159u, 38160u, 38161u, 38162u, 38163u, 38164u, 38165u, 38166u, 38167u, 38168u, 38169u },
+			192u => new uint[12] { 38158u, 38159u, 38160u, 38161u, 38162u, 38163u, 38164u, 38165u, 38166u, 38167u, 38168u, 38169u }, 
 			// dungeon 193 (Dungeon/CastleoftheDead\BrazierofSalamander\BrazierofSalamander.dgn) basisLv=89 minLv=86
-			193u => new uint[13] { 58523u, 58524u, 58525u, 58526u, 58527u, 58528u, 58529u, 58530u, 58531u, 58532u, 58533u, 58534u, 38183u },
+			193u => new uint[13] { 58523u, 58524u, 58525u, 58526u, 58527u, 58528u, 58529u, 58530u, 58531u, 58532u, 58533u, 58534u, 38183u }, 
 			// dungeon 194 (Dungeon/CastleoftheDead\BanquetHallofLight\BanquetHallofLight.dgn) basisLv=89 minLv=86
-			194u => new uint[15] { 58509u, 58510u, 58511u, 58512u, 58513u, 58514u, 58515u, 58516u, 58517u, 58518u, 58519u, 58520u, 58521u, 58522u, 38200u },
+			194u => new uint[15] { 58509u, 58510u, 58511u, 58512u, 58513u, 58514u, 58515u, 58516u, 58517u, 58518u, 58519u, 58520u, 58521u, 58522u, 38200u }, 
 			// dungeon 195 (Dungeon/CastleoftheDead\Kings_Library\Kings_Library.dgn) basisLv=89 minLv=86
-			195u => new uint[14] { 58536u, 58535u, 58537u, 58538u, 58539u, 58540u, 58541u, 58542u, 58543u, 58544u, 58545u, 58546u, 58547u, 38214u },
+			195u => new uint[14] { 58536u, 58535u, 58537u, 58538u, 58539u, 58540u, 58541u, 58542u, 58543u, 58544u, 58545u, 58546u, 58547u, 38214u }, 
 			// dungeon 227 (Dungeon/Anton_Quest/Phase1/Fleet_Fire.dgn) basisLv=84 minLv=84
-			227u => new uint[2] { 310027u, 310028u },
+			227u => new uint[2] { 310027u, 310028u }, 
 			// dungeon 233 (Dungeon/Anton_Quest/Phase2/AntonHeart.dgn) basisLv=88 minLv=84
-			233u => new uint[2] { 17244u, 17245u },
+			233u => new uint[2] { 17244u, 17245u }, 
 			// dungeon 235 (Dungeon/Anton_Quest/Phase1/Strongleg_High.dgn) basisLv=84 minLv=84
-			235u => new uint[4] { 310023u, 310026u, 310024u, 310025u },
+			235u => new uint[4] { 310023u, 310026u, 310024u, 310025u }, 
 			// dungeon 236 (Dungeon/Anton_Quest/Phase1/Strongleg_Lower.dgn) basisLv=84 minLv=84
-			236u => new uint[9] { 310038u, 310046u, 310044u, 310045u, 310043u, 310042u, 310041u, 310040u, 310039u },
+			236u => new uint[9] { 310038u, 310046u, 310044u, 310045u, 310043u, 310042u, 310041u, 310040u, 310039u }, 
 			// dungeon 238 (Dungeon/Anton_Quest/Phase2/BlackVolcano.dgn) basisLv=84 minLv=84
-			238u => new uint[10] { 310055u, 310057u, 310058u, 310059u, 310060u, 310061u, 310056u, 310062u, 310063u, 310066u },
+			238u => new uint[10] { 310055u, 310057u, 310058u, 310059u, 310060u, 310061u, 310056u, 310062u, 310063u, 310066u }, 
 			// dungeon 239 (Dungeon/Ancient/Q_Noirpera.dgn) basisLv=41 minLv=39
-			239u => new uint[7] { 70148u, 70149u, 70150u, 70151u, 70152u, 70153u, 70154u },
+			239u => new uint[7] { 70148u, 70149u, 70150u, 70151u, 70152u, 70153u, 70154u }, 
 			// dungeon 240 (Dungeon/Ancient/Q_Vilmark.dgn) basisLv=82 minLv=75
-			240u => new uint[6] { 909u, 37052u, 37051u, 37050u, 37049u, 37048u },
+			240u => new uint[6] { 909u, 37052u, 37051u, 37050u, 37049u, 37048u }, 
 			// dungeon 242 (Dungeon/Ancient/Q_leshphon.dgn) basisLv=50 minLv=49
-			242u => new uint[5] { 76410u, 76411u, 76412u, 76413u, 76414u },
+			242u => new uint[5] { 76410u, 76411u, 76412u, 76413u, 76414u }, 
 			// dungeon 310 (Dungeon/MetroCenter/Time_Plaza/Time_Plaza.dgn) basisLv=90 minLv=87
-			310u => new uint[15] { 36751u, 36752u, 36753u, 36754u, 36755u, 36756u, 36757u, 36758u, 36759u, 36760u, 36761u, 36762u, 36763u, 36764u, 36765u },
+			310u => new uint[15] { 36751u, 36752u, 36753u, 36754u, 36755u, 36756u, 36757u, 36758u, 36759u, 36760u, 36761u, 36762u, 36763u, 36764u, 36765u }, 
 			// dungeon 311 (Dungeon/MetroCenter/Canyon_of_Beast/Canyon_of_Beast.dgn) basisLv=90 minLv=87
-			311u => new uint[15] { 44003u, 44004u, 44005u, 44006u, 44007u, 44008u, 44009u, 44010u, 44011u, 44012u, 44013u, 44014u, 58468u, 58469u, 44015u },
+			311u => new uint[15] { 44003u, 44004u, 44005u, 44006u, 44007u, 44008u, 44009u, 44010u, 44011u, 44012u, 44013u, 44014u, 58468u, 58469u, 44015u }, 
 			// dungeon 312 (Dungeon/MetroCenter/Hideout_of_Fear/Hideout_of_Fear.dgn) basisLv=91 minLv=88
-			312u => new uint[12] { 44050u, 44051u, 44054u, 44055u, 44052u, 44053u, 44056u, 44057u, 44058u, 44059u, 44060u, 44061u },
+			312u => new uint[12] { 44050u, 44051u, 44054u, 44055u, 44052u, 44053u, 44056u, 44057u, 44058u, 44059u, 44060u, 44061u }, 
 			// dungeon 313 (Dungeon/MetroCenter/Gust_Zone/Gust_Zone.dgn) basisLv=91 minLv=88
-			313u => new uint[12] { 33741u, 33755u, 33756u, 33757u, 33746u, 33743u, 33747u, 33754u, 33750u, 33744u, 33740u, 33753u },
+			313u => new uint[12] { 33741u, 33755u, 33756u, 33757u, 33746u, 33743u, 33747u, 33754u, 33750u, 33744u, 33740u, 33753u }, 
 			// dungeon 314 (Dungeon/MetroCenter/Forest_of_Redwitch/Forest_of_Redwitch.dgn) basisLv=92 minLv=89
-			314u => new uint[13] { 58470u, 58471u, 58472u, 58473u, 58474u, 58475u, 58476u, 58477u, 58478u, 58479u, 58480u, 58481u, 58482u },
+			314u => new uint[13] { 58470u, 58471u, 58472u, 58473u, 58474u, 58475u, 58476u, 58477u, 58478u, 58479u, 58480u, 58481u, 58482u }, 
 			// dungeon 317 (Dungeon/MetroCenter/MetroCenter_Forest/MetroCenter_Forest.dgn) basisLv=92 minLv=89
-			317u => new uint[9] { 92473u, 92474u, 92475u, 92476u, 92477u, 92478u, 92479u, 92544u, 92545u },
+			317u => new uint[9] { 92473u, 92474u, 92475u, 92476u, 92477u, 92478u, 92479u, 92544u, 92545u }, 
 			// dungeon 515 (Dungeon/quest/timegate.dgn) basisLv=73 minLv=70
-			515u => new uint[3] { 91701u, 91702u, 91703u },
+			515u => new uint[3] { 91701u, 91702u, 91703u }, 
 			// dungeon 516 (Dungeon/quest/fairyforest.dgn) basisLv=80 minLv=75
-			516u => new uint[9] { 91711u, 91712u, 91713u, 91714u, 91717u, 91718u, 91719u, 91715u, 91716u },
+			516u => new uint[9] { 91711u, 91712u, 91713u, 91714u, 91717u, 91718u, 91719u, 91715u, 91716u }, 
 			// dungeon 517 (Dungeon/quest/lawlessdistrict.dgn) basisLv=73 minLv=70
-			517u => new uint[4] { 15347u, 15348u, 15350u, 15351u },
+			517u => new uint[4] { 15347u, 15348u, 15350u, 15351u }, 
 			// dungeon 520 (Dungeon/quest/irisconsciousness.dgn) basisLv=73 minLv=70
-			520u => new uint[2] { 313111u, 313112u },
+			520u => new uint[2] { 313111u, 313112u }, 
 			// dungeon 522 (Dungeon/quest/Energyisolator.dgn) basisLv=84 minLv=81
-			522u => new uint[2] { 76660u, 76661u },
+			522u => new uint[2] { 76660u, 76661u }, 
 			// dungeon 1000 (Dungeon/Act1/SunderLandDark.dgn) basisLv=16 minLv=14
-			1000u => new uint[7] { 58590u, 58591u, 58592u, 58593u, 58594u, 58595u, 58596u },
+			1000u => new uint[7] { 58590u, 58591u, 58592u, 58593u, 58594u, 58595u, 58596u }, 
 			// dungeon 1005 (Dungeon/quest/the_way_to_Strongleg.dgn) basisLv=84 minLv=84
-			1005u => new uint[9] { 310029u, 310037u, 310036u, 310035u, 310034u, 310033u, 310032u, 310031u, 310030u },
+			1005u => new uint[9] { 310029u, 310037u, 310036u, 310035u, 310034u, 310033u, 310032u, 310031u, 310030u }, 
 			// dungeon 1006 (Dungeon/quest/investigate_the_Blacksmoke.dgn) basisLv=84 minLv=84
-			1006u => new uint[9] { 310005u, 310006u, 310007u, 310008u, 310009u, 310010u, 310011u, 310012u, 310013u },
+			1006u => new uint[9] { 310005u, 310006u, 310007u, 310008u, 310009u, 310010u, 310011u, 310012u, 310013u }, 
 			// dungeon 1007 (Dungeon/quest/trace_the_Energy.dgn) basisLv=84 minLv=84
-			1007u => new uint[8] { 310047u, 310050u, 310051u, 310048u, 310049u, 310052u, 310053u, 310054u },
+			1007u => new uint[8] { 310047u, 310050u, 310051u, 310048u, 310049u, 310052u, 310053u, 310054u }, 
 			// dungeon 5109 (Dungeon/Luke_Normal/Sanctum_Of_Birth_Quest.dgn) basisLv=90 minLv=86
-			5109u => new uint[9] { 312028u, 312029u, 312030u, 312031u, 312032u, 312033u, 312034u, 312035u, 312036u },
+			5109u => new uint[9] { 312028u, 312029u, 312030u, 312031u, 312032u, 312033u, 312034u, 312035u, 312036u }, 
 			// dungeon 5110 (Dungeon/Luke_Normal/Sanctum_Of_Extinction_Quest.dgn) basisLv=90 minLv=86
-			5110u => new uint[9] { 312064u, 312065u, 312066u, 312067u, 312068u, 312069u, 312070u, 312071u, 312072u },
+			5110u => new uint[9] { 312064u, 312065u, 312066u, 312067u, 312068u, 312069u, 312070u, 312071u, 312072u }, 
 			// dungeon 5111 (Dungeon/Luke_Normal/Sanctum_Of_Spread_Quest.dgn) basisLv=90 minLv=86
-			5111u => new uint[9] { 312073u, 312074u, 312075u, 312076u, 312077u, 312078u, 312079u, 312080u, 312081u },
+			5111u => new uint[9] { 312073u, 312074u, 312075u, 312076u, 312077u, 312078u, 312079u, 312080u, 312081u }, 
 			// dungeon 5112 (Dungeon/Luke_Normal/Light_Altar_Quest.dgn) basisLv=90 minLv=87
-			5112u => new uint[9] { 312148u, 312149u, 312150u, 312151u, 312152u, 312153u, 312154u, 312155u, 312156u },
+			5112u => new uint[9] { 312148u, 312149u, 312150u, 312151u, 312152u, 312153u, 312154u, 312155u, 312156u }, 
 			// dungeon 5113 (Dungeon/Luke_Normal/Dark_Altar_Quest.dgn) basisLv=90 minLv=87
-			5113u => new uint[13] { 312175u, 312176u, 312177u, 312193u, 312194u, 312178u, 312179u, 312180u, 312195u, 312196u, 312181u, 312182u, 312183u },
+			5113u => new uint[13] { 312175u, 312176u, 312177u, 312193u, 312194u, 312178u, 312179u, 312180u, 312195u, 312196u, 312181u, 312182u, 312183u }, 
 			// dungeon 5114 (Dungeon/Luke_Normal/Solium_Quest.dgn) basisLv=90 minLv=87
-			5114u => new uint[9] { 312184u, 312185u, 312186u, 312187u, 312188u, 312189u, 312190u, 312191u, 312192u },
+			5114u => new uint[9] { 312184u, 312185u, 312186u, 312187u, 312188u, 312189u, 312190u, 312191u, 312192u }, 
 			// dungeon 5406 (Dungeon/KContents2\TheEvildomWar\Scenario\5406_CentralPark.dgn) basisLv=95 minLv=95
-			5406u => new uint[7] { 500140u, 500141u, 500142u, 500143u, 500144u, 500145u, 500146u },
+			5406u => new uint[7] { 500140u, 500141u, 500142u, 500143u, 500144u, 500145u, 500146u }, 
 			// dungeon 5407 (Dungeon/KContents2\TheEvildomWar\Scenario\5407_AshyGraveyard.dgn) basisLv=95 minLv=95
-			5407u => new uint[5] { 500131u, 500132u, 500133u, 500134u, 500135u },
+			5407u => new uint[5] { 500131u, 500132u, 500133u, 500134u, 500135u }, 
 			// dungeon 5408 (Dungeon/KContents2\TheEvildomWar\Scenario\5408_Academy.dgn) basisLv=95 minLv=95
-			5408u => new uint[5] { 500150u, 500151u, 500152u, 500153u, 500154u },
+			5408u => new uint[5] { 500150u, 500151u, 500152u, 500153u, 500154u }, 
 			// dungeon 5409 (Dungeon/KContents2\TheEvildomWar\Scenario\5409_ChapeloftheOmerta.dgn) basisLv=95 minLv=95
-			5409u => new uint[4] { 500160u, 500161u, 500162u, 500163u },
+			5409u => new uint[4] { 500160u, 500161u, 500162u, 500163u }, 
 			// dungeon 5410 (Dungeon/KContents2\TheEvildomWar\Scenario\5410_theThroneofhelix.dgn) basisLv=95 minLv=95
-			5410u => new uint[5] { 500170u, 500171u, 500172u, 500173u, 500174u },
+			5410u => new uint[5] { 500170u, 500171u, 500172u, 500173u, 500174u }, 
 			// dungeon 5430 (Dungeon/KContents2\TheEvildomWar\Scenario\5430_theThroneofhelix.dgn) basisLv=95 minLv=95
-			5430u => new uint[4] { 500191u, 500192u, 500193u, 500194u },
+			5430u => new uint[4] { 500191u, 500192u, 500193u, 500194u }, 
 			// dungeon 5431 (Dungeon/KContents2\TheEvildomWar\Scenario\5431_ChapeloftheOmerta.dgn) basisLv=95 minLv=95
-			5431u => new uint[4] { 500202u, 500203u, 500204u, 500205u },
+			5431u => new uint[4] { 500202u, 500203u, 500204u, 500205u }, 
 			// dungeon 5432 (Dungeon/KContents2\TheEvildomWar\Scenario\5432_Academy.dgn) basisLv=95 minLv=95
-			5432u => new uint[4] { 500212u, 500213u, 500214u, 500215u },
+			5432u => new uint[4] { 500212u, 500213u, 500214u, 500215u }, 
 			// dungeon 5433 (Dungeon/KContents2\TheEvildomWar\Scenario\5433_SubwayoftheBleed.dgn) basisLv=95 minLv=95
-			5433u => new uint[4] { 500222u, 500223u, 500224u, 500225u },
+			5433u => new uint[4] { 500222u, 500223u, 500224u, 500225u }, 
 			// dungeon 5434 (Dungeon/KContents2\TheEvildomWar\Scenario\5434_ReverseStreet.dgn) basisLv=95 minLv=95
-			5434u => new uint[4] { 500232u, 500233u, 500234u, 500235u },
+			5434u => new uint[4] { 500232u, 500233u, 500234u, 500235u }, 
 			// dungeon 5435 (Dungeon/KContents2\TheEvildomWar\Scenario\5435_Giselles_laboratory.dgn) basisLv=95 minLv=95
-			5435u => new uint[2] { 500242u, 500243u },
+			5435u => new uint[2] { 500242u, 500243u }, 
 			// dungeon 7123 (Dungeon/Cataclysm/FirstAwakening/FirstAwakening.dgn) basisLv=50 minLv=50
-			7123u => new uint[6] { 76440u, 76441u, 76431u, 76432u, 53545u, 53546u },
+			7123u => new uint[6] { 76440u, 76441u, 76431u, 76432u, 53545u, 53546u }, 
 			// dungeon 7144 (Dungeon/Cataclysm/Alflaylah/Underfoot_outskirts.dgn) basisLv=37 minLv=35
-			7144u => new uint[2] { 91472u, 91473u },
+			7144u => new uint[2] { 91472u, 91473u }, 
 			// dungeon 7156 (Dungeon/Cataclysm/Act9/Distortional_dimension.dgn) basisLv=57 minLv=54
-			7156u => new uint[2] { 70184u, 70185u },
+			7156u => new uint[2] { 70184u, 70185u }, 
 			// dungeon 7157 (Dungeon/Cataclysm/Act9/SealForest.dgn) basisLv=57 minLv=54
-			7157u => new uint[7] { 70186u, 70187u, 70188u, 70189u, 70190u, 70191u, 70192u },
+			7157u => new uint[7] { 70186u, 70187u, 70188u, 70189u, 70190u, 70191u, 70192u }, 
 			// dungeon 7158 (Dungeon/Cataclysm/Act9/Old_town_inside.dgn) basisLv=60 minLv=57
-			7158u => new uint[9] { 70312u, 70313u, 70314u, 70315u, 70316u, 70317u, 70318u, 70319u, 70320u },
+			7158u => new uint[9] { 70312u, 70313u, 70314u, 70315u, 70316u, 70317u, 70318u, 70319u, 70320u }, 
 			// dungeon 7160 (Dungeon/Cataclysm/Luke_Normal/7160_inner_castle.dgn) basisLv=90 minLv=86
-			7160u => new uint[9] { 312001u, 312002u, 312003u, 312004u, 312005u, 312006u, 312007u, 312008u, 312009u },
+			7160u => new uint[9] { 312001u, 312002u, 312003u, 312004u, 312005u, 312006u, 312007u, 312008u, 312009u }, 
 			// dungeon 7164 (Dungeon/Act1/MirkWood1.dgn) basisLv=82 minLv=79
-			7164u => new uint[2] { 76129u, 76130u },
+			7164u => new uint[2] { 76129u, 76130u }, 
 			// dungeon 9609 (Dungeon/KContents3\TheEvildomgathering\Stadium_inside.dgn) basisLv=95 minLv=95
-			9609u => new uint[2] { 655500u, 655502u },
+			9609u => new uint[2] { 655500u, 655502u }, 
 			// dungeon 9610 (Dungeon/KContents3\TheEvildomgathering\Stadium_field.dgn) basisLv=95 minLv=95
-			9610u => new uint[2] { 655506u, 655507u },
+			9610u => new uint[2] { 655506u, 655507u }, 
 			// dungeon 100000002 (Dungeon/KContents3/ThePalaceOfGent/ThePalaceOfGent.dgn) basisLv=135 minLv=96
-			100000002u => new uint[11] { 100000030u, 100000029u, 100000031u, 100000038u, 100000040u, 100000035u, 100000036u, 100000037u, 100000041u, 100000043u, 100000042u },
+			100000002u => new uint[11] { 100000030u, 100000029u, 100000031u, 100000038u, 100000040u, 100000035u, 100000036u, 100000037u, 100000041u, 100000043u, 100000042u }, 
 			// dungeon 100000006 (Dungeon/KContents3/Oculus/PilgrimSanctuary.dgn) basisLv=99 minLv=99
-			100000006u => new uint[11] { 292106887u, 292106888u, 292106889u, 292106890u, 292106891u, 292106892u, 292106893u, 292106894u, 292106895u, 292106896u, 292106897u },
+			100000006u => new uint[11] { 292106887u, 292106888u, 292106889u, 292106890u, 292106891u, 292106892u, 292106893u, 292106894u, 292106895u, 292106896u, 292106897u }, 
 			// dungeon 100000156 (Dungeon/KContents3/Oculus/TheAltarOfTruth.dgn) basisLv=99 minLv=99
-			100000156u => new uint[8] { 292106930u, 292106931u, 292106932u, 292106933u, 292106934u, 292106935u, 292106936u, 292106937u },
+			100000156u => new uint[8] { 292106930u, 292106931u, 292106932u, 292106933u, 292106934u, 292106935u, 292106936u, 292106937u }, 
 			// dungeon 100000214 (Dungeon/KContents3/ThePalaceOfGent/ThePalaceOfGent_Challenge.dgn) basisLv=135 minLv=100
-			100000214u => new uint[15] { 100000561u, 100000560u, 100000562u, 100000563u, 100000564u, 100000565u, 100000566u, 100000567u, 100000568u, 100000569u, 100000570u, 100000571u, 100000572u, 100000574u, 100000573u },
+			100000214u => new uint[15] { 100000561u, 100000560u, 100000562u, 100000563u, 100000564u, 100000565u, 100000566u, 100000567u, 100000568u, 100000569u, 100000570u, 100000571u, 100000572u, 100000574u, 100000573u }, 
 			// dungeon 100000325 (Dungeon/KContents3\Siroco_Quest\Room_For_Memory1.dgn) basisLv=100 minLv=100
-			100000325u => new uint[1] { 100001118u },
+			100000325u => new uint[1] { 100001118u }, 
 			// dungeon 100000326 (Dungeon/KContents3\Siroco_Quest\AbyssalSkyTower_Siroco.dgn) basisLv=100 minLv=100
-			100000326u => new uint[6] { 100001120u, 100001122u, 100001123u, 100001124u, 100001125u, 100001127u },
+			100000326u => new uint[6] { 100001120u, 100001122u, 100001123u, 100001124u, 100001125u, 100001127u }, 
 			// dungeon 100000327 (Dungeon/KContents3\Siroco_Quest\UnCoffin.dgn) basisLv=100 minLv=100
-			100000327u => new uint[6] { 100001180u, 100001182u, 100001183u, 100001185u, 100001186u, 100001187u },
+			100000327u => new uint[6] { 100001180u, 100001182u, 100001183u, 100001185u, 100001186u, 100001187u }, 
 			// dungeon 100000328 (Dungeon/KContents3\Siroco_Quest\Coffin.dgn) basisLv=100 minLv=100
-			100000328u => new uint[5] { 100001190u, 100001192u, 100001194u, 100001196u, 100001197u },
+			100000328u => new uint[5] { 100001190u, 100001192u, 100001194u, 100001196u, 100001197u }, 
 			// dungeon 100000329 (Dungeon/KContents3\Siroco_Quest\InCoffin.dgn) basisLv=100 minLv=100
-			100000329u => new uint[2] { 100001200u, 100001202u },
+			100000329u => new uint[2] { 100001200u, 100001202u }, 
 			// dungeon 100000336 (Dungeon/KContents3\Siroco_Quest\AbyssalSkyTower_Siroco_DL.dgn) basisLv=100 minLv=100
-			100000336u => new uint[8] { 100001224u, 100001225u, 100001226u, 100001227u, 100001228u, 100001229u, 100001230u, 100001231u },
+			100000336u => new uint[8] { 100001224u, 100001225u, 100001226u, 100001227u, 100001228u, 100001229u, 100001230u, 100001231u }, 
 			// dungeon 100000337 (Dungeon/KContents3\Siroco_Quest\UnCoffin_DL.dgn) basisLv=100 minLv=100
-			100000337u => new uint[6] { 100001311u, 100001312u, 100001313u, 100001314u, 100001315u, 100001316u },
+			100000337u => new uint[6] { 100001311u, 100001312u, 100001313u, 100001314u, 100001315u, 100001316u }, 
 			// dungeon 100000338 (Dungeon/KContents3\Siroco_Quest\Coffin_DL.dgn) basisLv=100 minLv=100
-			100000338u => new uint[5] { 100001317u, 100001318u, 100001319u, 100001320u, 100001321u },
+			100000338u => new uint[5] { 100001317u, 100001318u, 100001319u, 100001320u, 100001321u }, 
 			// dungeon 100000339 (Dungeon/KContents3\Siroco_Quest\InCoffin_DL.dgn) basisLv=100 minLv=100
-			100000339u => new uint[2] { 100001322u, 100001323u },
+			100000339u => new uint[2] { 100001322u, 100001323u }, 
 			// dungeon 100000491 (Dungeon/KContents3\MtRangeOfExile_Quest\Normal\TheWilderness.dgn) basisLv=100 minLv=100
-			100000491u => new uint[5] { 100001810u, 100001811u, 100001812u, 100001813u, 100001814u },
+			100000491u => new uint[5] { 100001810u, 100001811u, 100001812u, 100001813u, 100001814u }, 
 			// dungeon 100000492 (Dungeon/KContents3\MtRangeOfExile_Quest\Normal\MtRangeOfExile.dgn) basisLv=100 minLv=100
-			100000492u => new uint[4] { 100001800u, 100001801u, 100001802u, 100001803u },
+			100000492u => new uint[4] { 100001800u, 100001801u, 100001802u, 100001803u }, 
 			// dungeon 100000493 (Dungeon/KContents3\MtRangeOfExile_Quest\Normal\NightofChaos.dgn) basisLv=100 minLv=100
-			100000493u => new uint[5] { 100001805u, 100001806u, 100001807u, 100001808u, 100001809u },
+			100000493u => new uint[5] { 100001805u, 100001806u, 100001807u, 100001808u, 100001809u }, 
 			// dungeon 100000494 (Dungeon/KContents3\MtRangeOfExile_Quest\Normal\FortressOfNemesis.dgn) basisLv=100 minLv=100
-			100000494u => new uint[4] { 100001815u, 100001816u, 100001817u, 100001818u },
+			100000494u => new uint[4] { 100001815u, 100001816u, 100001817u, 100001818u }, 
 			// dungeon 100000495 (Dungeon/KContents3\MtRangeOfExile_Quest\Normal\RestingPlaceForExtinction.dgn) basisLv=100 minLv=100
-			100000495u => new uint[2] { 100001819u, 100001820u },
+			100000495u => new uint[2] { 100001819u, 100001820u }, 
 			// dungeon 100000496 (Dungeon/KContents3\MtRangeOfExile_Quest\Normal_DT\TheWilderness_DT.dgn) basisLv=100 minLv=100
-			100000496u => new uint[6] { 100001832u, 100001833u, 100001834u, 100001835u, 100001836u, 100001837u },
+			100000496u => new uint[6] { 100001832u, 100001833u, 100001834u, 100001835u, 100001836u, 100001837u }, 
 			// dungeon 100000497 (Dungeon/KContents3\MtRangeOfExile_Quest\Normal_DT\MtRangeOfExile_DT.dgn) basisLv=100 minLv=100
-			100000497u => new uint[4] { 100001821u, 100001822u, 100001823u, 100001824u },
+			100000497u => new uint[4] { 100001821u, 100001822u, 100001823u, 100001824u }, 
 			// dungeon 100000498 (Dungeon/KContents3\MtRangeOfExile_Quest\Normal_DT\NightofChaos_DT.dgn) basisLv=100 minLv=100
-			100000498u => new uint[7] { 100001825u, 100001826u, 100001827u, 100001828u, 100001829u, 100001830u, 100001831u },
+			100000498u => new uint[7] { 100001825u, 100001826u, 100001827u, 100001828u, 100001829u, 100001830u, 100001831u }, 
 			// dungeon 100000499 (Dungeon/KContents3\MtRangeOfExile_Quest\Normal_DT\FortressOfNemesis_DT.dgn) basisLv=100 minLv=100
-			100000499u => new uint[4] { 100001838u, 100001839u, 100001840u, 100001841u },
+			100000499u => new uint[4] { 100001838u, 100001839u, 100001840u, 100001841u }, 
 			// dungeon 100000500 (Dungeon/KContents3\MtRangeOfExile_Quest\Normal_DT\RestingPlaceForExtinction_DT.dgn) basisLv=100 minLv=100
-			100000500u => new uint[2] { 100001936u, 100001937u },
+			100000500u => new uint[2] { 100001936u, 100001937u }, 
 			// dungeon 100000618 (Dungeon/Scenario\Black_Purgatory_Quest\Normal\NightChaos.dgn) basisLv=100 minLv=100
-			100000618u => new uint[5] { 100002272u, 100002273u, 100002274u, 100002275u, 100002276u },
+			100000618u => new uint[5] { 100002272u, 100002273u, 100002274u, 100002275u, 100002276u }, 
 			// dungeon 100000619 (Dungeon/Scenario\Black_Purgatory_Quest\Normal\OutskirtsRoschest.dgn) basisLv=100 minLv=100
-			100000619u => new uint[8] { 100002280u, 100002281u, 100002282u, 100002283u, 100002284u, 100002285u, 100002286u, 100002287u },
+			100000619u => new uint[8] { 100002280u, 100002281u, 100002282u, 100002283u, 100002284u, 100002285u, 100002286u, 100002287u }, 
 			// dungeon 100000620 (Dungeon/Scenario\Black_Purgatory_Quest\Normal\GraveyardTerror.dgn) basisLv=100 minLv=100
-			100000620u => new uint[8] { 100002288u, 100002289u, 100002290u, 100002291u, 100002292u, 100002293u, 100002294u, 100002295u },
+			100000620u => new uint[8] { 100002288u, 100002289u, 100002290u, 100002291u, 100002292u, 100002293u, 100002294u, 100002295u }, 
 			// dungeon 100000621 (Dungeon/Scenario\Black_Purgatory_Quest\Normal\ParadiseRuin.dgn) basisLv=100 minLv=100
-			100000621u => new uint[8] { 100002296u, 100002297u, 100002298u, 100002299u, 100002300u, 100002301u, 100002302u, 100002303u },
+			100000621u => new uint[8] { 100002296u, 100002297u, 100002298u, 100002299u, 100002300u, 100002301u, 100002302u, 100002303u }, 
 			// dungeon 100000622 (Dungeon/Scenario\Black_Purgatory_Quest\Normal\CradleDespair.dgn) basisLv=100 minLv=100
-			100000622u => new uint[8] { 100002304u, 100002305u, 100002306u, 100002307u, 100002308u, 100002309u, 100002310u, 100002311u },
+			100000622u => new uint[8] { 100002304u, 100002305u, 100002306u, 100002307u, 100002308u, 100002309u, 100002310u, 100002311u }, 
 			// dungeon 100000623 (Dungeon/Scenario\Black_Purgatory_Quest\Normal\ChaosGate.dgn) basisLv=100 minLv=100
-			100000623u => new uint[8] { 100002312u, 100002313u, 100002314u, 100002315u, 100002316u, 100002317u, 100002318u, 100002319u },
+			100000623u => new uint[8] { 100002312u, 100002313u, 100002314u, 100002315u, 100002316u, 100002317u, 100002318u, 100002319u }, 
 			// dungeon 100000624 (Dungeon/Scenario\Black_Purgatory_Quest\Normal_AM\AbandonedRestingPlace_AM.dgn) basisLv=100 minLv=100
-			100000624u => new uint[5] { 100002320u, 100002321u, 100002322u, 100002323u, 100002324u },
+			100000624u => new uint[5] { 100002320u, 100002321u, 100002322u, 100002323u, 100002324u }, 
 			// dungeon 100000625 (Dungeon/Scenario\Black_Purgatory_Quest\Normal_AM\OutskirtsRoschest_AM.dgn) basisLv=100 minLv=100
-			100000625u => new uint[8] { 100002328u, 100002329u, 100002330u, 100002331u, 100002474u, 100002475u, 100002476u, 100002477u },
+			100000625u => new uint[8] { 100002328u, 100002329u, 100002330u, 100002331u, 100002474u, 100002475u, 100002476u, 100002477u }, 
 			// dungeon 100000626 (Dungeon/Scenario\Black_Purgatory_Quest\Normal_AM\ParadiseRuin_AM.dgn) basisLv=100 minLv=100
-			100000626u => new uint[8] { 100002478u, 100002479u, 100002480u, 100002481u, 100002482u, 100002483u, 100002484u, 100002485u },
+			100000626u => new uint[8] { 100002478u, 100002479u, 100002480u, 100002481u, 100002482u, 100002483u, 100002484u, 100002485u }, 
 			// dungeon 100000627 (Dungeon/Scenario\Black_Purgatory_Quest\Normal_AM\GraveyardTerror_AM.dgn) basisLv=100 minLv=100
-			100000627u => new uint[8] { 100002486u, 100002487u, 100002488u, 100002489u, 100002490u, 100002491u, 100002492u, 100002493u },
+			100000627u => new uint[8] { 100002486u, 100002487u, 100002488u, 100002489u, 100002490u, 100002491u, 100002492u, 100002493u }, 
 			// dungeon 100000628 (Dungeon/Scenario\Black_Purgatory_Quest\Normal_AM\CradleDespair_AM.dgn) basisLv=100 minLv=100
-			100000628u => new uint[8] { 100002494u, 100002495u, 100002496u, 100002497u, 100002498u, 100002499u, 100002500u, 100002501u },
+			100000628u => new uint[8] { 100002494u, 100002495u, 100002496u, 100002497u, 100002498u, 100002499u, 100002500u, 100002501u }, 
 			// dungeon 100000629 (Dungeon/Scenario\Black_Purgatory_Quest\Normal_AM\ChaosGate_AM.dgn) basisLv=100 minLv=100
-			100000629u => new uint[8] { 100002502u, 100002503u, 100002504u, 100002505u, 100002506u, 100002507u, 100002508u, 100002509u },
+			100000629u => new uint[8] { 100002502u, 100002503u, 100002504u, 100002505u, 100002506u, 100002507u, 100002508u, 100002509u }, 
 			// dungeon 100002474 (Contents/2021/Ozma_Raid/Dungeon/Quest/100002474_InsideDoorOfChaos/100002474_InsideDoorOfChaos.dgn) basisLv=100 minLv=100
-			100002474u => new uint[5] { 100003274u, 100003275u, 100003276u, 100003277u, 100003278u },
+			100002474u => new uint[5] { 100003274u, 100003275u, 100003276u, 100003277u, 100003278u }, 
 			// dungeon 100002475 (Contents/2021/Ozma_Raid/Dungeon/Quest/100002475_GraveOfRest/100002475_GraveOfRest.dgn) basisLv=100 minLv=100
-			100002475u => new uint[5] { 100003279u, 100003280u, 100003281u, 100003282u, 100003283u },
+			100002475u => new uint[5] { 100003279u, 100003280u, 100003281u, 100003282u, 100003283u }, 
 			// dungeon 100002476 (Contents/2021/Ozma_Raid/Dungeon/Quest/100002476_GraveOfRest/100002476_GraveOfRest.dgn) basisLv=100 minLv=100
-			100002476u => new uint[6] { 100003284u, 100003285u, 100003286u, 100003287u, 100003288u, 100003289u },
+			100002476u => new uint[6] { 100003284u, 100003285u, 100003286u, 100003287u, 100003288u, 100003289u }, 
 			// dungeon 100002477 (Contents/2021/Ozma_Raid/Dungeon/Quest/100002477_Elinos/100002477_Elinos.dgn) basisLv=100 minLv=100
-			100002477u => new uint[5] { 100003290u, 100003294u, 100003293u, 100003292u, 100003291u },
+			100002477u => new uint[5] { 100003290u, 100003294u, 100003293u, 100003292u, 100003291u }, 
 			// dungeon 100002478 (Contents/2021/Ozma_Raid/Dungeon/Quest/100002478_Grauben/100002478_Grauben.dgn) basisLv=100 minLv=100
-			100002478u => new uint[5] { 100003295u, 100003296u, 100003297u, 100003298u, 100003299u },
+			100002478u => new uint[5] { 100003295u, 100003296u, 100003297u, 100003298u, 100003299u }, 
 			// dungeon 100002479 (Contents/2021/Ozma_Raid/Dungeon/Quest/100002479_Ellerinon/100002479_Ellerinon.dgn) basisLv=100 minLv=100
-			100002479u => new uint[2] { 100003300u, 100003301u },
+			100002479u => new uint[2] { 100003300u, 100003301u }, 
 			// dungeon 100002480 (Contents/2021/Ozma_Raid/Dungeon/Quest/100002480_Ellerinon/100002480_Ellerinon.dgn) basisLv=100 minLv=100
-			100002480u => new uint[5] { 100003302u, 100003303u, 100003304u, 100003305u, 100003306u },
+			100002480u => new uint[5] { 100003302u, 100003303u, 100003304u, 100003305u, 100003306u }, 
 			// dungeon 100002481 (Contents/2021/Ozma_Raid/Dungeon/Quest/100002481_ThroneOfChaos/100002481_ThroneOfChaos.dgn) basisLv=100 minLv=100
-			100002481u => new uint[2] { 100003307u, 100003308u },
+			100002481u => new uint[2] { 100003307u, 100003308u }, 
 			// dungeon 100002482 (Contents/2021/Ozma_Raid/Dungeon/Quest/100002482_InsideDoorOfChaos/100002482_InsideDoorOfChaos.dgn) basisLv=100 minLv=100
-			100002482u => new uint[6] { 100003313u, 100003309u, 100003310u, 100003311u, 100003312u, 100003347u },
+			100002482u => new uint[6] { 100003313u, 100003309u, 100003310u, 100003311u, 100003312u, 100003347u }, 
 			// dungeon 100002483 (Contents/2021/Ozma_Raid/Dungeon/Quest/100002483_Serha/100002483_Serha.dgn) basisLv=100 minLv=100
-			100002483u => new uint[5] { 100003314u, 100003315u, 100003316u, 100003317u, 100003318u },
+			100002483u => new uint[5] { 100003314u, 100003315u, 100003316u, 100003317u, 100003318u }, 
 			// dungeon 100002484 (Contents/2021/Ozma_Raid/Dungeon/Quest/100002484_Aventus/100002484_Aventus.dgn) basisLv=100 minLv=100
-			100002484u => new uint[6] { 100003319u, 100003320u, 100003321u, 100003322u, 100003323u, 100003348u },
+			100002484u => new uint[6] { 100003319u, 100003320u, 100003321u, 100003322u, 100003323u, 100003348u }, 
 			// dungeon 100002485 (Contents/2021/Ozma_Raid/Dungeon/Quest/100002485_Aventus/100002485_Aventus.dgn) basisLv=100 minLv=100
-			100002485u => new uint[6] { 100003324u, 100003325u, 100003326u, 100003327u, 100003328u, 100003329u },
+			100002485u => new uint[6] { 100003324u, 100003325u, 100003326u, 100003327u, 100003328u, 100003329u }, 
 			// dungeon 100002486 (Contents/2021/Ozma_Raid/Dungeon/Quest/100002486_Eltfell/100002486_Eltfell.dgn) basisLv=100 minLv=100
-			100002486u => new uint[5] { 100003330u, 100003331u, 100003332u, 100003333u, 100003334u },
+			100002486u => new uint[5] { 100003330u, 100003331u, 100003332u, 100003333u, 100003334u }, 
 			// dungeon 100002487 (Contents/2021/Ozma_Raid/Dungeon/Quest/100002487_Grauben/100002487_Grauben.dgn) basisLv=100 minLv=100
-			100002487u => new uint[5] { 100003335u, 100003336u, 100003337u, 100003338u, 100003339u },
+			100002487u => new uint[5] { 100003335u, 100003336u, 100003337u, 100003338u, 100003339u }, 
 			// dungeon 100002488 (Contents/2021/Ozma_Raid/Dungeon/Quest/100002488_Armis/100002488_Armis.dgn) basisLv=100 minLv=100
-			100002488u => new uint[5] { 100003340u, 100003341u, 100003342u, 100003343u, 100003344u },
+			100002488u => new uint[5] { 100003340u, 100003341u, 100003342u, 100003343u, 100003344u }, 
 			// dungeon 100002489 (Contents/2021/Ozma_Raid/Dungeon/Quest/100002489_InsideDoorOfChaos/100002489_InsideDoorOfChaos.dgn) basisLv=100 minLv=100
-			100002489u => new uint[2] { 100003345u, 100003346u },
+			100002489u => new uint[2] { 100003345u, 100003346u }, 
 			// dungeon 291100268 (Dungeon/Harlem/BorderTown/BorderTown.dgn) basisLv=93 minLv=90
-			291100268u => new uint[13] { 292103105u, 292103106u, 292103107u, 292103108u, 292103109u, 292103110u, 292103111u, 292103112u, 292104854u, 292104855u, 292104856u, 292104857u, 292104858u },
+			291100268u => new uint[13] { 292103105u, 292103106u, 292103107u, 292103108u, 292103109u, 292103110u, 292103111u, 292103112u, 292104854u, 292104855u, 292104856u, 292104857u, 292104858u }, 
 			// dungeon 291100293 (Dungeon/Harlem/TotalEclipse/TotalEclipse.dgn) basisLv=93 minLv=90
-			291100293u => new uint[13] { 292104886u, 292104887u, 292104890u, 292104893u, 292104896u, 292104888u, 292104891u, 292104894u, 292104897u, 292104889u, 292104892u, 292104895u, 292104898u },
+			291100293u => new uint[13] { 292104886u, 292104887u, 292104890u, 292104893u, 292104896u, 292104888u, 292104891u, 292104894u, 292104897u, 292104889u, 292104892u, 292104895u, 292104898u }, 
 			// dungeon 291100308 (Dungeon/Harlem/DarkCity/DarkCity.dgn) basisLv=94 minLv=91
-			291100308u => new uint[12] { 300008u, 300009u, 300010u, 300011u, 300012u, 300013u, 300014u, 300015u, 300016u, 300017u, 300018u, 300019u },
+			291100308u => new uint[12] { 300008u, 300009u, 300010u, 300011u, 300012u, 300013u, 300014u, 300015u, 300016u, 300017u, 300018u, 300019u }, 
 			// dungeon 291100309 (Dungeon/Harlem/District9/District9.dgn) basisLv=94 minLv=91
-			291100309u => new uint[12] { 300200u, 300201u, 300202u, 300203u, 300204u, 300205u, 300206u, 300207u, 300208u, 300209u, 300210u, 300211u },
+			291100309u => new uint[12] { 300200u, 300201u, 300202u, 300203u, 300204u, 300205u, 300206u, 300207u, 300208u, 300209u, 300210u, 300211u }, 
 			// dungeon 291100317 (Dungeon/Harlem/CasinoRoyale/CasinoRoyale.dgn) basisLv=95 minLv=91
-			291100317u => new uint[12] { 292105276u, 292104861u, 292104862u, 292105279u, 292105280u, 292104863u, 292105497u, 292104864u, 292104865u, 292104866u, 292105278u, 292105277u },
+			291100317u => new uint[12] { 292105276u, 292104861u, 292104862u, 292105279u, 292105280u, 292104863u, 292105497u, 292104864u, 292104865u, 292104866u, 292105278u, 292105277u }, 
 			// dungeon 291100318 (Dungeon/Harlem/WasteLand/Wasteland.dgn) basisLv=93 minLv=90
-			291100318u => new uint[3] { 292104867u, 292104868u, 292104869u },
+			291100318u => new uint[3] { 292104867u, 292104868u, 292104869u }, 
 			// dungeon 291100319 (Dungeon/Harlem/FightClub/FightClub.dgn) basisLv=95 minLv=91
-			291100319u => new uint[7] { 292104880u, 292104881u, 292104882u, 292104883u, 292104884u, 292105320u, 292104885u },
+			291100319u => new uint[7] { 292104880u, 292104881u, 292104882u, 292104883u, 292104884u, 292105320u, 292104885u }, 
 			// dungeon 291100321 (Dungeon/Legend/Tayberrs/Tayberrs_quest.dgn) basisLv=95 minLv=92
-			291100321u => new uint[4] { 292104949u, 292104950u, 292104951u, 292104952u },
+			291100321u => new uint[4] { 292104949u, 292104950u, 292104951u, 292104952u }, 
 			// dungeon 291100331 (Dungeon/Harlem/ForestEdge/ForestEdge.dgn) basisLv=93 minLv=90
-			291100331u => new uint[9] { 292105119u, 292105123u, 292105124u, 292105125u, 292105120u, 292105121u, 292105122u, 292105126u, 292105221u },
+			291100331u => new uint[9] { 292105119u, 292105123u, 292105124u, 292105125u, 292105120u, 292105121u, 292105122u, 292105126u, 292105221u }, 
 			// dungeon 291100332 (Dungeon/Harlem/FallenForest/FallenForest.dgn) basisLv=93 minLv=90
-			291100332u => new uint[10] { 292105224u, 292105225u, 292105230u, 292105234u, 292105226u, 292105228u, 292105231u, 292105233u, 292105229u, 292105232u },
+			291100332u => new uint[10] { 292105224u, 292105225u, 292105230u, 292105234u, 292105226u, 292105228u, 292105231u, 292105233u, 292105229u, 292105232u }, 
 			// dungeon 291100371 (Dungeon/Prey/AshyGraveyard/AshyGraveyard.dgn) basisLv=95 minLv=92
-			291100371u => new uint[5] { 292106048u, 292106049u, 292106050u, 292106051u, 292106052u },
+			291100371u => new uint[5] { 292106048u, 292106049u, 292106050u, 292106051u, 292106052u }, 
 			// dungeon 291100373 (Dungeon/Prey/NightsSkyscraper/NightsSkyscraper.dgn) basisLv=95 minLv=92
-			291100373u => new uint[5] { 292106186u, 292106187u, 292106188u, 292106189u, 292106190u },
+			291100373u => new uint[5] { 292106186u, 292106187u, 292106188u, 292106189u, 292106190u }, 
 			// dungeon 291100374 (Dungeon/Prey/CenterofNightsSkyscraper/CenterofNightsSkyscraper.dgn) basisLv=95 minLv=92
-			291100374u => new uint[5] { 292106191u, 292106192u, 292106193u, 292106194u, 292106195u },
+			291100374u => new uint[5] { 292106191u, 292106192u, 292106193u, 292106194u, 292106195u }, 
 			// dungeon 291100420 (Dungeon/KContents3/GentRevolt3/GentRevolt3.dgn) basisLv=95 minLv=95
-			291100420u => new uint[5] { 292106353u, 292106354u, 292106355u, 292106356u, 292106550u },
+			291100420u => new uint[5] { 292106353u, 292106354u, 292106355u, 292106356u, 292106550u }, 
 			// dungeon 291100421 (Dungeon/KContents3/GentRevolt4/PalaceInside.dgn) basisLv=95 minLv=95
-			291100421u => new uint[8] { 292106551u, 292106558u, 292106556u, 292106557u, 292106555u, 292106554u, 292106553u, 292106552u },
+			291100421u => new uint[8] { 292106551u, 292106558u, 292106556u, 292106557u, 292106555u, 292106554u, 292106553u, 292106552u }, 
 			// dungeon 291100422 (Dungeon/KContents3/GentRevolt4/WestpieceHeadquarters.dgn) basisLv=95 minLv=95
-			291100422u => new uint[10] { 292106615u, 292106623u, 292106624u, 292106619u, 292106620u, 292106621u, 292106622u, 292106616u, 292106617u, 292106618u },
+			291100422u => new uint[10] { 292106615u, 292106623u, 292106624u, 292106619u, 292106620u, 292106621u, 292106622u, 292106616u, 292106617u, 292106618u }, 
 			// dungeon 291100423 (Dungeon/KContents3/GentRevolt4/GentRecapture.dgn) basisLv=95 minLv=95
-			291100423u => new uint[11] { 292106570u, 292106572u, 292106571u, 292106575u, 292106574u, 292106573u, 292106579u, 292106578u, 292106577u, 292106576u, 292106580u },
+			291100423u => new uint[11] { 292106570u, 292106572u, 292106571u, 292106575u, 292106574u, 292106573u, 292106579u, 292106578u, 292106577u, 292106576u, 292106580u }, 
 			// dungeon 291100424 (Dungeon/KContents3/GentRevolt4/DeepValley.dgn) basisLv=95 minLv=95
-			291100424u => new uint[13] { 292106667u, 292106676u, 292106675u, 292106670u, 292106669u, 292106679u, 292106678u, 292106677u, 292106674u, 292106671u, 292106668u, 292106673u, 292106672u },
+			291100424u => new uint[13] { 292106667u, 292106676u, 292106675u, 292106670u, 292106669u, 292106679u, 292106678u, 292106677u, 292106674u, 292106671u, 292106668u, 292106673u, 292106672u }, 
 			// dungeon 291100425 (Dungeon/KContents3/GentRevolt4/Hyangwonjeong.dgn) basisLv=95 minLv=95
-			291100425u => new uint[9] { 292106606u, 292106613u, 292106612u, 292106611u, 292106610u, 292106609u, 292106608u, 292106607u, 292106614u },
+			291100425u => new uint[9] { 292106606u, 292106613u, 292106612u, 292106611u, 292106610u, 292106609u, 292106608u, 292106607u, 292106614u }, 
 			// dungeon 291100426 (Dungeon/KContents3/BlackChurch/LandofMemory.dgn) basisLv=97 minLv=97
-			291100426u => new uint[12] { 292106680u, 292106681u, 292106682u, 292106683u, 292106684u, 292106685u, 292106686u, 292106687u, 292106688u, 292106689u, 292106690u, 292106691u },
+			291100426u => new uint[12] { 292106680u, 292106681u, 292106682u, 292106683u, 292106684u, 292106685u, 292106686u, 292106687u, 292106688u, 292106689u, 292106690u, 292106691u }, 
 			// dungeon 291100427 (Dungeon/KContents3/BlackChurch/BottomlessMine.dgn) basisLv=97 minLv=97
-			291100427u => new uint[10] { 292106714u, 292106715u, 292106716u, 292106717u, 292106722u, 292106718u, 292106721u, 292106719u, 292106720u, 292106723u },
+			291100427u => new uint[10] { 292106714u, 292106715u, 292106716u, 292106717u, 292106722u, 292106718u, 292106721u, 292106719u, 292106720u, 292106723u }, 
 			// dungeon 291100428 (Dungeon/KContents3/BlackChurch/BasementofPain.dgn) basisLv=97 minLv=97
-			291100428u => new uint[11] { 292106744u, 292106745u, 292106746u, 292106747u, 292106748u, 292106749u, 292106750u, 292106751u, 292106752u, 292106753u, 292106754u },
+			291100428u => new uint[11] { 292106744u, 292106745u, 292106746u, 292106747u, 292106748u, 292106749u, 292106750u, 292106751u, 292106752u, 292106753u, 292106754u }, 
 			// dungeon 291100429 (Dungeon/KContents3/BlackChurch/BlackShrine.dgn) basisLv=97 minLv=97
-			291100429u => new uint[11] { 292106777u, 292106778u, 292106779u, 292106780u, 292106781u, 100000489u, 292106783u, 292106784u, 292106785u, 292106786u, 292106787u },
+			291100429u => new uint[11] { 292106777u, 292106778u, 292106779u, 292106780u, 292106781u, 100000489u, 292106783u, 292106784u, 292106785u, 292106786u, 292106787u }, 
 			// dungeon 291100430 (Dungeon/KContents3/BlackChurch/CrumblingTemple.dgn) basisLv=97 minLv=97
-			291100430u => new uint[13] { 292106798u, 292106810u, 292106809u, 292106808u, 292106807u, 292106806u, 292106805u, 292106804u, 292106803u, 292106802u, 292106801u, 292106800u, 292106799u },
+			291100430u => new uint[13] { 292106798u, 292106810u, 292106809u, 292106808u, 292106807u, 292106806u, 292106805u, 292106804u, 292106803u, 292106802u, 292106801u, 292106800u, 292106799u }, 
 			// dungeon 291100431 (Dungeon/KContents3/Oculus/DeepGranflores.dgn) basisLv=99 minLv=99
-			291100431u => new uint[10] { 292106811u, 292106812u, 292106813u, 292106814u, 292106815u, 292106816u, 292106817u, 292106818u, 292106819u, 292106820u },
+			291100431u => new uint[10] { 292106811u, 292106812u, 292106813u, 292106814u, 292106815u, 292106816u, 292106817u, 292106818u, 292106819u, 292106820u }, 
 			// dungeon 291100432 (Dungeon/KContents3/Oculus/CaveEntrance.dgn) basisLv=99 minLv=99
-			291100432u => new uint[10] { 292106821u, 292106822u, 292106823u, 292106824u, 292106825u, 292106826u, 292106827u, 292106828u, 292106829u, 292106830u },
+			291100432u => new uint[10] { 292106821u, 292106822u, 292106823u, 292106824u, 292106825u, 292106826u, 292106827u, 292106828u, 292106829u, 292106830u }, 
 			// dungeon 291100433 (Dungeon/KContents3/Oculus/AbyssalSkyCastle.dgn) basisLv=99 minLv=99
-			291100433u => new uint[10] { 292106842u, 292106843u, 292106844u, 292106845u, 292106846u, 292106847u, 292106848u, 292106849u, 292106850u, 292106851u },
+			291100433u => new uint[10] { 292106842u, 292106843u, 292106844u, 292106845u, 292106846u, 292106847u, 292106848u, 292106849u, 292106850u, 292106851u }, 
 			// dungeon 291100434 (Dungeon/KContents3/Oculus/TheOculus.dgn) basisLv=99 minLv=99
-			291100434u => new uint[11] { 292106852u, 292106853u, 292106854u, 292106855u, 292106856u, 292106857u, 292106858u, 292106859u, 292106860u, 292106861u, 292106862u },
-			53u => new uint[15] { 16408u, 16400u, 16402u, 16403u, 16404u, 16405u, 16406u, 16407u, 16410u, 16411u, 16412u, 16413u, 16414u, 16415u, 16409u },
-			_ => Array.Empty<uint>(),
+			291100434u => new uint[11] { 292106852u, 292106853u, 292106854u, 292106855u, 292106856u, 292106857u, 292106858u, 292106859u, 292106860u, 292106861u, 292106862u }, 
+			53u => new uint[15] { 16408u, 16400u, 16402u, 16403u, 16404u, 16405u, 16406u, 16407u, 16410u, 16411u, 16412u, 16413u, 16414u, 16415u, 16409u }, 
+			_ => Array.Empty<uint>(), 
 		};
 	}
 
 	// DIAG fix-boss-clear: a room is a boss room if any monster has WireType 3.
 	public static bool IsBossRoom(uint mapId)
 	{
-
+        
 		if (!StartMapRooms.TryGetValue(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
 		{
 			return false;

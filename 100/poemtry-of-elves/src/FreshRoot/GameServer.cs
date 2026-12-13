@@ -2150,7 +2150,11 @@ public sealed partial class GameServer
 				await SendAsync(stream, s, 1, 5, Packets.Fail(20), "fail-create-short");
 				break;
 			}
-			byte slot511 = body[0];
+			int job = body[0];
+            if(job > 15) { await SendAsync(stream,s,1,5,Packets.Fail(20),"fail-create-job"); break; }
+            var occupied = _store.ListCharacters(s.Account).Select(c=>c.Slot).ToHashSet();
+            int slot511 = Enumerable.Range(0, Math.Clamp(_cfg.MaxCharacters, 0, 32)).FirstOrDefault(i=>!occupied.Contains(i), -1);
+            if(slot511 < 0) { await SendAsync(stream,s,1,5,Packets.Fail(20),"fail-create-full"); break; }
 			int off10 = 1;
 			int num43 = (int)Wire.ReadU32(body, ref off10);
 			if (num43 < 0 || num43 > body.Length - off10 - 4)
@@ -2160,13 +2164,14 @@ public sealed partial class GameServer
 			}
 			string name2 = Encoding.GetEncoding(54936).GetString(body, off10, num43);
 			off10 += num43;
-			int job = (int)Wire.ReadU32(body, ref off10);
+			// The first byte is job. The U32 after name belongs to the creation options, not job.
 			byte grow;
             try { grow=CharStore.ReadCreationBranch(body.AsSpan(off10)); }
             catch(InvalidDataException){
                 _log.Write($"DIAG character-create-options job={job} options={Convert.ToHexString(body.AsSpan(off10))}");
                 await SendAsync(stream,s,1,5,Packets.Fail(20),"create-options-unsupported");break;
             }
+            _log.Write($"DIAG character-create-decoded job={job} grow={grow} slot={slot511} payload={Convert.ToHexString(body)}");
             CharRow charRow2 = _store.CreateCharacter(s.Account, name2, job, slot511,grow);
 			if ((object)charRow2 == null)
 			{
@@ -2447,10 +2452,10 @@ public sealed partial class GameServer
 			}
 			int num52 = num45 switch
 			{
-				101098u => 0,
-				102046u => 1,
-				102531u => 2,
-				_ => -1,
+				101098u => 0, 
+				102046u => 1, 
+				102531u => 2, 
+				_ => -1, 
 			};
 			bool isExpansion64 = num52 >= 0 && (object)s.Selected != null;
 			if (isExpansion64 && num44 != 1)
@@ -2469,23 +2474,23 @@ public sealed partial class GameServer
 			}
 			int num53 = num45 switch
 			{
-				100063u => 0,
-				100064u => 1,
-				100065u => 2,
-				100066u => 3,
-				100067u => 4,
-				100068u => 5,
-				100069u => 6,
-				101062u => 7,
-				101063u => 8,
-				103662u => 9,
-				103663u => 10,
-				103664u => 11,
-				104889u => 12,
-				104890u => 13,
-				104891u => 14,
-				104892u => 15,
-				_ => -1,
+				100063u => 0, 
+				100064u => 1, 
+				100065u => 2, 
+				100066u => 3, 
+				100067u => 4, 
+				100068u => 5, 
+				100069u => 6, 
+				101062u => 7, 
+				101063u => 8, 
+				103662u => 9, 
+				103663u => 10, 
+				103664u => 11, 
+				104889u => 12, 
+				104890u => 13, 
+				104891u => 14, 
+				104892u => 15, 
+				_ => -1, 
 			};
 			bool isCargo64 = num53 >= 0 && (object)s.Selected != null;
 			if (isCargo64 && num44 != 1)
@@ -2758,6 +2763,7 @@ public sealed partial class GameServer
             if(FactionQuests.Handles((uint)num37))s.Selected=_store.ResetFactionChoice(s.Selected,(uint)num37)??s.Selected;
             bool value5 = s.AcceptedQuests.Remove((uint)num37);
 			if(CharStore.WisdomQuest((uint)num37))s.Selected=_store.SetWisdomReady(s.Selected,(uint)num37,false)??s.Selected;
+			if(EpicQuests.IsHunt((uint)num37))s.Selected=_store.ResetEpicHunt(s.Selected,(uint)num37)??s.Selected;
 			if (num37 == SirocoStory.Quest) s.Selected=_store.SetSirocoStoryReady(s.Selected,false)??s.Selected;
 			if (num37 == 5154) s.Selected = _store.MarkGhostHunt(s.Account,s.Selected.Id,false) ?? s.Selected;
 			PersistAcceptedQuests(s);
@@ -2773,24 +2779,25 @@ public sealed partial class GameServer
 			if (body.Length is not (6 or 7) || body[0] != 33 || body[1] != 0) break;
 			ushort quest = BitConverter.ToUInt16(body,2);
             s.InteractionTraceCounts.TryGetValue(33,out int questTrace);if(questTrace<12){s.InteractionTraceCounts[33]=questTrace+1;_log.Write($"DIAG quest-trigger quest={quest} port={s.GamePort} xy={s.X},{s.Y} body={Convert.ToHexString(body)}");}
-                        if(quest==12122){
-              var ready=s.Authed&&s.Selected!=null&&s.Account==s.Selected.AccountId&&s.Phase=="Town"&&s.AcceptedQuests.Contains(quest)?_store.SetWisdomReady(s.Selected,quest,true):null;
-              if(ready==null){await SendAsync(stream,s,1,33,Packets.Fail(7),"airship-quest-rejected33");break;}
-              ApplyTicketRow(s,ready);var ack=new List<byte>{1};Wire.PutU16(ack,quest);Wire.PutU32(ack,0);await SendAsync(stream,s,1,33,ack.ToArray(),"airship-quest33");await SendAsync(stream,s,0,561,Packets.ActiveQuestList(s.AcceptedQuests,ready),"airship-quest561");break;
+                        if(quest==12122||EpicQuests.IsSimpleTrigger(quest)){
+              var ready=s.Authed&&s.Selected!=null&&s.Account==s.Selected.AccountId&&s.AcceptedQuests.Contains(quest)?_store.SetWisdomReady(s.Selected,quest,true):null;
+              if(ready==null){await SendAsync(stream,s,1,33,Packets.Fail(7),"epic-simple-rejected33");break;}
+              ApplyTicketRow(s,ready);var ack=new List<byte>{1};Wire.PutU16(ack,quest);Wire.PutU32(ack,0);await SendAsync(stream,s,1,33,ack.ToArray(),"epic-simple33");await SendAsync(stream,s,0,561,Packets.ActiveQuestList(s.AcceptedQuests,ready),"epic-simple561");break;
             }
                         if(quest==12196){
               var ready=s.Authed&&s.Selected!=null&&s.Account==s.Selected.AccountId&&s.Phase=="Town"&&s.Town==76&&s.Area==0&&s.AcceptedQuests.Contains(quest)&&body[^1]==0?_store.SetWisdomReady(s.Selected,quest,true):null;
               if(ready==null){await SendAsync(stream,s,1,33,Packets.Fail(7),"bilar-ui-rejected33");break;}
               ApplyTicketRow(s,ready);var ack=new List<byte>{1};Wire.PutU16(ack,quest);Wire.PutU32(ack,0);await SendAsync(stream,s,1,33,ack.ToArray(),"bilar-ui33");await SendAsync(stream,s,0,561,Packets.ActiveQuestList(s.AcceptedQuests,ready),"bilar-ui561");break;
             }
-            if(quest is 12302 or 12312 or 12314||SirocoQuestChain.ExileRange(quest)!=null){await HandleSirocoRangeAsync(stream,s,quest,body);break;}
+            if(quest is 12302 or 12312 or 12314||SirocoQuestChain.ExileRange(quest)!=null||EpicQuests.IsNpcRange(quest)){await HandleSirocoRangeAsync(stream,s,quest,body);break;}
             if(quest==12177){await HandleWisdomRangeAsync(stream,s,body);break;}
             if(quest==CharStore.EnlightenmentQuest){await HandleEnlightenmentNpcAsync(stream,s,body);break;}
             if(AwakeningDialogue.Handles(quest)){await HandleRoyDialogueAsync(stream,s,quest,body);break;}
             if(NpcQuests.Handles(quest)){await HandleQuestNpcAsync(stream,s,quest,body);break;}
-			if (s.Selected == null || !s.AcceptedQuests.Contains(quest) || !(CharStore.WisdomReady(s.Selected,quest) || quest == 5154 && CharStore.GhostHuntReady(s.Selected) || quest==SirocoStory.Quest&&CharStore.SirocoStoryReady(s.Selected) || QuestCollectionDrops.Handles(quest)))
+			if (s.Selected == null || !s.AcceptedQuests.Contains(quest) || !(CharStore.WisdomReady(s.Selected,quest) || quest == 5154 && CharStore.GhostHuntReady(s.Selected) || quest==SirocoStory.Quest&&CharStore.SirocoStoryReady(s.Selected) || QuestCollectionDrops.Handles(quest) || EpicQuests.IsHunt(quest) || (EpicQuests.IsQuestClear(quest) && EpicQuests.QuestClearReady(s.Selected,quest))))
 			{ await SendAsync(stream,s,1,33,Packets.Fail(7),"quest-trigger33-unproven"); break; }
-			var response=new List<byte>{1};Wire.PutU16(response,quest);Wire.PutU32(response,QuestCollectionDrops.Handles(quest)?QuestCollectionDrops.Remaining(s.Selected,quest):0u);
+			uint rem33 = QuestCollectionDrops.Handles(quest) ? QuestCollectionDrops.Remaining(s.Selected,quest) : EpicQuests.IsHunt(quest) ? EpicQuests.HuntRemaining(s.Selected,quest) : 0u;
+			var response=new List<byte>{1};Wire.PutU16(response,quest);Wire.PutU32(response,rem33);
 			await SendAsync(stream,s,1,33,response.ToArray(),"hunt-quest-trigger33");
 			break;
 		}
@@ -2801,8 +2808,6 @@ public sealed partial class GameServer
             if(item4==CharStore.EnlightenmentQuest){await FinishEnlightenmentScrollAsync(stream,s,body);break;}
             if(AwakeningDialogue.Handles(item4)){await FinishRoyDialogueAsync(stream,s,item4,body);break;}
             if(NpcQuests.Handles(item4)){await FinishQuestNpcAsync(stream,s,item4);break;}
-            if(CharStore.WisdomQuest(item4)){await FinishWisdomAsync(stream,s,item4);break;}
-            if(item4==SirocoStory.Quest){await FinishSirocoStoryQuestAsync(stream,s);break;}
             if(QuestCollectionDrops.Handles(item4)) {
                 var finish=_store.FinishQuestCollection(s.Selected,item4);
                 if(finish.Row==null) {await SendAsync(stream,s,1,34,Packets.Fail(7),"collection-finish34-rejected");break;}
@@ -2815,6 +2820,21 @@ public sealed partial class GameServer
                 await SendAsync(stream,s,0,21,Packets.QuestList(s.Selected.Level,QuestCatalog.Available(s.Selected)),"collection-next21");
                 break;
             }
+            if(EpicQuests.IsHunt(item4)) {
+                var hrow=s.Selected!=null&&s.Account==s.Selected.AccountId?_store.FinishEpicHunt(s.Selected,item4):null;
+                if(hrow==null){await SendAsync(stream,s,1,34,Packets.Fail(7),"epic-hunt-finish34-rejected");break;}
+                ApplyTicketRow(s,hrow);s.AcceptedQuests.Remove(item4);
+                var ack=new List<byte>{1};Wire.PutU16(ack,item4);ack.Add(0);Wire.PutU32(ack,0);ack.AddRange(new byte[3]);
+                await SendAsync(stream,s,1,34,ack.ToArray(),"epic-hunt-finish34");
+                await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"epic-hunt-finish561");
+                await SendAsync(stream,s,0,342,QuestCatalog.Completed(s.Selected),"epic-hunt-finish342",compressed:true);
+                await SendAsync(stream,s,0,21,Packets.QuestList(s.Selected.Level,QuestCatalog.Available(s.Selected)),"epic-hunt-next21");
+                break;
+            }
+            if(EpicQuests.IsQuestClear(item4)) {
+                if(s.Selected==null||!s.AcceptedQuests.Contains(item4)||!EpicQuests.QuestClearReady(s.Selected,item4)){await SendAsync(stream,s,1,34,Packets.Fail(7),"epic-qclear-finish34-rejected");break;}
+            } else if(CharStore.WisdomQuest(item4)){await FinishWisdomAsync(stream,s,item4);break;}
+            if(item4==SirocoStory.Quest){await FinishSirocoStoryQuestAsync(stream,s);break;}
 
 			if (item4 == 5154 && (s.Selected == null || !s.AcceptedQuests.Contains(5154) || !CharStore.GhostHuntReady(s.Selected)))
 			{ await SendAsync(stream,s,1,34,Packets.Fail(7),"hunt-quest-finish34-unproven"); break; }
@@ -2996,7 +3016,7 @@ public sealed partial class GameServer
 			s.DungeonId = Wire.ReadU32(body, ref off4);
             if(s.DungeonId==AwakeningTrial.Dungeon&&(!AwakeningDialogue.Eligible(s.Selected,6422)||s.DungeonDifficulty!=0||s.Account!=s.Selected.AccountId)){await SendAsync(stream,s,1,16,new byte[]{0,4,0,0},"awakening-trial-entry-rejected16");break;}
 
-
+            
             uint requestedDungeon=s.DungeonId;
             s.DungeonId=EnlightenmentScene.Destination(s.Selected,requestedDungeon);
             // 流放者山脉: 必须先 op1816 建战役 (SpecialRunKind==7), 再按解锁链选图.
@@ -3162,6 +3182,12 @@ public sealed partial class GameServer
             if(s.PlayerDead)await SendAsync(stream,s,0,32,PlayerLife32(s),"finish-preserve-dead32");
             if(s.SpecialRunKind is 5 or 6)await SendSpecialRunningAsync(stream,s);
             if(s.SpecialRunKind==6&&s.Oculus!=null){s.OculusGridReplayMap=s.MapId;s.OculusGridReplayDue=DateTimeOffset.UtcNow.AddSeconds(1);}
+            if(!s.SettlementStarted&&s.SirocoChainQuest!=0&&SirocoQuestChain.ForQuest(s.SirocoChainQuest) is { Target: > 0 } zl&&zl.Target==s.MapId&&Packets.RoomMonsterCount(s.MapId)==0&&s.Selected!=null&&s.Account==s.Selected.AccountId&&s.AcceptedQuests.Contains(s.SirocoChainQuest)){
+                var zready=_store.SetWisdomReady(s.Selected,s.SirocoChainQuest,true);
+                if(zready!=null){ApplyTicketRow(s,zready);await SendAsync(stream,s,0,561,Packets.ActiveQuestList(s.AcceptedQuests,zready),"zero-enemy-clear561");}
+                s.SettlementStarted=true;
+                await SendAsync(stream,s,0,31,new byte[1],"zero-enemy-clear31");
+            }
 			break;
 		}
 		case 40:
@@ -3239,6 +3265,11 @@ public sealed partial class GameServer
                     s.Selected=drops.Row;
                     foreach(var change in drops.Updates)await SendAsync(stream,s,0,14,Packets.UpdateItem14(change.Slot,change.Item,change.Count),"quest-collection-drop14");
                     await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"quest-collection-drop561");
+                }
+                var ehunt=_store.RecordEpicHuntKill(s.Selected,s.DungeonId,dropMonster);
+                if(ehunt.Changed && ehunt.Row!=null) {
+                    ApplyTicketRow(s,ehunt.Row);
+                    await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"epic-hunt-kill561");
                 }
             }
 			if(s.SpecialRunKind==6&&s.SpecialPartyMode==3&&s.Selected!=null&&s.Oculus!=null&&!s.Oculus.Expired(DateTimeOffset.UtcNow)&&TryGetRoomMonsterFor(s,(ushort)sid,out var ezraCode,out _,out _)&&ezraCode==109011047u){
@@ -3373,7 +3404,7 @@ public sealed partial class GameServer
 			// DIAG fix-boss-clear: boss room fully cleared -> noti 31 opens the
 			// dungeon-clear (settlement) screen. S100 sends ENABLE_CLEAR_DUNGEON
 			// (noti 31, 1-byte body) when RoomCleared && BossRoom.
-			if (!s.SettlementStarted && s.DungeonId != 7115 && (Packets.IsBossRoom(s.MapId)||BladeSongDungeons.IsBossRoom(s.DungeonId,s.MapId)||SirocoQuestChain.ForQuest(s.SirocoChainQuest)?.Target==s.MapId) && (s.SirocoChainQuest==0||SirocoQuestChain.ForQuest(s.SirocoChainQuest)?.Target==s.MapId))
+			if (!s.SettlementStarted && s.DungeonId != 7115 && (Packets.IsBossRoom(s.MapId)||BladeSongDungeons.IsBossRoom(s.DungeonId,s.MapId)||SirocoQuestChain.ForQuest(s.SirocoChainQuest)?.Target==s.MapId) && (s.SirocoChainQuest==0||SirocoQuestChain.ForQuest(s.SirocoChainQuest) is not { Target: > 0 } sl||sl.Target==s.MapId))
 			{
 				int roomCount = Packets.RoomMonsterCount(s.MapId);
 				if (roomCount > 0 && Packets.ClearedEnemyCount(s.MapId,killedInRoom) >= roomCount)
@@ -3419,10 +3450,10 @@ public sealed partial class GameServer
 			{
 				room29 = b2 switch
 				{
-					1 => S100LogBytes.DungeonRoom2_Op29,
-					2 => S100LogBytes.DungeonRoom3_Op29,
-					3 => S100LogBytes.DungeonRoom4_Op29,
-					_ => null,
+					1 => S100LogBytes.DungeonRoom2_Op29, 
+					2 => S100LogBytes.DungeonRoom3_Op29, 
+					3 => S100LogBytes.DungeonRoom4_Op29, 
+					_ => null, 
 				};
 				if (room29 == null)
 				{

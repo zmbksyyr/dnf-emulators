@@ -18,6 +18,8 @@ with tempfile.TemporaryDirectory(prefix="freshroot-create-") as tmp:
     (root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
     shutil.copy(pathlib.Path(__file__).resolve().parent.parent / "channel_info_s100.etc", root / "channel_info.etc")
     subprocess.run([dotnet,DLL,"create-account","testuser","testpass123","--root",tmp], check=True, stdout=subprocess.DEVNULL)
+    for job in range(16):
+        subprocess.run([dotnet,DLL,"create-account","job"+str(job),"testpass123","--root",tmp], check=True, stdout=subprocess.DEVNULL)
     with (root / "stdout.log").open("w") as out:
         proc = subprocess.Popen([dotnet,DLL,"run","--root",tmp], stdout=out, stderr=subprocess.STDOUT)
         try:
@@ -47,31 +49,49 @@ with tempfile.TemporaryDirectory(prefix="freshroot-create-") as tmp:
             assert response(5)[0] == 0
             alive()
             print("PASS oversized name length retains connection")
-            cases = [
-                (0, 0, 5, bytes.fromhex("0000FF0005000000")),
-                (1, 11, 5, bytes.fromhex("0000FF0005000000")),
-                (2, 15, 0, bytes.fromhex("0000FF0000000000")),
-                (3, 0, 5, bytes.fromhex("000000000000FF0005000000")),
-                (4, 11, 5, bytes.fromhex("000000000000FF0005000000")),
-            ]
-            for slot, job, branch, tail in cases:
-                name = ("new"+str(slot)).encode()
-                g.send(5, bytes([slot])+struct.pack("<I",len(name))+name+struct.pack("<I",job)+tail)
+            def verify(payload, job, branch, count):
+                g.send(5, payload)
                 ack = response(5)
-                assert ack[0] == 1, (slot, job, tail.hex(), ack.hex())
+                assert ack[0] == 1, (job, branch, payload.hex(), ack.hex())
                 char_id = struct.unpack_from("<H", ack, 1)[0]
                 for _ in range(100):
                     cls, op, roster = g.recv()
                     if cls == 0 and op == 2: break
-                else: raise AssertionError("missing roster after create")
-                assert roster[1] == slot+1
+                else: raise AssertionError("missing roster")
+                assert roster[1] == count
+                offset = 15
+                wire_rows = []
+                for _ in range(count):
+                    size = struct.unpack_from("<I", roster, offset+2)[0]
+                    fields = offset+6+size
+                    wire_rows.append((roster[fields+2], roster[fields+3]))
+                    equip_count = roster[fields+7]
+                    offset = fields+8+equip_count*25+68
+                assert wire_rows[-1] == (job,branch), wire_rows
                 alive()
                 data = json.loads((root / "state/store.json").read_text(encoding="utf-8"))
                 row = next(c for c in data["Characters"] if c["Id"] == char_id)
                 state = json.loads(row["StateJson"])
                 assert row["Job"] == job and state["job"] == job and state["grow_type"] == branch
-                print("PASS create + roster + saved job/branch", job, branch, "options", len(tail))
+                assert row["Slot"] == count-1
+                catalog = json.loads((pathlib.Path(__file__).resolve().parent.parent / "src/FreshRoot/all-job-skills.json").read_text(encoding="utf-8-sig"))
+                assert all(str(skill[0]) in catalog[str(job)] for skill in state["skills"]), (job, state["skills"])
+            captures = [("0B0400000074657374000000000000FF0005000000",11,5),
+                        ("05050000007465737432000000000000FF0004000000",5,4)]
+            for count, (hexbody, job, branch) in enumerate(captures, 1):
+                verify(bytes.fromhex(hexbody), job, branch, count)
+                print("PASS real capture job/branch", job, branch)
             g.close()
+            for job in range(16):
+                g = w.GameConn()
+                g.send(1, w.login_body("job"+str(job)))
+                assert g.recv()[1] == 1
+                for branch in range(6):
+                    name = ("j"+str(job)+"b"+str(branch)).encode()
+                    tail = bytes.fromhex("000000000000FF00") + struct.pack("<I",branch)
+                    verify(bytes([job])+struct.pack("<I",len(name))+name+tail, job, branch, branch+1)
+                print("PASS job",job,"all 6 branch field values; unique slots and saved state")
+                g.close()
             print("PASS all creation regressions")
         finally:
             proc.terminate()

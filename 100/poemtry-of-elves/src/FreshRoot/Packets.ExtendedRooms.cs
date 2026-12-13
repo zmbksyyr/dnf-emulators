@@ -1,10 +1,16 @@
-﻿using System;using System.Collections.Generic;using System.Linq;using System.Text.Json;
+﻿using System;using System.Collections.Generic;using System.IO.Compression;using System.Linq;using System.Text.Json;
 namespace FreshRoot;
 public static partial class Packets {
  private sealed record ExtendedRoom(uint Id,byte X,byte Y,long[][] Monsters,int[] Enemies,Dictionary<int,int>? Phases=null,Dictionary<int,uint>? Teams=null);
  private static readonly Lazy<Dictionary<uint,ExtendedRoom>> ExtendedQuestRooms=new(()=>{
-  using var input=typeof(Packets).Assembly.GetManifestResourceStream("FreshRoot.extended-quest-rooms.json")!;
-  return JsonSerializer.Deserialize<ExtendedRoom[]>(input)!.ToDictionary(r=>r.Id);
+  var asm=typeof(Packets).Assembly;
+  var map=new Dictionary<uint,ExtendedRoom>();
+  using(var gzRaw=asm.GetManifestResourceStream("FreshRoot.epic-quest-rooms.json.gz")){
+   if(gzRaw!=null){using var gz=new GZipStream(gzRaw,CompressionMode.Decompress);foreach(var r in JsonSerializer.Deserialize<ExtendedRoom[]>(gz)!)map[r.Id]=r;}
+  }
+  using var input=asm.GetManifestResourceStream("FreshRoot.extended-quest-rooms.json")!;
+  foreach(var r in JsonSerializer.Deserialize<ExtendedRoom[]>(input)!)map[r.Id]=r;
+  return map;
  });
  private static void LoadExtendedQuestRooms(){foreach(var r in ExtendedQuestRooms.Value.Values)StartMapRooms[r.Id]=(r.X,r.Y,r.Monsters.Select(m=>((ushort)m[0],(uint)m[1],(byte)m[2],(byte)m[3],(byte)m[4],(byte)m[5])).ToArray());}
  public static uint WisdomRewardActor(uint map)=>ExtendedQuestRooms.Value.TryGetValue(map,out var r)&&r.Phases!=null?(uint)r.Phases.FirstOrDefault(p=>p.Value==8).Key:0u;

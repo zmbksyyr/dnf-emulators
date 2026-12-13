@@ -1,0 +1,143 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace FreshRoot;
+
+public static class EpicQuests
+{
+    public sealed record HuntTarget(int Dungeon, int Monster, int Count);
+    public sealed record HuntDef(uint Quest, HuntTarget[] Targets);
+    public sealed record QuestClearDef(uint Quest, int SubType, uint[] Required);
+    private sealed record Meta(
+        Dictionary<string, int[]> Ranges,
+        uint[] NpcRanges,
+        HuntDef[] Hunts,
+        QuestClearDef[] QuestClears,
+        uint[] SimpleTriggers);
+
+    private static readonly Lazy<Meta> Data = new(() =>
+    {
+        var asm = typeof(EpicQuests).Assembly;
+        using var input = asm.GetManifestResourceStream("FreshRoot.epic-quests-meta.json")!;
+        return JsonSerializer.Deserialize<Meta>(input)!;
+    });
+
+    private static readonly Lazy<Dictionary<uint, int[]>> RangeMap = new(() =>
+        Data.Value.Ranges.ToDictionary(kv => uint.Parse(kv.Key), kv => kv.Value));
+    private static readonly Lazy<HashSet<uint>> NpcRangeSet = new(() => Data.Value.NpcRanges.ToHashSet());
+    private static readonly Lazy<Dictionary<uint, HuntDef>> HuntMap = new(() => Data.Value.Hunts.ToDictionary(h => h.Quest));
+    private static readonly Lazy<Dictionary<uint, QuestClearDef>> QuestClearMap = new(() => Data.Value.QuestClears.ToDictionary(q => q.Quest));
+    private static readonly Lazy<HashSet<uint>> SimpleSet = new(() => Data.Value.SimpleTriggers.ToHashSet());
+
+    public static int[]? Range(uint quest) => RangeMap.Value.GetValueOrDefault(quest);
+    public static bool IsNpcRange(uint quest) => NpcRangeSet.Value.Contains(quest);
+    public static bool IsSimpleTrigger(uint quest) => SimpleSet.Value.Contains(quest);
+    public static bool IsHunt(uint quest) => HuntMap.Value.ContainsKey(quest);
+    public static HuntDef? GetHunt(uint quest) => HuntMap.Value.GetValueOrDefault(quest);
+    public static bool IsQuestClear(uint quest) => QuestClearMap.Value.ContainsKey(quest);
+
+    public static bool QuestClearReady(CharRow? row, uint quest)
+    {
+        if (row == null || !QuestClearMap.Value.TryGetValue(quest, out var def) || def.Required.Length == 0) return false;
+        var completed = QuestCatalog.EffectiveCompleted(row).ToHashSet();
+        return def.SubType == 2
+            ? def.Required.Any(completed.Contains)
+            : def.Required.All(completed.Contains);
+    }
+
+    public static int[] GetHuntCounts(CharRow? row, uint quest)
+    {
+        if (row == null || !HuntMap.Value.TryGetValue(quest, out var def)) return Array.Empty<int>();
+        var counts = new int[def.Targets.Length];
+        try
+        {
+            var arr = JsonNode.Parse(row.StateJson)?["epic_hunt_counts"]?[quest.ToString()] as JsonArray;
+            if (arr != null)
+            {
+                for (int i = 0; i < counts.Length && i < arr.Count; i++)
+                    counts[i] = arr[i]?.GetValue<int>() ?? 0;
+            }
+        }
+        catch { }
+        return counts;
+    }
+
+    public static uint HuntRemaining(CharRow? row, uint quest)
+    {
+        if (row == null || !HuntMap.Value.TryGetValue(quest, out var def)) return 1u;
+        var counts = GetHuntCounts(row, quest);
+        long rem = 0;
+        for (int i = 0; i < def.Targets.Length; i++)
+            rem += Math.Max(0, def.Targets[i].Count - counts[i]);
+        return (uint)Math.Min(uint.MaxValue, rem);
+    }
+}
+
+public sealed partial class CharStore
+{
+    public (CharRow? Row, bool Changed) RecordEpicHuntKill(CharRow? expected, uint dungeonId, uint monsterCode)
+    {
+        if (expected == null) return (null, false);
+        var accepted = GetAcceptedQuests(expected);
+        var completed = GetCompletedQuests(expected).ToHashSet();
+        JsonObject? root = null;
+        JsonObject? huntsObj = null;
+        bool changed = false;
+
+        foreach (uint qid in accepted)
+        {
+            if (completed.Contains(qid)) continue;
+            var def = EpicQuests.GetHunt(qid);
+            if (def == null || !QuestCatalog.CharacterEligible(expected, qid)) continue;
+
+            int[] counts = EpicQuests.GetHuntCounts(expected, qid);
+            bool questChanged = false;
+            for (int i = 0; i < def.Targets.Length; i++)
+            {
+                var t = def.Targets[i];
+                if (counts[i] >= t.Count) continue;
+                bool dgnMatch = t.Dungeon < 0 || (uint)t.Dungeon == dungeonId;
+                bool monMatch = t.Monster < 0 || (uint)t.Monster == monsterCode;
+                if (dgnMatch && monMatch)
+                {
+                    counts[i]++;
+                    questChanged = true;
+                }
+            }
+            if (questChanged)
+            {
+                root ??= JsonNode.Parse(expected.StateJson)!.AsObject();
+                huntsObj ??= root["epic_hunt_counts"] as JsonObject ?? new JsonObject();
+                huntsObj[qid.ToString()] = new JsonArray(counts.Select(c => (JsonNode)c).ToArray());
+                root["epic_hunt_counts"] = huntsObj;
+                changed = true;
+            }
+        }
+
+        if (!changed || root == null) return (expected, false);
+        return (CommitCharacterState(expected, root.ToJsonString()), true);
+    }
+
+    public CharRow? ResetEpicHunt(CharRow? expected, uint quest)
+    {
+        if (expected == null) return null;
+        var root = JsonNode.Parse(expected.StateJson)!.AsObject();
+        if ((root["epic_hunt_counts"] as JsonObject)?.Remove(quest.ToString()) != true) return expected;
+        return CommitCharacterState(expected, root.ToJsonString());
+    }
+
+    public CharRow? FinishEpicHunt(CharRow? expected, uint quest)
+    {
+        if (expected == null || !EpicQuests.IsHunt(quest) || EpicQuests.HuntRemaining(expected, quest) != 0) return null;
+        if (!GetAcceptedQuests(expected).Contains(quest) || GetCompletedQuests(expected).Contains(quest)) return null;
+        var state = WithCompletedQuests(
+            WithAcceptedQuests(expected.StateJson, GetAcceptedQuests(expected).Where(q => q != quest).ToList()),
+            GetCompletedQuests(expected).Append(quest).Distinct().ToList());
+        var root = JsonNode.Parse(state)!.AsObject();
+        (root["epic_hunt_counts"] as JsonObject)?.Remove(quest.ToString());
+        return CommitCharacterState(expected, root.ToJsonString());
+    }
+}
