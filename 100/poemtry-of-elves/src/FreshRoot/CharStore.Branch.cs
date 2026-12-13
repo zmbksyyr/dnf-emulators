@@ -14,9 +14,16 @@ public sealed partial class CharStore
     public static byte ReadCreationBranch(ReadOnlySpan<byte> options)
     {
         if(options.IsEmpty)return 0;
-        if(options.Length!=12||!options[..8].SequenceEqual(new byte[]{0,0,0,0,0,0,255,0})||options[8]>5||options[9..].IndexOfAnyExcept((byte)0)>=0)
+        // V34 sends U16 reserved + FF 00 + U32 branch (8 bytes).
+        // Also accept the extended form with an additional U32 reserved prefix.
+        int prefixLength = options.Length switch { 8 => 4, 12 => 8, _ => 0 };
+        if(prefixLength == 0
+            || options[..(prefixLength-2)].IndexOfAnyExcept((byte)0)>=0
+            || options[prefixLength-2]!=255 || options[prefixLength-1]!=0
+            || options[prefixLength]>5
+            || options[(prefixLength+1)..].IndexOfAnyExcept((byte)0)>=0)
             throw new InvalidDataException("Unsupported character creation branch options");
-        return options[8];
+        return options[prefixLength];
     }
     public CharRow SetGrowType(CharRow expected,byte grow)
     {

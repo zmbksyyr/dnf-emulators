@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory(prefix="freshroot-create-") as tmp:
                 g.send(1715, bytes(17))
                 assert response(1715)[0] == 1
             valid = bytes([0])*6 + bytes([255,0,0,0,0,0])
-            for name, tail in [("unsupported", bytes([255])*12), ("short", b"x")]:
+            for name, tail in [("unsupported", bytes([255])*12), ("short", b"x"), ("badbranch", bytes.fromhex("0000FF0006000000")), ("badreserved", bytes.fromhex("0100FF0005000000")), ("badupper", bytes.fromhex("0000FF0005010000"))]:
                 g.send(5, bytes([0])+struct.pack("<I",len(name))+name.encode()+struct.pack("<I",0)+tail)
                 assert response(5)[0] == 0
                 alive()
@@ -47,12 +47,30 @@ with tempfile.TemporaryDirectory(prefix="freshroot-create-") as tmp:
             assert response(5)[0] == 0
             alive()
             print("PASS oversized name length retains connection")
-            for slot, job in enumerate([0, 15]):
-                name = ("new"+str(job)).encode()
-                g.send(5, bytes([slot])+struct.pack("<I",len(name))+name+struct.pack("<I",job)+valid)
-                assert response(5)[0] == 1
+            cases = [
+                (0, 0, 5, bytes.fromhex("0000FF0005000000")),
+                (1, 11, 5, bytes.fromhex("0000FF0005000000")),
+                (2, 15, 0, bytes.fromhex("0000FF0000000000")),
+                (3, 0, 5, bytes.fromhex("000000000000FF0005000000")),
+                (4, 11, 5, bytes.fromhex("000000000000FF0005000000")),
+            ]
+            for slot, job, branch, tail in cases:
+                name = ("new"+str(slot)).encode()
+                g.send(5, bytes([slot])+struct.pack("<I",len(name))+name+struct.pack("<I",job)+tail)
+                ack = response(5)
+                assert ack[0] == 1, (slot, job, tail.hex(), ack.hex())
+                char_id = struct.unpack_from("<H", ack, 1)[0]
+                for _ in range(100):
+                    cls, op, roster = g.recv()
+                    if cls == 0 and op == 2: break
+                else: raise AssertionError("missing roster after create")
+                assert roster[1] == slot+1
                 alive()
-                print("PASS create and roster job", job)
+                data = json.loads((root / "state/store.json").read_text(encoding="utf-8"))
+                row = next(c for c in data["Characters"] if c["Id"] == char_id)
+                state = json.loads(row["StateJson"])
+                assert row["Job"] == job and state["job"] == job and state["grow_type"] == branch
+                print("PASS create + roster + saved job/branch", job, branch, "options", len(tail))
             g.close()
             print("PASS all creation regressions")
         finally:
