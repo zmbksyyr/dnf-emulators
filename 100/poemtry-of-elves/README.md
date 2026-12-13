@@ -61,4 +61,4 @@ python tools/probe_creation.py src/FreshRoot/bin/Release/net10.0/FreshRoot.dll
 
 ## 仓库范围
 
-主分支为 `main`。仓库包含服务端、启动器、工具的源码、配置示例与频道数据。客户端、资源包、玩家存档、本机配置和日志不提交。
+主分支为 `main`。仓库包含服务端、启动器、工具的源码、配置示例与频道数据。客户端、资源包、玩家存档、本机配置和日志不提交。玩家数据在仓库根目录的 `state\store.json`，账号、角色、背包都在这一个文件里，备份复制它即可。
