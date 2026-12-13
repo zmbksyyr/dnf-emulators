@@ -186,7 +186,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 var querySummon=!queryTown&&query.Npc==LocalDungeonMerchantSummons.Npc
                     ?LocalDungeonMerchantSummons.CurrentRoom(current,queryRun,queryRecovery,(clock?.Invoke()??_time.GetUtcNow()).ToUnixTimeMilliseconds()):null;
                 if(querySummon is not null)catalog.RequireSummonedDelilah(queryRun!.Definition!,querySummon);
-                else if(!queryTown&&queryShop is null&&LocalDungeonCommerceRules.CurrentRoom(current,queryRun,queryRecovery) is null)
+                else if(!queryTown&&queryShop is null&&LocalDungeonCommerceRules.CurrentRoom(current,queryRun,queryRecovery) is null
+                    &&(query.Npc is not (1051 or 1052 or 1054)
+                        ||LocalDungeonCommerceRules.PlacedShopRoom(current,queryRun,queryRecovery,query.Npc) is null))
                     throw new InvalidDataException("NPC count query requires a qualified merchant scene");
                 var candidate=context.Snapshot.Get<LocalAssetsSnapshot>();
                 var assets=await store.ReadAssetsAsync(current,candidate?.BelongsTo(current)==true?candidate:null,token);LocalAssetsRules.Validate(assets,current);
@@ -295,7 +297,16 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 ?LocalDungeonOwlSummons.PreAuthorizedRoom(context.Snapshot,account,run,published,nowUnixSeconds):null;
             var emergencyCubeRoom=emergencyCubeShop&&!town&&run is {Phase:not LocalDungeonPhase.Idle}
                 ?LocalDungeonCommerceRules.LoadedRoom(account,run,recovery):null;
-            var dungeonRoom=cashRoom??discardRoom??owlCargoRoom??emergencyCubeRoom??(town||rescuedMerchant||deathCoin||challengeShop is not null?null:
+            commerce=LocalDungeonCommerceRules.BindLostLandShop(commerce);
+            uint lostLandNpc=commerce switch
+            {
+                LocalNpcBuyCommand buy when LocalDungeonCommerceRules.IsLostLandMaterialShop(buy.Npc,buy.Shop)=>buy.Npc,
+                LocalSellCommand sale when LocalDungeonCommerceRules.IsLostLandMaterialShop(sale.Npc,sale.Shop)=>sale.Npc,
+                _=>0u
+            };
+            var lostLandRoom=lostLandNpc!=0&&!town&&!rescuedMerchant&&!portable&&!emergencyCubeShop&&placedMerchant==0&&discardRoom is null
+                ?LocalDungeonCommerceRules.PlacedShopRoom(account,run,recovery,lostLandNpc):null;
+            var dungeonRoom=cashRoom??discardRoom??owlCargoRoom??emergencyCubeRoom??lostLandRoom??(town||rescuedMerchant||deathCoin||challengeShop is not null?null:
                 portable||placedMerchant!=0?loaded:summonedRoom??LocalDungeonCommerceRules.CurrentRoom(account,run,recovery));
             bool activeRun=run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle;
             bool serverAuthoritativeCommerce=commerce is LocalEndgameAdmissionCommand or LocalGoldDebitCommand or LocalSystemMailCommand;

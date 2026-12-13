@@ -945,7 +945,9 @@ public static partial class LocalQuestsRules
                     var result=JsonSerializer.Deserialize<LocalDungeonPassiveDeathReceiptResult>(receipt.Result);
                     if(!PermanentSource(receipt,key,assets)||JsonSerializer.Serialize(input)!=receipt.Input||result is null
                         ||JsonSerializer.Serialize(result)!=receipt.Result||input.Source!=LocalDungeonCombatRules.Source
-                        ||input.Version!=LocalDungeonCombatRules.PassiveSourceVersion(input.Code)||input.Account!=account.Account
+                        ||input.Version!=LocalDungeonCombatRules.PassiveSourceVersion(input.Code)
+                            &&input.Version!=LocalDungeonCombatRules.PassiveSourceVersion(input.Code,nativeObject:true)
+                        ||input.Account!=account.Account
                         ||input.OwnerGuid==Guid.Empty||input.Epoch<=0||input.Character!=c.Id||input.RunId==Guid.Empty
                         ||input.Dungeon is 0 or >int.MaxValue||q.Data[at]!=-1&&input.Dungeon!=q.Data[at]
                         ||!q.Client110Verified&&(!q.DestinationDungeons.Contains(checked((int)input.Dungeon))||q.Data[at+1]!=-1)

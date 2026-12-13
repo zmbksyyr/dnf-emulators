@@ -72,7 +72,8 @@ public static partial class Client110FestivalItemsModule
         Client110ChnWeeklyMissionCatalogData? chnWeeklyMissionCatalog = null,
         ILocalExpertJobCatalog? expertJobs = null,
         ILocalDisguiseCatalog? disguises = null,
-        Action<uint, uint>? prepareEpicDesign = null)
+        Action<uint, uint>? prepareEpicDesign = null,
+        Func<uint, LocalRidingPotionDefinition?>? ridingPotions = null)
     {
         var collectHandler = new CollectBoxHandler(catalog, collectBoxes, clock);
         var disguiseFollowUpHandler = new DisguiseFollowUpHandler();
@@ -92,7 +93,7 @@ public static partial class Client110FestivalItemsModule
             [Client110FestivalItemsPackets.BeadEnchantOpcode] = new BeadEnchantHandler(prepareCraft),
             [Client110FestivalItemsPackets.ForgeOpcode] = new Forge430Handler(prepareCraft),
             [Client110FestivalItemsPackets.ItemActionOpcode] = new ItemAction507Handler(
-                battlePass, quests, unlockSpecialChannelQuests, battlePassExpCatalog, backgroundCatalog, epicOptionCrystalHandler, prepareAvatarConversion, preparePetSkin, monsterCollectionCatalog, skinStorageEnabled, attendanceCatalog, prepareEpicDesign),
+                battlePass, quests, unlockSpecialChannelQuests, battlePassExpCatalog, backgroundCatalog, epicOptionCrystalHandler, prepareAvatarConversion, preparePetSkin, monsterCollectionCatalog, skinStorageEnabled, attendanceCatalog, prepareEpicDesign, ridingPotions),
             [Client110FestivalItemsPackets.CashPackageOpenOpcode] = new CashPackage510Handler(catalog, commerce),
             [Client110FestivalItemsPackets.PetEvolutionOpcode] = new PetEvolution874Handler(preparePetEvolution),
             [Client110FestivalItemsPackets.EquipmentEmblemOpcode] = new EquipmentEmblemHandler(quests, unlockSpecialChannelQuests),
