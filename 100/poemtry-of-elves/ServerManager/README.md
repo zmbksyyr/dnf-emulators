@@ -6,6 +6,8 @@ Windows 桌面管理工具，包含服务器监控、启停、拍卖行、GM 操
 
 ## 下载后编译
 
+**第一次配置环境：[从零编译服务端管理器（Windows）](编译教程.md)。包含下载地址、安装步骤、环境变量和无 Flutter 电脑的运行方法。**
+
 请下载并解压完整仓库，保留 `ServerManager`、`GmWeb`、`tools` 等目录的相对位置。四个 BAT 入口共用 `tools/Build-Module.ps1`，不需要手动输入构建命令。
 
 | 编译内容 | 仓库根目录入口 | 模块内入口 | 构建工具 |
@@ -33,6 +35,8 @@ Flutter 版本需要满足 [pubspec.yaml](pubspec.yaml) 中的 Dart SDK 约束�
 | 网页版 GM | `GmWeb/bin/Release/net10.0/` | `GmWeb.exe` |
 
 发布或移动程序时，请复制整个输出目录，包含 DLL 和 `data` 等文件。单独复制 EXE 会缺少运行依赖。GM 还需要 .NET 10 运行时；管理器控制 FreshRoot 时，服务端同样需要 .NET 10 运行时。
+
+**已编译的管理器可在未安装 Flutter／Dart 的 Windows x64 电脑运行。请携带整个 Release 目录，并安装所需的 Microsoft Visual C++ x64 运行库；详细步骤见[发布到没有 Flutter 的电脑](编译教程.md#第八步运行或发给没有-flutter-的电脑)。**
 
 可以直接运行构建目录中的程序。需要移动时，建议把管理器的整个 Release 目录放在服务端目录附近，首次打开后核对服务配置。网页版 GM 启动后，用浏览器访问 `http://localhost:5051/`；它与桌面管理器是两个程序。
 
