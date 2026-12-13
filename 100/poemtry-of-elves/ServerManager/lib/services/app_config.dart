@@ -1,5 +1,5 @@
 // 程序配置，存在 exe 旁边的 server-manager-config.json 里。
-// 默认值按用户 PC 上的实际路径填（与 WinForms 版 AppConfig 同款），
+// 默认从程序位置和当前目录向上寻找仓库或旁边的 FreshRoot，
 // 用户可在“服务器监控”页里改。
 // 启停按钮映射到 FreshRoot 下的 bat（启动：Start-Server.bat，读 server-ip.txt
 // 改 IP；停止：停止服务器.bat，自己弹 UAC 提权），不再用 dotnet 直接启动。
@@ -17,21 +17,53 @@ class AppConfig {
   String stopBatPath;
 
   AppConfig({
-    this.freshRoot =
-        r'D:\BaiduNetdiskDownload\DNF100\100CN最后一个版本\联机测试版\FreshRoot',
-    this.storeJsonPath =
-        r'D:\BaiduNetdiskDownload\DNF100\100CN最后一个版本\联机测试版\FreshRoot\state\store.json',
-    this.pvfPath =
-        r'D:\BaiduNetdiskDownload\DNF100\100CN最后一个版本\联机测试版\FreshRoot\Script.pvf',
-    this.gameIp = '192.168.2.2',
-    this.gamePort = 7001,
-    this.channelPort = 10019,
+    String? freshRoot,
+    String? storeJsonPath,
+    String? pvfPath,
+    this.gameIp = '127.0.0.1',
+    this.gamePort = 10019,
+    this.channelPort = 7001,
     String? startBatPath,
     String? stopBatPath,
-  })  : startBatPath =
-            startBatPath ?? _join(freshRoot, ['Start-Server.bat']),
-        stopBatPath =
-            stopBatPath ?? _join(freshRoot, ['停止服务器.bat']);
+  }) : freshRoot = freshRoot ?? _findFreshRoot(),
+       storeJsonPath = storeJsonPath ?? '',
+       pvfPath = pvfPath ?? '',
+       startBatPath = startBatPath ?? '',
+       stopBatPath = stopBatPath ?? '' {
+    this.storeJsonPath =
+        storeJsonPath ?? _join(this.freshRoot, ['state', 'store.json']);
+    this.pvfPath = pvfPath ?? _join(this.freshRoot, ['Script.pvf']);
+    this.startBatPath =
+        startBatPath ??
+        _join(this.freshRoot, [
+          File(_join(this.freshRoot, ['一键启动.bat'])).existsSync()
+              ? '一键启动.bat'
+              : 'Start-Server.bat',
+        ]);
+    this.stopBatPath = stopBatPath ?? _join(this.freshRoot, ['停止服务器.bat']);
+  }
+
+  static String _findFreshRoot() {
+    for (final start in [exeDir(), Directory.current.path]) {
+      var directory = Directory(start).absolute;
+      for (var depth = 0; depth < 10; depth++) {
+        for (final candidate in [
+          directory.path,
+          _join(directory.path, ['FreshRoot']),
+        ]) {
+          if (File(_join(candidate, ['config.json'])).existsSync() &&
+              (File(_join(candidate, ['一键启动.bat'])).existsSync() ||
+                  File(_join(candidate, ['Start-Server.bat'])).existsSync())) {
+            return candidate;
+          }
+        }
+        final parent = directory.parent;
+        if (parent.path == directory.path) break;
+        directory = parent;
+      }
+    }
+    return exeDir();
+  }
 
   String get auctionJsonPath => _join(freshRoot, ['state', 'auction.json']);
   String get serverLogPath => _join(freshRoot, ['log', 'server.log']);
@@ -69,7 +101,8 @@ class AppConfig {
     }
   }
 
-  static String get _configPath => _join(exeDir(), ['server-manager-config.json']);
+  static String get _configPath =>
+      _join(exeDir(), ['server-manager-config.json']);
 
   static AppConfig load() {
     try {
@@ -86,13 +119,12 @@ class AppConfig {
 
   factory AppConfig.fromJson(Map<String, dynamic> json) {
     return AppConfig(
-      freshRoot: json['freshRoot'] as String? ?? AppConfig().freshRoot,
-      storeJsonPath:
-          json['storeJsonPath'] as String? ?? AppConfig().storeJsonPath,
-      pvfPath: json['pvfPath'] as String? ?? AppConfig().pvfPath,
-      gameIp: json['gameIp'] as String? ?? '192.168.2.2',
-      gamePort: (json['gamePort'] as num?)?.toInt() ?? 7001,
-      channelPort: (json['channelPort'] as num?)?.toInt() ?? 10019,
+      freshRoot: json['freshRoot'] as String?,
+      storeJsonPath: json['storeJsonPath'] as String?,
+      pvfPath: json['pvfPath'] as String?,
+      gameIp: json['gameIp'] as String? ?? '127.0.0.1',
+      gamePort: (json['gamePort'] as num?)?.toInt() ?? 10019,
+      channelPort: (json['channelPort'] as num?)?.toInt() ?? 7001,
       // 老配置文件里没有这两个键时走构造函数默认值（按 freshRoot 推导）。
       startBatPath: json['startBatPath'] as String?,
       stopBatPath: json['stopBatPath'] as String?,
@@ -113,9 +145,9 @@ class AppConfig {
   /// 返回 null 表示保存成功，否则返回错误信息（调用方弹提示）。
   String? save() {
     try {
-      File(_configPath).writeAsStringSync(
-        const JsonEncoder.withIndent('  ').convert(toJson()),
-      );
+      File(
+        _configPath,
+      ).writeAsStringSync(const JsonEncoder.withIndent('  ').convert(toJson()));
       return null;
     } catch (e) {
       return e.toString();

@@ -62,3 +62,7 @@ python tools/probe_creation.py src/FreshRoot/bin/Release/net10.0/FreshRoot.dll
 ## 仓库范围
 
 主分支为 `main`。仓库包含服务端、启动器、工具的源码、配置示例与频道数据。客户端、资源包、玩家存档、本机配置和日志不提交。玩家数据在仓库根目录的 `state\store.json`，账号、角色、背包都在这一个文件里，备份复制它即可。
+
+## 管理模块一键编译
+
+Windows 下双击 `一键编译服务端管理.bat` 或 `一键编译GM.bat`；对应模块目录也各有 `一键编译.bat`。服务端管理需要 Flutter 与 Visual Studio C++ 桌面工具，GM 需要 .NET 10 SDK。脚本自动恢复依赖、显示输出位置，错误记录在各模块的 `build.log`。发布时复制整个输出目录；GM 成长活动切换还需保留仓库根目录的 `成长活动保留` 目录。

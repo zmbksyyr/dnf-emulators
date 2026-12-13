@@ -1094,7 +1094,7 @@ void main() {
     });
 
     test('AppConfig：bat 默认路径在 FreshRoot 下', () {
-      final cfg = AppConfig();
+      final cfg = AppConfig(freshRoot: r'D:\portable\FreshRoot');
       // _join 用 Platform.pathSeparator，Linux 上是 /，只断言前后缀。
       expect(cfg.startBatPath, startsWith(cfg.freshRoot));
       expect(cfg.startBatPath, endsWith('Start-Server.bat'));
@@ -1116,6 +1116,11 @@ void main() {
       expect(old.startBatPath, endsWith('Start-Server.bat'));
       expect(old.stopBatPath, startsWith(r'D:\y\FreshRoot'));
       expect(old.stopBatPath, endsWith('停止服务器.bat'));
+      expect(old.storeJsonPath, startsWith(r'D:\y\FreshRoot'));
+      expect(old.pvfPath, startsWith(r'D:\y\FreshRoot'));
+      expect(old.gameIp, '127.0.0.1');
+      expect(old.gamePort, 10019);
+      expect(old.channelPort, 7001);
     });
   });
 }
