@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -10758,6 +10758,7 @@ public static partial class Packets
 		};
         LoadExtendedQuestRooms();
         LoadSpecialDungeonRooms();
+        LoadTutorialRooms();
         ValidateChesterRooms();
 		Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 	}
@@ -11816,7 +11817,7 @@ public static partial class Packets
 		for (int i = 0; i < monsters.Length; i++)
 		{
 			Wire.PutU16(list, WisdomPhase(mapId,monsters[i].Item1));
-			Wire.PutU32(list, mapId==AwakeningTrial.Battle ? (monsters[i].Item4==5?(uint)(monsters[i].Item1-403):0u) : mapId==SirocoStory.Map ? (monsters[i].Item4==5?0u:(uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1)) : mapId is 100000485u or 100000656u ? (monsters[i].Item4==5?0u:(uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1)) : placements!=null ? (uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1) : IsExtendedQuestMap(mapId) ? (uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1) : (uint)i);
+			Wire.PutU32(list, TutorialCatalog.Map(mapId) is {} tr && tr.Indexes.TryGetValue(monsters[i].Item1,out var nativeIndex) ? nativeIndex : mapId==AwakeningTrial.Battle ? (monsters[i].Item4==5?(uint)(monsters[i].Item1-403):0u) : mapId==SirocoStory.Map ? (monsters[i].Item4==5?0u:(uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1)) : mapId is 100000485u or 100000656u ? (monsters[i].Item4==5?0u:(uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1)) : placements!=null ? (uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1) : IsExtendedQuestMap(mapId) ? (uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1) : (uint)i);
 			Wire.PutU16(list, monsters[i].Item1);
 			Wire.PutU32(list, wisdomType==6&&WisdomPhase(mapId,monsters[i].Item1)==3?109010633u:monsters[i].Item2);
 			PutU8(list, monsters[i].Item3);
@@ -11834,6 +11835,7 @@ public static partial class Packets
 
 	public static uint[] DungeonRooms(uint dungeonId)
 	{
+        if(dungeonId!=7115 && TutorialCatalog.Find(dungeonId) is {} tutorial)return tutorial.Rooms.Select(r=>r.Id).ToArray();
         var special=SpecialDungeons.Find(dungeonId);if(special!=null)return special.Rooms.OrderBy(r=>r.Id==special.First?0:1).Select(r=>r.Id).ToArray();
 		return dungeonId switch
 		{
@@ -12330,6 +12332,7 @@ public static partial class Packets
 	// DIAG fix-boss-clear: a room is a boss room if any monster has WireType 3.
 	public static bool IsBossRoom(uint mapId)
 	{
+        if(TutorialCatalog.IsBoss(mapId))return true;
         
 		if (!StartMapRooms.TryGetValue(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
 		{
@@ -12348,6 +12351,7 @@ public static partial class Packets
 	// DIAG fix-boss-clear: number of monsters StartMap sends for this room.
 	public static int RoomMonsterCount(uint mapId)
 	{
+        if(TutorialCatalog.Map(mapId) is {} tutorial && !(mapId>=53127&&mapId<=53130))return tutorial.Enemies.Length;
         if(ExtendedQuestRooms.Value.TryGetValue(mapId,out var extended))return extended.Enemies.Length;
 		if (!StartMapRooms.TryGetValue(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
 		{
@@ -12631,7 +12635,8 @@ private static readonly Dictionary<uint, int> DungeonBasisLevel = new Dictionary
 	}
 
 	public static (uint MapId, int Index) RoomAt(uint dungeonId, byte x, byte y)
-	{
+    {
+        if(TutorialCatalog.Find(dungeonId) is {} tutorial){int ti=Array.FindIndex(tutorial.Rooms,r=>r.X==x&&r.Y==y);return ti<0?(0u,-1):(tutorial.Rooms[ti].Id,ti);}
 		uint[] array = DungeonRooms(dungeonId);
 		for (int i = 0; i < array.Length; i++)
 		{

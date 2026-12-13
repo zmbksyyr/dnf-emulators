@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -2659,6 +2659,7 @@ public sealed partial class GameServer
             break;
 		case 120:
 			await SendAsync(stream, s, 1, 120, new byte[3] { 1, 0, 0 }, "ack-blacklist120");
+            await BeginTutorialIfPendingAsync(stream,s);
 			break;
 		case 1880:
             await ChangeBranchAsync(stream,s,body);break;
@@ -2986,6 +2987,7 @@ public sealed partial class GameServer
 			_log.Write($"DIAG op143 room3 char={s.Selected?.Id} sent op13 464B (clear trigger)");
 			break;
 		case 15:
+            if(s.Selected!=null && s.Phase=="Selected" && !CharStore.IsTutorialFinished(s.Selected))s.Phase="TutorialPreview";
 			if(await HandleAntonSelectEnterAsync(stream,s))break;
 			await SendAsync(stream, s, 1, 15, new byte[3] { 1, 1, 0 }, "ack-enter-dungeon15");
 			await SendAsync(stream, s, 0, 27, new byte[47], "dungeon-list27-zeros");
@@ -2999,7 +3001,12 @@ public sealed partial class GameServer
 				await SendAsync(stream, s, 1, 16, new byte[] { 0, 0, 0 }, "reject-dungeon-difficulty16");
 				break;
 			}
-			            if(s.Phase!="Town")break;
+			            if(body.Length>=5 && s.Selected!=null && (s.Phase=="Selected"||s.Phase=="TutorialPreview") && !CharStore.IsTutorialFinished(s.Selected)){
+                var route=TutorialCatalog.For(s.Selected);
+                if(BitConverter.ToUInt32(body,0)!=route.Dungeon){await SendAsync(stream,s,1,16,Packets.Fail(20),"tutorial-route-mismatch16");break;}
+                s.Phase="Town";
+            }
+            if(s.Phase!="Town")break;
             if(await HandleAntonEnterAsync(stream,s,body))break;
             // DIAG blade-song: 刃影图无特殊玩法 run, 跳过 ValidateSpecialSelection (否则 Find 命中被拒); 单人限制见下方 blade-song 分支.
             if(!BladeSongDungeons.IsBladeSongDungeon(System.BitConverter.ToUInt32(body,0))&&!await ValidateSpecialSelectionAsync(stream,s,body))break;
@@ -3061,7 +3068,7 @@ public sealed partial class GameServer
             if(bladeLayout!=null)_log.Write($"DIAG blade-song-enter char={s.Selected?.Id} dungeon={s.DungeonId} kind={bladeLayout.Kind} stage={bladeLayout.Stage} area={bladeLayout.Area} basis={bladeLayout.BasisLevel} rooms={bladeLayout.Rooms.Length} fatiguePerRoom={BladeSongDungeons.FatiguePerRoom(s.DungeonId)}");
 			int cargoNewCapacity64 = (((object)s.Selected == null) ? 156 : CharStore.GetFatigue(s.Selected));
 			int cargoNewStage64 = (((object)s.Selected == null) ? 156 : CharStore.GetFatigueLimit(s.Selected));
-			if (s.DungeonId != 7115 && (SpecialDungeons.Find(s.DungeonId)==null || BlackCrowRun.IsDailyDungeon(s.DungeonId) || BladeSongDungeons.FatiguePerRoom(s.DungeonId)>0) && !ExileRun.IsExileDungeon(s.DungeonId) && !BlackCrowRun.IsChargedDungeon(s.DungeonId) && !AntonRaidCatalog.IsAntonRaidDungeon((int)s.DungeonId) && (object)s.Selected != null)
+			if (!TutorialCatalog.IsTutorial(s.DungeonId) && (SpecialDungeons.Find(s.DungeonId)==null || BlackCrowRun.IsDailyDungeon(s.DungeonId) || BladeSongDungeons.FatiguePerRoom(s.DungeonId)>0) && !ExileRun.IsExileDungeon(s.DungeonId) && !BlackCrowRun.IsChargedDungeon(s.DungeonId) && !AntonRaidCatalog.IsAntonRaidDungeon((int)s.DungeonId) && (object)s.Selected != null)
 			{
 				(int, int) tuple3 = _store.ChargeFatigue(s.Account, s.Selected.Id, BladeSongDungeons.IsBladeSongDungeon(s.DungeonId)?BladeSongDungeons.FatiguePerRoom(s.DungeonId):1); // DIAG blade-song: 每房间1疲劳, 进图先扣首房
 				cargoNewCapacity64 = tuple3.Item1;
@@ -3150,6 +3157,7 @@ public sealed partial class GameServer
 			byte[] dungeonInfo28 = Packets.DungeonInfo(s.DungeonId, s.DungeonDifficulty);
             SirocoQuestChain.ApplyDungeonInfo(dungeonInfo28,sirocoLayout);
             SpecialDungeons.ApplyInfo(dungeonInfo28,s.DungeonId);
+            TutorialCatalog.ApplyInfo(dungeonInfo28,s.DungeonId);
             if(EnlightenmentScene.IsCurrent(s))dungeonInfo28[7]=1; // PVF maze1, not the old initial cinematic.
 			_log.Write($"DIAG fix-minimap-boss28 dungeon={s.DungeonId} bossX={dungeonInfo28[8]} bossY={dungeonInfo28[9]}");
 			await SendAsync(stream, s, 0, 28, dungeonInfo28, "dungeon-info28");
@@ -3179,6 +3187,7 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 0, 473, S100LogBytes.Town473.ToArray(), "finish-473");
             await SendSpecialDungeonPeersAsync(s);
             await AntonLoadedAsync(stream,s);
+            await CompleteNativeTutorialRoomAsync(stream,s);
             if(s.PlayerDead)await SendAsync(stream,s,0,32,PlayerLife32(s),"finish-preserve-dead32");
             if(s.SpecialRunKind is 5 or 6)await SendSpecialRunningAsync(stream,s);
             if(s.SpecialRunKind==6&&s.Oculus!=null){s.OculusGridReplayMap=s.MapId;s.OculusGridReplayDue=DateTimeOffset.UtcNow.AddSeconds(1);}
@@ -3395,6 +3404,7 @@ public sealed partial class GameServer
 			killedInRoom.Add(sid);
             await RecordOculusDeathAsync(s,sid);
             await BattlePassFactAsync(stream,s,1,1);
+            await CompleteNativeTutorialRoomAsync(stream,s);
 			if (!s.Op31Sent && s.DungeonId == 7115 && s.Room == 3 && s.RoomKills.Count >= 5)
 			{
 				s.Op31Sent = true;
@@ -3551,11 +3561,11 @@ public sealed partial class GameServer
 			// settlement screen stays hidden (noti 34 gate()<=20); deleting
 			// it only clears a misdirected packet, the gate still needs a
 			// live debugger read (gate() 0x1439b7b30, ASLR off).
-			if (s.DungeonId == 7115)
-			{
-				MarkTutorialFinished(s);
-				break;
-			}
+			if (TutorialCatalog.IsTutorial(s.DungeonId))
+            {
+                if(s.DungeonId==7115||s.Op31Sent)MarkTutorialFinished(s);
+                break;
+            }
 			// DIAG fix-settle31: op46 SET_PLAY_RESULT. The client sends it
 			// right after noti 31 (boss clear); S100 answers with
 			// PublishSettlementResult. The old code only ACKed, so the
@@ -3722,7 +3732,12 @@ public sealed partial class GameServer
 			int exitX;
 			int exitY;
 			byte exitDir;
-			if (s.DungeonId == 7115)
+			if (s.DungeonId!=7115 && TutorialCatalog.IsTutorial(s.DungeonId))
+            {
+                var route=TutorialCatalog.Routes.Single(r=>r.Dungeon==s.DungeonId);
+                exitTown=(uint)route.Town[0];exitArea=(uint)route.Town[1];exitX=route.Position[0];exitY=route.Position[1];exitDir=5;
+            }
+            else if (s.DungeonId == 7115)
 			{
 				exitTown = 38u;
 				exitArea = 0u;
