@@ -44,7 +44,7 @@ public sealed partial class GameServer {
   await SpecialDispatchAsync(s,remote,46,Array.Empty<byte>());
   // Refresh the same party reward list for earlier finishers when another member is ready.
   var members=SpecialMembers(s);var rewards=members.Select((p,i)=>(i,p.OculusRewards)).ToDictionary(x=>x.i,x=>x.OculusRewards);
-  foreach(var viewer in members.Where(p=>p.SettlementPublished))await SendAsync(viewer.Stream,viewer,0,35,Packets.ClearReward(0,0,CardMemberSlot(viewer),viewer.CardRound?.Rewards,rewards),"oculus-party-rewards35");
+  foreach(var viewer in members.Where(p=>p.SettlementPublished))await SendAsync(viewer.Stream,viewer,0,35,Packets.ClearReward(0,0,CardMemberSlot(viewer),viewer.CardRound?.Rewards,rewards,kills:viewer.KillSummary),"oculus-party-rewards35");
   await SendOculusStateAsync(s,DateTimeOffset.UtcNow,"oculus-reward-state1771");return true;
  }
  private async Task<bool> FinishOculusPartyAsync(Stream stream,GameSession s,string remote,ushort op,byte[] body){

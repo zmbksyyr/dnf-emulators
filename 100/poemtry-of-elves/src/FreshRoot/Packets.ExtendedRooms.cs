@@ -10,6 +10,35 @@ public static partial class Packets {
   }
   using var input=asm.GetManifestResourceStream("FreshRoot.extended-quest-rooms.json")!;
   foreach(var r in JsonSerializer.Deserialize<ExtendedRoom[]>(input)!)map[r.Id]=r;
+  // White Night Q3204: cinematic 213/215 references APC 0 in the base
+  // room, 214 references APC 0 and 1 on the layer. Enemy actors end at 456.
+  // Keep the friendly cast out of Enemies, including after a revisit.
+  if(map.TryGetValue(53480,out var hall))
+   map[53480]=hall with { Monsters=hall.Monsters.Append(new long[]{457,2001,30,5,0,255}).ToArray() };
+  if(map.TryGetValue(53501,out var scene))
+   map[53501]=scene with { Monsters=scene.Monsters.Append(new long[]{458,55423,30,5,0,255})
+       .Append(new long[]{459,2010,30,5,0,255}).ToArray() };
+  // Quest APCs use their own zero-based placement indexes. Only hostile
+  // APCs join Enemies. Actor ids follow the last monster of each layout.
+  void AddCast(uint id, int actor, params (int Code,int Level,bool Boss)[] cast) {
+   if(!map.TryGetValue(id,out var room))return;
+   var people=cast.Select((c,i)=>new long[]{actor+i,c.Code,c.Level,c.Boss?8:5,0,255}).ToArray();
+   map[id]=room with {
+    Monsters=room.Monsters.Concat(people).ToArray(),
+    Enemies=room.Enemies.Concat(people.Where(p=>p[3]==8).Select(p=>(int)p[0])).ToArray()
+   };
+  }
+  AddCast(53493,451,(2010,30,false),(55423,30,false));
+  AddCast(53627,403,(60409,70,false));
+  AddCast(70147,402,(6517,40,false));
+  AddCast(76114,414,(10700,80,false),(2000,91,false),(10701,70,false),(27001,58,false));
+  AddCast(70300,441,(806,60,true),(5009,60,false));
+  AddCast(91519,455,(41102,60,true));
+  // Grozny, quest 3347: two allies and a cinematic dummy, no combat gate.
+  map.TryAdd(76330,new ExtendedRoom(76330,0,0,Array.Empty<long[]>(),Array.Empty<int>()));
+  map.TryAdd(76331,new ExtendedRoom(76331,1,0,new long[][]{
+   new long[]{402,75067,48,0,0,255},new long[]{403,75072,48,0,0,255},
+   new long[]{404,75099,48,3,0,255}},Array.Empty<int>(),Teams:new(){{404,100}}));
   return map;
  });
  private static void LoadExtendedQuestRooms(){foreach(var r in ExtendedQuestRooms.Value.Values)StartMapRooms[r.Id]=(r.X,r.Y,r.Monsters.Select(m=>((ushort)m[0],(uint)m[1],(byte)m[2],(byte)m[3],(byte)m[4],(byte)m[5])).ToArray());}

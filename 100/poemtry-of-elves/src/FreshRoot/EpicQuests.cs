@@ -112,7 +112,7 @@ public static class EpicQuests
 
 public sealed partial class CharStore
 {
-    public (CharRow? Row, bool Changed) RecordEpicHuntKill(CharRow? expected, uint dungeonId, uint monsterCode)
+    public (CharRow? Row, bool Changed) RecordEpicHuntKill(CharRow? expected, uint dungeonId, uint monsterCode, uint objectQuest = 0)
     {
         if (expected == null) return (null, false);
         var accepted = GetAcceptedQuests(expected);
@@ -124,6 +124,8 @@ public sealed partial class CharStore
         foreach (uint qid in accepted)
         {
             if (completed.Contains(qid)) continue;
+            // PVF hunt type 3 uses the object code, not the combat actor namespace.
+            if (objectQuest != 0 ? qid != objectQuest : StoryQuestObjects.Handles(qid)) continue;
             var def = EpicQuests.GetHunt(qid);
             if (def == null || !QuestCatalog.CharacterEligible(expected, qid)) continue;
 

@@ -14,7 +14,7 @@ public sealed partial class GameServer {
   bool isFiend=!isOculus&&IsSpecialChannel(s,111);
   bool isExile=!isOculus&&!isFiend&&IsSpecialChannel(s,105);
   bool isBlackCrow=!isOculus&&!isFiend&&!isExile&&IsSpecialChannel(s,107);
-  if(IsSpecialChannel(s,110)||s.Town==SiroccoChallengeDungeons.WaitingTown)await SendSiroccoChallengeSequentialAsync(stream,s);
+  if(s.Town==SiroccoChallengeDungeons.WaitingTown && s.Area==SiroccoChallengeDungeons.WaitingArea)await SendSiroccoChallengeSequentialAsync(stream,s);
   if(IsSpecialChannel(s,115)||IsSpecialChannel(s,114)||IsSpecialChannel(s,113)||IsSpecialChannel(s,109))await SendRaidEntranceInfoAsync(stream,s);
   if(!isOculus&&!isFiend&&!isExile&&!isBlackCrow)return;
   var now=DateTimeOffset.UtcNow;

@@ -16,7 +16,7 @@ public sealed partial class GameServer
     }
     private async Task HandleSkillTrainingAsync(Stream stream,GameSession s,byte[] body) {
         async Task Fail(string why){_log.Write("DIAG skill29 rejected "+why);await SendAsync(stream,s,1,29,Packets.BuySkillFail(217),"skill29-fail");}
-        if(s.Selected==null||s.Account==null||s.Phase!="Town"||body.Length<7){await Fail("context/body");return;}
+        if(s.Selected==null||s.Account==null||s.Selected.AccountId!=s.Account||s.Phase is not ("Town" or "Dungeon")||body.Length<7){await Fail("context/body");return;}
         var row=s.Selected;int tree=body[0],count=body[1];
         if((tree!=0&&tree!=1&&tree!=255)||count<1||(body.Length!=3+4*count&&body.Length!=7+4*count)){await Fail("tree/length");return;}
         int mode=body[2+4*count];if(mode!=0&&mode!=1&&mode!=3){await Fail("mode");return;}

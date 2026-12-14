@@ -7,7 +7,10 @@ public static class QuestCollectionDrops {
  public sealed record Definition(uint Id,int[] Requirements,int[] Dungeons,int[][] Rules);
  private static readonly Lazy<Dictionary<uint,Definition>> Catalog=new(()=>{
   var asm=typeof(QuestCollectionDrops).Assembly;using var file=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("quest-collection-drops.json")));
-  return JsonSerializer.Deserialize<Definition[]>(file).ToDictionary(q=>q.Id);
+  var entries=JsonSerializer.Deserialize<Definition[]>(file).ToDictionary(q=>q.Id);
+  foreach(var (id,item,count) in ExpertJobs.Collections)
+   entries[id]=new Definition(id,new[]{item,count},Array.Empty<int>(),Array.Empty<int[]>());
+  return entries;
  });
  public static bool Handles(uint quest)=>Catalog.Value.ContainsKey(quest);
  public static Definition Get(uint quest)=>Catalog.Value.GetValueOrDefault(quest);
@@ -57,6 +60,8 @@ public sealed partial class CharStore {
    if(remaining>0)return(null,new());
   }
   var accepted=GetAcceptedQuests(expected).Where(id=>id!=quest).ToList();var completed=GetCompletedQuests(expected);completed.Add(quest);
-  var row=CommitCharacterState(expected,WithCompletedQuests(WithAcceptedQuests(WithInventory(expected.StateJson,inv),accepted),completed));return(row,row==null?new():updates);
+  var state=WithCompletedQuests(WithAcceptedQuests(WithInventory(expected.StateJson,inv),accepted),completed);
+  if(ExpertJobs.StartType(quest)!=0)state=ExpertJobs.Assign(state,quest);
+  var row=CommitCharacterState(expected,state);return(row,row==null?new():updates);
  }
 }

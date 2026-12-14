@@ -1,0 +1,59 @@
+using System;
+using System.Linq;
+using System.Text.Json.Nodes;
+
+namespace FreshRoot;
+
+// PVF n_Quest/Expertjob. [job change quest] 20 is a profession chain.
+public static class ExpertJobs
+{
+    public static readonly (uint Id,int Item,int Count)[] Collections = {
+        (2702,3037,100), (2708,3037,100), (2710,3037,100), (2712,3037,100),
+        (11019,3227,1), (11014,2610024,1), (11017,2610042,1)
+    };
+
+    public static int Branch(uint id) => id switch {
+        2702 or 11007 or 11019 or 11009 => 1,
+        2708 or 11013 or 11014 or 11015 => 2,
+        2710 or 10020 or 10021 => 3,
+        2712 or 11016 or 11017 or 11018 => 4,
+        _ => 0
+    };
+
+    public static int StartType(uint id) => id is 2702 or 2708 or 2710 or 2712 ? Branch(id) : 0;
+
+    public static bool Eligible(CharRow row, uint id, uint[] previous)
+    {
+        int branch = Branch(id);
+        if (row.Level < 20 || branch == 0) return false;
+        var done = CharStore.GetCompletedQuests(row);
+        if (done.Contains(id) || !previous.All(done.Contains)) return false;
+        int current = JsonNode.Parse(row.StateJson)?["expert_job_type"]?.GetValue<int>() ?? 0;
+        if (current != (StartType(id) != 0 ? 0 : branch)) return false;
+        return !done.Concat(CharStore.GetAcceptedQuests(row)).Any(q => Branch(q) != 0 && Branch(q) != branch);
+    }
+
+    public static string Assign(string json, uint quest)
+    {
+        int type = StartType(quest);
+        var state = JsonNode.Parse(json)!.AsObject();
+        if (type == 0 || (state["expert_job_type"]?.GetValue<int>() ?? 0) != 0)
+            throw new InvalidOperationException("Invalid expert job assignment");
+        state["expert_job_type"] = type;
+        state["expert_job_level"] = 1;
+        state["expert_job_exp"] = 0;
+        state["expert_job_durability"] = type is 1 or 3 ? 300 : 0;
+        return state.ToJsonString();
+    }
+
+    public static byte[] Info(CharRow row)
+    {
+        var state = JsonNode.Parse(row.StateJson);
+        var data = new byte[10];
+        data[0] = state?["expert_job_type"]?.GetValue<byte>() ?? 0;
+        data[1] = 3;
+        BitConverter.TryWriteBytes(data.AsSpan(2), state?["expert_job_exp"]?.GetValue<uint>() ?? 0u);
+        BitConverter.TryWriteBytes(data.AsSpan(6), state?["expert_job_durability"]?.GetValue<uint>() ?? 0u);
+        return data;
+    }
+}

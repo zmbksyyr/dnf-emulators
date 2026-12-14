@@ -488,7 +488,7 @@ public sealed partial class GameServer
             m.Op43Count = 0;
             m.PickedDrops.Clear();
             m.RoomKills.Clear();
-            m.KilledByMap.Clear();
+            m.KilledByMap.Clear(); m.KillSummary.Reset();
             m.GroundDrops.Clear();
             m.PlayerDead = false;
             m.SettlementStarted = false;

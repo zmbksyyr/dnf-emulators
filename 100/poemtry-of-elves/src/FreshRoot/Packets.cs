@@ -11737,7 +11737,7 @@ public static partial class Packets
 			}
 			foreach ((ushort, uint, byte, byte, byte, byte) m in room.Item3)
 			{
-				if (m.Item4 == 3)
+				if (m.Item4 is 3 or 8)
 				{
 					bossX = room.Item1;
 					bossY = room.Item2;
@@ -11785,7 +11785,21 @@ public static partial class Packets
 		var info=list.ToArray();if(dungeonId==100000151u){info[8]=1;info[9]=0;info[10]=1;info[11]=0;info[12]=0;}return info;
 	}
 
-	public static byte[] StartMap(uint mapId, uint seed) => StartMap(mapId, seed, null);
+	// N29: loaded rooms use create=0. The caller supplies the layer transition.
+    public static byte[] ResumeStoryRoom(byte x, byte y, uint seed)
+    {
+        var packet = new List<byte>(16) { x, y, 0 };
+        Wire.PutU32(packet, seed);
+        packet.Add(2);
+        packet.Add(0);
+        Wire.PutU32(packet, 1u);
+        packet.Add(0);
+        packet.Add(0);
+        packet.Add(255);
+        return packet.ToArray();
+    }
+
+    public static byte[] StartMap(uint mapId, uint seed) => StartMap(mapId, seed, null);
 
 	// DIAG fix-cleared-room: exclude actors already killed in this run so a
 	// cleared room stays empty when the player walks back into it.
@@ -11817,7 +11831,9 @@ public static partial class Packets
 		for (int i = 0; i < monsters.Length; i++)
 		{
 			Wire.PutU16(list, WisdomPhase(mapId,monsters[i].Item1));
-			Wire.PutU32(list, TutorialCatalog.Map(mapId) is {} tr && tr.Indexes.TryGetValue(monsters[i].Item1,out var nativeIndex) ? nativeIndex : mapId==AwakeningTrial.Battle ? (monsters[i].Item4==5?(uint)(monsters[i].Item1-403):0u) : mapId==SirocoStory.Map ? (monsters[i].Item4==5?0u:(uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1)) : mapId is 100000485u or 100000656u ? (monsters[i].Item4==5?0u:(uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1)) : placements!=null ? (uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1) : IsExtendedQuestMap(mapId) ? (uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1) : (uint)i);
+			Wire.PutU32(list, IsExtendedQuestMap(mapId) && monsters[i].Item4 is 5 or 8
+                ? (uint)nativePlacements.TakeWhile(m=>m.Item1!=monsters[i].Item1).Count(m=>m.Item4 is 5 or 8)
+                : TutorialCatalog.Map(mapId) is {} tr && tr.Indexes.TryGetValue(monsters[i].Item1,out var nativeIndex) ? nativeIndex : mapId==AwakeningTrial.Battle ? (monsters[i].Item4==5?(uint)(monsters[i].Item1-403):0u) : mapId==SirocoStory.Map ? (monsters[i].Item4==5?0u:(uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1)) : mapId is 100000485u or 100000656u ? (monsters[i].Item4==5?0u:(uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1)) : placements!=null ? (uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1) : IsExtendedQuestMap(mapId) ? (uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1) : (uint)i);
 			Wire.PutU16(list, monsters[i].Item1);
 			Wire.PutU32(list, wisdomType==6&&WisdomPhase(mapId,monsters[i].Item1)==3?109010633u:monsters[i].Item2);
 			PutU8(list, monsters[i].Item3);
@@ -12340,7 +12356,7 @@ public static partial class Packets
 		}
 		foreach ((ushort, uint, byte, byte, byte, byte) m in room.Item3)
 		{
-			if (m.Item4 == 3)
+			if (m.Item4 is 3 or 8)
 			{
 				return true;
 			}
@@ -12549,12 +12565,8 @@ private static readonly Dictionary<uint, int> DungeonBasisLevel = new Dictionary
 		return list.ToArray();
 	}
 
-	// DIAG fix-settle31: noti 35 CLEAR_DUNGEON_REWARD, S100
-	// SettlementPackets.ClearReward/ClearRewardCore, single player with
-	// the default free reward (item 1107 x1) = 277 bytes
-	// (261 fixed + 8 per reward tuple). champion/super/boss/monster EXP
-	// are 0: per-kill EXP is already granted via op39/op37.
-	public static byte[] ClearReward(uint clearExp,uint equipment=0,int memberSlot=0,IReadOnlyDictionary<int,uint>? partyRewards=null,IReadOnlyDictionary<int,(uint Item,uint Count)[]>? materialRewards=null,IReadOnlyDictionary<int,uint>? goldRewards=null,IReadOnlyDictionary<int,uint>? paidRewards=null,uint paidCost=0,IReadOnlyDictionary<int,(uint Item,uint Count)[]>? group5Rewards=null)
+	// NOTI 35 reports EXP already granted on death. Only clearExp is granted at settlement.
+	public static byte[] ClearReward(uint clearExp,uint equipment=0,int memberSlot=0,IReadOnlyDictionary<int,uint>? partyRewards=null,IReadOnlyDictionary<int,(uint Item,uint Count)[]>? materialRewards=null,IReadOnlyDictionary<int,uint>? goldRewards=null,IReadOnlyDictionary<int,uint>? paidRewards=null,uint paidCost=0,IReadOnlyDictionary<int,(uint Item,uint Count)[]>? group5Rewards=null,SettlementExperience? kills=null)
 	{
 		List<byte> list = new List<byte>();
 		Wire.PutU32(list, clearExp);
@@ -12567,10 +12579,10 @@ private static readonly Dictionary<uint, int> DungeonBasisLevel = new Dictionary
 		list.Add(0);
 		for (int i = 0; i < 8; i++) Wire.PutU32(list, 0u);
 		Wire.PutU32(list, 1u);
-		Wire.PutU32(list, 0u);
-		Wire.PutU32(list, 0u);
-		Wire.PutU32(list, 0u);
-		Wire.PutU32(list, 0u);
+		Wire.PutU32(list, kills?.Champion ?? 0u);
+		Wire.PutU32(list, kills?.SuperChampion ?? 0u);
+		Wire.PutU32(list, kills?.Boss ?? 0u);
+		Wire.PutU32(list, kills?.Named ?? 0u);
 		// First 8 reward groups: group 0 = free rewards (gold placeholder
 		// + item 1107 x1), groups 1-3,5-7 empty, group 4 = paid (empty).
 		for(int i=0;i<8;i++){
@@ -12589,7 +12601,7 @@ private static readonly Dictionary<uint, int> DungeonBasisLevel = new Dictionary
 		Wire.PutU32(list, 0u);
 		list.Add(1);
 		list.Add(0);
-		Wire.PutU32(list, 0u);
+		Wire.PutU32(list, kills?.Total ?? 0u);
 		Wire.PutU32(list, 0u);
 		Wire.PutU32(list, 0u);
 		Wire.PutU32(list, 0u);

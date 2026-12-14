@@ -10,6 +10,8 @@ public sealed class GameSession
 {
 	public int NewBladeCandidateId;
 	public uint SirocoChainQuest;
+    public readonly Dictionary<(uint Map, uint Object), int> StoryObjectReports = new();
+    public readonly HashSet<uint> LoadedStoryRooms = new();
 	public string? Account;
 
 	public string? Mac;
@@ -125,6 +127,7 @@ public sealed class GameSession
 
 	// DIAG fix-cleared-room: actor IDs killed per MapId in this dungeon run.
 	// A room re-entered after all its monsters died stays empty.
+	public readonly SettlementExperience KillSummary = new();
 	public Dictionary<uint, HashSet<uint>> KilledByMap = new Dictionary<uint, HashSet<uint>>();
 
 	public bool Op31Sent;

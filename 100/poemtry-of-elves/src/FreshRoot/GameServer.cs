@@ -1728,6 +1728,7 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 1437, S100LogBytes.Town1437.ToArray(), "town-1437");
 		await SendAsync(stream, s, 0, 13, Packets.ItemContainer13(47u), "town-item13-c47");
 		await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "town-userinfo549");
+        await PublishPreviousVillageAsync(stream,s);
 		// Lv.100 gear/weapon backfill (2026-11-30): grant BEFORE reading townInv so op13 includes it.
 		// Lv.100 满级奖励改走邮件（2026-12-03，用户定）：旧的密制防具/武器背包直发
 		// （EnsureLevel100Gear/Weapon）已停用，改发一封最高天装备邮件。
@@ -1775,7 +1776,7 @@ public sealed partial class GameServer
 		ushort num = (ushort)(((object)s.Selected == null) ? 8 : CharStore.GetCargoCapacity(s.Selected));
         await SendAsync(stream,s,0,13,Packets.PersonalCargo13(s.Selected),"town-item13-c2");
 		await SendAsync(stream, s, 0, 13, AccountCargo13(s), "town-item13-c12");
-		await SendAsync(stream, s, 0, 205, S100LogBytes.Town205.ToArray(), "town-205");
+		await SendAsync(stream, s, 0, 205, ExpertJobs.Info(s.Selected), "town-205");
 		await SendAsync(stream, s, 0, 537, S100LogBytes.Town537_0.ToArray(), "town-537-0");
 		await SendAsync(stream, s, 0, 537, S100LogBytes.Town537_1.ToArray(), "town-537-1");
 		await SendAsync(stream, s, 0, 537, S100LogBytes.Town537_2.ToArray(), "town-537-2");
@@ -2380,7 +2381,7 @@ public sealed partial class GameServer
             s.ChannelEntryAreaPending = false;
             await ClearPartyOnDisconnectAsync(s);
             s.TownAvatarRefreshPending = false;
-            s.BackpackInitSent=false;s.DungeonId=0;s.MapId=0;s.Room=0;s.Kills=0;s.Op43Count=0;s.Op31Sent=false;s.PickedDrops.Clear();s.RoomKills.Clear();s.KilledByMap.Clear();
+            s.BackpackInitSent=false;s.DungeonId=0;s.MapId=0;s.Room=0;s.Kills=0;s.Op43Count=0;s.Op31Sent=false;s.PickedDrops.Clear();s.RoomKills.Clear();s.KilledByMap.Clear();s.KillSummary.Reset();
             if(s.SpecialRunKind==6&&s.Oculus!=null)foreach(var group in s.Oculus.Killed.GroupBy(k=>k.Map))s.KilledByMap[group.Key]=group.Select(k=>k.Actor).ToHashSet();s.SettlementStarted=false;
 			s.Selected = null;
 			s.Phase = "CharacterList";
@@ -2814,6 +2815,8 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 0, 345, new byte[20], "giveup-quest-zero345");
 			await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected), "giveup-quest-active561");
 			await SendAsync(stream, s, 0, 342, QuestCatalog.Completed(s.Selected), "giveup-quest-snapshot342", compressed: true);
+            if(ExpertJobs.Branch((uint)num37)!=0)
+                await SendAsync(stream,s,0,21,Packets.QuestList(s.Selected.Level,QuestCatalog.Available(s.Selected)),"expert-giveup21");
 			break;
 		}
 		case 33:
@@ -2824,7 +2827,9 @@ public sealed partial class GameServer
                         if(quest==12122||EpicQuests.IsSimpleTrigger(quest)){
               var ready=s.Authed&&s.Selected!=null&&s.Account==s.Selected.AccountId&&s.AcceptedQuests.Contains(quest)?_store.SetWisdomReady(s.Selected,quest,true):null;
               if(ready==null){await SendAsync(stream,s,1,33,Packets.Fail(7),"epic-simple-rejected33");break;}
-              ApplyTicketRow(s,ready);var ack=new List<byte>{1};Wire.PutU16(ack,quest);Wire.PutU32(ack,0);await SendAsync(stream,s,1,33,ack.ToArray(),"epic-simple33");await SendAsync(stream,s,0,561,Packets.ActiveQuestList(s.AcceptedQuests,ready),"epic-simple561");break;
+              ApplyTicketRow(s,ready);var ack=new List<byte>{1};Wire.PutU16(ack,quest);Wire.PutU32(ack,0);await SendAsync(stream,s,1,33,ack.ToArray(),"epic-simple33");await SendAsync(stream,s,0,561,Packets.ActiveQuestList(s.AcceptedQuests,ready),"epic-simple561");
+              if(quest is 3272 or 3599 or 3991)await TryClearStorySceneAsync(stream,s,quest);
+              break;
             }
                         if(quest==12196){
               var ready=s.Authed&&s.Selected!=null&&s.Account==s.Selected.AccountId&&s.Phase=="Town"&&s.Town==76&&s.Area==0&&s.AcceptedQuests.Contains(quest)&&body[^1]==0?_store.SetWisdomReady(s.Selected,quest,true):null;
@@ -2848,6 +2853,10 @@ public sealed partial class GameServer
 			int off3 = 2;
 			ushort item4 = Wire.ReadU16(body, ref off3);
 			ushort rewardChoice = body.Length >= 6 ? BitConverter.ToUInt16(body, 4) : (ushort)0xFFFF;
+            if(ExpertJobs.Branch(item4)!=0 && (s.Selected==null || s.Selected.AccountId!=s.Account ||
+               !s.AcceptedQuests.Contains(item4) || !QuestCatalog.CharacterEligible(s.Selected,item4))){
+                await SendAsync(stream,s,1,34,Packets.Fail(7),"expert-ineligible34");break;
+            }
             if(item4==CharStore.EnlightenmentQuest){await FinishEnlightenmentScrollAsync(stream,s,body);break;}
             if(AwakeningDialogue.Handles(item4)){await FinishRoyDialogueAsync(stream,s,item4,body);break;}
             if(NpcQuests.Handles(item4)){await FinishQuestNpcAsync(stream,s,item4,rewardChoice);break;}
@@ -2857,8 +2866,11 @@ public sealed partial class GameServer
                 ApplyTicketRow(s,finish.Row);s.AcceptedQuests.Remove(item4);
                 foreach(var change in finish.Updates)await SendAsync(stream,s,0,14,Packets.UpdateItem14(change.Slot,change.Item,change.Count),"collection-consume14");
                 uint colExp=await GrantQuestRewardsAsync(stream,s,item4,rewardChoice);
+                await AcceptNextEpicAsync(stream,s,item4);
                 var ack=new List<byte>{1};Wire.PutU16(ack,item4);ack.Add(0);Wire.PutU32(ack,colExp);ack.AddRange(new byte[3]);
                 await SendAsync(stream,s,1,34,ack.ToArray(),"collection-finish34");
+                if(ExpertJobs.StartType(item4)!=0)
+                    await SendAsync(stream,s,0,205,ExpertJobs.Info(s.Selected),"expert-job205");
                 await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"collection-finish561");
                 await SendAsync(stream,s,0,342,QuestCatalog.Completed(s.Selected),"collection-finish342",compressed:true);
                 await SendAsync(stream,s,0,21,Packets.QuestList(s.Selected.Level,QuestCatalog.Available(s.Selected)),"collection-next21");
@@ -2869,6 +2881,7 @@ public sealed partial class GameServer
                 if(hrow==null){await SendAsync(stream,s,1,34,Packets.Fail(7),"epic-hunt-finish34-rejected");break;}
                 ApplyTicketRow(s,hrow);s.AcceptedQuests.Remove(item4);
                 uint huntExp=await GrantQuestRewardsAsync(stream,s,item4,rewardChoice);
+                await AcceptNextEpicAsync(stream,s,item4);
                 var ack=new List<byte>{1};Wire.PutU16(ack,item4);ack.Add(0);Wire.PutU32(ack,huntExp);ack.AddRange(new byte[3]);
                 await SendAsync(stream,s,1,34,ack.ToArray(),"epic-hunt-finish34");
                 await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"epic-hunt-finish561");
@@ -2896,6 +2909,7 @@ public sealed partial class GameServer
 					ApplyTicketRow(s, done34.Row);
 				}
 				uint genExp = await GrantQuestRewardsAsync(stream, s, item4, rewardChoice);
+                if(done34.Completed.Contains(item4))await AcceptNextEpicAsync(stream,s,item4);
 				var completedAck = new List<byte> { 1 }; Wire.PutU16(completedAck, item4);
 				completedAck.Add(0); Wire.PutU32(completedAck, genExp); completedAck.AddRange(new byte[3]);
 				await SendAsync(stream, s, 1, 34, completedAck.ToArray(), item4 == 5154 ? "hunt-finish34" : "ack-finish34");
@@ -2931,6 +2945,9 @@ public sealed partial class GameServer
 				}
 			}
 			break;
+		case 1418:
+            await ReturnFromSeriaAsync(stream,s,body);
+            break;
 		case 36:
 		{
 			if ((object)s.Selected == null)
@@ -2977,8 +2994,9 @@ public sealed partial class GameServer
             }
 			if(IsOculusChannel(s)&&s.Town!=81||IsSpecialChannel(s,111)&&s.Town!=67||IsSpecialChannel(s,107)&&s.Town!=85){SetChannelEntryTown(s);_log.Write($"DIAG special-portal-route char={s.Selected.Id} target={s.Town}/{s.Area} xy={s.X},{s.Y}");}
             _log.Write($"DIAG op36-set-area id={s.Selected?.Id} town={s.Town} area={s.Area} x={s.X} y={s.Y} dir={s.Dir}");
-			await SendTownAreaAsync(stream, s);
-            if(s.Town==SiroccoChallengeDungeons.WaitingTown&&(s.Area==SiroccoChallengeDungeons.WaitingArea||s.Area==SiroccoChallengeDungeons.ReturnArea))await SendSiroccoChallengeSequentialAsync(stream,s);
+			RememberVillage(s);
+            await SendTownAreaAsync(stream, s);
+            if(s.Town==SiroccoChallengeDungeons.WaitingTown&&(s.Area==SiroccoChallengeDungeons.WaitingArea||(IsSpecialChannel(s,110)&&s.Area==SiroccoChallengeDungeons.ReturnArea)))await SendSiroccoChallengeSequentialAsync(stream,s);
             if(SpecialPartyKind(s)==6&&s.PartyId!=0)await RestoreTownPartyMembershipAsync(s);
             if(SpecialPartyKind(s)==11&&s.PartyId!=0)await SendToSessionAsync(s,0,9,NativePartyInfo(s,refresh:true),"blackcrow-area-party9");
 			break;
@@ -3056,8 +3074,9 @@ public sealed partial class GameServer
             if(s.Selected!=null && s.Phase=="Selected" && !CharStore.IsTutorialFinished(s.Selected))s.Phase="TutorialPreview";
 			if(await HandleAntonSelectEnterAsync(stream,s))break;
 			await SendAsync(stream, s, 1, 15, new byte[3] { 1, 1, 0 }, "ack-enter-dungeon15");
+			await SendStoryPermissionsAsync(stream, s);
 			await SendAsync(stream, s, 0, 27, new byte[47], "dungeon-list27-zeros");
-            if(IsSpecialChannel(s,110)||s.Town==SiroccoChallengeDungeons.WaitingTown)await SendSiroccoChallengeSequentialAsync(stream,s);
+            if(s.Town==SiroccoChallengeDungeons.WaitingTown && s.Area==SiroccoChallengeDungeons.WaitingArea)await SendSiroccoChallengeSequentialAsync(stream,s);
 			break;
 		case 16:
 		{
@@ -3156,6 +3175,8 @@ public sealed partial class GameServer
 			s.WisdomBossMap=s.DungeonId==100000151u?new uint[]{100000222u,100000491u,100000492u,100000493u}[Random.Shared.Next(4)]:0u;
             var sirocoLayout=SirocoQuestChain.ForDungeon(s.DungeonId,s.AcceptedQuests);
             s.SirocoChainQuest=sirocoLayout?.Quest??0;
+            s.LoadedStoryRooms.Clear();
+            s.StoryObjectReports.Clear();
             s.MapId = s.SpecialRunKind==6&&s.Oculus!=null?s.Oculus.EntryMap:s.SpecialRunKind==11&&s.BlackCrow!=null&&s.BlackCrow.LastMapId!=0?s.BlackCrow.LastMapId:sirocoLayout?.First??Packets.DungeonFirstRoom(s.DungeonId);
             // DIAG delos-enter: 切斯特小镇 4 副本（德洛斯矿山/记忆之地/痛苦地下室/黑暗神殿 _0/_1/_2）
             // 的首房来自 PVF 真实 .dgn（DungeonRooms），不再回落到副本 ID 本身（100000176 曾误取洞察之眼房间数据致闪退）。
@@ -3167,7 +3188,7 @@ public sealed partial class GameServer
 			s.Op43Count = 0;
 			s.PickedDrops.Clear();
 			s.RoomKills.Clear();
-			s.KilledByMap.Clear();
+			s.KilledByMap.Clear(); s.KillSummary.Reset();
 			if(s.SpecialRunKind==11&&s.BlackCrow!=null&&s.BlackCrow.SavedKills.Count>0){
 				foreach(var kv in s.BlackCrow.SavedKills)s.KilledByMap[kv.Key]=new HashSet<uint>(kv.Value);
 			}
@@ -3206,7 +3227,7 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 0, 13, TalismanInventory(s.Selected), "dungeon-item13-c46");
             foreach(var wt in CharStore.GetWornTalismans(s.Selected))await SendAsync(stream,s,0,14,TalismanWorn14(wt),"dungeon-talisman-worn14");
 			await SendCompassesAsync(stream, s);
-			await SendAsync(stream, s, 0, 205, S100LogBytes.Town205.ToArray(), "dungeon-205");
+			await SendAsync(stream, s, 0, 205, ExpertJobs.Info(s.Selected), "dungeon-205");
 			await SendAsync(stream, s, 0, 537, S100LogBytes.Town537_0.ToArray(), "dungeon-537-0");
 			await SendAsync(stream, s, 0, 537, S100LogBytes.Town537_1.ToArray(), "dungeon-537-1");
 			await SendAsync(stream, s, 0, 537, S100LogBytes.Town537_2.ToArray(), "dungeon-537-2");
@@ -3241,7 +3262,8 @@ public sealed partial class GameServer
 		case 37:
 		{
 			s.Phase = "Dungeon";
-			await SendAsync(stream, s, 1, 37, Packets.Ack(), "ack-finish-loading37");
+			if (s.SirocoChainQuest != 0) s.LoadedStoryRooms.Add(s.MapId);
+            await SendAsync(stream, s, 1, 37, Packets.Ack(), "ack-finish-loading37");
 			await SendAsync(stream, s, 0, 30, new byte[5], "finish-loading30-zeros");
 			await SendAsync(stream, s, 0, 19, Packets.SkillInfo(AvailableSp(s, s.Selected?.Level ?? 1), SkillList(s), CharStore.AvailableTp(s.Selected)), "finish-skill19");
 			await SendAsync(stream, s, 0, 1361, S100LogBytes.Town1361.ToArray(), "finish-1361");
@@ -3294,6 +3316,7 @@ public sealed partial class GameServer
 			if (s.Phase != "Dungeon" || body.Length < 4) break;
 			int off16 = 0;
 			uint sid = Wire.ReadU32(body, ref off16);
+            if(await HandleStoryObjectAsync(stream,s,sid,body))break;
             if(!await GrantWisdomLootAsync(stream,s,sid))break;
             _log.Write($"DIAG death-report dungeon={s.DungeonId} map={s.MapId} actor={sid} owner={(body.Length>=6?BitConverter.ToUInt16(body,4):0)} phase={s.Phase}");
 			            // Replay a death notification when the client retries; never re-award EXP or drops.
@@ -3339,6 +3362,16 @@ public sealed partial class GameServer
 					if(BladeSongDungeons.IsBladeSongDungeon(s.DungeonId)&&monSpecial!=1&&monCode!=56718u){killExp=Packets.BladeKillExp(BladeSongDungeons.BasisLevel(s.DungeonId),s.Selected?.Level??1,s.DungeonDifficulty);_log.Write($"DIAG blade-song-kill-exp char={s.Selected?.Id} dungeon={s.DungeonId} basis={BladeSongDungeons.BasisLevel(s.DungeonId)} charLevel={s.Selected?.Level} killExp={killExp}");}
 				}
 			}
+            // The scripted boss in Q6210 is a dummy: credit its actual death
+            // without turning neutral cinematic actors into combat targets.
+            if(s.SirocoChainQuest==6210 && s.MapId==292106200 && monCode==107009977 &&
+               CurrentPlayer(s) && s.AcceptedQuests.Contains(6210)){
+                var progress=_store.RecordEpicHuntKill(s.Selected,s.DungeonId,monCode);
+                if(progress.Row!=null){
+                    ApplyTicketRow(s,progress.Row);
+                    await SendAsync(stream,s,0,561,Packets.ActiveQuestList(s.AcceptedQuests,s.Selected),"story-dummy561");
+                }
+            }
             if(s.Selected!=null && !Packets.IsExtendedFriend(s.MapId,sid) && TryGetRoomMonsterFor(s,(ushort)sid,out var dropMonster,out _,out _)) {
                 var drops=_store.GrantQuestCollections(s.Selected,s.DungeonId,s.DungeonDifficulty,dropMonster);
                 if(drops.Row!=null && drops.Updates.Count>0) {
@@ -3418,6 +3451,12 @@ public sealed partial class GameServer
 			{
 				int level3 = s.Selected.Level;
 				(num59, advExpb) = _store.AddExp(s.Account, s.Selected.Id, killExp);
+                if (killExp > 0)
+                {
+                    var mob = RoomMonstersFor(s).FirstOrDefault(m => m.Item1 == sid);
+                    if (mob.Item2 != 0 && mob.Item5 != 1)
+                        s.KillSummary.Record(mob.Item4==8 ? (byte)3 : mob.Item4, (uint)killExp, mob.Item2);
+                }
 				if (num59 != level3)
 				{
 					_log.Write($"DIAG exp-levelup id={s.Selected.Id} level={level3}->{num59} totalExp={advExpb} sp={AvailableSp(s, num59)}");
@@ -3470,6 +3509,8 @@ public sealed partial class GameServer
 				s.KilledByMap[s.MapId] = killedInRoom;
 			}
 			killedInRoom.Add(sid);
+            if(s.SirocoChainQuest==6210 && monCode==107009977 && EpicQuests.HuntRemaining(s.Selected,6210)==0)
+                await TryClearStorySceneAsync(stream,s,6210);
             await RecordOculusDeathAsync(s,sid);
             await BattlePassFactAsync(stream,s,1,1);
             await CompleteNativeTutorialRoomAsync(stream,s);
@@ -3733,7 +3774,8 @@ public sealed partial class GameServer
 			var clearGroup5 = s.SpecialRunKind==7
 				? CardMembers(s).Select((p,i)=>(i,p.ExileTalismanRewards)).ToDictionary(x=>x.i,x=>x.ExileTalismanRewards)
 				: null;
-			await SendAsync(stream, s, 0, 35, Packets.ClearReward(clearExp,s.CardEquipment,CardMemberSlot(s),s.CardRound!.Rewards,clearMaterials,s.CardRound.Gold,s.CardRound.PaidRewards,SettlementCardRound.PaidCost,clearGroup5), "settle-clear35");
+			await SendAsync(stream, s, 0, 35, Packets.ClearReward(clearExp,s.CardEquipment,CardMemberSlot(s),s.CardRound!.Rewards,clearMaterials,s.CardRound.Gold,s.CardRound.PaidRewards,SettlementCardRound.PaidCost,clearGroup5,s.KillSummary), "settle-clear35");
+            _log.Write($"DIAG settlement-exp char={s.Selected?.Id} dungeon={s.DungeonId} champion={s.KillSummary.Champion} super={s.KillSummary.SuperChampion} boss={s.KillSummary.Boss} named={s.KillSummary.Named} total={s.KillSummary.Total}");
 			await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected), "settle-quest561");
 			if (newLevel > oldLevel46)
 				await SendAsync(stream, s, 0, 21, Packets.QuestList(newLevel, QuestCatalog.Available(s.Selected)), "settle-levelup21");

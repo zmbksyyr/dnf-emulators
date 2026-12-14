@@ -119,7 +119,7 @@ public sealed partial class GameServer {
   foreach(var changed in afterInv.Where(i=>!before.Contains(i)))
    await SendAsync(stream,s,0,14,Packets.UpdateItem14(changed.Slot,changed.ItemId,changed.Count,CharStore.GetUnsealed(row),CharStore.GetDurability(row)),"settle-free-reward14");
   await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(row)),"settle-card-gold14");
-  _log.Write($"DIAG card-claimed char={row.Id} slot={CardMemberSlot(s)} card={card} items={grantList.Count} reason={reason}");return true;
+  _log.Write($"DIAG card-claimed char={row.Id} slot={CardMemberSlot(s)} card={card} items={grantList.Count} reason={reason} ids={string.Join(",",grantList.Select(x=>x.Item1))}");return true;
  }
  private async Task MaybeAutomaticCardAsync(Stream stream,GameSession s,DateTimeOffset now){
   // Idle socket ticks must use the same serialization as incoming card requests.

@@ -19,6 +19,7 @@ public sealed partial class GameServer {
   foreach(var change in result.Updates)await SendAsync(stream,s,0,14,Packets.UpdateItem14(change.Slot,change.Item,change.Count),"npc-quest-reward-or-consume14");
   bool alreadyGrantedItems=NpcQuests.Items(quest).Length==0&&result.Updates.Count>0;
   uint grantedExp=await GrantQuestRewardsAsync(stream,s,quest,rewardChoice,skipItems:alreadyGrantedItems);
+  await AcceptNextEpicAsync(stream,s,quest);
   var latest=s.Selected??result.Row;
   var ack=new List<byte>{1};Wire.PutU16(ack,quest);ack.Add(0);Wire.PutU32(ack,grantedExp);ack.AddRange(new byte[3]);await SendAsync(stream,s,1,34,ack.ToArray(),"npc-quest34");
   await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(latest,s.AcceptedQuests),latest),"npc-finish561");

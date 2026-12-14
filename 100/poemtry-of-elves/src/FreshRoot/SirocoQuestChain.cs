@@ -12,7 +12,11 @@ public static class SirocoQuestChain {
   if(gzRaw==null)return main;
   using var gz=new GZipStream(gzRaw,CompressionMode.Decompress);
   var extra=JsonSerializer.Deserialize<Layout[]>(gz)!;
-  return main.Concat(extra.Where(l=>!known.Contains(l.Quest))).ToArray();
+  // Dungeon 61 maze 5 is keyed by child 3425; the active parent is 3347.
+  var layouts=main.Concat(extra.Where(l=>!known.Contains(l.Quest))).ToList();
+  if(!layouts.Any(l=>l.Quest==3347))
+   layouts.Add(new Layout(3347,61,76330,76331,0,new[]{new Room(76330,0,0,false),new Room(76331,1,0,false)},5));
+  return layouts.ToArray();
  });
  public static bool Handles(uint quest)=>ExileRange(quest)!=null||EpicQuests.IsNpcRange(quest)||quest is 12302 or 12312 or 12314||Layouts.Value.Any(l=>l.Quest==quest);
  public static Layout ForQuest(uint quest)=>Layouts.Value.SingleOrDefault(l=>l.Quest==quest);

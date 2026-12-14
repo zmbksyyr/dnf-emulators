@@ -90,6 +90,7 @@ public static class QuestCatalog
     }
     private static bool CharacterEligible(CharRow row,Quest q)
     {
+        if(q.Chain==20) return ExpertJobs.Eligible(row,q.Id,q.Previous);
         int grow=CharStore.GetGrowType(row),branch=grow&15,stage=grow>>4;
         string job=row.Job>=0&&row.Job<Jobs.Length?"`["+Jobs[row.Job]+"]`":"";
         bool Target(int[] t)=>t.Length==3&&(t[0]<0||t[0]==row.Job)&&(t[1]<0||t[1]==branch)&&(t[2]<0||t[2]==stage);
@@ -114,6 +115,21 @@ public static class QuestCatalog
             &&(q.Id==8935?true:q.Id==12312?complete.Contains(12311u)||complete.Contains(12323u):q.Id==12392?complete.Contains(12391u)||complete.Contains(12401u):q.Id==12418?complete.Contains(12417u)||complete.Contains(12427u):q.Id==12420?complete.Contains(12419u)||complete.Contains(12428u):q.Previous.All(complete.Contains))&&!q.Excluded.Any(complete.Contains)))
             .Select(q=>q.Id).Distinct().Order().ToArray();
     }
+    // Only a direct, available main-story successor can be auto-accepted.
+    public static uint NextEpic(CharRow row, uint finished)
+    {
+        const string epic = "`[epic]`";
+        if (!Quests.Value.Any(q=>q.Id==finished && q.Grade==epic) ||
+            !CharStore.GetCompletedQuests(row).Contains(finished)) return 0;
+        var active = CharStore.GetAcceptedQuests(row).ToHashSet();
+        if (Quests.Value.Any(q=>q.Grade==epic && active.Contains(q.Id))) return 0;
+        var available = Available(row).ToHashSet();
+        var next = Quests.Value.Where(q=>q.Grade==epic && q.Previous.Contains(finished)
+            && available.Contains(q.Id) && PastQuests.CanAcceptKnownQuest(row,q.Id))
+            .Select(q=>q.Id).Distinct().Take(2).ToArray();
+        return next.Length==1 && !FactionQuests.Handles(next[0]) ? next[0] : 0;
+    }
+
     public static int NextBlockedEpicMinLevel(CharRow? row)
     {
         if (row == null || row.Level >= 100) return 0;
