@@ -11,6 +11,8 @@ public static class Client110HostM2Tests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN C7 roster return ignores late C120 and C143 without changing selection or blocking re-entry",
+            LateSyncAfterRosterReturn);
         yield return ("110CN C36 Seon warp gate accepts only the qualified native sentinel and replays without saving again",
             SeonWarpGateC36);
         yield return ("110CN Host M2 initial town entry projects 1028B N376, N19 skills and 188B N13/N14 bag, cargo and worn",
@@ -39,6 +41,34 @@ public static class Client110HostM2Tests
             BuffRegistrationCacheAndSelectiveN1360);
         yield return ("110CN Host M2 N19 orders single-key commands before hold-key '&' commands and preserves 1024B N376 tail",
             SkillCommandRegistrationOrderAnd1024Locks);
+    }
+
+    private static async Task LateSyncAfterRosterReturn()
+    {
+        await using var h = new HostHarness();
+        h.SeedCharacter(id: 1, name: "RosterHero", job: 0, level: 10, growType: 0, initialized: true);
+        await h.EnterTownReadyAsync();
+        await h.DispatchAsync(7, []);
+        await h.DispatchAsync(7, []);
+        var roster = h.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+        Check.Equal(LocalEntryPhase.CharacterList, roster.Phase);
+        Check.True(roster.Selected is null);
+        var persisted = h.Store.Account;
+        h.Sent.Clear();
+
+        await h.DispatchAsync(120, []);
+        await h.DispatchAsync(143, [0, 31, 0, 0, 0, 1]);
+        await Check.ThrowsAsync<ProtocolException>(async () => { await h.DispatchAsync(120, [1]); });
+        Check.Equal(0, h.Sent.Count);
+        Check.True(ReferenceEquals(roster, h.Session.Snapshot.Get<LocalAccountSnapshot>()));
+        Check.True(ReferenceEquals(persisted, h.Store.Account));
+
+        await h.DispatchAsync(8, [255, 255, 2]);
+        await h.DispatchAsync(4, [0, 0]);
+        await h.DispatchAsync(120, []);
+        await h.DispatchAsync(120, []);
+        Check.Equal(LocalEntryPhase.TownReady, h.Session.Snapshot.Get<LocalAccountSnapshot>()!.Phase);
+        Check.True(h.Sent.Any(p => p.Class == 0 && p.Opcode == 2));
     }
 
     private static async Task SeonWarpGateC36()
