@@ -21,6 +21,7 @@
 | `assignments.json` | 分片 owner、领取状态、权重、分类统计 |
 | `new-features-inbox.csv` | 检测过程中发现的新功能暂存区 |
 | `allocator.py` | 重新分片/均衡的脚本 |
+| `integrate.py` | 把各 shard 的状态/备注/负责人回填到总账，并更新 assignments 的脚本 |
 | `README.md` | 本文件 |
 
 总账统计口径：把 S9A1、上游 S9A1、_bteam、移植包快照、refServer100、精灵之诗、115CN 的源码按文件名/类名归一化合并，并叠加成品服运行时模块名。自动归一化会把同名拆分文件合并，也可能把不同架构的同功能文件拆成“跨版本新增候选”，需要人工归并。
@@ -103,6 +104,7 @@ git push -u origin scan/<group>-<date>
 3. 更新 `assignments.json` 的 `owner`/`claim_status`（并行批次由集成者统一维护）。
 4. 重新运行 `python Scan/allocator.py --shards 8` 生成下一轮分片（如需要；运行前确认已保留正在进行的 owner/领取状态，或先提交当前分支）。
 5. 每次同步后更新 `assignments.json` 的 `generated_at` 并提交；不要把本机绝对路径写入共享文件。
+6. 可用 `python Scan/integrate.py` 把各 shard 的 `当前状态`/`检查结果`/`负责人`/`领取状态`/`备注`/`证据` 回填总账；脚本不会覆盖总账已有成功样本为静态结果。回填后人工核对新增/别名项，再提交。
 
 ## 6. 当前优先检查项
 
