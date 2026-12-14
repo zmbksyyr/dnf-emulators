@@ -182,12 +182,17 @@ public static class LocalEntryPackets
         // Keep the remaining flags constrained to the observed ordinary shape.
         return job<=15 && (options.IsEmpty
             || options.Length==12 && options[..8].SequenceEqual(new byte[]{0,0,0,0,0,0,255,0})
-                && options[8]<=5 && options[9..].IndexOfAnyExcept((byte)0)<0);
+                && options[8]<=5 && options[9..].IndexOfAnyExcept((byte)0)<0
+            || NativeGrowOffset(options)>=0);
     }
+    // 未打补丁的 37.9.13 客户端（成品服抓包）：名字后是 00 00 00 FF 00 <grow> 再补零，比 S9A1 补丁版少 3 个前导零。
+    private static int NativeGrowOffset(ReadOnlySpan<byte> options)=>
+        options.Length is >=6 and <=19 && options[..5].SequenceEqual(new byte[]{0,0,0,255,0}) && options[5]<=5
+            && options[6..].IndexOfAnyExcept((byte)0)<0 ? 5 : -1;
     public static byte ReadCreateGrowType(byte job,ReadOnlySpan<byte> options)
     {
         if(!IsSupportedCreateOptions(job,options))throw new ProtocolException("Unsupported character creation options");
-        return options.IsEmpty?(byte)0:options[8];
+        return options.IsEmpty?(byte)0:NativeGrowOffset(options) is >=0 and var native?options[native]:options[8];
     }
     public static LocalSelectCharacterRequest ReadSelectRequest(ReadOnlySpan<byte> body)
     {
@@ -282,10 +287,13 @@ public static class LocalEntryPackets
     // launcher remaps 376 to native 362, whose three-U8 reader initializes
     // the scene container index subsequently read by the Mode0 consumer.
     public static byte[] SceneIndexInitialize()=>[0,0,0];
+    // 原生客户端没有启动器的 376→362 映射：成品服进城直接发 0/362（16 字节全 0）。
+    public static ushort SceneIndexInitializeOp=>Native.NativeGameCodec.Enabled?(ushort)362:SceneIndexInitializeOpcode;
     // Fixed fae and three independent captured town sequences use an empty
     // notice. The matched launcher synthesizes the native state U32 at its
     // read call without consuming wire bytes. Preserve the empty wire body.
-    public static byte[] SceneComplete()=>[];
+    // 原生客户端没有这个合成桩，要从包体读 U32：成品服 / 115cn 都发 16 字节全 0。
+    public static byte[] SceneComplete()=>Native.NativeGameCodec.Enabled?new byte[16]:[];
     public static byte[] ActorDisplayRemove(LocalCharacterView character,bool nativePartyNotices=false)
     {
         Validate(character);
@@ -364,7 +372,7 @@ public static class LocalEntryPackets
         Validate(character);
         if(conquerorRemaining>253402300799UL||skillMasterRemaining>253402300799UL||crystalRemaining>253402300799UL)throw new ProtocolException("Premium duration exceeds supported native range");
         byte count=(byte)((conquerorRemaining==0?0:1)+(skillMasterRemaining==0?0:1)+(crystalRemaining==0?0:1));
-        var writer=new PacketWriter(234+count*9).U8(1).U32(0).U32(character.Created).U16(character.Id)
+        var writer=new PacketWriter(256+count*9).U8(1).U32(0).U32(character.Created).U16(character.Id)
             .U16(character.FatigueUsed).U16(character.FatigueLimit).U16(0).U8(count);
         // AF044 0338C490: count at offset17, followed by type U8 / seconds U64.
         if(conquerorRemaining!=0)writer.U8(22).U64(conquerorRemaining);
@@ -377,19 +385,57 @@ public static class LocalEntryPackets
             // 0338CAED's installed TownByte reader consumes one byte. The next
             // reader 04F19250 consumes flag/count followed by completed U8 keys.
             writer.U32(0).U8(checked((byte)initialTown)).U8(0);
+            if(character.TutorialDone)writer.U8(1).U8(31);else writer.U8(0);
+            return writer.U16(0).U16(0).U8(0).U16(0).U8(0).Bytes();
         }
-        else writer.U32(0).U32(initialTown).Raw(new byte[12]).U8(38).U8(0);
-        if(character.TutorialDone)writer.U8(1).U8(31);else writer.U8(0);
-        // Legacy profiles retain their direct-town policy. Native opening
-        // profiles project the persisted pending/completed state instead.
-        return writer.U16(0).U16(0).U8(0).U16(0).U8(0).Bytes();
+        // Legacy 布局按成品服 1/4 抓包逐字节对齐（8 个样本完全一致）：
+        // town 固定 38 在 offset222，offset223 保留 flag 0，随后 3 字节保留，
+        // offset227 是已完成引导 key 数量，之后逐项 key，再跟 8 字节尾，
+        // 正文补齐到 256 字节。旧实现把数量写在 offset224 且只写 key31，
+        // 客户端读不到已完成集合，会重新走 C15/C16 引导，最后 C35 被拒。
+        writer.U32(0).U32(initialTown).Raw(new byte[12]).U8(38).U8(0).Raw(new byte[3]);
+        if(character.TutorialDone)writer.U8(4).U8(1).U8(30).U8(31).U8(36);else writer.U8(0);
+        var legacy=writer.U16(0).U16(0).U8(0).U16(0).U8(0).U8(0).Bytes();
+        if(legacy.Length<256){var padded=new byte[256];legacy.CopyTo(padded,0);return padded;}
+        return legacy;
     }
     public static byte[] Level(LocalCharacterView character)
     {Validate(character);return new PacketWriter(4).U32(character.Level).Bytes();}
     public static byte[] Mode0(LocalCharacterView character)=>Mode0(character,false);
+    // 对照原版 N2 Mode0（成品服抓包 finished-20261213-140502，与 115cn TownSlayerEntityCn115 同构）：
+    // hdr5 + 140B 状态 + id + 名字 + job/grow/level/0/0 + 仅已穿戴行(slot,id,U32 blobLen,26B) + 固定尾。
+    // 未打补丁客户端没有 SceneRaw71/Absent 桩，不能收 S9A1 的 71B 头和 14 槽摘要。
+    private static readonly byte[] NativeMode0Tail=NativeTail(120,(84,8),(92,1),(98,255));
+    // 对照原版 N2 Mode1：hdr5 + 21B + id + U64 经验 + U32(89)+89B 属性 + mask + 行数 + 103B 行 + 26B + 两页技能 + 尾。
+    // 成品抓包 10 帧（4/5/6 行）一致：行后固定 26 字节 0，技能页后的尾只有 [10]=1。
+    private static readonly byte[] NativeMode1Tail=NativeTail(22,(10,1));
+    private static byte[] NativeTail(int length,params (int Offset,byte Value)[] values)
+    {var tail=new byte[length];foreach(var (offset,value) in values)tail[offset]=value;return tail;}
+    private static byte[] NativeMode0(LocalCharacterView character)
+    {
+        var writer=new PacketWriter(1024).U8(0).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(new byte[140]);
+        String(writer.U16(character.Id),character.Name).U8(character.Job).U8(character.GrowType).U8(character.Level).U8(0).U8(0);
+        var worn=Equipment(character);writer.U8(checked((byte)worn.Count));
+        foreach(var row in worn)writer.U8(row.Slot).U32(row.TemplateId).U32(0).Raw(new byte[26]);
+        return writer.Raw(NativeMode0Tail).Bytes();
+    }
+    private static byte[] NativeMode1(LocalCharacterView character)
+    {
+        var writer=new PacketWriter(2048).U8(1).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(new byte[21])
+            .U16(character.Id).U64(character.Experience).U32(89).Raw(character.Stats.AsSpan(0,89).ToArray()).U8(character.EquipmentSlotMask);
+        var worn=Equipment(character);writer.U8(checked((byte)worn.Count));
+        foreach(var row in worn)writer.Raw(LocalEquipmentPackets.NativeActorRow(row));
+        writer.Raw(new byte[26]);
+        for(int tree=0;tree<2;tree++)
+        {var skills=tree==0?character.Skills:character.SecondSkills??character.Skills;
+            writer.U8((byte)skills.Count);foreach(var skill in skills.OrderBy(s=>s.Id))writer.U16(skill.Id).U8(skill.Level);}
+        return writer.Raw(NativeMode1Tail).Bytes();
+    }
     public static byte[] Mode0(LocalCharacterView character,bool nativeTownProfile140)
     {
-        Validate(character);var writer=new PacketWriter(1024).U8(0).U16(1).U8(character.ServerGroup).U8(character.Channel);
+        Validate(character);
+        if(Native.NativeGameCodec.Enabled)return NativeMode0(character);
+        var writer=new PacketWriter(1024).U8(0).U16(1).U8(character.ServerGroup).U8(character.Channel);
         // AF044 03750C6D copies raw[10] to player info+4DC: the reservation
         // event flag, not character level. 039F845D rejects class tickets when
         // it is positive. Ordinary characters have no reservation entitlement.
@@ -425,7 +471,9 @@ public static class LocalEntryPackets
     }
     public static byte[] Mode1(LocalCharacterView character,bool full=false)
     {
-        Validate(character);var writer=new PacketWriter(8192).U8(1).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(new byte[16])
+        Validate(character);
+        if(Native.NativeGameCodec.Enabled)return NativeMode1(character);
+        var writer=new PacketWriter(8192).U8(1).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(new byte[16])
             .U16(character.Id).U64(character.Experience).U32(StatsBytes).Raw(character.Stats).U8(character.EquipmentSlotMask);
         EquipmentRows(writer,full?Equipment(character):[],full?character.Pet:null,full?character.PetSkin:null);
         // 0374CEE0 reads the selected BUFF skill and an equipment-row count here.
@@ -463,7 +511,14 @@ public static class LocalEntryPackets
     public static byte[] Area(LocalCharacterView character)
     {Validate(character);return new PacketWriter(13).U16(character.Id).U32(character.Town).U8(character.Area).U16(character.X).U16(character.Y).U8(character.Direction).U8(character.AreaState).Bytes();}
     public static byte[] Town(LocalCharacterView character)
-    {Validate(character);return new PacketWriter(12).U8(character.Town).U8(character.Area).U16(1).U16(character.Id).U16(character.X).U16(character.Y).U8(character.Direction).U8(character.AreaState).Bytes();}
+    {
+        Validate(character);
+        // 原生 0/24（成品服抓包 6 帧一致）：town 是 U32（S9A1 靠 TownByte 桩读 1 字节），末尾多一个固定 U8(1)。
+        if(Native.NativeGameCodec.Enabled)
+            return new PacketWriter(16).U32(character.Town).U8(character.Area).U16(1).U16(character.Id).U16(character.X).U16(character.Y)
+                .U8(character.Direction).U8(character.AreaState).U8(1).Bytes();
+        return new PacketWriter(12).U8(character.Town).U8(character.Area).U16(1).U16(character.Id).U16(character.X).U16(character.Y).U8(character.Direction).U8(character.AreaState).Bytes();
+    }
     public static byte[] Fatigue(LocalCharacterView character)
     {Validate(character);return new PacketWriter(10).U16(character.FatigueUsed).U16(character.FatigueLimit).U16(0).U16(0).U16(0).Bytes();}
 }
