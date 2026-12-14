@@ -11,6 +11,12 @@ public static class LocalSkillsModule
         foreach(var route in entryRoutes)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:120 or 143}
                 ?new(route.Key,new InitializationHandler(route.Value)):route;
+        BodyProbes.Register(28,new ParseBodyProbe(body=>LocalSkillsPackets.ReadSlot(body)));
+        BodyProbes.Register(29,new ParseBodyProbe(body=>LocalSkillsPackets.ReadTraining(body)));
+        BodyProbes.Register(483,new ParseBodyProbe(body=>LocalSkillsPackets.ReadReset(body)));
+        BodyProbes.Register(260,new ParseBodyProbe(body=>LocalSkillStylePackets.ReadSwitch(body)));
+        BodyProbes.Register(439,new ParseBodyProbe(body=>LocalSkillsPackets.ReadCommandLocks(body)));
+        BodyProbes.Register(331,new ParseBodyProbe(body=>LocalSkillsPackets.ReadCommands(body)));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,29),new SkillHandler(quests));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,28),new SkillHandler(quests));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,483),new SkillHandler(quests));
