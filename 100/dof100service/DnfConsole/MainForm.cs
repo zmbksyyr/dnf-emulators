@@ -16,7 +16,7 @@ internal sealed class MainForm : Form
 
     readonly Button _btnStart = Btn("▶ 启动服务器"), _btnStop = Btn("■ 停止服务器"), _btnGame = Btn("🎮 启动游戏"),
         _btnAll = Btn("⚡ 一键启动"), _btnBuild = Btn("🔨 编译服务器"), _btnLogs = Btn("📁 日志目录"), _btnClear = Btn("清空日志");
-    readonly TextBox _txtServer = new() { Dock = DockStyle.Fill }, _txtClient = new() { Dock = DockStyle.Fill }, _txtLauncher = new() { Dock = DockStyle.Fill };
+    readonly TextBox _txtServer = new() { Dock = DockStyle.Fill }, _txtClient = new() { Dock = DockStyle.Fill };
     readonly RichTextBox _log = new()
     {
         Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.FromArgb(24, 24, 28), ForeColor = Color.Gainsboro,
@@ -45,17 +45,16 @@ internal sealed class MainForm : Form
         Controls.Add(logBox);
 
         // ── 路径设置 ──
-        var paths = new GroupBox { Text = "路径设置", Dock = DockStyle.Top, Height = 150, Padding = new Padding(8) };
-        var pt = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 4 };
+        var paths = new GroupBox { Text = "路径设置", Dock = DockStyle.Top, Height = 120, Padding = new Padding(8) };
+        var pt = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 3 };
         pt.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
         pt.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         pt.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80));
         AddPathRow(pt, 0, "服务端 (S9A1\\Server)", _txtServer, folder: true);
         AddPathRow(pt, 1, "客户端目录 (含 DNF.exe)", _txtClient, folder: true);
-        AddPathRow(pt, 2, "精简版启动器 DLL", _txtLauncher, folder: false);
         var save = new Button { Text = "保存路径", Width = 100, Height = 28 };
         save.Click += (_, _) => SavePaths();
-        pt.Controls.Add(save, 1, 3);
+        pt.Controls.Add(save, 1, 2);
         paths.Controls.Add(pt);
         Controls.Add(paths);
 
@@ -81,7 +80,6 @@ internal sealed class MainForm : Form
 
         _txtServer.Text = settings.ServerRoot;
         _txtClient.Text = settings.ClientDir;
-        _txtLauncher.Text = settings.MiniLauncher;
 
         // 启动/停止都在后台跑，不锁界面；重复点击由 Core 拦下。只有编译会锁住冲突按钮（编译时 dll 被占用）。
         _btnStart.Click += (_, _) => RunBackground(() => _core.StartServer());
@@ -158,7 +156,6 @@ internal sealed class MainForm : Form
     {
         _core.S.ServerRoot = _txtServer.Text.Trim().Trim('"');
         _core.S.ClientDir = _txtClient.Text.Trim().Trim('"');
-        _core.S.MiniLauncher = _txtLauncher.Text.Trim().Trim('"');
         _core.S.Save(_settingsPath);
         Append("✔ 路径已保存：" + _settingsPath, LogKind.Ok);
         _ = RefreshStatus();

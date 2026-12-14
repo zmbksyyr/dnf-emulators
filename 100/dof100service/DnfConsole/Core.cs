@@ -214,7 +214,6 @@ internal sealed class Core
     {
         var client = ClientDir();
         if (client == null) return Fail($"找不到 DNF.exe：{S.ClientDir}（在下面“路径设置”里改客户端目录）");
-        if (!File.Exists(S.MiniLauncher)) return Fail("找不到精简版启动器：" + S.MiniLauncher);
         if (ServerProcess() == null) return Fail("我们的服务器没在运行，先点“启动服务器”。");
         if (!ListenerOwners().ContainsKey(ChannelPort)) return Fail($"服务器还没监听 {ChannelPort}，等它就绪再启动游戏。");
 
@@ -224,8 +223,10 @@ internal sealed class Core
         int running = Process.GetProcessesByName("DNF").Length;
         if (running > 0) return Fail($"已有 {running} 个 DNF.exe 在运行，请先关闭旧客户端再启动游戏。");
 
-        var launcherDir = Path.GetDirectoryName(S.MiniLauncher) ?? Repo;
-        var start = new ProcessStartInfo("dotnet", $"\"{S.MiniLauncher}\" --client \"{client}\"")
+        Emit("启动游戏（内置 TCLS / 回环频道 / native-notify 补丁）……", LogKind.Info);
+        var assembly = typeof(Program).Assembly.Location;
+        var launcherDir = Path.GetDirectoryName(assembly) ?? Repo;
+        var start = new ProcessStartInfo("dotnet", $"\"{assembly}\" --launcher \"{client}\"")
         {
             WorkingDirectory = launcherDir,
             UseShellExecute = false,
@@ -235,7 +236,6 @@ internal sealed class Core
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
         };
-        Emit("启动精简版启动器（TCLS / 回环频道 / native-notify）……", LogKind.Info);
         using var launcher = new Process { StartInfo = start };
         launcher.OutputDataReceived += (_, e) =>
         {
@@ -253,7 +253,7 @@ internal sealed class Core
         }
         catch (Exception error)
         {
-            return Fail("启动精简版启动器失败：" + error.Message);
+            return Fail("启动精简启动器失败：" + error.Message);
         }
 
         await launcher.WaitForExitAsync();
@@ -261,7 +261,7 @@ internal sealed class Core
             return Ok("游戏已启动，TCLS / 回环频道 / native-notify 补丁安装完成。");
 
         var logPath = Path.Combine(launcherDir, "minilauncher.log");
-        return Fail($"精简版启动器失败 (exit {launcher.ExitCode})，详见 {logPath}");
+        return Fail($"精简启动器失败 (exit {launcher.ExitCode})，详见 {logPath}");
     }
 
     void EmitLauncherLine(string line)
