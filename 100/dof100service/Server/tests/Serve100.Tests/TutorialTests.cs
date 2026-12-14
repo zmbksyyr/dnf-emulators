@@ -36,6 +36,7 @@ internal static class TutorialTests
         yield return("Tutorial native select independent flag count key vectors retain legacy layout",Vectors);
         yield return("Tutorial new creation pending admission entry replay rollback completion and cold restoration",Lifecycle);
         yield return("Tutorial real TCP first143 and120 automatically enter without client15 or16 and duplicates preserve fatigue assets and completion",async()=>{await Tcp(143);await Tcp(120);});
+        yield return("Tutorial native TCP C16 admits once and sends the opening loader sequence before C37",NativeTcp);
         yield return("Tutorial uncertain COMMIT before and after retires owner and restores saved progress",UnknownCommit);
         yield return("Tutorial terminal clear without type3 boss automatically returns town after durable completion and retries rollback",()=>Tcp(143,true));
     }
@@ -60,7 +61,7 @@ internal static class TutorialTests
     private sealed class Bootstrap(QuestCinematicTests.Fixture f,ICommandExecutor inner):ICommandExecutor
     {public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)=>command is ObserveFrameCommand {Name:"TutorialBoot"}
         ?ValueTask.FromResult(new CommandEffect("TutorialBoot",new Boot(f.Account,f.Assets))):inner.ExecuteAsync(command,context,token);}
-    private static async Task<(QuestCinematicTests.Fixture F,Catalog C)> Create(bool pending=true,bool combat=false)
+    private static async Task<(QuestCinematicTests.Fixture F,Catalog C)> Create(bool pending=true,bool combat=false,bool starterGear=false)
     {
         var catalog=new Catalog();var d=catalog.Definition;
         if(combat)
@@ -74,6 +75,10 @@ internal static class TutorialTests
         using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList},false,default)){write.Commit();account=write.Proposed;}
         var template=new LocalEntryTests.SyntheticTemplates().Get(0)! with {Gameplay=new([],new(0,13,0,0,156,156,0,100,80),LocalQuestState.Empty,true)
             {Tutorial=pending?new(d.Dungeon.Id,d.Hash,d.ReturnPoint):null}};
+        if(starterGear)
+            template=template with {StarterEquipment=[new(990001,LocalItemKind.Weapon,9,64,12,1,45,1,1,template.SourceHash)
+                {WeaponQualification=LocalWeaponQualification.None},new(990002,LocalItemKind.Equipment,9,64,14,1,36,1,1,template.SourceHash)
+                {WornSlotIsNative=true}]};
         using(var write=await store.PrepareCreateAsync(account,"Opening",template,1,default)){write.Commit();account=write.Proposed;}
         Check.Equal(pending?(ushort)0:(ushort)1,account.Characters.Single().Area);
         using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.Selected,Selected=account.Characters.Single()},false,default)){write.Commit();account=write.Proposed;}
@@ -134,9 +139,26 @@ internal static class TutorialTests
         var(legacy,_)=await Create(false);Check.True(legacy.Account.Selected!.Gameplay.Tutorial is null);
         await legacy.Reconnect(Guid.NewGuid());Check.True(legacy.Account.Selected!.Gameplay.Tutorial is null);
     }
-    private static async Task Tcp(ushort firstSync,bool finish=false)
+    private static async Task NativeTcp()
     {
-        var(f,c)=await Create(combat:finish);await using var owner=new GameSession(8,new Bootstrap(f,Executor(f,c)));await f.Reconnect(owner.Id);
+        bool previous=Serve100.Protocol.Native.NativeGameCodec.Enabled;
+        Serve100.Protocol.Native.NativeGameCodec.Enabled=true;
+        try
+        {
+            // 7124/57796 from an observed Knight attempt (not a successful load).
+            // Compare the complete application bodies, excluding transport fill.
+            var knight=new LocalDungeonWireRun(7124,0,4,0,0,0,57796,0x5BDFC55A,[new(65460,1,0)]);
+            Check.Bytes(Convert.FromHexString("D41B0000000000000400FFFF000000000C000000FFFFFFFF000000000000000000000000"),
+                LocalDungeonPackets.Info(knight));
+            Check.Bytes(Convert.FromHexString("0000005AC5DF5B02000100000001C4E10000010000000000009201B4FF000001000000FF6400000000000000FF"),
+                LocalDungeonPackets.Start(knight));
+            await Tcp(120,native:true);await Tcp(120,native:true,starterGear:true);
+        }
+        finally{Serve100.Protocol.Native.NativeGameCodec.Enabled=previous;}
+    }
+    private static async Task Tcp(ushort firstSync,bool finish=false,bool native=false,bool starterGear=false)
+    {
+        var(f,c)=await Create(combat:finish,starterGear:starterGear);await using var owner=new GameSession(8,new Bootstrap(f,Executor(f,c)));await f.Reconnect(owner.Id);
         using(var write=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Phase=LocalEntryPhase.CharacterList,Selected=null},false,default)){write.Commit();f.Account=write.Proposed;}
         await owner.SubmitAsync(new ObserveFrameCommand("TutorialBoot"));using var module=new LocalEntryModule(f.Store,[],()=>0);
         await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0},new RouteRegistry(LocalTutorialModule.Routes(LocalDungeonCombatModule.Routes(LocalAssetsModule.Routes(module.Routes()),new LocalGameplayRulesTests.QuestCatalog()))),new MemorySink(),NullLogger.Instance,()=>owner,nativePartyNotices:true);
@@ -144,21 +166,81 @@ internal static class TutorialTests
         using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};using var cancel=deadline.Token.Register(socket.Dispose);
         await socket.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);
         await LocalEntryTests.Send(socket,4,[0,0],10);
-        var select=await LocalEntryTests.ReadExpected(socket,1,4,10);Check.Equal(217,select.Body.Length);Check.Bytes(new byte[11],select.Body[206..]);
+        var select=await LocalEntryTests.ReadExpected(socket,1,4,10);Check.Equal(native?233:217,select.Body.Length);
+        if(!native)Check.Bytes(new byte[11],select.Body[206..]);
         await LocalEntryTests.ReadExpected(socket,0,1378,10);
         await LocalEntryTests.Send(socket,firstSync,firstSync==143?Convert.FromHexString("002400000001"):[],11);await LocalEntryTests.ReadExpected(socket,1,firstSync,11);
-        foreach(ushort opcode in new ushort[]{376,2,2,124,53})await LocalEntryTests.ReadExpected(socket,0,opcode,11);
-        // Independent initial asset projections, then an unsolicited native loader;
-        // no town N23/N24 and no invented ACK15/ACK16 may precede it.
+        foreach(ushort opcode in native?new ushort[]{362,2,2,124,120,22,23,53,24}:new ushort[]{376,2,2,124,53})
+            await LocalEntryTests.ReadExpected(socket,0,opcode,11);
+        // The legacy auto-entry follows the assets. Native waits for the client.
         foreach(ushort opcode in new ushort[]{13,14,53,13})await LocalEntryTests.ReadExpected(socket,0,opcode,11);
-        foreach(ushort opcode in new ushort[]{27,5,2,2,28,29,36,2,120})await LocalEntryTests.ReadExpected(socket,0,opcode,11);
+        if(!native)foreach(ushort opcode in new ushort[]{27,5,2,2,28,29,36,2,120})await LocalEntryTests.ReadExpected(socket,0,opcode,11);
         Check.Equal((ushort)0,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Area);
         await LocalEntryTests.Send(socket,15,Convert.FromHexString("09030000"),12);
         Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,12)).Body);
+        if(native)
+        {
+            var fatigue=await LocalEntryTests.ReadExpected(socket,0,36,12);
+            Check.Equal((ushort)0,BinaryPrimitives.ReadUInt16LittleEndian(fatigue.Body));
+            await LocalEntryTests.ReadExpected(socket,0,5,12);
+            Check.Bytes(new byte[47],(await LocalEntryTests.ReadExpected(socket,0,27,12)).Body);
+            Check.Equal(LocalDungeonPhase.Selecting,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
+            Check.Equal((ushort)156,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Fatigue);
+            // A conflicting request cannot enter or send another loader batch.
+            await LocalEntryTests.Send(socket,16,Convert.FromHexString("0A0300000000000000FFFF00000000000000000000"),90);
+            Check.Equal((byte)0,(await LocalEntryTests.ReadExpected(socket,1,16,90)).Body[0]);
+            await LocalEntryTests.Send(socket,16,Convert.FromHexString("090300000100000000FFFF00000000000000000000"),91);
+            Check.Equal((byte)0,(await LocalEntryTests.ReadExpected(socket,1,16,91)).Body[0]);
+        }
         await LocalEntryTests.Send(socket,16,Convert.FromHexString("090300000000000000FFFF00000000000000000000"),13);
-        await LocalEntryTests.ReadExpected(socket,1,16,13);
+        var entered=await LocalEntryTests.ReadExpected(socket,1,16,13);
+        if(native)
+        {
+            Check.Bytes([1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],entered.Body);
+            await LocalEntryTests.ReadExpected(socket,0,5,13);
+            Check.Equal((byte)0,(await LocalEntryTests.ReadExpected(socket,0,2,13)).Body[0]);
+            var actor=(await LocalEntryTests.ReadExpected(socket,0,2,13)).Body;
+            Check.Equal((byte)1,actor[0]);
+            Check.Equal(starterGear?(byte)2:(byte)0,actor[130]);
+            var info=await LocalEntryTests.ReadExpected(socket,0,28,13);
+            Check.Equal(36,info.Body.Length);Check.Equal(777U,BinaryPrimitives.ReadUInt32LittleEndian(info.Body));
+            var map=await LocalEntryTests.ReadExpected(socket,0,29,13);
+            Check.Equal(778U,BinaryPrimitives.ReadUInt32LittleEndian(map.Body.AsSpan(14)));
+            await LocalEntryTests.ReadExpected(socket,0,36,13);
+            await LocalEntryTests.ReadExpected(socket,0,120,13);
+            var worn=(await LocalEntryTests.ReadExpected(socket,0,14,13)).Body;
+            Check.Equal((byte)3,worn[0]);Check.Equal(starterGear?(ushort)2:(ushort)0,BinaryPrimitives.ReadUInt16LittleEndian(worn.AsSpan(1)));
+            Check.Equal(starterGear?309:3,worn.Length);
+            if(starterGear)
+                for(int i=0;i<2;i++)
+                {
+                    int a=131+103*i,w=3+153*i;
+                    Check.Equal(12+2*i,(int)actor[a]);Check.Equal(12+2*i,(int)BinaryPrimitives.ReadUInt16LittleEndian(worn.AsSpan(w)));
+                    Check.Equal(990001u+(uint)i,BinaryPrimitives.ReadUInt32LittleEndian(actor.AsSpan(a+1)));
+                    Check.Bytes(actor.AsSpan(a+1,8).ToArray(),worn.AsSpan(w+2,8).ToArray());
+                    Check.Equal(i==0?(ushort)45:(ushort)36,BinaryPrimitives.ReadUInt16LittleEndian(actor.AsSpan(a+10)));
+                    Check.Bytes(actor.AsSpan(a+10,2).ToArray(),worn.AsSpan(w+11,2).ToArray());
+                }
+            await LocalEntryTests.ReadExpected(socket,0,13,13);
+        }
         Check.Equal(777u,owner.Snapshot.Get<LocalDungeonState>()!.Definition!.Id);
         Check.Equal((ushort)152,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Fatigue);
+        if(native)
+        {
+            Guid run=owner.Snapshot.Get<LocalDungeonState>()!.RunId;
+            await LocalEntryTests.Send(socket,16,Convert.FromHexString("090300000000000000FFFF00000000000000000000"),14);
+            Check.Bytes(entered.Body,(await LocalEntryTests.ReadExpected(socket,1,16,14)).Body);
+            Check.Equal(run,owner.Snapshot.Get<LocalDungeonState>()!.RunId);
+            Check.Equal((ushort)152,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Fatigue);
+            await LocalEntryTests.Send(socket,143,Convert.FromHexString("001E00000001"),15);
+            await LocalEntryTests.ReadExpected(socket,1,143,15);
+            Check.Equal(LocalDungeonPhase.Loading,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
+            await LocalEntryTests.Send(socket,37,new byte[8],16);
+            await LocalEntryTests.ReadExpected(socket,1,37,16);
+            foreach(ushort opcode in new ushort[]{37,30,120,36,3})await LocalEntryTests.ReadExpected(socket,0,opcode,16);
+            Check.Equal(LocalDungeonPhase.Ready,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
+            return;
+        }
         if(finish)
         {
             async Task Load(ushort seq)

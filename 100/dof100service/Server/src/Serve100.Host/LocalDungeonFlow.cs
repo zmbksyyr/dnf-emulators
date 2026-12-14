@@ -45,6 +45,13 @@ internal static class LocalDungeonFlow
                 await Notice(170,LocalDungeonPackets.SceneControl(actor.Id,outcome.SceneControlState,outcome.SceneControlKind));break;
             case LocalDungeonStatus.SelectorAcknowledged:
                 await Reply(15,LocalEntryPackets.Ack());
+                if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Run.Gate==LocalTutorialRules.Gate
+                    &&outcome.Run.Phase==LocalDungeonPhase.Selecting)
+                {
+                    await Notice(36,LocalEntryPackets.Fatigue(actor));
+                    await Notice(5,LocalDungeonPackets.Permissions(outcome.Run.Permissions));
+                    await Notice(27,LocalDungeonPackets.SelectorPreparation47());
+                }
                 if(outcome.RequiredEntryTickets>0)await MissingWisdomTickets();break;
             case LocalDungeonStatus.SelectorOpened:
                 await Reply(15,LocalEntryPackets.Ack());
@@ -143,6 +150,7 @@ internal static class LocalDungeonFlow
     {
         var selected=outcome.Account.Selected??throw new ProtocolException("Dungeon entry has no committed character");
         var actor=LocalEntryModule.View(selected);var definition=outcome.Run.Definition!;
+        bool nativeOpening=Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Run.Gate==LocalTutorialRules.Gate;
         var room=outcome.Run.Room??definition.Start;
         var run=new LocalDungeonWireRun(definition.Id,definition.MazeIndex,definition.BossX,definition.BossY,
             room.X,room.Y,room.MapId,outcome.Run.Seed,room.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase}).ToArray(),LocalDungeonNavigation.ActorBase(outcome.Run))
@@ -159,7 +167,7 @@ internal static class LocalDungeonFlow
         if(definition.Abaddon)await AbaddonAsync(context,sequence,token);
         await Notice(5,LocalDungeonPackets.Permissions([definition.Id]));
         await Notice(2,LocalActorProjection.Mode0(context,actor));
-        await Notice(2,LocalActorProjection.Mode1(context,actor));
+        await Notice(2,LocalActorProjection.Mode1(context,actor,full:nativeOpening));
         if(definition.Tournament is not null)
         {
             await Notice(372,LocalTournamentModule.Information(outcome.Run));
@@ -178,9 +186,14 @@ internal static class LocalDungeonFlow
             await Notice(29,LocalDungeonPackets.Start(run));
         }
         await Notice(36,LocalEntryPackets.Fatigue(actor));
-        await Notice(2,LocalActorProjection.Mode1(context,actor,full:true));
+        if(!nativeOpening)await Notice(2,LocalActorProjection.Mode1(context,actor,full:true));
         if(outcome.Oculus is null&&!context.NativePartyNotices)await Notice(9,LocalActorProjection.ActorDisplayAdd(context,actor,false));
         await Notice(120,LocalEntryPackets.TownScene());
+        if(nativeOpening&&outcome.Assets is {} openingAssets)
+        {
+            await Notice(14,LocalAssetsModule.WornPacket(openingAssets));
+            await Notice(13,LocalAssetsModule.BagPacket(openingAssets));
+        }
         if(outcome.Oculus is {} party)await Notice(1771,LocalOculusModule.RunningState(party));
         if(outcome.OculusEntryCounts is {} counts)await Notice(1769,LocalOculusModule.EntryCounters(counts));
         ValueTask Notice(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);

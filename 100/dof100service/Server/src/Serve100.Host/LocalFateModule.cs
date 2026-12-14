@@ -1,4 +1,4 @@
-using System.Collections.Immutable;
+﻿using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Protocol;
 
@@ -32,6 +32,21 @@ public static class LocalFateModule
             // and16/reference empty activity forms retain their own owner.
             if(packet.Opcode==18 && packet.Body.Length>16 && inner is not null)
                 return await inner.HandleAsync(packet,context,token);
+            // 原生客户端进城后发 1/681（活动号 0x104A=4170，U32 8，U32 时间戳）。成品服回 0/1984 计时状态 + 1/681「01 4A10 0000 0800 0000」。
+            // S9A1 解析器不认识该活动号，不回包时客户端卡在这一步，不再发 1/1873，城镇停在未就绪状态。
+            if(packet.Opcode==681 && Serve100.Protocol.Native.NativeGameCodec.Enabled && packet.Body.Length>=12
+                && System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(packet.Body)==0x104A)
+            {
+                uint stamp=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(packet.Body[8..]);
+                var timer=new byte[68];
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(timer,8);
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(timer.AsSpan(4),stamp+7);
+                timer[9]=1;
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(timer.AsSpan(10),stamp+1080);
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1984,packet.Sequence,timer),token);
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,681,packet.Sequence,[1,0x4A,0x10,0,0,8,0,0,0]),token);
+                return new("NativeFateTimer");
+            }
             var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
             var run=context.Session.Snapshot.Get<LocalDungeonState>();
             var definition=catalog.Definition;

@@ -1,3 +1,4 @@
+using Serve100.Game;
 using System.Text.RegularExpressions;
 
 namespace Serve100.Infrastructure.Resources;
@@ -22,7 +23,7 @@ internal static class LocalCrystalContractResources
             (100300088,"CC2337880B4E8C96362A8BBEA36EF1BDB583AB49687615F6795934A53C726459"),
             (100300089,"BDAEC34B0735AAFFCC886AA35B442C657F909324A3FAE2F6797BF6EE5DC0C9A2")];
         foreach(var rule in rules)
-            if(resources.Hash(resources.Resolve("equipment",rule.Id))!=rule.Hash)
+            if(!ResourcePins.Matches(resources.Hash(resources.Resolve("equipment",rule.Id)),rule.Hash,"equipment#"+rule.Id))
                 throw new InvalidDataException("Crystal contract effect source changed");
     }
 }

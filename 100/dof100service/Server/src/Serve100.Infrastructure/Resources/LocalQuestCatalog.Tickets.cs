@@ -8,7 +8,7 @@ namespace Serve100.Infrastructure.Resources;
 public sealed partial class LocalQuestCatalog
 {
     private static bool IsLegacyUpperAwakening(ushort id,string text)=>id==6413
-        &&Hash(text)=="021CA57975AC6EF09EC801B313E1C453E95A3B045130A3263E1342267610AF98";
+        &&ResourcePins.Matches(Hash(text),"021CA57975AC6EF09EC801B313E1C453E95A3B045130A3263E1342267610AF98","quest-ticket-text");
     private static readonly ImmutableHashSet<string> TicketQuestFields=ImmutableHashSet.Create(StringComparer.OrdinalIgnoreCase,
         "grade","difficulty","gold multiple","npc index","complete npc index","job","grow type","level","type","sub type","int data",
         "exception quest","reward type","reward int data","reward selection int data","name","depend message","condition message","solve message",

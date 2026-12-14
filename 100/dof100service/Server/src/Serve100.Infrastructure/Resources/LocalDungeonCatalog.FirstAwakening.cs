@@ -28,7 +28,7 @@ public sealed partial class LocalDungeonCatalog
             ("Cinematic/Dungeon/Cataclysm/FirstAwakening/Swordman_M/5113.cmt","80AEBFB347D6CF145055799302D698C38E4979767C454D1A887BB0065C97FEE9"),
             ("Cinematic/Dungeon/Cataclysm/FirstAwakening/Swordman_M/5114.cmt","C9ECFC208F7053BE41A0CFAF55F33D2D5CC8206B98DC34DEA6B5F189F43AE416"),
             ("Cinematic/Dungeon/Cataclysm/FirstAwakening/Swordman_M/5115.cmt","CD6DE5286E1E05A852478BEC40F7FB9014BF1BBD227BAF2B9052932ABEB36C6D")};
-        if(sources.Any(s=>resources.Probe(s.Path).Sha256!=s.Hash))return definition;
+        if(sources.Any(s=>!ResourcePins.Matches(resources.Probe(s.Path).Sha256,s.Hash,s.Path)))return definition;
         if(!room.MapAliases.SetEquals([53663])||room.CinematicLayer is not null
             ||!room.Monsters.Select(m=>m.Code).SequenceEqual(new uint[]{65455,65456,63821,65455})
             ||!definition.Rooms.Any(r=>r.X==3&&r.Y==1&&r.MapId==53545))

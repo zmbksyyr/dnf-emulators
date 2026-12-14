@@ -9,8 +9,8 @@ public static class LocalCommonInventoryPackets
         if(items.Count>50 || items.Select(row=>row.Slot).Distinct().Count()!=items.Count
             || items.Any(row=>row.Slot>=50 || row.Equipment || row.CountOrQuality is 0 or >int.MaxValue))
             throw new ProtocolException("Invalid common inventory45 complete rows");
-        var writer=new PacketWriter(3+119*items.Count).U8(45).U16((ushort)items.Count);
-        foreach(var row in items.OrderBy(row=>row.Slot))writer.Raw(LocalAssetsPackets.ItemRow(row));
+        var writer=new PacketWriter(3+ItemCore.Width*items.Count).U8(45).U16((ushort)items.Count);
+        foreach(var row in items.OrderBy(row=>row.Slot))writer.Raw(ItemCore.Widen(LocalAssetsPackets.ItemRow(row)));
         return writer.Bytes();
     }
 }

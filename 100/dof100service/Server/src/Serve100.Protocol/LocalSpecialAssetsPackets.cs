@@ -19,7 +19,9 @@ public static class LocalSpecialAssetsPackets
 {
     private static readonly Encoding TextEncoding=Encoding54936();
     private static Encoding Encoding54936(){Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);return Encoding.GetEncoding(54936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);}
-    public static byte[] Core(LocalSpecialItemView item)
+    // 原生 codec 下物品核心行是 153 字节（ItemCore），这里统一补宽；之前漏改导致 0/14 时装/宠物/神器行仍是 119。
+    public static byte[] Core(LocalSpecialItemView item)=>ItemCore.Widen(Core119(item));
+    private static byte[] Core119(LocalSpecialItemView item)
     {
         if(item.TemplateId is 0 or uint.MaxValue || item.Core153.Length!=153 || item.Pet is null && item.QualitySeed is 0 or >=999999999)
             throw new ProtocolException("Special row lacks its complete supported core");
@@ -64,14 +66,14 @@ public static class LocalSpecialAssetsPackets
     {
         if(items.Any(r=>r.Slot>11 || r.Avatar is null || r.Pet is not null) || items.Select(r=>r.Slot).Distinct().Count()!=items.Count)
             throw new ProtocolException("Avatar worn details are invalid");
-        var w=new PacketWriter(2200).U8(3).U16(12);for(ushort slot=0;slot<12;slot++)
+        var w=new PacketWriter(12*(ItemCore.Width+80)+3).U8(3).U16(12);for(ushort slot=0;slot<12;slot++)
         {var row=items.SingleOrDefault(r=>r.Slot==slot);if(row is null)w.Raw(Empty(slot));else{w.Raw(Core(row));AvatarSuffix(w,row.Avatar!);}}return w.Bytes();
     }
     public static byte[] ArtifactWorn(IReadOnlyList<LocalSpecialItemView> items)
     {
         if(items.Any(r=>r.Slot is <27 or >29 || r.Avatar is not null || r.Pet is not null) || items.Select(r=>r.Slot).Distinct().Count()!=items.Count)
             throw new ProtocolException("Artifact worn rows are invalid");
-        var w=new PacketWriter(360).U8(3).U16(3);for(ushort slot=27;slot<=29;slot++){var row=items.SingleOrDefault(r=>r.Slot==slot);w.Raw(row is null?Empty(slot):Core(row));}return w.Bytes();
+        var w=new PacketWriter(3*ItemCore.Width+3).U8(3).U16(3);for(ushort slot=27;slot<=29;slot++){var row=items.SingleOrDefault(r=>r.Slot==slot);w.Raw(row is null?Empty(slot):Core(row));}return w.Bytes();
     }
     // NOTI14 034185BF requires the existing object created by Mode1/3 before refreshing slot26.
     // NOTI105 updates serial details but cannot populate the worn inventory endpoint.
@@ -82,7 +84,7 @@ public static class LocalSpecialAssetsPackets
         if(skin is not null && (skin.Slot!=33 || skin.Pet is null || skin.Avatar is not null))
             throw new ProtocolException("Pet skin must own slot33 and its serial detail");
         includeSkin|=skin is not null;
-        var writer=new PacketWriter(241).U8(3).U16(includeSkin?(ushort)2:(ushort)1).Raw(pet is null?Empty(26):Core(pet));
+        var writer=new PacketWriter(2*ItemCore.Width+3).U8(3).U16(includeSkin?(ushort)2:(ushort)1).Raw(pet is null?Empty(26):Core(pet));
         if(includeSkin)writer.Raw(skin is null?Empty(33):Core(skin));return writer.Bytes();
     }
     // Pinned100 33F6E90 consumes the independent serial and all pet fields. The serial is not a Guid hash or quality seed.
@@ -104,5 +106,5 @@ public static class LocalSpecialAssetsPackets
         if(serial==0||value>100)throw new ProtocolException("Invalid creature state notification");
         return new PacketWriter(8).U32(serial).U32(value).Bytes();
     }
-    private static byte[] Empty(ushort slot){byte[] row=new byte[119];BinaryPrimitives.WriteUInt16LittleEndian(row,slot);BinaryPrimitives.WriteUInt32LittleEndian(row.AsSpan(2),uint.MaxValue);return row;}
+    private static byte[] Empty(ushort slot)=>ItemCore.Empty(slot);
 }

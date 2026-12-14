@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>NativeNotifyPatch</AssemblyName>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PlatformTarget>x64</PlatformTarget>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- 成品包原生补丁内核（见 vendor/README.md），随工具一起输出到 bin。 -->
+    <None Include="vendor\DNF100CN.Launcher.Kernel.dll" Link="DNF100CN.Launcher.Kernel.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

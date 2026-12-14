@@ -43,11 +43,11 @@ public static class LocalDungeonDropPackets
     public static byte[] DeathNotice(ushort actor,IReadOnlyList<LocalDungeonWireDrop> drops,ushort ownerActorKey)
     {
         RequireActor(actor);
-        if(drops.Count>ushort.MaxValue || drops.Count>(WireRules.MaximumFrameBytes-16-8)/127)
+        if(drops.Count>ushort.MaxValue || drops.Count>(WireRules.MaximumFrameBytes-16-8)/(127+ItemCore.Width-ItemCore.Legacy))
             throw new ProtocolException("Ground drop rows exceed the native packet budget");
         if(drops.Count>0)RequireActor(ownerActorKey);
         var objectKeys=new HashSet<uint>();var slots=new HashSet<ushort>();
-        var w=new PacketWriter(8+127*drops.Count).U16(actor).U16((ushort)drops.Count);
+        var w=new PacketWriter(8+(127+ItemCore.Width-ItemCore.Legacy)*drops.Count).U16(actor).U16((ushort)drops.Count);
         foreach(var drop in drops)
         {
             Validate(drop);
@@ -56,7 +56,7 @@ public static class LocalDungeonDropPackets
             w.U32(drop.ObjectKey).U16(drop.SceneSlot).U32(drop.ItemId)
                 .U32(drop.IsGold||drop.IsStackable?drop.Amount:drop.QualitySeed).U8(drop.Reinforcement).U16(drop.Durability).U8(drop.Binding)
                 .Raw(new byte[5]).U8(drop.AmplificationType).U16(drop.AmplificationValue)
-                .Raw(new byte[34]).U32(checked((uint)(drop.ExpiresAt??0))).Raw(new byte[59]).U16(ushort.MaxValue).U16(ownerActorKey);
+                .Raw(new byte[34]).U32(checked((uint)(drop.ExpiresAt??0))).Raw(new byte[59+ItemCore.Width-ItemCore.Legacy]).U16(ushort.MaxValue).U16(ownerActorKey);
         }
         return w.Raw([0,0,255,0]).Bytes();
     }

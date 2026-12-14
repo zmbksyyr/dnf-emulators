@@ -181,11 +181,28 @@ internal sealed class PvfTextDiskCache : IDisposable
         }
         if (_snapshot.Length == 0)
         {
+            // The identity includes assembly MVIDs, so every rebuild starts a new
+            // ~350 MB file. Drop the previous identities or they pile up forever.
+            DeleteStaleSiblings(parent);
             _append.Write(Header);
             _append.Flush(flushToDisk: false);
         }
         else _append.Position = _snapshot.Length;
         return true;
+    }
+
+    private void DeleteStaleSiblings(string? directory)
+    {
+        if (string.IsNullOrEmpty(directory)) return;
+        foreach (string file in Directory.EnumerateFiles(directory, "*.bin"))
+        {
+            if (string.Equals(Path.GetFullPath(file), Path.GetFullPath(_path), StringComparison.OrdinalIgnoreCase))
+                continue;
+            // A file still open by another running server fails to delete; leave it.
+            try { File.Delete(file); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
     }
 
     public void Dispose()

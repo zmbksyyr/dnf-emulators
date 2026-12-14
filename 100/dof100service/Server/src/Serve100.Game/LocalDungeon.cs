@@ -488,6 +488,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
             case LocalDungeonEnterCommand enter:
                 if(!current || (!enter.NormalOptions&&!enter.TrainingOptions) || !run.Permissions.Contains(enter.Dungeon))
                     return Unavailable(enter.Dungeon,"Unsupported options or no current selector permission");
+                if(run.Gate==LocalTutorialRules.Gate&&(enter.Difficulty!=0||enter.ChallengeStage!=0))
+                    return Result(LocalDungeonStatus.Rejected,run,reason:"The opening requires its default difficulty and stage");
                 if(LocalFarmingDungeonRules.Challenge(enter.Dungeon)
                     && !LocalFarmingDungeonRules.ChallengeFameEligible(character))
                     return Result(LocalDungeonStatus.Rejected,run,

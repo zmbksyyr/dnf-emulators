@@ -167,7 +167,9 @@ public static class LocalAssetsModule
         if(character is not null&&assets.Items.Any(row=>row.Location==7))
             packets.Add((13,LocalSpecialAssetsModule.PetBagPacket(character,assets)));
         if(assets.CashPurchases.Keys.Any(id=>!LocalNpcPurchaseRules.IsCounter(id)) || characterLimits?.Count>0 || cashPolicies?.Count>0)
-            packets.Add((851,LocalCommerceModule.CashLimitsPacket(assets,cashLimits,character:character,characterLimits:characterLimits,policies:cashPolicies,characterPolicies:characterPolicies)));
+            packets.Add(Serve100.Protocol.Native.NativeGameCodec.Enabled
+                ?((ushort)851,new byte[8])   // 原生客户端：成品服回 8 字节全零（差异清单 1a：我方多发内容）
+                :((ushort)851,LocalCommerceModule.CashLimitsPacket(assets,cashLimits,character:character,characterLimits:characterLimits,policies:cashPolicies,characterPolicies:characterPolicies)));
         if(assets.PersonalCargoCapacity>0)packets.Add((13,CargoPacket(assets,2)));
         if(assets.AccountCargoCapacity>0)packets.Add((13,CargoPacket(assets,12)));
         // Ordinary modules do not acquire an empty event container projection.

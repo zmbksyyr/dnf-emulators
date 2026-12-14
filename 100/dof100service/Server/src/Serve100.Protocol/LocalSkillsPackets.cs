@@ -107,10 +107,13 @@ public static class LocalSkillsPackets
     public static byte[] Skills(ushort sp,ushort tp,IReadOnlyList<LocalSkillWireRow> rows)
         =>Skills(sp,tp,rows,sp,tp,rows);
     public static byte[] Skills(ushort sp,ushort tp,IReadOnlyList<LocalSkillWireRow> rows,
-        ushort otherSp,ushort otherTp,IReadOnlyList<LocalSkillWireRow> otherRows)
+        ushort otherSp,ushort otherTp,IReadOnlyList<LocalSkillWireRow> otherRows,bool native100=false)
     {
         byte[] normal=Tree(sp,tp,rows),other=Tree(otherSp,otherTp,otherRows);
-        byte[] payload=new LocalGameplayProto().UInt(1,19).Message(2,normal).Message(2,other).Bytes();
+        var info=new LocalGameplayProto();
+        // The native 37.9.13 envelope contains the two trees without the legacy field 1.
+        if(!native100)info.UInt(1,19);
+        byte[] payload=info.Message(2,normal).Message(2,other).Bytes();
         return new PacketWriter(payload.Length+4).U32(checked((uint)payload.Length)).Raw(payload).Bytes();
     }
     private static byte[] Tree(ushort sp,ushort tp,IReadOnlyList<LocalSkillWireRow> rows)

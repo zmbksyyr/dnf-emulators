@@ -66,9 +66,11 @@ public static class Program
             builder.Configuration.Sources.Clear();
             builder.Configuration.AddConfiguration(effective.Settings);
             builder.Logging.ClearProviders();builder.Logging.AddJsonConsole(o=> {o.IncludeScopes=true;o.UseUtcTimestamp=true;o.TimestampFormat="yyyy-MM-ddTHH:mm:ss.fffZ";});
-            var options=builder.Configuration.GetSection("Server").Get<ServerOptions>() ?? new();options.Validate();
+            var options=builder.Configuration.GetSection("Server").Get<ServerOptions>() ?? new();options.Validate();Serve100.Protocol.ChannelDirectoryPackets.AddressWidth=options.ChannelAddressWidth;Serve100.Protocol.Native.NativeGameCodec.Enabled=options.NativeGameCodec;
             var testModules=builder.Configuration.GetSection("TestModules").Get<TestModuleOptions>() ?? new();testModules.Validate(options);
             var gameplay=builder.Configuration.GetSection("Gameplay").Get<LocalEntryOptions>() ?? new();gameplay.Validate(testModules.CounterEnabled,options);
+            Serve100.Game.ResourcePins.Strict=builder.Configuration.GetValue("Resources:StrictContentPins",true);
+            Serve100.Game.ResourcePins.Report=message=>Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {Kind="ResourcePinRelaxed",Message=message}));
             string? pvfSha256=null;
             if(gameplay.LocalAccountEnabled)
             {
@@ -539,6 +541,16 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 name,Math.Round(total-previousPhase,2),Math.Round(total,2),allocated-previousAllocation,gen0-previousGen0,gen1-previousGen1,gen2-previousGen2);
             previousPhase=total;previousAllocation=allocated;previousGen0=gen0;previousGen1=gen1;previousGen2=gen2;
         }
+        // 37.9.13 port: optional event catalogs whose content differs from the S9A1 reference PVF
+        // are disabled instead of aborting startup. Strict mode keeps the original fail-fast behavior.
+        T Optional<T>(string feature,Func<T> work,T fallback)
+        {
+            if(Serve100.Game.ResourcePins.Strict)return work();
+            try{return work();}
+            catch(Exception ex) when(ex is InvalidDataException or IOException or InvalidOperationException or KeyNotFoundException)
+            {log.LogWarning("OptionalFeatureDisabled Feature={Feature} Reason={Reason}",feature,ex.Message);return fallback;}
+        }
+        void OptionalRun(string feature,Action work)=>Optional(feature,()=>{work();return 0;},0);
         await store.InitializeAsync(cancellationToken);
         Phase("Storage");
         if(counterStore!=null)
@@ -590,8 +602,8 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                         log.LogWarning("LocalMainlineMazeUnavailable Dungeon={Dungeon} Maze={Maze} Reason={Reason}",issue.Dungeon,issue.Maze,issue.Reason);
                 Phase("DungeonDefinitions");
                 int fateLayouts=fate?.Prepare()??0;
-                int fateExchangeCount=fateExchange?.Prepare(fate?.Definition)??0;
-                int fateRewardBoxCount=fateRewardBoxes?.Prepare(fateExchange?.Definition)??0;
+                int fateExchangeCount=Optional("FateExchange",()=>fateExchange?.Prepare(fate?.Definition)??0,0);
+                int fateRewardBoxCount=Optional("FateRewardBoxes",()=>fateRewardBoxes?.Prepare(fateExchange?.Definition)??0,0);
                 Phase("Fate");
                 dungeonExperience?.Prepare();
                 Phase("DungeonExperience");
@@ -649,7 +661,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 timer.Restart();
                 // These catalogs own their data; item registration stays on the
                 // original serial path after all resource jobs have joined.
-                characterRenames?.Prepare();disguises?.Prepare();containerCoupons?.Prepare();cargoStageGifts?.Prepare();cashAvatars?.Prepare();
+                OptionalRun("CharacterRenames",()=>characterRenames?.Prepare());OptionalRun("Disguises",()=>disguises?.Prepare());OptionalRun("ContainerCoupons",()=>containerCoupons?.Prepare());OptionalRun("CargoStageGifts",()=>cargoStageGifts?.Prepare());OptionalRun("CashAvatars",()=>cashAvatars?.Prepare());
                 log.LogInformation("StartupTask Phase={Phase} Milliseconds={Milliseconds} ParallelGroup=WorldAndCommerce",
                     "SpecialItemsAndCashAvatars",Math.Round(timer.Elapsed.TotalMilliseconds,2));
                 return prepared;
@@ -737,10 +749,10 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             // Gift, lottery and crafting acquisition can add items after the
             // merchant/old-inventory pass. Freeze sale values for those items too.
             foreach(uint id in items.PreparedTemplateIds)commerce.PreheatItem(id);
-            commerce.PrepareQualityBoxes(items.PreparedTemplateIds.Concat(existingIds),items,oculusEquipment);
+            OptionalRun("QualityBoxes",()=>commerce.PrepareQualityBoxes(items.PreparedTemplateIds.Concat(existingIds),items,oculusEquipment));
             if(localStore is SqliteStateStore weaponStore)
             {weaponStore.BindWeaponTemplates(items);weaponStore.BindBattlePassDefinition(commerce.BattlePass);}
-            int carryCount=mailPolicy?.Prepare(items.PreparedTemplateIds.Concat(existingIds))??0;
+            int carryCount=Optional("MailCarryPolicy",()=>mailPolicy?.Prepare(items.PreparedTemplateIds.Concat(existingIds))??0,0);
             log.LogInformation("LocalMailCarryPolicyReady Templates={Templates} PlayerMail=SameAccount BagCapacity=Persisted ClientUI=NOT_OBSERVED",carryCount);
             cancellationToken.ThrowIfCancellationRequested();
             Phase("QualityAndMail");

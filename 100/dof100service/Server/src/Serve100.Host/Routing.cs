@@ -21,6 +21,18 @@ public interface IFrameHandler
 {
     ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken cancellationToken);
 }
+/// <summary>Side-effect-free parse check, used to pick the real length of a block-padded native body.</summary>
+public interface IBodyProbe
+{
+    bool Accepts(WirePacket packet);
+}
+/// <summary>Probes by game opcode; handlers are often wrapped by decorators, so TcpServer looks here.</summary>
+public static class BodyProbes
+{
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<ushort,IBodyProbe> Probes=new();
+    public static void Register(ushort opcode,IBodyProbe probe)=>Probes[opcode]=probe;
+    public static IBodyProbe? For(ushort opcode)=>Probes.TryGetValue(opcode,out var probe)?probe:null;
+}
 public interface IConnectionLifecycle
 {
     ValueTask OpenedAsync(TransportKind transport, RouteContext context, CancellationToken token);
@@ -33,6 +45,13 @@ public sealed class RouteRegistry
     {
         foreach (var route in registrations)
             if (!_handlers.TryAdd(route.Key, route.Value)) throw new InvalidOperationException($"Duplicate route: {route.Key}");
+        // 协议盘点用：把实际注册的路由写成清单（对照 115cn 字典和成品服抓包批量补协议）。
+        try
+        {
+            var path=Environment.GetEnvironmentVariable("SERVE100_ROUTE_DUMP");
+            if(!string.IsNullOrEmpty(path))File.WriteAllLines(path,_handlers.Keys.Select(k=>$"{k.Transport} {k.Direction} {k.Class}/{k.Opcode}"));
+        }
+        catch(IOException){}
     }
     public bool TryGet(RouteKey key, out IFrameHandler handler) => _handlers.TryGetValue(key, out handler!);
     public static RouteRegistry Foundation(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>>? extensions=null, bool preserveEntryEvidence=true)

@@ -10,6 +10,22 @@ internal static class PvfTextDiskCacheTests
     {
         yield return ("PVF text disk cache persists UTF-8 and warms without decoding unread records", Roundtrip);
         yield return ("PVF text disk cache reads only complete records from a truncated file", Truncated);
+        yield return ("PVF text disk cache deletes stale identities when it starts a new file", PrunesStale);
+    }
+
+    private static Task PrunesStale()
+    {
+        string root = Path.Combine(Program.Work, "text-cache-prune");
+        string directory = Path.Combine(root, "pvf-text-v2");
+        if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        Directory.CreateDirectory(directory);
+        string stale = Path.Combine(directory, "OLD.bin");
+        File.WriteAllBytes(stale, "S9A1PVFTEXT2\0"u8.ToArray());
+        using (var cache = new PvfTextDiskCache(root, "current"))
+            cache.TryWrite(1, "x", 1);
+        Check.True(!File.Exists(stale));
+        Check.True(File.Exists(Path.Combine(directory, "CURRENT.bin")));
+        return Task.CompletedTask;
     }
 
     private static Task Roundtrip()

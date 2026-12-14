@@ -2,8 +2,8 @@ using Serve100.Game;
 using Serve100.Protocol;
 namespace Serve100.Host;
 
-// After the existing first-entry asset/skill/quest projections, start exactly
-// this pending opening. No client C15/C16 or invented success ACK is required.
+// Prepare the pending opening after the initial actor/asset projection.
+// The native loader enters on C16; the legacy profile starts automatically.
 public static class LocalTutorialModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes)
@@ -41,6 +41,8 @@ public static class LocalTutorialModule
             var selection=await context.Session.SubmitAsync(new LocalDungeonSelectCommand(progress.Dungeon),token);
             if(selection.Outcome is not LocalDungeonOutcome {Result:LocalDungeonStatus.SelectorAcknowledged})
                 throw new ProtocolException("Pending tutorial selection was rejected");
+            if(Serve100.Protocol.Native.NativeGameCodec.Enabled)
+                return new("LocalTutorialSelectorPrepared");
             var admission=await context.Session.SubmitAsync(new LocalTutorialAutoEntryCommand(account.Epoch,character.Id,progress.ResourceHash),token);
             if(admission.Outcome is not LocalDungeonOutcome {Result:LocalDungeonStatus.EntryStarted} started)
                 throw new ProtocolException("Pending tutorial admission was not committed");

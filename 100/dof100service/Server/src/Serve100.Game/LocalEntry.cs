@@ -255,6 +255,9 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     // Character selection starts in the resource-backed home room.
                     // Keep the region, but leave via its resource-defined room
                     // exit rather than teleporting back to the logout coordinates.
+                    // 选角进入共用赛丽亚房间，并把返回点规范成房间出口声明里的地区落点；
+                    // 出房间走 1418（房间返回），位置与 N23/N24 必须与客户端实际所在区域一致，
+                    // 否则客户端不会触发出口。
                     if(channel.Kind==LocalChannelKind.Town && !LocalTutorialRules.Pending(selected) && towns?.RoomEntry(selected) is {} home)
                     {
                         bool inRoom=towns.IsRoom(selected.Town,selected.Area);
@@ -317,6 +320,18 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(towns==null)return Result(LocalEntryStatus.TownRouteUnavailable);
                     if(!towns.AllowsMovement(before.Selected!,LocalTownRules.Point(before.Selected!) with {X=motion.X,Y=motion.Y}))return Result(LocalEntryStatus.Invalid);
                     // Native35 and623 share the 1..9 grid axis; never store it in scene direction.
+                    // 赛丽亚房间出口：客户端只在“走进触发区”的瞬间发一次1418，被拒或原地停住
+                    // 就不会再发。这里按 new_seria_room.map 声明的出口矩形（858,103,30,300）
+                    // 自行完成房间返回，避免玩家被锁在房间里。
+                    if(towns.IsRoom(before.Selected!.Town,before.Selected.Area)
+                        && motion.X is >=858 and <888 && motion.Y is >=103 and <403)
+                    {
+                        var roomExitTarget=before.Selected.RoomReturnPoint??towns.RoomExit(before.Selected.Town,before.Selected.Area,before.Selected.Level);
+                        if(roomExitTarget is not null)
+                            return await SaveTown(before.Selected with {Town=roomExitTarget.Town,Area=roomExitTarget.Area,
+                                X=roomExitTarget.X,Y=roomExitTarget.Y,Direction=roomExitTarget.Direction,State=0,
+                                Revision=checked(before.Selected.Revision+1)},LocalEntryStatus.RoomReturned);
+                    }
                     return await SaveTown(before.Selected! with {X=motion.X,Y=motion.Y,WireTail=motion.Speed,
                         Revision=checked(before.Selected!.Revision+1)},LocalEntryStatus.MotionSaved);
                 case LocalTownChangeCommand change:

@@ -38,6 +38,22 @@ public static class LocalEquipmentPackets
             .U32(row.LinkedTemplateId);
         if(row.LinkedTemplateId>0 && row.Slot==9)w.Block(row.LinkedRaw);return w.U32(0).U8(0).Bytes();
     }
+    // 原生 Mode1 装备行：定长 103 字节（成品抓包 finished-20261213-140502，0/2 Mode1 的 4/5/6 行）。
+    // [0]slot [1]id [5]seed（时装是剩余秒数）[9]强化 [10]耐久 U16 [12]linked U32，与 ActorRowBody 开头相同；
+    // [58..94] 是每行都一样的固定标记 05/01/01/01/04/05。强化/增幅/附魔等字段在 16..57 的位置还没对照过，
+    // 抓到带这些属性的装备后再补。
+    public const int NativeActorRowWidth=103;
+    public static byte[] NativeActorRow(LocalEquipmentView row)
+    {
+        Validate(row);
+        var r=new byte[NativeActorRowWidth];
+        r[0]=row.Slot;BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(1),row.TemplateId);
+        BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(5),row.Slot<=11?unchecked((uint)row.AvatarLifetimeSeconds):row.QualitySeed);
+        r[9]=row.Reinforcement;BinaryPrimitives.WriteUInt16LittleEndian(r.AsSpan(10),row.Durability);
+        BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(12),row.LinkedTemplateId);
+        r[58]=5;r[67]=1;r[72]=1;r[77]=1;r[86]=4;r[94]=5;
+        return r;
+    }
     public static byte[] ActorRow(LocalEquipmentView row)
     {
         Validate(row);return ActorRowBody(row,null);

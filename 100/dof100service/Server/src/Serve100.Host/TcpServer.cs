@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading.Channels;
@@ -77,6 +77,13 @@ public sealed class TcpServer : IAsyncDisposable
                 else { if(!_gameChannelPorts.TryAdd(channelId,actual))throw new InvalidOperationException("Duplicate game channel listener");if(channelId==19)GamePort=actual; }
                 _acceptors.Add(AcceptAsync(listener,kind,channelId));
                 _log.LogInformation("ListenerReady {Transport} {Address} {Port}",kind,_options.Address,actual);
+                foreach(string alias in _options.AliasAddresses)
+                {
+                    var mirror=new Socket(IPAddress.Parse(alias).AddressFamily,SocketType.Stream,ProtocolType.Tcp);
+                    _listeners.Add(mirror); mirror.Bind(new IPEndPoint(IPAddress.Parse(alias),actual)); mirror.Listen(_options.MaximumConnections);
+                    _acceptors.Add(AcceptAsync(mirror,kind,channelId));
+                    _log.LogInformation("ListenerReady {Transport} {Address} {Port}",kind,alias,actual);
+                }
             }
         }
         catch(Exception startFailure)
@@ -229,6 +236,8 @@ public sealed class TcpServer : IAsyncDisposable
         private sealed record FrameEnvelope(byte[] Raw,Correlation Correlation,DiagnosticSessionState? State=null);
         private readonly Channel<FrameEnvelope> _received, _outbound;
         private readonly FrameAccumulator _frames;
+        // Unpatched-client codec; null keeps S9A1's plaintext wire. Traces always show plaintext.
+        private readonly Serve100.Protocol.Native.NativeGameCodec? _native;
         private readonly string? _localEndpoint,_remoteEndpoint;
         private int _canceled;
         private readonly TaskCompletionSource _cancelCompleted=new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -251,6 +260,7 @@ public sealed class TcpServer : IAsyncDisposable
             _closed=CancellationTokenSource.CreateLinkedTokenSource(server._stop.Token);
             _received=Queue(server._options.ReceiveQueueCapacity);_outbound=Queue(server._options.SendQueueCapacity);
             _frames=new(kind,PacketDirection.ClientToServer,server._options.MaximumFrameBytes,server._options.ReceiveChunkBytes);
+            if(kind==TransportKind.Game&&Serve100.Protocol.Native.NativeGameCodec.Enabled)_native=new();
         }
         private static Channel<FrameEnvelope> Queue(int n)=>Channel.CreateBounded<FrameEnvelope>(new BoundedChannelOptions(n)
         {SingleReader=true,SingleWriter=true,FullMode=BoundedChannelFullMode.Wait,AllowSynchronousContinuations=false});
@@ -260,6 +270,8 @@ public sealed class TcpServer : IAsyncDisposable
             byte? cls=raw.Length>0?raw[0]:null;
             ushort? op=raw.Length>=(_kind==TransportKind.Channel?2:3)
                 ? _kind==TransportKind.Channel?raw[1]:System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(1)):null;
+            // 原生客户端遥测（成品服同样不回包）：1/1928 每秒约 10 包、1/1270 每 10 秒、1/469 开技能窗。只丢日志，不影响分发。
+            if(direction==PacketDirection.ClientToServer && cls==1 && op is 1928 or 1270 or 469 && _kind==TransportKind.Game)return;
             correlation ??=_requestCorrelation.Value;
             var context=RuntimeLogging.Context(_server._runId,_session.Id,correlation?.TraceId,correlation?.RequestTraceId,
                 _localEndpoint,_remoteEndpoint,correlation?.RequestClass,correlation?.RequestOpcode,correlation?.RequestSequence,_session.Snapshot);
@@ -463,7 +475,7 @@ public sealed class TcpServer : IAsyncDisposable
                 {
                     int count=await _socket.ReceiveAsync(buffer,SocketFlags.None,_closed.Token);
                     if(count==0) { _frames.Complete();return; }
-                    var batch=_frames.Push(buffer.AsSpan(0,count)).Select(raw=>new FrameEnvelope(raw,ReceivedCorrelation(raw))).ToArray();
+                    var batch=_frames.Push(buffer.AsSpan(0,count)).Select(raw=>_native?.Inbound(raw) ?? raw).Select(raw=>new FrameEnvelope(raw,ReceivedCorrelation(raw))).ToArray();
                     foreach(var frame in batch) await Trace(frame.Raw,"Received",correlation:frame.Correlation);
                     for(int i=0;i<batch.Length;i++)
                     {
@@ -503,7 +515,20 @@ public sealed class TcpServer : IAsyncDisposable
                         _dispatchQueuedPackets=0;
                         _dispatchSequence=null;
                         _dispatchPayload=null;
-                        var packet=PacketCodec.Decode(raw,_kind,PacketDirection.ClientToServer,_server._options.MaximumFrameBytes);
+                        WirePacket packet;
+                        if(_native?.Ready==true)
+                        {
+                            // Padded native body: let the route parser pick the real length (cheap parse probe, no side effects).
+                            packet=PacketCodec.Decode(raw,_kind,PacketDirection.ClientToServer,_server._options.MaximumFrameBytes);
+                            foreach(var cut in Serve100.Protocol.Native.NativeGameCodec.LengthCandidates(raw))
+                            {
+                                var trial=PacketCodec.Decode(cut,_kind,PacketDirection.ClientToServer,_server._options.MaximumFrameBytes);
+                                var check=BodyProbes.For(trial.Opcode) ?? (_server._routes.TryGet(trial.Key,out var probe)?probe as IBodyProbe:null);
+                                if(check==null){packet=trial;break;}
+                                if(check.Accepts(trial)){packet=trial;raw=cut;break;}
+                            }
+                        }
+                        else packet=PacketCodec.Decode(raw,_kind,PacketDirection.ClientToServer,_server._options.MaximumFrameBytes);
                         _dispatchSequence=packet.Sequence;
                         _dispatchPayload=payload=ProjectPayload(packet);
                         await Trace(raw,"DispatchStarted",payload:payload);
@@ -523,7 +548,11 @@ public sealed class TcpServer : IAsyncDisposable
                     {
                         payload=payload is {} decoded ? decoded with {ParseError=ex.Message} : null;
                         await Trace(raw,"RejectedProtocol",ex.Message,payload:payload,exception:ex);
-                        await DispatchCompleted(raw,"RejectedProtocol",ex.Message,payload);Cancel();return;
+                        await DispatchCompleted(raw,"RejectedProtocol",ex.Message,payload);
+                        // 原生客户端会发大量 S9A1 解析器未覆盖的变体（如 1/681 其它活动号）。只丢弃这一包，不踢线；
+                        // 旧行为是 Cancel() 断开，客户端弹「网络连接中断(-1)」。
+                        if(_native?.Ready==true)continue;
+                        Cancel();return;
                     }
                     catch(OperationCanceledException ex)
                     {await Trace(raw,"CanceledDuringDispatch",payload:payload,exception:ex);await DispatchCompleted(raw,"Canceled",ex.Message,payload);throw;}
@@ -548,6 +577,8 @@ public sealed class TcpServer : IAsyncDisposable
             {
                 _ = PacketCodec.Decode(raw,_kind,PacketDirection.ServerToClient,_server._options.MaximumFrameBytes);
                 if(!_session.Snapshot.Active) throw new OperationCanceledException("Session closed");
+                if(_kind==TransportKind.Game&&GoldenGate.Suppress(_session,raw))
+                {await Trace(raw,"GoldenSuppressed",direction:PacketDirection.ServerToClient,correlation:correlation,state:state);return;}
                 using var linked=CancellationTokenSource.CreateLinkedTokenSource(token,_closed.Token);
                 await _outbound.Writer.WriteAsync(new((byte[])raw.Clone(),correlation,state),linked.Token);
                 if(request!=null)Interlocked.Increment(ref _dispatchQueuedPackets);
@@ -564,13 +595,14 @@ public sealed class TcpServer : IAsyncDisposable
                 {
                     byte[] raw=frame.Raw;
                     var payload=ProjectPayload(raw,PacketDirection.ServerToClient);
+                    byte[] wire=_native?.Outbound(raw) ?? raw;
                     if(!_session.Snapshot.Active)
                     {await Trace(raw,"CanceledBeforeSend",direction:PacketDirection.ServerToClient,payload:payload,correlation:frame.Correlation,state:frame.State);return;}
                     int sent=0;
                     try
                     {
                         await Trace(raw,"Sending",direction:PacketDirection.ServerToClient,payload:payload,correlation:frame.Correlation,state:frame.State);
-                        while(sent<raw.Length)
+                        while(sent<wire.Length)
                         {
                             if(!_session.Snapshot.Active)
                             {
@@ -578,7 +610,7 @@ public sealed class TcpServer : IAsyncDisposable
                                     frame.Correlation,state:frame.State);
                                 return;
                             }
-                            int n=await _socket.SendAsync(raw.AsMemory(sent),SocketFlags.None,_closed.Token);
+                            int n=await _socket.SendAsync(wire.AsMemory(sent),SocketFlags.None,_closed.Token);
                             if(n==0) throw new IOException("Socket stopped sending"); sent+=n;
                         }
                         await Trace(raw,"Sent",direction:PacketDirection.ServerToClient,payload:payload,correlation:frame.Correlation,state:frame.State);

@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Serve100.Game;
@@ -37,6 +37,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             yield return new(new(TransportKind.Channel,PacketDirection.ClientToServer,0,op),new Handler(this));
     }
     // SERVE100_NATIVE_CODEC_PROBE=1：原生 codec 探针开关，默认关闭，原有行为不变。
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GameSession,object> _townReadySessions=new();
     private static readonly bool NativeCodecProbe=Environment.GetEnvironmentVariable("SERVE100_NATIVE_CODEC_PROBE")=="1";
     private const ushort NativeHandshakeOpcode=1554;
     // 未打补丁的客户端用 684 查重名（包体与 S9A1 的 692 相同：u32 长度 + GBK 名字），成品服回 1/684 = 01。
@@ -48,6 +49,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     private static readonly Dictionary<ushort,byte[]> NativeFixedReplies=new()
     {
         [2]=Fixed(16,0x01),[637]=Fixed(8,0x01),[1499]=Fixed(8,0x01,0x01),[1873]=Fixed(8,0x01),
+        // 1/433 进城时客户端必发，成品服回 112 字节（7 组状态行）；不回则客户端一直挂着这个请求。
+        [433]=Convert.FromHexString("0107000000000000000000000000000100000000000000000001FF000002000000000000000000020F1500000300000000000000000003041317000004000000000000000000040B121611000005000000000000000000040C1317140000060000000000000000000405111412000000"),
     };
     private static byte[] Fixed(int length,params byte[] head){var body=new byte[length];head.CopyTo(body,0);return body;}
     // 对照原版：成品服回角色列表 0/2 之后紧跟 0/1767（16 字节 0）。
@@ -349,6 +352,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     var created=state.Characters.Single(c=>string.Equals(c.Name,((LocalCreateCommand)command).Name,StringComparison.Ordinal));
                     await Reply(5,LocalEntryPackets.CreateAccepted(View(created)));await Roster();break;
                 case LocalEntryStatus.Selected:
+                    GoldenGate.MarkSelected(context.Session);
                     var selected=View(state.Selected!);
                     var selectedChannel=context.Session.Snapshot.Get<LocalChannelState>();
                     uint initialTown=selectedChannel?.Kind switch
@@ -365,7 +369,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         // 对照原版 1/4：未打补丁的 37.9.13 客户端没有 TownByte 桩，读的是 234 字节旧布局
                         // （offset222 = town 38）。发 nativeOpening 布局会让 1/4 处理器越界崩溃（BugTrace 0x4F2B0DE）。
                         nativeOpening:!Serve100.Protocol.Native.NativeGameCodec.Enabled&&state.Selected!.Gameplay.Tutorial is not null,
-                        activeQuests:activeQuests.Select(row=>((ushort)row.Id,row.Progress)).ToArray()));await Notice(1378,LocalEntryPackets.Level(selected));break;
+                        activeQuests:activeQuests.Select(row=>((ushort)row.Id,row.Progress)).ToArray()));await Notice(1378,LocalEntryPackets.Level(selected));
+                    await GoldenInject("select.txt");break;
                 case LocalEntryStatus.DuelLoading:
                     await Sync();var duel=DuelView();
                     await Notice(LocalEntryPackets.SceneIndexInitializeOp,LocalEntryPackets.SceneIndexInitialize());
@@ -397,15 +402,26 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await Notice(22,LocalEntryPackets.Position(loading));await Notice(23,LocalEntryPackets.Area(loading));
                     await Wallet();
                     await Notice(24,LocalEntryPackets.Town(loading));
+                    await GoldenInject("loading.txt");
                     await context.RecordResultAsync(outcome.Status==LocalEntryStatus.OculusLoading?"OculusProjectionSent":"TownProjectionSent",
                         "Awaiting subsequent client synchronization; UI=NOT_OBSERVED");break;
                 case LocalEntryStatus.OculusReady:
                 case LocalEntryStatus.TownReady:
                     await Sync();await Notice(2,LocalActorProjection.Mode1(context,outcome.Status==LocalEntryStatus.OculusReady?OculusView():View(state.Selected!),full:true));
+                    await GoldenInject();GoldenGate.Release(context.Session);
+                    _townReadySessions.TryAdd(context.Session,new object());
                     await context.RecordResultAsync("TownSynchronizationConfirmed","Native visual loading barrier PENDING; UI=NOT_OBSERVED");break;
                 case LocalEntryStatus.AlreadyTownReady:
+                    // 成品服：同一连接里客户端第二次发 C120 只回 1/120 + 完整 Mode1，不重建场景。
+                    // 重投影（0/362 场景初始化 + Mode0）会把刚加载好的城镇重置，传送门不再切图。
+                    if(_townReadySessions.TryGetValue(context.Session,out _))
+                    {
+                        await Sync(); // 成品服第二次 1/120 只回 01 00，不附带实体包；客户端随后发 1/1873。
+                        await context.RecordResultAsync("TownSynchronizationRepeated","Same-connection C120; light reply");break;
+                    }
                     // 新进程登录后客户端会直接重发C120。只回2字节ACK时它拿不到任何场景，
                     // 会落回默认房间（赛利亚房间）并断开；这里按城镇加载再投影一次完整场景。
+                    _townReadySessions.TryAdd(context.Session,new object());
                     await Sync();var replay=View(state.Selected!);
                     await Notice(LocalEntryPackets.SceneIndexInitializeOp,LocalEntryPackets.SceneIndexInitialize());
                     await Notice(2,LocalActorProjection.Mode0(context,replay));await Notice(2,LocalActorProjection.Mode1(context,replay));
@@ -461,6 +477,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             return new("LocalEntry"+outcome.Status);
             ValueTask Reply(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,op,packet.Sequence,body),token);
             ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body),token);
+            ValueTask GoldenInject(string name="ready.txt")=>GoldenGate.InjectAsync(name,
+                (cls,op,body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,cls,op,packet.Sequence,body),token));
             ValueTask Roster()=>Notice(2,LocalEntryPackets.Roster(state.Characters.Select(View).ToArray(),LocalCharacterSlots.Capacity(state.Premium)));
             ValueTask Wallet()=>Notice(53,LocalEntryPackets.AccountWallet(state.Cera));
             ValueTask Sync()=>Reply(packet.Opcode,packet.Opcode==143?LocalEntryPackets.BootstrapAccepted():LocalEntryPackets.SyncAccepted());

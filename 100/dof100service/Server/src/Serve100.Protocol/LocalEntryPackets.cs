@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 
 namespace Serve100.Protocol;
 
@@ -277,7 +277,9 @@ public static class LocalEntryPackets
     // failure envelopes. Sync120 and Bootstrap143 have no proven failure form.
     public static byte[] Failure(byte code)=>[0,code];
     public static byte[] BootstrapAccepted()=>[1,0];
-    public static byte[] SyncAccepted()=>[0,0];
+    // 成品服 1/120 应答首字节为 01（抓包 fin-play-1 两次均为 01 00…）；原生客户端收到 00 会把城镇停在半初始化：
+    // 无 NPC、传送门不切图、不发接任务 1/31。旧补丁客户端仍用 00 00。
+    public static byte[] SyncAccepted()=>Native.NativeGameCodec.Enabled?[1,0]:[0,0];
     // Distinct class0 notification, not the class1 synchronization reply.
     // Fixed fae InitialTown and independent pcap packets234/452 have this
     // body; native033DE190 reads two U8 fields. Their precise semantics and
@@ -335,6 +337,14 @@ public static class LocalEntryPackets
         // no user-supplied account/password request exists in this profile.
         if(channelType is not (1 or 8 or 13 or 63))throw new ProtocolException("Unsupported local channel type");
         // Native ACK1 third payload byte after result is game+1148's channel type.
+        if(Native.NativeGameCodec.Enabled)
+        {
+            // 成品服 1/1（fin-play-1 两个频道、fin-auto-3174）逐字节：01 01 01 16 01 + U32 0 + IP 块 + 端口 + 全零尾。
+            // 普通城镇频道类型是 0x16（22），不是 S9A1 补丁客户端用的 1；U32 为 0，[1,1] 位置为 0。
+            if(channelType==1)channelType=0x16;
+            return new PacketWriter(64).Raw([1,1,1,channelType,1]).U32(0)
+                .Block("127.0.0.1"u8).U32(gamePort).U32(0).Raw(new byte[24]).Bytes();
+        }
         return new PacketWriter(64).Raw([1,1,1,channelType,1]).U32(0xde509f65)
             .Block("127.0.0.1"u8).U32(gamePort).U32(0).Raw(new byte[2]).Raw([1,1]).Raw(new byte[20]).Bytes();
     }
@@ -377,8 +387,15 @@ public static class LocalEntryPackets
             throw new ProtocolException("Active quest projection is invalid");
         if(conquerorRemaining>253402300799UL||skillMasterRemaining>253402300799UL||crystalRemaining>253402300799UL)throw new ProtocolException("Premium duration exceeds supported native range");
         byte count=(byte)((conquerorRemaining==0?0:1)+(skillMasterRemaining==0?0:1)+(crystalRemaining==0?0:1));
-        var writer=new PacketWriter(256+count*9).U8(1).U32(0).U32(character.Created).U16(character.Id)
-            .U16(character.FatigueUsed).U16(character.FatigueLimit).U16(0).U8(count);
+        // 成品服 1/4（多个角色样本）：offset5 是 U32 角色 ID，offset9 是 U16 本地对象序号固定 1（与 Mode0 包头、0/23/0/24 一致）。
+        // S9A1 旧布局写的是创建时间 + 角色 ID，原生客户端会把自己当成对象 3，城镇移动包全被当成别人的。
+        var writer=Native.NativeGameCodec.Enabled
+            ?new PacketWriter(256+count*9).U8(1).U32(0).U32(character.Id).U16(NativeSelfActor)
+            :new PacketWriter(256+count*9).U8(1).U32(0).U32(character.Created).U16(character.Id);
+        // 成品服 1/4（3 号角色 fin-auto-3174 等样本）：offset15 的 U16 与 offset13 的上限同值（9C00 9C00），不是 0。
+        writer
+            .U16(character.FatigueUsed).U16(character.FatigueLimit)
+            .U16(Native.NativeGameCodec.Enabled?character.FatigueLimit:(ushort)0).U8(count);
         // AF044 0338C490: count at offset17, followed by type U8 / seconds U64.
         if(conquerorRemaining!=0)writer.U8(22).U64(conquerorRemaining);
         if(skillMasterRemaining!=0)writer.U8(27).U64(skillMasterRemaining);
@@ -429,7 +446,8 @@ public static class LocalEntryPackets
     private static byte[] NativeMode0(LocalCharacterView character)
     {
         var writer=new PacketWriter(1024).U8(0).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(new byte[140]);
-        String(writer.U16(character.Id),character.Name).U8(character.Job).U8(character.GrowType).U8(character.Level).U8(0).U8(0);
+        // 成品服：Mode0 名字前的 Key 是本地对象序号 1（3 号角色样本也是 1），不是数据库角色 ID。
+        String(writer.U16(NativeSelfActor),character.Name).U8(character.Job).U8(character.GrowType).U8(character.Level).U8(0).U8(0);
         var worn=Equipment(character);writer.U8(checked((byte)worn.Count));
         foreach(var row in worn)writer.U8(row.Slot).U32(row.TemplateId).U32(0).Raw(new byte[26]);
         return writer.Raw(NativeMode0Tail).Bytes();
@@ -437,7 +455,7 @@ public static class LocalEntryPackets
     private static byte[] NativeMode1(LocalCharacterView character)
     {
         var writer=new PacketWriter(2048).U8(1).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(new byte[21])
-            .U16(character.Id).U64(character.Experience).U32(89).Raw(character.Stats.AsSpan(0,89).ToArray()).U8(character.EquipmentSlotMask);
+            .U16(NativeSelfActor).U64(character.Experience).U32(89).Raw(character.Stats.AsSpan(0,89).ToArray()).U8(character.EquipmentSlotMask);
         var worn=Equipment(character);writer.U8(checked((byte)worn.Count));
         foreach(var row in worn)writer.Raw(LocalEquipmentPackets.NativeActorRow(row));
         writer.Raw(new byte[26]);
@@ -528,16 +546,19 @@ public static class LocalEntryPackets
     {
         Validate(character);
         if(Native.NativeGameCodec.Enabled)
-            return new PacketWriter(16).U16(character.Id).U16(character.X).U16(character.Y).Raw(new byte[10]).Bytes();
+            return new PacketWriter(16).U16(NativeSelfActor).U16(character.X).U16(character.Y).Raw(new byte[10]).Bytes();
         return new PacketWriter(9).U16(character.Id).U16(character.X).U16(character.Y).U8(character.Direction).U16(100).Bytes();
     }
     // 成品服 0/23 为 16 字节：U16 角色、U32 town、U8 area、U16 x、U16 y、U8 0、U32 1。
+    // 原生客户端的城镇对象序号来自 Mode0/Mode1 包头的 U16(1)，不是数据库角色 ID。
+    // 0/23、0/24 若写角色 ID（如 3），客户端当成别人的移动，传送门不切图。
+    private const ushort NativeSelfActor=1;
     public static byte[] Area(LocalCharacterView character)
     {
         Validate(character);
         if(Native.NativeGameCodec.Enabled)
-            return new PacketWriter(16).U16(character.Id).U32(character.Town).U8(character.Area)
-                .U16(character.X).U16(character.Y).U8(0).U32(1).Bytes();
+            return new PacketWriter(16).U16(NativeSelfActor).U32(character.Town).U8(character.Area)
+                .U16(character.X).U16(character.Y).U8(character.Direction).U32(1).Bytes(); // 成品服 0/23：方向字节随请求（如 05）
         return new PacketWriter(13).U16(character.Id).U32(character.Town).U8(character.Area).U16(character.X).U16(character.Y).U8(character.Direction).U8(character.AreaState).Bytes();
     }
     public static byte[] Town(LocalCharacterView character)
@@ -545,8 +566,8 @@ public static class LocalEntryPackets
         Validate(character);
         // 原生 0/24（成品服抓包 6 帧一致）：town 是 U32（S9A1 靠 TownByte 桩读 1 字节），末尾多一个固定 U8(1)。
         if(Native.NativeGameCodec.Enabled)
-            return new PacketWriter(16).U32(character.Town).U8(character.Area).U16(1).U16(character.Id).U16(character.X).U16(character.Y)
-                .U8(character.Direction).U8(character.AreaState).U8(1).Bytes();
+            return new PacketWriter(16).U32(character.Town).U8(character.Area).U16(1).U16(NativeSelfActor).U16(character.X).U16(character.Y)
+                .U8(character.Direction).U8(1).U8(1).Bytes(); // 成品服 0/24 全部样本该字节为 01
         return new PacketWriter(12).U8(character.Town).U8(character.Area).U16(1).U16(character.Id).U16(character.X).U16(character.Y).U8(character.Direction).U8(character.AreaState).Bytes();
     }
     public static byte[] Fatigue(LocalCharacterView character)

@@ -9,8 +9,8 @@ public static class LocalMedalPackets
         if(medals.Count>56||medals.Select(row=>row.Slot).Distinct().Count()!=medals.Count
             ||medals.Any(row=>!row.Equipment||row.Slot>55))
             throw new ProtocolException("Medal inventory requires distinct equipment slots0..55");
-        var writer=new PacketWriter(3+119*medals.Count).U8(38).U16(checked((ushort)medals.Count));
-        foreach(var row in medals.OrderBy(row=>row.Slot))writer.Raw(LocalAssetsPackets.ItemRow(row));
+        var writer=new PacketWriter(3+ItemCore.Width*medals.Count).U8(38).U16(checked((ushort)medals.Count));
+        foreach(var row in medals.OrderBy(row=>row.Slot))writer.Raw(ItemCore.Widen(LocalAssetsPackets.ItemRow(row)));
         return writer.Bytes();
     }
 }

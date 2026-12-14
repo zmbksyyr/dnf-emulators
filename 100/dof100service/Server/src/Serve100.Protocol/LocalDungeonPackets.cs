@@ -102,7 +102,9 @@ public static class LocalDungeonPackets
     // Native ACK16 error14 displays dstr46710 (party member level too low).
     // The shared failure reader consumes member U8; this branch has no tail.
     public static byte[] EntryLevelRejected()=>[0,14,0,0];
-    public static byte[] EntryAccepted(ushort actor)=>new PacketWriter(4).U8(1).U8(3).U16(actor).Bytes();
+    // 原生 1/16 成功回包：成品服是 01 后面全 0（16 字节），没有 S9A1 的 03 + actor。
+    public static byte[] EntryAccepted(ushort actor)=>Native.NativeGameCodec.Enabled?[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+        :new PacketWriter(4).U8(1).U8(3).U16(actor).Bytes();
     // Matched AF044 N27 callback34281C0 switches scene2 at342821D before
     // any body read. Twenty fixed reads cover47 bytes when every list count
     // and optional flag is0; opaque scalar fields keep the existing solo
@@ -151,7 +153,10 @@ public static class LocalDungeonPackets
         int count=(int)total;
         if(count>byte.MaxValue || count>0&&(run.ActorBase<402 || (uint)run.ActorBase+count>ushort.MaxValue))
             throw new ProtocolException("Dungeon actors exceed their reserved native identity range");
-        var w=new PacketWriter(23+count*21).U8(run.X).U8(run.Y).U8(run.TransitionMode).U32(run.Seed)
+        // 原生客户端没有 AbsentFlag255 桩：每行在 hellflag 后多一个真实 U8(255)，行宽 22（成品抓包 0/29、115cn StartMapCn115 一致）。
+        // 成品每只普通怪后面的 U32 都是 100。
+        bool native=Native.NativeGameCodec.Enabled;
+        var w=new PacketWriter(23+count*22).U8(run.X).U8(run.Y).U8(run.TransitionMode).U32(run.Seed)
             .U8(2).U8(0).U32(1).U8(run.CreateRoom?(byte)1:(byte)0).U32(run.Map).U8((byte)count);
         for(int i=0;run.CreateRoom&&i<run.Monsters.Count;i++)
         {
@@ -160,7 +165,8 @@ public static class LocalDungeonPackets
             // Native33E3355 reads an additional U8. The matched SceneCompat
             // AbsentFlag255 stub supplies255 without consuming wire bytes.
             w.U16(m.HellPhase).U32(m.AiScriptIndex is {} script?(uint)script:m.NativeSpawnIndex??(uint)i).U16(checked((ushort)(run.ActorBase+i))).U32(m.Code).U8(m.Level)
-                .U8(m.HellPhase!=0?(byte)0:m.AiScriptIndex is null?m.Type:m.Type==3?(byte)8:(byte)5).U8(0).U8(m.HellPhase!=0?(byte)1:(byte)0).U32(m.HellPhase!=0?100U:0U).U8(0);
+                .U8(m.HellPhase!=0?(byte)0:m.AiScriptIndex is null?m.Type:m.Type==3?(byte)8:(byte)5).U8(0).U8(m.HellPhase!=0?(byte)1:(byte)0);
+            if(native)w.U8(255).U32(100).U8(0);else w.U32(m.HellPhase!=0?100U:0U).U8(0);
         }
         for(int i=0;run.CreateRoom&&i<run.Companions.Count;i++)
         {
@@ -168,7 +174,9 @@ public static class LocalDungeonPackets
             // Native category5 selects the MapScript AIC vector by ScriptIndex;
             // it shares the patched21-byte spawn grammar, not monster ownership.
             w.U16(0).U32(companion.ScriptIndex).U16(checked((ushort)(run.ActorBase+run.Monsters.Count+i)))
-                .U32(companion.Code).U8(companion.Level).U8(companion.Type).U8(0).U8(0).U32(0).U8(0);
+                .U32(companion.Code).U8(companion.Level).U8(companion.Type).U8(0).U8(0);
+            if(native)w.U8(255);
+            w.U32(0).U8(0);
         }
         return w.Raw(new byte[3]).U8(255).Bytes();
     }

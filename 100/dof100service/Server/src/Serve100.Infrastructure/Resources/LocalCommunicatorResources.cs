@@ -43,7 +43,7 @@ internal static class LocalCommunicatorResources
             return LocalGameplayResourceText.Path(path,group);
         }
         void Freeze(string path,string hash)
-        {if(!resources.Probe(path).Sha256.Equals(hash,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Communicator resource differs from its confirmed native contract: "+path);}
+        {if(!ResourcePins.Matches(resources.Probe(path).Sha256,hash,path))throw new InvalidDataException("Communicator resource differs from its confirmed native contract: "+path);}
         string item=Indexed("stackable",10312154),town=Indexed("town",76),npc=Indexed("npc",100000198);
         const string map="map/Town/Airship/Airship_rear.map";
         Freeze(item,ItemHash);Freeze(town,TownHash);Freeze(map,MapHash);Freeze(npc,NpcHash);

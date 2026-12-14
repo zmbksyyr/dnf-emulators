@@ -22,7 +22,7 @@ public sealed class LocalPvfCharacterRenameCatalog:ILocalCharacterRenameCatalog
             (LocalCharacterRenameRules.BagSource,"stackable/cash/charcter_rename_card.stk",BagHash,false),
             (LocalCharacterRenameRules.PurchaseSource,"stackable/cash/chn_character_rename.stk",PurchaseHash,true)})
         {
-            if(_resources.Resolve("stackable",id)!=path||_resources.Hash(path)!=hash)
+            if(_resources.Resolve("stackable",id)!=path||!ResourcePins.Matches(_resources.Hash(path),hash,path))
                 throw new InvalidDataException("Character rename source differs from the matched client resource");
             string text=_resources.Text(path);var script=new GiftResourceScript(text);
             if(script.Section("stackable type")!=(purchase?"`[etc]` 0":"`[waste]` 0")

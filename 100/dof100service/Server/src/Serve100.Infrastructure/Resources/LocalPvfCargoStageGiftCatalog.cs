@@ -13,7 +13,7 @@ public sealed class LocalPvfCargoStageGiftCatalog(PvfResourceProvider provider):
     }
     public static LocalItemTemplate Parse(string text,string hash)
     {
-        if(!hash.Equals("0DAA9FDDEE456F543BE4D58D085926E1DADDFA61B7AC62CD2D7064193442BD68",StringComparison.OrdinalIgnoreCase))
+        if(!ResourcePins.Matches(hash,"0DAA9FDDEE456F543BE4D58D085926E1DADDFA61B7AC62CD2D7064193442BD68","cargo-stage-gift"))
             throw new InvalidDataException("Cargo stage gift source revision is unverified");
         var script=new GiftResourceScript(text);
         string[] fields=["name","explain","flavor text","grade","rarity","usable job","/usable job","attach type","minimum level",

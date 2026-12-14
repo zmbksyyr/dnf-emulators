@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+﻿using System.Buffers.Binary;
 
 namespace Serve100.Protocol;
 
@@ -58,6 +58,10 @@ public static class LocalBattlePassPackets
     // D11D30 writes two independent bytes, not a combined U16 action.
     public static (byte Mode,byte Auxiliary) ReadSocial(ReadOnlySpan<byte> body)
     {
+        // 原生包体按块补齐后由长度探测裁掉尾部零字节，可能只剩 13/14 字节；补回 15 字节再校验。
+        // 成品服对该请求（07…0002）回 01 成功，客户端随后才继续 1/120、1/1873 初始化链。
+        if(body.Length is 13 or 14){var full=new byte[15];body.CopyTo(full);body=full;}
+        else if(body.Length>15&&body[15..].IndexOfAnyExcept((byte)0)<0)body=body[..15];
         if(body.Length!=15||body[13]>2||body[13]==1&&body[14]>2||body[13]!=1&&body[14]!=0)
             throw new ProtocolException("Invalid Battle Pass social body");
         return(body[13],body[14]);

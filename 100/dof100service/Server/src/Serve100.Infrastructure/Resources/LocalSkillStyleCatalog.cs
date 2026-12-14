@@ -14,7 +14,7 @@ internal static class LocalSkillStyleCatalog
         if(rows.Count==0)return [];
         if(rows.Count!=1)throw new InvalidDataException("Duplicate skill style product");
         string path=resources.Resolve("stackable",LocalSkillStyles.TemplateId);
-        if(path!="stackable/cash/skilltree_plusitem.stk"||resources.Hash(path)!=LocalSkillStyles.SourceHash)
+        if(path!="stackable/cash/skilltree_plusitem.stk"||!ResourcePins.Matches(resources.Hash(path),LocalSkillStyles.SourceHash,path))
             throw new InvalidDataException("Skill style source differs from the matched client service");
         if(!CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(shop,"not stackable buy")).Contains(LocalSkillStyles.Commodity))
             throw new InvalidDataException("Skill style nonstackable acquisition qualification is absent");

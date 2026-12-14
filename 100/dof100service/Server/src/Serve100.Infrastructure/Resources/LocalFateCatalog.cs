@@ -188,7 +188,7 @@ public sealed class LocalFateCatalog : ILocalFateCatalog
         // The large client-owned random-attribute grammar is deliberately qualified
         // by the audited target member identity. A changed or truncated table needs
         // another review; merely finding one header is not sufficient authorization.
-        Require(source.AbilityHash=="FECF68CFC317F8B55F60F17C45A539516D4A22B8BE1FF44FAC41D19577A39245",
+        Require(ResourcePins.Matches(source.AbilityHash,"FECF68CFC317F8B55F60F17C45A539516D4A22B8BE1FF44FAC41D19577A39245","fate-ability"),
             "Activity random-attribute table is not the reviewed source definition");
         // The source owns the client-side effect machinery; this snapshot owns its
         // exact identity and the typed equipment references, not an invented buff table.

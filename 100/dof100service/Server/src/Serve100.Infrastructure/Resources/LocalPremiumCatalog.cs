@@ -49,7 +49,7 @@ internal static class LocalPremiumCatalog
             ||CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(resources.Text("etc/chn_coupon.etc"),"coupon")).Contains(commodity))
             throw new InvalidDataException("Premium SKU has unimplemented supplemental purchase policy");
         string path=resources.Resolve("stackable",template);
-        if(resources.Hash(path)!=hash)throw new InvalidDataException("Premium source differs from the pinned 100 PVF item");
+        if(!ResourcePins.Matches(resources.Hash(path),hash,path))throw new InvalidDataException("Premium source differs from the pinned 100 PVF item");
         return [new(commodity,template,1,0){Gold=gold,Premium=new(premiumType,LocalPremiumRules.Duration,hash)}];
     }
 }

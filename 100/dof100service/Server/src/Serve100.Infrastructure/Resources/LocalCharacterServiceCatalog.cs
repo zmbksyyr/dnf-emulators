@@ -38,7 +38,7 @@ internal static class LocalCharacterServiceCatalog
         // 三个新槽位的 PVF 内部哈希拿不到（Probe().Sha256 由 pvfine 库算），
         // 先用商城行正则 + chn_characpremium 参数表双校验，hash 留空，日志里会打印真实值供回填。
         bool hashPinned=!string.IsNullOrEmpty(hash);
-        if(hashPinned&&resources.Hash(path)!=hash
+        if(hashPinned&&!ResourcePins.Matches(resources.Hash(path),hash,path)
             ||!CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(resources.Text("etc/chn_characpremium.etc"),
                 recovery?"recovery_hp_mp":sevenBuff?"buff_service":fastJar?"lottery_fastbreak"
                 :doubleJar?"lottery_onemore":questHelper?"quest_helper":freeStamina?"free_stamina":"auto_repair")).SequenceEqual(expectedParameters))

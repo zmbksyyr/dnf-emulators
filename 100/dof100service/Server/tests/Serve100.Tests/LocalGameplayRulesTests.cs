@@ -184,6 +184,8 @@ internal static partial class LocalGameplayRulesTests
         Check.Equal((byte)1,LocalSkillsPackets.ReadTraining(Convert.FromHexString("01010A00000100AABBCCDD")).Tree);
         Check.Bytes(Convert.FromHexString("01016400000001000A00010000"),LocalSkillsPackets.TrainingAccepted(1,100,0,[new(0,10,1)]));
         Check.Bytes(Convert.FromHexString("1E0000000813120C086410001A060800100A1801120C086410001A060800100A1801"),LocalSkillsPackets.Skills(100,0,[new(0,10,1)]));
+        Check.Bytes(Convert.FromHexString("1C000000120C086410001A060800100A1801120C080310021A060801100B1802"),
+            LocalSkillsPackets.Skills(100,0,[new(0,10,1)],3,2,[new(1,11,2)],native100:true));
         Check.Throws<ProtocolException>(()=>LocalSkillsPackets.ReadTraining(Convert.FromHexString("00010A0000010000")));
         var slot=LocalSkillsPackets.ReadSlot(Convert.FromHexString("00080EFFFFFFFF00D4188AE0"));
         Check.Equal((byte)0,slot.Tree);Check.Equal((byte)8,slot.Source);Check.Equal((byte)14,slot.Destination);

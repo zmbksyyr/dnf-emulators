@@ -51,7 +51,7 @@ internal static class MainlineHiddenNpcRangeResources
                 .Any(ids=>Regex.IsMatch(ids.Groups[1].Value,@"(?<!\d)"+number+@"(?!\d)",RegexOptions.CultureInvariant,Timeout)));
             if(!relevant)continue;
             if(entry.Key is <=0 or >=30000||!expected.TryGetValue((ushort)entry.Key,out string? hash)
-                ||!resources.Probe(entry.Value).Sha256.Equals(hash,StringComparison.OrdinalIgnoreCase))
+                ||!ResourcePins.Matches(resources.Probe(entry.Value).Sha256,hash,entry.Value))
                 throw new InvalidDataException("Hidden NPC visibility source differs from the confirmed quest snapshot");
             found.Add((ushort)entry.Key,hash);
         }
