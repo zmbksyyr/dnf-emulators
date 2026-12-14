@@ -466,7 +466,8 @@ internal sealed partial class MySqlStateStore : ILocalAssetsStore, ILocalMedalGe
             emblem is null?null:LocalEmblemRules.SocketedAvatars(emblem),socketedItems,contractGrant,rental is not null,expertJobOperation:expertJob is not null||luckyBoxBeads is not null,
             expertJobBeads:expertJob is not null?LocalExpertJobOperations.BeadProducts(before,expertJob):luckyBoxBeads,townScene:townScene,
             allowSpecialRemoval:inventoryAction is LocalInventoryAction.Sell or LocalInventoryAction.Discard,
-            allowPetArtifactDisassembly:inventoryAction==LocalInventoryAction.Disassemble);
+            allowPetArtifactDisassembly:inventoryAction==LocalInventoryAction.Disassemble,
+            moveTemplates:inventoryAction==LocalInventoryAction.Move?_weaponTemplates:null);
         LocalMythologyRules.ValidateNewWear(before,next,_weaponTemplates);
         LocalAssetCarryingRules.ValidateTransition(expected,before,next,nextCharacter);
         if(playerMail is not null)LocalPlayerMailValidation.ValidatePlan(expected,before,playerMail);

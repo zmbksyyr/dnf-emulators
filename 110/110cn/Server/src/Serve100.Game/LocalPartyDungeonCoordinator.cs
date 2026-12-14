@@ -821,7 +821,9 @@ public sealed partial class LocalPartyDungeonCoordinator(LocalPartyWorld world,I
         &&definition.Tournament is null&&definition.RubyFloor is null&&definition.RubyResources is null&&!definition.Abaddon
         &&definition.Watcher is null&&definition.WatcherReward is null&&!definition.TowerOfGrief
         &&(definition.Id==LocalWisdomRules.Dungeon?definition is {HellDungeon:true,WisdomReward:not null,Difficulty:0 or 1,ChallengeStage:0,
-            DisableClearReward:true,EntryTicketCount:>0}:!definition.HellDungeon&&definition.WisdomReward is null);
+            DisableClearReward:true,EntryTicketCount:>0}
+            :definition.HellDungeon?LocalOperationHopeAdmission.OrdinaryPartyDefinition(definition,count)
+            :definition.WisdomReward is null);
     private static bool SameWisdomAdmission(LocalDungeonState canonical,LocalDungeonState member)
     {
         if(canonical.Definition?.WisdomReward is not {} common||member.Definition?.WisdomReward is not {} personal

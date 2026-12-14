@@ -8,7 +8,7 @@ namespace Serve100.Tests;
 
 internal static partial class LocalPartyDungeonCoordinatorTests
 {
-    private static async Task OrdinaryCombat(int members,bool departure=false,bool concurrent=false,ushort opcode=42,ushort last=0)
+    private static async Task OrdinaryCombat(int members,bool departure=false,bool concurrent=false,ushort opcode=42,ushort last=0,bool grandine=false)
     {
         await using var f=await Fixture.Create(members);
         if(departure)
@@ -20,11 +20,14 @@ internal static partial class LocalPartyDungeonCoordinatorTests
                 {Stats=new(keys.ToImmutableDictionary(key=>key,key=>key is "hp_max" or "mp_max"?100L:1L))},f.Store);
         }
         var rooms=f.Catalog.Definition.Rooms.Select(r=>r with {Monsters=r.Monsters.Select(m=>m with {BlocksRoom=true}).ToImmutableArray()}).ToImmutableArray();
-        f.Catalog.Definition=f.Catalog.Definition with {ResourceHash=new('A',64),Start=rooms[0],Rooms=rooms};
+        if(grandine)rooms=rooms.SetItem(0,rooms[0] with {MapId=42002});
+        uint dungeon=grandine?104u:42u;
+        var towns=new Towns(grandine?19:1);
+        f.Catalog.Definition=f.Catalog.Definition with {Id=dungeon,HellDungeon=grandine,ResourceHash=new('A',64),Start=rooms[0],Rooms=rooms};
         var quests=new LocalGuildPartyDungeonTests.Quests();
         ICommandExecutor Planner(ILocalAssetsStore assets,ILocalGuildDungeonStore guild)
         {
-            ICommandExecutor executor=new LocalDungeonExecutor(f.Store,new Towns(),f.Catalog,new FoundationExecutor(),assets,quests,true);
+            ICommandExecutor executor=new LocalDungeonExecutor(f.Store,towns,f.Catalog,new FoundationExecutor(),assets,quests,true);
             executor=new LocalDungeonCombatExecutor(assets,quests,new LocalGuildPartyDungeonTests.Progression(),
                 new LocalGuildPartyDungeonTests.Experience(),executor,true,new LocalGuildPartyDungeonTests.Drops(),
                 enableServerQuestDropRolls:false,nativeDropOnly:true);
@@ -32,7 +35,7 @@ internal static partial class LocalPartyDungeonCoordinatorTests
             executor=new LocalRevivalExecutor(assets,executor);
             return new LocalDungeonSettlementExecutor(f.Store,assets,executor);
         }
-        var coordinator=new LocalPartyDungeonCoordinator(f.World,f.Store,f.Store,f.Store,new Towns(),f.Catalog,quests,
+        var coordinator=new LocalPartyDungeonCoordinator(f.World,f.Store,f.Store,f.Store,towns,f.Catalog,quests,
             peerReady:_=>true,guildEventPlannerFactory:Planner);
         async Task Call(LocalPartyIdentity who,SessionCommand command)
         {
@@ -42,11 +45,16 @@ internal static partial class LocalPartyDungeonCoordinatorTests
         await Call(f.Leader,new LocalDungeonSelectCommand(0));
         Check.True(!(await coordinator.ExecuteAsync(f.Players[1].Identity,new LocalDungeonSelectionReturnCommand())).Accepted);
         Check.True(!(await coordinator.ExecuteAsync(f.Players[1].Identity,new LocalDungeonReturnCommand())).Accepted);
-        await Call(f.Leader,new LocalDungeonEnterCommand(42,true,0));
+        await Call(f.Leader,new LocalDungeonEnterCommand(dungeon,true,0));
         Check.True(!(await coordinator.ExecuteAsync(f.Leader,new LocalDungeonSelectionReturnCommand())).Accepted);
         foreach(var player in f.Players)await Call(player.Identity,new LocalDungeonLoadedCommand());
         var run=coordinator.For(f.Leader)!.Run;
         var follower=f.Players[1].Identity;
+        if(grandine)
+        {
+            Check.Equal(19,run.Gate);
+            Check.True(LocalOperationHopeAdmission.IsOrdinaryPartyRun(run));
+        }
         var death=LocalGuildPartyDungeonTests.Death(run.ActorFirst,follower.Character);
         var sharedModule=new LocalGuildDungeonModule(coordinator,new LocalGuildPartyDungeonTests.Store(f.Store),new LocalGuildPartyDungeonTests.Catalog(),quests);
         var handlers=sharedModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonCombatModule.Routes([],quests))).ToDictionary(pair=>pair.Key.Opcode,pair=>pair.Value);
