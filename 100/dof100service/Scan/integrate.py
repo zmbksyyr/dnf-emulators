@@ -51,6 +51,8 @@ def main():
             before = tuple(lr.get(k, "") for k in COPY_FIELDS)
             for k in COPY_FIELDS:
                 v = sr.get(k, "")
+                if k == "负责人":
+                    v = v or sr.get("owner", "")
                 if not v:
                     continue
                 # Do not downgrade an already-captured ledger row from a

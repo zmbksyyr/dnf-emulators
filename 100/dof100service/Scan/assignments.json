@@ -11,7 +11,7 @@
     {
       "shard": "shard-01",
       "owner": "agent-01",
-      "claim_status": "待领取",
+      "claim_status": "已完成",
       "file": "shards/shard-01.csv",
       "task_file": "tasks/shard-01.md",
       "count": 97,
@@ -40,8 +40,8 @@
     },
     {
       "shard": "shard-02",
-      "owner": "agent-02",
-      "claim_status": "待领取",
+      "owner": "agent-01",
+      "claim_status": "已完成",
       "file": "shards/shard-02.csv",
       "task_file": "tasks/shard-02.md",
       "count": 97,
@@ -70,8 +70,8 @@
     },
     {
       "shard": "shard-03",
-      "owner": "agent-03",
-      "claim_status": "待领取",
+      "owner": "agent-02",
+      "claim_status": "已完成",
       "file": "shards/shard-03.csv",
       "task_file": "tasks/shard-03.md",
       "count": 97,
@@ -101,8 +101,8 @@
     },
     {
       "shard": "shard-04",
-      "owner": "agent-04",
-      "claim_status": "待领取",
+      "owner": "agent-02",
+      "claim_status": "已完成",
       "file": "shards/shard-04.csv",
       "task_file": "tasks/shard-04.md",
       "count": 97,
@@ -132,8 +132,8 @@
     },
     {
       "shard": "shard-05",
-      "owner": "agent-05",
-      "claim_status": "待领取",
+      "owner": "agent-03",
+      "claim_status": "已完成",
       "file": "shards/shard-05.csv",
       "task_file": "tasks/shard-05.md",
       "count": 97,
@@ -162,8 +162,8 @@
     },
     {
       "shard": "shard-06",
-      "owner": "agent-06",
-      "claim_status": "待领取",
+      "owner": "agent-03",
+      "claim_status": "已完成",
       "file": "shards/shard-06.csv",
       "task_file": "tasks/shard-06.md",
       "count": 97,
@@ -193,8 +193,8 @@
     },
     {
       "shard": "shard-07",
-      "owner": "agent-07",
-      "claim_status": "待领取",
+      "owner": "agent-04",
+      "claim_status": "已完成",
       "file": "shards/shard-07.csv",
       "task_file": "tasks/shard-07.md",
       "count": 97,
@@ -223,8 +223,8 @@
     },
     {
       "shard": "shard-08",
-      "owner": "agent-08",
-      "claim_status": "待领取",
+      "owner": "agent-04",
+      "claim_status": "已完成",
       "file": "shards/shard-08.csv",
       "task_file": "tasks/shard-08.md",
       "count": 97,
@@ -251,5 +251,6 @@
         "clientevent"
       ]
     }
-  ]
+  ],
+  "integrated_at": "2026-12-14T19:28:07.379151+00:00"
 }

@@ -1,1 +1,7 @@
 ﻿发现人,日期,功能键,来源/依据,代表文件/类,可能opcode,生产验证,建议归并到,备注
+agent-01,2026-12-15,attendance,ref OnlineEvent 2347 在线时长奖励；S9A1 无独立实现,OnlineEventService.cs / OnlineEventPackets.cs,108/1198；97/99,未验证（静态）,onlineevent（或拆独立键）,ref x64 编号；成品服需实抓确认；与骑士赛共享目录/邮件但进度包独立
+agent-01,2026-12-15,joust,ref OnlineEvent 2365 骑士大赛/赛事；S9A1 无实现,OnlineEventService.cs / OnlineEventPackets.cs,1232-1235/1285-1287/108,未验证（静态）,onlineevent（或拆独立键）,ref x64 编号；需成品服实抓确认；8 骑手/投注/结算
+agent-03,2026-12-15,changeability,精灵装备变更能力（changeability.etc）；现误落在 blackcrowremodel 键,CharStore.BlackCrowRemodel.cs,1854/1855,未验证（静态）,建议从 blackcrowremodel 拆出/改名，旧键保留别名,S9A1 无 1854/1855；不要并入黑鸦副本；与 S9A1 remodel（升级改造）不同
+agent-03,2026-12-15,gmpet,ref GmFeaturePackets 的 GM 宠物/生物列表注入与校验；S9A1 仅 GM 邮件,GmFeaturePackets.cs（Pets/Creatures/ValidateCreatures）,非客户端 opcode；随 GM 邮箱/生物包,未验证（静态）,gmpet 子键，或 gmfeature 拆分 GM 宠物部分,若成品服 GM 仅发邮件，可不新增键，仅保留差异说明
+agent-03/agent-04,2026-12-15,characterclone,refServer100 /local/gm/clone 角色克隆事务；S9A1 未发现 clone 端点,GameHandler.Admin.cs / CharacterService.ClonePetIdentity.cs,非客户端 opcode：本地 HTTP /local/gm/clone,未验证（静态）,新增 characterclone 主键，或作为 admin/gmoperator 子功能,会重写宠物背包/装备/状态，属破坏性 GM 操作，需备份
+agent-04,2026-12-15,clientbackgroundreport,ref 将 1270/1928/1930/217 列为后台无回包上报；总账无该族主键,GameHandler.cs / GoldenReplay.cs / LocalFateRules.cs,1270/1928/1930；217 跨版本冲突,未验证（静态）,新增 clientbackgroundreport（或 heartbeat）,217 在 S9A1=全修、ref=后台上报；需实抓确认；该族多数无回包，不能按同 opcode 回包判成功
