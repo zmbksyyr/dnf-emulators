@@ -368,9 +368,13 @@ public static class LocalEntryPackets
         }
         return writer.U8(1).U8(0).U32(0).U32(0).Bytes();
     }
-    public static byte[] Select(LocalCharacterView character,uint initialTown=0,ulong conquerorRemaining=0,ulong skillMasterRemaining=0,ulong crystalRemaining=0,bool nativeOpening=false)
+    public static byte[] Select(LocalCharacterView character,uint initialTown=0,ulong conquerorRemaining=0,ulong skillMasterRemaining=0,ulong crystalRemaining=0,bool nativeOpening=false,
+        IReadOnlyList<(ushort Id,uint Progress)>? activeQuests=null)
     {
         Validate(character);
+        var quests=activeQuests??[];
+        if(quests.Count>4096||quests.Any(q=>q.Id==0||q.Id==ushort.MaxValue)||quests.Select(q=>q.Id).Distinct().Count()!=quests.Count)
+            throw new ProtocolException("Active quest projection is invalid");
         if(conquerorRemaining>253402300799UL||skillMasterRemaining>253402300799UL||crystalRemaining>253402300799UL)throw new ProtocolException("Premium duration exceeds supported native range");
         byte count=(byte)((conquerorRemaining==0?0:1)+(skillMasterRemaining==0?0:1)+(crystalRemaining==0?0:1));
         var writer=new PacketWriter(256+count*9).U8(1).U32(0).U32(character.Created).U16(character.Id)
@@ -380,7 +384,14 @@ public static class LocalEntryPackets
         if(skillMasterRemaining!=0)writer.U8(27).U64(skillMasterRemaining);
         if(crystalRemaining!=0)writer.U8(97).U64(crystalRemaining);
         writer.U32(0);
-        for(int index=0;index<30;index++)writer.U16(ushort.MaxValue).U32(0);
+        // 30 格为进行中任务（U16 id + U32 progress）。成品服 1/4 样本第一格是
+        // 教程任务 3145/progress=1；旧实现整表写 FFFF，客户端看不到任何进行中任务，
+        // 会按“未接引导任务”重新走教程并落回赛利亚房间。
+        for(int index=0;index<30;index++)
+        {
+            if(index<quests.Count)writer.U16(quests[index].Id).U32(quests[index].Progress);
+            else writer.U16(ushort.MaxValue).U32(0);
+        }
         if(nativeOpening)
         {
             // 0338CAED's installed TownByte reader consumes one byte. The next
@@ -390,11 +401,14 @@ public static class LocalEntryPackets
             return writer.U16(0).U16(0).U8(0).U16(0).U8(0).Bytes();
         }
         // Legacy 布局按成品服 1/4 抓包逐字节对齐（8 个样本完全一致）：
+        // 30 格任务之后是额外任务计数与逐项行，再写 town 等开场字段。
+        writer.U32(checked((uint)Math.Max(0,quests.Count-30)));
+        for(int index=30;index<quests.Count;index++)writer.U16(quests[index].Id).U32(quests[index].Progress);
         // town 固定 38 在 offset222，offset223 保留 flag 0，随后 3 字节保留，
         // offset227 是已完成引导 key 数量，之后逐项 key，再跟 8 字节尾，
         // 正文补齐到 256 字节。旧实现把数量写在 offset224 且只写 key31，
         // 客户端读不到已完成集合，会重新走 C15/C16 引导，最后 C35 被拒。
-        writer.U32(0).U32(initialTown).Raw(new byte[12]).U8(38).U8(0).Raw(new byte[3]);
+        writer.U32(initialTown).Raw(new byte[12]).U8(38).U8(0).Raw(new byte[3]);
         if(character.TutorialDone)writer.U8(4).U8(1).U8(30).U8(31).U8(36);else writer.U8(0);
         var legacy=writer.U16(0).U16(0).U8(0).U16(0).U8(0).U8(0).Bytes();
         if(legacy.Length<256){var padded=new byte[256];legacy.CopyTo(padded,0);return padded;}

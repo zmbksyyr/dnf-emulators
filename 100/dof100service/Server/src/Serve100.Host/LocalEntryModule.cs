@@ -353,13 +353,19 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     var selectedChannel=context.Session.Snapshot.Get<LocalChannelState>();
                     uint initialTown=selectedChannel?.Kind switch
                     {LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel=>10U,LocalChannelKind.Oculus=>81U,_=>0U};
+                    // 1/4 的 30 格是进行中任务。成品服样本第一格是教程任务 3145/progress=1；
+                    // 教程已完成的角色补这一格，让客户端按“已接引导任务”进入城镇而不是重开教程。
+                    var activeQuests=state.Selected!.Gameplay.Quests.Active.Keys.OrderBy(id=>id)
+                        .Select(id=>(Id:id,Progress:1u)).ToList();
+                    if(selected.TutorialDone&&!activeQuests.Any(row=>row.Id==3145))activeQuests.Insert(0,(3145,1u));
                     await Reply(4,LocalEntryPackets.Select(selected,initialTown,
                         initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,DateTimeOffset.UtcNow),
                         initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.SkillMaster,DateTimeOffset.UtcNow),
                         LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.Crystal,DateTimeOffset.UtcNow),
                         // 对照原版 1/4：未打补丁的 37.9.13 客户端没有 TownByte 桩，读的是 234 字节旧布局
                         // （offset222 = town 38）。发 nativeOpening 布局会让 1/4 处理器越界崩溃（BugTrace 0x4F2B0DE）。
-                        nativeOpening:!Serve100.Protocol.Native.NativeGameCodec.Enabled&&state.Selected!.Gameplay.Tutorial is not null));await Notice(1378,LocalEntryPackets.Level(selected));break;
+                        nativeOpening:!Serve100.Protocol.Native.NativeGameCodec.Enabled&&state.Selected!.Gameplay.Tutorial is not null,
+                        activeQuests:activeQuests.Select(row=>((ushort)row.Id,row.Progress)).ToArray()));await Notice(1378,LocalEntryPackets.Level(selected));break;
                 case LocalEntryStatus.DuelLoading:
                     await Sync();var duel=DuelView();
                     await Notice(LocalEntryPackets.SceneIndexInitializeOp,LocalEntryPackets.SceneIndexInitialize());
