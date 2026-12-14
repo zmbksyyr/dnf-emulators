@@ -20,7 +20,7 @@
 
 **自动生成列（不要手改）**
 
-`feature`、`category`、`priority_suggestion`、`source_115_file`、`opcodes_115`、`opcode_count_115`、`same_number_100_ops`、`oracle_answer_count`、`captured_candidate_ops`、`captured_reply_ops`、`s9a1_status_summary`、`generated_status`
+`feature`、`category`、`priority_suggestion`、`source_115_file`、`opcodes_115`、`opcode_count_115`、`same_number_100_ops`、`oracle_answer_count`、`captured_candidate_ops`、`captured_reply_ops`、`fixture_level_changed_ops`、`s9a1_status_summary`、`generated_status`
 
 **人工编辑列（只改这些）**
 
@@ -37,7 +37,7 @@
 
 **自动生成列（不要手改）**
 
-`op`、`answer_code`、`answer_len`、`answer_sources`、`matched_115`、`capture_variant`、`capture_reply_count`、`capture_direct_reply`、`capture_resp_code`、`capture_resp_len`、`capture_resp_hex_prefix`、`s9a1_status`、`s9a1_implementation`、`s9a1_contract`
+`op`、`answer_code`、`answer_len`、`answer_sources`、`matched_115`、`capture_variant`、`capture_reply_count`、`capture_direct_reply`、`capture_resp_code`、`capture_resp_len`、`capture_resp_hex_prefix`、`fixture_maxlevel_direct_reply`、`fixture_maxlevel_resp_code`、`fixture_maxlevel_resp_len`、`fixture_level_changed`、`s9a1_status`、`s9a1_implementation`、`s9a1_contract`
 
 `s9a1_*` 来自 `Docs/Protocols/Registry.json` 的 Game/C2S/class1 路由：有登记填登记状态，没有填 `未登记`。它表示本仓库已实现/已登记的协议，不代表只有这些 opcode。
 
@@ -71,3 +71,8 @@
 - **不要提交**：原始抓包（`.jsonl`/`.dcap`/`.bin`）、玩家数据库、导出镜像、日志、密钥、本机配置。它们留在仓库外；本表只留结果、短 hex 前缀与证据说明。
 - 115 与 100 版本不同，`same_number_100_ops` / `matched_115` 只是**同号候选**，未确认前不得当作事实。
 - 当前抓包是基础存档（等级 1/3/1），0x1300 等是门禁回包；成功路径需先用 fixture 改状态再抓。
+
+## 抓包记录
+
+- **2026-12-15 基础存档**：扫 125 个待抓 op，95 个有同号直答，10 个结果码为 0x0000；原始文件在仓库外。
+- **2026-12-15 满级 fixture（native_progress.level=100）**：同一批 125 op，结果码 0x0000 仍是 10 个；只有 op305/306 从 0x0700 变为 0x1600/0x1400；14 个 0x1300 全部未变。期间 0/2 Mode0 的等级字节从 13 变为 100、0/19 从 336B 变 392B，证明 fixture 生效。结论：**0x1300 不是等级门禁**，需要用道具/阶段/状态继续定位。
