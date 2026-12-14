@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace DnfConsole;
 
@@ -15,7 +16,7 @@ internal sealed class MainForm : Form
 
     readonly Button _btnStart = Btn("▶ 启动服务器"), _btnStop = Btn("■ 停止服务器"), _btnGame = Btn("🎮 启动游戏"),
         _btnAll = Btn("⚡ 一键启动"), _btnBuild = Btn("🔨 编译服务器"), _btnLogs = Btn("📁 日志目录"), _btnClear = Btn("清空日志");
-    readonly TextBox _txtServer = new() { Dock = DockStyle.Fill }, _txtClient = new() { Dock = DockStyle.Fill }, _txtHost = new() { Dock = DockStyle.Fill };
+    readonly TextBox _txtServer = new() { Dock = DockStyle.Fill }, _txtClient = new() { Dock = DockStyle.Fill }, _txtLauncher = new() { Dock = DockStyle.Fill };
     readonly RichTextBox _log = new()
     {
         Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.FromArgb(24, 24, 28), ForeColor = Color.Gainsboro,
@@ -51,7 +52,7 @@ internal sealed class MainForm : Form
         pt.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80));
         AddPathRow(pt, 0, "服务端 (S9A1\\Server)", _txtServer, folder: true);
         AddPathRow(pt, 1, "客户端目录 (含 DNF.exe)", _txtClient, folder: true);
-        AddPathRow(pt, 2, "ClientHost.exe", _txtHost, folder: false);
+        AddPathRow(pt, 2, "精简版启动器 DLL", _txtLauncher, folder: false);
         var save = new Button { Text = "保存路径", Width = 100, Height = 28 };
         save.Click += (_, _) => SavePaths();
         pt.Controls.Add(save, 1, 3);
@@ -80,7 +81,7 @@ internal sealed class MainForm : Form
 
         _txtServer.Text = settings.ServerRoot;
         _txtClient.Text = settings.ClientDir;
-        _txtHost.Text = settings.ClientHost;
+        _txtLauncher.Text = settings.MiniLauncher;
 
         // 启动/停止都在后台跑，不锁界面；重复点击由 Core 拦下。只有编译会锁住冲突按钮（编译时 dll 被占用）。
         _btnStart.Click += (_, _) => RunBackground(() => _core.StartServer());
@@ -107,7 +108,21 @@ internal sealed class MainForm : Form
             _statusTimer.Start(); _logTimer.Start();
         };
         FormClosing += OnClosing;
+
+        // 启动脚本用 -WindowStyle Hidden 隐藏 dotnet 的控制台窗口时，WinForms 主窗体
+        // 也可能继承隐藏状态。等消息循环建立后显式显示本窗体，避免控制台界面不可见。
+        HandleCreated += (_, _) => BeginInvoke((Action)(() =>
+        {
+            ShowWindow(Handle, 5);
+            SetForegroundWindow(Handle);
+        }));
     }
+
+    [DllImport("user32.dll")]
+    static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    static extern bool SetForegroundWindow(IntPtr hWnd);
 
     // ───────────────────────── 动作 ─────────────────────────
     void RunBackground(Func<Task<bool>> action)
@@ -143,7 +158,7 @@ internal sealed class MainForm : Form
     {
         _core.S.ServerRoot = _txtServer.Text.Trim().Trim('"');
         _core.S.ClientDir = _txtClient.Text.Trim().Trim('"');
-        _core.S.ClientHost = _txtHost.Text.Trim().Trim('"');
+        _core.S.MiniLauncher = _txtLauncher.Text.Trim().Trim('"');
         _core.S.Save(_settingsPath);
         Append("✔ 路径已保存：" + _settingsPath, LogKind.Ok);
         _ = RefreshStatus();
@@ -260,7 +275,7 @@ internal sealed class MainForm : Form
             }
             else
             {
-                using var d = new OpenFileDialog { Filter = "exe|*.exe", FileName = box.Text };
+                using var d = new OpenFileDialog { Filter = "dll|*.dll", FileName = box.Text };
                 if (d.ShowDialog(this) == DialogResult.OK) box.Text = d.FileName;
             }
         };

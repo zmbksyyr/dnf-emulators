@@ -30,15 +30,15 @@ internal sealed class Settings
 {
     public string ServerRoot { get; set; } = "";
     public string ClientDir { get; set; } = "";
-    public string ClientHost { get; set; } = "";
+    public string MiniLauncher { get; set; } = "";
 
     public static Settings Load(string path, string repo)
     {
         Settings s = File.Exists(path) ? JsonSerializer.Deserialize<Settings>(File.ReadAllText(path)) ?? new() : new();
         if (string.IsNullOrEmpty(s.ServerRoot)) s.ServerRoot = Path.Combine(repo, "Server");
-        // 成品包 100cn 与 源码 同级：<DNF100A>\100cn\ClientRuntime\DNF100CN.ClientHost.exe
-        if (string.IsNullOrEmpty(s.ClientHost))
-            s.ClientHost = Path.GetFullPath(Path.Combine(repo, "..", "..", "100cn", "ClientRuntime", "DNF100CN.ClientHost.exe"));
+        // 精简版启动器与 S9A1 同级：<源码>\精简版启动器\out\MiniLauncher.dll
+        if (string.IsNullOrEmpty(s.MiniLauncher))
+            s.MiniLauncher = Path.GetFullPath(Path.Combine(repo, "..", "精简版启动器", "out", "MiniLauncher.dll"));
         if (string.IsNullOrEmpty(s.ClientDir)) s.ClientDir = @"D:\WeGameApps\DNF100";
         if (!File.Exists(path)) s.Save(path);
         return s;
