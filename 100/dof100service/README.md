@@ -1,8 +1,160 @@
-# S9A1 / Server100
+# DNF100 本地服务端（S9A1 / Server100）
 
-面向匹配 DNF100 客户端的本地服务端，包含 **C# / .NET 10 服务端、SQLite 存储、抓包工具、启动器、资源兼容工具和客户端测试插件源码**。
+面向 WeGame DNF100 37.9.13 客户端的本地学习与测试服务端，包含 **.NET 10 服务端、SQLite 存档、DNF 控制台、控制台内置的精简启动器、资源兼容工具和客户端测试插件源码**。
 
-已接入账号、角色、城镇、技能、任务、资产、商店、邮件及格兰之森、天空之城和后续主线资源副本流程。当前支持范围和未完成项见[功能状态](Docs/Features.md)。
+当前主线把“启动客户端 → 角色选择 → 进入城镇 → 传送门切区”所需的原生链路收进仓库：`DNF控制台` 内置精简启动器，TCLS（5 个调用点）、回环频道和 native-notify 补丁均由控制台自身完成；不再启动成品 `ClientHost`，也不再加载或分发 `DNF100CN.Launcher.Kernel.dll`。
+
+## 最近维护（2026-12-14 ~ 2026-12-15）
+
+- **控制台 v2.5.0 内置精简启动器**：源码与 payload 位于 `DnfConsole/MiniLauncher/`；启动游戏时控制台用隐藏 `--launcher` 模式拉起同一份 `DnfConsole.dll`，界面删除了“精简版启动器 DLL”路径设置，不再需要外部 `MiniLauncher.dll`。
+- **去掉成品 Kernel DLL 依赖**：native-notify 以 11 个可执行块和 39 处代码改写内嵌；仓库不再附带 `DNF100CN.Launcher.Kernel.dll`；`ClientHost`、`ClientEnhancement`、`DnfCapture` 均不启动。
+- **合并上游 B 小队改动**：100 原生客户端对齐、原生 codec、协议/入口/资产修正，以及公共 `main` 的 `sk.dat`、`Client100Profile.json` 资源同步。
+- **验证**：控制台 v2.5.0 构建 0 警告 0 错误；本机集成启动日志显示 TCLS/回环安装成功、检测到 `10019` 连接、内置 native-notify 写入 `blocks=11 patches=39`、启动器退出码 0，DNF 进程未加载 Kernel DLL。
+
+完整改动、验证记录和提交清单见 [CHANGELOG.md](CHANGELOG.md)。
+
+## 快速开始
+
+### 环境
+
+- Windows x64。
+- Git、.NET 10 SDK、Windows PowerShell 5.1；首次编译需要访问 NuGet。
+- 匹配的完整客户端：当前固定为 WeGame DNF100 37.9.13。启动器校验 `DNF.exe`、`DNFBase.dll`、`TenProxy.dll`，固定哈希见[内置启动器说明](DnfConsole/MiniLauncher/README.md)。
+- `Script.pvf`：Git 不提供，放在 `Server/Data/Pvf/Script.pvf`（可从客户端目录准备或手动放入）。本地 PVF 可以自行修改，但禁止重新加入 Git。
+
+### 服务端配置
+
+当前本机方案要求 `Server/config/local.json` 保留以下关键字段（只列出需要核对的部分）：
+
+```json
+{
+  "Server": {
+    "AliasAddresses": ["127.0.0.2"],
+    "ChannelAddressWidth": 32,
+    "NativeGameCodec": true
+  }
+}
+```
+
+`AliasAddresses=["127.0.0.2"]`、`ChannelAddressWidth=32`、`NativeGameCodec=true` 与内置启动器的客户端票据、频道选择及原生包体配套；改回旧的 plaintext/16 字节方案后启动器不能工作。编辑时保留文件中的其他配置。
+
+### 启动
+
+1. 关闭已经运行的 DNF、旧服务端和旧会话。
+2. 双击 [DNF控制台.bat](DNF控制台.bat)。控制台首次会自动构建 `DnfConsole`；`DnfConsole/`（包括 `MiniLauncher/` 子目录）源码变化时也会触发重编译。
+3. 在“路径设置”中确认服务端目录和客户端目录（默认 `D:\WeGameApps\DNF100`），点击“保存路径”。
+4. 点击“▶ 启动服务器”，等待服务端在 `127.0.0.1:7001`、`127.0.0.2:7001` 和 `10019` 就绪。
+5. 点击“🎮 启动游戏”。控制台校验客户端文件后启动 `DNF.exe`，安装 TCLS 与回环补丁；等游戏连接 `10019` 后安装内置 native-notify。日志出现“游戏已启动，TCLS / 回环频道 / native-notify 补丁安装完成。”后，在游戏窗口完成选角、进入城镇并验证传送门。
+
+启动器在独立子进程中运行（同一份 `DnfConsole.dll` 的隐藏 `--launcher` 模式），不会阻塞控制台界面。启动器详细日志在控制台 DLL 同目录的 `minilauncher.log`；经 `DNF控制台.bat` 启动时为 `artifacts\DnfConsole\minilauncher.log`。控制台发现已有 DNF 进程时会拒绝重复启动。
+
+> 原登录器、一键启动和 `Tool/Commands` 流程仍保留用于测试、抓包、发布和排查；日常入口只有 `DNF控制台.bat`。
+
+## 内置精简启动器
+
+`DnfConsole` v2.5.0 把精简启动器直接编入自身，源码与 payload 位于：
+
+- `DnfConsole/MiniLauncher/Program.cs`、`NativeNotify.cs`、`NativeNotifyPayload.cs`
+- `DnfConsole/MiniLauncher/native-notify-blocks.bin`（作为程序集嵌入资源）
+
+启动器只做“能进游戏并正常切换城镇/区域”所需的最小改动：
+
+- 校验固定客户端三个文件，使用匹配客户端的启动票据和环境变量启动 `DNF.exe`。
+- 在 DNF 进程内安装 5 个 TCLS 字段桩（`0x2FB6E15` / `0x2FB6E2A` / `0x2FB6E39` / `0x2FB6E49` / `0x2FB6FD5`）。
+- 将 `DNF.exe+0x364736F` 的回环频道排除分支改成 NOP，放行 `127.0.0.2` 频道。
+- 检测到 DNF 连接 `10019` 后安装内置 native-notify：分配 11 个可执行块（合计 57,344 字节），改写 39 处代码；主挂钩点为 `0x3A5EE2B → 0x155000000`。
+- 不启动成品 `ClientHost`、`ClientEnhancement`、`DnfCapture`，不加载或依赖 `DNF100CN.Launcher.Kernel.dll`。
+
+> 兼容性边界：native-notify 的 11 个块和 39 处改写，是在固定 WeGame 客户端上由成品 Kernel 实际写出的结果导出后内嵌的 payload，不是逐行重写的独立实现；客户端版本变化后必须重新导出并更新固定哈希。完整地址表、校验和、来源说明见[内置启动器说明](DnfConsole/MiniLauncher/README.md)。
+
+## 功能范围
+
+服务端已接入账号、角色创建与选择、城镇/频道/传送、技能与任务、装备/背包/仓库/商店/邮件、初始装备、主线与多个副本流程，并通过原生 codec 与客户端对齐。当前逐项状态和未完成项见[功能状态](Docs/Features.md)。
+
+- **协议**：原生游戏 codec（`Serve100.Protocol/Native`，按 `op%14` 分派 14 种分组加密）、频道别名监听、32 字节频道 IPv4 字段、原生协议包体；见[协议依据](Docs/Protocol.md)。
+- **控制台/启动器**：见上；控制台同时提供服务端编译、启停、状态检测和日志。
+- **扩展能力**：原登录器/客户端工具链仍包含 QuickTest100 测试插件与 GM 聊天桥接；内置精简启动器只负责最小启动和切区补丁，不加载它们。详见下文和对应文档。
+- **发布包**：支持自包含 Windows x64 程序包，详见[程序包分发](Docs/Distribution.md)。
+
+## 扩展能力：测试插件与 GM（原登录器/客户端工具）
+
+> 内置精简启动器不加载 `ClientEnhancement`、`DnfCapture`、QuickTest100 或 GM 聊天桥接。需要以下功能时，使用原登录器/客户端工具流程（`Tool/Commands` 或兼容的 `DNF100Launcher`），并确认客户端版本与文件校验匹配。
+
+### QuickTest100
+
+测试插件提供怪物秒杀与移速调整。安装版本后，通过原登录器加载；每次加载后两项功能默认关闭：
+
+| 按键 | 功能 |
+| --- | --- |
+| 单独 Insert（Ins） | 开关自动秒杀当前及后续房间已确认的敌对怪物；保留友方与未确认对象。 |
+| 单独反引号 <code>`</code>（Esc 下方、数字 1 左侧） | 开关城镇移速 ×5、副本移速 ×3；换场景自动调整；再按恢复。 |
+
+按住按键不会反复切换；后台输入以及 Ctrl、Shift、Alt、Win 组合键不触发。`Ctrl+Insert`、`Home`、`Ctrl+Home` 保留原游戏行为。状态与异常显示在游戏右侧系统消息页，前缀为 `[测试插件]`；可用 `.\Tool\Commands\QUICKTEST_LOG.bat` 查看日志。源码与安装说明见 [Plugins/QuickTest100](Plugins/QuickTest100/README.md)。
+
+### GM 命令
+
+GM 默认关闭。在 `Server/config/local.json` 的 `Gameplay` 对象中加入 `GmAccounts`（保留其他配置）：
+
+```json
+{
+  "Gameplay": {
+    "GmAccounts": ["local"]
+  }
+}
+```
+
+保存后重新启动服务端与客户端。使用支持 GM 桥接的原登录器进入角色后，按 **Enter** 打开聊天框，输入以下命令并发送（物品 ID、任务 ID 等替换为当前 PVF 的数值 ID）：
+
+| 命令 | 说明 |
+| --- | --- |
+| `//item 物品ID [数量]` | 发放支持的物品；数量省略时为 1。要求城镇就绪，仍检查包格、堆叠和负重。 |
+| `//quest 任务ID` | 强制接取已知且支持的任务，跳过等级与前置条件；仍检查职业分支和活动任务容量。 |
+| `//questclear2 任务ID` | 写入任务完成标记并移除对应活动任务；不补发奖励、不扣交付材料。 |
+| `//apc 编号 [等级] [阵营]` | 副本中召唤 APC；等级默认当前人物等级，阵营默认友方。 |
+| `//kill` | 清除当前房间活怪，沿正常流程处理经验、掉落和任务进度；一次性命令。 |
+
+未知 ID、不支持的特殊物品/任务、职业不匹配、空间不足或场景不符会被拒绝。详细权限与限制见 [GM 说明](Docs/Modules/Gm.md)。
+
+## 编译、测试与发布
+
+```powershell
+.\Tool\Commands\BUILD.bat
+.\Tool\Commands\TEST.bat
+.\Tool\Commands\CHECK.bat
+.\Tool\Commands\START_SERVER.bat
+```
+
+构建输出位于 `Server/artifacts`。普通修复可用 `TEST.bat --group <组>` 或 `--case '<用例名称子串>'` 运行受影响回归；`--list` 查看用例，`--rerun-failed '<JSON报告路径>'` 复跑失败项。缓存与构建说明见 [Testing](Docs/Testing.md)、[CONTRIBUTING](CONTRIBUTING.md) 和 [AGENTS](AGENTS.md)。
+
+控制台项目也可单独构建：
+
+```powershell
+dotnet build .\DnfConsole\DnfConsole.csproj -c Release
+```
+
+发布包使用 [Tool/Commands/PUBLISH.bat](Tool/Commands/PUBLISH.bat)，输出到 `dist/Server100-win-x64-时间戳/`；详见[程序包分发](Docs/Distribution.md)。
+
+## 目录结构
+
+| 路径 | 内容 |
+| --- | --- |
+| `Server/src`、`Server/tests` | 服务端五项目源码与测试 |
+| `Server/Data` | 频道脚本、`sk.dat`、资源解码配置及清单；`Script.pvf` 由本地补齐 |
+| `DnfConsole` | DNF 控制台（唯一日常入口） |
+| `DnfConsole/MiniLauncher` | 控制台内置的精简启动器源码、补丁表和 native-notify payload |
+| `ClientTools` | 原 `DNF100Launcher`、资源兼容工具等源码 |
+| `Tool` | 编译、启停、抓包和发布工具 |
+| `Plugins/QuickTest100` | 客户端测试插件源码 |
+| `Docs` | 配置、协议、模块、测试和分发文档 |
+| `CHANGELOG.md` | 最近维护与版本改动记录 |
+
+## 资源与仓库范围
+
+- 本仓库不提供 `Script.pvf`，也不提供游戏客户端、玩家存档、编译产物、本机配置或原始抓包。
+- Git 仅跟踪[资源清单](Server/Data/resource-manifest.json)中 `IncludedInGit=true` 的三个运行资源：`Server/Data/channel_info.etc`、`Server/Data/Pvf/sk.dat`、`Server/Data/Pvf/Client100Profile.json`。修改这些资源时须同步清单和兼容性验证。
+- 控制台与内置启动器不加载成品 DLL；仓库不再附带 `DNF100CN.Launcher.Kernel.dll`。
+- 主分支为 `main`；当前公开仓库为 [nnlt/dof100service](https://gitee.com/nnlt/dof100service)。
+- 资源来源、许可状态和第三方通知见 [Docs/BundledResources.md](Docs/BundledResources.md)、[LICENSE_STATUS.md](LICENSE_STATUS.md)、[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## 使用说明与免责声明
 
@@ -14,136 +166,4 @@
 
 本项目属于实验性软件，按现状提供，在法律允许范围内不对其稳定性、适用性或无错误运行作出保证。学习、免费及非商业用途不当然构成合法使用或免责依据；各方应依法就自身行为承担相应责任。本声明不排除或限制法律规定不得免除的责任，其效力以适用法律及实际事实为准。
 
-## 启动
-
-需要 Windows x64、Git、.NET 10 SDK、Windows PowerShell 5.1，以及匹配的完整客户端。启动器和资源兼容工具可从本仓库编译，首次编译需要访问 NuGet。
-
-Git 仓库不提供 `Script.pvf`，需自行提供与客户端一致的 PVF 文件（支持自行修改）。一键启动可从客户端准备服务端副本，也可手动放到 `Server/Data/Pvf/Script.pvf` 后按[Setup](Docs/Setup.md)检查资源；服务端将其作为本地只读输入。
-
-首次使用可直接双击“一键启动”或“编译并启动”：先关闭本项目旧会话，再打开新版登录器。在登录器选择包含 `DNF.exe` 的完整客户端目录，点击“启动游戏”后执行统一的资源准备、编译、服务端就绪检查及客户端启动。已保存的项目客户端目录或显式 `-ClientDirectory` 会带入登录器。登录器需要 WebView2 Runtime；首次使用、源码变化或产物损坏时自动编译，完整校验通过后复用 `Work/LauncherUI` 中的版本。`-NonInteractive` 和 `-ServerOnly` 继续直达原启动流程，不打开登录器。服务端缺少 PVF 时，从所选客户端准备非空 PVF 的本地副本，不限制固定大小或 SHA256；缺少启动器或资源兼容工具时，自动成对编译并安装。已有工具齐全时复用，“编译并启动”会强制重编译工具；两个日常入口均不执行开发自测。
-
-也可提前单独编译并安装客户端工具：
-
-```powershell
-.\Tool\Commands\BUILD_CLIENT_TOOLS.bat -ClientDirectory "D:\DNF\DNF100"
-```
-
-此入口构建 `DNF100Launcher.exe` 与配套 `ResourceCompatibility`，按实际产物哈希登记到客户端 `LocalTools/SourceBuilds`；之后使用下面的日常启动入口。安装前关闭该客户端。仅编译时省略 `-ClientDirectory`，候选留在 `Work/ClientToolsBuild`。详细步骤见[客户端工具](ClientTools/README.md)。
-
-| 入口 | 用途 |
-| --- | --- |
-| [DNF控制台.bat](DNF控制台.bat) | 唯一的日常入口：打开 DNF100 控制台（源码在 [DnfConsole](DnfConsole)，源码变化时自动重新编译）。在控制台里编译、启动、停止服务端，启动游戏（通过精简版启动器安装 TCLS、回环频道和 native-notify 补丁） |
-| [Tool/Commands](Tool/Commands) | 原登录器流程（START / STOP / BUILD 等）、测试、抓包和发布入口 |
-
-登录器的“开启服务端”“关闭服务端”和源码模式“启动游戏”会在启动按钮上方显示阶段进度条、当前步骤、说明及已用时间。百分比随实际完成的阶段推进，编译或初始化等待期间保持当前进度；脚本成功退出并确认服务端状态后才显示 100%。失败保留出错阶段和原因，便于查看日志；在线同步继续使用更新面板中的独立进度。
-
-服务端源码、SDK、构建配置和已安装产物校验一致时，所有登录器启动入口均跳过服务端编译；仅改登录器或仓库文档不会使服务端缓存失效。旧版安装回执缺少完整校验信息时会补做一次构建。编译优先使用本机 NuGet 缓存，只有缺少依赖时才需要下载。进度卡片分别显示编译部署和服务启动耗时，最近一次各阶段结果保存在本地 `Server/runtime/local-start-timing.json`；启动失败的耗时不代表就绪耗时。
-
-找不到客户端或已保存路径失效时，在登录器重新选择完整客户端目录；文件缺失或准备失败会报错。验证和准备完成后，客户端与启动器路径保存在本机 `Server/config/local.json`。取消选择或构建失败时保留原配置，停止本次启动。
-
-也可指定客户端目录：
-
-```powershell
-.\一键启动.bat -ClientDirectory "D:\DNF\DNF100"
-```
-
-默认连接 `127.0.0.1`，频道端口 `7001`、游戏端口 `10019`。当前客户端连接方案用于本机运行。详细配置见[开始使用](开始使用.md)和[Setup](Docs/Setup.md)。
-
-## 编译与测试
-
-从仓库根目录执行：
-
-```powershell
-.\Tool\Commands\BUILD.bat
-.\Tool\Commands\TEST.bat
-.\Tool\Commands\START_SERVER.bat
-```
-
-第三条命令仅启动服务端。构建输出位于 `Server/artifacts`；TEST默认快速smoke，使用独立合成数据，不需要客户端。普通修复可用`TEST.bat --group quests`或`--case '<用例名称子串>'`运行受影响回归；`--list`查看用例，`--rerun-failed '<JSON报告路径>'`复跑失败项。源码、配置和产物哈希匹配时复用构建，源码变化自动构建，`--rebuild`强制重编译。
-
-公共静态检查与smoke使用 `.\Tool\Commands\CHECK.bat`，另需 Python 3，也可用`--group`/`--case`选择回归。完整basic用`CHECK.bat --all`或`TEST.bat --suite basic`显式执行，完整full用`TEST.bat --suite full`；完整套件按需要选择，不是普通修复的默认门槛。开发与验证要求见[CONTRIBUTING](CONTRIBUTING.md)、[AGENTS](AGENTS.md)和[Testing](Docs/Testing.md)。
-
-## 构建 Release 发布包
-
-双击根目录的[构建Release.bat](构建Release.bat)，或运行 `.\Tool\Commands\PUBLISH.bat`。脚本冻结当前源码，在临时隔离目录构建 Windows x64 自包含服务端，输出到 `dist/Server100-win-x64-时间戳/`，同时生成同名 ZIP 和 `.zip.sha256`。构建完成后显示路径；双击运行时窗口保留，便于查看成功或失败信息。
-
-构建机器需要 Git、.NET 10 SDK、NuGet 访问、Zig 0.16.0，以及本地 `Server/Data/Pvf/Script.pvf`。收件人无需安装 .NET，解压后双击包内“一键启动.bat”，首次选择客户端目录，后续直接启动服务端和游戏。包内包含四个配套运行资源、自包含客户端启动工具与测试插件，首次配置默认开启本地 GM；不包含游戏客户端、玩家存档、个人配置或抓包工具。构建不启停现有服务，也不替换在线程序；未提交的当前源码会纳入快照并在发布身份中标记。详情见[程序包分发](Docs/Distribution.md)。
-
-## 客户端测试插件
-
-测试插件 QuickTest100 提供怪物秒杀与移速调整。已安装插件版本后，通过“一键启动”或“编译并启动”进入游戏，启动脚本会在游戏窗口就绪后自动加载。运行版本由 `runtime/plugins/QuickTest100/current.json` 指向 `releases/<版本>`；只有源码、没有已安装版本时不会自动加载。源码、安装边界与版本说明见 [Plugins/QuickTest100](Plugins/QuickTest100/README.md)。
-
-每次加载后两项功能默认关闭。在游戏窗口处于前台时，单独按下并松开对应按键即可切换，再按一次关闭：
-
-| 按键 | 功能 |
-| --- | --- |
-| 单独 Insert（Ins） | 开启后，在房间加载完成时秒杀已确认的敌对怪物，后续房间继续生效；保留友方和未确认对象。再次按下停止自动秒杀。 |
-| 单独反引号 <code>`</code>（Esc 下方、数字 1 左侧） | 开启城镇移速 ×5、副本移速 ×3，换场景自动调整；再次按下恢复原始移速。 |
-
-按住按键不会反复切换；后台输入以及 Ctrl、Shift、Alt、Win 组合键不触发插件开关。`Ctrl+Insert`、`Home`、`Ctrl+Home` 保留原游戏行为。
-
-加载、开关和异常信息显示在游戏右侧系统消息页，前缀为 `[测试插件]`；看不到时先检查系统消息过滤。也可从仓库根目录运行以下入口查看当前游戏的插件日志：
-
-```powershell
-.\Tool\Commands\QUICKTEST_LOG.bat
-```
-
-插件日志为版本目录中的 `quicktest100-<游戏PID>.log`，加载日志位于插件运行根目录及版本目录的 `Logs`。关闭日志窗口不会关闭插件功能。加载失败或更新插件后，应退出游戏，再从启动入口重新进入，不要向同一游戏进程重复加载。插件需要匹配客户端版本，实际画面与功能效果仍由游戏内验收确认。
-
-构建需要 PowerShell 7、.NET 10 SDK 和 Zig 0.16.0：
-
-```powershell
-pwsh -NoProfile -File .\Plugins\QuickTest100\BUILD.ps1 -Compiler "<zig.exe 路径>"
-```
-
-构建结果写入 `Plugins/QuickTest100/Work`。构建不自动部署；安装、版本选择和日志见[插件说明](Plugins/QuickTest100/README.md)。
-
-## 游戏内 GM 命令
-
-GM 命令默认关闭，与测试插件快捷键分别控制。当前支持本地账号 `local`。在本机 `Server/config/local.json` 的现有 `Gameplay` 对象中加入 `GmAccounts`，保留文件中的其他配置；下面仅展示需要合并的字段：
-
-```json
-{
-  "Gameplay": {
-    "GmAccounts": ["local"]
-  }
-}
-```
-
-保存后重新运行“一键启动”，让服务端授权和客户端启动器的 GM 桥接同时生效。使用本仓库配套启动器进入角色后，按 **Enter** 打开聊天框，输入命令并发送。命令使用英文小写、半角斜杠与空格；表中的“物品ID”“任务ID”“数量”须替换为当前 PVF 的数值 ID 和正整数，例如 `//item 1107 10`。移除 `GmAccounts` 中的账号或改为 `[]` 后重新启动，即可关闭权限。
-
-| 命令 | 使用说明 |
-| --- | --- |
-| `//item 物品ID [数量]` | 发放支持的物品，数量省略时为 1；例如 `//item 1107 10`。必须在城镇就绪状态，仍检查包格、堆叠和负重。输入时不带方括号。 |
-| `//quest 任务ID` | 在城镇强制接取已知且支持的任务，跳过等级和前置任务条件；仍检查职业分支和最多 20 个活动任务的容量。接取不等于完成目标。 |
-| `//questclear2 任务ID` | 在城镇写入任务完成标记，并移除对应活动任务；不发经验、物品、SP 或觉醒奖励，也不扣交付材料。不能用它代替正常觉醒任务领奖。 |
-| `//apc 编号 [等级] [阵营]` | 副本中召唤APC；例如 `//apc 5409`。等级默认-1（当前人物等级），阵营默认友方，也支持中立/敌方；详见[GM命令](Docs/Modules/Gm.md)。 |
-| `//kill` | 角色存活且副本房间加载完成后，清除当前房间的活怪，沿现有流程处理经验、掉落及任务进度。这是一次性命令，换房后需要再次输入。 |
-
-未知 ID、未支持的特殊物品或任务、职业不匹配、背包空间不足和场景不符会被拒绝。已经完成的任务不会重复修改；已经处理的怪物不会重复发奖。游戏内以背包、任务列表和怪物状态的实际更新为准；无变化时先检查授权、启动方式、场景及 ID，再查看服务端 `LocalGm*` 诊断。
-
-目前聊天桥接只支持上表四种命令。点券发放使用独立的本机运营入口，不是聊天命令；详细权限、限制与运营入口见 [GM 说明](Docs/Modules/Gm.md)。
-
-## 目录与数据
-
-| 路径 | 内容 |
-| --- | --- |
-| `Server/src`、`Server/tests` | 服务端五项目源码与测试 |
-| `Server/Data` | 频道脚本、sk.dat、资源解码配置及校验清单；PVF由用户在本地补齐 |
-| `Plugins/QuickTest100` | 客户端测试插件源码 |
-| `ClientTools` | 客户端启动与插件加载脚本 |
-| `ClientTools/Launcher`、`ClientTools/ResourceCompatibility` | DNF100Launcher 与贴图、音乐、音效路径兼容工具源码及生成器 |
-| `Tool` | 编译、启停、抓包和仓库检查工具 |
-| `Docs` | 配置、协议、模块和开发说明 |
-| `.cursor-plugin`、`rules`、`skills` | Cursor 插件格式的 AI 开发约定（`.mdc` 规则）和常用流程技能（`SKILL.md`），内容摘自 AGENTS 与 Docs，冲突时以原文为准 |
-| `CHANGELOG.md` | 版本与重要改动记录 |
-
-玩家数据库位于 `Server/runtime/data`；完整应用层原始帧和可解码明文写入 `Server/runtime/logs/frames.jsonl`，实时窗口日志位于 `Server/runtime/logs/captures/<id>/packets.log`。抓包与解码范围见[Capture](Docs/Capture.md)。
-
-## 仓库范围
-
-主分支为 `main`，远程地址为 [codeberg.org/hongye/S9A1](https://codeberg.org/hongye/S9A1)。服务端与测试插件位于同一仓库，服务端直接放在 `Server` 下。
-
-仓库包含服务端、启动器、资源兼容工具、插件的源码、文档、配置示例，以及[资源清单](Server/Data/resource-manifest.json)中 `IncludedInGit=true` 的三个运行资源：频道脚本、sk.dat和资源解码配置。`Script.pvf` 保留在本地并由Git忽略，禁止重新加入跟踪；清单中的 PVF 大小与 SHA256 仅保留为来源参考，不限制本地修改。客户端、启动器二进制、编译输出、玩家数据库、本机配置和原始抓包不提交。后续上传步骤见[RepositoryUpload](Docs/RepositoryUpload.md)。
-
-非官方研究项目，顶层许可证待定。保留[资源来源](Docs/BundledResources.md)、[许可状态](LICENSE_STATUS.md)和[第三方通知](THIRD_PARTY_NOTICES.md)。
+旧登录器/一键启动流程和仓库详细说明见 [开始使用.md](开始使用.md)、[Docs/README.md](Docs/README.md)；开发与合入约定见 [AGENTS.md](AGENTS.md) 和 [CONTRIBUTING.md](CONTRIBUTING.md)。
