@@ -1,23 +1,125 @@
 # Changelog
 
-本文件按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式记录重要改动；排错过程与交接记录在项目外的 `../笔记/`。
+本文件按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式记录重要改动，**最新维护在最前面**。排错过程与交接记录在项目外的 `../笔记/`。Gitee `main` 的上游合并以快照提交落地，因此部分提交号来自 S9A1 本地分支；下列清单分别标注，便于追溯。
 
-## [Unreleased]
+## 最近维护速览
+
+| 日期 | 主线变化 |
+| --- | --- |
+| 2026-12-15 | 控制台 v2.5.0 内置精简启动器；native-notify 内嵌，彻底移除成品 Kernel DLL 依赖；控制台 v2.3.0→v2.4.0→v2.5.0；合并上游并同步资源 |
+| 2026-12-14 | 100 原生客户端/协议/入口/资产对齐；原生 codec；DNF 控制台并入；初始装备、城镇/任务/仓库协议修正；资源清单更新 |
+
+## 2026-12-15
+
+> 维护重点：把启动器收进控制台，彻底去掉成品 Kernel DLL；补齐上游合并和 Gitee 资源同步。
 
 ### Added
-- Cursor 插件结构：`.cursor-plugin/plugin.json`、`rules/*.mdc`（项目总览、笔记与注释规范、分层与 owner、协议依据、资源与存储、脚本编码、测试）、`skills/*/SKILL.md`（编译运行、抓包定位、离线维护、闪退诊断）。
-- 为缺少说明的源码文件补充类型级 `/// <summary>` 注释。
-- 移植 115cn 原生 codec：`Serve100.Protocol/Native`，按 op%14 分派 14 种分组加密。
+
+- `DnfConsole` v2.5.0 内置精简启动器：源码和 `native-notify-blocks.bin` 位于 `DnfConsole/MiniLauncher/`，由 `DnfConsole.csproj` 作为嵌入资源编入。
+- 新增 `DnfConsole/MiniLauncher/README.md`，记录 TCLS 调用点、回环频道、11 个 native-notify 块、39 处改写、固定客户端哈希和验证记录。
+- 控制台 `--launcher <客户端目录>` 隐藏模式：启动游戏时用同一份 `DnfConsole.dll` 在独立子进程执行启动器逻辑，由控制台转发 stdout/stderr 并判断退出码。
+- 控制台日志识别内置补丁前缀 `Native-notify:`；启动失败时提示 `minilauncher.log` 位置。
+- 根 README 重写：补充当前控制台/内置启动器流程、最近维护、配置要求、资源边界和旧登录器扩展能力说明。
+- 本更新日志整理 2026-12-14~15 的维护内容、验证和提交清单。
 
 ### Changed
-- `ServerOptions` 新增 `AliasAddresses`（回环别名监听）与 `ChannelAddressWidth`（频道列表 IPv4 字段 16/32 字节）；`TcpServer` 在别名地址上同时监听。
+
+- `DNF控制台` 版本链：v2.3.0（改用外部精简启动器）→ v2.4.0（移除成品 Kernel 工具依赖）→ v2.5.0（启动器源码直接编入控制台，不再需要外部 `MiniLauncher.dll`）。
+- 控制台“路径设置”删除“精简版启动器 DLL”行，只保留服务端目录和客户端目录；`Settings` 删除 `MiniLauncher` 字段。
+- `DNF控制台.bat` 的源码变更检查改为递归扫描 `DnfConsole` 子目录（排除 `bin`/`obj`），覆盖 `MiniLauncher/` 下的 `.cs`、`.csproj` 和 `.manifest`。
+- Gitee `main` 合并上游 B 小队 100 原生客户端对齐、原生 codec、协议/入口/资产修正等内容；公共主线的服务端和文档保持合并后状态。
+- 资源同步：`sk.dat` 更新为资源清单登记的 1024 字节、SHA256 `9AFB865E56D5AC5436EA9077327B985D83C92F087A37BC5C41F99ABF1BF46C13`；`Client100Profile.json` 保持 1025 字节、SHA256 `24DA3749BF8802C52B6E31CEE01EDF4C34459133BA8D915982010D92CD56ACAE`。
+- 服务端配置保持 `AliasAddresses=["127.0.0.2"]`、`ChannelAddressWidth=32`、`NativeGameCodec=true`；该组合与内置启动器的票据、32 字节频道地址和原生 codec 配套。
+
+### Removed
+
+- 仓库不再附带 `ClientTools/NativeNotifyPatch/vendor/DNF100CN.Launcher.Kernel.dll` 及 vendor 说明，`NativeNotifyPatch.csproj` 移除 vendor 复制项（Gitee main `272024f`）。
+- S9A1 分支删除不再被控制台使用的 `ClientTools/NativeNotifyPatch` 工具及构建产物（`f129e5d`）；公共 `main` 按 `272024f` 保留其源码作为可选排查工具，但不再随附 DLL，日常启动不使用它。
+- 控制台不再启动成品 `ClientHost`、`ClientEnhancement`、`DnfCapture` 或外部 `MiniLauncher.dll` 进程。
+
+### Fixed
+
+- `DnfConsole` 经 `DNF控制台.bat -WindowStyle Hidden` 启动时主窗体被隐藏；现在在 `HandleCreated` 后显式显示窗口。
+- 批处理源码时间检查的 PowerShell 正则报错；改为递归枚举 `.cs`/`.csproj`/`.manifest` 并排除 `bin`/`obj`。
+- 控制台对内置 native-notify 日志的颜色/分类过滤（旧前缀 `native-notify kernel` 改为 `Native-notify:`）。
+- Gitee `main` 资源清单与 `sk.dat` 实际文件不一致（清单为 `9AFB...`，文件仍是旧版 `F715...`）；已补齐为清单登记版本。
+
+### 验证
+
+- **控制台构建**：`DnfConsole` v2.5.0 在 S9A1 和 Gitee 合并树的 `dotnet build -c Release` 均为 **0 警告 / 0 错误**。
+- **内置启动器集成回归**（2026-12-15 00:57:06~00:58:06，S9A1 本机 `artifacts\DnfConsole\minilauncher.log`）：
+  - `00:57:06` 校验 `DNF.exe` / `DNFBase.dll` / `TenProxy.dll` 通过；启动 DNF；
+  - `00:57:13` TCLS 安装成功；回环频道放行成功；
+  - `00:58:06.700` 检测到 DNF 连接 `10019`；
+  - `00:58:06.713` `Native-notify: built-in payload installed (no kernel DLL); blocks=11 patches=39`；
+  - `00:58:06.714` `SUCCESS: TCLS, loopback and native-notify patches are installed.`，启动器退出码 0。
+- **payload 对比**：同一进程内应用成品 Kernel 前后，镜像恰好变化 39 处代码字节、新增 11 个可执行块；使用内置启动器后的转储与 Kernel 结果逐字节一致，DNF 进程内未加载 `DNF100CN.Launcher.Kernel.dll`（历史转储对比，记录见内置启动器说明）。
+- **资源清单**：`channel_info.etc`、`sk.dat`、`Client100Profile.json` 三个 `IncludedInGit` 文件均与清单大小/SHA256 一致；`Script.pvf` 按约定只在本地。
+- **游戏内验收**：本轮未重新走完整客户端选角→城镇→传送门流程；传送门/切区链路由 B 小队同内核验证，内置 payload 与内核输出一致，建议实机再确认一次。测试插件和聊天框 GM 桥接由原登录器/客户端工具链提供，内置精简启动器不加载它们。
+
+### 提交记录
+
+- **S9A1 分支（`s9a1-local`）**
+  - `2a190b8` `[控制台] 内置精简启动器并升级到 v2.5.0`（2026-12-15 00:58）
+  - `99821dd` `[控制台] 升级到 v2.4.0`（2026-12-15 00:50）
+  - `f129e5d` `[启动器] 移除成品 Kernel 工具依赖`（2026-12-15 00:47）
+  - `0dea850` `[控制台] 改用精简版启动器启动游戏`（2026-12-15 00:27）
+- **Gitee `main`**
+  - `5a6684c` `[控制台] 内置精简启动器并升级到 v2.5.0`（本轮同步，来源 `2a190b8`）
+  - `272024f` `[启动器] 移除 vendored Kernel DLL`（2026-12-15 00:50）
+  - `8658928` `[资源] 补齐 sk.dat 以匹配资源清单`（2026-12-15 00:40）
+  - `a5ba92b` `[合并] 恢复上游 vendor 内核与移植进度文档`（2026-12-15 00:40；vendor DLL 随后由 `272024f` 移除）
+  - `93f56bf` `[控制台] 并入精简版启动器 v2.3.0`（2026-12-15 00:38）
+  - `db9944d` `DNF100 服务端`（2026-12-15 00:34，上游合并快照）
+- **本文件所在文档提交**：Gitee `main` 最新位置（README、CHANGELOG、内置启动器说明和 S9A1 文档同步）。
+
+## 2026-12-14
+
+> 维护重点：把客户端原生通知/协议/入口/资产对齐到 100 原生流程，并完成 S9A1 侧的 DNF 控制台并入。
+
+### Added
+
+- 原生 codec 移植：`Serve100.Protocol/Native`，按 `op%14` 分派 14 种分组加密。
+- Cursor 插件结构：`.cursor-plugin/plugin.json`、`rules/*.mdc`（项目总览、笔记与注释规范、分层与 owner、协议依据、资源与存储、脚本编码、测试）和 `skills/*/SKILL.md`（编译运行、抓包定位、离线维护、闪退诊断）；内容摘自 AGENTS 与 Docs。
+- 为缺少说明的源码文件补充类型级 `/// <summary>` 注释。
+- DNF 控制台并入 S9A1；入口精简为 `DNF控制台.bat` 日常入口，其他入口集中到 `Tool/Commands`。
+
+### Changed
+
+- 原生客户端通知适配：修正 100 客户端接收回包后的城镇/区域切换行为，补齐传送门进入副本所依赖的 native-notify 补丁链和原生 codec/协议对齐。
+- 协议修正：
+  - 1/4 开场状态按成品服抓包写引导完成键并补齐 256 字节（`c46bb28`）；
+  - 城镇 0/120、0/22、0/23 按成品服长度补齐（`1886acb`）；
+  - 1/4 的 30 格改为进行中任务投影，教程角色补 3145（`1e18ada`）。
+- 入口/资产/角色修正：
+  - 重连后 C120 已就绪时重投影完整城镇场景（`ece0895`）；
+  - 仓库 N13 数量字段改为 U32，对齐成品服 8 字节空仓库正文（`5309f70`）；
+  - 背包 1/13 头部行数改为 U32（`1edcde9`）；
+  - 按职业分支原子发放 PVF 初始装备（`b28152c`）。
+- 启动与资源：
+  - 客户端目录配置改写为带 BOM 的 UTF-8，避免 PowerShell 5.1 读取中文路径乱码（`4753254`）；
+  - 更新配套资源清单以匹配客户端派生版：`Client100Profile.json` 1025B，`sk.dat` 与 `Script.pvf` 来源参考同步（`68049d8`）。
+- `ServerOptions` 新增 `AliasAddresses`（回环别名监听）与 `ChannelAddressWidth`（频道 IPv4 字段 16/32 字节）；`TcpServer` 在别名地址上同时监听。
+- `Resources:StrictContentPins` 可关闭资源固定摘要检查，适配用户本地客户端的 `sk.dat` 与 `Client100Profile.json`。
 - `start-dnf.bat` 改为复用 `service100\ClientRuntime` 的 ClientHost 启动 37.9.13 客户端（GBK + CRLF）。
-- `Resources:StrictContentPins` 可关闭资源固定摘要检查，适配用户本地客户端的 sk.dat 与 Client100Profile.json。
-- `DNF控制台` 改用 `精简版启动器\out\MiniLauncher.dll` 启动 WeGame 客户端：不再启动成品 ClientHost 和单独的 NativeNotifyPatch，由精简版启动器安装 TCLS、回环频道和 native-notify 补丁（v2.3.0）。
-- `精简版启动器` 内置 native-notify 补丁（11 个块 + 39 处代码改写），不再加载成品 `DNF100CN.Launcher.Kernel.dll`；移除不再使用的 `ClientTools/NativeNotifyPatch` 工具。
-- `DNF控制台` v2.5.0：启动游戏改为在控制台进程内直接执行精简启动器逻辑（源码与 payload 在 `DnfConsole/MiniLauncher`），不再需要外部 `MiniLauncher.dll` 或“精简版启动器 DLL”路径设置。
+- 100 原生客户端对齐、DNF 控制台并入与入口精简的一次性整合提交（`e64ea28`）。
+
+### 提交记录
+
+- `768169b` `[启动] 补上成品登录器的客户端原生通知补丁，修复传送门不切区；并入原生codec与协议对齐改动`
+- `1edcde9` `[资产] 背包1/13头部行数改为U32`
+- `1e18ada` `[协议] 1/4 的30格改为进行中任务投影，教程角色补3145`
+- `1886acb` `[协议] 城镇0/120、0/22、0/23按成品服长度补齐`
+- `ece0895` `[入口] 重连后C120已就绪时重投影完整城镇场景`
+- `5309f70` `[资产] 仓库N13数量字段改为U32，对齐成品服8字节空仓库正文`
+- `c46bb28` `[协议] 1/4 开场状态按成品服抓包写引导完成键并补齐256字节`
+- `4753254` `[启动] 客户端目录配置改写为带BOM的UTF-8，避免5.1读中文路径乱码`
+- `b28152c` `[角色] 按职业分支原子发放 PVF 初始装备`
+- `68049d8` `[资源] 更新配套资源清单以匹配客户端派生版（Client100Profile.json 1025B；sk.dat 与 Script.pvf 来源参考同步）`
+- `e64ea28` `[服务端] 100 原生客户端对齐、DNF 控制台并入与入口精简`
 
 ## 2026-11-05
 
 ### Removed
-- [登录器] 移除发布包在线更新检测与下载安装入口（基线提交 `c7e7843`）。
+
+- `[登录器]` 移除发布包在线更新检测与下载安装入口（基线提交 `c7e7843`）。
