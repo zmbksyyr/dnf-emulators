@@ -447,6 +447,7 @@ public sealed partial class LocalDungeonCombatExecutor
 
         var nextRun = run with
         {
+            Damage = LocalDungeonDamage.AfterKill(run, report),
             DeadActors = run.DeadActors.Add(actor),
             PendingBossCleanup = run.PendingBossCleanup.Remove(actor),
             GroundDrops = run.GroundDrops.AddRange(ground.Select(d => new KeyValuePair<uint, LocalDungeonGroundDrop>(d.ObjectKey, d))),
