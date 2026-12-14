@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 
 namespace Serve100.Protocol;
 
@@ -276,10 +276,12 @@ public static class LocalEntryPackets
     // Verified legacy U8 failure grammar: use only routes with known native
     // failure envelopes. Sync120 and Bootstrap143 have no proven failure form.
     public static byte[] Failure(byte code)=>[0,code];
-    public static byte[] BootstrapAccepted()=>[1,0];
+    // 成品服 1/143 应答为 16 字节 01+15 个 0；原生客户端按 16 字节读取。
+    public static byte[] BootstrapAccepted()=>Native.NativeGameCodec.Enabled?new byte[]{1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}:[1,0];
     // 成品服 1/120 应答首字节为 01（抓包 fin-play-1 两次均为 01 00…）；原生客户端收到 00 会把城镇停在半初始化：
     // 无 NPC、传送门不切图、不发接任务 1/31。旧补丁客户端仍用 00 00。
-    public static byte[] SyncAccepted()=>Native.NativeGameCodec.Enabled?[1,0]:[0,0];
+    // 成品服 1/120 包体为 8 字节 01+7 个 0；2 字节会让客户端停在加载，收不到后续 1/120→1/1873。
+    public static byte[] SyncAccepted()=>Native.NativeGameCodec.Enabled?new byte[]{1,0,0,0,0,0,0,0}:[0,0];
     // Distinct class0 notification, not the class1 synchronization reply.
     // Fixed fae InitialTown and independent pcap packets234/452 have this
     // body; native033DE190 reads two U8 fields. Their precise semantics and
