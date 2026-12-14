@@ -138,6 +138,7 @@ public static class Program
 			}
 		}
 		log.Write($"freshroot game listeners={gameListeners.Count} ports={string.Join(",", gameListeners.Select((TcpListener l) => ((IPEndPoint)l.LocalEndpoint).Port))}");
+		channelTable.SetBoundGamePorts(gameListeners.Select(l => ((IPEndPoint)l.LocalEndpoint).Port));
 		if (cfg.RelayPort == cfg.ChannelPort || array.Contains(cfg.RelayPort))
             throw new InvalidOperationException("Relay port must be separate from channel and game ports");
         TcpListener relayListener = new TcpListener(IPAddress.Any, cfg.RelayPort);

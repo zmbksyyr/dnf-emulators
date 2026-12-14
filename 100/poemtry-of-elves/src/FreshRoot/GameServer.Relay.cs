@@ -18,7 +18,9 @@ public sealed partial class GameServer
     // sets data kind=1 before compression/send. Data is delivered
     // to 4341D30, which checks destination@8 before consuming the peer payload.
     private sealed record RelayConnection(GameSession Owner, TcpClient Client, SemaphoreSlim WriteGate);
+    private sealed record PendingDuelRelayFrame(GameSession Owner, byte[] Frame, DateTime CreatedUtc);
     private readonly ConcurrentDictionary<uint, RelayConnection> _relayClients = new();
+    private readonly ConcurrentDictionary<uint, ConcurrentQueue<PendingDuelRelayFrame>> _pendingDuelRelayFrames = new();
     private readonly SemaphoreSlim _relayCapacity = new(64, 64);
     private int _relayRejectedHeaders;
 
@@ -53,8 +55,18 @@ public sealed partial class GameServer
 
     private bool RelayMembers(GameSession from, GameSession to)
     {
-        if (!CurrentPlayer(from) || !CurrentPlayer(to) || from == to || from.PartyId == 0 ||
-            from.PartyId != to.PartyId || from.GamePort != to.GamePort || from.DungeonId != to.DungeonId) return false;
+        if (!CurrentPlayer(from) || !CurrentPlayer(to) || from == to ||
+            from.GamePort != to.GamePort || from.DungeonId != to.DungeonId) return false;
+
+        // Free-duel room members are not party members. Keep their native P2P
+        // combat relay scoped to the exact same server-owned room instead of
+        // dropping every frame on the party-only path below.
+        if (_duelMembership.TryGetValue(from, out var fromDuelRoom) &&
+            _duelMembership.TryGetValue(to, out var toDuelRoom) &&
+            ReferenceEquals(fromDuelRoom, toDuelRoom) &&
+            from.Phase == "DuelRoom" && to.Phase == "DuelRoom") return true;
+
+        if (from.PartyId == 0 || from.PartyId != to.PartyId) return false;
         var members = _parties.Members(from.PartyId);
         return members.Any(m => m.Item1 == from.Account && m.Item2 == (uint)from.Selected!.Id) &&
                members.Any(m => m.Item1 == to.Account && m.Item2 == (uint)to.Selected!.Id);
@@ -80,6 +92,7 @@ public sealed partial class GameServer
                 connection = new RelayConnection(owner, client, new SemaphoreSlim(1, 1));
                 if (!_relayClients.TryAdd(identity, connection)) throw new InvalidDataException("relay identity already connected");
                 _log.Write($"DIAG relay-registered peer={identity} char={owner.Selected!.Id} remote={remote}");
+                await FlushPendingDuelRelayFramesAsync(identity, connection, ct);
                 uint auditedMap=0;int auditCount=0;
                 while (!ct.IsCancellationRequested && CurrentPlayer(owner))
                 {
@@ -98,7 +111,15 @@ public sealed partial class GameServer
                     }
                     RelayConnection[] destinations;
                     bool discovery = target == 0;
-                    if (discovery)
+                    if (discovery && owner.Phase == "DuelRoom" && _duelMembership.TryGetValue(owner, out var duelRoom))
+                    {
+                        destinations = duelRoom.Members.Where(member => member != owner)
+                            .Select(member => _relayClients.TryGetValue((uint)member.Peer, out var link) && link.Owner == member ? link : null)
+                            .Where(link => link != null).Cast<RelayConnection>().ToArray();
+                        if (received <= 8)
+                            _log.Write($"DIAG duel-relay-discovery room={duelRoom.Id} source={identity} targets=[{string.Join(",", destinations.Select(d => d.Owner.Peer))}]");
+                    }
+                    else if (discovery)
                     {
                         var members = _parties.Members(owner.PartyId);
                         int sourceSlot = members.FindIndex(m => m.Item1 == owner.Account && m.Item2 == (uint)owner.Selected!.Id);
@@ -122,6 +143,16 @@ public sealed partial class GameServer
                     else if (_relayClients.TryGetValue(target, out var link)) destinations = new[] { link };
                     else
                     {
+                        if (owner.Phase == "DuelRoom" && TryQueueDuelRelayFrame(owner, target, frame))
+                        {
+                            if (missing++ < 4)
+                                _log.Write($"DIAG duel-relay-queued source={identity} target={target} bytes={frame.Length}");
+                            // Registration may race the queue insertion. Recheck and
+                            // drain immediately if the peer appeared in that window.
+                            if (_relayClients.TryGetValue(target, out var appeared))
+                                await FlushPendingDuelRelayFramesAsync(target, appeared, ct);
+                            continue;
+                        }
                         if (++missing <= 4)
                             _log.Write($"DIAG relay-drop-target peer={identity} target={target} connected=[{string.Join(",",_relayClients.Keys.Order())}]");
                         continue;
@@ -174,6 +205,42 @@ public sealed partial class GameServer
                 ((System.Collections.Generic.ICollection<System.Collections.Generic.KeyValuePair<uint, RelayConnection>>)_relayClients)
                     .Remove(new(identity, connection));
             _relayCapacity.Release();
+        }
+    }
+
+    private bool TryQueueDuelRelayFrame(GameSession owner, uint target, byte[] frame)
+    {
+        if (target == 0 || frame.Length <= 13 || frame.Length > 64 || frame[12] != 0 || !_duelMembership.TryGetValue(owner, out var room) ||
+            !room.Members.Any(member => (uint)member.Peer == target)) return false;
+
+        var queue = _pendingDuelRelayFrames.GetOrAdd(target, _ => new ConcurrentQueue<PendingDuelRelayFrame>());
+        // Initial P2P setup is a short burst. Keep a small, bounded queue and
+        // expire it quickly; never retain arbitrary combat traffic for a peer
+        // that is not connected.
+        while (queue.Count >= 32) queue.TryDequeue(out _);
+        queue.Enqueue(new PendingDuelRelayFrame(owner, (byte[])frame.Clone(), DateTime.UtcNow));
+        return true;
+    }
+
+    private async Task FlushPendingDuelRelayFramesAsync(uint target, RelayConnection destination, CancellationToken ct)
+    {
+        if (!_pendingDuelRelayFrames.TryRemove(target, out var queue)) return;
+        while (queue.TryDequeue(out var pending))
+        {
+            if (DateTime.UtcNow - pending.CreatedUtc > TimeSpan.FromSeconds(5) ||
+                !RelayMembers(pending.Owner, destination.Owner)) continue;
+
+            await destination.WriteGate.WaitAsync(ct);
+            try
+            {
+                if (!RelayMembers(pending.Owner, destination.Owner) ||
+                    !_relayClients.TryGetValue(target, out var current) || current != destination) continue;
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(3));
+                await destination.Client.GetStream().WriteAsync(pending.Frame, timeout.Token);
+                _log.Write($"DIAG duel-relay-replay source={pending.Owner.Peer} target={target} bytes={pending.Frame.Length}");
+            }
+            finally { destination.WriteGate.Release(); }
         }
     }
 }
