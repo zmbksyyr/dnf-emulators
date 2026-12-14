@@ -32,7 +32,8 @@ public static class LocalAssetsPackets
     {
         if(weapons.Count>56 || weapons.Select(w=>w.Slot).Distinct().Count()!=weapons.Count
             || weapons.Any(w=>w.Slot is <9 or >64))throw new ProtocolException("Ordinary weapon bag capacity or slot mismatch");
-        var writer=new PacketWriter(5+56*ItemCore.Width).U8(0).U16(0).U16(checked((ushort)weapons.Count));
+        // 成品服 1/13 头部：U8 list + U16 扩展 + U32 行数（空背包 7 字节）。
+        var writer=new PacketWriter(7+56*ItemCore.Width).U8(0).U16(0).U32(checked((uint)weapons.Count));
         foreach(var weapon in weapons.OrderBy(w=>w.Slot))writer.Raw(ItemCore.Widen(Row(weapon)));
         return writer.Bytes();
     }
@@ -40,7 +41,9 @@ public static class LocalAssetsPackets
     {
         if(expansion is not (0 or 8 or 16 or 24) || items.Count>370 || items.Select(x=>x.Slot).Distinct().Count()!=items.Count || items.Any(x=>!BagPosition(x)))
             throw new ProtocolException("Ordinary inventory capacity or slot mismatch");
-        var writer=new PacketWriter(5+(items.Count+2)*ItemCore.Width).U8(0).U16(expansion).U16(checked((ushort)(items.Count+2)));
+        // 成品服 1/13 list0 正文 160 字节 = 7 字节头 + 1 行 153 字节；
+        // 行数是 U32，旧实现写 U16 少 2 字节，客户端按 U32 读会越过包尾。
+        var writer=new PacketWriter(7+(items.Count+2)*ItemCore.Width).U8(0).U16(expansion).U32(checked((uint)(items.Count+2)));
         // Native checkout reads gold as signed32; the durable uint32 balance remains unchanged.
         writer.Raw(ItemCore.Widen(WalletRow(0,0,Math.Min(gold,int.MaxValue)))).Raw(ItemCore.Widen(WalletRow(1,1,coin)));
         foreach(var item in items.OrderBy(x=>x.Slot))writer.Raw(ItemCore.Widen(ItemRow(item)));return writer.Bytes();
