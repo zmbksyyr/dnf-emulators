@@ -6,7 +6,7 @@ rem 控制台源码在 DnfConsole\，源码比产物新时自动重新编译。
 setlocal
 set "ROOT=%~dp0"
 set "DLL=%ROOT%artifacts\DnfConsole\DnfConsole.dll"
-powershell -NoProfile -Command "$e=$env:DLL; $src=Get-ChildItem -LiteralPath (Join-Path $env:ROOT 'DnfConsole') -File | ? { $_.Extension -in '.cs','.csproj','.manifest' }; if(-not (Test-Path -LiteralPath $e) -or ($src | ? LastWriteTime -gt (Get-Item -LiteralPath $e).LastWriteTime)){exit 1}"
+powershell -NoProfile -Command "$e=$env:DLL; $src=Get-ChildItem -LiteralPath (Join-Path $env:ROOT 'DnfConsole') -Recurse -File | ? { $_.Extension -in '.cs','.csproj','.manifest','.bin' -and $_.FullName -notmatch '\\obj\\|\\bin\\' }; if(-not (Test-Path -LiteralPath $e) -or ($src | ? LastWriteTime -gt (Get-Item -LiteralPath $e).LastWriteTime)){exit 1}"
 if errorlevel 1 (
   echo 编译控制台……
   if exist "%ROOT%artifacts\DnfConsole" rmdir /s /q "%ROOT%artifacts\DnfConsole"
