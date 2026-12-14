@@ -13,6 +13,7 @@
 | `opcodes.csv` | 以 100 成品服有应答 opcode 为单位：旧应答总表结果、同号 115 候选、本轮抓包结果、人工确认字段 |
 | `115-handlers.csv` | 115 的 `IGameMessageHandler` 清单：处理器类、Category、OpCode、对应的协议功能、源码文件 |
 | `s9a1-routes.csv` | S9A1 当前构建的 RouteRegistry 快照（所有注册路由，含少量 EvidenceOnly） |
+| `golden-p0.csv` | 进城 P0 通知的成品服黄金样本摘要（0/2 Mode0/1/2、0/14、0/19、0/108、0/1734）：长度、正文 SHA256、hex 前缀；完整原始包在仓库外 |
 
 电子表格软件（Excel/WPS）可以直接打开 CSV。文件使用 UTF-8 BOM。
 
@@ -44,6 +45,8 @@
 `matched_115` 来自 115 协议类里的 `const ushort` 同号匹配，可能混入回包码/错误码；`matched_115_handler` 来自 115 的 `IGameMessageHandler.OpCode`（C2S 处理器），是**优先参考**的候选。功能表的 `handler_opcodes_115` 按处理器类匹配回功能名（同义/词序不同的可能没对上）。
 
 `s9a1_status` 取值优先级：`Registry.json` 中有该 Game/C2S/class1 路由时取其 `Status`；否则若在 `s9a1-routes.csv` 注册路由中则为 `ROUTE_REGISTERED`；否则为 `NO_ROUTE`。`s9a1_route` 单独记录 `REGISTERED` / `NO_ROUTE`。`ROUTE_REGISTERED` 可能包含少量 EvidenceOnly 路由，Registry 的显式状态优先。当前快照（2026-12-15）：156 个 Game/C2S/class1 注册路由，383 个应答 op 命中 111 个。
+
+`capture_resp_code` 沿用旧 `answers.json` 的约定：**跳过回包体首字节标志，取 hex 的第 2、3 字节（hx[2:6]）**；例如 `00 13 00` 记为 `0x1300`，`01 00 00` 记为 `0x0000`。完整回包以 `capture_resp_hex_prefix` 和仓库外原始帧为准。
 
 **人工编辑列（只改这些）**
 
@@ -78,5 +81,6 @@
 
 ## 抓包记录
 
-- **2026-12-15 基础存档**：扫 125 个待抓 op，95 个有同号直答，10 个结果码为 0x0000；原始文件在仓库外。
-- **2026-12-15 满级 fixture（native_progress.level=100）**：同一批 125 op，结果码 0x0000 仍是 10 个；只有 op305/306 从 0x0700 变为 0x1600/0x1400；14 个 0x1300 全部未变。期间 0/2 Mode0 的等级字节从 13 变为 100、0/19 从 336B 变 392B，证明 fixture 生效。结论：**0x1300 不是等级门禁**，需要用道具/阶段/状态继续定位。
+- **2026-12-15 基础存档**：扫 125 个待抓 op，95 个有同号直答，11 个结果码为 0x0000；原始文件在仓库外。
+- **2026-12-15 满级 fixture（native_progress.level=100）**：同一批 125 op，结果码 0x0000 仍是 11 个；只有 op305/306 从 0x0700 变为 0x1600/0x1400；14 个 0x1300 全部未变。期间 0/2 Mode0 的等级字节从 13 变为 100、0/19 从 336B 变 392B，证明 fixture 生效。结论：**0x1300 不是等级门禁**，需要用道具/阶段/状态继续定位。
+- **2026-12-15 全量 383 op 自动扫描**：380 个同号直答，3 个无直答（67、140、507）；37 个结果码为 0x0000。原始文件在仓库外。
