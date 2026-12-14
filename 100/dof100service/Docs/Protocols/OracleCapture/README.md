@@ -46,7 +46,9 @@
 
 `s9a1_status` 取值优先级：`Registry.json` 中有该 Game/C2S/class1 路由时取其 `Status`；否则若在 `s9a1-routes.csv` 注册路由中则为 `ROUTE_REGISTERED`；否则为 `NO_ROUTE`。`s9a1_route` 单独记录 `REGISTERED` / `NO_ROUTE`。`ROUTE_REGISTERED` 可能包含少量 EvidenceOnly 路由，Registry 的显式状态优先。当前快照（2026-12-15）：156 个 Game/C2S/class1 注册路由，383 个应答 op 命中 111 个。
 
-`capture_resp_code` 沿用旧 `answers.json` 的约定：**跳过回包体首字节标志，取 hex 的第 2、3 字节（hx[2:6]）**；例如 `00 13 00` 记为 `0x1300`，`01 00 00` 记为 `0x0000`。完整回包以 `capture_resp_hex_prefix` 和仓库外原始帧为准。
+`capture_resp_code` 沿用旧 `answers.json` 中本地扫描的约定：**跳过回包体首字节标志，取 hex 的第 2、3 字节（hx[2:6]）**；例如 `00 13 00` 记为 `0x1300`，`01 00 00` 记为 `0x0000`。完整回包以 `capture_resp_hex_prefix` 和仓库外原始帧为准。
+
+`answer_code` 是历史合并表（ported-sweep + 多次扫描）的结果，不同来源可能使用不同字节序/字段位置，**不能逐项与 `capture_resp_code` 直接比较**；本轮统一抓包结果看 `capture_*` / `fixture_*` 列。
 
 **人工编辑列（只改这些）**
 
