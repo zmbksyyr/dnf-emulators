@@ -33,6 +33,15 @@ public static class BodyProbes
     public static void Register(ushort opcode,IBodyProbe probe)=>Probes[opcode]=probe;
     public static IBodyProbe? For(ushort opcode)=>Probes.TryGetValue(opcode,out var probe)?probe:null;
 }
+public sealed class ParseBodyProbe(ParseBodyProbe.ParseBody parse) : IBodyProbe
+{
+    public delegate void ParseBody(ReadOnlySpan<byte> body);
+    public bool Accepts(WirePacket packet)
+    {
+        try{parse(packet.Body);return true;}
+        catch(ProtocolException){return false;}
+    }
+}
 public interface IConnectionLifecycle
 {
     ValueTask OpenedAsync(TransportKind transport, RouteContext context, CancellationToken token);

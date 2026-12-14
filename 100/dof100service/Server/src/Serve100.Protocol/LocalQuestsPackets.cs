@@ -17,13 +17,18 @@ public static class LocalQuestsPackets
     }
     public static LocalQuestTriggerDto ReadTrigger(ReadOnlySpan<byte> body)
     {
-        if(body.Length is not (6 or 7)||BinaryPrimitives.ReadUInt16LittleEndian(body)!=33)throw new ProtocolException("Quest trigger boundary mismatch");
+        if(body.Length is not (6 or 7 or 8)||BinaryPrimitives.ReadUInt16LittleEndian(body)!=33)throw new ProtocolException("Quest trigger boundary mismatch");
+        // Native game frames pad short requests to an 8-byte boundary. The
+        // ordinary trigger payload is six bytes; the extra two bytes are zero.
+        if(body.Length==8 && (body[6]!=0||body[7]!=0))throw new ProtocolException("Quest trigger padding must be zero");
         if(body[^1]!=0)throw new ProtocolException("Quest trigger tail must be zero");
         // The native writer omits its internal FF trigger sentinel. A six-byte
         // callback therefore contains increment then tail, not trigger then increment.
         return body.Length==6
             ?new(BinaryPrimitives.ReadUInt16LittleEndian(body[2..]),0,body[4])
-            :new(BinaryPrimitives.ReadUInt16LittleEndian(body[2..]),body[4],body[5]){HasExplicitTrigger=true};
+            :body.Length==7
+                ?new(BinaryPrimitives.ReadUInt16LittleEndian(body[2..]),body[4],body[5]){HasExplicitTrigger=true}
+                :new(BinaryPrimitives.ReadUInt16LittleEndian(body[2..]),0,body[4]);
     }
     public static LocalQuestCompleteDto ReadComplete(ReadOnlySpan<byte> body)
     {
