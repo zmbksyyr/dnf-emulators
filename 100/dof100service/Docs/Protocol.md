@@ -1,4 +1,4 @@
-# 协议与证据
+﻿# 协议与证据
 
 ## 徽章合成256
 
@@ -186,7 +186,7 @@ attach已证原生枚举为：0=默认/`[free]`，1=`[trade]`，2=`[trade delete
 
 普通装备协议使用[资产说明](Modules/Assets.md)中的已证实原生槽。NOTI13/14由配套启动器在34022A7/3418486读取完整119字节核心；普通穿戴通知14包含14个槽及FFFFFFFF清空行。Actor Mode1/3的33EDC30装备创建行是独立条件语法：[LocalEquipmentPackets](../Server/src/Serve100.Protocol/LocalEquipmentPackets.cs)逐字段构造记录向量、DWORD向量、索引列及有界晚段blob，空普通行56字节，非空行可变长度；禁止截取库存核心替代。源Serve100 fd59e68的NativeEquipmentSlots100/NativeEquipmentFields100核证原生槽和读取器；本仓库[EquipmentAssetsTests](../Server/tests/Serve100.Tests/EquipmentAssetsTests.cs)使用独立98字节条件向量和槽9借用摘要向量，属于合成协议验证，客户端UI为NOT_OBSERVED。原先混用宠物模板/serial的八字节Actor专尾已按匹配消费者更正为名称装饰模板/期限，详情见下段；宠物105和城镇宠物显示保持独立，装扮仍有socket/color条件块。完整Mode1/Mode3另包含slot26宠物创建行：PVF type26在放大字段后、记录向量前读取额外I32剩余秒数（033EDEBF），永久为-1，空条件行60字节；N13/14宠物核心0x16读取相同剩余秒数（038F3340），编号仍位于核心offset6/Actor行offset5。N14无法初始化空穿戴槽（034185BF），必须先由Actor创建。详见[特殊资产](Modules/SpecialAssets.md#宠物穿戴创建与刷新)。
 
-N2 Mode0十四摘要行后，以及Mode1/3装备绑定后的专尾，均为`U32名称装饰模板 + U32绝对到期秒`。AF044映像RVA0374B1C0/0374B208读取Raw8，0374B2CC比较期限，0374B42D创建装备type30；038F0AA7写CreateData+88，与038EEE4E从Core56读取的期限同址。零模板清除slot30显示；不能发宠物serial，也不能将其塞入十四个普通摘要行。NameTag单品C64为0/FF/FF，ACK仍用普通category=-1。N13角色金库list2和账号金库list12头U16为实际容量；装扮list1头U16为extra，每档8、容量120+extra。购买/重连投影及迁移边界见[特殊资产](Modules/SpecialAssets.md#装扮栏扩容与名称装饰卡)和[商城](Modules/Commerce.md#角色金库商城扩容)。
+N2 Mode0十四摘要行后，以及Mode1/3装备绑定后的专尾，均为`U32名称装饰模板 + U32绝对到期秒`。AF044映像RVA0374B1C0/0374B208读取Raw8，0374B2CC比较期限，0374B42D创建装备type30；038F0AA7写CreateData+88，与038EEE4E从Core56读取的期限同址。零模板清除slot30显示；不能发宠物serial，也不能将其塞入十四个普通摘要行。NameTag单品C64为0/FF/FF，ACK仍用普通category=-1。N13角色金库list2和账号金库list12头U16为实际容量，其后数量字段为U32：空仓库正文为`02 <容量:U16> 00 00 00 00 00`共8字节，与成品服1/13样本一致；账号金库list12在容量后另有U32金币；装扮list1头U16为extra，每档8、容量120+extra。购买/重连投影及迁移边界见[特殊资产](Modules/SpecialAssets.md#装扮栏扩容与名称装饰卡)和[商城](Modules/Commerce.md#角色金库商城扩容)。
 
 ## 物品栏排列20
 

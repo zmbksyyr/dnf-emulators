@@ -24,7 +24,7 @@ internal static class AccountCargoGoldTests
     {
         Check.Equal(2300792u,LocalAccountCargoPackets.ReadGold(Convert.FromHexString("781B2300")));
         Check.Bytes(Convert.FromHexString("01781B2300"),LocalAccountCargoPackets.GoldTransferred(2300792));
-        Check.Bytes(Convert.FromHexString("0C0100781B23000000"),LocalAssetsPackets.Cargo(12,1,[],2300792));
+        Check.Bytes(Convert.FromHexString("0C0100781B230000000000"),LocalAssetsPackets.Cargo(12,1,[],2300792));
         foreach(int size in new[]{0,1,3,5,8})Check.Throws<ProtocolException>(()=>LocalAccountCargoPackets.ReadGold(new byte[size]));
         Check.Throws<ProtocolException>(()=>LocalAssetsPackets.Cargo(2,8,[],1));
         Check.Throws<ProtocolException>(()=>LocalAssetsPackets.Cargo(12,8,[],uint.MaxValue));

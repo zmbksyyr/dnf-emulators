@@ -47,8 +47,8 @@ internal static class CashCargoTests
         var bad=Definitions();bad[57]=Definition.Replace("`[trade]`","`[account]`");
         Check.Throws<InvalidDataException>(()=>LocalCashCargoCatalog.Parse(CatalogText,bad));
         Check.Equal(0,LocalCashCargoCatalog.Parse("[item etc]\n[/item etc]\n",Definitions()).Length);
-        Check.Bytes(Convert.FromHexString("029800000000"),LocalAssetsPackets.Cargo(2,152,[]));
-        Check.Bytes(Convert.FromHexString("020801000000"),LocalAssetsPackets.Cargo(2,264,[]));
+        Check.Bytes(Convert.FromHexString("0298000000000000"),LocalAssetsPackets.Cargo(2,152,[]));
+        Check.Bytes(Convert.FromHexString("0208010000000000"),LocalAssetsPackets.Cargo(2,264,[]));
         Check.Throws<ProtocolException>(()=>LocalAssetsPackets.Cargo(2,265,[]));
         return Task.CompletedTask;
     }

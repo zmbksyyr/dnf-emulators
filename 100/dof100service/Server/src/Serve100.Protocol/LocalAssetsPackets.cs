@@ -32,18 +32,18 @@ public static class LocalAssetsPackets
     {
         if(weapons.Count>56 || weapons.Select(w=>w.Slot).Distinct().Count()!=weapons.Count
             || weapons.Any(w=>w.Slot is <9 or >64))throw new ProtocolException("Ordinary weapon bag capacity or slot mismatch");
-        var writer=new PacketWriter(5+56*119).U8(0).U16(0).U16(checked((ushort)weapons.Count));
-        foreach(var weapon in weapons.OrderBy(w=>w.Slot))writer.Raw(Row(weapon));
+        var writer=new PacketWriter(5+56*ItemCore.Width).U8(0).U16(0).U16(checked((ushort)weapons.Count));
+        foreach(var weapon in weapons.OrderBy(w=>w.Slot))writer.Raw(ItemCore.Widen(Row(weapon)));
         return writer.Bytes();
     }
     public static byte[] OrdinaryBag(uint gold,uint coin,IReadOnlyList<LocalBagItemView> items,ushort expansion=0)
     {
         if(expansion is not (0 or 8 or 16 or 24) || items.Count>370 || items.Select(x=>x.Slot).Distinct().Count()!=items.Count || items.Any(x=>!BagPosition(x)))
             throw new ProtocolException("Ordinary inventory capacity or slot mismatch");
-        var writer=new PacketWriter(5+(items.Count+2)*119).U8(0).U16(expansion).U16(checked((ushort)(items.Count+2)));
+        var writer=new PacketWriter(5+(items.Count+2)*ItemCore.Width).U8(0).U16(expansion).U16(checked((ushort)(items.Count+2)));
         // Native checkout reads gold as signed32; the durable uint32 balance remains unchanged.
-        writer.Raw(WalletRow(0,0,Math.Min(gold,int.MaxValue))).Raw(WalletRow(1,1,coin));
-        foreach(var item in items.OrderBy(x=>x.Slot))writer.Raw(ItemRow(item));return writer.Bytes();
+        writer.Raw(ItemCore.Widen(WalletRow(0,0,Math.Min(gold,int.MaxValue)))).Raw(ItemCore.Widen(WalletRow(1,1,coin)));
+        foreach(var item in items.OrderBy(x=>x.Slot))writer.Raw(ItemCore.Widen(ItemRow(item)));return writer.Bytes();
     }
     // NOTI14 uses list/count/rows, unlike the complete NOTI13 replacement.
     // Values are absolute; pickup retries never increment the client's wallet.
@@ -52,11 +52,11 @@ public static class LocalAssetsPackets
         if(items.Count>370 || items.Select(x=>x.Slot).Distinct().Count()!=items.Count
             || items.Any(x=>!BagPosition(x)))
             throw new ProtocolException("Ordinary inventory update capacity or slot mismatch");
-        var writer=new PacketWriter(3+(items.Count+(gold is null?0:1)+(coin is null?0:1))*119)
+        var writer=new PacketWriter(3+(items.Count+(gold is null?0:1)+(coin is null?0:1))*ItemCore.Width)
             .U8(0).U16(checked((ushort)(items.Count+(gold is null?0:1)+(coin is null?0:1))));
-        if(gold is {} amount)writer.Raw(WalletRow(0,0,Math.Min(amount,int.MaxValue)));
-        if(coin is {} coins)writer.Raw(WalletRow(1,1,coins));
-        foreach(var item in items.OrderBy(x=>x.Slot))writer.Raw(ItemRow(item));return writer.Bytes();
+        if(gold is {} amount)writer.Raw(ItemCore.Widen(WalletRow(0,0,Math.Min(amount,int.MaxValue))));
+        if(coin is {} coins)writer.Raw(ItemCore.Widen(WalletRow(1,1,coins)));
+        foreach(var item in items.OrderBy(x=>x.Slot))writer.Raw(ItemCore.Widen(ItemRow(item)));return writer.Bytes();
     }
     // Native14 03418CE6..03418CF9 deletes only this slot when template is FFFFFFFF.
     // Keep unrelated inventory objects alive while projecting committed crafting changes.
@@ -68,13 +68,13 @@ public static class LocalAssetsPackets
             || items.Any(item=>clearedSlots.Contains(item.Slot)))
             throw new ProtocolException("Ordinary inventory delta capacity or slot mismatch");
         byte[] updates=OrdinaryBagUpdate(gold,items,coin);
-        var body=new byte[updates.Length+clearedSlots.Count*119];updates.CopyTo(body,0);
+        var body=new byte[updates.Length+clearedSlots.Count*ItemCore.Width];updates.CopyTo(body,0);
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(1),checked((ushort)(items.Count+clearedSlots.Count+(gold is null?0:1)+(coin is null?0:1))));
         int offset=updates.Length;
         foreach(ushort slot in clearedSlots.Order())
         {
             BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(offset),slot);
-            BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(offset+2),uint.MaxValue);offset+=119;
+            BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(offset+2),uint.MaxValue);offset+=ItemCore.Width;
         }
         return body;
     }
@@ -83,15 +83,20 @@ public static class LocalAssetsPackets
         if(list==2 && gold!=0 || gold>int.MaxValue || list is not (2 or 12) || capacity>(list==2?264:256) || items.Count>capacity
             || items.Any(x=>x.Slot>=capacity) || items.Select(x=>x.Slot).Distinct().Count()!=items.Count)
             throw new ProtocolException("Cargo capacity or slot mismatch");
-        var writer=new PacketWriter(9+items.Count*119).U8(list).U16(capacity);
-        if(list==12)writer.U32(gold);writer.U16(checked((ushort)items.Count));
-        foreach(var item in items.OrderBy(x=>x.Slot))writer.Raw(ItemRow(item));return list==2?writer.U8(0).Bytes():writer.Bytes();
+        // 成品服对照：个人仓库 list2 正文为 U8 list + U16 容量 + U32 数量 + U8 尾，
+        // 空仓库 8 字节 `02 <cap:U16> 00 00 00 00 00`。旧实现把数量写成 U16 并只留
+        // 1 字节尾，比成品服短 2 字节，客户端打开仓库窗口按 U32 数量读会越过包尾
+        // 触发 0xC0000005（BugTrace 0x104D23）。
+        var writer=new PacketWriter(11+items.Count*ItemCore.Width).U8(list).U16(capacity);
+        if(list==12)writer.U32(gold);
+        writer.U32(checked((uint)items.Count));
+        foreach(var item in items.OrderBy(x=>x.Slot))writer.Raw(ItemCore.Widen(ItemRow(item)));return list==2?writer.U8(0).Bytes():writer.Bytes();
     }
     public static byte[] OrdinaryWorn(LocalBagItemView? weapon)
     {
         if(weapon is null)return Worn(null);
         if(!weapon.Equipment || weapon.Slot!=12)throw new ProtocolException("Ordinary weapon update requires native slot12");
-        return new PacketWriter(122).U8(3).U16(1).Raw(ItemRow(weapon)).Bytes();
+        return new PacketWriter(3+ItemCore.Native).U8(3).U16(1).Raw(ItemCore.Widen(ItemRow(weapon))).Bytes();
     }
     public static byte[] OrdinaryWornSet(IReadOnlyList<LocalBagItemView> items,bool compactMedal=false)
     {
@@ -99,11 +104,19 @@ public static class LocalAssetsPackets
         if(items.Count>slots.Length || items.Select(row=>row.Slot).Distinct().Count()!=items.Count
             || items.Any(row=>!row.Equipment || !slots.Contains(row.Slot)))
             throw new ProtocolException("Ordinary worn update requires distinct native equipment slots");
-        var w=new PacketWriter(3+slots.Length*119).U8(3).U16(checked((ushort)slots.Length));
+        if(Native.NativeGameCodec.Enabled)
+        {
+            // 原生客户端：只发实际穿戴的非空行（成品服对照：行数=穿戴数，空槽不占位）。
+            var rows=items.OrderBy(row=>row.Slot).ToArray();
+            var wn=new PacketWriter(3+rows.Length*ItemCore.Width).U8(3).U16(checked((ushort)rows.Length));
+            foreach(var row in rows)wn.Raw(ItemCore.Widen(ItemRow(row)));
+            return wn.Bytes();
+        }
+        var w=new PacketWriter(3+slots.Length*ItemCore.Width).U8(3).U16(checked((ushort)slots.Length));
         foreach(ushort slot in slots)
         {
-            if(items.SingleOrDefault(row=>row.Slot==slot) is {} item)w.Raw(ItemRow(item));
-            else {var empty=new byte[119];BinaryPrimitives.WriteUInt16LittleEndian(empty,slot);
+            if(items.SingleOrDefault(row=>row.Slot==slot) is {} item)w.Raw(ItemCore.Widen(ItemRow(item)));
+            else {var empty=new byte[ItemCore.Width];BinaryPrimitives.WriteUInt16LittleEndian(empty,slot);
                 BinaryPrimitives.WriteUInt32LittleEndian(empty.AsSpan(2),uint.MaxValue);w.Raw(empty);}
         }
         return w.Bytes();
@@ -112,9 +125,9 @@ public static class LocalAssetsPackets
     {
         if(!OrdinaryWearSlots.Contains(slot) || item is not null && (!item.Equipment || item.Slot!=slot))
             throw new ProtocolException("Ordinary worn update requires a matching native equipment slot");
-        var writer=new PacketWriter(122).U8(3).U16(1);
-        if(item is not null)return writer.Raw(ItemRow(item)).Bytes();
-        var empty=new byte[119];BinaryPrimitives.WriteUInt16LittleEndian(empty,slot);
+        var writer=new PacketWriter(3+ItemCore.Native).U8(3).U16(1);
+        if(item is not null)return writer.Raw(ItemCore.Widen(ItemRow(item))).Bytes();
+        var empty=new byte[ItemCore.Width];BinaryPrimitives.WriteUInt16LittleEndian(empty,slot);
         BinaryPrimitives.WriteUInt32LittleEndian(empty.AsSpan(2),uint.MaxValue);
         return writer.Raw(empty).Bytes();
     }
@@ -138,13 +151,13 @@ public static class LocalAssetsPackets
         BinaryPrimitives.WriteUInt32LittleEndian(row.AsSpan(6),amount);return row;}
     public static byte[] Worn(LocalBagWeaponView? weapon)
     {
-        var writer=new PacketWriter(122).U8(3).U16(1);
+        var writer=new PacketWriter(3+ItemCore.Native).U8(3).U16(1);
         if(weapon is not null)
         {
             if(weapon.Slot!=12)throw new ProtocolException("Ordinary weapon update requires native slot12");
-            return writer.Raw(Row(weapon)).Bytes();
+            return writer.Raw(ItemCore.Widen(Row(weapon))).Bytes();
         }
-        var empty=new byte[119];BinaryPrimitives.WriteUInt16LittleEndian(empty,12);
+        var empty=new byte[ItemCore.Width];BinaryPrimitives.WriteUInt16LittleEndian(empty,12);
         BinaryPrimitives.WriteUInt32LittleEndian(empty.AsSpan(2),uint.MaxValue);
         return writer.Raw(empty).Bytes();
     }
