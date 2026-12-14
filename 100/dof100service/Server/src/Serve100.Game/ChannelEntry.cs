@@ -2,7 +2,6 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-// 频道连接握手：校验握手阶段与密钥，接受后再交给后续执行器。
 public sealed record ChannelHandshakeCommand(byte Opcode, string Key) : SessionCommand;
 public sealed record ChannelHandshakeState(byte Stage, string Key) : IModuleState;
 public sealed record ChannelHandshakeOutcome(bool Accepted, ChannelHandshakeState State) : IModuleOutcome

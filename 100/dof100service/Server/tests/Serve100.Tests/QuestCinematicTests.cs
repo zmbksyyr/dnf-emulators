@@ -92,12 +92,7 @@ internal static class QuestCinematicTests
         Check.True(explicitZero.HasExplicitTrigger);Check.Equal((byte)0,explicitZero.Trigger);Check.Equal((byte)0,explicitZero.Increment);
         var explicitNpc=LocalQuestsPackets.ReadTrigger(Convert.FromHexString("2100560C200300"));
         Check.True(explicitNpc.HasExplicitTrigger);Check.Equal((byte)0x20,explicitNpc.Trigger);Check.Equal((byte)3,explicitNpc.Increment);
-        // Native 8-byte padding: a six-byte callback followed by two zero
-        // bytes is accepted, while nonzero padding remains rejected.
-        var padded=LocalQuestsPackets.ReadTrigger(Convert.FromHexString("2100560C00000000"));
-        Check.Equal((ushort)3158,padded.Id);Check.Equal((byte)0,padded.Trigger);Check.Equal((byte)0,padded.Increment);
-        Check.True(!padded.HasExplicitTrigger);
-        foreach(string invalid in new[]{"2100560C00","2100560C0001","2100560C000001","2200560C0000","2100560C00000100"})
+        foreach(string invalid in new[]{"2100560C00","2100560C0001","2100560C000001","2200560C0000","2100560C00000000"})
             Check.Throws<ProtocolException>(()=>LocalQuestsPackets.ReadTrigger(Convert.FromHexString(invalid)));
         return Task.CompletedTask;
     }

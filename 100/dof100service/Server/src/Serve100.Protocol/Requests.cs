@@ -1,6 +1,5 @@
 namespace Serve100.Protocol;
 
-// 常用游戏请求（选角、装备移动、进入副本等）的 DTO 与解析。
 public sealed record SelectCharacterRequest(ushort Slot);
 public sealed record EquipmentMoveRequest(byte SourceList, ushort SourceSlot, uint SourceInstance, uint Count,
     byte DestinationList, ushort DestinationSlot, uint DestinationInstance, uint DestinationStack,

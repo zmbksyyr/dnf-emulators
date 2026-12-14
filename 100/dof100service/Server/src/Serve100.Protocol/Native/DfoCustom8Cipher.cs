@@ -4,7 +4,6 @@ using System.Numerics;
 
 namespace Serve100.Protocol.Native;
 
-/// <summary>原生 codec：自定义 8 字节分组密码，40 字节主密钥、128 级轮密钥。</summary>
 public sealed class DfoCustom8Cipher
 {
 	private const int StageCount = 128;

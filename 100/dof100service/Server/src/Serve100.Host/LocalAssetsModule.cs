@@ -11,7 +11,6 @@ public static class LocalAssetsModule
         foreach(var route in entryRoutes)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:143 or 120}
                 ? new(route.Key,new ProjectionHandler(route.Value)) : route;
-        BodyProbes.Register(20,new ParseBodyProbe(body=>LocalInventorySortPackets.Read(body)));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,19),new MoveHandler());
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,20),new SortHandler(prepareSort));
     }
@@ -169,7 +168,7 @@ public static class LocalAssetsModule
             packets.Add((13,LocalSpecialAssetsModule.PetBagPacket(character,assets)));
         if(assets.CashPurchases.Keys.Any(id=>!LocalNpcPurchaseRules.IsCounter(id)) || characterLimits?.Count>0 || cashPolicies?.Count>0)
             packets.Add(Serve100.Protocol.Native.NativeGameCodec.Enabled
-                ?((ushort)851,new byte[8])   // 原生客户端：回 8 字节全零
+                ?((ushort)851,new byte[8])   // 原生客户端：成品服回 8 字节全零（差异清单 1a：我方多发内容）
                 :((ushort)851,LocalCommerceModule.CashLimitsPacket(assets,cashLimits,character:character,characterLimits:characterLimits,policies:cashPolicies,characterPolicies:characterPolicies)));
         if(assets.PersonalCargoCapacity>0)packets.Add((13,CargoPacket(assets,2)));
         if(assets.AccountCargoCapacity>0)packets.Add((13,CargoPacket(assets,12)));

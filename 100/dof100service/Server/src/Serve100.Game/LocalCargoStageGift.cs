@@ -3,7 +3,6 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-// 金库阶段礼包：打开礼包直接提升账号金库阶段的规划/复验与执行器。
 public interface ILocalCargoStageGiftCatalog { LocalItemTemplate? Source { get; } }
 public sealed record LocalCargoStageGiftPlan(LocalCashPackageOpenCommand Request,long UsedAt,
     LocalCharacter Character,LocalAssetsSnapshot Assets,ILocalCargoStageGiftCatalog Catalog);

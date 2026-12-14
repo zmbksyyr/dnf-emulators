@@ -18,10 +18,8 @@ public static class LocalDungeonSettlementPackets
 {
     public static LocalDungeonBossConfirmation ReadBossConfirmation(ReadOnlySpan<byte> body)
     {
-        // 100 原生客户端的 1/117 是 40 字节，旧客户端是 39 字节。
-        int length=Native.NativeGameCodec.Enabled?40:39;
-        if(body.Length!=length || BinaryPrimitives.ReadUInt32LittleEndian(body[4..])!=0 || body[12]!=0)
-            throw new ProtocolException($"Object confirmation requires{length} bytes and the confirmed zero fields");
+        if(body.Length!=39 || BinaryPrimitives.ReadUInt32LittleEndian(body[4..])!=0 || body[12]!=0)
+            throw new ProtocolException("Object confirmation requires39 bytes and the confirmed zero fields");
         return new(BinaryPrimitives.ReadUInt16LittleEndian(body[2..]),BinaryPrimitives.ReadUInt16LittleEndian(body),body.ToArray().ToImmutableArray());
     }
     public static LocalDungeonPlayResult ReadPlayResult(ReadOnlySpan<byte> body)

@@ -5,7 +5,6 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-/// <summary>等级券资源定义的解析与缓存。</summary>
 public sealed class LocalLevelTicketResources:ILocalLevelTicketCatalog
 {
     private ImmutableDictionary<uint,LocalLevelTicketDefinition> _definitions=ImmutableDictionary<uint,LocalLevelTicketDefinition>.Empty;

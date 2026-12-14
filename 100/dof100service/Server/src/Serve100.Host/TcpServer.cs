@@ -238,8 +238,6 @@ public sealed class TcpServer : IAsyncDisposable
         private readonly FrameAccumulator _frames;
         // Unpatched-client codec; null keeps S9A1's plaintext wire. Traces always show plaintext.
         private readonly Serve100.Protocol.Native.NativeGameCodec? _native;
-        // 调试开关：黄金回放（见 GoldenReplay），默认 null。
-        private readonly GoldenReplay? _golden;
         private readonly string? _localEndpoint,_remoteEndpoint;
         private int _canceled;
         private readonly TaskCompletionSource _cancelCompleted=new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -263,7 +261,6 @@ public sealed class TcpServer : IAsyncDisposable
             _received=Queue(server._options.ReceiveQueueCapacity);_outbound=Queue(server._options.SendQueueCapacity);
             _frames=new(kind,PacketDirection.ClientToServer,server._options.MaximumFrameBytes,server._options.ReceiveChunkBytes);
             if(kind==TransportKind.Game&&Serve100.Protocol.Native.NativeGameCodec.Enabled)_native=new();
-            if(_native!=null)_golden=GoldenReplay.TryCreate();
         }
         private static Channel<FrameEnvelope> Queue(int n)=>Channel.CreateBounded<FrameEnvelope>(new BoundedChannelOptions(n)
         {SingleReader=true,SingleWriter=true,FullMode=BoundedChannelFullMode.Wait,AllowSynchronousContinuations=false});
@@ -273,7 +270,7 @@ public sealed class TcpServer : IAsyncDisposable
             byte? cls=raw.Length>0?raw[0]:null;
             ushort? op=raw.Length>=(_kind==TransportKind.Channel?2:3)
                 ? _kind==TransportKind.Channel?raw[1]:System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(1)):null;
-            // 原生客户端遥测（不回包）：1/1928 每秒约 10 包、1/1270 每 10 秒、1/469 开技能窗。只丢日志，不影响分发。
+            // 原生客户端遥测（成品服同样不回包）：1/1928 每秒约 10 包、1/1270 每 10 秒、1/469 开技能窗。只丢日志，不影响分发。
             if(direction==PacketDirection.ClientToServer && cls==1 && op is 1928 or 1270 or 469 && _kind==TransportKind.Game)return;
             correlation ??=_requestCorrelation.Value;
             var context=RuntimeLogging.Context(_server._runId,_session.Id,correlation?.TraceId,correlation?.RequestTraceId,
@@ -535,12 +532,6 @@ public sealed class TcpServer : IAsyncDisposable
                         _dispatchSequence=packet.Sequence;
                         _dispatchPayload=payload=ProjectPayload(packet);
                         await Trace(raw,"DispatchStarted",payload:payload);
-                        if(_golden!=null&&_native?.Ready==true&&!GoldenReplay.PassThrough(packet))
-                        {
-                            string golden=await _golden.HandleAsync(packet,LocalChannelInformationPackets.ServerGroup,checked((byte)_channelId),QueueSendAsync,_closed.Token);
-                            await Trace(raw,"GoldenReplay",golden,payload:payload);
-                            await DispatchCompleted(raw,"GoldenReplay",golden,payload);continue;
-                        }
                         if(!_server._routes.TryGet(packet.Key,out var handler))
                         {
                             await Trace(raw,"UnsupportedOpcode","PENDING; no reply sent",payload:payload);
@@ -596,8 +587,6 @@ public sealed class TcpServer : IAsyncDisposable
             catch(Exception ex)
             {await Trace(raw,"SendEnqueueFailed",ex.ToString(),PacketDirection.ServerToClient,correlation:correlation,exception:ex,state:state);throw;}
         }
-        private static readonly HashSet<ushort> DropOps=(Environment.GetEnvironmentVariable("SERVE100_NATIVE_DROP_OPS")??"")
-            .Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries).Select(ushort.Parse).ToHashSet();
         private async Task SendAsync()
         {
             try
@@ -605,9 +594,6 @@ public sealed class TcpServer : IAsyncDisposable
                 await foreach(var frame in _outbound.Reader.ReadAllAsync(_closed.Token))
                 {
                     byte[] raw=frame.Raw;
-                    // 调试开关 SERVE100_NATIVE_DROP_OPS=97,99,...：原生模式下不发这些 class0 推送，用于排查多发的包。
-                    if(_native!=null&&raw.Length>=3&&raw[0]==0&&DropOps.Contains(System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(1))))
-                    {await Trace(raw,"DroppedByDebugSwitch",direction:PacketDirection.ServerToClient,correlation:frame.Correlation,state:frame.State);continue;}
                     var payload=ProjectPayload(raw,PacketDirection.ServerToClient);
                     byte[] wire=_native?.Outbound(raw) ?? raw;
                     if(!_session.Snapshot.Active)

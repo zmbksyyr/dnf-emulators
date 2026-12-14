@@ -57,7 +57,7 @@ public sealed class NativeGameCodec : IDisposable
         }
         if (_dispatch == null) return raw;
         byte[] encrypted = _dispatch.Encrypt(op, body);
-        // 原生规则：头 [7] = CRC(密文)，[11] = CRC(补齐后的明文)。
+        // 对照原版（成品服抓包 684/684 帧验证）：头 [7] = CRC(密文)，[11] = CRC(补齐后的明文)。
         // 两处都写密文 CRC 时，客户端报 "Different from server's NOTI packet count"，进不了游戏。
         byte[] padded = new byte[encrypted.Length];
         body.Slice(0, Math.Min(body.Length, padded.Length)).CopyTo(padded);

@@ -48,16 +48,12 @@ public static class LocalGameplayInitialization
 public sealed class LocalGameplayCharacterTemplates(ILocalCharacterTemplates inner,ILocalSkillCatalog skills,
     ILocalProgressionCatalog progression,Func<DateTimeOffset>? clock=null,ILocalTutorialCatalog? tutorials=null) : ILocalCharacterTemplates
 {
-    // 新角色默认跳过教程：原生客户端在教程副本 7115 回完 1/1499 后不发 1/1873，会卡在加载。
-    // 教程完成本来只改 Completed 和返回点（LocalTutorialRules.Complete），新角色出生点就是返回点 38/0/1677,222，
-    // 所以建角直接写 Completed=true，1/4 首登尾部发 03 01 1E 1F 后正常进城。SERVE100_TUTORIAL_SKIP=0 关闭。
-    private static bool SkipOpening=>Environment.GetEnvironmentVariable("SERVE100_TUTORIAL_SKIP")=="1"; // 默认关：新角色照常进教程
     public LocalCharacterTemplate? Get(byte job)
     {
         var template=inner.Get(job);
         return template is null?null:template with {Gameplay=LocalGameplayInitialization.Initialize(job,template.Stats,
             template.Gameplay,skills,progression,(clock??(()=>DateTimeOffset.UtcNow))()) with
-            {Tutorial=tutorials?.Get(job) is {} opening?new(opening.Dungeon.Id,opening.Hash,opening.ReturnPoint,SkipOpening):null}};
+            {Tutorial=tutorials?.Get(job) is {} opening?new(opening.Dungeon.Id,opening.Hash,opening.ReturnPoint):null}};
     }
     public LocalCharacterTemplate? Get(byte job,byte growType)
     {

@@ -47,7 +47,7 @@ public static class LocalDungeonDropPackets
             throw new ProtocolException("Ground drop rows exceed the native packet budget");
         if(drops.Count>0)RequireActor(ownerActorKey);
         var objectKeys=new HashSet<uint>();var slots=new HashSet<ushort>();
-        var w=new PacketWriter(12+(127+ItemCore.Width-ItemCore.Legacy)*drops.Count).U16(actor).U16((ushort)drops.Count);
+        var w=new PacketWriter(8+(127+ItemCore.Width-ItemCore.Legacy)*drops.Count).U16(actor).U16((ushort)drops.Count);
         foreach(var drop in drops)
         {
             Validate(drop);
@@ -58,8 +58,7 @@ public static class LocalDungeonDropPackets
                 .Raw(new byte[5]).U8(drop.AmplificationType).U16(drop.AmplificationValue)
                 .Raw(new byte[34]).U32(checked((uint)(drop.ExpiresAt??0))).Raw(new byte[59+ItemCore.Width-ItemCore.Legacy]).U16(ushort.MaxValue).U16(ownerActorKey);
         }
-        // 100 原生客户端：无掉落时 12 字节（多 4 字节 0），1 个掉落时 172 字节（多 3 字节 0）。
-        return w.Raw([0,0,255,0]).Raw(new byte[!Native.NativeGameCodec.Enabled?0:drops.Count==0?4:3]).Bytes();
+        return w.Raw([0,0,255,0]).Bytes();
     }
 
     // NOTI0/39 reader33FE400: ordinary item branch33FEA90..33FEAC3.

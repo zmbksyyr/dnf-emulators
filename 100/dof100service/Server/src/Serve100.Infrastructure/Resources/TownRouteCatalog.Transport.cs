@@ -4,7 +4,6 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-// 城镇道路目录：码头/传送点目的地与分阶段解锁的解析。
 internal sealed partial class TownRouteCatalog
 {
     private const string DockResource="etc/dock/docksysteminfo.etc",BoardResource="etc/airshipportalinfo.etc";

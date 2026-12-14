@@ -4,7 +4,7 @@ using Serve100.Game;
 namespace Serve100.Host;
 
 // 调试用对照闸（默认关闭）：
-//   SERVE100_GOLDEN_DIR=<目录>  按阶段注入参照录制：select.txt（选角后）、loading.txt（1/143 加载）、ready.txt（1/120 就绪），每行 "cls op hex"。
+//   SERVE100_GOLDEN_DIR=<目录>  按阶段注入成品服抓包：select.txt（选角后）、loading.txt（1/143 加载）、ready.txt（1/120 就绪），每行 "cls op hex"。
 //   SERVE100_GOLDEN_SUPPRESS=1  选角之后拦下本服自己生成的 class0 推送，只放行注入的包，用于判定差异在哪个包。
 public static class GoldenGate
 {

@@ -25,8 +25,8 @@ public static class ClientLaunchPreparation
         var options=effective.Settings.GetSection("Server").Get<ServerOptions>() ?? new();options.Validate();
         var gameplay=effective.Settings.GetSection("Gameplay").Get<LocalEntryOptions>() ?? new();
         gameplay.Validate(false,options);
-        if(!gameplay.LocalAccountEnabled)
-            throw new InvalidOperationException("The frozen matching launcher requires Next local entry");
+        if(!gameplay.LocalAccountEnabled || options.ChannelPort!=7001 || options.GamePort!=10019)
+            throw new InvalidOperationException("The frozen matching launcher requires Next local entry on 127.0.0.1:7001/10019");
         string client=Path.GetFullPath(gameplay.ClientDirectory,effective.Root),launcher=Path.GetFullPath(gameplay.Launcher,effective.Root);
         if(string.IsNullOrWhiteSpace(gameplay.ClientDirectory) || !File.Exists(Path.Combine(client,"DNF.exe")))
             throw new FileNotFoundException("Set Gameplay:ClientDirectory to the external readonly matching client");
@@ -48,7 +48,7 @@ public static class ClientLaunchPreparation
         Directory.CreateDirectory(config);
         await File.WriteAllTextAsync(Path.Combine(config,"instance.json"),JsonSerializer.Serialize(new
         {
-            server=new {channelListen=$"127.0.0.1:{options.ChannelPort}",advertiseIp="127.0.0.1"},
+            server=new {channelListen="127.0.0.1:7001",advertiseIp="127.0.0.1"},
             protocol=new {showBootstrapChannel=true,gameOuterToken="de509f65e9ccaae621cb7278fc2b8e6c",gameUpperHeader="server16",gameUpperBodyCodec="plaintext",gameUpperClientBodyCodec="plaintext"},
             client=new {directory=client,initialGamePort=0,localGmCommands=gameplay.GmAccounts.Contains(Serve100.Game.LocalAccountSnapshot.LocalAccount,StringComparer.Ordinal),
                 nativePartyNotices=gameplay.NativePartyNotices,nativeTownProfile140=gameplay.NativeTownProfile140}

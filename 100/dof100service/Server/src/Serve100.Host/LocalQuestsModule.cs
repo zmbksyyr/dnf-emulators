@@ -10,16 +10,6 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
     private readonly Func<RouteContext,ushort,LocalAccountSnapshot,LocalAssetsSnapshot,CancellationToken,ValueTask> _assetsProjection=assetsProjection;
     public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> entryRoutes)
     {
-        // Native frames are block-padded with trailing zeros. Probes keep the
-        // transport from trimming a legitimate zero tail (for example the
-        // ordinary quest-trigger callback and completion selection fields).
-        BodyProbes.Register(31,new ParseBodyProbe(body=>LocalQuestsPackets.ReadId(body,31)));
-        BodyProbes.Register(32,new ParseBodyProbe(body=>LocalQuestsPackets.ReadId(body,32)));
-        BodyProbes.Register(33,new ParseBodyProbe(body=>LocalQuestsPackets.ReadTrigger(body)));
-        BodyProbes.Register(34,new ParseBodyProbe(body=>LocalQuestsPackets.ReadComplete(body)));
-        BodyProbes.Register(1261,new ParseBodyProbe(body=>LocalEntryPackets.ReadEmptyRequest(body)));
-        BodyProbes.Register(1422,new ParseBodyProbe(body=>LocalPastQuestsPackets.ReadPreview(body)));
-        BodyProbes.Register(1449,new ParseBodyProbe(body=>LocalPastQuestsPackets.ReadComplete(body)));
         foreach(var route in entryRoutes)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:31}
                 ?new(route.Key,new Handler(this)):route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:120 or 143}
@@ -262,7 +252,7 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
             (561,LocalQuestsPackets.Active(active)),
             (21,LocalQuestsPackets.Available(character.Level,available)),
         };
-        // 原生客户端：0/356 已清任务是旧客户端专用，原生不发。
+        // 原生客户端（成品服对照）：0/356 已清任务是旧客户端专用，成品服从不发（见差异清单 1e）。
         // 原生 codec 下不再发送，避免 30KB 压缩帧打断原生城镇加载。
         if(!Serve100.Protocol.Native.NativeGameCodec.Enabled)
             packets.Add((356,LocalQuestsPackets.Cleared(character.Gameplay.Quests.Cleared)));

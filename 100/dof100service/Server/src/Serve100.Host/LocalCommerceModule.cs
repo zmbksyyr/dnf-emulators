@@ -70,36 +70,8 @@ public static class LocalCommerceModule
     }
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
-        ushort[] opcodes=[18,21,22,23,26,64,95,96,134,160,217,305,306,307,308,393,510];
-        // Native frames are block-padded with trailing zeros. A parser probe
-        // lets the transport pick the real body length instead of trimming a
-        // legitimate zero tail from fields such as buy kind, repair quick or
-        // sale checksum bytes.
-        foreach(ushort probeOpcode in opcodes)
-            BodyProbes.Register(probeOpcode,new ParseBodyProbe(body=>ValidateBody(probeOpcode,body)));
-        foreach(ushort opcode in opcodes)
+        foreach(ushort opcode in new ushort[]{18,21,22,23,26,64,95,96,134,160,217,305,306,307,308,393,510})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode));
-    }
-    private static void ValidateBody(ushort opcode,ReadOnlySpan<byte> body)
-    {
-        switch(opcode)
-        {
-            case 18:LocalInventoryDiscardPackets.Read(body);break;
-            case 21:LocalCommercePackets.ReadBuy(body);break;
-            case 22:LocalCommercePackets.ReadSale(body);break;
-            case 23:LocalEquipmentRepairPackets.Read(body);break;
-            case 26:LocalCommercePackets.ReadDisassembly(body);break;
-            case 64:LocalCommercePackets.ReadCashSelections(body);break;
-            case 95:LocalCommercePackets.ReadMail(body,false);break;
-            case 96:LocalEntryPackets.ReadEmptyRequest(body);break;
-            case 134:LocalCommercePackets.ReadMail(body,true);break;
-            case 160:LocalCommercePackets.ReadGiftBoxUse(body);break;
-            case 217:LocalEquipmentRepairPackets.ReadAll(body);break;
-            case 305:case 306:LocalAccountCargoPackets.Read(body);break;
-            case 307:case 308:LocalAccountCargoPackets.ReadGold(body);break;
-            case 393:LocalMagicSealPackets.ReadUnseal(body);break;
-            case 510:LocalCommercePackets.ReadGiftBoxOpen(body);break;
-        }
     }
     private sealed class Handler(ushort opcode) : IFrameHandler
     {

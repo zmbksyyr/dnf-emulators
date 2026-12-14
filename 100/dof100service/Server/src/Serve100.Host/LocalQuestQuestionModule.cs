@@ -4,7 +4,6 @@ using Serve100.Protocol;
 
 namespace Serve100.Host;
 
-/// <summary>任务问答路由：问答类任务由本模块处理，其余转交普通任务处理器。</summary>
 public sealed class LocalQuestQuestionModule(ILocalQuestCatalog quests)
 {
     public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes)

@@ -2,7 +2,6 @@ using System.Collections.Immutable;
 using System.Globalization;
 using Serve100.Game;
 namespace Serve100.Infrastructure.Resources;
-/// <summary>解析账号金库扩容阶段定义。</summary>
 public static class LocalAccountCargoUpgradeCatalog
 {
     public static LocalAccountCargoDefinition Parse(string text)

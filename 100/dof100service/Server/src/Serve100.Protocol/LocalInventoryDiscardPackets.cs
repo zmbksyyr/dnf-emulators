@@ -11,15 +11,9 @@ public static class LocalInventoryDiscardPackets
 {
     public static LocalDiscardRequest Read(ReadOnlySpan<byte> body)
     {
-        if(body.Length is <5 or >4096)throw new ProtocolException("Invalid inventory discard protobuf length");
-        uint declared=BinaryPrimitives.ReadUInt32LittleEndian(body);
-        if(declared is <1 or >4092 || declared>(uint)(body.Length-5))
+        if(body.Length is <5 or >4096 || BinaryPrimitives.ReadUInt32LittleEndian(body)!=(uint)(body.Length-5))
             throw new ProtocolException("Invalid inventory discard protobuf length");
-        int total=5+(int)declared;
-        // Native frames pad the protobuf tail to an eight-byte boundary.
-        if(total!=body.Length && body[total..].IndexOfAnyExcept((byte)0)>=0)
-            throw new ProtocolException("Invalid inventory discard protobuf length");
-        var message=body[4..(total-1)];int offset=0;uint list=0,context=0;bool hasList=false,hasContext=false;
+        var message=body[4..^1];int offset=0;uint list=0,context=0;bool hasList=false,hasContext=false;
         var rows=ImmutableArray.CreateBuilder<LocalDiscardRow>();
         while(offset<message.Length)
         {
@@ -46,7 +40,7 @@ public static class LocalInventoryDiscardPackets
             else throw new ProtocolException("Unknown or repeated inventory discard field");
         }
         if(!hasList || !hasContext || rows.Count==0)throw new ProtocolException("Inventory discard requires complete nonempty entries");
-        return new(list,context,body[total-1],rows.ToImmutable());
+        return new(list,context,body[^1],rows.ToImmutable());
     }
     // AF044 ACK18 ->33A49B0: protobuf field1=list, field2 entries of
     // slot/count/action, field3=result. The consumer deletes count units,

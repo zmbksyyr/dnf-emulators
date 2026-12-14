@@ -45,7 +45,6 @@ internal static class LocalDungeonFlow
                 await Notice(170,LocalDungeonPackets.SceneControl(actor.Id,outcome.SceneControlState,outcome.SceneControlKind));break;
             case LocalDungeonStatus.SelectorAcknowledged:
                 await Reply(15,LocalEntryPackets.Ack());
-                // 原生客户端自己选教程副本时，1/15 确认后要发 0/36、0/5、0/27。
                 if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Run.Gate==LocalTutorialRules.Gate
                     &&outcome.Run.Phase==LocalDungeonPhase.Selecting)
                 {
@@ -190,12 +189,10 @@ internal static class LocalDungeonFlow
         if(!nativeOpening)await Notice(2,LocalActorProjection.Mode1(context,actor,full:true));
         if(outcome.Oculus is null&&!context.NativePartyNotices)await Notice(9,LocalActorProjection.ActorDisplayAdd(context,actor,false));
         await Notice(120,LocalEntryPackets.TownScene());
-        // 原生客户端进教程：0/120 之后还要发 0/14 已穿装备、0/13、0/1330，然后才回 1/143。
-        if(nativeOpening&&(outcome.Assets??context.Session.Snapshot.Get<LocalAssetsSnapshot>()) is {} worn)
+        if(nativeOpening&&outcome.Assets is {} openingAssets)
         {
-            await Notice(14,LocalAssetsModule.WornPacket(worn));
-            await Notice(13,new byte[8]);
-            await Notice(1330,Convert.FromHexString("01010000000000000000000000000000"));
+            await Notice(14,LocalAssetsModule.WornPacket(openingAssets));
+            await Notice(13,LocalAssetsModule.BagPacket(openingAssets));
         }
         if(outcome.Oculus is {} party)await Notice(1771,LocalOculusModule.RunningState(party));
         if(outcome.OculusEntryCounts is {} counts)await Notice(1769,LocalOculusModule.EntryCounters(counts));

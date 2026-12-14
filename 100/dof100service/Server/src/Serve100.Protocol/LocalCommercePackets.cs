@@ -127,13 +127,8 @@ public static class LocalCommercePackets
     }
     public static LocalSaleRequest ReadSale(ReadOnlySpan<byte> body)
     {
-        if(body.Length<9 || body[8]==0)throw new ProtocolException("Sale batch length/count mismatch");
-        int content=9+11*body[8],aligned=(content+7)&~7;
-        // Native requests align the row array to eight bytes; older snapshots
-        // omit that trailing zero padding. Accept both without reading it.
-        if(body.Length!=content && (body.Length!=aligned || body[content..].IndexOfAnyExcept((byte)0)>=0))
-            throw new ProtocolException("Sale batch length/count mismatch");
-        var r=new PacketReader(body[..content]);uint npc=r.U32(),shop=r.U32();var rows=new LocalSaleRow[r.U8()];var keys=new HashSet<(byte,ushort)>();
+        if(body.Length<9 || body[8]==0 || body.Length!=9+11*body[8])throw new ProtocolException("Sale batch length/count mismatch");
+        var r=new PacketReader(body);uint npc=r.U32(),shop=r.U32();var rows=new LocalSaleRow[r.U8()];var keys=new HashSet<(byte,ushort)>();
         for(int i=0;i<rows.Length;i++)
         {
             byte list=r.U8();ushort slot=r.U16();uint count=r.U32(),checksum=r.U32(),expected=unchecked(((uint)list+slot+count)*2);
@@ -147,13 +142,8 @@ public static class LocalCommercePackets
     }
     public static LocalDisassemblyRequest ReadDisassembly(ReadOnlySpan<byte> body)
     {
-        if(body.Length<8 || body[0]!=0 || body[7] is <1 or >56)throw new ProtocolException("Disassembly length/count/list mismatch");
-        int content=8+2*body[7];
-        // Native requests carry a fixed short-slot array padded with zeros; the
-        // declared count still bounds the real slot list.
-        if(body.Length<content || body[content..].IndexOfAnyExcept((byte)0)>=0)
-            throw new ProtocolException("Disassembly length/count/list mismatch");
-        var r=new PacketReader(body[..content]);byte list=r.U8();ushort tool=r.U16();uint npc=r.U32();var slots=new ushort[r.U8()];
+        if(body.Length<8 || body[0]!=0 || body[7] is <1 or >56 || body.Length!=8+2*body[7])throw new ProtocolException("Disassembly length/count/list mismatch");
+        var r=new PacketReader(body);byte list=r.U8();ushort tool=r.U16();uint npc=r.U32();var slots=new ushort[r.U8()];
         for(int i=0;i<slots.Length;i++)slots[i]=r.U16();r.End();
         if(slots.Any(x=>x is <9 or >64) || slots.Distinct().Count()!=slots.Length)throw new ProtocolException("Disassembly source slots are invalid or repeated");
         return new(list,tool,npc,slots);

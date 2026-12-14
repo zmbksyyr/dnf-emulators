@@ -1,6 +1,5 @@
 namespace Serve100.Game;
 
-// 账号金库金币存取命令与规划/校验规则。
 public sealed record LocalAccountCargoGoldCommand(ushort Seq,bool Deposit,uint Amount) : LocalCommerceCommand(Seq);
 
 public static class LocalAccountCargoGoldRules

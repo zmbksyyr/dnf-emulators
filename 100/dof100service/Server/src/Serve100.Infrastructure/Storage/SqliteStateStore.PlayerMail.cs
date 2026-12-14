@@ -4,7 +4,6 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Storage;
 
-// SQLite 存储：玩家寄信上下文读取与预写入。
 public sealed partial class SqliteStateStore : ILocalPlayerMailStore
 {
     public async Task<LocalPlayerMailContext> ReadPlayerMailContextAsync(LocalAccountSnapshot expected,CancellationToken token)

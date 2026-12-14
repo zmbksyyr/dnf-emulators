@@ -14,8 +14,7 @@ public static class ChannelDirectoryPackets
     public static byte[] Directory(IReadOnlyList<ChannelDirectoryView> channels)
     {
         if(channels.Count is <1 or >32)throw new ProtocolException("Invalid local channel directory count");
-        // 布局：U32 服务器数 | U32 ServerId | U32 频道数 | 频道条目。ServerId 与 0/1 f7、0/2 头部共用同一个值。
-        var writer=new PacketWriter(checked(12+(32+AddressWidth)*channels.Count)).U32(1).U32(LocalChannelInformationPackets.ServerGroup).U32(checked((uint)channels.Count));
+        var writer=new PacketWriter(checked(12+(32+AddressWidth)*channels.Count)).U32(1).U32(0).U32(checked((uint)channels.Count));
         var ids=new HashSet<ushort>();
         foreach(var channel in channels)
         {

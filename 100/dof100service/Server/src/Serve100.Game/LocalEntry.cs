@@ -287,8 +287,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     // durable town writes, shops and dungeon entry remain unavailable.
                     if(duel)return new("LocalEntry",new LocalEntryOutcome(channel.Ready?LocalEntryStatus.DuelReady:LocalEntryStatus.DuelLoading,before)
                         {Channel=channel with {Ready=true,Position=channel.Ready?channel.Position:LocalDuelEntryRules.Spawn(channel.Kind)}});
-                    if(sync.BootstrapOnly && before.Selected is { } pending && LocalTutorialRules.Pending(pending)
-                                                && (before.Phase is LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady))return Result(LocalEntryStatus.TownSyncIgnored);
+                    if(sync.BootstrapOnly && before.Phase is LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady)return Result(LocalEntryStatus.TownSyncIgnored);
                     if(before.Phase==LocalEntryPhase.TownReady)return Result(LocalEntryStatus.AlreadyTownReady);
                     var phase=before.Phase==LocalEntryPhase.Selected?LocalEntryPhase.TownLoading:LocalEntryPhase.TownReady;
                     if(oculusChannel)
@@ -536,4 +535,3 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
         public void Dispose(){if(Interlocked.Exchange(ref _disposed,1)==0)_write.Dispose();}
     }
 }
-

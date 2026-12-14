@@ -1,6 +1,5 @@
 namespace Serve100.Protocol;
 
-// 线上帧基础类型：传输类型、方向、协议异常，以及帧头长度与声明长度校验。
 public enum TransportKind { Channel, Game }
 public enum PacketDirection { ClientToServer, ServerToClient }
 public sealed class ProtocolException(string message) : Exception(message);

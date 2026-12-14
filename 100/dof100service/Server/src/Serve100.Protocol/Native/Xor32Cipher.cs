@@ -2,7 +2,6 @@ using System;
 
 namespace Serve100.Protocol.Native;
 
-/// <summary>原生 codec：32 位异或变换。</summary>
 public static class Xor32Cipher
 {
 	public static byte[] Transform(ReadOnlySpan<byte> key, ReadOnlySpan<byte> input)

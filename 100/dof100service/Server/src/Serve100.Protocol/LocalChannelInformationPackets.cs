@@ -8,10 +8,6 @@ public static class LocalChannelInformationPackets
 {
     public const ushort Opcode=1;
     public const int CodecMaterialLength=334;
-    // 服务器号必须在三处一致：频道目录 op18 的 ServerId、本包 f7、0/2 和 0/3 头部的 ServerGroup。
-    // 还必须等于启动器票据里点名的服务器号：ClientHost 票据点的是 0，目录里没有 0 号服务器时，
-    // 客户端会卡在“正在自动连接频道服务器”。
-    public static byte ServerGroup=>0;
 
     public static byte[] Create(ushort channelId,long unixSeconds,ReadOnlySpan<byte> codecMaterial)
     {
@@ -23,7 +19,7 @@ public static class LocalChannelInformationPackets
         Bytes(protobuf,4,Encoding.ASCII.GetBytes("ch."+channelId.ToString(CultureInfo.InvariantCulture)));
         // Unassigned fields retain the native protobuf constructor defaults.
         // In particular field5 starts at zero; it is not an account identity.
-        Number(protobuf,7,ServerGroup); // Published server group, distinct from channel ID.
+        Number(protobuf,7,0); // Published server group, distinct from channel ID.
         Number(protobuf,8,channelId);
         Number(protobuf,9,0); // Ordinary controller; native table has four entries.
         Number(protobuf,11,(ulong)unixSeconds);

@@ -1,4 +1,4 @@
-﻿using System.Runtime.CompilerServices;
+using System.Runtime.CompilerServices;
 using Serve100.Game;
 using Serve100.Protocol;
 
@@ -23,11 +23,12 @@ public static class LocalBattlePassModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             async Task Send(byte cls,ushort opcode,byte[] body)=>await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,cls,opcode,packet.Sequence,body),token);
-            // 原生客户端进城初始化链：1/1772 必须回 01 + 0/1850/1851/1852/1863，
-            // 否则客户端不再继续 1/120→1/1873，城镇停在未就绪状态（传送门不切图）。本地服无冒险团好友，内容为空状态。
+            // 原生客户端进城初始化链：1/1772 必须回 01 + 0/1850/1851/1852/1863（成品服抓包 fin-auto-3174 原样），
+            // 否则客户端不再继续 1/120→1/1873，城镇停在未就绪状态（传送门不切图）。本地服无冒险团好友，内容即成品服空状态。
             if(packet.Opcode==1772&&Serve100.Protocol.Native.NativeGameCodec.Enabled)
             {
-                await Send(1,1772,[1,0]);
+                // 成品服抓包：1/1772 回包是 8 字节 01 + 7 个 0；只回 2 字节时客户端不会继续发 1/1873，3 秒后 1/682 退出。
+                await Send(1,1772,new byte[8]{1,0,0,0,0,0,0,0});
                 await Send(0,1850,Convert.FromHexString("0000000001000000000000000000000000000000000000000000000000000000"));
                 await Send(0,1851,Convert.FromHexString("0100000000000000000000000200000000000000000000000300000000000000000000000500000000000000000000000E00000000000000000000001600000000000000000000001800000000000000000000002300000000000000000000001900000000000000000000004B00000000000000000000001C00000000000000000000002600000000000000000000003100000000000000000000003200000000000000000000004F00000000000000000000005000000000000000000000002F00000000000000000000003000000000000000000000004C00000000000000000000004D00000000000000000000003300000000000000000000003400000000000000000000003500000000000000000000003600000000000000000000003700000000000000000000003800000000000000000000003900000000000000000000003A00000000000000000000005300000000000000000000005400000000000000000000003B00000000000000000000003C00000000000000000000003D00000000000000000000003E00000000000000000000004300000000000000000000004400000000000000000000005100000000000000000000005200000000000000000000004700000000000000000000004800000000000000000000004900000000000000000000004A00000000000000000000000000000000000000"));
                 await Send(0,1852,Convert.FromHexString("0000000000000000000000000000000000000000000000000000000000000000"));
@@ -69,34 +70,12 @@ public static class LocalBattlePassModule
                     await context.RecordResultAsync("LocalBattlePassSocialRejected",ex.Message);
                     return new("LocalBattlePassSocialRejected",ex.Message);
                 }
-                // 原生进城时的 1/1772(mode 2) 不看赛季，一律回 01 并推空社交状态，客户端收到后才发 1/1873。
-                // 本地赛季未开放时若拒绝，客户端会卡在进城加载上。这里不写任何存档，只回读状态。
-                if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&mode==2)
-                {
-                    var nativeAccount=context.Session.Snapshot.Get<LocalAccountSnapshot>();
-                    if(nativeAccount is null||!LocalEntryRules.Owns(nativeAccount,context.Session.Id))
-                        throw new ProtocolException("Battle Pass account owner is retired");
-                    await Send(1,1772,LocalBattlePassPackets.Acknowledged());
-                    foreach(var push in Serve100.Protocol.Native.NativeFinishedTemplates.AfterBootstrap.Where(p=>p.Opcode is 1850 or 1851 or 1852))
-                        await Send(0,push.Opcode,push.Body);
-                    await Send(0,1863,LocalBattlePassPackets.EmptySocial());
-                    await context.RecordResultAsync("LocalBattlePassNativeSocialAck","native town-loading social read; no save");
-                    return new("LocalBattlePassNativeSocialAck",null);
-                }
                 var effect=await context.Session.SubmitAsync(new LocalBattlePassSocialReadCommand(),token);
                 var outcome=effect.Outcome as LocalBattlePassOutcome??throw new ProtocolException("Battle Pass social owner omitted outcome");
                 if(outcome.Status=="LeaseLost")throw new ProtocolException("Battle Pass account owner is retired");
-                bool nativeOrder=Serve100.Protocol.Native.NativeGameCodec.Enabled;
-                if(outcome.Status=="SocialRead"&&!nativeOrder)await Send(0,1863,LocalBattlePassPackets.EmptySocial());
+                if(outcome.Status=="SocialRead")await Send(0,1863,LocalBattlePassPackets.EmptySocial());
                 bool accepted=outcome.Status=="SocialRead"&&mode==2;
                 await Send(1,1772,accepted?LocalBattlePassPackets.Acknowledged():LocalBattlePassPackets.Rejected());
-                // 1/1772=01 之后推 0/1850、0/1851、0/1852、0/1863，客户端随后才发 1/1873（进城加载完成的前置）。
-                if(outcome.Status=="SocialRead"&&nativeOrder)
-                {
-                    foreach(var push in Serve100.Protocol.Native.NativeFinishedTemplates.AfterBootstrap.Where(p=>p.Opcode is 1850 or 1851 or 1852))
-                        await Send(0,push.Opcode,push.Body);
-                    await Send(0,1863,LocalBattlePassPackets.EmptySocial());
-                }
                 if(outcome.Status=="SocialRead"&&!accepted)
                 {
                     string message=mode==0?"当前没有可助力的冒险团好友":"收到的助力次数不足";

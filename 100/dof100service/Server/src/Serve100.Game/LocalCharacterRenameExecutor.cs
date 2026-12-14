@@ -3,7 +3,6 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-// 角色改名执行器：名字可用性检查、预写入与提交，以及重放记录。
 public sealed record LocalCharacterRenameReplay(Guid Owner,long Epoch,ushort Character,long Revision,long AccountRevision,
     string Request):IModuleState;
 public sealed class LocalCharacterRenameExecutor(ILocalAssetsStore assetsStore,ILocalEntryStore entryStore,

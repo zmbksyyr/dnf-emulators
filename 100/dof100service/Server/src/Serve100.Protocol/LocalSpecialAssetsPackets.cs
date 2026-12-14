@@ -19,7 +19,7 @@ public static class LocalSpecialAssetsPackets
 {
     private static readonly Encoding TextEncoding=Encoding54936();
     private static Encoding Encoding54936(){Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);return Encoding.GetEncoding(54936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);}
-    // 原生 codec 下物品核心行是 153 字节（ItemCore），这里统一补宽，0/14 的时装/宠物/神器行也要补。
+    // 原生 codec 下物品核心行是 153 字节（ItemCore），这里统一补宽；之前漏改导致 0/14 时装/宠物/神器行仍是 119。
     public static byte[] Core(LocalSpecialItemView item)=>ItemCore.Widen(Core119(item));
     private static byte[] Core119(LocalSpecialItemView item)
     {

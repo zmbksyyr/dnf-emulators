@@ -3,7 +3,6 @@ using System.Text;
 
 namespace Serve100.Protocol;
 
-/// <summary>频道包体保护：16 字节 ASCII 密钥的 AES 加解密，配合压缩展开。</summary>
 public static class ChannelProtection
 {
     private static byte[] Key(string key)

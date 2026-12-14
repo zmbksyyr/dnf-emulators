@@ -78,14 +78,6 @@ public static partial class LocalAssetsRules
             && request.SourceList is 0 or 2 or 12 && request.DestinationList is 0 or 2 or 12
             && request.DestinationStack==0 && request.DestinationTemplate==sourceSlotHint
             && source is not null;
-        // Native count1 unequip sends sourceTemplate=0 for the bag slot the
-        // client considers empty. If the server still has an item in that slot
-        // the client's bag view is stale; keep that item and unequip the worn
-        // instance into a free bag slot instead of rejecting the action.
-        bool nativeUnequipReportedEmpty=request.Count==1 && request.SourceList==0 && request.DestinationList==3
-            && request.SourceTemplate==0 && target is not null && LocalItemRules.WearSlot(target)
-            && target.Template.TemplateId==request.DestinationTemplate;
-        if(nativeUnequipReportedEmpty && source is not null)source=null;
         if((source?.Template.TemplateId??0)!=request.SourceTemplate
             || !automatic && !cargoHint && (target?.Template.TemplateId??0)!=request.DestinationTemplate
             || source is null && target is null || request.DestinationStack!=0 && request.DestinationStack!=target?.Count)
@@ -120,7 +112,6 @@ public static partial class LocalAssetsRules
         }
         uint count=request.Count;
         uint acknowledgedCount=count;
-        ushort acknowledgedSourceSlot=request.SourceSlot;
         if(count==0)
         {
             if(source is not null)Position(source,request.DestinationList,destination);
@@ -134,19 +125,8 @@ public static partial class LocalAssetsRules
             // Native ordinary unequip puts the empty bag slot first and the worn
             // instance second, with count1. It is a whole-instance exchange,
             // not a request to debit a nonexistent source stack.
-            ushort bagSlot=request.SourceSlot;
-            if(rows.Any(x=>x.Location==request.SourceList && x.Slot==bagSlot))
-            {
-                int first=LocalItemRules.BagFirstSlot(target.Template);
-                int last=LocalItemRules.BagLastSlot(target.Template,before);
-                int free=Enumerable.Range(first,last-first+1)
-                    .FirstOrDefault(n=>rows.All(x=>x.Location!=request.SourceList || x.Slot!=n),-1);
-                if(free<0)throw new InvalidDataException("Destination container is full");
-                bagSlot=checked((ushort)free);
-            }
-            Position(target,request.SourceList,bagSlot);
-            rows[rows.IndexOf(target)]=target with {Location=request.SourceList,Slot=bagSlot};
-            acknowledgedSourceSlot=bagSlot;
+            Position(target,request.SourceList,request.SourceSlot);
+            rows[rows.IndexOf(target)]=target with {Location=request.SourceList,Slot=request.SourceSlot};
         }
         else
         {
@@ -174,7 +154,7 @@ public static partial class LocalAssetsRules
                 if(target is not null)rows[rows.IndexOf(target)]=target with {Location=request.SourceList,Slot=request.SourceSlot};
             }
         }
-        long revision=checked(before.Revision+1);var result=new LocalAssetMoveResult(request.SourceList,acknowledgedSourceSlot,acknowledgedCount,request.DestinationList,destination);
+        long revision=checked(before.Revision+1);var result=new LocalAssetMoveResult(request.SourceList,request.SourceSlot,acknowledgedCount,request.DestinationList,destination);
         var next=LocalItemRules.WithItems(before,rows) with {Revision=revision,LastMove=new(request,result,revision)};
         LocalAssetCarryingRules.ValidateTransition(account,before,next);
         return(next,result);

@@ -5,7 +5,6 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-// 点券时装目录：时装礼盒定义的解析与预加载。
 public sealed partial class LocalCashAvatarCatalog
 {
     private ImmutableDictionary<uint,LocalAvatarBoxDefinition> _giftBoxes=ImmutableDictionary<uint,LocalAvatarBoxDefinition>.Empty;

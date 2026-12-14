@@ -6,7 +6,6 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-// 副本目录：智慧副本（含地狱难度）定义构建。
 public sealed partial class LocalDungeonCatalog
 {
     private static bool WisdomAllowed(LocalCharacter character)=>character.Gameplay.Initialized&&character.Level>=96

@@ -3,7 +3,6 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 namespace Serve100.Game;
 
-// 时装分解：分解点数档位、奖励池定义、规划/复验与执行器。
 public sealed record LocalAvatarDisassemblyTier(int Minimum,int Maximum,ImmutableArray<uint> Boosters);
 public sealed record LocalAvatarDisassemblyNode(LocalItemTemplate? Leaf,ImmutableArray<LocalGiftBoxRandomPool> Pools);
 public sealed record LocalAvatarDisassemblyDefinition(LocalSpecialTemplate Template,int Points,

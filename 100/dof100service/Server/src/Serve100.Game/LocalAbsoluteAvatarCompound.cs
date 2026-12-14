@@ -3,7 +3,6 @@ using System.Security.Cryptography;
 
 namespace Serve100.Game;
 
-// 绝对时装合成：请求、资源定义、规划/复验与执行器。
 public sealed record LocalAbsoluteAvatarInput(ushort Slot,uint TemplateId);
 public sealed record LocalAbsoluteAvatarCompoundCommand(ushort Sequence,ushort Source,uint Product,ushort Ability,
     ImmutableArray<LocalAbsoluteAvatarInput> Inputs):SessionCommand;

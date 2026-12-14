@@ -3,7 +3,6 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-// 阿巴顿逐层与通关奖励邮件：按日/层生成去重键、投递邮件并回读校验。
 public sealed record LocalAbaddonMailReward(byte Floor,string Table,string Sender,string Title,LocalAbaddonFixedReward Reward);
 public sealed record LocalAbaddonMail(string DeliveryKey,long MailId,LocalAbaddonMailReward Reward);
 public sealed record LocalAbaddonFloorMailClaim(LocalAbaddonEntry Entry,string Death,LocalAbaddonMail Mail);

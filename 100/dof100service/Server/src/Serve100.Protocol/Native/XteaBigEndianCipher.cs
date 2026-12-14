@@ -3,7 +3,6 @@ using System.Buffers.Binary;
 
 namespace Serve100.Protocol.Native;
 
-/// <summary>原生 codec：XTEA（大端字序）。</summary>
 public sealed class XteaBigEndianCipher
 {
 	private readonly uint[] _key = new uint[4];

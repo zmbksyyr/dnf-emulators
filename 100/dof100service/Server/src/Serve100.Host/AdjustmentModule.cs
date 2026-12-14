@@ -3,7 +3,6 @@ using Serve100.Protocol;
 
 namespace Serve100.Host;
 
-/// <summary>调整（Adjustment）测试模块：仅在显式开启时注册路由。</summary>
 public static class AdjustmentModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(bool explicitlyEnabled)

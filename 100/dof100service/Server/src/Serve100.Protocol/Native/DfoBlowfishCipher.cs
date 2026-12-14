@@ -3,7 +3,6 @@ using System.Buffers.Binary;
 
 namespace Serve100.Protocol.Native;
 
-/// <summary>原生 codec：Blowfish 分组密码（客户端变体）。</summary>
 public sealed class DfoBlowfishCipher
 {
 	private static readonly uint[] InitialP = new uint[18]

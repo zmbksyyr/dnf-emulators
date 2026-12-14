@@ -3,7 +3,6 @@ using Serve100.Infrastructure.Storage;
 
 namespace Serve100.Host;
 
-/// <summary>命令行子命令：释放本地数据库占用。</summary>
 internal static class ReleaseDatabaseCommand
 {
     internal static async Task<int> RunAsync(string[] args)

@@ -1,6 +1,5 @@
 namespace Serve100.Protocol;
 
-// 变身/伪装请求与取消请求的解析。
 public sealed record LocalDisguiseRequest(byte Kind,uint Form,uint Source);
 public static class LocalDisguisePackets
 {

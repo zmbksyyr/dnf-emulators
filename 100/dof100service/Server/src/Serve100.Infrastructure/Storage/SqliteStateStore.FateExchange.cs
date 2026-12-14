@@ -5,7 +5,6 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Storage;
 
-// SQLite 存储：命运活动兑换记录。
 public sealed partial class SqliteStateStore
 {
     private static async Task<LocalFateExchangeState> ReadFateExchange(SqliteConnection db,SqliteTransaction transaction,

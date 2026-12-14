@@ -5,7 +5,6 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-/// <summary>从 PVF 解析并缓存绝对时装合成定义（按职业与来源道具索引）。</summary>
 public sealed class LocalAbsoluteAvatarCatalog:ILocalAbsoluteAvatarCatalog
 {
     private readonly CommerceResourceTexts _resources;

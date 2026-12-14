@@ -33,15 +33,6 @@ public static class BodyProbes
     public static void Register(ushort opcode,IBodyProbe probe)=>Probes[opcode]=probe;
     public static IBodyProbe? For(ushort opcode)=>Probes.TryGetValue(opcode,out var probe)?probe:null;
 }
-public sealed class ParseBodyProbe(ParseBodyProbe.ParseBody parse) : IBodyProbe
-{
-    public delegate void ParseBody(ReadOnlySpan<byte> body);
-    public bool Accepts(WirePacket packet)
-    {
-        try{parse(packet.Body);return true;}
-        catch(ProtocolException){return false;}
-    }
-}
 public interface IConnectionLifecycle
 {
     ValueTask OpenedAsync(TransportKind transport, RouteContext context, CancellationToken token);
@@ -54,7 +45,7 @@ public sealed class RouteRegistry
     {
         foreach (var route in registrations)
             if (!_handlers.TryAdd(route.Key, route.Value)) throw new InvalidOperationException($"Duplicate route: {route.Key}");
-        // 协议盘点用：把实际注册的路由写成清单。
+        // 协议盘点用：把实际注册的路由写成清单（对照 115cn 字典和成品服抓包批量补协议）。
         try
         {
             var path=Environment.GetEnvironmentVariable("SERVE100_ROUTE_DUMP");

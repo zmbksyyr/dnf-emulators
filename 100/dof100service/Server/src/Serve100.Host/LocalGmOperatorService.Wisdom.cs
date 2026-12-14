@@ -4,7 +4,6 @@ using Serve100.Game;
 
 namespace Serve100.Host;
 
-// GM 操作服务：补给智慧石与疲劳（服务端处理与跨进程调用）。
 public sealed partial class LocalGmOperatorService
 {
     public async Task<LocalGmOperatorReply> SupplyWisdomAsync(LocalGmWisdomSupplyCommand intent,CancellationToken token)

@@ -4,7 +4,6 @@ using System.Text;
 
 namespace Serve100.Protocol;
 
-// 包体字段读写：小端读取器与带长度上限的写入器。
 public ref struct PacketReader(ReadOnlySpan<byte> bytes)
 {
     private readonly ReadOnlySpan<byte> _bytes = bytes;

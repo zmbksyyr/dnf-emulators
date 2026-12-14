@@ -1,7 +1,6 @@
 using Microsoft.Data.Sqlite;
 using Serve100.Game;
 namespace Serve100.Infrastructure.Storage;
-// SQLite 存储：账号角色服务到期时间的读取与保存。
 public sealed partial class SqliteStateStore
 {
     private static async Task<LocalServiceDeadlines> ReadCharacterServices(SqliteConnection db,SqliteTransaction transaction,CancellationToken token)

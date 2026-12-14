@@ -6,7 +6,6 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-/// <summary>特定子任务（3759、3832）的范围目标资源解析。</summary>
 internal static class LocalQuestChildRangeResources
 {
     internal static bool IsKnown(ushort id)=>id is 3759 or 3832;

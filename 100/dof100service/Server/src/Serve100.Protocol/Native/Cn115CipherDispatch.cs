@@ -7,7 +7,6 @@ using Org.BouncyCastle.Crypto.Parameters;
 
 namespace Serve100.Protocol.Native;
 
-/// <summary>原生游戏包 codec 分派（移植自 115cn）：按 opcode % 14 选择算法槽位，从握手 material 派生各算法密钥并执行加解密。</summary>
 public sealed class Cn115CipherDispatch : IDisposable
 {
 	private delegate byte[] TransformBlocks(ReadOnlySpan<byte> input, bool encrypt);

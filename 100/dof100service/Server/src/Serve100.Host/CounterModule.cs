@@ -3,7 +3,6 @@ using Serve100.Protocol;
 
 namespace Serve100.Host;
 
-// 计数器示例/测试模块及其开关选项，仅在显式开启时注册路由。
 public sealed class TestModuleOptions
 {
     public bool CounterEnabled { get; set; }
