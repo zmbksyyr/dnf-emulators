@@ -39,7 +39,7 @@
 
 - `owner`：实际负责的小组/智能体名称
 - `领取状态`：`待领取` → `已领取` → `进行中` → `已完成`
-- `检查结果`：`通过` / `部分通过` / `缺-待补` / `新增-待归类` / `不适用`
+- `检查结果`：`通过` / `部分通过` / `缺-待补` / `新增-待归类` / `别名-待合并` / `静态核对` / `不适用`
 - `当前状态`：与总账同步，建议使用：
   - `待抓`
   - `已有成功样本`
@@ -65,25 +65,25 @@ git switch -c scan/<group>-<date> origin/scan/coordination-2026-12-15
 ```
 
 1. 打开 `Scan/assignments.json`，选择 `claim_status` 为 `待领取` 的 shard。
-2. 将本 shard 的 `owner` 改为实际名称，`claim_status` 改为 `已领取`；同时把 `shards/shard-XX.csv` 的 `owner` 列改为实际名称、`领取状态` 改为 `已领取`。
-3. 先提交一次认领小 commit，避免重复领取。
+2. 将本 shard 的 `shards/shard-XX.csv` 的 `owner` 列改为实际名称、`领取状态` 改为 `已领取`。
+3. 先提交一次认领小 commit，避免重复领取。**并行批次中不要直接改 `assignments.json`**，由集成者在合并后统一更新，避免同一文件冲突；单独认领且无并行冲突时除外。
 
 ### 5.2 检查与记录
 
 1. 只编辑自己的 `Scan/shards/shard-XX.csv`；不要直接改总账或其他 shard。
-2. 先从 `tasks/shard-XX.md` 的优先项开始；再按 `Module`/`Handler`/`Service` → `Other` → `Catalog`/`Packet` 顺序推进。
+2. 先从 `tasks/shard-XX.md` 的优先项开始；再按 `Module`/`Handler`/`Service` → `Other` → `Catalog`/`Packet` 顺序推进。第一轮可以只做静态分诊：用 `静态核对` 标记已看过来源/归属，用 `别名-待合并`/`不适用` 标记可归并或非功能项，用 `备注` 写依据；没有实际抓包不要填 `已有成功样本`。
 3. 每个功能检查：
    - 源码版本：在 S9A1/上游/_bteam/移植包/refServer100/精灵之诗/115CN 是否存在
    - 成品服：运行时内存命中、实际协议/行为、GM/存档前置条件
    - 是否已有成功样本；没有则尝试抓包或标记阻塞原因
-4. 发现总账没有的功能：写入 `Scan/new-features-inbox.csv`，不要直接插入总账；集成者确认后加入总账并重新分片。
+4. 发现总账没有的功能：并行批次先写入自己的 `Scan/reports/agent-XX-new-features.md`（或 `.csv`）；集成者汇总到 `Scan/new-features-inbox.csv`，确认后再加入总账并重新分片。单独工作时可直接写 inbox，但不要改总账。
 5. 不提交原始抓包、`.sqlite3`、`.dmp`、日志、客户端二进制、密钥或本机配置；证据只留本地，在 `证据` 列填写证据目录名/摘要。
 
 ### 5.3 提交与同步
 
 ```powershell
 git pull --rebase origin scan/coordination-2026-12-15
-git add Scan/shards/shard-XX.csv Scan/assignments.json
+git add Scan/shards/shard-XX.csv Scan/reports/
 git commit -m "[扫描] shard-XX 完成首轮检测"
 git push -u origin scan/<group>-<date>
 ```
@@ -100,8 +100,9 @@ git push -u origin scan/<group>-<date>
 
 1. 合并 shard 结果，将状态回填到 `feature-ledger-2026-12-15.csv`。
 2. 处理 `new-features-inbox.csv`：确认后追加到总账，设置 `跨版本新增候选`/`生产独有` 和初始 `当前状态=待抓`。
-3. 重新运行 `python Scan/allocator.py --shards 8` 生成下一轮分片（如需要；运行前确认已保留正在进行的 owner/领取状态，或先提交当前分支）。
-4. 每次同步后更新 `assignments.json` 的 `generated_at` 并提交；不要把本机绝对路径写入共享文件。
+3. 更新 `assignments.json` 的 `owner`/`claim_status`（并行批次由集成者统一维护）。
+4. 重新运行 `python Scan/allocator.py --shards 8` 生成下一轮分片（如需要；运行前确认已保留正在进行的 owner/领取状态，或先提交当前分支）。
+5. 每次同步后更新 `assignments.json` 的 `generated_at` 并提交；不要把本机绝对路径写入共享文件。
 
 ## 6. 当前优先检查项
 
