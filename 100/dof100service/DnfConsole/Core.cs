@@ -282,7 +282,7 @@ internal sealed class Core
                     : text.Contains("WARNING", StringComparison.OrdinalIgnoreCase) ||
                       text.StartsWith("Waiting", StringComparison.OrdinalIgnoreCase) ||
                       text.StartsWith("Still waiting", StringComparison.OrdinalIgnoreCase) ||
-                      text.StartsWith("native-notify kernel", StringComparison.OrdinalIgnoreCase)
+                      text.StartsWith("Native-notify:", StringComparison.OrdinalIgnoreCase)
                         ? LogKind.Muted
                         : LogKind.Info;
         Emit("启动器: " + text, kind);
