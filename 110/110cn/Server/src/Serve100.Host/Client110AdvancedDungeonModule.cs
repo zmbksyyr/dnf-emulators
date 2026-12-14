@@ -131,10 +131,11 @@ public static partial class Client110AdvancedDungeonModule
         Client110LegionEquipmentRewardPool? equipmentPool = null,
         LocalPartyDungeonCoordinator? partyDungeons = null,
         IClient110AdvancedDungeonStore? advancedStore = null,
-        int startCountdownMs = 0)
+        int startCountdownMs = 0,
+        Client110ClearRewardCatalog? clearRewards = null)
     {
         ArgumentNullException.ThrowIfNull(inner);
-        var runtime = new RuntimeState(clock ?? (() => DateTimeOffset.UtcNow), itemTemplates, prepareItems, parties, equipmentPool, partyDungeons, advancedStore, startCountdownMs);
+        var runtime = new RuntimeState(clock ?? (() => DateTimeOffset.UtcNow), itemTemplates, prepareItems, parties, equipmentPool, partyDungeons, advancedStore, startCountdownMs) { ClearRewards = clearRewards };
         _activeClearCardContextResolver = runtime.ResolveClearCardContextForChar;
         _activeRuntime = runtime;
         var owned = new HashSet<ushort>(OwnedOpcodes);

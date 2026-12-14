@@ -160,14 +160,16 @@ public static partial class Client110LegionPreBakalModule
             }
             uint equipmentQualitySeed = DeterministicQualitySeed(grant.DeliveryKey, i);
             bool isCustomEpic = equipmentPool is not null && equipmentPool.CustomEpics.Contains(itemId);
-            var optionRule = ResolveContentOptionLevelRule(grant.ContentCode, grant.MailTitle, isCustomEpic);
-            int itemIndex = i;
+            var optionRule = grant.FlipRules.IsDefault
+                ? ResolveContentOptionLevelRule(grant.ContentCode, grant.MailTitle, isCustomEpic)
+                : grant.FlipRules[i];
+            int itemIndex = i, optionStep = 0;
             ulong DeterministicOptionRoll(ulong bound)
-                => bound <= 1 ? 0 : DeterministicDraw($"{grant.DeliveryKey}:opt:{itemIndex}", 0, (uint)Math.Min(bound, uint.MaxValue)) % bound;
+                => bound <= 1 ? 0 : DeterministicDraw($"{grant.DeliveryKey}:opt:{itemIndex}", optionStep++, (uint)Math.Min(bound, uint.MaxValue)) % bound;
             attachments.Add(BuildDirectRewardGrant(template, count, now, equipmentQualitySeed, optionRule, random: DeterministicOptionRoll));
         }
 
-        if (attachments.Count == 0)
+        if (attachments.Count == 0 || (!grant.FlipRules.IsDefault && missingIds.Count != 0))
         {
             await context.RecordResultAsync("Client110LegionRewardTemplateMissing", JsonSerializer.Serialize(new
             {

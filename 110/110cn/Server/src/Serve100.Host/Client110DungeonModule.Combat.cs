@@ -186,30 +186,8 @@ public static partial class Client110DungeonModule
         }
 
         private static bool CanCollectDeathBatch(RouteContext context)
-        {
-            if (context.SharedDungeonHandler is not null)
-                return false;
-            var run = context.Session.Snapshot.Get<LocalDungeonState>();
-            if (run is not { Phase: LocalDungeonPhase.Ready, InCinematicLayer: false, Death: null, DungeonCleared: false }
-                || run.RunId == Guid.Empty
-                || run.SharedPartyGeneration != Guid.Empty
-                || run.GuildParty is not null
-                || run.WeiyangEntry is not null
-                || run.Gate != 0
-                || run.Definition is not { } def)
-            {
-                return false;
-            }
-            if (def.Id is (>= 100003149u and <= 100003165u) or 100003219u or LocalWisdomRules.Dungeon
-                || LocalOculusRewardRules.Supported(def.Id)
-                || def.Tournament is not null
-                || def.Abaddon
-                || run.Room is { MapId: 100008790u })
-            {
-                return false;
-            }
-            return true;
-        }
+            => context.SharedDungeonHandler is null
+                && LocalDungeonCombatExecutor.CanBatchDeaths(context.Session.Snapshot.Get<LocalDungeonState>());
     }
 
     // Script.pvf 实证：

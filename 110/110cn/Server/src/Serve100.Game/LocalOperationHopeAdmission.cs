@@ -37,11 +37,11 @@ public static class LocalOperationHopeAdmission
     internal static bool OrdinaryPartyDefinition(LocalDungeonDefinition definition,int members)
         =>members>=2&&members<=LocalPartyDungeonEntryRules.MaximumMembers(definition)&&definition.MaximumPartyMembers>=members&&OrdinaryDungeonDefinition(definition);
 
-    internal static bool OrdinaryDungeonDefinition(LocalDungeonDefinition definition)
+    internal static bool OrdinaryDungeonDefinition(LocalDungeonDefinition definition,bool allowHellCapable=false)
         =>definition.UsesOrdinaryRewards
         &&definition.QuestConnections.IsEmpty&&definition.Tournament is null&&definition.RubyFloor is null&&definition.RubyResources is null
         &&!definition.Abaddon&&definition.Watcher is null&&definition.WatcherReward is null&&!definition.TowerOfGrief
-        &&!definition.HellDungeon&&definition.WisdomReward is null&&definition.OperationHope is null&&definition.OperationHopeQuota is null
+        &&(allowHellCapable||!definition.HellDungeon)&&definition.WisdomReward is null&&definition.OperationHope is null&&definition.OperationHopeQuota is null
         &&definition.EvildomChallenge is null&&definition.EvildomClearCondition is null;
 
     internal static bool SameOrdinaryDefinition(LocalDungeonDefinition? left,LocalDungeonDefinition? right)

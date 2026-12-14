@@ -33,6 +33,7 @@ public static partial class Client110LegionPreBakalModule
         Func<RouteContext, ushort, uint, CancellationToken, ValueTask>? onContentCleared = null,
         IClient110DumplingHouseStore? dumplings = null)
     {
+        public Client110ClearRewardCatalog? ClearRewards { get; init; }
         public IClient110DumplingHouseStore? Dumplings { get; } = dumplings;
         public Client110LegionBakalCatalog Catalog { get; } = catalog;
         public bool StrictGates { get; } = strictGates;
