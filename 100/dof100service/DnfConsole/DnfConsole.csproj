@@ -10,8 +10,8 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <InvariantGlobalization>false</InvariantGlobalization>
     <!-- 控制台版本号：界面标题和日志里显示。改了功能就加版本。 -->
-    <Version>2.2.0</Version>
-    <!-- 不生成 exe，只能 dotnet DnfConsole.dll 运行：apphost exe 拉起的 ClientHost/DNF 不正常（TP 540）。 -->
+    <Version>2.3.0</Version>
+    <!-- 不生成 exe，只能 dotnet DnfConsole.dll 运行：apphost exe 拉起的客户端/启动器不正常（TP 540）。 -->
     <UseAppHost>false</UseAppHost>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>

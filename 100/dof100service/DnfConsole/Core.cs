@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace DnfConsole;
@@ -35,10 +34,6 @@ internal sealed class Core
     public string LogDir => Path.Combine(S.ServerRoot, "runtime", "logs");
 
     void Emit(string s, LogKind k) => Pending.Enqueue((s, k));
-    public string PatcherDll => Path.Combine(Repo, "artifacts", "NativeNotifyPatch", "NativeNotifyPatch.dll");
-    public string PatcherProject => Path.Combine(Repo, "ClientTools", "NativeNotifyPatch", "NativeNotifyPatch.csproj");
-    /// <summary>100cn 包目录：ClientHost 在 100cn\ClientRuntime 下。补丁内核和 ClientEnhancement 都从这里加载。</summary>
-    public string? FinishedRoot => Path.GetDirectoryName(Path.GetDirectoryName(S.ClientHost));
 
     // ───────────────────────── 状态 ─────────────────────────
     public Snapshot Snap()
@@ -219,98 +214,78 @@ internal sealed class Core
     {
         var client = ClientDir();
         if (client == null) return Fail($"找不到 DNF.exe：{S.ClientDir}（在下面“路径设置”里改客户端目录）");
-        if (!File.Exists(S.ClientHost)) return Fail("找不到 ClientHost：" + S.ClientHost);
+        if (!File.Exists(S.MiniLauncher)) return Fail("找不到精简版启动器：" + S.MiniLauncher);
         if (ServerProcess() == null) return Fail("我们的服务器没在运行，先点“启动服务器”。");
         if (!ListenerOwners().ContainsKey(ChannelPort)) return Fail($"服务器还没监听 {ChannelPort}，等它就绪再启动游戏。");
 
         long size = new FileInfo(Path.Combine(client, "DNF.exe")).Length;
         if (size != 98_052_624) Emit($"DNF.exe 大小 {size:N0}，不是 37.9.13.0（98,052,624），可能进不去。", LogKind.Warn);
 
-        // ClientHost 的 instance.json（与旧 start-dnf.bat 相同；UTF-8 无 BOM）
-        var proj = Path.Combine(S.ServerRoot, "runtime", "client-launch");
-        var cfgDir = Path.Combine(proj, "runtime", "config");
-        Directory.CreateDirectory(cfgDir);
-        var inst = new JsonObject
+        int running = Process.GetProcessesByName("DNF").Length;
+        if (running > 0) return Fail($"已有 {running} 个 DNF.exe 在运行，请先关闭旧客户端再启动游戏。");
+
+        var launcherDir = Path.GetDirectoryName(S.MiniLauncher) ?? Repo;
+        var start = new ProcessStartInfo("dotnet", $"\"{S.MiniLauncher}\" --client \"{client}\"")
         {
-            ["server"] = new JsonObject { ["channelListen"] = $"127.0.0.1:{ChannelPort}", ["advertiseIp"] = "127.0.0.1" },
-            ["protocol"] = new JsonObject
-            {
-                ["showBootstrapChannel"] = true,
-                ["gameOuterToken"] = "de509f65e9ccaae621cb7278fc2b8e6c",
-                ["gameUpperHeader"] = "server16",
-                ["gameUpperBodyCodec"] = "plaintext",
-                ["gameUpperClientBodyCodec"] = "plaintext",
-            },
-            ["client"] = new JsonObject
-            {
-                ["directory"] = client,
-                ["initialGamePort"] = 0,
-                ["localGmCommands"] = true,
-                ["nativePartyNotices"] = true,
-                ["nativeTownProfile140"] = false,
-            },
+            WorkingDirectory = launcherDir,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
         };
-        File.WriteAllText(Path.Combine(cfgDir, "instance.json"),
-            inst.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
-
-        int before = Process.GetProcessesByName("DNF").Length;
-        if (before > 0) Emit($"已有 {before} 个 DNF.exe 在运行，补丁可能打到旧的那个上；建议先关掉旧客户端。", LogKind.Warn);
-        await StartPatcher(proj);
-        Emit("启动客户端：" + client, LogKind.Info);
-        Process.Start(new ProcessStartInfo(S.ClientHost, $"--project \"{proj}\" --server-verified")
-        // 本控制台必须经 dotnet 宿主运行（见 DNF控制台.bat）：由新编译的 apphost exe 拉起时，
-        // ClientHost 不拉起 DNF 就退出或 TP 报 (20,1,540)；补丁器的 apphost 也只能枚举到少量进程。
-        { WorkingDirectory = proj, UseShellExecute = true });
-
-        var sw = Stopwatch.StartNew();
-        while (sw.Elapsed < TimeSpan.FromSeconds(60))
+        Emit("启动精简版启动器（TCLS / 回环频道 / native-notify）……", LogKind.Info);
+        using var launcher = new Process { StartInfo = start };
+        launcher.OutputDataReceived += (_, e) =>
         {
-            await Task.Delay(500);
-            if (Process.GetProcessesByName("DNF").Length > before) return Ok("DNF.exe 已启动。");
+            if (!string.IsNullOrWhiteSpace(e.Data)) EmitLauncherLine(e.Data);
+        };
+        launcher.ErrorDataReceived += (_, e) =>
+        {
+            if (!string.IsNullOrWhiteSpace(e.Data)) Emit("启动器错误：" + e.Data.Trim(), LogKind.Error);
+        };
+        try
+        {
+            launcher.Start();
+            launcher.BeginOutputReadLine();
+            launcher.BeginErrorReadLine();
         }
-        return Fail("60 秒内没看到新的 DNF.exe（看看 ClientHost 有没有报错窗口）。");
+        catch (Exception error)
+        {
+            return Fail("启动精简版启动器失败：" + error.Message);
+        }
+
+        await launcher.WaitForExitAsync();
+        if (launcher.ExitCode == 0)
+            return Ok("游戏已启动，TCLS / 回环频道 / native-notify 补丁安装完成。");
+
+        var logPath = Path.Combine(launcherDir, "minilauncher.log");
+        return Fail($"精简版启动器失败 (exit {launcher.ExitCode})，详见 {logPath}");
     }
 
-    /// <summary>100cn 登录器的"原生通知适配"补丁：客户端要打这个补丁才认本服务端的回包。
-    /// 等 DNF.exe 连上游戏端口后注入。必须用 dotnet 宿主跑。结果在后台报告，不占用界面。</summary>
-    async Task StartPatcher(string proj)
+    void EmitLauncherLine(string line)
     {
-        var root = FinishedRoot;
-        if (root == null || !File.Exists(Path.Combine(root, "DNF100CN.Launcher.Kernel.dll")))
-        { Emit("找不到成品补丁内核 DNF100CN.Launcher.Kernel.dll（应在 ClientHost 上两级的 100cn 目录），这次不打补丁，进游戏后很可能不正常。", LogKind.Error); return; }
-        if (!File.Exists(PatcherDll) || File.GetLastWriteTime(PatcherDll) < File.GetLastWriteTime(Path.Combine(Path.GetDirectoryName(PatcherProject)!, "Program.cs")))
-        {
-            Emit("编译补丁器 NativeNotifyPatch……", LogKind.Info);
-            int code = await RunAsync("dotnet", $"build \"{PatcherProject}\" -c Release -o \"{Path.GetDirectoryName(PatcherDll)}\" --nologo -v q", Repo, echo: true);
-            if (code != 0) { Emit("补丁器编译失败，这次不打补丁。", LogKind.Error); return; }
-        }
-        RefreshCommandLines();
-        foreach (var old in Process.GetProcessesByName("dotnet"))
-            if (_cmdCache.TryGetValue(old.Id, out var c) && c.Contains("NativeNotifyPatch.dll", StringComparison.OrdinalIgnoreCase))
-                try { old.Kill(); } catch { }
-        var evidence = Path.Combine(proj, "native-notify");
-        try { if (Directory.Exists(evidence)) Directory.Delete(evidence, true); } catch { }
-        Directory.CreateDirectory(evidence);
-        var outFile = Path.Combine(evidence, "patcher.out");
-        Process.Start(new ProcessStartInfo("cmd.exe",
-            $"/c \"dotnet \"{PatcherDll}\" \"{root}\" \"{evidence}\" 240 {GamePort} > \"{outFile}\" 2>&1\"")
-        { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = Repo });
-        Emit("补丁器已就位，等客户端连上游戏端口后注入。", LogKind.Info);
-        _ = Task.Run(async () =>
-        {
-            for (int i = 0; i < 260; i++)
-            {
-                await Task.Delay(1000);
-                string text;
-                try { text = File.Exists(outFile) ? File.ReadAllText(outFile) : ""; } catch { continue; }
-                var result = text.Split('\n').FirstOrDefault(l => l.StartsWith("RESULT"));
-                if (result == null) continue;
-                if (result.StartsWith("RESULT applied")) Emit("✔ 成品补丁已注入（回包接收适配 / 选图权限 / 副本上报 / 客户端增强）。", LogKind.Ok);
-                else Emit("✘ 成品补丁没打上：" + result.Trim() + "（见 " + outFile + "）", LogKind.Error);
-                return;
-            }
-            Emit("✘ 等补丁结果超时，见 " + outFile, LogKind.Error);
-        });
+        // 启动器每行自带 HH:mm:ss.fff；控制台会再加自己的时间戳，这里把启动器时间戳去掉。
+        string text = line.Length > 13 && line[2] == ':' && line[5] == ':' && line[8] == '.' && line[12] == ' '
+            ? line[13..]
+            : line;
+        LogKind kind =
+            text.Contains("ERROR", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("FAILED", StringComparison.OrdinalIgnoreCase)
+                ? LogKind.Error
+                : text.Contains("SUCCESS", StringComparison.OrdinalIgnoreCase) ||
+                  text.Contains("Native-notify applied", StringComparison.OrdinalIgnoreCase) ||
+                  text.Contains("TCLS patch installed", StringComparison.OrdinalIgnoreCase) ||
+                  text.Contains("Loopback channel selection enabled", StringComparison.OrdinalIgnoreCase)
+                    ? LogKind.Ok
+                    : text.Contains("WARNING", StringComparison.OrdinalIgnoreCase) ||
+                      text.StartsWith("Waiting", StringComparison.OrdinalIgnoreCase) ||
+                      text.StartsWith("Still waiting", StringComparison.OrdinalIgnoreCase) ||
+                      text.StartsWith("native-notify kernel", StringComparison.OrdinalIgnoreCase)
+                        ? LogKind.Muted
+                        : LogKind.Info;
+        Emit("启动器: " + text, kind);
     }
 
     // ───────────────────────── 工具 ─────────────────────────

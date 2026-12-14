@@ -12,6 +12,7 @@
 ### Changed
 - `ServerOptions` 新增 `AliasAddresses`（回环别名监听）与 `ChannelAddressWidth`（频道列表 IPv4 字段 16/32 字节）；`TcpServer` 在别名地址上同时监听。
 - `Resources:StrictContentPins` 可关闭资源固定摘要检查，适配用户本地客户端的 sk.dat 与 Client100Profile.json。
+- `DNF控制台` 改用 `精简版启动器\out\MiniLauncher.dll` 启动 WeGame 客户端：不再启动成品 ClientHost 和单独的 NativeNotifyPatch，由精简版启动器安装 TCLS、回环频道和 native-notify 补丁（v2.3.0）。
 
 ## 2026-11-05
 
