@@ -2,6 +2,8 @@
 
 本目录是 **成品服（DNF100CN 1.20）抓包结果 × 115 功能全集** 的协作编辑表，供多人/多 agent 用 Git 共同维护。
 
+> 多智能体功能总账与分片协作看板在 [Scan/README.md](../../../Scan/README.md)；本目录保存抓包证据/对照表，功能状态以 `Scan/feature-ledger-2026-12-15.csv` 为准。
+
 - `Docs/Protocols/Registry.json`：**已实现路由**的协议登记，由协议实现维护。
 - 本目录：**抓包证据、候选映射与待补决策**，不代表已经实现，也不替代 Registry。写进代码的结论仍按 `AGENTS.md` 归位到 `Docs/Protocol.md` 或对应 `Docs/Protocols/*.md`。
 
