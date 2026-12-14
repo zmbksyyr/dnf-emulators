@@ -11,6 +11,7 @@
 |---|---|
 | `features.csv` | 以 115 功能类文件为单位：分类、建议优先级、115 opcode、100 同号候选、本轮抓包命中情况 |
 | `opcodes.csv` | 以 100 成品服有应答 opcode 为单位：旧应答总表结果、同号 115 候选、本轮抓包结果、人工确认字段 |
+| `115-handlers.csv` | 115 的 `IGameMessageHandler` 清单：处理器类、Category、OpCode、对应的协议功能、源码文件 |
 
 电子表格软件（Excel/WPS）可以直接打开 CSV。文件使用 UTF-8 BOM。
 
@@ -20,7 +21,7 @@
 
 **自动生成列（不要手改）**
 
-`feature`、`category`、`priority_suggestion`、`source_115_file`、`opcodes_115`、`opcode_count_115`、`same_number_100_ops`、`oracle_answer_count`、`captured_candidate_ops`、`captured_reply_ops`、`fixture_level_changed_ops`、`s9a1_status_summary`、`generated_status`
+`feature`、`category`、`priority_suggestion`、`source_115_file`、`opcodes_115`、`opcode_count_115`、`same_number_100_ops`、`oracle_answer_count`、`handler_opcodes_115`、`handler_classes_115`、`handler_same_number_100_ops`、`captured_candidate_ops`、`captured_reply_ops`、`fixture_level_changed_ops`、`s9a1_status_summary`、`generated_status`
 
 **人工编辑列（只改这些）**
 
@@ -37,7 +38,9 @@
 
 **自动生成列（不要手改）**
 
-`op`、`answer_code`、`answer_len`、`answer_sources`、`matched_115`、`capture_variant`、`capture_reply_count`、`capture_direct_reply`、`capture_resp_code`、`capture_resp_len`、`capture_resp_hex_prefix`、`fixture_maxlevel_direct_reply`、`fixture_maxlevel_resp_code`、`fixture_maxlevel_resp_len`、`fixture_level_changed`、`s9a1_status`、`s9a1_implementation`、`s9a1_contract`
+`op`、`answer_code`、`answer_len`、`answer_sources`、`matched_115`、`matched_115_handler`、`capture_variant`、`capture_reply_count`、`capture_direct_reply`、`capture_resp_code`、`capture_resp_len`、`capture_resp_hex_prefix`、`fixture_maxlevel_direct_reply`、`fixture_maxlevel_resp_code`、`fixture_maxlevel_resp_len`、`fixture_level_changed`、`s9a1_status`、`s9a1_implementation`、`s9a1_contract`
+
+`matched_115` 来自 115 协议类里的 `const ushort` 同号匹配，可能混入回包码/错误码；`matched_115_handler` 来自 115 的 `IGameMessageHandler.OpCode`（C2S 处理器），是**优先参考**的候选。功能表的 `handler_opcodes_115` 按处理器类匹配回功能名（同义/词序不同的可能没对上）。
 
 `s9a1_*` 来自 `Docs/Protocols/Registry.json` 的 Game/C2S/class1 路由：有登记填登记状态，没有填 `未登记`。它表示本仓库已实现/已登记的协议，不代表只有这些 opcode。
 
