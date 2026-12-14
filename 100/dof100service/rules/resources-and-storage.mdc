@@ -1,0 +1,14 @@
+---
+description: PVF/配套资源只读约束与 SQLite 存储、离线维护规则；修改资源目录、存储层或 Server/Data 时加载
+globs: Server/src/Serve100.Infrastructure/**/*.cs, Server/Data/**, Docs/Modules/Storage.md, Docs/Modules/Resources.md, Docs/AssetRules.md
+alwaysApply: false
+---
+
+# 资源与存储
+
+- 资源只读，不默认重算现有存档属性。`Script.pvf` 是本地只读输入，默认 `Server/Data/Pvf/Script.pvf`，**禁止** `git add`/`git add -f`。
+- Git 只交付 [resource-manifest.json](../Server/Data/resource-manifest.json) 中 `IncludedInGit=true` 的三项：`channel_info.etc`、`Pvf/sk.dat`、`Pvf/Client100Profile.json`；有意更换时同步更新清单和兼容验证。
+- 不输出解码后的配置内容；不扩展到其他客户端、密钥、玩家库、原始抓包、dump 或本机配置。
+- 物品获取、容器、钱包、奖励、detail、改造：先读 [资产接入约束](../Docs/AssetRules.md)。
+- SQLite 结构升级与共享事务：[Storage](../Docs/Modules/Storage.md)。离线改档/恢复：[离线维护与审计](../Docs/OfflineMaintenance.md)。
+- 副本命中、死亡、掉落、结算：[副本事件约束](../Docs/DungeonEventRules.md)。客户端通知或内存去重不等于持久化事实。

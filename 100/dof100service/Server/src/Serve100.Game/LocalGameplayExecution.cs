@@ -1,0 +1,221 @@
+using System.Collections.Immutable;
+
+namespace Serve100.Game;
+
+public enum LocalGameplayStatus { Initialized, Unchanged, Learned, Slotted, Accepted, Abandoned, Progressed, Completed, Rejected, LeaseLost, PersistenceFailure, ClassChanged, SkillsReset, SkillCommandLocked, SkillStyleSwitched, SkillCommandsSaved }
+public sealed record LocalGameplayOutcome(LocalGameplayStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
+    LocalSkillTrainingPlan? Training=null,ushort QuestId=0,uint Remaining=0,uint ExperienceAward=0,ushort Error=7,string? Reason=null,bool Apply=false) : IModuleOutcome
+{
+    public string Status=>Result.ToString();
+    public LocalQuestAcceptReplay? QuestReplay { get; init; }
+    public LocalDuelTrainingSkills? TrainingSkills {get;init;}
+    public LocalDuelAutoAllocation? AutoAllocation {get;init;}
+    public LocalQuestReply QuestReply { get; init; }=LocalQuestReply.FullProjection;
+    private ImmutableArray<IModuleState> Changes=>Apply && Assets is not null
+        ? TrainingSkills is {} training ? [Account,Assets,training] : QuestReplay is {} replay ? [Account,Assets,replay] : [Account,Assets] : [];
+    public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null&&AutoAllocation is {} automatic?Changes.Add(automatic):Changes;
+}
+public sealed record LocalGameplayInitializeCommand : SessionCommand;
+public sealed record LocalSkillTrainCommand(LocalSkillTrainingRequest Request) : SessionCommand;
+public sealed record LocalSkillResetCommand(byte Tree,byte Action) : SessionCommand;
+public sealed record LocalSkillStyleSwitchCommand(byte Current) : SessionCommand;
+public sealed record LocalSkillSlotCommand(byte Tree,byte Source,byte Destination,int ContextIndex=-1,byte Mode=0) : SessionCommand;
+public sealed record LocalSkillCommandLockCommand(ImmutableArray<byte> Configuration) : SessionCommand;
+public sealed record LocalSkillCommandSaveCommand(ImmutableArray<LocalSkillCommandUpdate> Entries) : SessionCommand;
+
+public static class LocalGameplayInitialization
+{
+    // Explicit one-time local migration policy. Missing fields use level-one grants,
+    // even for an old high-level character; no historical SP/items are awarded.
+    public static LocalGameplayProfile Initialize(byte job,LocalCharacterStats saved,LocalGameplayProfile before,
+        ILocalSkillCatalog skills,ILocalProgressionCatalog progression,DateTimeOffset now)
+    {
+        if(before.Initialized)return before;
+        long Read(string name,long fallback)=>saved.Values.TryGetValue(name,out long value)?value:fallback;
+        uint hpMax=checked((uint)saved.Get("hp_max")),mpMax=checked((uint)saved.Get("mp_max"));
+        var state=new LocalProgressionState(checked((ulong)Read("exp",0)),checked((ushort)Read("sp",progression.SkillPointsAtLevel(1))),
+            checked((ushort)Read("tp",0)),checked((byte)Read("grow_type",0)),checked((ushort)Read("fatigue",156)),
+            checked((ushort)Read("fatigue_limit",156)),Read("fatigue_day",LocalProgressionRules.DayKey(now)),
+            checked((uint)Read("hp",hpMax)),checked((uint)Read("mp",mpMax)));
+        if(state.Hp>hpMax || state.Mp>mpMax || state.GrowType>0x3f || (state.GrowType&15)>5 || state.Fatigue>state.FatigueLimit || state.FatigueDay<0)
+            throw new InvalidDataException("Saved gameplay fields exceed their supported limits");
+        var learned=before.Skills.IsDefaultOrEmpty?skills.Initial(job):before.Skills;
+        LocalSkillsRules.Validate(learned);
+        return before with {Skills=learned,Progression=state,Initialized=true};
+    }
+}
+
+public sealed class LocalGameplayCharacterTemplates(ILocalCharacterTemplates inner,ILocalSkillCatalog skills,
+    ILocalProgressionCatalog progression,Func<DateTimeOffset>? clock=null,ILocalTutorialCatalog? tutorials=null) : ILocalCharacterTemplates
+{
+    // 新角色默认跳过教程：原生客户端在教程副本 7115 回完 1/1499 后不发 1/1873，会卡在加载。
+    // 教程完成本来只改 Completed 和返回点（LocalTutorialRules.Complete），新角色出生点就是返回点 38/0/1677,222，
+    // 所以建角直接写 Completed=true，1/4 首登尾部发 03 01 1E 1F 后正常进城。SERVE100_TUTORIAL_SKIP=0 关闭。
+    private static bool SkipOpening=>Environment.GetEnvironmentVariable("SERVE100_TUTORIAL_SKIP")=="1"; // 默认关：新角色照常进教程
+    public LocalCharacterTemplate? Get(byte job)
+    {
+        var template=inner.Get(job);
+        return template is null?null:template with {Gameplay=LocalGameplayInitialization.Initialize(job,template.Stats,
+            template.Gameplay,skills,progression,(clock??(()=>DateTimeOffset.UtcNow))()) with
+            {Tutorial=tutorials?.Get(job) is {} opening?new(opening.Dungeon.Id,opening.Hash,opening.ReturnPoint,SkipOpening):null}};
+    }
+    public LocalCharacterTemplate? Get(byte job,byte growType)
+    {
+        if(growType>5 || growType!=0 && !skills.SupportsBranch(job,growType))return null;
+        var template=Get(job);
+        // Explicit new-character policy: level one in the selected profession.
+        // Reuse resource grants at that level; do not grant awakening, quest
+        // completion, level15 rewards or alter existing characters.
+        return template is null?null:template with
+        {
+            Gameplay=growType==0?template.Gameplay:LocalSkillsRules.Advance(job,1,template.Gameplay,growType,skills),
+            StarterEquipment=inner.GetStarterEquipment(job,growType)
+        };
+    }
+}
+
+public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatalog skills,ILocalProgressionCatalog progression,
+    ICommandExecutor inner,Func<DateTimeOffset>? clock=null,ILocalQuestCatalog? quests=null,bool delegatedCombat=false) : ICommandExecutor
+{
+    public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+    {
+        if(command is not (LocalGameplayInitializeCommand or LocalSkillTrainCommand or LocalSkillSlotCommand or LocalSkillResetCommand or LocalSkillCommandLockCommand or LocalSkillStyleSwitchCommand or LocalSkillCommandSaveCommand))return await inner.ExecuteAsync(command,context,token);
+        var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
+        var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
+        CommandEffect Reject(LocalGameplayStatus result,string? reason=null,ushort error=7)=>new("LocalSkills",new LocalGameplayOutcome(result,account,assets,Error:error,Reason:reason));
+        if(!LocalEntryRules.Owns(account,context.SessionId))return Reject(LocalGameplayStatus.LeaseLost);
+        if(account.Selected is not {} selected)return Reject(LocalGameplayStatus.Rejected,"No selected character");
+        bool initialize=command is LocalGameplayInitializeCommand;
+        bool commandLocks=command is LocalSkillCommandLockCommand;
+        bool commandSave=command is LocalSkillCommandSaveCommand;
+        bool duel=LocalSkillBuilds.IsDuel(context.Snapshot.Get<LocalChannelState>());
+        var dungeon=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
+        // Duel lobbies deliberately retain Selected, so the general town asset
+        // gate cannot authorize skills here. Keep this exception local to skills.
+        bool duelLobby=CanEditInDuelLobby(account,context.Snapshot.Get<LocalChannelState>(),
+            dungeon,recovery,
+            context.Snapshot.Get<LocalArcadeState>());
+        // Rearranging learned shortcuts does not train/reset skills or move assets.
+        // Keep the dungeon exception local to C28 and the current loaded run.
+        bool canEdit=command is LocalSkillSlotCommand && !duel && dungeon is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready}
+            ? CanMoveSlotsInDungeon(account,dungeon,recovery)
+            : duelLobby||LocalAssetsRules.CanMove(account,dungeon,recovery);
+        if(initialize ? account.Phase is not (LocalEntryPhase.Selected or LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady)
+            : commandLocks||commandSave ? !selected.Gameplay.Initialized || account.Phase is not (LocalEntryPhase.Selected or LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady)
+            : !canEdit)
+            return Reject(LocalGameplayStatus.Rejected,"Gameplay change requires a ready town, an idle duel lobby or a loaded dungeon shortcut move");
+        try
+        {
+            var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
+            var original=selected.Gameplay;
+            bool trainingLobby=delegatedCombat&&quests is not null
+                &&LocalQuestDuelTraining.LobbyReady(account,context.Snapshot.Get<LocalChannelState>(),
+                    context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>())
+                &&context.Snapshot.Get<LocalArcadeState>() is not {Closed:false};
+            LocalDuelAutoAllocation Automatic(LocalAccountSnapshot saved)=>trainingLobby&&command is LocalSkillResetCommand {Action:1} automatic
+                ?LocalDuelAutoAllocation.Arm(saved,quests!,automatic.Tree):LocalDuelAutoAllocation.Empty;
+            if(duel && !initialize && original.DuelSkills is null)return Reject(LocalGameplayStatus.Rejected,"Duel skills are not initialized");
+            var profile=duel && !initialize?LocalSkillBuilds.ForDuel(original):original;
+            LocalSkillTrainingPlan? training=null;LocalGameplayStatus status;LocalSkillMasterExpiry? contractExpiry=null;
+            DateTimeOffset now=(clock??(()=>DateTimeOffset.UtcNow))();
+            if(initialize)
+            {
+                var initializeNow=(clock??(()=>DateTimeOffset.UtcNow))();
+                var initialized=LocalGameplayInitialization.Initialize(selected.Job,selected.Stats,profile,skills,progression,initializeNow);
+                if(quests is not null)initialized=LocalDailyQuestRules.Refresh(initialized,quests,initializeNow);
+                if(duel)initialized=LocalSkillBuilds.InitializeDuel(initialized);
+                if(ReferenceEquals(initialized,profile))return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before,Apply:true){TrainingSkills=LocalDuelTrainingSkills.Empty,AutoAllocation=LocalDuelAutoAllocation.Empty});
+                profile=initialized;status=LocalGameplayStatus.Initialized;
+            }
+            else if(command is LocalSkillCommandLockCommand commandLock)
+            {
+                var updated=LocalSkillCommandLocks.Save(profile,commandLock.Configuration);
+                if(ReferenceEquals(updated,profile))return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before));
+                profile=updated;status=LocalGameplayStatus.SkillCommandLocked;
+            }
+            else if(command is LocalSkillCommandSaveCommand saveCommands)
+            {
+                if(duel)return Reject(LocalGameplayStatus.Rejected,"Ordinary skill commands are unavailable in duel channels",19);
+                var updated=LocalSkillCommands.Save(profile,saveCommands.Entries);
+                if(ReferenceEquals(updated,profile))return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before));
+                profile=updated;status=LocalGameplayStatus.SkillCommandsSaved;
+            }
+            else if(command is LocalSkillStyleSwitchCommand change)
+            {
+                if(duel)return Reject(LocalGameplayStatus.Rejected,"Ordinary skill style switching is unavailable in duel channels",19);
+                profile=LocalSkillStyles.Switch(profile,change.Current);status=LocalGameplayStatus.SkillStyleSwitched;
+            }
+            else if(command is LocalSkillResetCommand reset)
+            {
+                if(reset.Tree>1 || reset.Action>1)return Reject(LocalGameplayStatus.Rejected,"Unsupported reset style or duel mode",19);
+                training=LocalSkillResetRules.Reset(selected.Job,selected.Level,profile,reset.Tree,skills);
+                if(training.Sp==profile.Progression.Sp && training.Tp==profile.Progression.Tp && training.Skills.SequenceEqual(profile.Skills))
+                    return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before,Apply:true){TrainingSkills=LocalDuelTrainingSkills.Empty,AutoAllocation=Automatic(account)});
+                profile=profile with {Skills=training.Skills,Progression=profile.Progression with {Sp=training.Sp,Tp=training.Tp}};
+                status=LocalGameplayStatus.SkillsReset;
+            }
+            else if(command is LocalSkillTrainCommand train)
+            {
+                training=LocalSkillsRules.Train(selected.Job,selected.Level,profile,train.Request,skills,
+                    !duel&&LocalPremiumRules.Remaining(account.Premium,LocalPremiumRules.SkillMaster,now)>0);
+                profile=profile with {Skills=training.Skills,Progression=profile.Progression with {Sp=training.Sp,Tp=training.Tp}};status=LocalGameplayStatus.Learned;
+            }
+            else
+            {
+                var move=(LocalSkillSlotCommand)command;
+                profile=profile with {Skills=LocalSkillsRules.SwapSlots(selected.Job,profile,move.Tree,move.Source,move.Destination,skills,move.ContextIndex,move.Mode)};status=LocalGameplayStatus.Slotted;
+            }
+            if(duel && !initialize)profile=LocalSkillBuilds.SaveDuel(original,profile);
+            var character=selected with {Gameplay=profile};
+            ushort trainingQuest=0;
+            if(trainingLobby&&command is LocalSkillTrainCommand {Request.Mode:1} automaticTrain
+                &&context.Snapshot.Get<LocalDuelAutoAllocation>() is {} pending
+                &&pending.Matches(account,quests!,automaticTrain.Request.Tree))
+            {
+                character=LocalQuestDuelTraining.Advance(character,quests!.Get(pending.QuestId)!,0);
+                trainingQuest=pending.QuestId;
+            }
+            var write=contractExpiry is not null
+                ?await store.PrepareSkillMasterExpiryAsync(account,before,character,contractExpiry,skills,token)
+                :await store.PrepareGameplayChangeAsync(account,before,character,before,token);
+            try{return new("LocalSkills",Prepared:new LocalGameplayPrepared(write,account,before,character,before,
+                (next,items)=>new LocalGameplayOutcome(status,next,items,training,QuestId:trainingQuest,Apply:true)
+                    {TrainingSkills=commandLocks||commandSave?null:LocalDuelTrainingSkills.Empty,AutoAllocation=commandLocks||commandSave?null:Automatic(next)}));}
+            catch{write.Dispose();throw;}
+        }
+        catch(LocalSkillRuleException ex){return Reject(LocalGameplayStatus.Rejected,ex.Message,ex.Code);}
+        catch(LocalEntryLeaseException){return Reject(LocalGameplayStatus.LeaseLost);}
+        catch(LocalEntryPersistenceException ex){return Reject(LocalGameplayStatus.PersistenceFailure,ex.Phase);}
+        catch(InvalidDataException ex){return Reject(LocalGameplayStatus.Rejected,ex.Message);}
+        catch(OverflowException){return Reject(LocalGameplayStatus.Rejected,"Gameplay value exceeds native limits");}
+    }
+    private static bool CanMoveSlotsInDungeon(LocalAccountSnapshot account,LocalDungeonState? dungeon,LocalTownRecovery? recovery)=>
+        account.Selected is {Gameplay.Initialized:true,Gameplay.Progression.Hp:>0}
+        && dungeon is {Death:null,InCinematicLayer:false} && LocalRevivalRules.Active(account,dungeon)
+        && recovery?.Current(account)!=true;
+    private static bool CanEditInDuelLobby(LocalAccountSnapshot account,LocalChannelState? channel,
+        LocalDungeonState? dungeon,LocalTownRecovery? recovery,LocalArcadeState? arcade)=>
+        account is {Phase:LocalEntryPhase.Selected,Selected:{Level:>=50,Gameplay.Initialized:true}}
+        &&channel is {Kind:LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel,Ready:true,Position.Town:10}
+        &&dungeon is not {Phase:not LocalDungeonPhase.Idle}
+        &&recovery?.Current(account)!=true&&arcade is not {Closed:false};
+}
+
+// A complete immutable outcome is read and validated before the session commits.
+internal sealed class LocalGameplayPrepared : IPreparedCommandEffect
+{
+    private readonly IPreparedLocalAssetsWrite _write;
+    private readonly CommandEffect _failure;
+    private int _disposed;
+    public CommandEffect Success {get;}
+    public LocalGameplayPrepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot planned,Func<LocalAccountSnapshot,LocalAssetsSnapshot,LocalGameplayOutcome> outcome)
+    {
+        _write=write;var next=write.ProposedAccount;var items=write.ProposedAssets;
+        LocalPreparedGameplayProof.Validate(write,account,before,character,planned);
+        Success=new("LocalGameplay",outcome(next,items));
+        _failure=new("LocalGameplay",new LocalGameplayOutcome(LocalGameplayStatus.PersistenceFailure,account,before,Reason:"Commit"));
+    }
+    public CommandEffect? Commit(){try{_write.Commit();return null;}catch(LocalEntryPersistenceException){Dispose();return _failure;}}
+    public void Dispose(){if(Interlocked.Exchange(ref _disposed,1)==0)_write.Dispose();}
+}

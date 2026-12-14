@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>NativeNotifyPatch</AssemblyName>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PlatformTarget>x64</PlatformTarget>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- 只能 dotnet NativeNotifyPatch.dll 运行，apphost exe 枚举不到 DNF.exe。 -->
+    <UseAppHost>false</UseAppHost>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- 100cn 包的原生补丁内核：放在 vendor/ 时随工具输出；没有时运行时从 100cn 包目录加载。 -->
+    <None Include="vendor\DNF100CN.Launcher.Kernel.dll" Link="DNF100CN.Launcher.Kernel.dll" CopyToOutputDirectory="PreserveNewest" Condition="Exists('vendor\DNF100CN.Launcher.Kernel.dll')" />
+  </ItemGroup>
+</Project>

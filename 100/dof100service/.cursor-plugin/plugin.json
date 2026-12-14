@@ -1,0 +1,14 @@
+{
+  "name": "dnf100-s9a1",
+  "displayName": "DNF100 S9A1 本地服务端",
+  "version": "0.1.0",
+  "description": "S9A1/Server100 开发约定与常用流程：分层与 owner 规则、协议/资源依据、存储事务、PowerShell 编码，以及编译运行、抓包定位、离线维护等技能。",
+  "author": {
+    "name": "S9A1 maintainers"
+  },
+  "license": "SEE LICENSE_STATUS.md",
+  "keywords": ["dnf100", "server", "dotnet", "protocol", "sqlite"],
+  "category": "Developer Tools",
+  "rules": "./rules",
+  "skills": "./skills"
+}
