@@ -139,8 +139,15 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
             uint cd=ReadUnlimitedNum("cool time",0,int.MaxValue);
             uint? cdGroup=script.Fields.Any(f=>f.Name=="cooltime group")?ReadUnlimitedNum("cooltime group",0):null;
             var (unlimKeepOnRevival,unlimKeepOnReturn)=ParseCooltimeMaintenance(script);
+            // Only the verified automatic roar has a slot-bound effect. Other unlimited items
+            // (including owls) still need the original count projected after use.
+            bool quickSlotRoar=template.TemplateId==490714196&&cd==60000&&cdGroup==14
+                &&script.Section("quick slot auto use item")=="1 1"&&script.Section("appendage group")=="6"
+                &&script.Section("stat change duration")=="60000 `myself`"
+                &&Regex.Replace(script.Section("stat change"),@"\s+"," ")=="`%` 12 `physical attack bonus` `%` 12 `magical attack bonus`";
             return new(template.TemplateId,template.ResourceHash,minLv,maxLv,template.UsableJobs,null,null,cd,cdGroup)
-                {Client110ClientEffect=true,PreserveStack=true,KeepCooldownOnRevival=unlimKeepOnRevival,KeepCooldownOnDungeonReturn=unlimKeepOnReturn};
+                {Client110ClientEffect=true,PreserveStack=true,Client110QuickSlotRoar=quickSlotRoar,
+                    KeepCooldownOnRevival=unlimKeepOnRevival,KeepCooldownOnDungeonReturn=unlimKeepOnReturn};
         }
         bool nativePercent=template.TemplateId is 1085 or 6500 or 6501;
         // Finish-point price belongs to acquisition; the verified native use

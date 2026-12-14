@@ -10,8 +10,38 @@ namespace Serve100.Tests;
 
 internal static partial class LocalPartyDungeonCoordinatorTests
 {
+    private static Task ProtocolIsolation()
+    {
+        var legacy=PartyDungeonWire.Client100;
+        var bridge=PartyDungeonWire.Client110;
+        Check.Bytes([0,4],legacy.SelectFailure());
+        Check.Bytes([0,4,0],bridge.SelectFailure());
+        var enter=new byte[21];
+        BinaryPrimitives.WriteUInt32LittleEndian(enter,100003126);
+        enter[5]=61;
+        Check.True(bridge.Enter(enter) is LocalDungeonEnterCommand {NormalOptions:true,ChallengeStage:61});
+        Check.True(legacy.Enter(enter) is LocalDungeonEnterCommand {NormalOptions:false});
+        foreach(int length in new[]{64,100,118})
+        {
+            var body=new byte[length];
+            body[0]=3;body[1]=4;body[10]=1;
+            var packet=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,45,77,body),
+                TransportKind.Game,PacketDirection.ClientToServer);
+            var valid=length==118?bridge:legacy;
+            var other=length==118?legacy:bridge;
+            Check.True(valid.Move(packet) is LocalDungeonMoveCommand {X:3,Y:4,Layer:true,Sequence:77});
+            Check.Throws<ProtocolException>(()=>other.Move(packet));
+        }
+        return Task.CompletedTask;
+    }
+
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("Party 100 and 110 selectors, entry options and movement lengths stay isolated",ProtocolIsolation);
+        yield return ("Ordinary party rollback never leaks a draft kill or rerolls a frozen settlement",()=>OrdinaryCombat(4,rollback:true));
+        yield return ("Party load two teams share the world but never kills, loot or settlement",()=>MeasureTeams(2,1));
+        yield return ("Party dungeon equal count coordinate drift cannot advance loading",RejectCoordinateDrift);
+        yield return ("Ordinary party simultaneous death and settlement replays keep one shared world",()=>OrdinaryCombat(4,raceReports:true));
         yield return ("110CN Wisdom gate350 party admission preserves personal tickets shared reward plans and replay",()=>WisdomAdmission(LocalWisdomRules.Client110Gate));
         yield return ("Ordinary party combat shares deaths drops and settlement without special dungeon identity",()=>OrdinaryCombat(2));
         yield return ("Ordinary party combat captain disconnect releases loading and survivor keeps card and loot rights",()=>OrdinaryCombat(2,departure:true));
@@ -513,7 +543,8 @@ internal static partial class LocalPartyDungeonCoordinatorTests
 
     internal sealed class Fixture : IAsyncDisposable
     {
-        public LocalPartyWorld World {get;}=new();
+        public LocalPartyWorld World {get;}
+        private readonly bool _ownsWorld;
         public MemoryStore Store {get;}=new();
         public DungeonCatalog Catalog {get;}=new();
         public ManualClock Clock {get;}=new();
@@ -521,11 +552,17 @@ internal static partial class LocalPartyDungeonCoordinatorTests
         public bool PeerReady {get;set;}=true;
         public LocalPartyIdentity Leader=>Players[0].Identity;
         public LocalPartyDungeonCoordinator Coordinator {get;}
-        private Fixture()=>Coordinator=new(World,Store,Store,Store,new Towns(),Catalog,peerReady:_=>PeerReady,timeProvider:Clock);
-        public static async Task<Fixture> Create(int count,int channel=1,Func<MemoryStore,ICommandExecutor,ICommandExecutor>? decorate=null)
+        private Fixture(LocalPartyWorld? world)
         {
-            var fixture=new Fixture();
-            for(int i=1;i<=count;i++)fixture.Players.Add(await Player.Create(i,fixture.Store,channel,
+            _ownsWorld=world is null;
+            World=world??new();
+            Coordinator=new(World,Store,Store,Store,new Towns(),Catalog,peerReady:_=>PeerReady,timeProvider:Clock);
+        }
+        public static async Task<Fixture> Create(int count,int channel=1,Func<MemoryStore,ICommandExecutor,ICommandExecutor>? decorate=null,
+            LocalPartyWorld? world=null,int idOffset=0)
+        {
+            var fixture=new Fixture(world);
+            for(int i=1;i<=count;i++)fixture.Players.Add(await Player.Create(i+idOffset,fixture.Store,channel,
                 decorate is null?null:inner=>decorate(fixture.Store,inner)));
             foreach(var player in fixture.Players.Skip(1))
             {
@@ -538,7 +575,7 @@ internal static partial class LocalPartyDungeonCoordinatorTests
         public async Task<LocalPartyDungeonResult> Enter()
         {var selected=await Select();Check.True(selected.Accepted,selected.Reason??"selector failed");return await Coordinator.ExecuteAsync(Leader,new LocalDungeonEnterCommand(42,true,0));}
         public async Task Load(){foreach(var player in Players)Check.True((await Coordinator.ExecuteAsync(player.Identity,new LocalDungeonLoadedCommand())).Accepted);}
-        public async ValueTask DisposeAsync(){foreach(var player in Players)await player.Session.DisposeAsync();await World.DisposeAsync();}
+        public async ValueTask DisposeAsync(){foreach(var player in Players)await player.Session.DisposeAsync();if(_ownsWorld)await World.DisposeAsync();}
     }
     internal sealed class Player(GameSession session,int channel=1)
     {
