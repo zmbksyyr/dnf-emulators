@@ -1,0 +1,98 @@
+﻿shard,owner,领取状态,功能键,代表文件/类,类别,S9A1,上游,_bteam,移植包,refServer100,精灵之诗,115CN,生产运行时命中,跨版本新增候选,生产独有,已抓成功opcode,当前状态,证据,其他同名文件,检查结果,备注
+shard-01,agent-01,已完成,abaddon,LocalAbaddonModule.cs,Module,是,是,是,是,,,,是,,,,待抓,,S9A1:LocalAbaddon.cs; S9A1:LocalAbaddonPackets.cs; S9A1:LocalDungeonCatalog.Abaddon.cs; S9A1:SqliteStateStore.Abaddon.cs; 上游:LocalAbaddon.cs; 上游:LocalAbaddonPackets.cs; 上游:LocalDungeonCatalog.Abaddon.cs; 上游:SqliteStateStore.Abaddon.cs,静态核对,S9A1实现；C2S op1701计时/1702超时/1703血量报告(class1)，S2C 1723邮件投影+进入时Abaddon投影；无成功样本；需Abaddon副本入口(GM/活动)与UI触发，建议被动抓包/relay；见报告。
+shard-01,agent-01,已完成,avatardisassembly,LocalAvatarDisassemblyModule.cs,Module,是,是,是,是,,,,是,,,,待抓,,S9A1:LocalAvatarDisassembly.cs; S9A1:LocalAvatarDisassemblyCatalog.cs; S9A1:LocalAvatarDisassemblyPackets.cs; 上游:LocalAvatarDisassembly.cs; 上游:LocalAvatarDisassemblyCatalog.cs; 上游:LocalAvatarDisassemblyPackets.cs; _bteam:LocalAvatarDisassembly.cs; _bteam:LocalAvatarDisassemblyCatalog.cs,静态核对,"S9A1实现；C2S op202(Slot,Template)；成功回202 Accepted+N13背包/装扮包，失败202 Rejected；需拥有可分解装扮(Location=1)与配方；无成功样本；建议UI分解或relay构造。"
+shard-01,agent-01,已完成,crystalcontract,LocalCrystalContractModule.cs,Module,是,是,是,是,,,,是,,,,待抓,,S9A1:LocalCrystalContract.cs; S9A1:LocalCrystalContractPackets.cs; S9A1:LocalCrystalContractResources.cs; 上游:LocalCrystalContract.cs; 上游:LocalCrystalContractPackets.cs; 上游:LocalCrystalContractResources.cs; _bteam:LocalCrystalContract.cs; _bteam:LocalCrystalContractPackets.cs,静态核对,"S9A1实现；C2S op527选(Origin,Selection)，成功S2C 527 Accepted，失败527 Rejected+N488公告；需水晶契约/权益与材料；无成功样本；建议UI选择+GM前置。"
+shard-01,agent-01,已完成,equipmentdurability,LocalEquipmentDurabilityModule.cs,Module,是,是,是,是,,,,是,,,,待抓,,S9A1:LocalEquipmentDurability.cs; S9A1:LocalEquipmentDurabilityPackets.cs; 上游:LocalEquipmentDurability.cs; 上游:LocalEquipmentDurabilityPackets.cs; _bteam:LocalEquipmentDurability.cs; _bteam:LocalEquipmentDurabilityPackets.cs; 移植包:LocalEquipmentDurability.cs; 移植包:LocalEquipmentDurabilityPackets.cs,静态核对,S9A1实现；C2S op48(U8 worn slot)，无ACK48，成功以N14核心装备更新体现；需装备耐久可下降场景；无成功样本；建议被动抓包/relay。
+shard-01,agent-01,已完成,inventoryacquisition,LocalInventoryAcquisitionModule.cs,Module,是,是,是,是,,,,是,,,,待抓,,,静态核对,S9A1实现；无独立opcode，包装全部C2S class1路由，在获得物品后补发N14新物品标记；可借22/23/34/95/18等采集流程验证；无成功样本。
+shard-01,agent-01,已完成,playermail,LocalPlayerMailModule.cs,Module,是,是,是,是,,,,是,,,,待抓,,S9A1:LocalPlayerMail.cs; S9A1:LocalPlayerMailPackets.cs; S9A1:SqliteStateStore.PlayerMail.cs; 上游:LocalPlayerMail.cs; 上游:LocalPlayerMailPackets.cs; 上游:SqliteStateStore.PlayerMail.cs; _bteam:LocalPlayerMail.cs; _bteam:LocalPlayerMailPackets.cs,静态核对,S9A1实现；C2S op94/315发送(315多附件数)、324收件人查询；成功94/315回[01]+N13背包，324回RecipientAccepted；需双方角色；无成功样本；建议UI邮件。
+shard-01,agent-01,已完成,sevenbuff,LocalSevenBuffModule.cs,Module,是,是,是,是,,,,是,,,,待抓,,S9A1:LocalSevenBuffPackets.cs; S9A1:LocalSevenBuffService.cs; 上游:LocalSevenBuffPackets.cs; 上游:LocalSevenBuffService.cs; _bteam:LocalSevenBuffPackets.cs; _bteam:LocalSevenBuffService.cs; 移植包:LocalSevenBuffPackets.cs; 移植包:LocalSevenBuffService.cs,静态核对,S9A1实现；C2S op897七buff报告(76B，slot3)，S2C 897 CharacterService状态；与hpmp共用897，HP/MP报告由LocalHpMpModule分流；需服务权益；无成功样本。
+shard-01,agent-01,已完成,videocommunication,LocalVideoCommunicationModule.cs,Module,是,是,是,是,,,,是,,,,待抓,,,静态核对,S9A1实现；C2S op194(旧流程)/467(空体菜单)；仅当进行中远程见面任务(3734←3733/3741←3740，NPC2000/2001)触发；无独立ACK，走任务触发/投影；前置长，建议GM设任务+UI。
+shard-01,agent-01,已完成,channelconnection,ChannelConnectionHandler.cs,Handler,,,,,,,是,未观察,是,,,待抓,,,别名-待合并,目标channel：115CN频道层(7001)连接处理，op11 CONNECT/9 GET_SCRIPT/17 ASK_CHANNEL_INFO_NEW(另有1/5旧op)；S9A1对应LocalEntryModule.Channel(11/9/17)+LocalChannelCatalog/TcpServer；不作为独立新增。
+shard-01,agent-01,已完成,mailbox,GameHandler.Mailbox.cs,Handler,,,,,是,,,未观察,是,,,待抓,,refServer100:CharacterService.Mailbox.cs,别名-待合并,目标mail：ref邮箱处理op96打开/95领取/134状态变更，S2C 97/99；S9A1对应LocalCommerceModule(95/96/134)+LocalMailPackets；opcode 95已有成功样本(prod-scan2-mailclaim，归mail/commerce)，本行未实抓。
+shard-01,agent-01,已完成,onlineevent,OnlineEventService.cs,Service,,,,,是,,,未观察,是,,,待抓,,refServer100:OnlineEventPackets.cs,新增-待归类,跨版本新增候选(S9A1无实现，非别名)：ref独有在线事件，含在线时长(事件2347)与骑士赛(事件2365)；op108目录、1198进度、1232-1235赛事、1285/1286/1287投注/历史、97/99邮件告警；无成功样本；需GM活动开关+活动PVF资源；子功能见new-features。
+shard-01,agent-01,已完成,accountcargogold,LocalAccountCargoGold.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1账号金库金币子逻辑；无独立入口，随账号金库/金币操作(见accountcargo/commerce)验证；候选归并accountcargo。
+shard-01,agent-01,已完成,accountrow,AccountRow.cs,Other,,,,,,是,,未观察,是,,,不适用,,,不适用,精灵之诗账户行/持久化模型，非协议功能。
+shard-01,agent-01,已完成,actorprojection,LocalActorProjection.cs,Other,是,是,是,是,,,,是,,,,不适用,,,不适用,S9A1连接身份/角色投影辅助(LocalActorProjection)，供频道信息与mode0/mode1使用，非独立功能。
+shard-01,agent-01,已完成,auditrepository,AuditRepository.cs,Other,,,,,,,是,未观察,是,,,不适用,,,不适用,115CN审计仓储，持久化基础设施。
+shard-01,agent-01,已完成,avatarcapacity,SqliteSchemaMigrations.AvatarCapacity.cs,Other,是,是,是,是,,,,未观察,,,,不适用,,,不适用,S9A1 SQLite架构迁移(装扮栏容量)，存储基础设施。
+shard-01,agent-01,已完成,awakeningprofile,AwakeningProfiles.cs,Other,,,,,,是,,未观察,是,,,待抓,,,静态核对,精灵之诗觉醒配置数据(职业/分支/阶段/技能上限)；跨版本候选；无独立opcode；候选归skill/觉醒体系。
+shard-01,agent-01,已完成,bladesongdungeon,BladeSongDungeons.cs,Other,,,,,,是,,未观察,是,,,待抓,,,别名-待合并,目标bladesong：精灵之诗刀影之歌专属地下城数据(150活动图+13剧情图)，属bladesong活动功能；S9A1无对应；无独立opcode。
+shard-01,agent-01,已完成,book,LocalEquipmentCraftCatalog.Book.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,别名-待合并,目标itemamplification：S9A1装备增幅书注册表(etc/amplifyitem.etc)，归LocalItemAmplification/equipmentcraft；非独立协议。
+shard-01,agent-01,已完成,captureplaintextdecoder,CapturePlaintextDecoder.cs,Other,,,,,是,,,未观察,是,,,不适用,,,不适用,ref抓包明文解码工具，非功能。
+shard-01,agent-01,已完成,cashcart,LocalCashCart.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1现金购物车逻辑；随商城/结算流程验证；无独立入口。
+shard-01,agent-01,已完成,channelhandoff,ChannelHandoff.cs,Other,,,,,,是,,未观察,是,,,待抓,,,别名-待合并,目标channel：精灵之诗切频道会话交接票据(一次性/30s TTL/op585相关)，属频道层；非独立玩法。
+shard-01,agent-01,已完成,channelinfocipher,ChannelInfoCipher.cs,Other,是,,是,是,,,是,未观察,,,,不适用,,,不适用,频道信息加解密(ChannelInfoCipher)，协议编码基础设施；S9A1/115CN同源。
+shard-01,agent-01,已完成,channelsessionkey,ChannelSessionKey.cs,Other,,,,,,,是,未观察,是,,,不适用,,,不适用,115CN频道会话密钥派生，加密基础设施。
+shard-01,agent-01,已完成,characterwritetransaction,CharacterWriteTransaction.cs,Other,,,,,是,,,未观察,是,,,不适用,,,不适用,ref角色写事务封装，持久化基础设施。
+shard-01,agent-01,已完成,clientsourcepackage,ClientSourcePackage.cs,Other,是,是,是,是,,,,未观察,,,,不适用,,,不适用,S9A1启动器源包校验，启动工具链。
+shard-01,agent-01,已完成,commercerequest,CommerceRequests.cs,Other,,,,,是,,,未观察,是,,,待抓,,,别名-待合并,目标commerce：ref商城/交易请求解析器(CommerceRequests)，属commerce协议解析。
+shard-01,agent-01,已完成,contractregistry,LocalContractRegistry.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1契约注册/授予逻辑(LocalContractRegistry)；随活动/契约协议验证，无独立入口。
+shard-01,agent-01,已完成,cosmofiendwarrun,CosmoFiendWarRun.cs,Other,,,,,,是,,未观察,是,,,待抓,,,新增-待归类,跨版本新增候选(S9A1无实现，非别名)：精灵之诗超时空漩涡/之战(kind12)团本数据与流程(入场门票10306760、60分钟限时)；无成功样本；团本协议见精灵op667等。
+shard-01,agent-01,已完成,dfocustom16cipher,DfoCustom16Cipher.cs,Other,是,,是,是,,,是,未观察,,,,不适用,,,不适用,S9A1/115CN DfoCustom16加解密，编码基础设施。
+shard-01,agent-01,已完成,disassemblyrecipe,LocalDisassemblyRecipe.cs,Other,是,是,是,是,,,,是,,,,待抓,,,别名-待合并,目标avatardisassembly：S9A1装扮分解配方/资源(LocalDisassemblyRecipe)，归avatardisassembly。
+shard-01,agent-01,已完成,dueltrainingskill,LocalDuelTrainingSkills.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1决斗训练技能逻辑，随决斗/训练流程(dueltrainingmanual/duelentry)验证；无独立入口。
+shard-01,agent-01,已完成,dungeondiagnostic,DungeonDiagnostics.cs,Other,,,,,是,,,未观察,是,,,不适用,,,不适用,ref副本诊断输出，非功能。
+shard-01,agent-01,已完成,dungeonfirsthunt,LocalDungeonFirstHunt.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1副本首杀逻辑；随副本结算/击杀流程验证。
+shard-01,agent-01,已完成,dungeonspecialrewardcredit,LocalDungeonSpecialRewardCredits.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1副本特殊奖励额度/记账子逻辑，归dungeonspecialreward。
+shard-01,agent-01,已完成,dungeonspecialrewardnativesource,LocalDungeonSpecialRewardNativeSource.cs,Other,是,是,是,是,,,,是,,,,待抓,,,静态核对,S9A1副本特殊奖励原生来源解析，归dungeonspecialreward。
+shard-01,agent-01,已完成,equipmentmetadata,EquipmentMetadata.cs,Other,,,,,,是,,未观察,是,,,待抓,,,静态核对,精灵之诗装备元数据(名称/等级/封印等)资源数据；随装备/封印流程；非独立协议。
+shard-01,agent-01,已完成,equipmentslotrule,LocalEquipmentSlotRules.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1装备槽位规则；随装备穿戴/移动(op19/48)验证。
+shard-01,agent-01,已完成,experiencestatecn115,ExperienceStateCn115.cs,Other,,,,,,,是,未观察,是,,,待抓,,,静态核对,115CN官方NOTI37经验/等级状态包(96B)；S9A1无同名包；跨版本协议形态，候选归progression/experience；无成功样本。
+shard-01,agent-01,已完成,fateexecutor,LocalFateExecutor.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1命运/命运卡执行器，归fate模块流程。
+shard-01,agent-01,已完成,frostgate,LocalDungeonCatalog.FrostGate.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1副本目录-冰霜之门数据，随副本入口选择验证。
+shard-01,agent-01,已完成,gameerror,GameErrors.cs,Other,,,,,,,是,未观察,是,,,不适用,,,不适用,115CN协议错误码定义表，基础设施。
+shard-01,agent-01,已完成,gmapi,GmApi.cs,Other,,,,,,,是,未观察,是,,,不适用,,,不适用,115CN GM Web API，GM工具链；本轮不操作GM。
+shard-01,agent-01,已完成,gmcera,LocalGmCera.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 GM发放Cera逻辑；仅GM控制台触发，无客户端opcode；本轮不操作GM，不单独抓包。
+shard-01,agent-01,已完成,goldenreplay,GoldenReplay.cs,Other,是,,是,,,,,未观察,,,,不适用,,,不适用,S9A1抓包回放/测试夹具，非功能。
+shard-01,agent-01,已完成,instancepath,InstancePaths.cs,Other,,,,,是,,,未观察,是,,,不适用,,,不适用,ref实例路径解析，基础设施。
+shard-01,agent-01,已完成,itemquickslot,LocalItemQuickSlots.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,S9A1:SqliteSchemaMigrations.ItemQuickSlots.cs; 上游:SqliteSchemaMigrations.ItemQuickSlots.cs; _bteam:SqliteSchemaMigrations.ItemQuickSlots.cs; 移植包:SqliteSchemaMigrations.ItemQuickSlots.cs,静态核对,S9A1物品快捷栏逻辑；随快捷栏保存/使用验证；另有同名迁移文件SqliteSchemaMigrations.ItemQuickSlots。
+shard-01,agent-01,已完成,legacyencoding,LegacyEncoding.cs,Other,,,,,,,是,未观察,是,,,不适用,,,不适用,115CN文本编码(GBK等)，编码基础设施。
+shard-01,agent-01,已完成,monsterobjecttype,LocalMonsterObjectTypes.cs,Other,是,是,是,是,,,,是,,,,待抓,,,静态核对,S9A1怪物对象类型资源解析，随副本怪物/战斗验证。
+shard-01,agent-01,已完成,nativecompanionevidence,NativeCompanionEvidence.cs,Other,,,,,是,,,未观察,是,,,不适用,,,不适用,ref支援佣兵原生投影证据读取(NativeCompanionEvidence)，companion基础设施；本轮不适用。
+shard-01,agent-01,已完成,nativefinishedtemplate,NativeFinishedTemplates.cs,Other,是,,是,是,,,,未观察,,,,不适用,,,不适用,S9A1原生固定回包模板表(NativeFinishedTemplates)，协议基础设施。
+shard-01,agent-01,已完成,oculusclear,LocalOculusClear.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1奥库斯(oculu)通关逻辑，归oculu模块；随oculus副本通关流程验证。
+shard-01,agent-01,已完成,oculuslobbyrule,LocalOculusLobbyRules.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1奥库斯大堂规则，归oculu。
+shard-01,agent-01,已完成,outbox,LocalGmOperatorService.Outbox.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,别名-待合并,目标gmmailoutbox：S9A1 GM操作服务邮件发件箱(LocalGmOperatorService.Outbox/LocalGmMailOutbox)，归GM邮件。
+shard-01,agent-01,已完成,ozmaentry,CharStore.OzmaEntry.cs,Other,,,,,,是,,未观察,是,,,待抓,,,别名-待合并,目标ozmaraid：精灵之诗Ozma团本入场消耗(CharStore.OzmaEntry)，属Ozma团本；S9A1无对应团本。
+shard-01,agent-01,已完成,petbead,PetBeads.cs,Other,,,,,,是,,未观察,是,,,待抓,,,新增-待归类,跨版本新增候选(S9A1无实现，非别名)：精灵之诗宠物宝珠(PetBeads)规则(卡牌/最低等级/目标/材料)；S9A1仅装备附魔珠；无独立opcode确认。
+shard-01,agent-01,已完成,pillar,LocalWisdom.Pillar.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1智慧之柱(LocalWisdom.Pillar)逻辑，归wisdom模块。
+shard-01,agent-01,已完成,preyraid,GameServer.PreyRaid.cs,Other,,,,,,是,,未观察,是,,,待抓,,,新增-待归类,跨版本新增候选(S9A1无实现，非别名)：精灵之诗普雷·伊希斯团本(kind9)协议/流程；团本共用op667/668/669/670/662/663等；12人3队2阶段；无成功样本。
+shard-01,agent-01,已完成,pvfarchiveformat,PvfArchiveFormat.cs,Other,,,,,,,是,未观察,是,,,不适用,,,不适用,115CN PVF归档格式解析，资源基础设施。
+shard-01,agent-01,已完成,pvfdeletioncalendar,LocalPvfDeletionCalendar.cs,Other,是,是,是,是,,,,是,,,,待抓,,,静态核对,S9A1 PVF删除日历/过期数据，归资源/过期流程。
+shard-01,agent-01,已完成,pvfdocument,PvfDocuments.cs,Other,,,,,,,是,未观察,是,,,不适用,,,不适用,115CN PVF文档解析，资源基础设施。
+shard-01,agent-01,已完成,pvfpreparationcache,PvfPreparationCache.cs,Other,是,是,是,是,,,,未观察,,,,不适用,,,不适用,S9A1 PVF资源准备缓存，资源基础设施。
+shard-01,agent-01,已完成,pvfrandomgiftpool,LocalPvfRandomGiftPools.cs,Other,是,是,是,是,,,,是,,,,待抓,,,静态核对,S9A1 PVF随机礼包池目录，归giftbox/随机礼包流程。
+shard-01,agent-01,已完成,pvfsection,PvfSection.cs,Other,,,,,,,是,未观察,是,,,不适用,,,不适用,115CN PVF段解析，资源基础设施。
+shard-01,agent-01,已完成,questcinematic,LocalQuestCinematic.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1任务过场动画逻辑，随任务/副本过场验证。
+shard-01,agent-01,已完成,questexperiencetable,QuestExperienceTable.cs,Other,,,,,是,,,未观察,是,,,待抓,,,静态核对,ref任务经验表，归quest/progression经验计算。
+shard-01,agent-01,已完成,questtownhandinparent,LocalQuestTownHandInParent.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1城镇交付父任务逻辑，归quest模块。
+shard-01,agent-01,已完成,rawcaptureexport,RawCaptureExport.cs,Other,,,,,是,,,未观察,是,,,不适用,,,不适用,ref原始抓包导出工具，非功能。
+shard-01,agent-01,已完成,request,Requests.cs,Other,是,是,是,是,,,,未观察,,,,不适用,,,不适用,S9A1 Protocol/Requests请求解析基础设施。
+shard-01,agent-01,已完成,rosterbuilder,RosterBuilder.cs,Other,,,,,,,是,未观察,是,,,待抓,,,别名-待合并,目标characterrostercn115：115CN S2C 2角色列表拼装(RosterBuilder消费CharacterRosterCn115)；S9A1对应LocalEntryModule.Roster。
+shard-01,agent-01,已完成,rule,LocalQuestTickets.Rules.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1任务券规则(LocalQuestTickets.Rules)，归questticket。
+shard-01,agent-01,已完成,serverruntime,ServerRuntime.cs,Other,,,,,是,,,未观察,是,,,不适用,,,不适用,ref运行时组装/依赖注入，基础设施。
+shard-01,agent-01,已完成,sharedmaterial,LocalSharedMaterials.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,S9A1:SqliteSchemaMigrations.SharedMaterials.cs; 上游:SqliteSchemaMigrations.SharedMaterials.cs; _bteam:SqliteSchemaMigrations.SharedMaterials.cs; 移植包:SqliteSchemaMigrations.SharedMaterials.cs,静态核对,S9A1共享材料(LocalSharedMaterials)逻辑，随材料/账号共享流程验证；另有同名迁移文件。
+shard-01,agent-01,已完成,siroccodungeon,SiroccoDungeons.cs,Other,,,,,,是,,未观察,是,,,待抓,,,别名-待合并,目标siroccoraid：精灵之诗希洛克团本引导/小队模式数据(SiroccoDungeons)，属siroccoraid(kind10)；S9A1无对应。
+shard-01,agent-01,已完成,skillreset,CharStore.SkillReset.cs,Other,,,,,,是,,未观察,是,,,待抓,,,别名-待合并,目标skill：精灵之诗技能重置(CharStore.SkillReset)；S9A1对应LocalSkillsModule op483重置与LocalSkillResetRules。
+shard-01,agent-01,已完成,sqliteoption,SqliteOptions.cs,Other,,,,,,,是,未观察,是,,,不适用,,,不适用,115CN SQLite选项，持久化基础设施。
+shard-01,agent-01,已完成,sqliteschemamigration,SqliteSchemaMigrations.cs,Other,是,是,是,是,,,,未观察,,,,不适用,,,不适用,S9A1 SQLite架构迁移，存储基础设施。
+shard-01,agent-01,已完成,systemmail,CharacterService.SystemMail.cs,Other,,,,,是,,,未观察,是,,,待抓,,,别名-待合并,目标mail：ref系统邮件投递(CharacterService.SystemMail，领取仍走95/96/134)；S9A1由LocalMailPackets+LocalGmOperatorService.Mail/LocalGmMail承载。
+shard-01,agent-01,已完成,tournamentexit,LocalTournamentExit.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1锦标赛退出逻辑，归tournament/duel流程。
+shard-01,agent-01,已完成,townslayerstatscn115,TownSlayerStatsCn115.cs,Other,,,,,,,是,未观察,是,,,待抓,,,静态核对,115CN S2C 2进城mode1角色状态包(属性/装备/技能页)；S9A1对应LocalEntry/actor projection mode1；跨版本协议形态，候选归entry/actorprojection。
+shard-01,agent-01,已完成,verificationtail,VerificationTail.cs,Other,是,是,是,是,,,,未观察,,,,不适用,,,不适用,S9A1协议校验尾/完整性，协议基础设施。
+shard-01,agent-01,已完成,xtealittleendiancipher,XteaLittleEndianCipher.cs,Other,是,,是,是,,,是,未观察,,,,不适用,,,不适用,S9A1/115CN Xtea加解密，编码基础设施。
+shard-01,agent-01,已完成,accountcargoupgrade,LocalAccountCargoUpgradeCatalog.cs,Catalog,是,是,是,是,,,,是,,,,待抓,,S9A1:LocalAccountCargoUpgrade.cs; 上游:LocalAccountCargoUpgrade.cs; _bteam:LocalAccountCargoUpgrade.cs; 移植包:LocalAccountCargoUpgrade.cs,静态核对,S9A1账号金库扩容目录(LocalAccountCargoUpgradeCatalog)，随金库扩容协议/UI验证。
+shard-01,agent-01,已完成,cashcargo,LocalCashCargoCatalog.cs,Catalog,是,是,是,是,,,,是,,,,待抓,,S9A1:LocalCashCargo.cs; 上游:LocalCashCargo.cs; _bteam:LocalCashCargo.cs; 移植包:LocalCashCargo.cs,静态核对,S9A1现金金库目录，随商城/金库流程。
+shard-01,agent-01,已完成,equipmenteligibility,EquipmentEligibilityCatalog.cs,Catalog,,,,,是,,,未观察,是,,,待抓,,,静态核对,ref装备资格目录(EquipmentEligibilityCatalog)，归装备穿戴/活动限制；S9A1无同名实现；无独立opcode。
+shard-01,agent-01,已完成,farmingbossdrop,LocalFarmingBossDropCatalog.cs,Catalog,是,是,是,是,,,,是,,,,待抓,,,静态核对,S9A1搬砖/Boss掉落目录，随副本掉落验证。
+shard-01,agent-01,已完成,mainlinedungeon,LocalMainlineDungeonCatalog.cs,Catalog,是,是,是,是,,,,是,,,,待抓,,,静态核对,S9A1主线副本目录，随副本入口/主线流程验证。
+shard-01,agent-01,已完成,pvfavatarabilitychange,LocalPvfAvatarAbilityChangeCatalog.cs,Catalog,是,是,是,是,,,,是,,,,待抓,,,静态核对,S9A1装扮能力变更(PVF)目录，归装扮能力变更流程。
+shard-01,agent-01,已完成,pvfcashgold,LocalPvfCashGoldCatalog.cs,Catalog,是,是,是,是,,,,是,,,,待抓,,,静态核对,S9A1现金金币兑换(PVF)目录，归商城/金币流程。
+shard-01,agent-01,已完成,pvfcontainercoupon,LocalPvfContainerCouponCatalog.cs,Catalog,是,是,是,是,,,,是,,,,待抓,,,静态核对,S9A1容器券目录，归容器/礼包流程。
+shard-01,agent-01,已完成,resource,ResourceCatalog.cs,Catalog,,,,,是,,,未观察,是,,,不适用,,,不适用,ref资源目录(ResourceCatalog)解析基础设施；S9A1对应资源提供器。
+shard-01,agent-01,已完成,skillstyle,LocalSkillStyleCatalog.cs,Catalog,是,是,是,是,,,,是,,,,待抓,,S9A1:LocalSkillStylePackets.cs; S9A1:LocalSkillStyles.cs; 上游:LocalSkillStylePackets.cs; 上游:LocalSkillStyles.cs; _bteam:LocalSkillStylePackets.cs; _bteam:LocalSkillStyles.cs; 移植包:LocalSkillStylePackets.cs; 移植包:LocalSkillStyles.cs,静态核对,S9A1技能风格目录/切换，归skill，随op260技能风格切换验证。
+shard-01,agent-01,已完成,duelentry,LocalDuelEntryPackets.cs,Packet,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1决斗入口包(LocalDuelEntryPackets/ChannelInfoOpcode等)，随决斗入口流程验证。
+shard-01,agent-01,已完成,mail,LocalMailPackets.cs,Packet,是,是,是,是,,,,是,,,,待抓,,S9A1:LocalGmOperatorService.Mail.cs; 上游:LocalGmOperatorService.Mail.cs; _bteam:LocalGmOperatorService.Mail.cs; 移植包:LocalGmOperatorService.Mail.cs,静态核对,S9A1邮箱读取/领取/状态/告警包(LocalMailPackets)；C2S 95/96/134由LocalCommerceModule处理，S2C 97/99；opcode 95已有成功样本(prod-scan2-mailclaim，归mail/commerce)；本行未独立抓包。
+shard-01,agent-01,已完成,playerrevival,PlayerRevivalPackets.cs,Packet,,,,,是,,,未观察,是,,,待抓,,,别名-待合并,目标revival：ref玩家复活包(NOTI32状态/ACK41复活币)；S9A1对应LocalRevivalModule(op40/41/42/132，另有32/35等)。
+shard-01,agent-01,已完成,classticket,LocalClassTicketResources.cs,Resource,是,是,是,是,,,,是,,,,待抓,,S9A1:LocalClassTicket.cs; 上游:LocalClassTicket.cs; _bteam:LocalClassTicket.cs; 移植包:LocalClassTicket.cs,静态核对,S9A1转职券资源(LocalClassTicketResources)，归classchange/ticket流程。
+shard-01,agent-01,已完成,mainlinehiddennpcrange,MainlineHiddenNpcRangeResources.cs,Resource,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1主线隐藏NPC范围资源，归quest/npc可见性。
