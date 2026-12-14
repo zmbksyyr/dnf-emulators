@@ -282,7 +282,8 @@ public static class LocalEntryPackets
     // Fixed fae InitialTown and independent pcap packets234/452 have this
     // body; native033DE190 reads two U8 fields. Their precise semantics and
     // any visual loading-barrier implication remain PENDING.
-    public static byte[] TownScene()=>[0,0];
+    // 成品服 0/120 为 8 字节全零；旧实现只发 2 字节，客户端读场景参数时取不到完整值。
+    public static byte[] TownScene()=>Native.NativeGameCodec.Enabled?new byte[8]:[0,0];
     // Fixed fae InitialTown sends this before actor Mode0. The matching
     // launcher remaps 376 to native 362, whose three-U8 reader initializes
     // the scene container index subsequently read by the Mode0 consumer.
@@ -506,10 +507,25 @@ public static class LocalEntryPackets
         if(skin is not null)writer.Raw(LocalEquipmentPackets.ActorCreature(skin,33));
         writer.U32(0);
     }
+    // 成品服 0/22 为 16 字节：U16 角色、U16 x、U16 y，其余 10 字节为 0。
+    // 旧实现 9 字节（尾部写 direction 与常量100），客户端按 16 字节读会越过包尾，
+    // 结果落回默认房间（赛利亚房间）并在选区后断开。
     public static byte[] Position(LocalCharacterView character)
-    {Validate(character);return new PacketWriter(9).U16(character.Id).U16(character.X).U16(character.Y).U8(character.Direction).U16(100).Bytes();}
+    {
+        Validate(character);
+        if(Native.NativeGameCodec.Enabled)
+            return new PacketWriter(16).U16(character.Id).U16(character.X).U16(character.Y).Raw(new byte[10]).Bytes();
+        return new PacketWriter(9).U16(character.Id).U16(character.X).U16(character.Y).U8(character.Direction).U16(100).Bytes();
+    }
+    // 成品服 0/23 为 16 字节：U16 角色、U32 town、U8 area、U16 x、U16 y、U8 0、U32 1。
     public static byte[] Area(LocalCharacterView character)
-    {Validate(character);return new PacketWriter(13).U16(character.Id).U32(character.Town).U8(character.Area).U16(character.X).U16(character.Y).U8(character.Direction).U8(character.AreaState).Bytes();}
+    {
+        Validate(character);
+        if(Native.NativeGameCodec.Enabled)
+            return new PacketWriter(16).U16(character.Id).U32(character.Town).U8(character.Area)
+                .U16(character.X).U16(character.Y).U8(0).U32(1).Bytes();
+        return new PacketWriter(13).U16(character.Id).U32(character.Town).U8(character.Area).U16(character.X).U16(character.Y).U8(character.Direction).U8(character.AreaState).Bytes();
+    }
     public static byte[] Town(LocalCharacterView character)
     {
         Validate(character);
