@@ -14,7 +14,7 @@
 - `start-dnf.bat` 改为复用 `service100\ClientRuntime` 的 ClientHost 启动 37.9.13 客户端（GBK + CRLF）。
 - `Resources:StrictContentPins` 可关闭资源固定摘要检查，适配用户本地客户端的 sk.dat 与 Client100Profile.json。
 - `DNF控制台` 改用 `精简版启动器\out\MiniLauncher.dll` 启动 WeGame 客户端：不再启动成品 ClientHost 和单独的 NativeNotifyPatch，由精简版启动器安装 TCLS、回环频道和 native-notify 补丁（v2.3.0）。
-- `精简版启动器` 内置 native-notify 补丁（11 个块 + 39 处代码改写），不再加载成品 `DNF100CN.Launcher.Kernel.dll`；移除不再使用的 `ClientTools/NativeNotifyPatch` 工具。
+- `精简版启动器` 内置 native-notify 补丁（11 个块 + 39 处代码改写），不再加载成品 `DNF100CN.Launcher.Kernel.dll`；移除不再使用的 `ClientTools/NativeNotifyPatch` 工具；`DNF控制台` 版本升到 v2.4.0。
 
 ## 2026-11-05
 
