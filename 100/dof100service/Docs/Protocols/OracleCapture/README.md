@@ -20,7 +20,7 @@
 
 **自动生成列（不要手改）**
 
-`feature`、`category`、`priority_suggestion`、`source_115_file`、`opcodes_115`、`opcode_count_115`、`same_number_100_ops`、`oracle_answer_count`、`captured_candidate_ops`、`captured_reply_ops`、`generated_status`
+`feature`、`category`、`priority_suggestion`、`source_115_file`、`opcodes_115`、`opcode_count_115`、`same_number_100_ops`、`oracle_answer_count`、`captured_candidate_ops`、`captured_reply_ops`、`s9a1_status_summary`、`generated_status`
 
 **人工编辑列（只改这些）**
 
@@ -37,7 +37,9 @@
 
 **自动生成列（不要手改）**
 
-`op`、`answer_code`、`answer_len`、`answer_sources`、`matched_115`、`capture_variant`、`capture_reply_count`、`capture_direct_reply`、`capture_resp_code`、`capture_resp_len`、`capture_resp_hex_prefix`
+`op`、`answer_code`、`answer_len`、`answer_sources`、`matched_115`、`capture_variant`、`capture_reply_count`、`capture_direct_reply`、`capture_resp_code`、`capture_resp_len`、`capture_resp_hex_prefix`、`s9a1_status`、`s9a1_implementation`、`s9a1_contract`
+
+`s9a1_*` 来自 `Docs/Protocols/Registry.json` 的 Game/C2S/class1 路由：有登记填登记状态，没有填 `未登记`。它表示本仓库已实现/已登记的协议，不代表只有这些 opcode。
 
 **人工编辑列（只改这些）**
 
