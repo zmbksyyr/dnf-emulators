@@ -103,10 +103,14 @@ public static class BladeSongRestrictions
     public static bool CanAcceptQuest(CharRow row, uint questId, bool eventEnded = false)
     {
         if (row == null) return false;
-        var info = Parse(row);
+        return CanAcceptQuest(Parse(row), row.Level, questId, eventEnded);
+    }
+
+    internal static bool CanAcceptQuest(Info info, int level, uint questId, bool eventEnded = false)
+    {
         if (IsBladeQuest(questId) && !info.IsBlade) return false;
         if (IsUnmappedBladeQuest(questId)) return false;
-        if (IsRestricted(row, eventEnded) && !AcceptableSet.Contains(questId)) return false;
+        if (level < 100 && !eventEnded && info.IsBlade && !info.Converted && !AcceptableSet.Contains(questId)) return false;
         return true;
     }
 

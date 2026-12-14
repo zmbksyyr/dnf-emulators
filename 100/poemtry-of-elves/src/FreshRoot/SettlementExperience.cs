@@ -13,12 +13,15 @@ public sealed class SettlementExperience
     public uint SuperChampion => byType[2];
     public uint Boss => byType[3];
     public uint Named => byType[4];
+    private readonly System.Collections.Generic.SortedSet<uint> namedActors = new();
+    public System.Collections.Generic.IReadOnlyCollection<uint> NamedActors => namedActors;
     public uint Total { get; private set; }
 
     public void Reset()
     {
         Array.Clear(byType);
         Total = 0;
+        namedActors.Clear();
     }
 
     // Script.pvf monster list, only .mob entries with [is named monster] 1.
@@ -42,14 +45,15 @@ public sealed class SettlementExperience
         50062 or 50063 or 50073 or 50074 or 50075 or 50076 or 50077 or
         50078 or 50079 or 50080 or 50081 or 50082 or 50083 or 50084 or
         50085 or 50087 or 50088 or 50089 or 50090 or 50091 or 50093 or 50095 or
-        56137 or 56139 or 58502 or 58503 or 59761;
+        56137 or 56139 or 58502 or 58503 or 59761 or 59762;
 
-    public void Record(byte kind, uint amount, uint monsterCode = 0)
+    public void Record(byte kind, uint amount, uint monsterCode = 0, uint actorId = 0)
     {
         // Only override normal placements. Keep explicit ranks, combat and drops unchanged.
         if (kind >= 4) kind = 0;
         else if (kind == 0 && (NamedMonsters.Contains(monsterCode) || IsLegacyNamed(monsterCode)))
             kind = 4;
+        if (kind == 4 && actorId != 0) namedActors.Add(actorId);
         byType[kind] = (uint)Math.Min(uint.MaxValue, (ulong)byType[kind] + amount);
         Total = (uint)Math.Min(uint.MaxValue, (ulong)Total + amount);
     }

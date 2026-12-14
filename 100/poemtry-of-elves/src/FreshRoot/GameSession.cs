@@ -88,6 +88,7 @@ public sealed class GameSession
 	// DIAG fix-settle31: UTC time the current dungeon run started (stamped
 	// in op16). op46 uses it for the PLAY_RESULT clear time (elapsed ms).
 	public DateTimeOffset DungeonEnteredAt;
+    public DateTimeOffset? LastCombatWearRun;
 
 	// DIAG fix-exit-avatar2: op2 sent on op42 exit is discarded by the client
 	// mid-transition (fashion stays missing in town). Re-send it on the
@@ -157,6 +158,7 @@ public sealed class GameSession
 	public List<uint> AcceptedQuests = new List<uint>();
 
 	public bool BackpackInitSent;
+    public DateTimeOffset TownEquipmentSyncStarted;
 
     public bool TownAvatarRefreshPending;
 

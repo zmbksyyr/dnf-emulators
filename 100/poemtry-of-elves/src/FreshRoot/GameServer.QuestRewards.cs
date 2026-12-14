@@ -8,23 +8,15 @@ namespace FreshRoot;
 
 public sealed partial class GameServer
 {
-    private async Task AcceptNextEpicAsync(Stream stream, GameSession s, uint finished)
+    private async Task OfferNextEpicAsync(Stream stream, GameSession s, uint finished)
     {
         var row = s.Selected;
         if (row==null || s.Account!=row.AccountId) return;
         uint next = QuestCatalog.NextEpic(row,finished);
         if (next==0 || !BladeSongRestrictions.CanAcceptQuest(row,next,BladeSongEventEnded())) return;
-        var updated = _store.AcceptSuccessor(row,next);
-        if (updated==null)
-        {
-            _log.Write($"DIAG epic-next-conflict char={row.Id} finished={finished} next={next}");
-            return;
-        }
-        ApplyTicketRow(s,updated);
-        // Publish the successor before FINISH_QUEST. The caller sends active
-        // quests after the acknowledgement, including this persisted quest.
-        await SendAsync(stream,s,0,21,Packets.QuestList(updated.Level,QuestCatalog.Available(updated)),"epic-before-finish21");
-        _log.Write($"DIAG epic-auto-accepted char={row.Id} finished={finished} next={next}");
+        // Offer the next quest before the finish acknowledgement. Only C31 accepts it.
+        await SendAsync(stream,s,0,21,Packets.QuestList(row.Level,QuestCatalog.Available(row)),"epic-offer21");
+        _log.Write($"DIAG epic-offer char={row.Id} finished={finished} next={next}");
     }
 
     private async Task<uint> GrantQuestRewardsAsync(Stream stream, GameSession s, uint questId, ushort selection, bool skipItems = false)
@@ -92,16 +84,5 @@ public sealed partial class GameServer
 
         _log.Write($"DIAG quest-reward id={s.Selected.Id} quest={questId} exp={grantedExp} gold={gold} items={items.Count}");
         return grantedExp;
-    }
-}
-
-public sealed partial class CharStore
-{
-    internal CharRow? AcceptSuccessor(CharRow expected,uint next)
-    {
-        var active=GetAcceptedQuests(expected);
-        if(active.Contains(next) || GetCompletedQuests(expected).Contains(next))return null;
-        active.Add(next);
-        return CommitCharacterState(expected,WithAcceptedQuests(expected.StateJson,active));
     }
 }

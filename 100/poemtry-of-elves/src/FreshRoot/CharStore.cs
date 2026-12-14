@@ -634,7 +634,9 @@ public sealed partial class CharStore
 					e.EquipSlot,
 					(int)e.ItemId
 				}).ToArray(),
-			inventory = Array.Empty<int[]>(),
+            // Creation only. Never recreate consumed tickets on login.
+            inventory = new[] { new[] { 65, 490710141, 1 }, new[] { 66, 490710142, 1 } },
+            starter_awaken_tickets = true,
 			avatar_inventory = Array.Empty<int[]>(),
 			inventory_expansion_stage = 0,
 			personal_cargo_expansion_stage = 0,
@@ -1301,7 +1303,7 @@ public sealed partial class CharStore
 
 	// ---- 装备耐久：StateJson 顶层 "durability"，按格子存当前耐久 int；键与 unsealed 同一套 canonical 规则 ----
 	// 背包 = 裸背包槽，穿戴 = 65536 + 穿戴槽。无记录时视作满耐久（PVF [durability] 上限），
-	// 因为 FreshRoot 从不扣耐久，旧装备从未受损；修理就是把当前值写回上限。
+	// 副本损耗写入当前值，修理时恢复上限。
 	// DIAG fix5-repair
 	public static Dictionary<int, int> GetDurability(CharRow? row)
 	{

@@ -11023,13 +11023,13 @@ public static partial class Packets
 		return list.ToArray();
 	}
 
-	public static byte[] AcceptQuestAck(uint questId)
+	public static byte[] AcceptQuestAck(uint questId, CharRow? row = null)
 	{
 		List<byte> list = new List<byte> { 1 };
 		Wire.PutU16(list, (ushort)questId);
-		list.Add(1);
-		PutZ(list, 4);
-		return list.ToArray();
+		Wire.PutU32(list, EpicQuests.IsHunt(questId) ? EpicQuests.HuntProgressBits(row, questId) : 1u);
+        list.Add(0);
+        return list.ToArray();
 	}
 
 	public static byte[] GiveupQuestAck(uint questId)
@@ -11048,7 +11048,7 @@ public static partial class Packets
 		foreach (uint num2 in array2)
 		{
 			Wire.PutU16(list, (ushort)num2);
-			Wire.PutU32(list, row != null && CharStore.WisdomReady(row,num2) ? 0u : row != null && AwakeningDialogue.Handles(num2) ? AwakeningDialogue.Remaining(row,num2) : row != null && NpcQuests.Handles(num2) ? NpcQuests.Remaining(row,num2) : row != null && QuestCollectionDrops.Handles(num2) ? QuestCollectionDrops.Remaining(row,num2) : row != null && EpicQuests.IsHunt(num2) ? EpicQuests.HuntRemaining(row,num2) : row != null && EpicQuests.IsQuestClear(num2) ? (EpicQuests.QuestClearReady(row,num2) ? 0u : 1u) : row != null && ((num2 == 5154 && CharStore.GhostHuntReady(row)) || (num2==SirocoStory.Quest&&CharStore.SirocoStoryReady(row)) || (num2==CharStore.EnlightenmentQuest&&CharStore.EnlightenmentReady(row))) ? 0u : 1u);
+			Wire.PutU32(list, row != null && CharStore.WisdomReady(row,num2) ? 0u : row != null && AwakeningDialogue.Handles(num2) ? AwakeningDialogue.Remaining(row,num2) : row != null && NpcQuests.Handles(num2) ? NpcQuests.Remaining(row,num2) : row != null && QuestCollectionDrops.Handles(num2) ? QuestCollectionDrops.Remaining(row,num2) : row != null && EpicQuests.IsHunt(num2) ? EpicQuests.HuntProgressBits(row,num2) : row != null && EpicQuests.IsQuestClear(num2) ? (EpicQuests.QuestClearReady(row,num2) ? 0u : 1u) : row != null && ((num2 == 5154 && CharStore.GhostHuntReady(row)) || (num2==SirocoStory.Quest&&CharStore.SirocoStoryReady(row)) || (num2==CharStore.EnlightenmentQuest&&CharStore.EnlightenmentReady(row))) ? 0u : 1u);
 		}
 		return list.ToArray();
 	}
@@ -11178,7 +11178,7 @@ public static partial class Packets
 	// DIAG fix5-repair: 耐久注入（153B 行 [11:13] U16，S100 WriteInventoryItem：
 	// Extra["durability"] -> U16@11；byte[10] 是强化等级）。canonicalSlot：
 	// 背包 = 裸背包槽，穿戴 = 65536 + EquipSlot。无记录时写满耐久
-	// （PVF [durability] 上限；FreshRoot 从不扣耐久，旧装备视为未受损）；
+	// （PVF [durability] 上限；旧装备无记录时视为未受损）；
 	// 不可修理（上限 0，如称号/非装备）不写，留 0。
 	private static void ApplyDurability153(byte[] row, int canonicalSlot, long itemId, Dictionary<int, int>? durability, int offset = 11)
 	{
@@ -12580,10 +12580,18 @@ private static readonly Dictionary<uint, int> DungeonBasisLevel = new Dictionary
 		for (int i = 0; i < 8; i++) Wire.PutU32(list, 0u);
 		Wire.PutU32(list, 1u);
 		Wire.PutU32(list, kills?.Champion ?? 0u);
-		Wire.PutU32(list, kills?.SuperChampion ?? 0u);
-		Wire.PutU32(list, kills?.Boss ?? 0u);
-		Wire.PutU32(list, kills?.Named ?? 0u);
-		// First 8 reward groups: group 0 = free rewards (gold placeholder
+        Wire.PutU32(list, kills?.SuperChampion ?? 0u);
+        Wire.PutU32(list, kills?.Boss ?? 0u);
+        // N35 reads a counted map after the four rank values and before cards.
+        // Named rows look up the death actor ID. The marker never grants EXP.
+        var namedActors = kills?.NamedActors.ToArray() ?? Array.Empty<uint>();
+        Wire.PutU32(list, (uint)namedActors.Length);
+        foreach (uint actorId in namedActors)
+        {
+            Wire.PutU32(list, actorId);
+            Wire.PutU32(list, 1u);
+        }
+        // First 8 reward groups: group 0 = free rewards (gold placeholder
 		// + item 1107 x1), groups 1-3,5-7 empty, group 4 = paid (empty).
 		for(int i=0;i<8;i++){
             uint item=partyRewards!=null?partyRewards.GetValueOrDefault(i):i==memberSlot?(equipment==0?DungeonRewards.Card(100):equipment):0;

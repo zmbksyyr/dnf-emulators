@@ -85,6 +85,19 @@ public sealed partial class GameServer
     private async Task<bool> HandleStoryObjectAsync(Stream stream,GameSession s,uint code,byte[] body)
     {
         uint quest=s.SirocoChainQuest;
+        // Gold Cave 3260 ends on a quest dummy, not an enemy death.
+        // Keep it out of Placements: the hunt counts real enemies in earlier rooms.
+        if (quest == 3260 && s.DungeonId == 153 && s.MapId == 70107 && code == 69291)
+        {
+            if (body.Length < 6 || s.Phase != "Dungeon" || s.SettlementStarted ||
+                !CurrentPlayer(s) || s.Selected == null || !s.AcceptedQuests.Contains(quest) ||
+                !CharStore.GetAcceptedQuests(s.Selected).Contains(quest) ||
+                CharStore.GetCompletedQuests(s.Selected).Contains(quest)) return true;
+            uint left = EpicQuests.HuntRemaining(s.Selected, quest);
+            if (left == 0) await TryClearStorySceneAsync(stream, s, quest);
+            _log.Write($"DIAG gold-cave-terminal id={s.Selected.Id} quest={quest} remaining={left} started={s.SettlementStarted}");
+            return true;
+        }
         int limit=StoryQuestObjects.Limit(quest,s.DungeonId,s.MapId,code);
         if(limit==0)return false;
         // A scripted object reports its 32-bit template in op39, without

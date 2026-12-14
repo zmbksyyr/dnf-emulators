@@ -21,7 +21,8 @@
     <EmbeddedResource Include="named-monsters.json" />
     <EmbeddedResource Include="vagabond-lightsabers.json" />
   </ItemGroup>
-<ItemGroup><EmbeddedResource Include="story-selector.json" /></ItemGroup></Project>
+<ItemGroup><EmbeddedResource Include="story-selector.json" /></ItemGroup>  <ItemGroup><EmbeddedResource Include="weapon-job-masks.json.gz" /></ItemGroup>
+</Project>
 
 
 

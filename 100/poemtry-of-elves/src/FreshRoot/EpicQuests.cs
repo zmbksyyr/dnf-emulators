@@ -47,6 +47,8 @@ public static class EpicQuests
         return map;
     });
 
+    public static uint ParentOf(uint id) => SubToParentMap.Value.GetValueOrDefault(id);
+
     public static bool IsSubOfCompletedParent(uint questId, HashSet<uint> completed) =>
         SubToParentMap.Value.TryGetValue(questId, out uint parent) && completed.Contains(parent);
 
@@ -68,7 +70,8 @@ public static class EpicQuests
 
     public static int[]? Range(uint quest) => RangeMap.Value.GetValueOrDefault(quest);
     public static bool IsNpcRange(uint quest) => NpcRangeSet.Value.Contains(quest);
-    public static bool IsSimpleTrigger(uint quest) => SimpleSet.Value.Contains(quest);
+    // Meia dialogue must set the same NPC flag that FinishQuestNpc checks.
+    public static bool IsSimpleTrigger(uint quest) => quest is not (3609 or 3610) && SimpleSet.Value.Contains(quest);
     public static bool IsHunt(uint quest) => HuntMap.Value.ContainsKey(quest);
     public static HuntDef? GetHunt(uint quest) => HuntMap.Value.GetValueOrDefault(quest);
     public static bool IsQuestClear(uint quest) => QuestClearMap.Value.ContainsKey(quest);
@@ -97,6 +100,26 @@ public static class EpicQuests
         }
         catch { }
         return counts;
+    }
+
+    // C31/C33 and N561 carry up to three independent 9-bit remaining counts.
+    // Keep HuntRemaining as the scalar used by server-side completion checks.
+    public static uint HuntProgressBits(CharRow? row, uint quest)
+    {
+        if (!HuntMap.Value.TryGetValue(quest, out var def)) return 1u;
+        if (def.Targets.Length is < 1 or > 3)
+            throw new System.IO.InvalidDataException($"Invalid hunt target count for {quest}");
+        var counts = GetHuntCounts(row, quest);
+        uint bits = 0;
+        for (int i = 0; i < def.Targets.Length; i++)
+        {
+            int required = def.Targets[i].Count;
+            if (required is < 0 or > 511)
+                throw new System.IO.InvalidDataException($"Invalid hunt requirement for {quest}");
+            int killed = i < counts.Length ? Math.Clamp(counts[i], 0, required) : 0;
+            bits |= (uint)(required - killed) << (9 * i);
+        }
+        return bits;
     }
 
     public static uint HuntRemaining(CharRow? row, uint quest)

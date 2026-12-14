@@ -88,10 +88,10 @@ public static class QuestCatalog
         var q=Quests.Value.FirstOrDefault(q=>q.Id==id);
         return q==null || CharacterEligible(row,q);
     }
-    private static bool CharacterEligible(CharRow row,Quest q)
+    private static bool CharacterEligible(CharRow row,Quest q, int? knownGrow = null)
     {
         if(q.Chain==20) return ExpertJobs.Eligible(row,q.Id,q.Previous);
-        int grow=CharStore.GetGrowType(row),branch=grow&15,stage=grow>>4;
+        int grow=knownGrow ?? CharStore.GetGrowType(row),branch=grow&15,stage=grow>>4;
         string job=row.Job>=0&&row.Job<Jobs.Length?"`["+Jobs[row.Job]+"]`":"";
         bool Target(int[] t)=>t.Length==3&&(t[0]<0||t[0]==row.Job)&&(t[1]<0||t[1]==branch)&&(t[2]<0||t[2]==stage);
         return (q.Job==""||q.Job=="`[all]`"||q.Job==job)&&(q.Grow<0||q.Grow==branch)
@@ -105,27 +105,43 @@ public static class QuestCatalog
         if(row!=null)foreach(uint id in EffectiveCompleted(row))if(id>0&&id<30000)bytes[4+id]=1;
         return Wire.ZlibCompress(bytes);
     }
-    public static IReadOnlyList<uint> Available(CharRow row)
+    // Cache by immutable row identity during the offer and finish sequence.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<CharRow,IReadOnlyList<uint>> Offers = new();
+    public static IReadOnlyList<uint> Available(CharRow row) => Offers.GetValue(row, BuildOffers);
+
+    private static IReadOnlyList<uint> BuildOffers(CharRow row)
     {
+        int grow = CharStore.GetGrowType(row);
+        var blade = BladeSongRestrictions.Parse(row);
         var complete=EffectiveCompleted(row).ToHashSet();var accepted=CharStore.GetAcceptedQuests(row).ToHashSet();
         // DIAG blade-song-quests: 限制中的活动角色可接列表只剩 etc [acceptable quest list]；
         // 非活动角色看不到专属任务。活动结束的转换在角色列表阶段已落标记，这里不用再判结束。
-        return Quests.Value.Where(q=>!complete.Contains(q.Id)&&!EpicQuests.IsSubOfCompletedParent(q.Id,complete)&&BladeSongRestrictions.CanAcceptQuest(row,q.Id)&&FactionQuests.Visible(row,q.Id)&&CharacterEligible(row,q)&&(accepted.Contains(q.Id)||
+        return Array.AsReadOnly(Quests.Value.Where(q=>!complete.Contains(q.Id)&&!EpicQuests.IsSubOfCompletedParent(q.Id,complete)&&BladeSongRestrictions.CanAcceptQuest(blade,row.Level,q.Id)&&FactionQuests.Visible(row,q.Id)&&CharacterEligible(row,q,grow)&&(accepted.Contains(q.Id)||
             row.Level>=q.Min&&row.Level<=q.Max&&q.Grade!="`[invisible]`"&&q.Grade!="`[system]`"
             &&(q.Id==8935?true:q.Id==12312?complete.Contains(12311u)||complete.Contains(12323u):q.Id==12392?complete.Contains(12391u)||complete.Contains(12401u):q.Id==12418?complete.Contains(12417u)||complete.Contains(12427u):q.Id==12420?complete.Contains(12419u)||complete.Contains(12428u):q.Previous.All(complete.Contains))&&!q.Excluded.Any(complete.Contains)))
-            .Select(q=>q.Id).Distinct().Order().ToArray();
+            .Select(q=>q.Id).Distinct().Order().ToArray());
     }
-    // Only a direct, available main-story successor can be auto-accepted.
+    // Validate client story requests before persisting them.
+    public static bool CanRequestStory(CharRow row, uint id)
+    {
+        var active = CharStore.GetAcceptedQuests(row);
+        if (active.Contains(id)) return true;
+        uint parent = EpicQuests.ParentOf(id);
+        if (parent != 0 && Quests.Value.Any(q=>q.Id==parent && q.Grade=="`[epic]`"))
+            return active.Contains(parent);
+        return !Quests.Value.Any(q=>q.Id==id && q.Grade=="`[epic]`" && q.Previous.Length>0)
+            || Available(row).Contains(id);
+    }
+
     public static uint NextEpic(CharRow row, uint finished)
     {
         const string epic = "`[epic]`";
         if (!Quests.Value.Any(q=>q.Id==finished && q.Grade==epic) ||
             !CharStore.GetCompletedQuests(row).Contains(finished)) return 0;
-        var active = CharStore.GetAcceptedQuests(row).ToHashSet();
-        if (Quests.Value.Any(q=>q.Grade==epic && active.Contains(q.Id))) return 0;
+        var active = CharStore.GetAcceptedQuests(row);
         var available = Available(row).ToHashSet();
         var next = Quests.Value.Where(q=>q.Grade==epic && q.Previous.Contains(finished)
-            && available.Contains(q.Id) && PastQuests.CanAcceptKnownQuest(row,q.Id))
+            && !active.Contains(q.Id) && available.Contains(q.Id) && PastQuests.CanAcceptKnownQuest(row,q.Id))
             .Select(q=>q.Id).Distinct().Take(2).ToArray();
         return next.Length==1 && !FactionQuests.Handles(next[0]) ? next[0] : 0;
     }
@@ -135,7 +151,8 @@ public static class QuestCatalog
         if (row == null || row.Level >= 100) return 0;
         var complete = EffectiveCompleted(row).ToHashSet();
         var accepted = CharStore.GetAcceptedQuests(row).ToHashSet();
-        bool hasEpicNow = Quests.Value.Any(q => q.Grade == "`[epic]`" && !complete.Contains(q.Id) && CharacterEligible(row, q)
+        int grow = CharStore.GetGrowType(row);
+        bool hasEpicNow = Quests.Value.Any(q => q.Grade == "`[epic]`" && !complete.Contains(q.Id) && CharacterEligible(row, q, grow)
             && (accepted.Contains(q.Id) || (row.Level >= q.Min && row.Level <= q.Max && q.Previous.All(complete.Contains) && !q.Excluded.Any(complete.Contains))));
         if (hasEpicNow) return 0;
         int best = int.MaxValue;
@@ -143,7 +160,7 @@ public static class QuestCatalog
         {
             if (q.Grade != "`[epic]`" || q.Previous.Length == 0 || q.Min <= row.Level || q.Min > 100 || q.Min - row.Level > 5) continue;
             if (complete.Contains(q.Id) || q.Excluded.Any(complete.Contains)) continue;
-            if (!q.Previous.All(complete.Contains) || !CharacterEligible(row, q)) continue;
+            if (!q.Previous.All(complete.Contains) || !CharacterEligible(row, q, grow)) continue;
             if (q.Min < best) best = q.Min;
         }
         return best == int.MaxValue ? 0 : best;

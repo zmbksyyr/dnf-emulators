@@ -35,7 +35,7 @@ public sealed partial class GameServer {
   if(row==null){await SendAsync(stream,s,1,34,Packets.Fail(7),"wisdom-finish-rejected34");return;}
   ApplyTicketRow(s,row);s.AcceptedQuests.Remove(quest);
   uint grantedExp=await GrantQuestRewardsAsync(stream,s,quest,rewardChoice);
-  await AcceptNextEpicAsync(stream,s,quest);
+  await OfferNextEpicAsync(stream,s,quest);
   var latest=s.Selected??row;
   var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)quest);ack.Add(0);Wire.PutU32(ack,grantedExp);ack.AddRange(new byte[3]);
   await SendAsync(stream,s,1,34,ack.ToArray(),"wisdom-finish34");

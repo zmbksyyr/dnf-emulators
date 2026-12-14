@@ -1193,7 +1193,17 @@ public sealed partial class GameServer
 		}
 		else if (IsWorn(srcList) != IsWorn(dstList) && (IsWorn(srcList) ? dstList : srcList) == 0)
 		{
-			outcome = MoveEquipmentItemspace(s, srcList, srcSlot, dstList, num3, num2);
+			// C19 carries the item ids seen by the client. An empty source during
+            // town load cannot authorize swapping in an unseen backpack item.
+            if (srcList == 0 && IsWorn(dstList) &&
+                !EquipmentMoveMatches(s, srcSlot, num, num3, value))
+            {
+                await SendAsync(stream, s, 1, 19, Packets.MoveItemspaceFail(2, srcListOrig, dstListOrig, num), "stale-equipment19");
+                await SendAsync(stream, s, 0, 13, Packets.WornSnapshot13(s.Selected), "stale-equipment13");
+                _log.Write($"DIAG stale-equipment id={s.Selected.Id} bag={srcSlot} worn={num3} src={num} dst={value}");
+                return;
+            }
+            outcome = MoveEquipmentItemspace(s, srcList, srcSlot, dstList, num3, num2);
 		}
 		else
 		{
@@ -1342,7 +1352,22 @@ public sealed partial class GameServer
 		_log.Write($"DIAG op44-use id={s.Selected.Id} slot={slot} item={item.ItemId} remaining={remaining}");
 	}
 
-	private MoveOutcome MoveEquipmentItemspace(GameSession s, byte srcList, ushort srcSlot, byte dstList, ushort dstSlot, uint moveCount)
+	internal static bool EquipmentMoveMatches(GameSession s, ushort bag, uint reportedBag, ushort actor, uint reportedWorn)
+    {
+        var row = s.Selected;
+        if (row == null) return false;
+        if (bag != ushort.MaxValue && CharStore.GetInventory(row).FirstOrDefault(i => i.Slot == bag).ItemId != reportedBag)
+            return false;
+        if (actor == ushort.MaxValue) return reportedBag != 0;
+        var equipped = CharStore.GetEquipment(row).FirstOrDefault(e => CharStore.ActorSlotForEquipSlot(e.EquipSlot) == actor);
+        if (equipped.ItemId != reportedWorn) return false;
+        // The client can request an unsolicited main-hand removal as it
+        // receives appearance data, before the worn inventory has arrived.
+        return !(s.Phase == "Town" && actor == 12 && reportedBag == 0 &&
+                 DateTimeOffset.UtcNow - s.TownEquipmentSyncStarted < TimeSpan.FromSeconds(3));
+    }
+
+    private MoveOutcome MoveEquipmentItemspace(GameSession s, byte srcList, ushort srcSlot, byte dstList, ushort dstSlot, uint moveCount)
 	{
 		CharRow selected = s.Selected;
 		if (moveCount > 1)
@@ -1418,7 +1443,9 @@ public sealed partial class GameServer
 				return MoveFail($"unknown equipment item {item4.Item2} (no PVF worn slot)");
 			}
 			if (CharStore.IsNewDerivationItem(item4.Item2)) _log.Write($"DIAG fix4-wornslot id={selected.Id} item={item4.Item2} slot={num3}");
-			if (wornSlot == CharStore.OffHandSlot ? !CharStore.CanUseOffHand(selected, item4.Item2) : num3 != wornSlot)
+			if (wornSlot == 11 && !CharStore.WeaponMatchesJob(selected.Job, item4.Item2))
+                return MoveFail($"weapon {item4.Item2} unavailable to job {selected.Job}");
+            if (wornSlot == CharStore.OffHandSlot ? !CharStore.CanUseOffHand(selected, item4.Item2) : num3 != wornSlot)
 			{
 				return MoveFail($"item {item4.Item2} does not fit worn slot {wornSlot} (its slot is {num3})");
 			}
@@ -1727,7 +1754,8 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 13, Packets.ItemHead13(), "town-item13-head");
 		await SendAsync(stream, s, 0, 1437, S100LogBytes.Town1437.ToArray(), "town-1437");
 		await SendAsync(stream, s, 0, 13, Packets.ItemContainer13(47u), "town-item13-c47");
-		await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "town-userinfo549");
+		s.TownEquipmentSyncStarted = DateTimeOffset.UtcNow;
+        await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "town-userinfo549");
         await PublishPreviousVillageAsync(stream,s);
 		// Lv.100 gear/weapon backfill (2026-11-30): grant BEFORE reading townInv so op13 includes it.
 		// Lv.100 满级奖励改走邮件（2026-12-03，用户定）：旧的密制防具/武器背包直发
@@ -2306,6 +2334,7 @@ public sealed partial class GameServer
 				}
 			}
             ApplyTicketRow(s,_store.RepairMissingGuideReward(s.Selected));
+            ApplyTicketRow(s,_store.EnsureStarterAwakeningTickets(s.Selected));
 			s.AcceptedQuests = CharStore.GetAcceptedQuests(s.Selected);
             var retained=QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests).ToList();
             if(!retained.SequenceEqual(s.AcceptedQuests)) {
@@ -2764,9 +2793,16 @@ public sealed partial class GameServer
 				break;
 			}
 			bool alreadyAccepted31 = s.AcceptedQuests.Contains(noti);
+            if (!QuestCatalog.CanRequestStory(s.Selected,noti))
+            {
+                _log.Write($"DIAG story-prerequisite-rejected id={s.Selected.Id} quest={noti}");
+                await SendAsync(stream,s,1,31,Packets.Fail(20),"story-prerequisite31");
+                await SendAsync(stream,s,0,21,Packets.QuestList(s.Selected.Level,QuestCatalog.Available(s.Selected)),"story-refresh21");
+                break;
+            }
 			if (!alreadyAccepted31) s.AcceptedQuests.Add(noti);
 			PersistAcceptedQuests(s);
-			await SendAsync(stream, s, 1, 31, Packets.AcceptQuestAck(noti), "ack-accept31");
+			await SendAsync(stream, s, 1, 31, Packets.AcceptQuestAck(noti, s.Selected), "ack-accept31");
 			if (alreadyAccepted31) break;
 			await SendAsync(stream, s, 0, 345, new byte[20], "quest-zero345");
 			_log.Write($"DIAG accept-quest561 id={s.Selected?.Id} quest={noti} active=[{string.Join(",", s.AcceptedQuests)}]");
@@ -2843,7 +2879,7 @@ public sealed partial class GameServer
             if(NpcQuests.Handles(quest)){await HandleQuestNpcAsync(stream,s,quest,body);break;}
 			if (s.Selected == null || !s.AcceptedQuests.Contains(quest) || !(CharStore.WisdomReady(s.Selected,quest) || quest == 5154 && CharStore.GhostHuntReady(s.Selected) || quest==SirocoStory.Quest&&CharStore.SirocoStoryReady(s.Selected) || QuestCollectionDrops.Handles(quest) || EpicQuests.IsHunt(quest) || (EpicQuests.IsQuestClear(quest) && EpicQuests.QuestClearReady(s.Selected,quest))))
 			{ await SendAsync(stream,s,1,33,Packets.Fail(7),"quest-trigger33-unproven"); break; }
-			uint rem33 = QuestCollectionDrops.Handles(quest) ? QuestCollectionDrops.Remaining(s.Selected,quest) : EpicQuests.IsHunt(quest) ? EpicQuests.HuntRemaining(s.Selected,quest) : 0u;
+			uint rem33 = QuestCollectionDrops.Handles(quest) ? QuestCollectionDrops.Remaining(s.Selected,quest) : EpicQuests.IsHunt(quest) ? EpicQuests.HuntProgressBits(s.Selected,quest) : 0u;
 			var response=new List<byte>{1};Wire.PutU16(response,quest);Wire.PutU32(response,rem33);
 			await SendAsync(stream,s,1,33,response.ToArray(),"hunt-quest-trigger33");
 			break;
@@ -2866,7 +2902,7 @@ public sealed partial class GameServer
                 ApplyTicketRow(s,finish.Row);s.AcceptedQuests.Remove(item4);
                 foreach(var change in finish.Updates)await SendAsync(stream,s,0,14,Packets.UpdateItem14(change.Slot,change.Item,change.Count),"collection-consume14");
                 uint colExp=await GrantQuestRewardsAsync(stream,s,item4,rewardChoice);
-                await AcceptNextEpicAsync(stream,s,item4);
+                await OfferNextEpicAsync(stream,s,item4);
                 var ack=new List<byte>{1};Wire.PutU16(ack,item4);ack.Add(0);Wire.PutU32(ack,colExp);ack.AddRange(new byte[3]);
                 await SendAsync(stream,s,1,34,ack.ToArray(),"collection-finish34");
                 if(ExpertJobs.StartType(item4)!=0)
@@ -2881,7 +2917,7 @@ public sealed partial class GameServer
                 if(hrow==null){await SendAsync(stream,s,1,34,Packets.Fail(7),"epic-hunt-finish34-rejected");break;}
                 ApplyTicketRow(s,hrow);s.AcceptedQuests.Remove(item4);
                 uint huntExp=await GrantQuestRewardsAsync(stream,s,item4,rewardChoice);
-                await AcceptNextEpicAsync(stream,s,item4);
+                await OfferNextEpicAsync(stream,s,item4);
                 var ack=new List<byte>{1};Wire.PutU16(ack,item4);ack.Add(0);Wire.PutU32(ack,huntExp);ack.AddRange(new byte[3]);
                 await SendAsync(stream,s,1,34,ack.ToArray(),"epic-hunt-finish34");
                 await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"epic-hunt-finish561");
@@ -2909,7 +2945,7 @@ public sealed partial class GameServer
 					ApplyTicketRow(s, done34.Row);
 				}
 				uint genExp = await GrantQuestRewardsAsync(stream, s, item4, rewardChoice);
-                if(done34.Completed.Contains(item4))await AcceptNextEpicAsync(stream,s,item4);
+                if(done34.Completed.Contains(item4))await OfferNextEpicAsync(stream,s,item4);
 				var completedAck = new List<byte> { 1 }; Wire.PutU16(completedAck, item4);
 				completedAck.Add(0); Wire.PutU32(completedAck, genExp); completedAck.AddRange(new byte[3]);
 				await SendAsync(stream, s, 1, 34, completedAck.ToArray(), item4 == 5154 ? "hunt-finish34" : "ack-finish34");
@@ -3292,7 +3328,12 @@ public sealed partial class GameServer
 			break;
 		}
 		case 40:
-            if(s.Phase=="Dungeon" && !s.SettlementStarted && s.Selected!=null && body.Length==6){s.PlayerDead=true;await PublishPlayerLifeAsync(s);}
+            if(s.Phase=="Dungeon" && !s.SettlementStarted && s.Selected!=null && body.Length==6){
+                bool firstReport = !s.PlayerDead;
+                s.PlayerDead = true;
+                await PublishPlayerLifeAsync(s);
+                if (firstReport) await ApplyEquipmentWearAsync(stream, s, death: true);
+            }
             break;
         case 41:
                         if(s.Phase=="Dungeon"&&s.PlayerDead&&s.Selected!=null&&s.Account==s.Selected.AccountId&&body.Length==2&&System.BitConverter.ToUInt16(body,0)==(ushort)s.Selected.Id){
@@ -3332,6 +3373,9 @@ public sealed partial class GameServer
 				_log.Write($"DIAG monster-death-ignored id={s.Selected?.Id} map={s.MapId} actor={sid}");
 				break;
 			}
+            if (s.LastCombatWearRun != s.DungeonEnteredAt && !Packets.IsExtendedFriend(s.MapId, sid)
+                && (s.DungeonId != 7115 || TryGetRoomMonsterFor(s, (ushort)sid, out _, out _, out _)))
+                await ApplyEquipmentWearAsync(stream, s, death: false);
 			s.Kills++;
 			// PVF quest5154 [hunt monster]: dungeon53, minimum difficulty2, monster62110 x1.
 			if (s.DungeonId == 53 && s.DungeonDifficulty >= 2 && s.AcceptedQuests.Contains(5154) &&
@@ -3451,11 +3495,11 @@ public sealed partial class GameServer
 			{
 				int level3 = s.Selected.Level;
 				(num59, advExpb) = _store.AddExp(s.Account, s.Selected.Id, killExp);
-                if (killExp > 0)
+                // Collect all named codes, including zero-EXP kills at level cap.
                 {
                     var mob = RoomMonstersFor(s).FirstOrDefault(m => m.Item1 == sid);
                     if (mob.Item2 != 0 && mob.Item5 != 1)
-                        s.KillSummary.Record(mob.Item4==8 ? (byte)3 : mob.Item4, (uint)killExp, mob.Item2);
+                        s.KillSummary.Record(mob.Item4==8 ? (byte)3 : mob.Item4, (uint)killExp, mob.Item2, sid);
                 }
 				if (num59 != level3)
 				{
