@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -37,10 +37,10 @@ public sealed partial class GameServer
         if(valid){BattlePassRefresh(st);valid=ActivateBattlePass(st,offer.Item==cat.Package);}
         if(!valid||!SaveBattlePass(s,st,ceraCost:(int)offer.Cera)){
             await SendAsync(stream,s,1,64,Packets.CashShopRejected(20,commodity),"battlepass-purchase-rejected64");
-            await SendAsync(stream,s,0,53,Packets.CeraWallet53(s.Selected==null?0:CharStore.GetCera(s.Selected)),"battlepass-wallet53");return true;
+            await SendAsync(stream,s,0,53,Packets.CeraWallet53(s.Selected==null?0:_store.GetCera(s.Selected)),"battlepass-wallet53");return true;
         }
         await SendAsync(stream,s,1,64,Packets.CashShopPurchased(commodity,0,0),"battlepass-purchased64");
-        await SendAsync(stream,s,0,53,Packets.CeraWallet53(CharStore.GetCera(s.Selected)),"battlepass-wallet53");
+        await SendAsync(stream,s,0,53,Packets.CeraWallet53(_store.GetCera(s.Selected)),"battlepass-wallet53");
         await SendBattlePassProjectionAsync(stream,s,st);
         _log.Write($"DIAG battlepass-purchase account={s.Account} commodity={commodity} premium={st.Premium} deluxe={st.LuxuryPurchased} level={st.Level}");return true;
     }

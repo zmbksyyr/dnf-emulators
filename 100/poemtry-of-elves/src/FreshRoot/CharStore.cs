@@ -26,6 +26,8 @@ public sealed partial class CharStore
         public Dictionary<string,Dictionary<byte,long>> PremiumExpirations {get;set;} = new();
         public Dictionary<string,string> AccountCargoItems {get;set;} = new();
         public Dictionary<string,int> AccountCargoCapacity {get;set;} = new();
+        // 点券（账号级），旧存档没有此节时为空，启动迁移会从角色 state_json 搬过来
+        public Dictionary<string,int> AccountCera {get;set;} = new();
 
 		public Dictionary<string, string> AdventureGroups { get; set; } = new Dictionary<string, string>();
 
@@ -1142,11 +1144,16 @@ public sealed partial class CharStore
 		return MutateState(accountId, charId, (string st) => WithGold(st, Math.Max(0, gold)));
 	}
 
-	public static int GetCera(CharRow row)
+	// 点券是账号级资产，和 110 一致（110 存在 local_entry_accounts.cera）。
+	// 本仓库存在 accounts.cera 一列，角色不再持有副本，
+	// 因此不存在"切角色余额不一致 / 换个角色还能再花一遍"的问题。
+	private readonly Dictionary<string, int> _ceraCache = new Dictionary<string, int>();
+
+	private static int CeraFromState(string stateJson)
 	{
 		try
 		{
-			using JsonDocument jsonDocument = JsonDocument.Parse(row.StateJson);
+			using JsonDocument jsonDocument = JsonDocument.Parse(stateJson);
 			JsonElement value;
 			return (jsonDocument.RootElement.TryGetProperty("cera", out value) && value.ValueKind == JsonValueKind.Number) ? Math.Max(0, value.GetInt32()) : 0;
 		}
@@ -1170,9 +1177,177 @@ public sealed partial class CharStore
 		}
 	}
 
+	public int GetAccountCera(string accountId)
+	{
+		if (string.IsNullOrEmpty(accountId))
+		{
+			return 0;
+		}
+		lock (_gate)
+		{
+			if (_ceraCache.TryGetValue(accountId, out int value))
+			{
+				return value;
+			}
+		}
+		int num = LoadAccountCera(accountId);
+		lock (_gate)
+		{
+			_ceraCache[accountId] = num;
+		}
+		return num;
+	}
+
+	// 角色只是入口：点券一律按它所属的账号取。
+	public int GetCera(CharRow row)
+	{
+		return (row == null) ? 0 : GetAccountCera(row.AccountId);
+	}
+
+	private int LoadAccountCera(string accountId)
+	{
+		if (PostgresUp)
+		{
+			try
+			{
+				using NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
+				((DbConnection)(object)val).Open();
+				using NpgsqlCommand val2 = new NpgsqlCommand("SELECT cera FROM accounts WHERE id=@a", val);
+				val2.Parameters.AddWithValue("a", (object)accountId);
+				object obj = ((DbCommand)(object)val2).ExecuteScalar();
+				return (obj == null || obj == DBNull.Value) ? 0 : Math.Max(0, Convert.ToInt32(obj));
+			}
+			catch (Exception ex)
+			{
+				_log.Write("DIAG account-cera load failed: " + ex.Message);
+				return 0;
+			}
+		}
+		lock (_gate)
+		{
+			int value;
+			return _file.AccountCera.TryGetValue(accountId, out value) ? value : 0;
+		}
+	}
+
+	// 点券的唯一真相：直接落账号。所有消耗/发放都必须走这里。
+	public void SetAccountCera(string accountId, int cera)
+	{
+		int value = Math.Max(0, cera);
+		lock (_gate)
+		{
+			_ceraCache[accountId] = value;
+		}
+		if (PostgresUp)
+		{
+			try
+			{
+				using NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
+				((DbConnection)(object)val).Open();
+				using NpgsqlCommand val2 = new NpgsqlCommand("UPDATE accounts SET cera=@v WHERE id=@a", val);
+				val2.Parameters.AddWithValue("v", (object)value);
+				val2.Parameters.AddWithValue("a", (object)accountId);
+				((DbCommand)(object)val2).ExecuteNonQuery();
+				return;
+			}
+			catch (Exception ex)
+			{
+				_log.Write("DIAG account-cera save failed: " + ex.Message);
+				return;
+			}
+		}
+		lock (_gate)
+		{
+			_file.AccountCera[accountId] = value;
+			SaveFile();
+		}
+	}
+
+	// 事务内扣点券：和发道具写在同一个事务里，避免"东西给了、点券没扣"。
+	private void SetAccountCeraInTransaction(NpgsqlConnection c, DbTransaction tx, string accountId, int cera)
+	{
+		int value = Math.Max(0, cera);
+		using NpgsqlCommand val = new NpgsqlCommand("UPDATE accounts SET cera=@v WHERE id=@a", c);
+		((DbCommand)(object)val).Transaction = tx;
+		val.Parameters.AddWithValue("v", (object)value);
+		val.Parameters.AddWithValue("a", (object)accountId);
+		((DbCommand)(object)val).ExecuteNonQuery();
+		lock (_gate)
+		{
+			_ceraCache[accountId] = value;
+		}
+	}
+
+	// 兼容旧调用点：charId 只用来回填角色行，点券本身写在账号上。
 	public CharRow? SetCera(string accountId, int charId, int cera)
 	{
-		return MutateState(accountId, charId, (string st) => WithCera(st, Math.Max(0, cera)));
+		SetAccountCera(accountId, cera);
+		return FindCharacter(charId) ?? ListCharacters(accountId).FirstOrDefault((CharRow c) => c.Id == charId);
+	}
+
+	// 启动迁移：把角色 state_json 里的旧 cera 搬到 accounts.cera，再把角色副本清零。
+	// 幂等——副本清零之后，下次启动就没有可迁的数据了。
+	public int AlignAccountCera()
+	{
+		if (PostgresUp)
+		{
+			try
+			{
+				using NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
+				((DbConnection)(object)val).Open();
+				using (NpgsqlCommand val2 = new NpgsqlCommand("ALTER TABLE accounts ADD COLUMN IF NOT EXISTS cera BIGINT NOT NULL DEFAULT 0", val))
+				{
+					((DbCommand)(object)val2).ExecuteNonQuery();
+				}
+				using NpgsqlCommand val3 = new NpgsqlCommand("UPDATE accounts a SET cera=t.mx FROM (SELECT account_id,MAX(COALESCE(NULLIF(state_json::jsonb->>'cera','')::bigint,0)) AS mx FROM characters GROUP BY account_id) t WHERE a.id=t.account_id AND a.cera=0 AND t.mx>0", val);
+				int num = ((DbCommand)(object)val3).ExecuteNonQuery();
+				using NpgsqlCommand val4 = new NpgsqlCommand("UPDATE characters SET state_json=jsonb_set(state_json::jsonb,'{cera}','0'::jsonb)::text WHERE COALESCE(NULLIF(state_json::jsonb->>'cera','')::bigint,0)<>0", val);
+				((DbCommand)(object)val4).ExecuteNonQuery();
+				if (num > 0)
+				{
+					_log.Write($"DIAG cera-migrated-to-account accounts={num}");
+				}
+				return num;
+			}
+			catch (Exception ex)
+			{
+				_log.Write("DIAG cera migrate failed: " + ex.Message);
+				return 0;
+			}
+		}
+		lock (_gate)
+		{
+			int num2 = 0;
+			bool flag = false;
+			foreach (var item in _file.Characters.GroupBy((CharRow r) => r.AccountId).ToArray())
+			{
+				int max = item.Max((CharRow r) => CeraFromState(r.StateJson));
+				if (max > 0 && (!_file.AccountCera.TryGetValue(item.Key, out int value) || value == 0))
+				{
+					_file.AccountCera[item.Key] = max;
+					num2++;
+					flag = true;
+				}
+				for (int i = 0; i < _file.Characters.Count; i++)
+				{
+					CharRow charRow = _file.Characters[i];
+					if (charRow.AccountId == item.Key && CeraFromState(charRow.StateJson) != 0)
+					{
+						_file.Characters[i] = charRow with
+						{
+							StateJson = WithCera(charRow.StateJson, 0)
+						};
+						flag = true;
+					}
+				}
+			}
+			if (flag)
+			{
+				SaveFile();
+				_log.Write($"DIAG cera-migrated-to-account file accounts={num2}");
+			}
+			return num2;
+		}
 	}
 
 	public static List<(int Slot, long ItemId, long Count)> GetInventory(CharRow row)
@@ -2811,16 +2986,21 @@ public sealed partial class CharStore
 		}
 	}
 
+	// 新角色的初始状态；角色本身不存点券（点券是账号级，见 GetAccountCera）。
+	private string NewCharacterState(string accountId, int job, byte growType)
+	{
+		return NewState(job, growType: growType);
+	}
+
 	public CharRow? CreateCharacter(string accountId, string name, int job, int slot, byte growType = 0)
 	{
-		//IL_0047: Unknown result type (might be due to invalid IL or missing references)
-		//IL_004d: Expected Obj, but got Unknown
-		//IL_0059: Unknown result type (might be due to invalid IL or missing references)
-		//IL_005f: Expected Obj, but got Unknown
 		if (slot < 0 || slot > 31)
 		{
 			return null;
 		}
+		// 点券按账号（对齐 110）：只有账号的第一个角色触发注册礼包，之后建角色不再发。
+		bool firstCharacter = ListCharacters(accountId).Count == 0;
+		string state = NewCharacterState(accountId, job, growType);
 		if (PostgresUp)
 		{
 			try
@@ -2835,8 +3015,10 @@ public sealed partial class CharStore
 						val2.Parameters.AddWithValue("a", (object)accountId);
 						val2.Parameters.AddWithValue("s", (object)slot);
 						val2.Parameters.AddWithValue("n", (object)name);
-						val2.Parameters.AddWithValue("st", (object)NewState(job, growType: growType));
-						return new CharRow((int)((DbCommand)(object)val2).ExecuteScalar(), accountId, slot, name, 1, job, NewState(job, growType: growType));
+						val2.Parameters.AddWithValue("st", (object)state);
+						CharRow charRow = new CharRow((int)((DbCommand)(object)val2).ExecuteScalar(), accountId, slot, name, 1, job, state);
+						GrantStarterCera(accountId, firstCharacter);
+						return charRow;
 					}
 					finally
 					{
@@ -2864,11 +3046,23 @@ public sealed partial class CharStore
 			{
 				return null;
 			}
-			CharRow charRow = new CharRow(_file.NextCharId++, accountId, slot, name, 1, job, NewState(job, growType: growType));
+			CharRow charRow = new CharRow(_file.NextCharId++, accountId, slot, name, 1, job, state);
 			_file.Characters.Add(charRow);
 			SaveFile();
+			GrantStarterCera(accountId, firstCharacter);
 			return charRow;
 		}
+	}
+
+	// 注册礼包：账号内第一个角色建好后，若账号点券仍为 0 就发 newAccountCera。
+	private void GrantStarterCera(string accountId, bool firstCharacter)
+	{
+		if (!firstCharacter || _cfg.NewAccountCera <= 0 || GetAccountCera(accountId) != 0)
+		{
+			return;
+		}
+		SetAccountCera(accountId, _cfg.NewAccountCera);
+		_log.Write($"DIAG new-account-cera account={accountId} cera={_cfg.NewAccountCera}");
 	}
 
 	// DIAG blade-song-delete: 活动期间（限制中）活动角色禁删的存储层兜底，

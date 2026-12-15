@@ -8,7 +8,7 @@ public sealed partial class GameServer {
   if(row==null){await SendAsync(stream,s,1,64,Packets.CashShopRejected(20,ids[0],ids.Length),"sewing-basket-rejected64");return true;}
   ApplyTicketRow(s,row);
   foreach(var g in ids.GroupBy(id=>id))await SendAsync(stream,s,1,64,Packets.CashShopPurchased(g.Key,g.Count(),g.Count()),"sewing-basket-purchased64");
-  await SendItemMain13Async(stream,s);await SendAsync(stream,s,0,53,Packets.CeraWallet53(CharStore.GetCera(row)),"sewing-basket-wallet53");return true;
+  await SendItemMain13Async(stream,s);await SendAsync(stream,s,0,53,Packets.CeraWallet53(_store.GetCera(row)),"sewing-basket-wallet53");return true;
  }
  private async Task HandleSewingUseAsync(Stream stream,GameSession s,byte[] body){
   if(!CurrentPlayer(s)||s.Phase!="Town"||body.Length!=5||body[0] is not (0 or 4)){await SendAsync(stream,s,1,208,Packets.Fail(20),"sewing-use-denied208");return;}

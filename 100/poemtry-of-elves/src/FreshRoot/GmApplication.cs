@@ -260,7 +260,7 @@ public sealed class GmApplication
 		{
 			characterId = charRow.Id,
 			accountId = charRow.AccountId,
-			cera = CharStore.GetCera(charRow),
+			cera = _store.GetCera(charRow),
 			online = _game.IsOnline(charRow.Id),
 			note = "点券 = cera。登录后客户端点券显示新值（op63 回包 noti 53）。"
 		};
@@ -286,13 +286,13 @@ public sealed class GmApplication
 			throw new InvalidDataException("add 的 amount 必须是正数，或用 set=true。");
 		}
 		RequireOffline(charRow.Id);
-		int cera = CharStore.GetCera(charRow);
+		int cera = _store.GetCera(charRow);
 		long num = (flag ? value3 : ((long)cera + (long)value3));
 		if (num > int.MaxValue)
 		{
 			throw new InvalidDataException("点券结果会超出整数上限。");
 		}
-		int cera2 = CharStore.GetCera(_store.SetCera(charRow.AccountId, charRow.Id, (int)num) ?? throw new InvalidDataException("点券修改没有生效，什么都没改。"));
+		int cera2 = _store.GetCera(_store.SetCera(charRow.AccountId, charRow.Id, (int)num) ?? throw new InvalidDataException("点券修改没有生效，什么都没改。"));
 		if (cera2 != (int)num)
 		{
 			throw new InvalidDataException("点券修改没有生效，什么都没改。");
