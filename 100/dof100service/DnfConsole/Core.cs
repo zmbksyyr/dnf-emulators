@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace DnfConsole;
@@ -147,7 +148,7 @@ internal sealed class Core
 
         // cmd 重定向到文件：关掉界面后服务器继续跑。UseShellExecute=true 不继承本进程句柄。
         Process.Start(new ProcessStartInfo("cmd.exe",
-            $"/c \"dotnet \"{HostDll}\" --root \"{S.ServerRoot}\" >> \"{ServerOut}\" 2>&1\"")
+            $"/c \"dotnet \"{HostDll}\" --root \"{S.ServerRoot}\" --gm-web >> \"{ServerOut}\" 2>&1\"")
         { WorkingDirectory = S.ServerRoot, UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
         Emit("启动服务器……", LogKind.Info);
 
@@ -173,6 +174,21 @@ internal sealed class Core
         if (!confirm("服务器 30 秒还没停下，强制结束吗？")) return Fail("服务器没停。");
         try { p.Kill(true); p.WaitForExit(5000); } catch (Exception e) { return Fail("强制结束失败：" + e.Message); }
         return Ok("已强制结束。");
+    }
+
+    public string? GmWebUrl()
+    {
+        try
+        {
+            var path = Path.Combine(S.ServerRoot, "runtime", "gm-web.json");
+            if (!File.Exists(path)) return null;
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            return document.RootElement.TryGetProperty("url", out var url) ? url.GetString() : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
     }
 
     public async Task<bool> Build(Func<string, bool>? confirm = null)

@@ -15,7 +15,8 @@ internal sealed class MainForm : Form
     readonly Label _buildText = Val();
 
     readonly Button _btnStart = Btn("▶ 启动服务器"), _btnStop = Btn("■ 停止服务器"), _btnGame = Btn("🎮 启动游戏"),
-        _btnAll = Btn("⚡ 一键启动"), _btnBuild = Btn("🔨 编译服务器"), _btnLogs = Btn("📁 日志目录"), _btnClear = Btn("清空日志");
+        _btnAll = Btn("⚡ 一键启动"), _btnBuild = Btn("🔨 编译服务器"), _btnGm = Btn("🧩 GM 工具"),
+        _btnLogs = Btn("📁 日志目录"), _btnClear = Btn("清空日志");
     readonly TextBox _txtServer = new() { Dock = DockStyle.Fill }, _txtClient = new() { Dock = DockStyle.Fill };
     readonly RichTextBox _log = new()
     {
@@ -34,8 +35,8 @@ internal sealed class MainForm : Form
 
         Text = $"DNF100 控制台 v{Program.Version}";
         Font = new Font("Microsoft YaHei UI", 9f);
-        ClientSize = new Size(980, 700);
-        MinimumSize = new Size(760, 520);
+        ClientSize = new Size(1120, 700);
+        MinimumSize = new Size(900, 520);
         StartPosition = FormStartPosition.CenterScreen;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
@@ -60,7 +61,7 @@ internal sealed class MainForm : Form
 
         // ── 按钮 ──
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 56, Padding = new Padding(8, 10, 8, 4), WrapContents = false };
-        bar.Controls.AddRange([_btnStart, _btnStop, _btnGame, _btnAll, _btnBuild, _btnLogs, _btnClear]);
+        bar.Controls.AddRange([_btnStart, _btnStop, _btnGame, _btnAll, _btnBuild, _btnGm, _btnLogs, _btnClear]);
         _btnClear.Width = 90;
         Controls.Add(bar);
 
@@ -87,6 +88,7 @@ internal sealed class MainForm : Form
         _btnGame.Click += (_, _) => RunBackground(() => _core.StartGame());
         _btnAll.Click += (_, _) => RunBackground(async () => await _core.StartServer() && await _core.StartGame());
         _btnBuild.Click += async (_, _) => await RunAction(() => _core.Build(Confirm));
+        _btnGm.Click += (_, _) => OpenGm();
         _btnLogs.Click += (_, _) => { Directory.CreateDirectory(_core.LogDir); Process.Start("explorer.exe", $"\"{_core.LogDir}\""); };
         _btnClear.Click += (_, _) => _log.Clear();
 
@@ -151,6 +153,32 @@ internal sealed class MainForm : Form
 
     bool Confirm(string question) =>
         (bool)Invoke(() => MessageBox.Show(this, question, "确认", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes);
+
+    void OpenGm()
+    {
+        if (_core.ServerProcess() is null)
+        {
+            MessageBox.Show(this, "服务器没有在运行，请先启动服务器，再打开 GM 工具。", "GM 工具",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        var url = _core.GmWebUrl();
+        if (url is null)
+        {
+            MessageBox.Show(this, "GM 网页服务还没有就绪。请先启动服务器；如果刚启动，请稍等几秒再试。", "GM 工具",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+            Append("已打开 GM 工具：" + url, LogKind.Ok);
+        }
+        catch (Exception error)
+        {
+            Append("打开 GM 工具失败：" + error.Message, LogKind.Error);
+        }
+    }
 
     void SavePaths()
     {

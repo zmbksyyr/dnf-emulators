@@ -34,6 +34,11 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
             TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
         return session;
     }
+    public bool IsCharacterOnline(string account,ushort character)
+        =>_sessions.Values.Any(session=>session.Snapshot.Active
+            &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current
+            &&LocalEntryRules.Owns(current,session.Id)
+            &&current.Account==account&&current.Selected?.Id==character);
     public async Task<LocalGmOperatorReply> GrantAsync(LocalGmCeraGrantCommand intent,CancellationToken token)
     {
         if(!policy.CanUse(intent.Account))return new("Forbidden",intent.OperationId,"Account is not authorized for operator CERA grants");

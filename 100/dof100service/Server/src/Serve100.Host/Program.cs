@@ -27,7 +27,7 @@ public static class Program
             if(args.Contains("--gm-wallet",StringComparer.Ordinal))return await LocalGmOperatorService.RunWalletClientAsync(args);
             if(args.Contains("--gm-mail",StringComparer.Ordinal))return await LocalGmOperatorService.RunMailClientAsync(args);
             if(args.Contains("--gm-index",StringComparer.Ordinal))return await GmClientIndexCommand.RunAsync(args);
-            string root=Directory.GetCurrentDirectory();bool requestStop=false,prepareClient=false,checkInputs=false,boundedConsole=false;string? evidenceRoot=null,runId=null;
+            string root=Directory.GetCurrentDirectory();bool requestStop=false,prepareClient=false,checkInputs=false,boundedConsole=false,gmWeb=false;string? evidenceRoot=null,runId=null;
             for(int i=0;i<args.Length;i++)
             {
                 // BAT supplies its own default root; a later explicit root keeps the existing override contract.
@@ -38,11 +38,13 @@ public static class Program
                 else if(args[i]=="--evidence-root" && evidenceRoot==null && i+1<args.Length)evidenceRoot=args[++i];
                 else if(args[i]=="--run-id" && runId==null && i+1<args.Length)runId=args[++i];
                 else if(args[i]=="--bounded-console" && !boundedConsole)boundedConsole=true;
-                else throw new ArgumentException("Supported arguments: [--root <directory>] [--request-stop | --prepare-client | --check-inputs [--evidence-root <readonly directory>]]");
+                else if(args[i]=="--gm-web" && !gmWeb)gmWeb=true;
+                else throw new ArgumentException("Supported arguments: [--root <directory>] [--request-stop | --prepare-client | --check-inputs [--evidence-root <readonly directory>]] [--gm-web]");
             }
             if((requestStop?1:0)+(prepareClient?1:0)+(checkInputs?1:0)>1 || evidenceRoot!=null && !checkInputs)
                 throw new ArgumentException("Stop, client preparation and input precheck are separate operations; --evidence-root is for --check-inputs only");
             if(runId!=null && (requestStop || prepareClient || checkInputs))throw new ArgumentException("--run-id is for a server run only");
+            if(gmWeb && (requestStop || prepareClient || checkInputs))throw new ArgumentException("--gm-web is for a server run only");
             if(boundedConsole && (requestStop || prepareClient || checkInputs))throw new ArgumentException("--bounded-console is for a server run only");
             if(boundedConsole)
             {
@@ -269,6 +271,10 @@ public static class Program
                  wisdomEquipment:gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<LocalWisdomEquipmentCatalog>():null,
                  tutorials:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalTutorialCatalog>():null));
             if(gameplay.LocalAccountEnabled)builder.Services.AddSingleton<IHostedService>(sp=>sp.GetRequiredService<LocalGmOperatorService>());
+            if(gmWeb && gameplay.LocalAccountEnabled)
+                builder.Services.AddSingleton<IHostedService>(sp=>new GmWebService(root,pvf,effective.ClientProfilePath,database,
+                    sp.GetRequiredService<LocalGmOperatorService>(),sp.GetRequiredService<LocalPvfItemTemplates>(),
+                    sp.GetRequiredService<ILocalQuestCatalog>(),sp.GetRequiredService<ILogger<GmWebService>>()));
             var host=builder.Build();Exception? primaryFailure=null;
             try
             {
