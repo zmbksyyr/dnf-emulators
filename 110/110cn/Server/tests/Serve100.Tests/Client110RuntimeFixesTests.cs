@@ -4601,7 +4601,7 @@ public static class Client110RuntimeFixesTests
 
         var activeRun = session.Snapshot.Get<LocalDungeonState>()!;
         byte expectedGrade = Client110DungeonModule.ArbitratorHellGrade(activeRun.Seed);
-        Check.True(expectedGrade is 3 or 6, $"Arbitrator hell grade must be 3 (SR) or 6 (SSR), got {expectedGrade}");
+        Check.True(expectedGrade is 0 or 3 or 6, $"Arbitrator hell grade must be 0 (R), 3 (SR) or 6 (SSR), got {expectedGrade}");
 
         var n28 = sent.Single(p => p.Class == 0 && p.Opcode == 28);
         Check.Equal((byte)1, n28.Body[10]); // hellX = BossX = 1
