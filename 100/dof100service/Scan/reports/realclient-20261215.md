@@ -126,3 +126,16 @@
   - 请求 32B（28B 结构 + 4 零尾），与真实客户端 19 移动一致。
 - **修正**：op19 的 Instance 字段对堆叠材料=模板 ID（3242/3326），存入仓库的 destinationInstance 为 0；与装备移动的实例字段表现不同，后续按容器区分。
 - 样本 JSON：`devtools-x/work/successful-protocols-storage-20261215.json`，已并入主样本 `19_storage_deposit`。
+
+## 10. 强化 op80 成功样本（2026-12-15 08:45~08:55）
+
+- 关键：生产服在 **Town39/Area0（赫顿玛尔主街）** 用 op80 method0 时，**npc 字段用 -1（FFFF 默认入口）成功**；用 npc=17（S9A1 夹具里的 NPC）反而回 error2。说明生产服 NPC 编号与本地夹具不一致，默认入口可绕过。
+- 成功样本：`devtools-x/work/probe-t-390n1/raw.jsonl`
+  - 请求 28B：`000310006C59D9176F01FFFF08000000DDAAD1BFB0F3CDC8FFFFFFFF`
+    - method0, list3, slot16（穿戴 莳芽绑腿 400120172）, material 367（无色小晶块）, protection -1, name `莳芽绑腿`(GBK), npc -1, npcMaterial -1。
+  - 响应 27B：`01006F017E130000FFFF00000001031000FFFFFFFF00000000000000`
+    - 成功 `01`、method 00、材料槽 367、材料剩余 4990、protection FFFF、consumableKind 00、old 00、result 00（成功）、new 01、list 03、slot 0010、extraSlot FFFF … 金币未在该 ACK 中回显。
+  - 前置：金币 5,000,000、无色 5,000（已排除货币不足）。
+- 区域探测（均为 op80 npc17 或 -1 的尝试，未成功）：38/0、38/2、39/1、39/2、39/3、39/4、40/0、40/1、40/4 回 error2 或移动被拒；39/0 用 npc=-1 才成功。
+- 剩余：增幅 op80 method1（需要异次元属性装备，且要找到克伦特所在区域，39/0 是否可直接用仍需试）、锻造 op430（需要武器，素喃 11/1 不可达）、金库取出（error2）、商城/契约/技能/任务完成券/疲劳药。
+- 样本 JSON：`devtools-x/work/successful-protocols-upgrade-20261215.json`，已并入主样本 `80`。
