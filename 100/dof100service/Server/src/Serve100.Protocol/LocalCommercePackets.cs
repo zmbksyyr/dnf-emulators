@@ -38,7 +38,7 @@ public static class LocalCommercePackets
     {
         if(body.Length<6 || body.Length>2305)throw new ProtocolException("Gift use length is invalid");
         ushort slot=BinaryPrimitives.ReadUInt16LittleEndian(body);uint opens=BinaryPrimitives.ReadUInt32LittleEndian(body[2..]);
-        if(slot is not (>=3 and <=8 or >=65 and <=120) || opens!=1)throw new ProtocolException("Gift use source or open count is invalid");
+        if(slot is not (>=3 and <=8 or >=64 and <=120) || opens!=1)throw new ProtocolException("Gift use source or open count is invalid");
         // Native40954E0 has no category or selection tail for booster/random use.
         if(body.Length==6)return new(slot,opens,0,0,true,[]);
         // Native ordinary gift use is padded to eight bytes; the last two

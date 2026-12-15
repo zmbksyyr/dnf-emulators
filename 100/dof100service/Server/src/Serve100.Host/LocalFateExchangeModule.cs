@@ -9,6 +9,8 @@ public static class LocalFateExchangeModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
+        // 原生 707 线上按加密块补齐；4B NPC 与参考 8B 零尾都由同一解析器判定真实长度。
+        BodyProbes.Register(707,new ParseBodyProbe(body=>LocalFateExchangePackets.ReadCounts707(body)));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,707),new Handler());
     }
 
