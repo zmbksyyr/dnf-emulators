@@ -3,6 +3,37 @@ namespace Serve100.Protocol;
 /// <summary>Original N9 grammar for one known local member; no auxiliary or foreign members.</summary>
 public static class LocalPartyPackets
 {
+    public sealed record RosterSettings(byte KindRaw,byte TitleStyle,byte Capacity,byte Difficulty,byte DetailRaw8,byte OptionsRaw);
+    public sealed record RosterMember(byte Slot,ushort Actor);
+
+    // 100CN 0/9 snapshot. The single-member vectors already sent for ordinary
+    // and Oculus parties are the n=1 case of this layout (57+13n bytes for a
+    // non-zero title preset, 61+13n for title style 0 which keeps the U32
+    // length). Member rows are 13 bytes; the leader slot sits after the member
+    // list, and title/member counts stay bounded to the native four slots.
+    public static byte[] Roster(ushort partyIndex,byte group,byte channel,RosterSettings settings,
+        IReadOnlyList<RosterMember> members,byte leaderSlot)
+    {
+        if(members.Count is <1 or >4)throw new ProtocolException("Party roster requires one to four native members");
+        if(settings.TitleStyle>7||settings.Capacity is <1 or >4||settings.Difficulty>5||settings.DetailRaw8>1||(settings.OptionsRaw&~7)!=0)
+            throw new ProtocolException("Party roster settings are outside the supported native range");
+        if(members.Any(m=>m.Slot>=16||m.Actor is 0 or ushort.MaxValue)
+            ||members.Select(m=>m.Slot).Distinct().Count()!=members.Count
+            ||members.Select(m=>m.Actor).Distinct().Count()!=members.Count
+            ||members.All(m=>m.Slot!=leaderSlot))
+            throw new ProtocolException("Party roster members must have unique slots and a known leader");
+        var writer=new PacketWriter(128).U16(1).U16(9999).U16(partyIndex).U8(group).U8(channel)
+            .U8(0).U8(0).U8(0).U8(0).U8(settings.KindRaw).U8(settings.TitleStyle);
+        if(settings.TitleStyle==0)writer.U32(0);
+        writer.U8(0).U8(settings.Capacity).U32(0).U8(settings.Difficulty).U16(0).U8(settings.DetailRaw8)
+            .U8(0).U16(0).U8(0).U8(0).U8(0).U8(0).U32(0).U8(0).U8(0).U8(0).U8(0).U8(0)
+            .U8(checked((byte)members.Count));
+        foreach(var member in members.OrderBy(m=>m.Slot))writer.U8(member.Slot).U16(member.Actor).Raw(new byte[10]);
+        // Extra-member count, reserved byte (kept at the verified S9A1 value),
+        // leader slot, flags and effect trailer.
+        return writer.U8(0).U8(0).U8(leaderSlot).Raw(new byte[8]).U32(0).U8(0).Bytes();
+    }
+
     // Observed native self-leave C13 is four zero bytes. Preserve the raw
     // value; nonzero forms are not authority to remove another member.
     public static uint ReadLeave(ReadOnlySpan<byte> body)

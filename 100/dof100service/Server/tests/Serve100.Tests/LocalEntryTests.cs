@@ -935,9 +935,17 @@ internal static partial class LocalEntryTests
             Check.Equal("CAP31",f.GameSessions.Last().Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Name);
         }
         await Check.Eventually(()=>f.Server.ActiveConnections==0);
-        // These are actual production-schema constraints in this independent DB,
-        // not a multi-account authentication implementation or a fabricated route.
-        RejectConstraint(f.Database,"INSERT INTO local_entry_accounts(account,owner,epoch,phase,cera) VALUES('other',NULL,0,5,0);",275);
+        // These are actual production-schema constraints in this independent DB.
+        // Schema 36 opens the account table for remote multi-account login: another account row is accepted,
+        // while a character still cannot reference an account row that does not exist.
+        using(var db=new Microsoft.Data.Sqlite.SqliteConnection("Data Source="+f.Database))
+        {
+            db.Open();using var command=db.CreateCommand();
+            command.CommandText="INSERT INTO local_entry_accounts(account,owner,epoch,phase,cera) VALUES('other',NULL,0,5,0);";
+            Check.Equal(1,command.ExecuteNonQuery());
+            command.CommandText="DELETE FROM local_entry_accounts WHERE account='other';";
+            Check.Equal(1,command.ExecuteNonQuery());
+        }
         RejectConstraint(f.Database,"""
             INSERT INTO local_entry_characters(id,account,storage_slot,name,name_key,job,level,created,revision,
                 stats_json,resource_hash,town,area,x,y,direction,state,wire_tail)

@@ -63,9 +63,10 @@ public sealed partial class SqliteStateStore : ILocalCharacterRenameStore
             using var update=db.CreateCommand();update.Transaction=transaction;
             update.CommandText="""
                 UPDATE local_entry_characters SET name=$name,name_key=$key,gameplay_json=$gameplay,revision=$next
-                WHERE account='local' AND id=$id AND revision=$revision AND name=$old
-                AND EXISTS(SELECT 1 FROM local_entry_accounts WHERE account='local' AND owner=$owner AND epoch=$epoch AND phase=$phase AND selected_id IS NULL);
+                WHERE account=$account AND id=$id AND revision=$revision AND name=$old
+                AND EXISTS(SELECT 1 FROM local_entry_accounts WHERE account=$account AND owner=$owner AND epoch=$epoch AND phase=$phase AND selected_id IS NULL);
                 """;
+            BindAccount(update);
             update.Parameters.AddWithValue("$name",changed.Name);update.Parameters.AddWithValue("$key",LocalEntryRules.NameKey(changed.Name));
             update.Parameters.AddWithValue("$gameplay",await SerializeGameplayAsync(db,transaction,changed.Id,changed.Gameplay,token));update.Parameters.AddWithValue("$next",changed.Revision);
             update.Parameters.AddWithValue("$id",old.Id);update.Parameters.AddWithValue("$revision",old.Revision);update.Parameters.AddWithValue("$old",old.Name);

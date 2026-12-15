@@ -177,7 +177,8 @@ internal static partial class SqliteSchemaMigrations
              new(33,"恢复原生勋章容器并保留旧实例",UpgradeMedalInventoryAsync),
 
              new(34, "保存账号成长契约截止时间", UpgradeGrowthPremiumAsync),
-             Sql(35,"保存账号原生快捷键设置","ALTER TABLE local_entry_accounts ADD COLUMN hotkeys BLOB NOT NULL DEFAULT X'' CHECK(typeof(hotkeys)='blob' AND length(hotkeys)<1400);")])
+             Sql(35,"保存账号原生快捷键设置","ALTER TABLE local_entry_accounts ADD COLUMN hotkeys BLOB NOT NULL DEFAULT X'' CHECK(typeof(hotkeys)='blob' AND length(hotkeys)<1400);"),
+             new(36,"开放外网多账号",UpgradeMultiAccountAsync)])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>

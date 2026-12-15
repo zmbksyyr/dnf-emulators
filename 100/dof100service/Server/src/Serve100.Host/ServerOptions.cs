@@ -8,6 +8,18 @@ public sealed class ServerOptions
     public string Address { get; set; } = "127.0.0.1";
     // Extra loopback addresses that mirror every listener (the finished 37.9.13 ClientHost ticket targets 127.0.0.2).
     public string[] AliasAddresses { get; set; } = [];
+    // 开服模式（局域网/公网）：允许 Address 绑定非回环地址（通常 0.0.0.0）。默认关闭，单机只绑回环。
+    public bool RemoteAccess { get; set; }
+    // 下发给客户端的游戏服地址（频道列表/切频道）。外网开服填公网 IP（同 115 的 advertiseAddress）。
+    public string AdvertisedAddress { get; set; } = "127.0.0.1";
+    // 外网登录 HTTP 端口（/api/register、/api/login，同 115）。0 = 关闭，单机走固定令牌的 local 账号；>0 = 多账号，游戏登录必须带 HTTP 发的令牌。
+    public int HttpPort { get; set; }
+    // 登录时账号不存在就自动注册（115 的 autoRegister）。
+    public bool AutoRegister { get; set; } = true;
+    public int TicketLifetimeHours { get; set; } = 12;
+    // 开服模式的来源 IP 白名单（单个 IPv4 或 CIDR，如 1.2.3.4、192.168.1.0/24）。空 = 不限制；回环来源始终放行。
+    public string[] AllowedRemoteAddresses { get; set; } = [];
+    public bool BindsAnyAddress => IPAddress.TryParse(Address,out var ip) && ip.Equals(IPAddress.Any);
     // Channel directory IPv4 field width: 16 for the S9A1-patched client, 32 for the native 37.9.13 reader.
     public int ChannelAddressWidth { get; set; } = 16;
     // Unpatched client: encrypt/decrypt game bodies with the native opcode%14 codec (Serve100.Protocol.Native).
@@ -39,11 +51,18 @@ public sealed class ServerOptions
     }
     public void Validate()
     {
-        if (!IPAddress.TryParse(Address,out var ip) || !IPAddress.IsLoopback(ip)) throw new InvalidOperationException("Local entry binds loopback only");
+        if (!IPAddress.TryParse(Address,out var ip)) throw new InvalidOperationException("Server:Address must be an IP address");
+        if (!RemoteAccess && !IPAddress.IsLoopback(ip)) throw new InvalidOperationException("Local entry binds loopback only (set Server:RemoteAccess=true to open LAN/public access)");
+        if (!IPAddress.TryParse(AdvertisedAddress,out var advertised) || advertised.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetwork || advertised.Equals(IPAddress.Any))
+            throw new InvalidOperationException("Server:AdvertisedAddress must be a concrete IPv4 address");
+        if (!RemoteAccess && !IPAddress.IsLoopback(advertised)) throw new InvalidOperationException("Server:AdvertisedAddress other than loopback requires Server:RemoteAccess=true");
+        if (AllowedRemoteAddresses.Any(a=>!RemoteAddressFilter.TryParse(a,out _))) throw new InvalidOperationException("Server:AllowedRemoteAddresses entries must be IPv4 or IPv4/CIDR");
         if (ChannelAddressWidth is not (16 or 32)) throw new InvalidOperationException("ChannelAddressWidth must be 16 or 32");
         if (AliasAddresses.Any(a=>!IPAddress.TryParse(a,out var alias) || !IPAddress.IsLoopback(alias))) throw new InvalidOperationException("Alias addresses must be loopback");
         if (ChannelPort is < 0 or > 65535 || GamePort is < 0 or > 65535
             || (ChannelPort == GamePort && ChannelPort != 0)) throw new InvalidOperationException("Use distinct channel/game ports");
+        if(HttpPort is <0 or >65535 || TicketLifetimeHours is <1 or >168) throw new InvalidOperationException("Invalid Server:HttpPort or Server:TicketLifetimeHours");
+        if(HttpPort!=0 && (HttpPort==ChannelPort || HttpPort==GamePort || AdditionalGameChannels.ContainsValue(HttpPort))) throw new InvalidOperationException("Server:HttpPort must differ from game/channel ports");
         if(AdditionalGameChannels.Count>16 || AdditionalGameChannels.Any(c=>c.Key is <=0 or >65535 or 19 || c.Value is <0 or >65535))
             throw new InvalidOperationException("Invalid additional game channel endpoints");
         var ports=AdditionalGameChannels.Values.Append(ChannelPort).Append(GamePort).Where(p=>p!=0).ToArray();

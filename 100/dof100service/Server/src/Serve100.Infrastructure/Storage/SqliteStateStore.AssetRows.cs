@@ -45,8 +45,8 @@ public sealed partial class SqliteStateStore
                     UPDATE local_shared_material_assets SET template_json=$templateJson,count=$count,slot=$slot,
                         attributes_json=$attributes,raw119=$raw,detail=$detail WHERE instance_id=$uid;
                     """:"""
-                    INSERT INTO local_shared_material_assets(instance_id,template_json,count,slot,attributes_json,raw119,detail)
-                    VALUES($uid,$templateJson,$count,$slot,$attributes,$raw,$detail);
+                    INSERT INTO local_shared_material_assets(account,instance_id,template_json,count,slot,attributes_json,raw119,detail)
+                    VALUES($account,$uid,$templateJson,$count,$slot,$attributes,$raw,$detail);
                     """
                 : weapon
                 ? update?"""
@@ -55,17 +55,19 @@ public sealed partial class SqliteStateStore
                         slot=$slot,raw119=$raw,attributes_json=$attributes,detail=$detail,
                         weapon_qualification_json=$qualification WHERE instance_id=$uid;
                     """:"""
-                    INSERT INTO local_weapon_assets(character_id,instance_id,template_id,quality_seed,durability,maximum_durability,
+                    INSERT INTO local_weapon_assets(account,character_id,instance_id,template_id,quality_seed,durability,maximum_durability,
                         minimum_level,usable_jobs,resource_hash,location,slot,raw119,attributes_json,detail,weapon_qualification_json)
-                    VALUES($owner,$uid,$template,$quality,$durability,$maximum,$level,$jobs,$hash,$location,$slot,$raw,$attributes,$detail,$qualification);
+                    VALUES($account,$owner,$uid,$template,$quality,$durability,$maximum,$level,$jobs,$hash,$location,$slot,$raw,$attributes,$detail,$qualification);
                     """
                 : update?"""
                     UPDATE local_item_assets SET character_id=$owner,template_json=$templateJson,count=$count,location=$location,slot=$slot,
                         attributes_json=$attributes,raw119=$raw,detail=$detail WHERE instance_id=$uid;
                     """:"""
-                    INSERT INTO local_item_assets(character_id,instance_id,template_json,count,location,slot,attributes_json,raw119,detail)
-                    VALUES($owner,$uid,$templateJson,$count,$location,$slot,$attributes,$raw,$detail);
+                    INSERT INTO local_item_assets(account,character_id,instance_id,template_json,count,location,slot,attributes_json,raw119,detail)
+                    VALUES($account,$owner,$uid,$templateJson,$count,$location,$slot,$attributes,$raw,$detail);
                     """;
+            // 资产表的 account 列默认 'local'，新行必须写当前账号（账号共享仓库/共用背包/命运收藏按 account 分区）。
+            if(command.CommandText.Contains("$account"))BindAccount(command);
             if(!shared)
             {
                 command.Parameters.AddWithValue("$owner",LocalItemRules.SharedLocation(row.Location)?DBNull.Value:next.CharacterId);
@@ -95,10 +97,10 @@ public sealed partial class SqliteStateStore
                         UNION ALL SELECT instance_id FROM local_shared_material_assets)
                     GROUP BY instance_id HAVING COUNT(*)>1))
                 +(SELECT COUNT(*) FROM (
-                    SELECT location,slot,COUNT(*) AS count FROM (
-                        SELECT location,slot FROM local_weapon_assets WHERE location=12
-                        UNION ALL SELECT location,slot FROM local_item_assets WHERE location IN (12,44,45))
-                    GROUP BY location,slot HAVING count>1));
+                    SELECT account,location,slot,COUNT(*) AS count FROM (
+                        SELECT account,location,slot FROM local_weapon_assets WHERE location=12
+                        UNION ALL SELECT account,location,slot FROM local_item_assets WHERE location IN (12,44,45))
+                    GROUP BY account,location,slot HAVING count>1));
             """;
         if(Convert.ToInt64(await validate.ExecuteScalarAsync(token))!=0)throw new InvalidDataException("Stored asset UID/container uniqueness or stage completion failed");
     }

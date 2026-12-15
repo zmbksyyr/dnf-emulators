@@ -14,8 +14,14 @@ internal static partial class MiniLauncherHost
     private const string TenProxyExpectedSha256 = "8E6C978EE255996FCBBE235EDFD502DEB5BAF3D5210A3130AEF98BA3D66E0FA3";
 
     // The finished client's own launch ticket (read from the running DNF process).
-    private const string TicketArguments =
-        "99?127.0.0.2?7001?0?1fde6505ab691d443a5a4fc7bd9b275a?01?1?0?0?0?0?1?9n2b1c8r3w7y?0?0?19847";
+    private const string DefaultTicket = "1fde6505ab691d443a5a4fc7bd9b275a";
+    // 外网登录（同 115）：频道入口仍是本机回环（登录器开的 7001 转发口），会话串换成 HTTP 登录发的令牌。
+    private static string _channelHost = "127.0.0.2";
+    private static int _channelPort = 7001;
+    private static string _ticket = DefaultTicket;
+    private static bool _remote;
+    private static string TicketArguments =>
+        $"99?{_channelHost}?{_channelPort}?0?{_ticket}?01?1?0?0?0?0?1?9n2b1c8r3w7y?0?0?19847";
     private const string EnvironmentName = "AMIOKWSDOLN16HCHF9YWS530KM5D78QA";
     private const string EnvironmentValue = "06B07E94";
     private const int GamePort = 10019;
@@ -74,6 +80,7 @@ internal static partial class MiniLauncherHost
 
         string clientDirectory = DefaultClientDirectory;
         bool skipNativeNotify = false;
+        bool allowMulti = false;
         bool clientSet = false;
         for (int i = 0; i < args.Length; i++)
         {
@@ -99,6 +106,26 @@ internal static partial class MiniLauncherHost
                     break;
                 case "--skip-native-notify":
                     skipNativeNotify = true;
+                    break;
+                case "--multi":
+                    allowMulti = true;
+                    break;
+                case "--channel-port":
+                    if (++i >= args.Length || !int.TryParse(args[i], out _channelPort) || _channelPort is < 1000 or > 9999)
+                    {
+                        // TCLS 登录桩写死端口串长度 4（见 LoginStubHex 的 mov r8,4），只能用 4 位端口。
+                        Console.Error.WriteLine("Invalid --channel-port (must be 4 digits).");
+                        return 1;
+                    }
+                    break;
+                case "--ticket":
+                    if (++i >= args.Length || args[i].Length != 32 || !args[i].All(Uri.IsHexDigit))
+                    {
+                        Console.Error.WriteLine("Invalid --ticket (32 hex characters).");
+                        return 1;
+                    }
+                    _ticket = args[i].ToLowerInvariant();
+                    _remote = true;
                     break;
                 default:
                     if (args[i].StartsWith("-"))
@@ -150,23 +177,30 @@ internal static partial class MiniLauncherHost
             return 1;
         }
 
+        // --multi: leave already-running clients alone and patch only the new process tree.
+        var preexisting = new HashSet<int>();
         foreach (Process process in Process.GetProcessesByName("DNF"))
         {
             using (process)
             {
                 string? image = GetImagePath(process.Id);
-                if (PathEquals(image, dnfPath))
+                if (!PathEquals(image, dnfPath)) continue;
+                if (!allowMulti)
                 {
-                    Log($"ERROR: DNF is already running (PID {process.Id}). Close it first.");
+                    Log($"ERROR: DNF is already running (PID {process.Id}). Close it first, or pass --multi.");
                     return 2;
                 }
+                preexisting.Add(process.Id);
             }
         }
+        if (preexisting.Count > 0)
+            Log("Multi-instance: ignoring running DNF PIDs " + string.Join(",", preexisting));
 
         if (!skipNativeNotify)
             Log("Native-notify: built-in payload will be applied after the game connects to port " + GamePort + ".");
 
-        CheckServerListener();
+        if (_remote) Log($"Remote login: channel gateway {_channelHost}:{_channelPort}, game ports from the server's advertised address.");
+        else CheckServerListener();
 
         var start = new ProcessStartInfo(dnfPath, TicketArguments)
         {
@@ -210,6 +244,7 @@ internal static partial class MiniLauncherHost
                 using (process)
                 {
                     int pid = process.Id;
+                    if (preexisting.Contains(pid)) continue;
                     string? image = GetImagePath(pid);
                     if (!PathEquals(image, dnfPath)) continue;
 
@@ -591,11 +626,11 @@ internal static partial class MiniLauncherHost
     {
         var payload = new byte[BlockSize];
 
-        PutString(payload, 0x2000, "127.0.0.2");
-        PutString(payload, 0x2100, "7001");
+        PutString(payload, 0x2000, _channelHost);
+        PutString(payload, 0x2100, _channelPort.ToString(System.Globalization.CultureInfo.InvariantCulture));
         PutString(payload, 0x2200, "01");
         PutString(payload, 0x2300, "0");
-        PutString(payload, 0x2400, "1fde6505ab691d443a5a4fc7bd9b275a");
+        PutString(payload, 0x2400, _ticket);
         // The buffer holds the full "19847"; the FetchTail stub passes length 4 and uses "1984".
         PutString(payload, 0x2500, "19847");
         PutString(payload, 0x2600, "9n2b1c8r3w7y");
@@ -796,6 +831,7 @@ internal static partial class MiniLauncherHost
         Console.WriteLine("Usage: dotnet MiniLauncher.dll [client-directory] [options]");
         Console.WriteLine("  --client <dir>        WeGame client directory (default: " + DefaultClientDirectory + ")");
         Console.WriteLine("  --skip-native-notify  diagnostic only; town/area transitions will not work");
+        Console.WriteLine("  --multi               allow a second client; already-running DNF processes are left untouched");
         Console.WriteLine("  -h, --help            show this help");
         Console.WriteLine();
         Console.WriteLine("Native-notify patches are embedded in this launcher; no external kernel DLL is loaded.");

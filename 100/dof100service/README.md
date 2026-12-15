@@ -38,6 +38,36 @@
 
 `AliasAddresses=["127.0.0.2"]`、`ChannelAddressWidth=32`、`NativeGameCodec=true` 与内置启动器的客户端票据、频道选择及原生包体配套；改回旧的 plaintext/16 字节方案后启动器不能工作。编辑时保留文件中的其他配置。
 
+### 外网组队与 UDP
+
+组队/城镇互见仅在 `Gameplay:LocalAccountEnabled=true`、`Server:NativeGameCodec=true` 且 `Party:Enabled=true`（默认）时启用；单机旧兼容路径不改变原有流量。外网开服还需要 `Server:RemoteAccess=true`、`Server:Address=0.0.0.0`、`Server:AdvertisedAddress=<公网IP>`、`Server:HttpPort=7000`，并放通以下端口：
+
+- TCP：`7000`（HTTP 登录）、`7001`（频道）、`10019`（城镇）及启用的其它频道端口；
+- UDP：`12311-12312`（NoPack 探测）与 `30000-30499`（服务端组队中继，默认端口池）。
+
+云服务器需在安全组/NAT 放通同一 UDP 范围并保持端口映射不变；Windows 主机模式可由控制台“防火墙放行”同时创建 TCP 与 UDP 规则。可在 `Server/config/local.json` 追加（示例）：
+
+```json
+{
+  "Party": {
+    "Enabled": true,
+    "EnableUdp": true,
+    "RelayPortBase": 30000,
+    "RelayPortCount": 500,
+    "ProbeFirstPort": 12311,
+    "ProbeSecondPort": 12312,
+    "RelayBindAddress": "0.0.0.0",
+    "RelayAdvertisedAddress": "<公网IP>",
+    "PublicAreas": [],
+    "InvitationSeconds": 30,
+    "RequireSameSourceAddress": true,
+    "DynamicRoutingKey": true
+  }
+}
+```
+
+`RelayBindAddress`/`RelayAdvertisedAddress` 留空时分别跟随 `Server:Address`/`Server:AdvertisedAddress`。`PublicAreas` 留空=所有城镇区域互见；填写如 `["38/0","39/0","54/1"]` 后仅这些公开区域互见（队友仍保留队伍身份）。若真机确认 ACK1 偏移 5 不能改为每连接路由键，可临时设 `"DynamicRoutingKey": false` 回退固定键。多人共享副本尚未接入，队伍内 `C15/C16` 会收到失败提示；组队范围与待验项见 [Entry 模块](Docs/Modules/Entry.md#城镇互见与普通组队)。
+
 ### 启动
 
 1. 关闭已经运行的 DNF、旧服务端和旧会话。

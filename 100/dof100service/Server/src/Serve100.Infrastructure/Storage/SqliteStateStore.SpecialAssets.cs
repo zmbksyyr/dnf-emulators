@@ -19,7 +19,7 @@ public sealed partial class SqliteStateStore
         }
         using(var command=db.CreateCommand())
         {
-            command.Transaction=tx;command.CommandText="SELECT receipt_grants_json FROM local_fate_exchange_purchases WHERE account='local'";
+            command.Transaction=tx;command.CommandText="SELECT receipt_grants_json FROM local_fate_exchange_purchases";
             using var reader=await command.ExecuteReaderAsync(token);
             while(await reader.ReadAsync(token))
             {

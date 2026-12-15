@@ -41,10 +41,11 @@ public sealed partial class SqliteStateStore : ILocalPlayerMailStore
         using var update=db.CreateCommand();update.Transaction=transaction;
         update.CommandText="""
             UPDATE local_entry_characters SET revision=$nextRevision,gameplay_json=$gameplay
-            WHERE account='local' AND id=$recipient AND revision=$revision
-            AND EXISTS(SELECT 1 FROM local_entry_accounts WHERE account='local' AND owner=$owner AND epoch=$epoch
+            WHERE account=$account AND id=$recipient AND revision=$revision
+            AND EXISTS(SELECT 1 FROM local_entry_accounts WHERE account=$account AND owner=$owner AND epoch=$epoch
                 AND phase=$phase AND selected_id=$sender AND asset_revision=$assetRevision AND cera=$oldCera);
             """;
+        BindAccount(update);
         update.Parameters.AddWithValue("$nextRevision",recipient.Revision);update.Parameters.AddWithValue("$gameplay",await SerializeGameplayAsync(db,transaction,recipient.Id,recipient.Gameplay,token));
         update.Parameters.AddWithValue("$recipient",recipient.Id);update.Parameters.AddWithValue("$revision",previousRevision);
         update.Parameters.AddWithValue("$sender",expected.Selected!.Id);update.Parameters.AddWithValue("$assetRevision",expected.AssetRevision);

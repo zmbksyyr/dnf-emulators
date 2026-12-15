@@ -8,6 +8,8 @@ public sealed record RouteContext(GameSession Session, Func<byte[], Cancellation
     Func<string,string?,ValueTask> RecordResultAsync)
 {
     public int ChannelId { get; init; } = 19;
+    /// <summary>TCP 对端地址；外网中继用它核对 UDP 来源 IP。</summary>
+    public System.Net.IPEndPoint? RemoteEndPoint { get; init; }
     public bool NativePartyNotices { get; init; }
     public bool NativeChannelInformation { get; init; }
     public bool NativeTownProfile140 {get;init;}

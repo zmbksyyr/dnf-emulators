@@ -35,12 +35,14 @@ public sealed partial class SqliteStateStore
         try
         {
             db=await OpenLocal(token);transaction=db.BeginTransaction();
+            await EnsureAccountRow(db,transaction,token);
             var before=await ReadLocalSnapshot(db,transaction,token);long epoch=checked(before.Epoch+1);
             using var command=db.CreateCommand();command.Transaction=transaction;
             command.CommandText="""
                 UPDATE local_entry_accounts SET owner=$owner,epoch=$epoch,phase=$phase,selected_id=NULL
-                WHERE account='local' AND epoch=$oldEpoch AND (owner=$oldOwner OR (owner IS NULL AND $oldOwner IS NULL));
+                WHERE account=$account AND epoch=$oldEpoch AND (owner=$oldOwner OR (owner IS NULL AND $oldOwner IS NULL));
                 """;
+            BindAccount(command);
             command.Parameters.AddWithValue("$owner",owner.ToString("N"));command.Parameters.AddWithValue("$epoch",epoch);
             command.Parameters.AddWithValue("$phase",(int)LocalEntryPhase.Authenticated);command.Parameters.AddWithValue("$oldEpoch",before.Epoch);
             command.Parameters.AddWithValue("$oldOwner",before.OwnerGuid==Guid.Empty?DBNull.Value:before.OwnerGuid.ToString("N"));
@@ -78,9 +80,10 @@ public sealed partial class SqliteStateStore
             command.CommandText="""
                 INSERT INTO local_entry_characters(account,storage_slot,name,name_key,job,level,created,revision,
                     stats_json,resource_hash,town,area,x,y,direction,state,wire_tail,gameplay_json,bag_expansion,coin)
-                SELECT 'local',$slot,$name,$nameKey,$job,1,$created,0,$stats,$hash,$town,$area,$x,$y,$direction,$state,100,$gameplay,0,$coin
-                WHERE EXISTS(SELECT 1 FROM local_entry_accounts WHERE account='local' AND owner=$owner AND epoch=$epoch AND phase=$phase);
+                SELECT $account,$slot,$name,$nameKey,$job,1,$created,0,$stats,$hash,$town,$area,$x,$y,$direction,$state,100,$gameplay,0,$coin
+                WHERE EXISTS(SELECT 1 FROM local_entry_accounts WHERE account=$account AND owner=$owner AND epoch=$epoch AND phase=$phase);
                 """;
+            BindAccount(command);
             command.Parameters.AddWithValue("$slot",slot);command.Parameters.AddWithValue("$name",name);command.Parameters.AddWithValue("$nameKey",key);
             command.Parameters.AddWithValue("$job",template.Job);command.Parameters.AddWithValue("$created",(long)created);
             command.Parameters.AddWithValue("$stats",JsonSerializer.Serialize(template.Stats));command.Parameters.AddWithValue("$hash",template.SourceHash);
@@ -129,7 +132,7 @@ public sealed partial class SqliteStateStore
     private async ValueTask<IPreparedLocalEntryWrite> PrepareSaveCore(LocalAccountSnapshot expected,LocalAccountSnapshot next,
         bool releaseOwner,ImmutableArray<LocalQuestDefinition> arrivalDefinitions,CancellationToken token)
     {
-        if(next.Account!=LocalAccountSnapshot.LocalAccount || next.Epoch!=expected.Epoch
+        if(next.Account!=expected.Account || next.Account!=LocalAccountContext.Current || next.Epoch!=expected.Epoch
             || (!releaseOwner && next.OwnerGuid!=expected.OwnerGuid)
             || (releaseOwner && (next.OwnerGuid!=Guid.Empty || next.Phase!=LocalEntryPhase.Exited || next.Selected!=null)))
             throw new ArgumentException("Invalid local ownership transition");
@@ -184,9 +187,10 @@ public sealed partial class SqliteStateStore
                         UPDATE local_entry_characters SET town=$town,area=$area,x=$x,y=$y,direction=$direction,state=$state,
                             wire_tail=$wireTail,revision=$nextRevision{(arrival?",gameplay_json=$gameplay":"")},
                             return_town=$returnTown,return_area=$returnArea,return_x=$returnX,return_y=$returnY,return_direction=$returnDirection
-                        WHERE account='local' AND id=$id AND revision=$revision
-                        AND EXISTS(SELECT 1 FROM local_entry_accounts WHERE account='local' AND owner=$owner AND epoch=$epoch AND phase=$phase);
+                        WHERE account=$account AND id=$id AND revision=$revision
+                        AND EXISTS(SELECT 1 FROM local_entry_accounts WHERE account=$account AND owner=$owner AND epoch=$epoch AND phase=$phase);
                         """;
+                    BindAccount(position);
                     position.Parameters.AddWithValue("$x",selected.X);position.Parameters.AddWithValue("$y",selected.Y);
                     position.Parameters.AddWithValue("$town",selected.Town);position.Parameters.AddWithValue("$area",selected.Area);
                     position.Parameters.AddWithValue("$state",selected.State);
@@ -205,9 +209,10 @@ public sealed partial class SqliteStateStore
             using var account=db.CreateCommand();account.Transaction=transaction;
             account.CommandText="""
                 UPDATE local_entry_accounts SET phase=$nextPhase,selected_id=$selected,owner=$nextOwner,game_options=$gameOptions,hotkeys=$hotkeys
-                WHERE account='local' AND owner=$owner AND epoch=$epoch AND phase=$phase
+                WHERE account=$account AND owner=$owner AND epoch=$epoch AND phase=$phase
                 AND (selected_id=$beforeSelected OR (selected_id IS NULL AND $beforeSelected IS NULL));
                 """;
+            BindAccount(account);
             account.Parameters.AddWithValue("$nextPhase",(int)next.Phase);account.Parameters.AddWithValue("$selected",next.Selected is { } value?(object)(long)value.Id:DBNull.Value);
             account.Parameters.AddWithValue("$nextOwner",releaseOwner?DBNull.Value:expected.OwnerGuid.ToString("N"));
             account.Parameters.AddWithValue("$gameOptions",next.GameOptions.ToArray());
@@ -245,7 +250,8 @@ public sealed partial class SqliteStateStore
             }
         }
         using var command=db.CreateCommand();command.Transaction=transaction;
-        command.CommandText="UPDATE local_entry_accounts SET owner=NULL,phase=$phase,selected_id=NULL WHERE account='local' AND owner=$owner";
+        command.CommandText="UPDATE local_entry_accounts SET owner=NULL,phase=$phase,selected_id=NULL WHERE account=$account AND owner=$owner";
+        BindAccount(command);
         command.Parameters.AddWithValue("$phase",(int)LocalEntryPhase.Exited);command.Parameters.AddWithValue("$owner",owner.ToString("N"));
         await command.ExecuteNonQueryAsync(token);token.ThrowIfCancellationRequested();transaction.Commit();
     }
@@ -271,7 +277,8 @@ public sealed partial class SqliteStateStore
         Guid owner;long epoch,cera,assetRevision,cargoGold;LocalEntryPhase phase;ushort? selectedId;ImmutableArray<byte> gameOptions,hotkeys;
         using(var account=db.CreateCommand())
         {
-            account.Transaction=transaction;account.CommandText="SELECT owner,epoch,phase,selected_id,cera,asset_revision,game_options,cargo_gold,hotkeys FROM local_entry_accounts WHERE account='local'";
+            account.Transaction=transaction;account.CommandText="SELECT owner,epoch,phase,selected_id,cera,asset_revision,game_options,cargo_gold,hotkeys FROM local_entry_accounts WHERE account=$account";
+            BindAccount(account);
             using var reader=await account.ExecuteReaderAsync(token);if(!await reader.ReadAsync(token))throw new LocalEntryLeaseException();
             owner=reader.IsDBNull(0)?Guid.Empty:Guid.ParseExact(reader.GetString(0),"N");epoch=reader.GetInt64(1);phase=(LocalEntryPhase)reader.GetInt32(2);
             selectedId=reader.IsDBNull(3)?null:checked((ushort)reader.GetInt64(3));cera=reader.GetInt64(4);
@@ -284,8 +291,9 @@ public sealed partial class SqliteStateStore
             command.Transaction=transaction;command.CommandText="""
                 SELECT id,storage_slot,name,job,level,created,revision,stats_json,resource_hash,town,area,x,y,direction,state,wire_tail,
                     return_town,return_area,return_x,return_y,return_direction,gameplay_json
-                FROM local_entry_characters WHERE account='local' ORDER BY storage_slot,id;
+                FROM local_entry_characters WHERE account=$account ORDER BY storage_slot,id;
                 """;
+            BindAccount(command);
             using var reader=await command.ExecuteReaderAsync(token);
             while(await reader.ReadAsync(token))
             {
@@ -309,8 +317,9 @@ public sealed partial class SqliteStateStore
                 SELECT w.character_id,w.instance_id,w.template_id,w.quality_seed,w.durability,w.maximum_durability,
                     w.minimum_level,w.usable_jobs,w.resource_hash,w.raw119,w.attributes_json,w.detail,w.weapon_qualification_json,w.slot
                 FROM local_weapon_assets w JOIN local_entry_characters c ON c.id=w.character_id
-                WHERE c.account='local' AND w.location=3 ORDER BY w.character_id,w.slot;
+                WHERE c.account=$account AND w.location=3 ORDER BY w.character_id,w.slot;
                 """;
+            BindAccount(command);
             using var reader=await command.ExecuteReaderAsync(token);
             while(await reader.ReadAsync(token))
             {
@@ -339,8 +348,9 @@ public sealed partial class SqliteStateStore
             command.Transaction=transaction;command.CommandText="""
                 SELECT i.character_id,i.instance_id,i.template_json,i.count,i.slot,i.attributes_json,i.raw119,i.detail
                 FROM local_item_assets i JOIN local_entry_characters c ON c.id=i.character_id
-                WHERE c.account='local' AND i.location=3 ORDER BY i.character_id,i.slot;
+                WHERE c.account=$account AND i.location=3 ORDER BY i.character_id,i.slot;
                 """;
+            BindAccount(command);
             using var reader=await command.ExecuteReaderAsync(token);
             while(await reader.ReadAsync(token))
             {
@@ -365,7 +375,7 @@ public sealed partial class SqliteStateStore
         LocalCharacter? selected=selectedId is { } id?entries.Single(c=>c.Id==id):null;
         var exchange=await ReadFateExchange(db,transaction,assetRevision,token);
         var premium=await ReadPremium(db,transaction,token);
-        var snapshot=new LocalAccountSnapshot(LocalAccountSnapshot.LocalAccount,owner,epoch,phase,entries,selected,cera,AssetRevision:assetRevision) {Exchange=exchange,GameOptions=gameOptions,Hotkeys=hotkeys,Premium=premium,AccountCargoGold=cargoGold};
+        var snapshot=new LocalAccountSnapshot(LocalAccountContext.Current,owner,epoch,phase,entries,selected,cera,AssetRevision:assetRevision) {Exchange=exchange,GameOptions=gameOptions,Hotkeys=hotkeys,Premium=premium,AccountCargoGold=cargoGold};
         _=await ReadGlobalAssetIdentityIndex(db,transaction,snapshot,token);return snapshot;
     }
     private sealed class LocalWrite(SqliteConnection db,SqliteTransaction transaction,LocalAccountSnapshot proposed) : IPreparedLocalEntryWrite

@@ -8,6 +8,8 @@
 | ENTRY-ACCOUNT | 本地账号与频道流程 | ChannelEntry/LocalEntry/LocalEntryModule | 合成资源、真实TCP与SQLite；按交付收据记录实际执行 | NOT_OBSERVED |
 | ENTRY-CHARACTER | 名称、16个基础职业及资源支持的转职分支创建、列表、选择和退出 | LocalEntry/LocalEntryPackets | 条件拒绝、提交、回滚、断线和恢复；full逐职业/分支实际PVF建角、重新登录与进城 | NOT_OBSERVED |
 | PARTY-LEAVE | 普通城镇自身退队、洞察未开始或已结束的单成员队伍退出及重新建队 | LocalPartyLeave/LocalPartyPackets；[范围](Modules/Entry.md#主动退出自身队伍) | 原生正文边界、真实TCP包序、重复/拒绝、持久lease及玩家存档不变 | NOT_OBSERVED；进行中的挑战须先结束，不包含多人或踢人 |
+| TOWN-PRESENCE | 同频道同城镇区域多人互见、移动广播、切区/进副本隐藏与回城重入、断线/顶号清理 | LocalPartyWorld/LocalPartyWorldModule；[范围](Modules/Entry.md#城镇互见与普通组队) | 合成协议与状态机、真实UDP中继/探测端口、N9多人布局、既有单机零差异 | NOT_OBSERVED；真实双账号客户端画面与移动同步待验收 |
+| PARTY-MULTI | 2–4人普通城镇组队：邀请/接受/拒绝、建队重放、踢人、转队长、退队、聊天、血蓝条、UDP中继与端点表 | LocalPartyWorld/LocalPartyWorldModule/LocalPartyUdp；[范围](Modules/Entry.md#城镇互见与普通组队) | PartyWorldTests协议/状态/顺序/中继；既有Oculus与原生填充24/24；真实外网TCP待验 | NOT_OBSERVED；共享副本、查看装备、公会、重连保留队伍未接入；多人C15/C16拒绝 |
 | ENTRY-DUEL-PREFLIGHT | 决斗场195选择、自由13/排位8独立频道、自动选角与大厅投影 | LocalEntry/LocalChannelCatalog/LocalDuelEntryPackets；[范围](Modules/Entry.md#决斗场选择入口) | 独立字节、真实TCP往返/重复/拒绝、旧owner、独立端点和存档位置不变 | NOT_OBSERVED；不包含匹配、对战和结算 |
 | ENTRY-AI-ARCADE | AI按钮、三档单人原生AI建房/回合/重试/退出 | LocalArcadeModule/LocalArcadeExecutor/LocalArcadeCatalog；[范围](Modules/Entry.md#单人ai决斗) | 独立字节、三档TCP、拒绝/重复/旧owner、资源解析及存档零写入 | NOT_OBSERVED；客户端委托战斗，无永久消耗和奖励，不包含玩家匹配 |
 | ENTRY-DUEL-PRACTICE | 自由/排位主大厅决斗练习、退出及重入 | LocalArcadeExecutor；[范围](Modules/Entry.md#决斗练习) | 两频道真实TCP、完整mode6房间与退出包序、重复/拒绝、任务资格隔离及存档零写入 | NOT_OBSERVED；原生本地练习，无奖励，不要求训练任务 |

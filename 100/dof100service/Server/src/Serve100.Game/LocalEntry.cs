@@ -153,7 +153,7 @@ public static class LocalEntryRules
     // non-ASCII spelling is preserved rather than inventing a locale-specific rule.
     public static string NameKey(string name)=>string.Create(name.Length,name,static (target,source)=>
     {for(int i=0;i<source.Length;i++)target[i]=source[i] is >= 'A' and <= 'Z'?(char)(source[i]+('a'-'A')):source[i];});
-    public static bool Owns(LocalAccountSnapshot state,Guid owner)=>state.Account==LocalAccountSnapshot.LocalAccount
+    public static bool Owns(LocalAccountSnapshot state,Guid owner)=>state.Account==LocalAccountContext.Current
         && state.OwnerGuid==owner && state.Epoch>0 && state.Phase!=LocalEntryPhase.Exited;
     public static bool CanManageRoster(LocalAccountSnapshot state)=>state.Phase is LocalEntryPhase.Authenticated or LocalEntryPhase.CharacterList;
     public static bool CanSelect(LocalAccountSnapshot state,ushort index)=>state.Phase is LocalEntryPhase.Authenticated or LocalEntryPhase.CharacterList

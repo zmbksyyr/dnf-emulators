@@ -336,15 +336,21 @@ public static class LocalEntryPackets
             .U16(stats.JumpPower).U32(stats.Weight).U8(100).Raw(new byte[7]).Bytes();
     }
     public static byte[] PingAccepted(uint tick)=>new PacketWriter(5).U8(1).U32(tick).Bytes();
-    public static byte[] Login(uint gamePort,byte channelType=1)
+    public const uint DefaultRoutingKey=0xDE509F65;
+    // Native ACK1: offset 5 is the client's NoPack routing key. The legacy
+    // local profile used the fixed token; the multi-player town connection
+    // assigns a per-connection unique nonzero key so 0/11 peer rows do not
+    // alias each other.
+    public static byte[] Login(uint gamePort,byte channelType=1,uint routingKey=DefaultRoutingKey)
     {
         if(gamePort is 0 or >ushort.MaxValue)throw new ProtocolException("Invalid local game port");
+        if(routingKey==0)throw new ProtocolException("Native login routing key must be nonzero");
         // fae ScenePackets.Login: native local login state and loopback endpoint;
         // no user-supplied account/password request exists in this profile.
         if(channelType is not (1 or 8 or 13 or 63))throw new ProtocolException("Unsupported local channel type");
         // Native ACK1 third payload byte after result is game+1148's channel type.
-        return new PacketWriter(64).Raw([1,1,1,channelType,1]).U32(0xde509f65)
-            .Block("127.0.0.1"u8).U32(gamePort).U32(0).Raw(new byte[2]).Raw([1,1]).Raw(new byte[20]).Bytes();
+        return new PacketWriter(64).Raw([1,1,1,channelType,1]).U32(routingKey)
+            .Block(Encoding.ASCII.GetBytes(ChannelDirectoryPackets.AdvertisedAddress)).U32(gamePort).U32(0).Raw(new byte[2]).Raw([1,1]).Raw(new byte[20]).Bytes();
     }
     // Native ACK3 reads an I32 after success even for channel-change reason1.
     // Zero skips the optional post-exit action before closing the old connection.
