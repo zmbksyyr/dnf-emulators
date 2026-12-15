@@ -1,0 +1,6 @@
+[Logs]
+Console=1
+File=1
+
+[Plugins]
+Plugin0=plugin\MultiInstance.dll
