@@ -4,9 +4,10 @@
 | --- | --- |
 | 找不到dotnet / net10.0不支持 | SDK不是仅Runtime；检查global.json与dotnet --list-sdks |
 | 找不到Serve100.Host.dll或指定命令/文件 | 完整源码中的高级 Tool/Commands/START_SERVER会先编译；不要只复制一个BAT或从Server直接运行未编译输出 |
-| 源码ZIP首次启动 | 安装Git/.NET10 SDK、完整下载包含Data的仓库；高级 Tool/Commands/START_SERVER自动快照与编译，已有仓库不会自动提交 |
+| 源码ZIP首次启动 | 只需安装.NET 10 SDK（Git 可选）并完整下载包含Data的仓库；有Git时高级 Tool/Commands/START_SERVER自动快照与编译，没有Git时直接按内容摘要编译；已有仓库不会自动提交 |
 | 提示本源码实例已运行 | 使用本目录STOP_SERVER正常停止；启动器不会覆盖在线DLL或结束其他实例 |
-| Git无提交 / 源码身份不一致 | ZIP源码先init/add/commit，改源码后重新BUILD；旧报告不代替新提交 |
+| Git无提交 / 源码身份不一致 | 没有Git或源码ZIP直接编译时按文件内容摘要生成身份；已有Git仓库但无提交时先提交；改源码后重新编译，旧报告不代替新构建 |
+| 编译提示需要Git / 找不到git | 已不再强制要求Git：更新 Tool/BuildIdentity.ps1 与 Tool/Start-Source.ps1 后只需 .NET 10 SDK；首次编译仍需 NuGet 网络 |
 | 已有独立Git仓库，却提示inside another Git repository | 旧版启动脚本可能在中文路径及非UTF-8窗口中误读Git路径；更新Tool/Start-Source.ps1。新版按UTF-8读取，不需要删除.git或重装Git。确实位于外层仓库时，移至独立目录或自行按该仓库规则导入 |
 | NuGet失败 | 看实际源/网络错误；依赖以csproj为准 |
 | PVF/profile/频道脚本失败 | 运行CHECK_RESOURCES.bat核对配套四文件；恢复缺失或损坏文件，配置路径基于Next，不改哈希绕过损坏 |

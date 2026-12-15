@@ -103,6 +103,7 @@ internal static class BuildIdentity
             return Task.CompletedTask;
         });
         yield return("Subdirectory build identity scopes tracked untracked deleted files and parent Git state",RepositoryScope);
+        yield return("Non Git source identity uses the content manifest and excludes runtime resources",NonGitScope);
     }
 
     private static async Task RepositoryScope()
@@ -193,6 +194,54 @@ internal static class BuildIdentity
         var identityChanged=await Verify("committed");Check.Equal(1,identityChanged.Exit);
         Check.True(identityChanged.Error.Contains("Repository commit identity changed",StringComparison.Ordinal));
         Check.True(!parentCommit.GetProperty("RepoDirty").GetBoolean() && !parentCommit.GetProperty("FrameworkDirty").GetBoolean());
+    }
+
+    private static async Task NonGitScope()
+    {
+        string root=Path.Combine(Path.GetTempPath(),"serve100-nongit-"+Guid.NewGuid().ToString("N"));
+        try
+        {
+            void Write(string relative,string value)
+            {
+                string path=Path.Combine(root,relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path,value,new UTF8Encoding(false));
+            }
+            Write(Path.Combine("src","a.cs"),"class A {}\n");
+            Write(".gitignore","artifacts/\n");
+            Write(Path.Combine("Data","README.md"),"readme\n");
+            Write(Path.Combine("Data","Pvf","sk.dat"),"sk\n");
+            Write(Path.Combine("Data","Pvf","Script.pvf"),"pvf\n");
+            Write(Path.Combine("runtime","a.log"),"log\n");
+            Write(Path.Combine("config","local.json"),"{}\n");
+            Write(Path.Combine("artifacts","x.dll"),"dll\n");
+            string script=Path.Combine(Program.Root,"Tool","BuildIdentity.ps1"),sdk=Program.Build.Source.GetProperty("SdkVersion").GetString()!;
+            string shell=OperatingSystem.IsWindows()
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32","WindowsPowerShell","v1.0","powershell.exe")
+                : "pwsh";
+            Task<(int Exit,string Output,string Error)> Script(params string[] arguments) => Process(shell,root,
+                new[]{"-NoProfile","-ExecutionPolicy","Bypass","-File",script}.Concat(arguments).ToArray());
+            async Task<JsonElement> Capture(string name)
+            {
+                string path=Path.Combine(root,"artifacts",name+".json");
+                var result=await Script("-Mode","Capture","-Root",root,"-Output",path,"-SdkVersion",sdk);
+                Check.True(result.Exit==0,"Non-Git identity capture failed: "+result.Error+result.Output);
+                using var data=JsonDocument.Parse(await File.ReadAllTextAsync(path));return data.RootElement.Clone();
+            }
+            var initial=await Capture("initial");
+            Check.Equal(JsonValueKind.Null,initial.GetProperty("SourceCommit").ValueKind);
+            Check.Equal(JsonValueKind.Null,initial.GetProperty("SourceTree").ValueKind);
+            Check.Equal(".",initial.GetProperty("RepoRelativeFramework").GetString());
+            Check.True(initial.GetProperty("RepoDirty").GetBoolean() && initial.GetProperty("Dirty").GetBoolean());
+            Check.Equal(".gitignore,Data/Pvf/sk.dat,Data/README.md,src/a.cs",
+                string.Join(',',initial.GetProperty("SourceFiles").EnumerateArray().Select(x=>x.GetProperty("Path").GetString())));
+            var verify=await Script("-Mode","Verify","-Root",root,"-SnapshotPath",Path.Combine(root,"artifacts","initial.json"),"-Output",Path.Combine(root,"artifacts","initial.receipt.json"));
+            Check.Equal(0,verify.Exit);
+            Write(Path.Combine("src","a.cs"),"class A { int Changed; }\n");
+            var changed=await Capture("changed");
+            Check.True(initial.GetProperty("SourceDigest").GetString()!=changed.GetProperty("SourceDigest").GetString());
+        }
+        finally { try { Directory.Delete(root,true); } catch { } }
     }
 
     private static async Task<(int Exit,string Output,string Error)> Process(string executable,string cwd,params string[] arguments)
