@@ -101,15 +101,19 @@ internal static class AuctionListingTests
     static void Pagination()
     {
         using var f = new Fixture();
-        f.Service.Seed(12, f.Now, [Item(101010912, ItemKind.Equipment, 1)]);
+        const int batch = AuctionService.PageSize;
+        f.Service.Seed(batch + 2, f.Now, [Item(101010912, ItemKind.Equipment, 1)]);
         var first = f.Search(AuctionCategoryFilter.All, 0);
-        var second = f.Search(AuctionCategoryFilter.All, AuctionService.PageSize);
-        var beyond = f.Search(AuctionCategoryFilter.All, 20);
-        That(AuctionService.PageSize == 10 && first.Listings.Length == 10 && second.Listings.Length == 2 && beyond.Listings.Length == 0,
-            "每页 10 条：本批条数按偏移切分，越界返回空批");
-        That(first.TotalCount == 12 && second.TotalCount == 12 && beyond.TotalCount == 12,
-            "匹配总数不受 offset 与本批条数影响，客户端据此算总页数");
-        That(first.Listings[9].ListingId + 1 == second.Listings[0].ListingId, "按 listing_id 稳定排序，翻页不重不漏");
+        var second = f.Search(AuctionCategoryFilter.All, batch);
+        var beyond = f.Search(AuctionCategoryFilter.All, batch * 2);
+        That(batch == 60 && first.Listings.Length == batch && second.Listings.Length == 2 && beyond.Listings.Length == 0,
+            "一次返回六页数据，尾批只发送有效挂牌");
+        That(first.TotalCount == batch + 2 && second.TotalCount == batch + 2 && beyond.TotalCount == batch + 2,
+            "各批匹配总数一致");
+        That(first.Listings[^1].ListingId + 1 == second.Listings[0].ListingId, "翻批不重不漏");
+        var bytes = AuctionPackets.SearchReply(0, first.TotalCount, first.Listings);
+        That(bytes.Length == 8 + batch * AuctionPackets.RecordSize && BitConverter.ToUInt16(bytes, 6) == batch &&
+            BitConverter.ToInt32(bytes, 2) == batch + 2, "搜索包条数与长度一致");
     }
 
     static void Filters()
@@ -144,7 +148,9 @@ internal static class AuctionListingTests
     static void TemplateCandidates()
     {
         using var f = new Fixture();
-        f.Repository.InsertListings(Enumerable.Range(0, 12).Select(index =>
+        const int batch = AuctionService.PageSize;
+        const int count = batch + 2;
+        f.Repository.InsertListings(Enumerable.Range(0, count).Select(index =>
             Stackable(index == 0 ? 7 : null, "候选", index % 2 == 0 ? 3037 : 1000, f.Now,
                 index % 2 == 0 ? ItemKind.Material : ItemKind.Consumable, 1)).Append(
             Draft(null, "候选外", 101010912, f.Now)).ToImmutableArray());
@@ -153,15 +159,15 @@ internal static class AuctionListingTests
             ItemTemplateIds = [3037, 1000, 3037]
         };
         var first = f.Service.Search(request, null, f.Now);
-        var second = f.Service.Search(request with { Offset = 10 }, null, f.Now);
-        That(first.TotalCount == 12 && first.Listings.Length == 10 && second.TotalCount == 12 && second.Listings.Length == 2 &&
-            first.Listings.Concat(second.Listings).Select(row => row.ListingId).Distinct().Count() == 12,
+        var second = f.Service.Search(request with { Offset = batch }, null, f.Now);
+        That(first.TotalCount == count && first.Listings.Length == batch && second.TotalCount == count && second.Listings.Length == 2 &&
+            first.Listings.Concat(second.Listings).Select(row => row.ListingId).Distinct().Count() == count,
             "多模板 IN 同时应用于总数与分页，重复模板不重复挂牌，自己的挂牌也可见");
-        That(f.Service.Search(request with { CategoryId = 13002 }, null, f.Now).TotalCount == 6 &&
-            f.Matches(first.Plan!.Filter).Length == 12,
+        That(f.Service.Search(request with { CategoryId = 13002 }, null, f.Now).TotalCount == count / 2 &&
+            f.Matches(first.Plan!.Filter).Length == count,
             "多模板与分类取交集，内存过滤前的全量匹配入口使用同一候选集合");
         var sorted = f.Service.Search(request with { SortOrder = AuctionSortOrder.PriceDesc }, null, f.Now);
-        That(sorted.TotalCount == 12 && sorted.Listings.All(row => row.ItemTemplateId is 3037 or 1000),
+        That(sorted.TotalCount == count && sorted.Listings.All(row => row.ItemTemplateId is 3037 or 1000),
             "多模板自定义排序仍保持候选限制与正确总数");
         That(f.Service.Search(request with { ItemTemplateIds = [] }, null, f.Now).TotalCount == 0 &&
             f.Service.Search(request with { ItemTemplateIds = [999_999] }, null, f.Now).TotalCount == 0,
@@ -254,8 +260,8 @@ internal static class AuctionListingTests
         // 第一层：表与仓储。数据完好 —— 这一层不可能滤掉行。
         That(f.Repository.CountListings() == 14, "库里 14 行（13 条在售 + 1 条已取消）：整表计数不做任何过滤");
         var unfiltered = f.Repository.Search(new(null, null), f.Now, 0, AuctionService.PageSize);
-        That(unfiltered.TotalCount == 13 && unfiltered.Listings.Length == AuctionService.PageSize,
-            "仓储分页搜索（无分类条件）回 13 条匹配、本页 10 条：在售/未过期条件没有把行滤掉");
+        That(unfiltered.TotalCount == 13 && unfiltered.Listings.Length == 13,
+            "仓储分页搜索（无分类条件）回 13 条匹配、本批 13 条：在售/未过期条件没有把行滤掉");
 
         // 第二层：SQL 侧的大类下推。它是分类过滤唯一下推到 SQL 的一维，且不能把大类整体滤空。
         That(f.Matches(new(null, null, ImmutableArray.Create((byte)ItemKind.Equipment))).Length == 10,
@@ -346,9 +352,9 @@ internal static class AuctionListingTests
         That(dropped == 0, "每条记录的道具块都过客户端的丢行门闸（itemId 合法 ⇒ 块 +6 > 0），编码层不吞行");
         var all = f.Search(AuctionCategoryFilter.All, 0);
         var allReply = AuctionPackets.SearchReply(0, all.TotalCount, all.Listings);
-        That(BitConverter.ToInt32(allReply, 2) == 13 && BitConverter.ToUInt16(allReply, 6) == AuctionService.PageSize &&
-            allReply.Length == 8 + AuctionService.PageSize * AuctionPackets.RecordSize,
-            "「全部」的帧头是 13 条匹配 + 本页 10 条，体长与记录数自洽（编码层不从总数里减行）");
+        That(BitConverter.ToInt32(allReply, 2) == 13 && BitConverter.ToUInt16(allReply, 6) == 13 &&
+            allReply.Length == 8 + 13 * AuctionPackets.RecordSize,
+            "「全部」的帧头是 13 条匹配 + 本批 13 条，体长与记录数自洽（编码层不从总数里减行）");
     }
 
     /// <summary>
@@ -403,16 +409,17 @@ internal static class AuctionListingTests
         That(f.Matches(f.Search(14001, 0).Plan!.Filter).Select(row => row.ItemKind).Distinct().SequenceEqual(new byte[] { 6 }),
             "宠物装备子叶下推 SQL 的 item_kind 只有 6（与内存部位口径一致）");
 
-        // 内存过滤在分页之前：再加 10 条项链后，项链子叶的匹配总数必须是过滤后的 11（不是整表条数），
-        // 否则客户端按 10 条一页算出的页数会虚高、翻到后面全是空页。
-        for (int index = 0; index < 10; index++)
-            f.Repository.InsertListings([Stackable(null, "项链" + index, 102030101, f.Now, ItemKind.Equipment, 1)]);
+        // 过滤后再按批次分页，尾批仅保留最后一条命中。
+        const int batch = AuctionService.PageSize;
+        f.Repository.InsertListings([.. Enumerable.Range(0, batch).Select(index =>
+            Stackable(null, "项链" + index, 102030101, f.Now, ItemKind.Equipment, 1))]);
         var paged = f.Search(12001, 0);
-        That(paged.TotalCount == 11 && paged.Listings.Length == 10, "首饰子叶的匹配总数与每页 10 条都是过滤后的口径");
-        var second = f.Search(12001, AuctionService.PageSize);
-        That(second.TotalCount == 11 && second.Listings.Length == 1 && second.Listings.All(row => row.SellerName.StartsWith("项链")),
-            "翻到第二页仍是过滤后的口径，不重不漏");
-        That(f.Search(12001, 20).Listings.Length == 0 && f.Search(12001, 20).TotalCount == 11, "越界返回空批但总数不变");
+        That(paged.TotalCount == batch + 1 && paged.Listings.Length == batch, "首饰子叶过滤后分页");
+        var second = f.Search(12001, batch);
+        That(second.TotalCount == batch + 1 && second.Listings.Length == 1 && second.Listings[0].SellerName.StartsWith("项链"),
+            "第二批仍为过滤后的命中");
+        That(f.Search(12001, batch * 2).Listings.Length == 0 && f.Search(12001, batch * 2).TotalCount == batch + 1,
+            "越界返回空批但总数不变");
     }
 
     /// <summary>

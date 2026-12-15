@@ -1257,8 +1257,8 @@ internal sealed record AuctionListing(
 }
 
 /// <summary>
-/// 一页搜索结果。<see cref="TotalCount"/> 是过滤后的**匹配总数**，不受 offset/limit 影响：
-/// 客户端按每页 10 条算总页数决定「下一页」是否可用，回本批条数会被算成只有一页。
+/// 一批搜索结果。<see cref="TotalCount"/> 是过滤后的**匹配总数**，不受 offset/limit 影响：
+/// 客户端每批取 60 条，按每页 10 条算总页数决定「下一页」是否可用，回本批条数会被算成只有一页。
 /// <see cref="Plan"/> 是本次分类过滤的说明，由 <see cref="AuctionService.Search"/> 补上（仓储不解释分类），
 /// 供 Handler 写与页面数据同源的日志。
 /// </summary>
@@ -1305,7 +1305,7 @@ internal readonly record struct AuctionAveragePrice(int Average, int Count)
 internal enum AuctionKeySource
 {
     GoldReference,
-    /// <summary>有在售挂牌：key = 在售均价。</summary>
+    /// <summary>有在售挂牌时优先用最低一口价，无一口价时取在售均价。</summary>
     Listings,
 
     /// <summary>无在售挂牌：key = 该模板的**商店售价**（PVF `[price]` / `[value]`，见 <c>ItemShopPrice.Gold</c>）。</summary>
@@ -1365,3 +1365,5 @@ internal readonly record struct AuctionSeedItem(int ItemTemplateId, byte ItemKin
 /// <see cref="ItemIds"/> 是本次写入的挂牌按行对应的物品模板 id，供启动日志核对。
 /// </summary>
 internal sealed record AuctionSeedResult(int Created, ImmutableArray<int> ItemIds);
+
+internal readonly record struct AuctionPriceTier(int UnitPrice, int Count);

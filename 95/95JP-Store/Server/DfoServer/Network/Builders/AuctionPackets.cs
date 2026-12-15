@@ -75,7 +75,7 @@ internal static class AuctionPackets
     /// 搜索应答（合同编码）：
     /// <c>flag:u8(=1) + mode:u8(回显请求首字节) + 匹配总件数:i32 + 本批条数:u16 + N×168B 记录</c>。
     ///
-    /// 第三个字段是**匹配总数**而不是本批条数：客户端按每页 10 条算总页数决定「下一页」是否可用。
+    /// 第三个字段是**匹配总数**而不是本批条数：客户端每批取 60 条，按每页 10 条算总页数决定「下一页」是否可用。
     /// <paramref name="mode"/> 默认回显请求首字节：客户端 186 回调 <c>0x023524E0</c> 按这个字节分流到
     /// **两个不同的窗口类型与两套填充函数**（<c>1</c> → GetWindow(7) + <c>0x26FF7D0</c>；
     /// <c>0</c> → GetWindow(6) + <c>0x371A6C0</c>），回错窗口 ⇒ 记录被灌进另一类窗口的面板。
@@ -662,10 +662,11 @@ internal static class AuctionPackets
     /// 长度必须与候选声明的 <see cref="AuctionAveragePriceReply.BodyLength"/> 完全一致，否则直接抛异常
     /// （宁可少发一个候选，也不能发出长度与声明不符的包 —— 那是 D95 读超的直接来源）。
     ///
-    /// <paramref name="key"/> = 本次算出的均价（无在售时为 0，表示「无均价数据」）；key 与价格列表同源，
-    /// 因为客户端把 key 当一口价输入框的预填值、把列表当价格表，两者不同源时界面会自相矛盾。
+    /// 普通拍卖的 <paramref name="key"/> 取最低一口价或回退参考价。
+    /// <paramref name="tiers"/> 为同一次查询生成的价量档位。探针和金币寄售不传档位，保留原编码。
     /// </summary>
-    public static byte[] AveragePriceReply(int mode, int key, AuctionAveragePriceReply? candidate)
+    public static byte[] AveragePriceReply(int mode, int key, AuctionAveragePriceReply? candidate,
+        IReadOnlyList<AuctionPriceTier>? tiers = null)
     {
         AuctionAveragePriceReply.Validate(candidate);
         var shape = candidate!;
@@ -686,7 +687,7 @@ internal static class AuctionPackets
                 // 是 kind（并参与 CRC），不承担这个 flag ⇒ 不加 flag 就会少 1 字节而被客户端读超。
                 WriteBodyFlag(body);
                 WriteModeAndKey(body, mode, key, BodyFlagLength);
-                WriteVectors(body, key, vectorsOffset: BodyFlagLength + 9, candidate: shape);
+                WriteVectors(body, key, vectorsOffset: BodyFlagLength + 9, candidate: shape, tiers: tiers);
                 break;
 
             case AuctionAveragePriceReply.ShapeReference57:
@@ -694,7 +695,7 @@ internal static class AuctionPackets
                 WriteModeAndKey(body, mode, key, 0);
                 // [5..8] unused 必须占位（参考实现读进局部变量但不使用），保持 0。
                 // [9..] 两个价格向量，各 VectorLength 个 i32，与 key 同源。
-                WriteVectors(body, key, vectorsOffset: 9, candidate: shape);
+                WriteVectors(body, key, vectorsOffset: 9, candidate: shape, tiers: tiers);
                 break;
 
             case AuctionAveragePriceReply.ShapeLegacy37:
@@ -749,8 +750,9 @@ internal static class AuctionPackets
         WriteInt32(body, offset + 1, key);
     }
 
-    /// <summary>写参考结构的两个价格向量（各 VectorLength 个 i32，与 key 同源）。</summary>
-    static void WriteVectors(byte[] body, int key, int vectorsOffset, AuctionAveragePriceReply candidate)
+    /// <summary>依次写入单价和数量两个向量，每个向量各有 VectorLength 个 i32。</summary>
+    static void WriteVectors(byte[] body, int key, int vectorsOffset, AuctionAveragePriceReply candidate,
+        IReadOnlyList<AuctionPriceTier>? tiers)
     {
         for (int vector = 0; vector < 2; vector++)
         {
@@ -759,7 +761,10 @@ internal static class AuctionPackets
                 int offset = vectorsOffset + vector * candidate.VectorLength * 4 + index * 4;
                 if (offset + 4 > body.Length)
                     break;
-                WriteInt32(body, offset, key);
+                // 右栏单价在前，左栏数量在后。普通面板缺少的档位留零。
+                int value = tiers is null ? key : index >= tiers.Count ? 0 :
+                    vector == 0 ? tiers[index].UnitPrice : tiers[index].Count;
+                WriteInt32(body, offset, value);
             }
         }
     }

@@ -205,10 +205,10 @@ internal sealed partial class AuctionService(IAuctionListingStore store, Auction
     Func<byte[], ItemKind, ItemCore> itemCoreSnapshot, GoldLimitCatalog? goldLimits = null)
 {
     /// <summary>
-    /// 客户端按每页固定 10 条计算总页数与翻页偏移，本批条数必须与它一致，
-    /// 否则「下一页」的偏移会跳过或重复记录。
+    /// 一批对应客户端本地切换的六页，每页十行。下一批的偏移为 60 的倍数。
     /// </summary>
-    public const int PageSize = 10;
+    public const int PagesPerBatch = 6;
+    public const int PageSize = 10 * PagesPerBatch;
 
     /// <summary>
     /// 一个角色的在售挂牌上限。参考实现里官方无拍卖券角色上限为 5，且**触顶时客户端只会弹 `0xd2`
@@ -298,57 +298,44 @@ internal sealed partial class AuctionService(IAuctionListingStore store, Auction
         if (itemTemplateId <= 0)
             return AuctionAveragePrice.None;
         // 仓储没有聚合入口，这里复用同一套在售/未过期/模板过滤条件取全量匹配（见 IAuctionListingStore）。
-        // 单价查询的条数天然受「同一模板在售件数」限制，与搜索一页 10 条无关。
-        var matches = store.LoadMatches(new(itemTemplateId, null, Gold: false), now);
-        if (matches.IsDefaultOrEmpty)
-            return AuctionAveragePrice.None;
-        long sum = 0;
-        foreach (var listing in matches)
-            sum += listing.DisplayPrice;
-        return new(checked((int)(sum / matches.Length)), matches.Length);
+        // 查询同一模板的所有在售挂牌，不受搜索批次大小限制。
+        return Average(store.LoadMatches(new(itemTemplateId, null, Gold: false), now));
     }
 
-    /// <summary>
-    /// CMD 182 应答要下发的 <c>key</c>（参考单价）：
-    ///   - **有在售** → 在售均价（<see cref="AveragePrice"/>，与列表「当前竞拍」列同源）；
-    ///   - **无在售** → 该模板的**商店售价**（PVF 的 `[price]`，无 `[price]` 时取 `[value]`，
-    ///     见 <c>NpcShopCatalog.ItemShopPrice.Parse</c> 的 `gold` 归并），因为客户端拿这个值预填一口价输入框，
-    ///     并在提交时校验「不能低于商店销售的价格」——回 0 会同时踩中「没有价格数据」与「低于商店价」
-    ///     两条客户端判定（这就是「一直停在『正在统计拍卖行价格……』、上架必失败」的原因）；
-    ///   - **商店价也取不到**（模板缺失 / 商店价为 0）→ 兜底 <see cref="AuctionKeyPrice.MinimumKey"/>（1）。
-    ///
-    /// 依据：`_review/06-拍卖行协议参考-S4A21.md` §4.1 与参考实现 `Data/auction_avg_reply.txt:441`
-    /// （key 兼作非零门，实现里夹到至少 1）、`:307-312`（`keyminprice`：无在售时回落到 `keyprice`）。
-    /// **不写死价格表、不加随机扰动**：无在售时的价来自该模板自己的 PVF 字段。
-    /// </summary>
-    public AuctionKeyPrice ResolveAverageKey(int itemTemplateId, long now, bool goldMarket = false)
+    static AuctionAveragePrice Average(ImmutableArray<AuctionListing> matches) =>
+        matches.IsDefaultOrEmpty ? AuctionAveragePrice.None :
+            new(checked((int)(matches.Sum(x => (long)x.DisplayPrice) / matches.Length)), matches.Length);
+
+    // 使用同一批在售数据生成底价和面板，避免行情变化导致首行与底价不一致。
+    internal static ImmutableArray<AuctionPriceTier> PriceTiers(IEnumerable<AuctionListing> listings) =>
+        [.. listings.Where(x => x.BuyoutPrice > 0 && x.ItemCount > 0)
+            .GroupBy(x => x.BuyoutPrice).OrderBy(g => g.Key).Take(6)
+            .Select(g => new AuctionPriceTier(g.Key, (int)Math.Min(int.MaxValue, g.Sum(x => (long)x.ItemCount))))];
+
+    public AuctionKeyPrice ResolveAverageKey(int itemTemplateId, long now, bool goldMarket = false) =>
+        ResolveAverageKey(itemTemplateId, now, goldMarket, out _);
+
+    public AuctionKeyPrice ResolveAverageKey(int itemTemplateId, long now, bool goldMarket,
+        out ImmutableArray<AuctionPriceTier> tiers)
     {
+        tiers = [];
         if (goldMarket && AuctionGoldTickets.TryGetByItemId(itemTemplateId, out var ticket))
         {
             int reference = checked(ticket.FaceGold / 1_000_000 * 200);
             return new(0, 0, reference, reference, AuctionKeySource.GoldReference, null);
         }
-        var average = AveragePrice(itemTemplateId, now);
+        var matches = itemTemplateId <= 0 ? ImmutableArray<AuctionListing>.Empty :
+            store.LoadMatches(new(itemTemplateId, null, Gold: false), now);
+        var average = Average(matches);
         var (floor, note) = ShopPriceFloor(itemTemplateId);
-        // 有在售就如实回均价（不改写成商店价：列表显示的就是行情，均价必须与它同源）；
-        // 无在售才用下限，并让日志能分辨三种来源。
-        // ★ 两档都把 key 夹到 ≥ 1：客户端拿 key 当「有价格数据」的非零门，**0 永远是错的取值**
-        //   （均价算出来是 0 只可能来自 0 价挂牌这种退化数据，此时按参考实现的做法夹到 1）。
-        if (average.Count > 0)
-            return new(average.Average, average.Count, floor, Math.Max(average.Average, AuctionKeyPrice.MinimumKey),
-                AuctionKeySource.Listings, null);
-        return new(0, 0, floor, floor, floor > AuctionKeyPrice.MinimumKey ? AuctionKeySource.ShopPrice : AuctionKeySource.Minimum, note);
+        if (average.Count == 0)
+            return new(0, 0, floor, floor, floor > AuctionKeyPrice.MinimumKey ? AuctionKeySource.ShopPrice : AuctionKeySource.Minimum, note);
+        tiers = PriceTiers(matches);
+        return new(average.Average, average.Count, floor,
+            tiers.IsEmpty ? Math.Max(average.Average, AuctionKeyPrice.MinimumKey) : tiers[0].UnitPrice,
+            AuctionKeySource.Listings, tiers.IsEmpty ? null : "PanelLowest");
     }
 
-    /// <summary>
-    /// 该模板的商店售价下限：取 PVF 的商店价（<c>ItemShopPrice.Gold</c>，即 NPC 卖给玩家的价）；
-    /// 模板缺失或商店价为 0 时返回兜底 1，并把原因带回日志（<see cref="AuctionKeyPrice.Note"/>）。
-    /// 这里只读进程内已加载的模板目录，不写库、不发包。
-    ///
-    /// **刻意捕获全部异常**：这是一次纯只读的「尽力而为」查价，取不到就退回 1 ——
-    /// 让异常冒出去会让 182 整条应答失败（界面重新卡回「正在统计拍卖行价格……」），
-    /// 那正是本次要修的症状。失败类型记进 <c>Note</c>，日志里仍能看出是哪一类问题。
-    /// </summary>
     (int Floor, string? Note) ShopPriceFloor(int itemTemplateId)
     {
         if (itemTemplateId <= 0)

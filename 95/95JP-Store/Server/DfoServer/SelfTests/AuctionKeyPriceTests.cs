@@ -12,7 +12,7 @@ using DfoServer.Persistence;
 namespace DfoServer;
 
 /// <summary>
-/// CMD 182 应答里 <c>key</c>（参考单价）的取值：**有在售取均价、无在售取该模板的商店售价、取不到回 1**，
+/// CMD 182 应答里 <c>key</c>（参考单价）的取值：**优先取最低一口价，仅有竞拍时取均价，无在售取商店价，取不到回 1**，
 /// 且任何一档都**不能是 0**。
 ///
 /// 这一组存在的直接原因是用户实测：「窗口里价格列表全『暂无拍卖品』、下方一直停在
@@ -43,7 +43,7 @@ internal static class AuctionKeyPriceTests
         Console.WriteLine($"PASS {Count - checks} auction average-price key assertions");
     }
 
-    /// <summary>有在售：key = 在售均价（与列表「当前竞拍」列同源），且夹到 ≥ 1。</summary>
+    /// <summary>按最低一口价填入面板，另行保留均价统计。</summary>
     static void Average()
     {
         using var f = new Fixture();
@@ -52,13 +52,22 @@ internal static class AuctionKeyPriceTests
 
         f.Seed(ShopTemplate, starting: 12_000, buyout: 17_000);
         var one = f.Service.ResolveAverageKey(ShopTemplate, f.Now);
-        That(one.Average == 12_000 && one.Count == 1 && one.Source == AuctionKeySource.Listings && one.Key == 12_000,
-            "★ 一条在售：key = 它的显示价（无出价取起拍价），来源记为 Listings");
+        That(one.Average == 12_000 && one.Count == 1 && one.Source == AuctionKeySource.Listings && one.Key == 17_000,
+            "★ 一条在售：key = 它的一口价，来源记为 Listings");
         That(one.Floor == 5_000, "同一时刻仍然报告商店售价下限（日志里 Floor 与 Key 分开）");
 
         f.Seed(ShopTemplate, starting: 16_000, buyout: -1);
         var two = f.Service.ResolveAverageKey(ShopTemplate, f.Now);
-        That(two.Average == 14_000 && two.Count == 2 && two.Key == 14_000, "两条在售（12000 + 16000）：key = 14000 的向下取整均价");
+        That(two.Average == 14_000 && two.Count == 2 && two.Key == 17_000, "纯竞拍不占一口价最低档");
+        foreach (int price in new[] { 700, 200, 200, 800, 100, 300, 400, 500, 600 })
+            f.Seed(ShopTemplate, starting: 1, buyout: price);
+        var quote = f.Service.ResolveAverageKey(ShopTemplate, f.Now, false, out var tiers);
+        var body = AuctionPackets.AveragePriceReply(0, quote.Key, AuctionAveragePriceReply.Default, tiers);
+        That(quote.Key == 100 && tiers.Length == 6 && body.Length == 58 && BitConverter.ToInt32(body, 2) == 100,
+            "底价和第一档一致，保留最低六档");
+        for (int i = 0; i < 6; i++)
+            That(BitConverter.ToInt32(body, 10 + i * 4) == 100 * (i + 1) && BitConverter.ToInt32(body, 34 + i * 4) == (i == 1 ? 2 : 1),
+                "前六项是单价，后六项是同价件数");
 
         // 退化数据（0 价挂牌）不能让 key 变成 0：客户端把 0 当成「没有价格数据」。
         using var zero = new Fixture();
@@ -95,7 +104,7 @@ internal static class AuctionKeyPriceTests
         f.Seed(ShopTemplate, starting: 30_000, buyout: -1);
         var withListing = f.Service.ResolveAverageKey(ShopTemplate, f.Now);
         That(withListing is { Count: 1, Floor: 5_000, Key: 30_000, Source: AuctionKeySource.Listings },
-            "有在售时 key 用均价，Floor 仍报告商店价（日志可分辨「这个价是哪来的」）");
+            "仅有竞拍时 key 用均价，Floor 仍报告商店价（日志可分辨「这个价是哪来的」）");
     }
 
     /// <summary>真实文件库 + 预置模板 + 可插入挂牌的最小夹具（不需要 PVF）。</summary>

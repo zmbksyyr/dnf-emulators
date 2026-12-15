@@ -207,7 +207,7 @@ internal sealed class AuctionHandler(ItemCatalog items, AuctionService auctions,
         return await ListingsAsync(context, mode, replyMode, offset, categoryId, itemId, byItemKey, probe, goldWindow: false,
             "auction_search_reply", body);
     }
-    /// <summary>真实挂牌读路径：186/187 都按 186 应答，返回分类过滤后的匹配总数与本页（10 条）记录。</summary>
+    /// <summary>真实挂牌读路径：186/187 都按 186 应答，返回分类过滤后的匹配总数与本批（最多 60 条）记录。</summary>
     async Task<CommandResult> ListingsAsync(GameConnectionContext context, int mode, byte replyMode, int offset, int categoryId,
         int itemId, bool byItemKey, AuctionProbeSettings probe, bool goldWindow, string replyAction, byte[]? packetBody = null)
     {
@@ -431,10 +431,11 @@ internal sealed class AuctionHandler(ItemCatalog items, AuctionService auctions,
             return CommandResult.Unhandled;
         }
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        // key 的取值：有在售取均价、无在售取该模板的商店售价、都取不到才 1。
+        // key 的取值：优先取最低一口价，仅有竞拍时取均价。无在售时取商店售价，缺失时取 1。
         // 回 0 会让客户端判成「没有价格数据」（0x1455900 判 [+0x1a4] != 0）并卡在「正在统计拍卖行价格……」，
         // 同时预填 0 的一口价必然低于商店售价 ⇒ 上架被客户端直接拒绝。
-        var quote = auctions.ResolveAverageKey(itemId, now, body[0] == 1);
+        var quote = auctions.ResolveAverageKey(itemId, now, body[0] == 1, out var tiers);
+        IReadOnlyList<AuctionPriceTier>? panel = probe.Enabled || body[0] == 1 ? null : tiers;
         // 安全底线第二道（第一道在候选表构造与编码器里）：任何能崩客户端的数据体都不下发。
         // 表里已不存在 <8B 的候选，这里是「以后有人加候选时也发不出去」的保险。
         if (!candidate.IsSafe)
@@ -449,10 +450,10 @@ internal sealed class AuctionHandler(ItemCatalog items, AuctionService auctions,
             return CommandResult.Unhandled;
         }
         // 先编码再记录：日志里的体长与十六进制就是**真正要下发的字节**，客户端反馈可以直接对照。
-        byte[] first = AuctionPackets.AveragePriceReply(candidate.FirstMode, quote.Key, candidate);
+        byte[] first = AuctionPackets.AveragePriceReply(candidate.FirstMode, quote.Key, candidate, panel);
         byte[]? second = candidate.SecondMode == AuctionAveragePriceReply.NoSecondMode
             ? null
-            : AuctionPackets.AveragePriceReply(candidate.SecondMode, quote.Key, candidate);
+            : AuctionPackets.AveragePriceReply(candidate.SecondMode, quote.Key, candidate, panel);
         log.Write("auction_average_price_result", new
         {
             ItemId = itemId,
