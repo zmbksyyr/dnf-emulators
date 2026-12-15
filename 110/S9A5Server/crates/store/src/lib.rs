@@ -12,4 +12,7 @@ mod settings;
 mod shops;
 
 pub use characters::RosterEntry;
-pub use database::{Database, Store};
+pub use database::{
+    Database, Store,
+    diagnostics::{database_failure, observe_writes},
+};

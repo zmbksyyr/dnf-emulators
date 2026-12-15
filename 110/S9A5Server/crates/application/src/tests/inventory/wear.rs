@@ -27,6 +27,7 @@ fn player_title_move_projects_actors_and_restores_retry() {
         solo_dungeon: None,
         debug_mixed: false,
         shared_materials: false,
+        logging: Default::default(),
     })
     .unwrap();
     std::fs::remove_file(items).unwrap();
@@ -164,6 +165,7 @@ fn player_replaces_and_removes_native_weapon_across_reopen() {
         solo_dungeon: None,
         debug_mixed: false,
         shared_materials: false,
+        logging: Default::default(),
     };
     let app = App::fixture_from_config(&config).unwrap();
     for character in [2, 3] {

@@ -8,6 +8,9 @@ use std::{collections::BTreeMap, fmt::Write};
 
 pub(super) fn manage(app: &App, character: u16, form: Option<&[u8]>) -> Result<Vec<u8>> {
     let message = form.map(|body| apply(app, character, body));
+    if matches!(message, Some(Err(_))) {
+        application::diagnostics::reject("validate", "management_edit_rejected");
+    }
     let assets = app.assets(character)?;
     let revision = assets.revision;
     let mut html = format!(

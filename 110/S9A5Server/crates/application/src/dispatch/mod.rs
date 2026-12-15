@@ -40,6 +40,26 @@ impl App {
         now: u64,
         asset: Option<AssetRoute>,
     ) -> Result<Vec<Packet>> {
+        if let Some(route) = asset {
+            let operation = match route {
+                AssetRoute::Gear => Some("equipment_upgrade"),
+                AssetRoute::Shop if op == 21 => Some("shop_buy"),
+                AssetRoute::Shop if op == 22 => Some("shop_sell"),
+                AssetRoute::Crafting if op == wire::reinforcement::USE_TICKET => {
+                    Some("equipment_reinforce")
+                }
+                AssetRoute::Crafting if op == wire::forging::FORGE => Some("equipment_forge"),
+                AssetRoute::Crafting => Some("equipment_craft"),
+                AssetRoute::Repair => Some("equipment_repair"),
+                AssetRoute::Discard => Some("item_discard"),
+                AssetRoute::Inventory if op == wire::consumables::USE => Some("item_use"),
+                AssetRoute::Inventory => Some("inventory_change"),
+                _ => None,
+            };
+            if let Some(name) = operation {
+                crate::diagnostics::route(name);
+            }
+        }
         match asset {
             Some(AssetRoute::Gear) => return self.gear_request(s, op, b, now),
             Some(AssetRoute::Shop) => return self.shop_request(s, op, b, now),

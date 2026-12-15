@@ -10,7 +10,8 @@ impl App {
         entry: &Milestone,
         native: Option<&Quest>,
     ) -> Result<Vec<Packet>> {
-        let quest = quests::request_id(op, body)?;
+        let quest = crate::diagnostics::parsed(quests::request_id(op, body))?;
+        crate::diagnostics::record(|f| f.quest = Some(quest));
         let revision = (op == 34)
             .then(|| self.db.asset_revision(character))
             .transpose()?;

@@ -189,7 +189,7 @@ impl MilestoneCatalog {
         self.0.get(&id).with_context(|| format!("未知进度 {id}"))
     }
 
-    pub fn definitions(&self) -> impl Iterator<Item = &Milestone> {
+    pub fn definitions(&self) -> impl ExactSizeIterator<Item = &Milestone> {
         self.0.values()
     }
 

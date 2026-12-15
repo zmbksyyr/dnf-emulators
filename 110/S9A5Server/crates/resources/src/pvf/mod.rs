@@ -52,7 +52,7 @@ pub struct Archive {
     lists: HashMap<String, std::sync::Arc<BTreeMap<i32, String>>>,
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone, Copy, serde::Serialize)]
 pub struct ReadStats {
     pub scans: usize,
     pub index_builds: usize,

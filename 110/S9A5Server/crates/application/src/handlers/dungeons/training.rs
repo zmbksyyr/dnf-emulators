@@ -13,7 +13,7 @@ impl Session {
         op: u16,
         b: &[u8],
         c: &Catalog,
-    ) -> Result<Vec<Packet>> {
+    ) -> Result<Option<Vec<Packet>>> {
         let role = self.role.clone().context("尚未绑定角色")?;
         let out = match op {
             15 if matches!(self.scene, Scene::Town | Scene::Gate) => {
@@ -62,8 +62,8 @@ impl Session {
                 ]);
                 v
             }
-            _ => vec![],
+            _ => return Ok(None),
         };
-        Ok(out)
+        Ok(Some(out))
     }
 }

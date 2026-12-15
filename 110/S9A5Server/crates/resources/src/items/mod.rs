@@ -455,7 +455,7 @@ impl ItemCatalog {
         self.2.fame(gear.minimum_level, experience)
     }
 
-    pub fn definitions(&self) -> impl Iterator<Item = &ItemDefinition> {
+    pub fn definitions(&self) -> impl ExactSizeIterator<Item = &ItemDefinition> {
         self.0.values()
     }
 

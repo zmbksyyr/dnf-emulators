@@ -5,11 +5,7 @@ use std::path::Path;
 
 pub(super) fn run(args: &[String]) -> Result<()> {
     match args {
-        [op, config] if op == "serve" => {
-            let c = Config::load(Path::new(config))?;
-            let app = App::from_config(&c)?;
-            runtime::run(app, c)
-        }
+        [op, config] if op == "serve" => runtime::run(Path::new(config)),
         [op, config] if op == "stop" => runtime::stop(&Config::load(Path::new(config))?),
         [op, config, source] if op == "import" => {
             let c = Config::load(Path::new(config))?;

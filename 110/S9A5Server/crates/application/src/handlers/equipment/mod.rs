@@ -47,7 +47,8 @@ impl App {
             .as_ref()
             .context("装备成长未开放")?;
         let (completed, active) = self.entry_quest_states(character)?;
-        let request = gear_growth::Request::parse(body)?;
+        let request = crate::diagnostics::parsed(gear_growth::Request::parse(body))?;
+        crate::diagnostics::record(|f| f.item = Some(request.template));
         self.edit_player_assets(character, |base, assets, role| {
             ensure!(
                 self.resources
@@ -87,7 +88,7 @@ impl App {
             .as_ref()
             .context("神装备升级未开放")?;
         let completed = self.completed_quests(character)?;
-        let request = gear_upgrade::Request::parse(body)?;
+        let request = crate::diagnostics::parsed(gear_upgrade::Request::parse(body))?;
         self.edit_player_assets(character, |base, assets, role| {
             ensure!(
                 self.resources
@@ -186,14 +187,15 @@ impl App {
         let base = self.main_bag_template_for(&role)?;
         let (target, row) = match op {
             gear_growth::GROW => {
-                let request = gear_growth::Request::parse(body)?;
+                let request = crate::diagnostics::parsed(gear_growth::Request::parse(body))?;
+                crate::diagnostics::record(|f| f.item = Some(request.template));
                 (
                     request.target,
                     request.slot_update(&assets, &self.resources.items)?,
                 )
             }
             gear_upgrade::UPGRADE => {
-                let request = gear_upgrade::Request::parse(body)?;
+                let request = crate::diagnostics::parsed(gear_upgrade::Request::parse(body))?;
                 (
                     request.target,
                     request.target_update(&assets, &self.resources.items)?,

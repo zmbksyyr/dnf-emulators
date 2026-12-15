@@ -210,6 +210,7 @@ impl App {
                 Ok(packets)
             });
         }
+        crate::diagnostics::reject("validate", "wrong_scene");
         self.dispatch_scene(s, op, b, now)
     }
     pub(crate) fn reinforce(
@@ -221,7 +222,7 @@ impl App {
     ) -> Result<Vec<Packet>> {
         ensure!(session.scene == Scene::Town, "强化只能在城镇使用");
         let character = session.selected.context("缺少强化角色")?;
-        let request = reinforcement::Request::parse(body)?;
+        let request = crate::diagnostics::parsed(reinforcement::Request::parse(body))?;
         let current = self.db.assets(character)?;
         let source = current
             .items
@@ -310,7 +311,7 @@ impl App {
     ) -> Result<Vec<Packet>> {
         let location = session.town_region().context("锻造只能在城镇使用")?;
         let character = session.selected.context("缺少锻造角色")?;
-        let request = wire::forging::Request::parse(body)?;
+        let request = crate::diagnostics::parsed(wire::forging::Request::parse(body))?;
         let npc = if request.using_ticket {
             None
         } else {

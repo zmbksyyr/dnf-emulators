@@ -219,6 +219,7 @@ impl Session {
                     let [lo, hi] = s.object.to_le_bytes();
                     vec![n(115, [1, u8::from(s.stage == Stage::Cleared), lo, hi])]
                 } else {
+                    crate::diagnostics::reject("validate", "invalid_boss_report");
                     vec![n(115, [0, 0])]
                 }
             }

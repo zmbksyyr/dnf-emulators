@@ -14,7 +14,7 @@ pub fn crc(b: &[u8]) -> u32 {
     }
     !s
 }
-const REQUEST_HEADER: usize = 13;
+pub const REQUEST_HEADER: usize = 13;
 type Request = (u16, u16, Vec<u8>);
 
 fn request_size(header: &[u8]) -> Result<usize> {
@@ -58,6 +58,11 @@ impl Default for RequestReader {
 }
 
 impl RequestReader {
+    /// Valid immediately after advance returns a complete, verified request.
+    pub fn packet_type(&self) -> u8 {
+        self.frame[0]
+    }
+
     /// Retains a partially received frame across socket read timeouts.
     pub fn advance(&mut self, r: &mut impl Read) -> Result<Option<Request>> {
         match r.read(&mut self.frame[self.used..]) {
@@ -92,6 +97,7 @@ mod request_reader_tests {
     #[test]
     fn keeps_partial_header_and_body_through_timeout() {
         let mut frame = [0; REQUEST_HEADER + 2];
+        frame[0] = 1;
         frame[1..3].copy_from_slice(&41_u16.to_le_bytes());
         frame[3..7].copy_from_slice(&15_u32.to_le_bytes());
         frame[11..].copy_from_slice(&[8, 0, 4, 0]);
@@ -109,6 +115,7 @@ mod request_reader_tests {
             reader.advance(&mut &frame[14..]).unwrap(),
             Some((41, 8, vec![4, 0])),
         );
+        assert_eq!(reader.packet_type(), 1);
     }
 
     struct Timeout;

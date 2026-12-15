@@ -1,6 +1,12 @@
+use crate::diagnostics::Startup;
 use std::time::Instant;
 
-pub(crate) struct Timings {
+pub(crate) struct Timings<'a> {
+    report: Option<&'a mut dyn FnMut(Startup)>,
+    count: Option<usize>,
+    skipped: usize,
+    stats: Option<resources::pvf::ReadStats>,
+    cache: Option<&'static str>,
     start: Instant,
     last: Option<Instant>,
 }
@@ -9,12 +15,49 @@ fn trace_requested(value: Option<&str>) -> bool {
     value == Some("1")
 }
 
-impl Timings {
-    pub fn new() -> Self {
-        let trace = trace_requested(std::env::var("DNF_RESOURCE_TRACE").ok().as_deref());
-        eprintln!("progress start 正在准备资源");
+impl<'a> Timings<'a> {
+    pub fn begin(&mut self, stage: &'static str) {
+        if let Some(f) = &mut self.report {
+            f(Startup::Begin(stage));
+        }
+    }
+
+    pub fn skipped(&mut self, n: usize) {
+        self.skipped += n;
+    }
+    pub fn details(&self) -> bool {
+        self.last.is_some() && self.report.is_none()
+    }
+    pub fn count(&mut self, n: usize) {
+        self.count = Some(n);
+    }
+    pub fn cache_result(&mut self, stage: &str, status: &'static str) {
+        if self.report.is_none() && status == "hit" {
+            let flag = match stage {
+                "index" => "index_hit",
+                "careers" => "catalog_hit",
+                _ => "cache_hit",
+            };
+            eprintln!("resource {flag} 1000");
+        }
+        self.cache(status);
+    }
+    pub fn cache(&mut self, status: &'static str) {
+        self.cache = Some(status);
+    }
+
+    pub fn new(report: Option<&'a mut dyn FnMut(Startup)>, verbose: bool) -> Self {
+        let trace = verbose || trace_requested(std::env::var("DNF_RESOURCE_TRACE").ok().as_deref());
+        if report.is_none() {
+            eprintln!("progress start 正在准备资源");
+        }
         let start = Instant::now();
         Self {
+            report,
+            count: None,
+            skipped: 0,
+            stats: None,
+            cache: None,
             start,
             last: trace.then_some(start),
         }
@@ -24,12 +67,27 @@ impl Timings {
         if self.last.is_some()
             && let Some(archive) = archive
         {
-            eprintln!("pvf {stage} {:?}", archive.take_stats());
+            let stats = archive.take_stats();
+            if self.report.is_some() {
+                self.stats = Some(stats);
+            } else {
+                eprintln!("pvf {stage} {:?}", stats);
+            }
         }
         self.mark(stage);
     }
 
     pub fn mark(&mut self, stage: &str) {
+        if let Some(f) = &mut self.report {
+            f(Startup::Complete {
+                count: self.count.take(),
+                skipped: std::mem::take(&mut self.skipped),
+                stats: self.stats.take(),
+                cache: self.cache.take(),
+                schema: (stage == "database").then_some(store::Store::SCHEMA_VERSION),
+            });
+            return;
+        }
         let message = match stage {
             "index" => "归档索引已就绪",
             "careers" => "职业与技能已就绪",
@@ -82,7 +140,8 @@ pub fn light(c: &crate::Config) -> anyhow::Result<bool> {
         crate::handlers::accounts::LOCAL_ACCOUNT,
     )?;
     anyhow::ensure!(!blocked, "Pending tutorial or solo run requires full");
-    eprintln!("resource tutorial_disabled 1000");
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "resource tutorial_disabled 1000");
     Ok(true)
 }
 

@@ -43,6 +43,7 @@ impl RecentRequests {
                 .rev()
                 .find(|(n, id, b, _)| *n == seq && *id == op && b == receipt_body)
         {
+            crate::diagnostics::record(|f| f.replayed = true);
             match asset {
                 Some(AssetRoute::Gear) => return app.restore_gear_retry(session, op, body),
                 Some(

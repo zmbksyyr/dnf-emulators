@@ -7,6 +7,18 @@ use resources::{
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
+#[derive(Debug)]
+pub struct InsufficientGold {
+    pub required: i64,
+    pub actual: i64,
+}
+impl std::fmt::Display for InsufficientGold {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("金币不足")
+    }
+}
+impl std::error::Error for InsufficientGold {}
+
 #[derive(Clone, Deserialize)]
 pub struct Vendor {
     pub town: u32,
@@ -279,7 +291,13 @@ impl Assets {
                     "任务道具不可购买"
                 );
                 let cost = total(definition.buy_price.context("商店未出售此物品")?, quantity)?;
-                ensure!(self.gold >= cost, "金币不足");
+                ensure!(
+                    self.gold >= cost,
+                    InsufficientGold {
+                        required: cost,
+                        actual: self.gold
+                    }
+                );
                 self.grant(definition, quantity, serde_json::Value::Null)?;
                 self.gold -= cost;
                 Ok(())

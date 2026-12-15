@@ -1,12 +1,12 @@
 use crate::{Store, accounts::require_role};
 use anyhow::Result;
 use game::legions::{Island, Stage};
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::params;
 
 impl Store {
     pub fn checkpoint(&self, id: u16, run: &Island) -> Result<()> {
         let mut db = self.conn()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::database::diagnostics::write(&mut db)?;
         require_role(&tx, self.account_id(), id)?;
         if run.stage == Stage::Recruiting {
             tx.execute("DELETE FROM island_runs WHERE character_id=?", [id])?;

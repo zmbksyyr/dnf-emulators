@@ -161,6 +161,7 @@ fn solo_resumes_two_rooms_and_keeps_pickup_and_checkpoint_atomic() {
         solo_dungeon: Some(SoloConfig::File(dungeon.clone())),
         debug_mixed: false,
         shared_materials: false,
+        logging: Default::default(),
     };
     drop(App::fixture_from_config(&config).unwrap());
     let db = rusqlite::Connection::open(&database).unwrap();

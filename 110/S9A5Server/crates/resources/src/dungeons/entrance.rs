@@ -6,6 +6,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct Rules {
@@ -307,8 +308,10 @@ fn gate(tokens: &[Token]) -> Result<Option<u32>> {
 pub(super) fn discover(
     archive: &mut Archive,
     worlds: &mut Option<Worlds>,
+    trace: bool,
     mut visit: impl FnMut(&mut Archive, PvfDungeon, Rules, &[(&str, &[Token])]),
-) -> Result<()> {
+) -> Result<usize> {
+    let mut skipped = 0;
     let worlds = Worlds::cached(archive, worlds)?;
     let towns = archive.shared_list("list/town.lst")?;
     let dungeons = archive.shared_list("list/dungeon.lst")?;
@@ -343,7 +346,12 @@ pub(super) fn discover(
             match rules {
                 Ok(Some(rules)) => entrances.push((town, area, rules)),
                 Ok(None) => (),
-                Err(error) => eprintln!("跳过副本入口 {path} {area}: {error:#}"),
+                Err(error) => {
+                    skipped += 1;
+                    if trace {
+                        let _ = writeln!(std::io::stderr(), "跳过副本入口 {path} {area}: {error:#}");
+                    }
+                }
             }
         }
         Ok(())
@@ -391,12 +399,18 @@ pub(super) fn discover(
                         id: *id, town: *town, area: *area, selection: 0, maze,
                         drops: BTreeMap::new(), clear_experience: None,
                     }, rules, &sections),
-                    Err(error) => eprintln!("跳过副本 {path} 迷宫 {maze}: {error:#}"),
+                    Err(error) => {
+                        skipped += 1;
+                        if trace {
+                            let _ = writeln!(std::io::stderr(), "跳过副本 {path} 迷宫 {maze}: {error:#}");
+                        }
+                    }
                 }
             }
         }
         Ok(())
-    })
+    })?;
+    Ok(skipped)
 }
 
 fn available_paths<'a>(

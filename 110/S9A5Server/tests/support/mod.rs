@@ -21,6 +21,10 @@ pub struct Server {
 
 impl Server {
     pub fn start() -> Self {
+        Self::start_with_logging(None)
+    }
+
+    pub fn start_with_logging(logging: Option<Value>) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let root = std::env::temp_dir().join(format!(
             "host-{}-{}",
@@ -40,7 +44,10 @@ impl Server {
             gm,
             child: None,
         };
-        let config = json!({"directory":directory,"ordinary":ordinary,"island":island,"gm":gm,"database":"test.sqlite","run_directory":"."});
+        let mut config = json!({"directory":directory,"ordinary":ordinary,"island":island,"gm":gm,"database":"test.sqlite","run_directory":"."});
+        if let Some(logging) = logging {
+            config["logging"] = logging;
+        }
         fs::write(
             server.root.join("server.json"),
             serde_json::to_vec(&config).unwrap(),
@@ -51,7 +58,7 @@ impl Server {
         server
     }
 
-    fn command(&self, action: &str) -> Command {
+    pub fn command(&self, action: &str) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_s9a5"));
         command
             .current_dir(&self.root)
@@ -163,24 +170,34 @@ impl Channel {
     }
 
     pub fn receive(&mut self, id: u16) -> Vec<u8> {
+        let (received, body) = self.receive_frame();
+        assert_eq!(received, id);
+        body
+    }
+
+    pub fn receive_frame(&mut self) -> (u16, Vec<u8>) {
         let mut header = [0; 16];
         self.socket.read_exact(&mut header).unwrap();
-        assert_eq!(wire::u16at(&header, 1).unwrap(), id);
+        let id = wire::u16at(&header, 1).unwrap();
         let len = wire::u32at(&header, 3).unwrap() as usize;
         assert!((16..=1 << 20).contains(&len));
         let mut body = vec![0; len - 16];
         self.socket.read_exact(&mut body).unwrap();
         assert_eq!(wire::crc(&body), wire::u32at(&header, 11).unwrap());
-        body
+        (id, body)
     }
 
     pub fn request(&mut self, op: u16, data: &[u8]) {
         self.seq += 1;
-        let mut frame = vec![1];
+        self.send_frame(1, op, self.seq, data);
+    }
+
+    pub fn send_frame(&mut self, kind: u8, op: u16, sequence: u16, data: &[u8]) {
+        let mut frame = vec![kind];
         frame.extend(op.to_le_bytes());
         frame.extend((13 + data.len() as u32).to_le_bytes());
         frame.extend([0; 4]);
-        frame.extend(self.seq.to_le_bytes());
+        frame.extend(sequence.to_le_bytes());
         frame.extend(data);
         let checksum = wire::crc(&frame[11..]);
         frame[7..11].copy_from_slice(&checksum.to_le_bytes());
@@ -194,12 +211,16 @@ impl Channel {
         }
     }
 
-    pub fn create(&mut self, name: &str) {
+    pub fn creation_body(name: &str) -> Vec<u8> {
         let mut request = vec![16];
         request.extend((name.len() as u32).to_le_bytes());
         request.extend(name.as_bytes());
         request.extend([1, 1, 0, 0, 255, 0, 0, 0, 0]);
-        self.request(5, &request);
+        request
+    }
+
+    pub fn create(&mut self, name: &str) {
+        self.request(5, &Self::creation_body(name));
         assert_eq!(self.receive(5)[0], 1);
         self.receive(2);
     }

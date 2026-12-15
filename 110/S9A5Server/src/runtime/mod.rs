@@ -19,5 +19,5 @@ pub(crate) struct Runtime {
     pub connections: Connections,
     #[cfg(debug_assertions)]
     pub lab: Option<crate::diagnostics::lab::Lab>,
-    pub log: Log,
+    pub log: std::sync::Arc<Log>,
 }

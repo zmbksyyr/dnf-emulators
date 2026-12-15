@@ -74,9 +74,36 @@ impl App {
         ) -> Result<Vec<(Role, Option<u32>)>>,
         isolated_routes: bool,
     ) -> Result<Self> {
+        Self::load_observed(config, initial_roles, isolated_routes, None)
+    }
+
+    pub fn from_config_observed(
+        config: &Config,
+        report: &mut dyn FnMut(crate::diagnostics::Startup),
+    ) -> Result<Self> {
+        Self::load_observed(config, |_, _| Ok(Vec::new()), false, Some(report))
+    }
+
+    fn load_observed(
+        config: &Config,
+        initial_roles: impl FnOnce(
+            &Catalog,
+            &BTreeMap<(u8, u8), u32>,
+        ) -> Result<Vec<(Role, Option<u32>)>>,
+        isolated_routes: bool,
+        report: Option<&mut dyn FnMut(crate::diagnostics::Startup)>,
+    ) -> Result<Self> {
         let mode = config.resource_mode(cfg!(any(debug_assertions, test)), isolated_routes)?;
-        eprintln!("resource mode={mode}");
-        let mut profile = profile::Timings::new();
+        if report.is_none() {
+            eprintln!("resource mode={mode}");
+        }
+        let mut profile = profile::Timings::new(
+            report,
+            config.logging.level == crate::diagnostics::Level::Trace,
+        );
+        if config.pvf.is_some() {
+            profile.begin("pvf_open");
+        }
         let cache_dir = resource_cache::Cache::directory(config);
         let (mut archive, digest) = if let Some(pvf) = &config.pvf {
             let (archive, digest) = Archive::open_with_digest(&pvf.path, cache_dir.is_some())?;
@@ -84,13 +111,26 @@ impl App {
         } else {
             (None, None)
         };
-        profile.mark("pvf_open");
+        if config.pvf.is_some() {
+            profile.mark("pvf_open");
+        }
+        profile.begin("cache");
+        profile.cache(if cache_dir.is_some() && digest.is_some() {
+            "enabled"
+        } else if std::env::var_os("DNF_RESOURCE_CACHE").is_some() {
+            "unavailable"
+        } else {
+            "disabled"
+        });
         let mut cache = resource_cache::Cache::open(cache_dir, digest);
         profile.mark("cache");
         if let Some(archive) = &mut archive {
+            profile.begin("index");
             cache.prepare_index(archive);
+            profile.cache_result("index", cache.status("index"));
             profile.resources("index", Some(archive));
         }
+        profile.begin("careers");
         let c: Catalog = if let Some(archive) = &mut archive {
             match cache.catalog() {
                 Some(c) => c,
@@ -111,33 +151,43 @@ impl App {
         };
         c.validate()?;
         cache.publish_catalog(&c);
+        profile.count(c.jobs.len());
+        profile.cache_result("careers", cache.status("careers"));
         profile.resources("careers", archive.as_mut());
         let mut items = ItemCatalog::default();
         let (account_warehouse_rules, town_shops, native_quests) = if let Some(archive) =
             &mut archive
         {
+            profile.begin("equipment");
             if let Some(restored) = cache.restore(archive) {
                 items = restored;
             } else {
                 items.merge_from_pvf(archive).context("读取 PVF 装备目录")?;
                 cache.publish(&items);
             }
+            profile.count(items.definitions().len());
+            profile.cache_result("equipment", cache.status("equipment"));
             profile.resources("equipment", Some(archive));
+            profile.begin("quests_shops");
             (
                 account_warehouse::Catalog::load(archive).context("读取 PVF 账号金库档位")?,
                 resources::shops::Catalog::load(archive).context("读取 PVF 城镇商店")?,
                 resources::quests::Catalog::load(archive, &items).context("读取 PVF 任务目录")?,
             )
         } else {
+            profile.begin("quests_shops");
             (
                 None,
                 resources::shops::Catalog::default(),
                 resources::quests::Catalog::default(),
             )
         };
+        profile.count(native_quests.definitions().len());
         profile.resources("quests_shops", archive.as_mut());
+        profile.begin("workshop");
         let equipment = equipment::EquipmentRules::load(archive.as_mut(), &mut items)?;
         profile.resources("workshop", archive.as_mut());
+        profile.begin("dungeons");
         let use_native_routes = archive.is_some() && !isolated_routes;
         let sources = match &config.solo_dungeon {
             Some(SoloConfig::Routes(routes)) => routes.as_slice(),
@@ -179,6 +229,7 @@ impl App {
         });
         if let Some(loader) = loader.as_mut().filter(|_| use_native_routes) {
             let discovered = loader.discover(&mut items)?;
+            profile.skipped(loader.skipped_count());
             let mut selections = BTreeMap::<_, std::collections::BTreeSet<_>>::new();
             for route in &discovered {
                 selections
@@ -188,7 +239,10 @@ impl App {
             }
             for (region, ids) in &selections {
                 if ids.len() > wire::solo::MAX_PERMISSION_ROUTES {
-                    eprintln!("跳过入口 {:?}，{} 个副本超过选图容量", region, ids.len());
+                    profile.skipped(1);
+                    if profile.details() {
+                        eprintln!("跳过入口 {:?}，{} 个副本超过选图容量", region, ids.len());
+                    }
                 }
             }
             for route in discovered {
@@ -198,7 +252,9 @@ impl App {
                 }
             }
         }
+        profile.count(solo_dungeons.len());
         profile.resources("dungeons", loader.as_mut().map(|loader| loader.archive()));
+        profile.begin("tutorial");
         #[cfg(debug_assertions)]
         let light = profile::light(config)?;
         #[cfg(not(debug_assertions))]
@@ -216,16 +272,28 @@ impl App {
                         solo_dungeons.insert(route.dungeon, vec![dungeon]);
                         opened.insert(route.dungeon);
                     }
-                    Ok(_) => eprintln!("跳过教程 {}，编号与正式副本冲突", route.dungeon),
-                    Err(error) => eprintln!("跳过教程 {}: {error:#}", route.dungeon),
+                    Ok(_) => {
+                        profile.skipped(1);
+                        if profile.details() {
+                            eprintln!("跳过教程 {}，编号与正式副本冲突", route.dungeon);
+                        }
+                    }
+                    Err(error) => {
+                        profile.skipped(1);
+                        if profile.details() {
+                            eprintln!("跳过教程 {}: {error:#}", route.dungeon);
+                        }
+                    }
                 }
             }
+            profile.count(opened.len());
             catalog.retain(|route| opened.contains(&route.dungeon));
             catalog
         } else {
             resources::tutorial::Catalog::default()
         };
         profile.resources("tutorial", loader.as_mut().map(|loader| loader.archive()));
+        profile.begin("archive_release");
         // Only append explicit debug data after the native catalog and routes have been built.
         #[cfg(any(debug_assertions, test))]
         let milestones = {
@@ -310,6 +378,7 @@ impl App {
         drop(loader);
         drop(archive);
         profile.mark("archive_release");
+        profile.begin("milestones");
         for entry in milestones.definitions() {
             ensure!(
                 native_quests.by_progress_id(entry.id).is_none(),
@@ -354,7 +423,9 @@ impl App {
                 );
             }
         }
+        profile.count(milestones.definitions().len());
         profile.mark("milestones");
+        profile.begin("validation");
         let mut routes_by_region = BTreeMap::<_, Vec<_>>::new();
         for (&id, routes) in &solo_dungeons {
             for (index, route) in routes.iter().enumerate() {
@@ -395,6 +466,7 @@ impl App {
             vendor.validate(&items)?;
         }
         profile.mark("validation");
+        profile.begin("database");
         let roles = initial_roles(&c, &starter_weapons)?;
         let db = Store::open(
             &config.database,

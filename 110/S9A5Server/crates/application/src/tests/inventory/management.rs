@@ -4,7 +4,14 @@ fn shop_uses_catalog_price_and_commits_money_and_goods_together() {
     let app = App::fixture(Path::new(":memory:"), None).unwrap();
     let shop = |revision, operation| trade(&app, revision, operation);
     let buy = json!({"action":"buy","template":3,"quantity":3});
-    assert!(shop(0, buy.clone()).is_err());
+    let (refused, diagnostic) = crate::diagnostics::observe(|| shop(0, buy.clone()));
+    assert!(refused.is_err());
+    assert_eq!(diagnostic.reason, Some("insufficient_gold"));
+    assert_eq!(
+        (diagnostic.required, diagnostic.actual),
+        (Some(24), Some(0))
+    );
+    assert_eq!((diagnostic.commits, diagnostic.rollbacks), (0, 1));
     assert_eq!(app.db.assets(2).unwrap().revision, 0);
     shop(0, json!({"action":"deposit","amount":1_000})).unwrap();
     assert!(
@@ -14,7 +21,9 @@ fn shop_uses_catalog_price_and_commits_money_and_goods_together() {
         )
         .is_err()
     );
-    let after = shop(1, buy).unwrap();
+    let (result, diagnostic) = crate::diagnostics::observe(|| shop(1, buy));
+    let after = result.unwrap();
+    assert_eq!((diagnostic.commits, diagnostic.rollbacks), (1, 0));
     assert_eq!(after["gold"], 976);
     assert_eq!(after["items"][0]["quantity"], 3);
     let sell = json!({"action":"sell","from":0,"quantity":2});

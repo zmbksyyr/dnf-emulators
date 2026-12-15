@@ -1,7 +1,8 @@
+pub(crate) mod diagnostics;
 use crate::migrations;
 use anyhow::Result;
 use game::{Role, accounts::AccountId};
-use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, Transaction, params};
 use std::{
     path::Path,
     sync::{Arc, Mutex, MutexGuard},
@@ -28,7 +29,7 @@ impl Database {
         let mut db = Connection::open(path)?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch("PRAGMA foreign_keys=ON;")?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::database::diagnostics::write(&mut db)?;
         if migrations::apply(&tx)? {
             seed(&tx, account, initial_roles)?;
         }

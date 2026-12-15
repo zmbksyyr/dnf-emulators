@@ -1,7 +1,7 @@
 use crate::Store;
 use anyhow::{Context, Result, ensure};
 use game::{Repository, Role, accounts::AccountId, equipment::EquippedEnhancement};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeMap;
 
 pub type RosterEntry = (u16, Role, Vec<EquippedEnhancement>);
@@ -61,7 +61,7 @@ impl Store {
         project: impl FnOnce(u16, &Role, &[RosterEntry]) -> Result<T>,
     ) -> Result<T> {
         let mut db = self.conn()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::database::diagnostics::write(&mut db)?;
         let current = roster(&tx, self.account_id())?;
         let slot = (0..capacity)
             .find(|slot| current.binary_search_by_key(slot, |row| row.0).is_err())
@@ -110,7 +110,7 @@ impl Store {
         project: impl FnOnce(&[RosterEntry]) -> Result<T>,
     ) -> Result<T> {
         let mut db = self.conn()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::database::diagnostics::write(&mut db)?;
         let id = roster(&tx, self.account_id())?
             .into_iter()
             .find(|(index, role)| *index == slot && role.name == name)
@@ -202,7 +202,7 @@ pub(crate) fn save_role(db: &Connection, account: AccountId, role: &Role) -> Res
 impl Store {
     pub fn import(&self, rows: &[Role]) -> Result<usize> {
         let mut db = self.conn()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::database::diagnostics::write(&mut db)?;
         let mut count = 0;
         for r in rows {
             let current = load_role(&tx, self.account_id(), r.id)?;
@@ -251,7 +251,7 @@ impl Repository for Store {
     }
     fn change<T>(&self, id: u16, edit: impl FnOnce(&mut Role) -> Result<T>) -> Result<T> {
         let mut db = self.conn()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::database::diagnostics::write(&mut db)?;
         let mut role = load_role(&tx, self.account_id(), id)?;
         let output = edit(&mut role)?;
         ensure!(role.id == id, "角色编号不可变更");

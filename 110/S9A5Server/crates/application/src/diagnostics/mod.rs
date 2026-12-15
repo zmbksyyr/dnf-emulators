@@ -1,71 +1,179 @@
-//! Immutable snapshots. The host supplies connection metadata and owns all I/O.
+//! 同步用例只采集事实，宿主负责筛选、格式化与输出。
+mod config;
 #[cfg(debug_assertions)]
 pub mod experiment;
-
-use crate::ClientSession;
+mod request;
+pub use config::{Level, Logging};
+pub use request::{LogContext, SessionLog};
 use serde::Serialize;
+use std::{cell::Cell, panic::Location};
+pub use store::database_failure;
 
-pub struct LogContext {
-    run: u64,
-    room: Option<usize>,
+#[derive(Clone, Copy)]
+pub enum Startup {
+    Begin(&'static str),
+    Complete {
+        count: Option<usize>,
+        skipped: usize,
+        stats: Option<resources::pvf::ReadStats>,
+        cache: Option<&'static str>,
+        schema: Option<i32>,
+    },
 }
 
-#[derive(Serialize)]
-pub struct SessionLog {
-    event: &'static str,
-    channel: u8,
-    role: Option<u16>,
-    run: u64,
-    phase: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    solo_room: Option<usize>,
-    card: Option<u16>,
-    cell: [u8; 2],
-    boss_key: u16,
-    command: u16,
-    state: String,
-    detail: String,
+#[derive(Clone, Copy, Default, Debug, Serialize)]
+pub struct Facts {
+    pub operation: Option<&'static str>,
+    pub reason: Option<&'static str>,
+    pub stage: Option<&'static str>,
+    pub source: Option<&'static str>,
+    pub line: Option<u32>,
+    pub replayed: bool,
+    pub job: Option<u8>,
+    pub grow: Option<u8>,
+    pub target: Option<u16>,
+    pub item: Option<u32>,
+    pub quantity: Option<u32>,
+    pub quest: Option<u16>,
+    pub required: Option<i64>,
+    pub actual: Option<i64>,
+    pub gold_delta: Option<i64>,
+    pub commits: u32,
+    pub rollbacks: u32,
+    pub transaction_failures: u32,
+    pub database: Option<(i32, i32)>,
 }
 
-impl ClientSession {
-    pub fn log_context(&self) -> LogContext {
-        let s = &self.session;
-        LogContext {
-            run: s.solo.as_ref().map_or(s.island.run, |run| run.id),
-            room: s.solo.as_ref().map(|run| run.room),
-        }
+// 请求从分派到事务结束同步完成。作用域随调用栈恢复，不复制进候选会话或回执。
+thread_local! {static CURRENT:Cell<Option<Facts>>=const{Cell::new(None)};}
+struct Scope(Option<Facts>);
+impl Drop for Scope {
+    fn drop(&mut self) {
+        CURRENT.set(self.0)
     }
+}
 
-    pub fn request_log(&self, before: LogContext, command: u16, detail: String) -> SessionLog {
-        let s = &self.session;
-        SessionLog {
-            event: "request",
-            channel: s.channel,
-            role: s.selected,
-            run: s
-                .solo
-                .as_ref()
-                .map(|run| run.id)
-                .or((s.island.run != 0).then_some(s.island.run))
-                .unwrap_or(before.run),
-            phase: s.island.phase,
-            solo_room: s.solo.as_ref().map(|run| run.room).or(before.room),
-            card: s.island.selected[s.island.phase].map(|c| c.id),
-            cell: s.island.cell,
-            boss_key: s.island.object,
-            command,
-            state: format!("{:?}/{:?}", s.scene, s.island.stage),
-            detail,
-        }
-    }
+pub(crate) fn already_rejected() -> bool {
+    CURRENT.get().is_some_and(|f| f.reason.is_some())
+}
 
-    pub fn expiry_log(&self, before: LogContext) -> SessionLog {
-        SessionLog {
-            event: "solo_death_timeout",
-            card: None,
-            run: before.run,
-            solo_room: before.room,
-            ..self.request_log(before, 0, String::new())
+pub(crate) fn record(change: impl FnOnce(&mut Facts)) {
+    if let Some(mut state) = CURRENT.get() {
+        change(&mut state);
+        CURRENT.set(Some(state));
+    }
+}
+
+impl Facts {
+    fn locate(&mut self, at: &'static Location<'static>) {
+        let file = at.file();
+        let relative = file
+            .rfind("crates/")
+            .or_else(|| file.rfind("crates\\"))
+            .map(|i| &file[i..]);
+        self.source = relative
+            .or_else(|| {
+                file.rfind("src/")
+                    .or_else(|| file.rfind("src\\"))
+                    .map(|i| &file[i..])
+            })
+            .or_else(|| file.rsplit(['/', '\\']).next());
+        self.line = Some(at.line());
+    }
+    pub fn failed(&self) -> bool {
+        matches!(self.stage, Some("database" | "handle" | "build"))
+    }
+}
+
+#[track_caller]
+pub(crate) fn route(operation: &'static str) {
+    let at = Location::caller();
+    record(|f| {
+        f.operation = Some(operation);
+        f.locate(at);
+    });
+}
+
+#[track_caller]
+pub fn reject(stage: &'static str, reason: &'static str) {
+    let at = Location::caller();
+    record(|f| {
+        f.stage = Some(stage);
+        f.reason = Some(reason);
+        f.locate(at);
+    });
+}
+
+#[track_caller]
+pub(crate) fn parsed<T>(result: anyhow::Result<T>) -> anyhow::Result<T> {
+    if result.is_err() {
+        reject("parse", "invalid_body");
+    }
+    result
+}
+
+#[track_caller]
+pub fn observe<T>(work: impl FnOnce() -> anyhow::Result<T>) -> (anyhow::Result<T>, Facts) {
+    let _scope = Scope(CURRENT.replace(Some(Facts::default())));
+    let (result, writes) = store::observe_writes(work);
+    let mut f = CURRENT.get().unwrap_or_default();
+    f.commits = writes.commits;
+    f.rollbacks = writes.rollbacks;
+    f.transaction_failures = writes.failures;
+    if let Err(e) = &result {
+        if f.source.is_none() {
+            f.locate(Location::caller());
+        }
+        f.database = database_failure(e);
+        if let Some(gold) = e.downcast_ref::<game::shops::InsufficientGold>() {
+            f.required = Some(gold.required);
+            f.actual = Some(gold.actual);
+        }
+        if f.reason.is_none() || f.database.is_some() || writes.failures > 0 {
+            // 仅投影白名单原因码。异常原文、姓名、SQL 与文件路径不进入诊断。
+            let (stage, reason) = if f.database.is_some() || writes.failures > 0 {
+                ("database", "transaction_failed")
+            } else if e.is::<std::io::Error>() || e.is::<serde_json::Error>() {
+                ("handle", "internal_error")
+            } else {
+                match e.root_cause().to_string().as_str() {
+                    "未知账号" => ("validate", "unknown_account"),
+                    "角色名字无效" => ("validate", "invalid_name"),
+                    "职业不存在" => ("validate", "unknown_job"),
+                    "职业分支不可创建" => ("validate", "unsupported_growth"),
+                    "角色名已使用" => ("validate", "name_taken"),
+                    "角色名册已满" => ("validate", "roster_full"),
+                    "金币不足"
+                    | "随身金币不足"
+                    | "修理金币不足"
+                    | "装备操作金币不足"
+                    | "强化金币不足"
+                    | "账号金库金币不足" => ("validate", "insufficient_gold"),
+                    "物品数量不足" | "出售数量超出库存" => {
+                        ("validate", "insufficient_items")
+                    }
+                    "角色管理需要位于选角界面" => ("validate", "wrong_scene"),
+                    "short word" | "short dword" | "command size" | "command checksum"
+                    | "返回请求长度" => ("parse", "invalid_body"),
+                    "副本不在本次选图列表" => ("validate", "dungeon_not_allowed"),
+                    "需先完成职业教程" => ("validate", "tutorial_incomplete"),
+                    "资产写入结果不一致" | "database mutex poisoned" => {
+                        ("database", "storage_invariant")
+                    }
+                    s if s.ends_with("已更新，请重新读取") || s.ends_with("存档已变化") => {
+                        ("validate", "revision_conflict")
+                    }
+                    s if s.starts_with("缺少当前普通副本配置")
+                        || s.starts_with("缺少频道登录模板") =>
+                    {
+                        ("handle", "missing_resource")
+                    }
+                    _ => ("validate", "rule_rejected"),
+                }
+            };
+            f.stage = Some(stage);
+            f.reason = Some(reason);
         }
     }
+    (result, f)
 }

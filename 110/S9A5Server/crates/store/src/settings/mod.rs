@@ -6,7 +6,7 @@ use game::{
         AccountOptions, CharacterOptions, QUICK_CHAT_SLOTS, QuickChat, validate_quick_chat_slot,
     },
 };
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 fn read(db: &Connection, account: AccountId, character: u16) -> Result<Option<CharacterOptions>> {
     db.query_row(
@@ -31,7 +31,7 @@ impl Store {
         if read_account(&db, self.account_id())?.as_ref() == Some(options) {
             return Ok(());
         }
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::database::diagnostics::write(&mut db)?;
         if read_account(&tx, self.account_id())?.as_ref() != Some(options) {
             tx.execute(
                 "INSERT INTO account_options VALUES(?,?)
@@ -57,7 +57,7 @@ impl Store {
         if read(&db, self.account_id(), character)?.as_ref() == Some(options) {
             return Ok(());
         }
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::database::diagnostics::write(&mut db)?;
         if read(&tx, self.account_id(), character)?.as_ref() != Some(options) {
             tx.execute(
                 "INSERT INTO character_options VALUES(?,?)
@@ -102,7 +102,7 @@ impl Store {
     ) -> Result<()> {
         validate_quick_chat_slot(slot)?;
         let mut db = self.conn()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::database::diagnostics::write(&mut db)?;
         match character {
             Some(character) => {
                 let count = tx.execute(

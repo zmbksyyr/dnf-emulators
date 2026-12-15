@@ -27,6 +27,7 @@ struct Entry {
     writer: Option<File>,
     compressed: bool,
     rebuild: bool,
+    result: Option<&'static str>,
 }
 
 impl Cache {
@@ -36,7 +37,6 @@ impl Cache {
             return None;
         }
         if fs::create_dir_all(&dir).is_err() {
-            eprintln!("resource cache unavailable");
             return None;
         }
         Some(dir)
@@ -47,7 +47,6 @@ impl Cache {
             return Self::default();
         };
         let Some(fingerprint) = digest else {
-            eprintln!("resource cache unavailable: incomplete PVF digest");
             return Self::default();
         };
         let rebuild = std::env::var("DNF_RESOURCE_REBUILD").as_deref() == Ok("1");
@@ -56,6 +55,7 @@ impl Cache {
             writer: None,
             compressed,
             rebuild,
+            result: None,
         };
         // Bump a module for changes to its parser or representation. Bump the
         // shared version for changes to the NKPI decoder, not for unrelated builds.
@@ -66,12 +66,23 @@ impl Cache {
         }
     }
 
+    pub fn status(&self, stage: &str) -> &'static str {
+        let entry = match stage {
+            "index" => &self.index,
+            "careers" => &self.base,
+            _ => &self.gear,
+        };
+        entry.result.unwrap_or("disabled")
+    }
+
     pub fn prepare_index(&mut self, archive: &mut Archive) {
         if let Some(keys) = self.index.load(|input| archive.read_index(input))
             && archive.install_index(keys).is_ok()
         {
-            eprintln!("resource index_hit 1000");
             return;
+        }
+        if self.index.result == Some("hit") {
+            self.index.result = Some("rejected");
         }
         archive.prepare_index();
         self.index.publish(|out| archive.write_index(out));
@@ -83,7 +94,6 @@ impl Cache {
             catalog.validate()?;
             Ok(catalog)
         })?;
-        eprintln!("resource catalog_hit 1000");
         Some(catalog)
     }
 
@@ -91,7 +101,6 @@ impl Cache {
         let items = self
             .gear
             .load(|input| ItemCatalog::read_snapshot(archive, input))?;
-        eprintln!("resource cache_hit 1000");
         Some(items)
     }
 
@@ -157,8 +166,10 @@ impl Entry {
         if !self.rebuild
             && let Ok(data) = self.read(&mut decode)
         {
+            self.result = Some("hit");
             return Some(data);
         }
+        self.result = Some("unavailable");
         let lock = File::options()
             .write(true)
             .create(true)
@@ -166,10 +177,14 @@ impl Entry {
             .open(path.with_extension("lock"))
             .ok()?;
         lock.lock().ok()?;
+        self.result = Some(if self.rebuild { "rebuild" } else { "miss" });
         if !self.rebuild && path.exists() {
             match self.read(&mut decode) {
-                Ok(data) => return Some(data),
-                Err(error) => eprintln!("resource cache rejected: {error}"),
+                Ok(data) => {
+                    self.result = Some("hit");
+                    return Some(data);
+                }
+                Err(_) => self.result = Some("rejected"),
             }
         }
         self.writer = Some(lock);
@@ -211,9 +226,9 @@ impl Entry {
             fs::rename(&pending, path)?;
             Ok(())
         })();
-        if let Err(e) = result {
+        if result.is_err() {
+            self.result = Some("publish_failed");
             let _ = fs::remove_file(&pending);
-            eprintln!("resource cache unavailable: {e}");
         }
     }
 }

@@ -225,6 +225,11 @@ impl App {
         now: u64,
     ) -> Result<Vec<Packet>> {
         let definition = self.select_solo_maze(next, &request, saved)?;
+        if saved.is_some() {
+            crate::diagnostics::route("dungeon_resume");
+        } else if definition.tutorial.is_some() {
+            crate::diagnostics::route("tutorial_enter");
+        }
         let run = if let Some(saved) = saved {
             let mut run = saved.clone();
             run.resume(definition, now)?;

@@ -57,7 +57,8 @@ impl App {
             38 if run.loaded && !run.dead => vec![],
             18 if run.loaded && !run.dead => vec![crystals(body)?],
             45 => {
-                let (cell, next_layer) = solo_wire::room_destination(body)?;
+                let (cell, next_layer) =
+                    crate::diagnostics::parsed(solo_wire::room_destination(body))?;
                 let mut packets = vec![a(op, [1])];
                 if next_layer {
                     if run.switch_layer(definition, cell)? {
@@ -74,7 +75,7 @@ impl App {
                     object,
                     grants_drops,
                     reporter,
-                } = DeathReport::parse(body, id)?;
+                } = crate::diagnostics::parsed(DeathReport::parse(body, id))?;
                 let key = u16::try_from(object)?;
                 let cinematic = !grants_drops && reporter == u16::MAX;
                 let defeat = run.kill(definition, key, now, grants_drops, cinematic)?;
@@ -142,7 +143,11 @@ impl App {
     pub(crate) fn pickup_solo(&self, s: &mut Session, b: &[u8], now: u64) -> Result<Vec<Packet>> {
         let character = s.selected.context("缺少拾取角色")?;
         let run = s.solo.as_mut().context("缺少当前副本")?;
-        let drop = run.pickup(solo_wire::pickup_key(b)?)?;
+        let drop = run.pickup(crate::diagnostics::parsed(solo_wire::pickup_key(b))?)?;
+        crate::diagnostics::record(|f| {
+            f.item = Some(drop.template);
+            f.quantity = Some(drop.quantity);
+        });
         let mut next = run.clone();
         next.collected(drop.key);
         next.mark_checkpoint(now);
@@ -197,6 +202,9 @@ impl App {
                 ])
             },
         )?;
+        if drop.template == 0 {
+            crate::diagnostics::record(|f| f.gold_delta = Some(i64::from(drop.quantity)));
+        }
         *run = next;
         Ok(packets)
     }

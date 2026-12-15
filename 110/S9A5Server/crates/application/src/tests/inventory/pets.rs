@@ -33,6 +33,7 @@ fn player_pet_and_three_artifacts_keep_identity_across_equip_and_database_reopen
         solo_dungeon: None,
         debug_mixed: false,
         shared_materials: false,
+        logging: Default::default(),
     };
     let app = App::fixture_from_config(&config).unwrap();
     let pet = app.db.assets(2).unwrap().next_item_id;

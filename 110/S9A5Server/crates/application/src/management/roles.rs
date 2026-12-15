@@ -44,6 +44,7 @@ impl App {
     }
 
     pub fn edit_role(&self, edit: RoleEdit) -> Result<()> {
+        crate::diagnostics::record(|f| f.target = Some(edit.id));
         self.db.change(edit.id, |role| {
             role.edit(&self.resources.catalog, edit.stage, edit.sp, edit.tp)
         })

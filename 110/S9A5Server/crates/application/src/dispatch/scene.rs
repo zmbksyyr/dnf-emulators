@@ -66,6 +66,7 @@ impl App {
             (route.dungeon == run.dungeon_id()).then_some((run, route.destination))
         });
         if let Some((_, destination)) = tutorial_return {
+            crate::diagnostics::route("tutorial_complete");
             packets = if guide_complete {
                 vec![wire::a(143, [1, 0])]
             } else {
@@ -131,12 +132,14 @@ impl Session {
             return Ok(vec![a(op, [1, 0, 0])]);
         }
         if self.account.is_none() {
+            crate::diagnostics::reject("validate", "not_authenticated");
             return Ok(vec![]);
         }
         match op {
             3 | 7 => return Ok(self.leave_character(op)),
             4 if self.selected.is_none() => {
-                let role = db.role_at_slot(u16at(b, 0)?)?;
+                crate::diagnostics::route("character_select");
+                let role = db.role_at_slot(crate::diagnostics::parsed(u16at(b, 0))?)?;
                 let packets = crate::projection::experience::selected(t, &role)?;
                 self.selected = Some(role.id);
                 self.role = Some(role.into());
@@ -148,12 +151,14 @@ impl Session {
             _ => {}
         }
         let Some(id) = self.selected else {
+            crate::diagnostics::reject("validate", "no_character");
             return Ok(vec![]);
         };
         if op == 666 {
             return self.enter_town(c, t);
         }
         if self.scene == Scene::Selection {
+            crate::diagnostics::reject("validate", "wrong_scene");
             return Ok(vec![]);
         }
         let role = self.role.clone().context("尚未绑定角色")?;
@@ -166,7 +171,20 @@ impl Session {
         match op {
             28 | 29 => self.skill_request(id, op, b, db, c),
             35 | 623 | 36 | 237 | 1633 | 1418 => self.town_request(id, op, b),
-            _ => self.training_request(id, op, b, c),
+            _ => {
+                if let Some(out) = self.training_request(id, op, b, c)? {
+                    return Ok(out);
+                }
+                // 已知命令的状态拒绝仍按原协议静默。只有分派链终点能判定未匹配。
+                if matches!(op,1|4|12|13|15|16|18..=23|31..=34|37..=43|45|46|69..=72|117|166|439|2043..=2046|2143)
+                    || crate::diagnostics::already_rejected()
+                {
+                    crate::diagnostics::reject("validate", "wrong_scene");
+                } else {
+                    crate::diagnostics::reject("dispatch", "unhandled_packet");
+                }
+                Ok(vec![])
+            }
         }
     }
 }

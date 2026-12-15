@@ -34,7 +34,7 @@ impl App {
             && s.scene == Scene::Town
             && let Some(id) = s.selected
         {
-            let (npc, shop) = Purchase::shop_identity(op, b)?;
+            let (npc, shop) = crate::diagnostics::parsed(Purchase::shop_identity(op, b))?;
             let (town, area) = s.town_region().context("商店交易需要已入城角色")?;
             let configured = self.resources.vendor.as_ref().filter(|vendor| {
                 (vendor.town, vendor.area, vendor.npc, vendor.shop) == (town, area, npc, shop)
@@ -44,7 +44,13 @@ impl App {
             } else {
                 self.completed_quests(id)?
             };
-            let purchase = Purchase::parse(op, b, npc, shop)?;
+            let purchase = crate::diagnostics::parsed(Purchase::parse(op, b, npc, shop))?;
+            if let Purchase::Buy { template, quantity } = purchase {
+                crate::diagnostics::record(|f| {
+                    f.item = Some(template);
+                    f.quantity = Some(quantity);
+                });
+            }
             return self.edit_player_assets(id, |base, assets, role| {
                 let before = assets.shared_materials.then(|| assets.clone());
                 let previous_locks = trade_locks::rows(assets, 0);

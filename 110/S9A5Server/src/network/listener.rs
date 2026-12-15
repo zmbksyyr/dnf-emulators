@@ -1,7 +1,8 @@
 use super::{connection, directory::Directory};
 use crate::{management, runtime::Runtime};
 use anyhow::{Context, Result};
-use application::Config;
+use application::{Config, diagnostics::Level};
+use serde_json::json;
 use std::{
     io::ErrorKind,
     net::{TcpListener, TcpStream},
@@ -46,7 +47,8 @@ pub(crate) fn serve(listeners: Vec<Listener>, runtime: &Arc<Runtime>, running: i
                 Ok((socket, _)) => socket,
                 Err(e) if e.kind() == ErrorKind::WouldBlock => continue,
                 Err(e) => {
-                    eprintln!("{e}");
+                    let code = e.raw_os_error();
+                    runtime.log.emit(Level::Error,"accept_failed",move||json!({"stage":"accept","socket_code":code,"reason":"listener_error"}));
                     continue;
                 }
             };
@@ -56,7 +58,12 @@ pub(crate) fn serve(listeners: Vec<Listener>, runtime: &Arc<Runtime>, running: i
                 Ok(worker) => workers.push(worker),
                 Err(error) => {
                     runtime.connections.disconnect(id);
-                    eprintln!("connection {id}: {error}");
+                    let code = error
+                        .downcast_ref::<std::io::Error>()
+                        .and_then(|e| e.raw_os_error());
+                    runtime.log.emit(Level::Warn,"connection_rejected",move||{
+                        json!({"connection":id,"stage":"connect","socket_code":code,"reason":"admission_failed"})
+                    });
                 }
             }
         }
@@ -85,7 +92,13 @@ fn spawn(
     }
     let socket = runtime.connections.register(id, socket)?;
     let rt = runtime.clone();
-    Ok(thread::Builder::new().spawn(move || {
+    let worker=thread::Builder::new().spawn(move || {
+        let (kind,channel,level)=match endpoint{
+            Endpoint::Game{channel,..}=>("game",Some(channel),Level::Info),
+            Endpoint::Directory(_)=>("directory",None,Level::Debug),
+            Endpoint::Management(_)=>("management",None,Level::Debug)
+        };
+        rt.log.emit(level,"connected",move||json!({"connection":id,"endpoint":kind,"channel":channel}));
         let mut socket = socket.as_ref();
         let result = match endpoint {
             Endpoint::Directory(directory) => directory.respond(socket),
@@ -93,6 +106,7 @@ fn spawn(
                 &mut socket,
                 &rt.app,
                 port,
+                &rt.log,id,
                 #[cfg(debug_assertions)]
                 rt.lab.as_ref(),
             ),
@@ -103,18 +117,15 @@ fn spawn(
         if let Some(lab) = &rt.lab {
             lab.disconnected(id);
         }
-        if let Err(error) = result {
-            let normal = error.downcast_ref::<std::io::Error>().is_some_and(|error| {
-                matches!(
-                    error.kind(),
-                    ErrorKind::UnexpectedEof
-                        | ErrorKind::ConnectionReset
-                        | ErrorKind::ConnectionAborted
-                )
-            });
-            if !normal {
-                eprintln!("connection {id}: {error}");
+        let (reason,code,level)=match result{
+            Ok(())=>("completed",None,level),
+            Err(error)=>match error.downcast_ref::<std::io::Error>(){
+                Some(e) if matches!(e.kind(),ErrorKind::UnexpectedEof|ErrorKind::ConnectionReset|ErrorKind::ConnectionAborted)=>("peer_closed",e.raw_os_error(),level),
+                Some(e)=>("socket_error",e.raw_os_error(),Level::Warn),
+                None=>("session_ended",None,Level::Warn)
             }
-        }
-    })?)
+        };
+        rt.log.emit(level,"disconnected",move||json!({"connection":id,"endpoint":kind,"channel":channel,"reason":reason,"socket_code":code}));
+    })?;
+    Ok(worker)
 }

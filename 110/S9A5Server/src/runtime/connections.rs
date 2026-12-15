@@ -106,6 +106,16 @@ impl Connections {
         session: &mut ClientSession,
         work: impl FnOnce(&mut ClientSession) -> T,
     ) -> Result<T> {
+        self.in_order_with_handoff(id, session, work, |_| {})
+    }
+
+    pub fn in_order_with_handoff<T>(
+        &self,
+        id: u64,
+        session: &mut ClientSession,
+        work: impl FnOnce(&mut ClientSession) -> T,
+        handoff: impl FnOnce(u64),
+    ) -> Result<T> {
         if let Some(account) = session.account_id() {
             let mut turn = self.begin(account, id)?;
             let result = work(session);
@@ -118,6 +128,7 @@ impl Connections {
         ensure!(self.active(id, session), "连接已停止");
         let result = work(session);
         if let Some(old) = self.take_over(session.account_id(), id)? {
+            handoff(old);
             let socket = self.directory.lock().unwrap().sockets.get(&old).cloned();
             if let Some(socket) = socket {
                 let _ = socket.shutdown(Shutdown::Both);

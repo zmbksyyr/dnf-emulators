@@ -19,7 +19,7 @@ impl Session {
     ) -> Result<Vec<Packet>> {
         let out = match op {
             28 => {
-                let (from, to) = shortcut(b)?;
+                let (from, to) = crate::diagnostics::parsed(shortcut(b))?;
                 self.role = Some(db.change(id, |r| {
                     r.bind(c, from, to)?;
                     Ok(r.clone().into())
@@ -27,7 +27,7 @@ impl Session {
                 vec![skills::moved(from, to)]
             }
             29 => {
-                let changes = changes(b)?;
+                let changes = crate::diagnostics::parsed(changes(b))?;
                 let (packet, role) = db.change(id, |r| {
                     r.learn(c, &changes)?;
                     let reply = skills::learned(r, c, &changes)?;

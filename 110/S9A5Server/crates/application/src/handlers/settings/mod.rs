@@ -9,11 +9,13 @@ impl App {
         b: &[u8],
     ) -> Result<Option<Vec<Packet>>> {
         if op == 197 && s.account.is_some() {
-            self.db.save_account_options(settings::parse_account(b)?)?;
+            self.db
+                .save_account_options(crate::diagnostics::parsed(settings::parse_account(b))?)?;
             return Ok(Some(vec![]));
         }
         if op == 368 && s.account.is_some() {
-            let (slot, account, content) = settings::parse_quick_chat(b)?;
+            let (slot, account, content) =
+                crate::diagnostics::parsed(settings::parse_quick_chat(b))?;
             let character = if account {
                 None
             } else {
@@ -26,8 +28,10 @@ impl App {
             && s.account.is_some()
             && let Some(character) = s.selected
         {
-            self.db
-                .save_character_options(character, settings::parse_character(b)?)?;
+            self.db.save_character_options(
+                character,
+                crate::diagnostics::parsed(settings::parse_character(b))?,
+            )?;
             return Ok(Some(vec![]));
         }
         Ok(None)

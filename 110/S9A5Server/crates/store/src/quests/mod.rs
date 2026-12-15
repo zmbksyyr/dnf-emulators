@@ -5,7 +5,7 @@ use game::{
     inventory::Assets,
     quests::{Progress, ProgressRepository},
 };
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::collections::BTreeMap;
 
 fn load(db: &Connection, account: AccountId, character: u16, id: u32) -> Result<Progress> {
@@ -123,7 +123,7 @@ impl Store {
         action: impl FnOnce(&QuestTransaction<'_>) -> Result<T>,
     ) -> Result<T> {
         let mut db = self.conn()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::database::diagnostics::write(&mut db)?;
         let result = action(&QuestTransaction {
             tx: &tx,
             account: self.account_id(),
@@ -150,7 +150,7 @@ impl Store {
             return Ok(None);
         }
         let mut db = self.conn()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::database::diagnostics::write(&mut db)?;
         advance(&tx, self.account_id(), character, milestones)?;
         let packets = if visible.is_empty() {
             None

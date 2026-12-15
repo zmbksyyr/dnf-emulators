@@ -14,6 +14,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::io::Write;
 use std::sync::Arc;
 
 /// 只在同一个归档及物品目录的装配期间复用，发布目录前释放。
@@ -21,6 +22,7 @@ pub struct DungeonLoader<'a> {
     archive: &'a mut Archive,
     preparation: Preparation<'a>,
     worlds: Option<super::entrance::Worlds>,
+    skipped: usize,
 }
 
 #[derive(Default)]
@@ -43,11 +45,17 @@ impl<'a> DungeonLoader<'a> {
             archive,
             preparation: Preparation { experience, monster_experience, ..Default::default() },
             worlds: None,
+            skipped: 0,
         }
     }
 
     pub fn archive(&mut self) -> &mut Archive {
         self.archive
+    }
+
+    /// 最近一次自动发现时入口、迷宫规则与独立布局解析失败的次数。
+    pub fn skipped_count(&self) -> usize {
+        self.skipped
     }
 
     /// 追加离线物品后，按新目录重新建立掉落和场景消耗品映射。
@@ -65,9 +73,12 @@ impl<'a> DungeonLoader<'a> {
         let mut accepted = Vec::<SoloDungeon>::new();
         let mut layouts = BTreeMap::<_, Option<usize>>::new();
         let mut rooms = HashSet::<Arc<Room>>::new();
-        let paths = self.archive.shared_list("list/dungeon.lst")?;
-        let mut skipped = Vec::new();
-        super::entrance::discover(self.archive, &mut self.worlds, |archive, source, rules, sections| {
+        self.skipped = 0;
+        let trace = std::env::var("DNF_RESOURCE_TRACE").as_deref() == Ok("1");
+        let paths = trace.then(|| self.archive.shared_list("list/dungeon.lst")).transpose()?;
+        let mut details = Vec::new();
+        let mut skipped_layouts = 0;
+        let skipped_entries = super::entrance::discover(self.archive, &mut self.worlds, trace, |archive, source, rules, sections| {
             let key = (source.id, source.maze, rules.maze_quest);
             if let Some(index) = layouts.get(&key) {
                 if let Some(index) = index {
@@ -98,16 +109,20 @@ impl<'a> DungeonLoader<'a> {
                 }
                 Err(error) => {
                     layouts.insert(key, None);
-                    skipped.push(format!(
-                        "跳过 PVF 副本 {} ({}) 迷宫 {} 入口 {}:{}: {error:#}",
-                        source.id, paths.get(&(source.id as i32)).map_or("", String::as_str), source.maze, source.town, source.area,
-                    ));
+                    skipped_layouts += 1;
+                    if let Some(paths) = &paths {
+                        details.push(format!(
+                            "跳过 PVF 副本 {} ({}) 迷宫 {} 入口 {}:{}: {error:#}",
+                            source.id, paths.get(&(source.id as i32)).map_or("", String::as_str), source.maze, source.town, source.area,
+                        ));
+                    }
                 }
             }
         })?;
+        self.skipped = skipped_entries + skipped_layouts;
         // Keep entrance diagnostics ahead of route diagnostics even when reading each DGN once.
-        for message in skipped {
-            eprintln!("{message}");
+        for message in details {
+            let _ = writeln!(std::io::stderr(), "{message}");
         }
         Ok(accepted)
     }

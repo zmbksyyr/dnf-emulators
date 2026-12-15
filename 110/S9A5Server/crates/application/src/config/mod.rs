@@ -19,6 +19,8 @@ pub struct Config {
     pub gm: u16,
     pub database: PathBuf,
     pub run_directory: PathBuf,
+    #[serde(default)]
+    pub logging: crate::diagnostics::Logging,
     pub catalog: Option<PathBuf>,
     pub pvf: Option<PvfConfig>,
     pub items: Option<PathBuf>,
@@ -100,6 +102,7 @@ impl Config {
 
     pub fn load(file: &Path) -> Result<Self> {
         let mut c: Self = serde_json::from_slice(&fs::read(file)?)?;
+        c.logging.validate()?;
         let dir = file.parent().unwrap_or(Path::new("."));
         let resolve = |p: &mut PathBuf| {
             if p.is_relative() {

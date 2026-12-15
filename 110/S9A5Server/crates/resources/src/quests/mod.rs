@@ -143,7 +143,7 @@ impl Catalog {
         self.get(quest)
     }
 
-    pub fn definitions(&self) -> impl Iterator<Item = (&u16, &Quest)> {
+    pub fn definitions(&self) -> impl ExactSizeIterator<Item = (&u16, &Quest)> {
         self.quests.iter()
     }
 

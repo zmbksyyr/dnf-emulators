@@ -51,7 +51,13 @@ impl App {
                         !self.resources.light,
                         "此隔离配置未加载职业教程，请在 full 实例创建角色"
                     );
-                    let (name, job, grow) = character::create_request(b)?;
+                    crate::diagnostics::route("character_create");
+                    let (name, job, grow) =
+                        crate::diagnostics::parsed(character::create_request(b))?;
+                    crate::diagnostics::record(|f| {
+                        f.job = Some(job);
+                        f.grow = Some(grow)
+                    });
                     let mut role =
                         game::Role::new_character(&self.resources.catalog, name, job, grow)?;
                     role.pending_tutorial = self
@@ -70,6 +76,7 @@ impl App {
                         character::capacity(&self.wire)?,
                         weapon,
                         |slot, role, roster| {
+                            crate::diagnostics::record(|f| f.target = Some(role.id));
                             crate::projection::experience::selected(&self.wire, role)?;
                             Ok(vec![
                                 character::created(slot, role)?,
@@ -79,13 +86,14 @@ impl App {
                     )
                 }
                 character::DELETE => {
-                    let (slot, name) = character::delete_request(b)?;
+                    crate::diagnostics::route("character_delete");
+                    let (slot, name) = crate::diagnostics::parsed(character::delete_request(b))?;
                     self.db.delete_role(slot, &name, |roster| {
                         Ok(vec![character::deleted(slot), self.roster_packet(roster)?])
                     })
                 }
                 character::CHECK_NAME | character::CONFIRM_NAME => {
-                    let (name, tail) = character::request_name(b)?;
+                    let (name, tail) = crate::diagnostics::parsed(character::request_name(b))?;
                     ensure!(tail.is_empty(), "角色查名字段无效");
                     let taken = self
                         .db
@@ -94,6 +102,7 @@ impl App {
                         .any(|(_, role)| role.name.eq_ignore_ascii_case(&name));
                     let confirmation = op == character::CONFIRM_NAME;
                     let reply = if taken {
+                        crate::diagnostics::reject("validate", "name_taken");
                         wire::a(op, [0, if confirmation { 0x96 } else { 20 }, 0])
                     } else if confirmation {
                         // Only the final check reads a notice flag before opening the branch selector.

@@ -9,7 +9,7 @@ use game::{
     inventory::{AssetRepository, Assets},
 };
 pub(crate) use read::load;
-use rusqlite::{Transaction, TransactionBehavior, params};
+use rusqlite::{Transaction, params};
 pub(crate) use write::save;
 
 /// 复用调用方的写事务，先核对角色归属及版本，再读取物品和执行变更。
@@ -29,7 +29,7 @@ pub(crate) fn edit_at_revision(
 impl Store {
     pub fn update_legacy_bags(&self, update: impl Fn(&mut Assets)) -> Result<()> {
         let mut db = self.conn()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::database::diagnostics::write(&mut db)?;
         let characters = tx
             .prepare(
                 "SELECT DISTINCT i.character_id FROM character_items i
@@ -78,7 +78,7 @@ impl AssetRepository for Store {
         edit: impl FnOnce(&mut Assets, &game::Role) -> Result<()>,
     ) -> Result<Assets> {
         let mut db = self.conn()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::database::diagnostics::write(&mut db)?;
         let account = self.account_id();
         let saved = edit_at_revision(&tx, account, character, revision, |assets| {
             let role = crate::characters::load_role(&tx, account, character)?;

@@ -7,9 +7,10 @@ pub(crate) const LOCAL_ACCOUNT: AccountId = AccountId(10_001);
 
 impl App {
     pub(crate) fn login(&self, session: &mut Session, b: &[u8], now: u64) -> Result<Vec<Packet>> {
+        crate::diagnostics::route("login");
         let account = self.db.account_id();
         ensure!(
-            login_account(b)? == account.0.to_string().as_bytes(),
+            crate::diagnostics::parsed(login_account(b))? == account.0.to_string().as_bytes(),
             "未知账号"
         );
         let channel = self

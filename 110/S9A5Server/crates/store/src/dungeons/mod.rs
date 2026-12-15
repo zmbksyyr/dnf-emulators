@@ -1,7 +1,7 @@
 use crate::{Store, accounts, characters, inventory, quests};
 use anyhow::{Result, ensure};
 use game::{Role, accounts::AccountId, dungeons::Run, inventory::Assets, quests::Progress};
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{Connection, params};
 use std::collections::BTreeMap;
 
 fn replace_run(
@@ -84,7 +84,7 @@ impl Store {
         next: Option<&Run>,
     ) -> Result<()> {
         let mut db = self.conn()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::database::diagnostics::write(&mut db)?;
         replace_run(&tx, self.account_id(), character, before, next)?;
         tx.commit()?;
         Ok(())
@@ -98,7 +98,7 @@ impl Store {
         project: impl FnOnce(u32) -> Result<T>,
     ) -> Result<T> {
         let mut db = self.conn()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::database::diagnostics::write(&mut db)?;
         let wallet = inventory::load(&tx, self.account_id(), character)?;
         let mut remaining = wallet.clone();
         before.charge_revival(next, &mut remaining)?;
@@ -116,7 +116,7 @@ impl Store {
         complete: impl FnOnce(&mut Role) -> Result<T>,
     ) -> Result<T> {
         let mut db = self.conn()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::database::diagnostics::write(&mut db)?;
         let mut role = characters::load_role(&tx, self.account_id(), character)?;
         before.finish_tutorial(&mut role)?;
         replace_run(&tx, self.account_id(), character, Some(before), None)?;
@@ -136,7 +136,7 @@ impl Store {
     ) -> Result<(Role, T)> {
         before.require_new_settlement(next)?;
         let mut db = self.conn()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::database::diagnostics::write(&mut db)?;
         replace_run(&tx, self.account_id(), character, Some(before), Some(next))?;
         let mut role = characters::load_role(&tx, self.account_id(), character)?;
         let output = award(&mut role)?;
@@ -160,7 +160,7 @@ impl Store {
         project: impl FnOnce(&BTreeMap<u32, Progress>, Option<(&Assets, &Assets)>) -> Result<T>,
     ) -> Result<(Option<(Role, T)>, Option<T>)> {
         let mut db = self.conn()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::database::diagnostics::write(&mut db)?;
         replace_run(&tx, self.account_id(), character, Some(before), Some(next))?;
         let advanced = quests::advance(&tx, self.account_id(), character, milestones)?;
         let output = if advanced || has_collection_rewards {
@@ -212,7 +212,7 @@ impl Store {
         grant: impl FnOnce(&Assets, &mut Assets, &Role) -> Result<T>,
     ) -> Result<T> {
         let mut db = self.conn()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::database::diagnostics::write(&mut db)?;
         let before = inventory::load(&tx, self.account_id(), character)?;
         let role = characters::load_role(&tx, self.account_id(), character)?;
         let inserted = tx.execute(

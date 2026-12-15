@@ -91,7 +91,7 @@ impl App {
                     next.solo_choices.clear();
                     return Ok(request);
                 }
-                let entry = EntryRequest::parse(body)?;
+                let entry = crate::diagnostics::parsed(EntryRequest::parse(body))?;
                 ensure!(
                     s.solo_choices().contains(&entry.dungeon),
                     "副本不在本次选图列表"

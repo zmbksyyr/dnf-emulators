@@ -103,7 +103,10 @@ impl Session {
                 }
                 packets
             }
-            _ => vec![],
+            _ => {
+                crate::diagnostics::reject("validate", "wrong_scene");
+                vec![]
+            }
         };
         Ok(out)
     }

@@ -25,6 +25,7 @@ fn player_avatar_uses_separate_bag_and_variable_worn_row() {
         solo_dungeon: None,
         debug_mixed: false,
         shared_materials: false,
+        logging: Default::default(),
     })
     .unwrap();
     std::fs::remove_file(path).unwrap();

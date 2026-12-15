@@ -89,7 +89,8 @@ impl App {
                 "当前场景无法使用道具"
             );
             let id = s.selected.context("缺少道具使用角色")?;
-            let request = wire::consumables::UseItem::parse(b)?;
+            let request = crate::diagnostics::parsed(wire::consumables::UseItem::parse(b))?;
+            crate::diagnostics::record(|f| f.item = Some(request.template));
             return self.edit_player_assets(id, |_, assets, role| {
                 let before = assets.clone();
                 assets.use_item(
@@ -164,7 +165,7 @@ impl App {
                 s.account.is_some() && s.scene == Scene::Town,
                 "普通修理需要在城镇进行"
             );
-            let request = inventory::RepairRequest::parse(b)?;
+            let request = crate::diagnostics::parsed(inventory::RepairRequest::parse(b))?;
             let id = s.selected.context("缺少修理请求角色")?;
             return self.edit_player_assets(id, |_, assets, _| {
                 assets.repair_equipment(&self.resources.items, request.target)?;
@@ -237,7 +238,14 @@ impl App {
             && s.scene == Scene::Town
             && let Some(id) = s.selected
         {
-            let movement = BagMove::parse(b)?;
+            let movement = crate::diagnostics::parsed(BagMove::parse(b))?;
+            if movement.changes_equipment() {
+                crate::diagnostics::route("equipment_change");
+            }
+            crate::diagnostics::record(|f| {
+                f.item = Some(movement.source);
+                f.quantity = Some(movement.quantity)
+            });
             return self.edit_player_assets(id, |base, assets, role| {
                 let previous_locks = trade_locks::rows(assets, 0);
                 let prior_fame = role.fame(
@@ -280,7 +288,7 @@ impl App {
             && s.scene == Scene::Town
             && let Some(id) = s.selected
         {
-            let sorting = InventorySort::parse(b)?;
+            let sorting = crate::diagnostics::parsed(InventorySort::parse(b))?;
             return self.edit_player_assets(id, |base, assets, _| {
                 let previous_locks = trade_locks::rows(assets, 0);
                 assets.expire_trade_locks(now);
@@ -369,6 +377,9 @@ impl App {
                 Ok(packets)
             });
         }
+        if op != 18 {
+            crate::diagnostics::reject("validate", "wrong_scene");
+        }
         self.dispatch_scene(s, op, b, now)
     }
 
@@ -379,10 +390,16 @@ impl App {
     ) -> Result<Vec<Packet>> {
         let revision = self.db.asset_revision(id)?;
         let mut packets = None;
+        let mut gold_delta = None;
         self.db.edit_assets(id, revision, |assets, role| {
+            let before = assets.gold;
             packets = Some(edit(self.main_bag_template_for(role)?, assets, role)?);
+            if assets.gold != before {
+                gold_delta = assets.gold.checked_sub(before);
+            }
             Ok(())
         })?;
+        crate::diagnostics::record(|f| f.gold_delta = gold_delta);
         packets.context("缺少已提交资产回执")
     }
 }
