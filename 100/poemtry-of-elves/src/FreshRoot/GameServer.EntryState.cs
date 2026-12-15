@@ -4,7 +4,7 @@ using System.IO;
 namespace FreshRoot;
 public sealed partial class GameServer
 {
-    private static byte[] BuildNativeEntryState(byte[] template,CharRow row)
+    private static byte[] BuildNativeEntryState(byte[] template,CharRow row,bool skipIntro)
     {
         // Current native ACK4: two U32 + four U16 + premium count/9B rows,
         // U32 + thirty U16/U32 rows + extra count/6B rows + initial-town U32.
@@ -13,7 +13,7 @@ public sealed partial class GameServer
         var packet=new List<byte>(template.AsSpan(0,219).ToArray());
         packet.Add(0);packet.Add(0); // No pending story restoration on login.
         Wire.PutU16(packet,0);Wire.PutU16(packet,0);
-        packet.Add(row!=null&&CharStore.IsTutorialFinished(row)?(byte)1:(byte)0); // 2FF3166 ->360CFE0
+        packet.Add(row!=null&&(skipIntro||CharStore.IsTutorialFinished(row))?(byte)1:(byte)0); // 2FF3166 ->360CFE0
         Wire.PutU16(packet,0);packet.Add(0);packet.Add(0);
         return packet.ToArray();
     }

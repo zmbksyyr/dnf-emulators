@@ -173,6 +173,7 @@ public sealed partial class GameServer
 			{
 				await TryIssueDamagedCompassMailAsync(session);
 				session.Stream = null;
+                await LeaveDuelAsync(session, disconnected: true);
                 await ClearPartyOnDisconnectAsync(session);
 				UnregisterOnline(session);
 				await SyncTownPresenceAsync(session, 0, Array.Empty<byte>(), disconnected: true);
@@ -180,16 +181,16 @@ public sealed partial class GameServer
 		}
 	}
 
-	private async Task SendAsync(Stream stream, GameSession s, byte cls, ushort op, byte[] body, string what, bool compressed = false)
+	private async Task SendAsync(Stream stream, GameSession s, byte cls, ushort op, byte[] body, string what, bool compressed = false, CancellationToken cancellationToken = default)
 	{
-		await s.SendLock.WaitAsync();
+		await s.SendLock.WaitAsync(cancellationToken);
 		try
 		{
 			if(!compressed)body=ProjectCraftPacket(s,cls,op,body);
 			ushort num = (ushort)((!compressed) ? s.Seq++ : 0);
 			byte[] array = Wire.EncodeServer(cls, op, num, body, compressed);
 			_log.LogOp("S2C", "game", op, body.Length, what + (compressed ? " compressed seq=0" : $" seq={num}"));
-			await stream.WriteAsync(array);
+			await stream.WriteAsync(array, cancellationToken);
 		}
 		finally
 		{
@@ -346,18 +347,20 @@ public sealed partial class GameServer
 
 	private static int AvailableSp(GameSession s, int level)
 	{
-		return (int)Math.Max(0L, CharStore.TotalSpForLevel(level) - (((object)s.Selected == null) ? 0 : CharStore.GetSpSpent(s.Selected)));
+		if (IsDuelChannel(s))
+			return (int)(s.Selected == null ? DuelSkillRules.SpBudget : CharStore.AvailableDuelSp(s.Selected));
+		long spent = s.Selected == null ? 0 : CharStore.GetSpSpent(s.Selected);
+		return (int)Math.Max(0L, CharStore.TotalSpForLevel(level) - spent);
 	}
+	private static int AvailableTp(GameSession s) => s.Selected == null ? 0 : IsDuelChannel(s) ? CharStore.AvailableDuelTp(s.Selected) : CharStore.AvailableTp(s.Selected);
+	private static Dictionary<int, (int Level, int Slot)> ActiveSkills(GameSession s) => s.Selected == null ? new() : IsDuelChannel(s) ? CharStore.GetDuelSkills(s.Selected) : CharStore.GetSkills(s.Selected);
+	private static Dictionary<int, (int Level, int Slot)> SkillsForClient(GameSession s) =>
+		IsDuelChannel(s) && s.Selected != null ? CharStore.GetDuelSkillsForClient(s.Selected) : ActiveSkills(s);
 
 	private static List<(int Slot, int Skill, int Level)> SkillList(GameSession s)
 	{
-		if ((object)s.Selected == null)
-		{
-			return Packets.DefaultSkills.Select(((ushort Slot, uint Skill, ushort Level) d) => ((int, int, int))(d.Slot, (int)d.Skill, d.Level)).ToList();
-		}
-		return (from kv in CharStore.GetSkills(s.Selected)
-			orderby kv.Value.Slot
-			select (Slot: kv.Value.Slot, Key: kv.Key, Level: kv.Value.Level)).ToList();
+		if (s.Selected == null) return Packets.DefaultSkills.Select(d => ((int)d.Slot, (int)d.Skill, (int)d.Level)).ToList();
+		return SkillsForClient(s).OrderBy(kv => kv.Value.Slot).Select(kv => (kv.Value.Slot, kv.Key, kv.Value.Level)).ToList();
 	}
 
 	private async Task SendRosterAsync(Stream stream, GameSession s)
@@ -563,7 +566,7 @@ public sealed partial class GameServer
 				orderby t[0]
 				select (t[0], t[1])).ToList();
 		}
-		return (from kv in CharStore.GetSkills(s.Selected)
+		return (from kv in SkillsForClient(s)
 			orderby kv.Key
 			select (Key: kv.Key, Level: kv.Value.Level)).ToList();
 	}
@@ -716,7 +719,7 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 0, 13, Packets.ItemMain13Town(gold, inv, extra, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected)), "town-item13-main-lazy");
 			await SendQuickbarReconcileAsync(stream, s);
             await SendJadesAsync(stream,s);
-			await SendAsync(stream, s, 0, 19, Packets.SkillInfoTown(AvailableSp(s, s.Selected.Level), SkillList(s), CharStore.AvailableTp(s.Selected)), "town-skill19-lazy");
+			await SendAsync(stream, s, 0, 19, Packets.SkillInfoTown(AvailableSp(s, s.Selected.Level), SkillList(s), AvailableTp(s)), "town-skill19-lazy");
 			s.BackpackInitSent = true;
 			_log.Write($"DIAG backpack-init-lazy id={s.Selected?.Id} op2=dynamic op13 count={2 + inv.Count + ((!inv.Any(((int Slot, long ItemId, long Count) i) => i.ItemId == 8474)) ? 1 : 0)} gold={gold} extraSlots={extra} op19 sp={AvailableSp(s, s.Selected.Level)}");
 		}
@@ -1098,7 +1101,7 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 1, 28, Packets.Fail(20), "skillslot28-badbody");
 			return;
 		}
-		var skills = CharStore.GetSkills(s.Selected);
+		var skills = ActiveSkills(s);
 		// 找到 src / dst 槽上的技能（按 Slot 匹配）
 		int srcSkill = -1, dstSkill = -1;
 		foreach (var kv in skills)
@@ -1129,8 +1132,8 @@ public sealed partial class GameServer
 			// 只有 dst 有技能、src 空：把 dst 的技能移到 src（等价于反向拖动）
 			updated[dstSkill] = (updated[dstSkill].Level, src);
 		}
-		long spSpent = CharStore.GetSpSpent(s.Selected);
-		var row = _store.SetSkillsAndSpSpent(s.Account, s.Selected.Id, updated, spSpent);
+		long spSpent = IsDuelChannel(s) ? CharStore.GetDuelSpSpent(s.Selected) : CharStore.GetSpSpent(s.Selected);
+		var row = IsDuelChannel(s) ? _store.SetDuelSkillsAndSpSpent(s.Account, s.Selected, updated, spSpent) : _store.SetSkillsAndSpSpent(s.Account, s.Selected.Id, updated, spSpent);
 		if (row == null)
 		{
 			await SendAsync(stream, s, 1, 28, Packets.Fail(20), "skillslot28-persistfail");
@@ -1830,7 +1833,7 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_1.ToArray(), "town-1546-1");
 		await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_2.ToArray(), "town-1546-2");
 		await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_3.ToArray(), "town-1546-3");
-		await SendAsync(stream, s, 0, 19, Packets.SkillInfoTown(AvailableSp(s, s.Selected?.Level ?? 1), SkillList(s), CharStore.AvailableTp(s.Selected)), "town-skill19");
+		await SendAsync(stream, s, 0, 19, Packets.SkillInfoTown(AvailableSp(s, s.Selected?.Level ?? 1), SkillList(s), AvailableTp(s)), "town-skill19");
 		await SendAsync(stream, s, 0, 120, S100LogBytes.TownOp120Noti.ToArray(), "town-noti120");
 		await SendAsync(stream, s, 0, 1361, S100LogBytes.Town1361.ToArray(), "town-1361");
 		await SendAsync(stream, s, 0, 172, S100LogBytes.Town172.ToArray(), "town-172");
@@ -1868,6 +1871,13 @@ public sealed partial class GameServer
     private async Task DispatchCoreAsync(Stream stream, GameSession s, string remote, ushort op, byte[] body)
 	{
         await MaybeAutomaticCardAsync(stream,s,DateTimeOffset.UtcNow);
+        if (op == 195)
+        {
+            bool available = body.Length == 0 && CurrentPlayer(s) && _table?.FreeDuelListening == true;
+            await SendAsync(stream, s, 1, op, available ? new byte[] { 1, 0, 0, 0, 0, 0 } : Packets.Fail(21), "duel-channel195");
+            return;
+        }
+        if (IsDuelChannel(s) && await RouteDuelAsync(s, op, body)) return;
         if(await HandleOculusMovieAsync(stream,s,remote,op,body))return;
         if(await RouteSpecialPartyAsync(stream,s,remote,op,body))return;
 		if(op>=650&&op<=662){await HandleAntonOpAsync(stream,s,op,body);return;}
@@ -1995,6 +2005,7 @@ public sealed partial class GameServer
 					s.UdpEndpoint = udpEndpoint;
 					_log.Write($"DIAG udp-report account={s.Account} char={s.Selected?.Id} net={udpEndpoint.NetworkType} addr0={udpEndpoint.Address0} addr1={udpEndpoint.Address1} port={udpEndpoint.PortWord} mtu={udpEndpoint.NativeSize}");
 					await RefreshPartyEndpointsAsync(s);
+                    if (IsDuelChannel(s)) await RefreshDuelPeersAsync(s);
 				}
 				else
 				{
@@ -2265,7 +2276,7 @@ public sealed partial class GameServer
 			break;
 		case 4:
 		{
-			if (!s.Authed)
+			if (!s.Authed || body.Length < 2)
 			{
 				break;
 			}
@@ -2372,8 +2383,9 @@ public sealed partial class GameServer
 				array5[7] = (byte)((num35 >> 16) & 0xFF);
 				array5[8] = (byte)((num35 >> 24) & 0xFF);
 			}
-            array5 = BuildNativeEntryState(array5, s.Selected);
-            if(IsOculusChannel(s))BitConverter.GetBytes(81u).CopyTo(array5,215);
+            array5 = BuildNativeEntryState(array5, s.Selected, IsDuelChannel(s));
+            if(IsDuelChannel(s))BitConverter.GetBytes(10u).CopyTo(array5,215);
+            else if(IsOculusChannel(s))BitConverter.GetBytes(81u).CopyTo(array5,215);
             else if(IsSpecialChannel(s,111))BitConverter.GetBytes(67u).CopyTo(array5,215);
             else if(IsSpecialChannel(s,105))BitConverter.GetBytes(93u).CopyTo(array5,215);
             else if(IsSpecialChannel(s,107))BitConverter.GetBytes(85u).CopyTo(array5,215);
@@ -2386,6 +2398,11 @@ public sealed partial class GameServer
 			_log.Write($"DIAG select-ack246 id={noti} created={num34} char={s.Selected?.Id} name={s.Selected?.Name}");
 			await SendAsync(stream, s, 1, 4, array5, "ack-select246");
 			await SelectBurstAsync(stream, s);
+            if (s.Selected != null && IsDuelChannel(s))
+            {
+                await EnterDuelLobbyAsync(s);
+                break;
+            }
             if (s.Selected != null)
             {
                 s.ChannelEntryAreaPending = s.ChannelReconnect;
@@ -2738,7 +2755,7 @@ public sealed partial class GameServer
         case 485:
 		{
 			int sp = AvailableSp(s, s.Selected?.Level ?? 1);
-			await SendAsync(stream, s, 0, 19, (s.Phase == "Town") ? Packets.SkillInfoTown(sp, SkillList(s), CharStore.AvailableTp(s.Selected)) : Packets.SkillInfo(sp, SkillList(s), CharStore.AvailableTp(s.Selected)), "skill19-on-485");
+			await SendAsync(stream, s, 0, 19, (s.Phase == "Town") ? Packets.SkillInfoTown(sp, SkillList(s), AvailableTp(s)) : Packets.SkillInfo(sp, SkillList(s), AvailableTp(s)), "skill19-on-485");
 			break;
 		}
 		case 28:
@@ -3301,7 +3318,7 @@ public sealed partial class GameServer
 			if (s.SirocoChainQuest != 0) s.LoadedStoryRooms.Add(s.MapId);
             await SendAsync(stream, s, 1, 37, Packets.Ack(), "ack-finish-loading37");
 			await SendAsync(stream, s, 0, 30, new byte[5], "finish-loading30-zeros");
-			await SendAsync(stream, s, 0, 19, Packets.SkillInfo(AvailableSp(s, s.Selected?.Level ?? 1), SkillList(s), CharStore.AvailableTp(s.Selected)), "finish-skill19");
+			await SendAsync(stream, s, 0, 19, Packets.SkillInfo(AvailableSp(s, s.Selected?.Level ?? 1), SkillList(s), AvailableTp(s)), "finish-skill19");
 			await SendAsync(stream, s, 0, 1361, S100LogBytes.Town1361.ToArray(), "finish-1361");
 			await SendAsync(stream, s, 0, 120, S100LogBytes.TownOp120Noti.ToArray(), "finish-noti120");
 			await SendAsync(stream, s, 0, 36, FatiguePacketFor(s), "finish-fatigue36");
@@ -4241,7 +4258,7 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 1, 29, Packets.BuySkillFail(code), "buy-skill29-fail");
 			if ((object)s.Selected != null)
 			{
-				await SendAsync(stream, s, 0, 19, Packets.SkillInfoTown(AvailableSp(s, s.Selected.Level), SkillList(s), CharStore.AvailableTp(s.Selected)), "buy-skill29-fail-resync19");
+				await SendAsync(stream, s, 0, 19, Packets.SkillInfoTown(AvailableSp(s, s.Selected.Level), SkillList(s), AvailableTp(s)), "buy-skill29-fail-resync19");
 			}
 		}
 	}

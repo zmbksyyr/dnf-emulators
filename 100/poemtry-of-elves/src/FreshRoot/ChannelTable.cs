@@ -13,6 +13,11 @@ public sealed class ChannelTable
 	public sealed record ChanEndpoint(ChanDef Def, int Port);
 
 	private const int FieldsPerChannel = 16;
+	public const int FreeDuelPort = 10068;
+	private const uint FreeDuelGroup = 1;
+	private const uint FreeDuelId = 68;
+	private const int FreeDuelType = 13;
+	public bool FreeDuelListening { get; private set; }
 
 	public static readonly uint[] DirectoryGroupOrder = new uint[25]
 	{
@@ -33,9 +38,16 @@ public sealed class ChannelTable
 
 	public IReadOnlyList<ChanEndpoint> Endpoints { get; }
 
-	public IReadOnlyList<ChanEndpoint> DirectoryEndpoints { get; }
+	public IReadOnlyList<ChanEndpoint> DirectoryEndpoints { get; private set; }
 
-	public IReadOnlyList<uint> GroupOrder { get; }
+	public IReadOnlyList<uint> GroupOrder => DirectoryGroupOrder.Where(g => DirectoryEndpoints.Any(e => e.Def.Group == g)).ToArray();
+
+	internal void SetBoundGamePorts(IEnumerable<int> ports)
+	{
+		var bound = ports.ToHashSet();
+		FreeDuelListening = bound.Contains(FreeDuelPort) && Endpoints.Any(e => e.Port == FreeDuelPort);
+		DirectoryEndpoints = DirectoryEndpoints.Where(e => e.Port != FreeDuelPort || FreeDuelListening).ToArray();
+	}
 
 	public ChannelTable(string scriptText)
 	{
@@ -100,9 +112,13 @@ public sealed class ChannelTable
 		{
 			list2.Add(new ChanEndpoint(item4, Assign(item4)));
 		}
+		var freeDuel = source.SingleOrDefault(d => d.Group == FreeDuelGroup && d.Id == FreeDuelId && d.Type == FreeDuelType);
+		if (freeDuel != null)
+		{
+			list2.Add(new ChanEndpoint(freeDuel, FreeDuelPort));
+		}
 		Endpoints = list2;
-		DirectoryEndpoints = list2.Where((ChanEndpoint e) => e.Def.Group != 98 && e.Def.Dungeon != "[stormpass]").ToArray();
-		GroupOrder = DirectoryGroupOrder.Where((uint g) => DirectoryEndpoints.Any((ChanEndpoint e) => e.Def.Group == g)).ToArray();
+		DirectoryEndpoints = list2.Where(e => e.Def.Group != 98 && e.Def.Dungeon != "[stormpass]").ToArray();
 		int Assign(ChanDef c)
 		{
 			int result3;
