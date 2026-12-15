@@ -7,7 +7,7 @@ namespace Serve100.Game;
 
 /// <summary>GM delivery through the character mailbox. The attachment is never placed in a bag slot.</summary>
 public sealed record LocalGmMailGrantCommand(string Account, ushort Character, uint TemplateId, uint Count,
-    Guid OperationId, string Reason) : SessionCommand;
+    Guid OperationId, string Reason, byte Reinforcement = 0, byte Forge = 0) : SessionCommand;
 public sealed record LocalGmMailAuditResult(long MailId, uint TemplateId, uint Count, string ResourceHash);
 
 internal static class LocalGmMailExecution
@@ -29,7 +29,8 @@ internal static class LocalGmMailExecution
             return Result(LocalGmStatus.Rejected, "Operator target is not the currently selected local account and character");
         if (command.TemplateId == 0 || command.Count == 0 || command.Count > 1_000_000
             || command.OperationId == Guid.Empty || string.IsNullOrWhiteSpace(command.Reason)
-            || command.Reason.Length > 256 || command.Reason.Any(char.IsControl))
+            || command.Reason.Length > 256 || command.Reason.Any(char.IsControl)
+            || command.Reinforcement > 31 || command.Forge > 8)
             return Result(LocalGmStatus.Rejected, "Invalid bounded GM mail intent");
         if (account.Phase != LocalEntryPhase.TownReady
             || !LocalAssetsRules.CanMove(account, context.Snapshot.Get<LocalDungeonState>(), context.Snapshot.Get<LocalTownRecovery>()))
@@ -44,14 +45,20 @@ internal static class LocalGmMailExecution
                 throw new InvalidDataException("Prepared PVF item template is invalid");
             if (command.Count > template.StackLimit || template.Kind != LocalItemKind.Stackable && command.Count != 1)
                 throw new InvalidDataException("Mail quantity exceeds the PVF template limit");
+            bool upgrades=command.Reinforcement != 0 || command.Forge != 0;
+            if (upgrades && (template.Kind == LocalItemKind.Stackable || template.PvfGiftItem || template.CashPackage || template.CashPackageReward))
+                throw new InvalidDataException("Only ordinary equipment mail supports reinforcement or forging");
+            if (command.Forge != 0 && template.Kind != LocalItemKind.Weapon)
+                throw new InvalidDataException("Only weapons support forging");
             string key = $"gm-mail:{command.OperationId:N}";
             byte[] seed = SHA256.HashData(Encoding.UTF8.GetBytes($"gm-mail:{command.OperationId:N}:{command.TemplateId}:{template.ResourceHash}"));
             uint quality = template.Kind == LocalItemKind.Stackable ? 0 : 1 + BinaryPrimitives.ReadUInt32LittleEndian(seed) % 999_999_997;
             var grant = template.PvfGiftItem || template.CashPackage || template.CashPackageReward
                 ? LocalGiftBoxRules.Grant(template, command.Count, DateTimeOffset.UtcNow, quality)
-                : new LocalAssetGrant(template, command.Count, new(quality, template.MaximumDurability));
+                : new LocalAssetGrant(template, command.Count, new(quality, template.MaximumDurability,
+                    Reinforcement: command.Reinforcement, Forge: command.Forge));
             string input = JsonSerializer.Serialize(new { Source, Version, command.Account, command.Character, command.TemplateId, command.Count,
-                command.OperationId, command.Reason, ResourceHash = template.ResourceHash });
+                command.OperationId, command.Reason, command.Reinforcement, command.Forge, ResourceHash = template.ResourceHash });
             if (assets.Receipts.TryGetValue(key, out var prior))
             {
                 if (prior.Key != key || prior.Input != input || prior.Revision <= 0 || prior.Revision > assets.Revision)
@@ -61,7 +68,7 @@ internal static class LocalGmMailExecution
             }
             var draft = new LocalSystemMailDraft("S7 GM", "GM 发放", command.Reason, 0, [grant]);
             var delivery = LocalMailboxRules.Deliver(character.Id, character.Gameplay.Mailbox, key, draft,
-                checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+                checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()),upgrades);
             var nextCharacter = character with { Gameplay = character.Gameplay with { Mailbox = delivery.Next } };
             string result = JsonSerializer.Serialize(new { MailId = delivery.MailId, command.TemplateId, command.Count, ResourceHash = template.ResourceHash });
             var planned = LocalAssetMutations.PlanChange(account, assets, [], [], new(), new(key, input, result), nextCharacter);

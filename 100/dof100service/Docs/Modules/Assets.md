@@ -78,7 +78,7 @@ list0 的 3～8 是六个原生物品快捷格，与普通背包共用真实实�
 
 `LocalAssetsRules.PlanGrant/Consume/PlanChange`是纯规则，支持批量授予、完整expected实例扣除、Gold/Coin/Cera增量与稳定 `LocalRewardReceipt`。金币/复活币在持久化uint32范围内，CERA在signed32范围内；余额不足或溢出拒绝。锁定和过期实例拒绝扣除/移动。堆叠只在模板、typed属性、Raw119 的10～118字节和detail完全一致时合并；前10字节是由typed槽位、模板号和数量投影的行头，不作为跨来源堆叠差异，合并仍保留目标完整原始核心；邮件通过完整转移收据自动合堆，保留目标UID及未合入余量的源UID，全部吸收的源UID退休，详见 [Mailbox](Mailbox.md)。
 
-新普通资产禁止未知Raw119尾、detail以及强化、锻造、增幅、附魔、绑定、期限或锁定属性；保留存量的完整实例转移及堆叠拆分保留这些冻结事实。非空新增UID必须来自已提交的邮箱reserved实例，不能由调用者自造。新UID在规划阶段为Guid.Empty，只能由prepared实际事务分配，不预取序列，不把临时UID发送客户端。
+新普通资产禁止未知Raw119尾、detail以及未在 `SupportedNew` 中明确放行的强化、锻造、增幅、附魔、绑定、期限或锁定属性；保留存量的完整实例转移及堆叠拆分保留这些冻结事实。非空新增UID必须来自已提交的邮箱reserved实例，不能由调用者自造。新UID在规划阶段为Guid.Empty，只能由prepared实际事务分配，不预取序列，不把临时UID发送客户端。
 
 唯一持久化入口为 `ILocalAssetsStore.PrepareGameplayChangeAsync(account,before,nextCharacter,nextAssets,token)`，供商店、邮件、技能、成长、任务和复活共用。它在一个SQLite事务中同时保存角色等级/stats/typed Gameplay、钱包、库存、邮箱附件与receipt；没有独立发奖owner或第二套事务。旧角色schema升级保留 `Gameplay.Empty/Initialized=false`，不重算资源属性、不补历史奖励。新角色模板可以保存完整初始profile，后续初始化policy由成长模块执行。
 
@@ -138,7 +138,7 @@ count1反向卸下覆盖全部普通槽、纯武器及混合背包的完整UID/t
 
 以上只使用合成数据和隔离数据库。自动测试、真实资源/full回放和原生客户端UI分开记录；新增穿戴、堆叠、仓库、wallet及typed特殊字段效果的客户端UI均NOT_OBSERVED。装备战斗加成汇总、打造、交易/拍卖/公会与多人团本不能作为本资产层的已迁移能力交付。
 
-普通新实例之外，统一 `SupportedNew` 接纳明确PVF礼盒装备的1～31升级值：typed属性必须与Raw119[10]一致，除该字节和字段外仍须通过原完整普通实例校验。禁止用此入口夹带附魔、增幅、锻造、不明detail或其他核心字节；已有实例仍受冻结身份与数量守恒校验。此合同服务于[装备升级礼盒](Commerce.md#装备升级礼盒)，不自动接入装备改造操作。
+普通新实例之外，统一 `SupportedNew` 接纳明确PVF礼盒装备的1～31升级值、普通武器/礼盒装备/原生可穿戴装备的1～8锻造值（可同时带1～31强化），以及既有的初始增幅新实例。升级与锻造的typed属性必须分别与Raw119[10]及Raw119[0x57]一致，除放行字节和字段外仍须通过原完整普通实例校验。禁止用此入口夹带附魔、绑定、期限、锁、不明detail或其他核心字节；已有实例仍受冻结身份与数量守恒校验。升级合同服务于[装备升级礼盒](Commerce.md#装备升级礼盒)，锻造放行服务于GM装备邮件等明确来源，均不自动接入装备改造操作。
 
 ## 普通背包排列
 

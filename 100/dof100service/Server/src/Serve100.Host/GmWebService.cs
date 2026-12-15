@@ -615,16 +615,19 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
                 _=>1
             };
             bool grantable=template is not null;
+            bool equipment=template is not null&&template.Kind is (LocalItemKind.Weapon or LocalItemKind.Equipment);
+            bool upgradesAllowed=equipment&&template is not null&&!template.PvfGiftItem&&!template.CashPackage&&!template.CashPackageReward;
+            bool weapon=template?.Kind==LocalItemKind.Weapon;
             return JsonResult(new
             {
                 id,name=item is null?$"物品 #{id}":DisplayName(item),kind,
                 type=item is null?"":item.Kind=="equipment"?EquipmentType(item.Path):item.Group,
                 level=template?.MinimumLevel??0,rarity=0,grantable,
                 refusal=grantable?null:"该物品暂不支持网页 GM 邮件发放。",grant="mail",maximumCount=maximum,
-                reinforceMaximum=0,forgeMaximum=0,remodel=false,
-                amplifyRefusal="网页 GM 仅按模板原样发放，不支持自定义增幅。",
-                reinforceRefusal="网页 GM 仅按模板原样发放，不支持自定义强化。",
-                forgeRefusal="网页 GM 仅按模板原样发放，不支持自定义锻造。"
+                reinforceMaximum=upgradesAllowed?31:0,forgeMaximum=upgradesAllowed&&weapon?8:0,remodel=false,
+                amplifyRefusal="网页 GM 不支持自定义增幅。",
+                reinforceRefusal=upgradesAllowed?null:"当前物品不支持网页自定义强化。",
+                forgeRefusal=upgradesAllowed&&weapon?null:"仅武器支持网页自定义锻造。"
             });
         }
         catch(Exception error) when(error is IOException or InvalidDataException or JsonException or OverflowException)
@@ -662,13 +665,21 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         long itemId=Number(body.Value,"itemId");
         long count=Number(body.Value,"count",1);
         if(itemId<=0||itemId>uint.MaxValue||count<=0||count>1_000_000)return Error("物品编号或数量无效。");
+        long reinforcement=0,forging=0;
+        if(TryGet(body.Value,"equipment",out var equipment)&&equipment.ValueKind==JsonValueKind.Object)
+        {
+            reinforcement=Number(equipment,"upgradeLevel");
+            forging=Number(equipment,"forgingLevel");
+            if(Number(equipment,"amplifyType")!=0)return Error("当前网页 GM 不支持自定义增幅。");
+            if(reinforcement is <0 or >31||forging is <0 or >8)return Error("强化或锻造等级超出范围。");
+        }
         var row=ReadCharacter(id);
         if(row is null)return Error("角色不存在，请刷新角色列表。",404);
         Guid operation=Guid.TryParse(Text(body.Value,"requestId"),out var parsed)?parsed:Guid.NewGuid();
         try
         {
             var reply=await operators.GrantMailAsync(new LocalGmMailGrantCommand(row.Account,(ushort)id,(uint)itemId,(uint)count,
-                operation,"网页 GM 发放"),token);
+                operation,"网页 GM 发放",(byte)reinforcement,(byte)forging),token);
             if(reply.Status is "Granted" or "Replay")
                 return JsonResult(new {message="邮件已发放，请在游戏邮箱中领取。",mailId=reply.MailGrant?.MailId});
             if(reply.Status=="Queued")

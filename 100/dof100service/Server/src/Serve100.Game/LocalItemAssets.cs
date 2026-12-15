@@ -272,7 +272,7 @@ public static class LocalItemRules
     // Complete ordinary weapon/native-equipment and existing PVF gift cores
     // may carry this frozen generated attribute; every other field retains
     // the ordinary-new restrictions, including unsupported detail rejection.
-    public static bool SupportedNew(LocalItemAsset row)=>OrdinaryNew(row) || ReinforcedOrdinaryNew(row)
+    public static bool SupportedNew(LocalItemAsset row)=>OrdinaryNew(row) || ReinforcedOrdinaryNew(row) || ForgedOrdinaryNew(row)
         ||AmplifiedOrdinaryNew(row)||LocalMythologyRules.SupportedNew(row);
     private static bool AmplifiedOrdinaryNew(LocalItemAsset row)
     {
@@ -290,6 +290,14 @@ public static class LocalItemRules
         && row.Template.Kind!=LocalItemKind.Stackable && row.Attributes.Reinforcement is >0 and <=31
         && row.Raw119.Length==119 && row.Raw119[10]==row.Attributes.Reinforcement
         && OrdinaryNew(row with {Attributes=row.Attributes with {Reinforcement=0},Raw119=row.Raw119.SetItem(10,0)});
+    private static bool ForgedOrdinaryNew(LocalItemAsset row)=>(row.Template.PvfGiftItem
+        ||row.Template.Kind==LocalItemKind.Weapon||row.Template.WornSlotIsNative)
+        && row.Template.Kind!=LocalItemKind.Stackable && row.Attributes.Forge is >0 and <=8
+        && row.Raw119.Length==119 && row.Raw119[0x57]==row.Attributes.Forge
+        && (row.Attributes.Reinforcement==0
+            ? OrdinaryNew(row with {Attributes=row.Attributes with {Forge=0},Raw119=row.Raw119.SetItem(0x57,0)})
+            : row.Attributes.Reinforcement is >0 and <=31 && row.Raw119[10]==row.Attributes.Reinforcement
+                && OrdinaryNew(row with {Attributes=row.Attributes with {Forge=0,Reinforcement=0},Raw119=row.Raw119.SetItem(0x57,0).SetItem(10,0)}));
     public static bool OrdinaryNew(LocalItemAsset row)=>!row.Attributes.InitialAmplification&&row.Attributes.MagicSeal is null && row.Attributes.Mythology is null && row.Detail.IsEmpty && row.Attributes.Reinforcement==0
         && row.Attributes.Forge==0 && row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue==0
         && row.Attributes.Enchantment==0 && row.Attributes.EnchantUpgradeCount==0 && row.Attributes.Binding==(row.Template.InitialSealed?1:0) && !row.Attributes.Locked
