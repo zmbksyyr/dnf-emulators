@@ -150,7 +150,7 @@ C64首字节0同时适用于普通CERA及普通金币报价；1由商城`mileage
 
 ## 礼盒使用160与510
 
-[LocalCommercePackets](../Server/src/Serve100.Protocol/LocalCommercePackets.cs) 的 `ReadGiftBoxUse` 接入C2S/Game/class1/opcode160的两个原生形状。普通 `[booster]`0/1与`[booster random]`0请求恰为 `slot U16 / openCount U32(1)`，共6B；原生40954E0在4095503创建160，4095513写U16槽，4095525写U32常数1，409552A立即发送，没有类别或选择尾。2026-12-15 clean-07 真实 37.9.13 客户端实测普通礼盒请求为 8B（`slot U16 + openCount U32(1) + 2 字节零尾`，如 `4200010000000000`，slot=66），服务端解析同时接受 6B 与 8B（末两字节为0）两种形状。资源kind分别为10hex/11hex，共用4093680派生工厂和40940C0使用路径；不能因名称random另造opcode，也不能将任意批量openCount当作已证请求。
+[LocalCommercePackets](../Server/src/Serve100.Protocol/LocalCommercePackets.cs) 的 `ReadGiftBoxUse` 接入C2S/Game/class1/opcode160的两个原生形状。普通 `[booster]`0/1与`[booster random]`0请求恰为 `slot U16 / openCount U32(1)`，共6B；原生40954E0在4095503创建160，4095513写U16槽，4095525写U32常数1，409552A立即发送，没有类别或选择尾。2026-12-15 clean-07 真实 37.9.13 客户端实测普通礼盒请求为 8B（`slot U16 + openCount U32(1) + 2 字节零尾`，如 `4200010000000000`，slot=66），服务端解析同时接受 6B 与 8B（末两字节为0）两种形状。随后 relay 样本：DPL礼盒 490016727 位于普通消耗品槽64可开启（请求 `4000010000000000`，响应88B含7个券，slot 64 原先被拒，已放宽槽校验到 64..120）；`[usable cera package]` 490709585 位于槽67，op510 请求 `430000`（3B应用体，线上补零）后生产服回的是 op160 120B 成功并带奖励，而不是文档中的 3B ACK510，需按生产样本再核对本服 ACK510 兼容性。资源kind分别为10hex/11hex，共用4093680派生工厂和40940C0使用路径；不能因名称random另造opcode，也不能将任意批量openCount当作已证请求。
 
 自选形状为 `slot U16 / openCount U32(1) / category U8 / subcategory U8 / selectedId U32 × N / attributeRowCount U8(M) / (template U32, ability U8) × M / extraCount U8(0)`，解码体长10+4×N+5×M，N=1..255、M=0..N。ID向量前没有数量字段，N由资源类别及完整尾共同确定。Protocol保留结构合法的候选解码，Game以当前来源资源确定唯一有效选择；类别坐标、不同ID、属性行身份、能力资格和完整尾均需匹配，不能截断属性行按普通请求执行。`[booster selection]`0/6同kind27hex进入选择窗口；尾值6本身不改变网络形状。带额外非零选择尾的其他变体仍不由本合同开放。
 

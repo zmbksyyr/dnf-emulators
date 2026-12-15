@@ -38,7 +38,7 @@ public static class LocalCommercePackets
     {
         if(body.Length<6 || body.Length>2305)throw new ProtocolException("Gift use length is invalid");
         ushort slot=BinaryPrimitives.ReadUInt16LittleEndian(body);uint opens=BinaryPrimitives.ReadUInt32LittleEndian(body[2..]);
-        if(slot is not (>=3 and <=8 or >=65 and <=120) || opens!=1)throw new ProtocolException("Gift use source or open count is invalid");
+        if(slot is not (>=3 and <=8 or >=64 and <=120) || opens!=1)throw new ProtocolException("Gift use source or open count is invalid");
         // Native40954E0 has no category or selection tail for booster/random use.
         // 2026-12-15 clean-07 real client (37.9.13): plain booster use sends 8 bytes,
         // slot U16 + openCount U32 + two zero tail bytes (e.g. 42 00 01 00 00 00 00 00).
