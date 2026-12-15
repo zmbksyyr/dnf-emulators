@@ -6,6 +6,8 @@
 
 [文档导航](文档/README.md) · [功能状态](文档/功能状态.md) · [功能规划](文档/规范/功能演进与验收.md) · [开发约定](CONTRIBUTING.md) · [安全说明](SECURITY.md)
 
+欢迎加入 [Discord 讨论群组](https://discord.gg/R3tbsfaBar)，交流使用经验、反馈问题和讨论开发。
+
 ## 仓库与开发入口
 
 [Cargo 工作区](Cargo.toml)由一个宿主和五个库组成。`src/` 负责启动、网络、运行时、本机管理和日志。`crates/` 下的 `application` 编排请求，`game` 持有领域规则，`resources` 动态解析 PVF，`wire` 处理协议，`store` 负责 SQLite 与事务。根 `resources/` 另存既有模板及调试样例，`tests/` 放跨层验证，`scripts/` 提供检查。
@@ -43,5 +45,7 @@ cargo run --locked --release -- check server.local.json
 Debug 可以使用原生资源、离线调试样例或显式混合调试。Release 运行必须提供 PVF。两种构建都不会自动创建角色。调试库和正式存档请分开使用。
 
 ## 贡献与许可
+
+欢迎提交改进。请先阅读[提交与 PR 规范](CONTRIBUTING.md#提交与-pr-规范)，每个功能点独立提交、单独提 PR，并说明改动前后的表现和验证结果。
 
 修改玩法前先读[模块扩展与归属](文档/规范/模块扩展与归属.md)，按[定向验证](文档/开发/定向验证.md)选择用例。提交前移除私有数据。自有源码采用 [GNU AGPL 第三版](LICENSE)（`AGPL-3.0-only`）。[第三方材料与许可](THIRD_PARTY_NOTICES.md)列出依赖及仍需确认的分发边界。
