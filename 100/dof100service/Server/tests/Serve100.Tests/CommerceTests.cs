@@ -58,7 +58,7 @@ internal static partial class CommerceTests
     }
     private static void ZeroSaleValue()
     {
-        foreach(string suffix in new[]{"","[not for sale]\n1\n","[cannot sell]\n1\n","[price]\n-1\n"})
+        foreach(string suffix in new[]{"","[not for sale]\n1\n","[not sell]\n1\n","[cannot sell]\n1\n","[price]\n-1\n"})
         {
             var catalog=FixtureCatalog(change:(texts,indices)=>
             {
@@ -67,6 +67,19 @@ internal static partial class CommerceTests
             catalog.PreheatItem(10);
             if(suffix.Length==0)Check.Equal(0u,catalog.SalePrice(10));
             else Check.Throws<InvalidDataException>(()=>catalog.SalePrice(10));
+        }
+        // Stackable sale metadata may contain ability-container values or repeated
+        // price declarations. Those are not root sale values and must not make
+        // ordinary items unsellable.
+        const string abilityValue="[all skill item container]\n[all skill item]\n[value]\n1\n[/all skill item]\n[/all skill item container]\n";
+        foreach(var (suffix,expected) in new[]{(Suffix:"",Expected:0u),(Suffix:"[price]\n5\n[price]\n7\n",Expected:1u)})
+        {
+            var catalog=FixtureCatalog(change:(texts,indices)=>
+            {
+                texts["stackable/local.stk"]=texts["stackable/local.stk"].Replace("[value]\n10\n","").Replace("[price]\n5\n","")+abilityValue+suffix;
+            });
+            catalog.PreheatItem(10);
+            Check.Equal(expected,catalog.SalePrice(10));
         }
     }
     private static void EquipmentValue()
