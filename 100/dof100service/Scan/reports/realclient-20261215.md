@@ -178,3 +178,11 @@
 - DB：金币 4,999,760→2,999,760（扣 2,000,000）；`native_premium` 新增 account1、type22、until_utc=1797901445（7天）。生产服随后推 class0 op53（16B）、op14 金币（160B，`000100000000000000D0C52D...` 2,999,760）、op13、op851。
 - 说明：契约购买走同一个 op64，payment=0 同时支持金币报价；服务端按资源报价扣金币并写账号 premium 期限，不发普通背包物品。对应 S9A1 LocalAccountPremium/LocalPremiumRules（Commodity=105770）一致。
 - 样本：`devtools-x/work/successful-protocols-premium-20261215.json`，并入主样本 `64_premium`。
+
+## 15. 金库取出与达人契约（2026-12-15 09:05~09:15）
+
+- **个人金库取出成功**：op19 源 list2 槽0（3242×200，sourceInstance=3242）→ 目标 list0 槽121（destInstance=0），ACK16 成功；由于槽121被 490709628 占用，服务端按规则把物品落到槽122；3326×500 同样到槽123。结论：跨容器移动 `sourceInstance = 模板ID`、`destinationInstance = 0`；之前几次取出失败都是因为 destInstance 填了模板或 0 以外的组合。
+- **达人契约 op64 成功**：commodity **105771**（0x19D2B，SkillMaster premium type27，7天，4,000,000金币）：C2S 19B `0000010000FF002B9D01000000000000000000`；ACK64 成功；金币 10,000,000→6,000,000；`native_premium` 新增 (1,27,until 1797901698)。推送 class0 op53、op14（金币 0x5B8D80=6,000,000）、**op1755（24B 新）**、op36。
+  - op1755 24B = `021683390900000000001B803A09000000000000000000`，疑似契约/账号服务期限通知，待命名。
+- 契约购买不写背包物品，只写账号 premium；霸王契约 105770（type22，2M金币）与达人契约 105771（type27，4M金币）走同一 op64。
+- 样本：`devtools-x/work/successful-protocols-storage-premium-20261215.json`，并入主样本 `19_storage_withdraw`、`64_premium_skillmaster`。
