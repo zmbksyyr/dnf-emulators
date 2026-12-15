@@ -58,6 +58,12 @@ impl Role {
         Ok(role)
     }
 
+    pub fn complete_tutorial(&mut self, dungeon: u32) -> Result<()> {
+        ensure!(self.pending_tutorial == Some(dungeon), "当前角色没有此教程");
+        self.pending_tutorial = None;
+        Ok(())
+    }
+
     pub fn career<'a>(&self, c: &'a Catalog) -> Result<&'a Career> {
         c.jobs.get(&self.job).context("unknown job")
     }

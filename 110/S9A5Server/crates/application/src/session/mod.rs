@@ -36,6 +36,7 @@ pub struct Session {
     pub solo: Option<game::dungeons::Run>,
     pub(crate) solo_choices: Vec<u32>,
     pub(crate) solo_death_deadline: Option<u64>,
+    pub(crate) tutorial_skip: Option<u32>,
     pub(crate) loc: Location,
     pub(super) seria_exit_to_west_coast: bool,
 }
@@ -119,6 +120,7 @@ impl Session {
             solo: None,
             solo_choices: Vec::new(),
             solo_death_deadline: None,
+            tutorial_skip: None,
             loc: Location::new(39, 0, 1808, 186),
             seria_exit_to_west_coast: false,
         }

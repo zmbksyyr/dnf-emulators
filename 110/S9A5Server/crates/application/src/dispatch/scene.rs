@@ -19,17 +19,31 @@ impl App {
         if op == 143
             && b == [0, 31, 0, 0, 0, 1]
             && let Some(character) = s.selected
-            && let Some(tutorial) = self.db.get(character)?.pending_tutorial
         {
-            ensure!(
-                s.solo
-                    .as_ref()
-                    .is_some_and(|run| run.dungeon_id() == tutorial
-                        && run.loaded
-                        && run.cleared.is_some()),
-                "需先完成职业教程"
-            );
-            guide_complete = true;
+            if s.scene == Scene::Town
+                && let Some(tutorial) = s.tutorial_skip
+            {
+                crate::diagnostics::route("tutorial_skip");
+                let packets = vec![a(op, [1, 0])];
+                let role = self.db.change(character, |role| {
+                    role.complete_tutorial(tutorial)?;
+                    Ok(role.clone())
+                })?;
+                s.refresh_role(role);
+                s.tutorial_skip = None;
+                return Ok(packets);
+            }
+            if let Some(tutorial) = self.db.get(character)?.pending_tutorial {
+                ensure!(
+                    s.solo
+                        .as_ref()
+                        .is_some_and(|run| run.dungeon_id() == tutorial
+                            && run.loaded
+                            && run.cleared.is_some()),
+                    "需先完成职业教程"
+                );
+                guide_complete = true;
+            }
         }
         let mut next = s.clone();
         let entry = if op == 666
@@ -56,8 +70,8 @@ impl App {
                 now,
             )?,
         };
-        let tutorial_return = s.solo.as_ref().and_then(|run| {
-            if !(op == 42 || guide_complete) || !run.loaded || run.cleared.is_none() {
+        let tutorial_exit = s.solo.as_ref().and_then(|run| {
+            if !(op == 42 || guide_complete) || !run.loaded {
                 return None;
             }
             self.solo_tutorial(run.dungeon_id())?;
@@ -65,6 +79,15 @@ impl App {
             let route = self.resources.tutorials.get(role.job, role.grow)?;
             (route.dungeon == run.dungeon_id()).then_some((run, route.destination))
         });
+        // 跳过时先 C42 返城，期间可能同步城镇位置，随后才用 C143 确认。
+        if next.scene != Scene::Town {
+            next.tutorial_skip = None;
+        } else if let Some((run, _)) = tutorial_exit
+            && run.cleared.is_none()
+        {
+            next.tutorial_skip = Some(run.dungeon_id());
+        }
+        let tutorial_return = tutorial_exit.filter(|(run, _)| run.cleared.is_some());
         if let Some((_, destination)) = tutorial_return {
             crate::diagnostics::route("tutorial_complete");
             packets = if guide_complete {

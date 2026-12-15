@@ -88,12 +88,7 @@ impl Run {
 
     pub fn finish_tutorial(&self, role: &mut Role) -> Result<()> {
         ensure!(self.loaded && self.cleared.is_some(), "职业教程尚未清场");
-        ensure!(
-            role.pending_tutorial == Some(self.dungeon),
-            "当前角色没有此教程"
-        );
-        role.pending_tutorial = None;
-        Ok(())
+        role.complete_tutorial(self.dungeon)
     }
 }
 

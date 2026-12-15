@@ -1,4 +1,11 @@
 use super::*;
+use crate::session::Session;
+use game::Repository;
+use resources::tutorial::GATE;
+
+const ID: u32 = 100003327;
+const FINISH_GUIDE: [u8; 6] = [0, 31, 0, 0, 0, 1];
+
 #[test]
 #[ignore = "需要 S9A5_PVF_INPUT 指向本地 雾神版本原始 PVF"]
 fn v50_tutorial_flow_resolves_original_jobs_and_locations() {
@@ -73,20 +80,15 @@ fn v50_tutorial_flow_resolves_original_jobs_and_locations() {
     );
 }
 
-#[test]
-#[ignore = "需要通过 S9A5_PVF_ACCEPTANCE_CONFIG 指定本地 雾神版本原始资源"]
-fn v50_new_archer_finishes_opening_and_restores_town() {
-    use game::Repository;
-    use resources::tutorial::GATE;
-    const ID: u32 = 100003327;
+fn new_archer() -> (App, std::path::PathBuf, u16) {
     let path = std::env::var_os("S9A5_PVF_ACCEPTANCE_CONFIG").unwrap();
     let mut config = Config::load(std::path::Path::new(&path)).unwrap();
     let database =
-        std::env::temp_dir().join(format!("s9a5-archer-opening-{}.sqlite", std::process::id()));
+        std::env::temp_dir().join(format!("s9a5-archer-opening-{}.sqlite", Session::serial()));
     config.database.clone_from(&database);
     config.solo_dungeon = Some(SoloConfig::Routes(Vec::new()));
     let app = App::fixture_from_config(&config).unwrap();
-    let mut creation = crate::session::Session::new(11, 33102);
+    let mut creation = Session::new(11, 33102);
     app.dispatch(&mut creation, 1, b"\x05\0\0\x0010001", 1)
         .unwrap();
     let mut create = b"\x10\x07\0\0\0Opening".to_vec();
@@ -98,6 +100,109 @@ fn v50_new_archer_finishes_opening_and_restores_town() {
     let role = app.db.role_at_slot(slot).unwrap();
     assert_eq!((role.job, role.grow), (16, 3));
     assert_eq!(role.pending_tutorial, Some(ID));
+    (app, database, slot)
+}
+
+fn select_archer(app: &App, slot: u16) -> (Session, Vec<Packet>) {
+    let mut session = Session::new(11, 33102);
+    app.dispatch(&mut session, 1, b"\x05\0\0\x0010001", 1)
+        .unwrap();
+    let packets = app
+        .dispatch(&mut session, 4, &slot.to_le_bytes(), 1)
+        .unwrap();
+    app.dispatch(&mut session, 666, &[], 1).unwrap();
+    (session, packets)
+}
+
+fn open_tutorial(app: &App, session: &mut Session) {
+    let packets = app.dispatch(session, 15, &ID.to_le_bytes(), 1).unwrap();
+    assert_eq!(u32at(&packets[1].body, 7).unwrap(), ID);
+    let mut entry = [0; 25];
+    entry[..4].copy_from_slice(&ID.to_le_bytes());
+    entry[9..11].fill(255);
+    app.dispatch(session, 16, &entry, 1).unwrap();
+}
+
+#[test]
+#[ignore = "需要通过 S9A5_PVF_ACCEPTANCE_CONFIG 指定本地 雾神版本原始资源"]
+fn v50_new_archer_skips_opening_after_return() {
+    let (app, database, slot) = new_archer();
+    let (mut session, _) = select_archer(&app, slot);
+    let id = session.selected.unwrap();
+    open_tutorial(&app, &mut session);
+    app.dispatch(&mut session, 37, &[], 1).unwrap();
+    assert!(app.dispatch(&mut session, 143, &FINISH_GUIDE, 1).is_err());
+    app.dispatch(&mut session, 42, &[], 2).unwrap();
+    assert_eq!(app.db.solo_run(id, ID).unwrap(), None);
+    assert_eq!(app.db.get(id).unwrap().pending_tutorial, Some(ID));
+
+    // 跳过后客户端先同步返城位置，再确认教程 31。
+    let mut movement = [0; 25];
+    movement[0] = 38;
+    movement[8..10].copy_from_slice(&622u16.to_le_bytes());
+    movement[10..12].copy_from_slice(&196u16.to_le_bytes());
+    app.dispatch(&mut session, 36, &movement, 2).unwrap();
+    let position = session.town_position();
+    app.dispatch(&mut session, 143, &[0, 30, 0, 0, 0, 1], 2)
+        .unwrap();
+    assert_eq!(app.db.get(id).unwrap().pending_tutorial, Some(ID));
+
+    // 重新选角后，不能沿用上次返城的跳过资格。
+    let mut reselected = session.clone();
+    app.dispatch(&mut reselected, 7, &[], 2).unwrap();
+    app.dispatch(&mut reselected, 4, &slot.to_le_bytes(), 2)
+        .unwrap();
+    app.dispatch(&mut reselected, 666, &[], 2).unwrap();
+    assert!(
+        app.dispatch(&mut reselected, 143, &FINISH_GUIDE, 2)
+            .is_err()
+    );
+
+    let sql = rusqlite::Connection::open(&database).unwrap();
+    sql.execute_batch("CREATE TRIGGER reject_skip AFTER UPDATE ON characters BEGIN SELECT RAISE(ABORT,'skip rollback'); END;").unwrap();
+    let error = app
+        .dispatch(&mut session, 143, &FINISH_GUIDE, 3)
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("skip rollback"), "{error:#}");
+    assert_eq!(app.db.get(id).unwrap().pending_tutorial, Some(ID));
+    assert_eq!(session.role.as_ref().unwrap().pending_tutorial, Some(ID));
+    sql.execute_batch("DROP TRIGGER reject_skip").unwrap();
+
+    let revision = || {
+        sql.query_row("SELECT revision FROM characters WHERE id=?1", [id], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    let before = revision();
+    for _ in 0..2 {
+        assert_eq!(
+            app.dispatch(&mut session, 143, &FINISH_GUIDE, 4).unwrap(),
+            [a(143, [1, 0])]
+        );
+        assert_eq!(revision(), before + 1);
+    }
+    let role = app.db.get(id).unwrap();
+    assert_eq!((role.pending_tutorial, role.last_town), (None, position));
+    assert_eq!(session.role.as_ref().unwrap().pending_tutorial, None);
+    let (mut relogin, selection) = select_archer(&app, slot);
+    let ack = selection.iter().find(|p| p.kind == 1 && p.id == 4).unwrap();
+    assert_eq!(&ack.body[227..229], &[1, 31]);
+    assert_eq!(relogin.town_position(), position);
+    assert!(
+        app.dispatch(&mut relogin, 15, &GATE.to_le_bytes(), 5)
+            .is_err()
+    );
+    drop(sql);
+    drop(app);
+    std::fs::remove_file(database).unwrap();
+}
+
+#[test]
+#[ignore = "需要通过 S9A5_PVF_ACCEPTANCE_CONFIG 指定本地 雾神版本原始资源"]
+fn v50_new_archer_finishes_opening_and_restores_town() {
+    let (app, database, slot) = new_archer();
+    let role = app.db.role_at_slot(slot).unwrap();
     assert!(
         app.dispatch(&mut login(&app, 11, 3).0, 15, &GATE.to_le_bytes(), 1)
             .is_err()
@@ -106,42 +211,22 @@ fn v50_new_archer_finishes_opening_and_restores_town() {
         app.dispatch(&mut login(&app, 11, 3).0, 15, &ID.to_le_bytes(), 1)
             .is_err()
     );
-    let select = || {
-        let mut session = crate::session::Session::new(11, 33102);
-        app.dispatch(&mut session, 1, b"\x05\0\0\x0010001", 1)
-            .unwrap();
-        let packets = app
-            .dispatch(&mut session, 4, &slot.to_le_bytes(), 1)
-            .unwrap();
-        app.dispatch(&mut session, 666, &[], 1).unwrap();
-        (session, packets)
-    };
-    let open = |session: &mut crate::session::Session| {
-        let packets = app.dispatch(session, 15, &ID.to_le_bytes(), 1).unwrap();
-        assert_eq!(u32at(&packets[1].body, 7).unwrap(), ID);
-        let mut entry = [0; 25];
-        entry[..4].copy_from_slice(&ID.to_le_bytes());
-        entry[9..11].fill(255);
-        app.dispatch(session, 16, &entry, 1).unwrap();
-    };
-    let (mut session, selection) = select();
+    let (mut session, selection) = select_archer(&app, slot);
     let selected = selection
         .iter()
         .find(|packet| packet.kind == 1 && packet.id == 4)
         .unwrap();
     assert_eq!(selected.body[227], 0);
-    assert!(
-        app.dispatch(&mut session, 143, &[0, 31, 0, 0, 0, 1], 1)
-            .is_err()
-    );
+    assert!(app.dispatch(&mut session, 143, &FINISH_GUIDE, 1).is_err());
     assert!(
         app.dispatch(&mut session, 15, &7115_u32.to_le_bytes(), 1)
             .is_err()
     );
-    open(&mut session);
+    open_tutorial(&app, &mut session);
     app.dispatch(&mut session, 42, &[], 1).unwrap();
+    assert!(app.dispatch(&mut session, 143, &FINISH_GUIDE, 1).is_err());
     assert_eq!(app.db.get(role.id).unwrap().pending_tutorial, Some(ID));
-    open(&mut session);
+    open_tutorial(&app, &mut session);
     for (index, room) in app.resources.solo_dungeons[&ID][0].rooms.iter().enumerate() {
         if index != 0 {
             let mut movement = [0; 11];
@@ -202,10 +287,9 @@ fn v50_new_archer_finishes_opening_and_restores_town() {
             );
         }
     }
-    let (mut session, _) = select();
-    let finish_guide = [0, 31, 0, 0, 0, 1];
-    assert!(app.dispatch(&mut session, 143, &finish_guide, 3).is_err());
-    open(&mut session);
+    let (mut session, _) = select_archer(&app, slot);
+    assert!(app.dispatch(&mut session, 143, &FINISH_GUIDE, 3).is_err());
+    open_tutorial(&app, &mut session);
     app.dispatch(&mut session, 37, &[], 3).unwrap();
     let before = session.solo.clone();
     assert!(before.as_ref().unwrap().cleared.is_some());
@@ -213,14 +297,14 @@ fn v50_new_archer_finishes_opening_and_restores_town() {
     let sql = rusqlite::Connection::open(&database).unwrap();
     sql.execute_batch("CREATE TRIGGER reject_tutorial AFTER UPDATE ON characters BEGIN SELECT RAISE(ABORT,'tutorial rollback'); END;").unwrap();
     let error = app
-        .dispatch(&mut session, 143, &finish_guide, 3)
+        .dispatch(&mut session, 143, &FINISH_GUIDE, 3)
         .unwrap_err();
     assert!(format!("{error:#}").contains("tutorial rollback"));
     assert_eq!(app.db.solo_run(role.id, ID).unwrap(), before);
     assert_eq!(session.solo, before);
     sql.execute_batch("DROP TRIGGER reject_tutorial").unwrap();
     assert_eq!(
-        app.dispatch(&mut session, 143, &finish_guide, 4).unwrap()[0],
+        app.dispatch(&mut session, 143, &FINISH_GUIDE, 4).unwrap()[0],
         a(143, [1, 0])
     );
     assert_eq!(session.town_region(), Some((38, 0)));
@@ -239,10 +323,10 @@ fn v50_new_archer_finishes_opening_and_restores_town() {
             .is_err()
     );
     assert_eq!(
-        app.dispatch(&mut session, 143, &finish_guide, 4).unwrap(),
+        app.dispatch(&mut session, 143, &FINISH_GUIDE, 4).unwrap(),
         [a(143, [1, 0])]
     );
-    let (relogin, selection) = select();
+    let (relogin, selection) = select_archer(&app, slot);
     let selected = selection
         .iter()
         .find(|packet| packet.kind == 1 && packet.id == 4)
