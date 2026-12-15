@@ -64,34 +64,35 @@ try {
         if($LASTEXITCODE -ne 0 -or !@($sourceSdks | Where-Object {$_ -match '^10\.0\.'}).Count) {
             throw 'Source startup requires the .NET 10 SDK, not only Runtime. See README.md.'
         }
-        if(!(Get-Command git -CommandType Application -ErrorAction SilentlyContinue)) {
-            throw 'Missing Git. Install Git, reopen the terminal, and run START_SERVER.bat again.'
-        }
-        $sourceGit=Get-SourceGit -GitArguments @('rev-parse','--show-toplevel')
-        if($sourceGit.Exit -eq 0) {
-            if(![string]::Equals([IO.Path]::GetFullPath([string]$sourceGit.Output[0]),$sourceRoot,[StringComparison]::OrdinalIgnoreCase)) {
-                throw 'This source ZIP is inside another Git repository. Move it to its own directory or import it explicitly; no nested repository was created.'
-            }
-            if((Get-SourceGit -GitArguments @('rev-parse','--verify','HEAD')).Exit -ne 0) {
-                throw 'The existing Git repository has no commit. Commit the source files first; existing repositories are not auto-committed.'
+        if(Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {
+            $sourceGit=Get-SourceGit -GitArguments @('rev-parse','--show-toplevel')
+            if($sourceGit.Exit -eq 0) {
+                if(![string]::Equals([IO.Path]::GetFullPath([string]$sourceGit.Output[0]),$sourceRoot,[StringComparison]::OrdinalIgnoreCase)) {
+                    throw 'This source ZIP is inside another Git repository. Move it to its own directory or import it explicitly; no nested repository was created.'
+                }
+                if((Get-SourceGit -GitArguments @('rev-parse','--verify','HEAD')).Exit -ne 0) {
+                    throw 'The existing Git repository has no commit. Commit the source files first; existing repositories are not auto-committed.'
+                }
+            } else {
+                if(Test-Path -LiteralPath (Join-Path $sourceRoot '.git')){throw 'Existing .git could not be read. Repair it before starting; no repository was replaced.'}
+                Write-Host 'Source ZIP: creating a local Git snapshot for build identity. No remote is configured or pushed.'
+                & git -C $sourceRoot init --quiet
+                if($LASTEXITCODE -ne 0){throw 'Local Git initialization failed.'}
+                # Stream large resource files instead of relying on one large mapping.
+                # This only configures a newly imported ZIP, never an existing checkout.
+                & git -C $sourceRoot config core.bigFileThreshold 64m
+                if($LASTEXITCODE -ne 0){throw 'Local Git large-file setup failed.'}
+                & git -C $sourceRoot config core.compression 1
+                if($LASTEXITCODE -ne 0){throw 'Local Git compression setup failed.'}
+                & git -C $sourceRoot add -- .
+                if($LASTEXITCODE -ne 0){throw 'Adding source files to the local snapshot failed.'}
+                & git -C $sourceRoot -c user.name='Source archive import' -c user.email='source-archive@localhost' commit --quiet -m '[项目] 导入下载的源码归档'
+                if($LASTEXITCODE -ne 0){throw 'Local source snapshot failed. No server was started.'}
+                & git -C $sourceRoot fsck --full --no-dangling
+                if($LASTEXITCODE -ne 0){throw 'Local source snapshot integrity check failed. No server was started; preserve this failure and use a fresh complete download.'}
             }
         } else {
-            if(Test-Path -LiteralPath (Join-Path $sourceRoot '.git')){throw 'Existing .git could not be read. Repair it before starting; no repository was replaced.'}
-            Write-Host 'Source ZIP: creating a local Git snapshot for build identity. No remote is configured or pushed.'
-            & git -C $sourceRoot init --quiet
-            if($LASTEXITCODE -ne 0){throw 'Local Git initialization failed.'}
-            # Stream large resource files instead of relying on one large mapping.
-            # This only configures a newly imported ZIP, never an existing checkout.
-            & git -C $sourceRoot config core.bigFileThreshold 64m
-            if($LASTEXITCODE -ne 0){throw 'Local Git large-file setup failed.'}
-            & git -C $sourceRoot config core.compression 1
-            if($LASTEXITCODE -ne 0){throw 'Local Git compression setup failed.'}
-            & git -C $sourceRoot add -- .
-            if($LASTEXITCODE -ne 0){throw 'Adding source files to the local snapshot failed.'}
-            & git -C $sourceRoot -c user.name='Source archive import' -c user.email='source-archive@localhost' commit --quiet -m '[项目] 导入下载的源码归档'
-            if($LASTEXITCODE -ne 0){throw 'Local source snapshot failed. No server was started.'}
-            & git -C $sourceRoot fsck --full --no-dangling
-            if($LASTEXITCODE -ne 0){throw 'Local source snapshot integrity check failed. No server was started; preserve this failure and use a fresh complete download.'}
+            Write-Host 'Git is not installed; building with content-based source identity (no local Git snapshot is needed).'
         }
         $sourceLocal=Join-Path $sourceNext 'config/local.json'
         if(![IO.File]::Exists($sourceLocal)) {

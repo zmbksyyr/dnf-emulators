@@ -30,6 +30,7 @@
 - Gitee `main` 合并上游 B 小队 100 原生客户端对齐、原生 codec、协议/入口/资产修正等内容；公共主线的服务端和文档保持合并后状态。
 - 资源同步：`sk.dat` 更新为资源清单登记的 1024 字节、SHA256 `9AFB865E56D5AC5436EA9077327B985D83C92F087A37BC5C41F99ABF1BF46C13`；`Client100Profile.json` 保持 1025 字节、SHA256 `24DA3749BF8802C52B6E31CEE01EDF4C34459133BA8D915982010D92CD56ACAE`。
 - 服务端配置保持 `AliasAddresses=["127.0.0.2"]`、`ChannelAddressWidth=32`、`NativeGameCodec=true`；该组合与内置启动器的票据、32 字节频道地址和原生 codec 配套。
+- 构建不再强制依赖 Git：`Server/Tool/BuildIdentity.ps1` 在没有 Git 或非 Git 源码目录时按源码文件内容摘要生成构建身份（有 Git 仓库时保留提交/树身份与完整性校验）；`Tool/Start-Source.ps1` 不再要求安装 Git，未装 Git 时跳过本地 Git 快照；控制台“编译服务器”和 BUILD/START_SERVER 可直接使用。
 
 ### Removed
 
