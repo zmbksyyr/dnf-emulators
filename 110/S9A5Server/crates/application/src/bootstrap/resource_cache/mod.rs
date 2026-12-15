@@ -1,0 +1,268 @@
+//! Local, disposable caches of the native PVF. Absence or damage falls back to parsing.
+use crate::Config;
+use anyhow::{Context, Result, ensure};
+use flate2::{Compression, bufread::ZlibDecoder, write::ZlibEncoder};
+use resources::{Catalog, items::ItemCatalog, pvf::Archive};
+use std::{
+    fs::{self, File},
+    io::{BufReader, BufWriter, Read, Seek, Write},
+    path::{Path, PathBuf},
+};
+
+const MAGIC: &[u8; 4] = b"S9C4";
+const MAX_FILE: u64 = 512 * 1024 * 1024;
+const MAX_DECODED: u64 = 1024 * 1024 * 1024;
+const BUFFER: usize = 128 * 1024;
+
+#[derive(Default)]
+pub(super) struct Cache {
+    index: Entry,
+    base: Entry,
+    gear: Entry,
+}
+
+#[derive(Default)]
+struct Entry {
+    path: Option<PathBuf>,
+    writer: Option<File>,
+    compressed: bool,
+    rebuild: bool,
+}
+
+impl Cache {
+    pub fn open(c: &Config) -> Self {
+        let (Some(pvf), Some(dir)) = (&c.pvf, std::env::var_os("DNF_RESOURCE_CACHE")) else {
+            return Self::default();
+        };
+        let dir = PathBuf::from(dir);
+        if !dir.is_absolute() || c.catalog.is_some() || c.debug_mixed {
+            return Self::default();
+        }
+        let Ok(mut file) = File::open(&pvf.path) else {
+            return Self::default();
+        };
+        let mut hash = blake3::Hasher::new();
+        if hash.update_reader(&mut file).is_err() || fs::create_dir_all(&dir).is_err() {
+            eprintln!("resource cache unavailable");
+            return Self::default();
+        }
+        let fingerprint = hash.finalize();
+        let rebuild = std::env::var("DNF_RESOURCE_REBUILD").as_deref() == Ok("1");
+        let entry = |module: &str, compressed| Entry {
+            path: Some(dir.join(format!("v4-{fingerprint}-{module}.bin"))),
+            writer: None,
+            compressed,
+            rebuild,
+        };
+        // Bump a module for changes to its parser or representation. Bump the
+        // shared version for changes to the NKPI decoder, not for unrelated builds.
+        Self {
+            index: entry("paths1", false),
+            base: entry("careers1", true),
+            gear: entry("items1", true),
+        }
+    }
+
+    pub fn prepare_index(&mut self, archive: &mut Archive) {
+        if let Some(keys) = self.index.load(|input| archive.read_index(input))
+            && archive.install_index(keys).is_ok()
+        {
+            eprintln!("resource index_hit 1000");
+            return;
+        }
+        archive.prepare_index();
+        self.index.publish(|out| archive.write_index(out));
+    }
+
+    pub fn catalog(&mut self) -> Option<Catalog> {
+        let catalog = self.base.load(|input| {
+            let catalog: Catalog = rmp_serde::from_read(input)?;
+            catalog.validate()?;
+            Ok(catalog)
+        })?;
+        eprintln!("resource catalog_hit 1000");
+        Some(catalog)
+    }
+
+    pub fn restore(&mut self, archive: &mut Archive) -> Option<ItemCatalog> {
+        let items = self
+            .gear
+            .load(|input| ItemCatalog::read_snapshot(archive, input))?;
+        eprintln!("resource cache_hit 1000");
+        Some(items)
+    }
+
+    pub fn publish_catalog(&mut self, c: &Catalog) {
+        self.base
+            .publish(|mut out| Ok(rmp_serde::encode::write_named(&mut out, c)?));
+    }
+
+    pub fn publish(&mut self, items: &ItemCatalog) {
+        self.gear.publish(|out| items.write_snapshot(out));
+    }
+}
+
+// Bind the payload to its file name, which includes the PVF identity and module.
+// Verify before decoding so corrupt data cannot be mistaken for container lengths.
+fn checksum(file: &mut File, path: &Path, length: u64) -> Result<blake3::Hash> {
+    file.rewind()?;
+    let mut digest = blake3::Hasher::new();
+    digest.update(path.file_name().context("cache name")?.as_encoded_bytes());
+    let mut body = file.take(length);
+    digest.update_reader(&mut body)?;
+    ensure!(body.limit() == 0, "truncated cache");
+    Ok(digest.finalize())
+}
+
+impl Entry {
+    fn read<T>(&self, decode: &mut impl FnMut(&mut dyn Read) -> Result<T>) -> Result<T> {
+        let path = self.path.as_ref().context("no cache path")?;
+        let mut file = File::open(path)?;
+        let size = file.metadata()?.len();
+        ensure!((37..=MAX_FILE).contains(&size), "invalid cache size");
+        let hash = checksum(&mut file, path, size - 32)?;
+        let mut saved = [0; 32];
+        file.read_exact(&mut saved)?;
+        ensure!(hash.as_bytes() == &saved, "cache checksum");
+        file.rewind()?;
+        let mut magic = [0; 4];
+        file.read_exact(&mut magic)?;
+        ensure!(&magic == MAGIC, "cache format");
+        let payload = size - 36;
+        let mut reader = BufReader::with_capacity(BUFFER, file.take(payload));
+        let mut end = [0];
+        if self.compressed {
+            let stream = ZlibDecoder::new(reader).take(MAX_DECODED + 1);
+            let mut plain = BufReader::with_capacity(BUFFER, stream);
+            let result = decode(&mut plain)?;
+            ensure!(
+                plain.read(&mut end)? == 0
+                    && plain.get_ref().limit() > 0
+                    && plain.get_ref().get_ref().total_in() == payload,
+                "cache boundary"
+            );
+            Ok(result)
+        } else {
+            let result = decode(&mut reader)?;
+            ensure!(reader.read(&mut end)? == 0, "cache boundary");
+            Ok(result)
+        }
+    }
+
+    fn load<T>(&mut self, mut decode: impl FnMut(&mut dyn Read) -> Result<T>) -> Option<T> {
+        let path = self.path.as_ref()?;
+        if !self.rebuild
+            && let Ok(data) = self.read(&mut decode)
+        {
+            return Some(data);
+        }
+        let lock = File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path.with_extension("lock"))
+            .ok()?;
+        lock.lock().ok()?;
+        if !self.rebuild && path.exists() {
+            match self.read(&mut decode) {
+                Ok(data) => return Some(data),
+                Err(error) => eprintln!("resource cache rejected: {error}"),
+            }
+        }
+        self.writer = Some(lock);
+        None
+    }
+
+    fn publish(&mut self, encode: impl FnOnce(&mut dyn Write) -> Result<()>) {
+        let (Some(path), Some(_lock)) = (&self.path, self.writer.take()) else {
+            return;
+        };
+        let pending = path.with_extension(format!("{}.pending", std::process::id()));
+        let result = (|| -> Result<()> {
+            let mut file = File::options()
+                .create(true)
+                .truncate(true)
+                .read(true)
+                .write(true)
+                .open(&pending)?;
+            file.write_all(MAGIC)?;
+            if self.compressed {
+                let mut encoder = ZlibEncoder::new(&mut file, Compression::fast());
+                {
+                    let mut out = BufWriter::with_capacity(BUFFER, &mut encoder);
+                    encode(&mut out)?;
+                    out.flush()?;
+                }
+                encoder.finish()?;
+            } else {
+                let mut out = BufWriter::with_capacity(BUFFER, &mut file);
+                encode(&mut out)?;
+                out.flush()?;
+            }
+            let size = file.stream_position()?;
+            ensure!((5..=MAX_FILE - 32).contains(&size), "invalid cache size");
+            let hash = checksum(&mut file, path, size)?;
+            file.write_all(hash.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&pending, path)?;
+            Ok(())
+        })();
+        if let Err(e) = result {
+            let _ = fs::remove_file(&pending);
+            eprintln!("resource cache unavailable: {e}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod equivalence;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_or_corrupt_never_consumed() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("s9-cache-{}", std::process::id()));
+        fs::create_dir(&dir)?;
+        for compressed in [true, false] {
+            let path = dir.join(format!("test-{compressed}.bin"));
+            let mut entry = Entry {
+                path: Some(path.clone()),
+                compressed,
+                ..Entry::default()
+            };
+            let decode = |reader: &mut dyn Read| -> Result<[u8; 4]> {
+                let mut b = [0; 4];
+                reader.read_exact(&mut b)?;
+                ensure!(&b == b"test", "rejected payload");
+                Ok(b)
+            };
+            assert!(entry.load(decode).is_none());
+            entry.publish(|out| Ok(out.write_all(b"test")?));
+            assert_eq!(entry.load(decode), Some(*b"test"));
+            let mut bytes = fs::read(&path)?;
+            for n in [0, 4, bytes.len() - 1] {
+                fs::write(&path, &bytes[..n])?;
+                assert!(entry.read(&mut decode.clone()).is_err());
+            }
+            bytes[4] ^= 1;
+            fs::write(&path, bytes)?;
+            assert!(entry.load(decode).is_none());
+            entry.publish(|out| Ok(out.write_all(b"oops")?));
+            assert!(entry.load(decode).is_none());
+            entry.publish(|out| Ok(out.write_all(b"test")?));
+            assert_eq!(entry.load(decode), Some(*b"test"));
+            entry.rebuild = true;
+            assert!(entry.load(decode).is_none());
+            entry.publish(|_| anyhow::bail!("failed rebuild"));
+            entry.rebuild = false;
+            assert_eq!(entry.load(decode), Some(*b"test"));
+            fs::remove_file(path.with_extension("lock"))?;
+            fs::remove_file(path)?;
+        }
+        fs::remove_dir(dir)?;
+        Ok(())
+    }
+}

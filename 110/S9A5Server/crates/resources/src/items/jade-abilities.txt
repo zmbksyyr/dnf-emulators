@@ -1,0 +1,134 @@
+all add absolute damage amplify
+dark add absolute damage amplify
+light add absolute damage amplify
+fire add absolute damage amplify
+water add absolute damage amplify
+skill attack bonus amplify
+increase critical damage amplify
+increase damage amplify
+all attack bonus amplify
+physical_magical attack amplify
+equipment attack amplify
+all elemental attack amplify
+buffer buff status
+buffer buff status rate
+buffer buff equipment damage
+buffer buff equipment damage rate
+buffer awaken status
+buffer awaken status rate
+hp max
+mp max
+physical defence
+magical defence
+physical critical
+magical critical
+dark element defence
+light element defence
+fire element defence
+water element defence
+speed
+avoid
+stuck
+jump
+hp regen
+mp regen
+dark element
+light element
+fire element
+water element
+10_15 skill level up
+20_25 skill level up
+30_35 skill level up
+40_45 skill level up
+55_60 skill level up
+65_70 skill level up
+75_80 skill level up
+awaken skill 1 level skill up
+awaken skill 2 level skill up
+awaken skill 3 level skill up
+inventory max weight
+add damage by bleeding
+add damage by blind
+add damage by burn
+add damage by confuse
+add damage by curse
+add damage by freeze
+add damage by hold
+add damage by lightning
+add damage by poison
+add damage by sleep
+add damage by slow
+add damage by stone
+add damage by stun
+add bleeding
+add blind
+add burn
+add confuse
+add curse
+add freeze
+add hold
+add lightning
+add poison
+add sleep
+add slow
+add stone
+add stun
+add bleeding resist
+add blind resist
+add burn resist
+add confuse resist
+add curse resist
+add freeze resist
+add hold resist
+add lightning resist
+add poison resist
+add sleep resist
+add slow resist
+add stone resist
+add stun resist
+add critical resist
+decrease bleeding
+decrease blind
+decrease burn
+decrease confuse
+decrease curse
+decrease freeze
+decrease hold
+decrease lightning
+decrease poison
+decrease sleep
+decrease slow
+decrease stone
+decrease stun
+decrease fire resist
+decrease water resist
+decrease light resist
+decrease dark resist
+decrease physical damage reduce
+decrease magical damage reduce
+add damage by counter
+super armor
+hold immune
+add damage by beast
+add damage by devil
+add damage by human
+add damage by organic
+add damage by spirit
+add damage by undead
+add damage by back attack
+aura add all attack bonus rate
+aura physical defence
+aura magical defence
+add damage by oddpower
+dochel power
+dool power
+gunggi power
+hondon power
+dual hpmax physicaldefence
+dual hpmax magicaldefence
+skill attack bonus
+increase critical damage
+increase damage
+all attack bonus
+physical_magical attack
+equipment attack

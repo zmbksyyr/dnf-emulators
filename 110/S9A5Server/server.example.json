@@ -1,0 +1,11 @@
+{
+  "directory": 33101,
+  "ordinary": 33102,
+  "island": 33104,
+  "gm": 33103,
+  "database": "data/server.sqlite3",
+  "run_directory": "data/run",
+  "pvf": {
+    "path": "data/Script.pvf"
+  }
+}

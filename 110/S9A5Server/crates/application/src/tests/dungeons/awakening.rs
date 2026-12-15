@@ -1,0 +1,342 @@
+use super::*;
+#[test]
+#[ignore = "需要通过 S9A5_PVF_ACCEPTANCE_CONFIG 指定本地 雾神版本原始资源"]
+fn v50_hunter_awakening_retires_scripted_actors_and_commits_stage() {
+    use game::Repository;
+    const TRIAL: u32 = 100003947;
+    const FINAL: u16 = 22611;
+    let path = std::env::var_os("S9A5_PVF_ACCEPTANCE_CONFIG").unwrap();
+    let mut config = Config::load(std::path::Path::new(&path)).unwrap();
+    let database = std::env::temp_dir().join(format!(
+        "s9a5-hunter-awakening-{}.sqlite",
+        std::process::id()
+    ));
+    config.database = database.clone();
+    config.solo_dungeon = Some(
+        serde_json::from_value(serde_json::json!({
+            "id": TRIAL, "town": 194, "area": 65,
+        }))
+        .unwrap(),
+    );
+    let mut app = App::fixture_from_config(&config).unwrap();
+    let role_id = 4;
+    let slot = 3;
+    let history = app.wire.characters[slot]
+        .town
+        .iter_mut()
+        .find(|p| p.id == 342)
+        .unwrap();
+    let count = u32at(&history.body, 0).unwrap() + 2;
+    history.body[..4].copy_from_slice(&count.to_le_bytes());
+    history.body.extend(3514u32.to_le_bytes());
+    history.body.extend(3678u32.to_le_bytes());
+    app.db
+        .change(role_id, |role| {
+            assert_eq!((role.job, role.grow), (16, 3));
+            role.edit(&app.resources.catalog, 1, 1000, 20)
+        })
+        .unwrap();
+    for id in 22608..=FINAL {
+        assert!(
+            app.resources.quests.native_quests.get(id).is_some(),
+            "原始任务 {id} 未载入"
+        );
+    }
+    let original = app.db.get(role_id).unwrap();
+    let (mut session, _) = login(&app, 11, slot as u16);
+    let visit = |session: &mut crate::session::Session, town: u32, area: u32| {
+        let mut body = town.to_le_bytes().to_vec();
+        body.extend(area.to_le_bytes());
+        body.extend([1, 0, 1, 0, 0]);
+        app.dispatch(session, 36, &body, 1).unwrap()
+    };
+    let quest = |session: &mut crate::session::Session, op: u16, id: u16| {
+        let mut body = op.to_le_bytes().to_vec();
+        body.extend(id.to_le_bytes());
+        body.resize(
+            match op {
+                33 => 9,
+                34 => 10,
+                _ => 4,
+            },
+            0,
+        );
+        app.dispatch(session, op, &body, 1)
+    };
+    assert!(
+        app.resources
+            .town_shops
+            .has_npc((6, 0), 110, &[3514, 3678], 59)
+    );
+    visit(&mut session, 6, 0);
+    assert!(quest(&mut session, 31, 22609).is_err());
+    for op in [31, 33, 34] {
+        assert_eq!(quest(&mut session, op, 22608).unwrap()[0].body[0], 1);
+    }
+    quest(&mut session, 31, 22609).unwrap();
+    visit(&mut session, 194, 65);
+    assert!(
+        app.dispatch(&mut session, 15, &367u32.to_le_bytes(), 1)
+            .is_err()
+    );
+    for op in [33, 34] {
+        quest(&mut session, op, 22609).unwrap();
+    }
+    quest(&mut session, 31, 22610).unwrap();
+    let open = |session: &mut crate::session::Session| {
+        visit(session, 194, 65);
+        app.dispatch(session, 15, &367u32.to_le_bytes(), 1).unwrap();
+        let mut enter = [0; 25];
+        enter[..4].copy_from_slice(&TRIAL.to_le_bytes());
+        enter[16..20].copy_from_slice(&22610u32.to_le_bytes());
+        app.dispatch(session, 16, &enter, 1).unwrap()
+    };
+    open(&mut session);
+    app.dispatch(&mut session, 37, &[], 1).unwrap();
+    let mut move_room = [0; 11];
+    move_room[0] = 1;
+    let moved = app.dispatch(&mut session, 45, &move_room, 1).unwrap();
+    assert_eq!(u32at(&moved[1].body, 32).unwrap(), 100012076);
+    let keys = session.solo.as_ref().unwrap().keys().to_vec();
+    assert_eq!(keys.len(), 2);
+    let report = |key: u16, reporter: u16, reason| {
+        let mut body = [0; 70];
+        body[..4].copy_from_slice(&u32::from(key).to_le_bytes());
+        body[4..6].copy_from_slice(&reporter.to_le_bytes());
+        body[68] = reason;
+        body
+    };
+    let retire = report(keys[0], u16::MAX, 7);
+    assert!(app.dispatch(&mut session, 39, &retire, 2).is_err());
+    app.dispatch(&mut session, 37, &[], 2).unwrap();
+    assert!(
+        app.dispatch(&mut session, 39, &report(keys[0], role_id, 0), 2)
+            .is_err()
+    );
+    assert!(
+        app.dispatch(&mut session, 39, &report(keys[0], role_id, 7), 2)
+            .is_err()
+    );
+    assert_eq!(
+        u16at(
+            &app.dispatch(&mut session, 39, &retire, 2).unwrap()[1].body,
+            2
+        )
+        .unwrap(),
+        0
+    );
+    assert!(session.solo.as_ref().unwrap().cleared.is_none());
+    let (mut session, _) = login(&app, 11, slot as u16);
+    assert_eq!(open(&mut session)[2], moved[1]);
+    app.dispatch(&mut session, 37, &[], 2).unwrap();
+    app.dispatch(&mut session, 39, &retire, 2).unwrap();
+    let cleared = app
+        .dispatch(&mut session, 39, &report(keys[1], u16::MAX, 7), 2)
+        .unwrap();
+    assert!(cleared.contains(&n(31, [0])));
+    assert_eq!(u16at(&cleared[1].body, 2).unwrap(), 0);
+    app.dispatch(&mut session, 46, &[], 2).unwrap();
+    app.dispatch(&mut session, 72, &[1, 0, 1], 2).unwrap();
+    quest(&mut session, 34, 22610).unwrap();
+    for op in [31, 33] {
+        quest(&mut session, op, FINAL).unwrap();
+    }
+    let sql = rusqlite::Connection::open(&database).unwrap();
+    let before = app.db.assets(role_id).unwrap();
+    let progress_id = app
+        .resources
+        .quests
+        .native_quests
+        .get(FINAL)
+        .unwrap()
+        .progress
+        .id;
+    sql.execute_batch(
+        "CREATE TRIGGER reject_awakening AFTER UPDATE ON characters
+        WHEN NEW.id=4 BEGIN SELECT RAISE(ABORT,'awakening rollback'); END;",
+    )
+    .unwrap();
+    let error = quest(&mut session, 34, FINAL).unwrap_err();
+    assert!(
+        format!("{error:#}").contains("awakening rollback"),
+        "{error:#}"
+    );
+    assert_eq!(app.db.get(role_id).unwrap().stage, 1);
+    assert_eq!(app.db.assets(role_id).unwrap(), before);
+    assert!(!app.db.progress(role_id, progress_id).unwrap().claimed);
+    sql.execute_batch("DROP TRIGGER reject_awakening").unwrap();
+    let outcome = quest(&mut session, 34, FINAL).unwrap();
+    let ack = outcome
+        .iter()
+        .find(|packet| packet.kind == 1 && packet.id == 34)
+        .unwrap();
+    assert_eq!(&ack.body[8..11], &[0, 2, 2]);
+    assert!(outcome.iter().any(|packet| packet.id == 19));
+    let awakened = app.db.get(role_id).unwrap();
+    assert_eq!(awakened.stage, 2);
+    assert_eq!(
+        (awakened.bonus_sp, awakened.bonus_tp),
+        (original.bonus_sp, original.bonus_tp)
+    );
+    assert!(awakened.skills.iter().any(|skill| {
+        skill.floor > 0
+            && !original
+                .skills
+                .iter()
+                .any(|old| old.id == skill.id && old.floor >= skill.floor)
+    }));
+    let after = app.db.assets(role_id).unwrap();
+    assert!(app.db.progress(role_id, progress_id).unwrap().claimed);
+    let (_, entered) = login(&app, 11, slot as u16);
+    assert!(
+        entered.contains(&wire::character::skill_book(&awakened, &app.resources.catalog).unwrap())
+    );
+    assert!(quest(&mut session, 34, FINAL).is_ok());
+    assert_eq!(app.db.assets(role_id).unwrap(), after);
+    drop(sql);
+    drop(app);
+    std::fs::remove_file(database).unwrap();
+}
+
+#[test]
+#[ignore = "需要通过 S9A5_PVF_ACCEPTANCE_CONFIG 指定本地 雾神版本原始资源"]
+fn v50_hunter_third_awakening_switches_layer_and_commits_stage() {
+    use game::Repository;
+    const TRIAL: u32 = 100003949;
+    const FINAL: u16 = 22619;
+    let path = std::env::var_os("S9A5_PVF_ACCEPTANCE_CONFIG").unwrap();
+    let mut config = Config::load(std::path::Path::new(&path)).unwrap();
+    let database =
+        std::env::temp_dir().join(format!("s9a5-hunter-third-{}.sqlite", std::process::id()));
+    config.database = database.clone();
+    config.solo_dungeon =
+        Some(serde_json::from_value(serde_json::json!({"id":TRIAL,"town":195,"area":65})).unwrap());
+    let mut app = App::fixture_from_config(&config).unwrap();
+    let (role, slot) = (4, 3);
+    let history = app.wire.characters[slot]
+        .town
+        .iter_mut()
+        .find(|packet| packet.id == 342)
+        .unwrap();
+    let count = u32at(&history.body, 0).unwrap() + 2;
+    history.body[..4].copy_from_slice(&count.to_le_bytes());
+    for id in [3514u32, 12422] {
+        history.body.extend(id.to_le_bytes());
+    }
+    app.db
+        .change(role, |role| role.edit(&app.resources.catalog, 2, 1000, 20))
+        .unwrap();
+    for id in 22616..=FINAL {
+        assert!(
+            app.resources.quests.native_quests.get(id).is_some(),
+            "原始任务 {id} 未载入"
+        );
+    }
+    let visit = |session: &mut crate::session::Session, town: u32, area: u32| {
+        let mut body = town.to_le_bytes().to_vec();
+        body.extend(area.to_le_bytes());
+        body.extend([1, 0, 1, 0, 0]);
+        app.dispatch(session, 36, &body, 1).unwrap();
+    };
+    let quest = |session: &mut crate::session::Session, op: u16, id: u16| {
+        let mut body = op.to_le_bytes().to_vec();
+        body.extend(id.to_le_bytes());
+        body.resize(
+            match op {
+                33 => 9,
+                34 => 10,
+                _ => 4,
+            },
+            0,
+        );
+        app.dispatch(session, op, &body, 1)
+            .unwrap_or_else(|error| panic!("任务 {id} C{op}: {error:#}"))
+    };
+    let (mut session, _) = login(&app, 11, slot as u16);
+    assert!(
+        app.resources
+            .town_shops
+            .has_npc((17, 1), 110, &[3514, 12422], 154)
+    );
+    visit(&mut session, 17, 1);
+    for op in [31, 33, 34] {
+        quest(&mut session, op, 22616);
+    }
+    quest(&mut session, 31, 22617);
+    visit(&mut session, 195, 65);
+    for op in [33, 34] {
+        quest(&mut session, op, 22617);
+    }
+    quest(&mut session, 31, 22618);
+    let open = |session: &mut crate::session::Session| {
+        visit(session, 195, 65);
+        app.dispatch(session, 15, &368u32.to_le_bytes(), 1).unwrap();
+        let mut enter = [0; 25];
+        enter[..4].copy_from_slice(&TRIAL.to_le_bytes());
+        enter[16..20].copy_from_slice(&22618u32.to_le_bytes());
+        app.dispatch(session, 16, &enter, 1).unwrap()
+    };
+    open(&mut session);
+    app.dispatch(&mut session, 37, &[], 1).unwrap();
+    let mut move_room = [0; 11];
+    move_room[0] = 1;
+    let moved = app.dispatch(&mut session, 45, &move_room, 1).unwrap();
+    assert_eq!(u32at(&moved[1].body, 32).unwrap(), 100012080);
+    let base_keys = session.solo.as_ref().unwrap().keys().to_vec();
+    let report = |key: u16| {
+        let mut body = [0; 70];
+        body[..4].copy_from_slice(&u32::from(key).to_le_bytes());
+        body[4..6].copy_from_slice(&u16::MAX.to_le_bytes());
+        body[68] = 7;
+        body
+    };
+    move_room[10] = 1;
+    assert!(app.dispatch(&mut session, 45, &move_room, 1).is_err());
+    app.dispatch(&mut session, 37, &[], 1).unwrap();
+    assert!(
+        app.dispatch(&mut session, 39, &report(base_keys[0]), 1)
+            .is_err()
+    );
+    assert!(app.dispatch(&mut session, 46, &[], 1).is_err());
+    let layered = app.dispatch(&mut session, 45, &move_room, 1).unwrap();
+    assert_eq!(u32at(&layered[1].body, 32).unwrap(), 100012083);
+    assert_eq!(layered[1].body[2], 1);
+    assert_eq!(
+        app.dispatch(&mut session, 45, &move_room, 1).unwrap(),
+        [a(45, [1])]
+    );
+    let layer_key = session.solo.as_ref().unwrap().keys()[0];
+    assert!(!base_keys.contains(&layer_key));
+    let (mut session, _) = login(&app, 11, slot as u16);
+    assert_eq!(open(&mut session)[2], layered[1]);
+    app.dispatch(&mut session, 37, &[], 1).unwrap();
+    assert!(
+        app.dispatch(&mut session, 39, &report(base_keys[0]), 1)
+            .is_err()
+    );
+    let clear = app
+        .dispatch(&mut session, 39, &report(layer_key), 1)
+        .unwrap();
+    assert!(clear.contains(&n(31, [0])));
+    app.dispatch(&mut session, 46, &[], 1).unwrap();
+    app.dispatch(&mut session, 72, &[1, 0, 1], 1).unwrap();
+    quest(&mut session, 34, 22618);
+    for op in [31, 33, 34] {
+        quest(&mut session, op, FINAL);
+    }
+    let awakened = app.db.get(role).unwrap();
+    assert_eq!(awakened.stage, 3);
+    let resources_after = app.db.assets(role).unwrap();
+    assert!(
+        quest(&mut session, 34, FINAL)
+            .iter()
+            .any(|packet| packet.kind == 1 && packet.id == 34 && packet.body[0] == 1)
+    );
+    assert_eq!(app.db.assets(role).unwrap(), resources_after);
+    let (_, packets) = login(&app, 11, slot as u16);
+    assert!(
+        packets.contains(&wire::character::skill_book(&awakened, &app.resources.catalog).unwrap())
+    );
+    drop(app);
+    std::fs::remove_file(database).unwrap();
+}

@@ -1,0 +1,226 @@
+use crate::Role;
+use anyhow::{Context, Result, ensure};
+use resources::Catalog;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashSet};
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Row {
+    #[serde(rename = "ID")]
+    pub id: u16,
+    #[serde(rename = "Level")]
+    pub level: u8,
+    #[serde(rename = "GrantedLevel")]
+    pub floor: u8,
+    #[serde(rename = "Slot")]
+    pub slot: u16,
+}
+
+impl Role {
+    fn budget(&self, c: &Catalog) -> Result<(i32, i32)> {
+        let job = self.career(c)?;
+        let mut sp = c.sp[self.level as usize]
+            .checked_add(self.bonus_sp)
+            .context("SP overflow")?;
+        let mut tp = c.tp[self.level as usize]
+            .checked_add(self.bonus_tp)
+            .context("TP overflow")?;
+        for row in &self.skills {
+            let d = job.skills.get(&row.id).context("unknown skill")?;
+            for rank in i32::from(row.floor) + 1..=i32::from(row.level) {
+                let target = if d.tp { &mut tp } else { &mut sp };
+                *target = target
+                    .checked_sub(d.price(rank as u8, self.stage)?)
+                    .context("point overflow")?;
+            }
+        }
+        Ok((sp, tp))
+    }
+    pub fn points(&self, c: &Catalog) -> Result<(u16, u16)> {
+        let (s, t) = self.budget(c)?;
+        Ok((s.try_into()?, t.try_into()?))
+    }
+    pub fn refresh(&mut self, c: &Catalog, changing: bool) -> Result<()> {
+        ensure!(
+            self.stage <= 3 && (self.grow != 0 || self.stage == 0),
+            "觉醒阶段无效"
+        );
+        let job = self.career(c)?;
+        let mut grants: Vec<(u16, u8)> = vec![];
+        let mut grant = |id: u16, rank: u8| {
+            if rank > 0 {
+                if let Some((_, old)) = grants.iter_mut().find(|p| p.0 == id) {
+                    *old = (*old).max(rank)
+                } else {
+                    grants.push((id, rank))
+                }
+            }
+        };
+        for &(g, s, id, rank, lv) in &job.grants {
+            if (g == 255 || g == self.grow) && s <= self.stage && self.level >= lv {
+                let d = job.skills.get(&id).context("CHR grant missing skill")?;
+                if s == 0 || i32::from(self.level) >= d.required {
+                    grant(id, rank.min(d.limit(self.grow, self.stage) as u8));
+                }
+            }
+        }
+        if self.stage == 3 {
+            for d in job.skills.values().filter(|d| {
+                !d.tp
+                    && d.second.contains(&2)
+                    && !d.discounts.is_empty()
+                    && i32::from(self.level) >= d.required
+            }) {
+                let cap = d
+                    .limit(self.grow, self.stage)
+                    .min(1 + (i32::from(self.level) - d.required) / d.step.max(1));
+                let mut rank = 0;
+                while i32::from(rank) < cap && d.price(rank + 1, self.stage)? == 0 {
+                    rank += 1
+                }
+                grant(d.id, rank)
+            }
+        }
+        for r in &mut self.skills {
+            let d = job.skills.get(&r.id).context("存档技能不在资源中")?;
+            let floor = grants.iter().find(|g| g.0 == r.id).map_or(0, |g| g.1);
+            if changing {
+                r.level = floor
+                    .saturating_add(r.level.saturating_sub(r.floor))
+                    .min(d.limit(self.grow, self.stage) as u8)
+            }
+            r.floor = floor;
+            r.level = r.level.max(floor)
+        }
+        for (id, rank) in grants {
+            if !self.skills.iter().any(|s| s.id == id) {
+                self.skills.push(Row {
+                    id,
+                    level: rank,
+                    floor: rank,
+                    slot: u16::MAX,
+                })
+            }
+        }
+        if changing {
+            loop {
+                let old = self.skills.len();
+                let ranks = self
+                    .skills
+                    .iter()
+                    .map(|r| (r.id, r.level))
+                    .collect::<std::collections::BTreeMap<_, _>>();
+                self.skills.retain(|r| {
+                    r.level != 0
+                        && (r.level <= r.floor
+                            || job.skills[&r.id]
+                                .needs
+                                .iter()
+                                .all(|(id, l)| ranks.get(id).copied().unwrap_or(0) >= *l))
+                });
+                if old == self.skills.len() {
+                    break;
+                }
+            }
+        }
+        let mut ids = HashSet::new();
+        let mut occupied = BTreeSet::new();
+        for r in &self.skills {
+            ensure!(
+                ids.insert(r.id) && (r.slot == u16::MAX || r.slot < 206 && occupied.insert(r.slot)),
+                "重复技能或槽位"
+            );
+            let d = &job.skills[&r.id];
+            if r.level > r.floor {
+                ensure!(
+                    !d.fixed
+                        && i32::from(r.level) <= d.limit(self.grow, self.stage)
+                        && d.required + (i32::from(r.level) - 1) * d.step <= i32::from(self.level)
+                        && d.needs.iter().all(|(id, l)| self
+                            .skills
+                            .iter()
+                            .any(|s| s.id == *id && s.level >= *l)),
+                    "不满足技能学习条件"
+                );
+            }
+        }
+        for r in self.skills.iter_mut().filter(|r| r.slot == u16::MAX) {
+            let preferred = if job.skills[&r.id].passive {
+                102..138
+            } else {
+                0..14
+            };
+            r.slot = if (200..=211).contains(&r.id) {
+                138 + r.id - 200
+            } else {
+                preferred
+                    .chain(14..138)
+                    .chain(150..206)
+                    .find(|s| !occupied.contains(s))
+                    .context("技能槽不足")?
+            };
+            ensure!(occupied.insert(r.slot), "技能槽重复")
+        }
+        Ok(())
+    }
+    pub fn set_awakening(&mut self, c: &Catalog, stage: u8) -> Result<()> {
+        self.stage = stage;
+        self.refresh(c, true)
+    }
+    pub fn edit(&mut self, c: &Catalog, stage: u8, sp: u16, tp: u16) -> Result<()> {
+        self.set_awakening(c, stage)?;
+        self.bonus_sp = 0;
+        self.bonus_tp = 0;
+        let (s, t) = self.budget(c)?;
+        self.bonus_sp = i32::from(sp) - s;
+        self.bonus_tp = i32::from(tp) - t;
+        Ok(())
+    }
+    pub fn learn(&mut self, c: &Catalog, changes: &[(u16, i16)]) -> Result<()> {
+        let mut touched = HashSet::new();
+        for &(id, delta) in changes {
+            ensure!(delta != 0 && touched.insert(id), "重复或无效技能");
+            if !self.skills.iter().any(|r| r.id == id) {
+                self.skills.push(Row {
+                    id,
+                    floor: 0,
+                    level: 0,
+                    slot: u16::MAX,
+                })
+            }
+            let r = self.skills.iter_mut().find(|r| r.id == id).unwrap();
+            r.level = (i16::from(r.level) + delta).try_into()?;
+            ensure!(r.level >= r.floor, "低于赠予等级")
+        }
+        self.refresh(c, false)?;
+        self.points(c)?;
+        Ok(())
+    }
+    pub fn bind(&mut self, c: &Catalog, a: u8, b: u8) -> Result<()> {
+        ensure!(
+            [a, b]
+                .into_iter()
+                .all(|s| s < 206 && !(138..150).contains(&s)),
+            "无效槽位"
+        );
+        let job = self.career(c)?;
+        let mut found = false;
+        for row in &mut self.skills {
+            let next = if row.slot == a as u16 {
+                b
+            } else if row.slot == b as u16 {
+                a
+            } else {
+                continue;
+            };
+            ensure!(
+                next >= 14 || !job.skills[&row.id].passive,
+                "被动技能无法绑定"
+            );
+            row.slot = u16::from(next);
+            found = true
+        }
+        ensure!(found, "两个槽都为空");
+        Ok(())
+    }
+}

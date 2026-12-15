@@ -1,0 +1,6 @@
+[
+  {"template": 1, "name": "练习短杖", "max_stack": 1, "equipment_slot": 0, "minimum_level": 1, "buy_price": 125, "sell_price": 25},
+  {"template": 2, "name": "护具样品", "max_stack": 1, "equipment_slot": 1, "minimum_level": 5, "buy_price": 250, "sell_price": 50},
+  {"template": 3, "name": "练习耗材", "max_stack": 20, "consumable": true, "buy_price": 8, "sell_price": 2},
+  {"template": 4, "name": "制作原料", "max_stack": 99, "sell_price": 1}
+]

@@ -1,0 +1,298 @@
+use crate::{App, Config, replay::RecentRequests, tests::login};
+use game::inventory::{AssetRepository, Container};
+use serde_json::Value;
+use wire::{u16at, u32at};
+
+#[test]
+fn legacy_private_crystals_reopen_in_material_page_with_original_identity() {
+    use game::inventory::Position;
+
+    let base = std::env::temp_dir().join(format!("s9a5-legacy-material-{}", std::process::id()));
+    let database = base.with_extension("sqlite");
+    let items = base.with_extension("json");
+    std::fs::write(
+        &items,
+        br#"[
+        {"template":3037,"name":"Crystal","client_material":3037,"max_stack":1000},
+        {"template":3036,"name":"Blue crystal","client_material":3036,"max_stack":1000}
+    ]"#,
+    )
+    .unwrap();
+    let config = Config {
+        database: database.clone(),
+        items: Some(items.clone()),
+        ..Config::default()
+    };
+    let app = App::fixture_from_config(&config).unwrap();
+    let seeded = app
+        .db
+        .edit_assets(2, 0, |assets, _| {
+            assets.grant(app.resources.items.get(3036)?, 12, Value::Null)?;
+            assets.grant(app.resources.items.get(3037)?, 30, Value::Null)?;
+            let legacy = assets
+                .items
+                .iter_mut()
+                .find(|item| item.template == 3037)
+                .unwrap();
+            assert_eq!(legacy.position, Position::bag(121)?);
+            legacy.position = Position::bag(16)?;
+            legacy.sort_locked = true;
+            Ok(())
+        })
+        .unwrap();
+    drop(app);
+
+    let app = App::fixture_from_config(&config).unwrap();
+    let moved = app.db.assets(2).unwrap();
+    assert_eq!(moved.revision, seeded.revision + 1);
+    let old = seeded
+        .items
+        .iter()
+        .find(|item| item.template == 3037)
+        .unwrap();
+    let current = moved
+        .items
+        .iter()
+        .find(|item| item.identity() == old.identity())
+        .unwrap();
+    assert_eq!(
+        (current.position, current.quantity, current.sort_locked),
+        (Position::bag(121).unwrap(), 30, true)
+    );
+    let (_, packets) = login(&app, 11, 1);
+    let main = &packets
+        .iter()
+        .find(|packet| packet.id == 13 && packet.body[0] == 0)
+        .unwrap()
+        .body;
+    let slot = |index| {
+        main[5..]
+            .chunks_exact(203)
+            .find(|row| u16at(row, 0).unwrap() == index)
+    };
+    assert!(slot(25).is_none());
+    assert_eq!(u32at(slot(122).unwrap(), 2).unwrap(), 3037);
+    drop(app);
+
+    let reopened = App::fixture_from_config(&config).unwrap();
+    assert_eq!(reopened.db.assets(2).unwrap(), moved);
+    drop(reopened);
+    std::fs::remove_file(database).unwrap();
+    std::fs::remove_file(items).unwrap();
+}
+
+#[test]
+fn native_solo_crystal_deducts_private_stack_once() {
+    use crate::SoloConfig;
+    use game::inventory::Position;
+
+    let base = std::env::temp_dir().join(format!("s9a5-private-crystal-{}", std::process::id()));
+    let database = base.with_extension("sqlite");
+    let items = base.with_extension("json");
+    let dungeon = base.with_extension("dungeon.json");
+    std::fs::write(&items, br#"[{"template":3037,"name":"Test crystal","client_material":3037,"max_stack":1000,"bag_page":"materials"}]"#).unwrap();
+    std::fs::write(
+        &dungeon,
+        br#"{"id":990,"town":39,"area":0,"rooms":[
+        {"cell":[0,0],"map":991,"monsters":[{"ordinal":0,"template":993,"level":12,"boss":true}]}
+    ]}"#,
+    )
+    .unwrap();
+    let app = App::fixture_from_config(&Config {
+        database: database.clone(),
+        items: Some(items.clone()),
+        solo_dungeon: Some(SoloConfig::File(dungeon.clone())),
+        shared_materials: true,
+        ..Config::default()
+    })
+    .unwrap();
+    let shared = Position::shared_material(367).unwrap();
+    let material = Position::bag(120).unwrap();
+    let private = Position::bag(16).unwrap();
+    app.db
+        .edit_assets(2, 0, |assets, _| {
+            assets.grant(app.resources.items.get(3037)?, 350, Value::Null)?;
+            assets.transfer(&app.resources.items, shared, material, 300)?;
+            // Reproduce the native capture's legacy placement at wire slot 25.
+            assets
+                .items
+                .iter_mut()
+                .find(|item| item.position == material)
+                .unwrap()
+                .position = private;
+            Ok(())
+        })
+        .unwrap();
+    let (mut session, _) = login(&app, 11, 1);
+    let request = b"\x0f\0\0\0\x10\0\x1a\x09\x08\x02\x10\x19\x18\xdd\x17\x20\x02\x20\0\x01";
+    let mut recent = RecentRequests::default();
+    assert!(
+        recent
+            .dispatch(&app, &mut session, 18, 1, request, 1)
+            .is_err()
+    );
+    app.dispatch(&mut session, 15, &[0; 4], 1).unwrap();
+    let mut entry = [0; 25];
+    entry[..4].copy_from_slice(&990_u32.to_le_bytes());
+    app.dispatch(&mut session, 16, &entry, 1).unwrap();
+    assert!(
+        recent
+            .dispatch(&app, &mut session, 18, 1, request, 1)
+            .is_err()
+    );
+    app.dispatch(&mut session, 37, &[], 1).unwrap();
+    let packets = recent
+        .dispatch(&app, &mut session, 18, 1, request, 1)
+        .unwrap();
+    assert_eq!(
+        packets[0],
+        wire::a(
+            18,
+            [1, 12, 0, 0, 0, 8, 0, 18, 6, 8, 25, 16, 2, 24, 2, 24, 0]
+        )
+    );
+    assert_eq!(
+        recent
+            .dispatch(&app, &mut session, 18, 1, request, 2)
+            .unwrap()[0]
+            .body[0],
+        0
+    );
+    let assets = app.db.assets(2).unwrap();
+    let balance = |position| {
+        assets
+            .items
+            .iter()
+            .find(|item| item.position == position)
+            .unwrap()
+            .quantity
+    };
+    assert_eq!((balance(private), balance(shared)), (298, 50));
+    drop(app);
+    for path in [database, items, dungeon] {
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
+fn shared_materials_grant_store_and_deduct_across_characters() {
+    let base = std::env::temp_dir().join(format!("s9a5-shared-material-{}", std::process::id()));
+    let database = base.with_extension("sqlite");
+    let items = base.with_extension("json");
+    std::fs::write(&items, br#"[
+        {"template":3033,"name":"Workshop crystal","client_material":3033,"max_stack":10,"bag_page":"materials"},
+        {"template":10100115,"name":"Workshop soul","client_material":10100115,"max_stack":10,"bag_page":"materials"}
+    ]"#).unwrap();
+    let config = Config {
+        database: database.clone(),
+        items: Some(items.clone()),
+        shared_materials: true,
+        ..Config::default()
+    };
+    let app = App::fixture_from_config(&config).unwrap();
+    app.db
+        .edit_assets(2, 0, |assets, _| {
+            assets.grant(app.resources.items.get(3033)?, 12, Value::Null)?;
+            assets.grant(app.resources.items.get(10100115)?, 3, Value::Null)
+        })
+        .unwrap();
+    let (mut other, entered) = login(&app, 11, 2);
+    let main = &entered
+        .iter()
+        .find(|p| p.id == 13 && p.body[0] == 0)
+        .unwrap()
+        .body;
+    let quantity = |slot| {
+        main[5..]
+            .chunks_exact(203)
+            .find(|row| u16at(row, 0).unwrap() == slot)
+            .map(|row| (u32at(row, 2).unwrap(), u32at(row, 6).unwrap()))
+    };
+    assert_eq!(quantity(363), Some((3033, 10)));
+    assert_eq!(quantity(369), Some((10100115, 3)));
+    assert_eq!(quantity(364), None);
+    assert_eq!(quantity(121), None);
+
+    let request = {
+        let p = [16, 0, 26, 10, 8, 2, 16, 235, 2, 24, 217, 23, 32, 4, 32, 0];
+        let mut request = (p.len() as u32).to_le_bytes().to_vec();
+        request.extend(p);
+        request
+    };
+    let sql = rusqlite::Connection::open(&database).unwrap();
+    sql.execute_batch(
+        "CREATE TRIGGER reject_material AFTER INSERT ON account_material_items
+        BEGIN SELECT RAISE(ABORT,'material rollback'); END;",
+    )
+    .unwrap();
+    let before = app.db.assets(3).unwrap();
+    let mut recent = RecentRequests::default();
+    let error = recent
+        .dispatch(&app, &mut other, 18, 1, &request, 1)
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("material rollback"),
+        "{error:#}"
+    );
+    assert_eq!(app.db.assets(3).unwrap(), before);
+    sql.execute_batch("DROP TRIGGER reject_material").unwrap();
+    let reply = recent
+        .dispatch(&app, &mut other, 18, 1, &request, 1)
+        .unwrap();
+    assert_eq!(u32at(&reply[2].body, 9).unwrap(), 6);
+    assert_eq!(
+        recent
+            .dispatch(&app, &mut other, 18, 1, &request, 1)
+            .unwrap()[0]
+            .body[0],
+        0
+    );
+    let mut movement = [0; 28];
+    movement[1..3].copy_from_slice(&363u16.to_le_bytes());
+    movement[3..7].copy_from_slice(&3033u32.to_le_bytes());
+    movement[12..14].copy_from_slice(&121u16.to_le_bytes());
+    movement[22..26].fill(255);
+    let pulled = app.dispatch(&mut other, 19, &movement, 2).unwrap();
+    assert_eq!(u32at(&pulled[1].body, 5).unwrap(), 3033);
+    assert_eq!(u32at(&pulled[1].body, 9).unwrap(), 0);
+    assert_eq!(u32at(&pulled[2].body, 9).unwrap(), 6);
+    let private = |id: u16, app: &App| {
+        app.db
+            .assets(id)
+            .unwrap()
+            .items
+            .into_iter()
+            .find(|item| item.template == 3033 && item.position.container == Container::Bag)
+            .unwrap()
+            .quantity
+    };
+    assert_eq!(private(2, &app), 2);
+    assert_eq!(private(3, &app), 6);
+    let mut restore = [0; 28];
+    restore[1..3].copy_from_slice(&363u16.to_le_bytes());
+    restore[3..7].copy_from_slice(&3033u32.to_le_bytes());
+    restore[7..11].copy_from_slice(&2u32.to_le_bytes());
+    restore[12..14].copy_from_slice(&121u16.to_le_bytes());
+    restore[14..18].copy_from_slice(&3033u32.to_le_bytes());
+    restore[22..26].fill(255);
+    let deposited = app.dispatch(&mut other, 19, &restore, 3).unwrap();
+    assert_eq!(u32at(&deposited[1].body, 9).unwrap(), 2);
+    assert_eq!(u32at(&deposited[2].body, 9).unwrap(), 4);
+    drop(app);
+    let app = App::fixture_from_config(&config).unwrap();
+    assert_eq!(private(3, &app), 4);
+    assert_eq!(
+        app.db
+            .assets(2)
+            .unwrap()
+            .items
+            .iter()
+            .filter(|item| item.position.container == Container::SharedMaterial)
+            .count(),
+        2
+    );
+    drop(app);
+    drop(sql);
+    std::fs::remove_file(database).unwrap();
+    std::fs::remove_file(items).unwrap();
+}

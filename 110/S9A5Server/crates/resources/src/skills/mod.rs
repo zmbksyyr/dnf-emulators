@@ -1,0 +1,201 @@
+use crate::pvf::{script::{ScriptSource, number, sections, tag, vals}, tokens::resource_path};
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Skill {
+    #[serde(default)]
+    pub command: Vec<u8>,
+    pub id: u16,
+    pub passive: bool,
+    pub fixed: bool,
+    pub tp: bool,
+    pub required: i32,
+    pub step: i32,
+    pub max: i32,
+    pub grow: Vec<i32>,
+    pub awake: Vec<i32>,
+    pub fitness: Vec<i32>,
+    pub second: Vec<i32>,
+    pub prices: Vec<i32>,
+    pub discounts: Vec<i32>,
+    pub needs: Vec<(u16, u8)>,
+}
+impl Skill {
+    pub fn limit(&self, g: u8, s: u8) -> i32 {
+        let base = if !self.grow.is_empty() {
+            *self.grow.get(g as usize).unwrap_or(&0)
+        } else if self.fitness.contains(&(g as i32))
+            || self.fitness.is_empty() && self.awake.is_empty()
+        {
+            self.max
+        } else {
+            0
+        };
+        let extra = if s == 0 {
+            0
+        } else {
+            *self
+                .awake
+                .get((s as usize - 1) * 6 + g as usize)
+                .unwrap_or(&0)
+        };
+        base.max(extra).min(self.max)
+    }
+    pub fn price(&self, rank: u8, stage: u8) -> Result<i32> {
+        ensure!(rank > 0, "invalid rank");
+        let i = usize::from(rank - 1);
+        let price = *self
+            .prices
+            .get(i)
+            .or(self.prices.last())
+            .context("missing skill price")?;
+        let discount = if !self.tp && stage == 3 {
+            self.discounts
+                .get(i)
+                .or(self.discounts.last())
+                .copied()
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        Ok((price - discount).max(0))
+    }
+}
+
+fn command_keys(source: &impl ScriptSource, text: &str) -> Vec<u8> {
+    let mut keys = Vec::new();
+    for (index, token) in text.split_whitespace().enumerate() {
+        let Some((ty, value)) = token.trim_matches(['{', '}']).split_once(",value:") else {
+            return vec![];
+        };
+        let Some(symbol) = value
+            .parse()
+            .ok()
+            .and_then(|value| source.command_symbol(value))
+        else {
+            return vec![];
+        };
+        if index % 2 == 0 {
+            if ty != "type:5" {
+                return vec![];
+            }
+            keys.push(match symbol.as_str() {
+                "(UP)" => 0,
+                "(DOWN)" => 1,
+                "(LEFT)" => 2,
+                "(RIGHT)" => 3,
+                "(SKILL)" => 4,
+                "(ATTACK)" => 5,
+                "(JUMP)" => 6,
+                "(BUFF)" => 8,
+                _ => return vec![],
+            });
+        } else {
+            if ty != "type:7" {
+                return vec![];
+            }
+            match symbol.as_str() {
+                "," => {}
+                "&" if keys.last().is_some_and(|k| *k < 4) => *keys.last_mut().unwrap() += 9,
+                _ => return vec![],
+            }
+        }
+    }
+    if keys.len() > 5
+        || !matches!(keys.last(), Some(4 | 5 | 6 | 8))
+        || matches!(keys.as_slice(), [5 | 6])
+    {
+        return vec![];
+    }
+    keys
+}
+
+pub(crate) fn skill_paths(list: &str) -> Result<Vec<(u16, String)>> {
+    let parts: Vec<_> = list.split('`').collect();
+    parts
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[code, path]| {
+            let id = code
+                .split_whitespace()
+                .last()
+                .context("缺少技能编号")?
+                .parse()?;
+            Ok((id, resource_path("skill", path)))
+        })
+        .collect()
+}
+
+
+pub(crate) fn load(source: &mut impl ScriptSource, skill_list: &str) -> Result<BTreeMap<u16, Skill>> {
+    let mut skills = BTreeMap::new();
+    let list = source.text(skill_list)?;
+    for (id, path) in skill_paths(&list)? {
+        let rows = sections(&source.text(&path)?);
+        let mut closed = String::new();
+        let ordinary: Vec<_> = rows
+            .into_iter()
+            .filter(|(key, _)| {
+                if key == &closed {
+                    closed.clear();
+                    return false;
+                }
+                if !closed.is_empty() {
+                    return false;
+                }
+                if matches!(
+                    key.as_str(),
+                    "[dungeon]" | "[pvp]" | "[dnfaos]" | "[arad royal rumble]"
+                ) {
+                    closed = format!("[/{}", &key[1..]);
+                    return false;
+                }
+                true
+            })
+            .collect();
+        let rows = ordinary.as_slice();
+        let ints = |key| vals(tag(rows, key));
+        let tp = number(rows, "[feature skill type]", 0) != 0;
+        let mut discounts = ints("[sp discount quest]");
+        if !discounts.is_empty() {
+            discounts.remove(0);
+        }
+        let skill = Skill {
+            command: if number(rows, "[command customizing]", 1) == 1
+                && !tag(rows, "[type]").eq_ignore_ascii_case("`[passive]`")
+            {
+                command_keys(source, tag(rows, "[command]"))
+            } else {
+                vec![]
+            },
+            id,
+            passive: tag(rows, "[type]").eq_ignore_ascii_case("`[passive]`"),
+            fixed: rows.iter().any(|r| r.0 == "[fixed level skill]"),
+            tp,
+            required: number(rows, "[required level]", 1),
+            step: number(rows, "[required level range]", 0),
+            max: number(rows, "[maximum level]", 1),
+            grow: ints("[growtype maximum level]"),
+            awake: ints("[awakening maximum level]"),
+            fitness: ints("[skill fitness growtype]"),
+            second: ints("[skill fitness second growtype]"),
+            prices: ints(if tp {
+                "[special purchase cost]"
+            } else {
+                "[purchase cost]"
+            }),
+            discounts,
+            needs: ints("[pre required skill]")
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|v| (v[0] as u16, v[1] as u8))
+                .collect(),
+        };
+        skills.insert(id, skill);
+    }
+    Ok(skills)
+}

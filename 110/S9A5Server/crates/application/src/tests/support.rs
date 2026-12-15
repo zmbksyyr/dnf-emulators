@@ -1,0 +1,45 @@
+use crate::{App, Config};
+use anyhow::Result;
+use game::Role;
+use resources::Catalog;
+use std::path::Path;
+impl App {
+    pub(crate) fn fixture(database: &Path, catalog: Option<&Path>) -> Result<Self> {
+        Self::fixture_from_config(&Config {
+            database: database.into(),
+            catalog: catalog.map(Path::to_path_buf),
+            ..Config::default()
+        })
+    }
+
+    pub(crate) fn fixture_from_config(config: &Config) -> Result<Self> {
+        fn legacy_roster(c: &Catalog) -> Result<Vec<Role>> {
+            (0..=4u8)
+                .map(|grow| {
+                    let mut role = Role {
+                        id: u16::from(grow) + 1,
+                        name: format!("Fixture{grow}"),
+                        job: if grow == 0 { 0 } else { 16 },
+                        grow,
+                        level: if grow == 0 { 1 } else { 110 },
+                        experience: None,
+                        stage: if grow == 0 { 0 } else { 3 },
+                        bonus_sp: 0,
+                        bonus_tp: 0,
+                        skills: Vec::new(),
+                        created: false,
+                        last_town: None,
+                        pending_tutorial: None,
+                    };
+                    role.refresh(c, false)?;
+                    role.points(c)?;
+                    Ok(role)
+                })
+                .collect()
+        }
+
+        let isolated_routes =
+            config.pvf.is_some() && config.solo_dungeon.is_some() && !config.debug_mixed;
+        Self::load(config, legacy_roster, isolated_routes)
+    }
+}

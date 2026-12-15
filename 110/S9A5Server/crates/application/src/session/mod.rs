@@ -1,0 +1,185 @@
+use anyhow::{Context, Result};
+use game::{
+    Role,
+    legions::{Island, Stage},
+};
+use resources::Catalog;
+use std::sync::atomic::{AtomicU64, Ordering};
+use wire::{
+    Packet, Templates, n,
+    town::{Location, actor},
+};
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Scene {
+    Selection,
+    Town,
+    Gate,
+    Loading,
+    Training,
+    Island,
+    SoloSelection,
+    Solo,
+}
+#[derive(Clone)]
+pub struct Session {
+    pub(crate) role: Option<std::sync::Arc<Role>>,
+    pub channel: u8,
+    pub port: u16,
+    pub account: Option<crate::AccountId>,
+    pub selected: Option<u16>,
+    pub scene: Scene,
+    pub equipment_slot_unlocks: u8,
+    pub island_fame: u32,
+    pub island_admitted: bool,
+    pub island: Island,
+    pub solo: Option<game::dungeons::Run>,
+    pub(crate) solo_choices: Vec<u32>,
+    pub(crate) solo_death_deadline: Option<u64>,
+    pub(crate) loc: Location,
+    pub(super) seria_exit_to_west_coast: bool,
+}
+impl Session {
+    pub fn town_region(&self) -> Option<(u32, u32)> {
+        (self.scene == Scene::Town).then_some((self.loc.town, self.loc.area))
+    }
+
+    pub fn town_position(&self) -> Option<resources::TownSpawn> {
+        (self.scene == Scene::Town).then_some(resources::TownSpawn {
+            town: self.loc.town,
+            area: self.loc.area,
+            x: self.loc.x,
+            y: self.loc.y,
+        })
+    }
+
+    pub fn saves_town_position(&self) -> bool {
+        self.channel == 11 && self.role.as_ref().is_some_and(|role| role.created)
+    }
+
+    pub fn in_town_region(&self, town: u32, area: u32) -> bool {
+        self.scene == Scene::Town && self.loc.town == town && self.loc.area == area
+    }
+
+    pub fn in_active_combat(&self) -> bool {
+        match self.scene {
+            Scene::Solo => self.solo.as_ref().is_some_and(|run| {
+                run.loaded && !run.dead && !run.settled && run.cleared.is_none()
+            }),
+            Scene::Island => {
+                self.island.stage == Stage::Fighting
+                    && !self.island.dead
+                    && !self.island.room_changed
+            }
+            _ => false,
+        }
+    }
+
+    pub fn level(&self) -> Option<u8> {
+        self.role.as_ref().map(|role| role.level)
+    }
+
+    pub fn refresh_role(&mut self, role: Role) {
+        debug_assert_eq!(self.selected, Some(role.id));
+        self.role = Some(role.into());
+    }
+
+    pub fn can_manage_characters(&self) -> bool {
+        self.account.is_some() && self.scene == Scene::Selection && self.selected.is_none()
+    }
+
+    pub fn town_actors(&self, catalog: &Catalog, templates: &Templates) -> Result<Vec<Packet>> {
+        let role = self.role.as_ref().context("尚未绑定角色")?;
+        templates
+            .role_template(role)?
+            .town
+            .iter()
+            .filter(|packet| packet.kind == 0 && packet.id == 2)
+            .cloned()
+            .map(|mut packet| {
+                actor(&mut packet, role, catalog, self.channel)?;
+                wire::equipment::project_slot_unlocks(&mut packet, self.equipment_slot_unlocks)?;
+                Ok(packet)
+            })
+            .collect()
+    }
+
+    pub fn new(channel: u8, port: u16) -> Self {
+        Self {
+            role: None,
+            channel,
+            port,
+            account: None,
+            selected: None,
+            scene: Scene::Selection,
+            equipment_slot_unlocks: 0,
+            island_fame: 0,
+            island_admitted: false,
+            island: Island::default(),
+            solo: None,
+            solo_choices: Vec::new(),
+            solo_death_deadline: None,
+            loc: Location::new(39, 0, 1808, 186),
+            seria_exit_to_west_coast: false,
+        }
+    }
+    pub(crate) fn serial() -> u64 {
+        static SERIAL: AtomicU64 = AtomicU64::new(1);
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos() as u64;
+        t.wrapping_add(SERIAL.fetch_add(1, Ordering::Relaxed))
+    }
+    pub fn bootstrap(&self, t: &Templates) -> Packet {
+        n(1, t.channels[&self.channel].bootstrap.clone())
+    }
+}
+
+/// 连接私有的会话及回执。只有应用层可以安装已提交的状态。
+pub struct ClientSession {
+    pub(crate) session: Session,
+    recent: crate::replay::RecentRequests,
+}
+
+impl ClientSession {
+    pub fn new(channel: u8, port: u16) -> Self {
+        Self {
+            session: Session::new(channel, port),
+            recent: Default::default(),
+        }
+    }
+
+    pub fn account_id(&self) -> Option<crate::AccountId> {
+        self.session.account
+    }
+
+    pub fn bootstrap(&self, app: &crate::App) -> Result<Packet> {
+        anyhow::ensure!(
+            app.wire.channels.contains_key(&self.session.channel),
+            "频道不存在"
+        );
+        Ok(self.session.bootstrap(&app.wire))
+    }
+
+    pub fn dispatch(
+        &mut self,
+        app: &crate::App,
+        op: u16,
+        seq: u16,
+        body: &[u8],
+        now: u64,
+    ) -> Result<Vec<Packet>> {
+        self.recent
+            .dispatch(app, &mut self.session, op, seq, body, now)
+    }
+
+    pub fn deadline(&self) -> Option<u64> {
+        self.session.solo_death_deadline()
+    }
+
+    pub fn expire(&mut self, app: &crate::App, now: u64) -> Result<Option<Vec<Packet>>> {
+        app.check_account(&self.session)?;
+        app.expire_solo_death(&mut self.session, now)
+    }
+}

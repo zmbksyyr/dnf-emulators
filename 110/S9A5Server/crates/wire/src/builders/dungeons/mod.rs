@@ -1,0 +1,149 @@
+pub mod result;
+
+use crate::{
+    Packet, inventory, n,
+    town::{dungeon, map},
+};
+use anyhow::{Context, Result};
+use game::dungeons::{Drop, Run};
+use resources::{dungeons::SoloDungeon, items::ItemCatalog};
+
+#[cfg(test)]
+mod tests;
+
+pub fn dungeon_start(definition: &SoloDungeon, difficulty: u8) -> Packet {
+    let mut packet = dungeon(
+        definition.id,
+        definition.rooms.last().unwrap().cell,
+        difficulty,
+    );
+    packet.body[7] = definition.maze;
+    packet
+}
+
+pub fn add_permission(packet: &mut Packet, dungeon: u32, maximum_difficulty: u8) {
+    packet.body[0] += 1;
+    packet.body.extend(dungeon.to_le_bytes());
+    packet.body.push(maximum_difficulty);
+}
+
+pub fn map_packet(run: &Run, dungeon: &SoloDungeon, items: &ItemCatalog) -> Result<Packet> {
+    let room = &dungeon.rooms[run.room];
+    let mut packet = map(run.current_map(), room.cell, run.id as u32, None);
+    packet.body[2] = u8::from(run.current_map() != room.map);
+    let mut rows = Vec::with_capacity(22 * run.keys().len());
+    for (monster, key) in run.current_monsters(room).iter().zip(run.keys()) {
+        if monster.deferred_parent.is_some() && run.defeated_actor(*key) {
+            continue;
+        }
+        let mut row = [0; 22];
+        row[2..6].copy_from_slice(&monster.ordinal.to_le_bytes());
+        row[6..8].copy_from_slice(&key.to_le_bytes());
+        row[8..12].copy_from_slice(&monster.template.to_le_bytes());
+        row[12] = dungeon.monster_level(monster.level, run.difficulty);
+        row[13] = if monster.boss { 3 } else { 0 };
+        row[15] = u8::from(monster.deferred_parent.is_some());
+        row[16] = monster.deferred_parent.unwrap_or(u8::MAX);
+        row[21] = u8::from(monster.nonblocking || monster.cinematic_retirement && monster.boss);
+        rows.extend(row);
+    }
+    packet.body[36] = (rows.len() / 22) as u8;
+    let object_count = 37 + rows.len();
+    packet.body.splice(37..37, rows);
+    let mut object_rows = Vec::new();
+    for (association, drop) in run.object_drops() {
+        let client = items
+            .get(drop.template)?
+            .client_material
+            .context("箱桶掉落缺少客户端模板")?;
+        object_rows.push(association);
+        object_rows.extend(drop.key.to_le_bytes());
+        object_rows.extend(client.to_le_bytes());
+        object_rows.extend(drop.quantity.to_le_bytes());
+        object_rows.extend([0; 8]);
+    }
+    packet.body[object_count] = u8::try_from(object_rows.len() / 21)?;
+    packet
+        .body
+        .splice(object_count + 1..object_count + 1, object_rows);
+    Ok(packet)
+}
+
+pub fn monster_drops(
+    actor: u16,
+    monster: u16,
+    drops: &[Drop],
+    items: &ItemCatalog,
+) -> Result<Packet> {
+    let mut body = monster.to_le_bytes().to_vec();
+    body.extend(u16::try_from(drops.len())?.to_le_bytes());
+    for drop in drops {
+        body.extend(drop.key.to_le_bytes());
+        if let Some(durability) = drop.durability {
+            let template = items
+                .get(drop.template)?
+                .client_equipment
+                .context("掉落装备缺少映射")?
+                .template;
+            inventory::append_ordinary_gear(
+                &mut body,
+                0,
+                template,
+                durability,
+                drop.fixed_growth,
+                drop.growth_exp.unwrap_or_default(),
+            );
+        } else {
+            let template = if drop.template == 0 {
+                0
+            } else {
+                items
+                    .get(drop.template)?
+                    .client_material
+                    .context("掉落缺少映射")?
+            };
+            inventory::append_item(&mut body, 0, template, drop.quantity);
+        }
+        // The client reads a DWORD and two context WORDs after an ordinary ground row.
+        body.extend([0; 4]);
+        body.extend(u16::MAX.to_le_bytes());
+        body.extend(actor.to_le_bytes());
+    }
+    body.extend([0, 0, 255, 0, 0]);
+    Ok(n(38, body))
+}
+
+pub fn boss_defeated(run: &Run, definition: &SoloDungeon) -> Packet {
+    let room = &definition.rooms[run.room];
+    let boss_index = run
+        .current_monsters(room)
+        .iter()
+        .position(|monster| monster.boss && !monster.nonblocking)
+        .unwrap();
+    let [lo, hi] = run.keys()[boss_index].to_le_bytes();
+    n(115, [1, 1, lo, hi])
+}
+
+pub fn cleared() -> Packet {
+    n(31, [0])
+}
+
+pub fn picked_up(key: u32, actor: u16, slot: Option<u16>) -> Packet {
+    let mut body = [0; 19];
+    body[..4].copy_from_slice(&key.to_le_bytes());
+    body[4..6].copy_from_slice(&actor.to_le_bytes());
+    body[14..16].copy_from_slice(&slot.map_or(u16::MAX, |_| actor).to_le_bytes());
+    body[16..18].copy_from_slice(&slot.unwrap_or(u16::MAX).to_le_bytes());
+    n(39, body)
+}
+
+pub fn gold_picked_up(key: u32, actor: u16, amount: u32) -> Packet {
+    let mut body = [0; 55];
+    body[..4].copy_from_slice(&key.to_le_bytes());
+    body[4..6].copy_from_slice(&actor.to_le_bytes());
+    // The local actor occupies slot zero. The one breakdown entry and guild amount are zero.
+    body[6] = 1;
+    body[7..11].copy_from_slice(&amount.to_le_bytes());
+    body[11] = 1;
+    n(39, body)
+}
