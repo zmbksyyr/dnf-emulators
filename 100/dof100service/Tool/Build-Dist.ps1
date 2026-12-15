@@ -102,8 +102,17 @@ Copy-Item -LiteralPath (Join-Path $consoleStage 'DnfConsole.exe') -Destination (
 $srvRoot=Join-Path $dist 'Server'
 $cacheFile=Join-Path $srvRoot 'runtime\cache\pvf-prepared-v1.bin'
 $pvfNow=Join-Path $srvRoot 'Data\Pvf\Script.pvf'
-if((Test-Path -LiteralPath $pvfNow) -and (!(Test-Path -LiteralPath $cacheFile) -or (Get-Item -LiteralPath $cacheFile).LastWriteTimeUtc -lt (Get-Item -LiteralPath $pvfNow).LastWriteTimeUtc)){
-    Step '预热 PVF 缓存（只在第一次或 PVF 变化时做，约 2 分钟）'
+# 缓存跟 PVF 和服务端代码都有关：两者任何一个变了，服务端第一次启动就会重建，所以用“程序集 + PVF”的指纹判断要不要预热。
+$stampFile=Join-Path $srvRoot 'runtime\cache\warm-stamp.txt'
+$stamp=''
+if(Test-Path -LiteralPath $pvfNow){
+    $parts=@(Get-ChildItem -LiteralPath (Join-Path $srvRoot 'bin') -Filter 'Serve100.*.dll' | Sort-Object Name | ForEach-Object { $_.Name+':'+(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash })
+    $pv=Get-Item -LiteralPath $pvfNow; $parts+=('pvf:'+$pv.Length+':'+$pv.LastWriteTimeUtc.Ticks)
+    $stamp=$parts -join "`n"
+}
+$oldStamp=if(Test-Path -LiteralPath $stampFile){ [IO.File]::ReadAllText($stampFile) }else{ '' }
+if($stamp -and (!(Test-Path -LiteralPath $cacheFile) -or $oldStamp -ne $stamp)){
+    Step '预热 PVF 缓存（第一次、PVF 或服务端代码变化时做，约 2 分钟）'
     $busyPorts=@(Get-NetTCPConnection -State Listen -LocalPort 7001,10019 -ErrorAction SilentlyContinue)
     if($busyPorts.Count -gt 0){
         Write-Host '  7001/10019 被占用（有别的服务端在跑），跳过预热；成品第一次启动会自己建缓存。' -ForegroundColor Yellow
@@ -129,7 +138,7 @@ if((Test-Path -LiteralPath $pvfNow) -and (!(Test-Path -LiteralPath $cacheFile) -
         & $hostExe --request-stop --root $srvRoot | Out-Null
         if(!$proc.WaitForExit(60000)){ $proc.Kill() }
         [IO.File]::WriteAllText($warmLog,$outTask.Result+$errTask.Result)
-        if($ready){ Write-Host ("  缓存已建好（{0} 秒）" -f [int]$sw.Elapsed.TotalSeconds) -ForegroundColor Green }
+        if($ready){ [IO.File]::WriteAllText($stampFile,$stamp); Write-Host ("  缓存已建好（{0} 秒）" -f [int]$sw.Elapsed.TotalSeconds) -ForegroundColor Green }
         else{ Write-Host "  预热没完成（详见 $warmLog），成品第一次启动会自己建缓存。" -ForegroundColor Yellow }
     }
 }
