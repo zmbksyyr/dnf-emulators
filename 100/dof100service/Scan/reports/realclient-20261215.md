@@ -170,3 +170,11 @@
 - 回归：490016728/729 是一觉券（action119，见 S9A1 QuestTicketResourceTests）；490016730/731/732 是装备槽券（action130）。
 - 与疲劳药类似，生产服对 507 的响应表现为通知帧（op14/op13/op36），本轮没观察到 class1 ACK507；S9A1 的 ACK507 合同需要在真实客户端上再确认。
 - 样本：`devtools-x/work/successful-protocols-ticket-20261215.json`，并入主样本 `507_ticket_action130`。
+
+## 14. 契约购买 op64（金币 premium type22，2026-12-15 09:20~09:25）
+
+- relay op64 金币报价契约：commodity **105770**（0x19D2A），C2S 19B `0000010000FF002A9D01000000000000000000`（payment0/gift0/count1/no-coupon；row abilityFF/model0/commodity105770）。
+- ACK64 24B `0100FFFFFFFF2A9D01000000000000000000000000000000` 成功。
+- DB：金币 4,999,760→2,999,760（扣 2,000,000）；`native_premium` 新增 account1、type22、until_utc=1797901445（7天）。生产服随后推 class0 op53（16B）、op14 金币（160B，`000100000000000000D0C52D...` 2,999,760）、op13、op851。
+- 说明：契约购买走同一个 op64，payment=0 同时支持金币报价；服务端按资源报价扣金币并写账号 premium 期限，不发普通背包物品。对应 S9A1 LocalAccountPremium/LocalPremiumRules（Commodity=105770）一致。
+- 样本：`devtools-x/work/successful-protocols-premium-20261215.json`，并入主样本 `64_premium`。
