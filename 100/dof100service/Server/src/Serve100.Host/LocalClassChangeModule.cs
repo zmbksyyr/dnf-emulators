@@ -28,6 +28,11 @@ public sealed class LocalClassChangeModule(ILocalQuestCatalog quests)
     }
     public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
+        // Native frames pad these request bodies to the cipher block. The probes
+        // keep the trailing grow/mode bytes that the trimmers would otherwise cut.
+        BodyProbes.Register(LocalClassChangePackets.Opcode,new ParseBodyProbe(body=>LocalClassChangePackets.Read(body)));
+        BodyProbes.Register(LocalClassChangePackets.TicketOpcode,new ParseBodyProbe(body=>LocalClassChangePackets.ReadTicket(body)));
+        BodyProbes.Register(LocalClassChangePackets.ReplacementOpcode,new ParseBodyProbe(body=>LocalClassChangePackets.ReadReplacement(body)));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalClassChangePackets.Opcode),new Handler(quests));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalClassChangePackets.ReplacementOpcode),new Handler(quests));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalClassChangePackets.TicketOpcode),new Handler(quests));
