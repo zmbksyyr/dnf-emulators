@@ -16,16 +16,16 @@ public sealed partial class CharStore {
  public CharRow BuyAccountCargo(CharRow expected,uint sale,long price){int index=Array.IndexOf(AccountCargoSales,sale);return index<0||price<=0?null:ChangeAccountCargo(expected,index==0?8:24+index*8,index==0?16:32+index*8,0,price);}
  private CharRow ChangeAccountCargo(CharRow expected,int before,int after,long goldCost,long ceraCost,long materialCount=0){
   if(expected==null||expected.Level<60||GetGold(expected)<goldCost||GetCera(expected)<ceraCost)return null;
-  int ceraBefore=GetCera(expected);
+
   var inventory=GetInventory(expected);
   if(materialCount>0){if(inventory.Where(i=>i.ItemId==3037).Sum(i=>i.Count)<materialCount)return null;long remaining=materialCount;foreach(var item in inventory.Where(i=>i.ItemId==3037).OrderBy(i=>i.Slot).ToArray()){long debit=Math.Min(remaining,item.Count);inventory.Remove(item);if(item.Count>debit)inventory.Add((item.Slot,item.ItemId,item.Count-debit));remaining-=debit;if(remaining==0)break;}}
   var next=expected with{StateJson=WithGold(WithInventory(expected.StateJson,inventory),checked((int)(GetGold(expected)-goldCost)))};
-  if(!PostgresUp){lock(_gate){if(_file.AccountCargoCapacity.GetValueOrDefault(expected.AccountId)!=before)return null;_file.AccountCargoCapacity[expected.AccountId]=after;var saved=CommitCharacterState(expected,next.StateJson);if(saved==null)_file.AccountCargoCapacity[expected.AccountId]=before;else SetAccountCera(saved.AccountId,ceraBefore-(int)ceraCost);return saved;}}
+  if(!PostgresUp){lock(_gate){if(_file.AccountCargoCapacity.GetValueOrDefault(expected.AccountId)!=before)return null;_file.AccountCargoCapacity[expected.AccountId]=after;var saved=CommitCharacterState(expected,next.StateJson,checked((int)ceraCost));if(saved==null)_file.AccountCargoCapacity[expected.AccountId]=before;return saved;}}
   try{byte[] cargoBody=null;using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var tx=c.BeginTransaction();
    using(var guard=new NpgsqlCommand("SELECT id FROM accounts WHERE id=@a FOR UPDATE",c,tx)){guard.Parameters.AddWithValue("a",expected.AccountId);if(guard.ExecuteScalar()==null){tx.Rollback();return null;}}
    using(var read=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10002",c,tx)){read.Parameters.AddWithValue("a",expected.AccountId);var bytes=read.ExecuteScalar() as byte[];cargoBody=bytes;if((bytes==null?0:JsonDocument.Parse(bytes).RootElement.GetProperty("Capacity").GetInt32())!=before){tx.Rollback();return null;}}
    using(var update=new NpgsqlCommand("UPDATE characters SET state_json=@n,revision=revision+1 WHERE id=@id AND account_id=@a AND state_json=@old",c,tx)){update.Parameters.AddWithValue("n",next.StateJson);update.Parameters.AddWithValue("id",expected.Id);update.Parameters.AddWithValue("a",expected.AccountId);update.Parameters.AddWithValue("old",expected.StateJson);if(update.ExecuteNonQuery()!=1){tx.Rollback();return null;}}
-   using(var save=new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,10002,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body",c,tx)){save.Parameters.AddWithValue("a",expected.AccountId);save.Parameters.AddWithValue("b",AccountCargoBody(cargoBody,after));save.ExecuteNonQuery();}if(ceraCost>0)SetAccountCeraInTransaction(c,tx,next.AccountId,ceraBefore-(int)ceraCost);tx.Commit();return next;
+   using(var save=new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,10002,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body",c,tx)){save.Parameters.AddWithValue("a",expected.AccountId);save.Parameters.AddWithValue("b",AccountCargoBody(cargoBody,after));save.ExecuteNonQuery();}if(ceraCost>0)DebitInTransaction(c,tx,next.AccountId,checked((int)ceraCost));tx.Commit();return next;
   }catch(Exception e){_log.Write("DIAG account-cargo creation rejected: "+e.Message);return null;}
  }
 }

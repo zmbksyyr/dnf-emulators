@@ -34,6 +34,19 @@ public static partial class Packets {
   AddCast(76114,414,(10700,80,false),(2000,91,false),(10701,70,false),(27001,58,false));
   AddCast(70300,441,(806,60,true),(5009,60,false));
   AddCast(91519,455,(41102,60,true));
+  // Storm Pass 3322: cinematic 539 waits for one of the two 20607 APCs
+  // to remain. Placement 0 is hostile, 1 is friendly. 480 is a dummy boss.
+  if(map.TryGetValue(92139,out var bwanga)) {
+   map[92139]=bwanga with {
+    Monsters=bwanga.Monsters.Append(new long[]{481,20607,46,5,0,255})
+        .Append(new long[]{482,20607,46,5,0,255}).ToArray(),
+    Enemies=new[]{475,476,477,481},
+    Teams=new(){{475,100},{476,100},{477,100},{480,100},{481,100}}
+   };
+  }
+  // Hamelin 3344_76329.map explicitly assigns team 100 to the boss and seven rats.
+  if(map.TryGetValue(76329,out var hamelin))
+   map[76329]=hamelin with { Teams=hamelin.Enemies.ToDictionary(actor=>actor,_=>100u) };
   // Grozny, quest 3347: two allies and a cinematic dummy, no combat gate.
   map.TryAdd(76330,new ExtendedRoom(76330,0,0,Array.Empty<long[]>(),Array.Empty<int>()));
   map.TryAdd(76331,new ExtendedRoom(76331,1,0,new long[][]{

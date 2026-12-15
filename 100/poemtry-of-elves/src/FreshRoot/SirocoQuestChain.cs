@@ -16,6 +16,13 @@ public static class SirocoQuestChain {
   var layouts=main.Concat(extra.Where(l=>!known.Contains(l.Quest))).ToList();
   if(!layouts.Any(l=>l.Quest==3347))
    layouts.Add(new Layout(3347,61,76330,76331,0,new[]{new Room(76330,0,0,false),new Room(76331,1,0,false)},5));
+  // Hamelin maze 4 specifies boss 76329 over the ordinary map at (3,0).
+  // Movement resolves the first matching coordinate, so remove the shadowing room.
+  int hamelin=layouts.FindIndex(l=>l.Quest==3344 && l.Dungeon==51 && l.Target==76329);
+  if(hamelin>=0){
+   var layout=layouts[hamelin];
+   layouts[hamelin]=layout with { Boss=76329, Rooms=layout.Rooms.Where(r=>r.Id!=76327).ToArray() };
+  }
   return layouts.ToArray();
  });
  public static bool Handles(uint quest)=>ExileRange(quest)!=null||EpicQuests.IsNpcRange(quest)||quest is 12302 or 12312 or 12314||Layouts.Value.Any(l=>l.Quest==quest);

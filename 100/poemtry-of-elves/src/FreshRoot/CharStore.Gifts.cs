@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using System.IO;
 using System.Text.Json;
@@ -40,19 +41,23 @@ public sealed partial class CharStore
             || !PetInventory.Read(candidate).OrderBy(i=>i.Slot).SequenceEqual(plan.Pets.OrderBy(i=>i.Slot)))return null;
         return plan.Rewards.Any(r=>r.Kind=="premium")?CommitPremiumGift(expected,state,plan.Rewards):CommitCharacterState(expected,state);
     }
-    private CharRow CommitCharacterState(CharRow expected,string state)
+    private CharRow CommitCharacterState(CharRow expected,string state,int ceraCost=0,int? level=null)
     {
-        var updated=expected with {StateJson=state};
+        var updated=expected with {StateJson=state,Level=level??expected.Level};
         if(PostgresUp)
         {
             try
             {
                 using var connection=new NpgsqlConnection(_cfg.ConnectionString);
                 ((DbConnection)(object)connection).Open();
+                using var tx=ceraCost>0 ? connection.BeginTransaction() : null;
                 using var command=new NpgsqlCommand("UPDATE characters SET state_json=@next, revision=revision+1 WHERE id=@id AND account_id=@account AND state_json=@previous",connection);
                 command.Parameters.AddWithValue("next",state);command.Parameters.AddWithValue("previous",expected.StateJson);
                 command.Parameters.AddWithValue("id",expected.Id);command.Parameters.AddWithValue("account",expected.AccountId);
-                return ((DbCommand)(object)command).ExecuteNonQuery()==1?updated:null;
+                command.Transaction=tx;
+                if(command.ExecuteNonQuery()!=1)return null;
+                if(tx!=null){DebitInTransaction(connection,tx,expected.AccountId,ceraCost);tx.Commit();}
+                return updated;
             }
             catch(Exception ex)
             {
@@ -64,6 +69,9 @@ public sealed partial class CharStore
         {
             int index=_file.Characters.FindIndex(c=>c.Id==expected.Id && c.AccountId==expected.AccountId && c.StateJson==expected.StateJson);
             if(index<0)return null;
+            int wallet = _file.AccountCera.GetValueOrDefault(expected.AccountId);
+            if(ceraCost<0 || wallet<ceraCost)return null;
+            if(ceraCost>0)_file.AccountCera[expected.AccountId]=wallet-ceraCost;
             _file.Characters[index]=updated;
             string temporary=_filePath+".gift-"+Guid.NewGuid().ToString("N")+".tmp";
             try
@@ -78,6 +86,7 @@ public sealed partial class CharStore
             catch(Exception ex)
             {
                 _file.Characters[index]=expected;
+                if(ceraCost>0)_file.AccountCera[expected.AccountId]=wallet;
                 try { if(File.Exists(temporary))File.Delete(temporary); } catch(IOException) {} catch(UnauthorizedAccessException) {}
                 _log.Write("DIAG gift persistence failed; source and rewards rolled back: "+ex.Message);
                 return null;

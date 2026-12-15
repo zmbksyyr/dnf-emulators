@@ -1348,9 +1348,15 @@ void BuildItemIndex(string pvfPath)
                 if (File.Exists(candidate)) profilePath = candidate;
             }
         }
-        if (!File.Exists(skPath)) throw new FileNotFoundException("PVF 旁边找不到 sk.dat。", skPath);
         if (string.IsNullOrWhiteSpace(profilePath) || !File.Exists(profilePath))
-            throw new FileNotFoundException("找不到 Client100Profile.json（应在服务器 Data 目录下），PVF 打不开。", profilePath);
+        {
+            LocalPvfIndex.Build(pvfPath, (done,total) => {
+                lock(indexLock){indexProcessed=done; indexTotal=total;}
+            });
+            lock(indexLock){cachedItems=null; cachedQuests=null;}
+            return;
+        }
+        if (!File.Exists(skPath)) throw new FileNotFoundException("PVF 旁边找不到 sk.dat。", skPath);
         string rsaPem;
         string masterKey;
         using (var doc = JsonDocument.Parse(File.ReadAllText(profilePath)))
@@ -1452,7 +1458,7 @@ void BuildItemIndex(string pvfPath)
                 name = (name ?? "").Trim().Trim('`');
                 name = ResolveStringRef(name);
                 if (string.IsNullOrWhiteSpace(name)) { skipped++; continue; }
-                items.Add(new ItemEntry { Id = e.Id, Name = name, Kind = e.Kind });
+                items.Add(new ItemEntry { Id = e.Id, Name = name, Kind = e.Kind == "stackable" ? LocalPvfIndex.Kind(content) : e.Kind });
                 lock (indexLock) { indexProcessed++; }
             }
             items = items.OrderBy(it => it.Id).ToList();
@@ -1935,7 +1941,7 @@ async Task<string> CallPipeAsync(string dbPath, string operation, string payload
     return Encoding.UTF8.GetString(respBody);
 }
 
-async Task<int> FindAccountIdAsync(string dbPath, string cidText)
+async Task<string> FindAccountIdAsync(string dbPath, int characterId)
 {
     string raw = await CallPipeAsync(dbPath, "characters", "{}");
     using var doc = JsonDocument.Parse(raw);
@@ -1944,10 +1950,18 @@ async Task<int> FindAccountIdAsync(string dbPath, string cidText)
     var result = doc.RootElement.TryGetProperty("data", out var d) ? d : doc.RootElement.GetProperty("result");
     foreach (var ch in result.EnumerateArray())
     {
-        if (ch.TryGetProperty("characterId", out var id) && id.GetInt32().ToString() == cidText)
-            return ch.GetProperty("accountId").GetInt32();
+        if (!ch.TryGetProperty("characterId", out var id) || id.GetInt32() != characterId) continue;
+        var account = ch.GetProperty("accountId");
+        string? value = account.ValueKind switch
+        {
+            JsonValueKind.String => account.GetString(),
+            JsonValueKind.Number when account.TryGetInt32(out var number) => number.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            _ => null
+        };
+        if (string.IsNullOrWhiteSpace(value)) throw new InvalidDataException("角色所属账号无效，无法发放物品。");
+        return value;
     }
-    throw new InvalidOperationException($"角色列表里找不到 cid={cidText}，先在“角色”页确认编号。");
+    throw new InvalidOperationException($"角色列表里找不到 cid={characterId}，先在“角色”页确认编号。");
 }
 
 async Task<string> CallMailAsync(string dbPath, string payloadJson)
@@ -1985,10 +1999,12 @@ async Task<string> CallMailAsync(string dbPath, string payloadJson)
                 throw new ArgumentException("增幅属性只能是 Strength / Intelligence / Vitality / Spirit。");
         }
     }
-    int accountId = await FindAccountIdAsync(dbPath, characterId.ToString());
-    string grant = $"{{\"requestId\":\"{Guid.NewGuid()}\",\"characterId\":{characterId},\"accountId\":{accountId}," +
-        $"\"itemId\":{itemId},\"count\":{count},\"gold\":0,\"text\":\"GM发放\",\"mode\":\"{mode}\"," +
-        $"\"level\":{enhance},\"attribute\":\"{attribute}\",\"reason\":\"GM tool item grant\"}}";
+    string accountId = await FindAccountIdAsync(dbPath, characterId);
+    string grant = JsonSerializer.Serialize(new
+    {
+        requestId = Guid.NewGuid(), characterId, accountId, itemId, count, gold = 0,
+        text = "GM发放", mode, level = enhance, attribute, reason = "GM tool item grant"
+    });
     return await CallPipeAsync(dbPath, "mail", grant);
 }
 

@@ -11004,7 +11004,7 @@ public static partial class Packets
 	public static ulong ClientExperience(int level, ulong storedExperience)
 		=> level >= 100 ? 5317313722UL : storedExperience;
 
-	public static byte[] ExpBody(byte level, ulong totalExp, ushort sp)
+	public static byte[] ExpBody(byte level, ulong totalExp, ushort sp, ushort tp)
 	{
 		List<byte> list = new List<byte>();
 		PutU8(list, level);
@@ -11012,8 +11012,8 @@ public static partial class Packets
 		Wire.PutU32(list, 0u);
 		Wire.PutU16(list, sp);
 		Wire.PutU16(list, sp);
-		Wire.PutU16(list, 0);
-		Wire.PutU16(list, 0);
+		Wire.PutU16(list, tp);
+		Wire.PutU16(list, tp);
 		PutZ(list, 13);
 		Wire.PutU32(list, 0u);
 		PutZ(list, 21);

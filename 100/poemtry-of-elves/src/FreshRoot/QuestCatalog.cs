@@ -109,6 +109,18 @@ public static class QuestCatalog
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<CharRow,IReadOnlyList<uint>> Offers = new();
     public static IReadOnlyList<uint> Available(CharRow row) => Offers.GetValue(row, BuildOffers);
 
+    // Old circus, infected area upgrades and PvP resets. Preserve accepted progress.
+    private static bool RetiredOffer(uint id) => id is
+        >= 8505 and <= 8512 or >= 20670 and <= 20672 or >= 20698 and <= 20701;
+
+    internal static List<uint> UtilityCompletable(CharRow row)
+    {
+        var offers = Available(row).ToHashSet();
+        return Quests.Value.Where(q => offers.Contains(q.Id) && !RetiredOffer(q.Id) &&
+            q.Grade is "`[epic]`" or "`[achievement]`" or "`[episode]`" or "`[mission]`" or "`[sub]`")
+            .Select(q => q.Id).Distinct().ToList();
+    }
+
     private static IReadOnlyList<uint> BuildOffers(CharRow row)
     {
         int grow = CharStore.GetGrowType(row);
@@ -116,7 +128,11 @@ public static class QuestCatalog
         var complete=EffectiveCompleted(row).ToHashSet();var accepted=CharStore.GetAcceptedQuests(row).ToHashSet();
         // DIAG blade-song-quests: 限制中的活动角色可接列表只剩 etc [acceptable quest list]；
         // 非活动角色看不到专属任务。活动结束的转换在角色列表阶段已落标记，这里不用再判结束。
-        return Array.AsReadOnly(Quests.Value.Where(q=>!complete.Contains(q.Id)&&!EpicQuests.IsSubOfCompletedParent(q.Id,complete)&&BladeSongRestrictions.CanAcceptQuest(blade,row.Level,q.Id)&&FactionQuests.Visible(row,q.Id)&&CharacterEligible(row,q,grow)&&(accepted.Contains(q.Id)||
+        // etc/pvpquestlist.etc lists 2670-2674. Do not offer the retired
+        // Lv45 PvP reset group, but keep existing accepted quests visible.
+        return Array.AsReadOnly(Quests.Value.Where(q=>
+            (!RetiredOffer(q.Id) || accepted.Contains(q.Id))
+            && !complete.Contains(q.Id)&&!EpicQuests.IsSubOfCompletedParent(q.Id,complete)&&BladeSongRestrictions.CanAcceptQuest(blade,row.Level,q.Id)&&FactionQuests.Visible(row,q.Id)&&CharacterEligible(row,q,grow)&&(accepted.Contains(q.Id)||
             row.Level>=q.Min&&row.Level<=q.Max&&q.Grade!="`[invisible]`"&&q.Grade!="`[system]`"
             &&(q.Id==8935?true:q.Id==12312?complete.Contains(12311u)||complete.Contains(12323u):q.Id==12392?complete.Contains(12391u)||complete.Contains(12401u):q.Id==12418?complete.Contains(12417u)||complete.Contains(12427u):q.Id==12420?complete.Contains(12419u)||complete.Contains(12428u):q.Previous.All(complete.Contains))&&!q.Excluded.Any(complete.Contains)))
             .Select(q=>q.Id).Distinct().Order().ToArray());
@@ -126,6 +142,7 @@ public static class QuestCatalog
     {
         var active = CharStore.GetAcceptedQuests(row);
         if (active.Contains(id)) return true;
+        if (RetiredOffer(id)) return false;
         uint parent = EpicQuests.ParentOf(id);
         if (parent != 0 && Quests.Value.Any(q=>q.Id==parent && q.Grade=="`[epic]`"))
             return active.Contains(parent);

@@ -71,7 +71,7 @@ public static class EpicQuests
     public static int[]? Range(uint quest) => RangeMap.Value.GetValueOrDefault(quest);
     public static bool IsNpcRange(uint quest) => NpcRangeSet.Value.Contains(quest);
     // Meia dialogue must set the same NPC flag that FinishQuestNpc checks.
-    public static bool IsSimpleTrigger(uint quest) => quest is not (3609 or 3610) && SimpleSet.Value.Contains(quest);
+    public static bool IsSimpleTrigger(uint quest) => SimpleSet.Value.Contains(quest) && !NpcQuests.Handles(quest);
     public static bool IsHunt(uint quest) => HuntMap.Value.ContainsKey(quest);
     public static HuntDef? GetHunt(uint quest) => HuntMap.Value.GetValueOrDefault(quest);
     public static bool IsQuestClear(uint quest) => QuestClearMap.Value.ContainsKey(quest);

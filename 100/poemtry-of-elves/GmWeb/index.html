@@ -187,12 +187,12 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
       <div class="nav-item"><button data-tab="item">发放物品<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M2 5.2 8 2.5l6 2.7v5.6L8 13.5 2 10.8z"/><path d="M2 5.2 8 7.8l6-2.6M8 7.8v5.7"/></svg></button><button class="nav-caret" id="gmCaretItem" aria-expanded="false" title="展开分类" onclick="toggleNavSub('gmSubItem', this)">▾</button></div>
       <div class="nav-sub" id="gmSubItem" hidden>
         <button id="gmItemCat-all" data-kind="" onclick="setItemCat('', '全部', this)">全部</button>
-        <button id="gmItemCat-material" disabled title="堆叠类（材料/消耗品）在索引里只有 kind=stackable，未分子类型，分不开；要分开需后端索引存堆叠子类型。">材料<span class="nav-sub-note">索引未覆盖</span></button>
+        <button id="gmItemCat-material" data-kind="material" onclick="setItemCat('material', '材料', this)">材料</button>
         <button id="gmItemCat-equipment" data-kind="equipment" onclick="setItemCat('equipment', '装备', this)">装备</button>
-        <button id="gmItemCat-questitem" disabled title="纯任务物品没有物品文件，不在物品索引里；要覆盖需按 quest.lst 扫 .qst 提取（后端二期）。">任务物品<span class="nav-sub-note">索引未覆盖</span></button>
+        <button id="gmItemCat-questitem" data-kind="questitem" onclick="setItemCat('questitem', '任务物品', this)">任务物品</button>
         <button id="gmItemCat-creature" data-kind="creature" onclick="setItemCat('creature', '宠物', this)">宠物</button>
         <button id="gmItemCat-skin" data-kind="skin" onclick="setItemCat('skin', '皮肤', this)">皮肤</button>
-        <button id="gmItemCat-consumable" disabled title="堆叠类（材料/消耗品）在索引里只有 kind=stackable，未分子类型，分不开；要分开需后端索引存堆叠子类型。">消耗品<span class="nav-sub-note">索引未覆盖</span></button>
+        <button id="gmItemCat-consumable" data-kind="consumable" onclick="setItemCat('consumable', '消耗品', this)">消耗品</button>
       </div>
       <div class="nav-group">玩法</div>
       <div class="nav-item"><button data-tab="quest">任务<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="2.5" width="10" height="11.5" rx="1.2"/><path d="M6 2.5h4v2H6zM5.5 7.5l1.5 1.5 3-3.5"/></svg></button><span class="tag">v3</span><button class="nav-caret" id="gmCaretQuest" aria-expanded="false" title="展开分类" onclick="toggleNavSub('gmSubQuest', this)">▾</button></div>
@@ -214,7 +214,7 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
   <main>
     <details class="note">
       <summary>
-        <span class="note-lead">✓ GM 功能已内置在 FreshRoot 里：状态、角色、疲劳、金币、点券、等级、任务页都能直接用，不用装补丁。邮箱、发放物品是第二期，暂不支持。</span>
+        <span class="note-lead">✓ GM 功能已内置在 FreshRoot 里：状态、角色、疲劳、金币、点券、等级、任务页都能直接用，不用装补丁。发放的物品请到游戏邮箱领取。</span>
         <span class="tog-open">展开安装步骤 ⌄</span>
         <span class="tog-close">收起安装步骤 ⌃</span>
       </summary>
@@ -342,16 +342,16 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
     <div>
       <div class="crumb">物品与经济</div>
       <h2>发放物品（进游戏邮箱领取）</h2>
-      <p class="page-desc">发放走游戏内邮箱，在线也能发，进游戏打开邮箱领取。不知道编号就用名字搜：第一次先点“导出字符串表”，再点“生成物品+任务索引”，它用服务器 Data 目录下的秘钥配置打开 PVF，把装备、材料、宠物、皮肤的名字都读出来存成本地索引（要几分钟，生成一次以后就不用再生成）。秘钥本身不会显示、不会发到网页上。</p>
+      <p class="page-desc">按名称或编号搜索物品，选用后填写数量，发放到角色邮箱。首次使用或更新客户端后，点击“生成物品+任务索引”即可。</p>
     </div>
   </div>
   <div class="card">
     <label>按名字或编号搜索物品</label>
-    <input id="itemSearch" placeholder="名字或编号，也可输 itemId=3051（例如 无色小晶块）">
+    <input id="itemSearch" placeholder="输入物品名或编号，例如下级元素结晶或 3166">
     <div id="gmItemCatHint" class="cat-hint">当前分类：全部 — 直接列出索引里的全部物品，每页 50 条；也可以在上面输入名字或编号再点搜索。</div>
     <div class="btn-row"><button class="go secondary" onclick="searchItems()">搜索</button>
     <button class="go secondary" onclick="buildIndex()">生成物品+任务索引</button>
-    <button class="go secondary" onclick="dumpStrings()">导出字符串表</button></div>
+    </div>
     <pre id="indexOut"></pre>
     <div id="itemResults"></div>
     <label>角色编号 cid</label><input id="itemCid" inputmode="numeric">
@@ -490,7 +490,7 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
       <aside class="rail">
         <div class="card">
           <div class="card-title"><span class="card-icon"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M5.5 4h8M5.5 8h8M5.5 12h8"/><circle cx="2.5" cy="4" r="1" fill="currentColor" stroke="none"/><circle cx="2.5" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="2.5" cy="12" r="1" fill="currentColor" stroke="none"/></svg></span><h3>功能对照</h3></div>
-          <p class="card-sub">GM 功能都在 FreshRoot 里内置了，不用装补丁；邮箱、发放物品是第二期。</p>
+          <p class="card-sub">GM 功能都在 FreshRoot 里内置了，不用装补丁；发放的物品请到游戏邮箱领取。</p>
           <table class="patch-table">
             <tr><td>数据源</td><td class="st-ok">不需要补丁</td></tr>
             <tr><td>状态</td><td class="st-ok">不需要补丁</td></tr>
@@ -803,6 +803,9 @@ async function pollIndex(){
     if (data.building) {
       el.textContent = '正在生成索引：' + data.processed + ' / ' + data.total + '，请稍后再点一次查看。';
       setTimeout(pollIndex, 5000);
+    } else if (data.error && data.exists && data.count > 0) {
+      el.textContent = '现有索引可用，共 ' + data.count + ' 个物品，可以直接搜索。上次重建失败，' + data.error;
+      if (data.error.includes('Client100Profile.json')) el.textContent += ' 如需重新生成，请先重启 GMWeb。';
     } else if (data.error) {
       el.textContent = '生成失败：' + data.error;
     } else if (data.exists) {
@@ -842,7 +845,7 @@ async function searchItems(page){
     var countLine = '共 ' + gmItemTotal + ' 条（' + scope + '），第 ' + (gmItemPage + 1) + ' 页 / 共 ' + pageCount + ' 页，每页 ' + gmItemPageSize + ' 条：';
     var t = '<p>' + countLine + '</p><table><tr><th>编号</th><th>名字</th><th>种类</th><th></th></tr>';
     data.items.forEach(function(it){
-      t += '<tr><td>' + it.id + '</td><td>' + esc(it.name) + '</td><td>' + esc(it.kind) + '</td>' +
+      t += '<tr><td>' + it.id + '</td><td>' + esc(it.name) + '</td><td>' + esc(itemKindLabel(it.kind)) + '</td>' +
         '<td><button onclick="document.getElementById(\'itemId\').value=' + it.id + ';window.scrollTo(0,0);">选用</button></td></tr>';
     });
     t += '</table>';
@@ -978,6 +981,9 @@ function itemKindLabel(k){
   if (k === 'equipment') return '装备';
   if (k === 'creature') return '宠物';
   if (k === 'skin') return '皮肤';
+  if (k === 'material') return '材料';
+  if (k === 'consumable') return '消耗品';
+  if (k === 'questitem') return '任务物品';
   if (k === 'stackable') return '堆叠类';
   return k || '全部';
 }

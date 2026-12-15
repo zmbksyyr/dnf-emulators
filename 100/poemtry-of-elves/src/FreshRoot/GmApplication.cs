@@ -292,7 +292,7 @@ public sealed class GmApplication
 		{
 			throw new InvalidDataException("点券结果会超出整数上限。");
 		}
-		int cera2 = _store.GetCera(_store.SetCera(charRow.AccountId, charRow.Id, (int)num) ?? throw new InvalidDataException("点券修改没有生效，什么都没改。"));
+		int cera2 = _store.GetCera(_store.SetCera(charRow.AccountId, charRow.Id, (int)num, cera) ?? throw new InvalidDataException("点券修改没有生效，什么都没改。"));
 		if (cera2 != (int)num)
 		{
 			throw new InvalidDataException("点券修改没有生效，什么都没改。");

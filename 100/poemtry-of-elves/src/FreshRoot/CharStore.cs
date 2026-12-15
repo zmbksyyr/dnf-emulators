@@ -101,11 +101,11 @@ public sealed partial class CharStore
 		{
 			try
 			{
-				_file = JsonSerializer.Deserialize<FileDb>(File.ReadAllText(_filePath)) ?? new FileDb();
+				_file = JsonSerializer.Deserialize<FileDb>(File.ReadAllText(_filePath)) ?? throw new InvalidDataException("Empty character store");
 			}
-			catch
+			catch (Exception ex)
 			{
-				_file = new FileDb();
+				throw new InvalidDataException("读取存档失败，已停止启动，避免覆盖原存档。", ex);
 			}
 		}
 		PostgresUp = ProbePostgres();
@@ -1144,212 +1144,6 @@ public sealed partial class CharStore
 		return MutateState(accountId, charId, (string st) => WithGold(st, Math.Max(0, gold)));
 	}
 
-	// 点券是账号级资产，和 110 一致（110 存在 local_entry_accounts.cera）。
-	// 本仓库存在 accounts.cera 一列，角色不再持有副本，
-	// 因此不存在"切角色余额不一致 / 换个角色还能再花一遍"的问题。
-	private readonly Dictionary<string, int> _ceraCache = new Dictionary<string, int>();
-
-	private static int CeraFromState(string stateJson)
-	{
-		try
-		{
-			using JsonDocument jsonDocument = JsonDocument.Parse(stateJson);
-			JsonElement value;
-			return (jsonDocument.RootElement.TryGetProperty("cera", out value) && value.ValueKind == JsonValueKind.Number) ? Math.Max(0, value.GetInt32()) : 0;
-		}
-		catch
-		{
-			return 0;
-		}
-	}
-
-	private static string WithCera(string stateJson, int cera)
-	{
-		try
-		{
-			JsonObject obj = JsonNode.Parse(stateJson)?.AsObject() ?? new JsonObject();
-			obj["cera"] = cera;
-			return obj.ToJsonString();
-		}
-		catch
-		{
-			return stateJson;
-		}
-	}
-
-	public int GetAccountCera(string accountId)
-	{
-		if (string.IsNullOrEmpty(accountId))
-		{
-			return 0;
-		}
-		lock (_gate)
-		{
-			if (_ceraCache.TryGetValue(accountId, out int value))
-			{
-				return value;
-			}
-		}
-		int num = LoadAccountCera(accountId);
-		lock (_gate)
-		{
-			_ceraCache[accountId] = num;
-		}
-		return num;
-	}
-
-	// 角色只是入口：点券一律按它所属的账号取。
-	public int GetCera(CharRow row)
-	{
-		return (row == null) ? 0 : GetAccountCera(row.AccountId);
-	}
-
-	private int LoadAccountCera(string accountId)
-	{
-		if (PostgresUp)
-		{
-			try
-			{
-				using NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				((DbConnection)(object)val).Open();
-				using NpgsqlCommand val2 = new NpgsqlCommand("SELECT cera FROM accounts WHERE id=@a", val);
-				val2.Parameters.AddWithValue("a", (object)accountId);
-				object obj = ((DbCommand)(object)val2).ExecuteScalar();
-				return (obj == null || obj == DBNull.Value) ? 0 : Math.Max(0, Convert.ToInt32(obj));
-			}
-			catch (Exception ex)
-			{
-				_log.Write("DIAG account-cera load failed: " + ex.Message);
-				return 0;
-			}
-		}
-		lock (_gate)
-		{
-			int value;
-			return _file.AccountCera.TryGetValue(accountId, out value) ? value : 0;
-		}
-	}
-
-	// 点券的唯一真相：直接落账号。所有消耗/发放都必须走这里。
-	public void SetAccountCera(string accountId, int cera)
-	{
-		int value = Math.Max(0, cera);
-		lock (_gate)
-		{
-			_ceraCache[accountId] = value;
-		}
-		if (PostgresUp)
-		{
-			try
-			{
-				using NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				((DbConnection)(object)val).Open();
-				using NpgsqlCommand val2 = new NpgsqlCommand("UPDATE accounts SET cera=@v WHERE id=@a", val);
-				val2.Parameters.AddWithValue("v", (object)value);
-				val2.Parameters.AddWithValue("a", (object)accountId);
-				((DbCommand)(object)val2).ExecuteNonQuery();
-				return;
-			}
-			catch (Exception ex)
-			{
-				_log.Write("DIAG account-cera save failed: " + ex.Message);
-				return;
-			}
-		}
-		lock (_gate)
-		{
-			_file.AccountCera[accountId] = value;
-			SaveFile();
-		}
-	}
-
-	// 事务内扣点券：和发道具写在同一个事务里，避免"东西给了、点券没扣"。
-	private void SetAccountCeraInTransaction(NpgsqlConnection c, DbTransaction tx, string accountId, int cera)
-	{
-		int value = Math.Max(0, cera);
-		using NpgsqlCommand val = new NpgsqlCommand("UPDATE accounts SET cera=@v WHERE id=@a", c);
-		((DbCommand)(object)val).Transaction = tx;
-		val.Parameters.AddWithValue("v", (object)value);
-		val.Parameters.AddWithValue("a", (object)accountId);
-		((DbCommand)(object)val).ExecuteNonQuery();
-		lock (_gate)
-		{
-			_ceraCache[accountId] = value;
-		}
-	}
-
-	// 兼容旧调用点：charId 只用来回填角色行，点券本身写在账号上。
-	public CharRow? SetCera(string accountId, int charId, int cera)
-	{
-		SetAccountCera(accountId, cera);
-		return FindCharacter(charId) ?? ListCharacters(accountId).FirstOrDefault((CharRow c) => c.Id == charId);
-	}
-
-	// 启动迁移：把角色 state_json 里的旧 cera 搬到 accounts.cera，再把角色副本清零。
-	// 幂等——副本清零之后，下次启动就没有可迁的数据了。
-	public int AlignAccountCera()
-	{
-		if (PostgresUp)
-		{
-			try
-			{
-				using NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				((DbConnection)(object)val).Open();
-				using (NpgsqlCommand val2 = new NpgsqlCommand("ALTER TABLE accounts ADD COLUMN IF NOT EXISTS cera BIGINT NOT NULL DEFAULT 0", val))
-				{
-					((DbCommand)(object)val2).ExecuteNonQuery();
-				}
-				using NpgsqlCommand val3 = new NpgsqlCommand("UPDATE accounts a SET cera=t.mx FROM (SELECT account_id,MAX(COALESCE(NULLIF(state_json::jsonb->>'cera','')::bigint,0)) AS mx FROM characters GROUP BY account_id) t WHERE a.id=t.account_id AND a.cera=0 AND t.mx>0", val);
-				int num = ((DbCommand)(object)val3).ExecuteNonQuery();
-				using NpgsqlCommand val4 = new NpgsqlCommand("UPDATE characters SET state_json=jsonb_set(state_json::jsonb,'{cera}','0'::jsonb)::text WHERE COALESCE(NULLIF(state_json::jsonb->>'cera','')::bigint,0)<>0", val);
-				((DbCommand)(object)val4).ExecuteNonQuery();
-				if (num > 0)
-				{
-					_log.Write($"DIAG cera-migrated-to-account accounts={num}");
-				}
-				return num;
-			}
-			catch (Exception ex)
-			{
-				_log.Write("DIAG cera migrate failed: " + ex.Message);
-				return 0;
-			}
-		}
-		lock (_gate)
-		{
-			int num2 = 0;
-			bool flag = false;
-			foreach (var item in _file.Characters.GroupBy((CharRow r) => r.AccountId).ToArray())
-			{
-				int max = item.Max((CharRow r) => CeraFromState(r.StateJson));
-				if (max > 0 && (!_file.AccountCera.TryGetValue(item.Key, out int value) || value == 0))
-				{
-					_file.AccountCera[item.Key] = max;
-					num2++;
-					flag = true;
-				}
-				for (int i = 0; i < _file.Characters.Count; i++)
-				{
-					CharRow charRow = _file.Characters[i];
-					if (charRow.AccountId == item.Key && CeraFromState(charRow.StateJson) != 0)
-					{
-						_file.Characters[i] = charRow with
-						{
-							StateJson = WithCera(charRow.StateJson, 0)
-						};
-						flag = true;
-					}
-				}
-			}
-			if (flag)
-			{
-				SaveFile();
-				_log.Write($"DIAG cera-migrated-to-account file accounts={num2}");
-			}
-			return num2;
-		}
-	}
-
 	public static List<(int Slot, long ItemId, long Count)> GetInventory(CharRow row)
 	{
 		try
@@ -1966,10 +1760,35 @@ public sealed partial class CharStore
 		return (itemId == 100400000) || (itemId >= 100400002 && itemId <= 100400611) || (itemId >= 100400617 && itemId <= 100401470);
 	}
     private static readonly HashSet<long> AdditionalGiftEmblems = new(){2500020,2500023,2500026,2500029,2500030,2510022,2510025,2510028,2510031,2510034,2520022,2520025,2520028,2520031,2520034,2530022,2530025,2530028,2530031,2530034,490706381,490706382,490706383};
+	private const long OldMapId = 10164759;
+
+	public CharRow RepairOldMapSlot(CharRow row)
+	{
+		if (!row.StateJson.Contains("10164759", StringComparison.Ordinal)) return row;
+		var state = JsonNode.Parse(row.StateJson)!.AsObject();
+		if (state["inventory"] is not JsonArray inventory) return row;
+		var used = GetInventory(row).Select(i => i.Slot).ToHashSet();
+		var range = CategoryRange(OldMapId);
+		int end = Math.Min(range.End, range.Start + 23 + GetExpansionExtraSlots(row));
+		bool changed = false;
+		foreach (var entry in inventory.OfType<JsonArray>())
+		{
+			if (entry.Count < 3 || entry[1]?.GetValue<long>() != OldMapId) continue;
+			int source = entry[0]!.GetValue<int>();
+			if (source is not (>= 3 and <= 8 or >= 65 and <= 120)) continue;
+			int target = FirstFreeSlot(used, range.Start, end);
+			if (target < 0) break; // Keep the original stack and retry on next login.
+			entry[0] = target;
+			used.Add(target);
+			changed = true;
+		}
+		return changed ? CommitCharacterState(row, state.ToJsonString()) ?? row : row;
+	}
+
 	public static (int Start, int End) CategoryRange(long itemId)
 	{
 		// 小晶块 3033-3037 固定槽 363-367（2026-12-02 用户定 Route A：留在小晶块仓库，	// 不进材料栏），保留原有行为不动。
-		if (itemId is 490023247 or 490025698) return (Start: 121, End: 176);
+		if (itemId is 3166 or 3167 or 3229 or 3332 or 490023247 or 490025698) return (Start: 121, End: 176);
 		int fixedSlot = FixedCubeSlot(itemId);
 		if (fixedSlot >= 0)
 		{
@@ -1983,7 +1802,7 @@ public sealed partial class CharStore
 		{
 			return (Start: 121, End: 176);
 		}
-		if (MailQuestIds.Contains(itemId))
+		if (itemId == OldMapId || MailQuestIds.Contains(itemId))
 		{
 			return (Start: 177, End: 232);
 		}
@@ -2084,7 +1903,7 @@ public sealed partial class CharStore
 			// 所有真实消耗品均可使用快捷栏3-8，不预留虚拟物品槽。
 			(int Start, int End) tuple = CategoryRange(itemId);
 			bool isConsumable = tuple.Start == 65 && tuple.End == 120;
-			if (preferQuickbar || isConsumable)
+			if ((preferQuickbar && itemId != OldMapId) || isConsumable)
 			{
 				num2 = FirstFreeSlot(hashSet, 3, 8);
 				if (num2 >= 0)
@@ -3061,7 +2880,7 @@ public sealed partial class CharStore
 		{
 			return;
 		}
-		SetAccountCera(accountId, _cfg.NewAccountCera);
+		if (!SetAccountCera(accountId, _cfg.NewAccountCera, 0)) return;
 		_log.Write($"DIAG new-account-cera account={accountId} cera={_cfg.NewAccountCera}");
 	}
 
