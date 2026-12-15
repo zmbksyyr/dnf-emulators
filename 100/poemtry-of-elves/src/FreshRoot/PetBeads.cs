@@ -29,9 +29,15 @@ public sealed partial class GameServer {
  private async Task HandlePetBeadAsync(Stream stream,GameSession s,byte[] body){
   CharRow saved=null;var before=s.Selected;
   if(CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==10&&body[0]==0)
-   saved=_store.EnchantPet(before,BitConverter.ToUInt16(body,1),body[3],BitConverter.ToUInt16(body,4),BitConverter.ToUInt32(body,6));
+   saved=(body[3]==7||(body[3]==3&&BitConverter.ToUInt16(body,4)==26))?_store.EnchantPet(before,BitConverter.ToUInt16(body,1),body[3],BitConverter.ToUInt16(body,4),BitConverter.ToUInt32(body,6)):
+    _store.EnchantEquipment(before,BitConverter.ToUInt16(body,1),body[3],BitConverter.ToUInt16(body,4),BitConverter.ToUInt32(body,6));
   if(saved==null){await SendAsync(stream,s,1,272,Packets.Fail(20),"pet-bead-rejected272");return;}
-  ApplyTicketRow(s,saved);await SendCraftChangesAsync(stream,s,before);await SendPetsAsync(stream,s);
+  ApplyTicketRow(s,saved);await SendCraftChangesAsync(stream,s,before);if(body[3]==7||(body[3]==3&&BitConverter.ToUInt16(body,4)==26))await SendPetsAsync(stream,s);
+  else if(body[3]==3){
+   ushort actor=BitConverter.ToUInt16(body,4);int slot=CharStore.InternalSlotForActorSlot(actor);
+   var item=CharStore.GetEquipment(saved).Single(e=>e.EquipSlot==slot);
+   await SendAsync(stream,s,0,14,Packets.WornUpdate14(actor,slot,(int)item.ItemId,CharStore.GetUnsealed(saved),CharStore.GetDurability(saved)),"equipment-bead14");
+  }
   await SendAsync(stream,s,1,272,new byte[]{1,body[3],body[4],body[5]},"pet-bead-success272");
   await SendAsync(stream,s,0,2,TownUserInfo549For(s),"pet-bead-actor2");
  }

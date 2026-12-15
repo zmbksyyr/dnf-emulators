@@ -9,7 +9,9 @@ public sealed partial class GameServer {
   foreach(var m in RoomMonstersFor(s))if(m.Item1==actor){code=m.Item2;level=m.Item3;special=m.Item5;return true;}code=0;level=special=0;return false;
  }
  private bool RoomClearedFor(GameSession s){s.KilledByMap.TryGetValue(s.MapId,out var dead);return RoomMonstersFor(s).Where(m=>m.Item5!=1&&!Packets.IsExtendedFriend(s.MapId,m.Item1)).All(m=>dead?.Contains(m.Item1)==true);}
- private byte[] StartMapFor(GameSession s,uint map,HashSet<uint>? dead,byte wisdomType=0){if(s.SpecialRunKind==6)s.Oculus?.PrepareRoom(map);if(dead==null)s.KilledByMap.TryGetValue(map,out dead);(ushort,uint,byte,byte,byte,byte)[]? custom=s.MiangRun!=null&&s.MiangRun.RoomMonsters.TryGetValue(map,out var mm)?mm:s.SpecialRunKind==6&&s.Oculus!=null?s.Oculus.Monsters(map):null;var pkt=Packets.StartMap(map,523124044u,dead,wisdomType,custom);if(s.MiangRun!=null){var r=s.MiangRun.Template.Rooms.FirstOrDefault(rm=>(uint)rm.MapId==map);if(r!=null&&pkt.Length>=2){pkt[0]=(byte)r.X;pkt[1]=(byte)r.Y;}}return pkt;}
+ private byte[] StartMapFor(GameSession s,uint map,HashSet<uint>? dead,byte wisdomType=0){if(s.SpecialRunKind==6)s.Oculus?.PrepareRoom(map);if(dead==null)s.KilledByMap.TryGetValue(map,out dead);(ushort,uint,byte,byte,byte,byte)[]? custom=s.MiangRun!=null&&s.MiangRun.RoomMonsters.TryGetValue(map,out var mm)?mm:s.SpecialRunKind==6&&s.Oculus!=null?s.Oculus.Monsters(map):null;if(GuildDungeon.Find(s.DungeonId)!=null&&GuildDungeon.Catalog.Value.Rooms.ContainsKey(map))
+    custom=GuildDungeon.Placements(map,s.Selected.Level);
+  var pkt=Packets.StartMap(map,523124044u,dead,wisdomType,custom);if(s.MiangRun!=null){var r=s.MiangRun.Template.Rooms.FirstOrDefault(rm=>(uint)rm.MapId==map);if(r!=null&&pkt.Length>=2){pkt[0]=(byte)r.X;pkt[1]=(byte)r.Y;}}return pkt;}
  private async Task RecordOculusDeathAsync(GameSession s,uint actor){
   if(s.SpecialRunKind!=6||s.Oculus==null||!s.Oculus.RecordDeath(s.MapId,actor,DateTimeOffset.UtcNow))return;
   if(RoomClearedFor(s))s.Oculus.ClearedRooms.Add(s.MapId);

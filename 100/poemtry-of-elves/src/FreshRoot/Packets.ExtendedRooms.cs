@@ -60,6 +60,8 @@ public static partial class Packets {
   map.TryAdd(76331,new ExtendedRoom(76331,1,0,new long[][]{
    new long[]{402,75067,48,0,0,255},new long[]{403,75072,48,0,0,255},
    new long[]{404,75099,48,3,0,255}},Array.Empty<int>(),Teams:new(){{404,100}}));
+  using var sub=asm.GetManifestResourceStream("FreshRoot.story-sub-rooms.json")!;
+  foreach(var r in JsonSerializer.Deserialize<ExtendedRoom[]>(sub)!)map.TryAdd(r.Id,r);
   return map;
  });
  private static void LoadExtendedQuestRooms(){foreach(var r in ExtendedQuestRooms.Value.Values)StartMapRooms[r.Id]=(r.X,r.Y,r.Monsters.Select(m=>((ushort)m[0],(uint)m[1],(byte)m[2],(byte)m[3],(byte)m[4],(byte)m[5])).ToArray());}

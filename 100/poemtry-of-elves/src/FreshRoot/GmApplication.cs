@@ -26,7 +26,10 @@ public sealed class GmApplication
 	{
 		switch (operation)
 		{
-		case "events-status":
+		case "workshop":
+        case "guild":
+            return await _game.WorkshopAsync(operation,RequireCharacterId(payload),payload);
+        case "events-status":
             return _game.Activities.Read();
         case "events-update":
         {

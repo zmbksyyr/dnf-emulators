@@ -255,6 +255,10 @@ public sealed partial class GameServer {
   // Sirocco conquest / Exile / Black Crow: their dedicated op16 gates do the real checks
   // (party size/level/counts/unlock chain/fatigue); this validator only needs to not deny.
   if(SiroccoChallengeDungeons.IsChallengeDungeon(id)||ExileRun.IsExileDungeon(id)||BlackCrowRun.IsBlackCrowDungeon(id)||CosmoFiendWarRun.IsNormalSpaceMap(id))return true;
+  if(GuildDungeon.Find(id)!=null){
+   if(GuildEntryAllowed(s))return true;
+   await SendAsync(stream,s,1,16,Packets.Fail(20),"guild-dungeon-denied16");return false;
+  }
   var layout=SpecialDungeons.Find(id);
   if(layout==null)return true;
   byte kind=SpecialPartyKind(s);var members=_parties.Members(s.PartyId);

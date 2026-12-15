@@ -52,7 +52,7 @@ public static class EpicQuests
     public static bool IsSubOfCompletedParent(uint questId, HashSet<uint> completed) =>
         SubToParentMap.Value.TryGetValue(questId, out uint parent) && completed.Contains(parent);
 
-    public static List<(uint Parent, uint SubQuest, uint[] Siblings)> FindSubMapClears(uint mapId, uint chainQuest, uint chainBoss, IEnumerable<uint> accepted)
+    public static List<(uint Parent, uint SubQuest, uint[] Siblings)> FindSubMapClears(uint mapId, uint chainQuest, uint chainBoss, IEnumerable<uint> accepted, uint dungeonId = 0)
     {
         var result = new List<(uint, uint, uint[])>();
         var acceptedSet = accepted as HashSet<uint> ?? accepted.ToHashSet();
@@ -60,13 +60,19 @@ public static class EpicQuests
         foreach (var d in SubMapClearList.Value)
         {
             if (!acceptedSet.Contains(d.Parent) || !seenParents.Add(d.Parent)) continue;
-            if (d.MapId == mapId || (chainQuest == d.Parent && chainBoss != 0 && chainBoss == mapId))
+            // Compatibility for runs started on the old normal boss
+            // room 95047 instead of story room 70347. Only credit its active child.
+            bool chessClear = dungeonId == 160 && mapId == 95047 && (chainQuest == 0 || chainQuest == 3469)
+                && d.Parent == 3469 && d.SubQuest == 3476 && d.MapId == 70347 && acceptedSet.Contains(3476);
+            if (chessClear || d.MapId == mapId || ((chainQuest == d.Parent || chainQuest == d.SubQuest && acceptedSet.Contains(d.SubQuest)) && chainBoss != 0 && chainBoss == mapId))
                 result.Add((d.Parent, d.SubQuest, RequiredSubs(d.Parent)));
             else
                 seenParents.Remove(d.Parent);
         }
         return result;
     }
+
+    public static bool IsMapChild(uint id) => SubMapClearList.Value.Any(d=>d.SubQuest==id);
 
     public static int[]? Range(uint quest) => RangeMap.Value.GetValueOrDefault(quest);
     public static bool IsNpcRange(uint quest) => NpcRangeSet.Value.Contains(quest);

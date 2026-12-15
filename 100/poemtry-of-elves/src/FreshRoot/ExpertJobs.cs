@@ -43,17 +43,48 @@ public static class ExpertJobs
         state["expert_job_level"] = 1;
         state["expert_job_exp"] = 0;
         state["expert_job_durability"] = type is 1 or 3 ? 300 : 0;
+        state["expert_recipes"]=System.Text.Json.JsonSerializer.SerializeToNode(Professions.Learned(state));
         return state.ToJsonString();
     }
 
+    public const uint DisassemblyLesson = 10021;
+
+    public static int Type(CharRow row) => JsonNode.Parse(row.StateJson)?["expert_job_type"]?.GetValue<int>() ?? 0;
+
+    // Mode 0 reader 336ABD1 / 3367141 -> 3365B90: U8 profession + U32 experience.
+    // Fill the fixed templates before inserting name, aura and pet data.
+    public static void FillSummary(byte[] packet,CharRow row)
+    {
+        // Fixed scene records through pet, flag and value; a second empty
+        // length-prefixed string (3365EE6), U32, U16, U32 and three flags.
+        const int at=161 + 14*25 + 49 + 4 + 4 + 2 + 4 + 3;
+        if(packet.Length!=637 || BitConverter.ToInt32(packet,147)!=4 || packet[160]!=14)
+            throw new System.IO.InvalidDataException("Unexpected character summary");
+        var state=JsonNode.Parse(row.StateJson);
+        packet[at]=state?["expert_job_type"]?.GetValue<byte>()??0;
+        BitConverter.TryWriteBytes(packet.AsSpan(at+1),state?["expert_job_exp"]?.GetValue<uint>()??0);
+    }
+
+    // N205 (3089D70) carries give-up count, type and job-specific data.
     public static byte[] Info(CharRow row)
     {
-        var state = JsonNode.Parse(row.StateJson);
-        var data = new byte[10];
-        data[0] = state?["expert_job_type"]?.GetValue<byte>() ?? 0;
-        data[1] = 3;
-        BitConverter.TryWriteBytes(data.AsSpan(2), state?["expert_job_exp"]?.GetValue<uint>() ?? 0u);
-        BitConverter.TryWriteBytes(data.AsSpan(6), state?["expert_job_durability"]?.GetValue<uint>() ?? 0u);
-        return data;
+        var state=JsonNode.Parse(row.StateJson)!.AsObject();
+        byte job=state["expert_job_type"]?.GetValue<byte>()??0;
+        var data=new System.Collections.Generic.List<byte>{state["expert_giveups"]?.GetValue<byte>()??0,job};
+        if(job is 1 or 2 or 4)
+        {
+            var rules=Professions.Catalog.Value.Recipes;
+            var ids=Professions.Learned(state).Where(id=>rules.TryGetValue(id,out var r)&&r.Job==job)
+                .OrderBy(id=>id).Take(byte.MaxValue).ToArray();
+            data.Add((byte)ids.Length);
+            foreach(int id in ids)Wire.PutU32(data,(uint)id);
+            if(job==1)data.Add(0);
+        }
+        if(job is 1 or 3)
+        {
+            Wire.PutU32(data,state["expert_machine_level"]?.GetValue<uint>()??1);
+            Wire.PutU32(data,state["expert_job_durability"]?.GetValue<uint>()??0);
+        }
+        return data.ToArray();
     }
 }

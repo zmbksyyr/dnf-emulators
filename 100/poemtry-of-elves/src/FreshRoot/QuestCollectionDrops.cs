@@ -10,6 +10,7 @@ public static class QuestCollectionDrops {
   var entries=JsonSerializer.Deserialize<Definition[]>(file).ToDictionary(q=>q.Id);
   foreach(var (id,item,count) in ExpertJobs.Collections)
    entries[id]=new Definition(id,new[]{item,count},Array.Empty<int>(),Array.Empty<int[]>());
+  entries[3473]=new Definition(3473,new[]{(int)CharStore.DestructionFragment,3},Array.Empty<int>(),Array.Empty<int[]>());
   return entries;
  });
  public static bool Handles(uint quest)=>Catalog.Value.ContainsKey(quest);
@@ -54,7 +55,15 @@ public sealed partial class CharStore {
   var updates=new List<(int Slot,long Item,long Count)>();var q=QuestCollectionDrops.Get(quest);
   if(expected==null||q==null||!GetAcceptedQuests(expected).Contains(quest)||GetCompletedQuests(expected).Contains(quest)||!QuestCatalog.CharacterEligible(expected,quest)||QuestCollectionDrops.Remaining(expected,quest)!=0)return(null,updates);
   var inv=GetInventory(expected);
-  foreach(var need in QuestCollectionDrops.Required(q)) {
+  if(quest==3473) {
+   // Combine the three-item debit and four-item credit in the same state commit.
+   var current=QuestCollectionDrops.Held(expected,DestructionFragment);
+   var settled=SetFragmentTotal(expected,current-3+4);
+   if(settled==null)return(null,new());
+   inv=GetInventory(expected with {StateJson=settled});
+   updates.AddRange(inv.Where(i=>i.ItemId==DestructionFragment));
+  }
+  else foreach(var need in QuestCollectionDrops.Required(q)) {
    long remaining=need.Value;
    for(int i=inv.Count-1;i>=0&&remaining>0;i--)if(inv[i].ItemId==need.Key){var item=inv[i];long used=Math.Min(remaining,item.Count);remaining-=used;long left=item.Count-used;inv.RemoveAt(i);if(left>0)inv.Add((item.Slot,item.ItemId,left));updates.Add((item.Slot,left>0?item.ItemId:4294967295L,left));}
    if(remaining>0)return(null,new());

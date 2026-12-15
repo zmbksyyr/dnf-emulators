@@ -6,6 +6,7 @@ namespace FreshRoot;
 public sealed partial class GameServer {
  private bool NpcQuestSession(GameSession s)=>s.Authed&&s.Selected!=null&&s.Account==s.Selected.AccountId&&s.Phase=="Town";
  private async Task HandleQuestNpcAsync(Stream stream,GameSession s,ushort quest,byte[] body){
+  if(quest==3509 && NpcQuestSession(s))await SyncFragmentChangesAsync(stream,s,_store.RepairDestructionFragments(s.Selected));
   var row=NpcQuestSession(s)&&WorldTreeStory.CanSpeak(s,quest)&&body[^1]==0&&(quest!=6229||IsOculusChannel(s)&&s.Town==81&&s.Area==3)?_store.MeetQuestNpc(s.Selected,quest):null;
   if(row==null){await SendAsync(stream,s,1,33,Packets.Fail(7),"npc-quest33-rejected");return;}
   ApplyTicketRow(s,row);var ack=new List<byte>{1};Wire.PutU16(ack,quest);Wire.PutU32(ack,NpcQuests.Remaining(row,quest));

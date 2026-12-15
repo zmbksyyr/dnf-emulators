@@ -20,7 +20,8 @@ public sealed partial class CharStore
 
 		public List<CharRow> Characters { get; set; } = new List<CharRow>();
 
-		public int NextCharId { get; set; } = 1;
+		public GuildBook GuildRegistry {get;set;}=new();
+        public int NextCharId { get; set; } = 1;
         public Dictionary<string,BattlePassState> BattlePass {get;set;} = new();
         public Dictionary<string,BladeSongState> BladeSong {get;set;} = new(); // 刃影之歌账号状态，旧存档缺此节=默认值
         public Dictionary<string,Dictionary<byte,long>> PremiumExpirations {get;set;} = new();
@@ -2476,7 +2477,7 @@ public sealed partial class CharStore
 		return MutateState(accountId, charId, (string st) => WithCompletedQuests(st, quests));
 	}
 
-	public (List<uint> Completed, List<uint> AlreadyCompleted, CharRow? Row) CompleteQuests(string accountId, int charId, IReadOnlyList<uint> questIds)
+	public (List<uint> Completed, List<uint> AlreadyCompleted, CharRow? Row) CompleteQuests(string accountId, int charId, IReadOnlyList<uint> questIds, bool settleChildren = false)
 	{
 		CharRow charRow = FindCharacter(charId);
 		if ((object)charRow == null || charRow.AccountId != accountId)
@@ -2498,7 +2499,14 @@ public sealed partial class CharStore
 			accepted.Remove(questId);
 			list.Add(questId);
 		}
-		CharRow item = MutateState(accountId, charId, (string st) => WithCompletedQuests(WithAcceptedQuests(st, accepted), completed));
+		if (settleChildren && (list.Contains(3476u) || (list.Contains(3458u) && list.Contains(3473u))))
+        {
+            var state = SettleFragmentChildren(charRow,list);
+            var saved = state == null ? null : CommitCharacterState(charRow,
+                WithCompletedQuests(WithAcceptedQuests(state,accepted),completed));
+            return (saved == null ? new List<uint>() : list, list2, saved);
+        }
+        CharRow item = MutateState(accountId, charId, (string st) => WithCompletedQuests(WithAcceptedQuests(st, accepted), completed));
 		return (Completed: list, AlreadyCompleted: list2, Row: item);
 	}
 
@@ -2885,10 +2893,11 @@ public sealed partial class CharStore
 	// DIAG blade-song-delete: 活动期间（限制中）活动角色禁删的存储层兜底，
 	// 防 GM/其它路径误删。活动结束的转换在角色列表阶段落标记，这里只看标记+等级；
 	// 未转换前一律不删（fail-safe）。GM 强删是否放行待用户定，现不留后门。
-	private bool BladeSongDeleteBlocked(string accountId, int charId, string stateJson)
+	private bool CharacterDeleteBlocked(string accountId, int charId, string stateJson)
 	{
 		var (level, job) = ParseState(stateJson);
-		var probe = new CharRow(charId, accountId, 0, "", level, job, stateJson);
+		if(GuildMemberDeleteBlocked(charId))return true;
+        var probe = new CharRow(charId, accountId, 0, "", level, job, stateJson);
 		if (!BladeSongRestrictions.IsRestricted(probe)) return false;
 		_log.Write($"DIAG blade-song-delete-blocked char={charId} account={accountId} level={level}");
 		return true;
@@ -2912,7 +2921,7 @@ public sealed partial class CharStore
 				{
 					probe.Parameters.AddWithValue("id", (object)charId);
 					probe.Parameters.AddWithValue("a", (object)accountId);
-					if (((DbCommand)(object)probe).ExecuteScalar() is string probeState && BladeSongDeleteBlocked(accountId, charId, probeState))
+					if (((DbCommand)(object)probe).ExecuteScalar() is string probeState && CharacterDeleteBlocked(accountId, charId, probeState))
 					{
 						return false;
 					}
@@ -2943,7 +2952,7 @@ public sealed partial class CharStore
 		lock (_gate)
 		{
 			CharRow existing = _file.Characters.FirstOrDefault((CharRow c) => c.Id == charId && c.AccountId == accountId);
-			if (existing != null && BladeSongDeleteBlocked(accountId, charId, existing.StateJson))
+			if (existing != null && CharacterDeleteBlocked(accountId, charId, existing.StateJson))
 			{
 				return false;
 			}
@@ -2975,7 +2984,7 @@ public sealed partial class CharStore
 					probe.Parameters.AddWithValue("a", (object)accountId);
 					probe.Parameters.AddWithValue("n", (object)name);
 					using NpgsqlDataReader probeReader = probe.ExecuteReader();
-					if (((DbDataReader)(object)probeReader).Read() && BladeSongDeleteBlocked(accountId, ((DbDataReader)(object)probeReader).GetInt32(0), ((DbDataReader)(object)probeReader).GetString(1)))
+					if (((DbDataReader)(object)probeReader).Read() && CharacterDeleteBlocked(accountId, ((DbDataReader)(object)probeReader).GetInt32(0), ((DbDataReader)(object)probeReader).GetString(1)))
 					{
 						return null;
 					}
@@ -3012,7 +3021,7 @@ public sealed partial class CharStore
 			{
 				return null;
 			}
-			if (BladeSongDeleteBlocked(accountId, _file.Characters[num].Id, _file.Characters[num].StateJson))
+			if (CharacterDeleteBlocked(accountId, _file.Characters[num].Id, _file.Characters[num].StateJson))
 			{
 				return null;
 			}

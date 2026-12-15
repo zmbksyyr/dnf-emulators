@@ -161,7 +161,7 @@ public static class Program
 			AuthPending pending = new AuthPending();
 			GameServer game = new GameServer(cfg, charStore, log, pending, channelTable, new ChannelHandoff(log));
 			game.StartAuctionBot();
-			AuthHttpHost authHost = new AuthHttpHost(charStore, log, pending);
+			AuthHttpHost authHost = new AuthHttpHost(charStore, log, pending, game);
 			Task task = authHost.RunAsync(cts.Token);
 			GmApplication app = new GmApplication(charStore, game, log);
 			GmPipeHost gmHost = new GmPipeHost(root, app, log);

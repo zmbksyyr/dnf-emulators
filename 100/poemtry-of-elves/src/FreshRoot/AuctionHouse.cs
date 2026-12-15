@@ -7194,7 +7194,7 @@ public sealed partial class GameServer
         return (uint)Math.Max(1, count);
     }
 
-    private static List<(uint ItemId, uint Qty)> DisassemblyRewards(uint itemId, Random rnd, out bool known)
+    internal static List<(uint ItemId, uint Qty)> DisassemblyRewards(uint itemId, Random rnd, out bool known)
     {
         var list = new List<(uint, uint)>();
         int rarity = EquipmentMetadata.Rarity(itemId);
@@ -7272,6 +7272,13 @@ public sealed partial class GameServer
             Wire.PutU32(w, granted);
         }
         await SendAsync(stream, s, 1, 26, w.ToArray(), "disjoint-done");
+        if(ExpertJobs.Type(s.Selected)==3)
+        {
+            await SendAsync(stream,s,0,2,UserInfo637For(s,2),"disjoint-expert-summary2");
+            await SendAsync(stream,s,0,205,ExpertJobs.Info(s.Selected),"disjoint-expert205");
+            if(s.AcceptedQuests.Contains(ExpertJobs.DisassemblyLesson))
+                await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"disjoint-lesson561");
+        }
         await SendItemMain13Async(stream, s);
         _log.Write($"DIAG fix2-disjoint char={charId} slots={slots.Count} npc={context} rewards={string.Join(",", rewards.Select(r => r.ItemId + "x" + r.Granted))}");
     }

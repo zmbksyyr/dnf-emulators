@@ -10758,6 +10758,7 @@ public static partial class Packets
 		};
         LoadExtendedQuestRooms();
         LoadSpecialDungeonRooms();
+        LoadGuildRooms();
         LoadTutorialRooms();
         ValidateChesterRooms();
 		Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -11027,7 +11028,9 @@ public static partial class Packets
 	{
 		List<byte> list = new List<byte> { 1 };
 		Wire.PutU16(list, (ushort)questId);
-		Wire.PutU32(list, EpicQuests.IsHunt(questId) ? EpicQuests.HuntProgressBits(row, questId) : 1u);
+		Wire.PutU32(list, row != null && QuestCollectionDrops.Handles(questId)
+            ? QuestCollectionDrops.Remaining(row,questId)
+            : EpicQuests.IsHunt(questId) ? EpicQuests.HuntProgressBits(row, questId) : 1u);
         list.Add(0);
         return list.ToArray();
 	}

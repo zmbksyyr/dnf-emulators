@@ -23,6 +23,13 @@
     <EmbeddedResource Include="vagabond-lightsabers.json" />
   </ItemGroup>
 <ItemGroup><EmbeddedResource Include="story-selector.json" /></ItemGroup>  <ItemGroup><EmbeddedResource Include="weapon-job-masks.json.gz" /></ItemGroup>
+<ItemGroup>
+    <EmbeddedResource Include="story-sub-layouts.json" />
+    <EmbeddedResource Include="story-sub-rooms.json" />
+  </ItemGroup>
+<ItemGroup><EmbeddedResource Include="professions.json.gz" /></ItemGroup>
+<ItemGroup><EmbeddedResource Include="workshop.html" /></ItemGroup>
+<ItemGroup><EmbeddedResource Include="guild-workshop.json.gz" /></ItemGroup>
 </Project>
 
 
