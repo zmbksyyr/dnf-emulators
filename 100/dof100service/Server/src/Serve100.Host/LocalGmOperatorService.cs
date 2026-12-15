@@ -36,6 +36,7 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
             TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
         return session;
     }
+    internal bool LocalGmEnabled=>policy.CanUse(LocalAccountSnapshot.LocalAccount);
     public bool IsCharacterOnline(string account,ushort character)
         =>_sessions.Values.Any(session=>session.Snapshot.Active
             &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current

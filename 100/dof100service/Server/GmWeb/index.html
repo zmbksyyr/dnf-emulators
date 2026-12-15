@@ -208,7 +208,22 @@
 <section data-panel="quests" hidden class="quest-manager"><div class="mail-manager-heading"><div><p id="qm-hint" class="hint">选择角色后读取任务。</p></div><button id="qm-refresh" type="button">刷新任务</button></div>
 <div class="qm-toolbar"><input id="qm-search" placeholder="搜索任务名称 / ID"><select id="qm-status"><option value="">全部任务</option></select><select id="qm-grade"><option value="">全部类型</option></select></div>
 <div class="qm-toolbar"><button id="qm-select-page">选择本页</button><button id="qm-clear">清空选择</button><button data-batch="accept" disabled>批量接受</button><button data-batch="ready" disabled>批量标记可交</button><button data-batch="complete" disabled>批量完成（无奖励）</button></div>
-<p id="qm-message" role="status"></p><button id="qm-retry" hidden>重试上次请求</button><div class="qm-table"><table><thead><tr><th>选择</th><th>任务</th><th>状态</th><th>剩余目标值</th><th>说明 / 前置</th><th>操作</th></tr></thead><tbody id="qm-rows"></tbody></table></div><div class="qm-footer"><button id="qm-prev">上一页</button><span id="qm-count"></span><button id="qm-next">下一页</button></div></section><section data-panel="overview"><div class="cards"><form id="level-form" class="side-card"><h3>角色等级</h3><p class="hint">返回选角后修改，同时同步累计经验。</p><label>等级（1–100）<input id="level" type="number" min="1" max="100" required></label><button class="write" data-admin-write type="submit">保存等级</button></form><form id="gold-form" class="side-card"><h3>角色金币</h3><p class="hint">设置为指定余额。</p><label>金币<input id="gold" type="number" min="0" max="2147483647" required></label><button class="write" data-admin-write type="submit">保存金币</button></form><form id="exp-form" class="side-card"><h3>角色经验</h3><p class="hint">经验直接赋值，等级按本版经验表重算；不发奖励。</p><label>经验<input id="exp" type="number" min="0" required></label><button class="write" data-admin-write type="submit">保存经验</button></form><form id="cera-form" class="side-card"><h3>账号点券</h3><p class="hint">同一账号共享，只能充值：填不低于当前余额的目标值，差额按充值记账。</p><label>点券目标余额<input id="cera" type="number" min="0" max="2147483647" required></label><button class="write" data-admin-write type="submit">充值点券</button></form></div></section>
+<p id="qm-message" role="status"></p><button id="qm-retry" hidden>重试上次请求</button><div class="qm-table"><table><thead><tr><th>选择</th><th>任务</th><th>状态</th><th>剩余目标值</th><th>说明 / 前置</th><th>操作</th></tr></thead><tbody id="qm-rows"></tbody></table></div><div class="qm-footer"><button id="qm-prev">上一页</button><span id="qm-count"></span><button id="qm-next">下一页</button></div></section><section data-panel="overview"><div class="cards"><form id="level-form" class="side-card" data-town-value>
+  <h3>修改等级</h3>
+  <p class="hint">同步调整累计经验和成长属性。降级保留已学技能及当前 SP、TP。</p>
+  <label>目标等级（1–100）<input id="level" type="number" min="1" max="100" required></label><button class="write" data-admin-write type="submit">保存等级</button></form><form id="gold-form" class="side-card" data-town-value><h3>角色金币</h3><p class="hint">设置为指定余额。</p><label>金币<input id="gold" type="number" min="0" max="2147483647" required></label><button class="write" data-admin-write type="submit">保存金币</button></form><form id="exp-form" class="side-card" data-town-value><h3>角色经验</h3><p class="hint">经验直接赋值，等级按本版经验表重算；不发奖励。</p><label>经验<input id="exp" type="number" min="0" required></label><button class="write" data-admin-write type="submit">保存经验</button></form><form id="cera-form" class="side-card" data-town-value>
+  <h3>充值点券</h3>
+  <p class="hint">点券由同一账号的全部角色共享。输入本次增加的数量，不是目标余额。</p>
+  <label>本次充值数量<input id="cera" type="number" min="1" step="1" max="2147483647" placeholder="输入正整数" data-no-slider required></label>
+  <div class="arad-presets" id="cera-presets" aria-label="快捷充值数量">
+    <button type="button" value="1000">1,000</button>
+    <button type="button" value="10000">10,000</button>
+    <button type="button" value="100000">100,000</button>
+    <button type="button" value="1000000">1,000,000</button>
+  </div>
+  <p id="cera-preview" class="hint" aria-live="polite"></p>
+  <button class="write" data-admin-write type="submit">确认充值</button>
+</form></div></section>
 <section data-panel="wedding" class="event-center-panel" hidden>
   <div class="mail-manager-heading">
     <h3>婚姻与心意点</h3>

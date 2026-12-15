@@ -126,13 +126,21 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         catch(UnauthorizedAccessException) { }
     }
 
+    private const string AuthorizationMessage="本地账号未获 GM 权限，请在服务端配置 Gameplay.GmAccounts 并重启服务端。";
+    internal static IResult WebStatus(bool databaseAvailable,bool authorized)
+    {
+        bool ready=databaseAvailable&&authorized;
+        return JsonResult(new
+        {
+            name="DNF100CN GM",version="1.0",configured=true,launcherManaged=true,gmApi="ready",
+            message=!authorized?AuthorizationMessage:!databaseAvailable?"玩家数据库尚未就绪。":"",
+            serverRunning=true,databaseAvailable,onlineMailReady=ready,onlineAdminReady=ready
+        });
+    }
+
     private void Map(WebApplication web)
     {
-        web.MapGet("/api/status",()=>JsonResult(new
-        {
-            name="DNF100CN GM",version="1.0",configured=true,launcherManaged=true,gmApi="ready",message="",
-            serverRunning=true,databaseAvailable=File.Exists(database),onlineMailReady=true,onlineAdminReady=true
-        }));
+        web.MapGet("/api/status",()=>WebStatus(File.Exists(database),operators.LocalGmEnabled));
         web.MapGet("/api/setup",()=>JsonResult(new {configured=true,launcherManaged=true}));
         web.MapPost("/api/setup",()=>Error("GM 连接由 S9A1 启动器管理。",409));
         web.MapGet("/api/capabilities",()=>JsonResult(Capabilities()));
@@ -1019,36 +1027,83 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         }
     }
 
+    internal static LocalGmWalletGrantCommand? CeraIncrement(JsonElement body,string account,ushort character)
+    {
+        long amount=Number(body,"amount");
+        if(TryGet(body,"value",out _)||amount is <1 or >int.MaxValue
+            ||!Guid.TryParse(Text(body,"requestId"),out var request)||request==Guid.Empty)return null;
+        // The original amount must reach the owner unchanged, even after purchases or a previous successful attempt.
+        return new(account,character,amount,0,WalletOperation(request,character),"网页 GM 增加点券");
+    }
+
     private async Task<IResult> AdjustWallet(long id,string kind,HttpContext context,CancellationToken token)
     {
         var body=await ReadJsonAsync(context,token);
         if(body is null)return Error("请求正文无效。");
-        if(!TryGet(body.Value,"value",out var value)||value.ValueKind!=JsonValueKind.Number||!value.TryGetInt64(out long desired)
-            ||desired<0||desired>int.MaxValue)return Error("目标数值无效。");
+        bool increment=TryGet(body.Value,"amount",out _);
+        long desired=Number(body.Value,"value",-1);
+        if(increment&&kind!="cera")return Error("仅点券支持增量发放。");
+        if(!increment&&desired is <0 or >int.MaxValue)return Error("目标数值无效。");
         var row=ReadCharacter(id);
         if(row is null)return Error("角色不存在，请刷新角色列表。",404);
-        long current=kind=="gold"?row.Gold:row.Cera;
-        long delta=desired-current;
-        if(delta==0)return JsonResult(new {message="数值未变化。"});
-        Guid request=Guid.TryParse(Text(body.Value,"requestId"),out var parsed)?parsed:Guid.NewGuid();
-        Guid operation=WalletOperation(request,(ushort)id);
         try
         {
+            if(increment)
+            {
+                var intent=CeraIncrement(body.Value,row.Account,(ushort)id);
+                if(intent is null)return Error("新增点券须为 1–2147483647 的整数，需提供非空请求 UUID，且不能同时指定目标余额。");
+                return WalletResult(kind,await operators.GrantWalletAsync(intent,token));
+            }
+            long current=kind=="gold"?row.Gold:row.Cera;
+            long delta=desired-current;
+            if(delta==0)return JsonResult(new {message="数值未变化。"});
+            Guid request=Guid.TryParse(Text(body.Value,"requestId"),out var parsed)?parsed:Guid.NewGuid();
+            Guid operation=WalletOperation(request,(ushort)id);
             string reason=kind=="gold"?"网页 GM 调整金币":"网页 GM 调整点券";
             var reply=delta>0
                 ?await operators.GrantWalletAsync(new LocalGmWalletGrantCommand(row.Account,(ushort)id,
                     kind=="cera"?delta:0,kind=="gold"?delta:0,operation,reason),token)
                 :await operators.DecreaseWalletAsync(new LocalGmWalletDecreaseCommand(row.Account,(ushort)id,
                     kind=="cera"?-delta:0,kind=="gold"?-delta:0,operation,reason),token);
-            if(reply.Status is "Granted" or "Replay")
-                return JsonResult(new {message=kind=="gold"?$"金币已调整为 {reply.CurrentGold}。":$"点券已调整为 {reply.CurrentCera}。"});
-            return Error(reply.Reason??"金币/点券调整失败。",reply.Status=="Forbidden"?403:409);
+            return WalletResult(kind,reply);
         }
         catch(Exception error) when(error is InvalidDataException or IOException or OverflowException or InvalidOperationException)
         {
             log.LogWarning(error,"GmWebWalletGrantFailed {Character} {Kind}",id,kind);
             return Error("金币/点券调整失败："+error.Message,503);
         }
+    }
+
+    internal static IResult WalletResult(string kind,LocalGmOperatorReply reply)
+    {
+        if(reply.Status is not ("Granted" or "Replay"))
+            return AdjustmentError(reply.Status,reply.Reason,"金币/点券调整失败。");
+        if(!reply.ReadBack)return Error("未能确认钱包余额，请刷新核对，重试时请使用原请求。",503);
+        return JsonResult(new {message=kind=="gold"?$"金币已调整为 {reply.CurrentGold}。":$"点券已调整为 {reply.CurrentCera}。"});
+    }
+
+    internal static IResult LevelResult(LocalGmProgressionReply reply)
+    {
+        if(reply.Status is not ("Granted" or "Replay" or "Unchanged"))
+            return AdjustmentError(reply.Status,reply.Reason,"等级调整失败。");
+        if(reply.Status!="Unchanged"&&!reply.ReadBack)return Error("未能确认角色等级，请刷新核对，重试时请使用原请求。",503);
+        return JsonResult(new {message=$"角色等级已调整为 {reply.Level}。"});
+    }
+
+    private static IResult AdjustmentError(string status,string? reason,string fallback)
+    {
+        if(status=="Forbidden")return Error(AuthorizationMessage,403);
+        return Error(reason switch
+        {
+            "Exactly one selected online owner is required for the target" or
+            "Operator target is not the currently selected local account and character"
+                =>"请在游戏中选中目标角色，进入城镇后刷新页面再操作。",
+            "Operator wallet grants require a ready town owner" or "Operator wallet changes require a ready town owner" or
+            "GM progression changes require a ready town owner"
+                =>"角色尚未在城镇就绪，请离开副本并等待回城加载完成后重试。",
+            "Wallet grant exceeds the native signed limit"=>"调整后的余额不能超过 2147483647。",
+            _=>reason??fallback
+        },409);
     }
 
     private async Task<IResult> AdjustProgression(long id,string kind,HttpContext context,CancellationToken token)
@@ -1067,9 +1122,7 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
                 if(desired is <1 or >LocalProgressionRules.MaximumLevel)return Error("目标等级超出当前版本范围。");
                 var reply=await operators.GrantLevelAsync(row.Account,(ushort)id,(byte)desired,
                     ProgressionOperation(request,"level"),"网页 GM 调整等级",token);
-                if(reply.Status is "Granted" or "Replay" or "Unchanged")
-                    return JsonResult(new {message=$"角色等级已调整为 {reply.Level}。"});
-                return Error(reply.Reason??"等级调整失败。",reply.Status=="Forbidden"?403:409);
+                return LevelResult(reply);
             }
             ulong target=checked((ulong)desired);
             var experienceReply=await operators.GrantExperienceAsync(row.Account,(ushort)id,target,
