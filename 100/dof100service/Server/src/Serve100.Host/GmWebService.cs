@@ -858,31 +858,28 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
     private static int ParseInt(string? text,int fallback)=>int.TryParse(text,NumberStyles.Integer,CultureInfo.InvariantCulture,out int value)?value:fallback;
     private static string DisplayName(GmCatalogItem item)=>string.IsNullOrWhiteSpace(item.Name)?$"物品 #{item.Id}":item.Name;
 
-    private static string? TypeLabel(string? code)
-        =>code switch
-        {
-            null or ""=>null,
-            "weapon"=>"武器","title name"=>"称号","coat"=>"上衣","pants"=>"下装","shoulder"=>"肩部",
-            "waist"=>"腰带","shoes"=>"鞋子","amulet"=>"项链","wrist"=>"手镯","ring"=>"戒指",
-            "support"=>"辅助装备","magic stone"=>"魔法石","earring"=>"耳环","talisman"=>"护石",
-            "hat avatar"=>"时装","hair avatar"=>"时装","face avatar"=>"时装","breast avatar"=>"时装",
-            "skin avatar"=>"时装","weapon avatar"=>"时装","aurora avatar"=>"时装",
-            "creature"=>"宠物 / 宠物蛋","artifact red"=>"宠物 / 宠物蛋","artifact blue"=>"宠物 / 宠物蛋",
-            "artifact green"=>"宠物 / 宠物蛋",
-            _=>null
-        };
+    private static string? TypeLabel(string? code)=>string.IsNullOrWhiteSpace(code)?null:code;
 
-    private static string EquipmentType(string path)
+    internal static string EquipmentType(string path)
     {
         string[] segments=path.Replace('\\','/').Split('/',StringSplitOptions.RemoveEmptyEntries);
         string segment=segments.Length>3&&segments[0]=="equipment"&&segments[1]=="character"?segments[3]
             :segments.Length>1?segments[1]:"";
+        if(segment is "avatar" or "at_avatar")
+        {
+            string sub=segments.Length>4?segments[4]:"";
+            return sub switch
+            {
+                "cap"=>"hat avatar","hair"=>"hair avatar","face"=>"face avatar","neck"=>"breast avatar",
+                "coat"=>"coat avatar","belt"=>"waist avatar","pants"=>"pants avatar","shoes"=>"shoes avatar",
+                "skin"=>"skin avatar","weapon"=>"weapon avatar","aura"=>"aurora avatar",_=>"avatar"
+            };
+        }
         return segment switch
         {
-            "weapon"=>"武器","jacket"=>"上衣","pants"=>"下装","shoes"=>"鞋子","shoulder"=>"肩部","belt"=>"腰带",
-            "wrist"=>"手镯","ring"=>"戒指","amulet"=>"项链","support"=>"辅助装备","magicstone"=>"魔法石",
-            "earring"=>"耳环","title"=>"称号","talisman"=>"护石","creature"=>"宠物 / 宠物蛋",
-            "avatar" or "at_avatar"=>"时装",_=>"装备"
+            "weapon"=>"weapon","jacket"=>"coat","pants"=>"pants","shoes"=>"shoes","shoulder"=>"shoulder","belt"=>"waist",
+            "wrist"=>"wrist","ring"=>"ring","amulet"=>"amulet","support"=>"support","magicstone"=>"magic stone",
+            "earring"=>"earring","title"=>"title name","talisman"=>"talisman","creature"=>"creature",_=>"equipment"
         };
     }
 }

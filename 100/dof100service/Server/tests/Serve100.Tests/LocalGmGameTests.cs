@@ -24,6 +24,7 @@ internal static class LocalGmGameTests
         foreach(var test in LocalGmAcquisitionTests.Cases())yield return test;
         foreach(var test in LocalGmProgressionTests.Cases())yield return test;
         foreach(var test in LocalGmWalletDecreaseTests.Cases())yield return test;
+        foreach(var test in GmWebServiceTests.Cases())yield return test;
     }
     private static readonly string Hash=new('A',64);
     private static LocalItemTemplate Stack=>new(110,LocalItemKind.Stackable,65,120,ushort.MaxValue,5,0,1,1,Hash);
