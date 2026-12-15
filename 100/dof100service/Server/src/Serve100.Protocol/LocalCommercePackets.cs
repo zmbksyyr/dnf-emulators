@@ -41,6 +41,13 @@ public static class LocalCommercePackets
         if(slot is not (>=3 and <=8 or >=65 and <=120) || opens!=1)throw new ProtocolException("Gift use source or open count is invalid");
         // Native40954E0 has no category or selection tail for booster/random use.
         if(body.Length==6)return new(slot,opens,0,0,true,[]);
+        // Native ordinary gift use is padded to eight bytes; the last two
+        // bytes are zero and do not carry a selection.
+        if(body.Length==8)
+        {
+            if(body[6]!=0 || body[7]!=0)throw new ProtocolException("Gift use padding must be zero");
+            return new(slot,opens,0,0,true,[]);
+        }
         if(body.Length<14 || body[^1]!=0)throw new ProtocolException("Gift selection header or conditional tail is invalid");
         var candidates=new List<LocalGiftBoxChoiceSet>();
         // The ID count is supplied by the resource category, not encoded on the wire.
