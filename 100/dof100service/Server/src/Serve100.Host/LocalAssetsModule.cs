@@ -11,6 +11,7 @@ public static class LocalAssetsModule
         foreach(var route in entryRoutes)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:143 or 120}
                 ? new(route.Key,new ProjectionHandler(route.Value)) : route;
+        BodyProbes.Register(20,new ParseBodyProbe(body=>LocalInventorySortPackets.Read(body)));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,19),new MoveHandler());
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,20),new SortHandler(prepareSort));
     }
