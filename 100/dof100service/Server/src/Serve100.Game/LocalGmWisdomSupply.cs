@@ -19,7 +19,7 @@ internal static class LocalGmWisdomSupplyExecution
         if(!LocalEntryRules.Owns(account,context.SessionId))return Result(LocalGmStatus.LeaseLost);
         if(!policy.CanUse(account.Account))return Result(LocalGmStatus.Forbidden,"Account has no operator permission");
         var identity=command.OperationId.ToByteArray();
-        if(command.Account!=LocalAccountSnapshot.LocalAccount||command.Account!=account.Account
+        if(!policy.CanUse(command.Account)||command.Account!=account.Account
             ||account.Selected is not {Gameplay.Initialized:true} character||character.Id!=command.Character
             ||command.Character==0||BinaryPrimitives.ReadUInt16LittleEndian(identity)!=command.Character||identity[2]!=0x53||identity[3]!=0x31
             ||command.StoneCount is 0 or >10000||string.IsNullOrWhiteSpace(command.Reason)||command.Reason.Length>256||command.Reason.Any(char.IsControl))

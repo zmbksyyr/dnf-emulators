@@ -71,7 +71,7 @@ internal static class LocalGmProgressionExecution
         if(progression is null||skills is null)return Result(LocalGmStatus.Rejected,"Progression catalogs are unavailable");
         if(!LocalEntryRules.Owns(account,context.SessionId))return Result(LocalGmStatus.LeaseLost);
         if(!policy.CanUse(account.Account))return Result(LocalGmStatus.Forbidden,"Account is not authorized for GM progression");
-        if(accountName!=LocalAccountSnapshot.LocalAccount||accountName!=account.Account
+        if(!policy.CanUse(accountName)||accountName!=account.Account
             ||account.Selected is not {Gameplay.Initialized:true} character||characterId!=character.Id)
             return Result(LocalGmStatus.Rejected,"Operator target is not the currently selected local account and character");
         if(operationId==Guid.Empty||string.IsNullOrWhiteSpace(reason)||reason.Length>256||reason.Any(char.IsControl))

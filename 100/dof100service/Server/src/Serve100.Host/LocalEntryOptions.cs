@@ -29,8 +29,8 @@ public sealed class LocalEntryOptions
             throw new InvalidOperationException("Native party notices require the formal local account mode");
         if(LocalAccountEnabled&&!NativePartyNotices)
             throw new InvalidOperationException("Formal local entry requires native party notices and the matching current client tools");
-        if(GmAccounts is null || GmAccounts.Any(a=>a!=Serve100.Game.LocalAccountSnapshot.LocalAccount))
-            throw new InvalidOperationException("Gameplay:GmAccounts must name only the supported local account");
+        if(GmAccounts is null || GmAccounts.Any(a=>a!=Serve100.Game.LocalAccountSnapshot.LocalAccount&&a!="*"))
+            throw new InvalidOperationException("Gameplay:GmAccounts must name only the supported local account or \"*\" for all accounts");
         if(ExperienceMultiplier is <1 or >100)
             throw new InvalidOperationException("Gameplay:ExperienceMultiplier must be an integer from 1 to 100");
         if(ClientDelegatedCombatEnabled && !LocalAccountEnabled)

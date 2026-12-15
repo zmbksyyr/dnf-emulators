@@ -29,7 +29,7 @@ public sealed class LocalGmWebTarget
 
     public LocalAccountSnapshot Project(LocalAccountSnapshot source)
     {
-        if(source.Account!=LocalAccountSnapshot.LocalAccount||source.Epoch<=0||source.Selected?.Id==Character)
+        if(source.Account!=LocalAccountContext.Current||source.Epoch<=0||source.Selected?.Id==Character)
             throw new LocalEntryLeaseException();
         if(Live is null)
         {
@@ -52,12 +52,12 @@ internal static class LocalGmWebValues
         var live=context.Snapshot.Get<LocalAccountSnapshot>();
         CommandEffect Refuse(LocalGmStatus status,string reason)=>Wrap(new(status,
             live??LocalAccountSnapshot.Empty(context.SessionId),null,Reason:reason),[]);
-        if(!policy.CanUse(LocalAccountSnapshot.LocalAccount)||LocalAccountContext.Current!=LocalAccountSnapshot.LocalAccount)
+        if(!policy.CanUse(LocalAccountContext.Current))
             return Refuse(LocalGmStatus.Forbidden,"本机账号未授权。");
         ushort id=command.Intent switch
         {
-            LocalGmWalletGrantCommand {Account:LocalAccountSnapshot.LocalAccount,GoldAmount:0,CeraAmount:>0} wallet=>wallet.Character,
-            LocalGmLevelGrantCommand {Account:LocalAccountSnapshot.LocalAccount} level=>level.Character,
+            LocalGmWalletGrantCommand {GoldAmount:0,CeraAmount:>0} wallet when wallet.Account==LocalAccountContext.Current=>wallet.Character,
+            LocalGmLevelGrantCommand level when level.Account==LocalAccountContext.Current=>level.Character,
             _=>0
         };
         if(id==0||context.SessionId==Guid.Empty||!context.Snapshot.Active||store is not ILocalGmWebValueStore storage)

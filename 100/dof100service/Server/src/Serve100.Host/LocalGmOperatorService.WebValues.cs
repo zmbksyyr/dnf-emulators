@@ -31,7 +31,7 @@ public sealed partial class LocalGmOperatorService
     {
         static LocalGmOutcome Failure(LocalGmStatus status,string reason)
             =>new(status,LocalAccountSnapshot.Empty(Guid.Empty),null,Reason:reason);
-        if(account!=LocalAccountSnapshot.LocalAccount||!policy.CanUse(account))
+        if(!policy.CanUse(account))
             return (Failure(LocalGmStatus.Forbidden,"本地账号未获 GM 权限。"),null);
 
         GameSession? owner=null;
@@ -49,7 +49,7 @@ public sealed partial class LocalGmOperatorService
 
         // Only the registered owner can publish changes to a live account. The short-lived
         // worker never logs in or registers; the store must fence a concurrent login.
-        await using var offline=owner is null?new GameSession(1,webExecutor!()):null;
+        await using var offline=owner is null?new GameSession(1,webExecutor!()) {Account=account}:null;
         var target=owner??offline!;
         SessionCommand command=selected?intent:new LocalGmWebValueCommand(intent);
         async Task<LocalGmOutcome> Submit()

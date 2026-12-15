@@ -8,7 +8,8 @@ public sealed class LocalGmPolicy(IEnumerable<string> accounts)
 {
     private readonly ImmutableHashSet<string> _accounts=accounts.Where(a=>!string.IsNullOrWhiteSpace(a))
         .ToImmutableHashSet(StringComparer.Ordinal);
-    public bool CanUse(string account)=>_accounts.Contains(account);
+    // "*" grants every account; only for operator-managed debug deployments.
+    public bool CanUse(string account)=>_accounts.Contains(account)||_accounts.Contains("*")&&!string.IsNullOrWhiteSpace(account);
 }
 
 public enum LocalGmOperation { Item,Quest,QuestClear2,QuestUncomplete,Kill,Cera,Apc,Level,Experience,Sp,Tp,Fatigue }
