@@ -103,3 +103,93 @@
   - 个人金库“生锈的铜质金库”已打开（0/24 格），试着选中/右键/拖拽放入 400070175 等物品，客户端提示“没有仓库保管中的物品/请用鼠标右键拖动”等，未产生成功存入样本；账号金库“购买账号金库”提示“金币不足”（需要金币/资格）。
   - 打开了商城（礼包页，0 点券），没有出现 op64；出现的是 1758/1767，可能本版商城/指南入口与 S9A1 的 64 映射不一致，需继续核对。
 - 样本 JSON（本地私有）：`devtools-x/work/successful-protocols-realclient-clean07-20261215.json`；已合并进 `successful-protocols-20261215.json`（新增 `160`，`31` 更新为 clean-07 真实客户端，`observed_clean07`）。
+
+## 8. relay 主动会话续抓（2026-12-15 08:18~08:27）
+
+- **城镇移动只能靠会话内 op36**：真实客户端重新登录总是回到 Town38/Area1（赛丽亚房间）；即使 DB `native_position`/`native_previous_town`/`town_bootstrap` 已是 40/4 或服务刚重启，登录后仍被写回 38/1。要进入主城必须在同一会话里发 op36。
+- 用 `probe100 session` + `session-route40.json` 复跑 38/1→39/0→40/0→40/1→40/4 成功（`devtools-x/work/prod-session-route40-move/raw.jsonl`），随后 op26 成功（响应 64B，返回 106/108/109/114 等材料）。DB 位置在会话中确实保存为 40/4。
+- 在 40/4 发 op23 全修理（8B `00FFFFFFFF000000`）：ACK 16B `01E115000000FFFF0000000000000000`；角色当时没有损坏装备，金币 5601 未变。
+- **城镇相邻图（实测）**：38/1→39/0 成功（无回包）；从 39/0 直接发 2/0 失败（s2c op36 `0000000200000000`，8B 错误）；从 38/1 直接发 2/2、从 2/0 发 2/2 也失败。S9A1 的测试夹具显示强化 NPC 17 位于 Town2/Area2、增幅 NPC 26 位于 Town2/Area6（或 Town41/Area1）、锻造 NPC 124 位于 Town11/Area1，但这些城镇本轮未找到可达 hop。
+- 强化 op80 已按协议构造并发送（target 穿戴腿甲 list3 slot16 400120172，材料 3037 在共享槽 367，npc 17/26/124），但角色不在对应城镇，服务器回 `00020000`（错误 2）。**强化/增幅/锻造尚未拿到成功样本**。
+- 结论：下一轮先用 relay 探索 39/0/40/x 的可达门/区域移动，或在客户端里用 NPC 区域移动进入赫顿玛尔（Town2）再抓 op80/430；没有主城 NPC 资格时 op80/430 必然失败。
+
+## 9. relay 续抓：金库存入成功、强化仍缺 NPC 资格（2026-12-15 08:30~08:45）
+
+- **补足金币/无色后重试强化**：停服务后备份 DB，把 `native_inventory.gold` 改为 5,000,000、`native_crystal_warehouse` 槽367（3037无色）改为 5000，重启服务后用 relay 发送 op80（method0，穿戴腿甲400120172 list3 slot16，材料槽367，npc 17 或 -1）。在 38/0、39/0、39/1 均返回 `00020000`（error2）。金币/无色不足不是唯一原因；凯丽（NPC17）不在这些区域，或还有其他资格问题。
+- **op36 道路实测（8:30~8:40）**：
+  - 38/1→38/0 成功（无错误回包）；38/0→38/3 成功（桥）；38/0→2/0、2/1、2/2 均回 8B 错误；38/0→39/0 失败。
+  - 38/1→39/0 成功；39/0→39/1 成功；39/0→2/0、2/1、2/2 全部失败；39/0→11/0、41/0 失败。
+  - 39/0、39/1 下 op80 也回 error2。
+  - 结论：Town2（S9A1 夹具里 NPC17 强化/26 增幅所在）不能从 38/0、39/0 直接到达；需要继续找 38/3/39/x/40/x 或区域移动 NPC 的入口。
+- **金库（个人仓库）存入成功**：relay 构造 op19，背包槽121的3242矛盾的结晶体×200 → 个人仓库 list2 槽0（sourceInstance=3242、destInstance=0），ACK16 `01007900C80000000200000000000000` 成功；槽122的3326强烈的气息×500 → list2槽1 同样成功。DB `native_item` 出现 list2 槽0/1，证明是真实持久化存入。
+  - 取出（list2→list0）尝试 sourceInstance=3242/0、destInstance=3242/0 的组合均返回 error2（未成功），实例字段或资格语义待查。
+  - 请求 32B（28B 结构 + 4 零尾），与真实客户端 19 移动一致。
+- **修正**：op19 的 Instance 字段对堆叠材料=模板 ID（3242/3326），存入仓库的 destinationInstance 为 0；与装备移动的实例字段表现不同，后续按容器区分。
+- 样本 JSON：`devtools-x/work/successful-protocols-storage-20261215.json`，已并入主样本 `19_storage_deposit`。
+
+## 10. 强化 op80 成功样本（2026-12-15 08:45~08:55）
+
+- 关键：生产服在 **Town39/Area0（赫顿玛尔主街）** 用 op80 method0 时，**npc 字段用 -1（FFFF 默认入口）成功**；用 npc=17（S9A1 夹具里的 NPC）反而回 error2。说明生产服 NPC 编号与本地夹具不一致，默认入口可绕过。
+- 成功样本：`devtools-x/work/probe-t-390n1/raw.jsonl`
+  - 请求 28B：`000310006C59D9176F01FFFF08000000DDAAD1BFB0F3CDC8FFFFFFFF`
+    - method0, list3, slot16（穿戴 莳芽绑腿 400120172）, material 367（无色小晶块）, protection -1, name `莳芽绑腿`(GBK), npc -1, npcMaterial -1。
+  - 响应 27B：`01006F017E130000FFFF00000001031000FFFFFFFF00000000000000`
+    - 成功 `01`、method 00、材料槽 367、材料剩余 4990、protection FFFF、consumableKind 00、old 00、result 00（成功）、new 01、list 03、slot 0010、extraSlot FFFF … 金币未在该 ACK 中回显。
+  - 前置：金币 5,000,000、无色 5,000（已排除货币不足）。
+- 区域探测（均为 op80 npc17 或 -1 的尝试，未成功）：38/0、38/2、39/1、39/2、39/3、39/4、40/0、40/1、40/4 回 error2 或移动被拒；39/0 用 npc=-1 才成功。
+- 剩余：增幅 op80 method1（需要异次元属性装备，且要找到克伦特所在区域，39/0 是否可直接用仍需试）、锻造 op430（需要武器，素喃 11/1 不可达）、金库取出（error2）、商城/契约/技能/任务完成券/疲劳药。
+- 样本 JSON：`devtools-x/work/successful-protocols-upgrade-20261215.json`，已并入主样本 `80`。
+
+## 11. 疲劳药 op507 action58 成功（2026-12-15 08:50~09:00）
+
+- 停服务后把 `native_dungeon_fatigue` 中 character2 的今日 used 设为 40（剩余 116 <126，满足 490709410 的使用条件），重启服务后 relay 发 op507 action58：
+  - 请求 19B：`420000000000003A0000000000000000000000`（slot66、list0、reserved0、action58、arg0/arg1=0）。
+  - 生产服**没有回 class1 op507 ACK**；随后推 class0 op36 疲劳 `0A009C00...`（used=10, limit=156，即 40−30）与 class0 op13 背包 1848B。
+  - DB 证据：`native_fatigue_recovery` 新增 template=490709410、day=2026-12-15、amount=30、used_before=40、used_after=10；`native_dungeon_fatigue` 今日 used 变为 10。
+- 结论：无尽的抗疲劳秘药(30点) 使用成功；真实客户端/生产服从 item slot+action 处理疲劳药，不需要模板或恢复量字段。S9A1 文档写有 ACK507（8B）/失败10B，但本轮生产服没观察到该 ACK，只看到两类通知——若真实客户端依赖 ACK507 需再核对。
+- 样本 JSON：`devtools-x/work/successful-protocols-fatigue-20261215.json`，已并入主样本 `507_fatigue_action58`。
+- 遗留：490016727 礼盒（槽64）仍提示“50级以上才能使用”，未成功；需要在下一轮核对它是否是 [booster selection] 或等级/任务限制。
+
+## 12. 商城购买 op64、礼盒/开包（2026-12-15 09:00~09:15）
+
+- 停服务后插入 `native_cash_wallet(account_id=1, cash=100000)` 并重启。relay 在 38/1 直接发 op64 单件点券购买：
+  - 请求 19B：`0000010000FF00329E01000000000000000000`（payment0/gift0/count1/no-coupon；row avatar0 abilityFF model0 commodity 106034，detail 0/0，coupon 0/slot 0）。
+  - ACK 24B：`0100FFFFFFFF329E01000000000000000000000000000000` 成功。
+  - DB：CERA 100000→66200（扣 33800）；背包槽67获得 490709585（永恒的辉煌圣启礼包）；服务端随后推 class0 op53（16B 钱包）、op524（24B）、op14（160B）、op13（176B 背包）、op851（8B）。这是本版首次成功点券购买样本。
+- 礼盒：
+  - 任务完成券礼盒 490016727（槽64）op160 请求 8B `4000010000000000`（S9A1 原先拒绝槽64）→ 响应 88B，7 个奖励（490016728..490016734 / 490016791），生产服接受槽64；S9A1 已放宽槽校验（本地提交 fe7e9aa）。
+  - 商城内 `[usable cera package]` 490709585（槽67）：op510 请求应用体 3B `430000`（selectionCount=0）→ 生产服回 **op160 120B** 成功并带奖励（10+项：490709620..490709627、490709586、490709628×5 等），随后 class0 op14/13；不是 S9A1 文档里的 3B ACK510。需核对客户端兼容性。
+- 背包此时得到 7 张任务完成券、多项礼包物品；op507 使用券的 action 仍未抓到（下一步）。
+- 样本 JSON：`devtools-x/work/successful-protocols-cash-boxes-20261215.json`，并入主样本 `64`、`160_dplbox`、`510_cashpackage`。
+
+## 13. 任务完成券 op507 action130（2026-12-15 09:00~09:10）
+
+- 用 relay 对背包槽70的 490016730（装备槽券）发 op507 19B `46000000000000820000000000000000000000`（slot70, list0, action130, arg0/arg1=0）：
+  - 生产服**无 class1 ACK507**，只推 class0 op14（160B，`0001004600FFFFFFFF...`）；DB 显示槽70消失（券被消耗）。券内任务674/649此前的存档已完成，所以没有新的任务完成变化。
+- DPL券 490016733（槽73）同样发 action130：未消耗、无响应，说明 DPL 券动作不同（待查）。
+- 回归：490016728/729 是一觉券（action119，见 S9A1 QuestTicketResourceTests）；490016730/731/732 是装备槽券（action130）。
+- 与疲劳药类似，生产服对 507 的响应表现为通知帧（op14/op13/op36），本轮没观察到 class1 ACK507；S9A1 的 ACK507 合同需要在真实客户端上再确认。
+- 样本：`devtools-x/work/successful-protocols-ticket-20261215.json`，并入主样本 `507_ticket_action130`。
+
+## 14. 契约购买 op64（金币 premium type22，2026-12-15 09:20~09:25）
+
+- relay op64 金币报价契约：commodity **105770**（0x19D2A），C2S 19B `0000010000FF002A9D01000000000000000000`（payment0/gift0/count1/no-coupon；row abilityFF/model0/commodity105770）。
+- ACK64 24B `0100FFFFFFFF2A9D01000000000000000000000000000000` 成功。
+- DB：金币 4,999,760→2,999,760（扣 2,000,000）；`native_premium` 新增 account1、type22、until_utc=1797901445（7天）。生产服随后推 class0 op53（16B）、op14 金币（160B，`000100000000000000D0C52D...` 2,999,760）、op13、op851。
+- 说明：契约购买走同一个 op64，payment=0 同时支持金币报价；服务端按资源报价扣金币并写账号 premium 期限，不发普通背包物品。对应 S9A1 LocalAccountPremium/LocalPremiumRules（Commodity=105770）一致。
+- 样本：`devtools-x/work/successful-protocols-premium-20261215.json`，并入主样本 `64_premium`。
+
+## 15. 金库取出与达人契约（2026-12-15 09:05~09:15）
+
+- **个人金库取出成功**：op19 源 list2 槽0（3242×200，sourceInstance=3242）→ 目标 list0 槽121（destInstance=0），ACK16 成功；由于槽121被 490709628 占用，服务端按规则把物品落到槽122；3326×500 同样到槽123。结论：跨容器移动 `sourceInstance = 模板ID`、`destinationInstance = 0`；之前几次取出失败都是因为 destInstance 填了模板或 0 以外的组合。
+- **达人契约 op64 成功**：commodity **105771**（0x19D2B，SkillMaster premium type27，7天，4,000,000金币）：C2S 19B `0000010000FF002B9D01000000000000000000`；ACK64 成功；金币 10,000,000→6,000,000；`native_premium` 新增 (1,27,until 1797901698)。推送 class0 op53、op14（金币 0x5B8D80=6,000,000）、**op1755（24B 新）**、op36。
+  - op1755 24B = `021683390900000000001B803A09000000000000000000`，疑似契约/账号服务期限通知，待命名。
+- 契约购买不写背包物品，只写账号 premium；霸王契约 105770（type22，2M金币）与达人契约 105771（type27，4M金币）走同一 op64。
+- 样本：`devtools-x/work/successful-protocols-storage-premium-20261215.json`，并入主样本 `19_storage_withdraw`、`64_premium_skillmaster`。
+
+## 16. 背包整理 op20（2026-12-15 09:20~09:25）
+
+- relay 直接发 op20 SORT_ITEM：10B `06000000100018012000`（U32 长度 6 + protobuf field2=0 list0、field3=1 装备分类、field4=0 排序参数）。
+- ACK20：生产服回 9B `010400000008001000`（success + U32 4 + `0800 1000`），与 S9A1 `LocalInventorySortPackets.Accepted(0)` 一致；relay 线上补零到 16B。短窗口内未观察到 N13 背包推送。
+- 结论：op20 已拿到成功样本，解决此前 clean-05 里真实客户端点击整理按钮没抓到 op20 的问题（服务端直接接受该请求）。
+- 样本：`devtools-x/work/successful-protocols-sort20-20261215.json`，并入主样本 `20`；总账 `inventorysort` 行改为已有成功样本。
