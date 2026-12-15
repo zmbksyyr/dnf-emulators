@@ -20,7 +20,9 @@ internal sealed class LoginForm : Form
         public string ClientDir { get; set; } = @"D:\WeGameApps\DNF100";
     }
 
-    readonly string _settingsPath = Path.Combine(AppContext.BaseDirectory, "dnflogin.local.json");
+    // 登录器目录：单文件 exe 外壳会传入 exe 所在目录（本体被解压到 LocalAppData），设置和客户端都按这个目录找。
+    readonly string _home;
+    readonly string _settingsPath;
     readonly LoginSettings _s;
     readonly TextBox _server = new() { Dock = DockStyle.Fill }, _port = new() { Dock = DockStyle.Fill },
         _account = new() { Dock = DockStyle.Fill }, _password = new() { Dock = DockStyle.Fill, UseSystemPasswordChar = true },
@@ -35,8 +37,10 @@ internal sealed class LoginForm : Form
     ChannelGateway? _gateway;
     bool _busy;
 
-    public LoginForm()
+    public LoginForm(string? home = null)
     {
+        _home = Directory.Exists(home) ? Path.GetFullPath(home!) : AppContext.BaseDirectory;
+        _settingsPath = Path.Combine(_home, "dnflogin.local.json");
         _s = LoadSettings();
         Text = $"DNF100 外网登录器 v{Program.Version}";
         Font = new Font("Microsoft YaHei UI", 9f);
@@ -187,9 +191,9 @@ internal sealed class LoginForm : Form
         return s;
     }
 
-    static string? FindClientNearLauncher()
+    string? FindClientNearLauncher()
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        var dir = new DirectoryInfo(_home);
         for (int i = 0; i < 2 && dir != null; i++, dir = dir.Parent)
             if (File.Exists(Path.Combine(dir.FullName, "DNF.exe"))) return dir.FullName;
         return null;

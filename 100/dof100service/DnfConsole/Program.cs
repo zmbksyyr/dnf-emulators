@@ -23,11 +23,11 @@ internal static class Program
             return LoginCli.Run(args[1], int.Parse(args[2]), args[3], args[4], Environment.GetEnvironmentVariable("DNF_LOGIN_PASSWORD") ?? "");
 
         // 外网登录器：账号密码登录云服后启动游戏，不需要本机服务端和仓库目录。
-        if (args.Length == 1 && args[0] == "--login")
+        if (args.Length is 1 or 2 && args[0] == "--login")
         {
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             ApplicationConfiguration.Initialize();
-            Application.Run(new LoginForm());
+            Application.Run(new LoginForm(args.Length == 2 ? args[1] : null));
             return 0;
         }
 
