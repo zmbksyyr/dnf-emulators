@@ -47,6 +47,14 @@ public static partial class Packets {
   // Hamelin 3344_76329.map explicitly assigns team 100 to the boss and seven rats.
   if(map.TryGetValue(76329,out var hamelin))
    map[76329]=hamelin with { Teams=hamelin.Enemies.ToDictionary(actor=>actor,_=>100u) };
+  // 3352_76384.map: code 1 is an off-screen placeholder. ElevatorSummon
+  // (object 1112) binds Cyclops via special placement 0, like map 16408.
+  // Reuse actor 423 to keep the next room's actors starting at 424.
+  if(map.TryGetValue(76384,out var lift))
+   map[76384]=lift with {
+    Monsters=new long[][] { new long[]{423,56716,50,0,1,0} },
+    Enemies=new[]{423}
+   };
   // Grozny, quest 3347: two allies and a cinematic dummy, no combat gate.
   map.TryAdd(76330,new ExtendedRoom(76330,0,0,Array.Empty<long[]>(),Array.Empty<int>()));
   map.TryAdd(76331,new ExtendedRoom(76331,1,0,new long[][]{

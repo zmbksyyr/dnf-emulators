@@ -10,7 +10,7 @@ static void Check(bool ok, string label)
 var row = new CharRow(1, "local", 0, "sample", 47, 11, CharStore.NewState(11, 47, 4));
 var inventory = CharStore.GetInventory(row);
 foreach (long ticket in new long[] { 490710141, 490710142 })
-    Check(inventory.Count(it => it.ItemId == ticket && it.Count == 1) == 1, $"starter ticket {ticket}");
+    Check(!inventory.Any(it => it.ItemId == ticket), $"no automatic ticket {ticket}");
 Check(CharStore.WeaponMatchesJob(11, 101040195) && !CharStore.WeaponMatchesJob(11, 114000009), "weapon job");
 
 var hunt = row with { StateJson = JsonSerializer.Serialize(new {
@@ -46,4 +46,4 @@ for (int group = 0; group < 8; group++) pos += 1 + packet[pos] * 8;
 Check(Read() == 4000 && BitConverter.ToUInt32(packet, packet.Length - 64) == 10080, "cards and kill total");
 kills.Reset();
 Check(kills.NamedActors.Count == 0 && kills.Total == 0, "next run");
-Console.WriteLine("PASS starter tickets, equipment, story, hunts, settlement and cards");
+Console.WriteLine("PASS no automatic tickets, equipment, story, hunts, settlement and cards");

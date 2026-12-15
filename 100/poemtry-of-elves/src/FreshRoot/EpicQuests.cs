@@ -159,7 +159,9 @@ public sealed partial class CharStore
                 var t = def.Targets[i];
                 if (counts[i] >= t.Count) continue;
                 bool dgnMatch = t.Dungeon < 0 || (uint)t.Dungeon == dungeonId;
-                bool monMatch = t.Monster < 0 || (uint)t.Monster == monsterCode;
+                // Q3472 uses story Jamal (70176), while normal Decay Area room 95015 spawns 59054.
+                bool monMatch = t.Monster < 0 || (uint)t.Monster == monsterCode ||
+                    (qid == 3472 && dungeonId == 158 && t.Monster == 70176 && monsterCode == 59054);
                 if (dgnMatch && monMatch)
                 {
                     counts[i]++;

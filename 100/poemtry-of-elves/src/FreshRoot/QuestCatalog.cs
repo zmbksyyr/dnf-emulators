@@ -121,6 +121,19 @@ public static class QuestCatalog
             .Select(q => q.Id).Distinct().ToList();
     }
 
+    // The flat catalog keeps only the first prerequisite group. At story joins
+    // any complete group qualifies, but every quest within that group is required.
+    private static bool PrerequisitesMet(Quest q, HashSet<uint> complete, uint? finished = null)
+    {
+        var branch = PastQuests.EpicBranch(q.Id);
+        if (branch != null && branch.Collisions.Any(complete.Contains)) return false;
+        if (branch != null && branch.Required.Length > 1)
+            return branch.Required.Any(group => group.Length > 0 &&
+                (!finished.HasValue || group.Contains(finished.Value)) && group.All(complete.Contains));
+        return (!finished.HasValue || q.Previous.Contains(finished.Value)) &&
+            (q.Id == 8935 || q.Previous.All(complete.Contains));
+    }
+
     private static IReadOnlyList<uint> BuildOffers(CharRow row)
     {
         int grow = CharStore.GetGrowType(row);
@@ -134,7 +147,7 @@ public static class QuestCatalog
             (!RetiredOffer(q.Id) || accepted.Contains(q.Id))
             && !complete.Contains(q.Id)&&!EpicQuests.IsSubOfCompletedParent(q.Id,complete)&&BladeSongRestrictions.CanAcceptQuest(blade,row.Level,q.Id)&&FactionQuests.Visible(row,q.Id)&&CharacterEligible(row,q,grow)&&(accepted.Contains(q.Id)||
             row.Level>=q.Min&&row.Level<=q.Max&&q.Grade!="`[invisible]`"&&q.Grade!="`[system]`"
-            &&(q.Id==8935?true:q.Id==12312?complete.Contains(12311u)||complete.Contains(12323u):q.Id==12392?complete.Contains(12391u)||complete.Contains(12401u):q.Id==12418?complete.Contains(12417u)||complete.Contains(12427u):q.Id==12420?complete.Contains(12419u)||complete.Contains(12428u):q.Previous.All(complete.Contains))&&!q.Excluded.Any(complete.Contains)))
+            &&PrerequisitesMet(q,complete)&&!q.Excluded.Any(complete.Contains)))
             .Select(q=>q.Id).Distinct().Order().ToArray());
     }
     // Validate client story requests before persisting them.
@@ -157,7 +170,8 @@ public static class QuestCatalog
             !CharStore.GetCompletedQuests(row).Contains(finished)) return 0;
         var active = CharStore.GetAcceptedQuests(row);
         var available = Available(row).ToHashSet();
-        var next = Quests.Value.Where(q=>q.Grade==epic && q.Previous.Contains(finished)
+        var complete = EffectiveCompleted(row).ToHashSet();
+        var next = Quests.Value.Where(q=>q.Grade==epic && PrerequisitesMet(q,complete,finished)
             && !active.Contains(q.Id) && available.Contains(q.Id) && PastQuests.CanAcceptKnownQuest(row,q.Id))
             .Select(q=>q.Id).Distinct().Take(2).ToArray();
         return next.Length==1 && !FactionQuests.Handles(next[0]) ? next[0] : 0;
@@ -170,14 +184,14 @@ public static class QuestCatalog
         var accepted = CharStore.GetAcceptedQuests(row).ToHashSet();
         int grow = CharStore.GetGrowType(row);
         bool hasEpicNow = Quests.Value.Any(q => q.Grade == "`[epic]`" && !complete.Contains(q.Id) && CharacterEligible(row, q, grow)
-            && (accepted.Contains(q.Id) || (row.Level >= q.Min && row.Level <= q.Max && q.Previous.All(complete.Contains) && !q.Excluded.Any(complete.Contains))));
+            && (accepted.Contains(q.Id) || (row.Level >= q.Min && row.Level <= q.Max && PrerequisitesMet(q,complete) && !q.Excluded.Any(complete.Contains))));
         if (hasEpicNow) return 0;
         int best = int.MaxValue;
         foreach (var q in Quests.Value)
         {
             if (q.Grade != "`[epic]`" || q.Previous.Length == 0 || q.Min <= row.Level || q.Min > 100 || q.Min - row.Level > 5) continue;
             if (complete.Contains(q.Id) || q.Excluded.Any(complete.Contains)) continue;
-            if (!q.Previous.All(complete.Contains) || !CharacterEligible(row, q, grow)) continue;
+            if (!PrerequisitesMet(q,complete) || !CharacterEligible(row, q, grow)) continue;
             if (q.Min < best) best = q.Min;
         }
         return best == int.MaxValue ? 0 : best;

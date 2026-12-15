@@ -636,9 +636,7 @@ public sealed partial class CharStore
 					e.EquipSlot,
 					(int)e.ItemId
 				}).ToArray(),
-            // Creation only. Never recreate consumed tickets on login.
-            inventory = new[] { new[] { 65, 490710141, 1 }, new[] { 66, 490710142, 1 } },
-            starter_awaken_tickets = true,
+			inventory = Array.Empty<int[]>(),
 			avatar_inventory = Array.Empty<int[]>(),
 			inventory_expansion_stage = 0,
 			personal_cargo_expansion_stage = 0,
