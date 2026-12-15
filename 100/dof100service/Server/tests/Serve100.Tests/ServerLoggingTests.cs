@@ -292,7 +292,9 @@ internal static class ServerLoggingTests
         finally {tap.Release.TrySetResult();await server.DisposeAsync();await tap.DisposeAsync();await provider.DisposeAsync();}
         string frameText=File.ReadAllText(path),eventText=File.ReadAllText(provider.EventsPath);
         Check.True(!frameText.Contains(Secret,StringComparison.Ordinal));Check.True(!eventText.Contains(Secret,StringComparison.Ordinal));
-        Check.True(eventText.Contains("RequestTraceId",StringComparison.Ordinal));Check.True(eventText.Contains("SyntheticReplyCompleted",StringComparison.Ordinal));
+        Check.True(frameText.Contains("RequestTraceId",StringComparison.Ordinal));Check.True(frameText.Contains("SyntheticReplyCompleted",StringComparison.Ordinal));
+        // Ordinary per-frame outcomes stay in frames.jsonl only; events keep connection lifecycle and failures.
+        Check.True(eventText.Contains("Connected",StringComparison.Ordinal));Check.True(!eventText.Contains("SyntheticReplyCompleted",StringComparison.Ordinal));
     }
     private static async Task TcpFailure()
     {

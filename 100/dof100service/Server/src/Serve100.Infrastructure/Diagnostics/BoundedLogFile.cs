@@ -209,6 +209,18 @@ namespace Serve100.Infrastructure.Diagnostics
                 DeleteKnown(oldest.Path);
             }
         }
+        /// <summary>Deletes oldest files other than the current file and its run identity until the target is met
+        /// or nothing else is deletable; the caller still applies the exact reservation afterwards.</summary>
+        private void PruneOlder(long target)
+        {
+            string identity = !_housekeeping && _pool == "events" ? Path.Combine(Path.GetDirectoryName(_current), "run.json") : "";
+            while (_total > target)
+            {
+                RetainedFile oldest = _files.Find(delegate(RetainedFile file) { return !Same(file.Path, _current) && !Same(file.Path, identity); });
+                if (oldest == null) return;
+                DeleteKnown(oldest.Path);
+            }
+        }
         private void Rotate()
         {
             _output.Flush(); _output.Dispose();
@@ -230,6 +242,9 @@ namespace Serve100.Infrastructure.Diagnostics
             lock (_gate)
             {
                 EnsureOpen();
+                // A full pool frees a quarter of its quota from older files at once. Pruning by exactly one
+                // record would make every later append rotate and re-enumerate the whole pool on the hot path.
+                if (_total > _quota - record.LongLength) PruneOlder(_quota - record.LongLength - _quota / 4);
                 if (_currentLength != 0 && (_unfinishedTail || _currentLength > _quota / 2 - record.LongLength || _total > _quota - record.LongLength)) Rotate();
                 Prune(record.LongLength);
                 _output.Write(record, 0, record.Length); _currentLength += record.LongLength; _total += record.LongLength;
