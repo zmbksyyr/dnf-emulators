@@ -40,7 +40,10 @@ public static class LocalCommercePackets
         ushort slot=BinaryPrimitives.ReadUInt16LittleEndian(body);uint opens=BinaryPrimitives.ReadUInt32LittleEndian(body[2..]);
         if(slot is not (>=3 and <=8 or >=65 and <=120) || opens!=1)throw new ProtocolException("Gift use source or open count is invalid");
         // Native40954E0 has no category or selection tail for booster/random use.
+        // 2026-12-15 clean-07 real client (37.9.13): plain booster use sends 8 bytes,
+        // slot U16 + openCount U32 + two zero tail bytes (e.g. 42 00 01 00 00 00 00 00).
         if(body.Length==6)return new(slot,opens,0,0,true,[]);
+        if(body.Length==8 && body[6]==0 && body[7]==0)return new(slot,opens,0,0,true,[]);
         if(body.Length<14 || body[^1]!=0)throw new ProtocolException("Gift selection header or conditional tail is invalid");
         var candidates=new List<LocalGiftBoxChoiceSet>();
         // The ID count is supplied by the resource category, not encoded on the wire.
