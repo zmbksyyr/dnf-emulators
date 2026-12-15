@@ -161,3 +161,12 @@
   - 商城内 `[usable cera package]` 490709585（槽67）：op510 请求应用体 3B `430000`（selectionCount=0）→ 生产服回 **op160 120B** 成功并带奖励（10+项：490709620..490709627、490709586、490709628×5 等），随后 class0 op14/13；不是 S9A1 文档里的 3B ACK510。需核对客户端兼容性。
 - 背包此时得到 7 张任务完成券、多项礼包物品；op507 使用券的 action 仍未抓到（下一步）。
 - 样本 JSON：`devtools-x/work/successful-protocols-cash-boxes-20261215.json`，并入主样本 `64`、`160_dplbox`、`510_cashpackage`。
+
+## 13. 任务完成券 op507 action130（2026-12-15 09:00~09:10）
+
+- 用 relay 对背包槽70的 490016730（装备槽券）发 op507 19B `46000000000000820000000000000000000000`（slot70, list0, action130, arg0/arg1=0）：
+  - 生产服**无 class1 ACK507**，只推 class0 op14（160B，`0001004600FFFFFFFF...`）；DB 显示槽70消失（券被消耗）。券内任务674/649此前的存档已完成，所以没有新的任务完成变化。
+- DPL券 490016733（槽73）同样发 action130：未消耗、无响应，说明 DPL 券动作不同（待查）。
+- 回归：490016728/729 是一觉券（action119，见 S9A1 QuestTicketResourceTests）；490016730/731/732 是装备槽券（action130）。
+- 与疲劳药类似，生产服对 507 的响应表现为通知帧（op14/op13/op36），本轮没观察到 class1 ACK507；S9A1 的 ACK507 合同需要在真实客户端上再确认。
+- 样本：`devtools-x/work/successful-protocols-ticket-20261215.json`，并入主样本 `507_ticket_action130`。
