@@ -482,7 +482,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await Sync();var loading=outcome.Status==LocalEntryStatus.OculusLoading?OculusView():View(state.Selected!);
                     await Notice(LocalEntryPackets.SceneIndexInitializeOp,LocalEntryPackets.SceneIndexInitialize());
                     var selfProfile=LocalActorProjection.Mode0(context,loading);
-                    await Notice(2,selfProfile);await Notice(2,LocalActorProjection.Mode1(context,loading));
+                    var selfBinding=LocalActorProjection.Mode1(context,loading);
+                    await Notice(2,selfProfile);await Notice(2,selfBinding);
                     await Late(LocalEntryPackets.SceneCompleteOpcode,LocalEntryPackets.SceneComplete());
                     // Native town initialization already registers the local
                     // solo actor. N9 is an actual party membership operation.
@@ -503,10 +504,10 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     {
                         // 首登模式的自身 0/24 被延迟到 NativeFinished 的 FlushDeferred；
                         // 队友 0/2+0/23 必须排在它之后，否则会被客户端重建场景清掉。
-                        var enterWorld=module._world;var enterView=loading;var enterProfile=selfProfile;var enterSession=context.Session;
+                        var enterWorld=module._world;var enterView=loading;var enterProfile=selfProfile;var enterBinding=selfBinding;var enterSession=context.Session;
                         if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&NativeFinishedModule.FirstLoginMode)
-                            NativeFinishedModule.DeferAction(enterSession,ct=>enterWorld.EnterTownAsync(enterSession,enterView,enterProfile,ct).AsTask());
-                        else await enterWorld.EnterTownAsync(enterSession,enterView,enterProfile,token);
+                            NativeFinishedModule.DeferAction(enterSession,ct=>enterWorld.EnterTownAsync(enterSession,enterView,enterProfile,ct,enterBinding).AsTask());
+                        else await enterWorld.EnterTownAsync(enterSession,enterView,enterProfile,token,enterBinding);
                     }
                     break;
                 case LocalEntryStatus.OculusReady:

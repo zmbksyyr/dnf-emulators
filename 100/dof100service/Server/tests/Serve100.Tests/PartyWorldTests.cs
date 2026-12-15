@@ -17,6 +17,7 @@ internal static class PartyWorldTests
     {
         yield return("Party world protocol vectors and N9 single/multi layout",ProtocolVectors);
         yield return("Party world town presence movement area change and disconnect",TownPresence);
+        yield return("Party world peer projection forwards own mode1 between mode0 and 0/3",PeerBinding);
         yield return("Party world invite answer kick leader leave chat and disconnect",PartyLifecycle);
         yield return("Party world UDP relay endpoint table probe and forwarding",RelayAndProbe);
     }
@@ -133,19 +134,26 @@ internal static class PartyWorldTests
         var a=new Peer(1,"ALPHA",38,1,450,234);var b=new Peer(2,"BETA",38,1,460,235);var c=new Peer(3,"GAMMA",38,0,100,200);
         foreach(var (p,index) in new[]{(a,0),(b,1),(c,2)})await Register(world,p,(uint)(11+index),"acc"+index);
         await Enter(world,a);
-        Check.Equal(0,a.Frames().Count);
+        // Town entry resets the player's own 0/3 to town state 0 (nonzero would remove its entity).
+        var aSelf=a.Frames();Check.Equal(1,aSelf.Count);Check.Equal((ushort)3,aSelf[0].Opcode);
+        Check.Equal("01010000",Convert.ToHexString(aSelf[0].Body));
+        a.Clear();
         await Enter(world,b);
+        // Peer projection: 0/2 appearance, 0/3 state 0, 0/23 placement.
         var aFrames=a.Frames();
-        Check.Equal(2,aFrames.Count);
+        Check.Equal(3,aFrames.Count);
         Check.Equal((byte)0,aFrames[0].Class);Check.Equal((ushort)2,aFrames[0].Opcode);
         Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(aFrames[0].Body.AsSpan(145)));
-        Check.Equal((ushort)23,aFrames[1].Opcode);
-        Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(aFrames[1].Body));
-        Check.Equal((uint)38,BinaryPrimitives.ReadUInt32LittleEndian(aFrames[1].Body.AsSpan(2)));
-        Check.Equal((byte)1,aFrames[1].Body[6]);
+        Check.Equal((ushort)3,aFrames[1].Opcode);Check.Equal("01020000",Convert.ToHexString(aFrames[1].Body));
+        Check.Equal((ushort)23,aFrames[2].Opcode);
+        Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(aFrames[2].Body));
+        Check.Equal((uint)38,BinaryPrimitives.ReadUInt32LittleEndian(aFrames[2].Body.AsSpan(2)));
+        Check.Equal((byte)1,aFrames[2].Body[6]);
         var bFrames=b.Frames();
-        Check.Equal(2,bFrames.Count);Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(bFrames[0].Body.AsSpan(145)));
-        Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(bFrames[1].Body));
+        Check.Equal(4,bFrames.Count);Check.Equal("01020000",Convert.ToHexString(bFrames[0].Body));
+        Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(bFrames[1].Body.AsSpan(145)));
+        Check.Equal("01010000",Convert.ToHexString(bFrames[2].Body));
+        Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(bFrames[3].Body));
         // Movement broadcasts the exact C2S 7-byte tail (x,y,grid,speed) after the actor.
         a.Clear();
         await world.MoveAsync(b.Session,[0xCC,0x01,0xEA,0x00,0x05,0x68,0x00],7,CancellationToken.None);
@@ -156,22 +164,54 @@ internal static class PartyWorldTests
         Check.Equal((byte)5,moved.Body[6]);
         // A third player in another area sees nobody and is not seen.
         await Enter(world,c);
-        Check.Equal(0,c.Frames().Count);Check.Equal(1,a.Frames().Count);Check.Equal(2,b.Frames().Count);
+        Check.Equal(1,c.Frames().Count);Check.Equal(1,a.Frames().Count);Check.Equal(4,b.Frames().Count);
         // B moves to 38/0: old-area A gets 0/6, new-area C gets 0/2+0/23, and B swaps identities.
         a.Clear();b.Clear();c.Clear();
         await world.EnterTownAsync(b.Session,b.View() with {Town=38,Area=0,X=120,Y=210},b.Profile(),CancellationToken.None);
         var aAfter=a.Frames();Check.Equal(1,aAfter.Count);Check.Equal((ushort)6,aAfter[0].Opcode);
         Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(aAfter[0].Body));
-        var cAfter=c.Frames();Check.Equal(2,cAfter.Count);Check.Equal((ushort)2,cAfter[0].Opcode);Check.Equal((ushort)23,cAfter[1].Opcode);
-        Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(cAfter[1].Body));
-        var bAfter=b.Frames();Check.Equal(3,bAfter.Count);
-        Check.Equal((ushort)6,bAfter[0].Opcode);Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(bAfter[0].Body));
-        Check.Equal((ushort)2,bAfter[1].Opcode);Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(bAfter[1].Body.AsSpan(145)));
-        Check.Equal((ushort)23,bAfter[2].Opcode);Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(bAfter[2].Body));
+        var cAfter=c.Frames();Check.Equal(3,cAfter.Count);Check.Equal((ushort)2,cAfter[0].Opcode);
+        Check.Equal((ushort)3,cAfter[1].Opcode);Check.Equal((ushort)23,cAfter[2].Opcode);
+        Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(cAfter[2].Body));
+        var bAfter=b.Frames();Check.Equal(5,bAfter.Count);
+        Check.Equal("01020000",Convert.ToHexString(bAfter[0].Body));
+        Check.Equal((ushort)6,bAfter[1].Opcode);Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(bAfter[1].Body));
+        Check.Equal((ushort)2,bAfter[2].Opcode);Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(bAfter[2].Body.AsSpan(145)));
+        Check.Equal((ushort)3,bAfter[3].Opcode);Check.Equal("01030000",Convert.ToHexString(bAfter[3].Body));
+        Check.Equal((ushort)23,bAfter[4].Opcode);Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(bAfter[4].Body));
+        // Disconnect removes the actor from observers.
         c.Clear();
         await world.DisconnectAsync(b.Session,CancellationToken.None);
         var cGone=c.Frames();Check.Equal(1,cGone.Count);Check.Equal((ushort)6,cGone[0].Opcode);
         Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(cGone[0].Body));
+    }
+
+    private static byte[] Binding(ushort actor)
+    {
+        byte[] body=new byte[64];body[0]=1;body[1]=1;body[4]=19;
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(26),actor);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(36),89);
+        return body;
+    }
+
+    private static async Task PeerBinding()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var a=new Peer(1,"ALPHA",38,1,450,234);var b=new Peer(2,"BETA",38,1,460,235);
+        await Register(world,a,11,"acc0");await Register(world,b,12,"acc1");
+        await world.EnterTownAsync(a.Session,a.View() with {Town=38,Area=1,X=450,Y=234},a.Profile(),CancellationToken.None,Binding(1));
+        a.Clear();
+        // B's binding names another actor: it is not forwarded.
+        await world.EnterTownAsync(b.Session,b.View() with {Town=38,Area=1,X=460,Y=235},b.Profile(),CancellationToken.None,Binding(7));
+        var toA=a.Frames();Check.Equal(3,toA.Count);
+        Check.Equal((ushort)2,toA[0].Opcode);Check.Equal((ushort)3,toA[1].Opcode);Check.Equal((ushort)23,toA[2].Opcode);
+        // B sees A as mode0, A's own mode1, 0/3 state 0, 0/23.
+        var toB=b.Frames().Skip(1).ToList();
+        Check.Equal(4,toB.Count);
+        Check.Equal((ushort)2,toB[0].Opcode);Check.Equal((byte)0,toB[0].Body[0]);
+        Check.Equal((ushort)2,toB[1].Opcode);Check.Bytes(Binding(1),toB[1].Body);
+        Check.Equal((ushort)3,toB[2].Opcode);Check.Equal("01010000",Convert.ToHexString(toB[2].Body));
+        Check.Equal((ushort)23,toB[3].Opcode);
     }
 
     private static async Task PartyLifecycle()
@@ -198,6 +238,16 @@ internal static class PartyWorldTests
         Check.Equal(1,b.Frames().Count);Check.Equal((byte)1,b.Frames()[0].Class);Check.Equal((ushort)11,b.Frames()[0].Opcode);
         Check.Bytes([1,1,0,1,0],b.Frames()[0].Body);
         var declined=a.Frames().Single(f=>f.Class==0);Check.Equal((ushort)8,declined.Opcode);Check.Bytes(Hex("0200 0000000000"),declined.Body);
+        // Player menu (C10 mode15): only 0/7 mode15 to the requester, no ACK10.
+        a.Clear();b.Clear();
+        await world.InviteAsync(a.Session,new(2,15,0,0,0),20,CancellationToken.None);
+        var menu=a.Frames().Single();Check.Equal((byte)0,menu.Class);Check.Equal((ushort)7,menu.Opcode);
+        Check.Bytes(Hex("0200 0F 00000000 FFFF"),menu.Body);Check.Equal(0,b.Frames().Count);
+        // Unknown target: silent.
+        a.Clear();
+        await world.InviteAsync(a.Session,new(99,15,0,0,0),21,CancellationToken.None);
+        Check.Equal(0,a.Frames().Count);
+        // Re-invite and accept.
         a.Clear();b.Clear();
         await world.InviteAsync(a.Session,new(2,0,0,0,0),13,CancellationToken.None);
         b.Clear();

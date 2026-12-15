@@ -14,7 +14,12 @@ public static class LocalPartyWorldPackets
     public const ushort InviteNoticeOpcode=7, DeclineNoticeOpcode=8, RosterOpcode=9,
         KickNoticeOpcode=10, EndpointOpcode=11, ChatNoticeOpcode=12, LeaderNoticeOpcode=26,
         VitalsNoticeOpcode=153, ActorRemoveOpcode=6, PositionNoticeOpcode=22,
-        AreaNoticeOpcode=23, TownNoticeOpcode=24;
+        AreaNoticeOpcode=23, TownNoticeOpcode=24, UserStateOpcode=3;
+    // 0/3 writes the actor's user state (native +32). State 0 is town; 1-3 or
+    // 7+ removes the actor's scene entity, so a loaded player freezes if it
+    // receives a nonzero self state. The native other-player menu stays closed
+    // while the requester's state is 4, so town entry resets it to 0.
+    public const byte TownState=0;
 
     public sealed record PeerRequest(ushort Target,byte Mode,uint Value0,ushort Value1,uint Value2);
     public sealed record PeerAnswer(ushort Source,byte Mode,bool Refused);
@@ -92,6 +97,14 @@ public static class LocalPartyWorldPackets
         body[2]=15;
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(3),value0);
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(7),partyPresent?(ushort)0:ushort.MaxValue);
+        return body;
+    }
+    // 0/3 user state: U8 count, then U16 actor + U8 state per row.
+    public static byte[] UserState(ushort actor,byte state)
+    {
+        byte[] body=new byte[4];body[0]=1;
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(1),actor);
+        body[3]=state;
         return body;
     }
     public static byte[] Decline(ushort actor)

@@ -41,6 +41,8 @@ public sealed class LocalPartyWorld : IAsyncDisposable
         public int ChannelId {get;set;}=TownChannelId;
         public LocalCharacterView? View {get;set;}
         public byte[]? Profile {get;set;}
+        // The player's own 0/2 mode1 (actor @26); forwarded to viewers after mode0.
+        public byte[]? Binding {get;set;}
         public string Name {get;set;}="";
         public uint Town {get;set;}
         public byte Area {get;set;}
@@ -280,7 +282,7 @@ public sealed class LocalPartyWorld : IAsyncDisposable
         finally{_gate.Release();}
     }
 
-    public async ValueTask EnterTownAsync(GameSession session,LocalCharacterView view,byte[] profile,CancellationToken token)
+    public async ValueTask EnterTownAsync(GameSession session,LocalCharacterView view,byte[] profile,CancellationToken token,byte[]? binding=null)
     {
         await _gate.WaitAsync(token);
         try
@@ -299,9 +301,13 @@ public sealed class LocalPartyWorld : IAsyncDisposable
                 }
             }
             peer.Actor=view.Id;peer.View=view;peer.Profile=profile;peer.Name=NameOf(profile,view);
+            peer.Binding=binding is {Length:>=40}&&BinaryPrimitives.ReadUInt16LittleEndian(binding.AsSpan(26))==view.Id?binding:null;
             peer.Town=view.Town;peer.Area=view.Area;peer.X=view.X;peer.Y=view.Y;
             peer.Direction=view.Direction;peer.State=view.AreaState;peer.Located=true;peer.Ready=true;
             _byActor[peer.Actor]=peer.Id;
+            // Town user state for the player itself, as the reference server restores after 0/36.
+            await SendFramesAsync(peer,0,[(0,LocalPartyWorldPackets.UserStateOpcode,
+                LocalPartyWorldPackets.UserState(peer.Actor,LocalPartyWorldPackets.TownState))],token);
             await ReconcileAroundAsync(peer,token);
             _log.LogInformation("PartyPeerEnterTown Session={Session} Actor={Actor} Town={Town}/{Area} Party={Party}",peer.Id,peer.Actor,peer.Town,peer.Area,peer.PartyId);
         }
@@ -412,8 +418,10 @@ public sealed class LocalPartyWorld : IAsyncDisposable
             bool eligibleTarget=target is not null&&target!=source&&Usable(target);
             if(request.Mode==15)
             {
-                if(!eligibleTarget){await ReplyAsync(source,LocalPartyWorldPackets.InviteRequestOpcode,sequence,LocalPartyWorldPackets.CommandRejected(),token);return;}
-                await ReplyAsync(source,LocalPartyWorldPackets.InviteRequestOpcode,sequence,LocalPartyWorldPackets.CommandAccepted(),token);
+                // Player menu: the native client opens it from 0/7 alone. No ACK10
+                // either way (reference servers send none); an ACK arriving next to
+                // the 0/7 keeps the menu closed.
+                if(!eligibleTarget)return;
                 await SendFramesAsync(source,sequence,[(0,LocalPartyWorldPackets.InviteNoticeOpcode,
                     LocalPartyWorldPackets.MenuNotice(request.Target,request.Value0,PartyOfCore(target!) is not null))],token);
                 return;
@@ -458,7 +466,7 @@ public sealed class LocalPartyWorld : IAsyncDisposable
             _pending[key]=pending;
             var notices=new List<(byte,ushort,byte[])>();
             if(!target.Known.ContainsKey(source.Id)&&source.Profile is not null)
-                notices.Add((0,2,source.Profile));
+                notices.AddRange(Projection(source,placed:false));
             var sourceView=source.View;
             notices.Add((0,LocalPartyWorldPackets.InviteNoticeOpcode,
                 LocalPartyWorldPackets.Invite(source.Actor,request.Value0,sourceView?.FatigueUsed??0,100,
@@ -740,6 +748,17 @@ public sealed class LocalPartyWorld : IAsyncDisposable
         return new PacketWriter(13).U16(peer.Actor).U32(peer.Town).U8(peer.Area).U16(peer.X).U16(peer.Y)
             .U8(direction).U8(peer.State).Bytes();
     }
+    // Reference order: appearance (mode0), the player's own mode1 user info,
+    // user state, placement. FreshRoot (same client build) always sends the
+    // mode1 for town peers; without it the native peer stays half-initialized.
+    private (byte Class,ushort Opcode,byte[] Body)[] Projection(Peer source,bool placed)
+    {
+        var frames=new List<(byte Class,ushort Opcode,byte[] Body)>{(0,2,source.Profile!)};
+        if(source.Binding is not null)frames.Add((0,2,source.Binding));
+        frames.Add((0,LocalPartyWorldPackets.UserStateOpcode,LocalPartyWorldPackets.UserState(source.Actor,LocalPartyWorldPackets.TownState)));
+        if(placed)frames.Add((0,LocalPartyWorldPackets.AreaNoticeOpcode,Placement(source)));
+        return [..frames];
+    }
     private static byte[] ActorBody(ushort actor)=>new PacketWriter(2).U16(actor).Bytes();
     private static byte[] DeleteBody(ushort party,byte group,byte channel)=>new PacketWriter(12).U16(1).U16(9999).U16(party)
         .U8(group).U8(channel).U8(0).U8(3).U16(0).Bytes();
@@ -751,17 +770,17 @@ public sealed class LocalPartyWorld : IAsyncDisposable
             bool same=SameScene(peer,other);bool party=SameParty(peer,other);
             if(same)
             {
-                if(await SendFramesAsync(other,0,[(0,2,peer.Profile!),(0,LocalPartyWorldPackets.AreaNoticeOpcode,Placement(peer))],token))
+                if(await SendFramesAsync(other,0,Projection(peer,placed:true),token))
                     other.Known[peer.Id]=peer.Actor;
-                if(await SendFramesAsync(peer,0,[(0,2,other.Profile!),(0,LocalPartyWorldPackets.AreaNoticeOpcode,Placement(other))],token))
+                if(await SendFramesAsync(peer,0,Projection(other,placed:true),token))
                     peer.Known[other.Id]=other.Actor;
             }
             else if(party)
             {
                 if(!other.Known.ContainsKey(peer.Id))
-                    if(await SendFramesAsync(other,0,[(0,2,peer.Profile!)],token))other.Known[peer.Id]=peer.Actor;
+                    if(await SendFramesAsync(other,0,Projection(peer,placed:false),token))other.Known[peer.Id]=peer.Actor;
                 if(!peer.Known.ContainsKey(other.Id))
-                    if(await SendFramesAsync(peer,0,[(0,2,other.Profile!)],token))peer.Known[other.Id]=other.Actor;
+                    if(await SendFramesAsync(peer,0,Projection(other,placed:false),token))peer.Known[other.Id]=other.Actor;
             }
             else
             {
@@ -792,12 +811,12 @@ public sealed class LocalPartyWorld : IAsyncDisposable
                 if(source==target||source.Actor==0||source.Profile is null||target.Known.ContainsKey(source.Id))continue;
                 if(SameScene(source,target))
                 {
-                    if(await SendFramesAsync(target,0,[(0,2,source.Profile),(0,LocalPartyWorldPackets.AreaNoticeOpcode,Placement(source))],token))
+                    if(await SendFramesAsync(target,0,Projection(source,placed:true),token))
                         target.Known[source.Id]=source.Actor;
                 }
                 else if(SameParty(source,target))
                 {
-                    if(await SendFramesAsync(target,0,[(0,2,source.Profile)],token))target.Known[source.Id]=source.Actor;
+                    if(await SendFramesAsync(target,0,Projection(source,placed:false),token))target.Known[source.Id]=source.Actor;
                 }
             }
         }
