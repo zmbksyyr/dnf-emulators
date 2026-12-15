@@ -856,9 +856,12 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         if(body is null)return Error("请求正文无效。");
         string? action=Text(body.Value,"action");
         bool giveUp=action=="give-up";
-        string? prefix=action switch {"accept"=>"//quest","complete"=>"//questclear2",_=>null};
-        if(prefix is null&&!giveUp)
-            return Error("当前 GM 网页支持接受任务、无奖励完成和放弃任务，其它任务操作未实现。",501,true);
+        bool completeChain=action=="complete-chain";
+        bool uncomplete=action=="uncomplete";
+        bool uncompleteChain=action=="uncomplete-chain";
+        string? prefix=action switch {"accept"=>"//quest","complete" or "complete-chain"=>"//questclear2",_=>null};
+        if(prefix is null&&!giveUp&&!uncomplete&&!uncompleteChain)
+            return Error("当前 GM 网页支持接受任务、放弃任务、无奖励完成、取消完成及连锁操作，其它任务操作未实现。",501,true);
         if(!TryGet(body.Value,"questIds",out var ids)||ids.ValueKind!=JsonValueKind.Array)
             return Error("请选择任务。");
         var questIds=new List<ushort>();
@@ -872,14 +875,22 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         var row=ReadCharacter(id);
         if(row is null)return Error("角色不存在，请刷新角色列表。",404);
         Guid request=Guid.TryParse(Text(body.Value,"requestId"),out var parsed)?parsed:Guid.NewGuid();
+        ushort[] targets=completeChain?PrerequisiteClosure(quests,questIds)
+            :uncompleteChain?DependentClosure(quests,questIds):questIds.Distinct().ToArray();
         int success=0;
         string? firstError=null;
-        foreach(ushort questId in questIds.Distinct())
+        foreach(ushort questId in targets)
         {
             if(giveUp)
             {
                 var reply=await operators.AbandonQuestAsync(row.Account,(ushort)id,questId,token);
                 if(reply.Status=="QuestAbandoned")success++;
+                else firstError??=reply.Reason??reply.Status;
+            }
+            else if(uncomplete||uncompleteChain)
+            {
+                var reply=await operators.UncompleteQuestAsync(row.Account,(ushort)id,questId,QuestOperation(request,questId),token);
+                if(reply.Status=="QuestUncompleted")success++;
                 else firstError??=reply.Reason??reply.Status;
             }
             else
@@ -891,9 +902,54 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
             }
         }
         if(success==0)return Error(firstError??"任务修改失败。",409);
-        string message=$"已处理 {success}/{questIds.Count} 个任务。";
-        if(success<questIds.Count)message+="部分任务未处理："+(firstError??"");
+        string message=$"已处理 {success}/{targets.Length} 个任务。";
+        if(success<targets.Length)message+="部分任务未处理："+(firstError??"");
         return JsonResult(new {message,replay=false,detail=new { }});
+    }
+
+    internal static ushort[] PrerequisiteClosure(ILocalQuestCatalog catalog,IEnumerable<ushort> roots)
+    {
+        var seen=new HashSet<ushort>();
+        var stack=new Stack<ushort>(roots);
+        while(stack.Count>0)
+        {
+            ushort id=stack.Pop();
+            if(!seen.Add(id))continue;
+            var definition=catalog.Get(id);
+            if(definition is null)continue;
+            if(definition.Parent!=0)stack.Push(definition.Parent);
+            foreach(var group in definition.Required)
+                foreach(ushort required in group)
+                    if(required!=0)stack.Push(required);
+        }
+        return [..seen];
+    }
+
+    internal static ushort[] DependentClosure(ILocalQuestCatalog catalog,IEnumerable<ushort> roots)
+    {
+        var edges=new Dictionary<ushort,List<ushort>>();
+        void Edge(ushort from,ushort to)
+        {
+            if(from==0||to==0)return;
+            if(!edges.TryGetValue(from,out var list))edges[from]=list=[];
+            list.Add(to);
+        }
+        foreach(var definition in catalog.All)
+        {
+            foreach(var group in definition.Required)
+                foreach(ushort required in group)Edge(required,definition.Id);
+            foreach(ushort child in definition.Children)Edge(definition.Id,child);
+        }
+        var seen=new HashSet<ushort>();
+        var queue=new Queue<ushort>(roots);
+        while(queue.Count>0)
+        {
+            ushort id=queue.Dequeue();
+            if(!seen.Add(id))continue;
+            if(edges.TryGetValue(id,out var dependents))
+                foreach(ushort dependent in dependents)queue.Enqueue(dependent);
+        }
+        return [..seen];
     }
 
     private static Guid QuestOperation(Guid requestId,ushort questId)

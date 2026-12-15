@@ -1,4 +1,7 @@
+using System.Collections.Immutable;
+using Serve100.Game;
 using Serve100.Host;
+using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
 
@@ -7,6 +10,7 @@ internal static class GmWebServiceTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("GM web equipment types use canonical frontend codes",EquipmentTypes);
+        yield return("GM web quest chain closures follow prerequisites dependencies and children",QuestClosures);
     }
 
     private static Task EquipmentTypes()
@@ -22,6 +26,21 @@ internal static class GmWebServiceTests
         Check.Equal("aurora avatar",GmWebService.EquipmentType("equipment/character/common/avatar/aura/foo.equ"));
         Check.Equal("title name",GmWebService.EquipmentType("equipment/character/common/title/foo.equ"));
         Check.Equal("creature",GmWebService.EquipmentType("equipment/creature/faras.equ"));
+        return Task.CompletedTask;
+    }
+
+    private static Task QuestClosures()
+    {
+        var root=LocalQuestCatalog.Parse(100,LocalGameplayRulesTests.MeetNpc) with
+            {Required=[],Children=ImmutableArray.Create<ushort>(104)};
+        var child=LocalQuestCatalog.Parse(101,LocalGameplayRulesTests.MeetNpc) with {Required=[[100]]};
+        var grandchild=LocalQuestCatalog.Parse(102,LocalGameplayRulesTests.MeetNpc) with {Required=[[101]]};
+        var sibling=LocalQuestCatalog.Parse(103,LocalGameplayRulesTests.MeetNpc) with {Required=[[100]]};
+        var parentChild=LocalQuestCatalog.Parse(104,LocalGameplayRulesTests.MeetNpc) with {Parent=100};
+        var catalog=new LocalGameplayRulesTests.QuestCatalog(root,child,grandchild,sibling,parentChild);
+        Check.True(GmWebService.PrerequisiteClosure(catalog,[102]).ToHashSet().SetEquals(new ushort[]{100,101,102}));
+        Check.True(GmWebService.DependentClosure(catalog,[100]).ToHashSet().SetEquals(new ushort[]{100,101,102,103,104}));
+        Check.True(GmWebService.PrerequisiteClosure(catalog,[104]).ToHashSet().SetEquals(new ushort[]{100,104}));
         return Task.CompletedTask;
     }
 }

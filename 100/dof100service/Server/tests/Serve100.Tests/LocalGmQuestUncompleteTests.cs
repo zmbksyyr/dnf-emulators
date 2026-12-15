@@ -1,0 +1,39 @@
+using Serve100.Game;
+using Serve100.Infrastructure.Resources;
+
+namespace Serve100.Tests;
+
+internal static class LocalGmQuestUncompleteTests
+{
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("GM quest uncomplete clears the completed flag and replays exactly",UncompleteAndReplay);
+    }
+
+    private static async Task UncompleteAndReplay()
+    {
+        var f=await LocalGmGameTests.New("gm-quest-uncomplete");
+        var q=LocalQuestCatalog.Parse(100,LocalGameplayRulesTests.MeetNpc) with
+            {MinimumLevel=50,Required=[[99]],AwakeningAward=new(0,0),Materials=[],Rewards=[]};
+        var catalog=new LocalGameplayRulesTests.QuestCatalog(q);
+        Check.Equal(LocalGmStatus.QuestAccepted,
+            (await f.Gm(new LocalGmCommand("//quest 100",Guid.NewGuid().ToString("N")),catalog)).Result);
+        Check.Equal(LocalGmStatus.QuestCleared,
+            (await f.Gm(new LocalGmCommand("//questclear2 100",Guid.NewGuid().ToString("N")),catalog)).Result);
+        Check.True(f.Account.Selected!.Gameplay.Quests.Cleared.ContainsKey(100));
+        async Task<LocalGmOutcome> Run(SessionCommand command)
+            =>(LocalGmOutcome)f.Apply(await f.Executor(catalog).ExecuteAsync(command,f.Context,default)).Outcome!;
+        var command=new LocalGmQuestUncompleteCommand("local",1,100,Guid.NewGuid(),"test uncomplete");
+        Check.Equal(LocalGmStatus.Granted,(await Run(command)).Result);
+        Check.True(!f.Account.Selected!.Gameplay.Quests.Cleared.ContainsKey(100));
+        var committed=f.Assets;
+        Check.Equal(LocalGmStatus.Replay,(await Run(command)).Result);
+        await f.ColdUnchanged(committed);
+        Check.Equal(LocalGmStatus.Unchanged,(await Run(new LocalGmQuestUncompleteCommand("local",1,100,Guid.NewGuid(),"again"))).Result);
+        Check.Equal(LocalGmStatus.QuestAccepted,
+            (await f.Gm(new LocalGmCommand("//quest 100",Guid.NewGuid().ToString("N")),catalog)).Result);
+        Check.Equal(LocalGmStatus.Rejected,(await Run(new LocalGmQuestUncompleteCommand("local",1,100,Guid.NewGuid(),"active"))).Result);
+        Check.Equal(LocalGmStatus.Rejected,(await Run(new LocalGmQuestUncompleteCommand("local",1,100,Guid.Empty,"bad op"))).Result);
+        Check.Equal(LocalGmStatus.Rejected,(await Run(new LocalGmQuestUncompleteCommand("local",1,101,Guid.NewGuid(),"unknown"))).Result);
+    }
+}

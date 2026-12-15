@@ -73,6 +73,23 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
             return new("QuestAbandoned",Guid.Empty);
         return new(outcome.Result.ToString(),Guid.Empty,outcome.Reason);
     }
+    public async Task<LocalGmOperatorReply> UncompleteQuestAsync(string account,ushort character,ushort questId,Guid operationId,
+        CancellationToken token)
+    {
+        if(!policy.CanUse(account))return new("Forbidden",operationId,"Account is not authorized for GM quest changes");
+        var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
+            &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current&&LocalEntryRules.Owns(current,session.Id)
+            &&current.Account==account&&current.Selected?.Id==character).ToArray();
+        if(candidates.Length!=1)
+            return new("Rejected",operationId,"Exactly one selected online owner is required for the target");
+        var effect=await candidates[0].SubmitAsync(new LocalGmQuestUncompleteCommand(account,character,questId,operationId,
+            "网页 GM 取消任务完成"),token);
+        if(effect.Outcome is not LocalGmOutcome outcome)
+            return new("Rejected",operationId,"Unexpected GM quest uncomplete result");
+        if(outcome.Result is LocalGmStatus.Granted or LocalGmStatus.Replay or LocalGmStatus.Unchanged)
+            return new("QuestUncompleted",operationId);
+        return new(outcome.Result.ToString(),operationId,outcome.Reason);
+    }
     public async Task<LocalGmOperatorReply> ResetSkillsAsync(string account,ushort character,CancellationToken token)
     {
         if(!policy.CanUse(account))return new("Forbidden",Guid.Empty,"Account is not authorized for GM skill changes");

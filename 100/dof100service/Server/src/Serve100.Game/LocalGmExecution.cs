@@ -34,6 +34,8 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
         if(command is LocalGmLevelGrantCommand or LocalGmExperienceGrantCommand or LocalGmSetSpCommand or LocalGmSetTpCommand
             or LocalGmResetFatigueCommand)
             return await LocalGmProgressionExecution.ExecuteAsync(store,policy,progression,skills,command,context,token);
+        if(command is LocalGmQuestUncompleteCommand uncomplete)
+            return await LocalGmQuestUncompleteExecution.ExecuteAsync(store,policy,quests,uncomplete,context,token);
         if(command is not (LocalGmCommand or LocalGmKillPlanCommand or LocalGmKillActorCommand))
             return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
