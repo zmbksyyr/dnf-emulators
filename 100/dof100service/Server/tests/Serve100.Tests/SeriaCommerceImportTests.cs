@@ -12,6 +12,7 @@ internal static class SeriaCommerceImportTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Seria commerce frozen import uses literal then resource fallback and admits only NPC2",Resolved);
+        yield return("Seria commerce import admits every on-screen unconditional merchant",AdmitsImportedMerchants);
         yield return("Seria commerce main NPC replaces imported set and dependency identity participates in hash",Overrides);
         yield return("Seria commerce conditional unknown cyclic changed and oversized imports stay closed",Rejected);
     }
@@ -42,6 +43,15 @@ internal static class SeriaCommerceImportTests
         Check.Equal(1,replacement.Npcs.Length);Check.Equal(7u,replacement.Npcs[0].Id);
         Check.Equal(0,Read(Main+"[NPC]\n[/NPC]\n").Npcs.Length);
         Check.True(original.ResourceHash!=Read(hash:new('B',64)).ResourceHash);
+        return Task.CompletedTask;
+    }
+    private static Task AdmitsImportedMerchants()
+    {
+        const string imported="[NPC]\n2 `[right]` 455 125 0 400001285 `[left]` 555 160 0 400001002 `[right]` 550 -55 0\n[/NPC]\n";
+        var result=Read(imported:imported);
+        Check.Equal(2,result.Npcs.Length);
+        Check.Equal(new TownNpcPlacements.Placement(2,455,125),result.Npcs[0]);
+        Check.Equal(new TownNpcPlacements.Placement(400001285,555,160),result.Npcs[1]);
         return Task.CompletedTask;
     }
     private static Task Rejected()

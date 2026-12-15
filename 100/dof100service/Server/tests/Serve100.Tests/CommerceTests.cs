@@ -209,6 +209,9 @@ internal static partial class CommerceTests
         Check.Equal(5u,catalog.ResolveNpc(c,1,2,10).UnitPrice);Check.Equal(2u,catalog.SalePrice(10));Check.Equal(7u,catalog.ResolveCash(c,99).Cera);
         Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(c,2,2,10));Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(c,1,3,10));
         Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(c with {Job=1},1,2,10));Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(c with {Area=1},1,2,10));
+        catalog.RequireSale(c,1,2);catalog.RequireSale(c,1,400001221);
+        Check.Throws<InvalidDataException>(()=>catalog.RequireSale(c,2,2));
+        Check.Throws<InvalidDataException>(()=>catalog.RequireSale(c with {Area=1},1,2));
         Check.Throws<InvalidDataException>(()=>FixtureCatalog("[purchase limit]\n1\n").ResolveNpc(c,1,2,10));
         Check.Throws<InvalidDataException>(()=>FixtureCatalog(priceSuffix:"[expiration date]\n2021 12 9\n").ResolveNpc(c,1,2,10));
         Check.Throws<InvalidDataException>(()=>FixtureCatalog(cashSuffix:"[discount list]\n99 50\n[/discount list]\n").ResolveCash(c,99));

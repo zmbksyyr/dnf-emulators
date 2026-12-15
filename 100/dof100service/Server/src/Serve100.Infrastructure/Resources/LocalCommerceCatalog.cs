@@ -259,8 +259,16 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public void RequireSale(LocalCharacter character,uint npc,uint shop)
     {
         Ready();
-        if(!_townShops.TryGetValue((npc,shop),out var placements)
-            || !placements.Any(placed=>_townScenes!.HasNpc(character,placed)&&_visibility!.Allows(character,placed)))
+        if(_townShops.TryGetValue((npc,shop),out var placements)
+            && placements.Any(placed=>_townScenes!.HasNpc(character,placed)&&_visibility!.Allows(character,placed)))
+            return;
+        // The native shop window can carry an event/dynamic shop identity that
+        // has no PVF itemshop resource (the Fate merchant sends 400001221 while
+        // its role binds 400000197). Sale prices come from the item, so a
+        // visible merchant NPC with a shop role is enough, matching the
+        // reference server's sell contract.
+        if(_townScenes is null || !_townScenes.HasNpc(character,npc) || !_merchantNpcs.Contains(npc)
+            || !_visibility!.Allows(character,npc))
             throw new InvalidDataException("Shop wire NPC has no visible qualified placement in the current area/story phase");
     }
     public void RequireDisassembly(LocalCharacter character,uint npc)
