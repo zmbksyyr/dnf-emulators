@@ -137,4 +137,42 @@ internal sealed class CommerceResourceTexts
         if(skills)throw new InvalidDataException("Unterminated equipment skill container");
         return Numbers(value??"").FirstOrDefault(Numbers(price??"").FirstOrDefault(-1));
     }
+    // Sale metadata tolerates repeated and nested fields that do not describe the
+    // root item value (for example monster cards keep an ability [value] inside
+    // [all skill item container]). Purchase validation keeps the strict ItemValue
+    // contract above.
+    public static (double Value,bool Forbidden) SaleValue(string text,bool stackable)
+    {
+        var fields=new GiftResourceScript(text).Fields;
+        string? value=null,price=null;bool skills=false,forbidden=false;
+        foreach(var field in fields)
+        {
+            if(field.Name=="all skill item container")
+            {
+                if(skills)throw new InvalidDataException("Nested equipment skill container");
+                skills=true;continue;
+            }
+            if(field.Name=="/all skill item container")
+            {
+                if(!skills)throw new InvalidDataException("Unmatched equipment skill container");
+                skills=false;continue;
+            }
+            if(skills)continue;
+            if(field.Name is "not for sale" or "not sell" or "cannot sell")
+            {
+                if(Numbers(field.Value).Any(n=>n!=0))forbidden=true;
+                continue;
+            }
+            if(field.Name=="value"&&value is null)value=field.Value;
+            else if(field.Name=="price"&&price is null)price=field.Value;
+        }
+        if(skills)throw new InvalidDataException("Unterminated equipment skill container");
+        if(string.IsNullOrWhiteSpace(value))value=null;
+        if(string.IsNullOrWhiteSpace(price))price=null;
+        double raw;
+        if(value is not null)raw=Numbers(value).FirstOrDefault(-1);
+        else if(price is not null)raw=Numbers(price).FirstOrDefault(-1);
+        else raw=stackable?0:-1;
+        return(raw,forbidden);
+    }
 }

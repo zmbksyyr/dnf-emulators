@@ -69,7 +69,11 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
                 Args=[],ContentRootPath=root,WebRootPath=webRoot,ApplicationName=typeof(GmWebService).Assembly.GetName().Name
             });
             builder.Logging.ClearProviders();
-            builder.WebHost.UseUrls("http://127.0.0.1:0");
+            // Debug deployments may expose the console on a fixed public port.
+            // The default stays loopback-only with a random port for local runs.
+            string gmUrl=Environment.GetEnvironmentVariable("SERVE100_GM_WEB_URL")??"http://127.0.0.1:0";
+            bool publicDebug=Environment.GetEnvironmentVariable("SERVE100_GM_WEB_PUBLIC")=="1";
+            builder.WebHost.UseUrls(gmUrl);
             var web=builder.Build();
             web.Use(async (context,next)=>
             {
@@ -77,7 +81,12 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
                 int port=context.Connection.LocalPort;
                 bool loopback=context.Connection.RemoteIpAddress is { } remote&&IPAddress.IsLoopback(remote);
                 bool expectedHost=host==$"127.0.0.1:{port}"||host==$"localhost:{port}";
-                if(!loopback||!expectedHost)
+                if(!publicDebug&&(!loopback||!expectedHost))
+                {
+                    context.Response.StatusCode=403;
+                    return;
+                }
+                if(publicDebug&&!expectedHost&&host.Length==0)
                 {
                     context.Response.StatusCode=403;
                     return;

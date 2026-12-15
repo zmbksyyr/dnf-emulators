@@ -162,9 +162,12 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             if(deathCoin && commerce is LocalCashBuyCommand deathCash && (deathCash.Lines.Length!=1
                 || deathCash.Lines[0] is not {Commodity:100004,Ordinary:true,CouponTemplate:0,CouponSlot:0}))
                 throw new InvalidDataException("Death purchase requires the single countdown revival coin");
-            var seriaTime=clock?.Invoke()??DateTimeOffset.UtcNow;
+            DateTimeOffset? seriaPurchaseTime=null;
             if(commerce is LocalNpcBuyCommand {Npc:2,Shop:15,Template:LocalSeriaExchangeRules.Product})
-                scene+=$":seria:{LocalCashPurchaseLimits.DayStart(seriaTime)}";
+            {
+                seriaPurchaseTime=clock?.Invoke()??DateTimeOffset.UtcNow;
+                scene+=$":seria:{LocalCashPurchaseLimits.DayStart(seriaPurchaseTime.Value)}";
+            }
             string request=commerce is LocalSystemMailCommand or LocalMailReadCommand?string.Empty:JsonSerializer.Serialize(commerce,commerce.GetType());
             if(commerce is not (LocalSystemMailCommand or LocalMailReadCommand) && context.Snapshot.Get<LocalCommerceReplay>() is {} replay
                 && replay.Scene==scene && replay.Request==request && replay.Revision==before.Revision && replay.AccountRevision==before.AccountRevision)
@@ -265,7 +268,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     LocalMailboxRules.Validate(character.Gameplay.Mailbox);return new("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.MailRead,account,before));
                 case LocalNpcBuyCommand {Npc:2,Shop:15,Template:LocalSeriaExchangeRules.Product} seria when catalog.SeriaExchange is not null:
                     if(dungeonRoom is not null||!town)throw new InvalidDataException("Seria exchange requires a ready town");
-                    seriaPurchase=new(seria,seriaTime);
+                    seriaPurchase=new(seria,seriaPurchaseTime??throw new InvalidDataException("Seria exchange time is unavailable"));
                     next=LocalSeriaExchangeRules.Plan(account,before,seriaPurchase,catalog);status=LocalCommerceStatus.Bought;break;
                 case LocalNpcBuyCommand buy:
                     var offer=dungeonRoom is null?catalog.ResolveNpc(character,buy.Npc,buy.Shop,buy.Template)

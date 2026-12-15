@@ -225,16 +225,17 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         string? equipmentPath=_resources.TryResolve("equipment",id);
         string text=_resources.Text(equipmentPath??_resources.Resolve("stackable",id));
         var repair=equipmentPath is null?null:ParseEquipmentRepair(id,equipmentPath,text);
+        if(equipmentPath is null)
+        {
+            var (saleRaw,banned)=CommerceResourceTexts.SaleValue(text,stackable:true);
+            if(saleRaw<0 || saleRaw>uint.MaxValue || saleRaw!=Math.Truncate(saleRaw) || banned)
+                return new(null,null,null);
+            return new((uint)((long)saleRaw/5),null,null);
+        }
         double raw=CommerceResourceTexts.ItemValue(text);
-        // Intact stackable items without monetary fields have a native zero sale
-        // value (for example the account-bound avatar binder). Do not change
-        // ItemValue's missing-price result used by purchase validation.
-        if(equipmentPath is null && CommerceResourceTexts.Section(text,"value").Trim().Length==0
-            && CommerceResourceTexts.Section(text,"price").Trim().Length==0)raw=0;
         if(raw<0 || raw>uint.MaxValue || raw!=Math.Truncate(raw) || CommerceResourceTexts.Number(text,"not for sale")!=0 || CommerceResourceTexts.Number(text,"cannot sell")!=0)
             return new(null,null,repair);
         long value=(long)raw;
-        if(equipmentPath is null)return new((uint)(value/5),null,null);
         var rates=CommerceResourceTexts.Numbers(CommerceResourceTexts.Section(_resources.Text("equipment/pricetable.tbl"),"rate"));
         if(rates.Length==0 || rates[0] is <=0 or >1000 || rates[0]!=Math.Truncate(rates[0]))
             throw new InvalidDataException("Equipment sell rate invalid");

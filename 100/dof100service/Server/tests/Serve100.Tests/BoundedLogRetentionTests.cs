@@ -11,6 +11,7 @@ internal static class BoundedLogRetentionTests
         yield return ("Runtime log pools share exactly 100 MiB and cannot enlarge production quotas", PoolContract);
         yield return ("Runtime log rotation preserves complete latest records and bounds current plus history", Rotation);
         yield return ("Runtime event quota spans old run records, identity and fatal evidence only", HistoricalEvents);
+        yield return ("Runtime full event pool frees older runs in bulk instead of rotating every append", FullPoolHeadroom);
         yield return ("Runtime metadata replacement reserves temporary bytes and protects active receipts", MetadataReplacement);
         yield return ("Runtime metadata append rotates complete records and excludes diagnostic exports", MetadataAppend);
         yield return ("Runtime log rejects duplicate pool writers, oversized records and reparse paths", Refusal);
@@ -96,6 +97,26 @@ internal static class BoundedLogRetentionTests
             .Where(file=>Path.GetFileName(file)=="events.jsonl" || file.EndsWith(".retained",StringComparison.Ordinal) || Path.GetFileName(file)=="run.json" || Path.GetFileName(file).StartsWith("fatal-",StringComparison.Ordinal)).ToArray();
         Check.True(Size(managed)<=quota);Check.Equal("unrelated fixture state",File.ReadAllText(unrelated));
         Check.True(File.Exists(Path.Combine(oldRun,"unknown.json")));return Task.CompletedTask;
+    }
+    private static Task FullPoolHeadroom()
+    {
+        string root=Folder("full-pool");const long quota=4096;
+        for(int run=0;run<48;run++)
+        {
+            string old=Path.Combine(root,"runtime/logs/server",Guid.NewGuid().ToString("N"));Directory.CreateDirectory(old);
+            File.WriteAllBytes(Path.Combine(old,"events.jsonl"),Record(1000+run,60));
+            File.SetLastWriteTimeUtc(Path.Combine(old,"events.jsonl"),DateTime.UtcNow.AddMinutes(run-100));
+        }
+        string current=Path.Combine(root,"runtime/logs/server",Guid.NewGuid().ToString("N"),"events.jsonl");
+        using(var output=new BoundedLogFile(root,current,"events",quota))
+        {
+            Check.True(output.RetainedBytes>quota-300,"Fixture must start with an almost full pool");
+            for(int id=0;id<20;id++){output.AppendRecord(Record(id,40));output.Flush();Check.True(output.RetainedBytes<=quota);}
+        }
+        // Twenty appends after one bulk prune must land in the same current file, not one rotated generation each.
+        Check.True(Ids([current]).SequenceEqual(Enumerable.Range(0,20)),"A full pool must not rotate the current file on every append");
+        Check.True(!Directory.GetFiles(Path.GetDirectoryName(current)!,"*.retained").Any());
+        return Task.CompletedTask;
     }
     private static Task MetadataReplacement()
     {

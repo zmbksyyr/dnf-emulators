@@ -101,8 +101,18 @@ public sealed partial class LocalCashAvatarCatalog : ILocalCashAvatarCatalog
         // Parse one physical row at a time. Using \G here makes the runtime's
         // regex cache walk the entire PVF block and can fault on large native
         // resource strings during host startup.
-        var prices=Regex.Matches(typeRows,@"(?m)^[ \t]*(\d+)[ \t]+(\d+)[ \t]+(\d+)[ \t]+(\d+)[ \t]+(\d+)[ \t]+(\d+)[ \t]+(\d+)(?:[ \t]+`\[[^\]]+\]`)*",
+        // The native table may keep every creation model on one line. Parse
+        // sequentially and consume the socket labels declared by the seventh
+        // column instead of anchoring each row to a line start.
+        var prices=Regex.Matches(typeRows,@"\G\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)((?:[ \t]+`[^`]+`)*)",
             RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+        foreach(Match row in prices)
+        {
+            int sockets=int.Parse(row.Groups[7].Value,System.Globalization.CultureInfo.InvariantCulture);
+            int tokens=Regex.Matches(row.Groups[8].Value,@"`[^`]+`",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)).Count;
+            if(sockets<0 || sockets>16 || tokens!=sockets)
+                throw new InvalidDataException("Cash avatar socket declarations differ from the selected model");
+        }
         RequireConsumed(typeRows,prices,"price models");
         if(model is not (1 or 2 or 3)||prices.Count<model)throw new InvalidDataException("Cash avatar creation model is absent");
         var selected=prices[model-1];uint lifetime=LocalCashAvatarRules.LifetimeSeconds(model);

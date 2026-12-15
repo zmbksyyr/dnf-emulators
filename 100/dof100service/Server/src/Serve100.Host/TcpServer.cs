@@ -296,14 +296,20 @@ public sealed class TcpServer : IAsyncDisposable
             {
                 await _server._diagnostics.RecordAsync(new(DateTimeOffset.UtcNow,Id,_kind.ToString(),direction.ToString(),cls,op,raw,outcome,detail,
                     payload ?? ProjectPayload(raw,direction),context,exception is null ? null : DiagnosticException.Capture(exception)),CancellationToken.None);
-                using var scope=_server._log.BeginScope(context);
                 bool expectedClose=IsClosing && exception is OperationCanceledException or ChannelClosedException or ObjectDisposedException;
+                // frames.jsonl is the complete per-frame record. Events/console only receive frames that need
+                // attention; logging every frame there blocks receive, dispatch and send on a slow writer.
+                if(!NeedsAttention(outcome,exception,expectedClose))return;
+                using var scope=_server._log.BeginScope(context);
                 _server._log.Log(exception is null || expectedClose ? LogLevel.Information : LogLevel.Error,exception,
                     "FrameOutcome {Connection} {Transport} {Direction} {Class} {Opcode} {Outcome} {Detail} {FrameLength}",
                     Id,_kind,direction,cls,op,outcome,detail,raw.Length);
             }
             catch(Exception evidenceError){_server.RecordDiagnosticFailure(evidenceError);throw;}
         }
+        private static bool NeedsAttention(string outcome,Exception? exception,bool expectedClose)=>
+            exception is not null && !expectedClose || outcome is "Connected" or "PeerDisconnected" or "Disconnected" or "RejectedProtocol" or "RejectedFraming" or "DispatchFailed"
+                or "SendFailed" or "SendEnqueueFailed" or "SocketError" or "ConnectionFailure" or "CommitOutcomeUnknown" or "ConnectionCleanupFailed";
         public ValueTask TraceFailureAsync(Exception error)=>Trace(_dispatchRaw,"ConnectionFailure",error.ToString(),
             payload:_dispatchPayload,correlation:_dispatchCorrelation,exception:error);
         public async ValueTask ReportCleanupFailureAsync(Exception error,string phase,Exception primary)
