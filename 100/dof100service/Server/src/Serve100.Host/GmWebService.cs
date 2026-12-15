@@ -140,8 +140,8 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         web.MapPost("/api/characters/{id:long}/stackable-mail",(long id,HttpContext context,CancellationToken token)=>GrantMail(id,context,token));
         web.MapPost("/api/characters/{id:long}/gold",(long id,HttpContext context,CancellationToken token)=>AdjustWallet(id,"gold",context,token));
         web.MapPost("/api/characters/{id:long}/cera",(long id,HttpContext context,CancellationToken token)=>AdjustWallet(id,"cera",context,token));
-        web.MapPost("/api/characters/{id:long}/level",()=>Error("当前 GM 网页暂不支持修改角色等级，请使用游戏内本地 GM 或后续版本。",501,true));
-        web.MapPost("/api/characters/{id:long}/exp",()=>Error("当前 GM 网页暂不支持修改角色经验，请使用游戏内本地 GM 或后续版本。",501,true));
+        web.MapPost("/api/characters/{id:long}/level",(long id,HttpContext context,CancellationToken token)=>AdjustProgression(id,"level",context,token));
+        web.MapPost("/api/characters/{id:long}/exp",(long id,HttpContext context,CancellationToken token)=>AdjustProgression(id,"exp",context,token));
         web.MapGet("/api/characters/{id:long}/cargo",(long id)=>NotFound());
         web.MapGet("/api/characters/{id:long}/premiums",(long id)=>NotFound());
         web.MapGet("/api/characters/{id:long}/creatures",(long id)=>NotFound());
@@ -703,6 +703,54 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
             log.LogWarning(error,"GmWebWalletGrantFailed {Character} {Kind}",id,kind);
             return Error("金币/点券调整失败："+error.Message,503);
         }
+    }
+
+    private async Task<IResult> AdjustProgression(long id,string kind,HttpContext context,CancellationToken token)
+    {
+        var body=await ReadJsonAsync(context,token);
+        if(body is null)return Error("请求正文无效。");
+        if(!TryGet(body.Value,"value",out var value)||value.ValueKind!=JsonValueKind.Number||!value.TryGetInt64(out long desired)
+            ||desired<0)return Error("目标数值无效。");
+        var row=ReadCharacter(id);
+        if(row is null)return Error("角色不存在，请刷新角色列表。",404);
+        Guid request=Guid.TryParse(Text(body.Value,"requestId"),out var parsed)?parsed:Guid.NewGuid();
+        try
+        {
+            if(kind=="level")
+            {
+                if(desired is <1 or >LocalProgressionRules.MaximumLevel)return Error("目标等级超出当前版本范围。");
+                if(desired<row.Level)return Error("当前网页 GM 只支持上调角色等级。",409);
+                var reply=await operators.GrantLevelAsync(row.Account,(ushort)id,(byte)desired,
+                    ProgressionOperation(request,"level"),"网页 GM 调整等级",token);
+                if(reply.Status is "Granted" or "Replay" or "Unchanged")
+                    return JsonResult(new {message=$"角色等级已调整为 {reply.Level}。"});
+                return Error(reply.Reason??"等级调整失败。",reply.Status=="Forbidden"?403:409);
+            }
+            ulong target=checked((ulong)desired);
+            if(target<checked((ulong)row.Experience))return Error("当前网页 GM 只支持上调角色经验。",409);
+            var experienceReply=await operators.GrantExperienceAsync(row.Account,(ushort)id,target,
+                ProgressionOperation(request,"exp"),"网页 GM 调整经验",token);
+            if(experienceReply.Status is "Granted" or "Replay" or "Unchanged")
+                return JsonResult(new {message=$"角色经验已调整为 {experienceReply.Experience}（Lv.{experienceReply.Level}）。"});
+            return Error(experienceReply.Reason??"经验调整失败。",experienceReply.Status=="Forbidden"?403:409);
+        }
+        catch(Exception error) when(error is InvalidDataException or IOException or OverflowException or InvalidOperationException)
+        {
+            log.LogWarning(error,"GmWebProgressionFailed {Character} {Kind}",id,kind);
+            return Error("等级/经验调整失败："+error.Message,503);
+        }
+    }
+
+    private static Guid ProgressionOperation(Guid requestId,string kind)
+    {
+        Span<byte> input=stackalloc byte[20];
+        requestId.TryWriteBytes(input);
+        BinaryPrimitives.WriteUInt32LittleEndian(input[16..],kind=="level"?0u:1u);
+        Span<byte> hash=stackalloc byte[32];
+        SHA256.HashData(input,hash);
+        Span<byte> result=stackalloc byte[16];
+        hash[..16].CopyTo(result);
+        return new Guid(result);
     }
 
     private async Task<IResult> EditQuests(long id,HttpContext context,CancellationToken token)

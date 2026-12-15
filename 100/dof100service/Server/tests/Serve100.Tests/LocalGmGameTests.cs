@@ -22,6 +22,7 @@ internal static class LocalGmGameTests
         foreach(var test in LocalGmCeraTests.Cases())yield return test;
         foreach(var test in LocalGmApcTests.Cases())yield return test;
         foreach(var test in LocalGmAcquisitionTests.Cases())yield return test;
+        foreach(var test in LocalGmProgressionTests.Cases())yield return test;
     }
     private static readonly string Hash=new('A',64);
     private static LocalItemTemplate Stack=>new(110,LocalItemKind.Stackable,65,120,ushort.MaxValue,5,0,1,1,Hash);
@@ -41,11 +42,13 @@ internal static class LocalGmGameTests
             .Add(typeof(LocalAccountSnapshot),Account).Add(typeof(LocalAssetsSnapshot),Assets)
             .Add(typeof(LocalDungeonState),Run??LocalDungeonState.Empty)));
         public LocalGmExecutor Executor(ILocalQuestCatalog? quests=null,LocalGmPolicy? policy=null,ILocalAssetsStore? store=null,Drops? drops=null,
-            Func<uint,LocalGiftSpecialProduct?>? specialItems=null,Func<uint,LocalGmApcDefinition?>? apcs=null)
+            Func<uint,LocalGiftSpecialProduct?>? specialItems=null,Func<uint,LocalGmApcDefinition?>? apcs=null,
+            ILocalProgressionCatalog? progression=null,ILocalSkillCatalog? skills=null)
         {
             quests??=new LocalGameplayRulesTests.QuestCatalog();store??=Store;
             var combat=new LocalDungeonCombatExecutor(store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Experience(),new FoundationExecutor(),false,drops);
-            return new(store,quests,id=>id==110?Stack:id==120?Weapon:null,policy??new LocalGmPolicy(["local"]),combat,specialItems,apcs,apcs is not null);
+            return new(store,quests,id=>id==110?Stack:id==120?Weapon:null,policy??new LocalGmPolicy(["local"]),combat,specialItems,apcs,apcs is not null,
+                progression:progression??new LocalGameplayRulesTests.ProgressionCatalog(),skills:skills??new LocalGameplayRulesTests.SkillsCatalog());
         }
         public CommandEffect Apply(CommandEffect effect)
         {

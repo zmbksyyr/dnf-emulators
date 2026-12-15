@@ -499,7 +499,8 @@ public static class Program
             services.GetRequiredService<ILocalTownRoutes>(),executor);
         executor=new LocalGmExecutor(assets,quests,services.GetRequiredService<LocalPvfItemTemplates>().GetGm,
             services.GetRequiredService<LocalGmPolicy>(),executor,services.GetRequiredService<LocalCommerceCatalog>().FindGmSpecialItem,
-            services.GetRequiredService<LocalGmApcCatalog>().Get,delegatedCombat);
+            services.GetRequiredService<LocalGmApcCatalog>().Get,delegatedCombat,
+            progression:services.GetRequiredService<ILocalProgressionCatalog>(),skills:services.GetRequiredService<ILocalSkillCatalog>());
         executor=new LocalFateExecutor(assets,services.GetRequiredService<ILocalFateCatalog>(),executor);
         executor=new LocalFateBoxExecutor(assets,services.GetRequiredService<ILocalFateCatalog>(),executor,
             services.GetRequiredService<ILocalFateRewardBoxCatalog>());

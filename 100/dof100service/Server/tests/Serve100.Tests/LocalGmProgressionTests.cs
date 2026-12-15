@@ -1,0 +1,53 @@
+using Serve100.Game;
+
+namespace Serve100.Tests;
+
+internal static class LocalGmProgressionTests
+{
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("GM progression level and experience grants advance stats skills points and replay exactly",GrantAndReplay);
+    }
+
+    private static async Task GrantAndReplay()
+    {
+        var fixture=await LocalGmGameTests.New("gm-progression");
+        var progression=new LocalGameplayRulesTests.ProgressionCatalog();
+        var skills=new LocalGameplayRulesTests.SkillsCatalog();
+        var executor=fixture.Executor(progression:progression,skills:skills);
+        async Task<LocalGmOutcome> Run(SessionCommand command)
+            =>(LocalGmOutcome)fixture.Apply(await executor.ExecuteAsync(command,fixture.Context,default)).Outcome!;
+
+        var levelIntent=new LocalGmLevelGrantCommand("local",1,5,Guid.NewGuid(),"网页 GM 调整等级");
+        Check.Equal(LocalGmStatus.Granted,(await Run(levelIntent)).Result);
+        var character=fixture.Account.Selected!;
+        Check.Equal((byte)5,character.Level);
+        Check.Equal(400UL,character.Gameplay.Progression.Experience);
+        Check.Equal((ushort)41,character.Gameplay.Progression.Sp);
+        Check.Equal(1005L,character.Stats.Values["hp_max"]);
+        var committed=fixture.Assets;
+        Check.Equal(LocalGmStatus.Replay,(await Run(levelIntent)).Result);
+        await fixture.ColdUnchanged(committed);
+        Check.Equal(LocalGmStatus.Rejected,(await Run(levelIntent with {Level=4})).Result);
+        Check.Equal(LocalGmStatus.Rejected,(await Run(levelIntent with {Character=2})).Result);
+
+        var experienceIntent=new LocalGmExperienceGrantCommand("local",1,1000,Guid.NewGuid(),"网页 GM 调整经验");
+        Check.Equal(LocalGmStatus.Granted,(await Run(experienceIntent)).Result);
+        character=fixture.Account.Selected!;
+        Check.Equal((byte)11,character.Level);
+        Check.Equal(1000UL,character.Gameplay.Progression.Experience);
+        Check.Equal((ushort)143,character.Gameplay.Progression.Sp);
+        Check.Equal(1011L,character.Stats.Values["hp_max"]);
+        committed=fixture.Assets;
+        Check.Equal(LocalGmStatus.Replay,(await Run(experienceIntent)).Result);
+        await fixture.ColdUnchanged(committed);
+        Check.Equal(LocalGmStatus.Rejected,(await Run(experienceIntent with {Experience=999})).Result);
+        Check.Equal(LocalGmStatus.Rejected,(await Run(experienceIntent with {Reason=""})).Result);
+        Check.Equal(LocalGmStatus.Rejected,(await Run(experienceIntent with {OperationId=Guid.Empty})).Result);
+
+        var unauthorized=await fixture.Executor(progression:progression,skills:skills,policy:new LocalGmPolicy([]))
+            .ExecuteAsync(new LocalGmExperienceGrantCommand("local",1,2000,Guid.NewGuid(),"unauthorized"),fixture.Context,default);
+        Check.Equal(LocalGmStatus.Forbidden,((LocalGmOutcome)unauthorized.Outcome!).Result);
+        Check.True(unauthorized.Prepared is null);
+    }
+}

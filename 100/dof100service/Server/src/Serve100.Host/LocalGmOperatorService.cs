@@ -17,6 +17,8 @@ public sealed record LocalGmOperatorReply(string Status,Guid OperationId,string?
     LocalGmCeraAuditResult? Grant=null,long CharacterRevision=0,long AccountRevision=0,bool ReadBack=false,
     long CurrentGold=0,LocalGmWalletAuditResult? WalletGrant=null,LocalGmWisdomSupplyResult? WisdomSupply=null,ushort CurrentFatigue=0,
     LocalGmMailAuditResult? MailGrant=null);
+public sealed record LocalGmProgressionReply(string Status,Guid OperationId,string? Reason=null,byte Level=0,ulong Experience=0,
+    ushort Sp=0,ushort Tp=0,long CharacterRevision=0,bool ReadBack=false);
 
 /// <summary>Same-OS-user operator IPC submits to existing serial owners; it never opens or modifies player databases.</summary>
 public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy policy,ILogger<LocalGmOperatorService> log,
@@ -51,6 +53,42 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
         var effect=await candidates[0].SubmitAsync(new LocalGmCommand(text,operationId.ToString("N")),token);
         var outcome=effect.Outcome as LocalGmOutcome??throw new InvalidDataException("Unexpected GM owner result");
         return new(outcome.Result.ToString(),operationId,outcome.Reason);
+    }
+    public Task<LocalGmProgressionReply> GrantLevelAsync(string account,ushort character,byte level,Guid operationId,string reason,
+        CancellationToken token)
+        =>RunProgressionAsync(account,character,operationId,
+            new LocalGmLevelGrantCommand(account,character,level,operationId,reason),token);
+    public Task<LocalGmProgressionReply> GrantExperienceAsync(string account,ushort character,ulong experience,Guid operationId,
+        string reason,CancellationToken token)
+        =>RunProgressionAsync(account,character,operationId,
+            new LocalGmExperienceGrantCommand(account,character,experience,operationId,reason),token);
+    private async Task<LocalGmProgressionReply> RunProgressionAsync(string account,ushort character,Guid operationId,
+        SessionCommand command,CancellationToken token)
+    {
+        if(!policy.CanUse(account))return new("Forbidden",operationId,"Account is not authorized for GM progression");
+        var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
+            &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current&&LocalEntryRules.Owns(current,session.Id)
+            &&current.Account==account&&current.Selected?.Id==character).ToArray();
+        if(candidates.Length!=1)
+            return new("Rejected",operationId,"Exactly one selected online owner is required for the target");
+        var session=candidates[0];
+        var first=(await session.SubmitAsync(command,token)).Outcome as LocalGmOutcome
+            ??throw new InvalidDataException("Unexpected GM progression owner result");
+        if(first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay or LocalGmStatus.Unchanged))
+            return new(first.Status,operationId,first.Reason);
+        if(first.Result==LocalGmStatus.Unchanged)return ProgressionReply(first,operationId,false);
+        var read=(await session.SubmitAsync(command,token)).Outcome as LocalGmOutcome
+            ??throw new InvalidDataException("Unexpected GM progression readback result");
+        if(read.Result is not (LocalGmStatus.Replay or LocalGmStatus.Unchanged))
+            return new(first.Status,operationId,"GM progression completed but cold readback was not confirmed");
+        return ProgressionReply(read,operationId,true);
+    }
+    private static LocalGmProgressionReply ProgressionReply(LocalGmOutcome outcome,Guid operationId,bool readBack)
+    {
+        var character=outcome.Account.Selected??throw new InvalidDataException("Selected character is absent from GM progression readback");
+        var state=character.Gameplay.Progression;
+        return new(outcome.Result.ToString(),operationId,outcome.Reason,character.Level,state.Experience,state.Sp,state.Tp,
+            character.Revision,readBack);
     }
     public async Task<LocalGmOperatorReply> GrantAsync(LocalGmCeraGrantCommand intent,CancellationToken token)
     {
