@@ -9,8 +9,7 @@ using Serve100.Protocol;
 namespace Serve100.Tests;
 
 /// <summary>
-/// 100CN 城镇互见 / 普通组队 / UDP 中继的独立合成测试。真实客户端 UI 与
-/// 多人抓包仍是待验项；这里验证服务端状态机、字节布局、发送顺序和端口中继。
+/// 100CN 城镇互见 / 普通组队 / UDP 中继的独立合成测试：验证服务端状态机、字节布局、发送顺序和端口中继。
 /// </summary>
 internal static class PartyWorldTests
 {
@@ -24,7 +23,6 @@ internal static class PartyWorldTests
 
     private static Task ProtocolVectors()
     {
-        // C2S 1/10 modes.
         byte[] invite=Hex("0200 00 44332211 6655 88776655");
         var request=LocalPartyWorldPackets.ReadPeerRequest(invite);
         Check.Equal((ushort)2,request.Target);Check.Equal((byte)0,request.Mode);
@@ -35,7 +33,6 @@ internal static class PartyWorldTests
         Check.Equal((byte)15,menu.Mode);
         var trade=LocalPartyWorldPackets.ReadPeerRequest(Hex("0200 01 44332211 88776655"));
         Check.Equal((byte)1,trade.Mode);Check.Equal(0x55667788U,trade.Value2);
-        // C2S 1/11 accept/refuse.
         var accept=LocalPartyWorldPackets.ReadPeerAnswer(Hex("0100 00 00000000"));
         Check.True(!accept.Refused);Check.Equal((ushort)1,accept.Source);
         var refuse=LocalPartyWorldPackets.ReadPeerAnswer(Hex("0100 00 00000000 8500"));
@@ -44,7 +41,6 @@ internal static class PartyWorldTests
         Check.True(choiceRefuse.Refused);
         Check.Throws<ProtocolException>(()=>LocalPartyWorldPackets.ReadPeerAnswer(Hex("0100 00 00000000 01")));
         Check.Throws<ProtocolException>(()=>LocalPartyWorldPackets.ReadPeerAnswer(Hex("0100 02 000000")));
-        // Slots, empty refresh, path report.
         Check.Equal((byte)2,LocalPartyWorldPackets.ReadSlot([2,0,0,0]));
         Check.Throws<ProtocolException>(()=>LocalPartyWorldPackets.ReadSlot([4]));
         LocalPartyWorldPackets.ReadEmpty([0,0,0]);
@@ -53,7 +49,6 @@ internal static class PartyWorldTests
         var report=LocalPartyWorldPackets.ReadPathReport(path);
         Check.Equal((byte)5,report.Nat);Check.Equal((ushort)0,report.Port);Check.Equal(1472U,report.Mtu);Check.Equal("d85ed32a3cfa",report.Key);
         Check.Throws<ProtocolException>(()=>LocalPartyWorldPackets.ReadPathReport(path[..31]));
-        // Notices.
         Check.Bytes(Hex("0100 00 44332211 3200 6400 2A00 00000000"),LocalPartyWorldPackets.Invite(1,0x11223344,50,100,42,0));
         Check.Bytes(Hex("0200 0F 44332211 FFFF"),LocalPartyWorldPackets.MenuNotice(2,0x11223344,false));
         Check.Bytes(Hex("0200 0F 44332211 0000"),LocalPartyWorldPackets.MenuNotice(2,0x11223344,true));
@@ -68,10 +63,8 @@ internal static class PartyWorldTests
         Check.Equal(0x11223344U,BinaryPrimitives.ReadUInt32LittleEndian(endpoints.AsSpan(13)));
         Check.Equal((byte)1,endpoints[17]);Check.Equal(1472U,BinaryPrimitives.ReadUInt32LittleEndian(endpoints.AsSpan(18)));
         Check.Equal((byte)100,endpoints[22]);
-        // 0/153 vitals.
         byte[] vitals=LocalPartyWorldPackets.Vitals([new(1,100,0,0,0),new(2,100,0,1,0)]);
         Check.Bytes(Hex("02 0100 64 00 00 00 0200 64 00 01 00"),vitals);
-        // 0/12 chat.
         byte[] chat=LocalPartyWorldPackets.Chat(2,7,(byte)0,"你好"u8.ToArray(),"AB"u8.ToArray());
         Check.Equal((byte)2,chat[0]);Check.Equal((ushort)7,BinaryPrimitives.ReadUInt16LittleEndian(chat.AsSpan(1)));
         Check.Equal(6,BinaryPrimitives.ReadInt32LittleEndian(chat.AsSpan(4)));
@@ -175,7 +168,6 @@ internal static class PartyWorldTests
         Check.Equal((ushort)6,bAfter[0].Opcode);Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(bAfter[0].Body));
         Check.Equal((ushort)2,bAfter[1].Opcode);Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(bAfter[1].Body.AsSpan(145)));
         Check.Equal((ushort)23,bAfter[2].Opcode);Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(bAfter[2].Body));
-        // Disconnect removes the actor from observers.
         c.Clear();
         await world.DisconnectAsync(b.Session,CancellationToken.None);
         var cGone=c.Frames();Check.Equal(1,cGone.Count);Check.Equal((ushort)6,cGone[0].Opcode);
@@ -206,7 +198,6 @@ internal static class PartyWorldTests
         Check.Equal(1,b.Frames().Count);Check.Equal((byte)1,b.Frames()[0].Class);Check.Equal((ushort)11,b.Frames()[0].Opcode);
         Check.Bytes([1,1,0,1,0],b.Frames()[0].Body);
         var declined=a.Frames().Single(f=>f.Class==0);Check.Equal((ushort)8,declined.Opcode);Check.Bytes(Hex("0200 0000000000"),declined.Body);
-        // Re-invite and accept.
         a.Clear();b.Clear();
         await world.InviteAsync(a.Session,new(2,0,0,0,0),13,CancellationToken.None);
         b.Clear();
@@ -218,7 +209,7 @@ internal static class PartyWorldTests
         var party=await world.PartyOfAsync(a.Session,CancellationToken.None);
         Check.True(party is not null);Check.True(party!.Id>=0x6000);Check.Equal(2,party.Members.Count);Check.Equal((ushort)1,party.LeaderActor);
         ushort partyId=party.Id;
-        // Third member joins; all get a 3-member roster, and C gets two new-member rows? (same area already Known).
+        // Third member joins; B and C receive the 3-member roster.
         a.Clear();b.Clear();c.Clear();
         await world.InviteAsync(a.Session,new(3,0,0,0,0),15,CancellationToken.None);
         await world.AnswerAsync(c.Session,new(1,0,false),16,CancellationToken.None);

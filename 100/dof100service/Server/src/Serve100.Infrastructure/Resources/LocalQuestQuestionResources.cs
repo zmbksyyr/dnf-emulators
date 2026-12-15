@@ -6,7 +6,6 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-/// <summary>问答类任务的资源解析与 NPC 范围目标准备。</summary>
 internal static class LocalQuestQuestionResources
 {
     private const string DanaHash="EF82936B2E574D416BEF29DC7E77D0DB9ABC82FA7911F38D5FB40F85D8125301";

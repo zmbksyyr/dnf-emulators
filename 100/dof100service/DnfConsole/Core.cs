@@ -10,7 +10,6 @@ namespace DnfConsole;
 
 internal enum LogKind { Info, Ok, Warn, Error, Server, Muted }
 
-/// <summary>快照：给界面显示用。</summary>
 internal sealed record Snapshot(
     int? ServerPid, bool ChannelListening, bool GameListening,
     string? ChannelOwner, string? GameOwner, int DnfCount, string? ClientDir, DateTime? BuildTime, string? GmUrl);
@@ -25,7 +24,7 @@ internal sealed class Core
     public Settings S { get; }
     public string Repo { get; }
     /// <summary>所有要显示的日志先进队列，由界面定时器批量取出。
-    /// 不能每行 BeginInvoke：服务端启动时每秒上千行，会把界面线程淹没（旧版启动服务端时界面卡死的原因）。</summary>
+    /// 不能每行 BeginInvoke：服务端启动时每秒上千行，会把界面线程淹没、界面卡死。</summary>
     public ConcurrentQueue<(string Text, LogKind Kind)> Pending { get; } = new();
 
     public Core(Settings s, string repo) { S = s; Repo = repo; }
@@ -36,7 +35,6 @@ internal sealed class Core
 
     void Emit(string s, LogKind k) => Pending.Enqueue((s, k));
 
-    // ───────────────────────── 状态 ─────────────────────────
     public Snapshot Snap()
     {
         var p = ServerProcess();
@@ -62,7 +60,6 @@ internal sealed class Core
         try { using var p = Process.GetProcessById(pid); return p.ProcessName + ".exe"; } catch { return null; }
     }
 
-    // ───────────────────────── 服务器 ─────────────────────────
     readonly Dictionary<int, string> _cmdCache = new();
 
     /// <summary>正在运行的我方服务端：dotnet 进程，命令行里有 Serve100.Host.dll。</summary>
@@ -89,7 +86,6 @@ internal sealed class Core
         }
     }
 
-    // 日志跟踪：一直从 console-server.out 读新行，过滤后发给界面
     long _logOffset = -1;
     int _hiddenWarnings;
     volatile bool _readySeen;
@@ -220,7 +216,6 @@ internal sealed class Core
         return code == 0 ? Ok("编译成功。") : Fail($"编译失败 (exit {code})。");
     }
 
-    // ───────────────────────── 游戏 ─────────────────────────
     public string? ClientDir()
     {
         if (string.IsNullOrWhiteSpace(S.ClientDir) || !Directory.Exists(S.ClientDir)) return null;
@@ -314,7 +309,6 @@ internal sealed class Core
         Emit("启动器: " + text, kind);
     }
 
-    // ───────────────────────── 工具 ─────────────────────────
     async Task<int> RunAsync(string file, string args, string cwd, bool echo)
     {
         var enc = Encoding.GetEncoding(936); // dotnet/powershell 中文输出是 GBK
@@ -376,7 +370,7 @@ internal sealed class Core
     bool Ok(string s) { Emit("✔ " + s, LogKind.Ok); return true; }
     bool Fail(string s) { Emit("✘ " + s, LogKind.Error); return false; }
 
-    // ── 端口 → 监听进程（GetExtendedTcpTable，IPv4 LISTEN）──
+    // 端口 → 监听进程（GetExtendedTcpTable，IPv4 LISTEN）。
     [DllImport("iphlpapi.dll", SetLastError = true)]
     static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool order, int af, int tableClass, uint reserved);
 

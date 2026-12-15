@@ -1,7 +1,6 @@
 using Serve100.Game;
 namespace Serve100.Infrastructure.Resources;
 
-/// <summary>从 PVF 解析光环/宠物幻化道具定义。</summary>
 public sealed class LocalAuraSkinCatalog(PvfResourceProvider provider):ILocalAuraSkinCatalog
 {
     private readonly CommerceResourceTexts _resources=new(provider);

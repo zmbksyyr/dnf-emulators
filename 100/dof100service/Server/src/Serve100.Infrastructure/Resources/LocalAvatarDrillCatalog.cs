@@ -2,7 +2,6 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-/// <summary>从 PVF 解析时装打孔道具与可打孔目标。</summary>
 public sealed class LocalAvatarDrillCatalog(PvfResourceProvider provider):ILocalAvatarDrillCatalog
 {
     private readonly CommerceResourceTexts _resources=new(provider);

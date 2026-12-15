@@ -7,7 +7,6 @@ using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Host;
 
-// GM 操作服务：发放邮件（服务端处理、跨进程调用与命令行客户端）。
 public sealed partial class LocalGmOperatorService
 {
     public async Task<LocalGmOperatorReply> GrantMailAsync(LocalGmMailGrantCommand intent, CancellationToken token)

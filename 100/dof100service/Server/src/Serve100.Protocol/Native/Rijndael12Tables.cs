@@ -3,7 +3,6 @@ using System.Buffers.Binary;
 
 namespace Serve100.Protocol.Native;
 
-/// <summary><see cref="DfoRijndael12Cipher"/> 使用的查找表。</summary>
 internal static class Rijndael12Tables
 {
 	public static readonly uint[] Algo9Rcon = Decode("cebTp3lNrND8kck6vVRHHvt6pYzU3bhjvsWz5aIMiKnaKd85TMuoKySqIkv5pnBBNrDiWv8z5H2LCCBgeH+rXg==");

@@ -22,7 +22,7 @@ public static class LocalTutorialModule
         {
             var before=context.Session.Snapshot.Get<LocalAccountSnapshot>();
             bool native=Serve100.Protocol.Native.NativeGameCodec.Enabled;
-            // 原生客户端：教程副本按普通副本走完通关、结算、翻牌，玩家 1/42 离开时才记完成并回城（成品同序）。
+            // 原生客户端：教程副本按普通副本走完通关、结算、翻牌，玩家 1/42 离开时才记完成并回城。
             if(packet.Opcode==42&&native&&before?.Selected is {Gameplay.Tutorial.Completed:false}
                 &&context.Session.Snapshot.Get<LocalDungeonState>() is {Gate:LocalTutorialRules.Gate})
             {
@@ -32,7 +32,7 @@ public static class LocalTutorialModule
                 await context.RecordResultAsync(outcome.Completed?"LocalTutorialCompleted":"LocalTutorialCompletionRejected",outcome.Reason);
                 return left;
             }
-            // 教程副本没有 1/117 首领确认，也就没有结算入场凭据；成品对这次 1/46 不回包。
+            // 教程副本没有 1/117 首领确认，也就没有结算入场凭据，这次 1/46 不回包。
             if(packet.Opcode==46&&native&&before?.Selected is {Gameplay.Tutorial.Completed:false}
                 &&context.Session.Snapshot.Get<LocalDungeonState>() is {Gate:LocalTutorialRules.Gate})
             {

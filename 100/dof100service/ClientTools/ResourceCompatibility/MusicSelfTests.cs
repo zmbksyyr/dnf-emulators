@@ -1,7 +1,6 @@
 using System.Text;
 using static MusicAbsolutePathCompatibility;
 
-/// <summary>资源兼容工具：音乐路径兼容的自检用例。</summary>
 internal static class MusicSelfTests
 {
     internal static void Run(Action<bool, string> check, Action<Action, string> refuses)

@@ -44,12 +44,11 @@ internal sealed class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
-        // ── 日志（Fill，先加）──
+        // 日志框 Dock=Fill，必须最先加入。
         var logBox = new GroupBox { Text = "日志", Dock = DockStyle.Fill, Padding = new Padding(8) };
         logBox.Controls.Add(_log);
         Controls.Add(logBox);
 
-        // ── 路径设置 ──
         var paths = new GroupBox { Text = "路径设置", Dock = DockStyle.Top, Height = 120, Padding = new Padding(8) };
         var pt = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 3 };
         pt.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
@@ -63,7 +62,7 @@ internal sealed class MainForm : Form
         paths.Controls.Add(pt);
         Controls.Add(paths);
 
-        // ── 网页 GM ──（随服务器一起启动，只监听本机 127.0.0.1，端口每次启动可能不同）
+        // 网页 GM 随服务器一起启动，只监听本机 127.0.0.1，端口每次启动可能不同。
         var gm = new GroupBox { Text = "网页 GM", Dock = DockStyle.Top, Height = 62, Padding = new Padding(10, 4, 10, 4) };
         var gf = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
         gf.Controls.AddRange([_gmDot, new Label { Text = "网址", AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(0, 7, 6, 0) },
@@ -72,13 +71,11 @@ internal sealed class MainForm : Form
         gm.Controls.Add(gf);
         Controls.Add(gm);
 
-        // ── 按钮 ──
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 56, Padding = new Padding(8, 10, 8, 4), WrapContents = false };
         bar.Controls.AddRange([_btnStart, _btnStop, _btnGame, _btnAll, _btnBuild, _btnLogs, _btnClear]);
         _btnClear.Width = 90;
         Controls.Add(bar);
 
-        // ── 状态 ──
         var status = new GroupBox { Text = "状态", Dock = DockStyle.Top, Height = 150, Padding = new Padding(10, 6, 10, 6) };
         var st = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 5 };
         st.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 22));
@@ -139,7 +136,6 @@ internal sealed class MainForm : Form
     [DllImport("user32.dll")]
     static extern bool SetForegroundWindow(IntPtr hWnd);
 
-    // ───────────────────────── 动作 ─────────────────────────
     void RunBackground(Func<Task<bool>> action)
     {
         _ = Task.Run(async () =>
@@ -228,7 +224,6 @@ internal sealed class MainForm : Form
         }
     }
 
-    // ───────────────────────── 状态刷新 ─────────────────────────
     async Task RefreshStatus()
     {
         if (_statusRunning) return;
@@ -266,7 +261,6 @@ internal sealed class MainForm : Form
         finally { _statusRunning = false; }
     }
 
-    // ───────────────────────── 日志 ─────────────────────────
     /// <summary>每 200ms 批量取一次队列。积压太多时只显示最新的 300 行，其余计数提示（完整内容在 console-server.out）。</summary>
     void DrainLog()
     {
@@ -300,7 +294,6 @@ internal sealed class MainForm : Form
         if (scroll) _log.ScrollToCaret();
     }
 
-    // ───────────────────────── 控件工厂 ─────────────────────────
     static Label Dot() => new() { Text = "●", AutoSize = true, ForeColor = Color.Gray, Font = new Font("Segoe UI", 11f), Margin = new Padding(0, 1, 0, 0) };
     static Label Val() => new() { AutoSize = true, Margin = new Padding(0, 4, 0, 0) };
     static void SetDot(Label l, Color c) => l.ForeColor = c;

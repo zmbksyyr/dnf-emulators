@@ -5,13 +5,12 @@ namespace Serve100.Protocol.Native;
 
 /// <summary>
 /// Per-connection bridge between S9A1's plaintext game frames and the unpatched client's native codec
-/// (the same scheme the 115CN source implements: 0/1 = zlib + ChannelInfoCipher, every later body is
+/// (0/1 = zlib + ChannelInfoCipher, every later body is
 /// encrypted by <c>opcode % 14</c> with the 334-byte session material carried in 0/1 field 3).
 /// S9A1 handlers keep seeing plaintext; only the socket edge changes.
 /// </summary>
 public sealed class NativeGameCodec : IDisposable
 {
-    /// <summary>Server:NativeGameCodec. Off keeps S9A1's plaintext wire (for its own patched client).</summary>
     public static bool Enabled { get; set; }
 
     private Cn115CipherDispatch? _dispatch;
@@ -70,7 +69,7 @@ public sealed class NativeGameCodec : IDisposable
         byte[] result = (byte[])raw.Clone();
         plain.CopyTo(result, 13);
         // The client checksums seq+plaintext, which is exactly what S9A1 verifies; refresh it
-        // anyway so a padding-only difference cannot drop the connection during bring-up.
+        // anyway so a padding-only difference cannot drop the connection.
         BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(7), PacketCodec.Checksum(result.AsSpan(11)));
         return result;
     }

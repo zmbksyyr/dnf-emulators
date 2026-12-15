@@ -98,7 +98,7 @@ public sealed partial class SqliteStateStore
             if(await command.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
             if(!template.StarterEquipment.IsDefaultOrEmpty)
             {
-                // rednf DB_CreateCharac::CreateEquip：建角装备与角色行同一事务写入穿戴位。
+                // 建角装备与角色行同一事务写入穿戴位。
                 using var rowid=db.CreateCommand();rowid.Transaction=transaction;rowid.CommandText="SELECT last_insert_rowid()";
                 ushort characterId=checked((ushort)Convert.ToInt64(await rowid.ExecuteScalarAsync(token)));
                 var empty=new LocalAssetsSnapshot(Guid.Empty,0,characterId,0,[]);

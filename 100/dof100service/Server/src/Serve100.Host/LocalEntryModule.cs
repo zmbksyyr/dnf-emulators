@@ -50,7 +50,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     private const ushort NativeHandshakeOpcode=1554;
     // 未打补丁的客户端用 684 查重名（包体与 692 相同：u32 长度 + GBK 名字），可用时回 1/684 = 01。
     private const ushort NativeNameOpcode=684;
-    // 原生客户端先发 1554 和 1/1，登录结果要等它的 1/1 到了再发（与 115CN 顺序一致）。
+    // 原生客户端先发 1554 和 1/1，登录结果要等它的 1/1 到了再发。
     private readonly Dictionary<GameSession,List<byte[]>> _deferredLogin=new();
     private async ValueTask SendOrDefer(RouteContext context,byte[] raw,CancellationToken token)
     {
@@ -453,7 +453,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,DateTimeOffset.UtcNow),
                         initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.SkillMaster,DateTimeOffset.UtcNow),
                         LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.Crystal,DateTimeOffset.UtcNow),
-                        // 对照原版 1/4：未打补丁的 37.9.13 客户端没有 TownByte 桩，读的是 234 字节旧布局
+                        // 未打补丁的 37.9.13 客户端没有 TownByte 桩，读的是 234 字节旧布局
                         // （offset222 = town 38）。发 nativeOpening 布局会让 1/4 处理器越界崩溃（BugTrace 0x4F2B0DE）。
                         nativeOpening:!Serve100.Protocol.Native.NativeGameCodec.Enabled&&state.Selected!.Gameplay.Tutorial is not null,
                         // 原生 1/4 任务槽：已接任务按 id 排序，值取存档 Remaining[0]。
@@ -525,7 +525,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case LocalEntryStatus.DuelChannelInfoUnavailable:
                     await Reply(LocalDuelEntryPackets.ChannelInfoOpcode,LocalDuelEntryPackets.Unavailable());break;
                 case LocalEntryStatus.Returned:
-                    // 115cn Cn115ReturnSelectionHandler：原生 1/7 回 16 字节 01+0，不主动推列表；客户端随后自己发 1/8 再取列表。
+                    // 原生 1/7 回 16 字节 01+0，不主动推列表；客户端随后自己发 1/8 再取列表。
                     // 若回 1 字节并立即推 0/2，原生客户端会停在城里，选角界面无响应。
                     if(Serve100.Protocol.Native.NativeGameCodec.Enabled){await Reply(7,Convert.FromHexString("01000000000000000000000000000000"));await ClearWorld();break;}
                     await Reply(7,LocalEntryPackets.Ack());await Roster();await ClearWorld();break;

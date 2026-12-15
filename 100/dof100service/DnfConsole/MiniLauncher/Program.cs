@@ -15,7 +15,7 @@ internal static partial class MiniLauncherHost
 
     // The finished client's own launch ticket (read from the running DNF process).
     private const string DefaultTicket = "1fde6505ab691d443a5a4fc7bd9b275a";
-    // 外网登录（同 115）：频道入口仍是本机回环（登录器开的 7001 转发口），会话串换成 HTTP 登录发的令牌。
+    // 外网登录：频道入口仍是本机回环（登录器开的 7001 转发口），会话串换成 HTTP 登录发的令牌。
     private static string _channelHost = "127.0.0.2";
     private static int _channelPort = 7001;
     private static string _ticket = DefaultTicket;

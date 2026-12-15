@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 namespace Serve100.Game;
 
-// 光环/宠物幻化栏：幻化命令、资源目录接口、规划/复验与执行器。
 public sealed partial record LocalGameplayProfile
 {
     public bool AuraSkinUnlocked {get;init;}

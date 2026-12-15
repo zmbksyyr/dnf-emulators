@@ -69,7 +69,7 @@ public sealed class LocalCharacterTemplates(PvfResourceProvider resources) : ILo
             long max=key is "hp_max" or "mp_max" or "inventory_limit" or "move_speed" or "weight" ? uint.MaxValue : signed ? short.MaxValue : ushort.MaxValue;
             if(value<(signed ? short.MinValue : 0) || value>max)throw new InvalidDataException("Character stat exceeds wire boundary: "+key);
         }
-        // [create equipment list] `[weapon]` 0 id ... `[coat]` 0 id ...：每个部位取 0 后第一个 ID（同 rednf CreateEquip）。
+        // [create equipment list] `[weapon]` 0 id ... `[coat]` 0 id ...：每个部位取 0 后第一个 ID。
         var equipment=ImmutableArray.CreateBuilder<uint>();
         var list=Regex.Match(text,@"\[create equipment list\]([\s\S]*?)\[/create equipment list\]",RegexOptions.IgnoreCase);
         if(list.Success)

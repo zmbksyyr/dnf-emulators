@@ -40,8 +40,8 @@ public static class LocalEquipmentPackets
     }
     // 原生 Mode1 装备行：定长 103 字节。
     // [0]slot [1]id [5]seed（时装是剩余秒数）[9]强化 [10]耐久 U16 [12]linked U32，与 ActorRowBody 开头相同；
-    // [58..94] 是每行都一样的固定标记 05/01/01/01/04/05。强化/增幅/附魔等字段在 16..57 的位置还没对照过，
-    // 抓到带这些属性的装备后再补。
+    // [58..94] 是每行都一样的固定标记 05/01/01/01/04/05。强化/增幅/附魔等字段在 16..57 中的位置未确定，
+    // 这一段全部写 0。
     public const int NativeActorRowWidth=103;
     public static byte[] NativeActorRow(LocalEquipmentView row)
     {

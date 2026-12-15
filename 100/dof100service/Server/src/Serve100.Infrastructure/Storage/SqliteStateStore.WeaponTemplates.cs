@@ -4,7 +4,6 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Storage;
 
-// SQLite 存储：武器属性序列化时附带冻结的武器模板。
 public sealed partial class SqliteStateStore
 {
     private const string FrozenWeaponTemplateProperty="FrozenWeaponTemplate";

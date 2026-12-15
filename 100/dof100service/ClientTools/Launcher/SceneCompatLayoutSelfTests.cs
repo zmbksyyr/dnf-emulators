@@ -1,4 +1,3 @@
-/// <summary>场景兼容补丁布局（<see cref="SceneCompatSites"/>）的自检用例。</summary>
 internal static class SceneCompatLayoutSelfTests
 {
     internal static int Run()

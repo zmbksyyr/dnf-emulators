@@ -1,4 +1,3 @@
-/// <summary>资源兼容工具：资源路径归属（各阶段只处理自身路径）的自检用例。</summary>
 internal static class ResourcePathOwnershipSelfTests
 {
     private sealed class ResourceStages

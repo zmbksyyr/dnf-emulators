@@ -14,7 +14,7 @@ using Serve100.Game;
 namespace Serve100.Host;
 
 /// <summary>
-/// 外网登录（照 115 的做法）：登录器先走 HTTP 用账号密码换一张登录令牌，令牌写进 TCLS 票据的 32 位会话串，
+/// 外网登录：登录器先走 HTTP 用账号密码换一张登录令牌，令牌写进 TCLS 票据的 32 位会话串，
 /// 客户端游戏登录 1/1 原样带上来，服务端按令牌认出账号并绑定到会话。账号密码存在独立的 runtime/data/accounts.db，
 /// 不进游戏存档库的版本化 schema。令牌只在内存里，服务端重启后重新登录即可。
 /// </summary>
@@ -113,7 +113,7 @@ public sealed class RemoteAccounts
     }
 }
 
-/// <summary>登录器访问的 HTTP 接口（同 115 的 /api/register、/api/login）。监听 Server:Address:Server:HttpPort，并受来源白名单约束。</summary>
+/// <summary>登录器访问的 HTTP 接口（/api/register、/api/login）。监听 Server:Address:Server:HttpPort，并受来源白名单约束。</summary>
 public sealed class RemoteLoginHttpService(ServerOptions options,RemoteAccounts accounts,ILogger<RemoteLoginHttpService> log) : IHostedService
 {
     private WebApplication? _app;

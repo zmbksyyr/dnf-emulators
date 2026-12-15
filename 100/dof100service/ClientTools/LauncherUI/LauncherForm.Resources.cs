@@ -4,7 +4,6 @@ using System.Text;
 using System.Text.Json;
 namespace S9A1.LauncherUI;
 
-// 登录器窗体：内嵌前端资源的加载与 WebView 资源请求处理。
 internal sealed partial class LauncherForm
 {
     private async Task<bool> EnsureClientAsync(bool explain = false)

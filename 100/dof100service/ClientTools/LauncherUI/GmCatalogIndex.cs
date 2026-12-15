@@ -3,7 +3,6 @@ using System.Text;
 
 namespace S9A1.LauncherUI;
 
-// GM 工具的物品目录索引：按 ID、分类与关键字检索客户端物品。
 internal sealed record GmCatalogItem(uint Id, string Kind, string Group, string Path, string Name);
 internal sealed record GmSearchResult(int Total, GmCatalogItem[] Items);
 

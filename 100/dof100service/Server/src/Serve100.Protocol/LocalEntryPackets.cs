@@ -301,7 +301,7 @@ public static class LocalEntryPackets
     // Fixed fae and three independent captured town sequences use an empty
     // notice. The matched launcher synthesizes the native state U32 at its
     // read call without consuming wire bytes. Preserve the empty wire body.
-    // 原生客户端没有这个合成桩，要从包体读 U32：与 115cn 一样发 16 字节全 0。
+    // 原生客户端没有这个合成桩，要从包体读 U32，发 16 字节全 0。
     public static byte[] SceneComplete()=>Native.NativeGameCodec.Enabled?new byte[16]:[];
     public static byte[] ActorDisplayRemove(LocalCharacterView character,bool nativePartyNotices=false)
     {
@@ -377,8 +377,8 @@ public static class LocalEntryPackets
             if(Native.NativeGameCodec.Enabled)
             {
                 // 原生角色列表只列武器（slot 12），每行 25 字节：slot + U32 id + 20 字节 0。
-                // 成品服 3 级角色穿着 5 件防具，列表里仍然只有武器一行；把防具也列出来或用 19 字节的 Summary，客户端收到列表就崩溃退出。
-                // 时装（slot 0..11）的列表行格式还没有抓包对照，暂不列出。
+                // 穿着防具也不列；把防具也列出来或用 19 字节的 Summary，客户端收到列表就崩溃退出。
+                // 时装（slot 0..11）的列表行格式未确定，不列出。
                 var weapons=Equipment(character).Where(row=>row.Slot==12).ToArray();writer.U8(checked((byte)weapons.Length));
                 foreach(var row in weapons)writer.U8(row.Slot).U32(row.TemplateId).Raw(new byte[20]);
             }
@@ -440,11 +440,11 @@ public static class LocalEntryPackets
     public static byte[] Level(LocalCharacterView character)
     {Validate(character);return new PacketWriter(4).U32(character.Level).Bytes();}
     public static byte[] Mode0(LocalCharacterView character)=>Mode0(character,false);
-    // 对照原版 N2 Mode0（与 115cn TownSlayerEntityCn115 同构）：
+    // 原生 N2 Mode0：
     // hdr5 + 140B 状态 + id + 名字 + job/grow/level/0/0 + 仅已穿戴行(slot,id,U32 blobLen,26B) + 固定尾。
     // 未打补丁客户端没有 SceneRaw71/Absent 桩，不能收 S9A1 的 71B 头和 14 槽摘要。
     private static readonly byte[] NativeMode0Tail=NativeTail(120,(84,8),(92,1),(98,255));
-    // 对照原版 N2 Mode1：hdr5 + 21B + id + U64 经验 + U32(89)+89B 属性 + mask + 行数 + 103B 行 + 26B + 两页技能 + 尾。
+    // 原生 N2 Mode1：hdr5 + 21B + id + U64 经验 + U32(89)+89B 属性 + mask + 行数 + 103B 行 + 26B + 两页技能 + 尾。
     // 行后固定 26 字节 0，技能页后的尾只有 [10]=1。
     private static readonly byte[] NativeMode1Tail=NativeTail(22,(10,1));
     private static byte[] NativeTail(int length,params (int Offset,byte Value)[] values)
@@ -454,7 +454,7 @@ public static class LocalEntryPackets
         var writer=new PacketWriter(1024).U8(0).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(new byte[140]);
         String(writer.U16(character.Id),character.Name).U8(character.Job).U8(character.GrowType).U8(character.Level).U8(0).U8(0);
         // Mode0 是外观：只列时装（slot 0..11）和武器（slot 12），不列防具。
-        // 成品服 3 级角色穿着 5 件防具，Mode0 里只有武器一行；把防具也列出来，客户端进城后几秒就崩溃。
+        // 穿着防具也只列武器；把防具也列出来，客户端进城后几秒就崩溃。
         var worn=Equipment(character).Where(row=>row.Slot<=12).ToArray();writer.U8(checked((byte)worn.Length));
         foreach(var row in worn)writer.U8(row.Slot).U32(row.TemplateId).U32(0).Raw(new byte[26]);
         return writer.Raw(NativeMode0Tail).Bytes();

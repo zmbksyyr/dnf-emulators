@@ -4,7 +4,6 @@ using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
-// 通讯器任务道具：使用道具后传送到任务场景并触发对话的规则、规划与执行。
 public sealed partial record LocalGameplayProfile
 {
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]

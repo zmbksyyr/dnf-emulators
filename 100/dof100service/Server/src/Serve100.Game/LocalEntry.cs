@@ -43,7 +43,7 @@ public sealed record LocalCharacterTemplate(byte Job, LocalCharacterStats Stats,
 {
     public LocalGameplayProfile Gameplay { get; init; } = LocalGameplayProfile.Empty;
     // PVF .chr [create equipment list]：每个部位取 0 后第一个 ID。
-    // 同 rednf DB_CreateCharac::CreateEquip：建角时由服务端按 PVF 写入穿戴位。
+    // 建角时由服务端按 PVF 写入穿戴位。
     public ImmutableArray<uint> CreateEquipmentIds { get; init; } = [];
     // InstanceId 为空，由存储在建角事务里分配。
     public ImmutableArray<LocalItemAsset> StarterEquipment { get; init; } = [];

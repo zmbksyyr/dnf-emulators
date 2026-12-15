@@ -10,7 +10,7 @@ public static class LocalChannelInformationPackets
     public const int CodecMaterialLength=334;
     // 服务器号必须在三处一致：频道目录 op18 的 ServerId、本包 f7、0/2 和 0/3 头部的 ServerGroup。
     // 还必须等于启动器票据里点名的服务器号：ClientHost 票据点的是 0，目录里没有 0 号服务器时，
-    // 客户端会卡在“正在自动连接频道服务器”。成品服三处都是 1，是因为它的票据点的是 1。
+    // 客户端会卡在“正在自动连接频道服务器”。
     public static byte ServerGroup=>0;
 
     // Native NoPack probe endpoints published on CHANNELINFO: fields 12/13/14

@@ -9,7 +9,6 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace S9A1.LauncherUI;
 
-/// <summary>登录器 UI 入口与主窗体：WebView2 前端、启动游戏、在线同步和 GM 工具的状态管理。</summary>
 internal static class Program
 {
     [STAThread]

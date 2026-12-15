@@ -4,7 +4,6 @@ using System.IO;
 
 namespace Serve100.Protocol.Native;
 
-/// <summary>原生 codec：Khazad 分组密码（客户端变体）。</summary>
 public sealed class DfoKhazadCipher
 {
 	private static readonly ulong[] RoundConstants = new ulong[9] { 13426408565767393869uL, 5813177072391199308uL, 16921598099679435686uL, 16017237453504165884uL, 16401706991639806318uL, 11946760726941774082uL, 14754950254187240029uL, 6907534250037898332uL, 17809203173758168974uL };

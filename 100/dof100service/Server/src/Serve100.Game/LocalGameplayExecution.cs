@@ -48,7 +48,7 @@ public static class LocalGameplayInitialization
 public sealed class LocalGameplayCharacterTemplates(ILocalCharacterTemplates inner,ILocalSkillCatalog skills,
     ILocalProgressionCatalog progression,Func<DateTimeOffset>? clock=null,ILocalTutorialCatalog? tutorials=null,ILocalItemTemplates? items=null) : ILocalCharacterTemplates
 {
-    // rednf DisPatcher_CreateCharac::makeGift + DB_CreateCharac::CreateEquip：建角装备由服务端按资源生成并写入穿戴位。
+    // 建角装备由服务端按资源生成并写入穿戴位。
     // 这里只生成内容（InstanceId 空），存储在建角事务里分配 UID 并写库。模板缺失/职业不符的件跳过。
     private ImmutableArray<LocalItemAsset> Starter(byte job,ImmutableArray<uint> ids)
     {

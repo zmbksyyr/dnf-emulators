@@ -2,7 +2,6 @@ using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 
-/// <summary>怪物死亡可见性兼容补丁的自检用例。</summary>
 internal static class MonsterDeathVisibilitySelfTests
 {
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]

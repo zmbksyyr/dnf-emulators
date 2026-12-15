@@ -18,7 +18,7 @@ public static class LocalDungeonSettlementPackets
 {
     public static LocalDungeonBossConfirmation ReadBossConfirmation(ReadOnlySpan<byte> body)
     {
-        // 100 原生客户端的 1/117 是 40 字节（成品抓包同为 40），旧客户端是 39 字节。
+        // 100 原生客户端的 1/117 是 40 字节，旧客户端是 39 字节。
         int length=Native.NativeGameCodec.Enabled?40:39;
         if(body.Length!=length || BinaryPrimitives.ReadUInt32LittleEndian(body[4..])!=0 || body[12]!=0)
             throw new ProtocolException($"Object confirmation requires{length} bytes and the confirmed zero fields");

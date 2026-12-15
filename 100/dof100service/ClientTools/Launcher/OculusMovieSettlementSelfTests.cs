@@ -1,4 +1,3 @@
-/// <summary>洞察之眼过场动画结算兼容补丁的自检用例。</summary>
 internal static class OculusMovieSettlementSelfTests
 {
     internal static int Run()

@@ -142,10 +142,6 @@ public static class NativeFinishedModule
             await context.RecordResultAsync("NativeFinishedPushes",$"after=1/{packet.Opcode}; count={pushes.Length}");
             return result;
         }
-        // The captured 0/36 templates carry the fatigue values of the capture
-        // character (used 0, limit 156). Login must project the current character's
-        // real fatigue; a static full bar makes the native client reject fatigue
-        // items locally and never send the 1/507 request.
         private static byte[] PushBody(RouteContext context,NativeFinishedTemplates.Push push)
             =>NativeFinishedModule.PushBody(push,context.Session.Snapshot.Get<LocalAccountSnapshot>());
         private static bool InTown(GameSession session)=>

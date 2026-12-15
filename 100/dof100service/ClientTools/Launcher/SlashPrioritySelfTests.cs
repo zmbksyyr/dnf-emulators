@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 
-/// <summary><see cref="SlashPriorityCompatibility"/> 的自检用例（签名校验、指针写入与回滚）。</summary>
 internal static class SlashPrioritySelfTests
 {
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] delegate long NativeCall(IntPtr input,IntPtr command,long flag,long extra);

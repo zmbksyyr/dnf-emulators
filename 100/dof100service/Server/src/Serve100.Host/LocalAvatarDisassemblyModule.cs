@@ -1,7 +1,6 @@
 using Serve100.Game;
 using Serve100.Protocol;
 namespace Serve100.Host;
-/// <summary>时装分解的协议路由：解析请求、预加载资源并提交到会话。</summary>
 public static class LocalAvatarDisassemblyModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(Action<byte,uint,IEnumerable<uint>> prepare)

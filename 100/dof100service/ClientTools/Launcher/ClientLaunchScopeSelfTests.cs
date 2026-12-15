@@ -1,4 +1,3 @@
-/// <summary><see cref="ClientLaunchScope"/> 路径归属判断的自检用例。</summary>
 internal static class ClientLaunchScopeSelfTests
 {
     internal static int Run()

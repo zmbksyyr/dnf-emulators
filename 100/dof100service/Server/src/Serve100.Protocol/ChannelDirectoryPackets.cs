@@ -11,7 +11,6 @@ public static class ChannelDirectoryPackets
     /// <summary>IPv4 text field width. S9A1's own launcher patches the client to read 16; an unpatched
     /// 37.9.13 client (finished ClientHost runtime) reads the native 32-byte field.</summary>
     public static int AddressWidth { get; set; } = 16;
-    /// <summary>下发给客户端的游戏服地址（频道列表与切频道回包）。单机为 127.0.0.1；外网开服填公网 IP，客户端直连游戏端口。</summary>
     public static string AdvertisedAddress { get; set; } = "127.0.0.1";
     public static byte[] Directory(IReadOnlyList<ChannelDirectoryView> channels)
     {

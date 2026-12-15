@@ -7,7 +7,7 @@ using System.Net.Sockets;
 namespace DnfConsole;
 
 /// <summary>
-/// 三种运行模式（参考 act4 控制台的“本机 / 局域网 / 公网”三合一）：
+/// 三种运行模式：
 /// <list type="bullet">
 /// <item>Local：服务端只绑回环，本机玩。</item>
 /// <item>Host：本机当服务器，服务端绑 0.0.0.0，局域网和公网（放通端口后）都能连。</item>
@@ -218,7 +218,7 @@ internal static class NetInfo
 }
 
 /// <summary>
-/// 外网登录的频道入口（照 115 的 ChannelGateway）：客户端的 TCLS 登录入口必须是本机回环，
+/// 外网登录的频道入口：客户端的 TCLS 登录入口必须是本机回环，
 /// 这里在 127.0.0.2 上开一个 4 位端口，把 7001 频道流原样转到云服；游戏端口由服务端下发公网地址，客户端直连。
 /// </summary>
 internal sealed class ChannelGateway : IDisposable

@@ -3,7 +3,6 @@ using System.Buffers.Binary;
 
 namespace Serve100.Protocol.Native;
 
-/// <summary>原生 codec：MISTY1（KASUMI 槽位）分组密码。</summary>
 public sealed class DfoMisty1Cipher
 {
 	private static readonly ushort[] ScheduleConstants = new ushort[8] { 291, 17767, 35243, 52719, 65244, 47768, 30292, 12816 };

@@ -1,6 +1,5 @@
 namespace S9A1.LauncherUI;
 
-/// <summary>源码版在线同步：origin 与本地分支差异报告（变更文件与提交列表）。</summary>
 internal sealed class OriginUpdateReport
 {
     public string State { get; set; } = "Idle";

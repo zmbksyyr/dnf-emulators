@@ -3,7 +3,6 @@ using System.Text.Json;
 
 namespace S9A1.LauncherUI;
 
-/// <summary>登录器侧的服务端状态查询（就绪、游戏是否运行）与启停命令构造。</summary>
 internal static class LauncherServerControl
 {
     internal static bool IsGameRunning(string root, string client)

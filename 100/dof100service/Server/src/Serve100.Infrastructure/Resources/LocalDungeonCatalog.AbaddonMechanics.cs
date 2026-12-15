@@ -5,7 +5,6 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-// 副本目录：阿巴顿副本机制参数解析。
 public sealed partial class LocalDungeonCatalog
 {
     private static LocalAbaddonMechanics AbaddonMechanics(string parameters,string dungeon,LocalDungeonDefinition definition)

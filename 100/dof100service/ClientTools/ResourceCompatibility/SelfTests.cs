@@ -1,6 +1,5 @@
 using System.Text;
 
-/// <summary>资源兼容工具自检入口，汇总并执行各子项自检。</summary>
 internal static class SelfTests
 {
     internal static int Run()

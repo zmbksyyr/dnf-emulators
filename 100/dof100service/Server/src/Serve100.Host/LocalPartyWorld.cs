@@ -543,7 +543,7 @@ public sealed class LocalPartyWorld : IAsyncDisposable
             {
                 var prospective=party.Slots.OfType<Peer>().ToArray();
                 // 动态路由键时每个成员必须互异；关闭动态键时退化为同一固定键，
-                // 仅要求非零，便于在客户端实测前临时回退 ACK1 偏移5。
+                // 仅要求非零。
                 bool invalid=prospective.Any(p=>p.RoutingKey==0||p.RemoteAddress is null)
                     ||_options.DynamicRoutingKey&&prospective.Select(p=>p.RoutingKey).Distinct().Count()!=prospective.Length;
                 if(invalid)
@@ -685,7 +685,7 @@ public sealed class LocalPartyWorld : IAsyncDisposable
         finally{_gate.Release();}
     }
 
-    // ---- core helpers (must be called under _gate) ----
+    // The helpers below must be called under _gate.
 
     private static bool SessionCurrent(Peer p)
     {

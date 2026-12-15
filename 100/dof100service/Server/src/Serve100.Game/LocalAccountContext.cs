@@ -17,7 +17,6 @@ public static partial class LocalAccountContext
 
     public static void Attach(GameSession session)=>CurrentSession.Value=session;
 
-    /// <summary>临时以指定账号执行（测试与运维用）。</summary>
     public static IDisposable Use(string account)
     {
         if(!ValidName(account))throw new ArgumentException("Invalid account name",nameof(account));
@@ -26,7 +25,7 @@ public static partial class LocalAccountContext
     }
     private sealed class Restore(string? previous) : IDisposable {public void Dispose()=>Override.Value=previous;}
 
-    /// <summary>账号名：小写字母、数字、下划线，2~16 位（与 115 登录器一致的简单规则）。</summary>
+    /// <summary>账号名：小写字母、数字、下划线，2~16 位。</summary>
     public static bool ValidName(string? account)=>account is not null&&NamePattern().IsMatch(account);
     [GeneratedRegex("^[a-z0-9_]{2,16}$")]
     private static partial Regex NamePattern();

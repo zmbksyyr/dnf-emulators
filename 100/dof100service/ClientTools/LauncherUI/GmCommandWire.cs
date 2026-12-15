@@ -3,7 +3,6 @@ using System.Text.Json;
 
 namespace S9A1.LauncherUI;
 
-/// <summary>登录器与服务端 GM 操作接口之间的 JSON 回复解析与结果确认。</summary>
 internal static class GmCommandWire
 {
     internal sealed record MailGrant(long MailId, uint TemplateId, uint Count);

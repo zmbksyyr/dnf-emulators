@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 
-/// <summary>视频资源绝对路径兼容补丁的自检用例。</summary>
 internal static class VideoAbsolutePathSelfTests
 {
     internal static int Run()

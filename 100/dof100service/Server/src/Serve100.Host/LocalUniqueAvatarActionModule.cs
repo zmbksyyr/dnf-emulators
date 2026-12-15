@@ -3,7 +3,6 @@ using Serve100.Protocol;
 
 namespace Serve100.Host;
 
-/// <summary>唯一时装动作路由及角色视图装饰。</summary>
 public static class LocalUniqueAvatarActionModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(Action<IEnumerable<uint>> prepare)

@@ -1,4 +1,3 @@
-/// <summary>队伍成员 HP/MP 显示兼容补丁的自检用例。</summary>
 internal static class PartyVitalsSelfTests
 {
     internal static int Run()

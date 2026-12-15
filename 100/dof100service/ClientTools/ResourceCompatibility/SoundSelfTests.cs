@@ -1,7 +1,6 @@
 using System.Text;
 using static SoundPathCompatibility;
 
-/// <summary>资源兼容工具：音效路径兼容的自检用例。</summary>
 internal static class SoundSelfTests
 {
     internal static void Run(Action<bool, string> check, Action<Action, string> refuses)

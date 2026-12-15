@@ -567,7 +567,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 name,Math.Round(total-previousPhase,2),Math.Round(total,2),allocated-previousAllocation,gen0-previousGen0,gen1-previousGen1,gen2-previousGen2);
             previousPhase=total;previousAllocation=allocated;previousGen0=gen0;previousGen1=gen1;previousGen2=gen2;
         }
-        // 37.9.13 port: optional event catalogs whose content differs from the S9A1 reference PVF
+        // Optional event catalogs whose content differs from the S9A1 reference PVF
         // are disabled instead of aborting startup. Strict mode keeps the original fail-fast behavior.
         T Optional<T>(string feature,Func<T> work,T fallback)
         {

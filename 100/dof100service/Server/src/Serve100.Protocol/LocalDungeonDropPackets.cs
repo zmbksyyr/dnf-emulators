@@ -58,7 +58,7 @@ public static class LocalDungeonDropPackets
                 .Raw(new byte[5]).U8(drop.AmplificationType).U16(drop.AmplificationValue)
                 .Raw(new byte[34]).U32(checked((uint)(drop.ExpiresAt??0))).Raw(new byte[59+ItemCore.Width-ItemCore.Legacy]).U16(ushort.MaxValue).U16(ownerActorKey);
         }
-        // 100 原生客户端：成品无掉落时 12 字节（多 4 字节 0），1 个掉落时 172 字节（多 3 字节 0）。
+        // 原生客户端：无掉落时 12 字节（多 4 字节 0），1 个掉落时 172 字节（多 3 字节 0）。
         return w.Raw([0,0,255,0]).Raw(new byte[!Native.NativeGameCodec.Enabled?0:drops.Count==0?4:3]).Bytes();
     }
 

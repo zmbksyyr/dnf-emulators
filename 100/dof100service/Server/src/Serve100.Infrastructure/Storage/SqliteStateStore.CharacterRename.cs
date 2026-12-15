@@ -5,7 +5,6 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Storage;
 
-// SQLite 存储：角色改名券发放、名字可用性检查与改名预写入。
 public sealed partial class SqliteStateStore : ILocalCharacterRenameStore
 {
     public ValueTask<IPreparedLocalAssetsWrite> PrepareCharacterRenameGrantAsync(LocalAccountSnapshot expected,

@@ -33,7 +33,7 @@ public static class LocalFateModule
             if(packet.Opcode==18 && packet.Body.Length>16 && inner is not null)
                 return await inner.HandleAsync(packet,context,token);
             // 100 原生客户端的 1/681 事件 4170 是在线时长奖励计时上报：[事件][类型][时间戳][0]。
-            // 成品回 0/1984(68)=[类型][服务器时间][0][档位1..5][下一档时间] 和 1/681(48)=[01][事件][类型]。
+            // 原生服务端回 0/1984(68)=[类型][服务器时间][0][档位1..5][下一档时间] 和 1/681(48)=[01][事件][类型]。
             // 我方未实现在线奖励：回第 5 档、下一档时间 0（全部领完），客户端停止计时，不发奖励。
             // 不认识该事件就抛协议异常会断线，客户端随之退出。
             if(packet.Opcode==681 && Serve100.Protocol.Native.NativeGameCodec.Enabled && packet.Body.Length>=8

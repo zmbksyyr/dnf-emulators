@@ -191,7 +191,7 @@ public static class LocalDungeonCombatModule
                     LocalDungeonPackets.DeathRejected(report.ActorKey)),token);
             else
             {
-                // 100 原生客户端：成品先回 1/39 成功回执（8 字节，首字节 1），再推 0/38、0/37。
+                // 原生客户端：先回 1/39 成功回执（8 字节，首字节 1），再推 0/38、0/37。
                 if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Result is LocalDungeonCombatStatus.Accepted or LocalDungeonCombatStatus.Replay)
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,39,packet.Sequence,
                         [1,0,0,0,0,0,0,0]),token);

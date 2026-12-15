@@ -16,7 +16,7 @@ public static class LocalPotionPackets
             throw new ProtocolException("Potion request has an unsupported inventory, native reference, template or reserved tail");
         return value;
     }
-    // 成品回包 16 字节：结果 + 栏位 + 列表 + 引用 + 模板 + 4 字节零。
+    // 回包 16 字节：结果 + 栏位 + 列表 + 引用 + 模板 + 4 字节零。
     public static byte[] Accepted(LocalPotionUseRequest use)=>new PacketWriter(16).U8(1).U16(use.Slot).U8(use.List)
         .U32(use.NativeReference).U32(use.TemplateId).U32(0).Bytes();
     // ACK44 failure has no slot. The callback unconditionally reads list/ref/template after the common error prefix.

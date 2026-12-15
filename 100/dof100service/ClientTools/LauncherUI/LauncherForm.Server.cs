@@ -2,7 +2,6 @@ using System.Diagnostics;
 
 namespace S9A1.LauncherUI;
 
-// 登录器窗体：开启/关闭服务端按钮与进度显示。
 internal sealed partial class LauncherForm
 {
     private readonly System.Windows.Forms.Timer serverTimer = new() { Interval = 2000 };

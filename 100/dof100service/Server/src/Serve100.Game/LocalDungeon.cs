@@ -143,7 +143,7 @@ public sealed record LocalDungeonActorSpace(Guid Owner,int NextActor=402) : IMod
         var scenes=LocalDungeonNavigation.Scenes(rooms).ToArray();
         int count=dynamicCount??Math.Max(1,scenes.Sum(r=>r.Monsters.Length+r.Companions.Length));
         if(count<1)throw new InvalidDataException("Actor reservation must be positive");
-        // 成品每次进图都从 402 重新编号（客户端按本次 0/29 的 actor 键上报）。
+        // 每次进图都从 402 重新编号（客户端按本次 0/29 的 actor 键上报）。
         int first=402;
         // Native passive deaths use their template code in the same notice key
         // space as generated actors. Keep the entire run's contiguous allocation

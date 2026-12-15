@@ -1,6 +1,5 @@
 using System.ComponentModel;
 
-/// <summary>资源兼容工具：客户端资源发现与身份校验的自检用例。</summary>
 internal static class DiscoveryIdentitySelfTests
 {
     internal static void Run(Action<bool,string> check, Action<Action,string> refuses)

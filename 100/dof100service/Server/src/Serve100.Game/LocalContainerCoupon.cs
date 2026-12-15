@@ -2,7 +2,6 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-// 背包/金库扩容券：来源定义、规划/复验与执行器。
 public sealed record LocalContainerCouponSource(LocalItemTemplate Template,bool Cargo,bool Village,bool Seria,bool ForbidScene8);
 public interface ILocalContainerCouponCatalog { LocalContainerCouponSource? Source(uint id); }
 public sealed record LocalContainerCouponCommand(ushort Sequence,ushort SourceSlot,bool Cargo):SessionCommand;
