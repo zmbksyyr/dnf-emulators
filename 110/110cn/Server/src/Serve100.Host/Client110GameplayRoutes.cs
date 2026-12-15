@@ -41,6 +41,10 @@ internal static class Client110GameplayRoutes
         Func<DateTimeOffset> clock110 = static () => DateTimeOffset.UtcNow;
 
         var builder = new RouteTableBuilder();
+        if (services.GetService<Client110SummerStageRelease>() is {} stageLab)
+            builder.AddUnique(Client110SummerStageIsolatedRoute.CandidateKey,
+                new Client110SummerStageIsolatedRoute(_=>Client110SummerStageV1.Version,stageLab.Allows),
+                "Client110SummerStage");
 
         bool unlockSpecialChannelQuests110 = !bakalOptions110.StrictGates;
 
