@@ -40,7 +40,7 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         ("drop.catalog",false),("dungeon.difficulty-catalog",false),("dungeon.unlock",false),
         ("give.amplify",false),("give.browse",false),("give.package",false),("give.search",true),
         ("give.skin-card",false),("give.weiyang",false),("guild.hall",false),("mail.delete",false),
-        ("quest.accept",false),("quest.ready",false),("raid.quotas-reset",false),("storage.move",false)
+        ("quest.accept",true),("quest.ready",false),("raid.quotas-reset",false),("storage.move",false)
     ];
     private readonly object catalogSync=new();
     private readonly SemaphoreSlim prepareGate=new(1,1);
@@ -135,7 +135,7 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         web.MapGet("/api/characters/{id:long}/inventory",(long id)=>BuildInventory(id) is { } value?JsonResult(value):NotFound());
         web.MapGet("/api/characters/{id:long}/mail",(long id)=>BuildMail(id) is { } value?JsonResult(value):NotFound());
         web.MapGet("/api/characters/{id:long}/quests",(long id)=>BuildQuests(id) is { } value?JsonResult(value):NotFound());
-        web.MapPost("/api/characters/{id:long}/quests",()=>Error("当前 GM 网页只提供任务查看，任务修改请使用游戏内本地 GM 命令。",501,true));
+        web.MapPost("/api/characters/{id:long}/quests",(long id,HttpContext context,CancellationToken token)=>EditQuests(id,context,token));
         web.MapPost("/api/characters/{id:long}/equipment-mail",(long id,HttpContext context,CancellationToken token)=>GrantMail(id,context,token));
         web.MapPost("/api/characters/{id:long}/stackable-mail",(long id,HttpContext context,CancellationToken token)=>GrantMail(id,context,token));
         web.MapPost("/api/characters/{id:long}/gold",(long id,HttpContext context,CancellationToken token)=>AdjustWallet(id,"gold",context,token));
@@ -491,7 +491,8 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
             }
         }
         catch(JsonException) { }
-        return new {revision=row.Revision.ToString(CultureInfo.InvariantCulture),canEdit=false,
+        return new {revision=row.Revision.ToString(CultureInfo.InvariantCulture),
+            canEdit=operators.IsCharacterOnline(row.Account,(ushort)id),
             quests=result.OrderBy(value=>value.Id).Select(value=>value.Row).ToArray()};
     }
     private void AddQuests(JsonElement state,string name,string status,List<(int Id,object Row)> result)
@@ -702,6 +703,54 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
             log.LogWarning(error,"GmWebWalletGrantFailed {Character} {Kind}",id,kind);
             return Error("金币/点券调整失败："+error.Message,503);
         }
+    }
+
+    private async Task<IResult> EditQuests(long id,HttpContext context,CancellationToken token)
+    {
+        var body=await ReadJsonAsync(context,token);
+        if(body is null)return Error("请求正文无效。");
+        string? action=Text(body.Value,"action");
+        string? prefix=action switch {"accept"=>"//quest","complete"=>"//questclear2",_=>null};
+        if(prefix is null)
+            return Error("当前 GM 网页只支持接受任务和无奖励完成，其它任务操作未实现。",501,true);
+        if(!TryGet(body.Value,"questIds",out var ids)||ids.ValueKind!=JsonValueKind.Array)
+            return Error("请选择任务。");
+        var questIds=new List<ushort>();
+        foreach(var element in ids.EnumerateArray())
+        {
+            if(element.ValueKind!=JsonValueKind.Number||!element.TryGetInt32(out int value)||value is <=0 or >29999)
+                return Error("任务编号无效。");
+            questIds.Add((ushort)value);
+        }
+        if(questIds.Count==0)return Error("请选择任务。");
+        var row=ReadCharacter(id);
+        if(row is null)return Error("角色不存在，请刷新角色列表。",404);
+        Guid request=Guid.TryParse(Text(body.Value,"requestId"),out var parsed)?parsed:Guid.NewGuid();
+        int success=0;
+        string? firstError=null;
+        foreach(ushort questId in questIds.Distinct())
+        {
+            var reply=await operators.RunGmCommandAsync(row.Account,(ushort)id,$"{prefix} {questId}",
+                QuestOperation(request,questId),token);
+            if(reply.Status is "QuestAccepted" or "QuestCleared" or "Replay" or "Unchanged")success++;
+            else firstError??=reply.Reason??reply.Status;
+        }
+        if(success==0)return Error(firstError??"任务修改失败。",409);
+        string message=$"已处理 {success}/{questIds.Count} 个任务。";
+        if(success<questIds.Count)message+="部分任务未处理："+(firstError??"");
+        return JsonResult(new {message,replay=false,detail=new { }});
+    }
+
+    private static Guid QuestOperation(Guid requestId,ushort questId)
+    {
+        Span<byte> input=stackalloc byte[18];
+        requestId.TryWriteBytes(input);
+        BinaryPrimitives.WriteUInt16LittleEndian(input[16..],questId);
+        Span<byte> hash=stackalloc byte[32];
+        SHA256.HashData(input,hash);
+        Span<byte> result=stackalloc byte[16];
+        hash[..16].CopyTo(result);
+        return new Guid(result);
     }
 
     private static Guid WalletOperation(Guid requestId,ushort character)

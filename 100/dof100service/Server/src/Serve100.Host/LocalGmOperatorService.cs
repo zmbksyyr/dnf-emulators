@@ -39,6 +39,19 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
             &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current
             &&LocalEntryRules.Owns(current,session.Id)
             &&current.Account==account&&current.Selected?.Id==character);
+    public async Task<LocalGmOperatorReply> RunGmCommandAsync(string account,ushort character,string text,Guid operationId,
+        CancellationToken token)
+    {
+        if(!policy.CanUse(account))return new("Forbidden",operationId,"Account is not authorized for GM commands");
+        var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
+            &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current&&LocalEntryRules.Owns(current,session.Id)
+            &&current.Account==account&&current.Selected?.Id==character).ToArray();
+        if(candidates.Length!=1)
+            return new("Rejected",operationId,"Exactly one selected online owner is required for the target");
+        var effect=await candidates[0].SubmitAsync(new LocalGmCommand(text,operationId.ToString("N")),token);
+        var outcome=effect.Outcome as LocalGmOutcome??throw new InvalidDataException("Unexpected GM owner result");
+        return new(outcome.Result.ToString(),operationId,outcome.Reason);
+    }
     public async Task<LocalGmOperatorReply> GrantAsync(LocalGmCeraGrantCommand intent,CancellationToken token)
     {
         if(!policy.CanUse(intent.Account))return new("Forbidden",intent.OperationId,"Account is not authorized for operator CERA grants");
