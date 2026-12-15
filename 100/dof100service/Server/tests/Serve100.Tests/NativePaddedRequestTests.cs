@@ -20,6 +20,7 @@ internal static class NativePaddedRequestTests
         yield return("Native padded crafting op430 272 205 1734 pick decoded bodies",EquipmentCraftOthers);
         yield return("Native probes keep op19 32-to-28 op23 16-to-8 and op160 8-to-6 selection",ExistingProbes);
         yield return("Native padded op29 483 31 32 34 pick the captured skill and quest application bodies",SkillAndQuestBodies);
+        yield return("Native padded op777 class replacement picks the captured 15-byte body",ClassChange777);
         yield return("Native 0/36 push projects current fatigue and keeps the static template for full or absent account",FatigueProjection036);
     }
 
@@ -319,6 +320,36 @@ internal static class NativePaddedRequestTests
         var completed=Selected(34,completeWire,Hex("2200550CFFFF0100FFFF"));
         var completion=LocalQuestsPackets.ReadComplete(completed.Body);
         Check.Equal((ushort)0x0C55,completion.Id);
+        return Task.CompletedTask;
+    }
+
+    private static Task ClassChange777()
+    {
+        _=new LocalClassChangeModule(null!).Routes().ToList();
+        // Real 37.9.13 client after a skill reset: wire body 16 bytes, application body 15 bytes.
+        // The final mode byte is zero, so the first candidate is only 14 bytes and the probe keeps 15.
+        var wire=Hex("0048e20300000000c00aa7a100030000");
+        var body=wire[..15];
+        Accepts(777,body);
+        Rejects(777,body[..14]);
+        Rejects(777,body.Concat(new byte[]{1}).ToArray());
+        Check.Equal(14,FirstCandidateBodyLength(777,wire));
+        var selected=Selected(777,wire,body);
+        var replacement=LocalClassChangePackets.ReadReplacement(selected.Body);
+        Check.Equal((byte)3,replacement.Grow);
+        Check.Equal((byte)0,replacement.Mode);
+        Check.Bytes(body[..13],replacement.Opaque.ToArray());
+
+        // The sibling class-change bodies end in zero fields as well.
+        var change=Hex("0102030405060708090A0B0C0D00");
+        var changeWire=change.Concat(new byte[]{0,0}).ToArray();
+        Check.Equal(13,FirstCandidateBodyLength(1880,changeWire));
+        Check.Equal(14,Selected(1880,changeWire,change).Body.Length);
+        var ticket=Hex("01000200");
+        var ticketWire=ticket.Concat(new byte[4]).ToArray();
+        Check.Equal(3,FirstCandidateBodyLength(494,ticketWire));
+        var pickedTicket=Selected(494,ticketWire,ticket);
+        Check.Equal((ushort)1,LocalClassChangePackets.ReadTicket(pickedTicket.Body).Slot);
         return Task.CompletedTask;
     }
 
