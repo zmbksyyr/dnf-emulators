@@ -7,6 +7,45 @@ $utf8 = [Text.UTF8Encoding]::new($false, $true)
 $files = git -C $root -c core.quotepath=false ls-files --cached --others --exclude-standard
 if ($LASTEXITCODE) { throw '需要在已初始化的 Git 仓库中执行' }
 foreach ($name in $files) { [void]$paths.Add($name) }
+# 本次工作树的删除也要反映到链接和迁移注册检查中。
+$deleted = git -C $root -c core.quotepath=false ls-files --deleted
+if ($LASTEXITCODE) { throw '无法读取工作树删除记录' }
+foreach ($name in $deleted) { [void]$paths.Remove($name) }
+
+function Test-Migrations {
+    $directory = 'crates/store/migrations/'
+    $registry = 'crates/store/src/migrations/mod.rs'
+    if (!$paths.Contains($registry)) { $issues.Add("缺少迁移入口 $registry"); return }
+    $source = [IO.File]::ReadAllText((Join-Path $root $registry))
+    $list = [regex]::Match($source, '(?s)const\s+MIGRATIONS\s*:[^=]+=\s*&\[(.*?)\]\s*;').Groups[1].Value
+    $registered = [regex]::Matches($list, 'include_str!\(\s*"\.\./\.\./migrations/([^"]+)"\s*\)')
+    $scripts = @($paths | Where-Object { $_ -match '\.sql$' } | Sort-Object -CaseSensitive)
+    if ($scripts.Count -ne $registered.Count -or !$paths.Contains($directory + '001_initial.sql')) {
+        $issues.Add('数据库脚本与 MIGRATIONS 注册数量不一致或缺少 001_initial.sql')
+    }
+    for ($i = 0; $i -lt $scripts.Count; $i++) {
+        $name = $scripts[$i]
+        $version = $i + 1
+        $prefix = '{0:D3}' -f $version
+        if (!$name.StartsWith($directory, [StringComparison]::Ordinal) -or
+            $name.Substring($directory.Length) -cnotmatch "^$($prefix)_[a-z][a-z0-9]*(_[a-z0-9]+)*\.sql$") {
+            $issues.Add("$name 应按连续编号放在 $directory 下，期望 $prefix")
+            continue
+        }
+        if ($i -ge $registered.Count -or $directory + $registered[$i].Groups[1].Value -cne $name) {
+            $issues.Add("$name 未按版本顺序注册到 MIGRATIONS")
+        }
+        $sql = [IO.File]::ReadAllText((Join-Path $root $name))
+        if ($sql -notmatch "(?im)^\s*PRAGMA\s+user_version\s*=\s*$version\s*;\s*\z" -or
+            [regex]::Matches($sql, '(?i)\bPRAGMA\s+user_version\s*=').Count -ne 1) {
+            $issues.Add("$name 应仅在末行写入目标版本 $version")
+        }
+        if ($sql -match '(?im)^\s*(BEGIN(?:\s+(?:DEFERRED|IMMEDIATE|EXCLUSIVE))?|COMMIT|ROLLBACK)(?:\s+TRANSACTION)?\s*;') {
+            $issues.Add("$name 的事务由仓储管理，脚本不得独立提交或回滚")
+        }
+    }
+}
+Test-Migrations
 
 function Test-LocalReference([string]$page, [string]$url) {
     if ($url -match '^(https?://|mailto:)') { return }

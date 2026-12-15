@@ -164,24 +164,12 @@ fn solo_resumes_two_rooms_and_keeps_pickup_and_checkpoint_atomic() {
     };
     drop(App::fixture_from_config(&config).unwrap());
     let db = rusqlite::Connection::open(&database).unwrap();
-    db.execute_batch(
-        "DROP TABLE solo_runs;
-         ALTER TABLE character_assets DROP COLUMN revival_coins;
-         ALTER TABLE character_assets DROP COLUMN item_cooldowns;
-         ALTER TABLE character_items DROP COLUMN sort_locked;
-         ALTER TABLE account_warehouse_items DROP COLUMN sort_locked;
-         ALTER TABLE character_items DROP COLUMN trade_lock_until;
-         ALTER TABLE account_warehouse_items DROP COLUMN trade_lock_until;
-         INSERT INTO solo_drop_receipts VALUES (3,x'FFFFFFFFFFFFFFFF',1);
-         PRAGMA user_version=23;",
+    db.execute(
+        "INSERT INTO solo_drop_receipts VALUES (3,x'FFFFFFFFFFFFFFFF',1)",
+        [],
     )
     .unwrap();
     let app = App::fixture_from_config(&config).unwrap();
-    assert_eq!(
-        db.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
-            .unwrap(),
-        35
-    );
     let original_assets = app.db.assets(2).unwrap();
     let other_assets = app.db.assets(3).unwrap();
     let (mut session, _) = login(&app, 11, 1);
@@ -268,19 +256,6 @@ fn solo_resumes_two_rooms_and_keeps_pickup_and_checkpoint_atomic() {
     let mut stale = session.clone();
     let original_run = session.solo.as_ref().unwrap().id;
     drop(app);
-    db.execute_batch(
-        "ALTER TABLE solo_runs RENAME TO fixture_routes;
-         CREATE TABLE solo_runs(character_id INTEGER PRIMARY KEY REFERENCES characters(id), state TEXT NOT NULL);
-         INSERT INTO solo_runs SELECT character_id,state FROM fixture_routes;
-         DROP TABLE fixture_routes;
-         ALTER TABLE character_assets DROP COLUMN revival_coins;
-         ALTER TABLE character_assets DROP COLUMN item_cooldowns;
-         ALTER TABLE character_items DROP COLUMN sort_locked;
-         ALTER TABLE account_warehouse_items DROP COLUMN sort_locked;
-         ALTER TABLE character_items DROP COLUMN trade_lock_until;
-         ALTER TABLE account_warehouse_items DROP COLUMN trade_lock_until;
-         PRAGMA user_version=24;",
-    ).unwrap();
     let app = App::fixture_from_config(&config).unwrap();
     assert_eq!(app.db.solo_run(2, 990).unwrap(), stale.solo);
     let (mut session, town) = login(&app, 11, 1);

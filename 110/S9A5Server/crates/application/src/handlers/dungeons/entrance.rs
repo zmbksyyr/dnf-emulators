@@ -1,0 +1,246 @@
+use crate::{
+    App,
+    session::{Scene, Session},
+};
+use anyhow::{Context, Result, ensure};
+use game::{Repository, dungeons::Run};
+use resources::{Catalog, dungeons::SoloDungeon};
+use std::collections::BTreeMap;
+use wire::{
+    Packet, a,
+    solo::{self, EntryRequest, add_permission},
+    town::{permission, scene},
+};
+
+impl Session {
+    fn standard_solo_permissions(catalog: &Catalog, routes: &[(u32, u8)]) -> Packet {
+        let mut allowed = permission(catalog, false);
+        for &(dungeon, maximum) in routes {
+            add_permission(&mut allowed, dungeon, maximum);
+        }
+        allowed
+    }
+
+    pub fn solo_choices(&self) -> &[u32] {
+        &self.solo_choices
+    }
+
+    fn solo_selection_region(&self) -> Option<(u32, u32)> {
+        (self.scene == Scene::SoloSelection).then_some((self.loc.town, self.loc.area))
+    }
+
+    fn open_solo(&mut self, catalog: &Catalog, routes: Vec<(u32, u8)>) -> Result<Vec<Packet>> {
+        let character = self.selected.context("缺少选图角色")?;
+        let allowed = Self::standard_solo_permissions(catalog, &routes);
+        self.scene = Scene::SoloSelection;
+        self.solo_death_deadline = None;
+        self.solo_choices = routes.into_iter().map(|(id, _)| id).collect();
+        let mut packets = vec![a(15, [1]), allowed, scene(character, 1)];
+        packets.extend(crate::projection::towns::loading());
+        Ok(packets)
+    }
+}
+
+impl App {
+    pub(crate) fn solo_tutorial(&self, dungeon: u32) -> Option<&SoloDungeon> {
+        self.resources
+            .solo_dungeons
+            .get(&dungeon)?
+            .iter()
+            .find(|route| route.tutorial.is_some())
+    }
+
+    pub(crate) fn frozen_solo_route(&self, run: &game::dungeons::Run) -> Option<&SoloDungeon> {
+        let maze = run.maze()?;
+        self.resources
+            .solo_dungeons
+            .get(&run.dungeon_id())?
+            .iter()
+            .find(|route| route.maze == maze)
+    }
+
+    pub(crate) fn solo_routes_here(
+        &self,
+        session: &Session,
+        selection: Option<u32>,
+    ) -> Vec<&SoloDungeon> {
+        if session.channel != 11 {
+            return Vec::new();
+        }
+        let Some(location) = session.town_region() else {
+            return Vec::new();
+        };
+        self.resources
+            .routes_in(location)
+            .filter(|route| {
+                route.tutorial.is_none()
+                    && (route.town, route.area) == location
+                    && selection.is_none_or(|key| route.matches_selection(key))
+            })
+            .collect()
+    }
+
+    fn route_quest_states(
+        &self,
+        session: &Session,
+        routes: &[&SoloDungeon],
+    ) -> Result<(Vec<u32>, Vec<u32>)> {
+        if routes.iter().any(|route| route.has_entry_quests()) {
+            self.entry_quest_states(session.selected.context("缺少普通副本角色")?)
+        } else {
+            Ok((Vec::new(), Vec::new()))
+        }
+    }
+
+    fn select_solo_maze(
+        &self,
+        session: &Session,
+        request: &EntryRequest,
+        saved: Option<&game::dungeons::Run>,
+    ) -> Result<&SoloDungeon> {
+        let variants = self
+            .resources
+            .solo_dungeons
+            .get(&request.dungeon)
+            .context("副本不在当前目录")?;
+        let region = session.solo_selection_region();
+        let routes: Vec<_> = variants
+            .iter()
+            .filter(|route| route.tutorial.is_some() || region == Some((route.town, route.area)))
+            .collect();
+        let level = session.level().context("缺少普通副本角色等级")?;
+        let (completed, active) = self.route_quest_states(session, &routes)?;
+        let mut allowed = routes.into_iter().filter(|route| {
+            route.allows_entry(level, &completed, &active)
+                && request.difficulty <= route.maximum_difficulty()
+                && (request.quest == 0 || route.story_quest() == Some(request.quest))
+        });
+        if let Some(saved) = saved {
+            ensure!(saved.difficulty == request.difficulty, "续局需选择原难度");
+            let mut matching = allowed.filter(|route| saved.validate_route(route).is_ok());
+            let route = matching.next().context("入场请求与已保存的迷宫不匹配")?;
+            ensure!(matching.next().is_none(), "旧存档无法唯一确定迷宫");
+            return Ok(route);
+        }
+        let mut story = allowed
+            .clone()
+            .filter(|route| route.story_quest().is_some());
+        if let Some(route) = story.next() {
+            ensure!(
+                story.next().is_none(),
+                "当前任务对应多个迷宫，请在客户端选择具体任务"
+            );
+            return Ok(route);
+        }
+        let route = allowed
+            .next()
+            .context("未达到副本入场条件或任务选图不匹配")?;
+        ensure!(allowed.next().is_none(), "选图请求无法确定唯一迷宫");
+        Ok(route)
+    }
+
+    fn permission_rows(
+        session: &Session,
+        routes: &[&SoloDungeon],
+        completed: &[u32],
+        active: &[u32],
+    ) -> Result<Vec<(u32, u8)>> {
+        if routes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let level = session.level().context("缺少普通副本角色等级")?;
+        let mut allowed = BTreeMap::<u32, u8>::new();
+        for route in routes
+            .iter()
+            .filter(|route| route.allows_entry(level, completed, active))
+        {
+            let difficulty = route.maximum_difficulty();
+            allowed
+                .entry(route.id)
+                .and_modify(|maximum| *maximum = (*maximum).max(difficulty))
+                .or_insert(difficulty);
+        }
+        Ok(allowed.into_iter().collect())
+    }
+
+    pub(crate) fn solo_permissions(&self, session: &Session) -> Result<Packet> {
+        let routes = self.solo_routes_here(session, None);
+        let (completed, active) = self.route_quest_states(session, &routes)?;
+        let rows = Self::permission_rows(session, &routes, &completed, &active)?;
+        Ok(Session::standard_solo_permissions(
+            &self.resources.catalog,
+            &rows,
+        ))
+    }
+
+    /// 任务事务内直接使用候选状态，不再进入仓储。
+    pub(crate) fn solo_permissions_with_quests(
+        &self,
+        session: &Session,
+        completed: &[u32],
+        active: &[u32],
+    ) -> Result<Packet> {
+        let routes = self.solo_routes_here(session, None);
+        let rows = Self::permission_rows(session, &routes, completed, active)?;
+        Ok(Session::standard_solo_permissions(
+            &self.resources.catalog,
+            &rows,
+        ))
+    }
+
+    pub(super) fn open_solo_gate(
+        &self,
+        next: &mut Session,
+        requested: u32,
+    ) -> Result<Option<Vec<Packet>>> {
+        let allowed =
+            if requested == resources::tutorial::GATE || self.solo_tutorial(requested).is_some() {
+                let character = next.selected.context("缺少职业教程角色")?;
+                let role = self.db.get(character)?;
+                let id = role.pending_tutorial.context("职业教程已经完成或未开放")?;
+                ensure!(
+                    requested == resources::tutorial::GATE || requested == id,
+                    "职业教程副本与当前角色不符"
+                );
+                let tutorial = self.solo_tutorial(id).context("缺少当前职业教程副本")?;
+                vec![(id, tutorial.maximum_difficulty())]
+            } else {
+                let routes = self.solo_routes_here(next, Some(requested));
+                if routes.is_empty() {
+                    return Ok(None);
+                }
+                let (completed, active) = self.route_quest_states(next, &routes)?;
+                let allowed = Self::permission_rows(next, &routes, &completed, &active)?;
+                ensure!(!allowed.is_empty(), "未达到此入口的副本等级或任务条件");
+                allowed
+            };
+        Ok(Some(next.open_solo(&self.resources.catalog, allowed)?))
+    }
+
+    pub(super) fn enter_solo(
+        &self,
+        next: &mut Session,
+        request: EntryRequest,
+        saved: Option<&Run>,
+        now: u64,
+    ) -> Result<Vec<Packet>> {
+        let definition = self.select_solo_maze(next, &request, saved)?;
+        let run = if let Some(saved) = saved {
+            let mut run = saved.clone();
+            run.resume(definition, now)?;
+            run
+        } else {
+            Run::start(Session::serial(), now, definition, request.difficulty)?
+        };
+        let packets = vec![
+            a(16, [1]),
+            solo::dungeon_start(definition, run.difficulty),
+            solo::map_packet(&run, definition, &self.resources.items)?,
+        ];
+        next.solo = Some(run);
+        next.scene = Scene::Solo;
+        next.solo_choices.clear();
+        next.solo_death_deadline = None;
+        Ok(packets)
+    }
+}

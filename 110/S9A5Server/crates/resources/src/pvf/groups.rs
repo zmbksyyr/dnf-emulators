@@ -8,7 +8,7 @@ const WINDOW_BYTES: usize = 8 * MIB;
 const MAX_WINDOW_GROUPS: usize = 128;
 const TOKEN_BYTES_PER_WORKER: usize = 8 * MIB;
 type Plain = Arc<Vec<u8>>;
-type Member = (String, Entry);
+type Member<'a> = (std::borrow::Cow<'a, str>, Entry);
 type Prepared = (Plain, Vec<Vec<Token>>);
 
 #[derive(Default)]
@@ -103,11 +103,13 @@ impl Archive {
             }
             if window.len() == 1 {
                 let (path, entry) = &first[0];
-                let plain = self.load_group(entry.group).with_context(|| path.clone())?;
+                let plain = self
+                    .load_group(entry.group)
+                    .with_context(|| path.to_string())?;
                 for (path, entry) in first {
                     self.record_script(*entry);
                     let tokens = self.tokens(path, *entry, &plain)?;
-                    visit(self, path, tokens).with_context(|| path.clone())?;
+                    visit(self, path, tokens).with_context(|| path.to_string())?;
                 }
                 continue;
             }
@@ -134,7 +136,7 @@ impl Archive {
             })?;
             for (&group, result) in window.iter().zip(a.into_iter().chain(b)) {
                 let (path, entry) = &group[0];
-                let (plain, ready) = result.with_context(|| path.clone())?;
+                let (plain, ready) = result.with_context(|| path.to_string())?;
                 self.recent.insert(entry.group, &plain);
                 let mut ready = ready.into_iter();
                 for (path, entry) in group {
@@ -143,7 +145,7 @@ impl Archive {
                         Some(tokens) => tokens,
                         None => self.tokens(path, *entry, &plain)?,
                     };
-                    visit(self, path, tokens).with_context(|| path.clone())?;
+                    visit(self, path, tokens).with_context(|| path.to_string())?;
                 }
             }
         }
@@ -223,8 +225,8 @@ mod tests {
         let mut archive = Archive::open(&path)?;
         let (_, script) = archive.find("skill/test.skl")?;
         let (_, text) = archive.find("skill/name.str")?;
-        let mut members = vec![("script".to_owned(), script); 127];
-        members.push(("text".to_owned(), text));
+        let mut members = vec![("script".into(), script); 127];
+        members.push(("text".into(), text));
         let mut count = 0;
         let result = archive.visit_groups(&members, |archive, path, tokens| {
             assert_eq!((path, tokens.len()), ("script", 4));

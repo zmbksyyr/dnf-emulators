@@ -1,0 +1,93 @@
+use super::*;
+
+impl App {
+    pub(super) fn grant_quest_reward(
+        &self,
+        entry: &Milestone,
+        progress: &mut Progress,
+        assets: &mut Assets,
+        gold: i64,
+        character_rewards: &[&RewardItem],
+    ) -> Result<()> {
+        let mut amounts = BTreeMap::<u32, u64>::new();
+        for item in entry.items.iter().chain(character_rewards.iter().copied()) {
+            *amounts.entry(item.template).or_insert_with(|| {
+                inventory::visible_bag_quantity(assets, &self.resources.items, item.template)
+            }) += u64::from(item.quantity);
+        }
+        progress.claim_with_gold(entry, &self.resources.items, assets, gold)?;
+        for item in character_rewards {
+            let definition = self.resources.items.get(item.template)?;
+            ensure!(
+                definition.client_material.is_some() || definition.ordinary_shop_equipment(),
+                "职业任务奖励无法投影到主背包"
+            );
+            assets.grant(definition, item.quantity, serde_json::Value::Null)?;
+        }
+        for (template, expected) in amounts {
+            ensure!(
+                inventory::visible_bag_quantity(assets, &self.resources.items, template)
+                    == expected,
+                "有效背包格不足"
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn grant_quest_growth(
+        &self,
+        session: &Session,
+        role: &mut game::Role,
+        assets: &Assets,
+        experience: u32,
+        native: Option<&Quest>,
+        quest: u16,
+    ) -> Result<(Vec<Packet>, Option<Packet>)> {
+        let awakening = native.and_then(|quest| quest.awakening);
+        let mut awakened_reply = None;
+        let old_level = role.level;
+        let previous_experience = if experience == 0 {
+            0
+        } else {
+            role.cumulative_experience(&self.resources.catalog)?
+        };
+        if let Some(stage) = awakening {
+            ensure!(
+                native
+                    .is_some_and(|quest| quest.matches_character(role.job, role.grow, role.stage)),
+                "觉醒前的职业或阶段已更新"
+            );
+            role.set_awakening(&self.resources.catalog, stage)?;
+            role.points(&self.resources.catalog)?;
+        }
+        let mut packets = Vec::new();
+        if experience != 0 {
+            role.gain_experience(&self.resources.catalog, u64::from(experience))?;
+            packets = crate::projection::experience::experience(
+                role,
+                &self.resources.catalog,
+                awakening.is_none() && old_level != role.level,
+            )?;
+        }
+        if awakening.is_some() {
+            let credited = if experience == 0 {
+                0
+            } else {
+                u32::try_from(
+                    role.cumulative_experience(&self.resources.catalog)? - previous_experience,
+                )?
+            };
+            awakened_reply = Some(quests::awakened(quest, role, credited)?);
+            let mut projected = session.clone();
+            projected.refresh_role(role.clone());
+            let fame = role.fame(
+                &self.resources.catalog,
+                &self.resources.items,
+                assets.fame_equipment(),
+            );
+            packets.extend(self.equipment_actors(&projected, assets, fame)?);
+            packets.push(wire::character::skill_book(role, &self.resources.catalog)?);
+        }
+        Ok((packets, awakened_reply))
+    }
+}

@@ -83,9 +83,7 @@ function Test-LayerSource([string]$layer, [string]$base) {
         }
         Test-SourceRule '\bLOCAL_ACCOUNT_ID\b|\bcrate::app::|\bgame::(?:assets|island|solo|progress)::' '已移除的旧入口'
         if ($path -cne 'crates/application/src/handlers/accounts/mod.rs') {
-            if ($path -cne 'crates/store/src/migrations/accounts.rs') {
-                Test-SourceRule '\b(?:10_?001|0x2711)(?:[ui]\d+)?\b|\bAccountId\s*\(\s*\d' '固定账号只能在登录适配入口和历史初始化中出现'
-            }
+            Test-SourceRule '\b(?:10_?001|0x2711)(?:[ui]\d+)?\b|\bAccountId\s*\(\s*\d' '固定账号只能在登录适配入口出现'
             if ($path -cnotmatch '^crates/application/src/bootstrap/') {
                 Test-SourceRule '\bLOCAL_ACCOUNT\b' '业务应读取已绑定的账号身份'
             }
@@ -114,6 +112,7 @@ function Test-LayerSource([string]$layer, [string]$base) {
                 Test-SourceRule '\b(?:application|game|wire)::' '资源层不能引用其他业务库'
             }
             'store' {
+                Test-SourceRule '(?i)\b(?:(?:create|alter|drop)\s+(?:unique\s+)?(?:table|index|view|trigger)\b|pragma\s+(?:application_id|user_version)\s*=)' '持久结构和版本变更应集中在 crates/store/migrations/ 的 SQL 脚本'
                 Test-SourceRule '\b(?:application|resources|wire)::' '存储层只可依赖领域层'
             }
         }

@@ -1,1 +1,0 @@
-pub(super) const MIGRATION: &str = "CREATE TABLE accounts(id INTEGER PRIMARY KEY); CREATE TABLE characters(id INTEGER PRIMARY KEY,account INTEGER NOT NULL REFERENCES accounts(id),slot INTEGER NOT NULL,state TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 0,imported INTEGER NOT NULL DEFAULT 0,UNIQUE(account,slot));INSERT INTO accounts VALUES(10001);PRAGMA user_version=1;";

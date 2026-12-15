@@ -5,23 +5,32 @@ mod tests {
     #[test]
     #[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本 PVF"]
     fn v50_map_scripts_reuse_and_eviction() -> anyhow::Result<()> {
-        use super::super::{MAP_CACHE_BYTES, Preparation};
+        use super::super::maps::MapCache;
+        use std::sync::Arc;
+
         let path = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
         let mut archive = Archive::open(&path)?;
         let maps = archive.shared_list("list/map.lst")?;
         let [a, b] = [58597, 58598].map(|id| crate::towns::map_path(&maps[&id]));
-        let mut prep = Preparation::default();
+        let mut cache = MapCache::default();
         archive.take_stats();
-        prep.load_maps(&mut archive, [&a, &b, &a].into_iter())?;
+        let first = cache.load(&mut archive, [&a, &b, &a].into_iter())?;
         assert_eq!(archive.take_stats().scripts, 2);
-        let first = prep.maps[&a].clone();
-        prep.load_maps(&mut archive, [&a].into_iter())?;
+        let reused = cache.load(&mut archive, [&a].into_iter())?;
         assert_eq!(archive.take_stats().scripts, 0);
-        prep.map_bytes = MAP_CACHE_BYTES + 1;
-        prep.load_maps(&mut archive, [&a].into_iter())?;
+        assert!(Arc::ptr_eq(&first[a.as_str()], &reused[a.as_str()]));
+        cache.evict_one();
+        let next = cache.load(&mut archive, [&a, &b].into_iter())?;
         assert_eq!(archive.take_stats().scripts, 1);
-        assert_eq!(prep.maps[&a], first);
-        assert!(!prep.maps.contains_key(&b));
+        assert!(Arc::ptr_eq(&next[a.as_str()], &first[a.as_str()]));
+        assert_eq!(next[b.as_str()], first[b.as_str()]);
+        assert!(!Arc::ptr_eq(&next[b.as_str()], &first[b.as_str()]));
+        let mut scene = super::super::maps::SceneScripts {
+            archive: &mut archive,
+            cache: &mut cache,
+        };
+        assert!(Arc::ptr_eq(&scene.read(&b)?, &next[b.as_str()]));
+        assert_eq!(scene.archive.take_stats().scripts, 0);
         Ok(())
     }
 

@@ -182,7 +182,8 @@ impl App {
     ) -> Result<Vec<Packet>> {
         let character = session.selected.context("缺少装备操作角色")?;
         let assets = self.db.assets(character)?;
-        let base = self.main_bag_template(character)?;
+        let role = self.db.get(character)?;
+        let base = self.main_bag_template_for(&role)?;
         let (target, row) = match op {
             gear_growth::GROW => {
                 let request = gear_growth::Request::parse(body)?;
@@ -214,14 +215,7 @@ impl App {
             }
             _ => anyhow::bail!("未知装备操作"),
         };
-        self.gear_update(
-            session,
-            base,
-            &assets,
-            &self.db.get(character)?,
-            target,
-            row,
-        )
+        self.gear_update(session, base, &assets, &role, target, row)
     }
 
     fn gear_update(

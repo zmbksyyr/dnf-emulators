@@ -1,19 +1,20 @@
-use super::{Monster, word};
-use crate::{pvf::tokens::{resource_path, sections}, pvf::{Archive, Token}};
+use super::{Monster, maps::SceneScripts, word};
+use std::sync::Arc;
+use crate::{pvf::tokens::{resource_path, sections}, pvf::Token};
 use anyhow::{Context, Result, ensure};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn validate(
-    archive: &mut Archive, map_path: &str, map_id: u32, map: &[Token], actors: &[Monster],
+    scene: &mut SceneScripts<'_>, map_path: &str, map_id: u32, map: &[Token], actors: &[Monster],
 ) -> Result<()> {
-    let movie = startup_movie(archive, map_path, map)?;
+    let movie = startup_movie(scene, map_path, map)?;
     validate_movie(&movie, map_id, actors, false).map(drop)
 }
 
 pub(super) fn validate_layer_entry(
-    archive: &mut Archive, map_path: &str, map_id: u32, map: &[Token], actors: &mut [Monster],
+    scene: &mut SceneScripts<'_>, map_path: &str, map_id: u32, map: &[Token], actors: &mut [Monster],
 ) -> Result<()> {
-    let movie = startup_movie(archive, map_path, map)?;
+    let movie = startup_movie(scene, map_path, map)?;
     let retired = validate_movie(&movie, map_id, actors, true)?;
     let fields = sections(&movie).collect::<Vec<_>>();
     for actor in actors.iter_mut().filter(|actor| actor.cinematic_retirement && !retired.contains(&actor.ordinal)) {
@@ -62,7 +63,7 @@ pub(super) fn preserve_confirmed_kills(movie: &[Token], map_id: u32, actors: &mu
 }
 
 pub(super) fn classify_tutorial_objects(
-    archive: &mut Archive, map_path: &str, map: &[Token],
+    scene: &mut SceneScripts<'_>, map_path: &str, map: &[Token],
     catalog: &BTreeMap<i32, String>, actors: &mut [Monster],
 ) -> Result<()> {
     let is_dummy = |actor: &Monster| {
@@ -78,7 +79,7 @@ pub(super) fn classify_tutorial_objects(
     {
         return Ok(());
     }
-    let action = map_action(archive, map_path, map)?;
+    let action = map_action(scene, map_path, map)?;
     let fields = sections(&action).collect::<Vec<_>>();
     let behaviors = fields.iter().enumerate().filter_map(|(index, (tag, _))|
         (*tag == "[BEHAVIOR]").then_some(&fields[index..])).collect::<Vec<_>>();
@@ -129,7 +130,7 @@ pub(super) fn classify_tutorial_objects(
 }
 
 pub(super) fn validate_tutorial_retirements(
-    archive: &mut Archive, map_path: &str, map_id: u32, map: &[Token], actors: &mut [Monster],
+    scene: &mut SceneScripts<'_>, map_path: &str, map_id: u32, map: &[Token], actors: &mut [Monster],
     classify_neutral_display: bool,
 ) -> Result<()> {
     let required: BTreeSet<_> = actors.iter().filter(|actor| actor.cinematic_retirement).map(|actor| actor.ordinal).collect();
@@ -138,12 +139,12 @@ pub(super) fn validate_tutorial_retirements(
     {
         return Ok(());
     }
-    let action = map_action(archive, map_path, map)?;
+    let action = map_action(scene, map_path, map)?;
     let mut retired = BTreeSet::new();
     for (tag, values) in sections(&action) {
         if tag != "[CINEMATIC]" { continue; }
         let [movie] = values else { anyhow::bail!("教程动作缺少过场编号") };
-        let movie = read_movie(archive, movie)?;
+        let movie = read_movie(scene, movie)?;
         let fields = sections(&movie).collect::<Vec<_>>();
         if !fields.iter().any(|(tag, values)| *tag == "[MAP]" && matches!(values, [id] if integer(id) == i32::try_from(map_id).ok())) {
             ensure!(required.is_empty(), "教程过场地图与当前房间不符");
@@ -192,8 +193,8 @@ pub(super) fn validate_tutorial_retirements(
     Ok(())
 }
 
-pub(super) fn map_action(archive: &mut Archive, map_path: &str, map: &[Token]) -> Result<Vec<Token>> {
-    archive.read_tokens(&action_path(map_path, map)?)
+pub(super) fn map_action(scene: &mut SceneScripts<'_>, map_path: &str, map: &[Token]) -> Result<Arc<Vec<Token>>> {
+    scene.read(&action_path(map_path, map)?)
 }
 
 pub(super) fn action_path(map_path: &str, map: &[Token]) -> Result<String> {
@@ -210,8 +211,8 @@ pub(super) fn action_path(map_path: &str, map: &[Token]) -> Result<String> {
     })
 }
 
-fn startup_movie(archive: &mut Archive, map_path: &str, map: &[Token]) -> Result<Vec<Token>> {
-    let action = map_action(archive, map_path, map)?;
+fn startup_movie(scene: &mut SceneScripts<'_>, map_path: &str, map: &[Token]) -> Result<Arc<Vec<Token>>> {
+    let action = map_action(scene, map_path, map)?;
     let mut action = sections(&action).collect::<Vec<_>>();
     if matches!(action.get(1), Some(("[LIMIT]", [limit])) if integer(limit) == Some(1)) {
         action.remove(1);
@@ -225,17 +226,17 @@ fn startup_movie(archive: &mut Archive, map_path: &str, map: &[Token]) -> Result
     };
     ensure!(word(owner) == Some("ME") && integer(behavior) == Some(0),
         "过场需要唯一的进图触发");
-    read_movie(archive, movie)
+    read_movie(scene, movie)
 }
 
-pub(super) fn read_movie(archive: &mut Archive, movie: &Token) -> Result<Vec<Token>> {
-    let movies = archive.shared_list("list/cinematic.lst")?;
+pub(super) fn read_movie(scene: &mut SceneScripts<'_>, movie: &Token) -> Result<Arc<Vec<Token>>> {
+    let movies = scene.archive.shared_list("list/cinematic.lst")?;
     let path = movies.get(&integer(movie).context("过场编号无效")?).context("过场未登记")?;
     let mut path = path.replace('\\', "/").to_ascii_lowercase();
-    if !archive.contains(&path)? {
+    if !scene.archive.contains(&path)? {
         path = resource_path("cinematic", &path);
     }
-    archive.read_tokens(&path)
+    scene.read(&path)
 }
 
 fn validate_movie(movie: &[Token], map_id: u32, actors: &[Monster], layer: bool) -> Result<BTreeSet<u32>> {

@@ -29,10 +29,22 @@ pub(crate) struct Resources {
     pub(crate) town_shops: resources::shops::Catalog,
     pub(crate) equipment: equipment::EquipmentRules,
     pub(crate) solo_dungeons: BTreeMap<u32, Vec<SoloDungeon>>,
+    // 只存副本编号和路线下标，入口共享同一份迷宫与房间定义。
+    routes_by_region: BTreeMap<(u32, u32), Vec<(u32, usize)>>,
     pub(crate) tutorials: resources::tutorial::Catalog,
     #[cfg(debug_assertions)]
     pub(crate) light: bool,
     pub(crate) starter_weapons: BTreeMap<(u8, u8), u32>,
+}
+
+impl Resources {
+    pub(crate) fn routes_in(&self, region: (u32, u32)) -> impl Iterator<Item = &SoloDungeon> {
+        self.routes_by_region
+            .get(&region)
+            .into_iter()
+            .flatten()
+            .map(|(id, index)| &self.solo_dungeons[id][*index])
+    }
 }
 
 pub fn prepare(input: &Path, out: &Path) -> Result<()> {
@@ -51,24 +63,29 @@ impl App {
     }
 
     pub fn from_config(config: &Config) -> Result<Self> {
-        Self::load(config, |_| Ok(Vec::new()), false)
+        Self::load(config, |_, _| Ok(Vec::new()), false)
     }
 
     pub(crate) fn load(
         config: &Config,
-        initial_roles: fn(&Catalog) -> Result<Vec<Role>>,
+        initial_roles: impl FnOnce(
+            &Catalog,
+            &BTreeMap<(u8, u8), u32>,
+        ) -> Result<Vec<(Role, Option<u32>)>>,
         isolated_routes: bool,
     ) -> Result<Self> {
         let mode = config.resource_mode(cfg!(any(debug_assertions, test)), isolated_routes)?;
         eprintln!("resource mode={mode}");
         let mut profile = profile::Timings::new();
-        let mut archive = config
-            .pvf
-            .as_ref()
-            .map(|pvf| Archive::open(&pvf.path))
-            .transpose()?;
+        let cache_dir = resource_cache::Cache::directory(config);
+        let (mut archive, digest) = if let Some(pvf) = &config.pvf {
+            let (archive, digest) = Archive::open_with_digest(&pvf.path, cache_dir.is_some())?;
+            (Some(archive), digest)
+        } else {
+            (None, None)
+        };
         profile.mark("pvf_open");
-        let mut cache = resource_cache::Cache::open(config);
+        let mut cache = resource_cache::Cache::open(cache_dir, digest);
         profile.mark("cache");
         if let Some(archive) = &mut archive {
             cache.prepare_index(archive);
@@ -153,13 +170,15 @@ impl App {
             None
         };
         let mut solo_dungeons = BTreeMap::<u32, Vec<SoloDungeon>>::new();
-        if let Some(archive) = archive.as_mut().filter(|_| use_native_routes) {
-            let discovered = SoloDungeon::discover(
+        let mut loader = archive.as_mut().map(|archive| {
+            resources::dungeons::DungeonLoader::new(
                 archive,
-                &mut items,
                 clear_experience.as_ref(),
                 monster_experience.as_ref(),
-            )?;
+            )
+        });
+        if let Some(loader) = loader.as_mut().filter(|_| use_native_routes) {
+            let discovered = loader.discover(&mut items)?;
             let mut selections = BTreeMap::<_, std::collections::BTreeSet<_>>::new();
             for route in &discovered {
                 selections
@@ -179,20 +198,20 @@ impl App {
                 }
             }
         }
-        profile.resources("dungeons", archive.as_mut());
+        profile.resources("dungeons", loader.as_mut().map(|loader| loader.archive()));
         #[cfg(debug_assertions)]
         let light = profile::light(config)?;
         #[cfg(not(debug_assertions))]
         let light = false;
-        let tutorials = if let Some(archive) = archive.as_mut().filter(|_| !light) {
-            let mut catalog = resources::tutorial::Catalog::load(archive)?;
+        let tutorials = if let Some(loader) = loader.as_mut().filter(|_| !light) {
+            let mut catalog = resources::tutorial::Catalog::load(loader.archive())?;
             let mut opened = std::collections::BTreeSet::new();
             let mut attempted = std::collections::BTreeSet::new();
             for route in catalog
                 .routes()
                 .filter(|route| attempted.insert(route.dungeon))
             {
-                match SoloDungeon::from_tutorial(archive, route, &mut items) {
+                match loader.tutorial(route, &mut items) {
                     Ok(dungeon) if !solo_dungeons.contains_key(&route.dungeon) => {
                         solo_dungeons.insert(route.dungeon, vec![dungeon]);
                         opened.insert(route.dungeon);
@@ -206,10 +225,17 @@ impl App {
         } else {
             resources::tutorial::Catalog::default()
         };
-        profile.resources("tutorial", archive.as_mut());
+        profile.resources("tutorial", loader.as_mut().map(|loader| loader.archive()));
         // Only append explicit debug data after the native catalog and routes have been built.
         #[cfg(any(debug_assertions, test))]
-        let milestones = config.debug_content(&mut items)?;
+        let milestones = {
+            if config.items.is_some()
+                && let Some(loader) = &mut loader
+            {
+                loader.reset_items();
+            }
+            config.debug_content(&mut items)?
+        };
         #[cfg(not(any(debug_assertions, test)))]
         let milestones = MilestoneCatalog::default();
         if let Some(vendor) = &config.vendor {
@@ -231,14 +257,13 @@ impl App {
                     SoloDungeon::parse(&bytes, &items)
                         .with_context(|| path.display().to_string())?
                 }
-                SoloConfig::Pvf(source) => SoloDungeon::from_pvf(
-                    archive.as_mut().context("普通副本需要原始 PVF")?,
-                    source,
-                    &mut items,
-                    clear_experience.as_ref(),
-                    monster_experience.as_ref(),
-                )
-                .with_context(|| format!("读取 PVF 普通副本 {} 迷宫 {}", source.id, source.maze))?,
+                SoloConfig::Pvf(source) => loader
+                    .as_mut()
+                    .context("普通副本需要原始 PVF")?
+                    .configured(source, &mut items)
+                    .with_context(|| {
+                        format!("读取 PVF 普通副本 {} 迷宫 {}", source.id, source.maze)
+                    })?,
                 SoloConfig::Routes(_) => anyhow::bail!("单人副本配置应为平面列表"),
             };
             ensure!(
@@ -282,6 +307,7 @@ impl App {
             );
             variants.push(dungeon);
         }
+        drop(loader);
         drop(archive);
         profile.mark("archive_release");
         for entry in milestones.definitions() {
@@ -329,6 +355,17 @@ impl App {
             }
         }
         profile.mark("milestones");
+        let mut routes_by_region = BTreeMap::<_, Vec<_>>::new();
+        for (&id, routes) in &solo_dungeons {
+            for (index, route) in routes.iter().enumerate() {
+                if route.tutorial.is_none() {
+                    routes_by_region
+                        .entry((route.town, route.area))
+                        .or_default()
+                        .push((id, index));
+                }
+            }
+        }
         let wire = Templates::load()?;
         let quests = quests::QuestIndex::build(
             native_quests,
@@ -337,7 +374,6 @@ impl App {
             &town_shops,
             &wire,
         )?;
-        let roles = initial_roles(&c)?;
         let mut starter_weapons = BTreeMap::new();
         for (&job, career) in &c.jobs {
             for (grow, &weapon) in career.weapons.iter().enumerate() {
@@ -359,11 +395,11 @@ impl App {
             vendor.validate(&items)?;
         }
         profile.mark("validation");
+        let roles = initial_roles(&c, &starter_weapons)?;
         let db = Store::open(
             &config.database,
             LOCAL_ACCOUNT,
             &roles,
-            &starter_weapons,
             config.shared_materials,
         )?;
         db.update_legacy_bags(|assets| assets.relocate_legacy_materials(&items))?;
@@ -380,6 +416,7 @@ impl App {
                 town_shops,
                 equipment,
                 solo_dungeons,
+                routes_by_region,
                 tutorials,
                 #[cfg(debug_assertions)]
                 light,

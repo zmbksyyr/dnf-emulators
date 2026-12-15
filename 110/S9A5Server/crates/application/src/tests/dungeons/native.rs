@@ -99,7 +99,26 @@ pub(super) fn native_collection_from_v50_pvf(app: &App, database: &std::path::Pa
         app.dispatch(session, 36, &gate, 0).unwrap();
         let selected = app.dispatch(session, 15, &[0; 4], 0).unwrap();
         assert_eq!(selected[1].id, 5);
-        assert_eq!(selected[1].body[0], 3);
+        // 以完整目录独立核对区域索引，支持同一入口新增可用副本。
+        let (completed, active) = app.entry_quest_states(2).unwrap();
+        let mut expected = std::collections::BTreeMap::new();
+        for route in app.resources.solo_dungeons.values().flatten() {
+            if route.tutorial.is_none()
+                && (route.town, route.area) == (162, 1)
+                && route.matches_selection(0)
+                && route.allows_entry(110, &completed, &active)
+            {
+                let max = expected.entry(route.id).or_insert(0u8);
+                *max = (*max).max(route.maximum_difficulty());
+            }
+        }
+        let body = &selected[1].body;
+        assert_eq!(usize::from(u16at(body, 0).unwrap()), expected.len() + 1);
+        assert_eq!(u32at(body, 2).unwrap(), 5000);
+        assert_eq!(body.len(), 7 + expected.len() * 5);
+        for (row, (id, difficulty)) in body[7..].chunks_exact(5).zip(expected) {
+            assert_eq!((u32at(row, 0).unwrap(), row[4]), (id, difficulty));
+        }
         assert_eq!(u32at(&selected[1].body, 7).unwrap(), OTHER);
         assert_eq!(u32at(&selected[1].body, 12).unwrap(), DUNGEON);
     };

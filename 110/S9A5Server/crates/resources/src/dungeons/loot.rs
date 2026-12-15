@@ -91,7 +91,7 @@ impl EquipmentDrops {
 
 pub(super) fn load(
     archive: &mut Archive,
-    dungeon: &[Token],
+    dungeon: &[(&str, &[Token])],
     rooms: &[Room],
     monsters: &BTreeMap<i32, String>,
     items: &mut ItemCatalog,
@@ -368,16 +368,15 @@ impl<'a> DropGroups<'a> {
 
     fn load(
         archive: &mut Archive,
-        dungeon: &[Token],
+        fields: &[(&str, &[Token])],
         tables: &'a mut Option<DropTables>,
         kinds: &mut BTreeMap<i32, bool>,
     ) -> Result<Option<Self>> {
-        let fields: Vec<_> = sections(dungeon).collect();
         if fields.iter().any(|(tag, _)| *tag == "[disable drop item]") {
             return Ok(None);
         }
         let Some(list) = block(
-            &fields,
+            fields,
             "[difficulty dropitem group list]",
             "[/difficulty dropitem group list]",
         ) else {
@@ -455,7 +454,7 @@ impl<'a> DropGroups<'a> {
             let tokens = archive.read_tokens("etc/dungeondroptablebygroup.etc")?;
             Ok(DropTables::read(&tokens))
         })?;
-        let ordinary_equipment_rows = field(&fields, "[dungeon type]")
+        let ordinary_equipment_rows = field(fields, "[dungeon type]")
             .first()
             .is_some_and(|token| token.text.as_deref() == Some("storm in castle"));
         let tables = tables.select(&selected, ordinary_equipment_rows)?;
@@ -879,7 +878,7 @@ mod tests {
     #[test]
     #[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本 PVF"]
     fn v50_shared_layouts_and_drop_pools() -> Result<()> {
-        use crate::dungeons::{ClearExperience, MonsterExperience, SoloDungeon};
+        use crate::dungeons::{ClearExperience, DungeonLoader, MonsterExperience, SoloDungeon};
 
         let path = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
         let mut archive = Archive::open(&path)?;
@@ -888,8 +887,15 @@ mod tests {
         let quests = crate::quests::Catalog::load(&mut archive, &items)?;
         let clear = ClearExperience::load(&mut archive, &quests)?;
         let monster = MonsterExperience::load(&mut archive)?;
-        let routes =
-            SoloDungeon::discover(&mut archive, &mut items, clear.as_ref(), monster.as_ref())?;
+        let mut loader = DungeonLoader::new(&mut archive, clear.as_ref(), monster.as_ref());
+        let routes = loader.discover(&mut items)?;
+        let tutorial = crate::tutorial::Catalog::load(loader.archive())?
+            .get(16, 3)
+            .context("缺少弓箭手职业教程")?;
+        let shared_tutorial = loader.tutorial(tutorial, &mut items)?;
+        let isolated_tutorial = SoloDungeon::from_tutorial(loader.archive(), tutorial, &mut items)?;
+        assert!(shared_tutorial == isolated_tutorial);
+        drop(loader);
         fn shared<'a, T: 'a>(kind: &str, values: impl Iterator<Item = &'a Arc<T>>) {
             let mut unique = BTreeSet::new();
             let mut count = 0;

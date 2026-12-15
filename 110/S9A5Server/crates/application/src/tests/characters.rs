@@ -83,36 +83,31 @@ fn empty_roster_creates_first_character_and_protects_it_from_legacy_import() {
 }
 
 #[test]
-fn legacy_roster_migrates_only_existing_roles_and_reopens_without_fixtures() {
+fn partial_roster_reopens_without_adding_fixtures() {
     let fixture = App::fixture(std::path::Path::new(":memory:"), None).unwrap();
     let mut hunter = fixture.db.get(4).unwrap();
     hunter.name = "测试角色".into();
     let expected = fixture.db.assets(hunter.id).unwrap();
-    let path = std::env::temp_dir().join(format!("legacy-roster-{}.sqlite", std::process::id()));
-    let old = rusqlite::Connection::open(&path).unwrap();
-    old.execute_batch(
-        "CREATE TABLE accounts(id INTEGER PRIMARY KEY);
-         CREATE TABLE characters(
-            id INTEGER PRIMARY KEY, account INTEGER NOT NULL REFERENCES accounts(id),
-            slot INTEGER NOT NULL, state TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0,
-            imported INTEGER NOT NULL DEFAULT 0, UNIQUE(account,slot));
-         PRAGMA user_version=1;",
-    )
-    .unwrap();
-    old.execute(
-        "INSERT INTO accounts VALUES(?)",
-        [crate::handlers::accounts::LOCAL_ACCOUNT.0],
-    )
-    .unwrap();
-    old.execute(
-        "INSERT INTO characters(id,account,slot,state) VALUES(4,?,2,?)",
-        rusqlite::params![
-            crate::handlers::accounts::LOCAL_ACCOUNT.0,
-            serde_json::to_string(&hunter).unwrap()
-        ],
-    )
-    .unwrap();
-    drop(old);
+    let path = std::env::temp_dir().join(format!("partial-roster-{}.sqlite", std::process::id()));
+    let config = Config {
+        database: path.clone(),
+        ..Default::default()
+    };
+    drop(
+        App::load(
+            &config,
+            |_, weapons| {
+                let template = weapons[&(hunter.job, hunter.grow)];
+                Ok(vec![(hunter, Some(template))])
+            },
+            false,
+        )
+        .unwrap(),
+    );
+    let sql = rusqlite::Connection::open(&path).unwrap();
+    sql.execute("UPDATE characters SET slot=2 WHERE id=4", [])
+        .unwrap();
+    drop(sql);
     let app = App::open(&path, None).unwrap();
     assert_eq!(app.db.roles().unwrap().len(), 1);
     assert!(app.db.role_at_slot(0).is_err());
@@ -528,7 +523,7 @@ fn quest_claim_commits_growth_progress_and_gold_together() {
         milestones: Some(milestones.clone()),
         ..Default::default()
     };
-    let app = App::fixture_from_config(&config).unwrap();
+    let mut app = App::fixture_from_config(&config).unwrap();
     let (mut session, _) = login(&app, 11, 0);
     let quest = |op: u16, len| {
         let mut body = op.to_le_bytes().to_vec();
@@ -536,7 +531,23 @@ fn quest_claim_commits_growth_progress_and_gold_together() {
         body.resize(len, 0);
         body
     };
+    let reject_projection = |app: &mut App, session: &mut Session, op| {
+        let before = app.db.progress(1, 33).unwrap();
+        let town = &mut app.wire.characters[0].town;
+        let index = town
+            .iter()
+            .position(|p| (p.kind, p.id) == (0, 342))
+            .unwrap();
+        let saved = town.remove(index);
+        let body = quest(op, if op == 34 { 10 } else { 4 });
+        let error = app.dispatch(session, op, &body, 3).unwrap_err();
+        assert_eq!(error.to_string(), "缺少基础任务完成列表");
+        assert_eq!(app.db.progress(1, 33).unwrap(), before);
+        app.wire.characters[0].town.insert(index, saved);
+    };
+    reject_projection(&mut app, &mut session, 31);
     app.dispatch(&mut session, 31, &quest(31, 4), 1).unwrap();
+    reject_projection(&mut app, &mut session, 32);
     let mut enter = [0; 25];
     enter[..4].copy_from_slice(&5000u32.to_le_bytes());
     for (op, body) in [(15, &enter[..4]), (16, &enter[..]), (37, &[]), (42, &[])] {
@@ -557,6 +568,11 @@ fn quest_claim_commits_growth_progress_and_gold_together() {
     assert_eq!(app.db.assets(1).unwrap(), original);
     assert_eq!(session.level(), Some(1));
     sql.execute_batch("DROP TRIGGER reject_growth").unwrap();
+    let experience = app.db.get(1).unwrap().experience;
+    reject_projection(&mut app, &mut session, 34);
+    assert_eq!(app.db.assets(1).unwrap(), original);
+    assert_eq!(app.db.get(1).unwrap().experience, experience);
+    assert_eq!(session.level(), Some(1));
     let claimed = app.dispatch(&mut session, 34, &req, 3).unwrap();
     let notice = claimed.iter().find(|p| p.kind == 0 && p.id == 37).unwrap();
     assert_eq!(notice.body[0], 2);

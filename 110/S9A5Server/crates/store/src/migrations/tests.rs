@@ -1,40 +1,100 @@
 use super::*;
 
 #[test]
-fn failed_starter_migration_rolls_back_and_retries_without_duplicates() -> Result<()> {
-    let mut db = rusqlite::Connection::open_in_memory()?;
-    db.execute_batch("PRAGMA foreign_keys=ON;")?;
-    db.execute_batch(accounts::MIGRATION)?;
-    let account = AccountId(db.query_row("SELECT id FROM accounts", [], |row| row.get(0))?);
-    let state = serde_json::json!({
-        "id": 11, "name": "Legacy", "job": 16, "grow": 1, "level": 1,
-        "stage": 0, "bonus_sp": 0, "bonus_tp": 0, "skills": []
-    });
-    db.execute(
-        "INSERT INTO characters(id,account,slot,state) VALUES(11,?,0,?)",
-        params![account.0, state.to_string()],
-    )?;
+fn empty_database_uses_registered_scripts_and_reopens_without_seeding() -> Result<()> {
+    let mut db = Connection::open_in_memory()?;
+    db.execute_batch("PRAGMA foreign_keys=ON")?;
+    let tx = db.transaction()?;
+    assert!(apply(&tx)?);
+    assert_eq!(
+        (application_id(&tx)?, version(&tx)?),
+        (APPLICATION_ID, VERSION)
+    );
+    assert_eq!(
+        tx.query_row("SELECT count(*) FROM accounts", [], |r| r.get::<_, i32>(0))?,
+        0
+    );
+    tx.execute_batch("INSERT INTO accounts VALUES(17)")?;
+    tx.commit()?;
 
+    let tx = db.transaction()?;
+    assert!(!apply(&tx)?);
+    assert_eq!(
+        tx.query_row("SELECT id FROM accounts", [], |r| r.get::<_, i32>(0))?,
+        17
+    );
+    assert!(
+        tx.prepare("PRAGMA foreign_key_check")?
+            .query([])?
+            .next()?
+            .is_none()
+    );
+    tx.commit()?;
+    Ok(())
+}
+
+#[test]
+fn rejects_unknown_and_newer_databases_without_writes() -> Result<()> {
+    for (id, start) in [
+        (0, 0),
+        (77, 0),
+        (0, 1),
+        (77, VERSION),
+        (APPLICATION_ID, VERSION + 1),
+    ] {
+        let mut db = Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE existing(value INTEGER); INSERT INTO existing VALUES(42);")?;
+        db.pragma_update(None, "application_id", id)?;
+        db.pragma_update(None, "user_version", start)?;
+        {
+            let tx = db.transaction()?;
+            assert!(apply(&tx).is_err());
+        }
+        assert_eq!((application_id(&db)?, version(&db)?), (id, start));
+        assert_eq!(
+            db.query_row("SELECT value FROM existing", [], |r| r.get::<_, i32>(0))?,
+            42
+        );
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM sqlite_schema", [], |r| r
+                .get::<_, i32>(0))?,
+            1
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn same_version_missing_column_is_rejected_without_repair() -> Result<()> {
+    let mut db = Connection::open_in_memory()?;
+    let tx = db.transaction()?;
+    apply(&tx)?;
+    tx.execute_batch("ALTER TABLE character_assets DROP COLUMN revival_coins;")?;
+    tx.commit()?;
+    let tx = db.transaction()?;
+    assert!(apply(&tx).is_err());
+    assert!(
+        tx.prepare("SELECT revival_coins FROM character_assets")
+            .is_err()
+    );
+    assert_eq!(version(&tx)?, VERSION);
+    Ok(())
+}
+
+#[test]
+fn baseline_and_version_roll_back_with_failed_initialization() -> Result<()> {
+    let mut db = Connection::open_in_memory()?;
     {
         let tx = db.transaction()?;
-        assert!(apply(&tx, account, &[], &BTreeMap::new()).is_err());
+        assert!(apply(&tx)?);
+        assert!(
+            tx.execute_batch("INSERT INTO accounts VALUES(7),(7)")
+                .is_err()
+        );
     }
-    let version = |db: &rusqlite::Connection| {
-        db.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0))
-    };
-    assert_eq!(version(&db)?, 1);
-
-    let starter = BTreeMap::from([((16, 1), 42)]);
-    for _ in 0..2 {
-        let tx = db.transaction()?;
-        apply(&tx, account, &[], &starter)?;
-        tx.commit()?;
-        assert_eq!(version(&db)?, 35);
-        let count: u32 = db.query_row(
-            "SELECT count(*) FROM character_items WHERE character_id=11 AND template=42 AND slot=0 AND container=1",
-            [], |row| row.get(0))?;
-        assert_eq!(count, 1);
-        assert_eq!(crate::characters::roster(&db, account)?[0].1.name, "Legacy");
-    }
+    assert_eq!((application_id(&db)?, version(&db)?), (0, 0));
+    let tx = db.transaction()?;
+    assert!(apply(&tx)?);
+    tx.commit()?;
     Ok(())
 }

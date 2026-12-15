@@ -29,20 +29,15 @@ impl Catalog {
             .map(|(&id, path)| (resource_path("character", path), id))
             .collect();
         let mut labels = BTreeMap::new();
-        archive.visit_tokens(
-            &paths.keys().cloned().collect::<Vec<_>>(),
-            |path, tokens| {
-                if let Some(label) =
-                    sections(tokens).find_map(|(tag, values)| match (tag, values) {
-                        ("[job]", [token]) => word(token),
-                        _ => None,
-                    })
-                {
-                    labels.insert(label.to_ascii_lowercase(), u8::try_from(paths[path])?);
-                }
-                Ok(())
-            },
-        )?;
+        archive.visit_paths(paths.keys(), |_, path, tokens| {
+            if let Some(label) = sections(&tokens).find_map(|(tag, values)| match (tag, values) {
+                ("[job]", [token]) => word(token),
+                _ => None,
+            }) {
+                labels.insert(label.to_ascii_lowercase(), u8::try_from(paths[path])?);
+            }
+            Ok(())
+        })?;
         let dungeons = archive.shared_list("list/dungeon.lst")?;
         let towns = archive.shared_list("list/town.lst")?;
         let tokens = archive.read_tokens(PATH)?;

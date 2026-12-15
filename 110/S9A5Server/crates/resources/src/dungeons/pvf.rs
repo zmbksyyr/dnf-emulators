@@ -4,6 +4,7 @@ use super::{ClearExperience, Layer, MAX_ROOMS, Monster, MonsterExperience, PvfDu
 mod cinematic;
 mod actions;
 mod objects;
+mod maps;
 #[cfg(test)]
 mod skycastle;
 use crate::{
@@ -15,74 +16,58 @@ use anyhow::{Context, Result, bail, ensure};
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::sync::Arc;
 
-const MAP_CACHE_BYTES: usize = 8 * 1024 * 1024;
+/// 只在同一个归档及物品目录的装配期间复用，发布目录前释放。
+pub struct DungeonLoader<'a> {
+    archive: &'a mut Archive,
+    preparation: Preparation<'a>,
+    worlds: Option<super::entrance::Worlds>,
+}
 
 #[derive(Default)]
 struct Preparation<'a> {
     experience: Option<&'a ClearExperience>,
     monster_experience: Option<&'a MonsterExperience>,
     loot: loot::Preparation,
-    maps: BTreeMap<String, Vec<Token>>,
-    map_bytes: usize,
+    maps: maps::MapCache,
     objects: objects::Preparation,
     allies: BTreeSet<i32>,
 }
 
-impl Preparation<'_> {
-    // Only the decoded script is shared. Ownership, levels, actions and drops depend on the maze.
-    fn load_maps<'a>(
-        &mut self,
-        archive: &mut Archive,
-        paths: impl Iterator<Item = &'a String>,
-    ) -> Result<()> {
-        // The current maze always needs its own maps. Discard an oversized batch before the next.
-        if self.map_bytes > MAP_CACHE_BYTES {
-            self.maps.clear();
-            self.map_bytes = 0;
+impl<'a> DungeonLoader<'a> {
+    pub fn new(
+        archive: &'a mut Archive,
+        experience: Option<&'a ClearExperience>,
+        monster_experience: Option<&'a MonsterExperience>,
+    ) -> Self {
+        Self {
+            archive,
+            preparation: Preparation { experience, monster_experience, ..Default::default() },
+            worlds: None,
         }
-        let missing = paths
-            .filter(|path| !self.maps.contains_key(*path))
-            .cloned()
-            .collect::<Vec<_>>();
-        if missing.is_empty() {
-            return Ok(());
-        }
-        archive.visit_owned_tokens(&missing, |_, path, tokens| {
-            let text_bytes = tokens.iter().filter_map(|token| token.text.as_ref())
-                .map(|text| text.len()).sum::<usize>();
-            self.map_bytes += path.len() + tokens.capacity() * size_of::<Token>() + text_bytes;
-            self.maps.insert(path.to_owned(), tokens);
-            Ok(())
-        })
-    }
-}
-
-impl SoloDungeon {
-    pub fn from_pvf(
-        archive: &mut Archive,
-        config: &PvfDungeon,
-        items: &mut ItemCatalog,
-        experience: Option<&ClearExperience>,
-        monster_experience: Option<&MonsterExperience>,
-    ) -> Result<Self> {
-        let entrance = Rules::load(archive, config)?;
-        let mut preparation = Preparation { experience, monster_experience, ..Default::default() };
-        Self::read_pvf(archive, config, items, &mut preparation, None, entrance, None)
     }
 
-    pub fn discover(
-        archive: &mut Archive,
-        items: &mut ItemCatalog,
-        experience: Option<&ClearExperience>,
-        monster_experience: Option<&MonsterExperience>,
-    ) -> Result<Vec<Self>> {
-        let mut accepted = Vec::<Self>::new();
+    pub fn archive(&mut self) -> &mut Archive {
+        self.archive
+    }
+
+    /// 追加离线物品后，按新目录重新建立掉落和场景消耗品映射。
+    pub fn reset_items(&mut self) {
+        self.preparation.loot = Default::default();
+        self.preparation.objects = Default::default();
+    }
+
+    pub fn configured(&mut self, config: &PvfDungeon, items: &mut ItemCatalog) -> Result<SoloDungeon> {
+        let entrance = Rules::load(self.archive, config, &mut self.worlds)?;
+        SoloDungeon::read_pvf(self.archive, config, items, &mut self.preparation, None, entrance, None)
+    }
+
+    pub fn discover(&mut self, items: &mut ItemCatalog) -> Result<Vec<SoloDungeon>> {
+        let mut accepted = Vec::<SoloDungeon>::new();
         let mut layouts = BTreeMap::<_, Option<usize>>::new();
         let mut rooms = HashSet::<Arc<Room>>::new();
-        let paths = archive.shared_list("list/dungeon.lst")?;
-        let mut preparation = Preparation { experience, monster_experience, ..Default::default() };
+        let paths = self.archive.shared_list("list/dungeon.lst")?;
         let mut skipped = Vec::new();
-        super::entrance::discover(archive, |archive, source, rules, tokens| {
+        super::entrance::discover(self.archive, &mut self.worlds, |archive, source, rules, sections| {
             let key = (source.id, source.maze, rules.maze_quest);
             if let Some(index) = layouts.get(&key) {
                 if let Some(index) = index {
@@ -96,7 +81,9 @@ impl SoloDungeon {
                 }
                 return;
             }
-            match Self::read_pvf(archive, &source, items, &mut preparation, None, rules, Some(tokens)) {
+            match SoloDungeon::read_pvf(
+                archive, &source, items, &mut self.preparation, None, rules, Some(sections),
+            ) {
                 Ok(mut dungeon) => {
                     // The same map can have different exits, levels, actors or rewards per maze.
                     for room in &mut dungeon.rooms {
@@ -125,13 +112,38 @@ impl SoloDungeon {
         Ok(accepted)
     }
 
-    pub fn from_tutorial(archive: &mut Archive, route: tutorial::Route, items: &mut ItemCatalog) -> Result<Self> {
+    pub fn tutorial(&mut self, route: tutorial::Route, items: &mut ItemCatalog) -> Result<SoloDungeon> {
         let config = PvfDungeon { id: route.dungeon, town: route.destination.town, area: route.destination.area,
             selection: tutorial::GATE, maze: 0, drops: BTreeMap::new(), clear_experience: Some(0) };
-        Self::read_pvf(
-            archive, &config, items, &mut Preparation::default(),
+        SoloDungeon::read_pvf(
+            self.archive, &config, items, &mut self.preparation,
             Some(route.destination), Rules::default(), None,
         )
+    }
+}
+
+impl SoloDungeon {
+    pub fn from_pvf(
+        archive: &mut Archive,
+        config: &PvfDungeon,
+        items: &mut ItemCatalog,
+        experience: Option<&ClearExperience>,
+        monster_experience: Option<&MonsterExperience>,
+    ) -> Result<Self> {
+        DungeonLoader::new(archive, experience, monster_experience).configured(config, items)
+    }
+
+    pub fn discover(
+        archive: &mut Archive,
+        items: &mut ItemCatalog,
+        experience: Option<&ClearExperience>,
+        monster_experience: Option<&MonsterExperience>,
+    ) -> Result<Vec<Self>> {
+        DungeonLoader::new(archive, experience, monster_experience).discover(items)
+    }
+
+    pub fn from_tutorial(archive: &mut Archive, route: tutorial::Route, items: &mut ItemCatalog) -> Result<Self> {
+        DungeonLoader::new(archive, None, None).tutorial(route, items)
     }
 
     fn read_pvf(
@@ -141,7 +153,7 @@ impl SoloDungeon {
         preparation: &mut Preparation<'_>,
         tutorial: Option<crate::TownSpawn>,
         mut entrance: Rules,
-        discovered: Option<&[Token]>,
+        discovered: Option<&[(&str, &[Token])]>,
     ) -> Result<Self> {
         let mut drops = BTreeMap::new();
         for (key, items) in &config.drops {
@@ -155,17 +167,17 @@ impl SoloDungeon {
         }
         let maps = archive.shared_list("list/map.lst")?;
         let monsters = archive.shared_list("list/monster.lst")?;
-        let id = i32::try_from(config.id)?;
-        let loaded;
-        let tokens = if let Some(tokens) = discovered {
-            tokens
+        // 入口扫描已对整个 DGN 分段，所有迷宫和掉落组共用这份只读视图。
+        let (tokens, fields);
+        let sections = if let Some(fields) = discovered {
+            fields
         } else {
             let dungeons = archive.shared_list("list/dungeon.lst")?;
-            let path = dungeons.get(&id).context("PVF 副本编号不存在")?;
-            loaded = archive.read_tokens(&resource_path("dungeon", path))?;
-            &loaded
+            let path = dungeons.get(&i32::try_from(config.id)?).context("PVF 副本编号不存在")?;
+            tokens = archive.read_tokens(&resource_path("dungeon", path))?;
+            fields = sections(&tokens).collect::<Vec<_>>();
+            &fields
         };
-        let sections: Vec<_> = sections(tokens).collect();
         let mut mazes = sections.split(|(tag, _)| *tag == "[maze info]");
         let header = mazes.next().unwrap();
         let minimum = level(field(header, "[minimum required level]"), 1)?;
@@ -180,8 +192,9 @@ impl SoloDungeon {
         } else if entrance.maze_quest.is_none() {
             entrance.restrict_maze(field(maze, "[quest connection]"), story_quests)?;
         }
-        let pools = objects::Pools::new(maze, &sections);
+        let pools = objects::Pools::new(maze, sections);
         let monster_experience = preparation.monster_experience
+            .filter(|_| tutorial.is_none())
             .map(|rules| rules.route(header, maze, entrance.maze_quest.is_some()))
             .transpose()?.flatten();
         let start = pair(field(maze, "[start map]")).context("迷宫需要一个固定入口")?;
@@ -235,13 +248,12 @@ impl SoloDungeon {
         }
         let paths = placements.iter().map(|(path, _, _)| path)
             .chain(last_layer.iter().map(|(path, _)| path));
-        preparation.load_maps(archive, paths)?;
-        let scripts = &preparation.maps;
+        let scripts = preparation.maps.load(archive, paths)?;
         let mut rooms = BTreeMap::new();
         let mut off_map_door = false;
         for (path, cell, map) in placements {
             let [x, y] = cell;
-            let tokens = &scripts[&path];
+            let tokens = &scripts[path.as_str()];
             // A registered story maze can explicitly borrow an intermediate map from another dungeon.
             let owner = (cell == boss || entrance.maze_quest.is_none()).then_some(config.id);
             actions::validate_allies(archive, tokens, &mut preparation.allies)
@@ -251,25 +263,26 @@ impl SoloDungeon {
             let room_object_rewards = objects::read(archive, tokens, &pools, items, &monsters,
                 monster_experience.as_ref(), &mut actors, &mut preparation.objects)
                 .with_context(|| format!("PVF 地图 {map} 的场景对象"))?;
+            let mut scene = maps::SceneScripts { archive, cache: &mut preparation.maps };
             let layer = if cell == boss && let Some((layer_path, layer_map)) = &last_layer {
-                cinematic::validate_layer_entry(archive, &path, map, tokens, &mut actors)?;
-                let layer_tokens = &scripts[layer_path];
-                actions::validate_allies(archive, layer_tokens, &mut preparation.allies)?;
+                cinematic::validate_layer_entry(&mut scene, &path, map, tokens, &mut actors)?;
+                let layer_tokens = &scripts[layer_path.as_str()];
+                actions::validate_allies(scene.archive, layer_tokens, &mut preparation.allies)?;
                 ensure!(!crate::pvf::tokens::sections(layer_tokens).any(|(tag, rows)| tag == "[special passive object]" && !rows.is_empty()),
                     "分层地图的场景对象尚未支持");
                 let monsters = read_monsters(layer_tokens, Some(config.id), basis, &monsters, monster_experience.as_ref())?;
-                cinematic::validate(archive, layer_path, *layer_map, layer_tokens, &monsters)?;
+                cinematic::validate(&mut scene, layer_path, *layer_map, layer_tokens, &monsters)?;
                 Some(Box::new(Layer { map: *layer_map, monsters }))
             } else {
                 None
             };
             let boss_retirements = if tutorial.is_some() {
-                cinematic::classify_tutorial_objects(archive, &path, tokens, &monsters, &mut actors)
+                cinematic::classify_tutorial_objects(&mut scene, &path, tokens, &monsters, &mut actors)
                     .with_context(|| format!("PVF 地图 {map} 的教程对象"))?;
-                cinematic::validate_tutorial_retirements(archive, &path, map, tokens, &mut actors, false)?;
+                cinematic::validate_tutorial_retirements(&mut scene, &path, map, tokens, &mut actors, false)?;
                 Vec::new()
             } else if layer.is_none() {
-                actions::interpret(archive, &path, map, tokens, &mut actors, cell == boss)
+                actions::interpret(&mut scene, &path, map, tokens, &mut actors, cell == boss)
                     .with_context(|| format!("PVF 地图 {map} 的动作"))?
             } else {
                 Vec::new()
@@ -282,7 +295,7 @@ impl SoloDungeon {
                 && north_gate_outside(tokens)
                 && !actors.is_empty() && actors.iter().all(|actor| actor.nonblocking)
             {
-                cinematic::validate(archive, &path, map, tokens, &actors)
+                cinematic::validate(&mut scene, &path, map, tokens, &actors)
                     .with_context(|| format!("PVF 地图 {map} 的演出门"))?;
                 exits &= !2;
                 off_map_door = true;
@@ -327,7 +340,7 @@ impl SoloDungeon {
             (None, None, None)
         } else {
             let (materials, gold, equipment) =
-                loot::load(archive, tokens, &ordered, &monsters, items, basis, &mut preparation.loot)?;
+                loot::load(archive, sections, &ordered, &monsters, items, basis, &mut preparation.loot)?;
             (materials, Some(gold), equipment)
         };
         let dungeon = Self {

@@ -498,6 +498,7 @@ version = "0.1.0"
 dependencies = [
  "aes",
  "anyhow",
+ "blake3",
  "encoding_rs",
  "flate2",
  "memchr",

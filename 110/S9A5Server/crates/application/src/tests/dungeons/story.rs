@@ -122,7 +122,6 @@ fn v50_clear_experience_uses_pvf_and_settles_once() {
         &database,
         crate::handlers::accounts::LOCAL_ACCOUNT,
         &[],
-        &Default::default(),
         config.shared_materials,
     )
     .unwrap();
@@ -416,7 +415,12 @@ fn v50_original_story_unlocks_airship_after_real_quest_completion() {
             u32at(&quest(&mut session, 33, id).unwrap()[0].body, 3).unwrap(),
             0
         );
-        visit(&mut session, 139, 0);
+        // 确认到达后可以离开触发点，但交付仍须位于目标区域。
+        if town != 139 {
+            visit(&mut session, 139, 0);
+            assert!(quest(&mut session, 34, id).is_err());
+        }
+        visit(&mut session, town, 0);
         assert_eq!(
             quest(&mut session, 34, id).unwrap()[0],
             wire::quests::range_claim(id)

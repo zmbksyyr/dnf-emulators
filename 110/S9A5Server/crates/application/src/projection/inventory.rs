@@ -1,6 +1,6 @@
 use crate::{App, session::Session};
 use anyhow::{Context, Result};
-use game::{Repository, inventory::Assets};
+use game::inventory::Assets;
 use wire::{Packet, character, equipment};
 
 impl App {
@@ -20,9 +20,9 @@ impl App {
         Ok(actors)
     }
 
-    pub(crate) fn main_bag_template(&self, id: u16) -> Result<&[u8]> {
+    pub(crate) fn main_bag_template_for(&self, role: &game::Role) -> Result<&[u8]> {
         self.wire
-            .role_template(&self.db.get(id)?)?
+            .role_template(role)?
             .town
             .iter()
             .find(|p| p.id == 13 && p.body.first() == Some(&0))

@@ -1,8 +1,35 @@
+use crate::handlers::quests::QuestState;
 use crate::{App, session::Session};
 use anyhow::{Result, ensure};
-use game::Repository;
+use game::{Repository, Role, inventory::Assets};
 use wire::{Packet, character};
+
+pub(crate) struct TownEntry {
+    pub role: std::sync::Arc<Role>,
+    pub assets: Assets,
+    pub quests: QuestState,
+    pub fame: u32,
+}
+
 impl App {
+    pub(crate) fn town_entry(&self, character: u16) -> Result<TownEntry> {
+        let (role, assets, states) = self
+            .db
+            .town_snapshot(character, self.quest_progress_ids())?;
+        let quests = self.quest_state(&role, states)?;
+        let fame = role.fame(
+            &self.resources.catalog,
+            &self.resources.items,
+            assets.fame_equipment(),
+        );
+        Ok(TownEntry {
+            role: role.into(),
+            assets,
+            quests,
+            fame,
+        })
+    }
+
     pub(crate) fn character_request(
         &self,
         s: &mut Session,

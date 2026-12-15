@@ -1,5 +1,5 @@
 use crate::shops;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use game::{
     accounts::AccountId,
     economy::AccountWarehouse,
@@ -9,6 +9,15 @@ use game::{
 use rusqlite::Connection;
 
 pub(crate) fn load(db: &Connection, account: AccountId, character: u16) -> Result<Assets> {
+    load_at_revision(db, account, character, None)
+}
+
+pub(super) fn load_at_revision(
+    db: &Connection,
+    account: AccountId,
+    character: u16,
+    expected: Option<i64>,
+) -> Result<Assets> {
     let (revision, gold, next_item_id, warehouse_capacity, account_warehouse, cooldowns, shared_materials, revival_coins) = db
         .query_row(
             "SELECT a.revision, a.gold, a.next_item_id, a.warehouse_capacity, w.revision, w.capacity, w.gold, a.item_cooldowns,
@@ -25,6 +34,10 @@ pub(crate) fn load(db: &Connection, account: AccountId, character: u16) -> Resul
             )),
         )
         .context("读取角色资产失败")?;
+    ensure!(
+        expected.is_none_or(|v| v == revision),
+        "资产已更新，请重新读取"
+    );
     let mut query = db.prepare(
         "SELECT id,template,quantity,container,slot,metadata,durability,origin_character,sort_locked,trade_lock_until
          FROM character_items WHERE character_id=?1

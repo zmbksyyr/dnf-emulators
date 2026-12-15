@@ -4,8 +4,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use game::{
-    Repository, Role,
-    inventory::AssetRepository,
+    Role,
     legions::{Island, Stage},
 };
 use resources::Catalog;
@@ -313,24 +312,30 @@ impl Session {
 }
 
 impl App {
-    pub(crate) fn prepare_island(&self, next: &mut Session, op: u16) -> Result<()> {
+    pub(crate) fn prepare_island(
+        &self,
+        next: &mut Session,
+        op: u16,
+        entry: Option<&crate::handlers::characters::TownEntry>,
+    ) -> Result<()> {
         if next.channel == 91
             && matches!(op, 12 | 15 | 42 | 666 | 2043 | 2045 | 2143)
             && let Some(character) = next.selected
         {
-            let role = self.db.get(character)?;
-            let (completed, active) = self.entry_quest_states(character)?;
-            next.island_admitted = self
-                .resources
-                .catalog
-                .island_entrance
-                .allows(role.level, &completed, &active);
-            let assets = self.db.assets(character)?;
-            next.island_fame = role.fame(
-                &self.resources.catalog,
-                &self.resources.items,
-                assets.fame_equipment(),
+            let fresh;
+            let entry = match entry {
+                Some(entry) => entry,
+                None => {
+                    fresh = self.town_entry(character)?;
+                    &fresh
+                }
+            };
+            next.island_admitted = self.resources.catalog.island_entrance.allows(
+                entry.role.level,
+                &entry.quests.completed,
+                &entry.quests.active,
             );
+            next.island_fame = entry.fame;
         }
         Ok(())
     }

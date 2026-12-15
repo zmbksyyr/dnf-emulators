@@ -172,7 +172,7 @@ fn equipment_emblems_sort_only_the_emblem_page() {
 }
 
 #[test]
-fn equipment_emblems_migrate_preserve_instances_and_refresh_worn_rows() {
+fn equipment_emblems_preserve_instances_and_refresh_worn_rows() {
     use game::inventory::Position;
     use wire::{sockets, u32at};
 
@@ -207,23 +207,10 @@ fn equipment_emblems_migrate_preserve_instances_and_refresh_worn_rows() {
     }
     drop(app);
     let sql = rusqlite::Connection::open(&database).unwrap();
-    let ddl: String = sql
-        .query_row(
-            "SELECT sql FROM sqlite_schema WHERE name='character_items'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    let previous = ddl.replace("(slot < 232 OR slot BETWEEN 288 AND 359)", "slot < 232");
-    assert_ne!(ddl, previous);
-    sql.execute_batch(&format!(
-        "ALTER TABLE character_items RENAME TO item_fixture; {previous};
-        INSERT INTO character_items SELECT * FROM item_fixture; DROP TABLE item_fixture;
-        UPDATE character_items SET sort_locked=1,durability=27 WHERE template=500;
-        UPDATE character_items SET trade_lock_until=1 WHERE template=501;
-        ALTER TABLE character_assets DROP COLUMN revival_coins;
-        PRAGMA user_version=33;"
-    ))
+    sql.execute_batch(
+        "UPDATE character_items SET sort_locked=1,durability=27 WHERE template=500;
+         UPDATE character_items SET trade_lock_until=1 WHERE template=501;",
+    )
     .unwrap();
     let app = App::fixture_from_config(&config).unwrap();
     let saved = app.db.assets(1).unwrap();
@@ -244,11 +231,6 @@ fn equipment_emblems_migrate_preserve_instances_and_refresh_worn_rows() {
             .unwrap()
             .trade_lock_until,
         Some(1)
-    );
-    assert_eq!(
-        sql.query_row("PRAGMA user_version", [], |row| row.get::<_, u8>(0))
-            .unwrap(),
-        35
     );
     request(
         &app,

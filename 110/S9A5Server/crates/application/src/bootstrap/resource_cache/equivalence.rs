@@ -56,7 +56,10 @@ fn v50_cold_and_hot_catalogs_agree() -> Result<()> {
     fs::create_dir(&dir)?;
     let cold = App::from_config(&config)?;
     {
-        let cache = Cache::open(&config);
+        // 用独立整文件摘要核对归档打开时分段累计的缓存身份。
+        let mut hash = blake3::Hasher::new();
+        hash.update_reader(fs::File::open(&config.pvf.as_ref().unwrap().path)?)?;
+        let cache = Cache::open(Some(dir.clone()), Some(hash.finalize()));
         ensure!(
             [&cache.index, &cache.base, &cache.gear]
                 .iter()

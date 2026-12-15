@@ -31,10 +31,7 @@ impl Session {
                 v
             }
             16 if self.scene == Scene::Gate => {
-                ensure!(
-                    b.len() == 25 && u32at(b, 0)? == 5000 && b[4] == 0,
-                    "无效修炼场入场"
-                );
+                ensure!(wire::solo::EntryRequest::is_training(b), "无效修炼场入场");
                 self.scene = Scene::Loading;
                 vec![
                     a(16, [1]),

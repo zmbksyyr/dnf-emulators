@@ -40,7 +40,7 @@ pub(super) fn validate_allies(archive: &mut Archive, map: &[Token], validated: &
 }
 
 pub(super) fn interpret(
-    archive: &mut Archive,
+    scene: &mut super::maps::SceneScripts<'_>,
     path: &str,
     map: u32,
     tokens: &[Token],
@@ -55,12 +55,12 @@ pub(super) fn interpret(
         return Ok(Vec::new());
     }
     let action_path = cinematic::action_path(path, tokens)?;
-    if !archive.contains(&action_path)? && !actors.iter().any(|actor| actor.cinematic_retirement) {
+    if !scene.archive.contains(&action_path)? && !actors.iter().any(|actor| actor.cinematic_retirement) {
         // A MAP can reference a client-only action without assigning any of its actors
         // to the script. The server still requires normal C39/C45 for these rooms.
         return Ok(Vec::new());
     }
-    let action = archive.read_tokens(&action_path)?;
+    let action = scene.read(&action_path)?;
     let fields = sections(&action).collect::<Vec<_>>();
     let blocks = fields
         .split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]"))
@@ -131,11 +131,11 @@ pub(super) fn interpret(
         && startup(start)
         && let Some(id) = movie(body)
     {
-        let movie = cinematic::read_movie(archive, id)?;
+        let movie = cinematic::read_movie(scene, id)?;
         if !cinematic::preserve_confirmed_kills(&movie, map, actors)?
             && actors.iter().any(|actor| actor.cinematic_retirement)
         {
-            cinematic::validate(archive, path, map, tokens, actors)?;
+            cinematic::validate(scene, path, map, tokens, actors)?;
             return Ok(retirements);
         }
     } else {
@@ -151,7 +151,7 @@ pub(super) fn interpret(
             let [id] = values else {
                 bail!("地图动作缺少过场编号")
             };
-            let movie = cinematic::read_movie(archive, id)?;
+            let movie = cinematic::read_movie(scene, id)?;
             ensure!(
                 !sections(&movie)
                     .any(|(tag, _)| matches!(tag, "[CHANGE MAP]" | "[CREATE MONSTER]")),
@@ -159,7 +159,7 @@ pub(super) fn interpret(
             );
         }
     }
-    cinematic::validate_tutorial_retirements(archive, path, map, tokens, actors, true)?;
+    cinematic::validate_tutorial_retirements(scene, path, map, tokens, actors, true)?;
     Ok(retirements)
 }
 

@@ -30,7 +30,7 @@ fn no_experience(value: &u32) -> bool {
     *value == 0
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SoloObjective {
     Clear { dungeon: u32 },

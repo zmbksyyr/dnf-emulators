@@ -1,0 +1,203 @@
+use super::BattleProgress;
+use crate::{
+    App,
+    session::{Scene, Session},
+};
+use anyhow::{Context, Result, ensure};
+use game::inventory::Assets;
+use resources::dungeons::SoloDungeon;
+use wire::{
+    Packet, a, inventory, n, solo as solo_wire,
+    solo::{DeathReport, map_packet, monster_drops},
+    town::{book, crystals},
+};
+
+impl Session {
+    pub fn solo_death_deadline(&self) -> Option<u64> {
+        self.solo_death_deadline.filter(|_| {
+            self.scene == Scene::Solo
+                && self.solo.as_ref().is_some_and(|run| run.loaded && run.dead)
+        })
+    }
+}
+
+impl App {
+    pub(super) fn solo_combat(
+        &self,
+        next: &mut Session,
+        op: u16,
+        body: &[u8],
+        definition: &SoloDungeon,
+        now: u64,
+        progress: &mut BattleProgress,
+    ) -> Result<Option<Vec<Packet>>> {
+        let role = next.role.as_ref().context("缺少战斗角色")?;
+        let id = role.id;
+        let items = &self.resources.items;
+        let run = next.solo.as_mut().context("缺少当前副本")?;
+        let packets = match op {
+            37 => {
+                let mut packets = vec![a(37, [1])];
+                if run.confirm_loaded() {
+                    packets.extend([book(role, &self.resources.catalog)?, n(30, [0; 5])]);
+                    for (key, drops) in run.defeated() {
+                        packets.push(monster_drops(id, key, &drops, items)?);
+                    }
+                    if run.dead {
+                        next.solo_death_deadline = run.revival_deadline(definition, now);
+                        let [lo, hi] = id.to_le_bytes();
+                        packets.push(n(32, [lo, hi, 0, 0]));
+                    }
+                    if run.cleared.is_some() {
+                        packets.extend(crate::projection::dungeons::clear_packets(run, definition));
+                    }
+                }
+                packets
+            }
+            38 if run.loaded && !run.dead => vec![],
+            18 if run.loaded && !run.dead => vec![crystals(body)?],
+            45 => {
+                let (cell, next_layer) = solo_wire::room_destination(body)?;
+                let mut packets = vec![a(op, [1])];
+                if next_layer {
+                    if run.switch_layer(definition, cell)? {
+                        packets.push(map_packet(run, definition, items)?);
+                    }
+                } else {
+                    run.walk(definition, cell)?;
+                    packets.push(map_packet(run, definition, items)?);
+                }
+                packets
+            }
+            39 => {
+                let DeathReport {
+                    object,
+                    grants_drops,
+                    reporter,
+                } = DeathReport::parse(body, id)?;
+                let key = u16::try_from(object)?;
+                let cinematic = !grants_drops && reporter == u16::MAX;
+                let defeat = run.kill(definition, key, now, grants_drops, cinematic)?;
+                let drops = defeat.as_ref().map_or(&[][..], |defeat| &defeat.drops);
+                let mut packets = vec![a(39, [1]), monster_drops(id, key, drops, items)?];
+                if let Some(defeat) = defeat {
+                    progress.killed = grants_drops.then_some((key, defeat.template));
+                    if reporter == id {
+                        progress.experience = defeat.experience;
+                    }
+                    progress.cleared = defeat.cleared;
+                    progress.cleared_map = defeat.cleared_map;
+                    if defeat.cleared {
+                        packets.extend(crate::projection::dungeons::clear_packets(run, definition));
+                    }
+                }
+                packets
+            }
+            40 => {
+                let mut packets = vec![a(40, [1])];
+                if run.die()? {
+                    next.solo_death_deadline = run.revival_deadline(definition, now);
+                    let [lo, hi] = id.to_le_bytes();
+                    packets.push(n(32, [lo, hi, 0, 0]));
+                }
+                packets
+            }
+            41 => {
+                if definition.tutorial.is_none() {
+                    ensure!(
+                        solo_wire::revival_target(body)? == id,
+                        "复活目标与当前角色不符"
+                    );
+                }
+                run.revive(definition, now, next.solo_death_deadline)?;
+                next.solo_death_deadline = None;
+                let [lo, hi] = id.to_le_bytes();
+                vec![a(41, [1, lo, hi]), n(32, [lo, hi, 1, 0])]
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(packets))
+    }
+
+    pub(crate) fn expire_solo_death(
+        &self,
+        session: &mut Session,
+        now: u64,
+    ) -> Result<Option<Vec<Packet>>> {
+        if !session
+            .solo_death_deadline()
+            .is_some_and(|deadline| now >= deadline)
+        {
+            return Ok(None);
+        }
+        let character = session.selected.context("缺少死亡返城角色")?;
+        let mut next = session.clone();
+        let packets = next.exit_solo(&self.resources.catalog)?;
+        self.db
+            .checkpoint_solo(character, session.solo.as_ref(), None)?;
+        *session = next;
+        Ok(Some(packets))
+    }
+
+    pub(crate) fn pickup_solo(&self, s: &mut Session, b: &[u8], now: u64) -> Result<Vec<Packet>> {
+        let character = s.selected.context("缺少拾取角色")?;
+        let run = s.solo.as_mut().context("缺少当前副本")?;
+        let drop = run.pickup(solo_wire::pickup_key(b)?)?;
+        let mut next = run.clone();
+        next.collected(drop.key);
+        next.mark_checkpoint(now);
+        let packets = self.db.collect_solo_drop(
+            character,
+            run,
+            &next,
+            drop.key,
+            |before, assets, role| {
+                if drop.template == 0 {
+                    let limit = self
+                        .resources
+                        .account_warehouse_rules
+                        .as_ref()
+                        .map(|rules| rules.carry_limit(role.level))
+                        .transpose()?;
+                    assets.credit_pickup(drop.quantity, limit)?;
+                    return Ok(vec![
+                        wire::a(43, [1]),
+                        solo_wire::gold_picked_up(drop.key, character, drop.quantity),
+                        inventory::gold_update(assets),
+                    ]);
+                }
+                assets.grant(
+                    self.resources.items.get(drop.template)?,
+                    drop.quantity,
+                    drop.fixed_growth
+                        .map_or(serde_json::Value::Null, |options| {
+                            Assets::growth_metadata(options, drop.growth_exp.unwrap_or_default())
+                        }),
+                )?;
+                if let Some(durability) = drop.durability {
+                    let item = assets
+                        .items
+                        .iter_mut()
+                        .find(|item| item.identity() == (character, before.next_item_id))
+                        .context("掉落装备缺少背包实例")?;
+                    item.durability = Some(durability);
+                }
+                assets.items.sort_by_key(|entry| entry.position);
+                let (update, slot) = inventory::pickup_inventory(
+                    before,
+                    assets,
+                    &self.resources.items,
+                    drop.template,
+                    drop.quantity,
+                )?;
+                Ok(vec![
+                    wire::a(43, [1]),
+                    solo_wire::picked_up(drop.key, character, slot),
+                    update,
+                ])
+            },
+        )?;
+        *run = next;
+        Ok(packets)
+    }
+}

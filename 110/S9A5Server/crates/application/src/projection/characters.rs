@@ -1,9 +1,9 @@
+use crate::handlers::characters::TownEntry;
 use crate::{
     App,
     session::{Scene, Session},
 };
 use anyhow::{Context, Result};
-use game::{Repository, inventory::AssetRepository};
 use wire::{Packet, character, equipment, inventory, settings, trade_locks};
 impl App {
     pub(crate) fn roster_packet(&self, roles: &[store::RosterEntry]) -> Result<Packet> {
@@ -29,6 +29,7 @@ impl App {
         next: &mut Session,
         op: u16,
         now: u64,
+        entry: Option<&TownEntry>,
         packets: &mut Vec<Packet>,
     ) -> Result<()> {
         if op == 4
@@ -54,23 +55,20 @@ impl App {
             packets.insert(index + 1, settings::character_options(&options));
         }
         if s.scene == Scene::Selection && next.scene == Scene::Town {
-            let id = next.selected.context("背包角色不存在")?;
-            let role = self.db.get(id)?;
-            next.equipment_slot_unlocks = equipment::slot_unlocks(&self.completed_quests(id)?);
+            let entry = entry.context("缺少入城数据")?;
+            let role = entry.role.as_ref();
+            let id = role.id;
+            let assets = &entry.assets;
+            let fame = entry.fame;
+            next.equipment_slot_unlocks = equipment::slot_unlocks(&entry.quests.completed);
             if role.experience.is_some() && !self.resources.catalog.experience.is_empty() {
                 packets.extend(crate::projection::experience::experience(
-                    &role,
+                    role,
                     &self.resources.catalog,
                     false,
                 )?);
             }
-            let assets = self.db.assets(id)?;
-            let fame = role.fame(
-                &self.resources.catalog,
-                &self.resources.items,
-                assets.fame_equipment(),
-            );
-            if let Some(pets) = equipment::pet_registration(id, &assets, &self.resources.items)? {
+            if let Some(pets) = equipment::pet_registration(id, assets, &self.resources.items)? {
                 let inventory = packets
                     .iter()
                     .position(|p| p.kind == 0 && matches!(p.id, 2 | 13))
@@ -81,27 +79,27 @@ impl App {
                 .iter_mut()
                 .find(|p| p.kind == 0 && p.id == 13 && p.body.first() == Some(&0))
             {
-                *packet = inventory::main_inventory(&packet.body, &assets, &self.resources.items)?;
+                *packet = inventory::main_inventory(&packet.body, assets, &self.resources.items)?;
             }
             if let Some(packet) = packets
                 .iter_mut()
                 .find(|p| p.kind == 0 && p.id == 13 && p.body.first() == Some(&2))
             {
-                *packet = inventory::warehouse(&assets, &self.resources.items);
+                *packet = inventory::warehouse(assets, &self.resources.items);
             }
             if let Some(packet) = packets
                 .iter_mut()
                 .find(|p| p.kind == 0 && p.id == 13 && p.body.first() == Some(&12))
             {
-                *packet = inventory::account_warehouse(&assets, &self.resources.items)?;
+                *packet = inventory::account_warehouse(assets, &self.resources.items)?;
             }
             if let Some(packet) = packets
                 .iter_mut()
                 .find(|p| p.kind == 0 && p.id == 13 && p.body.first() == Some(&1))
             {
-                *packet = inventory::avatar_inventory(&assets, &self.resources.items);
+                *packet = inventory::avatar_inventory(assets, &self.resources.items);
             }
-            let pet_bag = inventory::pet_inventory(id, &assets, &self.resources.items)?;
+            let pet_bag = inventory::pet_inventory(id, assets, &self.resources.items)?;
             if let Some(packet) = packets
                 .iter_mut()
                 .find(|p| p.kind == 0 && p.id == 13 && p.body.first() == Some(&7))
@@ -114,7 +112,7 @@ impl App {
                     .context("缺少入城背包包")?;
                 packets.insert(index, pet_bag);
             }
-            let talismans = inventory::talisman_inventory(&assets, &self.resources.items);
+            let talismans = inventory::talisman_inventory(assets, &self.resources.items);
             if let Some(packet) = packets
                 .iter_mut()
                 .find(|p| p.kind == 0 && p.id == 13 && p.body.first() == Some(&46))
@@ -134,7 +132,7 @@ impl App {
                     .context("缺少入城装备包")?;
                 packets.insert(index, talismans);
             }
-            let medals = inventory::medal_inventory(&assets, &self.resources.items);
+            let medals = inventory::medal_inventory(assets, &self.resources.items);
             if let Some(packet) = packets
                 .iter_mut()
                 .find(|p| p.kind == 0 && p.id == 13 && p.body.first() == Some(&38))
@@ -147,7 +145,7 @@ impl App {
                     .context("缺少入城背包包")?;
                 packets.insert(index, medals);
             }
-            let jades = inventory::jade_inventory(&assets, &self.resources.items)?;
+            let jades = inventory::jade_inventory(assets, &self.resources.items)?;
             let previous = packets
                 .iter()
                 .position(|p| p.kind == 0 && p.id == 13 && p.body.first() == Some(&47));
@@ -165,18 +163,18 @@ impl App {
             }
             for packet in packets.iter_mut().filter(|p| p.kind == 0 && p.id == 2) {
                 equipment::project_slot_unlocks(packet, next.equipment_slot_unlocks)?;
-                equipment::project_actor(packet, id, &assets, &self.resources.items)?;
+                equipment::project_actor(packet, id, assets, &self.resources.items)?;
                 character::project_fame(packet, fame)?;
             }
             if let Some(packet) = packets.iter_mut().find(|p| p.kind == 0 && p.id == 2265) {
                 *packet = character::fame(id, fame);
             }
-            packets.extend(trade_locks::snapshot(trade_locks::rows(&assets, now)));
+            packets.extend(trade_locks::snapshot(trade_locks::rows(assets, now)));
             if !self.resources.quests.client_quests.is_empty()
                 || next.equipment_slot_unlocks != 0
                 || role.created
             {
-                let updates = self.quest_snapshots(id)?;
+                let updates = self.project_quest_snapshots(role, &entry.quests, Some(assets))?;
                 if let Some(index) = packets.iter().position(|p| p.kind == 0 && p.id == 342) {
                     packets.retain(|p| p.kind != 0 || !matches!(p.id, 21 | 291 | 342));
                     packets.splice(index..index, updates);

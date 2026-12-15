@@ -77,21 +77,24 @@ pub(super) fn serve(
             continue;
         };
         let before = session.log_context();
-        #[cfg(debug_assertions)]
-        let mut experiment = None;
         let result = rt.connections.in_order(id, &mut session, |s| {
-            let packets = s.dispatch(&rt.app, op, seq, &body, now())?;
-            #[cfg(debug_assertions)]
-            if let Some(lab) = &rt.lab {
-                if s.account_id().is_some() {
-                    let (packets, key) = lab.reply(s.binding(id), op, packets);
-                    experiment = key;
-                    return Ok(packets);
-                }
-                lab.disconnected(id);
-            }
-            Ok::<_, anyhow::Error>(packets)
+            s.dispatch(&rt.app, op, seq, &body, now())
         })?;
+        // 登录必须先取得账号绑定，再让实验接口看到新连接。
+        #[cfg(debug_assertions)]
+        let (result, experiment) = match (&rt.lab, result) {
+            (Some(lab), Ok(packets)) if session.account_id().is_some() => {
+                let (packets, key) = rt
+                    .connections
+                    .in_order(id, &mut session, |s| lab.reply(s.binding(id), op, packets))?;
+                (Ok(packets), key)
+            }
+            (Some(lab), Ok(packets)) => {
+                lab.disconnected(id);
+                (Ok(packets), None)
+            }
+            (_, result) => (result, None),
+        };
         let (packets, detail) = match result {
             Ok(packets) => (packets, String::new()),
             Err(error) => (rejected(op, &body), error.to_string()),

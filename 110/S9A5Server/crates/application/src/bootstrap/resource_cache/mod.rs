@@ -30,23 +30,26 @@ struct Entry {
 }
 
 impl Cache {
-    pub fn open(c: &Config) -> Self {
-        let (Some(pvf), Some(dir)) = (&c.pvf, std::env::var_os("DNF_RESOURCE_CACHE")) else {
-            return Self::default();
-        };
-        let dir = PathBuf::from(dir);
-        if !dir.is_absolute() || c.catalog.is_some() || c.debug_mixed {
-            return Self::default();
+    pub fn directory(c: &Config) -> Option<PathBuf> {
+        let dir = PathBuf::from(std::env::var_os("DNF_RESOURCE_CACHE")?);
+        if !dir.is_absolute() || c.pvf.is_none() || c.catalog.is_some() || c.debug_mixed {
+            return None;
         }
-        let Ok(mut file) = File::open(&pvf.path) else {
-            return Self::default();
-        };
-        let mut hash = blake3::Hasher::new();
-        if hash.update_reader(&mut file).is_err() || fs::create_dir_all(&dir).is_err() {
+        if fs::create_dir_all(&dir).is_err() {
             eprintln!("resource cache unavailable");
-            return Self::default();
+            return None;
         }
-        let fingerprint = hash.finalize();
+        Some(dir)
+    }
+
+    pub fn open(dir: Option<PathBuf>, digest: Option<blake3::Hash>) -> Self {
+        let Some(dir) = dir else {
+            return Self::default();
+        };
+        let Some(fingerprint) = digest else {
+            eprintln!("resource cache unavailable: incomplete PVF digest");
+            return Self::default();
+        };
         let rebuild = std::env::var("DNF_RESOURCE_REBUILD").as_deref() == Ok("1");
         let entry = |module: &str, compressed| Entry {
             path: Some(dir.join(format!("v4-{fingerprint}-{module}.bin"))),

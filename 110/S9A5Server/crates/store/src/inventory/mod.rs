@@ -3,11 +3,28 @@ mod read;
 mod write;
 
 use crate::Store;
-use anyhow::{Result, ensure};
-use game::inventory::{AssetRepository, Assets};
+use anyhow::Result;
+use game::{
+    accounts::AccountId,
+    inventory::{AssetRepository, Assets},
+};
 pub(crate) use read::load;
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{Transaction, TransactionBehavior, params};
 pub(crate) use write::save;
+
+/// 复用调用方的写事务，先核对角色归属及版本，再读取物品和执行变更。
+pub(crate) fn edit_at_revision(
+    tx: &Transaction<'_>,
+    account: AccountId,
+    character: u16,
+    revision: i64,
+    edit: impl FnOnce(&mut Assets) -> Result<()>,
+) -> Result<Assets> {
+    let before = read::load_at_revision(tx, account, character, Some(revision))?;
+    let mut after = before.clone();
+    edit(&mut after)?;
+    save(tx, account, character, before, after)
+}
 
 impl Store {
     pub fn update_legacy_bags(&self, update: impl Fn(&mut Assets)) -> Result<()> {
@@ -36,6 +53,16 @@ impl Store {
 }
 
 impl AssetRepository for Store {
+    fn asset_revision(&self, character: u16) -> Result<i64> {
+        let db = self.conn()?;
+        Ok(db.query_row(
+            "SELECT a.revision FROM character_assets a JOIN characters c ON c.id=a.character_id
+             WHERE c.id=? AND c.account=?",
+            [character, self.account_id().0],
+            |row| row.get(0),
+        )?)
+    }
+
     fn assets(&self, character: u16) -> Result<Assets> {
         let mut db = self.conn()?;
         let tx = db.transaction()?;
@@ -52,12 +79,11 @@ impl AssetRepository for Store {
     ) -> Result<Assets> {
         let mut db = self.conn()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let before = load(&tx, self.account_id(), character)?;
-        ensure!(before.revision == revision, "资产已更新，请重新读取");
-        let role = crate::characters::load_role(&tx, self.account_id(), character)?;
-        let mut after = before.clone();
-        edit(&mut after, &role)?;
-        let saved = save(&tx, self.account_id(), character, before, after)?;
+        let account = self.account_id();
+        let saved = edit_at_revision(&tx, account, character, revision, |assets| {
+            let role = crate::characters::load_role(&tx, account, character)?;
+            edit(assets, &role)
+        })?;
         tx.commit()?;
         Ok(saved)
     }

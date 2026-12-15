@@ -1,11 +1,13 @@
 mod operations;
+mod retry;
+mod warehouse;
 use crate::{
     App,
     session::{Scene, Session},
 };
 use anyhow::{Context, Result, ensure};
 use game::{
-    Repository, Role,
+    Role,
     inventory::{AssetRepository, Assets},
 };
 use wire::{
@@ -370,301 +372,17 @@ impl App {
         self.dispatch_scene(s, op, b, now)
     }
 
-    fn check_account_warehouse_stage(&self, assets: &Assets) -> Result<()> {
-        self.resources
-            .account_warehouse_rules
-            .as_ref()
-            .and_then(|rules| rules.stage(assets.account_warehouse.capacity))
-            .context("账号金库未开通或档位不可用")?;
-        Ok(())
-    }
-
-    fn account_warehouse_request(
-        &self,
-        session: &Session,
-        op: u16,
-        body: &[u8],
-    ) -> Result<Vec<Packet>> {
-        ensure!(
-            session.account.is_some() && session.scene == Scene::Town,
-            "账号金库需要已入城角色"
-        );
-        let id = session.selected.context("缺少账号金库角色")?;
-        let rules = self
-            .resources
-            .account_warehouse_rules
-            .as_ref()
-            .context("缺少账号金库档位资源")?;
-        if matches!(op, 305 | 306) {
-            ensure!(body.is_empty(), "账号金库开通或升级请求长度无效");
-            self.edit_player_assets(id, |base, assets, role| {
-                let before = assets.shared_materials.then(|| assets.clone());
-                assets.upgrade_account_warehouse(role, rules, &self.resources.items, op == 305)?;
-                let mut packets = vec![
-                    wire::a(op, [1]),
-                    inventory::main_inventory(base, assets, &self.resources.items)?,
-                    inventory::account_warehouse(assets, &self.resources.items)?,
-                ];
-                if let Some(before) = &before {
-                    packets.extend(crate::projection::containers::changed_shared_materials(
-                        before,
-                        assets,
-                        &self.resources.items,
-                    )?);
-                }
-                Ok(packets)
-            })
-        } else {
-            ensure!(body.len() == 4, "账号金库金币请求长度无效");
-            let amount = wire::u32at(body, 0)?;
-            self.edit_player_assets(id, |_, assets, role| {
-                assets.transfer_account_gold(role, rules, op == 307, amount)?;
-                let mut acknowledgment = vec![1];
-                acknowledgment.extend(amount.to_le_bytes());
-                Ok(vec![
-                    wire::a(op, acknowledgment),
-                    inventory::gold_update(assets),
-                    inventory::account_warehouse(assets, &self.resources.items)?,
-                ])
-            })
-        }
-    }
-
     pub(crate) fn edit_player_assets(
         &self,
         id: u16,
         edit: impl FnOnce(&[u8], &mut Assets, &Role) -> Result<Vec<Packet>>,
     ) -> Result<Vec<Packet>> {
-        let base = self.main_bag_template(id)?;
-        let revision = self.db.assets(id)?.revision;
+        let revision = self.db.asset_revision(id)?;
         let mut packets = None;
         self.db.edit_assets(id, revision, |assets, role| {
-            packets = Some(edit(base, assets, role)?);
+            packets = Some(edit(self.main_bag_template_for(role)?, assets, role)?);
             Ok(())
         })?;
         packets.context("缺少已提交资产回执")
-    }
-
-    pub(crate) fn restore_inventory_retry(
-        &self,
-        session: &Session,
-        op: u16,
-        body: &[u8],
-        now: u64,
-    ) -> Result<Vec<Packet>> {
-        let mut packets = wire::rejected(op, body);
-        if (session.scene == Scene::Town
-            || matches!(op, 18 | wire::consumables::USE) && session.in_active_combat()
-            || op == 18 && self.shared_materials && session.scene == Scene::Training)
-            && let Some(id) = session.selected
-        {
-            let assets = self.db.assets(id)?;
-            let base = self.main_bag_template(id)?;
-            if op == wire::consumables::USE {
-                let request = wire::consumables::UseItem::parse(body)?;
-                packets.push(inventory::bag_slot_update(
-                    request.slot,
-                    request.source,
-                    &assets,
-                    &self.resources.items,
-                )?);
-            } else if op == reinforcement::USE_TICKET {
-                packets.push(inventory::main_inventory(
-                    base,
-                    &assets,
-                    &self.resources.items,
-                )?);
-                packets.push(inventory::gold_update(&assets));
-                let request = reinforcement::Request::parse(body)?;
-                if request.target.container == game::inventory::Container::Worn {
-                    let fame = self.db.get(id)?.fame(
-                        &self.resources.catalog,
-                        &self.resources.items,
-                        assets.fame_equipment(),
-                    );
-                    packets.extend(self.equipment_actors(session, &assets, fame)?);
-                }
-            } else if op == wire::forging::FORGE {
-                packets.push(inventory::main_inventory(
-                    base,
-                    &assets,
-                    &self.resources.items,
-                )?);
-                let request = wire::forging::Request::parse(body)?;
-                if request.target.container == game::inventory::Container::Worn {
-                    let fame = self.db.get(id)?.fame(
-                        &self.resources.catalog,
-                        &self.resources.items,
-                        assets.fame_equipment(),
-                    );
-                    packets.extend(self.equipment_actors(session, &assets, fame)?);
-                }
-            } else if op == wire::dimensional::INVEST {
-                packets.push(inventory::main_inventory(
-                    base,
-                    &assets,
-                    &self.resources.items,
-                )?);
-            } else if op == wire::enchant::APPLY_BEAD {
-                let request = wire::enchant::Request::parse(body)?;
-                packets.extend(crate::projection::equipment::enchant(
-                    &request,
-                    &assets,
-                    &self.resources.items,
-                )?);
-                if request.target.container == game::inventory::Container::Worn {
-                    let fame = self.db.get(id)?.fame(
-                        &self.resources.catalog,
-                        &self.resources.items,
-                        assets.fame_equipment(),
-                    );
-                    packets.extend(self.equipment_actors(session, &assets, fame)?);
-                }
-            } else if op == wire::inheritance::INHERIT {
-                let request = wire::inheritance::Request::parse(body)?;
-                packets.push(inventory::main_inventory(
-                    base,
-                    &assets,
-                    &self.resources.items,
-                )?);
-                if request.currency == 0 {
-                    packets.push(inventory::gold_update(&assets));
-                }
-                let worn = crate::projection::equipment::worn_updates(
-                    &request,
-                    &assets,
-                    &self.resources.items,
-                )?;
-                if !worn.is_empty() {
-                    packets.extend(worn);
-                    let fame = self.db.get(id)?.fame(
-                        &self.resources.catalog,
-                        &self.resources.items,
-                        assets.fame_equipment(),
-                    );
-                    packets.extend(self.equipment_actors(session, &assets, fame)?);
-                }
-            } else if op == inventory::MOUNT_GUARDIAN_GEM {
-                packets =
-                    crate::projection::equipment::guardian_gems(&assets, &self.resources.items)?
-                        .to_vec();
-                packets.push(wire::a(op, [1]));
-            } else if matches!(op, wire::sockets::OPEN | wire::sockets::AVATAR_OPEN) {
-                let request = wire::sockets::Open::parse(op, body)?;
-                packets.extend(crate::projection::equipment::restore(
-                    &request,
-                    &assets,
-                    &self.resources.items,
-                )?);
-            } else if matches!(op, wire::sockets::INLAY | wire::sockets::AVATAR_INLAY) {
-                let request = wire::sockets::Inlay::parse(op, body)?;
-                packets.extend(crate::projection::equipment::inlay(
-                    &request,
-                    &assets,
-                    &self.resources.items,
-                )?);
-                if request.target.container == game::inventory::Container::Worn {
-                    let fame = self.db.get(id)?.fame(
-                        &self.resources.catalog,
-                        &self.resources.items,
-                        assets.fame_equipment(),
-                    );
-                    packets.extend(self.equipment_actors(session, &assets, fame)?);
-                }
-            } else if op == 19 {
-                let movement = BagMove::parse(body)?;
-                packets.extend(crate::projection::containers::movement(
-                    &movement,
-                    base,
-                    id,
-                    &assets,
-                    &self.resources.items,
-                )?);
-                if movement.changes_equipment() || movement.moves_shortcut() {
-                    let fame = self.db.get(id)?.fame(
-                        &self.resources.catalog,
-                        &self.resources.items,
-                        assets.fame_equipment(),
-                    );
-                    packets.extend(self.equipment_actors(session, &assets, fame)?);
-                }
-                packets.extend(crate::projection::containers::restore_after_move(
-                    trade_locks::rows(&assets, 0),
-                    &assets,
-                    now,
-                ));
-            } else if matches!(op, trade_locks::LOCK..=trade_locks::CANCEL_UNLOCK) {
-                packets.push(trade_locks::Request::parse(op, body)?.refresh(&assets, now));
-            } else if matches!(op, runes::MOUNT | runes::REMOVE) {
-                packets.push(inventory::talisman_inventory(
-                    &assets,
-                    &self.resources.items,
-                ));
-                let fame = self.db.get(id)?.fame(
-                    &self.resources.catalog,
-                    &self.resources.items,
-                    assets.fame_equipment(),
-                );
-                packets.extend(self.equipment_actors(session, &assets, fame)?);
-            } else if matches!(op, 305..=308) {
-                let inventory = if matches!(op, 305 | 306) {
-                    inventory::main_inventory(base, &assets, &self.resources.items)?
-                } else {
-                    inventory::gold_update(&assets)
-                };
-                packets.extend([
-                    inventory,
-                    inventory::account_warehouse(&assets, &self.resources.items)?,
-                ]);
-            } else if op == 400 {
-                let (slot, source) = inventory::warehouse_ticket_slot(body)?;
-                packets.extend(crate::projection::containers::warehouse_ticket_update(
-                    slot,
-                    source,
-                    &assets,
-                    &self.resources.items,
-                )?);
-            } else if matches!(op, sorting::LOCK | sorting::UNLOCK) {
-                packets.extend(SortLock::parse(body)?.restore(&assets));
-            } else if op == 20 {
-                packets.push(InventorySort::parse(body)?.snapshot(
-                    base,
-                    &assets,
-                    &self.resources.items,
-                )?);
-                packets.extend(crate::projection::containers::restore_after_move(
-                    trade_locks::rows(&assets, 0),
-                    &assets,
-                    now,
-                ));
-            } else {
-                packets.push(inventory::main_inventory(
-                    base,
-                    &assets,
-                    &self.resources.items,
-                )?);
-                if op == 18 {
-                    packets.extend(crate::projection::containers::shared_updates(
-                        &wire::discard::DiscardRequest::parse(body)?,
-                        &assets,
-                        &self.resources.items,
-                    )?);
-                }
-                if op == 21
-                    && let Some(vendor) = &self.resources.vendor
-                    && vendor.purchase_limits.contains_key(&wire::u32at(body, 0)?)
-                {
-                    packets.push(wire::shop::purchase_count_update(
-                        &game::shops::purchase_counts(Some(vendor), &assets, now),
-                    ));
-                }
-                packets.extend(crate::projection::containers::restore_after_move(
-                    trade_locks::rows(&assets, 0),
-                    &assets,
-                    now,
-                ));
-            }
-        }
-        Ok(packets)
     }
 }

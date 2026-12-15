@@ -2,6 +2,7 @@ use crate::Store;
 use anyhow::{Context, Result, ensure};
 use game::{Repository, Role, accounts::AccountId, equipment::EquippedEnhancement};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use std::collections::BTreeMap;
 
 pub type RosterEntry = (u16, Role, Vec<EquippedEnhancement>);
 
@@ -24,6 +25,26 @@ pub(super) fn roster(db: &Connection, account: AccountId) -> Result<Vec<(u16, Ro
 }
 
 impl Store {
+    /// 在同一个只读事务中获取入城及入口资格所用的角色、资产和任务。
+    pub fn town_snapshot(
+        &self,
+        character: u16,
+        ids: impl IntoIterator<Item = u32>,
+    ) -> Result<(
+        Role,
+        game::inventory::Assets,
+        BTreeMap<u32, game::quests::Progress>,
+    )> {
+        let mut db = self.conn()?;
+        let tx = db.transaction()?;
+        let account = self.account_id();
+        let role = load_role(&tx, account, character)?;
+        let assets = crate::inventory::load(&tx, account, character)?;
+        let states = crate::quests::load_all(&tx, account, character, ids)?;
+        tx.commit()?;
+        Ok((role, assets, states))
+    }
+
     pub fn roster_assets(&self) -> Result<Vec<RosterEntry>> {
         let mut db = self.conn()?;
         let tx = db.transaction()?;
@@ -51,16 +72,13 @@ impl Store {
                 .any(|(_, entry)| entry.name.eq_ignore_ascii_case(&role.name)),
             "角色名已使用"
         );
+        // 预先把编号写进角色 JSON。当前写事务持锁，插入时由 SQLite 推进全库序列。
         let last: u16 = tx.query_row(
-            "SELECT last_id FROM character_id_sequence WHERE account_id=?",
-            [self.account_id().0],
+            "SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name='characters'),0)",
+            [],
             |row| row.get(0),
         )?;
         role.id = last.checked_add(1).context("角色编号已用尽")?;
-        tx.execute(
-            "UPDATE character_id_sequence SET last_id=? WHERE account_id=?",
-            [role.id, self.account_id().0],
-        )?;
         tx.execute(
             "INSERT INTO characters(id,account,slot,state) VALUES(?,?,?,?)",
             params![
@@ -125,25 +143,31 @@ impl Store {
 }
 
 fn roster_assets(db: &Connection, account: AccountId) -> Result<Vec<RosterEntry>> {
-    let mut query = db.prepare(
-        "SELECT template,metadata FROM character_items
-         WHERE character_id=? AND container IN (1,10)",
+    let mut equipped = BTreeMap::<u16, Vec<_>>::new();
+    let mut query = db.prepare_cached(
+        "SELECT i.character_id,i.template,i.metadata FROM characters c
+         JOIN character_items i ON i.character_id=c.id
+         WHERE c.account=? AND i.container IN (1,10)
+         ORDER BY i.character_id,i.container,i.slot",
     )?;
-    roster(db, account)?
+    let mut rows = query.query([account.0])?;
+    while let Some(row) = rows.next()? {
+        let metadata: String = row.get(2)?;
+        equipped
+            .entry(row.get(0)?)
+            .or_default()
+            .push(EquippedEnhancement::from_metadata(
+                row.get(1)?,
+                &serde_json::from_str(&metadata)?,
+            ));
+    }
+    Ok(roster(db, account)?
         .into_iter()
         .map(|(slot, role)| {
-            let mut rows = query.query([role.id])?;
-            let mut items = Vec::new();
-            while let Some(row) = rows.next()? {
-                let metadata: String = row.get(1)?;
-                items.push(EquippedEnhancement::from_metadata(
-                    row.get(0)?,
-                    &serde_json::from_str(&metadata)?,
-                ));
-            }
-            Ok((slot, role, items))
+            let items = equipped.remove(&role.id).unwrap_or_default();
+            (slot, role, items)
         })
-        .collect()
+        .collect())
 }
 
 fn decode_role(id: u16, state: &str) -> Result<Role> {

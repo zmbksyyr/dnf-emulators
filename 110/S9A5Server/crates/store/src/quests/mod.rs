@@ -5,7 +5,7 @@ use game::{
     inventory::Assets,
     quests::{Progress, ProgressRepository},
 };
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::collections::BTreeMap;
 
 fn load(db: &Connection, account: AccountId, character: u16, id: u32) -> Result<Progress> {
@@ -56,9 +56,32 @@ pub(super) fn load_all(
     character: u16,
     ids: impl IntoIterator<Item = u32>,
 ) -> Result<BTreeMap<u32, Progress>> {
-    ids.into_iter()
-        .map(|id| Ok((id, load(db, account, character, id)?)))
-        .collect()
+    let mut states: BTreeMap<_, _> = ids
+        .into_iter()
+        .map(|id| (id, Progress::default()))
+        .collect();
+    // The left join distinguishes an empty quest book from a missing or foreign character.
+    let mut query = db.prepare_cached(
+        "SELECT p.milestone_id,p.completed,p.claimed,p.accepted FROM characters c
+         LEFT JOIN character_progress p ON p.character_id=c.id
+         WHERE c.id=? AND c.account=?",
+    )?;
+    let mut rows = query.query(params![character, account.0])?;
+    let mut found = false;
+    while let Some(row) = rows.next()? {
+        found = true;
+        if let Some(id) = row.get::<_, Option<u32>>(0)?
+            && let Some(progress) = states.get_mut(&id)
+        {
+            *progress = Progress {
+                completed: row.get(1)?,
+                claimed: row.get(2)?,
+                accepted: row.get(3)?,
+            };
+        }
+    }
+    ensure!(found, "角色不存在");
+    Ok(states)
 }
 
 pub(super) fn advance(
@@ -89,28 +112,29 @@ impl Store {
         character: u16,
         ids: impl IntoIterator<Item = u32>,
     ) -> Result<BTreeMap<u32, Progress>> {
+        let db = self.conn()?;
+        load_all(&db, self.account_id(), character, ids)
+    }
+
+    /// Build dependent replies in the same transaction before committing the changes.
+    pub fn with_quest<T>(
+        &self,
+        character: u16,
+        action: impl FnOnce(&QuestTransaction<'_>) -> Result<T>,
+    ) -> Result<T> {
         let mut db = self.conn()?;
-        let tx = db.transaction()?;
-        let states = load_all(&tx, self.account_id(), character, ids)?;
-        if states.is_empty() {
-            crate::accounts::require_role(&tx, self.account_id(), character)?;
-        }
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = action(&QuestTransaction {
+            tx: &tx,
+            account: self.account_id(),
+            character,
+        })?;
         tx.commit()?;
-        Ok(states)
+        Ok(result)
     }
 
     pub fn accept_quest(&self, character: u16, id: u32, requires: Option<u32>) -> Result<Progress> {
-        let mut db = self.conn()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut progress = load(&tx, self.account_id(), character, id)?;
-        let prerequisite_met = match requires {
-            Some(previous) => load(&tx, self.account_id(), character, previous)?.claimed,
-            None => true,
-        };
-        progress.accept(prerequisite_met)?;
-        let progress = save(&tx, self.account_id(), character, id, progress)?;
-        tx.commit()?;
-        Ok(progress)
+        self.with_quest(character, |tx| tx.accept_quest(id, requires))
     }
 
     pub fn record_practice<T>(
@@ -120,12 +144,7 @@ impl Store {
         visible: &[u32],
         unlocks: impl IntoIterator<Item = u32>,
         is_collection: impl Fn(u32) -> bool,
-        project: impl FnOnce(
-            &game::Role,
-            &BTreeMap<u32, Progress>,
-            &BTreeMap<u32, Progress>,
-            Option<&Assets>,
-        ) -> Result<T>,
+        project: impl FnOnce(&game::Role, BTreeMap<u32, Progress>, Option<&Assets>) -> Result<T>,
     ) -> Result<Option<T>> {
         if milestones.is_empty() {
             return Ok(None);
@@ -137,14 +156,18 @@ impl Store {
             None
         } else {
             let role = characters::load_role(&tx, self.account_id(), character)?;
-            let states = load_all(&tx, self.account_id(), character, visible.iter().copied())?;
-            let unlocks = load_all(&tx, self.account_id(), character, unlocks)?;
+            let states = load_all(
+                &tx,
+                self.account_id(),
+                character,
+                visible.iter().copied().chain(unlocks),
+            )?;
             let assets = states
                 .iter()
                 .any(|(&id, state)| state.accepted && !state.claimed && is_collection(id))
                 .then(|| inventory::load(&tx, self.account_id(), character))
                 .transpose()?;
-            Some(project(&role, &states, &unlocks, assets.as_ref())?)
+            Some(project(&role, states, assets.as_ref())?)
         };
         tx.commit()?;
         Ok(packets)
@@ -163,16 +186,7 @@ impl ProgressRepository for Store {
         id: u32,
         edit: impl FnOnce(&mut Progress) -> Result<()>,
     ) -> Result<Progress> {
-        let mut db = self.conn()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let before = load(&tx, self.account_id(), character, id)?;
-        let mut after = before;
-        edit(&mut after)?;
-        if after != before {
-            after = save(&tx, self.account_id(), character, id, after)?;
-        }
-        tx.commit()?;
-        Ok(after)
+        self.with_quest(character, |tx| tx.record_progress(id, edit))
     }
 }
 
@@ -185,30 +199,88 @@ impl Store {
         edit: impl FnOnce(&mut Progress, &mut Assets) -> Result<()>,
         edit_role: Option<impl FnOnce(&mut game::Role, &Assets) -> Result<T>>,
     ) -> Result<(Progress, Assets, Option<(game::Role, T)>)> {
-        let mut db = self.conn()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut progress = load(&tx, self.account_id(), character, id)?;
-        let before = inventory::load(&tx, self.account_id(), character)?;
-        if progress.claimed {
-            tx.commit()?;
-            return Ok((progress, before, None));
+        self.with_quest(character, |tx| {
+            tx.claim_progress(id, revision, edit, edit_role)
+        })
+    }
+}
+
+pub struct QuestTransaction<'a> {
+    tx: &'a Transaction<'a>,
+    account: AccountId,
+    character: u16,
+}
+
+impl QuestTransaction<'_> {
+    pub fn role(&self) -> Result<game::Role> {
+        characters::load_role(self.tx, self.account, self.character)
+    }
+
+    pub fn assets(&self) -> Result<Assets> {
+        inventory::load(self.tx, self.account, self.character)
+    }
+
+    pub fn quest_progress(
+        &self,
+        ids: impl IntoIterator<Item = u32>,
+    ) -> Result<BTreeMap<u32, Progress>> {
+        load_all(self.tx, self.account, self.character, ids)
+    }
+
+    pub fn accept_quest(&self, id: u32, requires: Option<u32>) -> Result<Progress> {
+        let mut progress = load(self.tx, self.account, self.character, id)?;
+        let prerequisite_met = match requires {
+            Some(previous) => load(self.tx, self.account, self.character, previous)?.claimed,
+            None => true,
+        };
+        progress.accept(prerequisite_met)?;
+        let progress = save(self.tx, self.account, self.character, id, progress)?;
+        Ok(progress)
+    }
+
+    pub fn record_progress(
+        &self,
+        id: u32,
+        edit: impl FnOnce(&mut Progress) -> Result<()>,
+    ) -> Result<Progress> {
+        let before = load(self.tx, self.account, self.character, id)?;
+        let mut after = before;
+        edit(&mut after)?;
+        if after != before {
+            after = save(self.tx, self.account, self.character, id, after)?;
         }
-        ensure!(before.revision == revision, "资产已更新，请重新读取");
-        let mut after = before.clone();
-        edit(&mut progress, &mut after)?;
-        let saved_assets = inventory::save(&tx, self.account_id(), character, before, after)?;
-        let saved_progress = save(&tx, self.account_id(), character, id, progress)?;
+        Ok(after)
+    }
+
+    pub fn claim_progress<T>(
+        &self,
+        id: u32,
+        revision: i64,
+        edit: impl FnOnce(&mut Progress, &mut Assets) -> Result<()>,
+        edit_role: Option<impl FnOnce(&mut game::Role, &Assets) -> Result<T>>,
+    ) -> Result<(Progress, Assets, Option<(game::Role, T)>)> {
+        let mut progress = load(self.tx, self.account, self.character, id)?;
+        if progress.claimed {
+            return Ok((progress, self.assets()?, None));
+        }
+        let saved_assets = inventory::edit_at_revision(
+            self.tx,
+            self.account,
+            self.character,
+            revision,
+            |assets| edit(&mut progress, assets),
+        )?;
+        let saved_progress = save(self.tx, self.account, self.character, id, progress)?;
         let updated = if let Some(edit_role) = edit_role {
             ensure!(saved_progress.claimed, "更新角色需要已交付任务");
-            let mut role = characters::load_role(&tx, self.account_id(), character)?;
+            let mut role = self.role()?;
             let output = edit_role(&mut role, &saved_assets)?;
-            ensure!(role.id == character, "角色编号不可变更");
-            characters::save_role(&tx, self.account_id(), &role)?;
+            ensure!(role.id == self.character, "角色编号不可变更");
+            characters::save_role(self.tx, self.account, &role)?;
             Some((role, output))
         } else {
             None
         };
-        tx.commit()?;
         Ok((saved_progress, saved_assets, updated))
     }
 }

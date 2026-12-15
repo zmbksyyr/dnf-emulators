@@ -8,10 +8,7 @@ use game::{
     shops::{Trade, purchase_counts},
 };
 use resources::{items::ItemCatalog, quests::milestones::RewardItem};
-use wire::{
-    Packet, equipment::client_equipment, inventory, quests::known_completed, shop::Purchase,
-    trade_locks,
-};
+use wire::{Packet, equipment::client_equipment, inventory, shop::Purchase, trade_locks};
 
 impl App {
     pub(crate) fn shop_request(
@@ -45,8 +42,7 @@ impl App {
             let completed = if configured.is_some() {
                 Vec::new()
             } else {
-                let [completed, _, _] = self.quest_snapshots(id)?;
-                known_completed(&completed.body)?
+                self.completed_quests(id)?
             };
             let purchase = Purchase::parse(op, b, npc, shop)?;
             return self.edit_player_assets(id, |base, assets, role| {

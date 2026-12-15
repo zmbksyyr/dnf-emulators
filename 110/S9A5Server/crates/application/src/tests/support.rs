@@ -13,7 +13,10 @@ impl App {
     }
 
     pub(crate) fn fixture_from_config(config: &Config) -> Result<Self> {
-        fn legacy_roster(c: &Catalog) -> Result<Vec<Role>> {
+        fn legacy_roster(
+            c: &Catalog,
+            weapons: &std::collections::BTreeMap<(u8, u8), u32>,
+        ) -> Result<Vec<(Role, Option<u32>)>> {
             (0..=4u8)
                 .map(|grow| {
                     let mut role = Role {
@@ -33,7 +36,16 @@ impl App {
                     };
                     role.refresh(c, false)?;
                     role.points(c)?;
-                    Ok(role)
+                    let starter = if grow == 0 {
+                        None
+                    } else {
+                        Some(
+                            *weapons
+                                .get(&(role.job, grow))
+                                .ok_or_else(|| anyhow::anyhow!("缺少测试角色初装"))?,
+                        )
+                    };
+                    Ok((role, starter))
                 })
                 .collect()
         }

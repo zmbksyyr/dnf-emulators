@@ -263,15 +263,6 @@ fn player_sort_lock_survives_reopen_and_keeps_stacks_out_of_sorting() {
     drop(app);
 
     let sql = rusqlite::Connection::open(&database).unwrap();
-    sql.execute_batch(
-        "ALTER TABLE character_assets DROP COLUMN revival_coins;
-         ALTER TABLE character_items DROP COLUMN trade_lock_until;
-         ALTER TABLE account_warehouse_items DROP COLUMN trade_lock_until;
-         ALTER TABLE character_items DROP COLUMN sort_locked;
-         ALTER TABLE account_warehouse_items DROP COLUMN sort_locked;
-         PRAGMA user_version=28;",
-    )
-    .unwrap();
     let app = App::fixture_from_config(&config).unwrap();
     assert_eq!(app.db.assets(2).unwrap(), before);
     let (mut session, _) = crate::tests::login(&app, 11, 1);

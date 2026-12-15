@@ -1,20 +1,46 @@
-use crate::handlers::quests::story_dungeon;
 use anyhow::{Context, Result, ensure};
 use resources::{
     dungeons::SoloDungeon,
     quests::milestones::{MilestoneCatalog, SoloObjective},
+    quests::{Objective, Quest},
 };
 use std::collections::BTreeMap;
 use wire::{Templates, quests::known_completed};
 
 pub(crate) struct QuestIndex {
     pub(crate) native_quests: resources::quests::Catalog,
+    story_rooms: BTreeMap<u16, (u32, u32)>,
+    pub(crate) solo_targets: BTreeMap<SoloObjective, Vec<(u32, u32, bool)>>,
     pub(crate) practice_milestones: Vec<(u32, u32, bool)>,
     pub(crate) client_quests: Vec<u32>,
     pub(crate) collection_kills: BTreeMap<(u32, u32), Vec<u32>>,
 }
 
+fn story_dungeon(
+    quest: &Quest,
+    dungeons: &BTreeMap<u32, Vec<resources::dungeons::SoloDungeon>>,
+) -> Option<(u32, u32)> {
+    let Objective::Battle(SoloObjective::ClearMap { dungeon, map }) = quest.objective else {
+        return None;
+    };
+    let id = u32::from(quest.progress.client_quest?);
+    (quest.epic
+        && quest.complete_npc.is_some()
+        && dungeons.get(&dungeon)?.iter().any(|route| {
+            route.story_quest() == Some(id)
+                && route
+                    .rooms
+                    .last()
+                    .is_some_and(|room| room.can_clear_map(map))
+        }))
+    .then_some((dungeon, map))
+}
+
 impl QuestIndex {
+    pub(crate) fn story_room(&self, quest: &Quest) -> Option<(u32, u32)> {
+        self.story_rooms.get(&quest.progress.client_quest?).copied()
+    }
+
     pub(super) fn build(
         mut native_quests: resources::quests::Catalog,
         milestones: &MilestoneCatalog,
@@ -139,6 +165,20 @@ impl QuestIndex {
                 register(quest.progress.id, sources);
             }
         }
+        let mut solo_targets = BTreeMap::<_, Vec<_>>::new();
+        for entry in milestones.definitions().chain(
+            native_quests
+                .definitions()
+                .map(|(_, quest)| &quest.progress),
+        ) {
+            if let Some(objective) = entry.solo {
+                solo_targets.entry(objective).or_default().push((
+                    entry.id,
+                    entry.target,
+                    entry.client_quest.is_some(),
+                ));
+            }
+        }
         let client_quests: Vec<_> = milestones
             .definitions()
             .filter_map(|entry| entry.client_quest.map(|_| entry.id))
@@ -150,6 +190,8 @@ impl QuestIndex {
             .collect();
         Ok(Self {
             native_quests,
+            story_rooms: native_story_rooms,
+            solo_targets,
             practice_milestones,
             client_quests,
             collection_kills,

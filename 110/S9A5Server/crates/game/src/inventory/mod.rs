@@ -990,6 +990,7 @@ impl Assets {
 }
 
 pub trait AssetRepository {
+    fn asset_revision(&self, character: u16) -> Result<i64>;
     fn assets(&self, character: u16) -> Result<Assets>;
     fn edit_assets(
         &self,

@@ -1,5 +1,5 @@
 use crate::{Store, accounts, characters, inventory, quests};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use game::{Role, accounts::AccountId, dungeons::Run, inventory::Assets, quests::Progress};
 use rusqlite::{Connection, TransactionBehavior, params};
 use std::collections::BTreeMap;
@@ -97,26 +97,11 @@ impl Store {
         next: &Run,
         project: impl FnOnce(u32) -> Result<T>,
     ) -> Result<T> {
-        ensure!(
-            before.loaded
-                && before.dead
-                && before.cleared.is_none()
-                && next.loaded
-                && !next.dead
-                && next.cleared.is_none()
-                && before.id == next.id
-                && before.room == next.room
-                && before.current_map() == next.current_map(),
-            "单人副本复活状态无效"
-        );
         let mut db = self.conn()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let wallet = inventory::load(&tx, self.account_id(), character)?;
         let mut remaining = wallet.clone();
-        remaining.revival_coins = wallet
-            .revival_coins
-            .checked_sub(1)
-            .context("复活币余额不足")?;
+        before.charge_revival(next, &mut remaining)?;
         replace_run(&tx, self.account_id(), character, Some(before), Some(next))?;
         let saved = inventory::save(&tx, self.account_id(), character, wallet, remaining)?;
         let output = project(saved.revival_coins)?;
@@ -130,19 +115,11 @@ impl Store {
         before: &Run,
         complete: impl FnOnce(&mut Role) -> Result<T>,
     ) -> Result<T> {
-        ensure!(
-            before.loaded && before.cleared.is_some(),
-            "职业教程尚未清场"
-        );
         let mut db = self.conn()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut role = characters::load_role(&tx, self.account_id(), character)?;
-        ensure!(
-            role.pending_tutorial == Some(before.dungeon_id()),
-            "当前角色没有此教程"
-        );
+        before.finish_tutorial(&mut role)?;
         replace_run(&tx, self.account_id(), character, Some(before), None)?;
-        role.pending_tutorial = None;
         let result = complete(&mut role)?;
         ensure!(role.id == character, "角色编号不可变更");
         characters::save_role(&tx, self.account_id(), &role)?;
@@ -157,10 +134,7 @@ impl Store {
         next: &Run,
         award: impl FnOnce(&mut Role) -> Result<T>,
     ) -> Result<(Role, T)> {
-        ensure!(
-            !before.settled && before.cleared.is_some() && next.settled && before.id == next.id,
-            "单人副本结算状态无效"
-        );
+        before.require_new_settlement(next)?;
         let mut db = self.conn()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         replace_run(&tx, self.account_id(), character, Some(before), Some(next))?;
@@ -235,7 +209,7 @@ impl Store {
         run: &Run,
         next: &Run,
         ground_key: u32,
-        grant: impl FnOnce(&mut Assets, &game::Role) -> Result<T>,
+        grant: impl FnOnce(&Assets, &mut Assets, &Role) -> Result<T>,
     ) -> Result<T> {
         let mut db = self.conn()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -248,7 +222,7 @@ impl Store {
         )?;
         ensure!(inserted == 1, "该掉落已拾取");
         let mut after = before.clone();
-        let output = grant(&mut after, &role)?;
+        let output = grant(&before, &mut after, &role)?;
         inventory::save(&tx, self.account_id(), character, before, after)?;
         replace_run(&tx, self.account_id(), character, Some(run), Some(next))?;
         tx.commit()?;

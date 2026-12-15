@@ -12,13 +12,17 @@ pub(crate) fn save_balances(
     role_changed: bool,
     account_changed: bool,
 ) -> Result<()> {
+    ensure!(after.revision == before.revision, "角色资产版本由仓储管理");
     if role_changed {
         after.revision = before.revision.checked_add(1).context("资产版本超出范围")?;
-        tx.execute(
-            "UPDATE character_assets SET revision=?,gold=?,next_item_id=?,warehouse_capacity=?,item_cooldowns=?,revival_coins=? WHERE character_id=?",
+        let updated = tx.execute(
+            "UPDATE character_assets SET revision=?,gold=?,next_item_id=?,warehouse_capacity=?,item_cooldowns=?,revival_coins=?
+             WHERE character_id=? AND revision=?
+             AND EXISTS (SELECT 1 FROM characters c WHERE c.id=character_assets.character_id AND c.account=?)",
             params![after.revision, after.gold, after.next_item_id, after.warehouse_capacity,
-                serde_json::to_string(&after.cooldowns)?, after.revival_coins, character],
+                serde_json::to_string(&after.cooldowns)?, after.revival_coins, character, before.revision, account.0],
         )?;
+        ensure!(updated == 1, "角色资产已更新，请重新读取");
     }
     let warehouse = &mut after.account_warehouse;
     ensure!(

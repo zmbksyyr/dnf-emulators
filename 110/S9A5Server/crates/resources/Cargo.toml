@@ -5,6 +5,7 @@ edition.workspace=true
 license.workspace=true
 [dependencies]
 anyhow.workspace=true
+blake3.workspace=true
 serde={workspace=true,features=["rc"]}
 serde_json.workspace=true
 aes={version="0.8.4",features=["zeroize"]}

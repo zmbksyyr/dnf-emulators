@@ -123,7 +123,7 @@ fn inventory_move_merge_equipment_and_revision() {
 }
 
 #[test]
-fn v2_character_upgrade_and_late_asset_failure_are_atomic() {
+fn character_reopens_and_late_asset_failure_is_atomic() {
     let directory = std::env::temp_dir();
     let path = directory.join(format!("s9a5-assets-{}.sqlite", std::process::id()));
     let app = App::fixture(&path, None).unwrap();
@@ -142,14 +142,6 @@ fn v2_character_upgrade_and_late_asset_failure_are_atomic() {
     drop(app);
 
     let sql = rusqlite::Connection::open(&path).unwrap();
-    sql.execute_batch(
-        "DROP TABLE character_progress; DROP TABLE character_items; DROP TABLE vendor_purchases;
-         DROP TABLE character_assets; DROP TABLE solo_drop_receipts; DROP TABLE character_options;
-         DROP TABLE account_options; DROP TABLE account_quick_chat; DROP TABLE character_quick_chat;
-         DROP TABLE account_warehouse_items; DROP TABLE account_warehouse; DROP TABLE solo_runs;
-         PRAGMA user_version=2;",
-    )
-    .unwrap();
     let app = App::fixture(&path, None).unwrap();
     assert_eq!(
         serde_json::to_value(app.db.get(2).unwrap()).unwrap(),

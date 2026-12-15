@@ -53,7 +53,11 @@ impl Rules {
         Ok(rules)
     }
 
-    pub fn load(archive: &mut Archive, source: &PvfDungeon) -> Result<Self> {
+    pub fn load(
+        archive: &mut Archive,
+        source: &PvfDungeon,
+        worlds: &mut Option<Worlds>,
+    ) -> Result<Self> {
         let towns = archive.shared_list("list/town.lst")?;
         let path = towns
             .get(&i32::try_from(source.town)?)
@@ -61,8 +65,7 @@ impl Rules {
         let tokens = archive.read_tokens(&resource_path("town", path))?;
         let area = crate::towns::area(&tokens, source.area)?;
         let gate = gate(area)?.context("入口地区缺少副本门")?;
-        let worlds = Worlds::load(archive)?;
-        worlds
+        Worlds::cached(archive, worlds)?
             .route(Self::from_town(area, gate)?, source.id)
             .context("副本未登记到该入口的选图列表")
     }
@@ -135,9 +138,16 @@ struct World {
     named_by_extra: bool,
 }
 
-struct Worlds(BTreeMap<u32, World>);
+pub(super) struct Worlds(BTreeMap<u32, World>);
 
 impl Worlds {
+    fn cached<'a>(archive: &mut Archive, worlds: &'a mut Option<Self>) -> Result<&'a Self> {
+        Ok(match worlds {
+            Some(worlds) => worlds,
+            None => worlds.insert(Self::load(archive)?),
+        })
+    }
+
     fn load(archive: &mut Archive) -> Result<Self> {
         let worlds = archive.shared_list("list/worldmap.lst")?;
         let dungeons = archive.shared_list("list/dungeon.lst")?;
@@ -296,9 +306,10 @@ fn gate(tokens: &[Token]) -> Result<Option<u32>> {
 
 pub(super) fn discover(
     archive: &mut Archive,
-    mut visit: impl FnMut(&mut Archive, PvfDungeon, Rules, &[Token]),
+    worlds: &mut Option<Worlds>,
+    mut visit: impl FnMut(&mut Archive, PvfDungeon, Rules, &[(&str, &[Token])]),
 ) -> Result<()> {
-    let worlds = Worlds::load(archive)?;
+    let worlds = Worlds::cached(archive, worlds)?;
     let towns = archive.shared_list("list/town.lst")?;
     let dungeons = archive.shared_list("list/dungeon.lst")?;
     let town_paths = towns
@@ -350,7 +361,6 @@ pub(super) fn discover(
             }
         }
     }
-    drop(worlds);
     let present = available_paths(archive, by_path.keys())?;
     archive.visit_owned_tokens(&present, |archive, path, tokens| {
         let sections: Vec<_> = sections(&tokens).collect();
@@ -380,7 +390,7 @@ pub(super) fn discover(
                     Ok(()) => visit(archive, PvfDungeon {
                         id: *id, town: *town, area: *area, selection: 0, maze,
                         drops: BTreeMap::new(), clear_experience: None,
-                    }, rules, &tokens),
+                    }, rules, &sections),
                     Err(error) => eprintln!("跳过副本 {path} 迷宫 {maze}: {error:#}"),
                 }
             }

@@ -1,3 +1,5 @@
+mod lifecycle;
+
 use anyhow::{Context, Result, ensure};
 use resources::dungeons::{
     MAX_ROOM_MONSTERS, MAX_ROOMS, Monster, OBJECT_REWARD_SCALE, Room, SoloDungeon,

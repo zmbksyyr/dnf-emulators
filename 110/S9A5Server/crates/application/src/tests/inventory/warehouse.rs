@@ -228,21 +228,12 @@ fn account_warehouse_open_upgrade_and_gold_are_atomic_across_roles() {
         json!({"action":"grant","template":3260,"quantity":4}),
     )
     .unwrap();
-    let legacy_role = app.db.assets(2).unwrap();
+    let original_role = app.db.assets(2).unwrap();
     drop(app);
     let sql = rusqlite::Connection::open(&database).unwrap();
-    sql.execute_batch(
-        "DROP TABLE account_warehouse_items; DROP TABLE account_warehouse; DROP TABLE solo_runs;
-         ALTER TABLE character_assets DROP COLUMN item_cooldowns;
-         ALTER TABLE character_assets DROP COLUMN revival_coins;
-         ALTER TABLE character_items DROP COLUMN sort_locked;
-         ALTER TABLE character_items DROP COLUMN trade_lock_until;
-         PRAGMA user_version=21;",
-    )
-    .unwrap();
     let mut app = App::fixture_from_config(&config).unwrap();
     app.resources.account_warehouse_rules = Some(rules());
-    assert_eq!(app.db.assets(2).unwrap(), legacy_role);
+    assert_eq!(app.db.assets(2).unwrap(), original_role);
     let (mut low_level, _) = crate::tests::login(&app, 11, 0);
     assert!(app.dispatch(&mut low_level, 305, &[], 0).is_err());
     let (mut session, _) = crate::tests::login(&app, 11, 1);
@@ -334,7 +325,7 @@ fn account_warehouse_open_upgrade_and_gold_are_atomic_across_roles() {
 }
 
 #[test]
-fn personal_warehouse_ticket_migrates_commits_and_reopens_high_slots() {
+fn personal_warehouse_ticket_commits_and_reopens_high_slots() {
     let database =
         std::env::temp_dir().join(format!("s9a5-warehouse-{}.sqlite", std::process::id()));
     let items = database.with_extension("json");
@@ -366,16 +357,6 @@ fn personal_warehouse_ticket_migrates_commits_and_reopens_high_slots() {
     let before = app.db.assets(2).unwrap();
     drop(app);
     let sql = rusqlite::Connection::open(&database).unwrap();
-    sql.execute_batch(
-        "ALTER TABLE character_assets DROP COLUMN warehouse_capacity;
-         ALTER TABLE character_assets DROP COLUMN item_cooldowns;
-         ALTER TABLE character_assets DROP COLUMN revival_coins;
-         ALTER TABLE character_items DROP COLUMN sort_locked;
-         ALTER TABLE character_items DROP COLUMN trade_lock_until;
-         DROP TABLE account_warehouse_items; DROP TABLE account_warehouse; DROP TABLE solo_runs;
-         PRAGMA user_version=20;",
-    )
-    .unwrap();
     let app = App::fixture_from_config(&config).unwrap();
     assert_eq!(app.db.assets(2).unwrap(), before);
     let (mut session, _) = crate::tests::login(&app, 11, 1);

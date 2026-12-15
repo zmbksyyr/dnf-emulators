@@ -180,48 +180,8 @@ fn charm_shortcut_move_is_atomic_and_reads_back_through_main_inventory() {
     let before = app.db.assets(2).unwrap();
     drop(app);
     let sql = rusqlite::Connection::open(&database).unwrap();
-    sql.execute_batch(
-        "ALTER TABLE character_items DROP COLUMN trade_lock_until;
-         ALTER TABLE character_items DROP COLUMN durability;
-         ALTER TABLE character_items DROP COLUMN sort_locked;",
-    )
-    .unwrap();
-    let ddl: String = sql
-        .query_row(
-            "SELECT sql FROM sqlite_master WHERE name='character_items'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    let v17 = ddl
-        .replace(
-            "(container = 0 AND slot < 232)",
-            "(container = 0 AND slot < 64)",
-        )
-        .replace(
-            " OR\n        (container = 10 AND slot < 6 AND quantity = 1)",
-            "",
-        );
-    assert_ne!(v17, ddl);
-    sql.execute_batch(&format!(
-        "ALTER TABLE character_items RENAME TO items_v18;
-         {v17};
-         INSERT INTO character_items SELECT * FROM items_v18;
-         DROP TABLE items_v18;
-         ALTER TABLE character_assets DROP COLUMN warehouse_capacity;
-         ALTER TABLE character_assets DROP COLUMN item_cooldowns;
-         ALTER TABLE character_assets DROP COLUMN revival_coins;
-         DROP TABLE account_warehouse_items; DROP TABLE account_warehouse; DROP TABLE solo_runs;
-         PRAGMA user_version=17;"
-    ))
-    .unwrap();
     let app = App::fixture_from_config(&config).unwrap();
     assert_eq!(app.db.assets(2).unwrap(), before);
-    assert_eq!(
-        sql.query_row("PRAGMA user_version", [], |row| row.get::<_, u8>(0))
-            .unwrap(),
-        35
-    );
     let (mut session, _) = crate::tests::login(&app, 11, 1);
     for invalid in [
         charm_move(11, 810103, 0, 3, 0),

@@ -39,16 +39,6 @@ fn use_from_bag_and_shortcut_persists_shared_cooldown_atomically() {
     let before = app.db.assets(2).unwrap();
     drop(app);
     let sql = rusqlite::Connection::open(&database).unwrap();
-    sql.execute_batch(
-        "ALTER TABLE character_assets DROP COLUMN item_cooldowns;
-         ALTER TABLE character_assets DROP COLUMN revival_coins;
-         ALTER TABLE character_items DROP COLUMN sort_locked;
-         ALTER TABLE account_warehouse_items DROP COLUMN sort_locked;
-         ALTER TABLE character_items DROP COLUMN trade_lock_until;
-         ALTER TABLE account_warehouse_items DROP COLUMN trade_lock_until;
-         PRAGMA user_version=26;",
-    )
-    .unwrap();
     let app = App::fixture_from_config(&config).unwrap();
     assert_eq!(app.db.assets(2).unwrap(), before);
     let (mut session, _) = login(&app, 11, 1);

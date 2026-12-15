@@ -2,7 +2,9 @@
 
 mod groups;
 mod index;
+mod open;
 mod outer;
+mod pools;
 pub(crate) mod script;
 pub(crate) mod tokens;
 
@@ -10,13 +12,13 @@ use anyhow::{Context, Result, ensure};
 use encoding_rs::GB18030;
 use flate2::{Decompress, FlushDecompress, Status};
 use outer::Outer;
+use pools::WidePool;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
     fmt::Write as _,
     fs::File,
     io::{Read as _, Seek as _, SeekFrom},
-    path::Path,
     str,
     sync::Arc,
 };
@@ -38,7 +40,7 @@ pub struct Archive {
     directory: Vec<u8>,
     groups: Vec<Group>,
     ansi: Vec<u8>,
-    wide: Vec<u8>,
+    wide: WidePool,
     body_start: u64,
     entries: HashMap<String, Entry>,
     missing: HashSet<String>,
@@ -87,86 +89,6 @@ pub struct Token {
 type Symbols = HashMap<i32, Arc<str>>;
 
 impl Archive {
-    /// Opens unwrapped NKPI and the client wrapper.
-    pub fn open(path: &Path) -> Result<Self> {
-        Self::open_file(path).with_context(|| format!("读取 PVF {}", path.display()))
-    }
-
-    fn open_file(path: &Path) -> Result<Self> {
-        let mut file = File::open(path)?;
-        let length = file.metadata()?.len();
-        let mut header = [0u8; HEADER_SIZE];
-        file.read_exact(&mut header)?;
-        let outer = if header_matches(&header, length) {
-            None
-        } else {
-            let outer = Outer::load(&mut file)?;
-            outer.apply(0, &mut header)?;
-            ensure!(header_matches(&header, length), "PVF 内层 NKPI 文件头无效");
-            Some(outer)
-        };
-        crypt(&mut header, HEADER_KEY, ARCHIVE_MAGIC);
-        let directory_end = HEADER_SIZE as u64 + u64::from(word(&header, 24)) * ENTRY_SIZE as u64;
-        let strings_start = directory_end + u64::from(word(&header, 40));
-        let groups_start = strings_start + u64::from(word(&header, 44));
-        let body_start = groups_start + u64::from(word(&header, 36)) * 8;
-        let mut archive = Self {
-            file,
-            outer,
-            length,
-            directory: Vec::new(),
-            groups: Vec::new(),
-            ansi: Vec::new(),
-            wide: Vec::new(),
-            body_start,
-            entries: HashMap::new(),
-            missing: HashSet::new(),
-            path_index: index::PathIndex::default(),
-            recent: groups::Recent::default(),
-            stats: ReadStats::default(),
-            seen_scripts: Vec::new(),
-            symbols: Symbols::new(),
-            lists: HashMap::new(),
-        };
-        archive.directory = archive.read_at(HEADER_SIZE as u64, directory_end)?;
-        archive
-            .seen_scripts
-            .resize(archive.file_count().div_ceil(64), 0);
-        [archive.ansi, archive.wide] =
-            read_pools(&mut archive.read_at(strings_start, groups_start)?)?;
-
-        let mut group_bytes = archive.read_at(groups_start, body_start)?;
-        crypt(&mut group_bytes, GROUP_KEY, ARCHIVE_MAGIC);
-        let body_length = word(&header, 32);
-        let mut previous = 0;
-        for record in group_bytes.as_chunks::<8>().0 {
-            let end = word(record, 0);
-            ensure!(end > previous && end <= body_length, "PVF 数据组边界无效");
-            archive.groups.push(Group {
-                end,
-                expanded: word(record, 4),
-            });
-            previous = end;
-        }
-        ensure!(previous == body_length, "PVF 数据组未覆盖文件数据区");
-        for (index, record) in archive
-            .directory
-            .as_chunks::<ENTRY_SIZE>()
-            .0
-            .iter()
-            .enumerate()
-        {
-            let entry = Entry::parse(index, record);
-            ensure!(
-                archive.groups.get(entry.group).is_some_and(|group| {
-                    entry.offset as u64 + entry.size as u64 <= u64::from(group.expanded)
-                }),
-                "PVF 成员记录 {index} 超出所属数据组"
-            );
-        }
-        Ok(archive)
-    }
-
     pub fn file_count(&self) -> usize {
         self.directory.len() / ENTRY_SIZE
     }
@@ -186,6 +108,12 @@ impl Archive {
 
     pub fn contains(&mut self, path: &str) -> Result<bool> {
         let path = normalize(path);
+        if self.entries.contains_key(&path) {
+            return Ok(true);
+        }
+        if self.missing.contains(&path) {
+            return Ok(false);
+        }
         self.resolve(std::iter::once(path.clone()))?;
         Ok(self.entries.contains_key(&path))
     }
@@ -221,7 +149,7 @@ impl Archive {
             if !matches {
                 continue;
             }
-            let name = normalize(&self.resolve_string(word(record, 0) as i32)?);
+            let name = normalize(&self.pool_text(word(record, 0) as i32)?);
             if name.ends_with(extension) {
                 let path = format!("{directory}/{name}");
                 found
@@ -271,11 +199,13 @@ impl Archive {
         paths: impl IntoIterator<Item = &'a String>,
         visit: impl FnMut(&mut Archive, &str, Vec<Token>) -> Result<()>,
     ) -> Result<()> {
-        let requested = paths.into_iter().map(|path| normalize(path)).collect();
+        let requested = paths.into_iter().map(|path| normalized(path));
         let mut members = self.resolve_members(requested)?;
         members.sort_unstable_by(|(left_path, left), (right_path, right)| {
             (left.group, left.offset, left_path).cmp(&(right.group, right.offset, right_path))
         });
+        // 规范化后相同的路径具有相同位置，排序后相邻，只需访问一次。
+        members.dedup_by(|a, b| a.0 == b.0);
         self.visit_groups(&members, visit)
     }
 
@@ -376,17 +306,7 @@ impl Archive {
     fn pool_text(&self, reference: i32) -> Result<Cow<'_, str>> {
         let reference = usize::try_from(reference).context("PVF 字符串偏移为负值")?;
         if reference & 1 != 0 {
-            let tail = self
-                .wide
-                .get(reference - 1..)
-                .context("PVF 字符串偏移超出 UTF-16 池")?;
-            let end = tail
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .position(|unit| *unit == [0, 0])
-                .context("PVF UTF-16 字符串缺少结束符")?;
-            decode_utf16(&tail[..end * 2]).map(Cow::Owned)
+            self.wide.text(reference / 2)
         } else {
             let tail = self
                 .ansi
@@ -406,8 +326,7 @@ impl Archive {
     fn read_at(&mut self, start: u64, end: u64) -> Result<Vec<u8>> {
         ensure!(start <= end && end <= self.length, "PVF 区段越界");
         self.file.seek(SeekFrom::Start(start))?;
-        let mut bytes = vec![0; usize::try_from(end - start)?];
-        self.file.read_exact(&mut bytes)?;
+        let mut bytes = read_bytes(&mut self.file, end - start)?;
         if let Some(outer) = &self.outer {
             outer.apply(start, &mut bytes)?;
         }
@@ -423,9 +342,10 @@ impl Archive {
 
     fn find(&mut self, path: &str) -> Result<(String, Entry)> {
         let path = normalize(path);
-        if !self.entries.contains_key(&path) {
-            self.resolve(std::iter::once(path.clone()))?;
+        if let Some(&entry) = self.entries.get(&path) {
+            return Ok((path, entry));
         }
+        self.resolve(std::iter::once(path.clone()))?;
         let entry = self.lookup(&path)?;
         Ok((path, entry))
     }
@@ -502,6 +422,12 @@ impl Entry {
     }
 }
 
+fn read_bytes(file: &mut File, len: u64) -> Result<Vec<u8>> {
+    let mut buf = vec![0; usize::try_from(len)?];
+    file.read_exact(&mut buf)?;
+    Ok(buf)
+}
+
 fn header_matches(raw: &[u8; HEADER_SIZE], len: u64) -> bool {
     let mut header = *raw;
     crypt(&mut header, HEADER_KEY, ARCHIVE_MAGIC);
@@ -534,31 +460,6 @@ fn crypt(data: &mut [u8], key: [u8; 4], magic: u32) {
     }
 }
 
-fn read_pools(names: &mut [u8]) -> Result<[Vec<u8>; 2]> {
-    let mut remaining = names.get_mut(8..).context("PVF 字符串池头部不完整")?;
-    let mut pools = [Vec::new(), Vec::new()];
-    for ((pool, mask), key) in pools
-        .iter_mut()
-        .zip([0xe7adf7ea, 0xb8dea7ac])
-        .zip([*b"stAs", *b"stWs"])
-    {
-        ensure!(remaining.len() >= 8, "PVF 字符串池描述不完整");
-        let size = word(remaining, 0) ^ mask;
-        let expanded = word(remaining, 4) ^ size;
-        let (compressed, rest) = remaining[8..]
-            .split_at_mut_checked(size as usize)
-            .context("PVF 字符串池超出区段")?;
-        crypt(compressed, key, STRING_MAGIC);
-        *pool = inflate(compressed, expanded)?;
-        remaining = rest;
-    }
-    ensure!(
-        remaining.is_empty() && pools[1].len().is_multiple_of(2),
-        "PVF 字符串池区段边界无效"
-    );
-    Ok(pools)
-}
-
 fn inflate(compressed: &[u8], expected: u32) -> Result<Vec<u8>> {
     // One extra byte detects an overlong stream, including a nonempty "empty" group.
     // Grow implausibly large declarations in chunks instead of trusting the header.
@@ -568,18 +469,25 @@ fn inflate(compressed: &[u8], expected: u32) -> Result<Vec<u8>> {
         .saturating_mul(8)
         .clamp(64 * 1024, 512 * 1024 * 1024);
     let mut output = Vec::new();
+    inflate_stream(compressed, expected, |inflater, input| {
+        if output.len() == output.capacity() {
+            output.try_reserve_exact((limit - output.len()).min(chunk))?;
+        }
+        Ok(inflater.decompress_vec(input, &mut output, FlushDecompress::None)?)
+    })?;
+    Ok(output)
+}
+
+fn inflate_stream(
+    compressed: &[u8],
+    expected: u32,
+    mut step: impl FnMut(&mut Decompress, &[u8]) -> Result<Status>,
+) -> Result<()> {
     let mut inflater = Decompress::new(true);
     loop {
         let previous_in = inflater.total_in();
         let previous_out = inflater.total_out();
-        if output.len() == output.capacity() {
-            output.try_reserve_exact((limit - output.len()).min(chunk))?;
-        }
-        let status = inflater.decompress_vec(
-            &compressed[previous_in as usize..],
-            &mut output,
-            FlushDecompress::None,
-        )?;
+        let status = step(&mut inflater, &compressed[previous_in as usize..])?;
         ensure!(
             inflater.total_out() <= u64::from(expected),
             "PVF zlib 解压结果超出区段长度"
@@ -590,7 +498,7 @@ fn inflate(compressed: &[u8], expected: u32) -> Result<Vec<u8>> {
                     && inflater.total_out() == u64::from(expected),
                 "PVF zlib 区段长度不符"
             );
-            return Ok(output);
+            return Ok(());
         }
         ensure!(
             inflater.total_in() != previous_in || inflater.total_out() != previous_out,
@@ -608,10 +516,23 @@ fn decode_utf16(bytes: &[u8]) -> Result<String> {
 }
 
 fn normalize(path: &str) -> String {
-    if path.contains('\\') {
-        path.replace('\\', "/").trim_matches('/').to_lowercase()
+    normalized(path).into_owned()
+}
+
+fn normalized(path: &str) -> Cow<'_, str> {
+    let path = path.trim_matches(['/', '\\']);
+    if !path.contains('\\') {
+        if path.is_ascii() && !path.bytes().any(|b| b.is_ascii_uppercase()) {
+            return Cow::Borrowed(path);
+        }
+        return Cow::Owned(path.to_lowercase());
+    }
+    let mut result = path.replace('\\', "/");
+    if result.is_ascii() {
+        result.make_ascii_lowercase();
+        Cow::Owned(result)
     } else {
-        path.trim_matches('/').to_lowercase()
+        Cow::Owned(result.to_lowercase())
     }
 }
 
@@ -645,7 +566,11 @@ mod tests {
         assert_eq!(list.len(), 1);
         let mut read = Vec::new();
         archive.visit_tokens(
-            &["/SKILL/test.skl".to_owned(), "list/test.lst".to_owned()],
+            &[
+                "/SKILL/test.skl".to_owned(),
+                "list/test.lst".to_owned(),
+                r"skill\test.skl".to_owned(),
+            ],
             |path, tokens| {
                 read.push((path.to_owned(), tokens.len()));
                 Ok(())
@@ -773,7 +698,7 @@ mod tests {
         Ok(archive)
     }
 
-    fn encode(bytes: &[u8]) -> Result<Vec<u8>> {
+    pub(super) fn encode(bytes: &[u8]) -> Result<Vec<u8>> {
         let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
         encoder.write_all(bytes)?;
         Ok(encoder.finish()?)

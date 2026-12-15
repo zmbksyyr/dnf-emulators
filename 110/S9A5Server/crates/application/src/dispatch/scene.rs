@@ -32,10 +32,21 @@ impl App {
             guide_complete = true;
         }
         let mut next = s.clone();
-        self.prepare_island(&mut next, op)?;
+        let entry = if op == 666
+            && s.scene == Scene::Selection
+            && let Some(id) = s.selected
+        {
+            let entry = self.town_entry(id)?;
+            next.role = Some(entry.role.clone());
+            Some(entry)
+        } else {
+            None
+        };
+        self.prepare_island(&mut next, op, entry.as_ref())?;
         let mut solo = self.prepare_solo(s, &mut next, op, b, now, guide_complete)?;
         let mut packets = match solo.packets.take() {
             Some(packets) => packets,
+            None if op == 1 && next.account.is_none() => self.login(&mut next, b, now)?,
             None => next.character_and_town_request(
                 op,
                 b,
@@ -62,14 +73,21 @@ impl App {
             };
             packets.extend(next.finish_tutorial(destination, &self.resources.catalog)?);
         }
-        self.project_character_transition(s, &mut next, op, now, &mut packets)?;
+        self.project_character_transition(s, &mut next, op, now, entry.as_ref(), &mut packets)?;
         self.commit_island(s, &mut next, op, now, &mut packets)?;
         let permissions = if next.channel == 11
             && next.scene == Scene::Town
             && (s.scene != Scene::Town || s.town_region() != next.town_region())
             && !self.resources.solo_dungeons.is_empty()
         {
-            Some(self.solo_permissions(&next)?)
+            Some(match &entry {
+                Some(entry) => self.solo_permissions_with_quests(
+                    &next,
+                    &entry.quests.completed,
+                    &entry.quests.active,
+                )?,
+                None => self.solo_permissions(&next)?,
+            })
         } else {
             None
         };
@@ -109,10 +127,8 @@ impl Session {
         t: &Templates,
         now: u64,
     ) -> Result<Vec<Packet>> {
-        match op {
-            1554 => return Ok(vec![a(op, [1, 0, 0])]),
-            1 if self.account.is_none() => return self.login(b, t, now),
-            _ => {}
+        if op == 1554 {
+            return Ok(vec![a(op, [1, 0, 0])]);
         }
         if self.account.is_none() {
             return Ok(vec![]);

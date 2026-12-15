@@ -1,6 +1,7 @@
 use super::{Archive, ENTRY_SIZE, Entry, normalize, word};
 use anyhow::{Result, ensure};
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     io::{Read, Write},
 };
@@ -195,30 +196,36 @@ impl Archive {
         Ok(())
     }
 
-    pub(super) fn resolve_members(
+    pub(super) fn resolve_members<'a>(
         &mut self,
-        requested: HashSet<String>,
-    ) -> Result<Vec<(String, Entry)>> {
+        requested: impl Iterator<Item = Cow<'a, str>>,
+    ) -> Result<Vec<(Cow<'a, str>, Entry)>> {
         self.prepare_index();
-        // Large, one-pass batches own their names until the visit ends. Keep the
-        // per-archive map for explicit indexing and small, frequently revisited sets.
-        let stream = requested.len() > 64 && matches!(self.path_index, PathIndex::Sorted(_));
-        if !stream {
-            self.resolve(requested.iter().cloned())?;
+        // 批量访问借用调用方的路径。仅小批量或扫描回退时建立常驻查询表。
+        let count = requested.size_hint().0;
+        if count <= 64 || !matches!(self.path_index, PathIndex::Sorted(_)) {
+            let paths: Vec<_> = requested.collect();
+            self.resolve(paths.iter().map(|p| p.to_string()))?;
+            return paths
+                .into_iter()
+                .map(|path| {
+                    let entry = self.lookup(&path)?;
+                    Ok((path, entry))
+                })
+                .collect();
         }
-        let mut members = Vec::with_capacity(requested.len());
+        let mut members = Vec::with_capacity(count);
         for path in requested {
             if let PathIndex::Sorted(keys) = &self.path_index
-                && stream
-                && !self.entries.contains_key(&path)
-                && !self.missing.contains(&path)
+                && !self.entries.contains_key(path.as_ref())
+                && !self.missing.contains(path.as_ref())
             {
                 self.stats.index_lookups += 1;
                 if let Some(entry) = self.indexed_entry(keys, &path)? {
                     members.push((path, entry));
                     continue;
                 }
-                self.missing.insert(path.clone());
+                self.missing.insert(path.to_string());
             }
             let entry = self.lookup(&path)?;
             members.push((path, entry));
@@ -365,7 +372,12 @@ fn indexed_paths_check_collisions_priority_and_invalid_names() -> Result<()> {
         archive.directory.extend_from_within(4..ENTRY_SIZE);
         batch.insert(format!("skill/{name}"));
     }
-    assert_eq!(archive.resolve_members(batch)?.len(), 65);
+    assert_eq!(
+        archive
+            .resolve_members(batch.into_iter().map(Cow::Owned))?
+            .len(),
+        65
+    );
     assert!(archive.entries.is_empty());
     assert_eq!(archive.take_stats().index_builds, 1);
     let prefix = key("list", "test.lst");
