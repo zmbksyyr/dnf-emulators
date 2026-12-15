@@ -788,9 +788,10 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         var body=await ReadJsonAsync(context,token);
         if(body is null)return Error("请求正文无效。");
         string? action=Text(body.Value,"action");
+        bool giveUp=action=="give-up";
         string? prefix=action switch {"accept"=>"//quest","complete"=>"//questclear2",_=>null};
-        if(prefix is null)
-            return Error("当前 GM 网页只支持接受任务和无奖励完成，其它任务操作未实现。",501,true);
+        if(prefix is null&&!giveUp)
+            return Error("当前 GM 网页支持接受任务、无奖励完成和放弃任务，其它任务操作未实现。",501,true);
         if(!TryGet(body.Value,"questIds",out var ids)||ids.ValueKind!=JsonValueKind.Array)
             return Error("请选择任务。");
         var questIds=new List<ushort>();
@@ -808,10 +809,19 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         string? firstError=null;
         foreach(ushort questId in questIds.Distinct())
         {
-            var reply=await operators.RunGmCommandAsync(row.Account,(ushort)id,$"{prefix} {questId}",
-                QuestOperation(request,questId),token);
-            if(reply.Status is "QuestAccepted" or "QuestCleared" or "Replay" or "Unchanged")success++;
-            else firstError??=reply.Reason??reply.Status;
+            if(giveUp)
+            {
+                var reply=await operators.AbandonQuestAsync(row.Account,(ushort)id,questId,token);
+                if(reply.Status=="QuestAbandoned")success++;
+                else firstError??=reply.Reason??reply.Status;
+            }
+            else
+            {
+                var reply=await operators.RunGmCommandAsync(row.Account,(ushort)id,$"{prefix} {questId}",
+                    QuestOperation(request,questId),token);
+                if(reply.Status is "QuestAccepted" or "QuestCleared" or "Replay" or "Unchanged")success++;
+                else firstError??=reply.Reason??reply.Status;
+            }
         }
         if(success==0)return Error(firstError??"任务修改失败。",409);
         string message=$"已处理 {success}/{questIds.Count} 个任务。";

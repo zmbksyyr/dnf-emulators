@@ -54,6 +54,25 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
         var outcome=effect.Outcome as LocalGmOutcome??throw new InvalidDataException("Unexpected GM owner result");
         return new(outcome.Result.ToString(),operationId,outcome.Reason);
     }
+    public async Task<LocalGmOperatorReply> AbandonQuestAsync(string account,ushort character,ushort questId,
+        CancellationToken token)
+    {
+        if(!policy.CanUse(account))return new("Forbidden",Guid.Empty,"Account is not authorized for GM quest changes");
+        var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
+            &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current&&LocalEntryRules.Owns(current,session.Id)
+            &&current.Account==account&&current.Selected?.Id==character).ToArray();
+        if(candidates.Length!=1)
+            return new("Rejected",Guid.Empty,"Exactly one selected online owner is required for the target");
+        var effect=await candidates[0].SubmitAsync(new LocalQuestAbandonCommand(questId),token);
+        if(effect.Outcome is not LocalGameplayOutcome outcome)
+            return new("Rejected",Guid.Empty,"Unexpected quest abandon result");
+        if(outcome.Result==LocalGameplayStatus.Abandoned)return new("QuestAbandoned",Guid.Empty);
+        if(outcome.Result==LocalGameplayStatus.Rejected&&outcome.Account.Selected is { } selected
+            &&!selected.Gameplay.Quests.Active.ContainsKey(questId)
+            &&!selected.Gameplay.Quests.Cleared.ContainsKey(questId))
+            return new("QuestAbandoned",Guid.Empty);
+        return new(outcome.Result.ToString(),Guid.Empty,outcome.Reason);
+    }
     public Task<LocalGmProgressionReply> GrantLevelAsync(string account,ushort character,byte level,Guid operationId,string reason,
         CancellationToken token)
         =>RunProgressionAsync(account,character,operationId,
