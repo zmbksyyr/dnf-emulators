@@ -186,3 +186,10 @@
   - op1755 24B = `021683390900000000001B803A09000000000000000000`，疑似契约/账号服务期限通知，待命名。
 - 契约购买不写背包物品，只写账号 premium；霸王契约 105770（type22，2M金币）与达人契约 105771（type27，4M金币）走同一 op64。
 - 样本：`devtools-x/work/successful-protocols-storage-premium-20261215.json`，并入主样本 `19_storage_withdraw`、`64_premium_skillmaster`。
+
+## 16. 背包整理 op20（2026-12-15 09:20~09:25）
+
+- relay 直接发 op20 SORT_ITEM：10B `06000000100018012000`（U32 长度 6 + protobuf field2=0 list0、field3=1 装备分类、field4=0 排序参数）。
+- ACK20：生产服回 9B `010400000008001000`（success + U32 4 + `0800 1000`），与 S9A1 `LocalInventorySortPackets.Accepted(0)` 一致；relay 线上补零到 16B。短窗口内未观察到 N13 背包推送。
+- 结论：op20 已拿到成功样本，解决此前 clean-05 里真实客户端点击整理按钮没抓到 op20 的问题（服务端直接接受该请求）。
+- 样本：`devtools-x/work/successful-protocols-sort20-20261215.json`，并入主样本 `20`；总账 `inventorysort` 行改为已有成功样本。
