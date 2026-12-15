@@ -73,6 +73,38 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
             return new("QuestAbandoned",Guid.Empty);
         return new(outcome.Result.ToString(),Guid.Empty,outcome.Reason);
     }
+    public async Task<LocalGmOperatorReply> ResetSkillsAsync(string account,ushort character,CancellationToken token)
+    {
+        if(!policy.CanUse(account))return new("Forbidden",Guid.Empty,"Account is not authorized for GM skill changes");
+        var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
+            &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current&&LocalEntryRules.Owns(current,session.Id)
+            &&current.Account==account&&current.Selected?.Id==character).ToArray();
+        if(candidates.Length!=1)
+            return new("Rejected",Guid.Empty,"Exactly one selected online owner is required for the target");
+        bool any=false;
+        string? firstError=null;
+        foreach(byte tree in new byte[]{0,1})
+        {
+            var effect=await candidates[0].SubmitAsync(new LocalSkillResetCommand(tree,0),token);
+            if(effect.Outcome is not LocalGameplayOutcome outcome)
+            {
+                firstError??="Unexpected skill reset result";
+                continue;
+            }
+            if(outcome.Result is LocalGameplayStatus.SkillsReset or LocalGameplayStatus.Unchanged)
+            {
+                any=true;
+                continue;
+            }
+            // A character with selected ordinary styles has one active page;
+            // the inactive page's reset request is ignored because that page is preserved.
+            if(outcome.Result==LocalGameplayStatus.Rejected
+                &&outcome.Reason?.Contains("inactive ordinary style",StringComparison.OrdinalIgnoreCase)==true)
+                continue;
+            firstError??=outcome.Reason??outcome.Result.ToString();
+        }
+        return any?new("SkillsReset",Guid.Empty):new("Rejected",Guid.Empty,firstError??"Skill reset failed");
+    }
     public Task<LocalGmProgressionReply> GrantLevelAsync(string account,ushort character,byte level,Guid operationId,string reason,
         CancellationToken token)
         =>RunProgressionAsync(account,character,operationId,

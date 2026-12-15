@@ -145,6 +145,7 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         web.MapPost("/api/characters/{id:long}/set-sp",(long id,HttpContext context,CancellationToken token)=>AdjustSp(id,context,token));
         web.MapPost("/api/characters/{id:long}/set-tp",(long id,HttpContext context,CancellationToken token)=>AdjustTp(id,context,token));
         web.MapPost("/api/characters/{id:long}/reset-fatigue",(long id,HttpContext context,CancellationToken token)=>ResetFatigue(id,context,token));
+        web.MapPost("/api/characters/{id:long}/reset-skills",(long id,HttpContext context,CancellationToken token)=>ResetSkills(id,context,token));
         web.MapGet("/api/characters/{id:long}/cargo",(long id)=>NotFound());
         web.MapGet("/api/characters/{id:long}/premiums",(long id)=>NotFound());
         web.MapGet("/api/characters/{id:long}/creatures",(long id)=>NotFound());
@@ -828,6 +829,26 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         {
             log.LogWarning(error,"GmWebFatigueResetFailed {Character}",id);
             return Error("疲劳重置失败："+error.Message,503);
+        }
+    }
+
+    private async Task<IResult> ResetSkills(long id,HttpContext context,CancellationToken token)
+    {
+        var body=await ReadJsonAsync(context,token);
+        if(body is null)return Error("请求正文无效。");
+        var row=ReadCharacter(id);
+        if(row is null)return Error("角色不存在，请刷新角色列表。",404);
+        try
+        {
+            var reply=await operators.ResetSkillsAsync(row.Account,(ushort)id,token);
+            if(reply.Status=="SkillsReset")
+                return JsonResult(new {message="当前启用技能页已重置，返还对应 SP/TP；另一技能页保留。"});
+            return Error(reply.Reason??"技能重置失败。",reply.Status=="Forbidden"?403:409);
+        }
+        catch(Exception error) when(error is InvalidDataException or IOException or OverflowException or InvalidOperationException)
+        {
+            log.LogWarning(error,"GmWebSkillResetFailed {Character}",id);
+            return Error("技能重置失败："+error.Message,503);
         }
     }
 
