@@ -179,9 +179,20 @@ internal sealed class LoginForm : Form
 
     LoginSettings LoadSettings()
     {
-        try { if (File.Exists(_settingsPath)) return JsonSerializer.Deserialize<LoginSettings>(File.ReadAllText(_settingsPath)) ?? new(); }
+        LoginSettings s = new();
+        try { if (File.Exists(_settingsPath)) s = JsonSerializer.Deserialize<LoginSettings>(File.ReadAllText(_settingsPath)) ?? new(); }
         catch { }
-        return new();
+        // 登录器放在客户端目录（或其子目录）里时，直接用那个客户端，不用手填。
+        if (FindClientNearLauncher() is { } near) s.ClientDir = near;
+        return s;
+    }
+
+    static string? FindClientNearLauncher()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        for (int i = 0; i < 2 && dir != null; i++, dir = dir.Parent)
+            if (File.Exists(Path.Combine(dir.FullName, "DNF.exe"))) return dir.FullName;
+        return null;
     }
     void Save()
     {
