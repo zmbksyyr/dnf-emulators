@@ -19,6 +19,7 @@ internal static class NativePaddedRequestTests
         yield return("Native padded op80 upgrade keeps 28 bytes including zero trailing slots",EquipmentUpgrade80);
         yield return("Native padded crafting op430 272 205 1734 pick decoded bodies",EquipmentCraftOthers);
         yield return("Native probes keep op19 32-to-28 op23 16-to-8 and op160 8-to-6 selection",ExistingProbes);
+        yield return("Native padded op29 483 31 32 34 pick the captured skill and quest application bodies",SkillAndQuestBodies);
         yield return("Native 0/36 push projects current fatigue and keeps the static template for full or absent account",FatigueProjection036);
     }
 
@@ -264,6 +265,61 @@ internal static class NativePaddedRequestTests
             return Task.CompletedTask;
         }
         finally { NativeGameCodec.Enabled=wasEnabled; }
+    }
+
+    private static Task SkillAndQuestBodies()
+    {
+        _=LocalSkillsModule.Routes([],null).ToList();
+        _=new LocalQuestsModule(null!,null!).Routes([]).ToList();
+
+        // op29 auto skill allocation captured from the real 37.9.13 client: 35 rows (143 bytes
+        // including mode) + a 4-byte suffix + 5 zero pad bytes = 152-byte wire body.
+        var trainingWire=Hex("0023BA00000A1300000A0A0000012800000A4C000013180000241700000AF90000010800002B1F000001160100016700001F5100001C4F000021190000090D00001D4000002B4100002D2200000A110000010B0000012E0000093A00002E10000030050000311400002B4D00002B01000005A6000005A8000005A70000058F000001A1000003180100059E00000301CD6310350000000000");
+        var training=trainingWire[..147];
+        Accepts(29,training);
+        Rejects(29,training[..146]);
+        Rejects(29,training.Concat(new byte[]{1}).ToArray());
+        Check.Equal(147,FirstCandidateBodyLength(29,trainingWire));
+        var trained=Selected(29,trainingWire,training);
+        var trainingRequest=LocalSkillsPackets.ReadTraining(trained.Body);
+        Check.Equal((byte)0,trainingRequest.Tree);
+        Check.Equal((byte)1,trainingRequest.Mode);
+        Check.Equal(35,trainingRequest.Entries.Length);
+        Check.Bytes(Hex("CD631035"),trainingRequest.Suffix);
+
+        // op483 reset/initialize: two captured 8-byte zero-padded bodies, both selected as 2 bytes.
+        // The all-zero body trims to a 1-byte first candidate; the probe rejects it and keeps 2.
+        var resetWire=Hex("0000000000000000");
+        Check.Equal(1,FirstCandidateBodyLength(483,resetWire));
+        Rejects(483,Hex("00"));
+        var reset=LocalSkillsPackets.ReadReset(Selected(483,resetWire,Hex("0000")).Body);
+        Check.Equal(((byte)0,(byte)0),(reset.Tree,reset.Action));
+        var autoWire=Hex("0001000000000000");
+        Check.Equal(2,FirstCandidateBodyLength(483,autoWire));
+        var automatic=LocalSkillsPackets.ReadReset(Selected(483,autoWire,Hex("0001")).Body);
+        Check.Equal(((byte)0,(byte)1),(automatic.Tree,automatic.Action));
+
+        // op31 accept and op32 abandon echo the opcode then the quest id; both are 4-byte
+        // application bodies padded to 16 bytes.
+        var acceptWire=Hex("1F007830000000000000000000000000");
+        Check.Equal(4,FirstCandidateBodyLength(31,acceptWire));
+        var accepted=LocalQuestsPackets.ReadId(Selected(31,acceptWire,Hex("1F007830")).Body,31);
+        Check.Equal((ushort)0x3078,accepted);
+        // The low byte of quest 0x003E is nonzero, so the first candidate is 3 bytes and
+        // the probe has to keep the 4-byte opcode+id body.
+        var abandonWire=Hex("20003E00000000000000000000000000");
+        Check.Equal(3,FirstCandidateBodyLength(32,abandonWire));
+        Rejects(32,Hex("20003E"));
+        var abandoned=LocalQuestsPackets.ReadId(Selected(32,abandonWire,Hex("20003E00")).Body,32);
+        Check.Equal((ushort)0x003E,abandoned);
+
+        // op34 completion: 10-byte application body padded to 16 bytes.
+        var completeWire=Hex("2200550CFFFF0100FFFF000000000000");
+        Check.Equal(10,FirstCandidateBodyLength(34,completeWire));
+        var completed=Selected(34,completeWire,Hex("2200550CFFFF0100FFFF"));
+        var completion=LocalQuestsPackets.ReadComplete(completed.Body);
+        Check.Equal((ushort)0x0C55,completion.Id);
+        return Task.CompletedTask;
     }
 
     private static Task FatigueProjection036()
