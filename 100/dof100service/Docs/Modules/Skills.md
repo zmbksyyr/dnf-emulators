@@ -113,7 +113,7 @@ Native100职业9的初始技能33（`skill/DemonicSwordman/EquipLightSword.skl`�
 | C2S29 | `3+4*n`或再加4字节未知尾；tree/count、ID/退还标志/等级增量、mode逐项校验；成功ACK含实际SP/TP及改变行，失败为0+U16错误码 |
 | C2S483 | 正文恰好2字节：tree:U8、action:U8；成功ACK为`01 tree automatic:U8`，失败为`00 error:U16`；当前已初始化角色无论成功或业务失败均先发送NOTI19，再发送ACK483 |
 | C2S28 | 完整12字节：context/source/destination各U8、contextIndex:I32、mode:U8、检查尾:U32；普通本人为index=-1/mode0；成功ACK为`01 context source destination`，失败为`00 error:U16`；保留检查尾，不以其授予其他业务权限 |
-| NOTI19 | U32 正文长度（不含传输填充）+ protobuf，完整等级、位置、SP/TP。原生 37.9.13 正文顶层只写两条 field2，旧兼容方言保留 `field1=19`；显示树索引不是存档选择器 |
+| NOTI19 | 长度前缀protobuf，完整等级、位置、SP/TP；当前频道对应的集合镜像到两个原生显示树，显示树索引不是存档选择器 |
 | Actor Mode1 | 普通频道从实际Gameplay、决斗频道从DuelSkills构造投影，再由 `LocalSpecialAssetsModule.Decorate` 填已学集合，完整ID/等级镜像到两树；快捷位另由NOTI19提供，普通/特殊穿戴或回城重建保留该集合 |
 
 城镇初始化后投影技能；任务完成升级后重发技能与actor，随后由资产模块投影完整库存、穿戴、仓库和钱包。回城恢复在真实城镇位置确认后构造完整actor/资产/技能包组，沿用原生拆场顺序。这里的发送和静态消费者核对不能证明实际技能窗口、快捷栏或施放已被客户端正确使用。

@@ -5,6 +5,7 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
+/// <summary>解析战令定义及其点券商品。</summary>
 public static class LocalBattlePassCatalog
 {
     public static LocalBattlePassDefinition Parse(string text,string hash)

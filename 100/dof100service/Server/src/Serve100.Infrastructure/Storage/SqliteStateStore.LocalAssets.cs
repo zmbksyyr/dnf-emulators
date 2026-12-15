@@ -39,8 +39,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             command.CommandText="""
                 SELECT instance_id,template_id,quality_seed,durability,maximum_durability,minimum_level,usable_jobs,resource_hash,
                     location,slot,raw119,attributes_json,detail,weapon_qualification_json FROM local_weapon_assets
-                WHERE account='local' AND (character_id=$id OR location=12) ORDER BY location,slot;
+                WHERE account=$account AND (character_id=$id OR location=12) ORDER BY location,slot;
                 """;
+            BindAccount(command);
             command.Parameters.AddWithValue("$id",account.Selected!.Id);
             using var reader=await command.ExecuteReaderAsync(token);
             while(await reader.ReadAsync(token))
@@ -61,11 +62,12 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         {
             command.Transaction=transaction;command.CommandText="""
                 SELECT instance_id,template_json,count,location,slot,attributes_json,raw119,detail FROM local_item_assets
-                WHERE account='local' AND (character_id=$id OR location IN (12,44,45))
+                WHERE account=$account AND (character_id=$id OR location IN (12,44,45))
                 UNION ALL
                 SELECT instance_id,template_json,count,0,slot,attributes_json,raw119,detail FROM local_shared_material_assets
-                WHERE account='local' ORDER BY location,slot;
+                WHERE account=$account ORDER BY location,slot;
                 """;
+            BindAccount(command);
             command.Parameters.AddWithValue("$id",account.Selected!.Id);using var reader=await command.ExecuteReaderAsync(token);
             while(await reader.ReadAsync(token))items.Add(new(Guid.ParseExact(reader.GetString(0),"N"),
                 JsonSerializer.Deserialize<LocalItemTemplate>(reader.GetString(1))??throw new InvalidDataException("Saved item template is absent"),
@@ -77,12 +79,14 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         var cashPurchases=ImmutableDictionary.CreateBuilder<uint,LocalCashPurchaseCount>();
         using(var history=db.CreateCommand())
         {
-            history.Transaction=transaction;history.CommandText="SELECT restriction_id,period_start,count FROM local_cash_purchases WHERE account='local' ORDER BY period_start";
+            history.Transaction=transaction;history.CommandText="SELECT restriction_id,period_start,count FROM local_cash_purchases WHERE account=$account ORDER BY period_start";
+            BindAccount(history);
             using var historyReader=await history.ExecuteReaderAsync(token);
             while(await historyReader.ReadAsync(token))cashPurchases[checked((uint)historyReader.GetInt64(0))]=new(historyReader.GetInt64(1),checked((uint)historyReader.GetInt64(2)));
         }
         using var wallet=db.CreateCommand();wallet.Transaction=transaction;
-        wallet.CommandText="SELECT gold,coin,personal_capacity_100,(SELECT cargo_capacity FROM local_entry_accounts WHERE account='local'),bag_expansion,(SELECT oculus_guide_bindings_json FROM local_entry_accounts WHERE account='local'),(SELECT treasure_gauge FROM local_entry_accounts WHERE account='local'),(SELECT unique_avatar_gauge FROM local_entry_accounts WHERE account='local') FROM local_entry_characters WHERE id=$id";
+        wallet.CommandText="SELECT gold,coin,personal_capacity_100,(SELECT cargo_capacity FROM local_entry_accounts WHERE account=$account),bag_expansion,(SELECT oculus_guide_bindings_json FROM local_entry_accounts WHERE account=$account),(SELECT treasure_gauge FROM local_entry_accounts WHERE account=$account),(SELECT unique_avatar_gauge FROM local_entry_accounts WHERE account=$account) FROM local_entry_characters WHERE id=$id";
+        BindAccount(wallet);
         wallet.Parameters.AddWithValue("$id",selected.Id);using var values=await wallet.ExecuteReaderAsync(token);
         if(!await values.ReadAsync(token))throw new LocalEntryLeaseException();
         var receipts=ReadReceiptJson(db,transaction,selected.Id,token);
@@ -450,10 +454,11 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
                 update.Transaction=transaction;update.CommandText=$"""
                     UPDATE local_entry_characters SET revision=$nextRevision,level=$level,stats_json=$stats,gameplay_json=$gameplay,
                         gold=$gold,coin=$coin,personal_capacity_100=$capacity,state=$state,bag_expansion=$bagExpansion{positionColumns}
-                    WHERE id=$id AND account='local' AND revision=$revision
-                    AND EXISTS(SELECT 1 FROM local_entry_accounts WHERE account='local' AND owner=$owner AND epoch=$epoch
+                    WHERE id=$id AND account=$account AND revision=$revision
+                    AND EXISTS(SELECT 1 FROM local_entry_accounts WHERE account=$account AND owner=$owner AND epoch=$epoch
                         AND phase=$phase AND selected_id=$id AND asset_revision=$assetRevision AND cera=$oldCera);
                     """;
+                BindAccount(update);
                 update.Parameters.AddWithValue("$id",character.Id);update.Parameters.AddWithValue("$revision",before.Revision);
                 update.Parameters.AddWithValue("$nextRevision",revision);update.Parameters.AddWithValue("$level",character.Level);
                 update.Parameters.AddWithValue("$state",character.State);
@@ -483,8 +488,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             {
                 using var wallet=db.CreateCommand();wallet.Transaction=transaction;wallet.CommandText="""
                     UPDATE local_entry_accounts SET cera=$cera,cargo_gold=$cargoGold,asset_revision=$next,cargo_capacity=$capacity,treasure_gauge=$gauge,unique_avatar_gauge=$uniqueGauge,oculus_guide_bindings_json=$oculusBindings
-                    WHERE account='local' AND owner=$owner AND epoch=$epoch AND asset_revision=$old AND cera=$before AND cargo_gold=$oldCargoGold AND treasure_gauge=$oldGauge;
+                    WHERE account=$account AND owner=$owner AND epoch=$epoch AND asset_revision=$old AND cera=$before AND cargo_gold=$oldCargoGold AND treasure_gauge=$oldGauge;
                     """;
+                BindAccount(wallet);
                 wallet.Parameters.AddWithValue("$uniqueGauge",materialized.UniqueAvatarGauge);
                 wallet.Parameters.AddWithValue("$cargoGold",materialized.AccountCargoGold);wallet.Parameters.AddWithValue("$oldCargoGold",before.AccountCargoGold);
                 wallet.Parameters.AddWithValue("$cera",materialized.Cera);wallet.Parameters.AddWithValue("$next",materialized.AccountRevision);
@@ -497,7 +503,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             foreach(var purchase in materialized.CashPurchases.Where(p=>before.CashPurchases.GetValueOrDefault(p.Key)!=p.Value))
             {
                 using var history=db.CreateCommand();history.Transaction=transaction;
-                history.CommandText="INSERT INTO local_cash_purchases(account,restriction_id,period_start,count) VALUES('local',$id,$period,$count) ON CONFLICT(account,restriction_id,period_start) DO UPDATE SET count=excluded.count";
+                history.CommandText="INSERT INTO local_cash_purchases(account,restriction_id,period_start,count) VALUES($account,$id,$period,$count) ON CONFLICT(account,restriction_id,period_start) DO UPDATE SET count=excluded.count";
+                BindAccount(history);
                 history.Parameters.AddWithValue("$id",(long)purchase.Key);history.Parameters.AddWithValue("$period",purchase.Value.PeriodStart);history.Parameters.AddWithValue("$count",(long)purchase.Value.Count);
                 await history.ExecuteNonQueryAsync(token);
             }

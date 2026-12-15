@@ -5,6 +5,7 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
+/// <summary>直升 100 级胶囊的资源定义解析。</summary>
 public static class LocalLevel100CapsuleResources
 {
     public static LocalLevel100CapsuleDefinition Parse(LocalItemTemplate template,string definition)

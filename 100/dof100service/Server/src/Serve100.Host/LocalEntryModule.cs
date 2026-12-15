@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Serve100.Game;
@@ -8,14 +8,23 @@ namespace Serve100.Host;
 
 /// <summary>Wire adaptation only. All account/character state is published by the existing session owner.</summary>
 public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScript, Func<int> gamePort,
-    LocalChannelCatalog? channels=null,Func<int,int>? channelPort=null) : IConnectionLifecycle, IDisposable
+    LocalChannelCatalog? channels=null,Func<int,int>? channelPort=null,RemoteAccounts? remoteAccounts=null,
+    LocalPartyWorld? world=null,ServerOptions? serverOptions=null,LocalPartyOptions? partyOptions=null) : IConnectionLifecycle, IDisposable
 {
     private readonly SemaphoreSlim _admission=new(1,1);
     private readonly byte[] _channelScript=channelScript;
     private readonly Func<int> _gamePort=gamePort;
     private readonly LocalChannelCatalog? _channels=channels;
     private readonly Func<int,int> _channelPort=channelPort ?? (id=>id==19?gamePort():throw new InvalidOperationException("Channel endpoint is unavailable"));
-    private GameSession? _active;
+    // 每个账号同时只允许一个在线会话；单机只有 local 一个键。
+    private readonly Dictionary<string,GameSession> _active=new(StringComparer.Ordinal);
+    // 外网多账号：连接时还不知道账号，等 1/1 带上登录令牌再准入。
+    private readonly RemoteAccounts? _remoteAccounts=remoteAccounts;
+    private readonly LocalPartyWorld? _world=world;
+    private readonly ServerOptions? _serverOptions=serverOptions;
+    private readonly LocalPartyOptions? _partyOptions=partyOptions;
+    private readonly Dictionary<GameSession,uint> _routingKeys=new();
+    private readonly Dictionary<GameSession,(LocalChannelKind Kind,byte Type)> _pendingAdmission=new();
     public void Dispose()=>_admission.Dispose();
     public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
@@ -25,7 +34,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler(this));
         // 原生 codec（未打补丁的客户端）：1554 密钥确认 + 1/1 登录请求，见 Serve100.Protocol.Native.NativeGameCodec。
         if(Serve100.Protocol.Native.NativeGameCodec.Enabled)
-            foreach(ushort op in new ushort[]{NativeHandshakeOpcode,1,NativeNameOpcode}.Concat(NativeFixedReplies.Keys))
+            foreach(ushort op in new ushort[]{NativeHandshakeOpcode,1,NativeNameOpcode})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler(this));
         // 原生包体按块补齐，各 op 的真实长度由这里的解析探针来选（见 TcpServer 的 LengthCandidates 循环）。
         var probe=new Handler(this);
@@ -37,25 +46,11 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             yield return new(new(TransportKind.Channel,PacketDirection.ClientToServer,0,op),new Handler(this));
     }
     // SERVE100_NATIVE_CODEC_PROBE=1：原生 codec 探针开关，默认关闭，原有行为不变。
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GameSession,object> _townReadySessions=new();
     private static readonly bool NativeCodecProbe=Environment.GetEnvironmentVariable("SERVE100_NATIVE_CODEC_PROBE")=="1";
     private const ushort NativeHandshakeOpcode=1554;
-    // 未打补丁的客户端用 684 查重名（包体与 S9A1 的 692 相同：u32 长度 + GBK 名字），成品服回 1/684 = 01。
+    // 未打补丁的客户端用 684 查重名（包体与 692 相同：u32 长度 + GBK 名字），可用时回 1/684 = 01。
     private const ushort NativeNameOpcode=684;
-    // 对照原版（成品服抓包 fin-create-20261213-223755）：这些请求成品服都回固定的同号包，我们以前不回，客户端会一直等。
-    // 1/2   点「创建角色」→ 回 01（不回就进不了创角界面）
-    // 1/637 选角界面初始化 → 回 01
-    // 1/1499 进城后 → 回 01 01；1/1873 进城后 → 回 01
-    private static readonly Dictionary<ushort,byte[]> NativeFixedReplies=new()
-    {
-        [2]=Fixed(16,0x01),[637]=Fixed(8,0x01),[1499]=Fixed(8,0x01,0x01),[1873]=Fixed(8,0x01),
-        // 1/433 进城时客户端必发，成品服回 112 字节（7 组状态行）；不回则客户端一直挂着这个请求。
-        [433]=Convert.FromHexString("0107000000000000000000000000000100000000000000000001FF000002000000000000000000020F1500000300000000000000000003041317000004000000000000000000040B121611000005000000000000000000040C1317140000060000000000000000000405111412000000"),
-    };
-    private static byte[] Fixed(int length,params byte[] head){var body=new byte[length];head.CopyTo(body,0);return body;}
-    // 对照原版：成品服回角色列表 0/2 之后紧跟 0/1767（16 字节 0）。
-    private const ushort NativeRosterTrailerOpcode=1767;
-    // 原生客户端先发 1554 和 1/1，登录结果要等它的 1/1 到了再发（成品服与 115CN 的顺序）。
+    // 原生客户端先发 1554 和 1/1，登录结果要等它的 1/1 到了再发（与 115CN 顺序一致）。
     private readonly Dictionary<GameSession,List<byte[]>> _deferredLogin=new();
     private async ValueTask SendOrDefer(RouteContext context,byte[] raw,CancellationToken token)
     {
@@ -77,33 +72,77 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 =>(LocalChannelKind.Oculus,(byte)63),
             _=>throw new InvalidOperationException("Unsupported game channel")
         };
+        if(_remoteAccounts!=null)
+        {
+            lock(_pendingAdmission)_pendingAdmission[context.Session]=(kind,type);
+            if(context.NativeChannelInformation)await SendChannelInformation(context,token);
+            return;
+        }
+        await AdmitAsync(context,kind,type,sendChannelInformation:true,token);
+    }
+    private async ValueTask SendChannelInformation(RouteContext context,CancellationToken token)
+    {
+        // One initial notification per admitted connection, before ACK1.
+        // The same checked identity is used by every later actor projection.
+        byte channel=LocalActorProjection.Channel(context);
+        byte[] material=System.Security.Cryptography.RandomNumberGenerator.GetBytes(LocalChannelInformationPackets.CodecMaterialLength);
+        LocalChannelInformationPackets.UdpHello? udp=null;
+        if(_world is {UdpEnabled:true}&&_serverOptions is {} server&&channel is 19)
+            udp=new(server.AdvertisedAddress,checked((ushort)_world.ProbeFirstPort),checked((ushort)_world.ProbeSecondPort));
+        // 原生 codec 探针：记录本连接发出的 334 字节 material，用于从客户端内存反推 14 个算法密钥的布局。
+        if(NativeCodecProbe)await context.RecordResultAsync("NativeCodecMaterial",Convert.ToHexString(material));
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalChannelInformationPackets.Opcode,0,
+            LocalChannelInformationPackets.Create(channel,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),material,udp)),token);
+    }
+    /// <summary>外网多账号：1/1 带上来的令牌换成账号，绑定到会话后再走原有准入流程。令牌无效直接断开。</summary>
+    private async ValueTask AdmitRemoteAsync(WirePacket packet,RouteContext context,CancellationToken token)
+    {
+        (LocalChannelKind Kind,byte Type) pending;
+        lock(_pendingAdmission){if(!_pendingAdmission.Remove(context.Session,out pending))return;} // 同一连接重复的 1/1 不再准入
+        string? ticket=RemoteAccounts.ReadTicket(packet.Body);
+        string? account=_remoteAccounts!.Resolve(ticket);
+        if(account==null)
+        {
+            await context.RecordResultAsync("RemoteLoginRejected","login ticket missing, unknown or expired");
+            throw new ProtocolException("Remote login ticket is missing, unknown or expired; log in through the launcher again");
+        }
+        context.Session.Account=account;
+        await AdmitAsync(context,pending.Kind,pending.Type,sendChannelInformation:false,token);
+    }
+    private async ValueTask AdmitAsync(RouteContext context,LocalChannelKind kind,byte type,bool sendChannelInformation,CancellationToken token)
+    {
+        string accountKey=context.Session.Account;
         await _admission.WaitAsync(token);
         try
         {
             // Join the old owner, never the old socket cleanup (which also uses this gate).
-            var old=_active;
-            if(old!=null && old!=context.Session){old.Cancel();await old.Completion.WaitAsync(token);}
-            _active=context.Session;
+            _active.TryGetValue(accountKey,out var old);
+            if(old!=null && old!=context.Session)
+            {
+                old.Cancel();await old.Completion.WaitAsync(token);
+                if(_world!=null)await _world.DisconnectAsync(old,token);
+            }
+            _active[accountKey]=context.Session;
             var result=await context.Session.SubmitAsync(new LocalLoginCommand(kind),token);
             var outcome=(LocalEntryOutcome)result.Outcome!;
             await context.RecordResultAsync("LocalAccount"+outcome.Status,$"session={context.Session.Id}; account={outcome.State.Account}; epoch={outcome.State.Epoch}");
             if(outcome.Status!=LocalEntryStatus.LoggedIn)throw new IOException("Local account could not be durably admitted: "+outcome.Status);
-            if(context.NativeChannelInformation)
+            if(sendChannelInformation && context.NativeChannelInformation)await SendChannelInformation(context,token);
+            uint routingKey=LocalEntryPackets.DefaultRoutingKey;
+            if(_world!=null&&kind==LocalChannelKind.Town&&_serverOptions?.NativeGameCodec==true&&(_partyOptions?.DynamicRoutingKey??true))
             {
-                // One initial notification per admitted connection, before ACK1.
-                // The same checked identity is used by every later actor projection.
-                byte channel=LocalActorProjection.Channel(context);
-                byte[] material=System.Security.Cryptography.RandomNumberGenerator.GetBytes(LocalChannelInformationPackets.CodecMaterialLength);
-                // 原生 codec 探针（对照成品服）：记录本连接发出的 334 字节 material，用于从客户端内存反推 14 个算法密钥的布局。
-                if(NativeCodecProbe)await context.RecordResultAsync("NativeCodecMaterial",Convert.ToHexString(material));
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalChannelInformationPackets.Opcode,0,
-                    LocalChannelInformationPackets.Create(channel,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),material)),token);
+                routingKey=_world.AllocateRoutingKey();
+                lock(_routingKeys)_routingKeys[context.Session]=routingKey;
             }
-            // 原生客户端（成品服流程）先发 1554 密钥交换和 1/1 登录请求，服务端不能抢先推登录结果。
+            if(_world!=null&&kind==LocalChannelKind.Town)
+                await _world.RegisterAsync(context.Session,context.SendAsync,context.RemoteEndPoint,context.ChannelId,accountKey,routingKey,token);
+            // 原生客户端先发 1554 密钥交换和 1/1 登录请求，服务端不能抢先推登录结果。
             if(!NativeCodecProbe)
             await SendOrDefer(context,PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1,0,
-                LocalEntryPackets.Login(checked((uint)_channelPort(context.ChannelId)),type)),token);
-            if(!outcome.State.GameOptions.IsDefaultOrEmpty)
+                LocalEntryPackets.Login(checked((uint)_channelPort(context.ChannelId)),type,routingKey)),token);
+            // 首登模式登录后不发 0/173，它在 1/8 之后夹在 0/1767 和 0/108 之间（NativeFinishedModule.AfterList）。
+            // 两处都发 = 首登/再登混用，客户端会报 "Different from server's notipacket count"。
+            if(!outcome.State.GameOptions.IsDefaultOrEmpty&&!(Serve100.Protocol.Native.NativeGameCodec.Enabled&&NativeFinishedModule.FirstLoginMode))
                 await SendOrDefer(context,PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalGameOptionPackets.NotificationOpcode,0,
                     LocalGameOptionPackets.Restore(outcome.State.GameOptions.AsSpan())),token);
             if(!outcome.State.Hotkeys.IsDefaultOrEmpty)
@@ -115,12 +154,24 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     public async ValueTask ClosedAsync(TransportKind transport,GameSession session)
     {
         if(transport!=TransportKind.Game)return;
-        try {await store.ReleaseOwnerAsync(session.Id,CancellationToken.None);}
+        lock(_pendingAdmission)_pendingAdmission.Remove(session);
+        if(_world!=null)
+        {
+            try{await _world.DisconnectAsync(session,CancellationToken.None);}catch(Exception){}
+        }
+        uint releasedKey=0;bool hasKey=false;
+        lock(_routingKeys)hasKey=_routingKeys.Remove(session,out releasedKey);
+        if(hasKey)_world?.ReleaseRoutingKey(releasedKey);
+        try
+        {
+            using var scope=LocalAccountContext.Use(session.Account);
+            await store.ReleaseOwnerAsync(session.Id,CancellationToken.None);
+        }
         finally
         {
             TakeDeferred(session);
             await _admission.WaitAsync();
-            try {if(_active==session)_active=null;}
+            try {if(_active.TryGetValue(session.Account,out var current)&&current==session)_active.Remove(session.Account);}
             finally {_admission.Release();}
         }
     }
@@ -198,21 +249,28 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             if(packet.Transport==TransportKind.Channel)return await Channel(packet,context,token);
             if(packet.Opcode==NativeHandshakeOpcode)
             {
-                // 成品服抓包：S>C 1/1554 = 01 + 15 个 0。
+                // 原生 S>C 1/1554 = 01 + 15 个 0。
                 var ack=new byte[16];ack[0]=1;
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,NativeHandshakeOpcode,packet.Sequence,ack),token);
                 return new("NativeHandshake");
             }
             if(packet.Opcode==1)
             {
+                if(module._remoteAccounts!=null)await module.AdmitRemoteAsync(packet,context,token);
                 var deferred=module.TakeDeferred(context.Session);
                 foreach(var raw in deferred)await context.SendAsync(raw,token);
                 return new("NativeLogin",$"released={deferred.Count}");
             }
-            if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&NativeFixedReplies.TryGetValue(packet.Opcode,out var fixedReply))
+            LocalPartyView? worldParty=null;
+            if(packet.Opcode==13&&module._world!=null)
+                worldParty=await module._world.PartyOfAsync(context.Session,token);
+            if(packet.Opcode is 15 or 16&&module._world!=null
+                &&await module._world.PartyHasMultipleMembersAsync(context.Session,token))
             {
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,fixedReply),token);
-                return new("NativeFixedReply",$"1/{packet.Opcode}");
+                await Reply(packet.Opcode,packet.Opcode==15?LocalEntryPackets.Failure(4):LocalDungeonPackets.EntryRejected());
+                await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("多人组队副本尚未接入；请先退出队伍后单人进入副本。"));
+                await context.RecordResultAsync("LocalPartyDungeonGuard","multi-member party dungeon entry is not implemented");
+                return new("LocalPartyDungeonGuard","multi-member party dungeon entry is not implemented");
             }
             SessionCommand command;
             switch(packet.Opcode)
@@ -280,11 +338,37 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             var result=await context.Session.SubmitAsync(command,token);
             if(result.Outcome is LocalPartyLeaveOutcome leave)
             {
-                await Reply(13,LocalPartyPackets.LeaveReply(leave.Accepted));
-                if(!leave.Accepted)await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
-                    "当前无法退出队伍，请先结束挑战、返回城镇并等待加载完成。"));
-                if(leave.Accepted&&leave.PartyIndex is {} index)
-                    await Notice(9,LocalPartyPackets.Remove(index,0,context.NativeChannelInformation?LocalActorProjection.Channel(context):(byte)0));
+                byte leaveGroup=LocalChannelInformationPackets.ServerGroup;
+                byte leaveChannel=context.NativeChannelInformation?LocalActorProjection.Channel(context):(byte)0;
+                if(!leave.Accepted)
+                {
+                    await Reply(13,LocalPartyPackets.LeaveReply(false));
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                        "当前无法退出队伍，请先结束挑战、返回城镇并等待加载完成。"));
+                    await context.RecordResultAsync("LocalPartyLeave"+leave.Status,leave.Reason);
+                    return new("LocalPartyLeave"+leave.Status,leave.Reason);
+                }
+                bool worldManaged=module._world!=null&&worldParty is not null
+                    &&(worldParty.Members.Count>1||worldParty.Implicit||worldParty.Id!=(leave.PartyIndex??0));
+                if(worldManaged)
+                {
+                    // 多人/隐式队伍：由共享 owner 发 ACK13、删除 N9 并发布剩余成员；
+                    // 旧单人 N9 仅用于 C12 单人队的既有字节兼容。
+                    bool handled=await module._world!.LeaveAsync(context.Session,worldParty!.Id,leaveGroup,leaveChannel,packet.Sequence,token);
+                    if(!handled)
+                    {
+                        await Reply(13,LocalPartyPackets.LeaveReply(true));
+                        if(leave.PartyIndex is {} fallback)
+                            await Notice(9,LocalPartyPackets.Remove(fallback,leaveGroup,leaveChannel));
+                    }
+                    await context.RecordResultAsync("LocalPartyLeave"+leave.Status,leave.Reason);
+                    return new("LocalPartyLeave"+leave.Status,leave.Reason);
+                }
+                await Reply(13,LocalPartyPackets.LeaveReply(true));
+                if(leave.PartyIndex is {} index)
+                    await Notice(9,LocalPartyPackets.Remove(index,leaveGroup,leaveChannel));
+                if(module._world!=null&&worldParty is not null)
+                    await module._world.ForgetSoloPartyAsync(context.Session,token);
                 if(leave.Accepted&&leave.Channel?.Position is {} point)
                 {
                     var actor=View(leave.Account.Selected!) with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),
@@ -303,7 +387,12 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 return new("LocalTutorialCompleted");
             }
             if(result.Outcome is LocalDungeonOutcome dungeonOutcome)
+            {
+                if(module._world!=null&&context.ChannelId==19&&packet.Opcode==16
+                    &&dungeonOutcome.Result is LocalDungeonStatus.EntryStarted or LocalDungeonStatus.EntryReplay)
+                    await module._world.SetInDungeonAsync(context.Session,true,token);
                 return await LocalDungeonFlow.SendAsync(packet,dungeonOutcome,context,token);
+            }
             var outcome=(LocalEntryOutcome)result.Outcome!;
             await context.RecordResultAsync("LocalEntry"+outcome.Status,System.Text.Json.JsonSerializer.Serialize(new
             {outcome.Status,outcome.FailurePhase,outcome.State.Account,outcome.State.Epoch,outcome.State.Phase,Character=outcome.State.Selected?.Id,
@@ -330,6 +419,11 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 await Reply(LocalEntryPackets.TownChangeOpcode,LocalEntryPackets.TownChangeRejected(rejected.Town,rejected.Area));
                 return new("LocalEntryRejected",outcome.Status.ToString());
             }
+            // 原生客户端在 1/120 之后、1/143 之前就会发 1/35 报位置，
+            // 原生服务端不回包、不断线。此时仍在 TownLoading，静默忽略这一次位置上报。
+            if(packet.Opcode==35&&outcome.Status==LocalEntryStatus.InvalidPhase&&Serve100.Protocol.Native.NativeGameCodec.Enabled
+                &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Phase:LocalEntryPhase.TownLoading})
+                return new("LocalEntryPositionDuringTownLoadingIgnored");
             if(outcome.Status is LocalEntryStatus.LeaseLost or LocalEntryStatus.InvalidPhase or LocalEntryStatus.TownRouteUnavailable)
                 throw new ProtocolException("Local entry session/phase rejected: "+outcome.Status);
             if(outcome.Status is LocalEntryStatus.Invalid or LocalEntryStatus.NameTaken or LocalEntryStatus.CapacityReached
@@ -344,24 +438,17 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             var state=outcome.State;
             switch(outcome.Status)
             {
-                case LocalEntryStatus.List: await Roster();
-                    if(Serve100.Protocol.Native.NativeGameCodec.Enabled)await Notice(NativeRosterTrailerOpcode,new byte[16]);break;
+                case LocalEntryStatus.List: await Roster();break;
                 case LocalEntryStatus.EmptyRosterProbeRejected: await Reply(679,LocalEntryPackets.Failure(0));break;
                 case LocalEntryStatus.NameAvailable: await Reply(packet.Opcode,LocalEntryPackets.Ack());break;
                 case LocalEntryStatus.Created:
                     var created=state.Characters.Single(c=>string.Equals(c.Name,((LocalCreateCommand)command).Name,StringComparison.Ordinal));
                     await Reply(5,LocalEntryPackets.CreateAccepted(View(created)));await Roster();break;
                 case LocalEntryStatus.Selected:
-                    GoldenGate.MarkSelected(context.Session);
                     var selected=View(state.Selected!);
                     var selectedChannel=context.Session.Snapshot.Get<LocalChannelState>();
                     uint initialTown=selectedChannel?.Kind switch
                     {LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel=>10U,LocalChannelKind.Oculus=>81U,_=>0U};
-                    // 1/4 的 30 格是进行中任务。成品服样本第一格是教程任务 3145/progress=1；
-                    // 教程已完成的角色补这一格，让客户端按“已接引导任务”进入城镇而不是重开教程。
-                    var activeQuests=state.Selected!.Gameplay.Quests.Active.Keys.OrderBy(id=>id)
-                        .Select(id=>(Id:id,Progress:1u)).ToList();
-                    if(selected.TutorialDone&&!activeQuests.Any(row=>row.Id==3145))activeQuests.Insert(0,(3145,1u));
                     await Reply(4,LocalEntryPackets.Select(selected,initialTown,
                         initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,DateTimeOffset.UtcNow),
                         initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.SkillMaster,DateTimeOffset.UtcNow),
@@ -369,8 +456,12 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         // 对照原版 1/4：未打补丁的 37.9.13 客户端没有 TownByte 桩，读的是 234 字节旧布局
                         // （offset222 = town 38）。发 nativeOpening 布局会让 1/4 处理器越界崩溃（BugTrace 0x4F2B0DE）。
                         nativeOpening:!Serve100.Protocol.Native.NativeGameCodec.Enabled&&state.Selected!.Gameplay.Tutorial is not null,
-                        activeQuests:activeQuests.Select(row=>((ushort)row.Id,row.Progress)).ToArray()));await Notice(1378,LocalEntryPackets.Level(selected));
-                    await GoldenInject("select.txt");break;
+                        // 原生 1/4 任务槽：已接任务按 id 排序，值取存档 Remaining[0]。
+                        activeQuests:state.Selected!.Gameplay.Quests.Active.OrderBy(q=>q.Key)
+                            .Select(q=>(q.Key,q.Value.Remaining.IsDefaultOrEmpty?0u:q.Value.Remaining[0])).ToArray()));
+                    // 首登模式选角后不发 0/1378；再登模式发 0/1378=等级U32。
+                    if(!Serve100.Protocol.Native.NativeGameCodec.Enabled||!NativeFinishedModule.FirstLoginMode)await Notice(1378,LocalEntryPackets.Level(selected));
+                    await ClearWorld();break;
                 case LocalEntryStatus.DuelLoading:
                     await Sync();var duel=DuelView();
                     await Notice(LocalEntryPackets.SceneIndexInitializeOp,LocalEntryPackets.SceneIndexInitialize());
@@ -389,66 +480,69 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case LocalEntryStatus.TownLoading:
                     await Sync();var loading=outcome.Status==LocalEntryStatus.OculusLoading?OculusView():View(state.Selected!);
                     await Notice(LocalEntryPackets.SceneIndexInitializeOp,LocalEntryPackets.SceneIndexInitialize());
-                    await Notice(2,LocalActorProjection.Mode0(context,loading));await Notice(2,LocalActorProjection.Mode1(context,loading));
-                    await Notice(LocalEntryPackets.SceneCompleteOpcode,LocalEntryPackets.SceneComplete());
+                    var selfProfile=LocalActorProjection.Mode0(context,loading);
+                    await Notice(2,selfProfile);await Notice(2,LocalActorProjection.Mode1(context,loading));
+                    await Late(LocalEntryPackets.SceneCompleteOpcode,LocalEntryPackets.SceneComplete());
                     // Native town initialization already registers the local
                     // solo actor. N9 is an actual party membership operation.
                     if(!context.NativePartyNotices)await Notice(LocalEntryPackets.ActorDisplayOpcode,
                         LocalActorProjection.ActorDisplayRemove(context,loading,false));
-                    // 原生客户端：成品服教程角色进城也发完整城镇包，再由客户端自己请求副本。
-                    if(outcome.Status==LocalEntryStatus.TownLoading&&LocalTutorialRules.Pending(state.Selected!)&&!Serve100.Protocol.Native.NativeGameCodec.Enabled)
+                    // 原生客户端：未做教程的新角色也照常发完整进城包（0/120、22、23、24），
+                    // 再由客户端自己发 1/15、1/16 进教程。
+                    if(outcome.Status==LocalEntryStatus.TownLoading&&LocalTutorialRules.Pending(state.Selected!)
+                        &&!Serve100.Protocol.Native.NativeGameCodec.Enabled)
                     {await Wallet();break;} // Outer tutorial route starts after all initial projections.
-                    await Notice(120,LocalEntryPackets.TownScene());
-                    await Notice(22,LocalEntryPackets.Position(loading));await Notice(23,LocalEntryPackets.Area(loading));
-                    await Wallet();
-                    await Notice(24,LocalEntryPackets.Town(loading));
-                    await GoldenInject("loading.txt");
+                    await Late(120,LocalEntryPackets.TownScene());
+                    await Late(22,LocalEntryPackets.Position(loading,login:true));await Late(23,LocalEntryPackets.Area(loading,login:true));
+                    await Late(53,LocalEntryPackets.AccountWallet(state.Cera));
+                    await Late(24,LocalEntryPackets.Town(loading,login:true));
                     await context.RecordResultAsync(outcome.Status==LocalEntryStatus.OculusLoading?"OculusProjectionSent":"TownProjectionSent",
-                        "Awaiting subsequent client synchronization; UI=NOT_OBSERVED");break;
+                        "Awaiting subsequent client synchronization; UI=NOT_OBSERVED");
+                    if(outcome.Status==LocalEntryStatus.TownLoading&&module._world!=null&&context.ChannelId==19)
+                    {
+                        // 首登模式的自身 0/24 被延迟到 NativeFinished 的 FlushDeferred；
+                        // 队友 0/2+0/23 必须排在它之后，否则会被客户端重建场景清掉。
+                        var enterWorld=module._world;var enterView=loading;var enterProfile=selfProfile;var enterSession=context.Session;
+                        if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&NativeFinishedModule.FirstLoginMode)
+                            NativeFinishedModule.DeferAction(enterSession,ct=>enterWorld.EnterTownAsync(enterSession,enterView,enterProfile,ct).AsTask());
+                        else await enterWorld.EnterTownAsync(enterSession,enterView,enterProfile,token);
+                    }
+                    break;
                 case LocalEntryStatus.OculusReady:
                 case LocalEntryStatus.TownReady:
                     await Sync();await Notice(2,LocalActorProjection.Mode1(context,outcome.Status==LocalEntryStatus.OculusReady?OculusView():View(state.Selected!),full:true));
-                    await GoldenInject();GoldenGate.Release(context.Session);
-                    _townReadySessions.TryAdd(context.Session,new object());
                     await context.RecordResultAsync("TownSynchronizationConfirmed","Native visual loading barrier PENDING; UI=NOT_OBSERVED");break;
                 case LocalEntryStatus.AlreadyTownReady:
-                    // 成品服：同一连接里客户端第二次发 C120 只回 1/120 + 完整 Mode1，不重建场景。
-                    // 重投影（0/362 场景初始化 + Mode0）会把刚加载好的城镇重置，传送门不再切图。
-                    if(_townReadySessions.TryGetValue(context.Session,out _))
-                    {
-                        await Sync(); // 成品服第二次 1/120 只回 01 00，不附带实体包；客户端随后发 1/1873。
-                        await context.RecordResultAsync("TownSynchronizationRepeated","Same-connection C120; light reply");break;
-                    }
-                    // 新进程登录后客户端会直接重发C120。只回2字节ACK时它拿不到任何场景，
-                    // 会落回默认房间（赛利亚房间）并断开；这里按城镇加载再投影一次完整场景。
-                    _townReadySessions.TryAdd(context.Session,new object());
-                    await Sync();var replay=View(state.Selected!);
-                    await Notice(LocalEntryPackets.SceneIndexInitializeOp,LocalEntryPackets.SceneIndexInitialize());
-                    await Notice(2,LocalActorProjection.Mode0(context,replay));await Notice(2,LocalActorProjection.Mode1(context,replay));
-                    await Notice(LocalEntryPackets.SceneCompleteOpcode,LocalEntryPackets.SceneComplete());
-                    if(!context.NativePartyNotices)await Notice(LocalEntryPackets.ActorDisplayOpcode,
-                        LocalActorProjection.ActorDisplayRemove(context,replay,false));
-                    await Notice(120,LocalEntryPackets.TownScene());
-                    await Notice(22,LocalEntryPackets.Position(replay));await Notice(23,LocalEntryPackets.Area(replay));
-                    await Wallet();
-                    await Notice(24,LocalEntryPackets.Town(replay));
-                    await context.RecordResultAsync("TownProjectionReplayed","Already-ready reconnect re-projection; UI=NOT_OBSERVED");break;
                 case LocalEntryStatus.TownSyncIgnored:await Sync();break;
                 case LocalEntryStatus.AccountInfo:
+                    // 两种会话模式：首登模式回 0/53 + 0/63 空包；再登模式（登录后立即发 0/173）
+                    // 回 1/63=01 再发 0/53。两种不能混，见 NativeFinishedModule.FirstLoginMode。
+                    if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&NativeFinishedModule.FirstLoginMode){await Wallet();await Notice(63,[]);break;}
                     await Reply(63,LocalEntryPackets.Ack());
                     await Wallet();break;
                 case LocalEntryStatus.DuelChannelInfo:
                     await Reply(LocalDuelEntryPackets.ChannelInfoOpcode,LocalDuelEntryPackets.ChannelInfo());break;
                 case LocalEntryStatus.DuelChannelInfoUnavailable:
                     await Reply(LocalDuelEntryPackets.ChannelInfoOpcode,LocalDuelEntryPackets.Unavailable());break;
-                case LocalEntryStatus.Returned:await Reply(7,LocalEntryPackets.Ack());await Roster();break;
-                case LocalEntryStatus.Exited:await Reply(3,LocalEntryPackets.ExitAccepted());break;
+                case LocalEntryStatus.Returned:
+                    // 115cn Cn115ReturnSelectionHandler：原生 1/7 回 16 字节 01+0，不主动推列表；客户端随后自己发 1/8 再取列表。
+                    // 若回 1 字节并立即推 0/2，原生客户端会停在城里，选角界面无响应。
+                    if(Serve100.Protocol.Native.NativeGameCodec.Enabled){await Reply(7,Convert.FromHexString("01000000000000000000000000000000"));await ClearWorld();break;}
+                    await Reply(7,LocalEntryPackets.Ack());await Roster();await ClearWorld();break;
+                case LocalEntryStatus.Exited:await Reply(3,LocalEntryPackets.ExitAccepted());await ClearWorld();break;
                 case LocalEntryStatus.PendingQuestRejected:
                     // Fixed fae rejection and captured op31 failure are 00 00
                     // on wire; the existing launcher expands error U8 to U16.
                     await Reply(LocalEntryPackets.QuestAcceptOpcode,LocalEntryPackets.Failure(0));
                     await context.RecordResultAsync("PENDING_QuestRejected",$"quest={((LocalRejectQuestCommand)command).QuestId}; not accepted; no state/database change");break;
-                case LocalEntryStatus.PositionSaved:break; // Native C2S35 has no class1 ACK.
+                case LocalEntryStatus.PositionSaved: // Native C2S35 has no class1 ACK.
+                    if(module._world!=null&&context.ChannelId==19&&packet.Body.Length>=7)
+                    {
+                        if(!await module._world.MoveAsync(context.Session,packet.Body[..7],packet.Sequence,token)
+                            &&outcome.State.Selected is {} townReturn)
+                            await module._world.ReturnToTownAsync(context.Session,View(townReturn),token);
+                    }
+                    break;
                 case LocalEntryStatus.DuelMovementObserved:break; // Same silent35/623 contract; session projection only.
                 case LocalEntryStatus.OculusMovementObserved:break; // Channel position only; no native movement ACK.
                 case LocalEntryStatus.OculusAreaChanged:
@@ -461,27 +555,53 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await Notice(LocalEntryPackets.AreaOpcode,LocalEntryPackets.Area(arcadeEntrance));
                     await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(arcadeEntrance));break;
                 case LocalEntryStatus.DungeonMotionObserved:break; // Dungeon motion must not overwrite the durable town return point.
-                case LocalEntryStatus.MotionSaved:break; // Fixed fae623 has no gameplay reply.
+                case LocalEntryStatus.MotionSaved: // Fixed fae623 has no gameplay reply.
+                    if(module._world!=null&&context.ChannelId==19&&packet.Body.Length>=7)
+                    {
+                        if(!await module._world.MoveAsync(context.Session,packet.Body[..7],packet.Sequence,token)
+                            &&outcome.State.Selected is {} motionReturn)
+                            await module._world.ReturnToTownAsync(context.Session,View(motionReturn),token);
+                    }
+                    break;
                 case LocalEntryStatus.TownAreaChanged:
                 case LocalEntryStatus.TownAreaReplay:
                     var town=View(state.Selected!);
                     await Notice(LocalEntryPackets.AreaOpcode,LocalEntryPackets.Area(town));
-                    await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(town));break;
+                    await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(town));
+                    if(module._world!=null&&context.ChannelId==19)
+                        await module._world.UpdateTownAsync(context.Session,town,token);
+                    break;
                 case LocalEntryStatus.RoomReturned:
                 case LocalEntryStatus.RoomReturnReplay:
                     var returned=View(state.Selected!);
                     await Reply(LocalEntryPackets.RoomReturnOpcode,LocalEntryPackets.RoomReturnAccepted());
                     await Notice(LocalEntryPackets.AreaOpcode,LocalEntryPackets.Area(returned));
-                    await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(returned));break;
+                    await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(returned));
+                    if(module._world!=null&&context.ChannelId==19)
+                        await module._world.UpdateTownAsync(context.Session,returned,token);
+                    break;
             }
             return new("LocalEntry"+outcome.Status);
             ValueTask Reply(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,op,packet.Sequence,body),token);
             ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body),token);
-            ValueTask GoldenInject(string name="ready.txt")=>GoldenGate.InjectAsync(name,
-                (cls,op,body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,cls,op,packet.Sequence,body),token));
+            // 首登进城：0/124、0/120、0/22、0/23、0/53、0/24 排在技能 0/19、0/376 和装备 0/14 之后。
+            // 外层模块的包发完后，由 NativeFinishedModule 统一补发。
+            ValueTask Late(ushort op,byte[] body)
+            {
+                if(!Serve100.Protocol.Native.NativeGameCodec.Enabled||!NativeFinishedModule.FirstLoginMode)return Notice(op,body);
+                NativeFinishedModule.Defer(context.Session,PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body));
+                return ValueTask.CompletedTask;
+            }
             ValueTask Roster()=>Notice(2,LocalEntryPackets.Roster(state.Characters.Select(View).ToArray(),LocalCharacterSlots.Capacity(state.Premium)));
             ValueTask Wallet()=>Notice(53,LocalEntryPackets.AccountWallet(state.Cera));
-            ValueTask Sync()=>Reply(packet.Opcode,packet.Opcode==143?LocalEntryPackets.BootstrapAccepted():LocalEntryPackets.SyncAccepted());
+            ValueTask ClearWorld()
+            {
+                if(module._world==null||context.ChannelId!=19)return ValueTask.CompletedTask;
+                return module._world.ClearCharacterAsync(context.Session,token);
+            }
+            // 原生客户端 1/120 回 01；S9A1 补丁客户端是 00 00。
+            ValueTask Sync()=>Reply(packet.Opcode,packet.Opcode==143||packet.Opcode==120&&Serve100.Protocol.Native.NativeGameCodec.Enabled
+                ?LocalEntryPackets.BootstrapAccepted():LocalEntryPackets.SyncAccepted());
             LocalCharacterView DuelView()
             {
                 var channel=context.Session.Snapshot.Get<LocalChannelState>() ?? throw new ProtocolException("Duel channel identity is absent");

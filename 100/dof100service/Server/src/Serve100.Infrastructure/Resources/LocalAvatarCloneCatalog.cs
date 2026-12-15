@@ -4,6 +4,7 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
+/// <summary>从 PVF 解析克隆时装模板。</summary>
 public sealed class LocalAvatarCloneCatalog(PvfResourceProvider provider):ILocalAvatarCloneCatalog
 {
     private readonly CommerceResourceTexts _resources=new(provider);

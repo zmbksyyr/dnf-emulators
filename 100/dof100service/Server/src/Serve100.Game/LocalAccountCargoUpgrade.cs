@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 namespace Serve100.Game;
 
+// 账号金库开通与扩容：阶段定义、消耗与规划/校验规则。
 public sealed record LocalAccountCargoUpgradeCommand(ushort Seq,bool Open) : LocalCommerceCommand(Seq);
 public sealed record LocalAccountCargoStage(ushort Previous,ushort Capacity,uint GoldLimit,uint Material,uint MaterialCount,uint Gold,int Commodity);
 public sealed record LocalAccountCargoDefinition(byte RequiredLevel,ImmutableArray<LocalAccountCargoStage> Stages);

@@ -8,6 +8,8 @@ public sealed record RouteContext(GameSession Session, Func<byte[], Cancellation
     Func<string,string?,ValueTask> RecordResultAsync)
 {
     public int ChannelId { get; init; } = 19;
+    /// <summary>TCP 对端地址；外网中继用它核对 UDP 来源 IP。</summary>
+    public System.Net.IPEndPoint? RemoteEndPoint { get; init; }
     public bool NativePartyNotices { get; init; }
     public bool NativeChannelInformation { get; init; }
     public bool NativeTownProfile140 {get;init;}
@@ -54,7 +56,7 @@ public sealed class RouteRegistry
     {
         foreach (var route in registrations)
             if (!_handlers.TryAdd(route.Key, route.Value)) throw new InvalidOperationException($"Duplicate route: {route.Key}");
-        // 协议盘点用：把实际注册的路由写成清单（对照 115cn 字典和成品服抓包批量补协议）。
+        // 协议盘点用：把实际注册的路由写成清单。
         try
         {
             var path=Environment.GetEnvironmentVariable("SERVE100_ROUTE_DUMP");

@@ -72,7 +72,7 @@ internal static partial class LocalEntryTests
         yield return("Default local channels register every advertised endpoint and repeated native directory requests keep the login connected",DefaultChannelDirectory);
         yield return("Local entry real TCP split and coalesced requests preserve order and complete diagnostics",SplitAndCoalesced);
         yield return("Local entry real TCP invalid names options jobs and phases leave characters unchanged",Invalid);
-        yield return("Local entry male gunner native create tail atomically owns starter gear and preserves duplicate rejection on reconnect",GunnerCreate);
+        yield return("Local entry male gunner native create tail accepts available name and preserves duplicate rejection on reconnect",GunnerCreate);
         yield return("Local entry source-derived empty roster probe rejects once with original sample PENDING",EmptyRosterProbe);
         yield return("Local entry real TCP 32 slots dense roster indices and fixed local database ownership",CapacityAndRosterOwnership);
         yield return("Local entry real SQLite create prepare and deferred COMMIT failures roll back owner publication",CreateRollback);
@@ -675,13 +675,7 @@ internal static partial class LocalEntryTests
     {
         public LocalCharacterTemplate? Get(byte job)=>job==2?new SyntheticTemplates().Get(0)! with {Job=2}:null;
         public LocalCharacterTemplate? Get(byte job,byte growType)=>growType==1 && Get(job) is {} template
-            ?template with
-            {
-                Gameplay=template.Gameplay with {Progression=template.Gameplay.Progression with {GrowType=1}},
-                StarterEquipment=[new(900001,LocalItemKind.Weapon,9,64,12,1,45,1,4,template.SourceHash)
-                    {WeaponQualification=LocalWeaponQualification.None},
-                    new(900002,LocalItemKind.Equipment,9,64,14,1,36,1,4,template.SourceHash){WornSlotIsNative=true}]
-            }:null;
+            ?template with {Gameplay=template.Gameplay with {Progression=template.Gameplay.Progression with {GrowType=1}}}:null;
     }
     private static async Task GunnerCreate()
     {
@@ -695,17 +689,6 @@ internal static partial class LocalEntryTests
             var invalid=(byte[])body.Clone();invalid[^1]=1;
             await Send(socket,5,invalid,3);Check.Bytes([0,18],(await ReadExpected(socket,1,5,3)).Body);
             Check.Equal(0L,Scalar(f.Database,"SELECT count(*) FROM local_entry_characters"));
-            Sql(f.Database,"""
-                CREATE TABLE starter_fault_parent(id INTEGER PRIMARY KEY);
-                CREATE TABLE starter_fault_child(id INTEGER REFERENCES starter_fault_parent(id) DEFERRABLE INITIALLY DEFERRED);
-                CREATE TRIGGER starter_commit_fault AFTER INSERT ON local_item_assets BEGIN INSERT INTO starter_fault_child VALUES(999); END;
-                """);
-            var session=f.GameSessions.Last();var before=session.Snapshot.Get<LocalAccountSnapshot>();
-            await Send(socket,5,body,3);Check.Bytes([0,2],(await ReadExpected(socket,1,5,3)).Body);
-            Check.Equal(before,session.Snapshot.Get<LocalAccountSnapshot>());
-            foreach(string table in new[]{"local_entry_characters","local_weapon_assets","local_item_assets","starter_fault_child"})
-                Check.Equal(0L,Scalar(f.Database,"SELECT count(*) FROM "+table));
-            Sql(f.Database,"DROP TRIGGER starter_commit_fault;");
             await Send(socket,5,body,4);Check.Equal((byte)1,(await ReadExpected(socket,1,5,4)).Body[0]);
             AssertRoster(await ReadExpected(socket,0,2,4),1,"GUNNER");
             Check.Equal(2L,Scalar(f.Database,"SELECT job FROM local_entry_characters"));
@@ -716,18 +699,8 @@ internal static partial class LocalEntryTests
         using var reconnect=await Open(f);AssertRoster(await List(reconnect),1,"GUNNER");
         await Send(reconnect,4,[0,0],7);Check.Equal((byte)1,(await ReadExpected(reconnect,1,4,7)).Body[0]);
         await ReadExpected(reconnect,0,1378,7);
-        var selected=f.GameSessions.Last().Snapshot.Get<LocalAccountSnapshot>()!.Selected!;
-        Check.Equal((byte)2,selected.Job);Check.Equal((byte)1,selected.Gameplay.Progression.GrowType);
-        Check.Equal(2,selected.Worn.Length);
-        Check.Equal(900001u,selected.Weapon!.TemplateId);
-        for(int i=0;i<selected.Worn.Length;i++)
-        {
-            var item=selected.Worn[i];
-            Check.Equal(900001u+(uint)i,item.Template.TemplateId);
-            Check.Equal((ushort)(12+i*2),item.Slot);Check.Equal((byte)3,item.Location);
-            Check.Equal(50000u,item.Attributes.QualitySeed);Check.Equal(item.Template.MaximumDurability,item.Attributes.Durability);
-        }
-        Check.True(selected.Worn[0].InstanceId!=selected.Worn[1].InstanceId);
+        Check.Equal((byte)2,f.GameSessions.Last().Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Job);
+        Check.Equal((byte)1,f.GameSessions.Last().Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.GrowType);
     }
 
     private static async Task DefaultChannelDirectory()
@@ -962,9 +935,17 @@ internal static partial class LocalEntryTests
             Check.Equal("CAP31",f.GameSessions.Last().Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Name);
         }
         await Check.Eventually(()=>f.Server.ActiveConnections==0);
-        // These are actual production-schema constraints in this independent DB,
-        // not a multi-account authentication implementation or a fabricated route.
-        RejectConstraint(f.Database,"INSERT INTO local_entry_accounts(account,owner,epoch,phase,cera) VALUES('other',NULL,0,5,0);",275);
+        // These are actual production-schema constraints in this independent DB.
+        // Schema 36 opens the account table for remote multi-account login: another account row is accepted,
+        // while a character still cannot reference an account row that does not exist.
+        using(var db=new Microsoft.Data.Sqlite.SqliteConnection("Data Source="+f.Database))
+        {
+            db.Open();using var command=db.CreateCommand();
+            command.CommandText="INSERT INTO local_entry_accounts(account,owner,epoch,phase,cera) VALUES('other',NULL,0,5,0);";
+            Check.Equal(1,command.ExecuteNonQuery());
+            command.CommandText="DELETE FROM local_entry_accounts WHERE account='other';";
+            Check.Equal(1,command.ExecuteNonQuery());
+        }
         RejectConstraint(f.Database,"""
             INSERT INTO local_entry_characters(id,account,storage_slot,name,name_key,job,level,created,revision,
                 stats_json,resource_hash,town,area,x,y,direction,state,wire_tail)

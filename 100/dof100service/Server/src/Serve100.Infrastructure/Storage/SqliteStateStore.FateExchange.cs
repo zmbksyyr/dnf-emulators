@@ -5,6 +5,7 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Storage;
 
+// SQLite 存储：命运活动兑换记录。
 public sealed partial class SqliteStateStore
 {
     private static async Task<LocalFateExchangeState> ReadFateExchange(SqliteConnection db,SqliteTransaction transaction,
@@ -13,7 +14,8 @@ public sealed partial class SqliteStateStore
         long total;
         using(var count=db.CreateCommand())
         {
-            count.Transaction=transaction;count.CommandText="SELECT COUNT(*) FROM local_fate_exchange_purchases WHERE account='local'";
+            count.Transaction=transaction;count.CommandText="SELECT COUNT(*) FROM local_fate_exchange_purchases WHERE account=$account";
+            BindAccount(count);
             total=Convert.ToInt64(await count.ExecuteScalarAsync(token));
         }
         var latest=ImmutableArray.CreateBuilder<LocalFateExchangePurchase>();
@@ -23,10 +25,11 @@ public sealed partial class SqliteStateStore
                 SELECT p.product_id,p.period,p.period_key,p.buyer_character_id,p.account_revision,p.character_revision,
                     p.receipt_key,p.receipt_input_json,p.receipt_result_json,p.receipt_grants_json
                 FROM local_fate_exchange_purchases p
-                WHERE p.account='local' AND p.account_revision=(SELECT MAX(h.account_revision)
+                WHERE p.account=$account AND p.account_revision=(SELECT MAX(h.account_revision)
                     FROM local_fate_exchange_purchases h WHERE h.account=p.account AND h.product_id=p.product_id)
                 ORDER BY p.product_id;
                 """;
+            BindAccount(command);
             using var reader=await command.ExecuteReaderAsync(token);
             while(await reader.ReadAsync(token))
             {
@@ -52,8 +55,9 @@ public sealed partial class SqliteStateStore
         using var command=db.CreateCommand();command.Transaction=transaction;command.CommandText="""
             INSERT INTO local_fate_exchange_purchases(account,event_id,product_id,period,period_key,purchased,buyer_character_id,
                 account_revision,character_revision,receipt_key,receipt_input_json,receipt_result_json,receipt_grants_json)
-            VALUES('local',4171,$product,$period,$periodKey,1,$buyer,$accountRevision,$characterRevision,$receiptKey,$input,$result,$grants);
+            VALUES($account,4171,$product,$period,$periodKey,1,$buyer,$accountRevision,$characterRevision,$receiptKey,$input,$result,$grants);
             """;
+        BindAccount(command);
         command.Parameters.AddWithValue("$product",(long)purchase.Product);command.Parameters.AddWithValue("$period",purchase.Period);
         command.Parameters.AddWithValue("$periodKey",purchase.PeriodKey);command.Parameters.AddWithValue("$buyer",purchase.Buyer);
         command.Parameters.AddWithValue("$accountRevision",purchase.AccountRevision);command.Parameters.AddWithValue("$characterRevision",purchase.Receipt.Revision);

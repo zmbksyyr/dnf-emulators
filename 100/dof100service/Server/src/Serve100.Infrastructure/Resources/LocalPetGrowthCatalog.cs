@@ -4,6 +4,7 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
+/// <summary>宠物成长定义目录，以及商务目录中的宠物成长入口。</summary>
 public sealed class LocalPetGrowthCatalog : ILocalPetGrowthCatalog
 {
     private readonly CommerceResourceTexts _resources;

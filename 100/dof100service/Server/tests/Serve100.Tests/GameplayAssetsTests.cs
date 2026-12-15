@@ -160,8 +160,8 @@ internal static partial class GameplayAssetsTests
         var equipment=body.AsSpan(5+2*119,119);Assert(equipment[10]==7&&equipment[13]==1&&equipment[19]==2&&equipment[0x57]==3
             &&equipment[50]==0xA7&&raw[10]==0,"Saved known attributes or opaque bytes projection changed");
         Assert(BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(5+3*119+6))==12,"Stack projected quality instead of quantity");
-        Assert(LocalAssetsPackets.Cargo(2,152,[]).SequenceEqual(new byte[]{2,152,0,0,0,0,0,0})
-            &&LocalAssetsPackets.Cargo(12,2,[]).SequenceEqual(new byte[]{12,2,0,0,0,0,0,0,0,0,0}),"Independent cargo header/trailer grammar shifted");
+        Assert(LocalAssetsPackets.Cargo(2,152,[]).SequenceEqual(new byte[]{2,152,0,0,0,0})
+            &&LocalAssetsPackets.Cargo(12,2,[]).SequenceEqual(new byte[]{12,2,0,0,0,0,0,0,0}),"Independent cargo header/trailer grammar shifted");
         Assert(BinaryPrimitives.ReadUInt32LittleEndian(LocalAssetsPackets.OrdinaryBag(uint.MaxValue,0,[]).AsSpan(11))==int.MaxValue,
             "Native signed gold checkout received a negative wallet view");
         return Task.CompletedTask;

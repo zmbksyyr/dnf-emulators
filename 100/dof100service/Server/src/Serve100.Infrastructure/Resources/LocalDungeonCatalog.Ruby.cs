@@ -6,6 +6,7 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
+// 副本目录：红玉诅咒副本定义、资源与规则解析。
 public sealed partial class LocalDungeonCatalog
 {
     internal static ImmutableArray<LocalDungeonDefinition> BuildRuby(string world,string parameters,Func<uint,string> readDungeon,

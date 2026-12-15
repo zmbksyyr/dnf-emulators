@@ -2,6 +2,7 @@ using System;
 
 namespace Serve100.Protocol.Native;
 
+/// <summary>频道信息（0/1 material）引导加密：逐字节异或 0xB5 后循环左移 2 位。</summary>
 public static class ChannelInfoCipher
 {
 	private const byte XorMask = 181;

@@ -1,4 +1,4 @@
-﻿# 协议与证据
+# 协议与证据
 
 ## 徽章合成256
 
@@ -150,7 +150,7 @@ C64首字节0同时适用于普通CERA及普通金币报价；1由商城`mileage
 
 ## 礼盒使用160与510
 
-[LocalCommercePackets](../Server/src/Serve100.Protocol/LocalCommercePackets.cs) 的 `ReadGiftBoxUse` 接入C2S/Game/class1/opcode160的两个原生形状。普通 `[booster]`0/1与`[booster random]`0请求恰为 `slot U16 / openCount U32(1)`，共6B；原生40954E0在4095503创建160，4095513写U16槽，4095525写U32常数1，409552A立即发送，没有类别或选择尾。资源kind分别为10hex/11hex，共用4093680派生工厂和40940C0使用路径；不能因名称random另造opcode，也不能将任意批量openCount当作已证请求。真实客户端普通礼盒请求会补到8字节：`slot U16 / openCount U32(1) / 2字节零尾`，解析器同时接受6B与8B零尾，8B非零尾拒绝；`ReadGiftBoxUse` 的普通槽下限为64（真实DPL礼盒490016727位于槽64，请求 `4000010000000000`），其他礼盒形状沿用各自槽位范围。线上补齐由探针选择真实长度，见[原生请求体补齐与解析探针](#原生请求体补齐与解析探针)。
+[LocalCommercePackets](../Server/src/Serve100.Protocol/LocalCommercePackets.cs) 的 `ReadGiftBoxUse` 接入C2S/Game/class1/opcode160的两个原生形状。普通 `[booster]`0/1与`[booster random]`0请求恰为 `slot U16 / openCount U32(1)`，共6B；原生40954E0在4095503创建160，4095513写U16槽，4095525写U32常数1，409552A立即发送，没有类别或选择尾。2026-12-15 clean-07 真实 37.9.13 客户端实测普通礼盒请求为 8B（`slot U16 + openCount U32(1) + 2 字节零尾`，如 `4200010000000000`，slot=66），服务端解析同时接受 6B 与 8B（末两字节为0）两种形状。随后 relay 样本：DPL礼盒 490016727 位于普通消耗品槽64可开启（请求 `4000010000000000`，响应88B含7个券，slot 64 原先被拒，已放宽槽校验到 64..120）；`[usable cera package]` 490709585 位于槽67，op510 请求 `430000`（3B应用体，线上补零）后生产服回的是 op160 120B 成功并带奖励，而不是文档中的 3B ACK510，需按生产样本再核对本服 ACK510 兼容性。资源kind分别为10hex/11hex，共用4093680派生工厂和40940C0使用路径；不能因名称random另造opcode，也不能将任意批量openCount当作已证请求。
 
 自选形状为 `slot U16 / openCount U32(1) / category U8 / subcategory U8 / selectedId U32 × N / attributeRowCount U8(M) / (template U32, ability U8) × M / extraCount U8(0)`，解码体长10+4×N+5×M，N=1..255、M=0..N。ID向量前没有数量字段，N由资源类别及完整尾共同确定。Protocol保留结构合法的候选解码，Game以当前来源资源确定唯一有效选择；类别坐标、不同ID、属性行身份、能力资格和完整尾均需匹配，不能截断属性行按普通请求执行。`[booster selection]`0/6同kind27hex进入选择窗口；尾值6本身不改变网络形状。带额外非零选择尾的其他变体仍不由本合同开放。
 
@@ -186,7 +186,7 @@ attach已证原生枚举为：0=默认/`[free]`，1=`[trade]`，2=`[trade delete
 
 普通装备协议使用[资产说明](Modules/Assets.md)中的已证实原生槽。NOTI13/14由配套启动器在34022A7/3418486读取完整119字节核心；普通穿戴通知14包含14个槽及FFFFFFFF清空行。Actor Mode1/3的33EDC30装备创建行是独立条件语法：[LocalEquipmentPackets](../Server/src/Serve100.Protocol/LocalEquipmentPackets.cs)逐字段构造记录向量、DWORD向量、索引列及有界晚段blob，空普通行56字节，非空行可变长度；禁止截取库存核心替代。源Serve100 fd59e68的NativeEquipmentSlots100/NativeEquipmentFields100核证原生槽和读取器；本仓库[EquipmentAssetsTests](../Server/tests/Serve100.Tests/EquipmentAssetsTests.cs)使用独立98字节条件向量和槽9借用摘要向量，属于合成协议验证，客户端UI为NOT_OBSERVED。原先混用宠物模板/serial的八字节Actor专尾已按匹配消费者更正为名称装饰模板/期限，详情见下段；宠物105和城镇宠物显示保持独立，装扮仍有socket/color条件块。完整Mode1/Mode3另包含slot26宠物创建行：PVF type26在放大字段后、记录向量前读取额外I32剩余秒数（033EDEBF），永久为-1，空条件行60字节；N13/14宠物核心0x16读取相同剩余秒数（038F3340），编号仍位于核心offset6/Actor行offset5。N14无法初始化空穿戴槽（034185BF），必须先由Actor创建。详见[特殊资产](Modules/SpecialAssets.md#宠物穿戴创建与刷新)。
 
-N2 Mode0十四摘要行后，以及Mode1/3装备绑定后的专尾，均为`U32名称装饰模板 + U32绝对到期秒`。AF044映像RVA0374B1C0/0374B208读取Raw8，0374B2CC比较期限，0374B42D创建装备type30；038F0AA7写CreateData+88，与038EEE4E从Core56读取的期限同址。零模板清除slot30显示；不能发宠物serial，也不能将其塞入十四个普通摘要行。NameTag单品C64为0/FF/FF，ACK仍用普通category=-1。N13角色金库list2和账号金库list12头U16为实际容量，其后数量字段为U32：空仓库正文为`02 <容量:U16> 00 00 00 00 00`共8字节，与成品服1/13样本一致；账号金库list12在容量后另有U32金币；装扮list1头U16为extra，每档8、容量120+extra。购买/重连投影及迁移边界见[特殊资产](Modules/SpecialAssets.md#装扮栏扩容与名称装饰卡)和[商城](Modules/Commerce.md#角色金库商城扩容)。
+N2 Mode0十四摘要行后，以及Mode1/3装备绑定后的专尾，均为`U32名称装饰模板 + U32绝对到期秒`。AF044映像RVA0374B1C0/0374B208读取Raw8，0374B2CC比较期限，0374B42D创建装备type30；038F0AA7写CreateData+88，与038EEE4E从Core56读取的期限同址。零模板清除slot30显示；不能发宠物serial，也不能将其塞入十四个普通摘要行。NameTag单品C64为0/FF/FF，ACK仍用普通category=-1。N13角色金库list2和账号金库list12头U16为实际容量；装扮list1头U16为extra，每档8、容量120+extra。购买/重连投影及迁移边界见[特殊资产](Modules/SpecialAssets.md#装扮栏扩容与名称装饰卡)和[商城](Modules/Commerce.md#角色金库商城扩容)。
 
 ## 原生请求体补齐与解析探针
 
@@ -194,7 +194,7 @@ N2 Mode0十四摘要行后，以及Mode1/3装备绑定后的专尾，均为`U32�
 
 探针在路由枚举时按模块注册：`LocalEntryModule`、`LocalQuestsModule`、`LocalSkillsModule`、`LocalAssetsModule`、`LocalCommerceModule` 继续覆盖入口、任务、技能、背包与商店；`NativeFinishedModule` 在 native codec 下注册 19/44/117；`LocalQuestTicketModule` 注册 507，按统一 19B 的 `LocalQuestTicketPackets.Read` 服务所有 507 包装模块；`LocalFateExchangeModule` 注册 707，按 `ReadCounts707` 同时接受原生 4B 与参考 8B 零尾两种形状；`LocalBattlePassModule` 注册 1767/1768/1772；`LocalEquipmentCraftModule` 注册 80/430/272/205/1734，分别使用各应用层解析器。
 
-2026-12-15 真实客户端（37.9.13）抓包中，`1/507` 线上 32B（应用体 19B，如 action58 应用体 `420000000000003A0000000000000000000000`）、`1/707` 线上 8B `0200000000000000`（应用体 4B `02000000`）、`1/1767` 线上 32B（应用体 29B，`0000000000000000210000000000020001000000000000000000000000`）、`1/80` 线上 28B `000310006C59D9176F01FFFF08000000DDAAD1BFB0F3CDC8FFFFFFFF`。这些请求的尾部字段或补齐字节全为零，没有探针时首个候选会短于应用体，导致解析失败或断线。1768 的 19B 应用体同样位于 32B 线上体中；1772 的原生 16B 体由 `ReadSocial` 判定长度，该解析器接受 13/14 字节并按零补齐到 15 字节，大于 15 字节且末尾全零时裁到 15 字节，模式仍位于偏移 13。已有 19（32→28）、23（16→8）、160（8→6 或 8 零尾）探针保持不变；候选由短到长尝试，故 707 的 8B 线体取原生 4B，160 的 8B 零尾线体取 6B（`ReadGiftBoxUse` 两种长度解析出的 DTO 相同）。回归覆盖见 [NativePaddedRequestTests](../Server/tests/Serve100.Tests/NativePaddedRequestTests.cs)。
+2026-12-15 真实客户端（37.9.13）抓包中，`1/507` 线上 32B（应用体 19B，如 action58 应用体 `420000000000003A0000000000000000000000`）、`1/707` 线上 8B `0200000000000000`（应用体 4B `02000000`）、`1/1767` 线上 32B（应用体 29B，`0000000000000000210000000000020001000000000000000000000000`）、`1/80` 线上 28B `000310006C59D9176F01FFFF08000000DDAAD1BFB0F3CDC8FFFFFFFF`。这些请求的尾部字段或补齐字节全为零，没有探针时首个候选会短于应用体，导致解析失败或断线。1768 的 19B 应用体同样位于 32B 线上体中；1772 的原生 16B 体由 `ReadSocial` 接受 14..16B，模式仍位于偏移 13。已有 19（32→28）、23（16→8）、160（8→6 或 8 零尾）探针保持不变；候选由短到长尝试，故 707 的 8B 线体取原生 4B，160 的 8B 零尾线体取 6B（`ReadGiftBoxUse` 两种长度解析出的 DTO 相同）。回归覆盖见 [NativePaddedRequestTests](../Server/tests/Serve100.Tests/NativePaddedRequestTests.cs)。
 
 ### 登录/进城 0/36 疲劳动态投影
 

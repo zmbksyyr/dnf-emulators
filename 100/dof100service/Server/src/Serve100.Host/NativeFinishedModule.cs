@@ -6,21 +6,25 @@ using Serve100.Protocol.Native;
 namespace Serve100.Host;
 
 /// <summary>
-/// 原生客户端（Server:NativeGameCodec=true）需要的回包和推送，字节来自 NativeFinishedTemplates。
+/// 原生客户端（Server:NativeGameCodec=true）需要的回包和推送，字节来自 NativeFinishedTemplates（由抓包生成）。
 /// 1c：客户端会发、原本没有路由的请求，回固定包。
 /// 1d：原生服务端在选角、1/63、进城、1/143 之后主动推送的包，挂在原处理器之后补发。
 /// 关闭 NativeGameCodec 时路由原样返回，不影响 S9A1 原有行为。
 /// </summary>
 public static class NativeFinishedModule
 {
-    private sealed class Flags {public bool Bootstrap;public readonly List<byte[]> Deferred=new();}
+    private sealed class Flags {public bool Bootstrap;public readonly List<byte[]> Deferred=new();public readonly List<Func<CancellationToken,Task>> Actions=new();}
     public static void Defer(GameSession session,byte[] frame)
     {var flags=Sessions.GetOrCreateValue(session);lock(flags)flags.Deferred.Add(frame);}
+    /// <summary>在延迟帧（如首登 N24）写完后再执行的连接级动作；用于把队友投影排到自身名册之后。</summary>
+    public static void DeferAction(GameSession session,Func<CancellationToken,Task> action)
+    {var flags=Sessions.GetOrCreateValue(session);lock(flags)flags.Actions.Add(action);}
     private static async ValueTask FlushDeferred(RouteContext context,CancellationToken token)
     {
-        var flags=Sessions.GetOrCreateValue(context.Session);byte[][] frames;
-        lock(flags){frames=[..flags.Deferred];flags.Deferred.Clear();}
+        var flags=Sessions.GetOrCreateValue(context.Session);byte[][] frames;Func<CancellationToken,Task>[] actions;
+        lock(flags){frames=[..flags.Deferred];flags.Deferred.Clear();actions=[..flags.Actions];flags.Actions.Clear();}
         foreach(var frame in frames)await context.SendAsync(frame,token);
+        foreach(var action in actions)await action(token);
     }
     private static readonly ConditionalWeakTable<GameSession,Flags> Sessions=new();
 
@@ -113,7 +117,11 @@ public static class NativeFinishedModule
                 foreach(var push in NativeFinishedTemplates.AfterBootstrap)
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,push.Opcode,packet.Sequence,PushBody(context,push)),token);
                 await context.RecordResultAsync("NativeFinishedPushes",$"before=1/143; count={NativeFinishedTemplates.AfterBootstrap.Length}");
-                return await inner.HandleAsync(packet,context,token);
+                var early=await inner.HandleAsync(packet,context,token);
+                var earlyFlags=Sessions.GetOrCreateValue(context.Session);Func<CancellationToken,Task>[] earlyActions;
+                lock(earlyFlags){earlyActions=[..earlyFlags.Actions];earlyFlags.Actions.Clear();}
+                foreach(var action in earlyActions)await action(token);
+                return early;
             }
             var result=await inner.HandleAsync(packet,context,token);
             await FlushDeferred(context,token);

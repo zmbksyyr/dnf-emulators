@@ -4,6 +4,7 @@ using System.Numerics;
 
 namespace Serve100.Protocol.Native;
 
+/// <summary>原生 codec：RC6 分组密码（客户端变体）。</summary>
 public sealed class DfoRc6Cipher
 {
 	private const int EffectiveKeyBytes = 32;

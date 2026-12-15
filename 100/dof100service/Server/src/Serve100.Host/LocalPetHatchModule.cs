@@ -3,6 +3,7 @@ using Serve100.Protocol;
 
 namespace Serve100.Host;
 
+/// <summary>宠物孵化（1/102）路由：替换原有同 opcode 的处理器。</summary>
 public static class LocalPetHatchModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)

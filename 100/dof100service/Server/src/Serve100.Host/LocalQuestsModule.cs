@@ -257,15 +257,7 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
         var equipment=quests is ILocalQuestTicketCatalog tickets?LocalQuestTicketRules.EquipmentSlotCandidates(character,tickets):[];
         var dpl=quests is ILocalQuestTicketCatalog dplQuests?LocalQuestTicketRules.DplCandidates(character,dplQuests):[];
         ushort[] available=ordinary.Concat(equipment).Concat(dpl).Distinct().Order().ToArray();
-        var packets=new List<(ushort Opcode,byte[] Body)>
-        {
-            (561,LocalQuestsPackets.Active(active)),
-            (21,LocalQuestsPackets.Available(character.Level,available)),
-        };
-        // 原生客户端（成品服对照）：0/356 已清任务是旧客户端专用，成品服从不发（见差异清单 1e）。
-        // 原生 codec 下不再发送，避免 30KB 压缩帧打断原生城镇加载。
-        if(!Serve100.Protocol.Native.NativeGameCodec.Enabled)
-            packets.Add((356,LocalQuestsPackets.Cleared(character.Gameplay.Quests.Cleared)));
-        return packets.ToArray();
+        return [(561,LocalQuestsPackets.Active(active)),(21,LocalQuestsPackets.Available(character.Level,available)),
+            (356,LocalQuestsPackets.Cleared(character.Gameplay.Quests.Cleared))];
     }
 }

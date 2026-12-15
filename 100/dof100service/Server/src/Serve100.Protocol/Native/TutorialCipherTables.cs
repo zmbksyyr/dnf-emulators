@@ -4,6 +4,7 @@ using System.IO;
 
 namespace Serve100.Protocol.Native;
 
+/// <summary>从内嵌二进制资源加载 MISTY1 S 盒与 Blowfish 初始 S 盒。</summary>
 internal static class TutorialCipherTables
 {
 	public static uint[] Misty1S7 { get; } = Load("algo06_misty1_s7.bin", 128);

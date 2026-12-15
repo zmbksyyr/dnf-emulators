@@ -16,6 +16,8 @@ public sealed class GameSession : IAsyncDisposable
     private Task? _disposeTask;
     private CommitUncertainty? _uncertainCommit;
     public Guid Id { get; } = Guid.NewGuid();
+    /// <summary>本会话所属账号，见 <see cref="LocalAccountContext"/>。游戏登录前为 local。</summary>
+    public string Account { get; set; } = LocalAccountSnapshot.LocalAccount;
     public GameSession(int queueCapacity, ICommandExecutor executor)
     {
         if (queueCapacity is < 1 or > 1024) throw new ArgumentOutOfRangeException(nameof(queueCapacity));
@@ -48,6 +50,7 @@ public sealed class GameSession : IAsyncDisposable
     }
     private async Task ProcessAsync()
     {
+        LocalAccountContext.Attach(this);
         try
         {
             await foreach (var pending in _commands.Reader.ReadAllAsync(_lifetime.Token))

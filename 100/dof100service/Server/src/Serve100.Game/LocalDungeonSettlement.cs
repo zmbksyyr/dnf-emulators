@@ -147,7 +147,7 @@ public static class LocalDungeonSettlementRules
         LocalDungeonState run,LocalDungeonBossConfirmationCommand command)
     {
         var body=command.CompleteBody;
-        if(body.IsDefault || body.Length!=39 || BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan())!=command.ReportedOwnerKey
+        if(body.IsDefault || body.Length is not (39 or 40) || BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan())!=command.ReportedOwnerKey
             || BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan()[2..])!=command.Actor
             || BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan()[4..])!=0 || body[12]!=0)
             throw new InvalidDataException("Object confirmation differs from its complete native input");
@@ -1151,7 +1151,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             }
             catch{write.Dispose();throw;}
         }
-        catch(LocalEntryLeaseException){return Fail(LocalDungeonSettlementStatus.LeaseLost,"Settlement owner or current revision was retired");}
+        catch(LocalEntryLeaseException ex){return Fail(LocalDungeonSettlementStatus.LeaseLost,"Settlement owner or current revision was retired @"+ex.StackTrace?.Split('\n').FirstOrDefault()?.Trim());}
         catch(LocalEntryPersistenceException ex){return Fail(LocalDungeonSettlementStatus.PersistenceFailure,ex.Phase);}
         catch(InvalidDataException ex){return Fail(LocalDungeonSettlementStatus.Rejected,ex.Message);}
         catch(JsonException ex){return Fail(LocalDungeonSettlementStatus.Rejected,ex.Message);}

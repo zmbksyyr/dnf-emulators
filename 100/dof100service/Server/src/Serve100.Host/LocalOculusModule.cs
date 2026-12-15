@@ -9,13 +9,13 @@ namespace Serve100.Host;
 public static class LocalOculusModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
-        ILocalOculusCatalog catalog)
+        ILocalOculusCatalog catalog,LocalPartyWorld? world=null)
     {
         foreach(var route in inner)yield return route;
         foreach(ushort opcode in new ushort[]{12,1735,1736})
-            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(catalog));
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(catalog,world));
     }
-    private sealed class Handler(ILocalOculusCatalog catalog):IFrameHandler
+    private sealed class Handler(ILocalOculusCatalog catalog,LocalPartyWorld? world):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -25,13 +25,25 @@ public static class LocalOculusModule
                 var create=LocalPartyCreatePackets.Read(packet.Body);
                 if(create.SemiRaidType!=6)
                 {
+                    var settings=LocalPartySettings.FromCreate(create);
+                    if(world!=null&&await world.CheckOrdinaryCreateAsync(context.Session,settings,token)==OrdinaryPartyCreateCheck.Reject)
+                    {
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,12,packet.Sequence,
+                            LocalOculusPackets.CommandRejected()),token);
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,488,packet.Sequence,
+                            LocalServerNoticePackets.Announcement("当前无法修改普通队伍；只有队长可在原队伍设置一致时重复建队。")),token);
+                        return new("LocalOrdinaryPartyRejected","World party settings/leader mismatch");
+                    }
                     var ordinary=await context.Session.SubmitAsync(new LocalOrdinaryPartyCreateCommand(create.KindRaw,create.TitleStyle,
                         create.TitleBytes.ToImmutableArray(),create.Capacity,create.Difficulty,create.DetailRaw8,create.OptionsRaw,
                         context.NativePartyNotices&&create.SemiRaidType==0&&create.SemiRaidMode==0&&create.Dungeon==0&&create.DetailRaw6==0),token);
                     var party=ordinary.Outcome as LocalOrdinaryPartyOutcome??throw new ProtocolException("Unexpected ordinary party owner result");
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,12,packet.Sequence,
                         party.Accepted?LocalOculusPackets.CommandAccepted():LocalOculusPackets.CommandRejected()),token);
-                    if(party.Accepted)
+                    bool worldRoster=false;
+                    if(party.Accepted&&world!=null)
+                        worldRoster=await world.ApplyOrdinaryCreateAsync(context.Session,settings,party.Party!.Character,token);
+                    if(party.Accepted&&!worldRoster)
                     {
                         var state=party.Party!;
                         var view=new LocalOculusPartySelfView(9999,state.Character,0,

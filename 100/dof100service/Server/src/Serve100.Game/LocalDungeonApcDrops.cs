@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
+// 副本 APC 击杀掉落：资格判断、掉落凭证生成与提交后校验。
 public interface ILocalDungeonApcDropCatalog
 {
     bool SupportsApcIndependent(LocalDungeonState run,LocalDungeonMonster monster);

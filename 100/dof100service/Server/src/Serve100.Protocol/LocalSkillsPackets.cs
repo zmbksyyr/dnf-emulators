@@ -107,13 +107,14 @@ public static class LocalSkillsPackets
     public static byte[] Skills(ushort sp,ushort tp,IReadOnlyList<LocalSkillWireRow> rows)
         =>Skills(sp,tp,rows,sp,tp,rows);
     public static byte[] Skills(ushort sp,ushort tp,IReadOnlyList<LocalSkillWireRow> rows,
-        ushort otherSp,ushort otherTp,IReadOnlyList<LocalSkillWireRow> otherRows,bool native100=false)
+        ushort otherSp,ushort otherTp,IReadOnlyList<LocalSkillWireRow> otherRows)
     {
         byte[] normal=Tree(sp,tp,rows),other=Tree(otherSp,otherTp,otherRows);
-        var info=new LocalGameplayProto();
-        // The native 37.9.13 envelope contains the two trees without the legacy field 1.
-        if(!native100)info.UInt(1,19);
-        byte[] payload=info.Message(2,normal).Message(2,other).Bytes();
+        // 原生 0/19 没有字段 1，直接是两个 field2 技能页；
+        // 多写 field1 会多出 2 字节，原生客户端技能栏会是空的。
+        var proto=new LocalGameplayProto();
+        if(!Native.NativeGameCodec.Enabled)proto.UInt(1,19);
+        byte[] payload=proto.Message(2,normal).Message(2,other).Bytes();
         return new PacketWriter(payload.Length+4).U32(checked((uint)payload.Length)).Raw(payload).Bytes();
     }
     private static byte[] Tree(ushort sp,ushort tp,IReadOnlyList<LocalSkillWireRow> rows)

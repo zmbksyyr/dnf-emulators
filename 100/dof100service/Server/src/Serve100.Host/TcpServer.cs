@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading.Channels;
@@ -12,6 +12,7 @@ public sealed class TcpServer : IAsyncDisposable
 {
     private static readonly System.Text.Json.JsonSerializerOptions JsonOptions=new(){MaxDepth=1024};
     private readonly ServerOptions _options;
+    private readonly RemoteAddressFilter _remoteFilter;
     private readonly RouteRegistry _routes;
     private readonly IDiagnosticSink _diagnostics;
     private readonly ILogger _log;
@@ -48,7 +49,7 @@ public sealed class TcpServer : IAsyncDisposable
         Func<GameSession>? sessionFactory = null, IConnectionLifecycle? lifecycle = null, string? runId = null,bool nativePartyNotices=false,bool nativeChannelInformation=false,
         ILocalPetNameCatalog? petNames=null,bool nativeTownProfile140=false)
     {
-        options.Validate(); _options=options; _routes=routes;_diagnostics=diagnostics;_log=log;
+        options.Validate(); _options=options;_remoteFilter=new(options.AllowedRemoteAddresses); _routes=routes;_diagnostics=diagnostics;_log=log;
         if(nativeChannelInformation && options.AdditionalGameChannels.Keys.Any(id=>id is not
             (LocalChannelCatalog.FreeDuelId or LocalChannelCatalog.RankedDuelId or LocalChannelCatalog.OculusId)))
             throw new InvalidOperationException("Native channel information requires the published byte-sized local identities");
@@ -77,7 +78,8 @@ public sealed class TcpServer : IAsyncDisposable
                 else { if(!_gameChannelPorts.TryAdd(channelId,actual))throw new InvalidOperationException("Duplicate game channel listener");if(channelId==19)GamePort=actual; }
                 _acceptors.Add(AcceptAsync(listener,kind,channelId));
                 _log.LogInformation("ListenerReady {Transport} {Address} {Port}",kind,_options.Address,actual);
-                foreach(string alias in _options.AliasAddresses)
+                // 绑 0.0.0.0 时已覆盖所有回环别名，再绑别名在 Linux 上会 EADDRINUSE。
+                foreach(string alias in _options.BindsAnyAddress?[]:_options.AliasAddresses)
                 {
                     var mirror=new Socket(IPAddress.Parse(alias).AddressFamily,SocketType.Stream,ProtocolType.Tcp);
                     _listeners.Add(mirror); mirror.Bind(new IPEndPoint(IPAddress.Parse(alias),actual)); mirror.Listen(_options.MaximumConnections);
@@ -106,6 +108,11 @@ public sealed class TcpServer : IAsyncDisposable
                     // Idle listeners own no quota. Each accept loop can hold at most one
                     // accepted socket while waiting, so overload does not spawn unbounded tasks.
                     socket=await listener.AcceptAsync(_stop.Token);socket.NoDelay=true;
+                    if(!_remoteFilter.Allows(socket.RemoteEndPoint))
+                    {
+                        _log.LogWarning("RemoteAddressRejected {Transport} {Remote}",kind,socket.RemoteEndPoint);
+                        socket.Dispose();socket=null;continue;
+                    }
                     Interlocked.Increment(ref _waitingForSlot);
                     try {await _slots.WaitAsync(_stop.Token);ownsSlot=true;}
                     finally {Interlocked.Decrement(ref _waitingForSlot);}
@@ -148,6 +155,7 @@ public sealed class TcpServer : IAsyncDisposable
     }
     private async Task RunConnectionAsync(Connection c)
     {
+        Serve100.Game.LocalAccountContext.Attach(c.Session); // 本连接的收包/路由处理都按会话绑定的账号访问存储
         Exception? failure=null;
         try { await c.RunAsync(); }
         catch(Exception ex)
@@ -230,6 +238,7 @@ public sealed class TcpServer : IAsyncDisposable
         private readonly TransportKind _kind;
         private readonly int _channelId;
         private readonly GameSession _session;
+        public GameSession Session=>_session;
         private readonly CancellationTokenSource _closed;
         private sealed record Correlation(string TraceId,string? RequestTraceId,byte? RequestClass,ushort? RequestOpcode,ushort? RequestSequence,
             DiagnosticSessionState? BeforeState=null);
@@ -238,7 +247,13 @@ public sealed class TcpServer : IAsyncDisposable
         private readonly FrameAccumulator _frames;
         // Unpatched-client codec; null keeps S9A1's plaintext wire. Traces always show plaintext.
         private readonly Serve100.Protocol.Native.NativeGameCodec? _native;
+        // 调试开关：黄金回放（见 GoldenReplay），默认 null。
+        private readonly GoldenReplay? _golden;
         private readonly string? _localEndpoint,_remoteEndpoint;
+        private readonly IPEndPoint? _remoteEndPoint;
+        // _outbound is SingleWriter=true; dispatch, death clock and the town
+        // world may enqueue concurrently, so every producer serializes here.
+        private readonly SemaphoreSlim _sendGate=new(1,1);
         private int _canceled;
         private readonly TaskCompletionSource _cancelCompleted=new(TaskCreationOptions.RunContinuationsAsynchronously);
         private Exception? _cancelSecondary;
@@ -257,10 +272,12 @@ public sealed class TcpServer : IAsyncDisposable
         {
             _server=server;_socket=socket;_kind=kind;_session=session;_channelId=channelId;
             _localEndpoint=socket.LocalEndPoint?.ToString();_remoteEndpoint=socket.RemoteEndPoint?.ToString();
+            _remoteEndPoint=socket.RemoteEndPoint as IPEndPoint;
             _closed=CancellationTokenSource.CreateLinkedTokenSource(server._stop.Token);
             _received=Queue(server._options.ReceiveQueueCapacity);_outbound=Queue(server._options.SendQueueCapacity);
             _frames=new(kind,PacketDirection.ClientToServer,server._options.MaximumFrameBytes,server._options.ReceiveChunkBytes);
             if(kind==TransportKind.Game&&Serve100.Protocol.Native.NativeGameCodec.Enabled)_native=new();
+            if(_native!=null)_golden=GoldenReplay.TryCreate();
         }
         private static Channel<FrameEnvelope> Queue(int n)=>Channel.CreateBounded<FrameEnvelope>(new BoundedChannelOptions(n)
         {SingleReader=true,SingleWriter=true,FullMode=BoundedChannelFullMode.Wait,AllowSynchronousContinuations=false});
@@ -270,8 +287,6 @@ public sealed class TcpServer : IAsyncDisposable
             byte? cls=raw.Length>0?raw[0]:null;
             ushort? op=raw.Length>=(_kind==TransportKind.Channel?2:3)
                 ? _kind==TransportKind.Channel?raw[1]:System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(1)):null;
-            // 原生客户端遥测（成品服同样不回包）：1/1928 每秒约 10 包、1/1270 每 10 秒、1/469 开技能窗。只丢日志，不影响分发。
-            if(direction==PacketDirection.ClientToServer && cls==1 && op is 1928 or 1270 or 469 && _kind==TransportKind.Game)return;
             correlation ??=_requestCorrelation.Value;
             var context=RuntimeLogging.Context(_server._runId,_session.Id,correlation?.TraceId,correlation?.RequestTraceId,
                 _localEndpoint,_remoteEndpoint,correlation?.RequestClass,correlation?.RequestOpcode,correlation?.RequestSequence,_session.Snapshot);
@@ -463,7 +478,7 @@ public sealed class TcpServer : IAsyncDisposable
         {
             if (_server._lifecycle != null)
                 await _server._lifecycle.OpenedAsync(_kind,new(_session,QueueSendAsync,
-                    (outcome,detail)=>Trace([],outcome,detail)){ChannelId=_channelId,NativePartyNotices=_server.NativePartyNotices,NativeChannelInformation=_server.NativeChannelInformation,PetNames=_server.PetNames,NativeTownProfile140=_server.NativeTownProfile140},_closed.Token);
+                    (outcome,detail)=>Trace([],outcome,detail)){ChannelId=_channelId,RemoteEndPoint=_remoteEndPoint,NativePartyNotices=_server.NativePartyNotices,NativeChannelInformation=_server.NativeChannelInformation,PetNames=_server.PetNames,NativeTownProfile140=_server.NativeTownProfile140},_closed.Token);
             await DispatchAsync();
         }
         private async Task ReceiveAsync()
@@ -532,6 +547,12 @@ public sealed class TcpServer : IAsyncDisposable
                         _dispatchSequence=packet.Sequence;
                         _dispatchPayload=payload=ProjectPayload(packet);
                         await Trace(raw,"DispatchStarted",payload:payload);
+                        if(_golden!=null&&_native?.Ready==true&&!GoldenReplay.PassThrough(packet))
+                        {
+                            string golden=await _golden.HandleAsync(packet,LocalChannelInformationPackets.ServerGroup,checked((byte)_channelId),QueueSendAsync,_closed.Token);
+                            await Trace(raw,"GoldenReplay",golden,payload:payload);
+                            await DispatchCompleted(raw,"GoldenReplay",golden,payload);continue;
+                        }
                         if(!_server._routes.TryGet(packet.Key,out var handler))
                         {
                             await Trace(raw,"UnsupportedOpcode","PENDING; no reply sent",payload:payload);
@@ -540,7 +561,7 @@ public sealed class TcpServer : IAsyncDisposable
                         using var scope=_server._log.BeginScope(RuntimeLogging.Context(_server._runId,_session.Id,frame.Correlation.TraceId,
                             frame.Correlation.RequestTraceId,_localEndpoint,_remoteEndpoint,packet.Class,packet.Opcode,
                             _kind==TransportKind.Game ? packet.Sequence : null,_session.Snapshot));
-                        var result=await handler.HandleAsync(packet,new(_session,QueueSendAsync,(outcome,detail)=>Trace(raw,outcome,detail,payload:payload)){ChannelId=_channelId,NativePartyNotices=_server.NativePartyNotices,NativeChannelInformation=_server.NativeChannelInformation,PetNames=_server.PetNames,NativeTownProfile140=_server.NativeTownProfile140},_closed.Token);
+                        var result=await handler.HandleAsync(packet,new(_session,QueueSendAsync,(outcome,detail)=>Trace(raw,outcome,detail,payload:payload)){ChannelId=_channelId,RemoteEndPoint=_remoteEndPoint,NativePartyNotices=_server.NativePartyNotices,NativeChannelInformation=_server.NativeChannelInformation,PetNames=_server.PetNames,NativeTownProfile140=_server.NativeTownProfile140},_closed.Token);
                         await Trace(raw,result.Outcome,result.Detail,payload:payload);
                         await DispatchCompleted(raw,result.Outcome,result.Detail,payload);
                     }
@@ -548,11 +569,7 @@ public sealed class TcpServer : IAsyncDisposable
                     {
                         payload=payload is {} decoded ? decoded with {ParseError=ex.Message} : null;
                         await Trace(raw,"RejectedProtocol",ex.Message,payload:payload,exception:ex);
-                        await DispatchCompleted(raw,"RejectedProtocol",ex.Message,payload);
-                        // 原生客户端会发大量 S9A1 解析器未覆盖的变体（如 1/681 其它活动号）。只丢弃这一包，不踢线；
-                        // 旧行为是 Cancel() 断开，客户端弹「网络连接中断(-1)」。
-                        if(_native?.Ready==true)continue;
-                        Cancel();return;
+                        await DispatchCompleted(raw,"RejectedProtocol",ex.Message,payload);Cancel();return;
                     }
                     catch(OperationCanceledException ex)
                     {await Trace(raw,"CanceledDuringDispatch",payload:payload,exception:ex);await DispatchCompleted(raw,"Canceled",ex.Message,payload);throw;}
@@ -577,16 +594,18 @@ public sealed class TcpServer : IAsyncDisposable
             {
                 _ = PacketCodec.Decode(raw,_kind,PacketDirection.ServerToClient,_server._options.MaximumFrameBytes);
                 if(!_session.Snapshot.Active) throw new OperationCanceledException("Session closed");
-                if(_kind==TransportKind.Game&&GoldenGate.Suppress(_session,raw))
-                {await Trace(raw,"GoldenSuppressed",direction:PacketDirection.ServerToClient,correlation:correlation,state:state);return;}
                 using var linked=CancellationTokenSource.CreateLinkedTokenSource(token,_closed.Token);
-                await _outbound.Writer.WriteAsync(new((byte[])raw.Clone(),correlation,state),linked.Token);
+                await _sendGate.WaitAsync(linked.Token);
+                try { await _outbound.Writer.WriteAsync(new((byte[])raw.Clone(),correlation,state),linked.Token); }
+                finally { _sendGate.Release(); }
                 if(request!=null)Interlocked.Increment(ref _dispatchQueuedPackets);
                 await Trace(raw,"SendEnqueued",direction:PacketDirection.ServerToClient,correlation:correlation,state:state);
             }
             catch(Exception ex)
             {await Trace(raw,"SendEnqueueFailed",ex.ToString(),PacketDirection.ServerToClient,correlation:correlation,exception:ex,state:state);throw;}
         }
+        private static readonly HashSet<ushort> DropOps=(Environment.GetEnvironmentVariable("SERVE100_NATIVE_DROP_OPS")??"")
+            .Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries).Select(ushort.Parse).ToHashSet();
         private async Task SendAsync()
         {
             try
@@ -594,6 +613,9 @@ public sealed class TcpServer : IAsyncDisposable
                 await foreach(var frame in _outbound.Reader.ReadAllAsync(_closed.Token))
                 {
                     byte[] raw=frame.Raw;
+                    // 调试开关 SERVE100_NATIVE_DROP_OPS=97,99,...：原生模式下不发这些 class0 推送，用于排查多发的包。
+                    if(_native!=null&&raw.Length>=3&&raw[0]==0&&DropOps.Contains(System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(1))))
+                    {await Trace(raw,"DroppedByDebugSwitch",direction:PacketDirection.ServerToClient,correlation:frame.Correlation,state:frame.State);continue;}
                     var payload=ProjectPayload(raw,PacketDirection.ServerToClient);
                     byte[] wire=_native?.Outbound(raw) ?? raw;
                     if(!_session.Snapshot.Active)
@@ -643,7 +665,7 @@ public sealed class TcpServer : IAsyncDisposable
             // Pin the source until both cancellations return, without holding
             // a connection lock across owner callbacks.
             await _cancelCompleted.Task;
-            _socket.Dispose();await _session.DisposeAsync();_closed.Dispose();
+            _socket.Dispose();await _session.DisposeAsync();_closed.Dispose();_sendGate.Dispose();
         }
     }
 }

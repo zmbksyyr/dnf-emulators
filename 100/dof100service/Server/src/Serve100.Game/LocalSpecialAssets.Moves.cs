@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
+// 特殊资产（时装/宠物等，列表 1）移动的路由判断与规划规则。
 public static class LocalSpecialMoveRules
 {
     public static bool IsSpecialRoute(LocalAssetMove move)=>move.SourceList==1 || move.DestinationList==1

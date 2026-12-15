@@ -3,6 +3,7 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Storage;
 
+// SQLite 存储：计数器示例模块的初始化、读取与预写入。
 public sealed partial class SqliteStateStore
 {
     public async Task InitializeCounterAsync(CancellationToken token)

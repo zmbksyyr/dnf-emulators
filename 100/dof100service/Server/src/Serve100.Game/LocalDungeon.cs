@@ -143,7 +143,8 @@ public sealed record LocalDungeonActorSpace(Guid Owner,int NextActor=402) : IMod
         var scenes=LocalDungeonNavigation.Scenes(rooms).ToArray();
         int count=dynamicCount??Math.Max(1,scenes.Sum(r=>r.Monsters.Length+r.Companions.Length));
         if(count<1)throw new InvalidDataException("Actor reservation must be positive");
-        int first=NextActor;
+        // 成品每次进图都从 402 重新编号（客户端按本次 0/29 的 actor 键上报）。
+        int first=402;
         // Native passive deaths use their template code in the same notice key
         // space as generated actors. Keep the entire run's contiguous allocation
         // clear of those keys, including later rooms and companions.
@@ -488,8 +489,6 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
             case LocalDungeonEnterCommand enter:
                 if(!current || (!enter.NormalOptions&&!enter.TrainingOptions) || !run.Permissions.Contains(enter.Dungeon))
                     return Unavailable(enter.Dungeon,"Unsupported options or no current selector permission");
-                if(run.Gate==LocalTutorialRules.Gate&&(enter.Difficulty!=0||enter.ChallengeStage!=0))
-                    return Result(LocalDungeonStatus.Rejected,run,reason:"The opening requires its default difficulty and stage");
                 if(LocalFarmingDungeonRules.Challenge(enter.Dungeon)
                     && !LocalFarmingDungeonRules.ChallengeFameEligible(character))
                     return Result(LocalDungeonStatus.Rejected,run,

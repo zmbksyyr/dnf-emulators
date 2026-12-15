@@ -5,6 +5,7 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Storage;
 
+// 数据库结构升级：勋章相关表与数据迁移。
 internal static partial class SqliteSchemaMigrations
 {
     private static async Task UpgradeMedalInventoryAsync(SqliteConnection db,SqliteTransaction tx,CancellationToken token)

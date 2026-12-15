@@ -1,4 +1,4 @@
-﻿using System.Collections.Immutable;
+using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Protocol;
 
@@ -32,20 +32,24 @@ public static class LocalFateModule
             // and16/reference empty activity forms retain their own owner.
             if(packet.Opcode==18 && packet.Body.Length>16 && inner is not null)
                 return await inner.HandleAsync(packet,context,token);
-            // 原生客户端进城后发 1/681（活动号 0x104A=4170，U32 8，U32 时间戳）。成品服回 0/1984 计时状态 + 1/681「01 4A10 0000 0800 0000」。
-            // S9A1 解析器不认识该活动号，不回包时客户端卡在这一步，不再发 1/1873，城镇停在未就绪状态。
-            if(packet.Opcode==681 && Serve100.Protocol.Native.NativeGameCodec.Enabled && packet.Body.Length>=12
-                && System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(packet.Body)==0x104A)
+            // 100 原生客户端的 1/681 事件 4170 是在线时长奖励计时上报：[事件][类型][时间戳][0]。
+            // 成品回 0/1984(68)=[类型][服务器时间][0][档位1..5][下一档时间] 和 1/681(48)=[01][事件][类型]。
+            // 我方未实现在线奖励：回第 5 档、下一档时间 0（全部领完），客户端停止计时，不发奖励。
+            // 不认识该事件就抛协议异常会断线，客户端随之退出。
+            if(packet.Opcode==681 && Serve100.Protocol.Native.NativeGameCodec.Enabled && packet.Body.Length>=8
+                && System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(packet.Body)==4170)
             {
-                uint stamp=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(packet.Body[8..]);
+                uint kind=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(packet.Body[4..]);
                 var timer=new byte[68];
-                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(timer,8);
-                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(timer.AsSpan(4),stamp+7);
-                timer[9]=1;
-                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(timer.AsSpan(10),stamp+1080);
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(timer,kind);
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(timer.AsSpan(4),(uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                timer[9]=5;
+                var ack=new byte[48];ack[0]=1;
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(ack.AsSpan(1),4170);
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(5),kind);
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1984,packet.Sequence,timer),token);
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,681,packet.Sequence,[1,0x4A,0x10,0,0,8,0,0,0]),token);
-                return new("NativeFateTimer");
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,681,packet.Sequence,ack),token);
+                return new("LocalOnlineTimeRewardAcknowledged",$"kind={kind}; online reward not implemented, reported as completed");
             }
             var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
             var run=context.Session.Snapshot.Get<LocalDungeonState>();

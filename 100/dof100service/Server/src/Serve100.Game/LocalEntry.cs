@@ -42,13 +42,16 @@ public sealed record LocalCharacterStats(ImmutableDictionary<string,long> Values
 public sealed record LocalCharacterTemplate(byte Job, LocalCharacterStats Stats, string SourceHash)
 {
     public LocalGameplayProfile Gameplay { get; init; } = LocalGameplayProfile.Empty;
-    public ImmutableArray<LocalItemTemplate> StarterEquipment { get; init; } = [];
+    // PVF .chr [create equipment list]：每个部位取 0 后第一个 ID。
+    // 同 rednf DB_CreateCharac::CreateEquip：建角时由服务端按 PVF 写入穿戴位。
+    public ImmutableArray<uint> CreateEquipmentIds { get; init; } = [];
+    // InstanceId 为空，由存储在建角事务里分配。
+    public ImmutableArray<LocalItemAsset> StarterEquipment { get; init; } = [];
 }
 public interface ILocalCharacterTemplates
 {
     LocalCharacterTemplate? Get(byte job);
     LocalCharacterTemplate? Get(byte job,byte growType)=>growType==0?Get(job):null;
-    ImmutableArray<LocalItemTemplate> GetStarterEquipment(byte job,byte growType)=>[];
 }
 public sealed record LocalCharacter(ushort Id, byte StorageSlot, string Name, byte Job, byte Level, uint Created,
     long Revision, LocalCharacterStats Stats, ushort Town, ushort Area, ushort X, ushort Y, byte Direction, byte State,
@@ -150,7 +153,7 @@ public static class LocalEntryRules
     // non-ASCII spelling is preserved rather than inventing a locale-specific rule.
     public static string NameKey(string name)=>string.Create(name.Length,name,static (target,source)=>
     {for(int i=0;i<source.Length;i++)target[i]=source[i] is >= 'A' and <= 'Z'?(char)(source[i]+('a'-'A')):source[i];});
-    public static bool Owns(LocalAccountSnapshot state,Guid owner)=>state.Account==LocalAccountSnapshot.LocalAccount
+    public static bool Owns(LocalAccountSnapshot state,Guid owner)=>state.Account==LocalAccountContext.Current
         && state.OwnerGuid==owner && state.Epoch>0 && state.Phase!=LocalEntryPhase.Exited;
     public static bool CanManageRoster(LocalAccountSnapshot state)=>state.Phase is LocalEntryPhase.Authenticated or LocalEntryPhase.CharacterList;
     public static bool CanSelect(LocalAccountSnapshot state,ushort index)=>state.Phase is LocalEntryPhase.Authenticated or LocalEntryPhase.CharacterList
@@ -255,9 +258,6 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     // Character selection starts in the resource-backed home room.
                     // Keep the region, but leave via its resource-defined room
                     // exit rather than teleporting back to the logout coordinates.
-                    // 选角进入共用赛丽亚房间，并把返回点规范成房间出口声明里的地区落点；
-                    // 出房间走 1418（房间返回），位置与 N23/N24 必须与客户端实际所在区域一致，
-                    // 否则客户端不会触发出口。
                     if(channel.Kind==LocalChannelKind.Town && !LocalTutorialRules.Pending(selected) && towns?.RoomEntry(selected) is {} home)
                     {
                         bool inRoom=towns.IsRoom(selected.Town,selected.Area);
@@ -287,7 +287,8 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     // durable town writes, shops and dungeon entry remain unavailable.
                     if(duel)return new("LocalEntry",new LocalEntryOutcome(channel.Ready?LocalEntryStatus.DuelReady:LocalEntryStatus.DuelLoading,before)
                         {Channel=channel with {Ready=true,Position=channel.Ready?channel.Position:LocalDuelEntryRules.Spawn(channel.Kind)}});
-                    if(sync.BootstrapOnly && before.Phase is LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady)return Result(LocalEntryStatus.TownSyncIgnored);
+                    if(sync.BootstrapOnly && before.Selected is { } pending && LocalTutorialRules.Pending(pending)
+                                                && (before.Phase is LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady))return Result(LocalEntryStatus.TownSyncIgnored);
                     if(before.Phase==LocalEntryPhase.TownReady)return Result(LocalEntryStatus.AlreadyTownReady);
                     var phase=before.Phase==LocalEntryPhase.Selected?LocalEntryPhase.TownLoading:LocalEntryPhase.TownReady;
                     if(oculusChannel)
@@ -320,18 +321,6 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(towns==null)return Result(LocalEntryStatus.TownRouteUnavailable);
                     if(!towns.AllowsMovement(before.Selected!,LocalTownRules.Point(before.Selected!) with {X=motion.X,Y=motion.Y}))return Result(LocalEntryStatus.Invalid);
                     // Native35 and623 share the 1..9 grid axis; never store it in scene direction.
-                    // 赛丽亚房间出口：客户端只在“走进触发区”的瞬间发一次1418，被拒或原地停住
-                    // 就不会再发。这里按 new_seria_room.map 声明的出口矩形（858,103,30,300）
-                    // 自行完成房间返回，避免玩家被锁在房间里。
-                    if(towns.IsRoom(before.Selected!.Town,before.Selected.Area)
-                        && motion.X is >=858 and <888 && motion.Y is >=103 and <403)
-                    {
-                        var roomExitTarget=before.Selected.RoomReturnPoint??towns.RoomExit(before.Selected.Town,before.Selected.Area,before.Selected.Level);
-                        if(roomExitTarget is not null)
-                            return await SaveTown(before.Selected with {Town=roomExitTarget.Town,Area=roomExitTarget.Area,
-                                X=roomExitTarget.X,Y=roomExitTarget.Y,Direction=roomExitTarget.Direction,State=0,
-                                Revision=checked(before.Selected.Revision+1)},LocalEntryStatus.RoomReturned);
-                    }
                     return await SaveTown(before.Selected! with {X=motion.X,Y=motion.Y,WireTail=motion.Speed,
                         Revision=checked(before.Selected!.Revision+1)},LocalEntryStatus.MotionSaved);
                 case LocalTownChangeCommand change:
@@ -535,3 +524,4 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
         public void Dispose(){if(Interlocked.Exchange(ref _disposed,1)==0)_write.Dispose();}
     }
 }
+

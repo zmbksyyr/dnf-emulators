@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 
 namespace Serve100.Game;
 
+// 时装打孔（徽章槽）：打孔道具与目标定义、规划/复验与执行器。
 public sealed record LocalAvatarDrillDefinition(LocalItemTemplate Source,byte NativeRestriction);
 public sealed record LocalAvatarDrillTarget(LocalSpecialTemplate Template,byte Grade);
 public interface ILocalAvatarDrillCatalog

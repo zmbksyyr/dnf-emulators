@@ -46,14 +46,42 @@ public static class LocalGameplayInitialization
 }
 
 public sealed class LocalGameplayCharacterTemplates(ILocalCharacterTemplates inner,ILocalSkillCatalog skills,
-    ILocalProgressionCatalog progression,Func<DateTimeOffset>? clock=null,ILocalTutorialCatalog? tutorials=null) : ILocalCharacterTemplates
+    ILocalProgressionCatalog progression,Func<DateTimeOffset>? clock=null,ILocalTutorialCatalog? tutorials=null,ILocalItemTemplates? items=null) : ILocalCharacterTemplates
 {
+    // rednf DisPatcher_CreateCharac::makeGift + DB_CreateCharac::CreateEquip：建角装备由服务端按资源生成并写入穿戴位。
+    // 这里只生成内容（InstanceId 空），存储在建角事务里分配 UID 并写库。模板缺失/职业不符的件跳过。
+    private ImmutableArray<LocalItemAsset> Starter(byte job,ImmutableArray<uint> ids)
+    {
+        if(items is null||ids.IsDefaultOrEmpty)return [];
+        var rows=ImmutableArray.CreateBuilder<LocalItemAsset>();
+        foreach(uint id in ids)
+        {
+            var t=items.Get(id);
+            if(t is null||!LocalItemRules.ValidTemplate(t)||(t.UsableJobs&(1<<job))==0)continue;
+            ushort slot;
+            if(t.Kind==LocalItemKind.Weapon)slot=12;
+            else if(t.Kind==LocalItemKind.Equipment&&t.WornSlotIsNative)slot=t.WornSlot;
+            else continue;
+            if(rows.Any(r=>r.Slot==slot))continue;
+            uint quality=1+(uint)(System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(
+                System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"create-equipment:{job}:{id}:{t.ResourceHash}")))%999_999_997);
+            var row=new LocalItemAsset(Guid.Empty,t,1,3,slot,new(quality,t.MaximumDurability),ImmutableArray.CreateRange(new byte[119]),[]);
+            if(!LocalItemRules.WearSlot(row))continue;
+            rows.Add(row);
+        }
+        return rows.ToImmutable();
+    }
+    // 新角色默认跳过教程：原生客户端在教程副本 7115 回完 1/1499 后不发 1/1873，会卡在加载。
+    // 教程完成本来只改 Completed 和返回点（LocalTutorialRules.Complete），新角色出生点就是返回点 38/0/1677,222，
+    // 所以建角直接写 Completed=true，1/4 首登尾部发 03 01 1E 1F 后正常进城。SERVE100_TUTORIAL_SKIP=0 关闭。
+    private static bool SkipOpening=>Environment.GetEnvironmentVariable("SERVE100_TUTORIAL_SKIP")=="1"; // 默认关：成品服新号照常进教程
     public LocalCharacterTemplate? Get(byte job)
     {
         var template=inner.Get(job);
         return template is null?null:template with {Gameplay=LocalGameplayInitialization.Initialize(job,template.Stats,
             template.Gameplay,skills,progression,(clock??(()=>DateTimeOffset.UtcNow))()) with
-            {Tutorial=tutorials?.Get(job) is {} opening?new(opening.Dungeon.Id,opening.Hash,opening.ReturnPoint):null}};
+            {Tutorial=tutorials?.Get(job) is {} opening?new(opening.Dungeon.Id,opening.Hash,opening.ReturnPoint,SkipOpening):null},
+            StarterEquipment=Starter(job,template.CreateEquipmentIds)};
     }
     public LocalCharacterTemplate? Get(byte job,byte growType)
     {
@@ -62,11 +90,8 @@ public sealed class LocalGameplayCharacterTemplates(ILocalCharacterTemplates inn
         // Explicit new-character policy: level one in the selected profession.
         // Reuse resource grants at that level; do not grant awakening, quest
         // completion, level15 rewards or alter existing characters.
-        return template is null?null:template with
-        {
-            Gameplay=growType==0?template.Gameplay:LocalSkillsRules.Advance(job,1,template.Gameplay,growType,skills),
-            StarterEquipment=inner.GetStarterEquipment(job,growType)
-        };
+        return template is null || growType==0?template:template with
+        {Gameplay=LocalSkillsRules.Advance(job,1,template.Gameplay,growType,skills)};
     }
 }
 

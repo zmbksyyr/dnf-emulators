@@ -23,7 +23,8 @@ public sealed partial class SqliteStateStore
     private static async Task<LocalAccountPremium> ReadPremium(SqliteConnection db,SqliteTransaction transaction,CancellationToken token)
     {
         using var query=db.CreateCommand();query.Transaction=transaction;
-        query.CommandText="SELECT premium_type,expires_at FROM local_account_premium WHERE account='local'";
+        query.CommandText="SELECT premium_type,expires_at FROM local_account_premium WHERE account=$account";
+        BindAccount(query);
         using var rows=await query.ExecuteReaderAsync(token);var state=LocalAccountPremium.Empty;
         while(await rows.ReadAsync(token))state=rows.GetInt32(0) switch
         {
@@ -36,13 +37,15 @@ public sealed partial class SqliteStateStore
         await rows.DisposeAsync();
         using(var slots=db.CreateCommand())
         {
-            slots.Transaction=transaction;slots.CommandText="SELECT character_slot_expansion FROM local_entry_accounts WHERE account='local'";
+            slots.Transaction=transaction;slots.CommandText="SELECT character_slot_expansion FROM local_entry_accounts WHERE account=$account";
+            BindAccount(slots);
             state=state with {CharacterSlotExpansion=checked((byte)Convert.ToInt32(await slots.ExecuteScalarAsync(token),System.Globalization.CultureInfo.InvariantCulture))};
         }
         state=state with {Services=await ReadCharacterServices(db,transaction,token)};
         using(var pass=db.CreateCommand())
         {
-            pass.Transaction=transaction;pass.CommandText="SELECT state_json FROM local_account_battle_pass WHERE account='local'";
+            pass.Transaction=transaction;pass.CommandText="SELECT state_json FROM local_account_battle_pass WHERE account=$account";
+            BindAccount(pass);
             if(await pass.ExecuteScalarAsync(token) is string json)
                 state=state with {BattlePass=System.Text.Json.JsonSerializer.Deserialize<LocalBattlePassState>(json)
                     ??throw new InvalidDataException("Saved Battle Pass state is absent")};
@@ -57,7 +60,8 @@ public sealed partial class SqliteStateStore
         {
             _=LocalCharacterSlots.Capacity(next.Premium);
             using var slots=db.CreateCommand();slots.Transaction=transaction;
-            slots.CommandText="UPDATE local_entry_accounts SET character_slot_expansion=$next WHERE account='local' AND character_slot_expansion=$before";
+            slots.CommandText="UPDATE local_entry_accounts SET character_slot_expansion=$next WHERE account=$account AND character_slot_expansion=$before";
+            BindAccount(slots);
             slots.Parameters.AddWithValue("$next",next.Premium.CharacterSlotExpansion);
             slots.Parameters.AddWithValue("$before",before.Premium.CharacterSlotExpansion);
             if(await slots.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
@@ -67,7 +71,8 @@ public sealed partial class SqliteStateStore
         {
             LocalBattlePassRules.Validate(next.Premium.BattlePass);
             using var pass=db.CreateCommand();pass.Transaction=transaction;
-            pass.CommandText="INSERT INTO local_account_battle_pass(account,state_json) VALUES('local',$state) ON CONFLICT(account) DO UPDATE SET state_json=excluded.state_json";
+            pass.CommandText="INSERT INTO local_account_battle_pass(account,state_json) VALUES($account,$state) ON CONFLICT(account) DO UPDATE SET state_json=excluded.state_json";
+            BindAccount(pass);
             pass.Parameters.AddWithValue("$state",System.Text.Json.JsonSerializer.Serialize(next.Premium.BattlePass));
             if(await pass.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
         }
@@ -79,9 +84,10 @@ public sealed partial class SqliteStateStore
             if(previous==expiry)continue;
             using var command=db.CreateCommand();command.Transaction=transaction;
             command.CommandText="""
-                INSERT INTO local_account_premium(account,premium_type,expires_at) VALUES('local',$type,$expiry)
+                INSERT INTO local_account_premium(account,premium_type,expires_at) VALUES($account,$type,$expiry)
                 ON CONFLICT(account,premium_type) DO UPDATE SET expires_at=excluded.expires_at WHERE expires_at=$before;
                 """;
+            BindAccount(command);
             command.Parameters.AddWithValue("$type",type);command.Parameters.AddWithValue("$expiry",expiry);
             command.Parameters.AddWithValue("$before",previous);
             if(await command.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();

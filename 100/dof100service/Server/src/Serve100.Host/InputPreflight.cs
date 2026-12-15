@@ -66,8 +66,8 @@ public static class InputPreflight
             var server=effective.Settings.GetSection("Server").Get<ServerOptions>() ?? new();server.Validate();
             var modules=effective.Settings.GetSection("TestModules").Get<TestModuleOptions>() ?? new();modules.Validate(server);
             gameplay.Validate(modules.CounterEnabled,server);
-            if(!gameplay.LocalAccountEnabled || modules.CounterEnabled || modules.SharedBoundaryEnabled || server.ChannelPort!=7001 || server.GamePort!=10019)
-                throw new InvalidOperationException("The accepted launcher requires local entry at 127.0.0.1:7001/10019 with test modules disabled");
+            if(!gameplay.LocalAccountEnabled || modules.CounterEnabled || modules.SharedBoundaryEnabled)
+                throw new InvalidOperationException("The accepted launcher requires local entry with test modules disabled");
             foreach(string key in new[]{"Storage:Database","Diagnostics:Frames","Lifecycle:StopFile"})_ = effective.OwnedRuntimePath(key);
             checks.Add(new("LaunchConfiguration","Passed",null));
         }

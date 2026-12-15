@@ -2,6 +2,7 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
+// 转职/职业变更券：命令、定义、规划规则与执行器。
 public sealed record LocalClassTicketCommand(ushort Slot,byte Grow,byte Mode) : SessionCommand;
 public sealed record LocalClassTicketDefinition(LocalItemTemplate Template,byte MaximumLevel);
 

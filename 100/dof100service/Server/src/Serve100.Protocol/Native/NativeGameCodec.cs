@@ -56,12 +56,7 @@ public sealed class NativeGameCodec : IDisposable
             return Seal(0, op, ChannelInfoCipher.Encrypt(Zlib(body)), compressed: true);
         }
         if (_dispatch == null) return raw;
-        byte[] encrypted = _dispatch.Encrypt(op, body);
-        // 对照原版（成品服抓包 684/684 帧验证）：头 [7] = CRC(密文)，[11] = CRC(补齐后的明文)。
-        // 两处都写密文 CRC 时，客户端报 "Different from server's NOTI packet count"，进不了游戏。
-        byte[] padded = new byte[encrypted.Length];
-        body.Slice(0, Math.Min(body.Length, padded.Length)).CopyTo(padded);
-        return Seal(@class, op, encrypted, compressed, PacketCodec.Checksum(padded));
+        return Seal(@class, op, _dispatch.Encrypt(op, body), compressed);
     }
 
     /// <summary>Native C&gt;S frame (13-byte header, encrypted body) to an S9A1 plaintext frame.</summary>
@@ -80,7 +75,7 @@ public sealed class NativeGameCodec : IDisposable
         return result;
     }
 
-    public static byte[] Seal(byte @class, ushort op, ReadOnlySpan<byte> encrypted, bool compressed, uint? plainCrc = null)
+    public static byte[] Seal(byte @class, ushort op, ReadOnlySpan<byte> encrypted, bool compressed)
     {
         byte[] raw = new byte[16 + encrypted.Length];
         raw[0] = @class;
@@ -88,7 +83,7 @@ public sealed class NativeGameCodec : IDisposable
         BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(3), raw.Length);
         uint crc = PacketCodec.Checksum(encrypted);
         BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(7), crc);
-        BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(11), plainCrc ?? crc);
+        BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(11), crc);
         raw[15] = compressed ? (byte)1 : (byte)0;
         encrypted.CopyTo(raw.AsSpan(16));
         return raw;

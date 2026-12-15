@@ -5,6 +5,7 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
+/// <summary>命运的抉择Ⅱ活动规则：周/日键、罪孽与养成点数消耗、路线与奖励计算。</summary>
 public static class LocalFateRules
 {
     public const string Policy="LocalClientDelegatedDestiny2/v1";

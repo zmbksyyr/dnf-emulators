@@ -3,6 +3,7 @@ using System.Globalization;
 
 namespace Serve100.Game;
 
+// GM 召唤 APC：命令解析、阵营定义以及跟随/房间内判断。
 public enum LocalGmApcFaction : byte { Friendly,Neutral,Enemy }
 public sealed record LocalGmApcDefinition(uint Code,string Hash);
 public sealed record LocalGmApcSpawn(ushort Actor,uint Code,byte Level,LocalGmApcFaction Faction,byte X,byte Y,uint Map,string ResourceHash);

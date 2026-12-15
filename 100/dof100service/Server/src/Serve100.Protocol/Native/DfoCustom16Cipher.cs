@@ -4,6 +4,7 @@ using System.Numerics;
 
 namespace Serve100.Protocol.Native;
 
+/// <summary>原生 codec：自定义 16 字节分组密码（对应参考实现中的 CAST 槽位）。</summary>
 public sealed class DfoCustom16Cipher
 {
 	private static readonly uint[] Constants = new uint[17]

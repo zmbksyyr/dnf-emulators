@@ -3,6 +3,7 @@ using System.Globalization;
 using Serve100.Game;
 namespace Serve100.Infrastructure.Resources;
 
+/// <summary>经验书道具的识别与资源定义解析。</summary>
 public static class LocalExperienceBookResources
 {
     private static readonly ImmutableHashSet<string> Fields=ImmutableHashSet.Create(StringComparer.Ordinal,

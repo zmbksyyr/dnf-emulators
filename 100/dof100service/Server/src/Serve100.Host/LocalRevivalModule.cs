@@ -91,7 +91,14 @@ public static class LocalRevivalModule
     {
         await context.RecordResultAsync("LocalRevival"+outcome.Result,$"run={outcome.Run.RunId}; cycle={outcome.Run.DeathCycle}; reason={outcome.Reason}; UI=NOT_OBSERVED");
         if(outcome.Result==LocalRevivalStatus.Rejected)
-        {if(opcode==41)await Reply(41,LocalRevivalPackets.Rejected());else throw new ProtocolException(outcome.Reason??"Dungeon action rejected");return;}
+        {
+            if(opcode==41)await Reply(41,LocalRevivalPackets.Rejected());
+            // 原生客户端的 1/132 可能排在已开始的 1/16 进图之后才被处理（选图已不存在）。
+            // 过时的取消不回包，也不断线；断线会让真客户端直接退出游戏。
+            else if(opcode==132&&Serve100.Protocol.Native.NativeGameCodec.Enabled)return;
+            else throw new ProtocolException(outcome.Reason??"Dungeon action rejected");
+            return;
+        }
         if(outcome.Result==LocalRevivalStatus.Ignored)return;
         // N32 revival also clears native potion cooldowns. A duplicate C41
         // must not repeat that side effect after the player has used a potion.

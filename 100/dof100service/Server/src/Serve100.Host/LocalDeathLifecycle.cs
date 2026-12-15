@@ -12,6 +12,9 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
     private sealed record Clock(CancellationTokenSource Cancellation,Task Task);
     private readonly Dictionary<Guid,Clock> _clocks=[];
     private readonly object _gate=new();
+    // One timer per admitted game connection; the transport itself caps
+    // simultaneous connections (ServerOptions.MaximumConnections <= 128).
+    private const int MaximumClocks=128;
     public async ValueTask OpenedAsync(TransportKind transport,RouteContext context,CancellationToken token)
     {
         await inner.OpenedAsync(transport,context,token);
@@ -19,7 +22,7 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
         var cancellation=CancellationTokenSource.CreateLinkedTokenSource(token);
         lock(_gate)
         {
-            if(_clocks.Count>=2 || _clocks.ContainsKey(context.Session.Id)){cancellation.Dispose();throw new InvalidOperationException("Death clock admission capacity exceeded");}
+            if(_clocks.Count>=MaximumClocks || _clocks.ContainsKey(context.Session.Id)){cancellation.Dispose();throw new InvalidOperationException("Death clock admission capacity exceeded");}
             _clocks.Add(context.Session.Id,new(cancellation,Run(context,cancellation.Token)));
         }
     }

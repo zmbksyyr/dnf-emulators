@@ -102,7 +102,7 @@ public static class LocalDungeonPackets
     // Native ACK16 error14 displays dstr46710 (party member level too low).
     // The shared failure reader consumes member U8; this branch has no tail.
     public static byte[] EntryLevelRejected()=>[0,14,0,0];
-    // 原生 1/16 成功回包：成品服是 01 后面全 0（16 字节），没有 S9A1 的 03 + actor。
+    // 原生 1/16 成功回包：01 后面全 0（16 字节），没有补丁版的 03 + actor。
     public static byte[] EntryAccepted(ushort actor)=>Native.NativeGameCodec.Enabled?[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
         :new PacketWriter(4).U8(1).U8(3).U16(actor).Bytes();
     // Matched AF044 N27 callback34281C0 switches scene2 at342821D before
@@ -121,9 +121,11 @@ public static class LocalDungeonPackets
         foreach(uint id in ids)w.U32(id).U8(allowed(id)?(byte)1:(byte)0);
         return w.Bytes();
     }
-    public static byte[] Info(LocalDungeonWireRun run)=>new PacketWriter(36).U32(run.Dungeon).U8(run.Difficulty).U16(run.ChallengeStage)
+    public static byte[] Info(LocalDungeonWireRun run)=>new PacketWriter(48).U32(run.Dungeon).U8(run.Difficulty).U16(run.ChallengeStage)
         .U8(run.Maze).U8(run.BossX).U8(run.BossY).U8(run.Wisdom?run.BossX:(byte)255).U8(run.Wisdom?run.BossY:(byte)255).U8(run.Wisdom?run.HellType:(byte)0).U8(0).U16(0).U16(12)
-        .Raw(new byte[2]).U32(uint.MaxValue).Raw(new byte[6]).U8(0).U8(0).Raw(new byte[4]).Bytes();
+        .Raw(new byte[2]).U32(uint.MaxValue).Raw(new byte[6]).U8(0).U8(0).Raw(new byte[4])
+        // 100 原生客户端：成品 0/28 为 48 字节，尾部 12 字节全零。
+        .Raw(new byte[Native.NativeGameCodec.Enabled?12:0]).Bytes();
     // AF044 N1774/033DE110 reads two U8 values and calls04407F10.
     // N28's mode does not initialize the pillar's presentation globals.
     // This compatibility projection fixes both values to the already frozen
@@ -153,8 +155,8 @@ public static class LocalDungeonPackets
         int count=(int)total;
         if(count>byte.MaxValue || count>0&&(run.ActorBase<402 || (uint)run.ActorBase+count>ushort.MaxValue))
             throw new ProtocolException("Dungeon actors exceed their reserved native identity range");
-        // 原生客户端没有 AbsentFlag255 桩：每行在 hellflag 后多一个真实 U8(255)，行宽 22（成品抓包 0/29、115cn StartMapCn115 一致）。
-        // 成品每只普通怪后面的 U32 都是 100。
+        // 原生客户端没有 AbsentFlag255 桩：每行在 hellflag 后多一个真实 U8(255)，行宽 22（与 115cn StartMapCn115 一致）。
+        // 原生每只普通怪后面的 U32 都是 100。
         bool native=Native.NativeGameCodec.Enabled;
         var w=new PacketWriter(23+count*22).U8(run.X).U8(run.Y).U8(run.TransitionMode).U32(run.Seed)
             .U8(2).U8(0).U32(1).U8(run.CreateRoom?(byte)1:(byte)0).U32(run.Map).U8((byte)count);
@@ -182,7 +184,9 @@ public static class LocalDungeonPackets
     }
     // Native33FB3EB reads U64; the following native U32 remains independent.
     // Requires the resource compatibility tool to replace the launcher's U32 shim.
-    public static byte[] Loaded(byte level,ulong experience,ushort sp=0,ushort tp=0)=>new PacketWriter(91).U8(level).U64(experience).U32(0)
-        .U16(sp).U16(sp).U16(tp).U16(tp).Raw(new byte[70]).Bytes();
+    public static byte[] Loaded(byte level,ulong experience,ushort sp=0,ushort tp=0)=>new PacketWriter(96).U8(level).U64(experience).U32(0)
+        .U16(sp).U16(sp).U16(tp).U16(tp).Raw(new byte[70])
+        // 100 原生客户端：成品 0/37 一律 96 字节，尾部多 5 字节 0。
+        .Raw(new byte[Native.NativeGameCodec.Enabled?5:0]).Bytes();
     public static byte[] State(ushort actor)=>new PacketWriter(4).U8(1).U16(actor).U8(1).Bytes();
 }

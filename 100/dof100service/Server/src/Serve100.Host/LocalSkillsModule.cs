@@ -192,8 +192,7 @@ public static class LocalSkillsModule
     {
         var a=LocalSkillStyles.Page(character.Gameplay,0);var b=LocalSkillStyles.Page(character.Gameplay,1);
         var commands=character.Gameplay.SkillCommands;
-        return LocalSkillsPackets.Skills(a.Sp,a.Tp,Rows(a.Skills,commands),b.Sp,b.Tp,Rows(b.Skills,commands),
-            native100:Serve100.Protocol.Native.NativeGameCodec.Enabled);
+        return LocalSkillsPackets.Skills(a.Sp,a.Tp,Rows(a.Skills,commands),b.Sp,b.Tp,Rows(b.Skills,commands));
     }
     private static LocalSkillWireRow[] Rows(ImmutableArray<LocalLearnedSkill> rows,
         IReadOnlyDictionary<ushort,ImmutableArray<byte>>? commands=null)=>

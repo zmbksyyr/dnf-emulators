@@ -1,0 +1,328 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.Sockets;
+using Microsoft.Extensions.Logging.Abstractions;
+using Serve100.Game;
+using Serve100.Host;
+using Serve100.Protocol;
+
+namespace Serve100.Tests;
+
+/// <summary>
+/// 100CN 城镇互见 / 普通组队 / UDP 中继的独立合成测试。真实客户端 UI 与
+/// 多人抓包仍是待验项；这里验证服务端状态机、字节布局、发送顺序和端口中继。
+/// </summary>
+internal static class PartyWorldTests
+{
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("Party world protocol vectors and N9 single/multi layout",ProtocolVectors);
+        yield return("Party world town presence movement area change and disconnect",TownPresence);
+        yield return("Party world invite answer kick leader leave chat and disconnect",PartyLifecycle);
+        yield return("Party world UDP relay endpoint table probe and forwarding",RelayAndProbe);
+    }
+
+    private static Task ProtocolVectors()
+    {
+        // C2S 1/10 modes.
+        byte[] invite=Hex("0200 00 44332211 6655 88776655");
+        var request=LocalPartyWorldPackets.ReadPeerRequest(invite);
+        Check.Equal((ushort)2,request.Target);Check.Equal((byte)0,request.Mode);
+        Check.Equal(0x11223344U,request.Value0);Check.Equal((ushort)0x5566,request.Value1);Check.Equal(0x55667788U,request.Value2);
+        Check.Throws<ProtocolException>(()=>LocalPartyWorldPackets.ReadPeerRequest(Hex("0200 00 44332211 6655 887766")));
+        Check.Throws<ProtocolException>(()=>LocalPartyWorldPackets.ReadPeerRequest(Hex("0200 01 44332211 6655")));
+        var menu=LocalPartyWorldPackets.ReadPeerRequest(Hex("0200 0F 44332211 6655 88776655"));
+        Check.Equal((byte)15,menu.Mode);
+        var trade=LocalPartyWorldPackets.ReadPeerRequest(Hex("0200 01 44332211 88776655"));
+        Check.Equal((byte)1,trade.Mode);Check.Equal(0x55667788U,trade.Value2);
+        // C2S 1/11 accept/refuse.
+        var accept=LocalPartyWorldPackets.ReadPeerAnswer(Hex("0100 00 00000000"));
+        Check.True(!accept.Refused);Check.Equal((ushort)1,accept.Source);
+        var refuse=LocalPartyWorldPackets.ReadPeerAnswer(Hex("0100 00 00000000 8500"));
+        Check.True(refuse.Refused);Check.Equal((ushort)1,refuse.Source);
+        var choiceRefuse=LocalPartyWorldPackets.ReadPeerAnswer(Hex("0100 00 01000000"));
+        Check.True(choiceRefuse.Refused);
+        Check.Throws<ProtocolException>(()=>LocalPartyWorldPackets.ReadPeerAnswer(Hex("0100 00 00000000 01")));
+        Check.Throws<ProtocolException>(()=>LocalPartyWorldPackets.ReadPeerAnswer(Hex("0100 02 000000")));
+        // Slots, empty refresh, path report.
+        Check.Equal((byte)2,LocalPartyWorldPackets.ReadSlot([2,0,0,0]));
+        Check.Throws<ProtocolException>(()=>LocalPartyWorldPackets.ReadSlot([4]));
+        LocalPartyWorldPackets.ReadEmpty([0,0,0]);
+        Check.Throws<ProtocolException>(()=>LocalPartyWorldPackets.ReadEmpty([1]));
+        byte[] path=Hex("05 C0A8C801 C0A8C801 0000 C0050000 0C000000 643835656433326133636661 00");
+        var report=LocalPartyWorldPackets.ReadPathReport(path);
+        Check.Equal((byte)5,report.Nat);Check.Equal((ushort)0,report.Port);Check.Equal(1472U,report.Mtu);Check.Equal("d85ed32a3cfa",report.Key);
+        Check.Throws<ProtocolException>(()=>LocalPartyWorldPackets.ReadPathReport(path[..31]));
+        // Notices.
+        Check.Bytes(Hex("0100 00 44332211 3200 6400 2A00 00000000"),LocalPartyWorldPackets.Invite(1,0x11223344,50,100,42,0));
+        Check.Bytes(Hex("0200 0F 44332211 FFFF"),LocalPartyWorldPackets.MenuNotice(2,0x11223344,false));
+        Check.Bytes(Hex("0200 0F 44332211 0000"),LocalPartyWorldPackets.MenuNotice(2,0x11223344,true));
+        Check.Bytes(Hex("0200 0000000000"),LocalPartyWorldPackets.Decline(2));
+        Check.Bytes([1,1,0,1,0],LocalPartyWorldPackets.AnswerAccepted(1,0));
+        // 0/11 endpoints (22B/row, big-endian port, routing key, NAT=1, MTU, percent).
+        byte[] endpoints=LocalPartyWorldPackets.Endpoints([new(2,IPAddress.Parse("127.0.0.1"),40001,0x11223344,1472,100)]);
+        Check.Equal(23,endpoints.Length);Check.Equal((byte)1,endpoints[0]);
+        Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(endpoints.AsSpan(1)));
+        Check.Bytes(IPAddress.Parse("127.0.0.1").GetAddressBytes(),endpoints[3..7]);
+        Check.Equal((ushort)40001,BinaryPrimitives.ReadUInt16BigEndian(endpoints.AsSpan(11)));
+        Check.Equal(0x11223344U,BinaryPrimitives.ReadUInt32LittleEndian(endpoints.AsSpan(13)));
+        Check.Equal((byte)1,endpoints[17]);Check.Equal(1472U,BinaryPrimitives.ReadUInt32LittleEndian(endpoints.AsSpan(18)));
+        Check.Equal((byte)100,endpoints[22]);
+        // 0/153 vitals.
+        byte[] vitals=LocalPartyWorldPackets.Vitals([new(1,100,0,0,0),new(2,100,0,1,0)]);
+        Check.Bytes(Hex("02 0100 64 00 00 00 0200 64 00 01 00"),vitals);
+        // 0/12 chat.
+        byte[] chat=LocalPartyWorldPackets.Chat(2,7,(byte)0,"你好"u8.ToArray(),"AB"u8.ToArray());
+        Check.Equal((byte)2,chat[0]);Check.Equal((ushort)7,BinaryPrimitives.ReadUInt16LittleEndian(chat.AsSpan(1)));
+        Check.Equal(6,BinaryPrimitives.ReadInt32LittleEndian(chat.AsSpan(4)));
+        Check.Equal(2,BinaryPrimitives.ReadInt32LittleEndian(chat.AsSpan(8+6)));
+        Check.Bytes("AB"u8.ToArray(),chat[(12+6)..]);
+        // 0/9 single-member style6 must match the existing verified 70-byte vector.
+        byte[] expected=Convert.FromHexString("01000F27010000130000000000060004000000000500000000000000000000000000000000000000010001000000000000000000000000000000000000000000000000000000");
+        byte[] roster=LocalPartyPackets.Roster(1,0,19,new(0,6,4,5,0,7),[new(0,1)],0);
+        Check.Bytes(expected,roster);
+        // Multi-member layout: style6 = 57+13n, style0 = 61+13n; leader slot follows members.
+        byte[] two=LocalPartyPackets.Roster(0x6000,0,19,new(0,6,4,0,0,0),[new(0,1),new(1,2)],1);
+        Check.Equal(57+13*2,two.Length);Check.Equal((byte)2,two[40]);Check.Equal((byte)1,two[56+13]);
+        byte[] three=LocalPartyPackets.Roster(0x6000,0,19,new(0,0,4,0,0,0),[new(0,1),new(1,2),new(2,3)],1);
+        Check.Equal(61+13*3,three.Length);Check.Equal((byte)3,three[44]);Check.Equal((byte)1,three[60+13*2]);
+        Check.Throws<ProtocolException>(()=>LocalPartyPackets.Roster(0x6000,0,19,new(0,0,4,0,0,0),[new(0,1),new(0,2)],0));
+        return Task.CompletedTask;
+    }
+
+    private sealed class Peer(ushort actor,string name,byte town,byte area,ushort x=450,ushort y=234)
+    {
+        public GameSession Session {get;}=new(8,new FoundationExecutor());
+        public List<byte[]> Out {get;}=[];
+        public ushort Actor {get;}=actor;
+        public string Name {get;}=name;
+        public byte Town {get;}=town;
+        public byte Area {get;}=area;
+        public ushort X {get;}=x;
+        public ushort Y {get;}=y;
+        public ValueTask Send(byte[] raw,CancellationToken token){lock(Out)Out.Add(raw);return ValueTask.CompletedTask;}
+        public List<(byte Class,ushort Opcode,byte[] Body)> Frames()
+        {
+            lock(Out)return Out.Select(raw=>{var p=PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient);return (p.Class,p.Opcode,p.Body);}).ToList();
+        }
+        public void Clear(){lock(Out)Out.Clear();}
+        public byte[] Profile()=>MakeProfile(Actor,Name);
+        public LocalCharacterView View()=>new(Actor,Name,0,100,0,1,new byte[92],true,Town,Area,X,Y,5,3);
+    }
+
+    private static byte[] MakeProfile(ushort actor,string name)
+    {
+        byte[] profile=new byte[160];
+        profile[0]=0;profile[1]=1;profile[2]=1;profile[3]=0;profile[4]=19;
+        BinaryPrimitives.WriteUInt16LittleEndian(profile.AsSpan(145),actor);
+        byte[] bytes=System.Text.Encoding.UTF8.GetBytes(name);
+        BinaryPrimitives.WriteInt32LittleEndian(profile.AsSpan(147),bytes.Length);
+        bytes.CopyTo(profile,151);
+        profile[151+bytes.Length]=0;profile[152+bytes.Length]=1;profile[153+bytes.Length]=1;profile[154+bytes.Length]=100;
+        return profile;
+    }
+
+    private static LocalPartyOptions Options(bool udp=false,int relayBase=41000,int probe1=41400,int probe2=41401)
+        =>new(){Enabled=true,EnableUdp=udp,RelayBindAddress="127.0.0.1",RelayAdvertisedAddress="127.0.0.1",
+            RelayPortBase=relayBase,RelayPortCount=64,ProbeFirstPort=probe1,ProbeSecondPort=probe2,RequireSameSourceAddress=true};
+
+    private static ServerOptions Server()=>new(){Address="127.0.0.1",AdvertisedAddress="127.0.0.1"};
+
+    private static async Task Register(LocalPartyWorld world,Peer peer,uint routingKey,string account)
+        =>await world.RegisterAsync(peer.Session,peer.Send,new IPEndPoint(IPAddress.Loopback,40000+peer.Actor),19,account,routingKey,CancellationToken.None);
+
+    private static async Task Enter(LocalPartyWorld world,Peer peer)
+        =>await world.EnterTownAsync(peer.Session,peer.View() with {Town=peer.Town,Area=peer.Area,X=peer.X,Y=peer.Y},peer.Profile(),CancellationToken.None);
+
+    private static async Task TownPresence()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var a=new Peer(1,"ALPHA",38,1,450,234);var b=new Peer(2,"BETA",38,1,460,235);var c=new Peer(3,"GAMMA",38,0,100,200);
+        foreach(var (p,index) in new[]{(a,0),(b,1),(c,2)})await Register(world,p,(uint)(11+index),"acc"+index);
+        await Enter(world,a);
+        Check.Equal(0,a.Frames().Count);
+        await Enter(world,b);
+        var aFrames=a.Frames();
+        Check.Equal(2,aFrames.Count);
+        Check.Equal((byte)0,aFrames[0].Class);Check.Equal((ushort)2,aFrames[0].Opcode);
+        Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(aFrames[0].Body.AsSpan(145)));
+        Check.Equal((ushort)23,aFrames[1].Opcode);
+        Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(aFrames[1].Body));
+        Check.Equal((uint)38,BinaryPrimitives.ReadUInt32LittleEndian(aFrames[1].Body.AsSpan(2)));
+        Check.Equal((byte)1,aFrames[1].Body[6]);
+        var bFrames=b.Frames();
+        Check.Equal(2,bFrames.Count);Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(bFrames[0].Body.AsSpan(145)));
+        Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(bFrames[1].Body));
+        // Movement broadcasts the exact C2S 7-byte tail (x,y,grid,speed) after the actor.
+        a.Clear();
+        await world.MoveAsync(b.Session,[0xCC,0x01,0xEA,0x00,0x05,0x68,0x00],7,CancellationToken.None);
+        var moved=a.Frames().Single();
+        Check.Equal((ushort)22,moved.Opcode);Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(moved.Body));
+        Check.Equal((ushort)460,BinaryPrimitives.ReadUInt16LittleEndian(moved.Body.AsSpan(2)));
+        Check.Equal((ushort)234,BinaryPrimitives.ReadUInt16LittleEndian(moved.Body.AsSpan(4)));
+        Check.Equal((byte)5,moved.Body[6]);
+        // A third player in another area sees nobody and is not seen.
+        await Enter(world,c);
+        Check.Equal(0,c.Frames().Count);Check.Equal(1,a.Frames().Count);Check.Equal(2,b.Frames().Count);
+        // B moves to 38/0: old-area A gets 0/6, new-area C gets 0/2+0/23, and B swaps identities.
+        a.Clear();b.Clear();c.Clear();
+        await world.EnterTownAsync(b.Session,b.View() with {Town=38,Area=0,X=120,Y=210},b.Profile(),CancellationToken.None);
+        var aAfter=a.Frames();Check.Equal(1,aAfter.Count);Check.Equal((ushort)6,aAfter[0].Opcode);
+        Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(aAfter[0].Body));
+        var cAfter=c.Frames();Check.Equal(2,cAfter.Count);Check.Equal((ushort)2,cAfter[0].Opcode);Check.Equal((ushort)23,cAfter[1].Opcode);
+        Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(cAfter[1].Body));
+        var bAfter=b.Frames();Check.Equal(3,bAfter.Count);
+        Check.Equal((ushort)6,bAfter[0].Opcode);Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(bAfter[0].Body));
+        Check.Equal((ushort)2,bAfter[1].Opcode);Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(bAfter[1].Body.AsSpan(145)));
+        Check.Equal((ushort)23,bAfter[2].Opcode);Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(bAfter[2].Body));
+        // Disconnect removes the actor from observers.
+        c.Clear();
+        await world.DisconnectAsync(b.Session,CancellationToken.None);
+        var cGone=c.Frames();Check.Equal(1,cGone.Count);Check.Equal((ushort)6,cGone[0].Opcode);
+        Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(cGone[0].Body));
+    }
+
+    private static async Task PartyLifecycle()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var a=new Peer(1,"ALPHA",38,1);var b=new Peer(2,"BETA",38,1);var c=new Peer(3,"GAMMA",38,1);var d=new Peer(4,"DELTA",38,1);
+        foreach(var (p,index) in new[]{(a,0),(b,1),(c,2),(d,3)}){await Register(world,p,(uint)(21+index),"pa"+index);await Enter(world,p);}
+        foreach(var p in new[]{a,b,c,d})p.Clear();
+        // Invite A->B, then duplicate within a second: ACK only once, one 0/7.
+        await world.InviteAsync(a.Session,new(2,0,0x11223344,0x5566,0x55667788),10,CancellationToken.None);
+        var aFrames=a.Frames();Check.Equal(1,aFrames.Count);Check.Equal((byte)1,aFrames[0].Class);Check.Equal((ushort)10,aFrames[0].Opcode);Check.Bytes([1],aFrames[0].Body);
+        var bFrames=b.Frames();Check.Equal(1,bFrames.Count);Check.Equal((ushort)7,bFrames[0].Opcode);
+        var notice=bFrames[0].Body;Check.Equal(17,notice.Length);Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(notice));
+        Check.Equal((byte)0,notice[2]);Check.Equal(0x11223344U,BinaryPrimitives.ReadUInt32LittleEndian(notice.AsSpan(3)));
+        Check.Equal((ushort)0,BinaryPrimitives.ReadUInt16LittleEndian(notice.AsSpan(7))); // source fatigue used
+        Check.Equal((ushort)100,BinaryPrimitives.ReadUInt16LittleEndian(notice.AsSpan(9))); // stamina/HP percent
+        Check.Equal((ushort)100,BinaryPrimitives.ReadUInt16LittleEndian(notice.AsSpan(11))); // source level
+        Check.Equal(0U,BinaryPrimitives.ReadUInt32LittleEndian(notice.AsSpan(13)));
+        a.Clear();b.Clear();
+        await world.InviteAsync(a.Session,new(2,0,0x11223344,0x5566,0x55667788),11,CancellationToken.None);
+        Check.Equal(1,a.Frames().Count);Check.Equal(0,b.Frames().Count);
+        // A pending invite must not survive an explicit refusal.
+        await world.AnswerAsync(b.Session,new(1,0,true),12,CancellationToken.None);
+        Check.Equal(1,b.Frames().Count);Check.Equal((byte)1,b.Frames()[0].Class);Check.Equal((ushort)11,b.Frames()[0].Opcode);
+        Check.Bytes([1,1,0,1,0],b.Frames()[0].Body);
+        var declined=a.Frames().Single(f=>f.Class==0);Check.Equal((ushort)8,declined.Opcode);Check.Bytes(Hex("0200 0000000000"),declined.Body);
+        // Re-invite and accept.
+        a.Clear();b.Clear();
+        await world.InviteAsync(a.Session,new(2,0,0,0,0),13,CancellationToken.None);
+        b.Clear();
+        await world.AnswerAsync(b.Session,new(1,0,false),14,CancellationToken.None);
+        var accept=b.Frames();Check.Equal((byte)1,accept[0].Class);Check.Equal((ushort)11,accept[0].Opcode);Check.Bytes([1,1,0,1,0],accept[0].Body);
+        // Invitation-created parties use title style 0: member count @44, leader slot @60+13*n.
+        Check.Equal((ushort)9,accept[1].Opcode);Check.Equal((byte)2,accept[1].Body[44]);Check.Equal((byte)0,accept[1].Body[73]);
+        Check.Equal((ushort)153,accept[2].Opcode);Check.Equal((byte)2,accept[2].Body[0]);
+        var party=await world.PartyOfAsync(a.Session,CancellationToken.None);
+        Check.True(party is not null);Check.True(party!.Id>=0x6000);Check.Equal(2,party.Members.Count);Check.Equal((ushort)1,party.LeaderActor);
+        ushort partyId=party.Id;
+        // Third member joins; all get a 3-member roster, and C gets two new-member rows? (same area already Known).
+        a.Clear();b.Clear();c.Clear();
+        await world.InviteAsync(a.Session,new(3,0,0,0,0),15,CancellationToken.None);
+        await world.AnswerAsync(c.Session,new(1,0,false),16,CancellationToken.None);
+        Check.Equal((byte)3,c.Frames().Single(f=>f.Opcode==9).Body[44]);
+        Check.Equal((byte)3,b.Frames().Single(f=>f.Opcode==9).Body[44]);
+        // Leader transfer to slot1 (B): no ACK121; everyone receives N9 with leader slot 1 and N153.
+        foreach(var p in new[]{a,b,c})p.Clear();
+        await world.LeaderAsync(a.Session,1,17,CancellationToken.None);
+        foreach(var p in new[]{a,b,c})
+        {
+            var frames=p.Frames();Check.True(frames.Any(f=>f.Opcode==9&&f.Body[86]==1));Check.True(frames.Any(f=>f.Opcode==153));
+        }
+        // B (now leader) kicks slot2 (C): ACK14, C gets 0/10 then 0/9 delete; A/B get a 2-member roster.
+        foreach(var p in new[]{a,b,c})p.Clear();
+        await world.KickAsync(b.Session,2,18,CancellationToken.None);
+        Check.Bytes([1],b.Frames().Single(f=>f.Class==1&&f.Opcode==14).Body);
+        var cKick=c.Frames();Check.Equal(2,cKick.Count);Check.Equal((ushort)10,cKick[0].Opcode);Check.Bytes([2,0],cKick[0].Body);
+        Check.Equal((ushort)9,cKick[1].Opcode);Check.Equal((byte)3,cKick[1].Body[9]);
+        Check.Equal((byte)(partyId&0xff),cKick[1].Body[4]);Check.Equal((byte)(partyId>>8),cKick[1].Body[5]); // kind3 delete carries the real party id
+        Check.Equal((byte)2,a.Frames().Single(f=>f.Opcode==9).Body[44]);
+        // A leaves: ACK13 + delete; B remains in a one-member party with N9 count1+N153, then B leaves and disbands.
+        a.Clear();b.Clear();
+        await world.LeaveAsync(a.Session,partyId,0,19,19,CancellationToken.None);
+        var aLeave=a.Frames();Check.Equal(2,aLeave.Count);Check.Equal((ushort)13,aLeave[0].Opcode);Check.Bytes([1],aLeave[0].Body);
+        Check.Equal((ushort)9,aLeave[1].Opcode);Check.Equal((byte)3,aLeave[1].Body[9]);
+        var bAfterLeave=b.Frames();Check.Equal((ushort)9,bAfterLeave[0].Opcode);Check.Equal((byte)1,bAfterLeave[0].Body[44]);
+        Check.Equal((byte)(partyId&0xff),bAfterLeave[0].Body[4]);
+        Check.True(await world.PartyHasMultipleMembersAsync(b.Session,CancellationToken.None)==false);
+        b.Clear();
+        await world.LeaveAsync(b.Session,partyId,0,19,20,CancellationToken.None);
+        Check.Equal(2,b.Frames().Count);Check.Equal((ushort)13,b.Frames()[0].Opcode);
+        Check.True(await world.PartyOfAsync(b.Session,CancellationToken.None) is null);
+        // Re-form A+B and verify chat scope: A's party chat reaches B but not C; area chat reaches everyone in area.
+        foreach(var p in new[]{a,b,c,d})p.Clear();
+        await world.InviteAsync(a.Session,new(2,0,0,0,0),21,CancellationToken.None);
+        await world.AnswerAsync(b.Session,new(1,0,false),22,CancellationToken.None);
+        foreach(var p in new[]{a,b,c,d})p.Clear();
+        await world.ChatAsync(a.Session,2,"party"u8.ToArray(),CancellationToken.None);
+        Check.True(a.Frames().Any(f=>f.Opcode==12));Check.True(b.Frames().Any(f=>f.Opcode==12));Check.True(!c.Frames().Any(f=>f.Opcode==12));
+        foreach(var p in new[]{a,b,c,d})p.Clear();
+        await world.ChatAsync(a.Session,3,"area"u8.ToArray(),CancellationToken.None);
+        foreach(var p in new[]{a,b,c,d})Check.True(p.Frames().Any(f=>f.Opcode==12));
+        // Leader disconnect publishes a one-member roster to B; disconnecting B removes the party.
+        foreach(var p in new[]{a,b})p.Clear();
+        await world.DisconnectAsync(a.Session,CancellationToken.None);
+        var bDisconnect=b.Frames();Check.Equal((ushort)9,bDisconnect[0].Opcode);Check.Equal((byte)1,bDisconnect[0].Body[44]);
+        await world.DisconnectAsync(b.Session,CancellationToken.None);
+        Check.True(await world.PartyOfAsync(b.Session,CancellationToken.None) is null);
+    }
+
+    private static async Task RelayAndProbe()
+    {
+        int basePort=42000+Random.Shared.Next(0,40)*100;
+        int probe1=basePort+90,probe2=basePort+91;
+        var options=Options(udp:true,relayBase:basePort,probe1:probe1,probe2:probe2);
+        await using var world=new LocalPartyWorld(options,Server(),NullLogger.Instance);
+        Check.True(world.UdpEnabled);
+        Check.Equal(probe1,world.ProbeFirstPort);Check.Equal(probe2,world.ProbeSecondPort);
+        var a=new Peer(1,"ALPHA",38,1);var b=new Peer(2,"BETA",38,1);
+        await Register(world,a,0x11111111,"ua");await Register(world,b,0x22222222,"ub");
+        await Enter(world,a);await Enter(world,b);
+        a.Clear();b.Clear();
+        await world.InviteAsync(a.Session,new(2,0,0,0,0),10,CancellationToken.None);
+        await world.AnswerAsync(b.Session,new(1,0,false),11,CancellationToken.None);
+        var n11a=a.Frames().Single(f=>f.Class==0&&f.Opcode==11);var n11b=b.Frames().Single(f=>f.Class==0&&f.Opcode==11);
+        Check.Equal((ushort)26,a.Frames().Single(f=>f.Opcode==26).Opcode);Check.Bytes([0],a.Frames().Single(f=>f.Opcode==26).Body);
+        Check.Equal(23,n11a.Body.Length);Check.Equal(23,n11b.Body.Length);
+        ushort aToB=BinaryPrimitives.ReadUInt16BigEndian(n11a.Body.AsSpan(11));
+        ushort bToA=BinaryPrimitives.ReadUInt16BigEndian(n11b.Body.AsSpan(11));
+        Check.True(aToB>=basePort&&aToB<basePort+64);Check.True(bToA>=basePort&&bToA<basePort+64);Check.True(aToB!=bToA);
+        Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(n11a.Body.AsSpan(1)));
+        Check.Equal(0x22222222U,BinaryPrimitives.ReadUInt32LittleEndian(n11a.Body.AsSpan(13)));
+        Check.Equal(0x11111111U,BinaryPrimitives.ReadUInt32LittleEndian(n11b.Body.AsSpan(13)));
+        // Probe port replies with the caller's real IPv4/port in native byte order.
+        using var probe=new UdpClient(new IPEndPoint(IPAddress.Loopback,0));
+        await probe.SendAsync(new byte[]{1},new IPEndPoint(IPAddress.Loopback,probe1));
+        using var probeDeadline=new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var probeReply=await probe.ReceiveAsync(probeDeadline.Token);
+        Check.Equal(7,probeReply.Buffer.Length);Check.Equal((byte)2,probeReply.Buffer[0]);
+        Check.Equal((byte)1,probeReply.Buffer[1]);Check.Equal((byte)127,probeReply.Buffer[4]);
+        Check.Equal((ushort)((IPEndPoint)probe.Client.LocalEndPoint!).Port,BinaryPrimitives.ReadUInt16LittleEndian(probeReply.Buffer.AsSpan(5)));
+        // Relay: each directed pair forwards raw datagrams from the expected peer leg and learns first traffic.
+        using var ua=new UdpClient(new IPEndPoint(IPAddress.Loopback,0));using var ub=new UdpClient(new IPEndPoint(IPAddress.Loopback,0));
+        await ua.SendAsync(new byte[]{0xAA,1,2,3},new IPEndPoint(IPAddress.Loopback,aToB));
+        await ub.SendAsync(new byte[]{0xBB,4,5},new IPEndPoint(IPAddress.Loopback,bToA));
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var fromB=await ua.ReceiveAsync(deadline.Token);
+        var fromA=await ub.ReceiveAsync(deadline.Token);
+        Check.Bytes([0xBB,4,5],fromB.Buffer);Check.Equal(aToB,(ushort)((IPEndPoint)fromB.RemoteEndPoint).Port);
+        Check.Bytes([0xAA,1,2,3],fromA.Buffer);Check.Equal(bToA,(ushort)((IPEndPoint)fromA.RemoteEndPoint).Port);
+        // Path report updates MTU used by later endpoint tables and accepts the native 16-byte ACK.
+        a.Clear();b.Clear();
+        byte[] report=Hex("05 C0A8C801 C0A8C801 0000 00000000 0C000000 643835656433326133636661 00");
+        report[11]=0xC0;report[12]=0x05; // 1472 LE
+        bool handled=await world.PathReportAsync(a.Session,LocalPartyWorldPackets.ReadPathReport(report),12,CancellationToken.None);
+        Check.True(handled);Check.Bytes(LocalPartyWorldPackets.PathReportAccepted(),a.Frames().Single(f=>f.Opcode==2).Body);
+        b.Clear();
+        await world.RefreshVitalsAsync(b.Session,CancellationToken.None);
+        Check.Equal((ushort)153,b.Frames().Single().Opcode);
+        // Disconnect releases both legs so the ports can be bound again.
+        await world.DisconnectAsync(a.Session,CancellationToken.None);
+        await world.DisconnectAsync(b.Session,CancellationToken.None);
+        await world.DisposeAsync();
+    }
+
+    private static byte[] Hex(string text)=>Convert.FromHexString(string.Concat(text.Where(c=>!char.IsWhiteSpace(c))));
+}

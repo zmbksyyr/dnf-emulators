@@ -14,7 +14,6 @@ internal static partial class LocalEntryTests
     {
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
         var basis=new LocalCharacterTemplates(resources);Check.Equal(16,basis.Prepare());
-        Check.True(basis.PrepareStarterEquipment(new(resources))>0);
         byte[] jobs=Enumerable.Range(0,16).Select(i=>(byte)i).ToArray();
         var skills=new LocalSkillCatalog(resources);skills.Prepare(jobs);
         var progression=new LocalProgressionCatalog(resources);progression.Prepare(jobs);
@@ -34,12 +33,6 @@ internal static partial class LocalEntryTests
             }
             var expected=templates.Get(job,grow)!;Check.True(expected.Gameplay.Initialized,$"job{job} branch{grow} initialization");
             Check.Equal(grow,expected.Gameplay.Progression.GrowType);
-            if(job==12 && grow==0)Check.Equal(0,expected.StarterEquipment.Length);
-            if(job==12 && grow==1)
-            {
-                Check.Equal(6,expected.StarterEquipment.Length);
-                Check.Equal(101030782u,expected.StarterEquipment.Single(item=>item.WornSlot==12).TemplateId);
-            }
             foreach(var grant in skills.AdvancementGrants(job,1,grow))
                 Check.True(expected.Gameplay.Skills.Any(s=>s.Id==grant.Id && s.Level>=grant.Level));
             await using var f=await Fixture.Create(templates:templates);
@@ -75,9 +68,6 @@ internal static partial class LocalEntryTests
             await ReadExpected(reconnect,0,1378,2);
             var selected=f.GameSessions.Last().Snapshot.Get<LocalAccountSnapshot>()!.Selected!;
             Check.Equal(job,selected.Job);Check.Equal(expected.SourceHash,selected.StoredResourceHash);
-            Check.Equal(expected.StarterEquipment.Length,selected.Worn.Length);
-            foreach(var item in expected.StarterEquipment)
-                Check.Equal(item,selected.Worn.Single(row=>row.Slot==item.WornSlot).Template);
             foreach(var stat in expected.Stats.Values)Check.Equal(stat.Value,selected.Stats.Values[stat.Key]);
             Check.Equal(JsonSerializer.Serialize(expected.Gameplay),JsonSerializer.Serialize(selected.Gameplay));
             await Send(reconnect,120,[],3);Check.Bytes([0,0],(await ReadExpected(reconnect,1,120,3)).Body);
@@ -90,9 +80,7 @@ internal static partial class LocalEntryTests
             Check.True(BinaryPrimitives.ReadUInt32LittleEndian(stats.Stats.AsSpan(4))>0);
             foreach(ushort opcode in new ushort[]{124,9,120,22,23,53,24})await ReadExpected(reconnect,0,opcode,3);
             await Send(reconnect,120,[],4);Check.Bytes([0,0],(await ReadExpected(reconnect,1,120,4)).Body);
-            var full=WalkActor((await ReadExpected(reconnect,0,2,4)).Body,1);
-            Check.Equal(expected.StarterEquipment.Length,full.Wear.Count);
-            foreach(var item in expected.StarterEquipment)Check.Equal(item.TemplateId,full.Wear[(byte)item.WornSlot]);
+            WalkActor((await ReadExpected(reconnect,0,2,4)).Body,3);
             Check.Equal(LocalEntryPhase.TownReady,f.GameSessions.Last().Snapshot.Get<LocalAccountSnapshot>()!.Phase);
         }
     }

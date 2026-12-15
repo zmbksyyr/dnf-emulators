@@ -15,6 +15,7 @@
 
 ### Added
 
+- **城镇互见与普通组队（外网多账号）**：新增 `LocalPartyWorld`（跨会话在线世界与 2–4 人队伍 owner）、`LocalPartyWorldModule`（C2S 1/10/11/14/121/166/17/2 路由与 BodyProbe）、`LocalPartyUdp`（每对成员独立 UDP 中继端口、NoPack 探测端口、来源 IP 校验与端口迁移）、`LocalPartyWorldPackets`（N7/N8/N10/N11/N12/N26/N153/C10/C11/C17/路径回报）及 `LocalPartyPackets.Roster` 多人 N9 布局。`LocalEntryModule` 接入互见/移动/切区/进副本隐藏/回城重入/断线清理与 C13 多人退队；`LocalOculusModule` 让 C12 建队登记到世界并支持邀请扩队；`TcpServer` 增加连接内出站串行化与 `RemoteEndPoint`；`LocalDeathLifecycle` 连接时钟上限由 2 提升到 128。`CHANNELINFO` 追加 UDP 探测字段，`ACK1` 城镇频道写入每连接非零路由键（`Party:DynamicRoutingKey` 可回退）；控制台防火墙入口追加 UDP 规则；`README`/`Docs/Modules/Entry.md`/`Docs/Protocols/Entry.md` 补充配置、协议与边界。新增 `PartyWorldTests` 4/4，通过 Oculus/原生填充回归 24/24；真实双账号 UI 与共享副本仍待验收。
 - `DnfConsole` v2.5.0 内置精简启动器：源码和 `native-notify-blocks.bin` 位于 `DnfConsole/MiniLauncher/`，由 `DnfConsole.csproj` 作为嵌入资源编入。
 - 新增 `DnfConsole/MiniLauncher/README.md`，记录 TCLS 调用点、回环频道、11 个 native-notify 块、39 处改写、固定客户端哈希和验证记录。
 - 控制台 `--launcher <客户端目录>` 隐藏模式：启动游戏时用同一份 `DnfConsole.dll` 在独立子进程执行启动器逻辑，由控制台转发 stdout/stderr 并判断退出码。

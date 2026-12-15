@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
+/// <summary>副本精英（named）怪物的额外经验定义与判断规则。</summary>
 public sealed record LocalDungeonNamedExperience(uint Code,uint Experience);
 public static class LocalDungeonNamedExperienceRules
 {

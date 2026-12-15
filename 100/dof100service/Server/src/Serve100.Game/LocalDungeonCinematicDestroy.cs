@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
+// 副本过场动画中的破坏/击杀上报规则：按房间与动画匹配规则并校验关联任务。
 public sealed record LocalDungeonCinematicDestroyRule(byte Index,uint Movie,byte? TriggerIndex,string Hash);
 public sealed class LocalCinematicAwaitingBossException : Exception;
 

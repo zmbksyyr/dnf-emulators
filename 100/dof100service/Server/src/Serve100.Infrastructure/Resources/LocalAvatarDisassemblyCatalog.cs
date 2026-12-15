@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using Serve100.Game;
 namespace Serve100.Infrastructure.Resources;
+/// <summary>从 PVF 解析时装分解定义与奖励池。</summary>
 public sealed class LocalAvatarDisassemblyCatalog(PvfResourceProvider provider,LocalPlayerMailPolicy carrying):ILocalAvatarDisassemblyCatalog
 {
     private readonly CommerceResourceTexts resources=new(provider);

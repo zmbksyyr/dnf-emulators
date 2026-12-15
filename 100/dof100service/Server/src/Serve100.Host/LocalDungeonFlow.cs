@@ -45,6 +45,7 @@ internal static class LocalDungeonFlow
                 await Notice(170,LocalDungeonPackets.SceneControl(actor.Id,outcome.SceneControlState,outcome.SceneControlKind));break;
             case LocalDungeonStatus.SelectorAcknowledged:
                 await Reply(15,LocalEntryPackets.Ack());
+                // 原生客户端自己选教程副本时，1/15 确认后要发 0/36、0/5、0/27。
                 if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Run.Gate==LocalTutorialRules.Gate
                     &&outcome.Run.Phase==LocalDungeonPhase.Selecting)
                 {
@@ -150,7 +151,6 @@ internal static class LocalDungeonFlow
     {
         var selected=outcome.Account.Selected??throw new ProtocolException("Dungeon entry has no committed character");
         var actor=LocalEntryModule.View(selected);var definition=outcome.Run.Definition!;
-        bool nativeOpening=Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Run.Gate==LocalTutorialRules.Gate;
         var room=outcome.Run.Room??definition.Start;
         var run=new LocalDungeonWireRun(definition.Id,definition.MazeIndex,definition.BossX,definition.BossY,
             room.X,room.Y,room.MapId,outcome.Run.Seed,room.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase}).ToArray(),LocalDungeonNavigation.ActorBase(outcome.Run))
@@ -167,7 +167,7 @@ internal static class LocalDungeonFlow
         if(definition.Abaddon)await AbaddonAsync(context,sequence,token);
         await Notice(5,LocalDungeonPackets.Permissions([definition.Id]));
         await Notice(2,LocalActorProjection.Mode0(context,actor));
-        await Notice(2,LocalActorProjection.Mode1(context,actor,full:nativeOpening));
+        await Notice(2,LocalActorProjection.Mode1(context,actor));
         if(definition.Tournament is not null)
         {
             await Notice(372,LocalTournamentModule.Information(outcome.Run));
@@ -186,13 +186,16 @@ internal static class LocalDungeonFlow
             await Notice(29,LocalDungeonPackets.Start(run));
         }
         await Notice(36,LocalEntryPackets.Fatigue(actor));
-        if(!nativeOpening)await Notice(2,LocalActorProjection.Mode1(context,actor,full:true));
+        await Notice(2,LocalActorProjection.Mode1(context,actor,full:true));
         if(outcome.Oculus is null&&!context.NativePartyNotices)await Notice(9,LocalActorProjection.ActorDisplayAdd(context,actor,false));
         await Notice(120,LocalEntryPackets.TownScene());
-        if(nativeOpening&&outcome.Assets is {} openingAssets)
+        // 原生客户端进教程：0/120 之后还要发 0/14 已穿装备、0/13、0/1330，然后才回 1/143。
+        if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Run.Gate==LocalTutorialRules.Gate
+            &&(outcome.Assets??context.Session.Snapshot.Get<LocalAssetsSnapshot>()) is {} worn)
         {
-            await Notice(14,LocalAssetsModule.WornPacket(openingAssets));
-            await Notice(13,LocalAssetsModule.BagPacket(openingAssets));
+            await Notice(14,LocalAssetsModule.WornPacket(worn));
+            await Notice(13,new byte[8]);
+            await Notice(1330,Convert.FromHexString("01010000000000000000000000000000"));
         }
         if(outcome.Oculus is {} party)await Notice(1771,LocalOculusModule.RunningState(party));
         if(outcome.OculusEntryCounts is {} counts)await Notice(1769,LocalOculusModule.EntryCounters(counts));

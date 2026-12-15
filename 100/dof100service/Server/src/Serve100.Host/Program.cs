@@ -68,9 +68,13 @@ public static class Program
             builder.Configuration.Sources.Clear();
             builder.Configuration.AddConfiguration(effective.Settings);
             builder.Logging.ClearProviders();builder.Logging.AddJsonConsole(o=> {o.IncludeScopes=true;o.UseUtcTimestamp=true;o.TimestampFormat="yyyy-MM-ddTHH:mm:ss.fffZ";});
-            var options=builder.Configuration.GetSection("Server").Get<ServerOptions>() ?? new();options.Validate();Serve100.Protocol.ChannelDirectoryPackets.AddressWidth=options.ChannelAddressWidth;Serve100.Protocol.Native.NativeGameCodec.Enabled=options.NativeGameCodec;
+            var options=builder.Configuration.GetSection("Server").Get<ServerOptions>() ?? new();options.Validate();Serve100.Protocol.ChannelDirectoryPackets.AddressWidth=options.ChannelAddressWidth;Serve100.Protocol.ChannelDirectoryPackets.AdvertisedAddress=options.AdvertisedAddress;Serve100.Protocol.Native.NativeGameCodec.Enabled=options.NativeGameCodec;
             var testModules=builder.Configuration.GetSection("TestModules").Get<TestModuleOptions>() ?? new();testModules.Validate(options);
             var gameplay=builder.Configuration.GetSection("Gameplay").Get<LocalEntryOptions>() ?? new();gameplay.Validate(testModules.CounterEnabled,options);
+            // 组队/城镇互见只接原生 codec 的本地账号模式；旧兼容单机路径保持原样。
+            var partyOptions=builder.Configuration.GetSection("Party").Get<LocalPartyOptions>() ?? new();
+            bool partyEnabled=partyOptions.Enabled&&gameplay.LocalAccountEnabled&&options.NativeGameCodec;
+            if(partyEnabled)partyOptions.Validate(options);
             Serve100.Game.ResourcePins.Strict=builder.Configuration.GetValue("Resources:StrictContentPins",true);
             Serve100.Game.ResourcePins.Report=message=>Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {Kind="ResourcePinRelaxed",Message=message}));
             string? pvfSha256=null;
@@ -161,7 +165,7 @@ public static class Program
                 builder.Services.AddSingleton<ILocalPlayerMailPolicy>(sp=>sp.GetRequiredService<LocalPlayerMailPolicy>());
                 builder.Services.AddSingleton<LocalTutorialCatalog>();
                 builder.Services.AddSingleton<ILocalTutorialCatalog>(sp=>sp.GetRequiredService<LocalTutorialCatalog>());
-                builder.Services.AddSingleton<ILocalCharacterTemplates>(sp=>new LocalGameplayCharacterTemplates(sp.GetRequiredService<LocalCharacterTemplates>(),sp.GetRequiredService<ILocalSkillCatalog>(),sp.GetRequiredService<ILocalProgressionCatalog>(),tutorials:sp.GetRequiredService<ILocalTutorialCatalog>()));
+                builder.Services.AddSingleton<ILocalCharacterTemplates>(sp=>new LocalGameplayCharacterTemplates(sp.GetRequiredService<LocalCharacterTemplates>(),sp.GetRequiredService<ILocalSkillCatalog>(),sp.GetRequiredService<ILocalProgressionCatalog>(),tutorials:sp.GetRequiredService<ILocalTutorialCatalog>(),items:sp.GetRequiredService<LocalPvfItemTemplates>()));
                 builder.Services.AddSingleton(sp=>new LocalTownRoutes(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton<ILocalTeleportCatalog>(sp=>sp.GetRequiredService<LocalPvfItemTemplates>().Teleports);
                 builder.Services.AddSingleton(sp=>new LocalFateCatalog(sp.GetRequiredService<PvfResourceProvider>()));
@@ -211,11 +215,22 @@ public static class Program
                     builder.Services.AddSingleton<ILocalDungeonSpecialRewardCatalog>(sp=>sp.GetRequiredService<LocalGhentSpecialRewardCatalog>());
                 }
                 var channels=LocalChannelCatalog.Read(Path.GetFullPath(gameplay.ChannelScript,root),includeOculus:true);
+                if(options.HttpPort!=0)
+                {
+                    // 外网多账号：令牌经原生 1/1 登录请求带上来，只有原生 codec 路由 1/1。
+                    if(!options.NativeGameCodec)throw new InvalidOperationException("Server:HttpPort (multi-account login) requires Server:NativeGameCodec=true");
+                    var remoteAccounts=new RemoteAccounts(Path.Combine(root,"runtime","data","accounts.db"),TimeSpan.FromHours(options.TicketLifetimeHours));
+                    builder.Services.AddSingleton(remoteAccounts);
+                    builder.Services.AddSingleton<IHostedService>(sp=>new RemoteLoginHttpService(options,remoteAccounts,sp.GetRequiredService<ILoggerFactory>().CreateLogger<RemoteLoginHttpService>()));
+                }
                 builder.Services.AddSingleton(sp=>new LocalEntryModule(sp.GetRequiredService<ILocalEntryStore>(),channels.ChannelScript,
-                    ()=>sp.GetRequiredService<TcpServer>().GamePort,channels,id=>sp.GetRequiredService<TcpServer>().GameChannelPort(id)));
+                    ()=>sp.GetRequiredService<TcpServer>().GamePort,channels,id=>sp.GetRequiredService<TcpServer>().GameChannelPort(id),sp.GetService<RemoteAccounts>(),
+                    sp.GetService<LocalPartyWorld>(),options,partyOptions));
                 builder.Services.AddSingleton(sp=>new LocalDeathLifecycle(sp.GetRequiredService<LocalEntryModule>(),sp.GetRequiredService<ILocalOculusCatalog>(),
                     dropSource:gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<ILocalDungeonDropCatalog>():null));
             }
+            if(partyEnabled)
+                builder.Services.AddSingleton(sp=>new LocalPartyWorld(partyOptions,options,sp.GetRequiredService<ILoggerFactory>().CreateLogger<LocalPartyWorld>()));
             builder.Services.AddSingleton(_=>new JsonLinesDiagnosticSink(diagnostics,ownedRoot:root));
             builder.Services.AddSingleton<IDiagnosticSink>(sp=>sp.GetRequiredService<JsonLinesDiagnosticSink>());
             builder.Services.AddSingleton(sp=>new TcpServer(options,RouteRegistry.Foundation(gameplay.LocalAccountEnabled
@@ -281,6 +296,8 @@ public static class Program
             {
                 var log=host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Serve100.Runtime");
                 log.LogInformation("ServerRunStarting {RunId} {EventsPath} {HostPath}",runtimeLog!.RunId,runtimeLog.EventsPath,typeof(Program).Assembly.Location);
+                if(options.RemoteAccess)log.LogWarning("RemoteAccessEnabled Address={Address} AllowedRemoteAddresses={Allowed}",options.Address,
+                    options.AllowedRemoteAddresses.Length==0?"(不限制)":string.Join(",",options.AllowedRemoteAddresses));
                 log.LogInformation("StartupBootstrap Milliseconds={Milliseconds}",Math.Round(bootstrapClock.Elapsed.TotalMilliseconds,2));
                 var servicesClock=System.Diagnostics.Stopwatch.StartNew();
                 _=host.Services.GetServices<IHostedService>().ToArray();
@@ -358,7 +375,7 @@ public static class Program
         routes=LocalCommunicatorModule.Routes(routes);
         routes=new LocalVideoCommunicationModule(quests).Routes(routes);
         routes=LocalArcadeModule.Routes(routes);
-        routes=LocalOculusModule.Routes(routes,services.GetRequiredService<ILocalOculusCatalog>());
+        routes=LocalOculusModule.Routes(routes,services.GetRequiredService<ILocalOculusCatalog>(),services.GetService<LocalPartyWorld>());
         routes=new LocalQuestTicketModule(quests).Routes(routes);
         routes=new LocalLevel100CapsuleModule(quests).Routes(routes);
         routes=LocalFatigueItemModule.Routes(routes);
@@ -398,8 +415,9 @@ public static class Program
         routes=LocalBuffRegistrationModule.Routes(routes);
         routes=LocalAuraSkinModule.PetUseRoutes(routes,services.GetRequiredService<LocalAuraSkinCatalog>().PreparePet);
         routes=routes.Concat(LocalUniqueAvatarActionModule.Routes(services.GetRequiredService<LocalUniqueAvatarActionCatalog>().Prepare));
-        return LocalTutorialModule.Routes(LocalInventoryAcquisitionModule.Routes(LocalPetCareModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule),
-            services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>()),services.GetRequiredService<LocalCommerceCatalog>().PetCare)));
+        routes=LocalPartyWorldModule.Routes(routes,services.GetService<LocalPartyWorld>());
+        return NativeFinishedModule.Routes(LocalTutorialModule.Routes(LocalInventoryAcquisitionModule.Routes(LocalPetCareModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule),
+            services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>()),services.GetRequiredService<LocalCommerceCatalog>().PetCare))));
     }
     private static ICommandExecutor GameplayExecutor(IServiceProvider services,bool delegatedCombat)
     {
@@ -725,10 +743,14 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             commerce.PreparePetRenames(existingIds);
             log.LogInformation("LocalGiftBoxesReady Boxes={Boxes} Templates={Templates} ClientUI=NOT_OBSERVED",giftBoxes,commerce.GiftTemplateIds.Count());
             Phase("GiftDependencies");
+            // 建角装备（PVF [create equipment list]）的模板也要在会话前准备好。
+            foreach(uint starterId in Enumerable.Range(0,16).SelectMany(job=>templates!.Get((byte)job)?.CreateEquipmentIds??[]).Distinct())
+            {
+                try{items!.Prepare([starterId]);}
+                catch(Exception starterError){log.LogWarning("LocalStarterEquipmentUnavailable Template={Template} Reason={Reason}",starterId,starterError.Message);}
+            }
             int itemCount=items!.Prepare(quests.RewardTemplateIds.Concat(quests.MaterialTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds).Concat(LocalDungeonCatalog.TournamentRewardTemplates)
                 .Concat(dungeons?.RubyResources?.TreasureIds??[]));
-            int starterLoadouts=templates!.PrepareStarterEquipment(items);
-            log.LogInformation("LocalStarterEquipmentReady Loadouts={Loadouts} Source=PVF-character-create-equipment-list",starterLoadouts);
             Phase("ItemTemplates");
             if(ghentSpecial is not null)
             {

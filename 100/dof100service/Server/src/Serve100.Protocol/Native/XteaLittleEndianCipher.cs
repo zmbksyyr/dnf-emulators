@@ -2,6 +2,7 @@ using System;
 
 namespace Serve100.Protocol.Native;
 
+/// <summary>原生 codec：XTEA（小端字序）。</summary>
 public sealed class XteaLittleEndianCipher
 {
 	private readonly XteaBigEndianCipher _cipher;

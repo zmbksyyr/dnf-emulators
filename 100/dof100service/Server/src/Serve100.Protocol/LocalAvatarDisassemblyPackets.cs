@@ -1,4 +1,5 @@
 namespace Serve100.Protocol;
+// 时装分解请求解析与成功/失败回复构造。
 public sealed record LocalAvatarDisassemblyRequest(ushort Slot,uint Template);
 public static class LocalAvatarDisassemblyPackets
 {

@@ -180,7 +180,7 @@ function Get-StartupClientConfig{
     $pending=Join-Path $temporary ('client-'+$token+'.pending')
     $backup=Join-Path $temporary ('client-'+$token+'.backup')
     try{
-        [IO.File]::WriteAllText($pending,($config|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($true))
+        [IO.File]::WriteAllText($pending,($config|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
         if([IO.File]::Exists($localFile)){[IO.File]::Replace($pending,$localFile,$backup)}else{[IO.File]::Move($pending,$localFile)}
     }finally{
         if([IO.File]::Exists($pending)){[IO.File]::Delete($pending)}

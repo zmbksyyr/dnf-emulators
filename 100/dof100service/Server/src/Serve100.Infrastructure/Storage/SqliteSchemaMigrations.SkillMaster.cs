@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 
 namespace Serve100.Infrastructure.Storage;
 
+// 数据库结构升级：技能大师相关迁移。
 internal static partial class SqliteSchemaMigrations
 {
     private static async Task UpgradeSkillMasterPremiumAsync(SqliteConnection db,SqliteTransaction transaction,CancellationToken token)

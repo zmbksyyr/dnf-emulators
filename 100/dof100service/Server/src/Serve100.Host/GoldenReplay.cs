@@ -4,10 +4,10 @@ using Serve100.Protocol;
 namespace Serve100.Host;
 
 /// <summary>
-/// 调试用“黄金回放”：把参照录制里的 S&gt;C 明文原样回给真实客户端，用来判断卡点是不是出在我们的包内容上。
-/// 开关：存在 runtime/golden-replay.jsonl（每行一个 JSON 帧）即开启，或者用环境变量 SERVE100_GOLDEN_REPLAY 指定路径。默认关闭。
+/// 调试用“黄金回放”：把成品服抓包里的 S&gt;C 明文原样回给真实客户端，用来判断卡点是不是出在我们的包内容上。
+/// 开关：存在 runtime/golden-replay.jsonl（capjson 输出格式）即开启，或者用环境变量 SERVE100_GOLDEN_REPLAY 指定路径。默认关闭。
 /// 1/1554 握手、1/1 登录、心跳（1928/1270/1930/1715）仍走我们自己的路由，因为会话密钥和心跳时间戳必须是本连接的。
-/// 其他请求：在录制时间线里往后找同一个 (class,op) 的 C&gt;S，发出它后面紧跟的全部 S&gt;C。
+/// 其他请求：在抓包时间线里往后找同一个 (class,op) 的 C&gt;S，发出它后面紧跟的全部 S&gt;C。
 /// 被跳过的片段里只补发 class0 推送；class1 是对客户端没发过的请求的回包，丢弃。
 /// 唯一的改写：0/2 Mode0/Mode1/Mode3 头部的服务器号、频道号换成本连接的值（服务器号必须和启动器票据一致）。
 /// </summary>
@@ -22,7 +22,7 @@ public sealed class GoldenReplay
     private static readonly Lazy<HashSet<(byte,ushort,ushort)>> DropOne=new(()=>LoadDrop().One);
     // 单变量验证：runtime/golden-patch.txt，每行“1/4 227 03011E1F00”表示把发出的 1/4 从偏移 227 起改成这些字节。
     private static readonly Lazy<List<(byte Class,ushort Opcode,int Offset,byte[] Bytes)>> Patches=new(LoadPatches);
-    // 换入式二分：runtime/golden-replace.txt，每行“0/2@01 <整包hex>”表示把参照录制里的这个包整包换成给定内容（我们服务端的输出）。
+    // 换入式二分：runtime/golden-replace.txt，每行“0/2@01 <整包hex>”表示把成品服的这个包整包换成给定内容（我们服务端的输出）。
     // @ 后面是可选的 body 前缀，用来区分同一个 op 的不同子类型（0/2 的 Mode0/Mode1）。
     private static readonly Lazy<List<(byte Class,ushort Opcode,byte[] Prefix,byte[] Body)>> Replacements=new(LoadReplacements);
     // 最多跳过几个客户端请求去找匹配。客户端会在不同时机发 1/2 这类请求，放宽了会一下跳到很远，把中间的整段推送提前发出去。

@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
+// 洞察之眼 Boss 装备掉落：掉落计划、资源目录接口与校验规则。
 public sealed record LocalOculusBossEquipmentPlan(string Policy,string Hash,uint Epic,uint Mythic,uint Outcome,byte Pool,
     uint TotalWeight,uint Draw,uint Start,uint Weight,LocalDungeonDropReward? Reward)
 {

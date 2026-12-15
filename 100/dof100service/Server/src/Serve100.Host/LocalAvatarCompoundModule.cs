@@ -3,6 +3,7 @@ using Serve100.Protocol;
 
 namespace Serve100.Host;
 
+/// <summary>时装合成的协议路由：解析请求、预加载资源并提交到会话。</summary>
 public static class LocalAvatarCompoundModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(Action<byte,IEnumerable<uint>> prepare,Action<byte>? prepareMemory=null)

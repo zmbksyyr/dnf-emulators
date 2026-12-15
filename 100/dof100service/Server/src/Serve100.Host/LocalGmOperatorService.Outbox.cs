@@ -7,6 +7,7 @@ using System.Text.Json;
 
 namespace Serve100.Host;
 
+// GM 操作服务：操作结果发件箱的写入与读取。
 public sealed partial class LocalGmOperatorService
 {
     private readonly SemaphoreSlim mailGate = new(1, 1);

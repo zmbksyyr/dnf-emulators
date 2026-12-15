@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
+// 战令：奖励领取、社交读取、任务刷新与任务领取命令及其执行器。
 public sealed record LocalBattlePassClaimCommand(LocalBattlePassClaim Request):SessionCommand;
 public sealed record LocalBattlePassSocialReadCommand:SessionCommand;
 public sealed record LocalBattlePassMissionRefreshCommand(bool CountLogin=false):SessionCommand;

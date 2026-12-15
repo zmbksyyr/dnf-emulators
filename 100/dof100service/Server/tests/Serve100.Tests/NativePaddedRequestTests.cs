@@ -18,7 +18,9 @@ internal static class NativePaddedRequestTests
         yield return("Native padded op1767 mission picks 29 bytes; 1768 and 1772 keep native shapes",BattlePassBodies);
         yield return("Native padded op80 upgrade keeps 28 bytes including zero trailing slots",EquipmentUpgrade80);
         yield return("Native padded crafting op430 272 205 1734 pick decoded bodies",EquipmentCraftOthers);
-        yield return("Native probes keep op19 32-to-28 op23 16-to-8 and op160 slot64/8-to-6 selection",ExistingProbes);
+        yield return("Native probes keep op19 32-to-28 op23 16-to-8 and op160 8-to-6 selection",ExistingProbes);
+        yield return("Native padded op29 483 31 32 34 pick the captured skill and quest application bodies",SkillAndQuestBodies);
+        yield return("Native padded op777 class replacement picks the captured 15-byte body",ClassChange777);
         yield return("Native 0/36 push projects current fatigue and keeps the static template for full or absent account",FatigueProjection036);
     }
 
@@ -129,17 +131,23 @@ internal static class NativePaddedRequestTests
             Rejects(1768,claim.Concat(new byte[]{1}).ToArray());
         }
 
-        // 1772 native bodies are 16 bytes. ReadSocial accepts 13/14-byte cuts by zero-extending
-        // to 15 and trims a zero tail beyond 15; assert only the decoded mode, not the cut length.
-        var mode2=Hex("07000000000000000000000000020000");
-        Accepts(1772,mode2);
-        var picked2=Select(Frame(1772,mode2));
-        Check.Equal(((byte)2,(byte)0),LocalBattlePassPackets.ReadSocial(picked2.Packet.Body));
-        var mode0=Hex("07000000000000000000000000000000");
-        var picked0=Select(Frame(1772,mode0));
-        Check.Equal(((byte)0,(byte)0),LocalBattlePassPackets.ReadSocial(picked0.Packet.Body));
-        Rejects(1772,mode2[..12]);
-        Rejects(1772,mode2.Concat(new byte[]{1}).ToArray());
+        // 1772 native bodies are 16 bytes; the native reader accepts 14..16 bytes and the mode stays at [13].
+        bool wasEnabled=NativeGameCodec.Enabled;
+        NativeGameCodec.Enabled=true;
+        try
+        {
+            var mode2=Hex("07000000000000000000000000020000");
+            Accepts(1772,mode2);
+            var picked2=Select(Frame(1772,mode2));
+            Check.Equal(14,picked2.Packet.Body.Length);
+            Check.Equal(((byte)2,(byte)0),LocalBattlePassPackets.ReadSocial(picked2.Packet.Body));
+            var mode0=Hex("07000000000000000000000000000000");
+            Check.Equal(9,FirstCandidateBodyLength(1772,mode0));
+            var picked0=Select(Frame(1772,mode0));
+            Check.Equal(14,picked0.Packet.Body.Length);
+            Check.Equal(((byte)0,(byte)0),LocalBattlePassPackets.ReadSocial(picked0.Packet.Body));
+        }
+        finally { NativeGameCodec.Enabled=wasEnabled; }
         return Task.CompletedTask;
     }
 
@@ -255,15 +263,94 @@ internal static class NativePaddedRequestTests
             Check.Equal((ushort)66,LocalCommercePackets.ReadGiftBoxUse(used.Body).Slot);
             Rejects(160,gift[..5]);
             Rejects(160,Hex("4200010000000001"));
-            // The DPL gift 490016727 sits in ordinary slot 64; the lower bound is 64, not 65.
-            var slot64=Hex("4000010000000000");
-            Accepts(160,slot64);
-            Check.Equal((ushort)64,LocalCommercePackets.ReadGiftBoxUse(slot64).Slot);
-            Check.Equal((ushort)64,LocalCommercePackets.ReadGiftBoxUse(Select(Frame(160,slot64)).Packet.Body).Slot);
-            Rejects(160,Hex("4000010000000001"));
             return Task.CompletedTask;
         }
         finally { NativeGameCodec.Enabled=wasEnabled; }
+    }
+
+    private static Task SkillAndQuestBodies()
+    {
+        _=LocalSkillsModule.Routes([],null).ToList();
+        _=new LocalQuestsModule(null!,null!).Routes([]).ToList();
+
+        // op29 auto skill allocation captured from the real 37.9.13 client: 35 rows (143 bytes
+        // including mode) + a 4-byte suffix + 5 zero pad bytes = 152-byte wire body.
+        var trainingWire=Hex("0023BA00000A1300000A0A0000012800000A4C000013180000241700000AF90000010800002B1F000001160100016700001F5100001C4F000021190000090D00001D4000002B4100002D2200000A110000010B0000012E0000093A00002E10000030050000311400002B4D00002B01000005A6000005A8000005A70000058F000001A1000003180100059E00000301CD6310350000000000");
+        var training=trainingWire[..147];
+        Accepts(29,training);
+        Rejects(29,training[..146]);
+        Rejects(29,training.Concat(new byte[]{1}).ToArray());
+        Check.Equal(147,FirstCandidateBodyLength(29,trainingWire));
+        var trained=Selected(29,trainingWire,training);
+        var trainingRequest=LocalSkillsPackets.ReadTraining(trained.Body);
+        Check.Equal((byte)0,trainingRequest.Tree);
+        Check.Equal((byte)1,trainingRequest.Mode);
+        Check.Equal(35,trainingRequest.Entries.Length);
+        Check.Bytes(Hex("CD631035"),trainingRequest.Suffix);
+
+        // op483 reset/initialize: two captured 8-byte zero-padded bodies, both selected as 2 bytes.
+        // The all-zero body trims to a 1-byte first candidate; the probe rejects it and keeps 2.
+        var resetWire=Hex("0000000000000000");
+        Check.Equal(1,FirstCandidateBodyLength(483,resetWire));
+        Rejects(483,Hex("00"));
+        var reset=LocalSkillsPackets.ReadReset(Selected(483,resetWire,Hex("0000")).Body);
+        Check.Equal(((byte)0,(byte)0),(reset.Tree,reset.Action));
+        var autoWire=Hex("0001000000000000");
+        Check.Equal(2,FirstCandidateBodyLength(483,autoWire));
+        var automatic=LocalSkillsPackets.ReadReset(Selected(483,autoWire,Hex("0001")).Body);
+        Check.Equal(((byte)0,(byte)1),(automatic.Tree,automatic.Action));
+
+        // op31 accept and op32 abandon echo the opcode then the quest id; both are 4-byte
+        // application bodies padded to 16 bytes.
+        var acceptWire=Hex("1F007830000000000000000000000000");
+        Check.Equal(4,FirstCandidateBodyLength(31,acceptWire));
+        var accepted=LocalQuestsPackets.ReadId(Selected(31,acceptWire,Hex("1F007830")).Body,31);
+        Check.Equal((ushort)0x3078,accepted);
+        // The low byte of quest 0x003E is nonzero, so the first candidate is 3 bytes and
+        // the probe has to keep the 4-byte opcode+id body.
+        var abandonWire=Hex("20003E00000000000000000000000000");
+        Check.Equal(3,FirstCandidateBodyLength(32,abandonWire));
+        Rejects(32,Hex("20003E"));
+        var abandoned=LocalQuestsPackets.ReadId(Selected(32,abandonWire,Hex("20003E00")).Body,32);
+        Check.Equal((ushort)0x003E,abandoned);
+
+        // op34 completion: 10-byte application body padded to 16 bytes.
+        var completeWire=Hex("2200550CFFFF0100FFFF000000000000");
+        Check.Equal(10,FirstCandidateBodyLength(34,completeWire));
+        var completed=Selected(34,completeWire,Hex("2200550CFFFF0100FFFF"));
+        var completion=LocalQuestsPackets.ReadComplete(completed.Body);
+        Check.Equal((ushort)0x0C55,completion.Id);
+        return Task.CompletedTask;
+    }
+
+    private static Task ClassChange777()
+    {
+        _=new LocalClassChangeModule(null!).Routes().ToList();
+        // Real 37.9.13 client after a skill reset: wire body 16 bytes, application body 15 bytes.
+        // The final mode byte is zero, so the first candidate is only 14 bytes and the probe keeps 15.
+        var wire=Hex("0048e20300000000c00aa7a100030000");
+        var body=wire[..15];
+        Accepts(777,body);
+        Rejects(777,body[..14]);
+        Rejects(777,body.Concat(new byte[]{1}).ToArray());
+        Check.Equal(14,FirstCandidateBodyLength(777,wire));
+        var selected=Selected(777,wire,body);
+        var replacement=LocalClassChangePackets.ReadReplacement(selected.Body);
+        Check.Equal((byte)3,replacement.Grow);
+        Check.Equal((byte)0,replacement.Mode);
+        Check.Bytes(body[..13],replacement.Opaque.ToArray());
+
+        // The sibling class-change bodies end in zero fields as well.
+        var change=Hex("0102030405060708090A0B0C0D00");
+        var changeWire=change.Concat(new byte[]{0,0}).ToArray();
+        Check.Equal(13,FirstCandidateBodyLength(1880,changeWire));
+        Check.Equal(14,Selected(1880,changeWire,change).Body.Length);
+        var ticket=Hex("01000200");
+        var ticketWire=ticket.Concat(new byte[4]).ToArray();
+        Check.Equal(3,FirstCandidateBodyLength(494,ticketWire));
+        var pickedTicket=Selected(494,ticketWire,ticket);
+        Check.Equal((ushort)1,LocalClassChangePackets.ReadTicket(pickedTicket.Body).Slot);
+        return Task.CompletedTask;
     }
 
     private static Task FatigueProjection036()

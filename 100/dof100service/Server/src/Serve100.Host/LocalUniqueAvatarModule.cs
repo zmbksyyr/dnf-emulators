@@ -4,6 +4,7 @@ using Serve100.Protocol;
 
 namespace Serve100.Host;
 
+/// <summary>唯一时装路由，以及为既有路由附加时装能量条（gauge）处理。</summary>
 public static class LocalUniqueAvatarModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(Action<byte,IEnumerable<uint>> prepare)

@@ -3,6 +3,7 @@ using Serve100.Protocol;
 
 namespace Serve100.Host;
 
+/// <summary>传送道具使用路由：解析请求并提交传送命令。</summary>
 public static class LocalTeleportModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()

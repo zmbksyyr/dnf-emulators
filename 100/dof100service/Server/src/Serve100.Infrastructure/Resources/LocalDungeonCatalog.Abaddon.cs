@@ -5,6 +5,7 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
+// 副本目录：阿巴顿副本定义的构建与资源解析。
 public sealed partial class LocalDungeonCatalog
 {
     internal static ImmutableArray<LocalDungeonDefinition> BuildAbaddon(string world,string parameters,Func<uint,string> readDungeon,

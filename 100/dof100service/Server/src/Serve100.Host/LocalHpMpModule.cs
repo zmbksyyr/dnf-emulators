@@ -1,6 +1,7 @@
 using Serve100.Game;
 using Serve100.Protocol;
 namespace Serve100.Host;
+/// <summary>HP/MP 恢复上报（1/897）路由：普通上报由本模块处理，其余转交原处理器。</summary>
 public static class LocalHpMpModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)

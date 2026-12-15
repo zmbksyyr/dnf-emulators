@@ -3,6 +3,7 @@ using Serve100.Protocol;
 
 namespace Serve100.Host;
 
+/// <summary>随机礼盒打开（1/1122）路由。</summary>
 public static class LocalRandomBoxModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()

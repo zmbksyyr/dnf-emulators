@@ -14,8 +14,22 @@ internal static class Program
     static int Main(string[] args)
     {
         // 启动游戏时由控制台用同一份 DnfConsole.dll 拉起这个隐藏模式，在独立进程里执行精简启动器逻辑。
-        if (args.Length == 2 && args[0] == "--launcher")
-            return global::MiniLauncherHost.Run(new[] { "--client", args[1] });
+        if (args.Length >= 2 && args[0] == "--launcher")
+            return global::MiniLauncherHost.Run(new[] { "--client", args[1] }.Concat(args.Skip(2)).ToArray());
+
+        // 外网登录器命令行版（脚本/无人值守用）：--login-cli <服务器> <登录端口> <账号> <客户端目录>，密码取环境变量 DNF_LOGIN_PASSWORD。
+        // 流程与登录窗口相同；游戏退出前保持运行（频道转发在本进程里）。
+        if (args.Length == 5 && args[0] == "--login-cli")
+            return LoginCli.Run(args[1], int.Parse(args[2]), args[3], args[4], Environment.GetEnvironmentVariable("DNF_LOGIN_PASSWORD") ?? "");
+
+        // 外网登录器：账号密码登录云服后启动游戏，不需要本机服务端和仓库目录。
+        if (args.Length is 1 or 2 && args[0] == "--login")
+        {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            ApplicationConfiguration.Initialize();
+            Application.Run(new LoginForm(args.Length == 2 ? args[1] : null));
+            return 0;
+        }
 
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance); // GBK 解码编译输出
         ApplicationConfiguration.Initialize();

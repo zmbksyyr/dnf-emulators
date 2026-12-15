@@ -32,8 +32,7 @@ public static class LocalAssetsPackets
     {
         if(weapons.Count>56 || weapons.Select(w=>w.Slot).Distinct().Count()!=weapons.Count
             || weapons.Any(w=>w.Slot is <9 or >64))throw new ProtocolException("Ordinary weapon bag capacity or slot mismatch");
-        // 成品服 1/13 头部：U8 list + U16 扩展 + U32 行数（空背包 7 字节）。
-        var writer=new PacketWriter(7+56*ItemCore.Width).U8(0).U16(0).U32(checked((uint)weapons.Count));
+        var writer=new PacketWriter(5+56*ItemCore.Width).U8(0).U16(0).U16(checked((ushort)weapons.Count));
         foreach(var weapon in weapons.OrderBy(w=>w.Slot))writer.Raw(ItemCore.Widen(Row(weapon)));
         return writer.Bytes();
     }
@@ -41,9 +40,7 @@ public static class LocalAssetsPackets
     {
         if(expansion is not (0 or 8 or 16 or 24) || items.Count>370 || items.Select(x=>x.Slot).Distinct().Count()!=items.Count || items.Any(x=>!BagPosition(x)))
             throw new ProtocolException("Ordinary inventory capacity or slot mismatch");
-        // 成品服 1/13 list0 正文 160 字节 = 7 字节头 + 1 行 153 字节；
-        // 行数是 U32，旧实现写 U16 少 2 字节，客户端按 U32 读会越过包尾。
-        var writer=new PacketWriter(7+(items.Count+2)*ItemCore.Width).U8(0).U16(expansion).U32(checked((uint)(items.Count+2)));
+        var writer=new PacketWriter(5+(items.Count+2)*ItemCore.Width).U8(0).U16(expansion).U16(checked((ushort)(items.Count+2)));
         // Native checkout reads gold as signed32; the durable uint32 balance remains unchanged.
         writer.Raw(ItemCore.Widen(WalletRow(0,0,Math.Min(gold,int.MaxValue)))).Raw(ItemCore.Widen(WalletRow(1,1,coin)));
         foreach(var item in items.OrderBy(x=>x.Slot))writer.Raw(ItemCore.Widen(ItemRow(item)));return writer.Bytes();
@@ -86,13 +83,8 @@ public static class LocalAssetsPackets
         if(list==2 && gold!=0 || gold>int.MaxValue || list is not (2 or 12) || capacity>(list==2?264:256) || items.Count>capacity
             || items.Any(x=>x.Slot>=capacity) || items.Select(x=>x.Slot).Distinct().Count()!=items.Count)
             throw new ProtocolException("Cargo capacity or slot mismatch");
-        // 成品服对照：个人仓库 list2 正文为 U8 list + U16 容量 + U32 数量 + U8 尾，
-        // 空仓库 8 字节 `02 <cap:U16> 00 00 00 00 00`。旧实现把数量写成 U16 并只留
-        // 1 字节尾，比成品服短 2 字节，客户端打开仓库窗口按 U32 数量读会越过包尾
-        // 触发 0xC0000005（BugTrace 0x104D23）。
-        var writer=new PacketWriter(11+items.Count*ItemCore.Width).U8(list).U16(capacity);
-        if(list==12)writer.U32(gold);
-        writer.U32(checked((uint)items.Count));
+        var writer=new PacketWriter(9+items.Count*ItemCore.Width).U8(list).U16(capacity);
+        if(list==12)writer.U32(gold);writer.U16(checked((ushort)items.Count));
         foreach(var item in items.OrderBy(x=>x.Slot))writer.Raw(ItemCore.Widen(ItemRow(item)));return list==2?writer.U8(0).Bytes():writer.Bytes();
     }
     public static byte[] OrdinaryWorn(LocalBagItemView? weapon)
@@ -107,14 +99,6 @@ public static class LocalAssetsPackets
         if(items.Count>slots.Length || items.Select(row=>row.Slot).Distinct().Count()!=items.Count
             || items.Any(row=>!row.Equipment || !slots.Contains(row.Slot)))
             throw new ProtocolException("Ordinary worn update requires distinct native equipment slots");
-        if(Native.NativeGameCodec.Enabled)
-        {
-            // 原生客户端：只发实际穿戴的非空行（成品服对照：行数=穿戴数，空槽不占位）。
-            var rows=items.OrderBy(row=>row.Slot).ToArray();
-            var wn=new PacketWriter(3+rows.Length*ItemCore.Width).U8(3).U16(checked((ushort)rows.Length));
-            foreach(var row in rows)wn.Raw(ItemCore.Widen(ItemRow(row)));
-            return wn.Bytes();
-        }
         var w=new PacketWriter(3+slots.Length*ItemCore.Width).U8(3).U16(checked((ushort)slots.Length));
         foreach(ushort slot in slots)
         {

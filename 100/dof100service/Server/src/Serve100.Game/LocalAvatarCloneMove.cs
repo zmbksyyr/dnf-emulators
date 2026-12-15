@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
+// 克隆时装移动：模板目录接口与移动规划/复验规则。
 public sealed record LocalAvatarCloneTemplate(uint Id,string Hash,ushort Slot,bool IsClone);
 public interface ILocalAvatarCloneCatalog
 {LocalAvatarCloneTemplate? Get(uint id);}

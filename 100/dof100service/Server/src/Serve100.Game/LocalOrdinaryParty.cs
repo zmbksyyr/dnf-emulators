@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
+// 普通组队：队伍状态、创建命令与结果。
 public sealed record LocalOrdinaryPartyState(Guid Owner,long Epoch,ushort Character,long SelectionGeneration,
     byte KindRaw,byte TitleStyle,ImmutableArray<byte> TitleBytes,byte Capacity,byte Difficulty,
     byte DetailRaw8,byte OptionsRaw,bool Active=true) : IModuleState

@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
+/// <summary>玩家寄信的计划与预写入复验（附件、费用、容量与收件人）。</summary>
 public static class LocalPlayerMailValidation
 {
     public static void ValidatePlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalPlayerMailPlan plan)

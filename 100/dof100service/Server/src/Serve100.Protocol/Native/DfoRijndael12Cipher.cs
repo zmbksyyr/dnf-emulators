@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 
 namespace Serve100.Protocol.Native;
 
+/// <summary>原生 codec：12 轮 Rijndael（AES 槽位）分组密码。</summary>
 public sealed class DfoRijndael12Cipher
 {
 	private const int Rounds = 12;

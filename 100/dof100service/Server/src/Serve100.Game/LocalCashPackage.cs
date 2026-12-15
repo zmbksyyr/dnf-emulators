@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
+// 点券礼包：内容定义与打开规则。
 public sealed record LocalCashPackageContent(LocalItemTemplate Template,uint Count);
 public sealed record LocalCashPackageOffer(LocalItemTemplate Template,ImmutableArray<LocalCashPackageContent> Contents);
 

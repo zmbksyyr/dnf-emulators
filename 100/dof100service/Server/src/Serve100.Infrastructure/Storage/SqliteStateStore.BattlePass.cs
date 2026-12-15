@@ -1,5 +1,6 @@
 using Serve100.Game;
 namespace Serve100.Infrastructure.Storage;
+// SQLite 存储：战令战斗与任务进度的预写入。
 public sealed partial class SqliteStateStore
 {
     public ValueTask<IPreparedLocalAssetsWrite> PrepareBattlePassCombatAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,

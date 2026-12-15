@@ -4,6 +4,7 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Storage;
 
+// SQLite 存储：读取阿巴顿历史记录。
 public sealed partial class SqliteStateStore
 {
     public async Task<ImmutableArray<LocalAbaddonHistory>> ReadAbaddonHistoryAsync(LocalAccountSnapshot expected,CancellationToken token)

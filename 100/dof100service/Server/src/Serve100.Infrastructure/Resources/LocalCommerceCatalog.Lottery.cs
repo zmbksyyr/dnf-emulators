@@ -1,6 +1,7 @@
 using Serve100.Game;
 namespace Serve100.Infrastructure.Resources;
 
+// 商务目录：抽奖定义的查询与预加载。
 public sealed partial class LocalCommerceCatalog:ILocalLotteryCatalog
 {
     private LocalPvfLotteryCatalog? _lottery;

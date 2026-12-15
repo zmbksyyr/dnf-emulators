@@ -3,6 +3,7 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
+// GM 补给智慧石与疲劳：命令、输入、结果与执行逻辑。
 public sealed record LocalGmWisdomSupplyCommand(string Account,ushort Character,uint StoneCount,Guid OperationId,string Reason):SessionCommand;
 public sealed record LocalGmWisdomSupplyInput(string Version,LocalGmWisdomSupplyCommand Intent,LocalItemTemplate Template);
 public sealed record LocalGmWisdomSupplyResult(ushort FatigueBefore,ushort FatigueAfter,uint StoneCount,string ResourceHash,
