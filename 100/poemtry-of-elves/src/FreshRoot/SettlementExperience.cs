@@ -45,7 +45,9 @@ public sealed class SettlementExperience
         50062 or 50063 or 50073 or 50074 or 50075 or 50076 or 50077 or
         50078 or 50079 or 50080 or 50081 or 50082 or 50083 or 50084 or
         50085 or 50087 or 50088 or 50089 or 50090 or 50091 or 50093 or 50095 or
-        56137 or 56139 or 58502 or 58503 or 59761 or 59762;
+        56137 or 56139 or 56450 or 58502 or 58503 or 59761 or 59762 or
+        // Legacy named variants verified against the PVF monster paths and story placements.
+        56426 or 59271 or 59758 or 70238 or 107003957;
 
     public void Record(byte kind, uint amount, uint monsterCode = 0, uint actorId = 0)
     {

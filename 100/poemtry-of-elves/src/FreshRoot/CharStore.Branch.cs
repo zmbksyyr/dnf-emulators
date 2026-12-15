@@ -81,7 +81,8 @@ public static class SkillBranches
         int stage=grow>>4;int? awakeMax=AwakeningProfiles.Maximum(job,branch,stage,id);
         if(awakeMax.HasValue)cap=awakeMax.Value;
         if(stage<AwakeningProfiles.RequiredStage(job,branch,id))cap=0;
-        if(!awakeMax.HasValue&&required>=50&&stage<(required>=95?3:required>=75?2:1)&&data.Growth.Any(v=>v==0))cap=0;
-        return new(data.Tp.Length>0?data.Tp:data.Tp.Length>0?data.Tp:data.Cost.Length>0?data.Cost:new[]{0},required,data.Interval.FirstOrDefault(),cap,data.Prereq,data.Tp.Length>0,data.Active);
+        // Branch-specific TP upgrades can be learned before awakening. Keep explicit stage requirements.
+        if(data.Tp.Length==0&&!awakeMax.HasValue&&required>=50&&stage<(required>=95?3:required>=75?2:1)&&data.Growth.Any(v=>v==0))cap=0;
+        return new(data.Tp.Length>0?data.Tp:data.Cost.Length>0?data.Cost:new[]{0},required,data.Interval.FirstOrDefault(),cap,data.Prereq,data.Tp.Length>0,data.Active);
     }
 }

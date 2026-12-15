@@ -7182,21 +7182,47 @@ public sealed partial class GameServer
         _log.Write($"DIAG fix3-delete char={charId} deleted={done.Count}");
     }
 
-    // ---- 分解奖励（S100 CommerceService.DisassemblyRewards，按 PVF disjoint.etc + pricetable.tbl）----
-    // 分解：白/蓝/紫装统一按随机规则（用户 2026-12-01 15:29 定，替代 S100 公式）：
-    // 固定给无色小晶块 3037，数量随机 5~10；再随机出一种有色小晶块（3033 暗/3034 光/3035 火/3036 水），数量随机 1~5。
-    // 白装（rarity 0）按 S100 无附加产物，只给无色。
+    // PVF etc/disjoint.etc [additional result] and [additional result const].
+    // Keep the server's separate colorless cube and soul rules.
     private static readonly uint[] DisjointColoredCubes = { 3033u, 3034u, 3035u, 3036u };
+    private static uint AdditionalDisassemblyCount(int level, Random rnd, double bonus, double normal, int chance)
+    {
+        double divisor = rnd.Next(1000000) < chance * 10000 ? bonus : normal;
+        double amount = Math.Max(1, level) / divisor;
+        int count = (int)Math.Floor(amount);
+        if (rnd.Next(1000000) < (amount - count) * 1000000) count++;
+        return (uint)Math.Max(1, count);
+    }
+
     private static List<(uint ItemId, uint Qty)> DisassemblyRewards(uint itemId, Random rnd, out bool known)
     {
         var list = new List<(uint, uint)>();
-        known = EquipmentMetadata.Rarity(itemId)>=0;
-        int rarity = known ? EquipmentMetadata.Rarity(itemId) : 2; // 不在表里按紫装处理（给有色）
-        list.Add((3037u, (uint)rnd.Next(5, 11))); // 无色固定给，数量随机 5~10
-        if (rarity != 0)
+        int rarity = EquipmentMetadata.Rarity(itemId);
+        known = rarity >= 0;
+        list.Add((3037u, (uint)rnd.Next(5, 11)));
+        int level = EquipmentMetadata.Level(itemId);
+        switch (rarity)
         {
-            uint colored = DisjointColoredCubes[rnd.Next(DisjointColoredCubes.Length)];
-            list.Add((colored, (uint)rnd.Next(1, 6))); // 随机一种有色，数量随机 1~5
+            case 1:
+                list.Add((DisjointColoredCubes[rnd.Next(DisjointColoredCubes.Length)], AdditionalDisassemblyCount(level, rnd, 0.3, 8.7, 8)));
+                break;
+            case 2:
+                list.Add((3166u, AdditionalDisassemblyCount(level, rnd, 50, 50, 8)));
+                break;
+            case 3:
+                list.Add((3167u, AdditionalDisassemblyCount(level, rnd, 0.19, 5.65, 8)));
+                break;
+            case 5:
+                list.Add((3229u, AdditionalDisassemblyCount(level, rnd, 1.3, 5.5, 6)));
+                break;
+            case 6:
+                list.Add((3332u, AdditionalDisassemblyCount(level, rnd, 0.19, 5.65, 8)));
+                break;
+            case < 0:
+                // Preserve the previous fallback for items missing from the equipment table.
+                rarity = 2;
+                list.Add((DisjointColoredCubes[rnd.Next(DisjointColoredCubes.Length)], (uint)rnd.Next(1, 6)));
+                break;
         }
         // PVF etc/disjoint.etc [additional result expand] rarity 0..7: 0->10100115, 1->10100116, 2->10099773, 3->10099774, 4->10158124, 5->none, 6->10099775, 7->490023249.
         uint soul=rarity switch{0=>10100115u,1=>10100116u,2=>10099773u,3=>10099774u,4=>10158124u,6=>10099775u,7=>490023249u,_=>0u};
@@ -7206,7 +7232,6 @@ public sealed partial class GameServer
 
     // ---- op26 分解（艾尔文防线分解机）：请求 [U8 list][U16 toolSlot][U32 context=NPC id][U8 count][U16 slot*count]；
     // 回 Disassembled [U8 1][U8 格子数][U16 slot*N][U8 list][U16 toolSlot][U8 奖励数][每项 U16 slot+U32 itemId+U32 granted]，再发 noti op13（S100 CommerceProtocolHandler:3413 / CommercePackets:48）----
-    // 奖励：随机规则（无色 3037 固定给 5~10 + 随机一种有色 1~5；白装只给无色），见 DisassemblyRewards。
     // DIAG fix2-disjoint
     private async Task HandleDisassembleAsync(Stream stream, GameSession s, byte[] body)
     {
@@ -7643,7 +7668,7 @@ public sealed partial class GameServer
             }
             else
             {
-                long cera = CharStore.GetCera(row);
+                long cera = _store.GetCera(row);
                 if (cera < (long)ceraAmount + fee) { await SendAsync(stream, s, 1, 183, Packets.Fail(20), "consign-register-nocera"); return; }
                 after = SetCeraClamped(account, charId, cera - ceraAmount - fee);
             }
@@ -8073,13 +8098,13 @@ public sealed partial class GameServer
         if (l.ConsignDir == 0)
         {
             // 卖家卖金币：买家付点券得金币
-            long buyerCera = CharStore.GetCera(buyerRow);
+            long buyerCera = _store.GetCera(buyerRow);
             if (buyerCera < l.CeraAmount) { await SendAsync(stream, s, 1, 334, Packets.Fail(20), "consign-buy-nocera"); return; }
             var afterCera = SetCeraClamped(buyerAccount, buyerCharId, buyerCera - l.CeraAmount);
             var afterGold = SetGoldClamped(buyerAccount, buyerCharId, CharStore.GetGold(buyerRow) + l.GoldAmount);
             var sellerRow = _store.FindCharacter(l.SellerCharId);
             CharRow? sellerAfter = null;
-            if (sellerRow != null) sellerAfter = SetCeraClamped(l.SellerAccount, l.SellerCharId, CharStore.GetCera(sellerRow) + l.CeraAmount);
+            if (sellerRow != null) sellerAfter = SetCeraClamped(l.SellerAccount, l.SellerCharId, _store.GetCera(sellerRow) + l.CeraAmount);
             RefreshAuctionOnline(l.SellerCharId, sellerAfter);
             AppendAuctionMail(st, l.SellerCharId, l.SellerAccount, "金币寄售行", "寄售已成交",
                 $"你的金币寄售单已成交：卖出 {l.GoldAmount} 金币，获得 {l.CeraAmount} 点券（汇率 1 点券 = 10000 金币，挂单费已在挂单时扣除）。", 0, l.CeraAmount, null);
@@ -8102,7 +8127,7 @@ public sealed partial class GameServer
             long buyerGold = CharStore.GetGold(buyerRow);
             if (buyerGold < l.GoldAmount) { await SendAsync(stream, s, 1, 334, Packets.Fail(20), "consign-buy-nogold"); return; }
             var afterGold = SetGoldClamped(buyerAccount, buyerCharId, buyerGold - l.GoldAmount);
-            var afterCera = SetCeraClamped(buyerAccount, buyerCharId, CharStore.GetCera(buyerRow) + l.CeraAmount);
+            var afterCera = SetCeraClamped(buyerAccount, buyerCharId, _store.GetCera(buyerRow) + l.CeraAmount);
             var sellerRow = _store.FindCharacter(l.SellerCharId);
             CharRow? sellerAfter = null;
             if (sellerRow != null) sellerAfter = SetGoldClamped(l.SellerAccount, l.SellerCharId, CharStore.GetGold(sellerRow) + l.GoldAmount);
@@ -8209,7 +8234,7 @@ public sealed partial class GameServer
                     if (!m.GoldClaimed && (m.Gold > 0 || m.Cera > 0))
                     {
                         if (m.Gold > 0) after = SetGoldClamped(account, charId, CharStore.GetGold(_store.FindCharacter(charId)!) + m.Gold);
-                        if (m.Cera > 0) after = SetCeraClamped(account, charId, CharStore.GetCera(_store.FindCharacter(charId)!) + m.Cera);
+                        if (m.Cera > 0) after = SetCeraClamped(account, charId, _store.GetCera(_store.FindCharacter(charId)!) + m.Cera);
                         m.GoldClaimed = true;
                     }
                     m.Claimed = true;
@@ -8231,7 +8256,7 @@ public sealed partial class GameServer
                 if (idx == 0 && !m.GoldClaimed && (m.Gold > 0 || m.Cera > 0))
                 {
                     if (m.Gold > 0) after = SetGoldClamped(account, charId, CharStore.GetGold(_store.FindCharacter(charId)!) + m.Gold);
-                    if (m.Cera > 0) after = SetCeraClamped(account, charId, CharStore.GetCera(_store.FindCharacter(charId)!) + m.Cera);
+                    if (m.Cera > 0) after = SetCeraClamped(account, charId, _store.GetCera(_store.FindCharacter(charId)!) + m.Cera);
                     m.GoldClaimed = true;
                 }
                 m.Read = true;

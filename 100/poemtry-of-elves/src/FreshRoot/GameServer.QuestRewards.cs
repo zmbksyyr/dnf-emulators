@@ -58,7 +58,7 @@ public sealed partial class GameServer
             var refreshed = _store.ListCharacters(s.Account).FirstOrDefault(c => c.Id == s.Selected.Id);
             if (refreshed != null) ApplyTicketRow(s, refreshed);
             grantedExp = exp;
-            await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)newLv, totalExp, (ushort)AvailableSp(s, newLv)), "quest-reward-exp37");
+            await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)newLv, totalExp, (ushort)AvailableSp(s, newLv), (ushort)AvailableTp(s)), "quest-reward-exp37");
             if (newLv != oldLv)
             {
                 _log.Write($"DIAG quest-reward-levelup id={s.Selected.Id} quest={questId} level={oldLv}->{newLv} totalExp={totalExp}");
@@ -77,7 +77,7 @@ public sealed partial class GameServer
                 var refreshed = _store.ListCharacters(s.Account).FirstOrDefault(c => c.Id == s.Selected.Id);
                 if (refreshed != null) ApplyTicketRow(s, refreshed);
                 grantedExp = (uint)Math.Min(uint.MaxValue, (ulong)grantedExp + bonus);
-                await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)newLv, totalExp, (ushort)AvailableSp(s, newLv)), "quest-reward-topup37");
+                await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)newLv, totalExp, (ushort)AvailableSp(s, newLv), (ushort)AvailableTp(s)), "quest-reward-topup37");
                 _log.Write($"DIAG quest-epic-topup id={s.Selected.Id} quest={questId} level={oldLv}->{newLv} bonus={bonus} totalExp={totalExp}");
             }
         }

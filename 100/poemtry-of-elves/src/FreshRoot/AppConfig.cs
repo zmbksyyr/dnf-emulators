@@ -28,6 +28,9 @@ public sealed class AppConfig
 
 	public int GmPort { get; set; } = 18081;
 
+	// 注册礼包：账号第一个角色建好后发放的初始点券（点券按账号存储，见 accounts.cera）
+	public int NewAccountCera { get; set; } = 0;
+
 	public string ChannelScriptPath { get; set; } = "channel_info_s100.etc";
 
 	public DbConfig Database { get; set; } = new DbConfig();

@@ -26,6 +26,8 @@ public sealed partial class CharStore
         public Dictionary<string,Dictionary<byte,long>> PremiumExpirations {get;set;} = new();
         public Dictionary<string,string> AccountCargoItems {get;set;} = new();
         public Dictionary<string,int> AccountCargoCapacity {get;set;} = new();
+        // 点券（账号级），旧存档没有此节时为空，启动迁移会从角色 state_json 搬过来
+        public Dictionary<string,int> AccountCera {get;set;} = new();
 
 		public Dictionary<string, string> AdventureGroups { get; set; } = new Dictionary<string, string>();
 
@@ -99,11 +101,11 @@ public sealed partial class CharStore
 		{
 			try
 			{
-				_file = JsonSerializer.Deserialize<FileDb>(File.ReadAllText(_filePath)) ?? new FileDb();
+				_file = JsonSerializer.Deserialize<FileDb>(File.ReadAllText(_filePath)) ?? throw new InvalidDataException("Empty character store");
 			}
-			catch
+			catch (Exception ex)
 			{
-				_file = new FileDb();
+				throw new InvalidDataException("读取存档失败，已停止启动，避免覆盖原存档。", ex);
 			}
 		}
 		PostgresUp = ProbePostgres();
@@ -1142,39 +1144,6 @@ public sealed partial class CharStore
 		return MutateState(accountId, charId, (string st) => WithGold(st, Math.Max(0, gold)));
 	}
 
-	public static int GetCera(CharRow row)
-	{
-		try
-		{
-			using JsonDocument jsonDocument = JsonDocument.Parse(row.StateJson);
-			JsonElement value;
-			return (jsonDocument.RootElement.TryGetProperty("cera", out value) && value.ValueKind == JsonValueKind.Number) ? Math.Max(0, value.GetInt32()) : 0;
-		}
-		catch
-		{
-			return 0;
-		}
-	}
-
-	private static string WithCera(string stateJson, int cera)
-	{
-		try
-		{
-			JsonObject obj = JsonNode.Parse(stateJson)?.AsObject() ?? new JsonObject();
-			obj["cera"] = cera;
-			return obj.ToJsonString();
-		}
-		catch
-		{
-			return stateJson;
-		}
-	}
-
-	public CharRow? SetCera(string accountId, int charId, int cera)
-	{
-		return MutateState(accountId, charId, (string st) => WithCera(st, Math.Max(0, cera)));
-	}
-
 	public static List<(int Slot, long ItemId, long Count)> GetInventory(CharRow row)
 	{
 		try
@@ -1791,10 +1760,35 @@ public sealed partial class CharStore
 		return (itemId == 100400000) || (itemId >= 100400002 && itemId <= 100400611) || (itemId >= 100400617 && itemId <= 100401470);
 	}
     private static readonly HashSet<long> AdditionalGiftEmblems = new(){2500020,2500023,2500026,2500029,2500030,2510022,2510025,2510028,2510031,2510034,2520022,2520025,2520028,2520031,2520034,2530022,2530025,2530028,2530031,2530034,490706381,490706382,490706383};
+	private const long OldMapId = 10164759;
+
+	public CharRow RepairOldMapSlot(CharRow row)
+	{
+		if (!row.StateJson.Contains("10164759", StringComparison.Ordinal)) return row;
+		var state = JsonNode.Parse(row.StateJson)!.AsObject();
+		if (state["inventory"] is not JsonArray inventory) return row;
+		var used = GetInventory(row).Select(i => i.Slot).ToHashSet();
+		var range = CategoryRange(OldMapId);
+		int end = Math.Min(range.End, range.Start + 23 + GetExpansionExtraSlots(row));
+		bool changed = false;
+		foreach (var entry in inventory.OfType<JsonArray>())
+		{
+			if (entry.Count < 3 || entry[1]?.GetValue<long>() != OldMapId) continue;
+			int source = entry[0]!.GetValue<int>();
+			if (source is not (>= 3 and <= 8 or >= 65 and <= 120)) continue;
+			int target = FirstFreeSlot(used, range.Start, end);
+			if (target < 0) break; // Keep the original stack and retry on next login.
+			entry[0] = target;
+			used.Add(target);
+			changed = true;
+		}
+		return changed ? CommitCharacterState(row, state.ToJsonString()) ?? row : row;
+	}
+
 	public static (int Start, int End) CategoryRange(long itemId)
 	{
 		// 小晶块 3033-3037 固定槽 363-367（2026-12-02 用户定 Route A：留在小晶块仓库，	// 不进材料栏），保留原有行为不动。
-		if (itemId is 490023247 or 490025698) return (Start: 121, End: 176);
+		if (itemId is 3166 or 3167 or 3229 or 3332 or 490023247 or 490025698) return (Start: 121, End: 176);
 		int fixedSlot = FixedCubeSlot(itemId);
 		if (fixedSlot >= 0)
 		{
@@ -1808,7 +1802,7 @@ public sealed partial class CharStore
 		{
 			return (Start: 121, End: 176);
 		}
-		if (MailQuestIds.Contains(itemId))
+		if (itemId == OldMapId || MailQuestIds.Contains(itemId))
 		{
 			return (Start: 177, End: 232);
 		}
@@ -1909,7 +1903,7 @@ public sealed partial class CharStore
 			// 所有真实消耗品均可使用快捷栏3-8，不预留虚拟物品槽。
 			(int Start, int End) tuple = CategoryRange(itemId);
 			bool isConsumable = tuple.Start == 65 && tuple.End == 120;
-			if (preferQuickbar || isConsumable)
+			if ((preferQuickbar && itemId != OldMapId) || isConsumable)
 			{
 				num2 = FirstFreeSlot(hashSet, 3, 8);
 				if (num2 >= 0)
@@ -2811,16 +2805,21 @@ public sealed partial class CharStore
 		}
 	}
 
+	// 新角色的初始状态；角色本身不存点券（点券是账号级，见 GetAccountCera）。
+	private string NewCharacterState(string accountId, int job, byte growType)
+	{
+		return NewState(job, growType: growType);
+	}
+
 	public CharRow? CreateCharacter(string accountId, string name, int job, int slot, byte growType = 0)
 	{
-		//IL_0047: Unknown result type (might be due to invalid IL or missing references)
-		//IL_004d: Expected Obj, but got Unknown
-		//IL_0059: Unknown result type (might be due to invalid IL or missing references)
-		//IL_005f: Expected Obj, but got Unknown
 		if (slot < 0 || slot > 31)
 		{
 			return null;
 		}
+		// 点券按账号（对齐 110）：只有账号的第一个角色触发注册礼包，之后建角色不再发。
+		bool firstCharacter = ListCharacters(accountId).Count == 0;
+		string state = NewCharacterState(accountId, job, growType);
 		if (PostgresUp)
 		{
 			try
@@ -2835,8 +2834,10 @@ public sealed partial class CharStore
 						val2.Parameters.AddWithValue("a", (object)accountId);
 						val2.Parameters.AddWithValue("s", (object)slot);
 						val2.Parameters.AddWithValue("n", (object)name);
-						val2.Parameters.AddWithValue("st", (object)NewState(job, growType: growType));
-						return new CharRow((int)((DbCommand)(object)val2).ExecuteScalar(), accountId, slot, name, 1, job, NewState(job, growType: growType));
+						val2.Parameters.AddWithValue("st", (object)state);
+						CharRow charRow = new CharRow((int)((DbCommand)(object)val2).ExecuteScalar(), accountId, slot, name, 1, job, state);
+						GrantStarterCera(accountId, firstCharacter);
+						return charRow;
 					}
 					finally
 					{
@@ -2864,11 +2865,23 @@ public sealed partial class CharStore
 			{
 				return null;
 			}
-			CharRow charRow = new CharRow(_file.NextCharId++, accountId, slot, name, 1, job, NewState(job, growType: growType));
+			CharRow charRow = new CharRow(_file.NextCharId++, accountId, slot, name, 1, job, state);
 			_file.Characters.Add(charRow);
 			SaveFile();
+			GrantStarterCera(accountId, firstCharacter);
 			return charRow;
 		}
+	}
+
+	// 注册礼包：账号内第一个角色建好后，若账号点券仍为 0 就发 newAccountCera。
+	private void GrantStarterCera(string accountId, bool firstCharacter)
+	{
+		if (!firstCharacter || _cfg.NewAccountCera <= 0 || GetAccountCera(accountId) != 0)
+		{
+			return;
+		}
+		if (!SetAccountCera(accountId, _cfg.NewAccountCera, 0)) return;
+		_log.Write($"DIAG new-account-cera account={accountId} cera={_cfg.NewAccountCera}");
 	}
 
 	// DIAG blade-song-delete: 活动期间（限制中）活动角色禁删的存储层兜底，

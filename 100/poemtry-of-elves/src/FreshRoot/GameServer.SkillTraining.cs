@@ -46,11 +46,12 @@ public sealed partial class GameServer
             if(def==null){await Fail("skill/direction");return;}
             skills.TryGetValue(id,out var old);int target=old.Level+(refund==1?-n:n);
             int floor=floors.TryGetValue(id,out var minimum)?minimum:0;
-            if (target < floor) { await Fail("rank bounds"); return; }
+            if (target < floor) { await Fail($"rank bounds skill={id} target={target} floor={floor}"); return; }
             if (refund == 0)
             {
                 learningLevel ??= row.Level + (_store.PremiumExpirations(row.AccountId).GetValueOrDefault((byte)27) > DateTimeOffset.UtcNow.ToUnixTimeSeconds() ? 5 : 0);
-                if (target > SkillCatalog.Cap(def, learningLevel.Value)) { await Fail("rank bounds"); return; }
+                int cap = SkillCatalog.Cap(def, learningLevel.Value);
+                if (target > cap) { await Fail($"rank bounds skill={id} target={target} cap={cap} level={learningLevel} grow={grow} tp={def.UsesTp}"); return; }
                 includesPurchase = true;
             }
             int firstPaidRank = Math.Min(target, old.Level) + 1;

@@ -115,6 +115,8 @@ public static class Program
 		Directory.CreateDirectory(Path.Combine(root, "state"));
 		File.WriteAllText(PidPath(root), Environment.ProcessId.ToString());
 		CharStore charStore = new CharStore(cfg, log, root);
+		// 点券是账号级的：启动时把同一账号下各角色的余额对齐成该账号最大值（幂等）。
+		charStore.AlignAccountCera();
 		ChannelTable channelTable = ChannelTable.Load(Path.Combine(root, cfg.ChannelScriptPath), log);
 		log.Write($"freshroot starting backend={charStore.Backend} channels={channelTable.Channels.Count} endpoints={channelTable.Endpoints.Count} channelPort={cfg.ChannelPort} gamePort={cfg.GamePort} public={cfg.PublicAddress}");
 		TcpListener channelListener = new TcpListener(IPAddress.Any, cfg.ChannelPort);
