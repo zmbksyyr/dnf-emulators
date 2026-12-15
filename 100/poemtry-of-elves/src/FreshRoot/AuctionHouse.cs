@@ -7643,7 +7643,7 @@ public sealed partial class GameServer
             }
             else
             {
-                long cera = CharStore.GetCera(row);
+                long cera = _store.GetCera(row);
                 if (cera < (long)ceraAmount + fee) { await SendAsync(stream, s, 1, 183, Packets.Fail(20), "consign-register-nocera"); return; }
                 after = SetCeraClamped(account, charId, cera - ceraAmount - fee);
             }
@@ -8073,13 +8073,13 @@ public sealed partial class GameServer
         if (l.ConsignDir == 0)
         {
             // 卖家卖金币：买家付点券得金币
-            long buyerCera = CharStore.GetCera(buyerRow);
+            long buyerCera = _store.GetCera(buyerRow);
             if (buyerCera < l.CeraAmount) { await SendAsync(stream, s, 1, 334, Packets.Fail(20), "consign-buy-nocera"); return; }
             var afterCera = SetCeraClamped(buyerAccount, buyerCharId, buyerCera - l.CeraAmount);
             var afterGold = SetGoldClamped(buyerAccount, buyerCharId, CharStore.GetGold(buyerRow) + l.GoldAmount);
             var sellerRow = _store.FindCharacter(l.SellerCharId);
             CharRow? sellerAfter = null;
-            if (sellerRow != null) sellerAfter = SetCeraClamped(l.SellerAccount, l.SellerCharId, CharStore.GetCera(sellerRow) + l.CeraAmount);
+            if (sellerRow != null) sellerAfter = SetCeraClamped(l.SellerAccount, l.SellerCharId, _store.GetCera(sellerRow) + l.CeraAmount);
             RefreshAuctionOnline(l.SellerCharId, sellerAfter);
             AppendAuctionMail(st, l.SellerCharId, l.SellerAccount, "金币寄售行", "寄售已成交",
                 $"你的金币寄售单已成交：卖出 {l.GoldAmount} 金币，获得 {l.CeraAmount} 点券（汇率 1 点券 = 10000 金币，挂单费已在挂单时扣除）。", 0, l.CeraAmount, null);
@@ -8102,7 +8102,7 @@ public sealed partial class GameServer
             long buyerGold = CharStore.GetGold(buyerRow);
             if (buyerGold < l.GoldAmount) { await SendAsync(stream, s, 1, 334, Packets.Fail(20), "consign-buy-nogold"); return; }
             var afterGold = SetGoldClamped(buyerAccount, buyerCharId, buyerGold - l.GoldAmount);
-            var afterCera = SetCeraClamped(buyerAccount, buyerCharId, CharStore.GetCera(buyerRow) + l.CeraAmount);
+            var afterCera = SetCeraClamped(buyerAccount, buyerCharId, _store.GetCera(buyerRow) + l.CeraAmount);
             var sellerRow = _store.FindCharacter(l.SellerCharId);
             CharRow? sellerAfter = null;
             if (sellerRow != null) sellerAfter = SetGoldClamped(l.SellerAccount, l.SellerCharId, CharStore.GetGold(sellerRow) + l.GoldAmount);
@@ -8209,7 +8209,7 @@ public sealed partial class GameServer
                     if (!m.GoldClaimed && (m.Gold > 0 || m.Cera > 0))
                     {
                         if (m.Gold > 0) after = SetGoldClamped(account, charId, CharStore.GetGold(_store.FindCharacter(charId)!) + m.Gold);
-                        if (m.Cera > 0) after = SetCeraClamped(account, charId, CharStore.GetCera(_store.FindCharacter(charId)!) + m.Cera);
+                        if (m.Cera > 0) after = SetCeraClamped(account, charId, _store.GetCera(_store.FindCharacter(charId)!) + m.Cera);
                         m.GoldClaimed = true;
                     }
                     m.Claimed = true;
@@ -8231,7 +8231,7 @@ public sealed partial class GameServer
                 if (idx == 0 && !m.GoldClaimed && (m.Gold > 0 || m.Cera > 0))
                 {
                     if (m.Gold > 0) after = SetGoldClamped(account, charId, CharStore.GetGold(_store.FindCharacter(charId)!) + m.Gold);
-                    if (m.Cera > 0) after = SetCeraClamped(account, charId, CharStore.GetCera(_store.FindCharacter(charId)!) + m.Cera);
+                    if (m.Cera > 0) after = SetCeraClamped(account, charId, _store.GetCera(_store.FindCharacter(charId)!) + m.Cera);
                     m.GoldClaimed = true;
                 }
                 m.Read = true;

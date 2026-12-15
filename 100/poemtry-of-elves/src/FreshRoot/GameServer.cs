@@ -809,6 +809,13 @@ public sealed partial class GameServer
 		uint zero3 = Wire.ReadU32(body, ref off);
 		if (zero0 != 0 || zero1 != 0 || zero2 != 0 || zero3 != 0 || (action != 130 && action != 119 && action != 122))
 		{
+			// Ordinary stackable use arrives as op507 with action=193; the ticket
+			// path above only owns 130/119/122.
+			if (action == 193 && zero0 == 0 && zero1 == 0 && zero2 == 0 && zero3 == 0)
+			{
+				await HandleGenericUse507Async(stream, s, slot, action);
+				return;
+			}
 			_log.Write($"DIAG ticket507-badbody slot={slot} action={action} zeros={zero0}/{zero1}/{zero2}/{zero3}");
 			return;
 		}
@@ -905,6 +912,48 @@ public sealed partial class GameServer
         await ProjectCompletionTicketsAsync(stream,s,profile.Quests);
         _log.Write($"DIAG ticket507-awaken-ok id={charId} job={row.Job} branch={oldGrow&15} stage={stage} grow={oldGrow}->{newGrow} remaining={committed.Remaining}");
     }
+
+	// The client asks to use an ordinary stackable with op507 + action=193.
+	// Ticket handling above only owns 130/119/122, so without this every normal
+	// consumable (growth capsules included) was dropped without a reply.
+	private async Task HandleGenericUse507Async(Stream stream, GameSession s, ushort slot, uint action)
+	{
+		if (s.Selected == null || s.Account == null) return;
+		if (s.Phase != "Town") { _log.Write($"DIAG use507-notown char={s.Selected.Id} phase={s.Phase}"); await SendTicket507FailAsync(stream, s, slot, action); return; }
+		var row = _store.FindCharacter(s.Selected.Id);
+		if (row == null) return;
+		var inv = CharStore.GetInventory(row);
+		int idx = inv.FindIndex(i => i.Slot == slot && i.Count > 0);
+		if (idx < 0) { _log.Write($"DIAG use507-noslot char={row.Id} slot={slot}"); await SendTicket507FailAsync(stream, s, slot, action); return; }
+		var item = inv[idx];
+		if (!IsUtilityItem(item.ItemId))
+		{
+			_log.Write($"DIAG use507-notutility char={row.Id} slot={slot} item={item.ItemId} action={action}");
+			await SendTicket507FailAsync(stream, s, slot, action);
+			return;
+		}
+		int target = CapsuleTargetLevel(item.ItemId);
+		if (target > 0 && s.Selected.Level >= target)
+		{
+			_log.Write($"DIAG use507-reject char={row.Id} item={item.ItemId} level={s.Selected.Level} target={target}");
+			await SendTicket507FailAsync(stream, s, slot, action);
+			return;
+		}
+		long remaining = item.Count - 1;
+		inv.RemoveAt(idx);
+		if (remaining > 0) inv.Add((item.Slot, item.ItemId, remaining));
+		var saved = _store.ApplyItemMove(s.Account, s.Selected.Id, null, inv, null, null);
+		if (saved == null) { await SendTicket507FailAsync(stream, s, slot, action); return; }
+		ApplyTicketRow(s, saved);
+		byte[] ack = new byte[8];
+		ack[0] = 1;
+		BitConverter.GetBytes(slot).CopyTo(ack, 1);
+		BitConverter.GetBytes(action).CopyTo(ack, 4);
+		await SendAsync(stream, s, 1, 507, ack, "ack-use507");
+		await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(slot, remaining > 0 ? item.ItemId : uint.MaxValue, remaining, CharStore.GetUnsealed(saved), CharStore.GetDurability(saved)), "use507-item14");
+		_log.Write($"DIAG use507-ok id={row.Id} slot={slot} item={item.ItemId} remaining={remaining}");
+		await ApplyUtilityItemEffectAsync(stream, s, item.ItemId);
+	}
 
 	private async Task SendTicket507FailAsync(Stream stream, GameSession s, ushort slot, uint action)
 	{
@@ -1335,6 +1384,8 @@ public sealed partial class GameServer
 			return;
 		}
 		var item = inv[idx];
+		if (IsUtilityItem(item.ItemId) && !await UtilityItemPrecheckAsync(stream, s, item.ItemId))
+			return;
 		bool adjustment = EquipmentAdjustments.Data.Value.Quality.ContainsKey(item.ItemId) || item.ItemId==490710296 || PetBeads.Rules.Value.ContainsKey(item.ItemId);
 		long remaining = item.Count - (adjustment ? 0 : 1);
 		if(!adjustment){inv.RemoveAt(idx);if (remaining > 0) inv.Add((item.Slot, item.ItemId, remaining));}
@@ -1353,6 +1404,8 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 1, 44, ack.ToArray(), "use-stackable-ok44");
 		await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(slot, remaining > 0 ? item.ItemId : uint.MaxValue, remaining, CharStore.GetUnsealed(saved), CharStore.GetDurability(saved)), "use-stackable-update14");
 		_log.Write($"DIAG op44-use id={s.Selected.Id} slot={slot} item={item.ItemId} remaining={remaining}");
+		if (IsUtilityItem(item.ItemId))
+			await ApplyUtilityItemEffectAsync(stream, s, item.ItemId);
 	}
 
 	internal static bool EquipmentMoveMatches(GameSession s, ushort bag, uint reportedBag, ushort actor, uint reportedWorn)
@@ -1866,7 +1919,7 @@ public sealed partial class GameServer
         if(op==16){int fatigue=CharStore.GetFatigue(before)-CharStore.GetFatigue(s.Selected);if(fatigue>0)await BattlePassFactAsync(stream,s,3,fatigue);}
         if(op is 34 or 507){int completed=CharStore.GetCompletedQuests(s.Selected).Except(CharStore.GetCompletedQuests(before)).Count();if(completed>0)await BattlePassFactAsync(stream,s,13,completed);}
         if(op==23&&before.StateJson!=s.Selected.StateJson)await BattlePassFactAsync(stream,s,18,1);
-        if(op==64){long spent=CharStore.GetCera(before)-CharStore.GetCera(s.Selected);if(spent>0){var pass=_store.GetBattlePass(s.Account);BattlePassRefresh(pass);BattlePassGainExperience(pass,(int)Math.Min(int.MaxValue,spent*BattlePassCatalog.Value.CeraConsumptionPercent/100));if(SaveBattlePass(s,pass)&&s.Phase=="Town")await SendBattlePassProjectionAsync(stream,s,pass);}}
+        if(op==64){long spent=_store.GetCera(before)-_store.GetCera(s.Selected);if(spent>0){var pass=_store.GetBattlePass(s.Account);BattlePassRefresh(pass);BattlePassGainExperience(pass,(int)Math.Min(int.MaxValue,spent*BattlePassCatalog.Value.CeraConsumptionPercent/100));if(SaveBattlePass(s,pass)&&s.Phase=="Town")await SendBattlePassProjectionAsync(stream,s,pass);}}
     }
     private async Task DispatchCoreAsync(Stream stream, GameSession s, string remote, ushort op, byte[] body)
 	{
@@ -2438,7 +2491,7 @@ public sealed partial class GameServer
 		case 63:
 		{
 			await SendAsync(stream, s, 1, 63, new byte[1] { 1 }, "ack-63");
-			int num26 = (((object)s.Selected != null) ? CharStore.GetCera(s.Selected) : 0);
+			int num26 = (((object)s.Selected != null) ? _store.GetCera(s.Selected) : 0);
 			_log.Write($"DIAG cera53 id={s.Selected?.Id} cera={num26}");
 			await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(num26), "noti-53");
             await CompleteEntryQuestSyncAsync(stream, s);
@@ -2466,7 +2519,7 @@ public sealed partial class GameServer
 					}
 				}
 			}
-			int lvl475 = (((object)s.Selected != null) ? CharStore.GetCera(s.Selected) : 0);
+			int lvl475 = (((object)s.Selected != null) ? _store.GetCera(s.Selected) : 0);
 			if (flag4)
 			{
 				_log.Write($"DIAG buy-cerashop64-malformed id={s.Selected?.Id} body={body.Length} count={num44} commodity={num45} -> Rejected(20)");
@@ -4240,7 +4293,7 @@ public sealed partial class GameServer
 			if (await HandleOzmaRaidAsync(stream, s, remote, op, body)) break;
 			break;
 		default:
-			_log.Write($"game unknown opcode={op} from={remote} account={s.Account ?? "-"} body={body.Length} (no reply)");
+			_log.Write($"game unknown opcode={op} from={remote} account={s.Account ?? "-"} body={body.Length} payload={Convert.ToHexString(body.Length<=64?body:body.AsSpan(0,64).ToArray())} (no reply)");
 			break;
 		case 38:
 		case 433:
