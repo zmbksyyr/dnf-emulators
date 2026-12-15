@@ -109,7 +109,9 @@ public static class Program
             if(gameplay.LocalAccountEnabled)
             {
                 builder.Services.AddSingleton(new LocalGmPolicy(gameplay.GmAccounts));
-                builder.Services.AddSingleton(sp=>new LocalGmOperatorService(root,sp.GetRequiredService<LocalGmPolicy>(),sp.GetRequiredService<ILogger<LocalGmOperatorService>>(),sp.GetRequiredService<LocalPvfItemTemplates>()));
+                builder.Services.AddSingleton(sp=>new LocalGmOperatorService(root,sp.GetRequiredService<LocalGmPolicy>(),
+                    sp.GetRequiredService<ILogger<LocalGmOperatorService>>(),sp.GetRequiredService<LocalPvfItemTemplates>(),
+                    webExecutor:gmWeb?()=>GmExecutor(sp,new FoundationExecutor(),gameplay.ClientDelegatedCombatEnabled):null));
                 builder.Services.AddSingleton<ILocalEntryStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
                 builder.Services.AddSingleton<ILocalAssetsStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
                 builder.Services.AddSingleton<ILocalPlayerMailStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
@@ -419,6 +421,11 @@ public static class Program
         return NativeFinishedModule.Routes(LocalTutorialModule.Routes(LocalInventoryAcquisitionModule.Routes(LocalPetCareModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule),
             services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>()),services.GetRequiredService<LocalCommerceCatalog>().PetCare))));
     }
+    private static LocalGmExecutor GmExecutor(IServiceProvider services,ICommandExecutor inner,bool delegatedCombat)
+        =>new(services.GetRequiredService<ILocalAssetsStore>(),services.GetRequiredService<ILocalQuestCatalog>(),
+            services.GetRequiredService<LocalPvfItemTemplates>().GetGm,services.GetRequiredService<LocalGmPolicy>(),inner,
+            services.GetRequiredService<LocalCommerceCatalog>().FindGmSpecialItem,services.GetRequiredService<LocalGmApcCatalog>().Get,
+            delegatedCombat,progression:services.GetRequiredService<ILocalProgressionCatalog>(),skills:services.GetRequiredService<ILocalSkillCatalog>());
     private static ICommandExecutor GameplayExecutor(IServiceProvider services,bool delegatedCombat)
     {
         var assets=services.GetRequiredService<ILocalAssetsStore>();
@@ -516,10 +523,7 @@ public static class Program
             oculusRewards:services.GetRequiredService<ILocalOculusRewardCatalog>());
         if(delegatedCombat)executor=new LocalRubyTreasureExecutor(assets,services.GetRequiredService<ILocalDungeonCatalog>(),services.GetRequiredService<ILocalItemTemplates>(),
             services.GetRequiredService<ILocalTownRoutes>(),executor);
-        executor=new LocalGmExecutor(assets,quests,services.GetRequiredService<LocalPvfItemTemplates>().GetGm,
-            services.GetRequiredService<LocalGmPolicy>(),executor,services.GetRequiredService<LocalCommerceCatalog>().FindGmSpecialItem,
-            services.GetRequiredService<LocalGmApcCatalog>().Get,delegatedCombat,
-            progression:services.GetRequiredService<ILocalProgressionCatalog>(),skills:services.GetRequiredService<ILocalSkillCatalog>());
+        executor=GmExecutor(services,executor,delegatedCombat);
         executor=new LocalFateExecutor(assets,services.GetRequiredService<ILocalFateCatalog>(),executor);
         executor=new LocalFateBoxExecutor(assets,services.GetRequiredService<ILocalFateCatalog>(),executor,
             services.GetRequiredService<ILocalFateRewardBoxCatalog>());

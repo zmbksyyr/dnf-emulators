@@ -1052,7 +1052,7 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
             {
                 var intent=CeraIncrement(body.Value,row.Account,(ushort)id);
                 if(intent is null)return Error("新增点券须为 1–2147483647 的整数，需提供非空请求 UUID，且不能同时指定目标余额。");
-                return WalletResult(kind,await operators.GrantWalletAsync(intent,token));
+                return WalletResult(kind,await operators.GrantWebCeraAsync(intent,token));
             }
             long current=kind=="gold"?row.Gold:row.Cera;
             long delta=desired-current;
@@ -1093,6 +1093,7 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
     private static IResult AdjustmentError(string status,string? reason,string fallback)
     {
         if(status=="Forbidden")return Error(AuthorizationMessage,403);
+        if(status=="LeaseLost")return Error("角色正在登录、切换或重新连接，请刷新页面后重试。",409);
         return Error(reason switch
         {
             "Exactly one selected online owner is required for the target" or
@@ -1120,8 +1121,8 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
             if(kind=="level")
             {
                 if(desired is <1 or >LocalProgressionRules.MaximumLevel)return Error("目标等级超出当前版本范围。");
-                var reply=await operators.GrantLevelAsync(row.Account,(ushort)id,(byte)desired,
-                    ProgressionOperation(request,"level"),"网页 GM 调整等级",token);
+                var reply=await operators.GrantWebLevelAsync(new LocalGmLevelGrantCommand(row.Account,(ushort)id,(byte)desired,
+                    ProgressionOperation(request,"level"),"网页 GM 调整等级"),token);
                 return LevelResult(reply);
             }
             ulong target=checked((ulong)desired);

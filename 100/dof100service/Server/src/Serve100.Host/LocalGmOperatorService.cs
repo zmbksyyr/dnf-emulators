@@ -22,7 +22,7 @@ public sealed record LocalGmProgressionReply(string Status,Guid OperationId,stri
 
 /// <summary>Same-OS-user operator IPC submits to existing serial owners; it never opens or modifies player databases.</summary>
 public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy policy,ILogger<LocalGmOperatorService> log,
-    LocalPvfItemTemplates? items=null) : BackgroundService
+    LocalPvfItemTemplates? items=null,Func<ICommandExecutor>? webExecutor=null) : BackgroundService
 {
     private const int MaximumFrame=4096;
     private static readonly JsonSerializerOptions Json=new(){MaxDepth=8,UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow};
@@ -311,11 +311,15 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
         var read=(await session.SubmitAsync(intent,token)).Outcome as LocalGmOutcome??throw new InvalidDataException("Unexpected wallet readback result");
         if(read.Result!=LocalGmStatus.Replay||read.Assets is not {} assets)
             return new(first.Status,intent.OperationId,"Wallet grant completed but cold readback was not confirmed");
+        return ConfirmedWallet(intent,first.Status,assets);
+    }
+    private LocalGmOperatorReply ConfirmedWallet(LocalGmWalletGrantCommand intent,string status,LocalAssetsSnapshot assets)
+    {
         var receipt=assets.Receipts[$"gm-wallet:{intent.OperationId:N}"];
         var result=JsonSerializer.Deserialize<LocalGmWalletAuditResult>(receipt.Result)??throw new InvalidDataException("Committed wallet result is absent");
         log.LogInformation("OperatorWalletResult {OperationId} {Account} {Character} {CeraAmount} {GoldAmount} {Status} {Cera} {Gold}",
-            intent.OperationId,intent.Account,intent.Character,intent.CeraAmount,intent.GoldAmount,first.Status,assets.Cera,assets.Gold);
-        return new(first.Status,intent.OperationId,CurrentCera:assets.Cera,CharacterRevision:assets.Revision,
+            intent.OperationId,intent.Account,intent.Character,intent.CeraAmount,intent.GoldAmount,status,assets.Cera,assets.Gold);
+        return new(status,intent.OperationId,CurrentCera:assets.Cera,CharacterRevision:assets.Revision,
             AccountRevision:assets.AccountRevision,ReadBack:true,CurrentGold:assets.Gold,WalletGrant:result);
     }
     public async Task<LocalGmOperatorReply> DecreaseWalletAsync(LocalGmWalletDecreaseCommand intent,CancellationToken token)

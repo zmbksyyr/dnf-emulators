@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parents[1] / "Server" / "GmWeb"
 
 def test_overview():
     roles = [dict(id=n, accountId=1, classId=1, name=f"Test {n}", level=8, experience=10,
-                  revision="12", cera=3200, gold=100, online=n == 2) for n in (1, 2)]
-    writes, errors = [], []
+                  revision="12", cera=3200, gold=100, online=False) for n in (1, 2)]
+    writes, errors, failures = [], [], []
     status = dict(configured=True, serverRunning=True, databaseAvailable=True, gmApi="ready",
                   onlineAdminReady=True, onlineMailReady=True)
     responses = {
@@ -27,8 +27,9 @@ def test_overview():
         path = urlsplit(req.url).path
         if req.method != "GET":
             writes.append((path, req.post_data_json, req.headers.get("x-gm-request")))
-            if len(writes) == 1:
-                return route.fulfill(status=503, json={"error": "Readback unavailable"})
+            if failures:
+                code, reason, message = failures.pop(0)
+                return route.fulfill(status=code, json={"reason": reason, "error": message})
             return route.fulfill(json={"message": "OK"})
         if path.startswith("/api/"):
             fallback = [] if path.endswith(("/inventory", "/mail")) else {}
@@ -47,43 +48,76 @@ def test_overview():
         page.goto("http://127.0.0.1/")
         charge = page.locator("#cera-form button[type=submit]")
         level = page.locator("#level-form button[type=submit]")
-        # A different character on the same account is online.
+        def wait_idle():
+            page.wait_for_function("!DNF100GMContext.getStatus().busy")
+
+        for kind in ("gold", "exp"):
+            page.locator(f".arad-metric[data-tone={kind}]").click()
+            expect(page.locator(f"#{kind}-form button[type=submit]")).to_be_disabled()
+            page.locator(f"#{kind}-form").evaluate("form => form.requestSubmit()")
+            page.keyboard.press("Escape")
+        status["onlineAdminReady"] = False
+        page.evaluate("applyStatus", status)
         page.locator("[data-editor=cera]").click()
         expect(charge).to_be_disabled()
         page.locator("#cera").fill("1000")
-        page.locator("#cera").press("Enter")
+        page.locator("#cera-form").evaluate("form => form.requestSubmit()")
         assert not writes
-        page.keyboard.press("Escape")
-        page.evaluate("DNF100GMContext.selectCharacter(2)")
-        page.locator("[data-editor=cera]").click()
+        status["onlineAdminReady"] = True
+        page.evaluate("applyStatus", status)
         expect(charge).to_be_enabled()
+        expect(page.locator("#cera-form .gm-town-notice")).to_contain_text("直接保存")
+        expect(page.get_by_role("button", name="刷新角色状态")).to_be_hidden()
         for invalid in ["-1", "0", "0.5", "2147483647"]:
             page.locator("#cera").fill(invalid)
             charge.click()
             assert not writes
         page.locator('#cera-presets [value="1000"]').click()
         expect(page.locator("#cera-preview")).to_contain_text("4,200")
-        charge.click()
+        failures.append((503, "unconfirmed", "Readback unavailable"))
+        page.locator("#cera-form").evaluate("form => {form.requestSubmit(); form.requestSubmit()}")
         expect(page.locator("#cera-form .arad-value-response")).to_contain_text("未能确认")
         charge.click()
         expect(charge).to_be_hidden()
+        wait_idle()
         assert len(writes) == 2 and writes[0] == writes[1]
         path, body, header = writes[0]
-        assert (path, header) == ("/api/characters/2/cera", "1")
+        assert (path, header) == ("/api/characters/1/cera", "1")
         assert body["amount"] == 1000 and "value" not in body and UUID(body["requestId"]).int
-        for target in [100, 1]:
+        for role, target in [(1, 100), (2, 1)]:
+            if role == 2:
+                roles[1]["online"] = True
+                page.evaluate("refresh()")
+                page.evaluate("DNF100GMContext.selectCharacter(2)")
             page.locator("[data-editor=level]").click()
             expect(level).to_be_enabled()
+            if role == 1:
+                expect(page.locator("#level-form .gm-town-notice")).to_contain_text("直接保存")
             page.locator("#level").fill("101")
             level.click()
             expect(level).to_be_visible()
             page.locator("#level").fill(str(target))
             level.click()
             expect(level).to_be_hidden()
+            wait_idle()
             path, body, header = writes[-1]
-            assert (path, header) == ("/api/characters/2/level", "1")
+            assert (path, header) == (f"/api/characters/{role}/level", "1")
             assert body["value"] == target and "amount" not in body and UUID(body["requestId"]).int
-        assert len(writes) == 4 and not errors, errors
+        assert len(writes) == 4
+        page.locator("[data-editor=cera]").click()
+        page.locator("#cera").fill("500")
+        for rejection in [(409, "gm_in_dungeon", "角色在副本中"), (409, "gm_switching", "角色切换中"),
+                          (403, "forbidden", "未授权")]:
+            failures.append(rejection)
+            charge.click()
+            expect(page.locator("#cera-form .arad-value-response")).to_have_text(rejection[-1])
+            expect(charge).to_be_visible()
+        charge.click()
+        expect(charge).to_be_hidden()
+        wait_idle()
+        assert len(writes) == 8 and all(p == "/api/characters/2/cera" for p, _, _ in writes[4:])
+        assert len({body["requestId"] for _, body, _ in writes[4:]}) == 4
+        assert not errors, errors
         browser.close()
 
 

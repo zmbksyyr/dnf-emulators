@@ -80,10 +80,11 @@ for(const editor of M){
     card.querySelector("strong").textContent=e?Number(e[key]).toLocaleString("zh-CN"):"—";
     if(!dialog.open)continue;
     const problem=!t.adminReady?(window.GmLastStatus?.message||"GM 写入暂不可用，请检查本机授权与服务状态。")
-        :!e?.online?"请用该角色进入城镇，刷新角色状态后再操作。"
+        :!canEditCharacterValue(submit.form,e)?"请用该角色进入城镇，刷新角色状态后再操作。"
         :editor.id==="cera"&&Number(input.max)<1?"账号点券已达上限。":"";
-    notice.hidden=!problem;
-    notice.textContent=problem;
+    notice.textContent=problem||(e.online?"":e.accountOnline?"同账号有其他角色在线，能否保存以服务端检查结果为准。"
+        :"角色离线，提交后直接保存，下次登录即可生效。");
+    notice.hidden=!notice.textContent;
     reload.hidden=!problem;
     reload.disabled=t.busy;
     submit.disabled=!!problem||t.busy;

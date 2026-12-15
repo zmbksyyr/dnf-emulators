@@ -5,8 +5,29 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Storage;
 
-public sealed partial class SqliteStateStore : ILocalAssetsStore
+public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValueStore
 {
+    public async Task<(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets)> ReadWebTargetAsync(
+        LocalGmWebTarget target,CancellationToken token)
+    {
+        try
+        {
+            using var db=await OpenAssetsDatabase(token);using var transaction=db.BeginTransaction(deferred:true);
+            var source=await ReadLocalSnapshot(db,transaction,token);
+            var account=target.Project(source);
+            if(target.Live is {} live&&!LocalAssetsRules.SameAccountFacts(source with
+                {EmptyRosterProbe=live.EmptyRosterProbe,LastSceneTransition=live.LastSceneTransition},live))
+                throw new LocalEntryLeaseException();
+            var assets=await ReadAssets(db,transaction,account,token);
+            LocalAssetsRules.Validate(assets,account);
+            token.ThrowIfCancellationRequested();transaction.Commit();return (account,assets);
+        }
+        catch(SqliteException ex){throw new LocalEntryPersistenceException("WebTargetQuery",ex);}
+    }
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareWebTargetAsync(LocalGmWebTarget target,LocalAccountSnapshot account,
+        LocalAssetsSnapshot assets,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token)
+        =>PrepareGameplayChangeCore(account,assets,character,next,null,token,webTarget:target);
+
     public async Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token)
     {
         try
@@ -230,7 +251,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         LocalAvatarDrillPlan? drill=null,LocalAvatarConversionPlan? conversion=null,LocalAvatarDisassemblyPlan? avatarDisassembly=null,LocalEmblemCompoundPlan? emblemCompound=null,LocalAuraSkinPlan? auraSkin=null,
         LocalQualityBoxPlan? qualityBox=null,LocalContainerCouponPlan? containerCoupon=null,LocalCargoStageGiftPlan? cargoStageGift=null,LocalSeriaExchangeProof? seriaPurchase=null,ILocalCommerceCatalog? seriaCatalog=null,LocalNpcPurchaseProof? npcPurchase=null,ILocalCommerceCatalog? npcCatalog=null,LocalAvatarCloneMovePlan? cloneMove=null,LocalAccountCargoGoldCommand? accountCargoGold=null,
         LocalEmblemPlan? emblem=null,LocalEquipmentEmblemPlan? equipmentEmblem=null,LocalEquipmentSocketPlan? equipmentSocket=null,
-        LocalContractGrantProof? contractGrant=null,LocalTutorialCompletionPlan? tutorial=null)
+        LocalContractGrantProof? contractGrant=null,LocalTutorialCompletionPlan? tutorial=null,LocalGmWebTarget? webTarget=null)
     {
         LocalAssetsRules.Validate(before,expected);
         if(tutorial is not null)LocalTutorialRules.Validate(expected,before,tutorial);
@@ -335,7 +356,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         try
         {
             db=await OpenAssetsDatabase(token);transaction=db.BeginTransaction(deferred:unchanged);
-            var current=await ReadLocalSnapshot(db,transaction,token);FenceAssets(current,expected);
+            var source=await ReadLocalSnapshot(db,transaction,token);
+            var current=webTarget?.Project(source)??source;
+            FenceAssets(current,expected);
             if(!LocalAssetsRules.SameAccountFacts(current with {EmptyRosterProbe=expected.EmptyRosterProbe,LastSceneTransition=expected.LastSceneTransition},expected))
                 throw new LocalEntryLeaseException();
             var (actual,receiptBefore)=await ReadAssetsAndReceipts(db,transaction,current,token);
@@ -455,8 +478,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
                     UPDATE local_entry_characters SET revision=$nextRevision,level=$level,stats_json=$stats,gameplay_json=$gameplay,
                         gold=$gold,coin=$coin,personal_capacity_100=$capacity,state=$state,bag_expansion=$bagExpansion{positionColumns}
                     WHERE id=$id AND account=$account AND revision=$revision
-                    AND EXISTS(SELECT 1 FROM local_entry_accounts WHERE account=$account AND owner=$owner AND epoch=$epoch
-                        AND phase=$phase AND selected_id=$id AND asset_revision=$assetRevision AND cera=$oldCera);
+                    AND EXISTS(SELECT 1 FROM local_entry_accounts WHERE account=$account AND owner IS $owner AND epoch=$epoch
+                        AND phase=$phase AND selected_id IS $selected AND asset_revision=$assetRevision AND cera=$oldCera);
                     """;
                 BindAccount(update);
                 update.Parameters.AddWithValue("$id",character.Id);update.Parameters.AddWithValue("$revision",before.Revision);
@@ -479,7 +502,11 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
                 update.Parameters.AddWithValue("$gold",materialized.Gold);update.Parameters.AddWithValue("$coin",materialized.Coin);
                 update.Parameters.AddWithValue("$capacity",materialized.PersonalCargoCapacity);
                 update.Parameters.AddWithValue("$bagExpansion",materialized.BagExpansion);
-                update.Parameters.AddWithValue("$assetRevision",before.AccountRevision);update.Parameters.AddWithValue("$oldCera",before.Cera);LocalExpected(update,expected);
+                // The real selection and lease may both be NULL. Never persist the operator's planning view.
+                update.Parameters.AddWithValue("$assetRevision",before.AccountRevision);update.Parameters.AddWithValue("$oldCera",before.Cera);
+                update.Parameters.AddWithValue("$selected",source.Selected is {} selected?(object)selected.Id:DBNull.Value);
+                update.Parameters.AddWithValue("$owner",source.OwnerGuid==Guid.Empty?DBNull.Value:source.OwnerGuid.ToString("N"));
+                update.Parameters.AddWithValue("$epoch",source.Epoch);update.Parameters.AddWithValue("$phase",(int)source.Phase);
                 if(await update.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
             }
             if(mailRecipient is not null)
@@ -488,7 +515,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             {
                 using var wallet=db.CreateCommand();wallet.Transaction=transaction;wallet.CommandText="""
                     UPDATE local_entry_accounts SET cera=$cera,cargo_gold=$cargoGold,asset_revision=$next,cargo_capacity=$capacity,treasure_gauge=$gauge,unique_avatar_gauge=$uniqueGauge,oculus_guide_bindings_json=$oculusBindings
-                    WHERE account=$account AND owner=$owner AND epoch=$epoch AND asset_revision=$old AND cera=$before AND cargo_gold=$oldCargoGold AND treasure_gauge=$oldGauge;
+                    WHERE account=$account AND owner IS $owner AND epoch=$epoch AND asset_revision=$old AND cera=$before AND cargo_gold=$oldCargoGold AND treasure_gauge=$oldGauge;
                     """;
                 BindAccount(wallet);
                 wallet.Parameters.AddWithValue("$uniqueGauge",materialized.UniqueAvatarGauge);
@@ -497,7 +524,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
                 wallet.Parameters.AddWithValue("$capacity",materialized.AccountCargoCapacity);wallet.Parameters.AddWithValue("$old",before.AccountRevision);
                 wallet.Parameters.AddWithValue("$oculusBindings",JsonSerializer.Serialize(materialized.OculusGuideBindings));
                 wallet.Parameters.AddWithValue("$gauge",(long)materialized.TreasureGauge);wallet.Parameters.AddWithValue("$oldGauge",(long)before.TreasureGauge);
-                wallet.Parameters.AddWithValue("$before",before.Cera);wallet.Parameters.AddWithValue("$owner",expected.OwnerGuid.ToString("N"));wallet.Parameters.AddWithValue("$epoch",expected.Epoch);
+                wallet.Parameters.AddWithValue("$before",before.Cera);
+                wallet.Parameters.AddWithValue("$owner",source.OwnerGuid==Guid.Empty?DBNull.Value:source.OwnerGuid.ToString("N"));wallet.Parameters.AddWithValue("$epoch",source.Epoch);
                 if(await wallet.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
             }
             foreach(var purchase in materialized.CashPurchases.Where(p=>before.CashPurchases.GetValueOrDefault(p.Key)!=p.Value))
@@ -511,7 +539,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             await SaveAssetRows(db,transaction,before,materialized,token);
             await SavePremium(db,transaction,before,materialized,token);
             await AppendFateExchange(db,transaction,before,next,materialized,token);
-            var saved=await ReadLocalSnapshot(db,transaction,token);var savedAssets=await ReadAssets(db,transaction,saved,token);
+            var saved=await ReadLocalSnapshot(db,transaction,token);
+            if(webTarget!=null)saved=webTarget.Project(saved);
+            var savedAssets=await ReadAssets(db,transaction,saved,token);
             _=await ReadGlobalAssetIdentityIndex(db,transaction,saved,token);
             LocalAssetsRules.Validate(savedAssets,saved);
             var facts=saved with {EmptyRosterProbe=proposed.EmptyRosterProbe,LastSceneTransition=proposed.LastSceneTransition};

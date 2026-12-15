@@ -1,0 +1,133 @@
+using System.Collections.Immutable;
+
+namespace Serve100.Game;
+
+// Only the web operator uses this command. The selected character continues to use the online path.
+public sealed record LocalGmWebValueCommand(SessionCommand Intent) : SessionCommand;
+public sealed record LocalGmWebValueOutcome(LocalGmOutcome Target,ImmutableArray<IModuleState> StateChanges) : IModuleOutcome
+{
+    public string Status=>Target.Status;
+}
+
+public interface ILocalGmWebValueStore
+{
+    Task<(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets)> ReadWebTargetAsync(
+        LocalGmWebTarget target,CancellationToken token);
+    ValueTask<IPreparedLocalAssetsWrite> PrepareWebTargetAsync(LocalGmWebTarget target,LocalAccountSnapshot account,
+        LocalAssetsSnapshot assets,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token);
+}
+
+// A planning view for the existing GM rules only. Never log in, select a character, or write
+// this view's session identity/phase to the database. Storage fences the real lease in the write transaction.
+public sealed class LocalGmWebTarget
+{
+    internal LocalGmWebTarget(Guid owner,LocalAccountSnapshot? live,ushort character)
+        =>(Owner,Live,Character)=(owner,live,character);
+    public Guid Owner { get; }
+    public LocalAccountSnapshot? Live { get; }
+    public ushort Character { get; }
+
+    public LocalAccountSnapshot Project(LocalAccountSnapshot source)
+    {
+        if(source.Account!=LocalAccountSnapshot.LocalAccount||source.Epoch<=0||source.Selected?.Id==Character)
+            throw new LocalEntryLeaseException();
+        if(Live is null)
+        {
+            if(source.OwnerGuid!=Guid.Empty||source.Selected!=null||source.Phase!=LocalEntryPhase.Exited)
+                throw new LocalEntryLeaseException();
+        }
+        else if(source.OwnerGuid!=Owner||source.Epoch!=Live.Epoch||source.Phase!=Live.Phase||source.Selected?.Id!=Live.Selected?.Id)
+            throw new LocalEntryLeaseException();
+        var target=source.Characters.SingleOrDefault(row=>row.Id==Character)??throw new LocalEntryLeaseException();
+        return source with {OwnerGuid=Owner,Selected=target,Phase=LocalEntryPhase.TownReady};
+    }
+}
+
+internal static class LocalGmWebValues
+{
+    public static async ValueTask<CommandEffect> ExecuteAsync(ILocalAssetsStore store,LocalGmPolicy policy,
+        ILocalProgressionCatalog? progression,ILocalSkillCatalog? skills,LocalGmWebValueCommand command,
+        CommandContext context,CancellationToken token)
+    {
+        var live=context.Snapshot.Get<LocalAccountSnapshot>();
+        CommandEffect Refuse(LocalGmStatus status,string reason)=>Wrap(new(status,
+            live??LocalAccountSnapshot.Empty(context.SessionId),null,Reason:reason),[]);
+        if(!policy.CanUse(LocalAccountSnapshot.LocalAccount)||LocalAccountContext.Current!=LocalAccountSnapshot.LocalAccount)
+            return Refuse(LocalGmStatus.Forbidden,"本机账号未授权。");
+        ushort id=command.Intent switch
+        {
+            LocalGmWalletGrantCommand {Account:LocalAccountSnapshot.LocalAccount,GoldAmount:0,CeraAmount:>0} wallet=>wallet.Character,
+            LocalGmLevelGrantCommand {Account:LocalAccountSnapshot.LocalAccount} level=>level.Character,
+            _=>0
+        };
+        if(id==0||context.SessionId==Guid.Empty||!context.Snapshot.Active||store is not ILocalGmWebValueStore storage)
+            return Refuse(LocalGmStatus.Rejected,"该操作不支持离线调整。");
+        if(live!=null)
+        {
+            if(!LocalEntryRules.Owns(live,context.SessionId)||live.Selected?.Id==id)
+                return Refuse(LocalGmStatus.LeaseLost,"角色状态已变化，请刷新后重试。");
+            if(live.Selected==null?!LocalEntryRules.CanManageRoster(live)
+                :live.Phase!=LocalEntryPhase.TownReady||context.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
+                    ||context.Snapshot.Get<LocalTownRecovery>()?.Current(live)==true)
+                return Refuse(LocalGmStatus.Rejected,"同账号角色尚未回城，请等待城镇就绪后重试。");
+        }
+        try
+        {
+            var target=new LocalGmWebTarget(context.SessionId,live,id);
+            var (account,assets)=await storage.ReadWebTargetAsync(target,token);
+            var scoped=new TargetStore(storage,target,account,assets);
+            var snapshot=new SessionSnapshot(true,0,null,ImmutableDictionary<Type,IModuleState>.Empty
+                .Add(typeof(LocalAccountSnapshot),account).Add(typeof(LocalAssetsSnapshot),assets));
+            var planContext=new CommandContext(context.SessionId,snapshot);
+            var effect=command.Intent is LocalGmWalletGrantCommand grant
+                ?await LocalGmWalletExecution.ExecuteAsync(scoped,policy,grant,planContext,token)
+                :await LocalGmProgressionExecution.ExecuteAsync(scoped,policy,progression,skills,command.Intent,planContext,token);
+            if(effect.Prepared is not {} write)return Wrap((LocalGmOutcome)effect.Outcome!,[]);
+            try
+            {
+                var result=(LocalGmOutcome)write.Success.Outcome!;
+                ImmutableArray<IModuleState> publish=[];
+                if(live!=null)
+                {
+                    // Keep the actual player's selection and inventory. Only the roster and shared wallet changed.
+                    var updated=live with {Characters=result.Account.Characters,Cera=result.Account.Cera,
+                        AssetRevision=result.Account.AssetRevision,Premium=result.Account.Premium,Exchange=result.Account.Exchange};
+                    publish=[updated];
+                    if(live.Selected!=null&&context.Snapshot.Get<LocalAssetsSnapshot>() is {} current)
+                    {
+                        if(!current.Current(live))throw new LocalEntryLeaseException();
+                        var shared=current with {Cera=updated.Cera,AccountRevision=updated.AssetRevision,
+                            Premium=updated.Premium,Exchange=updated.Exchange};
+                        LocalAssetsRules.Validate(shared,updated);
+                        publish=[updated,shared];
+                    }
+                }
+                return new("LocalGmWebValue",Prepared:new Prepared(write,Wrap(result,publish)));
+            }
+            catch{write.Dispose();throw;}
+        }
+        catch(LocalEntryLeaseException){return Refuse(LocalGmStatus.LeaseLost,"角色状态已变化，请刷新后重试。");}
+        catch(LocalEntryPersistenceException ex){return Refuse(LocalGmStatus.PersistenceFailure,ex.Phase);}
+    }
+
+    private static CommandEffect Wrap(LocalGmOutcome result,ImmutableArray<IModuleState> changes)
+        =>new("LocalGmWebValue",new LocalGmWebValueOutcome(result with {Apply=false},changes));
+    private sealed class Prepared(IPreparedCommandEffect inner,CommandEffect success):IPreparedCommandEffect
+    {
+        public CommandEffect Success=>success;
+        public CommandEffect? Commit()=>inner.Commit() is {} failure?Wrap((LocalGmOutcome)failure.Outcome!,[]):null;
+        public void Dispose()=>inner.Dispose();
+    }
+    private sealed class TargetStore(ILocalGmWebValueStore store,LocalGmWebTarget target,
+        LocalAccountSnapshot account,LocalAssetsSnapshot assets) : ILocalAssetsStore
+    {
+        public Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token)
+            =>ReferenceEquals(account,expected)?Task.FromResult(assets):throw new LocalEntryLeaseException();
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,
+            LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token)=>throw new NotSupportedException();
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,
+            LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token)
+            =>ReferenceEquals(account,expected)&&ReferenceEquals(assets,before)
+                ?store.PrepareWebTargetAsync(target,account,assets,character,next,token):throw new LocalEntryLeaseException();
+    }
+}
