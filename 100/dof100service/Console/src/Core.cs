@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Runtime.InteropServices;
@@ -11,7 +11,10 @@ namespace DnfConsole;
 internal enum LogKind { Info, Ok, Warn, Error, Server, Muted }
 
 /// <summary>界面每秒刷新一次用的状态。</summary>
-internal sealed record Status(int? ServerPid, bool Ready, bool Starting, int DnfCount, string? GmUrl, string? ClientDir);
+internal sealed record Status(int? ServerPid, bool Ready, bool Starting, int DnfCount, string? GmUrl, string? ClientDir, bool? RunningAccountMode);
+
+/// <summary>控制台启动服务端时记下的方式（服务端进程自己看不出是不是开了账号登录）。</summary>
+internal sealed record ServerMode(int Pid, bool AccountMode);
 
 /// <summary>Core 需要问用户的地方（确认框、选客户端文件夹），由主窗口实现。</summary>
 internal interface IPrompt
@@ -27,7 +30,7 @@ internal interface IPrompt
 /// </summary>
 internal sealed class Core(AppPaths paths, Settings settings)
 {
-    public const int ChannelPort = 7001, GamePort = 10019;
+    public const int ChannelPort = 7001, GamePort = 10019, LoginPort = 7000;
     /// <summary>精简启动器校验的固定客户端 DNF.exe 大小（WeGame 37.9.13.0）。</summary>
     const long PinnedDnfSize = 98_052_624;
 
@@ -48,7 +51,18 @@ internal sealed class Core(AppPaths paths, Settings settings)
         var owners = ListenerOwners();
         bool ready = p != null && owners.TryGetValue(ChannelPort, out var a) && a == p.Id && owners.TryGetValue(GamePort, out var b) && b == p.Id;
         return new Status(p?.Id, ready, Volatile.Read(ref _startingServer) == 1, Process.GetProcessesByName("DNF").Length,
-            p == null ? null : LiveGmUrl(p, owners), ClientDir());
+            p == null ? null : LiveGmUrl(p, owners), ClientDir(), p == null ? null : RunningMode(p.Id));
+    }
+
+    bool? RunningMode(int pid)
+    {
+        try
+        {
+            if (!File.Exists(P.ServerModePath)) return null;
+            var m = JsonSerializer.Deserialize<ServerMode>(File.ReadAllText(P.ServerModePath));
+            return m != null && m.Pid == pid ? m.AccountMode : null;
+        }
+        catch { return null; }
     }
 
     /// <summary>只认本成品 Server 目录下的 Serve100.Host.exe，别的服务端（成品服等）不碰。</summary>
@@ -148,17 +162,20 @@ internal sealed class Core(AppPaths paths, Settings settings)
         if (!File.Exists(P.HostExe)) return Fail($"找不到服务端程序 {P.HostExe}。请在仓库里运行 BUILD.bat 重新生成。");
         if (!EnsurePvf()) return false;
         var owners = ListenerOwners();
-        foreach (var port in new[] { ChannelPort, GamePort })
+        bool accountMode = S.AccountMode;
+        foreach (var port in accountMode ? new[] { ChannelPort, GamePort, LoginPort } : new[] { ChannelPort, GamePort })
             if (owners.TryGetValue(port, out var pid))
                 return Fail($"端口 {port} 被 {ProcessName(pid) ?? "PID " + pid} 占用（多半是另一个服务端），先关掉它。");
 
-        // 本机模式：只绑回环，不开登录端口。客户端目录有就顺带告诉服务端（用来核对 Script.pvf），没有也能开。
+        // 本机模式：只绑回环。默认账号不是 local 时开账号登录（登录端口 7000 也只在本机），进游戏时控制台自动登录换令牌。
+        // 客户端目录有就顺带告诉服务端（用来核对 Script.pvf），没有也能开。
         var env = new Dictionary<string, string>
         {
             ["SERVE100_NEXT_Server__RemoteAccess"] = "false",
             ["SERVE100_NEXT_Server__Address"] = "127.0.0.1",
             ["SERVE100_NEXT_Server__AdvertisedAddress"] = "127.0.0.1",
-            ["SERVE100_NEXT_Server__HttpPort"] = "0",
+            ["SERVE100_NEXT_Server__HttpPort"] = accountMode ? LoginPort.ToString() : "0",
+            ["SERVE100_NEXT_Server__AutoRegister"] = "false",
         };
         if (ClientDir() is { } client) env["SERVE100_NEXT_Gameplay__ClientDirectory"] = client;
 
@@ -172,13 +189,20 @@ internal sealed class Core(AppPaths paths, Settings settings)
         { WorkingDirectory = P.ServerRoot, UseShellExecute = false, CreateNoWindow = true };
         foreach (var (k, v) in env) psi.Environment[k] = v;
         using (Process.Start(psi)) { }
-        Emit("启动服务端……第一次启动要建索引，可能要一两分钟。", LogKind.Info);
+        Emit(accountMode ? $"启动服务端（账号登录方式，默认账号 {S.DefaultAccount}）……" : "启动服务端……", LogKind.Info);
 
         var sw = Stopwatch.StartNew();
+        bool modeWritten = false;
         while (sw.Elapsed < TimeSpan.FromMinutes(5))
         {
             await Task.Delay(500);
             var p = ServerProcess();
+            if (p != null && !modeWritten)
+            {
+                Directory.CreateDirectory(P.ConsoleDir);
+                File.WriteAllText(P.ServerModePath, JsonSerializer.Serialize(new ServerMode(p.Id, accountMode)));
+                modeWritten = true;
+            }
             if (sw.Elapsed > TimeSpan.FromSeconds(10) && p == null) return Fail("服务端进程退出了，看上面的日志。");
             var o = ListenerOwners();
             if (p != null && _readySeen && o.TryGetValue(ChannelPort, out var a) && a == p.Id && o.ContainsKey(GamePort))
@@ -214,6 +238,12 @@ internal sealed class Core(AppPaths paths, Settings settings)
         return Ok("已强制结束服务端。");
     }
 
+    public async Task<bool> RestartServer()
+    {
+        if (ServerProcess() != null && !await StopServer()) return false;
+        return await StartServer(allowAutoGame: false);
+    }
+
     // ───────────────────────── 游戏 ─────────────────────────
     public bool StopGame()
     {
@@ -239,6 +269,9 @@ internal sealed class Core(AppPaths paths, Settings settings)
             var client = EnsureClient("进游戏");
             if (client == null) return false;
             if (!await EnsureServer("进游戏")) return false;
+            if (!await EnsureServerMode()) return false;
+            string? ticket = null;
+            if (S.AccountMode && (ticket = await Login()) == null) return false;
             long size = new FileInfo(Path.Combine(client, "DNF.exe")).Length;
             if (size != PinnedDnfSize) Emit($"DNF.exe 大小 {size:N0}，不是 37.9.13.0（{PinnedDnfSize:N0}），可能进不去。", LogKind.Warn);
             int running = Process.GetProcessesByName("DNF").Length;
@@ -252,6 +285,7 @@ internal sealed class Core(AppPaths paths, Settings settings)
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
             };
             psi.ArgumentList.Add("--launcher"); psi.ArgumentList.Add(client);
+            if (ticket != null) { psi.ArgumentList.Add("--ticket"); psi.ArgumentList.Add(ticket); }
             using var launcher = new Process { StartInfo = psi };
             launcher.OutputDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) EmitLauncherLine(e.Data); };
             launcher.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) Emit("启动器错误：" + e.Data.Trim(), LogKind.Error); };
@@ -262,6 +296,38 @@ internal sealed class Core(AppPaths paths, Settings settings)
             return Fail($"启动器失败 (exit {launcher.ExitCode})，详见 {Path.Combine(P.ConsoleDir, "minilauncher.log")}");
         }
         finally { Volatile.Write(ref _launchingGame, 0); }
+    }
+
+    /// <summary>默认账号要求的服务端方式（local / 账号登录）和正在跑的不一样时，问一下再重启。</summary>
+    async Task<bool> EnsureServerMode()
+    {
+        var p = ServerProcess();
+        bool? running = p == null ? null : RunningMode(p.Id);
+        if (running == S.AccountMode) return true;
+        string want = S.AccountMode ? $"账号登录方式（默认账号 {S.DefaultAccount}）" : "本机 local 方式";
+        if (!Ui.Confirm($"默认账号需要服务端以{want}运行，现在的服务端不是。\n\n重启服务端吗？（会先保存存档）")) return false;
+        return await RestartServer();
+    }
+
+    /// <summary>用默认账号登录本机服务端，换进游戏用的令牌。</summary>
+    async Task<string?> Login()
+    {
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+            var body = new StringContent(JsonSerializer.Serialize(new { account = S.DefaultAccount, password = S.DefaultPassword }), Encoding.UTF8, "application/json");
+            using var response = await http.PostAsync($"http://127.0.0.1:{LoginPort}/api/login", body);
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var root = doc.RootElement;
+            if (root.TryGetProperty("ok", out var ok) && ok.GetBoolean() && root.TryGetProperty("ticket", out var t))
+            {
+                Emit($"已用账号 {S.DefaultAccount} 登录。", LogKind.Ok);
+                return t.GetString();
+            }
+            Fail($"账号 {S.DefaultAccount} 登录失败：" + (root.TryGetProperty("message", out var m) ? m.GetString() : $"HTTP {(int)response.StatusCode}") + "。到“账号”页重新设为默认（会重新输密码）。");
+        }
+        catch (Exception e) { Fail("连不上本机登录服务：" + e.Message); }
+        return null;
     }
 
     void EmitLauncherLine(string line)

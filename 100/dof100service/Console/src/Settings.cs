@@ -11,6 +11,12 @@ internal sealed class Settings
     public string ClientFolder { get; set; } = "";
     /// <summary>服务端就绪后自动进游戏（单机调试用）。</summary>
     public bool AutoLaunchGame { get; set; }
+    /// <summary>“进入游戏”用的账号。local = 本机单机账号；其他账号要服务端开账号登录（只对本机开放）。</summary>
+    public string DefaultAccount { get; set; } = AccountStore.LocalAccount;
+    /// <summary>默认账号的密码（单机用，存在本机 console.json，进游戏时自动登录）。</summary>
+    public string DefaultPassword { get; set; } = "";
+
+    [JsonIgnore] public bool AccountMode => DefaultAccount != AccountStore.LocalAccount;
 
     [JsonIgnore] public string Path { get; private set; } = "";
 

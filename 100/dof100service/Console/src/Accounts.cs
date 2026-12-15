@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
@@ -86,6 +86,52 @@ internal sealed partial class AccountStore(string databasePath)
         return c.ExecuteNonQuery() == 1;
     }
 
+    /// <summary>核对密码（设默认账号时用，避免记下错误密码后进游戏才失败）。</summary>
+    public bool Verify(string account, string password)
+    {
+        if (!File.Exists(databasePath)) return false;
+        using var db = Open(); using var c = db.CreateCommand();
+        c.CommandText = "SELECT salt,hash,iterations FROM remote_accounts WHERE account=$a";
+        c.Parameters.AddWithValue("$a", account);
+        using var r = c.ExecuteReader();
+        if (!r.Read()) return false;
+        var salt = (byte[])r[0]; var hash = (byte[])r[1]; int iterations = r.GetInt32(2);
+        return CryptographicOperations.FixedTimeEquals(Hash(password, salt, iterations), hash);
+    }
+
     static byte[] Hash(string password, byte[] salt, int iterations) =>
         Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(password), salt, iterations, HashAlgorithmName.SHA256, 32);
+}
+
+/// <summary>只读角色存档 Server\runtime\data\next-local.db（服务端在跑时也能读）。</summary>
+internal sealed class CharacterStore(string databasePath)
+{
+    public sealed record Character(string Account, string Name, int Job, int Level, DateTimeOffset Created);
+
+    static readonly string[] Jobs =
+    [
+        "鬼剑士（男）", "格斗家（女）", "神枪手（男）", "魔法师（女）", "圣职者（男）", "神枪手（女）", "暗夜使者", "格斗家（男）",
+        "魔法师（男）", "黑暗武士", "缔造者", "鬼剑士（女）", "守护者", "魔枪士", "圣职者（女）", "枪剑士",
+    ];
+
+    public static string JobName(int job) => job >= 0 && job < Jobs.Length ? Jobs[job] : "职业 " + job;
+
+    public List<Character> List()
+    {
+        var rows = new List<Character>();
+        if (!File.Exists(databasePath)) return rows;
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = databasePath, Mode = SqliteOpenMode.ReadWrite, Pooling = false }.ToString());
+        db.Open();
+        using (var pragma = db.CreateCommand()) { pragma.CommandText = "PRAGMA busy_timeout=3000"; pragma.ExecuteNonQuery(); }
+        using var c = db.CreateCommand();
+        c.CommandText = "SELECT account,name,job,level,created FROM local_entry_characters ORDER BY account,storage_slot";
+        try
+        {
+            using var r = c.ExecuteReader();
+            while (r.Read())
+                rows.Add(new Character(r.GetString(0), r.GetString(1), r.GetInt32(2), r.GetInt32(3), DateTimeOffset.FromUnixTimeSeconds(r.GetInt64(4))));
+        }
+        catch (SqliteException) { } // 新存档还没建表
+        return rows;
+    }
 }

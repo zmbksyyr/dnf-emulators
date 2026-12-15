@@ -3,54 +3,71 @@
 namespace DnfConsole;
 
 /// <summary>
-/// 主窗口：左边菜单，右边内容。
-/// 首页（启停、进游戏、GM）/ 账号 / 日志 / 工具（占位）/ 设置 / 公网模式（占位）。
+/// 主窗口：整窗壁纸 + 毛玻璃。左菜单 / 中间内容 / 右边缘“日志”小签（点开是浮层抽屉，自动收起）。
+/// 菜单：首页、账号、工具（占位）、设置、公网（占位）。
 /// </summary>
 internal sealed class MainForm : Form, IPrompt
 {
     readonly Core _core;
-    readonly Panel _host = new() { Dock = DockStyle.Fill, BackColor = Theme.Bg };
-    readonly Label _pageTitle = Theme.Label("", 16f, bold: true);
+    readonly Backdrop _backdrop = new() { Dock = DockStyle.Fill };
+    readonly Clear _center = new() { Dock = DockStyle.Fill, Padding = new Padding(28, 14, 66, 16) }; // 右边留给“日志”小签
+    readonly Clear _host = new() { Dock = DockStyle.Fill };
+    readonly Label _pageTitle = Theme.Label("", 18f, Theme.OnWall, bold: true);
     readonly List<(NavButton Button, Control Page, string Title)> _pages = [];
 
     // 首页
-    readonly Label _serverState = Theme.Label("● 已停止", 18f, Theme.Dim, bold: true);
-    readonly Label _serverDetail = Theme.Label("", 9.5f, Theme.Sub);
+    readonly Label _serverState = Theme.Label("● 已停止", 20f, Theme.Dim, bold: true);
+    readonly Label _serverDetail = Theme.Label("", 10f, Theme.Sub);
+    readonly Label _lastMessage = Theme.Label("", 10f, Theme.Sub);
     readonly Button _start = Theme.Button("▶  启动服务器", accent: true);
-    readonly Button _stop = Theme.Button("■  停止服务器");
-    readonly Button _game = Theme.Button("进入游戏");
+    readonly Button _stop = Theme.Button("停止服务器");
+    readonly Button _restart = Theme.Button("重启服务器");
+    readonly Button _game = Theme.Button("进入游戏", accent: true);
     readonly Button _stopGame = Theme.Button("停止游戏进程");
     readonly Button _gm = Theme.Button("GM 工具");
     readonly CheckBox _autoGame = new()
     {
-        Text = "服务器启动后自动进游戏（单机调试用）", AutoSize = true, ForeColor = Theme.Text, FlatStyle = FlatStyle.Flat,
-        Font = new Font("Microsoft YaHei UI", 10f), Margin = new Padding(0, 4, 0, 0), Cursor = Cursors.Hand,
+        Text = "服务器启动后自动进游戏（单机调试用）", AutoSize = true, ForeColor = Theme.Text, BackColor = Color.Transparent,
+        Font = new Font(Theme.FontName, 10f), Margin = new Padding(0, 6, 0, 0), Cursor = Cursors.Hand,
     };
-    readonly RichTextBox _miniLog = Theme.LogBox();
 
-    // 日志
-    readonly RichTextBox _log = Theme.LogBox();
+    // 日志：右边缘一个“日志”玻璃小签，点开是浮在内容上面的玻璃抽屉；鼠标离开一会儿或窗口失去焦点就自动收起
+    readonly Glass _logTab = new() { Radius = 14, Tint = 190, Cursor = Cursors.Hand };
+    readonly Glass _logDrawer = new() { Radius = 18, Tint = 205, Visible = false, Padding = new Padding(14, 12, 12, 14) };
+    readonly RichTextBox _log = new()
+    {
+        Dock = DockStyle.Fill, ReadOnly = true, BorderStyle = BorderStyle.None, BackColor = Color.FromArgb(0xFC, 0xFB, 0xFE), ForeColor = Theme.Text,
+        Font = new Font("Consolas", 9.5f), DetectUrls = false, HideSelection = false, WordWrap = true,
+    };
     readonly List<(string Line, LogKind Kind)> _history = [];
-    readonly ComboBox _filter = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150, FlatStyle = FlatStyle.Flat, BackColor = Theme.Card, ForeColor = Theme.Text, Margin = new Padding(0, 6, 10, 10) };
+    readonly ComboBox _filter = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 130, FlatStyle = FlatStyle.Flat, Margin = new Padding(0, 6, 8, 8) };
+    readonly System.Windows.Forms.Timer _autoHide = new() { Interval = 250 };
+    DateTime _outsideSince = DateTime.MaxValue;
+    int _unseen, _unseenBad;
+    bool _logOpen;
 
     // 账号
-    readonly TextBox _account = Theme.TextBox(200);
-    readonly TextBox _password = Theme.TextBox(200, password: true);
-    readonly ListView _accounts = new()
-    {
-        Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, BorderStyle = BorderStyle.None,
-        BackColor = Theme.Card, ForeColor = Theme.Text, OwnerDraw = true, HeaderStyle = ColumnHeaderStyle.Nonclickable,
-    };
+    readonly TextBox _newAccount = Theme.TextBox(130);
+    readonly TextBox _newPassword = Theme.TextBox(130, password: true);
+    readonly ListView _accounts = Theme.List();
+    readonly ListView _characters = Theme.List();
+    readonly Label _charTitle = Theme.Label("角色", 11.5f, bold: true);
 
     // 设置 / 状态栏
     readonly Label _clientFolder = Theme.Label("（未设置，进游戏时会让你选）", 10f, Theme.Sub);
     readonly Label _clientFound = Theme.Label("", 9.5f, Theme.Sub);
     readonly Label _statusServer = Theme.Label("", 9f, Theme.Sub);
     readonly Label _statusGame = Theme.Label("", 9f, Theme.Sub);
+    readonly Label _statusAccount = Theme.Label("", 9f, Theme.Sub);
 
     readonly System.Windows.Forms.Timer _logTimer = new() { Interval = 400 };
     readonly System.Windows.Forms.Timer _statusTimer = new() { Interval = 1000 };
     bool _snapping;
+
+    protected override CreateParams CreateParams
+    {
+        get { var cp = base.CreateParams; cp.ExStyle |= 0x02000000; return cp; } // WS_EX_COMPOSITED：壁纸 + 透明控件不闪
+    }
 
     public MainForm(Core core)
     {
@@ -58,79 +75,97 @@ internal sealed class MainForm : Form, IPrompt
         _core.Ui = this;
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
+        DoubleBuffered = true;
         Text = $"DNF100 控制台  v{Program.Version}";
-        BackColor = Theme.Bg; ForeColor = Theme.Text;
-        Size = new Size(1100, 720); MinimumSize = new Size(920, 600);
+        BackColor = Theme.Caption; ForeColor = Theme.Text;
+        Size = new Size(1280, 780); MinimumSize = new Size(1000, 640);
         StartPosition = FormStartPosition.CenterScreen;
         try { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!); } catch { }
+        LoadWallpaper();
 
-        var content = new Panel { Dock = DockStyle.Fill, Padding = new Padding(26, 18, 26, 10), BackColor = Theme.Bg };
-        _pageTitle.Dock = DockStyle.Top; _pageTitle.AutoSize = false; _pageTitle.Height = 46;
-        content.Controls.Add(_host);
-        content.Controls.Add(_pageTitle);
+        _pageTitle.Dock = DockStyle.Top; _pageTitle.AutoSize = false; _pageTitle.Height = 50;
+        _center.Controls.Add(_host);
+        _center.Controls.Add(_pageTitle);
 
-        Controls.Add(content);
-        Controls.Add(BuildStatusBar());
-        Controls.Add(BuildNav());
+        _backdrop.Controls.Add(_center);
+        _backdrop.Controls.Add(BuildStatusBar());
+        _backdrop.Controls.Add(BuildNav());
+        BuildLog();
+        Controls.Add(_backdrop);
 
         _logTimer.Tick += (_, _) => DrainLog();
         _statusTimer.Tick += async (_, _) => await RefreshStatus();
         Shown += async (_, _) =>
         {
-            Log($"DNF100 控制台 v{Program.Version} 已就绪。成品目录：{_core.P.Root}", LogKind.Info);
+            Log($"DNF100 控制台 v{Program.Version} 已就绪。", LogKind.Info);
             if (!File.Exists(_core.P.HostExe)) Log($"没找到服务端 {_core.P.HostExe}。这个控制台要放在 BUILD.bat 生成的 dist 目录里运行。", LogKind.Error);
             _logTimer.Start(); _statusTimer.Start();
             await RefreshStatus();
         };
-        HandleCreated += (_, _) => Theme.DarkTitleBar(Handle);
-        FormClosing += (_, e) =>
-        {
-            if (_core.ServerProcess() is not null)
-                Log("关闭控制台不会停止服务端；下次打开控制台会自动接上。", LogKind.Muted);
-        };
-        Select(0);
+        HandleCreated += (_, _) => Theme.TitleBar(Handle);
+        Deactivate += (_, _) => ToggleLog(false);
+        SelectPage(0);
     }
 
-    // ───────────────────────── 布局 ─────────────────────────
+    void LoadWallpaper()
+    {
+        try
+        {
+            if (File.Exists(_core.P.CustomWallpaper))
+            {
+                using var fs = File.OpenRead(_core.P.CustomWallpaper);
+                _backdrop.Image = Image.FromStream(new MemoryStream(ReadAll(fs)));
+                return;
+            }
+        }
+        catch (Exception e) { Log("自选壁纸读不了，换回内置壁纸：" + e.Message, LogKind.Warn); }
+        _backdrop.Image = Theme.Resource("Assets.wallpaper.jpg");
+    }
+
+    static byte[] ReadAll(Stream s) { using var m = new MemoryStream(); s.CopyTo(m); return m.ToArray(); }
+
+    // ───────────────────────── 框架 ─────────────────────────
     Control BuildNav()
     {
-        var nav = new Panel { Dock = DockStyle.Left, Width = 92, BackColor = Theme.Side };
-        var logo = new Label
+        var nav = new Glass { Dock = DockStyle.Left, Width = 96, Radius = 0, Tint = 150, Outline = false };
+        var logo = new PictureBox
         {
-            Dock = DockStyle.Top, Height = 78, Text = "DNF\n100", TextAlign = ContentAlignment.MiddleCenter,
-            ForeColor = Theme.Accent, Font = new Font("Microsoft YaHei UI", 13f, FontStyle.Bold),
+            Dock = DockStyle.Top, Height = 92, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Transparent,
+            Image = Theme.Resource("Assets.app-256.png"), Margin = new Padding(0),
         };
+        var logoBox = new Clear { Dock = DockStyle.Top, Height = 92, Padding = new Padding(24, 18, 24, 14) };
+        logo.Dock = DockStyle.Fill;
+        logoBox.Controls.Add(logo);
         var version = new Label
         {
             Dock = DockStyle.Bottom, Height = 40, Text = "v" + Program.Version, TextAlign = ContentAlignment.MiddleCenter,
-            ForeColor = Theme.Dim, Font = new Font("Microsoft YaHei UI", 7.5f),
+            ForeColor = Theme.Sub, BackColor = Color.Transparent, Font = new Font(Theme.FontName, 7.5f),
         };
         var pages = new (string Glyph, string Text, string Title, Func<Control> Build)[]
         {
-            ("", "首页", "服务器", BuildHome),
-            ("", "账号", "账号", BuildAccounts),
-            ("", "日志", "运行日志", BuildLog),
-            ("", "工具", "常用工具", BuildTools),
-            ("", "设置", "设置", BuildSettings),
-            ("", "公网", "公网模式", BuildPublic),
+            ("\uE80F", "首页", "服务器", BuildHome),
+            ("\uE716", "账号", "账号与角色", BuildAccounts),
+            ("\uE90F", "工具", "常用工具", BuildTools),
+            ("\uE713", "设置", "设置", BuildSettings),
+            ("\uE774", "公网", "公网模式", BuildPublic),
         };
-        // Dock=Top 后加的在上面，所以倒序加。
-        foreach (var p in pages.Reverse())
+        foreach (var p in pages.Reverse()) // Dock=Top 后加的在上面
         {
             var b = new NavButton(p.Glyph, p.Text);
             var page = p.Build(); page.Dock = DockStyle.Fill; page.Visible = false;
             _host.Controls.Add(page);
             _pages.Insert(0, (b, page, p.Title));
-            b.Click += (_, _) => Select(_pages.FindIndex(x => x.Button == b));
+            b.Click += (_, _) => SelectPage(_pages.FindIndex(x => x.Button == b));
             nav.Controls.Add(b);
         }
-        nav.Controls.Add(logo);
+        nav.Controls.Add(logoBox);
         nav.Controls.Add(version);
         return nav;
     }
 
-    void Select(int index)
+    void SelectPage(int index)
     {
+        ToggleLog(false);
         for (int i = 0; i < _pages.Count; i++)
         {
             _pages[i].Button.Selected = i == index;
@@ -142,10 +177,10 @@ internal sealed class MainForm : Form, IPrompt
 
     Control BuildStatusBar()
     {
-        var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 30, BackColor = Theme.Side, Padding = new Padding(16, 6, 16, 0), WrapContents = false };
-        _statusServer.Margin = new Padding(0, 0, 28, 0);
-        bar.Controls.Add(_statusServer);
-        bar.Controls.Add(_statusGame);
+        var bar = new Glass { Dock = DockStyle.Bottom, Height = 32, Radius = 0, Tint = 150, Outline = false };
+        var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Padding = new Padding(18, 7, 16, 0), WrapContents = false };
+        foreach (var l in new[] { _statusServer, _statusGame, _statusAccount }) { l.Margin = new Padding(0, 0, 28, 0); flow.Controls.Add(l); }
+        bar.Controls.Add(flow);
         return bar;
     }
 
@@ -155,140 +190,284 @@ internal sealed class MainForm : Form, IPrompt
         BackColor = Color.Transparent, Margin = new Padding(0), Dock = DockStyle.Top,
     };
 
+    // ───────────────────────── 日志抽屉（永远默认收起） ─────────────────────────
+    void BuildLog()
+    {
+        _logTab.Paint += (_, e) =>
+        {
+            var g = e.Graphics; float k = DeviceDpi / 96f;
+            using var icon = new Font(Theme.IconFont, 13f);
+            TextRenderer.DrawText(g, "\uE8A5", icon, new Rectangle(0, (int)(12 * k), _logTab.Width, (int)(24 * k)), Theme.Text, TextFormatFlags.HorizontalCenter);
+            using var font = new Font(Theme.FontName, 9f);
+            int y = (int)(42 * k);
+            foreach (var ch in "日志")
+            {
+                TextRenderer.DrawText(g, ch.ToString(), font, new Rectangle(0, y, _logTab.Width, (int)(18 * k)), Theme.Text, TextFormatFlags.HorizontalCenter);
+                y += (int)(18 * k);
+            }
+            if (_unseen > 0)
+            {
+                string n = _unseen > 99 ? "99+" : _unseen.ToString();
+                using var badgeFont = new Font(Theme.FontName, 7.5f, FontStyle.Bold);
+                int w = Math.Max(TextRenderer.MeasureText(n, badgeFont).Width + 6, (int)(20 * k));
+                var r = new Rectangle((_logTab.Width - w) / 2, y + (int)(6 * k), w, (int)(18 * k));
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using var path = Theme.Round(r, r.Height / 2f);
+                using var bg = new SolidBrush(_unseenBad > 0 ? Theme.Accent : Theme.Sub);
+                g.FillPath(bg, path);
+                TextRenderer.DrawText(g, n, badgeFont, r, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            }
+        };
+        _logTab.Click += (_, _) => ToggleLog(!_logOpen);
+
+        var head = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 84, BackColor = Color.Transparent, Padding = new Padding(2, 2, 0, 0) };
+        var title = Theme.Label("运行日志", 12f, bold: true); title.Margin = new Padding(0, 4, 0, 0);
+        var spacer = new Label { Width = 176, Height = 1, BackColor = Color.Transparent };
+        var hide = Theme.Button("收起", width: 70); hide.Height = 30; hide.Margin = new Padding(0);
+        hide.Click += (_, _) => ToggleLog(false);
+        _filter.Items.AddRange(["全部日志", "只看警告和错误"]);
+        _filter.SelectedIndex = 0;
+        _filter.SelectedIndexChanged += (_, _) => RenderLog();
+        var copy = Theme.Button("复制", width: 64); copy.Height = 30;
+        var clear = Theme.Button("清空", width: 64); clear.Height = 30;
+        var folder = Theme.Button("文件夹", width: 72); folder.Height = 30;
+        copy.Click += (_, _) => { if (_log.TextLength > 0) Clipboard.SetText(_log.Text); };
+        clear.Click += (_, _) => { _history.Clear(); _log.Clear(); };
+        folder.Click += (_, _) => OpenFolder(_core.P.LogDir);
+        head.Controls.AddRange([title, spacer, hide, _filter, copy, clear, folder]);
+        head.SetFlowBreak(hide, true);
+        var box = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8), BackColor = Color.FromArgb(0xFC, 0xFB, 0xFE) };
+        box.Controls.Add(_log);
+        _logDrawer.Controls.Add(box);
+        _logDrawer.Controls.Add(head);
+
+        _backdrop.Controls.Add(_logDrawer);
+        _backdrop.Controls.Add(_logTab);
+        _backdrop.Resize += (_, _) => PlaceLog();
+        PlaceLog();
+
+        // 自动收起：鼠标离开抽屉和小签超过 1.5 秒就收
+        _autoHide.Tick += (_, _) =>
+        {
+            if (!_logOpen) return;
+            var pt = _backdrop.PointToClient(Cursor.Position);
+            bool inside = _logDrawer.Bounds.Contains(pt) || _logTab.Bounds.Contains(pt) || _filter.DroppedDown;
+            if (inside) { _outsideSince = DateTime.MaxValue; return; }
+            if (_outsideSince == DateTime.MaxValue) _outsideSince = DateTime.Now;
+            else if (DateTime.Now - _outsideSince > TimeSpan.FromSeconds(1.5)) ToggleLog(false);
+        };
+        _autoHide.Start();
+    }
+
+    void PlaceLog()
+    {
+        int margin = LogicalToDeviceUnits(12), tabW = LogicalToDeviceUnits(42), tabH = LogicalToDeviceUnits(118);
+        int statusH = LogicalToDeviceUnits(32), drawerW = LogicalToDeviceUnits(430);
+        _logTab.Bounds = new Rectangle(_backdrop.Width - tabW - LogicalToDeviceUnits(6), LogicalToDeviceUnits(70), tabW, tabH);
+        _logDrawer.Bounds = new Rectangle(_logTab.Left - drawerW - LogicalToDeviceUnits(8), margin, drawerW, _backdrop.Height - statusH - 2 * margin);
+        _logTab.BringToFront(); _logDrawer.BringToFront();
+    }
+
+    void ToggleLog(bool open)
+    {
+        if (_logOpen == open) return;
+        _logOpen = open;
+        _outsideSince = DateTime.MaxValue;
+        _logDrawer.Visible = open;
+        if (open)
+        {
+            PlaceLog();
+            _unseen = 0; _unseenBad = 0;
+            _log.SelectionStart = _log.TextLength; _log.ScrollToCaret();
+        }
+        _logTab.Invalidate();
+    }
+    // ───────────────────────── 首页 ─────────────────────────
     Control BuildHome()
     {
-        var page = new Panel { BackColor = Theme.Bg };
-
-        var status = new Card { Dock = DockStyle.Top, Height = 214 };
+        var page = new Clear();
+        var status = new Card { Dock = DockStyle.Top, Height = 250 };
+        // 卡片高度跟着内容走（按钮换行时也不截字）
+        status.Layout += (_, _) => { if (status.Controls.Count > 0) { int h = status.Controls[0].Bottom + status.Padding.Bottom; if (status.Height != h) status.Height = h; } };
         var inner = Flow(FlowDirection.TopDown);
         inner.Controls.Add(_serverState);
         inner.Controls.Add(_serverDetail);
         var buttons = Flow();
-        buttons.Margin = new Padding(0, 12, 0, 0);
-        foreach (var b in new[] { _start, _stop, _game, _stopGame, _gm }) buttons.Controls.Add(b);
+        buttons.Margin = new Padding(0, 14, 0, 0);
+        foreach (var b in new[] { _start, _stop, _restart, _game, _stopGame, _gm }) buttons.Controls.Add(b);
         inner.Controls.Add(buttons);
         inner.Controls.Add(_autoGame);
+        _lastMessage.Margin = new Padding(0, 14, 0, 0);
+        inner.Controls.Add(_lastMessage);
         status.Controls.Add(inner);
 
         _start.Click += async (_, _) => await Do(() => _core.StartServer());
         _stop.Click += async (_, _) => await Do(_core.StopServer);
+        _restart.Click += async (_, _) => await Do(_core.RestartServer);
         _game.Click += async (_, _) => await Do(_core.LaunchGame);
         _stopGame.Click += async (_, _) => await Do(() => Task.FromResult(_core.StopGame()));
         _gm.Click += async (_, _) => await Do(async () => { await _core.OpenGm(); return true; });
         _autoGame.Checked = _core.S.AutoLaunchGame;
         _autoGame.CheckedChanged += (_, _) => { _core.S.AutoLaunchGame = _autoGame.Checked; _core.S.Save(); };
 
-        var logCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(14) };
-        logCard.Controls.Add(_miniLog);
-        var gap = new Panel { Dock = DockStyle.Top, Height = 14, BackColor = Theme.Bg };
-
-        page.Controls.Add(logCard);
-        page.Controls.Add(gap);
         page.Controls.Add(status);
         return page;
     }
 
+    // ───────────────────────── 账号 ─────────────────────────
     Control BuildAccounts()
     {
-        var page = new Panel { BackColor = Theme.Bg, Tag = "accounts" };
-        var form = new Card { Dock = DockStyle.Top, Height = 170 };
-        var inner = Flow(FlowDirection.TopDown);
-        inner.Controls.Add(Theme.Label("本机单机进游戏用的是 local 账号，不用注册。这里注册的账号留给以后的公网模式登录用；服务端没开也能注册。", 9.5f, Theme.Sub));
-        var row = Flow();
-        row.Margin = new Padding(0, 8, 0, 0);
-        row.Controls.Add(Theme.Label("账号", 10f, Theme.Sub).Also(l => l.Margin = new Padding(0, 6, 8, 0)));
-        row.Controls.Add(_account);
-        row.Controls.Add(Theme.Label("密码", 10f, Theme.Sub).Also(l => l.Margin = new Padding(6, 6, 8, 0)));
-        row.Controls.Add(_password);
-        inner.Controls.Add(row);
-        var buttons = Flow();
-        var reg = Theme.Button("注册", accent: true, width: 110);
-        var pwd = Theme.Button("改密码", width: 110);
-        var del = Theme.Button("删除账号", width: 110);
-        buttons.Controls.AddRange([reg, pwd, del]);
-        inner.Controls.Add(buttons);
-        form.Controls.Add(inner);
+        var page = new Clear { Tag = "accounts" };
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = Color.Transparent };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        reg.Click += (_, _) => AccountAction(() => _core.Accounts.Register(_account.Text.Trim(), _password.Text), "注册成功");
-        pwd.Click += (_, _) => AccountAction(() => _core.Accounts.SetPassword(_account.Text.Trim(), _password.Text), "密码已修改");
+        // 左：账号列表 + 注册 + 设为默认
+        var left = new Card { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 8, 0) };
+        _accounts.Columns.Add("账号", 150);
+        _accounts.Columns.Add("角色", 60);
+        _accounts.Columns.Add("", 80);
+        _accounts.SelectedIndexChanged += (_, _) => ShowCharacters();
+        var listWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 6, 0, 6), BackColor = Color.White };
+        listWrap.Controls.Add(_accounts);
+        var actions = Flow(); actions.Dock = DockStyle.Bottom; actions.Margin = new Padding(0); actions.Padding = new Padding(0, 10, 0, 0);
+        var setDefault = Theme.Button("设为默认", accent: true, width: 96);
+        var pwd = Theme.Button("改密码", width: 78);
+        var del = Theme.Button("删除", width: 62);
+        foreach (var b in new[] { setDefault, pwd, del }) b.Margin = new Padding(0, 0, 8, 0);
+        actions.Controls.AddRange([setDefault, pwd, del]);
+        // 注册：两行，“账号 [____]” / “密码 [____] [注册]”，窄窗口也不换行
+        var reg = new TableLayoutPanel { Dock = DockStyle.Top, Height = 84, ColumnCount = 3, RowCount = 2, BackColor = Color.Transparent, Padding = new Padding(0, 6, 0, 4) };
+        reg.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        reg.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        reg.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var regBtn = Theme.Button("注册", width: 72); regBtn.Height = 30; regBtn.Margin = new Padding(8, 0, 0, 0);
+        _newAccount.Dock = DockStyle.Fill; _newPassword.Dock = DockStyle.Fill;
+        _newAccount.Margin = _newPassword.Margin = new Padding(0, 0, 0, 6);
+        reg.Controls.Add(Theme.Label("账号", 10f, Theme.Sub).Also(l => l.Margin = new Padding(0, 4, 8, 0)), 0, 0);
+        reg.Controls.Add(_newAccount, 1, 0);
+        reg.Controls.Add(Theme.Label("密码", 10f, Theme.Sub).Also(l => l.Margin = new Padding(0, 4, 8, 0)), 0, 1);
+        reg.Controls.Add(_newPassword, 1, 1);
+        reg.Controls.Add(regBtn, 2, 1);
+        var tip = Theme.Label("“默认”账号就是点“进入游戏”时登录的账号；所有账号都能在网页 GM 里管理。", 9f, Theme.Sub);
+        tip.AutoSize = false; tip.Height = 40;
+        var leftTitle = Theme.Label("本服账号", 11.5f, bold: true); leftTitle.Dock = DockStyle.Top;
+        tip.Dock = DockStyle.Top;
+        left.Controls.Add(listWrap);
+        left.Controls.Add(actions);
+        left.Controls.Add(reg);
+        left.Controls.Add(tip);
+        left.Controls.Add(leftTitle);
+
+        regBtn.Click += (_, _) =>
+        {
+            string name = _newAccount.Text.Trim();
+            if (_core.Accounts.Register(name, _newPassword.Text) is { } error) { Info(error); return; }
+            Log($"已注册账号 {name}。", LogKind.Ok);
+            _newAccount.Clear(); _newPassword.Clear();
+            ReloadAccounts(name);
+        };
+        setDefault.Click += (_, _) => SetDefaultAccount();
+        pwd.Click += (_, _) =>
+        {
+            if (SelectedAccount() is not { } name) { Info("先在列表里点一个账号。"); return; }
+            if (name == AccountStore.LocalAccount) { Info("local 是本机单机账号，没有密码。"); return; }
+            if (Ask($"给 {name} 设新密码", password: true) is not { } pass) return;
+            if (_core.Accounts.SetPassword(name, pass) is { } error) { Info(error); return; }
+            if (_core.S.DefaultAccount == name) { _core.S.DefaultPassword = pass; _core.S.Save(); }
+            Log($"{name} 的密码已修改。", LogKind.Ok);
+        };
         del.Click += (_, _) =>
         {
-            string name = _account.Text.Trim();
-            if (name.Length == 0) { Info("先在账号框里填要删除的账号（或在列表里点一下）。"); return; }
-            if (!Confirm($"删除账号 {name}？\n只删账号，不删角色存档。")) return;
-            AccountAction(() => _core.Accounts.Delete(name) ? null : "账号不存在", "已删除");
+            if (SelectedAccount() is not { } name) { Info("先在列表里点一个账号。"); return; }
+            if (name == AccountStore.LocalAccount) { Info("local 是本机单机账号，不能删除。"); return; }
+            if (!Confirm($"删除账号 {name}？\n只删登录账号，角色存档保留。")) return;
+            _core.Accounts.Delete(name);
+            if (_core.S.DefaultAccount == name) { _core.S.DefaultAccount = AccountStore.LocalAccount; _core.S.DefaultPassword = ""; _core.S.Save(); }
+            Log($"已删除账号 {name}。", LogKind.Ok);
+            ReloadAccounts();
         };
 
-        _accounts.Columns.Add("账号", 200);
-        _accounts.Columns.Add("注册时间", 200);
-        _accounts.Columns.Add("最后登录", 200);
-        _accounts.DrawColumnHeader += (_, e) =>
-        {
-            using var bg = new SolidBrush(Theme.Side);
-            e.Graphics.FillRectangle(bg, e.Bounds);
-            TextRenderer.DrawText(e.Graphics, e.Header?.Text, _accounts.Font, Rectangle.Inflate(e.Bounds, -8, 0), Theme.Sub, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
-        };
-        _accounts.DrawItem += (_, e) => e.DrawDefault = true;
-        _accounts.DrawSubItem += (_, e) => e.DrawDefault = true;
-        _accounts.SelectedIndexChanged += (_, _) => { if (_accounts.SelectedItems.Count == 1) _account.Text = _accounts.SelectedItems[0].Text; };
+        // 右：选中账号的全部角色
+        var right = new Card { Dock = DockStyle.Fill, Margin = new Padding(8, 0, 0, 0) };
+        _characters.Columns.Add("角色名", 170);
+        _characters.Columns.Add("职业", 130);
+        _characters.Columns.Add("等级", 60);
+        _characters.Columns.Add("创建时间", 140);
+        var charWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 6, 0, 0), BackColor = Color.White };
+        charWrap.Controls.Add(_characters);
+        _charTitle.Dock = DockStyle.Top;
+        right.Controls.Add(charWrap);
+        right.Controls.Add(_charTitle);
 
-        var list = new Card { Dock = DockStyle.Fill, Padding = new Padding(2) };
-        list.Controls.Add(_accounts);
-        page.Controls.Add(list);
-        page.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 14, BackColor = Theme.Bg });
-        page.Controls.Add(form);
+        grid.Controls.Add(left, 0, 0);
+        grid.Controls.Add(right, 1, 0);
+        page.Controls.Add(grid);
         return page;
     }
 
-    void AccountAction(Func<string?> action, string done)
+    string? SelectedAccount() => _accounts.SelectedItems.Count == 1 ? _accounts.SelectedItems[0].Text : null;
+
+    void SetDefaultAccount()
     {
-        try
+        if (SelectedAccount() is not { } name) { Info("先在列表里点一个账号。"); return; }
+        string password = "";
+        if (name != AccountStore.LocalAccount)
         {
-            if (action() is { } error) { Info(error); return; }
-            Log($"{done}：{_account.Text.Trim()}", LogKind.Ok);
-            _password.Clear();
-            ReloadAccounts();
+            if (Ask($"输入 {name} 的密码（进游戏时自动登录用，只存在本机）", password: true) is not { } pass) return;
+            if (!_core.Accounts.Verify(name, pass)) { Info("密码不对。"); return; }
+            password = pass;
         }
-        catch (Exception e) { Log("账号库操作失败：" + e.Message, LogKind.Error); }
+        _core.S.DefaultAccount = name; _core.S.DefaultPassword = password; _core.S.Save();
+        Log($"默认账号改为 {name}。" + (_core.ServerProcess() != null ? "下次进游戏时会按需要重启服务端。" : ""), LogKind.Ok);
+        ReloadAccounts(name);
     }
 
-    void ReloadAccounts()
+    List<CharacterStore.Character> _allCharacters = [];
+
+    void ReloadAccounts(string? select = null)
     {
         try
         {
+            select ??= SelectedAccount() ?? _core.S.DefaultAccount;
+            _allCharacters = new CharacterStore(_core.P.CharactersDb).List();
+            var names = new List<string> { AccountStore.LocalAccount };
+            names.AddRange(_core.Accounts.List().Select(r => r.Account));
+            names.AddRange(_allCharacters.Select(c => c.Account).Where(a => !names.Contains(a)).Distinct());
             _accounts.BeginUpdate();
             _accounts.Items.Clear();
-            foreach (var r in _core.Accounts.List())
-                _accounts.Items.Add(new ListViewItem([r.Account, r.Created.ToLocalTime().ToString("yyyy-MM-dd HH:mm"), r.LastLogin?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "从未"]));
+            foreach (var n in names)
+            {
+                var item = new ListViewItem([n, _allCharacters.Count(c => c.Account == n).ToString(), n == _core.S.DefaultAccount ? "★ 默认" : ""]);
+                if (n == _core.S.DefaultAccount) { item.ForeColor = Theme.Accent; item.Font = new Font(_accounts.Font, FontStyle.Bold); }
+                _accounts.Items.Add(item);
+                if (n == select) item.Selected = true;
+            }
         }
-        catch (Exception e) { Log("读取账号库失败：" + e.Message, LogKind.Error); }
+        catch (Exception e) { Log("读取账号失败：" + e.Message, LogKind.Error); }
         finally { _accounts.EndUpdate(); }
+        ShowCharacters();
     }
 
-    Control BuildLog()
+    void ShowCharacters()
     {
-        var page = new Panel { BackColor = Theme.Bg };
-        var bar = Flow();
-        _filter.Items.AddRange(["全部日志", "只看警告和错误"]);
-        _filter.SelectedIndex = 0;
-        _filter.SelectedIndexChanged += (_, _) => RenderLog();
-        var copy = Theme.Button("复制", width: 90);
-        var clear = Theme.Button("清空", width: 90);
-        var folder = Theme.Button("打开日志文件夹");
-        copy.Click += (_, _) => { if (_log.TextLength > 0) Clipboard.SetText(_log.Text); };
-        clear.Click += (_, _) => { _history.Clear(); _log.Clear(); _miniLog.Clear(); };
-        folder.Click += (_, _) => OpenFolder(_core.P.LogDir);
-        bar.Controls.AddRange([_filter, copy, clear, folder]);
-        var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(14) };
-        card.Controls.Add(_log);
-        page.Controls.Add(card);
-        page.Controls.Add(bar);
-        return page;
+        var name = SelectedAccount();
+        _charTitle.Text = name == null ? "角色" : $"{name} 的角色";
+        _characters.BeginUpdate();
+        _characters.Items.Clear();
+        if (name != null)
+            foreach (var c in _allCharacters.Where(c => c.Account == name))
+                _characters.Items.Add(new ListViewItem([c.Name, CharacterStore.JobName(c.Job), "Lv." + c.Level, c.Created.ToLocalTime().ToString("yyyy-MM-dd")]));
+        if (name != null && _characters.Items.Count == 0)
+            _characters.Items.Add(new ListViewItem(["（还没有角色，进游戏创建）", "", "", ""]) { ForeColor = Theme.Dim });
+        _characters.EndUpdate();
     }
 
+    // ───────────────────────── 工具 / 公网 / 设置 ─────────────────────────
     static Control Placeholder(string title, params string[] items)
     {
-        var page = new Panel { BackColor = Theme.Bg };
+        var page = new Clear();
         var card = new Card { Dock = DockStyle.Top, Height = 80 + items.Length * 52 };
         var inner = Flow(FlowDirection.TopDown);
         inner.Controls.Add(Theme.Label(title, 10f, Theme.Sub));
@@ -307,11 +486,11 @@ internal sealed class MainForm : Form, IPrompt
 
     Control BuildSettings()
     {
-        var page = new Panel { BackColor = Theme.Bg };
+        var page = new Clear();
 
         var client = new Card { Dock = DockStyle.Top, Height = 168 };
         var c = Flow(FlowDirection.TopDown);
-        c.Controls.Add(Theme.Label("游戏客户端文件夹", 11f, bold: true));
+        c.Controls.Add(Theme.Label("游戏客户端文件夹", 11.5f, bold: true));
         c.Controls.Add(_clientFolder);
         c.Controls.Add(_clientFound);
         var pick = Theme.Button("选择文件夹…", accent: true);
@@ -327,22 +506,48 @@ internal sealed class MainForm : Form, IPrompt
         c.Controls.Add(pick);
         client.Controls.Add(c);
 
-        var dirs = new Card { Dock = DockStyle.Top, Height = 150 };
+        var look = new Card { Dock = DockStyle.Top, Height = 140 };
+        var l = Flow(FlowDirection.TopDown);
+        l.Controls.Add(Theme.Label("壁纸", 11.5f, bold: true));
+        l.Controls.Add(Theme.Label("默认是控制台自带的原创壁纸，也可以换成你自己的图片（只保存在本机）。", 9.5f, Theme.Sub));
+        var row1 = Flow(); row1.Margin = new Padding(0, 6, 0, 0);
+        var change = Theme.Button("更换壁纸…");
+        var reset = Theme.Button("恢复默认");
+        change.Click += (_, _) =>
+        {
+            using var dlg = new OpenFileDialog { Title = "选择壁纸图片", Filter = "图片|*.jpg;*.jpeg;*.png;*.bmp" };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            try
+            {
+                using (var test = Image.FromFile(dlg.FileName)) { }
+                Directory.CreateDirectory(_core.P.ConsoleDir);
+                File.Copy(dlg.FileName, _core.P.CustomWallpaper, true);
+                LoadWallpaper();
+                Log("壁纸已更换。", LogKind.Ok);
+            }
+            catch (Exception e) { Info("这张图片用不了：" + e.Message); }
+        };
+        reset.Click += (_, _) => { try { File.Delete(_core.P.CustomWallpaper); } catch { } LoadWallpaper(); };
+        row1.Controls.AddRange([change, reset]);
+        l.Controls.Add(row1);
+        look.Controls.Add(l);
+
+        var dirs = new Card { Dock = DockStyle.Top, Height = 140 };
         var d = Flow(FlowDirection.TopDown);
-        d.Controls.Add(Theme.Label("目录", 11f, bold: true));
+        d.Controls.Add(Theme.Label("目录", 11.5f, bold: true));
         d.Controls.Add(Theme.Label("服务端就在控制台旁边的 Server 文件夹里，不需要设置。", 9.5f, Theme.Sub));
-        var row = Flow(); row.Margin = new Padding(0, 8, 0, 0);
+        var row = Flow(); row.Margin = new Padding(0, 6, 0, 0);
         var root = Theme.Button("成品目录"); root.Click += (_, _) => OpenFolder(_core.P.Root);
         var save = Theme.Button("存档目录"); save.Click += (_, _) => OpenFolder(Path.Combine(_core.P.RuntimeDir, "data"));
         var logs = Theme.Button("服务端日志"); logs.Click += (_, _) => OpenFolder(_core.P.LogDir);
-        var con = Theme.Button("控制台日志"); con.Click += (_, _) => OpenFolder(_core.P.ConsoleDir);
+        var con = Theme.Button("控制台目录"); con.Click += (_, _) => OpenFolder(_core.P.ConsoleDir);
         row.Controls.AddRange([root, save, logs, con]);
         d.Controls.Add(row);
         dirs.Controls.Add(d);
 
         UpdateClientLabels();
         page.Controls.Add(dirs);
-        page.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 14, BackColor = Theme.Bg });
+        page.Controls.Add(look);
         page.Controls.Add(client);
         return page;
     }
@@ -368,18 +573,22 @@ internal sealed class MainForm : Form, IPrompt
             var s = await Task.Run(_core.Snap);
             (string text, Color color) = s.Ready ? ("● 运行中", Theme.Green)
                 : s.ServerPid != null || s.Starting ? ("● 启动中…", Theme.Yellow)
-                : ("● 已停止", Theme.Dim);
+                : ("● 已停止", Theme.Sub);
             _serverState.Text = text; _serverState.ForeColor = color;
+            string mode = s.RunningAccountMode == true ? "账号登录方式" : s.RunningAccountMode == false ? "local 方式" : "";
             _serverDetail.Text = s.ServerPid is { } pid
-                ? $"PID {pid}　频道 {Core.ChannelPort}　游戏 {Core.GamePort}　GM {(s.GmUrl ?? "未就绪")}"
-                : "本机模式：服务端只在本机（127.0.0.1）可用";
-            _start.Enabled = s.ServerPid == null && !s.Starting;
-            _stop.Enabled = s.ServerPid != null;
+                ? $"PID {pid}　频道 {Core.ChannelPort}　游戏 {Core.GamePort}　{mode}　GM {(s.GmUrl ?? "未就绪")}"
+                : $"本机模式：服务端只在本机（127.0.0.1）可用　默认账号 {_core.S.DefaultAccount}";
+            bool busy = s.Starting;
+            _start.Enabled = s.ServerPid == null && !busy;
+            _stop.Enabled = s.ServerPid != null && !busy;
+            _restart.Enabled = s.ServerPid != null && !busy;
             _stopGame.Enabled = s.DnfCount > 0;
             _statusServer.Text = "服务端  " + text.TrimStart('●', ' ');
             _statusServer.ForeColor = color;
             _statusGame.Text = s.DnfCount > 0 ? $"游戏  运行中 ×{s.DnfCount}" : "游戏  未运行";
             _statusGame.ForeColor = s.DnfCount > 0 ? Theme.Green : Theme.Sub;
+            _statusAccount.Text = "默认账号  " + _core.S.DefaultAccount;
             UpdateClientLabels();
         }
         catch { }
@@ -397,8 +606,18 @@ internal sealed class MainForm : Form, IPrompt
         string line = $"[{DateTime.Now:HH:mm:ss}] {text}";
         _history.Add((line, kind));
         if (_history.Count > 5000) _history.RemoveRange(0, 1000);
-        if (Shows(kind)) Append(_log, line, kind, 5000);
-        if (kind != LogKind.Muted) Append(_miniLog, line, kind, 400);
+        if (Shows(kind)) Append(line, kind, 5000);
+        if (kind != LogKind.Muted && kind != LogKind.Server)
+        {
+            _lastMessage.Text = "最近：" + text;
+            _lastMessage.ForeColor = kind == LogKind.Info ? Theme.Sub : Theme.Of(kind);
+        }
+        if (!_logOpen && kind != LogKind.Muted)
+        {
+            _unseen++;
+            if (kind is LogKind.Error or LogKind.Warn) _unseenBad++;
+            _logTab.Invalidate();
+        }
     }
 
     bool Shows(LogKind kind) => _filter.SelectedIndex != 1 || kind is LogKind.Warn or LogKind.Error;
@@ -406,21 +625,21 @@ internal sealed class MainForm : Form, IPrompt
     void RenderLog()
     {
         _log.Clear();
-        foreach (var (line, kind) in _history) if (Shows(kind)) Append(_log, line, kind, int.MaxValue);
+        foreach (var (line, kind) in _history) if (Shows(kind)) Append(line, kind, int.MaxValue);
     }
 
-    static void Append(RichTextBox box, string line, LogKind kind, int maxLines)
+    void Append(string line, LogKind kind, int maxLines)
     {
-        if (box.Lines.Length > maxLines)
+        if (_log.Lines.Length > maxLines)
         {
-            box.Select(0, box.GetFirstCharIndexFromLine(maxLines / 5));
-            box.SelectedText = "";
+            _log.Select(0, _log.GetFirstCharIndexFromLine(maxLines / 5));
+            _log.SelectedText = "";
         }
-        box.SelectionStart = box.TextLength;
-        box.SelectionLength = 0;
-        box.SelectionColor = Theme.Of(kind);
-        box.AppendText(line + Environment.NewLine);
-        box.ScrollToCaret();
+        _log.SelectionStart = _log.TextLength;
+        _log.SelectionLength = 0;
+        _log.SelectionColor = Theme.Of(kind);
+        _log.AppendText(line + Environment.NewLine);
+        if (_logOpen) _log.ScrollToCaret();
     }
 
     // ───────────────────────── 交互 ─────────────────────────
@@ -429,12 +648,31 @@ internal sealed class MainForm : Form, IPrompt
         try { await action(); }
         catch (Exception e) { Log("出错了：" + e.Message, LogKind.Error); }
         await RefreshStatus();
+        if (_pages.Find(p => p.Page.Visible).Page?.Tag as string == "accounts") ReloadAccounts();
     }
 
     public bool Confirm(string text) =>
         MessageBox.Show(this, text, "DNF100 控制台", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
 
     void Info(string text) => MessageBox.Show(this, text, "DNF100 控制台", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+    /// <summary>简单的单行输入框。</summary>
+    string? Ask(string title, bool password = false)
+    {
+        using var dlg = new Form
+        {
+            Text = "DNF100 控制台", FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
+            MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false, BackColor = Color.White,
+            AutoScaleDimensions = new SizeF(96F, 96F), AutoScaleMode = AutoScaleMode.Dpi, ClientSize = new Size(400, 150),
+        };
+        var label = Theme.Label(title, 10f); label.Location = new Point(18, 16); label.MaximumSize = new Size(364, 0);
+        var box = Theme.TextBox(364, password); box.Location = new Point(18, 58);
+        var ok = Theme.Button("确定", accent: true, width: 90); ok.Location = new Point(196, 100); ok.DialogResult = DialogResult.OK;
+        var cancel = Theme.Button("取消", width: 90); cancel.Location = new Point(292, 100); cancel.DialogResult = DialogResult.Cancel;
+        dlg.Controls.AddRange([label, box, ok, cancel]);
+        dlg.AcceptButton = ok; dlg.CancelButton = cancel;
+        return dlg.ShowDialog(this) == DialogResult.OK && box.Text.Length > 0 ? box.Text : null;
+    }
 
     public string? PickFolder(string title)
     {

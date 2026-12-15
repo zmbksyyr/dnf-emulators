@@ -13,6 +13,9 @@
     <AssemblyName>DnfConsole</AssemblyName>
     <RootNamespace>DnfConsole</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <!-- 控件全在代码里创建，不走设计器序列化 -->
+    <NoWarn>$(NoWarn);WFO1000</NoWarn>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationDefaultFont>Microsoft YaHei UI, 9.75pt</ApplicationDefaultFont>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -33,5 +36,8 @@
   <ItemGroup>
     <!-- 精简启动器（TCLS / 回环频道 / native-notify）编进控制台，payload 内嵌。 -->
     <EmbeddedResource Include="MiniLauncher\native-notify-blocks.bin" LogicalName="MiniLauncher.NativeNotify.Blocks.bin" />
+    <!-- 原创壁纸和图标，由 Console\tools\Generate-Art.ps1 生成 -->
+    <EmbeddedResource Include="Assets\wallpaper.jpg" LogicalName="Assets.wallpaper.jpg" />
+    <EmbeddedResource Include="Assets\app-256.png" LogicalName="Assets.app-256.png" />
   </ItemGroup>
 </Project>

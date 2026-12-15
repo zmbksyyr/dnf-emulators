@@ -3,24 +3,29 @@ using System.Runtime.InteropServices;
 
 namespace DnfConsole;
 
-/// <summary>深色主题的颜色和几个自绘小控件。</summary>
+/// <summary>
+/// 玻璃风格：整个窗口铺壁纸（加一层白纱变淡），菜单、卡片、状态栏、日志都是“毛玻璃”——
+/// 画下面那块壁纸的模糊版，再盖一层半透明白，边上一圈亮线。
+/// </summary>
 internal static class Theme
 {
-    public static readonly Color Bg = Color.FromArgb(0x15, 0x17, 0x1C);
-    public static readonly Color Side = Color.FromArgb(0x1B, 0x1E, 0x24);
-    public static readonly Color Card = Color.FromArgb(0x22, 0x26, 0x2E);
-    public static readonly Color CardHover = Color.FromArgb(0x2B, 0x30, 0x3A);
-    public static readonly Color Border = Color.FromArgb(0x33, 0x39, 0x44);
-    public static readonly Color Text = Color.FromArgb(0xE6, 0xE8, 0xEB);
-    public static readonly Color Sub = Color.FromArgb(0x9A, 0xA0, 0xA8);
-    public static readonly Color Dim = Color.FromArgb(0x6B, 0x71, 0x7A);
-    public static readonly Color Accent = Color.FromArgb(0xF5, 0xB9, 0x21);
-    public static readonly Color AccentText = Color.FromArgb(0x1A, 0x1A, 0x1A);
-    public static readonly Color Green = Color.FromArgb(0x3D, 0xD6, 0x8C);
-    public static readonly Color Red = Color.FromArgb(0xF0, 0x61, 0x6D);
-    public static readonly Color Yellow = Color.FromArgb(0xF5, 0xC5, 0x42);
-    public static readonly Color Blue = Color.FromArgb(0x5A, 0xA9, 0xFF);
+    public static readonly Color Text = Color.FromArgb(0x2B, 0x22, 0x38);
+    public static readonly Color Sub = Color.FromArgb(0x6E, 0x65, 0x80);
+    public static readonly Color Dim = Color.FromArgb(0x9C, 0x93, 0xAA);
+    public static readonly Color OnWall = Color.White;
+    public static readonly Color Accent = Color.FromArgb(0xD7, 0x33, 0x5A);
+    public static readonly Color AccentHover = Color.FromArgb(0xE4, 0x4D, 0x72);
+    public static readonly Color AccentDown = Color.FromArgb(0xB8, 0x25, 0x4A);
+    public static readonly Color Field = Color.White;
+    public static readonly Color Line = Color.FromArgb(0xE2, 0xDA, 0xEC);
+    public static readonly Color Hover = Color.FromArgb(0xF4, 0xEF, 0xFA);
+    public static readonly Color Green = Color.FromArgb(0x1E, 0x8A, 0x54);
+    public static readonly Color Yellow = Color.FromArgb(0xB7, 0x79, 0x1F);
+    public static readonly Color Red = Color.FromArgb(0xD7, 0x33, 0x5A);
+    public static readonly Color Blue = Color.FromArgb(0x3B, 0x63, 0xB8);
+    public static readonly Color Caption = Color.FromArgb(0x2A, 0x16, 0x40);
 
+    public const string FontName = "Microsoft YaHei UI";
     public static readonly string IconFont =
         FontFamily.Families.Any(f => f.Name == "Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
 
@@ -39,82 +44,185 @@ internal static class Theme
         var b = new Button
         {
             Text = text, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Height = 38, Margin = new Padding(0, 0, 10, 10),
-            BackColor = accent ? Accent : Card, ForeColor = accent ? AccentText : Text,
-            Font = new Font("Microsoft YaHei UI", 10f, accent ? FontStyle.Bold : FontStyle.Regular),
-            UseVisualStyleBackColor = false,
+            BackColor = accent ? Accent : Color.White, ForeColor = accent ? Color.White : Text,
+            Font = new Font(FontName, 10f, accent ? FontStyle.Bold : FontStyle.Regular), UseVisualStyleBackColor = false,
         };
-        if (width > 0) b.Width = width; else { b.AutoSize = true; b.Padding = new Padding(14, 0, 14, 0); b.MinimumSize = new Size(110, 38); }
-        b.FlatAppearance.BorderColor = accent ? Accent : Border;
-        b.FlatAppearance.MouseOverBackColor = accent ? Color.FromArgb(0xFF, 0xC8, 0x3D) : CardHover;
-        b.FlatAppearance.MouseDownBackColor = accent ? Color.FromArgb(0xD9, 0xA2, 0x1A) : Border;
-        if (accent)
-            // 自定义背景色的按钮禁用后仍是黄色，看起来像能点；禁用时换成普通卡片色。
-            b.EnabledChanged += (_, _) =>
-            {
-                b.BackColor = b.Enabled ? Accent : Card;
-                b.FlatAppearance.BorderColor = b.Enabled ? Accent : Border;
-            };
+        if (width > 0) b.Width = width; else { b.AutoSize = true; b.Padding = new Padding(14, 0, 14, 0); b.MinimumSize = new Size(108, 38); }
+        b.FlatAppearance.BorderColor = accent ? Accent : Line;
+        b.FlatAppearance.MouseOverBackColor = accent ? AccentHover : Hover;
+        b.FlatAppearance.MouseDownBackColor = accent ? AccentDown : Line;
+        // 自定义背景色的按钮禁用后颜色不变，看起来像能点；禁用时换成灰色。
+        b.EnabledChanged += (_, _) =>
+        {
+            b.BackColor = !b.Enabled ? Color.FromArgb(0xEE, 0xEA, 0xF2) : accent ? Accent : Color.White;
+            b.FlatAppearance.BorderColor = !b.Enabled ? Line : accent ? Accent : Line;
+        };
         return b;
     }
 
     public static Label Label(string text, float size = 10f, Color? color = null, bool bold = false) => new()
     {
         Text = text, AutoSize = true, ForeColor = color ?? Text, BackColor = Color.Transparent,
-        Font = new Font("Microsoft YaHei UI", size, bold ? FontStyle.Bold : FontStyle.Regular), Margin = new Padding(0, 0, 0, 6),
+        Font = new Font(FontName, size, bold ? FontStyle.Bold : FontStyle.Regular), Margin = new Padding(0, 0, 0, 6),
     };
 
     public static TextBox TextBox(int width, bool password = false) => new()
     {
-        Width = width, BackColor = Card, ForeColor = Text, BorderStyle = BorderStyle.FixedSingle,
-        Font = new Font("Microsoft YaHei UI", 10.5f), UseSystemPasswordChar = password, Margin = new Padding(0, 0, 10, 10),
+        Width = width, BackColor = Field, ForeColor = Text, BorderStyle = BorderStyle.FixedSingle,
+        Font = new Font(FontName, 10.5f), UseSystemPasswordChar = password, Margin = new Padding(0, 0, 10, 10),
     };
 
-    public static RichTextBox LogBox() => new()
+    public static ListView List() => new()
     {
-        Dock = DockStyle.Fill, ReadOnly = true, BorderStyle = BorderStyle.None, BackColor = Card, ForeColor = Text,
-        Font = new Font("Consolas", 9.75f), DetectUrls = false, HideSelection = false, WordWrap = true,
+        Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, BorderStyle = BorderStyle.None,
+        BackColor = Color.White, ForeColor = Text, HeaderStyle = ColumnHeaderStyle.Nonclickable, HideSelection = false,
+        Font = new Font(FontName, 10f),
     };
 
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
-    /// <summary>Win10 1809+/Win11 的深色标题栏。</summary>
-    public static void DarkTitleBar(IntPtr handle)
+    /// <summary>Win11 标题栏染成深紫、白字（Win10 上没有效果）。</summary>
+    public static void TitleBar(IntPtr handle)
     {
-        int on = 1;
-        if (DwmSetWindowAttribute(handle, 20, ref on, 4) != 0) DwmSetWindowAttribute(handle, 19, ref on, 4);
-    }
-}
-
-/// <summary>圆角卡片。</summary>
-internal sealed class Card : Panel
-{
-    public Card()
-    {
-        BackColor = Theme.Card; Padding = new Padding(18); Margin = new Padding(0, 0, 0, 14);
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+        int caption = Caption.R | (Caption.G << 8) | (Caption.B << 16), text = 0xFFFFFF, dark = 1;
+        DwmSetWindowAttribute(handle, 20, ref dark, 4);
+        DwmSetWindowAttribute(handle, 35, ref caption, 4);
+        DwmSetWindowAttribute(handle, 36, ref text, 4);
     }
 
-    protected override void OnPaintBackground(PaintEventArgs e)
+    public static GraphicsPath Round(RectangleF r, float radius)
     {
-        e.Graphics.Clear(Parent?.BackColor ?? Theme.Bg);
-        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using var path = Round(new Rectangle(0, 0, Width - 1, Height - 1), 10);
-        using var fill = new SolidBrush(BackColor);
-        using var pen = new Pen(Theme.Border);
-        e.Graphics.FillPath(fill, path);
-        e.Graphics.DrawPath(pen, path);
-    }
-
-    static GraphicsPath Round(Rectangle r, int radius)
-    {
-        var p = new GraphicsPath(); int d = radius * 2;
+        var p = new GraphicsPath();
+        if (radius <= 0) { p.AddRectangle(r); return p; }
+        float d = radius * 2;
         p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
         p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
         p.CloseFigure(); return p;
     }
+
+    public static Image? Resource(string name)
+    {
+        using var s = typeof(Theme).Assembly.GetManifestResourceStream(name);
+        if (s == null) return null;
+        using var m = new MemoryStream(); s.CopyTo(m);
+        return Image.FromStream(new MemoryStream(m.ToArray()));
+    }
 }
 
-/// <summary>左侧菜单按钮：图标 + 文字，选中时左边一条强调色。</summary>
+/// <summary>透明容器：背景交给父控件画（这样壁纸、玻璃能透上来）。</summary>
+internal class Clear : Panel
+{
+    public Clear()
+    {
+        SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
+        BackColor = Color.Transparent;
+    }
+}
+
+/// <summary>窗口底板：按“铺满裁切”画壁纸并蒙一层白纱；同时备一份模糊版给玻璃用。</summary>
+internal sealed class Backdrop : Panel
+{
+    Image? _image;
+    Bitmap? _sharp, _blur;
+
+    public Backdrop()
+    {
+        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+        BackColor = Theme.Caption;
+    }
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Image? Image { get => _image; set { _image = value; Reset(); Invalidate(true); } }
+
+    void Reset() { _sharp?.Dispose(); _blur?.Dispose(); _sharp = _blur = null; }
+
+    protected override void OnResize(EventArgs e) { Reset(); base.OnResize(e); Invalidate(true); }
+
+    void Ensure()
+    {
+        if (_sharp != null || Width <= 0 || Height <= 0) return;
+        _sharp = new Bitmap(Width, Height);
+        using (var g = Graphics.FromImage(_sharp))
+        {
+            g.Clear(Theme.Caption);
+            if (_image != null)
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                float scale = Math.Max((float)Width / _image.Width, (float)Height / _image.Height);
+                float w = _image.Width * scale, h = _image.Height * scale;
+                g.DrawImage(_image, (Width - w) / 2, (Height - h) / 2, w, h);
+            }
+            using var veil = new SolidBrush(Color.FromArgb(56, 255, 255, 255)); // 半透明：壁纸淡一点
+            g.FillRectangle(veil, 0, 0, Width, Height);
+        }
+        // 模糊：缩小再放大两次
+        int sw = Math.Max(1, Width / 18), sh = Math.Max(1, Height / 18);
+        using var small = new Bitmap(sw, sh);
+        using (var g = Graphics.FromImage(small)) { g.InterpolationMode = InterpolationMode.HighQualityBilinear; g.DrawImage(_sharp, 0, 0, sw, sh); }
+        _blur = new Bitmap(Width, Height);
+        using (var g = Graphics.FromImage(_blur))
+        {
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.DrawImage(small, new Rectangle(0, 0, Width, Height));
+        }
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        Ensure();
+        if (_sharp != null) e.Graphics.DrawImageUnscaled(_sharp, 0, 0); else e.Graphics.Clear(Theme.Caption);
+    }
+
+    /// <summary>把模糊壁纸画到某个子控件的画布上（offset = 子控件在底板上的位置）。</summary>
+    public void DrawBlur(Graphics g, Point offset)
+    {
+        Ensure();
+        if (_blur != null) g.DrawImageUnscaled(_blur, -offset.X, -offset.Y);
+    }
+
+    public static Backdrop? Of(Control c)
+    {
+        for (var p = c.Parent; p != null; p = p.Parent) if (p is Backdrop b) return b;
+        return null;
+    }
+}
+
+/// <summary>毛玻璃面板。</summary>
+internal class Glass : Clear
+{
+    public float Radius { get; set; } = 16;
+    public int Tint { get; set; } = 168;
+    public bool Outline { get; set; } = true;
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        base.OnPaintBackground(e); // 圆角外面露出父控件
+        var bd = Backdrop.Of(this);
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float k = DeviceDpi / 96f;
+        using var path = Theme.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Radius * k);
+        var state = g.Save();
+        g.SetClip(path);
+        if (bd != null) bd.DrawBlur(g, bd.PointToClient(PointToScreen(Point.Empty)));
+        using (var tint = new SolidBrush(Color.FromArgb(Tint, 255, 255, 255))) g.FillPath(tint, path);
+        g.Restore(state);
+        if (Outline)
+        {
+            using var pen = new Pen(Color.FromArgb(170, 255, 255, 255), 1.2f);
+            g.DrawPath(pen, path);
+        }
+    }
+}
+
+/// <summary>卡片 = 圆角玻璃。</summary>
+internal sealed class Card : Glass
+{
+    public Card() { Padding = new Padding(20); Margin = new Padding(0, 0, 0, 14); }
+}
+
+/// <summary>左侧菜单按钮：透明底，选中时一块白色圆角玻璃 + 红字。</summary>
 internal sealed class NavButton : Control
 {
     public string Glyph { get; }
@@ -124,8 +232,9 @@ internal sealed class NavButton : Control
 
     public NavButton(string glyph, string text)
     {
-        Glyph = glyph; Text = text; Height = 72; Dock = DockStyle.Top; Cursor = Cursors.Hand;
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        Glyph = glyph; Text = text; Height = 70; Dock = DockStyle.Top; Cursor = Cursors.Hand;
+        SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        BackColor = Color.Transparent;
     }
 
     protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
@@ -134,12 +243,18 @@ internal sealed class NavButton : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(_selected ? Theme.Card : _hover ? Color.FromArgb(0x22, 0x25, 0x2C) : Theme.Side);
-        if (_selected) using (var bar = new SolidBrush(Theme.Accent)) g.FillRectangle(bar, 0, 10, 3 * DeviceDpi / 96, Height - 20);
-        var color = _selected ? Theme.Accent : _hover ? Theme.Text : Theme.Sub;
-        using var icon = new Font(Theme.IconFont, 17f);
-        using var label = new Font("Microsoft YaHei UI", 9f);
-        TextRenderer.DrawText(g, Glyph, icon, new Rectangle(0, 8, Width, Height / 2), color, TextFormatFlags.HorizontalCenter | TextFormatFlags.Bottom);
-        TextRenderer.DrawText(g, Text, label, new Rectangle(0, Height / 2 + 6, Width, Height / 2 - 6), color, TextFormatFlags.HorizontalCenter | TextFormatFlags.Top);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float k = DeviceDpi / 96f;
+        if (_selected || _hover)
+        {
+            using var path = Theme.Round(new RectangleF(10 * k, 4 * k, Width - 20 * k, Height - 8 * k), 12 * k);
+            using var bg = new SolidBrush(_selected ? Color.FromArgb(235, 255, 255, 255) : Color.FromArgb(110, 255, 255, 255));
+            g.FillPath(bg, path);
+        }
+        var color = _selected ? Theme.Accent : Theme.Text;
+        using var icon = new Font(Theme.IconFont, 16f);
+        using var label = new Font(Theme.FontName, 9f, _selected ? FontStyle.Bold : FontStyle.Regular);
+        TextRenderer.DrawText(g, Glyph, icon, new Rectangle(0, (int)(8 * k), Width, Height / 2), color, TextFormatFlags.HorizontalCenter | TextFormatFlags.Bottom);
+        TextRenderer.DrawText(g, Text, label, new Rectangle(0, Height / 2 + (int)(6 * k), Width, Height / 2), color, TextFormatFlags.HorizontalCenter | TextFormatFlags.Top);
     }
 }

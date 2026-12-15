@@ -96,6 +96,42 @@ if($LASTEXITCODE -ge 8){ Fail "复制 GM 到 dist 失败 (robocopy $LASTEXITCODE
 # 控制台 exe
 Copy-Item -LiteralPath (Join-Path $consoleStage 'DnfConsole.exe') -Destination (Join-Path $dist 'DNF控制台.exe') -Force
 
+# ── 7. 预热 PVF 缓存：服务端第一次启动要花约 2 分钟把 PVF 解析成缓存，放到编译时做，成品第一次打开就快 ──
+$srvRoot=Join-Path $dist 'Server'
+$cacheFile=Join-Path $srvRoot 'runtime\cache\pvf-prepared-v1.bin'
+$pvfNow=Join-Path $srvRoot 'Data\Pvf\Script.pvf'
+if((Test-Path -LiteralPath $pvfNow) -and (!(Test-Path -LiteralPath $cacheFile) -or (Get-Item -LiteralPath $cacheFile).LastWriteTimeUtc -lt (Get-Item -LiteralPath $pvfNow).LastWriteTimeUtc)){
+    Step '预热 PVF 缓存（只在第一次或 PVF 变化时做，约 2 分钟）'
+    $busyPorts=@(Get-NetTCPConnection -State Listen -LocalPort 7001,10019 -ErrorAction SilentlyContinue)
+    if($busyPorts.Count -gt 0){
+        Write-Host '  7001/10019 被占用（有别的服务端在跑），跳过预热；成品第一次启动会自己建缓存。' -ForegroundColor Yellow
+    }else{
+        $hostExe=Join-Path $srvRoot 'bin\Serve100.Host.exe'
+        $warmLog=Join-Path $Root 'Work\cache-warm.log'
+        New-Item -ItemType Directory -Force -Path (Split-Path $warmLog) | Out-Null
+        if(Test-Path -LiteralPath $warmLog){ Remove-Item -LiteralPath $warmLog -Force }
+        $psi=New-Object Diagnostics.ProcessStartInfo $hostExe,"--root `"$srvRoot`" --gm-web"
+        $psi.UseShellExecute=$false; $psi.CreateNoWindow=$true; $psi.WorkingDirectory=$srvRoot
+        $psi.RedirectStandardOutput=$true; $psi.RedirectStandardError=$true
+        foreach($kv in @{Server__RemoteAccess='false';Server__Address='127.0.0.1';Server__AdvertisedAddress='127.0.0.1';Server__HttpPort='0'}.GetEnumerator()){ $psi.EnvironmentVariables['SERVE100_NEXT_'+$kv.Key]=$kv.Value }
+        Remove-Item -LiteralPath (Join-Path $srvRoot 'runtime\gm-web.json') -ErrorAction SilentlyContinue
+        $proc=[Diagnostics.Process]::Start($psi)
+        $outTask=$proc.StandardOutput.ReadToEndAsync(); $errTask=$proc.StandardError.ReadToEndAsync()
+        $sw=[Diagnostics.Stopwatch]::StartNew(); $ready=$false
+        while($sw.Elapsed.TotalMinutes -lt 6 -and !$proc.HasExited){
+            Start-Sleep -Seconds 2
+            if(Test-Path -LiteralPath (Join-Path $srvRoot 'runtime\gm-web.json')){ $ready=$true; break }
+            Write-Host ("`r  已用 {0} 秒" -f [int]$sw.Elapsed.TotalSeconds) -NoNewline
+        }
+        Write-Host ''
+        & $hostExe --request-stop --root $srvRoot | Out-Null
+        if(!$proc.WaitForExit(60000)){ $proc.Kill() }
+        [IO.File]::WriteAllText($warmLog,$outTask.Result+$errTask.Result)
+        if($ready){ Write-Host ("  缓存已建好（{0} 秒）" -f [int]$sw.Elapsed.TotalSeconds) -ForegroundColor Green }
+        else{ Write-Host "  预热没完成（详见 $warmLog），成品第一次启动会自己建缓存。" -ForegroundColor Yellow }
+    }
+}
+
 [IO.File]::WriteAllText($counter,$version)
 Remove-Item -LiteralPath $stage -Recurse -Force
 Step "完成：$dist\DNF控制台.exe  v$version"
