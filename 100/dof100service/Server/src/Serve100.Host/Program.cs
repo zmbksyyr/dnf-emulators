@@ -274,7 +274,8 @@ public static class Program
             if(gmWeb && gameplay.LocalAccountEnabled)
                 builder.Services.AddSingleton<IHostedService>(sp=>new GmWebService(root,pvf,effective.ClientProfilePath,database,
                     sp.GetRequiredService<LocalGmOperatorService>(),sp.GetRequiredService<LocalPvfItemTemplates>(),
-                    sp.GetRequiredService<ILocalQuestCatalog>(),sp.GetRequiredService<ILogger<GmWebService>>()));
+                    sp.GetRequiredService<ILocalQuestCatalog>(),sp.GetRequiredService<ILocalCommerceCatalog>(),
+                    sp.GetRequiredService<ILogger<GmWebService>>()));
             var host=builder.Build();Exception? primaryFailure=null;
             try
             {
