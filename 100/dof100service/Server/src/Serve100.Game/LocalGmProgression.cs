@@ -4,8 +4,11 @@ namespace Serve100.Game;
 
 public sealed record LocalGmLevelGrantCommand(string Account,ushort Character,byte Level,Guid OperationId,string Reason) : SessionCommand;
 public sealed record LocalGmExperienceGrantCommand(string Account,ushort Character,ulong Experience,Guid OperationId,string Reason) : SessionCommand;
+public sealed record LocalGmSetSpCommand(string Account,ushort Character,ushort Sp,Guid OperationId,string Reason) : SessionCommand;
 public sealed record LocalGmProgressionAuditInput(string Source,string Version,string Kind,string Account,ushort Character,
     Guid OperationId,byte Level,ulong Experience,string Reason);
+public sealed record LocalGmSpAuditInput(string Source,string Version,string Account,ushort Character,Guid OperationId,
+    ushort Sp,string Reason);
 public sealed record LocalGmProgressionAuditResult(byte Level,ulong Experience,ushort Sp,ushort Tp);
 
 /// <summary>Operator-only progression changes use the selected town owner and the shared gameplay write path.</summary>
@@ -18,11 +21,17 @@ internal static class LocalGmProgressionExecution
     {
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
-        LocalGmOperation operation=command is LocalGmLevelGrantCommand?LocalGmOperation.Level:LocalGmOperation.Experience;
+        LocalGmOperation operation=command switch
+        {
+            LocalGmLevelGrantCommand=>LocalGmOperation.Level,
+            LocalGmSetSpCommand=>LocalGmOperation.Sp,
+            _=>LocalGmOperation.Experience
+        };
         CommandEffect Result(LocalGmStatus status,string? reason=null)=>new("LocalGm",
             new LocalGmOutcome(status,account,assets,operation,Reason:reason));
 
         string accountName;ushort characterId;Guid operationId;string reason;byte? targetLevel=null;ulong? targetExperience=null;
+        ushort? targetSp=null;
         if(command is LocalGmLevelGrantCommand levelCommand)
         {
             accountName=levelCommand.Account;characterId=levelCommand.Character;operationId=levelCommand.OperationId;
@@ -32,6 +41,11 @@ internal static class LocalGmProgressionExecution
         {
             accountName=experienceCommand.Account;characterId=experienceCommand.Character;operationId=experienceCommand.OperationId;
             reason=experienceCommand.Reason;targetExperience=experienceCommand.Experience;
+        }
+        else if(command is LocalGmSetSpCommand spCommand)
+        {
+            accountName=spCommand.Account;characterId=spCommand.Character;operationId=spCommand.OperationId;
+            reason=spCommand.Reason;targetSp=spCommand.Sp;
         }
         else throw new InvalidDataException("Unexpected GM progression command");
 
@@ -60,10 +74,12 @@ internal static class LocalGmProgressionExecution
             assets=await store.ReadAssetsAsync(account,token);
             token.ThrowIfCancellationRequested();
             LocalAssetsRules.Validate(assets,account);
-            string kind=targetLevel is null?"experience":"level";
-            string key=$"gm-progression:{operationId:N}";
-            string input=JsonSerializer.Serialize(new LocalGmProgressionAuditInput(Source,Version,kind,accountName,characterId,
-                operationId,targetLevel??0,targetExperience??0,reason));
+            bool spChange=targetSp is not null;
+            string key=spChange?$"gm-sp:{operationId:N}":$"gm-progression:{operationId:N}";
+            string input=spChange
+                ?JsonSerializer.Serialize(new LocalGmSpAuditInput(Source,Version,accountName,characterId,operationId,targetSp!.Value,reason))
+                :JsonSerializer.Serialize(new LocalGmProgressionAuditInput(Source,Version,targetLevel is null?"experience":"level",
+                    accountName,characterId,operationId,targetLevel??0,targetExperience??0,reason));
             if(assets.Receipts.TryGetValue(key,out var prior))
             {
                 if(prior.Key!=key||prior.Input!=input||prior.Revision<=0||prior.Revision>assets.Revision)
@@ -71,37 +87,50 @@ internal static class LocalGmProgressionExecution
                 return new("LocalGm",new LocalGmOutcome(LocalGmStatus.Replay,account,assets,operation));
             }
             var state=character.Gameplay.Progression;
-            ulong delta;
-            if(targetLevel is {} levelTarget)
+            LocalCharacter nextCharacter;
+            string result;
+            if(targetSp is {} spTarget)
             {
-                if(levelTarget==character.Level)return Result(LocalGmStatus.Unchanged);
-                long required=levelTarget==1?0:progression.ThresholdForNext(checked((byte)(levelTarget-1)));
-                if(required<0||(ulong)required<=state.Experience)
-                    throw new InvalidDataException("Saved experience does not match the requested level boundary");
-                delta=checked((ulong)required-state.Experience);
+                if(spTarget==state.Sp)return Result(LocalGmStatus.Unchanged);
+                LocalSkillsRules.Validate(character.Gameplay.Skills);
+                LocalSkillBuilds.Validate(character.Gameplay);
+                nextCharacter=character with {Gameplay=character.Gameplay with {Progression=state with {Sp=spTarget}}};
+                result=JsonSerializer.Serialize(new LocalGmProgressionAuditResult(character.Level,state.Experience,spTarget,state.Tp));
             }
             else
             {
-                ulong experienceTarget=targetExperience??throw new InvalidDataException("GM experience target is absent");
-                if(experienceTarget==state.Experience)return Result(LocalGmStatus.Unchanged);
-                delta=experienceTarget-state.Experience;
+                ulong delta;
+                if(targetLevel is {} levelTarget)
+                {
+                    if(levelTarget==character.Level)return Result(LocalGmStatus.Unchanged);
+                    long required=levelTarget==1?0:progression.ThresholdForNext(checked((byte)(levelTarget-1)));
+                    if(required<0||(ulong)required<=state.Experience)
+                        throw new InvalidDataException("Saved experience does not match the requested level boundary");
+                    delta=checked((ulong)required-state.Experience);
+                }
+                else
+                {
+                    ulong experienceTarget=targetExperience??throw new InvalidDataException("GM experience target is absent");
+                    if(experienceTarget==state.Experience)return Result(LocalGmStatus.Unchanged);
+                    delta=experienceTarget-state.Experience;
+                }
+                byte level=character.Level;
+                var stats=character.Stats;
+                LocalSkillsRules.Validate(character.Gameplay.Skills);
+                LocalSkillBuilds.Validate(character.Gameplay);
+                do
+                {
+                    uint chunk=(uint)Math.Min(delta,(ulong)uint.MaxValue);
+                    var change=LocalProgressionRules.AddExperience(character.Job,level,stats,state,chunk,progression);
+                    level=change.Level;stats=change.Stats;state=change.Progression;delta-=chunk;
+                }
+                while(delta!=0);
+                var profile=LocalSkillBuilds.ApplyProgression(character.Gameplay,state);
+                if(level!=character.Level)
+                    profile=LocalSkillsRules.Advance(character.Job,level,profile,state.GrowType,skills);
+                nextCharacter=character with {Level=level,Stats=stats,Gameplay=profile};
+                result=JsonSerializer.Serialize(new LocalGmProgressionAuditResult(level,state.Experience,state.Sp,state.Tp));
             }
-            byte level=character.Level;
-            var stats=character.Stats;
-            LocalSkillsRules.Validate(character.Gameplay.Skills);
-            LocalSkillBuilds.Validate(character.Gameplay);
-            do
-            {
-                uint chunk=(uint)Math.Min(delta,(ulong)uint.MaxValue);
-                var change=LocalProgressionRules.AddExperience(character.Job,level,stats,state,chunk,progression);
-                level=change.Level;stats=change.Stats;state=change.Progression;delta-=chunk;
-            }
-            while(delta!=0);
-            var profile=LocalSkillBuilds.ApplyProgression(character.Gameplay,state);
-            if(level!=character.Level)
-                profile=LocalSkillsRules.Advance(character.Job,level,profile,state.GrowType,skills);
-            var nextCharacter=character with {Level=level,Stats=stats,Gameplay=profile};
-            string result=JsonSerializer.Serialize(new LocalGmProgressionAuditResult(level,state.Experience,state.Sp,state.Tp));
             var planned=LocalAssetMutations.PlanChange(account,assets,[],[],new(),new(key,input,result),nextCharacter);
             var write=await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,planned,token);
             try

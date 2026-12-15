@@ -7,6 +7,7 @@ internal static class LocalGmProgressionTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("GM progression level and experience grants advance stats skills points and replay exactly",GrantAndReplay);
+        yield return("GM progression SP set replaces remaining points and replays exactly",SpSetAndReplay);
     }
 
     private static async Task GrantAndReplay()
@@ -49,5 +50,21 @@ internal static class LocalGmProgressionTests
             .ExecuteAsync(new LocalGmExperienceGrantCommand("local",1,2000,Guid.NewGuid(),"unauthorized"),fixture.Context,default);
         Check.Equal(LocalGmStatus.Forbidden,((LocalGmOutcome)unauthorized.Outcome!).Result);
         Check.True(unauthorized.Prepared is null);
+    }
+
+    private static async Task SpSetAndReplay()
+    {
+        var fixture=await LocalGmGameTests.New("gm-sp");
+        var executor=fixture.Executor();
+        async Task<LocalGmOutcome> Run(SessionCommand command)
+            =>(LocalGmOutcome)fixture.Apply(await executor.ExecuteAsync(command,fixture.Context,default)).Outcome!;
+        var command=new LocalGmSetSpCommand("local",1,77,Guid.NewGuid(),"网页 GM 调整 SP");
+        Check.Equal(LocalGmStatus.Granted,(await Run(command)).Result);
+        Check.Equal((ushort)77,fixture.Account.Selected!.Gameplay.Progression.Sp);
+        var committed=fixture.Assets;
+        Check.Equal(LocalGmStatus.Replay,(await Run(command)).Result);
+        await fixture.ColdUnchanged(committed);
+        Check.Equal(LocalGmStatus.Rejected,(await Run(command with {Sp=78})).Result);
+        Check.Equal(LocalGmStatus.Rejected,(await Run(new LocalGmSetSpCommand("local",1,10,Guid.Empty,"bad operation"))).Result);
     }
 }

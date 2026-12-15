@@ -31,7 +31,7 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
             return await LocalGmMailExecution.ExecuteAsync(store,policy,items,mail,context,token);
         if(command is LocalGmCeraGrantCommand cera)
             return await LocalGmCeraExecution.ExecuteAsync(store,policy,cera,context,token);
-        if(command is LocalGmLevelGrantCommand or LocalGmExperienceGrantCommand)
+        if(command is LocalGmLevelGrantCommand or LocalGmExperienceGrantCommand or LocalGmSetSpCommand)
             return await LocalGmProgressionExecution.ExecuteAsync(store,policy,progression,skills,command,context,token);
         if(command is not (LocalGmCommand or LocalGmKillPlanCommand or LocalGmKillActorCommand))
             return await inner.ExecuteAsync(command,context,token);
