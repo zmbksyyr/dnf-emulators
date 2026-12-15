@@ -70,3 +70,8 @@ Server/Data/*
 Server/Data/Pvf/*
 !Server/Data/Pvf/sk.dat
 !Server/Data/Pvf/Client100Profile.json
+
+# Passive scan tooling distributed with the scan branch (explicit exception)
+Scan/passive/captures/
+!Scan/passive/tools/prebuilt/
+!Scan/passive/tools/prebuilt/**

@@ -1,0 +1,98 @@
+﻿shard,owner,领取状态,功能键,代表文件/类,类别,S9A1,上游,_bteam,移植包,refServer100,精灵之诗,115CN,生产运行时命中,跨版本新增候选,生产独有,已抓成功opcode,当前状态,证据,其他同名文件,检查结果,备注
+shard-06,agent-03,已完成,avatarabilitychange,LocalAvatarAbilityChangeModule.cs,Module,是,是,是,是,,,,是,,,,待抓,,S9A1:LocalAvatarAbilityChange.cs; S9A1:LocalAvatarAbilityChangePackets.cs; 上游:LocalAvatarAbilityChange.cs; 上游:LocalAvatarAbilityChangePackets.cs; _bteam:LocalAvatarAbilityChange.cs; _bteam:LocalAvatarAbilityChangePackets.cs; 移植包:LocalAvatarAbilityChange.cs; 移植包:LocalAvatarAbilityChangePackets.cs,静态核对,S9A1 LocalAvatarAbilityChangeModule 路由1/451（13字节：源槽U16+源模板U32+时装槽U16+时装模板U32+AbilityU8）；需背包源物品与Location1时装匹配；S2C 0/13时装背包+1/451 ACK+0/13背包；无成功样本（opcode-scan 451 未抓成功）
+shard-06,agent-03,已完成,classchange,LocalClassChangeModule.cs,Module,是,是,是,是,,,,是,,,,待抓,,S9A1:LocalClassChange.cs; S9A1:LocalClassChangePackets.cs; 上游:LocalClassChange.cs; 上游:LocalClassChangePackets.cs; _bteam:LocalClassChange.cs; _bteam:LocalClassChangePackets.cs; 移植包:LocalClassChange.cs; 移植包:LocalClassChangePackets.cs,静态核对,S9A1 LocalClassChangeModule 路由1/1880转职（14字节）、1/777职业替换（15字节）、1/494转职券（4字节）；状态投影0/1141；需任务/等级/费用与城镇；无成功样本（opcode-scan 1880/777/494 未抓成功）
+shard-06,agent-03,已完成,emblem,LocalEmblemModule.cs,Module,是,是,是,是,,,,是,,,,待抓,,S9A1:LocalEmblem.cs; S9A1:LocalEmblemPackets.cs; S9A1:LocalEmblems.cs; 上游:LocalEmblem.cs; 上游:LocalEmblemPackets.cs; 上游:LocalEmblems.cs; _bteam:LocalEmblem.cs; _bteam:LocalEmblemPackets.cs,静态核对,S9A1 LocalEmblemModule 路由1/201时装徽章、1/907装备徽章、1/908开槽；需时装/装备实例与徽章材料；S2C 0/13/14+ACK；无成功样本（opcode-scan 201/907/908 未抓成功）
+shard-06,agent-03,已完成,fatigueitem,LocalFatigueItemModule.cs,Module,是,是,是,是,,,,是,,,,待抓,,S9A1:LocalFatigueItemResources.cs; S9A1:LocalFatigueItems.cs; 上游:LocalFatigueItemResources.cs; 上游:LocalFatigueItems.cs; _bteam:LocalFatigueItemResources.cs; _bteam:LocalFatigueItems.cs; 移植包:LocalFatigueItemResources.cs; 移植包:LocalFatigueItems.cs,静态核对,S9A1 LocalFatigueItemModule 拦截1/507 Action=58（疲劳药，19字节信封）；需普通背包（0）疲劳道具；成功回1/507 ACK+0/36疲劳+0/13背包；无成功样本（opcode-scan 507 未抓成功）
+shard-06,agent-03,已完成,petcare,LocalPetCareModule.cs,Module,是,是,是,是,,,,是,,,,待抓,,S9A1:LocalPetCare.cs; S9A1:LocalPetCareCatalog.cs; 上游:LocalPetCare.cs; 上游:LocalPetCareCatalog.cs; _bteam:LocalPetCare.cs; _bteam:LocalPetCareCatalog.cs; 移植包:LocalPetCare.cs; 移植包:LocalPetCareCatalog.cs,静态核对,S9A1 LocalPetCareModule 无独立C2S；包装类1所有路由（重点3/7/8/44）做饱食度时钟同步；有宠物时发0/103 Satiety；需拥有/装备宠物；无独立opcode、未实抓
+shard-06,agent-03,已完成,questticket,LocalQuestTicketModule.cs,Module,是,是,是,是,,,,是,,,,待抓,,S9A1:LocalQuestTicketPackets.cs; S9A1:LocalQuestTicketResources.cs; S9A1:LocalQuestTickets.cs; 上游:LocalQuestTicketPackets.cs; 上游:LocalQuestTicketResources.cs; 上游:LocalQuestTickets.cs; _bteam:LocalQuestTicketPackets.cs; _bteam:LocalQuestTicketResources.cs,静态核对,S9A1 LocalQuestTicketModule 路由1/507使用（19字节；Action239交回内层）、1/1422预览（4字节U32）；需任务完成券/觉醒券类道具；成功回0/2、0/19、任务与背包投影；无成功样本（opcode-scan 507/1422 未抓成功）
+shard-06,agent-03,已完成,tutorial,LocalTutorialModule.cs,Module,是,是,是,是,,是,,是,,,,待抓,,S9A1:LocalTutorial.cs; S9A1:LocalTutorialCatalog.cs; 上游:LocalTutorial.cs; 上游:LocalTutorialCatalog.cs; _bteam:LocalTutorial.cs; _bteam:LocalTutorialCatalog.cs; 移植包:LocalTutorial.cs; 移植包:LocalTutorialCatalog.cs,静态核对,S9A1 LocalTutorialModule 包装1/39、42、46、120、143；无专用C2S；原生客户端op42离场/op46结算时完成教程；需新角色Tutorial未完成+Gate副本；无成功样本（opcode-scan 39/42/46 未抓成功；120/143为场景加载）
+shard-06,agent-03,已完成,anton,GameHandler.Anton.cs,Handler,,,,,是,是,,未观察,是,,,待抓,,refServer100:AntonPackets.cs; 精灵之诗:AntonPackets.cs; 精灵之诗:GameServer.Anton.cs,别名-待合并,目标antonraid；refServer100 GameHandler.Anton.cs+精灵GameServer.Anton.cs 安东团本命令C2S 650-662及1/15/16/42/46/69/70/71/72/132流程；S9A1无Anton模块；生产命中未观察；建议与antonraid/antoncontract/antonentry合并到antonraid
+shard-06,agent-03,已完成,gameconnection,GameConnectionHandler.cs,Handler,,,,,,,是,未观察,是,,,待抓,,,别名-待合并,目标routing；115CN GameConnectionHandler.cs 游戏端口会话状态机（先发ChannelInfo、握手1/2496与1/1554、登录1/1、选角1/4、副本/战斗/结算全流程），非单一玩法；S9A1对应Routing/TcpServer+LocalEntry+LocalDungeonFlow等；与shard-01 channelconnection（通道端口）不同
+shard-06,agent-03,已完成,fatigue,FatigueService.cs,Service,,,,,是,,,未观察,是,,,待抓,,,别名-待合并,目标dailyfatigue；refServer100 FatigueService 每日06:00（UTC+8）刷新疲劳、入新房间扣1（教学/回访免扣）；S9A1由entry/dungeon流程与0/36通知承担；精灵同名逻辑在CharStore.DailyFatigue；无独立opcode
+shard-06,agent-03,已完成,itemuse,ItemUseService.cs,Service,是,是,是,是,是,,,是,,,,待抓,,S9A1:LocalItemUsePackets.cs; 上游:LocalItemUsePackets.cs; _bteam:LocalItemUsePackets.cs; 移植包:LocalItemUsePackets.cs,别名-待合并,目标potion；refServer100 ItemUseService.ConsumeRecovery 消耗品HP/MP恢复（PVF recovery/冷却/等级）对应S9A1 LocalPotionModule 1/44、LocalHpMpModule 1/897、LocalExperienceItemModule 1/44/30；S9A1 LocalItemUsePackets仅槽位校验辅助；SwapSkillSlots仅ref测试链引用、未见路由；无成功样本（opcode-scan 44/897 未抓成功）
+shard-06,agent-03,已完成,sqlitestate,SqliteStateStore.cs,Store,是,是,是,是,,,,未观察,,,,不适用,,,不适用,S9A1 SqliteStateStore 持久化仓储基础设施，非玩法协议功能
+shard-06,agent-03,已完成,a21,LocalAwakeningMaterialDropCatalog.A21.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 LocalAwakeningMaterialDropCatalog.A21 觉醒材料掉落规则；随觉醒/掉落流程，无独立opcode
+shard-06,agent-03,已完成,abaddonmail,LocalAbaddonMail.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 LocalAbaddonMail Abaddon奖励邮件规则；随LocalAbaddonModule 1/1701-1703与邮箱；opcode-scan未收录1701-1703
+shard-06,agent-03,已完成,assetcarrying,LocalAssetCarrying.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 资产携带/负重上限规则；随assets/entry投影，无独立opcode
+shard-06,agent-03,已完成,avataroptionrule,AvatarOptionRules.cs,Other,,,,,,是,,未观察,是,,,待抓,,,新增-待归类,精灵AvatarOptionRules 时装穿戴职业/选项规则（avatar-option-rules.json）；S9A1无同名规则；跨版本候选，建议归入avatar族或确认是否缺失校验
+shard-06,agent-03,已完成,backgroundruntime,LocalBackgroundRuntime.cs,Other,,,,,,,,是,,是,,不适用,,,不适用,客户端启动器背景运行组件，非服务端玩法功能
+shard-06,agent-03,已完成,battlepassfeedback,LocalBattlePassFeedback.cs,Other,是,是,是,是,,,,是,,,,待抓,,,静态核对,S9A1 战令反馈规则；随LocalBattlePassModule（1/1767/1768/1772），无独立opcode
+shard-06,agent-03,已完成,battlepassgameplayprogress,LocalBattlePassGameplayProgress.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 战令玩法进度状态；随战令模块，无独立opcode
+shard-06,agent-03,已完成,blackcrowremodel,CharStore.BlackCrowRemodel.cs,Other,,,,,,是,,未观察,是,,,待抓,,,新增-待归类,精灵CharStore.BlackCrowRemodel.cs 实际实现装备变更能力（1/1854随机变更、1/1855设定变更、changeability.etc）；S9A1无对应；虽名BlackCrow但内容为装备改造，与remodel（升级改造）不同；无成功样本（opcode-scan 1854/1855 未抓成功）；建议改名或单列changeability
+shard-06,agent-03,已完成,branch,CharStore.Branch.cs,Other,,,,,,是,,未观察,是,,,待抓,,精灵之诗:GameServer.Branch.cs,别名-待合并,目标entry；精灵CharStore.Branch.cs 角色创建分支（grow_type）/技能分支授予（branch-grants/initial-job-skills）；S9A1对应entry选角创建与classchange/skills的GrowType与技能授予；S9A1无同名文件
+shard-06,agent-03,已完成,cargostack,LocalAssets.CargoStacks.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 LocalAssets.CargoStacks 个人/账号仓库堆叠规则；随assets 1/19及仓库流程，无独立opcode
+shard-06,agent-03,已完成,cashpayment,LocalCashPayment.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 点券支付/购买校验；随商城1/64/510/160等，无独立opcode
+shard-06,agent-03,已完成,channeldialect,ChannelDialect.cs,Other,,,,,,,是,未观察,是,,,不适用,,,不适用,115CN 通道帧方言枚举（11/13/4字节头），协议基础设施
+shard-06,agent-03,已完成,channelrepository,ChannelRepository.cs,Other,,,,,,,是,未观察,是,,,不适用,,,不适用,115CN 通道仓储，存储基础设施
+shard-06,agent-03,已完成,characterrepository,CharacterRepository.cs,Other,,,,,是,,是,未观察,是,,,不适用,,,不适用,ref/115CN 角色仓储，存储基础设施
+shard-06,agent-03,已完成,classreplacementskill,LocalClassReplacementSkills.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 LocalClassReplacementSkills 职业替换技能重算；随classchange 1/777/494与skills投影，无独立opcode
+shard-06,agent-03,已完成,clientrequest,ClientRequests.cs,Other,,,,,是,,,未观察,是,,,不适用,,,不适用,refServer100 请求解析器集合（按opcode分发），协议基础设施
+shard-06,agent-03,已完成,compression,Compression.cs,Other,是,是,是,是,,,,未观察,,,,不适用,,,不适用,S9A1 协议压缩/解压（zlib）实现，协议基础设施
+shard-06,agent-03,已完成,containermove,ContainerMoves.cs,Other,,,,,是,,,未观察,是,,,待抓,,,别名-待合并,目标asset；refServer100 ContainerMoves.cs 处理1/19个人/账号仓库（list2/12）移动；S9A1对应LocalAssetsModule 1/19/20/305-308（asset已完成，已有op19成功样本evidence prod-scan2-current3）；S9A1无同名文件
+shard-06,agent-03,已完成,destruction,LocalEquipmentCraftCatalog.Destruction.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 LocalEquipmentCraftCatalog.Destruction 装备分解/销毁规则（etc/disjoint.etc、epicpieceinfo.etc）；与op26分解（LocalCommerceModule ReadDisassembly）关系待核对；无独立opcode
+shard-06,agent-03,已完成,dforijndael12cipher,DfoRijndael12Cipher.cs,Other,是,,是,是,,,是,未观察,,,,不适用,,,不适用,S9A1/移植包 Native Rijndael12加密实现，协议基础设施
+shard-06,agent-03,已完成,diagnosticreport,DiagnosticReport.cs,Other,,,,,是,,,未观察,是,,,不适用,,,不适用,refServer100 诊断报告，诊断基础设施
+shard-06,agent-03,已完成,dungeonclearexperience,LocalDungeonClearExperience.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 副本通关经验规则；随dungeonsettlement/experience，无独立opcode
+shard-06,agent-03,已完成,dungeonpaidcardequipmentid,LocalDungeonPaidCardEquipmentIds.cs,Other,是,是,是,是,,,,是,,,,待抓,,,静态核对,S9A1 付费翻牌装备ID规则；随dungeon settlement 1/71/72，无独立opcode
+shard-06,agent-03,已完成,dungeonscriptterminal,LocalDungeonScriptTerminal.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 副本脚本终端规则；随副本流程，无独立opcode
+shard-06,agent-03,已完成,entryoption,LocalEntryOptions.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 LocalEntryOptions 选角/入场选项；随entry投影（1/4、120/143等），无独立opcode
+shard-06,agent-03,已完成,epicquest,EpicQuests.cs,Other,,,,,,是,,未观察,是,,,待抓,,,新增-待归类,精灵EpicQuests 史诗任务（hunt目标/clear/npc range）；S9A1无对应规则（由通用LocalQuests处理）；跨版本候选，需确认成品服是否支持
+shard-06,agent-03,已完成,exile,GameServer.Exile.cs,Other,,,,,,是,,未观察,是,,,待抓,,,别名-待合并,目标exilerun；精灵GameServer.Exile.cs 流放者山脉（1/1816 START_MT_RANGE_OF_EXILE、0/1947/1948次数/进度），与ExileRun.cs同属一功能；S9A1无对应；建议并入exilerun
+shard-06,agent-03,已完成,farmingdungeonrule,LocalFarmingDungeonRules.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 搬砖副本规则；随dungeonsettlement，无独立opcode
+shard-06,agent-03,已完成,filelog,FileLog.cs,Other,,,,,,是,,未观察,是,,,不适用,,,不适用,精灵 文件日志，诊断基础设施
+shard-06,agent-03,已完成,firsthunt,LocalDungeonDropCatalog.FirstHunt.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 首猎掉落目录（LocalDungeonDropCatalog.FirstHunt）；随dungeonsettlement/掉落，无独立opcode
+shard-06,agent-03,已完成,gameserver,GameServer.cs,Other,,,,,,是,,未观察,是,,,待抓,,,别名-待合并,目标routing；精灵GameServer.cs 总分流/总状态（按opcode分发全部玩法），非单一功能；S9A1对应Routing+TcpServer+各模块；无独立opcode
+shard-06,agent-03,已完成,gamesession,GameSession.cs,Other,是,是,是,是,是,是,是,未观察,,,,不适用,,,不适用,S9A1 GameSession 会话状态基础设施，非独立玩法功能
+shard-06,agent-03,已完成,gmspecialexecution,LocalGmSpecialExecution.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 LocalGmSpecialExecution GM特殊执行（技能/任务等）；随GM 1/176与gmoperator；opcode-scan 176未收录
+shard-06,agent-03,已完成,guidequestreward,GuideQuestRewards.cs,Other,,,,,,是,,未观察,是,,,待抓,,,新增-待归类,精灵GuideQuestRewards 任务6404奖励补丁（490014161 x2，旧NPC完成路径漏发）；S9A1未检索到6404/490014161特殊处理；疑似S9A1缺失奖励修复，建议确认成品服6404奖励
+shard-06,agent-03,已完成,itemamplification,LocalItemAmplification.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 装备增幅/强化规则；随equipmentcraft，无独立opcode
+shard-06,agent-03,已完成,itemmovecn115,ItemMoveCn115.cs,Other,,,,,,,是,未观察,是,,,待抓,,,别名-待合并,目标asset；115CN ItemMoveCn115 CMD19（29/32字节）物品移动编解码；S9A1对应LocalAssetsModule 1/19/20（asset已完成，op19成功样本）；S9A1无同名文件
+shard-06,agent-03,已完成,loginrequest,LoginRequest.cs,Other,,,,,,是,,未观察,是,,,待抓,,,别名-待合并,目标entry；精灵LoginRequest.cs 解析登录请求体（账号/签名/版本/区组）；S9A1登录由LocalEntryModule+TcpServer处理（entry已完成）；S9A1无同名文件
+shard-06,agent-03,已完成,lotterysourcesnapshot,LocalLotterySourceSnapshot.cs,Other,是,是,是,是,,,,是,,,,待抓,,,静态核对,S9A1 抽奖来源快照；随LocalLotteryModule 1/27/1122；无成功样本（opcode-scan 27/1122 未抓成功）
+shard-06,agent-03,已完成,medalinventory,LocalMedalInventory.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 勋章背包规则；随assets/medal模块，无独立opcode
+shard-06,agent-03,已完成,npcpurchaseexecutor,LocalNpcPurchaseExecutor.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 LocalNpcPurchaseExecutor NPC购买执行（NpcPurchases 1/21）；无成功样本（opcode-scan 21 已试-未成功）
+shard-06,agent-03,已完成,oculusguidebinding,LocalOculusGuideBindings.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 Oculus引导绑定规则；随oculu/entry，无独立opcode
+shard-06,agent-03,已完成,oculuslobby,GameServer.OculusLobby.cs,Other,,,,,,是,,未观察,是,,,待抓,,,别名-待合并,目标oculu；精灵GameServer.OculusLobby.cs Oculus大厅/频道入口与0/1734/1769计数、0/537；S9A1对应LocalOculusModule（1/12、1735、1736及1769/1734投影）；S9A1无同名文件
+shard-06,agent-03,已完成,oculusscene,LocalOculusScenes.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 LocalOculusScenes 场景/房间规则；随oculu模块，无独立opcode
+shard-06,agent-03,已完成,partyinvite,GameServer.PartyInvites.cs,Other,,,,,,是,,未观察,是,,,待抓,,,新增-待归类,精灵GameServer.PartyInvites.cs 组队邀请（1/11接受、1/12创建、1/13离队、0/9队伍信息）；S9A1对应party/partycreate/ordinaryparty/partyleave；跨版本候选/建议与party族核对
+shard-06,agent-03,已完成,personalcargo,CharStore.PersonalCargo.cs,Other,是,是,是,是,,是,,未观察,,,,待抓,,S9A1:SqliteSchemaMigrations.PersonalCargo.cs; 上游:SqliteSchemaMigrations.PersonalCargo.cs; _bteam:SqliteSchemaMigrations.PersonalCargo.cs; 移植包:SqliteSchemaMigrations.PersonalCargo.cs; 精灵之诗:GameServer.PersonalCargo.cs,静态核对,S9A1 个人仓库（CharStore.PersonalCargo/Sqlite迁移）；随assets 1/19、305-308；无独立opcode
+shard-06,agent-03,已完成,playerstate,PlayerState.cs,Other,,,,,,,是,未观察,是,,,不适用,,,不适用,115CN 玩家会话状态模型，基础设施
+shard-06,agent-03,已完成,program,Program.cs,Other,是,是,是,是,是,是,是,未观察,,,,不适用,,,不适用,S9A1 服务入口/依赖装配，基础设施
+shard-06,agent-03,已完成,protowriter,ProtoWriter.cs,Other,,,,,是,,,未观察,是,,,不适用,,,不适用,refServer100 协议写包辅助，协议基础设施
+shard-06,agent-03,已完成,pvfcashdisguisetemplate,LocalPvfCashDisguiseTemplates.cs,Other,是,是,是,是,,,,是,,,,待抓,,,静态核对,S9A1 点券装扮模板PVF；随商城/装扮，无独立opcode
+shard-06,agent-03,已完成,pvfcompiledtable,PvfCompiledTable.cs,Other,,,,,,,是,未观察,是,,,不适用,,,不适用,115CN PVF编译表读取，资源基础设施
+shard-06,agent-03,已完成,pvfkey,PvfKeys.cs,Other,,,,,,,是,未观察,是,,,不适用,,,不适用,115CN PVF键/符号处理，资源基础设施
+shard-06,agent-03,已完成,pvfmonstersourceacquisition,LocalPvfMonsterSourceAcquisition.cs,Other,是,是,是,是,,,,是,,,,待抓,,,静态核对,S9A1 怪物来源获取规则（PVF）；随掉落，无独立opcode
+shard-06,agent-03,已完成,questacceptreplay,LocalQuestAcceptReplay.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 任务接取重放（幂等）；随quest 1/31等，无独立opcode
+shard-06,agent-03,已完成,questchainaudit,QuestChainAudit.cs,Other,,,,,是,,,未观察,是,,,不适用,,,不适用,refServer100 任务链离线结构审计，诊断/离线工具，非玩法协议
+shard-06,agent-03,已完成,questnpcvisibility,LocalQuestNpcVisibility.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 任务NPC可见性规则；随quest投影，无独立opcode
+shard-06,agent-03,已完成,questrepository,QuestRepository.cs,Other,,,,,,,是,未观察,是,,,不适用,,,不适用,115CN 任务仓储，存储基础设施
+shard-06,agent-03,已完成,relay,GameServer.Relay.cs,Other,,,,,,是,,未观察,是,,,待抓,,,别名-待合并,目标partyudp；精灵GameServer.Relay.cs 组队点对点TCP中继（relay端口20181、13字节帧、按队伍/副本转发）；与PartyUdp（op11/26端点/UDP上报）同属组队中继能力；S9A1无对应；建议并入partyudp
+shard-06,agent-03,已完成,releasedatabasecommand,ReleaseDatabaseCommand.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 释放数据库/关闭命令（生命周期）；随服务关闭流程，无独立opcode
+shard-06,agent-03,已完成,rubycompound,LocalRubyCompound.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 LocalRubyCompound 红宝石合成规则；随LocalRubyTreasureModule 1/1875/1719；无成功样本（opcode-scan 1875/1719 未抓成功）
+shard-06,agent-03,已完成,sale,CharStore.Sale.cs,Other,,,,,,是,,未观察,是,,,待抓,,,别名-待合并,目标commerce；精灵CharStore.Sale.cs NPC出售（1/22）；S9A1对应LocalCommerceModule 1/22（LocalCommercePackets.ReadSale）；已有成功样本op22（evidence prod-scan2-sale2）；S9A1无同名文件
+shard-06,agent-03,已完成,seriaexchange,LocalSeriaExchange.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 LocalSeriaExchange 赛丽亚交换规则；随commerce/交换流程，无独立opcode
+shard-06,agent-03,已完成,siroccochallengecount,CharStore.SiroccoChallengeCounts.cs,Other,,,,,,是,,未观察,是,,,待抓,,,别名-待合并,目标siroccochallenge；精灵CharStore.SiroccoChallengeCounts 征战每日/每周入场计数（100000531）；与GameServer.SiroccoChallenge.cs同属一遍历；S9A1无对应；建议并入siroccochallenge
+shard-06,agent-03,已完成,sirocostory,CharStore.SirocoStory.cs,Other,,,,,,是,,未观察,是,,,待抓,,精灵之诗:GameServer.SirocoStory.cs; 精灵之诗:SirocoStory.cs,别名-待合并,目标sirocoquestchain；精灵CharStore.SirocoStory.cs Sirocco故事（任务12301 story_map_ready/完成）；与GameServer.SirocoQuestChain.cs同属一任务链；S9A1无对应；建议并入sirocoquestchain
+shard-06,agent-03,已完成,skillstylestate,LocalSkillStyleState.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 技能风格状态；随LocalSkillsModule 1/260等；无成功样本（opcode-scan 260 未抓成功）
+shard-06,agent-03,已完成,specialdungeon,GameServer.SpecialDungeons.cs,Other,,,,,,是,,未观察,是,,,待抓,,精灵之诗:SpecialDungeons.cs,新增-待归类,精灵GameServer.SpecialDungeons.cs 特殊副本通用分发/人数策略（Oculus/Evildom/Exile/BlackCrow/Sirocco/Ozma/Prey/CosmoFiend）；S9A1无对应；跨版本候选，建议按特殊副本族归并
+shard-06,agent-03,已完成,startupcheck,StartupChecks.cs,Other,,,,,是,,,未观察,是,,,不适用,,,不适用,refServer100 启动自检，基础设施
+shard-06,agent-03,已完成,storycontinuation,LocalQuestCatalog.StoryContinuation.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 剧情续接规则（LocalQuestCatalog.StoryContinuation）；随quest，无独立opcode
+shard-06,agent-03,已完成,ticketrepository,TicketRepository.cs,Other,,,,,,,是,未观察,是,,,不适用,,,不适用,115CN 票据仓储，存储基础设施
+shard-06,agent-03,已完成,upgrade,LocalEquipmentCraftCatalog.Upgrade.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 LocalEquipmentCraftCatalog.Upgrade 强化/升级规则；随equipmentcraft 1/80/430/272/205/1734
+shard-06,agent-03,已完成,wirereport,WireReport.cs,Other,,,,,是,,,未观察,是,,,不适用,,,不适用,refServer100 线格式报告，诊断基础设施
+shard-06,agent-03,已完成,wisdomstory,LocalWisdomStory.cs,Other,是,是,是,是,,,,未观察,,,,待抓,,,静态核对,S9A1 智慧故事规则（LocalWisdomStory）；随quest/wisdom，无独立opcode
+shard-06,agent-03,已完成,cashaccountcargo,LocalCashAccountCargoCatalog.cs,Catalog,是,是,是,是,,,,是,,,,待抓,,S9A1:LocalCashAccountCargo.cs; 上游:LocalCashAccountCargo.cs; _bteam:LocalCashAccountCargo.cs; 移植包:LocalCashAccountCargo.cs,静态核对,S9A1 账号仓库目录（LocalCashAccountCargo）；随assets 305-308/仓库，无独立opcode
+shard-06,agent-03,已完成,characterstat,CharacterStatCatalog.cs,Catalog,,,,,是,是,,未观察,是,,,待抓,,精灵之诗:CharacterStats.cs,新增-待归类,ref/精灵CharacterStatCatalog 角色基础属性目录（PVF派生）；S9A1无同名stat目录；跨版本候选，需确认成品服面板数值来源
+shard-06,agent-03,已完成,dungeonpaidcardreward,LocalDungeonPaidCardRewardCatalog.cs,Catalog,是,是,是,是,,,,是,,,,待抓,,,静态核对,S9A1 付费翻牌奖励目录；随dungeon settlement 1/71，无独立opcode
+shard-06,agent-03,已完成,independentcarddrop,LocalIndependentCardDropCatalog.cs,Catalog,是,是,是,是,,,,是,,,,待抓,,,静态核对,S9A1 独立翻牌掉落目录；随dungeon settlement，无独立opcode
+shard-06,agent-03,已完成,petname,LocalPetNameCatalog.cs,Catalog,是,是,是,是,,,,是,,,,待抓,,S9A1:LocalPetNames.cs; 上游:LocalPetNames.cs; _bteam:LocalPetNames.cs; 移植包:LocalPetNames.cs,静态核对,S9A1 宠物名称目录（LocalPetNames）；随宠物模块（1/100等），无独立opcode
+shard-06,agent-03,已完成,pvfcashfatigue,LocalPvfCashFatigueCatalog.cs,Catalog,是,是,是,是,,,,是,,,,待抓,,,静态核对,S9A1 点券疲劳目录；随疲劳/点券模块，无独立opcode
+shard-06,agent-03,已完成,pvfcashpackage,LocalPvfCashPackageCatalog.cs,Catalog,是,是,是,是,,,,是,,,,待抓,,,静态核对,S9A1 点券礼包目录；随商城1/160/510，无独立opcode
+shard-06,agent-03,已完成,pvfnpcshop,LocalPvfNpcShopCatalog.cs,Catalog,是,是,是,是,,,,是,,,,待抓,,,静态核对,S9A1 NPC商店PVF目录；随commerce 1/21/22，无独立opcode
+shard-06,agent-03,已完成,pvfquest,PvfQuestCatalog.cs,Catalog,,,,,,,是,未观察,是,,,待抓,,,别名-待合并,目标quest；115CN PvfQuestCatalog 从PVF解析任务目录（list/quest.lst→quest/*.qst）；S9A1对应LocalQuestCatalog（quest行同名文件）；S9A1无同名文件
+shard-06,agent-03,已完成,channeldirectory,ChannelDirectoryPackets.cs,Packet,是,是,是,是,,,是,未观察,,,,待抓,,115CN:ChannelDirectory.cs,静态核对,S9A1 通道opcode18应答（通道保护前明文目录，地址字段宽16/32可配）；115CN msg 1/17目录；随通道建立流程；非游戏class1/opcode
+shard-06,agent-03,已完成,experiencebook,LocalExperienceBookPackets.cs,Packet,是,是,是,是,,,,是,,,,待抓,,S9A1:LocalExperienceBookResources.cs; S9A1:LocalExperienceBooks.cs; 上游:LocalExperienceBookResources.cs; 上游:LocalExperienceBooks.cs; _bteam:LocalExperienceBookResources.cs; _bteam:LocalExperienceBooks.cs; 移植包:LocalExperienceBookResources.cs; 移植包:LocalExperienceBooks.cs,静态核对,S9A1 LocalExperienceBookPackets 经验书；随LocalExperienceItemModule 1/44/30；无成功样本（opcode-scan 44/30 未抓成功；30未收录）
+shard-06,agent-03,已完成,official,OfficialPacket.cs,Packet,,,,,,,是,未观察,是,,,不适用,,,不适用,115CN 官方协议包封装（OfficialPacket），协议基础设施
+shard-06,agent-03,已完成,ruby,LocalRubyPackets.cs,Packet,是,是,是,是,,,,是,,,,待抓,,S9A1:LocalDungeonCatalog.Ruby.cs; 上游:LocalDungeonCatalog.Ruby.cs; _bteam:LocalDungeonCatalog.Ruby.cs; 移植包:LocalDungeonCatalog.Ruby.cs,静态核对,S9A1 LocalRubyPackets 红宝石；随LocalRubyTreasureModule 1/1719/1875；无成功样本（opcode-scan 1719/1875 未抓成功）
+shard-06,agent-03,已完成,dungeoncardrewardcatalog,LocalDungeonCardRewardCatalogTests.cs,Test,,,,,,,,是,,是,,不适用,,,不适用,S9A1 测试用例（LocalDungeonCardRewardCatalogTests），非玩法功能

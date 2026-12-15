@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>disable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <ItemGroup><ProjectReference Include="..\..\..\..\Server\src\Serve100.Protocol\Serve100.Protocol.csproj" /></ItemGroup><ItemGroup>
+    <None Include="finished_c2s.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="session-00013.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="body-dict.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="ops-missing.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="ops-all382.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
