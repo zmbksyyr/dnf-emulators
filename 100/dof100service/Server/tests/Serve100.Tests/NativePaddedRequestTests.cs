@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+using Serve100.Game;
 using Serve100.Host;
 using Serve100.Protocol;
 using Serve100.Protocol.Native;
@@ -17,6 +19,7 @@ internal static class NativePaddedRequestTests
         yield return("Native padded op80 upgrade keeps 28 bytes including zero trailing slots",EquipmentUpgrade80);
         yield return("Native padded crafting op430 272 205 1734 pick decoded bodies",EquipmentCraftOthers);
         yield return("Native probes keep op19 32-to-28 op23 16-to-8 and op160 slot64/8-to-6 selection",ExistingProbes);
+        yield return("Native 0/36 push projects current fatigue and keeps the static template for full or absent account",FatigueProjection036);
     }
 
     private static byte[] Hex(string hex)=>Convert.FromHexString(hex);
@@ -261,5 +264,40 @@ internal static class NativePaddedRequestTests
             return Task.CompletedTask;
         }
         finally { NativeGameCodec.Enabled=wasEnabled; }
+    }
+
+    private static Task FatigueProjection036()
+    {
+        static LocalAccountSnapshot Account(ushort fatigue)
+        {
+            var stats=new LocalCharacterStats(ImmutableDictionary<string,long>.Empty
+                .Add("vitality",267).Add("spirit",213).Add("jump_power",4300).Add("light_resistance",-200)
+                .Add("mp_regen_speed",600).Add("dark_resistance",200).Add("fire_resistance",0)
+                .Add("inventory_limit",492000).Add("attack_speed",8500).Add("weight",500000)
+                .Add("intelligence",213).Add("hit_recovery",6060).Add("mp_max",12900).Add("strength",267)
+                .Add("hp_regen_speed",0).Add("water_resistance",0).Add("hp_max",13400)
+                .Add("cast_speed",7000).Add("move_speed",8500));
+            var character=new LocalCharacter(1,0,"fatigue-check",0,100,0,1,stats,1,1,0,0,0,0,"")
+            {
+                Gameplay=LocalGameplayProfile.Empty with
+                {
+                    Initialized=true,
+                    Progression=LocalProgressionState.Empty with {Fatigue=fatigue,FatigueLimit=156,FatigueDay=20261215}
+                }
+            };
+            return new("local",Guid.NewGuid(),1,LocalEntryPhase.TownReady,[character],character);
+        }
+        // Both login (AfterBootstrap) and town-loading (AfterTownLoading) pushes carry 0/36.
+        foreach(var push in new[]{NativeFinishedTemplates.AfterBootstrap.Single(p=>p.Opcode==36),NativeFinishedTemplates.AfterTownLoading.Single(p=>p.Opcode==36)})
+        {
+            Check.Equal("00009C00000000000000",push.Hex);
+            // Remaining fatigue 106 of limit 156 means used 50 (0x32); the client applies this instead of the captured full bar.
+            Check.Bytes(Hex("32009C00000000000000"),NativeFinishedModule.PushBody(push,Account(106)));
+            Check.Bytes(Hex("00009C00000000000000"),NativeFinishedModule.PushBody(push,Account(156)));
+            Check.Bytes(push.Body,NativeFinishedModule.PushBody(push,null));
+        }
+        var other=NativeFinishedTemplates.AfterBootstrap.First(p=>p.Opcode!=36);
+        Check.Bytes(other.Body,NativeFinishedModule.PushBody(other,Account(106)));
+        return Task.CompletedTask;
     }
 }
