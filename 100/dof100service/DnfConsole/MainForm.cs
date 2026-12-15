@@ -13,9 +13,13 @@ internal sealed class MainForm : Form
     readonly Label _gameDot = Dot(), _gameText = Val();
     readonly Label _clientDot = Dot(), _clientText = Val();
     readonly Label _buildText = Val();
+    readonly Label _gmDot = Dot(), _gmState = Val();
+    readonly TextBox _txtGmUrl = new() { ReadOnly = true, Width = 360, Margin = new Padding(0, 3, 8, 0), Text = "（服务器启动后自动生成）" };
+    readonly Button _btnGmOpen = new() { Text = "🌐 打开网页 GM", Width = 130, Height = 30, Margin = new Padding(0, 0, 8, 0) },
+        _btnGmCopy = new() { Text = "复制网址", Width = 90, Height = 30, Margin = new Padding(0, 0, 8, 0) };
 
     readonly Button _btnStart = Btn("▶ 启动服务器"), _btnStop = Btn("■ 停止服务器"), _btnGame = Btn("🎮 启动游戏"),
-        _btnAll = Btn("⚡ 一键启动"), _btnBuild = Btn("🔨 编译服务器"), _btnGm = Btn("🧩 GM 工具"),
+        _btnAll = Btn("⚡ 一键启动"), _btnBuild = Btn("🔨 编译服务器"),
         _btnLogs = Btn("📁 日志目录"), _btnClear = Btn("清空日志");
     readonly TextBox _txtServer = new() { Dock = DockStyle.Fill }, _txtClient = new() { Dock = DockStyle.Fill };
     readonly RichTextBox _log = new()
@@ -59,9 +63,18 @@ internal sealed class MainForm : Form
         paths.Controls.Add(pt);
         Controls.Add(paths);
 
+        // ── 网页 GM ──（随服务器一起启动，只监听本机 127.0.0.1，端口每次启动可能不同）
+        var gm = new GroupBox { Text = "网页 GM", Dock = DockStyle.Top, Height = 62, Padding = new Padding(10, 4, 10, 4) };
+        var gf = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
+        gf.Controls.AddRange([_gmDot, new Label { Text = "网址", AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(0, 7, 6, 0) },
+            _txtGmUrl, _btnGmOpen, _btnGmCopy, _gmState]);
+        _gmState.Margin = new Padding(0, 7, 0, 0);
+        gm.Controls.Add(gf);
+        Controls.Add(gm);
+
         // ── 按钮 ──
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 56, Padding = new Padding(8, 10, 8, 4), WrapContents = false };
-        bar.Controls.AddRange([_btnStart, _btnStop, _btnGame, _btnAll, _btnBuild, _btnGm, _btnLogs, _btnClear]);
+        bar.Controls.AddRange([_btnStart, _btnStop, _btnGame, _btnAll, _btnBuild, _btnLogs, _btnClear]);
         _btnClear.Width = 90;
         Controls.Add(bar);
 
@@ -88,7 +101,9 @@ internal sealed class MainForm : Form
         _btnGame.Click += (_, _) => RunBackground(() => _core.StartGame());
         _btnAll.Click += (_, _) => RunBackground(async () => await _core.StartServer() && await _core.StartGame());
         _btnBuild.Click += async (_, _) => await RunAction(() => _core.Build(Confirm));
-        _btnGm.Click += (_, _) => OpenGm();
+        _btnGmOpen.Click += (_, _) => OpenGm();
+        _txtGmUrl.DoubleClick += (_, _) => OpenGm();
+        _btnGmCopy.Click += (_, _) => CopyGmUrl();
         _btnLogs.Click += (_, _) => { Directory.CreateDirectory(_core.LogDir); Process.Start("explorer.exe", $"\"{_core.LogDir}\""); };
         _btnClear.Click += (_, _) => _log.Clear();
 
@@ -158,26 +173,35 @@ internal sealed class MainForm : Form
     {
         if (_core.ServerProcess() is null)
         {
-            MessageBox.Show(this, "服务器没有在运行，请先启动服务器，再打开 GM 工具。", "GM 工具",
+            MessageBox.Show(this, "服务器没有在运行。网页 GM 随服务器一起启动，请先启动服务器。", "网页 GM",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         var url = _core.GmWebUrl();
         if (url is null)
         {
-            MessageBox.Show(this, "GM 网页服务还没有就绪。请先启动服务器；如果刚启动，请稍等几秒再试。", "GM 工具",
+            MessageBox.Show(this, "网页 GM 还没有就绪。如果服务器刚启动，请稍等几秒再试；一直不就绪请看日志里的 GmWeb 字样。", "网页 GM",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         try
         {
+            _txtGmUrl.Text = url;
             Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
-            Append("已打开 GM 工具：" + url, LogKind.Ok);
+            Append("已打开网页 GM：" + url, LogKind.Ok);
         }
         catch (Exception error)
         {
-            Append("打开 GM 工具失败：" + error.Message, LogKind.Error);
+            Append("打开网页 GM 失败：" + error.Message, LogKind.Error);
         }
+    }
+
+    void CopyGmUrl()
+    {
+        var url = _core.ServerProcess() is null ? null : _core.GmWebUrl();
+        if (url is null) { Append("网页 GM 还没就绪，没有可复制的网址（先启动服务器）。", LogKind.Warn); return; }
+        try { Clipboard.SetText(url); Append("已复制网页 GM 网址：" + url, LogKind.Ok); }
+        catch (Exception error) { Append("复制失败：" + error.Message, LogKind.Error); }
     }
 
     void SavePaths()
@@ -229,6 +253,12 @@ internal sealed class MainForm : Form
 
             SetDot(_clientDot, s.ClientDir != null ? Color.LimeGreen : Color.IndianRed);
             _clientText.Text = s.ClientDir ?? $"找不到 DNF.exe（{_core.S.ClientDir}）";
+
+            SetDot(_gmDot, s.GmUrl != null ? Color.LimeGreen : ours ? Color.Orange : Color.Gray);
+            string gmText = s.GmUrl ?? (ours ? "（等待网页 GM 就绪…）" : "（服务器启动后自动生成）");
+            if (_txtGmUrl.Text != gmText) _txtGmUrl.Text = gmText;
+            _btnGmOpen.Enabled = _btnGmCopy.Enabled = s.GmUrl != null;
+            _gmState.Text = s.GmUrl != null ? "就绪，只能在本机打开" : ours ? "启动中" : "未运行";
 
             _buildText.Text = s.BuildTime?.ToString("yyyy-MM-dd HH:mm:ss") ?? "未编译";
         }

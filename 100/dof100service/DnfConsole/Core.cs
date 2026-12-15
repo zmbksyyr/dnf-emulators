@@ -13,7 +13,7 @@ internal enum LogKind { Info, Ok, Warn, Error, Server, Muted }
 /// <summary>快照：给界面显示用。</summary>
 internal sealed record Snapshot(
     int? ServerPid, bool ChannelListening, bool GameListening,
-    string? ChannelOwner, string? GameOwner, int DnfCount, string? ClientDir, DateTime? BuildTime);
+    string? ChannelOwner, string? GameOwner, int DnfCount, string? ClientDir, DateTime? BuildTime, string? GmUrl);
 
 /// <summary>
 /// 只管我们自己的 S9A1 服务端（dotnet Serve100.Host.dll）。
@@ -44,7 +44,17 @@ internal sealed class Core
         string? Owner(int port) => owners.TryGetValue(port, out var pid) ? ProcessName(pid) : null;
         return new Snapshot(p?.Id, owners.ContainsKey(ChannelPort), owners.ContainsKey(GamePort),
             Owner(ChannelPort), Owner(GamePort), Process.GetProcessesByName("DNF").Length, ClientDir(),
-            File.Exists(HostDll) ? File.GetLastWriteTime(HostDll) : null);
+            File.Exists(HostDll) ? File.GetLastWriteTime(HostDll) : null, LiveGmUrl(p, owners));
+    }
+
+    /// <summary>网页 GM 的网址：gm-web.json 里的端口必须正被我方服务器进程监听，
+    /// 否则是上次异常退出留下的旧文件，不显示。</summary>
+    string? LiveGmUrl(Process? server, Dictionary<int, int> owners)
+    {
+        if (server is null) return null;
+        var url = GmWebUrl();
+        if (url is null || !Uri.TryCreate(url, UriKind.Absolute, out var uri)) return null;
+        return owners.TryGetValue(uri.Port, out var pid) && pid == server.Id ? url : null;
     }
 
     static string? ProcessName(int pid)
@@ -386,7 +396,7 @@ internal sealed class Core
                 var row = buf + 4 + i * 24; // MIB_TCPROW_OWNER_PID: state, localAddr, localPort, remoteAddr, remotePort, pid
                 int port = IPAddress.NetworkToHostOrder((short)Marshal.ReadInt16(row + 8)) & 0xFFFF;
                 int pid = Marshal.ReadInt32(row + 20);
-                if (port is ChannelPort or GamePort) result.TryAdd(port, pid);
+                result.TryAdd(port, pid); // 所有监听端口：频道/游戏端口之外，网页 GM 的随机端口也要查
             }
         }
         finally { Marshal.FreeHGlobal(buf); }
