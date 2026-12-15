@@ -1,0 +1,45 @@
+S9A5Server  ·  雾神本地版
+Windows x64   /   Release {{VERSION}}
+
+
+开源版本，欢迎discord交流 https://discord.gg/R3tbsfaBar
+服务端仓库：https://github.com/DogDogWoW/S9A5Server.git
+客户端补丁地仓库：https://github.com/DogDogWoW/S9A5ClientPatch.git
+
+
+启动
+  1. 准备可连接本地服务端的配套雾神客户端，确保 DNF.exe 与 Script.pvf 在同一目录。
+  2. 按以下任一方式完整解压 ZIP，保留 S9A5Server 文件夹。
+  3. 双击 S9A5Server\一键启动.cmd。窗口会持续显示服务端日志。
+     看到 Server ready 后，脚本会自动启动游戏，无需另开客户端。
+
+方式一  ·  解压到客户端目录内
+  游戏目录
+    ├─ DNF.exe
+    ├─ Script.pvf
+    └─ S9A5Server
+         └─ 一键启动.cmd
+
+方式二  ·  解压到 V34.3.6.2_Full 的上一级
+  游戏目录
+    ├─ V34.3.6.2_Full
+    │    ├─ DNF.exe
+    │    └─ Script.pvf
+    └─ S9A5Server
+         └─ 一键启动.cmd
+
+也支持把客户端放在脚本所在目录或其 V34.3.6.2_Full 子目录中。
+自动查找失败时，请在终端输入客户端文件夹的完整路径，脚本会记住该路径。
+本包不包含客户端及游戏资源，请使用自己有权使用的配套版本。
+
+运行与退出
+  • 游戏期间保持终端开启，可以最小化。退出游戏后自动停服。需要提前停服时按 Ctrl+C。
+  • 管理页面默认地址为 http://127.0.0.1:33103/ 。仅支持本机单账号。
+  • 角色存档为 data\s9a5-v1.sqlite3。首次运行自动创建空存档，请自行创建角色。
+  • 运行日志保存在 data\run。提示端口被占用时，请先检查旧服务端是否仍在运行。
+    默认端口为 33101、33102、33103、33104，可在停服后修改 Server\ports.json。
+  • 从旧包更新时，先停服并备份 data 文件夹，再把它放入新解压的 S9A5Server 目录。
+
+服务端源码与许可
+  https://github.com/DogDogWoW/S9A5Server/tree/{{COMMIT}}
+  许可文本和第三方声明见「开源许可」。

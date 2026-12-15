@@ -44,6 +44,10 @@ cargo run --locked --release -- check server.local.json
 
 Debug 可以使用原生资源、离线调试样例或显式混合调试。Release 运行必须提供 PVF。两种构建都不会自动创建角色。调试库和正式存档请分开使用。
 
+## Windows 玩家包
+
+在仓库根目录运行 `pwsh -NoProfile -File scripts/package-release.ps1` 生成玩家 ZIP。构建环境、输出目录和使用方式见[生成 Windows 玩家包](文档/开发/发布前检查.md#生成-windows-玩家包)。
+
 ## 贡献与许可
 
 欢迎提交改进。请先阅读[提交与 PR 规范](CONTRIBUTING.md#提交与-pr-规范)，每个功能点独立提交、单独提 PR，并说明改动前后的表现和验证结果。
