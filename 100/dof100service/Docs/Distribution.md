@@ -9,9 +9,9 @@ dist\
   Server\
     bin\          Serve100.Host.exe 及其依赖（自包含 win-x64）
     config\       server.json（随源码）、local.example.json、local.json（首次生成后归用户）
+    GmWeb\        网页 GM 前端（从 Server/GmWeb 复制）
     Data\         channel_info.etc、resource-manifest.json、Pvf\sk.dat、Pvf\Client100Profile.json、Pvf\Script.pvf
     runtime\      存档、日志（服务端首次启动时创建）
-  GM\             网页 GM 前端（服务端按 Server\..\GM 加载）
 ```
 
 ## 构建机器

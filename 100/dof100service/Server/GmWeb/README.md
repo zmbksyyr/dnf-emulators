@@ -9,7 +9,7 @@ Copyright (c) 2026 rewio，按 MIT 许可保留，完整文本见 [LICENSE.txt](
 
 ## 启动
 
-控制台（`dist\DNF控制台.exe`）启动服务器时会自动附加 `--gm-web`，前端从与 `Server` 同级的 `GM` 目录加载（源码是仓库顶层 `GM/`，成品是 `dist\GM\`）。服务端启动后
+日常入口 `DNF控制台.bat` 启动服务器时会自动附加 `--gm-web`。服务端启动后
 在 `Server/runtime/gm-web.json` 中写入本次随机回环端口，控制台“GM 工具”按钮
 会读取该文件并用默认浏览器打开。手动启动服务器时可在 Host 参数中显式添加
 `--gm-web`。

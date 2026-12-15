@@ -41,8 +41,7 @@ internal static class Program
 /// 成品目录结构（BUILD.bat 生成）：
 ///   DNF控制台.exe
 ///   Console\  控制台设置与日志
-///   Server\   服务端（bin\Serve100.Host.exe 程序、config、Data、runtime 存档）
-///   GM\       网页 GM 前端
+///   Server\   服务端（bin\Serve100.Host.exe 程序、config、Data、GmWeb 网页 GM、runtime 存档）
 /// 服务端路径永远按 exe 所在位置推出来，不需要用户设置。
 /// </summary>
 internal sealed class AppPaths
@@ -50,7 +49,6 @@ internal sealed class AppPaths
     public required string Root { get; init; }
     public string ConsoleDir => Path.Combine(Root, "Console");
     public string ServerRoot => Path.Combine(Root, "Server");
-    public string GmDir => Path.Combine(Root, "GM");
     public string HostExe => Path.Combine(ServerRoot, "bin", "Serve100.Host.exe");
     public string SettingsPath => Path.Combine(ConsoleDir, "console.json");
     public string RuntimeDir => Path.Combine(ServerRoot, "runtime");

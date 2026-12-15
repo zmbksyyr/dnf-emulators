@@ -8,8 +8,7 @@
 dist\
   DNF控制台.exe
   Console\   控制台设置 console.json、自选壁纸、启动器日志 minilauncher.log
-  Server\    bin\（服务端程序）、config\、Data\、runtime\（存档、日志、PVF 缓存）
-  GM\        网页 GM 前端
+  Server\    bin\（服务端程序）、config\、Data\、GmWeb\（网页 GM）、runtime\（存档、日志、PVF 缓存）
 ```
 
 服务端路径由 exe 所在位置推出来，不用设置。整个 `dist` 复制到别的地方也能用。BUILD.bat 会预热 PVF 缓存，成品第一次启动服务端约 20 秒。
@@ -42,7 +41,7 @@ dist\
 
 ## 网页 GM
 
-服务端带 `--gm-web` 启动，在 `Server\runtime\gm-web.json` 写入本次随机回环端口；“GM 工具”用系统默认浏览器打开，不占控制台窗口。GM 前端源码在仓库顶层 [GM](../GM/README.md)。
+服务端带 `--gm-web` 启动，在 `Server\runtime\gm-web.json` 写入本次随机回环端口；“GM 工具”用系统默认浏览器打开，不占控制台窗口。GM 前端源码在 [Server/GmWeb](../Server/GmWeb/README.md)。
 
 ## 精简启动器
 

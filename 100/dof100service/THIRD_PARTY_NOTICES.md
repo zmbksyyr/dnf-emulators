@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 服务端和框架源码来源 | 整理自本项目私有开发快照6e8ab067e3bf7788d656c84ef28ee835fe5ca7f0；可核实旧来源贡献包括enoughnow与hongye | 不改署为整理者原创；整仓授权与贡献范围待维护者落实 |
 | NativePvf100 | 原来源记录为DNF-100CN-PVF / DNF-100CNGM；原署名Copyright (c) 2026 rewio | 保留[原LICENSE](Server/src/Serve100.Infrastructure/Resources/NativePvf100/LICENSE)、SOURCE-SHA256与实际代码；子许可不覆盖外部profile和游戏资产 |
-| 网页 GM 前端（`GM`） | 从已安装的 `service100` 成品服 GM 前端资源提取；原署名 Copyright (c) 2026 rewio | 保留 [MIT 许可](Licenses/DNF100CN-GM-MIT.txt) 与 [GM/LICENSE.txt](GM/LICENSE.txt)；Host 侧接口按 S9A1 本地表重新实现，不包含成品服 GM 服务端二进制 |
+| 网页 GM 前端（`Server/GmWeb`） | 从已安装的 `service100` 成品服 GM 前端资源提取；原署名 Copyright (c) 2026 rewio | 保留 [MIT 许可](Licenses/DNF100CN-GM-MIT.txt) 与 [GmWeb/LICENSE.txt](Server/GmWeb/LICENSE.txt)；Host 侧接口按 S9A1 本地表重新实现，不包含成品服 GM 服务端二进制 |
 | .NET、NuGet依赖 | 以实际csproj和还原依赖为准 | 各组件继续适用各自条款，二进制分发另核对通知 |
 | DNF100Launcher、ResourceCompatibility | 本项目历史 `Serve100/Patch/Launcher` 与 `ClientCompatibility/TexturePaths100` 开发源码；后续修改位于 `ClientTools` | 保留来源和版本限定，沿用顶层许可待定边界；不包含客户端、原始证据或游戏资产，不将生成机器码的迁入视为新增授权 |
 

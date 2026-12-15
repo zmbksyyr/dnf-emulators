@@ -1,4 +1,4 @@
-﻿# 一键编译成品：dist\ 里得到 DNF控制台.exe + Console\ + Server\ + GM\，目标机器不用装 .NET。
+﻿# 一键编译成品：dist\ 里得到 DNF控制台.exe + Console\ + Server\，目标机器不用装 .NET。网页 GM 前端跟随服务端放在 Server\GmWeb。
 # 服务端不做单文件：它要按自身程序集位置加载 SQLite 原生库、计算自身哈希，所以完整放在 Server\bin。
 # 由仓库根目录 BUILD.bat 调用（Windows PowerShell 5.1）。
 # 重新编译只替换程序文件；dist\Server\runtime（存档）、dist\Server\config\local.json、dist\Console 里的设置不动。
@@ -73,7 +73,7 @@ Invoke-Checked '控制台编译失败' { dotnet publish (Join-Path $Root 'Consol
 Step "写入 $dist"
 New-Item -ItemType Directory -Force -Path $dist,(Join-Path $dist 'Console'),(Join-Path $dist 'Server') | Out-Null
 # Server：镜像程序和资源，保留 runtime（存档/日志）、config\local.json、Script.pvf。
-& robocopy $serverStage (Join-Path $dist 'Server') /MIR /XD runtime /XF local.json Script.pvf /NFL /NDL /NJH /NJS /NP | Out-Null
+& robocopy $serverStage (Join-Path $dist 'Server') /MIR /XD runtime GmWeb /XF local.json Script.pvf /NFL /NDL /NJH /NJS /NP | Out-Null
 if($LASTEXITCODE -ge 8){ Fail "复制服务端到 dist 失败 (robocopy $LASTEXITCODE)" }
 $localJson=Join-Path $dist 'Server\config\local.json'
 if(!(Test-Path -LiteralPath $localJson)){ Copy-Item -LiteralPath (Join-Path $dist 'Server\config\local.example.json') -Destination $localJson }
@@ -90,9 +90,11 @@ if(Test-Path -LiteralPath $pvfSrc){
 }elseif(!(Test-Path -LiteralPath $pvfDst)){
     Write-Host '  仓库里没有 Server\Data\Pvf\Script.pvf；第一次启动服务端时控制台会从客户端复制。' -ForegroundColor Yellow
 }
-# GM 前端
-& robocopy (Join-Path $Root 'GM') (Join-Path $dist 'GM') /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
-if($LASTEXITCODE -ge 8){ Fail "复制 GM 到 dist 失败 (robocopy $LASTEXITCODE)" }
+# 网页 GM 前端：服务端按 <root>\GmWeb 加载，所以放进 dist\Server\GmWeb（先镜像服务端时 /MIR 会删掉它，这里再补上）
+& robocopy (Join-Path $Root 'Server\GmWeb') (Join-Path $dist 'Server\GmWeb') /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+if($LASTEXITCODE -ge 8){ Fail "复制网页 GM 到 dist 失败 (robocopy $LASTEXITCODE)" }
+# 旧版成品里顶层的 GM 目录已不用
+if(Test-Path -LiteralPath (Join-Path $dist 'GM')){ Remove-Item -LiteralPath (Join-Path $dist 'GM') -Recurse -Force }
 # 控制台 exe
 Copy-Item -LiteralPath (Join-Path $consoleStage 'DnfConsole.exe') -Destination (Join-Path $dist 'DNF控制台.exe') -Force
 

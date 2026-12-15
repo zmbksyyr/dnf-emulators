@@ -6,7 +6,7 @@
 
 ## 最近维护（2026-12-14 ~ 2026-12-16）
 
-- **控制台 v4 重构 + 一键编译成品**：根目录 [BUILD.bat](BUILD.bat) 直接生成成品目录 `dist\`（`DNF控制台.exe` + `Console\` + `Server\` + `GM\`），目标机器不用装 .NET。控制台改为原生 WinForms（左菜单右内容），服务端路径自动识别、客户端只需选文件夹；网页 GM 前端从 `Server/GmWeb` 移到仓库顶层 [GM](GM/README.md)，点“GM 工具”用默认浏览器打开。旧控制台、旧 PUBLISH 发布流程、`Local-Run`/`Launcher-UI` 启动链已归档到 `100banben/_archive/S9A1-console-20261215`。
+- **控制台 v4 重构 + 一键编译成品**：根目录 [BUILD.bat](BUILD.bat) 直接生成成品目录 `dist\`（`DNF控制台.exe` + `Console\` + `Server\`），目标机器不用装 .NET。控制台改为原生 WinForms（左菜单右内容），服务端路径自动识别、客户端只需选文件夹；点“GM 工具”用默认浏览器打开网页 GM。旧控制台、旧 PUBLISH 发布流程、`Local-Run`/`Launcher-UI` 启动链已归档到 `100banben/_archive/S9A1-console-20261215`。
 - **控制台 v3.0 合并登录器**：控制台独立放在 [Console](Console/README.md)，启停服务端、本机单机 / 开服（局域网·外网）/ 连接服务器三种模式、账号注册登录、内嵌网页 GM、调试都在一个窗口；旧 `DnfConsole`、`DnfLogin`、`ClientTools/LauncherUI` 已归档到 `100banben/_archive/S9A1-launcher-20261215`。
 - **控制台 v2.5.0 内置精简启动器**：源码与 payload 位于 `Console/src/MiniLauncher/`（原 `DnfConsole/MiniLauncher/`）；启动游戏时控制台用隐藏 `--launcher` 模式拉起同一份 `DnfConsole.dll`，界面删除了“精简版启动器 DLL”路径设置，不再需要外部 `MiniLauncher.dll`。
 - **去掉成品 Kernel DLL 依赖**：native-notify 以 11 个可执行块和 39 处代码改写内嵌；仓库不再附带 `DNF100CN.Launcher.Kernel.dll`；`ClientHost`、`ClientEnhancement`、`DnfCapture` 均不启动。
@@ -171,7 +171,6 @@ GM 默认关闭。在 `Server/config/local.json` 的 `Gameplay` 对象中加入 
 | `BUILD.bat` | 一键编译成品到 `dist\` |
 | `Console` | DNF 控制台源码（启停服务端、进游戏、账号、GM 入口） |
 | `Console/src/MiniLauncher` | 控制台内置的精简启动器源码、补丁表和 native-notify payload |
-| `GM` | 网页 GM 前端（服务端 `--gm-web` 提供） |
 | `ClientTools` | 原 `DNF100Launcher`、资源兼容工具等源码 |
 | `Tool` | 编译、启停、抓包和发布工具 |
 | `Plugins/QuickTest100` | 客户端测试插件源码 |
