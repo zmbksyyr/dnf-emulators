@@ -85,6 +85,10 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
         CancellationToken token)
         =>RunProgressionAsync(account,character,operationId,
             new LocalGmSetSpCommand(account,character,sp,operationId,reason),token);
+    public Task<LocalGmProgressionReply> GrantTpAsync(string account,ushort character,ushort tp,Guid operationId,string reason,
+        CancellationToken token)
+        =>RunProgressionAsync(account,character,operationId,
+            new LocalGmSetTpCommand(account,character,tp,operationId,reason),token);
     private async Task<LocalGmProgressionReply> RunProgressionAsync(string account,ushort character,Guid operationId,
         SessionCommand command,CancellationToken token)
     {

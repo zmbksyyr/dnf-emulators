@@ -143,7 +143,7 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         web.MapPost("/api/characters/{id:long}/level",(long id,HttpContext context,CancellationToken token)=>AdjustProgression(id,"level",context,token));
         web.MapPost("/api/characters/{id:long}/exp",(long id,HttpContext context,CancellationToken token)=>AdjustProgression(id,"exp",context,token));
         web.MapPost("/api/characters/{id:long}/set-sp",(long id,HttpContext context,CancellationToken token)=>AdjustSp(id,context,token));
-        web.MapPost("/api/characters/{id:long}/set-tp",()=>Error("当前 GM 网页暂不支持修改 TP 加成。",501,true));
+        web.MapPost("/api/characters/{id:long}/set-tp",(long id,HttpContext context,CancellationToken token)=>AdjustTp(id,context,token));
         web.MapGet("/api/characters/{id:long}/cargo",(long id)=>NotFound());
         web.MapGet("/api/characters/{id:long}/premiums",(long id)=>NotFound());
         web.MapGet("/api/characters/{id:long}/creatures",(long id)=>NotFound());
@@ -317,7 +317,8 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
             growType,branches=new[] {new {id=growType,name=jobName}},
             jobs=new[] {new {id=row.Job,name=jobName,maximumLevel=100}},
             fatigue,fatigueLimit=limit,fatigueUsed=used,sp,remainingSp=sp,maximumRemainingSp=65535,minimumRemainingSp=0,
-            activeSkillPage=0,tp,totalTp=tp,bonusTp=0,revision
+            activeSkillPage=0,tp,remainingTp=tp,totalTp=tp,bonusTp=tp,maximumBonusTp=65535,minimumBonusTp=0,
+            customizationUnlocked=true,revision
         };
     }
 
@@ -751,7 +752,7 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
     {
         Span<byte> input=stackalloc byte[20];
         requestId.TryWriteBytes(input);
-        BinaryPrimitives.WriteUInt32LittleEndian(input[16..],kind switch {"level"=>0u,"exp"=>1u,_=>2u});
+        BinaryPrimitives.WriteUInt32LittleEndian(input[16..],kind switch {"level"=>0u,"exp"=>1u,"tp"=>3u,_=>2u});
         Span<byte> hash=stackalloc byte[32];
         SHA256.HashData(input,hash);
         Span<byte> result=stackalloc byte[16];
@@ -780,6 +781,30 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         {
             log.LogWarning(error,"GmWebSpAdjustFailed {Character}",id);
             return Error("SP 调整失败："+error.Message,503);
+        }
+    }
+
+    private async Task<IResult> AdjustTp(long id,HttpContext context,CancellationToken token)
+    {
+        var body=await ReadJsonAsync(context,token);
+        if(body is null)return Error("请求正文无效。");
+        if(!TryGet(body.Value,"value",out var value)||value.ValueKind!=JsonValueKind.Number||!value.TryGetInt32(out int desired)
+            ||desired is <0 or >ushort.MaxValue)return Error("目标 TP 无效。");
+        var row=ReadCharacter(id);
+        if(row is null)return Error("角色不存在，请刷新角色列表。",404);
+        Guid request=Guid.TryParse(Text(body.Value,"requestId"),out var parsed)?parsed:Guid.NewGuid();
+        try
+        {
+            var reply=await operators.GrantTpAsync(row.Account,(ushort)id,(ushort)desired,
+                ProgressionOperation(request,"tp"),"网页 GM 调整 TP",token);
+            if(reply.Status is "Granted" or "Replay" or "Unchanged")
+                return JsonResult(new {message=$"可用 TP 已调整为 {reply.Tp}。"});
+            return Error(reply.Reason??"TP 调整失败。",reply.Status=="Forbidden"?403:409);
+        }
+        catch(Exception error) when(error is InvalidDataException or IOException or OverflowException or InvalidOperationException)
+        {
+            log.LogWarning(error,"GmWebTpAdjustFailed {Character}",id);
+            return Error("TP 调整失败："+error.Message,503);
         }
     }
 

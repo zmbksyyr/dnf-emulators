@@ -8,6 +8,7 @@ internal static class LocalGmProgressionTests
     {
         yield return("GM progression level and experience grants advance stats skills points and replay exactly",GrantAndReplay);
         yield return("GM progression SP set replaces remaining points and replays exactly",SpSetAndReplay);
+        yield return("GM progression TP set replaces remaining points and replays exactly",TpSetAndReplay);
     }
 
     private static async Task GrantAndReplay()
@@ -66,5 +67,21 @@ internal static class LocalGmProgressionTests
         await fixture.ColdUnchanged(committed);
         Check.Equal(LocalGmStatus.Rejected,(await Run(command with {Sp=78})).Result);
         Check.Equal(LocalGmStatus.Rejected,(await Run(new LocalGmSetSpCommand("local",1,10,Guid.Empty,"bad operation"))).Result);
+    }
+
+    private static async Task TpSetAndReplay()
+    {
+        var fixture=await LocalGmGameTests.New("gm-tp");
+        var executor=fixture.Executor();
+        async Task<LocalGmOutcome> Run(SessionCommand command)
+            =>(LocalGmOutcome)fixture.Apply(await executor.ExecuteAsync(command,fixture.Context,default)).Outcome!;
+        var command=new LocalGmSetTpCommand("local",1,55,Guid.NewGuid(),"网页 GM 调整 TP");
+        Check.Equal(LocalGmStatus.Granted,(await Run(command)).Result);
+        Check.Equal((ushort)55,fixture.Account.Selected!.Gameplay.Progression.Tp);
+        var committed=fixture.Assets;
+        Check.Equal(LocalGmStatus.Replay,(await Run(command)).Result);
+        await fixture.ColdUnchanged(committed);
+        Check.Equal(LocalGmStatus.Rejected,(await Run(command with {Tp=56})).Result);
+        Check.Equal(LocalGmStatus.Rejected,(await Run(new LocalGmSetTpCommand("local",1,10,Guid.Empty,"bad operation"))).Result);
     }
 }
