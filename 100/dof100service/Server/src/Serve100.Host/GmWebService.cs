@@ -687,13 +687,16 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         long current=kind=="gold"?row.Gold:row.Cera;
         long delta=desired-current;
         if(delta==0)return JsonResult(new {message="数值未变化。"});
-        if(delta<0)return Error("当前网页 GM 只支持上调金币或点券，下调请使用游戏内机制或直接维护数据库。",409);
         Guid request=Guid.TryParse(Text(body.Value,"requestId"),out var parsed)?parsed:Guid.NewGuid();
         Guid operation=WalletOperation(request,(ushort)id);
         try
         {
-            var reply=await operators.GrantWalletAsync(new LocalGmWalletGrantCommand(row.Account,(ushort)id,
-                kind=="cera"?delta:0,kind=="gold"?delta:0,operation,kind=="gold"?"网页 GM 调整金币":"网页 GM 调整点券"),token);
+            string reason=kind=="gold"?"网页 GM 调整金币":"网页 GM 调整点券";
+            var reply=delta>0
+                ?await operators.GrantWalletAsync(new LocalGmWalletGrantCommand(row.Account,(ushort)id,
+                    kind=="cera"?delta:0,kind=="gold"?delta:0,operation,reason),token)
+                :await operators.DecreaseWalletAsync(new LocalGmWalletDecreaseCommand(row.Account,(ushort)id,
+                    kind=="cera"?-delta:0,kind=="gold"?-delta:0,operation,reason),token);
             if(reply.Status is "Granted" or "Replay")
                 return JsonResult(new {message=kind=="gold"?$"金币已调整为 {reply.CurrentGold}。":$"点券已调整为 {reply.CurrentCera}。"});
             return Error(reply.Reason??"金币/点券调整失败。",reply.Status=="Forbidden"?403:409);

@@ -237,6 +237,26 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
         return new(first.Status,intent.OperationId,CurrentCera:assets.Cera,CharacterRevision:assets.Revision,
             AccountRevision:assets.AccountRevision,ReadBack:true,CurrentGold:assets.Gold,WalletGrant:result);
     }
+    public async Task<LocalGmOperatorReply> DecreaseWalletAsync(LocalGmWalletDecreaseCommand intent,CancellationToken token)
+    {
+        if(!policy.CanUse(intent.Account))return new("Forbidden",intent.OperationId,"Account is not authorized for operator wallet changes");
+        var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
+            &&session.Snapshot.Get<LocalAccountSnapshot>() is {} account&&LocalEntryRules.Owns(account,session.Id)
+            &&account.Account==intent.Account&&account.Selected?.Id==intent.Character).ToArray();
+        if(candidates.Length!=1)return new("Rejected",intent.OperationId,"Exactly one selected online owner is required for the target");
+        var session=candidates[0];
+        var first=(await session.SubmitAsync(intent,token)).Outcome as LocalGmOutcome??throw new InvalidDataException("Unexpected wallet owner result");
+        if(first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))return new(first.Status,intent.OperationId,first.Reason);
+        var read=(await session.SubmitAsync(intent,token)).Outcome as LocalGmOutcome??throw new InvalidDataException("Unexpected wallet readback result");
+        if(read.Result!=LocalGmStatus.Replay||read.Assets is not {} assets)
+            return new(first.Status,intent.OperationId,"Wallet decrease completed but cold readback was not confirmed");
+        var receipt=assets.Receipts[$"gm-wallet-decrease:{intent.OperationId:N}"];
+        var result=JsonSerializer.Deserialize<LocalGmWalletAuditResult>(receipt.Result)??throw new InvalidDataException("Committed wallet decrease result is absent");
+        log.LogInformation("OperatorWalletDecreaseResult {OperationId} {Account} {Character} {CeraAmount} {GoldAmount} {Status} {Cera} {Gold}",
+            intent.OperationId,intent.Account,intent.Character,intent.CeraAmount,intent.GoldAmount,first.Status,assets.Cera,assets.Gold);
+        return new(first.Status,intent.OperationId,CurrentCera:assets.Cera,CharacterRevision:assets.Revision,
+            AccountRevision:assets.AccountRevision,ReadBack:true,CurrentGold:assets.Gold,WalletGrant:result);
+    }
     public static async Task<LocalGmOperatorReply> CallWalletAsync(string root,LocalGmWalletGrantCommand intent,CancellationToken token)
     {
         using var pipe=new NamedPipeClientStream(".",PipeName(root),PipeDirection.InOut,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
