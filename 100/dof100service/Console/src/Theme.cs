@@ -1,4 +1,4 @@
-using System.Drawing.Drawing2D;
+﻿using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 
 namespace DnfConsole;
@@ -12,7 +12,30 @@ internal static class Theme
     public static readonly Color Text = Color.FromArgb(0x2B, 0x22, 0x38);
     public static readonly Color Sub = Color.FromArgb(0x6E, 0x65, 0x80);
     public static readonly Color Dim = Color.FromArgb(0x9C, 0x93, 0xAA);
-    public static readonly Color OnWall = Color.White;
+    /// <summary>直接压在背景上的字（页面标题）用的颜色：背景深用白字，背景浅用深字。</summary>
+    public static Color OnWall { get; set; } = Color.White;
+    /// <summary>玻璃不透明度系数，1 = 设计默认（66%）。</summary>
+    public static float GlassFactor { get; set; } = 1f;
+
+    public static Color ParseColor(string? hex, Color fallback)
+    {
+        try { return string.IsNullOrWhiteSpace(hex) ? fallback : ColorTranslator.FromHtml(hex); } catch { return fallback; }
+    }
+
+    public static string Hex(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+
+    public static Color Mix(Color a, Color b, float t) =>
+        Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+
+    public static bool IsDark(Color c) => 0.299 * c.R + 0.587 * c.G + 0.114 * c.B < 150;
+
+    /// <summary>Win10“个性化 → 颜色”里的那套色板（挑了 24 个）。</summary>
+    public static readonly string[] Palette =
+    [
+        "#FFB900", "#F7630C", "#DA3B01", "#E81123", "#EA005E", "#C30052", "#E3008C", "#BF0077",
+        "#B146C2", "#881798", "#744DA9", "#6B69D6", "#0078D7", "#0063B1", "#2D7D9A", "#038387",
+        "#00B294", "#018574", "#10893E", "#498205", "#7E735F", "#4C4A48", "#515C6B", "#2B2B2B",
+    ];
     public static readonly Color Accent = Color.FromArgb(0xD7, 0x33, 0x5A);
     public static readonly Color AccentHover = Color.FromArgb(0xE4, 0x4D, 0x72);
     public static readonly Color AccentDown = Color.FromArgb(0xB8, 0x25, 0x4A);
@@ -123,7 +146,12 @@ internal class Clear : Panel
 internal sealed class Backdrop : Panel
 {
     Image? _image;
+    Color _base = Color.FromArgb(0x74, 0x4D, 0xA9);
     Bitmap? _sharp, _blur;
+
+    /// <summary>纯色模式的底色（Image 为空时用）。</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Color Base { get => _base; set { _base = value; Reset(); Invalidate(true); } }
 
     public Backdrop()
     {
@@ -144,16 +172,26 @@ internal sealed class Backdrop : Panel
         _sharp = new Bitmap(Width, Height);
         using (var g = Graphics.FromImage(_sharp))
         {
-            g.Clear(Theme.Caption);
-            if (_image != null)
+            if (_image == null)
+            {
+                // 纯色：同一个颜色左上略亮、右下略暗，再点几团柔光，玻璃下面才有层次
+                using var grad = new LinearGradientBrush(new Rectangle(0, 0, Width, Height), Theme.Mix(_base, Color.White, 0.18f), Theme.Mix(_base, Color.Black, 0.28f), 35f);
+                g.FillRectangle(grad, 0, 0, Width, Height);
+                Glow(g, Width * 0.22f, Height * 0.3f, Math.Max(Width, Height) * 0.45f, Theme.Mix(_base, Color.White, 0.45f), 90);
+                Glow(g, Width * 0.85f, Height * 0.8f, Math.Max(Width, Height) * 0.4f, Theme.Mix(_base, Color.Black, 0.4f), 110);
+            }
+            else
             {
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 float scale = Math.Max((float)Width / _image.Width, (float)Height / _image.Height);
                 float w = _image.Width * scale, h = _image.Height * scale;
                 g.DrawImage(_image, (Width - w) / 2, (Height - h) / 2, w, h);
             }
-            using var veil = new SolidBrush(Color.FromArgb(56, 255, 255, 255)); // 半透明：壁纸淡一点
-            g.FillRectangle(veil, 0, 0, Width, Height);
+            if (_image != null)
+            {
+                using var veil = new SolidBrush(Color.FromArgb(56, 255, 255, 255)); // 半透明：壁纸淡一点
+                g.FillRectangle(veil, 0, 0, Width, Height);
+            }
         }
         // 模糊：缩小再放大两次
         int sw = Math.Max(1, Width / 18), sh = Math.Max(1, Height / 18);
@@ -166,6 +204,14 @@ internal sealed class Backdrop : Panel
             g.PixelOffsetMode = PixelOffsetMode.Half;
             g.DrawImage(small, new Rectangle(0, 0, Width, Height));
         }
+    }
+
+    static void Glow(Graphics g, float cx, float cy, float r, Color c, int alpha)
+    {
+        using var path = new GraphicsPath();
+        path.AddEllipse(cx - r, cy - r, 2 * r, 2 * r);
+        using var br = new PathGradientBrush(path) { CenterColor = Color.FromArgb(alpha, c), SurroundColors = [Color.FromArgb(0, c)] };
+        g.FillPath(br, path);
     }
 
     protected override void OnPaintBackground(PaintEventArgs e)
@@ -206,7 +252,7 @@ internal class Glass : Clear
         var state = g.Save();
         g.SetClip(path);
         if (bd != null) bd.DrawBlur(g, bd.PointToClient(PointToScreen(Point.Empty)));
-        using (var tint = new SolidBrush(Color.FromArgb(Tint, 255, 255, 255))) g.FillPath(tint, path);
+        using (var tint = new SolidBrush(Color.FromArgb(Math.Clamp((int)(Tint * Theme.GlassFactor), 40, 250), 255, 255, 255))) g.FillPath(tint, path);
         g.Restore(state);
         if (Outline)
         {
@@ -220,6 +266,43 @@ internal class Glass : Clear
 internal sealed class Card : Glass
 {
     public Card() { Padding = new Padding(20); Margin = new Padding(0, 0, 0, 14); }
+}
+
+/// <summary>透明底的滑块（系统 TrackBar 不支持透明背景，在玻璃上会露出一块色块）。</summary>
+internal sealed class Slider : Control
+{
+    int _value;
+    public int Minimum { get; set; }
+    public int Maximum { get; set; } = 100;
+    public int Value { get => _value; set { int v = Math.Clamp(value, Minimum, Maximum); if (v == _value) return; _value = v; Invalidate(); ValueChanged?.Invoke(this, EventArgs.Empty); } }
+    public event EventHandler? ValueChanged;
+
+    public Slider()
+    {
+        SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        BackColor = Color.Transparent; Height = 30; Width = 260; Cursor = Cursors.Hand;
+    }
+
+    float K => DeviceDpi / 96f;
+    RectangleF Track => new(10 * K, Height / 2f - 2 * K, Width - 20 * K, 4 * K);
+
+    void SetFrom(int x) { var t = Track; Value = Minimum + (int)Math.Round((Maximum - Minimum) * Math.Clamp((x - t.X) / t.Width, 0, 1)); }
+    protected override void OnMouseDown(MouseEventArgs e) { SetFrom(e.X); base.OnMouseDown(e); }
+    protected override void OnMouseMove(MouseEventArgs e) { if (e.Button == MouseButtons.Left) SetFrom(e.X); base.OnMouseMove(e); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
+        var t = Track; float frac = Maximum == Minimum ? 0 : (float)(_value - Minimum) / (Maximum - Minimum);
+        using (var bg = new SolidBrush(Color.FromArgb(120, 255, 255, 255))) using (var path = Theme.Round(t, t.Height / 2)) g.FillPath(bg, path);
+        var done = new RectangleF(t.X, t.Y, Math.Max(t.Height, t.Width * frac), t.Height);
+        using (var fill = new SolidBrush(Theme.Accent)) using (var path = Theme.Round(done, t.Height / 2)) g.FillPath(fill, path);
+        float r = 8 * K, cx = t.X + t.Width * frac, cy = Height / 2f;
+        using var knob = new SolidBrush(Color.White);
+        using var ring = new Pen(Theme.Accent, 2 * K);
+        g.FillEllipse(knob, cx - r, cy - r, 2 * r, 2 * r);
+        g.DrawEllipse(ring, cx - r, cy - r, 2 * r, 2 * r);
+    }
 }
 
 /// <summary>左侧菜单按钮：透明底，选中时一块白色圆角玻璃 + 红字。</summary>

@@ -81,7 +81,7 @@ internal sealed class MainForm : Form, IPrompt
         Size = new Size(1280, 780); MinimumSize = new Size(1000, 640);
         StartPosition = FormStartPosition.CenterScreen;
         try { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!); } catch { }
-        LoadWallpaper();
+        ApplyBackground();
 
         _pageTitle.Dock = DockStyle.Top; _pageTitle.AutoSize = false; _pageTitle.Height = 50;
         _center.Controls.Add(_host);
@@ -107,21 +107,32 @@ internal sealed class MainForm : Form, IPrompt
         SelectPage(0);
     }
 
-    void LoadWallpaper()
+    /// <summary>按设置铺背景：纯色（默认）或图片；同时设玻璃不透明度和标题字色。</summary>
+    void ApplyBackground()
     {
-        try
+        var s = _core.S;
+        Theme.GlassFactor = Math.Clamp(s.GlassOpacity, 30, 95) / 66f;
+        var color = Theme.ParseColor(s.BackgroundColor, Color.FromArgb(0x74, 0x4D, 0xA9));
+        Image? image = null;
+        if (s.BackgroundMode == "image")
         {
-            if (File.Exists(_core.P.CustomWallpaper))
+            try
             {
-                using var fs = File.OpenRead(_core.P.CustomWallpaper);
-                _backdrop.Image = Image.FromStream(new MemoryStream(ReadAll(fs)));
-                return;
+                if (File.Exists(_core.P.CustomWallpaper))
+                {
+                    using var fs = File.OpenRead(_core.P.CustomWallpaper);
+                    image = Image.FromStream(new MemoryStream(ReadAll(fs)));
+                }
             }
+            catch (Exception e) { Log("自选图片读不了，改用内置壁纸：" + e.Message, LogKind.Warn); }
+            image ??= Theme.Resource("Assets.wallpaper.jpg");
         }
-        catch (Exception e) { Log("自选壁纸读不了，换回内置壁纸：" + e.Message, LogKind.Warn); }
-        _backdrop.Image = Theme.Resource("Assets.wallpaper.jpg");
+        _backdrop.Base = color;
+        _backdrop.Image = image;
+        Theme.OnWall = image != null || Theme.IsDark(color) ? Color.White : Theme.Text;
+        _pageTitle.ForeColor = Theme.OnWall;
+        _backdrop.Invalidate(true);
     }
-
     static byte[] ReadAll(Stream s) { using var m = new MemoryStream(); s.CopyTo(m); return m.ToArray(); }
 
     // ───────────────────────── 框架 ─────────────────────────
@@ -486,7 +497,7 @@ internal sealed class MainForm : Form, IPrompt
 
     Control BuildSettings()
     {
-        var page = new Clear();
+        var page = new Clear { AutoScroll = true };
 
         var client = new Card { Dock = DockStyle.Top, Height = 168 };
         var c = Flow(FlowDirection.TopDown);
@@ -506,32 +517,7 @@ internal sealed class MainForm : Form, IPrompt
         c.Controls.Add(pick);
         client.Controls.Add(c);
 
-        var look = new Card { Dock = DockStyle.Top, Height = 140 };
-        var l = Flow(FlowDirection.TopDown);
-        l.Controls.Add(Theme.Label("壁纸", 11.5f, bold: true));
-        l.Controls.Add(Theme.Label("默认是控制台自带的原创壁纸，也可以换成你自己的图片（只保存在本机）。", 9.5f, Theme.Sub));
-        var row1 = Flow(); row1.Margin = new Padding(0, 6, 0, 0);
-        var change = Theme.Button("更换壁纸…");
-        var reset = Theme.Button("恢复默认");
-        change.Click += (_, _) =>
-        {
-            using var dlg = new OpenFileDialog { Title = "选择壁纸图片", Filter = "图片|*.jpg;*.jpeg;*.png;*.bmp" };
-            if (dlg.ShowDialog(this) != DialogResult.OK) return;
-            try
-            {
-                using (var test = Image.FromFile(dlg.FileName)) { }
-                Directory.CreateDirectory(_core.P.ConsoleDir);
-                File.Copy(dlg.FileName, _core.P.CustomWallpaper, true);
-                LoadWallpaper();
-                Log("壁纸已更换。", LogKind.Ok);
-            }
-            catch (Exception e) { Info("这张图片用不了：" + e.Message); }
-        };
-        reset.Click += (_, _) => { try { File.Delete(_core.P.CustomWallpaper); } catch { } LoadWallpaper(); };
-        row1.Controls.AddRange([change, reset]);
-        l.Controls.Add(row1);
-        look.Controls.Add(l);
-
+        var look = BuildPersonalize();
         var dirs = new Card { Dock = DockStyle.Top, Height = 140 };
         var d = Flow(FlowDirection.TopDown);
         d.Controls.Add(Theme.Label("目录", 11.5f, bold: true));
@@ -547,11 +533,117 @@ internal sealed class MainForm : Form, IPrompt
 
         UpdateClientLabels();
         page.Controls.Add(dirs);
+        page.Controls.Add(new Clear { Dock = DockStyle.Top, Height = 14 });
         page.Controls.Add(look);
+        page.Controls.Add(new Clear { Dock = DockStyle.Top, Height = 14 });
         page.Controls.Add(client);
         return page;
     }
 
+    /// <summary>学 Win10“个性化”：背景选纯色或图片，色板 + 自定义颜色，玻璃透明度滑块，改了立刻生效。</summary>
+    Card BuildPersonalize()
+    {
+        var card = new Card { Dock = DockStyle.Top, Height = 300 };
+        Action saveLook = () => { }; // 下面的控件都建好后再接上
+        card.Layout += (_, _) => { if (card.Controls.Count > 0) { int h = card.Controls[0].Bottom + card.Padding.Bottom; if (card.Height != h) card.Height = h; } };
+        var l = Flow(FlowDirection.TopDown);
+        l.Controls.Add(Theme.Label("个性化", 11.5f, bold: true));
+
+        var modeRow = Flow(); modeRow.Margin = new Padding(0, 4, 0, 0);
+        modeRow.Controls.Add(Theme.Label("背景", 10f, Theme.Sub).Also(x => x.Margin = new Padding(0, 9, 12, 0)));
+        var solid = Theme.Button("纯色", width: 86); var picture = Theme.Button("图片", width: 86);
+        modeRow.Controls.AddRange([solid, picture]);
+        l.Controls.Add(modeRow);
+
+        // 纯色：色板 + 自定义
+        var swatches = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = Color.Transparent, Margin = new Padding(0, 2, 0, 0), MaximumSize = new Size(12 * 40, 0) };
+        var swatchButtons = new List<Button>();
+        foreach (var hex in Theme.Palette)
+        {
+            var color = Theme.ParseColor(hex, Color.Gray);
+            var b = new Button
+            {
+                Width = 34, Height = 34, FlatStyle = FlatStyle.Flat, BackColor = color, Margin = new Padding(0, 0, 6, 6), Cursor = Cursors.Hand,
+                Tag = hex, UseVisualStyleBackColor = false,
+            };
+            b.FlatAppearance.MouseOverBackColor = Theme.Mix(color, Color.White, 0.2f);
+            b.Click += (_, _) => { _core.S.BackgroundColor = hex; _core.S.BackgroundMode = "color"; saveLook(); };
+            swatchButtons.Add(b);
+            swatches.Controls.Add(b);
+        }
+        var custom = Theme.Button("自定义颜色…"); custom.Margin = new Padding(0, 4, 10, 0);
+        custom.Click += (_, _) =>
+        {
+            using var dlg = new ColorDialog { FullOpen = true, Color = Theme.ParseColor(_core.S.BackgroundColor, Color.Purple) };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            _core.S.BackgroundColor = Theme.Hex(dlg.Color); _core.S.BackgroundMode = "color"; saveLook();
+        };
+        var colorPanel = Flow(FlowDirection.TopDown); colorPanel.Dock = DockStyle.None; colorPanel.Margin = new Padding(0, 6, 0, 0);
+        colorPanel.Controls.Add(swatches);
+        colorPanel.Controls.Add(custom);
+        l.Controls.Add(colorPanel);
+
+        // 图片：自选 / 内置
+        var imagePanel = Flow(); imagePanel.Dock = DockStyle.None; imagePanel.Margin = new Padding(0, 6, 0, 0);
+        var pickImage = Theme.Button("选择图片…");
+        var builtIn = Theme.Button("用内置壁纸");
+        pickImage.Click += (_, _) =>
+        {
+            using var dlg = new OpenFileDialog { Title = "选择背景图片", Filter = "图片|*.jpg;*.jpeg;*.png;*.bmp" };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            try
+            {
+                using (var test = Image.FromFile(dlg.FileName)) { }
+                Directory.CreateDirectory(_core.P.ConsoleDir);
+                File.Copy(dlg.FileName, _core.P.CustomWallpaper, true);
+                _core.S.BackgroundMode = "image"; saveLook();
+            }
+            catch (Exception e) { Info("这张图片用不了：" + e.Message); }
+        };
+        builtIn.Click += (_, _) => { try { File.Delete(_core.P.CustomWallpaper); } catch { } _core.S.BackgroundMode = "image"; saveLook(); };
+        imagePanel.Controls.AddRange([pickImage, builtIn]);
+        l.Controls.Add(imagePanel);
+
+        // 透明度
+        var opacityRow = Flow(); opacityRow.Margin = new Padding(0, 8, 0, 0);
+        opacityRow.Controls.Add(Theme.Label("玻璃透明度", 10f, Theme.Sub).Also(x => x.Margin = new Padding(0, 6, 12, 0)));
+        var slider = new Slider { Minimum = 30, Maximum = 95, Margin = new Padding(0, 0, 0, 0) };
+        slider.Value = Math.Clamp(_core.S.GlassOpacity, 30, 95);
+        var value = Theme.Label("", 10f, Theme.Text).Also(x => x.Margin = new Padding(8, 6, 0, 0));
+        opacityRow.Controls.AddRange([Theme.Label("透", 9f, Theme.Sub).Also(x => x.Margin = new Padding(0, 7, 4, 0)), slider, Theme.Label("实", 9f, Theme.Sub).Also(x => x.Margin = new Padding(4, 7, 0, 0)), value]);
+        l.Controls.Add(opacityRow);
+        var debounce = new System.Windows.Forms.Timer { Interval = 120 };
+        debounce.Tick += (_, _) => { debounce.Stop(); saveLook(); };
+        slider.ValueChanged += (_, _) => { _core.S.GlassOpacity = slider.Value; value.Text = slider.Value + "%"; debounce.Stop(); debounce.Start(); };
+
+        void Sync()
+        {
+            bool isColor = _core.S.BackgroundMode != "image";
+            Style(solid, isColor); Style(picture, !isColor);
+            colorPanel.Visible = isColor; imagePanel.Visible = !isColor;
+            foreach (var b in swatchButtons)
+            {
+                bool on = isColor && string.Equals((string)b.Tag!, _core.S.BackgroundColor, StringComparison.OrdinalIgnoreCase);
+                b.FlatAppearance.BorderSize = on ? 3 : 1;
+                b.FlatAppearance.BorderColor = on ? Theme.Text : Color.White;
+            }
+            value.Text = _core.S.GlassOpacity + "%";
+        }
+        static void Style(Button b, bool on)
+        {
+            b.BackColor = on ? Theme.Accent : Color.White; b.ForeColor = on ? Color.White : Theme.Text;
+            b.FlatAppearance.BorderColor = on ? Theme.Accent : Theme.Line;
+            b.FlatAppearance.MouseOverBackColor = on ? Theme.AccentHover : Theme.Hover;
+        }
+        void SaveLook() { _core.S.Save(); ApplyBackground(); Sync(); }
+        saveLook = SaveLook;
+        solid.Click += (_, _) => { _core.S.BackgroundMode = "color"; SaveLook(); };
+        picture.Click += (_, _) => { _core.S.BackgroundMode = "image"; SaveLook(); };
+        Sync();
+
+        card.Controls.Add(l);
+        return card;
+    }
     void UpdateClientLabels()
     {
         var folder = _core.S.ClientFolder;

@@ -16,6 +16,13 @@ internal sealed class Settings
     /// <summary>默认账号的密码（单机用，存在本机 console.json，进游戏时自动登录）。</summary>
     public string DefaultPassword { get; set; } = "";
 
+    /// <summary>背景：color = 纯色（默认），image = 图片（自选图，没有就用内置壁纸）。</summary>
+    public string BackgroundMode { get; set; } = "color";
+    /// <summary>纯色背景的颜色，#RRGGBB。</summary>
+    public string BackgroundColor { get; set; } = "#744DA9";
+    /// <summary>玻璃面板不透明度（30~95%），越小越透。</summary>
+    public int GlassOpacity { get; set; } = 66;
+
     [JsonIgnore] public bool AccountMode => DefaultAccount != AccountStore.LocalAccount;
 
     [JsonIgnore] public string Path { get; private set; } = "";
