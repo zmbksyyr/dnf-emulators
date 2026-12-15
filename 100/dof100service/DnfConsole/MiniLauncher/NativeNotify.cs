@@ -8,6 +8,42 @@ internal static partial class MiniLauncherHost
     // Installs the native-notify adaptations without loading DNF100CN.Launcher.Kernel.dll.
     // The blocks and site patches are the exact output the finished launcher's kernel produces for
     // this pinned client; the payload is embedded in this assembly and pinned by SHA256.
+    // The resourcePath block redirects imagepacks2/soundpacks/video/music/replay to an absolute
+    // client directory stored at ResourceBaseRva as a uint32 UTF-16 length plus the characters
+    // (with trailing backslash). The block code ignores lengths of 0 or >= 0x3FF.
+    private const int ResourceBaseRva = 0x15030A20;
+    private const int ResourceBaseMaxChars = 0x3FE;
+
+    private static bool WriteResourceBaseDirectory(byte[] blockBlob, string clientDirectory, out string error)
+    {
+        error = "";
+        int offset = 0, blockIndex = -1;
+        for (int i = 0; i < NativeNotifyPayload.Blocks.Length; i++)
+        {
+            var b = NativeNotifyPayload.Blocks[i];
+            if (ResourceBaseRva >= b.rva && ResourceBaseRva < b.rva + b.length) { blockIndex = i; offset += ResourceBaseRva - b.rva; break; }
+            offset += b.length;
+        }
+        if (blockIndex < 0) { error = "resource base slot is outside the native-notify blocks"; return false; }
+        var block = NativeNotifyPayload.Blocks[blockIndex];
+        int blockEnd = offset - (ResourceBaseRva - block.rva) + block.length;
+
+        string directory = Path.GetFullPath(clientDirectory).TrimEnd('\\', '/') + "\\";
+        int capacity = Math.Min(ResourceBaseMaxChars, (blockEnd - offset - 4) / 2 - 1);
+        if (directory.Length > capacity)
+        {
+            error = $"client directory is too long for the resource path slot ({directory.Length} > {capacity} chars)";
+            return false;
+        }
+
+        uint oldLength = BitConverter.ToUInt32(blockBlob, offset);
+        Array.Clear(blockBlob, offset, 4 + (int)Math.Max(oldLength + 1, (uint)directory.Length + 1) * 2);
+        BitConverter.GetBytes((uint)directory.Length).CopyTo(blockBlob, offset);
+        System.Text.Encoding.Unicode.GetBytes(directory).CopyTo(blockBlob, offset + 4);
+        Log("Native-notify resource directory: " + directory);
+        return true;
+    }
+
     private static bool ApplyNativeNotify(int pid, string expectedImagePath, out string error)
     {
         error = "";
@@ -50,6 +86,9 @@ internal static partial class MiniLauncherHost
                 error = "built-in native-notify block payload length mismatch";
                 return false;
             }
+
+            if (!WriteResourceBaseDirectory(blockBlob, Path.GetDirectoryName(expectedImagePath)!, out error))
+                return false;
 
             var patches = new (int Rva, byte[] Before, byte[] After)[NativeNotifyPayload.Patches.Length];
             for (int i = 0; i < patches.Length; i++)
