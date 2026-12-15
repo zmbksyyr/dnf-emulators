@@ -8,6 +8,7 @@ internal static class GmItemCatalogTests
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
         yield return ("GM name catalog cold build warm reuse replacement corruption and cancellation", Cache);
+        yield return ("GM item catalog parses level rarity jobs and stackable type", Metadata);
     }
 
     internal static string Write(string label, string name = "Healing potion") => ResourceCacheTests.Write(label,
@@ -49,5 +50,25 @@ internal static class GmItemCatalogTests
         try { await GmItemCatalog.LoadAsync(pvf, null, cache); }
         catch (Exception error) when (error is InvalidDataException or IOException or InvalidOperationException) { failed = true; }
         Check.True(failed); Check.Equal(previous, await File.ReadAllTextAsync(cache));
+    }
+
+    private static async Task Metadata()
+    {
+        string pvf = ResourceCacheTests.Write("gm-metadata",
+            ("list/equipment.lst", Encoding.ASCII.GetBytes("120 `equipment/sword.equ`"), 0),
+            ("list/stackable.lst", Encoding.ASCII.GetBytes("110 `stackable/potion.stk`"), 0),
+            ("equipment/sword.equ", Encoding.ASCII.GetBytes(
+                "[name]\n`Bronze sword`\n[equipment type]\n`[ssword]` 0\n[minimum level]\n42\n[rarity]\n3\n[usable job]\n`[swordman]` `[fighter]`\n"), 0),
+            ("stackable/potion.stk", Encoding.ASCII.GetBytes(
+                "[name]\n`Healing potion`\n[stackable type]\n`[booster]` 0\n[minimum level]\n2\n[rarity]\n1\n[usable job]\n`[all]`\n"), 0));
+        var result = await GmItemCatalog.LoadAsync(pvf, null, Path.Combine(Program.Work, "gm-metadata.json"));
+        var sword = result.Items.Single(item => item.Id == 120);
+        Check.Equal(42, sword.Level);
+        Check.Equal(3, sword.Rarity);
+        Check.Equal("swordman,fighter", sword.Jobs);
+        var potion = result.Items.Single(item => item.Id == 110);
+        Check.Equal("booster", potion.Group);
+        Check.Equal(1, potion.Rarity);
+        Check.Equal("all", potion.Jobs);
     }
 }

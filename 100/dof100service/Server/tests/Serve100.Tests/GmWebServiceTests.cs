@@ -12,6 +12,7 @@ internal static class GmWebServiceTests
         yield return("GM web equipment types use canonical frontend codes",EquipmentTypes);
         yield return("GM web quest chain closures follow prerequisites dependencies and children",QuestClosures);
         yield return("GM web package job masks keep the all-jobs sentinel and single-job bits",PackageJobs);
+        yield return("GM web item job labels convert to the frontend class mask",JobMasks);
     }
 
     private static Task EquipmentTypes()
@@ -51,6 +52,15 @@ internal static class GmWebServiceTests
         Check.True(GmWebService.PackageJobs(0).SequenceEqual(["[all]"]));
         Check.True(GmWebService.PackageJobs(1).SequenceEqual(["鬼剑士（男）"]));
         Check.True(GmWebService.PackageJobs(0b101).SequenceEqual(["鬼剑士（男）","神枪手（男）"]));
+        return Task.CompletedTask;
+    }
+
+    private static Task JobMasks()
+    {
+        Check.Equal(ushort.MaxValue,GmWebService.JobMask("all"));
+        Check.Equal((ushort)1,GmWebService.JobMask("swordman"));
+        Check.Equal((ushort)5,GmWebService.JobMask("swordman,gunner"));
+        Check.Equal((ushort)0,GmWebService.JobMask("unknown"));
         return Task.CompletedTask;
     }
 }

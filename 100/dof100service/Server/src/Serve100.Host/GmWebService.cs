@@ -33,12 +33,18 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         "鬼剑士（男）","格斗家（女）","神枪手（男）","魔法师（女）","圣职者（男）","神枪手（女）","暗夜使者",
         "格斗家（男）","魔法师（男）","黑暗武士","缔造者","鬼剑士（女）","守护者","魔枪士","圣职者（女）","枪剑士"
     ];
+    private static readonly string[] JobLabels=
+    [
+        "swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter","at mage",
+        "demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"
+    ];
+    private static readonly string[] RarityNames=["普通","高级","稀有","神器","史诗","勇者","传说","神话"];
     private static readonly (string Key,bool Implemented)[] CapabilityRows=
     [
         ("account.premium",false),("adventure.exp",false),("adventure.mercenary",false),("adventure.view",false),
         ("character.creatures",false),("character.equipment-options",false),("character.talismans",false),
         ("drop.catalog",false),("dungeon.difficulty-catalog",false),("dungeon.unlock",false),
-        ("give.amplify",false),("give.browse",false),("give.package",true),("give.search",true),
+        ("give.amplify",false),("give.browse",true),("give.package",true),("give.search",true),
         ("give.skin-card",false),("give.weiyang",false),("guild.hall",false),("mail.delete",false),
         ("quest.accept",true),("quest.ready",false),("raid.quotas-reset",false),("storage.capacity",false),
         ("storage.gold",false),("storage.move",false),("storage.sort",false)
@@ -152,13 +158,10 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         web.MapGet("/api/characters/{id:long}/creatures",(long id)=>NotFound());
         web.MapGet("/api/creature-effects",()=>JsonResult(Array.Empty<object>()));
         web.MapGet("/api/skin-cards",()=>JsonResult(Array.Empty<object>()));
-        web.MapGet("/api/server-items",()=>JsonResult(Array.Empty<object>()));
-        web.MapGet("/api/server-items/browse",()=>JsonResult(new {total=0,rows=Array.Empty<object>()}));
-        web.MapGet("/api/server-items/categories",()=>JsonResult(Array.Empty<object>()));
-        web.MapGet("/api/item-labels",()=>JsonResult(new
-        {
-            rarities=new Dictionary<string,string>{{"0","普通"}},presentRarities=new[]{0}
-        }));
+        web.MapGet("/api/server-items",(HttpContext context,CancellationToken token)=>SearchServerItems(context,token));
+        web.MapGet("/api/server-items/browse",(HttpContext context,CancellationToken token)=>BrowseServerItems(context,token));
+        web.MapGet("/api/server-items/categories",()=>ServerItemCategories());
+        web.MapGet("/api/item-labels",()=>ItemLabelsAsync());
         web.MapGet("/api/equipment",(HttpContext context,CancellationToken token)=>SearchEquipment(context, token));
         web.MapGet("/api/stackables",(HttpContext context,CancellationToken token)=>SearchStackables(context, token));
         web.MapGet("/api/stackable-types",()=>SearchStackableTypes());
@@ -736,6 +739,10 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
             string? type=context.Request.Query["type"].FirstOrDefault()?.Trim();
             int offset=ParseInt(context.Request.Query["offset"],0);
             int limit=Math.Clamp(ParseInt(context.Request.Query["limit"],35),1,200);
+            int minimumLevel=ParseInt(context.Request.Query["minLevel"],0);
+            int maximumLevel=ParseInt(context.Request.Query["maxLevel"],150);
+            int rarity=ParseInt(context.Request.Query["rarity"],-1);
+            int job=ParseInt(context.Request.Query["job"],-1);
             string? label=TypeLabel(type);
             IEnumerable<GmCatalogItem> filtered=catalog.Where(item=>item.Kind=="equipment");
             if(!string.IsNullOrEmpty(query))
@@ -744,10 +751,14 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
                     ||item.Path.Contains(query,StringComparison.OrdinalIgnoreCase));
             if(label is not null)
                 filtered=filtered.Where(item=>EquipmentType(item.Path)==label);
+            if(minimumLevel>0)filtered=filtered.Where(item=>item.Level>=minimumLevel);
+            if(maximumLevel>0)filtered=filtered.Where(item=>item.Level<=maximumLevel);
+            if(rarity>=0)filtered=filtered.Where(item=>item.Rarity==rarity);
+            if(job>=0&&job<JobLabels.Length)filtered=filtered.Where(item=>(JobMask(item.Jobs)&(1<<job))!=0);
             var rows=filtered.ToArray();
             object[] page=rows.Skip(offset).Take(limit).Select(item=>new
             {
-                id=item.Id,name=DisplayName(item),level=0,rarity=0,type=EquipmentType(item.Path),jobs="all",
+                id=item.Id,name=DisplayName(item),level=item.Level,rarity=item.Rarity,type=EquipmentType(item.Path),jobs=item.Jobs,
                 durability="—",server=false
             }).ToArray();
             return JsonResult(new {total=rows.Length,items=page});
@@ -775,7 +786,10 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
             if(!string.IsNullOrEmpty(type))
                 filtered=filtered.Where(item=>string.Equals(item.Group,type,StringComparison.OrdinalIgnoreCase));
             var rows=filtered.ToArray();
-            object[] page=rows.Skip(offset).Take(30).Select(item=>new {id=item.Id,name=DisplayName(item),type=item.Group}).ToArray();
+            object[] page=rows.Skip(offset).Take(30).Select(item=>new
+            {
+                id=item.Id,name=DisplayName(item),type=item.Group,level=item.Level,rarity=item.Rarity
+            }).ToArray();
             return JsonResult(new {total=rows.Length,items=page});
         }
         catch(Exception error) when(error is IOException or InvalidDataException or JsonException)
@@ -797,6 +811,114 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         catch(Exception error) when(error is IOException or InvalidDataException or JsonException)
         {
             log.LogWarning(error,"GmWebStackableTypesFailed");
+            return Error("物品目录暂不可用："+error.Message,503);
+        }
+    }
+
+    private async Task<IResult> SearchServerItems(HttpContext context,CancellationToken token)
+    {
+        try
+        {
+            var catalog=await CatalogAsync();
+            string? query=context.Request.Query["q"].FirstOrDefault()?.Trim();
+            int limit=Math.Clamp(ParseInt(context.Request.Query["limit"],60),1,200);
+            IEnumerable<GmCatalogItem> filtered=catalog;
+            if(!string.IsNullOrEmpty(query))
+                filtered=filtered.Where(item=>item.Name.Contains(query,StringComparison.OrdinalIgnoreCase)
+                    ||item.Id.ToString(CultureInfo.InvariantCulture).Contains(query,StringComparison.OrdinalIgnoreCase)
+                    ||item.Path.Contains(query,StringComparison.OrdinalIgnoreCase));
+            return JsonResult(filtered.Take(limit).Select(item=>new
+            {
+                id=item.Id,name=DisplayName(item),kind=item.Kind,
+                type=item.Kind=="equipment"?EquipmentType(item.Path):item.Group,
+                minimumLevel=item.Level,rarity=item.Rarity,jobs=item.Jobs
+            }).ToArray());
+        }
+        catch(Exception error) when(error is IOException or InvalidDataException or JsonException)
+        {
+            log.LogWarning(error,"GmWebServerItemSearchFailed");
+            return Error("物品目录暂不可用："+error.Message,503);
+        }
+    }
+
+    private async Task<IResult> BrowseServerItems(HttpContext context,CancellationToken token)
+    {
+        try
+        {
+            var catalog=await CatalogAsync();
+            string? kind=context.Request.Query["kind"].FirstOrDefault()?.Trim();
+            string? type=Unwrap(context.Request.Query["type"].FirstOrDefault());
+            string? query=context.Request.Query["q"].FirstOrDefault()?.Trim();
+            int offset=ParseInt(context.Request.Query["offset"],0);
+            int limit=Math.Clamp(ParseInt(context.Request.Query["limit"],35),1,200);
+            int minimumLevel=ParseInt(context.Request.Query["minLevel"],0);
+            int maximumLevel=ParseInt(context.Request.Query["maxLevel"],150);
+            int rarity=ParseInt(context.Request.Query["rarity"],-1);
+            int job=JobIndex(Unwrap(context.Request.Query["job"].FirstOrDefault()));
+            IEnumerable<GmCatalogItem> filtered=catalog;
+            if(!string.IsNullOrEmpty(kind))filtered=filtered.Where(item=>item.Kind==kind);
+            if(!string.IsNullOrEmpty(type))
+                filtered=filtered.Where(item=>string.Equals(
+                    item.Kind=="equipment"?EquipmentType(item.Path):item.Group,type,StringComparison.OrdinalIgnoreCase));
+            if(!string.IsNullOrEmpty(query))
+                filtered=filtered.Where(item=>item.Name.Contains(query,StringComparison.OrdinalIgnoreCase)
+                    ||item.Id.ToString(CultureInfo.InvariantCulture).Contains(query,StringComparison.OrdinalIgnoreCase)
+                    ||item.Path.Contains(query,StringComparison.OrdinalIgnoreCase));
+            if(minimumLevel>0)filtered=filtered.Where(item=>item.Level>=minimumLevel);
+            if(maximumLevel>0)filtered=filtered.Where(item=>item.Level<=maximumLevel);
+            if(rarity>=0)filtered=filtered.Where(item=>item.Rarity==rarity);
+            if(job>=0)filtered=filtered.Where(item=>(JobMask(item.Jobs)&(1<<job))!=0);
+            var rows=filtered.ToArray();
+            object[] page=rows.Skip(offset).Take(limit).Select(item=>new
+            {
+                id=item.Id,name=DisplayName(item),level=item.Level,rarity=item.Rarity,
+                type=item.Kind=="equipment"?EquipmentType(item.Path):item.Group,jobs=item.Jobs
+            }).ToArray();
+            return JsonResult(new {total=rows.Length,rows=page});
+        }
+        catch(Exception error) when(error is IOException or InvalidDataException or JsonException)
+        {
+            log.LogWarning(error,"GmWebServerItemBrowseFailed");
+            return Error("物品目录暂不可用："+error.Message,503);
+        }
+    }
+
+    private async Task<IResult> ServerItemCategories()
+    {
+        try
+        {
+            var catalog=await CatalogAsync();
+            var rows=catalog.Select(item=>new
+            {
+                kind=item.Kind,type=item.Kind=="equipment"?EquipmentType(item.Path):item.Group
+            }).GroupBy(item=>(item.kind,item.type))
+                .Select(group=>new {kind=group.Key.kind,type=group.Key.type,label=group.Key.type,count=group.Count()})
+                .OrderBy(item=>item.kind,StringComparer.Ordinal).ThenBy(item=>item.type,StringComparer.Ordinal).ToArray();
+            return JsonResult(rows);
+        }
+        catch(Exception error) when(error is IOException or InvalidDataException or JsonException)
+        {
+            log.LogWarning(error,"GmWebServerItemCategoriesFailed");
+            return Error("物品目录暂不可用："+error.Message,503);
+        }
+    }
+
+    private async Task<IResult> ItemLabelsAsync()
+    {
+        try
+        {
+            var catalog=await CatalogAsync();
+            int[] present=catalog.Select(item=>item.Rarity).Distinct().Order().ToArray();
+            var rarities=new Dictionary<string,string>(StringComparer.Ordinal);
+            for(int rarity=0;rarity<RarityNames.Length;rarity++)rarities[rarity.ToString(CultureInfo.InvariantCulture)]=RarityNames[rarity];
+            foreach(int rarity in present)
+                if(!rarities.ContainsKey(rarity.ToString(CultureInfo.InvariantCulture)))
+                    rarities[rarity.ToString(CultureInfo.InvariantCulture)]=$"品质 {rarity}";
+            return JsonResult(new {rarities,presentRarities=present});
+        }
+        catch(Exception error) when(error is IOException or InvalidDataException or JsonException)
+        {
+            log.LogWarning(error,"GmWebItemLabelsFailed");
             return Error("物品目录暂不可用："+error.Message,503);
         }
     }
@@ -1234,6 +1356,33 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
     private static string DisplayName(GmCatalogItem item)=>string.IsNullOrWhiteSpace(item.Name)?$"物品 #{item.Id}":item.Name;
 
     private static string? TypeLabel(string? code)=>string.IsNullOrWhiteSpace(code)?null:code;
+
+    private static string? Unwrap(string? value)
+    {
+        if(string.IsNullOrWhiteSpace(value))return null;
+        value=value.Trim();
+        if(value.Length>=2&&value[0]=='['&&value[^1]==']')value=value[1..^1];
+        return value.Trim();
+    }
+
+    private static int JobIndex(string? label)
+    {
+        label=Unwrap(label);
+        if(string.IsNullOrEmpty(label)||label.Equals("all",StringComparison.OrdinalIgnoreCase))return -1;
+        return Array.FindIndex(JobLabels,item=>item.Equals(label,StringComparison.OrdinalIgnoreCase));
+    }
+
+    internal static ushort JobMask(string? jobs)
+    {
+        if(string.IsNullOrWhiteSpace(jobs)||jobs.Trim().Equals("all",StringComparison.OrdinalIgnoreCase))return ushort.MaxValue;
+        ushort mask=0;
+        foreach(string part in jobs.Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries))
+        {
+            int index=JobIndex(part);
+            if(index>=0)mask|=(ushort)(1<<index);
+        }
+        return mask;
+    }
 
     internal static string EquipmentType(string path)
     {
