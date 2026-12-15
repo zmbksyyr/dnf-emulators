@@ -317,12 +317,13 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     command=new LocalPositionCommand(position.X,position.Y,position.GridDirection,position.Speed);break;
                 case LocalEntryPackets.TownChangeOpcode:
                     var townChange=LocalEntryPackets.ReadTownChangeRequest(packet.Body);
-                    if(context.Session.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus
-                        &&townChange.OpaqueTail.AsSpan().IndexOfAnyExcept((byte)0)>=0)
+                    bool zeroTail=townChange.OpaqueTail.AsSpan().IndexOfAnyExcept((byte)0)<0;
+                    if(context.Session.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus&&!zeroTail)
                         throw new ProtocolException("Oculus lobby transfer requires the native zero extended fields");
                     command=new LocalTownChangeCommand(townChange.Town,townChange.Area,townChange.X,townChange.Y,
                         townChange.Direction,townChange.PreviousTown,townChange.PreviousArea)
-                        {TransitionKind=townChange.CanonicalSeriaWarpKind,TargetNpcId=townChange.CanonicalTargetNpcId};break;
+                        {TransitionKind=townChange.CanonicalSeriaWarpKind,TargetNpcId=townChange.CanonicalTargetNpcId,
+                            NativeZeroTail=Serve100.Protocol.Native.NativeGameCodec.Enabled&&zeroTail};break;
                 case LocalEntryPackets.RoomReturnOpcode:
                     LocalEntryPackets.ReadRoomReturnRequest(packet.Body);command=new LocalRoomReturnCommand();break;
                 case LocalEntryPackets.MotionOpcode:
@@ -563,6 +564,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                             await module._world.ReturnToTownAsync(context.Session,View(motionReturn),token);
                     }
                     break;
+                case LocalEntryStatus.TutorialReturnEcho:break; // C42 已发送 N23/N24，不再重建场景或发送失败 ACK。
                 case LocalEntryStatus.TownAreaChanged:
                 case LocalEntryStatus.TownAreaReplay:
                     var town=View(state.Selected!);

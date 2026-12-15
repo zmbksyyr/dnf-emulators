@@ -39,6 +39,7 @@ public interface ILocalTownRoutes
 public sealed record LocalTownChangeCommand(uint Town, byte Area, ushort X, ushort Y, byte Direction,
     uint PreviousTown, byte PreviousArea) : SessionCommand
 {
+    public bool NativeZeroTail { get; init; }
     public byte TransitionKind { get; init; }
     public uint TargetNpcId { get; init; }
     public bool NativeNpc { get; init; }

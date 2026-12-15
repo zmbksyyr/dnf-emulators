@@ -12,6 +12,8 @@
 
 原生新手教程走同一条回城流程。C42 先登记待恢复状态，再保存教程完成进度。教程完成不创建或清除 `LocalTownRecovery`，因此中间的 C143、C120 同步不替代有效的 C35 位置确认。排查时应在 `LocalTutorialCompleted` 和位置保存后看到一次 `TownStateRestored`，该日志不代表客户端窗口已打开。
 
+教程 C42 之后、有效 C35 之前，原生客户端可能紧接着发一条原地 C36。仅当待恢复状态来自当前角色匹配的教程、教程已完成且副本空闲、来源与目标同区、目标坐标及方向与当前角色和冻结回城点完全一致、资源允许该点且扩展字段全零时，记录 `LocalEntryTutorialReturnEcho`。此时不发送切区失败，不重发 N23/N24，不写库，也不消费待恢复状态。其他请求仍按既有切区规则校验。
+
 普通单人进出副本不发送N9建队或解散通知。原生单人管理器本身注册自身slot0与leader0，不需要用可见队伍补足加载身份；真实C35恢复只继续角色、资产、技能和任务投影。玩家主动创建的普通队伍和洞察队伍保留成员，回城不代替玩家退队。C13主动退出的独立资格与队伍清理见[主动退队](Entry.md#主动退出自身队伍)。这避免了此前临时建队后kind3删除造成的“队伍已解散”消息和音效；实际游戏画面仍由用户验收。
 
 对应实现：[Game](../../Server/src/Serve100.Game/LocalRevival.cs)、[Host](../../Server/src/Serve100.Host/LocalRevivalModule.cs)、[生命周期](../../Server/src/Serve100.Host/LocalDeathLifecycle.cs)、[Protocol](../../Server/src/Serve100.Protocol/LocalRevivalPackets.cs)。原生 NOTI32 的匹配消费者33D6340读取 actor:u16/state:u8/flag:u8；状态1恢复完整 HP/MP。ACK41 的337E100在成功字节后读取 actor:u16/flag:u8。货币通知14保留119字节条目规则，不能用旧版本两字节成功包替代。

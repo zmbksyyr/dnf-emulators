@@ -147,8 +147,6 @@ internal static class TutorialTests
         await owner.SubmitAsync(new ObserveFrameCommand("TutorialBoot"),token);
         Check.Equal("SelectorAcknowledged",(await owner.SubmitAsync(new LocalDungeonSelectCommand(777),token)).Status);
         Check.Equal("EntryStarted",(await owner.SubmitAsync(new LocalDungeonEnterCommand(777,true,0),token)).Status);
-        Check.Equal("Loaded",(await owner.SubmitAsync(new LocalDungeonLoadedCommand(),token)).Status);
-        var run=owner.Snapshot.Get<LocalDungeonState>()!;
         var frames=new List<WirePacket>();
         var context=new RouteContext(owner,(raw,_)=>{
             frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));
@@ -160,22 +158,74 @@ internal static class TutorialTests
         {
             using var entry=new LocalEntryModule(f.Store,[],()=>0);
             var routes=new RouteRegistry(LocalTutorialModule.Routes(LocalRevivalModule.Routes(entry.Routes(),new LocalGameplayRulesTests.QuestCatalog())));
-            async Task Dispatch(ushort op,ushort sequence,byte[] body)
+            async Task<string> Dispatch(ushort op,ushort sequence,byte[] body)
             {
                 var packet=new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,op,sequence,false,body,[]);
                 Check.True(routes.TryGet(packet.Key,out var handler));
-                await handler.HandleAsync(packet,context,token);
+                return (await handler.HandleAsync(packet,context,token)).Outcome;
             }
+            await Dispatch(191,10,[0,1]);
+            Check.Equal(0,frames.Count);
+            Check.Equal(LocalDungeonPhase.Loading,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
+            Check.Equal("Loaded",(await owner.SubmitAsync(new LocalDungeonLoadedCommand(),token)).Status);
+            var run=owner.Snapshot.Get<LocalDungeonState>()!;
+            var before=owner.Snapshot.Get<LocalAccountSnapshot>()!;
+            var facts=f.Facts();
+            var selected=before.Selected!;
+            foreach(var (state,sequence) in new (byte,ushort)[]{(0,11),(1,12),(1,13)})
+            {
+                await Dispatch(191,sequence,[state,1]);
+                var notice=frames.Single();
+                Check.Equal(new RouteKey(TransportKind.Game,PacketDirection.ServerToClient,0,170),notice.Key);
+                Check.Equal(sequence,notice.Sequence);
+                Check.Bytes([(byte)selected.Id,(byte)(selected.Id>>8),state,1],notice.Body);
+                frames.Clear();
+            }
+            await Dispatch(191,14,[2,1]);
+            await Dispatch(191,15,[0,2]);
+            Check.Equal(0,frames.Count);
+            var tutorial=selected.Gameplay.Tutorial!;
+            var executor=new LocalDungeonExecutor(f.Store,new Towns(),c,new FoundationExecutor());
+            foreach(var progress in new[]{tutorial with {Completed=true},tutorial with {Dungeon=778}})
+            {
+                var other=selected with {Gameplay=selected.Gameplay with {Tutorial=progress}};
+                var snapshot=owner.Snapshot;
+                var mismatch=snapshot with {Modules=snapshot.Modules!.SetItem(typeof(LocalAccountSnapshot),before with {Selected=other})};
+                var rejected=await executor.ExecuteAsync(new LocalDungeonSceneControlCommand(0,1),new(owner.Id,mismatch),token);
+                Check.True(rejected is {Prepared:null,Outcome:LocalDungeonOutcome {Result:LocalDungeonStatus.Rejected,Apply:false}});
+            }
+            Check.Equal(run,owner.Snapshot.Get<LocalDungeonState>());
+            Check.Equal(before,owner.Snapshot.Get<LocalAccountSnapshot>());
+            Check.Equal(facts,f.Facts());
             await Dispatch(42,1,[]);
             var account=owner.Snapshot.Get<LocalAccountSnapshot>()!;
             Check.True(account.Selected!.Gameplay.Tutorial!.Completed);
             Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{23,24}));
             var recovery=owner.Snapshot.Get<LocalTownRecovery>();
-            Check.True(recovery is {SelectorOnly:false} && recovery.RunId==run.RunId && recovery.Current(account),
+            Check.True(recovery is {SelectorOnly:false,TutorialReturn:true} && recovery.RunId==run.RunId && recovery.Current(account),
                 "Tutorial completion lost the returning run before town position confirmation");
 
+            // The native C36 follows C42 immediately. An identical return point is not another trip.
+            frames.Clear();
+            byte[] echo=Convert.FromHexString("26000000008D06DE00052600000000000000000000");
+            var saved=f.Facts();
+            Check.Equal("LocalEntryTutorialReturnEcho",await Dispatch(36,16,echo));
+            Check.Equal("LocalEntryTutorialReturnEcho",await Dispatch(36,17,echo));
+            Check.Equal(0,frames.Count);
+            foreach(int index in new[]{5,9,14,15,16,20})
+            {
+                var other=echo.ToArray();
+                other[index]=(byte)(index==20?5:other[index]+1);
+                Check.Equal("LocalEntryRejected",await Dispatch(36,18,other));
+                Check.True(frames.Single() is {Class:1,Opcode:36});
+                Check.Bytes(LocalEntryPackets.TownChangeRejected(38,0),frames.Single().Body);
+                frames.Clear();
+            }
+            Check.Equal(account,owner.Snapshot.Get<LocalAccountSnapshot>());
+            Check.Equal(saved,f.Facts());
+
             // Native town sync can precede the first position report. Neither ACK consumes recovery.
-            await Dispatch(143,2,Convert.FromHexString("002400000001"));
+            await Dispatch(143,2,Convert.FromHexString("001F00000001"));
             await Dispatch(120,3,[]);
             Check.Equal(recovery,owner.Snapshot.Get<LocalTownRecovery>());
             Check.True(frames.All(p=>p.Opcode is not (13 or 14)));
@@ -190,6 +240,8 @@ internal static class TutorialTests
             frames.Clear();
             await Dispatch(35,5,position);
             Check.Equal(0,frames.Count);
+            Check.Equal("LocalEntryRejected",await Dispatch(36,19,echo));
+            Check.True(frames.Single() is {Class:1,Opcode:36});
         }
         finally{NativeGameCodec.Enabled=previous;}
     }

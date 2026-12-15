@@ -67,9 +67,10 @@ public static class LocalDungeonPackets
     public static byte[] SceneControl(ushort actor,byte state,byte kind=0)
     {
         if(state>1)throw new ProtocolException("Unsupported dungeon scene control state");
-        if(kind is not (0 or 3))throw new ProtocolException("Unsupported dungeon scene control kind");
+        if(kind is not (0 or 1 or 3))throw new ProtocolException("Unsupported dungeon scene control kind");
         // AF044 N170/033D7DC0 reads actorU16, stateU8, kindU8. Kind0
         // dispatches opposite scene-control branches for state0 and state1;
+        // kind1 is restricted to loaded opening scenes by the game owner;
         // kind3 is the story-map scene flip used by 天空之城下层 (颠倒的世界).
         return [(byte)actor,(byte)(actor>>8),state,kind];
     }

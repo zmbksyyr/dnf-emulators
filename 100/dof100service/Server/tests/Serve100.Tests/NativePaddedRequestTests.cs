@@ -22,6 +22,110 @@ internal static class NativePaddedRequestTests
         yield return("Native padded op29 483 31 32 34 pick the captured skill and quest application bodies",SkillAndQuestBodies);
         yield return("Native padded op777 class replacement picks the captured 15-byte body",ClassChange777);
         yield return("Native 0/36 push projects current fatigue and keeps the static template for full or absent account",FatigueProjection036);
+        yield return("Native login 0/108 excludes return event 2531 and preserves the remaining rows and extras",LoginVisibility108);
+        yield return("Native 0/108 projection respects field boundaries and rejects incomplete templates",VisibilityTemplate108);
+        yield return("Native town bootstrap precedes ACK143 once per successful selection on the same connection",TownBootstrapPerSelection);
+    }
+
+    private sealed record Scene(LocalDungeonPhase Phase):SessionCommand,IModuleOutcome
+    {
+        public string Status=>"Scene";
+        public ImmutableArray<IModuleState> StateChanges=>[LocalDungeonState.Empty with {Phase=Phase}];
+    }
+    private sealed class SceneExecutor:ICommandExecutor
+    {
+        public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+            =>ValueTask.FromResult(new CommandEffect("Scene",(Scene)command));
+    }
+    private sealed class EntryReply:IFrameHandler
+    {
+        public string Selection {get;set;}="LocalEntrySelected";
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            if(packet.Opcode==4)return new(Selection);
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,143,packet.Sequence,
+                LocalEntryPackets.BootstrapAccepted()),token);
+            return new("LocalEntryAlreadyTownReady");
+        }
+    }
+    private static async Task TownBootstrapPerSelection()
+    {
+        bool previous=NativeGameCodec.Enabled;
+        NativeGameCodec.Enabled=true;
+        try
+        {
+            await using var session=new GameSession(8,new SceneExecutor());
+            var inner=new EntryReply();
+            var routes=NativeFinishedModule.Routes([
+                new(new(TransportKind.Game,PacketDirection.ClientToServer,1,4),inner),
+                new(new(TransportKind.Game,PacketDirection.ClientToServer,1,143),inner)])
+                .ToDictionary(row=>row.Key.Opcode,row=>row.Value);
+            var frames=new List<WirePacket>();
+            var context=new RouteContext(session,(bytes,_)=>
+            {
+                frames.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));
+                return ValueTask.CompletedTask;
+            },(_,_)=>ValueTask.CompletedTask);
+            async Task Sync(bool expectPushes)
+            {
+                frames.Clear();
+                await routes[143].HandleAsync(Packet(143,[0,31,0,0,0,1]),context,default);
+                Check.Equal((expectPushes?NativeFinishedTemplates.AfterBootstrap.Length:0)+1,frames.Count);
+                if(expectPushes)Check.True(frames.SkipLast(1).Select(p=>(p.Class,p.Opcode))
+                    .SequenceEqual(NativeFinishedTemplates.AfterBootstrap.Select(p=>((byte)0,p.Opcode))));
+                Check.Equal(((byte)1,(ushort)143),(frames[^1].Class,frames[^1].Opcode));
+            }
+            await routes[4].HandleAsync(Packet(4,[0,0]),context,default);
+            await Sync(true);
+            await Sync(false);
+            frames.Clear();
+            inner.Selection="LocalEntryNotSelected";
+            await routes[4].HandleAsync(Packet(4,[1,0]),context,default);
+            Check.Equal(0,frames.Count);
+            await Sync(false);
+            inner.Selection="LocalEntrySelected";
+            await routes[4].HandleAsync(Packet(4,[1,0]),context,default);
+            await session.SubmitAsync(new Scene(LocalDungeonPhase.Ready));
+            await Sync(false);
+            await session.SubmitAsync(new Scene(LocalDungeonPhase.Idle));
+            await Sync(true);
+            await Sync(false);
+        }
+        finally {NativeGameCodec.Enabled=previous;}
+    }
+
+    private static Task LoginVisibility108()
+    {
+        var push=NativeFinishedTemplates.AfterSelect.Single(p=>p.Opcode==108);
+        var projected=NativeFinishedModule.PushBody(push,null);
+        Check.Equal((ushort)20,new PacketReader(push.Body).U16());
+        Check.Equal((ushort)19,new PacketReader(projected).U16());
+        // Independently checked projection of the built-in list: 19 events, both extras, one alignment byte.
+        Check.Equal(1524,projected.Length);
+        Check.Bytes(Hex("703D4700D5CBBF9B24031279441C49D165D77123BB387F899F4540A2371095DA"),
+            System.Security.Cryptography.SHA256.HashData(projected));
+        return Task.CompletedTask;
+    }
+
+    private static Task VisibilityTemplate108()
+    {
+        static byte[] Project(byte[] body)=>NativeFinishedModule.PushBody(new(108,Convert.ToHexString(body)),null);
+        // The same two bytes as the excluded ID inside a DSTR or extra must not be touched.
+        var id=new PacketWriter().U16(2531).Bytes();
+        var other=new PacketWriter().U16(2520).U32(0).Block(id).Block([]).U8(0).Bytes();
+        var removed=new PacketWriter().U16(2531).U32(0).Block([]).Block([]).U8(0).Bytes();
+        var extra=new PacketWriter().U16(2520).U32(2531).Raw(new byte[44]).Bytes();
+        var original=new PacketWriter().U16(2).Raw(removed).Raw(other).U8(2)
+            .U16(2531).Raw(new byte[48]).Raw(extra).U8(0).Bytes();
+        var expected=new PacketWriter().U16(1).Raw(other).U8(1).Raw(extra).Raw(new byte[2]).Bytes();
+        Check.Bytes(expected,Project(original));
+        Check.Bytes(expected,Project(expected));
+        removed[^1]=2;
+        Check.Throws<ProtocolException>(()=>Project(new PacketWriter().U16(1).Raw(removed).U8(0).U16(0).Bytes()));
+        Check.Throws<ProtocolException>(()=>Project(original[..^4]));
+        original[^1]=1;
+        Check.Throws<ProtocolException>(()=>Project(original));
+        return Task.CompletedTask;
     }
 
     private static byte[] Hex(string hex)=>Convert.FromHexString(hex);

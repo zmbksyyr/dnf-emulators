@@ -449,10 +449,12 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
         switch(command)
         {
             case LocalDungeonSceneControlCommand control:
-                // kind0: 原生普通场景同步；kind3: 天空之城下层「颠倒的世界」等
-                // 剧情地图的场景翻转（客户端 C191 body = state,kind，实测 kind=3）。
-                // 两者都只做外观同步，不推进加载/房间清空/任务收据/持久数据。
-                if(!loading||run.Scene is null||run.Death is not null||control.State>1||control.Kind is not (0 or 3))
+                // kind1 只同步当前角色已加载的开场演出；不能用场景消息代替加载确认或完成教程。
+                bool tutorialControl=control.Kind==1 && run.Gate==LocalTutorialRules.Gate && run.RunId!=Guid.Empty
+                    && run.Phase==LocalDungeonPhase.Ready && !run.CreateCurrentRoom
+                    && character.Gameplay.Tutorial is {Completed:false} opening && run.Definition?.Id==opening.Dungeon;
+                if(!loading||run.Scene is null||run.Death is not null||control.State>1
+                    ||(control.Kind is not (0 or 3)&&!tutorialControl))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"No current scene or unsupported scene control");
                 return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.SceneControl,account,run)
                     {SceneControlState=control.State,SceneControlKind=control.Kind});

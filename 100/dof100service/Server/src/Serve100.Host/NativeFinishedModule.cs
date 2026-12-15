@@ -104,13 +104,18 @@ public static class NativeFinishedModule
     // the current character's used/limit; a static full bar makes fatigue items
     // fail the client's local check and no 1/507 request is ever sent.
     public static byte[] PushBody(NativeFinishedTemplates.Push push,LocalAccountSnapshot? account)
-        =>push.Opcode==36&&account?.Selected is {} selected
-            ?LocalEntryPackets.Fatigue(LocalEntryModule.View(selected)):push.Body;
+        =>push.Opcode switch
+        {
+            36 when account?.Selected is {} selected=>LocalEntryPackets.Fatigue(LocalEntryModule.View(selected)),
+            // 角色列表和选角共用此模板。尚无回归资格判定，不把样本中的回归活动推给所有账号。
+            108=>NativeEventListTemplate.WithoutEvent(push.Body,2531),
+            _=>push.Body
+        };
     private sealed class PushAfter(IFrameHandler inner) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            // 首登：这 32 个城镇推送全部在 1/143 回包之前发完，1/143 是最后一个回包。
+            // 每次选角后的首个城镇 1/143：先发完城镇推送，最后回 1/143。
             // 先回 1/143 再推的话客户端不会发 1/1873，所以先推再交给原处理器回 1/143。
             if(packet.Opcode==143&&InTown(context.Session)&&FirstBootstrap(context.Session))
             {
@@ -124,16 +129,21 @@ public static class NativeFinishedModule
                 return early;
             }
             var result=await inner.HandleAsync(packet,context,token);
+            // 返回选角不换连接。只有新的选角成功才开始下一轮城镇初始化。
+            bool selected=packet.Opcode==4&&result.Outcome=="LocalEntrySelected";
+            if(selected)
+            {
+                var flags=Sessions.GetOrCreateValue(context.Session);
+                lock(flags)flags.Bootstrap=false;
+            }
             await FlushDeferred(context,token);
             NativeFinishedTemplates.Push[]? pushes=packet.Opcode switch
             {
                 8 when FirstLoginMode&&result.Outcome.Contains("List",StringComparison.Ordinal)=>AfterList(context),
-                4 when FirstLoginMode&&result.Outcome.Contains("Selected",StringComparison.Ordinal)=>AfterSelect,
+                4 when FirstLoginMode&&selected=>AfterSelect,
                 63 when FirstLoginMode&&result.Outcome.Contains("AccountInfo",StringComparison.Ordinal)=>NativeFinishedTemplates.AfterAccountInfo,
                 // 再登模式进城没有 0/342、0/1367、0/1330，且 0/1141 已由原处理器发出，补发会重复。
                 120 when FirstLoginMode&&result.Outcome.Contains("TownLoading",StringComparison.Ordinal)=>NativeFinishedTemplates.AfterTownLoading,
-                // 这 32 个推送对应城镇里的首个 1/143；新角色的首个 1/143 在教程副本里，
-                // 此时推城镇包会让客户端加载副本失败、被踢回选角。只在城镇里发。
                 _=>null
             };
             if(pushes is null)return result;

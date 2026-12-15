@@ -10,7 +10,7 @@ public enum LocalEntryStatus
     PositionSaved, Returned, Exited, EmptyRosterProbeRejected, Invalid, InvalidPhase, JobUnavailable, CapacityReached, LeaseLost, PersistenceFailure,
     PendingQuestRejected, MotionSaved, TownAreaChanged, RoomReturned, TownAreaReplay, RoomReturnReplay, TownRouteUnavailable, DungeonMotionObserved,
     DuelChannelInfo, DuelChannelInfoUnavailable, DuelLoading, DuelReady, OptionsSaved, DuelMovementObserved, DuelArcadeEntrance, DuelAreaChanged,
-    OculusSelectionUnavailable, OculusLoading, OculusReady, OculusMovementObserved, OculusAreaChanged
+    OculusSelectionUnavailable, OculusLoading, OculusReady, OculusMovementObserved, OculusAreaChanged, TutorialReturnEcho
 }
 public enum LocalChannelKind { Town, FreeDuel, RankedDuel, Oculus }
 public sealed record LocalChannelState(LocalChannelKind Kind,bool Ready=false,LocalTownPoint? Position=null,
@@ -403,6 +403,15 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     var origin=LocalTownRules.Point(before.Selected!);
                     var target=new LocalTownPoint((ushort)change.Town,change.Area,change.X,change.Y,change.Direction);
                     var declared=new LocalTownPoint((ushort)change.PreviousTown,change.PreviousArea,0,0,0);
+                    // 原生教程退出时，C42 与原地 C36 可连续到达。已提交的落点无需再切区；
+                    // 这不是道路许可，也不能代替稍后的真实 C35 恢复。
+                    if(change is {NativeZeroTail:true,NativeNpc:false,TransitionKind:0,TargetNpcId:0}
+                        && origin==target && LocalTownRules.SameArea(origin,declared)
+                        && before.Selected!.Gameplay.Tutorial is {Completed:true} completedOpening && completedOpening.ReturnPoint==target
+                        && context.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Idle}
+                        && context.Snapshot.Get<LocalTownRecovery>() is {TutorialReturn:true,SelectorOnly:false} recovery
+                        && recovery.Current(before) && towns.AllowsPosition(before.Selected,target))
+                        return Result(LocalEntryStatus.TutorialReturnEcho);
                     if(LocalTownRules.Replay(before,target,declared,false,change.TransitionKind,change.TargetNpcId,change.NativeNpc))
                         return !change.NativeNpc || towns.AllowsNpcTransition(before.LastSceneTransition!.From,target,before.Selected!,change.TargetNpcId)
                             ?Result(LocalEntryStatus.TownAreaReplay):Result(LocalEntryStatus.Invalid);

@@ -16,6 +16,7 @@ public sealed record LocalTownRecovery(Guid Owner,long Epoch,ushort CharacterId,
     // Cancelling an authorized selector never left the ready town's asset owner.
     // Its pending projection still blocks another dungeon entry until native C35.
     public bool SelectorOnly { get; init; }
+    public bool TutorialReturn { get; init; }
     public bool Current(LocalAccountSnapshot account)=>RunId!=Guid.Empty && Owner==account.OwnerGuid
         && Epoch==account.Epoch && CharacterId==account.Selected?.Id && account.Phase==LocalEntryPhase.TownReady;
 }
@@ -204,7 +205,11 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                 // refused/replayed revive, or an unproved town/floor event.
                 PotionCooldowns=status==LocalRevivalStatus.Revived?ImmutableDictionary<string,long>.Empty:character.Gameplay.PotionCooldowns}};
         var write=await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,nextAssets,token);
-        var pending=status==LocalRevivalStatus.Returned?new LocalTownRecovery(account.OwnerGuid,account.Epoch,character.Id,run.RunId):null;
+        var pending=status==LocalRevivalStatus.Returned?new LocalTownRecovery(account.OwnerGuid,account.Epoch,character.Id,run.RunId)
+        {
+            TutorialReturn=command is LocalDungeonReturnCommand {Expired:false} && run.Gate==LocalTutorialRules.Gate
+                && character.Gameplay.Tutorial is {Completed:false} opening && run.Definition?.Id==opening.Dungeon
+        }:null;
         try{LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);return new("LocalRevival",Prepared:new Prepared(write,nextRun,status,pending,account,assets,run));}catch{write.Dispose();throw;}
     }
     private sealed class Prepared(IPreparedLocalAssetsWrite write,LocalDungeonState run,LocalRevivalStatus status,LocalTownRecovery? recovery,
