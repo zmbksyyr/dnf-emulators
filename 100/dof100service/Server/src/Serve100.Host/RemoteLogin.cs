@@ -130,7 +130,12 @@ public sealed class RemoteLoginHttpService(ServerOptions options,RemoteAccounts 
         {
             var remote=context.Connection.RemoteIpAddress;
             if(remote is null||!filter.Allows(new IPEndPoint(remote,context.Connection.RemotePort)))
-            {log.LogWarning("RemoteAddressRejected Http {Remote}",remote);context.Response.StatusCode=403;return;}
+            {
+                log.LogWarning("RemoteAddressRejected Http {Remote}",remote);
+                context.Response.StatusCode=403;
+                await context.Response.WriteAsJsonAsync(new {ok=false,message=$"本机公网 IP {remote?.MapToIPv4()} 不在服务器白名单里，请让服主放行"});
+                return;
+            }
             await next(context);
         });
         app.MapGet("/api/health",()=>Results.Json(new {ok=true,channelPort=options.ChannelPort,advertise=options.AdvertisedAddress,accounts=accounts.Count()}));

@@ -100,7 +100,17 @@ internal sealed class LoginForm : Form
             using var http = new HttpClient { BaseAddress = new Uri($"http://{server}:{httpPort}/"), Timeout = TimeSpan.FromSeconds(10) };
             Append(login ? "正在登录…" : "正在注册…", Color.DeepSkyBlue);
             using var response = await http.PostAsJsonAsync(login ? "api/login" : "api/register", new { account, password });
-            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            string body = await response.Content.ReadAsStringAsync();
+            JsonDocument json;
+            try { json = JsonDocument.Parse(body); }
+            catch (JsonException)
+            {
+                Append((int)response.StatusCode == 403
+                    ? "✘ 服务器拒绝了本机 IP（不在白名单），请让服主放行本机公网 IP。"
+                    : $"✘ 登录服务返回异常（HTTP {(int)response.StatusCode}），端口是否填成了游戏端口？", Color.IndianRed);
+                return;
+            }
+            using var _json = json;
             var root = json.RootElement;
             if (!root.TryGetProperty("ok", out var ok) || !ok.GetBoolean())
             {
