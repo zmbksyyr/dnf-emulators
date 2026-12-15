@@ -1,3 +1,4 @@
+using DfoServer.Game.Chat;
 using DfoServer.Game.Inventory.Models;
 
 namespace DfoServer.Network.Builders.Inventory;
@@ -88,17 +89,11 @@ internal static class MagicBoxPackets
     static IReadOnlyList<MagicBoxGrantedItem> VisibleRewards(IReadOnlyList<MagicBoxGrantedItem> rewards) =>
         rewards.Where(reward => reward.Slot >= 0).ToArray();
 
-    // NOTI86 (SERVER_BROADCAST) subType 18：客户端 023C1B33 读取角色名、随机盒ID、奖励物品ID并输出 dstr 70435 公告。
-    public static byte[] Broadcast(string characterName, int boxItemId, int rewardItemId)
+    // 服务器组内跨频道发送时，接收端可能没有开盒角色的缓存。系统聊天正文携带三个名称。
+    public static byte[] Announcement(string characterName, string boxName, string rewardName)
     {
-        byte[] name = DfoServer.Game.Characters.CharacterName.Encoding.GetBytes(characterName);
-        using var stream = new MemoryStream(1 + 1 + name.Length + 8);
-        using var writer = new BinaryWriter(stream);
-        writer.Write((byte)18);
-        writer.Write(checked((byte)name.Length));
-        writer.Write(name);
-        writer.Write(boxItemId);
-        writer.Write(rewardItemId);
-        return stream.ToArray();
+        string text = ChatText.Truncate($"玩家[{characterName}]从[{boxName}]中获得了[{rewardName}]",
+            ServerNoticePackets.InformationMaxBytes, out _);
+        return ServerNoticePackets.Chat(text);
     }
 }

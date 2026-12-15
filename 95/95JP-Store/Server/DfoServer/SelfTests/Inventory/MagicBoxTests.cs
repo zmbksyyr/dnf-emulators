@@ -1,3 +1,11 @@
+using System.Net;
+using DfoServer.GameWorld.Characters;
+using DfoServer.GameWorld.Towns;
+using DfoServer.Network;
+using DfoServer.Network.Handlers.Inventory;
+using DfoServer.Network.Projection;
+using DfoServer.Network.Projection.Inventory;
+using DfoServer.Network.Protocol;
 using System.Collections.Immutable;
 using DfoServer.Game.Inventory.Services;
 using DfoServer.Game.Inventory.Models;
@@ -64,10 +72,9 @@ internal static class MagicBoxTests
 ");
         Check(definition.Available && definition.MaterialItemId == 10007367 && definition.MaterialCount == 1 &&
             definition.Pools.Length == 2 && definition.Pools[0].Rewards[0] == new MagicBoxReward(2600014, 18000, 2, true) &&
-            definition.Pools[0].Rewards[1] == new MagicBoxReward(2600015, 5000, 1, false) &&
-            MagicBoxPackets.Broadcast("123", 2682272, 2600014).SequenceEqual(
-                new byte[] { 18, 3, (byte)'1', (byte)'2', (byte)'3', 0xA0, 0xED, 0x28, 0x00, 0x4E, 0xAC, 0x27, 0x00 }),
-            "random box parser reads independent reward pools, broadcast flag and NOTI 86 subType 18 packet");
+            definition.Pools[0].Rewards[1] == new MagicBoxReward(2600015, 5000, 1, false),
+            "random box parser reads independent reward pools and the broadcast flag");
+        RunAnnouncementsAsync(towns, resources).GetAwaiter().GetResult();
         var samsung = MagicBoxCatalog.Parse(@"
 [stackable type]
 `[random ss upgradable legacy]` 1
@@ -143,8 +150,12 @@ internal static class MagicBoxTests
         var seriaDefinition = resources.MagicBoxes.Get(2682272);
         Check(seriaDefinition.Available && seriaDefinition.MaterialItemId == 0 && seriaDefinition.MaterialCount == 0 &&
             seriaDefinition.Pools.Length == 3 &&
-            seriaDefinition.Pools[0].Rewards[0] == new MagicBoxReward(42, 40000, 1) &&
-            seriaDefinition.Pools[1].Rewards[0] == new MagicBoxReward(490701711, 5000, 10) &&
+            ((seriaDefinition.Pools[0].Rewards[0] == new MagicBoxReward(42, 40000, 1) &&
+              seriaDefinition.Pools[1].Rewards[0] == new MagicBoxReward(490701711, 5000, 10)) ||
+             // 两版资源的第三奖池分别为 84、91 项，后续按实际奖池逐项检查奖励和公告顺序。
+             (seriaDefinition.Pools is [{ Rewards.Length: 40 }, { Rewards.Length: 40 }, { Rewards.Length: 84 or 91 }] &&
+              seriaDefinition.Pools[0].Rewards[0] == new MagicBoxReward(2683400, 10, 1) &&
+              seriaDefinition.Pools[1].Rewards[0] == new MagicBoxReward(490011635, 10, 1, true))) &&
             seriaDefinition.Pools[2].Rewards[0] == new MagicBoxReward(30, 10000, 1),
             "Seria lucky box reward groups and no-material rule come directly from the active PVF");
         Check(resources.Items.Get(2682272).Kind == ItemKind.Consumable,
@@ -246,8 +257,16 @@ internal static class MagicBoxTests
                 BitConverter.ToInt32(luckyAck, luckyDoubleCountOffset + 4) == visibleDoubled[0].ItemId,
                 "Seria lucky threshold response renders the doubled reward in the right-hand list");
             var bulkOpened = service.Open(character, noMaterial, out var bulkReceipt);
-            Check(bulkOpened.Accepted && bulkReceipt is { OpenCount: 10, MaterialSlot: -1 } && bulkOpened.Plan!.After.Find(new(InventoryListType.Main, 70)) is null,
-                "PVF-defined Seria ten-open consumes all requested boxes when reward space is available");
+            // 奖励可复用刚扣空的 70 号格。按实际物品核对源盒耗尽与十次抽取加一次双倍。
+            var expectedRewards = seriaDefinition.Pools.Select(p => p.Rewards[0]).GroupBy(r => r.ItemId)
+                .ToDictionary(group => group.Key, group => group.Sum(r => r.Count) * 11);
+            Check(bulkOpened.Accepted && bulkReceipt is { OpenCount: 10, MaterialSlot: -1 } &&
+                bulkOpened.Plan!.After.Items.All(i => i.Core.ItemId != 2682272 && expectedRewards.ContainsKey(i.Core.ItemId)) &&
+                bulkReceipt.Rewards.Count == expectedRewards.Count &&
+                bulkReceipt.Rewards.All(r => expectedRewards.GetValueOrDefault(r.ItemId) == r.Count) &&
+                bulkOpened.Plan.After.Items.GroupBy(i => i.Core.ItemId)
+                    .All(group => group.Sum(i => i.Core.Count) == expectedRewards[group.Key]),
+                "赛丽亚十连消耗全部源盒，奖励可复用空槽，叠放和分格总数与回执一致");
         }
         var unsupportedId = seriaDefinition.Pools.SelectMany(pool => pool.Rewards)
             .First(row => CurrencyWallet.RewardKind(row.ItemId) is null && !resources.EpicPieces.ByPiece.ContainsKey(row.ItemId)).ItemId;
@@ -312,11 +331,15 @@ internal static class MagicBoxTests
                         if (!result.Accepted || actual is null)
                             failures.Add($"pool={pool} item={row.ItemId} count={row.Count} error={result.Error}");
                         else
+                        {
+                            var oneDraw = seriaDefinition.Pools.Select((p, index) => index == pool ? row : p.Rewards[0])
+                                .Where(r => r.Broadcast).Select(r => r.ItemId).ToArray();
                             Check(result.Plan!.After.Find(noMaterial.BoxSlot) is { Core.Count: 989 } &&
                                 actual.OpenCount == 10 && actual.SeriaLuckAfter == 1 && forced.Calls == 30 &&
                                 actual.Rewards.Any(reward => reward.ItemId == row.ItemId && reward.Count >= row.Count * 11) &&
-                                (pool != 0 || actual.BroadcastRewards.Contains(row.ItemId) == row.Broadcast),
+                                actual.BroadcastRewards.SequenceEqual(Enumerable.Range(0, 10).SelectMany(_ => oneDraw)),
                                 $"每个正权重候选十连完整交付且包含第九次双倍与极品广播标记：pool={pool} item={row.ItemId} count={row.Count}");
+                        }
                         if (resources.Items.Get(row.ItemId).Expiration is { Days: 0, AbsoluteTime: > 0 } expiry &&
                             expiry.AbsoluteTime < DateTimeOffset.UtcNow.ToUnixTimeSeconds())
                         {
@@ -349,10 +372,88 @@ internal static class MagicBoxTests
                     offset += row.Weight;
                 }
             }
-            Console.WriteLine($"Magic-box full pool audit: cases={cases} datedRewards={datedRewards} failures={failures.Count}");
+            Console.WriteLine($"Magic-box full pool audit: cases={cases} datedRewards={datedRewards} broadcast={broadcastCandidates} failures={failures.Count}");
             foreach (string failure in failures) Console.WriteLine("Magic-box candidate failure: " + failure);
             Check(failures.Count == 0, "真实赛丽亚全部正权重候选均有完整十连交付能力");
         }
+    }
+
+    public static async Task RunAnnouncementsAsync(TownCatalog towns, ItemResources resources)
+    {
+        int before = Count;
+        const int boxId = 2682272, rewardId = 490704586;
+        string Decode(byte[] body)
+        {
+            That(body.Length >= 5 && body[0] == 2 && BitConverter.ToUInt32(body, 1) == body.Length - 5 &&
+                body.Length - 5 <= ServerNoticePackets.InformationMaxBytes, "系统聊天类型和 CP936 字节长度");
+            return CharacterName.Encoding.GetString(body, 5, body.Length - 5);
+        }
+        var longName = new string('奖', 800);
+        var longText = Decode(MagicBoxPackets.Announcement("玩家甲", "礼盒", longName));
+        That(longText.Length > 450 && $"玩家[玩家甲]从[礼盒]中获得了[{longName}]".StartsWith(longText, StringComparison.Ordinal),
+            "长公告不能截断双字节汉字");
+
+        using var world = new EquipmentUpgradeAnnouncementTests.World();
+        Directory.CreateDirectory(world.Root);
+        var source = world.Add("box-source", "枫", 2, 10);
+        var same = world.Add("box-same", "玩家乙", 2, 11);
+        var other = world.Add("box-other", "玩家丙", 3, 10);
+        var loading = world.Add("box-loading", "玩家丁", 2, 12, ready: false);
+        using var stop = new CancellationTokenSource();
+        using var output = new MemoryStream();
+        await using var sender = new GameConnectionSender(source.Owner, output, stop, 0, (_, _, _, _, _) => { });
+        var context = new GameConnectionContext(new(1, IPAddress.Loopback, output, stop), source.Owner, source.Session, sender);
+        var stats = new CharacterStatComputer(new CharacterCatalog(new Dictionary<byte, CharacterProfile>()));
+        var projection = new InventoryProjection(stats, new TownProjection(towns, stats, null, resources.EpicPieces), resources.EpicPieces);
+        var service = new InventoryMagicBoxService(resources.Items, resources.MagicBoxes, resources.GoldLimits,
+            resources.EpicPieces, contracts: resources.Contracts);
+        var handler = new MagicBoxHandler(service, projection, resources.Items, world.Online);
+        var committed = source.Session.MutateInventory(character => new(true, 0, new(character.Inventory,
+            character.Inventory with { Gold = character.Inventory.Gold + 1 }, "ordinary_change")));
+        var receipt = new MagicBoxReceipt(boxId, 70, -1, 10, [], BroadcastItemIds: [rewardId, -1, 10008091]);
+        handler.PublishAnnouncements(context, InventoryResult.Reject(19), receipt);
+        handler.PublishAnnouncements(context, committed with { Receipt = null }, receipt);
+        handler.PublishAnnouncements(context, committed, receipt with { BroadcastItemIds = [] });
+        That(source.Pending.Count == 0 && same.Pending.Count == 0, "拒绝、未提交、未标记的奖励不发公告");
+        var revision = source.Session.Selected!.Revision;
+        handler.PublishAnnouncements(context, committed, receipt);
+        That(source.Pending.Count == 2 && same.Pending.Count == 2 && other.Pending.Count == 0 && loading.Pending.Count == 0,
+            "同组跨频道按原顺序播报两件有效奖励，缺失奖励不影响下一条");
+        That(same.Pending.All(p => p.Opcode == 502 && p.Current()) && source.Pending.All(p => p.Opcode == 502),
+            "只使用 NOTI502 并保留会话守卫");
+        string first = Decode(same.Pending[0].Body);
+        That(first == "玩家[枫]从[赛丽亚的幸运]中获得了[纯净的黄金增幅书]" &&
+            Decode(same.Pending[1].Body) == "玩家[枫]从[赛丽亚的幸运]中获得了[+10 铂金装备增幅券 (30天)]",
+            "当前 PVF 解析真实名称，接收端无需查表");
+        Console.WriteLine("NOTI502 type2 " + first);
+
+        // 仅填充本地测试目录，模拟资源缺失、占位名称和代码页无法表示的名称。
+        var template = resources.Items.Get(rewardId);
+        world.Items.PrefillTemplates(new Dictionary<int, ItemTemplate>
+        {
+            [rewardId] = template, [2] = template with { Name = " NONE " }, [3] = template with { Name = " " },
+            [4] = template with { Name = "[none]" }, [5] = template with { Name = "🎁" }
+        });
+        var fallback = new MagicBoxHandler(service, projection, world.Items, world.Online);
+        fallback.PublishAnnouncements(context, committed, receipt with { BroadcastItemIds = [2, 3, 4, 5, rewardId] });
+        That(same.Pending.Count == 3 && Decode(same.Pending[2].Body) == "玩家[枫]从[礼盒]中获得了[纯净的黄金增幅书]",
+            "礼盒名缺失回退到礼盒，空名和不可编码的奖励跳过");
+        That(source.Session.Selected!.Revision == revision, "发布公告不重复提交库存");
+        var marked = resources.MagicBoxes.Get(boxId).Pools.SelectMany(p => p.Rewards)
+            .Where(row => row.Broadcast).Select(row => row.ItemId).ToArray();
+        handler.PublishAnnouncements(context, committed, receipt with { BroadcastItemIds = marked });
+        var expected = marked.Select(id => $"玩家[枫]从[赛丽亚的幸运]中获得了[{resources.Items.Get(id).Name.Trim()}]");
+        That(marked.Length > 0 && same.Pending.Skip(3).Select(p => Decode(p.Body)).SequenceEqual(expected),
+            "逐项核对 PVF 全部带公告标记的奖励与顺序");
+        int sent = source.Pending.Count;
+        same.Session.ReturnToRoster();
+        That(!same.Pending[0].Current(), "回到选角后旧会话公告失效");
+        source.Session.ReturnToRoster();
+        source.Session.Select(0);
+        source.Session.MarkReady();
+        handler.PublishAnnouncements(context, committed, receipt);
+        That(source.Pending.Count == sent && !source.Pending[0].Current(), "重新选角不复用开盒旧回执");
+        Console.WriteLine($"PASS {Count - before} magic-box announcement assertions");
     }
 
     public static void RunRewardRowCore()

@@ -249,14 +249,17 @@ internal static class MagicBoxTcpTests
                 Bytes(packet.Body, [1], "十连刷新后连接继续处理同连接请求");
                 break;
             }
-            That(packet.Kind == 0 && packet.Opcode is 53 or 412 or 1760 or 66 or 901 or 2 or 950 or 99 or 86,
+            That(packet.Kind == 0 && packet.Opcode is 53 or 412 or 1760 or 66 or 901 or 2 or 950 or 99 or 502,
                 "十连仅发布已提交钱包、幸运值、契约、邮件及极品广播的真实通知");
-            if (packet.Opcode == 86)
+            if (packet.Opcode == 502)
             {
-                That(packet.Body.Length == 18 && packet.Body[0] == 18 && packet.Body[1] == 8 &&
-                    Encoding.GetEncoding(936).GetString(packet.Body, 2, 8) == "SeriaBox" &&
-                    U32(packet.Body, 10) == 2682272 && U32(packet.Body, 14) > 0,
-                    "十连命中极品候选时广播NOTI 86子类型18");
+                That(packet.Body.Length > 5 && packet.Body[0] == 2 && U32(packet.Body, 1) == packet.Body.Length - 5,
+                    "十连公告使用 NOTI502 系统聊天和四字节正文长度");
+                string text = CharacterName.Encoding.GetString(packet.Body, 5, packet.Body.Length - 5);
+                const string prefix = "玩家[SeriaBox]从[赛丽亚的幸运]中获得了[";
+                That(text.StartsWith(prefix, StringComparison.Ordinal) && text.EndsWith(']') &&
+                    text.Length > prefix.Length + 1 && !text.Contains("[NONE]", StringComparison.OrdinalIgnoreCase),
+                    "十连公告携带角色、礼盒和奖励名称");
             }
             if (packet.Opcode == 412) { Bytes(packet.Body, [0, 5], "十连0→1幸运值投影"); gauge = true; }
         }
