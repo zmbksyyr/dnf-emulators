@@ -50,7 +50,7 @@ internal sealed partial class GameSession
         return (result, change);
     });
 
-    /// <summary>取消仅托管返物，提交成功才安装复核快照；不产生库存结果或刷新。</summary>
+    /// <summary>撤单提交成功后安装快照，仅钱包直退需要库存刷新。</summary>
     public (AuctionListingCancelResult Listing, InventoryResult? Inventory) CancelListing(
         AuctionService service, Character expected, AuctionCancelPlan plan) => owner.Execute<(AuctionListingCancelResult Listing, InventoryResult? Inventory)>(() =>
     {
@@ -58,7 +58,8 @@ internal sealed partial class GameSession
             return (AuctionListingCancelResult.Reject(AuctionCancelError.StalePlan), null);
         var result = service.Cancel(owner, expected, plan);
         if (result.Character is not null) Selected = result.Character;
-        return (result, null);
+        return (result, result.Character is not null && plan.WalletRefund is not null
+            ? AuctionRefundRefresh(expected, result.Character, plan.Inventory) : null);
     });
 
     /// <summary>
@@ -67,14 +68,8 @@ internal sealed partial class GameSession
     /// <see cref="InventoryCommitReceipt"/>（回执与刚安装的快照同源，任何后续发布都拿它做 generation /
     /// 选角 epoch / revision 校验）。
     ///
-    /// ★ **不发布任何背包或金币刷新**，所以返回的 <c>Inventory</c> 恒为 null —— 这不是省略，而是必须：
-    /// 客户端 185 回调会**本地乐观扣一次金币**，服务端再补发 `0x000D`/`0x000E` 会被叠加成「再扣一次」
-    /// （参考实现实测：余额不足时界面显示「余额清空」）。买方道具与卖方金币都通过邮件模块的**领取路径**
-    /// 入包/入钱包，那条路径有自己的提交回执与差量发布；服务端只把内存金币值同步成扣款后的值，
-    /// 供重新选角等后续刷新读到正确数字。
-    ///
-    /// 事务边界：`service.Buy` 内部把「买方扣款 + 挂牌置为已成交 + 两封托管邮件」放进**同一个外层事务**，
-    /// 失败整体回滚并向上抛（这里**不 catch、不吞异常**），本方法只在它成功返回后才替换在线快照。
+    /// 客户端会自行扣减金币。钱包材料成交只发布材料槽的变化。普通道具仍由买方领取邮件。
+    /// 挂牌、货款、托管邮件和钱包变化同事务提交，成功后安装新快照。
     /// 条件更新 0 行（被别人买走 / 重复点击）不是异常出口：<see cref="AuctionService.Buy"/> 已把它翻成
     /// 领域拒绝（静默码 `0x7e`），此时 `Character` 为 null，快照保持原样。
     /// </summary>
@@ -100,10 +95,7 @@ internal sealed partial class GameSession
     });
 
     /// <summary>
-    /// 到期结算（**到期未售**：道具退回 + 保证金退还）。与上面三条路径的差别只有一点：
-    /// **不改角色行**（钱与道具都进托管邮件），因此不安装新快照、也不产出背包回执 ——
-    /// 卖家领取邮件时走邮件模块自己的提交与差量发布。
-    ///
+    /// 只有钱包退款改变在线角色快照。普通物品的退回由邮件系统负责。
     /// 仍然在 owner 锁内提交（与同账号其它提交串行），并在进锁后复核「计划所依据的角色仍是当前在线角色」：
     /// 换角/接管之后不能再拿旧计划去结算上一个角色的挂牌。
     /// </summary>
@@ -112,6 +104,23 @@ internal sealed partial class GameSession
         {
             if (!Ready || Phase != SessionPhase.Town || !ReferenceEquals(Selected, expected))
                 return AuctionExpiryResult.None;
-            return service.SettleExpired(owner, expected, plan);
+            if (plan.Rows.Any(row => row.WalletRefund is not null) &&
+                (pendingRental is not null || HasPendingTownQuestCommit)) return AuctionExpiryResult.None;
+            var result = service.SettleExpired(owner, expected, plan);
+            if (result.UpdatedSeller is not { } updated) return result;
+            Selected = updated;
+            return result with { Refresh = AuctionRefundRefresh(expected, updated,
+                new InventoryPlan(expected.Inventory, updated.Inventory, "auction_expire")) };
         });
+
+    InventoryResult AuctionRefundRefresh(Character previous, Character current, InventoryPlan plan) =>
+        new(true, 0, plan)
+        {
+            WholeListRefresh = true,
+            Receipt = new InventoryCommitReceipt(current, owner.Generation, SelectionEpoch)
+            {
+                Phase = Phase, PreviousQuests = previous.ActiveMainQuests,
+                PreviousSkillSwitchInventory = previous.SkillSwitchInventory
+            }
+        };
 }

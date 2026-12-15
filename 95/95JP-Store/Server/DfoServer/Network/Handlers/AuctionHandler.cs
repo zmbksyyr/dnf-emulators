@@ -47,9 +47,9 @@ namespace DfoServer.Network.Handlers;
 /// <see cref="AuctionBuyRequest"/>），业务规则在 <see cref="AuctionService.PlanBuy"/>，
 /// 事务在 <see cref="AuctionService.Buy"/>（跨账号：只取买方一把租约，卖方所得走托管邮件，
 /// 方案见 Docs/规范/并发事务与响应延迟.md 的「跨账号转移：拍卖行一口价购买」一节）。
-/// **CMD 334 仍是请求抓取桩**（布局未定，只记日志、不回包、不改状态）。
+/// CMD 334 拆购按本次购买数量结算，剩余数量继续在售。
 ///
-/// 183 上架是本 Handler 里唯一**会改背包资产**的路径，三步顺序不能变：
+/// 183 上架涉及背包或钱包资产，按以下顺序执行：
 ///   ① 只读规划（<see cref="AuctionService.PlanRegister"/>，纯计算，不写库）；
 ///   ② 取 owner 后**背包扣减 + 挂牌插入同事务**提交，并安装提交后的在线快照
 ///      （<see cref="Game.Session.GameSession.RegisterListing"/>，事务仍由 <see cref="AuctionService.Register"/> 拥有），
@@ -75,7 +75,7 @@ internal sealed class AuctionHandler(ItemCatalog items, AuctionService auctions,
         commands.Register(CmdPacketType.AUCTION_MY_REGISTED_ITEM_INFO, MyRegistedItems, nameof(AuctionHandler));
         commands.Register(CmdPacketType.AUCTION_MY_BIDDING_INFO, MyBidding, nameof(AuctionHandler));
         commands.Register(CmdPacketType.AUCTION_MY_AUCTION_HISTORY, MyAuctionHistory, nameof(AuctionHandler));
-        // 一口价购买：185 是本仓库唯一的跨账号钱货转移路径（买方扣款 + 挂牌成交 + 两封托管邮件同事务）；
+        // 一口价购买：185 是本仓库唯一的跨账号钱货转移路径（买方扣款 + 挂牌成交 + 钱包入账或邮件托管同事务）；
         // 334 的请求布局仍只有参考实现（前导与挂牌 id 偏移自标未定），保持「只抓请求体」的桩。
         commands.Register(CmdPacketType.AUCTION_BIDDING, Bidding, nameof(AuctionHandler));
         commands.Register(CmdPacketType.AUCTION_BUY_ITEM_APIECE, BuyItemApiece, nameof(AuctionHandler));
@@ -603,7 +603,7 @@ internal sealed class AuctionHandler(ItemCatalog items, AuctionService auctions,
         //   ② 这两个面板正是卖家会来看到期结果的地方 —— 本仓库没有定时任务，时间驱动的清扫挂在
         //      访问路径上（与邮箱 `ExpireMailbox` 同一形态）。失败不阻断列表：结算抛异常时按原样回列表，
         //      下一次访问重试（宁可晚退，不可把列表打成「点了没反应」）。
-        SettleExpiredListings(context, character, panel);
+        var refund = SettleExpiredListings(context, character, panel);
         if (goldWindow)
         {
             // 金币窗口使用已确认的默认记录布局，不消耗探针。2026-10-12 实机证明这套记录能被寄售面板画出来。
@@ -630,6 +630,7 @@ internal sealed class AuctionHandler(ItemCatalog items, AuctionService auctions,
                 Note = "金币寄售窗口：只列出该角色的金币券挂牌"
             });
             await context.Reply((CmdPacketType)(int)panel, goldPayload, "auction_my_list_consignment");
+            if (refund is not null) await inventory.RefreshAsync(context, refund);
             return CommandResult.Handled;
         }
         // 本次请求取一份候选快照：探针关闭时就是该页签的默认候选（参考实现的量）。
@@ -667,6 +668,7 @@ internal sealed class AuctionHandler(ItemCatalog items, AuctionService auctions,
             Head = Convert.ToHexString(payload.AsSpan(0, Math.Min(payload.Length, 4)))
         });
         await context.Reply((CmdPacketType)(int)panel, payload, "auction_my_list");
+        if (refund is not null) await inventory.RefreshAsync(context, refund);
         return CommandResult.Handled;
     }
 
@@ -680,19 +682,19 @@ internal sealed class AuctionHandler(ItemCatalog items, AuctionService auctions,
     /// **只结算本人**的在售挂牌（<see cref="AuctionService.PlanExpire"/> 按 seller 过滤）：
     /// 机器人挂牌没有可退的对象，不做无主的退款。189「我的竞价」不结算 —— 它恒回空列表、与到期无关。
     ///
-    /// 失败策略：结算本身是**写**（状态流转 + 退回邮件），因此按仓储既有约定，写失败照旧向上抛
+    /// 失败策略：结算本身是**写**（状态流转 + 钱包退款或退回邮件），因此按仓储既有约定，写失败照旧向上抛
     /// （不吞异常、不编一个假成功）；只有「这一行投不出去」这类领域级的
     /// <see cref="InvalidOperationException"/> 被记下来 —— 让一次到期退回的失败不至于把
     /// 「我的拍卖品」整个面板打成「点了没反应」，下一次访问会重试。
     /// </summary>
-    void SettleExpiredListings(GameConnectionContext context, Character seller, AuctionMyListPanel panel)
+    InventoryResult? SettleExpiredListings(GameConnectionContext context, Character seller, AuctionMyListPanel panel)
     {
         if (panel is AuctionMyListPanel.Bidding)
-            return;
+            return null;
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var plan = auctions.PlanExpire(seller, now);
         if (plan.IsEmpty && plan.Skipped.IsDefaultOrEmpty)
-            return;
+            return null;
         try
         {
             var result = context.Session.SettleExpiredListings(auctions, seller, plan);
@@ -711,8 +713,9 @@ internal sealed class AuctionHandler(ItemCatalog items, AuctionService auctions,
                 {
                     row.ListingId,
                     row.ItemTemplateId,
-                    row.Mail.Key,
-                    row.Mail.Gold,
+                    Key = row.Mail?.Key,
+                    WalletRefund = row.WalletRefund?.ToString(),
+                    Gold = (long?)row.Mail?.Gold ?? row.Source?.DepositGold,
                     row.Delivered,
                     row.Note
                 }).ToArray(),
@@ -720,11 +723,12 @@ internal sealed class AuctionHandler(ItemCatalog items, AuctionService auctions,
             });
             // 退回邮件的到达提醒走邮件模块既有入口（它自己核对 Ready / 选中角色 / 连接归属，
             // 失败不影响已经提交的结算）。到期退回带原生 169 提示：取第一条真正投递成功的行。
-            if (result.SettledCount > 0)
+            if (result.Rows.Any(row => row.Delivered && row.Mail is not null))
             {
-                var returned = result.Rows.FirstOrDefault(row => row.Delivered && row.Source is not null);
+                var returned = result.Rows.FirstOrDefault(row => row.Delivered && row.Mail is not null && row.Source is not null);
                 context.Session.NotifyMailbox(seller.Id, auctionNotice: returned is null ? null : ExpiredNotice(returned.Source!));
             }
+            return result.Refresh;
         }
         catch (InvalidOperationException error)
         {
@@ -735,6 +739,7 @@ internal sealed class AuctionHandler(ItemCatalog items, AuctionService auctions,
                 Planned = plan.Rows.Length,
                 Error = error.Message
             });
+            return null;
         }
     }
 
@@ -743,14 +748,13 @@ internal sealed class AuctionHandler(ItemCatalog items, AuctionService auctions,
     /// <summary>
     /// CMD 185 `AUCTION_BIDDING`（一口价购买）。请求体布局与两个实测样本见
     /// <see cref="AuctionBuyRequest"/>；业务规则在 <see cref="AuctionService.PlanBuy"/>，
-    /// 事务在 <see cref="AuctionService.Buy"/>（**买方扣款 + 挂牌置为已成交 + 两封托管邮件同一事务**）。
+    /// 事务在 <see cref="AuctionService.Buy"/>（**买方扣款 + 挂牌置为已成交 + 钱包入账或邮件托管同一事务**）。
     ///
     /// 与上架/取消同一套三步编排（只读规划 → 会话级提交并安装快照 → 应答），差别只有两处：
     ///   ① 这是本仓库唯一的**跨账号**路径：只取买方一把租约，卖方所得走**托管邮件**
     ///      （见 <see cref="Game.Session.GameSession.BuyListing"/> 的说明）；
-    ///   ② **提交后不补发任何背包/金币刷新包**：185 回调会本地乐观扣一次金币，补发 `0x000D`/`0x000E`
-    ///      会被叠加成「再扣一次」；道具与卖方金币都由邮件模块的领取路径入包/入钱包。
-    ///      成交后唯一的客户端可见动作是给买方本人的**新邮件到达提醒**（走邮件模块既有入口）。
+    ///   ② 185 回调会本地扣金，避免再次刷新金币槽。钱包材料成交后只刷新对应的材料槽，
+    ///      普通道具和卖方所得由邮件模块通知。
     ///
     /// **失败一律回白名单码**：Handler把领域通用 `0xd2` 转为静默 `0x7e`，避免误弹「安全模式」。
     /// 客户端把未知 errcode 当成成交，界面就会假装买到了而钱货没动。
@@ -885,7 +889,7 @@ internal sealed class AuctionHandler(ItemCatalog items, AuctionService auctions,
             return CommandResult.Handled;
         }
         var plan = decision.Options;
-        // 提交：买方扣款 + 挂牌置为已成交 + 两封托管邮件同事务；提交成功后由会话安装在线快照并铸造回执。
+        // 提交：买方扣款 + 挂牌置为已成交 + 钱包入账或邮件托管同事务；提交成功后由会话安装在线快照并铸造回执。
         // 写库失败照旧向上抛（协议层按既有约定处理），这里不吞异常；条件更新 0 行已被服务层翻成领域拒绝。
         var commit = context.Session.BuyListing(auctions, character, plan);
         if (commit.Buy.Character is null)
@@ -916,7 +920,7 @@ internal sealed class AuctionHandler(ItemCatalog items, AuctionService auctions,
             Revision = commit.Buy.Character.Revision,
             Gold = commit.Buy.Character.Inventory.Gold,
             // 提交回执与刚安装的快照同源：带上它就能事后核对「这次成交属于哪一代 owner / 哪一次选角」。
-            // 购买**不发布任何背包/金币刷新**，因此回执只用于核对，不喂给投影。
+            // 钱包材料使用这份回执发布材料槽差量。
             ReceiptGeneration = commit.Receipt?.Generation ?? 0,
             ReceiptEpoch = commit.Receipt?.SelectionEpoch ?? 0,
             plan.ListingId,
@@ -938,7 +942,7 @@ internal sealed class AuctionHandler(ItemCatalog items, AuctionService auctions,
             ListingExpiresAtUnix = plan.ExpiresAtUnix,
             ExpiresEchoMatches = plan.ExpiresEchoMatches,
             SettledAtUnix = plan.SettledAtUnix,
-            // 两封托管行的结果：投给谁、多少钱、有没有被跳过；跳过的必然带原因（机器人卖家 / 角色行已删）。
+            // 托管邮件的结果：投给谁、多少钱、有没有被跳过；跳过的必然带原因（机器人卖家 / 角色行已删）。
             Custody = commit.Buy.Custody.Select(row => new
             {
                 row.Key,
@@ -947,14 +951,19 @@ internal sealed class AuctionHandler(ItemCatalog items, AuctionService auctions,
                 row.Delivered,
                 row.Note
             }).ToArray(),
-            // 不发金币/背包刷新；事务实际投递成功的买卖双方分别收到邮件提醒。
+            // 不刷新金币槽。实际投递成功的收件人收到邮件提醒。
             GoldRefresh = "none",
             MailAlarm = "delivered_recipients"
         });
-        // ★ 不补发背包/金币刷新（理由见方法注释）；只把「新邮件到达」交给邮件模块既有入口，
-        //   在等待买方应答前发布，买方断线不能阻断已提交的卖方提示。
+        // 应答之前发布邮件提示，避免买方断线阻断已提交的卖方提示。
         NotifyDeliveredMail(context, commit.Buy, plan);
         await context.Reply(CmdPacketType.AUCTION_BIDDING, AuctionPackets.BuySuccess(), "auction_buy");
+        if (commit.Receipt is { } walletReceipt && AuctionWalletItems.Kind(plan.ItemTemplateId) is not null)
+        {
+            // 购买应答已在客户端扣金，只同步收到的虚拟材料格。
+            await inventory.RefreshAsync(context, new InventoryResult(true, 0, plan.Inventory) { Receipt = walletReceipt },
+                new HashSet<InventorySlot> { new(InventoryListType.Main, 0) });
+        }
         return CommandResult.Handled;
     }
 
@@ -1072,6 +1081,12 @@ internal sealed class AuctionHandler(ItemCatalog items, AuctionService auctions,
         NotifyDeliveredMail(context, commit.Buy, plan);
         await context.Reply(CmdPacketType.AUCTION_BUY_ITEM_APIECE,
             AuctionPackets.BuyApieceSuccess(), "auction_buy_apiece");
+        if (commit.Receipt is { } walletReceipt && AuctionWalletItems.Kind(plan.ItemTemplateId) is not null)
+        {
+            // 购买应答已在客户端扣金，只同步收到的虚拟材料格。
+            await inventory.RefreshAsync(context, new InventoryResult(true, 0, plan.Inventory) { Receipt = walletReceipt },
+                new HashSet<InventorySlot> { new(InventoryListType.Main, 0) });
+        }
         return CommandResult.Handled;
     }
 
@@ -1316,7 +1331,7 @@ internal sealed class AuctionHandler(ItemCatalog items, AuctionService auctions,
     /// <summary>
     /// CMD 184 `AUCTION_REGIST_CANCEL`（取消上架）。请求体布局与实测样本见
     /// <see cref="AuctionCancelRequest"/>；业务规则在 <see cref="AuctionService.PlanCancel"/>，
-    /// 事务在 <see cref="AuctionService.Cancel"/>（返物托管邮件 + 挂牌置为已下架 + 审计同一事务）。
+    /// 事务在 <see cref="AuctionService.Cancel"/>（钱包退款或返物邮件与挂牌下架在同一事务内）。
     ///
     /// **失败一律回白名单码**（与 183 同一张表，见 <see cref="AuctionCancelErrors"/>）：
     /// 客户端把未知 errcode 当成成功，界面就会假装取消成功而挂牌还在。
@@ -1393,7 +1408,7 @@ internal sealed class AuctionHandler(ItemCatalog items, AuctionService auctions,
             return CommandResult.Handled;
         }
         var plan = decision.Options;
-        // 提交：返物托管邮件 + 挂牌置为已下架同事务；成功后安装复核快照，不产生库存回执。
+        // 提交：下架和退回同事务，钱包退款成功后刷新库存。
         // 写库失败照旧向上抛（协议层按既有约定处理），这里不吞异常。
         var commit = context.Session.CancelListing(auctions, character, plan);
         if (commit.Listing.Character is null)
@@ -1420,7 +1435,8 @@ internal sealed class AuctionHandler(ItemCatalog items, AuctionService auctions,
             RequestExpiresAtUnix = request.ExpiresAtUnix,
             ExpiresEchoMatches = plan.ExpiresAtUnix == request.ExpiresAtUnix,
             commit.Listing.MailId,
-            DeliveryKey = plan.Mail.Key,
+            DeliveryKey = plan.Mail?.Key,
+            WalletRefund = plan.WalletRefund?.ToString(),
             // 保证金**不退**（用户口径：取消上架不退，不然不叫保证金）：钱在挂牌阶段已经扣走，
             // 这条路径不产生任何退款，这里只把结论记进日志，便于与「到期退还」对照。
             Deposit = plan.CustodySource == AuctionCustodySource.GoldBalance ? "refunded_actual" : "forfeited",
@@ -1428,6 +1444,11 @@ internal sealed class AuctionHandler(ItemCatalog items, AuctionService auctions,
         });
         await context.Reply(CmdPacketType.AUCTION_REGIST_CANCEL, AuctionPackets.CancelSuccess(request.Leading), "auction_cancel");
         // 取消上架的原生提示：金币寄售按本金提示，其余按物品提示。
+        if (commit.Inventory is { } refund)
+        {
+            await inventory.RefreshAsync(context, refund);
+            return CommandResult.Handled;
+        }
         var cancelledNotice = plan.CustodySource == AuctionCustodySource.GoldBalance
             ? new AuctionMailNotice(1, AuctionMailAction.Cancelled, new ItemCore(plan.ItemTemplateId, ItemKind.Material, 1))
             : new AuctionMailNotice(0, AuctionMailAction.Cancelled,

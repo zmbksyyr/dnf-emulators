@@ -99,6 +99,7 @@ internal sealed record AccountWallet(long Revision, ImmutableSortedDictionary<Cu
 
 internal static class CurrencyWallet
 {
+    internal static ReadOnlySpan<int> MaterialSlots => [3033, 3034, 3035, 3036, 3037, 3262, 10100115, 10100116, 10099773, 10099774, 10099775, 10158124];
     public static bool IsAccount(CurrencyKind kind) => kind is >= CurrencyKind.BlackCube and <= CurrencyKind.HappyTokenCera or CurrencyKind.RentalPoint or CurrencyKind.Mileage;
     public static long Get(InventorySnapshot inventory, CurrencyKind kind) => kind switch
     {

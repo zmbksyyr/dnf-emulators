@@ -70,15 +70,14 @@ internal interface IAuctionListingStore
     bool AuctionCouponActive(long sellerCharacterId, long now);
 
     /// <summary>
-    /// 取消上架提交：**挂牌置为已下架 + 返物邮件及托管审计在同一个外层事务内**，事务由本方法拥有。
-    /// 先在写事务内重读并复核冻结内容，再条件下架及托管返物；库存只复核资格，不写入；
+    /// 撤单时在同一事务内复核挂牌、下架并退回剩余数量。钱包材料直接入账，普通物品通过邮件退回。
     /// 任一失败都抛异常 ⇒ 事务不提交 ⇒ 挂牌仍是 state=0、道具没有凭空多出来，**不会出现「挂牌没了但道具也没回来」**。
     /// 在事务内还要复核「这行仍是当前角色的、且 state=0」，避免并发取消把一件道具还两次。
     /// </summary>
     AuctionListingCancelResult CancelListing(AccountOwners.Lease owner, Character expected, AuctionCancelPlan plan);
 
     /// <summary>
-    /// 一口价购买提交：**买方扣款 + 挂牌置为已成交 + 买方道具托管邮件 + 卖方金币托管邮件在同一个外层事务内**，
+    /// 一口价购买提交：**买方扣款 + 挂牌置为已成交 + 买方材料入账或道具托管 + 卖方金币托管邮件在同一个外层事务内**，
     /// 事务由本方法拥有（只取买方一把租约，卖方交付走托管行，见
     /// [并发、事务与响应延迟](../../../../Docs/规范/并发事务与响应延迟.md#跨账号转移拍卖行一口价购买)）。
     ///
@@ -97,11 +96,8 @@ internal interface IAuctionListingStore
     ImmutableArray<AuctionListing> LoadExpiredListings(long sellerCharacterId, long now);
 
     /// <summary>
-    /// 到期结算提交（**到期未售**）：**挂牌置为已过期 + 一封系统退回邮件（道具 + 退还的保证金）
-    /// 在同一个外层事务内**，事务由本方法拥有。
-    ///
-    /// 与 <see cref="BuyListing"/> 同形：只写挂牌行与邮件行、**不改卖家角色行**（钱进托管邮件，
-    /// 卖家在自己的邮箱里领取），因此这里既没有 revision 依赖、也不需要第二把租约。
+    /// 到期结算在同一事务中更新挂牌状态、退回余量和实收保证金。
+    /// 钱包材料直接退给当前卖家并复核角色版本，其他挂牌使用托管邮件。
     /// 幂等判据是**状态条件更新** `state=0 → 3`：影响 0 行说明这一行已被下架/成交/并发结算，
     /// 跳过它并记原因，而不是再退一次保证金、再退一次道具。
     /// </summary>
@@ -387,7 +383,7 @@ internal sealed partial class AuctionService(IAuctionListingStore store, Auction
     /// 退还口径同样是用户口径：**取消上架不退**（保证金的意义就在于此）、**到期未售退还**。
     ///
     /// 与 5% 成交税并列为拍卖行第二个政策常数，**只在这里写一份**：上架规划按它扣款，
-    /// 到期结算按它退到退回邮件里，两侧共用同一个数，不会出现「扣 10000、退 5000」。
+    /// 到期结算按挂牌实际收取的金额退还，不会出现「扣 10000、退 5000」。
     /// </summary>
     public const int ListingDepositGold = 10_000;
 
@@ -421,7 +417,11 @@ internal sealed partial class AuctionService(IAuctionListingStore store, Auction
         if (request.ItemTemplateId <= 0 || request.ItemCount <= 0 || request.BuyoutPrice < -1)
             return AuctionRegisterDecision.Reject(AuctionRegisterError.InvalidRequest);
 
-        // ① 源槽定位（含按 itemId 扫描的回退路径）。定位不到或候选不唯一都拒绝。
+        // 晶体栏和主背包的虚拟槽只认固定映射。普通槽仍按实体校验，禁止以实体扣减钱包。
+        if (request.SourceList == 36 || request.SourceList == 0 && request.SourceSlot is >= 354 and <= 365)
+            return AuctionWalletItems.Kind(request.ItemTemplateId) is { } kind
+                ? PlanRegisterWallet(character, request, now, kind)
+                : AuctionRegisterDecision.Reject(AuctionRegisterError.ItemNotFound);
         var source = Locate(character.Inventory, request, out var fallbackReason);
         if (source is null)
             return AuctionRegisterDecision.Reject(AuctionRegisterError.ItemNotFound);
@@ -499,7 +499,7 @@ internal sealed partial class AuctionService(IAuctionListingStore store, Auction
     /// <summary>按挂牌 id 读一行（只读）：没有这一行时返回 null，由 <see cref="PlanCancel"/> 决定怎么拒绝。</summary>
     public AuctionListing? FindListing(int listingId) => listingId <= 0 ? null : store.LoadListing(listingId);
 
-    /// <summary>锁外校验挂牌、恢复完整核心并规划系统返物邮件；容量留待领取时检查。</summary>
+    /// <summary>锁外校验挂牌、恢复完整核心并规划钱包退款或系统返物邮件。</summary>
     public AuctionCancelDecision PlanCancel(Character character, AuctionListing? listing, AuctionCancelRequest request, long now)
     {
         if (request.ListingId <= 0)
@@ -551,6 +551,16 @@ internal sealed partial class AuctionService(IAuctionListingStore store, Auction
         catch (InvalidDataException error)
         {
             return AuctionCancelDecision.Reject(AuctionCancelError.Unavailable, "挂牌核心不可用：" + error.Message);
+        }
+        if (AuctionWalletItems.Kind(core.ItemId) is { } refund)
+        {
+            if (normalized.Kind != ItemKind.Material || normalized.IsExpired(now) || listing.ItemCount <= 0 ||
+                AuctionWalletItems.Adjust(character.Inventory, refund, listing.ItemCount, 0) is not { } refunded)
+                return AuctionCancelDecision.Reject(AuctionCancelError.InventoryRejected);
+            return AuctionCancelDecision.Ok(new(listing.ListingId, listing.ItemTemplateId, listing.ItemKind,
+                listing.ItemCount, core.Count, listing.ExpiresAtUnix,
+                new InventoryPlan(character.Inventory, refunded, "auction_cancel", new(character)),
+                listing.ItemEntry.ToImmutableArray(), null) { WalletRefund = refund });
         }
         if (normalized.Kind is not (ItemKind.Equipment or ItemKind.Talisman or ItemKind.GuildMedal) && !normalized.IsStackable ||
             CurrencyWallet.RewardKind(core.ItemId) is not null || pieces.ByPiece.ContainsKey(core.ItemId) || template.AccountMaterial is not null ||
@@ -642,7 +652,7 @@ internal sealed partial class AuctionService(IAuctionListingStore store, Auction
     /// 锁内不做资源解析之外的事：这里读模板目录（进程内只读缓存）与传入的角色快照，
     /// 不写库、不发包、不等待网络；提交在 <see cref="Buy"/>，事务由仓储拥有。
     ///
-    /// **购买阶段不检查买方背包容量**：道具进托管邮件，容量判定发生在**领取**时（邮件模块既有规则）。
+    /// 钱包材料购买时检查余额上限。普通道具走托管邮件，在领取时检查背包容量。
     /// 理由是硬性的 —— 185 回调会本地乐观扣一次金币，若购买时直接入包就必须补发含金币槽的背包差量，
     /// 那会被客户端叠加成「再扣一次」（参考实现实测：余额不足时界面显示「余额清空」）。
     /// </summary>
@@ -695,7 +705,8 @@ internal sealed partial class AuctionService(IAuctionListingStore store, Auction
         bool legacyRune = core.Kind == ItemKind.Consumable && template.Kind == ItemKind.Rune;
         if (core.ItemId != listing.ItemTemplateId || !InventoryKindCompatibility.AcceptsKind(core.Kind, template) || core.Count <= 0 ||
             core.Count != listing.ItemCount || !legacyRune && core.Count > template.StackLimit || core.IsExpired(now) ||
-            CurrencyWallet.RewardKind(core.ItemId) is not null || pieces.ByPiece.ContainsKey(core.ItemId))
+            CurrencyWallet.RewardKind(core.ItemId) is not null &&
+                (AuctionWalletItems.Kind(core.ItemId) is null || core.Kind != ItemKind.Material) || pieces.ByPiece.ContainsKey(core.ItemId))
         {
             return AuctionBuyDecision.Reject(AuctionBuyError.Unavailable,
                 $"挂牌物品核心不可托管：itemId={core.ItemId} kind={core.Kind} count={core.Count}（挂牌数量 {listing.ItemCount}、上限 {template.StackLimit}）");
@@ -722,17 +733,19 @@ internal sealed partial class AuctionService(IAuctionListingStore store, Auction
             return AuctionBuyDecision.Reject(AuctionBuyError.InsufficientGold,
                 $"买方 {buyer.Id} 金币 {buyer.Inventory.Gold} < 成交价 {totalPrice}");
 
-        // 托管邮件：买方道具一封（必须投出去）+ 卖方所得一封（收件人可能不存在 ⇒ 可跳过）。
+        // 钱包材料直接入账，普通道具寄给买方。卖方成交款沿用金币邮件。
         var custody = ImmutableArray.CreateBuilder<AuctionCustodyMail>();
         if (TransferBlocked(core, template) is { } transferError)
             return AuctionBuyDecision.Reject(AuctionBuyError.Unavailable, transferError);
         core = AfterAuctionTransfer(core, template);
+        var walletKind = AuctionWalletItems.Kind(core.ItemId);
         var itemText = $"- 恭喜您成功竞拍到[{template.Name}]。";
         var overlong = AuctionCustodyMail.TextTooLong(SystemSender, itemText);
         if (overlong is not null)
             return AuctionBuyDecision.Reject(AuctionBuyError.Unavailable, overlong);
-        custody.Add(new(CustodyItemKey(listing.ListingId), buyer.Id, Required: true, SystemSender,
-            itemText, 0, [InventoryRewardGrantService.CreateItem(template, new(InventoryListType.Main, 0), core)], now, null));
+        if (walletKind is null)
+            custody.Add(new(CustodyItemKey(listing.ListingId), buyer.Id, Required: true, SystemSender,
+                itemText, 0, [InventoryRewardGrantService.CreateItem(template, new(InventoryListType.Main, 0), core)], now, null));
         bool coupon = listing.SellerCharacterId is long couponSeller && store.AuctionCouponActive(couponSeller, now);
         bool goldListing = AuctionGoldTickets.IsTicket(listing.ItemTemplateId);
         int taxPercent = TaxPercent(coupon, goldListing);
@@ -751,7 +764,10 @@ internal sealed partial class AuctionService(IAuctionListingStore store, Auction
         }
 
         var before = buyer.Inventory;
-        var after = before with { Gold = checked(before.Gold - (uint)totalPrice) };
+        var after = walletKind is { } currency
+            ? AuctionWalletItems.Adjust(before, currency, listing.ItemCount, -totalPrice)
+            : before with { Gold = checked(before.Gold - (uint)totalPrice) };
+        if (after is null) return AuctionBuyDecision.Reject(AuctionBuyError.Unavailable, "材料余额超过上限");
         return AuctionBuyDecision.Ok(new(
             ListingId: listing.ListingId,
             ItemTemplateId: listing.ItemTemplateId,
@@ -829,7 +845,8 @@ internal sealed partial class AuctionService(IAuctionListingStore store, Auction
         bool legacyRune = core.Kind == ItemKind.Consumable && template.Kind == ItemKind.Rune;
         if (core.ItemId != listing.ItemTemplateId || !InventoryKindCompatibility.AcceptsKind(core.Kind, template) || core.Count <= 0 ||
             core.Count != listing.ItemCount || !legacyRune && core.Count > template.StackLimit || core.IsExpired(now) ||
-            CurrencyWallet.RewardKind(core.ItemId) is not null || pieces.ByPiece.ContainsKey(core.ItemId))
+            CurrencyWallet.RewardKind(core.ItemId) is not null &&
+                (AuctionWalletItems.Kind(core.ItemId) is null || core.Kind != ItemKind.Material) || pieces.ByPiece.ContainsKey(core.ItemId))
         {
             return AuctionBuyDecision.Reject(AuctionBuyError.Unavailable,
                 $"挂牌物品核心不可托管：itemId={core.ItemId} kind={core.Kind} count={core.Count}（挂牌数量 {listing.ItemCount}、上限 {template.StackLimit}）");
@@ -865,12 +882,14 @@ internal sealed partial class AuctionService(IAuctionListingStore store, Auction
             : ImmutableArray<byte>.Empty;
 
         var custody = ImmutableArray.CreateBuilder<AuctionCustodyMail>();
+        var walletKind = AuctionWalletItems.Kind(core.ItemId);
         var itemText = $"- 恭喜您成功竞拍到[{template.Name}]。";
         var overlong = AuctionCustodyMail.TextTooLong(SystemSender, itemText);
         if (overlong is not null)
             return AuctionBuyDecision.Reject(AuctionBuyError.Unavailable, overlong);
-        custody.Add(new(CustodyItemKey(listing.ListingId, remainingCount), buyer.Id, Required: true, SystemSender,
-            itemText, 0, [InventoryRewardGrantService.CreateItem(template, new(InventoryListType.Main, 0), purchasedCore)], now, null));
+        if (walletKind is null)
+            custody.Add(new(CustodyItemKey(listing.ListingId, remainingCount), buyer.Id, Required: true, SystemSender,
+                itemText, 0, [InventoryRewardGrantService.CreateItem(template, new(InventoryListType.Main, 0), purchasedCore)], now, null));
         bool coupon = listing.SellerCharacterId is long couponSeller && store.AuctionCouponActive(couponSeller, now);
         bool goldListing = AuctionGoldTickets.IsTicket(listing.ItemTemplateId);
         int taxPercent = TaxPercent(coupon, goldListing);
@@ -891,7 +910,10 @@ internal sealed partial class AuctionService(IAuctionListingStore store, Auction
         }
 
         var before = buyer.Inventory;
-        var after = before with { Gold = checked(before.Gold - (uint)totalPrice) };
+        var after = walletKind is { } currency
+            ? AuctionWalletItems.Adjust(before, currency, request.Count, -totalPrice)
+            : before with { Gold = checked(before.Gold - (uint)totalPrice) };
+        if (after is null) return AuctionBuyDecision.Reject(AuctionBuyError.Unavailable, "材料余额超过上限");
         return AuctionBuyDecision.Ok(new(
             ListingId: listing.ListingId,
             ItemTemplateId: listing.ItemTemplateId,
@@ -919,7 +941,7 @@ internal sealed partial class AuctionService(IAuctionListingStore store, Auction
     }
 
     /// <summary>
-    /// 提交一口价购买：买方扣款 + 挂牌置为已成交 + 两封托管邮件在**同一个外层事务**里
+    /// 提交一口价购买：买方扣款 + 挂牌置为已成交 + 钱包入账或邮件托管在**同一个外层事务**里
     /// （由 <see cref="IAuctionListingStore.BuyListing"/> 拥有），任一步失败整体回滚，不留半成品。
     ///
     /// **只在这里把条件更新 0 行翻成静默码**：<see cref="AuctionBuyRaceLostException"/> 意味着挂牌
@@ -949,7 +971,7 @@ internal sealed partial class AuctionService(IAuctionListingStore store, Auction
     public static string ReturnKey(int listingId) => $"auction:return:{listingId}";
 
     /// <summary>
-    /// **只读规划**到期结算：把该卖家所有「已到期且仍在售」的挂牌算成「一次状态流转 + 一封退回邮件」。
+    /// **只读规划**到期结算：对卖家的到期在售挂牌规划钱包退款或退回邮件。
     ///
     /// 三条口径：
     ///   ① **只结算本人的行**（`seller_character_id = 本人`，由仓库侧过滤）：机器人挂牌没有可退的对象；
@@ -1012,6 +1034,21 @@ internal sealed partial class AuctionService(IAuctionListingStore store, Auction
                 skipped.Add($"挂牌 {listing.ListingId}：条目快照解不出物品核心（{error.GetType().Name}）");
                 continue;
             }
+            if (AuctionWalletItems.Kind(listing.ItemTemplateId) is { } refund)
+            {
+                if (core.ItemId != listing.ItemTemplateId || core.Kind != ItemKind.Material ||
+                    core.Count != listing.ItemCount || core.Count <= 0 || listing.DepositGold < 0)
+                {
+                    skipped.Add($"挂牌 {listing.ListingId} 的钱包物品快照不一致");
+                    continue;
+                }
+                rows.Add(new AuctionExpiryRow(listing.ListingId, listing.ItemTemplateId, null)
+                {
+                    Source = listing with { ItemEntry = listing.ItemEntry.ToArray() },
+                    WalletRefund = refund
+                });
+                continue;
+            }
             string text = listing.DepositGold > 0
                 ? $"拍卖行到期未售（挂牌 {listing.ListingId}）：道具已退回，保证金 {listing.DepositGold} 金币已退还"
                 : $"拍卖行到期未售（挂牌 {listing.ListingId}）：道具已退回";
@@ -1030,7 +1067,7 @@ internal sealed partial class AuctionService(IAuctionListingStore store, Auction
     }
 
     /// <summary>
-    /// 提交到期结算：挂牌置为已过期 + 退回邮件在**同一个外层事务**里（由
+    /// 提交到期结算：挂牌置为已过期 + 钱包退款或邮件退回在**同一个外层事务**里（由
     /// <see cref="IAuctionListingStore.SettleExpiredListings"/> 拥有），任一步失败整体回滚。
     /// </summary>
     public AuctionExpiryResult SettleExpired(AccountOwners.Lease owner, Character character, AuctionExpiryPlan plan) =>
@@ -1105,7 +1142,7 @@ internal sealed partial class AuctionService(IAuctionListingStore store, Auction
             error = AuctionRegisterError.ItemNotFound;
             return false;
         }
-        // 账号钱包货币与史诗碎片是虚拟资产（不是可上架实体），与搜索路径排除它们的口径一致。
+        // 钱包材料只允许从固定虚拟槽上架。实体槽里的同名物品和史诗碎片在此拒绝。
         if (CurrencyWallet.RewardKind(core.ItemId) is not null || pieces.ByPiece.ContainsKey(core.ItemId))
         {
             error = AuctionRegisterError.ItemNotTradable;

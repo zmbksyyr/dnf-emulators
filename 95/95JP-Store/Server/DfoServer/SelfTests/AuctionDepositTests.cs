@@ -128,7 +128,7 @@ internal static class AuctionDepositTests
         var plan = f.Service.PlanExpire(f.Character, f.Now);
         That(plan.Rows.Length == 1 && plan.Rows[0].ListingId == expired && plan.Skipped.IsEmpty,
             "★ 规划出一行到期结算（另一行还没到期 ⇒ 不结算）");
-        var mail = plan.Rows[0].Mail;
+        var mail = plan.Rows[0].Mail ?? throw new InvalidOperationException("缺少退回邮件");
         That(mail.Key == AuctionService.ReturnKey(plan.Rows[0].ListingId) && mail.Key == $"auction:return:{expired}",
             "退回邮件的幂等键 = auction:return:{listingId}");
         That(mail.Gold == AuctionService.ListingDepositGold && mail.Gold == 10_000,
@@ -172,7 +172,7 @@ internal static class AuctionDepositTests
         long old = legacy.SeedListing(legacy.Character.Id, legacy.Character.Name, SampleTemplate,
             expiresAtUnix: legacy.Now - 60, depositGold: 0);
         var legacyPlan = legacy.Service.PlanExpire(legacy.Character, legacy.Now);
-        That(legacyPlan.Rows.Length == 1 && legacyPlan.Rows[0].Mail.Gold == 0,
+        That(legacyPlan.Rows.Length == 1 && legacyPlan.Rows[0].Mail!.Gold == 0,
             "★ 没交过保证金的历史行：退回邮件里金币为 0（不凭空退 10,000）");
         legacy.Service.SettleExpired(legacy.Owner, legacy.Character, legacyPlan);
         That(legacy.ListingState(old) == AuctionListingState.Expired && legacy.MailGold() == 0 && legacy.AttachmentCount() == 1,

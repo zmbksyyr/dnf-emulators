@@ -580,6 +580,7 @@ internal static class SelfTestRunner
         await RunCoreAsync(loadSongPvf: false);
         var sharedQuests = global::DfoServer.Testing.SelfTestCatalogs.Quests(pvf);
         var sharedSkills = SkillLearningCatalog.Load(pvf, itemResources.Contracts.ExpertSkillLevels);
+        await AuctionWalletTests.Run(towns, characters, itemResources, sharedSkills);
         QuestOrdinaryCompletionTests.RunExpertJob(towns, pvf, characters, itemResources, sharedQuests);
         PacketCompatibilityTests.Run(characters);
         CharacterBoundaryTests.Run(towns, characters);

@@ -10,6 +10,7 @@ using DfoServer.Game.Mailbox;
 using Microsoft.Data.Sqlite;
 using DfoServer.Game.Currency;
 using DfoServer.Game.Skills;
+using DfoServer.GameWorld.Items;
 
 namespace DfoServer.Persistence;
 
@@ -38,6 +39,13 @@ internal sealed partial class CharacterRepository
         owner.Execute(() =>
         {
             using var db = database.Open();
+            if (AuctionWalletItems.Kind(plan.ItemTemplateId) is { } listed &&
+                (!AuctionWalletItems.Matches(plan.SourceList, plan.SourceSlot, plan.ItemTemplateId) ||
+                 plan.ItemKind != (byte)ItemKind.Material || plan.ItemCount <= 0 ||
+                 plan.CustodySource != AuctionCustodySource.Entity || plan.PriceCurrency != AuctionPriceCurrency.Gold ||
+                 plan.DepositGold != AuctionService.ListingDepositGold ||
+                 !AuctionWalletItems.Exact(expected, plan.Inventory, listed, -plan.ItemCount, -plan.DepositGold)))
+                return AuctionListingRegisterResult.Reject(AuctionRegisterError.StalePlan);
             using var write = db.BeginWrite("CharacterRepository.RegisterListing");
             using var transaction = write.Transaction;
             var character = CommitInventoryInTransaction(db, transaction, owner, expected, plan.Inventory);
@@ -62,7 +70,20 @@ internal sealed partial class CharacterRepository
                 listing.ItemCount != plan.ListingCount || plan.ReturnCount != plan.ListingCount || listing.ExpiresAtUnix != plan.ExpiresAtUnix ||
                 listing.CustodySource != plan.CustodySource || listing.PriceCurrency != plan.PriceCurrency ||
                 goldConsignment && listing.DepositGold != plan.SourceDepositGold ||
-                !listing.ItemEntry.AsSpan().SequenceEqual(plan.SourceItemEntry.AsSpan()) || plan.Inventory.Changed ||
+                !listing.ItemEntry.AsSpan().SequenceEqual(plan.SourceItemEntry.AsSpan()))
+                return AuctionListingCancelResult.Reject(AuctionCancelError.StalePlan);
+            if (AuctionWalletItems.Kind(listing.ItemTemplateId) is { } refund)
+            {
+                if (!listing.IsEntityListing || plan.WalletRefund != refund || plan.Mail is not null ||
+                    listing.ItemKind != (byte)ItemKind.Material || listing.ItemCount <= 0 ||
+                    !AuctionWalletItems.Exact(expected, plan.Inventory, refund, listing.ItemCount, 0))
+                    return AuctionListingCancelResult.Reject(AuctionCancelError.StalePlan);
+                var updated = CommitInventoryInTransaction(db, transaction, owner, expected, plan.Inventory);
+                AuctionListingRepository.MarkCancelled(db, transaction, listing.ListingId, expected.Id);
+                transaction.Commit();
+                return new AuctionListingCancelResult(AuctionCancelError.None, updated);
+            }
+            if (plan.Mail is null || plan.WalletRefund is not null || plan.Inventory.Changed ||
                 plan.Mail.Key != $"auction:cancel:{listing.ListingId}" || plan.Mail.RecipientCharacterId != expected.Id ||
                 goldConsignment && (!AuctionService.TryGoldPrincipal(listing, out long principal) ||
                     plan.Mail.PrincipalGold != principal + listing.DepositGold || plan.Mail.Gold != 0 || !plan.Mail.Items.IsEmpty) ||
@@ -84,12 +105,8 @@ internal sealed partial class CharacterRepository
         });
 
     /// <summary>
-    /// 到期结算提交（**到期未售**）：**挂牌置为已过期 + 一封系统退回邮件（道具 + 退还的保证金）
-    /// 在同一个外层事务里**，事务由本方法拥有。
-    ///
-    /// 与 <see cref="BuyListing"/> 同形的两点：① 只写挂牌行与邮件行，**不改卖家角色行** ——
-    /// 保证金进托管邮件（卖家在自己的邮箱里领取），因此没有 revision 依赖、也不需要第二把租约；
-    /// ② 幂等判据是条件更新 `state=0 → 3`，影响 0 行就跳过这一行并记原因，绝不重复退钱/退物。
+    /// 条件更新成功后才累计钱包材料和实收保证金。其余挂牌走邮件托管。
+    /// 挂牌状态、钱包变动与邮件使用同一个事务，按角色版本复核后一次提交。
     ///
     /// 批量语义：一行失败（投递被拒）会让**整批**回滚 —— 这批里其它行的状态与邮件一起退回，
     /// 下次访问重试。宁可整批重来，也不留下「状态流转了但邮件没发出去」的半成品。
@@ -105,6 +122,7 @@ internal sealed partial class CharacterRepository
             using var write = db.BeginWrite("CharacterRepository.SettleExpiredListings");
             using var transaction = write.Transaction;
             var receipts = ImmutableArray.CreateBuilder<AuctionExpiryRow>(plan.Rows.Length);
+            var returned = expected.Inventory;
             foreach (var row in plan.Rows)
             {
                 var source = AuctionListingRepository.LoadListing(db, transaction, row.ListingId);
@@ -114,12 +132,34 @@ internal sealed partial class CharacterRepository
                     continue;
                 }
                 // ① 状态条件更新：0 行 = 这一行已被下架/成交/并发结算 ⇒ 跳过，不发行邮件。
+                var next = returned;
+                if (AuctionWalletItems.Kind(source.ItemTemplateId) is { } kind)
+                {
+                    if (!source.IsEntityListing || source.SellerCharacterId != expected.Id || source.ItemCount <= 0 ||
+                        source.ItemKind != (byte)ItemKind.Material || source.DepositGold < 0 ||
+                        row.WalletRefund != kind || row.Mail is not null ||
+                        AuctionWalletItems.Adjust(returned, kind, source.ItemCount, source.DepositGold) is not { } refund)
+                    {
+                        receipts.Add(row with { Delivered = false, Note = "余额或来源异常，保留原单" });
+                        continue;
+                    }
+                    next = refund;
+                }
+                else if (row.Mail is null || row.WalletRefund is not null)
+                    throw new InvalidOperationException("过期挂牌的退款方式不匹配");
                 if (!AuctionListingRepository.TryMarkExpired(db, transaction, row.ListingId, plan.SellerCharacterId))
                 {
                     receipts.Add(row with { Delivered = false, Note = "条件更新 state=0→3 影响 0 行：已被下架、成交或并发结算" });
                     continue;
                 }
-                // ② 退回邮件：收件人就是当前角色（本人），角色行必然存在；投不出去整批回滚。
+                // ② 直退钱包或投递邮件。邮件投递失败时整批回滚。
+                if (row.Mail is null)
+                {
+                    // 条件更新成功后才计入这一行，归还未售数量和实际收取的押金。
+                    returned = next;
+                    receipts.Add(row with { Delivered = true, Note = "已退回钱包" });
+                    continue;
+                }
                 var recipient = FindMailRecipientById(db, transaction, plan.SellerCharacterId)
                     ?? throw new InvalidOperationException($"到期退回邮件的收件人角色行不存在：{plan.SellerCharacterId}");
                 var (error, mailId) = DeliverAuctionCustody(db, transaction, row.Mail, recipient);
@@ -127,13 +167,16 @@ internal sealed partial class CharacterRepository
                     throw new InvalidOperationException($"到期退回邮件投递失败（{error}）：key={row.Mail.Key} 收件人={plan.SellerCharacterId}");
                 receipts.Add(row with { Delivered = true, Note = $"mail_id={mailId}（保证金 {row.Mail.Gold} 金币 + 道具已退回）" });
             }
+            var updated = ReferenceEquals(returned, expected.Inventory) ? null :
+                CommitInventoryInTransaction(db, transaction, owner, expected,
+                    new InventoryPlan(expected.Inventory, returned, "auction_expire", new(expected)));
             transaction.Commit();
-            return new AuctionExpiryResult(receipts.ToImmutable(), plan.Skipped);
+            return new AuctionExpiryResult(receipts.ToImmutable(), plan.Skipped) { UpdatedSeller = updated };
         });
 
     /// <summary>
     /// 一口价购买提交（<see cref="IAuctionListingStore"/> 的第三条写路径，也是本仓库唯一**跨账号**的写入）：
-    /// **买方扣款 + 挂牌置为已成交 + 买方道具托管行 + 卖方金币托管行在同一个外层事务里**。
+    /// **买方扣款 + 挂牌置为已成交 + 买方道具托管或材料入账 + 卖方金币托管行在同一个外层事务里**。
     ///
     /// 只取**买方**一把租约：卖方不取锁、不改其角色行（他可能在线并持有旧快照，改他的行会让对方下一笔写入
     /// 在 revision 复核处被拒）。卖方所得只能进**托管邮件**，卖方在自己的会话里领取时才落进钱包。
@@ -143,14 +186,13 @@ internal sealed partial class CharacterRepository
     ///   ① 事务内重读挂牌并复核**内容**（一口价 / 数量 / 模板 / 卖家）与过期时间；
     ///   ② 挂牌条件更新 `state=0→1` 且**影响行数必须为 1**（为 0 抛 <see cref="AuctionBuyRaceLostException"/>）；
     ///   ③ 买方扣款走既有背包提交器（revision 复核 + `currency_audit_log` 同一路径，**不写裸 SQL 改金币列**）；
-    ///   ④ 托管邮件：买方道具（必须投出去）+ 卖方所得（角色行不存在就**跳过**，绝不触发外键回滚整笔成交）。
+    ///   ④ 托管邮件：买方普通道具（钱包材料直接入账）+ 卖方所得（角色行不存在就**跳过**，绝不触发外键回滚整笔成交）。
     /// ② 在 ③ 之前不是随意的：挂牌行是**先于买方角色**取的资源（见
     /// [并发、事务与响应延迟](../../../../Docs/规范/并发事务与响应延迟.md#锁序) 的锁序
     /// 「挂牌行 → 买方角色 → 托管邮件行」），而且这样「这一行已经被买走」在**任何一笔写之前**
     /// 就能判出来：重复点击/并发第二笔直接整体拒绝，不会先扣一次钱再回滚。
     ///
-    /// ★ **道具不进买方背包**：进托管邮件，容量判定发生在领取时。购买时直接入包就必须补发含金币槽的
-    /// 背包差量，而客户端 185 回调已本地乐观扣过一次金币，补发会被叠加成「再扣一次」。
+    /// 普通道具进买方托管邮件。钱包材料只刷新对应材料槽，避免重复扣减客户端显示的金币。
     /// </summary>
     public AuctionListingBuyResult BuyListing(AccountOwners.Lease owner, Character expected, AuctionBuyPlan plan) =>
         owner.Execute(() =>
@@ -159,12 +201,28 @@ internal sealed partial class CharacterRepository
             using var write = db.BeginWrite("CharacterRepository.BuyListing");
             using var transaction = write.Transaction;
 
-            // ① 事务内重读挂牌：只复核内容与过期；**状态竞态留给 ② 的条件更新**——
-            //    在这里先判一次 state 会让「影响行数必须为 1」那条唯一幂等判据永远走不到。
-            if (RejectStaleBuy(AuctionListingRepository.LoadListing(db, transaction, plan.ListingId), plan) is { } reject)
+            // 先排除已失效的挂牌，再复核成交明细。后续条件更新仍须恰好命中一行。
+            var current = AuctionListingRepository.LoadListing(db, transaction, plan.ListingId);
+            if (current is not { State: AuctionListingState.Active })
+                return AuctionListingBuyResult.Reject(AuctionBuyError.RaceLost, "挂牌已经失效");
+            if (RejectStaleBuy(current, plan) is { } reject)
                 return reject;
             bool coupon = plan.SellerCharacterId is long sellerId &&
                 AuctionCouponActive(db, transaction, sellerId, plan.SettledAtUnix);
+            if (AuctionWalletItems.Kind(plan.ItemTemplateId) is { } bought)
+            {
+                long proceeds = AuctionService.SellerProceeds(plan.TotalPrice, AuctionService.TaxPercent(coupon));
+                long amount = proceeds + (plan.RemainingCount == 0 ? current.DepositGold : 0);
+                if (!current.IsEntityListing || current.ItemKind != (byte)ItemKind.Material ||
+                    plan.EffectivePurchaseCount <= 0 || plan.RemainingCount < 0 || plan.UnitPrice <= 0 ||
+                    (long)plan.UnitPrice * plan.EffectivePurchaseCount != plan.TotalPrice ||
+                    !AuctionWalletItems.Exact(expected, plan.Inventory, bought, plan.EffectivePurchaseCount, -plan.TotalPrice) ||
+                    plan.Custody.Length != (current.SellerCharacterId is null ? 0 : 1) ||
+                    plan.Custody.Any(mail => !mail.Items.IsEmpty || mail.Gold != amount || mail.PrincipalGold != 0 ||
+                        mail.RecipientCharacterId != current.SellerCharacterId ||
+                        mail.Key != AuctionService.CustodyGoldKey(plan.ListingId, plan.RemainingCount)))
+                    return AuctionListingBuyResult.Reject(AuctionBuyError.StalePlan, "钱包交易明细不匹配");
+            }
             long expectedProceeds = AuctionService.SellerProceeds(plan.TotalPrice, AuctionService.TaxPercent(coupon));
             if (expectedProceeds != plan.SellerProceeds)
                 return AuctionListingBuyResult.Reject(AuctionBuyError.StalePlan,

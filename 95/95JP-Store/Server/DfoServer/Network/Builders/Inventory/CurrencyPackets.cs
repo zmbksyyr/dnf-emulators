@@ -6,7 +6,6 @@ namespace DfoServer.Network.Builders.Inventory;
 internal static class CurrencyPackets
 {
     // 354–359 为六色晶体，360–365 为六种灵魂。
-    static readonly int[] AccountItemIds = [3033, 3034, 3035, 3036, 3037, 3262, 10100115, 10100116, 10099773, 10099774, 10099775, 10158124];
     public static IEnumerable<short> VirtualSlots => new short[] { 0, 1, 2 }.Concat(Enumerable.Range(354, 12).Select(slot => (short)slot));
     public static short PickupSlot(CurrencyKind kind) => kind switch
     {
@@ -18,7 +17,7 @@ internal static class CurrencyPackets
     public static bool WriteVirtual(BinaryWriter writer, InventorySnapshot inventory, short slot)
     {
         if (slot is not (>= 0 and <= 2 or >= 354 and <= 365)) return false;
-        int itemId = slot <= 2 ? slot : AccountItemIds[slot - 354];
+        int itemId = slot <= 2 ? slot : CurrencyWallet.MaterialSlots[slot - 354];
         var kind = slot <= 2 ? (CurrencyKind)slot : CurrencyKind.BlackCube + slot - 354;
         writer.Write(slot);
         writer.Write(itemId);

@@ -160,8 +160,8 @@ internal static partial class AuctionGoldConsignTests
         int listingId = checked((int)f.QueryLong($"SELECT listing_id FROM auction_listings WHERE item_template_id={GoldTicket}"));
         f.Execute($"UPDATE auction_listings SET expires_at_unix={f.Now - 60}, posted_at_unix={f.Now - 120} WHERE listing_id={listingId}");
         var plan = f.Service.PlanExpire(f.Seller, f.Now);
-        That(plan.Rows.Length == 1 && plan.Rows[0].Mail.Gold == AuctionService.ListingDepositGold &&
-            plan.Rows[0].Mail.Items.Single().Core.ItemId == GoldTicket,
+        That(plan.Rows.Length == 1 && plan.Rows[0].Mail!.Gold == AuctionService.ListingDepositGold &&
+            plan.Rows[0].Mail!.Items.Single().Core.ItemId == GoldTicket,
             "到期退回邮件里是这张金币券，加上挂牌时实收的 10000 保证金");
         var settled = f.Service.SettleExpired(f.SellerOwner, f.Seller, plan);
         That(settled.SettledCount == 1 && f.QueryLong($"SELECT state FROM auction_listings WHERE listing_id={listingId}") == AuctionListingState.Expired &&

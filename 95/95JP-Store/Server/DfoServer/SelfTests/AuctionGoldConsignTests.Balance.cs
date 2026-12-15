@@ -204,7 +204,7 @@ internal static partial class AuctionGoldConsignTests
         var cancelled = RegisterBalance(f);
         var cancel = f.Service.PlanCancel(f.Seller, cancelled,
             new(1, cancelled.ListingId, checked((uint)cancelled.ExpiresAtUnix)), f.Now);
-        That(cancel.Options?.Mail.PrincipalGold == 1_010_000 && cancel.Options.Mail.Items.IsEmpty,
+        That(cancel.Options?.Mail?.PrincipalGold == 1_010_000 && cancel.Options.Mail.Items.IsEmpty,
             "新本金取消退真实本金和实收押金，不铸实体券");
         var result = f.Service.Cancel(f.SellerOwner, f.Seller, cancel.Options!);
         That(result.Error == AuctionCancelError.None && f.Service.Cancel(f.SellerOwner, f.Seller, cancel.Options!).Error == AuctionCancelError.AlreadyInactive,
@@ -212,7 +212,7 @@ internal static partial class AuctionGoldConsignTests
         var expiry = RegisterBalance(f);
         f.Execute($"UPDATE auction_listings SET posted_at_unix={f.Now - 120},expires_at_unix={f.Now - 60} WHERE listing_id={expiry.ListingId}");
         var plan = f.Service.PlanExpire(f.Seller, f.Now);
-        That(plan.Rows.Single().Mail.PrincipalGold == 1_010_000, "到期按实收本金及押金规划延续来源");
+        That(plan.Rows.Single().Mail!.PrincipalGold == 1_010_000, "到期按实收本金及押金规划延续来源");
         f.Execute("UPDATE auction_listings SET deposit_gold=0 WHERE listing_id=" + expiry.ListingId);
         That(f.Service.SettleExpired(f.SellerOwner, f.Seller, plan).SettledCount == 0, "旧押金/来源内容变化时到期计划不能退款");
         var fresh = f.Service.PlanExpire(f.Seller, f.Now);

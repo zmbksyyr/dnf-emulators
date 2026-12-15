@@ -127,7 +127,7 @@ internal static class StackableTradeTests
         That(cancel.Options is { } cancelled && cancelled.Inventory.After.Items.All(item => item.Core.Extension120 == 0),
             "撤单返还保持完整未交易状态");
         var expiry = f.Auction.PlanExpire(f.First, now + 86401);
-        That(expiry.Rows.Single().Mail.Items.Single().Core == core, "到期退回邮件不推进交易状态");
+        That(expiry.Rows.Single().Mail!.Items.Single().Core == core, "到期退回邮件不推进交易状态");
         var request = new AuctionBuyRequest(0, 200, listing.ListingId, (uint)listing.ExpiresAtUnix, Card.Id);
         var plan = f.Auction.PlanBuy(f.Second, listing, request, now).Options!;
         That(plan.Custody.First().Items.Single().Core == core with { Extension120 = 0x51 } &&

@@ -300,7 +300,7 @@ internal static class AuctionCancelTests
             using var f = new Fixture(name: new string('A', size + extra));
             f.RegisterAndTrack();
             var decision = f.Service.PlanCancel(f.Character, f.Service.FindListing(f.ListingId), f.Request(), f.Now);
-            That(extra == 0 ? decision.Options is { } plan && CharacterName.Encoding.GetByteCount(plan.Mail.Text) == 511 :
+            That(extra == 0 ? decision.Options is { } plan && CharacterName.Encoding.GetByteCount(plan.Mail!.Text) == 511 :
                 decision.Error == AuctionCancelError.Unavailable && decision.Options is null,
                 "正文511B可规划、512B拒绝，不截断物品名 " + extra);
             That(f.Listing("state") == 0L && f.QueryLong("SELECT count(*) FROM mailbox_messages") == 0, "只读规划不改状态或投递");
@@ -326,7 +326,7 @@ internal static class AuctionCancelTests
         var core = new ItemCore(900001, ItemKind.Consumable, 3);
         f.SeedHistorical(core);
         var plan = f.Service.PlanCancel(f.Character, f.Service.FindListing(f.ListingId), f.Request(), f.Now).Options!;
-        That(plan.ItemKind == (byte)ItemKind.Consumable && plan.Mail.Items.Single().Core == core,
+        That(plan.ItemKind == (byte)ItemKind.Consumable && plan.Mail!.Items.Single().Core == core,
             "历史挂牌冻结原Consumable分类，托管保留legacyRune来源及完整三件，不能提前Normalize丢来源");
         var result = f.Service.Cancel(f.Owner, f.Character, plan);
         That(result.MailId > 0 && f.Mail().Attachments.Single().Item.Core.Count == 3, "旧符文堆不按当前StackLimit1截断或拒绝取消");

@@ -89,7 +89,7 @@ internal static class AuctionCancelErrors
 }
 
 /// <summary>
-/// 取消托管计划：库存资格不变；条目必须冻结，提交时不能用部分成交前的旧数量返物。
+/// 撤单时按冻结的剩余数量直退钱包或投递邮件，拒绝部分成交前的旧计划。
 /// </summary>
 internal sealed record AuctionCancelPlan(
     int ListingId,
@@ -100,8 +100,9 @@ internal sealed record AuctionCancelPlan(
     long ExpiresAtUnix,
     InventoryPlan Inventory,
     ImmutableArray<byte> SourceItemEntry,
-    AuctionCustodyMail Mail)
+    AuctionCustodyMail? Mail)
 {
+    public DfoServer.Game.Currency.CurrencyKind? WalletRefund { get; init; }
     public AuctionCustodySource CustodySource { get; init; }
     public AuctionPriceCurrency PriceCurrency { get; init; }
     public int SourceDepositGold { get; init; }
@@ -116,7 +117,7 @@ internal sealed record AuctionCancelDecision(AuctionCancelError Error, AuctionCa
 }
 
 /// <summary>
-/// 取消上架的提交结果。`Character` 是提交后的权威快照（库存及 revision 不变，道具已进入邮件托管），
+/// 取消上架的提交结果。`Character` 是提交后的权威快照（钱包材料直接退款，普通物品进入邮件托管），
 /// 写库失败则整体抛出、不返回成功（与上架同一口径）。
 /// </summary>
 internal sealed record AuctionListingCancelResult(AuctionCancelError Error, Character? Character)
