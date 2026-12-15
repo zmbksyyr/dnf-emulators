@@ -38,6 +38,7 @@ internal static partial class CommerceTests
         var probe22=BodyProbes.For(22)??throw new InvalidOperationException("Missing NPC sale body probe");
         var probe95=BodyProbes.For(95)??throw new InvalidOperationException("Missing mail claim body probe");
         var probe134=BodyProbes.For(134)??throw new InvalidOperationException("Missing mail change body probe");
+        var probe160=BodyProbes.For(160)??throw new InvalidOperationException("Missing gift use body probe");
         var padded=Convert.FromHexString("020000000A00000000000000090000000000000000000000");
         WirePacket Packet(ushort op,ReadOnlySpan<byte> body)=>new(TransportKind.Game,PacketDirection.ClientToServer,1,op,1,false,body.ToArray(),[]);
         Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadMail(padded,false));
@@ -45,6 +46,11 @@ internal static partial class CommerceTests
         Check.Equal(true,probe21.Accepts(Packet(21,buy)));
         byte[] sale=new PacketWriter().U32(2).U32(15).U8(2).U8(0).U16(3).U32(1).U32(8).U8(0).U16(4).U32(1).U32(10).Bytes();
         Check.Equal(true,probe22.Accepts(Packet(22,sale)));
+        var giftUse=Convert.FromHexString("4200010000000000");
+        Check.Equal((ushort)66,LocalCommercePackets.ReadGiftBoxUse(giftUse).Slot);
+        Check.Equal(1u,LocalCommercePackets.ReadGiftBoxUse(giftUse).OpenCount);
+        Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadGiftBoxUse(Convert.FromHexString("4200010000000001")));
+        Check.Equal(true,probe160.Accepts(Packet(160,giftUse)));
         Check.Equal(true,probe95.Accepts(Packet(95,padded[..20])));
         Check.Equal(false,probe95.Accepts(Packet(95,padded[..17])));
         Check.Equal(false,probe134.Accepts(Packet(134,padded[..20])));
