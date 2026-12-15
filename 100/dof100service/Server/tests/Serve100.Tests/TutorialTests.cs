@@ -8,6 +8,7 @@ using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 namespace Serve100.Tests;
 
 internal static class TutorialTests
@@ -35,6 +36,7 @@ internal static class TutorialTests
     {
         yield return("Tutorial native select independent flag count key vectors retain legacy layout",Vectors);
         yield return("Tutorial new creation pending admission entry replay rollback completion and cold restoration",Lifecycle);
+        yield return("Tutorial native C42 keeps recovery until C35 restores town exactly once",NativeTownRecovery);
         yield return("Tutorial real TCP first143 and120 automatically enter without client15 or16 and duplicates preserve fatigue assets and completion",async()=>{await Tcp(143);await Tcp(120);});
         yield return("Tutorial uncertain COMMIT before and after retires owner and restores saved progress",UnknownCommit);
         yield return("Tutorial terminal clear without type3 boss automatically returns town after durable completion and retries rollback",()=>Tcp(143,true));
@@ -128,11 +130,68 @@ internal static class TutorialTests
         var result=(LocalTutorialOutcome)(await owner.SubmitAsync(new LocalTutorialCompleteCommand())).Outcome!;
         Check.True(result.Completed);Check.True(result.Account.Selected!.Gameplay.Tutorial!.Completed);Check.Equal(c.Definition.ReturnPoint,LocalTownRules.Point(result.Account.Selected));
         Check.Equal(LocalDungeonPhase.Idle,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
+        Check.True(owner.Snapshot.Get<LocalTownRecovery>()?.Current(result.Account)!=true);
         Check.Equal(f.Assets.Cera,result.Assets!.Cera);Check.Equal(f.Assets.Gold,result.Assets.Gold);Check.Equal(f.Assets.Coin,result.Assets.Coin);Check.Equal(f.Assets.Items.Length,result.Assets.Items.Length);
         f.Account=result.Account;f.Assets=result.Assets;await f.Reconnect(Guid.NewGuid());Check.True(f.Account.Selected!.Gameplay.Tutorial!.Completed);
         Check.Throws<InvalidDataException>(()=>LocalTutorialRules.Complete(f.Account,f.Assets,c));
         var(legacy,_)=await Create(false);Check.True(legacy.Account.Selected!.Gameplay.Tutorial is null);
         await legacy.Reconnect(Guid.NewGuid());Check.True(legacy.Account.Selected!.Gameplay.Tutorial is null);
+    }
+    private static async Task NativeTownRecovery()
+    {
+        var(f,c)=await Create();
+        await using var owner=new GameSession(8,new Bootstrap(f,new LocalRevivalExecutor(f.Store,Executor(f,c))));
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var token=deadline.Token;
+        await f.Reconnect(owner.Id);
+        await owner.SubmitAsync(new ObserveFrameCommand("TutorialBoot"),token);
+        Check.Equal("SelectorAcknowledged",(await owner.SubmitAsync(new LocalDungeonSelectCommand(777),token)).Status);
+        Check.Equal("EntryStarted",(await owner.SubmitAsync(new LocalDungeonEnterCommand(777,true,0),token)).Status);
+        Check.Equal("Loaded",(await owner.SubmitAsync(new LocalDungeonLoadedCommand(),token)).Status);
+        var run=owner.Snapshot.Get<LocalDungeonState>()!;
+        var frames=new List<WirePacket>();
+        var context=new RouteContext(owner,(raw,_)=>{
+            frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));
+            return ValueTask.CompletedTask;
+        },(_,_)=>ValueTask.CompletedTask);
+        bool previous=NativeGameCodec.Enabled;
+        NativeGameCodec.Enabled=true;
+        try
+        {
+            using var entry=new LocalEntryModule(f.Store,[],()=>0);
+            var routes=new RouteRegistry(LocalTutorialModule.Routes(LocalRevivalModule.Routes(entry.Routes(),new LocalGameplayRulesTests.QuestCatalog())));
+            async Task Dispatch(ushort op,ushort sequence,byte[] body)
+            {
+                var packet=new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,op,sequence,false,body,[]);
+                Check.True(routes.TryGet(packet.Key,out var handler));
+                await handler.HandleAsync(packet,context,token);
+            }
+            await Dispatch(42,1,[]);
+            var account=owner.Snapshot.Get<LocalAccountSnapshot>()!;
+            Check.True(account.Selected!.Gameplay.Tutorial!.Completed);
+            Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{23,24}));
+            var recovery=owner.Snapshot.Get<LocalTownRecovery>();
+            Check.True(recovery is {SelectorOnly:false} && recovery.RunId==run.RunId && recovery.Current(account),
+                "Tutorial completion lost the returning run before town position confirmation");
+
+            // Native town sync can precede the first position report. Neither ACK consumes recovery.
+            await Dispatch(143,2,Convert.FromHexString("002400000001"));
+            await Dispatch(120,3,[]);
+            Check.Equal(recovery,owner.Snapshot.Get<LocalTownRecovery>());
+            Check.True(frames.All(p=>p.Opcode is not (13 or 14)));
+            frames.Clear();
+            byte[] position=Convert.FromHexString("8D06DE00056400"); // 1677,222 at the tutorial return point
+            await Dispatch(35,4,position);
+            Check.True(frames.All(p=>p.Class==0));
+            Check.True(frames.Take(5).Select(p=>p.Opcode).SequenceEqual(new ushort[]{2,2,13,14,53}));
+            Check.True(frames[2].Body[0]==0); // Ordinary bag, not just cargo or special bags.
+            Check.True(frames.TakeLast(6).Select(p=>p.Opcode).SequenceEqual(new ushort[]{97,19,561,21,356,120}));
+            Check.Equal(LocalTownRecovery.Empty,owner.Snapshot.Get<LocalTownRecovery>());
+            frames.Clear();
+            await Dispatch(35,5,position);
+            Check.Equal(0,frames.Count);
+        }
+        finally{NativeGameCodec.Enabled=previous;}
     }
     private static async Task Tcp(ushort firstSync,bool finish=false)
     {

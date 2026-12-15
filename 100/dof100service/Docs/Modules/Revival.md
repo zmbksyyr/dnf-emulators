@@ -10,6 +10,8 @@
 
 回城先发原生23/24区域和城镇通知。在匹配客户端真正发送 C2S35 城镇位置报告前，保留待恢复状态并拒绝再次入图。等待确认期间重复C2S42先复验实际lease，只重发23/24，不更新持久事实或绕过恢复屏障。满血回城无需改变存档时保留原revision，在完整只读事实核验后发布待恢复状态。随后验证当前 lease，完整预构造角色、普通和特殊资产、邮箱、技能及任务包，连续发送一次；561活动任务、21任务列表和356完成标志均从持久状态重建，356使用原生压缩头。重复位置报告不会再初始化背包。该发送过程和死亡时钟共享投影门，避免后台回城与真实位置确认交错；业务数据仍只有 GameSession 一个 owner。
 
+原生新手教程走同一条回城流程。C42 先登记待恢复状态，再保存教程完成进度。教程完成不创建或清除 `LocalTownRecovery`，因此中间的 C143、C120 同步不替代有效的 C35 位置确认。排查时应在 `LocalTutorialCompleted` 和位置保存后看到一次 `TownStateRestored`，该日志不代表客户端窗口已打开。
+
 普通单人进出副本不发送N9建队或解散通知。原生单人管理器本身注册自身slot0与leader0，不需要用可见队伍补足加载身份；真实C35恢复只继续角色、资产、技能和任务投影。玩家主动创建的普通队伍和洞察队伍保留成员，回城不代替玩家退队。C13主动退出的独立资格与队伍清理见[主动退队](Entry.md#主动退出自身队伍)。这避免了此前临时建队后kind3删除造成的“队伍已解散”消息和音效；实际游戏画面仍由用户验收。
 
 对应实现：[Game](../../Server/src/Serve100.Game/LocalRevival.cs)、[Host](../../Server/src/Serve100.Host/LocalRevivalModule.cs)、[生命周期](../../Server/src/Serve100.Host/LocalDeathLifecycle.cs)、[Protocol](../../Server/src/Serve100.Protocol/LocalRevivalPackets.cs)。原生 NOTI32 的匹配消费者33D6340读取 actor:u16/state:u8/flag:u8；状态1恢复完整 HP/MP。ACK41 的337E100在成功字节后读取 actor:u16/flag:u8。货币通知14保留119字节条目规则，不能用旧版本两字节成功包替代。

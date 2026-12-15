@@ -13,8 +13,9 @@ public sealed record LocalTutorialCompletionPlan(LocalCharacter Character,LocalA
 public sealed record LocalTutorialOutcome(bool Completed,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,string? Reason=null):IModuleOutcome
 {
     public string Status=>Completed?"TutorialCompleted":"TutorialRejected";
+    // 原生 C42 先登记回城，再提交教程完成。保留已有的 LocalTownRecovery，交给首次有效 C35 消费。
     public ImmutableArray<IModuleState> StateChanges=>Completed&&Assets is not null?
-        [Account,Assets,LocalDungeonState.Empty,LocalDungeonSettlementState.Empty,LocalDungeonPendingConfirmationState.Empty,LocalTownRecovery.Empty]:[];
+        [Account,Assets,LocalDungeonState.Empty,LocalDungeonSettlementState.Empty,LocalDungeonPendingConfirmationState.Empty]:[];
 }
 public static class LocalTutorialRules
 {
