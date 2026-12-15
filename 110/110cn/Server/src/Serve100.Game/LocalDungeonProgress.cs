@@ -39,7 +39,7 @@ public sealed partial class LocalDungeonCombatExecutor
         bool cleared = LocalDungeonCombatRules.ClearsRoomAfterDeath(character, quests, before, next, room, monster, removal);
         if (cleared)
             next = next with { ClearedRooms = next.ClearedRooms.Add((room.X, room.Y)) };
-        bool complete = LocalDungeonCombatRules.IsDungeonClearedAfterRoomClear(before, next, room, cleared, cinematic);
+        bool complete = LocalDungeonCombatRules.IsDungeonClearedAfterRoomClear(before, next, room, cleared, cinematic, character, quests);
         if (!complete) return (next, cleared, false);
 
         next = next with { DungeonCleared = true, ClearElapsedMilliseconds = elapsed ?? Elapsed(before.StartedAtTimestamp) };
