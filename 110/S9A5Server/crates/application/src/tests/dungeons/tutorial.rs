@@ -80,30 +80,165 @@ fn v50_tutorial_flow_resolves_original_jobs_and_locations() {
     );
 }
 
-fn new_archer() -> (App, std::path::PathBuf, u16) {
+fn tutorial_app(routes: Option<SoloConfig>) -> (App, std::path::PathBuf) {
     let path = std::env::var_os("S9A5_PVF_ACCEPTANCE_CONFIG").unwrap();
     let mut config = Config::load(std::path::Path::new(&path)).unwrap();
-    let database =
-        std::env::temp_dir().join(format!("s9a5-archer-opening-{}.sqlite", Session::serial()));
+    let database = std::env::temp_dir().join(format!("s9a5-tutorial-{}.sqlite", Session::serial()));
     config.database.clone_from(&database);
-    config.solo_dungeon = Some(SoloConfig::Routes(Vec::new()));
-    let app = App::fixture_from_config(&config).unwrap();
+    config.solo_dungeon = routes;
+    (App::fixture_from_config(&config).unwrap(), database)
+}
+
+fn create_opening(app: &App, job: u8, grow: u8) -> u16 {
     let mut creation = Session::new(11, 33102);
     app.dispatch(&mut creation, 1, b"\x05\0\0\x0010001", 1)
         .unwrap();
-    let mut create = b"\x10\x07\0\0\0Opening".to_vec();
-    create.extend([0, 0, 0, 0, 255, 0, 3, 0, 0, 0, 0]);
+    let mut create = vec![job];
+    create.extend(b"\x07\0\0\0Opening");
+    create.extend([0, 0, 0, 0, 255, 0, grow, 0, 0, 0, 0]);
     let created = app
         .dispatch(&mut creation, wire::character::CREATE, &create, 1)
         .unwrap();
-    let slot = u16at(&created[0].body, 1).unwrap();
+    u16at(&created[0].body, 1).unwrap()
+}
+
+fn new_archer() -> (App, std::path::PathBuf, u16) {
+    let (app, database) = tutorial_app(Some(SoloConfig::Routes(Vec::new())));
+    let slot = create_opening(&app, 16, 3);
     let role = app.db.role_at_slot(slot).unwrap();
     assert_eq!((role.job, role.grow), (16, 3));
     assert_eq!(role.pending_tutorial, Some(ID));
     (app, database, slot)
 }
 
-fn select_archer(app: &App, slot: u16) -> (Session, Vec<Packet>) {
+#[test]
+#[ignore = "需要通过 S9A5_PVF_ACCEPTANCE_CONFIG 指定本地雾神版本原始资源"]
+fn v50_all_careers_enter_own_tutorial() {
+    // 按职业号核对原始副本和首图，不能只遍历加载成功的教程。
+    let expected = [
+        (7115, 53127),
+        (7114, 76028),
+        (7110, 53118),
+        (7111, 76020),
+        (7113, 76024),
+        (7116, 53131),
+        (7119, 310001),
+        (7112, 53122),
+        (7117, 53135),
+        (10001, 61007),
+        (10002, 61014),
+        (7118, 91206),
+        (7124, 57796),
+        (10005, 61030),
+        (7125, 57801),
+        (7145, 70576),
+        (ID, 100008879),
+    ];
+    let (app, database) = tutorial_app(None);
+    assert_eq!(app.resources.catalog.jobs.len(), expected.len());
+    let mut branches = 0;
+    for (&job, career) in &app.resources.catalog.jobs {
+        let (id, first_map) = expected[usize::from(job)];
+        for grow in (0..=15).filter(|&grow| career.supports_creation(grow)) {
+            let slot = create_opening(&app, job, grow);
+            let role = app.db.role_at_slot(slot).unwrap();
+            assert_eq!((role.job, role.grow), (job, grow));
+            assert_eq!(role.pending_tutorial, Some(id), "职业 {job} 分支 {grow}");
+            let (mut session, selection) = select_character(&app, slot);
+            let ack = selection.iter().find(|p| p.kind == 1 && p.id == 4).unwrap();
+            assert_eq!(ack.body[227], 0);
+            let map = enter_tutorial(&app, &mut session, GATE, id);
+            assert_eq!(u32at(&map.body, 32).unwrap(), first_map);
+            app.dispatch(&mut session, 37, &[], 2).unwrap();
+            assert!(session.solo.as_ref().unwrap().loaded);
+            if grow == 0 {
+                clear_tutorial(&app, &mut session, id, role.id);
+                // 重选后复用已清场检查点，覆盖无首领的教程末房。
+                (session, _) = select_character(&app, slot);
+                enter_tutorial(&app, &mut session, id, id);
+                let replay = app.dispatch(&mut session, 37, &[], 3).unwrap();
+                assert!(replay.iter().any(|p| p.kind == 0 && p.id == 115));
+                assert!(!replay.iter().any(|p| p.kind == 0 && p.id == 31));
+            } else {
+                app.dispatch(&mut session, 42, &[], 2).unwrap();
+            }
+            app.dispatch(&mut session, 143, &FINISH_GUIDE, 3).unwrap();
+            assert_eq!(app.db.get(role.id).unwrap().pending_tutorial, None);
+            assert_eq!(app.db.solo_run(role.id, id).unwrap(), None);
+            assert!(
+                app.dispatch(&mut session, 15, &GATE.to_le_bytes(), 3)
+                    .is_err()
+            );
+            app.dispatch(&mut session, 7, &[], 3).unwrap();
+            let mut delete = slot.to_le_bytes().to_vec();
+            delete.extend(b"\x07\0\0\0Opening");
+            app.dispatch(&mut session, wire::character::DELETE, &delete, 3)
+                .unwrap();
+            branches += 1;
+        }
+    }
+    println!("{} 个职业，{branches} 个可创建组合", expected.len());
+    drop(app);
+    std::fs::remove_file(database).unwrap();
+}
+
+fn clear_tutorial(app: &App, session: &mut Session, id: u32, character: u16) {
+    for (index, room) in app.solo_tutorial(id).unwrap().rooms.iter().enumerate() {
+        if index != 0 {
+            let mut movement = [0; 11];
+            movement[..2].copy_from_slice(&room.cell);
+            let packets = app.dispatch(session, 45, &movement, 2).unwrap();
+            let map = packets.iter().find(|p| p.kind == 0 && p.id == 29).unwrap();
+            assert_eq!(u32at(&map.body, 32).unwrap(), room.map);
+            let rows = &map.body[37..37 + usize::from(map.body[36]) * 22];
+            match room.map {
+                53129 => {
+                    // 鬼剑士两名友方 APC 的序号从零起，与前五名怪物共用对象键空间。
+                    assert_eq!(map.body[36], 7);
+                    for (ordinal, row) in rows.chunks_exact(22).skip(5).enumerate() {
+                        assert_eq!(u32at(row, 2).unwrap(), ordinal as u32);
+                        assert_eq!(u32at(row, 8).unwrap(), 316 + ordinal as u32);
+                        assert_eq!((row[13], row[21]), (5, 1));
+                    }
+                }
+                53121 => {
+                    let boss = rows.chunks_exact(22).last().unwrap();
+                    assert_eq!(u32at(boss, 8).unwrap(), 10445);
+                    assert_eq!((boss[13], boss[21]), (8, 0));
+                }
+                61032 => assert_eq!((rows[12], rows[13], rows[21]), (15, 5, 0)),
+                _ => {}
+            }
+            app.dispatch(session, 37, &[], 2).unwrap();
+        }
+        assert!(room.object_rewards.is_empty());
+        let keys = session.solo.as_ref().unwrap().keys().to_vec();
+        for (actor, key) in room.monsters.iter().zip(keys) {
+            if actor.nonblocking {
+                continue;
+            }
+            let mut death = u32::from(key).to_le_bytes().to_vec();
+            death.extend(character.to_le_bytes());
+            if actor.cinematic_retirement {
+                death[4..6].fill(255);
+                death.resize(70, 0);
+                death[68] = 7;
+            }
+            let packets = app.dispatch(session, 39, &death, 2).unwrap();
+            assert!(!packets.iter().any(|p| p.kind == 0 && p.id == 31));
+            if session.solo.as_ref().unwrap().cleared.is_some() {
+                let clear = packets.iter().find(|p| p.kind == 0 && p.id == 115).unwrap();
+                assert_eq!(u16at(&clear.body, 2).unwrap(), key);
+            }
+        }
+    }
+    assert!(
+        session.solo.as_ref().unwrap().cleared.is_some(),
+        "教程 {id}"
+    );
+}
+
+fn select_character(app: &App, slot: u16) -> (Session, Vec<Packet>) {
     let mut session = Session::new(11, 33102);
     app.dispatch(&mut session, 1, b"\x05\0\0\x0010001", 1)
         .unwrap();
@@ -114,20 +249,28 @@ fn select_archer(app: &App, slot: u16) -> (Session, Vec<Packet>) {
     (session, packets)
 }
 
-fn open_tutorial(app: &App, session: &mut Session) {
-    let packets = app.dispatch(session, 15, &ID.to_le_bytes(), 1).unwrap();
-    assert_eq!(u32at(&packets[1].body, 7).unwrap(), ID);
+fn enter_tutorial(app: &App, session: &mut Session, gate: u32, id: u32) -> Packet {
+    let choices = app.dispatch(session, 15, &gate.to_le_bytes(), 1).unwrap();
+    assert_eq!(u32at(&choices[1].body, 7).unwrap(), id);
     let mut entry = [0; 25];
-    entry[..4].copy_from_slice(&ID.to_le_bytes());
+    entry[..4].copy_from_slice(&id.to_le_bytes());
     entry[9..11].fill(255);
-    app.dispatch(session, 16, &entry, 1).unwrap();
+    let mut entered = app.dispatch(session, 16, &entry, 1).unwrap();
+    assert_eq!(entered[1].id, 28);
+    let map = entered.pop().unwrap();
+    assert_eq!(map.id, 29);
+    map
+}
+
+fn open_tutorial(app: &App, session: &mut Session) {
+    enter_tutorial(app, session, ID, ID);
 }
 
 #[test]
 #[ignore = "需要通过 S9A5_PVF_ACCEPTANCE_CONFIG 指定本地 雾神版本原始资源"]
 fn v50_new_archer_skips_opening_after_return() {
     let (app, database, slot) = new_archer();
-    let (mut session, _) = select_archer(&app, slot);
+    let (mut session, _) = select_character(&app, slot);
     let id = session.selected.unwrap();
     open_tutorial(&app, &mut session);
     app.dispatch(&mut session, 37, &[], 1).unwrap();
@@ -185,7 +328,7 @@ fn v50_new_archer_skips_opening_after_return() {
     let role = app.db.get(id).unwrap();
     assert_eq!((role.pending_tutorial, role.last_town), (None, position));
     assert_eq!(session.role.as_ref().unwrap().pending_tutorial, None);
-    let (mut relogin, selection) = select_archer(&app, slot);
+    let (mut relogin, selection) = select_character(&app, slot);
     let ack = selection.iter().find(|p| p.kind == 1 && p.id == 4).unwrap();
     assert_eq!(&ack.body[227..229], &[1, 31]);
     assert_eq!(relogin.town_position(), position);
@@ -211,7 +354,7 @@ fn v50_new_archer_finishes_opening_and_restores_town() {
         app.dispatch(&mut login(&app, 11, 3).0, 15, &ID.to_le_bytes(), 1)
             .is_err()
     );
-    let (mut session, selection) = select_archer(&app, slot);
+    let (mut session, selection) = select_character(&app, slot);
     let selected = selection
         .iter()
         .find(|packet| packet.kind == 1 && packet.id == 4)
@@ -287,7 +430,7 @@ fn v50_new_archer_finishes_opening_and_restores_town() {
             );
         }
     }
-    let (mut session, _) = select_archer(&app, slot);
+    let (mut session, _) = select_character(&app, slot);
     assert!(app.dispatch(&mut session, 143, &FINISH_GUIDE, 3).is_err());
     open_tutorial(&app, &mut session);
     app.dispatch(&mut session, 37, &[], 3).unwrap();
@@ -326,7 +469,7 @@ fn v50_new_archer_finishes_opening_and_restores_town() {
         app.dispatch(&mut session, 143, &FINISH_GUIDE, 4).unwrap(),
         [a(143, [1, 0])]
     );
-    let (relogin, selection) = select_archer(&app, slot);
+    let (relogin, selection) = select_character(&app, slot);
     let selected = selection
         .iter()
         .find(|packet| packet.kind == 1 && packet.id == 4)

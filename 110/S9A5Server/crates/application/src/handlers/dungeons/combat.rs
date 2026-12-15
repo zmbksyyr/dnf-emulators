@@ -49,7 +49,9 @@ impl App {
                         packets.push(n(32, [lo, hi, 0, 0]));
                     }
                     if run.cleared.is_some() {
-                        packets.extend(crate::projection::dungeons::clear_packets(run, definition));
+                        packets.extend(crate::projection::dungeons::clear_packets(
+                            run, definition, None,
+                        ));
                     }
                 }
                 packets
@@ -89,7 +91,11 @@ impl App {
                     progress.cleared = defeat.cleared;
                     progress.cleared_map = defeat.cleared_map;
                     if defeat.cleared {
-                        packets.extend(crate::projection::dungeons::clear_packets(run, definition));
+                        packets.extend(crate::projection::dungeons::clear_packets(
+                            run,
+                            definition,
+                            Some(key),
+                        ));
                     }
                 }
                 packets

@@ -41,7 +41,12 @@ pub fn map_packet(run: &Run, dungeon: &SoloDungeon, items: &ItemCatalog) -> Resu
         row[6..8].copy_from_slice(&key.to_le_bytes());
         row[8..12].copy_from_slice(&monster.template.to_le_bytes());
         row[12] = dungeon.monster_level(monster.level, run.difficulty);
-        row[13] = if monster.boss { 3 } else { 0 };
+        row[13] = match (monster.ai_character, monster.boss) {
+            (false, false) => 0,
+            (false, true) => 3,
+            (true, false) => 5,
+            (true, true) => 8,
+        };
         row[15] = u8::from(monster.deferred_parent.is_some());
         row[16] = monster.deferred_parent.unwrap_or(u8::MAX);
         row[21] = u8::from(monster.nonblocking || monster.cinematic_retirement && monster.boss);
@@ -113,14 +118,22 @@ pub fn monster_drops(
     Ok(n(38, body))
 }
 
-pub fn boss_defeated(run: &Run, definition: &SoloDungeon) -> Packet {
-    let room = &definition.rooms[run.room];
-    let boss_index = run
-        .current_monsters(room)
-        .iter()
-        .position(|monster| monster.boss && !monster.nonblocking)
-        .unwrap();
-    let [lo, hi] = run.keys()[boss_index].to_le_bytes();
+pub fn boss_defeated(run: &Run, definition: &SoloDungeon, last_kill: Option<u16>) -> Packet {
+    // 教程清场时使用实际触发通关的对象。重登回放时无首领的末房取最后一个清场目标。
+    let key = definition.tutorial.and(last_kill).unwrap_or_else(|| {
+        let actors = run.current_monsters(&definition.rooms[run.room]);
+        let index = actors
+            .iter()
+            .position(|monster| monster.boss && !monster.nonblocking)
+            .or_else(|| {
+                actors
+                    .iter()
+                    .rposition(|actor| !actor.nonblocking && actor.deferred_parent.is_none())
+            })
+            .expect("末房必须有清场目标");
+        run.keys()[index]
+    });
+    let [lo, hi] = key.to_le_bytes();
     n(115, [1, 1, lo, hi])
 }
 

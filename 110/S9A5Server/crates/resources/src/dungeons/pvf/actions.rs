@@ -39,6 +39,51 @@ pub(super) fn validate_allies(archive: &mut Archive, map: &[Token], validated: &
     Ok(())
 }
 
+// MAP 的 APC 和普通怪物各自从序号 0 开始，房内对象键则由战局统一分配。
+pub(super) fn tutorial_characters(
+    scene: &mut super::maps::SceneScripts<'_>, map: &[Token], actors: &mut Vec<Monster>,
+) -> Result<()> {
+    let mut ordinal = 0;
+    for (_, values) in sections(map).filter(|(tag, values)| *tag == "[ai character]" && !values.is_empty()) {
+        let list = scene.archive.shared_list("list/aicharacter.lst")?;
+        let (rows, rest) = values.as_chunks::<8>();
+        ensure!(rest.is_empty(), "教程角色摆放行不完整");
+        for [id, x, y, z, faction, rank, a, b] in rows {
+            ensure!([id, x, y, z, a, b].into_iter().all(|t| integer(t).is_some())
+                && a.value == 0 && b.value == 0, "教程角色摆放字段无效");
+            let (nonblocking, boss) = match (word(faction), word(rank)) {
+                (Some("[character]"), Some("[normal]")) => (true, false),
+                (Some("[monster]"), Some("[normal]")) => (false, false),
+                (Some("[monster]"), Some("[boss]")) => (false, true),
+                _ => bail!("未知的教程角色阵营或品质"),
+            };
+            let path = list.get(&id.value).context("教程角色未登记")?;
+            let data = scene.read(&resource_path("aicharacter", path))?;
+            let info = sections(&data).find(|(tag, _)| *tag == "[minimum info]")
+                .context("教程角色缺少基础信息")?.1;
+            let [name, job, grow, stage, team, level, ..] = info else { bail!("教程角色基础字段不完整") };
+            ensure!(matches!(name.kind, 6 | 8)
+                && [job, grow, stage, team, level].into_iter().all(|t| t.kind == 0)
+                && level.value > 0, "教程角色基础信息无效");
+            let level = u8::try_from(level.value)?;
+            actors.push(Monster {
+                ordinal,
+                template: u32::try_from(id.value)?,
+                level,
+                boss,
+                ai_character: true,
+                nonblocking,
+                cinematic_retirement: false,
+                experience: 0,
+                deferred_parent: None,
+                drops: Box::default(),
+            });
+            ordinal += 1;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn interpret(
     scene: &mut super::maps::SceneScripts<'_>,
     path: &str,

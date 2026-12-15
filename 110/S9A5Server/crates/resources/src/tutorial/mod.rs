@@ -13,6 +13,7 @@ pub const GATE: u32 = 65534;
 pub struct Route {
     pub dungeon: u32,
     pub destination: TownSpawn,
+    pub(crate) start_map: Option<u32>,
 }
 
 #[derive(Default)]
@@ -131,11 +132,53 @@ impl Catalog {
                         (job, branch),
                         Route {
                             dungeon,
-                            destination
+                            destination,
+                            start_map: None,
                         }
                     )
                     .is_none(),
                 "职业教程入口重复"
+            );
+        }
+        // 时空之门未列入 tutorialflow，DGN 也从第二格才列出地图。
+        // 仅当职业、DGN 和首图在当前归档中匹配时补全这两条原生入口。
+        let maps = archive.shared_list("list/map.lst")?;
+        for (label, folder, start) in [
+            ("[demonic swordman]", "tutorial_timegate", 61007),
+            ("[creator mage]", "tutorial_timegate2", 61014),
+        ] {
+            let Some(&job) = labels.get(label) else {
+                continue;
+            };
+            let Some(path) = maps.get(&start) else {
+                continue;
+            };
+            if crate::towns::map_path(path) != format!("map/{folder}/{start}(0,0)_start.map")
+                || !towns.contains_key(&38)
+                || catalog.0.contains_key(&(job, None))
+            {
+                continue;
+            }
+            let dgn = format!("dungeon/tutorial/{folder}.dgn");
+            let mut ids = dungeons
+                .iter()
+                .filter(|(_, path)| resource_path("dungeon", path) == dgn)
+                .map(|(&id, _)| id);
+            let (Some(dungeon), None) = (ids.next(), ids.next()) else {
+                continue;
+            };
+            catalog.0.insert(
+                (job, None),
+                Route {
+                    dungeon: u32::try_from(dungeon)?,
+                    destination: TownSpawn {
+                        town: 38,
+                        area: 0,
+                        x: 1677,
+                        y: 222,
+                    },
+                    start_map: Some(start as u32),
+                },
             );
         }
         Ok(catalog)

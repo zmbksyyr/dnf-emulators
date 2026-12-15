@@ -123,6 +123,8 @@ pub struct Monster {
     pub level: u8,
     #[serde(default)]
     pub boss: bool,
+    #[serde(skip)]
+    pub ai_character: bool,
     #[serde(default)]
     pub nonblocking: bool,
     #[serde(skip)]
@@ -241,7 +243,7 @@ impl SoloDungeon {
                     monster.template > 0
                         && monster.level > 0
                         && monster.level.checked_add(maximum_bonus).is_some()
-                        && ordinals.insert((monster.deferred_parent, monster.ordinal))
+                        && ordinals.insert((monster.ai_character, monster.deferred_parent, monster.ordinal))
                         && monster.deferred_parent.is_none_or(|parent| {
                             parent <= i8::MAX as u8 && !monster.boss && !monster.nonblocking && !monster.cinematic_retirement
                         })
@@ -279,10 +281,15 @@ impl SoloDungeon {
         }
         let mut leaders = layer.map_or(&last.monsters, |layer| &layer.monsters).iter()
             .filter(|monster| monster.boss && !monster.nonblocking);
-        let valid_leaders = leaders.next().is_some_and(|first| {
-            leaders.all(|other| self.entrance.maze_quest.is_some()
-                && other.template == first.template && !first.cinematic_retirement && !other.cinematic_retirement)
-        });
+        // 教程按末房实际清场判定，可没有首领，也可能同时有首领和占位首领。
+        let valid_leaders = if self.tutorial.is_some() {
+            last.enemies().any(|actor| actor.deferred_parent.is_none())
+        } else {
+            leaders.next().is_some_and(|first| {
+                leaders.all(|other| self.entrance.maze_quest.is_some()
+                    && other.template == first.template && !first.cinematic_retirement && !other.cinematic_retirement)
+            })
+        };
         ensure!(
             valid_leaders
                 && value.rooms[..value.rooms.len() - 1]

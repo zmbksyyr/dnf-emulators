@@ -106,6 +106,7 @@ pub(super) fn read(
     experience: Option<&MonsterExperienceRoute<'_>>,
     actors: &mut Vec<Monster>,
     prep: &mut Preparation,
+    tutorial: bool,
 ) -> Result<Vec<ObjectReward>> {
     let mut association = 0;
     let mut rewards = Vec::new();
@@ -115,12 +116,25 @@ pub(super) fn read(
             let [id, x, y, z, children, tail @ ..] = rows else {
                 bail!("场景对象声明不完整")
             };
-            let [template, _, _, _, count] = [id, x, y, z, children].map(integer);
+            let template = integer(id)?;
+            let count = u8::try_from(integer(children)?)?;
             let parent = u8::try_from(association)?;
             association += 1;
-            read_passive(archive, &passives, template?, &mut prep.passives)?;
+            // 教程内未登记的空父对象和地狱派对占位不生成实例，仍占用原始序号。
+            if tutorial && !passives.contains_key(&template) {
+                ensure!([x, y, z].into_iter().all(|t| t.kind == 0), "教程场景对象坐标无效");
+                rows = match (template, count, tail) {
+                    (0, 0, _) => tail,
+                    (1.., 1, [open, group, weight, amount, close, rest @ ..])
+                        if word(open) == Some("[hellparty]") && word(close) == Some("[/hellparty]")
+                            && [group, weight, amount].into_iter().all(|t| t.kind == 0) => rest,
+                    _ => bail!("未登记的教程场景对象"),
+                };
+                continue;
+            }
+            read_passive(archive, &passives, template, &mut prep.passives)?;
             rows = tail;
-            for child in 0..u8::try_from(count?)? {
+            for child in 0..count {
                 let [kind, a, b, c, d, e, tail @ ..] = rows else {
                     bail!("场景对象的子行不完整")
                 };
@@ -134,6 +148,10 @@ pub(super) fn read(
                             d == -1 && (b > 0 && c == -1 || b == -1 && c > 0),
                             "未支持的场景物品抽取方式"
                         );
+                        // 教程保留地图自带的箱子，不生成普通副本的可拾取奖励。
+                        if tutorial {
+                            continue;
+                        }
                         let pool = pools.pool(a, items, prep)?;
                         if !pool.is_empty() {
                             ensure!(
@@ -165,6 +183,7 @@ pub(super) fn read(
                             template: u32::try_from(a)?,
                             level,
                             boss: false,
+                            ai_character: false,
                             nonblocking: false,
                             cinematic_retirement: false,
                             experience: experience

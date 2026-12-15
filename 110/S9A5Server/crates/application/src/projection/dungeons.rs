@@ -2,8 +2,12 @@ use game::dungeons::Run;
 use resources::dungeons::SoloDungeon;
 use wire::{Packet, solo, solo_result};
 
-pub(crate) fn clear_packets(run: &Run, definition: &SoloDungeon) -> impl Iterator<Item = Packet> {
-    std::iter::once(solo::boss_defeated(run, definition))
+pub(crate) fn clear_packets(
+    run: &Run,
+    definition: &SoloDungeon,
+    last_kill: Option<u16>,
+) -> impl Iterator<Item = Packet> {
+    std::iter::once(solo::boss_defeated(run, definition, last_kill))
         .chain(definition.tutorial.is_none().then(solo::cleared))
 }
 

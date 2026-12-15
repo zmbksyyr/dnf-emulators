@@ -132,7 +132,7 @@ impl<'a> DungeonLoader<'a> {
             selection: tutorial::GATE, maze: 0, drops: BTreeMap::new(), clear_experience: Some(0) };
         SoloDungeon::read_pvf(
             self.archive, &config, items, &mut self.preparation,
-            Some(route.destination), Rules::default(), None,
+            Some(route), Rules::default(), None,
         )
     }
 }
@@ -166,7 +166,7 @@ impl SoloDungeon {
         config: &PvfDungeon,
         items: &mut ItemCatalog,
         preparation: &mut Preparation<'_>,
-        tutorial: Option<crate::TownSpawn>,
+        tutorial: Option<tutorial::Route>,
         mut entrance: Rules,
         discovered: Option<&[(&str, &[Token])]>,
     ) -> Result<Self> {
@@ -226,10 +226,19 @@ impl SoloDungeon {
                     field(sibling, "[map specification]").as_chunks::<4>().0.iter()
                         .any(|[_, x, y, _]| coordinates(x, y) == pair(destination))
                 })));
+        // 教程中的双向传送仅在与现有房门重合时可用，装配完迷宫后再核对两端。
+        let tutorial_warp = tutorial.and_then(|_| {
+            let mut warps = maze.iter().enumerate().filter(|(_, (tag, _))| *tag == "[warp map condition]");
+            let (i, _) = warps.next()?;
+            let [("[warp map condition]", []), ("[source grid pos]", a), ("[dest grid pos]", b),
+                ("[source grid pos]", c), ("[dest grid pos]", d), ("[/warp map condition]", [])]
+                = maze.get(i..i + 6)? else { return None };
+            (a == d && b == c && warps.next().is_none()).then_some((pair(a)?, pair(b)?))
+        });
         ensure!(
             !maze.iter().any(|(tag, values)| match *tag {
                 "[move map even enemy]" => !values.is_empty(),
-                "[warp map condition]" => !inactive_warp,
+                "[warp map condition]" => !inactive_warp && tutorial_warp.is_none(),
                 "[clear condition]" | "[hell entrance]" => true,
                 _ => false,
             }),
@@ -258,8 +267,15 @@ impl SoloDungeon {
                 last_layer = Some((path, map));
                 continue;
             }
-            ensure!(word(kind) == Some(if cell == boss { "boss" } else { "map" }), "迷宫存在未支持的地图声明");
+            ensure!(word(kind) == Some(if cell == boss { "boss" } else { "map" })
+                || tutorial.is_some() && word(kind) == Some("map"), "迷宫存在未支持的地图声明");
             placements.push((path, cell, map));
+        }
+        if let Some(map) = tutorial.and_then(|route| route.start_map)
+            && start == [0, 0] && !placements.iter().any(|(_, cell, _)| *cell == start)
+        {
+            let path = maps.get(&i32::try_from(map)?).context("时空之门缺少首图")?;
+            placements.push((crate::towns::map_path(path), start, map));
         }
         let paths = placements.iter().map(|(path, _, _)| path)
             .chain(last_layer.iter().map(|(path, _)| path));
@@ -271,12 +287,14 @@ impl SoloDungeon {
             let tokens = &scripts[path.as_str()];
             // A registered story maze can explicitly borrow an intermediate map from another dungeon.
             let owner = (cell == boss || entrance.maze_quest.is_none()).then_some(config.id);
-            actions::validate_allies(archive, tokens, &mut preparation.allies)
-                .with_context(|| format!("PVF 地图 {map} 的协助角色"))?;
-            let mut actors = read_monsters(tokens, owner, basis, &monsters, monster_experience.as_ref())
+            if tutorial.is_none() {
+                actions::validate_allies(archive, tokens, &mut preparation.allies)
+                    .with_context(|| format!("PVF 地图 {map} 的协助角色"))?;
+            }
+            let mut actors = read_monsters(tokens, owner, basis, &monsters, monster_experience.as_ref(), tutorial.is_some())
                 .with_context(|| format!("PVF 地图 {map}"))?;
             let room_object_rewards = objects::read(archive, tokens, &pools, items, &monsters,
-                monster_experience.as_ref(), &mut actors, &mut preparation.objects)
+                monster_experience.as_ref(), &mut actors, &mut preparation.objects, tutorial.is_some())
                 .with_context(|| format!("PVF 地图 {map} 的场景对象"))?;
             let mut scene = maps::SceneScripts { archive, cache: &mut preparation.maps };
             let layer = if cell == boss && let Some((layer_path, layer_map)) = &last_layer {
@@ -285,7 +303,7 @@ impl SoloDungeon {
                 actions::validate_allies(scene.archive, layer_tokens, &mut preparation.allies)?;
                 ensure!(!crate::pvf::tokens::sections(layer_tokens).any(|(tag, rows)| tag == "[special passive object]" && !rows.is_empty()),
                     "分层地图的场景对象尚未支持");
-                let monsters = read_monsters(layer_tokens, Some(config.id), basis, &monsters, monster_experience.as_ref())?;
+                let monsters = read_monsters(layer_tokens, Some(config.id), basis, &monsters, monster_experience.as_ref(), false)?;
                 cinematic::validate(&mut scene, layer_path, *layer_map, layer_tokens, &monsters)?;
                 Some(Box::new(Layer { map: *layer_map, monsters }))
             } else {
@@ -295,6 +313,8 @@ impl SoloDungeon {
                 cinematic::classify_tutorial_objects(&mut scene, &path, tokens, &monsters, &mut actors)
                     .with_context(|| format!("PVF 地图 {map} 的教程对象"))?;
                 cinematic::validate_tutorial_retirements(&mut scene, &path, map, tokens, &mut actors, false)?;
+                actions::tutorial_characters(&mut scene, tokens, &mut actors)
+                    .with_context(|| format!("PVF 地图 {map} 的教程角色"))?;
                 Vec::new()
             } else if layer.is_none() {
                 actions::interpret(&mut scene, &path, map, tokens, &mut actors, cell == boss)
@@ -368,7 +388,7 @@ impl SoloDungeon {
             maze: config.maze,
             rooms: ordered.into_iter().map(Arc::new).collect(),
             clear_experience,
-            tutorial,
+            tutorial: tutorial.map(|route| route.destination),
             entrance,
             allow_backtracking: false,
             difficulty_level_bonus: Vec::new(),
@@ -378,6 +398,11 @@ impl SoloDungeon {
         };
         dungeon.validate(items)?;
         check_connections(&dungeon)?;
+        if let Some((from, to)) = tutorial_warp {
+            ensure!(dungeon.rooms.iter().position(|room| room.cell == from)
+                .and_then(|index| dungeon.destination(index, to)).is_some(),
+                "教程传送与房门不符");
+        }
         for template in drops.keys() {
             ensure!(
                 dungeon
@@ -409,6 +434,7 @@ fn read_monsters(
     basis: u8,
     catalog: &BTreeMap<i32, String>,
     experience: Option<&MonsterExperienceRoute<'_>>,
+    tutorial: bool,
 ) -> Result<Vec<Monster>> {
     let sections: Vec<_> = sections(tokens).collect();
     let owner = field(&sections, "[dungeon]");
@@ -446,7 +472,7 @@ fn read_monsters(
             .iter()
             .position(|token| token.kind != 6)
             .unwrap_or(options.len());
-        let (rank, cinematic, display, scripted) = placement(&options[..labels])?;
+        let (rank, cinematic, display, scripted) = placement(&options[..labels], tutorial)?;
         let value = match row[1].value {
             0 => row[2].value,
             1 => i32::from(basis)
@@ -475,6 +501,7 @@ fn read_monsters(
             template,
             level,
             boss: rank == MonsterRank::Boss,
+            ai_character: false,
             nonblocking,
             cinematic_retirement,
             experience: if nonblocking || cinematic_retirement { 0 }
@@ -521,7 +548,7 @@ fn read_monsters(
     Ok(monsters)
 }
 
-fn placement(labels: &[Token]) -> Result<(MonsterRank, bool, bool, bool)> {
+fn placement(labels: &[Token], tutorial: bool) -> Result<(MonsterRank, bool, bool, bool)> {
     let (fixed, mut tail) = labels.split_first().context("缺少怪物摆放方式")?;
     ensure!(word(fixed) == Some("[fixed]"), "地图怪物需要固定摆放");
     let cinematic = tail.first().and_then(word) == Some("[cinematic]");
@@ -530,7 +557,10 @@ fn placement(labels: &[Token]) -> Result<(MonsterRank, bool, bool, bool)> {
     }
     let display = tail.first().and_then(word) == Some("[displayhuntdummy]");
     let scripted = cinematic && tail.first().and_then(word) == Some("[dummy]");
-    if display || scripted {
+    // 不带 cinematic 的教程 dummy 仍是客户端正常上报死亡的目标。
+    let dummy_boss = tutorial && matches!(tail, [dummy, rank]
+        if word(dummy) == Some("[dummy]") && word(rank) == Some("[boss]"));
+    if display || scripted || dummy_boss {
         tail = &tail[1..];
     }
     let rank = match tail {
