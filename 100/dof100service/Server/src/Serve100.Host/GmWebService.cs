@@ -58,7 +58,8 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
     {
         try
         {
-            string webRoot=Path.Combine(root,"GmWeb");
+            // GM 前端与 Server 同级：源码是仓库顶层 GM/，成品是 dist/GM/。
+            string webRoot=Path.GetFullPath(Path.Combine(root,"..","GM"));
             if(!Directory.Exists(webRoot))
             {
                 log.LogWarning("GmWebAssetsMissing {Path}",webRoot);

@@ -1,0 +1,102 @@
+﻿# 一键编译成品：dist\ 里得到 DNF控制台.exe + Console\ + Server\ + GM\，目标机器不用装 .NET。
+# 服务端不做单文件：它要按自身程序集位置加载 SQLite 原生库、计算自身哈希，所以完整放在 Server\bin。
+# 由仓库根目录 BUILD.bat 调用（Windows PowerShell 5.1）。
+# 重新编译只替换程序文件；dist\Server\runtime（存档）、dist\Server\config\local.json、dist\Console 里的设置不动。
+[CmdletBinding()]
+param([string]$Root=(Split-Path -Parent $PSScriptRoot))
+$ErrorActionPreference='Stop'
+$Root=(Resolve-Path -LiteralPath $Root).Path
+$dist=Join-Path $Root 'dist'
+$stage=Join-Path $Root 'Work\dist-stage'
+$rid='win-x64'
+
+function Step([string]$text){ Write-Host ''; Write-Host ('== '+$text) -ForegroundColor Cyan }
+function Fail([string]$text){ Write-Host ''; Write-Host ('失败：'+$text) -ForegroundColor Red; exit 1 }
+function Invoke-Checked([string]$what,[scriptblock]$block){ & $block; if($LASTEXITCODE -ne 0){ Fail "$what (exit $LASTEXITCODE)" } }
+
+# ── 1. 环境检查 ──
+Step '检查 .NET SDK'
+$sdks=@(& dotnet --list-sdks 2>$null)
+if($LASTEXITCODE -ne 0 -or !($sdks | Where-Object { $_ -match '^10\.' })){
+    Fail '没有找到 .NET 10 SDK。请到 https://dotnet.microsoft.com/download/dotnet/10.0 安装 SDK（x64）后重试。'
+}
+Write-Host ('  '+(($sdks | Where-Object { $_ -match '^10\.' }) -join '; '))
+
+# ── 2. 成品正在运行时不能覆盖 ──
+foreach($exe in @((Join-Path $dist 'Server\bin\Serve100.Host.exe'),(Join-Path $dist 'DNF控制台.exe'))){
+    $busy=@(Get-Process -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -and ([IO.Path]::GetFullPath($_.Path) -ieq $exe) } catch { $false } })
+    if($busy.Count -gt 0){ Fail "$exe 正在运行（PID $($busy[0].Id)），先在控制台里停止服务端并关闭控制台。" }
+}
+
+# ── 3. 版本号：日期_当天第几次编译 ──
+$today=Get-Date -Format 'yyyyMMdd'
+$counter=Join-Path $Root 'Work\build-number.txt'
+$n=1
+if(Test-Path -LiteralPath $counter){
+    $parts=([IO.File]::ReadAllText($counter)).Trim() -split '_'
+    if($parts.Count -eq 2 -and $parts[0] -eq $today){ $n=[int]$parts[1]+1 }
+}
+$version="${today}_$n"
+Step "版本 $version"
+
+if(Test-Path -LiteralPath $stage){ Remove-Item -LiteralPath $stage -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $stage | Out-Null
+
+# ── 4. 服务端 ──
+Step '编译服务端（自带运行库，程序放在 Server\bin）'
+$serverStage=Join-Path $stage 'Server'
+Invoke-Checked '服务端编译失败' { dotnet publish (Join-Path $Root 'Server\src\Serve100.Host\Serve100.Host.csproj') -c Release -r $rid --self-contained true --nologo -v q `
+    -p:DebugType=none -o (Join-Path $serverStage 'bin') }
+
+# 配置：server.json 跟随源码；local.json 只在成品里还没有时从 local.example.json 生成（之后归用户管）。
+New-Item -ItemType Directory -Force -Path (Join-Path $serverStage 'config') | Out-Null
+Copy-Item -LiteralPath (Join-Path $Root 'Server\config\server.json') -Destination (Join-Path $serverStage 'config\server.json')
+Copy-Item -LiteralPath (Join-Path $Root 'Server\config\local.example.json') -Destination (Join-Path $serverStage 'config\local.example.json')
+
+# 资源：PVF 另外处理（300MB，不每次复制）。
+$dataSrc=Join-Path $Root 'Server\Data'
+foreach($rel in @('channel_info.etc','resource-manifest.json','README.md','Pvf\sk.dat','Pvf\Client100Profile.json')){
+    $src=Join-Path $dataSrc $rel
+    if(!(Test-Path -LiteralPath $src)){ Fail "缺少服务端资源 Server\Data\$rel" }
+    $dst=Join-Path (Join-Path $serverStage 'Data') $rel
+    New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
+    Copy-Item -LiteralPath $src -Destination $dst
+}
+
+# ── 5. 控制台 ──
+Step '编译控制台（单文件，自带运行库）'
+$consoleStage=Join-Path $stage 'console-publish'
+Invoke-Checked '控制台编译失败' { dotnet publish (Join-Path $Root 'Console\src\DnfConsole.csproj') -c Release --nologo -v q `
+    "-p:InformationalVersion=$version" -p:DebugType=none -o $consoleStage }
+
+# ── 6. 装进 dist ──
+Step "写入 $dist"
+New-Item -ItemType Directory -Force -Path $dist,(Join-Path $dist 'Console'),(Join-Path $dist 'Server') | Out-Null
+# Server：镜像程序和资源，保留 runtime（存档/日志）、config\local.json、Script.pvf。
+& robocopy $serverStage (Join-Path $dist 'Server') /MIR /XD runtime /XF local.json Script.pvf /NFL /NDL /NJH /NJS /NP | Out-Null
+if($LASTEXITCODE -ge 8){ Fail "复制服务端到 dist 失败 (robocopy $LASTEXITCODE)" }
+$localJson=Join-Path $dist 'Server\config\local.json'
+if(!(Test-Path -LiteralPath $localJson)){ Copy-Item -LiteralPath (Join-Path $dist 'Server\config\local.example.json') -Destination $localJson }
+# PVF：仓库里有就同步（大小或时间不同才复制）；没有也行，控制台第一次启动服务端时会从客户端复制。
+$pvfSrc=Join-Path $dataSrc 'Pvf\Script.pvf'
+$pvfDst=Join-Path $dist 'Server\Data\Pvf\Script.pvf'
+if(Test-Path -LiteralPath $pvfSrc){
+    $a=Get-Item -LiteralPath $pvfSrc
+    $b=if(Test-Path -LiteralPath $pvfDst){ Get-Item -LiteralPath $pvfDst }else{ $null }
+    if(!$b -or $a.Length -ne $b.Length -or $a.LastWriteTimeUtc -ne $b.LastWriteTimeUtc){
+        Write-Host '  复制 Script.pvf……'
+        Copy-Item -LiteralPath $pvfSrc -Destination $pvfDst -Force
+    }
+}elseif(!(Test-Path -LiteralPath $pvfDst)){
+    Write-Host '  仓库里没有 Server\Data\Pvf\Script.pvf；第一次启动服务端时控制台会从客户端复制。' -ForegroundColor Yellow
+}
+# GM 前端
+& robocopy (Join-Path $Root 'GM') (Join-Path $dist 'GM') /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+if($LASTEXITCODE -ge 8){ Fail "复制 GM 到 dist 失败 (robocopy $LASTEXITCODE)" }
+# 控制台 exe
+Copy-Item -LiteralPath (Join-Path $consoleStage 'DnfConsole.exe') -Destination (Join-Path $dist 'DNF控制台.exe') -Force
+
+[IO.File]::WriteAllText($counter,$version)
+Remove-Item -LiteralPath $stage -Recurse -Force
+Step "完成：$dist\DNF控制台.exe  v$version"
+exit 0
