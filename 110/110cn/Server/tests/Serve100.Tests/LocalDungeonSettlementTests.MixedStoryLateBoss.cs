@@ -55,7 +55,13 @@ internal static partial class LocalDungeonSettlementTests
                 Check.True(!LocalDungeonCombatRules.IsDungeonClearedAfterRoomClear(f.Run,f.Run,room,false,false));
             }
             f.Run=f.Run with {TransitionMode=2,InitializedLayers=ImmutableHashSet.Create((room.X,room.Y))};
-            await Kill(f,bossFirst?mob:boss);
+            if(bossFirst)await Kill(f,mob);
+            else
+            {
+                var effect=await Combat(f,UnattributedReport(boss,7));
+                Check.True(effect.Prepared is not null,((LocalDungeonCombatOutcome?)effect.Outcome)?.Reason??"Expected terminal removal");
+                f.Apply(effect);
+            }
             Check.True(f.Run.DungeonCleared,"Both kill orders must produce a clear");
             Check.Equal<ushort?>(boss,LocalDungeonSettlementRules.ScriptedSettlementActor(f.Run));
             Check.True(!LocalDungeonCombatRules.IsDungeonClearedAfterRoomClear(f.Run,f.Run,room,false,false),"Clear cannot repeat");
@@ -65,6 +71,10 @@ internal static partial class LocalDungeonSettlementTests
             Check.Equal(LocalDungeonSettlementStatus.Completed,(await Execute(f,Play())).Result);
             Check.Equal(LocalDungeonSettlementStatus.ResultReplay,(await Execute(f,Play())).Result);
             var cold=await f.Store.ReadAssetsAsync(f.Account,default);
+            ushort finishingActor=bossFirst?mob:boss;
+            var finished=LocalDungeonCombatRules.ReadCommittedDeath(f.Account,cold,f.Run,room,finishingActor);
+            Check.True(finished.DungeonCleared && finished.RoomCleared,"A committed final death must preserve the previously cleared room on cold read");
+            if(!bossFirst)Check.Equal(0UL,finished.ExperienceAward);
             Check.True(cold.Receipts.ContainsKey(LocalDungeonSettlementRules.EntryKey(f.Run)));
             Check.True(cold.Receipts.ContainsKey(LocalDungeonSettlementRules.ResultKey(f.Run)));
         }
