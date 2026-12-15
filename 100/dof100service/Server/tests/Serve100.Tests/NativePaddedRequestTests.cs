@@ -1,0 +1,303 @@
+using System.Collections.Immutable;
+using Serve100.Game;
+using Serve100.Host;
+using Serve100.Protocol;
+using Serve100.Protocol.Native;
+
+namespace Serve100.Tests;
+
+// Native C2S bodies are padded to the cipher slot block; TcpServer picks the real
+// application length with BodyProbes. These cases pin the captured wire shapes
+// and the accept/reject boundaries of the probes registered by each module.
+internal static class NativePaddedRequestTests
+{
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("Native padded op507 quest ticket picks 19 bytes and rejects truncated or nonzero tail",QuestTicket507);
+        yield return("Native padded op707 purchase count accepts 4-byte native and 8-byte zero-tail bodies",FateExchange707);
+        yield return("Native padded op1767 mission picks 29 bytes; 1768 and 1772 keep native shapes",BattlePassBodies);
+        yield return("Native padded op80 upgrade keeps 28 bytes including zero trailing slots",EquipmentUpgrade80);
+        yield return("Native padded crafting op430 272 205 1734 pick decoded bodies",EquipmentCraftOthers);
+        yield return("Native probes keep op19 32-to-28 op23 16-to-8 and op160 slot64/8-to-6 selection",ExistingProbes);
+        yield return("Native 0/36 push projects current fatigue and keeps the static template for full or absent account",FatigueProjection036);
+    }
+
+    private static byte[] Hex(string hex)=>Convert.FromHexString(hex);
+    private static byte[] Frame(ushort opcode,byte[] body)=>PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,opcode,1,body);
+    private static WirePacket Decode(byte[] frame)=>PacketCodec.Decode(frame,TransportKind.Game,PacketDirection.ClientToServer);
+    private static WirePacket Packet(ushort opcode,byte[] body)=>Decode(Frame(opcode,body));
+    private static IBodyProbe Probe(ushort opcode)
+    {
+        var probe=BodyProbes.For(opcode);
+        Check.True(probe is not null,"Missing body probe for op"+opcode);
+        return probe!;
+    }
+    private static void Accepts(ushort opcode,byte[] body)=>
+        Check.True(Probe(opcode).Accepts(Packet(opcode,body)),"op"+opcode+" must accept its application body");
+    private static void Rejects(ushort opcode,byte[] body)=>
+        Check.True(!Probe(opcode).Accepts(Packet(opcode,body)),"op"+opcode+" must reject a truncated or nonzero-tail body");
+    private static int FirstCandidateBodyLength(ushort opcode,byte[] wireBody)=>
+        Decode(NativeGameCodec.LengthCandidates(Frame(opcode,wireBody)).First()).Body.Length;
+    // Mirrors TcpServer.DispatchAsync: first candidate accepted by the probe wins;
+    // without a probe the first candidate is taken, and no accepted cut keeps the padded frame.
+    private static (WirePacket Packet,byte[] Raw) Select(byte[] wire)
+    {
+        var fallback=Decode(wire);
+        foreach(var cut in NativeGameCodec.LengthCandidates(wire))
+        {
+            var trial=Decode(cut);
+            var probe=BodyProbes.For(trial.Opcode);
+            if(probe is null)return (trial,cut);
+            if(probe.Accepts(trial))return (trial,cut);
+        }
+        return (fallback,wire);
+    }
+    private static WirePacket Selected(ushort opcode,byte[] wireBody,byte[] expectedBody)
+    {
+        Accepts(opcode,expectedBody);
+        var selected=Select(Frame(opcode,wireBody));
+        Check.Bytes(expectedBody,selected.Packet.Body);
+        return selected.Packet;
+    }
+
+    private static Task QuestTicket507()
+    {
+        // Every op507 wrapper shares the 19-byte reader, so the probe is registered once for the opcode.
+        _=new LocalQuestTicketModule(null!).Routes([]).ToList();
+        var fatigue=Hex("420000000000003A0000000000000000000000");
+        var coupon=Hex("46000000000000820000000000000000000000");
+        var fatigueWire=Hex("420000000000003A000000000000000000000000000000000000000000000000");
+        Accepts(507,fatigue);
+        Accepts(507,coupon);
+        Rejects(507,fatigue[..17]);
+        Rejects(507,fatigue[..18]);
+        Rejects(507,fatigue.Concat(new byte[]{1}).ToArray());
+        // Without the probe the first candidate is 17 bytes; the probe selects the 19-byte body.
+        Check.Equal(17,FirstCandidateBodyLength(507,fatigueWire));
+        var selected=Selected(507,fatigueWire,fatigue);
+        Check.Equal((ushort)0x42,LocalQuestTicketPackets.Read(selected.Body).Slot);
+        Check.Equal(58u,LocalQuestTicketPackets.Read(selected.Body).Action);
+        var couponWire=coupon.Concat(new byte[13]).ToArray();
+        Check.Equal(17,FirstCandidateBodyLength(507,couponWire));
+        var selectedCoupon=Selected(507,couponWire,coupon);
+        var dto=LocalQuestTicketPackets.Read(selectedCoupon.Body);
+        Check.Equal((ushort)0x46,dto.Slot);Check.Equal(130u,dto.Action);
+        return Task.CompletedTask;
+    }
+
+    private static Task FateExchange707()
+    {
+        _=LocalFateExchangeModule.Routes().ToList();
+        var native4=Hex("02000000");
+        var reference8=Hex("0200000000000000");
+        Accepts(707,native4);
+        Accepts(707,reference8);
+        Rejects(707,Hex("02"));
+        Rejects(707,Hex("020000"));
+        Rejects(707,Hex("02000000FF000000"));
+        // Native wire is the 4-byte U32 padded to an 8-byte block; the probe keeps the shortest native shape.
+        Check.Equal(1,FirstCandidateBodyLength(707,reference8));
+        var selected=Selected(707,reference8,native4);
+        var request=LocalFateExchangePackets.ReadCounts707(selected.Body);
+        Check.Equal(2u,request.Npc);Check.Equal(LocalFateExchangeCountsRequestShape.Native4,request.Shape);
+        Check.Equal(LocalFateExchangeCountsRequestShape.Reference8,LocalFateExchangePackets.ReadCounts707(reference8).Shape);
+        return Task.CompletedTask;
+    }
+
+    private static Task BattlePassBodies()
+    {
+        _=LocalBattlePassModule.Routes([],()=>null).ToList();
+        var mission=Hex("0000000000000000210000000000020001000000000000000000000000");
+        var missionWire=Hex("0000000000000000210000000000020001000000000000000000000000000000");
+        Check.Equal(29,mission.Length);
+        Rejects(1767,mission[..28]);
+        Rejects(1767,mission.Concat(new byte[]{1}).ToArray());
+        var invalid=mission.ToArray();invalid[24]=1;Rejects(1767,invalid);
+        Check.Equal(17,FirstCandidateBodyLength(1767,missionWire));
+        var selected=Selected(1767,missionWire,mission);
+        Check.Equal(((byte)0,(ushort)2,1,0),LocalBattlePassPackets.ReadMission(selected.Body));
+
+        // 1768 claim bodies are 19 bytes padded to a 32-byte wire body; the 19-byte reader needs the probe.
+        foreach(string claimHex in new[]{"0000E69D00000000C8F4074501000001000000","4031C8960000000000822C3100010001000000"})
+        {
+            var claim=Hex(claimHex);
+            var claimWire=claim.Concat(new byte[13]).ToArray();
+            Check.Equal(17,FirstCandidateBodyLength(1768,claimWire));
+            var picked=Selected(1768,claimWire,claim);
+            _=LocalBattlePassPackets.ReadClaim(picked.Body);
+            Rejects(1768,claim[..18]);
+            Rejects(1768,claim.Concat(new byte[]{1}).ToArray());
+        }
+
+        // 1772 native bodies are 16 bytes. ReadSocial accepts 13/14-byte cuts by zero-extending
+        // to 15 and trims a zero tail beyond 15; assert only the decoded mode, not the cut length.
+        var mode2=Hex("07000000000000000000000000020000");
+        Accepts(1772,mode2);
+        var picked2=Select(Frame(1772,mode2));
+        Check.Equal(((byte)2,(byte)0),LocalBattlePassPackets.ReadSocial(picked2.Packet.Body));
+        var mode0=Hex("07000000000000000000000000000000");
+        var picked0=Select(Frame(1772,mode0));
+        Check.Equal(((byte)0,(byte)0),LocalBattlePassPackets.ReadSocial(picked0.Packet.Body));
+        Rejects(1772,mode2[..12]);
+        Rejects(1772,mode2.Concat(new byte[]{1}).ToArray());
+        return Task.CompletedTask;
+    }
+
+    private static Task EquipmentUpgrade80()
+    {
+        _=LocalEquipmentCraftModule.Routes().ToList();
+        var captured=Hex("000310006C59D9176F01FFFF08000000DDAAD1BFB0F3CDC8FFFFFFFF");
+        Accepts(80,captured);
+        Rejects(80,captured[..27]);
+        Rejects(80,captured.Concat(new byte[]{1}).ToArray());
+        var selected=Selected(80,captured,captured);
+        var request=LocalEquipmentCraftPackets.ReadUpgrade(selected.Body);
+        Check.Equal((byte)0,request.Method);Check.Equal((byte)3,request.List);Check.Equal((ushort)16,request.Slot);
+        Check.Equal((short)-1,request.ProtectionSlot);Check.Equal((short)-1,request.Npc);Check.Equal((short)-1,request.NpcMaterialSlot);
+        // Trailing zero slots are a legal tail: the first candidate is 25 bytes, the probe keeps 28.
+        var zeroTail=(byte[])captured.Clone();
+        Array.Clear(zeroTail,24,4);
+        Check.Equal(25,FirstCandidateBodyLength(80,zeroTail));
+        var picked=Select(Frame(80,zeroTail));
+        Check.Bytes(zeroTail,picked.Packet.Body);
+        var zero=LocalEquipmentCraftPackets.ReadUpgrade(picked.Packet.Body);
+        Check.Equal((byte)3,zero.List);Check.Equal((short)0,zero.Npc);Check.Equal((short)0,zero.NpcMaterialSlot);
+        return Task.CompletedTask;
+    }
+
+    private static Task EquipmentCraftOthers()
+    {
+        _=LocalEquipmentCraftModule.Routes().ToList();
+
+        var forge=Hex("030C00785634120B00010000004100");
+        var forgeWire=forge.Concat(new byte[1]).ToArray();
+        Check.Equal(14,FirstCandidateBodyLength(430,forgeWire));
+        var forged=Selected(430,forgeWire,forge);
+        Check.Equal(new LocalEquipmentForgeRequest(3,12,0x12345678,11,"A",0),LocalEquipmentCraftPackets.ReadForge(forged.Body));
+        Rejects(430,forge[..14]);
+        Rejects(430,forge.Concat(new byte[]{1}).ToArray());
+
+        var bead=Hex("004100030C0003010000");
+        var beadWire=bead.Concat(new byte[6]).ToArray();
+        Check.Equal(9,FirstCandidateBodyLength(272,beadWire));
+        var enchanted=Selected(272,beadWire,bead);
+        Check.Equal(new LocalEquipmentBeadRequest(0,65,3,12,259),LocalEquipmentCraftPackets.ReadBead(enchanted.Body));
+        Rejects(272,bead[..9]);
+        Rejects(272,bead.Concat(new byte[]{1}).ToArray());
+
+        var book=Hex("001A00C0D5FB0549000605000003");
+        var bookWire=book.Concat(new byte[2]).ToArray();
+        Check.Equal(14,FirstCandidateBodyLength(205,bookWire));
+        var booked=Selected(205,bookWire,book);
+        Check.Equal(new LocalEquipmentAmplifyBookRequest(0,26,100390336,73,1286,3,""),LocalEquipmentCraftPackets.ReadAmplifyBook(booked.Body));
+        Rejects(205,book[..13]);
+        Rejects(205,book.Concat(new byte[]{1}).ToArray());
+        var zeroOption=Hex("001A00C0D5FB0549000605000000");
+        var zeroOptionWire=zeroOption.Concat(new byte[2]).ToArray();
+        Check.Equal(11,FirstCandidateBodyLength(205,zeroOptionWire));
+        var pickedOption=Selected(205,zeroOptionWire,zeroOption);
+        Check.Equal((byte)0,LocalEquipmentCraftPackets.ReadAmplifyBook(pickedOption.Body).SelectedOption);
+
+        var remodel=Hex("000C00785634120B00");
+        var remodelWire=remodel.Concat(new byte[7]).ToArray();
+        Check.Equal(8,FirstCandidateBodyLength(1734,remodelWire));
+        var remodeled=Selected(1734,remodelWire,remodel);
+        Check.Equal(new LocalEquipmentRemodelRequest(0,12,0x12345678,11),LocalEquipmentCraftPackets.ReadRemodel(remodeled.Body));
+        Rejects(1734,remodel[..8]);
+        Rejects(1734,remodel.Concat(new byte[]{1}).ToArray());
+        var zeroMaterial=Hex("000C00785634120000");
+        var zeroMaterialWire=zeroMaterial.Concat(new byte[7]).ToArray();
+        Check.Equal(7,FirstCandidateBodyLength(1734,zeroMaterialWire));
+        var pickedRemodel=Selected(1734,zeroMaterialWire,zeroMaterial);
+        Check.Equal((short)0,LocalEquipmentCraftPackets.ReadRemodel(pickedRemodel.Body).MaterialSlot);
+        return Task.CompletedTask;
+    }
+
+    private static Task ExistingProbes()
+    {
+        bool wasEnabled=NativeGameCodec.Enabled;
+        NativeGameCodec.Enabled=true;
+        try
+        {
+            _=NativeFinishedModule.Routes([]).ToList();
+            _=LocalCommerceModule.Routes().ToList();
+
+            // op19: 28-byte move body padded to 32; zero state bytes show why the probe is needed.
+            var move=ProtocolTests.Sample("retry_pcap0692_C2S_op19.bin")[13..];
+            Check.Equal(28,move.Length);
+            var paddedMove=move.Concat(new byte[4]).ToArray();
+            Check.Equal(28,FirstCandidateBodyLength(19,paddedMove));
+            Check.Bytes(move,Select(Frame(19,paddedMove)).Packet.Body);
+            var zeroState=(byte[])move.Clone();zeroState[^1]=0;zeroState[^2]=0;
+            var zeroStateWire=zeroState.Concat(new byte[4]).ToArray();
+            Check.Equal(26,FirstCandidateBodyLength(19,zeroStateWire));
+            var pickedMove=Select(Frame(19,zeroStateWire));
+            Check.Bytes(zeroState,pickedMove.Packet.Body);
+            Rejects(19,move[..27]);
+            Rejects(19,move.Concat(new byte[]{1}).ToArray());
+
+            // op23: 8-byte repair body padded to 16 by the 16-byte block.
+            var repair=Hex("030C00FFFF000000");
+            var repairWire=repair.Concat(new byte[8]).ToArray();
+            Check.Equal(5,FirstCandidateBodyLength(23,repairWire));
+            var repaired=Selected(23,repairWire,repair);
+            Check.Equal(new LocalEquipmentRepairRequest(3,12,(ushort)0xFFFF,0,0),LocalEquipmentRepairPackets.Read(repaired.Body));
+            Rejects(23,repair[..7]);
+            Rejects(23,repair.Concat(new byte[]{1}).ToArray());
+
+            // op160: captured 8-byte zero-tail use and 6-byte application body are both accepted; selection takes 6.
+            var gift=Hex("420001000000");
+            var giftWire=Hex("4200010000000000");
+            Accepts(160,gift);
+            Accepts(160,giftWire);
+            Check.Equal(3,FirstCandidateBodyLength(160,giftWire));
+            var used=Selected(160,giftWire,gift);
+            Check.Equal((ushort)66,LocalCommercePackets.ReadGiftBoxUse(used.Body).Slot);
+            Rejects(160,gift[..5]);
+            Rejects(160,Hex("4200010000000001"));
+            // The DPL gift 490016727 sits in ordinary slot 64; the lower bound is 64, not 65.
+            var slot64=Hex("4000010000000000");
+            Accepts(160,slot64);
+            Check.Equal((ushort)64,LocalCommercePackets.ReadGiftBoxUse(slot64).Slot);
+            Check.Equal((ushort)64,LocalCommercePackets.ReadGiftBoxUse(Select(Frame(160,slot64)).Packet.Body).Slot);
+            Rejects(160,Hex("4000010000000001"));
+            return Task.CompletedTask;
+        }
+        finally { NativeGameCodec.Enabled=wasEnabled; }
+    }
+
+    private static Task FatigueProjection036()
+    {
+        static LocalAccountSnapshot Account(ushort fatigue)
+        {
+            var stats=new LocalCharacterStats(ImmutableDictionary<string,long>.Empty
+                .Add("vitality",267).Add("spirit",213).Add("jump_power",4300).Add("light_resistance",-200)
+                .Add("mp_regen_speed",600).Add("dark_resistance",200).Add("fire_resistance",0)
+                .Add("inventory_limit",492000).Add("attack_speed",8500).Add("weight",500000)
+                .Add("intelligence",213).Add("hit_recovery",6060).Add("mp_max",12900).Add("strength",267)
+                .Add("hp_regen_speed",0).Add("water_resistance",0).Add("hp_max",13400)
+                .Add("cast_speed",7000).Add("move_speed",8500));
+            var character=new LocalCharacter(1,0,"fatigue-check",0,100,0,1,stats,1,1,0,0,0,0,"")
+            {
+                Gameplay=LocalGameplayProfile.Empty with
+                {
+                    Initialized=true,
+                    Progression=LocalProgressionState.Empty with {Fatigue=fatigue,FatigueLimit=156,FatigueDay=20261215}
+                }
+            };
+            return new("local",Guid.NewGuid(),1,LocalEntryPhase.TownReady,[character],character);
+        }
+        // Both login (AfterBootstrap) and town-loading (AfterTownLoading) pushes carry 0/36.
+        foreach(var push in new[]{NativeFinishedTemplates.AfterBootstrap.Single(p=>p.Opcode==36),NativeFinishedTemplates.AfterTownLoading.Single(p=>p.Opcode==36)})
+        {
+            Check.Equal("00009C00000000000000",push.Hex);
+            // Remaining fatigue 106 of limit 156 means used 50 (0x32); the client applies this instead of the captured full bar.
+            Check.Bytes(Hex("32009C00000000000000"),NativeFinishedModule.PushBody(push,Account(106)));
+            Check.Bytes(Hex("00009C00000000000000"),NativeFinishedModule.PushBody(push,Account(156)));
+            Check.Bytes(push.Body,NativeFinishedModule.PushBody(push,null));
+        }
+        var other=NativeFinishedTemplates.AfterBootstrap.First(p=>p.Opcode!=36);
+        Check.Bytes(other.Body,NativeFinishedModule.PushBody(other,Account(106)));
+        return Task.CompletedTask;
+    }
+}
