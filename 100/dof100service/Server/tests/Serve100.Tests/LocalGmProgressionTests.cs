@@ -47,6 +47,24 @@ internal static class LocalGmProgressionTests
         Check.Equal(LocalGmStatus.Rejected,(await Run(experienceIntent with {Experience=999})).Result);
         Check.Equal(LocalGmStatus.Rejected,(await Run(experienceIntent with {Reason=""})).Result);
         Check.Equal(LocalGmStatus.Rejected,(await Run(experienceIntent with {OperationId=Guid.Empty})).Result);
+        var focus=new LocalGmExperienceGrantCommand("local",1,1050,Guid.NewGuid(),"raise within level");
+        Check.Equal(LocalGmStatus.Granted,(await Run(focus)).Result);
+        var decrease=new LocalGmExperienceGrantCommand("local",1,1020,Guid.NewGuid(),"lower within level");
+        Check.Equal(LocalGmStatus.Granted,(await Run(decrease)).Result);
+        character=fixture.Account.Selected!;
+        Check.Equal((byte)11,character.Level);
+        Check.Equal(1020UL,character.Gameplay.Progression.Experience);
+        Check.Equal(LocalGmStatus.Rejected,(await Run(new LocalGmExperienceGrantCommand("local",1,999,Guid.NewGuid(),"below minimum"))).Result);
+        var levelDown=new LocalGmLevelGrantCommand("local",1,5,Guid.NewGuid(),"lower level");
+        Check.Equal(LocalGmStatus.Granted,(await Run(levelDown)).Result);
+        character=fixture.Account.Selected!;
+        Check.Equal((byte)5,character.Level);
+        Check.Equal(400UL,character.Gameplay.Progression.Experience);
+        Check.Equal((ushort)143,character.Gameplay.Progression.Sp);
+        Check.Equal(1005L,character.Stats.Values["hp_max"]);
+        committed=fixture.Assets;
+        Check.Equal(LocalGmStatus.Replay,(await Run(levelDown)).Result);
+        await fixture.ColdUnchanged(committed);
 
         var unauthorized=await fixture.Executor(progression:progression,skills:skills,policy:new LocalGmPolicy([]))
             .ExecuteAsync(new LocalGmExperienceGrantCommand("local",1,2000,Guid.NewGuid(),"unauthorized"),fixture.Context,default);

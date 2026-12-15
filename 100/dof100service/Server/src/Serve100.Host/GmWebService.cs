@@ -728,7 +728,6 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
             if(kind=="level")
             {
                 if(desired is <1 or >LocalProgressionRules.MaximumLevel)return Error("目标等级超出当前版本范围。");
-                if(desired<row.Level)return Error("当前网页 GM 只支持上调角色等级。",409);
                 var reply=await operators.GrantLevelAsync(row.Account,(ushort)id,(byte)desired,
                     ProgressionOperation(request,"level"),"网页 GM 调整等级",token);
                 if(reply.Status is "Granted" or "Replay" or "Unchanged")
@@ -736,7 +735,6 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
                 return Error(reply.Reason??"等级调整失败。",reply.Status=="Forbidden"?403:409);
             }
             ulong target=checked((ulong)desired);
-            if(target<checked((ulong)row.Experience))return Error("当前网页 GM 只支持上调角色经验。",409);
             var experienceReply=await operators.GrantExperienceAsync(row.Account,(ushort)id,target,
                 ProgressionOperation(request,"exp"),"网页 GM 调整经验",token);
             if(experienceReply.Status is "Granted" or "Replay" or "Unchanged")
