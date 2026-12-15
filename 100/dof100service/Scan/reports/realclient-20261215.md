@@ -139,3 +139,13 @@
 - 区域探测（均为 op80 npc17 或 -1 的尝试，未成功）：38/0、38/2、39/1、39/2、39/3、39/4、40/0、40/1、40/4 回 error2 或移动被拒；39/0 用 npc=-1 才成功。
 - 剩余：增幅 op80 method1（需要异次元属性装备，且要找到克伦特所在区域，39/0 是否可直接用仍需试）、锻造 op430（需要武器，素喃 11/1 不可达）、金库取出（error2）、商城/契约/技能/任务完成券/疲劳药。
 - 样本 JSON：`devtools-x/work/successful-protocols-upgrade-20261215.json`，已并入主样本 `80`。
+
+## 11. 疲劳药 op507 action58 成功（2026-12-15 08:50~09:00）
+
+- 停服务后把 `native_dungeon_fatigue` 中 character2 的今日 used 设为 40（剩余 116 <126，满足 490709410 的使用条件），重启服务后 relay 发 op507 action58：
+  - 请求 19B：`420000000000003A0000000000000000000000`（slot66、list0、reserved0、action58、arg0/arg1=0）。
+  - 生产服**没有回 class1 op507 ACK**；随后推 class0 op36 疲劳 `0A009C00...`（used=10, limit=156，即 40−30）与 class0 op13 背包 1848B。
+  - DB 证据：`native_fatigue_recovery` 新增 template=490709410、day=2026-12-15、amount=30、used_before=40、used_after=10；`native_dungeon_fatigue` 今日 used 变为 10。
+- 结论：无尽的抗疲劳秘药(30点) 使用成功；真实客户端/生产服从 item slot+action 处理疲劳药，不需要模板或恢复量字段。S9A1 文档写有 ACK507（8B）/失败10B，但本轮生产服没观察到该 ACK，只看到两类通知——若真实客户端依赖 ACK507 需再核对。
+- 样本 JSON：`devtools-x/work/successful-protocols-fatigue-20261215.json`，已并入主样本 `507_fatigue_action58`。
+- 遗留：490016727 礼盒（槽64）仍提示“50级以上才能使用”，未成功；需要在下一轮核对它是否是 [booster selection] 或等级/任务限制。
