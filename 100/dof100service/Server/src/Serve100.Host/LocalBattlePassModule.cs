@@ -8,6 +8,10 @@ public static class LocalBattlePassModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,Func<LocalBattlePassDefinition?> definition)
     {
+        // 原生 1767/1768/1772 请求体按加密块补齐，末尾字段常为 0；由各解析器判定应用层长度。
+        BodyProbes.Register(1767,new ParseBodyProbe(body=>LocalBattlePassPackets.ReadMission(body)));
+        BodyProbes.Register(1768,new ParseBodyProbe(body=>LocalBattlePassPackets.ReadClaim(body)));
+        BodyProbes.Register(1772,new ParseBodyProbe(body=>LocalBattlePassPackets.ReadSocial(body)));
         var sent=new ConditionalWeakTable<GameSession,Projection>();
         foreach(var route in inner)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1}

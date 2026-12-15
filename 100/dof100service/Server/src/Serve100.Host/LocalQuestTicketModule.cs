@@ -7,6 +7,8 @@ public sealed class LocalQuestTicketModule(ILocalQuestCatalog quests)
 {
     public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
     {
+        // 原生 507 线上按加密块补齐；多个模块包装同一 19B 解码体，探针按 opcode 只注册一次。
+        BodyProbes.Register(LocalQuestTicketPackets.UseOpcode,new ParseBodyProbe(body=>LocalQuestTicketPackets.Read(body)));
         foreach(var route in inner)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:507 or 1422}
                 ?new(route.Key,new Handler(quests,route.Value)):route;

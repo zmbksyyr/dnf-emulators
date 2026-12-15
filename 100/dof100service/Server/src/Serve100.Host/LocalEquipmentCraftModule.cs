@@ -7,6 +7,12 @@ public static class LocalEquipmentCraftModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
+        // 原生打造请求体按加密块补齐，末尾槽位、模式与选项常为 0；按各解析器判定应用层长度。
+        BodyProbes.Register(LocalEquipmentCraftPackets.UpgradeOpcode,new ParseBodyProbe(body=>LocalEquipmentCraftPackets.ReadUpgrade(body)));
+        BodyProbes.Register(LocalEquipmentCraftPackets.ForgeOpcode,new ParseBodyProbe(body=>LocalEquipmentCraftPackets.ReadForge(body)));
+        BodyProbes.Register(LocalEquipmentCraftPackets.BeadOpcode,new ParseBodyProbe(body=>LocalEquipmentCraftPackets.ReadBead(body)));
+        BodyProbes.Register(LocalEquipmentCraftPackets.AmplifyBookOpcode,new ParseBodyProbe(body=>LocalEquipmentCraftPackets.ReadAmplifyBook(body)));
+        BodyProbes.Register(LocalEquipmentCraftPackets.RemodelOpcode,new ParseBodyProbe(body=>LocalEquipmentCraftPackets.ReadRemodel(body)));
         foreach(ushort opcode in new ushort[]{80,430,272,205,1734})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode));
     }

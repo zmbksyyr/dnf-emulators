@@ -188,6 +188,14 @@ attach已证原生枚举为：0=默认/`[free]`，1=`[trade]`，2=`[trade delete
 
 N2 Mode0十四摘要行后，以及Mode1/3装备绑定后的专尾，均为`U32名称装饰模板 + U32绝对到期秒`。AF044映像RVA0374B1C0/0374B208读取Raw8，0374B2CC比较期限，0374B42D创建装备type30；038F0AA7写CreateData+88，与038EEE4E从Core56读取的期限同址。零模板清除slot30显示；不能发宠物serial，也不能将其塞入十四个普通摘要行。NameTag单品C64为0/FF/FF，ACK仍用普通category=-1。N13角色金库list2和账号金库list12头U16为实际容量；装扮list1头U16为extra，每档8、容量120+extra。购买/重连投影及迁移边界见[特殊资产](Modules/SpecialAssets.md#装扮栏扩容与名称装饰卡)和[商城](Modules/Commerce.md#角色金库商城扩容)。
 
+## 原生请求体补齐与解析探针
+
+原生客户端（`Server:NativeGameCodec=true`）的 C2S body 按 opcode 对应加密槽的分组长度补齐，帧头长度是补齐后的线上长度，应用层解析器仍只接受真实业务长度。`TcpServer.DispatchAsync` 在 native codec 就绪后对每个入站帧按 `NativeGameCodec.LengthCandidates` 从短到长尝试候选，用 `BodyProbes.For(opcode)`（或路由上的 `IBodyProbe`）做无副作用的解析试探，取第一个解析通过的候选；未注册探针时直接采用第一个候选，全部候选失败时保留原始补齐帧交给处理器。探针只参与长度选择，不改变业务校验或响应格式。
+
+探针在路由枚举时按模块注册：`LocalEntryModule`、`LocalQuestsModule`、`LocalSkillsModule`、`LocalAssetsModule`、`LocalCommerceModule` 继续覆盖入口、任务、技能、背包与商店；`NativeFinishedModule` 在 native codec 下注册 19/44/117；`LocalQuestTicketModule` 注册 507，按统一 19B 的 `LocalQuestTicketPackets.Read` 服务所有 507 包装模块；`LocalFateExchangeModule` 注册 707，按 `ReadCounts707` 同时接受原生 4B 与参考 8B 零尾两种形状；`LocalBattlePassModule` 注册 1767/1768/1772；`LocalEquipmentCraftModule` 注册 80/430/272/205/1734，分别使用各应用层解析器。
+
+2026-12-15 真实客户端（37.9.13）抓包中，`1/507` 线上 32B（应用体 19B，如 action58 应用体 `420000000000003A0000000000000000000000`）、`1/707` 线上 8B `0200000000000000`（应用体 4B `02000000`）、`1/1767` 线上 32B（应用体 29B，`0000000000000000210000000000020001000000000000000000000000`）、`1/80` 线上 28B `000310006C59D9176F01FFFF08000000DDAAD1BFB0F3CDC8FFFFFFFF`。这些请求的尾部字段或补齐字节全为零，没有探针时首个候选会短于应用体，导致解析失败或断线。1768 的 19B 应用体同样位于 32B 线上体中；1772 的原生 16B 体由 `ReadSocial` 接受 14..16B，模式仍位于偏移 13。已有 19（32→28）、23（16→8）、160（8→6 或 8 零尾）探针保持不变；候选由短到长尝试，故 707 的 8B 线体取原生 4B，160 的 8B 零尾线体取 6B（`ReadGiftBoxUse` 两种长度解析出的 DTO 相同）。回归覆盖见 [NativePaddedRequestTests](../Server/tests/Serve100.Tests/NativePaddedRequestTests.cs)。
+
 ## 物品栏排列20
 
 C2S/Game/class1/opcode20是原生`SORT_ITEM`，此前将它命名为普通物品使用并无条件拒绝是错误解释。普通恢复药剂仍由44处理。正文为`U32 length / protobuf`，按原生发送顺序包含三个varint字段：field2为容器、field3为分类、field4为排序参数。准入容器0、装扮1、个人仓库2、宠物7与护石46；其中护石只接入安全业务拒绝及pending释放，未实现护石资产整理。普通页分类1/2/3/10/4分别为装备/消耗品/材料/副职业/任务，个人仓库分类为20。现场请求`06000000100018012000`表示普通栏、装备分类、参数0；2026-10-25个人仓库实际请求`06000000100218142000`为容器2／分类20／参数0，旧解析器误以协议错误断开连接。长度、字段顺序、未知字段及U32溢出继续严格校验，未确认容器仍不回显到原生库存指针查询。
@@ -222,7 +230,7 @@ C2S/Game/class1/op44为完整15B：`slot U16 / list U8 / nativeReference U32 / t
 
 ## 装备打造80、1734、430与272
 
-[打造包体](../Server/src/Serve100.Protocol/LocalEquipmentCraftPackets.cs)使用匹配100客户端的解码应用层包体；字符串为U32字节长度+GBK，编码错误、NUL、超512字节和多余尾均拒绝。线上加密对齐不是应用字段，不能照参考服务端的分发视图补零。
+[打造包体](../Server/src/Serve100.Protocol/LocalEquipmentCraftPackets.cs)使用匹配100客户端的解码应用层包体；字符串为U32字节长度+GBK，编码错误、NUL、超512字节和多余尾均拒绝。线上加密对齐不是应用字段，不能照参考服务端的分发视图补零。原生线体按加密块补齐时由本模块的80/430/272/205/1734解析探针选出应用层长度，见[原生请求体补齐与解析探针](#原生请求体补齐与解析探针)。
 
 | C2S Game/class1 | 完整字段 | 长度 |
 | --- | --- | --- |
