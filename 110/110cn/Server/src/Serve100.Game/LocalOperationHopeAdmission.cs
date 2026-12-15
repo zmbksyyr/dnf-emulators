@@ -35,7 +35,10 @@ public static class LocalOperationHopeAdmission
         &&OrdinaryPartyDefinition(definition,run.PartyMemberCount)&&HasCombatRoster(run,allowDepartures:true);
 
     internal static bool OrdinaryPartyDefinition(LocalDungeonDefinition definition,int members)
-        =>members>=2&&members<=LocalPartyDungeonEntryRules.MaximumMembers(definition)&&definition.MaximumPartyMembers>=members&&OrdinaryDungeonDefinition(definition);
+        =>members>=2&&members<=LocalPartyDungeonEntryRules.MaximumMembers(definition)&&definition.MaximumPartyMembers>=members
+        // Grandine's ordinary mazes inherit the DGN's global [hell dungeon] flag.
+        // Quest mazes and special reward owners are still excluded below.
+        &&OrdinaryDungeonDefinition(definition,allowHellCapable:definition is {Id:104,ChallengeStage:0,IsTrainingRoom:false});
 
     internal static bool OrdinaryDungeonDefinition(LocalDungeonDefinition definition,bool allowHellCapable=false)
         =>definition.UsesOrdinaryRewards

@@ -244,6 +244,7 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
         get => Progress.RunId;
         init { if (value != Progress.RunId) Progress = Progress with { RunId = value }; }
     }
+    [JsonIgnore] public LocalDungeonDamage? Damage { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public Guid ReceiptOwner {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
@@ -1457,7 +1458,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         PartyCombatMembers=run.PartyCombatMembers,PartyCombatSlots=run.PartyCombatSlots
                     }
                     :run;
-                var started=destinationState with {Phase=LocalDungeonPhase.Loading,Definition=definition,RunId=effectiveIdentity?.RunId??Guid.NewGuid(),ActorFirst=allocation.First,
+                var started=destinationState with {Phase=LocalDungeonPhase.Loading,Definition=definition,RunId=effectiveIdentity?.RunId??Guid.NewGuid(),Damage=null,ActorFirst=allocation.First,
                     RewardLevel=character.Level,StartedAtTimestamp=effectiveIdentity?.StartedAtTimestamp??Stopwatch.GetTimestamp(),DeadActors=ImmutableHashSet<ushort>.Empty,
                     DeadPassiveObjects=ImmutableHashSet<(byte,byte,uint)>.Empty,
                     ClearedRooms=ImmutableHashSet<(byte,byte)>.Empty,DungeonCleared=false,ClearElapsedMilliseconds=0,MonsterExperienceTotals=[0,0,0,0],

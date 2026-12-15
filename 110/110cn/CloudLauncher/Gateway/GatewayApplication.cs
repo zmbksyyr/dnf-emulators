@@ -184,6 +184,7 @@ internal static class GatewayApplication
                 }) : RateLimitPartition.GetNoLimiter("other-requests"));
             options.AddPolicy("register", context => Window(context, 5));
             options.AddPolicy("login", context => Window(context, 20));
+            options.AddPolicy("danjin", context => Window(context, 90));
             options.AddPolicy("info", context => Window(context, 120));
         });
         WebApplication app = builder.Build();
@@ -236,6 +237,12 @@ internal static class GatewayApplication
         app.UseRateLimiter();
         app.MapGet("/health", () => Results.Ok(new { service = Service, status = "ok" }));
         ClientUpdateEndpoints.Map(app);
+        if (client110 is not null)
+        {
+            app.MapPost("/api/v1/dps", (Func<HttpContext, Task<IResult>>)client110.Damage.ReadAsync);
+            app.MapPost("/api/v1/danjin", (Func<HttpContext, Task<IResult>>)client110.Jars.HandleAsync)
+                .RequireRateLimiting("danjin");
+        }
         app.MapGet("/api/v1/info", async (GameTunnel tunnel, HttpContext context) =>
         {
             if (client110 is not null)

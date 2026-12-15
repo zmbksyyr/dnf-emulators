@@ -200,6 +200,15 @@ public static partial class Client110DungeonModule
             or LocalDungeonCombatRules.GaeBolgF4DungeonId
             or Client110AdvancedClearCards.MeisterPhase1DungeonId;
 
+    // Projection only. C39 and the later C117 have different route contexts,
+    // but share one ordered session. Never carry a send across a reconnect.
+    private sealed record CombatClearNotice(Guid RunId, long Epoch, ushort Character, uint? Dungeon);
+    private static readonly ConditionalWeakTable<GameSession, CombatClearNotice> CombatClearNotices = new();
+
+    private static bool CombatAlreadySentClear(GameSession session, LocalDungeonState run)
+        => CombatClearNotices.TryGetValue(session, out var sent) && sent.RunId == run.RunId
+            && sent.Epoch == run.Epoch && sent.Character == run.CharacterId && sent.Dungeon == run.Definition?.Id;
+
     internal static async ValueTask ProjectCombatAsync(
         LocalDungeonCombatOutcome outcome,
         ILocalQuestCatalog? quests,
@@ -292,8 +301,13 @@ public static partial class Client110DungeonModule
         var frames = notices
             .Select(n => PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0, n.Opcode, sequence, n.Body))
             .ToArray();
-        foreach (var frame in frames)
-            await context.SendAsync(frame, token);
+        for (int i = 0; i < frames.Length; i++)
+        {
+            await context.SendAsync(frames[i], token);
+            if (notices[i].Opcode == 31 && outcome.Run.RunId != Guid.Empty)
+                CombatClearNotices.AddOrUpdate(context.Session, new(outcome.Run.RunId, outcome.Run.Epoch,
+                    outcome.Run.CharacterId, outcome.Run.Definition?.Id));
+        }
 
         if (outcome.Result == LocalDungeonCombatStatus.Accepted
             && !widePassive

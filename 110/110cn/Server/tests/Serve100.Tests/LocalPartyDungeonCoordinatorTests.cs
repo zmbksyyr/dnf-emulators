@@ -44,6 +44,8 @@ internal static partial class LocalPartyDungeonCoordinatorTests
         yield return ("Ordinary party simultaneous death and settlement replays keep one shared world",()=>OrdinaryCombat(4,raceReports:true));
         yield return ("110CN Wisdom gate350 party admission preserves personal tickets shared reward plans and replay",()=>WisdomAdmission(LocalWisdomRules.Client110Gate));
         yield return ("Ordinary party combat shares deaths drops and settlement without special dungeon identity",()=>OrdinaryCombat(2));
+        yield return ("Grandine gate 19 admits a pair and shares ordinary combat through settlement",()=>OrdinaryCombat(2,grandine:true));
+        yield return ("Grandine four-player party shares the ordinary boss and retains separate card claims",()=>OrdinaryCombat(4,grandine:true));
         yield return ("Ordinary party combat captain disconnect releases loading and survivor keeps card and loot rights",()=>OrdinaryCombat(2,departure:true));
         yield return ("Ordinary party combat C42 removes one fighter and three finish in their original slots",()=>OrdinaryCombat(4,departure:true));
         yield return ("Ordinary party combat simultaneous captain and member exits preserve remaining run",()=>OrdinaryCombat(4,departure:true,concurrent:true));
@@ -264,6 +266,15 @@ internal static partial class LocalPartyDungeonCoordinatorTests
     }
     private static async Task Resources()
     {
+        foreach(var definition in new LocalDungeonDefinition[]{
+            new(42,1,0,1,0,new(0,0,101,[])){HellDungeon=true},
+            new(104,1,0,1,0,new(0,0,101,[])){HellDungeon=true,QuestConnections=[123]},
+            new(104,1,0,1,0,new(0,0,101,[])){HellDungeon=true,MaximumPartyMembers=1}})
+        {
+            await using var f=await Fixture.Create(2);
+            f.Catalog.Definition=definition;
+            Check.True(!(await f.Select()).Accepted);Check.Equal(0,f.Store.Prepares);
+        }
         await using(var f=await Fixture.Create(2))
         {
             f.Catalog.Definition=f.Catalog.Definition with {MaximumPartyMembers=1};
@@ -617,19 +628,19 @@ internal static partial class LocalPartyDungeonCoordinatorTests
             return new(42,1,0,1,0,start){ResourceHash="synthetic-party",Rooms=[start,new(1,0,102,[new(201,100,3,false)])]};
         }
         public bool Divergent {get;set;}
-        public ImmutableArray<uint> Available(int gate,byte level)=>level>=Definition.MinimumLevel?[42]:[];
+        public ImmutableArray<uint> Available(int gate,byte level)=>level>=Definition.MinimumLevel?[Definition.Id]:[];
         public byte? MinimumEntryLevel(int gate,uint id,LocalCharacter character)=>id==Definition.Id?Definition.MinimumLevel:null;
-        public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>id==42?Definition:null;
+        public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>id==Definition.Id?Definition:null;
         public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint hint,ImmutableArray<ushort> eligible)
             =>Divergent&&character.Id==2?Definition with {ResourceVariant=99}:Get(gate,id,character.Level);
     }
-    internal sealed class Towns : ILocalTownRoutes
+    internal sealed class Towns(int gate=1) : ILocalTownRoutes
     {
         public bool IsRoom(ushort town,ushort area)=>false;
         public bool AllowsPosition(ushort town,ushort area,byte level,ushort x,ushort y)=>true;
         public bool AllowsTransition(LocalTownPoint from,LocalTownPoint to,byte level)=>true;
         public LocalTownPoint? RoomExit(ushort town,ushort area,byte level)=>null;
-        public int? DungeonGate(ushort town,ushort area)=>town==1&&area==0?1:null;
+        public int? DungeonGate(ushort town,ushort area)=>town==1&&area==0?gate:null;
     }
     internal sealed class ManualClock : TimeProvider
     {

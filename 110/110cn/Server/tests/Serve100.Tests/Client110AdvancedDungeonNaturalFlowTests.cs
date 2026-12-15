@@ -26,8 +26,10 @@ internal static class Client110AdvancedDungeonNaturalFlowTests
         catalogQuests.Prepare();
         var catalog = new LocalDungeonCatalog(provider, catalogQuests);
         var quests = new LocalGameplayRulesTests.QuestCatalog();
-        var store = new SqliteStateStore(Path.Combine(Program.Work, "advanced-natural-" + Guid.NewGuid().ToString("N") + ".db"));
-        await store.InitializeLocalEntryAsync(default);
+        // This route also commits account-wide Storm's Wrath progress, absent from the legacy SQLite fixture.
+        await using var database = await MySqlTestDatabase.CreateAsync();
+        await using var lease = await MySqlLocalEntryTests.Activate(database);
+        var store = new MySqlStateStore(lease, fastRuntimePath: true);
         LocalAccountSnapshot account;
         using (var write = await store.PrepareLoginAsync(Guid.NewGuid(), default)) { write.Commit(); account = write.Proposed; }
         using (var write = await store.PrepareSaveAsync(account, account with { Phase = LocalEntryPhase.CharacterList }, false, default))
@@ -143,6 +145,11 @@ internal static class Client110AdvancedDungeonNaturalFlowTests
             }
             Console.WriteLine($"NATURAL_CLEAR {label} dead={run.DeadActors.Count} UI=NOT_OBSERVED");
         }
+        using var login = await new MySqlStateStore(lease).PrepareLoginAsync(Guid.NewGuid(), default);
+        var weekly = login.Proposed.Adventure.StormWrathWeek;
+        Check.True(weekly is not null && weekly.Week == account.Adventure.StormWrathWeek?.Week
+            && weekly.Bound.Contains(account.Selected!.Id) && weekly.Cleared.Contains(account.Selected.Id),
+            "Weekly admission and clear must survive a fresh login");
     }
 
     private static bool RequiredDeath(LocalDungeonDefinition definition, LocalDungeonMonster monster)

@@ -674,6 +674,7 @@ public sealed partial class LocalDungeonCombatExecutor(ILocalAssetsStore store,I
         var (nextRun,clear,dungeonClear)=AdvanceDeath(run,character,ground,
             summoned is null?run.NativeSummon:new(summoned.AuthorizationKey,summoned.Actor),room,monster,actor,removal,
             cinematic,report.GmAuthorized,report.EvildomParty?.ElapsedMilliseconds);
+        nextRun=nextRun with { Damage=removal?run.Damage:LocalDungeonDamage.AfterKill(run,report) };
         nextRun=LocalAbaddonMechanicsRules.Killed(run,nextRun,monster,clear,_time.GetTimestamp(),_time.TimestampFrequency);
         var change=removal?new LocalProgressionChange(character.Level,character.Stats,character.Gameplay.Progression)
             :LocalProgressionRules.AddExperience(character.Job,character.Level,character.Stats,character.Gameplay.Progression,award,progression);
