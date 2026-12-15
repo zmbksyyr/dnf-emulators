@@ -92,7 +92,7 @@ internal static class TownNpcPlacements
         string dependency=SeriaImport;var imported=readImport(dependency);
         if(imported is null){dependency=SeriaResourceImport;imported=readImport(dependency);}
         if(imported is not {} resource)throw new FileNotFoundException("Seria commerce import is unavailable",dependency);
-        if(hash.Length!=64||!hash.All(Uri.IsHexDigit)||resource.Hash!=SeriaResourceHash
+        if(hash.Length!=64||!hash.All(Uri.IsHexDigit)||!ResourcePins.Matches(resource.Hash,SeriaResourceHash,dependency)
             ||Encoding.UTF8.GetByteCount(text)+Encoding.UTF8.GetByteCount(resource.Text)>1024*1024)
             throw new InvalidDataException("Seria commerce dependency hash or combined byte budget is invalid");
         var importedScript=new GiftResourceScript(resource.Text);RequireUnconditional(importedScript);
@@ -111,14 +111,17 @@ internal static class TownNpcPlacements
                 ||!short.TryParse(tokens[at+3],NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out short y)
                 ||!int.TryParse(tokens[at+4],NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out _))
                 throw new InvalidDataException("Seria imported NPC row has an unsupported condition or coordinate");
-            // Other signed/off-screen placements do not authorize another merchant.
-            if(id==2)
+            if(id==2&&(x!=455||y!=125))
+                throw new InvalidDataException("Seria resource NPC2 differs from its frozen placement");
+            // The imported map is the client's actual Seria room scene: every
+            // unconditional on-screen NPC with a shop role can be a merchant.
+            // Signed/off-screen rows remain non-authorizing, as in the main map.
+            if(x>=0&&y>=0)
             {
-                if(x!=455||y!=125)throw new InvalidDataException("Seria resource NPC2 differs from its frozen placement");
-                seria.Add(new(2,(ushort)x,(ushort)y));
+                seria.Add(new(id,(ushort)x,(ushort)y));
             }
         }
-        if(seria.Count!=1)throw new InvalidDataException("Seria resource NPC2 is absent or ambiguous");
+        if(seria.Count==0)throw new InvalidDataException("Seria imported NPC placements are absent");
         ImmutableArray<Placement> npcs=seria.ToImmutableArray();
         // Imports are visited first. A later main-map NPC block replaces the
         // imported set, including an explicit empty block; never union them.
