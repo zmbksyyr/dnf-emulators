@@ -60,7 +60,8 @@ public static partial class LocalMailboxRules
         return(claim with {Mailbox=claim.Mailbox with {ClaimTransfers=transfers}},next);
     }
     public static long StableId(string key)=>(BinaryPrimitives.ReadInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(key)))&long.MaxValue) is var id && id>0?id:1;
-    public static (LocalMailboxState Next,long MailId,bool Created) Deliver(ushort recipient,LocalMailboxState before,string key,LocalSystemMailDraft draft,uint created)
+    public static (LocalMailboxState Next,long MailId,bool Created) Deliver(ushort recipient,LocalMailboxState before,string key,LocalSystemMailDraft draft,uint created,
+        bool allowUpgrades=false)
     {
         if(string.IsNullOrWhiteSpace(key) || key.Length>200 || key!=key.Trim() || key.Any(char.IsControl)
             || draft.Attachments.IsDefault || draft.Attachments.Length>100)throw new InvalidDataException("System mail identity or attachment capacity is invalid");
@@ -76,14 +77,23 @@ public static partial class LocalMailboxRules
         if(before.Mails.Count(m=>!m.Deleted)>=100)throw new InvalidDataException("Visible mailbox is full");
         var attachments=frozenDraft.Attachments.Select((grant,index)=>
         {
+            bool upgraded=grant.Attributes.Reinforcement!=0||grant.Attributes.Forge!=0;
             if(!LocalItemRules.ValidTemplate(grant.Template) || grant.Count==0 || grant.Count>grant.Template.StackLimit
                 || grant.PreserveIdentity!=Guid.Empty || !grant.Detail.IsDefaultOrEmpty || grant.Attributes.Locked || grant.Attributes.ExpiresAt is not null
-                || grant.Attributes.Reinforcement!=0 || grant.Attributes.Forge!=0 || grant.Attributes.AmplificationType!=0
+                || upgraded&&!allowUpgrades || grant.Attributes.AmplificationType!=0
                 || grant.Attributes.AmplificationValue!=0 || grant.Attributes.Enchantment!=0 || grant.Attributes.Binding!=0)
                 throw new InvalidDataException("System mail supports complete ordinary equipment and bounded stacks only");
-            var asset=new LocalItemAsset(Guid.Empty,grant.Template,grant.Count,LocalItemRules.BagLocation(grant.Template),grant.Template.FirstBagSlot,grant.Attributes,
-                grant.Raw119.IsDefault?ImmutableArray.CreateRange(new byte[119]):grant.Raw119,[]);
-            if(!LocalItemRules.OrdinaryNew(asset) || asset.Attributes.Durability>asset.Template.MaximumDurability
+            var raw=grant.Raw119.IsDefault?ImmutableArray.CreateRange(new byte[119]):grant.Raw119;
+            if(allowUpgrades)
+            {
+                var bytes=raw.ToArray();
+                bytes[10]=grant.Attributes.Reinforcement;bytes[0x57]=grant.Attributes.Forge;
+                raw=bytes.ToImmutableArray();
+            }
+            var asset=new LocalItemAsset(Guid.Empty,grant.Template,grant.Count,LocalItemRules.BagLocation(grant.Template),grant.Template.FirstBagSlot,grant.Attributes,raw,[]);
+            bool valid=LocalItemRules.OrdinaryNew(asset)
+                || allowUpgrades&&grant.Template.Kind!=LocalItemKind.Stackable&&LocalEquipmentCraftRules.Ordinary(asset);
+            if(!valid || asset.Attributes.Durability>asset.Template.MaximumDurability
                 || asset.Template.Kind!=LocalItemKind.Stackable && (asset.Count!=1 || asset.Attributes.QualitySeed is 0 or >=999999999))
                 throw new InvalidDataException("System mail attachment core is invalid");
             return new LocalMailAttachment(StableId($"mail:{recipient}:{key}:attachment:{index}"),asset);

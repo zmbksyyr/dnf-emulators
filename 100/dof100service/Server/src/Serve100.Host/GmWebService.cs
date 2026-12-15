@@ -1,0 +1,1418 @@
+using System.Buffers.Binary;
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Serve100.Game;
+using Serve100.Infrastructure.Resources;
+
+namespace Serve100.Host;
+
+/// <summary>
+/// Local web GM console. It serves the extracted GM web assets and maps the
+/// console's core read/write views to the existing local account, asset and
+/// operator paths instead of creating a second player database owner.
+/// </summary>
+public sealed class GmWebService(string root,string pvfPath,string? profilePath,string database,
+    LocalGmOperatorService operators,LocalPvfItemTemplates items,ILocalQuestCatalog quests,ILocalCommerceCatalog commerce,
+    ILogger<GmWebService> log) : IHostedService
+{
+    private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
+    private static readonly string[] JobNames=
+    [
+        "鬼剑士（男）","格斗家（女）","神枪手（男）","魔法师（女）","圣职者（男）","神枪手（女）","暗夜使者",
+        "格斗家（男）","魔法师（男）","黑暗武士","缔造者","鬼剑士（女）","守护者","魔枪士","圣职者（女）","枪剑士"
+    ];
+    private static readonly string[] JobLabels=
+    [
+        "swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter","at mage",
+        "demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"
+    ];
+    private static readonly string[] RarityNames=["普通","高级","稀有","神器","史诗","勇者","传说","神话"];
+    private static readonly (string Key,bool Implemented)[] CapabilityRows=
+    [
+        ("account.premium",false),("adventure.exp",false),("adventure.mercenary",false),("adventure.view",false),
+        ("character.creatures",false),("character.equipment-options",false),("character.talismans",false),
+        ("drop.catalog",false),("dungeon.difficulty-catalog",false),("dungeon.unlock",false),
+        ("give.amplify",false),("give.browse",true),("give.package",true),("give.search",true),
+        ("give.skin-card",false),("give.weiyang",false),("guild.hall",false),("mail.delete",false),
+        ("quest.accept",true),("quest.ready",false),("raid.quotas-reset",false),("storage.capacity",false),
+        ("storage.gold",false),("storage.move",false),("storage.sort",false)
+    ];
+    private readonly object catalogSync=new();
+    private readonly SemaphoreSlim prepareGate=new(1,1);
+    private Task<GmCatalogItem[]>? catalogTask;
+    private WebApplication? app;
+
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            string webRoot=Path.Combine(root,"GmWeb");
+            if(!Directory.Exists(webRoot))
+            {
+                log.LogWarning("GmWebAssetsMissing {Path}",webRoot);
+                return;
+            }
+            var builder=WebApplication.CreateBuilder(new WebApplicationOptions
+            {
+                Args=[],ContentRootPath=root,WebRootPath=webRoot,ApplicationName=typeof(GmWebService).Assembly.GetName().Name
+            });
+            builder.Logging.ClearProviders();
+            // Debug deployments may expose the console on a fixed public port.
+            // The default stays loopback-only with a random port for local runs.
+            string gmUrl=Environment.GetEnvironmentVariable("SERVE100_GM_WEB_URL")??"http://127.0.0.1:0";
+            bool publicDebug=Environment.GetEnvironmentVariable("SERVE100_GM_WEB_PUBLIC")=="1";
+            builder.WebHost.UseUrls(gmUrl);
+            var web=builder.Build();
+            web.Use(async (context,next)=>
+            {
+                string host=context.Request.Host.Value??"";
+                int port=context.Connection.LocalPort;
+                bool loopback=context.Connection.RemoteIpAddress is { } remote&&IPAddress.IsLoopback(remote);
+                bool expectedHost=host==$"127.0.0.1:{port}"||host==$"localhost:{port}";
+                if(!publicDebug&&(!loopback||!expectedHost))
+                {
+                    context.Response.StatusCode=403;
+                    return;
+                }
+                if(publicDebug&&!expectedHost&&host.Length==0)
+                {
+                    context.Response.StatusCode=403;
+                    return;
+                }
+                if(!HttpMethods.IsGet(context.Request.Method)&&!HttpMethods.IsHead(context.Request.Method)
+                    &&(context.Request.Headers.Origin!=$"http://{host}"||context.Request.Headers["X-GM-Request"]!="1"))
+                {
+                    context.Response.StatusCode=403;
+                    return;
+                }
+                context.Response.Headers.CacheControl="no-store";
+                context.Response.Headers["X-Content-Type-Options"]="nosniff";
+                context.Response.Headers["Referrer-Policy"]="no-referrer";
+                await next();
+            });
+            web.UseDefaultFiles();
+            web.UseStaticFiles();
+            Map(web);
+            await web.StartAsync(cancellationToken);
+            app=web;
+            string? address=web.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()?.Addresses.FirstOrDefault();
+            if(address is not null)
+            {
+                File.WriteAllText(Path.Combine(root,"runtime","gm-web.json"),
+                    JsonSerializer.Serialize(new {url=address.TrimEnd('/')+"/",port=new Uri(address).Port},Json));
+                log.LogInformation("GmWebReady {Address} ClientUI=NOT_OBSERVED",address);
+            }
+        }
+        catch(Exception error)
+        {
+            log.LogWarning(error,"GmWebStartupFailed");
+        }
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        if(app is { } web)
+        {
+            app=null;
+            try { await web.StopAsync(cancellationToken); }
+            catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) { }
+            await web.DisposeAsync();
+        }
+        try { File.Delete(Path.Combine(root,"runtime","gm-web.json")); }
+        catch(IOException) { }
+        catch(UnauthorizedAccessException) { }
+    }
+
+    private void Map(WebApplication web)
+    {
+        web.MapGet("/api/status",()=>JsonResult(new
+        {
+            name="DNF100CN GM",version="1.0",configured=true,launcherManaged=true,gmApi="ready",message="",
+            serverRunning=true,databaseAvailable=File.Exists(database),onlineMailReady=true,onlineAdminReady=true
+        }));
+        web.MapGet("/api/setup",()=>JsonResult(new {configured=true,launcherManaged=true}));
+        web.MapPost("/api/setup",()=>Error("GM 连接由 S9A1 启动器管理。",409));
+        web.MapGet("/api/capabilities",()=>JsonResult(Capabilities()));
+        web.MapGet("/api/accounts",()=>JsonResult(LoadAccounts()));
+        web.MapGet("/api/characters",()=>JsonResult(LoadCharacters()));
+        web.MapGet("/api/characters/{id:long}/progress",(long id)=>BuildProgress(id) is { } value?JsonResult(value):NotFound());
+        web.MapGet("/api/characters/{id:long}/inventory",(long id)=>BuildInventory(id) is { } value?JsonResult(value):NotFound());
+        web.MapGet("/api/characters/{id:long}/mail",(long id)=>BuildMail(id) is { } value?JsonResult(value):NotFound());
+        web.MapGet("/api/characters/{id:long}/quests",(long id)=>BuildQuests(id) is { } value?JsonResult(value):NotFound());
+        web.MapPost("/api/characters/{id:long}/quests",(long id,HttpContext context,CancellationToken token)=>EditQuests(id,context,token));
+        web.MapPost("/api/characters/{id:long}/equipment-mail",(long id,HttpContext context,CancellationToken token)=>GrantMail(id,context,token));
+        web.MapPost("/api/characters/{id:long}/stackable-mail",(long id,HttpContext context,CancellationToken token)=>GrantMail(id,context,token));
+        web.MapPost("/api/characters/{id:long}/gold",(long id,HttpContext context,CancellationToken token)=>AdjustWallet(id,"gold",context,token));
+        web.MapPost("/api/characters/{id:long}/cera",(long id,HttpContext context,CancellationToken token)=>AdjustWallet(id,"cera",context,token));
+        web.MapPost("/api/characters/{id:long}/level",(long id,HttpContext context,CancellationToken token)=>AdjustProgression(id,"level",context,token));
+        web.MapPost("/api/characters/{id:long}/exp",(long id,HttpContext context,CancellationToken token)=>AdjustProgression(id,"exp",context,token));
+        web.MapPost("/api/characters/{id:long}/set-sp",(long id,HttpContext context,CancellationToken token)=>AdjustSp(id,context,token));
+        web.MapPost("/api/characters/{id:long}/set-tp",(long id,HttpContext context,CancellationToken token)=>AdjustTp(id,context,token));
+        web.MapPost("/api/characters/{id:long}/reset-fatigue",(long id,HttpContext context,CancellationToken token)=>ResetFatigue(id,context,token));
+        web.MapPost("/api/characters/{id:long}/reset-skills",(long id,HttpContext context,CancellationToken token)=>ResetSkills(id,context,token));
+        web.MapGet("/api/characters/{id:long}/cargo",(long id)=>BuildCargoAsync(id));
+        web.MapGet("/api/characters/{id:long}/premiums",(long id)=>NotFound());
+        web.MapGet("/api/characters/{id:long}/creatures",(long id)=>NotFound());
+        web.MapGet("/api/creature-effects",()=>JsonResult(Array.Empty<object>()));
+        web.MapGet("/api/skin-cards",()=>JsonResult(Array.Empty<object>()));
+        web.MapGet("/api/server-items",(HttpContext context,CancellationToken token)=>SearchServerItems(context,token));
+        web.MapGet("/api/server-items/browse",(HttpContext context,CancellationToken token)=>BrowseServerItems(context,token));
+        web.MapGet("/api/server-items/categories",()=>ServerItemCategories());
+        web.MapGet("/api/item-labels",()=>ItemLabelsAsync());
+        web.MapGet("/api/equipment",(HttpContext context,CancellationToken token)=>SearchEquipment(context, token));
+        web.MapGet("/api/stackables",(HttpContext context,CancellationToken token)=>SearchStackables(context, token));
+        web.MapGet("/api/stackable-types",()=>SearchStackableTypes());
+        web.MapGet("/api/equipment/{id:long}/detail",(long id)=>ItemDetail(id));
+        web.MapGet("/api/items/{id:long}",(long id)=>ItemDetail(id));
+        web.MapGet("/api/items/{id:long}/package",(long id)=>BuildPackageAsync(id));
+        web.MapGet("/api/stackables/{id:long}/detail",(long id)=>ItemDetail(id));
+        web.MapGet("/api/resources/{id:long}",(long id)=>ItemResource(id));
+        web.MapGet("/api/equipment/{id:long}/icon",(long id)=>Results.NotFound());
+        web.MapGet("/api/items/{id:long}/icon",(long id)=>Results.NotFound());
+        web.MapGet("/api/stackables/{id:long}/icon",(long id)=>Results.NotFound());
+        web.MapGet("/api/resource-progress",()=>JsonResult(new {state="idle",stage="",completed=0,total=0}));
+        web.MapPost("/api/resource-progress/retry",()=>JsonResult(new {success=true}));
+        web.MapMethods("/api/{**rest}",["GET","POST","PUT","DELETE"],()=>Error("当前 GM 网页未实现该接口。",404,true));
+    }
+
+    private static IResult JsonResult(object value,int status=200)=>Results.Json(value,Json,statusCode:status);
+    private static IResult Error(string message,int status=400,bool notImplemented=false)=>JsonResult(new {error=message,notImplemented},status);
+    private static IResult NotFound()=>Error("未找到请求的资源。",404);
+
+    private async Task<Dictionary<long,string>> NamesAsync()
+    {
+        var result=new Dictionary<long,string>();
+        foreach(var item in await CatalogAsync())
+            if(!string.IsNullOrEmpty(item.Name))result[item.Id]=item.Name;
+        return result;
+    }
+
+    private bool IsAccountOnline(string account)
+    {
+        using var connection=Open();
+        using var command=connection.CreateCommand();
+        command.CommandText="SELECT id FROM local_entry_characters WHERE account=$account";
+        command.Parameters.AddWithValue("$account",account);
+        using var reader=command.ExecuteReader();
+        while(reader.Read())
+            if(operators.IsCharacterOnline(account,checked((ushort)reader.GetInt64(0))))return true;
+        return false;
+    }
+
+    private static object? ItemGrowth(string attributes)
+    {
+        try
+        {
+            using var document=JsonDocument.Parse(attributes);
+            var value=document.RootElement;
+            long upgrade=Number(value,"Reinforcement"),forge=Number(value,"Forge");
+            long amplifyType=Number(value,"AmplificationType"),amplifyValue=Number(value,"AmplificationValue");
+            if(upgrade==0&&forge==0&&amplifyType==0)return null;
+            return new {upgrade,amplifyType,amplifyValue,forge};
+        }
+        catch(JsonException) { return null; }
+    }
+
+    private async Task<IResult> BuildCargoAsync(long id)
+    {
+        try
+        {
+            var row=ReadCharacter(id);
+            if(row is null)return NotFound();
+            long personalCapacity=0,accountCapacity=0,accountGold=0,accountRevision=0;
+            using(var connection=Open())
+            {
+                using(var command=connection.CreateCommand())
+                {
+                    command.CommandText="SELECT personal_capacity FROM local_entry_characters WHERE id=$id";
+                    command.Parameters.AddWithValue("$id",id);
+                    personalCapacity=Convert.ToInt64(command.ExecuteScalar()??0,CultureInfo.InvariantCulture);
+                }
+                using(var command=connection.CreateCommand())
+                {
+                    command.CommandText="SELECT cargo_capacity,cargo_gold,asset_revision FROM local_entry_accounts WHERE account=$account";
+                    command.Parameters.AddWithValue("$account",row.Account);
+                    using var reader=command.ExecuteReader();
+                    if(reader.Read())
+                    {
+                        accountCapacity=reader.GetInt64(0);
+                        accountGold=reader.GetInt64(1);
+                        accountRevision=reader.GetInt64(2);
+                    }
+                }
+            }
+            var names=await NamesAsync();
+            var items=new List<object>();
+            using(var connection=Open())
+            {
+                using(var command=connection.CreateCommand())
+                {
+                    command.CommandText="""
+                        SELECT template_json,count,location,slot,attributes_json FROM local_item_assets
+                        WHERE (location=2 AND character_id=$id) OR (location=12 AND account=$account)
+                        ORDER BY location,slot,rowid
+                        """;
+                    command.Parameters.AddWithValue("$id",id);
+                    command.Parameters.AddWithValue("$account",row.Account);
+                    using var reader=command.ExecuteReader();
+                    while(reader.Read())
+                    {
+                        long templateId=0;
+                        try
+                        {
+                            using var document=JsonDocument.Parse(reader.GetString(0));
+                            templateId=Number(document.RootElement,"TemplateId");
+                        }
+                        catch(JsonException) { continue; }
+                        if(templateId<=0)continue;
+                        int space=reader.GetInt32(2);
+                        items.Add(new
+                        {
+                            itemId=templateId,name=names.GetValueOrDefault(templateId,""),space,slot=reader.GetInt32(3),
+                            count=reader.GetInt64(1),growth=ItemGrowth(reader.GetString(4))
+                        });
+                    }
+                }
+                using(var command=connection.CreateCommand())
+                {
+                    command.CommandText="""
+                        SELECT template_id,location,slot,attributes_json FROM local_weapon_assets
+                        WHERE (location=2 AND character_id=$id) OR (location=12 AND account=$account)
+                        ORDER BY location,slot,rowid
+                        """;
+                    command.Parameters.AddWithValue("$id",id);
+                    command.Parameters.AddWithValue("$account",row.Account);
+                    using var reader=command.ExecuteReader();
+                    while(reader.Read())
+                    {
+                        long templateId=reader.GetInt64(0);
+                        if(templateId<=0)continue;
+                        items.Add(new
+                        {
+                            itemId=templateId,name=names.GetValueOrDefault(templateId,""),space=reader.GetInt32(1),
+                            slot=reader.GetInt32(2),count=1L,growth=ItemGrowth(reader.GetString(3))
+                        });
+                    }
+                }
+            }
+            return JsonResult(new
+            {
+                created=accountCapacity>0,editable=!IsAccountOnline(row.Account),items,
+                firstCapacity=personalCapacity,accountCapacity,maximumCapacity=256,accountGold,
+                characterGold=row.Gold,revision=accountRevision.ToString(CultureInfo.InvariantCulture),
+                characterRevision=row.Revision.ToString(CultureInfo.InvariantCulture)
+            });
+        }
+        catch(Exception error) when(error is IOException or InvalidDataException or JsonException or OverflowException)
+        {
+            log.LogWarning(error,"GmWebCargoReadFailed {Character}",id);
+            return Error("仓库信息暂不可用："+error.Message,503);
+        }
+    }
+
+    internal static string[] PackageJobs(ushort mask)
+        =>mask==0||mask==ushort.MaxValue?["[all]"]:[..JobNames.Where((_,index)=>index<16&&(mask&(1<<index))!=0)];
+
+    private async Task<IResult> BuildPackageAsync(long id)
+    {
+        try
+        {
+            var definition=commerce.EnsureGiftBox(checked((uint)id));
+            if(definition is null)return Error("该物品没有可读取的礼盒定义。",404,true);
+            var catalog=await CatalogAsync();
+            var names=await NamesAsync();
+            var catalogItem=catalog.FirstOrDefault(value=>value.Id==id);
+            bool openable=true;
+            string? Refusal(LocalGiftBoxReward reward,string? category)
+                =>reward.UnavailableReason??category??(reward.Template is null?"开箱目录没有可发放模板":null);
+            object Member(LocalGiftBoxReward reward,string? category)
+            {
+                string? refusal=Refusal(reward,category);
+                if(refusal is not null)openable=false;
+                return new
+                {
+                    itemId=reward.TemplateId,name=names.GetValueOrDefault(reward.TemplateId,""),
+                    count=reward.Count,refusal
+                };
+            }
+            var groups=new List<object>();
+            foreach(var pool in definition.RandomPools)
+            {
+                decimal total=pool.Entries.Sum(entry=>(decimal)entry.Weight);
+                var members=new List<object>();
+                foreach(var entry in pool.Entries)
+                {
+                    string? refusal=Refusal(entry.Reward,pool.UnavailableReason);
+                    if(refusal is not null)openable=false;
+                    members.Add(new
+                    {
+                        itemId=entry.Reward.TemplateId,name=names.GetValueOrDefault(entry.Reward.TemplateId,""),
+                        count=entry.Reward.Count,weight=entry.Weight,
+                        chance=total>0?(double)(entry.Weight/total):0,refusal
+                    });
+                }
+                groups.Add(new
+                {
+                    source="random",index=groups.Count,draws=pool.DrawCount,category=Array.Empty<int>(),selectCount=0,members
+                });
+            }
+            bool fixedBox=definition.SelectionCount<0;
+            foreach(var category in definition.Categories)
+            {
+                var members=category.Rewards.Select(reward=>Member(reward,category.UnavailableReason)).ToArray();
+                groups.Add(new
+                {
+                    source=fixedBox?"fixed":"selection",index=category.Index,
+                    category=new[]{(int)category.Index,(int)category.SubIndex},
+                    selectCount=definition.SelectionCount<=0?members.Length:definition.SelectionCount,members
+                });
+            }
+            var template=definition.Template;
+            return JsonResult(new
+            {
+                itemId=id,name=names.GetValueOrDefault(id,""),type=catalogItem?.Group??"",
+                minimumLevel=template?.MinimumLevel??0,
+                jobs=PackageJobs(template?.UsableJobs??ushort.MaxValue),openable,groups
+            });
+        }
+        catch(Exception error) when(error is IOException or InvalidDataException or JsonException or OverflowException or InvalidOperationException)
+        {
+            log.LogWarning(error,"GmWebPackageReadFailed {Item}",id);
+            return Error("礼盒内容暂不可用："+error.Message,503);
+        }
+    }
+
+    private static async Task<JsonElement?> ReadJsonAsync(HttpContext context,CancellationToken token)
+    {
+        try
+        {
+            using var document=await JsonDocument.ParseAsync(context.Request.Body,cancellationToken:token);
+            return document.RootElement.Clone();
+        }
+        catch(JsonException) { return null; }
+    }
+
+    private static bool TryGet(JsonElement value,string name,out JsonElement result)
+    {
+        if(value.ValueKind==JsonValueKind.Object&&value.TryGetProperty(name,out result))return true;
+        result=default;
+        return false;
+    }
+    private static string? Text(JsonElement value,string name)
+        =>TryGet(value,name,out var item)&&item.ValueKind==JsonValueKind.String?item.GetString():null;
+    private static long Number(JsonElement value,string name,long fallback=0)
+        =>TryGet(value,name,out var item)&&item.ValueKind==JsonValueKind.Number&&item.TryGetInt64(out long result)?result:fallback;
+
+    private SqliteConnection Open()
+    {
+        var connection=new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource=database,Mode=SqliteOpenMode.ReadOnly,Pooling=false,DefaultTimeout=5
+        }.ToString());
+        connection.Open();
+        return connection;
+    }
+
+    private Dictionary<string,long> AccountIds()
+    {
+        using var connection=Open();
+        using var command=connection.CreateCommand();
+        command.CommandText="SELECT account FROM local_entry_accounts ORDER BY account";
+        using var reader=command.ExecuteReader();
+        var result=new Dictionary<string,long>(StringComparer.Ordinal);
+        long next=1;
+        while(reader.Read())result[reader.GetString(0)]=next++;
+        return result;
+    }
+
+    private object[] LoadAccounts()
+    {
+        using var connection=Open();
+        using var command=connection.CreateCommand();
+        command.CommandText="SELECT account,cera,asset_revision FROM local_entry_accounts ORDER BY account";
+        using var reader=command.ExecuteReader();
+        var result=new List<object>();
+        long id=1;
+        while(reader.Read())
+            result.Add(new {accountId=id++,accountName=reader.GetString(0),cera=reader.GetInt64(1),assetRevision=reader.GetInt64(2),adventure=(object?)null});
+        return result.ToArray();
+    }
+
+    private object[] LoadCharacters()
+    {
+        var accounts=AccountIds();
+        using var connection=Open();
+        using var command=connection.CreateCommand();
+        command.CommandText="""
+            SELECT c.id,c.account,c.name,c.job,c.level,c.gold,c.coin,c.revision,c.gameplay_json,a.cera
+            FROM local_entry_characters c JOIN local_entry_accounts a ON a.account=c.account
+            ORDER BY c.id
+            """;
+        using var reader=command.ExecuteReader();
+        var result=new List<object>();
+        while(reader.Read())
+        {
+            long id=reader.GetInt64(0);
+            string account=reader.GetString(1);
+            string gameplay=reader.GetString(8);
+            bool online=operators.IsCharacterOnline(account,(ushort)id);
+            result.Add(new
+            {
+                id,name=reader.GetString(2),classId=reader.GetInt32(3),level=reader.GetInt32(4),gold=reader.GetInt64(5),
+                coin=reader.GetInt64(6),experience=Experience(gameplay),
+                accountId=accounts.TryGetValue(account,out long accountId)?accountId:1,accountName=account,
+                online,revision=reader.GetInt64(7).ToString(CultureInfo.InvariantCulture),cera=reader.GetInt64(9)
+            });
+        }
+        return result.ToArray();
+    }
+
+    private static long Experience(string gameplay)
+    {
+        try
+        {
+            using var document=JsonDocument.Parse(gameplay);
+            return TryGet(document.RootElement,"Progression",out var progression)
+                ?Number(progression,"Experience"):0;
+        }
+        catch(JsonException) { return 0; }
+    }
+
+    private sealed record CharacterRow(long Id,string Account,string Name,int Job,int Level,long Gold,uint Coin,long Revision,
+        string Gameplay,long Experience,long Cera);
+    private CharacterRow? ReadCharacter(long id)
+    {
+        using var connection=Open();
+        using var command=connection.CreateCommand();
+        command.CommandText="""
+            SELECT c.id,c.account,c.name,c.job,c.level,c.gold,c.coin,c.revision,c.gameplay_json,a.cera
+            FROM local_entry_characters c JOIN local_entry_accounts a ON a.account=c.account WHERE c.id=$id
+            """;
+        command.Parameters.AddWithValue("$id",id);
+        using var reader=command.ExecuteReader();
+        if(!reader.Read())return null;
+        string gameplay=reader.GetString(8);
+        return new(reader.GetInt64(0),reader.GetString(1),reader.GetString(2),reader.GetInt32(3),reader.GetInt32(4),
+            reader.GetInt64(5),(uint)reader.GetInt64(6),reader.GetInt64(7),gameplay,Experience(gameplay),reader.GetInt64(9));
+    }
+
+    private object? BuildProgress(long id)
+    {
+        var row=ReadCharacter(id);
+        if(row is null)return null;
+        int fatigue=0,limit=156,growType=0,sp=0,tp=0;
+        try
+        {
+            using var document=JsonDocument.Parse(row.Gameplay);
+            if(TryGet(document.RootElement,"Progression",out var progression))
+            {
+                fatigue=checked((int)Number(progression,"Fatigue"));
+                limit=Math.Max(1,checked((int)Number(progression,"FatigueLimit",156)));
+                growType=checked((int)Number(progression,"GrowType"));
+                sp=checked((int)Number(progression,"Sp"));
+                tp=checked((int)Number(progression,"Tp"));
+            }
+        }
+        catch(JsonException) { }
+        string jobName=row.Job>=0&&row.Job<JobNames.Length?JobNames[row.Job]:$"职业 {row.Job}";
+        int used=Math.Max(0,limit-fatigue);
+        string revision=row.Revision.ToString(CultureInfo.InvariantCulture);
+        return new
+        {
+            id=row.Id,level=row.Level,levelLimit=100,experience=row.Experience,gold=row.Gold,cera=row.Cera,job=row.Job,
+            growType,branches=new[] {new {id=growType,name=jobName}},
+            jobs=new[] {new {id=row.Job,name=jobName,maximumLevel=100}},
+            fatigue,fatigueLimit=limit,fatigueUsed=used,sp,remainingSp=sp,maximumRemainingSp=65535,minimumRemainingSp=0,
+            activeSkillPage=0,tp,remainingTp=tp,totalTp=tp,bonusTp=tp,maximumBonusTp=65535,minimumBonusTp=0,
+            customizationUnlocked=true,revision
+        };
+    }
+
+    private object? BuildInventory(long id)
+    {
+        var row=ReadCharacter(id);
+        if(row is null)return null;
+        string revision=row.Revision.ToString(CultureInfo.InvariantCulture);
+        var result=new List<object>
+        {
+            new {itemId=0L,name="金币",listType=0,slot=0L,count=row.Gold,category="金币",quality=0,durability=0,
+                instance="",revision,equipment=false,deletable=false}
+        };
+        using var connection=Open();
+        using(var command=connection.CreateCommand())
+        {
+            command.CommandText="""
+                SELECT instance_id,template_json,count,location,slot,attributes_json FROM local_item_assets
+                WHERE character_id=$id OR (account=$account AND character_id IS NULL)
+                ORDER BY location,slot,rowid
+                """;
+            command.Parameters.AddWithValue("$id",id);
+            command.Parameters.AddWithValue("$account",row.Account);
+            using var reader=command.ExecuteReader();
+            while(reader.Read())
+            {
+                string template=reader.GetString(1);
+                int kind=1;
+                long templateId=0;
+                try
+                {
+                    using var document=JsonDocument.Parse(template);
+                    templateId=Number(document.RootElement,"TemplateId");
+                    kind=checked((int)Number(document.RootElement,"Kind",1));
+                }
+                catch(JsonException) { continue; }
+                if(templateId<=0)continue;
+                int location=reader.GetInt32(3);
+                bool worn=location==3;
+                result.Add(new
+                {
+                    itemId=templateId,name="",listType=ListType(location),slot=reader.GetInt32(4),count=reader.GetInt64(2),
+                    category=Category(location,kind),quality=0,durability=Durability(reader.GetString(5)),instance=reader.GetString(0),
+                    revision,equipment=worn&&kind!=2,deletable=false
+                });
+            }
+        }
+        using(var command=connection.CreateCommand())
+        {
+            command.CommandText="""
+                SELECT instance_id,template_id,durability,location,slot FROM local_weapon_assets
+                WHERE character_id=$id OR (account=$account AND character_id IS NULL)
+                ORDER BY location,slot,rowid
+                """;
+            command.Parameters.AddWithValue("$id",id);
+            command.Parameters.AddWithValue("$account",row.Account);
+            using var reader=command.ExecuteReader();
+            while(reader.Read())
+            {
+                int location=reader.GetInt32(3);
+                bool worn=location==3;
+                result.Add(new
+                {
+                    itemId=reader.GetInt64(1),name="",listType=ListType(location),slot=reader.GetInt32(4),count=1L,
+                    category=worn?"穿戴":"装备",quality=0,durability=reader.GetInt32(2),instance=reader.GetString(0),
+                    revision,equipment=worn,deletable=false
+                });
+            }
+        }
+        using(var command=connection.CreateCommand())
+        {
+            command.CommandText="""
+                SELECT instance_id,template_json,count,slot FROM local_shared_material_assets WHERE account=$account ORDER BY slot
+                """;
+            command.Parameters.AddWithValue("$account",row.Account);
+            using var reader=command.ExecuteReader();
+            while(reader.Read())
+            {
+                long templateId=0;
+                try
+                {
+                    using var document=JsonDocument.Parse(reader.GetString(1));
+                    templateId=Number(document.RootElement,"TemplateId");
+                }
+                catch(JsonException) { continue; }
+                if(templateId<=0)continue;
+                result.Add(new
+                {
+                    itemId=templateId,name="",listType=2,slot=reader.GetInt32(3),count=reader.GetInt64(2),category="材料",quality=0,
+                    durability=0,instance=reader.GetString(0),revision,equipment=false,deletable=false
+                });
+            }
+        }
+        return result.ToArray();
+    }
+
+    private static int ListType(int location)=>location switch {0=>1,2=>2,3=>3,7=>1,12=>2,38=>1,44=>2,45=>2,_=>1};
+    private static string Category(int location,int kind)
+        =>location switch
+        {
+            3=>"穿戴",2 or 12=>"仓库",44 or 45=>"材料",7=>"宠物",38=>"装备",
+            _=>kind==2?"材料":"装备"
+        };
+    private static int Durability(string attributes)
+    {
+        try
+        {
+            using var document=JsonDocument.Parse(attributes);
+            return checked((int)Number(document.RootElement,"Durability"));
+        }
+        catch(JsonException) { return 0; }
+    }
+
+    private object[]? BuildMail(long id)
+    {
+        var row=ReadCharacter(id);
+        if(row is null)return null;
+        var result=new List<(long Id,object Row)>();
+        try
+        {
+            using var document=JsonDocument.Parse(row.Gameplay);
+            if(!TryGet(document.RootElement,"Mailbox",out var mailbox)||!TryGet(mailbox,"Mails",out var mails)
+                ||mails.ValueKind!=JsonValueKind.Array)return Array.Empty<object>();
+            foreach(var mail in mails.EnumerateArray())
+            {
+                long itemId=0,count=0;
+                bool attachmentsClaimed=true,hasAttachment=false;
+                if(TryGet(mail,"Attachments",out var attachments)&&attachments.ValueKind==JsonValueKind.Array)
+                {
+                    foreach(var attachment in attachments.EnumerateArray())
+                    {
+                        if(!hasAttachment)
+                        {
+                            if(TryGet(attachment,"Asset",out var asset))
+                            {
+                                if(TryGet(asset,"Template",out var template))itemId=Number(template,"TemplateId");
+                                count=Number(asset,"Count");
+                                hasAttachment=true;
+                            }
+                        }
+                        if(!TryGet(attachment,"Claimed",out var attachmentClaimed)||attachmentClaimed.ValueKind!=JsonValueKind.True)
+                            attachmentsClaimed=false;
+                    }
+                }
+                long gold=Number(mail,"Gold");
+                bool goldClaimed=TryGet(mail,"GoldClaimed",out var claimedGold)&&claimedGold.ValueKind==JsonValueKind.True;
+                bool claimed=(gold==0||goldClaimed)&&attachmentsClaimed;
+                result.Add((Number(mail,"MailId"),new
+                {
+                    id=Number(mail,"MailId"),createdAt=Number(mail,"Created"),claimed,cancelled=false,itemId,listType=1,count,
+                    itemName="",gold,sender=Text(mail,"Sender")??"",
+                    read=TryGet(mail,"Read",out var read)&&read.ValueKind==JsonValueKind.True,
+                    deleted=TryGet(mail,"Deleted",out var deleted)&&deleted.ValueKind==JsonValueKind.True,
+                    expired=false,expiresAt=(long?)null,growth=(object?)null
+                }));
+            }
+        }
+        catch(JsonException) { }
+        return result.OrderByDescending(value=>value.Id).Select(value=>value.Row).ToArray();
+    }
+
+    private object? BuildQuests(long id)
+    {
+        var row=ReadCharacter(id);
+        if(row is null)return null;
+        var result=new List<(int Id,object Row)>();
+        try
+        {
+            using var document=JsonDocument.Parse(row.Gameplay);
+            if(TryGet(document.RootElement,"Quests",out var state))
+            {
+                AddQuests(state,"Active","active",result);
+                AddQuests(state,"Cleared","completed",result);
+            }
+        }
+        catch(JsonException) { }
+        return new {revision=row.Revision.ToString(CultureInfo.InvariantCulture),
+            canEdit=operators.IsCharacterOnline(row.Account,(ushort)id),
+            quests=result.OrderBy(value=>value.Id).Select(value=>value.Row).ToArray()};
+    }
+    private void AddQuests(JsonElement state,string name,string status,List<(int Id,object Row)> result)
+    {
+        if(!TryGet(state,name,out var values)||values.ValueKind!=JsonValueKind.Object)return;
+        foreach(var property in values.EnumerateObject())
+        {
+            if(!ushort.TryParse(property.Name,NumberStyles.None,CultureInfo.InvariantCulture,out ushort questId))continue;
+            var definition=quests.Get(questId);
+            ushort[] required=definition is null?[]:definition.Required.SelectMany(row=>row).Distinct().ToArray();
+            result.Add((questId,new
+            {
+                questId,name="",level=definition?.MinimumLevel??0,grade=definition?.Grade??"normal",status,
+                account=false,accountRecorded=false,trigger="",description="",prerequisites=required
+            }));
+        }
+    }
+
+    private object Capabilities()=>new
+    {
+        items=CapabilityRows.Select(row=>new {key=row.Key,implemented=row.Implemented,note=row.Implemented?"":"S9A1 网页 GM 当前只实现了查看与邮件/钱包发放。"}),
+        maximumLevel=100,maximumGold=2147483647,maximumCera=2147483647,maximumMailItems=1000
+    };
+
+    private async Task<IResult> SearchEquipment(HttpContext context,CancellationToken token)
+    {
+        try
+        {
+            var catalog=await CatalogAsync();
+            string? query=context.Request.Query["q"].FirstOrDefault()?.Trim();
+            string? type=context.Request.Query["type"].FirstOrDefault()?.Trim();
+            int offset=ParseInt(context.Request.Query["offset"],0);
+            int limit=Math.Clamp(ParseInt(context.Request.Query["limit"],35),1,200);
+            int minimumLevel=ParseInt(context.Request.Query["minLevel"],0);
+            int maximumLevel=ParseInt(context.Request.Query["maxLevel"],150);
+            int rarity=ParseInt(context.Request.Query["rarity"],-1);
+            int job=ParseInt(context.Request.Query["job"],-1);
+            string? label=TypeLabel(type);
+            IEnumerable<GmCatalogItem> filtered=catalog.Where(item=>item.Kind=="equipment");
+            if(!string.IsNullOrEmpty(query))
+                filtered=filtered.Where(item=>item.Name.Contains(query,StringComparison.OrdinalIgnoreCase)
+                    ||item.Id.ToString(CultureInfo.InvariantCulture).Contains(query,StringComparison.OrdinalIgnoreCase)
+                    ||item.Path.Contains(query,StringComparison.OrdinalIgnoreCase));
+            if(label is not null)
+                filtered=filtered.Where(item=>EquipmentType(item.Path)==label);
+            if(minimumLevel>0)filtered=filtered.Where(item=>item.Level>=minimumLevel);
+            if(maximumLevel>0)filtered=filtered.Where(item=>item.Level<=maximumLevel);
+            if(rarity>=0)filtered=filtered.Where(item=>item.Rarity==rarity);
+            if(job>=0&&job<JobLabels.Length)filtered=filtered.Where(item=>(JobMask(item.Jobs)&(1<<job))!=0);
+            var rows=filtered.ToArray();
+            object[] page=rows.Skip(offset).Take(limit).Select(item=>new
+            {
+                id=item.Id,name=DisplayName(item),level=item.Level,rarity=item.Rarity,type=EquipmentType(item.Path),jobs=item.Jobs,
+                durability="—",server=false
+            }).ToArray();
+            return JsonResult(new {total=rows.Length,items=page});
+        }
+        catch(Exception error) when(error is IOException or InvalidDataException or JsonException)
+        {
+            log.LogWarning(error,"GmWebEquipmentSearchFailed");
+            return Error("物品目录暂不可用："+error.Message,503);
+        }
+    }
+
+    private async Task<IResult> SearchStackables(HttpContext context,CancellationToken token)
+    {
+        try
+        {
+            var catalog=await CatalogAsync();
+            string? query=context.Request.Query["q"].FirstOrDefault()?.Trim();
+            string? type=context.Request.Query["type"].FirstOrDefault()?.Trim();
+            int offset=ParseInt(context.Request.Query["offset"],0);
+            IEnumerable<GmCatalogItem> filtered=catalog.Where(item=>item.Kind=="stackable");
+            if(!string.IsNullOrEmpty(query))
+                filtered=filtered.Where(item=>item.Name.Contains(query,StringComparison.OrdinalIgnoreCase)
+                    ||item.Id.ToString(CultureInfo.InvariantCulture).Contains(query,StringComparison.OrdinalIgnoreCase)
+                    ||item.Path.Contains(query,StringComparison.OrdinalIgnoreCase));
+            if(!string.IsNullOrEmpty(type))
+                filtered=filtered.Where(item=>string.Equals(item.Group,type,StringComparison.OrdinalIgnoreCase));
+            var rows=filtered.ToArray();
+            object[] page=rows.Skip(offset).Take(30).Select(item=>new
+            {
+                id=item.Id,name=DisplayName(item),type=item.Group,level=item.Level,rarity=item.Rarity
+            }).ToArray();
+            return JsonResult(new {total=rows.Length,items=page});
+        }
+        catch(Exception error) when(error is IOException or InvalidDataException or JsonException)
+        {
+            log.LogWarning(error,"GmWebStackableSearchFailed");
+            return Error("物品目录暂不可用："+error.Message,503);
+        }
+    }
+
+    private async Task<IResult> SearchStackableTypes()
+    {
+        try
+        {
+            var catalog=await CatalogAsync();
+            var types=catalog.Where(item=>item.Kind=="stackable").GroupBy(item=>item.Group,StringComparer.Ordinal)
+                .Select(group=>new {type=group.Key,label=group.Key,count=group.Count()}).ToArray();
+            return JsonResult(types);
+        }
+        catch(Exception error) when(error is IOException or InvalidDataException or JsonException)
+        {
+            log.LogWarning(error,"GmWebStackableTypesFailed");
+            return Error("物品目录暂不可用："+error.Message,503);
+        }
+    }
+
+    private async Task<IResult> SearchServerItems(HttpContext context,CancellationToken token)
+    {
+        try
+        {
+            var catalog=await CatalogAsync();
+            string? query=context.Request.Query["q"].FirstOrDefault()?.Trim();
+            int limit=Math.Clamp(ParseInt(context.Request.Query["limit"],60),1,200);
+            IEnumerable<GmCatalogItem> filtered=catalog;
+            if(!string.IsNullOrEmpty(query))
+                filtered=filtered.Where(item=>item.Name.Contains(query,StringComparison.OrdinalIgnoreCase)
+                    ||item.Id.ToString(CultureInfo.InvariantCulture).Contains(query,StringComparison.OrdinalIgnoreCase)
+                    ||item.Path.Contains(query,StringComparison.OrdinalIgnoreCase));
+            return JsonResult(filtered.Take(limit).Select(item=>new
+            {
+                id=item.Id,name=DisplayName(item),kind=item.Kind,
+                type=item.Kind=="equipment"?EquipmentType(item.Path):item.Group,
+                minimumLevel=item.Level,rarity=item.Rarity,jobs=item.Jobs
+            }).ToArray());
+        }
+        catch(Exception error) when(error is IOException or InvalidDataException or JsonException)
+        {
+            log.LogWarning(error,"GmWebServerItemSearchFailed");
+            return Error("物品目录暂不可用："+error.Message,503);
+        }
+    }
+
+    private async Task<IResult> BrowseServerItems(HttpContext context,CancellationToken token)
+    {
+        try
+        {
+            var catalog=await CatalogAsync();
+            string? kind=context.Request.Query["kind"].FirstOrDefault()?.Trim();
+            string? type=Unwrap(context.Request.Query["type"].FirstOrDefault());
+            string? query=context.Request.Query["q"].FirstOrDefault()?.Trim();
+            int offset=ParseInt(context.Request.Query["offset"],0);
+            int limit=Math.Clamp(ParseInt(context.Request.Query["limit"],35),1,200);
+            int minimumLevel=ParseInt(context.Request.Query["minLevel"],0);
+            int maximumLevel=ParseInt(context.Request.Query["maxLevel"],150);
+            int rarity=ParseInt(context.Request.Query["rarity"],-1);
+            int job=JobIndex(Unwrap(context.Request.Query["job"].FirstOrDefault()));
+            IEnumerable<GmCatalogItem> filtered=catalog;
+            if(!string.IsNullOrEmpty(kind))filtered=filtered.Where(item=>item.Kind==kind);
+            if(!string.IsNullOrEmpty(type))
+                filtered=filtered.Where(item=>string.Equals(
+                    item.Kind=="equipment"?EquipmentType(item.Path):item.Group,type,StringComparison.OrdinalIgnoreCase));
+            if(!string.IsNullOrEmpty(query))
+                filtered=filtered.Where(item=>item.Name.Contains(query,StringComparison.OrdinalIgnoreCase)
+                    ||item.Id.ToString(CultureInfo.InvariantCulture).Contains(query,StringComparison.OrdinalIgnoreCase)
+                    ||item.Path.Contains(query,StringComparison.OrdinalIgnoreCase));
+            if(minimumLevel>0)filtered=filtered.Where(item=>item.Level>=minimumLevel);
+            if(maximumLevel>0)filtered=filtered.Where(item=>item.Level<=maximumLevel);
+            if(rarity>=0)filtered=filtered.Where(item=>item.Rarity==rarity);
+            if(job>=0)filtered=filtered.Where(item=>(JobMask(item.Jobs)&(1<<job))!=0);
+            var rows=filtered.ToArray();
+            object[] page=rows.Skip(offset).Take(limit).Select(item=>new
+            {
+                id=item.Id,name=DisplayName(item),level=item.Level,rarity=item.Rarity,
+                type=item.Kind=="equipment"?EquipmentType(item.Path):item.Group,jobs=item.Jobs
+            }).ToArray();
+            return JsonResult(new {total=rows.Length,rows=page});
+        }
+        catch(Exception error) when(error is IOException or InvalidDataException or JsonException)
+        {
+            log.LogWarning(error,"GmWebServerItemBrowseFailed");
+            return Error("物品目录暂不可用："+error.Message,503);
+        }
+    }
+
+    private async Task<IResult> ServerItemCategories()
+    {
+        try
+        {
+            var catalog=await CatalogAsync();
+            var rows=catalog.Select(item=>new
+            {
+                kind=item.Kind,type=item.Kind=="equipment"?EquipmentType(item.Path):item.Group
+            }).GroupBy(item=>(item.kind,item.type))
+                .Select(group=>new {kind=group.Key.kind,type=group.Key.type,label=group.Key.type,count=group.Count()})
+                .OrderBy(item=>item.kind,StringComparer.Ordinal).ThenBy(item=>item.type,StringComparer.Ordinal).ToArray();
+            return JsonResult(rows);
+        }
+        catch(Exception error) when(error is IOException or InvalidDataException or JsonException)
+        {
+            log.LogWarning(error,"GmWebServerItemCategoriesFailed");
+            return Error("物品目录暂不可用："+error.Message,503);
+        }
+    }
+
+    private async Task<IResult> ItemLabelsAsync()
+    {
+        try
+        {
+            var catalog=await CatalogAsync();
+            int[] present=catalog.Select(item=>item.Rarity).Distinct().Order().ToArray();
+            var rarities=new Dictionary<string,string>(StringComparer.Ordinal);
+            for(int rarity=0;rarity<RarityNames.Length;rarity++)rarities[rarity.ToString(CultureInfo.InvariantCulture)]=RarityNames[rarity];
+            foreach(int rarity in present)
+                if(!rarities.ContainsKey(rarity.ToString(CultureInfo.InvariantCulture)))
+                    rarities[rarity.ToString(CultureInfo.InvariantCulture)]=$"品质 {rarity}";
+            return JsonResult(new {rarities,presentRarities=present});
+        }
+        catch(Exception error) when(error is IOException or InvalidDataException or JsonException)
+        {
+            log.LogWarning(error,"GmWebItemLabelsFailed");
+            return Error("物品目录暂不可用："+error.Message,503);
+        }
+    }
+
+    private async Task<IResult> ItemDetail(long id)
+    {
+        try
+        {
+            var catalog=await CatalogAsync();
+            var item=catalog.FirstOrDefault(value=>value.Id==id);
+            var template=PrepareTemplate(checked((uint)id));
+            string kind=item?.Kind??(template switch
+            {
+                {Kind:LocalItemKind.Weapon or LocalItemKind.Equipment}=>"equipment",
+                {Kind:LocalItemKind.Stackable}=>"stackable",_=>"unknown"
+            });
+            uint maximum=template switch
+            {
+                {Kind:LocalItemKind.Stackable}=>Math.Min(template.StackLimit,1_000_000u),
+                _=>1
+            };
+            bool grantable=template is not null;
+            bool equipment=template is not null&&template.Kind is (LocalItemKind.Weapon or LocalItemKind.Equipment);
+            bool upgradesAllowed=equipment&&template is not null&&!template.PvfGiftItem&&!template.CashPackage&&!template.CashPackageReward;
+            bool weapon=template?.Kind==LocalItemKind.Weapon;
+            return JsonResult(new
+            {
+                id,name=item is null?$"物品 #{id}":DisplayName(item),kind,
+                type=item is null?"":item.Kind=="equipment"?EquipmentType(item.Path):item.Group,
+                level=template?.MinimumLevel??0,rarity=0,grantable,
+                refusal=grantable?null:"该物品暂不支持网页 GM 邮件发放。",grant="mail",maximumCount=maximum,
+                reinforceMaximum=upgradesAllowed?31:0,forgeMaximum=upgradesAllowed&&weapon?8:0,remodel=false,
+                amplifyRefusal="网页 GM 不支持自定义增幅。",
+                reinforceRefusal=upgradesAllowed?null:"当前物品不支持网页自定义强化。",
+                forgeRefusal=upgradesAllowed&&weapon?null:"仅武器支持网页自定义锻造。"
+            });
+        }
+        catch(Exception error) when(error is IOException or InvalidDataException or JsonException or OverflowException)
+        {
+            log.LogWarning(error,"GmWebItemDetailFailed {Id}",id);
+            return Error("物品信息暂不可用："+error.Message,503);
+        }
+    }
+
+    private async Task<IResult> ItemResource(long id)
+    {
+        try
+        {
+            var catalog=await CatalogAsync();
+            var item=catalog.FirstOrDefault(value=>value.Id==id);
+            if(item is null)return JsonResult(new {kind="unknown",detail=(object?)null});
+            string type=item.Kind=="equipment"?EquipmentType(item.Path):item.Group;
+            return JsonResult(new
+            {
+                kind=item.Kind,
+                detail=new {item=new {id,item.Name,rarity=0},equipment_type=type,minimum_level=0,description=""}
+            });
+        }
+        catch(Exception error) when(error is IOException or InvalidDataException or JsonException)
+        {
+            log.LogWarning(error,"GmWebItemResourceFailed {Id}",id);
+            return Error("物品资源暂不可用："+error.Message,503);
+        }
+    }
+
+    private async Task<IResult> GrantMail(long id,HttpContext context,CancellationToken token)
+    {
+        var body=await ReadJsonAsync(context,token);
+        if(body is null)return Error("请求正文无效。");
+        long itemId=Number(body.Value,"itemId");
+        long count=Number(body.Value,"count",1);
+        if(itemId<=0||itemId>uint.MaxValue||count<=0||count>1_000_000)return Error("物品编号或数量无效。");
+        long reinforcement=0,forging=0;
+        if(TryGet(body.Value,"equipment",out var equipment)&&equipment.ValueKind==JsonValueKind.Object)
+        {
+            reinforcement=Number(equipment,"upgradeLevel");
+            forging=Number(equipment,"forgingLevel");
+            if(Number(equipment,"amplifyType")!=0)return Error("当前网页 GM 不支持自定义增幅。");
+            if(reinforcement is <0 or >31||forging is <0 or >8)return Error("强化或锻造等级超出范围。");
+        }
+        var row=ReadCharacter(id);
+        if(row is null)return Error("角色不存在，请刷新角色列表。",404);
+        Guid operation=Guid.TryParse(Text(body.Value,"requestId"),out var parsed)?parsed:Guid.NewGuid();
+        try
+        {
+            var reply=await operators.GrantMailAsync(new LocalGmMailGrantCommand(row.Account,(ushort)id,(uint)itemId,(uint)count,
+                operation,"网页 GM 发放",(byte)reinforcement,(byte)forging),token);
+            if(reply.Status is "Granted" or "Replay")
+                return JsonResult(new {message="邮件已发放，请在游戏邮箱中领取。",mailId=reply.MailGrant?.MailId});
+            if(reply.Status=="Queued")
+                return JsonResult(new {message=reply.Reason??"离线投递已保存，目标角色进入城镇后自动送达邮箱。"});
+            return Error(reply.Reason??"邮件发放失败。",reply.Status=="Forbidden"?403:409);
+        }
+        catch(Exception error) when(error is InvalidDataException or IOException or OverflowException or InvalidOperationException)
+        {
+            log.LogWarning(error,"GmWebMailGrantFailed {Character} {Item} {Count}",id,itemId,count);
+            return Error("邮件发放失败："+error.Message,503);
+        }
+    }
+
+    private async Task<IResult> AdjustWallet(long id,string kind,HttpContext context,CancellationToken token)
+    {
+        var body=await ReadJsonAsync(context,token);
+        if(body is null)return Error("请求正文无效。");
+        if(!TryGet(body.Value,"value",out var value)||value.ValueKind!=JsonValueKind.Number||!value.TryGetInt64(out long desired)
+            ||desired<0||desired>int.MaxValue)return Error("目标数值无效。");
+        var row=ReadCharacter(id);
+        if(row is null)return Error("角色不存在，请刷新角色列表。",404);
+        long current=kind=="gold"?row.Gold:row.Cera;
+        long delta=desired-current;
+        if(delta==0)return JsonResult(new {message="数值未变化。"});
+        Guid request=Guid.TryParse(Text(body.Value,"requestId"),out var parsed)?parsed:Guid.NewGuid();
+        Guid operation=WalletOperation(request,(ushort)id);
+        try
+        {
+            string reason=kind=="gold"?"网页 GM 调整金币":"网页 GM 调整点券";
+            var reply=delta>0
+                ?await operators.GrantWalletAsync(new LocalGmWalletGrantCommand(row.Account,(ushort)id,
+                    kind=="cera"?delta:0,kind=="gold"?delta:0,operation,reason),token)
+                :await operators.DecreaseWalletAsync(new LocalGmWalletDecreaseCommand(row.Account,(ushort)id,
+                    kind=="cera"?-delta:0,kind=="gold"?-delta:0,operation,reason),token);
+            if(reply.Status is "Granted" or "Replay")
+                return JsonResult(new {message=kind=="gold"?$"金币已调整为 {reply.CurrentGold}。":$"点券已调整为 {reply.CurrentCera}。"});
+            return Error(reply.Reason??"金币/点券调整失败。",reply.Status=="Forbidden"?403:409);
+        }
+        catch(Exception error) when(error is InvalidDataException or IOException or OverflowException or InvalidOperationException)
+        {
+            log.LogWarning(error,"GmWebWalletGrantFailed {Character} {Kind}",id,kind);
+            return Error("金币/点券调整失败："+error.Message,503);
+        }
+    }
+
+    private async Task<IResult> AdjustProgression(long id,string kind,HttpContext context,CancellationToken token)
+    {
+        var body=await ReadJsonAsync(context,token);
+        if(body is null)return Error("请求正文无效。");
+        if(!TryGet(body.Value,"value",out var value)||value.ValueKind!=JsonValueKind.Number||!value.TryGetInt64(out long desired)
+            ||desired<0)return Error("目标数值无效。");
+        var row=ReadCharacter(id);
+        if(row is null)return Error("角色不存在，请刷新角色列表。",404);
+        Guid request=Guid.TryParse(Text(body.Value,"requestId"),out var parsed)?parsed:Guid.NewGuid();
+        try
+        {
+            if(kind=="level")
+            {
+                if(desired is <1 or >LocalProgressionRules.MaximumLevel)return Error("目标等级超出当前版本范围。");
+                var reply=await operators.GrantLevelAsync(row.Account,(ushort)id,(byte)desired,
+                    ProgressionOperation(request,"level"),"网页 GM 调整等级",token);
+                if(reply.Status is "Granted" or "Replay" or "Unchanged")
+                    return JsonResult(new {message=$"角色等级已调整为 {reply.Level}。"});
+                return Error(reply.Reason??"等级调整失败。",reply.Status=="Forbidden"?403:409);
+            }
+            ulong target=checked((ulong)desired);
+            var experienceReply=await operators.GrantExperienceAsync(row.Account,(ushort)id,target,
+                ProgressionOperation(request,"exp"),"网页 GM 调整经验",token);
+            if(experienceReply.Status is "Granted" or "Replay" or "Unchanged")
+                return JsonResult(new {message=$"角色经验已调整为 {experienceReply.Experience}（Lv.{experienceReply.Level}）。"});
+            return Error(experienceReply.Reason??"经验调整失败。",experienceReply.Status=="Forbidden"?403:409);
+        }
+        catch(Exception error) when(error is InvalidDataException or IOException or OverflowException or InvalidOperationException)
+        {
+            log.LogWarning(error,"GmWebProgressionFailed {Character} {Kind}",id,kind);
+            return Error("等级/经验调整失败："+error.Message,503);
+        }
+    }
+
+    private static Guid ProgressionOperation(Guid requestId,string kind)
+    {
+        Span<byte> input=stackalloc byte[20];
+        requestId.TryWriteBytes(input);
+        BinaryPrimitives.WriteUInt32LittleEndian(input[16..],kind switch {"level"=>0u,"exp"=>1u,"tp"=>3u,"fatigue"=>4u,_=>2u});
+        Span<byte> hash=stackalloc byte[32];
+        SHA256.HashData(input,hash);
+        Span<byte> result=stackalloc byte[16];
+        hash[..16].CopyTo(result);
+        return new Guid(result);
+    }
+
+    private async Task<IResult> AdjustSp(long id,HttpContext context,CancellationToken token)
+    {
+        var body=await ReadJsonAsync(context,token);
+        if(body is null)return Error("请求正文无效。");
+        if(!TryGet(body.Value,"value",out var value)||value.ValueKind!=JsonValueKind.Number||!value.TryGetInt32(out int desired)
+            ||desired is <0 or >ushort.MaxValue)return Error("目标 SP 无效。");
+        var row=ReadCharacter(id);
+        if(row is null)return Error("角色不存在，请刷新角色列表。",404);
+        Guid request=Guid.TryParse(Text(body.Value,"requestId"),out var parsed)?parsed:Guid.NewGuid();
+        try
+        {
+            var reply=await operators.GrantSpAsync(row.Account,(ushort)id,(ushort)desired,
+                ProgressionOperation(request,"sp"),"网页 GM 调整 SP",token);
+            if(reply.Status is "Granted" or "Replay" or "Unchanged")
+                return JsonResult(new {message=$"可用 SP 已调整为 {reply.Sp}。"});
+            return Error(reply.Reason??"SP 调整失败。",reply.Status=="Forbidden"?403:409);
+        }
+        catch(Exception error) when(error is InvalidDataException or IOException or OverflowException or InvalidOperationException)
+        {
+            log.LogWarning(error,"GmWebSpAdjustFailed {Character}",id);
+            return Error("SP 调整失败："+error.Message,503);
+        }
+    }
+
+    private async Task<IResult> AdjustTp(long id,HttpContext context,CancellationToken token)
+    {
+        var body=await ReadJsonAsync(context,token);
+        if(body is null)return Error("请求正文无效。");
+        if(!TryGet(body.Value,"value",out var value)||value.ValueKind!=JsonValueKind.Number||!value.TryGetInt32(out int desired)
+            ||desired is <0 or >ushort.MaxValue)return Error("目标 TP 无效。");
+        var row=ReadCharacter(id);
+        if(row is null)return Error("角色不存在，请刷新角色列表。",404);
+        Guid request=Guid.TryParse(Text(body.Value,"requestId"),out var parsed)?parsed:Guid.NewGuid();
+        try
+        {
+            var reply=await operators.GrantTpAsync(row.Account,(ushort)id,(ushort)desired,
+                ProgressionOperation(request,"tp"),"网页 GM 调整 TP",token);
+            if(reply.Status is "Granted" or "Replay" or "Unchanged")
+                return JsonResult(new {message=$"可用 TP 已调整为 {reply.Tp}。"});
+            return Error(reply.Reason??"TP 调整失败。",reply.Status=="Forbidden"?403:409);
+        }
+        catch(Exception error) when(error is InvalidDataException or IOException or OverflowException or InvalidOperationException)
+        {
+            log.LogWarning(error,"GmWebTpAdjustFailed {Character}",id);
+            return Error("TP 调整失败："+error.Message,503);
+        }
+    }
+
+    private async Task<IResult> ResetFatigue(long id,HttpContext context,CancellationToken token)
+    {
+        var body=await ReadJsonAsync(context,token);
+        if(body is null)return Error("请求正文无效。");
+        var row=ReadCharacter(id);
+        if(row is null)return Error("角色不存在，请刷新角色列表。",404);
+        Guid request=Guid.TryParse(Text(body.Value,"requestId"),out var parsed)?parsed:Guid.NewGuid();
+        try
+        {
+            var reply=await operators.ResetFatigueAsync(row.Account,(ushort)id,ProgressionOperation(request,"fatigue"),
+                "网页 GM 重置疲劳",token);
+            if(reply.Status is "Granted" or "Replay" or "Unchanged")
+                return JsonResult(new {message=$"今日疲劳已重置为 {reply.CurrentFatigue}。"});
+            return Error(reply.Reason??"疲劳重置失败。",reply.Status=="Forbidden"?403:409);
+        }
+        catch(Exception error) when(error is InvalidDataException or IOException or OverflowException or InvalidOperationException)
+        {
+            log.LogWarning(error,"GmWebFatigueResetFailed {Character}",id);
+            return Error("疲劳重置失败："+error.Message,503);
+        }
+    }
+
+    private async Task<IResult> ResetSkills(long id,HttpContext context,CancellationToken token)
+    {
+        var body=await ReadJsonAsync(context,token);
+        if(body is null)return Error("请求正文无效。");
+        var row=ReadCharacter(id);
+        if(row is null)return Error("角色不存在，请刷新角色列表。",404);
+        try
+        {
+            var reply=await operators.ResetSkillsAsync(row.Account,(ushort)id,token);
+            if(reply.Status=="SkillsReset")
+                return JsonResult(new {message="当前启用技能页已重置，返还对应 SP/TP；另一技能页保留。"});
+            return Error(reply.Reason??"技能重置失败。",reply.Status=="Forbidden"?403:409);
+        }
+        catch(Exception error) when(error is InvalidDataException or IOException or OverflowException or InvalidOperationException)
+        {
+            log.LogWarning(error,"GmWebSkillResetFailed {Character}",id);
+            return Error("技能重置失败："+error.Message,503);
+        }
+    }
+
+    private async Task<IResult> EditQuests(long id,HttpContext context,CancellationToken token)
+    {
+        var body=await ReadJsonAsync(context,token);
+        if(body is null)return Error("请求正文无效。");
+        string? action=Text(body.Value,"action");
+        bool giveUp=action=="give-up";
+        bool completeChain=action=="complete-chain";
+        bool uncomplete=action=="uncomplete";
+        bool uncompleteChain=action=="uncomplete-chain";
+        string? prefix=action switch {"accept"=>"//quest","complete" or "complete-chain"=>"//questclear2",_=>null};
+        if(prefix is null&&!giveUp&&!uncomplete&&!uncompleteChain)
+            return Error("当前 GM 网页支持接受任务、放弃任务、无奖励完成、取消完成及连锁操作，其它任务操作未实现。",501,true);
+        if(!TryGet(body.Value,"questIds",out var ids)||ids.ValueKind!=JsonValueKind.Array)
+            return Error("请选择任务。");
+        var questIds=new List<ushort>();
+        foreach(var element in ids.EnumerateArray())
+        {
+            if(element.ValueKind!=JsonValueKind.Number||!element.TryGetInt32(out int value)||value is <=0 or >29999)
+                return Error("任务编号无效。");
+            questIds.Add((ushort)value);
+        }
+        if(questIds.Count==0)return Error("请选择任务。");
+        var row=ReadCharacter(id);
+        if(row is null)return Error("角色不存在，请刷新角色列表。",404);
+        Guid request=Guid.TryParse(Text(body.Value,"requestId"),out var parsed)?parsed:Guid.NewGuid();
+        ushort[] targets=completeChain?PrerequisiteClosure(quests,questIds)
+            :uncompleteChain?DependentClosure(quests,questIds):questIds.Distinct().ToArray();
+        int success=0;
+        string? firstError=null;
+        foreach(ushort questId in targets)
+        {
+            if(giveUp)
+            {
+                var reply=await operators.AbandonQuestAsync(row.Account,(ushort)id,questId,token);
+                if(reply.Status=="QuestAbandoned")success++;
+                else firstError??=reply.Reason??reply.Status;
+            }
+            else if(uncomplete||uncompleteChain)
+            {
+                var reply=await operators.UncompleteQuestAsync(row.Account,(ushort)id,questId,QuestOperation(request,questId),token);
+                if(reply.Status=="QuestUncompleted")success++;
+                else firstError??=reply.Reason??reply.Status;
+            }
+            else
+            {
+                var reply=await operators.RunGmCommandAsync(row.Account,(ushort)id,$"{prefix} {questId}",
+                    QuestOperation(request,questId),token);
+                if(reply.Status is "QuestAccepted" or "QuestCleared" or "Replay" or "Unchanged")success++;
+                else firstError??=reply.Reason??reply.Status;
+            }
+        }
+        if(success==0)return Error(firstError??"任务修改失败。",409);
+        string message=$"已处理 {success}/{targets.Length} 个任务。";
+        if(success<targets.Length)message+="部分任务未处理："+(firstError??"");
+        return JsonResult(new {message,replay=false,detail=new { }});
+    }
+
+    internal static ushort[] PrerequisiteClosure(ILocalQuestCatalog catalog,IEnumerable<ushort> roots)
+    {
+        var seen=new HashSet<ushort>();
+        var stack=new Stack<ushort>(roots);
+        while(stack.Count>0)
+        {
+            ushort id=stack.Pop();
+            if(!seen.Add(id))continue;
+            var definition=catalog.Get(id);
+            if(definition is null)continue;
+            if(definition.Parent!=0)stack.Push(definition.Parent);
+            foreach(var group in definition.Required)
+                foreach(ushort required in group)
+                    if(required!=0)stack.Push(required);
+        }
+        return [..seen];
+    }
+
+    internal static ushort[] DependentClosure(ILocalQuestCatalog catalog,IEnumerable<ushort> roots)
+    {
+        var edges=new Dictionary<ushort,List<ushort>>();
+        void Edge(ushort from,ushort to)
+        {
+            if(from==0||to==0)return;
+            if(!edges.TryGetValue(from,out var list))edges[from]=list=[];
+            list.Add(to);
+        }
+        foreach(var definition in catalog.All)
+        {
+            foreach(var group in definition.Required)
+                foreach(ushort required in group)Edge(required,definition.Id);
+            foreach(ushort child in definition.Children)Edge(definition.Id,child);
+        }
+        var seen=new HashSet<ushort>();
+        var queue=new Queue<ushort>(roots);
+        while(queue.Count>0)
+        {
+            ushort id=queue.Dequeue();
+            if(!seen.Add(id))continue;
+            if(edges.TryGetValue(id,out var dependents))
+                foreach(ushort dependent in dependents)queue.Enqueue(dependent);
+        }
+        return [..seen];
+    }
+
+    private static Guid QuestOperation(Guid requestId,ushort questId)
+    {
+        Span<byte> input=stackalloc byte[18];
+        requestId.TryWriteBytes(input);
+        BinaryPrimitives.WriteUInt16LittleEndian(input[16..],questId);
+        Span<byte> hash=stackalloc byte[32];
+        SHA256.HashData(input,hash);
+        Span<byte> result=stackalloc byte[16];
+        hash[..16].CopyTo(result);
+        return new Guid(result);
+    }
+
+    private static Guid WalletOperation(Guid requestId,ushort character)
+    {
+        Span<byte> input=stackalloc byte[16];
+        requestId.TryWriteBytes(input);
+        Span<byte> hash=stackalloc byte[32];
+        SHA256.HashData(input,hash);
+        Span<byte> result=stackalloc byte[16];
+        hash[..16].CopyTo(result);
+        BinaryPrimitives.WriteUInt16LittleEndian(result,character);
+        result[2]=0x57;
+        result[3]=0x31;
+        return new Guid(result);
+    }
+
+    private async Task<GmCatalogItem[]> CatalogAsync()
+    {
+        Task<GmCatalogItem[]>? task;
+        lock(catalogSync)task=catalogTask;
+        if(task is null)
+        {
+            task=LoadCatalogAsync();
+            lock(catalogSync)catalogTask=task;
+        }
+        try { return await task; }
+        catch
+        {
+            lock(catalogSync)if(ReferenceEquals(catalogTask,task))catalogTask=null;
+            throw;
+        }
+    }
+    private async Task<GmCatalogItem[]> LoadCatalogAsync()
+    {
+        var result=await GmItemCatalog.LoadAsync(pvfPath,profilePath,Path.Combine(root,"runtime","cache","gm-web-item-index.json"));
+        return result.Items;
+    }
+
+    private LocalItemTemplate? PrepareTemplate(uint id)
+    {
+        prepareGate.Wait();
+        try
+        {
+            items.PrepareGm(id);
+            return items.GetGm(id);
+        }
+        catch(Exception error) when(error is InvalidDataException or KeyNotFoundException or FileNotFoundException or OverflowException or IOException)
+        {
+            return null;
+        }
+        finally { prepareGate.Release(); }
+    }
+
+    private static int ParseInt(string? text,int fallback)=>int.TryParse(text,NumberStyles.Integer,CultureInfo.InvariantCulture,out int value)?value:fallback;
+    private static string DisplayName(GmCatalogItem item)=>string.IsNullOrWhiteSpace(item.Name)?$"物品 #{item.Id}":item.Name;
+
+    private static string? TypeLabel(string? code)=>string.IsNullOrWhiteSpace(code)?null:code;
+
+    private static string? Unwrap(string? value)
+    {
+        if(string.IsNullOrWhiteSpace(value))return null;
+        value=value.Trim();
+        if(value.Length>=2&&value[0]=='['&&value[^1]==']')value=value[1..^1];
+        return value.Trim();
+    }
+
+    private static int JobIndex(string? label)
+    {
+        label=Unwrap(label);
+        if(string.IsNullOrEmpty(label)||label.Equals("all",StringComparison.OrdinalIgnoreCase))return -1;
+        return Array.FindIndex(JobLabels,item=>item.Equals(label,StringComparison.OrdinalIgnoreCase));
+    }
+
+    internal static ushort JobMask(string? jobs)
+    {
+        if(string.IsNullOrWhiteSpace(jobs)||jobs.Trim().Equals("all",StringComparison.OrdinalIgnoreCase))return ushort.MaxValue;
+        ushort mask=0;
+        foreach(string part in jobs.Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries))
+        {
+            int index=JobIndex(part);
+            if(index>=0)mask|=(ushort)(1<<index);
+        }
+        return mask;
+    }
+
+    internal static string EquipmentType(string path)
+    {
+        string[] segments=path.Replace('\\','/').Split('/',StringSplitOptions.RemoveEmptyEntries);
+        string segment=segments.Length>3&&segments[0]=="equipment"&&segments[1]=="character"?segments[3]
+            :segments.Length>1?segments[1]:"";
+        if(segment is "avatar" or "at_avatar")
+        {
+            string sub=segments.Length>4?segments[4]:"";
+            return sub switch
+            {
+                "cap"=>"hat avatar","hair"=>"hair avatar","face"=>"face avatar","neck"=>"breast avatar",
+                "coat"=>"coat avatar","belt"=>"waist avatar","pants"=>"pants avatar","shoes"=>"shoes avatar",
+                "skin"=>"skin avatar","weapon"=>"weapon avatar","aura"=>"aurora avatar",_=>"avatar"
+            };
+        }
+        return segment switch
+        {
+            "weapon"=>"weapon","jacket"=>"coat","pants"=>"pants","shoes"=>"shoes","shoulder"=>"shoulder","belt"=>"waist",
+            "wrist"=>"wrist","ring"=>"ring","amulet"=>"amulet","support"=>"support","magicstone"=>"magic stone",
+            "earring"=>"earring","title"=>"title name","talisman"=>"talisman","creature"=>"creature",_=>"equipment"
+        };
+    }
+}
