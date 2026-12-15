@@ -6,9 +6,31 @@
 
 | 日期 | 主线变化 |
 | --- | --- |
+| 2026-12-16 | 控制台 v4 重构（原生 WinForms，左菜单右内容）；BUILD.bat 一键生成成品 dist；旧控制台、旧发布流程、Local-Run 启动链归档 |
 | 2026-12-15 | 控制台 v2.5.0 内置精简启动器；native-notify 内嵌，彻底移除成品 Kernel DLL 依赖；控制台 v2.3.0→v2.4.0→v2.5.0；合并上游并同步资源 |
 | 2026-12-14 | 100 原生客户端/协议/入口/资产对齐；原生 codec；DNF 控制台并入；初始装备、城镇/任务/仓库协议修正；资源清单更新 |
 
+## 2026-12-16
+
+### 控制台 v5.1 个性化
+
+- 背景学 Win10 个性化：默认纯色（#744DA9），设置页可选 Win10 色板 24 色、自定义颜色或改用图片（内置原创壁纸 / 本机自选图）；新增玻璃透明度滑块（30%~95%），改动立即生效并存入 `console.json`。浅色背景时页面标题自动换深色字。
+
+### 控制台 v5 外观与账号
+
+- 外观改为毛玻璃：整窗原创紫金壁纸（蒙白纱），菜单 / 卡片 / 状态栏 / 日志都是模糊壁纸 + 半透明白；主按钮玫红；新原创图标（紫色玻璃 + 金色宝石）。设置页可换成自己的壁纸（只存在本机）。
+- 日志改为右边缘小签 + 浮层抽屉，默认收起，鼠标离开、切页面、窗口失焦自动收起；小签显示未读数。
+- 首页新增“重启服务器”。
+- 账号页：左列全部账号与角色数，右列选中账号的角色（职业、等级、创建时间）；“设为默认”决定进游戏用哪个账号。非 local 默认账号时服务端以本机账号登录方式启动（7000 仅回环），控制台自动登录取令牌后进游戏。
+- BUILD.bat 编译后预热 PVF 缓存（约 2 分钟，只在缓存缺失或 PVF 更新时做），成品第一次启动服务端从约 112 秒降到约 25 秒。
+- 验证：dist 启动服务端 25 秒就绪；本机账号登录方式下 `/api/register`、`/api/login` 返回 32 位令牌；控制台界面截图检查首页、日志抽屉、账号页。真实客户端用非 local 账号进游戏未验证。
+### 控制台 v4 与一键成品
+
+- 新增根目录 `BUILD.bat` → `Tool/Build-Dist.ps1`：生成 `dist\DNF控制台.exe` + `Console\` + `Server\`（`bin\` 自包含服务端，网页 GM 在 `Server\GmWeb`）；版本号 `日期_当天第几次编译`；重新编译保留存档、`local.json`、`Script.pvf`。
+- 控制台重写为 .NET 10 原生 WinForms 单文件 exe（深色，左菜单：首页 / 账号 / 日志 / 工具占位 / 设置 / 公网占位）。只做本机模式；服务端路径按 exe 位置推出；客户端只需选文件夹，自动找 `DNF.exe`；进游戏、开 GM 时服务端未开会先询问；“停止服务器”与“停止游戏进程”分开；可勾选服务器就绪后自动进游戏。精简启动器和账号库代码沿用 v3。
+- `Server/config/local.example.json` 补上本机方案必需的 `Server:AliasAddresses/ChannelAddressWidth/NativeGameCodec` 与 `StrictContentPins=false`。
+- 归档到 `100banben/_archive/S9A1-console-20261215`：旧 `Console/`、根 `DNF控制台.bat`、`PUBLISH.bat` 及 `Build-Release`/`Publish-Original`/`Write-ReleaseArchive`/`Publish-QuickTest`/`Test-Release*`/`Tool/Release`、`Local-Run`/`Launcher-UI`/`Sync-Origin`/`Docs-Menu` 及其测试；`DiagnosticLifecycleTests` 去掉依赖 `Local-Run.ps1` 的 3 个用例。
+- 验证：服务端解决方案编译 0 警告 0 错误；BUILD.bat 生成 `20261216_1`；从 `dist` 空存档启动服务端约 2 分钟就绪（索引建好后约 25 秒），7001/10019 与网页 GM 可用，`--request-stop` 1 秒内退出；控制台界面启动/停止服务器按钮实测可用。真实客户端进游戏未在本轮验证。
 ## 2026-12-15
 
 > 维护重点：把启动器收进控制台，彻底去掉成品 Kernel DLL；补齐上游合并和 Gitee 资源同步。
