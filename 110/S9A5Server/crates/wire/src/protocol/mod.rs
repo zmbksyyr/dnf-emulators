@@ -1,3 +1,7 @@
+mod packet_types;
+
+pub use packet_types::{CmdPacketType, NotiPacketType, UdpPacketType};
+
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
@@ -67,10 +71,10 @@ pub(crate) fn read_var(data: &mut &[u8]) -> Result<u32> {
 
 pub mod character {
     pub use crate::{builders::characters::*, parsers::characters::*, templates::capacity};
-    pub const CREATE: u16 = 5;
-    pub const DELETE: u16 = 6;
-    pub const CHECK_NAME: u16 = 684;
-    pub const CONFIRM_NAME: u16 = 864;
+    pub const CREATE: u16 = super::CmdPacketType::CREATE_CHARACTER as u16;
+    pub const DELETE: u16 = super::CmdPacketType::DELETE_CHARACTER as u16;
+    pub const CHECK_NAME: u16 = super::CmdPacketType::CHECK_DOUBLE_CHARACTER_NAME as u16;
+    pub const CONFIRM_NAME: u16 = super::CmdPacketType::CHECK_PVP_PRIVATE_CHARACTER as u16;
 }
 
 pub mod town {
@@ -121,7 +125,7 @@ pub mod inventory {
         BagMove, GuardianGemMount, RepairRequest, position, warehouse_ticket_slot,
     };
     use game::inventory::{BAG_EQUIPMENT_PAGE, SHORTCUT_SLOTS};
-    pub const MOUNT_GUARDIAN_GEM: u16 = 823;
+    pub const MOUNT_GUARDIAN_GEM: u16 = super::CmdPacketType::USE_GEM as u16;
     pub(crate) const FIRST_SLOT: u16 = 9;
     pub(crate) const LAST_SLOT: u16 = FIRST_SLOT + BAG_EQUIPMENT_PAGE as u16 - 1;
     pub(crate) const FIRST_SHORTCUT: u16 = FIRST_SLOT - SHORTCUT_SLOTS as u16;
@@ -131,7 +135,7 @@ pub use crate::builders::equipment;
 
 pub mod consumables {
     pub use crate::parsers::inventory::consumables::*;
-    pub const USE: u16 = 44;
+    pub const USE: u16 = super::CmdPacketType::USE_STACKABLE as u16;
 }
 
 pub mod discard {
@@ -141,71 +145,71 @@ pub mod discard {
 pub mod sorting {
     pub use crate::builders::inventory::sorting::*;
     pub use crate::parsers::inventory::sorting::*;
-    pub const LOCK: u16 = 705;
-    pub const UNLOCK: u16 = 706;
+    pub const LOCK: u16 = super::CmdPacketType::REQUEST_ITEM_SORT_LOCK as u16;
+    pub const UNLOCK: u16 = super::CmdPacketType::REQUEST_ITEM_SORT_UNLOCK as u16;
 }
 
 pub mod trade_locks {
     pub use crate::builders::inventory::trade_locks::*;
     pub use crate::parsers::inventory::trade_locks::*;
-    pub const LOCK: u16 = 267;
-    pub const REQUEST_UNLOCK: u16 = 268;
-    pub const CANCEL_UNLOCK: u16 = 269;
+    pub const LOCK: u16 = super::CmdPacketType::REQUEST_ITEM_LOCK as u16;
+    pub const REQUEST_UNLOCK: u16 = super::CmdPacketType::REQUEST_ITEM_UNLOCK as u16;
+    pub const CANCEL_UNLOCK: u16 = super::CmdPacketType::REQUEST_ITEM_UNLOCK_CANCEL as u16;
 }
 
 pub mod dimensional {
     pub use crate::parsers::equipment::dimensional::*;
-    pub const INVEST: u16 = 205;
+    pub const INVEST: u16 = super::CmdPacketType::INVEST_ITEM_AMPLIFY_OPTION as u16;
 }
 
 pub mod enchant {
     pub use crate::parsers::equipment::enchant::*;
-    pub const APPLY_BEAD: u16 = 272;
+    pub const APPLY_BEAD: u16 = super::CmdPacketType::ENCHANT_BY_BEAD as u16;
 }
 
 pub mod forging {
     pub use crate::parsers::equipment::forging::*;
-    pub const FORGE: u16 = 430;
+    pub const FORGE: u16 = super::CmdPacketType::UPGRADE_ITEM_SEPARATE as u16;
 }
 
 pub mod fusion {
     pub use crate::builders::equipment::fusion::*;
     pub use crate::parsers::equipment::fusion::*;
-    pub const FUSE: u16 = 1739;
-    pub const SEPARATE: u16 = 1740;
+    pub const FUSE: u16 = super::CmdPacketType::EQUIPMENT_AMALGAMATION as u16;
+    pub const SEPARATE: u16 = super::CmdPacketType::EQUIPMENT_DIVISION as u16;
 }
 
 pub mod gear_growth {
     pub use crate::builders::equipment::gear_growth::*;
     pub use crate::parsers::equipment::gear_growth::*;
-    pub const GROW: u16 = 2173;
+    pub const GROW: u16 = super::CmdPacketType::GROW_NEW_RANDOM_OPTION_IMPROVE as u16;
 }
 
 pub mod gear_upgrade {
     pub use crate::parsers::equipment::gear_upgrade::*;
-    pub const UPGRADE: u16 = 2135;
+    pub const UPGRADE: u16 = super::CmdPacketType::REQUEST_EQUIPMENT_SEON_UPGRADE as u16;
 }
 
 pub mod inheritance {
     pub use crate::parsers::equipment::inheritance::*;
-    pub const INHERIT: u16 = 1722;
+    pub const INHERIT: u16 = super::CmdPacketType::EQUIPMENT_CARVING as u16;
 }
 
 pub mod reinforcement {
     pub use crate::parsers::equipment::reinforcement::*;
-    pub const USE_TICKET: u16 = 80;
+    pub const USE_TICKET: u16 = super::CmdPacketType::UPGRADE_ITEM as u16;
 }
 
 pub mod runes {
     pub use crate::parsers::equipment::runes::*;
-    pub const MOUNT: u16 = 1652;
-    pub const REMOVE: u16 = 1653;
+    pub const MOUNT: u16 = super::CmdPacketType::EQUIP_RUNE as u16;
+    pub const REMOVE: u16 = super::CmdPacketType::REMOVE_RUNE as u16;
 }
 
 pub mod sockets {
     pub use crate::parsers::equipment::sockets::*;
-    pub const INLAY: u16 = 907;
-    pub const OPEN: u16 = 908;
-    pub const AVATAR_INLAY: u16 = 201;
-    pub const AVATAR_OPEN: u16 = 206;
+    pub const INLAY: u16 = super::CmdPacketType::USE_EMBLEM_FOR_EQUIPMENT as u16;
+    pub const OPEN: u16 = super::CmdPacketType::ADD_EQUIPMENT_SOCKET as u16;
+    pub const AVATAR_INLAY: u16 = super::CmdPacketType::USE_EMBLEM as u16;
+    pub const AVATAR_OPEN: u16 = super::CmdPacketType::ADD_AVATAR_SOCKET as u16;
 }
