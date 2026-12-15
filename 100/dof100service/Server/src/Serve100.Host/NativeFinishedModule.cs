@@ -95,6 +95,13 @@ public static class NativeFinishedModule
         }
     }
 
+    // Captured 0/36 templates carry the capture character's fatigue (used 0, limit
+    // 156). The native client applies the pushed value locally, so login must send
+    // the current character's used/limit; a static full bar makes fatigue items
+    // fail the client's local check and no 1/507 request is ever sent.
+    public static byte[] PushBody(NativeFinishedTemplates.Push push,LocalAccountSnapshot? account)
+        =>push.Opcode==36&&account?.Selected is {} selected
+            ?LocalEntryPackets.Fatigue(LocalEntryModule.View(selected)):push.Body;
     private sealed class PushAfter(IFrameHandler inner) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -104,7 +111,7 @@ public static class NativeFinishedModule
             if(packet.Opcode==143&&InTown(context.Session)&&FirstBootstrap(context.Session))
             {
                 foreach(var push in NativeFinishedTemplates.AfterBootstrap)
-                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,push.Opcode,packet.Sequence,push.Body),token);
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,push.Opcode,packet.Sequence,PushBody(context,push)),token);
                 await context.RecordResultAsync("NativeFinishedPushes",$"before=1/143; count={NativeFinishedTemplates.AfterBootstrap.Length}");
                 return await inner.HandleAsync(packet,context,token);
             }
@@ -123,10 +130,16 @@ public static class NativeFinishedModule
             };
             if(pushes is null)return result;
             foreach(var push in pushes)
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,push.Opcode,packet.Sequence,push.Body),token);
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,push.Opcode,packet.Sequence,PushBody(context,push)),token);
             await context.RecordResultAsync("NativeFinishedPushes",$"after=1/{packet.Opcode}; count={pushes.Length}");
             return result;
         }
+        // The captured 0/36 templates carry the fatigue values of the capture
+        // character (used 0, limit 156). Login must project the current character's
+        // real fatigue; a static full bar makes the native client reject fatigue
+        // items locally and never send the 1/507 request.
+        private static byte[] PushBody(RouteContext context,NativeFinishedTemplates.Push push)
+            =>NativeFinishedModule.PushBody(push,context.Session.Snapshot.Get<LocalAccountSnapshot>());
         private static bool InTown(GameSession session)=>
             session.Snapshot.Get<LocalDungeonState>()?.Phase is null or LocalDungeonPhase.Idle;
         private static bool FirstBootstrap(GameSession session)
