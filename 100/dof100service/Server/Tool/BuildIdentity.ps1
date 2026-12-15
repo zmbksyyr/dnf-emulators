@@ -36,19 +36,85 @@ function Git-Lines([string[]]$Arguments) {
     $taskInfo.RedirectStandardOutput = $true
     $taskInfo.RedirectStandardError = $true
     $taskInfo.StandardOutputEncoding = $taskUtf8
-    $taskProcess = [Diagnostics.Process]::Start($taskInfo)
+    try { $taskProcess = [Diagnostics.Process]::Start($taskInfo) } catch { return @() }
     try {
         $taskText = $taskProcess.StandardOutput.ReadToEnd()
         [void]$taskProcess.StandardError.ReadToEnd()
         $taskProcess.WaitForExit()
         if ($taskProcess.ExitCode -ne 0 -or $taskText.Length -eq 0) { return @() }
         return @($taskText.TrimEnd("`r","`n") -split '\r?\n')
-    } finally { $taskProcess.Dispose() }
+    } catch { return @() } finally { $taskProcess.Dispose() }
 }
-function Source-State {
+function Fallback-Excluded([string]$Relative, [bool]$IsDirectory) {
+    $taskRel = $Relative.Replace('\','/')
+    $taskSegments = $taskRel.Split('/')
+    $taskDirs = if ($IsDirectory) { $taskSegments } elseif ($taskSegments.Length -gt 1) { $taskSegments[0..($taskSegments.Length-2)] } else { @() }
+    foreach ($taskSegment in @($taskDirs)) {
+        if ($taskSegment -in @('.git','artifacts','runtime','bin','obj','Work','dist','.vs','__pycache__','Handoff','LocalTools','client-start','client','node_modules') -or $taskSegment -like 'private-*') { return $true }
+    }
+    if ($IsDirectory) { return $false }
+    # Without Git, mirror the tracked/untracked source boundary this repository
+    # uses: Data keeps only the manifest and the three bundled runtime inputs,
+    # local config/PVF/databases/logs and build outputs stay out of the digest.
+    if ($taskRel -match '^Data/') {
+        return -not ($taskRel -in @('Data/README.md','Data/resource-manifest.json','Data/channel_info.etc','Data/Pvf/sk.dat','Data/Pvf/Client100Profile.json'))
+    }
+    if ($taskRel -match '(^|/)config/local\.json$' -or $taskRel -match '\.local\.json$') { return $true }
+    if ($taskRel -match '(^|/)(Client100Profile\.json|sk\.dat)$') { return $true }
+    if ($taskRel -match '\.(db|db-shm|db-wal|db3|db3-.*|sqlite|sqlite-.*|sqlite3|sqlite3-.*|log|pcap|pcapng|dmp|dump|etl|zip|7z|bundle|pem|key|exe|dll|pdb|npk|pvf|user)$') { return $true }
+    return $false
+}
+function Collect-FallbackFiles([string]$Directory, [string]$Relative) {
+    $taskResult = New-Object 'Collections.Generic.List[string]'
+    foreach ($taskEntry in [IO.Directory]::EnumerateFileSystemEntries((File-SystemPath $Directory), '*', [IO.SearchOption]::TopDirectoryOnly)) {
+        $taskName = [IO.Path]::GetFileName($taskEntry)
+        $taskRelative = if ($Relative.Length -eq 0) { $taskName } else { $Relative + '/' + $taskName }
+        $taskIsDirectory = [IO.Directory]::Exists($taskEntry)
+        if (Fallback-Excluded $taskRelative $taskIsDirectory) { continue }
+        if ($taskIsDirectory) {
+            foreach ($taskChild in (Collect-FallbackFiles $taskEntry $taskRelative)) { $taskResult.Add($taskChild) }
+        } else {
+            $taskResult.Add($taskRelative)
+        }
+    }
+    return $taskResult.ToArray()
+}
+function File-State {
+    # Git is optional for players. Outside a readable Git checkout there is no
+    # commit/tree or porcelain status to record, so the same content manifest the
+    # Git path hashes for tracked/untracked files is built by walking the
+    # framework directory, and the repo is marked dirty/unknown.
+    $taskPaths = @(Collect-FallbackFiles $taskRoot '')
+    [Array]::Sort($taskPaths, [StringComparer]::Ordinal)
+    $taskRecords = @()
+    $taskManifest = New-Object Text.StringBuilder
+    foreach ($taskRelative in $taskPaths) {
+        $taskRecord = File-Record $taskRelative (Join-Path $taskRoot $taskRelative)
+        $taskRecords += $taskRecord
+        [void]$taskManifest.Append($taskRelative).Append("`n").Append($taskRecord.Sha256).Append("`n")
+    }
+    $taskAlgorithm = [Security.Cryptography.SHA256]::Create()
+    try { $taskDigest = [BitConverter]::ToString($taskAlgorithm.ComputeHash($taskUtf8.GetBytes($taskManifest.ToString()))).Replace('-','') }
+    finally { $taskAlgorithm.Dispose() }
+    return [ordered]@{
+        SourceCommit=$null
+        SourceTree=$null
+        RepoRelativeFramework='.'
+        RepoDirty=$true
+        FrameworkDirty=$true
+        Dirty=$true
+        GitStatus=@()
+        FrameworkGitStatus=@()
+        SourceDigest=$taskDigest
+        SourceFileCount=$taskRecords.Count
+        SourceFiles=$taskRecords
+    }
+}
+function Source-State([switch]$FilesOnly) {
+    if ($FilesOnly) { return File-State }
     $taskGitRoot = @(Git-Lines @('rev-parse','--show-toplevel'))
     if ($taskGitRoot.Count -ne 1) {
-        throw 'Build identity requires the framework directory to belong to a Git repository.'
+        return File-State
     }
     $taskPrefix = @(Git-Lines @('rev-parse','--show-prefix'))
     $taskRepoRelativeFramework = $(if ($taskPrefix.Count -eq 1 -and $taskPrefix[0].Length -ne 0) { $taskPrefix[0].TrimEnd('/') } else { '.' })
@@ -213,7 +279,7 @@ try {
         if ($CaptureFresh) { Capture-Identity $SnapshotPath 'CapturedBeforeTestCompilation' }
         $taskJson = [IO.File]::ReadAllText((File-SystemPath $SnapshotPath))
         $taskIdentity = $taskJson | ConvertFrom-Json
-        $taskCurrent = Source-State
+        $taskCurrent = Source-State -FilesOnly:($taskIdentity.RepoRelativeFramework -eq '.')
         Assert-Frozen $taskIdentity $taskCurrent
         if ($taskIdentity.SdkVersion -ne $SdkVersion -or $taskIdentity.TargetFramework -ne $TargetFramework -or $taskIdentity.Configuration -ne $Configuration) {
             throw 'Captured SDK/framework/configuration does not match the test compiler.'
@@ -222,7 +288,7 @@ try {
         Write-Utf8 $Output $taskCode
     } elseif ($Mode -eq 'Verify') {
         $taskIdentity = [IO.File]::ReadAllText((File-SystemPath $SnapshotPath)) | ConvertFrom-Json
-        $taskCurrent = Source-State
+        $taskCurrent = Source-State -FilesOnly:($taskIdentity.RepoRelativeFramework -eq '.')
         Assert-Frozen $taskIdentity $taskCurrent
         $taskReceipt = [ordered]@{ SchemaVersion=2; BuildId=$taskIdentity.BuildId; SourceDigest=$taskIdentity.SourceDigest; SourceCommit=$taskIdentity.SourceCommit; SourceTree=$taskIdentity.SourceTree; RepoRelativeFramework=$taskIdentity.RepoRelativeFramework; RepoDirty=$taskIdentity.RepoDirty; FrameworkDirty=$taskIdentity.FrameworkDirty; Dirty=$taskIdentity.Dirty; RepositoryCommitVerified=$true; FrameworkSourceVerified=$true; VerifiedAfterBuild=$true; VerifiedAtUtc=[DateTimeOffset]::UtcNow.ToString('o') }
         # Synthetic Source-State fixtures have no actual solution artifacts;
@@ -239,7 +305,7 @@ try {
             $SdkVersion = @(& dotnet --version)[0]
             if ($LASTEXITCODE -ne 0) { throw 'Cannot determine .NET SDK version.' }
         }
-        $taskCurrent = Source-State
+        $taskCurrent = Source-State -FilesOnly:($taskIdentity.RepoRelativeFramework -eq '.')
         if ($taskIdentity.SourceDigest -ne $taskCurrent.SourceDigest -or $taskIdentity.RepoRelativeFramework -ne $taskCurrent.RepoRelativeFramework) {
             throw 'Framework source differs from the existing build.'
         }

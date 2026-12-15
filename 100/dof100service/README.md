@@ -18,7 +18,7 @@
 ### 环境
 
 - Windows x64。
-- Git、.NET 10 SDK、Windows PowerShell 5.1；首次编译需要访问 NuGet。
+- .NET 10 SDK、Windows PowerShell 5.1；首次编译需要访问 NuGet。Git 可选：有 Git 仓库时构建身份记录提交/树哈希；没有 Git（或下载源码 ZIP）时按源码文件内容摘要生成构建身份，不影响编译和启动。
 - 匹配的完整客户端：当前固定为 WeGame DNF100 37.9.13。启动器校验 `DNF.exe`、`DNFBase.dll`、`TenProxy.dll`，固定哈希见[内置启动器说明](DnfConsole/MiniLauncher/README.md)。
 - `Script.pvf`：Git 不提供，放在 `Server/Data/Pvf/Script.pvf`（可从客户端目录准备或手动放入）。本地 PVF 可以自行修改，但禁止重新加入 Git。
 
