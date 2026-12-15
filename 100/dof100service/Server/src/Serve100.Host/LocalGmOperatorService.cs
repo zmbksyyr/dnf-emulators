@@ -18,7 +18,7 @@ public sealed record LocalGmOperatorReply(string Status,Guid OperationId,string?
     long CurrentGold=0,LocalGmWalletAuditResult? WalletGrant=null,LocalGmWisdomSupplyResult? WisdomSupply=null,ushort CurrentFatigue=0,
     LocalGmMailAuditResult? MailGrant=null);
 public sealed record LocalGmProgressionReply(string Status,Guid OperationId,string? Reason=null,byte Level=0,ulong Experience=0,
-    ushort Sp=0,ushort Tp=0,long CharacterRevision=0,bool ReadBack=false);
+    ushort Sp=0,ushort Tp=0,long CharacterRevision=0,bool ReadBack=false,ushort CurrentFatigue=0);
 
 /// <summary>Same-OS-user operator IPC submits to existing serial owners; it never opens or modifies player databases.</summary>
 public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy policy,ILogger<LocalGmOperatorService> log,
@@ -89,6 +89,10 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
         CancellationToken token)
         =>RunProgressionAsync(account,character,operationId,
             new LocalGmSetTpCommand(account,character,tp,operationId,reason),token);
+    public Task<LocalGmProgressionReply> ResetFatigueAsync(string account,ushort character,Guid operationId,string reason,
+        CancellationToken token)
+        =>RunProgressionAsync(account,character,operationId,
+            new LocalGmResetFatigueCommand(account,character,operationId,reason),token);
     private async Task<LocalGmProgressionReply> RunProgressionAsync(string account,ushort character,Guid operationId,
         SessionCommand command,CancellationToken token)
     {
@@ -115,7 +119,7 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
         var character=outcome.Account.Selected??throw new InvalidDataException("Selected character is absent from GM progression readback");
         var state=character.Gameplay.Progression;
         return new(outcome.Result.ToString(),operationId,outcome.Reason,character.Level,state.Experience,state.Sp,state.Tp,
-            character.Revision,readBack);
+            character.Revision,readBack,state.Fatigue);
     }
     public async Task<LocalGmOperatorReply> GrantAsync(LocalGmCeraGrantCommand intent,CancellationToken token)
     {

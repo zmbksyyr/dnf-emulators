@@ -9,6 +9,7 @@ internal static class LocalGmProgressionTests
         yield return("GM progression level and experience grants advance stats skills points and replay exactly",GrantAndReplay);
         yield return("GM progression SP set replaces remaining points and replays exactly",SpSetAndReplay);
         yield return("GM progression TP set replaces remaining points and replays exactly",TpSetAndReplay);
+        yield return("GM progression fatigue reset restores the daily limit and replays exactly",FatigueResetAndReplay);
     }
 
     private static async Task GrantAndReplay()
@@ -83,5 +84,24 @@ internal static class LocalGmProgressionTests
         await fixture.ColdUnchanged(committed);
         Check.Equal(LocalGmStatus.Rejected,(await Run(command with {Tp=56})).Result);
         Check.Equal(LocalGmStatus.Rejected,(await Run(new LocalGmSetTpCommand("local",1,10,Guid.Empty,"bad operation"))).Result);
+    }
+
+    private static async Task FatigueResetAndReplay()
+    {
+        var fixture=await LocalGmGameTests.New("gm-fatigue");
+        var executor=fixture.Executor();
+        async Task<LocalGmOutcome> Run(SessionCommand command)
+            =>(LocalGmOutcome)fixture.Apply(await executor.ExecuteAsync(command,fixture.Context,default)).Outcome!;
+        var before=fixture.Account.Selected!.Gameplay.Progression;
+        Check.True(before.Fatigue<before.FatigueLimit);
+        var command=new LocalGmResetFatigueCommand("local",1,Guid.NewGuid(),"网页 GM 重置疲劳");
+        Check.Equal(LocalGmStatus.Granted,(await Run(command)).Result);
+        var after=fixture.Account.Selected!.Gameplay.Progression;
+        Check.Equal(after.FatigueLimit,after.Fatigue);
+        var committed=fixture.Assets;
+        Check.Equal(LocalGmStatus.Replay,(await Run(command)).Result);
+        await fixture.ColdUnchanged(committed);
+        Check.Equal(LocalGmStatus.Unchanged,(await Run(new LocalGmResetFatigueCommand("local",1,Guid.NewGuid(),"again"))).Result);
+        Check.Equal(LocalGmStatus.Rejected,(await Run(command with {Reason=""})).Result);
     }
 }
