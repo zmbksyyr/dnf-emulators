@@ -64,12 +64,26 @@ internal static partial class LocalPartyDungeonStoreTests
         var leader=players[0].Identity;
         Check.True((await world.InviteAsync(leader,players[1].Identity,1)).Accepted);
         Check.True((await world.AnswerAsync(players[1].Identity,leader.Character,true)).Accepted);
+        // The matched 110CN PVF requires 4897 fame at difficulty 2. Exercise the
+        // individual member boundary before injecting the storage failure.
+        uint followerFame=4896;
         var coordinator=new LocalPartyDungeonCoordinator(world,fixture.Store,fixture.Store,fixture.Store,towns,catalog,quests,
-            peerReady:_=>true,guildEventPlannerFactory:(assets,_)=>new LocalDungeonExecutor(fixture.Store,towns,catalog,new FoundationExecutor(),assets,clientDelegatedCombat:true));
+            peerReady:_=>true,guildEventPlannerFactory:(assets,_)=>new LocalDungeonExecutor(fixture.Store,towns,catalog,new FoundationExecutor(),assets,clientDelegatedCombat:true),
+            client110Fame:client110?(_,c,_)=>c.Id==leader.Character?4897u:followerFame:null);
         var selection=await coordinator.ExecuteAsync(leader,new LocalDungeonSelectCommand(8523));
         Check.True(selection.Accepted,selection.Reason??"MySQL party selector failed");
         var enter=new LocalDungeonEnterCommand(8523,true,0){Difficulty=2};
         string before=await fixture.Facts();
+        if(client110)
+        {
+            var low=await coordinator.ExecuteAsync(leader,enter);
+            Check.True(!low.Accepted);
+            var rejection=(LocalDungeonOutcome)low.Members.Single().Outcome;
+            Check.Equal(LocalDungeonRejection.Client110FameUnavailable,rejection.Rejection);
+            Check.Equal(4897u,rejection.RequiredFame);
+            Check.Equal(before,await fixture.Facts());
+            followerFame=4897;
+        }
         await fixture.Sql($"CREATE TRIGGER fail_hope_member BEFORE UPDATE ON local_entry_characters FOR EACH ROW BEGIN IF OLD.id={players[1].Identity.Character} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='hope rollback'; END IF; END");
         try
         {
