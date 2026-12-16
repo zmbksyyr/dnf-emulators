@@ -1553,6 +1553,36 @@ public static class Client110HostPartyTests
             Check.Equal((byte)1, f.Sent[0].Single(p => p.Class == 0 && p.Opcode == 2381).Body[2 + 1 * 2]);
             Check.Equal((byte)1, f.Sent[1].Single(p => p.Class == 0 && p.Opcode == 2381).Body[2 + 0 * 2]);
         }
+
+        // 9. Post-settle C2115 Start or ReportPath(path=4) before live :11003 registration must NOT emit self-bit=0 N2381
+        //    (avoiding DNF.exe 0x145216f80 State=3 deadlock), and once :11003 registers, compensation completes to 0x03.
+        await using (var f = await PartyHostFixture.CreateAsync(client110Bridge: true, playerCount: 2))
+        {
+            await FormPartyAsync(f);
+            var arbitration = new Client110PartyConnectArbitrationModule(f.World, settleDelay: TimeSpan.FromMilliseconds(50));
+            f.RelayRegistered[0] = true;
+            f.RelayRegistered[1] = false;
+            f.ClearFrames();
+
+            await arbitration.HandleConnectReportAsync(ClientPacket(2115, BuildConnectReport2115(0, 0, 4), 1), f.Contexts[0], CancellationToken.None);
+            await WaitForAsync(() => f.Sent[0].Any(p => p.Class == 0 && p.Opcode == 2381));
+            Check.Equal((byte)0x01, f.Sent[0].Single(p => p.Class == 0 && p.Opcode == 2381).Body[0]);
+            Check.True(!f.Sent[1].Any(p => p.Class == 0 && p.Opcode == 2381));
+
+            f.ClearFrames();
+            // Slot 1 has still not registered on :11003: Start and path=4 report must NOT push self-bit=0 N2381 to slot 1.
+            await arbitration.HandleConnectReportAsync(ClientPacket(2115, BuildConnectReport2115(0, 1, 4), 2), f.Contexts[1], CancellationToken.None);
+            await arbitration.HandleConnectReportAsync(ClientPacket(2115, BuildConnectReport2115(1, 1, 4), 3), f.Contexts[1], CancellationToken.None);
+            Check.True(!f.Sent[1].Any(p => p.Class == 0 && p.Opcode == 2381),
+                "Settled LateStartSync/LateRelayCompensation must skip self-bit=0 N2381 while :11003 is unregistered");
+
+            // Now slot 1 registers on :11003 and sends C2115 -> both slots receive N2381 with relayMask=0x03.
+            f.ClearFrames();
+            f.RelayRegistered[1] = true;
+            await arbitration.HandleConnectReportAsync(ClientPacket(2115, BuildConnectReport2115(1, 1, 4), 4), f.Contexts[1], CancellationToken.None);
+            Check.Equal((byte)0x03, f.Sent[0].Single(p => p.Class == 0 && p.Opcode == 2381).Body[0]);
+            Check.Equal((byte)0x03, f.Sent[1].Single(p => p.Class == 0 && p.Opcode == 2381).Body[0]);
+        }
     }
 
     private static async Task UnknownForestSceneAndAutoEntry()
