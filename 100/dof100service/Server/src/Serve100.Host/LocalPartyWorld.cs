@@ -461,7 +461,10 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             }
             if(request.Mode!=0)
             {
-                await ReplyAsync(source,LocalPartyWorldPackets.InviteRequestOpcode,sequence,LocalPartyWorldPackets.CommandRejected(),token);
+                // 交易(1)/决斗(2,3)/附魔邀请(6,7)等其他种类：尚未接入时按该种类回失败，
+                // 不能套组队种类，否则客户端提示“对方无法加入队伍”。目标不在时回 3（对方已离开）。
+                await ReplyAsync(source,LocalPartyWorldPackets.InviteRequestOpcode,sequence,
+                    LocalPartyWorldPackets.PeerRejected(eligibleTarget?(ushort)0x13:(ushort)3,request.Mode),token);
                 return;
             }
             if(!eligibleTarget||!InviteAnchor(source,target!,out var anchor,out var party))
@@ -526,6 +529,12 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             {
                 if(_peers.TryGetValue(session.Id,out var invalid))
                     await ReplyAsync(invalid,LocalPartyWorldPackets.InviteAnswerOpcode,sequence,LocalPartyWorldPackets.AnswerRejected(answer.Mode),token);
+                return;
+            }
+            if(answer.Mode!=0)
+            {
+                // 非组队种类的应答（尚未接入的交易/决斗等）：按种类回失败，不断开连接。
+                await ReplyAsync(target,LocalPartyWorldPackets.InviteAnswerOpcode,sequence,LocalPartyWorldPackets.AnswerRejected(answer.Mode),token);
                 return;
             }
             var source=FindActor(answer.Source);

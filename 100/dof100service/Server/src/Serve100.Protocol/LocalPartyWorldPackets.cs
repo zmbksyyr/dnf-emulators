@@ -48,7 +48,6 @@ public static class LocalPartyWorldPackets
     {
         if(body.Length is <7 or >9)throw new ProtocolException("Peer answer body length is outside the native range");
         byte mode=body[2];
-        if(mode is not (0 or 1))throw new ProtocolException("Peer answer mode is unsupported");
         // C2S 1/11 carries a U32 choice at offset 3: 0 accepts, nonzero refuses.
         // Legacy/shape variant additionally carries 0x0085 at offset 7.
         uint choice=BinaryPrimitives.ReadUInt32LittleEndian(body[3..]);
@@ -75,6 +74,10 @@ public static class LocalPartyWorldPackets
     }
     public static byte[] AnswerRejected(byte mode)=>[0,19,0,mode];
     public static byte[] CommandRejected()=>[0,19,0];
+    // REPLY 10/11 失败体 `00 + U16 错误 + U8 请求种类`（37.9.13 ACK10 消费者 033D8000 由分派读 U16 错误、
+    // 再读 1 字节种类；台服 PEER_ERR3 为 U8 错误）。种类决定提示文案：0 组队、1 交易……
+    // 写错种类会把交易失败提示成“对方无法加入队伍”。
+    public static byte[] PeerRejected(ushort error,byte kind)=>[0,(byte)error,(byte)(error>>8),kind];
     public static byte[] CommandAccepted()=>[1];
 
     // 0/7 mode0 party invitation: actor, mode, context, fatigue, stamina%,
