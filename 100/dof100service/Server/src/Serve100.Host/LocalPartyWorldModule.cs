@@ -13,9 +13,21 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
         LocalPartyWorld? world)
     {
-        foreach(var route in inner)yield return route;
-        if(world is null)yield break;
+        if(world is null)
+        {
+            foreach(var route in inner)yield return route;
+            yield break;
+        }
         var module=new LocalPartyWorldModule(world);
+        var moveKey=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,19);
+        // C19：交易栏（list 4）的进出由交易 owner 处理；交易进行中拒绝其他背包移动，其余照常交给原处理器。
+        foreach(var route in inner)yield return route.Key==moveKey?new(route.Key,new TradeMoveHandler(world,route.Value)):route;
+        var stateKey=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,LocalTradePackets.StateOpcode);
+        if(!inner.Any(r=>r.Key==stateKey))
+        {
+            yield return new(stateKey,module);
+            BodyProbes.Register(LocalTradePackets.StateOpcode,module);
+        }
         // C12 的普通建队体在原生块填充下可能以 0 结尾；用现有解析器挑选
         // 真实的 15B（预设）/19+N（自定义）长度，避免被裁短。
         BodyProbes.Register(12,new ParseBodyProbe(body=>LocalPartyCreatePackets.Read(body)));
@@ -44,6 +56,7 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
                 case LocalPartyWorldPackets.VitalsRequestOpcode: LocalPartyWorldPackets.ReadEmpty(packet.Body);break;
                 case LocalPartyWorldPackets.ChatOpcode: LocalPartyWorldPackets.ReadChat(packet.Body);break;
                 case LocalPartyWorldPackets.PathReportOpcode: LocalPartyWorldPackets.ReadPathReport(packet.Body);break;
+                case LocalTradePackets.StateOpcode: LocalTradePackets.ReadState(packet.Body);break;
             }
             return true;
         }
@@ -57,6 +70,14 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
             case LocalPartyWorldPackets.InviteRequestOpcode:
                 await world.InviteAsync(context.Session,LocalPartyWorldPackets.ReadPeerRequest(packet.Body),packet.Sequence,token);
                 return new("LocalPartyInvite","Handled by town world");
+            case LocalPartyWorldPackets.InviteAnswerOpcode when packet.Body.Length>=3&&packet.Body[2]==LocalTradePackets.Kind:
+                var tradeAnswer=LocalTradePackets.ReadAnswer(packet.Body);
+                await world.TradeAnswerAsync(context.Session,tradeAnswer,packet.Sequence,token);
+                return new("LocalTradeAnswer",tradeAnswer.Refused?"refused":"accepted");
+            case LocalTradePackets.StateOpcode:
+                byte state=LocalTradePackets.ReadState(packet.Body);
+                await world.TradeStateAsync(context.Session,state,packet.Sequence,token);
+                return new("LocalTradeState",$"state={state}");
             case LocalPartyWorldPackets.InviteAnswerOpcode:
                 await world.AnswerAsync(context.Session,LocalPartyWorldPackets.ReadPeerAnswer(packet.Body),packet.Sequence,token);
                 return new("LocalPartyAnswer","Handled by town world");
@@ -81,6 +102,23 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
                         LocalPartyWorldPackets.PathReportOpcode,packet.Sequence,LocalPartyWorldPackets.PathReportAccepted()),token);
                 return new("LocalPartyPathReport",$"nat={report.Nat}; mtu={report.Mtu}; port={report.Port}");
             default:throw new ProtocolException("Unregistered town world opcode");
+        }
+    }
+
+    private sealed class TradeMoveHandler(LocalPartyWorld world,IFrameHandler inner) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var move=LocalAssetsPackets.ReadMove(packet.Body);
+            if(await world.TradeMoveAsync(context.Session,move,packet.Sequence,token))
+                return new("LocalTradeMove",$"{move.SourceList}/{move.SourceSlot}->{move.DestinationList}/{move.DestinationSlot} count={move.Count}");
+            if(await world.InTradeAsync(context.Session,token))
+            {
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,
+                    LocalAssetsPackets.MoveRejected(move.SourceList,move.DestinationList)),token);
+                return new("LocalTradeMoveBlocked","Inventory is frozen while trading");
+            }
+            return await inner.HandleAsync(packet,context,token);
         }
     }
 }

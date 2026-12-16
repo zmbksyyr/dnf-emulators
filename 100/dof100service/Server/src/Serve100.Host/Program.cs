@@ -233,7 +233,12 @@ public static class Program
                     dropSource:gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<ILocalDungeonDropCatalog>():null));
             }
             if(partyEnabled)
-                builder.Services.AddSingleton(sp=>new LocalPartyWorld(partyOptions,options,sp.GetRequiredService<ILoggerFactory>().CreateLogger<LocalPartyWorld>()));
+                builder.Services.AddSingleton(sp=>new LocalPartyWorld(partyOptions,options,sp.GetRequiredService<ILoggerFactory>().CreateLogger<LocalPartyWorld>())
+                {
+                    // 玩家交易：跨账号单事务互换，复用玩家邮件已预热的 PVF 交易限制/重量策略。
+                    TradeStore=gameplay.LocalAccountEnabled?sp.GetRequiredService<SqliteStateStore>():null,
+                    TradePolicy=gameplay.LocalAccountEnabled?sp.GetService<ILocalPlayerMailPolicy>():null
+                });
             builder.Services.AddSingleton(_=>new JsonLinesDiagnosticSink(diagnostics,ownedRoot:root));
             builder.Services.AddSingleton<IDiagnosticSink>(sp=>sp.GetRequiredService<JsonLinesDiagnosticSink>());
             builder.Services.AddSingleton(sp=>new TcpServer(options,RouteRegistry.Foundation(gameplay.LocalAccountEnabled
@@ -511,6 +516,7 @@ public static class Program
         executor=new LocalLevelTicketExecutor(assets,services.GetRequiredService<LocalPvfItemTemplates>(),(ILocalQuestTicketCatalog)quests,
             progression,services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalTownRoutes>(),executor);
         executor=new LocalPlayerMailExecutor(services.GetRequiredService<ILocalPlayerMailStore>(),services.GetRequiredService<ILocalPlayerMailPolicy>(),executor);
+        executor=new LocalTradeExecutor(executor);
         executor=new LocalRevivalExecutor(assets,executor);
         if(delegatedCombat)executor=new LocalDungeonSettlementExecutor(services.GetRequiredService<ILocalEntryStore>(),assets,executor,
             cardRewards:services.GetRequiredService<ILocalDungeonCardRewardCatalog>(),

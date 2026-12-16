@@ -901,6 +901,56 @@
       "Contract": "Docs/Protocols/GoldExpansion.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Matched native EXE/PVF and independent vectors; isolated SQLite/TCP tests; client UI NOT_OBSERVED"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 24,
+      "Implementation": "Server/src/Serve100.Host/LocalPartyWorldModule.cs",
+      "Contract": "Docs/Protocols/Trade.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Trade state U8; ACK24 failure branch calls trade window 0x4A15020, confirm button sends state5 via 0x3B56900; lock value behind packed thunk; client UI NOT_OBSERVED"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "S2C",
+      "Class": 0,
+      "Opcode": 15,
+      "Implementation": "Server/src/Serve100.Protocol/LocalTradePackets.cs",
+      "Contract": "Docs/Protocols/Trade.md",
+      "Status": "IMPLEMENTED_PROJECTION",
+      "Evidence": "Trade slot change: 153B native row + U32, reader 0x340FFD0; client UI NOT_OBSERVED"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "S2C",
+      "Class": 0,
+      "Opcode": 16,
+      "Implementation": "Server/src/Serve100.Protocol/LocalTradePackets.cs",
+      "Contract": "Docs/Protocols/Trade.md",
+      "Status": "IMPLEMENTED_PROJECTION",
+      "Evidence": "Trade cancel: U16 row count 0 then full 0/13, reader 0x340F210; client UI NOT_OBSERVED"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "S2C",
+      "Class": 0,
+      "Opcode": 17,
+      "Implementation": "Server/src/Serve100.Protocol/LocalTradePackets.cs",
+      "Contract": "Docs/Protocols/Trade.md",
+      "Status": "IMPLEMENTED_PROJECTION",
+      "Evidence": "Trade state: U16 actor + U8 state, reader 0x34336E0; client UI NOT_OBSERVED"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "S2C",
+      "Class": 0,
+      "Opcode": 18,
+      "Implementation": "Server/src/Serve100.Protocol/LocalTradePackets.cs",
+      "Contract": "Docs/Protocols/Trade.md",
+      "Status": "IMPLEMENTED_PROJECTION",
+      "Evidence": "Trade finish: U16 row count 0 then full 0/13, reader 0x3419BD0; client UI NOT_OBSERVED"
     }
   ]
 }

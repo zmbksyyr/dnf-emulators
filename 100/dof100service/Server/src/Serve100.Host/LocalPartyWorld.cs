@@ -188,6 +188,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         try
         {
             if(!_peers.TryGetValue(session.Id,out var peer))return;
+            await CancelTradeForAsync(peer,"CharacterCleared",token);
             LeaveDungeonCore(peer);
             await LeavePartyCoreAsync(peer,requested:false,sequence:0,kicked:false,deleteToLeaver:false,token);
             await RemoveFromSceneCoreAsync(peer,token);
@@ -299,6 +300,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         try
         {
             if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed)return;
+            await CancelTradeForAsync(peer,"EnterTown",token);
             bool actorChanged=peer.Actor!=view.Id;
             if(actorChanged&&_byActor.TryGetValue(peer.Actor,out var previous)&&previous==peer.Id)_byActor.Remove(peer.Actor);
             if(actorChanged&&_byActor.TryGetValue(view.Id,out var other)&&other!=peer.Id)
@@ -333,6 +335,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         {
             if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed||peer.Profile is null)return;
             if(peer.Actor!=view.Id)return;
+            if(peer.Town!=view.Town||peer.Area!=view.Area)await CancelTradeForAsync(peer,"AreaChanged",token);
             peer.View=view;peer.Town=view.Town;peer.Area=view.Area;peer.X=view.X;peer.Y=view.Y;
             peer.Direction=view.Direction;peer.State=view.AreaState;peer.Located=true;peer.Ready=true;
             await ReconcileAroundAsync(peer,token);
@@ -367,6 +370,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed)return;
             if(inDungeon)
             {
+                await CancelTradeForAsync(peer,"EnterDungeon",token);
                 if(!peer.Ready&&!peer.Located)return;
                 // 同队队友保留彼此的角色对象：组队副本里客户端经中继按 actor 同步队友。
                 foreach(var other in _peers.Values.Where(p=>p!=peer&&!p.Closed&&!SameParty(p,peer)).ToArray())
@@ -459,9 +463,14 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
                     LocalPartyWorldPackets.MenuNotice(request.Target,request.Value0,PartyOfCore(target!) is not null))],token);
                 return;
             }
+            if(request.Mode==LocalTradePackets.Kind)
+            {
+                await TradeRequestCoreAsync(source,target,request,sequence,token);
+                return;
+            }
             if(request.Mode!=0)
             {
-                // 交易(1)/决斗(2,3)/附魔邀请(6,7)等其他种类：尚未接入时按该种类回失败，
+                // 决斗(2,3)/附魔邀请(6,7)等其他种类：尚未接入时按该种类回失败，
                 // 不能套组队种类，否则客户端提示“对方无法加入队伍”。目标不在时回 3（对方已离开）。
                 await ReplyAsync(source,LocalPartyWorldPackets.InviteRequestOpcode,sequence,
                     LocalPartyWorldPackets.PeerRejected(eligibleTarget?(ushort)0x13:(ushort)3,request.Mode),token);
@@ -880,6 +889,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
 
     private async ValueTask RemovePeerCoreAsync(Peer peer,CancellationToken token)
     {
+        await CancelTradeForAsync(peer,"Disconnect",token);
         peer.Closed=true;
         LeaveDungeonCore(peer);
         peer.Mailbox?.Writer.TryComplete();
