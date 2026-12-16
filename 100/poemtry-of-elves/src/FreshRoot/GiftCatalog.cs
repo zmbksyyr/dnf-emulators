@@ -69,6 +69,8 @@ public static class GiftCatalog
     }
     internal static bool RetiredEventItem(long item) => item is 490016725 or 490021624;
     public static bool Contains(long id)=>Definitions.Value.ContainsKey(id);
+    // 满级邮件发放的礼盒：免费开启，忽略 PVF 的 [need material] 材料要求。
+    private static readonly HashSet<long> IssuedFreeBoxes=new(){CharStore.HighestWeaponBox,CharStore.HighestArmorBoxCloth,CharStore.HighestArmorBoxLeather,CharStore.HighestArmorBoxLight,CharStore.HighestArmorBoxHeavy,CharStore.HighestArmorBoxPlate,CharStore.HighestAccessoryBox,CharStore.HighestSpecialBox};
     public static Plan Build(CharRow row,byte[] body,ushort opcode,long now)
     {
         if(opcode==510||body.Length<6)return BuildOne(row,body,opcode,now);
@@ -98,8 +100,11 @@ public static class GiftCatalog
         string minimum=Section(text,"minimum level"),maximum=Section(text,"maximum level");
         if((int.TryParse(minimum,out var min)&&row.Level<min)||(int.TryParse(maximum,out var max)&&row.Level>max))
             throw new InvalidDataException("Character level does not meet this gift's requirement");
-        // [need material] <itemId> <count> ... : opening consumes these from the bag.
-        long[] need=Section(text,"need material").Length==0?Array.Empty<long>():Numbers(Section(text,"need material"));
+        // [need material] <道具ID> <数量> ...：开盒时会校验并扣除这些材料。
+        // 满级邮件发放的最高天礼盒（CharStore.Level100Mail）是服务端自己发出的，
+        // 其 PVF 材料要求（诺斯匹斯的文书 10313056 ×400）属于官服的兑换途径，
+        // 若照常校验，免费的礼盒会全部被拒，且客户端只会提示“物品栏空间不足”。
+        long[] need=IssuedFreeBoxes.Contains(source.ItemId)||Section(text,"need material").Length==0?Array.Empty<long>():Numbers(Section(text,"need material"));
         if(need.Length%2!=0 || need.Any(v=>v<=0))throw new InvalidDataException("Malformed gift material list");
         for(int i=0;i<need.Length;i+=2)
             if(inventory.Where(x=>x.ItemId==need[i]).Sum(x=>x.Count)<need[i+1])
