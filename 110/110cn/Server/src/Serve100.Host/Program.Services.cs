@@ -238,7 +238,11 @@ public static partial class Program
             builder.Services.AddSingleton<ILocalQuestCatalog>(sp=>sp.GetRequiredService<LocalQuestCatalog>());
             builder.Services.AddSingleton(sp=>new LocalArcadeCatalog(sp.GetRequiredService<PvfResourceProvider>()));
             builder.Services.AddSingleton<ILocalArcadeCatalog>(sp=>sp.GetRequiredService<LocalArcadeCatalog>());
-            builder.Services.AddSingleton(sp=>new LocalCommerceCatalog(sp.GetRequiredService<PvfResourceProvider>()) {BattlePassSchedule=gameplay.BattlePassSchedule()});
+            builder.Services.AddSingleton(sp=>new LocalCommerceCatalog(sp.GetRequiredService<PvfResourceProvider>())
+            {
+                BattlePassSchedule = gameplay.BattlePassSchedule(),
+                DaphneEnabled = bridge110 && sp.GetRequiredService<Client110FestivalCatalog>().DaphneEnabled
+            });
             builder.Services.AddSingleton(sp=>new LocalRuneReconfigurationCatalog(sp.GetRequiredService<PvfResourceProvider>()));
             builder.Services.AddSingleton(sp=>new LocalRuneSynthesisCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalCommerceCatalog>()));
             builder.Services.AddSingleton(sp=>new LocalDisguiseCatalog(sp.GetRequiredService<PvfResourceProvider>()));

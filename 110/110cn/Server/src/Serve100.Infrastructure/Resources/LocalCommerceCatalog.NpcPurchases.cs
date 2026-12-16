@@ -14,6 +14,7 @@ public sealed partial class LocalCommerceCatalog
     public ImmutableArray<LocalItemTemplate> NpcPurchaseTemplates=>_npc.Values.Concat(_raidOffers.Values).Concat(_dungeonNpc.Values).Concat(_valorTraceMedals.Values)
         .Where(offer=>offer.Purchase is not null)
         .SelectMany(offer=>offer.Purchase!.Payments.Select(payment=>payment.Template).Append(offer.Purchase.Product))
+        .Concat(Daphne?.Templates ?? [])
         .DistinctBy(template=>template.TemplateId).ToImmutableArray();
 
     public ImmutableArray<LocalNpcOffer> NpcPurchaseOffers(LocalCharacter character,uint npc)
