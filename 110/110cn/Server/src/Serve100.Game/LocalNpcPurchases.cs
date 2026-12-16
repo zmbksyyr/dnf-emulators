@@ -96,7 +96,7 @@ public static class LocalNpcPurchaseRules
             if(left!=0)throw new InvalidDataException("Insufficient eligible NPC purchase material: "+payment.Template.TemplateId);
         }
         var grant=LocalGiftBoxRules.Grant(product,count,proof.PurchasedAt,proof.QualitySeed);
-        var next=LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),[grant],new(Gold:-gold));
+        var next=LocalAssetMutations.PlanPurchase(account,before,debits.ToImmutable(),[grant],new(Gold:-gold));
         foreach(var quota in limits)
         {
             uint quotaProduct = QuotaProduct(rule,quota);
