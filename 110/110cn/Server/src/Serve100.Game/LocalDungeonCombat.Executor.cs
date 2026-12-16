@@ -272,7 +272,8 @@ public sealed partial class LocalDungeonCombatExecutor(ILocalAssetsStore store,I
             ||LocalDungeonCombatRules.IsChaosThroneBossDeath(report,room,index,run.Definition.Id));
         bool transformedBoss=!terminal&&!stormCleanup&&!cinematic&&run.Definition!.Id==5114&&room.MapId==312205&&index==0
             &&LocalDungeonCombatRules.IsTransformedBossRemoval(report,monster.Code,run.Definition.Id);
-        bool aicBoss=LocalDungeonCombatRules.IsScriptedStoryBossDeath(report,room,index,run.Definition!);
+        // 剧情终层的销毁也能匹配无归属 Boss 帧。已绑定电影证明时只保留剧情来源。
+        bool aicBoss=!terminal&&LocalDungeonCombatRules.IsScriptedStoryBossDeath(report,room,index,run.Definition!);
         bool gaeBolgPhase4Scripted=report.ReportedOwnerKey!=character.Id
             &&!LocalGuildPartyDungeonCombatRules.SharedOwner(run,report)
             &&LocalDungeonCombatRules.IsGaeBolgPhase4ScriptedKill(report,monster,run.Definition!.Id,room.MapId);

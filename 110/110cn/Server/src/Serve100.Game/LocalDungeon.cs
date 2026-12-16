@@ -1122,12 +1122,17 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
         bool directMoveReplace=command is LocalDungeonSelectCommand {DirectMoveReplaceActive:true}
             or LocalDungeonEnterCommand {DirectMoveReplaceActive:true}
             or LocalDungeonMoveCommand {AllowBakalAfterMoveMap:true};
-        if(dungeonCommand&&!weiyangBacktrack&&!directMoveReplace&&context.Snapshot.Get<LocalDungeonSettlementState>() is {} settlement
+        bool storyExit=run.Definition is {Id:400000186,Client110RelaxedStory:true}&&run.DungeonCleared
+            &&LocalWeiyangStory.TerminalRoom(run)
+            &&(run.InCinematicLayer&&command is LocalDungeonMoveCommand {Layer:true,X:6,Y:1}
+                ||!run.InCinematicLayer&&run.TransitionMode==2&&command is LocalDungeonLoadedCommand);
+        if(dungeonCommand&&!weiyangBacktrack&&!storyExit&&!directMoveReplace&&context.Snapshot.Get<LocalDungeonSettlementState>() is {} settlement
             &&settlement.Current(account,run))
         {
             // Scene control is an appearance-only echo. After the result UI freezes
             // the run, repeated native C191 packets must not be rejected as progress.
-            if(command is LocalDungeonSceneControlCommand {State:<=1,Kind:0 or 1 or 3} control)
+            if(command is LocalDungeonSceneControlCommand {State:<=1} control
+                &&(control.Kind is 0 or 1 or 3||control.Kind==2&&run.Definition is {Client110RelaxedStory:true}))
                 return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.SceneControl,account,run,false,
                     "Scene control after settlement"){SceneControlState=control.State,SceneControlKind=control.Kind});
             return Result(LocalDungeonStatus.Rejected,run,reason:"The run is already in settlement");
