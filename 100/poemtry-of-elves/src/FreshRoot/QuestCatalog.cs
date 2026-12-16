@@ -113,14 +113,6 @@ public static class QuestCatalog
     private static bool RetiredOffer(uint id) => id is
         >= 8505 and <= 8512 or >= 20670 and <= 20672 or >= 20698 and <= 20701;
 
-    internal static List<uint> UtilityCompletable(CharRow row)
-    {
-        var offers = Available(row).ToHashSet();
-        return Quests.Value.Where(q => offers.Contains(q.Id) && !RetiredOffer(q.Id) &&
-            q.Grade is "`[epic]`" or "`[achievement]`" or "`[episode]`" or "`[mission]`" or "`[sub]`")
-            .Select(q => q.Id).Distinct().ToList();
-    }
-
     // The flat catalog keeps only the first prerequisite group. At story joins
     // any complete group qualifies, but every quest within that group is required.
     private static bool PrerequisitesMet(Quest q, HashSet<uint> complete, uint? finished = null)

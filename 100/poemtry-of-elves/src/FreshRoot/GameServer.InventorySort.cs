@@ -64,7 +64,7 @@ public sealed partial class GameServer {
   ApplyTicketRow(s,row);
   if(list==46)await SendAsync(stream,s,0,13,TalismanInventory(row),"sort-talisman13");
   else if(list==2)await SendAsync(stream,s,0,13,Packets.PersonalCargo13(row),"sort-cargo13");
-  else await SendAsync(stream,s,0,13,Packets.ItemMain13Town((uint)Math.Max(0,CharStore.GetGold(row)),CharStore.GetInventory(row),CharStore.GetExpansionExtraSlots(row),CharStore.GetUnsealed(row),CharStore.GetDurability(row)),"sort-main13");
+  else await SendAsync(stream,s,0,13,Packets.ItemMain13Town((uint)Math.Max(0,CharStore.GetGold(row)),CharStore.GetInventory(row),CharStore.GetExpansionExtraSlots(row),CharStore.GetUnsealed(row),CharStore.GetDurability(row),CharStore.GetItemEnchant(row)),"sort-main13");
   await SendAsync(stream,s,1,20,SortAck(true,list),"sort20");
  }
 }

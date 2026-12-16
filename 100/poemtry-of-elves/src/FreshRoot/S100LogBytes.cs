@@ -325,8 +325,6 @@ public static class S100LogBytes
 
 	public static readonly byte[] TownOp120Noti = new byte[2];
 
-	public static readonly byte[] Town1361 = new byte[3];
-
 	public static readonly byte[] Town172 = new byte[1];
 
 	public static readonly byte[] Town174 = new byte[1];

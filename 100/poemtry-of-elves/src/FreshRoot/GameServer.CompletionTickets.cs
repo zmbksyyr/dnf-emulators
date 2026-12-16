@@ -12,7 +12,7 @@ public sealed partial class GameServer {
  private async Task ProjectCompletionTicketsAsync(Stream stream,GameSession s,IReadOnlyList<uint> completedEvents) {
   // Mode1 does not contain the career/awakening byte: Mode0 must precede it.
   await SendAsync(stream,s,0,2,UserInfo637For(s,2),"ticket-state-summary2");
-  await SendAsync(stream,s,0,2,TownUserInfo549For(s),"ticket-state-details2");
+  await SendSelfActorAsync(stream, s, TownUserInfo549For(s),"ticket-state-details2");
   foreach(var wt in CharStore.GetWornTalismans(s.Selected))
    await SendAsync(stream,s,0,14,TalismanWorn14(wt),"ticket-talisman-worn14");
   await SendAsync(stream,s,0,19,Packets.SkillInfoTown(AvailableSp(s,s.Selected.Level),SkillList(s),CharStore.AvailableTp(s.Selected)),"ticket-state-skills19");

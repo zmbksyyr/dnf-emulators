@@ -35,6 +35,9 @@ public sealed class GameSession
 
     public bool ChannelEntryAreaPending;
 
+    // Buff强化（技能换装）1361 全量每次进城只推一次；重新选角时清零，换角色后仍会重推。
+    public bool SkillSwitchPushed;
+
     public bool EntryQuestSyncPending;
 
     public byte[]? AuctionSearchRequest;

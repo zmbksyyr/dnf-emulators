@@ -11097,7 +11097,7 @@ public static partial class Packets
 		};
 	}
 
-	public static byte[] ItemMain13(uint gold, List<(int Slot, long ItemId, long Count)> inventory, ushort extraSlots = 0, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null)
+	public static byte[] ItemMain13(uint gold, List<(int Slot, long ItemId, long Count)> inventory, ushort extraSlots = 0, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null)
 	{
 		List<(int, long, long)> list = new List<(int, long, long)>
 		{
@@ -11120,6 +11120,7 @@ public static partial class Packets
 			ApplyUnsealed153(array, item, unsealed);
 			// fix5-repair: bag durability U16@11, keyed by bare bag slot.
 			ApplyDurability153(array, item, item2, durability);
+			ApplyItemEnchant(array, 0, item, item2, enchant);
 			list2.AddRange(array);
 		}
 		return list2.ToArray();
@@ -11193,8 +11194,17 @@ public static partial class Packets
 			cur = v > max ? max : (v < 0 ? 0 : v);
 		BitConverter.GetBytes((ushort)cur).CopyTo(row, offset);
 	}
+	// 称号宝珠附魔：S100 EnchantEquipment 把卡号/U8 阶段写进物品行 core 的 [14]/[18]
+	// （CustomizationRaw）。背包 153B 行 base=0，156B 行 base=3，穿戴 153B 行 base=0。
+	private static void ApplyItemEnchant(byte[] row, int baseOffset, int key, long itemId, Dictionary<int,CharStore.CraftState>? enchant)
+	{
+		if (enchant == null || itemId <= 0) return;
+		if (!enchant.TryGetValue(key, out var e) || e.Item!=itemId || e.EnchantCard==0) return;
+		BitConverter.GetBytes(e.EnchantCard).CopyTo(row, baseOffset + 14);
+		row[baseOffset + 18] = 0;
+	}
 
-	public static byte[] ItemMain13Town(uint gold, List<(int Slot, long ItemId, long Count)> inventory, ushort extraSlots = 0, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null) => ItemMain13(gold,inventory,extraSlots,unsealed,durability);
+	public static byte[] ItemMain13Town(uint gold, List<(int Slot, long ItemId, long Count)> inventory, ushort extraSlots = 0, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null) => ItemMain13(gold,inventory,extraSlots,unsealed,durability,enchant);
 
 	public static byte[] InventoryExpanded66(ushort extraSlots)
 	{
@@ -11393,7 +11403,7 @@ public static partial class Packets
 	// at offset 132, the byte right after the stats block — S100
 	// CharacterPackets.Mode1: U32(statsLen).Raw(stats).U8(slotState).
 	// The client reads it to unlock the aux/magic-stone/earring UI.
-	public static byte[] Mode1Dynamic(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, IReadOnlyList<(int Skill, int Level)> skills, ulong totalExp, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars, System.Collections.Generic.Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed, int job, int level, int growType, int equipSlotStat = 0,Dictionary<int,CharStore.CraftState>? craft=null,Dictionary<int,int>? durability=null,Dictionary<int,CharStore.ChangeAbilityState>? abilities=null)
+	public static byte[] Mode1Dynamic(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, IReadOnlyList<(int Skill, int Level)> skills, ulong totalExp, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars, System.Collections.Generic.Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed, int job, int level, int growType, int equipSlotStat = 0,Dictionary<int,CharStore.CraftState>? craft=null,Dictionary<int,int>? durability=null,Dictionary<int,CharStore.ChangeAbilityState>? abilities=null,int buffSkill=0)
 	{
 		byte[] array = Mode1WithEquipment(equipment, template, wornAvatars, unsealed,craft,durability,abilities);
 		int num = equipment.Sum(((int EquipSlot, uint ItemId) e) => Mode1RowLength(e.EquipSlot, unsealed)+(craft?.GetValueOrDefault(65536+e.EquipSlot)?.Emblems?.Length??0)*4);
@@ -11413,6 +11423,17 @@ public static partial class Packets
 		byte[] stats = CharacterStats.BuildStatsBlock(job, level, growType);
 		stats.CopyTo(array2, 40);
 		array2[132] = (byte)equipSlotStat;
+// Buff强化（技能换装）选择位。原生 CharacterPackets.Mode1 在
+// 「EquipmentRows → U32 clone_title → U8 符文数+符文 → U8 玉荣数+玉荣」
+// 之后紧跟 U16：full 模式固定写 0，精简模式写 actor id。
+// 客户端该位置被读成 BUFF 技能，完整刷新写 0 就会把已登记的选择清空，
+// 这也是「重选角色后面板归空、重新勾选技能才恢复」的直接原因。
+// 偏移随穿戴行长度后移（+1 是行数上界之外的行长），不能写死索引。
+if (buffSkill > 0)
+{
+	int buffAt = 140 + num;
+	if (buffAt + 2 <= array2.Length) BitConverter.GetBytes((ushort)buffSkill).CopyTo(array2, buffAt);
+}
 		return array2;
 	}
 
@@ -11492,7 +11513,7 @@ public static partial class Packets
 		return list.ToArray();
 	}
 
-	private static byte[] InventoryRow156(int slot, long itemId, long count, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null)
+	private static byte[] InventoryRow156(int slot, long itemId, long count, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null)
 	{
 		byte[] array = new byte[156];
 		array[0] = 0;
@@ -11503,17 +11524,18 @@ public static partial class Packets
 		ApplyUnsealed156(array, slot, unsealed);
 		// fix5-repair: 156B row = 3B prefix + 153B row, durability @11+3=14.
 		ApplyDurability153(array, slot, itemId, durability, 14);
+		ApplyItemEnchant(array, 3, slot, itemId, enchant);
 		return array;
 	}
 
-	public static byte[] NewItem916(int slot, long itemId, long count, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null)
+	public static byte[] NewItem916(int slot, long itemId, long count, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null)
 	{
-		return InventoryRow156(slot, itemId, count, unsealed, durability);
+		return InventoryRow156(slot, itemId, count, unsealed, durability, enchant);
 	}
 
-	public static byte[] UpdateItem14(int slot, long itemId, long count, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null)
+	public static byte[] UpdateItem14(int slot, long itemId, long count, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null)
 	{
-		return InventoryRow156(slot, itemId, count, unsealed, durability);
+		return InventoryRow156(slot, itemId, count, unsealed, durability, enchant);
 	}
 
 	// DIAG fix-worn14: UPDATE_ITEM_LIST (opcode 14) worn-slot delta, sent on
@@ -11527,15 +11549,16 @@ public static partial class Packets
     public static byte[] WornSnapshot13(CharRow row) {
         var equipment=CharStore.GetEquipment(row).Where(e=>e.EquipSlot>=11 && GiftCatalog.AvatarSlot(e.ItemId)<0).OrderBy(e=>CharStore.ActorSlotForEquipSlot(e.EquipSlot)).ToArray();
         var seals=CharStore.GetUnsealed(row);var durability=CharStore.GetDurability(row);
-        var talismans=CharStore.GetWornTalismans(row);var petRows=PetInventory.Worn(PetInventory.Read(row),(CharStore.GetEquipSlotStat(row)&32)!=0);
+        var talismans=CharStore.GetWornTalismans(row);var petRows=PetInventory.WornSnapshot(PetInventory.Read(row),(CharStore.GetEquipSlotStat(row)&32)!=0);
+        var enchant=CharStore.GetItemEnchant(row);
         var result=new List<byte>{3};Wire.PutU16(result,checked((ushort)(equipment.Length+talismans.Count+BitConverter.ToUInt16(petRows,1))));
-        foreach(var item in equipment){var delta=WornUpdate14(CharStore.ActorSlotForEquipSlot(item.EquipSlot),item.EquipSlot,item.ItemId,seals,durability);result.AddRange(delta.AsSpan(3).ToArray());}
+        foreach(var item in equipment){var delta=WornUpdate14(CharStore.ActorSlotForEquipSlot(item.EquipSlot),item.EquipSlot,item.ItemId,seals,durability,enchant);result.AddRange(delta.AsSpan(3).ToArray());}
         foreach(var talisman in talismans.OrderBy(t=>t.Slot)){var core=new byte[153];BitConverter.GetBytes((ushort)talisman.Slot).CopyTo(core,0);BitConverter.GetBytes(talisman.Item).CopyTo(core,2);BitConverter.GetBytes(1u).CopyTo(core,6);talisman.Sockets.CopyTo(core,114);result.AddRange(core);}
-        // Container3 is a complete snapshot: pet row26 must accompany equipment.
+        // Container3 is a complete snapshot of the worn pet channel: creature 26 + artifacts 27/28/29 (+ skin 33 when unlocked), each a 153B Core153 row or its 0xFFFFFFFF delete row.
         result.AddRange(petRows.AsSpan(3).ToArray());return result.ToArray();
     }
 
-	public static byte[] WornUpdate14(int actorSlot, int equipSlot, long itemId, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null)
+	public static byte[] WornUpdate14(int actorSlot, int equipSlot, long itemId, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null)
 	{
 		List<byte> list = new List<byte> { 3 };
 		Wire.PutU16(list, 1);
@@ -11549,6 +11572,7 @@ public static partial class Packets
 			ApplyUnsealed153Worn(row, equipSlot, unsealed);
 			// fix5-repair: worn durability U16@11, keyed 65536 + EquipSlot.
 			ApplyDurability153(row, 65536 + equipSlot, itemId, durability);
+			ApplyItemEnchant(row, 0, 65536 + equipSlot, itemId, enchant);
 		}
 		else
 		{

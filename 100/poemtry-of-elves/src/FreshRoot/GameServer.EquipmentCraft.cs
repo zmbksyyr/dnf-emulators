@@ -1,4 +1,4 @@
-﻿using System;using System.Linq;using System.IO;using System.Collections.Generic;using System.Threading.Tasks;
+using System;using System.Linq;using System.IO;using System.Collections.Generic;using System.Threading.Tasks;
 namespace FreshRoot;
 public sealed partial class GameServer {
  private static byte[] ProjectCraftPacket(GameSession s,byte cls,ushort op,byte[] body){
@@ -13,7 +13,7 @@ public sealed partial class GameServer {
    var a=old.SingleOrDefault(i=>i.Slot==slot);var b=next.SingleOrDefault(i=>i.Slot==slot);
    bool craft=CharStore.GetCraftState(before).GetValueOrDefault(slot)!=CharStore.GetCraftState(s.Selected).GetValueOrDefault(slot);
    if(a==b&&!craft)continue;
-   await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,b.ItemId>0?b.ItemId:uint.MaxValue,b.Count,CharStore.GetUnsealed(s.Selected),CharStore.GetDurability(s.Selected)),"craft-item14-delta");
+   await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,b.ItemId>0?b.ItemId:uint.MaxValue,b.Count,CharStore.GetUnsealed(s.Selected),CharStore.GetDurability(s.Selected),CharStore.GetItemEnchant(s.Selected)),"craft-item14-delta");
   }
  }
  private async Task HandleAmplifyBookAsync(Stream stream,GameSession s,byte[] body){
@@ -32,7 +32,7 @@ public sealed partial class GameServer {
   try{
    if(!CurrentPlayer(s)||s.Phase!="Town"||body.Length<20)throw new InvalidDataException();byte method=body[0],list=body[1];ushort slot=BitConverter.ToUInt16(body,2);uint item=BitConverter.ToUInt32(body,4);short material=BitConverter.ToInt16(body,8),protection=BitConverter.ToInt16(body,10);uint textLength=BitConverter.ToUInt32(body,12);if(textLength>128||body.Length!=20+textLength||protection!=-1)throw new InvalidDataException();
    var before=s.Selected;bool ticketUse=EquipmentCraftCatalog.Data.Value.Tickets.ContainsKey(CharStore.GetInventory(s.Selected).FirstOrDefault(i=>i.Slot==material).ItemId);
-   var result=_store.AmplifyEquipment(s.Selected,method,list,slot,item,material);if(result==null)throw new InvalidDataException();ApplyTicketRow(s,result.Row);if(method==1&&!ticketUse)await BattlePassFactAsync(stream,s,38,1);var ack=new List<byte>{1,method};Wire.PutU16(ack,(ushort)material);Wire.PutU32(ack,(uint)result.Remaining);Wire.PutU16(ack,ushort.MaxValue);ack.Add(0);ack.Add(result.Previous);ack.Add(result.Result);ack.Add((byte)result.State.Upgrade);ack.Add(list);Wire.PutU16(ack,slot);Wire.PutU16(ack,ushort.MaxValue);if(result.Result==3){ack.Add((byte)result.Returns.Count);foreach(var r in result.Returns){Wire.PutU16(ack,r.Slot);Wire.PutU32(ack,r.Item);Wire.PutU32(ack,r.Count);}}Wire.PutU16(ack,ushort.MaxValue);Wire.PutU32(ack,0);ack.AddRange(new byte[2]);await SendAsync(stream,s,1,80,ack.ToArray(),"amplify-upgrade80");await SendCraftChangesAsync(stream,s,before);if(list==3)await SendAsync(stream,s,0,2,TownUserInfo549For(s),"amplify-worn2");await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(s.Selected)),"amplify-gold14");
+   var result=_store.AmplifyEquipment(s.Selected,method,list,slot,item,material);if(result==null)throw new InvalidDataException();ApplyTicketRow(s,result.Row);if(method==1&&!ticketUse)await BattlePassFactAsync(stream,s,38,1);var ack=new List<byte>{1,method};Wire.PutU16(ack,(ushort)material);Wire.PutU32(ack,(uint)result.Remaining);Wire.PutU16(ack,ushort.MaxValue);ack.Add(0);ack.Add(result.Previous);ack.Add(result.Result);ack.Add((byte)result.State.Upgrade);ack.Add(list);Wire.PutU16(ack,slot);Wire.PutU16(ack,ushort.MaxValue);if(result.Result==3){ack.Add((byte)result.Returns.Count);foreach(var r in result.Returns){Wire.PutU16(ack,r.Slot);Wire.PutU32(ack,r.Item);Wire.PutU32(ack,r.Count);}}Wire.PutU16(ack,ushort.MaxValue);Wire.PutU32(ack,0);ack.AddRange(new byte[2]);await SendAsync(stream,s,1,80,ack.ToArray(),"amplify-upgrade80");await SendCraftChangesAsync(stream,s,before);if(list==3)await SendSelfActorAsync(stream, s, TownUserInfo549For(s),"amplify-worn2");await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(s.Selected)),"amplify-gold14");
   }catch(InvalidDataException){await SendAsync(stream,s,1,80,Packets.Fail(19),"amplify-upgrade-denied80");}
  }
 }

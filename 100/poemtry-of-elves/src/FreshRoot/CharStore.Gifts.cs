@@ -10,11 +10,12 @@ namespace FreshRoot;
 
 public sealed partial class CharStore
 {
-    internal static CharRow PreviewGift(CharRow row,GiftCatalog.Plan plan)=>row with{StateJson=PetInventory.Write(WithAvatarInventory(WithInventory(row.StateJson,plan.Inventory),plan.Avatars),plan.Pets)};
+    internal static CharRow PreviewGift(CharRow row,GiftCatalog.Plan plan)=>row with{StateJson=PetInventory.Write(WithAvatarInventory(WithInventory(row.StateJson,plan.Inventory),plan.Avatars),PetInventory.NormalizeArtifactSlots(PetInventory.NormalizeSeeds(plan.Pets)))};
     public CharRow CommitGift(CharRow expected,GiftCatalog.Plan plan)
     {
+        var planPets=PetInventory.NormalizeArtifactSlots(PetInventory.NormalizeSeeds(plan.Pets));
         string state=WithAvatarInventory(WithInventory(expected.StateJson,plan.Inventory),plan.Avatars);
-        state=PetInventory.Write(state,plan.Pets);
+        state=PetInventory.Write(state,planPets);
         var previous=GetInventory(expected);
         var invClean=new System.Collections.Generic.List<(int Slot,long ItemId,long Count)>();
         var miangJades=JadeInventory.ReadState(state);
@@ -38,7 +39,7 @@ public sealed partial class CharStore
         var candidate=expected with {StateJson=state};
         if(!GetInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(invClean.OrderBy(i=>i.Slot))
             || !GetAvatarInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(plan.Avatars.OrderBy(i=>i.Slot))
-            || !PetInventory.Read(candidate).OrderBy(i=>i.Slot).SequenceEqual(plan.Pets.OrderBy(i=>i.Slot)))return null;
+            || !PetInventory.Read(candidate).OrderBy(i=>i.Slot).SequenceEqual(planPets.OrderBy(i=>i.Slot)))return null;
         return plan.Rewards.Any(r=>r.Kind=="premium")?CommitPremiumGift(expected,state,plan.Rewards):CommitCharacterState(expected,state);
     }
     private CharRow CommitCharacterState(CharRow expected,string state,int ceraCost=0,int? level=null)

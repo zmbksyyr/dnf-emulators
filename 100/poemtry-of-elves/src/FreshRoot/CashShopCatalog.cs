@@ -18,6 +18,11 @@ public static class CashShopCatalog
 	{
         { 1999001u, new Offer(490710946L, 1L, 300L) },
         { 1999002u, new Offer(490710947L, 1L, 1500L) },
+        // 节日礼包（客户端 Script.pvf etc/(r)cerashop.etc 同步上架，价格以 PVF 为准）
+        { 1999003u, new Offer(490710469L, 1L, 39000L) },   // 2022 新春礼包
+        { 1999004u, new Offer(490708666L, 1L, 26800L) },   // 2021 耕耘礼包（九霄骑士宣言）
+        { 1999005u, new Offer(490706700L, 1L, 22800L) },   // 2020 夏日礼包（阿拉德冲浪）
+        { 1999006u, new Offer(490709651L, 1L, 33800L) },   // 2021 金秋礼包
 		{
 			100000u,
 			new Offer(1L, 10L, 880L)
@@ -1424,6 +1429,10 @@ public static class CashShopCatalog
 		case 106206u:
 		case 108753u:
 		case 108754u:
+		case 1999003u:   // 节日礼包（商城"礼包"页）
+		case 1999004u:
+		case 1999005u:
+		case 1999006u:
 			return true;
 		default:
 			return false;

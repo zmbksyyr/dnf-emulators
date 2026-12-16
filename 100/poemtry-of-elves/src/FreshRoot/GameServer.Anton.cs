@@ -349,7 +349,7 @@ public sealed partial class GameServer
         // Inventory changed (ticket consumed): resend it like S100 does.
         uint gold = (uint)Math.Max(0, CharStore.GetGold(s.Selected));
         var inv = CharStore.GetInventory(s.Selected);
-        await SendAsync(stream, s, 0, 13, Packets.ItemMain13Town(gold, inv, (ushort)CharStore.GetExpansionExtraSlots(s.Selected), CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected)), "anton-ticket13");
+        await SendAsync(stream, s, 0, 13, Packets.ItemMain13Town(gold, inv, (ushort)CharStore.GetExpansionExtraSlots(s.Selected), CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected), CharStore.GetItemEnchant(s.Selected)), "anton-ticket13");
     }
 
     // op652: grant the picked card's loot, auto-grant the squad item once

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -48,6 +48,12 @@ public static class GiftCatalog
     private static readonly HashSet<long> CreatureConsumableIds = new(){ 24L, 25L, 26L };
     public static bool IsCreatureConsumable(long id) => CreatureConsumableIds.Contains(id);
     public static bool IsCreatureArtifact(long id) => Kinds.Value.TryGetValue(id, out var kind) && kind.Contains("artifact");
+    // Pet artifacts are worn on fixed native slots: red 27, blue 28, green 29.
+    public static int ArtifactWornSlot(long id)
+    {
+        if(!Kinds.Value.TryGetValue(id,out var kind))return -1;
+        return kind.Trim('[',']') switch{"artifact red"=>27,"artifact blue"=>28,"artifact green"=>29,_=>-1};
+    }
     private static string Kind(long id,string declared)
     {
         if(AvatarSlot(id)>=0)return "avatar";
@@ -61,6 +67,7 @@ public static class GiftCatalog
         }
         return declared;
     }
+    internal static bool RetiredEventItem(long item) => item is 490016725 or 490021624;
     public static bool Contains(long id)=>Definitions.Value.ContainsKey(id);
     public static Plan Build(CharRow row,byte[] body,ushort opcode,long now)
     {
@@ -91,6 +98,12 @@ public static class GiftCatalog
         string minimum=Section(text,"minimum level"),maximum=Section(text,"maximum level");
         if((int.TryParse(minimum,out var min)&&row.Level<min)||(int.TryParse(maximum,out var max)&&row.Level>max))
             throw new InvalidDataException("Character level does not meet this gift's requirement");
+        // [need material] <itemId> <count> ... : opening consumes these from the bag.
+        long[] need=Section(text,"need material").Length==0?Array.Empty<long>():Numbers(Section(text,"need material"));
+        if(need.Length%2!=0 || need.Any(v=>v<=0))throw new InvalidDataException("Malformed gift material list");
+        for(int i=0;i<need.Length;i+=2)
+            if(inventory.Where(x=>x.ItemId==need[i]).Sum(x=>x.Count)<need[i+1])
+                throw new InvalidDataException("Gift material is insufficient: "+need[i]);
         string type=Section(text,"stackable type");
         var rewards=new List<Reward>();
         if(opcode==510)
@@ -113,12 +126,27 @@ public static class GiftCatalog
             }
             else throw new InvalidDataException("Item is not a booster gift");
         }
+        rewards.RemoveAll(r=>RetiredEventItem(r.Item));
         if(rewards.Count==0 || rewards.Count>4096 || rewards.Any(r=>r.Item<=0 || r.Item>=uint.MaxValue || r.Count<1 || r.Count>int.MaxValue))
             throw new InvalidDataException("Invalid gift reward identity or count");
         // Plan every row first. Failure leaves both the source and all rewards untouched.
         int at=inventory.FindIndex(i=>i.Slot==slot);
         if(source.Count==1)inventory.RemoveAt(at);else inventory[at]=(slot,source.ItemId,source.Count-1);
-        // Issued boxes open for free; material costs belong to acquisition/exchange.
+        for(int i=0;i<need.Length;i+=2)
+        {
+            long left=need[i+1];
+            foreach(var material in inventory.Where(x=>x.ItemId==need[i]).OrderBy(x=>x.Slot).ToList())
+            {
+                if(left<=0)break;
+                int take=(int)Math.Min(left,material.Count);
+                long keep=material.Count-take;
+                int materialAt=inventory.IndexOf(material);
+                if(keep<=0)inventory.RemoveAt(materialAt);else inventory[materialAt]=(material.Slot,material.ItemId,keep);
+                left-=take;
+            }
+            if(left!=0)throw new InvalidDataException("Gift material is insufficient");
+        }
+        // Apply rewards only after validating and deducting the full opening cost.
         var avatars=CharStore.GetAvatarInventory(row).ToList();var added=new List<int>();var pets=PetInventory.Read(row);
         foreach(var reward in rewards)
         {
