@@ -517,6 +517,15 @@ public static partial class Client110DungeonModule
                     : null;
                 byte memberSlot = LocalOperationHopeAdmission.CardMember(outcome.Run);
 
+                bool blackDiamondCard = outcome.Run.Definition?.DisableBlackDiamondCardReward != true
+                    && (receipt.PaidCardReward?.BlackDiamondFree == true
+                        || receipt.ClearExperience?.BlackDiamondBonusPercent > 0
+                        || (outcome.Account is not null
+                            && LocalDungeonCombatRules.HasBlackDiamondBonus(
+                                outcome.Account,
+                                context.Session.Snapshot.Get<LocalChannelState>(),
+                                DateTimeOffset.UtcNow)));
+
                 byte[] n35 = partyFreeSeats is { Count: > 1 }
                     ? Client110DungeonPackets.SettlementCardsMultiSeatN35(
                         totals[0],
@@ -529,7 +538,8 @@ public static partial class Client110DungeonModule
                         receipt.RankExperienceAward,
                         namedViews,
                         memberSlot,
-                        blackDiamondExperience: receipt.BlackDiamondClearExperienceAward)
+                        blackDiamondExperience: receipt.BlackDiamondClearExperienceAward,
+                        blackDiamondCard: blackDiamondCard)
                     : Client110DungeonPackets.SettlementCardsN35(
                         totals[0],
                         totals[1],
@@ -542,7 +552,8 @@ public static partial class Client110DungeonModule
                         receipt.RankExperienceAward,
                         namedViews,
                         memberSlot,
-                        blackDiamondExperience: receipt.BlackDiamondClearExperienceAward);
+                        blackDiamondExperience: receipt.BlackDiamondClearExperienceAward,
+                        blackDiamondCard: blackDiamondCard);
                 await SendNoticeAsync(context, 35, packet.Sequence, n35, token);
 
                 if (receipt.PaidCardReward is { Surprise: true } && outcome.Settlement?.PaidCardRevealed != true)
