@@ -128,7 +128,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
     {
         // Archived activity introduction is reopened for already level100 characters.
         // The matching archive ends its EXP table at90; no level100 EXP is fabricated.
-        if(quest.FateIntroduction)return 0;
+        if(quest.FateIntroduction||quest.FateDungeon)return 0;
         if(_table is null || !_experience.TryGetValue(quest.Id,out var policy))throw new InvalidDataException("Quest experience policy is unsupported or unprepared");
         uint ordinaryReward=_table.Calculate(policy,level);
         return _experienceEvent.Apply(ordinaryReward);
@@ -148,10 +148,17 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             && Data("level").SequenceEqual(new[]{100,10000}) && Scalar("synchronization account quest",0)==1
             && Data("pre required quest").SequenceEqual(id==8884?Array.Empty<int>():new[]{8884})
             && Tag("reward type")=="item" && Data("reward int data").SequenceEqual(new[]{0,100});
+        bool fateDungeon=id==8886 && Scalar("event",0)==1 && Scalar("show quest on event",0)==4171
+            && Tag("grade")=="special" && Tag("type")=="clear a dungeon"
+            && Scalar("npc index",0)==400001287 && Scalar("complete npc index",0)==400001287
+            && Data("int data").SequenceEqual(new[]{400001963,-1})
+            && Data("level").SequenceEqual(new[]{100,10000}) && Scalar("synchronization account quest",0)==1
+            && Data("pre required quest").SequenceEqual(new[]{8885})
+            && Tag("reward type")=="item" && Data("reward int data").SequenceEqual(new[]{0,100});
         foreach(string name in new[]{"clear reward item","account collision quest","event quest","is account quest","expertjob level"})
             if(LocalGameplayResourceText.Section(text,name).Length>0)throw new InvalidDataException("Quest owner/reward is unsupported: "+name);
         // Native [account quest] is a presence flag and is commonly empty.
-        if(LocalGameplayResourceText.Blocks(text,"account quest").Length>0 || Scalar("event",0)!=0 && !fateIntroduction
+        if(LocalGameplayResourceText.Blocks(text,"account quest").Length>0 || Scalar("event",0)!=0 && !fateIntroduction && !fateDungeon
             || Scalar("creature kind",-1)>=0 || Scalar("expert job type",-1)>=0 || Scalar("is event",0)!=0 || Scalar("is account",0)!=0 || Scalar("exposed by npc",1)==0&&!legacyUpper)
             throw new InvalidDataException("Event/account/creature/profession/hidden quest eligibility is unsupported");
         // Native grade24 is mission, distinct from repeat4 and daily mission26.
@@ -163,12 +170,12 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         // Episode is a narrative grade, not the event/account ownership flag.
         // Restore ordinary episode objectives without relaxing the guards above
         // or changing the resource identity held by already accepted quests.
-        if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "episode" or "mission" or "achievement" or "common unique" or "realization" or "system") && !fateIntroduction&&!dailyCollection)throw new InvalidDataException("Repeated/daily or unknown quest grade is unsupported");
+        if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "episode" or "mission" or "achievement" or "common unique" or "realization" or "system") && !fateIntroduction&&!fateDungeon&&!dailyCollection)throw new InvalidDataException("Repeated/daily or unknown quest grade is unsupported");
         int subtype=Scalar("sub type",-1);var data=Data("int data");if(data.IsEmpty)throw new InvalidDataException("Quest objective data is empty");
         string type=Tag("type");var kind=type switch {"meet npc"=>LocalQuestKind.MeetNpc,"clear map"=>LocalQuestKind.ClearMap,
             "hunt enemy"=>LocalQuestKind.HuntEnemy,"hunt monster"=>LocalQuestKind.HuntMonster,"seeking"=>LocalQuestKind.Seeking,
             "seek n meet npc"=>LocalQuestKind.SeekAndMeetNpc,"quest clear"=>LocalQuestKind.QuestClear,"reach the range"=>LocalQuestKind.ReachRange,
-            "condition under clear"=>LocalQuestKind.ClearCondition,"look cinematic"=>LocalQuestKind.Cinematic,"question"=>LocalQuestKind.Question,"use item n meet npc"=>LocalQuestKind.UseItemAndMeetNpc,"custom multi condition" when LocalQuestDuelTraining.IsKnown(id)=>LocalQuestKind.DuelTraining,
+            "condition under clear"=>LocalQuestKind.ClearCondition,"look cinematic"=>LocalQuestKind.Cinematic,"question"=>LocalQuestKind.Question,"use item n meet npc"=>LocalQuestKind.UseItemAndMeetNpc,"custom multi condition" when LocalQuestDuelTraining.IsKnown(id)=>LocalQuestKind.DuelTraining,"clear a dungeon" when fateDungeon=>LocalQuestKind.FateDungeon,
             _=>throw new InvalidDataException("Quest objective has no migrated owner: "+type)};
         var materials=ImmutableArray<LocalQuestItemRequirement>.Empty;var children=ImmutableArray<ushort>.Empty;uint goldRequirement=0;
         LocalQuestTownCinematicTarget? cinematicTarget=null;byte questionChoices=0;
@@ -374,7 +381,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             if(selectionRows.IsEmpty||selectionRows.Length>ushort.MaxValue)throw new InvalidDataException("Selectable quest reward rows are empty or exceed the wire index");
         }
         return new(id,kind,subtype,data,Hash(text),(byte)low,(byte)high,job,grow,awakening,grade,(ushort)parent,required,answers.ToImmutable(),collisions,targets,nonTargets,children,materials,rewards,award)
-            {FateIntroduction=fateIntroduction,GoldAward=goldAward,GoldRequirement=goldRequirement,TpAward=tpAward,QuestionChoices=questionChoices,CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,DestinationRequirements=destinationRequirements,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,destinationDungeons,text),
+            {FateIntroduction=fateIntroduction,FateDungeon=fateDungeon,GoldAward=goldAward,GoldRequirement=goldRequirement,TpAward=tpAward,QuestionChoices=questionChoices,CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,DestinationRequirements=destinationRequirements,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,destinationDungeons,text),
                 AcceptItems=ParseAcceptanceItems(text,kind,materials),SelectionRewardRows=selectionRows,CascadeClear=Data("casecade clear").Select(IdValue).Distinct().ToImmutableArray(),SkillEffects=SkillEffects(text)};
     }
     private static ImmutableArray<LocalQuestItemRequirement> ParseAcceptanceItems(string text,LocalQuestKind kind,

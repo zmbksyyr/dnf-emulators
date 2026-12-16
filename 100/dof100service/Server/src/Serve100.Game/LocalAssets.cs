@@ -217,9 +217,17 @@ public static partial class LocalAssetsRules
     public static bool CanMoveEquipment(LocalAccountSnapshot account,LocalDungeonState? run,LocalAssetMove move,LocalTownRecovery? recovery=null)
     {
         if(CanMove(account,run,recovery))return true;
+        bool equipmentExchange=(move.SourceList==0 && move.DestinationList==3) || (move.SourceList==3 && move.DestinationList==0);
+        // A freshly created character auto-equips its starter weapon (bag 9 -> slot 12)
+        // before the client reports the town ready; the inventory is already projected.
+        if(equipmentExchange && account.Phase==LocalEntryPhase.TownLoading && account.Selected is not null
+            && LocalEntryRules.Owns(account,account.OwnerGuid) && recovery?.Current(account)!=true
+            && (run is null || run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting
+                || run.Owner!=account.OwnerGuid || run.Epoch!=account.Epoch || run.CharacterId!=account.Selected.Id))
+            return true;
         // Equipment may be exchanged while a loaded dungeon room is active;
         // other containers remain town-only and still use the normal gate.
-        if(!((move.SourceList==0 && move.DestinationList==3) || (move.SourceList==3 && move.DestinationList==0))
+        if(!equipmentExchange
             || !LocalEntryRules.Owns(account,account.OwnerGuid) || recovery?.Current(account)==true
             || run is null || !run.Current(account) || run.Phase!=LocalDungeonPhase.Ready || run.RunId==Guid.Empty
             || run.InCinematicLayer || run.Death is not null || !account.Selected!.Gameplay.Initialized

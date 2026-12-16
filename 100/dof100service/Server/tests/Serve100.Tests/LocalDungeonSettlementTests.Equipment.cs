@@ -47,6 +47,13 @@ internal static partial class LocalDungeonSettlementTests
             if(list!=0)Check.True(!LocalAssetsRules.CanMoveEquipment(f.Account,f.Run,move with {SourceList=list}));
         }
         Check.True(LocalAssetsRules.CanMoveEquipment(f.Account,LocalDungeonState.Empty,move));
+        // New-character starter auto-equip arrives before the client reports the town ready.
+        var loading=f.Account with {Phase=LocalEntryPhase.TownLoading};
+        Check.True(LocalAssetsRules.CanMoveEquipment(loading,LocalDungeonState.Empty,move));
+        Check.True(LocalAssetsRules.CanMoveEquipment(loading,null,move with {SourceList=3,DestinationList=0}));
+        Check.True(!LocalAssetsRules.CanMoveEquipment(loading,LocalDungeonState.Empty,move with {DestinationList=2}));
+        Check.True(!LocalAssetsRules.CanMoveEquipment(loading,LocalDungeonState.Empty,move,recovery));
+        Check.True(!LocalAssetsRules.CanMove(loading,null));
     }
 
     private static async Task ClearedEquipmentTcp()

@@ -258,6 +258,8 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
         var dpl=quests is ILocalQuestTicketCatalog dplQuests?LocalQuestTicketRules.DplCandidates(character,dplQuests):[];
         ushort[] available=ordinary.Concat(equipment).Concat(dpl).Distinct().Order().ToArray();
         return [(561,LocalQuestsPackets.Active(active)),(21,LocalQuestsPackets.Available(character.Level,available)),
-            (356,LocalQuestsPackets.Cleared(character.Gameplay.Quests.Cleared))];
+            Serve100.Protocol.Native.NativeGameCodec.Enabled
+                ?((ushort)342,LocalQuestsPackets.ClearedNative(character.Gameplay.Quests.Cleared))
+                :((ushort)356,LocalQuestsPackets.Cleared(character.Gameplay.Quests.Cleared))];
     }
 }

@@ -81,4 +81,13 @@ public static class LocalQuestsPackets
         var flags=new byte[30000];foreach(var row in rows){if(row.Key is 0 or >=30000 || row.Value==0)throw new ProtocolException("Invalid cleared quest flag");flags[row.Key]=row.Value;}
         return Compression.Compress(new PacketWriter(30004).U32(30000).Raw(flags).Bytes());
     }
+    /// <summary>原生客户端 0/342（旧启动器的 0/356 由桩改号并解压）：U32 N=最大已完成任务号+1，
+    /// 之后 N 字节、下标即任务号，不压缩。成品服抓包：完成 8885 后为 B6220000 + 8886 字节。</summary>
+    public static byte[] ClearedNative(IReadOnlyDictionary<ushort,byte> rows)
+    {
+        if(rows.Any(row=>row.Key is 0 or >=30000 || row.Value==0))throw new ProtocolException("Invalid cleared quest flag");
+        int count=rows.Count==0?0:rows.Keys.Max()+1;
+        var flags=new byte[count];foreach(var row in rows)flags[row.Key]=row.Value;
+        return new PacketWriter(4+count).U32((uint)count).Raw(flags).Bytes();
+    }
 }

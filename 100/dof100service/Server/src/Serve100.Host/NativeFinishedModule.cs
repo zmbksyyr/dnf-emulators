@@ -67,6 +67,9 @@ public static class NativeFinishedModule
             RouteKey key=new(TransportKind.Game,PacketDirection.ClientToServer,1,op);
             if(!registered.Contains(key))yield return new(key,new FixedReply(op,Convert.FromHexString(hex)));
         }
+        RouteKey story=new(TransportKind.Game,PacketDirection.ClientToServer,1,1438),guide=new(TransportKind.Game,PacketDirection.ClientToServer,1,495);
+        if(!registered.Contains(story))yield return new(story,new NativeClientViewFlags.StoryDigestAccepted());
+        if(!registered.Contains(guide))yield return new(guide,new NativeClientViewFlags.UiGuideCompleted());
         // 1/19 移动物品：末尾两个 U8 常为 0，会被当成块补齐裁掉，需要按解析结果选真实长度。
         BodyProbes.Register(19,new ParseProbe(body=>RequestParser.Move(body)));
         // 1/44 用药：保留字段全 0，同样会被裁短。
@@ -109,6 +112,10 @@ public static class NativeFinishedModule
             36 when account?.Selected is {} selected=>LocalEntryPackets.Fatigue(LocalEntryModule.View(selected)),
             // 角色列表和选角共用此模板。尚无回归资格判定，不把样本中的回归活动推给所有账号。
             108=>NativeEventListTemplate.WithoutEvent(push.Body,2531),
+            // 模板 0/342 是成品服样本角色的空已完成表，会把刚发的真实表覆盖掉。
+            342 when account?.Selected is {} cleared=>LocalQuestsPackets.ClearedNative(cleared.Gameplay.Quests.Cleared),
+            1370=>NativeClientViewFlags.StoryDigest(push.Body,account),
+            426=>NativeClientViewFlags.UiGuides(push.Body,account),
             _=>push.Body
         };
     private sealed class PushAfter(IFrameHandler inner) : IFrameHandler

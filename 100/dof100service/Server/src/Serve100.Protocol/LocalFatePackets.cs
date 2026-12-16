@@ -65,8 +65,9 @@ public static class LocalFatePackets
             throw new ProtocolException("Fate authorization requires five byte-sized grid/preset pairs");
         return presets.Select(v=>(byte)v).ToArray();
     }
-    public static byte[] Authorize15(IReadOnlyList<int> presets)=>new PacketWriter(15).U8(1)
-        .Raw(new byte[4]).Raw(Presets10(presets)).Bytes();
+    // 成品服 N1918 为 16 字节：U8(1)+U32(0)+10 预设+尾 U8(0)。少尾字节时卡片布局读错。
+    public static byte[] Authorize15(IReadOnlyList<int> presets)=>new PacketWriter(16).U8(1)
+        .Raw(new byte[4]).Raw(Presets10(presets)).U8(0).Bytes();
     public static byte[] AuthorizeRejected()=>new byte[3];
     // Reference951DED entry builder0600683F uses its K(cipher) one-byte ACK,
     // followed by N3, N28 and the two-U8 grade1774 notification.
@@ -307,14 +308,27 @@ public static class LocalFatePackets
             || objects.Any(o=>o.SceneSlot is 0 or >=ushort.MaxValue || o.TemplateId==0 || o.StackCount==0)
             || objects.Select(o=>o.SceneSlot).Distinct().Count()!=objects.Count)
             throw new ProtocolException("Invalid fate first layered scene projection");
-        var w=new PacketWriter(23+21*(actors.Count+objects.Count)).U8(run.X).U8(run.Y).U8(1).U32(run.Seed)
-            .U8(0).U8(0).U32(0).U8(1).U32(run.Map).U8((byte)actors.Count);
-        foreach(var actor in actors)w.U16(actor.AttachParameter).U32(actor.DefinitionIndex).U16(actor.EntityId).U32(actor.MonsterId)
-            .U8(actor.Level).U8(actor.Type).U8(actor.Classification).U8(actor.Attached).U32(actor.Team).U8(actor.PresenceExcluded);
+        // 原生客户端（无 AbsentFlag255 桩）：与普通副本一样每行在 Attached 后多一个真实 U8(255)，
+        // 头部第 9 字节起的 U32 为 1。成品服抓包（passive-20261216，活动 4171 入场 N29）逐字节如此。
+        // 少了这个字节，怪物行整体错位，入场后选卡时客户端卡死。
+        bool native=Native.NativeGameCodec.Enabled;
+        var w=new PacketWriter(23+(native?5:0)+22*(actors.Count+objects.Count)).U8(run.X).U8(run.Y).U8(1).U32(run.Seed)
+            .U8(0).U8(0).U32(native?1u:0u).U8(1).U32(run.Map).U8((byte)actors.Count);
+        foreach(var actor in actors)
+        {
+            w.U16(actor.AttachParameter).U32(actor.DefinitionIndex).U16(actor.EntityId).U32(actor.MonsterId)
+                .U8(actor.Level).U8(actor.Type).U8(actor.Classification).U8(actor.Attached);
+            if(native)w.U8(255);
+            w.U32(actor.Team).U8(actor.PresenceExcluded);
+        }
         w.U8((byte)objects.Count);
         foreach(var obj in objects)w.U8(obj.SourceOrdinal).U32(obj.SceneSlot).U32(obj.TemplateId).U32(obj.StackCount)
             .U16(obj.Field13).U8(obj.Field15).U16(obj.X).U16(obj.Y).U8(obj.Field20);
-        return w.U8(0).U8(0).U8(255).Bytes();
+        w.U8(0).U8(0).U8(255);
+        // 原生客户端在尾部还要一段 5 字节零块（成品服 passive-20261216 抓包 N29：…FF 00 00 00 00 00）。
+        // 少了它怪物不刷、进图选卡客户端崩溃。
+        if(native)w.U8(0).U8(0).U8(0).U8(0).U8(0);
+        return w.Bytes();
     }
     public static byte[] NodeAck()=>[1];
     // AF044 ACK1919 registers the empty45AAC0 consumer. Its failure still

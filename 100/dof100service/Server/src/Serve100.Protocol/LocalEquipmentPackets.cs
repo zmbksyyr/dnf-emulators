@@ -52,7 +52,12 @@ public static class LocalEquipmentPackets
         r[9]=row.Reinforcement;BinaryPrimitives.WriteUInt16LittleEndian(r.AsSpan(10),row.Durability);
         BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(12),row.LinkedTemplateId);
         r[58]=5;r[67]=1;r[72]=1;r[77]=1;r[86]=4;r[94]=5;
-        return r;
+        if(row.Slot>11)return r;
+        // 时装行（slot 0..11）与 ActorRowBody 一样在 24 处带徽章孔、染色两个变长块。
+        // 少了这两个长度，后面整行错位，客户端栈缓冲溢出（DNF+630E7ED，0xC0000409）。
+        var w=new PacketWriter(NativeActorRowWidth+8+row.AvatarSockets.Length+row.AvatarColors.Length)
+            .Raw(r.AsSpan(0,24).ToArray()).Block(row.AvatarSockets).Block(row.AvatarColors).Raw(r.AsSpan(24).ToArray());
+        return w.Bytes();
     }
     public static byte[] ActorRow(LocalEquipmentView row)
     {

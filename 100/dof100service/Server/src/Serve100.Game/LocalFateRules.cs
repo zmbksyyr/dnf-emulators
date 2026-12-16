@@ -85,12 +85,16 @@ public static class LocalFateRules
     }
     public static ImmutableArray<int> ChoosePresets(LocalFateDefinition definition,Func<int,int> random)
     {
+        // 成品服抓包：每阶段的 (grid,preset) 取自非默认格子（grid 0 是入场默认地图，不用于选卡）。
+        // 旧实现把 grid 固定成 DefaultGrid=0，客户端按入场地图排卡/刷怪 -> 怪不刷、点卡崩溃。
+        var options=definition.Layouts.Keys.Where(key=>key.Grid!=definition.DefaultGrid)
+            .OrderBy(key=>key.Grid).ThenBy(key=>key.Preset).ToArray();
+        if(options.Length==0)throw new InvalidDataException("Activity has no non-default layout grid");
         var result=ImmutableArray.CreateBuilder<int>(10);
         for(int phase=0;phase<5;phase++)
         {
-            int[] options=definition.Layouts.Keys.Where(key=>key.Grid==definition.DefaultGrid).Select(key=>key.Preset).Order().ToArray();
             int chosen=random(options.Length);if(chosen<0 || chosen>=options.Length)throw new InvalidDataException("Activity entropy is outside its requested bound");
-            result.Add(definition.DefaultGrid);result.Add(options[chosen]);
+            result.Add(options[chosen].Grid);result.Add(options[chosen].Preset);
         }
         return result.MoveToImmutable();
     }

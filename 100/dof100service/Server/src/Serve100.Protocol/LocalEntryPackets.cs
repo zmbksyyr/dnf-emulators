@@ -535,9 +535,15 @@ public static class LocalEntryPackets
             .Raw(new byte[12]).Raw(new byte[5]).U32(0).U16(0).U32(0).U32(0).U8(0)
             .U8(0).U32(0).U8(0).U8(0).Bytes();
     }
-    private static IReadOnlyList<LocalEquipmentView> Equipment(LocalCharacterView character)=>character.Worn.Count!=0
-        ?character.Worn.OrderBy(row=>row.Slot).ToArray():character.Weapon is {} weapon
-            ?[new(12,weapon.TemplateId,weapon.QualitySeed,weapon.Durability,new byte[119])]:[];
+    // 武器单独存放在 Weapon；Worn 里只有时装等时不能丢掉武器，否则客户端拿到
+    // "有武器装扮无武器"的外观，进城后崩溃。
+    private static IReadOnlyList<LocalEquipmentView> Equipment(LocalCharacterView character)
+    {
+        var rows=character.Worn.ToList();
+        if(rows.All(row=>row.Slot!=12) && character.Weapon is {} weapon)
+            rows.Add(new(12,weapon.TemplateId,weapon.QualitySeed,weapon.Durability,new byte[119]));
+        return rows.OrderBy(row=>row.Slot).ToArray();
+    }
     private static void EquipmentRows(PacketWriter writer,IReadOnlyList<LocalEquipmentView> worn,LocalCreatureView? pet=null,LocalCreatureView? skin=null)
     {
         writer.U8(checked((byte)(worn.Count+(pet is null?0:1)+(skin is null?0:1))));

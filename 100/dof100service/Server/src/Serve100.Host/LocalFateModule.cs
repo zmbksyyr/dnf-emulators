@@ -8,8 +8,39 @@ namespace Serve100.Host;
 public static class LocalFateModule
 {
     private static readonly ushort[] EventOpcodes=[1918,1919,1894,681,1895,1896,18];
+    // 原生包体按块补零，TcpServer 先裁掉尾零再逐字节加长，由探针挑真实长度。
+    // 没有探针时取第一个候选：成品服 C681 阵营 4B100000 09000000 00000000 会被裁成 5 字节
+    // （左阵营值 0 被当成补零），解析失败直接断线——这就是"进选卡就出问题"。
+    // C1919 FEFF..FF+16 个零同理会被裁成 8 字节。
+    private static readonly ushort[] ProbedOpcodes=[681,1919,1896,1894,1895];
+    private sealed class FateBodyProbe : IBodyProbe
+    {
+        public bool Accepts(WirePacket packet)
+        {
+            try
+            {
+                if(packet.Opcode==681 && packet.Body.Length>=4
+                    && System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(packet.Body)==4170)
+                    return packet.Body.Length>=8;
+                _=Parse(packet);return true;
+            }
+            catch(ProtocolException){return false;}
+        }
+    }
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,ILocalFateCatalog catalog,LocalBattlePassSchedule? battlePass=null)
     {
+        var fateProbe=new FateBodyProbe();
+        foreach(ushort opcode in ProbedOpcodes)BodyProbes.Register(opcode,fateProbe);
+        // 副本内通用请求同样会被裁掉尾零：成品服 C40 EF01C101+零（死亡 X/Y/Related），
+        // 我方曾裁成 4 字节 → 解析失败断线。普通副本和命运共用这些解析器。
+        BodyProbes.Register(40,new ParseBodyProbe(body=>LocalRevivalPackets.ReadDeath(body)));
+        BodyProbes.Register(41,new ParseBodyProbe(body=>LocalRevivalPackets.ReadRevive(body)));
+        BodyProbes.Register(39,new ParseBodyProbe(body=>LocalDungeonPackets.ReadDeathReport(body)));
+        BodyProbes.Register(43,new ParseBodyProbe(body=>
+        {
+            try{if(body.Length==20)LocalFatePackets.ReadPickup20(body);else LocalFatePackets.ReadPickup24(body);}
+            catch(ProtocolException){LocalDungeonDropPackets.ReadPickup(body);}
+        }));
         var keys=new HashSet<RouteKey>();
         foreach(var route in inner)
         {
@@ -247,7 +278,9 @@ public static class LocalFateModule
             case LocalFateStatus.Entered:
                 var room=outcome.Dungeon.Room??definition.LoadingDungeon.Start;
                 var wire=new LocalDungeonWireRun(definition.DungeonId,definition.LoadingDungeon.MazeIndex,definition.LoadingDungeon.BossX,
-                    definition.LoadingDungeon.BossY,room.X,room.Y,room.MapId,outcome.Dungeon.Seed,
+                    // 成品服四份命运抓包（r1-r3、fin4）的 N29 种子恒为 1；客户端用它驱动本地随机（属性卡效果等）。
+                    definition.LoadingDungeon.BossY,room.X,room.Y,room.MapId,
+                    Serve100.Protocol.Native.NativeGameCodec.Enabled?1u:outcome.Dungeon.Seed,
                     room.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type)).ToArray(),outcome.Dungeon.ActorFirst);
                 // Activity C16 can arrive without the ordinary C15/N27 flow.
                 // Prepare scene2 before N28 selects Destiny2 and N29 checks
