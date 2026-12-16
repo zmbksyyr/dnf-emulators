@@ -418,12 +418,13 @@ public static partial class LocalAssetsRules
             && row.Slot==other.Slot && row.Raw119.AsSpan().SequenceEqual(other.Raw119.AsSpan())));
     public static bool SameAccountFacts(LocalAccountSnapshot left,LocalAccountSnapshot right)
     {
-        if((left with {Characters=right.Characters,Selected=right.Selected,Exchange=right.Exchange,GameOptions=right.GameOptions,Client110GameOptions=right.Client110GameOptions,Hotkeys=right.Hotkeys,QuickChat=right.QuickChat,Backgrounds=right.Backgrounds,Adventure=right.Adventure})!=right
+        if((left with {Characters=right.Characters,Selected=right.Selected,Exchange=right.Exchange,GameOptions=right.GameOptions,Client110GameOptions=right.Client110GameOptions,Hotkeys=right.Hotkeys,KeyProfiles110=right.KeyProfiles110,QuickChat=right.QuickChat,Backgrounds=right.Backgrounds,Adventure=right.Adventure})!=right
             || !left.Adventure.Same(right.Adventure)
             || !LocalQuickChatRules.Same(left.QuickChat,right.QuickChat)
             || !LocalBackgroundRules.Same(left.Backgrounds,right.Backgrounds)
             || !left.GameOptions.AsSpan().SequenceEqual(right.GameOptions.AsSpan())
             || !left.Client110GameOptions.AsSpan().SequenceEqual(right.Client110GameOptions.AsSpan())
+            || !left.KeyProfiles110.Same(right.KeyProfiles110)
             || !left.Hotkeys.AsSpan().SequenceEqual(right.Hotkeys.AsSpan())
             || !LocalFateExchangeRules.Same(left.Exchange,right.Exchange) || left.Characters.Length!=right.Characters.Length
             || (left.Selected is null)!=(right.Selected is null))return false;
