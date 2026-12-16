@@ -934,8 +934,9 @@ public static partial class Client110DungeonModule
                     command = new LocalPlayerDeathCommand(x, y, related);
                     break;
                 case 41:
-                    bool allowExpiredWindow = context.Session.Snapshot.Get<LocalDungeonState>() is { Definition.Id: var reviveDgnId }
-                        && reviveDgnId is >= Client110BakalRaidModule.FirstDungeonId and <= Client110BakalRaidModule.LastDungeonId;
+                    bool allowExpiredWindow = context.Session.Snapshot.Get<LocalDungeonState>() is { Definition.Id: var reviveDgnId } reviveRun
+                        && (reviveDgnId is >= Client110BakalRaidModule.FirstDungeonId and <= Client110BakalRaidModule.LastDungeonId
+                            || reviveDgnId == 100003219 && reviveRun.RunId == context.PreBakalLivePeerRevivalRun);
                     command = new LocalCoinRevivalCommand(LocalRevivalPackets.ReadRevive(packet.Body))
                     {
                         AllowExpiredWindow = allowExpiredWindow
