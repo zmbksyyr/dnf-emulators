@@ -14,6 +14,8 @@ public sealed record LocalAssetMove(ushort Sequence, byte SourceList, ushort Sou
     uint ActorIndex, byte State0, byte State1)
 {
     public bool Client110ImplicitDestination { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Client110WearMove { get; init; }
 
     // An omitted destination template is inferred from the occupied slot. The slot can contain
     // a different item after the move, while the retransmitted client input is identical.

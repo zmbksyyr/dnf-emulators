@@ -33,7 +33,14 @@ public static partial class Program
                     Salvage = bridge110 && gameplay.LocalAccountEnabled
                         ? new(id=>sp.GetRequiredService<LocalCommerceCatalog>().InspectSalvage(id),
                             id=>sp.GetRequiredService<LocalCommerceCatalog>().SalvageMaterialName(id),
-                            ()=>sp.GetRequiredService<LocalCommerceCatalog>().BattlePass) : null
+                            ()=>sp.GetRequiredService<LocalCommerceCatalog>().BattlePass,
+                            id=>
+                            {
+                                var expert=sp.GetRequiredService<LocalExpertJobCatalog>();
+                                expert.PrepareDisassembly([id]);
+                                return LocalSalvageSelection.SupportsUnidentified(expert,id)
+                                    && sp.GetRequiredService<LocalCommerceCatalog>().SalePrice(id)>0;
+                            }) : null
                 };
             });
         }
