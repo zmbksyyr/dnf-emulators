@@ -38,6 +38,7 @@ public static class Client110HostM5Tests
         yield return ("110CN Host M5 public town (38,0) C35 and C623 movement pushes updated N24 coordinates to same-scene peers", PublicTownMovementBroadcastsUpdatedN24);
         yield return ("110CN Host M5 solo entry/movement emits zero extra visibility frames and SendPetSatietyAsync emits 10B N103", SoloZeroExtraFramesAndPetSatiety10B);
         yield return ("110CN Host M5 public town departure via C1418/C7 sends N6 removal to previous scene peers", PublicTownDepartureSendsN6Removal);
+        yield return ("110CN Host M5 queued town updates reject stale actors, owners and selections without losing leave", DeferredTownAudience);
         yield return ("110CN Host M5 legion channel uses incremental N23 (no N24), blocks solo C36 into waiting area and isolates waiting area by party", LegionLobbyUsesIncrementalN23AndWaitingAreaEnforcesPartyIsolation);
         yield return ("110CN Host M5 selector-return C35 recovery re-projects same-scene peers and transient town motion skips MySQL save", SelectorReturnTownRecoveryRestoresMutualVisibilityAndSkipsTransientMotionPersistence);
     }
@@ -634,6 +635,41 @@ public static class Client110HostM5Tests
         }
         Check.Equal(0, fixture.Frames[otherTown.Session].Count);
         Check.Equal(0, fixture.Frames[otherChannel.Session].Count);
+    }
+
+    private static async Task DeferredTownAudience()
+    {
+        await using var fixture = new HostM5Fixture();
+        var actor = await fixture.AddPeerAsync(53, "甲玩家", 38, 0, phase: LocalEntryPhase.Selected);
+        var viewer = await fixture.AddPeerAsync(54, "乙玩家", 38, 0);
+        // Hold the real routing guards until the recipient's send pump would check them.
+        var pending = new List<Func<bool>>();
+        fixture.Online[fixture.Online.IndexOf(viewer)] = viewer with { TrySendBatch = (_, guard) => { pending.Add(guard); return true; } };
+        await fixture.DispatchAsync(actor, LocalEntryPackets.SyncOpcode, []);
+        await fixture.DispatchAsync(actor, 35, C35Body(555, 255, 3));
+        Check.Equal(2, pending.Count);
+        Check.True(pending.All(current => current()), "Same-scene movement must not cancel entry");
+        await fixture.DispatchAsync(actor, LocalEntryPackets.ReturnOpcode, []);
+        Check.Equal(3, pending.Count);
+        Check.True(!pending[0]() && !pending[1](), "A departed actor must not reappear from the queue");
+        Check.True(pending[2](), "Departure must still clear the original viewer");
+
+        var target = viewer.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+        var channel = viewer.Session.Snapshot.Get<LocalChannelState>()!;
+        await viewer.Session.SubmitAsync(new SetStateCommand(target, channel with { SelectionGeneration = 1 }));
+        Check.True(!pending[2](), "Old removal must not reach a new selection in the same town");
+
+        pending.Clear();
+        var other = await fixture.AddPeerAsync(55, "丙玩家", 38, 0);
+        await fixture.DispatchAsync(other, 35, C35Body(605, 265, 3));
+        Check.True(pending.Single()(), "A new actor can still move");
+        var source = other.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+        await other.Session.SubmitAsync(new SetStateCommand(source with { Epoch = source.Epoch + 1 }));
+        Check.True(!pending[0](), "Old owner movement must not reach the same scene");
+        await fixture.DispatchAsync(other, 35, C35Body(610, 270, 3));
+        Check.True(pending[1](), "New owner can still move");
+        await viewer.Session.SubmitAsync(new SetStateCommand(target with { Epoch = target.Epoch + 1 }));
+        Check.True(!pending[1](), "Movement must be addressed to the original viewer owner");
     }
 
     private static async Task PublicTownMovementBroadcastsUpdatedN24()

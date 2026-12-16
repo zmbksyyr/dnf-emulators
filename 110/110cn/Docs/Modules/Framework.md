@@ -14,6 +14,8 @@ IPreparedCommandEffect.Success在持久化提交前完成材料化；Commit返�
 
 TCP对端断线监测使用一字节异步Peek，只以非空缓冲读取返回0确认EOF，不用Poll与Available的两次状态观察判断关闭。接收泵仍是唯一字节消费者；Peek看到待读数据时按50ms节拍重试，接收队列阻塞而socket数据已读空时，真正的FIN仍能取消原owner及在途命令。关闭会取消待完成Peek并等待监测、收发、分派、owner及生命周期释放。
 
+110CN 公共城镇向其他连接排队的入场、移动通知，在发送时复核双方的角色、账号 epoch、选角代次、频道、区域及队伍或攻坚队范围。离场只要求原接收方仍有效，允许已退出的角色清除原模型。发送泵只合并同角色、同类型的普通中途走步，保留停步和带动作状态或参数的通知。角色移除会中断该角色的合并，场景切换、压缩消息及有回执或完成回调的消息也会中断合并。
+
 ## 注册与扩展
 
 IFrameHandler和RouteContext只适配，不直接操作SQL；RouteRegistry按transport、direction、class、opcode唯一注册，重复键启动即失败。Protocol与Game各自独立；Game不能引用Host/Protocol/Infrastructure、Socket或SQLite。CHECK.bat默认执行文件边界、必要构建和smoke，包含五项目及实际DLL依赖检查；框架变化按影响选择对应组或用例，并扩展实际受影响调用方，完整basic显式按需执行。具体能力与限制见[自动依赖检查](../Architecture.md#自动依赖检查)。同程序集内的调用职责及运行行为仍需代码审查和回归确认。

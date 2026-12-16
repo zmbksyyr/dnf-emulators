@@ -20,7 +20,15 @@ public static class Client110SocialModule
     private const ushort PositionCommandOpcode = 35;
     private const ushort RemoveActorNoticeOpcode = 6;
 
-    private sealed record ReadyPeer(RouteContext Context, LocalCharacter Character);
+    private readonly record struct TownIdentity(ushort Character, long Epoch, long? Selection)
+    {
+        // CaptureReady has already verified ownership against this same immutable snapshot.
+        public static TownIdentity Capture(SessionSnapshot snapshot, LocalCharacter actor)
+            => new(actor.Id, snapshot.Get<LocalAccountSnapshot>()!.Epoch,
+                snapshot.Get<LocalChannelState>()?.SelectionGeneration);
+    }
+
+    private sealed record ReadyPeer(RouteContext Context, LocalCharacter Character, TownIdentity Identity);
 
     public static bool IsSeriaPrivateRoom(uint town, uint area) => town == 38 && area == 1;
 
@@ -246,8 +254,9 @@ public static class Client110SocialModule
                 || !seen.Add(peer.Session))
                 continue;
 
-            if (CaptureReady(peer, requireTownScene: true) is { } character)
-                result.Add(new(peer, character));
+            var snapshot = peer.Session.Snapshot;
+            if (CaptureReady(peer, snapshot, requireTownScene: true) is { } character)
+                result.Add(new(peer, character, TownIdentity.Capture(snapshot, character)));
         }
 
         return result;
@@ -294,6 +303,7 @@ public static class Client110SocialModule
 
     private static bool IsInPublicTown(
         RouteContext context,
+        TownIdentity expected,
         int channelId,
         ushort town,
         ushort area,
@@ -307,7 +317,9 @@ public static class Client110SocialModule
         if (context.ChannelId != channelId || IsSeriaPrivateRoom(town, area))
             return false;
 
-        if (CaptureReady(context, requireTownScene: true) is not { } current
+        var snapshot = context.Session.Snapshot;
+        if (CaptureReady(context, snapshot, requireTownScene: true) is not { } current
+            || TownIdentity.Capture(snapshot, current) != expected
             || current.Town != town
             || current.Area != area)
             return false;
@@ -467,7 +479,11 @@ public static class Client110SocialModule
 
             var targetPeer = peer.Context;
             var sendFrame = frame;
-            enqueue([sendFrame], () => IsInPublicTown(targetPeer, channelId, oldTown, oldArea, parties, waitingArea ? departedPartyId : null, bakalRaid, bakalCampArea ? departedBakalRaidId : null, raids, legacyRaidIsolated ? departedLegacyRaidId : null));
+            // The actor is already gone. Only the original viewer can receive its removal.
+            var targetIdentity = peer.Identity;
+            enqueue([sendFrame], () => IsInPublicTown(targetPeer, targetIdentity, channelId, oldTown, oldArea, parties,
+                waitingArea ? departedPartyId : null, bakalRaid, bakalCampArea ? departedBakalRaidId : null,
+                raids, legacyRaidIsolated ? departedLegacyRaidId : null));
         }
     }
 
@@ -1494,12 +1510,13 @@ public static class Client110SocialModule
             if (otherPeers.Count == 0)
                 return result;
 
-            var afterAccount = context.Session.Snapshot.Get<LocalAccountSnapshot>();
+            var afterSnapshot = context.Session.Snapshot;
+            var afterAccount = afterSnapshot.Get<LocalAccountSnapshot>();
             bool stillInTownRecovery = afterAccount is not null
-                && context.Session.Snapshot.Get<LocalTownRecovery>() is { } afterRecovery
+                && afterSnapshot.Get<LocalTownRecovery>() is { } afterRecovery
                 && afterRecovery.Current(afterAccount);
             bool recoveredToTown = hadTownRecovery && !stillInTownRecovery;
-            var after = CaptureReady(context, requireTownScene: true);
+            var after = CaptureReady(context, afterSnapshot, requireTownScene: true);
 
             // 若离开原先所在的室外公共城镇或准备房间/营地：同角色切房间发 N23 移除模型并保留队伍，仅真正离场发 N6。
             if (before is not null
@@ -1538,6 +1555,10 @@ public static class Client110SocialModule
             ushort targetTown = after.Town;
             ushort targetArea = after.Area;
             bool specialLobby = IsSpecialLobbySession(context);
+            var actorIdentity = TownIdentity.Capture(afterSnapshot, after);
+            bool StillHere(RouteContext participant, TownIdentity identity)
+                => IsInPublicTown(participant, identity, context.ChannelId, targetTown, targetArea,
+                    parties, afterPartyId, bakalRaid, afterBakalRaidId, raids, afterLegacyRaidId);
 
             // 选图退出(C132)或副本回城(C42/C72/死亡超时)后，客户端由 N23+N24(仅自己) 回到城镇并经首次 C35/C623 解除
             // LocalTownRecovery 屏障；此时必须与进城/切区同等触发双向同屏重投影，防止队友/同图玩家隐身消失。
@@ -1586,7 +1607,7 @@ public static class Client110SocialModule
                 };
                 byte[] selfMode0Frame = NoticeFrame(
                     LocalEntryPackets.RosterOpcode,
-                    LocalActorProjection.Client110Mode0(context, context.Session.Snapshot, selfView),
+                    LocalActorProjection.Client110Mode0(context, afterSnapshot, selfView),
                     0);
                 byte[] selfEnterFrame = specialLobby
                     ? PeerAreaFrame110(selfView, after, 0)
@@ -1598,9 +1619,10 @@ public static class Client110SocialModule
                         continue;
 
                     var targetPeer = peer.Context;
+                    var targetIdentity = peer.Identity;
                     enqueue(
                         [selfMode0Frame, selfEnterFrame],
-                        () => IsInPublicTown(targetPeer, context.ChannelId, targetTown, targetArea, parties, afterPartyId, bakalRaid, afterBakalRaidId, raids, afterLegacyRaidId));
+                        () => StillHere(context, actorIdentity) && StillHere(targetPeer, targetIdentity));
                 }
 
                 return result;
@@ -1650,9 +1672,10 @@ public static class Client110SocialModule
                         continue;
 
                     var targetPeer = peer.Context;
+                    var targetIdentity = peer.Identity;
                     enqueue(
                         [moveFrame],
-                        () => IsInPublicTown(targetPeer, context.ChannelId, targetTown, targetArea, parties, afterPartyId, bakalRaid, afterBakalRaidId, raids, afterLegacyRaidId));
+                        () => StillHere(context, actorIdentity) && StillHere(targetPeer, targetIdentity));
                 }
             }
 
