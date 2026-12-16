@@ -11,7 +11,9 @@ public sealed partial class GameServer {
    if(s.MapId==400000709u){target=400000708u;transition=1;}else if(s.MapId==400000708u){target=400000709u;transition=2;}else return true;index=8;}
   }else{(target,index)=Packets.RoomAt(s.DungeonId,x,y);if(index<0||target==s.MapId)return true;}
   s.MapId=target;s.Room=index;s.RoomKills.Clear();s.Phase="DungeonSelect";s.KilledByMap.TryGetValue(target,out var killed);
-  var packet=Packets.StartMap(target,523124044u,killed);packet[2]=transition;
+  var packet=transition==0 && Packets.ResumeBarrierRoom(target,s.LoadedStoryRooms)
+      ? Packets.ResumeStoryRoom(x,y,523124044u) : Packets.StartMap(target,523124044u,killed);
+  packet[2]=transition;
   await SendAsync(stream,s,1,45,new byte[]{1},"extended-move45");await SendAsync(stream,s,0,29,packet,"extended-map29");
   _log.Write($"DIAG extended-room char={s.Selected.Id} dungeon={s.DungeonId} map={target} transition={transition}");return true;
  }

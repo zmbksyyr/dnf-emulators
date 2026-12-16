@@ -57,7 +57,7 @@ public static class StorySelector
                 QuestCollectionDrops.Handles(id) && QuestCollectionDrops.Remaining(s.Selected,id)==0 ||
                 EpicQuests.IsQuestClear(id) && EpicQuests.QuestClearReady(s.Selected,id))continue;
             var layout=SirocoQuestChain.ForQuest(id);
-            if(layout==null || (parent==0?id:parent)>3514 || !allowed.Contains((int)layout.Dungeon))continue;
+            if(layout==null || (parent==0?id:parent)>12301 || !allowed.Contains((int)layout.Dungeon))continue;
             targets.Add(layout.Dungeon);
         }
         return targets.Count==1?targets.First():0;

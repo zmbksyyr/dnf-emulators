@@ -11845,7 +11845,9 @@ public static partial class Packets
 			PutU8(list, monsters[i].Item5);
 			PutU8(list, monsters[i].Item6);
 			Wire.PutU32(list, NativeMonsterTeam(mapId,monsters[i].Item1));
-			PutU8(list, WisdomPhase(mapId,monsters[i].Item1)==0&&IsExtendedFriend(mapId,monsters[i].Item1)?(byte)1:(byte)0);
+			// A hostile cinematic double still belongs to the enemy faction on the wire.
+			bool stagedEnemy=IsStoryExtra(mapId,monsters[i].Item1) && NativeMonsterTeam(mapId,monsters[i].Item1)==100;
+			PutU8(list, !stagedEnemy&&WisdomPhase(mapId,monsters[i].Item1)==0&&IsExtendedFriend(mapId,monsters[i].Item1)?(byte)1:(byte)0);
 		}
 		PutZ(list, 3);
 		PutU8(list, byte.MaxValue);

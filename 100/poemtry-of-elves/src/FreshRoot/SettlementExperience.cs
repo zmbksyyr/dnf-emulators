@@ -59,7 +59,7 @@ public sealed class SettlementExperience
         // Ghent and the Oceanic Express: individual legacy miniboss variants.
         56503 or 56501 or 56106 or 56714 or 56502 or 56713 or 56021 or
         56022 or 59015 or 59013 or 59014 or 56422 or 56001 or 56128 or
-        56005 or 56002 or 61184 or 56134 or 56135 or 56124 or 56008 or
+        56005 or 56002 or 56006 or 61184 or 56134 or 56135 or 56124 or 56008 or
         56030 or 59017 or 59016 or 56029 or 65473 or 65486 or 61192 or
         // Story variants with named counterparts in the PVF.
         56159 or 56476 or 56425 or 56468 or 58000 or 56162 or 56163 or

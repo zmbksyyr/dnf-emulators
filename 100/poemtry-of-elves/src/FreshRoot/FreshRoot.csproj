@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup><EmbeddedResource Include="story-cast.json" /></ItemGroup>
   <PropertyGroup>
     <AssemblyName>FreshRoot</AssemblyName>
     <GenerateAssemblyInfo>False</GenerateAssemblyInfo>

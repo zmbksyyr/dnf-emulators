@@ -27,10 +27,13 @@ public sealed partial class GameServer {
    return true;
   }
   bool resume=!target.Layer && s.LoadedStoryRooms.Contains(target.Id)
-      && layout.Rooms.Any(r=>r.Layer && r.X==x && r.Y==y);
+      && ((!changeLayer && Packets.ResumeBarrierRoom(target.Id,s.LoadedStoryRooms))
+          || layout.Rooms.Any(r=>r.Layer && r.X==x && r.Y==y));
   const uint seed=523124044u;
   s.KilledByMap.TryGetValue(target.Id,out var killed);
-  var packet=resume ? Packets.ResumeStoryRoom(x,y,seed) : Packets.StartMap(target.Id,seed,killed);
+  var packet=resume ? Packets.ResumeStoryRoom(x,y,seed)
+      : (layout.Dungeon==88 || target.Id==92416) ? Packets.GateStoryRoom(target.Id,seed,killed,s.LoadedStoryRooms.Contains(target.Id))
+      : Packets.StartMap(target.Id,seed,killed);
   // Same XY does not identify the return floor. Exit the layer (2)
   // while retaining the base room (create=0), unlike a normal walk (0).
   bool returning=here.Layer && !target.Layer && here.X==x && here.Y==y;

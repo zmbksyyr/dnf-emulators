@@ -86,6 +86,10 @@ public static class EpicQuests
     {
         if (row == null || !QuestClearMap.Value.TryGetValue(quest, out var def) || def.Required.Length == 0) return false;
         var completed = QuestCatalog.EffectiveCompleted(row).ToHashSet();
+        // Midnight Operation is sequential: speak with NPC 57 (3564),
+        // then clear Night Raid (3565). The dialogue alone must not
+        // expose the final turn-in or remove the dungeon route.
+        if (quest == 3540) return def.Required.All(completed.Contains);
         return def.SubType == 2
             ? def.Required.Any(completed.Contains)
             : def.Required.All(completed.Contains);
