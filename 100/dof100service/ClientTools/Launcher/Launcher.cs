@@ -90,6 +90,7 @@ internal static partial class Program
    if(configureOnly){complete=true;return 0;}
    ClientFileVerification.Verify(Project,Client,args.Contains("--check"),Log);
    Log("LOCAL_BACKGROUND_CALLBACK_CHECK "+LocalBackgroundCompatibility.Verify(Client));
+   LocalBackgroundCompatibility.Restore(Client,Log);
    foreach(string name in new[]{"Script.pvf","dstr.dat","D3DX9_43.dll"})if(!File.Exists(Path.Combine(Client,name)))throw new Exception("缺少客户端文件："+name);
    UnwrappedPvf=PvfCompatibility.IsUnwrapped(Path.Combine(Client,"Script.pvf"));
    Log("PVF mode: "+(UnwrappedPvf?"unwrapped client100_nkpi":"original wrapped PVF"));

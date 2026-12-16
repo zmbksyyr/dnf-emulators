@@ -105,18 +105,26 @@ internal static partial class Program
  // It exits with the client and never touches server or game data.
  static void MonitorLocalBackground(Target target)
  {
- while(true){
-   try{
-    target.Process.Refresh();if(target.Process.HasExited){FinishFormulaProbeOnExit(target);FinishDamageObserverOnExit(target);FinishChainObserver(target);FinishImageLoadObserverOnExit(target);return;}
-    TryPatchLocalBackgroundFromNotification(target);
-    TryPatchLocalBackground(target);
-    TryInstallImageLoadObserver(target);
-    PollImageLoadObserver(target);
-    PollFormulaProbe(target);
-    PollDamageObserver(target);
-    PollChainObserver(target);
-   }catch{if(target.Process.HasExited)return;}
-   Thread.Sleep(2);
+ DateTime started;
+ try{started=target.Process.StartTime.ToUniversalTime();}catch{started=DateTime.UtcNow;}
+ bool diskPatched=false;
+ try{
+  while(true){
+    try{
+     target.Process.Refresh();if(target.Process.HasExited){FinishFormulaProbeOnExit(target);FinishDamageObserverOnExit(target);FinishChainObserver(target);FinishImageLoadObserverOnExit(target);return;}
+     // Startup validation is over well before the PBC module appears; write the
+     // disk patch now so the module loads with the compatible bytes.
+     if(!diskPatched&&(DateTime.UtcNow-started).TotalSeconds>=90){LocalBackgroundCompatibility.Patch(Client,Log);diskPatched=true;}
+     TryPatchLocalBackgroundFromNotification(target);
+     TryPatchLocalBackground(target);
+     TryInstallImageLoadObserver(target);
+     PollImageLoadObserver(target);
+     PollFormulaProbe(target);
+     PollDamageObserver(target);
+     PollChainObserver(target);
+    }catch{if(target.Process.HasExited)return;}
+    Thread.Sleep(2);
   }
+ }finally{LocalBackgroundCompatibility.Restore(Client,Log);}
  }
 }
