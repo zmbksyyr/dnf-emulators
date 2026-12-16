@@ -25,6 +25,12 @@ public static class SirocoQuestChain {
   }
   using var sub=asm.GetManifestResourceStream("FreshRoot.story-sub-layouts.json")!;
   layouts.AddRange(JsonSerializer.Deserialize<Layout[]>(sub)!);
+  // D94 maze 0 has two successive drops at the same coordinate.
+  int cartel=layouts.FindIndex(l=>l.Quest==3600 && l.Dungeon==94);
+  if(cartel>=0 && !layouts[cartel].Rooms.Any(r=>r.Id==37055)){
+   var route=layouts[cartel];
+   layouts[cartel]=route with { Rooms=route.Rooms.Append(new Room(37055,0,4,true)).ToArray() };
+  }
   return layouts.ToArray();
  });
  public static bool Handles(uint quest)=>ExileRange(quest)!=null||EpicQuests.IsNpcRange(quest)||quest is 12302 or 12312 or 12314||Layouts.Value.Any(l=>l.Quest==quest);

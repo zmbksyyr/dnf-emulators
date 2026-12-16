@@ -302,9 +302,14 @@ Console.WriteLine("PASS North Gate Maiwenn 3528/3529/3530 and walker faction 0/2
 }
 
 {
+    var cartel=SirocoQuestChain.ForQuest(3600);
+    Check(cartel.First==53310 && cartel.Boss==53318 && cartel.Rooms.Any(r=>r.Id==37055 && r.Layer && r.X==0 && r.Y==4),"Cartel landing");
+    var landing=Packets.StartMap(37055,1);
+    Check(landing[18]==8 && Packets.RoomMonsterCount(37055)==7 && Packets.IsExtendedFriend(37055,5577)
+        && BitConverter.ToUInt32(landing,19+7*22+8)==27016,"scene 16415 escort and guards");
     using var castStream=typeof(Packets).Assembly.GetManifestResourceStream("FreshRoot.story-cast.json")!;
     var catalog=JsonSerializer.Deserialize<Dictionary<uint,int[][]>>(castStream)!;
-    Check(catalog.Count==270 && catalog.Values.Sum(r=>r.Length)==370,"PVF story cast coverage");
+    Check(catalog.Count==271 && catalog.Values.Sum(r=>r.Length)==371,"PVF story cast coverage");
     foreach(var (map,cast) in catalog) {
         var body=Packets.StartMap(map,1);
         Check(!Packets.ResumeBarrierRoom(map,[]) && Packets.ResumeBarrierRoom(map,[map]),"story cast reentry "+map);
@@ -339,5 +344,198 @@ Console.WriteLine("PASS North Gate Maiwenn 3528/3529/3530 and walker faction 0/2
     Check(Packets.RoomMonsterCount(92452)==1 && Packets.ClearedEnemyCount(92452,[5488,5490])==0
         && Packets.ClearedEnemyCount(92452,[5489])==1,"3551 off-screen double");
     Check(Packets.RoomMonsterCount(53529)==1 && Packets.RoomMonsterCount(92224)==8,"hostile APCs");
-    Console.WriteLine("PASS 370 APCs, 270 maps, all story actor IDs, reentry and combat gates");
+    Console.WriteLine("PASS 371 APCs, 271 maps, all story actor IDs, reentry and combat gates");
+}
+
+{
+    // Arden 3597 uses a normal-rank soldier as the only enemy in the boss room.
+    System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+    var folder=Directory.CreateTempSubdirectory("arden3597-").FullName;
+    Directory.CreateDirectory(Path.Combine(folder,"state"));
+    var cfg=new AppConfig();cfg.Database.Host="127.0.0.1";cfg.Database.Port=1;
+    var hero=new CharRow(1,"arden",0,"test",80,11,CharStore.NewState(11,80,4));
+    File.WriteAllText(Path.Combine(folder,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{hero}}));
+    var log=new FileLog(folder);
+    var store=new CharStore(cfg,log,folder);
+    var game=new GameServer(cfg,store,log);
+    using var wire=new MemoryStream();
+    var session=new GameSession{Selected=hero,Account=hero.AccountId,Authed=true,Phase="Dungeon",Stream=wire,
+        DungeonId=93,SirocoChainQuest=3597,MapId=76098,AcceptedQuests=[3597]};
+    session.Roster.Add(hero);
+    const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+    ((System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",flags)!.GetValue(game)!)[1]=session;
+    void SendArden(ushort op,uint actor=0){
+        var data=new byte[op==39?74:42];
+        if(op==39){BitConverter.GetBytes(actor).CopyTo(data,0);data[4]=1;}
+        ((Task)typeof(GameServer).GetMethod("DispatchCoreAsync",flags)!.Invoke(game,[wire,session,"local",op,data])!).GetAwaiter().GetResult();
+    }
+    void PickupMaterial(uint key){
+        ((Task)typeof(GameServer).GetMethod("HandleDungeonPickupAsync",flags)!.Invoke(game,[wire,session,BitConverter.GetBytes(key)])!).GetAwaiter().GetResult();
+    }
+    long Cloth()=>CharStore.GetInventory(store.FindCharacter(1)!).Where(i=>i.ItemId==3030).Sum(i=>i.Count);
+    long initial=Cloth();
+    session.GroundDrops[202900]=new(202900,2900,3030,1,76098);
+    session.GroundDrops[202901]=new(202901,2901,3030,2,76098);
+    PickupMaterial(202900);PickupMaterial(202900);PickupMaterial(202901);
+    Check(Cloth()==initial+3 && session.GroundDrops[202900].Slot is >=121 and <=176
+        && session.GroundDrops[202900].Slot==session.GroundDrops[202901].Slot,"material stack & duplicate");
+    Console.WriteLine("PASS ground material pickup, stacking and replay");
+    Check(SirocoQuestChain.ForQuest(3597).Boss==76099 && Packets.RoomMonsterCount(76099)==1,"Arden layout");
+    foreach(uint actor in new uint[]{465,466,467}) SendArden(39,actor);
+    Check(!session.SettlementStarted,"3597 no early clear");
+    session.MapId=76099;
+    SendArden(39,999);
+    Check(!session.SettlementStarted,"3597 invalid kill");
+    SendArden(39,468);
+    Check(session.SettlementStarted && !session.SettlementPublished,"3597 normal-rank boss clear");
+    SendArden(46);
+    Check(session.SettlementPublished,"3597 settlement");
+    var paid=CharStore.GetExp(store.FindCharacter(1)!);
+    SendArden(39,468);SendArden(46);
+    Check(CharStore.GetExp(store.FindCharacter(1)!)==paid,"3597 no duplicate settlement");
+    Console.WriteLine("PASS Arden 3597 normal-rank final room, settlement and replay");
+}
+{
+    using var stream=typeof(DungeonRewards).Assembly.GetManifestResourceStream("FreshRoot.story-materials.json")!;
+    var rules=JsonSerializer.Deserialize<int[][]>(stream)!;
+    var bad=rules.Select(r=>r[2]).Distinct().Where(id=>CharStore.FixedCubeSlot(id)<0 && CharStore.CategoryRange(id)!=(121,176)).ToArray();
+    Check(bad.Length==0,"material tab "+string.Join(",",bad));
+    var rng=new Random(94);
+    var rolled=Enumerable.Range(0,10000).SelectMany(_=>DungeonRewards.StoryMaterials(77,62885,0,rng)).ToList();
+    Check(rolled.Any(r=>r.Item==3332) && rolled.Any(r=>r.Item==3030) && rolled.Any(r=>r.Item==3027),"cartel world drops");
+    Check(!DungeonRewards.StoryMaterials(77,0,0,rng).Any(),"invalid actor");
+    Check(DungeonRewards.StoryMaterials(77,61194,0,rng).Contains((3296L,1L)),"native pearl");
+    Check(DungeonRewards.StoryMaterials(77,61267,0,rng).Contains((3324L,1L)),"independent reward");
+    Console.WriteLine($"PASS cartel 10000 kills {rolled.Count} world materials, {rolled.Select(r=>r.Item).Distinct().Count()} IDs, {rules.Length} rules");
+}
+
+{
+    System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+    var folder=Directory.CreateTempSubdirectory("gold43-").FullName;
+    Directory.CreateDirectory(Path.Combine(folder,"state"));
+    var cfg=new AppConfig();cfg.Database.Host="127.0.0.1";cfg.Database.Port=1;
+    var hero=new CharRow(1,"arden",0,"test",80,11,CharStore.NewState(11,80,4));
+    File.WriteAllText(Path.Combine(folder,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{hero}}));
+    var log=new FileLog(folder);
+    var store=new CharStore(cfg,log,folder);
+    var game=new GameServer(cfg,store,log);
+    using var wire=new MemoryStream();
+    var session=new GameSession{Selected=hero,Account=hero.AccountId,Authed=true,Phase="Dungeon",Stream=wire,
+        DungeonId=94,SirocoChainQuest=3600,MapId=53311,AcceptedQuests=[3600]};
+    session.Roster.Add(hero);
+    const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+    ((System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",flags)!.GetValue(game)!)[1]=session;
+    void PickGold(uint key){
+        ((Task)typeof(GameServer).GetMethod("HandleDungeonPickupAsync",flags)!.Invoke(game,[wire,session,BitConverter.GetBytes(key)])!).GetAwaiter().GetResult();
+    }
+
+    session.DungeonEnteredAt=DateTimeOffset.UtcNow;
+    long Wallet()=>CharStore.GetGold(store.FindCharacter(1)!);
+    store.SetGold(hero.AccountId,hero.Id,2030);
+    session.GroundDrops[202000]=new(202000,2000,0,1100,53311);
+    PickGold(202000);
+    Check(Wallet()==3130 && session.GroundDrops[202000].Picked,"gold stale snapshot retry");
+    PickGold(202000);
+    Check(Wallet()==3130,"gold duplicate request");
+    session.GroundDrops[202000]=session.GroundDrops[202000] with {Picked=false};
+    session.Selected=hero;
+    PickGold(202000);
+    Check(Wallet()==3130,"gold persisted receipt replay");
+    session.GroundDrops[202001]=new(202001,2001,0,111,53312);
+    PickGold(202001);
+    Check(Wallet()==3130 && !session.GroundDrops[202001].Picked,"gold wrong room");
+    session.MapId=53312;
+    session.Selected=store.SetGold(hero.AccountId,hero.Id,int.MaxValue-110);
+    PickGold(202001);
+    Check(Wallet()==int.MaxValue-110 && !session.GroundDrops[202001].Picked,"gold overflow leaves drop");
+    store.SetGold(hero.AccountId,hero.Id,2000);
+    PickGold(202001);
+    Check(Wallet()==2111 && session.GroundDrops[202001].Picked,"gold after wallet change");
+    Console.WriteLine("PASS gold pickup retry, replay, room, overflow and recovery");
+}
+
+foreach(var n in new[]{2,3,4}){
+ const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance;
+ var folder=Directory.CreateTempSubdirectory("party-pickup-").FullName;
+ Directory.CreateDirectory(Path.Combine(folder,"state"));
+ var cfg=new AppConfig();cfg.Database.Host="127.0.0.1";cfg.Database.Port=1;
+ var heroes=Enumerable.Range(1,n).Select(i=>new CharRow(i,"party"+i,0,"hero"+i,80,11,CharStore.NewState(11,80,4))).ToArray();
+ File.WriteAllText(Path.Combine(folder,"state/store.json"),JsonSerializer.Serialize(new{Characters=heroes}));
+ var log=new FileLog(folder);var store=new CharStore(cfg,log,folder);
+ var game=new GameServer(cfg,store,log);var gs=typeof(GameServer);
+ var hub=(PartyHub)gs.GetField("_parties",flags)!.GetValue(game)!;
+ var online=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)gs.GetField("_online",flags)!.GetValue(game)!;
+ uint id=0;
+ var group=heroes.Select(h=>{
+  var row=store.SetGold(h.AccountId,h.Id,2030)!;
+  id=hub.Join(id,h.AccountId,(uint)h.Id).PartyId;
+  var s=new GameSession{Selected=row,Account=h.AccountId,Authed=true,Phase="Town",Stream=new MemoryStream(),Peer=h.Id,PartyId=id};
+  s.Roster.Add(row); online[h.Id]=s;return s;
+ }).ToArray();
+ Task Send(GameSession s,ushort op,uint x=0){
+  var b=new byte[op switch{16=>25,37=>8,45=>100,39=>74,43=>20,_=>8}];
+  BitConverter.GetBytes(x).CopyTo(b,0);if(op==39)b[4]=1;
+  return (Task)gs.GetMethod("DispatchAsync",flags)!.Invoke(game,[s.Stream,s,"local",op,b])!;
+ }
+ await Send(group[0],16,94);
+ foreach(var s in group.Skip(1))if(s.Phase=="Town")await Send(s,16,94);
+ foreach(var s in group)await Send(s,37);
+
+ foreach(var s in group){await Send(s,45,1025);await Send(s,37);}
+
+ await Send(group[0],39,402);
+ Check(group.All(s=>s.RoomKills.Contains(402) && s.MapId==53311),"shared kill "+n);
+ var counts=group.Select(s=>s.GroundDrops.Count).ToArray();
+ await Send(group[^1],39,402);
+ Check(counts.SequenceEqual(group.Select(s=>s.GroundDrops.Count)),"duplicate kill");
+ var roll=gs.GetMethod("RollStoryDropsWithRandom",flags)!;
+ int seed=Enumerable.Range(0,1000).First(i=>DungeonRewards.StoryLoot(77,0,0,n,new Random(i)).Any(d=>d.Item==0));
+ var coins=group.Select((s,i)=>((List<DungeonGroundDrop>)roll.Invoke(game,[s,(ushort)403,new Random(seed+i)])!).Single(d=>d.Item==0)).ToArray();
+ Check(coins.Distinct().Count()==1,"same coin "+n);
+ var coin=coins[0];
+ long Balance(GameSession s)=>CharStore.GetGold(store.FindCharacter(s.Selected.Id)!);
+ long start=group.Sum(Balance);
+ await Task.WhenAll(group.Select(s=>Task.Run(()=>Send(s,43,coin.Key))));
+ await Task.WhenAll(group.Select(s=>Send(s,43,coin.Key)));
+ Check(group.Sum(Balance)==start+coin.Count && group.All(s=>s.GroundDrops[coin.Key].Picked),"credit once "+n);
+ foreach(var s in group)s.Stream.Dispose();
+ Console.WriteLine($"PASS party {n} shared kill, concurrent gold and replay");
+}
+
+{
+ foreach(var (box,item) in new (int,uint)[]{(10313512,100050885),(10313513,100060746),(10313514,100070687),
+   (10313515,100080710),(10313516,100090512),(10313517,100301120),(10313518,100345236),(10313658,101000856)})
+ {
+  var hero=row with{Level=100,StateJson=JsonSerializer.Serialize(new{inventory=new[]{new[]{65,box,1}}})};
+  var body=new byte[14];body[0]=65;body[2]=1;BitConverter.GetBytes(item).CopyTo(body,8);
+  var plan=GiftCatalog.Build(hero,body,0,0);
+  Check(plan.Inventory.Any(i=>i.ItemId==item)&&!plan.Inventory.Any(i=>i.ItemId==box),"free highest box "+box);
+ }
+ var other=row with{Level=100,StateJson=JsonSerializer.Serialize(new{inventory=new[]{new[]{65,1260,1}}})};
+ try{GiftCatalog.Build(other,[65,0,1,0,0,0],0,0);Check(false,"other gift requirements");}
+ catch(InvalidDataException ex) when(ex.Message.Contains("material is insufficient")){}
+ var folder=Directory.CreateTempSubdirectory("reinforce-").FullName;
+ Directory.CreateDirectory(Path.Combine(folder,"state"));
+ var cfg=new AppConfig();cfg.Database.Host="127.0.0.1";cfg.Database.Port=1;
+ var sample=row with{Level=100,StateJson=JsonSerializer.Serialize(new{inventory=new[]{new[]{9,100070687,1},new[]{65,10305815,2}}})};
+ File.WriteAllText(Path.Combine(folder,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{sample}}));
+ var store=new CharStore(cfg,new FileLog(folder),folder);
+ var game=new GameServer(cfg,store,new FileLog(folder));
+ var session=new GameSession{Selected=store.FindCharacter(sample.Id),Account=sample.AccountId,Authed=true,Phase="Town",Stream=new MemoryStream()};
+ const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance;
+ var online=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",flags)!.GetValue(game)!;
+ online[sample.Id]=session;
+ async Task Upgrade(byte method){
+  var body=new byte[20];body[0]=method;body[2]=9;BitConverter.GetBytes(100070687u).CopyTo(body,4);
+  body[8]=65;body[10]=body[11]=255;
+  await (Task)typeof(GameServer).GetMethod("DispatchAsync",flags)!.Invoke(game,[session.Stream,session,"local",(ushort)80,body])!;
+ }
+ await Upgrade(1);
+ Check(CharStore.GetInventory(store.FindCharacter(sample.Id)).Single(i=>i.Slot==65).Count==2,"reject amplify with reinforce ticket");
+ await Upgrade(0);
+ await Upgrade(0);
+ var saved=store.FindCharacter(sample.Id);
+ Check(CharStore.GetInventory(saved).Single(i=>i.Slot==65).Count==1 && CharStore.GetCraftState(saved)[9].Upgrade==10,"fixed +10 once");
+ session.Stream.Dispose();
+ Console.WriteLine("PASS highest boxes, ordinary material requirement and +10 ticket");
 }

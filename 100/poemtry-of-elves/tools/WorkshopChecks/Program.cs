@@ -187,3 +187,52 @@ Check(disassembled!=null&&CharStore.GetGold(disassembled)==497000&&!CharStore.Ge
 var doll=shops.UseDoll(disassembled,65,2600029,10000000)!;
 Check(doll!=null&&shops.UseDoll(doll,65,2600029,10000001)==null&&guildMaps.Dolls[2600029].Apc==5405,"APC consume and cooldown");
 Check(EquipmentEnchants.Equipped(b).Length==1&&guildMaps.Cards[3714][0]["attack speed"].Single()=="5","PVF enchant effects");
+
+{
+    var personalRoot=Path.Combine(root,"personal235");
+    Directory.CreateDirectory(Path.Combine(personalRoot,"state"));
+    int[] ids=[100110153,18400,10180,114010009,114030010,101040198,101040198,16915,10548];
+    var client=Hero(1,3,ids.Select((item,i)=>new[]{i+9,item,1}).ToArray());
+    File.WriteAllText(Path.Combine(personalRoot,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{client}}));
+    var testLog=new FileLog(personalRoot);
+    var isolated=new CharStore(cfg,testLog,personalRoot);
+    var server=new GameServer(cfg,isolated,testLog);
+    using var wire=new MemoryStream();
+    var local=new GameSession{Authed=true,Account=client.AccountId,Selected=client,Phase="Town",Stream=wire};
+    var priv=BindingFlags.Instance|BindingFlags.NonPublic;
+    var online=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",priv)!.GetValue(server)!;
+    online[client.Id]=local;
+    async Task RunMachine(string hex){
+        wire.SetLength(0);
+        await (Task)typeof(GameServer).GetMethod("HandleDisassembleAsync",priv)!.Invoke(server,[wire,local,Convert.FromHexString(hex),(ushort)235])!;
+    }
+    const string machineRequest="0100000909000B000E000F0011000A000C000D001000";
+    foreach(string malformed in new[]{"020000010900","0100000209000900","01000001090000","010001010900","010000010800","0100000209001200"}){
+        await RunMachine(malformed);
+        Check(isolated.FindCharacter(1)==client,"C235 rejected without debit "+malformed);
+    }
+    await RunMachine(machineRequest);
+    var saved235=isolated.FindCharacter(1)!;
+    Check(!CharStore.GetInventory(saved235).Any(x=>x.Slot>=9&&x.Slot<=17)&&CharStore.GetInventory(saved235).Any(x=>x.ItemId==3037&&x.Count>=45)&&CharStore.GetGold(saved235)==500000,"C235 nine items and materials");
+    Check(BitConverter.ToUInt32(ExpertJobs.Info(saved235),6)==286&&JsonDocument.Parse(saved235.StateJson).RootElement.GetProperty("expert_job_exp").GetInt32()==9,"C235 experience and wear");
+    await RunMachine(machineRequest);
+    Check(isolated.FindCharacter(1)==saved235,"C235 stale slots");
+
+    // The client can send all selected equipment slots (9..64) in one request.
+    foreach(int count in new[]{20,56}){
+        var bag=Enumerable.Range(9,count).Select(slot=>new[]{slot,100060745,1}).ToArray();
+        var batch=Hero(1,3,bag);
+        File.WriteAllText(Path.Combine(personalRoot,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{batch}}));
+        isolated=new CharStore(cfg,testLog,personalRoot);
+        server=new GameServer(cfg,isolated,testLog);
+        local.Selected=batch;
+        ((System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",priv)!.GetValue(server)!)[1]=local;
+        var batchRequest=new List<byte>{1,0,0,(byte)count};
+        foreach(var i in bag.Reverse())batchRequest.AddRange(BitConverter.GetBytes((ushort)i[0]));
+        await RunMachine(Convert.ToHexString(batchRequest.ToArray()));
+        var result=isolated.FindCharacter(1)!;
+        Check(!CharStore.GetInventory(result).Any(i=>i.Slot is >=9 and <=64)
+            && BitConverter.ToUInt32(ExpertJobs.Info(result),6)==295-count
+            && CharStore.GetInventory(result).Any(i=>i.ItemId==3037&&i.Count>0),"C235 batch "+count);
+    }
+}

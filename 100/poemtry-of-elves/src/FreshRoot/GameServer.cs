@@ -1848,6 +1848,15 @@ public sealed partial class GameServer
     {
         var row = s.Selected;
         if (row == null) return;
+        // Publish learned passives before the client checks a Vagabond's
+        // light saber on town entry. Keep the normal post-load skill refresh.
+        if (row.Job == 11 && CharStore.GetEquipment(row).Any(e =>
+                e.EquipSlot == 11 && CharStore.CanUseOffHand(row, e.ItemId)))
+        {
+            await SendAsync(stream, s, 0, 19,
+                Packets.SkillInfoTown(AvailableSp(s, row.Level), SkillList(s), AvailableTp(s)),
+                reason + "-lightsaber-skills19");
+        }
         var bag = Packets.ItemMain13Town((uint)Math.Max(0, CharStore.GetGold(row)),
             CharStore.GetInventory(row), (ushort)CharStore.GetExpansionExtraSlots(row),
             CharStore.GetUnsealed(row), CharStore.GetDurability(row),CharStore.GetItemEnchant(row));
@@ -1988,7 +1997,12 @@ public sealed partial class GameServer
     private async Task DispatchTestSerializedAsync(Stream stream,GameSession s,string remote,ushort op,byte[] body){
         var before=s.Selected;
         int walletBefore=op==64 ? _store.GetCera(before) : 0;
-        await DispatchCoreAsync(stream,s,remote,op,body);await MaybeAutomaticCardAsync(stream,s,DateTimeOffset.UtcNow);await MaybePublishOculusAsync(s,DateTimeOffset.UtcNow);await MaybePublishExileAsync(s,DateTimeOffset.UtcNow);
+        var run=op==39 && body.Length>=4 && s.Phase=="Dungeon" ? s.StoryParty : null;
+        uint actor=run==null ? uint.MaxValue : BitConverter.ToUInt32(body,0);
+        bool first=run!=null && actor<=ushort.MaxValue && (!s.KilledByMap.TryGetValue(s.MapId,out var killed)||!killed.Contains(actor));
+        await DispatchCoreAsync(stream,s,remote,op,body);
+        if(first && run==s.StoryParty) await MirrorStoryDeathAsync(s,run!,(ushort)actor,remote,body);
+        await MaybeAutomaticCardAsync(stream,s,DateTimeOffset.UtcNow);await MaybePublishOculusAsync(s,DateTimeOffset.UtcNow);await MaybePublishExileAsync(s,DateTimeOffset.UtcNow);
         if(before==null||s.Selected?.Id!=before.Id||!CurrentPlayer(s)||!BattlePassOpen()||op is 1767 or 1768 or 1772)return;
         if(op==16){int fatigue=CharStore.GetFatigue(before)-CharStore.GetFatigue(s.Selected);if(fatigue>0)await BattlePassFactAsync(stream,s,3,fatigue);}
         if(op is 34 or 507){int completed=CharStore.GetCompletedQuests(s.Selected).Except(CharStore.GetCompletedQuests(before)).Count();if(completed>0)await BattlePassFactAsync(stream,s,13,completed);}
@@ -3429,6 +3443,7 @@ public sealed partial class GameServer
             s.FreeCardIndex=s.PaidCardIndex=-1;s.CardRound=null;
 			s.ActiveDoll=0;s.DollExpires=0;
             s.DungeonEnteredAt = DateTimeOffset.UtcNow;
+            EnterStoryParty(s);
 			s.Op31Sent = false;
             s.SpecialPeerActorsInitialized=false;
             s.ThroneVisibleActors.Clear();
@@ -3773,7 +3788,14 @@ public sealed partial class GameServer
 			// DIAG fix-boss-clear: boss room fully cleared -> noti 31 opens the
 			// dungeon-clear (settlement) screen. S100 sends ENABLE_CLEAR_DUNGEON
 			// (noti 31, 1-byte body) when RoomCleared && BossRoom.
-			if (!s.SettlementStarted && s.DungeonId != 7115 && (Packets.IsBossRoom(s.MapId)||BladeSongDungeons.IsBossRoom(s.DungeonId,s.MapId)||SirocoQuestChain.ForQuest(s.SirocoChainQuest)?.Target==s.MapId) && (s.SirocoChainQuest==0||SirocoQuestChain.ForQuest(s.SirocoChainQuest) is not { Target: > 0 } sl||sl.Target==s.MapId))
+            // Some story bosses (Arden 3597) have normal rank. Use only the
+            // active maze's boss, and let an explicit objective take precedence.
+            var clearRoute = s.SirocoChainQuest == 0 ? null : SirocoQuestChain.ForQuest(s.SirocoChainQuest);
+            bool clearRoom = clearRoute is { Target: > 0 }
+                ? clearRoute.Dungeon == s.DungeonId && clearRoute.Target == s.MapId
+                : Packets.IsBossRoom(s.MapId) || BladeSongDungeons.IsBossRoom(s.DungeonId,s.MapId)
+                  || (clearRoute is { Boss: > 0 } && clearRoute.Dungeon == s.DungeonId && clearRoute.Boss == s.MapId);
+            if (!s.SettlementStarted && s.DungeonId != 7115 && clearRoom)
 			{
 				int roomCount = Packets.RoomMonsterCount(s.MapId);
 				if (roomCount > 0 && Packets.ClearedEnemyCount(s.MapId,killedInRoom) >= roomCount)
@@ -4159,6 +4181,7 @@ public sealed partial class GameServer
 			s.X = exitX;
 			s.Y = exitY;
 			s.Dir = exitDir;
+			s.StoryParty = null;
 			s.Phase = "Town";
 			_log.Write($"DIAG exit-phase id={s.Selected?.Id} phase=Town (exit-dungeon, was Dungeon)");
 			byte[] body4 = Packets.UserArea((uint)s.Selected.Id, exitTown, exitArea, exitX, exitY, exitDir);
@@ -4381,8 +4404,9 @@ public sealed partial class GameServer
 		case 22:
 			await HandleSellAsync(stream, s, body);
 			break;
+		case 235:
 		case 26:
-			await HandleDisassembleAsync(stream, s, body);
+			await HandleDisassembleAsync(stream, s, body, op);
 			break;
 		case 95:
 			await HandleMailboxExtractAsync(stream, s, body);

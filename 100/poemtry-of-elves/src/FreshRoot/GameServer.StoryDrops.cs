@@ -18,6 +18,38 @@ public static partial class DungeonRewards
         return JsonSerializer.Deserialize<StoryRules>(gzip)!;
     });
 
+    // worlddrop.etc, monster [item], and direct monster rows in independent_drop.etc.
+    // Source, level/monster, material, ppm, count. Independent rows use five
+    // difficulty rates followed by five counts. Conditional lists stay separate.
+    private static readonly Lazy<ILookup<(int Source,int Key),int[]>> MaterialRules = new(() =>
+    {
+        using var input = typeof(DungeonRewards).Assembly.GetManifestResourceStream("FreshRoot.story-materials.json")!;
+        return JsonSerializer.Deserialize<int[][]>(input)!.ToLookup(r => (r[0],r[1]));
+    });
+
+    private static readonly Lazy<HashSet<long>> StoryMaterialIds = new(() =>
+        MaterialRules.Value.SelectMany(group => group).Select(r => (long)r[2]).ToHashSet());
+
+    public static bool IsStoryMaterial(long id) => StoryMaterialIds.Value.Contains(id);
+
+    public static IEnumerable<(long Item,long Count)> StoryMaterials(int level, uint monster, int difficulty, Random rng)
+    {
+        if (level <= 0 || monster == 0) yield break;
+        var rules = MaterialRules.Value;
+        int tier = Math.Clamp(difficulty,0,4);
+        for (int source = 0; source <= 2; source++)
+        {
+            int key = source == 0 ? level : (int)monster;
+            foreach (var rule in rules[(source,key)])
+            {
+                int rate = source == 2 ? rule[3+tier] : rule[3];
+                int count = source == 2 ? rule[8+tier] : rule[4];
+                if (rate > 0 && count > 0 && rng.Next(1_000_000) < rate)
+                    yield return (rule[2],count);
+            }
+        }
+    }
+
     public static List<(long Item,long Count)> StoryLoot(int level, int kind, int difficulty, int members, Random rng)
     {
         var result = new List<(long,long)>();
@@ -78,17 +110,38 @@ public sealed partial class GameServer
         && (StoryDungeonIds.Value.Contains(s.DungeonId) || s.SirocoChainQuest != 0);
 
     // Called only after the current room and duplicate death checks in op39.
-    private List<DungeonGroundDrop> RollStoryDrops(GameSession s, ushort actor)
+    private List<DungeonGroundDrop> RollStoryDrops(GameSession s, ushort actor) =>
+        RollStoryDropsWithRandom(s, actor, Random.Shared);
+
+    private List<DungeonGroundDrop> RollStoryDropsWithRandom(GameSession s, ushort actor, Random rng)
     {
         var drops = new List<DungeonGroundDrop>();
         if (!IsStoryDropRoom(s) || s.Selected == null || Packets.IsExtendedFriend(s.MapId,actor)) return drops;
         var mob = RoomMonstersFor(s).FirstOrDefault(m => m.Item1 == actor);
         if (mob.Item2 == 0 || mob.Item5 == 1) return drops;
         int members = s.PartyId == 0 ? 1 : _parties.Members(s.PartyId).Count;
-        foreach (var (item,count) in DungeonRewards.StoryLoot(mob.Item3,mob.Item4,s.DungeonDifficulty,members,Random.Shared))
+        var run = s.StoryParty?.Party == s.PartyId ? s.StoryParty : null;
+        var loot = DungeonRewards.StoryLoot(mob.Item3,mob.Item4,s.DungeonDifficulty,members,rng);
+        if (run != null)
         {
-            ushort scene = checked((ushort)(2000 + s.GroundDrops.Count));
-            uint key = 200000u + scene;
+            // One gold roll per actor, including a miss. Gear and materials stay personal.
+            var key = (s.MapId,actor);
+            if (!run.Coins.TryGetValue(key,out var coin))
+            {
+                long amount = loot.FirstOrDefault(r=>r.Item==0).Count;
+                coin = amount>0 ? new DungeonGroundDrop((uint)System.Threading.Interlocked.Increment(ref partyDropSequence),
+                    run.NextScene(),0,amount,s.MapId) : null;
+                run.Coins.Add(key,coin);
+                if (coin!=null) run.GoldKeys.Add(coin.Key);
+            }
+            if (coin!=null && !run.Winners.ContainsKey(coin.Key) && s.GroundDrops.TryAdd(coin.Key,coin))
+                drops.Add(coin);
+            loot.RemoveAll(r=>r.Item==0);
+        }
+        foreach (var (item,count) in loot.Concat(DungeonRewards.StoryMaterials(mob.Item3,mob.Item2,s.DungeonDifficulty,rng)))
+        {
+            ushort scene = run?.NextScene() ?? checked((ushort)(2000 + s.GroundDrops.Count));
+            uint key = run==null ? 200000u + scene : (uint)System.Threading.Interlocked.Increment(ref partyDropSequence);
             var drop = new DungeonGroundDrop(key,scene,item,count,s.MapId);
             s.GroundDrops.Add(key,drop);
             drops.Add(drop);

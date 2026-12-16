@@ -141,6 +141,7 @@ public sealed class GameSession
 	public bool Op31Sent;
 
 	public uint PartyId;
+    internal StoryPartyRun? StoryParty;
     public ushort SpecialPartyMode;
     public int SpecialRunMembers; public uint SpecialRunPartyId; public byte SpecialRunKind; public EvildomRun Evildom; public OculusRun Oculus;
 	public OzmaRun? Ozma;

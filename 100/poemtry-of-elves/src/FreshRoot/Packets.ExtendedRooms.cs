@@ -102,6 +102,11 @@ public static partial class Packets {
    new long[]{404,75099,48,3,0,255}},Array.Empty<int>(),Teams:new(){{404,100}}));
   using var sub=asm.GetManifestResourceStream("FreshRoot.story-sub-rooms.json")!;
   foreach(var r in JsonSerializer.Deserialize<ExtendedRoom[]>(sub)!)map.TryAdd(r.Id,r);
+  // 37055_21424.map: preserve the native placement order for scene 16415.
+  int[] guards={61243,61244,61243,61243,61244,61244,61243};
+  map[37055]=new ExtendedRoom(37055,0,4,
+   guards.Select((code,i)=>new long[]{5600+i,code,77,0,0,255}).ToArray(),
+   Enumerable.Range(5600,guards.Length).ToArray());
   LoadStoryCast(map);
   return map;
  });

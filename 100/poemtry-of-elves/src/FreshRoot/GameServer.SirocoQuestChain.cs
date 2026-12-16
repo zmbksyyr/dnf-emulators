@@ -17,16 +17,25 @@ public sealed partial class GameServer {
   if(changeLayer && (here.X!=x || here.Y!=y))return true;
   bool toLayer=changeLayer && !here.Layer;
   var target=layout.Rooms.FirstOrDefault(r=>r.X==x && r.Y==y && r.Layer==toLayer);
+  // Z thresholds -300 and 1000 lead down through 37054 to 37055.
+  // Walking back from 53311 must restore the landing, not the cliff.
+  bool landingReturn=false;
+  if(layout.Quest==3600 && x==0 && y==4){
+   if(changeLayer && here.Id==37055)return true;
+   landingReturn=!changeLayer && s.LoadedStoryRooms.Contains(37055);
+   if((changeLayer && here.Id==37054) || landingReturn)
+    target=layout.Rooms.FirstOrDefault(r=>r.Id==37055);
+  }
   if(target==null || target.Id==s.MapId)return true;
 
   // The cinematic calls CHANGE MAP twice. Recreating the base map runs
   // its entry trigger again (e.g. 3204: 53480 -> 53501 -> 53480).
-  if(target.Layer && s.LoadedStoryRooms.Contains(target.Id)){
+  if(!landingReturn && target.Layer && s.LoadedStoryRooms.Contains(target.Id)){
    _log.Write($"DIAG story-layer-repeat quest={layout.Quest} from={here.Id} to={target.Id}");
    await SendAsync(stream,s,1,45,Packets.Fail(20),"story-layer-repeat45");
    return true;
   }
-  bool resume=!target.Layer && s.LoadedStoryRooms.Contains(target.Id)
+  bool resume=landingReturn || !target.Layer && s.LoadedStoryRooms.Contains(target.Id)
       && ((!changeLayer && Packets.ResumeBarrierRoom(target.Id,s.LoadedStoryRooms))
           || layout.Rooms.Any(r=>r.Layer && r.X==x && r.Y==y));
   const uint seed=523124044u;
@@ -37,7 +46,7 @@ public sealed partial class GameServer {
   // Same XY does not identify the return floor. Exit the layer (2)
   // while retaining the base room (create=0), unlike a normal walk (0).
   bool returning=here.Layer && !target.Layer && here.X==x && here.Y==y;
-  packet[2]=(byte)(target.Layer ? 1 : returning ? 2 : 0);
+  packet[2]=(byte)(landingReturn ? 0 : target.Layer ? 1 : returning ? 2 : 0);
   s.MapId=target.Id;
   s.Room=Array.IndexOf(layout.Rooms,target);
   s.RoomKills.Clear();

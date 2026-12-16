@@ -15,10 +15,41 @@ public sealed partial class GameServer {
  private async Task<bool> HandleDungeonPickupAsync(Stream stream,GameSession s,byte[] body){if(body.Length<4)return IsStoryDropRoom(s);if(!s.GroundDrops.TryGetValue(BitConverter.ToUInt32(body,0),out var drop)){if(!IsStoryDropRoom(s) && s.DungeonId is not (100000151u or 100000003u))return false;await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-unknown43");return true;}
   if(s.Phase!="Dungeon"||s.Selected==null||s.Account!=s.Selected.AccountId||drop.Map!=s.MapId)return true;
   if(drop.Item==0){
+   var run=s.StoryParty;
+   if(run!=null && run.Winners.TryGetValue(drop.Key,out var winner)){
+    s.GroundDrops[drop.Key]=drop with{Picked=true};
+    await SendAsync(stream,s,1,43,new byte[]{1},"party-gold-replay43");
+    await SendAsync(stream,s,0,39,Packets.PickupGoldResult39(drop.Key,winner,0),"party-gold-replay39");
+    await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(s.Selected)),"party-gold-wallet14");
+    return true;
+   }
    if(!drop.Picked){
-    var credited=_store.GrantDungeonLoot(s.Selected,$"pickup:{s.DungeonEnteredAt.UtcTicks}:{drop.Key}",new List<(long,long)>(),gold:checked((int)drop.Count));
-    if(credited==null){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-gold-fail43");return true;}
+    // A concurrent character update can invalidate the snapshot used by the
+    // conditional write. Retry only that conflict, with the same pickup receipt.
+    var expected=s.Selected;
+    var receipt=$"pickup:{s.DungeonEnteredAt.UtcTicks}:{drop.Key}";
+    CharRow? credited=null;
+    string reason="write";
+    for(int attempt=0;attempt<2;attempt++){
+     if(drop.Count is <=0 or >int.MaxValue){reason="invalid-count";break;}
+     if(drop.Count>int.MaxValue-CharStore.GetGold(expected)){reason="wallet-overflow";}
+     else{
+      reason="write";
+      credited=_store.GrantDungeonLoot(expected,receipt,new List<(long,long)>(),gold:(int)drop.Count);
+      if(credited!=null)break;
+     }
+     if(attempt!=0 || !CurrentPlayer(s))break;
+     var latest=_store.FindCharacter(expected.Id);
+     if(latest==null || latest.AccountId!=expected.AccountId || latest.StateJson==expected.StateJson)break;
+     expected=latest;
+     _log.Write($"DIAG gold-pickup-retry43 char={expected.Id} dungeon={s.DungeonId} map={s.MapId} key={drop.Key} amount={drop.Count}");
+    }
+    if(credited==null){
+     _log.Write($"DIAG gold-pickup-denied43 reason={reason} char={expected.Id} level={expected.Level} dungeon={s.DungeonId} map={s.MapId} key={drop.Key} amount={drop.Count} balance={CharStore.GetGold(expected)}");
+     await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-gold-fail43");return true;
+    }
     ApplyTicketRow(s,credited);
+    if(run!=null && run.GoldKeys.Contains(drop.Key))await PublishStoryGoldAsync(s,run,drop);
     s.GroundDrops[drop.Key]=drop with{Picked=true};
    }
    await SendAsync(stream,s,1,43,new byte[]{1},"ground-gold43");

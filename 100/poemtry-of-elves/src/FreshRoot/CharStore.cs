@@ -1787,7 +1787,7 @@ public sealed partial class CharStore
 	public static (int Start, int End) CategoryRange(long itemId)
 	{
 		// 小晶块 3033-3037 固定槽 363-367（2026-12-02 用户定 Route A：留在小晶块仓库，	// 不进材料栏），保留原有行为不动。
-		if (itemId is 3166 or 3167 or 3229 or 3332 or 490023247 or 490025698) return (Start: 121, End: 176);
+		if (itemId is 3150 or 3166 or 3167 or 3229 or 3332 or 490023247 or 490025698) return (Start: 121, End: 176);
 		int fixedSlot = FixedCubeSlot(itemId);
 		if (fixedSlot >= 0)
 		{
@@ -1797,7 +1797,7 @@ public sealed partial class CharStore
 		{
 			return (Start: 9, End: 64);
 		}
-		if (MailMaterialIds.Contains(itemId) || itemId == 490014022) // PVF talisman refine material
+		if (MailMaterialIds.Contains(itemId) || itemId == 490014022 || DungeonRewards.IsStoryMaterial(itemId)) // PVF talisman refine material
 		{
 			return (Start: 121, End: 176);
 		}

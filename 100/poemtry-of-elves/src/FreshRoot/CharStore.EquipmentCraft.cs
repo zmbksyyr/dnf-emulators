@@ -32,6 +32,8 @@ public sealed partial class CharStore {
   var material=inv.FirstOrDefault(i=>i.Slot==materialSlot);if(!ReinforceTickets.TryGetValue(material.ItemId,out var rule))return null;
   if(EquipmentMetadata.Level(targetItem)<=0||WornSlotForEquipment(targetItem) is <11 or >23)return null;
   var states=GetCraftState(expected);var old=states.GetValueOrDefault(key)??new CraftState(targetItem);if(old.Item!=targetItem)old=new(targetItem);
+  // Do not amplify, overwrite cursed equipment or downgrade existing upgrades.
+  if(old.Type!=0 || old.Upgrade>=rule.Level)return null;
   if(!ConsumeCraft(inv,materialSlot,material.ItemId,1))return null;
   bool success=rule.Percent>=100||System.Security.Cryptography.RandomNumberGenerator.GetInt32(100)<rule.Percent;
   var next=success?old with{Upgrade=rule.Level}:old;if(success)states[key]=next;
