@@ -2055,6 +2055,10 @@ public sealed partial class GameServer
             await HandleEquipmentUpgradeAsync(stream,s,body);break;
         case 208:
             await HandleSewingUseAsync(stream,s,body);break;
+        case 99:
+            await HandleCompoundAvatarAsync(stream,s,body);break;
+        case 1113:
+            await HandleAbsoluteAvatarCompoundAsync(stream,s,body);break;
         case 1644: case 1736:
             await StartSpecialDungeonAsync(stream,s,remote,op,body);break;
         case 1816:
