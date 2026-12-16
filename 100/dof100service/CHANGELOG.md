@@ -12,6 +12,13 @@
 
 ## 2026-12-16
 
+### 外网登录器恢复为独立项目 `Login\`
+
+- 控制台 v4 重构时外网登录器源码（登录窗口、命令行版、频道转发、单文件外壳）随旧控制台一起删掉了，恢复到 `Login\Core`（`DnfLoginCore.dll`）和 `Login\Shell`（`DNF100登录器.exe`），不改动 `Console\`。
+- 精简启动器链接引用 `Console\src\MiniLauncher`，两边共用一份源码。
+- 权限修复：外壳 exe 带 `requireAdministrator` manifest，双击即 UAC 提权，不再依赖批处理 `-Verb RunAs`。
+- 编译：`Login\BUILD-登录器.bat` → `dist\登录器\DNF100登录器.exe`。
+
 ### 控制台 v5.1 个性化
 
 - 背景学 Win10 个性化：默认纯色（#744DA9），设置页可选 Win10 色板 24 色、自定义颜色或改用图片（内置原创壁纸 / 本机自选图）；新增玻璃透明度滑块（30%~95%），改动立即生效并存入 `console.json`。浅色背景时页面标题自动换深色字。

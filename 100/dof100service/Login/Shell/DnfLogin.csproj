@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    外网登录器单文件 exe 外壳（给玩家的 DNF100登录器.exe）。
+    本体 ..\Core 必须以 dotnet DnfLoginCore.dll 运行（apphost 拉起的启动器/客户端会 TP 540），
+    所以外壳只把本体发布产物内嵌进来，运行时解压到 %LOCALAPPDATA%\DNF100Login\<哈希>\ 再用 dotnet 拉起。
+    app.manifest 要求管理员权限：双击即弹 UAC，dotnet 和游戏客户端都继承管理员令牌（改客户端内存必需）。
+    发布：dotnet publish Login\Shell\DnfLogin.csproj -c Release -o <目录>（或 Login\BUILD-登录器.bat）
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>DNF100登录器</AssemblyName>
+    <RootNamespace>DnfLoginShell</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <DebugType>none</DebugType>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <PayloadDir>$(MSBuildProjectDirectory)\obj\payload\</PayloadDir>
+  </PropertyGroup>
+
+  <Target Name="PublishLoginCorePayload" BeforeTargets="PrepareForBuild">
+    <RemoveDir Directories="$(PayloadDir)" />
+    <MSBuild Projects="..\Core\DnfLoginCore.csproj" Targets="Restore" Properties="Configuration=Release" />
+    <MSBuild Projects="..\Core\DnfLoginCore.csproj" Targets="Publish"
+             Properties="Configuration=Release;PublishDir=$(PayloadDir);RuntimeIdentifier=;SelfContained=false;PublishSingleFile=false" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(PayloadDir)DnfLoginCore.dll" LogicalName="payload/DnfLoginCore.dll" />
+      <EmbeddedResource Include="$(PayloadDir)DnfLoginCore.runtimeconfig.json" LogicalName="payload/DnfLoginCore.runtimeconfig.json" />
+      <EmbeddedResource Include="$(PayloadDir)DnfLoginCore.deps.json" LogicalName="payload/DnfLoginCore.deps.json" />
+    </ItemGroup>
+  </Target>
+</Project>

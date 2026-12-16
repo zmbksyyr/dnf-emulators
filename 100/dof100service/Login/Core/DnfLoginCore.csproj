@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    外网登录器本体：账号密码登录云服 HTTP /api/login 换令牌 → 本机 127.0.0.2 开频道转发 → 精简启动器带令牌启动游戏。
+    只能以 dotnet DnfLoginCore.dll 运行（UseAppHost=false）：apphost exe 拉起的启动器/客户端会 TP 540。
+    给玩家用的是 ..\Shell 的单文件外壳 DNF100登录器.exe，它内嵌本项目产物。
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>DnfLoginCore</AssemblyName>
+    <RootNamespace>DnfLogin</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <NoWarn>$(NoWarn);WFO1000</NoWarn>
+    <!-- 登录器版本号：窗口标题显示。改了功能就加版本。 -->
+    <Version>3.0.0</Version>
+    <UseAppHost>false</UseAppHost>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- 精简启动器与控制台共用 Console\src\MiniLauncher 这一份源码，不复制。 -->
+    <Compile Include="..\..\Console\src\MiniLauncher\Program.cs" Link="MiniLauncher\Program.cs" />
+    <Compile Include="..\..\Console\src\MiniLauncher\NativeNotify.cs" Link="MiniLauncher\NativeNotify.cs" />
+    <Compile Include="..\..\Console\src\MiniLauncher\NativeNotifyPayload.cs" Link="MiniLauncher\NativeNotifyPayload.cs" />
+    <EmbeddedResource Include="..\..\Console\src\MiniLauncher\native-notify-blocks.bin" Link="MiniLauncher\native-notify-blocks.bin" LogicalName="MiniLauncher.NativeNotify.Blocks.bin" />
+  </ItemGroup>
+</Project>
