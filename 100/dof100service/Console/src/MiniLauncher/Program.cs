@@ -204,6 +204,9 @@ internal static partial class MiniLauncherHost
         if (_remote) Log($"Remote login: channel gateway {_channelHost}:{_channelPort}, game ports from the server's advertised address.");
         else CheckServerListener();
 
+        // ACE 启动阶段会校验本地文件；确实要新起游戏时才恢复原版，连接后再写兼容字节，退出后还原。
+        SetAcePbcFileState(dnfPath, AcePbcOriginal, "restore");
+
         var start = new ProcessStartInfo(dnfPath, TicketArguments)
         {
             UseShellExecute = false,
@@ -359,6 +362,7 @@ internal static partial class MiniLauncherHost
                 return 6;
             }
 
+            SetAcePbcFileState(dnfPath, AcePbcCompatible, "patch");
             StartAceWatcher(connectedPid);
             Log("SUCCESS: TCLS, loopback and native-notify patches are installed. The game keeps running; this launcher can be closed.");
             return 0;
@@ -700,19 +704,16 @@ internal static partial class MiniLauncherHost
         return call;
     }
 
-    // ACE-PBC-Game64.dll+190B9 tail-jumps into a state/report callback that enters an
-    // uninitialised critical section (PBC+122238, DebugInfo=0) and crashes the client after
-    // a few minutes in game. Only this 5-byte jump becomes RET.
-    // ACE-PBC loads ~7 min in and runs the callback almost at once. Attaching a debugger makes
-    // the game exit (anti-debug), a patched DLL on disk stalls startup (integrity check), and a
-    // bare memory poll races the callback. The finished product (service100 component.dll) solves
-    // this with an ntdll loader-notification: a shellcode callback is registered in the game via
-    // LdrRegisterDllNotification. When ACE-PBC loads, ntdll calls it synchronously inside the
-    // loader lock BEFORE the DLL initialises; it matches name="ACE-PBC-Game64.dll", records the
-    // module base, sets a flag and spins in place, parking the loading thread. This watcher polls
-    // the flag, suspends the game, patches base+0x190B9, sets the flag so the callback releases.
-    // The bad callback therefore never runs before the patch. Verbatim port of component.dll.
+    // ACE-PBC-Game64.dll+0x190B9 tail-jumps into a state/report callback that enters an
+    // uninitialised critical section (PBC+0x122238) and crashes the client about 7-8 minutes
+    // after start. Only this 5-byte jump becomes RET.
+    // ACE validates its files during startup and rejects a pre-patched DLL; the module can also
+    // appear without a loader notification, and a pure memory poll loses the race to the first
+    // callback. Keep the file original before start, write the compatible bytes after the game
+    // connects (startup validation is over), and restore the original when the watcher exits.
+    // The loading notification and module poll remain as in-memory fallbacks.
     private const int AcePbcCallbackRva = 0x190B9; // 102585
+    private const int AcePbcFileOffset = 99513; // 0x184B9, .text RVA 0x190B9 raw offset
     private static readonly byte[] AcePbcOriginal = Convert.FromHexString("E9A2D00300");
     private static readonly byte[] AcePbcCompatible = Convert.FromHexString("C390909090");
     private const int AcePollMilliseconds = 2;
@@ -729,32 +730,37 @@ internal static partial class MiniLauncherHost
     {
         _logPath = Path.Combine(LogDirectory ?? AppContext.BaseDirectory, "minilauncher.log");
         Log($"ACE-PBC watcher started for PID {pid}.");
-        IntPtr handle = OpenProcess(ProcessAllAccess, false, pid);
-        if (handle == IntPtr.Zero)
-        {
-            Log("ACE-PBC watcher: OpenProcess failed (Win32 " + Marshal.GetLastWin32Error() + "); falling back to tight poll.");
-            PatchAcePbcCallback(pid, Timeout.InfiniteTimeSpan);
-            return 0;
-        }
+        string? imagePath = GetImagePath(pid);
         try
         {
-            long storage = InstallAceNotification(handle, pid);
-            if (storage == 0) Log("ACE-PBC loader notification unavailable; polling module list.");
-            bool aceDone = false;
-            bool invalidParamDone = false;
-            while (!(aceDone && invalidParamDone))
+            IntPtr handle = OpenProcess(ProcessAllAccess, false, pid);
+            if (handle == IntPtr.Zero)
             {
-                try { using var p = Process.GetProcessById(pid); if (p.HasExited) { Log("ACE-PBC watcher: game process exited."); break; } }
-                catch (ArgumentException) { Log("ACE-PBC watcher: game process exited."); break; }
-                // 通知只覆盖经 LdrLoadDll 加载的路径；ACE 也可能自行映射模块而不触发通知，
-                // 因此每轮同时枚举模块并在挂起状态下补丁，和成品启动器保持一致。
-                if (!aceDone) aceDone = TryPatchAceFromNotification(handle, pid, storage) || TryPatchAceByPolling(handle, pid, storage, false);
-                if (!invalidParamDone) invalidParamDone = TryPatchInvalidParameterHandler(handle, pid);
-                Thread.Sleep(AcePollMilliseconds);
+                Log("ACE-PBC watcher: OpenProcess failed (Win32 " + Marshal.GetLastWin32Error() + "); falling back to tight poll.");
+                PatchAcePbcCallback(pid, Timeout.InfiniteTimeSpan);
+                return 0;
             }
+            try
+            {
+                long storage = InstallAceNotification(handle, pid);
+                if (storage == 0) Log("ACE-PBC loader notification unavailable; polling module list.");
+                bool aceDone = false;
+                bool invalidParamDone = false;
+                while (!(aceDone && invalidParamDone))
+                {
+                    try { using var p = Process.GetProcessById(pid); if (p.HasExited) { Log("ACE-PBC watcher: game process exited."); break; } }
+                    catch (ArgumentException) { Log("ACE-PBC watcher: game process exited."); break; }
+                    // 通知只覆盖经 LdrLoadDll 加载的路径；ACE 也可能自行映射模块而不触发通知，
+                    // 因此每轮同时枚举模块并在挂起状态下补丁，和成品启动器保持一致。
+                    if (!aceDone) aceDone = TryPatchAceFromNotification(handle, pid, storage) || TryPatchAceByPolling(handle, pid, storage, false);
+                    if (!invalidParamDone) invalidParamDone = TryPatchInvalidParameterHandler(handle, pid);
+                    Thread.Sleep(AcePollMilliseconds);
+                }
+            }
+            finally { CloseHandle(handle); }
+            return 0;
         }
-        finally { CloseHandle(handle); }
-        return 0;
+        finally { SetAcePbcFileState(imagePath, AcePbcOriginal, "restore"); }
     }
 
     // DNF.exe+0x38EC7F8 是 MSVC 非法参数处理器的崩溃体（mov dword[0],0，故意空指针写）。原生客户端收到
@@ -883,6 +889,7 @@ internal static partial class MiniLauncherHost
 
     private static string? _aceMissSignature;
     private static bool _aceEnumerationFailed;
+    private static string? _aceFileSignature;
 
     // 轮询模块表，看到 ACE-PBC 后先挂起整个进程再复验/写入，避免它与首轮回调竞态。
     // 通知仍在处理中（state!=0）时不动手，防止两个补丁者同时挂起和写入。
@@ -942,6 +949,47 @@ internal static partial class MiniLauncherHost
     {
         if (storage == 0) return;
         try { WriteRemote(handle, storage + 16, BitConverter.GetBytes(2)); } catch { }
+    }
+
+    // ACE 只在进程启动阶段校验磁盘文件；连接游戏后把该跳转写入磁盘，使模块加载时就是兼容字节。
+    // 启动前和监视线程退出时都恢复原版，避免下次启动被完整性检查拦下。
+    private static void SetAcePbcFileState(string? dnfImagePath, byte[] desired, string action)
+    {
+        string? clientDirectory = string.IsNullOrEmpty(dnfImagePath) ? null : Path.GetDirectoryName(dnfImagePath);
+        string? path = string.IsNullOrEmpty(clientDirectory)
+            ? null
+            : Path.Combine(clientDirectory, "AntiCheatExpert", "InGame", "x64", "ACE-PBC-GAME64.dll");
+        if (path is null || !File.Exists(path)) return;
+        int attempts = action == "restore" ? 20 : 1;
+        for (int attempt = 0; attempt < attempts; attempt++)
+        {
+            try
+            {
+                byte[] data = File.ReadAllBytes(path);
+                if (data.Length < AcePbcFileOffset + desired.Length) return;
+                if (data.AsSpan(AcePbcFileOffset, desired.Length).SequenceEqual(desired)) return;
+                bool original = data.AsSpan(AcePbcFileOffset, AcePbcOriginal.Length).SequenceEqual(AcePbcOriginal);
+                bool compatible = data.AsSpan(AcePbcFileOffset, AcePbcCompatible.Length).SequenceEqual(AcePbcCompatible);
+                if (!original && !compatible)
+                {
+                    string signature = Convert.ToHexString(data.AsSpan(AcePbcFileOffset, AcePbcOriginal.Length));
+                    if (_aceFileSignature != signature) { _aceFileSignature = signature; Log("ACE-PBC file " + action + " skipped: unexpected bytes " + signature); }
+                    return;
+                }
+                FileAttributes attributes = File.GetAttributes(path);
+                bool readOnly = (attributes & FileAttributes.ReadOnly) != 0;
+                if (readOnly) File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+                try { desired.CopyTo(data, AcePbcFileOffset); File.WriteAllBytes(path, data); }
+                finally { if (readOnly) File.SetAttributes(path, attributes); }
+                Log($"ACE-PBC file {action} at 0x{AcePbcFileOffset:X}: {Convert.ToHexString(desired)}");
+                return;
+            }
+            catch (Exception ex) when (attempt + 1 < attempts && (ex is IOException or UnauthorizedAccessException))
+            {
+                Thread.Sleep(250);
+            }
+            catch (Exception ex) { Log("ACE-PBC file " + action + " failed: " + ex.Message); return; }
+        }
     }
 
     private static void StartAceWatcher(int pid)

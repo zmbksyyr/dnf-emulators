@@ -56,8 +56,8 @@
 
 `ACE-PBC-Game64.dll` 在进入游戏数分钟后加载，其 `+0x190B9` 的 5 字节尾跳转会进入一个尚未初始化的临界区，导致客户端在站街等无操作场景下随机时间崩溃（崩溃栈为 `ntdll` ← `ACE-PBC-Game64.dll+0x56173`）。
 
-- 启动器在检测到游戏连接后注册 `LdrRegisterDllNotification`；若该模块不经过加载器通知（或注册时已经加载），后台 `--ace-watch` 进程同时轮询模块表，先挂起游戏再改写 `+0x190B9` 为 `C3 90 90 90 90`（直接返回），与成品启动器只改这一处跳转的做法一致。
-- 补丁只改内存映射，不修改磁盘上的反作弊文件；进程退出后自动还原。日志会记录 `ACE-PBC callback patched in memory at ...` 或 `... at DLL load`。
+- ACE 在启动阶段校验文件，预改磁盘文件会被拦下；模块加载时又不一定触发加载通知，纯内存轮询可能赶在首次回调之后。启动器因此先在启动前恢复原版，等游戏连上 `10019` 后再把 `+0x190B9` 写成 `C3 90 90 90 90`（直接返回），后台 `--ace-watch` 退出时还原原版。
+- 仍保留 `LdrRegisterDllNotification` 和模块表轮询作为内存兜底：发现模块时先挂起游戏，再改写 `+0x190B9`。日志会记录 `ACE-PBC file patch at 0x184B9`、`ACE-PBC callback already patched`、`ACE-PBC callback patched in memory at ...` 或 `... at DLL load`。
 - 启动器同时关闭 `DNF.exe+0x38EC7F8` 的非法参数自毁处理器（改成 NOP），避免客户端收到不规整数据时直接退出。
 
 ## 与启动器相关的服务端配置
@@ -86,6 +86,7 @@
   - `00:58:06.700` 检测到 DNF 连接 `10019`；
   - `00:58:06.713` `Native-notify: built-in payload installed (no kernel DLL); blocks=11 patches=39`；
   - `00:58:06.714` `SUCCESS: TCLS, loopback and native-notify patches are installed. The game keeps running; this launcher can be closed.`
+- 2026-12-16 站街稳定性：通过控制台“进入游戏”启动并进入城镇后保持不动，连接后自动写入 ACE-PBC 兼容字节；约 7 分 45 秒模块加载时记录 `ACE-PBC callback already patched`，进程继续存活到 12 分钟以上；停止游戏后文件恢复为原版 `E9A2D00300`。
 
 ## 相关源码
 
