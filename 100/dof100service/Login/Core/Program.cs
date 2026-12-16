@@ -19,6 +19,10 @@ internal static class Program
         if (args.Length >= 2 && args[0] == "--launcher")
             return MiniLauncherHost.Run(new[] { "--client", args[1] }.Concat(args.Skip(2)).ToArray());
 
+        // 精简启动器留下的隐藏后台进程：等游戏加载 ACE-PBC 后打补丁（防站街崩溃），游戏退出时还原文件后结束。
+        if (args.Length == 2 && args[0] == "--ace-watch" && int.TryParse(args[1], out int acePid))
+            return MiniLauncherHost.WatchAce(acePid);
+
         // 命令行版（脚本/无人值守用）：--login-cli <服务器> <登录端口> <账号> <客户端目录>，密码取环境变量 DNF_LOGIN_PASSWORD。
         // 游戏退出前保持运行（频道转发在本进程里）。
         if (args.Length == 5 && args[0] == "--login-cli")

@@ -16,7 +16,7 @@
     <InvariantGlobalization>false</InvariantGlobalization>
     <NoWarn>$(NoWarn);WFO1000</NoWarn>
     <!-- 登录器版本号：窗口标题显示。改了功能就加版本。 -->
-    <Version>3.0.0</Version>
+    <Version>3.0.1</Version>
     <UseAppHost>false</UseAppHost>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>

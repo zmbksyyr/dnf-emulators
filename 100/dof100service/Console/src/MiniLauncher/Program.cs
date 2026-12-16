@@ -996,8 +996,19 @@ internal static partial class MiniLauncherHost
     {
         try
         {
-            var psi = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
-            psi.ArgumentList.Add("--ace-watch"); psi.ArgumentList.Add(pid.ToString());
+            // 以 dotnet xxx.dll 运行时（外网登录器 DnfLoginCore.dll）ProcessPath 是 dotnet.exe，要把入口 dll 带上，
+            // 否则变成 "dotnet --ace-watch" 直接失败，补丁不生效、站街崩溃。
+            // 用 ShellExecute 隐藏启动：不继承本进程被重定向的 stdout 管道，否则调用方等启动器退出会一直等到游戏结束。
+            string host = Environment.ProcessPath!;
+            string args = $"--ace-watch {pid}";
+            if (Path.GetFileNameWithoutExtension(host).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
+                && System.Reflection.Assembly.GetEntryAssembly()?.Location is { Length: > 0 } entry)
+                args = $"\"{entry}\" {args}";
+            var psi = new ProcessStartInfo(host, args)
+            {
+                UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden,
+                WorkingDirectory = Path.GetDirectoryName(System.Reflection.Assembly.GetEntryAssembly()?.Location) ?? AppContext.BaseDirectory,
+            };
             using var watcher = Process.Start(psi);
             Log($"ACE-PBC not loaded yet; background watcher PID {watcher?.Id} will patch it.");
         }

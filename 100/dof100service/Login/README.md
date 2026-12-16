@@ -29,3 +29,8 @@ dotnet publish Login\Shell\DnfLogin.csproj -c Release -o dist\登录器
 - `dotnet DnfLoginCore.dll [--login <登录器目录>]`：登录窗口。
 - `dotnet DnfLoginCore.dll --login-cli <服务器> <登录端口> <账号> <客户端目录>`：无界面登录，密码取环境变量 `DNF_LOGIN_PASSWORD`。
 - `--launcher <客户端目录> --ticket <令牌> --channel-port <端口>`：登录窗口内部用来拉起精简启动器。
+
+## 站街崩溃（ACE-PBC）
+
+精简启动器连上游戏后会拉起隐藏的 `dotnet DnfLoginCore.dll --ace-watch <PID>` 后台进程，等 `ACE-PBC-Game64.dll` 加载后改写 `+0x190B9`，游戏退出时还原文件（详见 `Console\src\MiniLauncher\README.md`）。
+日志在 `%LOCALAPPDATA%\DNF100Login\<哈希>\minilauncher.log`，正常会看到 `ACE-PBC watcher started` 和 `ACE-PBC callback ... patched`。
