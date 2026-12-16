@@ -22,6 +22,7 @@ internal static class ProtocolTests
         yield return ("Public independent verification tails and corruption",()=>Run(Tails));
         yield return ("Public independent field and DTO values with bounds",()=>Run(Fields));
         yield return ("Public launcher wire replies and native dispatch view remain distinct",()=>Run(LauncherReplies));
+        yield return ("Social and guild window entry vectors from the finished capture",()=>Run(SocialGuildEntry));
     }
     private static Task Run(Action action){action();return Task.CompletedTask;}
     internal static JsonDocument PublicJson()=>JsonDocument.Parse(File.ReadAllText(Path.Combine(Program.Fixtures,"PublicSamples.json")));
@@ -222,5 +223,26 @@ internal static class ProtocolTests
         Check.Equal(47,LauncherCompatibility.ReceiveView(p).Body.Length);Check.Equal(37,p.Body.Length);
         p=PacketCodec.Decode(Sample("retry_pcap0152_C2S_op4.bin"),TransportKind.Game,PacketDirection.ClientToServer);
         Check.Throws<ProtocolException>(()=>LauncherCompatibility.ReceiveView(p));
+    }
+
+    private static void SocialGuildEntry()
+    {
+        LocalSocialPackets.ReadSocialOpen([]);
+        Check.Bytes([.."123123123"u8],LocalSocialPackets.ReadAddFriend(
+            Convert.FromHexString("FFFF0109000000313233313233313233")[..16]));
+        byte[] search=Convert.FromHexString("0100010000000000000000FFFFFFFF00000700010001000001000001000700000000000000000000000000000000000000000000000000000000000000000000")[..64];
+        LocalSocialPackets.ReadPartySearch(search);
+        // TcpServer presents the first native padding candidate, not always the full 64 bytes.
+        LocalSocialPackets.ReadPartySearch(search.AsSpan(0,57));
+        byte[] board=Convert.FromHexString("02000000000000000000000000000000");
+        LocalSocialPackets.ReadGuildBoardRequest(board);
+        LocalSocialPackets.ReadGuildBoardRequest(board.AsSpan(0,9));
+        LocalSocialPackets.ReadGuildBoardDetail([]);
+        LocalSocialPackets.ReadGuildBoardLegacy([]);
+        Check.Bytes(Convert.FromHexString("01000000000000000000000000000000"),LocalSocialPackets.GuildAccepted());
+        Check.Bytes(new byte[16],LocalSocialPackets.EmptyGuildBoard());
+        Check.Throws<ProtocolException>(()=>LocalSocialPackets.ReadGuildBoardRequest(Convert.FromHexString("02000000000000000000000000000001")));
+        Check.Throws<ProtocolException>(()=>LocalSocialPackets.ReadAddFriend(Convert.FromHexString("FFFF0109000000313233313233310000")));
+        Check.Throws<ProtocolException>(()=>LocalSocialPackets.ReadSocialOpen([0]));
     }
 }
