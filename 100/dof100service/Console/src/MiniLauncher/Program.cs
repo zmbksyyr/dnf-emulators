@@ -1002,12 +1002,12 @@ internal static partial class MiniLauncherHost
             string host = Environment.ProcessPath!;
             string args = $"--ace-watch {pid}";
             if (Path.GetFileNameWithoutExtension(host).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
-                && System.Reflection.Assembly.GetEntryAssembly()?.Location is { Length: > 0 } entry)
+                && Environment.GetCommandLineArgs()[0] is { Length: > 0 } entry)
                 args = $"\"{entry}\" {args}";
             var psi = new ProcessStartInfo(host, args)
             {
                 UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden,
-                WorkingDirectory = Path.GetDirectoryName(System.Reflection.Assembly.GetEntryAssembly()?.Location) ?? AppContext.BaseDirectory,
+                WorkingDirectory = AppContext.BaseDirectory,
             };
             using var watcher = Process.Start(psi);
             Log($"ACE-PBC not loaded yet; background watcher PID {watcher?.Id} will patch it.");

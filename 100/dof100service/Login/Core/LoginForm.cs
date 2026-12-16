@@ -142,14 +142,14 @@ internal sealed class LoginForm : Form
         _gateway = new ChannelGateway(server, channelPort, s => BeginInvoke(() => Append(s, Color.Gray)));
         Append($"频道转发：127.0.0.2:{_gateway.LocalPort} → {server}:{channelPort}", Color.Gray);
 
-        var assembly = typeof(Program).Assembly.Location;
-        var psi = new ProcessStartInfo("dotnet")
+        // 用本 exe 自身以 --launcher 模式拉起精简启动器（自带运行时单文件，不依赖系统 dotnet）。
+        var psi = new ProcessStartInfo(Environment.ProcessPath!)
         {
-            WorkingDirectory = Path.GetDirectoryName(assembly)!, UseShellExecute = false, CreateNoWindow = true,
+            WorkingDirectory = AppContext.BaseDirectory, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
         };
-        foreach (var a in new[] { assembly, "--launcher", _s.ClientDir, "--ticket", ticket, "--channel-port", _gateway.LocalPort.ToString() })
+        foreach (var a in new[] { "--launcher", _s.ClientDir, "--ticket", ticket, "--channel-port", _gateway.LocalPort.ToString() })
             psi.ArgumentList.Add(a);
         using var p = new Process { StartInfo = psi };
         p.OutputDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) BeginInvoke(() => Append("启动器: " + Strip(e.Data), Color.Gainsboro)); };

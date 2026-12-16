@@ -15,7 +15,7 @@ internal static class Program
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
         // 登录窗口用同一份 DnfLoginCore.dll 以隐藏模式拉起精简启动器（独立进程，日志经 stdout 回传）：
-        // dotnet DnfLoginCore.dll --launcher <客户端目录> --ticket <令牌> --channel-port <端口>
+        // DNF100登录器.exe --launcher <客户端目录> --ticket <令牌> --channel-port <端口>
         if (args.Length >= 2 && args[0] == "--launcher")
             return MiniLauncherHost.Run(new[] { "--client", args[1] }.Concat(args.Skip(2)).ToArray());
 

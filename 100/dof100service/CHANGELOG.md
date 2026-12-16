@@ -14,9 +14,9 @@
 
 ### 外网登录器恢复为独立项目 `Login\`
 
-- 控制台 v4 重构时外网登录器源码（登录窗口、命令行版、频道转发、单文件外壳）随旧控制台一起删掉了，恢复到 `Login\Core`（`DnfLoginCore.dll`）和 `Login\Shell`（`DNF100登录器.exe`），不改动 `Console\`。
+- 控制台 v4 重构时外网登录器源码（登录窗口、命令行版、频道转发）随旧控制台一起删掉了，恢复到 `Login\Core`，发布为自带 .NET 运行时的单文件 `DNF100登录器.exe`（玩家不用装 .NET），不改动 `Console\`。
 - 精简启动器链接引用 `Console\src\MiniLauncher`，两边共用一份源码。
-- 权限修复：外壳 exe 带 `requireAdministrator` manifest，双击即 UAC 提权，不再依赖批处理 `-Verb RunAs`。
+- 权限修复：exe 带 `requireAdministrator` manifest，双击即 UAC 提权，不再依赖批处理 `-Verb RunAs`。
 - 编译：`Login\BUILD-登录器.bat` → `dist\登录器\DNF100登录器.exe`。
 
 ### 控制台 v5.1 个性化

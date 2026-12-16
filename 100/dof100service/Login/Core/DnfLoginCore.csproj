@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
     外网登录器本体：账号密码登录云服 HTTP /api/login 换令牌 → 本机 127.0.0.2 开频道转发 → 精简启动器带令牌启动游戏。
-    只能以 dotnet DnfLoginCore.dll 运行（UseAppHost=false）：apphost exe 拉起的启动器/客户端会 TP 540。
-    给玩家用的是 ..\Shell 的单文件外壳 DNF100登录器.exe，它内嵌本项目产物。
+    发布为自带运行时的单文件 DNF100登录器.exe（不需要玩家安装 .NET）。
+    发布：Login\BUILD-登录器.bat → dist\登录器\DNF100登录器.exe
   -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -10,14 +10,20 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>DnfLoginCore</AssemblyName>
+    <AssemblyName>DNF100登录器</AssemblyName>
     <RootNamespace>DnfLogin</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <InvariantGlobalization>false</InvariantGlobalization>
     <NoWarn>$(NoWarn);WFO1000</NoWarn>
     <!-- 登录器版本号：窗口标题显示。改了功能就加版本。 -->
-    <Version>3.0.1</Version>
-    <UseAppHost>false</UseAppHost>
+    <Version>3.0.2</Version>
+    <!-- 自带运行时的单文件 exe：玩家不用装 .NET。app.manifest 为 requireAdministrator，双击即 UAC 提权。 -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <ItemGroup>
