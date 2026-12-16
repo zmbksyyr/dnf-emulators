@@ -359,6 +359,7 @@ internal static partial class MiniLauncherHost
                 return 6;
             }
 
+            StartAceWatcher(connectedPid);
             Log("SUCCESS: TCLS, loopback and native-notify patches are installed. The game keeps running; this launcher can be closed.");
             return 0;
         }
@@ -699,6 +700,303 @@ internal static partial class MiniLauncherHost
         return call;
     }
 
+    // ACE-PBC-Game64.dll+190B9 tail-jumps into a state/report callback that enters an
+    // uninitialised critical section (PBC+122238, DebugInfo=0) and crashes the client after
+    // a few minutes in game. Only this 5-byte jump becomes RET.
+    // ACE-PBC loads ~7 min in and runs the callback almost at once. Attaching a debugger makes
+    // the game exit (anti-debug), a patched DLL on disk stalls startup (integrity check), and a
+    // bare memory poll races the callback. The finished product (service100 component.dll) solves
+    // this with an ntdll loader-notification: a shellcode callback is registered in the game via
+    // LdrRegisterDllNotification. When ACE-PBC loads, ntdll calls it synchronously inside the
+    // loader lock BEFORE the DLL initialises; it matches name="ACE-PBC-Game64.dll", records the
+    // module base, sets a flag and spins in place, parking the loading thread. This watcher polls
+    // the flag, suspends the game, patches base+0x190B9, sets the flag so the callback releases.
+    // The bad callback therefore never runs before the patch. Verbatim port of component.dll.
+    private const int AcePbcCallbackRva = 0x190B9; // 102585
+    private static readonly byte[] AcePbcOriginal = Convert.FromHexString("E9A2D00300");
+    private static readonly byte[] AcePbcCompatible = Convert.FromHexString("C390909090");
+    private const int AcePollMilliseconds = 2;
+    private const uint ProcessAllAccess = 0x1FFFFF, PageReadWrite = 4;
+    // 回调 shellcode：reason==LDR_DLL_NOTIFICATION_REASON_LOADED，核对 BaseDllName="ace-pbc-game64.dll"
+    // 且 SizeOfImage==0x1D8000，记基址到 storage+0、大小到 +8、置 +16=1 后自旋等补丁。成品服逐字节原文。
+    private static readonly byte[] AceNotificationCallback = Convert.FromHexString(
+        "83F9010F859B0100004885D20F84920100004D85C00F848901000041837810000F857E0100004C8B52104D85D20F84710100006641833A240F85660100004D8B5A084D85DB0F8459010000410FB70383C82083F8610F8549010000410FB7430283C82083F8630F8538010000410FB7430483C82083F8650F8527010000410FB7430683F82D0F8519010000410FB7430883C82083F8700F8508010000410FB7430A83C82083F8620F85F7000000410FB7430C83C82083F8630F85E6000000410FB7430E83F82D0F85D8000000410FB7431083C82083F8670F85C7000000410FB7431283C82083F8610F85B6000000410FB7431483C82083F86D0F85A5000000410FB7431683C82083F8650F8594000000410FB7431883F8360F8586000000410FB7431A83F834757C410FB7431C83F82E7572410FB7431E83C82083F8647565410FB7432083C82083F86C7558410FB7432283C82083F86C754B4C8B52184D85D27442817A2000801D0075394D891041C7400800801D00B8010000004187401041B900E1F50541837810017518F39041FFC975F2B80100000041B904000000F0450FB14810C3");
+    // 注册桩：LdrRegisterDllNotification(0, callback, storage, &cookie)，把 NTSTATUS 写回 storage+20。占位值由 C# 填入。
+    private static readonly byte[] AceNotificationRegister = Convert.FromHexString(
+        "4883EC2831C948BA111111111111111149B8222222222222222249B9333333333333333348B84444444444444444FFD049BA55555555555555554189024883C428C3");
+
+    internal static int WatchAce(int pid)
+    {
+        _logPath = Path.Combine(LogDirectory ?? AppContext.BaseDirectory, "minilauncher.log");
+        Log($"ACE-PBC watcher started for PID {pid}.");
+        IntPtr handle = OpenProcess(ProcessAllAccess, false, pid);
+        if (handle == IntPtr.Zero)
+        {
+            Log("ACE-PBC watcher: OpenProcess failed (Win32 " + Marshal.GetLastWin32Error() + "); falling back to tight poll.");
+            PatchAcePbcCallback(pid, Timeout.InfiniteTimeSpan);
+            return 0;
+        }
+        try
+        {
+            long storage = InstallAceNotification(handle, pid);
+            if (storage == 0) Log("ACE-PBC loader notification unavailable; polling module list.");
+            bool aceDone = false;
+            bool invalidParamDone = false;
+            while (!(aceDone && invalidParamDone))
+            {
+                try { using var p = Process.GetProcessById(pid); if (p.HasExited) { Log("ACE-PBC watcher: game process exited."); break; } }
+                catch (ArgumentException) { Log("ACE-PBC watcher: game process exited."); break; }
+                // 通知只覆盖经 LdrLoadDll 加载的路径；ACE 也可能自行映射模块而不触发通知，
+                // 因此每轮同时枚举模块并在挂起状态下补丁，和成品启动器保持一致。
+                if (!aceDone) aceDone = TryPatchAceFromNotification(handle, pid, storage) || TryPatchAceByPolling(handle, pid, storage, false);
+                if (!invalidParamDone) invalidParamDone = TryPatchInvalidParameterHandler(handle, pid);
+                Thread.Sleep(AcePollMilliseconds);
+            }
+        }
+        finally { CloseHandle(handle); }
+        return 0;
+    }
+
+    // DNF.exe+0x38EC7F8 是 MSVC 非法参数处理器的崩溃体（mov dword[0],0，故意空指针写）。原生客户端收到
+    // 不完全规整的数据结构时会走到这里自毁进程（命运抉择选卡崩溃即此类）。成品服 component.dll 把这 11 字节
+    // 全改成 NOP，于是客户端容错继续。字节只有在 TenProtect 解壳后才出现，故边验边补。逐字节照搬成品做法。
+    private const long InvalidParameterHandlerRva = 0x38EC7F8;
+    private static readonly byte[] InvalidParameterCrash = Convert.FromHexString("C704250000000000000000");
+    private static bool TryPatchInvalidParameterHandler(IntPtr handle, int pid)
+    {
+        long baseAddr = GetMainModuleBase(handle, pid);
+        if (baseAddr == 0) return false;
+        long at = baseAddr + InvalidParameterHandlerRva;
+        var cur = ReadBytes(handle, at, InvalidParameterCrash.Length);
+        if (cur is null) return false;
+        if (cur.All(b => b == 0x90)) return true; // 已补
+        if (!cur.SequenceEqual(InvalidParameterCrash)) return false; // 尚未解壳到此，继续等
+        if (NtSuspendProcess(handle) != 0) Log("Invalid-parameter patch: NtSuspendProcess failed.");
+        try
+        {
+            var recheck = ReadBytes(handle, at, InvalidParameterCrash.Length);
+            if (recheck is null || !recheck.SequenceEqual(InvalidParameterCrash)) return recheck is not null && recheck.All(b => b == 0x90);
+            WriteCode(handle, at, Enumerable.Repeat((byte)0x90, InvalidParameterCrash.Length).ToArray());
+            Log($"DNF invalid-parameter handler disabled at {at:X} (rva {InvalidParameterHandlerRva:X}).");
+            return true;
+        }
+        catch (Exception ex) { Log("Invalid-parameter patch failed: " + ex.Message); return false; }
+        finally { NtResumeProcess(handle); }
+    }
+
+    // 向游戏注入回调并注册 ntdll 加载通知。返回 storage 基址；失败返回 0。
+    private static long InstallAceNotification(IntPtr handle, int pid)
+    {
+        try
+        {
+            long ldr = GetRemoteExport(pid, "ntdll.dll", "LdrRegisterDllNotification");
+            if (ldr == 0) { Log("ACE-PBC: LdrRegisterDllNotification unavailable."); return 0; }
+            long storage = VirtualAllocEx(handle, IntPtr.Zero, (UIntPtr)4096, MemCommitReserve, PageReadWrite).ToInt64();
+            long code = VirtualAllocEx(handle, IntPtr.Zero, (UIntPtr)4096, MemCommitReserve, PageReadWrite).ToInt64();
+            if (storage == 0 || code == 0) { Log("ACE-PBC: VirtualAllocEx failed (Win32 " + Marshal.GetLastWin32Error() + ")."); return 0; }
+            WriteRemote(handle, code, AceNotificationCallback);
+            var reg = (byte[])AceNotificationRegister.Clone();
+            BitConverter.GetBytes(code).CopyTo(reg, 8);          // callback 地址
+            BitConverter.GetBytes(storage).CopyTo(reg, 18);      // context = storage
+            BitConverter.GetBytes(storage + 24).CopyTo(reg, 28); // &cookie
+            BitConverter.GetBytes(ldr).CopyTo(reg, 38);          // LdrRegisterDllNotification
+            BitConverter.GetBytes(storage + 20).CopyTo(reg, 50); // NTSTATUS 写回处
+            WriteRemote(handle, code + 512, reg);
+            VirtualProtectEx(handle, (IntPtr)code, (UIntPtr)4096, (uint)PageExecuteRead, out _);
+            FlushInstructionCache(handle, (IntPtr)code, (UIntPtr)4096);
+            IntPtr thr = CreateRemoteThread(handle, IntPtr.Zero, UIntPtr.Zero, (IntPtr)(code + 512), IntPtr.Zero, 0, out _);
+            if (thr == IntPtr.Zero) { Log("ACE-PBC: CreateRemoteThread failed (Win32 " + Marshal.GetLastWin32Error() + ")."); return 0; }
+            uint wait = WaitForSingleObject(thr, 10000); CloseHandle(thr);
+            if (wait != 0) { Log("ACE-PBC: loader notification registration timed out."); return 0; }
+            var status = ReadBytes(handle, storage + 20, 4);
+            if (status is null || BitConverter.ToInt32(status) != 0)
+            {
+                Log("ACE-PBC: LdrRegisterDllNotification NTSTATUS=0x" + BitConverter.ToInt32(status ?? new byte[4]).ToString("X8"));
+                return 0;
+            }
+            Log("ACE-PBC loader notification installed; will patch at DLL load.");
+            return storage;
+        }
+        catch (Exception ex) { Log("ACE-PBC notification install failed: " + ex.Message); return 0; }
+    }
+
+    // 远端 ntdll 的基址可能与本进程不同，必须用目标进程的模块基址换算导出地址。
+    private static long GetRemoteExport(int pid, string moduleName, string exportName)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            ProcessModule? remote = process.Modules.Cast<ProcessModule>().FirstOrDefault(m =>
+                m.ModuleName.Equals(moduleName, StringComparison.OrdinalIgnoreCase));
+            IntPtr local = GetModuleHandle(moduleName);
+            IntPtr localExport = local == IntPtr.Zero ? IntPtr.Zero : GetProcAddress(local, exportName);
+            if (remote is null || local == IntPtr.Zero || localExport == IntPtr.Zero) return 0;
+            return remote.BaseAddress.ToInt64() + (localExport.ToInt64() - local.ToInt64());
+        }
+        catch { return 0; }
+    }
+
+    // 轮询 storage+16：0=等待 1=回调记下基址在自旋 2=已补 3/4=放弃。返回 true 表示处理完毕，停止轮询。
+    private static bool TryPatchAceFromNotification(IntPtr handle, int pid, long storage)
+    {
+        var flagBytes = ReadBytes(handle, storage + 16, 4);
+        if (flagBytes is null) return false;
+        int flag = BitConverter.ToInt32(flagBytes);
+        if (flag == 2) return true;
+        if (flag is 3 or 4) { Log($"ACE-PBC loader notification gave up (flag={flag}); falling back to module polling."); return TryPatchAceByPolling(handle, pid, storage, true); }
+        if (flag != 1) return false;
+        var baseBytes = ReadBytes(handle, storage, 8);
+        if (baseBytes is null) return false;
+        long moduleBase = BitConverter.ToInt64(baseBytes);
+        if (moduleBase == 0) { WriteRemote(handle, storage + 16, BitConverter.GetBytes(3)); return true; }
+        if (NtSuspendProcess(handle) != 0) Log("ACE-PBC: NtSuspendProcess failed.");
+        try
+        {
+            long at = moduleBase + AcePbcCallbackRva;
+            var cur = ReadBytes(handle, at, 5);
+            if (cur is not null && cur.SequenceEqual(AcePbcCompatible)) { WriteRemote(handle, storage + 16, BitConverter.GetBytes(2)); Log("ACE-PBC callback already patched."); return true; }
+            if (cur is null || !cur.SequenceEqual(AcePbcOriginal))
+            {
+                WriteRemote(handle, storage + 16, BitConverter.GetBytes(3));
+                Log("ACE-PBC loader notification signature mismatch: " + Convert.ToHexString(cur ?? Array.Empty<byte>()));
+                return true;
+            }
+            WriteCode(handle, at, AcePbcCompatible);
+            WriteRemote(handle, storage + 16, BitConverter.GetBytes(2));
+            Log($"ACE-PBC callback patched at DLL load {at:X} (rva {AcePbcCallbackRva:X}).");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            try { WriteRemote(handle, storage + 16, BitConverter.GetBytes(3)); } catch { }
+            Log("ACE-PBC notification patch failed: " + ex.Message);
+            return true;
+        }
+        finally { NtResumeProcess(handle); }
+    }
+
+    private static void WriteRemote(IntPtr handle, long address, byte[] bytes)
+    {
+        if (!WriteProcessMemory(handle, (IntPtr)address, bytes, (UIntPtr)bytes.Length, out UIntPtr written) || written != (UIntPtr)bytes.Length)
+            throw new InvalidOperationException("WriteProcessMemory failed (Win32 " + Marshal.GetLastWin32Error() + ")");
+    }
+
+    private static string? _aceMissSignature;
+    private static bool _aceEnumerationFailed;
+
+    // 轮询模块表，看到 ACE-PBC 后先挂起整个进程再复验/写入，避免它与首轮回调竞态。
+    // 通知仍在处理中（state!=0）时不动手，防止两个补丁者同时挂起和写入。
+    private static bool TryPatchAceByPolling(IntPtr handle, int pid, long storage, bool ignorePending)
+    {
+        if (!ignorePending && storage != 0)
+        {
+            var state = ReadBytes(handle, storage + 16, 4);
+            if (state is not null && BitConverter.ToInt32(state) != 0) return false;
+        }
+        ProcessModule? module = null;
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            module = process.Modules.Cast<ProcessModule>().FirstOrDefault(m =>
+                m.ModuleName.Equals("ACE-PBC-Game64.dll", StringComparison.OrdinalIgnoreCase));
+        }
+        catch (ArgumentException) { Log("ACE-PBC watcher: game process exited."); return true; }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            if (!_aceEnumerationFailed) { _aceEnumerationFailed = true; Log("ACE-PBC module enumeration unavailable: " + ex.Message); }
+            return false;
+        }
+        if (module is null) return false;
+        if (NtSuspendProcess(handle) != 0) Log("ACE-PBC: NtSuspendProcess failed.");
+        try
+        {
+            if (!ignorePending && storage != 0)
+            {
+                var pending = ReadBytes(handle, storage + 16, 4);
+                if (pending is not null && BitConverter.ToInt32(pending) != 0) return false;
+            }
+            long at = module.BaseAddress.ToInt64() + AcePbcCallbackRva;
+            var current = ReadBytes(handle, at, 5);
+            if (current?.SequenceEqual(AcePbcCompatible) == true)
+            {
+                MarkAceDone(handle, storage);
+                Log("ACE-PBC callback already patched.");
+                return true;
+            }
+            if (current?.SequenceEqual(AcePbcOriginal) != true)
+            {
+                string signature = Convert.ToHexString(current ?? Array.Empty<byte>());
+                if (_aceMissSignature != signature) { _aceMissSignature = signature; Log("ACE-PBC patch waiting signature=" + signature); }
+                return false;
+            }
+            WriteCode(handle, at, AcePbcCompatible);
+            MarkAceDone(handle, storage);
+            Log($"ACE-PBC callback patched in memory at {at:X} (rva {AcePbcCallbackRva:X}).");
+            return true;
+        }
+        catch (Exception ex) { Log("ACE-PBC patch failed: " + ex.Message); return false; }
+        finally { NtResumeProcess(handle); }
+    }
+
+    private static void MarkAceDone(IntPtr handle, long storage)
+    {
+        if (storage == 0) return;
+        try { WriteRemote(handle, storage + 16, BitConverter.GetBytes(2)); } catch { }
+    }
+
+    private static void StartAceWatcher(int pid)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
+            psi.ArgumentList.Add("--ace-watch"); psi.ArgumentList.Add(pid.ToString());
+            using var watcher = Process.Start(psi);
+            Log($"ACE-PBC not loaded yet; background watcher PID {watcher?.Id} will patch it.");
+        }
+        catch (Exception ex) { Log("ACE-PBC watcher failed to start: " + ex.Message); }
+    }
+
+    // 返回 true 表示已处理完（补上、已补过、字节不符或游戏已退出），false 表示在时限内模块还没加载。
+    private static bool PatchAcePbcCallback(int pid, TimeSpan wait)
+    {
+        var clock = Stopwatch.StartNew();
+        while (true)
+        {
+            ProcessModule? module = null;
+            try
+            {
+                using var process = Process.GetProcessById(pid);
+                module = process.Modules.Cast<ProcessModule>().FirstOrDefault(m =>
+                    m.ModuleName.Equals("ACE-PBC-Game64.dll", StringComparison.OrdinalIgnoreCase));
+            }
+            catch (ArgumentException) { Log("ACE-PBC patch skipped: game process exited."); return true; }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
+            if (module is not null)
+            {
+                IntPtr handle = OpenProcess(0x1C38, false, pid);
+                if (handle == IntPtr.Zero) { Log("ACE-PBC patch failed: OpenProcess (Win32 " + Marshal.GetLastWin32Error() + ")"); return true; }
+                try
+                {
+                    long at = module.BaseAddress.ToInt64() + AcePbcCallbackRva;
+                    var current = ReadBytes(handle, at, 5);
+                    if (current?.SequenceEqual(AcePbcCompatible) == true) { Log("ACE-PBC callback already patched."); return true; }
+                    if (current?.SequenceEqual(AcePbcOriginal) != true)
+                    {
+                        Log("ACE-PBC patch skipped: unexpected bytes " + Convert.ToHexString(current ?? Array.Empty<byte>()));
+                        return true;
+                    }
+                    WriteCode(handle, at, AcePbcCompatible);
+                    Log($"ACE-PBC callback patched in memory at {at:X} (rva {AcePbcCallbackRva:X}).");
+                }
+                catch (Exception ex) { Log("ACE-PBC patch failed: " + ex.Message); }
+                finally { CloseHandle(handle); }
+                return true;
+            }
+            if (wait != Timeout.InfiniteTimeSpan && clock.Elapsed >= wait) return false;
+            Thread.Sleep(AcePollMilliseconds);
+        }
+    }
+
     private static void WriteCode(IntPtr handle, long address, byte[] code)
     {
         if (!VirtualProtectEx(handle, (IntPtr)address, (UIntPtr)code.Length, PageExecuteReadWrite, out uint oldProtect))
@@ -959,4 +1257,17 @@ internal static partial class MiniLauncherHost
 
     [DllImport("ntdll.dll")]
     private static extern int NtResumeProcess(IntPtr handle);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Ansi, ExactSpelling = true)]
+    private static extern IntPtr GetModuleHandleA(string name);
+    private static IntPtr GetModuleHandle(string name) => GetModuleHandleA(name);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Ansi, ExactSpelling = true, BestFitMapping = false)]
+    private static extern IntPtr GetProcAddress(IntPtr module, string name);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr CreateRemoteThread(IntPtr handle, IntPtr attributes, UIntPtr stackSize, IntPtr start, IntPtr parameter, uint flags, out uint threadId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
 }

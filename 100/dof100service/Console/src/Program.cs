@@ -22,6 +22,12 @@ internal static class Program
             MiniLauncherHost.LogDirectory = paths.ConsoleDir;
             return MiniLauncherHost.Run(new[] { "--client", args[1] }.Concat(args.Skip(2)).ToArray());
         }
+        // 启动器留下的隐藏后台进程：等游戏加载 ACE-PBC 后打补丁，补完或游戏退出就结束。
+        if (args.Length == 2 && args[0] == "--ace-watch" && int.TryParse(args[1], out int acePid))
+        {
+            MiniLauncherHost.LogDirectory = paths.ConsoleDir;
+            return MiniLauncherHost.WatchAce(acePid);
+        }
 
         // 同一个成品目录只开一个控制台（不同目录各开各的）。
         string key = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(paths.Root.ToUpperInvariant())));
