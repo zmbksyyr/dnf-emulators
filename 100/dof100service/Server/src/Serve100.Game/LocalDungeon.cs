@@ -173,6 +173,8 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     // size. Ordinary local runs are single-player; Oculus carries its armed
     // party size into the same run state.
     public byte PartyMemberCount { get; init; }=1;
+    // 普通组队副本本局全部队员的 actor：客户端上报的击杀归属可以是任一队员。
+    public ImmutableHashSet<ushort> PartyActors { get; init; }=ImmutableHashSet<ushort>.Empty;
     public long StartedAtTimestamp { get; init; }
     public ImmutableHashSet<ushort> DeadActors { get; init; }=ImmutableHashSet<ushort>.Empty;
     public ImmutableDictionary<ushort,LocalDungeonPendingCleanup> PendingBossCleanup {get;init;}=ImmutableDictionary<ushort,LocalDungeonPendingCleanup>.Empty;
@@ -248,7 +250,9 @@ public sealed record LocalDungeonLoadedCommand : SessionCommand;
 /// （客户端之间按 actor 编号同步怪物），队员按自身疲劳扣费，进度与奖励各自独立
 /// （同 115cn Cn115PartyRun：每名成员各持一份同源运行）。
 /// </summary>
-public sealed record LocalDungeonFollowCommand(LocalDungeonState Leader,byte PartyMemberCount) : SessionCommand;
+public sealed record LocalDungeonFollowCommand(LocalDungeonState Leader,byte PartyMemberCount,ImmutableHashSet<ushort> PartyActors) : SessionCommand;
+/// <summary>组队副本开始后回写队长本局的队员集合与人数（掉落表按人数选列、击杀归属按队员校验）。</summary>
+public sealed record LocalDungeonPartyRosterCommand(Guid RunId,byte PartyMemberCount,ImmutableHashSet<ushort> PartyActors) : SessionCommand;
 public sealed record LocalDungeonSceneControlCommand(byte State,byte Kind) : SessionCommand;
 public sealed record LocalDungeonMoveCommand(byte X,byte Y) : SessionCommand
 { public bool Layer { get; init; } public ushort Sequence { get; init; } }
@@ -395,7 +399,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
         var account=context.Snapshot.Get<LocalAccountSnapshot>();
         var run=context.Snapshot.Get<LocalDungeonState>() ?? LocalDungeonState.Empty;
         bool current=account is not null && run.Current(account);
-        bool dungeonCommand=command is LocalDungeonSelectCommand or LocalDungeonEnterCommand or LocalDungeonFollowCommand or LocalDungeonLoadedCommand or LocalDungeonMoveCommand or LocalDungeonSceneControlCommand or LocalDungeonDrainWisdomLayerCommand;
+        bool dungeonCommand=command is LocalDungeonSelectCommand or LocalDungeonEnterCommand or LocalDungeonFollowCommand or LocalDungeonPartyRosterCommand or LocalDungeonLoadedCommand or LocalDungeonMoveCommand or LocalDungeonSceneControlCommand or LocalDungeonDrainWisdomLayerCommand;
         bool loading=current && run.Phase is LocalDungeonPhase.Loading or LocalDungeonPhase.Ready;
         if (!dungeonCommand && !(loading && command is LocalTownSyncCommand or LocalPositionCommand or LocalMotionCommand))
             return await entry.ExecuteAsync(command,context,token);
@@ -671,6 +675,9 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     try{LocalPreparedGameplayProof.Validate(write,account,assets,next,nextAssets);return new("LocalDungeon",Prepared:new EntryPrepared(write,started,LocalDungeonStatus.EntryStarted,account,assets,run,allocation.Next));}catch{write.Dispose();throw;}
                 }
                 return Result(LocalDungeonStatus.EntryStarted,started,true,actorSpace:allocation.Next);
+            case LocalDungeonPartyRosterCommand roster:
+                if(!current||run.RunId!=roster.RunId)return Result(LocalDungeonStatus.Rejected,run,reason:"The party roster names a stale run");
+                return Result(LocalDungeonStatus.Sync,run with {PartyMemberCount=roster.PartyMemberCount,PartyActors=roster.PartyActors},true);
             case LocalDungeonFollowCommand follow:
             {
                 var lead=follow.Leader;
@@ -685,7 +692,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     [followDefinition.Id],followDefinition,lead.Seed)
                 {
                     RunId=Guid.NewGuid(),RequestedDungeon=lead.RequestedDungeon,ActorFirst=lead.ActorFirst,RewardLevel=character.Level,
-                    PartyMemberCount=follow.PartyMemberCount,StartedAtTimestamp=Stopwatch.GetTimestamp(),Room=followDefinition.Start,
+                    PartyMemberCount=follow.PartyMemberCount,PartyActors=follow.PartyActors,StartedAtTimestamp=Stopwatch.GetTimestamp(),Room=followDefinition.Start,
                     Visited=ImmutableHashSet.Create((followDefinition.Start.X,followDefinition.Start.Y))
                 };
                 if(assetsStore is not null)

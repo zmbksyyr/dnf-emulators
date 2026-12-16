@@ -9,7 +9,7 @@ namespace Serve100.Host;
 /// 组队 TCP 中继，与台服官方 df_relay_r（RelayServiceApp::TCPUser/TCPHandlerRelay）同语法。
 /// 客户端组队后向游戏端口发起独立 TCP 连接，首包为 12B 头 <c>U16 type, U16 size, U32 @4, U32 @8</c>：
 /// type0 以 @4 登记本连接中继 ID（不回包）；type1 须已登记，type 改为 3 后按 @8 目标 ID 原样整包转发。
-/// 游戏连接首包永远是 class1 帧，因此新连接头两字节为 00 00 即为中继连接。
+/// type2 为客户端空闲心跳，原样回送。游戏连接首包永远是 class1 帧，因此新连接头两字节为 00 00 即为中继连接。
 /// </summary>
 public sealed class LocalTcpRelay(ILogger log)
 {
@@ -47,10 +47,17 @@ public sealed class LocalTcpRelay(ILogger log)
                 {
                     ushort type=BinaryPrimitives.ReadUInt16LittleEndian(buffer.AsSpan(offset));
                     ushort size=BinaryPrimitives.ReadUInt16LittleEndian(buffer.AsSpan(offset+2));
-                    if(type>1||size<HeaderBytes){log.LogWarning("PartyTcpRelayRejected Remote={Remote} Type={Type} Size={Size}",remote,type,size);return;}
+                    if(type>2||size<HeaderBytes){log.LogWarning("PartyTcpRelayRejected Remote={Remote} Type={Type} Size={Size}",remote,type,size);return;}
                     if(filled-offset<size)break;
                     var packet=buffer.AsMemory(offset,size);offset+=size;
-                    if(type==0)
+                    if(type==2)
+                    {
+                        // 客户端空闲约 10 秒发一次 type2（13B）；按心跳原样回送并保持连接，
+                        // 断开会让客户端每 10 秒重连一次中继。
+                        if(member.Id==0)return;
+                        await SendAsync(member,packet.ToArray(),stop);
+                    }
+                    else if(type==0)
                     {
                         if(member.Id!=0)continue;
                         uint id=BinaryPrimitives.ReadUInt32LittleEndian(packet.Span[4..]);

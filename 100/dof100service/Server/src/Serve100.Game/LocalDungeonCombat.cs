@@ -923,7 +923,9 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         // 若不放行，最后一只怪永远不提交，房间清不掉。
         bool assisted=!removal&&companion==0&&summoned is null
             &&LocalDungeonCombatRules.PlayerAssistedKill(report,monster,character.Id);
-        if(!removal&&companion==0&&summoned is null&&!assisted&&(report.ReportedOwnerKey!=character.Id||report.ReportedOwnerKey is 0 or ushort.MaxValue))
+        // 普通组队副本：归属可以是本局任一队员（经验/掉落仍按本人运行结算）。
+        bool teammate=run.PartyActors.Contains(report.ReportedOwnerKey);
+        if(!removal&&companion==0&&summoned is null&&!assisted&&(report.ReportedOwnerKey!=character.Id&&!teammate||report.ReportedOwnerKey is 0 or ushort.MaxValue))
         {
             int diagKind=report.CompleteBody.Length>=33?BinaryPrimitives.ReadUInt16LittleEndian(report.CompleteBody.AsSpan()[31..]):0;
             int diagTail=report.CompleteBody[68+14*report.CompleteBody[30]];

@@ -63,11 +63,14 @@ public static class LocalPartyWorldPackets
     // 37.9.13 ACK11 consumer reads U16 actor at [1..2], requires body[3]==1,
     // then reads body[4] as the answer/mode value. A four-byte body with the
     // mode in body[3] is ignored by the client.
+    // ACK11 成功体 `01 + U16 actor + 00`（同 115cn）。37.9.13 消费者 033DC6C0 在 body[3]==1 时
+    // 进入交易管理器（03B57010/03B570B0）并打开交易窗口——那是交易应答，不是组队应答；
+    // 组队接受必须保持 body[3]!=1，否则组队成功瞬间弹出交易界面、商城提示"交易阶段"。
     public static byte[] AnswerAccepted(ushort source,byte mode)
     {
-        byte[] body=new byte[5];body[0]=1;
+        _=mode;
+        byte[] body=new byte[4];body[0]=1;
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(1),source);
-        body[3]=1;body[4]=mode;
         return body;
     }
     public static byte[] AnswerRejected(byte mode)=>[0,19,0,mode];

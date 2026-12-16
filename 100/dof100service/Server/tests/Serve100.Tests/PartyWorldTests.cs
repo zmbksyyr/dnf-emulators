@@ -54,7 +54,7 @@ internal static class PartyWorldTests
         Check.Bytes(Hex("0200 0F 44332211 FFFF"),LocalPartyWorldPackets.MenuNotice(2,0x11223344,false));
         Check.Bytes(Hex("0200 0F 44332211 0000"),LocalPartyWorldPackets.MenuNotice(2,0x11223344,true));
         Check.Bytes(Hex("0200 0000000000"),LocalPartyWorldPackets.Decline(2));
-        Check.Bytes([1,1,0,1,0],LocalPartyWorldPackets.AnswerAccepted(1,0));
+        Check.Bytes([1,1,0,0],LocalPartyWorldPackets.AnswerAccepted(1,0));
         // 0/11 endpoints (22B/row, big-endian port, routing key, NAT=1, MTU, percent).
         byte[] endpoints=LocalPartyWorldPackets.Endpoints([new(2,IPAddress.Parse("127.0.0.1"),40001,0x11223344,1472,100)]);
         Check.Equal(23,endpoints.Length);Check.Equal((byte)1,endpoints[0]);

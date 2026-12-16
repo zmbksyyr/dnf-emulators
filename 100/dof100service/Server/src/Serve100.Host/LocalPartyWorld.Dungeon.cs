@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using Serve100.Game;
@@ -84,11 +85,19 @@ public sealed partial class LocalPartyWorld
             var dungeonRun=new PartyDungeonRun(run.RunId);
             dungeonRun.Members.Add(leader.Id);leader.Dungeon=dungeonRun;
             byte count=checked((byte)(followers.Length+1));
+            var actors=followers.Select(f=>f.Actor).Append(leader.Actor).ToImmutableHashSet();
+            // 队长本局回写队员集合与人数：击杀归属可为任一队员、掉落表按全队人数选列。
+            Enqueue(leader,async(context,ct)=>
+            {
+                var written=await context.Session.SubmitAsync(new LocalDungeonPartyRosterCommand(run.RunId,count,actors),ct);
+                if(written.Outcome is not LocalDungeonOutcome {Result:LocalDungeonStatus.Sync})
+                    _log.LogWarning("PartyDungeonLeaderRosterRejected Actor={Actor} Reason={Reason}",leader.Actor,(written.Outcome as LocalDungeonOutcome)?.Reason);
+            });
             foreach(var follower in followers)
             {
                 dungeonRun.Members.Add(follower.Id);follower.Dungeon=dungeonRun;
                 var target=follower;
-                Enqueue(follower,(context,ct)=>FollowAsync(target,run,count,context,ct));
+                Enqueue(follower,(context,ct)=>FollowAsync(target,run,count,actors,context,ct));
             }
             _log.LogInformation("PartyDungeonStarted Party={Party} Leader={Actor} Dungeon={Dungeon} Members={Count}",
                 party.Id,leader.Actor,definition.Id,count);
@@ -96,9 +105,9 @@ public sealed partial class LocalPartyWorld
         finally{_gate.Release();}
     }
 
-    private async ValueTask FollowAsync(Peer follower,LocalDungeonState run,byte count,RouteContext context,CancellationToken token)
+    private async ValueTask FollowAsync(Peer follower,LocalDungeonState run,byte count,ImmutableHashSet<ushort> actors,RouteContext context,CancellationToken token)
     {
-        var result=await context.Session.SubmitAsync(new LocalDungeonFollowCommand(run,count),token);
+        var result=await context.Session.SubmitAsync(new LocalDungeonFollowCommand(run,count,actors),token);
         if(result.Outcome is LocalDungeonOutcome {Result:LocalDungeonStatus.EntryStarted} started)
         {
             await SetInDungeonAsync(context.Session,true,token);
