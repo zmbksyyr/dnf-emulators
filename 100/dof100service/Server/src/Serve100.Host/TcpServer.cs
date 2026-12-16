@@ -33,6 +33,7 @@ public sealed class TcpServer : IAsyncDisposable
     public int ChannelPort { get; private set; }
     public int GamePort { get; private set; }
     private readonly ConcurrentDictionary<int,int> _gameChannelPorts=new();
+    private readonly LocalTcpRelay _tcpRelay;
     public int GameChannelPort(int channelId)=>_gameChannelPorts.TryGetValue(channelId,out int port)
         ?port:throw new InvalidOperationException("Game channel is not listening: "+channelId);
     public int ActiveConnections => _connections.Count;
@@ -50,6 +51,7 @@ public sealed class TcpServer : IAsyncDisposable
         ILocalPetNameCatalog? petNames=null,bool nativeTownProfile140=false)
     {
         options.Validate(); _options=options;_remoteFilter=new(options.AllowedRemoteAddresses); _routes=routes;_diagnostics=diagnostics;_log=log;
+        _tcpRelay=new LocalTcpRelay(log);
         if(nativeChannelInformation && options.AdditionalGameChannels.Keys.Any(id=>id is not
             (LocalChannelCatalog.FreeDuelId or LocalChannelCatalog.RankedDuelId or LocalChannelCatalog.OculusId)))
             throw new InvalidOperationException("Native channel information requires the published byte-sized local identities");
@@ -113,6 +115,14 @@ public sealed class TcpServer : IAsyncDisposable
                         _log.LogWarning("RemoteAddressRejected {Transport} {Remote}",kind,socket.RemoteEndPoint);
                         socket.Dispose();socket=null;continue;
                     }
+                    // 组队 TCP 中继与游戏共用端口（同台服 df_relay_r 语法）：客户端连上即发首包，
+                    // 头两字节 00 00 为中继登录，游戏首包恒为 class1。窥探有上限，超时按游戏连接处理。
+                    if(kind==TransportKind.Game&&await PeekRelayAsync(socket))
+                    {
+                        var relaySocket=socket;socket=null;
+                        _=_tcpRelay.RunAsync(relaySocket,_stop.Token);
+                        continue;
+                    }
                     Interlocked.Increment(ref _waitingForSlot);
                     try {await _slots.WaitAsync(_stop.Token);ownsSlot=true;}
                     finally {Interlocked.Decrement(ref _waitingForSlot);}
@@ -152,6 +162,24 @@ public sealed class TcpServer : IAsyncDisposable
         }
         catch(Exception ex) when (_stop.IsCancellationRequested && ex is OperationCanceledException or SocketException or ObjectDisposedException) { }
         catch(Exception ex) { _stop.Cancel();_log.LogError(ex,"ListenerFailed {Transport}",kind);throw; }
+    }
+    private async Task<bool> PeekRelayAsync(Socket socket)
+    {
+        byte[] probe=new byte[2];int seen=0;
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+        timeout.CancelAfter(TimeSpan.FromMilliseconds(1500));
+        try
+        {
+            while(seen<2)
+            {
+                seen=await socket.ReceiveAsync(probe,SocketFlags.Peek,timeout.Token);
+                if(seen==0)return false;
+                if(seen<2)await Task.Delay(10,timeout.Token);
+            }
+            return LocalTcpRelay.IsRelayPrefix(probe);
+        }
+        catch(OperationCanceledException) when(!_stop.IsCancellationRequested){return false;}
+        catch(SocketException){return false;}
     }
     private async Task RunConnectionAsync(Connection c)
     {

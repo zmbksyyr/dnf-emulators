@@ -1,0 +1,104 @@
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.Net.Sockets;
+using Microsoft.Extensions.Logging;
+
+namespace Serve100.Host;
+
+/// <summary>
+/// 组队 TCP 中继，与台服官方 df_relay_r（RelayServiceApp::TCPUser/TCPHandlerRelay）同语法。
+/// 客户端组队后向游戏端口发起独立 TCP 连接，首包为 12B 头 <c>U16 type, U16 size, U32 @4, U32 @8</c>：
+/// type0 以 @4 登记本连接中继 ID（不回包）；type1 须已登记，type 改为 3 后按 @8 目标 ID 原样整包转发。
+/// 游戏连接首包永远是 class1 帧，因此新连接头两字节为 00 00 即为中继连接。
+/// </summary>
+public sealed class LocalTcpRelay(ILogger log)
+{
+    private const int HeaderBytes=12, MaximumPacket=0xFFFF;
+    private static readonly TimeSpan LoginTimeout=TimeSpan.FromSeconds(5), IdleTimeout=TimeSpan.FromMinutes(2);
+    private readonly ConcurrentDictionary<uint,Member> _members=new();
+
+    private sealed class Member(Socket socket)
+    {
+        public Socket Socket {get;}=socket;
+        public SemaphoreSlim Gate {get;}=new(1,1);
+        public uint Id;
+        public HashSet<uint> Missing {get;}=[];
+    }
+
+    /// <summary>新连接已到达的数据以 00 00 开头时属于中继。</summary>
+    public static bool IsRelayPrefix(ReadOnlySpan<byte> first2)=>first2.Length>=2&&first2[0]==0&&first2[1]==0;
+
+    public async Task RunAsync(Socket socket,CancellationToken stop)
+    {
+        var member=new Member(socket);
+        var remote=socket.RemoteEndPoint;
+        byte[] buffer=new byte[MaximumPacket*2];int filled=0;
+        try
+        {
+            while(!stop.IsCancellationRequested)
+            {
+                using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop);
+                timeout.CancelAfter(member.Id==0?LoginTimeout:IdleTimeout);
+                int read=await socket.ReceiveAsync(buffer.AsMemory(filled),SocketFlags.None,timeout.Token);
+                if(read==0)return;
+                filled+=read;
+                int offset=0;
+                while(filled-offset>=HeaderBytes)
+                {
+                    ushort type=BinaryPrimitives.ReadUInt16LittleEndian(buffer.AsSpan(offset));
+                    ushort size=BinaryPrimitives.ReadUInt16LittleEndian(buffer.AsSpan(offset+2));
+                    if(type>1||size<HeaderBytes){log.LogWarning("PartyTcpRelayRejected Remote={Remote} Type={Type} Size={Size}",remote,type,size);return;}
+                    if(filled-offset<size)break;
+                    var packet=buffer.AsMemory(offset,size);offset+=size;
+                    if(type==0)
+                    {
+                        if(member.Id!=0)continue;
+                        uint id=BinaryPrimitives.ReadUInt32LittleEndian(packet.Span[4..]);
+                        if(id==0)return;
+                        member.Id=id;
+                        if(_members.TryGetValue(id,out var old)&&old!=member)try{old.Socket.Close();}catch(ObjectDisposedException){}
+                        _members[id]=member;
+                        log.LogInformation("PartyTcpRelayLogin Id={Id:X8} Remote={Remote}",id,remote);
+                    }
+                    else
+                    {
+                        if(member.Id==0)return;
+                        byte[] forward=packet.ToArray();
+                        BinaryPrimitives.WriteUInt16LittleEndian(forward,3);
+                        uint target=BinaryPrimitives.ReadUInt32LittleEndian(forward.AsSpan(8));
+                        if(_members.TryGetValue(target,out var peer))await SendAsync(peer,forward,stop);
+                        else if(member.Missing.Add(target))
+                            log.LogWarning("PartyTcpRelayTargetAbsent From={From:X8} Target={Target:X8} Size={Size}",member.Id,target,size);
+                    }
+                }
+                if(offset>0){Buffer.BlockCopy(buffer,offset,buffer,0,filled-offset);filled-=offset;}
+            }
+        }
+        catch(Exception e) when(e is OperationCanceledException or SocketException or ObjectDisposedException){}
+        finally
+        {
+            if(member.Id!=0&&_members.TryRemove(new KeyValuePair<uint,Member>(member.Id,member)))
+                log.LogInformation("PartyTcpRelayLogout Id={Id:X8} Remote={Remote}",member.Id,remote);
+            try{socket.Shutdown(SocketShutdown.Both);}catch(Exception){}
+            socket.Dispose();member.Gate.Dispose();
+        }
+    }
+
+    private static async ValueTask SendAsync(Member peer,byte[] packet,CancellationToken stop)
+    {
+        try
+        {
+            await peer.Gate.WaitAsync(stop);
+            try
+            {
+                int sent=0;
+                while(sent<packet.Length)sent+=await peer.Socket.SendAsync(packet.AsMemory(sent),SocketFlags.None,stop);
+            }
+            finally{peer.Gate.Release();}
+        }
+        catch(Exception e) when(e is SocketException or ObjectDisposedException)
+        {
+            try{peer.Socket.Close();}catch(Exception){}
+        }
+    }
+}
