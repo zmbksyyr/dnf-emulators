@@ -43,11 +43,13 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
 
     internal static ushort[] AuditRequestOpcodes =>
         [2, 10, 11, 14, LocalPartyPeerPackets.TransferLeaderOpcode, LocalPartySearchPackets.Opcode,
-            Client110PartyPackets.RealtimeInfoCallOpcode, Client110PartyPackets.RejoinPartyOpcode, 1816, 1851];
+            Client110PartyPackets.RealtimeInfoCallOpcode, Client110PartyPackets.RejoinPartyOpcode,
+            Client110PartyPackets.ExpandingPartyJoinOrInviteOpcode, 1816, 1851];
 
     public bool Handles(WirePacket packet)=>packet.Transport==TransportKind.Game&&packet.Class==1
         &&(packet.Opcode is 2 or 14 or LocalPartyPeerPackets.TransferLeaderOpcode
             or Client110PartyPackets.RealtimeInfoCallOpcode or Client110PartyPackets.RejoinPartyOpcode
+            or Client110PartyPackets.ExpandingPartyJoinOrInviteOpcode
             ||packet.Opcode is 10 or 11&&(packet.Body.Length<3||packet.Body[2]==0)
             ||packet.Opcode==10&&packet.Body.Length>=3&&packet.Body[2]==LocalPartyPeerPackets.NearbyMenuKind
             ||packet.Opcode==LocalPartySearchPackets.Opcode&&(packet.Body.Length<3||packet.Body[2]==1)||raids?.Handles(packet)==true);
@@ -83,6 +85,8 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
                 return new("LocalRaidPartyTransferRejected","Raid channel does not use ordinary town leader transfer");
             }
         }
+        if(packet is {Transport:TransportKind.Game,Class:1,Opcode:Client110PartyPackets.ExpandingPartyJoinOrInviteOpcode})
+            return await HandleExpandingPartyJoinOrInvite110Async(packet,inner,context,token);
         bool client110BakalChannel=context.Client110Bridge&&context.ChannelId==Client110BakalRaidPackets.ChannelId;
         bool isNearbyMenuRequest=packet is {Transport:TransportKind.Game,Class:1,Opcode:10}
             &&packet.Body.Length>=3&&packet.Body[2]==LocalPartyPeerPackets.NearbyMenuKind;
@@ -493,9 +497,13 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             var fromPoint=VisiblePoint(source,a);
             var toPoint=VisiblePoint(destination,b);
             if(!LocalTownVisibility.SharedArea(fromPoint,toPoint))
+            {
+                if(context.Client110Bridge&&!bakalChannel)
+                    return ResolveTargetPartyId(target)==partyId;
                 return bakalChannel&&bakalRaid is not null&&peer is not null
                     &&bakalRaid.CanPreviewRecruitmentApplicant(context,peer,viewer,target)
                     &&ResolveTargetPartyId(target)==partyId;
+            }
             if(bakalChannel&&bakalRaid is not null&&fromPoint.Area is >=2 and <byte.MaxValue-1)
             {
                 uint? viewerRaid=bakalRaid.TryGetRaidId(viewer.Session.Id);
@@ -774,6 +782,87 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         if(change.Roster is {Settings.Client110UnknownForest:true} forest)
             await EnterUnknownForestWaitingAreaAsync(forest,context,packet.Sequence,CancellationToken.None);
         return new("Client110PartyRejoinedInTown");
+    }
+
+    private async ValueTask<RouteResult> HandleExpandingPartyJoinOrInvite110Async(
+        WirePacket packet,
+        IFrameHandler? inner,
+        RouteContext context,
+        CancellationToken token)
+    {
+        if(!context.Client110Bridge)
+            return inner is not null?await inner.HandleAsync(packet,context,token):new("LocalPartyExpandingInviteIgnored");
+        var req=Client110PartyPackets.ReadExpandingPartyJoinOrInvite110(packet.Body);
+
+        async ValueTask<RouteResult> RejectExpandingAsync(ushort errorCode,string reason,string? noticeText=null)
+        {
+            await Reply(context,Client110PartyPackets.ExpandingPartyJoinOrInviteOpcode,packet.Sequence,
+                Client110PartyPackets.ExpandingPartyJoinOrInviteRejectedAck110(errorCode),token);
+            if(!string.IsNullOrEmpty(noticeText))
+                await Notice(context,noticeText,token);
+            return new("Client110ExpandingPartyJoinOrInviteRejected",reason);
+        }
+
+        if(context.ChannelId==Client110BakalRaidPackets.ChannelId)
+            return await RejectExpandingAsync(0,"Bakal raid channel uses raid party recruitment",
+                "当前攻坚队频道请通过攻坚队招募界面组队。");
+
+        var identity=await Authorize(context,token);
+        if(identity is null||!context.NativePartyNotices||!context.NativeChannelInformation)
+            return await RejectExpandingAsync(0,"No current ordinary town character",
+                PartyFailureMessage(10,"No current ordinary town character"));
+
+        if(string.IsNullOrWhiteSpace(req.TargetName))
+            return await RejectExpandingAsync(1,"Empty target name","目标玩家不在线或尚未进入游戏。");
+
+        var targetPeer=Client110BridgeModule.FindOnlinePeerByName(context,req.TargetName,preferAdventureName:req.LookupMode==1);
+        if(targetPeer is null)
+            return await RejectExpandingAsync(1,"Target player is offline","目标玩家不在线或尚未进入游戏。");
+        if(targetPeer.Session==context.Session)
+            return await RejectExpandingAsync(0,"Cannot invite self","无法向自己发送组队邀请。");
+        if(targetPeer.ChannelId!=context.ChannelId)
+            return await RejectExpandingAsync(0,"Target player is in another channel",
+                "目标玩家不在当前频道，请先切换至同一频道后再组队。");
+
+        var other=await AuthorizePeer(targetPeer,token);
+        bool isApplication=false;
+        if(other is not null&&world.For(identity) is null&&world.For(other) is {} targetParty)
+        {
+            isApplication=true;
+            if(targetParty.Leader!=other.Session.Id
+                &&targetParty.Members.FirstOrDefault(m=>m.Identity.Session.Id==targetParty.Leader) is {} leaderMember
+                &&Find(context,leaderMember.Identity) is {} leaderPeer)
+            {
+                other=await AuthorizePeer(leaderPeer,token);
+            }
+        }
+
+        var change=other is null||!ReadyPeers(context,identity,other)
+            ?new(false,"Rejected","The target or party endpoints are unavailable")
+            :await world.InviteAsync(identity,other,0,token);
+
+        if(!change.Accepted)
+            return await RejectExpandingAsync(0,change.Reason??"Rejected",PartyFailureMessage(10,change.Reason));
+
+        try
+        {
+            var pruned=await world.PruneAsync(token);
+            if(!pruned.Events.IsDefaultOrEmpty)
+                change=change with {Events=change.Events.IsDefault?pruned.Events:change.Events.AddRange(pruned.Events)};
+            if(!change.Replayed&&raids is not null)
+                await raids.PartyChangedAsync(change,context,CancellationToken.None);
+            byte channelGroup=(byte)Client110ChannelDirectoryPackets.DefaultServerGroup;
+            byte channelNo=checked((byte)context.ChannelId);
+            await Reply(context,Client110PartyPackets.ExpandingPartyJoinOrInviteOpcode,packet.Sequence,
+                Client110PartyPackets.ExpandingPartyJoinOrInviteAcceptedAck110(isApplication?1u:0u,channelGroup,channelNo),token);
+        }
+        finally
+        {
+            Publish(change,context);
+            if(change.Invitation is {} pending&&!change.Replayed)
+                Invite(pending,context);
+        }
+        return new("Client110ExpandingPartyJoinOrInvite"+change.Status,change.Reason);
     }
 
     private static LocalPartyCreateRequest ReadCreate(ReadOnlySpan<byte> body,RouteContext context)
