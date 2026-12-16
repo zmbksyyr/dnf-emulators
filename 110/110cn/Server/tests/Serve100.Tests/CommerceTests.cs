@@ -142,7 +142,8 @@ internal static partial class CommerceTests
         Check.Equal(25,LocalCommercePackets.Claimed([(mail.Ids[0],2)]).Length);Check.Equal(15,LocalCommercePackets.MailChanged(mail.Ids,2).Length);
     }
     internal static LocalCommerceCatalog FixtureCatalog(string shopSuffix="",string priceSuffix="",string cashSuffix="",bool equipment=false,string equipmentSuffix="",string disassemblySuffix="",string? recoveryRows=null,bool cashServices=false,bool saintPackage=false,
-        Action<Dictionary<string,string>,Dictionary<string,IReadOnlyDictionary<long,string>>>? change=null,bool prepare=true)
+        Action<Dictionary<string,string>,Dictionary<string,IReadOnlyDictionary<long,string>>>? change=null,bool prepare=true,
+        ResourceBudgetPolicy? budgetPolicy=null)
     {
         var texts=new Dictionary<string,string>
         {
@@ -206,7 +207,7 @@ internal static partial class CommerceTests
             texts["etc/disjoint.etc"]="[cube creation const]\n100 2 2 2 2 2 2 2 2\n[cube index]\n`[no element]` 10\n[/cube index]\n[additional result]\n0 0 0 0 0 0 0 0\n[additional result const]\n0 0 0 0 0 0 0 0\n[additional result expand]\n0 0 0 0 0 0 0 0\n[additional result expand const]\n0 0 0 0 0 0 0 0\n"+disassemblySuffix;
         }
         change?.Invoke(texts,indices);
-        var catalog=LocalCommerceCatalog.Parse(texts.ToDictionary(p=>p.Key,p=>p.Value.Replace("\n","\r\r\n")),indices);if(prepare)catalog.Prepare();return catalog;
+        var catalog=LocalCommerceCatalog.Parse(texts.ToDictionary(p=>p.Key,p=>p.Value.Replace("\n","\r\r\n")),indices,budgetPolicy);if(prepare)catalog.Prepare();return catalog;
     }
     private static void Catalog()
     {
