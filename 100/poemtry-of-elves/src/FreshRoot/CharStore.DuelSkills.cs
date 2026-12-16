@@ -140,7 +140,7 @@ public sealed partial class CharStore
         var floors = SkillBranches.Initial(grow, expected.Level, expected.Job, duel: true).ToDictionary(x => x[0], x => x[1]);
         var legacyFreeRanks = DuelLegacyFreeRanks(expected, skills);
         int formOverride = DuelSkillRules.FormOverrideSkill(expected.Job, grow);
-        long refund = 0;
+        long refund = 0;bool questDiscount = GetCompletedQuests(expected).Contains(SkillQuestDiscounts.QuestId);
         foreach (var pair in skills)
         {
             var def = SkillBranches.Get(expected.Job, pair.Key, grow);
@@ -150,7 +150,7 @@ public sealed partial class CharStore
             int floor = suppressForm ? 0 : Math.Max(floors.GetValueOrDefault(pair.Key), legacyFree ? 1 : 0);
             if (pair.Value.Level <= floor) continue;
             int paidRankStart = Math.Max(floor + 1, legacyFree ? 2 : 1);
-            if (!def.UsesTp) for (int rank = paidRankStart; rank <= pair.Value.Level; rank++) refund += SkillCatalog.Cost(def, rank);
+            if (!def.UsesTp) for (int rank = paidRankStart; rank <= pair.Value.Level; rank++) refund += SkillQuestDiscounts.Cost(expected.Job, pair.Key, def, rank, questDiscount);
 
             // Retain the dormant passive's slot for the level-zero client entry.
             if (floor == 0 && !suppressForm) planned.Remove(pair.Key);
