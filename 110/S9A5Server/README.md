@@ -46,6 +46,8 @@ Debug 可以使用原生资源、离线调试样例或显式混合调试。Relea
 
 ## Windows 玩家包
 
+合并到 `master` 或手动运行 [Windows 构建](.github/workflows/windows.yml) 后，可在 Actions 运行页下载玩家 ZIP，保留 **3 天**。推送 `v1.2.3` 格式的新标签会自动创建 GitHub Release 并附上玩家 ZIP。正式版附件随版本长期保留。
+
 在仓库根目录运行 `pwsh -NoProfile -File scripts/package-release.ps1` 生成玩家 ZIP。构建环境、输出目录和使用方式见[生成 Windows 玩家包](文档/开发/发布前检查.md#生成-windows-玩家包)。
 
 ## 贡献与许可
