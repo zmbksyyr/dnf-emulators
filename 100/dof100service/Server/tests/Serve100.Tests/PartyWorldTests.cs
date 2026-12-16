@@ -238,10 +238,11 @@ internal static class PartyWorldTests
         Check.Equal(1,b.Frames().Count);Check.Equal((byte)1,b.Frames()[0].Class);Check.Equal((ushort)11,b.Frames()[0].Opcode);
         Check.Bytes([1,1,0,1,0],b.Frames()[0].Body);
         var declined=a.Frames().Single(f=>f.Class==0);Check.Equal((ushort)8,declined.Opcode);Check.Bytes(Hex("0200 0000000000"),declined.Body);
-        // Player menu (C10 mode15): only 0/7 mode15 to the requester, no ACK10.
+        // Player menu (C10 mode15): ACK10 first, then 0/7 mode15 to the requester.
         a.Clear();b.Clear();
         await world.InviteAsync(a.Session,new(2,15,0,0,0),20,CancellationToken.None);
-        var menu=a.Frames().Single();Check.Equal((byte)0,menu.Class);Check.Equal((ushort)7,menu.Opcode);
+        var ack=a.Frames().Single(f=>f.Class==1);Check.Equal((ushort)10,ack.Opcode);Check.Bytes([1],ack.Body);
+        var menu=a.Frames().Single(f=>f.Class==0);Check.Equal((ushort)7,menu.Opcode);
         Check.Bytes(Hex("0200 0F 00000000 FFFF"),menu.Body);Check.Equal(0,b.Frames().Count);
         // Unknown target: silent.
         a.Clear();

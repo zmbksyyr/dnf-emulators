@@ -1,3 +1,5 @@
+using System.Text;
+using Serve100.Game;
 using Serve100.Protocol;
 
 namespace Serve100.Host;
@@ -9,17 +11,28 @@ namespace Serve100.Host;
 /// </summary>
 public static class LocalSocialModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
+    // 90CN's current social path answers C290 with ACK + 0/274 friend row;
+    // the 100 client uses the same opcode pair with a name-based request body.
+    public const ushort FriendNoticeOpcode=274;
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
+        LocalPartyWorld? world=null)
     {
         foreach(var route in inner)yield return route;
         foreach(ushort opcode in new ushort[]{LocalSocialPackets.SocialOpenOpcode,LocalSocialPackets.AddFriendOpcode,
             LocalSocialPackets.PartySearchOpcode,LocalSocialPackets.GuildBoardRequestOpcode,
             LocalSocialPackets.GuildBoardDetailOpcode,LocalSocialPackets.GuildBoardLegacyOpcode})
-            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler());
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(world));
     }
 
-    private sealed class Handler:IFrameHandler
+    private sealed class Handler(LocalPartyWorld? world):IFrameHandler
     {
+        private static readonly Encoding NameEncoding=CreateNameEncoding();
+        private static Encoding CreateNameEncoding()
+        {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            return Encoding.GetEncoding(54936,EncoderFallback.ReplacementFallback,DecoderFallback.ReplacementFallback);
+        }
+
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             switch(packet.Opcode)
@@ -29,9 +42,32 @@ public static class LocalSocialModule
                     await context.RecordResultAsync("LocalSocialObserved","social window opened; no finished-server reply");
                     return new("PENDING","Social window has no server reply in the finished capture");
                 case LocalSocialPackets.AddFriendOpcode:
-                    var name=LocalSocialPackets.ReadAddFriend(packet.Body);
-                    await context.RecordResultAsync("LocalSocialObserved",$"add-friend name={name.Length}B; no finished-server reply");
-                    return new("PENDING","Add friend has no server reply in the finished capture");
+                    var nameBytes=LocalSocialPackets.ReadAddFriend(packet.Body);
+                    string name=NameEncoding.GetString(nameBytes);
+                    ushort? target=null;bool online=false;
+                    if(world is not null&&await world.FindPeerByNameAsync(context.Session,name,token) is {} peer)
+                    {
+                        target=peer.Actor;name=peer.Name;online=true;
+                    }
+                    if(target is null)
+                    {
+                        var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+                        var character=account?.Characters.FirstOrDefault(c=>LocalEntryRules.NameKey(c.Name)==LocalEntryRules.NameKey(name));
+                        if(character is not null){target=character.Id;name=character.Name;}
+                    }
+                    if(target is null)
+                    {
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,
+                            LocalSocialPackets.AddFriendOpcode,packet.Sequence,[0,0x15]),token);
+                        await context.RecordResultAsync("LocalAddFriendNotFound",$"name={name}; no matching online/local character");
+                        return new("LocalAddFriendNotFound","Friend target was not found");
+                    }
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,
+                        LocalSocialPackets.AddFriendOpcode,packet.Sequence,[1]),token);
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,FriendNoticeOpcode,packet.Sequence,
+                        FriendNotice(target.Value,nameBytes,online)),token);
+                    await context.RecordResultAsync("LocalAddFriend",$"actor={target}; name={name}; online={online}");
+                    return new("LocalAddFriend",$"Friend row sent for actor {target}");
                 case LocalSocialPackets.PartySearchOpcode:
                     LocalSocialPackets.ReadPartySearch(packet.Body);
                     await context.RecordResultAsync("LocalSocialObserved","party search; no finished-server reply");
@@ -56,6 +92,11 @@ public static class LocalSocialModule
                     return new("LocalGuildBoard","Guild-board status pushed");
                 default:throw new ProtocolException("Unregistered social opcode");
             }
+        }
+        private static byte[] FriendNotice(ushort actor,ReadOnlySpan<byte> name,bool online)
+        {
+            var writer=new PacketWriter(48).U16(actor).U8(0).U32((uint)name.Length).Raw(name).U8(online?(byte)1:(byte)0);
+            return writer.Bytes();
         }
     }
 }

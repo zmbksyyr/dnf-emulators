@@ -404,6 +404,20 @@ public sealed class LocalPartyWorld : IAsyncDisposable
         finally{_gate.Release();}
     }
 
+    /// <summary>按角色名查找同频道在线玩家，供社交好友请求生成 0/274 行。</summary>
+    public async ValueTask<(ushort Actor,string Name,bool SameArea)?> FindPeerByNameAsync(GameSession requester,string name,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(requester.Id,out var me)||!Usable(me))return null;
+            var target=_peers.Values.FirstOrDefault(p=>Usable(p)&&string.Equals(p.Name,name,StringComparison.OrdinalIgnoreCase));
+            if(target is null)return null;
+            return (target.Actor,target.Name,SameScene(me,target));
+        }
+        finally{_gate.Release();}
+    }
+
     public async ValueTask InviteAsync(GameSession session,LocalPartyWorldPackets.PeerRequest request,ushort sequence,CancellationToken token)
     {
         await _gate.WaitAsync(token);
@@ -418,10 +432,13 @@ public sealed class LocalPartyWorld : IAsyncDisposable
             bool eligibleTarget=target is not null&&target!=source&&Usable(target);
             if(request.Mode==15)
             {
-                // Player menu: the native client opens it from 0/7 alone. No ACK10
-                // either way (reference servers send none); an ACK arriving next to
-                // the 0/7 keeps the menu closed.
+                // Player menu: current NoPack/90CN references acknowledge C10 first,
+                // then publish the 0/7 mode15 selection notice that opens the menu.
+                // The ACK is the client's command barrier; without it the click only
+                // reaches the server and no menu is shown.
                 if(!eligibleTarget)return;
+                await ReplyAsync(source,LocalPartyWorldPackets.InviteRequestOpcode,sequence,
+                    LocalPartyWorldPackets.CommandAccepted(),token);
                 await SendFramesAsync(source,sequence,[(0,LocalPartyWorldPackets.InviteNoticeOpcode,
                     LocalPartyWorldPackets.MenuNotice(request.Target,request.Value0,PartyOfCore(target!) is not null))],token);
                 return;
