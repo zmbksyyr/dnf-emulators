@@ -17,17 +17,16 @@ fn native_handshake_probes_do_not_emit_unsolicited_errors() {
             assert!(dispatch(&app, &mut session, command, &vec![0; size]).is_empty());
         }
         dispatch(&app, &mut session, 4, &3u16.to_le_bytes());
-        for (command, size) in [
-            (433, 7),
-            (1953, 17),
-            (943, 15),
-            (63, 0),
-            (140, 4),
-            (120, 0),
-            (707, 4),
-        ] {
+        for (command, size) in [(433, 7), (1953, 17), (943, 15), (63, 0), (140, 4), (120, 0)] {
             assert!(dispatch(&app, &mut session, command, &vec![0; size]).is_empty());
         }
+        // 选角后查询限购次数，角色和账号均无购买记录。
+        let mut empty_counts = [0; 25];
+        empty_counts[0] = 1;
+        assert_eq!(
+            dispatch(&app, &mut session, 707, &[0; 4]),
+            [wire::a(707, empty_counts)]
+        );
         assert_eq!(dispatch(&app, &mut session, 637, &[])[0].body, [1, 0]);
         assert!(
             dispatch(&app, &mut session, 666, &[])
