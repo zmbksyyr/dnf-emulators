@@ -167,7 +167,7 @@ public static class LocalPartyWorldPackets
     {
         if(body.Length<12||body.Length>512)throw new ProtocolException("Chat request length is outside the native range");
         byte mode=body[0];
-        if(mode is not (0 or 2 or 3))throw new ProtocolException("Chat mode is unsupported by the local world");
+        if(mode is not (0 or 2 or 3 or GuildChatMode or GuildChatLegacyMode))throw new ProtocolException("Chat mode is unsupported by the local world");
         int length=BinaryPrimitives.ReadInt32LittleEndian(body[7..]);
         if(length is <1 or >256||11+length>body.Length)throw new ProtocolException("Chat text length is outside the native range");
         var text=body.Slice(11,length);
@@ -176,10 +176,12 @@ public static class LocalPartyWorldPackets
         return (mode,text.ToArray());
     }
 
+    // 公会频道聊天：90CN 轮回实测为 6，旧版为 4（同版客户端两值都按公会频道处理）。
+    public const byte GuildChatMode=6, GuildChatLegacyMode=4;
     // 0/12 chat notice: mode, actor, group, text length, text, name length, name.
     public static byte[] Chat(byte mode,ushort actor,byte group,ReadOnlySpan<byte> text,ReadOnlySpan<byte> name)
     {
-        if(mode is not (0 or 2 or 3)||actor is 0 or ushort.MaxValue||text.Length is <1 or >256||name.Length is <1 or >30)
+        if(mode is not (0 or 2 or 3 or GuildChatMode or GuildChatLegacyMode)||actor is 0 or ushort.MaxValue||text.Length is <1 or >256||name.Length is <1 or >30)
             throw new ProtocolException("Chat notice is outside the native range");
         byte[] body=new byte[12+text.Length+name.Length];
         body[0]=mode;

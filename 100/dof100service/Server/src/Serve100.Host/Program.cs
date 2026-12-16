@@ -234,6 +234,9 @@ public static class Program
             }
             if(partyEnabled)
                 builder.Services.AddSingleton(sp=>new LocalPartyWorld(partyOptions,options,sp.GetRequiredService<ILoggerFactory>().CreateLogger<LocalPartyWorld>()));
+            if(gameplay.LocalAccountEnabled)
+                builder.Services.AddSingleton(sp=>new LocalGuildService(new Serve100.Infrastructure.Storage.LocalGuildFileStore(root),
+                    sp.GetService<LocalPartyWorld>(),sp.GetRequiredService<ILoggerFactory>().CreateLogger<LocalGuildService>()));
             builder.Services.AddSingleton(_=>new JsonLinesDiagnosticSink(diagnostics,ownedRoot:root));
             builder.Services.AddSingleton<IDiagnosticSink>(sp=>sp.GetRequiredService<JsonLinesDiagnosticSink>());
             builder.Services.AddSingleton(sp=>new TcpServer(options,RouteRegistry.Foundation(gameplay.LocalAccountEnabled
@@ -419,6 +422,7 @@ public static class Program
         routes=LocalBuffRegistrationModule.Routes(routes);
         routes=LocalAuraSkinModule.PetUseRoutes(routes,services.GetRequiredService<LocalAuraSkinCatalog>().PreparePet);
         routes=routes.Concat(LocalUniqueAvatarActionModule.Routes(services.GetRequiredService<LocalUniqueAvatarActionCatalog>().Prepare));
+        routes=LocalGuildModule.Routes(routes,services.GetService<LocalGuildService>());
         routes=LocalPartyWorldModule.Routes(routes,services.GetService<LocalPartyWorld>());
         return LocalPartyDungeonModule.Routes(NativeFinishedModule.Routes(LocalTutorialModule.Routes(LocalInventoryAcquisitionModule.Routes(LocalPetCareModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule),
             services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>()),services.GetRequiredService<LocalCommerceCatalog>().PetCare)))),services.GetService<LocalPartyWorld>());

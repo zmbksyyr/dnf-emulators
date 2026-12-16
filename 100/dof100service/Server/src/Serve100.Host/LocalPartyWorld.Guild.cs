@@ -1,0 +1,90 @@
+using Microsoft.Extensions.Logging;
+using Serve100.Game;
+
+namespace Serve100.Host;
+
+/// <summary>
+/// 公会等跨角色社交功能使用的在线查询与定向发包。在线状态仍只由 LocalPartyWorld 持有；
+/// 上下线回调在释放 _gate 后异步执行，回调里可以再调用本类方法。
+/// </summary>
+public sealed partial class LocalPartyWorld
+{
+    public sealed record OnlinePeer(ushort Actor,string Name,string Account,byte Channel,GameSession Session);
+
+    /// <summary>角色进入城镇（online=true）或离开/切角/断线（false）。</summary>
+    public event Func<OnlinePeer,bool,ValueTask>? PresenceChanged;
+
+    private void QueuePresence(Peer peer,bool online)
+    {
+        var handler=PresenceChanged;
+        if(handler is null||peer.Actor==0)return;
+        var snapshot=new OnlinePeer(peer.Actor,peer.Name,peer.Account,peer.Channel,peer.Session);
+        _=Task.Run(async()=>
+        {
+            foreach(Func<OnlinePeer,bool,ValueTask> callback in handler.GetInvocationList())
+            {
+                try{await callback(snapshot,online);}
+                catch(Exception e){_log.LogWarning(e,"PresenceCallbackFailed Actor={Actor} Online={Online}",snapshot.Actor,online);}
+            }
+        });
+    }
+
+    public async ValueTask<IReadOnlyList<OnlinePeer>> OnlinePeersAsync(CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            return _peers.Values.Where(p=>p.Current&&p.Located&&SessionCurrent(p))
+                .Select(p=>new OnlinePeer(p.Actor,p.Name,p.Account,p.Channel,p.Session)).ToArray();
+        }
+        finally{_gate.Release();}
+    }
+
+    /// <summary>向指定在线角色发送一帧；不在线返回 false。</summary>
+    public async ValueTask<bool> SendToActorAsync(ushort actor,byte cls,ushort opcode,byte[] body,CancellationToken token)
+    {
+        Peer? target;
+        await _gate.WaitAsync(token);
+        try{target=FindActor(actor);if(target is null||!target.Current)return false;}
+        finally{_gate.Release();}
+        return await SendFramesAsync(target,0,[(cls,opcode,body)],token);
+    }
+
+    /// <summary>向与 session 同场景可见的其他角色发送一帧（例如头顶公会名变化）。</summary>
+    public async ValueTask SendToSceneAsync(GameSession session,byte cls,ushort opcode,byte[] body,CancellationToken token)
+    {
+        Peer[] targets;
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var me))return;
+            targets=_peers.Values.Where(p=>p!=me&&SameScene(me,p)).ToArray();
+        }
+        finally{_gate.Release();}
+        foreach(var target in targets)await SendFramesAsync(target,0,[(cls,opcode,body)],token);
+    }
+
+    /// <summary>与 session 同场景、可见的其他在线角色（公会模块据此补发头顶公会信息）。</summary>
+    public async ValueTask<IReadOnlyList<OnlinePeer>> ScenePeersAsync(GameSession session,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var me))return [];
+            return _peers.Values.Where(p=>p!=me&&SameScene(me,p)).Select(p=>new OnlinePeer(p.Actor,p.Name,p.Account,p.Channel,p.Session)).ToArray();
+        }
+        finally{_gate.Release();}
+    }
+}
+
+public sealed partial class LocalPartyWorld
+{
+    /// <summary>公会成员角色ID解析（由公会模块提供，不得回调本类加锁方法）。</summary>
+    public Func<ushort,IReadOnlyCollection<ushort>>? GuildMembersOf { get; set; }
+    private Peer[] GuildChatPeers(Peer speaker)
+    {
+        var members=GuildMembersOf?.Invoke(speaker.Actor);
+        if(members is null||members.Count==0)return [];
+        return _peers.Values.Where(p=>p.Current&&members.Contains(p.Actor)).ToArray();
+    }
+}

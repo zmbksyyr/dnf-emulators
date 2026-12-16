@@ -191,6 +191,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             LeaveDungeonCore(peer);
             await LeavePartyCoreAsync(peer,requested:false,sequence:0,kicked:false,deleteToLeaver:false,token);
             await RemoveFromSceneCoreAsync(peer,token);
+            QueuePresence(peer,false);
         }
         finally{_gate.Release();}
     }
@@ -321,6 +322,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
                 LocalPartyWorldPackets.UserState(peer.Actor,LocalPartyWorldPackets.TownState))],token);
             await ReconcileAroundAsync(peer,token);
             await BroadcastDirectoryAsync(peer,token);
+            QueuePresence(peer,true);
             _log.LogInformation("PartyPeerEnterTown Session={Session} Actor={Actor} Town={Town}/{Area} Party={Party}",peer.Id,peer.Actor,peer.Town,peer.Area,peer.PartyId);
         }
         finally{_gate.Release();}
@@ -729,6 +731,8 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             byte[] notice=LocalPartyWorldPackets.Chat(mode,peer.Actor,peer.Group,text,name);
             IEnumerable<Peer> targets=mode==2
                 ?(PartyOfCore(peer) is {} party?party.Members.ToArray():[])
+                :mode is LocalPartyWorldPackets.GuildChatMode or LocalPartyWorldPackets.GuildChatLegacyMode
+                ?GuildChatPeers(peer)
                 :_peers.Values.Where(p=>p==peer||SameScene(peer,p)).ToArray();
             if(mode==2&&!targets.Contains(peer))return;
             foreach(var target in targets)await SendFramesAsync(target,0,[(0,LocalPartyWorldPackets.ChatNoticeOpcode,notice)],token);
@@ -881,6 +885,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
     private async ValueTask RemovePeerCoreAsync(Peer peer,CancellationToken token)
     {
         peer.Closed=true;
+        QueuePresence(peer,false);
         LeaveDungeonCore(peer);
         peer.Mailbox?.Writer.TryComplete();
         await LeavePartyCoreAsync(peer,requested:false,sequence:0,kicked:false,deleteToLeaver:false,token);
