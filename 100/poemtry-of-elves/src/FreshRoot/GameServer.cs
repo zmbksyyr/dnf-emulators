@@ -623,7 +623,7 @@ public sealed partial class GameServer
 		// so re-publish Noti 108 on every op4 to keep raid channels (414/462/482/2449) & events active.
 		await SendAsync(stream, s, 0, 108, Wire.ZlibCompress(Activities.VisibilityPacket()), "select-activities108", compressed: true);
 		await SendAsync(stream, s, 0, 376, CharStore.CharacterOptions376(s.Selected), "select-376");
-		await SendAsync(stream, s, 0, 440, S100LogBytes.Select440.ToArray(), "select-440");
+		await SendAsync(stream, s, 0, 440, CharStore.HotkeyNoticeBody(s.Account == null ? null : _store.GetAccountHotkeys(s.Account)), "select-440");
 		await SendAsync(stream, s, 0, 402, S100LogBytes.Select402.ToArray(), "select-402");
 		await SendAsync(stream, s, 0, 426, InformNoticePackets.Second(s.Selected), "select-426");
 		await SendAsync(stream, s, 0, 397, S100LogBytes.Select397.ToArray(), "select-397");
@@ -4403,6 +4403,19 @@ public sealed partial class GameServer
         }
         case 197:
 			await SendAsync(stream, s, 0, 343, new byte[3] { 1, 0, 4 }, "ack-197-op343");
+			break;
+		case 198:
+			// 快捷键保存：原样持久化到账号 settings，不发回执；下次选角/换图由 N440 恢复。
+			if (s.Account == null) break;
+			if (!CharStore.TryReadHotkeySave(body, out byte[] hotkeys))
+			{
+				_log.Write($"DIAG hotkeys-save-invalid account={s.Account} body={body.Length}");
+				break;
+			}
+			if (_store.SetAccountHotkeys(s.Account, hotkeys))
+				_log.Write($"DIAG hotkeys-save account={s.Account} len={hotkeys.Length}");
+			else
+				_log.Write($"DIAG hotkeys-save-failed account={s.Account} len={hotkeys.Length}");
 			break;
 		case 18:
 			await HandleDeleteItemAsync(stream, s, body);

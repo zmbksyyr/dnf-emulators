@@ -33,6 +33,9 @@ public sealed partial class CharStore
 		public Dictionary<string, string> AdventureGroups { get; set; } = new Dictionary<string, string>();
 
 		public Dictionary<string, List<byte>> AccountTutorialFlags { get; set; } = new Dictionary<string, List<byte>>();
+
+		// 账号级快捷键快照（C198/N440 原样字节），文件兜底以 Base64 保存
+		public Dictionary<string, string> AccountHotkeys { get; set; } = new Dictionary<string, string>();
 	}
 
 	private readonly AppConfig _cfg;
