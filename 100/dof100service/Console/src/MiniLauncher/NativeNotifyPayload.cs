@@ -1,13 +1,14 @@
 // Generated from the in-process output of DNF100CN.Launcher.Kernel.dll on the pinned WeGame client.
 // Regenerate with devtools-x/work/memdump/gen_native_notify_payload.py; do not edit by hand.
+// 2026-12-16: block 0 opcode allow-list extended for party (class0 6/7/8/10/11/26, class1 10/11/14/121/166/1396).
 internal static class NativeNotifyPayload
 {
     public const long ImageBase = 0x140000000;
-    public const string BlocksSha256 = "19ac9c68e504c13b891fa823eaf1d2961353e940f6e6feb9a4be7f74a26d8a9a";
+    public const string BlocksSha256 = "fea861198ae67d02a611d20cd9f72bd0b7250a2e901ec62bb688a5bb858a7c4b";
 
     public static readonly BlockSpec[] Blocks =
     [
-        new(0x15000000, 0x3000, "19edb02a45980068ae6b16f8358b212cdd3b7ab1baeaf0541e2062ae0f029633"),
+        new(0x15000000, 0x3000, "969dec90577cf624a012f5c0b9dbbe351dcb28056bbe8cca4d489a9ef832bc47"),
         new(0x15010000, 0x1000, "6c239b2f1b3c13f97e5eb4c37e0e9fada1a7a5c3aa52618979df576e6fbd93bf"),
         new(0x15020000, 0x2000, "1686fa49f0ee1bc91f0ef7b7efb52b71cbf08aefd67bda4a4db3517e7f73af35"),
         new(0x15030000, 0x1000, "994790caa553035da4e99feb1b5e13979823874579ad3c2dc402b8379c7ec937"),
