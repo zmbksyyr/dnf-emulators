@@ -40,14 +40,14 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
     public bool IsCharacterOnline(string account,ushort character)
         =>_sessions.Values.Any(session=>session.Snapshot.Active
             &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current
-            &&LocalEntryRules.Owns(current,session.Id)
+            &&LocalEntryRules.Owns(current,session.Id,account)
             &&current.Account==account&&current.Selected?.Id==character);
     public async Task<LocalGmOperatorReply> RunGmCommandAsync(string account,ushort character,string text,Guid operationId,
         CancellationToken token)
     {
         if(!policy.CanUse(account))return new("Forbidden",operationId,"Account is not authorized for GM commands");
         var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
-            &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current&&LocalEntryRules.Owns(current,session.Id)
+            &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current&&LocalEntryRules.Owns(current,session.Id,account)
             &&current.Account==account&&current.Selected?.Id==character).ToArray();
         if(candidates.Length!=1)
             return new("Rejected",operationId,"Exactly one selected online owner is required for the target");
@@ -60,7 +60,7 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
     {
         if(!policy.CanUse(account))return new("Forbidden",Guid.Empty,"Account is not authorized for GM quest changes");
         var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
-            &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current&&LocalEntryRules.Owns(current,session.Id)
+            &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current&&LocalEntryRules.Owns(current,session.Id,account)
             &&current.Account==account&&current.Selected?.Id==character).ToArray();
         if(candidates.Length!=1)
             return new("Rejected",Guid.Empty,"Exactly one selected online owner is required for the target");
@@ -79,7 +79,7 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
     {
         if(!policy.CanUse(account))return new("Forbidden",operationId,"Account is not authorized for GM quest changes");
         var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
-            &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current&&LocalEntryRules.Owns(current,session.Id)
+            &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current&&LocalEntryRules.Owns(current,session.Id,account)
             &&current.Account==account&&current.Selected?.Id==character).ToArray();
         if(candidates.Length!=1)
             return new("Rejected",operationId,"Exactly one selected online owner is required for the target");
@@ -95,7 +95,7 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
     {
         if(!policy.CanUse(account))return new("Forbidden",Guid.Empty,"Account is not authorized for GM skill changes");
         var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
-            &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current&&LocalEntryRules.Owns(current,session.Id)
+            &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current&&LocalEntryRules.Owns(current,session.Id,account)
             &&current.Account==account&&current.Selected?.Id==character).ToArray();
         if(candidates.Length!=1)
             return new("Rejected",Guid.Empty,"Exactly one selected online owner is required for the target");
@@ -148,7 +148,7 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
     {
         if(!policy.CanUse(account))return new("Forbidden",operationId,"Account is not authorized for GM progression");
         var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
-            &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current&&LocalEntryRules.Owns(current,session.Id)
+            &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current&&LocalEntryRules.Owns(current,session.Id,account)
             &&current.Account==account&&current.Selected?.Id==character).ToArray();
         if(candidates.Length!=1)
             return new("Rejected",operationId,"Exactly one selected online owner is required for the target");
@@ -176,7 +176,7 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
         if(!policy.CanUse(intent.Account))return new("Forbidden",intent.OperationId,"Account is not authorized for operator CERA grants");
         var candidates=_sessions.Values.Select(session=>(Session:session,Snapshot:session.Snapshot))
             .Where(row=>row.Snapshot.Active&&row.Snapshot.Get<LocalAccountSnapshot>() is {} account
-                &&LocalEntryRules.Owns(account,row.Session.Id)&&account.Account==intent.Account&&account.Selected?.Id==intent.Character)
+                &&LocalEntryRules.Owns(account,row.Session.Id,intent.Account)&&account.Account==intent.Account&&account.Selected?.Id==intent.Character)
             .OrderByDescending(row=>row.Snapshot.Get<LocalAccountSnapshot>()!.Epoch).ToArray();
         if(candidates.Length==0)return new("Rejected",intent.OperationId,"No current selected online owner for the requested account and character");
         if(candidates.Length>1&&candidates[0].Snapshot.Get<LocalAccountSnapshot>()!.Epoch==candidates[1].Snapshot.Get<LocalAccountSnapshot>()!.Epoch)
@@ -204,7 +204,8 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         var pipe = RunPipeAsync(lifetime.Token);
         var mail = PumpMailAsync(lifetime.Token);
-        try { await await Task.WhenAny(pipe, mail); }
+        // The Windows pipe is unavailable on Linux and returns immediately; the mail pump must keep running.
+        try { await Task.WhenAll(pipe, mail); }
         finally
         {
             await lifetime.CancelAsync();
@@ -302,7 +303,7 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
     {
         if(!policy.CanUse(intent.Account))return new("Forbidden",intent.OperationId,"Account is not authorized for operator wallet grants");
         var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
-            &&session.Snapshot.Get<LocalAccountSnapshot>() is {} account&&LocalEntryRules.Owns(account,session.Id)
+            &&session.Snapshot.Get<LocalAccountSnapshot>() is {} account&&LocalEntryRules.Owns(account,session.Id,intent.Account)
             &&account.Account==intent.Account&&account.Selected?.Id==intent.Character).ToArray();
         if(candidates.Length!=1)return new("Rejected",intent.OperationId,"Exactly one selected online owner is required for the target");
         var session=candidates[0];
@@ -326,7 +327,7 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
     {
         if(!policy.CanUse(intent.Account))return new("Forbidden",intent.OperationId,"Account is not authorized for operator wallet changes");
         var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
-            &&session.Snapshot.Get<LocalAccountSnapshot>() is {} account&&LocalEntryRules.Owns(account,session.Id)
+            &&session.Snapshot.Get<LocalAccountSnapshot>() is {} account&&LocalEntryRules.Owns(account,session.Id,intent.Account)
             &&account.Account==intent.Account&&account.Selected?.Id==intent.Character).ToArray();
         if(candidates.Length!=1)return new("Rejected",intent.OperationId,"Exactly one selected online owner is required for the target");
         var session=candidates[0];

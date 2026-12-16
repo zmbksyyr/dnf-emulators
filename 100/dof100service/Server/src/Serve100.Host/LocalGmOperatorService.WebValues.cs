@@ -40,7 +40,7 @@ public sealed partial class LocalGmOperatorService
         {
             var snapshot=session.Snapshot;
             if(!snapshot.Active||snapshot.Get<LocalAccountSnapshot>() is not {} current
-                ||current.Account!=account||!LocalEntryRules.Owns(current,session.Id))continue;
+                ||current.Account!=account||!LocalEntryRules.Owns(current,session.Id,account))continue;
             if(owner!=null)return (Failure(LocalGmStatus.LeaseLost,"账号正在重新连接，请刷新页面后重试。"),null);
             owner=session;
             selected=current.Selected?.Id==character;

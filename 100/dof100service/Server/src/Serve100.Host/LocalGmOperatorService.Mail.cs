@@ -37,7 +37,7 @@ public sealed partial class LocalGmOperatorService
         }
         var candidates = _sessions.Values.Where(session => session.Snapshot.Active
             && session.Snapshot.Get<LocalAccountSnapshot>() is { } account
-            && LocalEntryRules.Owns(account, session.Id)
+            && LocalEntryRules.Owns(account, session.Id, intent.Account)
             && account.Account == intent.Account
             && account.Selected?.Id == intent.Character).ToArray();
         if (candidates.Length == 0 || candidates.Length == 1 && candidates[0].Snapshot.Get<LocalAccountSnapshot>()!.Phase != LocalEntryPhase.TownReady)

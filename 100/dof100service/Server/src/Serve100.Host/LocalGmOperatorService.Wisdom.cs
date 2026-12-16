@@ -10,7 +10,7 @@ public sealed partial class LocalGmOperatorService
     {
         if(!policy.CanUse(intent.Account))return new("Forbidden",intent.OperationId,"Account has no operator permission");
         var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
-            &&session.Snapshot.Get<LocalAccountSnapshot>() is {} account&&LocalEntryRules.Owns(account,session.Id)
+            &&session.Snapshot.Get<LocalAccountSnapshot>() is {} account&&LocalEntryRules.Owns(account,session.Id,intent.Account)
             &&account.Account==intent.Account&&account.Selected?.Id==intent.Character).ToArray();
         if(candidates.Length!=1)return new("Rejected",intent.OperationId,"Exactly one current selected owner is required");
         var session=candidates[0];

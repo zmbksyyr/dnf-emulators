@@ -54,6 +54,15 @@ internal static partial class LocalGmHostTests
             Check.True(current.Selected!.Gameplay.Mailbox.Mails.Single().Attachments.Single().Claimed);
             Check.Equal("Replay", (await LocalGmOperatorService.CallMailAsync(root, intent, deadline.Token)).Status);
             Check.Equal(1, owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Mailbox.Mails.Length);
+            // A GM web request runs outside the target session, so the ambient account is not the target account.
+            using (LocalAccountContext.Use("other"))
+            {
+                var ambient = await service.GrantMailAsync(new LocalGmMailGrantCommand("local", fixture.Account.Selected!.Id,
+                    110, 1, Guid.NewGuid(), "Ambient account test"), deadline.Token);
+                Check.Equal("Granted", ambient.Status);
+                Check.True(ambient.ReadBack);
+            }
+            Check.Equal(2, owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Mailbox.Mails.Length);
         }
         finally { await service.StopAsync(CancellationToken.None); }
     }
