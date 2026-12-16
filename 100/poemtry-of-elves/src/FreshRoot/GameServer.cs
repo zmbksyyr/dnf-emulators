@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -632,7 +632,7 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 715, CharStore.AccountTutorialFlagsPacket(_store.GetAccountTutorialFlags(s.Account ?? "")), "select-715");
         // The current native STORY_DIGEST_INFO is1370, not1375 (ONE_COLOR_BALL).
 		await SendAsync(stream, s, 0, 2086, new byte[4], "select-2086");
-		await SendAsync(stream, s, 1, 897, S100LogBytes.Select897.ToArray(), "select-897");
+		await SendAsync(stream, s, 1, 897, Packets.PremiumServicesSnapshot(_store.PremiumExpirations(s.Account ?? ""), DateTimeOffset.UtcNow.ToUnixTimeSeconds()), "select-897");
 		await SendAsync(stream, s, 0, 99, new byte[2], "select-mailbox99");
         await SendDungeonCountsAsync(stream,s);
         // ENTER_SELECT_DUNGEON is acknowledged only in response to C15.
@@ -934,6 +934,24 @@ public sealed partial class GameServer
 		int idx = inv.FindIndex(i => i.Slot == slot && i.Count > 0);
 		if (idx < 0) { _log.Write($"DIAG use507-noslot char={row.Id} slot={slot}"); await SendTicket507FailAsync(stream, s, slot, action); return; }
 		var item = inv[idx];
+		if (action == 193 && row.AccountId == s.Account && PremiumContracts.TryResolveContractItem(item.ItemId, out byte contractKey, out long contractSeconds))
+		{
+			long contractExpiresAt = _store.ExtendAccountPremium(s.Account, contractKey, contractSeconds);
+			if (contractExpiresAt <= 0) { _log.Write($"DIAG use507-contract-extend-failed char={row.Id} slot={slot} item={item.ItemId} key={contractKey}"); await SendTicket507FailAsync(stream, s, slot, action); return; }
+			var consumed = _store.UseContractItem(row, slot, item.ItemId);
+			if (consumed == null) { _log.Write($"DIAG use507-contract-consume-failed char={row.Id} slot={slot} item={item.ItemId}"); await SendTicket507FailAsync(stream, s, slot, action); return; }
+			ApplyTicketRow(s, consumed);
+			long contractRemaining = item.Count - 1;
+			byte[] contractAck = new byte[8];
+			contractAck[0] = 1;
+			BitConverter.GetBytes(slot).CopyTo(contractAck, 1);
+			BitConverter.GetBytes(action).CopyTo(contractAck, 4);
+			await SendAsync(stream, s, 1, 507, contractAck, "ack-use507-contract");
+			await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(slot, contractRemaining > 0 ? item.ItemId : uint.MaxValue, contractRemaining, CharStore.GetUnsealed(consumed), CharStore.GetDurability(consumed)), "use507-contract-item14");
+			_log.Write($"DIAG use507-contract-ok id={row.Id} slot={slot} item={item.ItemId} key={contractKey} expiresAt={contractExpiresAt} remaining={contractRemaining}");
+			await SendPremiumContractsAsync(stream, s);
+			return;
+		}
 		bool fatiguePotion = CharStore.FatiguePotionAmount(item.ItemId)>0;
         if (action==58 ? !fatiguePotion : !GrowthCapsules.IsCapsule(item.ItemId))
 		{
@@ -4473,6 +4491,9 @@ public sealed partial class GameServer
 			break;
 		case 334:
 			await HandleAuctionBuyAsync(stream, s, body);
+			break;
+		case 897:
+			await HandleCharacterServiceRequestAsync(stream, s, body);
 			break;
 		case 863:
 			await HandleSequentialDungeonInfoAsync(stream, s, body);
