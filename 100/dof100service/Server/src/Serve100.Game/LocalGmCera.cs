@@ -21,8 +21,8 @@ internal static class LocalGmCeraExecution
             new LocalGmOutcome(status,account,assets,LocalGmOperation.Cera,Count:command.Amount is >0 and <=int.MaxValue?(uint)command.Amount:0,Reason:reason));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Result(LocalGmStatus.LeaseLost);
         if(!policy.CanUse(account.Account))return Result(LocalGmStatus.Forbidden,"Account is not authorized for operator CERA grants");
-        if(command.Account!=LocalAccountSnapshot.LocalAccount||command.Character!=1)
-            return Result(LocalGmStatus.Rejected,"This operator grant is limited to the authorized local account and audit character1");
+        if(!policy.CanUse(command.Account))
+            return Result(LocalGmStatus.Rejected,"This operator grant is limited to authorized accounts");
         if(command.Account!=account.Account||account.Selected is not {Gameplay.Initialized:true} character
             ||command.Character!=character.Id)return Result(LocalGmStatus.Rejected,"Operator target is not the currently selected account and character");
         if(command.OperationId==Guid.Empty||command.Amount is <=0 or >int.MaxValue||string.IsNullOrWhiteSpace(command.Reason)

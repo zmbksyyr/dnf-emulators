@@ -11,7 +11,7 @@ public sealed class LocalGmMailOutbox(string root)
     private string FilePath(Guid id) => Path.Combine(directory, id.ToString("N") + ".json");
     private static void Validate(LocalGmMailGrantCommand intent)
     {
-        if (intent.OperationId == Guid.Empty || intent.Account != "local" || intent.Character == 0 || intent.TemplateId == 0
+        if (intent.OperationId == Guid.Empty || string.IsNullOrWhiteSpace(intent.Account) || intent.Account.Length > 64 || intent.Character == 0 || intent.TemplateId == 0
             || intent.Count is 0 or > 1_000_000 || string.IsNullOrWhiteSpace(intent.Reason)
             || intent.Reason.Length > 256 || intent.Reason.Any(char.IsControl)) throw new InvalidDataException("Invalid mail intent");
     }

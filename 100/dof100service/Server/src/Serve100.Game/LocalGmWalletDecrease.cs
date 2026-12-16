@@ -19,7 +19,7 @@ internal static class LocalGmWalletDecreaseExecution
             new LocalGmOutcome(status,account,assets,LocalGmOperation.Cera,Reason:reason));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Result(LocalGmStatus.LeaseLost);
         if(!policy.CanUse(account.Account))return Result(LocalGmStatus.Forbidden,"Account is not authorized for operator wallet changes");
-        if(command.Account!=LocalAccountSnapshot.LocalAccount||command.Account!=account.Account
+        if(!policy.CanUse(command.Account)||command.Account!=account.Account
             ||account.Selected is not {Gameplay.Initialized:true} character||command.Character!=character.Id)
             return Result(LocalGmStatus.Rejected,"Operator target is not the currently selected local account and character");
         if(!LocalGmWalletExecution.Targets(command.OperationId,command.Character)||command.CeraAmount is <0 or >int.MaxValue

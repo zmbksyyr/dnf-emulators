@@ -24,7 +24,7 @@ internal static class LocalGmWalletExecution
     {
         // Only a complete operator receipt can exceed the ordinary carry table. Other
         // assets, character progression and normal reward transactions remain unchanged.
-        if(account.Account!=LocalAccountSnapshot.LocalAccount||account.Selected is not {} selected
+        if(string.IsNullOrWhiteSpace(account.Account)||account.Selected is not {} selected
             ||character is not null&&!LocalAssetsRules.SameAccountFacts(account,account with {Selected=character,
                 Characters=account.Characters.Select(c=>c.Id==character.Id?character:c).ToImmutableArray()})
             ||next.Receipts.Count!=before.Receipts.Count+1
@@ -60,7 +60,7 @@ internal static class LocalGmWalletExecution
             new LocalGmOutcome(status,account,assets,Reason:reason));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Result(LocalGmStatus.LeaseLost);
         if(!policy.CanUse(account.Account))return Result(LocalGmStatus.Forbidden,"Account is not authorized for operator wallet grants");
-        if(command.Account!=LocalAccountSnapshot.LocalAccount||command.Account!=account.Account
+        if(!policy.CanUse(command.Account)||command.Account!=account.Account
             ||account.Selected is not {Gameplay.Initialized:true} character||command.Character!=character.Id)
             return Result(LocalGmStatus.Rejected,"Operator target is not the currently selected local account and character");
         if(!Targets(command.OperationId,command.Character)||command.CeraAmount is <0 or >int.MaxValue
