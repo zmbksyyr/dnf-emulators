@@ -17,15 +17,13 @@ public static class LocalSocialPackets
         if(!body.IsEmpty)throw new ProtocolException("Social window request must be empty");
     }
 
-    // C2S 1/290: response selector FF FF, mode 01, name length, three zero bytes,
-    // then the ASCII/GBK character name. Length is bounded by the native 16B form.
+    // C2S 1/290：U16 目标编号（按名字添加时为 FFFF）、U8 操作(1)、dstr 角色名，
+    // 其后只能是原生块补零。成品服抓包 FFFF 01 09000000 "123123123"。
     public static byte[] ReadAddFriend(ReadOnlySpan<byte> body)
     {
-        if(body.Length is <8 or >48||body[0]!=0xFF||body[1]!=0xFF||body[2]!=1
-            ||body[4]!=0||body[5]!=0||body[6]!=0)
-            throw new ProtocolException("Add-friend request differs from the native selector");
-        int length=body[3];
-        if(length<1||length>40||body.Length<7+length)throw new ProtocolException("Add-friend name length is outside the native range");
+        if(body.Length is <8 or >48)throw new ProtocolException("Add-friend request differs from the native selector");
+        int length=System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(body[3..]);
+        if(length<1||length>30||body.Length<7+length)throw new ProtocolException("Add-friend name length is outside the native range");
         if(body[(7+length)..].IndexOfAnyExcept((byte)0)>=0)
             throw new ProtocolException("Add-friend name tail is not native padding");
         var name=body.Slice(7,length);

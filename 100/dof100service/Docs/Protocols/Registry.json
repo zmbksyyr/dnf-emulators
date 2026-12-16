@@ -901,6 +901,66 @@
       "Contract": "Docs/Protocols/GoldExpansion.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Matched native EXE/PVF and independent vectors; isolated SQLite/TCP tests; client UI NOT_OBSERVED"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 290,
+      "Implementation": "Server/src/Serve100.Host/LocalFriendService.cs",
+      "Contract": "Docs/Protocols/Social.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Finished-server C2S FFFF 01 dstr capture; ACK290 0x33B5FC0 and 0/273 reader 0x40244E0 statically matched; in-game UI PENDING"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 291,
+      "Implementation": "Server/src/Serve100.Host/LocalFriendService.cs",
+      "Contract": "Docs/Protocols/Social.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "90CN same-opcode U8+dstr grammar; ACK291 0x33C19A0 statically matched; in-game UI PENDING"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 1676,
+      "Implementation": "Server/src/Serve100.Host/LocalSocialModule.cs",
+      "Contract": "Docs/Protocols/Social.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Empty social-window open; no ACK, refreshes 0/273 friend list; in-game UI PENDING"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "S2C",
+      "Class": 0,
+      "Opcode": 273,
+      "Implementation": "Server/src/Serve100.Host/LocalFriendService.cs",
+      "Contract": "Docs/Protocols/Social.md",
+      "Status": "IMPLEMENTED_PROJECTION",
+      "Evidence": "Handler 0x34344E0 subtypes 0/1/2 statically matched; in-game UI PENDING"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "S2C",
+      "Class": 0,
+      "Opcode": 274,
+      "Implementation": "Server/src/Serve100.Host/LocalFriendService.cs",
+      "Contract": "Docs/Protocols/Social.md",
+      "Status": "IMPLEMENTED_PROJECTION",
+      "Evidence": "Handler 0x341D2F0 statically matched; in-game UI PENDING"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "S2C",
+      "Class": 0,
+      "Opcode": 65,
+      "Implementation": "Server/src/Serve100.Host/LocalPartyWorld.Social.cs",
+      "Contract": "Docs/Protocols/Social.md",
+      "Status": "IMPLEMENTED_PROJECTION",
+      "Evidence": "Whisper handler 0x3420510 statically matched (C17 mode 1); in-game UI PENDING"
     }
   ]
 }

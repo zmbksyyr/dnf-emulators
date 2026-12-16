@@ -316,6 +316,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             peer.Town=view.Town;peer.Area=view.Area;peer.X=view.X;peer.Y=view.Y;
             peer.Direction=view.Direction;peer.State=view.AreaState;peer.Located=true;peer.Ready=true;
             _byActor[peer.Actor]=peer.Id;
+            if(actorChanged)QueuePresence(peer.Actor,peer.Name,true);
             // Town user state for the player itself, as the reference server restores after 0/36.
             await SendFramesAsync(peer,0,[(0,LocalPartyWorldPackets.UserStateOpcode,
                 LocalPartyWorldPackets.UserState(peer.Actor,LocalPartyWorldPackets.TownState))],token);
@@ -873,6 +874,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
                 await SendFramesAsync(other,0,[(0,LocalPartyWorldPackets.ActorRemoveOpcode,ActorBody(actor))],token);
         }
         peer.Known.Clear();
+        if(peer.Actor!=0&&peer.Profile is not null)QueuePresence(peer.Actor,peer.Name,false);
         if(peer.Actor!=0&&_byActor.TryGetValue(peer.Actor,out var owner)&&owner==peer.Id)_byActor.Remove(peer.Actor);
         peer.Actor=0;peer.Profile=null;peer.View=null;peer.Name="";peer.Ready=false;peer.Located=false;peer.Town=0;peer.Area=0;
         await ReconcileAllAsync(token);
@@ -1161,6 +1163,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
     public ValueTask DisposeAsync()
     {
         if(Interlocked.Exchange(ref _disposed,1)!=0)return ValueTask.CompletedTask;
+        _presence.Writer.TryComplete();
         _probe?.Dispose();
         _relay?.Dispose();
         _gate.Dispose();

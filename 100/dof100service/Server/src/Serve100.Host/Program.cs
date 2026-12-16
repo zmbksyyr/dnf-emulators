@@ -116,6 +116,7 @@ public static class Program
                 builder.Services.AddSingleton<ILocalEntryStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
                 builder.Services.AddSingleton<ILocalAssetsStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
                 builder.Services.AddSingleton<ILocalPlayerMailStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
+                builder.Services.AddSingleton<ILocalSocialStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
             }
             if(testDatabase!=null)
             {
@@ -376,7 +377,7 @@ public static class Program
             .Select(LocalGoldExpansionModule.WithState).Concat(LocalGoldExpansionModule.Routes());
         routes=new LocalQuestQuestionModule(quests).Routes(routes);
         routes=LocalCommunicatorModule.Routes(routes);
-        routes=LocalSocialModule.Routes(routes,services.GetService<LocalPartyWorld>());
+        routes=LocalSocialModule.Routes(routes,services.GetService<LocalPartyWorld>(),services.GetService<ILocalSocialStore>());
         routes=new LocalVideoCommunicationModule(quests).Routes(routes);
         routes=LocalArcadeModule.Routes(routes);
         routes=LocalOculusModule.Routes(routes,services.GetRequiredService<ILocalOculusCatalog>(),services.GetService<LocalPartyWorld>());
