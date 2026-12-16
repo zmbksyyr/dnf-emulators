@@ -16,7 +16,12 @@ internal static partial class LocalPartyDungeonStoreTests
         yield return("Ordinary party MySQL formal entry retires old solo checkpoint atomically and rollback preserves it",()=>OrdinaryPartyDeath(checkpoint:true));
         yield return("Party dungeon MySQL checkpoint retirement requires frozen admission and rejects creation replacement and non-entry costs",CheckpointAdmission);
         yield return("Wisdom party MySQL rolls back last member failure and cold reads each admission once",WisdomPartyCosts);
-        yield return("Party Operation Hope MySQL two member entry rolls back together and cold reads each quota once",HopeEntry);
+        yield return("Party Operation Hope MySQL two member entry rolls back together and cold reads each quota once",
+            ()=>HopeEntry(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"),false));
+        if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is {Length:>0} pvf
+            &&Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is {Length:>0} profile)
+            yield return("110CN Operation Hope MySQL two member rollback and quota replay on actual resources",
+                ()=>HopeEntry(pvf,profile,true));
         yield return("Party dungeon MySQL commits two and four frozen fatigue ticket costs and replays exact proposals",CommitCosts);
         yield return("Party dungeon MySQL last member owner epoch revision and inventory conflicts leave every member unchanged",Conflicts);
         yield return("Party dungeon MySQL late SQL failure abandonment and cancellation roll back the complete group",Rollback);
@@ -25,10 +30,11 @@ internal static partial class LocalPartyDungeonStoreTests
         yield return("Party dungeon MySQL keeps fatigue Battle Pass progress in the same prepared group transaction",BattlePass);
     }
 
-    private static async Task HopeEntry()
+    private static async Task HopeEntry(string pvf,string profile,bool client110)
     {
-        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),
-            Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        using var resources=client110
+            ? new PvfResourceProvider(pvf,profile,budgetPolicy:ResourceBudgetPolicy.Client110)
+            : new PvfResourceProvider(pvf,profile);
         var quests=new LocalQuestCatalog(resources);
         quests.Prepare();
         var catalog=new LocalDungeonCatalog(resources,quests);
