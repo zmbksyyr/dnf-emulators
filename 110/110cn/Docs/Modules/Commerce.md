@@ -26,7 +26,7 @@ DPL任务完成券礼盒490016727的七个奖励已纳入完整普通获取模�
 
 ## 实际范围
 
-城镇 NPC 交易使用 [共用目录](../../Server/src/Serve100.Infrastructure/Resources/LocalCommerceCatalog.Towns.cs)，遍历 town 索引及区域默认/phase 地图，从显式、无条件的五字段 `[NPC]` 放置取得 NPC，再建立地图 NPC 的 `[item shop]` role → shop → shop 的 `[NPC]` 网络身份映射。坐标按有符号16位解析；合法负坐标放置不授予资格，也不使同块其他非负坐标NPC失效。条件行、未知扩展、非整数及越界坐标仍使该块拒绝；Town41/Area1克伦特与两个负坐标NPC共处一块是实际回归输入。购买继续核对当前职业货品表、物品普通金币价格及可用完整模板；购买、单件和批量出售共同核对请求中的商店网络 NPC/shop，并要求当前场景确有引用该商店的可见地图 NPC；普通分解额外要求 `[disjoint item] 0` role。移除只遍历 Town38 及修理机、达芙妮各自特判的旧目录，不按 NPC 名字或客户端错误提示放宽资格。
+城镇 NPC 交易使用 [共用目录](../../Server/src/Serve100.Infrastructure/Resources/LocalCommerceCatalog.Towns.cs)，遍历 town 索引及区域默认/phase 地图，从显式、无条件的五字段 `[NPC]` 放置取得 NPC，再建立地图 NPC 的 `[item shop]` role → shop → shop 的 `[NPC]` 网络身份映射。坐标按有符号16位解析；合法负坐标放置不授予资格，也不使同块其他非负坐标NPC失效。Town41/Area1 克伦特与两个负坐标 NPC 共处一块是实际回归输入。仅在 110CN 显式闭合的块内，识别 `2_Jelva_Waiting.map` 等地图中位于块尾的连续六字段条件行（NPC ID 与朝向间多出 `[visible on dungeon if quest clear]`）。这些条件行继续关闭并登记缺口，前面的普通摆位在整块校验通过后保留。条件行与前方普通摆位同 ID、其后再出现普通行、未知扩展、非整数或越界坐标均拒绝整块。购买继续核对当前职业货品表、物品普通金币价格及可用完整模板；购买、单件和批量出售共同核对请求中的商店网络 NPC/shop，并要求当前场景确有引用该商店的可见地图 NPC；普通分解额外要求 `[disjoint item] 0` role。移除只遍历 Town38 及修理机、达芙妮各自特判的旧目录，不按 NPC 名字或客户端错误提示放宽资格。
 
 区域等级、need quest 的 AND、need quest or 的 OR、except quest 及已完成 phase 复用城镇目录解析。完成标志必须非零，Active 或目标剩余0不等于完成；多个 completed quest 按原生键序最后命中项选图，不取最大的 phase Index。阶段豁免场景复用原有清单。没有完成阶段时，未知 by-event 状态仅准许默认与可能变体中共同存在的 NPC；depend-townarea-event 必须先有原生事件条目，而本服尚无 NOTI589 发布者，按未激活处理。未知条件、缺失地图和未支持的放置形式不授予该场景交易资格。
 

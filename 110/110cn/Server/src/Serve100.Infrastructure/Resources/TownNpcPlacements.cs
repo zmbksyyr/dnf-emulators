@@ -56,7 +56,11 @@ internal static class TownNpcPlacements
     internal sealed record CommercePlacement(ImmutableArray<Placement> Npcs,string ResourceHash);
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(1);
     internal static ImmutableArray<Placement> Read(string text, bool isClient110 = false)
+        => Read(text, isClient110, out _);
+
+    internal static ImmutableArray<Placement> Read(string text, bool isClient110, out bool hasQuestVisibleRows)
     {
+        hasQuestVisibleRows = false;
         if (text.Length > 1024 * 1024) throw new InvalidDataException("Town NPC text exceeds its parser budget");
         var tokens = Regex.Matches(text, @"`[^`]*`|\[[^\]\r\n]+\]|[^\s]+", RegexOptions.CultureInvariant, Timeout)
             .Select(row => row.Value).ToArray();
@@ -81,23 +85,41 @@ internal static class TownNpcPlacements
                 }
                 if (enclosing.Count == 0 && !invalidScope)
                 {
-                    // Conditions or unknown extensions invalidate this block;
-                    // they are never stripped to turn a conditional NPC into an unconditional one.
+                    // 110CN Jelva and Meister maps append six-token conditional rows to
+                    // ordinary placements. Validate the entire suffix, never publish it.
                     var rows = ImmutableArray.CreateBuilder<Placement>();
-                    bool valid = (end - at - 1) % 5 == 0;
-                    for (int row = at + 1; valid && row < end; row += 5)
+                    HashSet<uint>? explicitIds = null;
+                    bool valid = true;
+                    for (int row = at + 1; row < end;)
                     {
-                        short x = 0, y = 0;
-                        valid = uint.TryParse(tokens[row], NumberStyles.None, CultureInfo.InvariantCulture, out uint id) && id != 0
-                            && tokens[row + 1] is "`[left]`" or "`[right]`"
-                            && short.TryParse(tokens[row + 2], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out x)
-                            && short.TryParse(tokens[row + 3], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out y)
-                            && int.TryParse(tokens[row + 4], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _);
+                        bool conditional = isClient110 && end < tokens.Length && row + 1 < end
+                            && tokens[row + 1] == "`[visible on dungeon if quest clear]`";
+                        int facing = row + (conditional ? 2 : 1);
+                        if (facing + 3 >= end
+                            || !uint.TryParse(tokens[row], NumberStyles.None, CultureInfo.InvariantCulture, out uint id) || id == 0
+                            || tokens[facing] is not ("`[left]`" or "`[right]`")
+                            || !short.TryParse(tokens[facing + 1], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out short x)
+                            || !short.TryParse(tokens[facing + 2], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out short y)
+                            || !int.TryParse(tokens[facing + 3], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _))
+                        { valid = false; break; }
+                        row = facing + 4;
+                        if (conditional)
+                        {
+                            explicitIds ??= rows.Select(placement => placement.Id).ToHashSet();
+                            if (explicitIds.Contains(id)) { valid = false; break; }
+                            continue;
+                        }
+                        // An unmarked row after a condition has no verified scope.
+                        if (explicitIds is not null) { valid = false; break; }
                         // Off-screen actors must neither erase valid neighbours
                         // nor acquire eligibility at an unrepresentable position.
-                        if (valid && x >= 0 && y >= 0) rows.Add(new(id, (ushort)x, (ushort)y));
+                        if (x >= 0 && y >= 0) rows.Add(new(id, (ushort)x, (ushort)y));
                     }
-                    if (valid) result.AddRange(rows);
+                    if (valid)
+                    {
+                        hasQuestVisibleRows |= explicitIds is not null;
+                        result.AddRange(rows);
+                    }
                 }
                 at = end;
                 continue;
