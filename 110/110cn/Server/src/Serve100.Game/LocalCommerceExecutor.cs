@@ -18,7 +18,11 @@ public sealed record LocalCashPackageOpenCommand(ushort Seq,ushort Slot) : Local
     public uint OpenCount { get; init; }=1;
     public ImmutableArray<LocalGiftBoxRequestChoices> Candidates { get; init; }=[];
 }
-public sealed record LocalNpcBuyCommand(ushort Seq,uint Template,uint Count,uint Npc,uint Shop) : LocalCommerceCommand(Seq);
+public sealed record LocalNpcBuyCommand(ushort Seq,uint Template,uint Count,uint Npc,uint Shop) : LocalCommerceCommand(Seq)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? DisplayedWeek {get; init;}
+}
 public sealed record LocalCashBuyCommand(ushort Seq,ImmutableArray<uint> Commodities) : LocalCommerceCommand(Seq)
 {
     public LocalCashBuyCommand(ushort seq,uint commodity) : this(seq,[commodity]) { }
