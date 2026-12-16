@@ -26,7 +26,7 @@ public enum OrdinaryPartyCreateCheck { Allow,Reject }
 /// 瞬态，所有变更在一把异步门内串行完成，出站统一走各连接已注册的有界发送委托。
 /// 旧兼容单机路径不创建本服务。
 /// </summary>
-public sealed class LocalPartyWorld : IAsyncDisposable
+public sealed partial class LocalPartyWorld : IAsyncDisposable
 {
     private const int TownChannelId=19;
     private sealed class Peer(GameSession session,Func<byte[],CancellationToken,ValueTask> send)
@@ -57,6 +57,11 @@ public sealed class LocalPartyWorld : IAsyncDisposable
         public ushort ReportedUdpPort {get;set;}
         public ushort? PartyId {get;set;}
         public Dictionary<Guid,ushort> Known {get;}=[];
+        // 组队副本：连接的路由上下文与串行信箱（在该连接自己的上下文里执行跟随进图/重放），
+        // 以及当前所在的组队副本运行。
+        public RouteContext? Context {get;set;}
+        public System.Threading.Channels.Channel<Func<RouteContext,CancellationToken,ValueTask>>? Mailbox {get;set;}
+        public PartyDungeonRun? Dungeon {get;set;}
         public byte Group=>LocalChannelInformationPackets.ServerGroup;
         public byte Channel=>checked((byte)ChannelId);
         public bool Current=>!Closed&&Actor!=0&&Profile is not null;
@@ -151,14 +156,16 @@ public sealed class LocalPartyWorld : IAsyncDisposable
     }
 
     public async ValueTask RegisterAsync(GameSession session,Func<byte[],CancellationToken,ValueTask> send,IPEndPoint? remote,
-        int channelId,string account,uint routingKey,CancellationToken token)
+        int channelId,string account,uint routingKey,CancellationToken token,RouteContext? context=null)
     {
         if(channelId!=TownChannelId)return;
         await _gate.WaitAsync(token);
         try
         {
             _log.LogDebug("PartyPeerRegister Session={Session} Account={Account} Remote={Remote}",session.Id,account,remote);
-            _peers[session.Id]=new Peer(session,send){RemoteAddress=remote?.Address,Account=account,ChannelId=channelId,RoutingKey=routingKey};
+            var peer=new Peer(session,send){RemoteAddress=remote?.Address,Account=account,ChannelId=channelId,RoutingKey=routingKey,Context=context};
+            _peers[session.Id]=peer;
+            StartMailbox(peer);
         }
         finally{_gate.Release();}
     }
@@ -181,6 +188,7 @@ public sealed class LocalPartyWorld : IAsyncDisposable
         try
         {
             if(!_peers.TryGetValue(session.Id,out var peer))return;
+            LeaveDungeonCore(peer);
             await LeavePartyCoreAsync(peer,requested:false,sequence:0,kicked:false,deleteToLeaver:false,token);
             await RemoveFromSceneCoreAsync(peer,token);
         }
@@ -360,10 +368,12 @@ public sealed class LocalPartyWorld : IAsyncDisposable
             if(inDungeon)
             {
                 if(!peer.Ready&&!peer.Located)return;
-                foreach(var other in _peers.Values.Where(p=>p!=peer&&!p.Closed).ToArray())
+                // 同队队友保留彼此的角色对象：组队副本里客户端经中继按 actor 同步队友。
+                foreach(var other in _peers.Values.Where(p=>p!=peer&&!p.Closed&&!SameParty(p,peer)).ToArray())
                     if(other.Known.Remove(peer.Id,out var actor))
                         await SendFramesAsync(other,0,[(0,LocalPartyWorldPackets.ActorRemoveOpcode,ActorBody(actor))],token);
-                peer.Known.Clear();
+                foreach(var known in peer.Known.Keys.ToArray())
+                    if(!_peers.TryGetValue(known,out var mate)||!SameParty(mate,peer))peer.Known.Remove(known);
                 peer.Ready=false;peer.Located=false;
                 await ReconcileAllAsync(token);
                 _log.LogInformation("PartyPeerInDungeon Session={Session} Actor={Actor}",peer.Id,peer.Actor);
@@ -387,6 +397,7 @@ public sealed class LocalPartyWorld : IAsyncDisposable
             if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed||peer.Actor==0||peer.Actor!=view.Id||peer.Profile is null)return false;
             peer.View=view;peer.Town=view.Town;peer.Area=view.Area;peer.X=view.X;peer.Y=view.Y;
             peer.Direction=view.Direction;peer.State=view.AreaState;peer.Ready=true;peer.Located=true;
+            LeaveDungeonCore(peer);
             await ReconcileAroundAsync(peer,token);
             await BroadcastDirectoryAsync(peer,token);
             _log.LogInformation("PartyPeerReturnedTown Session={Session} Actor={Actor} Town={Town}/{Area}",peer.Id,peer.Actor,peer.Town,peer.Area);
@@ -861,6 +872,8 @@ public sealed class LocalPartyWorld : IAsyncDisposable
     private async ValueTask RemovePeerCoreAsync(Peer peer,CancellationToken token)
     {
         peer.Closed=true;
+        LeaveDungeonCore(peer);
+        peer.Mailbox?.Writer.TryComplete();
         await LeavePartyCoreAsync(peer,requested:false,sequence:0,kicked:false,deleteToLeaver:false,token);
         await RemoveFromSceneCoreAsync(peer,token);
         RetirePendingFor(peer);

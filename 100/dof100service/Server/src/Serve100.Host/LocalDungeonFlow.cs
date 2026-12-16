@@ -135,6 +135,17 @@ internal static class LocalDungeonFlow
         await SendEntryAsync(outcome,context,0,false,token);
     }
 
+    /// <summary>组队副本队员跟随进图：队员未发 C16，不回 ACK16；与 Oculus 自动进图相同先发 N27 激活加载场景。</summary>
+    internal static async ValueTask SendFollowEntryAsync(LocalDungeonOutcome outcome,RouteContext context,CancellationToken token)
+    {
+        if(outcome is not {Result:LocalDungeonStatus.EntryStarted,Apply:true}||outcome.Run.Phase!=LocalDungeonPhase.Loading||outcome.Run.Definition is null)
+            throw new ProtocolException("Party follower entry requires its committed loading run");
+        await context.RecordResultAsync("LocalPartyDungeonFollowEntry",System.Text.Json.JsonSerializer.Serialize(new
+            {outcome.Run.RunId,Dungeon=outcome.Run.Definition.Id,outcome.Run.Seed,outcome.Run.ActorFirst,outcome.Run.PartyMemberCount,UI="NOT_OBSERVED"}));
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,27,0,LocalDungeonPackets.SelectorPreparation47()),token);
+        await SendEntryAsync(outcome,context,0,false,token);
+    }
+
     internal static async ValueTask SendTutorialEntryAsync(LocalDungeonOutcome outcome,RouteContext context,ushort sequence,CancellationToken token)
     {
         if(outcome is not {Result:LocalDungeonStatus.EntryStarted,Apply:true,Account.Selected.Gameplay.Tutorial:{Completed:false} progress}

@@ -243,6 +243,12 @@ public sealed record LocalDungeonSelectCommand(uint Target) : SessionCommand;
 public sealed record LocalDungeonEnterCommand(uint Dungeon, bool NormalOptions, uint QuestHint, bool TrainingOptions=false) : SessionCommand
 { public byte Difficulty { get; init; } public ushort ChallengeStage {get;init;} }
 public sealed record LocalDungeonLoadedCommand : SessionCommand;
+/// <summary>
+/// 普通组队副本：队员跟随队长本次已开始的副本。复制队长的副本定义、种子与怪物编号段
+/// （客户端之间按 actor 编号同步怪物），队员按自身疲劳扣费，进度与奖励各自独立
+/// （同 115cn Cn115PartyRun：每名成员各持一份同源运行）。
+/// </summary>
+public sealed record LocalDungeonFollowCommand(LocalDungeonState Leader,byte PartyMemberCount) : SessionCommand;
 public sealed record LocalDungeonSceneControlCommand(byte State,byte Kind) : SessionCommand;
 public sealed record LocalDungeonMoveCommand(byte X,byte Y) : SessionCommand
 { public bool Layer { get; init; } public ushort Sequence { get; init; } }
@@ -389,7 +395,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
         var account=context.Snapshot.Get<LocalAccountSnapshot>();
         var run=context.Snapshot.Get<LocalDungeonState>() ?? LocalDungeonState.Empty;
         bool current=account is not null && run.Current(account);
-        bool dungeonCommand=command is LocalDungeonSelectCommand or LocalDungeonEnterCommand or LocalDungeonLoadedCommand or LocalDungeonMoveCommand or LocalDungeonSceneControlCommand or LocalDungeonDrainWisdomLayerCommand;
+        bool dungeonCommand=command is LocalDungeonSelectCommand or LocalDungeonEnterCommand or LocalDungeonFollowCommand or LocalDungeonLoadedCommand or LocalDungeonMoveCommand or LocalDungeonSceneControlCommand or LocalDungeonDrainWisdomLayerCommand;
         bool loading=current && run.Phase is LocalDungeonPhase.Loading or LocalDungeonPhase.Ready;
         if (!dungeonCommand && !(loading && command is LocalTownSyncCommand or LocalPositionCommand or LocalMotionCommand))
             return await entry.ExecuteAsync(command,context,token);
@@ -665,6 +671,52 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     try{LocalPreparedGameplayProof.Validate(write,account,assets,next,nextAssets);return new("LocalDungeon",Prepared:new EntryPrepared(write,started,LocalDungeonStatus.EntryStarted,account,assets,run,allocation.Next));}catch{write.Dispose();throw;}
                 }
                 return Result(LocalDungeonStatus.EntryStarted,started,true,actorSpace:allocation.Next);
+            case LocalDungeonFollowCommand follow:
+            {
+                var lead=follow.Leader;
+                if(lead.Definition is not {} followDefinition||lead.Phase!=LocalDungeonPhase.Loading||lead.Room is null)
+                    return Result(LocalDungeonStatus.Rejected,run,reason:"The leader run is not loading");
+                if(account.Phase!=LocalEntryPhase.TownReady||loading)
+                    return Result(LocalDungeonStatus.Rejected,run,reason:"Party member is not ready in town");
+                if(followDefinition.Tournament is not null||followDefinition.Abaddon||followDefinition.Id==LocalWisdomRules.Dungeon
+                    ||LocalRubyCurse.Supported(followDefinition.Id)||LocalStormLaneRules.Supported(followDefinition.Id))
+                    return Result(LocalDungeonStatus.Rejected,run,reason:"Special dungeons do not support party followers");
+                var followed=new LocalDungeonState(account.OwnerGuid,account.Epoch,character.Id,LocalDungeonPhase.Loading,lead.Gate,
+                    [followDefinition.Id],followDefinition,lead.Seed)
+                {
+                    RunId=Guid.NewGuid(),RequestedDungeon=lead.RequestedDungeon,ActorFirst=lead.ActorFirst,RewardLevel=character.Level,
+                    PartyMemberCount=follow.PartyMemberCount,StartedAtTimestamp=Stopwatch.GetTimestamp(),Room=followDefinition.Start,
+                    Visited=ImmutableHashSet.Create((followDefinition.Start.X,followDefinition.Start.Y))
+                };
+                if(assetsStore is not null)
+                {
+                    if(!character.Gameplay.Initialized||character.Gameplay.Progression.Hp==0)
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"Player profile is unavailable or dead");
+                    LocalProgressionState followProgress;
+                    try
+                    {
+                        var now=DateTimeOffset.UtcNow;
+                        followProgress=LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now);
+                        ushort cost=followDefinition.EntryFatigueCost;
+                        if(cost!=0&&followProgress.Fatigue==0)return Result(LocalDungeonStatus.Rejected,run,
+                            reason:"No fatigue available for a new dungeon",rejection:LocalDungeonRejection.FatigueUnavailable);
+                        followProgress=LocalProgressionRules.ChargeFatigue(followProgress,now,true,cost:cost,
+                            luck:followDefinition.AllowsOrdinaryMonsterDrops?luck:null);
+                    }
+                    catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
+                    var followAssets=context.Snapshot.Get<LocalAssetsSnapshot>();
+                    if(followAssets is null||!followAssets.Current(account))followAssets=await assetsStore.ReadAssetsAsync(account,token);
+                    var followNext=character with {Gameplay=character.Gameplay with {Progression=followProgress}};
+                    var followWrite=await assetsStore.PrepareGameplayChangeAsync(account,followAssets,followNext,followAssets,token);
+                    try
+                    {
+                        LocalPreparedGameplayProof.Validate(followWrite,account,followAssets,followNext,followAssets);
+                        return new("LocalDungeon",Prepared:new EntryPrepared(followWrite,followed,LocalDungeonStatus.EntryStarted,account,followAssets,run));
+                    }
+                    catch{followWrite.Dispose();throw;}
+                }
+                return Result(LocalDungeonStatus.EntryStarted,followed,true);
+            }
             case LocalDungeonMoveCommand move:
                 if(!current||!loading||run.Death is not null)return Result(LocalDungeonStatus.Rejected,run,reason:"No living player in the current room");
                 if(LocalAbaddonMechanicsRules.Failed(run))return Result(LocalDungeonStatus.Rejected,run,reason:"Abaddon attempt has failed");

@@ -47,6 +47,9 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     }
     // SERVE100_NATIVE_CODEC_PROBE=1：原生 codec 探针开关，默认关闭，原有行为不变。
     private static readonly bool NativeCodecProbe=Environment.GetEnvironmentVariable("SERVE100_NATIVE_CODEC_PROBE")=="1";
+    // 组队副本只支持普通副本；带专属准入/资产事务的特殊副本仍需单人进入。
+    private static bool PartyUnsupported(uint dungeon)=>dungeon==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(dungeon)
+        ||LocalStormLaneRules.Supported(dungeon)||LocalAbaddonRules.Supported(dungeon);
     private const ushort NativeHandshakeOpcode=1554;
     // 未打补丁的客户端用 684 查重名（包体与 692 相同：u32 长度 + GBK 名字），可用时回 1/684 = 01。
     private const ushort NativeNameOpcode=684;
@@ -135,7 +138,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 lock(_routingKeys)_routingKeys[context.Session]=routingKey;
             }
             if(_world!=null&&kind==LocalChannelKind.Town)
-                await _world.RegisterAsync(context.Session,context.SendAsync,context.RemoteEndPoint,context.ChannelId,accountKey,routingKey,token);
+                await _world.RegisterAsync(context.Session,context.SendAsync,context.RemoteEndPoint,context.ChannelId,accountKey,routingKey,token,context);
             // 原生客户端先发 1554 密钥交换和 1/1 登录请求，服务端不能抢先推登录结果。
             if(!NativeCodecProbe)
             await SendOrDefer(context,PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1,0,
@@ -264,13 +267,20 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             LocalPartyView? worldParty=null;
             if(packet.Opcode==13&&module._world!=null)
                 worldParty=await module._world.PartyOfAsync(context.Session,token);
-            if(packet.Opcode is 15 or 16&&module._world!=null
-                &&await module._world.PartyHasMultipleMembersAsync(context.Session,token))
+            if(packet.Opcode is 15 or 16&&module._world!=null&&!LocalPartyWorld.Forwarding)
             {
-                await Reply(packet.Opcode,packet.Opcode==15?LocalEntryPackets.Failure(4):LocalDungeonPackets.EntryRejected());
-                await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("多人组队副本尚未接入；请先退出队伍后单人进入副本。"));
-                await context.RecordResultAsync("LocalPartyDungeonGuard","multi-member party dungeon entry is not implemented");
-                return new("LocalPartyDungeonGuard","multi-member party dungeon entry is not implemented");
+                // 多人队伍：只有队长选图/进图，队员由组队副本跟随进入；特殊副本暂不支持组队。
+                var role=await module._world.DungeonRoleAsync(context.Session,token);
+                string? refusal=role==PartyDungeonRole.Member?"组队中只有队长可以选择副本，请等待队长进入。"
+                    :role==PartyDungeonRole.Leader&&packet.Opcode==16&&PartyUnsupported(RequestParser.Enter(packet.Body).Dungeon)
+                    ?"该副本暂不支持组队进入；请先退出队伍后单人进入。":null;
+                if(refusal is not null)
+                {
+                    await Reply(packet.Opcode,packet.Opcode==15?LocalEntryPackets.Failure(4):LocalDungeonPackets.EntryRejected());
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(refusal));
+                    await context.RecordResultAsync("LocalPartyDungeonGuard",$"role={role}");
+                    return new("LocalPartyDungeonGuard",$"role={role}");
+                }
             }
             SessionCommand command;
             switch(packet.Opcode)
@@ -392,7 +402,11 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 if(module._world!=null&&context.ChannelId==19&&packet.Opcode==16
                     &&dungeonOutcome.Result is LocalDungeonStatus.EntryStarted or LocalDungeonStatus.EntryReplay)
                     await module._world.SetInDungeonAsync(context.Session,true,token);
-                return await LocalDungeonFlow.SendAsync(packet,dungeonOutcome,context,token);
+                var dungeonResult=await LocalDungeonFlow.SendAsync(packet,dungeonOutcome,context,token);
+                if(module._world!=null&&context.ChannelId==19&&packet.Opcode==16&&!LocalPartyWorld.Forwarding
+                    &&dungeonOutcome.Result==LocalDungeonStatus.EntryStarted)
+                    await module._world.StartPartyDungeonAsync(context.Session,dungeonOutcome.Run,token);
+                return dungeonResult;
             }
             var outcome=(LocalEntryOutcome)result.Outcome!;
             await context.RecordResultAsync("LocalEntry"+outcome.Status,System.Text.Json.JsonSerializer.Serialize(new
