@@ -3405,7 +3405,7 @@ public sealed partial class GameServer
             if(bladeLayout!=null)_log.Write($"DIAG blade-song-enter char={s.Selected?.Id} dungeon={s.DungeonId} kind={bladeLayout.Kind} stage={bladeLayout.Stage} area={bladeLayout.Area} basis={bladeLayout.BasisLevel} rooms={bladeLayout.Rooms.Length} fatiguePerRoom={BladeSongDungeons.FatiguePerRoom(s.DungeonId)}");
 			int cargoNewCapacity64 = (((object)s.Selected == null) ? 156 : CharStore.GetFatigue(s.Selected));
 			int cargoNewStage64 = (((object)s.Selected == null) ? 156 : CharStore.GetFatigueLimit(s.Selected));
-			if (!TutorialCatalog.IsTutorial(s.DungeonId) && (SpecialDungeons.Find(s.DungeonId)==null || BlackCrowRun.IsDailyDungeon(s.DungeonId) || BladeSongDungeons.FatiguePerRoom(s.DungeonId)>0) && !ExileRun.IsExileDungeon(s.DungeonId) && !BlackCrowRun.IsChargedDungeon(s.DungeonId) && !AntonRaidCatalog.IsAntonRaidDungeon((int)s.DungeonId) && (object)s.Selected != null)
+			if (!TutorialCatalog.IsTutorial(s.DungeonId) && !Packets.IsTrainingRoom(s.DungeonId) && (SpecialDungeons.Find(s.DungeonId)==null || BlackCrowRun.IsDailyDungeon(s.DungeonId) || BladeSongDungeons.FatiguePerRoom(s.DungeonId)>0) && !ExileRun.IsExileDungeon(s.DungeonId) && !BlackCrowRun.IsChargedDungeon(s.DungeonId) && !AntonRaidCatalog.IsAntonRaidDungeon((int)s.DungeonId) && (object)s.Selected != null)
 			{
 				(int, int) tuple3 = _store.ChargeFatigue(s.Account, s.Selected.Id, BladeSongDungeons.IsBladeSongDungeon(s.DungeonId)?BladeSongDungeons.FatiguePerRoom(s.DungeonId):1); // DIAG blade-song: 每房间1疲劳, 进图先扣首房
 				cargoNewCapacity64 = tuple3.Item1;

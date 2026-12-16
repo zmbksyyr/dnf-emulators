@@ -9,6 +9,12 @@ public static partial class Packets
 {
 	public static readonly (ushort Slot, uint Skill, ushort Level)[] DefaultSkills;
 
+	// 修炼道场：副本 5000 的 DGN (Dungeon/PoongjinTrainingRoom/PoongjinTrainingRoom.dgn)
+	// 唯一房间是地图 36250 (Map/PoongjinTrainingRoom/11100(0,0)start.map)，无原生怪物。
+	public const uint TrainingRoomDungeon = 5000u;
+	public const uint TrainingRoomMap = 36250u;
+	public static bool IsTrainingRoom(uint dungeonId) => dungeonId == TrainingRoomDungeon;
+
 	public static readonly uint[] AvailableQuestIds;
 
 	private static readonly Dictionary<uint, (byte X, byte Y, (ushort Actor, uint Code, byte Level, byte WireType, byte SpecialPassive, byte SpecialPassiveIndex)[] Monsters)> StartMapRooms;
@@ -35,6 +41,8 @@ public static partial class Packets
 [100000484u] = (1, 0, new (ushort,uint,byte,byte,byte,byte)[]{(402, 109010636u, 135, 0, 0, 255),(403, 109010636u, 135, 0, 0, 255),(404, 109010636u, 135, 0, 0, 255),(405, 109010637u, 135, 0, 0, 255),(406, 109010636u, 135, 0, 0, 255),(407, 109010636u, 135, 0, 0, 255),(408, 109010636u, 135, 0, 0, 255),(409, 109010637u, 135, 0, 0, 255),(410, 109010636u, 135, 0, 0, 255),(411, 109010636u, 135, 0, 0, 255),(412, 109010636u, 135, 0, 0, 255),(413, 109010637u, 135, 0, 0, 255)}),
 [100000485u] = (2, 0, new (ushort,uint,byte,byte,byte,byte)[]{(402, 109011083u, 135, 0, 0, 255)}),
 [100000656u] = (2,0,new (ushort,uint,byte,byte,byte,byte)[]{(402,107002770u,135,3,0,255)}),
+			// 修炼道场地图 36250：起始格 (0,0)，无原生怪物（怪物由修炼道场 UI 在客户端侧召唤）。
+			[36250u] = (0, 0, new (ushort,uint,byte,byte,byte,byte)[0]),
             [53127u] = (0, 0, new (ushort, uint, byte, byte, byte, byte)[3]
 			{
 				(402, 62969u, 1, 0, 0, 255),
@@ -11884,6 +11892,9 @@ if (buffSkill > 0)
         var special=SpecialDungeons.Find(dungeonId);if(special!=null)return special.Rooms.OrderBy(r=>r.Id==special.First?0:1).Select(r=>r.Id).ToArray();
 		return dungeonId switch
 		{
+            // 修炼道场 (Dungeon/PoongjinTrainingRoom/PoongjinTrainingRoom.dgn) 唯一房间 36250，
+            // 缺这条会回落到 dungeonId=5000 当 mapId，客户端加载不存在的地图脚本直接崩溃。
+            TrainingRoomDungeon => new uint[]{TrainingRoomMap},
             100000003u => new uint[]{100000090u,100000092u,100000093u,100000096u,100000097u,100000099u},
             100000151u => new uint[]{100000221u,100000222u},
             100000196u => new uint[]{100000486u,100000487u,100000548u},
