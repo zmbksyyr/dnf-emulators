@@ -243,6 +243,7 @@ public sealed class LocalPartyWorld : IAsyncDisposable
                 party=new Party(partyIndex,peer,settings,false);
                 party.Slots[0]=peer;peer.PartyId=party.Id;_parties[party.Id]=party;
                 _log.LogInformation("PartyC12Created Party={Party} Leader={Actor}",party.Id,peer.Actor);
+                await BroadcastDirectoryAsync(null,token);
                 return false;
             }
             if(party.Implicit)
@@ -264,6 +265,7 @@ public sealed class LocalPartyWorld : IAsyncDisposable
                     party.Implicit=false;party.Settings=settings;
                     _log.LogInformation("PartyC12ReplacedImplicit Party={Party} Leader={Actor}",party.Id,peer.Actor);
                 }
+                await BroadcastDirectoryAsync(null,token);
                 return false;
             }
             if(party.Leader!=peer.Id)
@@ -277,6 +279,7 @@ public sealed class LocalPartyWorld : IAsyncDisposable
                 await PublishPartyAsync(party,0,token);
                 return true;
             }
+            await BroadcastDirectoryAsync(null,token);
             return false;
         }
         finally{_gate.Release();}
@@ -309,6 +312,7 @@ public sealed class LocalPartyWorld : IAsyncDisposable
             await SendFramesAsync(peer,0,[(0,LocalPartyWorldPackets.UserStateOpcode,
                 LocalPartyWorldPackets.UserState(peer.Actor,LocalPartyWorldPackets.TownState))],token);
             await ReconcileAroundAsync(peer,token);
+            await BroadcastDirectoryAsync(peer,token);
             _log.LogInformation("PartyPeerEnterTown Session={Session} Actor={Actor} Town={Town}/{Area} Party={Party}",peer.Id,peer.Actor,peer.Town,peer.Area,peer.PartyId);
         }
         finally{_gate.Release();}
@@ -384,6 +388,7 @@ public sealed class LocalPartyWorld : IAsyncDisposable
             peer.View=view;peer.Town=view.Town;peer.Area=view.Area;peer.X=view.X;peer.Y=view.Y;
             peer.Direction=view.Direction;peer.State=view.AreaState;peer.Ready=true;peer.Located=true;
             await ReconcileAroundAsync(peer,token);
+            await BroadcastDirectoryAsync(peer,token);
             _log.LogInformation("PartyPeerReturnedTown Session={Session} Actor={Actor} Town={Town}/{Area}",peer.Id,peer.Actor,peer.Town,peer.Area);
             return true;
         }
@@ -620,6 +625,7 @@ public sealed class LocalPartyWorld : IAsyncDisposable
             foreach(var member in party.Slots.OfType<Peer>().ToArray())member.PartyId=null;
             RetirePendingFor(peer);
             _parties.Remove(party.Id);_relay?.Remove(party.Id);party.PublishedRoutes.Clear();
+            await BroadcastDirectoryAsync(null,token);
         }
         finally{_gate.Release();}
     }
@@ -941,6 +947,59 @@ public sealed class LocalPartyWorld : IAsyncDisposable
     }
 
     private async ValueTask PublishPartyAsync(Party party,int depth,CancellationToken token)
+    {
+        await PublishPartyCoreAsync(party,depth,token);
+        // 成员变化后同步寻找队伍目录；重发递归只在最外层广播一次。
+        if(depth==0)await BroadcastDirectoryAsync(null,token);
+    }
+
+    private bool DirectoryReceiver(Peer p)=>!p.Closed&&p.ChannelId==TownChannelId&&p.Actor!=0&&p.Profile is not null&&p.Ready&&p.Located;
+
+    // 寻找队伍目录：参考台服 CGameManager::SendPartyList，频道内所有 C12 正式队伍
+    // 组成一份 0/9 快照（邀请自动生成的隐式队不列，同台服 IsAutoCreated 过滤）。
+    private byte[] DirectorySnapshot()
+    {
+        var rosters=new List<byte[]>();
+        foreach(var party in _parties.Values.OrderBy(p=>p.Id))
+        {
+            if(party.Implicit)continue;
+            var members=party.Slots.Select((p,slot)=>(p,slot)).Where(r=>r.p is {Closed:false,Actor:not 0,Profile:not null}).ToArray();
+            if(members.Length==0)continue;
+            var leader=members.FirstOrDefault(r=>r.p!.Id==party.Leader);
+            if(leader.p is null)leader=members[0];
+            var s=party.Settings;
+            try
+            {
+                rosters.Add(LocalPartyPackets.Roster(party.Id,leader.p!.Group,leader.p.Channel,
+                    new LocalPartyPackets.RosterSettings(s.KindRaw,s.TitleStyle,s.Capacity,s.Difficulty,s.DetailRaw8,s.OptionsRaw),
+                    members.Select(r=>new LocalPartyPackets.RosterMember((byte)r.slot,r.p!.Actor)).ToArray(),(byte)leader.slot));
+            }
+            catch(ProtocolException e){_log.LogWarning(e,"PartyDirectoryEntrySkipped Party={Party}",party.Id);}
+        }
+        return LocalPartyPackets.Directory(rosters);
+    }
+
+    /// <summary>向 only（为空时为城镇内所有就绪玩家）发送寻找队伍目录快照。调用方持有 _gate。</summary>
+    private async ValueTask BroadcastDirectoryAsync(Peer? only,CancellationToken token)
+    {
+        var body=DirectorySnapshot();
+        var targets=only is null?_peers.Values.Where(DirectoryReceiver).ToArray():DirectoryReceiver(only)?[only]:[];
+        foreach(var target in targets)
+            await SendFramesAsync(target,0,[(0,LocalPartyWorldPackets.RosterOpcode,body)],token);
+    }
+
+    /// <summary>C1396 寻找队伍：向请求者发送当前目录快照。</summary>
+    public async ValueTask SendDirectoryAsync(GameSession session,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(_peers.TryGetValue(session.Id,out var peer))await BroadcastDirectoryAsync(peer,token);
+        }
+        finally{_gate.Release();}
+    }
+
+    private async ValueTask PublishPartyCoreAsync(Party party,int depth,CancellationToken token)
     {
         if(depth>4)return;
         if(!_parties.TryGetValue(party.Id,out var current))return;

@@ -6,8 +6,8 @@ namespace Serve100.Host;
 
 /// <summary>
 /// Social and guild window entry requests. Guild window queries have finished-
-/// server acknowledgements; the friend/party-search requests are intentionally
-/// silent because the reference server sends no response for them either.
+/// server acknowledgements; party search answers ACK1396 and the 0/9 party
+/// directory snapshot (TW CGameManager::SendPartyList semantics).
 /// </summary>
 public static class LocalSocialModule
 {
@@ -70,8 +70,12 @@ public static class LocalSocialModule
                     return new("LocalAddFriend",$"Friend row sent for actor {target}");
                 case LocalSocialPackets.PartySearchOpcode:
                     LocalSocialPackets.ReadPartySearch(packet.Body);
-                    await context.RecordResultAsync("LocalSocialObserved","party search; no finished-server reply");
-                    return new("PENDING","Party search has no server reply in the finished capture");
+                    // ACK1396 成功分支客户端不读尾部；列表本身由 0/9 目录快照提供（同台服 SendPartyList）。
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,
+                        LocalSocialPackets.PartySearchOpcode,packet.Sequence,[1]),token);
+                    if(world is not null)await world.SendDirectoryAsync(context.Session,token);
+                    await context.RecordResultAsync("LocalPartySearch","ACK1396 + 0/9 party directory snapshot");
+                    return new("LocalPartySearch","Party directory sent");
                 case LocalSocialPackets.GuildBoardRequestOpcode:
                     LocalSocialPackets.ReadGuildBoardRequest(packet.Body);
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,

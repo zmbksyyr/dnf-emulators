@@ -34,6 +34,26 @@ public static class LocalPartyPackets
         return writer.U8(0).U8(0).U8(leaderSlot).Raw(new byte[8]).U32(0).U8(0).Bytes();
     }
 
+    // Party-search directory: one 0/9 snapshot listing every registered party,
+    // as the TW reference CGameManager::SendPartyList does. The 100 client reads
+    // the second header word as a snapshot marker when it is not 9999: it first
+    // hides every cached party (+0x9C=-1), re-indexes the parties in this packet
+    // and then refreshes the open party-search windows. An empty snapshot hides
+    // all parties. Records are the Roster bodies without their 4-byte header.
+    public const ushort DirectorySnapshotWord=1;
+    public static byte[] Directory(IReadOnlyList<byte[]> rosters)
+    {
+        if(rosters.Count>ushort.MaxValue)throw new ProtocolException("Party directory exceeds the native count");
+        var writer=new PacketWriter(4+rosters.Sum(r=>Math.Max(0,r.Length-4))).U16((ushort)rosters.Count).U16(DirectorySnapshotWord);
+        foreach(var roster in rosters)
+        {
+            if(roster.Length<=4||roster[0]!=1||roster[1]!=0||roster[2]!=0x0F||roster[3]!=0x27)
+                throw new ProtocolException("Party directory entries must be single-record incremental rosters");
+            writer.Raw(roster.AsSpan(4));
+        }
+        return writer.Bytes();
+    }
+
     // Observed native self-leave C13 is four zero bytes. Preserve the raw
     // value; nonzero forms are not authority to remove another member.
     public static uint ReadLeave(ReadOnlySpan<byte> body)
