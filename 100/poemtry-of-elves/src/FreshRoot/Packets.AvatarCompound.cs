@@ -53,4 +53,30 @@ public static partial class Packets
         }
         return list.ToArray();
     }
+
+    // C2S 1787 失败回执：客户端收到 0 才会退出制作/升级界面，不能直接不回复。
+    public static byte[] UniqueAvatarRejected() => new byte[] { 0, 0, 0 };
+
+    // C2S 1787 成功/升级失败回执：U8(1) + U8(是否升级成功) + U32(产物或奖励物品) + U32(能力或奖励数量)。
+    public static byte[] UniqueAvatarAccepted(bool upgraded, uint product, uint value)
+    {
+        if (upgraded ? value > 254 : value == 0)
+            throw new InvalidOperationException("神器装扮回执数值不合法");
+        byte[] body = new byte[10];
+        body[0] = 1;
+        body[1] = (byte)(upgraded ? 1 : 0);
+        BitConverter.GetBytes(product).CopyTo(body, 2);
+        BitConverter.GetBytes(value).CopyTo(body, 6);
+        return body;
+    }
+
+    // N1929 保底能量条：固定 4 字节 U32。
+    public static byte[] UniqueAvatarGauge(int value)
+    {
+        if (value is < 0 or > 1000)
+            throw new InvalidOperationException("神器装扮保底计数不合法");
+        byte[] body = new byte[4];
+        BitConverter.GetBytes((uint)value).CopyTo(body, 0);
+        return body;
+    }
 }

@@ -82,4 +82,43 @@ public sealed partial class GameServer
         await SendAvatarInventoryAsync(stream, s);
         _log.Write($"DIAG avatar-absolute-ok char={s.Selected.Id} source={plan.SourceSlot}:{plan.SourceItemId} product={plan.ProductItemId} output={plan.OutputSlot} ability={plan.Ability} inputs={request.Inputs.Length}");
     }
+
+    // C2S 1787 制作神器装扮：升级（次元玄晶或两件高级）与两件稀有合成，回执后发保底条与背包/装扮栏快照。
+    private async Task HandleUniqueAvatarAsync(Stream stream, GameSession s, byte[] body)
+    {
+        if (!CurrentPlayer(s) || s.Phase != "Town" || s.Selected == null)
+        {
+            _log.Write($"DIAG unique-avatar-reject phase={s.Phase} account={s.Account ?? "-"}");
+            await SendAsync(stream, s, 1, 1787, Packets.UniqueAvatarRejected(), "unique-avatar-phase1787");
+            return;
+        }
+        if (!UniqueAvatarRequest.TryParse(body, out var request, out string parseError) || request == null)
+        {
+            _log.Write($"DIAG unique-avatar-reject char={s.Selected.Id} parse={parseError}");
+            await SendAsync(stream, s, 1, 1787, Packets.UniqueAvatarRejected(), "unique-avatar-invalid1787");
+            return;
+        }
+        int roll = RandomNumberGenerator.GetInt32(10000);
+        int rewardRoll = RandomNumberGenerator.GetInt32(10000);
+        if (!UniqueAvatarCatalog.TryPlan(s.Selected, request, roll, rewardRoll, out var plan, out string planError) || plan == null)
+        {
+            _log.Write($"DIAG unique-avatar-reject char={s.Selected.Id} reason={planError}");
+            await SendAsync(stream, s, 1, 1787, Packets.UniqueAvatarRejected(), "unique-avatar-denied1787");
+            return;
+        }
+        var updated = _store.CommitUniqueAvatar(s.Selected, plan);
+        if (updated == null)
+        {
+            _log.Write($"DIAG unique-avatar-reject char={s.Selected.Id} reason=数据库提交失败");
+            await SendAsync(stream, s, 1, 1787, Packets.UniqueAvatarRejected(), "unique-avatar-conflict1787");
+            return;
+        }
+        ApplyTicketRow(s, updated);
+        await SendAsync(stream, s, 1, 1787,
+            Packets.UniqueAvatarAccepted(plan.Upgraded, plan.Product, plan.Value), "unique-avatar-ok1787");
+        await SendAsync(stream, s, 0, 1929, Packets.UniqueAvatarGauge(plan.Gauge), "unique-avatar-gauge1929");
+        await SendItemMain13Async(stream, s);
+        await SendAvatarInventoryAsync(stream, s);
+        _log.Write($"DIAG unique-avatar-ok char={s.Selected.Id} mode={request.Mode} season={request.Season} product={request.Product} upgraded={plan.Upgraded} result={plan.Product}:{plan.Value} gauge={plan.Gauge} roll={roll} rewardRoll={rewardRoll}");
+    }
 }

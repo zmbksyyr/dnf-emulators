@@ -2059,6 +2059,8 @@ public sealed partial class GameServer
             await HandleCompoundAvatarAsync(stream,s,body);break;
         case 1113:
             await HandleAbsoluteAvatarCompoundAsync(stream,s,body);break;
+        case 1787:
+            await HandleUniqueAvatarAsync(stream,s,body);break;
         case 1644: case 1736:
             await StartSpecialDungeonAsync(stream,s,remote,op,body);break;
         case 1816:
