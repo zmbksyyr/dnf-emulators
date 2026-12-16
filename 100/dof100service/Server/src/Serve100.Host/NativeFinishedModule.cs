@@ -115,9 +115,14 @@ public static class NativeFinishedModule
             // 模板 0/342 是成品服样本角色的空已完成表，会把刚发的真实表覆盖掉。
             342 when account?.Selected is {} cleared=>LocalQuestsPackets.ClearedNative(cleared.Gameplay.Quests.Cleared),
             1370=>NativeClientViewFlags.StoryDigest(push.Body,account),
+            // 0/2078：样本取自成品服首登（回归欢迎信待展示=0102）；已展示状态为 0104。
+            2078=>Convert.FromHexString("0104000000000000"),
             426=>NativeClientViewFlags.UiGuides(push.Body,account),
             _=>push.Body
         };
+    // 0/1935 `01…` 是成品服 return_system.EventPopupShown=false 时才下发的“回归者欢迎信”弹出指令
+    // （样本为首登抓包）；无回归资格判定时不发，否则每次进城都弹“亲爱冒险家/欢迎回家”信件。
+    public static bool Sent(NativeFinishedTemplates.Push push)=>push.Opcode!=1935;
     private sealed class PushAfter(IFrameHandler inner) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -126,7 +131,7 @@ public static class NativeFinishedModule
             // 先回 1/143 再推的话客户端不会发 1/1873，所以先推再交给原处理器回 1/143。
             if(packet.Opcode==143&&InTown(context.Session)&&FirstBootstrap(context.Session))
             {
-                foreach(var push in NativeFinishedTemplates.AfterBootstrap)
+                foreach(var push in NativeFinishedTemplates.AfterBootstrap.Where(Sent))
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,push.Opcode,packet.Sequence,PushBody(context,push)),token);
                 await context.RecordResultAsync("NativeFinishedPushes",$"before=1/143; count={NativeFinishedTemplates.AfterBootstrap.Length}");
                 var early=await inner.HandleAsync(packet,context,token);
@@ -154,7 +159,7 @@ public static class NativeFinishedModule
                 _=>null
             };
             if(pushes is null)return result;
-            foreach(var push in pushes)
+            foreach(var push in pushes.Where(Sent))
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,push.Opcode,packet.Sequence,PushBody(context,push)),token);
             await context.RecordResultAsync("NativeFinishedPushes",$"after=1/{packet.Opcode}; count={pushes.Length}");
             return result;
