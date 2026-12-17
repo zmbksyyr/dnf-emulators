@@ -21,6 +21,7 @@ internal static class NativePaddedRequestTests
         yield return("Native padded op507 quest ticket picks 19 bytes and rejects truncated or nonzero tail",QuestTicket507);
         yield return("Native padded op707 purchase count accepts 4-byte native and 8-byte zero-tail bodies",FateExchange707);
         yield return("Native padded op1767 mission picks 29 bytes; 1768 and 1772 keep native shapes",BattlePassBodies);
+        yield return("Native padded op1831 keeps all 13 opaque bytes including trailing zeros",LuckyBoxGaugeQuery);
         yield return("Native padded op80 upgrade keeps 28 bytes including zero trailing slots",EquipmentUpgrade80);
         yield return("Native padded crafting op430 272 205 1734 pick decoded bodies",EquipmentCraftOthers);
         yield return("Native probes keep op19 32-to-28 op23 16-to-8 and op160 8-to-6 selection",ExistingProbes);
@@ -211,9 +212,11 @@ internal static class NativePaddedRequestTests
             {
                 frames.Clear();
                 await routes[143].HandleAsync(Packet(143,[0,31,0,0,0,1]),context,default);
-                Check.Equal((expectPushes?NativeFinishedTemplates.AfterBootstrap.Length:0)+1,frames.Count);
+                // The template includes a returnee welcome popup. This session has no such entitlement.
+                var expected=NativeFinishedTemplates.AfterBootstrap.Where(p=>p.Opcode!=1935).ToArray();
+                Check.Equal((expectPushes?expected.Length:0)+1,frames.Count);
                 if(expectPushes)Check.True(frames.SkipLast(1).Select(p=>(p.Class,p.Opcode))
-                    .SequenceEqual(NativeFinishedTemplates.AfterBootstrap.Select(p=>((byte)0,p.Opcode))));
+                    .SequenceEqual(expected.Select(p=>((byte)0,p.Opcode))));
                 Check.Equal(((byte)1,(ushort)143),(frames[^1].Class,frames[^1].Opcode));
             }
             await routes[4].HandleAsync(Packet(4,[0,0]),context,default);
@@ -393,6 +396,18 @@ internal static class NativePaddedRequestTests
             Check.Equal(((byte)0,(byte)0),LocalBattlePassPackets.ReadSocial(picked0.Packet.Body));
         }
         finally { NativeGameCodec.Enabled=wasEnabled; }
+        return Task.CompletedTask;
+    }
+
+    private static Task LuckyBoxGaugeQuery()
+    {
+        _=LocalAncientHeroLuckyBoxModule.Routes([]).ToArray();
+        byte[] request=[1,2,3,4,5,6,7,8,9,10,0,0,0];
+        Selected(1831,[..request,0,0,0],request);
+        request[12]=1;
+        Selected(1831,[..request,0,0,0],request);
+        Rejects(1831,request[..12]);
+        Rejects(1831,[..request,1]);
         return Task.CompletedTask;
     }
 

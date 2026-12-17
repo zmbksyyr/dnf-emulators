@@ -803,7 +803,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 items!.RegisterGiftTemplates(ancientHeroLuckyBoxes.Templates);
                 foreach(var unavailable in ancientHeroLuckyBoxes.Unavailable)
                     log.LogWarning("LocalAncientHeroLuckyBoxUnavailable Template={Template} Reason={Reason}",unavailable.Key,unavailable.Value);
-                log.LogInformation("LocalAncientHeroLuckyBoxReady Sources={Sources} Open=1829 Finish=1830 Gauge=1987 ClientUI=NOT_OBSERVED",luckyBoxCount);
+                log.LogInformation("LocalAncientHeroLuckyBoxReady Sources={Sources} Open=1829 Finish=1830 Query=1831 Gauge=1987 ClientUI=NOT_OBSERVED",luckyBoxCount);
             }
             Phase("SpecialItemsAndCashAvatars");
             int giftBoxes=commerce.PrepareGiftBoxes(quests!.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds).Concat(dungeons?.RubyResources?.TreasureIds??[]),items);

@@ -15,6 +15,8 @@ public static class RequestParser
     { var r = new PacketReader(body); var x = new SelectCharacterRequest(r.U16()); r.End(); return x; }
     public static EquipmentMoveRequest Move(ReadOnlySpan<byte> body)
     {
+        // Both state bytes belong to the request even when the native frame ends in zeros.
+        if (body.Length != 28) throw new ProtocolException("Equipment move request must be 28 bytes");
         var r = new PacketReader(body);
         var x = new EquipmentMoveRequest(r.U8(),r.U16(),r.U32(),r.U32(),r.U8(),r.U16(),r.U32(),r.U32(),r.U32(),r.U8(),r.U8());
         r.End(); return x;

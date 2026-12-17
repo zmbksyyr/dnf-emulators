@@ -1,4 +1,7 @@
 using System.Collections.Immutable;
+using System.Net;
+using System.Net.Sockets;
+using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Protocol;
@@ -11,6 +14,7 @@ internal static class LocalAncientHeroLuckyBoxHostTests
     {
         yield return("Ancient hero lucky box host committed inventories precede result and failure has notice",Opening);
         yield return("Ancient hero lucky box finish is read-only and existing heartbeat restores gauge",FinishAndHeartbeat);
+        yield return("Ancient hero lucky box1831 TCP reads the current gauge without opening or replaying a reward",GaugeQuery);
     }
     private sealed record Seed(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets):SessionCommand;
     private sealed record Boot(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets):IModuleOutcome
@@ -58,6 +62,45 @@ internal static class LocalAncientHeroLuckyBoxHostTests
         }
         executor.Status=LocalAncientHeroLuckyBoxStatus.LeaseLost;frames.Clear();
         await Check.ThrowsAsync<ProtocolException>(async()=>await handler.HandleAsync(request,context,default));Check.Equal(0,frames.Count);
+    }
+
+    private static async Task GaugeQuery()
+    {
+        var f=await LocalAncientHeroLuckyBoxTests.Create();var executor=new Executor();
+        await using var owner=new GameSession(8,new LocalAssetsExecutor(f.Store,executor));
+        await f.Reconnect(owner.Id);
+        var frames=new List<WirePacket>();var context=Context(owner,frames);
+        var request=Packet(1831,new byte[13]);
+        var routes=new RouteRegistry(LocalAncientHeroLuckyBoxModule.Routes([]));
+        Check.True(routes.TryGet(request.Key,out var handler));
+        await owner.SubmitAsync(new Seed(f.Account with {Phase=LocalEntryPhase.TownLoading},f.Assets));
+        await handler.HandleAsync(request,context,default);
+        Check.Equal(0,frames.Count);
+        await owner.SubmitAsync(new Seed(f.Account,f.Assets));
+        await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0},routes,new MemorySink(),NullLogger.Instance,()=>owner);
+        await server.StartAsync();
+        using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
+        await socket.ConnectAsync(IPAddress.Loopback,server.GamePort);
+        foreach(var gauge in new[]{0,900,990,990})
+        {
+            // Change the fixture independently of the window request and the cached projection.
+            f.Sql($"UPDATE local_entry_accounts SET treasure_gauge={gauge}");
+            var before=await f.Store.ReadAssetsAsync(f.Account,default);
+            await LocalEntryTests.Send(socket,1831,request.Body,request.Sequence);
+            var notice=await LocalEntryTests.ReadExpected(socket,0,1987,request.Sequence);
+            Check.Bytes([(byte)(gauge&255),(byte)(gauge>>8),0,0],notice.Body);
+            var after=await f.Store.ReadAssetsAsync(f.Account,default);
+            Check.True(LocalItemRules.SameAssets(before,after));Check.Equal(before.AccountRevision,after.AccountRevision);
+            Check.Equal(before.Revision,after.Revision);Check.Equal((uint)gauge,after.TreasureGauge);
+        }
+        // The next response must be the finish confirmation, with no extra query ACK or inventory updates.
+        await LocalEntryTests.Send(socket,1830,new byte[13],124);
+        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,1830,124)).Body);
+        Check.Equal(0,executor.Opens);
+        await Check.ThrowsAsync<ProtocolException>(async()=>await handler.HandleAsync(Packet(1831,new byte[12]),context,default));
+        await f.Reconnect(Guid.NewGuid());
+        await Check.ThrowsAsync<ProtocolException>(async()=>await handler.HandleAsync(request,context,default));
+        Check.Equal(0,frames.Count);
     }
 
     private sealed class Ping:IFrameHandler

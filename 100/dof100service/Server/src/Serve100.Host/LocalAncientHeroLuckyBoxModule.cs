@@ -8,15 +8,17 @@ public static class LocalAncientHeroLuckyBoxModule
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
     {
         // Native frames are block-padded with trailing zeros: C1829 ends with the
-        // selected index (0 for a single open) and the C1830 opaque prefix may end
+        // selected index (0 for a single open) and the C1830/C1831 opaque prefixes may end
         // in zero, so without probes the transport trims them and the parser rejects.
         BodyProbes.Register(1829,new ParseBodyProbe(body=>LocalAncientHeroLuckyBoxPackets.ReadOpen(body)));
         BodyProbes.Register(1830,new ParseBodyProbe(body=>LocalAncientHeroLuckyBoxPackets.ReadFinish(body)));
+        BodyProbes.Register(1831,new ParseBodyProbe(LocalAncientHeroLuckyBoxPackets.ReadGaugeQuery));
         foreach(var route in inner)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:1715}
                 ?new(route.Key,new GaugeProjectionHandler(route.Value)):route;
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1829),new OpenHandler());
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1830),new FinishHandler());
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1831),new GaugeQueryHandler());
     }
 
     private sealed class OpenHandler:IFrameHandler
@@ -72,21 +74,50 @@ public static class LocalAncientHeroLuckyBoxModule
         }
     }
 
+    private static bool CanShowGauge(SessionSnapshot snapshot,Guid session)
+    {
+        var account=snapshot.Get<LocalAccountSnapshot>();
+        var run=snapshot.Get<LocalDungeonState>();
+        return account is {Phase:LocalEntryPhase.TownReady,Selected:{}} && LocalEntryRules.Owns(account,session)
+            && !(run?.Current(account)==true && run.Phase is LocalDungeonPhase.Loading or LocalDungeonPhase.Ready);
+    }
+
+    private static ValueTask SendGauge(RouteContext context,ushort sequence,LocalAssetsSnapshot assets,CancellationToken token)
+        =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1987,sequence,
+            LocalAncientHeroLuckyBoxPackets.TreasureGauge(checked((int)assets.TreasureGauge))),token);
+
+    private sealed class GaugeQueryHandler:IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            LocalAncientHeroLuckyBoxPackets.ReadGaugeQuery(packet.Body);
+            var session=context.Session;
+            if(!CanShowGauge(session.Snapshot,session.Id))return new("LocalAncientHeroLuckyBoxGaugeIgnored");
+            // A town move can advance the character revision since the last inventory projection.
+            var effect=await session.SubmitAsync(new LocalAssetsReadCommand(),token);
+            if(effect.Outcome is LocalAssetsOutcome {Result:LocalAssetsStatus.LeaseLost})
+                throw new ProtocolException("Ancient hero lucky-box gauge query from retired account");
+            if(effect.Outcome is not LocalAssetsOutcome {Result:LocalAssetsStatus.Projected,Assets:{} assets})
+                return new("LocalAncientHeroLuckyBoxGaugeUnavailable");
+            var snapshot=session.Snapshot;
+            if(!CanShowGauge(snapshot,session.Id) || snapshot.Get<LocalAccountSnapshot>() is not {} account
+                || !assets.Current(account) || assets.AccountRevision!=account.AssetRevision)
+                return new("LocalAncientHeroLuckyBoxGaugeIgnored");
+            await SendGauge(context,packet.Sequence,assets,token);
+            return new("LocalAncientHeroLuckyBoxGauge");
+        }
+    }
+
     private sealed class GaugeProjectionHandler(IFrameHandler inner):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var result=await inner.HandleAsync(packet,context,token);
-            var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
-            var assets=context.Session.Snapshot.Get<LocalAssetsSnapshot>();
-            var run=context.Session.Snapshot.Get<LocalDungeonState>();
-            if(result.Outcome=="LocalPing"&&account is {Phase:LocalEntryPhase.TownReady,Selected:{}}
-                &&LocalEntryRules.Owns(account,context.Session.Id)&&assets?.Current(account)==true
-                &&!(run?.Current(account)==true&&run.Phase is LocalDungeonPhase.Loading or LocalDungeonPhase.Ready))
-                // N1987 safely ignores absent UI2066. Existing10-second heartbeats
-                // restore an opened window without adding timers or client changes.
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1987,packet.Sequence,
-                    LocalAncientHeroLuckyBoxPackets.TreasureGauge(checked((int)assets.TreasureGauge))),token);
+            var snapshot=context.Session.Snapshot;
+            if(result.Outcome=="LocalPing" && CanShowGauge(snapshot,context.Session.Id)
+                && snapshot.Get<LocalAccountSnapshot>() is {} account && snapshot.Get<LocalAssetsSnapshot>() is {} assets
+                && assets.Current(account) && assets.AccountRevision==account.AssetRevision)
+                await SendGauge(context,packet.Sequence,assets,token);
             return result;
         }
     }
