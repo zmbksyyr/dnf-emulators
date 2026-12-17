@@ -7,6 +7,11 @@ public static class LocalAncientHeroLuckyBoxModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
     {
+        // Native frames are block-padded with trailing zeros: C1829 ends with the
+        // selected index (0 for a single open) and the C1830 opaque prefix may end
+        // in zero, so without probes the transport trims them and the parser rejects.
+        BodyProbes.Register(1829,new ParseBodyProbe(body=>LocalAncientHeroLuckyBoxPackets.ReadOpen(body)));
+        BodyProbes.Register(1830,new ParseBodyProbe(body=>LocalAncientHeroLuckyBoxPackets.ReadFinish(body)));
         foreach(var route in inner)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:1715}
                 ?new(route.Key,new GaugeProjectionHandler(route.Value)):route;
