@@ -56,7 +56,8 @@ public sealed partial class GameServer
     private bool RelayMembers(GameSession from, GameSession to)
     {
         if (!CurrentPlayer(from) || !CurrentPlayer(to) || from == to ||
-            from.GamePort != to.GamePort || from.DungeonId != to.DungeonId) return false;
+            from.GamePort != to.GamePort ||
+            (from.DungeonId != to.DungeonId && !(from.Phase=="Town" && to.Phase=="Town"))) return false;
 
         // Free-duel room members are not party members. Keep their native P2P
         // combat relay scoped to the exact same server-owned room instead of

@@ -114,3 +114,38 @@ for(int i=0;i<3;i++)Move(3,(ushort)(27+i),7,65535);
 Check(PetInventory.Read(s.Selected).OrderBy(p=>p.Slot).Select(p=>p.Item).SequenceEqual(ids),"pet return");
 Check(BitConverter.ToUInt32(PetInventory.Core(new PetItem(1000,1,2,EnchantCard:123)),14)==123,"pet enchant");
 Console.WriteLine("PASS pet artifact wear and return, pet enchant");
+
+{
+    s.Selected=store.SetCera("mock",1,90000,store.GetAccountCera("mock"));
+    var ticket=store.AddInventoryItem("mock",1,490710479,1);
+    s.Selected=ticket.Row;
+    async Task Cart(bool coupon)
+    {
+        var data=new byte[34];
+        data[2]=2;
+        BitConverter.GetBytes(106188u).CopyTo(data,7);
+        BitConverter.GetBytes(108753u).CopyTo(data,22);
+        if(coupon){
+            data[3]=1;
+            BitConverter.GetBytes(490710479u).CopyTo(data,28);
+            BitConverter.GetBytes((ushort)ticket.Slot).CopyTo(data,32);
+        }
+        await (Task)typeof(GameServer).GetMethod("HandleCashShopCartAsync",flags)!.Invoke(server,new object[]{new MemoryStream(),s,data})!;
+    }
+    await Cart(false);
+    Check(store.GetAccountCera("mock")==90000,"discount requires coupon");
+    await Cart(true);
+    var bag=CharStore.GetInventory(store.FindCharacter(1));
+    Check(store.GetAccountCera("mock")==39080 && bag.Any(x=>x.ItemId==490710857 && x.Count==2) && !bag.Any(x=>x.ItemId==490710479),"multi-line cash cart");
+    await Cart(true);
+    Check(store.GetAccountCera("mock")==39080,"consumed coupon replay");
+    var fixture=Row(3,0) with {StateJson="""{"inventory":[[65,490711013,1],[66,490711014,1]]}"""};
+    var plan=CharStore.PlanDanjin(fixture,65,490711013,new Random(7));
+    Check(plan.Single().ItemId==490711015,"notebook + key");
+    Check(CharStore.PlanDanjin(fixture with {StateJson="""{"inventory":[[65,490711013,1]]}"""},65,490711013,new Random(7))==null,"missing key");
+    var jar=fixture with {StateJson="""{"inventory":[[65,490711015,1]]}"""};
+    Check(CharStore.PlanDanjin(jar,65,490711015,new Random(7)).Single().Count>0,"jar reward");
+    Check(SkillQuestDiscounts.DiscountFor(0,238,1)==200 && SkillQuestDiscounts.DiscountFor(0,238,2)==100,"6413 SP");
+    Check(PremiumContracts.Extend(new(),[new GiftCatalog.Reward(2681930,1,"premium")],100)[PremiumContracts.ServiceKey(5)]==604900,"service deadline");
+    Console.WriteLine("PASS cart, coupons, Danjin, skill costs and contract service");
+}

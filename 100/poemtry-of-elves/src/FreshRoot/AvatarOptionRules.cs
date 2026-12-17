@@ -2,8 +2,10 @@ using System;using System.Linq;using System.Collections.Generic;using System.Tex
 namespace FreshRoot;
 public static class AvatarOptionRules {
  public sealed record Rule(string[] Jobs,int[] Options);
- private static readonly Lazy<Dictionary<long,Rule>> Rules=new(()=>{using var f=typeof(AvatarOptionRules).Assembly.GetManifestResourceStream("FreshRoot.avatar-option-rules.json")!;return JsonSerializer.Deserialize<Dictionary<long,Rule>>(f)!;});
- private static readonly string[] Jobs={"swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter","at mage","demonic swordman","at swordman","knight","lancer","at priest","gunblader"};
+ private static readonly Lazy<Dictionary<long,Rule>> Rules=new(()=>{using var f=typeof(AvatarOptionRules).Assembly.GetManifestResourceStream("FreshRoot.avatar-option-rules.json")!;var rules=JsonSerializer.Deserialize<Dictionary<long,Rule>>(f)!;
+  foreach(var (id,p) in UniqueAvatars.Parts) rules[id]=new Rule(p.Jobs,p.Options);
+  return rules;});
+ private static readonly string[] Jobs={"swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter","at mage","demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"};
  public static int Default(long item)=>Rules.Value.TryGetValue(item,out var r)&&r.Options.Length>0?r.Options.Min():0;
  public static int Repair(long item,int option)=>option==0&&Rules.Value.TryGetValue(item,out var r)&&r.Options.Length>0&&!r.Options.Contains(0)?r.Options.Min():option;
  public static bool CanWear(CharRow row,long item,int option){if(!Rules.Value.TryGetValue(item,out var r))return true;return (r.Jobs.Length==0||r.Jobs.Contains("all")||row.Job>=0&&row.Job<Jobs.Length&&r.Jobs.Contains(Jobs[row.Job]))&&(r.Options.Length==0||r.Options.Contains(option));}

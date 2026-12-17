@@ -143,7 +143,7 @@ public sealed partial class AuthHttpHost
 				}
 				else
 				{
-					(status, payload) = Login(body);
+					(status, payload) = Login(body, client.Client);
 				}
 				await WriteJsonAsync(stream, status, payload, ct);
 			}
@@ -183,7 +183,7 @@ public sealed partial class AuthHttpHost
 		});
 	}
 
-	private (int Status, object Payload) Login(byte[] body)
+	private (int Status, object Payload) Login(byte[] body, Socket connection)
 	{
 		var (text, password, mac, text2) = ParseCredentials(body);
 		if (text2 != null)
@@ -223,7 +223,9 @@ public sealed partial class AuthHttpHost
 			});
 		}
 		_log.Write($"DIAG auth-login account={text} mac={AuthPending.NormalizeMac(mac)} result=verified");
-		_pending.Set(text, mac);
+		var launcher = LocalLaunch.Peer(connection);
+        _pending.SetVerified(text, mac, launcher);
+        if (launcher != null) _log.Write($"DIAG verified-launcher name={launcher.Name} pid={launcher.Id}");
 		return (Status: 200, Payload: new
 		{
 			ok = true,

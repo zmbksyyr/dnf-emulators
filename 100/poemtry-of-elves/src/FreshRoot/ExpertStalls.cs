@@ -17,7 +17,7 @@ public sealed partial class CharStore
         int job=root["expert_job_type"]?.GetValue<int>()??0;
         int durability=root["expert_job_durability"]?.GetValue<int>()??0;
         if(job is not (1 or 3)||durability<1||root["expert_stall"] is not JsonObject shop)return null;
-        return new(owner.Id,owner.Name,job,root[job==3?"expert_machine_level":"expert_job_level"]?.GetValue<int>()??1,
+        return new(owner.Id,owner.Name,job,job==3?ExpertJobs.MachineLevel(root):root["expert_job_level"]?.GetValue<int>()??1,
             shop["fee"]!.GetValue<int>(),durability,shop["token"]!.GetValue<string>());
     }
 

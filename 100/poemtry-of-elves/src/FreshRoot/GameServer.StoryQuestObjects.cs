@@ -12,6 +12,27 @@ internal static class StoryQuestObjects
     // [passive object] entries. Only accept as many reports as placed per room.
     private static readonly Dictionary<(uint Quest,uint Dungeon,uint Map,uint Code),int> Placements = new()
     {
+        [(3735, 102, 76511, 16111)] = 2,
+        [(3735, 102, 76511, 16112)] = 2,
+        [(3735, 102, 76512, 16111)] = 5,
+        [(3735, 102, 76512, 16112)] = 4,
+        [(3735, 102, 76513, 16111)] = 3,
+        [(3735, 102, 76513, 16112)] = 4,
+        [(3735, 102, 76514, 16111)] = 5,
+        [(3735, 102, 76514, 16112)] = 4,
+        [(3735, 102, 76515, 16111)] = 3,
+        [(3735, 102, 76515, 16112)] = 4,
+        [(3735, 102, 76516, 16111)] = 3,
+        [(3735, 102, 76516, 16112)] = 3,
+        [(3735, 102, 76517, 16111)] = 2,
+        [(3735, 102, 76517, 16112)] = 2,
+        [(3735, 102, 76518, 16111)] = 3,
+        [(3735, 102, 76518, 16112)] = 3,
+        [(3545, 84, 92390, 8453)] = 3,
+        [(3545, 84, 92391, 8963)] = 6,
+        [(3545, 84, 92391, 8453)] = 4,
+        [(3545, 84, 92394, 8963)] = 7,
+        [(3545, 84, 92396, 8963)] = 7,
         [(3146, 3, 76131, 13099)] = 1,
         [(3347, 61, 76331, 109001851)] = 1,
         [(3627, 516, 91734, 109000551)] = 1,
@@ -108,6 +129,21 @@ public sealed partial class GameServer
         var key=(s.MapId,code);
         int seen=s.StoryObjectReports.GetValueOrDefault(key);
         if(seen>=limit)return true;
+        // PVF [enemy reward item] kind 3 uses object templates, not monster actors.
+        if (quest is 3735 or 3545)
+        {
+            if (BitConverter.ToUInt16(body,4)!=ushort.MaxValue) return true;
+            var grants=_store.GrantQuestCollections(s.Selected,s.DungeonId,s.DungeonDifficulty,code,kind:3);
+            if (grants.Row==null || grants.Updates.Count==0) return true;
+            ApplyTicketRow(s,grants.Row);
+            s.StoryObjectReports[key]=seen+1;
+            foreach(var change in grants.Updates)
+                await SendAsync(stream,s,0,14,Packets.UpdateItem14(change.Slot,change.Item,change.Count),"story-collection-object14");
+            await SendAsync(stream,s,0,561,Packets.ActiveQuestList(
+                QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"story-collection-object561");
+            _log.Write($"DIAG story-collection-object quest={quest} map={s.MapId} code={code} count={seen+1}/{limit}");
+            return true;
+        }
         // Alternative objectives are credited to their child quest. Never
         // mark the parent complete or award its rewards before turn-in.
         uint child=quest switch {3146=>3157u,3347=>3425u,3627=>3682u,_=>0u};

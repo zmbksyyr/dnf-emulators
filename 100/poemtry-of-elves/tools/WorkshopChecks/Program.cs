@@ -236,3 +236,59 @@ Check(EquipmentEnchants.Equipped(b).Length==1&&guildMaps.Cards[3714][0]["attack 
             && CharStore.GetInventory(result).Any(i=>i.ItemId==3037&&i.Count>0),"C235 batch "+count);
     }
 }
+
+{
+    var dir=Directory.CreateTempSubdirectory("native-stall-").FullName;
+    Directory.CreateDirectory(Path.Combine(dir,"state"));
+    var vendor=Hero(1,3,[],1000) with{StateJson="""{"level":85,"job":11,"expert_job_type":3,"expert_job_level":2,"expert_job_exp":115,"expert_job_durability":209,"gold":1000}"""};
+    var buyer=Hero(2,0,[[9,100060745,1],[10,100060745,1]],500);
+    // Reproduce the NPC's empty C236 and the live level-three 173/300 machine.
+    var damaged=Hero(3,3,[],10000) with { StateJson="""{"gold":10000,"expert_job_type":3,"expert_job_level":3,"expert_job_exp":160,"expert_job_durability":173}""" };
+    var depleted=Hero(4,3,[],10000) with { StateJson="""{"gold":10000,"expert_job_type":3,"expert_job_level":3,"expert_machine_level":1,"expert_job_durability":0}""" };
+    var higher=Hero(5,3,[],60000) with { StateJson="""{"gold":60000,"expert_job_type":3,"expert_job_level":11,"expert_machine_level":8,"expert_job_durability":399}""" };
+    File.WriteAllText(Path.Combine(dir,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{vendor,buyer,damaged,depleted,higher}}));
+    var shoplog=new FileLog(dir);var db=new CharStore(cfg,shoplog,dir);var shopgame=new GameServer(cfg,db,shoplog);
+    const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+    var players=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",flags)!.GetValue(shopgame)!;
+    GameSession Session(CharRow row)=>players[row.Id]=new GameSession{Authed=true,Selected=row,Account=row.AccountId,Phase="Town",Town=12,Area=0,Stream=new MemoryStream()};
+    var shophost=Session(vendor);var shopcustomer=Session(buyer);
+    async Task Send(GameSession s,ushort op,byte[] body)=>await (Task)typeof(GameServer).GetMethod("DispatchAsync",flags)!.Invoke(shopgame,[s.Stream,s,"local",op,body])!;
+    Check(ExpertJobs.Info(vendor).SequenceEqual(new byte[]{0,3,2,0,0,0,209,0,0,0}),"Lv2 115/133 machine durability 209");
+    await Send(shophost,590,[0,1,0,0,0,65,100,0,0,0,35,0,252,0,0,0]);
+    Check(shophost.DisassemblyShop?.Fee==100 && shopcustomer.Stream.Length>0,"590 opens 525 nearby");
+    await Send(shopcustomer,591,[1,0]);
+    Check(shopcustomer.VisitingMachine==shophost.DisassemblyShop && shopcustomer.VisitingMachine.Entered(vendor,false)[2]==1,"591 enter Lv2");
+    await Send(shopcustomer,235,[1,0,0,1,9,0]);
+    Check(CharStore.GetGold(db.FindCharacter(2))==400 && CharStore.GetGold(db.FindCharacter(1))==1100 &&
+          NativeDisassemblyShop.Durability(shophost.Selected)==208,"paid disassembly transfer");
+    await Send(shophost,592,[]);
+    await Send(shopcustomer,235,[1,0,0,1,10,0]);
+    Check(shophost.DisassemblyShop==null && CharStore.GetGold(db.FindCharacter(2))==400 && CharStore.GetInventory(db.FindCharacter(2)).Any(x=>x.Slot==10),"592 close and deny stale guest");
+    await Send(shophost,590,[0,1,0,0,0,65,255,255,255,255,35,0,252,0,0,0]);
+    Check(shophost.DisassemblyShop==null,"reject invalid fee");
+    var repairSession=Session(damaged);
+    async Task RejectRepair(GameSession who,byte[] payload,string label){
+        var before=db.FindCharacter(who.Selected.Id);
+        var sent=who.Seq;
+        await Send(who,236,payload);
+        Check(db.FindCharacter(who.Selected.Id)==before&&who.Seq>sent,label);
+    }
+    await RejectRepair(shophost,[],"C236 insufficient funds");
+    await RejectRepair(shopcustomer,[],"C236 non disassembler");
+    await RejectRepair(repairSession,[1],"C236 malformed payload");
+    repairSession.Phase="Dungeon";
+    await RejectRepair(repairSession,[],"C236 dungeon rejected");
+    repairSession.Phase="Town";
+    await Send(repairSession,236,[]);
+    Check(NativeDisassemblyShop.Durability(repairSession.Selected)==300&&CharStore.GetGold(repairSession.Selected)==1533&&repairSession.Seq==5,"C236 173/300 cost 8467 with ack, profession and wallet");
+    Check(db.FindCharacter(3)==repairSession.Selected,"C236 persisted");
+    repairSession.Selected=damaged;
+    await RejectRepair(repairSession,[],"C236 stale replay never charges twice");
+    var zero=Session(depleted);
+    await Send(zero,236,[]);
+    Check(NativeDisassemblyShop.Durability(zero.Selected)==300&&CharStore.GetGold(zero.Selected)==0,"C236 zero durability exact fee");
+    var high=Session(higher);
+    await Send(high,236,[]);
+    Check(NativeDisassemblyShop.Durability(high.Selected)==400&&CharStore.GetGold(high.Selected)==59875,"C236 actual repairSession rank 8 cap 400");
+    Check(new CharStore(cfg,shoplog,dir).FindCharacter(3)==db.FindCharacter(3),"C236 reload after repair");
+}

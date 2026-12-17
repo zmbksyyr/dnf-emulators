@@ -33,6 +33,8 @@ public sealed partial class CharStore
 		public Dictionary<string, string> AdventureGroups { get; set; } = new Dictionary<string, string>();
 
 		public Dictionary<string, List<byte>> AccountTutorialFlags { get; set; } = new Dictionary<string, List<byte>>();
+
+
 	}
 
 	private readonly AppConfig _cfg;
@@ -75,7 +77,9 @@ public sealed partial class CharStore
 		270L, 270L, 270L, 270L, 270L, 270L, 270L, 270L, 270L, 270L
 	};
 
-	public bool PostgresUp { get; private set; }
+	private volatile bool _postgresUp;
+    private readonly bool _startedOnPostgres;
+    public bool PostgresUp { get => _postgresUp; private set => _postgresUp=value; }
 
 	// 拍卖行数据目录（state/auction.json）——与 store.json 同目录。
 	public string StateDir => Path.GetDirectoryName(_filePath) ?? ".";
@@ -109,7 +113,7 @@ public sealed partial class CharStore
 				throw new InvalidDataException("读取存档失败，已停止启动，避免覆盖原存档。", ex);
 			}
 		}
-		PostgresUp = ProbePostgres();
+		_startedOnPostgres = PostgresUp = ProbePostgres();
 	}
 
 	private bool ProbePostgres()
@@ -538,62 +542,39 @@ public sealed partial class CharStore
 		return false;
 	}
 
-	public List<CharRow> ListCharacters(string accountId)
-	{
-		//IL_0023: Unknown result type (might be due to invalid IL or missing references)
-		//IL_0029: Expected Obj, but got Unknown
-		//IL_0035: Unknown result type (might be due to invalid IL or missing references)
-		//IL_003b: Expected Obj, but got Unknown
-		if (PostgresUp)
-		{
-			try
-			{
-				NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				try
-				{
-					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("SELECT id,account_id,slot,name,state_json FROM characters WHERE account_id=@id ORDER BY slot", val);
-					try
-					{
-						val2.Parameters.AddWithValue("id", (object)accountId);
-						NpgsqlDataReader val3 = val2.ExecuteReader(CommandBehavior.Default);
-						try
-						{
-							List<CharRow> list = new List<CharRow>();
-							while (((DbDataReader)(object)val3).Read())
-							{
-								string stateJson = ((DbDataReader)(object)val3).GetString(4);
-								var (level, job) = ParseState(stateJson);
-								list.Add(new CharRow(((DbDataReader)(object)val3).GetInt32(0), ((DbDataReader)(object)val3).GetString(1), ((DbDataReader)(object)val3).GetInt32(2), ((DbDataReader)(object)val3).GetString(3), level, job, stateJson));
-							}
-							return list;
-						}
-						finally
-						{
-							((IDisposable)val3)?.Dispose();
-						}
-					}
-					finally
-					{
-						((IDisposable)val2)?.Dispose();
-					}
-				}
-				finally
-				{
-					((IDisposable)val)?.Dispose();
-				}
-			}
-			catch (Exception ex)
-			{
-				_log.Write("postgres list failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
-			}
-		}
-		return (from c in _file.Characters
-			where c.AccountId == accountId
-			orderby c.Slot
-			select c).ToList();
-	}
+    public List<CharRow> ListCharacters(string accountId)
+    {
+        // Never switch a file-backed installation to an unrelated database.
+        if (_startedOnPostgres)
+        {
+            try { return LoadRoster(accountId); }
+            catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
+            {
+                _log.Write("postgres roster retry: " + ex.Message);
+                return LoadRoster(accountId);
+            }
+        }
+        lock (_gate)
+            return _file.Characters.Where(c=>c.AccountId==accountId).OrderBy(c=>c.Slot).ToList();
+    }
+
+    private List<CharRow> LoadRoster(string accountId)
+    {
+        using var db = new NpgsqlConnection(_cfg.ConnectionString);
+        db.Open();
+        using var cmd = new NpgsqlCommand("SELECT id,account_id,slot,name,state_json FROM characters WHERE account_id=@id ORDER BY slot",db);
+        cmd.Parameters.AddWithValue("id",accountId);
+        using var reader=cmd.ExecuteReader();
+        var roster=new List<CharRow>();
+        while(reader.Read())
+        {
+            var state=reader.GetString(4);
+            var (level,job)=ParseState(state);
+            roster.Add(new CharRow(reader.GetInt32(0),reader.GetString(1),reader.GetInt32(2),reader.GetString(3),level,job,state));
+        }
+        PostgresUp=true;
+        return roster;
+    }
 
 	public static (int Level, int Job) ParseState(string stateJson)
 	{
@@ -1797,6 +1778,8 @@ public sealed partial class CharStore
 		{
 			return (Start: 9, End: 64);
 		}
+		int storyTab = DungeonRewards.StoryDropTab(itemId);
+		if (storyTab != 0) return (storyTab, storyTab + 55);
 		if (MailMaterialIds.Contains(itemId) || itemId == 490014022 || DungeonRewards.IsStoryMaterial(itemId)) // PVF talisman refine material
 		{
 			return (Start: 121, End: 176);
@@ -2097,7 +2080,7 @@ public sealed partial class CharStore
 		}
 	}
 
-	public CharRow? ApplyItemMove(string accountId, int charId, IReadOnlyList<(int EquipSlot, uint ItemId)>? equipment, List<(int Slot, long ItemId, long Count)>? inventory, List<(int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability)>? avatarInventory, List<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars)
+	public CharRow? ApplyItemMove(string accountId, int charId, IReadOnlyList<(int EquipSlot, uint ItemId)>? equipment, List<(int Slot, long ItemId, long Count)>? inventory, List<(int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability)>? avatarInventory, List<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars, int changedAvatarSlot = -1)
 	{
 		return MutateState(accountId, charId, (string st) =>
 		{
@@ -2117,6 +2100,8 @@ public sealed partial class CharStore
 			if (wornAvatars != null)
 			{
 				text = WithWornAvatars(text, wornAvatars);
+                if(changedAvatarSlot is >=0 and <8)
+                    text = AvatarLooks.OnChange(st,text,changedAvatarSlot);
 			}
 			return text;
 		});

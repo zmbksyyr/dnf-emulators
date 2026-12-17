@@ -28,6 +28,35 @@ Check(QuestCatalog.NextEpic(story, 3234) == 3235, "direct successor");
 Check(!QuestCatalog.CanRequestStory(story, 3249) && !QuestCatalog.CanRequestStory(story, 3609), "story prerequisites");
 Check(!CharStore.GetAcceptedQuests(story).Contains(3235u), "manual acceptance");
 
+foreach (uint actor in new uint[] { 439, 429 })
+{
+    var volts = new SettlementExperience();
+    volts.Record(0, 13128, 59516, actor);
+    volts.Record(0, 13128, 61635, actor + 1);
+    var clear = Packets.ClearReward(344958, 1107, kills: volts);
+    Check(volts.Total == 26256 && volts.Named == 13128 && BitConverter.ToUInt32(clear,155) == 1 &&
+          BitConverter.ToUInt32(clear,159) == actor && BitConverter.ToUInt32(clear,163) == 1, "Million Volt named row " + actor);
+}
+// Story aliases without the named flag. Reusing a template as a boss must preserve the rank.
+foreach (uint code in new uint[]{56470,59517,56467,58006,59514,59038,56315,58544,109010967,109011604,109011606,109012980})
+{
+    var later = new SettlementExperience();
+    later.Record(0,13128,code,419);
+    later.Record(0,0,code,420);
+    later.Record(3,13128,code,421);
+    var summary = Packets.ClearReward(2440326,1107,kills:later);
+    Check(later.Total==26256 && Enumerable.Range(0,6).Select(i=>BitConverter.ToUInt32(summary,151+i*4))
+        .SequenceEqual(new uint[]{13128,2,419,1,420,1}), $"later story named and boss {code}");
+}
+var powerStation = new SettlementExperience();
+powerStation.Record(0, 13128, 59031, 451);
+powerStation.Record(0, 13128, 59516, 463);
+powerStation.Record(3, 13128, 107000926, 477);
+for (uint i=0; i<75; i++) powerStation.Record(0,13128,61635,500+i);
+var powerClear = Packets.ClearReward(2440326,1107,kills:powerStation);
+Check(Enumerable.Range(0,6).Select(i=>BitConverter.ToUInt32(powerClear,151+i*4))
+    .SequenceEqual(new uint[]{13128,2,451,1,463,1}) &&
+    BitConverter.ToUInt32(powerClear,powerClear.Length-64)==1023984,"Power station N35 elite counts, boss and actual EXP");
 var kills = new SettlementExperience();
 kills.Record(0, 3780, 59762, 412);
 kills.Record(0, 3780, 70140, 426);
@@ -41,11 +70,21 @@ uint Read()
     return value;
 }
 Check(Read() == 2520 && Read() == 2, "boss and named count");
-Check(Read() == 412 && Read() == 1 && Read() == 426 && Read() == 1, "named actor markers");
+Check(Read() == 412 && Read() == 1 && Read() == 426 && Read() == 1, "named actor counts");
 for (int group = 0; group < 8; group++) pos += 1 + packet[pos] * 8;
 Check(Read() == 4000 && BitConverter.ToUInt32(packet, packet.Length - 64) == 10080, "cards and kill total");
 kills.Reset();
 Check(kills.NamedActors.Count == 0 && kills.Total == 0, "next run");
+// Quest 3668, dungeon 76. Preserve both kill and clear totals.
+kills.Record(0,17880,57051,454);
+kills.Record(0,17880,107000216,408);
+kills.Record(3,17880,56162,424);
+for(int i=0;i<69;i++)kills.Record(0,17880,61455,(uint)i+500);
+packet=Packets.ClearReward(2521836,1107,kills:kills);
+pos=151;
+Check(Read()==17880&&Read()==2&&Read()==408&&Read()==1&&Read()==454&&Read()==1,"young dragons by actor");
+Check(kills.Total==1287360&&BitConverter.ToUInt32(packet,packet.Length-64)==1287360&&BitConverter.ToUInt32(packet)==2521836,"no double award");
+kills.Reset();
 // Supply depot, quest 3545. Four AM-9s share one monster code in room 92394.
 foreach (uint actor in new uint[] { 437, 439, 438, 440 })
     kills.Record(0, 13958, 56006, actor);
@@ -57,7 +96,7 @@ packet = Packets.ClearReward(1714812, 1, paidCost: SettlementCardRound.PaidCost,
 pos = 151;
 Check(Read() == 13958 && Read() == 4, "supply depot boss and named count");
 for (uint actor = 437; actor <= 440; actor++)
-    Check(Read() == actor && Read() == 1, "AM-9 actor marker");
+    Check(Read() == actor && Read() == 1, "AM-9 actor count");
 for (int group = 0; group < 8; group++) pos += 1 + packet[pos] * 8;
 Check(Read() == 4000 && BitConverter.ToUInt32(packet, packet.Length - 64) == 711858, "supply depot cards and total");
 kills.Reset();
@@ -406,6 +445,45 @@ Console.WriteLine("PASS North Gate Maiwenn 3528/3529/3530 and walker faction 0/2
     Check(!DungeonRewards.StoryMaterials(77,0,0,rng).Any(),"invalid actor");
     Check(DungeonRewards.StoryMaterials(77,61194,0,rng).Contains((3296L,1L)),"native pearl");
     Check(DungeonRewards.StoryMaterials(77,61267,0,rng).Contains((3324L,1L)),"independent reward");
+    using var additional=typeof(DungeonRewards).Assembly.GetManifestResourceStream("FreshRoot.story-extra-drops.json")!;
+    var extra=JsonSerializer.Deserialize<int[][]>(additional)!;
+    foreach(var rule in extra)
+    {
+        int tab=rule[3];
+        Check(CharStore.CategoryRange(rule[2])==(tab,tab+55), $"story tab {rule[2]}");
+        Check(!DungeonRewards.IsStoryMaterial(rule[2]), $"duplicate material {rule[2]}");
+        Check(rule.Length==(rule[0]>=2 ? 14 : 6), "drop rule shape");
+        for(int tier=0;tier<5;tier++)
+        {
+            int rate=rule[rule[0]>=2?4+tier:4],count=rule[rule[0]>=2?9+tier:5];
+            Check(rate is >=0 and <=1000000 && count>0, "drop rate/count");
+        }
+    }
+    Check(!extra.Any(r=>r[2] is >=2540102 and <=2540107),"no platinum emblem drops");
+    Check(extra.Where(r=>r[3]==289).Select(r=>r[2]).Distinct().Count()==23,"shining emblem pool");
+    Check(extra.Count(r=>r[0]==0 && r[1]==82 && r[3]==289)==23,"power station emblems");
+    Check(!extra.Any(r=>r[0]==0 && r[1]<25 && r[3]==289),"early levels");
+    Check(!DungeonRewards.StoryExtras(82,0,0,rng).Any(),"no actor");
+    var picks=new Random(3735);
+    var sample=Enumerable.Range(0,100000).SelectMany(_=>DungeonRewards.StoryExtras(82,64017,0,picks)).ToArray();
+    int emblems=sample.Count(x=>DungeonRewards.StoryDropTab(x.Item)==289);
+    Check(emblems>0 && sample.Any(x=>x.Item==1111),"power station drops");
+    foreach(var r in extra.Where(r=>r[0]==0 && r[1]==82))
+    {
+        bool Hit(int draw)=>DungeonRewards.StoryExtras(82,64017,0,new FixedStoryDraw(draw)).Any(x=>x.Item==r[2]);
+        Check(Hit(r[4]-1) && !Hit(r[4]), $"story rate boundary {r[2]}");
+    }
+    Check(DungeonRewards.StoryExtras(66,66315,0,new FixedStoryDraw(3999)).Count(x=>x.Item==3671)==1,"monster card");
+    Check(!DungeonRewards.StoryExtras(66,66315,0,new FixedStoryDraw(4000)).Any(x=>x.Item==3671),"monster card miss");
+    Check(!DungeonRewards.StoryExtras(66,64017,0,new FixedStoryDraw(0)).Any(x=>x.Item==3671),"monster card binding");
+    using var books=typeof(DungeonRewards).Assembly.GetManifestResourceStream("FreshRoot.story-book-drops.json")!;
+    var groups=JsonSerializer.Deserialize<int[][]>(books)!;
+    var pages=groups.SelectMany(g=>g.Skip(6).Where((_,idx)=>idx%2==0)).Distinct().ToArray();
+    Check(pages.All(id=>CharStore.CategoryRange(id)==(65,120)), "book tab");
+    Check(DungeonRewards.StoryExtras(20,59523,0,new FixedStoryDraw(0)).Count(r=>pages.Contains((int)r.Item))==1, "one page per story roll");
+    Check(DungeonRewards.StoryExtras(20,59523,0,new FixedStoryDraw(0)).Contains((10149045L,1L)), "first story page");
+    Check(!DungeonRewards.StoryExtras(20,59523,0,new FixedStoryDraw(2300)).Any(r=>pages.Contains((int)r.Item)), "page miss");
+    Console.WriteLine($"PASS extra story drops {extra.Length} rules, {emblems} emblems in 100000 seeded rolls");
     Console.WriteLine($"PASS cartel 10000 kills {rolled.Count} world materials, {rolled.Select(r=>r.Item).Distinct().Count()} IDs, {rules.Length} rules");
 }
 
@@ -478,7 +556,7 @@ foreach(var n in new[]{2,3,4}){
   return (Task)gs.GetMethod("DispatchAsync",flags)!.Invoke(game,[s.Stream,s,"local",op,b])!;
  }
  await Send(group[0],16,94);
- foreach(var s in group.Skip(1))if(s.Phase=="Town")await Send(s,16,94);
+ Check(group.All(p=>p.Phase=="DungeonSelect" && p.DungeonId==group[0].DungeonId),"party leader entry "+n);
  foreach(var s in group)await Send(s,37);
 
  foreach(var s in group){await Send(s,45,1025);await Send(s,37);}
@@ -538,4 +616,67 @@ foreach(var n in new[]{2,3,4}){
  Check(CharStore.GetInventory(saved).Single(i=>i.Slot==65).Count==1 && CharStore.GetCraftState(saved)[9].Upgrade==10,"fixed +10 once");
  session.Stream.Dispose();
  Console.WriteLine("PASS highest boxes, ordinary material requirement and +10 ticket");
+}
+
+{
+ var folder=Directory.CreateTempSubdirectory("avatar-kagon-").FullName;
+ Directory.CreateDirectory(Path.Combine(folder,"state"));
+ var cfg=new AppConfig();cfg.Database.Host="127.0.0.1";cfg.Database.Port=1;
+ var sample=row with{Level=82,StateJson="""
+ {"inventory":[[121,3150,50],[122,3020,30]],"accepted_quests":[3617,3680],"completed_quests":[3616],
+ "avatar_inventory":[[8,412510228,3,333,1,7],[0,412510228,3,222,1,4],[3,412560214,2,111,1,2]],
+ "skill_switch":{"skill":1,"slots":{"3":{"list":1,"slot":2,"item":412510228},"4":{"list":1,"slot":8,"item":412510228}}}}
+ """};
+ File.WriteAllText(Path.Combine(folder,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{sample}}));
+ var log=new FileLog(folder);var store=new CharStore(cfg,log,folder);
+ var game=new GameServer(cfg,store,log);
+ using var output=new MemoryStream();
+ var session=new GameSession{Selected=store.FindCharacter(sample.Id),Account=sample.AccountId,Authed=true,Phase="Town",Stream=output};
+ const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance;
+ var online=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",flags)!.GetValue(game)!;
+ online[sample.Id]=session;
+ async Task Dispatch(ushort op,byte[] body)=>await (Task)typeof(GameServer).GetMethod("DispatchAsync",flags)!.Invoke(game,[output,session,"local",op,body])!;
+ await Dispatch(20,[6,0,0,0,16,1,24,0,32,0]);
+ var sorted=store.FindCharacter(sample.Id);
+ Check(CharStore.GetAvatarInventory(sorted).SequenceEqual(CharStore.GetAvatarInventory(sample).OrderBy(x=>x.Slot).Select((x,n)=>x with{Slot=n})),"avatar sort preserves instances");
+ Check(CharStore.ProjectSkillSwitch(sorted).Rows.Single().Slot==2,"buff binding");
+ Check(store.SortAvatarInventory(sorted,0)==sorted,"avatar repeated sort");
+ await Dispatch(33,[33,0,96,14,32,0,0]);
+ long first=output.Length;
+ for(int i=0;i<4;i++)await Dispatch(33,[33,0,96,14,32,0,0]);
+ Check(output.Length==first && AwakeningDialogue.Ready(session.Selected,3680),"one ready trigger");
+ await Dispatch(34,[34,0,96,14,255,255,0,0,0,0]);
+ var settled=session.Selected;
+ Check(CharStore.GetCompletedQuests(settled).Contains(3680u)&&session.AcceptedQuests.Contains(3617u)&&!session.AcceptedQuests.Contains(3680u),"child only");
+ Check(!CharStore.GetInventory(settled).Any(i=>i.ItemId is 3150 or 3020),"consume materials");
+ await Dispatch(34,[34,0,96,14,255,255,0,0,0,0]);
+ Check(session.Selected.StateJson==settled.StateJson,"no double reward");
+ Console.WriteLine("PASS avatar pack, buff binding, Kagon burst, materials and replay");
+}
+
+{
+ var steps=Enumerable.Range(1,30000).Select(i=>(uint)i).Where(i=>EpicQuests.ParentOf(i)!=0).ToArray();
+ var groups=steps.GroupBy(EpicQuests.ParentOf).ToArray();
+ Check(groups.Length==31,"all epic quest groups");
+ CharRow StoryState(uint[] active,uint[] done)=>row with{Level=100,StateJson=JsonSerializer.Serialize(new{accepted_quests=active,completed_quests=done})};
+ var idle=StoryState([],[]);
+ Check(!QuestCatalog.Available(idle).Intersect(steps).Any(),"no standalone story steps");
+ foreach(var group in groups){
+  var open=StoryState([group.Key],[]);
+  var closed=StoryState(group.ToArray(),[group.Key]);
+  foreach(uint child in group){
+   Check(QuestCatalog.CanRequestStory(open,child),"active parent unlocks "+child);
+   Check(QuestCatalog.Available(open).Contains(child),"step visible "+child);
+   Check(!QuestCatalog.Available(closed).Contains(child),"step retired "+child);
+  }
+  Check(!QuestCatalog.EffectiveAccepted(closed,group.ToArray()).Any(),"no stale steps "+group.Key);
+ }
+ foreach(uint id in new uint[]{3879,3880,5612,5613,5614,5615,5616,5617})
+  Check(!QuestCatalog.CanRequestStory(idle,id),"no orphan or empty event "+id);
+ Console.WriteLine($"PASS {groups.Length} story groups, {steps.Length} steps, orphan and empty event offers");
+}
+
+sealed class FixedStoryDraw(int value) : Random
+{
+    public override int Next(int maxValue) => value>=0 && value<maxValue ? value : throw new ArgumentOutOfRangeException(nameof(maxValue));
 }

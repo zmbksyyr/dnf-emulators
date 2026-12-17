@@ -15,6 +15,7 @@ public sealed class SettlementExperience
     public uint Named => byType[4];
     private readonly System.Collections.Generic.SortedSet<uint> namedActors = new();
     public System.Collections.Generic.IReadOnlyCollection<uint> NamedActors => namedActors;
+
     public uint Total { get; private set; }
 
     public void Reset()
@@ -50,7 +51,9 @@ public sealed class SettlementExperience
         56426 or 59271 or 59758 or 70238 or 107003957 or
         // Legacy PVF Named paths without the .mob flag.
         56009 or 56427 or 58013 or 58014 or 59042 or 59043 or
-        59045 or 59046 or 59501 or 59511 or 59759 or
+        // Power station, Black Volcano and Metropolitan Center legacy story placements.
+        56470 or 59517 or 56467 or 58006 or 59514 or 59038 or 56315 or 58544 or
+        59031 or 59045 or 59046 or 59501 or 59511 or 59516 or 59759 or
         // Prison (59047), Meltdown and the sea route. Only normal placements
         // use these aliases, including when a later room promotes one to boss.
         59047 or 58016 or 59079 or 58528 or 107000181 or 107000178 or
@@ -62,11 +65,12 @@ public sealed class SettlementExperience
         56005 or 56002 or 56006 or 61184 or 56134 or 56135 or 56124 or 56008 or
         56030 or 59017 or 59016 or 56029 or 65473 or 65486 or 61192 or
         // Story variants with named counterparts in the PVF.
-        56159 or 56476 or 56425 or 56468 or 58000 or 56162 or 56163 or
+        56161 or 57051 or 56159 or 56476 or 56425 or 56468 or 58000 or 56162 or 56163 or
         56053 or 56054 or 56055 or 107000195 or 107000198 or
         56306 or 56307 or 107005002 or 56331 or 56309 or 59829 or 59824 or
         59826 or 59827 or 56805 or 56804 or 57106 or 57107 or 59828 or
-        57108 or 74625 or 75122 or 75109 or 75110 or 75119 or 74653;
+        57108 or 109010967 or 109011604 or 109011606 or 109012980 or
+        74625 or 75122 or 75109 or 75110 or 75119 or 74653;
 
     public void Record(byte kind, uint amount, uint monsterCode = 0, uint actorId = 0)
     {
@@ -74,7 +78,10 @@ public sealed class SettlementExperience
         if (kind >= 4) kind = 0;
         else if (kind == 0 && (NamedMonsters.Contains(monsterCode) || IsLegacyNamed(monsterCode)))
             kind = 4;
-        if (kind == 4 && actorId != 0) namedActors.Add(actorId);
+        if (kind == 4 && actorId != 0) {
+            // One settlement entry per actor, independent of the XP award.
+            namedActors.Add(actorId);
+        }
         byType[kind] = (uint)Math.Min(uint.MaxValue, (ulong)byType[kind] + amount);
         Total = (uint)Math.Min(uint.MaxValue, (ulong)Total + amount);
     }

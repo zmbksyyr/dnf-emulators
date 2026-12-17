@@ -204,7 +204,13 @@ public static class GiftCatalog
                 {
                     int free=CharStore.FirstFreeSlot(avatars.Select(a=>a.Slot).ToHashSet(),0,201);
                     if(free<0)throw new InvalidDataException("Avatar inventory is full");
-                    avatars.Add((free,reward.Item,3,now,1,reward.Ability));added.Add(free);
+                    int ability=reward.Ability;
+                    if(UniqueAvatars.Parts.TryGetValue(reward.Item,out var part))
+                    {
+                        ability=AvatarOptionRules.Repair(reward.Item,ability);
+                        if(!part.Options.Contains(ability))throw new InvalidDataException("Invalid unique avatar option");
+                    }
+                    avatars.Add((free,reward.Item,3,now,1,ability));added.Add(free);
                 }
             }
             else

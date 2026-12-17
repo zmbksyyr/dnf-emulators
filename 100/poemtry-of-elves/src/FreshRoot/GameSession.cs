@@ -8,6 +8,7 @@ namespace FreshRoot;
 
 public sealed class GameSession
 {
+	public (int Character,ushort Quest,long Until) ReadyStoryTrigger;
 	public int NewBladeCandidateId;
 	public uint SirocoChainQuest;
     public (int Character,uint Town,uint Area,long Until)? DefaultStorySelection;
@@ -25,6 +26,7 @@ public sealed class GameSession
 
 	public int GamePort;
     public bool RaidWaiting;
+    internal (int Character, ushort Quest, long Until) VideoCall;
 
 	public bool Authed;
 
@@ -92,6 +94,12 @@ public sealed class GameSession
 	// DIAG fix-settle31: UTC time the current dungeon run started (stamped
 	// in op16). op46 uses it for the PLAY_RESULT clear time (elapsed ms).
 	public int GuildInstance;
+    public int BeastCharacter;
+    public int BeastSet;
+    public volatile NativeDisassemblyShop? DisassemblyShop;
+    public NativeDisassemblyShop? VisitingMachine;
+    public byte BeastAction;
+    public byte ActiveAvatarType=byte.MaxValue;
     public int ActiveDoll;
     public long DollExpires;
     public DateTimeOffset DungeonEnteredAt;
@@ -141,6 +149,9 @@ public sealed class GameSession
 	public bool Op31Sent;
 
 	public uint PartyId;
+    public MenuOptions SelectedMenu;
+    public long LastMenuApplyTick;
+    public HashSet<uint> ListedTownParties = new();
     internal StoryPartyRun? StoryParty;
     public ushort SpecialPartyMode;
     public int SpecialRunMembers; public uint SpecialRunPartyId; public byte SpecialRunKind; public EvildomRun Evildom; public OculusRun Oculus;

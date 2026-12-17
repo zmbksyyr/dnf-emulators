@@ -1,0 +1,409 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace FreshRoot;
+
+public sealed partial class GameServer
+{
+    private sealed class CashCartLine
+    {
+        public uint Commodity;
+        public CashShopCatalog.Offer Offer;
+        public bool IsAvatar;
+        public int Period;
+        public int Ability;
+        public long CouponTemplate;
+        public int CouponSlot;
+    }
+
+    private sealed class CashCartNotice
+    {
+        public int Slot;
+        public long ItemId;
+        public long Count;
+        public bool IsNew;
+        public bool IsAvatar;
+        public int Period;
+        public long PurchasedAt;
+        public int Ability;
+    }
+
+    private static void UpdateCashCartSelectedRow(GameSession s, CharRow row)
+    {
+        s.Selected = row;
+        int idx = s.Roster.FindIndex(c => c.Id == row.Id);
+        if (idx >= 0) s.Roster[idx] = row;
+    }
+
+    private static int ExpansionStageIndex(uint commodity) => commodity switch
+    {
+        101098u => 0,
+        102046u => 1,
+        102531u => 2,
+        _ => -1
+    };
+
+    private static int CargoStageIndex(uint commodity) => commodity switch
+    {
+        100063u => 0,
+        100064u => 1,
+        100065u => 2,
+        100066u => 3,
+        100067u => 4,
+        100068u => 5,
+        100069u => 6,
+        101062u => 7,
+        101063u => 8,
+        103662u => 9,
+        103663u => 10,
+        103664u => 11,
+        104889u => 12,
+        104890u => 13,
+        104891u => 14,
+        104892u => 15,
+        _ => -1
+    };
+
+    // 商城 C64 结算：一次请求是一个购物车，每行 15B 可以有各自的商品。
+    // 旧实现强制整单同一 commodity，结算两种商品时被 malformed 拒绝。
+    private async Task HandleCashShopCartAsync(Stream stream, GameSession s, byte[] body)
+    {
+        if (await HandleSewingBasketAsync(stream, s, body)) return;
+        await EnsureBackpackInitAsync(stream, s);
+        int ceraBefore = s.Selected != null ? _store.GetCera(s.Selected) : 0;
+
+        async Task RejectAsync(ushort error, uint commodity, string tag, string diag)
+        {
+            _log.Write($"DIAG buy-cerashop64-{diag} id={s.Selected?.Id} commodity={commodity} -> Rejected({error})");
+            await SendAsync(stream, s, 1, 64, Packets.CashShopRejected(error, commodity), "buy-cerashop64-rejected-" + tag);
+            await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(ceraBefore), "buy-cerashop64-noti53");
+        }
+
+        // header: [0]=mileage页(0/1) [1]=0 [2]=行数 [3]=是否带优惠券(0/1)；每行 15B：
+        // [0]=装扮标记 [1]=ability [2]=period [3..6]=commodity [7..8]=0 [9..12]=优惠券模板 [13..14]=优惠券槽位。
+        bool malformed = body.Length < 4 || body[0] > 1 || body[1] != 0 || body[3] > 1 || body[2] < 1 || body[2] > 32 || body.Length != 4 + 15 * body[2];
+        uint firstCommodity = malformed ? 0u : BitConverter.ToUInt32(body, 7);
+        if (malformed)
+        {
+            _log.Write($"DIAG buy-cerashop64-malformed id={s.Selected?.Id} body={body.Length} count={(body.Length >= 3 ? body[2] : 0)} commodity={firstCommodity} -> Rejected(20)");
+            await SendAsync(stream, s, 1, 64, Packets.CashShopRejected(20, firstCommodity), "buy-cerashop64-rejected-malformed");
+            await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(ceraBefore), "buy-cerashop64-noti53");
+            return;
+        }
+
+        int lineCount = body[2];
+        var lines = new List<CashCartLine>(lineCount);
+        for (int i = 0; i < lineCount; i++)
+        {
+            int off = 4 + 15 * i;
+            byte avatarFlag = body[off];
+            int ability = body[off + 1];
+            int period = body[off + 2];
+            uint commodity = BitConverter.ToUInt32(body, off + 3);
+            byte detailA = body[off + 7];
+            byte detailB = body[off + 8];
+            long couponTemplate = BitConverter.ToUInt32(body, off + 9);
+            int couponSlot = BitConverter.ToUInt16(body, off + 13);
+            if (avatarFlag > 1 || detailA != 0 || detailB != 0)
+            {
+                await RejectAsync(20, commodity, "malformed", "malformed");
+                return;
+            }
+            if (CashCouponCatalog.RequiresCoupon(commodity) != (couponTemplate != 0) ||
+                couponTemplate != 0 && (!CashCouponCatalog.TryGetDestination(couponTemplate, out uint couponCommodity) || couponCommodity != commodity))
+            {
+                _log.Write($"DIAG buy-cerashop64-coupon-mismatch id={s.Selected?.Id} commodity={commodity} coupon={couponTemplate} slot={couponSlot} -> Rejected(20)");
+                await RejectAsync(20, commodity, "coupon-mismatch", "coupon-mismatch");
+                return;
+            }
+            CashShopCatalog.Offer offer = null;
+            bool isAvatar = false;
+            if (CashShopCatalog.TryGet(commodity, out CashShopCatalog.Offer ordinary) && (object)ordinary != null)
+            {
+                offer = ordinary;
+            }
+            else if (CashShopCatalog.TryGetAvatar(commodity, out CashShopCatalog.AvatarOffer avatar) && (object)avatar != null)
+            {
+                if (ability == 255 || period < 1 || period > 3 || avatar.Period != period)
+                {
+                    _log.Write($"DIAG buy-cerashop64-avatar-period id={s.Selected?.Id} commodity={commodity} rowPeriod={avatar.Period} reqPeriod={period} ability={ability} -> Rejected(20)");
+                    await SendAsync(stream, s, 1, 64, Packets.CashShopRejected(20, commodity), "buy-cerashop64-rejected-avatar-period");
+                    await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(ceraBefore), "buy-cerashop64-noti53");
+                    return;
+                }
+                offer = new CashShopCatalog.Offer(avatar.Item, 1L, avatar.Cera);
+                isAvatar = true;
+            }
+            if ((object)offer == null)
+            {
+                await RejectAsync(20, commodity, "unknown", "unknown");
+                return;
+            }
+            if (offer.Cera <= 0)
+            {
+                _log.Write($"DIAG buy-cerashop64-no-cera-price id={s.Selected?.Id} commodity={commodity} item={offer.Item} count={offer.Count} cera={offer.Cera} -> Rejected(20)");
+                await SendAsync(stream, s, 1, 64, Packets.CashShopRejected(20, commodity), "buy-cerashop64-rejected-noprice");
+                await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(ceraBefore), "buy-cerashop64-noti53");
+                return;
+            }
+            lines.Add(new CashCartLine { Commodity = commodity, Offer = offer, IsAvatar = isAvatar, Period = period, Ability = ability, CouponTemplate = couponTemplate, CouponSlot = couponSlot });
+        }
+
+        // 请求头优惠券标记必须与行内优惠券一致；同一槽位可被多行共用，但模板必须一致且数量足够。
+        var couponUses = new Dictionary<int, (long Template, int Uses)>();
+        foreach (var line in lines)
+        {
+            if (line.CouponTemplate == 0) continue;
+            if (line.CouponSlot <= 0)
+            {
+                await RejectAsync(20, line.Commodity, "coupon-slot", "coupon-slot");
+                return;
+            }
+            if (couponUses.TryGetValue(line.CouponSlot, out var existing))
+            {
+                if (existing.Template != line.CouponTemplate)
+                {
+                    await RejectAsync(20, line.Commodity, "coupon-slot-conflict", "coupon-slot-conflict");
+                    return;
+                }
+                couponUses[line.CouponSlot] = (existing.Template, existing.Uses + 1);
+            }
+            else couponUses[line.CouponSlot] = (line.CouponTemplate, 1);
+        }
+        if ((body[3] == 1) != (couponUses.Count > 0))
+        {
+            await RejectAsync(20, firstCommodity, "coupon-flag", "coupon-flag");
+            return;
+        }
+        if (couponUses.Count > 0)
+        {
+            if (s.Selected == null || s.Account == null)
+            {
+                await RejectAsync(20, firstCommodity, "coupon-context", "coupon-context");
+                return;
+            }
+            var couponInventory = CharStore.GetInventory(s.Selected);
+            foreach (var pair in couponUses)
+            {
+                var source = couponInventory.FirstOrDefault(x => x.Slot == pair.Key && x.ItemId == pair.Value.Template && x.Count > 0);
+                if (source.Slot != pair.Key || source.ItemId != pair.Value.Template || source.Count < pair.Value.Uses)
+                {
+                    _log.Write($"DIAG buy-cerashop64-coupon-source id={s.Selected.Id} slot={pair.Key} template={pair.Value.Template} uses={pair.Value.Uses} have={source.Count} -> Rejected(20)");
+                    await RejectAsync(20, firstCommodity, "coupon-source", "coupon-source");
+                    return;
+                }
+            }
+        }
+
+        // 账号金库/战令只支持单行结算；它们走各自的原子事务和回包。
+        if (lineCount > 1)
+        {
+            foreach (var line in lines)
+            {
+                bool accountCargo = Array.IndexOf(CharStore.AccountCargoSales, line.Commodity) >= 0;
+                bool battlePass = line.Offer.Item == BattlePassCatalog.Value.Certificate || line.Offer.Item == BattlePassCatalog.Value.Package;
+                if (accountCargo || battlePass || ExpansionStageIndex(line.Commodity) >= 0 || CargoStageIndex(line.Commodity) >= 0)
+                {
+                    await RejectAsync(20, line.Commodity, "mixed-special", "mixed-special");
+                    return;
+                }
+            }
+        }
+        if (lineCount == 1 && lines[0].CouponTemplate != 0)
+        {
+            var single = lines[0];
+            bool special = Array.IndexOf(CharStore.AccountCargoSales, single.Commodity) >= 0
+                || single.Offer.Item == BattlePassCatalog.Value.Certificate || single.Offer.Item == BattlePassCatalog.Value.Package
+                || ExpansionStageIndex(single.Commodity) >= 0 || CargoStageIndex(single.Commodity) >= 0;
+            if (special)
+            {
+                await RejectAsync(20, single.Commodity, "coupon", "coupon-unsupported");
+                return;
+            }
+        }
+        if (lineCount == 1)
+        {
+            var only = lines[0];
+            if (Array.IndexOf(CharStore.AccountCargoSales, only.Commodity) >= 0)
+            {
+                await BuyAccountCargoAsync(stream, s, only.Commodity, 1, only.Offer);
+                return;
+            }
+            if (await HandleBattlePassPurchaseAsync(stream, s, body, only.Commodity, 1, only.Offer)) return;
+        }
+
+        int expansionIndex = lineCount == 1 ? ExpansionStageIndex(lines[0].Commodity) : -1;
+        int cargoIndex = lineCount == 1 ? CargoStageIndex(lines[0].Commodity) : -1;
+        bool isExpansion = expansionIndex >= 0 && s.Selected != null;
+        bool isCargo = cargoIndex >= 0 && s.Selected != null;
+        if (isExpansion && CharStore.GetExpansionStage(s.Selected) != expansionIndex)
+        {
+            _log.Write($"DIAG buy-cerashop64-expansion-stage id={s.Selected?.Id} commodity={lines[0].Commodity} stage={CharStore.GetExpansionStage(s.Selected)} want={expansionIndex} -> Rejected(20)");
+            await SendAsync(stream, s, 1, 64, Packets.CashShopRejected(20, lines[0].Commodity), "buy-cerashop64-rejected-expansion-stage");
+            await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(ceraBefore), "buy-cerashop64-noti53");
+            return;
+        }
+        if (isCargo && CharStore.GetCargoStage(s.Selected) != cargoIndex)
+        {
+            _log.Write($"DIAG buy-cerashop64-cargo-stage id={s.Selected?.Id} commodity={lines[0].Commodity} stage={CharStore.GetCargoStage(s.Selected)} want={cargoIndex} -> Rejected(20)");
+            await SendAsync(stream, s, 1, 64, Packets.CashShopRejected(20, lines[0].Commodity), "buy-cerashop64-rejected-cargo-stage");
+            await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(ceraBefore), "buy-cerashop64-noti53");
+            return;
+        }
+
+        long total = 0;
+        foreach (var line in lines) total = checked(total + line.Offer.Cera);
+        if (total > ceraBefore)
+        {
+            _log.Write($"DIAG buy-cerashop64-insufficient id={s.Selected?.Id} commodity={firstCommodity} item={lines[0].Offer.Item} count={lineCount} price={lines[0].Offer.Cera} total={total} cera={ceraBefore} -> Rejected(11)");
+            await SendAsync(stream, s, 1, 64, Packets.CashShopRejected(11, firstCommodity), "buy-cerashop64-rejected-insufficient");
+            await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(ceraBefore), "buy-cerashop64-noti53");
+            return;
+        }
+
+        int newCera = (int)(ceraBefore - total);
+        int expansionNewStage = -1;
+        int expansionExtra = 0;
+        int cargoNewStage = -1;
+        int cargoNewCapacity = 0;
+        bool premiumChanged = false;
+        var notices = new List<CashCartNotice>();
+        var couponUpdates = new List<(int Slot, long ItemId, long Remaining)>();
+        if (!CurrentPlayer(s) || s.Account!=s.Selected?.AccountId || s.Selected==null)
+        {
+            await RejectAsync(20,firstCommodity,"context","context");
+            return;
+        }
+        if (isExpansion || isCargo)
+        {
+            var updated=_store.SetCera(s.Account,s.Selected.Id,newCera,ceraBefore);
+            if(updated==null){await RejectAsync(20,firstCommodity,"wallet","wallet");return;}
+            UpdateCashCartSelectedRow(s,updated);
+            if (isExpansion)
+            {
+                var adv = _store.AdvanceExpansionStage(s.Account, s.Selected.Id, expansionIndex);
+                if (adv.Row != null)
+                {
+                    UpdateCashCartSelectedRow(s, adv.Row);
+                    expansionNewStage = adv.NewStage;
+                    expansionExtra = adv.NewStage * 8;
+                }
+            }
+            else if (isCargo)
+            {
+                var adv = _store.AdvanceCargoStage(s.Account, s.Selected.Id, cargoIndex);
+                if (adv.Row != null)
+                {
+                    UpdateCashCartSelectedRow(s, adv.Row);
+                    cargoNewStage = adv.NewStage;
+                    cargoNewCapacity = 8 + adv.NewStage * 16;
+                }
+            }
+        }
+        else
+        {
+            // Validate the entire basket before spending any currency or coupons.
+            var inv=CharStore.GetInventory(s.Selected);
+            var avatars=CharStore.GetAvatarInventory(s.Selected);
+            foreach(var (slot,use) in couponUses)
+            {
+                int idx=inv.FindIndex(x=>x.Slot==slot && x.ItemId==use.Template && x.Count>=use.Uses);
+                if(idx<0){await RejectAsync(20,firstCommodity,"coupon","coupon");return;}
+                long left=inv[idx].Count-use.Uses;
+                if(left==0)inv.RemoveAt(idx);
+                else inv[idx]=(slot,use.Template,left);
+                couponUpdates.Add((slot,left==0?uint.MaxValue:use.Template,left));
+            }
+            var premiums=new List<GiftCatalog.Reward>();
+            long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            foreach(var line in lines)
+            {
+                long item=line.Offer.Item, count=line.Offer.Count;
+                if(line.IsAvatar)
+                {
+                    int idx=avatars.FindIndex(x=>x.ItemId==item && x.Period==line.Period && x.Ability==line.Ability);
+                    int slot=idx>=0?avatars[idx].Slot:CharStore.FirstFreeSlot(avatars.Select(x=>x.Slot).ToHashSet(),0,ushort.MaxValue-1);
+                    if(slot<0 || (idx>=0 && avatars[idx].Count>=int.MaxValue)){await RejectAsync(20,line.Commodity,"full","avatar");return;}
+                    long purchased=idx>=0?avatars[idx].PurchasedAt:now;
+                    count=idx>=0?avatars[idx].Count+1:1;
+                    var part=(slot,item,line.Period,purchased,count,line.Ability);
+                    if(idx<0)avatars.Add(part);else avatars[idx]=part;
+                    notices.Add(new CashCartNotice{Slot=slot,ItemId=item,Count=count,IsNew=idx<0,IsAvatar=true,Period=line.Period,PurchasedAt=purchased,Ability=line.Ability});
+                }
+                else if(PremiumContracts.TryResolveContractItem(item,out _,out _))
+                    premiums.Add(new GiftCatalog.Reward(item,count,"premium"));
+                else
+                {
+                    int idx=inv.FindIndex(x=>x.ItemId==item);
+                    var range=CharStore.CategoryRange(item);
+                    var used=inv.Select(x=>x.Slot).ToHashSet();
+                    int slot=idx>=0?inv[idx].Slot:-1;
+                    if(slot<0 && (CashShopCatalog.IsPackageCommodity(line.Commodity)||range.Start==65))
+                        slot=CharStore.FirstFreeSlot(used,3,8);
+                    if(slot<0)slot=CharStore.FirstFreeSlot(used,range.Start,range.End);
+                    if(idx>=0)count+=inv[idx].Count;
+                    if(slot<0 || count<=0 || count>int.MaxValue){await RejectAsync(20,line.Commodity,"full","inventory");return;}
+                    if(idx>=0)inv[idx]=(slot,item,count);else inv.Add((slot,item,count));
+                    notices.Add(new CashCartNotice{Slot=slot,ItemId=item,Count=count,IsNew=idx<0});
+                }
+            }
+            var saved=_store.CommitCart(s.Selected,inv,avatars,(int)total,premiums);
+            if(saved==null){await RejectAsync(20,firstCommodity,"changed","cart");return;}
+            UpdateCashCartSelectedRow(s,saved);
+            newCera=_store.GetCera(saved);
+            premiumChanged=premiums.Count>0;
+        }
+
+        if (lineCount == 1)
+        {
+            var line = lines[0];
+            _log.Write($"DIAG buy-cerashop64 id={s.Selected?.Id} commodity={line.Commodity} item={line.Offer.Item} itemCount={line.Offer.Count} count=1 price={line.Offer.Cera} total={total} cera={ceraBefore}->{newCera} -> Purchased");
+            await SendAsync(stream, s, 1, 64, Packets.CashShopPurchased(line.Commodity, 0, 0), "buy-cerashop64-purchased");
+        }
+        else
+        {
+            _log.Write($"DIAG buy-cerashop64 id={s.Selected?.Id} commodities=[{string.Join(",", lines.Select(l => l.Commodity))}] count={lineCount} total={total} cera={ceraBefore}->{newCera} -> Purchased");
+            await SendBasketResultsAsync(stream, s, lines.Select(l => l.Commodity).ToArray(), "buy-cerashop64-purchased");
+        }
+
+        if (isExpansion)
+        {
+            _log.Write($"DIAG buy-cerashop64-expansion-granted commodity={lines[0].Commodity} stage={expansionIndex}->{expansionNewStage} extraSlots={expansionExtra}");
+            if (expansionNewStage >= 1)
+                await SendAsync(stream, s, 0, 66, Packets.InventoryExpanded66((ushort)expansionExtra), "buy-cerashop64-noti66-expanded");
+        }
+        else if (isCargo)
+        {
+            _log.Write($"DIAG buy-cerashop64-cargo-granted commodity={lines[0].Commodity} stage={cargoIndex}->{cargoNewStage} capacity={cargoNewCapacity}");
+            if (cargoNewStage >= 1)
+                await SendAsync(stream, s, 0, 66, Packets.CargoExpanded66((ushort)cargoNewCapacity), "buy-cerashop64-noti66-cargo-expanded");
+        }
+        foreach (var update in couponUpdates)
+            await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(update.Slot, update.ItemId, update.Remaining), "buy-cerashop64-coupon14");
+        foreach (var notice in notices)
+        {
+            if (notice.IsAvatar)
+            {
+                long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                if (!notice.IsNew)
+                    await SendAsync(stream, s, 0, 14, Packets.UpdateAvatar14(notice.Slot, notice.ItemId, notice.Period, notice.PurchasedAt, notice.Ability, nowUnix), "buy-cerashop64-noti14-avatar");
+                else
+                    await SendAsync(stream, s, 0, 916, Packets.NewAvatar916(notice.Slot, notice.ItemId, notice.Period, notice.PurchasedAt, notice.Ability, nowUnix), "buy-cerashop64-noti916-avatar");
+                _log.Write($"DIAG buy-cerashop64-avatar-granted item={notice.ItemId} period={notice.Period} ability={notice.Ability} slot={notice.Slot} slotCount={notice.Count} isNew={notice.IsNew}");
+            }
+            else
+            {
+                if (!notice.IsNew)
+                    await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(notice.Slot, notice.ItemId, notice.Count), "buy-cerashop64-noti14");
+                else
+                    await SendAsync(stream, s, 0, 916, Packets.NewItem916(notice.Slot, notice.ItemId, notice.Count), "buy-cerashop64-noti916");
+                _log.Write($"DIAG buy-cerashop64-item-granted item={notice.ItemId} slot={notice.Slot} slotCount={notice.Count} isNew={notice.IsNew}");
+            }
+        }
+        if (premiumChanged) await SendPremiumContractsAsync(stream, s);
+        await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(newCera), "buy-cerashop64-noti53");
+    }
+}

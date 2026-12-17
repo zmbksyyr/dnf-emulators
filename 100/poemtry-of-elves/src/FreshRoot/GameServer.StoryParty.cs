@@ -23,6 +23,32 @@ public sealed partial class GameServer
 {
     private int partyDropSequence = 1_000_000;
 
+    // DispatchAsync already serializes player commands. Replay only a validated
+    // ordinary route, leaving special runs and their entry costs to their handler.
+    private async Task<bool> RouteStoryEntryAsync(Stream stream,GameSession s,string remote,byte[] body)
+    {
+        if (_specialDispatch.Value==s || s.PartyId==0 || s.SpecialRunPartyId!=0 ||
+            s.Phase!="Town" || s.Selected==null || body.Length<5 || _parties.Members(s.PartyId).Count<2)
+            return false;
+        var dungeon=StorySelector.Resolve(s,body).Dungeon;
+        if (!StoryDungeonIds.Value.Contains(dungeon) || SpecialDungeons.Find(dungeon)!=null ||
+            TutorialCatalog.IsTutorial(dungeon) || dungeon is 100000151u or 100000003u) return false;
+        var party=SpecialMembers(s);
+        if (party.Length<2 || party[0]!=s || body[4]>4 ||
+            party.Any(p=>p.Phase!="Town" || p.SpecialRunPartyId!=0 || p.Area!=s.Area || p.Town!=s.Town ||
+                StorySelector.Resolve(p,body).Dungeon!=dungeon))
+        {
+            await SendAsync(stream,s,1,16,Packets.Fail(20),"party-story-invalid16");
+            return true;
+        }
+        foreach(var p in party)
+        {
+            await SpecialDispatchAsync(p,remote,16,(byte[])body.Clone());
+            if(p.Phase=="Town")break;
+        }
+        return true;
+    }
+
     private void EnterStoryParty(GameSession s)
     {
         s.StoryParty = null;

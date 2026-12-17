@@ -25,6 +25,7 @@ public sealed partial class GameServer
         bool application=from.PartyId==0&&to.PartyId!=0;
         if(application){var head=_parties.Members(to.PartyId).FirstOrDefault();if(!_online.TryGetValue((int)head.Item2,out var leader)||!CurrentPlayer(leader)||leader.PartyId!=to.PartyId||!SharesTown(from,leader))return;to=leader;}
         else if(to.PartyId!=0)return;
+        if(BlockedPair(from,to))return;
         var owner=application?to:from;
         if(owner.PartyId!=0&&(owner.SpecialRunPartyId==owner.PartyId||_parties.Members(owner.PartyId).FirstOrDefault().Item2!=(uint)owner.Selected.Id||_parties.Members(owner.PartyId).Count>=_parties.Capacity(owner.PartyId)))return;
         foreach(var id in _invitations.Where(x=>x.Value.Expires<=DateTime.UtcNow).Select(x=>x.Key).ToArray())_invitations.Remove(id);
@@ -44,6 +45,7 @@ public sealed partial class GameServer
         _invitations.Remove(to.Selected.Id);var from=invite.From;if(invite.Expires<=DateTime.UtcNow||!CurrentPlayer(from)||!SharesTown(from,to))return;
         // DIAG blade-song-party: 接受组队时再挡一次限制中的活动角色。
         if(BladeSongRestricted(from)||BladeSongRestricted(to)){_log.Write($"DIAG blade-song-party-rejected reply from={from.Selected.Id} to={to.Selected.Id}");return;}
+        if(BlockedPair(from,to))return;
         var leader=invite.Application?to:from;var applicant=invite.Application?from:to;
         if(applicant.PartyId!=0||leader.PartyId!=invite.PartyId||leader.Account==applicant.Account)return;
         uint choice=BitConverter.ToUInt32(body,3);
@@ -93,7 +95,7 @@ public sealed partial class GameServer
     }
     private byte[] NativePartyRemoval(GameSession s,uint partyId)
     {var channel=ChannelOp1For(s);var b=new List<byte>();Wire.PutU16(b,1);Wire.PutU16(b,9999);Wire.PutU16(b,(ushort)partyId);b.Add(channel[7]);b.Add(channel[9]);b.Add(0);b.Add(3);b.Add(0);return b.ToArray();}
-    private byte[] NativePartyInfo(GameSession s, bool refresh = false)
+    private byte[] NativePartyInfo(GameSession s, bool refresh = false, bool listing = false)
     {
         var channel=ChannelOp1For(s);var b=new List<byte>();Wire.PutU16(b,1);Wire.PutU16(b,s.PartyId==0?(ushort)9999:(ushort)s.PartyId);Wire.PutU16(b,(ushort)s.PartyId);b.Add(channel[7]);b.Add(channel[9]);b.Add(0);b.Add(s.PartyId==0?(byte)3:refresh?(byte)1:(byte)0);b.Add(0);
         if(s.PartyId==0)return b.ToArray();
@@ -125,6 +127,7 @@ public sealed partial class GameServer
         var now=DateTimeOffset.UtcNow;
         var statuses=new List<(ushort Used,ushort Max,int Daily,int Weekly)>();
         foreach(var m in members){
+            if(listing){statuses.Add((0,0,0,0));continue;}
             CharRow row=null;
             if(_online.TryGetValue((int)m.Item2,out var ms)&&ms.Selected!=null)row=ms.Selected;
             else row=_store.FindCharacter((int)m.Item2);
