@@ -419,7 +419,8 @@ public static partial class LocalDungeonCombatRules
             character=LocalQuestsRules.AdvanceDungeon(character,assets,
                 new(RoomKey(run,room)+":"+layer.MapId,checked((int)run.Definition!.Id),LocalQuestDungeonEventKind.RoomCleared,MapId:layer.MapId,Difficulty:run.Definition.Difficulty),quests);
         if(!room.ExtraCinematicLayers.IsDefaultOrEmpty)
-            foreach(var extraLayer in room.ExtraCinematicLayers)
+            foreach(var extraLayer in room.ExtraCinematicLayers.Where(extra=>
+                !LocalDungeonCinematicClear.EndingOwnedByBattleLayer(run.Definition!,room,extra.MapId)))
                 character=LocalQuestsRules.AdvanceDungeon(character,assets,
                     new(RoomKey(run,room)+":"+extraLayer.MapId,checked((int)run.Definition!.Id),LocalQuestDungeonEventKind.RoomCleared,MapId:extraLayer.MapId,Difficulty:run.Definition.Difficulty),quests);
         return character;
@@ -435,7 +436,7 @@ public static partial class LocalDungeonCombatRules
         ushort actor,LocalDungeonMonster monster,LocalDungeonDeathCommand report,string experienceHash,uint award,
         ushort cleanupBossActor=0,LocalScriptTerminalProof? scriptTerminal=null,bool unattributedDeath=false,LocalDungeonSummonKill? summoned=null,
         LocalStormLaneCleanupProof? stormCleanup=null)=>JsonSerializer.Serialize(
-            new LocalDungeonDeathReceiptInput(report.GmAuthorized?GmSource:Source,report.EvildomParty is not null?LocalEvildomWarCombatWitness.Version:stormCleanup is not null?LocalStormLaneRules.SourceVersion(stormCleanup):summoned is not null?LocalDungeonSummonRules.Version:unattributedDeath?UnattributedVersion:scriptTerminal is not null?LocalDungeonScriptTerminal.SourceVersion(scriptTerminal):ReportVersion(run,report,cleanupBossActor),account.Account,run.FactOwner,run.FactEpoch,account.Selected!.Id,
+            new LocalDungeonDeathReceiptInput(report.GmAuthorized?GmSource:Source,report.EvildomParty is not null?LocalEvildomWarCombatWitness.Version:stormCleanup is not null?LocalStormLaneRules.SourceVersion(stormCleanup):summoned is not null?LocalDungeonSummonRules.Version:scriptTerminal is not null?LocalDungeonScriptTerminal.SourceVersion(scriptTerminal):unattributedDeath?UnattributedVersion:ReportVersion(run,report,cleanupBossActor),account.Account,run.FactOwner,run.FactEpoch,account.Selected!.Id,
                 run.RunId,run.Definition!.Id,run.Definition.MazeIndex,room.X,room.Y,room.MapId,RoomMaps(room),actor,
                 monster.Code,monster.Level,monster.Type,monster.BlocksRoom,run.Definition.ResourceHash,
                 run.Definition.ExperienceMultiplier,run.RewardLevel,experienceHash,award,report.GmAuthorized?(byte)0:(byte)1,report.GmAuthorized?(ushort)0:(ushort)39,
