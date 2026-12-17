@@ -19,7 +19,8 @@ public sealed partial class CharStore
             byte grow = GetGrowType(expected);
             var floors = SkillBranches.Initial(grow, expected.Level, expected.Job).ToDictionary(x => x[0], x => x[1]);
             long discount = 0;
-            var skills = GetSkills(expected);
+            // Reimburse only recorded ranks. Derived awakening ranks never cost SP.
+            var skills = GetStoredSkills(expected);
             foreach (var pair in skills)
             {
                 var def = SkillBranches.Get(expected.Job, pair.Key, grow);
