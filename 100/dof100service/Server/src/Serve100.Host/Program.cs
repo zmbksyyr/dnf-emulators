@@ -128,7 +128,7 @@ public static class Program
             string? pvfSha256=null;
             if(gameplay.LocalAccountEnabled)
             {
-                options.ConfigureLocalGameChannels(includeRaids:options.NativeGameCodec);
+                options.ConfigureLocalGameChannels(includeRaids:options.NativeGameCodec,includeTowns:options.NativeGameCodec);
                 string? clientDirectory=string.IsNullOrWhiteSpace(gameplay.ClientDirectory)?null:Path.GetFullPath(gameplay.ClientDirectory,root);
                 var pvfIdentity=await PvfStartupIntegrity.CheckAsync(effective.PvfPath,clientDirectory,builder.Configuration["Resources:PvfSha256"]);
                 pvfSha256=pvfIdentity.Server.Sha256;
@@ -282,7 +282,7 @@ public static class Program
                     builder.Services.AddSingleton(sp=>new LocalGhentSpecialRewardCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalPvfItemTemplates>()));
                     builder.Services.AddSingleton<ILocalDungeonSpecialRewardCatalog>(sp=>sp.GetRequiredService<LocalGhentSpecialRewardCatalog>());
                 }
-                var channels=LocalChannelCatalog.Read(Path.GetFullPath(gameplay.ChannelScript,root),includeOculus:true,includeRaids:options.NativeGameCodec);
+                var channels=LocalChannelCatalog.Read(Path.GetFullPath(gameplay.ChannelScript,root),includeOculus:true,includeRaids:options.NativeGameCodec,includeTowns:options.NativeGameCodec);
                 if(options.HttpPort!=0)
                 {
                     // 外网多账号：令牌经原生 1/1 登录请求带上来，只有原生 codec 路由 1/1。
@@ -612,6 +612,8 @@ public static class Program
         executor=new LocalFateExecutor(assets,services.GetRequiredService<ILocalFateCatalog>(),executor);
         executor=new LocalFateBoxExecutor(assets,services.GetRequiredService<ILocalFateCatalog>(),executor,
             services.GetRequiredService<ILocalFateRewardBoxCatalog>());
+        executor=new LocalSupportExecutor(services.GetRequiredService<SqliteStateStore>(),assets,
+            services.GetRequiredService<LocalPvfItemTemplates>().SupportRewards,executor);
         executor=new LocalAdventureExecutor(services.GetRequiredService<SqliteStateStore>(),
             services.GetRequiredService<AdventureResources>().Rules,executor);
         executor=new LocalFateExchangeExecutor(assets,services.GetRequiredService<ILocalFateExchangeCatalog>(),executor);
@@ -814,7 +816,11 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 log.LogInformation("LocalAncientHeroLuckyBoxReady Sources={Sources} Open=1829 Finish=1830 Query=1831 Gauge=1987 ClientUI=NOT_OBSERVED",luckyBoxCount);
             }
             Phase("SpecialItemsAndCashAvatars");
-            int giftBoxes=commerce.PrepareGiftBoxes(quests!.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds).Concat(dungeons?.RubyResources?.TreasureIds??[]),items);
+            int giftBoxes=commerce.PrepareGiftBoxes(quests!.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds).Concat(dungeons?.RubyResources?.TreasureIds??[]).Concat(LocalSupportGiftCatalog.TemplateIds),items);
+            if(resources is PvfResourceProvider supportPvf)OptionalRun("SupportGift",()=>
+            {
+                items!.PrepareSupportGifts(supportPvf,commerce);
+            });
             // 契约道具登记结果只写结构化日志：开礼包时靠登记表把契约折算成账号特权，
             // 登记不全就会留在背包里；不在运行目录落盘额外文件（PR #152 评审意见）。
             try

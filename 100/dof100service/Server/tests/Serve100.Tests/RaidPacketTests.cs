@@ -1,3 +1,7 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using Serve100.Game;
+using Serve100.Host;
 using Serve100.Protocol;
 using Serve100.Protocol.Native;
 
@@ -10,6 +14,32 @@ internal static class RaidPacketTests
         yield return("Raid creation and control requests preserve the 100CN tail and reject truncated fields",Requests);
         yield return("Raid leader roster and inspection share the complete 100CN member shape",Roster);
         yield return("Raid query counters, rejection, departure and state reset have independent byte vectors",Responses);
+        yield return("Native raid entrance flags respect level and active quests without changing completion records",EntranceFlags);
+    }
+
+    private static Task EntranceFlags()
+    {
+        var character=new LocalCharacter(735,0,"RAID",0,100,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"");
+        var quests=LocalQuestState.Empty with {Cleared=LocalQuestState.Empty.Cleared.Add(1,7)};
+        LocalCharacter With(LocalQuestState state)=>character with {Gameplay=character.Gameplay with {Quests=state}};
+        var actor=With(quests);
+        Check.Bytes([2,0,0,0,0,7],LocalQuestsModule.NativeCleared(actor with {Level=99}));
+        var expected=new byte[4+12423];
+        BinaryPrimitives.WriteUInt32LittleEndian(expected,12423);
+        expected[5]=7;expected[4+12312]=1;expected[4+12422]=1;
+        Check.Bytes(expected,LocalQuestsModule.NativeCleared(actor));
+        Check.Equal(1,actor.Gameplay.Quests.Cleared.Count);
+        Check.True(actor.Gameplay.Quests.Active.IsEmpty);
+        var active=new LocalActiveQuest("active",[],ImmutableHashSet<string>.Empty);
+        expected[4+12312]=0;
+        Check.Bytes(expected,LocalQuestsModule.NativeCleared(With(quests with {Active=quests.Active.Add(12312,active)})));
+        var pending=quests with {Active=quests.Active.Add(12422,active),Cleared=quests.Cleared.Add(12312,3)};
+        var shortList=expected[..(4+12313)];
+        BinaryPrimitives.WriteUInt32LittleEndian(shortList,12313);shortList[4+12312]=3;
+        Check.Bytes(shortList,LocalQuestsModule.NativeCleared(With(pending)));
+        expected[4+12312]=3;expected[4+12422]=2;
+        Check.Bytes(expected,LocalQuestsModule.NativeCleared(With(quests with {Cleared=pending.Cleared.Add(12422,2)})));
+        return Task.CompletedTask;
     }
 
     private static Task Requests()

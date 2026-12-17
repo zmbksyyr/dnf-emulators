@@ -11,7 +11,9 @@ public sealed record LocalChannelCatalogEntry(ushort Id,byte Type);
 /// <summary>Readonly local channel identities from the matching external script; no session state.</summary>
 public sealed class LocalChannelCatalog
 {
-    public const ushort TownId=19,FreeDuelId=251,RankedDuelId=252,OculusId=63,PreyId=67,SirocoId=78;
+    public const ushort TownId=19,FreeDuelId=251,RankedDuelId=252,OculusId=63;
+    public const ushort SirocoId=67,SirocoGuideId=68,OzmaGroupId=76,OzmaId=78;
+    public const ushort CapitalId=8,CentralParkId=24,HarlemId=150;
     private static readonly LocalChannelCatalogEntry[] Required=
         [new(TownId,22),new(FreeDuelId,13),new(RankedDuelId,8)];
     private readonly byte[] _channelScript;
@@ -20,30 +22,30 @@ public sealed class LocalChannelCatalog
     public IReadOnlyList<LocalChannelCatalogEntry> Entries { get; }
     public byte[] ChannelScript=>_channelScript.ToArray();
 
-    public static LocalChannelCatalog Read(string path,bool includeOculus=false,bool includeRaids=false)
+    public static LocalChannelCatalog Read(string path,bool includeOculus=false,bool includeRaids=false,bool includeTowns=false)
     {
         var file=new FileInfo(path);
         if(!file.Exists)throw new FileNotFoundException("External matching channel script is required",path);
         if(file.Length is <=0 or >65536)throw new InvalidDataException("Channel script exceeds bounded input size");
-        return Parse(File.ReadAllText(path,new UTF8Encoding(false,true)),includeOculus,includeRaids);
+        return Parse(File.ReadAllText(path,new UTF8Encoding(false,true)),includeOculus,includeRaids,includeTowns);
     }
 
-    public static LocalChannelCatalog Parse(string text,bool includeOculus=false,bool includeRaids=false)
+    public static LocalChannelCatalog Parse(string text,bool includeOculus=false,bool includeRaids=false,bool includeTowns=false)
     {
         if(Encoding.UTF8.GetByteCount(text) is <=0 or >65536)
             throw new InvalidDataException("Channel script exceeds bounded input size");
         var sections=Regex.Matches(text,@"(?im)^\s*\[server\]");
         if(sections.Count!=1)throw new InvalidDataException("Channel script must have one local server section");
-        int start=sections[0].Index,bodyStart=sections[0].Index+sections[0].Length;
+        int bodyStart=sections[0].Index+sections[0].Length;
         int end=text.IndexOf("[/server]",bodyStart,StringComparison.OrdinalIgnoreCase);
         if(end<0)throw new InvalidDataException("Channel script has an unterminated server section");
         string body=text[bodyStart..end];
-        var rows=new Dictionary<ushort,(byte Type,string Text)>();
+        var rows=new Dictionary<ushort,(byte Type,string Tail)>();
         string identities=includeOculus?@"(?m)^[\t ]*(19|501|251|252|63)(?=\s|$)[^\r\n]*":@"(?m)^[\t ]*(19|501|251|252)(?=\s|$)[^\r\n]*";
         foreach(Match candidate in Regex.Matches(body,identities))
         {
             ushort id=ushort.Parse(candidate.Groups[1].Value,CultureInfo.InvariantCulture);
-            var row=Regex.Match(candidate.Value.Trim(),@"^\d+\s+`[^`\r\n]*`\s+(\d+)\s+`[^`\r\n]*`[^\r\n]*$");
+            var row=Regex.Match(candidate.Value.Trim(),@"^\d+\s+`[^`\r\n]*`\s+(\d+)\s+`[^`\r\n]*`(?<tail>[^\r\n]*)$");
             if(!row.Success)throw new InvalidDataException("Malformed local channel row "+id);
             if(!byte.TryParse(row.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out byte type))
                 throw new InvalidDataException("Invalid channel type");
@@ -51,7 +53,7 @@ public sealed class LocalChannelCatalog
             // is accepted for idempotent parsing; duplicate501/251 free rows are rejected.
             if(id==FreeDuelId && type!=13)continue;
             if(id==501)id=FreeDuelId;
-            if(!rows.TryAdd(id,(type,row.Value.Trim())))
+            if(!rows.TryAdd(id,(type,row.Groups["tail"].Value)))
                 throw new InvalidDataException("Invalid or duplicate local channel identity "+id);
         }
         foreach(var required in Required)
@@ -61,52 +63,66 @@ public sealed class LocalChannelCatalog
             bool typeMatches=required.Id==TownId?row.Type is 1 or 22:row.Type==required.Type;
             if(!typeMatches)throw new InvalidDataException("Unexpected type for local channel "+required.Id);
         }
-        var entries=includeOculus?Required.Append(new LocalChannelCatalogEntry(OculusId,63)).ToArray():Required;
-        var published=Required.Select(channel=>PublishRow(rows[channel.Id].Text,channel)).ToList();
+        // Client channel script (op10) carries GBK names, including the dungeon
+        // labels. The directory (op18) still uses ASCII #ch.<id> as a lookup key.
+        var entries=new List<LocalChannelCatalogEntry>();
+        var published=new List<string>();
+        var categories=new Dictionary<string,string>(StringComparer.Ordinal);
+        foreach(var channel in Required)
+        {
+            string tail=rows[channel.Id].Tail;
+            switch(channel.Id)
+            {
+                case TownId: Add(channel,"贝尔玛尔公国南部","south_bel_myre",tail);break;
+                case FreeDuelId: Add(channel,"自由练习场","none",tail);break;
+                case RankedDuelId: Add(channel,"无双决斗场","none",WithLimits(tail,LocalDuelEntryRules.MinimumLevel,LocalProgressionRules.MaximumLevel));break;
+            }
+        }
+        const string townLimits=" 0 0 0 0 0 0 100 0 0 0 0 ``";
+        if(includeTowns)
+        {
+            Add(new(CapitalId,22),"皇都","ispin_island",townLimits);
+            Add(new(CentralParkId,22),"中央公园","central_park",townLimits);
+            Add(new(HarlemId,22),"哈林","new_harlem",townLimits);
+        }
         if(includeOculus)
         {
             if(rows.TryGetValue(OculusId,out var existing)&&existing.Type!=63)
                 throw new InvalidDataException("Unexpected type for local Oculus channel 63");
-            // ID63 and its endpoint are local server policy. This row derives
-            // from the verified town row; unknown trailing columns stay intact.
-            // An existing source63 can supply its own raw columns only with the
-            // independently verified native type63 identity.
-            published.Add(PublishOculusRow(existing.Text??rows[TownId].Text));
+            string tail=existing.Tail??rows[TownId].Tail;
+            Add(new(OculusId,63),"洞察之眼","oculus",WithLimits(tail,LocalOculusLobbyRules.MinimumLevel,LocalProgressionRules.MaximumLevel));
         }
         if(includeRaids)
         {
-            entries=[..entries,new(PreyId,67),new(SirocoId,78)];
-            published.Add("67 `#ch.67` 67 `[prey_raid]` 0 0 0 0 0 95 100 0 0 0 0 ``");
-            published.Add("78 `#ch.78` 78 `[siroco_raid]` 0 0 0 0 0 100 100 0 0 0 0 ``");
+            const string raidLimits=" 0 0 0 0 0 100 100 0 0 0 0 ``";
+            Add(new(SirocoId,67),"希洛克攻坚战","siroco_raid",raidLimits);
+            Add(new(SirocoGuideId,68),"希洛克攻坚战(单人)","siroco_guide",raidLimits);
+            Add(new(OzmaGroupId,76),"奥兹玛攻坚战","ozma_raid",raidLimits);
+            Add(new(OzmaId,78),"奥兹玛攻坚战(单人)","ozma_raid_single",raidLimits);
         }
-        return new(Encoding.UTF8.GetBytes(text[..start]+"[server]\n0\n"+string.Join("\n",published)+"\n[/server]\n"),entries);
+        var script=new StringBuilder();
+        foreach(var (category,label) in categories)
+            script.Append($"[dungeon]\n  `[{category}]` `{label}`\n[/dungeon]\n");
+        script.Append("[server]\n0\n").AppendJoin('\n',published).Append("\n[/server]\n");
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var gbk=Encoding.GetEncoding(936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);
+        return new(gbk.GetBytes(script.ToString()),entries.ToArray());
+
+        void Add(LocalChannelCatalogEntry entry,string name,string category,string tail)
+        {
+            entries.Add(entry);
+            categories.TryAdd(category,name);
+            published.Add(FormattableString.Invariant($"{entry.Id} `{name}` {entry.Type} `[{category}]`{tail}"));
+        }
     }
 
-    private static string PublishOculusRow(string source)
+    private static string WithLimits(string tail,int minimum,int maximum)
     {
-        var row=Regex.Match(source,@"^\d+\s+`[^`]*`\s+\d+\s+`[^`]*`(?<tail>[^\r\n]*)$");
-        if(!row.Success)throw new InvalidDataException("Oculus source row is malformed");
-        var limits=Regex.Match(row.Groups["tail"].Value,@"^(?<prefix>(?:\s+-?\d+){5}\s+)-?\d+(?<separator>\s+)-?\d+(?=\s|$)(?<tail>.*)$");
-        if(!limits.Success)throw new InvalidDataException("Oculus source level limits are missing or malformed");
-        return "63 `#ch.63` 63 `[the_oculus]`"+limits.Groups["prefix"].Value
-            +LocalOculusLobbyRules.MinimumLevel.ToString(CultureInfo.InvariantCulture)+limits.Groups["separator"].Value
-            +LocalOculusLobbyRules.MinimumLevel.ToString(CultureInfo.InvariantCulture)+limits.Groups["tail"].Value;
-    }
-
-    private static string PublishRow(string row,LocalChannelCatalogEntry channel)
-    {
-        if(channel.Id==FreeDuelId)
-            row=Regex.Replace(row,@"^\d+\s+`[^`]*`",_=>"251 `#ch.251`");
-        row=Regex.Replace(row,@"^(\d+\s+`[^`]*`\s+)\d+",
-            match=>match.Groups[1].Value+channel.Type.ToString(CultureInfo.InvariantCulture));
-        if(channel.Id!=RankedDuelId)return row;
-        // Native auto-select checks the sixth/seventh integers after the category
-        // against the character level. The matching source still advertises 50..90.
-        // Publish this server's supported range without modifying the resource.
-        var limits=Regex.Match(row,@"^(\d+\s+`[^`]*`\s+\d+\s+`[^`]*`(?:\s+-?\d+){5}\s+)-?\d+(\s+)-?\d+(?=\s|$)(.*)$");
-        if(!limits.Success)throw new InvalidDataException("Ranked channel level limits are missing or malformed");
-        return limits.Groups[1].Value+LocalDuelEntryRules.MinimumLevel.ToString(CultureInfo.InvariantCulture)
-            +limits.Groups[2].Value+LocalProgressionRules.MaximumLevel.ToString(CultureInfo.InvariantCulture)+limits.Groups[3].Value;
+        // Native auto-selection uses numeric fields six and seven after the category.
+        var limits=Regex.Match(tail,@"^((?:\s+-?\d+){5}\s+)-?\d+(\s+)-?\d+(?=\s|$)(.*)$");
+        if(!limits.Success)throw new InvalidDataException("Channel level limits are missing or malformed");
+        return limits.Groups[1].Value+minimum.ToString(CultureInfo.InvariantCulture)
+            +limits.Groups[2].Value+maximum.ToString(CultureInfo.InvariantCulture)+limits.Groups[3].Value;
     }
 
     public byte[] Directory(Func<ushort,int> actualPort)

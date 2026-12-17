@@ -118,7 +118,8 @@ public static class NativeClientViewFlags
             (int action,int index) request;
             try{request=LocalSupportGuidePackets.Read(packet.Body);}
             catch(ProtocolException){return await Reject("Malformed support request");}
-            // Claim operations must never report success without a committed reward.
+            if(request is (1,0))return await LocalSupportGiftModule.Claim(packet,context,token);
+            // Other claim operations must never report success without a committed reward.
             if(request.action!=8 || (uint)request.index>=LocalSupportGuidePackets.FlagCount)
                 return await Reject("Unsupported support action or guide index");
             if(account is not {Selected:not null,Phase:LocalEntryPhase.TownReady} || !LocalEntryRules.Owns(account,session.Id))

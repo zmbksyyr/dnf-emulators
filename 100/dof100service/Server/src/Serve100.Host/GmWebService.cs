@@ -167,6 +167,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         web.MapPost("/api/characters/{id:long}/delete-mail",(long id,HttpContext context,CancellationToken token)=>DeleteMail(id,context,token));
         web.MapGet("/api/characters/{id:long}/quests",(long id)=>BuildQuests(id) is { } value?JsonResult(value):NotFound());
         web.MapPost("/api/characters/{id:long}/quests",(long id,HttpContext context,CancellationToken token)=>EditQuests(id,context,token));
+        web.MapPost("/api/characters/{id:long}/complete-quests",(long id,HttpContext context,CancellationToken token)=>CompleteMainQuests(id,context,token));
         web.MapPost("/api/characters/{id:long}/equipment-mail",(long id,HttpContext context,CancellationToken token)=>GrantMail(id,context,token));
         web.MapPost("/api/characters/{id:long}/stackable-mail",(long id,HttpContext context,CancellationToken token)=>GrantMail(id,context,token));
         web.MapPost("/api/characters/{id:long}/gold",(long id,HttpContext context,CancellationToken token)=>AdjustWallet(id,"gold",context,token));
@@ -586,6 +587,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         }
         catch(JsonException) { }
         string jobName=row.Job>=0&&row.Job<JobNames.Length?JobNames[row.Job]:$"职业 {row.Job}";
+        var (questIds,mainQuestIssue)=MainQuestPreview(row);
         int used=Math.Max(0,limit-fatigue);
         string revision=row.Revision.ToString(CultureInfo.InvariantCulture);
         var result=new
@@ -596,7 +598,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             fatigue,fatigueLimit=limit,fatigueUsed=used,sp,remainingSp=sp,maximumRemainingSp=65535,minimumRemainingSp=0,
             activeSkillPage,tp,remainingTp=tp,maximumRemainingTp=65535,minimumRemainingTp=0,
             totalTp=tp,bonusTp=tp,maximumBonusTp=65535,minimumBonusTp=0,
-            customizationUnlocked=true,revision
+            customizationUnlocked=true,revision,questCount=questIds.Length,questIds,mainQuestIssue
         };
         return NativeEditing?NativeProgress(row,result):result;
     }
@@ -750,7 +752,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
 
     private object Capabilities()=>new
     {
-        items=CapabilitiesFor(NativeEditing,CanChangeAdvancement),
+        items=CapabilitiesFor(NativeEditing,CanChangeAdvancement,CanCompleteMainQuests),
         maximumLevel=100,maximumGold=2147483647,maximumCera=2147483647,maximumMailItems=1000
     };
 

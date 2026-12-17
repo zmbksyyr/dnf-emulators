@@ -30,6 +30,12 @@
 - 支持范围以当前服务的 `/api/capabilities` 和接口返回为准。特殊物品、交易等部分操作需用 **GM 完整版**。`Server/GmCatalog` 是本机静态参考数据，由构建脚本从 `Work/GmCatalog` 复制。掉落预览仅覆盖已采集的场景，不能据此确认游戏结算结果。
 - 运行 `node Tool/Test-GmComplete.cjs`、`node Tool/Test-GmEquipmentMail.cjs`、`node Tool/Test-GmProgression.cjs`、`node Tool/Test-GmMarket.cjs` 可用模拟响应检查页面和请求。部分测试需要 Playwright 及 Chromium，可通过环境变量 `GM_TEST_BROWSER_CHANNEL=msedge` 选择 Edge。
 
+### 一键完成主线任务
+
+1. 让目标账号返回选角界面或退出游戏。在 **GM 工具** 中选中角色，打开 **角色操作 → 一键完成主线任务**。
+2. 角色须完成新手引导并达到 Lv.2。网页列出当前等级及以下、满足职业、前置和分支条件的主线任务及关联子任务。可展开 **任务编号** 核对清单。
+3. 确认后一次保存完成标记，移除对应的进行中任务。已选分支保留，未回答的选择题按首项处理。此操作不发放经验、金币或物品，也不执行转职、觉醒或技能奖励。遇到角色状态变化时，刷新后重新预览。
+
 ### 在线邮件和背包
 
 选择 **GM 工具** 和收件角色。网页使用本机 GM 授权，普通玩家账号也可作为目标，无需给玩家开通聊天 GM 指令。

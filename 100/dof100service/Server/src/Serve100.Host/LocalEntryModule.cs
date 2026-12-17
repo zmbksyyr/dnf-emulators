@@ -69,12 +69,19 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
         var (kind,type)=context.ChannelId switch
         {
             19=>(LocalChannelKind.Town,(byte)1),
+            LocalChannelCatalog.CapitalId or LocalChannelCatalog.CentralParkId or LocalChannelCatalog.HarlemId
+                when _channels?.Entries.Any(row=>row.Id==context.ChannelId&&row.Type==22)==true
+                =>(LocalChannelKind.Town,(byte)22),
+            LocalChannelCatalog.SirocoGuideId when _channels?.Entries.Any(row=>row.Id==context.ChannelId&&row.Type==68)==true
+                =>(LocalChannelKind.Siroco,(byte)68),
+            LocalChannelCatalog.OzmaGroupId when _channels?.Entries.Any(row=>row.Id==context.ChannelId&&row.Type==76)==true
+                =>(LocalChannelKind.Ozma,(byte)76),
             LocalChannelCatalog.FreeDuelId when _channels!=null=>(LocalChannelKind.FreeDuel,(byte)13),
             252 when _channels!=null=>(LocalChannelKind.RankedDuel,(byte)8),
-            LocalChannelCatalog.PreyId when _channels?.Entries.Any(row=>row.Id==LocalChannelCatalog.PreyId&&row.Type==67)==true
-                =>(LocalChannelKind.Prey,(byte)67),
-            LocalChannelCatalog.SirocoId when _channels?.Entries.Any(row=>row.Id==LocalChannelCatalog.SirocoId&&row.Type==78)==true
-                =>(LocalChannelKind.Siroco,(byte)78),
+            LocalChannelCatalog.SirocoId when _channels?.Entries.Any(row=>row.Id==LocalChannelCatalog.SirocoId&&row.Type==67)==true
+                =>(LocalChannelKind.Siroco,(byte)67),
+            LocalChannelCatalog.OzmaId when _channels?.Entries.Any(row=>row.Id==LocalChannelCatalog.OzmaId&&row.Type==78)==true
+                =>(LocalChannelKind.Ozma,(byte)78),
             63 when _channels?.Entries.Any(row=>row.Id==LocalChannelCatalog.OculusId&&row.Type==63)==true
                 =>(LocalChannelKind.Oculus,(byte)63),
             _=>throw new InvalidOperationException("Unsupported game channel")
@@ -477,7 +484,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     var selectedChannel=context.Session.Snapshot.Get<LocalChannelState>();
                     uint initialTown=selectedChannel?.Kind switch
                     {LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel=>10U,LocalChannelKind.Oculus=>81U,
-                        LocalChannelKind.Prey=>83U,LocalChannelKind.Siroco=>98U,_=>0U};
+                        LocalChannelKind.Siroco=>83U,LocalChannelKind.Ozma=>98U,_=>0U};
                     await Reply(4,LocalEntryPackets.Select(selected,initialTown,
                         initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,DateTimeOffset.UtcNow),
                         initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.SkillMaster,DateTimeOffset.UtcNow),
@@ -656,7 +663,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             int length=p.Opcode switch {11=>32,9=>0,17=>24,_=>-1};
             if(p.Body.Length!=length)throw new ProtocolException("Channel request boundary mismatch");
             string key=DateTime.UtcNow.ToString("yyyyMMdd",CultureInfo.InvariantCulture)+"000006";
-            var result=await context.Session.SubmitAsync(new ChannelHandshakeCommand(checked((byte)p.Opcode),key),token);
+            var result=await context.Session.SubmitAsync(new ChannelHandshakeCommand(checked((byte)p.Opcode),key,context.NativeChannelInformation&&module._channels!=null),token);
             var outcome=(ChannelHandshakeOutcome)result.Outcome!;
             if(!outcome.Accepted)throw new ProtocolException("Channel opcode/stage mismatch");
             byte opcode;byte[] body;
@@ -669,6 +676,10 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 byte[] directory=module._channels?.Directory(id=>module._channelPort(id))
                     ??ChannelDirectoryPackets.Directory([new(19,checked((uint)module._gamePort()))]);
                 body=ChannelProtection.Protect(directory,outcome.State.Key);
+                // Some clients go straight from 11 to 17. Send names before the first directory on this connection.
+                if(outcome.PrependScript)
+                    await context.SendAsync(PacketCodec.EncodeChannel(PacketDirection.ServerToClient,10,
+                        ChannelProtection.Protect(module._channelScript,outcome.State.Key)),token);
             }
             await context.SendAsync(PacketCodec.EncodeChannel(PacketDirection.ServerToClient,opcode,body),token);
             return new("ChannelHandshake","Confirmed AES→zlib outgoing order; directory uses actual bound Next game port");

@@ -92,9 +92,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     // 攻坚频道只投影已确认的商店查询。角色存档保留的是离开普通城镇时的位置。
                     if(queryTown&&lobby.Ready&&queryRun is null or {Phase:LocalDungeonPhase.Idle})
                     {
-                        if(lobby is {Kind:LocalChannelKind.Prey,Position:{Town:83,Area:1 or 2}}&&query.Npc==uint.MaxValue)
+                        if(lobby is {Kind:LocalChannelKind.Siroco,Position:{Town:83,Area:1 or 2}}&&query.Npc==uint.MaxValue)
                             return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Rejected,current,[]){Error=7});
-                        if(lobby is {Kind:LocalChannelKind.Siroco,Position:{Town:98,Area:2}}&&query.Npc==0x05F5E400
+                        if(lobby is {Kind:LocalChannelKind.Ozma,Position:{Town:98,Area:2}}&&query.Npc==0x05F5E400
                             &&context.Snapshot.Get<LocalRaidState>() is {Key:>0,Options:{Raid:7}})
                             return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Projected,current,[]));
                     }
@@ -580,26 +580,30 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             pending[reward.TemplateId]=pending.TryGetValue(reward.TemplateId,out int seen)?checked(seen+count):count;
         }
         if(pending.Count==0)return (next,null);
-        var fresh=before.Items.Select(r=>r.InstanceId).ToHashSet();
+        // Newly planned rows all have Guid.Empty until SQLite materializes them. Identify only
+        // the actual contract slots, and activate just the quantity added to an existing stack.
+        var prior=before.Items.ToDictionary(r=>r.InstanceId,r=>r.Count);
         var order=next.Items.Where(r=>r.Location==0&&pending.ContainsKey(r.Template.TemplateId))
-            .OrderBy(r=>fresh.Contains(r.InstanceId)?1:0).ThenBy(r=>r.Slot).ToArray();
+            .OrderBy(r=>r.Slot).ToArray();
         var premium=next.Premium;int granted=0;
-        var removed=new HashSet<Guid>();var kept=new Dictionary<Guid,uint>();
+        var remaining=new Dictionary<(byte Location,ushort Slot),uint>();
         foreach(var row in order)
         {
             if(!pending.TryGetValue(row.Template.TemplateId,out int need)||need<=0)continue;
             if(!LocalContractRegistry.TryGet(row.Template.TemplateId,out var grant))continue;
-            int take=(int)Math.Min(need,(long)row.Count);
+            var oldCount=prior.GetValueOrDefault(row.InstanceId);
+            if(row.Count<=oldCount)continue;
+            int take=(int)Math.Min(need,(long)row.Count-oldCount);
             long seconds=checked((long)grant.Days*86400L*take);
             if(seconds<=0||seconds>int.MaxValue)throw new InvalidDataException("Contract grant quantity exceeds the supported range");
             premium=LocalPremiumRules.Grant(premium,grant.PremiumType,(int)seconds,now);
             granted+=take;
             if(need==take)pending.Remove(row.Template.TemplateId);else pending[row.Template.TemplateId]=need-take;
-            if(row.Count==(uint)take)removed.Add(row.InstanceId);else kept[row.InstanceId]=row.Count-(uint)take;
+            remaining.Add((row.Location,row.Slot),row.Count-(uint)take);
         }
-        if(granted==0)return (next,null);
-        var items=next.Items.Where(r=>!removed.Contains(r.InstanceId))
-            .Select(r=>kept.TryGetValue(r.InstanceId,out uint left)?r with {Count=left}:r).ToImmutableArray();
+        if(pending.Count!=0)throw new InvalidDataException("Missing inventory for the contract grant");
+        var items=next.Items.Select(r=>remaining.TryGetValue((r.Location,r.Slot),out uint left)?r with {Count=left}:r)
+            .Where(r=>r.Count!=0).ToImmutableArray();
         return (next with {Items=items,Premium=premium},new LocalContractGrantProof(premium,granted));
     }
 

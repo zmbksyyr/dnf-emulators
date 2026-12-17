@@ -50,13 +50,13 @@ public sealed class LocalGmWebTarget
 internal static class LocalGmWebValues
 {
     public static async ValueTask<CommandEffect> ExecuteAsync(ILocalAssetsStore store,LocalGmPolicy policy,
-        ILocalProgressionCatalog? progression,ILocalSkillCatalog? skills,LocalGmWebValueCommand command,
+        ILocalProgressionCatalog? progression,ILocalSkillCatalog? skills,ILocalQuestCatalog quests,LocalGmWebValueCommand command,
         CommandContext context,CancellationToken token)
     {
         var live=context.Snapshot.Get<LocalAccountSnapshot>();
         CommandEffect Refuse(LocalGmStatus status,string reason)=>Wrap(new(status,
             live??LocalAccountSnapshot.Empty(context.SessionId),null,Reason:reason),[]);
-        if(!policy.CanUse(command.Intent is LocalGmItemCommand?LocalAccountSnapshot.LocalAccount:LocalAccountContext.Current))
+        if(!policy.CanUse(command.Intent is LocalGmItemCommand or LocalGmMainQuestCommand?LocalAccountSnapshot.LocalAccount:LocalAccountContext.Current))
             return Refuse(LocalGmStatus.Forbidden,"本机账号未授权。");
         ushort id=command.Intent switch
         {
@@ -64,13 +64,14 @@ internal static class LocalGmWebValues
             LocalGmLevelGrantCommand level when level.Account==LocalAccountContext.Current=>level.Character,
             LocalGmItemCommand edit when edit.Account==LocalAccountContext.Current=>edit.Character,
             LocalGmCargoCommand operation when operation.Account==LocalAccountContext.Current=>operation.Character,
+            LocalGmMainQuestCommand main when main.Account==LocalAccountContext.Current=>main.Character,
             _=>0
         };
         if(id==0||context.SessionId==Guid.Empty||!context.Snapshot.Active||store is not ILocalGmWebValueStore storage)
             return Refuse(LocalGmStatus.Rejected,"该操作不支持离线调整。");
         if(live!=null)
         {
-            if(command.Intent is (LocalGmCargoCommand or LocalGmItemCommand)&&live.Selected!=null)
+            if(command.Intent is (LocalGmCargoCommand or LocalGmItemCommand or LocalGmMainQuestCommand)&&live.Selected!=null)
                 return Refuse(LocalGmStatus.Rejected,"gm_account_online");
             if(!LocalEntryRules.Owns(live,context.SessionId)||live.Selected?.Id==id)
                 return Refuse(LocalGmStatus.LeaseLost,"角色状态已变化，请刷新后重试。");
@@ -91,6 +92,7 @@ internal static class LocalGmWebValues
             {
                 LocalGmItemCommand edit=>await LocalGmItemRules.ExecuteAsync(storage,target,account,assets,edit,token),
                 LocalGmCargoCommand cargo=>await LocalGmCargoRules.ExecuteAsync(storage,target,account,assets,cargo,token),
+                LocalGmMainQuestCommand main=>await LocalGmMainQuests.ExecuteAsync(storage,target,account,assets,quests,main,token),
                 LocalGmWalletGrantCommand grant=>await LocalGmWalletExecution.ExecuteAsync(scoped,policy,grant,planContext,token),
                 _=>await LocalGmProgressionExecution.ExecuteAsync(scoped,policy,progression,skills,command.Intent,planContext,token)
             };

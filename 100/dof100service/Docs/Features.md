@@ -5,7 +5,7 @@
 | 功能ID | 用例 | 代码入口 | 公共自动验证范围 | 当前候选客户端UI |
 | --- | --- | --- | --- | --- |
 | ADVENTURE | 账号概览、职业候选、登录代币、宝石兑换和佣兵招募 | LocalAdventureModule、LocalMercenaryCatalog，见[协议](Protocols/AdventureRaid.md) | 进城与查询一致、实际 PVF、扣费回滚、重连与重放 | NOT_OBSERVED，未接派遣或实物宝石库存 |
-| RAID-LOBBY | 普雷和希洛克准备区建团、队伍查询、退团 | LocalRaidModule、LocalRaid，见[协议](Protocols/AdventureRaid.md) | 双频道 TCP、等级、商店查询、重复请求、拒绝开战及返回点保护 | NOT_OBSERVED，未接多人入团、战斗或结算 |
+| RAID-LOBBY | 希洛克和奥兹玛准备区建团、队伍查询、退团 | LocalRaidModule、LocalRaid，见[协议](Protocols/AdventureRaid.md) | 四频道 TCP、等级、入口任务标记、商店查询、重复请求、拒绝开战及返回点保护 | NOT_OBSERVED，未接多人入团、战斗或结算 |
 | EMBLEM-COMPOUND | 同品质徽章合成256，包含PVF配置的徽章和碎片奖励 | LocalEmblemCompound；[范围](Modules/SpecialAssets.md#徽章合成256) | 独立字节、SQLite回滚/冷重连、真实TCP/重放、未知COMMIT；full实际PVF | NOT_OBSERVED；混合品质未接入 |
 | ENTRY-ACCOUNT | 本地账号与频道流程 | ChannelEntry/LocalEntry/LocalEntryModule | 合成资源、真实TCP与SQLite；按交付收据记录实际执行 | NOT_OBSERVED |
 | ENTRY-CHARACTER | 名称、16个基础职业及资源支持的转职分支创建、列表、选择和退出 | LocalEntry/LocalEntryPackets | 条件拒绝、提交、回滚、断线和恢复；full逐职业/分支实际PVF建角、重新登录与进城 | NOT_OBSERVED |

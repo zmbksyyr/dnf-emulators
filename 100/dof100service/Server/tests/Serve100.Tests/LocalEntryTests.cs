@@ -33,6 +33,7 @@ internal static partial class LocalEntryTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Local entry TCP native regional channels bind the selected actor to the real listener",RegionalTownTcp);
         yield return("Local entry TCP raid lobby creation inspection and exit preserve saved town",RaidLobbyTcp);
         yield return("Party leave native request TCP replay preserves town facts and rejects active or retired owners",PartyLeaveTcp);
         yield return("Native channel clock rejects truncated identities and preserves unrelated actor fields",NativeClockVectors);
@@ -1226,11 +1227,11 @@ internal static partial class LocalEntryTests
             string trace=Path.Combine(folder,"frames.jsonl");var sink=new DiagnosticTap(trace,traceGate);
             ILocalEntryStore executorStore=storeFactory?.Invoke(store) ?? store;TcpServer? server=null;Fixture? result=null;
             string channelSource=oculusChannels||raidChannels?SyntheticChannelScript.Replace("`synthetic-only`","`[town]` 0 0 0 0 0 0 100 0 0 0 0 ``",StringComparison.Ordinal):SyntheticChannelScript;
-            var catalog=duelChannels||oculusChannels||raidChannels?LocalChannelCatalog.Parse(channelSource.Replace("[/server]","501 `free` 13 `[pvp]`\n252 `ranked` 8 `[pvp]` 0 0 0 0 0 50 90 0 0 0 0 ``\n[/server]",StringComparison.Ordinal),includeOculus:oculusChannels,includeRaids:raidChannels):null;
+            var catalog=duelChannels||oculusChannels||raidChannels?LocalChannelCatalog.Parse(channelSource.Replace("[/server]","501 `free` 13 `[pvp]`\n252 `ranked` 8 `[pvp]` 0 0 0 0 0 50 90 0 0 0 0 ``\n[/server]",StringComparison.Ordinal),includeOculus:oculusChannels,includeRaids:raidChannels,includeTowns:raidChannels):null;
             var module=new LocalEntryModule(executorStore,catalog?.ChannelScript ?? Encoding.UTF8.GetBytes(SyntheticChannelScript),()=>server!.GamePort,catalog,id=>server!.GameChannelPort(id));
             var options=new ServerOptions{ChannelPort=0,GamePort=0,ReceiveQueueCapacity=1,SendQueueCapacity=1,SessionQueueCapacity=1,
                 AdditionalGameChannels=duelChannels?new(){[251]=0,[252]=0}:[]};
-            if(oculusChannels||raidChannels)options.ConfigureLocalGameChannels(includeRaids:raidChannels);
+            if(oculusChannels||raidChannels)options.ConfigureLocalGameChannels(includeRaids:raidChannels,includeTowns:raidChannels);
             var raidCommerce=raidChannels?CommerceTests.FixtureCatalog():null;
             var entryRoutes=raidChannels?module.Routes().Concat(LocalRaidModule.Routes())
                 .Concat(LocalFateExchangeModule.Routes()).Concat(LocalCommerceModule.Routes().Where(r=>r.Key.Opcode==21)):module.Routes();

@@ -11,7 +11,10 @@ public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,Seek
 public enum LocalQuestDungeonEventKind { MonsterKilled,RoomCleared,DungeonCleared }
 public sealed record LocalQuestDungeonEvent(string Key,int Dungeon,LocalQuestDungeonEventKind Kind,int MonsterCode=0,int MonsterKind=1,uint MapId=0,int Difficulty=0);
 public sealed record LocalQuestTarget(int Job,int Grow,int Awakening)
-{public bool Matches(LocalCharacter c)=> (Job<0||Job==c.Job)&&(Grow<0||Grow==(c.Gameplay.Progression.GrowType&15))&&(Awakening<0||Awakening==(c.Gameplay.Progression.GrowType>>4));}
+{
+    public bool Matches(LocalCharacter c)=>Matches(c.Job,c.Gameplay.Progression.GrowType);
+    internal bool Matches(byte job,byte growType)=>(Job<0||Job==job)&&(Grow<0||Grow==(growType&15))&&(Awakening<0||Awakening==(growType>>4));
+}
 public sealed record LocalQuestItemRequirement(uint Template,uint Count);
 public sealed record LocalQuestDungeonRequirement(int Dungeon,int MinimumDifficulty);
 public sealed record LocalQuestRewardRow(LocalQuestItemRequirement Item,int Job=-1,int Grow=-1);

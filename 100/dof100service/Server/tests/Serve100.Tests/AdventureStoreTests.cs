@@ -8,6 +8,8 @@ internal static partial class AdventureStoreTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Support welcome claim order, rollback, duplicate and cold login",SupportClaim);
+        yield return("Support existing period, stale claim and unrelated progress survive",SupportExisting);
         yield return("Adventure native session bootstrap, padded requests, failure and committed notice order",NativeRoutes);
         yield return("Adventure legacy store only serves the selected actor profile",Legacy);
         yield return("Adventure players daily tokens, ruby purchases, recruitment and cold login",Daily);

@@ -14,8 +14,8 @@ internal static partial class AdventureStoreTests
         var store=setup.Fixture.Store;
         await store.ReleaseOwnerAsync(setup.Fixture.Account.OwnerGuid,default);
         Sql(setup,"UPDATE native_adventure_account SET name='Group02',created=20261201,experience=1030000027;");
-        await using var session=new GameSession(4,new LocalAdventureExecutor(store,Rules,
-            new LocalEntryExecutor(store,new LocalEntryTests.SyntheticTemplates()),()=>Start));
+        await using var session=new GameSession(4,new LocalSupportExecutor(store,store,new SupportItems(),
+            new LocalAdventureExecutor(store,Rules,new LocalEntryExecutor(store,new LocalEntryTests.SyntheticTemplates()),()=>Start)));
         await session.SubmitAsync(new LocalLoginCommand());
         await session.SubmitAsync(new LocalSelectCommand(0));
         await session.SubmitAsync(new LocalTownSyncCommand());

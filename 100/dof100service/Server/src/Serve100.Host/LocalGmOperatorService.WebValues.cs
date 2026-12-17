@@ -26,6 +26,9 @@ public sealed partial class LocalGmOperatorService
     internal Task<(LocalGmOutcome First,LocalGmOutcome? Read)> RunWebCargoAsync(LocalGmCargoCommand command,CancellationToken token)
         =>RunWebValueAsync(command.Account,command.Character,command,token);
 
+    internal Task<(LocalGmOutcome First,LocalGmOutcome? Read)> RunWebMainQuestsAsync(LocalGmMainQuestCommand command,CancellationToken token)
+        =>RunWebValueAsync(command.Account,command.Character,command,token);
+
     public async Task<LocalGmOperatorReply> GrantWebCeraAsync(LocalGmWalletGrantCommand intent,CancellationToken token)
     {
         if(intent.GoldAmount!=0||intent.CeraAmount is <1 or >int.MaxValue)
@@ -53,7 +56,7 @@ public sealed partial class LocalGmOperatorService
     {
         static LocalGmOutcome Failure(LocalGmStatus status,string reason)
             =>new(status,LocalAccountSnapshot.Empty(Guid.Empty),null,Reason:reason);
-        if(!policy.CanUse(intent is LocalGmItemCommand?LocalAccountSnapshot.LocalAccount:account))
+        if(!policy.CanUse(intent is LocalGmItemCommand or LocalGmMainQuestCommand?LocalAccountSnapshot.LocalAccount:account))
             return (Failure(LocalGmStatus.Forbidden,"本地账号未获 GM 权限。"),null);
 
         GameSession? owner=null;
@@ -66,7 +69,7 @@ public sealed partial class LocalGmOperatorService
             if(owner!=null)return (Failure(LocalGmStatus.LeaseLost,"账号正在重新连接，请刷新页面后重试。"),null);
             if(intent is LocalGmItemCommand&&current.Selected is {} other&&other.Id!=character)
                 return (Failure(LocalGmStatus.Rejected,"同账号正在使用其他角色，请切换到目标角色或返回选角。"),null);
-            if(intent is LocalGmCargoCommand&&current.Selected!=null)
+            if(intent is (LocalGmCargoCommand or LocalGmMainQuestCommand)&&current.Selected!=null)
                 return (Failure(LocalGmStatus.Rejected,"gm_account_online"),null);
             owner=session;
             selected=current.Selected?.Id==character;

@@ -114,7 +114,19 @@ public static class LocalSpecialAssetsModule
                 Character=result.Account.Selected?.Id,Revision=result.Account.Selected?.Revision,request.SourceList,request.SourceSlot,request.DestinationList,request.DestinationSlot,ClientUI="NOT_OBSERVED"}));
             if(result.Result==LocalSpecialAssetsStatus.LeaseLost)throw new ProtocolException("Special asset owner is retired");
             if(result.Result is LocalSpecialAssetsStatus.Rejected or LocalSpecialAssetsStatus.PersistenceFailure)
-            {await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,LocalAssetsPackets.MoveRejected(dto.SourceList,dto.DestinationList)),token);return new("LocalSpecialAssets"+result.Result,result.Reason);}
+            {
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,LocalAssetsPackets.MoveRejected(dto.SourceList,dto.DestinationList)),token);
+                if(result.RefreshPets && result.Account.Selected is {} owner && result.Assets is {} current)
+                {
+                    var actor=LocalEntryModule.View(owner);
+                    var projection=BuildProjection(owner,current,context.PetNames);
+                    // Mode1 先建立已穿对象，再同步宠物背包、穿戴栏和序列号详情。客户端须重新发起交换。
+                    await Notice(context,packet.Sequence,2,LocalActorProjection.Mode1(context,actor,true),token);
+                    foreach(int i in new[]{1,4,2})await Notice(context,packet.Sequence,projection[i].Opcode,projection[i].Body,token);
+                    await Notice(context,packet.Sequence,2,LocalActorProjection.Mode0(context,actor),token);
+                }
+                return new("LocalSpecialAssets"+result.Result,result.Reason);
+            }
             if(result.Result is not (LocalSpecialAssetsStatus.Moved or LocalSpecialAssetsStatus.Replayed) || result.Move is not {} move || result.Assets is not {} assets)
                 throw new ProtocolException("Special move omitted its committed complete projection");
             var c=result.Account.Selected!;var view=LocalEntryModule.View(c);var special=BuildProjection(c,assets,context.PetNames);

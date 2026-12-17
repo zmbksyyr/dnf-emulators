@@ -41,7 +41,7 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
         if(command is LocalGmItemCommand edit)
             return await LocalGmItemRules.OnlineAsync(store,policy,edit,context,token);
         if(command is LocalGmWebValueCommand web)
-            return await LocalGmWebValues.ExecuteAsync(store,policy,progression,skills,web,context,token);
+            return await LocalGmWebValues.ExecuteAsync(store,policy,progression,skills,quests,web,context,token);
         if(command is LocalGmWisdomSupplyCommand supply)
             return await LocalGmWisdomSupplyExecution.ExecuteAsync(store,policy,items,supply,context,token);
         if(command is LocalGmWalletGrantCommand wallet)

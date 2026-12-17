@@ -12,7 +12,7 @@ public enum LocalEntryStatus
     DuelChannelInfo, DuelChannelInfoUnavailable, DuelLoading, DuelReady, OptionsSaved, DuelMovementObserved, DuelArcadeEntrance, DuelAreaChanged,
     OculusSelectionUnavailable, OculusLoading, OculusReady, OculusMovementObserved, OculusAreaChanged, TutorialReturnEcho, RaidSelectionUnavailable, RaidMovementObserved, RaidAreaChanged
 }
-public enum LocalChannelKind { Town, FreeDuel, RankedDuel, Oculus, Prey, Siroco }
+public enum LocalChannelKind { Town, FreeDuel, RankedDuel, Oculus, Siroco, Ozma }
 public sealed record LocalChannelState(LocalChannelKind Kind,bool Ready=false,LocalTownPoint? Position=null,
     LocalSceneTransition? LastTransition=null) : IModuleState
 {

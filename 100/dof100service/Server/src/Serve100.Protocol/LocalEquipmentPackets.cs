@@ -49,15 +49,24 @@ public static class LocalEquipmentPackets
     }
     // 37.9.13 Mode1 的固定部分。以下偏移均不计可变块。
     public const int NativeActorRowWidth=103;
-    public static byte[] NativeActorRow(LocalEquipmentView row)
+    private static byte[] NativeActorCore(LocalEquipmentView row,bool creature)
     {
-        Validate(row);
-        var r=new byte[NativeActorRowWidth];
+        Validate(row,creature);
+        // 3060 145343 第1523行：26槽从1199开始，107字节。永久宠物的附加四字节为零。
+        int extra=creature?4:0;
+        var r=new byte[NativeActorRowWidth+extra];
         r[0]=row.Slot;BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(1),row.TemplateId);
         BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(5),row.Slot<=11?unchecked((uint)row.AvatarLifetimeSeconds):row.QualitySeed);
         r[9]=row.Reinforcement;BinaryPrimitives.WriteUInt16LittleEndian(r.AsSpan(10),row.Durability);
         BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(14),row.LinkedTemplateId);
-        r[58]=5;r[67]=1;r[72]=1;r[77]=1;r[86]=4;r[94]=5;
+        r[58+extra]=5;r[67+extra]=1;r[72+extra]=1;r[77+extra]=1;r[86+extra]=4;r[94+extra]=5;
+        return r;
+    }
+    internal static byte[] NativeActorCreature(LocalCreatureView pet,byte slot)
+        =>NativeActorCore(new(slot,pet.TemplateId,pet.NativeSerial,0,pet.Core119??new byte[119]),true);
+    public static byte[] NativeActorRow(LocalEquipmentView row)
+    {
+        var r=NativeActorCore(row,false);
         if(row.Slot>11)return r;
         // 原生读取器在耐久后多读两个字节，借用模板后多读一个 U32。
         // 光环附加块在第 22 字节后，徽章孔和染色在第 30 字节后，即使为空也要写长度。

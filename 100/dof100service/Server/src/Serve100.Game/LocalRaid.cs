@@ -19,18 +19,18 @@ public sealed record LocalRaidOutcome(string Status,LocalCharacter? Leader=null,
 // 攻坚准备区只随本次选角存在，不能覆盖角色的城镇返回点。
 public static class LocalRaid
 {
-    public static bool IsLobby(LocalChannelKind kind)=>kind is LocalChannelKind.Prey or LocalChannelKind.Siroco;
+    public static bool IsLobby(LocalChannelKind kind)=>kind is LocalChannelKind.Siroco or LocalChannelKind.Ozma;
     public static bool Eligible(LocalChannelKind kind,LocalCharacter character)=>IsLobby(kind)
-        &&character.Id is >0 and <ushort.MaxValue&&character.Level>=(kind==LocalChannelKind.Prey?95:100)&&!LocalTutorialRules.Pending(character);
+        &&character.Id is >0 and <ushort.MaxValue&&character.Level>=100&&!LocalTutorialRules.Pending(character);
     public static LocalTownPoint Spawn(LocalChannelKind kind)=>new(Town(kind),0,439,262,0);
     private static ushort Town(LocalChannelKind kind)=>kind switch
     {
-        LocalChannelKind.Prey=>83,LocalChannelKind.Siroco=>98,_=>throw new ArgumentOutOfRangeException(nameof(kind))
+        LocalChannelKind.Siroco=>83,LocalChannelKind.Ozma=>98,_=>throw new ArgumentOutOfRangeException(nameof(kind))
     };
-    private static bool Supported(LocalChannelKind kind,LocalRaidOptions options)=>options is
+    private static bool Supported(byte channel,LocalRaidOptions options)=>options is
         {Filter:7,Option1:0,Title.Length:>0 and <=255}&&!string.IsNullOrWhiteSpace(options.Title)
-        &&!options.Title.Any(char.IsControl)&&(kind,options.Raid,options.Option0,options.Option2) is
-            (LocalChannelKind.Prey,6,0,0) or (LocalChannelKind.Siroco,7,1,0 or 3);
+        &&!options.Title.Any(char.IsControl)&&(channel,options.Raid,options.Option0,options.Option2) is
+            (67,6,0,0) or (68,6,1,0 or 3) or (76,7,0,0) or (78,7,1,0 or 3);
 
     public static async ValueTask<CommandEffect> ExecuteAsync(ILocalEntryStore store,LocalRaidCommand command,
         CommandContext context,CancellationToken token)
@@ -43,7 +43,7 @@ public static class LocalRaid
             ||!LocalEntryRules.Owns(account,context.SessionId)
             ||channel is not {Ready:true,Position:{} position}||!Eligible(channel.Kind,character)
             ||position.Town!=Town(channel.Kind)||position.Area>2
-            ||command.Channel!=(channel.Kind==LocalChannelKind.Prey?67:78)
+            ||(channel.Kind,command.Channel) is not ((LocalChannelKind.Siroco,67 or 68) or (LocalChannelKind.Ozma,76 or 78))
             ||context.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
             ||context.Snapshot.Get<LocalTownRecovery>()?.Current(account)==true)return rejected;
         var current=await store.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);
@@ -52,14 +52,14 @@ public static class LocalRaid
             throw new LocalEntryLeaseException();
         var raid=context.Snapshot.Get<LocalRaidState>()??LocalRaidState.Empty;
         bool active=raid.Key!=0;
-        if(active&&position.Area!=2)return rejected;
+        if(active&&(position.Area!=2||(byte)(raid.Key>>16)!=command.Channel||(byte)(raid.Key>>24)!=command.Group))return rejected;
         switch(command.Action)
         {
-            case LocalRaidAction.Create when command.Options is {} options&&Supported(channel.Kind,options):
+            case LocalRaidAction.Create when command.Options is {} options&&Supported(command.Channel,options):
                 if(active)return raid.Options==options?Result(new("Replayed",character,raid.Key,Channel:channel)):rejected;
                 if(command.AllocateNumber?.Invoke() is not ushort number||number is 0 or ushort.MaxValue)return rejected;
                 uint key=number|((uint)command.Channel<<16)|((uint)command.Group<<24);
-                var waiting=new LocalTownPoint(position.Town,2,560,channel.Kind==LocalChannelKind.Prey?(ushort)243:(ushort)376,0);
+                var waiting=new LocalTownPoint(position.Town,2,560,channel.Kind==LocalChannelKind.Siroco?(ushort)243:(ushort)376,0);
                 return Result(new("Created",character,key,new(key,options),channel with {Position=waiting,LastTransition=null}));
             case LocalRaidAction.Inspect when active&&command.Argument==raid.Key:
                 return Result(new("Inspected",character,raid.Key));

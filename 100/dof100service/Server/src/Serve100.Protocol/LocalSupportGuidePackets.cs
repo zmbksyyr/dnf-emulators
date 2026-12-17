@@ -2,7 +2,16 @@ namespace Serve100.Protocol;
 
 public static class LocalSupportGuidePackets
 {
-    public const ushort Request=1758,Notice=1810;
+    public const ushort Request=1758,Notice=1810,WelcomeNotice=1807;
+    public static byte[] Welcome(ReadOnlySpan<byte> source,bool available,bool claimed,long end,bool tutorial)
+    {
+        if(source.Length!=24||end is <0 or >uint.MaxValue)throw new ProtocolException("Invalid support period");
+        var body=source.ToArray();
+        body[6]=claimed?(byte)2:available?(byte)1:(byte)0;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(12),(uint)end);
+        body[16]=tutorial?(byte)1:(byte)0;
+        return body;
+    }
     public const int FlagCount=64;
 
     // 37.9.13 00C2D065..00C2D09E. The first 13 bytes vary independently of the operation.

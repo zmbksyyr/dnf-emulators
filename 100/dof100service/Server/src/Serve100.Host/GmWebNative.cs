@@ -29,15 +29,16 @@ public sealed partial class GmWebService
         "event-center.pc-room-reset","event-center.activities","event-center.activities-reset",
         "guild.hall-edit","guild.hall-finish-upgrade","character.equipment-options-edit"
     };
-    private static object[] CapabilitiesFor(bool native,bool advancement)
+    private static object[] CapabilitiesFor(bool native,bool advancement,bool mainQuests)
     {
         var map=CapabilityRows.ToDictionary(x=>x.Key,x=>x.Implemented);
+        map["quest.complete"]=mainQuests;
         if(native)
         {
             foreach(var key in NativeCaps)map[key]=true;
             map["character.growtype"]=advancement;
             foreach(var key in new[]{"give.icon","give.avatar","give.creature",
-                "give.talisman","quest.complete","market.edit"})map[key]=false;
+                "give.talisman","market.edit"})map[key]=false;
         }
         return map.Select(pair=>(object)new{key=pair.Key,implemented=pair.Value,note=pair.Value?"":FullOnly}).ToArray();
     }

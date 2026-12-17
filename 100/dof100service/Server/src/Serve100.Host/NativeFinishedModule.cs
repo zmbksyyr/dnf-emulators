@@ -173,7 +173,7 @@ public static class NativeFinishedModule
             108=>NativeEventListTemplate.WithoutEvent(push.Body,2531,schedule?.Active(DateTimeOffset.UtcNow)==true
                 ?(checked((uint)schedule.StartsAt),checked((uint)schedule.EndsAt)):(0u,0u)),
             // 模板 0/342 是成品服样本角色的空已完成表，会把刚发的真实表覆盖掉。
-            342 when account?.Selected is {} cleared=>LocalQuestsPackets.ClearedNative(cleared.Gameplay.Quests.Cleared),
+            342 when account?.Selected is {} cleared=>LocalQuestsModule.NativeCleared(cleared),
             1370=>NativeClientViewFlags.StoryDigest(push.Body,account),
             // 保留兼容值。未下发欢迎信时也观察到 0102，不能据此判断回归资格或弹窗状态。
             2078=>Convert.FromHexString("0104000000000000"),
@@ -236,6 +236,7 @@ public static class NativeFinishedModule
                 var body=push.Opcode switch
                 {
                     1850 or 1851 or 1852 or 1863=>LocalBattlePassModule.NativeBody(push,context.Session.Snapshot.Get<LocalAccountSnapshot>(),season),
+                    LocalSupportGuidePackets.WelcomeNotice=>await LocalSupportGiftModule.Bootstrap(context.Session,push.Body,token),
                     LocalAdventurePackets.ProfileOpcode=>adventure!.Value.Profile,
                     1883=>adventure!.Value.Counters,
                     1981=>LocalFateModule.ProjectEvent4170(context.Session,NativeEventClock.Project(push.Opcode,push.Body,now)),
