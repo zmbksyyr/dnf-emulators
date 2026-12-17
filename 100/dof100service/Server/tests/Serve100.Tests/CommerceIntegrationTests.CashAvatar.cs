@@ -237,7 +237,7 @@ internal static partial class CommerceIntegrationTests
         AssertCashAvatars(Account(owner).Selected!.Gameplay.SpecialAssets,fullCount);await owner.SubmitAsync(new LocalExitCommand(0));
     }
     private static async Task<LocalAssetsSnapshot> ReadCashAvatarPurchase(Fixture fixture,Socket socket,byte[] body,ushort sequence,
-        long cera,uint ordinaryCount,int avatarCount,bool mixed=false)
+        long cera,uint ordinaryCount,int avatarCount,uint previousMileage,uint mileage,bool mixed=false)
     {
         await Send(socket,64,body,sequence);
         if(mixed)
@@ -247,10 +247,11 @@ internal static partial class CommerceIntegrationTests
             Check.Bytes(CashCartAck(99,2,2),(await Expected(socket,1,64,sequence)).Body);
         }
         else Check.Bytes(Convert.FromHexString("010000000000C72502000000000000000000000000000000"),(await Expected(socket,1,64,sequence)).Body);
-        byte[] wallet=new byte[13];wallet[0]=1;BinaryPrimitives.WriteUInt32LittleEndian(wallet.AsSpan(1),checked((uint)cera));
-        Check.Bytes(wallet,(await Expected(socket,0,53,sequence)).Body);AssertBag((await Expected(socket,0,13,sequence)).Body,500,ordinaryCount);
+        await CheckCashBalances(socket,sequence,checked((uint)cera),previousMileage,mileage);
+        AssertBag((await Expected(socket,0,13,sequence)).Body,500,ordinaryCount);
         byte[] avatarBag=(await Expected(socket,0,13,sequence)).Body;
         var saved=await fixture.Store.ReadAssetsAsync(fixture.Account,default);Check.Equal(cera,saved.Cera);Check.Equal(500L,saved.Gold);
+        Check.Equal((long)mileage,saved.Mileage);
         var profile=await fixture.Store.ReadLocalEntryAsync(fixture.Account.OwnerGuid,fixture.Account.Epoch,default);
         var selected=profile.Selected??throw new InvalidDataException("Cold avatar profile omitted its selected character");
         AssertCashAvatars(selected.Gameplay.SpecialAssets,avatarCount);AssertCashAvatarBag(avatarBag,selected.Gameplay.SpecialAssets);
@@ -266,16 +267,16 @@ internal static partial class CommerceIntegrationTests
             using(var socket=await fixture.Open())
             {
                 await Enter(socket);var before=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
-                var first=await ReadCashAvatarPurchase(fixture,socket,Convert.FromHexString(CashAvatarRequestHex),640,7030,0,1);
+                var first=await ReadCashAvatarPurchase(fixture,socket,Convert.FromHexString(CashAvatarRequestHex),640,7030,0,1,0,29);
                 Check.Equal(before.Revision+1,first.Revision);Check.Equal(before.AccountRevision+1,first.AccountRevision);
                 string facts=CashCartFacts(path);var firstAvatar=fixture.Account.Selected!.Gameplay.SpecialAssets;
-                var replay=await ReadCashAvatarPurchase(fixture,socket,Convert.FromHexString(CashAvatarRequestHex),640,7030,0,1);
+                var replay=await ReadCashAvatarPurchase(fixture,socket,Convert.FromHexString(CashAvatarRequestHex),640,7030,0,1,29,29);
                 Check.True(LocalItemRules.SameAssets(first,replay));Check.Equal(facts,CashCartFacts(path));
                 Check.True(LocalSpecialAssetsRules.SameState(firstAvatar,fixture.Account.Selected!.Gameplay.SpecialAssets));
                 byte[] wrong=Convert.FromHexString(CashAvatarRequestHex);wrong[5]=8;
                 await Send(socket,64,wrong,640);Check.Bytes(CashCartFailure(140743,20),(await Expected(socket,1,64,640)).Body);
                 await CashCartBarrier(socket,641);Check.Equal(facts,CashCartFacts(path));
-                var mixed=await ReadCashAvatarPurchase(fixture,socket,CashAvatarMixedBody(),642,4046,6,2,true);
+                var mixed=await ReadCashAvatarPurchase(fixture,socket,CashAvatarMixedBody(),642,4046,6,2,29,58,true);
                 Check.Equal(first.Revision+1,mixed.Revision);Check.Equal(first.AccountRevision+1,mixed.AccountRevision);
                 committed=fixture.Account.Selected!.Gameplay.SpecialAssets;
             }
@@ -283,7 +284,7 @@ internal static partial class CommerceIntegrationTests
             var saved=await new SqliteStateStore(path).ReadLocalEntryAsync(fixture.Account.OwnerGuid,fixture.Account.Epoch,default);
             Check.True(LocalSpecialAssetsRules.SameState(committed,saved.Selected!.Gameplay.SpecialAssets));
             // The same observed frame on a new owner is a legitimate new purchase.
-            await ReadCashAvatarPurchase(fixture,reconnect,Convert.FromHexString(CashAvatarRequestHex),640,1076,6,3);
+            await ReadCashAvatarPurchase(fixture,reconnect,Convert.FromHexString(CashAvatarRequestHex),640,1076,6,3,58,87);
             committed=fixture.Account.Selected!.Gameplay.SpecialAssets;
         }
         await using(var cold=await Fixture.Create(folder,commerce:new CartCatalog(),avatars:new KnownAvatarCatalog()))
@@ -292,7 +293,8 @@ internal static partial class CommerceIntegrationTests
             var saved=await new SqliteStateStore(path).ReadLocalEntryAsync(cold.Account.OwnerGuid,cold.Account.Epoch,default);
             var selected=saved.Selected??throw new InvalidDataException("Restart avatar profile omitted its selected character");
             AssertCashAvatars(selected.Gameplay.SpecialAssets,3);Check.True(LocalSpecialAssetsRules.SameState(committed,selected.Gameplay.SpecialAssets));
-            Check.Equal(1076L,(await cold.Store.ReadAssetsAsync(cold.Account,default)).Cera);
+            var wallet=await cold.Store.ReadAssetsAsync(cold.Account,default);
+            Check.Equal(1076L,wallet.Cera);Check.Equal(87L,wallet.Mileage);
         }
     }
     private static async Task CashAvatarRejectedTcp()
@@ -329,7 +331,7 @@ internal static partial class CommerceIntegrationTests
         await CashCartBarrier(socket,691);Check.Equal(facts,CashCartFacts(path));Check.Equal(0,fixture.Account.Selected!.Gameplay.SpecialAssets.Items.Length);
         Check.True(LocalItemRules.SameAssets(before,await fixture.Store.ReadAssetsAsync(fixture.Account,default)));
         Sql(path,"DROP TRIGGER reject_avatar_mixed_second");
-        var saved=await ReadCashAvatarPurchase(fixture,socket,CashAvatarMixedBody(),690,7016,6,1,true);
+        var saved=await ReadCashAvatarPurchase(fixture,socket,CashAvatarMixedBody(),690,7016,6,1,0,29,true);
         Check.Equal(before.Revision+1,saved.Revision);Check.Equal(before.AccountRevision+1,saved.AccountRevision);
     }
 }

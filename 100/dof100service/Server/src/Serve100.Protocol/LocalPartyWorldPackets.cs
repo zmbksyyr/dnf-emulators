@@ -59,9 +59,6 @@ public static class LocalPartyWorldPackets
         return new(BinaryPrimitives.ReadUInt16LittleEndian(body),mode,refused);
     }
 
-    // 37.9.13 ACK11 consumer reads U16 actor at [1..2], requires body[3]==1,
-    // then reads body[4] as the answer/mode value. A four-byte body with the
-    // mode in body[3] is ignored by the client.
     // ACK11 成功体 `01 + U16 actor + 00`（同 115cn）。37.9.13 消费者 033DC6C0 在 body[3]==1 时
     // 进入交易管理器（03B57010/03B570B0）并打开交易窗口——那是交易应答，不是组队应答；
     // 组队接受必须保持 body[3]!=1，否则组队成功瞬间弹出交易界面、商城提示"交易阶段"。
@@ -178,6 +175,13 @@ public static class LocalPartyWorldPackets
 
     // 公会频道聊天：90CN 轮回实测为 6，旧版为 4（同版客户端两值都按公会频道处理）。
     public const byte GuildChatMode=6, GuildChatLegacyMode=4;
+    // 本人回显的第二个字符串为空。转发给其他玩家仍需要发送者姓名。
+    public static byte[] ChatEcho(byte mode,ushort actor,byte group,ReadOnlySpan<byte> text)
+    {
+        if(mode is not (2 or 3)||actor is 0 or ushort.MaxValue||text.Length is <1 or >256)
+            throw new ProtocolException("Chat echo is outside the native range");
+        return new PacketWriter().U8(mode).U16(actor).U8(group).Block(text).U32(0).Bytes();
+    }
     // 0/12 chat notice: mode, actor, group, text length, text, name length, name.
     public static byte[] Chat(byte mode,ushort actor,byte group,ReadOnlySpan<byte> text,ReadOnlySpan<byte> name)
     {

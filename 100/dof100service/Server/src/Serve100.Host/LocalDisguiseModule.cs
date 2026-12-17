@@ -16,6 +16,7 @@ public static class LocalDisguiseModule
     }
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
     {
+        BodyProbes.Register(211,new ParseBodyProbe(body=>LocalDisguisePackets.Read(body)));
         foreach(var route in inner)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:44}
                 ?new(route.Key,new Handler(route.Value)):route;

@@ -14,6 +14,9 @@ public static class LocalSocialModule
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
         LocalPartyWorld? world=null,ILocalSocialStore? store=null)
     {
+        BodyProbes.Register(LocalSocialPackets.PartySearchOpcode,new ParseBodyProbe(body=>LocalSocialPackets.ReadPartySearch(body)));
+        BodyProbes.Register(LocalSocialPackets.AddFriendOpcode,new ParseBodyProbe(body=>LocalSocialPackets.ReadAddFriend(body)));
+        BodyProbes.Register(LocalFriendPackets.DeleteFriendOpcode,new ParseBodyProbe(body=>LocalFriendPackets.ReadDeleteFriend(body)));
         foreach(var route in inner)yield return route;
         var friends=world is not null&&store is not null?new LocalFriendService(world,store):null;
         if(friends is not null)world!.PresenceChanged=friends.OnPresenceAsync;

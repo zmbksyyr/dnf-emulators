@@ -11,6 +11,9 @@ internal static partial class CommerceIntegrationTests
 {
     private const uint GiftBoxId=700001,GiftStackId=700002,GiftMaterialId=700003;
     private const long GiftExpiry=1919368800;
+    // Ordinary PVF items normalize absolute dates to the client limit. Special
+    // inventory templates retain the resource date above.
+    private const long OrdinaryGiftExpiry=int.MaxValue;
     private static readonly DateTimeOffset GiftNow=DateTimeOffset.FromUnixTimeSeconds(1800000000);
 
     private static IEnumerable<(string,Func<Task>)> GiftBoxCases()
@@ -124,8 +127,13 @@ internal static partial class CommerceIntegrationTests
         var (account,before)=GiftState();var source=before.Items.Single();var definition=GiftDefinition(-1);
         Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Open(account,before,66,[],definition,GiftNow));
         Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Open(account,before with {Items=[source with {Attributes=source.Attributes with {Locked=true}}]},65,[],definition,GiftNow));
-        var expiring=source.Template with {ResourceExpiration=GiftExpiry};var expired=GiftRow(expiring,65);
-        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Open(account,before with {Items=[expired]},65,[],definition with {Template=expiring},DateTimeOffset.FromUnixTimeSeconds(GiftExpiry)));
+        var expiring=source.Template with {ResourceExpiration=GiftExpiry};
+        var timed=before with {Items=[GiftRow(expiring,65)]};
+        var deadline=DateTimeOffset.FromUnixTimeSeconds(OrdinaryGiftExpiry);
+        // A permanent reward isolates rejection of the source itself.
+        var timedBox=definition with {Template=expiring,Categories=[new([new(GiftMaterialId,1,GiftTemplate(GiftMaterialId))],[])]};
+        Check.Equal(GiftMaterialId,LocalGiftBoxRules.Open(account,timed,65,[],timedBox,deadline.AddSeconds(-1)).Items.Single().Template.TemplateId);
+        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Open(account,timed,65,[],timedBox,deadline));
         foreach(var template in new[]{source.Template with {MinimumLevel=21},source.Template with {UsableJobs=2}})
             Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Open(account,before with {Items=[GiftRow(template,65)]},65,[],definition with {Template=template},GiftNow));
         var filler=new Items().Get(10)!;
@@ -143,8 +151,9 @@ internal static partial class CommerceIntegrationTests
     {
         var template=GiftTemplate(GiftStackId);var source=GiftRow(template,65);
         Check.True(LocalItemRules.ValidTemplate(template));Check.True(LocalItemRules.OrdinaryNew(source));
-        Check.Equal(GiftExpiry,source.Attributes.ExpiresAt!.Value);Check.Equal((int)GiftExpiry,BinaryPrimitives.ReadInt32LittleEndian(source.Raw119.AsSpan(56,4)));
-        Check.True(!LocalItemRules.OrdinaryNew(source with {Attributes=source.Attributes with {ExpiresAt=GiftExpiry+1}}));
+        Check.Equal(OrdinaryGiftExpiry,template.ResourceExpiration!.Value);
+        Check.Equal(OrdinaryGiftExpiry,source.Attributes.ExpiresAt!.Value);Check.Equal((int)OrdinaryGiftExpiry,BinaryPrimitives.ReadInt32LittleEndian(source.Raw119.AsSpan(56,4)));
+        Check.True(!LocalItemRules.OrdinaryNew(source with {Attributes=source.Attributes with {ExpiresAt=OrdinaryGiftExpiry-1}}));
         Check.True(!LocalItemRules.OrdinaryNew(source with {Raw119=source.Raw119.SetItem(60,1)}));
         Check.True(!LocalItemRules.OrdinaryNew(source with {Detail=[1]}));
         Check.True(LocalItemRules.OrdinaryNew(GiftRow(GiftTemplate(GiftBoxId),65)));
@@ -152,11 +161,11 @@ internal static partial class CommerceIntegrationTests
         Check.True(!LocalItemRules.ValidTemplate(template with {ResourceExpiration=-1}));
         Check.True(!LocalItemRules.ValidTemplate(template with {ResourceExpiration=(long)int.MaxValue+1}));
         var grant=LocalGiftBoxRules.Grant(template,7,GiftNow);
-        Check.Equal(7u,grant.Count);Check.Equal(GiftExpiry,grant.Attributes.ExpiresAt!.Value);
-        var expected=new byte[119];BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(56),(int)GiftExpiry);
+        Check.Equal(7u,grant.Count);Check.Equal(OrdinaryGiftExpiry,grant.Attributes.ExpiresAt!.Value);
+        var expected=new byte[119];BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(56),(int)OrdinaryGiftExpiry);
         Check.Bytes(expected,grant.Raw119.ToArray());
         Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Grant(template,0,GiftNow));
-        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Grant(template,1,DateTimeOffset.FromUnixTimeSeconds(GiftExpiry)));
+        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Grant(template,1,DateTimeOffset.FromUnixTimeSeconds(OrdinaryGiftExpiry)));
         return Task.CompletedTask;
     }
 
@@ -218,8 +227,9 @@ internal static partial class CommerceIntegrationTests
             Check.True(noTrade.PvfGiftItem);Check.Equal((byte)0,LocalGiftBoxRules.Grant(noTrade,1,GiftNow).Attributes.Binding);
         }
         var expiring=LocalPvfGiftItemTemplates.Parse(GiftBoxId,false,selection+"[expiration date]\n`2030-10-28 06:00:00`\n",Hash);
-        Check.True(expiring.PvfGiftItem);Check.Equal(GiftExpiry,expiring.ResourceExpiration!.Value);
-        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Grant(expiring,1,DateTimeOffset.FromUnixTimeSeconds(GiftExpiry)));
+        Check.True(expiring.PvfGiftItem);Check.Equal(OrdinaryGiftExpiry,expiring.ResourceExpiration!.Value);
+        Check.Equal(OrdinaryGiftExpiry,LocalGiftBoxRules.Grant(expiring,1,DateTimeOffset.FromUnixTimeSeconds(GiftExpiry)).Attributes.ExpiresAt!.Value);
+        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Grant(expiring,1,DateTimeOffset.FromUnixTimeSeconds(OrdinaryGiftExpiry)));
         foreach(string invalid in new[]{"2030 10 28","`2030-02-30 06:00:00`","`2030-10-28`","`2100-10-28 06:00:00`","`1970-01-01 00:00:00`"})
             Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(GiftBoxId,false,selection+"[expiration date]\n"+invalid+"\n",Hash));
         return Task.CompletedTask;
@@ -483,8 +493,8 @@ internal static partial class CommerceIntegrationTests
             Check.Equal(1u,LocalItemRules.All(committed).Single(row=>row.Template.TemplateId==20).Count);
             foreach(var row in committed.Items)
             {
-                Check.True(LocalItemRules.OrdinaryNew(row));Check.Equal(GiftExpiry,row.Attributes.ExpiresAt!.Value);
-                Check.Equal((int)GiftExpiry,BinaryPrimitives.ReadInt32LittleEndian(row.Raw119.AsSpan(56,4)));
+                Check.True(LocalItemRules.OrdinaryNew(row));Check.Equal(OrdinaryGiftExpiry,row.Attributes.ExpiresAt!.Value);
+                Check.Equal((int)OrdinaryGiftExpiry,BinaryPrimitives.ReadInt32LittleEndian(row.Raw119.AsSpan(56,4)));
             }
             Check.True(LocalItemRules.SameAssets(committed,await store.ReadAssetsAsync(Account(owner),default)));facts=CashCartFacts(path);
             var replay=await Run(owner,command);Check.Equal(LocalCommerceStatus.Replayed,replay.Result);

@@ -105,8 +105,21 @@ internal static partial class LocalEntryTests
                 Check.Equal(grow,LocalEntryPackets.ReadCreateGrowType(job,options));
             }
             Check.Equal((byte)0,LocalEntryPackets.ReadCreateGrowType(job,[]));
-            Check.True(!LocalEntryPackets.IsSupportedCreateOptions(job,KnownCreateOptions[..^1]));
-            Check.True(!LocalEntryPackets.IsSupportedCreateOptions(job,KnownCreateOptions.Concat(new byte[]{0}).ToArray()));
+            // Both native name tails carry a branch after FF 00. Only the
+            // leading zero count and the amount of trailing padding differ.
+            byte[] shortTail=[0,0,0,255,0,1];
+            foreach(byte[] options in new byte[][]{shortTail,KnownCreateOptions[..^1],[..KnownCreateOptions,0],
+                [..KnownCreateOptions,..new byte[7]]})
+            {
+                Check.True(LocalEntryPackets.IsSupportedCreateOptions(job,options));
+                Check.Equal((byte)1,LocalEntryPackets.ReadCreateGrowType(job,options));
+            }
+            foreach(byte[] invalid in new byte[][]{shortTail[..^1],KnownCreateOptions[..8],[..shortTail,1],
+                [..KnownCreateOptions,1],[..KnownCreateOptions,..new byte[8]]})
+            {
+                Check.True(!LocalEntryPackets.IsSupportedCreateOptions(job,invalid));
+                Check.Throws<ProtocolException>(()=>LocalEntryPackets.ReadCreateGrowType(job,invalid));
+            }
         }
         foreach(byte job in new byte[]{16,255})
         {Check.True(!LocalEntryPackets.IsSupportedCreateOptions(job,KnownCreateOptions));Check.True(!LocalEntryPackets.IsSupportedCreateOptions(job,[]));}
@@ -1088,9 +1101,11 @@ internal static partial class LocalEntryTests
         Check.Equal(234,selected.Body.Length);Check.Equal(id,BinaryPrimitives.ReadUInt16LittleEndian(selected.Body.AsSpan(9)));await ReadExpected(socket,0,1378,sequence);
         ushort initialOpcode=bootstrapFirst?(ushort)143:(ushort)120;
         await Send(socket,initialOpcode,bootstrapFirst?Bootstrap:[],++sequence);await ReadInitialization(socket,sequence,id,x,y,initialOpcode);
-        // 143 is observed only on one selection. It is optional and repeated 143 must not advance the second-120 phase.
-        for(int i=0;i<2;i++){await Send(socket,143,Bootstrap,++sequence);Check.Bytes([1,0],(await ReadExpected(socket,1,143,sequence)).Body);}
-        await Send(socket,120,[],++sequence);await ReadConfirmation(socket,sequence);
+        // These characters have no pending tutorial. The next sync confirms
+        // town readiness and sends the full actor once, even when it is C143.
+        await Send(socket,143,Bootstrap,++sequence);await ReadConfirmation(socket,sequence,143);
+        await Send(socket,143,Bootstrap,++sequence);Check.Bytes([1,0],(await ReadExpected(socket,1,143,sequence)).Body);
+        await Send(socket,120,[],++sequence);Check.Bytes([0,0],(await ReadExpected(socket,1,120,sequence)).Body);
     }
     private static async Task ReadInitialization(Socket socket,ushort sequence,ushort id,ushort x=450,ushort y=234,ushort ackOpcode=120)
     {
@@ -1109,8 +1124,14 @@ internal static partial class LocalEntryTests
         Check.Equal((byte)38,town.Body[0]);Check.Equal(id,BinaryPrimitives.ReadUInt16LittleEndian(town.Body.AsSpan(4)));
         Check.Equal(x,BinaryPrimitives.ReadUInt16LittleEndian(town.Body.AsSpan(6)));Check.Equal(y,BinaryPrimitives.ReadUInt16LittleEndian(town.Body.AsSpan(8)));
     }
-    private static async Task ReadConfirmation(Socket socket,ushort sequence)
-    {Check.Bytes([0,0],(await ReadExpected(socket,1,120,sequence)).Body);var update=await ReadExpected(socket,0,2,sequence);var actor=WalkActor(update.Body,1);Check.Equal((ushort)0,actor.BuffSkill);Check.Equal(0,actor.Wear.Count);Check.Equal(100U,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats));Check.Equal(80U,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats.AsSpan(4)));}
+    private static async Task ReadConfirmation(Socket socket,ushort sequence,ushort ackOpcode=120)
+    {
+        Check.Bytes(ackOpcode==143?[1,0]:[0,0],(await ReadExpected(socket,1,ackOpcode,sequence)).Body);
+        var update=await ReadExpected(socket,0,2,sequence);var actor=WalkActor(update.Body,1);
+        Check.Equal((ushort)0,actor.BuffSkill);Check.Equal(0,actor.Wear.Count);
+        Check.Equal(100U,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats));
+        Check.Equal(80U,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats.AsSpan(4)));
+    }
     private static void Expect(WirePacket p,byte @class,ushort op){Check.Equal(@class,p.Class);Check.Equal(op,p.Opcode);}
     internal static async Task<WirePacket> ReadExpected(Socket socket,byte @class,ushort op,ushort sequence)
     {var p=await Read(socket);Expect(p,@class,op);Check.Equal(sequence,p.Sequence);return p;}

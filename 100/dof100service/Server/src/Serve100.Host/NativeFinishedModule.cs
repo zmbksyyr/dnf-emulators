@@ -52,7 +52,8 @@ public static class NativeFinishedModule
     private static readonly NativeFinishedTemplates.Push[] AfterSelect=
         [new(13,"0218000000000000"),..NativeFinishedTemplates.AfterSelect];
 
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,
+        Func<LocalBattlePassDefinition?>? battlePass=null)
     {
         if(!NativeGameCodec.Enabled){foreach(var route in routes)yield return route;yield break;}
         var registered=new HashSet<RouteKey>();
@@ -60,7 +61,7 @@ public static class NativeFinishedModule
         {
             registered.Add(route.Key);
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:4 or 8 or 63 or 120 or 143}
-                ? new(route.Key,new PushAfter(route.Value)) : route;
+                ? new(route.Key,new PushAfter(route.Value,battlePass)) : route;
         }
         foreach(var (op,hex) in FirstLoginMode ? NativeFinishedTemplates.FixedReplies : new Dictionary<ushort,string>())
         {
@@ -103,7 +104,8 @@ public static class NativeFinishedModule
         {
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,body),token);
             if(opcode==1873)
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2035,packet.Sequence,Convert.FromHexString(After1873Hex)),token);
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2035,packet.Sequence,
+                    NativeEventClock.Project(2035,Convert.FromHexString(After1873Hex),checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()))),token);
             return new("NativeFinishedFixedReply",$"op={opcode}; reply copied from finished-server capture");
         }
     }
@@ -128,8 +130,9 @@ public static class NativeFinishedModule
             _=>push.Body
         };
     // 与 108 中隐藏的活动 2531 保持一致，避免套用样本账号的回归奖励可领状态和欢迎信。
-    public static bool Sent(NativeFinishedTemplates.Push push)=>push.Opcode is not (1811 or 1935);
-    private sealed class PushAfter(IFrameHandler inner) : IFrameHandler
+    // N1141 已由 LocalClassChangeModule 在加载角色时发送。补发零表会抹掉次数和资格。
+    public static bool Sent(NativeFinishedTemplates.Push push)=>push.Opcode is not (1141 or 1811 or 1935);
+    private sealed class PushAfter(IFrameHandler inner,Func<LocalBattlePassDefinition?>? battlePass) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -166,23 +169,44 @@ public static class NativeFinishedModule
             await SendPushes(pushes,"after",packet,context,token);
             return result;
         }
-        private static async ValueTask SendPushes(NativeFinishedTemplates.Push[] pushes,string when,WirePacket packet,
+        private async ValueTask SendPushes(NativeFinishedTemplates.Push[] pushes,string when,WirePacket packet,
             RouteContext context,CancellationToken token)
         {
             int sent=0;
+            uint now=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            var season=pushes.Any(p=>p.Opcode is 1850 or 1851 or 1852)?battlePass?.Invoke():null;
             foreach(var push in pushes)
             {
                 if(!Sent(push))continue;
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,push.Opcode,packet.Sequence,PushBody(context,push)),token);
+                var body=push.Opcode switch
+                {
+                    1850 or 1851 or 1852 or 1863=>LocalBattlePassModule.NativeBody(push,context.Session.Snapshot.Get<LocalAccountSnapshot>(),season),
+                    1981 or 2035=>NativeEventClock.Project(push.Opcode,push.Body,now),
+                    _=>PushBody(context,push)
+                };
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,push.Opcode,packet.Sequence,body),token);
                 sent++;
             }
             await context.RecordResultAsync("NativeFinishedPushes",$"{when}=1/{packet.Opcode}; count={sent}");
         }
         // 0/413 商城积分：模板是 0，换成账号钱包里的真实积分。
         private static byte[] PushBody(RouteContext context,NativeFinishedTemplates.Push push)
-            =>push.Opcode==413&&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} wallet?LocalMileagePackets.Login(wallet.Mileage):PushBodyCore(context,push);
-        private static byte[] PushBodyCore(RouteContext context,NativeFinishedTemplates.Push push)
-            =>NativeFinishedModule.PushBody(push,context.Session.Snapshot.Get<LocalAccountSnapshot>());
+        {
+            var snapshot=context.Session.Snapshot;
+            var account=snapshot.Get<LocalAccountSnapshot>();
+            if(push.Opcode is 413 or 851&&account?.Selected is {} character
+                &&snapshot.Get<LocalAssetsSnapshot>() is {} wallet&&wallet.Current(account)&&wallet.AccountRevision==account.AssetRevision)
+            {
+                if(push.Opcode==413)return LocalMileagePackets.Login(wallet.Mileage);
+                // C63 can also arrive after the asset projection. Never replace the live limits with zero rows.
+                if(wallet.CashPurchases.Keys.Any(id=>!LocalNpcPurchaseRules.IsCounter(id))
+                    ||context.CharacterCashPurchaseLimits?.Count>0||context.CashPurchasePolicies?.Count>0)
+                    return LocalCommerceModule.CashLimitsPacket(wallet,context.CashPurchaseLimits,character:character,
+                        characterLimits:context.CharacterCashPurchaseLimits,policies:context.CashPurchasePolicies,
+                        characterPolicies:context.CharacterCashPurchasePolicies);
+            }
+            return NativeFinishedModule.PushBody(push,account);
+        }
         private static bool InTown(GameSession session)=>
             session.Snapshot.Get<LocalDungeonState>()?.Phase is null or LocalDungeonPhase.Idle;
         private static bool FirstBootstrap(GameSession session)

@@ -32,6 +32,37 @@ public sealed record LocalFateWireObject(byte SourceOrdinal,uint SceneSlot,uint 
 /// currency, equipment, or reward authority; Host must publish a Game decision first.</summary>
 public static class LocalFatePackets
 {
+    // Event 4170 shares C681 with event 4171. Its time field is a report, never a grant authority.
+    public static uint ReadEvent4170(ReadOnlySpan<byte> body)
+    {
+        if(body.Length is <12 or >16||BinaryPrimitives.ReadUInt32LittleEndian(body)!=4170||body[12..].ContainsAnyExcept((byte)0))
+            throw new ProtocolException("Invalid event 4170 report");
+        return BinaryPrimitives.ReadUInt32LittleEndian(body[4..]);
+    }
+    public static byte[] Event4170Reply(uint kind)
+    {
+        var ack=new byte[48];
+        if(kind is 1 or 8)
+        {
+            ack[0]=1;
+            BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(1),4170);
+            BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(5),kind);
+        }
+        else
+        {
+            ack[1]=1;
+            BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(3),4170);
+        }
+        return ack;
+    }
+    // No verified reward owner yet. Preserve the existing disabled timer only for the timer request.
+    public static byte[] InactiveEvent4170Timer(uint now)
+    {
+        var timer=new byte[68];timer[0]=8;timer[9]=5;
+        BinaryPrimitives.WriteUInt32LittleEndian(timer.AsSpan(4),now);
+        return timer;
+    }
+
     public const int EventId=4171;
     public const ushort AuthorizeOpcode=1918,NodeOpcode=1919,ResultOpcode=1894,RankShopOpcode=681,
         EquipmentOpcode=1895,AbilityReportOpcode=1896,StateOpcode=2055;
@@ -380,13 +411,13 @@ public static class LocalFatePackets
     private static int Buff(int id)=>id>0?id:throw new ProtocolException("Invalid fate buff identity");
 
     // Matched clientAF044678…; N13 handler3401C60 common row call34022A7
-    // is in launcher82726B… ItemRaw119's patch list. List44 is3+119*N.
+    // is in launcher82726B… ItemRaw119's patch list. Unpatched list44 retains 153-byte rows.
     public static byte[] Collection44(IReadOnlyList<byte[]> itemCores119)
     {
-        if(itemCores119.Count>ushort.MaxValue || itemCores119.Count>(WireRules.MaximumFrameBytes-16-3)/119
-            || itemCores119.Any(core=>core.Length!=119))throw new ProtocolException("Invalid fate119-byte collection rows");
+        if(itemCores119.Count>ushort.MaxValue || itemCores119.Count>(WireRules.MaximumFrameBytes-16-3)/ItemCore.Width
+            || itemCores119.Any(core=>core.Length!=ItemCore.Legacy))throw new ProtocolException("Invalid fate119-byte collection rows");
         var w=new PacketWriter().U8(CollectionList).U16((ushort)itemCores119.Count);
-        foreach(byte[] core in itemCores119)w.Raw(core);return w.Bytes();
+        foreach(byte[] core in itemCores119)w.Raw(ItemCore.Widen(core));return w.Bytes();
     }
     // Same-hash N40 registered341DCB9 ->33F7E30 consumes3*U16,U32,
     // raw153 at33F7ECB, U8,U16. This raw call is NOT patched to119.

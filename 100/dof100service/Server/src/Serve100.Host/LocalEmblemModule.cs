@@ -8,6 +8,9 @@ public static class LocalEmblemModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
+        BodyProbes.Register(201,new ParseBodyProbe(body=>LocalEmblemPackets.ReadAvatar(body)));
+        BodyProbes.Register(907,new ParseBodyProbe(body=>LocalEmblemPackets.ReadEquipment(body)));
+        BodyProbes.Register(908,new ParseBodyProbe(body=>LocalEmblemPackets.ReadSocket(body)));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,201),new AvatarHandler());
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,907),new EquipmentHandler());
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,908),new SocketHandler());
@@ -35,15 +38,16 @@ public static class LocalEmblemModule
     {
         public override async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            var request=LocalEmblemPackets.ReadAvatar(packet.Body);
+            (byte Space,ushort Target,uint Reference,ImmutableArray<LocalEmblemRowView> Rows) request;
             try
             {
+                request=LocalEmblemPackets.ReadAvatar(packet.Body);
                 var character=context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected
                     ??throw new InvalidDataException("Emblem has no selected character");
                 if(!character.Gameplay.SpecialAssets.Items.Any(x=>x.Location==request.Space&&x.Slot==request.Target))
                     throw new InvalidDataException("Emblem target no longer matches the selected avatar list");
             }
-            catch(InvalidDataException ex){return await RejectAsync(context,packet,201,ex.Message,token);}
+            catch(Exception ex)when(ex is InvalidDataException or ProtocolException){return await RejectAsync(context,packet,201,ex.Message,token);}
             var result=await context.Session.SubmitAsync(new LocalEmblemCommand(packet.Sequence,request.Space,request.Target,request.Reference,
                 Slots(request.Rows)),token);
             var outcome=result.Outcome as LocalEmblemOutcome??throw new ProtocolException("Emblem owner omitted its result");
@@ -81,15 +85,16 @@ public static class LocalEmblemModule
     {
         public override async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            var request=LocalEmblemPackets.ReadEquipment(packet.Body);
+            (ushort Target,uint Reference,ImmutableArray<LocalEmblemRowView> Rows) request;
             try
             {
+                request=LocalEmblemPackets.ReadEquipment(packet.Body);
                 _=context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected
                     ??throw new InvalidDataException("Equipment emblem has no selected character");
                 if(!LocalItemRules.All(RequireAssets(context)).Any(x=>x.Location==0&&x.Slot==request.Target))
                     throw new InvalidDataException("Equipment emblem target no longer matches the main bag");
             }
-            catch(InvalidDataException ex){return await RejectAsync(context,packet,907,ex.Message,token);}
+            catch(Exception ex)when(ex is InvalidDataException or ProtocolException){return await RejectAsync(context,packet,907,ex.Message,token);}
             var result=await context.Session.SubmitAsync(new LocalEquipmentEmblemCommand(packet.Sequence,request.Target,request.Reference,Slots(request.Rows)),token);
             var outcome=result.Outcome as LocalEquipmentEmblemOutcome??throw new ProtocolException("Equipment emblem owner omitted its result");
             if(outcome.Result==LocalEmblemStatus.LeaseLost)throw new ProtocolException("Equipment emblem account owner is retired");
@@ -116,15 +121,16 @@ public static class LocalEmblemModule
     {
         public override async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            var request=LocalEmblemPackets.ReadSocket(packet.Body);
+            (ushort Target,uint Reference,ushort Material) request;
             try
             {
+                request=LocalEmblemPackets.ReadSocket(packet.Body);
                 _=context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected
                     ??throw new InvalidDataException("Equipment socket has no selected character");
                 if(!LocalItemRules.All(RequireAssets(context)).Any(x=>x.Location==0&&x.Slot==request.Target))
                     throw new InvalidDataException("Equipment socket target no longer matches the main bag");
             }
-            catch(InvalidDataException ex){return await RejectAsync(context,packet,908,ex.Message,token);}
+            catch(Exception ex)when(ex is InvalidDataException or ProtocolException){return await RejectAsync(context,packet,908,ex.Message,token);}
             var result=await context.Session.SubmitAsync(new LocalEquipmentSocketCommand(packet.Sequence,request.Target,request.Reference,request.Material),token);
             var outcome=result.Outcome as LocalEquipmentSocketOutcome??throw new ProtocolException("Equipment socket owner omitted its result");
             if(outcome.Result==LocalEmblemStatus.LeaseLost)throw new ProtocolException("Equipment socket account owner is retired");

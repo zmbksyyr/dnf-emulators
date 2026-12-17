@@ -183,6 +183,8 @@ public sealed class LocalGuildRegistry(LocalGuildState state)
         guild=FindByName(guildName);
         if(guild is null)return LocalGuildError.Generic;
         if(Of(character.Id) is not null)return LocalGuildError.AlreadyMember;
+        // 直接加入时先校验会籍和容量。Join 只在入会成功后清理本人的旧申请。
+        if(guild.JoinMode==1)return guild.Master is null?LocalGuildError.Generic:Join(guild.Id,character,now);
         foreach(var g in State.Guilds)g.Applications.RemoveAll(a=>a.Id==character.Id);
         guild.Applications.Add(new(){Id=character.Id,Name=character.Name,Account=character.Account,Job=character.Job,
             Grow=character.Grow,Level=character.Level,Message=Clip(message,LocalGuildRules.MessageMax),At=now});
@@ -205,8 +207,8 @@ public sealed class LocalGuildRegistry(LocalGuildState state)
         if(guild?.Member(actor) is not {} me||!LocalGuildRules.CanManage(me.Grade))return LocalGuildError.Generic;
         application=guild.Applications.FirstOrDefault(a=>a.Id==applicant);
         if(application is null)return LocalGuildError.Generic;
-        guild.Applications.Remove(application);
-        if(!approve)return LocalGuildError.None;
+        if(!approve){guild.Applications.Remove(application);return LocalGuildError.None;}
+        // 审批期间可能已满员，失败应保留原申请。
         return Join(guild.Id,new(application.Id,application.Name,application.Account,application.Job,application.Grow,application.Level),now);
     }
     /// <summary>刷新在线成员的名字/等级/职业快照并记录最后在线时间。</summary>

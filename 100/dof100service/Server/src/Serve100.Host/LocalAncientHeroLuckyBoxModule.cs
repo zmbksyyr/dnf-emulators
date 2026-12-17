@@ -34,16 +34,34 @@ public static class LocalAncientHeroLuckyBoxModule
                 throw new ProtocolException("Ancient hero lucky-box account owner is retired");
             var frames=new List<byte[]>();
             void Add(byte cls,ushort opcode,byte[] body)=>frames.Add(PacketCodec.EncodeGame(PacketDirection.ServerToClient,cls,opcode,packet.Sequence,body));
-            if(outcome.Assets is {} assets)
+            bool opened=outcome.Result==LocalAncientHeroLuckyBoxStatus.Opened;
+            if(opened && outcome.BeforeAssets is {} before && outcome.Assets is {} committed)
             {
-                // ACK1829 reads the source count from inventory while updating the UI.
-                // Publish committed absolute inventories first; no local grant is inferred.
+                // ACK1829 reads the source count. Compare the same transaction's slots so merged
+                // rewards carry absolute counts and an emptied source keeps its place in slot order.
+                var prior=LocalItemRules.All(before).ToDictionary(row=>(row.Location,row.Slot));
+                var after=LocalItemRules.All(committed).ToDictionary(row=>(row.Location,row.Slot));
+                var changed=prior.Keys.Union(after.Keys).Where(key=>!prior.TryGetValue(key,out var old)
+                    || !after.TryGetValue(key,out var current) || !LocalItemRules.Same(old,current)).ToArray();
+                var ordinary=changed.Where(key=>key.Location==0).OrderBy(key=>key.Slot).ToArray();
+                var delta=new PacketWriter().U8(0).U16(checked((ushort)ordinary.Length));
+                foreach(var key in ordinary)
+                    delta.Raw(after.TryGetValue(key,out var item)
+                        ?ItemCore.Widen(LocalAssetsPackets.ItemRow(LocalAssetsModule.ItemView(item))):ItemCore.Empty(key.Slot));
+                Add(0,14,delta.Bytes());
+                if(changed.Any(key=>key.Location==LocalItemRules.CommonInventoryLocation))
+                    Add(0,13,LocalAssetsModule.CommonInventoryPacket(committed));
+                if(changed.Any(key=>key.Location==7))
+                    Add(0,13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,committed));
+            }
+            else if(outcome.Assets is {} assets)
+            {
+                // Retain full recovery projections for failures, replay and owners without a pre-image.
                 Add(0,13,LocalAssetsModule.BagPacket(assets));
                 Add(0,13,LocalAssetsModule.CommonInventoryPacket(assets));
                 if(assets.Items.Any(row=>row.Location==7))
                     Add(0,13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets));
             }
-            bool opened=outcome.Result==LocalAncientHeroLuckyBoxStatus.Opened;
             Add(1,1829,opened?LocalAncientHeroLuckyBoxPackets.Opened(request.Mode,request.SelectedBoxIndex,
                 checked((int)outcome.Assets!.TreasureGauge),outcome.Results.Select(row=>new LocalAncientHeroLuckyBoxReward(
                     row.BoxType,row.ResultGrade,row.TemplateId,row.Count,row.LimitedTemplateId,row.LimitedCount)).ToArray())

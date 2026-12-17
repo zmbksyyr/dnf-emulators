@@ -499,7 +499,7 @@ internal static partial class LocalGameplayRulesTests
         foreach(uint id in new uint[]{1107,1113})
         {
             var row=potionAssets.Items.Single(i=>i.Template.TemplateId==id);var actual=potionReceipt.Grants.Single(g=>g.TemplateId==id);
-            Check.Equal(5U,row.Count);Check.Equal((byte)0,row.Location);Check.True(row.Slot is >=65 and <=120);
+            Check.Equal(5U,row.Count);Check.Equal((byte)0,row.Location);Check.Equal((ushort)(id==1107?3:4),row.Slot);
             Check.True(row.InstanceId!=Guid.Empty);Check.Equal(row.InstanceId,actual.InstanceId);Check.Equal(5U,actual.Granted);
         }
         var potionReplay=await potionExecutor.ExecuteAsync(new LocalQuestCompleteCommand(102),Context(potionComplete.Account,potionAssets),default);

@@ -100,7 +100,7 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
                 return new("LocalWhisper","Handled by town world");
             case LocalPartyWorldPackets.ChatOpcode:
                 var (mode,text)=LocalPartyWorldPackets.ReadChat(packet.Body);
-                await world.ChatAsync(context.Session,mode,text,token);
+                await world.ChatAsync(context.Session,mode,text,token,packet.Sequence);
                 return new("LocalPartyChat","Handled by town world");
             case LocalPartyWorldPackets.PathReportOpcode:
                 var report=LocalPartyWorldPackets.ReadPathReport(packet.Body);

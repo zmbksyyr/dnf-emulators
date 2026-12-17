@@ -18,6 +18,7 @@ internal static class NativePaddedRequestTests
         yield return("Native avatar dyed and linked rows preserve both blocks and a full equipment set",AvatarVariableRows);
         yield return("Native avatar roster carries all twelve slots and keeps the next character aligned",AvatarRoster);
         yield return("Native avatar expanded bag fits 480 socketed dyed items and rejects oversized details",AvatarExpandedBag);
+        yield return("Native 201 206 256 907 908 237 44 and 507 retain zero fields and reject short inputs",EmblemAndItemFields);
         yield return("Native padded op507 quest ticket picks 19 bytes and rejects truncated or nonzero tail",QuestTicket507);
         yield return("Native padded op707 purchase count accepts 4-byte native and 8-byte zero-tail bodies",FateExchange707);
         yield return("Native padded op1767 mission picks 29 bytes; 1768 and 1772 keep native shapes",BattlePassBodies);
@@ -229,6 +230,11 @@ internal static class NativePaddedRequestTests
                     Check.True(frames.SkipLast(1).Select(p=>(p.Class,p.Opcode))
                         .SequenceEqual(expected.Select(op=>((byte)0,op))));
                     Check.Bytes(Hex("0104000000000000"),frames.Single(p=>p.Opcode==2078).Body);
+                    uint clock=BinaryPrimitives.ReadUInt32LittleEndian(frames.Single(p=>p.Opcode==2035).Body.AsSpan(105));
+                    var eventState=frames.Single(p=>p.Opcode==1981).Body;
+                    Check.Equal(clock,BinaryPrimitives.ReadUInt32LittleEndian(eventState.AsSpan(4)));
+                    Check.Equal(clock+1080u,BinaryPrimitives.ReadUInt32LittleEndian(eventState.AsSpan(25)));
+                    Check.True(Math.Abs((long)clock-DateTimeOffset.UtcNow.ToUnixTimeSeconds())<60);
                     Check.Equal($"before=1/143; count={expected.Length}",logs.Single()!);
                 }
                 else Check.Equal(0,logs.Count);
@@ -247,6 +253,16 @@ internal static class NativePaddedRequestTests
             await session.SubmitAsync(new Scene(LocalDungeonPhase.Ready));
             await Sync(false);
             await session.SubmitAsync(new Scene(LocalDungeonPhase.Idle));
+            if(routes.TryGetValue(1873,out var loading))
+            {
+                frames.Clear();
+                await loading.HandleAsync(Packet(1873,new byte[32]),context,default);
+                Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{1873,2035}));
+                Check.True(Math.Abs((long)BitConverter.ToUInt32(frames[1].Body,105)-DateTimeOffset.UtcNow.ToUnixTimeSeconds())<60);
+            }
+            Check.Throws<ProtocolException>(()=>NativeEventClock.Project(2035,new byte[375],123));
+            var completed=new byte[952];completed[24]=5;
+            Check.Equal(0u,BitConverter.ToUInt32(NativeEventClock.Project(1981,completed,456),25));
             await Sync(true);
             await Sync(false);
         }
@@ -325,6 +341,42 @@ internal static class NativePaddedRequestTests
         return selected.Packet;
     }
 
+    private static Task EmblemAndItemFields()
+    {
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            _=LocalEmblemModule.Routes().ToList();
+            _=LocalTeleportModule.Routes().ToList();
+            _=LocalAvatarDrillModule.Routes((_,_)=>{}).ToList();
+            _=LocalEmblemCompoundModule.Routes(_=>{}).ToList();
+            _=NativeFinishedModule.Routes([]).ToList();
+            _=new LocalQuestTicketModule(null!).Routes([]).ToList();
+            void Verify(ushort op,byte[] body)
+            {
+                int block=Cn115CipherDispatch.Slots[Cn115CipherDispatch.SelectAlgo(op)].BlockSize;
+                var padded=new byte[(body.Length+block-1)/block*block];body.CopyTo(padded,0);
+                Selected(op,padded,body);
+                Rejects(op,[]);Rejects(op,body[..^1]);Rejects(op,[..body,1]);
+            }
+            Verify(201,new PacketWriter().U8(3).U16(9).U32(11).U8(1).U16(289).U32(12).U8(0).Bytes());
+            Verify(907,new PacketWriter().U16(9).U32(11).U8(1).U16(289).U32(12).U8(0).Bytes());
+            Verify(908,new PacketWriter().U16(9).U32(11).U16(65).Bytes());
+            var teleport=new PacketWriter().U16(65).U32(11).U8(0).U32(30).U8(3).U16(10).U16(0).Bytes();
+            Selected(237,teleport,teleport);Rejects(237,teleport[..^1]);
+            int stride=Cn115CipherDispatch.Slots[Cn115CipherDispatch.SelectAlgo(237)].BlockSize;
+            Selected(237,[..teleport,1,..new byte[stride-1]],[..teleport,1]);
+            Rejects(237,[..teleport,1,1]);
+            Verify(206,new PacketWriter().U16(0).U32(11).U16(65).Bytes());
+            Verify(256,new PacketWriter().U8(2).U32(2500000).U16(289).U32(2500001).U16(290).Bytes());
+            var potion=new PacketWriter().U16(65).U8(0).U32(11).U32(12).U32(0).Bytes();
+            Verify(44,potion);Accepts(44,[..potion,0]);
+            Verify(507,Hex("420000000000003A0000000000000000000000"));
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+        return Task.CompletedTask;
+    }
     private static Task QuestTicket507()
     {
         // Every op507 wrapper shares the 19-byte reader, so the probe is registered once for the opcode.

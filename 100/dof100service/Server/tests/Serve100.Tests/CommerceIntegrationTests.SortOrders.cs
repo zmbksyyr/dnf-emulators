@@ -22,7 +22,7 @@ internal static partial class CommerceIntegrationTests
         {
             bool equipment=first==9;catalog.Items[id]=new(grade,type,color);
             var template=new LocalItemTemplate(id,equipment?LocalItemKind.Equipment:LocalItemKind.Stackable,first,(ushort)(first==289?360:first+55),
-                equipment?part:ushort.MaxValue,equipment?1u:100,equipment?(ushort)45:(ushort)0,level,ushort.MaxValue,Hash){WornSlotIsNative=equipment,PvfGiftItem=expiry is not null,ResourceExpiration=expiry};
+                equipment?part:ushort.MaxValue,equipment?1u:100,equipment?(ushort)45:(ushort)0,level,ushort.MaxValue,Hash){WornSlotIsNative=equipment,PvfGiftItem=expiry is not null,RelativeLifetimeSeconds=expiry is null?0u:86400u};
             byte[] core=new byte[119];if(expiry is {} deadline)BinaryPrimitives.WriteInt32LittleEndian(core.AsSpan(56),checked((int)deadline));
             grants.Add(new(template,1,new(equipment?1234567u:0u,equipment?(ushort)37:(ushort)0,ExpiresAt:expiry),core.ToImmutableArray()));
         }

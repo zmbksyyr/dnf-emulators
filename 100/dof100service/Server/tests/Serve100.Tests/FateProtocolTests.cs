@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
@@ -7,7 +8,7 @@ internal static class FateProtocolTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("Fate178 state and fifteen-byte authorization match frozen independent vectors",StateAndAuthorization);
+        yield return("Fate178 state and authorization with final zero match frozen independent vectors",StateAndAuthorization);
         yield return("Fate node/result requests retain opaque bytes and reject incorrect finalized widths",NodeAndResult);
         yield return("Fate rank/shop/equipment requests preserve reported operands without granting authority",Selectors);
         yield return("Fate native faction12 is distinct from rank16 and preserves exact operands",Faction);
@@ -39,7 +40,7 @@ internal static class FateProtocolTests
             "44332211887766557856341200000000000103000000010101000000"+
             "00000000000000000900000000000000");
         Check.Equal(178,expected.Length);Check.Bytes(expected,LocalFatePackets.State178(state));
-        Check.Bytes(Convert.FromHexString("010000000000010203040506070809"),LocalFatePackets.Authorize15([0,1,2,3,4,5,6,7,8,9]));
+        Check.Bytes(Convert.FromHexString("01000000000001020304050607080900"),LocalFatePackets.Authorize15([0,1,2,3,4,5,6,7,8,9]));
         Check.Bytes(Convert.FromHexString("00010203040506070809"),LocalFatePackets.Presets10([0,1,2,3,4,5,6,7,8,9]));
         Check.Bytes([0,0,0],LocalFatePackets.AuthorizeRejected());LocalFatePackets.ReadAuthorize([]);
         Check.Throws<ProtocolException>(()=>LocalFatePackets.ReadAuthorize([0]));
@@ -264,6 +265,19 @@ internal static class FateProtocolTests
         Check.Throws<ProtocolException>(()=>LocalFatePackets.Collection44([new byte[118]]));
         int maximum=(WireRules.MaximumFrameBytes-16-3)/119;
         Check.Throws<ProtocolException>(()=>LocalFatePackets.Collection44(Enumerable.Repeat(core119,maximum+1).ToArray()));
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            byte[] second=core119.Reverse().ToArray();
+            Check.Bytes([44,2,0,..core119,..new byte[34],..second,..new byte[34]],LocalFatePackets.Collection44([core119,second]));
+            Check.Bytes([44,0,0],LocalFatePackets.Collection44([]));
+            Check.Throws<ProtocolException>(()=>LocalFatePackets.Collection44([new byte[153]]));
+            int nativeMaximum=(WireRules.MaximumFrameBytes-16-3)/153;
+            Check.Equal(3+nativeMaximum*153,LocalFatePackets.Collection44(Enumerable.Repeat(core119,nativeMaximum).ToArray()).Length);
+            Check.Throws<ProtocolException>(()=>LocalFatePackets.Collection44(Enumerable.Repeat(core119,nativeMaximum+1).ToArray()));
+        }
+        finally{NativeGameCodec.Enabled=previous;}
         byte[] core153=Enumerable.Range(0,153).Select(v=>(byte)v).ToArray();
         Check.Bytes([..Convert.FromHexString("3412A2A1B2B156340000"),..core153,..Convert.FromHexString("003412")],
             LocalFatePackets.Ground40(0x1234,0xA1A2,0xB1B2,0x3456,core153));

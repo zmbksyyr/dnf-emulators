@@ -7,6 +7,7 @@ public static class LocalPetRenameModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
     {
+        BodyProbes.Register(100,new ParseBodyProbe(body=>LocalPetRenamePackets.Read(body)));
         foreach(var route in inner)
             if(route.Key is not {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:100})yield return route;
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,100),new Handler());

@@ -5,6 +5,7 @@ public static class LocalAvatarDyePackets
     // AF044 03883060: ordinary dye bag index then avatar bag index, U16 each.
     public static (ushort Source,ushort Avatar) Read(ReadOnlySpan<byte> body)
     {
+        if(body.Length!=4)throw new ProtocolException("Avatar dye request length is invalid");
         var r=new PacketReader(body);ushort source=r.U16(),avatar=r.U16();r.End();
         if(avatar>479)throw new ProtocolException("Dye inventory index is invalid");
         return(source,avatar);

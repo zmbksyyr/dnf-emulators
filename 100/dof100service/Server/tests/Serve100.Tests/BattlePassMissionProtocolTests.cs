@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
@@ -14,6 +15,7 @@ internal static class BattlePassMissionProtocolTests
         yield return("Battle Pass mission route limits native shop reports to fixed commands and claims by group ID",Route);
         yield return("Battle Pass mission login comes only from successful C4 and failed projection retries",LoginAndProjection);
         yield return("Battle Pass mission period refresh precedes the first gameplay event after reset",RefreshBeforeGameplay);
+        yield return("Native C1772 repeats current battle pass progress and falls back without a bound season",NativeProgress);
     }
     private static byte[] Body(byte action,ushort id,int argument,int slot=0)
     {
@@ -60,6 +62,7 @@ internal static class BattlePassMissionProtocolTests
         public List<bool> Refreshes {get;}=[];
         public List<LocalBattlePassMissionClaimCommand> Claims {get;}=[];
         public int Visits {get;private set;}
+        public int SocialReads {get;private set;}
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
         {
             if(command is Set set)return ValueTask.FromResult(new CommandEffect("fixture",new FixtureOutcome(set.Account,set.Assets)));
@@ -70,6 +73,8 @@ internal static class BattlePassMissionProtocolTests
             {Claims.Add(claim);return ValueTask.FromResult(new CommandEffect("LocalBattlePass",new LocalBattlePassOutcome("MissionClaimed",account,assets)));}
             if(command is LocalBattlePassShopVisitCommand)
             {Visits++;return ValueTask.FromResult(new CommandEffect("LocalBattlePass",new LocalBattlePassOutcome("ShopVisited",account,assets)));}
+            if(command is LocalBattlePassSocialReadCommand)
+            {SocialReads++;return ValueTask.FromResult(new CommandEffect("LocalBattlePass",new LocalBattlePassOutcome("SocialRead",account,assets)));}
             throw new InvalidOperationException("Unexpected test command");
         }
     }
@@ -106,6 +111,64 @@ internal static class BattlePassMissionProtocolTests
         await handler.HandleAsync(Packet(1767,Body(1,25,1,0)),context,default);
         Check.Equal(1,executor.Claims.Count);Check.Equal(new LocalBattlePassMissionClaimCommand(LocalBattlePassMissionGroup.Weekly,25),executor.Claims[0]);
         Check.Equal(17,frames.Single(frame=>frame.Opcode==1767).Body.Length);Check.Equal(0,executor.Refreshes.Count);
+    }
+    private static async Task NativeProgress()
+    {
+        var executor=new Executor();await using var session=new GameSession(8,executor);
+        var f=await Initialize(session,LocalEntryPhase.TownReady);
+        var initial=f.Account.Premium.BattlePass.MissionState;
+        var missions=initial with {Daily=initial.Daily.SetItem(0,new(1,10,true)),DailyClaims=1,SeasonDailyClaims=1,
+            Weekly=initial.Weekly.SetItem(1,new(24,4)),Season=initial.Season.SetItem(29,new(71,10))};
+        var pass=f.Account.Premium.BattlePass with {Certificate=true,Level=7,Experience=234,Claims="01"+new string('0',54),MissionState=missions};
+        var premium=f.Account.Premium with {BattlePass=pass};
+        var account=f.Account with {Premium=premium};var assets=f.Assets with {Premium=premium};
+        await session.SubmitAsync(new Set(account,assets));
+        LocalBattlePassDefinition? catalog=f.Definition;
+        var frames=new List<WirePacket>();
+        var context=new RouteContext(session,(bytes,_)=>
+        {frames.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            var routes=LocalBattlePassModule.Routes([],()=>catalog).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
+            await routes[1767].HandleAsync(Packet(1767,Body(0,2,1)),context,default);
+            var current=frames.Where(p=>p.Opcode is 1850 or 1851 or 1852).ToArray();
+            Check.True(current.Select(p=>p.Opcode).SequenceEqual(new ushort[]{1850,1851,1852}));
+            Check.Bytes(LocalBattlePassPackets.Info(true,7,234),current[0].Body);
+            Check.Bytes(LocalBattlePassPackets.Rewards(pass.Claims),current[2].Body);
+            var rows=current[1].Body;
+            Check.Equal(505,rows.Length);Check.Bytes(new byte[]{10,0,0,0,1,1},rows[4..10]);
+            Check.Equal((byte)4,rows[7*12+4]);Check.Equal((byte)1,rows[41*12+8]);
+            foreach(byte mode in new byte[]{2,0,1,2})
+            {
+                frames.Clear();var request=new byte[15];request[13]=mode;
+                await routes[1772].HandleAsync(Packet(1772,request),context,default);
+                Check.True(frames.Select(p=>p.Opcode).SequenceEqual(mode==2
+                    ?new ushort[]{1772,1850,1851,1852,1863}:new ushort[]{1772,1850,1851,1852,1863,488}));
+                Check.Equal((byte)1,frames[0].Class);Check.True(frames.Skip(1).All(p=>p.Class==0));
+                Check.Bytes(mode==2?new byte[]{1}:new byte[]{0,0,0},frames[0].Body);
+                for(int i=0;i<3;i++)Check.Bytes(current[i].Body,frames[i+1].Body);
+                Check.Bytes(new byte[8],frames[4].Body);
+            }
+            var templates=NativeFinishedTemplates.AfterBootstrap.Where(p=>p.Opcode is 1850 or 1851 or 1852 or 1863).ToArray();
+            foreach(var push in templates)
+            {
+                Check.Bytes(push.Body,LocalBattlePassModule.NativeBody(push,null,catalog));
+                Check.Bytes(push.Body,LocalBattlePassModule.NativeBody(push,account with {Selected=null},catalog));
+                Check.Bytes(push.Body,LocalBattlePassModule.NativeBody(push,account,f.Definition with {ResourceHash=new string('B',64)}));
+            }
+            catalog=null;frames.Clear();var read=new byte[14];read[13]=2;
+            await routes[1772].HandleAsync(Packet(1772,read),context,default);
+            Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{1772,1850,1851,1852,1863}));
+            Check.Bytes(new byte[]{1},frames[0].Body);
+            for(int i=0;i<4;i++)Check.Bytes(templates[i].Body,frames[i+1].Body);
+            Check.Equal(2,executor.SocialReads);Check.Equal(1,executor.Visits);
+            Check.Equal(0,executor.Refreshes.Count);Check.Equal(0,executor.Claims.Count);
+            Check.Equal(account,session.Snapshot.Get<LocalAccountSnapshot>()!);
+            Check.Equal(assets,session.Snapshot.Get<LocalAssetsSnapshot>()!);
+        }
+        finally{NativeGameCodec.Enabled=previous;}
     }
     private static async Task LoginAndProjection()
     {

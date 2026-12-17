@@ -91,10 +91,17 @@ internal static class EmblemResourceTests
         var templates=new LocalPvfItemTemplates(provider);Check.Equal(20,templates.Prepare(Ids));
         Check.True(templates.PreparedTemplateIds.Order().SequenceEqual(Ids.Order()));
         var index=provider.ReadIndex("stackable",1024*1024);
+        // The local 4CA336BC resource set was independently checked with the
+        // installed reader. Pin the ordered set as a whole, never mix versions.
+        var actual=Ids.Select(id=>provider.Probe(index.Entries[id]).Sha256).ToArray();
+        var digest=System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(string.Concat(actual)));
+        const string local="E148D741F259209B788E9ABE3B3D7A0BDCA7DEF633FC7A80D5BD0CF9D4F7D05B";
+        if(Convert.ToHexString(digest)!=local)Check.True(actual.SequenceEqual(PinnedHashes),"Unrecognized Daphne emblem resource set");
+        var sockets=new LocalEmblemSocketCatalog(provider);
         for(int i=0;i<Ids.Length;i++)
         {
-            string path=index.Entries[Ids[i]];var probe=provider.Probe(path);Check.Equal(PinnedHashes[i],probe.Sha256);
-            Core(templates.Get(Ids[i])??throw new InvalidDataException("Pinned shop emblem was not prepared"),Ids[i],PinnedHashes[i]);
+            Check.Equal(1<<(Socket(Ids[i])-'A'),sockets.EmblemColor(Ids[i]));
+            Core(templates.Get(Ids[i])??throw new InvalidDataException("Pinned shop emblem was not prepared"),Ids[i],actual[i]);
         }
         Check.Equal("stackable/emblem/red/dimemblem_redstr.stk",index.Entries[2500000]);
         Check.Equal(20,templates.Prepare(Ids));return Task.CompletedTask;

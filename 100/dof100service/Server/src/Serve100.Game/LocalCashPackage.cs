@@ -8,6 +8,8 @@ public sealed record LocalCashPackageOffer(LocalItemTemplate Template,ImmutableA
 
 public static class LocalCashPackageRules
 {
+    public const uint SaintPackageId=490709585;
+
     public static LocalAssetsSnapshot Open(LocalAccountSnapshot account,LocalAssetsSnapshot before,ushort slot,
         LocalCashPackageOffer offer,DateTimeOffset now)
     {

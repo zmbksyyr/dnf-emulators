@@ -156,6 +156,22 @@ public static class LocalCommerceModule
                     // The result window reads the updated inventory; clear common command pending after the absolute update.
                     await Notice(14,update);await Ack([1]);break;
                 case LocalCashPackageOpenCommand open:
+                    if(opcode==510 && outcome.OpenedBoxTemplate==LocalCashPackageRules.SaintPackageId)
+                    {
+                        // This fixed package answers on 160. The window lists new quantities with zero flags,
+                        // while inventory updates carry the absolute committed stacks, including a reused source slot.
+                        var rewards=outcome.GiftRewards.Select(row=>new LocalSelectionBoxReward(row.TemplateId,row.Count,0)).ToArray();
+                        var grantedIds=outcome.Grants.Where(g=>g.Location==0).Select(g=>g.InstanceId).ToHashSet();
+                        var rows=LocalItemRules.All(assets).Where(row=>row.Location==0 && (row.Slot==open.Slot || grantedIds.Contains(row.InstanceId)))
+                            .Select(View).ToArray();
+                        var response=LocalCommercePackets.SelectionBoxOpened(outcome.OpenedBoxTemplate,open.Slot,rewards);
+                        var delta=LocalAssetsPackets.OrdinaryBagDelta(null,rows,rows.Any(row=>row.Slot==open.Slot)?[]:[open.Slot]);
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,160,packet.Sequence,response),token);
+                        await Notice(14,delta);
+                        await Notice(13,LocalAssetsModule.CommonInventoryPacket(assets));
+                        await Notice(13,LocalFateModule.CollectionPacket(assets));
+                        break;
+                    }
                     if(opcode==160&&outcome.CargoStageGiftApplied)await Ack(LocalCommercePackets.CargoStageGiftOpened(open.Slot));
                     else if(opcode==160)await GiftResult(open.Slot);
                     else await Ack(LocalCommercePackets.CashPackageOpened(open.Slot));

@@ -259,7 +259,11 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     {
                         if(open.RequestOpcode!=510 || !open.Selections.IsEmpty || !open.Candidates.IsEmpty || open.RandomRequest)
                             throw new InvalidDataException("Fixed cash package cannot accept choices");
-                        next=LocalCashPackageRules.Open(account,before,open.Slot,catalog.ResolvePackage(box.Template.TemplateId),openTime);
+                        var package=catalog.ResolvePackage(box.Template.TemplateId);
+                        next=LocalCashPackageRules.Open(account,before,open.Slot,package,openTime);
+                        // The result window lists this grant in package order, independently of the merged inventory slots.
+                        if(openedBoxTemplate==LocalCashPackageRules.SaintPackageId)
+                            giftRewards=package.Contents.Select(row=>new LocalGiftBoxReward(row.Template.TemplateId,row.Count,row.Template)).ToImmutableArray();
                     }
                     status=LocalCommerceStatus.PackageOpened;
                     (next,contractGrant)=ActivateContracts(before,next,giftRewards,openTime);

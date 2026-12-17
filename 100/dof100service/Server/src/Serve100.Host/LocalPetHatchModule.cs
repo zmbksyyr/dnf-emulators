@@ -8,6 +8,7 @@ public static class LocalPetHatchModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
     {
+        BodyProbes.Register(102,new ParseBodyProbe(body=>LocalPetHatchPackets.Read(body)));
         foreach(var route in inner)
             if(route.Key is not {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:102})yield return route;
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,102),new Handler());

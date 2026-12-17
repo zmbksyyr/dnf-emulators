@@ -8,6 +8,7 @@ public static class LocalAvatarCompoundPackets
     // Matched live protected client C1B772..., base140000000. Sender RVA04BB81C0..04BB8643.
     public static LocalAvatarCompoundRequest Read(ReadOnlySpan<byte> body)
     {
+        if(body.Length!=22)throw new ProtocolException("Avatar compound request length is invalid");
         var r=new PacketReader(body);var result=new LocalAvatarCompoundRequest(r.U16(),r.U16(),r.U32(),r.U16(),r.U32(),r.U32(),r.U16(),r.U8(),r.U8());r.End();
         if(result.First>479||result.Second>479||result.First==result.Second||result.RandomStyle>1)
             throw new ProtocolException("Compound avatar slots or flags are invalid");

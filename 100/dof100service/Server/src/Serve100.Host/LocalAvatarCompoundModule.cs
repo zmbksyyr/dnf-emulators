@@ -6,7 +6,10 @@ namespace Serve100.Host;
 public static class LocalAvatarCompoundModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(Action<byte,IEnumerable<uint>> prepare,Action<byte>? prepareMemory=null)
-    {yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,99),new Handler(prepare,prepareMemory));}
+    {
+        BodyProbes.Register(99,new ParseBodyProbe(body=>LocalAvatarCompoundPackets.Read(body)));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,99),new Handler(prepare,prepareMemory));
+    }
     private sealed class Handler(Action<byte,IEnumerable<uint>> prepare,Action<byte>? prepareMemory):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)

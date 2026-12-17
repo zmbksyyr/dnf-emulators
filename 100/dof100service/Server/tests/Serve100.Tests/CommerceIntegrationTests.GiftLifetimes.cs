@@ -30,7 +30,12 @@ internal static partial class CommerceIntegrationTests
         Ordinary(GiftEquipment() with {DailyDeletion=true},before,boundary);
         Ordinary(GiftEquipment() with {DailyDeletion=true},boundary,boundary.AddDays(1));
         Ordinary(GiftEquipment() with {DailyDeletion=true,RelativeLifetimeSeconds=30},boundary,boundary.AddSeconds(30));
-        Ordinary(GiftEquipment() with {DailyDeletion=true,ResourceExpiration=boundary.AddSeconds(15).ToUnixTimeSeconds()},boundary,boundary.AddSeconds(15));
+        var daily=GiftEquipment() with {DailyDeletion=true,ResourceExpiration=boundary.AddSeconds(15).ToUnixTimeSeconds()};
+        Check.Equal(OrdinaryGiftExpiry,daily.ResourceExpiration!.Value);
+        Ordinary(daily,boundary,boundary.AddDays(1));
+        var limit=DateTimeOffset.FromUnixTimeSeconds(OrdinaryGiftExpiry);
+        Ordinary(daily,limit.AddSeconds(-15),limit);
+        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Grant(daily,1,limit));
         var saturday=DateTimeOffset.Parse("2026-10-17T06:00:00+08:00");
         Ordinary(GiftEquipment() with {WeeklyDeletionDay=6},saturday.AddSeconds(-1),saturday);
         Ordinary(GiftEquipment() with {WeeklyDeletionDay=6},saturday,saturday.AddDays(7));
@@ -107,7 +112,7 @@ internal static partial class CommerceIntegrationTests
         var relative=LocalPvfGiftItemTemplates.Parse(20,true,definition+"[usable period]\n7\n",Hash);
         Check.Equal(LocalItemKind.Weapon,relative.Kind);Check.True(relative.PvfGiftItem);Check.Equal(7u*86400,relative.RelativeLifetimeSeconds);
         var absolute=LocalPvfGiftItemTemplates.Parse(20,true,definition+"[expiration date]\n`2030-10-28 06:00:00`\n",Hash);
-        Check.Equal(GiftExpiry,absolute.ResourceExpiration!.Value);Check.True(absolute.PvfGiftItem);
+        Check.Equal(OrdinaryGiftExpiry,absolute.ResourceExpiration!.Value);Check.True(absolute.PvfGiftItem);
         var sealedWeapon=LocalPvfGiftItemTemplates.Parse(20,true,definition+"[attach type]\n`[sealing]`\n",Hash);
         Check.True(sealedWeapon.InitialSealed);Check.True(sealedWeapon.PvfGiftItem);
         return Task.CompletedTask;

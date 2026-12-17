@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Net;
 using System.Net.Sockets;
@@ -5,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
@@ -13,12 +15,13 @@ internal static class LocalAncientHeroLuckyBoxHostTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Ancient hero lucky box host committed inventories precede result and failure has notice",Opening);
+        yield return("Ancient hero lucky box native ten-open publishes merged stacks and source clear before ACK1829",NativeDelta);
         yield return("Ancient hero lucky box finish is read-only and existing heartbeat restores gauge",FinishAndHeartbeat);
         yield return("Ancient hero lucky box1831 TCP reads the current gauge without opening or replaying a reward",GaugeQuery);
     }
     private sealed record Seed(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets):SessionCommand;
     private sealed record Boot(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets):IModuleOutcome
-    {public string Status=>"Boot";public ImmutableArray<IModuleState> StateChanges=>[Account,Assets];}
+    {public string Status=>"Boot";public ImmutableArray<IModuleState> StateChanges=>[Account,Assets,new LocalChannelState(LocalChannelKind.Town,true)];}
     private sealed class Executor:ICommandExecutor
     {
         public LocalAncientHeroLuckyBoxStatus Status=LocalAncientHeroLuckyBoxStatus.Opened;
@@ -62,6 +65,39 @@ internal static class LocalAncientHeroLuckyBoxHostTests
         }
         executor.Status=LocalAncientHeroLuckyBoxStatus.LeaseLost;frames.Clear();
         await Check.ThrowsAsync<ProtocolException>(async()=>await handler.HandleAsync(request,context,default));Check.Equal(0,frames.Count);
+    }
+
+    private static async Task NativeDelta()
+    {
+        var f=await LocalAncientHeroLuckyBoxTests.Create();
+        await using var owner=new GameSession(8,new LocalAncientHeroLuckyBoxExecutor(f.Store,
+            new LocalAncientHeroLuckyBoxTests.Catalog(),new LocalAncientHeroLuckyBoxTests.Towns(),new Executor(),random:n=>n-1));
+        await f.Reconnect(owner.Id);await owner.SubmitAsync(new Seed(f.Account,f.Assets));
+        var frames=new List<WirePacket>();var context=Context(owner,frames);
+        var handler=LocalAncientHeroLuckyBoxModule.Routes([]).Single(x=>x.Key.Opcode==1829).Value;
+        ushort source=LocalAncientHeroLuckyBoxTests.Request(f.Assets).SourceSlot;
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            for(int run=0;run<2;run++)
+            {
+                frames.Clear();
+                var request=new PacketWriter().Raw(new byte[13]).U8(1).U16(source).U32(490708135).I32(9-run).Bytes();
+                await handler.HandleAsync(Packet(1829,request),context,default);
+                Check.True(frames.Select(x=>(x.Class,x.Opcode)).SequenceEqual(new (byte,ushort)[]{(0,14),(1,1829),(0,1987)}));
+                var delta=frames[0].Body;
+                Check.Equal(3+2*153,delta.Length);Check.Bytes([0,2,0],delta[..3]);
+                Check.Equal(source,BinaryPrimitives.ReadUInt16LittleEndian(delta.AsSpan(3)));
+                Check.Equal(run==0?490708135u:uint.MaxValue,BinaryPrimitives.ReadUInt32LittleEndian(delta.AsSpan(5)));
+                Check.Equal(run==0?10u:0u,BinaryPrimitives.ReadUInt32LittleEndian(delta.AsSpan(9)));
+                Check.Equal(22u,BinaryPrimitives.ReadUInt32LittleEndian(delta.AsSpan(5+153)));
+                Check.Equal(run==0?33u:66u,BinaryPrimitives.ReadUInt32LittleEndian(delta.AsSpan(9+153)));
+                Check.Equal(194,frames[1].Body.Length);Check.Equal((byte)1,frames[1].Body[0]);
+                Check.Equal((run+1)*100,BinaryPrimitives.ReadInt32LittleEndian(frames[2].Body));
+            }
+        }
+        finally{NativeGameCodec.Enabled=previous;}
     }
 
     private static async Task GaugeQuery()

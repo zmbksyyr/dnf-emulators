@@ -9,6 +9,7 @@ public static class LocalPetRenamePackets
     // AF044: sender04A7AC20, UI04C44130. The fixed7 identifies the pet inventory.
     public static (ushort Slot,byte Kind,string Name) Read(ReadOnlySpan<byte> body)
     {
+        if(body.Length<7)throw new ProtocolException("Pet rename requires a slot, list and complete name length");
         var reader=new PacketReader(body);ushort slot=reader.U16();byte kind=reader.U8();var raw=reader.Block(19);reader.End();
         try{return(slot,kind,TextEncoding.GetString(raw));}
         catch(DecoderFallbackException){throw new ProtocolException("Pet rename text encoding is invalid");}

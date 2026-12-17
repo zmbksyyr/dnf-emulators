@@ -40,14 +40,25 @@ public sealed class LocalEmblemSocketCatalog(PvfResourceProvider provider):ILoca
                 string text=_resources.Text(path);
                 if(CommerceResourceTexts.Block(text,"stackable type").Contains("[avatar emblem]",StringComparison.OrdinalIgnoreCase))
                 {
-                    var target=Regex.Match(CommerceResourceTexts.Block(text,"avatar emblem target type"),
-                        @"`\[(?<color>[A-DSM]) socket\]`",RegexOptions.IgnoreCase);
-                    if(target.Success)bit=ColorBit(target.Groups["color"].Value);
+                    bit=TargetMask(new GiftResourceScript(text));
                 }
             }
             _emblemColors[templateId]=checked((ushort)bit);
             return bit;
         }
+    }
+    // One item can list several socket colours in a single field or repeat the field.
+    internal static ushort TargetMask(GiftResourceScript script)
+    {
+        ushort mask=0;
+        foreach(var field in script.Fields.Where(f=>f.Name=="avatar emblem target type"))
+        {
+            var tokens=Regex.Match(field.Value,@"^`\[(?<color>[ABCDSM]) socket\]`(?:\s+`\[(?<color>[ABCDSM]) socket\]`)*$",
+                RegexOptions.CultureInvariant|RegexOptions.IgnoreCase);
+            if(!tokens.Success)return 0;
+            foreach(Capture color in tokens.Groups["color"].Captures)mask|=ColorBit(color.Value);
+        }
+        return mask;
     }
     private ImmutableDictionary<ushort,ImmutableArray<ushort>> Load()
     {

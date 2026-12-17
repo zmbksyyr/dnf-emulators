@@ -54,7 +54,7 @@ public static class LocalOculusModule
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,9,packet.Sequence,
                             LocalPartyPackets.Self(view)),token);
                     }
-                    else await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,488,packet.Sequence,
+                    else if(!party.Accepted)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,488,packet.Sequence,
                         LocalServerNoticePackets.Announcement("当前无法创建普通队伍，请在普通城镇中结束挑战并退出已有队伍后重试。")),token);
                     return new("LocalOrdinaryParty"+(party.Accepted?"Created":"Rejected"),party.Reason);
                 }

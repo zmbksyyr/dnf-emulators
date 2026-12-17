@@ -74,7 +74,6 @@ internal static partial class CommerceIntegrationTests
         Check.Equal(1,calls);Check.Equal(1,matched.Rewards.Length);
         foreach(var bad in new[]{new LocalGiftBoxReward(999,1,null,"missing complete reward"),
             a with {Template=GiftTemplate(GiftStackId) with {StackLimit=0}},
-            a with {Template=GiftTemplate(GiftStackId) with {ResourceExpiration=GiftNow.ToUnixTimeSeconds()}},
             new LocalGiftBoxReward(20,57,GiftTemplate(20)),
             new LocalGiftBoxReward(700007,161,null){SpecialProduct=new(new(700007,LocalSpecialItemKind.Pet,26,0,1,ushort.MaxValue,Hash),
                 ImmutableDictionary<byte,ushort>.Empty,0,0,0)},
@@ -84,6 +83,14 @@ internal static partial class CommerceIntegrationTests
             Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,before,65,[],badPool,GiftNow,random:_=>{calls++;return 0;}));
             Check.Equal(0,calls);
         }
+        // Only the last candidate expires. Preflight rejects the entire pool
+        // before a draw, even if the chosen reward would have been permanent.
+        var expiring=RandomGift(new LocalGiftBoxRandomPool(1,[new(1,material)]),new(1,[new(100,material),new(1,a)]));
+        var deadline=DateTimeOffset.FromUnixTimeSeconds(OrdinaryGiftExpiry);
+        Check.Equal(2,LocalGiftBoxRules.Plan(account,before,65,[],expiring,deadline.AddSeconds(-1),random:_=>0).Rewards.Length);
+        calls=0;
+        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,before,65,[],expiring,deadline,random:_=>{calls++;return 0;}));
+        Check.Equal(0,calls);
         foreach(var badPool in new LocalGiftBoxRandomPool[]{new(0,[new(1,a)]),new(256,[new(1,a)]),new(1,[]),
             new(1,[new(0,a)]),new(1,[new((ulong)long.MaxValue+1,a)]),new(1,[new(ulong.MaxValue,a),new(1,b)]),
             new(1,[new(1,a)]){UnavailableReason="unsupported rule"},new(1,[new(1,a)]){UsableJobs=2}})
@@ -111,9 +118,18 @@ internal static partial class CommerceIntegrationTests
         foreach(var invalid in new[]{before with {Items=[source,spare,first]},
             before with {Items=[source,spare,first,second with {Attributes=second.Attributes with {Locked=true}}]}})
             Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,invalid,65,[],definition,GiftNow,random:_=>0));
-        var expired=GiftRow(GiftTemplate(GiftStackId) with {ResourceExpiration=GiftNow.ToUnixTimeSeconds()-1},66,5);
-        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,initial with {Items=[initial.Items[0],expired]},65,[],
-            definition with {Materials=[new(GiftStackId,1)]},GiftNow,random:_=>0));
+        var timed=GiftTemplate(GiftStackId) with {RelativeLifetimeSeconds=60};
+        // The debit path also checks wall time. Keep the valid control close
+        // to the native limit while exercising a distinct instance lifetime.
+        var expiration=DateTimeOffset.FromUnixTimeSeconds(OrdinaryGiftExpiry-30);
+        var grant=LocalGiftBoxRules.Grant(timed,5,expiration.AddSeconds(-60));
+        Check.Equal(expiration.ToUnixTimeSeconds(),grant.Attributes.ExpiresAt!.Value);
+        var expiring=new LocalItemAsset(Guid.NewGuid(),timed,5,0,66,grant.Attributes,grant.Raw119,[]);
+        var stock=initial with {Items=[initial.Items[0],expiring]};
+        var required=definition with {Materials=[new(GiftStackId,1)]};
+        Check.Equal(4u,LocalGiftBoxRules.Plan(account,stock,65,[],required,expiration.AddSeconds(-1),random:_=>0)
+            .Assets.Items.Single(r=>r.InstanceId==expiring.InstanceId).Count);
+        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,stock,65,[],required,expiration,random:_=>0));
         Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,initial,65,[],definition with {Materials=[new(GiftBoxId,1)]},GiftNow,random:_=>0));
         foreach(var invalid in new ImmutableArray<LocalGiftBoxMaterial>[]{default,[new(10,0)],[new(0,1)]})
             Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,before,65,[],definition with {Materials=invalid},GiftNow,random:_=>0));
@@ -139,8 +155,14 @@ internal static partial class CommerceIntegrationTests
         Check.Equal(expiry,grant.Attributes.ExpiresAt!.Value);Check.Equal((int)expiry,BinaryPrimitives.ReadInt32LittleEndian(grant.Raw119.AsSpan(56,4)));
         var row=new LocalItemAsset(Guid.NewGuid(),template,2,0,65,grant.Attributes,grant.Raw119,[]);Check.True(LocalItemRules.OrdinaryNew(row));
         Check.True(!LocalItemRules.OrdinaryNew(row with {Attributes=row.Attributes with {ExpiresAt=expiry+1}}));
-        var absolute=LocalGiftBoxRules.Grant(template with {ResourceExpiration=expiry-30},2,GiftNow);
-        Check.Equal(expiry-30,absolute.Attributes.ExpiresAt!.Value);
+        var absolute=template with {ResourceExpiration=expiry-30};
+        Check.Equal(OrdinaryGiftExpiry,absolute.ResourceExpiration!.Value);
+        Check.Equal(expiry,LocalGiftBoxRules.Grant(absolute,2,GiftNow).Attributes.ExpiresAt!.Value);
+        var limit=DateTimeOffset.FromUnixTimeSeconds(OrdinaryGiftExpiry);
+        var capped=LocalGiftBoxRules.Grant(absolute,2,limit.AddSeconds(-30));
+        Check.Equal(OrdinaryGiftExpiry,capped.Attributes.ExpiresAt!.Value);
+        Check.Equal((int)OrdinaryGiftExpiry,BinaryPrimitives.ReadInt32LittleEndian(capped.Raw119.AsSpan(56,4)));
+        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Grant(absolute,2,limit));
         return Task.CompletedTask;
     }
     private static async Task RandomGiftStorage()

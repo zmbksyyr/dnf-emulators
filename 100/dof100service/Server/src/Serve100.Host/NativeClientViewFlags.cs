@@ -53,14 +53,44 @@ public static class NativeClientViewFlags
     }
     private static Entry? Get(LocalAccountSnapshot? account)
         =>account?.Selected is null?null:Load().GetValueOrDefault(Key(account));
-    private static void Update(LocalAccountSnapshot account,Action<Entry> change)
+    // Keep the previous flags in memory if replacing the persisted file fails.
+    private static bool Update(string key,Action<Entry> change)
     {
         lock(Sync)
         {
+            if(Path.Length==0)return false;
             var entries=Load();
-            if(!entries.TryGetValue(Key(account),out var entry))entries[Key(account)]=entry=new();
-            change(entry);Save();
+            if(_invalidFile)return false;
+            var old=entries.GetValueOrDefault(key);
+            var entry=old is null?new Entry():new Entry
+                {StoryLevel=old.StoryLevel,Guides=[..old.Guides],SupportFlags=old.SupportFlags};
+            change(entry);
+            if(old is not null&&entry.StoryLevel==old.StoryLevel&&entry.SupportFlags==old.SupportFlags
+                &&entry.Guides.SequenceEqual(old.Guides))return true;
+            entries[key]=entry;
+            try{Save();return true;}
+            catch
+            {
+                if(old is null)entries.Remove(key);else entries[key]=old;
+                throw;
+            }
         }
+    }
+    private static async ValueTask<bool> CurrentOwner(GameSession session,LocalAccountSnapshot account,CancellationToken token)
+    {
+        if(!LocalEntryRules.Owns(account,session.Id))return false;
+        var effect=await session.SubmitAsync(new LocalHeartbeatCommand(),token);
+        if(effect.Outcome is LocalEntryOutcome {Status:LocalEntryStatus.LeaseLost})
+            throw new ProtocolException("Guide owner is retired");
+        return effect.Outcome is LocalEntryOutcome {Status:LocalEntryStatus.Heartbeat}
+            &&session.Snapshot.Get<LocalAccountSnapshot>()==account;
+    }
+    private static async ValueTask<bool> UpdateCharacter(GameSession session,LocalAccountSnapshot account,
+        Action<Entry> change,CancellationToken token)
+    {
+        if(!await CurrentOwner(session,account,token))return false;
+        try{return Update(Key(account),change);}
+        catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){return false;}
     }
 
     public static byte[] StoryDigest(byte[] template,LocalAccountSnapshot? account)
@@ -77,26 +107,8 @@ public static class NativeClientViewFlags
         lock(Sync)flags=account is null?0:Load().GetValueOrDefault(SupportKey(account))?.SupportFlags??0;
         return LocalSupportGuidePackets.State(template,flags);
     }
-    private static bool MarkSupportGuide(LocalAccountSnapshot account,int index)
-    {
-        lock(Sync)
-        {
-            if(Path.Length==0)return false;
-            var entries=Load();
-            if(_invalidFile)return false;
-            string key=SupportKey(account);
-            var old=entries.GetValueOrDefault(key);
-            ulong flags=(old?.SupportFlags??0)|(1UL<<index);
-            if(old?.SupportFlags==flags)return true;
-            entries[key]=new Entry{SupportFlags=flags};
-            try{Save();return true;}
-            catch
-            {
-                if(old is null)entries.Remove(key);else entries[key]=old;
-                throw;
-            }
-        }
-    }
+    private static bool MarkSupportGuide(LocalAccountSnapshot account,int index)=>
+        Update(SupportKey(account),entry=>entry.SupportFlags|=1UL<<index);
     public sealed class SupportGuideCompleted:IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -111,11 +123,7 @@ public static class NativeClientViewFlags
                 return await Reject("Unsupported support action or guide index");
             if(account is not {Selected:not null,Phase:LocalEntryPhase.TownReady} || !LocalEntryRules.Owns(account,session.Id))
                 return await Reject("Support guide requires a selected town character");
-            var effect=await session.SubmitAsync(new LocalHeartbeatCommand(),token);
-            if(effect.Outcome is LocalEntryOutcome {Status:LocalEntryStatus.LeaseLost})
-                throw new ProtocolException("Support guide owner is retired");
-            if(effect.Outcome is not LocalEntryOutcome {Status:LocalEntryStatus.Heartbeat}
-                || session.Snapshot.Get<LocalAccountSnapshot>()!=account)return await Reject("Support owner changed");
+            if(!await CurrentOwner(session,account,token))return await Reject("Support owner changed");
             bool saved;
             try{saved=MarkSupportGuide(account,request.index);}
             catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
@@ -149,24 +157,26 @@ public static class NativeClientViewFlags
 
     public sealed class StoryDigestAccepted : IFrameHandler
     {
-        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
-            if(account?.Selected is not {} selected)return ValueTask.FromResult(new RouteResult("NativeStoryDigestIgnored","no selected character"));
-            Update(account,e=>e.StoryLevel=Math.Max(e.StoryLevel,selected.Level));
-            return ValueTask.FromResult(new RouteResult("NativeStoryDigestSaved",$"level={selected.Level}"));
+            if(account?.Selected is not {} selected)return new("NativeStoryDigestIgnored","no selected character");
+            if(!await UpdateCharacter(context.Session,account,e=>e.StoryLevel=Math.Max(e.StoryLevel,selected.Level),token))
+                return new("NativeStoryDigestIgnored","owner changed or storage unavailable");
+            return new("NativeStoryDigestSaved",$"level={selected.Level}");
         }
     }
     public sealed class UiGuideCompleted : IFrameHandler
     {
-        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
             if(account?.Selected is null||packet.Body.Length<1||packet.Body[0]>127)
-                return ValueTask.FromResult(new RouteResult("NativeUiGuideIgnored","no selected character or invalid guide"));
+                return new("NativeUiGuideIgnored","no selected character or invalid guide");
             byte guide=packet.Body[0];
-            Update(account,e=>{if(!e.Guides.Contains(guide))e.Guides.Add(guide);});
-            return ValueTask.FromResult(new RouteResult("NativeUiGuideSaved",$"guide={guide}"));
+            if(!await UpdateCharacter(context.Session,account,e=>{if(!e.Guides.Contains(guide))e.Guides.Add(guide);},token))
+                return new("NativeUiGuideIgnored","owner changed or storage unavailable");
+            return new("NativeUiGuideSaved",$"guide={guide}");
         }
     }
 }

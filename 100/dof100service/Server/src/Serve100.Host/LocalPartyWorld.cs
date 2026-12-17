@@ -728,24 +728,42 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         finally{_gate.Release();}
     }
 
-    public async ValueTask ChatAsync(GameSession session,byte mode,byte[] text,CancellationToken token)
+    public async ValueTask ChatAsync(GameSession session,byte mode,byte[] text,CancellationToken token,ushort sequence=0)
     {
         await _gate.WaitAsync(token);
         try
         {
-            if(!_peers.TryGetValue(session.Id,out var peer)||!Usable(peer))return;
+            if(!_peers.TryGetValue(session.Id,out var peer)||!peer.Current||!SessionCurrent(peer)||peer.ChannelId!=TownChannelId)return;
+            var party=PartyOfCore(peer);
+            var snapshot=session.Snapshot;
+            var dungeon=snapshot.Get<LocalDungeonState>();
+            // 三批成品服抓包中的聊天均无建队。城镇 mode3、命运单人副本 mode2
+            // 本人先收到空姓名 N12，再收到 ACK17。副本中不向城镇旁观者转发。
+            bool soloFate=mode==2&&party is null&&dungeon is {Phase:LocalDungeonPhase.Ready}
+                &&snapshot.Get<LocalAccountSnapshot>() is {} account&&LocalEntryRules.Owns(account,session.Id,session.Account)
+                &&snapshot.Get<LocalFateState>()?.Current(account,dungeon)==true;
+            if(!soloFate&&!Usable(peer))return;
+            bool echo=soloFate||mode==3&&party is null&&(dungeon is null or {Phase:LocalDungeonPhase.Idle});
+            if(echo)
+            {
+                await SendFramesAsync(peer,sequence,[
+                    (0,LocalPartyWorldPackets.ChatNoticeOpcode,LocalPartyWorldPackets.ChatEcho(mode,peer.Actor,peer.Group,text)),
+                    (1,LocalPartyWorldPackets.ChatOpcode,LocalPartyWorldPackets.CommandAccepted())],token);
+                if(soloFate)return;
+            }
             // Native names stay in the client's GBK-compatible encoding; a UTF-8
             // re-encoding would both corrupt Chinese names and change the count.
             byte[] name=EncodeName(peer.Name);
             if(name.Length is <1 or >30)return;
             byte[] notice=LocalPartyWorldPackets.Chat(mode,peer.Actor,peer.Group,text,name);
             IEnumerable<Peer> targets=mode==2
-                ?(PartyOfCore(peer) is {} party?party.Members.ToArray():[])
+                ?(party is not null?party.Members.ToArray():[])
                 :mode is LocalPartyWorldPackets.GuildChatMode or LocalPartyWorldPackets.GuildChatLegacyMode
                 ?GuildChatPeers(peer)
                 :_peers.Values.Where(p=>p==peer||SameScene(peer,p)).ToArray();
             if(mode==2&&!targets.Contains(peer))return;
-            foreach(var target in targets)await SendFramesAsync(target,0,[(0,LocalPartyWorldPackets.ChatNoticeOpcode,notice)],token);
+            foreach(var target in targets)
+                if(!echo||target!=peer)await SendFramesAsync(target,0,[(0,LocalPartyWorldPackets.ChatNoticeOpcode,notice)],token);
         }
         finally{_gate.Release();}
     }

@@ -20,8 +20,64 @@ namespace Serve100.Tests;
 // requests. Resource data is synthetic; these tests do not observe client UI.
 internal static class FateHostTests
 {
+    private sealed record Seed4170(LocalAccountSnapshot Account,LocalDungeonState Run,LocalFateState Fate):SessionCommand,IModuleOutcome
+    {
+        public string Status=>"Seed";
+        public ImmutableArray<IModuleState> StateChanges=>[Account,Run,Fate];
+    }
+    private sealed class SeedOwner:ICommandExecutor
+    {
+        public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+            =>ValueTask.FromResult(new CommandEffect("Seed",(Seed4170)command));
+    }
+    private static async Task Event4170()
+    {
+        bool native=Serve100.Protocol.Native.NativeGameCodec.Enabled;
+        try
+        {
+            Serve100.Protocol.Native.NativeGameCodec.Enabled=true;
+            var handler=LocalFateModule.Routes([],null!).Single(r=>r.Key.Opcode==681).Value;
+            var probe=BodyProbes.For(681)!;
+            await using var session=new GameSession(8,new SeedOwner());
+            var frames=new List<WirePacket>();
+            var context=new RouteContext(session,(bytes,_)=>
+            {
+                frames.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));
+                return ValueTask.CompletedTask;
+            },(_,_)=>ValueTask.CompletedTask);
+            WirePacket Packet(byte[] body)=>PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,681,47,body),
+                TransportKind.Game,PacketDirection.ClientToServer);
+            async Task Report(string hex)
+            {
+                frames.Clear();
+                var body=Convert.FromHexString(hex);
+                Check.True(probe.Accepts(Packet(body))&&probe.Accepts(Packet(body[..12])));
+                Check.True(!probe.Accepts(Packet(body[..11]))&&!probe.Accepts(Packet([..body[..12],1])));
+                await handler.HandleAsync(Packet(body),context,default);
+                Check.True(frames.All(p=>p.Sequence==47));
+            }
+            await Report("4A100000000000009467226B00000000");
+            Check.Bytes([0,1,0,0x4A,0x10,..new byte[43]],frames.Single().Body);
+            await Report("4A10000001000000FC87236B00000000");
+            Check.Bytes([1,0x4A,0x10,0,0,1,..new byte[42]],frames.Single().Body);
+            await Report("4A10000008000000CF8B236B00000000");
+            Check.True(frames.Select(f=>f.Opcode).SequenceEqual(new ushort[]{1984,681}));
+            Check.Equal(68,frames[0].Body.Length);Check.Equal((byte)8,frames[0].Body[0]);
+            Check.Bytes([1,0x4A,0x10,0,0,8,..new byte[42]],frames[1].Body);
+            var f=await QuestCinematicTests.Fixture.Create("event-4170");
+            await f.Reconnect(session.Id);
+            var a=f.Account;var runId=Guid.NewGuid();
+            var run=LocalDungeonState.Empty with {Owner=a.OwnerGuid,Epoch=a.Epoch,CharacterId=a.Selected!.Id,RunId=runId,Phase=LocalDungeonPhase.Ready};
+            var fate=new LocalFateState(a.OwnerGuid,a.Epoch,a.Selected.Id,runId,[]){Authorized=true};
+            await session.SubmitAsync(new Seed4170(a,run,fate));
+            await Report("4A10000008000000643D226B00000000");Check.Equal(0,frames.Count);
+        }
+        finally{Serve100.Protocol.Native.NativeGameCodec.Enabled=native;}
+    }
+
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Native event 4170 separates login refusal, return ACK and the timer from Fate 4171",Event4170);
         yield return("Fate real TCP event bootstrap NPC entry layered map collection five-phase mail and NPC0 return",Flow);
         yield return("Fate real TCP native NPC entry refuses missing8884 and ordinary aux cannot reward outside an activity",EntryQuestGate);
         yield return("Fate real TCP Obes return sentinel21 and24 persists the frozen Seria point and exact replay",NpcSentinelReturn);
@@ -37,6 +93,7 @@ internal static class FateHostTests
         yield return("Fate real TCP native camp shop pickup and death result preserve rewards through return",NativeDeathFlow);
         yield return("Fate box real TCP native6/8 ACK160 complete bag/common45 rejection replay and reconnect",StageBoxes);
         yield return("Fate box real TCP lost committed ACK reloads exact shared material UID without a second reward",StageBoxSendFailure);
+        yield return("Fate native camp C36 sends area town state and both committed inventories before any subsequent request",NativeCamp);
     }
     private static readonly DateTimeOffset Now=new(2026,10,13,5,0,0,TimeSpan.Zero);
     private static LocalFateDefinition BoxDefinition()
@@ -52,11 +109,12 @@ internal static class FateHostTests
         using(var socket=await fixture.Open())
         {
             var initial=await fixture.EnterTown(socket,10);Check.Bytes([45,0,0],initial.Single(p=>p.Opcode==13 && p.Body[0]==45).Body);
-            byte[] body=Convert.FromHexString("410001000000");
+            Check.Equal((ushort)3,fixture.Assets.Items.Single(row=>row.Template.TemplateId==499).Slot);
+            byte[] body=Convert.FromHexString("030001000000");
             async Task ReadOpened(ushort seq,uint remaining,uint material)
             {
                 // Independent literal: mode0, one account-bound display row0/5.
-                Check.Bytes(Convert.FromHexString("0100F3010000410001000000000000000100F20100000A0000000005"),
+                Check.Bytes(Convert.FromHexString("0100F3010000030001000000000000000100F20100000A0000000005"),
                     (await LocalEntryTests.ReadExpected(socket,1,160,seq)).Body);
                 var bag=await LocalEntryTests.ReadExpected(socket,0,13,seq);Check.Equal((byte)0,bag.Body[0]);
                 Check.Equal(remaining,BinaryPrimitives.ReadUInt32LittleEndian(bag.Body.AsSpan(5+2*119+6)));
@@ -68,9 +126,9 @@ internal static class FateHostTests
             await LocalEntryTests.Send(socket,160,body,30);await ReadOpened(30,3,10);
             revision=fixture.Character.Revision;uid=fixture.Assets.Items.Single(row=>row.Location==45).InstanceId;
             await LocalEntryTests.Send(socket,160,body,30);await ReadOpened(30,3,10);Check.Equal(revision,fixture.Character.Revision);
-            await LocalEntryTests.Send(socket,160,Convert.FromHexString("410002000000"),30);
+            await LocalEntryTests.Send(socket,160,Convert.FromHexString("030002000000"),30);
             Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,160,30)).Body);Check.Equal(revision,fixture.Character.Revision);
-            await LocalEntryTests.Send(socket,160,Convert.FromHexString("4100010000000000"),31);await ReadOpened(31,2,20);
+            await LocalEntryTests.Send(socket,160,Convert.FromHexString("0300010000000000"),31);await ReadOpened(31,2,20);
             Check.Equal(uid,fixture.Assets.Items.Single(row=>row.Location==45).InstanceId);
             await LocalEntryTests.Send(socket,160,Convert.FromHexString("FFFF01000000"),32);
             // With no activity source, the shared C160 route uses ordinary malformed-input error4.
@@ -91,7 +149,8 @@ internal static class FateHostTests
         using(var socket=await fixture.Open())
         {
             await fixture.EnterTown(socket,10);fixture.FailBoxSend=true;
-            await LocalEntryTests.Send(socket,160,Convert.FromHexString("410001000000"),30);
+            Check.Equal((ushort)3,fixture.Assets.Items.Single(row=>row.Template.TemplateId==499).Slot);
+            await LocalEntryTests.Send(socket,160,Convert.FromHexString("030001000000"),30);
             await fixture.Owner.Completion.WaitAsync(TimeSpan.FromSeconds(10));await Check.Eventually(()=>fixture.Server.ActiveConnections==0);
             await Check.Eventually(()=>fixture.Sink.Memory.Traces.Any(trace=>trace.Outcome=="DispatchFailed" && trace.Opcode==160));
             uid=fixture.Assets.Items.Single(row=>row.Location==45).InstanceId;Check.Equal(10U,fixture.Assets.Items.Single(row=>row.Location==45).Count);
@@ -99,7 +158,7 @@ internal static class FateHostTests
         }
         using var replacement=await fixture.Open();await fixture.EnterTown(replacement,40);
         Check.Equal(uid,fixture.Assets.Items.Single(row=>row.Location==45).InstanceId);Check.Equal(10U,fixture.Assets.Items.Single(row=>row.Location==45).Count);
-        await LocalEntryTests.Send(replacement,160,Convert.FromHexString("410001000000"),50);
+        await LocalEntryTests.Send(replacement,160,Convert.FromHexString("030001000000"),50);
         Check.Bytes([0,4,0],(await LocalEntryTests.ReadExpected(replacement,1,160,50)).Body);
         Check.Equal(10U,fixture.Assets.Items.Single(row=>row.Location==45).Count);Check.Equal(1,fixture.Assets.Receipts.Count(pair=>pair.Key.StartsWith("fate-box:",StringComparison.Ordinal)));
     }
@@ -710,6 +769,41 @@ internal static class FateHostTests
         public LocalTownPoint? RoomExit(ushort town,ushort area,byte level)=>null;
         public LocalTownPoint? RoomEntry(ushort town,byte level)=>town==38?new(38,1,450,234,5):null;
     }
+    private static async Task NativeCamp()
+    {
+        var definition=BoxDefinition();
+        await using var fixture=await Network.Create(definition,seedGrants:[new(definition.StageBoxes[499].Reward,17,new(0,0))]);
+        using var socket=await fixture.Open();
+        await fixture.EnterTown(socket,10);
+        long before=fixture.Character.Revision;
+        bool previous=Serve100.Protocol.Native.NativeGameCodec.Enabled;
+        try
+        {
+            // Exercise the native projection over an already-established plaintext loopback connection.
+            Serve100.Protocol.Native.NativeGameCodec.Enabled=true;
+            byte[] request=Convert.FromHexString("8700000000C601CF00052600000001000689D71700");
+            await LocalEntryTests.Send(socket,36,request,20);
+            var area=await LocalEntryTests.ReadExpected(socket,0,23,20);
+            Check.Equal(13,area.Body.Length);Check.Equal(fixture.Character.Id,BinaryPrimitives.ReadUInt16LittleEndian(area.Body));
+            Check.Bytes(Convert.FromHexString("8700000000C601CF0005"),area.Body[2..12]);
+            var town=await LocalEntryTests.ReadExpected(socket,0,24,20);
+            Check.Equal(16,town.Body.Length);Check.Bytes(Convert.FromHexString("87000000000100"),town.Body[..7]);
+            Check.Equal(fixture.Character.Id,BinaryPrimitives.ReadUInt16LittleEndian(town.Body.AsSpan(7)));
+            Check.Bytes(Convert.FromHexString("C601CF0005"),town.Body[9..14]);
+            Check.Equal(178,(await LocalEntryTests.ReadExpected(socket,0,2055,20)).Body.Length);
+            Check.Bytes([44,0,0],(await LocalEntryTests.ReadExpected(socket,0,13,20)).Body);
+            var shared=(await LocalEntryTests.ReadExpected(socket,0,13,20)).Body;
+            Check.Equal(156,shared.Length);Check.Bytes([45,1,0],shared[..3]);
+            Check.Equal(498u,BinaryPrimitives.ReadUInt32LittleEndian(shared.AsSpan(5)));
+            Check.Equal(17u,BinaryPrimitives.ReadUInt32LittleEndian(shared.AsSpan(9)));
+            Check.Equal(before+1,fixture.Character.Revision);Check.True(fixture.Assets.Current(fixture.Account));
+            await LocalEntryTests.Send(socket,36,request,21);
+            Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,36,21)).Body);
+            Check.Bytes(town.Body,(await LocalEntryTests.ReadExpected(socket,0,24,21)).Body);
+            Check.Equal(before+1,fixture.Character.Revision);
+        }
+        finally{Serve100.Protocol.Native.NativeGameCodec.Enabled=previous;}
+    }
     private sealed class Network : IAsyncDisposable
     {
         public required SqliteStateStore Store;public required string Database;public required DiagnosticTap Sink;
@@ -776,7 +870,9 @@ internal static class FateHostTests
                 var packet=await LocalEntryTests.Read(socket);packets.Add(packet);Check.Equal(sequence,packet.Sequence);
                 if(packet.Class==0 && packet.Opcode==2055)break;if(i==59)throw new InvalidDataException("Fate bootstrap state was absent");
             }
-            Check.Equal((ushort)108,packets[0].Opcode);Check.Bytes(new byte[]{1,0,75,16,0,0,0,0,0,0,0,0,0,0,0,0,0,0},packets[0].Body);
+            Check.Equal((ushort)108,packets[0].Opcode);
+            // No battle-pass schedule in this fixture. Fate 4171 and relic event 2554 share a single extras trailer.
+            Check.Bytes([2,0,75,16,..new byte[13],250,9,..new byte[13],0],packets[0].Body);
             // The unchanged frozen event menu is published once per selection;
             // the confirmation keeps the ordinary ACK/Mode1 synchronization.
             await LocalEntryTests.Send(socket,120,[],++sequence);
@@ -794,8 +890,9 @@ internal static class FateHostTests
             int mailCount=Character.Gameplay.Mailbox.Mails.Length;
             await LocalEntryTests.Send(socket,1918,[],sequence);
             await LocalEntryTests.ReadExpected(socket,0,13,sequence);await LocalEntryTests.ReadExpected(socket,0,2055,sequence);await LocalEntryTests.ReadExpected(socket,0,5,sequence);
-            var grant=await LocalEntryTests.ReadExpected(socket,1,1918,sequence);Check.Equal(15,grant.Body.Length);Check.Equal((byte)1,grant.Body[0]);
-            Check.True(grant.Body.AsSpan(5).IndexOfAnyExcept((byte)0)<0);
+            var grant=await LocalEntryTests.ReadExpected(socket,1,1918,sequence);
+            // The fixture selects the first non-default grid (1) and preset (0) for all five phases.
+            Check.Bytes(Convert.FromHexString("01000000000100010001000100010000"),grant.Body);
             if(Character.Gameplay.Mailbox.Mails.Length>mailCount)
             {await LocalEntryTests.ReadExpected(socket,0,97,sequence);await LocalEntryTests.ReadExpected(socket,0,99,sequence);}
             await MailBarrier(socket,sequence);

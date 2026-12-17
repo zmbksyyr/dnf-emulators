@@ -6,7 +6,10 @@ namespace Serve100.Host;
 public static class LocalTeleportModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
-    {yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalTeleportPackets.Opcode),new Handler());}
+    {
+        BodyProbes.Register(LocalTeleportPackets.Opcode,new ParseBodyProbe(body=>LocalTeleportPackets.Read(body)));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalTeleportPackets.Opcode),new Handler());
+    }
     private sealed class Handler:IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
