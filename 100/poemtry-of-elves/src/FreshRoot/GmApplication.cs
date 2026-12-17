@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -68,7 +68,38 @@ public sealed class GmApplication
 			return Level(payload);
 		case "quests":
 			return Quests(payload);
-		case "quest-complete":
+		case "unique-avatar-discard":
+        {
+            var row=RequireCharacter(RequireCharacterId(payload));
+            RequireOffline(row.Id);
+            int slot=payload.GetProperty("slot").GetInt32();
+            long id=payload.GetProperty("item").GetInt64();
+            long timestamp=payload.GetProperty("purchasedAt").GetInt64();
+            if(!CharStore.GetAvatarInventory(row).Any(a=>a.Slot==slot && a.ItemId==id && a.PurchasedAt==timestamp))
+                throw new InvalidDataException("装扮已变动，请刷新后重试");
+            var saved=_store.DiscardAvatarRows(row,new[]{(0u,slot,id,1L)})
+                ?? throw new InvalidDataException("请检查是否为背包装扮，正在被克隆的外观需先解除克隆");
+            return new {saved.Name,slot,id};
+        }
+        case "unique-avatar-info":
+        case "unique-avatar-exchange":
+        {
+            var row=RequireCharacter(RequireCharacterId(payload));
+            RequireOffline(row.Id);
+            if(operation=="unique-avatar-exchange")
+            {
+                row=_store.ExchangeUniqueAvatar(row,payload.GetProperty("slot").GetInt32(),payload.GetProperty("item").GetInt64())
+                    ?? throw new InvalidDataException("请检查职业、永久装扮、背包槽及互换券 490710395");
+            }
+            var set=UniqueAvatars.Equipped(row);
+            return new {row.Name,set.Pieces,set.Effect,
+                tickets=CharStore.GetInventory(row).Where(i=>i.ItemId==490710395).Sum(i=>i.Count),
+                bag=CharStore.GetAvatarInventory(row).Where(a=>UniqueAvatars.Parts.ContainsKey(a.ItemId)).Select(a=>{
+                    var p=UniqueAvatars.Parts[a.ItemId];
+                    return new {a.Slot,a.ItemId,p.Name,a.Ability,p.Other,a.PurchasedAt};
+                }).ToArray()};
+        }
+        case "quest-complete":
 			return QuestComplete(payload);
 		case "quest-uncomplete":
 			return QuestUncomplete(payload);

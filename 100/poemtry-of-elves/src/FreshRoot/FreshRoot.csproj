@@ -23,10 +23,13 @@
 <ItemGroup><EmbeddedResource Include="compound-avatar.json" /><EmbeddedResource Include="unique-avatar.json" /></ItemGroup><ItemGroup><EmbeddedResource Include="account-cargo-policy.json.gz" /></ItemGroup><ItemGroup><EmbeddedResource Include="evildom-boss-runes.json" /></ItemGroup><ItemGroup><EmbeddedResource Include="saint-talisman-box-pool.json" /></ItemGroup><ItemGroup><EmbeddedResource Include="equipment-adjustments.json" /></ItemGroup><ItemGroup><EmbeddedResource Include="medal-daphne.json" /></ItemGroup><ItemGroup><EmbeddedResource Include="blade-dungeon-layouts.json" /><EmbeddedResource Include="blade-dungeon-rooms.json" /><EmbeddedResource Include="blade-quest-catalog.json" /><EmbeddedResource Include="blade-shop.json" /></ItemGroup><ItemGroup><EmbeddedResource Include="miang-catalog.json.gz" /><EmbeddedResource Include="miang-dungeons.json.gz" /><EmbeddedResource Include="pet-beads.json" /></ItemGroup><ItemGroup><EmbeddedResource Include="epic-quest-layouts.json.gz" /></ItemGroup><ItemGroup><EmbeddedResource Include="epic-quest-rooms.json.gz" /></ItemGroup><ItemGroup><EmbeddedResource Include="epic-quests-meta.json" /></ItemGroup><ItemGroup><EmbeddedResource Include="tutorial-data.json" /><EmbeddedResource Include="quest-rewards.json.gz" /></ItemGroup><ItemGroup><EmbeddedResource Include="wear-sale.json.gz" /></ItemGroup><ItemGroup>
     <EmbeddedResource Include="story-drops.json.gz" />
     <EmbeddedResource Include="story-materials.json" />
+    <EmbeddedResource Include="story-extra-drops.json" />
+    <EmbeddedResource Include="story-book-drops.json" />
     <EmbeddedResource Include="named-monsters.json" />
     <EmbeddedResource Include="vagabond-lightsabers.json" />
   </ItemGroup>
 <ItemGroup><EmbeddedResource Include="story-selector.json" /></ItemGroup>  <ItemGroup><EmbeddedResource Include="weapon-job-masks.json.gz" /></ItemGroup>
+<ItemGroup><EmbeddedResource Include="unique-avatars.json" /></ItemGroup>
 <ItemGroup>
     <EmbeddedResource Include="story-sub-layouts.json" />
     <EmbeddedResource Include="story-sub-rooms.json" />

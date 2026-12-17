@@ -23,48 +23,27 @@ public static class PremiumContracts {
   if(ServiceRules.TryGetValue(itemId,out var service)){key=ServiceKey(service.Slot);seconds=service.Seconds;return true;}
   key=0;seconds=0;return false;
  }
- public static Dictionary<byte,long> Extend(Dictionary<byte,long> current,IEnumerable<GiftCatalog.Reward> rewards,long now){var next=new Dictionary<byte,long>(current);foreach(var r in rewards.Where(r=>r.Kind=="premium")){var rule=Rules[r.Item];next[rule.Type]=checked(Math.Max(now,next.GetValueOrDefault(rule.Type))+rule.Seconds*r.Count);}return next;}
+ public static Dictionary<byte,long> Extend(Dictionary<byte,long> current,IEnumerable<GiftCatalog.Reward> rewards,long now){var next=new Dictionary<byte,long>(current);foreach(var r in rewards.Where(r=>r.Kind=="premium")){if(!TryResolveContractItem(r.Item,out var key,out var seconds))throw new InvalidOperationException("Unknown contract");next[key]=checked(Math.Max(now,next.GetValueOrDefault(key))+seconds*r.Count);}return next;}
 }
 public sealed partial class CharStore {
  public Dictionary<byte,long> PremiumExpirations(string account){
   if(!PostgresUp){lock(_gate)return new(_file.PremiumExpirations.GetValueOrDefault(account)??new());}
   using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var q=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10003",c);q.Parameters.AddWithValue("a",account);return q.ExecuteScalar() is byte[] bytes?JsonSerializer.Deserialize<Dictionary<byte,long>>(bytes):new();
  }
- private CharRow CommitPremiumGift(CharRow expected,string state,IEnumerable<GiftCatalog.Reward> rewards){
-  if(!PostgresUp){lock(_gate){var old=_file.PremiumExpirations.GetValueOrDefault(expected.AccountId);_file.PremiumExpirations[expected.AccountId]=PremiumContracts.Extend(old??new(),rewards,DateTimeOffset.UtcNow.ToUnixTimeSeconds());var saved=CommitCharacterState(expected,state);if(saved==null){if(old==null)_file.PremiumExpirations.Remove(expected.AccountId);else _file.PremiumExpirations[expected.AccountId]=old;}return saved;}}
+ private CharRow CommitPremiumGift(CharRow expected,string state,IEnumerable<GiftCatalog.Reward> rewards,int cost=0){
+  if(!PostgresUp){lock(_gate){var old=_file.PremiumExpirations.GetValueOrDefault(expected.AccountId);_file.PremiumExpirations[expected.AccountId]=PremiumContracts.Extend(old??new(),rewards,DateTimeOffset.UtcNow.ToUnixTimeSeconds());var saved=CommitCharacterState(expected,state,cost);if(saved==null){if(old==null)_file.PremiumExpirations.Remove(expected.AccountId);else _file.PremiumExpirations[expected.AccountId]=old;}return saved;}}
   try{using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var tx=c.BeginTransaction();using(var guard=new NpgsqlCommand("SELECT id FROM accounts WHERE id=@a FOR UPDATE",c,tx)){guard.Parameters.AddWithValue("a",expected.AccountId);if(guard.ExecuteScalar()==null)return null;}
    Dictionary<byte,long> old;using(var read=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10003",c,tx)){read.Parameters.AddWithValue("a",expected.AccountId);old=read.ExecuteScalar() is byte[] bytes?JsonSerializer.Deserialize<Dictionary<byte,long>>(bytes):new();}
    using(var write=new NpgsqlCommand("UPDATE characters SET state_json=@n,revision=revision+1 WHERE id=@id AND account_id=@a AND state_json=@old",c,tx)){write.Parameters.AddWithValue("n",state);write.Parameters.AddWithValue("id",expected.Id);write.Parameters.AddWithValue("a",expected.AccountId);write.Parameters.AddWithValue("old",expected.StateJson);if(write.ExecuteNonQuery()!=1)return null;}
-   var next=PremiumContracts.Extend(old,rewards,DateTimeOffset.UtcNow.ToUnixTimeSeconds());using(var save=new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,10003,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body",c,tx)){save.Parameters.AddWithValue("a",expected.AccountId);save.Parameters.AddWithValue("b",JsonSerializer.SerializeToUtf8Bytes(next));save.ExecuteNonQuery();}tx.Commit();return expected with{StateJson=state};
+   var next=PremiumContracts.Extend(old,rewards,DateTimeOffset.UtcNow.ToUnixTimeSeconds());using(var save=new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,10003,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body",c,tx)){save.Parameters.AddWithValue("a",expected.AccountId);save.Parameters.AddWithValue("b",JsonSerializer.SerializeToUtf8Bytes(next));save.ExecuteNonQuery();}if(cost>0)DebitInTransaction(c,tx,expected.AccountId,cost);tx.Commit();return expected with{StateJson=state};
   }catch(Exception e){_log.Write("DIAG premium gift rejected "+e.Message);return null;}
  }
- // 购买/使用契约时直接累加账号权益到期时间。返回新的到期 unix 秒，失败返回 0。
- public long ExtendAccountPremium(string account,byte key,long seconds){
-  if(string.IsNullOrEmpty(account)||seconds<=0)return 0;
-  long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-  if(!PostgresUp){
-   lock(_gate){
-    if(!_file.PremiumExpirations.TryGetValue(account,out var current)||current==null){current=new Dictionary<byte,long>();_file.PremiumExpirations[account]=current;}
-    long next=checked(Math.Max(now,current.GetValueOrDefault(key))+seconds);
-    current[key]=next;SaveFile();return next;
-   }
-  }
-  try{
-   using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var tx=c.BeginTransaction();
-   using(var guard=new NpgsqlCommand("SELECT id FROM accounts WHERE id=@a FOR UPDATE",c,tx)){guard.Parameters.AddWithValue("a",account);if(guard.ExecuteScalar()==null){tx.Rollback();return 0;}}
-   Dictionary<byte,long> current;using(var read=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10003",c,tx)){read.Parameters.AddWithValue("a",account);current=read.ExecuteScalar() is byte[] bytes?JsonSerializer.Deserialize<Dictionary<byte,long>>(bytes):new Dictionary<byte,long>();}
-   if(current==null)current=new Dictionary<byte,long>();
-   long next=checked(Math.Max(now,current.GetValueOrDefault(key))+seconds);current[key]=next;
-   using(var save=new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,10003,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body",c,tx)){save.Parameters.AddWithValue("a",account);save.Parameters.AddWithValue("b",JsonSerializer.SerializeToUtf8Bytes(current));save.ExecuteNonQuery();}
-   tx.Commit();return next;
-  }catch(Exception e){_log.Write($"DIAG premium-extend-failed account={account} key={key} err={e.Message}");return 0;}
- }
- // 背包内契约道具右键使用：从指定槽位扣 1 个。
+ // 同时保存契约消耗和账号权益期限。
  internal CharRow? UseContractItem(CharRow row,int slot,long itemId){
   var inv=GetInventory(row);int at=inv.FindIndex(x=>x.Slot==slot&&x.ItemId==itemId&&x.Count>0);
   if(at<0)return null;
   var item=inv[at];inv.RemoveAt(at);if(item.Count>1)inv.Add((slot,itemId,item.Count-1));
-  return CommitCharacterState(row,WithInventory(row.StateJson,inv));
+  return CommitPremiumGift(row,WithInventory(row.StateJson,inv),[new GiftCatalog.Reward(itemId,1,"premium")]);
  }
 }
 public sealed partial class GameServer {
@@ -72,7 +51,7 @@ public sealed partial class GameServer {
  private (int Day,bool Login,bool Box) GetPcRoomState(string account){int day=(int)(DateTimeOffset.UtcNow.ToUnixTimeSeconds()/86400);var st=_pcRoomClaimed.GetOrAdd(account,_=>(day,false,false));if(st.Day!=day){st=(day,false,false);_pcRoomClaimed[account]=st;}return st;}
  private async Task SendPremiumContractsAsync(Stream stream,GameSession s){if(s.Selected==null||s.Account==null)return;long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var deadlines=_store.PremiumExpirations(s.Account);var active=deadlines.Where(p=>PremiumContracts.IsPremiumType(p.Key)&&p.Value>now).OrderBy(p=>p.Key).ToList();var list=new List<(byte Type,ulong Remaining)>();foreach(var p in active)list.Add((p.Key,(ulong)(p.Value-now)));if(!list.Any(x=>x.Type==128))list.Add((128,uint.MaxValue));var b=new List<byte>{(byte)list.Count};foreach(var p in list){b.Add(p.Type);b.AddRange(BitConverter.GetBytes(p.Remaining));}await SendAsync(stream,s,0,1755,b.ToArray(),"premium-active1755");foreach(var p in active){var change=new List<byte>{2,0,p.Key};change.AddRange(BitConverter.GetBytes((ulong)(p.Value-now)));await SendAsync(stream,s,0,66,change.ToArray(),"premium-change66");}if(deadlines.Keys.Any(PremiumContracts.IsServiceKey))await SendAsync(stream,s,1,897,Packets.PremiumServicesSnapshot(deadlines,now),"premium-services897");var pc=GetPcRoomState(s.Account);await SendAsync(stream,s,0,1505,new byte[]{0,0,0,0,pc.Login?(byte)1:(byte)0},"pcroom-login1505");await SendAsync(stream,s,0,1627,new byte[]{pc.Box?(byte)1:(byte)0},"pcroom-rentalbox1627");await SendAsync(stream,s,0,1740,new byte[]{1},"pcroom-rental1740");}
  // 客户端请求/上报角色服务状态（C897，例如自动修理）。当前只回传完整 8 槽快照；
- // 每日次数由本服尚未落库，先保证已购买服务能正常确认。 
+ // 每日次数由本服尚未落库，先保证已购买服务能正常确认。
  private async Task HandleCharacterServiceRequestAsync(Stream stream,GameSession s,byte[] body){
   if(!CurrentPlayer(s)||s.Selected==null||s.Account==null)return;
   long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var deadlines=_store.PremiumExpirations(s.Account);

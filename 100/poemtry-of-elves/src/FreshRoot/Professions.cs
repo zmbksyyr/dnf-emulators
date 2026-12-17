@@ -194,7 +194,7 @@ public sealed partial class CharStore
         var inv=GetInventory(row);
         var learned=Professions.Learned(root);
         int level=Math.Clamp(root["expert_job_level"]?.GetValue<int>()??1,1,11);
-        int machine=Math.Clamp(root["expert_machine_level"]?.GetValue<int>()??1,1,11);
+        int machine=ExpertJobs.MachineLevel(root);
         int gold=GetGold(row);
         switch(action)
         {

@@ -62,7 +62,7 @@ function render(s){
  state=s;const j=s.job,bag=s.inventory,job=j.expert_job_type||0;
  $('ownShop').textContent=j.expert_stall?'当前收费 '+j.expert_stall.fee+' 金币':'未开摊';
  options('vendor',s.stalls.map(x=>[x.Id,x.Name+' · '+jobs[x.Job]+' Lv.'+x.Level+' · '+x.Fee+' 金币 · 耐久 '+x.Durability]));
- $('status').textContent=s.Name+' · '+jobs[job]+' Lv.'+(j.expert_job_level||0)+' · 经验 '+(j.expert_job_exp||0)+' · 机器 Lv.'+(j.expert_machine_level||1)+' · 耐久 '+(j.expert_job_durability||0)+' · '+s.gold+' 金币';
+ $('status').textContent=s.Name+' · '+jobs[job]+' Lv.'+(j.expert_job_level||0)+' · 经验 '+(j.expert_job_exp||0)+' · 机器 Lv.'+(j.expert_machine_level||(j.expert_job_type===3?j.expert_job_level:1)||1)+' · 耐久 '+(j.expert_job_durability||0)+' · '+s.gold+' 金币';
  const held=id=>bag.some(i=>i.ItemId==id), learned=id=>(s.learned||[]).includes(+id);
  options('recipe',Object.entries(recipes).filter(([id,r])=>r.Job===job).sort(([a],[b])=>Number(held(b)||learned(b))-Number(held(a)||learned(a))).map(([id,r])=>[id,(learned(id)?'已学 ':held(id)?'持有 ':'')+'Lv.'+r.Level+' '+r.Name+' #'+id]));cost();
  const desc=i=>'槽 '+i.Slot+' · '+(i.name||'')+' #'+i.ItemId+' × '+i.Count;

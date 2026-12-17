@@ -23,6 +23,35 @@ public sealed partial class CharStore {
   }
   return CommitCharacterState(expected,root.ToJsonString());
  }
+ public CharRow SortAvatarInventory(CharRow expected,uint order){
+  if(expected==null||order!=0)return null;
+  var root=JsonNode.Parse(expected.StateJson).AsObject();
+  if(root["avatar_inventory"]==null)return expected;
+  var items=GetAvatarInventory(expected).OrderBy(i=>i.Slot).ToArray();
+  if(root["avatar_inventory"] is not JsonArray raw||raw.Count!=items.Length||
+     items.Select(i=>i.Slot).Distinct().Count()!=items.Length)return null;
+  // Keep the player's order and all instance fields, including any future fields.
+  var slots=items.Select((item,index)=>(item.Slot,index)).ToDictionary(x=>x.Slot,x=>x.index);
+  if(slots.All(pair=>pair.Key==pair.Value))return expected;
+  var packed=new JsonArray();
+  foreach(var item in raw.OrderBy(i=>i[0].GetValue<int>())){
+   var copy=item.DeepClone().AsArray();
+   copy[0]=packed.Count;
+   packed.Add(copy);
+  }
+  root["avatar_inventory"]=packed;
+  if(root[SkillSwitchKey]?["slots"] is JsonObject bindings){
+   // A stale binding must not become valid when an identical item fills a hole.
+   foreach(var (key,value) in bindings.ToArray()){
+    if(value is not JsonObject binding||binding["list"]?.GetValue<int>()!=1)continue;
+    int old=binding["slot"]?.GetValue<int>()??-1;
+    if(slots.TryGetValue(old,out int dest)&&items[dest].ItemId==binding["item"]?.GetValue<long>())
+     binding["slot"]=dest;
+    else bindings.Remove(key);
+   }
+  }
+  return CommitCharacterState(expected,root.ToJsonString());
+ }
  public CharRow SortTalismanInventory(CharRow expected,uint order){
   if(expected==null||order!=0)return null;
   var bag=GetTalismanItems(expected);var result=bag.Where(i=>i.Slot>=320).ToList();
@@ -58,11 +87,16 @@ public sealed partial class GameServer {
    if(body.Length<10||body.Length>22||BitConverter.ToUInt32(body,0)!=body.Length-4)throw new InvalidDataException();
    int at=4;list=SortField(body,ref at,16);uint category=SortField(body,ref at,24),order=SortField(body,ref at,32);
    if(at!=body.Length)throw new InvalidDataException();
-   if(CurrentPlayer(s)&&s.Phase=="Town")row=list==0?_store.SortInventory(s.Selected,category,order):list==2?_store.SortPersonalCargo(s.Selected,order):list==46?_store.SortTalismanInventory(s.Selected,order):null;
+   if(CurrentPlayer(s)&&s.Phase=="Town")row=list==0?_store.SortInventory(s.Selected,category,order):list==1?_store.SortAvatarInventory(s.Selected,order):list==2?_store.SortPersonalCargo(s.Selected,order):list==46?_store.SortTalismanInventory(s.Selected,order):null;
   }catch(InvalidDataException){}
-  if(row==null){await SendAsync(stream,s,1,20,SortAck(false,list),"sort20-rejected");return;}
+  if(row==null){_log.Write($"DIAG sort-rejected list={list} body={Convert.ToHexString(body.AsSpan(0,Math.Min(body.Length,22)))}");await SendAsync(stream,s,1,20,SortAck(false,list),"sort20-rejected");return;}
   ApplyTicketRow(s,row);
-  if(list==46)await SendAsync(stream,s,0,13,TalismanInventory(row),"sort-talisman13");
+  if(list==1){
+   await SendAvatarInventoryAsync(stream,s);
+   if(CharStore.ProjectSkillSwitch(row).Rows.Any(r=>r.List==1))
+    await SendSkillSwitchAsync(stream,s,"sort-avatar-switch");
+  }
+  else if(list==46)await SendAsync(stream,s,0,13,TalismanInventory(row),"sort-talisman13");
   else if(list==2)await SendAsync(stream,s,0,13,Packets.PersonalCargo13(row),"sort-cargo13");
   else await SendAsync(stream,s,0,13,Packets.ItemMain13Town((uint)Math.Max(0,CharStore.GetGold(row)),CharStore.GetInventory(row),CharStore.GetExpansionExtraSlots(row),CharStore.GetUnsealed(row),CharStore.GetDurability(row),CharStore.GetItemEnchant(row)),"sort-main13");
   await SendAsync(stream,s,1,20,SortAck(true,list),"sort20");

@@ -112,7 +112,8 @@ public sealed partial class GameServer
                 await RejectAsync(20, commodity, "malformed", "malformed");
                 return;
             }
-            if (couponTemplate != 0 && (!CashCouponCatalog.TryGetDestination(couponTemplate, out uint couponCommodity) || couponCommodity != commodity))
+            if (CashCouponCatalog.RequiresCoupon(commodity) != (couponTemplate != 0) ||
+                couponTemplate != 0 && (!CashCouponCatalog.TryGetDestination(couponTemplate, out uint couponCommodity) || couponCommodity != commodity))
             {
                 _log.Write($"DIAG buy-cerashop64-coupon-mismatch id={s.Selected?.Id} commodity={commodity} coupon={couponTemplate} slot={couponSlot} -> Rejected(20)");
                 await RejectAsync(20, commodity, "coupon-mismatch", "coupon-mismatch");
@@ -271,32 +272,16 @@ public sealed partial class GameServer
         bool premiumChanged = false;
         var notices = new List<CashCartNotice>();
         var couponUpdates = new List<(int Slot, long ItemId, long Remaining)>();
-        if (s.Selected != null && s.Account != null)
+        if (!CurrentPlayer(s) || s.Account!=s.Selected?.AccountId || s.Selected==null)
         {
-            CharRow updated = _store.SetCera(s.Account, s.Selected.Id, newCera, ceraBefore);
-            if (updated == null)
-            {
-                await SendAsync(stream, s, 1, 64, Packets.CashShopRejected(20, firstCommodity), "wallet-changed64");
-                await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(_store.GetCera(s.Selected)), "wallet-changed53");
-                return;
-            }
-            UpdateCashCartSelectedRow(s, updated);
-            if (couponUses.Count > 0)
-            {
-                foreach (var pair in couponUses)
-                {
-                    var consumed = _store.ConsumeInventorySlot(s.Account, s.Selected.Id, pair.Key, pair.Value.Template, pair.Value.Uses);
-                    if (consumed.Row == null)
-                    {
-                        _log.Write($"DIAG buy-cerashop64-coupon-consume-failed id={s.Selected.Id} slot={pair.Key} template={pair.Value.Template} uses={pair.Value.Uses}");
-                        continue;
-                    }
-                    UpdateCashCartSelectedRow(s, consumed.Row);
-                    couponUpdates.Add((pair.Key, consumed.Remaining > 0 ? pair.Value.Template : uint.MaxValue, consumed.Remaining));
-                    _log.Write($"DIAG buy-cerashop64-coupon id={s.Selected.Id} slot={pair.Key} template={pair.Value.Template} uses={pair.Value.Uses} remaining={consumed.Remaining}");
-                }
-            }
-
+            await RejectAsync(20,firstCommodity,"context","context");
+            return;
+        }
+        if (isExpansion || isCargo)
+        {
+            var updated=_store.SetCera(s.Account,s.Selected.Id,newCera,ceraBefore);
+            if(updated==null){await RejectAsync(20,firstCommodity,"wallet","wallet");return;}
+            UpdateCashCartSelectedRow(s,updated);
             if (isExpansion)
             {
                 var adv = _store.AdvanceExpansionStage(s.Account, s.Selected.Id, expansionIndex);
@@ -317,58 +302,59 @@ public sealed partial class GameServer
                     cargoNewCapacity = 8 + adv.NewStage * 16;
                 }
             }
-            else
+        }
+        else
+        {
+            // Validate the entire basket before spending any currency or coupons.
+            var inv=CharStore.GetInventory(s.Selected);
+            var avatars=CharStore.GetAvatarInventory(s.Selected);
+            foreach(var (slot,use) in couponUses)
             {
-                long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                foreach (var line in lines)
+                int idx=inv.FindIndex(x=>x.Slot==slot && x.ItemId==use.Template && x.Count>=use.Uses);
+                if(idx<0){await RejectAsync(20,firstCommodity,"coupon","coupon");return;}
+                long left=inv[idx].Count-use.Uses;
+                if(left==0)inv.RemoveAt(idx);
+                else inv[idx]=(slot,use.Template,left);
+                couponUpdates.Add((slot,left==0?uint.MaxValue:use.Template,left));
+            }
+            var premiums=new List<GiftCatalog.Reward>();
+            long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            foreach(var line in lines)
+            {
+                long item=line.Offer.Item, count=line.Offer.Count;
+                if(line.IsAvatar)
                 {
-                    if (line.IsAvatar)
-                    {
-                        var grant = _store.AddAvatarItem(s.Account, s.Selected.Id, line.Offer.Item, line.Period, 1L, nowUnix, line.Ability);
-                        if (grant.Row != null)
-                        {
-                            UpdateCashCartSelectedRow(s, grant.Row);
-                            notices.Add(new CashCartNotice
-                            {
-                                Slot = grant.Slot,
-                                ItemId = line.Offer.Item,
-                                Count = grant.NewCount,
-                                IsNew = grant.IsNew,
-                                IsAvatar = true,
-                                Period = line.Period,
-                                PurchasedAt = grant.PurchasedAt,
-                                Ability = line.Ability
-                            });
-                        }
-                    }
-                    else if (PremiumContracts.TryResolveContractItem(line.Offer.Item, out byte premiumKey, out long premiumSeconds))
-                    {
-                        long seconds = checked(premiumSeconds * line.Offer.Count);
-                        long expiresAt = _store.ExtendAccountPremium(s.Account, premiumKey, seconds);
-                        if (expiresAt > 0)
-                        {
-                            premiumChanged = true;
-                            _log.Write($"DIAG buy-cerashop64-entitlement id={s.Selected.Id} commodity={line.Commodity} item={line.Offer.Item} kind={premiumKey} expiresAt={expiresAt}");
-                        }
-                    }
-                    else
-                    {
-                        var grant = _store.AddInventoryItem(s.Account, s.Selected.Id, line.Offer.Item, line.Offer.Count * 1L, CashShopCatalog.IsPackageCommodity(line.Commodity));
-                        if (grant.Row != null)
-                        {
-                            UpdateCashCartSelectedRow(s, grant.Row);
-                            notices.Add(new CashCartNotice
-                            {
-                                Slot = grant.Slot,
-                                ItemId = line.Offer.Item,
-                                Count = grant.NewCount,
-                                IsNew = grant.IsNew,
-                                IsAvatar = false
-                            });
-                        }
-                    }
+                    int idx=avatars.FindIndex(x=>x.ItemId==item && x.Period==line.Period && x.Ability==line.Ability);
+                    int slot=idx>=0?avatars[idx].Slot:CharStore.FirstFreeSlot(avatars.Select(x=>x.Slot).ToHashSet(),0,ushort.MaxValue-1);
+                    if(slot<0 || (idx>=0 && avatars[idx].Count>=int.MaxValue)){await RejectAsync(20,line.Commodity,"full","avatar");return;}
+                    long purchased=idx>=0?avatars[idx].PurchasedAt:now;
+                    count=idx>=0?avatars[idx].Count+1:1;
+                    var part=(slot,item,line.Period,purchased,count,line.Ability);
+                    if(idx<0)avatars.Add(part);else avatars[idx]=part;
+                    notices.Add(new CashCartNotice{Slot=slot,ItemId=item,Count=count,IsNew=idx<0,IsAvatar=true,Period=line.Period,PurchasedAt=purchased,Ability=line.Ability});
+                }
+                else if(PremiumContracts.TryResolveContractItem(item,out _,out _))
+                    premiums.Add(new GiftCatalog.Reward(item,count,"premium"));
+                else
+                {
+                    int idx=inv.FindIndex(x=>x.ItemId==item);
+                    var range=CharStore.CategoryRange(item);
+                    var used=inv.Select(x=>x.Slot).ToHashSet();
+                    int slot=idx>=0?inv[idx].Slot:-1;
+                    if(slot<0 && (CashShopCatalog.IsPackageCommodity(line.Commodity)||range.Start==65))
+                        slot=CharStore.FirstFreeSlot(used,3,8);
+                    if(slot<0)slot=CharStore.FirstFreeSlot(used,range.Start,range.End);
+                    if(idx>=0)count+=inv[idx].Count;
+                    if(slot<0 || count<=0 || count>int.MaxValue){await RejectAsync(20,line.Commodity,"full","inventory");return;}
+                    if(idx>=0)inv[idx]=(slot,item,count);else inv.Add((slot,item,count));
+                    notices.Add(new CashCartNotice{Slot=slot,ItemId=item,Count=count,IsNew=idx<0});
                 }
             }
+            var saved=_store.CommitCart(s.Selected,inv,avatars,(int)total,premiums);
+            if(saved==null){await RejectAsync(20,firstCommodity,"changed","cart");return;}
+            UpdateCashCartSelectedRow(s,saved);
+            newCera=_store.GetCera(saved);
+            premiumChanged=premiums.Count>0;
         }
 
         if (lineCount == 1)

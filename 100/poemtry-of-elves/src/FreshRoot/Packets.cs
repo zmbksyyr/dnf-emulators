@@ -12640,7 +12640,7 @@ private static readonly Dictionary<uint, int> DungeonBasisLevel = new Dictionary
         Wire.PutU32(list, kills?.SuperChampion ?? 0u);
         Wire.PutU32(list, kills?.Boss ?? 0u);
         // N35 reads a counted map after the four rank values and before cards.
-        // Named rows look up the death actor ID. The marker never grants EXP.
+        // Named rows carry one kill per actor. Boss and total EXP are encoded separately.
         var namedActors = kills?.NamedActors.ToArray() ?? Array.Empty<uint>();
         Wire.PutU32(list, (uint)namedActors.Length);
         foreach (uint actorId in namedActors)

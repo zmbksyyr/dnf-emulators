@@ -14,6 +14,8 @@ public static class CashCouponCatalog
         { 490710871L, 108754u }, // 2022年耕耘礼包7折优惠券（group 84: 106188 -> 108754）
     };
 
+    public static bool RequiresCoupon(uint commodity) => CouponDestinations.ContainsValue(commodity);
+
     public static bool TryGetDestination(long couponTemplate, out uint commodity)
     {
         return CouponDestinations.TryGetValue(couponTemplate, out commodity);

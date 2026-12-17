@@ -6,7 +6,15 @@ namespace FreshRoot;
 
 public sealed class AuthPending
 {
-	private readonly object _gate = new object();
+	// Cold starts may take longer than 90 seconds. The game must still
+    // start within five seconds of verification and consume the login once.
+    private static readonly TimeSpan LoginLifetime = TimeSpan.FromMinutes(5);
+    private readonly TimeProvider _clock;
+
+    public AuthPending() : this(TimeProvider.System) { }
+    internal AuthPending(TimeProvider clock) => _clock = clock;
+
+    private readonly object _gate = new object();
 
 	private readonly Dictionary<string, List<(string Account, DateTimeOffset Expires)>> _pending = new Dictionary<string, List<(string, DateTimeOffset)>>(StringComparer.Ordinal);
 
@@ -26,6 +34,39 @@ public sealed class AuthPending
 		return text;
 	}
 
+
+    private readonly Dictionary<string,(LocalLaunch.ProcessInfo Bridge, DateTimeOffset Verified, string Account)> _launches = new();
+
+    internal void SetVerified(string account, string mac, LocalLaunch.ProcessInfo bridge)
+    {
+        lock (_gate)
+        {
+            Set(account, mac);
+            mac = NormalizeMac(mac);
+            if (mac.Length != 0 && bridge != null && bridge.Name.Equals("DnfBridge.exe", StringComparison.OrdinalIgnoreCase))
+                _launches[mac] = (bridge, _clock.GetUtcNow(), account);
+        }
+    }
+
+    internal bool TryTakeLaunch(LocalLaunch.ProcessInfo game, out string account, out string mac)
+    {
+        account = mac = "";
+        if (game == null || !game.Name.Equals("DNF.exe", StringComparison.OrdinalIgnoreCase)) return false;
+        lock (_gate)
+        {
+            var now = _clock.GetUtcNow();
+            var matches = _launches.Where(pair =>
+                pair.Value.Bridge.Id == game.Parent && game.Started >= pair.Value.Verified &&
+                game.Started <= pair.Value.Verified.AddSeconds(5) && now < pair.Value.Verified.Add(LoginLifetime)).ToArray();
+            if (matches.Length != 1) return false;
+            var candidate = matches[0];
+            if (!_pending.TryGetValue(candidate.Key, out var queue) || queue.Count != 1 ||
+                queue[0].Account != candidate.Value.Account || queue[0].Expires <= now) return false;
+            mac = candidate.Key;
+            return TryTake(mac, out account);
+        }
+    }
+
 	public void Set(string account, string mac)
 	{
 		lock (_gate)
@@ -35,7 +76,10 @@ public sealed class AuthPending
 			{
 				return;
 			}
-			DateTimeOffset now = DateTimeOffset.UtcNow;
+			_launches.Remove(mac);
+            foreach (var old in _launches.Where(p=>p.Value.Verified.Add(LoginLifetime)<=_clock.GetUtcNow()).Select(p=>p.Key).ToArray())
+                _launches.Remove(old);
+            DateTimeOffset now = _clock.GetUtcNow();
 			foreach (string item in new List<string>(_pending.Keys))
 			{
 				_pending[item].RemoveAll(((string Account, DateTimeOffset Expires) p) => p.Expires <= now);
@@ -49,7 +93,7 @@ public sealed class AuthPending
 				value = (_pending[mac] = new List<(string, DateTimeOffset)>());
 			}
 			value.RemoveAll(((string Account, DateTimeOffset Expires) p) => p.Account == account);
-			value.Add((account, now.AddMinutes(5.0)));
+			value.Add((account, now.Add(LoginLifetime)));
 		}
 	}
 
@@ -67,13 +111,14 @@ public sealed class AuthPending
 			{
 				return false;
 			}
-			value.RemoveAll(((string Account, DateTimeOffset Expires) p) => p.Expires <= DateTimeOffset.UtcNow);
+			value.RemoveAll(((string Account, DateTimeOffset Expires) p) => p.Expires <= _clock.GetUtcNow());
 			if (value.Count == 0)
 			{
 				_pending.Remove(mac);
 				return false;
 			}
-			account = value[0].Item1;
+			_launches.Remove(mac);
+            account = value[0].Item1;
 			value.RemoveAt(0);
 			if (value.Count == 0)
 			{

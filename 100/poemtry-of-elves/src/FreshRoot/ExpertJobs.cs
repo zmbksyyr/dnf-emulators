@@ -65,6 +65,12 @@ public static class ExpertJobs
         BitConverter.TryWriteBytes(packet.AsSpan(at+1),state?["expert_job_exp"]?.GetValue<uint>()??0);
     }
 
+    // Older disassemblers have only the profession rank. An explicitly
+    // upgraded machine keeps its own rank and repair price.
+    internal static int MachineLevel(JsonObject state) => Math.Clamp(
+        state["expert_machine_level"]?.GetValue<int>() ??
+        (state["expert_job_type"]?.GetValue<int>()==3 ? state["expert_job_level"]?.GetValue<int>() : null) ?? 1,1,11);
+
     // N205 (3089D70) carries give-up count, type and job-specific data.
     public static byte[] Info(CharRow row)
     {
@@ -82,7 +88,7 @@ public static class ExpertJobs
         }
         if(job is 1 or 3)
         {
-            Wire.PutU32(data,state["expert_machine_level"]?.GetValue<uint>()??1);
+            Wire.PutU32(data,(uint)MachineLevel(state));
             Wire.PutU32(data,state["expert_job_durability"]?.GetValue<uint>()??0);
         }
         return data.ToArray();

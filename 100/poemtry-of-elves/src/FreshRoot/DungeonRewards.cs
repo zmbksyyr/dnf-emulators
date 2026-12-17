@@ -23,7 +23,9 @@ public sealed partial class CharStore {
     if(reward.Count>end-start+1)return null;
     for(int i=0;i<reward.Count;i++){int runeSlot=FirstFreeSlot(special.Select(x=>x.Slot).ToHashSet(),start,end);if(runeSlot<0)return null;special.Add(new TalismanItem(runeSlot,checked((uint)reward.Item),new byte[3]));}continue;
    }
-   bool gear=EquipmentMetadata.WornSlot(reward.Item)>=0 || DungeonRewards.IsEquipment(reward.Item);int existing=gear?-1:inv.FindIndex(i=>i.ItemId==reward.Item);if(existing>=0){var old=inv[existing];inv[existing]=(old.Slot,old.ItemId,checked(old.Count+reward.Count));continue;}
+   bool gear=EquipmentMetadata.WornSlot(reward.Item)>=0 || DungeonRewards.IsEquipment(reward.Item);int limit=DungeonRewards.StoryStackLimit(reward.Item);
+   if(limit!=int.MaxValue && reward.Count>limit)return null;
+   int existing=gear?-1:inv.FindIndex(i=>i.ItemId==reward.Item && (limit==int.MaxValue || i.Count<=limit-reward.Count));if(existing>=0){var old=inv[existing];inv[existing]=(old.Slot,old.ItemId,checked(old.Count+reward.Count));continue;}
    var range=gear?(Start:9,End:64):CategoryRange(reward.Item);int slot=FirstFreeSlot(inv.Select(i=>i.Slot).ToHashSet(),range.Start,range.End);if(slot<0)return null;inv.Add((slot,reward.Item,reward.Count));if(gear)durability[slot]=RepairCatalog.MaxDurability((int)reward.Item);
   }
   var json=WithInventory(expected.StateJson,inv);foreach(var item in durability)json=WithDurability(json,item.Key,item.Value);state=JsonNode.Parse(json)!.AsObject();if(gold>0||goldCost>0)state["gold"]=GetGold(expected)+gold-goldCost;state["talisman_inventory"]=JsonSerializer.SerializeToNode(special);receipts[key]=true;state["dungeon_reward_receipts"]=receipts;return CommitCharacterState(expected,state.ToJsonString());

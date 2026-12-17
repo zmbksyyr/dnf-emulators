@@ -7203,6 +7203,28 @@ public sealed partial class GameServer
         string account = s.Account!;
         var row0 = _store.FindCharacter(charId);
         if (row0 == null) { await SendAsync(stream, s, 1, 18, BuildDeleteItemFail(container), "delete-nochar"); return; }
+        if (container == 1)
+        {
+            var changed = s.Phase == "Town" && row0.AccountId == account
+                ? _store.DiscardAvatarRows(row0, rows) : null;
+            if (changed == null)
+            {
+                await SendAsync(stream,s,1,18,BuildDeleteItemFail(container),"avatar-delete-rejected");
+                return;
+            }
+            ApplyTicketRow(s,changed);
+            var deleted = rows.Select(r=>((ushort)r.Slot,1u,r.Reason)).ToList();
+            await SendAsync(stream,s,1,18,BuildDeleteItemOk(container,deleted),"avatar-delete-ok");
+            foreach (var r in rows)
+                await SendAsync(stream,s,0,14,Packets.AvatarRow168(r.Slot,0,3,0,0,DateTimeOffset.UtcNow.ToUnixTimeSeconds()),"avatar-delete-delta");
+            await SendAvatarInventoryAsync(stream,s);
+            return;
+        }
+        if (container != 0)
+        {
+            await SendAsync(stream,s,1,18,BuildDeleteItemFail(container),"delete-invalid-container");
+            return;
+        }
         var inv = CharStore.GetInventory(row0);
         CharRow? after = row0;
         var done = new List<(ushort Slot, uint Count, uint Reason)>();
@@ -7277,7 +7299,7 @@ public sealed partial class GameServer
     private async Task HandleDisassembleAsync(Stream stream, GameSession s, byte[] body, ushort op)
     {
         bool personal=op==235;
-        if (!CurrentPlayer(s) || personal && (s.Phase!="Town" || ExpertJobs.Type(s.Selected)!=3))
+        if (!CurrentPlayer(s) || personal && s.Phase!="Town")
         { await SendAsync(stream,s,1,op,Packets.Fail(20),"disjoint-unauth");return; }
         // C235: machine owner U16, bag U8, count U8, then U16 slots.
         // Never interpret another player's paid stall as the character's own machine.
@@ -7289,7 +7311,13 @@ public sealed partial class GameServer
         ushort toolSlot=BitConverter.ToUInt16(body,personal?0:1);
         uint context=personal?toolSlot:BitConverter.ToUInt32(body,3);
         int count=body[header-1];
-        if(list!=0 || (personal ? toolSlot!=s.Selected.Id : toolSlot!=ushort.MaxValue) ||
+        GameSession vendor=null;
+        var visit=s.VisitingMachine;
+        bool guest=personal && toolSlot!=s.Selected.Id;
+        if(list!=0 || (!personal && toolSlot!=ushort.MaxValue) ||
+           (personal && !guest && ExpertJobs.Type(s.Selected)!=3) ||
+           (guest && (visit==null || visit.Owner!=toolSlot || !_online.TryGetValue(toolSlot,out vendor) ||
+               !ReferenceEquals(visit,vendor.DisassemblyShop) || !SharesTown(s,vendor) || !visit.Visible(vendor))) ||
            count<1 || count>56 || body.Length!=header+2*count)
         { await SendAsync(stream,s,1,op,Packets.Fail(20),"disjoint-badbody");return; }
         var slots = new List<ushort>();
@@ -7308,7 +7336,16 @@ public sealed partial class GameServer
         foreach(ushort slot in slots){var item=inv.FirstOrDefault(i=>i.Slot==slot);if(item.ItemId<=0||item.Count!=1||personal && CharStore.CategoryRange(item.ItemId).Start!=9){await SendAsync(stream,s,1,op,Packets.Fail(20),"disjoint-not-equip");return;}
          planned.AddRange(DisassemblyRewards((uint)item.ItemId,Random.Shared,out bool known));if(!known)_log.Write($"DIAG disjoint-no-table char={charId} item={item.ItemId}");}
         if(personal)planned=planned.GroupBy(x=>x.ItemId).Select(g=>(g.Key,(uint)g.Sum(x=>(long)x.Qty))).ToList();
-        var committed=_store.CommitDisassembly(row0,slots,planned,personal);if(committed.Row==null){await SendAsync(stream,s,1,op,Packets.Fail(20),"disjoint-transaction-rejected");return;}ApplyTicketRow(s,committed.Row);var rewards=committed.Rewards;
+        var provider=vendor?.Selected;
+        if(guest && (provider==null || !ReferenceEquals(visit,vendor.DisassemblyShop))){
+            await SendAsync(stream,s,1,op,Packets.Fail(20),"shop-closed235");return;
+        }
+        var committed=_store.CommitDisassembly(row0,slots,planned,personal,provider,guest?visit.Fee:0);if(committed.Row==null){await SendAsync(stream,s,1,op,Packets.Fail(20),"disjoint-transaction-rejected");return;}ApplyTicketRow(s,committed.Row);var rewards=committed.Rewards;
+        var machineRow=committed.Row;
+        if(guest){
+            machineRow=_store.FindCharacter(toolSlot);
+            if(vendor.Selected?.Id==toolSlot)ApplyTicketRow(vendor,machineRow);
+        }
         var w = new List<byte> { 1, (byte)slots.Count };
         foreach (ushort slot in slots) Wire.PutU16(w, slot);
         w.Add(list);
@@ -7323,10 +7360,18 @@ public sealed partial class GameServer
         // C235 success also reads the resulting wallet and machine durability.
         if(personal){
             Wire.PutU32(w,(uint)CharStore.GetGold(committed.Row));
-            Wire.PutU32(w,BitConverter.ToUInt32(ExpertJobs.Info(committed.Row),6));
+            Wire.PutU32(w,NativeDisassemblyShop.Durability(machineRow));
         }
         await SendAsync(stream, s, 1, op, w.ToArray(), personal?"personal-disjoint235":"disjoint-done");
-        if(ExpertJobs.Type(s.Selected)==3)
+        if(guest && vendor.Selected?.Id==toolSlot){
+            await SendToSessionAsync(vendor,0,205,ExpertJobs.Info(machineRow),"shop-owner205");
+            await SendToSessionAsync(vendor,0,2,UserInfo637For(vendor,2),"shop-owner2");
+            await SendToSessionAsync(vendor,0,14,Packets.UpdateItem14(0,0,CharStore.GetGold(machineRow)),"shop-owner-gold14");
+        }
+        var host=vendor??s;
+        if(personal && host.DisassemblyShop!=null && NativeDisassemblyShop.Durability(machineRow)==0)
+            await CloseNativeShopAsync(host.Stream,host);
+        if(!guest && ExpertJobs.Type(s.Selected)==3)
         {
             await SendAsync(stream,s,0,2,UserInfo637For(s,2),"disjoint-expert-summary2");
             await SendAsync(stream,s,0,205,ExpertJobs.Info(s.Selected),"disjoint-expert205");
