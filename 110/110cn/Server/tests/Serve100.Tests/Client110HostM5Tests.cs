@@ -39,6 +39,8 @@ public static class Client110HostM5Tests
         yield return ("110CN Host M5 solo entry/movement emits zero extra visibility frames and SendPetSatietyAsync emits 10B N103", SoloZeroExtraFramesAndPetSatiety10B);
         yield return ("110CN Host M5 public town departure via C1418/C7 sends N6 removal to previous scene peers", PublicTownDepartureSendsN6Removal);
         yield return ("110CN Host M5 queued town updates reject stale actors, owners and selections without losing leave", DeferredTownAudience);
+        yield return ("110CN Host M5 queued avatar refresh stays with both original selections and owners", DeferredAvatarAudience);
+        yield return ("110CN Host M5 queued avatar refresh excludes pending lobby placement on either side", DeferredAvatarPlacement);
         yield return ("110CN Host M5 legion channel uses incremental N23 (no N24), blocks solo C36 into waiting area and isolates waiting area by party", LegionLobbyUsesIncrementalN23AndWaitingAreaEnforcesPartyIsolation);
         yield return ("110CN Host M5 selector-return C35 recovery re-projects same-scene peers and transient town motion skips MySQL save", SelectorReturnTownRecoveryRestoresMutualVisibilityAndSkipsTransientMotionPersistence);
     }
@@ -192,6 +194,9 @@ public static class Client110HostM5Tests
 
             switch (packet.Opcode)
             {
+                case 1786:
+                    return new("LocalUniqueAvatarActionApplied");
+
                 case LocalEntryPackets.SyncOpcode:
                 case LocalEntryPackets.BootstrapOpcode:
                     if (selected is null)
@@ -670,6 +675,85 @@ public static class Client110HostM5Tests
         Check.True(pending[1](), "New owner can still move");
         await viewer.Session.SubmitAsync(new SetStateCommand(target with { Epoch = target.Epoch + 1 }));
         Check.True(!pending[1](), "Movement must be addressed to the original viewer owner");
+    }
+
+    private static async Task<Func<bool>> QueueAvatar(HostM5Fixture fixture, RouteContext actor, RouteContext viewer)
+    {
+        var guards = new List<Func<bool>>();
+        int index = fixture.Online.FindIndex(peer => peer.Session == viewer.Session);
+        fixture.Online[index] = viewer with
+        {
+            TrySendBatch = (frames, current) =>
+            {
+                var frame = PacketCodec.Decode(frames.Single(), TransportKind.Game, PacketDirection.ServerToClient);
+                Check.Equal(LocalEntryPackets.RosterOpcode, frame.Opcode);
+                Check.Equal((byte)0, frame.Body[0]);
+                guards.Add(current);
+                return true;
+            }
+        };
+        var handler = Client110SocialModule.WrapAvatarAppearance(new StubEntryHandler());
+        await handler.HandleAsync(ClientPacket(1786, new byte[20]), actor, default);
+        fixture.Online[index] = viewer;
+        var guard = guards.Single();
+        Check.True(guard(), "The original viewer must receive the current avatar");
+        return guard;
+    }
+
+    private static async Task DeferredAvatarAudience()
+    {
+        await using var fixture = new HostM5Fixture();
+        var actor = await fixture.AddPeerAsync(61, "换装甲", 38, 0);
+        var viewer = await fixture.AddPeerAsync(62, "换装乙", 38, 0);
+        var elsewhere = await fixture.AddPeerAsync(63, "换装丙", 38, 0, channelId: 20);
+        foreach (var participant in new[] { viewer, actor })
+        {
+            var guard = await QueueAvatar(fixture, actor, viewer);
+            await fixture.DispatchAsync(actor, 35, C35Body(605, 265, 3));
+            Check.True(guard(), "Ordinary movement must not invalidate a pending appearance change");
+            var snapshot = participant.Session.Snapshot;
+            var account = snapshot.Get<LocalAccountSnapshot>()!;
+            var channel = snapshot.Get<LocalChannelState>()!;
+            await participant.Session.SubmitAsync(new SetStateCommand(account,
+                channel with { SelectionGeneration = channel.SelectionGeneration + 1 }));
+            Check.True(!guard(), "Reselecting the same character must reject the old appearance");
+            guard = await QueueAvatar(fixture, actor, viewer);
+            await participant.Session.SubmitAsync(new SetStateCommand(account with { Epoch = account.Epoch + 1 }));
+            Check.True(!guard(), "A new account owner must reject the old appearance");
+        }
+        Check.Equal(0, fixture.Frames[elsewhere.Session].Count);
+    }
+
+    private static async Task DeferredAvatarPlacement()
+    {
+        await using var fixture = new HostM5Fixture();
+        var lobby = new LocalChannelState(LocalChannelKind.SpecialLobby, Ready: true, Position: new LocalTownPoint(146, 1, 500, 220, 5))
+        {
+            SpecialChannelId = 81, RelaxedClient110Admission = true, SelectionGeneration = 1
+        };
+        var actor = await fixture.AddPeerAsync(64, "大厅甲", 146, 1, 81, LocalEntryPhase.Selected, customChannel: lobby);
+        var viewer = await fixture.AddPeerAsync(65, "大厅乙", 146, 1, 81, LocalEntryPhase.Selected, customChannel: lobby);
+        var handler = Client110SocialModule.WrapAvatarAppearance(new StubEntryHandler());
+        await handler.HandleAsync(ClientPacket(1786, new byte[20]), actor, default);
+        Check.Equal(LocalEntryPackets.RosterOpcode, fixture.Frames[viewer.Session].Single().Opcode);
+        fixture.ClearFrames();
+        var pending = lobby with { PendingPlacement = true, Position = new LocalTownPoint(146, 0, 562, 234, 5) };
+        foreach (var participant in new[] { viewer, actor })
+        {
+            var guard = await QueueAvatar(fixture, actor, viewer);
+            var account = participant.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+            await participant.Session.SubmitAsync(new SetStateCommand(account, pending));
+            Check.True(!guard(), "The persisted town is not proof of current lobby placement");
+            await handler.HandleAsync(ClientPacket(1786, new byte[20]), actor, default);
+            Check.Equal(0, fixture.Frames[viewer.Session].Count);
+            await participant.Session.SubmitAsync(new SetStateCommand(account, lobby));
+        }
+        // The special channel's area-zero Seria gate remains private even after placement.
+        foreach (var participant in new[] { viewer, actor })
+            await participant.Session.SubmitAsync(new SetStateCommand(
+                participant.Session.Snapshot.Get<LocalAccountSnapshot>()!, pending with { PendingPlacement = false }));
+        await handler.HandleAsync(ClientPacket(1786, new byte[20]), actor, default);
+        Check.Equal(0, fixture.Frames[viewer.Session].Count);
     }
 
     private static async Task PublicTownMovementBroadcastsUpdatedN24()

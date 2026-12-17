@@ -100,21 +100,22 @@ public static class Client110SocialModule
             if (!changedSuit && result.Outcome != "LocalUniqueAvatarActionApplied")
                 return result;
             var actor = CaptureReady(context, snapshot, requireTownScene: true);
-            if (actor is null || IsSeriaPrivateRoom(actor.Town, actor.Area))
+            if (actor is null || AreaOf(context, snapshot, actor, parties, bakalRaid, raids) is not { } origin)
                 return result;
+            var actorIdentity = TownIdentity.Capture(snapshot, actor);
+            bool StillHere(RouteContext participant, TownIdentity identity)
+                => participant.ChannelId == context.ChannelId
+                    && AreaOf(participant, parties, bakalRaid, raids, identity) == origin;
+
             byte[]? frame = null;
             foreach (var peer in CollectOtherReadyTownPeers(context))
             {
                 var target = peer.Context;
-                if (target.TrySendBatch is not { } enqueue
-                    || !CanSeePeerInScene(context, actor, target, peer.Character, parties, bakalRaid, raids))
+                if (target.TrySendBatch is not { } enqueue || peer.Character.Id == actor.Id
+                    || !StillHere(target, peer.Identity))
                     continue;
                 frame ??= NoticeFrame(2, LocalActorProjection.Client110Mode0(context, snapshot, BuildView(context, actor)), 0);
-                enqueue([frame], () =>
-                    CaptureReady(context, requireTownScene: true) is { } source && source.Id == actor.Id
-                    && source.Town == actor.Town && source.Area == actor.Area
-                    && CaptureReady(target, requireTownScene: true) is { } viewer && viewer.Id == peer.Character.Id
-                    && CanSeePeerInScene(context, source, target, viewer, parties, bakalRaid, raids));
+                enqueue([frame], () => StillHere(context, actorIdentity) && StillHere(target, peer.Identity));
             }
             return result;
         }
@@ -608,19 +609,26 @@ public static class Client110SocialModule
             : null;
     }
 
-    private readonly record struct ChatArea(ushort Town, ushort Area, Guid? Group, uint? Bakal);
+    private readonly record struct PublicArea(ushort Town, ushort Area, Guid? Group, uint? Bakal);
 
     // A private lobby can share its map coordinates with other parties or raids.
-    // Freeze its original audience before the ACK and check both ends again at delivery.
-    private static ChatArea? AreaOf(RouteContext context, LocalPartyWorld? parties,
-        Client110BakalRaidModule.Client110BakalRaidCoordinator? bakalRaid, LocalRaidRecruiting? raids)
+    // Freeze the original audience for chat and appearance updates and check both ends at delivery.
+    private static PublicArea? AreaOf(RouteContext context, LocalPartyWorld? parties,
+        Client110BakalRaidModule.Client110BakalRaidCoordinator? bakalRaid, LocalRaidRecruiting? raids,
+        TownIdentity? expected = null)
     {
         var snapshot = context.Session.Snapshot;
         if (CaptureReady(context, snapshot, requireTownScene: true) is not { } actor
-            || IsSeriaPrivateRoom(actor.Town, actor.Area))
+            || expected is { } identity && TownIdentity.Capture(snapshot, actor) != identity)
             return null;
+        return AreaOf(context, snapshot, actor, parties, bakalRaid, raids);
+    }
+
+    private static PublicArea? AreaOf(RouteContext context, SessionSnapshot snapshot, LocalCharacter actor,
+        LocalPartyWorld? parties, Client110BakalRaidModule.Client110BakalRaidCoordinator? bakalRaid, LocalRaidRecruiting? raids)
+    {
         var channel = snapshot.Get<LocalChannelState>();
-        if (channel is { PendingPlacement: true }
+        if (IsSeriaPrivateRoom(actor.Town, actor.Area) || channel is { PendingPlacement: true }
             || channel is { Kind: LocalChannelKind.SpecialLobby } && actor.Area == 0 && actor.Town != 79)
             return null;
         if (IsClient110LegionWaitingArea(context.ChannelId, actor.Area))
@@ -642,7 +650,7 @@ public static class Client110SocialModule
         return new(actor.Town, actor.Area, null, null);
     }
 
-    private static int DeliverLocalChat(ChatPeer sender, byte kind, ChatArea? origin, byte[] frame,
+    private static int DeliverLocalChat(ChatPeer sender, byte kind, PublicArea? origin, byte[] frame,
         LocalPartyWorld? parties, Client110BakalRaidModule.Client110BakalRaidCoordinator? bakalRaid, LocalRaidRecruiting? raids)
     {
         var context = sender.Context;
