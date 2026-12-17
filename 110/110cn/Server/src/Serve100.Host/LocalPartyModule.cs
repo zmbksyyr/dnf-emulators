@@ -308,16 +308,40 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
 
         try
         {
-            var pruned=await world.PruneAsync(token);
+            // Once C10/C11 commits, finish the N7 queue decision or peer-list rollback even if
+            // the requester disconnects. Only the requester's own reply uses its cancellation token.
+            bool committed=context.Client110Bridge&&change is {Accepted:true,Replayed:false,Invitation:not null};
+            var pruned=await world.PruneAsync(committed?CancellationToken.None:token);
             if(!pruned.Events.IsDefaultOrEmpty)
                 change=change with {Events=change.Events.IsDefault?pruned.Events:change.Events.AddRange(pruned.Events)};
-            // Never send ACK11(Accepted) when a multi-member roster cannot be delivered via N11+N9;
-            // roll back the newly joined member so server and client stay in sync.
+            if(context.Client110Bridge&&invite is not null&&change is {Accepted:true,Replayed:false,Invitation:{} pending}
+                &&!TryQueueInvitation(pending,context))
+            {
+                // No N7 was queued. A duplicate request must be able to retry immediately.
+                var withdrawn=await world.WithdrawUndeliveredAsync(pending);
+                change=new(false,"Rejected","The target or party endpoints are unavailable")
+                    {Events=change.Events.AddRange(withdrawn.Events)};
+            }
+            // Roll back a join that cannot be projected via N11+N9, unless the membership
+            // has already been superseded by a later admission or leadership change.
             if(answer is {Accepted:true}&&change.Accepted&&!change.Replayed&&identity is not null
                 &&world.For(identity) is {Members.Length:>1} joinedRoster&&PeerLists(joinedRoster,context) is null)
             {
-                var rollback=await world.LeaveAsync(identity,CancellationToken.None);
-                change=new(false,"Rejected","The party endpoints are not ready"){Events=rollback.Events};
+                // An application is accepted by the existing leader, not by the incoming player.
+                var rollback=context.Client110Bridge?await world.RollbackJoinAsync(change)
+                    :await world.LeaveAsync(identity,CancellationToken.None);
+                var events=rollback.Events;
+                if(context.Client110Bridge)
+                    events=change.Events.Where(e=>!ReferenceEquals(e.After,change.Roster)).Concat(events).ToImmutableArray();
+                if(context.Client110Bridge&&!rollback.Accepted&&change.Invitation is {} admission
+                    &&world.For(identity) is {} live&&live.Generation==change.Roster?.Generation
+                    &&live.Members.Any(member=>member.Identity==admission.Inviter))
+                {
+                    // A later owner operation retained both peers. Publish the current roster;
+                    // if endpoints are still unavailable C2 registration refreshes it again.
+                    change=change with {Roster=live,Events=events.Add(new(null,live)),Replayed=true};
+                }
+                else change=new(false,"Rejected","The party endpoints are not ready"){Events=events};
             }
             if(change.Accepted&&!change.Replayed&&raids is not null)
                 await raids.PartyChangedAsync(change,context,CancellationToken.None);
@@ -337,8 +361,8 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             // Topology is already committed. Another member's required delta
             // must survive cancellation or failure of the requester's ACK.
             Publish(change,context);
-            if(change.Accepted&&change.Invitation is {} pending&&invite is not null&&!change.Replayed)
-                Invite(pending,context);
+            if(!context.Client110Bridge&&change.Accepted&&change.Invitation is {} pending&&invite is not null&&!change.Replayed)
+                TryQueueInvitation(pending,context);
             if(change.Accepted&&change.Invitation is {} declined&&answer is {Accepted:false})
                 Decline(declined,answer.RawValue,context);
             if(change.Accepted&&change.Replayed&&settings is not null&&change.Roster is {} repeated)

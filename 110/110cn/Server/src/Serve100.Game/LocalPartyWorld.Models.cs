@@ -137,6 +137,7 @@ public sealed record LocalPartyChange(bool Accepted,string Status,string? Reason
     LocalPartyInvitation? Invitation=null,ImmutableArray<LocalPartyDelta> Events=default,bool Replayed=false) : IModuleOutcome
 {
     internal LocalPartyWorldState? Publication {get;init;}
+    internal LocalPartyDelta? Admission {get;init;}
     public ImmutableArray<IModuleState> StateChanges=>Publication is {} state?[state]:[];
 }
 

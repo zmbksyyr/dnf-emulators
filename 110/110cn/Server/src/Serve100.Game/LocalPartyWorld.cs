@@ -112,6 +112,10 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         =>SubmitAsync(new Set(identity,preferences),token);
     public Task<LocalPartyChange> InviteAsync(LocalPartyIdentity from,LocalPartyIdentity to,uint peer,CancellationToken token=default)
         =>SubmitAsync(new Invite(from,to,peer),token);
+    public Task<LocalPartyChange> WithdrawUndeliveredAsync(LocalPartyInvitation invitation)
+        =>SubmitAsync(new WithdrawUndelivered(invitation),CancellationToken.None);
+    public Task<LocalPartyChange> RollbackJoinAsync(LocalPartyChange joined)
+        =>SubmitAsync(new RollbackJoin(joined.Admission),CancellationToken.None);
     public Task<LocalPartyChange> AnswerAsync(LocalPartyIdentity receiver,ushort inviter,bool accepted,CancellationToken token=default)
         =>SubmitAsync(new Answer(receiver,inviter,accepted),token);
     public Task<LocalPartyChange> LeaveAsync(LocalPartyIdentity identity,CancellationToken token=default)
@@ -132,7 +136,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         // The executor decides request cancellation. Keep waiting for its result so a
         // committed roster delta cannot be lost when the request is cancelled later.
         var change=(LocalPartyChange)(await _owner.SubmitAsync(new Requested(command,token),CancellationToken.None)).Outcome!;
-        if(command is Leave or Kick or TransferLeader or Prune or Close)
+        if(command is Leave or Kick or TransferLeader or Prune or Close or RollbackJoin)
             PruneWeiyangFunding();
         return change;
     }
@@ -167,6 +171,8 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         =>clock.GetElapsedTime(invitation.CreatedTimestamp,clock.GetTimestamp())>=TimeSpan.FromSeconds(30);
     private sealed record Set(LocalPartyIdentity Identity,LocalPartyPreferences Preferences) : SessionCommand;
     private sealed record Invite(LocalPartyIdentity From,LocalPartyIdentity To,uint Peer) : SessionCommand;
+    private sealed record WithdrawUndelivered(LocalPartyInvitation Invitation) : SessionCommand;
+    private sealed record RollbackJoin(LocalPartyDelta? Admission) : SessionCommand;
     private sealed record Answer(LocalPartyIdentity Receiver,ushort Inviter,bool Accepted) : SessionCommand;
     private sealed record Leave(LocalPartyIdentity Identity) : SessionCommand;
     private sealed record Kick(LocalPartyIdentity Leader,byte Slot) : SessionCommand;
@@ -190,6 +196,8 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             {
                 Set set=>transition.Set(set.Identity,set.Preferences),
                 Invite invite=>transition.Invite(invite.From,invite.To,invite.Peer),
+                WithdrawUndelivered missed=>transition.WithdrawUndelivered(missed.Invitation),
+                RollbackJoin rollback=>transition.RollbackJoin(rollback.Admission),
                 Answer answer=>transition.Answer(answer.Receiver,answer.Inviter,answer.Accepted),
                 Leave leave=>transition.Leave(leave.Identity),
                 Kick kick=>transition.Kick(kick.Leader,kick.Slot),
@@ -280,6 +288,37 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             return new(true,"Invited",Invitation:invitation);
         }
 
+        public LocalPartyChange WithdrawUndelivered(LocalPartyInvitation invitation)
+        {
+            var key=invitation.Invitee.Session.Id;
+            if(!ReferenceEquals(State.Invitations.GetValueOrDefault(key),invitation))
+                return Reject("The invitation was already answered or replaced");
+            State=State with {Invitations=State.Invitations.Remove(key)};
+            return new(true,"Withdrawn");
+        }
+
+        public LocalPartyChange RollbackJoin(LocalPartyDelta? admission)
+        {
+            if(admission?.After is not {} joined||State.Parties.GetValueOrDefault(joined.Id) is not {} current
+                ||current.Generation!=joined.Generation||current.Members.Any(member=>!member.Identity.IsCurrent()))
+                return Reject("Party membership changed after the join");
+            var original=admission.Before;
+            if(original is null&&ReferenceEquals(current,joined))
+                Remove(current,_=>true);
+            else
+            {
+                // A settings change or a different member leaving preserves the entrant object.
+                // A subsequent rejoin creates another object even when the identity and slot match.
+                var entrant=joined.Members.Single(member=>original is null
+                    ?member.Identity.Session.Id!=joined.Leader:!original.Members.Contains(member));
+                if(current.Leader==entrant.Identity.Session.Id||!current.Members.Any(member=>ReferenceEquals(member,entrant)))
+                    return Reject("Admission was superseded by a later membership or leadership change");
+                Remove(current,member=>ReferenceEquals(member,entrant));
+            }
+            CleanInvitations();
+            return new(true,"JoinRolledBack",Roster:State.Parties.GetValueOrDefault(joined.Id));
+        }
+
         public LocalPartyChange Answer(LocalPartyIdentity receiver,ushort inviter,bool accepted)
         {
             if(!State.Invitations.TryGetValue(receiver.Session.Id,out var invitation)
@@ -313,7 +352,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
                 Publish(before,roster);
             }
             if(roster is null)return Reject("Party capacity or id space exhausted");
-            CleanInvitations();return new(true,"Joined",Roster:roster,Invitation:invitation);
+            CleanInvitations();return new(true,"Joined",Roster:roster,Invitation:invitation){Admission=Events[^1]};
         }
 
         public LocalPartyChange Leave(LocalPartyIdentity identity)
