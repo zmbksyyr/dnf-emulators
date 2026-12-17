@@ -357,6 +357,7 @@ internal static class Client110SkinStorageTests
         await session.SubmitAsync(new ObserveFrameCommand("Boot"));
         var selfFrames = new List<WirePacket>();
         var peerFrames = new List<WirePacket>();
+        var deliveries = new List<Func<bool>>();
 
         var peerAccount = account with
         {
@@ -381,6 +382,7 @@ internal static class Client110SkinStorageTests
             TrySendBatch = (batch, guard) =>
             {
                 if (!guard()) return false;
+                deliveries.Add(guard);
                 foreach (var raw in batch)
                     peerFrames.Add(PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient));
                 return true;
@@ -562,16 +564,22 @@ internal static class Client110SkinStorageTests
             context, default);
         Check.True(selfFrames.Select(f => f.Opcode).SequenceEqual(new ushort[] { 2139, 2434 }));
         Check.Equal((ushort)2434, peerFrames.Single().Opcode);
+        // Transport may still hold all five notices (frame, equip, unequip, emoticon and spray).
+        Check.Equal(5, deliveries.Count);
+        Check.True(deliveries.All(current => current()));
+        peerSession.Cancel();
+        Check.True(deliveries.All(current => !current()), "Disconnected viewers must reject all queued skin notices");
     }
 
     private static Task RealPvfCatalogProbe()
     {
-        const string pvfPath = @"C:\Games\110CN\110CN\Script.pvf";
+        string pvfPath = Environment.GetEnvironmentVariable("DNF110_PVF_PATH") ?? @"C:\Games\110CN\110CN\Script.pvf";
         if (!File.Exists(pvfPath))
             return Task.CompletedTask;
 
         string[] profileCandidates =
         [
+            Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") ?? string.Empty,
             Path.Combine(AppContext.BaseDirectory, "Data", "Client110Profile.json"),
             @"E:\PC\DNF100\DNF100\CloudLauncher100\worktrees\bridge-110cn-20261123\Server\Data\Client110Profile.json",
             @"C:\Games\110CN\analysis-20261123\startup-recovery\resource-material-scan-20261123-192026\Client110Profile.json"

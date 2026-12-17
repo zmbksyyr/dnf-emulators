@@ -40,6 +40,7 @@ public static class Client110HostM5Tests
         yield return ("110CN Host M5 public town departure via C1418/C7 sends N6 removal to previous scene peers", PublicTownDepartureSendsN6Removal);
         yield return ("110CN Host M5 queued town updates reject stale actors, owners and selections without losing leave", DeferredTownAudience);
         yield return ("110CN Host M5 queued avatar refresh stays with both original selections and owners", DeferredAvatarAudience);
+        yield return ("110CN Host M5 skin notices respect selections and isolated waiting rooms", DeferredSkinNotices);
         yield return ("110CN Host M5 queued avatar refresh excludes pending lobby placement on either side", DeferredAvatarPlacement);
         yield return ("110CN Host M5 legion channel uses incremental N23 (no N24), blocks solo C36 into waiting area and isolates waiting area by party", LegionLobbyUsesIncrementalN23AndWaitingAreaEnforcesPartyIsolation);
         yield return ("110CN Host M5 selector-return C35 recovery re-projects same-scene peers and transient town motion skips MySQL save", SelectorReturnTownRecoveryRestoresMutualVisibilityAndSkipsTransientMotionPersistence);
@@ -722,6 +723,44 @@ public static class Client110HostM5Tests
             Check.True(!guard(), "A new account owner must reject the old appearance");
         }
         Check.Equal(0, fixture.Frames[elsewhere.Session].Count);
+    }
+
+    private static async Task DeferredSkinNotices()
+    {
+        await using var fixture = new HostM5Fixture();
+        var actor = await fixture.AddPeerAsync(61, "表情甲", 38, 0);
+        var viewer = await fixture.AddPeerAsync(62, "表情乙", 38, 0);
+        var handler = Client110SkinStorageModule.BuildCommandRoutes()[1551];
+        var packet = ClientPacket(1551, new PacketWriter(4).U32(10000).Bytes());
+        var guards = new List<Func<bool>>();
+        int index = fixture.Online.FindIndex(peer => peer.Session == viewer.Session);
+        fixture.Online[index] = viewer with
+        {
+            TrySendBatch = (frames, guard) =>
+            {
+                Check.Equal((ushort)1523, PacketCodec.Decode(frames.Single(), TransportKind.Game, PacketDirection.ServerToClient).Opcode);
+                guards.Add(guard);
+                return true;
+            }
+        };
+        foreach (var participant in new[] { viewer, actor })
+        {
+            await handler.HandleAsync(packet, actor, default);
+            var guard = guards.Single();
+            Check.True(guard());
+            var snapshot = participant.Session.Snapshot;
+            var channel = snapshot.Get<LocalChannelState>()!;
+            await participant.Session.SubmitAsync(new SetStateCommand(snapshot.Get<LocalAccountSnapshot>()!,
+                channel with { SelectionGeneration = channel.SelectionGeneration + 1 }));
+            Check.True(!guard(), "Emoticons must stay with the original selections");
+            guards.Clear();
+        }
+
+        var first = await fixture.AddPeerAsync(63, "等候甲", 146, 2, channelId: 81);
+        var second = await fixture.AddPeerAsync(64, "等候乙", 146, 2, channelId: 81);
+        await handler.HandleAsync(packet, first, default);
+        Check.Equal((ushort)1523, fixture.Frames[first.Session].Single().Opcode);
+        Check.Equal(0, fixture.Frames[second.Session].Count);
     }
 
     private static async Task DeferredAvatarPlacement()

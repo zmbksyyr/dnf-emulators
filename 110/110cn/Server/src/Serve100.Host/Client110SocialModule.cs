@@ -87,6 +87,8 @@ public static class Client110SocialModule
     private sealed class AvatarAppearanceHandler(IFrameHandler inner, LocalPartyWorld? parties,
         Client110BakalRaidModule.Client110BakalRaidCoordinator? bakalRaid, LocalRaidRecruiting? raids) : IFrameHandler
     {
+        private readonly TownAudience _audience = new(parties, bakalRaid, raids);
+
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
             var priorMove = context.Session.Snapshot.Get<LocalSpecialMoveReplay>();
@@ -99,25 +101,43 @@ public static class Client110SocialModule
                 && move?.Request is { SourceList: 3, SourceSlot: < 8 } or { DestinationList: 3, DestinationSlot: < 8 };
             if (!changedSuit && result.Outcome != "LocalUniqueAvatarActionApplied")
                 return result;
+            _audience.Prepare(context, snapshot, actor =>
+                NoticeFrame(2, LocalActorProjection.Client110Mode0(context, snapshot, BuildView(context, actor)), 0))?.Invoke();
+            return result;
+        }
+    }
+
+    internal sealed class TownAudience(LocalPartyWorld? parties = null,
+        Client110BakalRaidModule.Client110BakalRaidCoordinator? bakalRaid = null, LocalRaidRecruiting? raids = null)
+    {
+        // Capture the actor and the original scene before awaiting self delivery.
+        internal Action? Prepare(RouteContext context, SessionSnapshot snapshot, Func<LocalCharacter, byte[]> encode)
+        {
+            if (context.OnlinePeers is null)
+                return null;
             var actor = CaptureReady(context, snapshot, requireTownScene: true);
             if (actor is null || AreaOf(context, snapshot, actor, parties, bakalRaid, raids) is not { } origin)
-                return result;
+                return null;
             var actorIdentity = TownIdentity.Capture(snapshot, actor);
             bool StillHere(RouteContext participant, TownIdentity identity)
                 => participant.ChannelId == context.ChannelId
                     && AreaOf(participant, parties, bakalRaid, raids, identity) == origin;
 
-            byte[]? frame = null;
-            foreach (var peer in CollectOtherReadyTownPeers(context))
+            return () =>
             {
-                var target = peer.Context;
-                if (target.TrySendBatch is not { } enqueue || peer.Character.Id == actor.Id
-                    || !StillHere(target, peer.Identity))
-                    continue;
-                frame ??= NoticeFrame(2, LocalActorProjection.Client110Mode0(context, snapshot, BuildView(context, actor)), 0);
-                enqueue([frame], () => StillHere(context, actorIdentity) && StillHere(target, peer.Identity));
-            }
-            return result;
+                if (!StillHere(context, actorIdentity))
+                    return;
+                byte[]? frame = null;
+                foreach (var peer in CollectOtherReadyTownPeers(context))
+                {
+                    var target = peer.Context;
+                    if (target.TrySendBatch is not { } enqueue || peer.Character.Id == actor.Id
+                        || !StillHere(target, peer.Identity))
+                        continue;
+                    frame ??= encode(actor);
+                    enqueue([frame], () => StillHere(context, actorIdentity) && StillHere(target, peer.Identity));
+                }
+            };
         }
     }
 
