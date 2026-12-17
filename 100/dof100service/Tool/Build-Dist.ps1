@@ -124,7 +124,10 @@ $pvfNow=Join-Path $srvRoot 'Data\Pvf\Script.pvf'
 $stampFile=Join-Path $srvRoot 'runtime\cache\warm-stamp.txt'
 $stamp=''
 if(Test-Path -LiteralPath $pvfNow){
-    $parts=@(Get-ChildItem -LiteralPath (Join-Path $srvRoot 'bin') -Filter 'Serve100.*.dll' | Sort-Object Name | ForEach-Object { $_.Name+':'+(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash })
+    # 与服务端缓存身份一致（PvfResourceProvider）：只看 Infrastructure、Game、System.Text.Json 三个程序集
+    # （确定性编译，代码不变指纹就不变）+ PVF + sk.dat + Client100Profile.json。只改 Host/Protocol 等不用重新预热。
+    $keyFiles=@('bin\Serve100.Infrastructure.dll','bin\Serve100.Game.dll','bin\System.Text.Json.dll','Data\Pvf\sk.dat','Data\Pvf\Client100Profile.json')
+    $parts=@($keyFiles | ForEach-Object { $f=Join-Path $srvRoot $_; $_+':'+$(if(Test-Path -LiteralPath $f){ (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash }else{ 'MISSING' }) })
     $pv=Get-Item -LiteralPath $pvfNow; $parts+=('pvf:'+$pv.Length+':'+$pv.LastWriteTimeUtc.Ticks)
     $stamp=$parts -join "`n"
 }
