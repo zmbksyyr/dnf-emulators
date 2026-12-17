@@ -44,6 +44,9 @@ public sealed record LocalSaleInput(byte List,ushort Slot,uint Count);
 public sealed record LocalSellCommand(ushort Seq,uint Npc,uint Shop,ImmutableArray<LocalSaleInput> Rows) : LocalCommerceCommand(Seq)
 {
     public bool AllowClient110Lists {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore] public bool? NativeRequestIsNew {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? NativeRequestPosition {get;init;}
 }
 public sealed record LocalDisassembleCommand(ushort Seq,byte List,ushort Tool,uint Npc,ImmutableArray<ushort> Slots) : LocalCommerceCommand(Seq)
 {
@@ -160,7 +163,10 @@ public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccoun
     public ImmutableArray<LocalGiftBoxReward> GiftRewards { get; init; }=[];
     public uint GiftCoins { get; init; }
     public uint GiftGold { get; init; }
-    public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null?[]:Replay is null?[Account,Assets]:[Account,Assets,Replay];
+    internal Client110RepurchaseLedger? Repurchase {get;init;}
+    public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null?[]:
+        Repurchase is null?(Replay is null?[Account,Assets]:[Account,Assets,Replay]):
+        Replay is null?[Account,Assets,Repurchase]:[Account,Assets,Replay,Repurchase];
 }
 
 /// <summary>All commerce goes through the existing session and the shared actual asset prepared transaction.</summary>
@@ -386,6 +392,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 :dungeonRoom is null?$"town:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{townCharacter!.Town}:{townCharacter.Area}:{townScene?.TownIdentity}"
                 :$"dungeon:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{run!.RunId:N}:{run.Definition!.Id}:{run.Definition.MazeIndex}:{dungeonRoom.X}:{dungeonRoom.Y}:{dungeonRoom.MapId}:{run.Definition.ResourceHash}");
             // Default ImmutableArray cannot be serialized. Reject malformed public commands before freezing their request.
+            if(commerce is Client110RepurchaseCommand or LocalSellCommand {AllowClient110Lists:true})
+                scene+=$":selection:{context.Snapshot.Get<LocalChannelState>()?.SelectionGeneration??0}";
             if(commerce is LocalCashPackageOpenCommand boxInput && (boxInput.Selections.IsDefault || boxInput.Selections.Length>255 || boxInput.Selections.Any(s=>s is null)
                     || boxInput.Candidates.IsDefault || boxInput.Candidates.Length>255
                     || boxInput.Candidates.Any(c=>c is null || c.Items.IsDefault || c.Attributes.IsDefault || c.Runes.IsDefault
@@ -419,6 +427,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 && replay.Scene==scene && replay.Request==request && replay.Revision==before.Revision && replay.AccountRevision==before.AccountRevision)
                 return new("LocalCommerce",replay.Result with {Result=LocalCommerceStatus.Replayed,Account=account,Assets=before,Apply=true,Replay=replay});
             var character=account.Selected!;var nextCharacter=character;LocalAssetsSnapshot next=before;
+            Client110RepurchaseLedger? repurchase=null;
+            Client110RepurchaseEntry? returnedItem=null;
             LocalSeriaExchangeProof? seriaPurchase=null;
             LocalCashFreePurchaseProof? freePurchase=null;
             (long Start,long End)? cashWindow=null;
@@ -683,6 +693,26 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     if(next.Cera==before.Cera&&!cashOffers.Any(offer=>offer.MileageOnly)&&!LocalItemRules.SameCashPurchases(before,next))
                         freePurchase=new(cashLines,purchaseTime);
                     status=LocalCommerceStatus.CashBought;break;
+                case Client110RepurchaseCommand buyback:
+                {
+                    if(!town||buyback.IsNew==false||buyback.Position is {} pos&&(pos<0||unchecked((ushort)pos)!=buyback.Sequence))
+                        return Failure(LocalCommerceStatus.Rejected,"Invalid repurchase request",3);
+                    var ledger=Client110RepurchaseLedger.Current(context.Snapshot,account);
+                    if(buyback.Index>=ledger.Entries.Length)return Failure(LocalCommerceStatus.Rejected,"Repurchase slot absent",3);
+                    var entry=ledger.Entries[buyback.Index];
+                    if(entry.Npc!=buyback.Npc&&(entry.Npc!=0||catalog.ResolveShopOwnerNpc(entry.Shop)!=buyback.Npc))
+                        return Failure(LocalCommerceStatus.Rejected,"Repurchase merchant changed",3);
+                    catalog.RequireSale(townCharacter!,buyback.Npc,entry.Shop);
+                    var sold=entry.Sold;
+                    if(LocalFixedExpirationPolicy.IsExpired(sold,nowUnixSeconds))
+                        return Failure(LocalCommerceStatus.Rejected,"Repurchase item expired",3);
+                    if(before.Gold<entry.Price)return Failure(LocalCommerceStatus.Rejected,"Insufficient gold",7);
+                    next=Client110RepurchaseLedger.PlanReturn(account,before,entry);
+                    repurchase=ledger.Remove(account,buyback.Index);
+                    returnedItem=entry;
+                    status=LocalCommerceStatus.Bought;
+                    break;
+                }
                 case LocalSellCommand sale:
                     if(traceMerchant && dungeonRoom is null)
                     {
@@ -695,6 +725,11 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     else if(catalog.ValorTraceTrade?.IsGoldExchange(before,sale)==true)
                         throw new InvalidDataException("Valor trace gold exchange requires a ready town");
                     if(dungeonRoom is null)catalog.RequireSale(townCharacter!,sale.Npc,sale.Shop);
+                    if(sale.AllowClient110Lists&&town)
+                    {
+                        if(sale.NativeRequestIsNew==false)return Failure(LocalCommerceStatus.Rejected,"Stale sale");
+                        repurchase=Client110RepurchaseLedger.Current(context.Snapshot,account);
+                    }
                     if(sale.Rows.IsDefault || sale.Rows.Length is <1 or >255 || sale.Rows.Select(r=>(r.List,r.Slot)).Distinct().Count()!=sale.Rows.Length)throw new InvalidDataException("Sale sources invalid or repeated");
                     var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();long credit=0;
                     var specialItems=nextCharacter.Gameplay.SpecialAssets.Items;
@@ -708,7 +743,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                             if(catalog.ValorTraceTrade?.GoldPrices.ContainsKey(row.Template.TemplateId) == true)
                                 throw new InvalidDataException("Valor trace material cannot be sold as an ordinary item");
                             if(line.Count>row.Count || row.Template.Kind!=LocalItemKind.Stackable && line.Count!=1)throw new InvalidDataException("Sale amount exceeds source quantity");
-                            credit=checked(credit+(long)catalog.SalePrice(row)*line.Count);debits.Add(new(row.InstanceId,line.Count,row));
+                            long linePrice=checked((long)catalog.SalePrice(row)*line.Count);
+                            credit=checked(credit+linePrice);debits.Add(new(row.InstanceId,line.Count,row));
+                            repurchase=repurchase?.Add(account,sale,row,line.Count,linePrice);
                         }
                         else if(sale.AllowClient110Lists && line.List==7 && line.Slot is >=160 and <=215)
                         {
@@ -1008,7 +1045,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 :await store.PrepareGameplayChangeAsync(account,before,nextCharacter,next,token);
             try{return new("LocalCommerce",Prepared:new Prepared(write,account,before,nextCharacter,next,status,claims,mailId,
                 commerce is LocalSystemMailCommand or LocalGoldDebitCommand or LocalEndgameAdmissionCommand?null:request,scene,refreshPets,openedBoxTemplate,giftAttachments,giftRewards,giftDebits,seriaPurchase,
-                cashWindow is null?clock:clock??_time.GetUtcNow,catalog,consumedTicketId,chargedFatigue,cashWindow));}catch{write.Dispose();throw;}
+                cashWindow is null&&returnedItem is null?clock:clock??_time.GetUtcNow,catalog,consumedTicketId,chargedFatigue,cashWindow,repurchase,returnedItem));}catch{write.Dispose();throw;}
         }
         catch(LocalEntryLeaseException){return Failure(LocalCommerceStatus.LeaseLost);}
         catch(LocalEntryPersistenceException ex){return Failure(LocalCommerceStatus.PersistenceFailure,ex.Phase);}
@@ -1075,13 +1112,15 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         private readonly IPreparedLocalAssetsWrite _write;private readonly CommandEffect _failure;private int _disposed;
         private readonly LocalSeriaExchangeProof? _seria;private readonly Func<DateTimeOffset>? _clock;
         private readonly (long Start,long End)? _cashWindow;
+        private readonly long? _repurchaseDeadline;
         public CommandEffect Success {get;}
         public Prepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot beforeAccount,LocalAssetsSnapshot before,LocalCharacter plannedCharacter,
             LocalAssetsSnapshot planned,LocalCommerceStatus status,ImmutableArray<(long Mail,long Claim)> claims,long mailId,string? request,string scene,bool refreshPets,
             uint openedBoxTemplate,ImmutableDictionary<uint,byte> giftAttachments,ImmutableArray<LocalGiftBoxReward> giftRewards,ImmutableArray<LocalAssetDebit> giftDebits,LocalSeriaExchangeProof? seria,Func<DateTimeOffset>? clock,ILocalCommerceCatalog catalog,uint consumedTicketId=0,ushort chargedFatigue=0,
-            (long Start,long End)? cashWindow=null)
+            (long Start,long End)? cashWindow=null,Client110RepurchaseLedger? repurchase=null,Client110RepurchaseEntry? returnedItem=null)
         {
             _seria=seria;_clock=clock;_cashWindow=cashWindow;
+            _repurchaseDeadline=returnedItem is null?null:LocalFixedExpirationPolicy.EffectiveDeadline(returnedItem.Sold);
             _write=write;var account=write.ProposedAccount;var assets=write.ProposedAssets;
             planned=LocalBattlePassGameplayProgress.Normalize(write,beforeAccount,before,plannedCharacter,planned);
             ValidatePrepared(beforeAccount,before,plannedCharacter,planned,account,assets);
@@ -1092,8 +1131,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     ?LocalItemRules.GrantLocation(r.Template):LocalItemRules.BagLocation(r.Template))
                 &&r.Count>prior.GetValueOrDefault(r.InstanceId))
                 .Select(r=>new LocalAssetGrantResult(r.InstanceId,r.Template.TemplateId,r.Location,r.Slot,r.Count-prior.GetValueOrDefault(r.InstanceId))).OrderBy(r=>r.Slot).ToImmutableArray();
+            if(returnedItem is not null)Client110RepurchaseLedger.ValidateReturn(before,assets,grants,returnedItem);
             var result=new LocalCommerceOutcome(status,account,assets,grants,claims,mailId,true)
-                {MailClaimBeforeAssets=status==LocalCommerceStatus.MailClaimed?before:null,
+                {Repurchase=repurchase,MailClaimBeforeAssets=status==LocalCommerceStatus.MailClaimed?before:null,
                     RefreshSkillStyles=beforeAccount.Selected!.Gameplay.SkillStyles is null&&account.Selected!.Gameplay.SkillStyles is not null,
                     RefreshCharacterSlots=before.Premium.CharacterSlotExpansion!=assets.Premium.CharacterSlotExpansion,
                     ExchangeCounts=seria is null?[]:LocalNpcPurchaseExecutor.Counts(catalog,seria.TownScene?.TownCharacter(account)??account.Selected!,assets,2,seria.PurchasedAt),
@@ -1118,6 +1158,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         }
         public CommandEffect? Commit()
         {
+            if(_repurchaseDeadline is {} deadline&&deadline<=(_clock?.Invoke()??DateTimeOffset.UtcNow).ToUnixTimeSeconds())
+            {Dispose();return _failure;}
             if(_cashWindow is {} window)
             {
                 long now=(_clock?.Invoke()??DateTimeOffset.UtcNow).ToUnixTimeSeconds();

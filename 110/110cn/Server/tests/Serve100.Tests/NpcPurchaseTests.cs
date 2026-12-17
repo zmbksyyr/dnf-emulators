@@ -46,6 +46,11 @@ internal static partial class NpcPurchaseTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B17 shop C310 holds a failed repurchase for retry and preserves owner identity",()=>RepurchaseFlow(false,true));
+        yield return("110CN B17 shop mixed sale preserves line prices and stale C310 cannot buy the next row",()=>RepurchaseFlow(false,false));
+        yield return("110CN B17 shop repurchase prefers the original high slot over a nearly full lower slot",()=>RepurchaseFlow(false,false,layout:SaleLayout.Partial));
+        yield return("110CN B17 shop split repurchase synchronizes both stacks and charges once",()=>RepurchaseFlow(false,false,layout:SaleLayout.Split));
+        yield return("110CN B17 shop weapon buyback restores the original upgraded core and clears the retired UID",()=>RepurchaseFlow(false,false,layout:SaleLayout.Weapon));
         yield return("110CN B9 trade valor trace medal exchange honors suppressed weekly source expiry",()=>ValorTraceShop(false,historicalGold:false));
         yield return("110CN B9 trade valor trace gold exchange honors suppressed weekly source expiry",()=>ValorTraceShop(false,historicalGold:true));
         yield return("110CN B6 trade legacy Thursday NPC quota keeps its live week over Monday reset",()=>LegacyNpcWeek(true));
@@ -114,6 +119,7 @@ internal static partial class NpcPurchaseTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        yield return("110CN B17 shop MySQL C310 restores only the sold quantity and persists gold and fresh identity",()=>RepurchaseFlow(true,false));
         yield return("110CN B12 trade MySQL spring exchange rechecks a cold character and replays only the exact last payment",
             Client110ExchangePaymentItemTests.PaymentMySql);
         yield return("110CN B12 trade MySQL repeated C2100 after quest acceptance preserves both the quest and the payment",
