@@ -22,7 +22,9 @@
     "LocalAccountEnabled": true,
     "ClientDelegatedCombatEnabled": true,
     "ExperienceMultiplier": 1,
-    "ChannelScript": "Data/channel_info.etc"
+    "ChannelScript": "Data/channel_info.etc",
+    "BattlePassStartsAt": "2026-01-01T00:00:00+08:00",
+    "BattlePassEndsAt": "2037-12-31T00:00:00+08:00"
   },
   "Diagnostics": {
     "Frames": "runtime/logs/frames.jsonl"
