@@ -307,9 +307,12 @@ internal static partial class AssetsTests
             {
                 await LocalEntryTests.Send(socket,143,Convert.FromHexString("002400000001"),sequence);
                 Check.Bytes([1,0],(await LocalEntryTests.ReadExpected(socket,1,143,sequence)).Body);
+                // The first follow-up sync confirms TownReady and includes the full equipment binding exactly once.
+                if(sequence==14)LocalEntryTests.WalkActor((await LocalEntryTests.ReadExpected(socket,0,2,sequence)).Body,1);
             }
         await LocalEntryTests.Send(socket,120,[],12);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,12)).Body);
-        LocalEntryTests.WalkActor((await LocalEntryTests.ReadExpected(socket,0,2,12)).Body,3);return initialBag;
+        if(!repeatLoading)LocalEntryTests.WalkActor((await LocalEntryTests.ReadExpected(socket,0,2,12)).Body,1);
+        return initialBag;
     }
     private static async Task TownProjectionOnce()
     {

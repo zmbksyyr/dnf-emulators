@@ -40,10 +40,12 @@ internal static class EquipmentAssetsTests
         var account=Account();var before=new LocalAssetsSnapshot(account.OwnerGuid,1,1,0,[]);
         foreach(ushort slot in LocalItemRules.OrdinaryWearSlots.Where(slot=>slot!=12))
         {
-            var a=Item(Template(slot),9);var b=Item(Template(slot,501),slot,3);
+            // A medal in worn slot 32 swaps with its own inventory (38, slots 0..55).
+            byte bagList=slot==32?(byte)38:(byte)0;
+            var a=Item(Template(slot),9,bagList);var b=Item(Template(slot,501),slot,3);
             var assets=before with {Items=[a,b]};var next=LocalAssetsRules.Plan(account,assets,Move(a,3,slot,b)).Next;
             Check.True(LocalItemRules.Same(a with {Location=3,Slot=slot},next.Items.Single(x=>x.InstanceId==a.InstanceId)));
-            Check.True(LocalItemRules.Same(b with {Location=0,Slot=9},next.Items.Single(x=>x.InstanceId==b.InstanceId)));
+            Check.True(LocalItemRules.Same(b with {Location=bagList,Slot=9},next.Items.Single(x=>x.InstanceId==b.InstanceId)));
             var actual=LocalAssetsRules.ProposedGameplayAccount(account,assets,account.Selected!,next);LocalAssetsRules.Validate(next,actual);
             Check.Equal(slot,actual.Selected!.Worn.Single().Slot);
         }
@@ -70,9 +72,11 @@ internal static class EquipmentAssetsTests
             var before=LocalItemRules.WithItems(empty,mixed?[worn,Item(Template(14,501),11)]:[worn]);
             var character=emptyAccount.Selected! with {Weapon=before.Equipped,Worn=before.Worn};
             var account=emptyAccount with {Selected=character,Characters=[character]};
-            var move=Reverse(worn);var plan=LocalAssetsRules.Plan(account,before,move);
-            Check.Equal(new LocalAssetMoveResult(0,10,1,3,slot),plan.Result);
-            Check.True(LocalItemRules.Same(worn with {Location=0,Slot=10},LocalItemRules.All(plan.Next).Single(row=>row.InstanceId==worn.InstanceId)));
+            byte bagList=slot==32?(byte)38:(byte)0;
+            ushort firstSlot=slot==32?(ushort)0:(ushort)9;
+            var move=Reverse(worn) with {SourceList=bagList};var plan=LocalAssetsRules.Plan(account,before,move);
+            Check.Equal(new LocalAssetMoveResult(bagList,10,1,3,slot),plan.Result);
+            Check.True(LocalItemRules.Same(worn with {Location=bagList,Slot=10},LocalItemRules.All(plan.Next).Single(row=>row.InstanceId==worn.InstanceId)));
             Check.Equal(before.Revision+1,plan.Next.Revision);Check.Equal(before.AccountRevision,plan.Next.AccountRevision);
             Check.Equal(0,plan.Next.Worn.Length);Check.True(LocalItemRules.Same(worn,LocalItemRules.All(before).Single(row=>row.InstanceId==worn.InstanceId)));
             Check.True(LocalItemRules.SameQuantities(before,plan.Next));Check.Equal(before.Gold,plan.Next.Gold);Check.Equal(before.Coin,plan.Next.Coin);
@@ -80,8 +84,13 @@ internal static class EquipmentAssetsTests
             var nextAccount=LocalAssetsRules.ProposedGameplayAccount(account,before,character,plan.Next);LocalAssetsRules.Validate(plan.Next,nextAccount);
             Check.Equal(0,nextAccount.Selected!.Worn.Length);
             Check.Equal(0U,LocalAssetsRules.Plan(account,before,move with {Count=0}).Result.Count);
-            var direct=LocalAssetsRules.Plan(account,before,Move(worn,0,ushort.MaxValue) with {Count=1});
-            Check.True(LocalItemRules.Same(worn with {Location=0,Slot=9},LocalItemRules.All(direct.Next).Single(row=>row.InstanceId==worn.InstanceId)));
+            var direct=LocalAssetsRules.Plan(account,before,Move(worn,bagList,ushort.MaxValue) with {Count=1});
+            Check.True(LocalItemRules.Same(worn with {Location=bagList,Slot=firstSlot},LocalItemRules.All(direct.Next).Single(row=>row.InstanceId==worn.InstanceId)));
+            if(slot==32)
+            {
+                Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(account,before,move with {SourceList=0}));
+                Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(account,before,move with {SourceSlot=56}));
+            }
             foreach(var invalid in new[]{move with {SourceTemplate=24002},move with {SourceTemplate=uint.MaxValue},
                 move with {DestinationTemplate=24003},move with {DestinationTemplate=uint.MaxValue},move with {DestinationStack=2},
                 move with {Count=2},move with {SourceSlot=65},move with {SourceSlot=ushort.MaxValue},move with {ActorIndex=0},
@@ -96,8 +105,8 @@ internal static class EquipmentAssetsTests
             var expired=LocalItemRules.WithItems(empty,[expiredWorn]);var expiredCharacter=character with {Weapon=expired.Equipped,Worn=expired.Worn};
             var expiredAccount=account with {Selected=expiredCharacter,Characters=[expiredCharacter]};
             Check.Equal(0,LocalAssetsRules.Plan(expiredAccount,expired,move).Next.Worn.Length);
-            var bag=worn with {Location=0,Slot=11};var unrelated=LocalItemRules.WithItems(empty,[bag]);
-            Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(emptyAccount,unrelated,move with {DestinationList=0,DestinationSlot=11}));
+            var bag=worn with {Location=bagList,Slot=11};var unrelated=LocalItemRules.WithItems(empty,[bag]);
+            Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(emptyAccount,unrelated,move with {DestinationList=bagList,DestinationSlot=11}));
             Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(emptyAccount,empty,move));
         }
         return Task.CompletedTask;
