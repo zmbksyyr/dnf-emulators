@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO.Compression;
 using System.Linq;
@@ -72,6 +72,9 @@ public sealed partial class CharStore
 
     public CharRow? EnchantEquipment(CharRow row,int source,int list,int target,uint context,int scroll=0)
     {
+        // scroll==0：272 宝珠附魔统一走 EnchantCatalog（EquipmentEnchant.cs）；
+        // scroll!=0：附魔师制作卡片/宝珠的卷轴路径仍走职业配方数据。
+        if(scroll==0)return EnchantWithBead(row,source,list,target,context,out _);
         var state=PlanEnchantment(row,source,list,target,context,scroll,null);
         return state==null?null:CommitCharacterState(row,state);
     }

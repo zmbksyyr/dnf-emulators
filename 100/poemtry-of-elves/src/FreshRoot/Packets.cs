@@ -11306,7 +11306,10 @@ public static partial class Packets
 				Array.Copy(BitConverter.GetBytes(item2), 0, array4, 1, 4);
 				array4[10] = 0; array4[11] = 0;
 				ApplyDurability153(array4, 65536 + item, item2, durability, 10);
-				if(craft!=null&&craft.TryGetValue(65536+item,out var c)&&c.Item==item2){if(c.Gems.Length==16)Convert.FromHexString(c.Gems).CopyTo(array4,65);if(c.Quality>0)BitConverter.GetBytes(c.Quality).CopyTo(array4,5);if(c.Myth.Length==10)Convert.FromHexString(c.Myth).CopyTo(array4,74);array4[9]=(byte)c.Upgrade;array4[18]=(byte)(c.Type>=128?128:c.Type);BitConverter.GetBytes((ushort)(c.Type>=128?0:c.Value)).CopyTo(array4,19);}
+				if(craft!=null&&craft.TryGetValue(65536+item,out var c)&&c.Item==item2){if(c.Gems.Length==16)Convert.FromHexString(c.Gems).CopyTo(array4,65);if(c.Quality>0)BitConverter.GetBytes(c.Quality).CopyTo(array4,5);if(c.Myth.Length==10)Convert.FromHexString(c.Myth).CopyTo(array4,74);array4[9]=(byte)c.Upgrade;array4[18]=(byte)(c.Type>=128?128:c.Type);BitConverter.GetBytes((ushort)(c.Type>=128?0:c.Value)).CopyTo(array4,19);
+					// Mode1 装备行（NativeEquipmentFields.CreateRow，见 PetInventory.ActorRow 注释）：
+					// linked@14, randomAvatar@18, aux(附魔卡)@22, auxByte(附魔阶段)@26。
+					if(c.EnchantCard!=0){BitConverter.GetBytes(c.EnchantCard).CopyTo(array4,22);array4[26]=0;}}
 				if(abilities!=null&&abilities.TryGetValue(65536+item,out var ab)&&ab.Item==item2){BitConverter.GetBytes(ab.Packed).CopyTo(array4,102);}
 				// fix4-sealed: insert unseal segment at [39]; count at [38].
 				// fix5-seal: worn seal is keyed 65536 + EquipSlot (canonical).

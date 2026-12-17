@@ -7,7 +7,7 @@ Directory.CreateDirectory(Path.Combine(root,"state"));
 CharRow Hero(int id,int job,int[][] inventory,int gold=500000)=>new(id,"local"+id,0,"hero"+id,100,0,
     JsonSerializer.Serialize(new{gold,inventory,equipment=new[]{new[]{13,100060745}},expert_job_type=job,expert_job_level=job==1?4:1,expert_job_exp=job==1?246:0,expert_job_durability=295}));
 var a=Hero(1,2,[[9,100060745,1],[66,2600463,1],[65,2600137,2],[233,2610024,2],[121,3166,20]]);
-var b=Hero(2,1,[[65,2600414,2],[9,100060745,1],[10,100260712,1],[66,10015130,1],[233,3714,2],[234,2610040,3],[121,3227,200],[122,3166,200],[123,3167,200]]);
+var b=Hero(2,1,[[65,2600414,2],[67,2683177,2],[9,100060745,1],[10,100260712,1],[66,10015130,1],[233,3714,2],[234,2610040,3],[121,3227,200],[122,3166,200],[123,3167,200]]);
 var c=Hero(3,3,[[9,100060745,1]],1000);
 var d=Hero(4,4,[[65,2600146,1]]);
 File.WriteAllText(Path.Combine(root,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{a,b,c,d}}));
@@ -30,18 +30,18 @@ Check(store.ExtractExpert(a,66,9,123)==null,"extraction stale slot");
 a=store.ExtractExpert(a,66,9,100060745)!;
 Check(a!=null&&CharStore.GetInventory(a).Any(i=>i.ItemId==2610024),"extraction");
 var before=b;
-b=store.EnchantEquipment(b,65,0,9,0)!;
-Check(b!=null&&CharStore.GetCraftState(b)[9].EnchantCard==3714&&store.EnchantEquipment(before,65,0,9,0)==null,"bead and stale");
-Check(store.EnchantEquipment(b,65,0,9,0)==null,"duplicate bead");
+b=store.EnchantEquipment(b,67,0,9,0)!;
+Check(b!=null&&CharStore.GetCraftState(b)[9].EnchantCard==2683224&&store.EnchantEquipment(before,67,0,9,0)==null,"bead and stale");
+Check(store.EnchantEquipment(b,67,0,9,0)==null,"duplicate bead");
 Check(store.ProfessionAction(b,"learn",10015130)==null,"auto learned scroll");
 b=store.MakeBead(b,10015130,233)!;
-Check(CharStore.GetInventory(b).Any(i=>i.ItemId==2600414&&i.Count==2),"card to bead");
+Check(CharStore.GetInventory(b).Any(i=>i.ItemId==2600414&&i.Count==3),"card to bead");
 b=store.EnchantEquipment(b,233,3,14,0,10015130)!;
 Check(b!=null&&CharStore.GetCraftState(b)[65549].EnchantCard==3714,"scroll card worn");
 var project=typeof(GameServer).GetMethod("ProjectCraftPacket",BindingFlags.NonPublic|BindingFlags.Static)!;
 byte[] Project(byte[] packet)=>(byte[])project.Invoke(null,[new GameSession{Selected=b},(byte)0,(ushort)14,packet])!;
 Check(BitConverter.ToUInt32(Project(Packets.WornUpdate14(14,13,100060745)),17)==3714&&
-    BitConverter.ToUInt32(Project(Packets.UpdateItem14(9,100060745,1)),17)==3714,"packet bag and worn");
+    BitConverter.ToUInt32(Project(Packets.UpdateItem14(9,100060745,1)),17)==2683224,"packet bag and worn");
 c=store.CommitDisassembly(c,[9],[(3037u,1u)]).Row;
 foreach(var template in new[]{S100LogBytes.TownUserInfo637,S100LogBytes.DungeonOp2_637}){
     var summary=template.ToArray();
@@ -93,7 +93,7 @@ store.GuildAction(a,"leave");
 store=Open();b=store.FindCharacter(2)!;
 var g=(Guild)store.GuildAction(b,"info");
 Check(g.Master==2&&g.Members.Count==2&&g.Funds==10000&&g.Members[2].Contribution==10&&CharStore.GetGold(b)==490000,"guild restart and funds");
-Check(CharStore.GetCraftState(b)[9].EnchantCard==3714,"enchants persisted");
+Check(CharStore.GetCraftState(b)[9].EnchantCard==2683224,"enchants persisted");
 store.GuildAction(d,"create",text:"第二公会");
 d=store.FindCharacter(4)!;
 store.GuildAction(d,"disband",text:"第二公会");
@@ -291,4 +291,83 @@ Check(EquipmentEnchants.Equipped(b).Length==1&&guildMaps.Cards[3714][0]["attack 
     await Send(high,236,[]);
     Check(NativeDisassemblyShop.Durability(high.Selected)==400&&CharStore.GetGold(high.Selected)==59875,"C236 actual repairSession rank 8 cap 400");
     Check(new CharStore(cfg,shoplog,dir).FindCharacter(3)==db.FindCharacter(3),"C236 reload after repair");
+}
+
+// 统一附魔目录：PVF 礼包装备宝珠、随机称号宝珠、目标类型/品级/白名单校验。
+using (var enchDb=new TestDatabase("enchant_catalog"))
+{
+    var hero=Hero(1,0,[
+        [9,100344509,1],   // 辅助装备 稀有度 4
+        [10,100344514,1],  // 辅助装备 稀有度 2
+        [11,100150581,1],  // 护肩 稀有度 2
+        [12,100150577,1],  // 护肩 稀有度 4
+        [13,400330167,1],  // 称号（随机称号宝珠限定目标）
+        [14,100331161,1],  // 称号（不在随机称号宝珠限定目标内）
+        [65,490710447,2],  // 2022 新春礼包装备宝珠（辅助装备，卡片 490708173，稀有度 4+）
+        [66,490710442,1],  // 装备宝珠（护肩，卡片 490708171，稀有度 4+）
+        [67,490710445,1],  // 称号卡片宝珠（卡片 490708042）
+        [69,490703763,1],  // 随机称号宝珠（表 10001，限定 400330167~170）
+        [70,490703763,1],  // 同上，用于限定目标拒绝测试
+        [63,2683177,1],    // 穿戴目标附魔用宝珠（护肩/上衣/下装，卡片 2683224）
+        [71,490710814,1],  // 精灵的旋律称号宝珠[男法师]（表 10009，[usable job][all]，限定 400330435/436）
+        [15,400330435,1],  // 对应限定称号
+    ],100000);
+    enchDb.Seed(hero);
+    var chars=enchDb.Open();
+    Check(EnchantCatalog.Data.Value.Beads.Count>3000,"enchant catalog size "+EnchantCatalog.Data.Value.Beads.Count);
+    Check(EnchantCatalog.TryGet(490710447,out var gift)&&gift.Card==490708173&&gift.Types.Contains("support")&&gift.Rarities!=null&&!gift.Rarities.Contains(2),"gift support bead definition");
+    Check(EnchantCatalog.TryGet(490703763,out var randomBead)&&randomBead.RandomTitle==10001&&randomBead.Limited.Contains(400330167L),"random title bead definition");
+    var rejected=chars.EnchantWithBead(hero,65,0,10,0,out var whyRarity);
+    Check(rejected==null&&whyRarity.Contains("rarity"),"gift bead rarity restriction: "+whyRarity);
+    var afterGift=chars.EnchantWithBead(hero,65,0,9,0,out var whyGift);
+    Check(afterGift!=null&&CharStore.GetCraftState(afterGift)[9].EnchantCard==490708173&&CharStore.GetInventory(afterGift).Single(i=>i.Slot==65).Count==1,"gift equipment enchant: "+whyGift);
+    var wrongType=chars.EnchantWithBead(afterGift,66,0,9,0,out var whyType);
+    Check(wrongType==null&&whyType.Contains("not in bead types"),"equipment type restriction: "+whyType);
+    var lowShoulder=chars.EnchantWithBead(afterGift,66,0,11,0,out var whyShoulder);
+    Check(lowShoulder==null&&whyShoulder.Contains("rarity"),"shoulder rarity restriction: "+whyShoulder);
+    var goodShoulder=chars.EnchantWithBead(afterGift,66,0,12,0,out var whyShoulder2);
+    Check(goodShoulder!=null&&CharStore.GetCraftState(goodShoulder)[12].EnchantCard==490708171,"shoulder enchant: "+whyShoulder2);
+    var titleCard=chars.EnchantWithBead(goodShoulder,67,0,14,0,out var whyTitleCard);
+    Check(titleCard!=null&&CharStore.GetCraftState(titleCard)[14].EnchantCard==490708042&&CharStore.GetCraftState(titleCard)[14].TitleTable==0,"title card enchant: "+whyTitleCard);
+    var randomTitle=chars.EnchantWithBead(titleCard,69,0,13,0,out var whyRandom);
+    Check(randomTitle!=null&&CharStore.GetCraftState(randomTitle)[13].TitleTable==10001&&CharStore.GetCraftState(randomTitle)[13].TitleOption>0&&CharStore.GetCraftState(randomTitle)[13].EnchantCard==0,"random title enchant: "+whyRandom);
+    var badRandom=chars.EnchantWithBead(randomTitle,70,0,14,0,out var whyBadRandom);
+    Check(badRandom==null&&whyBadRandom.Contains("limited list"),"random title target allowlist: "+whyBadRandom);
+    // 随机称号表选项的 [job] token 不限制角色职业；[usable job][all]+限定称号即可附魔（110 LocalEquipmentCraft 无此校验）。
+    var maleMageTitle=chars.EnchantWithBead(randomTitle,71,0,15,0,out var whyMaleMageTitle);
+    Check(maleMageTitle!=null&&CharStore.GetCraftState(maleMageTitle)[15].TitleTable==10009&&CharStore.GetCraftState(maleMageTitle)[15].TitleOption>0,"random title table job token is not a restriction: "+whyMaleMageTitle);
+    var worn=chars.EnchantWithBead(maleMageTitle,63,3,14,0,out var whyWorn);
+    Check(worn!=null&&CharStore.GetCraftState(worn)[65549].Item==100060745&&CharStore.GetCraftState(worn)[65549].EnchantCard==2683224,"worn equipment enchant: "+whyWorn);
+    var mode1Craft=CharStore.GetCraftState(worn);
+    var mode1Seals=CharStore.GetUnsealed(worn);
+    var mode1=Packets.Mode1WithEquipment(CharStore.GetEquipment(worn),S100LogBytes.TownUserInfo549,CharStore.GetWornAvatars(worn),mode1Seals,mode1Craft,CharStore.GetDurability(worn),CharStore.GetChangeAbility(worn));
+    int mode1At=134;bool mode1Found=false;
+    foreach(var eq in CharStore.GetEquipment(worn).OrderBy(x=>x.EquipSlot)){
+        int mode1Len=Packets.Mode1RowLength(eq.EquipSlot,mode1Seals)+(mode1Craft.GetValueOrDefault(65536+eq.EquipSlot)?.Emblems?.Length??0)*4;
+        if(eq.EquipSlot==13&&mode1At+mode1Len<=mode1.Length){
+            var mode1Row=mode1.AsSpan(mode1At,mode1Len);
+            Check(BitConverter.ToUInt32(mode1Row.Slice(22,4))==2683224&&mode1Row[26]==0,"Mode1 actor row carries worn enchant card");
+            mode1Found=true;
+        }
+        mode1At+=mode1Len;
+    }
+    Check(mode1Found,"Mode1 worn row 13 present");
+    // 宠物附魔走统一目录：旧 pet-beads.json（312 条）缺失的 10162406（creature，Limited 100990059..073，材料 10162410x20）。
+    var petHero=Hero(2,0,[[65,10162406,1],[66,10162410,20],[67,490710447,1]],100000);
+    petHero=petHero with{StateJson=PetInventory.Write(petHero.StateJson,new[]{new PetItem(0,100990059,1)})};
+    var petNoMaterial=Hero(3,0,[[65,10162406,1],[67,490710447,1]],100000);
+    petNoMaterial=petNoMaterial with{StateJson=PetInventory.Write(petNoMaterial.StateJson,new[]{new PetItem(0,100990059,1)})};
+    var petWrongTarget=Hero(4,0,[[65,10162406,1],[66,10162410,20]],100000);
+    petWrongTarget=petWrongTarget with{StateJson=PetInventory.Write(petWrongTarget.StateJson,new[]{new PetItem(0,100990481,1)})};
+    enchDb.Seed(petHero,petNoMaterial,petWrongTarget);
+    var petChars=enchDb.Open();
+    var petNotCreature=petChars.EnchantPet(petHero,67,7,0,0,out var whyPetType);
+    Check(petNotCreature==null&&whyPetType.Contains("are not creature"),"equipment bead rejected on pet target: "+whyPetType);
+    var petMissing=petChars.EnchantPet(petNoMaterial,65,7,0,0,out var whyPetMaterial);
+    Check(petMissing==null&&whyPetMaterial.Contains("insufficient materials"),"pet bead material requirement: "+whyPetMaterial);
+    var petBadTarget=petChars.EnchantPet(petWrongTarget,65,7,0,0,out var whyPetTarget);
+    Check(petBadTarget==null&&whyPetTarget.Contains("limited list"),"pet bead limited target: "+whyPetTarget);
+    var petSaved=petChars.EnchantPet(petHero,65,7,0,0,out var whyPet);
+    Check(petSaved!=null&&PetInventory.Read(petSaved).Single(p=>p.Slot==0).EnchantCard==10162451
+        &&CharStore.GetInventory(petSaved).Where(i=>i.ItemId is 10162406 or 10162410).Sum(i=>i.Count)==0,"pet bead from unified catalog: "+whyPet);
 }
