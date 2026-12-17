@@ -35,11 +35,23 @@ public static class Client110SkinStorageModule
         };
     }
 
-    /// <summary>
-    /// Preloads the selected character's skin storage snapshot into session state BEFORE town entry
-    /// builds the initial self/peer N2 Mode 0 / Mode 1 actor projections so WeaponSkinId (+0x6f/+0x8e)
-    /// and PartyFrameId (+0x3e) are present from the very first spawn frame.
-    /// </summary>
+    private static bool CanReuse(Client110SkinStorageSnapshot? snapshot, ushort characterId, long nowUnix)
+    {
+        // N1545 filters expired rows, but N1546 and the town actor also need sanitized selections.
+        return snapshot is not null && snapshot.CharacterId == characterId
+            && AllActive(snapshot.Character.Owned, nowUnix) && AllActive(snapshot.Account.Owned, nowUnix);
+
+        static bool AllActive(ImmutableArray<Client110OwnedSkinEntry> owned, long now)
+        {
+            if (!owned.IsDefaultOrEmpty)
+                foreach (var entry in owned)
+                    if (!Client110SkinStorageRules.IsActive(entry, now))
+                        return false;
+            return true;
+        }
+    }
+
+    /// <summary>Load the selected character's skins before building the first N2 Mode 0 town actors.</summary>
     internal static async ValueTask EnsurePreloadedAsync(
         RouteContext context,
         CancellationToken token)
@@ -47,8 +59,8 @@ public static class Client110SkinStorageModule
         var account = context.Session.Snapshot.Get<LocalAccountSnapshot>();
         if (account?.Selected is not { } character)
             return;
-        if (context.Session.Snapshot.Get<Client110SkinStorageSnapshot>() is { } existing
-            && existing.CharacterId == character.Id)
+        if (CanReuse(context.Session.Snapshot.Get<Client110SkinStorageSnapshot>(), character.Id,
+            DateTimeOffset.UtcNow.ToUnixTimeSeconds()))
             return;
 
         try
@@ -74,7 +86,7 @@ public static class Client110SkinStorageModule
             return;
 
         var existing = context.Session.Snapshot.Get<Client110SkinStorageSnapshot>();
-        bool preloaded = existing is not null && existing.CharacterId == character.Id;
+        bool preloaded = CanReuse(existing, character.Id, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
 
         Client110SkinStorageSnapshot snap;
         if (preloaded)
@@ -330,9 +342,9 @@ public static class Client110SkinStorageModule
                 return new("Client110SendEmoticonIgnored");
 
             long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            if (snapshot.Get<Client110SkinStorageSnapshot>() is { } snap
-                && snap.CharacterId == character.Id
-                && !Client110SkinStorageRules.OwnsSkin(snap, Client110SkinStorageRules.TypeEmoticon, emoticonId, nowUnix))
+            if (snapshot.Get<Client110SkinStorageSnapshot>() is not { } snap
+                || snap.CharacterId != character.Id
+                || !Client110SkinStorageRules.OwnsSkin(snap, Client110SkinStorageRules.TypeEmoticon, emoticonId, nowUnix))
             {
                 return new("Client110SendEmoticonRejected", $"Emoticon {emoticonId} is not owned");
             }

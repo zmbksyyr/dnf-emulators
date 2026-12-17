@@ -44,6 +44,7 @@ public static class Client110HostM5Tests
         yield return ("110CN Host M5 skin spray uses the live Oculus lobby position", LobbySprayPosition);
         yield return ("110CN Host M5 skin notices stay with the original Oculus party", OculusAudience);
         yield return ("110CN Host M5 skin notices freeze recipients before self delivery", SkinRecipientBeforeSelf);
+        yield return ("110CN Host M5 emoticons require current ownership even before preload and after switching characters", EmoticonOwnership);
         yield return ("110CN Host M5 queued avatar refresh excludes pending lobby placement on either side", DeferredAvatarPlacement);
         yield return ("110CN Host M5 legion channel uses incremental N23 (no N24), blocks solo C36 into waiting area and isolates waiting area by party", LegionLobbyUsesIncrementalN23AndWaitingAreaEnforcesPartyIsolation);
         yield return ("110CN Host M5 selector-return C35 recovery re-projects same-scene peers and transient town motion skips MySQL save", SelectorReturnTownRecoveryRestoresMutualVisibilityAndSkipsTransientMotionPersistence);
@@ -150,7 +151,7 @@ public static class Client110HostM5Tests
         reader.End();
     }
 
-    private sealed record SetStateCommand(LocalAccountSnapshot Account, LocalChannelState? Channel = null, LocalAssetsSnapshot? Assets = null, LocalTownRecovery? Recovery = null, LocalOculusState? Oculus = null) : SessionCommand;
+    private sealed record SetStateCommand(LocalAccountSnapshot Account, LocalChannelState? Channel = null, LocalAssetsSnapshot? Assets = null, LocalTownRecovery? Recovery = null, LocalOculusState? Oculus = null, Client110SkinStorageSnapshot? Skins = null) : SessionCommand;
 
     private sealed class StateExecutor : ICommandExecutor
     {
@@ -164,6 +165,7 @@ public static class Client110HostM5Tests
                 if (set.Assets is { } assets) builder.Add(assets);
                 if (set.Recovery is { } recovery) builder.Add(recovery);
                 if (set.Oculus is { } oculus) builder.Add(oculus);
+                if (set.Skins is { } skins) builder.Add(skins);
                 return ValueTask.FromResult(new CommandEffect("SetState", new LocalSocialOutcome("Updated", builder.ToImmutable())));
             }
             if (command is LocalChatAuthorizeCommand)
@@ -729,11 +731,47 @@ public static class Client110HostM5Tests
         Check.Equal(0, fixture.Frames[elsewhere.Session].Count);
     }
 
+    private static async Task GrantEmoticon(RouteContext actor, ushort? character = null, long expiry = 0)
+    {
+        var account = actor.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+        var skins = Client110SkinStorageSnapshot.Empty(character ?? account.Selected!.Id) with
+        {
+            Account = new() { Owned = [new(Client110SkinStorageRules.TypeEmoticon, 10000, expiry)] }
+        };
+        await actor.Session.SubmitAsync(new SetStateCommand(account, Skins: skins));
+    }
+
+    private static async Task EmoticonOwnership()
+    {
+        await using var f = new HostM5Fixture();
+        var actor = await f.AddPeerAsync(61, "表情甲", 38, 0);
+        var viewer = await f.AddPeerAsync(62, "表情乙", 38, 0);
+        var handler = Client110SkinStorageModule.BuildCommandRoutes()[1551];
+        var packet = ClientPacket(1551, new PacketWriter(4).U32(10000).Bytes());
+        async Task Reject()
+        {
+            var result = await handler.HandleAsync(packet, actor, default);
+            Check.Equal("Client110SendEmoticonRejected", result.Outcome);
+            Check.Equal(0, f.Frames[actor.Session].Count);
+            Check.Equal(0, f.Frames[viewer.Session].Count);
+        }
+        await Reject();
+        await GrantEmoticon(actor, 62);
+        await Reject();
+        await GrantEmoticon(actor, expiry: 1);
+        await Reject();
+        await GrantEmoticon(actor);
+        await handler.HandleAsync(packet, actor, default);
+        Check.Equal((ushort)1523, f.Frames[actor.Session].Single().Opcode);
+        Check.Equal((ushort)1523, f.Frames[viewer.Session].Single().Opcode);
+    }
+
     private static async Task DeferredSkinNotices()
     {
         await using var fixture = new HostM5Fixture();
         var actor = await fixture.AddPeerAsync(61, "表情甲", 38, 0);
         var viewer = await fixture.AddPeerAsync(62, "表情乙", 38, 0);
+        await GrantEmoticon(actor);
         var handler = Client110SkinStorageModule.BuildCommandRoutes()[1551];
         var packet = ClientPacket(1551, new PacketWriter(4).U32(10000).Bytes());
         var guards = new List<Func<bool>>();
@@ -762,6 +800,7 @@ public static class Client110HostM5Tests
 
         var first = await fixture.AddPeerAsync(63, "等候甲", 146, 2, channelId: 81);
         var second = await fixture.AddPeerAsync(64, "等候乙", 146, 2, channelId: 81);
+        await GrantEmoticon(first);
         await handler.HandleAsync(packet, first, default);
         Check.Equal((ushort)1523, fixture.Frames[first.Session].Single().Opcode);
         Check.Equal(0, fixture.Frames[second.Session].Count);
@@ -805,6 +844,7 @@ public static class Client110HostM5Tests
         var packet = ClientPacket(1551, new PacketWriter(4).U32(10000).Bytes());
         var party = Guid.NewGuid();
         await Join(actor, party);
+        await GrantEmoticon(actor);
         await handler.HandleAsync(packet, actor, default);
         Check.Equal(0, f.Frames[viewer.Session].Count);
         await Join(viewer, Guid.NewGuid());
@@ -823,6 +863,7 @@ public static class Client110HostM5Tests
         await using var f = new HostM5Fixture();
         var actor = await f.AddPeerAsync(61, "表情甲", 38, 0);
         var viewer = await f.AddPeerAsync(62, "表情乙", 38, 0);
+        await GrantEmoticon(actor);
         var sender = actor with
         {
             SendAsync = async (raw, token) =>

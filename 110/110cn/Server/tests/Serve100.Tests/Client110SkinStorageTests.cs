@@ -1,8 +1,10 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
+using System.Text.Json;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
+using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
 
 namespace Serve100.Tests;
@@ -15,6 +17,103 @@ internal static class Client110SkinStorageTests
         yield return ("110CN skin storage rules expiration, multi-subtype frames, cut-in job group and legacy DamageFonts backfill", RulesAndLegacyMigration);
         yield return ("110CN skin storage end-to-end entry sync, C507(200/264), C1565 peer Mode0, C1591, C1551, C2038, C2139 and C254", EndToEndModuleAndBroadcast);
         yield return ("110CN skin storage catalog parses real 110CN Script.pvf when present", RealPvfCatalogProbe);
+        yield return ("110CN skin storage restores an owned weapon from a cold equipment cache on real PVF", ColdWeaponSkinCatalog);
+        yield return ("110CN skin storage reloads the same character on reselection without reloading every town sync", ReloadOnReselection);
+        yield return ("110CN skin storage refreshes expired character and account skins before town projection", RefreshExpiredSkins);
+    }
+
+    public static IEnumerable<(string, Func<Task>)> MySqlCases()
+    {
+        yield return ("110CN skin roster MySQL ignores another account and missing characters", () => WeaponRoster(false));
+        yield return ("110CN skin roster MySQL matches town ownership expiry job and account unlocks", () => WeaponRoster(true));
+    }
+
+    private static async Task WeaponRoster(bool validateSelection)
+    {
+        await using var fixture = await QuestCinematicTests.Fixture.CreateMySql();
+        var store = (MySqlStateStore)fixture.EntryStore;
+        var account = fixture.Account;
+        ushort id = account.Selected!.Id;
+        const uint weapon = 27098;
+        var catalog = Client110SkinStorageCatalog.Synthetic([], [], weaponCandidates: [weapon]);
+        void AllowJob(byte job) => store.InitializeClient110SkinStorage(new JobRestrictedWeaponSkinCatalog(catalog, job, weapon));
+        AllowJob(account.Selected.Job);
+        Task Seed(ushort character, Client110OwnedSkinEntry[] owned) =>
+            ((IStateStore)store).WriteBatchAsync([new($"client110-skin-storage:v1:char:{character}",
+                JsonSerializer.Serialize(new Client110CharacterSkinStorageState { WeaponSkin = weapon, Owned = [.. owned] }))], default);
+        async Task CheckBoth(uint expected)
+        {
+            var town = await store.ReadSkinStorageAsync(account, default);
+            Check.Equal(expected, town.Character.WeaponSkin);
+            var roster = await store.ReadRosterWeaponSkinsAsync(account.Account, [0, id, id], default);
+            Check.Equal(expected, roster.GetValueOrDefault(id));
+            Check.Equal(expected == 0 ? 0 : 1, roster.Count);
+        }
+
+        await Seed(id, [new(4, weapon, 0)]);
+        await CheckBoth(weapon);
+        if (!validateSelection)
+        {
+            Check.Equal(0, (await store.ReadRosterWeaponSkinsAsync("cloud:901", [id], default)).Count);
+            await Seed(ushort.MaxValue, [new(4, weapon, 0)]);
+            Check.Equal(0, (await store.ReadRosterWeaponSkinsAsync(account.Account, [ushort.MaxValue], default)).Count);
+            return;
+        }
+        AllowJob(1);
+        await CheckBoth(0);
+        AllowJob(account.Selected.Job);
+        await Seed(id, [new(4, weapon, 1)]);
+        await CheckBoth(0);
+        await Seed(id, []);
+        await CheckBoth(0);
+        await ((IStateStore)store).WriteBatchAsync([new($"client110-skin-storage:v1:account:{account.Account}",
+            JsonSerializer.Serialize(new Client110AccountSkinStorageState { Owned = [new(4, weapon, 0)] }))], default);
+        await CheckBoth(weapon);
+    }
+
+    private sealed record ReselectCommand : SessionCommand;
+    private sealed record CacheSkins(Client110SkinStorageSnapshot Skins) : SessionCommand;
+
+    private static async Task RefreshExpiredSkins()
+    {
+        var (account, assets, _) = LocalDamageFontTests.Seed();
+        var store = new InMemorySkinStorageStore(Client110SkinStorageCatalog.Synthetic([], []));
+        var executor = new Client110SkinStorageExecutor(store, new FoundationExecutor());
+        await using var session = new GameSession(1, new SeedExecutor(account, assets, executor, bindSessionOwner: true));
+        await session.SubmitAsync(new ObserveFrameCommand("Boot"));
+        var context = new RouteContext(session, (_, _) => ValueTask.CompletedTask, (_, _) => ValueTask.CompletedTask)
+            { Client110Bridge = true, ChannelId = 19 };
+        ushort id = account.Selected!.Id;
+        var expired = new Client110OwnedSkinEntry(4, 27098, 1);
+        await session.SubmitAsync(new CacheSkins(new(id, new(), new() { WeaponSkin = 27098, Owned = [expired] })));
+        await Client110SkinStorageModule.EnsurePreloadedAsync(context, default);
+        Check.Equal(1, store.ReadCount);
+        Check.Equal(0u, session.Snapshot.Get<Client110SkinStorageSnapshot>()!.Character.WeaponSkin);
+        await session.SubmitAsync(new CacheSkins(new(id, new() { Owned = [expired] }, new() { WeaponSkin = 27098 })));
+        await Client110SkinStorageModule.ProjectTownEntryAsync(context, 1, default);
+        Check.Equal(2, store.ReadCount);
+        Check.Equal(0u, session.Snapshot.Get<Client110SkinStorageSnapshot>()!.Character.WeaponSkin);
+    }
+
+    private static async Task ReloadOnReselection()
+    {
+        var (account, assets, _) = LocalDamageFontTests.Seed();
+        var store = new InMemorySkinStorageStore(Client110SkinStorageCatalog.Synthetic([], []));
+        var executor = new Client110SkinStorageExecutor(store, new FoundationExecutor());
+        await using var session = new GameSession(1, new SeedExecutor(account, assets, executor, bindSessionOwner: true));
+        await session.SubmitAsync(new ObserveFrameCommand("Boot"));
+        var context = new RouteContext(session, (_, _) => ValueTask.CompletedTask, (_, _) => ValueTask.CompletedTask)
+            { Client110Bridge = true, ChannelId = 19 };
+        await Client110SkinStorageModule.EnsurePreloadedAsync(context, default);
+        await Client110SkinStorageModule.EnsurePreloadedAsync(context, default);
+        Check.Equal(1, store.ReadCount);
+        store.SetWeapon(account.Selected!.Id, 27098);
+        await session.SubmitAsync(new ReselectCommand());
+        await Client110SkinStorageModule.EnsurePreloadedAsync(context, default);
+        Check.Equal(2, store.ReadCount);
+        Check.Equal(27098u, session.Snapshot.Get<Client110SkinStorageSnapshot>()!.Character.WeaponSkin);
+        await Client110SkinStorageModule.ProjectTownEntryAsync(context, 2, default);
+        Check.Equal(2, store.ReadCount);
     }
 
     private static Task PacketsAndWireLayouts()
@@ -571,11 +670,11 @@ internal static class Client110SkinStorageTests
         Check.True(deliveries.All(current => !current()), "Disconnected viewers must reject all queued skin notices");
     }
 
-    private static Task RealPvfCatalogProbe()
+    private static PvfResourceProvider? OpenRealPvf()
     {
         string pvfPath = Environment.GetEnvironmentVariable("DNF110_PVF_PATH") ?? @"C:\Games\110CN\110CN\Script.pvf";
         if (!File.Exists(pvfPath))
-            return Task.CompletedTask;
+            return null;
 
         string[] profileCandidates =
         [
@@ -585,10 +684,47 @@ internal static class Client110SkinStorageTests
             @"C:\Games\110CN\analysis-20261123\startup-recovery\resource-material-scan-20261123-192026\Client110Profile.json"
         ];
         string? profilePath = profileCandidates.FirstOrDefault(File.Exists);
-        if (profilePath is null)
-            return Task.CompletedTask;
+        return profilePath is null ? null : new PvfResourceProvider(pvfPath, profilePath, budgetPolicy: ResourceBudgetPolicy.Client110);
+    }
 
-        using var provider = new PvfResourceProvider(pvfPath, profilePath, budgetPolicy: ResourceBudgetPolicy.Client110);
+    private static Task ColdWeaponSkinCatalog()
+    {
+        using var provider = OpenRealPvf();
+        if (provider is null) return Task.CompletedTask;
+
+        // Use a separate cache to identify a real job-restricted weapon with no stackable alias.
+        var resources = new CommerceResourceTexts(provider);
+        var candidates = Client110SkinStorageCatalog.ParseWeaponSkinCandidates(resources.Text("etc/weaponskiniteminfo.dat"))
+            .Order().Where(id => resources.TryResolve("equipment", id) is not null && resources.TryResolve("stackable", id) is null)
+            .Take(64).ToArray();
+        var warm = new LocalPvfItemTemplates(provider);
+        warm.Prepare(candidates);
+        var weapon = candidates.Select(warm.Get).First(t => t is { Kind: LocalItemKind.Weapon, UsableJobs: > 0 and < ushort.MaxValue })!;
+        var jobs = Enumerable.Range(0, 16).Select(job => (byte)job);
+        byte allowed = jobs.First(job => LocalItemRules.PermitsJob(weapon, job));
+        byte denied = jobs.First(job => !LocalItemRules.PermitsJob(weapon, job));
+        uint id = weapon.TemplateId;
+
+        // After conversion the last physical copy can be gone. Only the shared skin survives a restart.
+        var cold = new LocalPvfItemTemplates(provider);
+        var catalog = new Client110SkinStorageCatalog(provider, cold);
+        catalog.Prepare();
+        var snapshot = new Client110SkinStorageSnapshot(1, new() { Owned = [new(4, id, 0)] }, new() { WeaponSkin = id });
+        Check.True(cold.Get(id) is null, $"Weapon {id} must start outside the ordinary item cache");
+        Check.Equal(0u, Client110SkinStorageRules.SelectedWeaponSkin(snapshot with { Account = new() }, allowed, 1, catalog));
+        Check.True(cold.Get(id) is null);
+        Check.Equal(id, Client110SkinStorageRules.SelectedWeaponSkin(snapshot, allowed, 1, catalog));
+        Check.Equal(id, Client110SkinStorageRules.SanitizeSelections(snapshot, allowed, 1, catalog).WeaponSkin);
+        Check.Equal(0u, Client110SkinStorageRules.SelectedWeaponSkin(snapshot, denied, 1, catalog));
+        Check.True(!catalog.CanJobUseWeaponSkin(allowed, 490714450));
+        Check.True(!cold.PreparedTemplateIds.Contains(490714450u));
+        return Task.CompletedTask;
+    }
+
+    private static Task RealPvfCatalogProbe()
+    {
+        using var provider = OpenRealPvf();
+        if (provider is null) return Task.CompletedTask;
         var items = new LocalPvfItemTemplates(provider);
         var catalog = new Client110SkinStorageCatalog(provider, items);
         int count = catalog.Prepare();
@@ -636,6 +772,12 @@ internal static class Client110SkinStorageTests
         private bool _seeded;
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command, CommandContext context, CancellationToken token)
         {
+            if (command is CacheSkins cache)
+                return ValueTask.FromResult(new CommandEffect("Cached", new Client110SkinStorageOutcome(0, cache.Skins)));
+            if (command is ReselectCommand)
+                return ValueTask.FromResult(new CommandEffect("Select", new LocalEntryOutcome(LocalEntryStatus.Selected,
+                    account with { OwnerGuid = context.SessionId, Phase = LocalEntryPhase.Selected }, ApplyState: true)
+                    { Channel = new LocalChannelState(LocalChannelKind.Town) { SelectionGeneration = 2 } }));
             if (!_seeded && command is ObserveFrameCommand)
             {
                 _seeded = true;
@@ -659,9 +801,13 @@ internal static class Client110SkinStorageTests
         private readonly Dictionary<ushort, Client110CharacterSkinStorageState> _chars = new();
         private LocalAssetsSnapshot? _lastAssets;
         public bool InSeriaRoom { get; set; }
+        public int ReadCount { get; private set; }
+        public void SetWeapon(ushort character, uint weapon)
+            => _chars[character] = new() { WeaponSkin = weapon, Owned = [new(4, weapon, 0)] };
 
         public Task<Client110SkinStorageSnapshot> ReadSkinStorageAsync(LocalAccountSnapshot expected, CancellationToken token)
         {
+            ReadCount++;
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             ushort charId = expected.Selected!.Id;
             var acc = _accounts.GetValueOrDefault(expected.Account) ?? Client110AccountSkinStorageState.Empty;

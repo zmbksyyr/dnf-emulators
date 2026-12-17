@@ -48,21 +48,41 @@ internal sealed partial class MySqlStateStore : IClient110SkinStorageStore
         IReadOnlyList<ushort> characterIds,
         CancellationToken token)
     {
-        if (characterIds.Count == 0)
+        if (characterIds.Count == 0 || !LocalAccountIdentity.IsValid(account))
             return ImmutableDictionary<ushort, uint>.Empty;
         try
         {
             await using var db = await _factory.OpenAsync(token);
             await using var tx = await db.BeginTransactionAsync(IsolationLevel.RepeatableRead, isReadOnly: true, cancellationToken: token);
-            var map = new Dictionary<ushort, uint>(characterIds.Count);
-            foreach (ushort charId in characterIds)
+            // Skin keys only contain a character ID. Resolve ownership and job in the same read view.
+            var requested = characterIds.ToHashSet();
+            var jobs = new Dictionary<ushort, byte>();
+            using (var query = new MySqlCommand("SELECT id, job FROM local_entry_characters WHERE account=@account", db, tx))
             {
-                if (charId == 0 || map.ContainsKey(charId))
-                    continue;
+                query.Parameters.AddWithValue("@account", account);
+                await using var reader = await query.ExecuteReaderAsync(token);
+                while (await reader.ReadAsync(token))
+                {
+                    ushort id = reader.GetUInt16(0);
+                    if (id != 0 && requested.Contains(id))
+                        jobs.Add(id, reader.GetByte(1));
+                }
+            }
+            long nowUnix = _clock.GetUtcNow().ToUnixTimeSeconds();
+            Client110AccountSkinStorageState? shared = null;
+            var map = new Dictionary<ushort, uint>(jobs.Count);
+            foreach (var (charId, job) in jobs)
+            {
                 var rawChar = await ReadReturnValueAsync<Client110CharacterSkinStorageState>(
                     db, tx, SkinStorageCharacterKey(charId), token);
-                if (rawChar is { WeaponSkin: > 0 })
-                    map[charId] = rawChar.WeaponSkin;
+                if (rawChar is not { WeaponSkin: > 0 })
+                    continue;
+                shared ??= await ReadReturnValueAsync<Client110AccountSkinStorageState>(
+                    db, tx, SkinStorageAccountKey(account), token) ?? Client110AccountSkinStorageState.Empty;
+                uint weapon = Client110SkinStorageRules.SelectedWeaponSkin(
+                    new(charId, shared, rawChar), job, nowUnix, _client110SkinStorageCatalog);
+                if (weapon != 0)
+                    map.Add(charId, weapon);
             }
             await tx.CommitAsync(token);
             return map;
