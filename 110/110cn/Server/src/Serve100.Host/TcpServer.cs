@@ -779,16 +779,7 @@ public sealed class TcpServer : IAsyncDisposable
                 if(_server._udpRelay is not null&&_kind==TransportKind.Game&&PeerAddress is not null)
                     _server._relaySources.Add(_session.Id,PeerAddress);
                 await Trace([],"Connected",_remoteEndpoint);
-                if(prefetchedFrames is not null)
-                {
-                    foreach(var raw in prefetchedFrames)
-                    {
-                        var envelope=new FrameEnvelope(raw,ReceivedCorrelation(raw));
-                        await Trace(envelope.Raw,"Received",correlation:envelope.Correlation);
-                        await _received.Writer.WriteAsync(envelope,_closed.Token);
-                    }
-                }
-                receive=ReceiveAsync();send=SendAsync();monitor=MonitorPeerAsync();dispatch=OpenAndDispatchAsync();
+                receive=ReceiveAsync(prefetchedFrames);send=SendAsync();monitor=MonitorPeerAsync();dispatch=OpenAndDispatchAsync();
                 Task completed=await System.Threading.Tasks.Task.WhenAny(receive,dispatch,send,monitor,_session.Completion);
                 await completed;
             }
@@ -893,17 +884,29 @@ public sealed class TcpServer : IAsyncDisposable
             if(_kind==TransportKind.Game)_server._socialPresence?.ConnectionOpened(_channelId);
             await DispatchAsync();
         }
-        private async Task ReceiveAsync()
+        private async Task ReceiveAsync(byte[][]? prefetchedFrames)
         {
             byte[] buffer=new byte[_server._options.ReceiveChunkBytes];
             try
             {
                 while(true)
                 {
-                    int count=_stream is null?await _socket.ReceiveAsync(buffer,SocketFlags.None,_closed.Token)
-                        :await _stream.ReadAsync(buffer,_closed.Token);
-                    if(count==0) { _frames.Complete();return; }
-                    var batch=_frames.Push(buffer.AsSpan(0,count)).Select(raw=>new FrameEnvelope(raw,ReceivedCorrelation(raw))).ToArray();
+                    // Admission may read more complete frames than fit in the bounded queue.
+                    // Let the receive pump wait for dispatch while preserving wire order.
+                    IReadOnlyList<byte[]> frames;
+                    if(prefetchedFrames is not null)
+                    {
+                        frames=prefetchedFrames;
+                        prefetchedFrames=null;
+                    }
+                    else
+                    {
+                        int count=_stream is null?await _socket.ReceiveAsync(buffer,SocketFlags.None,_closed.Token)
+                            :await _stream.ReadAsync(buffer,_closed.Token);
+                        if(count==0) { _frames.Complete();return; }
+                        frames=_frames.Push(buffer.AsSpan(0,count));
+                    }
+                    var batch=frames.Select(raw=>new FrameEnvelope(raw,ReceivedCorrelation(raw))).ToArray();
                     foreach(var frame in batch) await Trace(frame.Raw,"Received",correlation:frame.Correlation);
                     for(int i=0;i<batch.Length;i++)
                     {
