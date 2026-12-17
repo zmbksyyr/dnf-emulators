@@ -386,6 +386,58 @@ Console.WriteLine("PASS North Gate Maiwenn 3528/3529/3530 and walker faction 0/2
     Console.WriteLine("PASS 371 APCs, 271 maps, all story actor IDs, reentry and combat gates");
 }
 
+foreach(bool rightFirst in new[]{true,false})
+{
+    var folder=Directory.CreateTempSubdirectory("strongleg3772-").FullName;
+    Directory.CreateDirectory(Path.Combine(folder,"state"));
+    var cfg=new AppConfig();cfg.Database.Host="127.0.0.1";cfg.Database.Port=1;
+    var hero=new CharRow(1,"strongleg",0,"test",87,11,"""{"level":87,"job":11,"accepted_quests":[3772],"completed_quests":[3771]}""");
+    File.WriteAllText(Path.Combine(folder,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{hero}}));
+    var log=new FileLog(folder);
+    var store=new CharStore(cfg,log,folder);
+    var game=new GameServer(cfg,store,log);
+    using var wire=new MemoryStream();
+    var session=new GameSession{Selected=hero,Account=hero.AccountId,Authed=true,Phase="Dungeon",Stream=wire,
+        DungeonId=235,SirocoChainQuest=3772,MapId=310023,AcceptedQuests=[3772]};
+    session.Roster.Add(hero);
+    const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+    ((System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",flags)!.GetValue(game)!)[1]=session;
+    void DispatchLeg(ushort op,uint arg=0)
+    {
+        var data=new byte[op switch{39=>74,45=>100,37=>8,_=>42}];
+        BitConverter.GetBytes(arg).CopyTo(data,0);
+        if(op==39)data[4]=1;
+        ((Task)typeof(GameServer).GetMethod("DispatchCoreAsync",flags)!.Invoke(game,[wire,session,"local",op,data])!).GetAwaiter().GetResult();
+    }
+    void MoveLeg(uint coord,uint map)
+    {
+        DispatchLeg(45,coord);
+        Check(session.MapId==map && session.Phase=="DungeonSelect","3772 move "+map);
+        DispatchLeg(37);
+    }
+    DispatchLeg(37);
+    DispatchLeg(39,406);
+    foreach(bool right in new[]{rightFirst,!rightFirst})
+    {
+        DispatchLeg(45,1);
+        Check(session.MapId==310023,"3772 locked before both wings");
+        MoveLeg(right?258u:256u,right?310025u:310024u);
+        DispatchLeg(39,right?405u:404u);
+        MoveLeg(257,310023);
+        Check(!session.SettlementStarted && !CharStore.WisdomReady(session.Selected,3772),"3772 no early clear");
+    }
+    Check(File.ReadLines(log.Path).Count(line=>line.Contains("story-room quest=3772") &&
+        line.Contains("to=310023 ") && line.Contains("create=0 resume=True"))==2,"3772 preserve Strongleg counter");
+    MoveLeg(1,310026);
+    DispatchLeg(39,402);
+    Check(!session.SettlementStarted,"3772 wait for cinematic");
+    DispatchLeg(39,403);
+    Check(session.SettlementStarted && CharStore.WisdomReady(store.FindCharacter(1),3772),"3772 ready");
+    DispatchLeg(46);
+    Check(session.SettlementPublished,"3772 settlement");
+    Console.WriteLine("PASS Strongleg 3772 both wings, cinematic and settlement rightFirst="+rightFirst);
+}
+
 {
     // Arden 3597 uses a normal-rank soldier as the only enemy in the boss room.
     System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);

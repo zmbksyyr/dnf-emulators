@@ -35,8 +35,19 @@ public sealed partial class GameServer {
    await SendAsync(stream,s,1,45,Packets.Fail(20),"story-layer-repeat45");
    return true;
   }
+  // Strongleg: recreating the hub runs 310023.act (counter=0). Basic1.act
+  // increments it once per cleared wing. Restore all three rooms on revisit.
+  bool strongleg=layout.Quest==3772 && layout.Dungeon==235;
+  if(strongleg && target.Id==310026 &&
+     (!s.KilledByMap.TryGetValue(310024,out var left) || !left.Contains(404) ||
+      !s.KilledByMap.TryGetValue(310025,out var right) || !right.Contains(405)))
+  {
+   await SendAsync(stream,s,1,45,Packets.Fail(20),"strongleg-locked45");
+   return true;
+  }
+  bool restoreLeg=strongleg && !changeLayer && target.Id is 310023 or 310024 or 310025;
   bool resume=landingReturn || !target.Layer && s.LoadedStoryRooms.Contains(target.Id)
-      && ((!changeLayer && Packets.ResumeBarrierRoom(target.Id,s.LoadedStoryRooms))
+      && (restoreLeg || (!changeLayer && Packets.ResumeBarrierRoom(target.Id,s.LoadedStoryRooms))
           || layout.Rooms.Any(r=>r.Layer && r.X==x && r.Y==y));
   const uint seed=523124044u;
   s.KilledByMap.TryGetValue(target.Id,out var killed);
