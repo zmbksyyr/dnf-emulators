@@ -26,6 +26,7 @@ internal static partial class TownRouteCatalogTests
         yield return ("Town catalog missing maps unknown destinations and conflicting roads remain isolated gaps", CatalogIsolation);
         yield return ("Town catalog completed phase selects last sorted quest and falls back for missing slots", CompletedPhases);
         yield return ("Town catalog event phases retain only stable roads and completed phase takes priority", EventPhases);
+        yield return ("110CN relaxed event roads require the active phase or all event variants", RelaxedEventRoads);
         yield return ("110CN Seon warp gate sentinel requires the exact qualified PVF button", Client110SeonWarpGateSentinel);
         yield return ("Town catalog menu warp composes ordinary area AND OR and levels without route-kind fallback", CatalogMenuQualifications);
         yield return ("Town catalog airship room return menu requires its source resource destination and qualifications", AirshipRoomQualifications);
@@ -703,6 +704,32 @@ internal static partial class TownRouteCatalogTests
         Check.True(!missingPhase.AllowsTransition(Character(100), from, Point(120, 1)), "Unreadable possible phase cannot prove a stable road");
         Check.True(missingPhase.AllowsTransition(Character(100, 901), from, Point(120, 5)));
         Gap(missingPhase, 120, 0, "event1");
+        return Task.CompletedTask;
+    }
+
+    private static Task RelaxedEventRoads()
+    {
+        var f = new CatalogFixture();
+        f.Add(120, 1, "street", Ordinary("0 0 1 1 120 2", "0 0 1 1 120 3"), phases: ["event", "story"]);
+        for (ushort area = 2; area <= 5; area++) f.Add(120, area, "target" + area, Ordinary());
+        f.Maps[CatalogFixture.Path("event")] = Ordinary("0 0 1 1 120 2", "0 0 1 1 120 4");
+        f.Maps[CatalogFixture.Path("story")] = Ordinary("0 0 1 1 120 5");
+        f.Rules(120, Phase("by event", 0, 0) + Phase("completed quest", 901, 1));
+        f.Add(121, 1, "story_only", Ordinary(), phases: ["story"]);
+        f.Rules(121, Phase("completed quest", 901, 0));
+        var routes = LocalTownRoutes.ParseCatalog(f.Towns, f.Maps, isClient110: true);
+        routes.RelaxedClient110QuestGates = true;
+
+        var from = Point(120, 1);
+        var hero = Character(110) with { Town = 120, Area = 1 };
+        Check.True(routes.AllowsTransition(hero, from, Point(120, 2)), "The common exit stays open");
+        foreach (ushort area in new ushort[] { 3, 4, 5 })
+            Check.True(!routes.AllowsTransition(hero, from, Point(120, area)), $"Unknown event cannot authorize exit {area}");
+        var done = Character(110, 901) with { Town = 120, Area = 1 };
+        Check.True(routes.AllowsTransition(done, from, Point(120, 5)));
+        Check.True(!routes.AllowsTransition(done, from, Point(120, 2)), "A confirmed phase takes precedence over shared event roads");
+        Check.True(routes.AllowsTransition(hero with { Town = 121 }, Point(121, 1), Point(120, 5)),
+            "A quest-only town retains its existing relaxed unlock");
         return Task.CompletedTask;
     }
 

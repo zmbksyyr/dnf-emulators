@@ -154,7 +154,28 @@ internal static partial class LocalTownResourceTests
         Check.True(!routes.AllowsNpcWarp(beforeLetter,origin,weiyang,400001114));
         Check.True(routes.AllowsNpcWarp(beforeLetter,origin,hall,400001092));
         VerifyClient110RoomTransfers(routes);
+        VerifyClient110EventRoads(routes);
         return Task.CompletedTask;
+    }
+
+    private static void VerifyClient110EventRoads(LocalTownRoutes routes)
+    {
+        routes.RelaxedClient110QuestGates=true;
+        var west=new LocalTownPoint(40,3,100,200,5);
+        var symptom=west with {Area=8};
+        foreach(ushort phase in new ushort[]{0,6352,12151,12301,12312})
+        {
+            var hero=(phase==0?ConnectionCharacter(110,3156):ConnectionCharacter(110,3156,phase))
+                with {Town=40,Area=3,X=west.X,Y=west.Y};
+            Check.True(routes.AllowsPosition(hero,west)&&routes.AllowsPosition(hero,symptom));
+            Check.True(routes.AllowsTransition(hero,west,west with {Area=1}));
+            Check.Equal(phase is 12301 or 12312,routes.AllowsTransition(hero,west,symptom));
+        }
+        var camp=ConnectionCharacter(110) with {Town=152,Area=2,X=100,Y=200};
+        var point=LocalTownRules.Point(camp);
+        Check.True(routes.AllowsTransition(camp,point,point with {Area=1}));
+        foreach(ushort area in new ushort[]{3,4})
+            Check.True(!routes.AllowsTransition(camp,point,point with {Area=area}),"camp1_Clear has no such ordinary exit");
     }
 
     private static void VerifyClient110RoomTransfers(LocalTownRoutes routes)
