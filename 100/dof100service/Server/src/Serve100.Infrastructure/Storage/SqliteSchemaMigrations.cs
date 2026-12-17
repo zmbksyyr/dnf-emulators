@@ -187,7 +187,8 @@ internal static partial class SqliteSchemaMigrations
                     created INTEGER NOT NULL CHECK(created>=0),
                     PRIMARY KEY(owner_id,kind,target_id));
                 CREATE INDEX local_character_social_target ON local_character_social(target_id,kind);
-                """)])
+                """),
+             Sql(38,"保存账号商城积分","ALTER TABLE local_entry_accounts ADD COLUMN mileage INTEGER NOT NULL DEFAULT 0 CHECK(typeof(mileage)='integer' AND mileage BETWEEN 0 AND 2147483647);")])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>

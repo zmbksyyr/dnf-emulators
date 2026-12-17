@@ -237,7 +237,7 @@ public static class LocalItemRules
     public static bool SameAssets(LocalAssetsSnapshot a,LocalAssetsSnapshot b)
     {
         if(!(a.UniqueAvatarGauge==b.UniqueAvatarGauge && a.Gold==b.Gold && a.AccountCargoGold==b.AccountCargoGold && a.Coin==b.Coin && a.Cera==b.Cera
-        && SameCashPurchases(a,b) && LocalOculusGuideBindingRules.Same(a,b) && a.Premium==b.Premium && a.TreasureGauge==b.TreasureGauge
+        && SameCashPurchases(a,b) && LocalOculusGuideBindingRules.Same(a,b) && a.Premium==b.Premium && a.TreasureGauge==b.TreasureGauge && a.Mileage==b.Mileage
         && LocalFateExchangeRules.Same(a.Exchange,b.Exchange) && a.PendingExchange==b.PendingExchange
         && a.AccountRevision==b.AccountRevision && a.PersonalCargoCapacity==b.PersonalCargoCapacity && a.AccountCargoCapacity==b.AccountCargoCapacity
         && a.BagExpansion==b.BagExpansion

@@ -117,8 +117,6 @@ public static class NativeFinishedModule
             1370=>NativeClientViewFlags.StoryDigest(push.Body,account),
             // 0/2078：样本取自成品服首登（回归欢迎信待展示=0102）；已展示状态为 0104。
             2078=>Convert.FromHexString("0104000000000000"),
-            // 0/413 商城积分：模板是 0，换成账号真实余额。
-            413 when account is not null=>LocalMileage.LoginPacket(account.Account),
             426=>NativeClientViewFlags.UiGuides(push.Body,account),
             _=>push.Body
         };
@@ -166,7 +164,10 @@ public static class NativeFinishedModule
             await context.RecordResultAsync("NativeFinishedPushes",$"after=1/{packet.Opcode}; count={pushes.Length}");
             return result;
         }
+        // 0/413 商城积分：模板是 0，换成账号钱包里的真实积分。
         private static byte[] PushBody(RouteContext context,NativeFinishedTemplates.Push push)
+            =>push.Opcode==413&&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} wallet?LocalMileagePackets.Login(wallet.Mileage):PushBodyCore(context,push);
+        private static byte[] PushBodyCore(RouteContext context,NativeFinishedTemplates.Push push)
             =>NativeFinishedModule.PushBody(push,context.Session.Snapshot.Get<LocalAccountSnapshot>());
         private static bool InTown(GameSession session)=>
             session.Snapshot.Get<LocalDungeonState>()?.Phase is null or LocalDungeonPhase.Idle;

@@ -106,7 +106,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             while(await historyReader.ReadAsync(token))cashPurchases[checked((uint)historyReader.GetInt64(0))]=new(historyReader.GetInt64(1),checked((uint)historyReader.GetInt64(2)));
         }
         using var wallet=db.CreateCommand();wallet.Transaction=transaction;
-        wallet.CommandText="SELECT gold,coin,personal_capacity_100,(SELECT cargo_capacity FROM local_entry_accounts WHERE account=$account),bag_expansion,(SELECT oculus_guide_bindings_json FROM local_entry_accounts WHERE account=$account),(SELECT treasure_gauge FROM local_entry_accounts WHERE account=$account),(SELECT unique_avatar_gauge FROM local_entry_accounts WHERE account=$account) FROM local_entry_characters WHERE id=$id";
+        wallet.CommandText="SELECT gold,coin,personal_capacity_100,(SELECT cargo_capacity FROM local_entry_accounts WHERE account=$account),bag_expansion,(SELECT oculus_guide_bindings_json FROM local_entry_accounts WHERE account=$account),(SELECT treasure_gauge FROM local_entry_accounts WHERE account=$account),(SELECT unique_avatar_gauge FROM local_entry_accounts WHERE account=$account),(SELECT mileage FROM local_entry_accounts WHERE account=$account) FROM local_entry_characters WHERE id=$id";
         BindAccount(wallet);
         wallet.Parameters.AddWithValue("$id",selected.Id);using var values=await wallet.ExecuteReaderAsync(token);
         if(!await values.ReadAsync(token))throw new LocalEntryLeaseException();
@@ -118,13 +118,13 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             AccountCargoCapacity=checked((ushort)values.GetInt32(3)),Cera=account.Cera,AccountCargoGold=account.AccountCargoGold,AccountRevision=account.AssetRevision,
             BagExpansion=checked((ushort)values.GetInt32(4)),CashPurchases=cashPurchases.ToImmutable(),Exchange=account.Exchange,Premium=account.Premium,
             OculusGuideBindings=JsonSerializer.Deserialize<ImmutableArray<LocalOculusGuideBinding>>(values.GetString(5)),
-            UniqueAvatarGauge=values.GetInt32(7),TreasureGauge=checked((uint)values.GetInt64(6))
+            UniqueAvatarGauge=values.GetInt32(7),TreasureGauge=checked((uint)values.GetInt64(6)),Mileage=values.GetInt64(8)
         }),receipts.Memo);
     }
     public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token)
     {
-        if(next.AccountCargoGold!=before.AccountCargoGold||next.Gold!=before.Gold||next.Coin!=before.Coin||next.Cera!=before.Cera||next.Receipts!=before.Receipts||!LocalItemRules.SameCashPurchases(before,next)
+        if(next.AccountCargoGold!=before.AccountCargoGold||next.Gold!=before.Gold||next.Coin!=before.Coin||next.Cera!=before.Cera||next.Mileage!=before.Mileage||next.Receipts!=before.Receipts||!LocalItemRules.SameCashPurchases(before,next)
             ||!LocalOculusGuideBindingRules.Same(before,next))
             throw new InvalidDataException("Inventory move cannot change a wallet or receipt");
         if(next.PersonalCargoCapacity!=before.PersonalCargoCapacity || next.AccountCargoCapacity!=before.AccountCargoCapacity || next.BagExpansion!=before.BagExpansion
@@ -438,7 +438,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             }
             var materialized=LocalItemRules.WithItems(next,LocalItemRules.All(next).Select(x=>x.InstanceId==Guid.Empty?x with {InstanceId=Allocate()}:x));
             long revision=checked(before.Revision+1);
-            bool shared=next.AccountCargoGold!=before.AccountCargoGold||next.UniqueAvatarGauge!=before.UniqueAvatarGauge||next.Cera!=before.Cera||next.Premium!=before.Premium||next.TreasureGauge!=before.TreasureGauge||next.AccountCargoCapacity!=before.AccountCargoCapacity||!SameCargo(before,next)||!LocalItemRules.SameCashPurchases(before,next)||!LocalOculusGuideBindingRules.Same(before,next);
+            bool shared=next.AccountCargoGold!=before.AccountCargoGold||next.UniqueAvatarGauge!=before.UniqueAvatarGauge||next.Cera!=before.Cera||next.Mileage!=before.Mileage||next.Premium!=before.Premium||next.TreasureGauge!=before.TreasureGauge||next.AccountCargoCapacity!=before.AccountCargoCapacity||!SameCargo(before,next)||!LocalItemRules.SameCashPurchases(before,next)||!LocalOculusGuideBindingRules.Same(before,next);
             materialized=materialized with {Revision=revision,LastMove=next.LastMove,
                 AccountRevision=shared?checked(before.AccountRevision+1):before.AccountRevision,
                 Receipts=materialized.Receipts.SetItems(materialized.Receipts.Where(p=>!before.Receipts.ContainsKey(p.Key))
@@ -514,11 +514,12 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(shared)
             {
                 using var wallet=db.CreateCommand();wallet.Transaction=transaction;wallet.CommandText="""
-                    UPDATE local_entry_accounts SET cera=$cera,cargo_gold=$cargoGold,asset_revision=$next,cargo_capacity=$capacity,treasure_gauge=$gauge,unique_avatar_gauge=$uniqueGauge,oculus_guide_bindings_json=$oculusBindings
-                    WHERE account=$account AND owner IS $owner AND epoch=$epoch AND asset_revision=$old AND cera=$before AND cargo_gold=$oldCargoGold AND treasure_gauge=$oldGauge;
+                    UPDATE local_entry_accounts SET cera=$cera,mileage=$mileage,cargo_gold=$cargoGold,asset_revision=$next,cargo_capacity=$capacity,treasure_gauge=$gauge,unique_avatar_gauge=$uniqueGauge,oculus_guide_bindings_json=$oculusBindings
+                    WHERE account=$account AND owner IS $owner AND epoch=$epoch AND asset_revision=$old AND cera=$before AND cargo_gold=$oldCargoGold AND treasure_gauge=$oldGauge AND mileage=$oldMileage;
                     """;
                 BindAccount(wallet);
                 wallet.Parameters.AddWithValue("$uniqueGauge",materialized.UniqueAvatarGauge);
+                wallet.Parameters.AddWithValue("$mileage",materialized.Mileage);wallet.Parameters.AddWithValue("$oldMileage",before.Mileage);
                 wallet.Parameters.AddWithValue("$cargoGold",materialized.AccountCargoGold);wallet.Parameters.AddWithValue("$oldCargoGold",before.AccountCargoGold);
                 wallet.Parameters.AddWithValue("$cera",materialized.Cera);wallet.Parameters.AddWithValue("$next",materialized.AccountRevision);
                 wallet.Parameters.AddWithValue("$capacity",materialized.AccountCargoCapacity);wallet.Parameters.AddWithValue("$old",before.AccountRevision);

@@ -167,6 +167,13 @@ public static class Program
                 builder.Services.AddSingleton<LocalInventorySortCatalog>();
                 builder.Services.AddSingleton(sp=>new LocalPlayerMailPolicy(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<ILocalItemTemplates>()));
                 builder.Services.AddSingleton<ILocalPlayerMailPolicy>(sp=>sp.GetRequiredService<LocalPlayerMailPolicy>());
+                // 积分商店目录：启动时按 GM 发道具同样的方式预加载每件商品模板（PVF 里不存在的不上架）。
+                builder.Services.AddSingleton(sp=>{var items=sp.GetRequiredService<LocalPvfItemTemplates>();var commerce=sp.GetRequiredService<LocalCommerceCatalog>();
+                    var avatars=sp.GetRequiredService<LocalCashAvatarCatalog>();var carrying=sp.GetRequiredService<LocalPlayerMailPolicy>();
+                    return new LocalMileageCatalog(sp.GetRequiredService<PvfResourceProvider>(),id=>{commerce.PrepareGiftBoxes([id],items);avatars.PrepareGiftBoxes(commerce.GiftTemplateIds.Append(id));
+                        items.Prepare([id]);items.PrepareGm(id);if(items.GetGm(id) is null)commerce.PrepareGmSpecialItem(id);
+                        if(items.GetGm(id) is null&&commerce.FindGmSpecialItem(id) is null)throw new InvalidDataException("Mileage product is absent");
+                        carrying.Prepare(commerce.GiftTemplateIds.Append(id));});});
                 builder.Services.AddSingleton<LocalTutorialCatalog>();
                 builder.Services.AddSingleton<ILocalTutorialCatalog>(sp=>sp.GetRequiredService<LocalTutorialCatalog>());
                 builder.Services.AddSingleton<ILocalCharacterTemplates>(sp=>new LocalGameplayCharacterTemplates(sp.GetRequiredService<LocalCharacterTemplates>(),sp.GetRequiredService<ILocalSkillCatalog>(),sp.GetRequiredService<ILocalProgressionCatalog>(),tutorials:sp.GetRequiredService<ILocalTutorialCatalog>(),items:sp.GetRequiredService<LocalPvfItemTemplates>()));
@@ -219,7 +226,6 @@ public static class Program
                     builder.Services.AddSingleton<ILocalDungeonSpecialRewardCatalog>(sp=>sp.GetRequiredService<LocalGhentSpecialRewardCatalog>());
                 }
                 var channels=LocalChannelCatalog.Read(Path.GetFullPath(gameplay.ChannelScript,root),includeOculus:true);
-                LocalMileage.Initialize(Path.Combine(root,"runtime","data","mileage.json"));
                 if(options.HttpPort!=0)
                 {
                     // 外网多账号：令牌经原生 1/1 登录请求带上来，只有原生 codec 路由 1/1。
@@ -393,6 +399,7 @@ public static class Program
         routes=new LocalQuestTicketModule(quests).Routes(routes);
         routes=new LocalLevel100CapsuleModule(quests).Routes(routes);
         routes=LocalFatigueItemModule.Routes(routes);
+        routes=LocalMileageModule.Routes(routes);
         routes=LocalAvatarDyeModule.Routes(routes);
         routes=routes.Concat(LocalContainerCouponModule.Routes());
         routes=LocalQualityBoxModule.Routes(routes);
@@ -416,8 +423,6 @@ public static class Program
         if(delegatedCombat)routes=LocalRubyTreasureModule.Routes(LocalTournamentModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests)))));
         if(delegatedCombat)routes=LocalDungeonSpecialRewardsModule.Routes(routes);
         if(delegatedCombat)routes=LocalAbaddonModule.Routes(routes);
-        try{LocalMileageShop.Load(services.GetRequiredService<PvfResourceProvider>().ReadText("etc/mileageshop.etc",1024*1024));}
-        catch(Exception ex) when(ex is InvalidDataException or KeyNotFoundException or FileNotFoundException or ArgumentException){}
         routes=LocalRevivalModule.Routes(routes,quests,services.GetRequiredService<ILocalOculusCatalog>()).Concat(new LocalGmModule(services.GetRequiredService<LocalGmPolicy>(),
             quests,services.GetRequiredService<LocalPvfItemTemplates>(),services.GetRequiredService<LocalPlayerMailPolicy>(),
             services.GetRequiredService<LocalCommerceCatalog>(),services.GetRequiredService<LocalCashAvatarCatalog>(),services.GetRequiredService<LocalGmApcCatalog>(),
@@ -517,6 +522,8 @@ public static class Program
         executor=new LocalPetCareExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().PetCare,executor);
         executor=new LocalDisguiseExecutor(assets,services.GetRequiredService<LocalDisguiseCatalog>(),services.GetRequiredService<ILocalTownRoutes>(),executor);
         executor=new LocalUniqueAvatarActionExecutor(assets,services.GetRequiredService<LocalUniqueAvatarActionCatalog>(),services.GetRequiredService<ILocalTownRoutes>(),executor);
+        executor=new LocalMileageExecutor(assets,services.GetRequiredService<LocalMileageCatalog>(),services.GetRequiredService<LocalPvfItemTemplates>().GetGm,
+            services.GetRequiredService<LocalCommerceCatalog>().FindGmSpecialItem,executor);
         executor=new LocalFatigueItemExecutor(assets,services.GetRequiredService<LocalPvfItemTemplates>(),
             services.GetRequiredService<ILocalTownRoutes>(),executor);
         executor=new LocalExperienceItemExecutor(assets,services.GetRequiredService<LocalPvfItemTemplates>(),progression,

@@ -29,6 +29,8 @@ public sealed record LocalAssetsSnapshot(Guid Owner, long Epoch, ushort Characte
     public ImmutableArray<LocalOculusGuideBinding> OculusGuideBindings {get;init;}=[];
     // Account-scoped native units; the PVF currently uses 10 units per displayed 1%.
     public uint TreasureGauge { get; init; }
+    // 商城积分（账号级），存 local_entry_accounts.mileage；只经点券消费返还、积分商店、积分魔袋改变。
+    public long Mileage { get; init; }
     public ImmutableDictionary<uint,LocalCashPurchaseCount> CashPurchases { get; init; } = ImmutableDictionary<uint,LocalCashPurchaseCount>.Empty;
     public ushort PersonalCargoCapacity { get; init; } = 152;
     public ushort AccountCargoCapacity { get; init; }
@@ -276,7 +278,7 @@ public static partial class LocalAssetsRules
             || assets.AccountCargoGold is <0 or >int.MaxValue || assets.AccountCargoGold!=account.AccountCargoGold
             || assets.Cera!=account.Cera || assets.AccountRevision!=account.AssetRevision || assets.PersonalCargoCapacity>264
             || assets.AccountCargoCapacity>256 || assets.BagExpansion is not (0 or 8 or 16 or 24)
-            || assets.TreasureGauge>int.MaxValue || assets.Items.IsDefault)throw new InvalidDataException("Asset wallet, gauge or capacity is invalid");
+            || assets.TreasureGauge>int.MaxValue || assets.Mileage is <0 or >int.MaxValue || assets.Items.IsDefault)throw new InvalidDataException("Asset wallet, gauge or capacity is invalid");
         if(assets.Equipped!=selected.Weapon)throw new InvalidDataException("Actor weapon and asset position disagree");
         if(!selected.Worn.IsDefaultOrEmpty && (selected.Worn.Length!=assets.Worn.Length
             || selected.Worn.Any(row=>!assets.Worn.Any(other=>LocalItemRules.Same(row,other)))))

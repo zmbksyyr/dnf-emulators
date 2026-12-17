@@ -18,8 +18,7 @@ public sealed record LocalGmRequest(LocalGmOperation Operation,uint Id=0,uint Co
     public int Level {get;init;}=-1;
     public LocalGmApcFaction Faction {get;init;}=LocalGmApcFaction.Friendly;
 }
-// System=true：服务端内部发放（积分商店等），不检查 GM 账号权限。
-public sealed record LocalGmCommand(string Text,string OperationId,bool System=false) : SessionCommand;
+public sealed record LocalGmCommand(string Text,string OperationId) : SessionCommand;
 public sealed record LocalGmKillPlanCommand : SessionCommand;
 public sealed record LocalGmKillActorCommand(Guid RunId,ushort Actor) : SessionCommand;
 public enum LocalGmStatus { Granted,QuestAccepted,QuestCleared,Unchanged,Replay,KillPlanned,Rejected,Forbidden,LeaseLost,PersistenceFailure,ApcSpawned }

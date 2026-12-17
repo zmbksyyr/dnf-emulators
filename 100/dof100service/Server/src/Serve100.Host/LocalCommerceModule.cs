@@ -105,39 +105,11 @@ public static class LocalCommerceModule
     private static ReadOnlySpan<byte> MileageAsCash(ReadOnlySpan<byte> body)
     {if(body.Length==0||body[0]!=1)return body;var copy=body.ToArray();copy[0]=0;return copy;}
 
-    private static async ValueTask<RouteResult> MileageBuyAsync(WirePacket packet,RouteContext context,CancellationToken token)
-    {
-        ValueTask Send(byte cls,ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,cls,op,packet.Sequence,body),token);
-        LocalCashSelection[] rows;
-        try{rows=LocalCommercePackets.ReadCashSelections(MileageAsCash(packet.Body));}
-        catch(ProtocolException ex){await Send(1,64,LocalCommercePackets.CashRejected(0));return new("LocalMileageRejected",ex.Message);}
-        var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
-        var offers=rows.Select(row=>LocalMileageShop.Find(row.Commodity)).ToArray();
-        var gm=LocalGmModule.Current;
-        if(account?.Selected is null||gm is null||offers.Any(o=>o is null))
-        {await Send(1,64,LocalCommercePackets.CashRejected(rows.FirstOrDefault()?.Commodity??0));return new("LocalMileageRejected","Unknown mileage product");}
-        long total=offers.Sum(o=>(long)o!.Price);
-        if(LocalMileage.Change(account.Account,-total) is not var (before,after))
-        {await Send(1,64,LocalCommercePackets.CashRejected(rows[0].Commodity,11));return new("LocalMileageRejected","Insufficient mileage");}
-        for(int i=0;i<rows.Length;i++)await Send(1,64,LocalCommercePackets.CashBought(rows[i].Commodity,(uint)i,(uint)(rows.Length-1),-1));
-        await Send(0,524,LocalMileage.ChangePacket(before,after));
-        long refund=0;
-        foreach(var offer in offers)
-        {
-            var granted=await gm.GrantAsSystemAsync(context,packet.Sequence,offer!.TemplateId,offer.Count,token);
-            if(granted.Result!=LocalGmStatus.Granted)refund+=offer.Price;
-        }
-        // 背包满/道具无法发放：退回对应积分。
-        if(refund>0&&LocalMileage.Change(account.Account,refund) is var (rb,ra))await Send(0,524,LocalMileage.ChangePacket(rb,ra));
-        await context.RecordResultAsync("LocalMileageBought",System.Text.Json.JsonSerializer.Serialize(new
-            {Skus=rows.Select(r=>r.Commodity),Spent=total,Refund=refund,Balance=after.Balance+refund}));
-        return new("LocalMileageBought",null);
-    }
     private sealed class Handler(ushort opcode) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            if(opcode==64&&packet.Body.Length>0&&packet.Body[0]==1)return await MileageBuyAsync(packet,context,token);
+            if(opcode==64&&LocalMileageModule.IsMileagePurchase(packet))return await LocalMileageModule.BuyAsync(packet,context,token);
             LocalCommerceCommand command;
             try{command=Parse(packet);}catch(ProtocolException ex)
             {
@@ -145,7 +117,7 @@ public static class LocalCommerceModule
                 await Ack(opcode==18?LocalInventoryDiscardPackets.Rejected():opcode==64?LocalCommercePackets.CashRejected(packet.Body.Length>=11?BinaryPrimitives.ReadUInt32LittleEndian(packet.Body.AsSpan(7)):0):LocalCommercePackets.Rejected(opcode is 23 or 393 || opcode==160 && packet.Body.Length==91?(ushort)0:opcode is 307 or 308?(ushort)10:(ushort)4));
                 return new("LocalCommerceRejected",ex.Message);
             }
-            long ceraBefore=context.Session.Snapshot.Get<LocalAssetsSnapshot>()?.Cera??-1;
+            long mileageBefore=context.Session.Snapshot.Get<LocalAssetsSnapshot>()?.Mileage??-1;
             var result=await context.Session.SubmitAsync(command,token);var outcome=result.Outcome as LocalCommerceOutcome??throw new ProtocolException("Commerce owner omitted its result");
             await context.RecordResultAsync("LocalCommerce"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
             {Opcode=opcode,outcome.Reason,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
@@ -214,9 +186,7 @@ public static class LocalCommerceModule
                         await Ack(LocalCommercePackets.CashBought(cash.Commodities[i],(uint)i,(uint)(cash.Commodities.Length-1),cash.Lines[i].Ordinary?-1:0));
                     await Notice(53,LocalEntryPackets.AccountWallet(assets.Cera));
                     // 成品服：0/53 之后紧跟 0/524 积分变动（点券实际扣除额的 1%）。
-                    if(ceraBefore>=0&&LocalMileage.EarnFromCera(ceraBefore-assets.Cera) is >0 and var earned
-                        &&LocalMileage.Change(outcome.Account.Account,earned) is var (mileBefore,mileAfter))
-                        await Notice(524,LocalMileage.ChangePacket(mileBefore,mileAfter));
+                    if(mileageBefore>=0&&assets.Mileage>mileageBefore)await Notice(524,LocalMileagePackets.Change(mileageBefore,assets.Mileage));
                     await Bag();
                     if(outcome.RefreshCharacterSlots)await Notice(66,LocalPremiumPackets.CharacterSlots(LocalCharacterSlots.Capacity(assets.Premium)));
                     if(outcome.RefreshPersonalCargo)await Notice(13,LocalAssetsModule.CargoPacket(assets,2));

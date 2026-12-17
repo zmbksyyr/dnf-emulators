@@ -1,0 +1,156 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace Serve100.Game;
+
+// 商城积分（账号级钱包字段 LocalAssetsSnapshot.Mileage）。
+// 成品服抓包 20261217-145343：点券消费按实际扣除额 1% 向下取整返还；积分商店 C64 首字节 01 按目录价扣积分；
+// 积分魔袋（[action type] `[add mileage]` N）经 C507 action72 使用后 +N。
+public sealed record LocalMileageOffer(uint Sku,uint TemplateId,uint Count,uint Price);
+public interface ILocalMileageCatalog
+{
+    LocalMileageOffer? Find(uint sku);
+    /// <summary>物品的 [add mileage] 数值；不是积分魔袋返回 0。</summary>
+    uint BagAmount(uint templateId);
+}
+public sealed record LocalMileageBuyCommand(ushort Sequence,ImmutableArray<uint> Skus,string OperationId) : SessionCommand;
+public sealed record LocalMileageBagCommand(ushort Sequence,ushort Slot,string OperationId) : SessionCommand;
+public enum LocalMileageStatus { Bought,BagUsed,Rejected,InsufficientMileage,LeaseLost,PersistenceFailure }
+public sealed record LocalMileageOutcome(LocalMileageStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
+    long Before=0,long After=0,string? Reason=null,bool Apply=false) : IModuleOutcome
+{
+    public string Status=>Result.ToString();
+    public bool RefreshSpecialAssets {get;init;}
+    public ImmutableArray<IModuleState> StateChanges=>!Apply||Assets is null?[]:[Account,Assets];
+}
+internal sealed record LocalMileageAudit(string Version,string Account,ushort Character,string Kind,ImmutableArray<uint> Skus,
+    ImmutableArray<uint> Templates,long Before,long Delta);
+
+public static class LocalMileageRules
+{
+    public const string ReceiptPrefix="mileage:";
+    public const uint BagAction=72;
+    public static long Earn(long ceraSpent)=>ceraSpent<=0?0:ceraSpent/100;
+
+    /// <summary>通用资产校验：积分只能按点券消费返还，或由本次新增的积分审计回执说明。</summary>
+    public static void ValidateTransition(LocalAssetsSnapshot before,LocalAssetsSnapshot next)
+    {
+        if(next.Mileage==before.Mileage)return;
+        if(next.Mileage is <0 or >int.MaxValue)throw new InvalidDataException("Mileage is outside its native range");
+        long delta=next.Mileage-before.Mileage;
+        var audits=next.Receipts.Where(pair=>pair.Key.StartsWith(ReceiptPrefix,StringComparison.Ordinal)&&!before.Receipts.ContainsKey(pair.Key)).ToArray();
+        if(audits.Length==0)
+        {
+            if(delta>0&&next.Cera<before.Cera&&delta==Earn(before.Cera-next.Cera))return;
+            throw new InvalidDataException("Mileage changes require CERA spending or their dedicated mileage audit");
+        }
+        if(audits.Length!=1)throw new InvalidDataException("Mileage change carries more than one audit");
+        var audit=JsonSerializer.Deserialize<LocalMileageAudit>(audits[0].Value.Input)
+            ??throw new InvalidDataException("Mileage audit input is absent");
+        if(audit.Before!=before.Mileage||audit.Delta!=delta||next.Cera!=before.Cera)
+            throw new InvalidDataException("Mileage audit differs from the planned wallet change");
+    }
+}
+
+/// <summary>积分商店购买与积分魔袋：扣/加积分与发放道具在同一个资产事务内提交，带审计回执防重放。</summary>
+public sealed class LocalMileageExecutor(ILocalAssetsStore store,ILocalMileageCatalog catalog,Func<uint,LocalItemTemplate?> items,
+    Func<uint,LocalGiftSpecialProduct?> specialItems,ICommandExecutor inner,Func<DateTimeOffset>? clock=null) : ICommandExecutor
+{
+    private const string Version="LocalMileage/v1";
+    public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+    {
+        if(command is not (LocalMileageBuyCommand or LocalMileageBagCommand))return await inner.ExecuteAsync(command,context,token);
+        var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
+        var before=context.Snapshot.Get<LocalAssetsSnapshot>();
+        CommandEffect Result(LocalMileageStatus status,string? reason=null)=>new("LocalMileage",
+            new LocalMileageOutcome(status,account,before,before?.Mileage??0,before?.Mileage??0,reason));
+        try
+        {
+            if(!LocalEntryRules.Owns(account,context.SessionId))return Result(LocalMileageStatus.LeaseLost);
+            if(account.Selected is not {Gameplay.Initialized:true} character||before is null||!before.Current(account)||account.Phase!=LocalEntryPhase.TownReady)
+                return Result(LocalMileageStatus.Rejected,"Mileage requires a loaded town character");
+            var now=(clock??(()=>DateTimeOffset.UtcNow))();
+            string operation=command is LocalMileageBuyCommand b?b.OperationId:((LocalMileageBagCommand)command).OperationId;
+            if(!Guid.TryParse(operation,out Guid operationId)||operationId==Guid.Empty)return Result(LocalMileageStatus.Rejected,"Mileage intent has no identity");
+            string key=LocalMileageRules.ReceiptPrefix+operationId.ToString("N");
+            var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();var specials=ImmutableArray.CreateBuilder<LocalSpecialAssetGrant>();
+            var debits=ImmutableArray<LocalAssetDebit>.Empty;long delta;string kind;ImmutableArray<uint> skus=[];var templates=ImmutableArray.CreateBuilder<uint>();
+            if(command is LocalMileageBuyCommand buy)
+            {
+                kind="buy";skus=buy.Skus;
+                if(skus.IsDefaultOrEmpty||skus.Length>16)return Result(LocalMileageStatus.Rejected,"Mileage cart is empty or too large");
+                long price=0;int n=0;
+                foreach(uint sku in skus)
+                {
+                    var offer=catalog.Find(sku);if(offer is null)return Result(LocalMileageStatus.Rejected,$"Unknown mileage product {sku}");
+                    price=checked(price+offer.Price);templates.Add(offer.TemplateId);
+                    if(items(offer.TemplateId) is {} template)
+                    {
+                        if(!LocalItemRules.ValidTemplate(template))return Result(LocalMileageStatus.Rejected,"Mileage product template is invalid");
+                        grants.Add(template.PvfGiftItem||template.CashPackage||template.CashPackageReward
+                            ?LocalGiftBoxRules.Grant(template,offer.Count,now,Quality(operationId,template,n))
+                            :new(template,offer.Count,new(Quality(operationId,template,n),template.MaximumDurability)));
+                    }
+                    else if(specialItems(offer.TemplateId) is {} product)
+                    {
+                        var special=product.Template;
+                        if(!LocalSpecialAssetsRules.ValidTemplate(special))return Result(LocalMileageStatus.Rejected,"Mileage special product is invalid");
+                        byte ability=0;
+                        if(special.Kind==LocalSpecialItemKind.Avatar)
+                        {
+                            var abilities=product.Abilities.Where(row=>row.Key!=255&&(row.Value&special.UsableJobs)!=0).OrderBy(row=>row.Key).ToArray();
+                            if(abilities.Length==0)return Result(LocalMileageStatus.Rejected,"Mileage avatar has no legal ability for this job");
+                            ability=abilities[0].Key;
+                        }
+                        for(uint i=0;i<offer.Count;i++)specials.Add(LocalGiftSpecialRewards.Create(product,ability,now,Quality(operationId,null,n*64+(int)i)));
+                    }
+                    else return Result(LocalMileageStatus.Rejected,$"Mileage product {offer.TemplateId} is not in this PVF");
+                    n++;
+                }
+                if(before.Mileage<price)return new("LocalMileage",new LocalMileageOutcome(LocalMileageStatus.InsufficientMileage,account,before,before.Mileage,before.Mileage,"Insufficient mileage"));
+                delta=-price;
+            }
+            else
+            {
+                var bag=(LocalMileageBagCommand)command;kind="bag";
+                var source=LocalItemRules.All(before).SingleOrDefault(row=>row.Location==0&&row.Slot==bag.Slot)
+                    ??throw new InvalidDataException("Mileage bag source is absent");
+                uint amount=catalog.BagAmount(source.Template.TemplateId);
+                if(amount==0||source.Count==0)return Result(LocalMileageStatus.Rejected,"Item is not a mileage bag");
+                if(source.Attributes.ExpiresAt is {} expiry&&expiry<=now.ToUnixTimeSeconds())return Result(LocalMileageStatus.Rejected,"Mileage bag has expired");
+                templates.Add(source.Template.TemplateId);
+                debits=[new(source.InstanceId,1,source)];delta=amount;
+            }
+            long after=checked(before.Mileage+delta);
+            if(after is <0 or >int.MaxValue)return Result(LocalMileageStatus.Rejected,"Mileage would leave its native range");
+            string input=JsonSerializer.Serialize(new LocalMileageAudit(Version,account.Account,character.Id,kind,skus,templates.ToImmutable(),before.Mileage,delta));
+            string result=JsonSerializer.Serialize(new{after});
+            if(before.Receipts.ContainsKey(key))return Result(LocalMileageStatus.Rejected,"Mileage intent was already committed");
+            var nextCharacter=specials.Count==0?character:character with {Gameplay=LocalSpecialAssetsRules.PlanGrant(character.Gameplay,specials.ToImmutable())};
+            var planned=LocalAssetMutations.PlanChange(account,before,debits,grants.ToImmutable(),new(),new(key,input,result),nextCharacter) with {Mileage=after};
+            var write=await store.PrepareGameplayChangeAsync(account,before,nextCharacter,planned,token);
+            try
+            {
+                LocalPreparedGameplayProof.Validate(write,account,before,nextCharacter,planned);
+                var status=command is LocalMileageBuyCommand?LocalMileageStatus.Bought:LocalMileageStatus.BagUsed;
+                var success=new CommandEffect("LocalMileage",new LocalMileageOutcome(status,write.ProposedAccount,write.ProposedAssets,before.Mileage,after,Apply:true)
+                    {RefreshSpecialAssets=specials.Count!=0});
+                return new("LocalMileage",Prepared:new LocalDungeonPreparedEffect(write,success,Result(LocalMileageStatus.PersistenceFailure,"Commit rolled back")));
+            }
+            catch{write.Dispose();throw;}
+        }
+        catch(LocalEntryLeaseException){return Result(LocalMileageStatus.LeaseLost);}
+        catch(LocalEntryPersistenceException ex){return Result(LocalMileageStatus.PersistenceFailure,ex.Phase);}
+        catch(InvalidDataException ex){return Result(LocalMileageStatus.Rejected,ex.Message);}
+        catch(OverflowException){return Result(LocalMileageStatus.Rejected,"Mileage overflow");}
+    }
+    private static uint Quality(Guid operation,LocalItemTemplate? template,int index)
+    {
+        if(template is {Kind:LocalItemKind.Stackable})return 0;
+        byte[] seed=SHA256.HashData(Encoding.UTF8.GetBytes($"mileage:{operation:N}:{template?.ResourceHash}:{index}"));
+        return 1+BinaryPrimitives.ReadUInt32LittleEndian(seed)%999_999_997;
+    }
+}

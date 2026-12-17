@@ -29,23 +29,8 @@ public sealed class LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests
     private readonly ILocalQuestCatalog _quests=quests;
     private readonly Action<uint> _prepareItem=prepareItem;
     private readonly Action<uint>? _prepareApc=prepareApc;
-    // 服务端内部发放（积分商店）：走 GM 发道具路径但不检查 GM 权限。
-    public static LocalGmModule? Current {get;private set;}
-    public async ValueTask<LocalGmOutcome> GrantAsSystemAsync(RouteContext context,ushort sequence,uint templateId,uint count,CancellationToken token)
-    {
-        lock(_preparation)_prepareItem(templateId);
-        var effect=await context.Session.SubmitAsync(new LocalGmCommand($"//item {templateId} {count}",Guid.NewGuid().ToString("N"),System:true),token);
-        var outcome=effect.Outcome as LocalGmOutcome??throw new ProtocolException("Unexpected GM owner result");
-        if(outcome.Result==LocalGmStatus.Granted&&outcome.Assets is {} assets&&outcome.Account.Selected is {} character)
-        {
-            await LocalAssetsModule.ProjectGameplayAsync(context,sequence,outcome.Account,assets,token);
-            if(outcome.RefreshSpecialAssets)foreach(var projection in LocalSpecialAssetsModule.BuildProjection(character,assets,context.PetNames))
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,projection.Opcode,sequence,projection.Body),token);
-        }
-        return outcome;
-    }
     public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
-    {Current=this;yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalGmPackets.Opcode),new SerializedHandler(new Handler(this)));}
+    {yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalGmPackets.Opcode),new SerializedHandler(new Handler(this)));}
     private sealed class SerializedHandler(IFrameHandler inner):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
