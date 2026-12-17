@@ -243,8 +243,8 @@ public sealed partial class GameServer
         uint gold = (uint)Math.Max(0, CharStore.GetGold(s.Selected));
         ushort extra = CharStore.GetExpansionExtraSlots(s.Selected);
         await SendAsync(stream, s, 0, 13, (s.Phase == "Town"
-            ? Packets.ItemMain13Town(gold, inv, extra, seals, dur, enchant)
-            : Packets.ItemMain13(gold, inv, extra, seals, dur, enchant)), "enchant-bead-bag13");
+            ? Packets.ItemMain13Town(gold, inv, extra, seals, dur, enchant, CharStore.GetBagSortLocks(s.Selected))
+            : Packets.ItemMain13(gold, inv, extra, seals, dur, enchant, CharStore.GetBagSortLocks(s.Selected))), "enchant-bead-bag13");
         if (list == 0)
         {
             var row = inv.FirstOrDefault(i => i.Slot == targetSlot);

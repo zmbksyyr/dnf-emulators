@@ -11105,7 +11105,7 @@ public static partial class Packets
 		};
 	}
 
-	public static byte[] ItemMain13(uint gold, List<(int Slot, long ItemId, long Count)> inventory, ushort extraSlots = 0, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null)
+	public static byte[] ItemMain13(uint gold, List<(int Slot, long ItemId, long Count)> inventory, ushort extraSlots = 0, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null, HashSet<int>? sortLock = null)
 	{
 		List<(int, long, long)> list = new List<(int, long, long)>
 		{
@@ -11129,6 +11129,7 @@ public static partial class Packets
 			// fix5-repair: bag durability U16@11, keyed by bare bag slot.
 			ApplyDurability153(array, item, item2, durability);
 			ApplyItemEnchant(array, 0, item, item2, enchant);
+			if (sortLock != null && sortLock.Contains(item)) array[96] = 1;
 			list2.AddRange(array);
 		}
 		return list2.ToArray();
@@ -11224,7 +11225,7 @@ public static partial class Packets
 		if (e.Gems.Length == 16) Convert.FromHexString(e.Gems).CopyTo(row, baseOffset + 101);
 	}
 
-	public static byte[] ItemMain13Town(uint gold, List<(int Slot, long ItemId, long Count)> inventory, ushort extraSlots = 0, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null) => ItemMain13(gold,inventory,extraSlots,unsealed,durability,enchant);
+	public static byte[] ItemMain13Town(uint gold, List<(int Slot, long ItemId, long Count)> inventory, ushort extraSlots = 0, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null, HashSet<int>? sortLock = null) => ItemMain13(gold,inventory,extraSlots,unsealed,durability,enchant,sortLock);
 
 	public static byte[] InventoryExpanded66(ushort extraSlots)
 	{
@@ -11738,7 +11739,7 @@ if (buffSkill > 0)
 		return (AvatarValue: (uint)((num3 <= nowUnix) ? uint.MaxValue : Math.Min(num3 - nowUnix, 2147483647L)), ExpiresAt: (uint)num3);
 	}
 
-	public static byte[] AvatarRow168(int slot, long itemId, int period, long purchasedAt, int ability, long nowUnix, byte[]? sockets = null)
+	public static byte[] AvatarRow168(int slot, long itemId, int period, long purchasedAt, int ability, long nowUnix, byte[]? sockets = null, bool locked = false)
 	{
 		(uint AvatarValue, uint ExpiresAt) tuple = AvatarExpiry(period, purchasedAt, nowUnix);
 		uint item = tuple.AvatarValue;
@@ -11749,6 +11750,7 @@ if (buffSkill > 0)
 		BitConverter.GetBytes((ushort)Math.Clamp(slot, 0, 65535)).CopyTo(array, 3);
 		BitConverter.GetBytes((uint)Math.Clamp(itemId, 0L, 4294967295L)).CopyTo(array, 5);
 		BitConverter.GetBytes(item).CopyTo(array, 9);
+		if (locked) array[99] = 1;
 		BitConverter.GetBytes((ushort)Math.Clamp(ability, 0, 65535)).CopyTo(array, 14);
 		BitConverter.GetBytes(item2).CopyTo(array, 59);
 		// 时装后缀：Block(sockets) + Block(colors 空) + U32 option。空 sockets 时仍为原 168 字节。
@@ -11766,9 +11768,9 @@ if (buffSkill > 0)
 		return AvatarRow168(slot, itemId, period, purchasedAt, ability, nowUnix, sockets);
 	}
 
-	public static byte[] UpdateAvatar14(int slot, long itemId, int period, long purchasedAt, int ability, long nowUnix, byte[]? sockets = null)
+	public static byte[] UpdateAvatar14(int slot, long itemId, int period, long purchasedAt, int ability, long nowUnix, byte[]? sockets = null, bool locked = false)
 	{
-		return AvatarRow168(slot, itemId, period, purchasedAt, ability, nowUnix, sockets);
+		return AvatarRow168(slot, itemId, period, purchasedAt, ability, nowUnix, sockets, locked);
 	}
 
 	public static byte[] CeraPackageOpened510(ushort slot)

@@ -1565,3 +1565,190 @@ using (var gfDb=new TestDatabase("guild_full"))
     Check(gfRestoreFrames.Any(f=>f.Cls==0&&f.Op==70)&&gfRestoreFrames.Any(f=>f.Cls==0&&f.Op==127&&f.Body.SequenceEqual(new byte[]{1}))
         &&gfRestoreFrames.Any(f=>f.Cls==0&&f.Op==1819&&f.Body.Length==128),"town guild restore sends N70/N127/N1819");
 }
+
+// 账号金库：自由交易[free]消耗品/材料可入仓、金币存取C307/C308、仓内交换C19、整理C20 list12。
+using (var acDb=new TestDatabase("account_cargo"))
+{
+    var acHero=new CharRow(901,"local901",0,"cargo901",100,0,JsonSerializer.Serialize(new{
+        level=100,job=0,gold=5000000,inventory=new object[]{
+            new object[]{121,3166,20},new object[]{122,10312876,5},new object[]{123,10313659,7}}}));
+    acDb.Seed(acHero);
+    using(var acConn=new NpgsqlConnection(acDb.Cfg.ConnectionString)){
+        acConn.Open();
+        using var cmd=new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,10002,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body",acConn);
+        cmd.Parameters.AddWithValue("a",acHero.AccountId);
+        cmd.Parameters.AddWithValue("b",System.Text.Encoding.UTF8.GetBytes("{\"Capacity\":8,\"Gold\":0,\"Items\":[]}"));
+        cmd.ExecuteNonQuery();
+    }
+    Check(CharStore.AccountCargoGoldLimit(1)==10_000_000&&CharStore.AccountCargoGoldLimit(8)==100_000_000
+        &&CharStore.AccountCargoGoldLimit(240)==400_000_000,"account cargo gold limits by capacity");
+    Check(AccountCargoPolicy.Allows(3166,false)&&AccountCargoPolicy.Allows(10312876,false)
+        &&AccountCargoPolicy.Allows(490710462,false)&&AccountCargoPolicy.Allows(490710470,false)
+        &&AccountCargoPolicy.Allows(490710858,false)&&AccountCargoPolicy.Allows(490710473,false)
+        &&!AccountCargoPolicy.Allows(100110012,false),
+        "account cargo allows free-trade consumables and materials");
+    var acStore=acDb.Open();
+    var acGame=new GameServer(acDb.Cfg,acStore,acDb.Log);
+    const BindingFlags acFlags=BindingFlags.Instance|BindingFlags.NonPublic;
+    var acOnline=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",acFlags)!.GetValue(acGame)!;
+    var acs=new GameSession{Authed=true,Selected=acHero,Account=acHero.AccountId,Phase="Town",Town=12,Area=0,Stream=new MemoryStream()};
+    acOnline[acHero.Id]=acs;
+    async Task SendAc(ushort op,byte[] body)=>await (Task)typeof(GameServer).GetMethod("DispatchAsync",acFlags)!.Invoke(acGame,[acs.Stream,acs,"local",op,body])!;
+    List<(byte Cls,ushort Op,byte[] Body)> AcFrames(){
+        var raw=((MemoryStream)acs.Stream).ToArray();var list=new List<(byte Cls,ushort Op,byte[] Body)>();
+        for(int at=0;at+16<=raw.Length;){ushort op=BitConverter.ToUInt16(raw,at+1);int total=BitConverter.ToInt32(raw,at+3);int len=total-16;
+            if(len<0||at+total>raw.Length)break;list.Add((raw[at],op,raw.AsSpan(at+16,len).ToArray()));at+=total;}
+        acs.Stream.SetLength(0);acs.Stream.Position=0;return list;
+    }
+    byte[] C19(byte sl,ushort ss,uint si,uint cnt,byte dl,ushort ds,uint di){
+        var b=new byte[28];b[0]=sl;BitConverter.GetBytes(ss).CopyTo(b,1);BitConverter.GetBytes(si).CopyTo(b,3);
+        BitConverter.GetBytes(cnt).CopyTo(b,7);b[11]=dl;BitConverter.GetBytes(ds).CopyTo(b,12);
+        BitConverter.GetBytes(di).CopyTo(b,14);BitConverter.GetBytes(0xFFFFFFFFu).CopyTo(b,22);return b;
+    }
+    // [free] 道具入仓：3166 ×10 到槽5，10312876 ×5 到槽4，10313659 ×7 到槽2
+    await SendAc(19,C19(0,121,3166,10,12,5,0));
+    var acMove1=AcFrames();
+    Check(acMove1.Any(f=>f.Cls==1&&f.Op==19&&f.Body.Length==11&&f.Body[0]==1)
+        &&acMove1.Any(f=>f.Cls==0&&f.Op==13&&f.Body[0]==12)
+        &&CharStore.GetInventory(acStore.FindCharacter(901)).Where(i=>i.ItemId==3166).Sum(i=>i.Count)==10,
+        "account cargo accepts free-trade material 3166");
+    await SendAc(19,C19(0,122,10312876,5,12,4,0));AcFrames();
+    await SendAc(19,C19(0,123,10313659,7,12,2,0));AcFrames();
+    var acSnap=acStore.AccountCargoSnapshot(acHero.AccountId);
+    Check(acSnap["Items"]!.AsArray().Count==3&&acSnap["Items"]!.AsArray().Any(n=>n![0]!.GetValue<int>()==5&&n[1]!.GetValue<long>()==3166),
+        "account cargo stores three free-trade items");
+    // 仓内整理 C20 list12：按道具ID紧凑排到槽0..2
+    await SendAc(20,new byte[]{6,0,0,0,0x10,0x0C,0x18,0x16,0x20,0});
+    var acSort=AcFrames();
+    var acSorted=acStore.AccountCargoSnapshot(acHero.AccountId)["Items"]!.AsArray();
+    Check(acSort.Any(f=>f.Cls==1&&f.Op==20&&f.Body.Length>0&&f.Body[0]==1)
+        &&acSort.Any(f=>f.Cls==0&&f.Op==13&&f.Body[0]==12)
+        &&acSorted.Count==3&&acSorted[0]![0]!.GetValue<int>()==0&&acSorted[0]![1]!.GetValue<long>()==3166
+        &&acSorted[1]![0]!.GetValue<int>()==1&&acSorted[1]![1]!.GetValue<long>()==10312876
+        &&acSorted[2]![0]!.GetValue<int>()==2&&acSorted[2]![1]!.GetValue<long>()==10313659,
+        "account cargo sort list12 compacts items by id");
+    // 仓内交换：槽0 ↔ 槽2（客户端 count=0/inst=0，dstInst=目标道具）
+    await SendAc(19,C19(12,0,0,0,12,2,10313659));
+    var acSwap=AcFrames();
+    var acSwapped=acStore.AccountCargoSnapshot(acHero.AccountId)["Items"]!.AsArray();
+    Check(acSwap.Any(f=>f.Cls==1&&f.Op==19&&f.Body.Length==11&&f.Body[0]==1&&f.Body[8]==12&&BitConverter.ToUInt16(f.Body,9)==2)
+        &&acSwapped[0]![0]!.GetValue<int>()==0&&acSwapped[0]![1]!.GetValue<long>()==10313659
+        &&acSwapped[2]![0]!.GetValue<int>()==2&&acSwapped[2]![1]!.GetValue<long>()==3166,
+        "account cargo swaps item slots C19 12->12");
+    // 金币存入 C307 / 取出 C308
+    await SendAc(307,BitConverter.GetBytes(1000000u));
+    var acDep=AcFrames();
+    var acDepAck=acDep.FirstOrDefault(f=>f.Cls==1&&f.Op==307);
+    Check(acDepAck.Op==307&&acDepAck.Body.Length==5&&acDepAck.Body[0]==1&&BitConverter.ToUInt32(acDepAck.Body,1)==1000000
+        &&acDep.Any(f=>f.Cls==0&&f.Op==13&&f.Body[0]==0)&&acDep.Any(f=>f.Cls==0&&f.Op==13&&f.Body[0]==12)
+        &&CharStore.GetGold(acStore.FindCharacter(901))==4000000
+        &&BrandNewCargoGold(acStore,acHero.AccountId)==1000000,
+        "account cargo deposit gold C307");
+    await SendAc(308,BitConverter.GetBytes(400000u));
+    var acWit=AcFrames();
+    var acWitAck=acWit.FirstOrDefault(f=>f.Cls==1&&f.Op==308);
+    Check(acWitAck.Op==308&&acWitAck.Body.Length==5&&acWitAck.Body[0]==1&&BitConverter.ToUInt32(acWitAck.Body,1)==400000
+        &&CharStore.GetGold(acStore.FindCharacter(901))==4400000
+        &&BrandNewCargoGold(acStore,acHero.AccountId)==600000,
+        "account cargo withdraw gold C308");
+    await SendAc(308,BitConverter.GetBytes(2000000u));
+    var acOver=AcFrames();
+    Check(acOver.Any(f=>f.Cls==1&&f.Op==308&&f.Body.SequenceEqual(new byte[]{0,20,0}))
+        &&CharStore.GetGold(acStore.FindCharacter(901))==4400000
+        &&BrandNewCargoGold(acStore,acHero.AccountId)==600000,
+        "account cargo withdraw over balance rejected");
+    // 账号金库整理锁定：锁定槽0后整理不移动该物品，N13 行 [96]=1；解锁后恢复按ID紧凑排列
+    await SendAc(705,new byte[]{12,0,0});
+    var acLock=AcFrames();
+    Check(acLock.Any(f=>f.Cls==1&&f.Op==705&&f.Body.SequenceEqual(new byte[]{1,12,0,0})),
+        "account cargo lock C705 ack");
+    await SendAc(20,new byte[]{6,0,0,0,0x10,0x0C,0x18,0x16,0x20,0});
+    var acLockSort=AcFrames();
+    var acLockItems=acStore.AccountCargoSnapshot(acHero.AccountId)["Items"]!.AsArray();
+    bool acLockRow=false;
+    foreach(var f in acLockSort.Where(f=>f.Cls==0&&f.Op==13&&f.Body.Length>9&&f.Body[0]==12)){
+        int at=9;
+        while(at+153<=f.Body.Length){
+            if(BitConverter.ToUInt16(f.Body,at)==0&&BitConverter.ToUInt32(f.Body,at+2)==10313659u&&f.Body[at+96]==1)acLockRow=true;
+            at+=153;
+        }
+    }
+    Check(acLockRow
+        &&acLockItems.Count==3
+        &&acLockItems.Any(n=>n![0]!.GetValue<int>()==0&&n[1]!.GetValue<long>()==10313659)
+        &&acLockItems.Any(n=>n![0]!.GetValue<int>()==1&&n[1]!.GetValue<long>()==3166)
+        &&acLockItems.Any(n=>n![0]!.GetValue<int>()==2&&n[1]!.GetValue<long>()==10312876),
+        "account cargo sort respects locked slot and row flag");
+    await SendAc(706,new byte[]{12,0,0});
+    var acUnlock=AcFrames();
+    Check(acUnlock.Any(f=>f.Cls==1&&f.Op==706&&f.Body.SequenceEqual(new byte[]{1,12,0,0})),
+        "account cargo unlock C706 ack");
+    await SendAc(20,new byte[]{6,0,0,0,0x10,0x0C,0x18,0x16,0x20,0});
+    AcFrames();
+    var acUnlockedItems=acStore.AccountCargoSnapshot(acHero.AccountId)["Items"]!.AsArray();
+    Check(acUnlockedItems.Count==3
+        &&acUnlockedItems.Any(n=>n![0]!.GetValue<int>()==0&&n[1]!.GetValue<long>()==3166)
+        &&acUnlockedItems.Any(n=>n![0]!.GetValue<int>()==1&&n[1]!.GetValue<long>()==10312876)
+        &&acUnlockedItems.Any(n=>n![0]!.GetValue<int>()==2&&n[1]!.GetValue<long>()==10313659),
+        "account cargo sort compacts after unlock");
+    long BrandNewCargoGold(CharStore st,string account){
+        var snap=st.AccountCargoSnapshot(account);
+        return snap["Gold"]?.Deserialize<long>()??0;
+    }
+}
+
+// 背包整理锁定：C705/C706 锁定栏位、整理跳过锁定槽、N13 行 [96]=1、打开数据持久化。
+using (var lkDb=new TestDatabase("inventory_lock"))
+{
+    var lkHero=new CharRow(903,"local903",0,"lock903",100,0,JsonSerializer.Serialize(new{
+        level=100,job=0,gold=0,inventory=new object[]{
+            new object[]{121,3166,20},new object[]{122,10312876,5},new object[]{124,10313659,7}}}));
+    lkDb.Seed(lkHero);
+    Check(CharStore.GetBagSortLocks(lkHero).Count==0,"sort lock starts empty");
+    var lkStore=lkDb.Open();
+    var lkGame=new GameServer(lkDb.Cfg,lkStore,lkDb.Log);
+    const BindingFlags lkFlags=BindingFlags.Instance|BindingFlags.NonPublic;
+    var lkOnline=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",lkFlags)!.GetValue(lkGame)!;
+    var lks=new GameSession{Authed=true,Selected=lkHero,Account=lkHero.AccountId,Phase="Town",Town=12,Area=0,Stream=new MemoryStream()};
+    lkOnline[lkHero.Id]=lks;
+    async Task SendLk(ushort op,byte[] body)=>await (Task)typeof(GameServer).GetMethod("DispatchAsync",lkFlags)!.Invoke(lkGame,[lks.Stream,lks,"local",op,body])!;
+    List<(byte Cls,ushort Op,byte[] Body)> LkFrames(){
+        var raw=((MemoryStream)lks.Stream).ToArray();var list=new List<(byte Cls,ushort Op,byte[] Body)>();
+        for(int at=0;at+16<=raw.Length;){ushort op=BitConverter.ToUInt16(raw,at+1);int total=BitConverter.ToInt32(raw,at+3);int len=total-16;
+            if(len<0||at+total>raw.Length)break;list.Add((raw[at],op,raw.AsSpan(at+16,len).ToArray()));at+=total;}
+        lks.Stream.SetLength(0);lks.Stream.Position=0;return list;
+    }
+    byte[] LockBody(byte list,ushort slot)=>new byte[]{list,(byte)(slot&0xFF),(byte)(slot>>8)};
+    byte[] SortBody=new byte[]{6,0,0,0,0x10,0x00,0x18,0x03,0x20,0x00};
+    await SendLk(705,LockBody(0,122));
+    var lkAck=LkFrames();
+    Check(lkAck.Any(f=>f.Cls==1&&f.Op==705&&f.Body.SequenceEqual(new byte[]{1,0,122,0}))
+        &&CharStore.GetBagSortLocks(lkStore.FindCharacter(903)).Contains(122),"bag lock C705 ack and persist");
+    await SendLk(20,SortBody);
+    var lkSort=LkFrames();
+    var sortedInv=CharStore.GetInventory(lkStore.FindCharacter(903));
+    bool lkRowFlag=false;
+    foreach(var f in lkSort.Where(f=>f.Cls==0&&f.Op==13&&f.Body.Length>=4&&f.Body[0]==0)){
+        int count=BitConverter.ToUInt16(f.Body,3);int at=5;
+        for(int i=0;i<count&&at+153<=f.Body.Length;i++,at+=153){
+            if(BitConverter.ToUInt16(f.Body,at)==122&&BitConverter.ToUInt32(f.Body,at+2)==10312876u&&f.Body[at+96]==1)lkRowFlag=true;
+        }
+    }
+    Check(sortedInv.Any(i=>i.Slot==122&&i.ItemId==10312876)
+        &&sortedInv.Any(i=>i.Slot==123&&i.ItemId==10313659)
+        &&sortedInv.Any(i=>i.Slot==121&&i.ItemId==3166)
+        &&lkRowFlag,"bag sort skips locked slot and projects row flag");
+    await SendLk(706,LockBody(0,122));
+    var lkUnlock=LkFrames();
+    Check(lkUnlock.Any(f=>f.Cls==1&&f.Op==706&&f.Body.SequenceEqual(new byte[]{1,0,122,0}))
+        &&CharStore.GetBagSortLocks(lkStore.FindCharacter(903)).Count==0,"bag unlock C706 ack");
+    await SendLk(20,SortBody);
+    LkFrames();
+    var compactInv=CharStore.GetInventory(lkStore.FindCharacter(903));
+    Check(compactInv.Any(i=>i.Slot==121&&i.ItemId==3166)
+        &&compactInv.Any(i=>i.Slot==122&&i.ItemId==10312876)
+        &&compactInv.Any(i=>i.Slot==123&&i.ItemId==10313659),"bag sort compacts after unlock");
+    await SendLk(705,LockBody(0,150));
+    var lkBad=LkFrames();
+    Check(lkBad.Any(f=>f.Cls==1&&f.Op==705&&f.Body.SequenceEqual(new byte[]{0,1,0,0})),"bag lock rejects empty slot");
+}

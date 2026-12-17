@@ -7412,7 +7412,7 @@ public sealed partial class GameServer
         uint gold = (uint)Math.Max(0, CharStore.GetGold(s.Selected));
         var inventory = CharStore.GetInventory(s.Selected);
         ushort extra = CharStore.GetExpansionExtraSlots(s.Selected);
-        byte[] body = Packets.ItemMain13Town(gold, inventory, extra, CharStore.GetUnsealed(s.Selected));
+        byte[] body = Packets.ItemMain13Town(gold, inventory, extra, CharStore.GetUnsealed(s.Selected), null, null, CharStore.GetBagSortLocks(s.Selected));
         await SendAsync(stream, s, 0, 13, body, "item13-refresh");
     }
 

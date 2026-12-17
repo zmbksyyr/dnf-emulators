@@ -1274,7 +1274,7 @@ public sealed partial class GameServer
 	{
 		uint gold = (uint)Math.Max(0, CharStore.GetGold(row));
 		await SendAsync(stream, s, 1, 23, Packets.RepairSuccess(gold, 0, ushort.MaxValue), reason + "-ack23");
-		await SendAsync(stream, s, 0, 13, Packets.ItemMain13(gold, CharStore.GetInventory(row), (ushort)CharStore.GetExpansionExtraSlots(row), CharStore.GetUnsealed(row), CharStore.GetDurability(row), CharStore.GetItemEnchant(row)), reason + "-bag13");
+		await SendAsync(stream, s, 0, 13, Packets.ItemMain13(gold, CharStore.GetInventory(row), (ushort)CharStore.GetExpansionExtraSlots(row), CharStore.GetUnsealed(row), CharStore.GetDurability(row), CharStore.GetItemEnchant(row), CharStore.GetBagSortLocks(row)), reason + "-bag13");
 		await SendAsync(stream, s, 0, 13, Packets.WornSnapshot13(row), reason + "-worn13");
 		long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 		await SendAsync(stream, s, 1, 897, Packets.PremiumServicesSnapshot(GetPremiumDeadlines(s), now, ServiceUsageFor(s, now)), reason + "-services897");
@@ -1479,7 +1479,7 @@ public sealed partial class GameServer
 			uint gold = (uint)Math.Max(0, CharStore.GetGold(s.Selected));
 			List<(int, long, long)> inventory = CharStore.GetInventory(s.Selected);
 			ushort expansionExtraSlots = CharStore.GetExpansionExtraSlots(s.Selected);
-			byte[] body2 = ((s.Phase == "Town") ? Packets.ItemMain13Town(gold, inventory, expansionExtraSlots, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected), CharStore.GetItemEnchant(s.Selected)) : Packets.ItemMain13(gold, inventory, expansionExtraSlots, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected), CharStore.GetItemEnchant(s.Selected)));
+			byte[] body2 = ((s.Phase == "Town") ? Packets.ItemMain13Town(gold, inventory, expansionExtraSlots, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected), CharStore.GetItemEnchant(s.Selected), CharStore.GetBagSortLocks(s.Selected)) : Packets.ItemMain13(gold, inventory, expansionExtraSlots, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected), CharStore.GetItemEnchant(s.Selected), CharStore.GetBagSortLocks(s.Selected)));
 			await SendAsync(stream, s, 0, 13, body2, "op19-item13-main");
 		}
 		if (outcome.AvatarBagSlotsChanged.Count > 0 && (object)s.Selected != null)
@@ -2063,7 +2063,7 @@ public sealed partial class GameServer
         }
         var bag = Packets.ItemMain13Town((uint)Math.Max(0, CharStore.GetGold(row)),
             CharStore.GetInventory(row), (ushort)CharStore.GetExpansionExtraSlots(row),
-            CharStore.GetUnsealed(row), CharStore.GetDurability(row),CharStore.GetItemEnchant(row));
+            CharStore.GetUnsealed(row), CharStore.GetDurability(row),CharStore.GetItemEnchant(row), CharStore.GetBagSortLocks(row));
         var worn = Packets.WornSnapshot13(row);
         await SendAsync(stream, s, 0, 13, bag, reason + "-bag13");
         await SendAsync(stream, s, 0, 13, worn, reason + "-worn13");
@@ -2127,7 +2127,7 @@ public sealed partial class GameServer
 		uint townGold = (((object)s.Selected != null) ? ((uint)Math.Max(0, CharStore.GetGold(s.Selected))) : 0u);
 		List<(int Slot, long ItemId, long Count)> townInv = (((object)s.Selected == null) ? new List<(int, long, long)>() : CharStore.GetInventory(s.Selected));
 		ushort townExtra = (ushort)(((object)s.Selected != null) ? CharStore.GetExpansionExtraSlots(s.Selected) : 0);
-		await SendAsync(stream, s, 0, 13, Packets.ItemMain13Town(townGold, townInv, townExtra, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected), CharStore.GetItemEnchant(s.Selected)), "town-item13-main");
+		await SendAsync(stream, s, 0, 13, Packets.ItemMain13Town(townGold, townInv, townExtra, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected), CharStore.GetItemEnchant(s.Selected), CharStore.GetBagSortLocks(s.Selected)), "town-item13-main");
 		s.BackpackInitSent = true;
 		await SendQuickbarReconcileAsync(stream, s);
 		_log.Write($"DIAG town-item13-main id={s.Selected?.Id} count={2 + townInv.Count + ((!townInv.Any(((int Slot, long ItemId, long Count) i) => i.ItemId == 8474)) ? 1 : 0)} gold={townGold} extraSlots={townExtra} (no equip rows, equipped stays in op2)");
@@ -2419,6 +2419,9 @@ public sealed partial class GameServer
 			break;
 		case 20:
             await HandleSortInventoryAsync(stream,s,body);break;
+        case 705:
+        case 706:
+            await HandleBagSortLockAsync(stream,s,op,body);break;
         case 19:
 			if (body.Length != 28)
 			{
@@ -2440,6 +2443,10 @@ public sealed partial class GameServer
             await CreateAccountCargoAsync(stream,s,body);break;
         case 306:
             await UpgradeAccountCargoAsync(stream,s,body);break;
+        case 307:
+            await HandleAccountCargoGoldAsync(stream,s,307,body);break;
+        case 308:
+            await HandleAccountCargoGoldAsync(stream,s,308,body);break;
         case 467:
             await HandleImageCommunicationAsync(stream, s, body);
             break;
@@ -3437,7 +3444,7 @@ public sealed partial class GameServer
 			uint sid = (((object)s.Selected != null) ? ((uint)Math.Max(0, CharStore.GetGold(s.Selected))) : 0u);
 			List<(int Slot, long ItemId, long Count)> dungeonInv = (((object)s.Selected == null) ? new List<(int, long, long)>() : CharStore.GetInventory(s.Selected));
 			ushort noti = (ushort)(((object)s.Selected != null) ? CharStore.GetExpansionExtraSlots(s.Selected) : 0);
-			await SendAsync(stream, s, 0, 13, Packets.ItemMain13(sid, dungeonInv, noti, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected), CharStore.GetItemEnchant(s.Selected)), "dungeon-item13-main");
+			await SendAsync(stream, s, 0, 13, Packets.ItemMain13(sid, dungeonInv, noti, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected), CharStore.GetItemEnchant(s.Selected), CharStore.GetBagSortLocks(s.Selected)), "dungeon-item13-main");
 			s.BackpackInitSent = true;
 			_log.Write($"DIAG dungeon-item13-main id={s.Selected?.Id} count={2 + dungeonInv.Count} gold={sid} extraSlots={noti} (no equip rows, equipped stays in op2)");
 			await SendAsync(stream, s, 0, 13, Packets.ItemContainer13(7u), "dungeon-item13-c7");

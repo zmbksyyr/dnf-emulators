@@ -1479,6 +1479,21 @@ public sealed partial class CharStore
 				if (hasSrcD) text = WithDurability(text, dstSlot, ds);
 				if (hasDstD) text = WithDurability(text, srcSlot, dd);
 			}
+			if (srcEmptied)
+			{
+				bool srcLocked = StateHasSortLock(text, srcSlot);
+				text = WithSortLock(text, srcSlot, false);
+				if (srcLocked) text = WithSortLock(text, dstSlot, true);
+			}
+			else
+			{
+				bool srcLocked = StateHasSortLock(text, srcSlot);
+				bool dstLocked = StateHasSortLock(text, dstSlot);
+				if (srcLocked) text = WithSortLock(text, srcSlot, false);
+				if (dstLocked) text = WithSortLock(text, dstSlot, false);
+				if (srcLocked) text = WithSortLock(text, dstSlot, true);
+				if (dstLocked) text = WithSortLock(text, srcSlot, true);
+			}
 			return MoveCraftRecords(text,srcSlot,dstSlot,!srcEmptied);
 		});
 	}

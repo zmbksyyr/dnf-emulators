@@ -123,7 +123,7 @@ public sealed partial class GameServer
         await SendDuelAsync(player, 13, Packets.ItemHead13());
         await SendDuelAsync(player, 13, Packets.ItemContainer13(47u));
         await SendDuelAsync(player, 13, Packets.ItemMain13Town(gold, inventory, extraSlots,
-            CharStore.GetUnsealed(selected), CharStore.GetDurability(selected)));
+            CharStore.GetUnsealed(selected), CharStore.GetDurability(selected), null, CharStore.GetBagSortLocks(selected)));
         await SendAvatarInventoryAsync(stream, player);
         await SendPetsAsync(stream, player);
         await SendDuelAsync(player, 13, Packets.ItemContainer13(31u));

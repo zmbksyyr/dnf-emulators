@@ -556,8 +556,8 @@ public sealed partial class GameServer
         uint gold = (uint)Math.Max(0, CharStore.GetGold(cur));
         var inv = CharStore.GetInventory(cur);
         var bag = s.Phase == "Town"
-            ? Packets.ItemMain13Town(gold, inv, (ushort)CharStore.GetExpansionExtraSlots(cur), CharStore.GetUnsealed(cur), CharStore.GetDurability(cur), CharStore.GetItemEnchant(cur))
-            : Packets.ItemMain13(gold, inv, (ushort)CharStore.GetExpansionExtraSlots(cur), CharStore.GetUnsealed(cur), CharStore.GetDurability(cur), CharStore.GetItemEnchant(cur));
+            ? Packets.ItemMain13Town(gold, inv, (ushort)CharStore.GetExpansionExtraSlots(cur), CharStore.GetUnsealed(cur), CharStore.GetDurability(cur), CharStore.GetItemEnchant(cur), CharStore.GetBagSortLocks(cur))
+            : Packets.ItemMain13(gold, inv, (ushort)CharStore.GetExpansionExtraSlots(cur), CharStore.GetUnsealed(cur), CharStore.GetDurability(cur), CharStore.GetItemEnchant(cur), CharStore.GetBagSortLocks(cur));
         await SendAsync(stream, s, 0, 13, bag, what + "-13");
     }
 

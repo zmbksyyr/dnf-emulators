@@ -93,7 +93,7 @@ public sealed partial class GameServer
         await SendAsync(stream, s, 0, 13,
             Packets.ItemMain13((uint)Math.Max(0, CharStore.GetGold(saved)), CharStore.GetInventory(saved),
                 (ushort)CharStore.GetExpansionExtraSlots(saved), CharStore.GetUnsealed(saved),
-                CharStore.GetDurability(saved), CharStore.GetItemEnchant(saved)),
+                CharStore.GetDurability(saved), CharStore.GetItemEnchant(saved), CharStore.GetBagSortLocks(saved)),
             "crystal-cycle-bag13");
         await SyncCommonInventoryAsync(stream, s);
         _log.Write($"DIAG crystal-cycle-consumed char={saved.Id} selection={selection} item={item} left={left}");

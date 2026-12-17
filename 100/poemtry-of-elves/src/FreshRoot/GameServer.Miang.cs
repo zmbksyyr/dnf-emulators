@@ -515,7 +515,7 @@ public sealed partial class GameServer
             uint gold = (uint)Math.Max(0, CharStore.GetGold(m.Selected!));
             var inv = CharStore.GetInventory(m.Selected!);
             ushort extra = CharStore.GetExpansionExtraSlots(m.Selected!);
-            await SendAsync(ms, m, 0, 13, Packets.ItemMain13(gold, inv, extra, CharStore.GetUnsealed(m.Selected!), CharStore.GetDurability(m.Selected!), CharStore.GetItemEnchant(m.Selected!)), "miang-dgn-item13-main");
+            await SendAsync(ms, m, 0, 13, Packets.ItemMain13(gold, inv, extra, CharStore.GetUnsealed(m.Selected!), CharStore.GetDurability(m.Selected!), CharStore.GetItemEnchant(m.Selected!), CharStore.GetBagSortLocks(m.Selected!)), "miang-dgn-item13-main");
             await SendPetsAsync(ms, m);
             await SendAsync(ms, m, 0, 13, Packets.ItemContainer13(31u), "miang-dgn-c31");
             await SendAsync(ms, m, 0, 13, MedalInventory(m.Selected!), "miang-dgn-c38");
