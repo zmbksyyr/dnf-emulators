@@ -30,6 +30,15 @@ public static class Client110HostPartyTests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B8 party C14 does not kick a replacement in the original slot",()=>DelayedRemoval(RemovalRace.KickReplacement));
+        yield return ("110CN B8 party C14 does not kick a readmitted player in the same slot",()=>DelayedRemoval(RemovalRace.KickReadmitted));
+        yield return ("110CN B8 party C14 cannot gain authority from a later promotion",()=>DelayedRemoval(RemovalRace.KickPromoted));
+        yield return ("110CN B8 party C14 still applies after an unrelated party rename",()=>DelayedRemoval(RemovalRace.KickRenamed));
+        yield return ("110CN B8 party C13 cannot leave a later admission in the same party",()=>DelayedRemoval(RemovalRace.LeaveReadmitted));
+        yield return ("110CN B8 party C13 cannot leave a newly formed party",()=>DelayedRemoval(RemovalRace.LeaveNewParty));
+        yield return ("110CN B8 party C13 still applies after an unrelated party rename",()=>DelayedRemoval(RemovalRace.LeaveRenamed));
+        yield return ("110CN B8 party old C11 acceptance cannot consume a replacement invitation",()=>DelayedAnswer(true));
+        yield return ("110CN B8 party old C11 refusal cannot consume a replacement invitation",()=>DelayedAnswer(false));
         yield return ("110CN B5 party refused N7 releases the same sender's retry and queues it only once", () => RefusedInvitation(false));
         yield return ("110CN B5 party refused N7 leaves the receiver available to another sender", () => RefusedInvitation(true));
         yield return ("110CN B5 party failed application preserves the accepting leader and original roster", () => FailedPeerList(1));
@@ -876,6 +885,89 @@ public static class Client110HostPartyTests
         Check.Equal((ushort)13,fallbackAck.Opcode);
         Check.Equal((ushort)33,fallbackAck.Sequence);
         Check.Bytes([0,0,0],fallbackAck.Body);
+    }
+
+    private enum RemovalRace { KickReplacement, KickReadmitted, KickPromoted, KickRenamed, LeaveReadmitted, LeaveNewParty, LeaveRenamed }
+
+    private static async Task DelayedRemoval(RemovalRace race)
+    {
+        await using var f=await PartyHostFixture.CreateAsync(true,3);
+        for(int i=0;i<3;i++)
+            await f.SendAsync(i,2,BuildUdpRegister(port:(ushort)(7601+i)),(ushort)(100+i));
+        var leader=f.Players[0].Identity;
+        var other=f.Players[1].Identity;
+        var replacement=f.Players[2].Identity;
+        Check.True((await f.World.InviteAsync(leader,other,1)).Accepted);
+        var before=(await f.World.AnswerAsync(other,leader.Character,true)).Roster!;
+        bool kick=race is RemovalRace.KickReplacement or RemovalRace.KickReadmitted or RemovalRace.KickPromoted or RemovalRace.KickRenamed;
+        int player=kick&&race!=RemovalRace.KickPromoted?0:1;
+        ushort opcode=kick?(ushort)14:(ushort)13;
+        byte slot=player==0?(byte)1:(byte)0;
+        f.ClearFrames();
+        Task<RouteResult> pending;
+        LocalPartyRoster newer;
+        // Hold only the requester's durable authorization while another party operation commits.
+        await using(var held=await f.Players[player].Session.ReserveAsync())
+        {
+            pending=f.SendAsync(player,opcode,kick?[slot]:[0,0,0,0],1).AsTask();
+            Check.True(!pending.IsCompleted);
+            if(race==RemovalRace.KickPromoted)
+                newer=(await f.World.TransferLeaderAsync(leader,before,before.Members.Single(m=>m.Identity==other))).Roster!;
+            else if(race is RemovalRace.KickRenamed or RemovalRace.LeaveRenamed)
+                newer=(await f.World.SetAsync(leader,before.Settings with {TitleBytes=[65]})).Roster!;
+            else
+            {
+                Check.True((await f.World.LeaveAsync(other)).Accepted);
+                if(race==RemovalRace.LeaveNewParty)
+                {
+                    Check.True((await f.World.InviteAsync(replacement,other,2)).Accepted);
+                    newer=(await f.World.AnswerAsync(other,replacement.Character,true)).Roster!;
+                }
+                else
+                    newer=(await f.World.RejoinAsync(race==RemovalRace.KickReplacement?replacement:other,before.Id,before.Generation,1)).Roster!;
+            }
+        }
+        var result=await pending;
+        if(race is RemovalRace.KickRenamed or RemovalRace.LeaveRenamed)
+        {
+            Check.Equal(kick?"LocalPartyKicked":"LocalPartyLeft",result.Outcome);
+            Check.True(f.World.For(other) is null);
+            Check.Bytes([65],f.World.For(leader)!.Settings.TitleBytes.ToArray());
+            return;
+        }
+        Check.Equal("LocalPartyRejected",result.Outcome);
+        Check.Equal((byte)0,f.Sent[player].Single(p=>p.Class==1&&p.Opcode==opcode).Body[0]);
+        Check.True(newer.Members.All(m=>ReferenceEquals(f.World.For(m.Identity),newer)));
+        Check.True(!f.Sent.SelectMany(p=>p).Any(p=>p.Class==0&&p.Opcode==9));
+        // Fresh requests for the current slot or membership still work.
+        Check.Equal(kick?"LocalPartyKicked":"LocalPartyLeft",(await f.SendAsync(player,opcode,kick?[slot]:[0,0,0,0],2)).Outcome);
+    }
+
+    private static async Task DelayedAnswer(bool accept)
+    {
+        await using var f=await PartyHostFixture.CreateAsync(true);
+        for(int i=0;i<2;i++)
+            await f.SendAsync(i,2,BuildUdpRegister(port:(ushort)(7701+i)),(ushort)(100+i));
+        f.ClearFrames();
+        var inviter=f.Players[0].Identity;
+        var receiver=f.Players[1].Identity;
+        var first=(await f.World.InviteAsync(inviter,receiver,42)).Invitation!;
+        var yes=new PacketWriter(7).U16(inviter.Character).U8(0).U32(0).Bytes();
+        var no=new PacketWriter(9).U16(inviter.Character).U8(0).U32(0).U16(0x85).Bytes();
+        Task<RouteResult> pending;
+        LocalPartyInvitation replacement;
+        await using(var held=await f.Players[1].Session.ReserveAsync())
+        {
+            pending=f.SendAsync(1,11,accept?yes:no,1).AsTask();
+            Check.True(!pending.IsCompleted);
+            Check.True((await f.World.WithdrawUndeliveredAsync(first)).Accepted);
+            replacement=(await f.World.InviteAsync(inviter,receiver,42)).Invitation!;
+        }
+        Check.Equal("LocalPartyRejected",(await pending).Outcome);
+        Check.True(f.World.Pending(replacement)&&f.World.For(receiver) is null);
+        Check.True(!f.Sent[0].Any(p=>p.Class==0&&p.Opcode is 8 or 9));
+        Check.Equal("LocalPartyJoined",(await f.SendAsync(1,11,yes,2)).Outcome);
+        Check.Equal(2,f.World.For(receiver)!.Members.Length);
     }
 
     private static async Task RefusedInvitation(bool anotherSender)

@@ -252,7 +252,11 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         uint leave=packet.Opcode==13?LocalPartyPackets.ReadLeave(packet.Body):0;
         byte slot=packet.Opcode==14?LocalPartyPeerPackets.ReadKick(packet.Body):(byte)0;
         bool transfer=packet.Opcode==LocalPartyPeerPackets.TransferLeaderOpcode;
-        var roster=transfer&&CaptureScope(context.Session,context.ChannelId) is {} sender?world.For(sender):null;
+        // C11 identifies the sender, C13 has no party ID and C14 only identifies a slot.
+        // Capture before awaiting either player owner. The party owner checks this again atomically.
+        bool removal=context.Client110Bridge&&packet.Opcode is 13 or 14;
+        var roster=(transfer||removal)&&CaptureScope(context.Session,context.ChannelId) is {} sender?world.For(sender):null;
+        var observedInvite=context.Client110Bridge&&answer is not null?world.InvitationFor(context.Session):null;
         byte targetSlot=transfer?LocalPartyPeerPackets.ReadLeaderSlot(packet.Body):(byte)0;
         var member=roster?.Members.FirstOrDefault(m=>m.Slot==targetSlot);
         byte kind=invite?.Kind??answer?.Kind??0;
@@ -285,8 +289,10 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             else if(answer.Accepted&&(other is null||!ReadyPeers(context,identity,other)))
                 change=new(false,"Rejected","The inviter or party endpoints are not ready");
             else if(answer.Accepted&&other is not null&&identity is {RaidChannel:0 or 69,SemiRaidType:0,EvildomChallenge:false})
-                change=await AcceptPartyAsync(context,identity,other,token);
-            else change=await world.AnswerAsync(identity,answer.Target,answer.Accepted,token);
+                change=await AcceptPartyAsync(context,identity,other,observedInvite,token);
+            else change=context.Client110Bridge
+                ?await world.AnswerPendingAsync(identity,answer.Target,answer.Accepted,observedInvite,token)
+                :await world.AnswerAsync(identity,answer.Target,answer.Accepted,token);
         }
         else if(settings is not null)
             change=await world.SetAsync(identity,new(settings.KindRaw,settings.TitleStyle,settings.TitleBytes.ToImmutableArray(),
@@ -301,9 +307,13 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
                 ?await world.TransferLeaderAsync(identity,roster!,member,token)
                 :new(false,"Rejected","Leadership transfer requires another current member in the selected slot");
         }
-        else if(packet.Opcode==14)change=await world.KickAsync(identity,slot,token);
+        else if(packet.Opcode==14)change=!removal?await world.KickAsync(identity,slot,token)
+            :roster is null?new(false,"Rejected","The original party membership changed")
+            :await world.KickCurrentAsync(identity,slot,roster,token);
         else if(leave!=0)change=new(false,"Rejected","Unsupported party leave form");
         else if(world.For(identity) is null)change=new(true,"LeaveReplay",Replayed:true);
+        else if(removal)change=roster is null?new(false,"Rejected","The original party membership changed")
+            :await world.LeaveCurrentAsync(identity,roster,token);
         else change=await world.LeaveAsync(identity,token);
 
         try
@@ -505,6 +515,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         "The pending invitation's identity or deadline expired"=>"该组队邀请已过期或状态已变化。",
         "Party membership changed after the invitation"=>"队伍成员已发生变化，请重新发起组队邀请。",
         "No precisely matching pending invitation"=>"未找到对应的待处理组队邀请。",
+        "The original party membership changed"=>"队伍成员已变化，请确认当前队伍后重试。",
         "Party invitation cannot cross gameplay scopes" or "Create the qualified raid mode before recruiting members"
             =>"双方当前所处玩法频道模式不一致，无法组队。",
         "Only the current leader may change party settings"=>"只有队长可以修改队伍设置。",
@@ -613,7 +624,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         return matches.Length==1?matches[0]:null;
     }
     private async Task<LocalPartyChange> AcceptPartyAsync(RouteContext source,LocalPartyIdentity receiver,
-        LocalPartyIdentity inviter,CancellationToken token)
+        LocalPartyIdentity inviter,LocalPartyInvitation? observed,CancellationToken token)
     {
         if(receiver.Session==inviter.Session)return new(false,"Rejected","Cannot join your own party");
         bool receiverFirst=receiver.Session.Id.CompareTo(inviter.Session.Id)<0;
@@ -627,7 +638,9 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             {
                 if(!receiver.IsCurrent()||!inviter.IsCurrent()||!ReadyPeers(source,receiver,inviter))
                     return new(false,"Rejected","The party members are no longer ready");
-                return await world.AnswerAsync(receiver,inviter.Character,true,token);
+                return source.Client110Bridge
+                    ?await world.AnswerPendingAsync(receiver,inviter.Character,true,observed,token)
+                    :await world.AnswerAsync(receiver,inviter.Character,true,token);
             }
             finally{second.Release();}
         }
