@@ -12,6 +12,7 @@ internal static partial class TownRouteCatalogTests
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
         foreach(var test in TownEpisodeTests.Cases())yield return test;
+        yield return ("Town Miang NPC transfer checks Huaiyin role placements source quest and observed destination",MiangTransfer);
         yield return ("Town catalog synthetic high towns and areas preserve directed edges and legal signed exit rectangles", DirectedCatalog);
         yield return ("Town catalog area permissions preserve zero levels completed AND OR and forbidden quests", AreaQualifications);
         yield return ("Town catalog ordinary route AND OR close and unsupported conditions never grant unqualified roads", RouteQualifications);
@@ -403,7 +404,8 @@ internal static partial class TownRouteCatalogTests
     internal static Task ValidateActualResources(LocalTownRoutes routes)
     {
         Check.Equal(92, routes.TownCount); Check.Equal(462, routes.DeclaredAreaCount); Check.Equal(457, routes.Prepare());
-        Check.Equal(606, routes.ResourceProbes.Length);
+        Check.Equal(608, routes.ResourceProbes.Length);
+        CheckMiangTransfer(routes);
         Check.Equal(507, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".map", StringComparison.OrdinalIgnoreCase)));
         Check.Equal(92, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".twn", StringComparison.OrdinalIgnoreCase)));
         Check.True(routes.DeclaredRouteCount > 800, "Whole catalog retains ordinary, animated and phase declarations");

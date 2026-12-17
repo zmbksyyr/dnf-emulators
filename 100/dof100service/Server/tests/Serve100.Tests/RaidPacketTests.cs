@@ -14,9 +14,43 @@ internal static class RaidPacketTests
         yield return("Raid creation and control requests preserve the 100CN tail and reject truncated fields",Requests);
         yield return("Raid leader roster and inspection share the complete 100CN member shape",Roster);
         yield return("Raid query counters, rejection, departure and state reset have independent byte vectors",Responses);
+        yield return("Ozma guide starts once and coalesces late clock ticks through expiration",Countdown);
+        yield return("Ozma guide notices track stage time, board, entry and sanity",Ozma);
         yield return("Native raid entrance flags respect level and active quests without changing completion records",EntranceFlags);
     }
 
+    private sealed class GuideClock:TimeProvider
+    {
+        public long Seconds {get;set;}
+        public override long TimestampFrequency=>1;
+        public override long GetTimestamp()=>Seconds;
+        public override DateTimeOffset GetUtcNow()=>DateTimeOffset.FromUnixTimeSeconds(1700000000+Seconds);
+    }
+    private static Task Countdown()
+    {
+        var time=new GuideClock();
+        var starting=LocalRaidTimer.Begin(time);
+        time.Seconds=2;
+        Check.True(starting.Advance(time) is null);
+        time.Seconds=3;
+        var running=starting.Advance(time)!;
+        Check.True(running is {Running:true,Reported:0,StartedAt:1700000003});
+        time.Seconds=7;
+        Check.True(running.Advance(time) is null);
+        time.Seconds=8;
+        var first=running.Advance(time)!;
+        Check.Equal(5,first.Reported);
+        time.Seconds=305;
+        var delayed=first.Advance(time)!;
+        Check.Equal(300,delayed.Reported);
+        Check.Equal(running.StartedAt,delayed.StartedAt);
+        Check.True(!delayed.Due(time));
+        time.Seconds=4000;
+        var final=delayed.Advance(time)!;
+        Check.Equal(3600,final.Reported);
+        Check.True(!final.Due(time));
+        return Task.CompletedTask;
+    }
     private static Task EntranceFlags()
     {
         var character=new LocalCharacter(735,0,"RAID",0,100,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"");
@@ -47,18 +81,34 @@ internal static class RaidPacketTests
         var squad=Convert.FromHexString("0705000000B9A5BCE1580100030700");
         var request=new LocalRaidCreateRequest(7,"攻坚X",1,0,3,7);
         Check.Equal(request,LocalRaidPackets.ReadCreate(squad));
+        Check.Equal(request,LocalRaidPackets.ReadCreate(squad.AsSpan(0,squad.Length-1)));
         Check.Equal(new LocalRaidCreateRequest(6,"ABC123",0,0,0,7),
             LocalRaidPackets.ReadCreate(Convert.FromHexString("06060000004142433132330000000700")));
-        Check.Equal(new LocalRaidCreateRequest(7,"X",1,4,3,0x1234),
-            LocalRaidPackets.ReadCreate(Convert.FromHexString("0701000000580104033412")));
+        Check.Equal(new LocalRaidCreateRequest(7,"X",1,4,3,0x34),
+            LocalRaidPackets.ReadCreate(Convert.FromHexString("07010000005801040334")));
+        var aligned=Convert.FromHexString("0707000000434F4D5041435401000007");
+        Check.Equal(new LocalRaidCreateRequest(7,"COMPACT",1,0,0,7),LocalRaidPackets.ReadCreate(aligned));
 
         bool previous=NativeGameCodec.Enabled;
         NativeGameCodec.Enabled=true;
         try
         {
-            for(int i=0;i<squad.Length;i++)
+            _=LocalRaidModule.Routes().ToArray();
+            var probe=BodyProbes.For(656)!;
+            WirePacket? Select(byte[] padded)
+            {
+                var raw=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,656,1,padded);
+                return NativeGameCodec.LengthCandidates(raw)
+                    .Select(bytes=>PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ClientToServer))
+                    .FirstOrDefault(probe.Accepts);
+            }
+            Check.Bytes(aligned,Select(aligned)!.Body);
+            Check.Bytes(squad[..^1],Select([..squad,0])!.Body);
+            Check.True(Select([..squad,1]) is null);
+            Check.True(Select([..squad[..^1],1,0]) is null);
+            for(int i=0;i<squad.Length-1;i++)
                 Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadCreate(squad.AsSpan(0,i)));
-            foreach(string bad in new[]{"07FFFFFFFF580100030700","0701000000000100030700",
+            foreach(string bad in new[]{"07FFFFFFFF580100030700","0701000000000100030700","0701000000580104033412",
                 "0701000000810100030700","07010000000A0100030700","0701000000200100030700"})
                 Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadCreate(Convert.FromHexString(bad)));
             Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadCreate([..squad,0]));
@@ -93,6 +143,8 @@ internal static class RaidPacketTests
             "00000000000000000000000000000000FFFF00000000000000000000000000000000000000000000000000000000000000000000";
         const string header="34125D080000000034125D0805000000B9A5BCE1580700FF00000000010003000000070000000000";
         Check.Bytes(Convert.FromHexString(header+member+"01"+member),LocalRaidPackets.Roster(key,request,leader));
+        const string started="34125D080000000034125D0805000000B9A5BCE15807020000000000010003000000070000000000";
+        Check.Bytes(Convert.FromHexString(started+member+"01"+member),LocalRaidPackets.Roster(key,request,leader,started:true));
         Check.Bytes(Convert.FromHexString("010134125D0801"+member+"00"),LocalRaidPackets.Inspection(key,leader));
         Check.Bytes(Convert.FromHexString("0134125D08"),LocalRaidPackets.Created(key));
         Check.Throws<ProtocolException>(()=>LocalRaidPackets.Roster(key,request with{Title=new string('团',128)},leader));
@@ -107,6 +159,8 @@ internal static class RaidPacketTests
         var notices=LocalRaidPackets.QueryNotifications(735).ToArray();
         Check.True(notices.Select(n=>n.Opcode).SequenceEqual(new ushort[]{585,1434,1448,1449,1615}));
         Check.Bytes(Convert.FromHexString("01000000DF02000000"),notices[0].Body);
+        Check.Bytes(Convert.FromHexString("01000000DF02010100"),LocalRaidPackets.QueryNotifications(735,true,1).First().Body);
+        Check.Bytes(Convert.FromHexString("01000000DF0201FF7F"),LocalRaidPackets.QueryNotifications(735,true,uint.MaxValue).First().Body);
         Check.Bytes([0,0,0,0],LocalRaidPackets.QueryNotifications(null).First().Body);
         Check.Throws<ProtocolException>(()=>LocalRaidPackets.QueryNotifications(ushort.MaxValue).First());
         var counters=new byte[64];
@@ -117,10 +171,90 @@ internal static class RaidPacketTests
         Check.Bytes([0,0],notices[4].Body);
         Check.Bytes([1],LocalRaidPackets.QueryAccepted());
         Check.Bytes([0,2,0],LocalRaidPackets.StartRejected());
+        Check.Bytes(Convert.FromHexString("01000000000000000000000000000000"),LocalRaidPackets.StartAccepted());
+        Check.Bytes([],LocalRaidPackets.StartNotice());
+        Check.Bytes(Convert.FromHexString("01FF0000000000000000000000000000"),LocalRaidPackets.StartingState());
+        Check.Bytes(Convert.FromHexString("02000000000000000000000000000000"),LocalRaidPackets.RunningState());
         Check.Bytes([0,0x34,0x12],LocalRaidPackets.Rejected(0x1234));
         Check.Bytes([1,0],LocalRaidPackets.Left());
         Check.Bytes([0x34,0x12,0x5D,8,1,0,0,0],LocalRaidPackets.Removed(0x085D1234));
         Check.Bytes([0,0xFF],LocalRaidPackets.ClearedState());
         return Task.CompletedTask;
+    }
+
+    private static Task Ozma()
+    {
+        const uint start=0x60000000,entrance=400001551;
+        var leader=new LocalRaidMember(735,"队长",9,0x25,100);
+        var clock=new LocalRaidClock(start,0);
+        var opening=LocalRaidPackets.OzmaNotices(clock,leader,opening:true).ToArray();
+        Check.True(opening.Select(n=>n.Opcode).SequenceEqual(new ushort[]{583,570,572,584,574,2066,1615,1330}));
+        Check.Bytes(Convert.FromHexString("01128AD7172C0100602C010000"),opening[0].Body);
+        Check.Equal(801,opening[1].Body.Length);
+        var symbols=new PacketReader(opening[1].Body);
+        Check.Equal((byte)100,symbols.U8());
+        int[] ids=[
+            51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,
+            102,103,104,105,106,107,121,122,123,124,125,126,129,140,
+            201,202,203,204,205,206,207,208,209,210,211,212,213,214,215,216,217,218,219,220,221,222,223,
+            227,228,229,230,231,232,233,234,235,236,237,238,239,240,241,242,
+            245,246,247,248,249,250,251,252,253,254,255,256,257,258,259,260,261,262,263,264,
+            300,301,302,303,304,305];
+        foreach(int id in ids)
+        {
+            Check.Equal(id,symbols.I32());
+            Check.Equal(id is 107 or 129?1:0,symbols.I32());
+        }
+        symbols.End();
+        CheckBoard(opening[2].Body,0,false);
+        Check.Bytes(Convert.FromHexString("00100E0000"),opening[3].Body);
+        Check.Bytes(LocalRaidPackets.RunningState(),opening[4].Body);
+        Check.Bytes(Convert.FromHexString("01000000DF020000640000006400000000"),opening[5].Body);
+        Check.Bytes(Convert.FromHexString("01000B000000010004000000B6D3B3A400000000"),opening[6].Body);
+        Check.Bytes(Convert.FromHexString("01010000000000000000000000000000"),opening[7].Body);
+
+        var tick=LocalRaidPackets.OzmaNotices(clock with{ElapsedSeconds=5},leader).ToArray();
+        Check.True(tick.Select(n=>n.Opcode).SequenceEqual(new ushort[]{583,572,584,2066}));
+        Check.Bytes(Convert.FromHexString("01128AD7172C01006027010000"),tick[0].Body);
+        CheckBoard(tick[1].Body,0,false);
+        Check.Bytes(Convert.FromHexString("000B0E0000"),tick[2].Body);
+        Check.Bytes(opening[5].Body,tick[3].Body);
+
+        var inDungeon=clock with{CurrentDungeon=entrance,ElapsedSeconds=299};
+        var entry=LocalRaidPackets.OzmaNotices(inDungeon,leader,includeParticipants:true,includeStatus:true).ToArray();
+        Check.True(entry.Select(n=>n.Opcode).SequenceEqual(new ushort[]{571,583,572,584,2066,1330}));
+        Check.Bytes(Convert.FromHexString("010F8AD7170101DF02"),entry[0].Body);
+        Check.Bytes(Convert.FromHexString("01128AD7172C01006001000000"),entry[1].Body);
+        CheckBoard(entry[2].Body,entrance,false);
+        var unlock=LocalRaidPackets.OzmaNotices(inDungeon with{ElapsedSeconds=300},leader,includeStatus:true).ToArray();
+        Check.True(unlock.Select(n=>n.Opcode).SequenceEqual(new ushort[]{583,572,584,2066,1330}));
+        Check.Bytes(Convert.FromHexString("02128AD717580200602C010000"),unlock[0].Body);
+        CheckBoard(unlock[1].Body,entrance,true);
+        Check.Bytes(Convert.FromHexString("00E40C0000"),unlock[2].Body);
+        var last=LocalRaidPackets.OzmaNotices(inDungeon with{ElapsedSeconds=3600},leader).ToArray();
+        Check.Bytes(Convert.FromHexString("02128AD717100E006000000000"),last[0].Body);
+        Check.Bytes(new byte[5],last[2].Body);
+
+        foreach(var bad in new LocalRaidClock[]{new(0,0),new(uint.MaxValue,0),new(start,-1),new(start,3601),new(start,0,1)})
+            Check.Throws<ProtocolException>(()=>LocalRaidPackets.OzmaNotices(bad,leader).ToArray());
+        Check.Throws<ProtocolException>(()=>LocalRaidPackets.OzmaNotices(inDungeon,leader,opening:true).ToArray());
+        Check.Throws<ProtocolException>(()=>LocalRaidPackets.OzmaNotices(clock,leader,includeParticipants:true).ToArray());
+        Check.Throws<ProtocolException>(()=>LocalRaidPackets.OzmaNotices(clock,leader with{Actor=0}).ToArray());
+        return Task.CompletedTask;
+
+        static void CheckBoard(byte[] body,uint current,bool unlocked)
+        {
+            Check.Equal(86,body.Length);
+            Check.Equal((byte)0,body[0]);
+            Check.Equal((byte)16,body[1]);
+            uint[] rooms=[100000593,100000594,100000595,100000596,100000598,100000599,100000600,100000601,
+                100000603,100000604,100000605,100000606,400001551,400001552,400001553,400001554];
+            for(int i=0;i<rooms.Length;i++)
+            {
+                Check.Equal(rooms[i],BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(2+i*5)));
+                Check.Equal((byte)(i<3||i==12||i==15&&unlocked?0:2),body[6+i*5]);
+            }
+            Check.Equal(current,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(82)));
+        }
     }
 }

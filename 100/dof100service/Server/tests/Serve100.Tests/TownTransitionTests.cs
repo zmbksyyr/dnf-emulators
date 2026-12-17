@@ -33,6 +33,7 @@ internal static partial class TownTransitionTests
         foreach(var test in CatalogCases()) yield return test;
         foreach(var test in RangeCases()) yield return test;
         yield return("Town episode real TCP NPC entry refusal replay reconnect and completed-quest return",EpisodeNpcRoundTrip);
+        yield return("Town Miang C36 exact NPC transfer refuses forged arrivals replays once and reconnects in Seria room",MiangNpcTransfer);
         yield return("Town transition synthetic1418 complete frames CRC and mailbox distinction",IndependentFrames);
         yield return("Town transition real TCP room exit motion and area return commit actual coordinates",RoundTrip);
         yield return("Town transition synthetic native35 grid8 and grid9 save XY speed without replacing scene direction",NativePositionAxis);
@@ -699,7 +700,7 @@ internal static partial class TownTransitionTests
         AssertTown(await LocalEntryTests.ReadExpected(socket,0,24,sequence),id,town,area,x,y,direction,state);
         if(!confirm)return;
         await LocalEntryTests.Send(socket,120,[],++sequence);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,sequence)).Body);
-        LocalEntryTests.AssertEmptyActorBody((await LocalEntryTests.ReadExpected(socket,0,2,sequence)).Body,3,id,hp:100,mp:80);
+        LocalEntryTests.AssertEmptyActorBody((await LocalEntryTests.ReadExpected(socket,0,2,sequence)).Body,1,id,hp:100,mp:80);
     }
     private static async Task ReadAreaAndTown(Socket socket,ushort sequence,ushort id,ushort town,ushort area,ushort x,ushort y,byte direction)
     {

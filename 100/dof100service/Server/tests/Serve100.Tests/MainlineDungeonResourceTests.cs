@@ -44,7 +44,7 @@ internal static partial class MainlineDungeonResourceTests
     {
         yield return ("PVF preparation cache restores mainline dungeon rooms and quest gates without reusing owners",PreparationCache);
         yield return ("Wisdom introduction episode requires its accepted quest and keeps unrelated high level mazes closed",WisdomIntroduction);
-        yield return ("Wisdom episode whitelist accepts only 12173 through 12177 and retains owner and objective refusals",WisdomEpisodeWhitelist);
+        yield return ("Wisdom and ordinary episode objectives retain owner and objective refusals",EpisodeObjectives);
         yield return ("Los Chest farming admission preserves Mine Pain Dark aliases quests difficulty fatigue and maze qualification",LosChestFarmingAdmission);
         yield return ("Ghent farming admission binds both difficulties completed quest entry-only fatigue and every maze",GhentAdmission);
         yield return ("Memory Land farming admission preserves gate184 completed quest98 level and native difficulty1 and2",MemoryLandAdmission);
@@ -58,6 +58,7 @@ internal static partial class MainlineDungeonResourceTests
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
+        yield return ("Actual Weiyang 8720 selector entry cinematic proof rollback replay and settlement",LocalDungeonSettlementTests.WeiyangStory);
         yield return ("Actual Wisdom introduction episode prepares native route experience rewards and target room progress",WisdomIntroductionResources);
         yield return ("Actual Wisdom series validates all five quests story layer settlement and repeatable dungeon unlock",WisdomSeriesResources);
         yield return("Actual farming special rewards Ghent Memory Land daily pools epic branches premium materials and frozen replay",GhentSpecialSource);

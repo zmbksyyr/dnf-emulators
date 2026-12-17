@@ -60,7 +60,8 @@ internal sealed class LocalMainlineDungeonCatalog
     }
     internal bool Contains(int gate,uint id)=>_gates.TryGetValue(gate,out var rows)&&rows.Any(row=>row.Dungeon==id);
     private bool Qualified(ushort id,LocalCharacter character)=>_quests.Get(id) is {} quest
-        &&_questHashes.GetValueOrDefault(id)==quest.Hash&&LocalQuestsRules.IsCurrentDungeonCandidate(character,quest,_quests);
+        &&_questHashes.GetValueOrDefault(id)==quest.Hash&&LocalQuestsRules.IsCurrentDungeonCandidate(character,quest,_quests)
+        &&(id!=LocalWeiyangStory.Quest||character.Gameplay.Quests.Active[id].Remaining is [1]);
     private bool GateAllowed(int gate,uint id,LocalCharacter character)=>character.Gameplay.Initialized
         &&_gates.TryGetValue(gate,out var rows)&&rows.Any(row=>row.Dungeon==id&&(row.InProgress
             ?Qualified((ushort)row.Quest,character):row.Quest==-1||character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)row.Quest)!=0));
@@ -123,7 +124,7 @@ internal sealed class LocalMainlineDungeonCatalog
         // Explicit quest subsets and legacy exclusions change the prepared gates
         // and maze graph even when the archive itself is the same.
         string key=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            new {Quests=questRows,Legacy=legacy.Order().ToArray()},SnapshotJson)));
+            new {Quests=questRows,Legacy=legacy.Order().ToArray(),WeiyangStory=1},SnapshotJson)));
         return resources.Cached("mainline-dungeon-catalog",key,()=>new CachedMainline(PrepareCore(resources,quests,legacy,questRows)))
             .Value.Bind(quests);
     }
@@ -163,6 +164,16 @@ internal sealed class LocalMainlineDungeonCatalog
         }
         var worldTexts=worlds.Entries.ToDictionary(row=>checked((int)row.Key),row=>resources.ReadText(row.Value,Budget));
         IncludeWisdomIntroduction(quests,mainline,mainlineQuests);
+        // 8720 is a side quest. Its sole world-map selector owns the link;
+        // the fixed story maze itself has no [quest connection] block.
+        if(quests.Get(LocalWeiyangStory.Quest) is {UnsupportedReason:null,Grade:"side",Kind:LocalQuestKind.ClearMap,
+                Subtype:-1,MinimumLevel:100,Hash:LocalWeiyangStory.QuestHash} story
+            &&story.Data.SequenceEqual([400000708])&&story.DestinationDungeons.SequenceEqual([400000186])
+            &&story.Required.Length==1&&story.Required[0].SequenceEqual(new ushort[]{8719}))
+        {
+            mainline.Add(LocalWeiyangStory.Dungeon);
+            mainlineQuests.Add(story.Id);
+        }
         IncludeMissionCollectionSources(worldTexts,quests,mainline,mainlineQuests);
         mainline.ExceptWith(legacy);
         if(mainline.Count==0)return new(ImmutableDictionary<int,ImmutableArray<LocalDungeonCatalog.SelectorRow>>.Empty,[],[],[]);
@@ -176,7 +187,8 @@ internal sealed class LocalMainlineDungeonCatalog
             id=>dungeons.Entries.TryGetValue(id,out string? path)?resources.ReadText(path,Budget):throw new InvalidDataException("Mainline dungeon index entry is missing"),
             id=>maps.Entries.TryGetValue(id,out string? path)?resources.ReadDungeonMapText(path,Budget):throw new InvalidDataException("Mainline map index entry is missing: "+id),
             id=>monsters.Entries.ContainsKey(id),id=>aics.Entries.ContainsKey(id),
-            new LocalMonsterObjectTypes(resources,monsters.Entries).Lookup,optionalLoop);
+            new LocalMonsterObjectTypes(resources,monsters.Entries).Lookup,optionalLoop,
+            definition=>new LocalDungeonCinematicBindings(resources).BindWeiyang(definition));
     }
     internal static void IncludeWisdomIntroduction(ILocalQuestCatalog quests,ISet<uint> destinations,ISet<ushort> connections)
     {
@@ -232,7 +244,7 @@ internal sealed class LocalMainlineDungeonCatalog
 
     private static PreparedMainline ParseCore(IReadOnlyDictionary<int,string> worlds,IEnumerable<uint> ids,
         IReadOnlySet<ushort> mainlineQuests,ILocalQuestCatalog quests,Func<uint,string> readDungeon,Func<uint,string> readMap,Func<uint,bool> knownMonster,Func<uint,bool>? knownAic,
-        Func<uint,string?>? objectTypes,IReadOnlySet<uint>? optionalLoop)
+        Func<uint,string?>? objectTypes,IReadOnlySet<uint>? optionalLoop,Func<LocalDungeonDefinition,LocalDungeonDefinition>? bindWeiyang=null)
     {
         var wanted=ids.ToHashSet();var gates=ImmutableDictionary.CreateBuilder<int,ImmutableArray<LocalDungeonCatalog.SelectorRow>>();
         var issues=ImmutableArray.CreateBuilder<LocalDungeonResourceIssue>();
@@ -242,7 +254,8 @@ internal sealed class LocalMainlineDungeonCatalog
             if(Regex.IsMatch(text.Split("[extra map]",StringSplitOptions.None)[0],@"(?ms)^\[dungeon\]\s*^\[/dungeon\]"))continue;
             try
             {
-                var rows=LocalDungeonCatalog.ParseSkySelector(text).Where(row=>wanted.Contains(row.Dungeon)).ToImmutableArray();
+                var rows=LocalDungeonCatalog.ParseSkySelector(text).Where(row=>wanted.Contains(row.Dungeon)
+                    &&(row.Dungeon!=LocalWeiyangStory.Dungeon||gate==246&&row.InProgress&&row.Quest==LocalWeiyangStory.Quest)).ToImmutableArray();
                 if(!rows.IsEmpty)gates.Add(gate,rows);
             }
             catch(InvalidDataException e){issues.Add(new(0,-1,"worldmap"+gate+": "+e.Message));}
@@ -267,6 +280,13 @@ internal sealed class LocalMainlineDungeonCatalog
                         throw new InvalidDataException("Quest"+q+": "+(quests.Get(q)?.UnsupportedReason??"quest is unprepared"));
                     var definition=LocalDungeonCatalog.ParseDefinition(id,text,readMap,knownMonster,maze,mainline:true,knownAic:knownAic,objectTypes:objectTypes)
                         ??throw new InvalidDataException("Mainline maze is missing");
+                    if(id==LocalWeiyangStory.Dungeon)
+                    {
+                        if(bindWeiyang is null||!mainlineQuests.Contains(LocalWeiyangStory.Quest)
+                            ||quests.Get(LocalWeiyangStory.Quest)?.Hash!=LocalWeiyangStory.QuestHash||!knownMonster(407000676))
+                            throw new InvalidDataException("Weiyang story requires quest8720 and the indexed cinematic boss");
+                        definition=bindWeiyang(definition);
+                    }
                     RequireReachable(definition);
                     if(definition.Difficulty>4)throw new InvalidDataException("Mainline dungeon difficulty exceeds the native range");
                     if(definition.QuestConnections.IsEmpty&&definition.Difficulty==0)

@@ -34,6 +34,7 @@ internal static partial class LocalEntryTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Local entry TCP native regional channels bind the selected actor to the real listener",RegionalTownTcp);
+        yield return("Local entry TCP Ozma guide starts only its own first dungeon and preserves fatigue",OzmaGuideTcp);
         yield return("Local entry TCP raid lobby creation inspection and exit preserve saved town",RaidLobbyTcp);
         yield return("Party leave native request TCP replay preserves town facts and rejects active or retired owners",PartyLeaveTcp);
         yield return("Native channel clock rejects truncated identities and preserves unrelated actor fields",NativeClockVectors);
@@ -1220,7 +1221,7 @@ internal static partial class LocalEntryTests
         public IEnumerable<GameSession> GameSessions=>Sessions.Where(s=>s.Snapshot.Get<LocalAccountSnapshot>()!=null);
         private int _disposed;
         public static async Task<Fixture> Create(string? database=null,Func<ILocalEntryStore,ILocalEntryStore>? storeFactory=null,TraceGate? traceGate=null,bool duelChannels=false,ILocalTownRoutes? towns=null,
-            ILocalArcadeCatalog? arcadeCatalog=null,bool delegatedCombat=true,ILocalCharacterTemplates? templates=null,bool oculusChannels=false,bool nativeChannelInformation=false,bool raidChannels=false)
+            ILocalArcadeCatalog? arcadeCatalog=null,bool delegatedCombat=true,ILocalCharacterTemplates? templates=null,bool oculusChannels=false,bool nativeChannelInformation=false,bool raidChannels=false,ILocalDungeonCatalog? guide=null)
         {
             string folder=Path.Combine(Program.Work,"entry-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             database ??=Path.Combine(folder,"entry.db");var store=new SqliteStateStore(database);await store.InitializeLocalEntryAsync(default);
@@ -1235,13 +1236,17 @@ internal static partial class LocalEntryTests
             var raidCommerce=raidChannels?CommerceTests.FixtureCatalog():null;
             var entryRoutes=raidChannels?module.Routes().Concat(LocalRaidModule.Routes())
                 .Concat(LocalFateExchangeModule.Routes()).Concat(LocalCommerceModule.Routes().Where(r=>r.Key.Opcode==21)):module.Routes();
+            if(guide!=null)entryRoutes=LocalRevivalModule.Routes(LocalOculusModule.Routes(entryRoutes,new OculusPartyTests.Catalog()));
             server=new(options,
                 RouteRegistry.Foundation(arcadeCatalog is null?entryRoutes:LocalArcadeModule.Routes(entryRoutes),preserveEntryEvidence:false),sink,NullLogger.Instance,
-                ()=>{ICommandExecutor executor=new LocalEntryExecutor(executorStore,templates??new SyntheticTemplates(),towns);
+                ()=>{ICommandExecutor executor=new LocalEntryExecutor(executorStore,templates??new SyntheticTemplates(),towns,
+                        guide:guide==null?null:new LocalOzmaGuide(guide,new LocalGmPolicy(["local"])));
+                    if(guide!=null)executor=new LocalRevivalExecutor(store,
+                        new LocalDungeonExecutor(store,LocalTownResourceTests.ConnectionRoutes(),guide,executor,store,clientDelegatedCombat:true));
                     if(raidCommerce is not null)executor=new LocalFateExchangeExecutor(store,new RaidActivityShop(),
                         new LocalCommerceExecutor(store,raidCommerce,new CommerceIntegrationTests.Items(),executor));
                     if(arcadeCatalog is not null)executor=new LocalArcadeExecutor(executorStore,arcadeCatalog,executor,delegatedCombat);
-                    var session=new GameSession(1,new ChannelEntryExecutor(executor));result!.Sessions.Enqueue(session);return session;},module,nativePartyNotices:nativeChannelInformation,nativeChannelInformation:nativeChannelInformation);
+                    var session=new GameSession(1,new ChannelEntryExecutor(executor));result!.Sessions.Enqueue(session);return session;},guide is null?module:new LocalDeathLifecycle(module),nativePartyNotices:nativeChannelInformation,nativeChannelInformation:nativeChannelInformation);
             result=new(){Store=store,Server=server,Module=module,Sink=sink,Database=database,TracePath=trace};await server.StartAsync();return result;
         }
         public async ValueTask DisposeAsync(){if(Interlocked.Exchange(ref _disposed,1)!=0)return;await Server.DisposeAsync();Module.Dispose();await Sink.DisposeAsync();}

@@ -6,7 +6,7 @@ namespace Serve100.Tests;
 
 internal static partial class MainlineDungeonResourceTests
 {
-    private static Task WisdomEpisodeWhitelist()
+    private static Task EpisodeObjectives()
     {
         foreach(var (id,type,subtype,data,kind) in new (ushort,string,int,string,LocalQuestKind)[]{
             (12173,"meet npc",-1,"28",LocalQuestKind.MeetNpc),
@@ -17,8 +17,16 @@ internal static partial class MainlineDungeonResourceTests
         {
             string text=$"[grade]\n`[episode]`\n[job]\n`[all]`\n[level]\n96 10000\n[type]\n`[{type}]`\n[sub type]\n{subtype}\n[int data]\n{data}\n[/int data]\n";
             var quest=LocalQuestCatalog.Parse(id,text);Check.Equal(kind,quest.Kind);Check.Equal("episode",quest.Grade);
-            foreach(ushort outside in new ushort[]{6229,12172,12178,14000})
-                Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(outside,text));
+            // Episode is a grade shared by ordinary character stories, including Weiyang.
+            // Parsing an objective does not grant permission to enter a Wisdom or Weiyang maze.
+            foreach(ushort outside in new ushort[]{6229,8720,12172,12178,14000})
+            {
+                var ordinary=LocalQuestCatalog.Parse(outside,text);
+                Check.Equal(kind,ordinary.Kind);
+                Check.Equal(outside,ordinary.Id);
+                Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(outside,text+"[account quest]\n"));
+                Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(outside,text+"[event]\n1\n"));
+            }
             foreach(string flag in new[]{"[account quest]\n","[event]\n1\n","[exposed by npc]\n0\n"})
                 Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(id,text+flag));
             Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(id,text.Replace("[episode]","[daily]",StringComparison.Ordinal)));

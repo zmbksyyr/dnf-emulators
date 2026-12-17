@@ -16,6 +16,7 @@ public static class LocalDungeonCinematicDestroy
     public static void ValidateQuest(LocalQuestDefinition quest,ushort id,string hash,uint dungeon)
     {
         if(quest.Id!=id||quest.Hash!=hash||hash.Length!=64||!hash.All(Uri.IsHexDigit)
+            ||dungeon==LocalWeiyangStory.Dungeon&&(id!=LocalWeiyangStory.Quest||hash!=LocalWeiyangStory.QuestHash)
             ||!quest.DestinationDungeons.Contains(checked((int)dungeon))||id==3275&&!LocalNoireCinematic.Quest(quest))
             throw new InvalidDataException("Cinematic destruction has no matching frozen accepted quest");
     }
@@ -57,6 +58,11 @@ public static class LocalDungeonCinematicDestroy
     {
         var proof=input.ScriptTerminal??throw new InvalidDataException("Missing cinematic proof");
         var rule=proof.Cinematic??throw new InvalidDataException("Missing cinematic binding");
+        if(input.Dungeon==LocalWeiyangStory.Dungeon&&(input is not {MazeIndex:0,RoomX:6,RoomY:1,MapId:400000708,
+                Code:407000676,Level:95,Type:3,BlocksRoom:true,Dummy:false}
+            ||proof is not {QuestId:LocalWeiyangStory.Quest,QuestHash:LocalWeiyangStory.QuestHash}
+            ||rule is not {Index:0,Movie:400000065,TriggerIndex:null}||!result.RoomCleared||!result.DungeonCleared))
+            throw new InvalidDataException("Weiyang destruction differs from its quest and layer");
         if(input is {Dungeon:239,MazeIndex:2,MapId:70168})LocalNoireCinematic.ValidateSource(input);
         var body=Convert.FromBase64String(input.Body).ToImmutableArray();
         var report=new LocalDungeonDeathCommand(input.Actor,ushort.MaxValue,body);

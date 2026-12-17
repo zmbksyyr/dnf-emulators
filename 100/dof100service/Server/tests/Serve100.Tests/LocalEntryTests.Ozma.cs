@@ -1,0 +1,119 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using System.Text.Json;
+using Serve100.Game;
+using Serve100.Protocol;
+
+namespace Serve100.Tests;
+
+internal static partial class LocalEntryTests
+{
+    private sealed class GuideCatalog:ILocalDungeonCatalog
+    {
+        public LocalDungeonDefinition OzmaGuideEntrance {get;}
+        public GuideCatalog()
+        {
+            var start=new LocalDungeonRoom(0,0,400004342,[]);
+            var boss=new LocalDungeonRoom(1,0,400004343,[new(123,100,3)]);
+            OzmaGuideEntrance=new(LocalOzmaGuide.Entrance,100,0,1,0,start)
+            {
+                Rooms=[start,boss],ResourceHash=new string('B',64),EntryFatigueCost=0,RoomFatigueCost=0,
+                DisableDrops=true,DisableClearReward=true,DisableExperience=true,UsesOrdinaryRewards=false
+            };
+        }
+        public ImmutableArray<uint> Available(int gate,byte level)=>[];
+        public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>null;
+    }
+    private static Task OzmaGuideTcp()=>RunOzmaGuideTcp(new GuideCatalog(),false);
+
+    internal static async Task RunOzmaGuideTcp(ILocalDungeonCatalog catalog,bool completed)
+    {
+        await using var f=await Fixture.Create(raidChannels:true,guide:catalog);
+        using(var seed=await Open(f))
+        {
+            await List(seed);await Create(seed,"GUIDE",2);
+            await Send(seed,3,[1],3);await ReadExpected(seed,1,3,3);
+        }
+        await Check.Eventually(()=>f.Server.ActiveConnections==0);
+        var profile=LocalTownResourceTests.ConnectionCharacter(100,completed?[(ushort)12422]:[]).Gameplay with
+        {Initialized=true,Progression=LocalProgressionState.Empty with {Hp=100,Mp=80}};
+        using(var db=Database(f.Database))
+        using(var update=db.CreateCommand())
+        {
+            update.CommandText="UPDATE local_entry_characters SET level=100,gameplay_json=$profile WHERE name='GUIDE'";
+            update.Parameters.AddWithValue("$profile",JsonSerializer.Serialize(profile));Check.Equal(1,update.ExecuteNonQuery());
+        }
+        using var client=await Client(f.Server.GameChannelPort(78));
+        async Task Notices(ushort seq,params ushort[] ops)
+        {foreach(ushort op in ops)await ReadExpected(client,0,op,seq);}
+        await ReadExpected(client,1,1,0);
+        await Send(client,4,[0,0],2);await ReadExpected(client,1,4,2);await ReadExpected(client,0,1378,2);
+        await Send(client,120,[],3);await ReadExpected(client,1,120,3);
+        await Notices(3,376,2,2,124,9,120,22,23,53,24);
+        await Send(client,120,[],4);await ReadConfirmation(client,4);
+        var owner=f.GameSessions.Last();
+        byte[] target=BitConverter.GetBytes(LocalOzmaGuide.Entrance);
+        await Send(client,15,target,5);Check.Equal((byte)0,(await ReadExpected(client,1,15,5)).Body[0]);
+        await Send(client,656,[7,7,0,0,0,.."GUIDE12"u8.ToArray(),1,0,0,7],6);
+        await Notices(6,578);Check.Equal((byte)1,(await ReadExpected(client,1,656,6)).Body[0]);await Notices(6,23,24,1434);
+        var snapshot=owner.Snapshot;
+        var account=snapshot.Get<LocalAccountSnapshot>()!;
+        var channel=snapshot.Get<LocalChannelState>()!;
+        var raid=snapshot.Get<LocalRaidState>()!;
+        var allowed=new LocalOzmaGuide(catalog,new LocalGmPolicy(["local"]));
+        Check.True(allowed.Ready(account,channel,raid));
+        Check.True(!new LocalOzmaGuide(catalog,new LocalGmPolicy([])).Ready(account,channel,raid));
+        Check.True(!allowed.Ready(account with {Account="other"},channel,raid));
+        var pending=LocalQuestState.Empty with {Active=LocalQuestState.Empty.Active.Add(12422,new("active",[],ImmutableHashSet<string>.Empty))};
+        Check.True(!allowed.Ready(account with {Selected=account.Selected! with {Gameplay=profile with {Quests=pending}}},channel,raid));
+        Check.True(!allowed.Ready(account,channel,raid with {Options=raid.Options! with {Option2=3}}));
+        Check.True(!allowed.Ready(account,channel,raid with {Key=76u<<16|1}));
+        await Send(client,650,[0],7);
+        Check.Bytes([1,0,0,0,..BitConverter.GetBytes(account.Selected!.Id),1,1,0],(await ReadExpected(client,0,585,7)).Body);
+        await Notices(7,1434,1448,1449,1615);await ReadExpected(client,1,650,7);
+        await Send(client,658,[],8);Check.Equal((byte)1,(await ReadExpected(client,1,658,8)).Body[0]);
+        await Notices(8,581,574);
+        var timer=owner.Snapshot.Get<LocalRaidState>()!.Timer!;
+        await Send(client,12,[0,0,9,0,0,0,.."Party : 1"u8.ToArray(),4,255,255,255,255,5,0,0,0,0,0,0,7],9);
+        await Send(client,658,[],10);Check.Bytes([0,2,0],(await ReadExpected(client,1,658,10)).Body);
+        Check.Equal(timer,owner.Snapshot.Get<LocalRaidState>()!.Timer);
+        await Send(client,15,target,11);Check.Equal((byte)0,(await ReadExpected(client,1,15,11)).Body[0]);
+        await Notices(0,23,24,2,578,583,570,572,584,574,2066,1615,1330);
+        Check.True(owner.Snapshot.Get<LocalRaidState>()!.Timer!.Running);
+        await Send(client,15,BitConverter.GetBytes(400001554u),12);Check.Equal((byte)0,(await ReadExpected(client,1,15,12)).Body[0]);
+        await Send(client,15,target,13);Check.Equal((byte)1,(await ReadExpected(client,1,15,13)).Body[0]);
+        await Notices(13,5,27);
+        byte[] enter=new byte[21];target.CopyTo(enter,0);enter[9]=enter[10]=255;
+        await Send(client,16,enter,14);Check.Equal((byte)1,(await ReadExpected(client,1,16,14)).Body[0]);
+        await Notices(14,5,2,2,28,29,36,120,571,583,572,584,2066,1330);
+        await Send(client,37,new byte[16],15);await ReadExpected(client,1,37,15);
+        await Notices(15,37,30,120,36,3,1584,583,572,584,2066,1330);
+        await Send(client,45,[1,..new byte[99]],16);Check.Equal((byte)1,(await ReadExpected(client,1,45,16)).Body[0]);
+        await Notices(16,29,36,583,572,584,2066);
+        var after=owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!;
+        Check.Equal(400004343u,owner.Snapshot.Get<LocalDungeonState>()!.Room!.MapId);
+        Check.Equal(account.Selected.Gameplay.Progression.Fatigue,after.Gameplay.Progression.Fatigue);
+        Check.Equal(account.Selected.Town,after.Town);
+
+        Check.Equal(completed,after.Gameplay.Quests.Cleared.ContainsKey(12422));
+        await Send(client,37,new byte[16],17);
+        await Notices(17,37,30,120,36,3,583,572,584,2066,1330);
+        await Send(client,42,[],18);await Notices(18,23,24);
+        Check.True(owner.Snapshot.Get<LocalTownRecovery>()?.Current(owner.Snapshot.Get<LocalAccountSnapshot>()!)==true);
+        await Send(client,35,Position(557,376),19);
+        await Notices(19,2,2);
+        for(int count=0;;count++)
+        {
+            Check.True(count<100);
+            var packet=await Read(client);
+            if(packet.Opcode==120)break;
+        }
+        Check.True(owner.Snapshot.Get<LocalTownRecovery>()?.Current(owner.Snapshot.Get<LocalAccountSnapshot>()!)!=true);
+        Check.Equal(account.Selected.Town,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Town);
+        await Send(client,657,BitConverter.GetBytes((ushort)after.Id),20);
+        Check.Bytes([1,0],(await ReadExpected(client,1,657,20)).Body);
+        await Notices(20,578,574,23,24,1434);
+        Check.True(owner.Snapshot.Get<LocalRaidState>()!.Timer is null);
+        await Send(client,15,target,21);Check.Equal((byte)0,(await ReadExpected(client,1,15,21)).Body[0]);
+    }
+}

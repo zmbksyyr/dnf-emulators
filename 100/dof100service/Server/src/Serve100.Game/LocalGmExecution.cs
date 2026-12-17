@@ -11,6 +11,16 @@ public sealed record LocalGmAuditInput(string Source,string Version,string Accou
 public sealed record LocalGmGrantIntent(LocalItemTemplate Template,uint Count,LocalItemAttributes Attributes);
 public sealed record LocalGmAuditResult(LocalGmStatus Status,uint Id,uint Count,LocalActiveQuest? Active=null,byte Cleared=0);
 public sealed record LocalGmResetSkillsCommand(string Account,ushort Character,long Revision) : SessionCommand;
+public enum LocalGmWebQuestAction { Accept,Complete,Abandon,Uncomplete }
+public sealed record LocalGmQuestTarget(Guid Owner,string Account,ushort Character,long Epoch,long? SelectionGeneration)
+{
+    public bool Matches(Guid owner,SessionSnapshot snapshot)=>owner==Owner&&snapshot.Active
+        &&snapshot.Get<LocalAccountSnapshot>() is {} current&&LocalEntryRules.Owns(current,owner,Account)
+        &&current.Epoch==Epoch&&current.Selected?.Id==Character
+        &&snapshot.Get<LocalChannelState>()?.SelectionGeneration==SelectionGeneration;
+}
+public sealed record LocalGmWebQuestCommand(LocalGmQuestTarget Target,LocalGmWebQuestAction Action,ushort QuestId,Guid OperationId)
+    : SessionCommand;
 
 /// <summary>GM intents use the existing session owner and shared prepared asset transaction.
 /// OperationId identifies one accepted server intent and its audit; another typed //item is a new grant.</summary>
@@ -22,6 +32,24 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
     public const string Source="GameMaster",Version="AuthorizedLocalGm/v1";
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
+        if(command is LocalGmWebQuestCommand editQuest)
+        {
+            // The owner may have selected another character while the web request was queued.
+            var target=editQuest.Target;
+            if(!target.Matches(context.SessionId,context.Snapshot)||!policy.CanUse(target.Account))
+                return new("LocalGm",new LocalGmOutcome(LocalGmStatus.LeaseLost,
+                    context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId),null,
+                    Reason:"目标角色会话已变化，请刷新角色列表。"));
+            command=editQuest.Action switch
+            {
+                LocalGmWebQuestAction.Accept=>new LocalGmCommand($"//quest {editQuest.QuestId}",editQuest.OperationId.ToString("N")),
+                LocalGmWebQuestAction.Complete=>new LocalGmCommand($"//questclear2 {editQuest.QuestId}",editQuest.OperationId.ToString("N")),
+                LocalGmWebQuestAction.Abandon=>new LocalQuestAbandonCommand(editQuest.QuestId),
+                LocalGmWebQuestAction.Uncomplete=>new LocalGmQuestUncompleteCommand(target.Account,target.Character,editQuest.QuestId,
+                    editQuest.OperationId,"网页 GM 取消任务完成"),
+                _=>throw new InvalidDataException("未知的 GM 任务操作。")
+            };
+        }
         if(command is LocalGmResetSkillsCommand reset)
         {
             var owner=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);

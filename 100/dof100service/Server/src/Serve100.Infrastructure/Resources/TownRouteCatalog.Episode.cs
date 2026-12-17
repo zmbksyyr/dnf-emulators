@@ -19,9 +19,10 @@ internal sealed partial class TownRouteCatalog
             && (area.Permission with {Except=[]}).Allows(character.Level,character)
             && EffectiveMaps(snapshot,area,character).All(path=>snapshot.Maps.ContainsKey(path));
     }
-    private sealed record NpcWarp(AreaKey Source,AreaKey Target,uint SourceNpc,uint TargetNpc,
-        ushort SourceX,ushort SourceY,LocalTownPoint Destination,bool Entering);
-    private static ImmutableArray<NpcWarp> ReadNpcWarps(IReadOnlyDictionary<AreaKey,Area> areas,
+    private enum NpcWarpKind { EpisodeEntry,EpisodeReturn,MiangToObservatory }
+    private sealed record NpcWarp(AreaKey Source,AreaKey Target,TownNpcPlacements.Placement SourceNpc,
+        TownNpcPlacements.Placement TargetNpc,LocalTownPoint Destination,NpcWarpKind Kind);
+    private static ImmutableArray<NpcWarp> ReadEpisodeNpcWarps(IReadOnlyDictionary<AreaKey,Area> areas,
         IReadOnlyDictionary<string,Map> maps,IReadOnlyDictionary<uint,string>? definitions,Gaps gaps)
     {
         var outside=new AreaKey(22,4);var episode=new AreaKey(82,0);
@@ -43,8 +44,8 @@ internal sealed partial class TownRouteCatalog
                 throw new InvalidDataException("Episode NPC has an unsupported additional role condition");
             var a=Placement(outside,352);var b=Placement(episode,100000338);
             if(a.Y>short.MaxValue-30 || b.Y>short.MaxValue-30)throw new InvalidDataException("Episode NPC arrival exceeds coordinate capacity");
-            return [new(outside,episode,a.Id,b.Id,a.X,a.Y,new(82,0,b.X,(ushort)(b.Y+30),5),true),
-                new(episode,outside,b.Id,a.Id,b.X,b.Y,new(22,4,a.X,(ushort)(a.Y+30),5),false)];
+            return [new(outside,episode,a,b,new(82,0,b.X,(ushort)(b.Y+30),5),NpcWarpKind.EpisodeEntry),
+                new(episode,outside,b,a,new(22,4,a.X,(ushort)(a.Y+30),5),NpcWarpKind.EpisodeReturn)];
             void Role(string text,uint destination)
             {
                 string body=LocalGameplayResourceText.Section(text,"role");
@@ -64,19 +65,24 @@ internal sealed partial class TownRouteCatalog
     public bool AllowsNpcWarp(LocalCharacter character,LocalTownPoint from,LocalTownPoint to,uint targetNpcId)
     {
         var snapshot=Current();
-        var warp=snapshot.NpcWarps.SingleOrDefault(w=>w.TargetNpc==targetNpcId && w.Source==new AreaKey(from.Town,from.Area));
+        var warp=snapshot.NpcWarps.SingleOrDefault(w=>w.TargetNpc.Id==targetNpcId && w.Source==new AreaKey(from.Town,from.Area));
         // Observed native NPC352 return uses657/254, whereas this resource's
         // map placement657/212 yields the independently supported657/242.
         // Admit only this exact route and resource geometry, never a Y range.
-        bool nativeReturn=warp is {Entering:false,SourceX:383,SourceY:210}
-            && warp.TargetNpc==352 && warp.Destination==new LocalTownPoint(22,4,657,242,5)
+        bool nativeReturn=warp is {Kind:NpcWarpKind.EpisodeReturn,SourceNpc:{X:383,Y:210}}
+            && warp.TargetNpc.Id==352 && warp.Destination==new LocalTownPoint(22,4,657,242,5)
             && warp.Source==new AreaKey(82,0) && to==new LocalTownPoint(22,4,657,254,5);
         if(warp is null || to!=warp.Destination && !nativeReturn || from.Direction>7 || from.X>short.MaxValue || from.Y>short.MaxValue
             || character.Town!=from.Town || character.Area!=from.Area
             || !Position(snapshot,warp.Target,character.Level,to.X,to.Y,character))return false;
         bool Cleared(ushort id)=>character.Gameplay.Quests.Cleared.GetValueOrDefault(id)>0;
         bool Started(ushort id)=>Cleared(id) || character.Gameplay.Quests.Active.ContainsKey(id);
-        if(warp.Entering)
+        if(warp.Kind==NpcWarpKind.MiangToObservatory)
+        {
+            if(!Position(snapshot,warp.Source,character.Level,from.X,from.Y,character)
+                || !Road(snapshot,warp.Source,warp.Target,character.Level,character))return false;
+        }
+        else if(warp.Kind==NpcWarpKind.EpisodeEntry)
         {
             if(!Position(snapshot,warp.Source,character.Level,from.X,from.Y,character)
                 || !Started(6420) || Cleared(6423))return false;
@@ -84,10 +90,9 @@ internal sealed partial class TownRouteCatalog
         else if(character.Level<95 || !Started(6420) && !Cleared(6423))return false;
         // After 6423 the episode area no longer admits entry. Its explicitly
         // declared return NPC remains usable to leave the persisted scene.
-        return Present(warp.Source,warp.SourceNpc,warp.SourceX,warp.SourceY)
-            && Present(warp.Target,warp.TargetNpc,warp.Destination.X,(ushort)(warp.Destination.Y-30));
-        bool Present(AreaKey key,uint npc,ushort x,ushort y)=>snapshot.Areas.TryGetValue(key,out var area)
+        return Present(warp.Source,warp.SourceNpc) && Present(warp.Target,warp.TargetNpc);
+        bool Present(AreaKey key,TownNpcPlacements.Placement npc)=>snapshot.Areas.TryGetValue(key,out var area)
             && EffectiveMaps(snapshot,area,character).All(path=>snapshot.Maps.TryGetValue(path,out var map)
-                && map.Npcs.Any(n=>n.Id==npc && n.X==x && n.Y==y));
+                && map.Npcs.Contains(npc));
     }
 }

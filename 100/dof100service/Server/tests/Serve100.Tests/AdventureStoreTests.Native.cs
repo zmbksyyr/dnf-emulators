@@ -52,7 +52,7 @@ internal static partial class AdventureStoreTests
             Check.Equal(1,Select(650,new byte[8]).Body.Length);
             Check.Equal(2,Select(657,[1,..new byte[7]]).Body.Length);
             Check.Equal(5,Select(1353,[1,1,0,78,..new byte[12]]).Body.Length);
-            Check.Equal(19,Select(656,[6,9,0,0,0,.."AlphaTeam"u8.ToArray(),0,0,0,7,..new byte[14]]).Body.Length);
+            Check.Equal(18,Select(656,[6,9,0,0,0,.."AlphaTeam"u8.ToArray(),0,0,0,7,..new byte[14]]).Body.Length);
             await Send(143,[0,31,0,0,0,1]);
             Check.Bytes(LocalMercenaryPackets.Counters(0,0,false),frames.Single(p=>p.Opcode==1883).Body);
             var profile=frames.Single(p=>p.Opcode==1331).Body;

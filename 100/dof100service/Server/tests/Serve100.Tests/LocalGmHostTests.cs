@@ -24,6 +24,8 @@ internal static partial class LocalGmHostTests
         yield return("GM real TCP item projection unknown text class rejection and reconnect retain committed UID",Items);
         yield return("GM real TCP forbidden and invalid owner never prepare resources or write player facts",Forbidden);
         yield return("GM real TCP quest clear projects complete flags without reward or unrelated task changes",QuestClear);
+        yield return("GM web quest batch sends a single committed projection over TCP",WebQuestBatch);
+        yield return("GM native web quest edits reject stale owners and preserve commits on send failure",WebQuestNative);
         yield return("GM launch readiness exposes explicit local account permission and disables nonlocal entry",LaunchReadiness);
         yield return("GM special direct grants TCP project avatar pet artifact containers and real creature serial",SpecialItems);
         yield return("GM APC real TCP spawn defaults repeated requests and explicit rejection feedback",Apc);
@@ -43,6 +45,7 @@ internal static partial class LocalGmHostTests
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
+        yield return("GM actual PVF Ozma guide validates admission and first two native rooms",ActualOzmaGuide);
         yield return("GM actual PVF mailbox twelve shared materials and ordinary categories claim merge replay and switch",ActualMailMatrix);
         yield return("GM actual PVF dynamic item preparation carries weight and persists TCP grant without bypassing rejection",ActualResources);
         yield return("GM special actual PVF dynamic direct grants prepare full products and project three categories",ActualSpecialItems);

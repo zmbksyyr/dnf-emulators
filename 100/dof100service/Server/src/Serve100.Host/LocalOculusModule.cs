@@ -23,6 +23,18 @@ public static class LocalOculusModule
             if(packet.Opcode==12)
             {
                 var create=LocalPartyCreatePackets.Read(packet.Body);
+                if(context.Session.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Ozma or LocalChannelKind.Siroco})
+                {
+                    // Native guide start creates a local Party : 1. It has no ordinary world party or ACK12.
+                    if(context.Session.Snapshot.Get<LocalRaidState>() is {Timer:not null}
+                        &&create is {KindRaw:0,TitleStyle:0,Capacity:4,Dungeon:uint.MaxValue,Difficulty:5,
+                            DetailRaw6:0,DetailRaw8:0,SemiRaidType:0,SemiRaidMode:0,OptionsRaw:7}
+                        &&create.TitleBytes.AsSpan().SequenceEqual("Party : 1"u8))
+                        return new("LocalRaidPartyObserved");
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,12,packet.Sequence,
+                        LocalOculusPackets.CommandRejected()),token);
+                    return new("LocalRaidPartyRejected");
+                }
                 if(create.SemiRaidType!=6)
                 {
                     var settings=LocalPartySettings.FromCreate(create);

@@ -164,7 +164,7 @@ public static class LocalDungeonSettlementRules
         // map70107 只有友方 NPC）：权威确认目标是 actor 0，只要求本房没有任何阻塞 spawn。
         if(command.Actor==0)
         {
-            if(room.Monsters.Any(m=>m.BlocksRoom))
+            if(definition.Id==LocalWeiyangStory.Dungeon||room.Monsters.Any(m=>m.BlocksRoom))
                 throw new InvalidDataException("Object confirmation is outside this room's generated spawn");
             return new LocalDungeonMonster(0,1,3,false);
         }
@@ -175,7 +175,7 @@ public static class LocalDungeonSettlementRules
         {
             // 剧情电影层与基础房共享 actor 空间，但死亡收据冻结在基础房的 map 上
             // （诺伊佩拉 70168 与电影层 70171）。校验收据必须回到基础房。
-            var receiptRoom=run.InCinematicLayer
+            var receiptRoom=run.InCinematicLayer&&definition.Id!=LocalWeiyangStory.Dungeon
                 ?LocalDungeonNavigation.OrderedRooms(definition).FirstOrDefault(r=>r.X==room.X&&r.Y==room.Y)??room
                 :room;
             LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,receiptRoom,command.Actor);
@@ -186,7 +186,7 @@ public static class LocalDungeonSettlementRules
     {
         // 100000xxx 新副本的层内/ACT 收尾死亡收据与普通房 actor 空间重叠，逐条回放会误判；
         // 收据在提交时已校验，这里直接信任，避免结算被误拒。
-        if(run.Definition?.Id>=100000000)return;
+        if(run.Definition?.Id is >=100000000 and not LocalWeiyangStory.Dungeon)return;
         var known=new HashSet<ushort>();
         foreach(var room in LocalWisdomStory.CombatRooms(run.Definition!))
         {
@@ -239,6 +239,7 @@ public static class LocalDungeonSettlementRules
     // 确认才能进结算（3260 黄金矿洞 map70107 只有友方 NPC 66417）。
     public static bool ScriptedClearSupported(LocalDungeonState run)=>run.DungeonCleared
         &&run.Definition is {} definition&&run.Room is {} room
+        &&definition.Id!=LocalWeiyangStory.Dungeon
         &&room.X==definition.BossX&&room.Y==definition.BossY
         &&room.Monsters.All(m=>!m.BlocksRoom)&&ScriptedRoomUndamaged(run,room);
     // 到底该用谁做结算确认目标：
@@ -253,6 +254,12 @@ public static class LocalDungeonSettlementRules
     {
         if(!run.DungeonCleared||run.Definition is not {} definition||run.Room is not {} room)return null;
         if(room.X!=definition.BossX||room.Y!=definition.BossY)return null;
+        if(definition.Id==LocalWeiyangStory.Dungeon)
+        {
+            if(!LocalWeiyangStory.Layer(definition,room)||!run.InitializedLayers.Contains((room.X,room.Y)))return null;
+            ushort victim=LocalDungeonNavigation.ActorBase(run with {Room=room.CinematicLayer});
+            return run.DeadActors.Contains(victim)?victim:null;
+        }
         if(room.Monsters.All(m=>!m.BlocksRoom)&&ScriptedRoomUndamaged(run,room))return 0;
         int first=LocalDungeonNavigation.ActorBase(run with {Room=room});
         // 通关占位怪 Boss 房（阻塞生成物全是 [dummy][boss]，模板 Type0/Type3 都可能）：
@@ -323,7 +330,7 @@ public static class LocalDungeonSettlementRules
         // 100000xxx 新副本（奥兹玛/剧情线）的 Boss 房常用假 Boss/剧情收尾，死亡收据里
         // 带 ACT 清场与层内 actor 重叠，逐条回放会误判而卡结算（100000326/100000618 等）。
         // 本地服务端的击杀事实已由 C117 清场确认，这里直接生成结算证明。
-        if(oculus is null&&definition.Id>=100000000)
+        if(oculus is null&&definition.Id is >=100000000 and not LocalWeiyangStory.Dungeon)
             return new(Version,run.Owner,run.Epoch,run.CharacterId,run.RunId,definition.Id,definition.MazeIndex,room.MapId,
                 bossActor,definition.ResourceHash,run.ClearElapsedMilliseconds,run.MonsterExperienceTotals,Convert.ToBase64String(body.AsSpan()));
         // 剧本/剧情 Boss 房没有 Type3 生成物：无阻塞 spawn、进入即清场，权威 boss actor 为 0。

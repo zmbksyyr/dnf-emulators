@@ -248,7 +248,7 @@ public static partial class LocalDungeonCombatRules
         // 结尾电影舞台层地图也算清图事实：中央竞技场 quest6305 的 [clear map] 目标就是
         // 电影层 655508（客户端在结算后不会真正进入层，但原生清图目标按层地图记）。
         // 智慧剧情(12176)例外：层地图 100000656 的清图必须由层内 Type3 终端击杀推进。
-        if(room.CinematicLayer is {} layer&&!LocalWisdomStory.Layer(run.Definition,room))
+        if(room.CinematicLayer is {} layer&&!LocalWisdomStory.CombatLayer(run.Definition,room))
             character=LocalQuestsRules.AdvanceDungeon(character,assets,
                 new(RoomKey(run,room)+":"+layer.MapId,checked((int)run.Definition!.Id),LocalQuestDungeonEventKind.RoomCleared,MapId:layer.MapId,Difficulty:run.Definition.Difficulty),quests);
         return character;
@@ -787,7 +787,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         {
             // 智慧剧情(12176, dungeon 100000197)：层未加载/未准备好前必须拒绝，等客户端在
             // 层内提交终端击杀，不能按本地过场 no-op 接受（上游 PR#166 语义）。
-            if(run.Definition is {Id:100000197})
+            if(run.Definition is {Id:100000197 or LocalWeiyangStory.Dungeon})
                 return Result(LocalDungeonCombatStatus.Rejected,reason:"No living player in a current loaded run");
             // 过场脚本/玩家剧本死亡期间客户端仍会上报移除包；拒绝会回 op39 拒绝包并打断
             // 过场（安息之墓 100002476 卡动画）。这类包不再推进任何进度，按无副作用接受，
@@ -843,6 +843,9 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(stormCleanup&&!(room.StormCleanup?.Index==index?LocalStormLaneRules.MatchesCleanup(report,character.Id):LocalStormLaneRules.Matches(report)))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Storm Lane dummy requires its bound zero-reward cleanup report");
         bool cinematic=LocalDungeonCinematicDestroy.Rule(room,index) is not null&&LocalDungeonCinematicDestroy.Matches(report);
+        if(run.Definition.Id==LocalWeiyangStory.Dungeon&&room.MapId==400000708
+            &&(!LocalWisdomStory.Loaded(run)||!cinematic))
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Weiyang requires its loaded movie destruction");
         // A cinematic control dummy may only be removed by its frozen DESTROY,
         // never by an ordinary attributed kill (including a testing plugin).
         if(monster.Dummy&&LocalDungeonCinematicDestroy.Rule(room,index) is not null&&!cinematic)

@@ -115,6 +115,8 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
 public sealed record LocalDungeonStoryExperience(ImmutableArray<uint> BonusPercents);
 public interface ILocalDungeonCatalog
 {
+    // An isolated guide run never grants a town selector permission.
+    LocalDungeonDefinition? OzmaGuideEntrance=>null;
     LocalRubyResources? RubyResources=>null;
     // Diagnostic metadata only; never grants selector or entry permission.
     byte? MinimumEntryLevel(int gate,uint id,LocalCharacter character)=>null;
@@ -321,7 +323,7 @@ public static class LocalDungeonNavigation
         // room's actors onto a previously allocated network key.
         var scenes=Scenes(rooms).ToArray();
         if(rooms.Any(r=>r.CinematicLayer is {} layer&&(layer.CinematicLayer is not null||layer.X!=r.X||layer.Y!=r.Y
-                ||layer.MapId==r.MapId||!layer.Monsters.IsEmpty&&definition.Id!=100000326&&!LocalDungeonScriptTerminal.SharedAwakeningLayer(definition,r)&&!LocalNoireCinematic.SharedLayer(definition,r)&&!LocalWisdomStory.Layer(definition,r)
+                ||layer.MapId==r.MapId||!layer.Monsters.IsEmpty&&definition.Id!=100000326&&!LocalDungeonScriptTerminal.SharedAwakeningLayer(definition,r)&&!LocalNoireCinematic.SharedLayer(definition,r)&&!LocalWisdomStory.CombatLayer(definition,r)
                 ||layer.Companions.Any(c=>c.CreditsPlayerKills))))
             throw new InvalidDataException("Cinematic layer must be a distinct noncombat scene in the same room");
         if(rooms.Length>256 || scenes.Any(r=>r.Monsters.Length+r.Companions.Length>byte.MaxValue
@@ -361,7 +363,7 @@ public static class LocalDungeonNavigation
             throw new InvalidDataException("Dungeon run actor range is invalid");
         foreach(var item in rooms)
         {
-            int layerMonsters=LocalWisdomStory.Layer(run.Definition,item)?item.CinematicLayer!.Monsters.Length:0;
+            int layerMonsters=LocalWisdomStory.CombatLayer(run.Definition,item)?item.CinematicLayer!.Monsters.Length:0;
             if(item.X==room.X&&item.Y==room.Y)return checked((ushort)(offset+
                 (layerMonsters>0&&room.MapId==item.CinematicLayer!.MapId?item.Monsters.Length+item.Companions.Length:0)));
             offset=checked(offset+item.Monsters.Length+item.Companions.Length+(item.CinematicLayer?.Companions.Length??0)+layerMonsters);
@@ -413,8 +415,29 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
         CommandEffect Result(LocalDungeonStatus status, LocalDungeonState state, bool apply=false, string? reason=null,LocalDungeonActorSpace? actorSpace=null,
             LocalDungeonRejection rejection=LocalDungeonRejection.None,byte? requiredEntryLevel=null)
             => new("LocalDungeon",new LocalDungeonOutcome(status,account,state,apply,reason){ActorSpace=actorSpace,Rejection=rejection,RequiredEntryLevel=requiredEntryLevel});
-        if(context.Snapshot.Get<LocalChannelState>() is {} channel&&LocalRaid.IsLobby(channel.Kind))
-            return Result(LocalDungeonStatus.Rejected,run,reason:"Raid lobby has no ordinary dungeon admission");
+        var channel=context.Snapshot.Get<LocalChannelState>();
+        bool guide=channel is not null&&LocalRaid.IsLobby(channel.Kind);
+        if(guide)
+        {
+            // Neither a town selector nor a character's saved return point is a raid permission.
+            var raid=context.Snapshot.Get<LocalRaidState>();
+            if(channel is not {Kind:LocalChannelKind.Ozma,Ready:true,Position:{Town:98,Area:2}}
+                ||raid is not {Timer:{Running:true} timer,Options:{Raid:7,Option0:1,Option1:0,Option2:0}}
+                ||raid.Key>>16!=78
+                ||command is LocalDungeonSelectCommand or LocalDungeonEnterCommand&&timer.Elapsed(TimeProvider.System)>=LocalRaidTimer.Duration
+                ||account.Account!=LocalAccountSnapshot.LocalAccount||!LocalRaid.Eligible(channel.Kind,character)
+                ||LocalRaid.EntryFlags(character).GetValueOrDefault((ushort)12422)==0
+                ||catalog.OzmaGuideEntrance is not {Id:LocalOzmaGuide.Entrance}
+                ||command is LocalDungeonFollowCommand or LocalDungeonPartyRosterCommand
+                ||command is LocalDungeonEnterCommand e&&(!e.NormalOptions||e.Dungeon!=LocalOzmaGuide.Entrance
+                    ||e.Difficulty!=0||e.ChallengeStage!=0||e.QuestHint!=0)
+                ||command is LocalDungeonSelectCommand s&&s.Target!=LocalOzmaGuide.Entrance
+                ||command is not LocalDungeonSelectCommand&&(!current||run.Gate!=LocalOzmaGuide.Gate))
+                return Result(LocalDungeonStatus.Rejected,run,reason:"Raid requires a running Ozma guide and its first map");
+        }
+        else if(command is LocalDungeonSelectCommand {Target:LocalOzmaGuide.Entrance}
+            or LocalDungeonEnterCommand {Dungeon:LocalOzmaGuide.Entrance})
+            return Result(LocalDungeonStatus.Rejected,run,reason:"Ozma guide is not a town dungeon");
         CommandEffect Unavailable(uint target,string reason)
         {
             byte? required=towns.DungeonGate(character.Town,character.Area) is {} gate
@@ -479,9 +502,9 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     return Result(LocalDungeonStatus.SelectorAcknowledged,run);
                 }
                 if(loading)return Result(LocalDungeonStatus.Rejected,run,reason:"A run is already active");
-                int? gate=towns.DungeonGate(character.Town,character.Area);
+                int? gate=guide?LocalOzmaGuide.Gate:towns.DungeonGate(character.Town,character.Area);
                 if(gate is null)return Result(LocalDungeonStatus.Rejected,run,reason:"Current area is not a supported dungeon gate");
-                var permissions=catalog.AvailableForCharacter(gate.Value,character);
+                ImmutableArray<uint> permissions=guide?[LocalOzmaGuide.Entrance]:catalog.AvailableForCharacter(gate.Value,character);
                 if(select.Target!=0 && !permissions.Contains(select.Target))
                     return Unavailable(select.Target,"Target is not permitted by this gate and level");
                 // The native target handshake continues directly to entry. Reopening
@@ -541,11 +564,11 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     }
                     return Result(LocalDungeonStatus.EntryReplay,run);
                 }
-                if((run.Gate!=LocalTutorialRules.Gate && towns.DungeonGate(character.Town,character.Area)!=run.Gate)
-                    ||!catalog.AvailableForCharacter(run.Gate,character).Contains(enter.Dungeon))
+                if(!guide&&((run.Gate!=LocalTutorialRules.Gate && towns.DungeonGate(character.Town,character.Area)!=run.Gate)
+                    ||!catalog.AvailableForCharacter(run.Gate,character).Contains(enter.Dungeon)))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"The current entrance or quest qualification changed after selection");
                 uint hint=enter.QuestHint==uint.MaxValue?0:enter.QuestHint;
-                var eligible=quests is null?ImmutableArray<ushort>.Empty:character.Gameplay.Quests.Active.Keys
+                var eligible=guide||quests is null?ImmutableArray<ushort>.Empty:character.Gameplay.Quests.Active.Keys
                     .Where(id=>character.Gameplay.Quests.Cleared.GetValueOrDefault(id)==0
                         &&quests.Get(id) is {} quest&&catalog.IsQuestDestination(run.Gate,enter.Dungeon,quest)
                         &&LocalQuestsRules.IsCurrentDungeonCandidate(character,quest,quests)).Order().ToImmutableArray();
@@ -583,7 +606,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     catch(Exception error) when(error is InvalidDataException or JsonException)
                     {return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
                 }
-                try{definition=catalog.GetForCharacter(run.Gate,selectedDungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage);}
+                try{definition=guide?catalog.OzmaGuideEntrance:catalog.GetForCharacter(run.Gate,selectedDungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage);}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 if(definition is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary PVF maze is available");
                 if(definition.Id==LocalWisdomRules.Dungeon&&assetsStore is null)
@@ -737,6 +760,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         ||run.LastLayerSequence==move.Sequence||!run.InitializedRooms.Contains((room.X,room.Y))
                         ||!run.InCinematicLayer&&run.InitializedLayers.Contains((room.X,room.Y))&&run.Definition is not {Id:100000006 or >=100000326 or >=291100428 and <=291100460})
                         return Result(LocalDungeonStatus.Rejected,run,reason:"No new qualified cinematic layer transition");
+                    if(LocalWeiyangStory.Layer(run.Definition,room)&&(run.InCinematicLayer?!run.DungeonCleared:run.InitializedLayers.Contains((room.X,room.Y))))
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"Weiyang requires its single committed cinematic terminal before returning");
                     if(!run.InCinematicLayer&&LocalDungeonScriptTerminal.SharedAwakeningLayer(run.Definition,room)
                         &&!LocalDungeonScriptTerminal.AwakeningBattleEnded(run,room))
                         return Result(LocalDungeonStatus.Rejected,run,reason:"Awakening layer requires the three preceding APC deaths");
@@ -778,6 +803,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 // 两条白名单各自独立，这里是并集：任一命中即按 mode0 退出过场层。
                 if(run.InCinematicLayer&&!scriptExit)
                 {
+                    if(LocalWeiyangStory.Layer(run.Definition,room))
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"Weiyang cannot leave its terminal movie by ordinary movement");
                     bool leavesByOrdinaryMove=run.Definition is {Id:53,MazeIndex:2}&&room is {X:1,Y:2,MapId:76383}
                         ||run.Definition is {Id:9609 or 100000006 or >=100000326 or >=291100428 and <=291100460};
                     bool firstAwakeningExit=run.Definition is {Id:7123}&&room is {X:3,Y:0}&&room.CinematicLayer is {MapId:53663};
@@ -841,6 +868,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 var ready=run with {Phase=LocalDungeonPhase.Ready,InitializedRooms=run.InitializedRooms.Add((loadedRoom.X,loadedRoom.Y))};
                 var loadedStatus=run.Phase==LocalDungeonPhase.Ready?LocalDungeonStatus.LoadReplay:LocalDungeonStatus.Loaded;
                 if(clientDelegatedCombat&&assetsStore is not null&&quests is not null&&loadedRoom.Monsters.All(m=>!m.BlocksRoom)
+                    &&!LocalWeiyangStory.Layer(run.Definition,loadedRoom)
                     &&!run.ClearedRooms.Contains((loadedRoom.X,loadedRoom.Y))
                     &&!LocalQuestsRules.HasPendingMonsterKillInRoom(character,quests,ready,loadedRoom))
                 {

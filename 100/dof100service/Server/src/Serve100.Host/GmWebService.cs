@@ -1272,15 +1272,19 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
 
     private async Task<IResult> EditQuests(long id,HttpContext context,CancellationToken token)
     {
+        if(id is <=0 or >ushort.MaxValue)return Error("角色编号无效。");
         var body=await ReadJsonAsync(context,token);
         if(body is null)return Error("请求正文无效。");
         string? action=Text(body.Value,"action");
-        bool giveUp=action=="give-up";
-        bool completeChain=action=="complete-chain";
-        bool uncomplete=action=="uncomplete";
-        bool uncompleteChain=action=="uncomplete-chain";
-        string? prefix=action switch {"accept"=>"//quest","complete" or "complete-chain"=>"//questclear2",_=>null};
-        if(prefix is null&&!giveUp&&!uncomplete&&!uncompleteChain)
+        LocalGmWebQuestAction? operation=action switch
+        {
+            "accept"=>LocalGmWebQuestAction.Accept,
+            "complete" or "complete-chain"=>LocalGmWebQuestAction.Complete,
+            "give-up"=>LocalGmWebQuestAction.Abandon,
+            "uncomplete" or "uncomplete-chain"=>LocalGmWebQuestAction.Uncomplete,
+            _=>null
+        };
+        if(operation is null)
             return Error("当前 GM 网页支持接受任务、放弃任务、无奖励完成、取消完成及连锁操作，其它任务操作未实现。",501,true);
         if(!TryGet(body.Value,"questIds",out var ids)||ids.ValueKind!=JsonValueKind.Array)
             return Error("请选择任务。");
@@ -1295,35 +1299,14 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         var row=ReadCharacter(id);
         if(row is null)return Error("角色不存在，请刷新角色列表。",404);
         Guid request=Guid.TryParse(Text(body.Value,"requestId"),out var parsed)?parsed:Guid.NewGuid();
-        ushort[] targets=completeChain?PrerequisiteClosure(quests,questIds)
-            :uncompleteChain?DependentClosure(quests,questIds):questIds.Distinct().ToArray();
-        int success=0;
-        string? firstError=null;
-        foreach(ushort questId in targets)
-        {
-            if(giveUp)
-            {
-                var reply=await operators.AbandonQuestAsync(row.Account,(ushort)id,questId,token);
-                if(reply.Status=="QuestAbandoned")success++;
-                else firstError??=reply.Reason??reply.Status;
-            }
-            else if(uncomplete||uncompleteChain)
-            {
-                var reply=await operators.UncompleteQuestAsync(row.Account,(ushort)id,questId,QuestOperation(request,questId),token);
-                if(reply.Status=="QuestUncompleted")success++;
-                else firstError??=reply.Reason??reply.Status;
-            }
-            else
-            {
-                var reply=await operators.RunGmCommandAsync(row.Account,(ushort)id,$"{prefix} {questId}",
-                    QuestOperation(request,questId),token);
-                if(reply.Status is "QuestAccepted" or "QuestCleared" or "Replay" or "Unchanged")success++;
-                else firstError??=reply.Reason??reply.Status;
-            }
-        }
+        ushort[] targets=action=="complete-chain"?PrerequisiteClosure(quests,questIds)
+            :action=="uncomplete-chain"?DependentClosure(quests,questIds):questIds.Distinct().ToArray();
+        var (success,firstError,notified)=await operators.EditWebQuestsAsync(row.Account,(ushort)id,operation.Value,
+            targets.Select(questId=>(questId,QuestOperation(request,questId))),quests,token);
         if(success==0)return Error(firstError??"任务修改失败。",409);
         string message=$"已处理 {success}/{targets.Length} 个任务。";
         if(success<targets.Length)message+="部分任务未处理："+(firstError??"");
+        if(!notified)message+="已处理的任务已保存，客户端未能同步，请重选角色查看，无需重复操作。";
         return JsonResult(new {message,replay=false,detail=new { }});
     }
 

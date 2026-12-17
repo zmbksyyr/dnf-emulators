@@ -116,10 +116,10 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
             string xui = resources.ReadText(SeriaWarpCatalog.ResourcePath, MaximumBytes);
             probes.Add(resources.Probe(SeriaWarpCatalog.ResourcePath));
             var npcs=new Dictionary<uint,string>();
-            if(definitions.Any(d=>d.Town==82))
+            if(definitions.Any(d=>d.Town is 82 or 125))
             {
                 var npcIndex=resources.ReadIndex("npc",MaximumBytes);probes.Add(resources.Probe(npcIndex.SourcePath));
-                foreach(uint npc in new uint[]{352,100000338})
+                foreach(uint npc in new uint[]{352,100000338,400001114,400001093})
                     if(npcIndex.Entries.TryGetValue(npc,out string? path))
                     {npcs[npc]=resources.ReadText(path,MaximumBytes);probes.Add(resources.Probe(path));}
             }
@@ -252,7 +252,8 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                     && area.Key != TeachingRoomReturn)
                     gaps.Add(area.Key, path, "A Seria-room entrance lacks its matching explicit room return tuple; this entrance stays closed");
         var warps = xui is null ? ImmutableArray<SeriaWarpCatalog.Warp>.Empty : SeriaWarpCatalog.Read(xui, roomText!);
-        var npcWarps=ReadNpcWarps(readable,maps,npcDefinitions,gaps);
+        var npcWarps=ReadEpisodeNpcWarps(readable,maps,npcDefinitions,gaps);
+        if(ReadMiangNpcWarp(readable,maps,npcDefinitions,gaps) is {} miang)npcWarps=npcWarps.Add(miang);
         var menus=ReadTransportMenus(dock,board,gaps);
         return new(readable, maps.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase), phases.ToImmutableDictionary(),
             returns, room.Gate, exit, towns.Count, declared.Count, declaredRoutes, probes.ToImmutableArray(), gaps.Freeze(), warps,

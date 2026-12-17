@@ -250,18 +250,7 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,packet.Opcode,sequence,packet.Body,compressed:packet.Opcode==356),token);
     }
     public static byte[] NativeCleared(LocalCharacter character)
-    {
-        var quests=character.Gameplay.Quests;
-        var flags=quests.Cleared;
-        // The native raid selector checks these two epic quest flags locally.
-        // Only extend the wire view. Active quests and reward eligibility stay with the quest owner.
-        if(character.Level>=100)
-        {
-            if(!quests.Active.ContainsKey(12312)&&!flags.ContainsKey(12312))flags=flags.Add(12312,1);
-            if(!quests.Active.ContainsKey(12422)&&!flags.ContainsKey(12422))flags=flags.Add(12422,1);
-        }
-        return LocalQuestsPackets.ClearedNative(flags);
-    }
+        =>LocalQuestsPackets.ClearedNative(LocalRaid.EntryFlags(character));
     public static (ushort Opcode,byte[] Body)[] ProjectionPackets(LocalCharacter character,LocalAssetsSnapshot assets,ILocalQuestCatalog quests,bool inDungeon=false)
     {
         var active=character.Gameplay.Quests.Active.Keys.Order().Select(id=>new LocalActiveQuestWire(id,LocalQuestsRules.Remaining(character,assets,

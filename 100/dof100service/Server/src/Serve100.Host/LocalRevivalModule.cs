@@ -38,11 +38,11 @@ public static class LocalRevivalModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var result=await inner.HandleAsync(packet,context,token);
-            if(result.Outcome is not ("LocalEntryPositionSaved" or "LocalEntryOculusMovementObserved"))return result;
+            if(result.Outcome is not ("LocalEntryPositionSaved" or "LocalEntryOculusMovementObserved" or "LocalEntryRaidMovementObserved"))return result;
             var confirmation=await context.Session.SubmitAsync(new LocalTownRecoveryConfirmedCommand(),token);
             if(confirmation.Outcome is not LocalTownRecoveryOutcome {Restored:true,Assets:{} assets} outcome)return result;
             var actor=LocalEntryModule.View(outcome.Account.Selected!);
-            if(context.Session.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Oculus,Position:{} point})
+            if(context.Session.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Oculus or LocalChannelKind.Ozma,Position:{} point})
                 actor=actor with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),X=point.X,Y=point.Y,
                     Direction=point.Direction,AreaState=0};
             // Real C2S35 is the native teardown barrier. Construct every body
@@ -119,7 +119,7 @@ public static class LocalRevivalModule
             // Start native teardown; actor/bag/skills restoration belongs to
             // the client's subsequent real town-position confirmation.
             var actor=LocalEntryModule.View(character);
-            if(context.Session.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Oculus,Position:{} point})
+            if(context.Session.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Oculus or LocalChannelKind.Ozma,Position:{} point})
                 actor=actor with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),X=point.X,Y=point.Y,
                     Direction=point.Direction,AreaState=0};
             await Notice(23,LocalEntryPackets.Area(actor));await Notice(24,LocalEntryPackets.Town(actor));

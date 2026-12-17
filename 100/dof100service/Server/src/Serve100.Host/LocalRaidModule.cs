@@ -4,7 +4,7 @@ using static Serve100.Protocol.LocalRaidPackets;
 
 namespace Serve100.Host;
 
-public static class LocalRaidModule
+public static partial class LocalRaidModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
@@ -63,13 +63,17 @@ public static class LocalRaidModule
                     await Area();break;
                 case "Inspected":await Ack(Inspection(outcome.Key,Leader()));break;
                 case "Queried":
-                    foreach(var row in QueryNotifications(c?.Id))await Notice(row.Opcode,row.Body);
+                    foreach(var row in QueryNotifications(c?.Id,outcome.GuideReady,outcome.GuideReady?1u:0u))await Notice(row.Opcode,row.Body);
                     await Ack(QueryAccepted());break;
                 case "Left":
                     await Ack(Left());
                     await Notice(RosterOpcode,Removed(outcome.Key));
                     await Notice(StateOpcode,ClearedState());
                     await Area();break;
+                case "Starting":
+                    await Ack(StartAccepted());
+                    await Notice(581,StartNotice());
+                    await Notice(StateOpcode,StartingState());break;
                 case "AdmissionUnavailable":await Ack(StartRejected());break;
                 default:await Ack(Rejected());break;
             }

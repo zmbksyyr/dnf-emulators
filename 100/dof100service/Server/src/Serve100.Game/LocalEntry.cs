@@ -172,12 +172,12 @@ public static class LocalEntryRules
 
 /// <summary>One local account and the character/town entry loop only. No inventory, skill, quest or shop migration.</summary>
 public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTemplates templates,ILocalTownRoutes? towns=null,
-    ILocalQuestCatalog? quests=null,ILocalOculusCatalog? oculus=null) : ICommandExecutor
+    ILocalQuestCatalog? quests=null,ILocalOculusCatalog? oculus=null,LocalOzmaGuide? guide=null) : ICommandExecutor
 {
     private readonly FoundationExecutor _foundation=new();
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is LocalRaidCommand raid)return await LocalRaid.ExecuteAsync(store,raid,context,token);
+        if(command is LocalRaidCommand raid)return await LocalRaid.ExecuteAsync(store,raid,context,token,guide);
         if(command is LocalOrdinaryPartyCreateCommand createParty)return await LocalOrdinaryParty.CreateAsync(store,createParty,context,token);
         if(command is LocalPartyLeaveCommand leave)return await LocalPartyLeave.ExecuteAsync(store,oculus,leave,context,token);
         if(command is ObserveFrameCommand)return await _foundation.ExecuteAsync(command,context,token);

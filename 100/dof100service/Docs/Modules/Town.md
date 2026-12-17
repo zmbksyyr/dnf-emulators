@@ -1,5 +1,7 @@
 # 城镇切换与移动合同
 
+云上长安 125/0 的怀隐可通过 C36 传送至司天鉴 122/0。服务端校验 100 级和任务 8717、双方 NPC 位置与角色脚本、目标 400001093 及落点 510/263、朝向 5。李博士的移动目标另指星罗馆，不据此推定反向传送。云珂的[未央剧情](Dungeon.md#未央剧情任务-8720)另走地下城入口。
+
 入口：[LocalEntryModule](../../Server/src/Serve100.Host/LocalEntryModule.cs)、[LocalTownRoutes规则](../../Server/src/Serve100.Game/LocalTownRoutes.cs)、[资源解析](../../Server/src/Serve100.Infrastructure/Resources/LocalTownRoutes.cs)。
 
 生产实现从PVF的town索引读取全部城镇、区域和已声明的base/phase地图，按town/area联合键建立不可变道路表。当前输入共92个town、462个区域定义、513张声明地图，507张可读地图对应457个有可读base地图的区域；准备记录606项实际probe（含独立菜单XUI、码头/控制板配置，以及记忆之棺入口的NPC索引和两个脚本）。普通道路、动画move-town与38/1六字段房间返回分别解析，各方向只接受源图的明确声明，不推测反向边或跨区捷径。声明数量和资源准备完成不代表全部剧情、特殊传送或客户端画面已通过。

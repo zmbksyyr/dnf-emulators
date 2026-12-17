@@ -6,8 +6,9 @@ namespace Serve100.Protocol;
 
 public sealed record LocalRaidCreateRequest(byte Raid,string Title,byte Option0,byte Option1,byte Option2,ushort Filter);
 public sealed record LocalRaidMember(ushort Actor,string Name,byte Job,byte Growth,byte Level);
+public sealed record LocalRaidClock(uint StartedAt,int ElapsedSeconds,uint CurrentDungeon=0);
 
-/// <summary>100CN 单人建团准备阶段。组队身份和已支持的攻坚模式由调用方核对。</summary>
+/// <summary>100CN 攻坚队名册、准备状态及奥兹玛引导模式首图的客户端投影。</summary>
 public static class LocalRaidPackets
 {
     public const ushort QueryOpcode=650,CreateOpcode=656,LeaveOpcode=657,StartOpcode=658,InspectOpcode=1353;
@@ -21,19 +22,20 @@ public static class LocalRaidPackets
         return Encoding.GetEncoding(54936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);
     }
 
-    // 100CN 标题后只有三个原始选项和两字节尾字段。探针必须保留尾零且不能补读截断的字段。
+    // 标题后有四个字节。兼容此前保留一字节块填充的请求，不能把非零扩展截成合法参数。
     public static LocalRaidCreateRequest ReadCreate(ReadOnlySpan<byte> body)
     {
-        if(body.Length is <11 or >10+MaximumTitleBytes)throw new ProtocolException("Invalid raid creation extent");
+        if(body.Length is <10 or >10+MaximumTitleBytes)throw new ProtocolException("Invalid raid creation extent");
         var reader=new PacketReader(body);
         byte raid=reader.U8();
         var bytes=reader.Block(MaximumTitleBytes);
-        if(bytes.IsEmpty||reader.Remaining!=5)throw new ProtocolException("Invalid raid title or option extent");
+        if(bytes.IsEmpty||reader.Remaining is not (4 or 5)||reader.Remaining==5&&body[^1]!=0)
+            throw new ProtocolException("Invalid raid title or option extent");
         string title;
         try{title=Text.GetString(bytes);}
         catch(DecoderFallbackException){throw new ProtocolException("Invalid raid title encoding");}
         ValidateText(title,MaximumTitleBytes);
-        return new(raid,title,reader.U8(),reader.U8(),reader.U8(),reader.U16());
+        return new(raid,title,reader.U8(),reader.U8(),reader.U8(),reader.U8());
     }
 
     public static byte ReadQuery(ReadOnlySpan<byte> body)
@@ -64,16 +66,21 @@ public static class LocalRaidPackets
     public static byte[] Left()=>[1,0];
     public static byte[] Rejected(ushort error=19)=>new PacketWriter(3).U8(0).U16(error).Bytes();
     public static byte[] StartRejected()=>Rejected(2);
+    // 成功应答和阶段通告都占两个 8 字节块。保留原生空尾，失败分支仍为错误码。
+    public static byte[] StartAccepted()=>[1,..new byte[15]];
+    public static byte[] StartNotice()=>[];
+    public static byte[] StartingState()=>[1,0xFF,..new byte[14]];
+    public static byte[] RunningState()=>[2,0,..new byte[14]];
     public static byte[] Removed(uint key)=>new PacketWriter(8).U32(Key(key)).U32(1).Bytes();
     public static byte[] ClearedState()=>[0,0xFF];
 
     // N578 action=0 的队长记录和名册首行必须使用同一份成员快照。
-    public static byte[] Roster(uint key,LocalRaidCreateRequest request,LocalRaidMember leader)
+    public static byte[] Roster(uint key,LocalRaidCreateRequest request,LocalRaidMember leader,bool started=false)
     {
         var title=EncodeText(request.Title,MaximumTitleBytes);
         var member=Member(leader);
         return new PacketWriter().U32(Key(key)).U32(0).U32(key).Block(title)
-            .U8(request.Raid).U8(0).U8(0xFF).U32(0)
+            .U8(request.Raid).U8(started?(byte)2:(byte)0).U8(started?(byte)0:(byte)0xFF).U32(0)
             .U8(request.Option0).U8(request.Option1).U8(request.Option2)
             .U16(0).U8(0).U16(request.Filter).U32(0)
             .Raw(member).U8(1).Raw(member).Bytes();
@@ -95,16 +102,78 @@ public static class LocalRaidPackets
     private static byte[] LoginNotice(ushort opcode)=>NativeFinishedTemplates.AfterSelect.Single(p=>p.Opcode==opcode).Body;
     public static byte[] Counters()=>LoginNotice(CountersOpcode);
 
-    public static IEnumerable<(ushort Opcode,byte[] Body)> QueryNotifications(ushort? actor)
+    public static IEnumerable<(ushort Opcode,byte[] Body)> QueryNotifications(ushort? actor,bool ready=false,uint carriedCount=0)
     {
-        // N585 当前只接未满足入场条件的分支。无队时发空表，不能把发起人补成成员。
+        // N585 每行是角色、可支付标记和有符号 16 位范围的持有量，无队时发空表。
         var costs=new PacketWriter(9).U32(actor.HasValue?1u:0u);
-        if(actor is ushort id)costs.U16(Actor(id)).U8(0).U16(0);
+        if(actor is ushort id)costs.U16(Actor(id)).U8(ready?(byte)1:(byte)0).U16((ushort)Math.Min(carriedCount,32767u));
         yield return (585,costs.Bytes());
         yield return (CountersOpcode,Counters());
         yield return (1448,LoginNotice(1448));
         yield return (1449,LoginNotice(1449));
         yield return (1615,new byte[2]);
+    }
+
+    private const uint GuideEntrance=400001551,TimedDungeon=400001554;
+    private const int GuideSeconds=3600,TimerSeconds=300;
+
+    // 开场、首图入场和定时刷新共享同一时间基准。N574 运行态位于首个阶段时钟和理智值之间。
+    public static IEnumerable<(ushort Opcode,byte[] Body)> OzmaNotices(LocalRaidClock clock,LocalRaidMember leader,
+        bool opening=false,bool includeParticipants=false,bool includeStatus=false)
+    {
+        if(clock.StartedAt==0||clock.StartedAt>int.MaxValue-GuideSeconds||clock.ElapsedSeconds is <0 or >GuideSeconds
+            ||clock.CurrentDungeon is not (0 or GuideEntrance)||includeParticipants&&clock.CurrentDungeon==0
+            ||opening&&clock.CurrentDungeon!=0)
+            throw new ProtocolException("Invalid Ozma guide clock or dungeon");
+        ushort actor=Actor(leader.Actor);
+        var notices=new List<(ushort Opcode,byte[] Body)>(8);
+        if(includeParticipants)
+            notices.Add((571,new PacketWriter(9).U8(1).U32(clock.CurrentDungeon).U8(1).U8(1).U16(actor).Bytes()));
+        int elapsed=clock.ElapsedSeconds;
+        int next=Math.Min(GuideSeconds,(elapsed/TimerSeconds+1)*TimerSeconds);
+        bool unlocked=elapsed>=TimerSeconds;
+        // 100CN N583 的计时器序号是 U8，N584 只有阶段和剩余秒数。
+        notices.Add((583,new PacketWriter(13).U8(unlocked?(byte)2:(byte)1).U32(TimedDungeon)
+            .U32(clock.StartedAt+(uint)next).I32(next-elapsed).Bytes()));
+        if(opening)notices.Add((570,OzmaSymbols()));
+        notices.Add((572,OzmaBoard(clock.CurrentDungeon,unlocked)));
+        notices.Add((584,new PacketWriter(5).U8(0).I32(GuideSeconds-elapsed).Bytes()));
+        if(opening)notices.Add((StateOpcode,RunningState()));
+        // 引导模式初始理智为 100。N2066 角色字段为 32 位，末尾为耗尽标记。
+        notices.Add((2066,new PacketWriter(17).U32(1).U32(actor).U32(100).U32(100).U8(0).Bytes()));
+        if(opening)
+        {
+            // N1615 奥兹玛单人绑定组 11，一条角色名记录。
+            var name=EncodeText(leader.Name,MaximumNameBytes);
+            notices.Add((1615,new PacketWriter().U16(1).U32(11).U16(1).Block(name).U32(0).Bytes()));
+        }
+        if(opening||includeStatus)notices.Add((1330,[1,1,..new byte[14]]));
+        return notices;
+    }
+
+    private static byte[] OzmaBoard(uint current,bool unlocked)
+    {
+        ReadOnlySpan<uint> dungeons=[
+            100000593,100000594,100000595,100000596,100000598,100000599,100000600,100000601,
+            100000603,100000604,100000605,100000606,GuideEntrance,400001552,400001553,TimedDungeon];
+        var board=new PacketWriter(86).U8(0).U8((byte)dungeons.Length);
+        foreach(uint dungeon in dungeons)
+        {
+            bool open=dungeon is 100000593 or 100000594 or 100000595 or GuideEntrance||dungeon==TimedDungeon&&unlocked;
+            board.U32(dungeon).U8(open?(byte)0:(byte)2);
+        }
+        return board.U32(current).Bytes();
+    }
+
+    private static byte[] OzmaSymbols()
+    {
+        // 开场地图共有 100 个符号，只有 107、129 在初始化时置位。
+        ReadOnlySpan<(int First,int Last)> ranges=[
+            (51,71),(102,107),(121,126),(129,129),(140,140),(201,223),(227,242),(245,264),(300,305)];
+        var symbols=new PacketWriter(801).U8(100);
+        foreach(var (first,last) in ranges)
+            for(int id=first;id<=last;id++)symbols.I32(id).I32(id is 107 or 129?1:0);
+        return symbols.Bytes();
     }
 
     private static ushort Actor(ushort value)=>value is 0 or ushort.MaxValue

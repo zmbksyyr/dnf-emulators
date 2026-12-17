@@ -45,6 +45,14 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
             while(await timer.WaitForNextTickAsync(token))
             {
                 var snapshot=context.Session.Snapshot;
+                if(snapshot.Get<LocalRaidState>() is {Timer:{} raidTimer} raid&&raidTimer.Due(_time))
+                {
+                    // Keep N571/board bursts contiguous with dungeon loading and town recovery.
+                    await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+                    try{await LocalRaidModule.PulseAsync(context,raid,token);}
+                    finally{LocalRevivalModule.ProjectionGate.Release();}
+                    snapshot=context.Session.Snapshot;
+                }
                 var luckClock=snapshot.Get<LocalDungeonLuckClock>();
                 var account=snapshot.Get<LocalAccountSnapshot>();
                 if(dropSource?.LuckPolicy is not null&&LocalDungeonLuckClock.Due(luckClock,account,_time))
