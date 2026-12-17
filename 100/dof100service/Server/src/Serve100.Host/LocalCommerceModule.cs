@@ -89,7 +89,7 @@ public static class LocalCommerceModule
             case 22:LocalCommercePackets.ReadSale(body);break;
             case 23:LocalEquipmentRepairPackets.Read(body);break;
             case 26:LocalCommercePackets.ReadDisassembly(body);break;
-            case 64:LocalCommercePackets.ReadCashSelections(body);break;
+            case 64:LocalCommercePackets.ReadCashSelections(MileageAsCash(body));break;
             case 95:LocalCommercePackets.ReadMail(body,false);break;
             case 96:LocalEntryPackets.ReadEmptyRequest(body);break;
             case 134:LocalCommercePackets.ReadMail(body,true);break;
@@ -101,10 +101,43 @@ public static class LocalCommerceModule
             case 510:LocalCommercePackets.ReadGiftBoxOpen(body);break;
         }
     }
+    // C64 首字节 01 = 积分付款（成品服抓包 20261217-145343 @1087/@1092），其余格式与点券购物车相同。
+    private static ReadOnlySpan<byte> MileageAsCash(ReadOnlySpan<byte> body)
+    {if(body.Length==0||body[0]!=1)return body;var copy=body.ToArray();copy[0]=0;return copy;}
+
+    private static async ValueTask<RouteResult> MileageBuyAsync(WirePacket packet,RouteContext context,CancellationToken token)
+    {
+        ValueTask Send(byte cls,ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,cls,op,packet.Sequence,body),token);
+        LocalCashSelection[] rows;
+        try{rows=LocalCommercePackets.ReadCashSelections(MileageAsCash(packet.Body));}
+        catch(ProtocolException ex){await Send(1,64,LocalCommercePackets.CashRejected(0));return new("LocalMileageRejected",ex.Message);}
+        var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+        var offers=rows.Select(row=>LocalMileageShop.Find(row.Commodity)).ToArray();
+        var gm=LocalGmModule.Current;
+        if(account?.Selected is null||gm is null||offers.Any(o=>o is null))
+        {await Send(1,64,LocalCommercePackets.CashRejected(rows.FirstOrDefault()?.Commodity??0));return new("LocalMileageRejected","Unknown mileage product");}
+        long total=offers.Sum(o=>(long)o!.Price);
+        if(LocalMileage.Change(account.Account,-total) is not var (before,after))
+        {await Send(1,64,LocalCommercePackets.CashRejected(rows[0].Commodity,11));return new("LocalMileageRejected","Insufficient mileage");}
+        for(int i=0;i<rows.Length;i++)await Send(1,64,LocalCommercePackets.CashBought(rows[i].Commodity,(uint)i,(uint)(rows.Length-1),-1));
+        await Send(0,524,LocalMileage.ChangePacket(before,after));
+        long refund=0;
+        foreach(var offer in offers)
+        {
+            var granted=await gm.GrantAsSystemAsync(context,packet.Sequence,offer!.TemplateId,offer.Count,token);
+            if(granted.Result!=LocalGmStatus.Granted)refund+=offer.Price;
+        }
+        // 背包满/道具无法发放：退回对应积分。
+        if(refund>0&&LocalMileage.Change(account.Account,refund) is var (rb,ra))await Send(0,524,LocalMileage.ChangePacket(rb,ra));
+        await context.RecordResultAsync("LocalMileageBought",System.Text.Json.JsonSerializer.Serialize(new
+            {Skus=rows.Select(r=>r.Commodity),Spent=total,Refund=refund,Balance=after.Balance+refund}));
+        return new("LocalMileageBought",null);
+    }
     private sealed class Handler(ushort opcode) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
+            if(opcode==64&&packet.Body.Length>0&&packet.Body[0]==1)return await MileageBuyAsync(packet,context,token);
             LocalCommerceCommand command;
             try{command=Parse(packet);}catch(ProtocolException ex)
             {
