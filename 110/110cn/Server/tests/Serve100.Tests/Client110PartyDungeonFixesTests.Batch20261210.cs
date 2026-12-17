@@ -21,7 +21,13 @@ internal static partial class Client110PartyDungeonFixesTests
         yield return ("110CN Party 2026-12-10 P1-3: town SendRoster emits N26, application to non-leader redirects to leader, and cross-area gear change unicasts 110CN Mode0",
             TownRosterEmitsN26NonLeaderApplicationRedirectsAndCrossAreaGearSyncsMode0);
         yield return ("110CN Party 2026-12-10 P1-5: C166->N153 live HP% poll and N1662(13B)->C1646(4B)->ACK1646(1B/7B) mid-dungeon disconnect rejoin + clear",
-            RealtimeC166AndDisconnectedMidDungeonRejoinFullLifecycle);
+            () => RealtimeC166AndDisconnectedMidDungeonRejoinFullLifecycle(DisconnectState.Current));
+        yield return ("110CN Party disconnect rejoin excludes a retired owner after same-character reselection",
+            () => RealtimeC166AndDisconnectedMidDungeonRejoinFullLifecycle(DisconnectState.Reselected));
+        yield return ("110CN Party disconnect rejoin excludes an obsolete account epoch",
+            () => RealtimeC166AndDisconnectedMidDungeonRejoinFullLifecycle(DisconnectState.ChangedEpoch));
+        yield return ("110CN Party disconnect rejoin expires a queued offer on reselection and permits a fresh offer",
+            () => RealtimeC166AndDisconnectedMidDungeonRejoinFullLifecycle(DisconnectState.ReselectedAfterOffer));
         yield return ("110CN Elvenmere LifecycleWrapper never re-acquires LocalSessionProjectionGate over already-serialized C15/C34/C36/C37/C39/C40/C46/C117 routes",
             ElvenmereLifecycleWrapperNeverDeadlocksSerializedInnerRoutes);
     }
@@ -495,7 +501,9 @@ internal static partial class Client110PartyDungeonFixesTests
     // Case 10: P1-5 C166->N153 实时血量轮询 + 副本中途掉线重登 N1662(13B)->C1646(4B)->ACK1646(1B/7B) 无损归队通关
     // -------------------------------------------------------------------------
 
-    private static async Task RealtimeC166AndDisconnectedMidDungeonRejoinFullLifecycle()
+    private enum DisconnectState { Current, Reselected, ChangedEpoch, ReselectedAfterOffer }
+
+    private static async Task RealtimeC166AndDisconnectedMidDungeonRejoinFullLifecycle(DisconnectState state)
     {
         byte[] material = Enumerable.Range(0, LocalChannelInformationPackets.CodecMaterialLength)
             .Select(i => (byte)((i * 17 + 3) & 0xFF)).ToArray();
@@ -550,9 +558,25 @@ internal static partial class Client110PartyDungeonFixesTests
         Check.Equal((byte)100, n153[3]);
         Check.Equal((byte)45, n153[9]);
 
-        // 队员 P1 (Slot 1) 在副本首房中途意外掉线 (ClosedAsync)
+        // TcpServer cancels and joins the session before invoking party cleanup.
         f.ClearFrames();
+        var guest = f.Players[1];
+        var originalIdentity = guest.Identity;
+        Check.True(f.Core.World.ForDisconnectedSession(guest.Session, 19) is null);
+        if (state == DisconnectState.Reselected)
+        {
+            var selection = guest.Session.Snapshot.Get<LocalChannelState>()!;
+            await guest.Publish(selection with { SelectionGeneration = selection.SelectionGeneration + 1 });
+        }
+        if (state == DisconnectState.ChangedEpoch)
+            await guest.Publish(guest.Account with { Epoch = guest.Account.Epoch + 1 });
+        guest.Session.Cancel();
+        await guest.Session.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+        Check.False(originalIdentity.IsCurrent(false));
+        Check.True(f.Core.World.For(originalIdentity) is null);
+        Check.True(f.Core.World.ForDisconnectedSession(guest.Session, 20) is null);
         await f.Module.ClosedAsync(f.Contexts[1], CancellationToken.None);
+        Check.True(f.Core.World.ForDisconnectedSession(guest.Session, 19) is null);
         Check.Equal(1, f.Core.World.For(f.Leader)!.Members.Length);
 
         // P1 使用新会话 (Epoch + 1) 重登进城，发 C2 + C35 -> 单播收到 13B N1662（老队友 P0 不收 N1662）
@@ -587,6 +611,7 @@ internal static partial class Client110PartyDungeonFixesTests
             new LocalDungeonActorSpace(reconnectedSession.Id, 6000));
 
         var reconnectedSent = new List<WirePacket>();
+        Func<bool>? offerCurrent = null;
         var reconnectedCtx = new RouteContext(
             reconnectedSession,
             (raw, _) =>
@@ -606,7 +631,11 @@ internal static partial class Client110PartyDungeonFixesTests
             {
                 if (!guard()) return false;
                 foreach (var raw in frames)
-                    reconnectedSent.Add(PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient));
+                {
+                    var frame = PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient);
+                    if (frame is { Class: 0, Opcode: Client110PartyPackets.DisconnInfoNoticeOpcode }) offerCurrent = guard;
+                    reconnectedSent.Add(frame);
+                }
                 return true;
             }
         };
@@ -617,16 +646,45 @@ internal static partial class Client110PartyDungeonFixesTests
         f.ClearFrames();
         await f.Module.HandleAsync(ClientPacket(35, new byte[7], 1105), new StubInnerHandler(), reconnectedCtx, CancellationToken.None);
 
+        byte[] c1646Ok = new PacketWriter(4).U32(partyId).Bytes();
+        if (state is DisconnectState.Reselected or DisconnectState.ChangedEpoch)
+        {
+            Check.False(reconnectedSent.Any(p => p.Class == 0 && p.Opcode == Client110PartyPackets.DisconnInfoNoticeOpcode));
+            var rejected = await f.Module.HandleAsync(ClientPacket(Client110PartyPackets.RejoinPartyOpcode, c1646Ok, 1106),
+                null, reconnectedCtx, CancellationToken.None);
+            Check.Equal("Client110PartyRejoinRejected", rejected.Outcome);
+            Check.Bytes(Client110PartyPackets.RejoinPartyRejected110(20, partyId),
+                reconnectedSent.Single(p => p.Class == 1 && p.Opcode == Client110PartyPackets.RejoinPartyOpcode).Body);
+            Check.Equal(1, f.Core.World.For(f.Leader)!.Members.Length);
+            return;
+        }
+        Check.True(reconnectedSent.Any(p => p.Class == 0 && p.Opcode == Client110PartyPackets.DisconnInfoNoticeOpcode),
+            "A retired member must receive the original party rejoin offer after reconnecting");
         var n1662 = reconnectedSent.Single(p => p.Class == 0 && p.Opcode == Client110PartyPackets.DisconnInfoNoticeOpcode).Body;
         Check.Equal(13, n1662.Length);
         Check.Equal((uint)partyId, BinaryPrimitives.ReadUInt32LittleEndian(n1662.AsSpan(0, 4)));
         Check.Equal(1u, BinaryPrimitives.ReadUInt32LittleEndian(n1662.AsSpan(9, 4)));
         Check.True(!f.Sent[0].Any(p => p.Class == 0 && p.Opcode == Client110PartyPackets.DisconnInfoNoticeOpcode));
+        Check.True(offerCurrent?.Invoke() == true);
+        if (state == DisconnectState.ReselectedAfterOffer)
+        {
+            var firstOffer = offerCurrent!;
+            var channel = reconnectedSession.Snapshot.Get<LocalChannelState>()!;
+            await reconnectedPlayer.Publish(channel with { SelectionGeneration = channel.SelectionGeneration + 1 });
+            Check.False(firstOffer());
+            f.ClearFrames();
+            await f.Module.HandleAsync(ClientPacket(35, new byte[7], 1106), new StubInnerHandler(), reconnectedCtx, CancellationToken.None);
+            await f.Module.HandleAsync(ClientPacket(35, new byte[7], 1107), new StubInnerHandler(), reconnectedCtx, CancellationToken.None);
+            Check.Equal(1, reconnectedSent.Count(p => p.Class == 0 && p.Opcode == Client110PartyPackets.DisconnInfoNoticeOpcode));
+            Check.True(offerCurrent?.Invoke() == true);
+            Check.False(firstOffer());
+            return;
+        }
 
         f.ClearFrames();
-        byte[] c1646Ok = new PacketWriter(4).U32(partyId).Bytes();
         var rejoinRes = await f.Module.HandleAsync(ClientPacket(Client110PartyPackets.RejoinPartyOpcode, c1646Ok, 1106), null, reconnectedCtx, CancellationToken.None);
         Check.Equal("Client110PartyRejoinedInDungeon", rejoinRes.Outcome);
+        Check.True(offerCurrent?.Invoke() == false);
 
         Check.Bytes([1], reconnectedSent.Single(p => p.Class == 1 && p.Opcode == Client110PartyPackets.RejoinPartyOpcode).Body);
         Check.True(reconnectedSent.Any(p => p.Class == 0 && p.Opcode == 27 && p.Body.Length == 44));

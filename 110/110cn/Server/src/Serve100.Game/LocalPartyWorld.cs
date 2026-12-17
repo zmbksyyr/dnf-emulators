@@ -58,6 +58,19 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         return snapshot.Active&&identity.IsCurrent(false)?snapshot.Get<LocalPartyWorldState>()?.For(identity):null;
     }
 
+    // TCP joins the retired owner before party cleanup. A disconnected member can
+    // supply the previous slot for rejoining, but cannot authorize a party command.
+    public LocalPartyRoster? ForDisconnectedSession(GameSession session,int channel)
+    {
+        var departed=session.Snapshot;
+        if(departed.Active||!session.Completion.IsCompletedSuccessfully||session.UncertainCommit is not null)return null;
+        var snapshot=_owner.Snapshot;
+        if(!snapshot.Active)return null;
+        return snapshot.Get<LocalPartyWorldState>()?.Parties.Values.FirstOrDefault(party=>
+            party.Members.Any(member=>member.Identity.Session==session&&member.Identity.Channel==channel
+                &&member.Identity.MatchesDisconnectedSelection(departed)));
+    }
+
     public LocalPartyRoster? ForCharacter(uint characterId)
     {
         if(characterId is 0 or >ushort.MaxValue)return null;

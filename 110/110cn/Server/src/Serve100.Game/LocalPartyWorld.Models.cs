@@ -48,9 +48,16 @@ public sealed record LocalPartyIdentity(GameSession Session,string Account,Guid 
     public bool IsCurrent(bool ready=true)=>Current(Session.Snapshot,ready);
 
     private bool Current(SessionSnapshot snapshot,bool ready)
+        =>snapshot.Active&&MatchesSelection(snapshot,ready);
+
+    // This comparison is only for looking up the departed member of an existing roster.
+    internal bool MatchesDisconnectedSelection(SessionSnapshot snapshot)
+        =>!snapshot.Active&&MatchesSelection(snapshot,ready:false);
+
+    private bool MatchesSelection(SessionSnapshot snapshot,bool ready)
     {
         var account=snapshot.Get<LocalAccountSnapshot>();var channel=snapshot.Get<LocalChannelState>();
-        if(!snapshot.Active||account is null||account.Phase==LocalEntryPhase.Exited||!LocalEntryRules.Owns(account,Session.Id)
+        if(account is null||account.Phase==LocalEntryPhase.Exited||!LocalEntryRules.Owns(account,Session.Id)
             ||account.Account!=Account||account.OwnerGuid!=Owner||account.Epoch!=Epoch||account.Selected?.Id!=Character
             ||account.Selected is null||channel is null||channel.SelectionGeneration!=SelectionGeneration)
             return false;

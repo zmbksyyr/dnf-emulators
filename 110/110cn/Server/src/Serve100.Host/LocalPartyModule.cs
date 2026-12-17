@@ -37,7 +37,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         ImmutableDictionary<uint,LocalDungeonGroundDrop> OriginalGroundDrops,
         DateTimeOffset ExpiresAt)
     {
-        public Guid NotifiedSessionId {get;set;}
+        public (Guid Session,long Epoch,long Selection)? Notified {get;init;}
     }
     private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Account,ushort CharacterId),DisconnectedPartyTicket> _disconnectedTickets=new();
 
@@ -180,16 +180,22 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
     public async Task ClosedAsync(RouteContext context,CancellationToken token)
     {
         _townPeers.Remove(context.Session);
-        if(context.Session.Snapshot.Get<LocalChannelState>() is {} scene&&LocalRaidLobbyRules.TryGetType(scene.Kind,out _))return;
-        var beforeRoster=context.Client110Bridge&&CaptureScope(context.Session,context.ChannelId,ready:false) is {} closingId
-            ?world.For(closingId):null;
+        var snapshot=context.Session.Snapshot;
+        if(snapshot.Get<LocalChannelState>() is {} scene&&LocalRaidLobbyRules.TryGetType(scene.Kind,out _))return;
+        LocalPartyRoster? beforeRoster=null;
+        if(context.Client110Bridge)
+        {
+            if(!snapshot.Active)beforeRoster=world.ForDisconnectedSession(context.Session,context.ChannelId);
+            else if(CaptureScope(context.Session,context.ChannelId,ready:false) is {} closingId)beforeRoster=world.For(closingId);
+        }
         DisconnectedPartyTicket? pendingTicket=null;
         if(context.Client110Bridge&&beforeRoster is {Members.Length:>=2}
-            &&beforeRoster.Members.FirstOrDefault(m=>m.Identity.Session.Id==context.Session.Id) is {} closingMember
-            &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Account:{Length:>0} accName,Selected:{Id:>0} selChar})
+            &&beforeRoster.Members.FirstOrDefault(m=>m.Identity.Session==context.Session) is {} closingMember
+            &&snapshot.Get<LocalAccountSnapshot>() is {Account:{Length:>0} accName,Selected:{Id:>0} selChar} account)
         {
-            var beforeRun=context.Session.Snapshot.Get<LocalDungeonState>();
-            bool activeRun=beforeRun is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready}&&beforeRun.RunId!=Guid.Empty;
+            var beforeRun=snapshot.Get<LocalDungeonState>();
+            bool activeRun=beforeRun is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready}
+                &&beforeRun.RunId!=Guid.Empty&&beforeRun.Current(account);
             pendingTicket=new(
                 accName,
                 selChar.Id,
@@ -207,8 +213,14 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         if(dungeons is not null)await dungeons.CloseAsync(context,token,Publish);
         var closed=await world.CloseAsync(context.Session.Id,token);
         Publish(closed,context);
-        if(pendingTicket is not null)
+        if(pendingTicket is not null&&world.FindById(pendingTicket.PartyId) is {Members.Length:>0} remaining
+            &&remaining.Generation==pendingTicket.PartyGeneration)
+        {
+            var now=DateTimeOffset.UtcNow;
+            foreach(var entry in _disconnectedTickets)
+                if(entry.Value.ExpiresAt<now)_disconnectedTickets.TryRemove(entry);
             _disconnectedTickets[(pendingTicket.Account,pendingTicket.CharacterId)]=pendingTicket;
+        }
         await EvictRemovedLegionWaitingMembersAsync(closed,context,CancellationToken.None);
         if(beforeRoster is not null)
             await Client110AdvancedDungeonModule.NotifyPartyRosterChangedAsync(beforeRoster,context,CancellationToken.None);
@@ -644,32 +656,35 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
 
     private void TryNotifyDisconnectedPartyRejoin110(RouteContext context)
     {
-        var snap=context.Session.Snapshot;
-        if(snap.Get<LocalAccountSnapshot>() is not {Account:{Length:>0} accName,Selected:{Id:>0} character})return;
-        if(!_disconnectedTickets.TryGetValue((accName,character.Id),out var ticket))return;
-        if(DateTimeOffset.UtcNow>ticket.ExpiresAt)
+        if(context.TrySendBatch is not {} send||context.Session.Snapshot.Get<LocalAccountSnapshot>()
+            is not {Account:{Length:>0} account,Selected:{Id:>0} character})return;
+        var key=(account,character.Id);
+        if(!_disconnectedTickets.TryGetValue(key,out var ticket)
+            ||CaptureScope(context.Session,context.ChannelId) is not {} recipient
+            ||recipient.Account!=account||recipient.Character!=character.Id)return;
+        if(DateTimeOffset.UtcNow>ticket.ExpiresAt||world.For(recipient) is not null)
         {
-            _disconnectedTickets.TryRemove((accName,character.Id),out _);
+            _disconnectedTickets.TryRemove(new(key,ticket));
             return;
         }
-        if(ticket.NotifiedSessionId==context.Session.Id)return;
-        if(CaptureScope(context.Session,context.ChannelId,ready:false) is {} existing&&world.For(existing) is not null)
-        {
-            _disconnectedTickets.TryRemove((accName,character.Id),out _);
-            return;
-        }
+        var selection=(context.Session.Id,recipient.Epoch,recipient.SelectionGeneration);
+        if(ticket.Notified==selection)return;
         var liveParty=world.FindById(ticket.PartyId);
-        if(liveParty is null||liveParty.Generation!=ticket.PartyGeneration||liveParty.Members.IsEmpty
-            ||liveParty.Members.Length>=liveParty.Settings.Capacity||ticket.ChannelId!=context.ChannelId)
+        if(liveParty is null||liveParty.Generation!=ticket.PartyGeneration||liveParty.Members.IsEmpty)
         {
-            if(liveParty is null||liveParty.Generation!=ticket.PartyGeneration||liveParty.Members.IsEmpty)
-                _disconnectedTickets.TryRemove((accName,character.Id),out _);
+            _disconnectedTickets.TryRemove(new(key,ticket));
             return;
         }
-        ticket.NotifiedSessionId=context.Session.Id;
+        if(liveParty.Members.Length>=liveParty.Settings.Capacity||ticket.ChannelId!=context.ChannelId)return;
+        var offer=ticket with {Notified=selection};
+        if(!_disconnectedTickets.TryUpdate(key,offer,ticket))return;
         byte[] n1662=Frame(Client110PartyPackets.DisconnInfoNoticeOpcode,
             Client110PartyPackets.DisconnInfo110(liveParty.Id,(byte)Client110ChannelDirectoryPackets.DefaultServerGroup,checked((ushort)ticket.ChannelId),modeFlag:1));
-        context.TrySendBatch?.Invoke([n1662],()=>context.Session.Snapshot.Active);
+        bool Current()=>recipient.IsCurrent()&&DateTimeOffset.UtcNow<=offer.ExpiresAt
+            &&_disconnectedTickets.TryGetValue(key,out var current)&&ReferenceEquals(current,offer)
+            &&world.For(recipient) is null&&world.FindById(offer.PartyId) is {Members.Length:>0} party
+            &&party.Generation==offer.PartyGeneration&&party.Members.Length<party.Settings.Capacity;
+        if(!send([n1662],Current))_disconnectedTickets.TryUpdate(key,ticket,offer);
     }
 
     private async ValueTask<RouteResult> HandleRejoinParty110Async(WirePacket packet,IFrameHandler? inner,RouteContext context,CancellationToken token)
