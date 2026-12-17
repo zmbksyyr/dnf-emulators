@@ -97,6 +97,8 @@ public sealed partial class CharStore
 		}
 	}
 
+	internal AppConfig Config => _cfg;
+
 	public CharStore(AppConfig cfg, FileLog log, string root)
 	{
 		_cfg = cfg;

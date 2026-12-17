@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Npgsql;
 
 namespace FreshRoot;
 
@@ -76,55 +77,79 @@ public sealed record MenuOptions(byte[] General=null, byte[] Keys=null, byte[] C
     }
 }
 
-public sealed class MenuStore(string root)
+public sealed class MenuStore(AppConfig cfg)
 {
-    readonly object gate=new();
-    string PathFor(string account)
+    // settings 表 kind=10005 按账号保存菜单选项与快捷键（JSON），不再写 state/menu/*.json。
+    const int SettingsKind = 10005;
+    readonly string _connectionString = cfg.ConnectionString;
+    readonly object gate = new();
+
+    static MenuOptions Decode(byte[]? bytes)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(account);
-        return Path.Combine(root,"menu",Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(account)))+".json");
+        if (bytes == null) return new();
+        var value = JsonSerializer.Deserialize<MenuOptions>(bytes);
+        if (value?.Valid() != true) throw new InvalidDataException("Invalid account options");
+        return value;
     }
+
     public MenuOptions Load(string account)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(account);
         lock(gate)
         {
-            var path=PathFor(account);
-            if(!File.Exists(path))return new();
-            var value=JsonSerializer.Deserialize<MenuOptions>(File.ReadAllBytes(path));
-            if(value?.Valid()!=true)throw new InvalidDataException("Invalid account options");
-            return value;
+            using var conn = new NpgsqlConnection(_connectionString);
+            conn.Open();
+            using var cmd = new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=@k", conn);
+            cmd.Parameters.AddWithValue("a", account);
+            cmd.Parameters.AddWithValue("k", SettingsKind);
+            return Decode(cmd.ExecuteScalar() as byte[]);
         }
     }
+
     public MenuOptions Save(string account,int op,int job,byte[] body)=>Save(account,op,job,body,out _);
     public MenuOptions Save(string account,int op,int job,byte[] body,out bool changed)
     {
         changed=false;
+        ArgumentException.ThrowIfNullOrWhiteSpace(account);
         lock(gate)
         {
-            var previous=Load(account);
-            var value=previous.Change(op,job,body);
-            if(value==null)return null;
-            var bytes=JsonSerializer.SerializeToUtf8Bytes(value);
-            if(bytes.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(previous)))return value;
-            var path=PathFor(account);
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
-            try{File.WriteAllBytes(tmp,bytes);File.Move(tmp,path,true);changed=true;}
-            finally{if(File.Exists(tmp))File.Delete(tmp);}
+            using var conn = new NpgsqlConnection(_connectionString);
+            conn.Open();
+            using var tx = conn.BeginTransaction();
+            byte[]? existing;
+            using (var read = new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=@k FOR UPDATE", conn, tx))
+            {
+                read.Parameters.AddWithValue("a", account);
+                read.Parameters.AddWithValue("k", SettingsKind);
+                existing = read.ExecuteScalar() as byte[];
+            }
+            var previous = Decode(existing);
+            var value = previous.Change(op,job,body);
+            if (value == null) { tx.Rollback(); return null; }
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(value);
+            if (existing != null && bytes.AsSpan().SequenceEqual(existing)) { tx.Commit(); return value; }
+            using (var write = new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,@k,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body", conn, tx))
+            {
+                write.Parameters.AddWithValue("a", account);
+                write.Parameters.AddWithValue("k", SettingsKind);
+                write.Parameters.AddWithValue("b", bytes);
+                write.ExecuteNonQuery();
+            }
+            tx.Commit();
+            changed=true;
             return value;
         }
     }
 }
-
 public sealed partial class GameServer
 {
     MenuStore _menu;
-    MenuStore Menu=>System.Threading.LazyInitializer.EnsureInitialized(ref _menu,()=>new MenuStore(_store.StateDir));
+    MenuStore Menu=>System.Threading.LazyInitializer.EnsureInitialized(ref _menu,()=>new MenuStore(_store.Config));
     MenuOptions LoadMenu(GameSession s)
     {
         if(s.Selected==null||s.Selected.AccountId!=s.Account)return new();
         try{return Menu.Load(s.Account);}
-        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+        catch(Exception ex)
         {
             _log.Write($"menu load failed char={s.Selected.Id} {ex.GetType().Name}");
             return new();
@@ -142,7 +167,7 @@ public sealed partial class GameServer
         MenuOptions next;
         bool changed;
         try{next=Menu.Save(s.Account,op,row.Job,body,out changed);}
-        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+        catch(Exception ex)
         {
             _log.Write($"menu save failed char={row.Id} op={op} {ex.GetType().Name}");
             return;
