@@ -37,6 +37,16 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
             if(context.Snapshot.Get<LocalEquipmentCraftReplay>() is {} replay && replay.Request==request && replay.Scene==scene
                 && replay.Revision==before.Revision && replay.AccountRevision==before.AccountRevision)
                 return new("LocalEquipmentCraft",replay.Outcome with {Account=account,Assets=before,Replay=replay});
+            // Mail and operator grants can add previously unseen templates after startup.
+            // Resolve only actual inventory IDs, before planning and outside the SQLite writer.
+            var rows=LocalItemRules.All(before);
+            var target=rows.SingleOrDefault(row=>row.Location==craft.List && row.Slot==craft.Slot);
+            if(craft.List is 0 or 3 && target is not null && target.Template.Kind!=LocalItemKind.Stackable)
+            {
+                var material=rows.SingleOrDefault(row=>row.Location==0 && row.Slot==craft.MaterialSlot && row.Template.Kind==LocalItemKind.Stackable);
+                try{catalog.PrepareUse(target.Template.TemplateId,material?.Template.TemplateId??0);}
+                catch(IOException){return Reject("Crafting item resource could not be prepared");}
+            }
             var plan=LocalEquipmentCraftRules.Plan(account,before,craft,catalog,templates,draw?.Invoke()??RandomNumberGenerator.GetInt32(100000),RandomNumberGenerator.GetInt32(int.MaxValue));
             var write=await store.PrepareEquipmentCraftAsync(account,before,plan.Assets,catalog,templates,token);
             try{return new("LocalEquipmentCraft",Prepared:new Prepared(write,account,before,plan,request,scene));}

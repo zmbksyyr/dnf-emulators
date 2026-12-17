@@ -39,6 +39,7 @@ internal static class EquipmentCraftTests
             _=>null
         };
         public LocalEquipmentTicketDefinition? FindEquipmentTicket(uint id)=>Tickets.GetValueOrDefault(id);
+        public void PrepareUse(uint target,uint material){ }
         public LocalEquipmentEnchantDefinition? FindEnchant(uint id)=>id==Bead?Enchant:null;
         public LocalEquipmentCraftQuote QuoteUpgrade(LocalEquipmentCraftEquipmentDefinition equipment,byte currentLevel,LocalEquipmentCraftMethod method)
         {QuoteCalls++;return Cost;}
@@ -54,6 +55,7 @@ internal static class EquipmentCraftTests
         yield return ("Equipment crafting refuses locked opaque targets wrong materials and ineligible enchant sources",Rejections);
         yield return ("Equipment crafting exact SQLite transaction rejects forged receipts and generic writers then survives rollback cancellation and reconnect",Storage);
         yield return ("Equipment tickets consume their own slot and the book applies the selected attribute",Tickets);
+        yield return ("Portable equipment attempts validate both level ranges, exact source, penalty and book amplification",Portable);
         yield return ("Amplification book keeps mythology variant tail on a mythic target",MythicBook);
         yield return ("Amplification books invest twist and random upgrade according to their registration",BookActions);
         yield return ("Wisdom product remodeling keeps custom detail advances stages and applies weighted downgrade or destruction",Remodel);
@@ -155,6 +157,55 @@ internal static class EquipmentCraftTests
         foreach(var restricted in new[]{catalog.Enchant with {EquipmentTypes=["[coat]"]},catalog.Enchant with {TargetTemplateIds=[Armor]},
             catalog.Enchant with {LimitedTemplateIds=[Armor]},catalog.Enchant with {ResourceHash=OtherHash}})
             Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftRules.Plan(f.Account,before,enchantCommand,new Catalog{Enchant=restricted},templates,0));
+    }
+    private static async Task Portable()
+    {
+        var f=await Seed("portable");var templates=new Templates();var before=f.Assets;
+        var weapon=Item(before,Weapon);var device=Item(before,Bead);
+        var command=new LocalEquipmentCraftCommand(1,LocalEquipmentCraftMethod.Reinforce,0,weapon.Slot,Weapon,(short)device.Slot);
+        var rule=new LocalEquipmentTicketDefinition(Bead,LocalEquipmentTicketKind.PortableReinforce,0,[],Hash)
+            {MinimumEquipmentLevel=60,MaximumEquipmentLevel=60,MaximumStage=0,TargetIds=[Weapon]};
+        Catalog Make(LocalEquipmentTicketDefinition item)=>new(99)
+            {Tickets=ImmutableDictionary<uint,LocalEquipmentTicketDefinition>.Empty.Add(Bead,item)};
+        var catalog=Make(rule);var boosted=Make(rule with {SuccessBonus=30000});
+        LocalEquipmentCraftPlan Plan(LocalAssetsSnapshot assets,Catalog rules,int draw=99999,LocalEquipmentCraftCommand? use=null)
+            =>LocalEquipmentCraftRules.Plan(f.Account,assets,use??command,rules,templates,draw);
+        var success=Plan(before,catalog);var failed=Plan(before,catalog,49999);
+        Check.True(success.Result.Succeeded && !failed.Result.Succeeded);
+        Check.True(!Plan(before,boosted,34999).Result.Succeeded && Plan(before,boosted,35000).Result.Succeeded);
+        foreach(var plan in new[]{success,failed})
+        {
+            Check.Equal(before.Gold,plan.Assets.Gold);Check.True(LocalItemRules.Same(Item(before,Material),Item(plan.Assets,Material)));
+            Check.Equal(device.InstanceId,Item(plan.Assets,Bead).InstanceId);Check.Equal(2u,Item(plan.Assets,Bead).Count);
+            Check.Equal((byte)(plan.Result.Succeeded?1:0),Item(plan.Assets,Weapon).Raw119[10]);
+            Check.Equal(weapon.InstanceId,Item(plan.Assets,Weapon).InstanceId);
+        }
+        Check.Throws<InvalidDataException>(()=>Plan(success.Assets,catalog));
+        foreach(var invalid in new[]{rule with {MinimumEquipmentLevel=61},rule with {MaximumEquipmentLevel=59},
+            rule with {MinimumStage=1},rule with {ResourceHash=OtherHash},rule with {TargetIds=[Armor]},
+            rule with {MinimumCharacterLevel=99},rule with {MaximumCharacterLevel=1},rule with {Kind=LocalEquipmentTicketKind.Amplify}})
+            Check.Throws<InvalidDataException>(()=>Plan(before,Make(invalid)));
+        foreach(var bad in new[]{command with {Mode=1},command with {Method=LocalEquipmentCraftMethod.Forge,Mode=1},
+            command with {Method=LocalEquipmentCraftMethod.Remodel},command with {ProtectionSlot=1},command with {NpcMaterialSlot=3},
+            command with {Method=LocalEquipmentCraftMethod.Ticket,BookAction=0},command with {TemplateId=Armor}})
+            Check.Throws<InvalidDataException>(()=>Plan(before,catalog,use:bad));
+        foreach(var bad in new[]{device.Attributes with {Locked=true},device.Attributes with {ExpiresAt=1}})
+            Check.Throws<InvalidDataException>(()=>Plan(Replace(before,Bead,row=>row with {Attributes=bad}),catalog));
+        var upgraded=Replace(before,Weapon,row=>LocalEquipmentCraftRules.WithAttributes(row,row.Attributes with {Reinforcement=3}));
+        var penalty=Make(rule with {MaximumStage=3});
+        penalty.Cost=penalty.Cost with {PenaltyType=2,PenaltyLoss=2};
+        Check.Equal((byte)1,Plan(upgraded,penalty,0).Result.NewLevel);
+        penalty.Cost=penalty.Cost with {PenaltyType=3,DestroyRewards=ImmutableDictionary<uint,uint>.Empty.Add(Reward,7)};
+        var destroyed=Plan(upgraded,penalty,0);
+        Check.Equal((byte)3,destroyed.Result.ResultCode);Check.Equal(7u,Item(destroyed.Assets,Reward).Count);
+        Check.True(LocalItemRules.All(destroyed.Assets).All(row=>row.InstanceId!=weapon.InstanceId));
+        var amplify=command with {Method=LocalEquipmentCraftMethod.Amplify};
+        var amplifier=Make(rule with {Kind=LocalEquipmentTicketKind.PortableAmplify});
+        Check.Throws<InvalidDataException>(()=>Plan(before,amplifier,use:amplify));
+        var invested=Replace(before,Weapon,row=>LocalEquipmentCraftRules.WithAttributes(row,row.Attributes with {AmplificationType=3}));
+        var result=Item(Plan(invested,amplifier,use:amplify).Assets,Weapon);
+        Check.Equal((byte)1,result.Raw119[10]);Check.Equal((byte)3,result.Raw119[19]);Check.Equal((ushort)0,result.Attributes.AmplificationValue);
+        Check.Throws<InvalidDataException>(()=>Plan(invested,catalog));
     }
     private static async Task Tickets()
     {

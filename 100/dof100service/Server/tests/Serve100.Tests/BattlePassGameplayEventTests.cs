@@ -53,6 +53,10 @@ internal static class BattlePassGameplayEventTests
         Check.Equal(0,LocalBattlePassGameplayEvents.Events(account,enchant,c,enchant).Length);
         Check.Equal(0,LocalBattlePassGameplayEvents.Events(account,assets,c,Add(Craft(LocalEquipmentCraftMethod.Enchant,false))).Length);
         var ticket=Craft(LocalEquipmentCraftMethod.Reinforce,true);
+        var ticketResult=JsonSerializer.Deserialize<LocalEquipmentCraftResult>(ticket.Result)!;
+        foreach(var kind in new[]{LocalEquipmentTicketKind.Reinforce,LocalEquipmentTicketKind.PortableReinforce})
+            Check.Equal(0,LocalBattlePassGameplayEvents.Events(account,assets,c,
+                Add(ticket with {Result=JsonSerializer.Serialize(ticketResult with {Consumable=kind})})).Length);
         var ticketInput=JsonSerializer.Deserialize<LocalEquipmentCraftInput>(ticket.Input)!;
         ticket=ticket with {Input=JsonSerializer.Serialize(ticketInput with {Command=ticketInput.Command with {Mode=1}})};
         Check.Equal(0,LocalBattlePassGameplayEvents.Events(account,assets,c,Add(ticket)).Length);

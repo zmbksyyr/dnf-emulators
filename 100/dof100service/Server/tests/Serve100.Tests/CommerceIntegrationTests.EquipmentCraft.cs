@@ -3,6 +3,8 @@ using System.Collections.Immutable;
 using System.Net.Sockets;
 using System.Text.Json;
 using Serve100.Game;
+using Serve100.Host;
+using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
 
@@ -19,7 +21,7 @@ internal static partial class CommerceIntegrationTests
         yield return ("Equipment crafting TCP upgrade delta clears exhausted material stacks and updates only the worn target",EquipmentUpgradeDeltaEdges);
     }
     private static LocalItemAsset CraftItem(LocalAssetsSnapshot assets,uint id)=>LocalItemRules.All(assets).Single(x=>x.Template.TemplateId==id);
-    private static async Task<string> CraftSeed(string suffix,bool amplified=false,byte reinforcement=0)
+    private static async Task<string> CraftSeed(string suffix,bool amplified=false,byte reinforcement=0,LocalAssetGrant[]? extra=null)
     {
         string folder=Path.Combine(Program.Work,"craft-tcp-"+suffix+"-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
         string database=Path.Combine(folder,"commerce.db");await Seed(database);
@@ -33,7 +35,7 @@ internal static partial class CommerceIntegrationTests
             new LocalAssetGrant(templates.Get(EquipmentCraftTests.Armor)!,1,new(987654,50)),
             new LocalAssetGrant(templates.Get(EquipmentCraftTests.Material)!,20,new(0,0)),
             new LocalAssetGrant(templates.Get(EquipmentCraftTests.Bead)!,3,new(0,0))};
-        var next=LocalAssetMutations.PlanChange(account,before,[],grants.ToImmutableArray(),new(Gold:9500));LocalAssetsSnapshot saved;
+        var next=LocalAssetMutations.PlanChange(account,before,[],grants.Concat(extra??[]).ToImmutableArray(),new(Gold:9500));LocalAssetsSnapshot saved;
         using(var write=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,next,default))
         {write.Commit();account=write.ProposedAccount;saved=write.ProposedAssets;}
         using(var exit=await store.PrepareSaveAsync(account,account with {Selected=null,OwnerGuid=Guid.Empty,Phase=LocalEntryPhase.Exited},true,default))exit.Commit();
@@ -82,6 +84,80 @@ internal static partial class CommerceIntegrationTests
         return Enumerable.Range(0,count).Select(i=>body.AsSpan(3+119*i,119).ToArray()).Single(row=>BinaryPrimitives.ReadUInt32LittleEndian(row.AsSpan(2))==id);
     }
     private static async Task<byte[]> CraftUpgradeProjection(Socket socket,ushort sequence)=>(await Expected(socket,0,14,sequence)).Body;
+    internal static async Task EquipmentConsumableTcp()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var pvf=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var craft=new LocalEquipmentCraftCatalog(pvf);craft.Prepare([]);
+        var items=new LocalPvfItemTemplates(pvf);
+        const uint sword=401040091,device=490705643,ticket=490705642,furnace=490706424,forgeTicket=490016538;
+        const uint amplified=101040585,amplifier=490705646,amplifyTicket=490705645;
+        LocalAssetGrant Grant(uint id,uint count=1)
+        {
+            items.PrepareGm(id);
+            return LocalGiftBoxRules.Grant(items.GetGm(id)!,count,DateTimeOffset.UtcNow,123456);
+        }
+        var red=Grant(amplified);
+        red=red with {Attributes=red.Attributes with {InitialAmplification=true,AmplificationType=2,AmplificationValue=12},
+            Raw119=red.Raw119.SetItem(19,(byte)2).SetItem(20,(byte)12)};
+        string folder=await CraftSeed("consumables",extra:[Grant(sword),Grant(furnace),Grant(forgeTicket),Grant(device,2),Grant(ticket),
+            red,Grant(amplifier),Grant(amplifyTicket)]);
+        await using var fixture=await Fixture.Create(folder,items:items,craft:craft);
+        using var socket=await fixture.Open();await Enter(socket);
+        Task<LocalAssetsSnapshot> Read()=>fixture.Store.ReadAssetsAsync(fixture.Account,default);
+        var before=await Read();var target=CraftItem(before,sword);
+        Check.Equal((ushort)11,target.Slot);Check.Equal((ushort)6,CraftItem(before,device).Slot);
+        Check.True(craft.FindEquipment(sword) is null && craft.FindEquipmentTicket(device) is null);
+        byte[] Use(ushort slot,byte method=0)=>new PacketWriter().U8(method).U8(0).U16(target.Slot).U32(sword)
+            .U16(slot).U16(65535).U32(10).Raw(Convert.FromHexString("D1B5C1B7D3C3B9E2BDA3")).U16(65535).U16(65535).Bytes();
+        byte[] Forge(uint id,byte mode=0)=>new PacketWriter().U8(0).U16(target.Slot).U32(sword)
+            .U16(CraftItem(before,id).Slot).U32(0).U8(mode).Bytes();
+        await Send(socket,80,Use(6,1),1870);Check.Bytes([0,19,0],(await Expected(socket,1,80,1870)).Body);
+        await Send(socket,430,Forge(furnace,1),1871);Check.Bytes([0,19,0],(await Expected(socket,1,430,1871)).Body);
+        Check.True(LocalItemRules.SameAssets(before,await Read()));
+        string db=Path.Combine(folder,"commerce.db");
+        Sql(db,"CREATE TRIGGER refuse_device BEFORE UPDATE OF attributes_json ON local_weapon_assets BEGIN SELECT RAISE(ABORT,'device rollback'); END");
+        await Send(socket,80,Use(6),1872);Check.Bytes([0,19,0],(await Expected(socket,1,80,1872)).Body);
+        Sql(db,"DROP TRIGGER refuse_device");Check.True(LocalItemRules.SameAssets(before,await Read()));
+        for(int attempt=0;attempt<2;attempt++)
+        {
+            await Send(socket,80,Use(6),1873);
+            Check.Bytes(UpgradeAck(0,6,1,0,0,1,target.Slot),(await Expected(socket,1,80,1873)).Body);
+            var delta=await CraftUpgradeProjection(socket,1873);
+            Check.Equal((byte)1,CraftDeltaRow(delta,sword)[10]);Check.Equal(1U,BinaryPrimitives.ReadUInt32LittleEndian(CraftDeltaRow(delta,device).AsSpan(6)));
+        }
+        var first=await Read();Check.Equal(before.Revision+1,first.Revision);Check.Equal(1u,CraftItem(first,device).Count);
+        ushort slot=CraftItem(before,ticket).Slot;
+        await Send(socket,80,Use(slot),1874);var expected=UpgradeAck(0,slot,0,1,0,10,target.Slot);expected[10]=1;
+        Check.Bytes(expected,(await Expected(socket,1,80,1874)).Body);
+        Check.Equal((byte)10,CraftDeltaRow(await CraftUpgradeProjection(socket,1874),sword)[10]);
+        foreach(var (id,old,level,seq) in new (uint,byte,byte,ushort)[]{(furnace,0,1,1875),(forgeTicket,1,8,1876)})
+        {
+            await Send(socket,430,Forge(id),seq);
+            var ack=new PacketWriter().U8(1).U16(CraftItem(before,id).Slot).U32(0).U8(old).U8(0).U8(level).U8(0).U16(target.Slot).Bytes();
+            Check.Bytes(ack,(await Expected(socket,1,430,seq)).Body);
+            var changed=CraftDeltaRow(await CraftUpgradeProjection(socket,seq),sword);
+            Check.Equal(level,changed[87]);Check.Equal((byte)10,changed[10]);
+        }
+        var redTarget=CraftItem(before,amplified);
+        foreach(var (id,old,level,seq) in new (uint,byte,byte,ushort)[]{(amplifier,0,1,1877),(amplifyTicket,1,7,1878)})
+        {
+            ushort source=CraftItem(before,id).Slot;
+            var request=new PacketWriter().U8(1).U8(0).U16(redTarget.Slot).U32(amplified).U16(source).U16(65535).U32(0).U16(65535).U16(65535).Bytes();
+            await Send(socket,80,request,seq);
+            var ack=UpgradeAck(1,source,0,old,0,level,redTarget.Slot);if(id==amplifyTicket)ack[10]=1;
+            Check.Bytes(ack,(await Expected(socket,1,80,seq)).Body);
+            var changed=CraftDeltaRow(await CraftUpgradeProjection(socket,seq),amplified);
+            Check.Equal(level,changed[10]);Check.Equal((byte)2,changed[19]);Check.Equal((byte)12,changed[20]);
+        }
+        var saved=await Read();Check.Equal(before.Gold,saved.Gold);
+        Check.Equal(target.InstanceId,CraftItem(saved,sword).InstanceId);
+        Check.Equal((byte)8,CraftItem(saved,sword).Attributes.Forge);
+        Check.Equal((byte)10,CraftItem(saved,sword).Attributes.Reinforcement);
+        Check.Equal((byte)7,CraftItem(saved,amplified).Attributes.Reinforcement);
+        Check.True(LocalItemRules.All(saved).All(x=>x.Template.TemplateId is not (ticket or furnace or forgeTicket or amplifier or amplifyTicket)));
+        await CashCartBarrier(socket,1879);
+    }
     private static async Task EquipmentUpgradeTcp()
     {
         foreach(byte method in new byte[]{0,1})

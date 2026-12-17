@@ -33,7 +33,7 @@
 | LEVEL-TICKET | 按PVF类型与属性识别的普通升一级券 | LocalLevelTicket；[范围](Modules/LevelTickets.md) | 原生410及完整经验/SP/TP增量回复、扣券/成长/普通外传/冷却共同事务；未知和特殊效果仍拒绝 | NOT_OBSERVED；游戏内升级、数量、外传和重登由用户验收 |
 | FATIGUE-ITEM | 有限来源疲劳恢复及按角色/模板的每日使用次数，含魔界100点秘药10164964 | LocalFatigueItem；[范围与计数显示边界](Modules/FatigueItems.md) | 实际PVF、原生507真实TCP、156边界、SQLite共同扣源/恢复/计数、回滚及重连 | NOT_OBSERVED；100点恢复、道具扣除及游戏内提示由用户验收；未接N528全量次数初始化 |
 | NPC-EQUIPMENT-REPAIR | 普通NPC单件/全部修理、基础PVF费用、金币与耐久共同保存 | LocalEquipmentRepair/LocalCommerce；[范围](Modules/Equipment.md#npc装备修理) | 独立23字节、单精度费用、目录资格、SQLite原子扣费/回滚/恢复和真实TCP；已知改造字段仅准入已核对全1倍率，不含契约/快捷或耐久消耗 | 单件护肩修理已由用户验收：扣87金币、恢复48/48、重新选角保留；全部修理及其他入口UI_PENDING |
-| EQUIPMENT-CRAFT | 标准强化、增幅、普通武器锻造和单颗宝珠附魔 | LocalEquipmentCraft/LocalEquipmentCraftCatalog；[范围](Modules/Equipment.md#标准装备打造) | 原生80/430/272、实际本版费用/概率/返还、完整实例和共同资产事务；不含升级券/保护券、净化、卡片升级或附魔师店铺 | 标准增幅及重选保存已由用户于2026-10-16验收；强化、锻造、附魔及其余UI项目仍为UI_PENDING，锻造按用户要求暂缓 |
+| EQUIPMENT-CRAFT | NPC 与便携强化、增幅、武器锻造、固定等级券和单颗宝珠附魔 | LocalEquipmentCraft/LocalEquipmentCraftCatalog；[范围](Modules/Equipment.md#标准装备打造) | 原生80/430/272、实际本版费用/概率/返还、完整实例和共同资产事务；不含保护券、随机等级券、净化、卡片升级或附魔师店铺 | 标准增幅及重选保存已由用户于2026-10-16验收；便携器、固定等级券、强化、锻造和附魔仍待游戏内验收 |
 | INVENTORY-DISCARD | 城镇普通自由交易装备、药剂和材料的整件/指定数量丢弃 | LocalInventoryDiscard/LocalCommerce；[范围](Modules/Assets.md#普通背包丢弃) | 原生C18与完整ACK、来源UID/数量/锁/冻结资源许可、共同事务和背包同步；不含任务/特殊容器或地面扔物 | 单件护肩丢弃ACCEPTED：用户确认物品删除、重选后仍消失且无断线；堆叠指定数量和批量UI_PENDING |
 | ITEM-QUICK-SLOTS | 装备/消耗品快捷格3～8、双向移动、交换/拆分合并及保存；获取先堆叠、消耗品优先空快捷格，接入原生新增分类提示 | LocalItemQuickSlots/LocalAssets；[范围](Modules/Assets.md#物品快捷栏与获取落位) | 同UID完整实例、类别/锁/容量、SQL回滚/恢复、原op19/44/18组合及奖励合并 | UI_PENDING；原客户端移动拒绝已捕获，修复后的实际显示和快捷使用待用户验收 |
 | AVATAR-COMPOUND | 普通、黄金、巨匠、稀有克隆与原生钻石装扮合成 | [合同及PVF前置条件](Modules/SpecialAssets.md#装扮合成器99) | 自动回归与原分支游戏验收 | 新发布组合UI待验收 |

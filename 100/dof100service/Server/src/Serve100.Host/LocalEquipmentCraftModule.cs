@@ -26,7 +26,8 @@ public static class LocalEquipmentCraftModule
             var effect=await context.Session.SubmitAsync(command,token);
             var outcome=effect.Outcome as LocalEquipmentCraftOutcome??throw new ProtocolException("Crafting owner omitted its result");
             await context.RecordResultAsync("LocalEquipmentCraft"+outcome.Status,System.Text.Json.JsonSerializer.Serialize(new
-                {Opcode=opcode,Method=command.Method.ToString(),command.List,command.Slot,command.TemplateId,command.MaterialSlot,command.Npc,
+                {Opcode=opcode,Method=command.Method.ToString(),command.RawMethod,command.Mode,command.List,command.Slot,command.TemplateId,command.MaterialSlot,command.Npc,
+                    MaterialId=(outcome.BeforeAssets??outcome.Assets)?.Items.FirstOrDefault(x=>x.Location==0 && x.Slot==command.MaterialSlot)?.Template.TemplateId,
                     outcome.Reason,Character=outcome.Account.Selected?.Id,
                     Revision=outcome.Assets?.Revision,Result=outcome.Result,ClientUI="NOT_OBSERVED"}));
             if(outcome.LeaseLost)throw new ProtocolException("Equipment crafting account owner is retired");
@@ -36,10 +37,10 @@ public static class LocalEquipmentCraftModule
             if(opcode is 80 or 1734)
             {
                 var receipt=assets.Receipts[$"equipment-craft:{assets.CharacterId}:{assets.Revision}"];
-                byte method=command.Method switch{LocalEquipmentCraftMethod.Reinforce=>(byte)0,
-                    LocalEquipmentCraftMethod.Amplify=>(byte)1,LocalEquipmentCraftMethod.Ticket=>command.RawMethod,_=>(byte)0};
+                byte method=command.Method==LocalEquipmentCraftMethod.Amplify?(byte)1:(byte)0;
+                byte kind=result.Consumable is LocalEquipmentTicketKind.Reinforce or LocalEquipmentTicketKind.Amplify?(byte)1:(byte)0;
                 ack=LocalEquipmentCraftPackets.Upgraded(new(method,
-                    command.List,command.Slot,result.MaterialSlot,result.MaterialRemaining,-1,0,result.PreviousLevel,result.ResultCode,result.NewLevel)
+                    command.List,command.Slot,result.MaterialSlot,result.MaterialRemaining,-1,kind,result.PreviousLevel,result.ResultCode,result.NewLevel)
                 {Rewards=result.ResultCode==3?receipt.Grants.Select(grant=>new LocalEquipmentUpgradeReward(checked((short)grant.Slot),grant.TemplateId,grant.Granted)).ToArray():[]});
             }
             else if(opcode==205)
@@ -49,10 +50,10 @@ public static class LocalEquipmentCraftModule
                     checked((short)command.Slot),target?.Attributes.AmplificationType??0,result.NewLevel);
             }
             else ack=opcode==430?LocalEquipmentCraftPackets.Forged(command.List,command.Slot,result.MaterialSlot,result.MaterialRemaining,
-                result.PreviousLevel,result.Succeeded,result.NewLevel):LocalEquipmentCraftPackets.BeadSucceeded(command.List,command.Slot);
+                result.PreviousLevel,result.Succeeded,result.NewLevel,result.Consumable==LocalEquipmentTicketKind.Forge):LocalEquipmentCraftPackets.BeadSucceeded(command.List,command.Slot);
             // Prepare every projection before sending; no post-commit retry may draw
             // another outcome or charge the click again if a socket write fails.
-            if(opcode is 80 or 205 or 1734)
+            if(opcode is 80 or 205 or 1734 || opcode==430 && result.Consumable is not null)
             {
                 var before=outcome.BeforeAssets??throw new ProtocolException("Upgrade omitted its committed inventory input");
                 var oldRows=LocalItemRules.All(before).Where(row=>row.Location==0)
@@ -96,7 +97,7 @@ public static class LocalEquipmentCraftModule
             {
                 var r=LocalEquipmentCraftPackets.ReadUpgrade(packet.Body);
                 var method=r.Method switch{0=>LocalEquipmentCraftMethod.Reinforce,1=>LocalEquipmentCraftMethod.Amplify,
-                    _=>LocalEquipmentCraftMethod.Ticket};
+                    _=>throw new ProtocolException("Unsupported equipment upgrade method")};
                 return new(packet.Sequence,method,r.List,r.Slot,r.TemplateId,r.MaterialSlot,r.ProtectionSlot,r.Npc,r.NpcMaterialSlot,
                     DisplayName:r.DisplayName){RawMethod=r.Method};
             }

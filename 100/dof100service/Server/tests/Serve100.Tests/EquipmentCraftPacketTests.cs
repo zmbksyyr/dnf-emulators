@@ -60,6 +60,9 @@ internal static class EquipmentCraftPacketTests
             LocalEquipmentCraftPackets.Upgraded(result with {ResultCode=3,NewLevel=0,Rewards=[new(10,0x12345678,2)]}));
         Check.Bytes(Convert.FromHexString("010B00F4010000070008030C00"),LocalEquipmentCraftPackets.Forged(3,12,11,500,7,true,8));
         Check.Bytes(Convert.FromHexString("010B00F4010000070107030C00"),LocalEquipmentCraftPackets.Forged(3,12,11,500,7,false,7));
+        Check.Bytes(Convert.FromHexString("010B00F4010000010008030C00"),LocalEquipmentCraftPackets.Forged(3,12,11,500,1,true,8,true));
+        Check.Throws<ProtocolException>(()=>LocalEquipmentCraftPackets.Forged(3,12,11,500,1,true,8));
+        Check.Throws<ProtocolException>(()=>LocalEquipmentCraftPackets.Forged(3,12,11,500,1,false,8,true));
         Check.Bytes(Convert.FromHexString("01030C00"),LocalEquipmentCraftPackets.BeadSucceeded(3,12));
         Check.Bytes(Convert.FromHexString("01012B03000000F90000000900000003000000"),LocalEquipmentCraftPackets.ExpertEnchanted(true,811,0,249,9,3));
         Check.Bytes(Convert.FromHexString("01002B03000000F90000000900000003000000"),LocalEquipmentCraftPackets.ExpertEnchanted(false,811,0,249,9,3));
@@ -108,9 +111,9 @@ internal static class EquipmentCraftPacketTests
         var empty=new byte[122];empty[0]=3;empty[1]=1;
         Convert.FromHexString("1900FFFFFFFF").CopyTo(empty,3);
         Check.Bytes(empty,LocalAssetsPackets.OrdinaryWornUpdate(25,null));
-        foreach(ushort slot in new ushort[]{12,13,14,15,16,17,18,19,20,21,22,23,25,32})
+        foreach(ushort slot in new ushort[]{12,13,14,15,16,17,18,19,20,21,22,23,24,25,32})
             Check.Equal(122,LocalAssetsPackets.OrdinaryWornUpdate(slot,null).Length);
-        foreach(ushort slot in new ushort[]{0,11,24,26,31,33,ushort.MaxValue})
+        foreach(ushort slot in new ushort[]{0,11,26,31,33,ushort.MaxValue})
             Check.Throws<ProtocolException>(()=>LocalAssetsPackets.OrdinaryWornUpdate(slot,null));
         Check.Throws<ProtocolException>(()=>LocalAssetsPackets.OrdinaryWornUpdate(13,item));
         Check.Throws<ProtocolException>(()=>LocalAssetsPackets.OrdinaryWornUpdate(12,item with {Equipment=false}));

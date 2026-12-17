@@ -23,7 +23,10 @@ internal static class EquipmentCraftResourceTests
         yield return("Equipment craft preparation cache preserves metadata destruction recipes and source IO failures",()=>Run(PreparationCache));
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Equipment craft actual100 beamsword101040585 and wisdom sword101040708 prices materials penalties and forging limits",ActualResources);}
+    {
+        yield return("Equipment craft actual100 beamsword101040585 and wisdom sword101040708 prices materials penalties and forging limits",ActualResources);
+        yield return("Equipment craft actual100 portable devices and fixed tickets via quick slots and TCP",CommerceIntegrationTests.EquipmentConsumableTcp);
+    }
     private static Task Run(Action action){action();return Task.CompletedTask;}
 
     private static LocalEquipmentCraftEquipmentDefinition Equipment(short slot=12,int level=100,int grade=50,int rarity=4)

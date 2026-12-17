@@ -5,13 +5,14 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-/// <summary>Only startup preparation reads PVF. Quotes and transaction revalidation use frozen definitions.</summary>
+/// <summary>Startup and pre-plan preparation read PVF. Quotes and transaction revalidation use frozen definitions.</summary>
 public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentCraftCatalog
 {
     private readonly CommerceResourceTexts _resources;
     private readonly LocalCommerceCatalog? _commerce;
     private ImmutableDictionary<uint,LocalEquipmentCraftEquipmentDefinition> _equipment=ImmutableDictionary<uint,LocalEquipmentCraftEquipmentDefinition>.Empty;
-    private ImmutableDictionary<uint,LocalEquipmentTicketDefinition> _tickets=ImmutableDictionary<uint,LocalEquipmentTicketDefinition>.Empty;
+    private readonly object _preparationGate=new();
+    private ImmutableDictionary<uint,LocalEquipmentTicketDefinition?> _tickets=ImmutableDictionary<uint,LocalEquipmentTicketDefinition?>.Empty;
     // Event-only tickets are not part of ordinary acquisition catalogs. Preparse
     // their resource effects so a granted instance can always be used.
     public static readonly ImmutableArray<uint> TicketTemplateIds=
@@ -41,6 +42,19 @@ public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentCraftCat
 
     public int Prepare(IEnumerable<uint> ids)
     {
+        lock(_preparationGate)return PrepareCore(ids);
+    }
+    public void PrepareUse(uint target,uint material)
+    {
+        lock(_preparationGate)
+        {
+            if(!_equipment.ContainsKey(target))PrepareCore([target]);
+            if(material!=0 && !_tickets.ContainsKey(material))PrepareTickets([material]);
+        }
+    }
+
+    private int PrepareCore(IEnumerable<uint> ids)
+    {
         PrepareUpgradeRules();var all=ids.Distinct().ToArray();var next=_equipment.ToBuilder();
         foreach(uint id in all)
         {
@@ -49,7 +63,7 @@ public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentCraftCat
                 ()=>new EquipmentPreparation(ReadEquipment(id,path)));
             if(prepared.Definition is {} equipment)next.Add(id,equipment);
         }
-        _equipment=next.ToImmutable();PrepareTickets(all);PrepareEnchant(all);PrepareDestruction(_equipment.Keys);return _equipment.Count;
+        _equipment=next.ToImmutable();PrepareTickets(all);PrepareEnchant(all);PrepareDestruction(all);return _equipment.Count;
     }
 
     private LocalEquipmentCraftEquipmentDefinition? ReadEquipment(uint id,string path)

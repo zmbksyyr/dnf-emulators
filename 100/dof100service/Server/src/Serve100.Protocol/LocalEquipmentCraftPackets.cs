@@ -112,9 +112,10 @@ public static class LocalEquipmentCraftPackets
     // Native0003248C/00032496 registers430 to03955DB0. Reads03955E76..03955ED0
     // match the reference raw IL. The consumer mutates the old material/target: ACK precedes refresh.
     // Static matching does not constitute an observed client UI result.
-    public static byte[] Forged(byte list,ushort slot,short materialSlot,uint remaining,byte previousLevel,bool succeeded,byte newLevel)
+    public static byte[] Forged(byte list,ushort slot,short materialSlot,uint remaining,byte previousLevel,bool succeeded,byte newLevel,bool fixedTicket=false)
     {
-        if(previousLevel>8 || newLevel>8 || remaining>int.MaxValue || (succeeded?newLevel!=previousLevel+1:newLevel!=previousLevel))
+        bool valid=succeeded?(fixedTicket?newLevel>previousLevel:newLevel==previousLevel+1):newLevel==previousLevel;
+        if(previousLevel>8 || newLevel>8 || remaining>int.MaxValue || !valid)
             throw new ProtocolException("Invalid equipment forge response");
         return new PacketWriter().U8(1).U16(unchecked((ushort)materialSlot)).U32(remaining).U8(previousLevel)
             .U8(succeeded?(byte)0:(byte)1).U8(newLevel).U8(list).U16(slot).Bytes();

@@ -44,10 +44,9 @@ public static class LocalBattlePassGameplayEvents
             {
                 var input=Read<LocalEquipmentCraftInput>(receipt.Input);
                 var result=Read<LocalEquipmentCraftResult>(receipt.Result);
-                if(input?.Command is null||result is null||input.Command.Mode!=0
+                if(input?.Command is null||result is null||result.Consumable is not null||input.Command.Mode!=0
                     ||input.Command.ProtectionSlot!=-1||input.Command.NpcMaterialSlot!=-1)continue;
-                // Only the validated NPC material/gold craft path emits this
-                // receipt. Ticket-use paths do not; failures still are attempts.
+                // Only NPC attempts count here, including probability failures.
                 if(input.Command.Method==LocalEquipmentCraftMethod.Reinforce)events.Add(new(16));
                 else if(input.Command.Method==LocalEquipmentCraftMethod.Amplify)events.Add(new(38));
                 // PVF type27 is an actual enchant, not an attempt. The bead
