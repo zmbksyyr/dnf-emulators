@@ -861,7 +861,9 @@ public static partial class Client110BakalRaidModule
             byte[] frame = acknowledgement ? EncodeAck(opcode, sequence, body) : EncodeNotice(opcode, sequence, body);
             try
             {
-                if (sequence == 0 && recipient.TrySendBatch is { } enqueue)
+                // The request sequence is already encoded. The bidder's own ACK and
+                // settlement frames need the same pre-write guard as peer broadcasts.
+                if (recipient.TrySendBatch is { } enqueue)
                 {
                     if (!enqueue([frame], current))
                         await RecordAuctionDiagnosticAsync(recipient, "Client110BakalAuctionNotificationFailed", $"opcode={opcode}; queue-rejected");
