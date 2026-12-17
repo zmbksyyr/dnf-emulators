@@ -39,6 +39,8 @@ public static class Client110HostM5Tests
         yield return ("110CN B7 social C416 guild excludes a replacement selection across channels", () => ChatBeforeSelf(6, true));
         yield return ("110CN B7 social C17 queued guild message expires when the sender leaves", () => QueuedGuildChat(false));
         yield return ("110CN B7 social C416 queued guild message expires when the sender leaves", () => QueuedGuildChat(true));
+        yield return ("110CN B10 social C17 channel megaphone excludes a reselection during the ACK", () => MegaphoneBeforeSelf(false));
+        yield return ("110CN B10 social C416 server megaphone excludes a reselection during inventory refresh", () => MegaphoneBeforeSelf(true));
         yield return ("110CN Host M5 C416 linked chat validates 240B reversed links, emits N358 and rejects legacy 206B links", LinkedChatC416Validates240BAndRejects206B);
         yield return ("110CN Host M5 Seria private room (38,1) isolates dual-player visibility with zero extra frames", SeriaPrivateRoomIsolatesVisibility);
         yield return ("110CN Host M5 public town (38,0) entry exchanges N2 Mode 3 (67B header) and batch N24 snapshot", PublicTownEntryExchangesMode3AndBatchN24);
@@ -482,6 +484,47 @@ public static class Client110HostM5Tests
         Check.True(guard());
         await SetChatGuild(actor, 0);
         Check.True(!guard(), "A departed sender must not publish queued guild chat");
+    }
+
+    private static async Task MegaphoneBeforeSelf(bool linked)
+    {
+        await using var f = new HostM5Fixture();
+        var speaker = await f.AddPeerAsync(21, "发言人", 38, 0);
+        var viewer = await f.AddPeerAsync(22, "重选人", 38, 0);
+        var nearby = await f.AddPeerAsync(23, "听众甲", 39, 0);
+        var remote = await f.AddPeerAsync(24, "听众乙", 39, 0, 20);
+        var account = speaker.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+        byte kind = linked ? (byte)61 : (byte)13;
+        var template = new LocalItemTemplate(LocalChatRules.MegaphoneItem(kind), LocalItemKind.Stackable, 65, 120, 0, 100, 0, 1, 0xFFFF, ResourceHash);
+        var item = new LocalItemAsset(Guid.NewGuid(), template, 2, 0, 68, new LocalItemAttributes(0, 0),
+            ImmutableArray.Create(new byte[119]), ImmutableArray<byte>.Empty);
+        var assets = new LocalAssetsSnapshot(account.OwnerGuid, account.Epoch, 21, 1, []) { Items = [item] };
+        await speaker.Session.SubmitAsync(new SetStateCommand(account, Assets: assets));
+        var sender = speaker with
+        {
+            SendAsync = async (raw, token) =>
+            {
+                await speaker.SendAsync(raw, token);
+                if (f.Frames[speaker.Session].Count != (linked ? 3 : 1))
+                    return;
+                var snapshot = viewer.Session.Snapshot;
+                var channel = snapshot.Get<LocalChannelState>()!;
+                await viewer.Session.SubmitAsync(new SetStateCommand(snapshot.Get<LocalAccountSnapshot>()!,
+                    channel with { SelectionGeneration = channel.SelectionGeneration + 1 }), token);
+            }
+        };
+        if (linked)
+            await f.DispatchAsync(sender, Client110SocialPackets.LinkedChatOpcode,
+                C416ReversedBody(kind, 68, [MakeLink(Client110SocialPackets.ItemLinkBytes, 5)], "\u007f\u007f[武器]\u007f"));
+        else
+            await f.DispatchAsync(sender, Client110SocialPackets.ChatOpcode,
+                new PacketWriter().U8(kind).U16(0).U32(68).Block(Gb18030.GetBytes("集合")).Bytes());
+        Check.Equal(3, f.Frames[speaker.Session].Count);
+        Check.Equal((ushort)14, f.Frames[speaker.Session][2].Opcode);
+        Check.Equal(1u, speaker.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Count);
+        Check.Equal(f.Frames[speaker.Session][1].Opcode, f.Frames[nearby.Session].Single().Opcode);
+        Check.Equal(linked ? 1 : 0, f.Frames[remote.Session].Count);
+        Check.Equal(0, f.Frames[viewer.Session].Count);
     }
 
     private static async Task PlainChatBroadcastsPlus4ByteN12()

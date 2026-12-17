@@ -936,8 +936,11 @@ public static class Client110SocialModule
             return new("Client110ChatRejected", outcome.Reason ?? "megaphone_rejected");
         }
 
+        // Freeze listeners at confirmed consumption. ACK, echo and N14 can each wait while
+        // a peer switches characters. A replay only acknowledges the previous consumption.
+        var audience = outcome.Status == "Replay" ? null : CollectAllOnlineReadyPeers(context);
         await context.SendAsync(AckFrame(packet.Opcode, packet.Sequence, LocalChatPackets.Reply(true)), token);
-        if (outcome.Status == "Replay")
+        if (audience is null)
             return new("Client110ChatReplay");
 
         await context.SendAsync(selfFrame, token);
@@ -947,7 +950,7 @@ public static class Client110SocialModule
 
         int recipients = 1;
         bool serverWide = LocalChatRules.ServerWide(kind);
-        foreach (var peer in CollectAllOnlineReadyPeers(context))
+        foreach (var peer in audience)
         {
             if (!serverWide && peer.Context.ChannelId != context.ChannelId)
                 continue;
