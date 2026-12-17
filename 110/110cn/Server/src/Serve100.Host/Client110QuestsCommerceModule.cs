@@ -912,6 +912,7 @@ public static class Client110QuestsCommerceModule
                 return new("Client110QuestTicketPreview" + ticketOutcome.Result, ticketOutcome.Reason);
             }
 
+            var priorAssets = context.Session.Snapshot.Get<LocalAssetsSnapshot>();
             var result = await context.Session.SubmitAsync(new LocalPastQuestsCommand(preview, target), token);
             var outcome = result.Outcome as LocalGameplayOutcome
                 ?? throw new ProtocolException("Unexpected past quest owner result");
@@ -940,6 +941,11 @@ public static class Client110QuestsCommerceModule
                 // lookup too. Restore N342 last, as on town entry, or local dungeon
                 // gates see every skipped prerequisite as incomplete until relog.
                 await ProjectQuestsInternalAsync(context, packet.Sequence, character, quests, assets, token, unlockSpecialChannelQuests);
+                if (outcome.Assets is { } afterAssets
+                    && (priorAssets is null || !LocalItemRules.SameAssets(priorAssets, afterAssets)))
+                {
+                    await Client110AssetsSkillsModule.ProjectOrdinaryBagDeltaAndFull110Async(context, packet.Sequence, priorAssets, afterAssets, token);
+                }
             }
 
             return new("Client110PastQuests" + outcome.Result, outcome.Reason);
@@ -959,6 +965,7 @@ public static class Client110QuestsCommerceModule
                 return new("Client110QuestSkipRejected", ex.Message);
             }
 
+            var priorAssets = context.Session.Snapshot.Get<LocalAssetsSnapshot>();
             var result = await context.Session.SubmitAsync(
                 new LocalQuestSkipByButtonCommand(request.GroupId, request.StartQuestId, request.EndQuestId), token);
             var outcome = result.Outcome as LocalGameplayOutcome
@@ -984,6 +991,11 @@ public static class Client110QuestsCommerceModule
             {
                 var assets = outcome.Assets ?? context.Session.Snapshot.Get<LocalAssetsSnapshot>();
                 await ProjectQuestsInternalAsync(context, packet.Sequence, character, quests, assets, token, unlockSpecialChannelQuests);
+                if (outcome.Assets is { } afterAssets
+                    && (priorAssets is null || !LocalItemRules.SameAssets(priorAssets, afterAssets)))
+                {
+                    await Client110AssetsSkillsModule.ProjectOrdinaryBagDeltaAndFull110Async(context, packet.Sequence, priorAssets, afterAssets, token);
+                }
             }
 
             return new("Client110QuestSkip" + outcome.Result, outcome.Reason);
