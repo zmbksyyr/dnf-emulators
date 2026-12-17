@@ -23,12 +23,21 @@ internal static partial class LocalEntryTests
             string key=Encoding.ASCII.GetString(login.Body.AsSpan(4)).TrimEnd('\0');
             if(explicitScript)await CounterTests.Write(channel,PacketCodec.EncodeChannel(PacketDirection.ClientToServer,9,[]));
             await CounterTests.Write(channel,PacketCodec.EncodeChannel(PacketDirection.ClientToServer,17,new byte[24]));
-            var names=await Read(channel,TransportKind.Channel);Expect(names,0x7C,10);
-            var script=ChannelProtection.Unprotect(names.Body,key);
-            Check.True(script.AsSpan().IndexOf(Convert.FromHexString("B6B4B2ECD6AED1DB"))>=0);
+            if(explicitScript)
+            {
+                var names=await Read(channel,TransportKind.Channel);Expect(names,0x7C,10);
+                var script=ChannelProtection.Unprotect(names.Body,key);
+                Check.True(script.AsSpan().IndexOf(Convert.FromHexString("B6B4B2ECD6AED1DB"))>=0);
+            }
             var packet=await Read(channel,TransportKind.Channel);Expect(packet,0x7C,18);
             byte[] body=ChannelProtection.Unprotect(packet.Body,key);
             Check.Equal(11u,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(8)));
+            int stride=32+ChannelDirectoryPackets.AddressWidth;
+            foreach(ushort id in new ushort[]{67,68,76,78})
+            {
+                int index=Enumerable.Range(0,11).Single(i=>Encoding.ASCII.GetString(body,12+i*stride,20).TrimEnd('\0')=="#ch."+id);
+                Check.Equal((uint)f.Server.GameChannelPort(id),BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(12+(index+1)*stride-4)));
+            }
             if(!explicitScript)
             {
                 await CounterTests.Write(channel,PacketCodec.EncodeChannel(PacketDirection.ClientToServer,17,new byte[24]));

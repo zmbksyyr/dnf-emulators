@@ -13,6 +13,7 @@ internal static partial class LocalGameplayRulesTests
         +"[stackable type]\n`[material]` 1\n[item group name]\n`"+(id==3150?"mineral stuff":"stuff etc")+"`\n";
     private static IEnumerable<(string,Func<Task>)> QuestMaterialCases()
     {
+        yield return("Weiyang introduction gold does not enable unrelated or modified zero-item rewards",WeiyangRewardGuards);
         yield return("Quest timed rewards freeze complete expiry and sealed cores with SQL rollback and reconnect replay",TimedQuestRewards);
         yield return("Queen Maya parent3249 projects ready and jointly claims letter with SQL rollback and reconnect replay",()=>QueenHandIn(false));
         yield return("Queen Maya parent3249 also accepts an already claimed terminal without charging the letter again",()=>QueenHandIn(true));
@@ -29,9 +30,46 @@ internal static partial class LocalGameplayRulesTests
     }
     public static IEnumerable<(string,Func<Task>)> QuestMaterialFullCases()
     {
+        yield return("Weiyang introduction actual PVF NPC chain, map evidence and 100 gold rewards",WeiyangRewards);
         yield return("Wisdom product quest8722 actual PVF thirty-day box claim preserves expiry rollback and reconnect replay",WisdomProductQuest);
         yield return("Queen Maya and Snow actual PVF parent3249 and3286 match their supported town chains",QueenHandInResources);
         yield return("Quest hand-in materials actual PVF awakening dependencies preheat steel and hardener without enabling production",QuestMaterialResources);
+    }
+    private static Task WeiyangRewardGuards()
+    {
+        var text=MeetNpc.Replace("[normal]","[side]").Replace("1 90","100 10000")+
+            "[synchronization account quest]\n1\n[reward type]\n`[item]`\n[reward int data]\n0 100\n[/reward int data]\n";
+        foreach(ushort id in new ushort[]{8717,8718,8719,8720,8721,9000})
+            Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(id,text));
+        return Task.CompletedTask;
+    }
+    private static Task WeiyangRewards()
+    {
+        using var resources=new PvfResourceProvider(Path.Combine(Program.ExternalFixtures,"Script.pvf"),
+            Path.Combine(Program.ExternalFixtures,"Client100Profile.json"));
+        var catalog=new LocalQuestCatalog(resources);
+        Check.Equal(5,catalog.Prepare([8717,8718,8719,8720,8721]));
+        var index=resources.ReadIndex("quest",1024*1024);
+        foreach(ushort id in new ushort[]{8717,8718,8719,8720})
+        {
+            var q=catalog.Get(id)!;
+            Check.True(q.UnsupportedReason==null,q.UnsupportedReason??"");
+            Check.Equal((byte)100,q.MinimumLevel);Check.Equal("side",q.Grade);
+            Check.True(id==8717?q.Required.IsEmpty:q.Required.Single().Single()==id-1);
+            Check.Equal(id==8720?LocalQuestKind.ClearMap:LocalQuestKind.MeetNpc,q.Kind);
+            Check.Equal(id switch {8717=>2,8718=>400001114,8719=>400001122,_=>400000708},q.Data.Single());
+            Check.Equal(100u,q.GoldAward);
+            Check.True(!q.FateIntroduction&&!q.CanAbandon&&q.Rewards.IsEmpty&&q.RewardRows.IsEmpty);
+            Check.True(catalog.ExperienceReward(q,100)>0);
+            var text=resources.ReadText(index.Entries[id],1024*1024);
+            var changed=System.Text.RegularExpressions.Regex.Replace(text,@"(?m)^0 100[ \t]*\r?$","0 200");
+            Check.True(changed!=text);
+            Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(id,changed));
+        }
+        Check.Equal(400000186,catalog.Get(8720)!.DestinationDungeons.Single());
+        Check.Equal(0u,catalog.Get(8721)!.GoldAward);
+        Check.Equal(490015913u,catalog.Get(8721)!.Rewards.Single().Template);
+        return Task.CompletedTask;
     }
     private static Task QuestMaterialShapes()
     {

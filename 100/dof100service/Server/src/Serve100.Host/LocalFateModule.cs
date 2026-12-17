@@ -169,8 +169,10 @@ public static class LocalFateModule
                         return new("PENDING","Activity report has no current run; no reply sent");
                     throw new ProtocolException("Unsupported activity route");
                 }
+                // 原生首登在 C8 和 C4 后已下发完整 N108。C120 不再用三项旧列表覆盖活动 NPC 的开放条件。
                 if(packet.Opcode==120 && definition is not null && account?.Selected is not null
-                    && account.Phase==LocalEntryPhase.Selected)
+                    && account.Phase==LocalEntryPhase.Selected
+                    && !(Serve100.Protocol.Native.NativeGameCodec.Enabled && NativeFinishedModule.FirstLoginMode))
                 {
                     LocalEntryPackets.ReadEmptyRequest(packet.Body);
                     var passActive=battlePass?.Active(DateTimeOffset.UtcNow)==true;

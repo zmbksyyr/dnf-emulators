@@ -663,7 +663,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             int length=p.Opcode switch {11=>32,9=>0,17=>24,_=>-1};
             if(p.Body.Length!=length)throw new ProtocolException("Channel request boundary mismatch");
             string key=DateTime.UtcNow.ToString("yyyyMMdd",CultureInfo.InvariantCulture)+"000006";
-            var result=await context.Session.SubmitAsync(new ChannelHandshakeCommand(checked((byte)p.Opcode),key,context.NativeChannelInformation&&module._channels!=null),token);
+            var result=await context.Session.SubmitAsync(new ChannelHandshakeCommand(checked((byte)p.Opcode),key),token);
             var outcome=(ChannelHandshakeOutcome)result.Outcome!;
             if(!outcome.Accepted)throw new ProtocolException("Channel opcode/stage mismatch");
             byte opcode;byte[] body;
@@ -672,14 +672,12 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             else if(p.Opcode==9){opcode=10;body=ChannelProtection.Protect(module._channelScript,outcome.State.Key);}
             else
             {
+                // A directory-only connection expects 18 immediately after 12.
+                // Only the explicit script request (9) accepts a reply of type 10.
                 opcode=18;
                 byte[] directory=module._channels?.Directory(id=>module._channelPort(id))
                     ??ChannelDirectoryPackets.Directory([new(19,checked((uint)module._gamePort()))]);
                 body=ChannelProtection.Protect(directory,outcome.State.Key);
-                // Some clients go straight from 11 to 17. Send names before the first directory on this connection.
-                if(outcome.PrependScript)
-                    await context.SendAsync(PacketCodec.EncodeChannel(PacketDirection.ServerToClient,10,
-                        ChannelProtection.Protect(module._channelScript,outcome.State.Key)),token);
             }
             await context.SendAsync(PacketCodec.EncodeChannel(PacketDirection.ServerToClient,opcode,body),token);
             return new("ChannelHandshake","Confirmed AES→zlib outgoing order; directory uses actual bound Next game port");

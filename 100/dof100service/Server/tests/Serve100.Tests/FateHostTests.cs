@@ -30,6 +30,58 @@ internal static class FateHostTests
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
             =>ValueTask.FromResult(new CommandEffect("Seed",(Seed4170)command));
     }
+    private sealed class EventEntry:IFrameHandler
+    {
+        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+            =>ValueTask.FromResult(new RouteResult(packet.Opcode switch
+            {8=>"LocalEntryList",4=>"LocalEntrySelected",120=>"LocalEntryAlreadyTownReady",_=>throw new InvalidOperationException()}));
+    }
+    private static async Task TownEvents108()
+    {
+        bool previous=Serve100.Protocol.Native.NativeGameCodec.Enabled;
+        try
+        {
+            foreach(bool native in new[]{true,false})
+            {
+                Serve100.Protocol.Native.NativeGameCodec.Enabled=native;
+                await using var session=new GameSession(8,new SeedOwner());
+                var hero=new LocalCharacter(1,0,"EventTest",0,100,1,0,new(ImmutableDictionary<string,long>.Empty),38,1,450,234,5,0,"");
+                var account=new LocalAccountSnapshot("test",session.Id,1,LocalEntryPhase.Selected,[hero],hero);
+                await session.SubmitAsync(new Seed4170(account,LocalDungeonState.Empty,new(session.Id,1,1,Guid.Empty,[])));
+                var events=new List<WirePacket>();
+                var context=new RouteContext(session,(bytes,_)=>
+                {
+                    var p=PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient);
+                    if(p.Opcode==108)events.Add(p);
+                    return ValueTask.CompletedTask;
+                },(_,_)=>ValueTask.CompletedTask);
+                ushort[] requests=[8,4,120];
+                var source=requests.Select(op=>new KeyValuePair<RouteKey,IFrameHandler>(
+                    new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new EventEntry()));
+                var schedule=LocalBattlePassSchedule.Permanent;
+                var fate=LocalFateModule.Routes(source,new Catalog(FateRulesTests.Definition()),schedule);
+                var routes=NativeFinishedModule.Routes(fate,schedule:schedule).Where(p=>requests.Contains(p.Key.Opcode))
+                    .ToDictionary(p=>p.Key.Opcode,p=>p.Value);
+                foreach(ushort op in requests)
+                    await routes[op].HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,op,op,false,[],[]),context,default);
+                if(native && NativeFinishedModule.FirstLoginMode)
+                {
+                    // 3060 145343, lines 19 and 66. C120 must not replace the full event list.
+                    Check.True(events.Select(p=>p.Sequence).SequenceEqual(new ushort[]{8,4}));
+                    var expected=NativeFinishedModule.PushBody(Serve100.Protocol.Native.NativeFinishedTemplates.AfterSelect.Single(p=>p.Opcode==108),account,schedule);
+                    Check.Equal((ushort)19,BinaryPrimitives.ReadUInt16LittleEndian(expected));
+                    foreach(var p in events)Check.Bytes(expected,p.Body);
+                }
+                else
+                {
+                    var legacy=events.Single();Check.Equal((ushort)120,legacy.Sequence);
+                    var body=LocalFatePackets.EventVisibility108(LocalServerActivities.Current,checked((uint)schedule.EndsAt));
+                    Check.Bytes(body,legacy.Body[..body.Length]);
+                }
+            }
+        }
+        finally{Serve100.Protocol.Native.NativeGameCodec.Enabled=previous;}
+    }
     private static async Task Event4170()
     {
         bool native=Serve100.Protocol.Native.NativeGameCodec.Enabled;
@@ -133,6 +185,7 @@ internal static class FateHostTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Native N108 preserves both full activity lists through C120 and keeps legacy event bootstrap",TownEvents108);
         yield return("Native event 4170 validates action widths, isolates Fate and reuses the first N1981 timer transition",Event4170);
         yield return("Fate real TCP event bootstrap NPC entry layered map collection five-phase mail and NPC0 return",Flow);
         yield return("Fate real TCP native NPC entry refuses missing8884 and ordinary aux cannot reward outside an activity",EntryQuestGate);
