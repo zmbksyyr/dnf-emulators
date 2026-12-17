@@ -446,7 +446,7 @@ public sealed partial class LocalDungeonCombatExecutor
         }
 
         var (nextRun, clear, dungeonClear) = AdvanceDeath(run, character, ground, run.NativeSummon, room, monster, actor,
-            removal: false, cinematic: false, gmAuthorized: false, elapsed: null);
+            removal: false, cinematic: false, report: report, elapsed: null);
         nextRun = nextRun with { Damage = LocalDungeonDamage.AfterKill(run, report) };
 
         LocalProgressionChange change;
@@ -510,7 +510,7 @@ public sealed partial class LocalDungeonCombatExecutor
         var deathResult = new LocalDungeonDeathReceiptResult(
             actor,
             actual,
-            clear,
+            clear || dungeonClear,
             dungeonClear,
             LocalDungeonCombatRules.RoomMaps(room),
             nextRun.ClearElapsedMilliseconds,
