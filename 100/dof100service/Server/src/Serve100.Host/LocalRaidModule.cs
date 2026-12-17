@@ -1,0 +1,93 @@
+using Serve100.Game;
+using Serve100.Protocol;
+using static Serve100.Protocol.LocalRaidPackets;
+
+namespace Serve100.Host;
+
+public static class LocalRaidModule
+{
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
+    {
+        var handler=new Handler();
+        foreach(ushort op in new ushort[]{CreateOpcode,QueryOpcode,LeaveOpcode,InspectOpcode,StartOpcode})
+        {
+            BodyProbes.Register(op,new ParseBodyProbe(body=>Parse(op,body,0)));
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),handler);
+        }
+    }
+
+    private static LocalRaidCommand Parse(ushort op,ReadOnlySpan<byte> body,byte channel)
+    {
+        byte group=LocalChannelInformationPackets.ServerGroup;
+        switch(op)
+        {
+            case CreateOpcode:
+                var request=ReadCreate(body);
+                return new(LocalRaidAction.Create,group,channel,Options:new(request.Raid,request.Title,
+                    request.Option0,request.Option1,request.Option2,request.Filter));
+            case QueryOpcode:return new(LocalRaidAction.Query,group,channel,ReadQuery(body));
+            case LeaveOpcode:return new(LocalRaidAction.Leave,group,channel,ReadLeave(body));
+            case InspectOpcode:return new(LocalRaidAction.Inspect,group,channel,ReadInspect(body));
+            case StartOpcode:ReadStart(body);return new(LocalRaidAction.Start,group,channel);
+            default:throw new ProtocolException("Unknown raid request");
+        }
+    }
+
+    private sealed class Handler:IFrameHandler
+    {
+        // High water only. No second roster or player state outside the session.
+        private long _number;
+        private ushort Next()=>checked((ushort)((Interlocked.Increment(ref _number)-1)%65534+1));
+
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            LocalRaidCommand command;
+            try{command=Parse(packet.Opcode,packet.Body,LocalActorProjection.Channel(context));}
+            catch(ProtocolException)
+            {
+                await Ack(Rejected());
+                return new("LocalRaidMalformed");
+            }
+            if(command.Action==LocalRaidAction.Create)command=command with {AllocateNumber=Next};
+            var result=await context.Session.SubmitAsync(command,token);
+            if(result.Outcome is not LocalRaidOutcome outcome)throw new ProtocolException("Missing raid outcome");
+            var c=outcome.Leader;
+            LocalRaidMember Leader()=>new(c!.Id,c.Name,c.Job,c.Gameplay.Progression.GrowType,c.Level);
+            switch(outcome.Status)
+            {
+                case "Created" or "Replayed":
+                    var options=command.Options!;
+                    await Notice(RosterOpcode,Roster(outcome.Key,new(options.Raid,options.Title,options.Option0,
+                        options.Option1,options.Option2,options.Filter),Leader()));
+                    await Ack(Created(outcome.Key));
+                    await Area();break;
+                case "Inspected":await Ack(Inspection(outcome.Key,Leader()));break;
+                case "Queried":
+                    foreach(var row in QueryNotifications(c?.Id))await Notice(row.Opcode,row.Body);
+                    await Ack(QueryAccepted());break;
+                case "Left":
+                    await Ack(Left());
+                    await Notice(RosterOpcode,Removed(outcome.Key));
+                    await Notice(StateOpcode,ClearedState());
+                    await Area();break;
+                case "AdmissionUnavailable":await Ack(StartRejected());break;
+                default:await Ack(Rejected());break;
+            }
+            return new("LocalRaid"+outcome.Status);
+
+            ValueTask Ack(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,
+                1,packet.Opcode,packet.Sequence,body),token);
+            ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,
+                0,op,packet.Sequence,body),token);
+            async ValueTask Area()
+            {
+                var point=outcome.Channel!.Position!;
+                var actor=LocalEntryModule.View(c!) with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),
+                    X=point.X,Y=point.Y,Direction=point.Direction,AreaState=1};
+                await Notice(23,LocalEntryPackets.Area(actor));
+                await Notice(24,LocalEntryPackets.Town(actor));
+                await Notice(CountersOpcode,Counters());
+            }
+        }
+    }
+}

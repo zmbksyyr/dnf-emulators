@@ -1,0 +1,81 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using Serve100.Game;
+using static Serve100.Infrastructure.Resources.LocalGameplayResourceText;
+
+namespace Serve100.Infrastructure.Resources;
+
+public static class LocalMercenaryCatalog
+{
+    public static LocalMercenaryRules Load(PvfResourceProvider resources)
+    {
+        string Read(string path)=>resources.ReadText(path,1024*1024);
+        static int Positive(string text,string tag)
+        {
+            int n=Scalar(text,tag,0);
+            return n>0?n:throw new InvalidDataException("Invalid adventure resource: "+tag);
+        }
+        static ImmutableArray<int> Four(string text,string tag)
+        {
+            var values=Integers(Section(text,tag));
+            if(values.Length!=4 || values.Any(n=>n<0))throw new InvalidDataException("Invalid mercenary table: "+tag);
+            return values;
+        }
+        string data=Read("aradadventure/aradadvinfo.evt");
+        string mercenary=Section(data,"mercenary");
+        var weights=Four(mercenary,"grade rate");
+        if(weights.Sum(n=>(long)n)!=10000)throw new InvalidDataException("Invalid mercenary grade rates");
+        var costs=Section(mercenary,"pick info").Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        int Price(string key,int draws)
+        {
+            for(int i=0;i+2<costs.Length;i+=3)
+                if(Tag(costs[i])==key && costs[i+1]==draws.ToString(CultureInfo.InvariantCulture)
+                    && int.TryParse(costs[i+2],NumberStyles.None,CultureInfo.InvariantCulture,out int price) && price>0)
+                    return price;
+            throw new InvalidDataException("Missing mercenary cost for "+key);
+        }
+        var items=Section(mercenary,"pick item").Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        foreach(string key in new[]{"ruby_1","ruby_10"})
+            if(items.Length%3!=0 || !items.Chunk(3).Any(row=>Tag(row[0])==key && row[1]=="10316361" && row[2]=="1"))
+                throw new InvalidDataException("Adventure ruby is not eligible for "+key);
+
+        var pool=ImmutableArray.CreateBuilder<LocalMercenaryTemplate>();
+        var scripts=LocalGameplayResourceText.List(Read("aradadventure/activescript.lst"),"aradadventure");
+        foreach(var (id,path) in scripts.OrderBy(p=>p.Key))
+        {
+            if(!path.StartsWith("aradadventure/activeobject/character/normal/",StringComparison.OrdinalIgnoreCase))continue;
+            var grow=Integers(Section(Read(path),"grow type"));
+            if(id is <0 or >=1000 || grow.Length!=2 || grow[0] is <0 or >255 || grow[1] is <1 or >255)
+                throw new InvalidDataException("Invalid mercenary character");
+            pool.Add(new(id,(byte)grow[0],(byte)grow[1]));
+        }
+        if(pool.Count==0)throw new InvalidDataException("Empty mercenary pool");
+        string thresholds=Read("aradadventure/etc/exp_table.etc");
+        var experience=new[]{"one star","two star","three star","special"}
+            .Select(tag=>Integers(Section(thresholds,tag))).ToImmutableArray();
+        if(experience.Any(row=>row.IsEmpty || row[0]<=0 || row.Zip(row.Skip(1)).Any(pair=>pair.First>=pair.Second)))
+            throw new InvalidDataException("Invalid mercenary experience thresholds");
+        int levelPower=Positive(data,"level antievil");
+        var power=Four(mercenary,"antievil");
+        if((long)power.Max()+(long)levelPower*(1+experience.Max(row=>row.Length))>int.MaxValue)
+            throw new InvalidDataException("Mercenary power exceeds the protocol limit");
+
+        string shops=Read("etc/adventurersystem/adventurersystem2018.etc");
+        var matches=Blocks(Section(shops,"adventurer shop list"),"shop").Where(row=>Scalar(row,"index",-1)==3).ToArray();
+        if(matches.Length!=1)throw new InvalidDataException("Missing adventure token shop");
+        var products=Integers(Section(matches[0],"adventurer shop purchase info"));
+        var ruby=products.Chunk(5).Where(row=>row[0]==10316361).ToArray();
+        if(products.Length%5!=0 || ruby.Length!=1 || ruby[0][1]!=1 || ruby[0][2]<=0 || ruby[0][3]<=0 || ruby[0][4]!=3)
+            throw new InvalidDataException("Invalid adventure ruby shop entry");
+        var inventory=new LocalPvfItemTemplates(resources);
+        inventory.Prepare([10316361]);
+        if(inventory.Get(10316361) is not {Kind:LocalItemKind.Stackable,AccountCommonInventory:false,FateCollection:false} template
+            || Scalar(Read(resources.ReadCommerceIndex("stackable").Entries[10316361]),"stack in account inventory",0)!=1)
+            throw new InvalidDataException("Invalid account adventure ruby template");
+        return new(pool.ToImmutable(),weights,Four(mercenary,"duplicate to grow capsule"),power,experience,
+            levelPower,Positive(Section(data,"grow capsule"),"max stackable"),Positive(mercenary,"weekly gold pick count"),
+            Price("gold_10",11),Price("ruby_1",1),Price("ruby_10",11),
+            Positive(Section(data,"adventure token reward"),"connect"),Positive(matches[0],"max shop point"),ruby[0][2],ruby[0][3])
+            {Ruby=template};
+    }
+}

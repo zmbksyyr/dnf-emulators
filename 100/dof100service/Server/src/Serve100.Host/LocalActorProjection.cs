@@ -8,7 +8,7 @@ public static class LocalActorProjection
     public static byte Channel(RouteContext context)
     {
         if(context.ChannelId is not (LocalChannelCatalog.TownId or LocalChannelCatalog.FreeDuelId
-            or LocalChannelCatalog.RankedDuelId or LocalChannelCatalog.OculusId))
+            or LocalChannelCatalog.RankedDuelId or LocalChannelCatalog.OculusId or LocalChannelCatalog.PreyId or LocalChannelCatalog.SirocoId))
             throw new ProtocolException("No native local actor identity for channel");
         return checked((byte)context.ChannelId);
     }

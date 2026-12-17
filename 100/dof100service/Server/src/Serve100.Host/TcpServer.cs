@@ -55,7 +55,7 @@ public sealed class TcpServer : IAsyncDisposable
         options.Validate(); _options=options;_remoteFilter=new(options.AllowedRemoteAddresses); _routes=routes;_diagnostics=diagnostics;_log=log;
         _tcpRelay=new LocalTcpRelay(log);
         if(nativeChannelInformation && options.AdditionalGameChannels.Keys.Any(id=>id is not
-            (LocalChannelCatalog.FreeDuelId or LocalChannelCatalog.RankedDuelId or LocalChannelCatalog.OculusId)))
+            (LocalChannelCatalog.FreeDuelId or LocalChannelCatalog.RankedDuelId or LocalChannelCatalog.OculusId or LocalChannelCatalog.PreyId or LocalChannelCatalog.SirocoId)))
             throw new InvalidOperationException("Native channel information requires the published byte-sized local identities");
         _sessionFactory=sessionFactory ?? (()=>new GameSession(options.SessionQueueCapacity,new FoundationExecutor()));
         _lifecycle=lifecycle;

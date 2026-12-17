@@ -32,7 +32,8 @@ public sealed class ServerOptions
     public int ReceiveQueueCapacity { get; set; } = 16;
     public int SendQueueCapacity { get; set; } = 8;
     public int SessionQueueCapacity { get; set; } = 16;
-    public void ConfigureLocalGameChannels()
+    public void ConfigureLocalGameChannels()=>ConfigureLocalGameChannels(includeRaids:false);
+    public void ConfigureLocalGameChannels(bool includeRaids)
     {
         // Old local.json files use the source-script identity. Preserve their
         // configured port while publishing the byte-sized native identity.
@@ -46,6 +47,11 @@ public sealed class ServerOptions
         AdditionalGameChannels.TryAdd(LocalChannelCatalog.FreeDuelId,GamePort==0?0:10501);
         AdditionalGameChannels.TryAdd(LocalChannelCatalog.RankedDuelId,GamePort==0?0:10252);
         AdditionalGameChannels.TryAdd(LocalChannelCatalog.OculusId,GamePort==0?0:10063);
+        if(includeRaids)
+        {
+            AdditionalGameChannels.TryAdd(LocalChannelCatalog.PreyId,GamePort==0?0:10067);
+            AdditionalGameChannels.TryAdd(LocalChannelCatalog.SirocoId,GamePort==0?0:10078);
+        }
         Validate();
     }
     public void Validate()

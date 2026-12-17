@@ -11,7 +11,7 @@ public sealed record LocalChannelCatalogEntry(ushort Id,byte Type);
 /// <summary>Readonly local channel identities from the matching external script; no session state.</summary>
 public sealed class LocalChannelCatalog
 {
-    public const ushort TownId=19,FreeDuelId=251,RankedDuelId=252,OculusId=63;
+    public const ushort TownId=19,FreeDuelId=251,RankedDuelId=252,OculusId=63,PreyId=67,SirocoId=78;
     private static readonly LocalChannelCatalogEntry[] Required=
         [new(TownId,22),new(FreeDuelId,13),new(RankedDuelId,8)];
     private readonly byte[] _channelScript;
@@ -20,15 +20,15 @@ public sealed class LocalChannelCatalog
     public IReadOnlyList<LocalChannelCatalogEntry> Entries { get; }
     public byte[] ChannelScript=>_channelScript.ToArray();
 
-    public static LocalChannelCatalog Read(string path,bool includeOculus=false)
+    public static LocalChannelCatalog Read(string path,bool includeOculus=false,bool includeRaids=false)
     {
         var file=new FileInfo(path);
         if(!file.Exists)throw new FileNotFoundException("External matching channel script is required",path);
         if(file.Length is <=0 or >65536)throw new InvalidDataException("Channel script exceeds bounded input size");
-        return Parse(File.ReadAllText(path,new UTF8Encoding(false,true)),includeOculus);
+        return Parse(File.ReadAllText(path,new UTF8Encoding(false,true)),includeOculus,includeRaids);
     }
 
-    public static LocalChannelCatalog Parse(string text,bool includeOculus=false)
+    public static LocalChannelCatalog Parse(string text,bool includeOculus=false,bool includeRaids=false)
     {
         if(Encoding.UTF8.GetByteCount(text) is <=0 or >65536)
             throw new InvalidDataException("Channel script exceeds bounded input size");
@@ -72,6 +72,12 @@ public sealed class LocalChannelCatalog
             // An existing source63 can supply its own raw columns only with the
             // independently verified native type63 identity.
             published.Add(PublishOculusRow(existing.Text??rows[TownId].Text));
+        }
+        if(includeRaids)
+        {
+            entries=[..entries,new(PreyId,67),new(SirocoId,78)];
+            published.Add("67 `#ch.67` 67 `[prey_raid]` 0 0 0 0 0 95 100 0 0 0 0 ``");
+            published.Add("78 `#ch.78` 78 `[siroco_raid]` 0 0 0 0 0 100 100 0 0 0 0 ``");
         }
         return new(Encoding.UTF8.GetBytes(text[..start]+"[server]\n0\n"+string.Join("\n",published)+"\n[/server]\n"),entries);
     }

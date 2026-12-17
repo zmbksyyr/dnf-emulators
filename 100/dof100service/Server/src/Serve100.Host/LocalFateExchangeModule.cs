@@ -54,7 +54,7 @@ public static class LocalFateExchangeModule
             {
                 LocalFateExchangeQueryStatus.Projected=>CountsBody(outcome.Counts),
                 LocalFateExchangeQueryStatus.Rejected or LocalFateExchangeQueryStatus.PersistenceFailure
-                    =>LocalFateExchangePackets.Failure707(),
+                    =>LocalFateExchangePackets.Failure707(outcome.Error),
                 _=>throw new ProtocolException("Unsupported activity purchase-count outcome")
             };
             await Reply(body);

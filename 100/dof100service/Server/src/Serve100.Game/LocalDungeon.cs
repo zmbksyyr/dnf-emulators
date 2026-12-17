@@ -413,6 +413,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
         CommandEffect Result(LocalDungeonStatus status, LocalDungeonState state, bool apply=false, string? reason=null,LocalDungeonActorSpace? actorSpace=null,
             LocalDungeonRejection rejection=LocalDungeonRejection.None,byte? requiredEntryLevel=null)
             => new("LocalDungeon",new LocalDungeonOutcome(status,account,state,apply,reason){ActorSpace=actorSpace,Rejection=rejection,RequiredEntryLevel=requiredEntryLevel});
+        if(context.Snapshot.Get<LocalChannelState>() is {} channel&&LocalRaid.IsLobby(channel.Kind))
+            return Result(LocalDungeonStatus.Rejected,run,reason:"Raid lobby has no ordinary dungeon admission");
         CommandEffect Unavailable(uint target,string reason)
         {
             byte? required=towns.DungeonGate(character.Town,character.Area) is {} gate

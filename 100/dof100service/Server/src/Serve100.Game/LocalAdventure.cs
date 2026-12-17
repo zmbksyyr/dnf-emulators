@@ -1,0 +1,132 @@
+using System.Collections.Immutable;
+
+namespace Serve100.Game;
+
+public sealed record LocalAdventureProfile(string Name,uint Created,long Experience,ulong CapsuleExperience,
+    LocalMercenaryState Mercenary,string? Version=null)
+{
+    // Cumulative account thresholds exposed by the reference adventure view.
+    public static ImmutableArray<long> LevelStarts {get;}=
+    [
+        0,500000000,1030000000,1591800000,2187308000,2818546480,3487659268,4196918824,4948733953,5745657990,
+        6590397469,7485821317,8434970596,9441068831,10507532961,11637984938,12836264034,14106439876,15452826268,16879995844,
+        18392795595,19996363331,21696145131,23497913839,25407788669,27432255989,29578191348,31852882829,34264055799,36819899147,
+        39529093096,42400838682,45444889003,48671582343,52091877284,61707959337,79311467278,106899257579,146468186712,198018254677
+    ];
+
+    public uint Honor {get;init;}
+    public uint Valor {get;init;}
+    public uint Days {get;init;}
+    public ImmutableDictionary<uint,uint> Purchases {get;init;}=ImmutableDictionary<uint,uint>.Empty;
+    public ImmutableDictionary<(byte Job,byte Branch),uint> Selections {get;init;}=ImmutableDictionary<(byte,byte),uint>.Empty;
+    public ImmutableDictionary<ushort,uint> Characters {get;init;}=ImmutableDictionary<ushort,uint>.Empty;
+    public static LocalAdventureProfile Default(LocalAccountSnapshot account)
+    {
+        uint since=account.Characters.Select(c=>c.Created).DefaultIfEmpty().Min();
+        var date=DateTimeOffset.FromUnixTimeSeconds(since).ToOffset(TimeSpan.FromHours(8));
+        return new("本地冒险团",since==0?0u:(uint)(date.Year*10000+date.Month*100+date.Day),0,0,new());
+    }
+}
+
+public interface ILocalAdventureStore
+{
+    Task<(LocalAdventureProfile Profile,LocalAssetsSnapshot? Assets)> ReadAdventureAsync(LocalAccountSnapshot account,
+        bool inventory,CancellationToken token);
+    ValueTask<IPreparedLocalAssetsWrite> PrepareAdventureAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        LocalAdventurePlan plan,CancellationToken token);
+}
+
+public sealed record LocalAdventureCommand(ushort Opcode,int Argument=0,ushort Sequence=0):SessionCommand;
+public sealed record LocalAdventureReceipt(ushort Character,long Selection,ImmutableArray<LocalAdventureCommand> Recent):IModuleState;
+public sealed record LocalAdventureOutcome(bool Accepted,LocalAccountSnapshot Account,LocalAdventureProfile? Profile=null,
+    LocalAssetsSnapshot? Assets=null,LocalMercenaryResult? Result=null,LocalAdventureReceipt? Receipt=null,
+    string? Reason=null):IModuleOutcome
+{
+    public string Status=>Accepted?"Accepted":"Rejected";
+    public ImmutableArray<IModuleState> StateChanges=>Receipt is null?[]:[Account,Assets!,Receipt];
+}
+
+// The private constructor keeps the draw and its exact wallet delta together. Revalidation never draws a second time.
+public sealed class LocalAdventurePlan
+{
+    public LocalAdventureProfile Before {get;}
+    public LocalMercenaryResult Result {get;}
+    public LocalAssetsSnapshot Assets {get;}
+    private LocalAdventurePlan(LocalAdventureProfile before,LocalMercenaryResult result,LocalAssetsSnapshot assets)
+        =>(Before,Result,Assets)=(before,result,assets);
+    internal static LocalAdventurePlan? Create(LocalAdventureProfile profile,
+        LocalAssetsSnapshot before,LocalAdventureCommand command,LocalMercenaryRules rules,DateTimeOffset now)
+    {
+        var state=profile.Mercenary;
+        var result=LocalMercenary.Apply(state,command.Opcode,command.Argument,checked((uint)before.Gold),now,rules);
+        if(result is null)return null;
+        return new(profile,result,before with {Gold=result.Gold});
+    }
+}
+
+public sealed class LocalAdventureExecutor(ILocalAdventureStore store,LocalMercenaryRules? rules,ICommandExecutor inner,
+    Func<DateTimeOffset>? clock=null):ICommandExecutor
+{
+    public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+    {
+        if(command is not LocalAdventureCommand request)return await inner.ExecuteAsync(command,context,token);
+        var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
+        CommandEffect Reject(string reason)=>new("LocalAdventure",new LocalAdventureOutcome(false,account,Reason:reason));
+        if(!LocalEntryRules.Owns(account,context.SessionId)||account.Selected is not {} character
+            ||account.Phase is not (LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady))return Reject("Selection");
+        bool overview=request.Opcode is 1331 or 1395 or 1468;
+        var channel=context.Snapshot.Get<LocalChannelState>();
+        if(request.Opcode==1395&&request.Argument!=character.Id)return Reject("Actor");
+        if(!overview&&(rules is null||request.Opcode is not (1800 or 1801 or 1805 or 1406)
+            ||account.Phase!=LocalEntryPhase.TownReady
+            ||channel?.Kind is LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel
+            ||context.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
+            ||context.Snapshot.Get<LocalTownRecovery>()?.Current(account)==true))return Reject("Scene");
+        try
+        {
+            var (profile,assets)=await store.ReadAdventureAsync(account,!overview,token);
+            token.ThrowIfCancellationRequested();
+            var now=clock?.Invoke()??DateTimeOffset.UtcNow;
+            if(overview)return new("LocalAdventure",new LocalAdventureOutcome(true,account,
+                profile with {Mercenary=LocalMercenary.Current(profile.Mercenary,now)}));
+            if(assets is null||profile.Version is null)return Reject("Unavailable");
+            long selection=channel?.SelectionGeneration??0;
+            var history=context.Snapshot.Get<LocalAdventureReceipt>();
+            ImmutableArray<LocalAdventureCommand> recent=history?.Character==character.Id&&history.Selection==selection?history.Recent:[];
+            // A delayed retry may follow other successful spends. Sequences wrap and are local to the selection.
+            if(request.Opcode is 1406 or 1801)
+            {
+                if(recent.Contains(request))return Reject("Repeated");
+                if(recent.Length>=16)recent=recent.RemoveAt(0);
+                recent=recent.Add(request);
+            }
+            var receipt=new LocalAdventureReceipt(character.Id,selection,recent);
+            var plan=LocalAdventurePlan.Create(profile,assets,request,rules!,now);
+            if(plan is null)return Reject("Requirements");
+            var result=plan.Result;
+            var next=profile with {Mercenary=result.State};
+            if(request.Opcode==1800||request.Opcode==1805&&result.State.LoginDay==profile.Mercenary.LoginDay)
+                return new("LocalAdventure",new LocalAdventureOutcome(true,account,next,assets,result));
+            var write=await store.PrepareAdventureAsync(account,assets,plan,token);
+            try
+            {
+                LocalPreparedGameplayProof.Validate(write,account,assets,character,plan.Assets);
+                var success=new LocalAdventureOutcome(true,write.ProposedAccount,next,write.ProposedAssets,result,receipt);
+                return new("LocalAdventure",Prepared:new Prepared(write,success,Reject("Commit")));
+            }
+            catch{write.Dispose();throw;}
+        }
+        catch(LocalEntryPersistenceException){return Reject("Persistence");}
+        catch(InvalidDataException){return Reject("InvalidAdventureData");}
+    }
+    private sealed class Prepared(IPreparedLocalAssetsWrite write,LocalAdventureOutcome success,CommandEffect failure):IPreparedCommandEffect
+    {
+        public CommandEffect Success {get;}=new("LocalAdventure",success);
+        public CommandEffect? Commit()
+        {
+            try{write.Commit();return null;}
+            catch(LocalEntryPersistenceException){return failure;}
+        }
+        public void Dispose()=>write.Dispose();
+    }
+}

@@ -28,6 +28,7 @@ public enum LocalFateExchangeQueryStatus { Projected,Rejected,LeaseLost,Persiste
 public sealed record LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus Result,LocalAccountSnapshot Account,
     ImmutableArray<LocalFateExchangeCount> Counts,string? Reason=null) : IModuleOutcome
 {
+    public ushort Error {get;init;}
     public string Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges=>[];
 }

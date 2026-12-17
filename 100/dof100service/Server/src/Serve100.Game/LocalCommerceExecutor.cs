@@ -87,6 +87,19 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 if(!queryTown&&LocalDungeonCommerceRules.CurrentRoom(current,queryRun,context.Snapshot.Get<LocalTownRecovery>()) is null)
                     throw new InvalidDataException("NPC count query requires a qualified merchant scene");
                 var assets=await store.ReadAssetsAsync(current,token);LocalAssetsRules.Validate(assets,current);
+                if(context.Snapshot.Get<LocalChannelState>() is {} lobby&&LocalRaid.IsLobby(lobby.Kind))
+                {
+                    // 攻坚频道只投影已确认的商店查询。角色存档保留的是离开普通城镇时的位置。
+                    if(queryTown&&lobby.Ready&&queryRun is null or {Phase:LocalDungeonPhase.Idle})
+                    {
+                        if(lobby is {Kind:LocalChannelKind.Prey,Position:{Town:83,Area:1 or 2}}&&query.Npc==uint.MaxValue)
+                            return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Rejected,current,[]){Error=7});
+                        if(lobby is {Kind:LocalChannelKind.Siroco,Position:{Town:98,Area:2}}&&query.Npc==0x05F5E400
+                            &&context.Snapshot.Get<LocalRaidState>() is {Key:>0,Options:{Raid:7}})
+                            return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Projected,current,[]));
+                    }
+                    return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Rejected,current,[]));
+                }
                 return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Projected,current,LocalNpcPurchaseExecutor.Counts(catalog,current.Selected!,assets,query.Npc,clock?.Invoke()??DateTimeOffset.UtcNow,queryTown?null:queryRun)));
             }
             catch(LocalEntryLeaseException){return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.LeaseLost,current,[]));}
@@ -99,6 +112,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         var published=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Failure(LocalCommerceStatus result,string? reason=null,ushort error=4)=>new("LocalCommerce",new LocalCommerceOutcome(result,account,published,Reason:reason,Error:error));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Failure(LocalCommerceStatus.LeaseLost);
+        if(commerce is LocalNpcBuyCommand or LocalSellCommand or LocalDisassembleCommand
+            &&context.Snapshot.Get<LocalChannelState>() is {} merchantChannel&&LocalRaid.IsLobby(merchantChannel.Kind))
+            return Failure(LocalCommerceStatus.Rejected,"No transaction is available at a raid lobby merchant");
         var run=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
         bool oculusScene=LocalOculusCommerceRules.IsDungeon(run)||context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus;
         bool town=!oculusScene&&LocalAssetsRules.CanMove(account,run,recovery);

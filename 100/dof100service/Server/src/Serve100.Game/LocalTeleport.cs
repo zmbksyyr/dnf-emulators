@@ -82,6 +82,8 @@ public sealed class LocalTeleportExecutor(ILocalAssetsStore store,ILocalTeleport
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalTeleportStatus status,string? reason=null)=>new("LocalTeleport",new LocalTeleportOutcome(status,account,assets,reason));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Result(LocalTeleportStatus.LeaseLost);
+        if(context.Snapshot.Get<LocalChannelState>() is {} channel&&LocalRaid.IsLobby(channel.Kind))
+            return Result(LocalTeleportStatus.Rejected,"RaidLobby");
         try
         {
             assets=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(assets,account);

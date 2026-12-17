@@ -1,5 +1,13 @@
 # 本地账号与角色合同
 
+## 攻坚频道
+
+本地原生模式增加普雷 67 与希洛克 78，默认端口分别为 10067、10078。已有 Server.AdditionalGameChannels 同编号映射优先，测试使用动态端口。频道列表由服务端生成，无须改客户端频道脚本。按本版资源要求，完成教程后普雷至少 95 级，希洛克至少 100 级。
+
+城镇 83 和 98 的临时坐标、攻坚队号和名册只在当前选角中有效，普通角色返回点不被准备区覆盖。切换角色清空队伍。准备区拒绝普通地下城、普通城镇商店交易、传送药和通讯器传送。范围见[攻坚队准备区](../Protocols/AdventureRaid.md#攻坚队准备区)。
+
+## 账号与角色入口
+
 账号的游戏设置是持久化字节值；共享资产和玩法事务比较账号快照时按设置内容比较，不能按 `ImmutableArray` 底层对象身份判断会话失效。实际设置内容变化仍使旧快照校验失败。转职回归覆盖保存372字节设置后提交、回滚、重试和重连。
 
 入口：[LocalEntryModule](../../Server/src/Serve100.Host/LocalEntryModule.cs) → [LocalEntryExecutor](../../Server/src/Serve100.Game/LocalEntry.cs) → [SqliteStateStore.LocalEntry](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalEntry.cs)。字节在[LocalEntryPackets](../../Server/src/Serve100.Protocol/LocalEntryPackets.cs)。

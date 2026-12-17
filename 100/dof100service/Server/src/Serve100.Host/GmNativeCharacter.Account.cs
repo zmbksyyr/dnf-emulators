@@ -144,7 +144,8 @@ internal static partial class GmNativeCharacter
         return new
         {
             s.AccountId,s.CharacterId,capsules=(int?)doc["Capsules"]??0,goldRecruits=(int?)doc["GoldRecruits"]??0,
-            freeRecruit=(bool?)doc["FreeRecruit"]??false,selectedRegion=(int?)doc["SelectedRegion"]??0,week=(int?)doc["Week"]??0,
+            freeRecruit=!((bool?)doc["FreeRecruit"]??false),selectedRegion=(int?)doc["SelectedRegion"]??0,week=(int?)doc["Week"]??0,
+            rubyBalance=(int?)doc["S9A1RubyBalance"]??0,rubyPurchases=(int?)doc["S9A1RubyPurchases"]??0,
             roles=Members("Roles"),runs=Members("Runs"),parties=Members("Parties"),
             entrances=doc["Entrances"]??new JsonObject(),clears=doc["Clears"]??new JsonObject(),online=false
         };

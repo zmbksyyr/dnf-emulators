@@ -227,12 +227,17 @@ public static class NativeFinishedModule
             int sent=0;
             uint now=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             var season=pushes.Any(p=>p.Opcode is 1850 or 1851 or 1852)?battlePass?.Invoke():null;
+            (byte[] Profile,byte[] Counters)? adventure=null;
             foreach(var push in pushes)
             {
                 if(!Sent(push))continue;
+                if(push.Opcode is LocalAdventurePackets.ProfileOpcode or 1883)
+                    adventure??=await LocalAdventureModule.Bootstrap(context.Session,token);
                 var body=push.Opcode switch
                 {
                     1850 or 1851 or 1852 or 1863=>LocalBattlePassModule.NativeBody(push,context.Session.Snapshot.Get<LocalAccountSnapshot>(),season),
+                    LocalAdventurePackets.ProfileOpcode=>adventure!.Value.Profile,
+                    1883=>adventure!.Value.Counters,
                     1981=>LocalFateModule.ProjectEvent4170(context.Session,NativeEventClock.Project(push.Opcode,push.Body,now)),
                     2035=>NativeEventClock.Project(push.Opcode,push.Body,now),
                     _=>PushBody(context,push)

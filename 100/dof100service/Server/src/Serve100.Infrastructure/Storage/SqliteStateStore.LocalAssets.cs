@@ -260,7 +260,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalQualityBoxPlan? qualityBox=null,LocalContainerCouponPlan? containerCoupon=null,LocalCargoStageGiftPlan? cargoStageGift=null,LocalSeriaExchangeProof? seriaPurchase=null,ILocalCommerceCatalog? seriaCatalog=null,LocalNpcPurchaseProof? npcPurchase=null,ILocalCommerceCatalog? npcCatalog=null,LocalAvatarCloneMovePlan? cloneMove=null,LocalAccountCargoGoldCommand? accountCargoGold=null,
         LocalEmblemPlan? emblem=null,LocalEquipmentEmblemPlan? equipmentEmblem=null,LocalEquipmentSocketPlan? equipmentSocket=null,
         LocalContractGrantProof? contractGrant=null,LocalTutorialCompletionPlan? tutorial=null,LocalGmWebTarget? webTarget=null,
-        LocalGmCargoCommand? webCargo=null,LocalGmItemCommand? webItems=null)
+        LocalGmCargoCommand? webCargo=null,LocalGmItemCommand? webItems=null,LocalAdventurePlan? adventure=null)
     {
         LocalAssetsRules.Validate(before,expected);
         if(webItems is not null)LocalGmItemRules.Validate(webTarget,expected,before,next,webItems);
@@ -370,7 +370,10 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         SqliteConnection? db=null;SqliteTransaction? transaction=null;
         try
         {
-            db=await OpenAssetsDatabase(token);transaction=db.BeginTransaction(deferred:unchanged);if(!unchanged)BeginPlayersWrite(db,transaction);
+            db=await OpenAssetsDatabase(token);
+            bool readOnly=unchanged&&adventure is null;
+            transaction=db.BeginTransaction(deferred:readOnly);
+            if(!readOnly)BeginPlayersWrite(db,transaction);
             var source=await ReadLocalSnapshot(db,transaction,token);
             var current=webTarget?.Project(source)??source;
             FenceAssets(current,expected);
@@ -439,8 +442,13 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                 if(!LocalItemRules.SameAssets(progressed,revalidated))throw new InvalidDataException("Battle Pass gameplay progress changed during preparation");
                 next=progressed;
             }
+            if(adventure is not null)SaveAdventure(db,transaction,current,adventure);
             if(unchanged)
-            {token.ThrowIfCancellationRequested();return new AssetsWrite(db,transaction,expected,before);}
+            {
+                token.ThrowIfCancellationRequested();
+                if(adventure is not null)FlushPlayers(db,transaction,token);
+                return new AssetsWrite(db,transaction,expected,before);
+            }
             var identityIndex=await ReadGlobalAssetIdentityIndex(db,transaction,current,token);var used=identityIndex.Identities;
             Guid Allocate(){Guid id;do{id=Guid.NewGuid();}while(!used.Add(id));return id;}
             uint AllocatePetSerial()

@@ -1,5 +1,13 @@
 # 存储与事务
 
+## 冒险团账号数据
+
+[冒险团存取](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Adventure.cs)沿用原生账号及名册映射。名称和累计经验取 native_adventure_account，成长胶囊取 native_adventure_growth_capsule。账号文档 adventure_expedition 提供名册选择、荣誉、骁勇和购买记录。旧版非 players 存储仅支持基础资料查询。
+
+账号文档 adventure_mercenary 保存佣兵、重复转化胶囊、招募计数和 Normal 下的代币及登录日。FreeRecruit 为真表示已用。S9A1GoldWeek 记录本地周，S9A1RubyMonth 与 S9A1RubyPurchases 管理月限购，S9A1RubyBalance 只统计本服兑换后尚未消耗的宝石。首次接管时已有同店同模板次数计入限购，已知年月按月切换，未知年月保守计入首个本地周期。其他文档字段保留，不写入角色背包或列表 44。
+
+提交前复核账号租约、资产版本以及两份文档的内容摘要。抽取结果只计算一次，文档更新与金币扣除共用原生写事务。提交后才发布会话状态和协议通知。回退程序不会还原存档，更新前需单独备份。见[冒险团协议](../Protocols/AdventureRaid.md#冒险团与佣兵)。
+
 ## 原生存档与账号身份
 
 默认入口 [OpenPlayers](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Players.cs) 以一个 SQLite 文件承载成品服 v2 结构和本服扩展。新库使用[无数据的建表定义](../../Server/src/Serve100.Infrastructure/Storage/PlayersSchema.sql)，已有文件保留原版表名、列、触发器及 user_version。旧文件的首次建库见[初始化](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.PlayersSeed.cs)。
