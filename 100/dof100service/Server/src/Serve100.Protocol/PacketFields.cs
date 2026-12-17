@@ -11,7 +11,14 @@ public ref struct PacketReader(ReadOnlySpan<byte> bytes)
     public int Remaining => _bytes.Length - _position;
     public ReadOnlySpan<byte> Raw(int length)
     {
-        if (length < 0 || length > Remaining) throw new ProtocolException("Truncated field");
+        if (length < 0) throw new ProtocolException("Truncated field");
+        if (length > Remaining)
+        {
+            // 原生帧按块补零，传输层会把尾部 0 裁掉；被裁掉的字段本来就是 0。
+            // 原生模式下越界部分按 0 补齐，避免每个协议都要单独注册长度探测（否则直接断线）。
+            if (!Native.NativeGameCodec.Enabled || length - Remaining > 64) throw new ProtocolException("Truncated field");
+            var padded = new byte[length]; _bytes[_position..].CopyTo(padded); _position = _bytes.Length; return padded;
+        }
         var value = _bytes.Slice(_position, length); _position += length; return value;
     }
     public byte U8() => Raw(1)[0];
@@ -22,7 +29,9 @@ public ref struct PacketReader(ReadOnlySpan<byte> bytes)
     public long I64() => BinaryPrimitives.ReadInt64LittleEndian(Raw(8));
     public ReadOnlySpan<byte> Block(int maximum)
     {
-        if (Remaining < 4) throw new ProtocolException("Truncated length prefix");
+        if (Remaining < 4 && !Native.NativeGameCodec.Enabled) throw new ProtocolException("Truncated length prefix");
+        if (Remaining < 4)   // 被裁掉的长度前缀：只接受补齐后为 0 的空块
+        { if (BinaryPrimitives.ReadUInt32LittleEndian(Raw(4)) != 0) throw new ProtocolException("Invalid block boundary"); return []; }
         uint length = BinaryPrimitives.ReadUInt32LittleEndian(_bytes[_position..]);
         if (maximum < 0 || length > (uint)maximum || length > (uint)(Remaining - 4))
             throw new ProtocolException("Invalid block boundary");

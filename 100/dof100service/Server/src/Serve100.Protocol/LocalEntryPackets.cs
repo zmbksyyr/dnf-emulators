@@ -457,7 +457,11 @@ public static class LocalEntryPackets
         // 穿着防具也只列武器；把防具也列出来，客户端进城后几秒就崩溃。
         var worn=Equipment(character).Where(row=>row.Slot<=12).ToArray();writer.U8(checked((byte)worn.Length));
         foreach(var row in worn)writer.U8(row.Slot).U32(row.TemplateId).U32(0).Raw(new byte[26]);
-        return writer.Raw(NativeMode0Tail).Bytes();
+        // 变身形态：成品服抓包 20261217-145343 @737/@810/@1734，尾部偏移61 = U8 kind + U32 形态ID（未变身全 0）。
+        var tail=(byte[])NativeMode0Tail.Clone();
+        if(character.Disguise is {} disguise)
+        {tail[61]=disguise.Kind;System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(62,4),disguise.TemplateId);}
+        return writer.Raw(tail).Bytes();
     }
     private static byte[] NativeMode1(LocalCharacterView character)
     {

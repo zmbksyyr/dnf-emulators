@@ -565,15 +565,18 @@ public sealed class TcpServer : IAsyncDisposable
                         _dispatchSequence=null;
                         _dispatchPayload=null;
                         WirePacket packet;
+                        // 没有长度探测器的原生协议：解析失败时依次改用更长的候选长度重试（见下方 catch）。
+                        var unprobed=new Queue<(byte[] Raw,WirePacket Packet)>();
                         if(_native?.Ready==true)
                         {
                             // Padded native body: let the route parser pick the real length (cheap parse probe, no side effects).
                             packet=PacketCodec.Decode(raw,_kind,PacketDirection.ClientToServer,_server._options.MaximumFrameBytes);
+                            bool picked=false;
                             foreach(var cut in Serve100.Protocol.Native.NativeGameCodec.LengthCandidates(raw))
                             {
                                 var trial=PacketCodec.Decode(cut,_kind,PacketDirection.ClientToServer,_server._options.MaximumFrameBytes);
                                 var check=BodyProbes.For(trial.Opcode) ?? (_server._routes.TryGet(trial.Key,out var probe)?probe as IBodyProbe:null);
-                                if(check==null){packet=trial;break;}
+                                if(check==null){if(!picked){packet=trial;picked=true;}else unprobed.Enqueue((cut,trial));continue;}
                                 if(check.Accepts(trial)){packet=trial;raw=cut;break;}
                             }
                         }
@@ -595,7 +598,23 @@ public sealed class TcpServer : IAsyncDisposable
                         using var scope=_server._log.BeginScope(RuntimeLogging.Context(_server._runId,_session.Id,frame.Correlation.TraceId,
                             frame.Correlation.RequestTraceId,_localEndpoint,_remoteEndpoint,packet.Class,packet.Opcode,
                             _kind==TransportKind.Game ? packet.Sequence : null,_session.Snapshot));
-                        var result=await handler.HandleAsync(packet,new(_session,QueueSendAsync,(outcome,detail)=>Trace(raw,outcome,detail,payload:payload)){ChannelId=_channelId,RemoteEndPoint=_remoteEndPoint,NativePartyNotices=_server.NativePartyNotices,NativeChannelInformation=_server.NativeChannelInformation,PetNames=_server.PetNames,NativeTownProfile140=_server.NativeTownProfile140},_closed.Token);
+                        RouteResult result;
+                        while(true)
+                        {
+                            var before=_session.Snapshot;
+                            try
+                            {
+                                result=await handler.HandleAsync(packet,new(_session,QueueSendAsync,(outcome,detail)=>Trace(raw,outcome,detail,payload:payload)){ChannelId=_channelId,RemoteEndPoint=_remoteEndPoint,NativePartyNotices=_server.NativePartyNotices,NativeChannelInformation=_server.NativeChannelInformation,PetNames=_server.PetNames,NativeTownProfile140=_server.NativeTownProfile140},_closed.Token);
+                                break;
+                            }
+                            // 原生补零长度猜短了：只在没发出任何包、会话状态未变时换下一个候选长度重试，不会重复执行。
+                            catch(ProtocolException retryEx) when(unprobed.Count>0&&Volatile.Read(ref _dispatchQueuedPackets)==0&&ReferenceEquals(before,_session.Snapshot))
+                            {
+                                await Trace(raw,"NativeLengthRetry",retryEx.Message,payload:payload);
+                                (raw,packet)=unprobed.Dequeue();
+                                _dispatchPayload=payload=ProjectPayload(packet);
+                            }
+                        }
                         await Trace(raw,result.Outcome,result.Detail,payload:payload);
                         await DispatchCompleted(raw,result.Outcome,result.Detail,payload);
                     }

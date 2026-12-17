@@ -53,7 +53,11 @@ public static class LocalDisguiseModule
                 var run=context.Session.Snapshot.Get<LocalDungeonState>();
                 if(outcome.Account.Phase==LocalEntryPhase.TownReady
                     &&(run is null||!run.Current(outcome.Account)||run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting))
+                {
                     await Send(0,2,LocalActorProjection.Mode0(context,view));
+                    // 成品服抓包 20261217-145343 @738/@811/@1735：C211 后 0/2 紧跟 0/1330。
+                    if(Serve100.Protocol.Native.NativeGameCodec.Enabled)await Send(0,1330,Convert.FromHexString("01010000000000000000000000000000"));
+                }
             }
             await context.RecordResultAsync("LocalDisguise"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
                 {packet.Opcode,outcome.Reason,Revision=outcome.Assets?.Revision,ClientUI="NOT_OBSERVED"}));
