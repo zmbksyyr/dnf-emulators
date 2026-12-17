@@ -10,7 +10,7 @@ internal static partial class NpcPurchaseTests
     private static Task ValorTraceShop()=>ValorTraceShop(useMySql:false);
     private static Task ValorTraceShopMySql()=>ValorTraceShop(useMySql:true);
 
-    private static async Task ValorTraceShop(bool useMySql)
+    private static async Task ValorTraceShop(bool useMySql, bool fullStack = false)
     {
         const string page = "[NPC]\n1\n[type]\n`[etc shop]`\n[sell info]\n[item list]\n13\n[/item list]\n[/sell info]\n";
         const string material = "[stackable type]\n`[material]` 1\n[attach type]\n`[account]`\n[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n";
@@ -99,9 +99,38 @@ internal static partial class NpcPurchaseTests
         fixture.Account = sold.Account;
         fixture.Assets = sold.Assets;
 
+        if (fullStack)
+        {
+            var last = new LocalSellCommand(42, 1, 15, [new(0, source.Slot, 31)]);
+            var commit = await executor.ExecuteAsync(last, fixture.Context(), default);
+            using var final = commit.Prepared ?? throw new InvalidOperationException("Expected a full-stack exchange");
+            Check.True(final.Commit() is null);
+            var done = (LocalCommerceOutcome)final.Success.Outcome!;
+            Check.Equal(LocalCommerceStatus.Sold, done.Result);
+            Check.Equal((ushort)35, done.ValorTraceCounts!.GoldUsed);
+            Check.True(LocalItemRules.All(done.Assets!).All(i => i.Template.TemplateId != 10));
+            fixture.Account = done.Account;
+            fixture.Assets = done.Assets!;
+            var retry = fixture.Context();
+            retry = retry with { Snapshot = retry.Snapshot with
+            {
+                Modules = retry.Snapshot.Modules!.SetItem(typeof(LocalCommerceReplay), done.Replay!)
+            } };
+            var replay = await executor.ExecuteAsync(last, retry, default);
+            Check.True(replay.Prepared is null && replay.Outcome is LocalCommerceOutcome { Result: LocalCommerceStatus.Replayed } seen
+                && seen.ValorTraceCounts == done.ValorTraceCounts && LocalItemRules.SameAssets(seen.Assets!, done.Assets!));
+            foreach (var changed in new[] { last with { Seq = 43 }, last with { Shop = 2 }, last with { Npc = 2 } })
+            {
+                var denied = await executor.ExecuteAsync(changed, retry, default);
+                Check.True(denied.Prepared is null && denied.Outcome is LocalCommerceOutcome { Result: LocalCommerceStatus.Rejected });
+            }
+            Check.True(LocalItemRules.SameAssets(fixture.Assets, await fixture.AssetsStore.ReadAssetsAsync(fixture.Account, default)));
+            return;
+        }
+
         // 实机坑点回归：客户端 UI 0x18e 打开过任意 NPC 商店后，C22 会携带残留 ShopId（如本 NPC 奖章商店 2 或赛丽亚商店 15）而非 uint.MaxValue；
         // 必须仍路由至光迹兑金并正常加金币与计入周限额，严禁跌落普通出售按 0 金币吞材料！
-        foreach (uint residualShop in new uint[] { 2u, 15u })
+        foreach (uint residualShop in new uint[] { 2u, 15u, 1005u, 1006u, 1007u })
         {
             long beforeResidualGold = fixture.Assets.Gold;
             ushort beforeResidualUsed = ready.ValorTraceTrade.Counts(fixture.Assets, now).GoldUsed;
@@ -118,7 +147,27 @@ internal static partial class NpcPurchaseTests
             Check.Equal(beforeResidualCount - 2, LocalItemRules.All(residualSold.Assets).Single(item => item.Template.TemplateId == 10).Count);
             fixture.Account = residualSold.Account;
             fixture.Assets = residualSold.Assets;
+            var retry = fixture.Context();
+            retry = retry with { Snapshot = retry.Snapshot with
+            {
+                Modules = retry.Snapshot.Modules!.SetItem(typeof(LocalCommerceReplay), residualSold.Replay!)
+            } };
+            var repeated = await executor.ExecuteAsync(residualSale, retry, default);
+            Check.True(repeated.Prepared is null && repeated.Outcome is LocalCommerceOutcome
+                { Result: LocalCommerceStatus.Replayed, ValorTraceCounts: not null } replayed
+                && replayed.ValorTraceCounts == residualSold.ValorTraceCounts
+                && LocalItemRules.SameAssets(replayed.Assets!, fixture.Assets));
         }
+
+        // A residual shop ID alone never authorizes an ordinary sale or a gold exchange.
+        var medalItem = LocalItemRules.All(fixture.Assets).Single(item => item.Template.TemplateId == 12);
+        foreach (uint shop in new uint[] { 1005, 1006, 1007 })
+        {
+            var invalid = await executor.ExecuteAsync(new LocalSellCommand(63, 1, shop,
+                [new(0, medalItem.Slot, 1)]), fixture.Context(), default);
+            Check.True(invalid.Prepared is null && invalid.Outcome is LocalCommerceOutcome { Result: LocalCommerceStatus.Rejected });
+        }
+        Check.True(LocalItemRules.SameAssets(fixture.Assets, await fixture.AssetsStore.ReadAssetsAsync(fixture.Account, default)));
 
         // 无期限（ExpiresAt == null）勇者光迹同样允许兑金，已过期光迹拒绝
         var timelessTrace = LocalItemRules.All(fixture.Assets).Single(item => item.Template.TemplateId == 10) with

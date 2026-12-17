@@ -64,13 +64,17 @@ public static class LocalDungeonCommerceRules
     };
     internal static bool IsLostLandMaterialShop(uint npc, uint shop)
         => npc != 0 && LostLandShopNpc(shop) == npc;
-    internal static LocalCommerceCommand BindLostLandShop(LocalCommerceCommand command)
+    internal static LocalCommerceCommand BindLostLandShop(LocalCommerceCommand command, bool requireMatchingNpc = true)
     {
         switch(command)
         {
             case LocalNpcBuyCommand buy when LostLandShopNpc(buy.Shop) is uint npc && npc != 0 && buy.Npc != npc:
+                if (requireMatchingNpc && buy.Npc != 0)
+                    throw new InvalidDataException("Lost Land buyer specified a different merchant");
                 return buy with { Npc = npc };
             case LocalSellCommand sale when LostLandShopNpc(sale.Shop) is uint npc && npc != 0 && sale.Npc != npc:
+                if (requireMatchingNpc && sale.Npc != 0)
+                    throw new InvalidDataException("Lost Land seller specified a different merchant");
                 return sale with { Npc = npc };
             default:
                 return command;

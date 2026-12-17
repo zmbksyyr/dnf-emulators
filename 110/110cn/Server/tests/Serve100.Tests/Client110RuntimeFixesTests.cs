@@ -5885,7 +5885,7 @@ public static class Client110RuntimeFixesTests
         var handlers = Client110QuestsCommerceModule.BuildCommandHandlers(quests);
         Check.True(handlers.ContainsKey(Client110CommercePackets.MaterialBuyOpcode), "C742 handler must be registered");
 
-        async Task<List<WirePacket>> RunBuyFrameAsync(ushort opcode, byte[] body)
+        async Task<List<WirePacket>> RunBuyFrameAsync(ushort opcode, byte[] body, uint expectedShop, uint expectedNpc)
         {
             var sent = new List<WirePacket>();
             GameSession? sessionRef = null;
@@ -5897,7 +5897,8 @@ public static class Client110RuntimeFixesTests
                 var npcCmd = (LocalNpcBuyCommand)cmd;
                 Check.Equal(10344910u, npcCmd.Template);
                 Check.Equal(10u, npcCmd.Count);
-                Check.Equal(100000694u, npcCmd.Shop);
+                Check.Equal(expectedShop, npcCmd.Shop);
+                Check.Equal(expectedNpc, npcCmd.Npc);
                 var grantedRow = new LocalItemAsset(Guid.NewGuid(), thinMistTpl, 10, 0, 122, new(0, 0), raw119, []);
                 var committed = plan110.Assets with { Owner = sid, Items = [remainingCargo, grantedRow] };
                 return ValueTask.FromResult(new CommandEffect("LocalCommerce", new LocalCommerceOutcome(
@@ -5929,14 +5930,19 @@ public static class Client110RuntimeFixesTests
         }
 
         byte[] c21Kind5 = new PacketWriter(17).U32(10344910u).U32(10u).U32(100000694u).U32(100001774u).U8(5).Bytes();
-        var sentC21 = await RunBuyFrameAsync(21, c21Kind5);
+        var sentC21 = await RunBuyFrameAsync(21, c21Kind5, 100000694u, 100001774u);
         Check.True(sentC21.Any(p => p.Class == 1 && p.Opcode == 21 && p.Body[0] == 1), "C21(buyKind=5) must emit ACK 21 success");
         Check.True(sentC21.Any(p => p.Class == 0 && p.Opcode == 13 && p.Body[0] == 12), "C21 must emit N13(list=12) account cargo refresh");
 
         byte[] c742Body = new PacketWriter(19).U32(10344910u).U32(10u).U32(100000694u).U32(1u).U8(12).U16(0).Bytes();
-        var sentC742 = await RunBuyFrameAsync(Client110CommercePackets.MaterialBuyOpcode, c742Body);
+        var sentC742 = await RunBuyFrameAsync(Client110CommercePackets.MaterialBuyOpcode, c742Body, 100000694u, 1u);
         Check.True(sentC742.Any(p => p.Class == 1 && p.Opcode == 21 && p.Body[0] == 1), "C742 must reply with ACK 21 success");
         Check.True(sentC742.Any(p => p.Class == 0 && p.Opcode == 13 && p.Body[0] == 12), "C742 must emit N13(list=12) account cargo refresh");
+
+        // Routing only. Lost Land C742 carries a material count in the same field as the C21 NPC.
+        byte[] lostLandC742 = new PacketWriter(19).U32(10344910u).U32(10u).U32(1006u).U32(1u).U8(12).U16(0).Bytes();
+        var sentLostLand = await RunBuyFrameAsync(Client110CommercePackets.MaterialBuyOpcode, lostLandC742, 1006u, 1054u);
+        Check.True(sentLostLand.Any(p => p.Class == 1 && p.Opcode == 21 && p.Body[0] == 1));
 
         // 5. LocalPvfNpcShopCatalog parses NPC 488 Fusion_machineShop (category entry without [use category]) and Curio ([material account inventory type]) only in 110CN.
         const string fusionShopScript = """

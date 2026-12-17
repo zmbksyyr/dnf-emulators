@@ -25,6 +25,8 @@ internal static class Client110LostLandQuestTests
         yield return ("110CN Lost Land shop C21 rejects town and unrelated cleared rooms before debiting", () => LostLandShopScene(false));
         yield return ("110CN Lost Land shop C22 rejects town and unrelated cleared rooms before selling", () => LostLandShopScene(true));
         yield return ("110CN Lost Land shop purchase proof requires its own placed dungeon merchant", LostLandShopProof);
+        yield return ("110CN Lost Land shop C21 refuses an explicit conflicting NPC before asset access", () => LostLandWrongMerchant(false));
+        yield return ("110CN Lost Land shop C22 refuses an explicit conflicting NPC before asset access", () => LostLandWrongMerchant(true));
         yield return ("110CN Lost Land riding potions transform only inside an allowed forest room", LostLandRidingPotion);
         if (File.Exists(PvfPath) && File.Exists(ProfilePath))
             yield return ("110CN actual quest 13610 reaches Medeia through the native Lost Land doors", FollowNativeDoors);
@@ -186,6 +188,28 @@ internal static class Client110LostLandQuestTests
             LocalCommerceCommand input=sale ? new LocalSellCommand(1,npc,shop,[new(0,65,1)]) : new LocalNpcBuyCommand(1,10,1,npc,shop);
             var effect=await executor.ExecuteAsync(input,new CommandContext(account.OwnerGuid,new(true,0,null,states)),default);
             Check.True(effect.Prepared is null && effect.Outcome is LocalCommerceOutcome {Result:LocalCommerceStatus.Rejected});
+        }
+    }
+
+    private static async Task LostLandWrongMerchant(bool sale)
+    {
+        var store = new NoShopAccess();
+        var executor = new LocalCommerceExecutor(store, LostLandCatalog(), store, new FoundationExecutor());
+        var (account, _, run) = RidingScene(38039, 10);
+        foreach (uint shop in new uint[] { 1005, 1006, 1007 })
+        {
+            uint merchant = LocalDungeonCommerceRules.LostLandShopNpc(shop);
+            uint wrong = LocalDungeonCommerceRules.LostLandShopNpc(shop == 1007 ? 1005u : shop + 1);
+            var room = run.Room! with { NpcTemplates = ImmutableHashSet.Create(merchant, wrong) };
+            var placed = run with { Room = room, Definition = run.Definition! with { Start = room } };
+            Check.True(LocalDungeonCommerceRules.PlacedShopRoom(account, placed, null, merchant) is not null);
+            var states = ImmutableDictionary<Type, IModuleState>.Empty
+                .Add(typeof(LocalAccountSnapshot), account).Add(typeof(LocalDungeonState), placed);
+            LocalCommerceCommand command = sale
+                ? new LocalSellCommand(1, wrong, shop, [new(0, 65, 1)])
+                : new LocalNpcBuyCommand(1, 10, 1, wrong, shop);
+            var result = await executor.ExecuteAsync(command, new CommandContext(account.OwnerGuid, new(true, 0, null, states)), default);
+            Check.True(result.Prepared is null && result.Outcome is LocalCommerceOutcome { Result: LocalCommerceStatus.Rejected });
         }
     }
 

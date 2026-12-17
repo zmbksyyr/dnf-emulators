@@ -304,11 +304,16 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 ?LocalDungeonOwlSummons.PreAuthorizedRoom(context.Snapshot,account,run,published,nowUnixSeconds):null;
             var emergencyCubeRoom=emergencyCubeShop&&!town&&run is {Phase:not LocalDungeonPhase.Idle}
                 ?LocalDungeonCommerceRules.LoadedRoom(account,run,recovery):null;
-            commerce=LocalDungeonCommerceRules.BindLostLandShop(commerce);
+            // A town valor-trace C22 can repeat the last opened shop ID, even a Lost Land shop.
+            // Preserve the explicit trader until the source stack or exact receipt is checked.
+            bool traceMerchant=town && commerce is LocalSellCommand candidateSale
+                && catalog.ValorTraceTrade?.Merchants.Contains(candidateSale.Npc)==true;
+            if(!traceMerchant)
+                commerce=LocalDungeonCommerceRules.BindLostLandShop(commerce,catalog.AllowsAccountCargoPurchaseMaterials);
             uint lostLandNpc=commerce switch
             {
                 LocalNpcBuyCommand buy when LocalDungeonCommerceRules.IsLostLandMaterialShop(buy.Npc,buy.Shop)=>buy.Npc,
-                LocalSellCommand sale when LocalDungeonCommerceRules.IsLostLandMaterialShop(sale.Npc,sale.Shop)=>sale.Npc,
+                LocalSellCommand sale when !traceMerchant && LocalDungeonCommerceRules.IsLostLandMaterialShop(sale.Npc,sale.Shop)=>sale.Npc,
                 _=>0u
             };
             var lostLandRoom=lostLandNpc!=0&&!town&&!rescuedMerchant&&!portable&&!emergencyCubeShop&&placedMerchant==0&&discardRoom is null
@@ -676,10 +681,17 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     if(next.Cera==before.Cera&&!cashOffers.Any(offer=>offer.MileageOnly)&&!LocalItemRules.SameCashPurchases(before,next))
                         freePurchase=new(cashLines,purchaseTime);
                     status=LocalCommerceStatus.CashBought;break;
-                case LocalSellCommand traceSale when catalog.ValorTraceTrade?.IsGoldExchange(before,traceSale) == true:
-                    if (dungeonRoom is not null || !town) throw new InvalidDataException("Valor trace gold exchange requires a ready town");
-                    return await new LocalNpcPurchaseExecutor(store,catalog,clock).SellValorTraceAsync(account,before,traceSale,context,token);
                 case LocalSellCommand sale:
+                    if(traceMerchant && dungeonRoom is null)
+                    {
+                        var exchange=await new LocalNpcPurchaseExecutor(store,catalog,clock)
+                            .TrySellValorTraceAsync(account,before,sale,context,token);
+                        if(exchange is not null)return exchange;
+                        if(LocalDungeonCommerceRules.LostLandShopNpc(sale.Shop)!=0)
+                            throw new InvalidDataException("A residual Lost Land shop cannot authorize an ordinary town sale");
+                    }
+                    else if(catalog.ValorTraceTrade?.IsGoldExchange(before,sale)==true)
+                        throw new InvalidDataException("Valor trace gold exchange requires a ready town");
                     if(dungeonRoom is null)catalog.RequireSale(townCharacter!,sale.Npc,sale.Shop);
                     if(sale.Rows.IsDefault || sale.Rows.Length is <1 or >255 || sale.Rows.Select(r=>(r.List,r.Slot)).Distinct().Count()!=sale.Rows.Length)throw new InvalidDataException("Sale sources invalid or repeated");
                     var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();long credit=0;

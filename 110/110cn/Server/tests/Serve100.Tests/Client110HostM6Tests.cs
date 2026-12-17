@@ -41,6 +41,8 @@ public static class Client110HostM6Tests
             ShopPurchaseCountC707ReservedCounters);
         yield return ("110CN C707 snapshot fallback ignores stale owners selections and revisions",
             ShopPurchaseCountC707StaleAssets);
+        yield return ("110CN C707 snapshot fallback hides Daphne quota keys without suppressing ordinary products",
+            ShopPurchaseCountC707DaphneCounters);
         yield return ("110CN Host M6 gift box C160 parses unstripped padded selection box, emits 19B+11B*n ACK160 + 188B avatar/pet/N105/10B N103 refresh and 30B fate box ACK160",
             GiftBoxC160SelectionWithPaddedBodyAndSpecialContainers188);
         yield return ("110CN Host M6 lottery C27 emits 195B ACK27 (equipment & talisman) and random boxes C1122/C208 emit 15+188*n / 9+188*n with padded C2S tolerance",
@@ -326,6 +328,18 @@ public static class Client110HostM6Tests
         await harness.DispatchAsync(Client110MallGiftPackets.ShopPurchaseCountOpcode, new PacketWriter(4).U32(2).Bytes(), seq: 32);
         var ack = harness.Sent.Single(p => p.Class == 1 && p.Opcode == 707);
         Check.Bytes(Client110MallGiftPackets.ShopPurchaseCount6Tables([(2, 310u, 1), (2, 490023504u, 2)]), ack.Body);
+    }
+
+    private static async Task ShopPurchaseCountC707DaphneCounters()
+    {
+        var ledger = ImmutableDictionary<uint, LocalCashPurchaseCount>.Empty
+            .Add(LocalNpcPurchaseRules.Counter(Client110DaphneStore.Quota(1001)), new(1, 1))
+            .Add(LocalNpcPurchaseRules.Counter(1001), new(1, 2))
+            .Add(LocalNpcPurchaseRules.Counter(1_100_001_050), new(1, 3));
+        await using var harness = await Harness.CreateAsync(cashPurchases: ledger, commerce: Client110DaphneTests.SyntheticShop());
+        await harness.DispatchAsync(Client110MallGiftPackets.ShopPurchaseCountOpcode, new PacketWriter(4).U32(2).Bytes(), seq: 34);
+        var ack = harness.Sent.Single(p => p.Class == 1 && p.Opcode == 707);
+        Check.Bytes(Client110MallGiftPackets.ShopPurchaseCount6Tables([(2, 1001u, 2), (2, 1_100_001_050u, 3)]), ack.Body);
     }
 
     private static async Task ShopPurchaseCountC707StaleAssets()

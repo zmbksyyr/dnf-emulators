@@ -1042,11 +1042,14 @@ public static class Client110QuestsCommerceModule
                 return new("Client110CommerceRejected", ex.Message);
             }
 
+            // C742 can carry a material quantity in place of the NPC. Keep the original
+            // Lost Land shop binding for this command only. C21 carries an explicit NPC.
+            uint lostLandMerchant = LocalDungeonCommerceRules.LostLandShopNpc(materialBuy.Shop);
             var buy = new LocalNpcBuyRequest(
                 materialBuy.TemplateId,
                 materialBuy.Count,
                 materialBuy.Shop,
-                materialBuy.NpcOrRequiredCount);
+                lostLandMerchant != 0 ? lostLandMerchant : materialBuy.NpcOrRequiredCount);
             return await ExecuteNpcBuyAsync(context, packet, buy, Client110CommercePackets.MaterialBuyOpcode, token);
         }
     }

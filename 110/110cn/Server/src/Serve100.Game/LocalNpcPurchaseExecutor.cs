@@ -52,22 +52,25 @@ internal sealed class LocalNpcPurchaseExecutor(ILocalAssetsStore store,ILocalCom
                 .Append(plan.QuotaDeadline)
                 .Where(t=>t is not null).Min();
             return new("LocalCommerce",Prepared:new Prepared(write,success,failure,clock,now,
-                LocalNpcPurchaseRules.Limits(rule).Select(l=>(l.Period,l.WeeklyReset)).ToImmutableArray(),expiry));
+                LocalNpcPurchaseRules.Limits(rule).Select(l=>(l.Period,l.WeeklyReset)).ToImmutableArray(),expiry,plan.QuotaNotBefore));
         }
         catch{write.Dispose();throw;}
     }
 
-    internal async ValueTask<CommandEffect> SellValorTraceAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+    internal async ValueTask<CommandEffect?> TrySellValorTraceAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalSellCommand sale,CommandContext context,CancellationToken token)
     {
         var now = clock?.Invoke() ?? DateTimeOffset.UtcNow;
         var proof = new LocalValorTraceGoldProof(sale,now,LocalChannelTownScene.CaptureTown(context,account));
         string input = JsonSerializer.Serialize(sale);
         string scene = $"valor-trace-gold:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}:{proof.TownScene?.TownIdentity}:{LocalCashPurchaseLimits.WeekStart(now,LocalValorTraceTrade.WeeklyResetDay)}";
-        if (context.Snapshot.Get<LocalCommerceReplay>() is { } previous && previous.Request == input && previous.Scene == scene
+        // A full-stack sale has already removed the source item when an immediate retry arrives.
+        if (context.Snapshot.Get<LocalCommerceReplay>() is { Result: { Result: LocalCommerceStatus.Sold, ValorTraceCounts: not null } } previous
+            && previous.Request == input && previous.Scene == scene
             && previous.Revision == before.Revision && previous.AccountRevision == before.AccountRevision)
             return new("LocalCommerce",previous.Result with {Result=LocalCommerceStatus.Replayed,Account=account,Assets=before,Replay=previous});
 
+        if (catalog.ValorTraceTrade?.IsGoldExchange(before,sale) != true) return null;
         var plan = LocalValorTraceTrade.PlanGold(account,before,proof,catalog);
         var write = await store.PrepareNpcPurchaseAsync(account,before,plan.Character,plan.Assets,proof,catalog,token);
         try
@@ -101,7 +104,7 @@ internal sealed class LocalNpcPurchaseExecutor(ILocalAssetsStore store,ILocalCom
 
     private sealed class Prepared(IPreparedLocalAssetsWrite write,CommandEffect success,CommandEffect failure,
         Func<DateTimeOffset>? clock,DateTimeOffset plannedAt,
-        ImmutableArray<(LocalCashPurchasePeriod Period,DayOfWeek? WeeklyReset)> periods,long? expiry):IPreparedCommandEffect
+        ImmutableArray<(LocalCashPurchasePeriod Period,DayOfWeek? WeeklyReset)> periods,long? expiry,long? notBefore=null):IPreparedCommandEffect
     {
         private int _disposed;
         public CommandEffect Success=>success;
@@ -110,6 +113,7 @@ internal sealed class LocalNpcPurchaseExecutor(ILocalAssetsStore store,ILocalCom
             var now=clock?.Invoke()??DateTimeOffset.UtcNow;
             if(periods.Any(p=>LocalCashPurchaseLimits.PeriodStart(p.Period,now,p.WeeklyReset)
                 !=LocalCashPurchaseLimits.PeriodStart(p.Period,plannedAt,p.WeeklyReset))
+                ||notBefore is {} start&&now.ToUnixTimeSeconds()<start
                 ||expiry is {} end&&now.ToUnixTimeSeconds()>=end){Dispose();return failure;}
             try{write.Commit();return null;}catch(LocalEntryPersistenceException){Dispose();return failure;}
         }
