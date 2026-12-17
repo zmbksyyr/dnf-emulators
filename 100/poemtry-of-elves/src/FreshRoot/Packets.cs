@@ -11565,6 +11565,24 @@ if (buffSkill > 0)
 	{
 		return InventoryRow156(slot, itemId, count, unsealed, durability, enchant);
 	}
+	// VariousBuff（增益/状态图标）：473 写入或更新一行，474 移除一行。
+	// 单行 = U8 行数(1) + U32 buffId + U32 剩余次数/显示值 + U32 0 + U32 0；移除仅 U8 行数 + U32 buffId。
+	public static byte[] VariousBuff473(uint buffId, uint value)
+	{
+		var list = new List<byte> { 1 };
+		Wire.PutU32(list, buffId);
+		Wire.PutU32(list, value);
+		Wire.PutU32(list, 0);
+		Wire.PutU32(list, 0);
+		return list.ToArray();
+	}
+
+	public static byte[] VariousBuff474(uint buffId)
+	{
+		var list = new List<byte> { 1 };
+		Wire.PutU32(list, buffId);
+		return list.ToArray();
+	}
 
 	// DIAG fix-worn14: UPDATE_ITEM_LIST (opcode 14) worn-slot delta, sent on
 	// equip/unequip (S100 EquipmentAppearancePackets.Worn): body =

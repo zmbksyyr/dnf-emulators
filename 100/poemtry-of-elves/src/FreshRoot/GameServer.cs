@@ -630,6 +630,7 @@ public sealed partial class GameServer
 
 	private async Task SelectBurstAsync(Stream stream, GameSession s)
 	{
+        s.WisdomBuffShown=-1;
         if(s.Selected!=null && s.Selected.AccountId==s.Account && s.SpecialRunKind==0)
             ApplyTicketRow(s,_store.RecoverRaidCards(s.Selected));
         if(s.Selected!=null)ApplyTicketRow(s,_store.NormalizeAvatarOptions(s.Selected)??s.Selected);
@@ -1444,6 +1445,11 @@ public sealed partial class GameServer
             await SendAsync(stream,s,1,44,Packets.Fail(20),"retired-event-item44");
             return;
         }
+        if (item.ItemId == CharStore.WisdomBuffPotionItem)
+        {
+            await UseWisdomBuffAsync(stream,s,slot,list,instance,itemCode,item);
+            return;
+        }
         if (item.ItemId is DanjinJarCatalog.Notebook or DanjinJarCatalog.Jar)
         {
             await UseDanjinAsync(stream,s,body,slot,itemCode,item.ItemId);
@@ -2038,6 +2044,7 @@ public sealed partial class GameServer
         s.TownAvatarRefreshPending = false;
         await PublishBattlePassAsync(stream,s);
         await PublishBladeSongAsync(stream,s); // 刃影之歌进城 noti1589+2085（活动关着不发）
+        await PublishWisdomBuffAsync(stream,s);
 	}
 
     public static bool CanRetryWisdom(GameSession s)=>s.Selected!=null&&s.Account==s.Selected.AccountId&&CharStore.GetFatigue(s.Selected)>0&&CharStore.GetInventory(s.Selected).Where(i=>i.ItemId==10312874).Sum(i=>i.Count)>=18;
@@ -3135,11 +3142,14 @@ public sealed partial class GameServer
             // DIAG blade-song: 刃影图无特殊玩法 run, 跳过 ValidateSpecialSelection (否则 Find 命中被拒); 单人限制见下方 blade-song 分支.
             if(!BladeSongDungeons.IsBladeSongDungeon(System.BitConverter.ToUInt32(body,0))&&!await ValidateSpecialSelectionAsync(stream,s,body))break;
             if(SiroccoChallengeDungeons.IsChallengeDungeon(System.BitConverter.ToUInt32(body,0))){if(!await ValidateSiroccoChallengeEntryAsync(stream,s,body))break;}
-            var wisdomPlan=System.BitConverter.ToUInt32(body,0)==100000151u?DungeonRewards.PrepareWisdom(body[4]):null;
+            DungeonRewards.WisdomPlan? wisdomPlan=null;
             if(System.BitConverter.ToUInt32(body,0)==100000151u){
-             var paid=s.Selected!=null&&s.Account==s.Selected.AccountId?_store.SpendWisdomStones(s.Selected):null;
-             if(paid==null){await SendAsync(stream,s,1,16,new byte[]{0,4,0,0},"wisdom-ticket-rejected16");break;}
-             ApplyTicketRow(s,paid);
+             bool wisdomSolo=_parties.Members(s.PartyId).Count<=1 && s.StoryParty==null;
+             var wisdomEntry=s.Selected!=null&&s.Account==s.Selected.AccountId?_store.SpendWisdomEntry(s.Selected,wisdomSolo,DateTimeOffset.UtcNow.ToUnixTimeSeconds()):default;
+             if(wisdomEntry.Row==null){await SendAsync(stream,s,1,16,new byte[]{0,4,0,0},"wisdom-ticket-rejected16");break;}
+             ApplyTicketRow(s,wisdomEntry.Row);
+             wisdomPlan=DungeonRewards.PrepareWisdom(body[4],null,wisdomEntry.Boosted);
+             _log.Write($"DIAG wisdom-entry-buff char={wisdomEntry.Row.Id} solo={wisdomSolo} boosted={wisdomEntry.Boosted} remaining={wisdomEntry.Remaining}");
             }
             s.DungeonDifficulty = body[4];
 			_log.Write($"DIAG dungeon-difficulty id={s.Selected?.Id} difficulty={s.DungeonDifficulty}");
@@ -3308,6 +3318,7 @@ public sealed partial class GameServer
             await SendAsync(stream, s, 0, 29, firstRoomPacket, "start-map29"); // DIAG blade-song: 怪物等级按 basis 改写
 			await SendAsync(stream, s, 0, 36, Packets.Fatigue(cargoNewStage64 - cargoNewCapacity64, cargoNewStage64), "dungeon-fatigue36");
 			await SendAsync(stream, s, 0, 120, S100LogBytes.TownOp120Noti.ToArray(), "dungeon-noti120");
+			await PublishWisdomBuffAsync(stream,s);
 			break;
 		}
 		case 37:
@@ -4027,6 +4038,7 @@ public sealed partial class GameServer
 			s.TownAvatarRefreshPending = true;
 			_log.Write($"DIAG fix-exit-avatar3 id={s.Selected?.Id} TownAvatarRefreshPending set on exit-dungeon");
 			await SendAsync(stream, s, 1, 42, new byte[1] { 1 }, "ack-exit42");
+			await PublishWisdomBuffAsync(stream,s);
 			if (_specialDispatch.Value != s && s.SpecialRunKind == 7 && s.Exile != null)
 			{
 				s.Exile.ActiveDungeon = 0;

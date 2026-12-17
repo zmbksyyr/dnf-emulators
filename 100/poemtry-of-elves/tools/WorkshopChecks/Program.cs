@@ -521,3 +521,34 @@ using (var mailDb=new TestDatabase("mail_split"))
     foreach(var mm in mails){if((ulong)mm.GetType().GetProperty("Id")!.GetValue(mm)! == mailId)mailRead=(bool)mm.GetType().GetProperty("Read")!.GetValue(mm)!;}
     Check(mailRead,"mailbox reload prefers mails.json over auction.json");
 }
+
+
+// 智慧的引导Buff药剂：城镇使用给5次增益并推473图标；单人智慧的引导入场扣1次并翻倍史诗命中率。
+using (var wbDb=new TestDatabase("wisdom_buff"))
+{
+    var wbHero=Hero(71,0,[[65,490708540,2],[66,10312874,50]],0);
+    wbDb.Seed(wbHero);
+    var wb=wbDb.Open();
+    long nowUnix=DateTimeOffset.Parse("2026-12-17T10:00:00Z").ToUnixTimeSeconds();
+    var wb1=wb.ActivateWisdomBuff(wbHero,65,nowUnix,nowUnix*1000,out var whyWb);
+    Check(wb1!=null&&CharStore.WisdomBuffRemaining(wb1,nowUnix)==5&&CharStore.GetInventory(wb1).First(i=>i.ItemId==490708540).Count==1,
+        "wisdom buff potion activates 5 entries: "+whyWb);
+    Check(CharStore.NextWisdomBuffReset(nowUnix)==nowUnix+12*3600
+        &&CharStore.WisdomBuffRemaining(wb1,CharStore.NextWisdomBuffReset(nowUnix))==0,
+        "wisdom buff resets at next 06:00 UTC+8");
+    Check(wb.ActivateWisdomBuff(wb1!,65,nowUnix+1,nowUnix*1000+1000,out var whyWb2)==null&&whyWb2.Contains("still has unused"),
+        "wisdom buff rejects second use while entries remain: "+whyWb2);
+    Check(Convert.ToHexString(Packets.VariousBuff473(1301,5))=="0115050000050000000000000000000000"
+        &&Convert.ToHexString(Packets.VariousBuff474(1301))=="0115050000",
+        "wisdom buff icon uses 473/474 buff 1301");
+    var wbSolo=wb.SpendWisdomEntry(wb1!,true,nowUnix+2);
+    Check(wbSolo.Row!=null&&wbSolo.Boosted&&wbSolo.Remaining==4&&CharStore.WisdomBuffRemaining(wbSolo.Row,nowUnix+2)==4
+        &&CharStore.WisdomStoneCount(wbSolo.Row)==32,
+        "wisdom solo entry consumes stones and one buff charge");
+    var wbParty=wb.SpendWisdomEntry(wbSolo.Row!,false,nowUnix+3);
+    Check(wbParty.Row!=null&&!wbParty.Boosted&&wbParty.Remaining==4&&CharStore.WisdomStoneCount(wbParty.Row)==14,
+        "wisdom party entry consumes stones but no buff charge");
+    int wc0=0;var wp0=DungeonRewards.PrepareWisdom(0,bound=>{wc0++;return wc0==1?50000L:wc0==2?bound/10:0L;},false);
+    int wc1=0;var wp1=DungeonRewards.PrepareWisdom(0,bound=>{wc1++;return wc1==1?50000L:wc1==2?bound/10:0L;},true);
+    Check(wp0.NativeType==0&&wp1.NativeType==3,"wisdom buff doubles epic hit rate: "+wp0.NativeType+"/"+wp1.NativeType);
+}
