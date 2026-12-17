@@ -1420,6 +1420,9 @@ public sealed class TcpServer : IAsyncDisposable
             catch(SocketException ex) { await TraceSocketEnd([],ex,PacketDirection.ServerToClient); }
             finally
             {
+                // Dispatch may be awaiting a later frame already removed from the
+                // channel. Preserve any completed write or failure from this batch.
+                foreach(var frame in pending)frame.Receipt?.TrySetCanceled();
                 Interlocked.Exchange(ref _outboundPendingBytes,0);
                 Cancel();
             }
