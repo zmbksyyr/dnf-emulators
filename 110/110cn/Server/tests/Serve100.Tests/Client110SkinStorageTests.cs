@@ -13,6 +13,7 @@ internal static class Client110SkinStorageTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B20 skin old C1591 cannot consume a replacement weapon while a full sequence wrap can", MakeSkinReplay);
         yield return ("110CN skin storage wire codecs N1545/N1546/N1547/C1565/C1591/C1551/C2038/C2139/C254 and N2 Mode0 offsets", PacketsAndWireLayouts);
         yield return ("110CN skin storage rules expiration, multi-subtype frames, cut-in job group and legacy DamageFonts backfill", RulesAndLegacyMigration);
         yield return ("110CN skin storage end-to-end entry sync, C507(200/264), C1565 peer Mode0, C1591, C1551, C2038, C2139 and C254", EndToEndModuleAndBroadcast);
@@ -24,8 +25,134 @@ internal static class Client110SkinStorageTests
 
     public static IEnumerable<(string, Func<Task>)> MySqlCases()
     {
+        yield return ("110CN B20 skin MySQL skips expired lower molds and commits the eligible stack and skin together", () => MakeSkinMaterials(0));
+        yield return ("110CN B20 skin MySQL expired weapon leaves the mold and skin unchanged", () => MakeSkinMaterials(101));
+        yield return ("110CN B20 skin MySQL insufficient usable molds roll back the entire conversion", () => MakeSkinMaterials(104));
         yield return ("110CN skin roster MySQL ignores another account and missing characters", () => WeaponRoster(false));
         yield return ("110CN skin roster MySQL matches town ownership expiry job and account unlocks", () => WeaponRoster(true));
+    }
+
+    private static readonly LocalItemTemplate SkinWeapon = new(27098,LocalItemKind.Weapon,9,64,12,1,35,1,ushort.MaxValue,new string('A',64));
+    private static readonly LocalItemTemplate SkinMold = new(490704427,LocalItemKind.Stackable,65,120,ushort.MaxValue,10,0,1,ushort.MaxValue,new string('B',64));
+    private sealed class SkinClock(DateTimeOffset utc) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utc;
+    }
+
+    private static async Task MakeSkinReplay()
+    {
+        var (account,initial,_)=LocalDamageFontTests.Seed();
+        var raw=new byte[119].ToImmutableArray();
+        var weapon=new LocalItemAsset(Guid.NewGuid(),SkinWeapon,1,0,9,new(1,35),raw,[]);
+        var mold=new LocalItemAsset(Guid.NewGuid(),SkinMold,1,0,68,new(0,0),raw,[]);
+        var assets=LocalItemRules.WithItems(initial,[weapon,mold]);
+        var catalog=Client110SkinStorageCatalog.Synthetic([],[],weaponRecipes:[new(1,490012391,SkinMold.TemplateId,1)],
+            weaponCandidates:[SkinWeapon.TemplateId]);
+        var store=new InMemorySkinStorageStore(catalog);
+        await using var session=new GameSession(2,new SeedExecutor(account,assets,
+            new Client110SkinStorageExecutor(store,new FoundationExecutor()),bindSessionOwner:true));
+        store.SeedAssets(assets with {Owner=session.Id});
+        await session.SubmitAsync(new ObserveFrameCommand("Boot"));
+        var frames=new List<WirePacket>();
+        var route=new RouteContext(session,(rawFrame,_)=>{
+            frames.Add(PacketCodec.Decode(rawFrame,TransportKind.Game,PacketDirection.ServerToClient));
+            return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask){Client110Bridge=true,ChannelId=39};
+        var handler=Client110SkinStorageModule.BuildCommandRoutes(catalog)[Client110SkinStoragePackets.MakeSkinOpcode];
+        var sequence=new NativeRequestSequence();
+        sequence.Observe(7);
+        async Task Dispatch(uint mode)
+        {
+            frames.Clear();
+            var packet=new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,1591,7,false,
+                new PacketWriter(8).U8(4).U32(mode).U8(0).U16(9).Bytes(),[]);
+            var position=sequence.Observe(packet.Sequence);
+            await handler.HandleAsync(packet,route with {NativeRequestPosition=position,NativeRequestIsNew=sequence.IsNew},default);
+        }
+        foreach(uint mode in new uint[]{1,2})
+        {
+            await Dispatch(mode);
+            Check.Bytes(Client110SkinStoragePackets.MakeSkinRejected(3),frames.Single().Body);
+            Check.Equal(0,store.ReadCount);
+            Check.Equal(2,LocalItemRules.All(session.Snapshot.Get<LocalAssetsSnapshot>()!).Length);
+        }
+        for(int i=1;i<=ushort.MaxValue;i++)sequence.Observe(unchecked((ushort)(7+i)));
+        await Dispatch(1);
+        Check.True(frames.Select(f=>f.Opcode).SequenceEqual(new ushort[]{1545,1547,1591,13}));
+        Check.True(LocalItemRules.All(session.Snapshot.Get<LocalAssetsSnapshot>()!).IsEmpty);
+    }
+
+    private static async Task MakeSkinMaterials(ushort expectedError)
+    {
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(70));
+        var token=deadline.Token;
+        await using var db=await MySqlTestDatabase.CreateAsync(token);
+        await using var lease=await MySqlLocalEntryTests.Activate(db);
+        var now=DateTimeOffset.FromUnixTimeSeconds(1700000000);
+        var clock=new SkinClock(now);
+        var store=new MySqlStateStore(lease,clock);
+        var catalog=Client110SkinStorageCatalog.Synthetic([],[],weaponRecipes:[new(1,490012391,SkinMold.TemplateId,2)],
+            weaponCandidates:[SkinWeapon.TemplateId]);
+        store.InitializeClient110SkinStorage(catalog);
+        ILocalEntryStore entry=store;
+        ILocalAssetsStore inventory=store;
+        await entry.InitializeLocalEntryAsync(token);
+        var account=await MySqlLocalEntryTests.Roster(entry,Guid.NewGuid());
+        var smith=new LocalEntryTests.SyntheticTemplates().Get(0)! with
+            {Gameplay=new([],new(0,13,0,0,156,156,0,100,80),LocalQuestState.Empty,true)};
+        account=MySqlLocalEntryTests.Commit(await entry.PrepareCreateAsync(account,"Smith",smith,1,token));
+        account=MySqlLocalEntryTests.Commit(await entry.PrepareSaveAsync(account,
+            account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,token));
+        var assets=await inventory.ReadAssetsAsync(account,token);
+        var weapon=expectedError==101?SkinWeapon with {PvfGiftItem=true,RelativeLifetimeSeconds=60}:SkinWeapon;
+        var mold=SkinMold with {PvfGiftItem=true,RelativeLifetimeSeconds=60};
+        var old=now.AddSeconds(-60);
+        var seeded=LocalAssetMutations.PlanChange(account,assets,[],[
+            LocalGiftBoxRules.Grant(weapon,1,old,123),
+            LocalGiftBoxRules.Grant(mold,2,old),
+            LocalGiftBoxRules.Grant(mold,expectedError==104?1u:3u,now)],new());
+        using(var write=await inventory.PrepareGameplayChangeAsync(account,assets,account.Selected!,seeded,token))
+        {
+            write.Commit();
+            account=write.ProposedAccount;
+            assets=write.ProposedAssets;
+        }
+        var source=LocalItemRules.All(assets).Single(r=>r.Template.TemplateId==SkinWeapon.TemplateId);
+        var molds=assets.Items.Where(r=>r.Template.TemplateId==SkinMold.TemplateId).OrderBy(r=>r.Slot).ToArray();
+        Check.Equal(2,molds.Length);
+        Check.Equal(now.ToUnixTimeSeconds(),molds[0].Attributes.ExpiresAt!.Value);
+        Check.Equal(now.ToUnixTimeSeconds()+60,molds[1].Attributes.ExpiresAt!.Value);
+        Check.True(source.Location==0&&!source.Attributes.Locked&&!source.Template.RentalWeapon);
+        bool saved=LocalFixedExpirationPolicy.DisableAllItemExpirations;
+        try
+        {
+            LocalFixedExpirationPolicy.DisableAllItemExpirations=false;
+            using var prepared=await store.PrepareMakeWeaponSkinAsync(account,new(7,4,1,0,source.Slot),token);
+            Check.Equal((ushort)0,expectedError);
+            Check.True(prepared.Commit() is null);
+            account=((Client110SkinStorageOutcome)prepared.Success.Outcome!).Account!;
+        }
+        catch(Client110SkinStorageRefusal refused) when(expectedError!=0)
+        {
+            Check.Equal(expectedError,refused.ErrorCode);
+        }
+        finally {LocalFixedExpirationPolicy.DisableAllItemExpirations=saved;}
+        var cold=new MySqlStateStore(lease,clock);
+        cold.InitializeClient110SkinStorage(catalog);
+        var current=await cold.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,token);
+        var after=await cold.ReadAssetsAsync(current,token);
+        var skins=await cold.ReadSkinStorageAsync(current,token);
+        Check.Equal(expectedError==0?1:0,skins.Account.Owned.Length);
+        Check.True(skins.Character.Owned.IsEmpty);
+        if(expectedError!=0)
+        {
+            Check.Equal(assets.Revision,after.Revision);
+            Check.True(LocalItemRules.SameAssets(assets,after));
+            return;
+        }
+        Check.True(LocalItemRules.All(after).All(r=>r.InstanceId!=source.InstanceId));
+        Check.True(LocalItemRules.Same(molds[0],after.Items.Single(r=>r.InstanceId==molds[0].InstanceId)));
+        Check.True(LocalItemRules.Same(molds[1] with {Count=1},after.Items.Single(r=>r.InstanceId==molds[1].InstanceId)));
+        Check.Equal(SkinWeapon.TemplateId,skins.Account.Owned.Single().SkinId);
     }
 
     private static async Task WeaponRoster(bool validateSelection)

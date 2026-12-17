@@ -323,14 +323,17 @@ internal sealed partial class MySqlStateStore : IClient110SkinStorageStore
             var weapon = LocalItemRules.All(before).SingleOrDefault(r => r.Location == 0 && r.Slot == command.ItemSlot && r.Count > 0)
                 ?? throw new Client110SkinStorageRefusal(3, "Source weapon slot is empty");
 
+            var now = _clock.GetUtcNow();
+            long nowUnix = now.ToUnixTimeSeconds();
             if (weapon.Template.Kind != LocalItemKind.Weapon || weapon.Template.RentalWeapon || weapon.Attributes.Locked)
                 throw new Client110SkinStorageRefusal(101, "Selected item cannot be converted to a weapon skin");
+            if (LocalFixedExpirationPolicy.IsExpired(weapon, nowUnix))
+                throw new Client110SkinStorageRefusal(101, "The source weapon has expired");
             if (command.MakeMode == 2 && !LocalItemRules.PermitsJob(weapon.Template.UsableJobs, character.Job))
                 throw new Client110SkinStorageRefusal(101, "Character job cannot convert this weapon with a character-bound mold");
             if (catalog is not null && !catalog.IsWeaponSkinCandidate(weapon.Template.TemplateId))
                 throw new Client110SkinStorageRefusal(101, "Selected weapon is not eligible for weapon skin");
 
-            long nowUnix = _clock.GetUtcNow().ToUnixTimeSeconds();
             var snap = await ReadSkinStorageCoreAsync(write.Connection, write.Transaction, current, nowUnix, token);
 
             // makeMode=1 (秘传模具) grants account-wide weapon skin; makeMode=2 (神奇模具) grants character-bound weapon skin.
@@ -358,7 +361,8 @@ internal sealed partial class MySqlStateStore : IClient110SkinStorageStore
 
             uint remainingMat = recipe.MaterialCount;
             foreach (var mat in LocalItemRules.All(before)
-                .Where(r => r.Location == 0 && r.Template.TemplateId == recipe.MaterialItemId && !r.Attributes.Locked && r.Count > 0)
+                .Where(r => r.Location == 0 && r.Template.TemplateId == recipe.MaterialItemId && r.Count > 0
+                    && !r.Attributes.Locked && !LocalFixedExpirationPolicy.IsExpired(r, nowUnix))
                 .OrderBy(r => r.Slot))
             {
                 if (remainingMat == 0) break;
@@ -367,14 +371,14 @@ internal sealed partial class MySqlStateStore : IClient110SkinStorageStore
                 remainingMat -= take;
             }
             if (remainingMat > 0)
-                throw new Client110SkinStorageRefusal(104, $"Missing mold material {recipe.MaterialItemId} x{recipe.MaterialCount}");
+                throw new Client110SkinStorageRefusal(104, $"Insufficient usable mold material {recipe.MaterialItemId}, missing {remainingMat}");
 
             nextCharState = nextCharState with
             {
                 RecentAdded = Client110SkinStorageRules.AppendRecentAdded(nextCharState.RecentAdded, Client110SkinStorageRules.TypeWeaponSkin, granted)
             };
 
-            var proposed = LocalAssetMutations.PlanChange(current, before, debits.ToImmutable(), [], new());
+            var proposed = LocalAssetMutations.PlanChange(current, before, debits.ToImmutable(), [], new(), debitTime: now);
             assetsWrite = await PrepareGameplayChangeCore(current, before, character, proposed, null, token, sharedWrite: write);
 
             if (isAccount)

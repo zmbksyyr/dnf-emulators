@@ -268,6 +268,9 @@ public static class Client110SkinStorageModule
             Client110MakeSkinRequest request;
             try
             {
+                // C1591 identifies a slot, not the weapon instance occupying it when the frame was sent.
+                if (context.NativeRequestIsNew == false)
+                    throw new ProtocolException("Stale weapon skin conversion request");
                 request = Client110SkinStoragePackets.ReadMakeSkin(packet.Body);
             }
             catch (ProtocolException error)
