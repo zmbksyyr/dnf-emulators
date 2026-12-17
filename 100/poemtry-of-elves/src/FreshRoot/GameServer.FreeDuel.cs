@@ -292,7 +292,9 @@ public sealed partial class GameServer
     {
         seat.Player = player;
         seat.UserId = (ushort)player.Selected!.Id;
-        seat.State = room.TeamMode && room.Occupied.Count(member => member.State == 1) > room.Occupied.Count(member => member.State == 2) ? (byte)2 : (byte)1;
+        seat.State = room.TeamMode
+            ? room.Occupied.Count(member => member.State == 1) > room.Occupied.Count(member => member.State == 2) ? (byte)2 : (byte)1
+            : (byte)0;
         _duelMembership.Add(player, room);
         player.Phase = "DuelRoom";
     }
@@ -378,7 +380,10 @@ public sealed partial class GameServer
         if (room.Round == DuelRound.Waiting && index < DuelSeatCount)
         {
             var target = room.Seats[index];
-            if (target == seat && (room.TeamMode && state is 1 or 2 || !room.TeamMode && state is 0 or 1 || state is 3 or 4 && seat != room.Owner))
+            bool validSeatState = room.TeamMode
+                ? state is 1 or 2 || state == 3 && seat != room.Owner
+                : state == 0 || state == 4 && seat != room.Owner;
+            if (target == seat && validSeatState)
             {
                 seat.State = state;
                 seat.Ready = false;
@@ -412,8 +417,12 @@ public sealed partial class GameServer
             seat.Ready = false;
             if (seat.Combatant)
             {
-                seat.State = room.TeamMode ? nextTeam : (byte)1;
+                seat.State = room.TeamMode ? nextTeam : (byte)0;
                 nextTeam = (byte)(3 - nextTeam);
+            }
+            else if (seat.State is 3 or 4)
+            {
+                seat.State = room.TeamMode ? (byte)3 : (byte)4;
             }
         }
         await PublishDuelAsync(_duelLobby, 43, DuelSeats(room, room.Seats));
