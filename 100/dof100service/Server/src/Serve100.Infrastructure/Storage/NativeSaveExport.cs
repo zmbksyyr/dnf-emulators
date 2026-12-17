@@ -213,7 +213,7 @@ public static partial class NativeSaveExport
     }
 
     private static void WriteCharacter(Database db,long id,Character hero,string utc,List<string> warnings,
-        Character? before=null,bool inventoryChanged=false,bool live=false,bool unchangedProfile=false)
+        Character? before=null,bool inventoryChanged=false,bool live=false,bool unchangedProfile=false,bool resetSkillPages=false)
     {
         var profile=hero.Profile;
         var progress=profile.Progression;
@@ -291,12 +291,12 @@ public static partial class NativeSaveExport
         }
         if(previous==null||!JsonEqual(previous.Quests,profile.Quests))
             WriteQuests(db,id,profile.Quests,warnings,previous?.Quests);
-        bool skillChange=previous==null||!JsonEqual(previous.Skills,profile.Skills)
+        bool skillChange=resetSkillPages||previous==null||!JsonEqual(previous.Skills,profile.Skills)
             ||!JsonEqual(previous.SkillStyles,profile.SkillStyles)||!JsonEqual(previous.CommandLocks,profile.CommandLocks)
             ||!JsonEqual(previous.SkillCommands,profile.SkillCommands);
         if(!growth&&!skillChange&&previous!=null&&previous.Progression==progress
             &&JsonEqual(previous.DuelSkills,profile.DuelSkills)&&JsonEqual(previous.QuestTicketCooldowns,profile.QuestTicketCooldowns))return;
-        string skills=skillChange?WriteSkills(db,id,profile,warnings,live):
+        string skills=skillChange?WriteSkills(db,id,profile,warnings,live,resetSkillPages):
             (string?)db.Value("SELECT state_json FROM native_skills WHERE character_id=@p0",id)
                 ??throw new InvalidDataException("成品存档缺少技能状态。");
         // 成品服的额外加成不是可用余额。回读须同时核对成长、技能快照和加成原文。
@@ -322,7 +322,7 @@ public static partial class NativeSaveExport
         =>json is null?new JsonObject():JsonNode.Parse((string)json)?.AsObject()
             ??throw new InvalidDataException("无法读取成品存档 JSON。");
 
-    private static string WriteSkills(Database db,long id,LocalGameplayProfile profile,List<string> warnings,bool live=false)
+    private static string WriteSkills(Database db,long id,LocalGameplayProfile profile,List<string> warnings,bool live,bool resetSkillPages)
     {
         var state=State(db.Value("SELECT state_json FROM native_skills WHERE character_id=@p0",id));
         var first=state["First"]?.AsObject()??new JsonObject();
@@ -335,6 +335,7 @@ public static partial class NativeSaveExport
         var other=active==0?second:first;
         current["Skills"]=JsonSerializer.SerializeToNode(profile.Skills);
         if(styles is not null)other["Skills"]=JsonSerializer.SerializeToNode(styles.Other.Skills);
+        else if(resetSkillPages)other["Skills"]=current["Skills"]!.DeepClone();
         else other["Skills"]??=current["Skills"]!.DeepClone();
         state["First"]??=first;
         state["Second"]??=second;

@@ -115,6 +115,43 @@ internal static partial class LocalGameplayRulesTests
         SkillError(7,()=>LocalSkillsRules.Advance(0,100,full,0x11,catalog));
         return Task.CompletedTask;
     }
+    private static Task GmAdvancement()
+    {
+        var skills=new AdvancementSkillsCatalog();
+        var growth=new ProgressionCatalog();
+        var previous=Profile(40) with {
+            Skills=[new(15,3,2)],ClassReplacementCount=7,
+            Progression=Profile(40).Progression with {Experience=9834,GrowType=0x22},
+            DuelSkills=new([new(15,2,3)],8,1),SkillStyles=new(1,new([new(15,1,4)],20,2))
+        };
+        ImmutableArray<LocalAdvancementBranch> branches=[new(1,"A",[0,1,2,3]),new(2,"B",[0,2])];
+        LocalGameplayProfile Change(byte level,long branch,long stage,int bonusSp=107)=>
+            LocalGmAdvancement.Plan(0,level,previous,branch,stage,branches,skills,growth,bonusSp,13);
+        foreach(var (level,branch,stage) in new (byte,long,long)[]{
+            (100,2,2),(100,0,0),(100,2,1),(100,5,1),(100,1,-1),(100,1,4),(100,257,1),
+            (49,1,1),(74,1,2),(99,1,3)})
+            Check.Throws<InvalidDataException>(()=>Change(level,branch,stage));
+        Check.Throws<InvalidDataException>(()=>Change(100,1,3,65535));
+        Check.Equal((byte)0x11,Change(50,1,1).Progression.GrowType);
+        Check.Equal((byte)0x21,Change(75,1,2).Progression.GrowType);
+        var changed=Change(100,1,3);
+        Check.Equal(previous.Progression with {GrowType=0x31,Sp=10205,Tp=13},changed.Progression);
+        Check.Equal((byte)7,changed.ClassReplacementCount);
+        Check.Equal((byte)1,changed.SkillStyles!.Active);
+        foreach(var page in new[]{LocalSkillStyles.CapturePage(changed),changed.SkillStyles.Other,changed.DuelSkills!})
+        {
+            Check.True(page.Skills.Select(s=>(int)s.Id).SequenceEqual([10,11,12,13,14]));
+            Check.Equal((ushort)10205,page.Sp);Check.Equal((ushort)13,page.Tp);
+        }
+        var single=LocalGmAdvancement.Plan(0,1,Profile(),1,0,branches,skills,growth,0,0);
+        Check.True(single.SkillStyles==null&&single.DuelSkills==null);
+        var quest=LocalQuestCatalog.Parse(100,MeetNpc);
+        Check.True(LocalGmAdvancement.QuestIssue([100],new QuestCatalog(quest))==null);
+        Check.True(LocalGmAdvancement.QuestIssue([100],new QuestCatalog(quest with {AdvancementChain=2}))!=null);
+        Check.True(LocalGmAdvancement.QuestIssue([100],new QuestCatalog())!=null);
+        return Task.CompletedTask;
+    }
+
     internal static void ActualAdvancementSkills(PvfResourceProvider resources,LocalSkillCatalog catalog)
     {
         catalog.Prepare(Enumerable.Range(0,16).Select(i=>(byte)i));
@@ -122,6 +159,10 @@ internal static partial class LocalGameplayRulesTests
         for(byte job=0;job<16;job++)
         {
             var initial=catalog.Initial(job);LocalSkillsRules.Validate(initial);
+            var choices=catalog.AdvancementBranches(job);
+            Check.Equal(job is 9 or 10?1:(int)branches[job],choices.Length);
+            Check.True(choices.All(b=>b.Awakenings.SequenceEqual([0,1,2,3])&&b.Name.Length>0));
+            Check.True(choices.All(b=>job is 9 or 10?b.Id==0:catalog.SupportsBranch(job,b.Id)));
             for(byte branch=1;branch<=5;branch++)Check.Equal(branch<=branches[job],catalog.SupportsBranch(job,branch));
             for(byte branch=0;branch<=branches[job];branch++)
             {

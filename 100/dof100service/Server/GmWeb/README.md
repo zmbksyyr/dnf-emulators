@@ -30,6 +30,14 @@
 - 支持范围以当前服务的 `/api/capabilities` 和接口返回为准。特殊物品、交易等部分操作需用 **GM 完整版**。`Server/GmCatalog` 是本机静态参考数据，由构建脚本从 `Work/GmCatalog` 复制。掉落预览仅覆盖已采集的场景，不能据此确认游戏结算结果。
 - 运行 `node Tool/Test-GmComplete.cjs`、`node Tool/Test-GmEquipmentMail.cjs`、`node Tool/Test-GmProgression.cjs` 可用模拟响应检查页面和请求。部分测试需要 Playwright 及 Chromium，可通过环境变量 `GM_TEST_BROWSER_CHANNEL=msedge` 选择 Edge。
 
+### 转职与觉醒
+
+所有账号退出游戏（包括选角界面），保持本服运行。在 **GM 工具 → 角色总览 → 角色进阶 → 转职 / 觉醒** 选择分支和阶段并确认。重新登录后查看职业、属性和技能。使用 `players.sqlite3` 时开放，旧库不支持。
+
+- 按当前 PVF 列出本职业的有效分支和觉醒阶段。黑暗武士和缔造者只用自身分支。一次、二次、三次觉醒分别要求 Lv.50、75、100。可以直接选择目标阶段，包括降低阶段。若有进行中的觉醒任务或无法核对的活动任务，先处理提示中的任务。
+- **修改会重置两页普通技能、技能栏及已有的决斗配点。** 按等级和所选职业重新授予免费技能，SP、TP 按等级表与已保存的加成重算。保留当前技能页和解锁状态、等级、经验、装备、转职次数、任务进度。不会自动完成觉醒任务、发放任务奖励或解锁仍需任务资格的技能。相同目标不会触发重置。
+- `GET /api/characters/{id}/progress` 返回分支 `growType`、阶段 `subGrowType`、候选 `branches[].awakenings` 和不可操作的原因 `growIssue`。`POST /api/characters/{id}/grow` 使用 `value` 指定分支、`slot` 指定阶段，并附上当前 `revision` 和唯一 `requestId`。确认失败时刷新后核对，重试同一请求保留原请求编号及参数。
+
 ## 来源和许可
 
 本目录前端资源基于本机成品 GM 的 `DNF100CN.GM.WebUi`，Copyright (c) 2026 rewio，按 MIT 许可保留 [LICENSE.txt](LICENSE.txt)。完整版本随附原装 `GM-LICENSE.txt`。本项目适配代码位于 `Serve100.Host`、`Serve100.Infrastructure` 和 `Tool/GmStudio`。

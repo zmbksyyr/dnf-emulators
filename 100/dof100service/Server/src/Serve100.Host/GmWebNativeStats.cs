@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Serve100.Game;
+using Serve100.Infrastructure.Storage;
 
 namespace Serve100.Host;
 
@@ -71,6 +73,30 @@ public sealed partial class GmWebService
         return new {message=tp?$"TP 加成已设置为 {value}。":$"当前可用 SP 已设置为 {value}。"};
     }
 
+    private string? AdvancementIssue(SqliteConnection db,SqliteTransaction tx,long cid)
+    {
+        using var owners=Command(db,tx,"SELECT 1 FROM s9a1_local_entry_accounts WHERE owner IS NOT NULL OR selected_id IS NOT NULL LIMIT 1");
+        if(owners.ExecuteScalar()!=null)return "转职或觉醒前，请让所有账号退出游戏，包括选角界面。";
+        // Native saves can contain active quests not imported into the local projection.
+        using var active=Command(db,tx,"SELECT state_json FROM native_quests WHERE character_id=@p0",cid);
+        if(active.ExecuteScalar() is not string json)return "无法读取角色任务，请刷新后重试。";
+        using var doc=JsonDocument.Parse(json);
+        return LocalGmAdvancement.QuestIssue(doc.RootElement.GetProperty("Active").EnumerateArray()
+            .Select(q=>q.GetProperty("Id").GetUInt16()),quests);
+    }
+
+    private object ChangeAdvancement(SqliteConnection db,SqliteTransaction tx,Identity i,long local,JsonElement input)
+    {
+        if(!CanChangeAdvancement)throw new NotSupportedException();
+        if(AdvancementIssue(db,tx,i.Cid) is {} issue)throw new InvalidDataException(issue);
+        long branch=Number(input,"value",-1),stage=Number(input,"slot",-1);
+        var bonus=PlayerDoc(db,tx,i.Cid,"skill_point_bonus");
+        NativeSaveExport.ChangeAdvancement(db,tx,local,i.Cid,branch,stage,skillCatalog!,growthCatalog!,
+            (int?)bonus["Sp"]??0,(int?)bonus["Tp"]??0);
+        string[] stages=["未觉醒","一次觉醒","二次觉醒","三次觉醒"];
+        return new {branch,awakening=stage,message=$"已保存转职分支 {branch}（{stages[stage]}），技能已重置。重新登录后生效。"};
+    }
+
     private object NativeProgress(CharacterRow row,object initial)
     {
         using var db=Open();using var tx=db.BeginTransaction(deferred:true);
@@ -86,6 +112,12 @@ public sealed partial class GmWebService
         view["online"]=operators.IsCharacterOnline(row.Account,(ushort)row.Id);
         view["editable"]=!i.Active;view["maximumLevel"]=100;
         view["branch"]=grow&15;view["awakening"]=grow>>4;
+        view["growType"]=grow&15;view["subGrowType"]=grow>>4;
+        if(CanChangeAdvancement)
+        {
+            view["branches"]=JsonSerializer.SerializeToNode(skillCatalog!.AdvancementBranches(checked((byte)row.Job)),Json);
+            view["growIssue"]=AdvancementIssue(db,tx,i.Cid)??"";
+        }
         view["specialSlotFlags"]=mask;view["equipmentSlotMask"]=mask;
         view["specialSlots"]=JsonSerializer.SerializeToNode(new{support=(mask&1)!=0,magicStone=(mask&2)!=0,earring=(mask&16)!=0});
         view["bonusSp"]=spBonus;view["bonusTp"]=tpBonus;

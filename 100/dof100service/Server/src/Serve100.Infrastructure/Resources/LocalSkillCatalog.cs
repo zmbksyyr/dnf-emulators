@@ -13,7 +13,7 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
     private readonly Dictionary<byte,ImmutableDictionary<int,string>> _lists=[];
     private readonly Dictionary<byte,ImmutableDictionary<ushort,byte>> _grants=[];
     private readonly Dictionary<byte,ImmutableDictionary<byte,ImmutableArray<LocalAdvancementSkillGrant>>> _advancement=[];
-    private readonly Dictionary<byte,ImmutableHashSet<byte>> _namedBranches=[];
+    private readonly Dictionary<byte,ImmutableDictionary<byte,LocalAdvancementBranch>> _namedBranches=[];
     private readonly Dictionary<byte,string> _characterPaths=[];
     private readonly Dictionary<byte,ImmutableArray<LocalLearnedSkill>> _initial=[];
     private readonly Dictionary<(byte,ushort),LocalSkillDefinition> _definitions=[];
@@ -71,13 +71,15 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
         try
         {
             string text=resources.ReadText(path,1024*1024);
-            var initial=ParseGrants(text);var advancement=ParseAdvancementGrants(text);
+            var initial=ParseGrants(text);
+            var stages=new Dictionary<byte,ImmutableArray<int>>();
+            var advancement=ParseAdvancementGrants(text,stages);
             var names=Regex.Matches(LocalGameplayResourceText.Section(text,"growtype name"),@"`([^`]*)`").Select(m=>m.Groups[1].Value.Trim()).ToArray();
             // A growtype block alone may be an unfinished resource placeholder.
             // This is a resource-integrity policy, not a claim about UI filtering.
-            _namedBranches[job]=Enumerable.Range(1,Math.Min(5,Math.Max(0,names.Length-1)))
-                .Where(i=>names[i].Length>0 && !names[i].StartsWith("//",StringComparison.Ordinal) && names[i]!=names[0])
-                .Select(i=>(byte)i).ToImmutableHashSet();
+            _namedBranches[job]=stages.Keys.Where(i=>i<names.Length && names[i].Length>0
+                    && !names[i].StartsWith("//",StringComparison.Ordinal) && (i==0 || names[i]!=names[0]))
+                .ToImmutableDictionary(i=>i,i=>new LocalAdvancementBranch(i,names[i],stages[i]));
             _advancement[job]=advancement;_grants[job]=saved=initial;return saved;
         }
         catch(InvalidDataException ex){throw new InvalidDataException($"Invalid initial skill grants: job={job}, character={path}: {ex.Message}",ex);}
@@ -87,8 +89,20 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
         lock(_gate)
         {
             if(!_prepared.Contains(job))throw new InvalidOperationException("Skill grants must be prepared outside the session owner");
-            return grow is >=1 and <=5 && _namedBranches[job].Contains(grow)
+            return grow is >=1 and <=5 && _namedBranches[job].ContainsKey(grow)
                 && _advancement[job].TryGetValue(grow,out var grants) && grants.All(g=>_definitions.ContainsKey((job,g.Id)));
+        }
+    }
+    public ImmutableArray<LocalAdvancementBranch> AdvancementBranches(byte job)
+    {
+        lock(_gate)
+        {
+            if(!_prepared.Contains(job))return [];
+            return _namedBranches[job].Values
+                .Where(b=>job is 9 or 10
+                    ?b.Id==0 && _advancement[job][0].All(g=>_definitions.ContainsKey((job,g.Id)))
+                    :SupportsBranch(job,b.Id))
+                .OrderBy(b=>b.Id).ToImmutableArray();
         }
     }
     public ImmutableArray<LocalSkillRequirement> AdvancementGrants(byte job,byte level,byte growType)
@@ -111,6 +125,10 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
         }
     }
     public static ImmutableDictionary<byte,ImmutableArray<LocalAdvancementSkillGrant>> ParseAdvancementGrants(string text)
+        =>ParseAdvancementGrants(text,null);
+
+    private static ImmutableDictionary<byte,ImmutableArray<LocalAdvancementSkillGrant>> ParseAdvancementGrants(
+        string text,Dictionary<byte,ImmutableArray<int>>? declaredStages)
     {
         var starts=Regex.Matches(text,@"(?im)^[ \t]*\[growtype\s+(\d+)\][ \t]*\r?$");
         var result=ImmutableDictionary.CreateBuilder<byte,ImmutableArray<LocalAdvancementSkillGrant>>();
@@ -138,6 +156,8 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
                 for(int i=0;i<pairs.Length;i+=2)Add(pairs[i],pairs[i+1],1,stage);
             }
             if(!result.TryAdd((byte)(number-1),rows.ToImmutable()))throw new InvalidDataException("Repeated character branch");
+            // A declared awakening can be valid even when it grants no automatic skill.
+            declaredStages?.Add((byte)(number-1),[0,..seenStages.Order()]);
             void Add(int id,int rank,int requiredLevel,int awakening)
             {
                 if(id is <=0 or >ushort.MaxValue || rank is <0 or >byte.MaxValue || requiredLevel is <=0 or >byte.MaxValue)

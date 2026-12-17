@@ -26,9 +26,11 @@ namespace Serve100.Host;
 /// </summary>
 public sealed partial class GmWebService(string root,string pvfPath,string? profilePath,string database,
     LocalGmOperatorService operators,LocalPvfItemTemplates items,ILocalQuestCatalog quests,ILocalCommerceCatalog commerce,
-    ILogger<GmWebService> log,SqliteStateStore? store=null) : IHostedService
+    ILogger<GmWebService> log,SqliteStateStore? store=null,LocalSkillCatalog? skillCatalog=null,
+    ILocalProgressionCatalog? growthCatalog=null) : IHostedService
 {
     private bool NativeEditing=>store!=null&&Path.GetFileName(database).Equals("players.sqlite3",StringComparison.OrdinalIgnoreCase);
+    private bool CanChangeAdvancement=>NativeEditing&&skillCatalog!=null&&growthCatalog!=null;
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     private static readonly string[] JobNames=
     [
@@ -795,7 +797,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
 
     private object Capabilities()=>new
     {
-        items=CapabilitiesFor(NativeEditing),
+        items=CapabilitiesFor(NativeEditing,CanChangeAdvancement),
         maximumLevel=100,maximumGold=2147483647,maximumCera=2147483647,maximumMailItems=1000
     };
 

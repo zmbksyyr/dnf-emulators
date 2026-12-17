@@ -29,13 +29,14 @@ public sealed partial class GmWebService
         "event-center.pc-room-reset","event-center.activities","event-center.activities-reset",
         "guild.hall-edit","guild.hall-finish-upgrade","character.equipment-options-edit"
     };
-    private static object[] CapabilitiesFor(bool native)
+    private static object[] CapabilitiesFor(bool native,bool advancement)
     {
         var map=CapabilityRows.ToDictionary(x=>x.Key,x=>x.Implemented);
         if(native)
         {
             foreach(var key in NativeCaps)map[key]=true;
-            foreach(var key in new[]{"character.growtype","inventory.clear","give.icon","give.avatar","give.creature",
+            map["character.growtype"]=advancement;
+            foreach(var key in new[]{"inventory.clear","give.icon","give.avatar","give.creature",
                 "give.talisman","quest.complete","market.view","market.edit"})map[key]=false;
         }
         return map.Select(pair=>(object)new{key=pair.Key,implemented=pair.Value,note=pair.Value?"":FullOnly}).ToArray();
@@ -156,7 +157,8 @@ public sealed partial class GmWebService
                 {
                     if(Text(input,"revision")!=i.Revision.ToString(CultureInfo.InvariantCulture))
                         throw new InvalidDataException("gm_revision_changed");
-                    change=GmNativeCharacter.Handle(db,tx,i.Cid,i.Uid,route,input)
+                    change=route=="grow"?ChangeAdvancement(db,tx,i,local,input)
+                        :GmNativeCharacter.Handle(db,tx,i.Cid,i.Uid,route,input)
                         ??GmNativeItems.Handle(db,tx,i.Cid,i.Uid,route,input,items)
                         ??ChangeStatistics(db,tx,i,local,route,input);
                     if(change!=null)

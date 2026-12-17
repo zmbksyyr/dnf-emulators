@@ -23,6 +23,7 @@ internal static partial class LocalGameplayRulesTests
         yield return("Gameplay class ticket preserves all awakening stages and independent skill pages",ClassTicketStages);
         yield return("Gameplay class ticket atomic item debit rollback retry owner and reconnect",ClassTicketTransaction);
         yield return("Gameplay advancement skills use native branch stage caps and preserve free grants",AdvancementSkills);
+        yield return("GM web advancement validates profession and stage before rebuilding all skill pages",GmAdvancement);
         yield return("Gameplay first class change atomic branch grants stats rollback replay and owner fence",ClassChangeTransaction);
         yield return("Gameplay awakening three stages SQLite rollback grants discount cascade replay and reconnect",AwakeningTransaction);
         yield return("Gameplay learned active skill slots move through display trees without changing levels or SP",SkillSlots);

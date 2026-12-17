@@ -144,6 +144,56 @@ async function test(browser, nativeEditing) {
         stamp('set-tp', nativeEditing ? {value: 20, bonus: true} : {value: 20});
     }
     if (native) {
+        const progress = responses['characters/7/progress'];
+        const grow = page.locator('.progression-actions [data-progress-action=grow]');
+        const branch = page.locator('#progression-branch'), stage = page.locator('#progression-awakening');
+        const saveGrow = page.locator('#progression-submit'), reason = page.locator('#progression-status');
+        const openGrow = async patch => {
+            Object.assign(progress, patch);
+            await grow.click();
+            await branch.waitFor({state: 'visible'});
+        };
+        const beforeGrow = writes.length;
+        assert.equal(await grow.getAttribute('data-closed'), null);
+        await openGrow({growType: 1, subGrowType: 1, growIssue: '请先处理进行中的觉醒任务。', editable: true,
+            branches: [{id: 1, name: '气功师', awakenings: [0, 1, 2, 3]},
+                {id: 2, name: '散打', awakenings: [0, 1, 2]}, {id: 3, name: '街霸', awakenings: [0]}]});
+        assert.equal(await reason.textContent(), progress.growIssue);
+        assert.ok(await saveGrow.isDisabled());
+        await page.keyboard.press('Escape');
+        await openGrow({growIssue: '', editable: false});
+        assert.match(await reason.textContent(), /所有账号.*选角/);
+        assert.ok(await saveGrow.isDisabled());
+        await page.keyboard.press('Escape');
+        await openGrow({editable: true});
+        assert.equal(await branch.inputValue(), '1');
+        assert.equal(await stage.inputValue(), '1');
+        assert.ok(await saveGrow.isDisabled(), 'an unchanged target must not reset skills');
+        assert.match(await page.locator('#progression-summary').textContent(), /两页.*技能栏.*决斗.*SP.*TP/);
+        assert.deepEqual(await stage.locator('option:disabled').evaluateAll(opts => opts.map(o => o.value)), ['2', '3']);
+        await stage.selectOption('0');
+        assert.ok(await saveGrow.isEnabled());
+        await stage.selectOption('1');
+        assert.ok(await saveGrow.isDisabled());
+        await branch.selectOption('3');
+        assert.equal(await stage.inputValue(), '', 'never silently downgrade to an available stage');
+        assert.ok(await saveGrow.isDisabled());
+        await page.keyboard.press('Escape');
+        await openGrow({growType: 0, subGrowType: 0});
+        assert.equal(await branch.inputValue(), '', 'do not preselect the first branch for an unadvanced character');
+        assert.ok(await stage.isDisabled());
+        assert.ok(await saveGrow.isDisabled());
+        assert.equal(writes.length, beforeGrow);
+        await branch.selectOption('2');
+        assert.deepEqual(await stage.locator('option').evaluateAll(opts => opts.map(o => o.value)), ['0', '1', '2']);
+        await stage.selectOption('1');
+        next = {json: {message: '测试保存成功'}};
+        await saveGrow.click();
+        await saveGrow.waitFor({state: 'hidden'});
+        await idle();
+        assert.equal(writes.length, beforeGrow + 1);
+        stamp('grow', {value: 2, slot: 1});
+
         await go('drop-rates');
         await page.waitForSelector('[data-drop-key=equipmentDropPercent]:enabled');
         await page.locator('[data-drop-key=equipmentDropPercent]').fill('102');
