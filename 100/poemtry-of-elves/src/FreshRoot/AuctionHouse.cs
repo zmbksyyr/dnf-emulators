@@ -238,6 +238,25 @@ public sealed partial class GameServer
     // 注意：池子里 .stk 物品 6993 条，只有 2538 条（36.3%）有 PVF 价；其余走品类中位价 / 档位价 / 原公式（见 SystemPriceForItem）。
     private static readonly Dictionary<long, uint> AuctionPvfPrice = new()
     {
+        // Tradable world materials and crafted iron plate for quest 3680.
+        [3019] = 1800,
+        [3020] = 1800,
+        [3021] = 1800,
+        [3022] = 2000,
+        [3023] = 2000,
+        [3027] = 10,
+        [3028] = 10,
+        [3030] = 10,
+        [3050] = 1000,
+        [3051] = 1500,
+        [3052] = 2000,
+        [3053] = 640,
+        [3142] = 10,
+        [3150] = 1400,
+        [3151] = 10,
+        [3156] = 10,
+        [3187] = 10,
+        [3221] = 10,
         [2651300] = 5000000, [2651301] = 5000000, [2651302] = 5000000, [2651303] = 5000000, [2651304] = 5000000, [2651305] = 5000000,
         [2651306] = 5000000, [2651307] = 5000000, [2651308] = 5000000, [2651309] = 5000000, [2651310] = 5000000, [2651311] = 5000000,
         [2651312] = 5000000, [2651313] = 5000000, [2651314] = 5000000, [2651315] = 5000000, [2651316] = 5000000, [2651317] = 5000000,
@@ -799,6 +818,28 @@ public sealed partial class GameServer
     // 品级随机：机器人按 50/30/15/4/1/1 掷品级（传说 rar=5 补 1% 权重，与史诗同权；旧权重只有 5 项，传说永远掷不到），再从池子里按该品级挑。
     private static readonly (long ItemId, int Level, int Rarity, string SubCat)[] AuctionBotPool =
     {
+        // Tradable world materials and crafted iron plate for quest 3680.
+        (3019,1,1,"CONSUMABLE:material"),
+        (3020,1,1,"CONSUMABLE:material"),
+        (3021,1,1,"CONSUMABLE:material"),
+        (3022,1,1,"CONSUMABLE:material"),
+        (3023,1,1,"CONSUMABLE:material"),
+        (3027,1,1,"CONSUMABLE:material"),
+        (3028,1,1,"CONSUMABLE:material"),
+        (3030,1,1,"CONSUMABLE:material"),
+        (3050,1,1,"CONSUMABLE:material"),
+        (3051,1,1,"CONSUMABLE:material"),
+        (3052,1,1,"CONSUMABLE:material"),
+        (3053,1,1,"CONSUMABLE:material"),
+        (3142,1,1,"CONSUMABLE:material"),
+        (3150,1,1,"CONSUMABLE:material"),
+        (3151,1,1,"CONSUMABLE:material"),
+        (3156,1,1,"CONSUMABLE:material"),
+        (3187,1,2,"CONSUMABLE:material"),
+        (3221,1,2,"CONSUMABLE:material"),
+        (3303,1,2,"CONSUMABLE:material"),
+        (3332,1,2,"CONSUMABLE:material"),
+        (2749933,1,2,"CONSUMABLE:material"),
         (400410174,1,4,"JADE:real"),(400410181,1,4,"JADE:real"),(400410194,1,4,"JADE:real"),(400410198,1,4,"JADE:real"),
         (3262,1,2,"CONSUMABLE:crystal"), // gold cube fragment, current PVF stackable/material/cubepiece_gold.stk
         // Explicit [trade] enchant consumables exported from current Script.pvf.
@@ -7162,6 +7203,28 @@ public sealed partial class GameServer
         string account = s.Account!;
         var row0 = _store.FindCharacter(charId);
         if (row0 == null) { await SendAsync(stream, s, 1, 18, BuildDeleteItemFail(container), "delete-nochar"); return; }
+        if (container == 1)
+        {
+            var changed = s.Phase == "Town" && row0.AccountId == account
+                ? _store.DiscardAvatarRows(row0, rows) : null;
+            if (changed == null)
+            {
+                await SendAsync(stream,s,1,18,BuildDeleteItemFail(container),"avatar-delete-rejected");
+                return;
+            }
+            ApplyTicketRow(s,changed);
+            var deleted = rows.Select(r=>((ushort)r.Slot,1u,r.Reason)).ToList();
+            await SendAsync(stream,s,1,18,BuildDeleteItemOk(container,deleted),"avatar-delete-ok");
+            foreach (var r in rows)
+                await SendAsync(stream,s,0,14,Packets.AvatarRow168(r.Slot,0,3,0,0,DateTimeOffset.UtcNow.ToUnixTimeSeconds()),"avatar-delete-delta");
+            await SendAvatarInventoryAsync(stream,s);
+            return;
+        }
+        if (container != 0)
+        {
+            await SendAsync(stream,s,1,18,BuildDeleteItemFail(container),"delete-invalid-container");
+            return;
+        }
         var inv = CharStore.GetInventory(row0);
         CharRow? after = row0;
         var done = new List<(ushort Slot, uint Count, uint Reason)>();
@@ -7194,7 +7257,7 @@ public sealed partial class GameServer
         return (uint)Math.Max(1, count);
     }
 
-    private static List<(uint ItemId, uint Qty)> DisassemblyRewards(uint itemId, Random rnd, out bool known)
+    internal static List<(uint ItemId, uint Qty)> DisassemblyRewards(uint itemId, Random rnd, out bool known)
     {
         var list = new List<(uint, uint)>();
         int rarity = EquipmentMetadata.Rarity(itemId);
@@ -7233,33 +7296,56 @@ public sealed partial class GameServer
     // ---- op26 分解（艾尔文防线分解机）：请求 [U8 list][U16 toolSlot][U32 context=NPC id][U8 count][U16 slot*count]；
     // 回 Disassembled [U8 1][U8 格子数][U16 slot*N][U8 list][U16 toolSlot][U8 奖励数][每项 U16 slot+U32 itemId+U32 granted]，再发 noti op13（S100 CommerceProtocolHandler:3413 / CommercePackets:48）----
     // DIAG fix2-disjoint
-    private async Task HandleDisassembleAsync(Stream stream, GameSession s, byte[] body)
+    private async Task HandleDisassembleAsync(Stream stream, GameSession s, byte[] body, ushort op)
     {
-        if (!CurrentPlayer(s)) { await SendAsync(stream, s, 1, 26, Packets.Fail(20), "disjoint-unauth"); return; }
-        if (body.Length < 8) { await SendAsync(stream, s, 1, 26, Packets.Fail(20), "disjoint-badbody"); return; }
-        byte list = body[0];
-        if (list == 47) { await HandleMiangDisassembleAsync(stream, s, body); return; }
-        ushort toolSlot = (ushort)(body[1] | (body[2] << 8));
-        uint context = BitConverter.ToUInt32(body, 3);
-        int count = body[7];
-        if (list != 0 || toolSlot != 65535 || count < 1 || count > 56 || body.Length != 8 + 2 * count)
-        { await SendAsync(stream, s, 1, 26, Packets.Fail(20), "disjoint-badbody"); return; }
+        bool personal=op==235;
+        if (!CurrentPlayer(s) || personal && s.Phase!="Town")
+        { await SendAsync(stream,s,1,op,Packets.Fail(20),"disjoint-unauth");return; }
+        // C235: machine owner U16, bag U8, count U8, then U16 slots.
+        // Never interpret another player's paid stall as the character's own machine.
+        int header=personal?4:8;
+        if(body.Length<header)
+        { await SendAsync(stream,s,1,op,Packets.Fail(20),"disjoint-truncated");return; }
+        byte list=body[personal?2:0];
+        if(!personal && list==47){await HandleMiangDisassembleAsync(stream,s,body);return;}
+        ushort toolSlot=BitConverter.ToUInt16(body,personal?0:1);
+        uint context=personal?toolSlot:BitConverter.ToUInt32(body,3);
+        int count=body[header-1];
+        GameSession vendor=null;
+        var visit=s.VisitingMachine;
+        bool guest=personal && toolSlot!=s.Selected.Id;
+        if(list!=0 || (!personal && toolSlot!=ushort.MaxValue) ||
+           (personal && !guest && ExpertJobs.Type(s.Selected)!=3) ||
+           (guest && (visit==null || visit.Owner!=toolSlot || !_online.TryGetValue(toolSlot,out vendor) ||
+               !ReferenceEquals(visit,vendor.DisassemblyShop) || !SharesTown(s,vendor) || !visit.Visible(vendor))) ||
+           count<1 || count>56 || body.Length!=header+2*count)
+        { await SendAsync(stream,s,1,op,Packets.Fail(20),"disjoint-badbody");return; }
         var slots = new List<ushort>();
         var seen = new HashSet<ushort>();
         for (int i = 0; i < count; i++)
         {
-            ushort slot = (ushort)(body[8 + 2 * i] | (body[9 + 2 * i] << 8));
-            if (slot < 9 || slot > 64 || !seen.Add(slot)) { await SendAsync(stream, s, 1, 26, Packets.Fail(20), "disjoint-badslot"); return; }
+            ushort slot = BitConverter.ToUInt16(body,header+2*i);
+            if (slot < 9 || slot > 64 || !seen.Add(slot)) { await SendAsync(stream, s, 1, op, Packets.Fail(20), "disjoint-badslot"); return; }
             slots.Add(slot);
         }
         int charId = s.Selected!.Id;
         string account = s.Account!;
         var row0 = _store.FindCharacter(charId);
-        if (row0 == null) { await SendAsync(stream, s, 1, 26, Packets.Fail(20), "disjoint-nochar"); return; }
+        if (row0 == null || row0.AccountId!=account || personal && row0.StateJson!=s.Selected.StateJson) { await SendAsync(stream, s, 1, op, Packets.Fail(20), "disjoint-nochar"); return; }
         var inv=CharStore.GetInventory(row0);var planned=new List<(uint ItemId,uint Qty)>();
-        foreach(ushort slot in slots){var item=inv.FirstOrDefault(i=>i.Slot==slot);if(item.ItemId<=0||item.Count!=1){await SendAsync(stream,s,1,26,Packets.Fail(20),"disjoint-not-equip");return;}
+        foreach(ushort slot in slots){var item=inv.FirstOrDefault(i=>i.Slot==slot);if(item.ItemId<=0||item.Count!=1||personal && CharStore.CategoryRange(item.ItemId).Start!=9){await SendAsync(stream,s,1,op,Packets.Fail(20),"disjoint-not-equip");return;}
          planned.AddRange(DisassemblyRewards((uint)item.ItemId,Random.Shared,out bool known));if(!known)_log.Write($"DIAG disjoint-no-table char={charId} item={item.ItemId}");}
-        var committed=_store.CommitDisassembly(row0,slots,planned);if(committed.Row==null){await SendAsync(stream,s,1,26,Packets.Fail(20),"disjoint-transaction-rejected");return;}ApplyTicketRow(s,committed.Row);var rewards=committed.Rewards;
+        if(personal)planned=planned.GroupBy(x=>x.ItemId).Select(g=>(g.Key,(uint)g.Sum(x=>(long)x.Qty))).ToList();
+        var provider=vendor?.Selected;
+        if(guest && (provider==null || !ReferenceEquals(visit,vendor.DisassemblyShop))){
+            await SendAsync(stream,s,1,op,Packets.Fail(20),"shop-closed235");return;
+        }
+        var committed=_store.CommitDisassembly(row0,slots,planned,personal,provider,guest?visit.Fee:0);if(committed.Row==null){await SendAsync(stream,s,1,op,Packets.Fail(20),"disjoint-transaction-rejected");return;}ApplyTicketRow(s,committed.Row);var rewards=committed.Rewards;
+        var machineRow=committed.Row;
+        if(guest){
+            machineRow=_store.FindCharacter(toolSlot);
+            if(vendor.Selected?.Id==toolSlot)ApplyTicketRow(vendor,machineRow);
+        }
         var w = new List<byte> { 1, (byte)slots.Count };
         foreach (ushort slot in slots) Wire.PutU16(w, slot);
         w.Add(list);
@@ -7271,7 +7357,27 @@ public sealed partial class GameServer
             Wire.PutU32(w, itemId);
             Wire.PutU32(w, granted);
         }
-        await SendAsync(stream, s, 1, 26, w.ToArray(), "disjoint-done");
+        // C235 success also reads the resulting wallet and machine durability.
+        if(personal){
+            Wire.PutU32(w,(uint)CharStore.GetGold(committed.Row));
+            Wire.PutU32(w,NativeDisassemblyShop.Durability(machineRow));
+        }
+        await SendAsync(stream, s, 1, op, w.ToArray(), personal?"personal-disjoint235":"disjoint-done");
+        if(guest && vendor.Selected?.Id==toolSlot){
+            await SendToSessionAsync(vendor,0,205,ExpertJobs.Info(machineRow),"shop-owner205");
+            await SendToSessionAsync(vendor,0,2,UserInfo637For(vendor,2),"shop-owner2");
+            await SendToSessionAsync(vendor,0,14,Packets.UpdateItem14(0,0,CharStore.GetGold(machineRow)),"shop-owner-gold14");
+        }
+        var host=vendor??s;
+        if(personal && host.DisassemblyShop!=null && NativeDisassemblyShop.Durability(machineRow)==0)
+            await CloseNativeShopAsync(host.Stream,host);
+        if(!guest && ExpertJobs.Type(s.Selected)==3)
+        {
+            await SendAsync(stream,s,0,2,UserInfo637For(s,2),"disjoint-expert-summary2");
+            await SendAsync(stream,s,0,205,ExpertJobs.Info(s.Selected),"disjoint-expert205");
+            if(s.AcceptedQuests.Contains(ExpertJobs.DisassemblyLesson))
+                await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"disjoint-lesson561");
+        }
         await SendItemMain13Async(stream, s);
         _log.Write($"DIAG fix2-disjoint char={charId} slots={slots.Count} npc={context} rewards={string.Join(",", rewards.Select(r => r.ItemId + "x" + r.Granted))}");
     }
