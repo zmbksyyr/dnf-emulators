@@ -52,9 +52,11 @@ public static class LocalAncientHeroLuckyBoxRules
         for(int i=0;i<count;i++)
         {
             var value=normal[i];LocalLuckyBoxReward? limited=null;
-            long roll=Draw(gauge==definition.TreasureGaugeMaximum?limitedTotal:ProbabilityScale);
+            // 成品服抓包 20261217-151024：把能量推到 100% 的那个箱子当场给限定奖励并归零（900 起十连第10个带限定，能量 0）。
+            bool fills=(ulong)gauge+definition.TreasureGaugeIncrements[value.Grade]>=definition.TreasureGaugeMaximum;
+            long roll=Draw(fills?limitedTotal:ProbabilityScale);
             if(roll<limitedTotal)limited=Pick(definition.LimitedRewards,x=>x.Weight,roll);
-            gauge=limited is not null?0:checked((uint)Math.Min(definition.TreasureGaugeMaximum,(ulong)gauge+definition.TreasureGaugeIncrements[value.Grade]));
+            gauge=limited is not null?0:checked((uint)((ulong)gauge+definition.TreasureGaugeIncrements[value.Grade]));
             uint multiplier=request.Mode==1&&request.SelectedBoxIndex==i?definition.MultiOpenMultiplier:1;
             results.Add(new(value.Type,value.Grade,value.Reward.Template.TemplateId,checked(value.Reward.Count*multiplier),limited?.Template.TemplateId??0,limited?.Count??0));
         }
@@ -142,9 +144,10 @@ public static class LocalAncientHeroLuckyBoxRules
             grants.Add(LocalGiftBoxRules.Grant(ordinary.Template,result.Count,now));
             if(result.LimitedTemplateId==0)
             {
-                if(result.LimitedCount!=0||gauge==definition.TreasureGaugeMaximum||definition.LimitedRewards.Sum(x=>(long)x.Weight)==ProbabilityScale)
-                    throw new InvalidDataException("Lucky-box full gauge must grant a separate limited reward on the next box");
-                gauge=checked((uint)Math.Min(definition.TreasureGaugeMaximum,(ulong)gauge+definition.TreasureGaugeIncrements[result.ResultGrade]));
+                if(result.LimitedCount!=0||(ulong)gauge+definition.TreasureGaugeIncrements[result.ResultGrade]>=definition.TreasureGaugeMaximum
+                    ||definition.LimitedRewards.Sum(x=>(long)x.Weight)==ProbabilityScale)
+                    throw new InvalidDataException("Lucky-box box that fills the gauge must grant the limited reward");
+                gauge=checked((uint)((ulong)gauge+definition.TreasureGaugeIncrements[result.ResultGrade]));
             }
             else
             {
