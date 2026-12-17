@@ -117,6 +117,8 @@ public static class NativeFinishedModule
             1370=>NativeClientViewFlags.StoryDigest(push.Body,account),
             // 0/2078：样本取自成品服首登（回归欢迎信待展示=0102）；已展示状态为 0104。
             2078=>Convert.FromHexString("0104000000000000"),
+            // 0/413 商城积分：模板是 0，换成账号真实余额。
+            413 when account is not null=>LocalMileage.LoginPacket(account.Account),
             426=>NativeClientViewFlags.UiGuides(push.Body,account),
             _=>push.Body
         };

@@ -112,6 +112,7 @@ public static class LocalCommerceModule
                 await Ack(opcode==18?LocalInventoryDiscardPackets.Rejected():opcode==64?LocalCommercePackets.CashRejected(packet.Body.Length>=11?BinaryPrimitives.ReadUInt32LittleEndian(packet.Body.AsSpan(7)):0):LocalCommercePackets.Rejected(opcode is 23 or 393 || opcode==160 && packet.Body.Length==91?(ushort)0:opcode is 307 or 308?(ushort)10:(ushort)4));
                 return new("LocalCommerceRejected",ex.Message);
             }
+            long ceraBefore=context.Session.Snapshot.Get<LocalAssetsSnapshot>()?.Cera??-1;
             var result=await context.Session.SubmitAsync(command,token);var outcome=result.Outcome as LocalCommerceOutcome??throw new ProtocolException("Commerce owner omitted its result");
             await context.RecordResultAsync("LocalCommerce"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
             {Opcode=opcode,outcome.Reason,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
@@ -178,7 +179,12 @@ public static class LocalCommerceModule
                 case LocalCashBuyCommand cash:
                     for(int i=0;i<cash.Commodities.Length;i++)
                         await Ack(LocalCommercePackets.CashBought(cash.Commodities[i],(uint)i,(uint)(cash.Commodities.Length-1),cash.Lines[i].Ordinary?-1:0));
-                    await Notice(53,LocalEntryPackets.AccountWallet(assets.Cera));await Bag();
+                    await Notice(53,LocalEntryPackets.AccountWallet(assets.Cera));
+                    // 成品服：0/53 之后紧跟 0/524 积分变动（点券实际扣除额的 1%）。
+                    if(ceraBefore>=0&&LocalMileage.EarnFromCera(ceraBefore-assets.Cera) is >0 and var earned
+                        &&LocalMileage.Change(outcome.Account.Account,earned) is var (mileBefore,mileAfter))
+                        await Notice(524,LocalMileage.ChangePacket(mileBefore,mileAfter));
+                    await Bag();
                     if(outcome.RefreshCharacterSlots)await Notice(66,LocalPremiumPackets.CharacterSlots(LocalCharacterSlots.Capacity(assets.Premium)));
                     if(outcome.RefreshPersonalCargo)await Notice(13,LocalAssetsModule.CargoPacket(assets,2));
                     if(outcome.RefreshAccountCargo)await Notice(13,LocalAssetsModule.CargoPacket(assets,12));
