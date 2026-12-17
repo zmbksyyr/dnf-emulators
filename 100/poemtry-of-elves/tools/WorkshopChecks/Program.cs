@@ -488,6 +488,128 @@ using (var shopDb=new TestDatabase("npc_shop"))
 }
 
 
+// 徽章系统：徽章专属背包、时装修饰开孔/镶嵌、徽章合成、时装分解、徽章升级、装备开孔/镶嵌。
+using (var embDb=new TestDatabase("emblem_system"))
+{
+    CharRow EmblemHero(int id, object inventory, object[]? avatars=null, object? craft=null) => new(id,"local"+id,0,"emb"+id,100,0,
+        JsonSerializer.Serialize(new { level=100, job=0, gold=1000, inventory, avatar_inventory=avatars??Array.Empty<object>(), equipment=new[]{new[]{13,100060745}}, equipment_craft=craft }));
+    var drillHero=EmblemHero(1,new object[]{new object[]{65,7421,1},new object[]{289,2050,3},new object[]{290,2051,1},new object[]{11,100150581,1},new object[]{291,2510035,1},new object[]{293,2510035,1},new object[]{292,2510036,1},new object[]{294,490706394,1},new object[]{66,2749124,1}},
+        new object[]{new object[]{0,405560044,3,1700000000L,1,0}});
+    var skinHero=EmblemHero(6,new object[]{new object[]{65,7421,1}},new object[]{new object[]{0,101580155,3,1700000000L,1,0}});
+    var compHero=EmblemHero(2,new object[]{new object[]{289,2050,2},new object[]{290,2051,2}});
+    var disHero=EmblemHero(3,new object[]{new object[]{65,1,1}},new object[]{new object[]{0,1690013,3,1700000000L,1,0}});
+    var eqHero=EmblemHero(4,new object[]{new object[]{10,100312830,1},new object[]{65,2749124,1},new object[]{289,2053,1},new object[]{290,2053,1}},
+        null,new Dictionary<string,object>{{"10",new{Item=100312830,Emblems=Array.Empty<uint>()}}});
+    var moveHero=EmblemHero(5,new object[]{new object[]{65,2050,2}});
+    embDb.Seed(drillHero,skinHero,compHero,disHero,eqHero,moveHero);
+    var emb=embDb.Open();
+    Check(EmblemCatalog.Current.EmblemCount>2000&&EmblemCatalog.Current.IsEmblem(2050),"emblem catalog loaded: "+EmblemCatalog.Current.EmblemCount);
+    Check(CharStore.CategoryRange(2050)==(289,360)&&CharStore.CategoryRange(2050)==(289,360),"emblems map to emblem bag 289-360");
+    var movedEmb=emb.NormalizeEmblemSlots(moveHero);
+    Check(CharStore.GetInventory(movedEmb).Single(i=>i.ItemId==2050).Slot==289,"legacy emblem moves into emblem bag");
+
+    // 开孔
+    var drilled=emb.DrillAvatarSocket(drillHero,0,405560044,65,out var whyDrill);
+    Check(drilled!=null&&CharStore.GetInventory(drilled).All(i=>i.ItemId!=7421),"avatar drill consumes 7421: "+whyDrill);
+    var drilledSockets=CharStore.GetAvatarBagSockets(drilled!)[0];
+    Check(drilledSockets.Length==30&&BitConverter.ToUInt16(drilledSockets,0)==1&&BitConverter.ToInt32(drilledSockets,2)==-1,"avatar drill writes A socket layout");
+    Check(emb.DrillAvatarSocket(drilled!,0,405560044,65,out var whyDrill2)==null,"avatar drill rejects already opened: "+whyDrill2);
+    Check(emb.DrillAvatarSocket(skinHero,0,101580155,65,out var whyDrillSkin)==null&&whyDrillSkin.Contains("does not support drilling"),
+        "avatar drill rejects non-ordinary part (skin slot8): "+whyDrillSkin);
+
+    // 镶嵌
+    var rem=new List<CharStore.EmblemRemaining>();
+    var embedded=emb.EmbedAvatarEmblems(drilled!,1,0,new[]{(289,2050L,0)},rem,out var whyEmb);
+    Check(embedded!=null&&BitConverter.ToInt32(CharStore.GetAvatarBagSockets(embedded!)[0],2)==2050&&rem.Single().Remaining==2,"avatar emblem embed writes socket: "+whyEmb);
+    var embedded2=emb.EmbedAvatarEmblems(embedded!,1,0,new[]{(289,2050L,1)},rem,out var whyEmb2);
+    Check(embedded2!=null&&BitConverter.ToInt32(CharStore.GetAvatarBagSockets(embedded2!)[0],8)==2050,"avatar emblem second socket: "+whyEmb2);
+    // 110 规则：已镶嵌孔位可用新徽章覆盖，原徽章不返还。
+    var overwritten=emb.EmbedAvatarEmblems(embedded2!,1,0,new[]{(289,2050L,0)},rem,out var whyOverwrite);
+    Check(overwritten!=null&&rem.Single().Remaining==0&&BitConverter.ToInt32(CharStore.GetAvatarBagSockets(overwritten!)[0],2)==2050
+        &&BitConverter.ToInt32(CharStore.GetAvatarBagSockets(overwritten!)[0],8)==2050,
+        "avatar emblem replaces occupied socket without refund: "+whyOverwrite);
+    Check(emb.EmbedAvatarEmblems(drilled!,1,0,new[]{(290,2051L,0)},rem,out var whyColor)==null&&whyColor.Contains("color"),"avatar emblem rejects wrong color: "+whyColor);
+    var row198=Packets.AvatarRow168(0,405560044,3,1700000000L,0,0,CharStore.GetAvatarBagSockets(embedded2!)[0]);
+    Check(row198.Length==198&&BitConverter.ToUInt32(row198,156)==30&&BitConverter.ToInt32(row198,162)==2050,"avatar row carries sockets: len="+row198.Length);
+
+    // 装备开孔 + 镶嵌（B 插槽护肩）+ 徽章升级
+    var eqRem2=new List<CharStore.EmblemRemaining>();
+    var openedShoulder=emb.OpenEquipmentSocket(overwritten!,11,66,eqRem2,out var whySockB);
+    Check(openedShoulder!=null&&CharStore.GetCraftState(openedShoulder!)[11].Emblems!.Length==2,"equipment shoulder opens B sockets: "+whySockB);
+    var planted=emb.EmbedEquipmentEmblems(openedShoulder!,11,new[]{(291,2510035L,0)},eqRem2,out var whyPlant);
+    Check(planted!=null&&CharStore.GetCraftState(planted!)[11].Emblems![0]==2510035,"equipment B emblem embedded: "+whyPlant);
+    var replanted=emb.EmbedEquipmentEmblems(planted!,11,new[]{(293,2510035L,0)},eqRem2,out var whyReplant);
+    Check(replanted!=null&&CharStore.GetCraftState(replanted!)[11].Emblems![0]==2510035
+        &&CharStore.GetInventory(replanted!).All(i=>i.ItemId!=2510035),"equipment emblem replaces occupied socket without refund: "+whyReplant);
+    var upgraded=emb.UpgradeEmbeddedEmblem(replanted!,11,0,292,294,out var whyUpg);
+    Check(upgraded!=null&&CharStore.GetCraftState(upgraded!)[11].Emblems![0]==490706343,"emblem upgrade changes embedded emblem: "+whyUpg);
+    Check(CharStore.GetInventory(upgraded!).All(i=>i.ItemId!=490706394)&&CharStore.GetInventory(upgraded!).Where(i=>i.ItemId==2510036).Sum(i=>i.Count)==0,"emblem upgrade consumes material and ticket");
+
+    // 合成
+    var compRewards=new List<(long Item,long Count)>();
+    var compounded=emb.CompoundEmblems(compHero,new[]{(289,2050L),(289,2050L)},compRewards,out var whyComp);
+    Check(compounded!=null&&compRewards.Count>0&&CharStore.GetInventory(compounded!).All(i=>i.ItemId!=2050),"emblem compound consumes inputs and grants rewards: "+whyComp);
+    var compRewardEmblems=compRewards.Where(r=>EmblemCatalog.Current.IsEmblem(r.Item)).Sum(r=>r.Count);
+    Check(CharStore.GetInventory(compounded!).Where(i=>EmblemCatalog.Current.IsEmblem(i.ItemId)).All(i=>i.Slot>=289&&i.Slot<=360),"emblem compound rewards go to emblem bag");
+    Check(emb.CompoundEmblems(compHero,new[]{(290,2051L),(290,2051L)},compRewards,out var whyComp2)==null,"emblem compound stale input rejected: "+whyComp2);
+
+    // 时装分解
+    var disGrants=new List<(int Slot,long Item,long Count)>();
+    var avatarDisassembled=emb.DisassembleAvatar(disHero,0,1690013,disGrants,out var whyDis);
+    Check(avatarDisassembled!=null&&disGrants.Count>0&&CharStore.GetAvatarInventory(avatarDisassembled!).All(a=>a.ItemId!=1690013),"avatar disassembly removes avatar and grants rewards: "+whyDis);
+    Check(CharStore.GetInventory(avatarDisassembled!).Where(i=>EmblemCatalog.Current.IsEmblem(i.ItemId)).All(i=>i.Slot>=289&&i.Slot<=360),"avatar disassembly emblem rewards go to emblem bag");
+
+    // 装备开孔 + 镶嵌
+    var eqRem=new List<CharStore.EmblemRemaining>();
+    var opened=emb.OpenEquipmentSocket(eqHero,10,65,eqRem,out var whySock);
+    Check(opened!=null&&CharStore.GetCraftState(opened!)[10].Emblems!.Length==2,"equipment socket open writes emblem sockets: "+whySock);
+    var eqEmbed=emb.EmbedEquipmentEmblems(opened!,10,new[]{(289,2053L,0)},eqRem,out var whyEqEmb);
+    Check(eqEmbed!=null&&CharStore.GetCraftState(eqEmbed!)[10].Emblems![0]==2053,"equipment emblem embed writes socket: "+whyEqEmb);
+    Check(emb.OpenEquipmentSocket(opened!,10,65,eqRem,out var whySock2)==null,"equipment socket open rejects already opened: "+whySock2);
+}
+
+// 徽章协议入口：206 开孔、201 镶嵌经 DispatchAsync 正常回包（不抛异常、状态落库）。
+using (var embProtoDb=new TestDatabase("emblem_proto"))
+{
+    var ph=Hero(30,0,[[65,7421,1],[289,2050,1]],0);
+    ph=ph with{StateJson=JsonSerializer.Serialize(new{
+        level=100,job=0,gold=10,inventory=new object[]{new object[]{65,7421,1},new object[]{289,2050,1}},
+        // 后格 slot1 先于前格 slot0：连续分解时只允许动请求槽，不得因全量重建误删前面格。
+        avatar_inventory=new object[]{new object[]{0,405560044,3,1700000000L,1,0},new object[]{1,1690013,3,1700000000L,1,0}},
+        equipment=new[]{new[]{13,100060745}}})};
+    embProtoDb.Seed(ph);
+    var protoStore=embProtoDb.Open();
+    var protoGame=new GameServer(embProtoDb.Cfg,protoStore,embProtoDb.Log);
+    const BindingFlags pflags=BindingFlags.Instance|BindingFlags.NonPublic;
+    var online=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",pflags)!.GetValue(protoGame)!;
+    var ps=new GameSession{Authed=true,Selected=ph,Account=ph.AccountId,Phase="Town",Town=12,Area=0,Stream=new MemoryStream()};
+    online[ph.Id]=ps;
+    async Task SendProto(ushort op,byte[] body)=>await (Task)typeof(GameServer).GetMethod("DispatchAsync",pflags)!.Invoke(protoGame,[ps.Stream,ps,"local",op,body])!;
+    await SendProto(206,new byte[]{0,0,0xec,0x5a,0x2c,0x18,65,0});
+    Check(CharStore.GetInventory(ps.Selected!).All(i=>i.ItemId!=7421)&&CharStore.GetAvatarBagSockets(ps.Selected!).ContainsKey(0),"dispatch 206 drills avatar socket");
+    await SendProto(201,new byte[]{1,0,0,1,0,0,0,1,0x21,0x01,0,0,0,0,0});
+    Check(BitConverter.ToInt32(CharStore.GetAvatarBagSockets(ps.Selected!)[0],2)==2050,"dispatch 201 embeds avatar emblem");
+    // 202 连续分解：ACK202 后只发 N14(list=0) 增量，不发 N13 全量（否则批量重铸目标槽位失步）。
+    ps.Stream.SetLength(0);ps.Stream.Position=0;
+    await SendProto(202,new byte[]{1,0,0x9d,0xc9,0x19,0x00});
+    var disFrames=new List<(byte Cls,ushort Op,int Len)>();
+    var rawFrames=((MemoryStream)ps.Stream).ToArray();
+    for(int at=0;at+16<=rawFrames.Length;)
+    {
+        int len=BitConverter.ToInt32(rawFrames,at+3);
+        disFrames.Add((rawFrames[at],BitConverter.ToUInt16(rawFrames,at+1),len));
+        if(len<16)break;
+        at+=len;
+    }
+    Check(CharStore.GetAvatarInventory(ps.Selected!).Any(a=>a.Slot==0&&a.ItemId==405560044)
+        &&CharStore.GetAvatarInventory(ps.Selected!).All(a=>a.ItemId!=1690013),"dispatch 202 disassembles only requested rear slot");
+    Check(disFrames.Any(f=>f.Cls==1&&f.Op==202)&&disFrames.Any(f=>f.Cls==0&&f.Op==14)
+        &&disFrames.All(f=>f.Cls!=0||f.Op!=13),"dispatch 202 emits ack + N14 delta without N13 snapshot: "
+        +string.Join(",",disFrames.Select(f=>$"{f.Cls}:{f.Op}:{f.Len}")));
+    ps.Stream.SetLength(0);ps.Stream.Position=0;
+    await SendProto(202,new byte[]{1,0,0x9d,0xc9,0x19,0x00});
+    Check(CharStore.GetAvatarInventory(ps.Selected!).Any(a=>a.Slot==0&&a.ItemId==405560044),"repeated 202 stale slot does not delete front avatar");
+}
 
 // 邮件独立存储 mails.json：领取/删除/标已读只写小文件，不再每次重写 122MB 的 auction.json。
 using (var mailDb=new TestDatabase("mail_split"))
@@ -512,6 +634,7 @@ using (var mailDb=new TestDatabase("mail_split"))
     await SendMailOp(134,b134.ToArray());
     await Task.Delay(50);
     Check(File.GetLastWriteTimeUtc(aucFile)==aucStamp&&File.Exists(mailFile),"mail state change only writes mails.json");
+    // 重新加载优先 mails.json：auction.json 里该邮件仍是 Read=false，mails.json 是 true。
     var mgame2=new GameServer(mailDb.Cfg,mailDb.Open(),mailDb.Log);
     var ensure=(Task)typeof(GameServer).GetMethod("EnsureAuctionStateAsync",mf)!.Invoke(mgame2,null)!;
     await ensure;
@@ -521,7 +644,6 @@ using (var mailDb=new TestDatabase("mail_split"))
     foreach(var mm in mails){if((ulong)mm.GetType().GetProperty("Id")!.GetValue(mm)! == mailId)mailRead=(bool)mm.GetType().GetProperty("Read")!.GetValue(mm)!;}
     Check(mailRead,"mailbox reload prefers mails.json over auction.json");
 }
-
 
 // 智慧的引导Buff药剂：城镇使用给5次增益并推473图标；单人智慧的引导入场扣1次并翻倍史诗命中率。
 using (var wbDb=new TestDatabase("wisdom_buff"))
@@ -551,4 +673,68 @@ using (var wbDb=new TestDatabase("wisdom_buff"))
     int wc0=0;var wp0=DungeonRewards.PrepareWisdom(0,bound=>{wc0++;return wc0==1?50000L:wc0==2?bound/10:0L;},false);
     int wc1=0;var wp1=DungeonRewards.PrepareWisdom(0,bound=>{wc1++;return wc1==1?50000L:wc1==2?bound/10:0L;},true);
     Check(wp0.NativeType==0&&wp1.NativeType==3,"wisdom buff doubles epic hit rate: "+wp0.NativeType+"/"+wp1.NativeType);
+}
+
+
+// 礼盒预开孔：110 规则 model=4 的克隆稀有装扮选中后自带 [avatar type select] 第4行孔位。
+using (var gdb=new TestDatabase("gift_presockets"))
+{
+    var gh=Hero(81,0,[[65,10151894,1]],0);
+    gdb.Seed(gh);
+    var gstore=gdb.Open();
+    uint[] gids=[101550946,101561081,101570842,101520903,101501102,101511262,101530865,101541018];
+    var gbody=new List<byte>();
+    gbody.AddRange(BitConverter.GetBytes((ushort)65));
+    gbody.AddRange(BitConverter.GetBytes(1u));
+    gbody.Add(0);gbody.Add(0);
+    foreach(var id in gids)gbody.AddRange(BitConverter.GetBytes(id));
+    gbody.Add(0);gbody.Add(0);
+    var gplan=GiftCatalog.Build(gh,gbody.ToArray(),160,1700000000);
+    var gupdated=gstore.CommitGift(gh,gplan);
+    Check(gupdated!=null&&gplan.NewAvatarSlots.Count==8&&gplan.InitialSockets.Count==8,
+        "box model4 schedules initial avatar sockets: slots="+gplan.NewAvatarSlots.Count+" sockets="+gplan.InitialSockets.Count);
+    var capSock=gupdated==null?null:CharStore.GetAvatarBagSocket(gupdated,gplan.Avatars.Single(a=>a.ItemId==101550946).Slot);
+    Check(capSock!=null&&capSock.Length==30&&Convert.ToHexString(capSock).StartsWith("0100FFFFFFFF0100FFFFFFFF"),
+        "clone avatar cap gets two A sockets: "+(capSock==null?"null":Convert.ToHexString(capSock)));
+    var shoesSock=gupdated==null?null:CharStore.GetAvatarBagSocket(gupdated,gplan.Avatars.Single(a=>a.ItemId==101501102).Slot);
+    Check(shoesSock!=null&&shoesSock.Length==30&&Convert.ToHexString(shoesSock).StartsWith("1000FFFFFFFF0400FFFFFFFF0400FFFFFFFF"),
+        "clone avatar shoes gets S/C/C sockets: "+(shoesSock==null?"null":Convert.ToHexString(shoesSock)));
+}
+
+
+// 带孔穿戴时装（Mode1 123B扩展行）叠加宠物注入时行遍历不得错位。
+{
+    var skinSocks=EmblemCatalog.Current.InitialSockets(412580091);
+    var wornList=new List<(int Slot,long ItemId,int Period,long PurchasedAt,int Ability)>{(8,412580091L,3,1700000000L,0)};
+    var sockMap=new Dictionary<int,byte[]>{{8,skinSocks}};
+    var m1=Packets.Mode1Dynamic(new[]{(8,412580091u)},new List<(int,int)>(),0,S100LogBytes.TownUserInfo549,wornList,null,0,100,0,0,null,null,null,0,sockMap);
+    var petJson="{\"pet_inventory\":"+JsonSerializer.Serialize(new[]{new PetItem(1000,400990652,1)})+"}";
+    var petRow=Hero(83,0,[],0) with{StateJson=petJson};
+    var withPet=PetInventory.Actor(m1,petRow);
+    Check(Packets.ActorAvatarRowLength(m1,134)==153&&withPet.Length==m1.Length+119&&withPet[133]==2,
+        "actor walker handles socketed avatar row before pet injection: len="+withPet.Length+" count="+withPet[133]);
+}
+
+
+// 神器装扮升级(1787)：110 规则升级成功继承目标稀有装扮的插槽/徽章。
+using (var uaDb=new TestDatabase("unique_upgrade_sockets"))
+{
+    var rareSock=EmblemCatalog.Current.InitialSockets(112560114);
+    var rareSockHex=Convert.ToHexString(rareSock);
+    var uaHero=new CharRow(84,"local84",0,"hero84",100,11,JsonSerializer.Serialize(new{
+        level=100,job=11,gold=0,
+        inventory=new object[]{new object[]{65,490706388,1}},
+        avatar_inventory=new object[]{new object[]{0,112560114,3,1700000000L,1,0,rareSockHex}}
+    }));
+    uaDb.Seed(uaHero);
+    var uaStore=uaDb.Open();
+    var ureq=new UniqueAvatarRequest(0,65,-1,-1,0,412560117,AvatarOptionRules.Default(412560117),1);
+    Check(UniqueAvatarCatalog.TryPlan(uaHero,ureq,0,0,out var uplan,out var uerr)&&uplan!=null,
+        "unique avatar upgrade plans: "+uerr);
+    var uhandled=uaStore.CommitUniqueAvatar(uaHero,uplan!);
+    var upBag=uhandled is null?new List<(int Slot,long ItemId,int Period,long PurchasedAt,long Count,int Ability)>():CharStore.GetAvatarInventory(uhandled);
+    var upgraded=upBag.SingleOrDefault(a=>a.ItemId==412560117);
+    var upSock=uhandled==null?null:CharStore.GetAvatarBagSocket(uhandled,upgraded.Slot);
+    Check(uhandled!=null&&upgraded.ItemId==412560117&&upSock!=null&&Convert.ToHexString(upSock)==rareSockHex,
+        "unique avatar upgrade inherits rare socket hex: "+(upSock==null?"null":Convert.ToHexString(upSock)));
 }

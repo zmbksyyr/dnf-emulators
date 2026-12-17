@@ -10,11 +10,11 @@ namespace FreshRoot;
 
 public sealed partial class CharStore
 {
-    internal static CharRow PreviewGift(CharRow row,GiftCatalog.Plan plan)=>row with{StateJson=PetInventory.Write(WithAvatarInventory(WithInventory(row.StateJson,plan.Inventory),plan.Avatars),PetInventory.NormalizeArtifactSlots(PetInventory.NormalizeSeeds(plan.Pets)))};
+    internal static CharRow PreviewGift(CharRow row,GiftCatalog.Plan plan)=>row with{StateJson=PetInventory.Write(WithAvatarInventory(WithInventory(row.StateJson,plan.Inventory),plan.Avatars,null,plan.InitialSockets),PetInventory.NormalizeArtifactSlots(PetInventory.NormalizeSeeds(plan.Pets)))};
     public CharRow CommitGift(CharRow expected,GiftCatalog.Plan plan)
     {
         var planPets=PetInventory.NormalizeArtifactSlots(PetInventory.NormalizeSeeds(plan.Pets));
-        string state=WithAvatarInventory(WithInventory(expected.StateJson,plan.Inventory),plan.Avatars);
+        string state=WithAvatarInventory(WithInventory(expected.StateJson,plan.Inventory),plan.Avatars,null,plan.InitialSockets);
         state=PetInventory.Write(state,planPets);
         var previous=GetInventory(expected);
         var invClean=new System.Collections.Generic.List<(int Slot,long ItemId,long Count)>();

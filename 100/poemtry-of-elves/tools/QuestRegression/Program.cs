@@ -660,7 +660,9 @@ foreach(bool rightFirst in new[]{true,false})
     foreach(var rule in extra)
     {
         int tab=rule[3];
-        Check(CharStore.CategoryRange(rule[2])==(tab,tab+55), $"story tab {rule[2]}");
+        // 徽章专属背包按 110 规则固定为 72 格（289-360）；其它故事页签仍为 56 格。
+        var expectedRange = tab == 289 ? (289, 360) : (tab, tab + 55);
+        Check(CharStore.CategoryRange(rule[2])==expectedRange, $"story tab {rule[2]}");
         Check(!DungeonRewards.IsStoryMaterial(rule[2]), $"duplicate material {rule[2]}");
         Check(rule.Length==(rule[0]>=2 ? 14 : 6), "drop rule shape");
         for(int tier=0;tier<5;tier++)

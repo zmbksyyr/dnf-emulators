@@ -1770,6 +1770,8 @@ public sealed partial class CharStore
 
 	public static (int Start, int End) CategoryRange(long itemId)
 	{
+		// 徽章专属背包：100 客户端固定占主背包槽 289-360（PVF [avatar emblem] 物品）。
+		if (EmblemCatalog.Current.IsEmblem(itemId)) return (Start: 289, End: 360);
 		// 大区共享材料（圣者金币、世界树果实、世界树之叶等，商店 [show account common item inventory on itemshop]
 		// 声明）都是材料，放材料栏 121-176，不能落到 65-120 的消耗品栏。
 		if (NpcShopCatalog.Current.IsAccountCommon(itemId)) return (Start: 121, End: 176);
@@ -1956,10 +1958,11 @@ public sealed partial class CharStore
 		}
 	}
 
-	private static string WithAvatarInventory(string stateJson, List<(int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability)> items)
+	private static string WithAvatarInventory(string stateJson, List<(int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability)> items, Dictionary<string, List<string>>? oldSockets = null, Dictionary<int, string>? initialSockets = null)
 	{
 		try
 		{
+			oldSockets ??= CollectAvatarSockets(stateJson);
 			JsonObject jsonObject = JsonNode.Parse(stateJson)?.AsObject() ?? new JsonObject();
 			JsonArray jsonArray = new JsonArray();
 			foreach (var item7 in items.OrderBy(((int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability) i) => i.Slot))
@@ -1977,6 +1980,8 @@ public sealed partial class CharStore
 				jsonArray2.Add(item4);
 				jsonArray2.Add(item5);
 				jsonArray2.Add(item6);
+				string socketHex = initialSockets != null && initialSockets.TryGetValue(item, out var seeded) ? seeded : TakeAvatarSocket(oldSockets, item2, item4);
+				jsonArray2.Add(socketHex);
 				jsonArray.Add(jsonArray2);
 			}
 			jsonObject["avatar_inventory"] = jsonArray;
@@ -2056,10 +2061,11 @@ public sealed partial class CharStore
 		}
 	}
 
-	private static string WithWornAvatars(string stateJson, List<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)> items)
+	private static string WithWornAvatars(string stateJson, List<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)> items, Dictionary<string, List<string>>? oldSockets = null)
 	{
 		try
 		{
+			oldSockets ??= CollectAvatarSockets(stateJson);
 			JsonObject jsonObject = JsonNode.Parse(stateJson)?.AsObject() ?? new JsonObject();
 			JsonArray jsonArray = new JsonArray();
 			foreach (var item6 in items.OrderBy(((int Slot, long ItemId, int Period, long PurchasedAt, int Ability) i) => i.Slot))
@@ -2075,6 +2081,7 @@ public sealed partial class CharStore
 				jsonArray2.Add(item3);
 				jsonArray2.Add(item4);
 				jsonArray2.Add(item5);
+				jsonArray2.Add(TakeAvatarSocket(oldSockets, item2, item4));
 				jsonArray.Add(jsonArray2);
 			}
 			jsonObject["worn_avatars"] = jsonArray;
@@ -2099,13 +2106,14 @@ public sealed partial class CharStore
 			{
 				text = WithInventory(text, inventory);
 			}
+			var oldAvatarSockets = CollectAvatarSockets(st);
 			if (avatarInventory != null)
 			{
-				text = WithAvatarInventory(text, avatarInventory);
+				text = WithAvatarInventory(text, avatarInventory, oldAvatarSockets);
 			}
 			if (wornAvatars != null)
 			{
-				text = WithWornAvatars(text, wornAvatars);
+				text = WithWornAvatars(text, wornAvatars, oldAvatarSockets);
                 if(changedAvatarSlot is >=0 and <8)
                     text = AvatarLooks.OnChange(st,text,changedAvatarSlot);
 			}

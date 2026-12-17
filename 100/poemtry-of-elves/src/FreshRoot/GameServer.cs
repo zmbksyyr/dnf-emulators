@@ -526,7 +526,7 @@ public sealed partial class GameServer
 		List<(int, int)> list = Mode1SkillsFor(s);
 		ulong num = (((object)s.Selected == null) ? 0 : CharStore.GetExp(s.Selected));
 		if(GaleActive(s)) readOnlyList=readOnlyList.Select(e=>(e.Item1,GaleDisplay(e.Item1,e.Item2))).ToArray();
-        byte[] array = Packets.Mode1Dynamic(readOnlyList, list, num, S100LogBytes.DungeonOp2_549, ((object)s.Selected == null) ? null : CharStore.GetWornAvatars(s.Selected), CharStore.GetUnsealed(s.Selected), s.Selected?.Job ?? 0, s.Selected?.Level ?? 1, (object)s.Selected == null ? 0 : CharStore.GetGrowType(s.Selected), CharStore.GetEquipSlotStat(s.Selected),CharStore.GetCraftState(s.Selected),CharStore.GetDurability(s.Selected),CharStore.GetChangeAbility(s.Selected),BuffSkillFor(s));
+        byte[] array = Packets.Mode1Dynamic(readOnlyList, list, num, S100LogBytes.DungeonOp2_549, ((object)s.Selected == null) ? null : CharStore.GetWornAvatars(s.Selected), CharStore.GetUnsealed(s.Selected), s.Selected?.Job ?? 0, s.Selected?.Level ?? 1, (object)s.Selected == null ? 0 : CharStore.GetGrowType(s.Selected), CharStore.GetEquipSlotStat(s.Selected),CharStore.GetCraftState(s.Selected),CharStore.GetDurability(s.Selected),CharStore.GetChangeAbility(s.Selected),BuffSkillFor(s),(object)s.Selected == null ? null : CharStore.GetWornAvatarSockets(s.Selected));
         FillUserChannel(array, s);
 		if(s.Selected!=null){array=PetInventory.Actor(array,s.Selected);array=InjectTalismansAndRunesIntoMode1(array,s.Selected);}
         ushort num2 = (ushort)(s.Selected?.Id ?? 0);
@@ -562,7 +562,7 @@ public sealed partial class GameServer
 		IReadOnlyList<(int, uint)> readOnlyList = (((object)s.Selected == null) ? CharStore.StarterEquipmentForJob(0) : CharStore.GetEquipment(s.Selected));
 		List<(int, int)> list = Mode1SkillsFor(s);
 		ulong num = (((object)s.Selected == null) ? 0 : CharStore.GetExp(s.Selected));
-		byte[] array = Packets.Mode1Dynamic(readOnlyList, list, num, S100LogBytes.TownUserInfo549, ((object)s.Selected == null) ? null : CharStore.GetWornAvatars(s.Selected), CharStore.GetUnsealed(s.Selected), s.Selected?.Job ?? 0, s.Selected?.Level ?? 1, (object)s.Selected == null ? 0 : CharStore.GetGrowType(s.Selected), CharStore.GetEquipSlotStat(s.Selected),CharStore.GetCraftState(s.Selected),CharStore.GetDurability(s.Selected),CharStore.GetChangeAbility(s.Selected),BuffSkillFor(s));
+		byte[] array = Packets.Mode1Dynamic(readOnlyList, list, num, S100LogBytes.TownUserInfo549, ((object)s.Selected == null) ? null : CharStore.GetWornAvatars(s.Selected), CharStore.GetUnsealed(s.Selected), s.Selected?.Job ?? 0, s.Selected?.Level ?? 1, (object)s.Selected == null ? 0 : CharStore.GetGrowType(s.Selected), CharStore.GetEquipSlotStat(s.Selected),CharStore.GetCraftState(s.Selected),CharStore.GetDurability(s.Selected),CharStore.GetChangeAbility(s.Selected),BuffSkillFor(s),(object)s.Selected == null ? null : CharStore.GetWornAvatarSockets(s.Selected));
         FillUserChannel(array, s);
 		if(s.Selected!=null){array=PetInventory.Actor(array,s.Selected);array=InjectTalismansAndRunesIntoMode1(array,s.Selected);}
         ushort num2 = (ushort)(s.Selected?.Id ?? 0);
@@ -1353,7 +1353,8 @@ public sealed partial class GameServer
 			foreach (int slot in outcome.AvatarBagSlotsChanged)
 			{
 				(int, long, int, long, long, int) tuple = av.FirstOrDefault(((int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability) a) => a.Slot == slot);
-				byte[] body3 = ((tuple.Item2 > 0) ? Packets.AvatarRow168(slot, tuple.Item2, tuple.Item3, tuple.Item4, tuple.Item6, now) : Packets.AvatarRow168(slot, 0L, 3, 0L, 0, now));
+				byte[]? avatarSock = tuple.Item2 > 0 ? CharStore.GetAvatarBagSocket(s.Selected,slot) : null;
+				byte[] body3 = ((tuple.Item2 > 0) ? Packets.AvatarRow168(slot, tuple.Item2, tuple.Item3, tuple.Item4, tuple.Item6, now, avatarSock) : Packets.AvatarRow168(slot, 0L, 3, 0L, 0, now));
 				await SendAsync(stream, s, 0, 14, body3, "op19-avatar14-delta");
 			}
 		}
@@ -1932,7 +1933,7 @@ public sealed partial class GameServer
 
     private async Task TownBurstAsync(Stream stream, GameSession s)
 	{
-        if(s.Selected!=null){ApplyTicketRow(s,_store.NormalizeDenseOre(s.Selected));ApplyTicketRow(s,_store.MigrateMedals(s.Selected));ApplyTicketRow(s,_store.MigrateSaintCoins(_store.SyncWorldTreeAccount(s.Selected)));ApplyTicketRow(s,_store.NormalizeAccountCommonSlots(s.Selected));}
+        if(s.Selected!=null){ApplyTicketRow(s,_store.NormalizeDenseOre(s.Selected));ApplyTicketRow(s,_store.MigrateMedals(s.Selected));ApplyTicketRow(s,_store.MigrateSaintCoins(_store.SyncWorldTreeAccount(s.Selected)));ApplyTicketRow(s,_store.NormalizeAccountCommonSlots(s.Selected));ApplyTicketRow(s,_store.NormalizeEmblemSlots(s.Selected));}
 		byte[] array = Packets.UserArea((uint)(s.Selected?.Id ?? 0), s.Town, s.Area, s.X, s.Y, s.Dir);
 		_log.Write($"DIAG op23-layout id={s.Selected?.Id} town={s.Town} area={s.Area} x={s.X} y={s.Y} bytes={BitConverter.ToString(array)}");
 		await SendTownInventoryBeforeAreaAsync(stream, s, "town-before-area");
@@ -2120,7 +2121,14 @@ public sealed partial class GameServer
         case 1786: await HandleBeastAsync(stream,s,body);break;
         case 1782: case 1783: case 1784: case 1822: case 1823: case 1891: await HandleMiangPacketAsync(stream,s,remote,op,body);break;
         case 817: case 826: await HandleMedalGemAsync(stream,s,op,body);break;
-        case 908: case 880: case 881: case 889: case 890: await HandleEquipmentEmblemAsync(stream,s,op,body);break;
+        case 201: await HandleAvatarEmblemAsync(stream,s,body);break;
+        case 202: await HandleAvatarDisassemblyAsync(stream,s,body);break;
+        case 206: await HandleAvatarDrillAsync(stream,s,body);break;
+        case 256: await HandleEmblemCompoundAsync(stream,s,body);break;
+        case 1788: await HandleEmblemUpgradeAsync(stream,s,body);break;
+        case 907: await HandleEquipmentEmblemEmbedAsync(stream,s,body);break;
+        case 908: await HandleEquipmentSocketOpenAsync(stream,s,body);break;
+        case 880: case 881: case 889: case 890: await HandleEquipmentEmblemAsync(stream,s,op,body);break;
         case 81: case 1538: case 1733: case 1826: await HandleAdjustmentAsync(stream,s,op,body);break;
         case 680:await HandleBladeSongRewardAsync(stream,s,body);break; // 刃影之歌领奖
         case 681:await HandleBladeSongRequestAsync(stream,s,body);break; // 刃影之歌指定角色/偏好/查询

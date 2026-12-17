@@ -11238,7 +11238,7 @@ public static partial class Packets
 	// DIAG fix4-sealed: 115B rows carry unseal. S100 NativeEquipmentFields.CreateRow:
 	// count at [38] (raw[71]), then per attr 3B (id/w1/w2), then raw[81], 255 (raw[82]).
 	// Row length = 115 + 3N + 2; tail after [39] shifts right. unsealed keyed by EquipSlot.
-	public static byte[] Mode1WithEquipment(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars, System.Collections.Generic.Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed,Dictionary<int,CharStore.CraftState>? craft=null,Dictionary<int,int>? durability=null,Dictionary<int,CharStore.ChangeAbilityState>? abilities=null)
+	public static byte[] Mode1WithEquipment(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars, System.Collections.Generic.Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed,Dictionary<int,CharStore.CraftState>? craft=null,Dictionary<int,int>? durability=null,Dictionary<int,CharStore.ChangeAbilityState>? abilities=null,IReadOnlyDictionary<int, byte[]>? avatarSockets=null)
 	{
 		byte[] array = template.AsSpan(134, 115).ToArray();
 		byte[] array2 = template.AsSpan(249, 115).ToArray();
@@ -11292,7 +11292,9 @@ public static partial class Packets
 				long purchasedAt = tuple?.Item2 ?? 0;
 				int ability = tuple?.Item3 ?? 0;
 				var (avatarValue, expiresAt) = AvatarExpiry(period, purchasedAt, nowUnix);
-				list.AddRange(AvatarRow123(num, item2, avatarValue, ability, expiresAt));
+				byte[]? socketBytes = null;
+				if (avatarSockets != null) avatarSockets.TryGetValue(item, out socketBytes);
+				list.AddRange(AvatarRow123(num, item2, avatarValue, ability, expiresAt, socketBytes));
 			}
 			else
 			{
@@ -11379,23 +11381,40 @@ public static partial class Packets
 		return 123;
 	}
 
-	public static byte[] AvatarRow123(int actorSlot, uint itemId, uint avatarValue, int ability, uint expiresAt)
+	// 时装 actor 行（旧 123B 布局）在 offset 30 处为 U32 插槽块长度；带孔时行尾向后扩展 sockLen 字节。
+	public static int ActorAvatarRowLength(byte[] packet, int offset)
 	{
-		byte[] array = new byte[123];
-		array[0] = (byte)actorSlot;
-		BitConverter.GetBytes(itemId).CopyTo(array, 1);
-		BitConverter.GetBytes(avatarValue).CopyTo(array, 5);
-		BitConverter.GetBytes((ushort)Math.Clamp(ability, 0, 65535)).CopyTo(array, 10);
-		BitConverter.GetBytes(expiresAt).CopyTo(array, 39);
-		BitConverter.GetBytes(4u).CopyTo(array, 57);
-		BitConverter.GetBytes(8u).CopyTo(array, 65);
-		BitConverter.GetBytes(5u).CopyTo(array, 78);
-		BitConverter.GetBytes(1u).CopyTo(array, 87);
-		BitConverter.GetBytes(1u).CopyTo(array, 92);
-		BitConverter.GetBytes(1u).CopyTo(array, 97);
-		BitConverter.GetBytes(4u).CopyTo(array, 106);
-		BitConverter.GetBytes(5u).CopyTo(array, 114);
-		return array;
+		if (offset + 34 > packet.Length) return 123;
+		uint sockLen = BitConverter.ToUInt32(packet, offset + 30);
+		return sockLen <= 30 ? 123 + (int)sockLen : 123;
+	}
+
+	public static byte[] AvatarRow123(int actorSlot, uint itemId, uint avatarValue, int ability, uint expiresAt, byte[]? sockets = null)
+	{
+		// 先按 S100 CreateRow 的旧 123B 布局填充（空 sockets 时输出必须与旧版逐字节一致），
+		// 再把 offset 30 起的 8 个零字节（Block(sockets)+Block(colors) 空块）替换为实际内容。
+		byte[] legacy = new byte[123];
+		legacy[0] = (byte)actorSlot;
+		BitConverter.GetBytes(itemId).CopyTo(legacy, 1);
+		BitConverter.GetBytes(avatarValue).CopyTo(legacy, 5);
+		BitConverter.GetBytes((ushort)Math.Clamp(ability, 0, 65535)).CopyTo(legacy, 10);
+		BitConverter.GetBytes(expiresAt).CopyTo(legacy, 39);
+		BitConverter.GetBytes(4u).CopyTo(legacy, 57);
+		BitConverter.GetBytes(8u).CopyTo(legacy, 65);
+		BitConverter.GetBytes(5u).CopyTo(legacy, 78);
+		BitConverter.GetBytes(1u).CopyTo(legacy, 87);
+		BitConverter.GetBytes(1u).CopyTo(legacy, 92);
+		BitConverter.GetBytes(1u).CopyTo(legacy, 97);
+		BitConverter.GetBytes(4u).CopyTo(legacy, 106);
+		BitConverter.GetBytes(5u).CopyTo(legacy, 114);
+		byte[] sock = sockets ?? Array.Empty<byte>();
+		if (sock.Length == 0) return legacy;
+		var list = new List<byte>(legacy.AsSpan(0, 30).ToArray());
+		Wire.PutU32(list, (uint)sock.Length);
+		list.AddRange(sock);
+		Wire.PutU32(list, 0); // colors 空块
+		list.AddRange(legacy.AsSpan(38).ToArray());
+		return list.ToArray();
 	}
 
 	public static byte[] Mode1Dynamic(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, IReadOnlyList<(int Skill, int Level)> skills, ulong totalExp, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars)
@@ -11414,10 +11433,11 @@ public static partial class Packets
 	// at offset 132, the byte right after the stats block — S100
 	// CharacterPackets.Mode1: U32(statsLen).Raw(stats).U8(slotState).
 	// The client reads it to unlock the aux/magic-stone/earring UI.
-	public static byte[] Mode1Dynamic(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, IReadOnlyList<(int Skill, int Level)> skills, ulong totalExp, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars, System.Collections.Generic.Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed, int job, int level, int growType, int equipSlotStat = 0,Dictionary<int,CharStore.CraftState>? craft=null,Dictionary<int,int>? durability=null,Dictionary<int,CharStore.ChangeAbilityState>? abilities=null,int buffSkill=0)
+	public static byte[] Mode1Dynamic(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, IReadOnlyList<(int Skill, int Level)> skills, ulong totalExp, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars, System.Collections.Generic.Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed, int job, int level, int growType, int equipSlotStat = 0,Dictionary<int,CharStore.CraftState>? craft=null,Dictionary<int,int>? durability=null,Dictionary<int,CharStore.ChangeAbilityState>? abilities=null,int buffSkill=0,IReadOnlyDictionary<int,byte[]>? avatarSockets=null)
 	{
-		byte[] array = Mode1WithEquipment(equipment, template, wornAvatars, unsealed,craft,durability,abilities);
-		int num = equipment.Sum(((int EquipSlot, uint ItemId) e) => Mode1RowLength(e.EquipSlot, unsealed)+(craft?.GetValueOrDefault(65536+e.EquipSlot)?.Emblems?.Length??0)*4);
+		byte[] array = Mode1WithEquipment(equipment, template, wornAvatars, unsealed,craft,durability,abilities,avatarSockets);
+		int num = equipment.Sum(((int EquipSlot, uint ItemId) e) => Mode1RowLength(e.EquipSlot, unsealed)+(craft?.GetValueOrDefault(65536+e.EquipSlot)?.Emblems?.Length??0)*4
+			+ (avatarSockets != null && avatarSockets.TryGetValue(e.EquipSlot, out var ws) ? ws.Length : 0));
 		int length = 134 + num + 26;
 		List<byte> list = new List<byte>();
 		list.AddRange(array.AsSpan(0, length).ToArray());
@@ -11689,12 +11709,12 @@ if (buffSkill > 0)
 		return (AvatarValue: (uint)((num3 <= nowUnix) ? uint.MaxValue : Math.Min(num3 - nowUnix, 2147483647L)), ExpiresAt: (uint)num3);
 	}
 
-	public static byte[] AvatarRow168(int slot, long itemId, int period, long purchasedAt, int ability, long nowUnix)
+	public static byte[] AvatarRow168(int slot, long itemId, int period, long purchasedAt, int ability, long nowUnix, byte[]? sockets = null)
 	{
 		(uint AvatarValue, uint ExpiresAt) tuple = AvatarExpiry(period, purchasedAt, nowUnix);
 		uint item = tuple.AvatarValue;
 		uint item2 = tuple.ExpiresAt;
-		byte[] array = new byte[168];
+		byte[] array = new byte[156];
 		array[0] = 1;
 		array[1] = 1;
 		BitConverter.GetBytes((ushort)Math.Clamp(slot, 0, 65535)).CopyTo(array, 3);
@@ -11702,17 +11722,24 @@ if (buffSkill > 0)
 		BitConverter.GetBytes(item).CopyTo(array, 9);
 		BitConverter.GetBytes((ushort)Math.Clamp(ability, 0, 65535)).CopyTo(array, 14);
 		BitConverter.GetBytes(item2).CopyTo(array, 59);
-		return array;
+		// 时装后缀：Block(sockets) + Block(colors 空) + U32 option。空 sockets 时仍为原 168 字节。
+		var list = new List<byte>(array);
+		byte[] sock = sockets ?? Array.Empty<byte>();
+		Wire.PutU32(list, (uint)sock.Length);
+		list.AddRange(sock);
+		Wire.PutU32(list, 0);
+		Wire.PutU32(list, 0);
+		return list.ToArray();
 	}
 
-	public static byte[] NewAvatar916(int slot, long itemId, int period, long purchasedAt, int ability, long nowUnix)
+	public static byte[] NewAvatar916(int slot, long itemId, int period, long purchasedAt, int ability, long nowUnix, byte[]? sockets = null)
 	{
-		return AvatarRow168(slot, itemId, period, purchasedAt, ability, nowUnix);
+		return AvatarRow168(slot, itemId, period, purchasedAt, ability, nowUnix, sockets);
 	}
 
-	public static byte[] UpdateAvatar14(int slot, long itemId, int period, long purchasedAt, int ability, long nowUnix)
+	public static byte[] UpdateAvatar14(int slot, long itemId, int period, long purchasedAt, int ability, long nowUnix, byte[]? sockets = null)
 	{
-		return AvatarRow168(slot, itemId, period, purchasedAt, ability, nowUnix);
+		return AvatarRow168(slot, itemId, period, purchasedAt, ability, nowUnix, sockets);
 	}
 
 	public static byte[] CeraPackageOpened510(ushort slot)

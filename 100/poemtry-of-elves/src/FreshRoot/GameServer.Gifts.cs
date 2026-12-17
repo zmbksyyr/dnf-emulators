@@ -46,7 +46,7 @@ public sealed partial class GameServer
         foreach(int slot in plan.NewAvatarSlots)
         {
             var row=plan.Avatars.Single(a=>a.Slot==slot);
-            await SendAsync(stream,s,0,916,Packets.NewAvatar916(row.Slot,row.ItemId,row.Period,row.PurchasedAt,row.Ability,DateTimeOffset.UtcNow.ToUnixTimeSeconds()),"gift-open-new-avatar");
+            await SendAsync(stream,s,0,916,Packets.NewAvatar916(row.Slot,row.ItemId,row.Period,row.PurchasedAt,row.Ability,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),CharStore.GetAvatarBagSocket(updated,row.Slot)),"gift-open-new-avatar");
         }
         if(plan.Rewards.Any(r=>r.Kind=="premium"))await SendPremiumContractsAsync(stream,s);
         if(plan.Rewards.Any(r=>r.Kind is "creature" or "creature_food" or "creature_artifact"))await SendPetsAsync(stream,s);
@@ -59,11 +59,12 @@ public sealed partial class GameServer
         // Initial inventory snapshots use NOTI13, with the specialized avatar
         // expansion/count header. NOTI14 can announce an item if absent locally.
         var rows=CharStore.GetAvatarInventory(s.Selected);
+        var socketMap=CharStore.GetAvatarBagSockets(s.Selected);
         using var bytes=new MemoryStream();using var writer=new BinaryWriter(bytes);
         writer.Write((byte)1);writer.Write((ushort)0);writer.Write((ushort)rows.Count);
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         foreach(var row in rows)
-            writer.Write(Packets.AvatarRow168(row.Slot,row.ItemId,row.Period,row.PurchasedAt,row.Ability,now).AsSpan(3));
+            writer.Write(Packets.AvatarRow168(row.Slot,row.ItemId,row.Period,row.PurchasedAt,row.Ability,now,CharStore.GetAvatarBagSocket(s.Selected,row.Slot)).AsSpan(3));
         await SendAsync(stream,s,0,13,bytes.ToArray(),"avatar-bag-snapshot");
     }
 }

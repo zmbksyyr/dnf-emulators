@@ -70,6 +70,8 @@ public sealed class UniqueAvatarPlan
     public required int Gauge { get; init; }
     public required List<(int Slot, long ItemId, long Count)> Inventory { get; init; }
     public required List<(int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability)> Avatars { get; init; }
+    // 升级成功（110 规则）继承目标稀有装扮的插槽 hex；直接合成建立无孔初始 detail。
+    public Dictionary<int, string> InitialSockets { get; init; } = new();
 }
 
 // 神器装扮规则来自 PVF etc/chn_compounduniqueavatar.etc 生成的嵌入资源 unique-avatar.json。
@@ -348,6 +350,7 @@ public static class UniqueAvatarCatalog
 
         var newInventory = new List<(int Slot, long ItemId, long Count)>(inventory);
         var newAvatars = new List<(int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability)>(avatars);
+        var initialSockets = new Dictionary<int, string>();
 
         if (req.Mode != 1)
         {
@@ -395,6 +398,9 @@ public static class UniqueAvatarCatalog
             }
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             newAvatars.Add((freeSlot, req.Product, 3, now, 1, req.Ability));
+            // 110 LocalAvatarConversion/LocalUniqueAvatar：升级保留目标稀有的插槽与徽章，直接合成使用产物初始 detail。
+            if (req.Mode != 2 && CharStore.GetAvatarBagSocket(row, primary.Slot) is { Length: > 0 } inherited)
+                initialSockets[freeSlot] = Convert.ToHexString(inherited);
             upgraded = true;
             resultProduct = req.Product;
             resultValue = (uint)req.Ability;
@@ -452,7 +458,8 @@ public static class UniqueAvatarCatalog
             Value = resultValue,
             Gauge = nextGauge,
             Inventory = newInventory,
-            Avatars = newAvatars
+            Avatars = newAvatars,
+            InitialSockets = initialSockets
         };
         return true;
     }

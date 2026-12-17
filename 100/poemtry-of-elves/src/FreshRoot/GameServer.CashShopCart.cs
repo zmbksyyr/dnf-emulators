@@ -389,9 +389,9 @@ public sealed partial class GameServer
             {
                 long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 if (!notice.IsNew)
-                    await SendAsync(stream, s, 0, 14, Packets.UpdateAvatar14(notice.Slot, notice.ItemId, notice.Period, notice.PurchasedAt, notice.Ability, nowUnix), "buy-cerashop64-noti14-avatar");
+                    await SendAsync(stream, s, 0, 14, Packets.UpdateAvatar14(notice.Slot, notice.ItemId, notice.Period, notice.PurchasedAt, notice.Ability, nowUnix, s.Selected != null ? CharStore.GetAvatarBagSocket(s.Selected,notice.Slot) : null), "buy-cerashop64-noti14-avatar");
                 else
-                    await SendAsync(stream, s, 0, 916, Packets.NewAvatar916(notice.Slot, notice.ItemId, notice.Period, notice.PurchasedAt, notice.Ability, nowUnix), "buy-cerashop64-noti916-avatar");
+                    await SendAsync(stream, s, 0, 916, Packets.NewAvatar916(notice.Slot, notice.ItemId, notice.Period, notice.PurchasedAt, notice.Ability, nowUnix, s.Selected != null ? CharStore.GetAvatarBagSocket(s.Selected,notice.Slot) : null), "buy-cerashop64-noti916-avatar");
                 _log.Write($"DIAG buy-cerashop64-avatar-granted item={notice.ItemId} period={notice.Period} ability={notice.Ability} slot={notice.Slot} slotCount={notice.Count} isNew={notice.IsNew}");
             }
             else
