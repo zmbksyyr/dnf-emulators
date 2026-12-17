@@ -50,7 +50,8 @@ public sealed record LocalValorTraceTrade(uint NotificationNpc,ImmutableHashSet<
         var plan = LocalAssetMutations.PlanChange(account,before,[new(row.InstanceId,count,row)],[],new(Gold:checked((long)count*price)));
         plan = plan with { CashPurchases = plan.CashPurchases.SetItem(LocalNpcPurchaseRules.Counter(GoldQuotaProduct),
             new(window.Start,checked(window.Used+count))) };
-        return new(account.Selected!,plan){QuotaDeadline=expiry is { } exp ? Math.Min(window.Reset,exp) : window.Reset};
+        return new(account.Selected!,plan){QuotaNotBefore=window.CommitStart,
+            QuotaDeadline=expiry is { } exp ? Math.Min(window.Reset,exp) : window.Reset};
     }
 
     public static LocalCashPurchaseWindow Window(LocalAssetsSnapshot assets,uint quotaProduct,DateTimeOffset now)

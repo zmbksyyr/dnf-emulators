@@ -51,8 +51,7 @@ internal sealed class LocalNpcPurchaseExecutor(ILocalAssetsStore store,ILocalCom
                 .Append(LocalGiftBoxRules.Grant(rule.Product,offer.Equipment?1:request.Count,now,quality).Attributes.ExpiresAt)
                 .Append(plan.QuotaDeadline)
                 .Where(t=>t is not null).Min();
-            return new("LocalCommerce",Prepared:new Prepared(write,success,failure,clock,now,
-                LocalNpcPurchaseRules.Limits(rule).Select(l=>(l.Period,l.WeeklyReset)).ToImmutableArray(),expiry,plan.QuotaNotBefore));
+            return new("LocalCommerce",Prepared:new Prepared(write,success,failure,clock,plan.QuotaNotBefore,expiry));
         }
         catch{write.Dispose();throw;}
     }
@@ -82,8 +81,7 @@ internal sealed class LocalNpcPurchaseExecutor(ILocalAssetsStore store,ILocalCom
             var success = new CommandEffect("LocalCommerce",result with {Replay=replay});
             var failure = new CommandEffect("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.PersistenceFailure,account,before,
                 Reason:"Valor trace gold exchange failed before durable commit"));
-            return new("LocalCommerce",Prepared:new Prepared(write,success,failure,clock,now,
-                [(LocalCashPurchasePeriod.Weekly,LocalValorTraceTrade.WeeklyResetDay)],plan.QuotaDeadline));
+            return new("LocalCommerce",Prepared:new Prepared(write,success,failure,clock,plan.QuotaNotBefore,plan.QuotaDeadline));
         }
         catch { write.Dispose(); throw; }
     }
@@ -103,18 +101,15 @@ internal sealed class LocalNpcPurchaseExecutor(ILocalAssetsStore store,ILocalCom
     }
 
     private sealed class Prepared(IPreparedLocalAssetsWrite write,CommandEffect success,CommandEffect failure,
-        Func<DateTimeOffset>? clock,DateTimeOffset plannedAt,
-        ImmutableArray<(LocalCashPurchasePeriod Period,DayOfWeek? WeeklyReset)> periods,long? expiry,long? notBefore=null):IPreparedCommandEffect
+        Func<DateTimeOffset>? clock,long? notBefore,long? expiry):IPreparedCommandEffect
     {
         private int _disposed;
         public CommandEffect Success=>success;
         public CommandEffect? Commit()
         {
-            var now=clock?.Invoke()??DateTimeOffset.UtcNow;
-            if(periods.Any(p=>LocalCashPurchaseLimits.PeriodStart(p.Period,now,p.WeeklyReset)
-                !=LocalCashPurchaseLimits.PeriodStart(p.Period,plannedAt,p.WeeklyReset))
-                ||notBefore is {} start&&now.ToUnixTimeSeconds()<start
-                ||expiry is {} end&&now.ToUnixTimeSeconds()>=end){Dispose();return failure;}
+            // The plan already intersects all source and product periods, including legacy weeks.
+            long now=(clock?.Invoke()??DateTimeOffset.UtcNow).ToUnixTimeSeconds();
+            if(notBefore is {} start&&now<start||expiry is {} end&&now>=end){Dispose();return failure;}
             try{write.Commit();return null;}catch(LocalEntryPersistenceException){Dispose();return failure;}
         }
         public void Dispose(){if(Interlocked.Exchange(ref _disposed,1)==0)write.Dispose();}

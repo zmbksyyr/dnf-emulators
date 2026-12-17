@@ -46,6 +46,8 @@ internal static partial class NpcPurchaseTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B6 trade legacy Thursday NPC quota keeps its live week over Monday reset",()=>LegacyNpcWeek(true));
+        yield return("110CN B6 trade legacy Thursday NPC quota rejects rollback from the first Monday bucket",()=>LegacyNpcWeek(false));
         yield return("NPC checkout fills matching bag and empty bag before quick stacks without moving player items",PurchasePlacement);
         yield return("110CN GaeBolg 125 energy core exchanges preserve both super-core box costs quotas and opening rewards",GaeBolgExchangeRules);
         yield return("110CN GaeBolg direct rewards and entry publish the same inventory44 core quantity",GaeBolgInventory44Projection);
@@ -184,6 +186,45 @@ internal static partial class NpcPurchaseTests
         Check.True(f.Assets.Items.Single(row=>row.Template.TemplateId==10).InstanceId!=Guid.Empty);
         Check.True(LocalItemRules.SameAssets(f.Assets,await f.AssetsStore.ReadAssetsAsync(f.Account,default)));
     }
+    private static async Task LegacyNpcWeek(bool crossMonday)
+    {
+        var catalog=Catalog(Quota(true,"weekly"),common:false);
+        await using var f=await QuestCinematicTests.Fixture.Create("npc-legacy-clock");
+        var transition=new DateTimeOffset(2026,10,22,6,0,0,TimeSpan.FromHours(8));
+        var monday=transition.AddDays(-3);
+        var now=crossMonday?monday.AddSeconds(-1):transition;
+        await Seed(f,catalog,now);
+        uint key=LocalNpcPurchaseRules.Counter(10);
+        long legacy=transition.AddDays(-7).ToUnixTimeSeconds();
+        f.Sql($"INSERT INTO local_cash_purchases(account,restriction_id,period_start,count) VALUES('local',{key},{legacy},2)");
+        await f.Reconnect(Guid.NewGuid());
+        var executor=Executor(f,catalog,()=>now);
+        var request=new LocalNpcBuyCommand(71,10,1,1,2);
+        CommandEffect? failure;
+        using(var prepared=(await executor.ExecuteAsync(request,f.Context(),default)).Prepared)
+        {
+            Check.True(prepared is not null);
+            now=crossMonday?monday:transition.AddSeconds(-1);
+            failure=prepared!.Commit();
+        }
+        await f.Reconnect(Guid.NewGuid());
+        if(crossMonday)
+        {
+            Check.True(failure is null);
+            Check.Equal(new LocalCashPurchaseCount(legacy,3),f.Assets.CashPurchases[key]);
+        }
+        else
+        {
+            Check.Equal(new LocalCashPurchaseCount(legacy,2),f.Assets.CashPurchases[key]);
+            Check.True(failure?.Outcome is LocalCommerceOutcome {Result:LocalCommerceStatus.PersistenceFailure});
+            now=transition;
+            await Buy(f,executor,request);
+            await f.Reconnect(Guid.NewGuid());
+            Check.Equal(new LocalCashPurchaseCount(monday.ToUnixTimeSeconds(),1),f.Assets.CashPurchases[key]);
+        }
+        Check.Equal(1u,f.Assets.Items.Single(item=>item.Template.TemplateId==10).Count);
+    }
+
     private static async Task Quotas()
     {
         foreach(bool accountLimit in new[]{false,true})foreach(var (name,period) in new[]{("daily",LocalCashPurchasePeriod.Daily),("weekly",LocalCashPurchasePeriod.Weekly),("monthly",LocalCashPurchasePeriod.Monthly),("accumulate",LocalCashPurchasePeriod.Lifetime)})

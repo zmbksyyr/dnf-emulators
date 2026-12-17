@@ -147,7 +147,7 @@ public static class LocalNpcPurchaseRules
         void IncludeWindow(LocalNpcPurchaseLimit limit,LocalCashPurchaseWindow window)
         {
             if(limit.Period==LocalCashPurchasePeriod.Lifetime)return;
-            notBefore=Math.Max(notBefore??long.MinValue,window.Start);
+            notBefore=Math.Max(notBefore??long.MinValue,window.CommitStart);
             deadline=Math.Min(deadline??long.MaxValue,window.Reset);
         }
     }
