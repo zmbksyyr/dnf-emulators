@@ -111,6 +111,10 @@ public sealed class GameSession
     public long DollExpires;
     public DateTimeOffset DungeonEnteredAt;
     public DateTimeOffset? LastCombatWearRun;
+    public Dictionary<byte,long>? PremiumDeadlines;
+    public DateTimeOffset? HpMpRecoveryUsedRun;
+    public string? CrystalCycleScene;
+    public DateTimeOffset CrystalCycleStartedAt;
 
 	// DIAG fix-exit-avatar2: op2 sent on op42 exit is discarded by the client
 	// mid-transition (fashion stays missing in town). Re-send it on the

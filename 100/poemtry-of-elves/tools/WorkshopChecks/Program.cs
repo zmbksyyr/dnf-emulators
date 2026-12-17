@@ -1,4 +1,5 @@
 using FreshRoot;
+using Npgsql;
 using System.Text.Json;
 using System.Reflection;
 
@@ -737,4 +738,199 @@ using (var uaDb=new TestDatabase("unique_upgrade_sockets"))
     var upSock=uhandled==null?null:CharStore.GetAvatarBagSocket(uhandled,upgraded.Slot);
     Check(uhandled!=null&&upgraded.ItemId==412560117&&upSock!=null&&Convert.ToHexString(upSock)==rareSockHex,
         "unique avatar upgrade inherits rare socket hex: "+(upSock==null?"null":Convert.ToHexString(upSock)));
+}
+
+// 魔王契约角色服务：自动修理（副本内触发/6次限额/897已用次数）、7种Buff次数、HP/MP自动恢复标记。
+using (var pcDb=new TestDatabase("premium_contracts"))
+{
+    var pcNow=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    int coatMax=RepairCatalog.MaxDurability(100060745);
+    Check(coatMax>0,"auto repair coat max durability known");
+    var pcHero=new CharRow(101,"local101",0,"contract101",100,0,JsonSerializer.Serialize(new{
+        level=100,job=0,gold=500000,inventory=Array.Empty<object>(),
+        equipment=new object[]{new object[]{13,100060745}},
+        durability=new Dictionary<string,int>{["65549"]=0}}));
+    pcDb.Seed(pcHero);
+    void SetSettings(string account,Dictionary<byte,long> deadlines){
+        using var c=new NpgsqlConnection(pcDb.Cfg.ConnectionString);c.Open();
+        using var cmd=new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,10003,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body",c);
+        cmd.Parameters.AddWithValue("a",account);cmd.Parameters.AddWithValue("b",JsonSerializer.SerializeToUtf8Bytes(deadlines));cmd.ExecuteNonQuery();
+    }
+    SetSettings(pcHero.AccountId,new Dictionary<byte,long>{
+        {PremiumContracts.ServiceKey(PremiumContracts.AutoRepairSlot),pcNow+604800},
+        {PremiumContracts.ServiceKey(PremiumContracts.SevenBuffSlot),pcNow+604800},
+        {PremiumContracts.GrowthType,pcNow+604800}});
+    var pcStore=pcDb.Open();
+    var pcGame=new GameServer(pcDb.Cfg,pcStore,pcDb.Log);
+    const BindingFlags pcFlags=BindingFlags.Instance|BindingFlags.NonPublic;
+    var pcOnline=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",pcFlags)!.GetValue(pcGame)!;
+    var ps=new GameSession{Authed=true,Selected=pcHero,Account=pcHero.AccountId,Phase="Dungeon",Town=8,Area=2,DungeonId=1001,
+        DungeonEnteredAt=DateTimeOffset.UtcNow,Stream=new MemoryStream()};
+    pcOnline[pcHero.Id]=ps;
+    async Task SendPc(ushort op,byte[] body)=>await (Task)typeof(GameServer).GetMethod("DispatchAsync",pcFlags)!.Invoke(pcGame,[ps.Stream,ps,"local",op,body])!;
+    List<(byte Cls,ushort Op,byte[] Body)> PcFrames(){
+        var raw=((MemoryStream)ps.Stream).ToArray();var list=new List<(byte Cls,ushort Op,byte[] Body)>();
+        for(int at=0;at+16<=raw.Length;){ushort op=BitConverter.ToUInt16(raw,at+1);int total=BitConverter.ToInt32(raw,at+3);int len=total-16;
+            if(len<0||at+total>raw.Length)break;list.Add((raw[at],op,raw.AsSpan(at+16,len).ToArray()));at+=total;}
+        ps.Stream.SetLength(0);ps.Stream.Position=0;return list;
+    }
+    // 副本内自动修理（C23 7B）应被接受：ACK23 + 背包/穿戴 N13 + 带已用次数的 897。
+    await SendPc(23,new byte[]{0,255,255,255,255,1,0});
+    var autoFrames=PcFrames();
+    var autoAck=autoFrames.FirstOrDefault(f=>f.Cls==1&&f.Op==23);
+    Check(autoAck.Op==23&&autoAck.Body.Length==10&&autoAck.Body[0]==1
+        &&BitConverter.ToUInt16(autoAck.Body,6)==65535
+        &&autoFrames.Any(f=>f.Cls==0&&f.Op==13&&f.Body[0]==0)
+        &&autoFrames.Any(f=>f.Cls==0&&f.Op==13&&f.Body[0]==3)
+        &&autoFrames.Any(f=>f.Cls==1&&f.Op==897&&f.Body.Length==77&&f.Body[5+6*9+8]==1)
+        &&CharStore.GetDurabilityFor(pcStore.FindCharacter(101),100060745,65549)==coatMax
+        &&CharStore.GetServiceUsage(pcStore.FindCharacter(101),DateTimeOffset.UtcNow)[6]==1,
+        "auto repair works inside dungeon and reports used count: "+string.Join(",",autoFrames.Select(f=>$"{f.Cls}:{f.Op}:{f.Body.Length}")));
+    // 已满耐久再次上报：Unchanged 接受，不扣次数。
+    await SendPc(23,new byte[]{0,255,255,255,255,1,0});
+    var unchangedFrames=PcFrames();
+    Check(unchangedFrames.Any(f=>f.Cls==1&&f.Op==23&&f.Body.Length==10&&f.Body[0]==1)
+        &&CharStore.GetServiceUsage(pcStore.FindCharacter(101),DateTimeOffset.UtcNow)[6]==1,"auto repair unchanged consumes no use");
+    // 每日 6 次上限：第 7 次拒绝并保持 0 耐久。
+    for(int i=2;i<=6;i++){
+        pcStore.SetDurability(pcHero.AccountId,101,65549,0);
+        await SendPc(23,new byte[]{0,255,255,255,255,1,0});
+        var loopFrames=PcFrames();
+        Check(loopFrames.Any(f=>f.Cls==1&&f.Op==23&&f.Body.Length==10&&f.Body[0]==1)
+            &&CharStore.GetServiceUsage(pcStore.FindCharacter(101),DateTimeOffset.UtcNow)[6]==i,"auto repair use "+i+"/6");
+    }
+    pcStore.SetDurability(pcHero.AccountId,101,65549,0);
+    await SendPc(23,new byte[]{0,255,255,255,255,1,0});
+    var quotaFrames=PcFrames();
+    Check(quotaFrames.Count==1&&quotaFrames[0].Op==23&&quotaFrames[0].Body.SequenceEqual(new byte[]{0,0,0})
+        &&CharStore.GetServiceUsage(pcStore.FindCharacter(101),DateTimeOffset.UtcNow)[6]==6
+        &&CharStore.GetDurabilityFor(pcStore.FindCharacter(101),100060745,65549)==0,"auto repair beyond 6 uses rejected");
+    // C897：7种Buff上报扣每日次数并回传快照已用字节。
+    ps.Selected=pcStore.FindCharacter(101);
+    var seven=new byte[76];seven[0]=1;seven[2]=3;
+    await SendPc(897,seven);
+    var sevenFrames=PcFrames();
+    Check(sevenFrames.Any(f=>f.Cls==1&&f.Op==897&&f.Body.Length==77&&f.Body[5+3*9+8]==1)
+        &&CharStore.GetServiceUsage(pcStore.FindCharacter(101),DateTimeOffset.UtcNow)[3]==1,"seven-buff report consumes daily use and returns snapshot");
+    await SendPc(897,seven);
+    var sevenFrames2=PcFrames();
+    Check(sevenFrames2.Any(f=>f.Cls==1&&f.Op==897&&f.Body.Length==77&&f.Body[5+3*9+8]==2)
+        &&CharStore.GetServiceUsage(pcStore.FindCharacter(101),DateTimeOffset.UtcNow)[3]==2,"seven-buff second report increments use");
+    // C897：HP/MP自动恢复上报回传本局 slot4 used=1。
+    var hpmp=new byte[76];hpmp[0]=1;hpmp[2]=4;
+    await SendPc(897,hpmp);
+    var hpmpFrames=PcFrames();
+    Check(hpmpFrames.Any(f=>f.Cls==1&&f.Op==897&&f.Body.Length==77&&f.Body[5+4*9+8]==1),"hp/mp recovery report marks slot4 used in dungeon");
+}
+
+// 三大契约缺口：达人过期回收并退 SP、霸王契约穿戴等级 +10 放宽、晶之契约 C527 选择/N889/30s 消耗。
+using (var ctDb=new TestDatabase("premium_gaps"))
+{
+    long ctNow=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    const BindingFlags ctFlags=BindingFlags.Instance|BindingFlags.NonPublic;
+    void SetCtSettings(string account,Dictionary<byte,long> deadlines){
+        using var c=new NpgsqlConnection(ctDb.Cfg.ConnectionString);c.Open();
+        using var cmd=new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,10003,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body",c);
+        cmd.Parameters.AddWithValue("a",account);cmd.Parameters.AddWithValue("b",JsonSerializer.SerializeToUtf8Bytes(deadlines));cmd.ExecuteNonQuery();
+    }
+    // --- 达人契约过期回收 ---
+    int tSkill=-1,capBase=0,capPlus=0;SkillCatalog.Def? tDef=null;
+    for(int id=1;id<=350&&tSkill<0;id++){
+        var smDef=SkillBranches.Get(0,id,0);if(smDef==null||smDef.UsesTp)continue;
+        int smCa=SkillCatalog.Cap(smDef,100),smCb=SkillCatalog.Cap(smDef,105);
+        if(smCa>=1&&smCb>smCa){tSkill=id;capBase=smCa;capPlus=smCb;tDef=smDef;}
+    }
+    Check(tSkill>0&&capPlus>capBase,$"skill master test skill found id={tSkill} cap={capBase}->{capPlus}");
+    long refundExpected=0;for(int rank=capBase+1;rank<=capPlus;rank++)refundExpected+=SkillQuestDiscounts.Cost(0,tSkill,tDef!,rank,false);
+    var smRow=new CharRow(201,"local201",0,"cmskill",100,0,JsonSerializer.Serialize(new{
+        level=100,job=0,grow_type=0,gold=0,sp_spent=9000,inventory=Array.Empty<object>(),equipment=Array.Empty<object>(),
+        skills=new object[]{new object[]{tSkill,capPlus,0}}}));
+    ctDb.Seed(smRow);
+    SetCtSettings(smRow.AccountId,new Dictionary<byte,long>{{PremiumContracts.SkillMasterType,ctNow+3600}});
+    var ctStore=ctDb.Open();
+    var smActive=ctStore.ExpireSkillMaster(smRow,ctNow);
+    Check(smActive!=null&&ReferenceEquals(smActive,smRow)&&CharStore.GetSpSpent(smRow)==9000,"skill master active keeps skills");
+    SetCtSettings(smRow.AccountId,new Dictionary<byte,long>{{PremiumContracts.SkillMasterType,ctNow-10}});
+    var smExpired=ctStore.ExpireSkillMaster(smRow,ctNow);
+    Check(smExpired!=null&&!ReferenceEquals(smExpired,smRow)
+        &&CharStore.GetSkills(smExpired).TryGetValue(tSkill,out var smSk)&&smSk.Level==capBase
+        &&CharStore.GetSpSpent(smExpired)==9000-refundExpected
+        &&CharStore.AvailableSp(smExpired)==CharStore.TotalSpForLevel(100)-(9000-refundExpected),
+        $"skill master expiry clamps skill {tSkill} to {capBase} refund={refundExpected} sp={CharStore.GetSpSpent(smExpired)} skills={string.Join(",",CharStore.GetSkills(smExpired).Select(kv=>kv.Key+":"+kv.Value.Level))}");
+    // --- 霸王契约穿戴等级 +10 ---
+    var eqRow=new CharRow(203,"local203",0,"cmequip",50,0,JsonSerializer.Serialize(new{
+        level=50,job=0,gold=0,inventory=new object[]{new object[]{9,26339,1}},equipment=Array.Empty<object>()}));
+    ctDb.Seed(eqRow);
+    SetCtSettings(eqRow.AccountId,new Dictionary<byte,long>());
+    var eqStore=ctDb.Open();
+    var eqGame=new GameServer(ctDb.Cfg,eqStore,ctDb.Log);
+    var moveEquip=typeof(GameServer).GetMethod("MoveEquipmentItemspace",ctFlags)!;
+    (bool Ok,string Error) TryEquip(CharRow row){
+        var ses=new GameSession{Authed=true,Selected=row,Account=row.AccountId,Phase="Town",Stream=new MemoryStream()};
+        var r=moveEquip.Invoke(eqGame,[ses,(byte)0,(ushort)9,(byte)3,(ushort)0xFFFF,(uint)0])!;
+        return ((bool)r.GetType().GetProperty("Ok")!.GetValue(r)!,(string)(r.GetType().GetProperty("Error")!.GetValue(r)??""));
+    }
+    var eqNo=TryEquip(eqRow);
+    Check(!eqNo.Ok, $"equip level 60 at level 50 without conqueror rejected: {eqNo.Error}");
+    SetCtSettings(eqRow.AccountId,new Dictionary<byte,long>{{PremiumContracts.ConquerorType,ctNow+3600}});
+    var eqYes=TryEquip(eqRow);
+    var eqSaved=eqStore.FindCharacter(203)!;
+    Check(eqYes.Ok&&CharStore.GetEquipment(eqSaved).Any(e=>e.EquipSlot==17&&e.ItemId==26339),
+        $"conqueror allows level 50 wear level 60 (+10): ok={eqYes.Ok} err={eqYes.Error}");
+    // --- 晶之契约 ---
+    var crRow=new CharRow(204,"local204",0,"cmcrystal",100,0,JsonSerializer.Serialize(new{
+        level=100,job=0,gold=0,inventory=new object[]{new object[]{367,3037,2}},equipment=Array.Empty<object>()}));
+    ctDb.Seed(crRow);
+    SetCtSettings(crRow.AccountId,new Dictionary<byte,long>{{PremiumContracts.CrystalType,ctNow+3600}});
+    var crStore=ctDb.Open();
+    var crGame=new GameServer(ctDb.Cfg,crStore,ctDb.Log);
+    var crOnline=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",ctFlags)!.GetValue(crGame)!;
+    var crs=new GameSession{Authed=true,Selected=crRow,Account=crRow.AccountId,Phase="Town",Stream=new MemoryStream()};
+    crOnline[crRow.Id]=crs;
+    async Task SendCr(ushort op,byte[] body)=>await (Task)typeof(GameServer).GetMethod("DispatchAsync",ctFlags)!.Invoke(crGame,[crs.Stream,crs,"local",op,body])!;
+    List<(byte Cls,ushort Op,byte[] Body)> CrFrames(){
+        var raw=((MemoryStream)crs.Stream).ToArray();var list=new List<(byte Cls,ushort Op,byte[] Body)>();
+        for(int at=0;at+16<=raw.Length;){ushort op=BitConverter.ToUInt16(raw,at+1);int total=BitConverter.ToInt32(raw,at+3);int len=total-16;
+            if(len<0||at+total>raw.Length)break;list.Add((raw[at],op,raw.AsSpan(at+16,len).ToArray()));at+=total;}
+        crs.Stream.SetLength(0);crs.Stream.Position=0;return list;
+    }
+    // 未持有黑色小晶块(3033) 选 0 被拒绝：ACK527 [0,0,0] + N488 公告
+    await SendCr(527,new byte[]{0,0});
+    var crReject=CrFrames();
+    Check(crReject.Any(f=>f.Cls==1&&f.Op==527&&f.Body.SequenceEqual(new byte[]{0,0,0}))
+        &&crReject.Any(f=>f.Cls==0&&f.Op==488&&f.Body.Length>5&&f.Body[0]==0),"crystal select without crystal rejected with notice488");
+    // 选择 4（无色小晶块 3037，拥有 2）
+    await SendCr(527,new byte[]{0,4});
+    var crAck=CrFrames();
+    Check(crAck.Any(f=>f.Cls==1&&f.Op==527&&f.Body.SequenceEqual(new byte[]{1,0,4}))
+        &&CharStore.GetCrystalSelection(crStore.FindCharacter(204))==4,"crystal select 4 accepted and persisted");
+    // 重复选择 origin1 回放接受
+    await SendCr(527,new byte[]{1,4});
+    var crReplay=CrFrames();
+    Check(crReplay.Any(f=>f.Cls==1&&f.Op==527&&f.Body.SequenceEqual(new byte[]{1,1,4})),"crystal replay accepted with echoed origin");
+    // 进城契约投影下发 N889 当前选择
+    crs.Selected=crStore.FindCharacter(204);
+    await (Task)typeof(GameServer).GetMethod("SendPremiumContractsAsync",ctFlags)!.Invoke(crGame,[crs.Stream,crs])!;
+    var crTot=CrFrames();
+    Check(crTot.Any(f=>f.Cls==0&&f.Op==889&&f.Body.SequenceEqual(new byte[]{0,4})),"premium projection sends N889 selection");
+    // 副本内 30s 周期消耗：首次仅起算，31s 后扣 1 个
+    var cycleMethod=typeof(GameServer).GetMethod("MaybeCrystalCycleAsync",ctFlags)!;
+    async Task CycleAt(DateTimeOffset at)=>await (Task)cycleMethod.Invoke(crGame,[crs.Stream,crs,at])!;
+    crs.Phase="Dungeon";crs.DungeonId=1001;crs.DungeonEnteredAt=DateTimeOffset.UtcNow;
+    crs.PremiumDeadlines=new Dictionary<byte,long>{{PremiumContracts.CrystalType,ctNow+3600}};
+    var t0=DateTimeOffset.UtcNow;
+    await CycleAt(t0);CrFrames();
+    await CycleAt(t0.AddSeconds(29));
+    Check(CharStore.GetInventory(crStore.FindCharacter(204)).Where(i=>i.ItemId==3037).Sum(i=>i.Count)==2,"crystal cycle waits full 30s");
+    await CycleAt(t0.AddSeconds(31));
+    var cycFrames=CrFrames();
+    Check(CharStore.GetInventory(crStore.FindCharacter(204)).Where(i=>i.ItemId==3037).Sum(i=>i.Count)==1
+        &&cycFrames.Any(f=>f.Cls==0&&f.Op==13&&f.Body.Length>3),"crystal cycle consumes 1 at 30s and pushes bag");
+    var t1=DateTimeOffset.UtcNow;
+    await CycleAt(t1);CrFrames();
+    await CycleAt(t1.AddSeconds(31));
+    var cycLast=CrFrames();
+    Check(CharStore.GetInventory(crStore.FindCharacter(204)).All(i=>i.ItemId!=3037)
+        &&cycLast.Any(f=>f.Cls==0&&f.Op==66&&f.Body.Length==11&&f.Body[2]==97&&BitConverter.ToUInt64(f.Body,3)==0)
+        &&cycLast.Any(f=>f.Cls==0&&f.Op==889&&f.Body.SequenceEqual(new byte[]{0,255})),"crystal cycle depletion sends N66 0 and N889 FF");
 }

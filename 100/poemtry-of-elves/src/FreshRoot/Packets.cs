@@ -11059,7 +11059,7 @@ public static partial class Packets
 		foreach (uint num2 in array2)
 		{
 			Wire.PutU16(list, (ushort)num2);
-			Wire.PutU32(list, row != null && CharStore.WisdomReady(row,num2) ? 0u : row != null && AwakeningDialogue.Handles(num2) ? AwakeningDialogue.Remaining(row,num2) : row != null && NpcQuests.Handles(num2) ? NpcQuests.Remaining(row,num2) : row != null && QuestCollectionDrops.Handles(num2) ? QuestCollectionDrops.Remaining(row,num2) : row != null && EpicQuests.IsHunt(num2) ? EpicQuests.HuntProgressBits(row,num2) : row != null && EpicQuests.IsQuestClear(num2) ? (EpicQuests.QuestClearReady(row,num2) ? 0u : 1u) : row != null && ((num2 == 5154 && CharStore.GhostHuntReady(row)) || (num2==SirocoStory.Quest&&CharStore.SirocoStoryReady(row)) || (num2==CharStore.EnlightenmentQuest&&CharStore.EnlightenmentReady(row))) ? 0u : 1u);
+			Wire.PutU32(list, row != null && SeriaDailyQuest.Handles(num2) ? SeriaDailyQuest.Remaining(row, DateTimeOffset.UtcNow) : row != null && CharStore.WisdomReady(row,num2) ? 0u : row != null && AwakeningDialogue.Handles(num2) ? AwakeningDialogue.Remaining(row,num2) : row != null && NpcQuests.Handles(num2) ? NpcQuests.Remaining(row,num2) : row != null && QuestCollectionDrops.Handles(num2) ? QuestCollectionDrops.Remaining(row,num2) : row != null && EpicQuests.IsHunt(num2) ? EpicQuests.HuntProgressBits(row,num2) : row != null && EpicQuests.IsQuestClear(num2) ? (EpicQuests.QuestClearReady(row,num2) ? 0u : 1u) : row != null && ((num2 == 5154 && CharStore.GhostHuntReady(row)) || (num2==SirocoStory.Quest&&CharStore.SirocoStoryReady(row)) || (num2==CharStore.EnlightenmentQuest&&CharStore.EnlightenmentReady(row))) ? 0u : 1u);
 		}
 		return list.ToArray();
 	}
@@ -11207,9 +11207,19 @@ public static partial class Packets
 	private static void ApplyItemEnchant(byte[] row, int baseOffset, int key, long itemId, Dictionary<int,CharStore.CraftState>? enchant)
 	{
 		if (enchant == null || itemId <= 0) return;
-		if (!enchant.TryGetValue(key, out var e) || e.Item!=itemId || e.EnchantCard==0) return;
-		BitConverter.GetBytes(e.EnchantCard).CopyTo(row, baseOffset + 14);
-		row[baseOffset + 18] = 0;
+		if (!enchant.TryGetValue(key, out var e) || e.Item!=itemId) return;
+		if (e.EnchantCard != 0)
+		{
+			BitConverter.GetBytes(e.EnchantCard).CopyTo(row, baseOffset + 14);
+			row[baseOffset + 18] = 0;
+		}
+		// 随机称号附魔（2022耕耘宝珠等）：物品核心 [97:99] 表号、[99:101] 选项号，
+		// 客户端据此在 randomtitleenchant.etc 中解析技能与等级。
+		if (e.TitleTable != 0 && e.TitleOption != 0)
+		{
+			BitConverter.GetBytes(e.TitleTable).CopyTo(row, baseOffset + 97);
+			BitConverter.GetBytes(e.TitleOption).CopyTo(row, baseOffset + 99);
+		}
 	}
 
 	public static byte[] ItemMain13Town(uint gold, List<(int Slot, long ItemId, long Count)> inventory, ushort extraSlots = 0, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null) => ItemMain13(gold,inventory,extraSlots,unsealed,durability,enchant);
@@ -11521,7 +11531,7 @@ if (buffSkill > 0)
 
 	// 角色服务快照 N897 (77B): U8(1)+U16(1)+U16(0) 头 + 8 行 [U32(0), U32(到期unix), U8(已用)]。
 	// 槽位沿用 etc/chn_characpremium.etc / (r)cerashop.etc [selectable character premium] 的 slot 编号。
-	public static byte[] PremiumServicesSnapshot(IReadOnlyDictionary<byte, long> deadlines, long now)
+	public static byte[] PremiumServicesSnapshot(IReadOnlyDictionary<byte, long> deadlines, long now, byte[]? used = null)
 	{
 		byte[] body = new byte[77];
 		body[0] = 1;
@@ -11532,6 +11542,7 @@ if (buffSkill > 0)
 			if (deadlines != null && deadlines.TryGetValue(PremiumContracts.ServiceKey(slot), out long value) && value > now)
 				expiry = Math.Min(value, uint.MaxValue);
 			BitConverter.GetBytes((uint)expiry).CopyTo(body, 5 + slot * 9 + 4);
+			if (used != null && slot < used.Length) body[5 + slot * 9 + 8] = used[slot];
 		}
 		return body;
 	}
@@ -11667,6 +11678,14 @@ if (buffSkill > 0)
 		body.Add(list);
 		Wire.PutU16(body, slot);
 		Wire.PutU16(body, 0);
+		return body.ToArray();
+	}
+
+	// DIAG automatic repair rejected (110 LocalCommercePackets.Rejected(0)): [0][U16 error=0].
+	public static byte[] RepairRejected(ushort error = 0)
+	{
+		List<byte> body = new List<byte> { 0 };
+		Wire.PutU16(body, error);
 		return body.ToArray();
 	}
 
