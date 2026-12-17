@@ -6,7 +6,13 @@ namespace Serve100.Host;
 public static class LocalRandomBoxModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
-    {yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1122),new Handler());}
+    {
+        // Native frames are block-padded with trailing zeros; the U16 count's high
+        // byte (any count < 256) is zero, so without a probe the transport trims the
+        // body to 14 bytes and the parser rejects it, disconnecting the client.
+        BodyProbes.Register(1122,new ParseBodyProbe(body=>LocalRandomBoxPackets.Read(body)));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1122),new Handler());
+    }
 
     private sealed class Handler:IFrameHandler
     {
