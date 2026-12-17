@@ -22,11 +22,16 @@ if($LASTEXITCODE -ne 0 -or !($sdks | Where-Object { $_ -match '^10\.' })){
 }
 Write-Host ('  '+(($sdks | Where-Object { $_ -match '^10\.' }) -join '; '))
 
-# ── 2. 成品正在运行时不能覆盖 ──
-foreach($exe in @((Join-Path $dist 'Server\bin\Serve100.Host.exe'),(Join-Path $dist 'DNF控制台.exe'))){
-    $busy=@(Get-Process -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -and ([IO.Path]::GetFullPath($_.Path) -ieq $exe) } catch { $false } })
-    if($busy.Count -gt 0){ Fail "$exe 正在运行（PID $($busy[0].Id)），先在控制台里停止服务端并关闭控制台。" }
+# ── 2. 成品正在运行也能编译 ──
+# 控制台开着：exe 改名让位，新版下次打开控制台生效（Windows 允许给运行中的 exe 改名）。
+# 服务端开着：编译完、写入 dist 前用 --request-stop 让它正常存盘退出，之后在控制台里点启动即可。
+function Get-Running([string]$exe){
+    @(Get-Process -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -and ([IO.Path]::GetFullPath($_.Path) -ieq $exe) } catch { $false } })
 }
+$serverExe=Join-Path $dist 'Server\bin\Serve100.Host.exe'
+$consoleExe=Join-Path $dist 'DNF控制台.exe'
+# 清理上次让位留下的旧控制台（还在运行就留着）
+Get-ChildItem -LiteralPath $dist -Filter 'DNF控制台.exe.old*' -ErrorAction SilentlyContinue | ForEach-Object { try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop } catch {} }
 
 # ── 3. 版本号：日期_当天第几次编译 ──
 $today=Get-Date -Format 'yyyyMMdd'
@@ -72,6 +77,15 @@ Invoke-Checked '控制台编译失败' { dotnet publish (Join-Path $Root 'Consol
 # ── 6. 装进 dist ──
 Step "写入 $dist"
 New-Item -ItemType Directory -Force -Path $dist,(Join-Path $dist 'Console'),(Join-Path $dist 'Server') | Out-Null
+$serverWasRunning=$false
+$running=Get-Running $serverExe
+if($running.Count -gt 0){
+    $serverWasRunning=$true
+    Write-Host "  服务端正在运行（PID $($running[0].Id)），发送停止请求……" -ForegroundColor Yellow
+    & $serverExe --request-stop --root (Join-Path $dist 'Server') | Out-Null
+    foreach($p in $running){ if(!$p.WaitForExit(90000)){ Fail "服务端 90 秒内没有退出（PID $($p.Id)），请在控制台里停止后重试。" } }
+    Write-Host '  服务端已停止。' -ForegroundColor Green
+}
 # Server：镜像程序和资源，保留 runtime（存档/日志）、config\local.json、Script.pvf。
 & robocopy $serverStage (Join-Path $dist 'Server') /MIR /XD runtime GmWeb /XF local.json Script.pvf /NFL /NDL /NJH /NJS /NP | Out-Null
 if($LASTEXITCODE -ge 8){ Fail "复制服务端到 dist 失败 (robocopy $LASTEXITCODE)" }
@@ -95,8 +109,12 @@ if(Test-Path -LiteralPath $pvfSrc){
 if($LASTEXITCODE -ge 8){ Fail "复制网页 GM 到 dist 失败 (robocopy $LASTEXITCODE)" }
 # 旧版成品里顶层的 GM 目录已不用
 if(Test-Path -LiteralPath (Join-Path $dist 'GM')){ Remove-Item -LiteralPath (Join-Path $dist 'GM') -Recurse -Force }
-# 控制台 exe
-Copy-Item -LiteralPath (Join-Path $consoleStage 'DnfConsole.exe') -Destination (Join-Path $dist 'DNF控制台.exe') -Force
+# 控制台 exe：正在运行就先改名让位
+$consoleWasRunning=(Get-Running $consoleExe).Count -gt 0
+if($consoleWasRunning){
+    Move-Item -LiteralPath $consoleExe -Destination ($consoleExe+'.old'+(Get-Date -Format 'HHmmss')) -Force
+}
+Copy-Item -LiteralPath (Join-Path $consoleStage 'DnfConsole.exe') -Destination $consoleExe -Force
 
 # ── 7. 预热 PVF 缓存：服务端第一次启动要花约 2 分钟把 PVF 解析成缓存，放到编译时做，成品第一次打开就快 ──
 $srvRoot=Join-Path $dist 'Server'
@@ -146,4 +164,6 @@ if($stamp -and (!(Test-Path -LiteralPath $cacheFile) -or $oldStamp -ne $stamp)){
 [IO.File]::WriteAllText($counter,$version)
 Remove-Item -LiteralPath $stage -Recurse -Force
 Step "完成：$dist\DNF控制台.exe  v$version"
+if($serverWasRunning){ Write-Host '  服务端已为更新停止，在控制台里点“启动”即可用新版。' -ForegroundColor Yellow }
+if($consoleWasRunning){ Write-Host '  控制台本身有新版，下次打开控制台时生效（不影响现在使用）。' -ForegroundColor Yellow }
 exit 0
