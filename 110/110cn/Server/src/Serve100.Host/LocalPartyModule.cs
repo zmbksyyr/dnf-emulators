@@ -49,6 +49,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         DateTimeOffset ExpiresAt)
     {
         public RejoinOffer? Offer {get;init;}
+        public bool WaitForEndpoints {get;init;}
     }
     private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Account,ushort CharacterId),DisconnectedPartyTicket> _disconnectedTickets=new();
 
@@ -722,11 +723,17 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             return;
         }
         if(liveParty.Members.Length>=liveParty.Settings.Capacity||ticket.ChannelId!=context.ChannelId)return;
+        if(ticket.WaitForEndpoints&&!ReadyPeers(context,recipient,liveParty.Members[0].Identity))return;
+        if(dungeons is not null&&dungeons.HasActiveCohort(liveParty.Generation))
+        {
+            if(!dungeons.CanOfferRejoin(liveParty,ticket.OriginalRunId))return;
+        }
+        else if(liveParty.Members.Any(member=>!member.Identity.IsCurrent()))return;
         var selection=(context.Session.Id,recipient.Epoch,recipient.SelectionGeneration);
         if(ticket.Offer is {} previous&&previous.Recipient==selection
             &&(previous.Sent||previous.RosterVersion==liveParty.Version))return;
         var offer=new RejoinOffer(selection,liveParty.Version);
-        var queued=ticket with {Offer=offer};
+        var queued=ticket with {Offer=offer,WaitForEndpoints=false};
         byte[] n1662=Frame(Client110PartyPackets.DisconnInfoNoticeOpcode,
             Client110PartyPackets.DisconnInfo110(liveParty.Id,(byte)Client110ChannelDirectoryPackets.DefaultServerGroup,checked((ushort)ticket.ChannelId),modeFlag:1));
         bool Current()=>recipient.IsCurrent()&&DateTimeOffset.UtcNow<=queued.ExpiresAt
@@ -766,6 +773,12 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         }
 
         var key=(identity.Account,identity.Character);
+        void ReleaseOffer(bool waitForEndpoints=false)
+        {
+            // Preserve the original slot and deadline. Never clear a newer request's offer.
+            if(ticket.Offer is not null)_disconnectedTickets.TryUpdate(key,ticket with
+                {Offer=null,WaitForEndpoints=waitForEndpoints},ticket);
+        }
         var liveParty=world.FindById(ticket.PartyId);
         if(DateTimeOffset.UtcNow>ticket.ExpiresAt||liveParty is null||liveParty.Generation!=ticket.PartyGeneration||liveParty.Members.IsEmpty)
         {
@@ -777,7 +790,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         if(liveParty.Members.Length>=liveParty.Settings.Capacity)
         {
             // Keep the original expiry and slot. The next eligible C35 can offer again.
-            if(ticket.Offer is not null)_disconnectedTickets.TryUpdate(key,ticket with {Offer=null},ticket);
+            ReleaseOffer();
             await Reply(context,Client110PartyPackets.RejoinPartyOpcode,packet.Sequence,
                 Client110PartyPackets.RejoinPartyRejected110(7,partyKey),token);
             return new("Client110PartyRejoinRejected","Target party is already full");
@@ -785,6 +798,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         var firstMember=liveParty.Members[0].Identity;
         if(!ReadyPeers(context,identity,firstMember))
         {
+            ReleaseOffer(waitForEndpoints:true);
             await Reply(context,Client110PartyPackets.RejoinPartyOpcode,packet.Sequence,
                 Client110PartyPackets.RejoinPartyRejected110(23,partyKey),token);
             await Notice(context,"组队网络连接尚未准备就绪，请稍后重试。",token);
@@ -796,6 +810,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         {
             if(ticket.OriginalRunId==Guid.Empty)
             {
+                ReleaseOffer();
                 await Reply(context,Client110PartyPackets.RejoinPartyOpcode,packet.Sequence,
                     Client110PartyPackets.RejoinPartyRejected110(21,partyKey),token);
                 await Notice(context,"队伍已开启新一局地下城，请等待队友返回城镇后再加入。",token);
@@ -817,6 +832,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
                 token);
             if(!rejoinedInDungeon)
             {
+                if(!dungeons.CanOfferRejoin(liveParty,ticket.OriginalRunId))ReleaseOffer();
                 await Reply(context,Client110PartyPackets.RejoinPartyOpcode,packet.Sequence,
                     Client110PartyPackets.RejoinPartyRejected110(21,partyKey),token);
                 await Notice(context,"队伍当前正处于过图或结算阶段，请稍后再试。",token);
@@ -826,26 +842,31 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             return new("Client110PartyRejoinedInDungeon");
         }
 
-        if(HasAnyOnlineMemberInActiveDungeon(liveParty,context))
+        if(liveParty.Members.Any(member=>!member.Identity.IsCurrent()))
         {
+            ReleaseOffer();
             await Reply(context,Client110PartyPackets.RejoinPartyOpcode,packet.Sequence,
                 Client110PartyPackets.RejoinPartyRejected110(21,partyKey),token);
-            await Notice(context,"队伍当前正在特殊副本中战斗，请等待队友返回等候区后再试。",token);
-            return new("Client110PartyRejoinRejected","Special dungeon does not allow mid-run join");
+            await Notice(context,"队伍当前无法在城镇归队，请等待队友返回城镇或等候区后再试。",token);
+            return new("Client110PartyRejoinRejected","Party is not ready for town rejoin");
         }
 
         // 分支 B：原队伍在城镇或特殊频道等候区 -> 原子归队并刷新全队 SendRoster
         var change=await world.RejoinAsync(identity,ticket.PartyId,ticket.PartyGeneration,ticket.OriginalSlot,token);
         if(!change.Accepted)
         {
+            ReleaseOffer();
             await Reply(context,Client110PartyPackets.RejoinPartyOpcode,packet.Sequence,
                 Client110PartyPackets.RejoinPartyRejected110(20,partyKey),token);
             return new("Client110PartyRejoinRejected",change.Reason);
         }
         _disconnectedTickets.TryRemove(new(key,ticket));
-        await Reply(context,Client110PartyPackets.RejoinPartyOpcode,packet.Sequence,
-            Client110PartyPackets.RejoinPartyAccepted110(),token);
-        Publish(change,context);
+        try
+        {
+            await Reply(context,Client110PartyPackets.RejoinPartyOpcode,packet.Sequence,
+                Client110PartyPackets.RejoinPartyAccepted110(),token);
+        }
+        finally{Publish(change,context);}
         if(change.Roster is {Settings.Client110UnknownForest:true} forest)
             await EnterUnknownForestWaitingAreaAsync(forest,context,packet.Sequence,CancellationToken.None);
         return new("Client110PartyRejoinedInTown");

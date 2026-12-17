@@ -264,6 +264,12 @@ public sealed partial class LocalPartyDungeonHost(LocalPartyWorld world,LocalPar
 
     internal bool HasActiveCohort(Guid partyGeneration)=>coordinator.HasCohort(partyGeneration);
 
+    internal bool CanOfferRejoin(LocalPartyRoster roster,Guid runId)
+        =>runId!=Guid.Empty&&coordinator.For(roster.Members[0].Identity) is {PendingGuildEvent:null} cohort
+            &&cohort.Roster.Generation==roster.Generation&&cohort.Run.RunId==runId
+            &&cohort.Run.Phase==LocalDungeonPhase.Ready&&!cohort.Run.DungeonCleared
+            &&LocalOperationHopeAdmission.IsOrdinaryPartyRun(cohort.Run);
+
     internal async ValueTask<(bool Accepted,string? Reason)> TryRejoinOrdinaryDungeonAsync(
         LocalPartyIdentity rejoining,
         ushort partyId,
@@ -289,12 +295,18 @@ public sealed partial class LocalPartyDungeonHost(LocalPartyWorld world,LocalPar
                 return (false,result.Reason);
 
             // 1) 先向重连者本人回 1B ACK1646([1]) 与完整名册/端点表
-            await source.SendAsync(Frame(1,Client110PartyPackets.RejoinPartyOpcode,sequence,Client110PartyPackets.RejoinPartyAccepted110()),token);
-            sendFullRosterToRejoiner(afterRoster,source,rejoining);
-
-            // 2) 向已在副本内的老队友发送增量加人序列（Mode0 + PeerMode1 + N11 + N9(kind=2) + N26 + N3 + N153）
-            if(result.PartyChange is {} changed)
-                publishPartyToActivePeers(changed,source);
+            try
+            {
+                await source.SendAsync(Frame(1,Client110PartyPackets.RejoinPartyOpcode,sequence,Client110PartyPackets.RejoinPartyAccepted110()),token);
+                sendFullRosterToRejoiner(afterRoster,source,rejoining);
+            }
+            finally
+            {
+                // 2) The membership is committed. The original party needs its incremental N9
+                // even if the returning player's reply fails.
+                if(result.PartyChange is {} changed)
+                    publishPartyToActivePeers(changed,source);
+            }
 
             // 3) 向重连者下发队友 PeerMode1 + N3 + N26 + 44B N27（将客户端从城镇 GameState=1 切换至副本 GameState=2），紧接 EntryResumed (N28 + N29 + N3)
             var rejoinFrames=new List<byte[]>();

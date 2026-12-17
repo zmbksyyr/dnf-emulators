@@ -427,6 +427,10 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
                 return Reject("Players already belong to parties");
             if(!State.Parties.TryGetValue(partyId,out var party)||party.Generation!=expectedGeneration||party.Members.IsEmpty)
                 return Reject("Target party no longer exists");
+            // A shared admission can complete while this town request waits in the owner queue.
+            // Mid-run reentry is handled separately by the coordinator under its reservations.
+            if(requireTownReady&&party.Members.Any(member=>!member.Identity.IsCurrent()))
+                return Reject("The party is no longer ready for town rejoin");
             if(party.Members[0].Identity.Channel!=identity.Channel)
                 return Reject("Party invitation cannot cross channels");
             if(!party.Settings.MatchesScope(identity))
