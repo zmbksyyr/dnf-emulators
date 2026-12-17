@@ -132,9 +132,11 @@ public sealed class LocalGuildService
         {
             case P.BoardOpcode:
             {
+                if(r.Byte0==2&&r.Value>byte.MaxValue)
+                {await Ack(context,packet,P.Fail(P.ErrorGeneric),token);return "board: page outside ACK range";}
                 var all=_registry.Guilds.Where(g=>r.Byte0==2||string.IsNullOrEmpty(r.Text)||g.Name.Contains(r.Text,StringComparison.OrdinalIgnoreCase))
                     .OrderByDescending(g=>g.Members.Count).ThenBy(g=>g.Id).ToArray();
-                int page=r.Byte0==2?(int)Math.Min(r.Value,255):0;
+                int page=r.Byte0==2?(int)r.Value:0;
                 var rows=all.Skip(page*30).Take(30).Select(Row).ToArray();
                 await Ack(context,packet,P.BoardList(all.Length,page,rows),token);
                 return $"board total={all.Length} page={page} rows={rows.Length}";
@@ -348,8 +350,9 @@ public sealed class LocalGuildService
             case P.ApproveOpcode: case P.DenyOpcode:
             {
                 bool approve=r.Opcode==P.ApproveOpcode;
-                if(r.Value is 0 or >ushort.MaxValue)
-                {await Ack(context,packet,P.Fail(P.ErrorGeneric),token);return "decide: invalid applicant id";}
+                // C352 下发的是 (角色 ID, region)，两者必须共同匹配，不能只按低位 ID 消费本服申请。
+                if(r.Value is 0 or >ushort.MaxValue||r.Byte0!=P.MemberRegion)
+                {await Ack(context,packet,P.Fail(P.ErrorGeneric),token);return "decide: invalid applicant key";}
                 var error=_registry.Decide(self.Id,(ushort)r.Value,approve,Now,out var guild,out var application);
                 if(error!=LocalGuildError.None||guild is null){await Ack(context,packet,P.Fail((ushort)error),token);return $"decide rejected {error}";}
                 Commit();
@@ -365,7 +368,10 @@ public sealed class LocalGuildService
             {
                 var guild=_registry.Of(self.Id);
                 var rows=(guild?.Applications??[]).Select(a=>new P.ApplicantRow(a.Id,a.Name,a.Job,a.Grow,a.Level,a.Message)).ToArray();
-                await Ack(context,packet,P.ApplyList(rows),token);
+                byte[] list;
+                try{list=P.ApplyList(rows);}
+                catch(ProtocolException){await Ack(context,packet,P.Fail(P.ErrorGeneric),token);return "apply list exceeds packet budget";}
+                await Ack(context,packet,list,token);
                 return $"apply list rows={rows.Length}";
             }
             case P.JoinCheckOpcode:

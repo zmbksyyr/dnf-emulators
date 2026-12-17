@@ -7,6 +7,8 @@ public static class LocalContainerCouponModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
+        // The high byte of every supported source slot is zero. Preserve both U16 bytes before dispatch.
+        BodyProbes.Register(422,new ParseBodyProbe(body=>LocalContainerCouponPackets.Read(body)));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,400),new Handler(true));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,422),new Handler(false));
     }

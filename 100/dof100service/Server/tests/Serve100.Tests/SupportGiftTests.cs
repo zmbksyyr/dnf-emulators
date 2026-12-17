@@ -11,8 +11,9 @@ internal static class SupportGiftTests
 {
     internal const uint Box=810060,OtherBox=810061,Ticket=810062,OtherTicket=810063,
         Device=810064,OtherDevice=810065,Secret=810066,OtherSecret=810067;
-    internal static readonly DateTimeOffset Now=DateTimeOffset.Parse("2026-10-27T10:00:00+08:00");
-    internal static readonly long Expiry=DateTimeOffset.Parse("2030-12-31T06:00:00+08:00").ToUnixTimeSeconds();
+    // LocalItemTemplate extends fixed resource deadlines to the signed 32-bit client limit.
+    // The source's separate 15-day relative lifetime still applies.
+    internal const long Expiry=int.MaxValue;
     internal static string Definition(uint id)
     {
         const string common="[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n";
@@ -71,10 +72,12 @@ internal static class SupportGiftTests
             Check.Equal((ushort)510,box.RequestOpcode);
             var character=new LocalCharacter(1,0,"SUPPORT",0,100,0,0,new CommerceIntegrationTests.Characters().Get(0)!.Stats,38,0,0,0,0,0,box.Template.ResourceHash);
             var account=new LocalAccountSnapshot("local",Guid.NewGuid(),1,LocalEntryPhase.TownReady,[character],character,0);
-            var grant=LocalGiftBoxRules.Grant(box.Template,1,Now);
+            var now=DateTimeOffset.UtcNow;
+            var grant=LocalGiftBoxRules.Grant(box.Template,1,now);
+            Check.Equal(now.AddDays(15).ToUnixTimeSeconds(),grant.Attributes.ExpiresAt!.Value);
             var source=new LocalItemAsset(Guid.NewGuid(),box.Template,1,0,74,grant.Attributes,grant.Raw119,[]);
             var before=new LocalAssetsSnapshot(account.OwnerGuid,account.Epoch,character.Id,character.Revision,[]){Items=[source]};
-            var plan=LocalGiftBoxRules.Plan(account,before,74,[],box,Now);
+            var plan=LocalGiftBoxRules.Plan(account,before,74,[],box,now);
             Check.Equal(3,plan.Assets.Items.Length);Check.True(plan.Assets.Items.All(r=>r.InstanceId!=source.InstanceId));
             foreach(uint reward in new[]{first,first+1,first+2})
             {

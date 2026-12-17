@@ -18,7 +18,9 @@ internal static partial class CommerceIntegrationTests
         using(var select=await seedStore.PrepareSaveAsync(seedAccount,seedAccount with {Selected=seedAccount.Characters.Single(),Phase=LocalEntryPhase.TownReady},false,default))
         {select.Commit();seedAccount=select.Proposed;}
         var seedBefore=await seedStore.ReadAssetsAsync(seedAccount,default);
-        var grants=new[]{SupportGiftTests.Box,SupportGiftTests.OtherBox}.Select(id=>LocalGiftBoxRules.Grant(items.Get(id)!,1,SupportGiftTests.Now)).ToImmutableArray();
+        // The TCP executor uses the live clock. Grant the 15-day sources on that same clock.
+        var grantedAt=DateTimeOffset.UtcNow;
+        var grants=new[]{SupportGiftTests.Box,SupportGiftTests.OtherBox}.Select(id=>LocalGiftBoxRules.Grant(items.Get(id)!,1,grantedAt)).ToImmutableArray();
         var seeded=LocalAssetMutations.PlanChange(seedAccount,seedBefore,[],grants,new());
         using(var write=await seedStore.PrepareGameplayChangeAsync(seedAccount,seedBefore,seedAccount.Selected!,seeded,default))
         {write.Commit();seedAccount=write.ProposedAccount;}
@@ -32,9 +34,10 @@ internal static partial class CommerceIntegrationTests
             {
                 var before=await f.Store.ReadAssetsAsync(f.Account,default);
                 var source=before.Items.Single(r=>r.Template.TemplateId==boxId);
+                Check.Equal(grantedAt.AddDays(15).ToUnixTimeSeconds(),source.Attributes.ExpiresAt!.Value);
                 byte[] body=new byte[3];BinaryPrimitives.WriteUInt16LittleEndian(body,source.Slot);
                 var definition=catalog.FindGiftBox(boxId)!;
-                Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(f.Account,before with {Items=before.Items.Select(r=>r.InstanceId==source.InstanceId?r with {Attributes=r.Attributes with {Locked=true}}:r).ToImmutableArray()},source.Slot,[],definition,SupportGiftTests.Now));
+                Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(f.Account,before with {Items=before.Items.Select(r=>r.InstanceId==source.InstanceId?r with {Attributes=r.Attributes with {Locked=true}}:r).ToImmutableArray()},source.Slot,[],definition,grantedAt));
                 Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(f.Account,before,source.Slot,[],definition,DateTimeOffset.FromUnixTimeSeconds(source.Attributes.ExpiresAt!.Value)));
                 Sql(path,"CREATE TRIGGER reject_support_reward BEFORE INSERT ON local_item_assets BEGIN SELECT RAISE(ABORT,'support rollback'); END");
                 await Send(socket,510,body,900);Check.Bytes([0,4,0],(await Expected(socket,1,510,900)).Body);await CashCartBarrier(socket,901);

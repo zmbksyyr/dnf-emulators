@@ -23,14 +23,15 @@ internal static partial class CommerceIntegrationTests
         await using var fixture=await Fixture.Create(folder,items:new InventoryDiscardTests.Items(),fate:new NoFate());
         using var socket=await fixture.Open();await Enter(socket);
         var before=await fixture.Store.ReadAssetsAsync(fixture.Account,default);var stack=LocalItemRules.All(before).Single(r=>r.Template.TemplateId==10);
-        Check.Equal((ushort)3,stack.Slot);
-        byte[] request=Convert.FromHexString("0E00000010001A0808011003180A2002200000");
+        // Mail claim goes to the consumables bag before filling any shortcut.
+        Check.Equal((ushort)65,stack.Slot);
+        byte[] request=Convert.FromHexString("0E00000010001A0808011041180A2002200000");
         Sql(database,"CREATE TRIGGER reject_discard_tcp BEFORE UPDATE OF count ON local_item_assets BEGIN SELECT RAISE(ABORT,'discard TCP rollback'); END");
         await Send(socket,18,request,981);Check.Bytes(LocalInventoryDiscardPackets.Rejected(),(await Expected(socket,1,18,981)).Body);
         Check.Bytes(LocalServerNoticePackets.Announcement("丢弃失败：物品保存失败，请稍后重试。"),(await Expected(socket,0,488,981)).Body);
         Check.True(LocalItemRules.SameAssets(before,await fixture.Store.ReadAssetsAsync(fixture.Account,default)));
         Sql(database,"DROP TRIGGER reject_discard_tcp");
-        await Send(socket,18,request,982);Check.Bytes(Convert.FromHexString("010C000000080012060803100218011800"),(await Expected(socket,1,18,982)).Body);
+        await Send(socket,18,request,982);Check.Bytes(Convert.FromHexString("010C000000080012060841100218011800"),(await Expected(socket,1,18,982)).Body);
         await Expected(socket,0,13,982);
         var after=await fixture.Store.ReadAssetsAsync(fixture.Account,default);Check.Equal(3u,LocalItemRules.All(after).Single(r=>r.Template.TemplateId==10).Count);
         Check.Equal(before.Gold,after.Gold);Check.Equal(stack.InstanceId,LocalItemRules.All(after).Single(r=>r.Template.TemplateId==10).InstanceId);

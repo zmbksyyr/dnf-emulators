@@ -7,7 +7,7 @@ public readonly record struct LocalEmblemRemainingView(ushort Slot,uint Remainin
 
 public static class LocalEmblemPackets
 {
-    private const int MaximumPadding=16;
+    private const int MaximumPadding=15;
     // 201 targets the avatar bag1 or the worn avatar list3. The U32 values are the
     // client's opaque per-instance references, not PVF template ids.
     public static (byte Space,ushort Target,uint Reference,ImmutableArray<LocalEmblemRowView> Rows) ReadAvatar(ReadOnlySpan<byte> body)
@@ -40,14 +40,17 @@ public static class LocalEmblemPackets
         if(target>479||reference is 0 or uint.MaxValue||material>360)throw new ProtocolException("Equipment socket request exceeds native bounds");
         return(target,reference,material);
     }
-    // 201/907/908 success: [1][count] then the absolute remaining source amounts in slot order.
+    // 201/907 success: [1][count] then the absolute remaining source amounts in slot order.
     public static byte[] Accepted(ImmutableArray<LocalEmblemRemainingView> rows)
     {
         var writer=new PacketWriter(2+rows.Length*6);writer.U8(1).U8(checked((byte)rows.Length));
         foreach(var row in rows.OrderBy(row=>row.Slot))writer.U16(row.Slot).U32(row.Remaining);
         return writer.Bytes();
     }
-    // Native100 rejects these dialogs with error19, the shared "socket operation impossible" code.
+    // 908 echoes the equipment slot and opening material slot, in that order.
+    public static byte[] AcceptedSocket(ushort target,ushort material)=>
+        new PacketWriter(5).U8(1).U16(target).U16(material).Bytes();
+    // Local fallback until per-operation failure codes are confirmed.
     public static byte[] Rejected()=>[0,19,0];
     private static ImmutableArray<LocalEmblemRowView> Rows(ref PacketReader reader,int count)
     {

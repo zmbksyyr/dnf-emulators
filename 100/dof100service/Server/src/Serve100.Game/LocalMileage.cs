@@ -119,6 +119,7 @@ public sealed class LocalMileageExecutor(ILocalAssetsStore store,ILocalMileageCa
                 var bag=(LocalMileageBagCommand)command;kind="bag";
                 var source=LocalItemRules.All(before).SingleOrDefault(row=>row.Location==0&&row.Slot==bag.Slot)
                     ??throw new InvalidDataException("Mileage bag source is absent");
+                if(source.Attributes.Locked)return Result(LocalMileageStatus.Rejected,"Mileage bag is locked");
                 uint amount=catalog.BagAmount(source.Template.TemplateId);
                 if(amount==0||source.Count==0)return Result(LocalMileageStatus.Rejected,"Item is not a mileage bag");
                 if(source.Attributes.ExpiresAt is {} expiry&&expiry<=now.ToUnixTimeSeconds())return Result(LocalMileageStatus.Rejected,"Mileage bag has expired");

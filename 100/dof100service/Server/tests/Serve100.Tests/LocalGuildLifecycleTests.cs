@@ -20,6 +20,9 @@ internal static class LocalGuildLifecycleTests
         yield return("Guild permit checks both characters through confirmation and commit",Reselect);
         yield return("Guild direct admission keeps the old application when full and reports the real outcome",DirectAdmission);
         yield return("Guild approval and denial reject wide IDs and preserve applications on failed admission",Decisions);
+        yield return("Guild applications retain every row beyond 8192 bytes and bind both region widths",ApplicationKeys);
+        yield return("Guild queries preserve padded fields, page boundaries and terminal cursors",Pages);
+        yield return("Only an empty or zero-padded cancellation can clear the current draft",CancelShape);
     }
 
     private sealed record Seed(LocalAccountSnapshot Account,LocalChannelState Channel):SessionCommand;
@@ -157,6 +160,78 @@ internal static class LocalGuildLifecycleTests
         Check.Equal(4,f.Store.Saves);
         Check.Equal(LocalGuildRules.MemberGrade,guild.Member(3)!.Grade);
         Check.Equal(0,guild.Applications.Count);
+    }
+
+    private static async Task ApplicationKeys()
+    {
+        await using var f=new Fixture();await f.Start();
+        var guild=f.Store.Data.Guilds.Single();
+        await f.Send(f.Target,348,Application(guild.Name),success:ExpectedApply(guild,1));
+        foreach(byte[] body in new byte[][]{[3,0,0,0,0],[3,0,0,0,2],[3,0,0,0,1,1]})
+            await f.Send(f.Master,350,body,P.ErrorGeneric);
+        foreach(byte[] body in new byte[][]{[3,0,0,0,1],[3,0,0,0,2,0,0,0],[3,0,0,0,1,0,1,0],[3,0,0,0,1,0,0,0,1]})
+            await f.Send(f.Master,351,body,P.ErrorGeneric);
+        Check.Equal(1,f.Store.Saves);Check.Equal((ushort)3,guild.Applications.Single().Id);
+        Check.True(guild.Member(3) is null);
+        await f.Send(f.Master,351,[3,0,0,0,1,0,0,0,0,0],success:[1,3,0,0,0,1]);
+        Check.Equal(2,f.Store.Saves);Check.Equal(0,guild.Applications.Count);
+        string message=new('申',LocalGuildRules.MessageMax);
+        var registry=new LocalGuildRegistry(f.Store.Data);
+        var expected=new PacketWriter().U8(1).U32(101);
+        for(ushort id=100;id<=200;id++)
+        {
+            var name="Name"+id;
+            Check.Equal(LocalGuildError.None,registry.Apply(guild.Name,new(id,name,"account"+id,1,2,90),message,0,out _));
+            expected.U32(id).Block(P.Encode(name)).U8(1).U8(2).U8(90).U8(0).Block(P.Encode(message)).U32(0).U8(0).U8(1);
+        }
+        var all=expected.Bytes();Check.True(all.Length>8192);
+        await f.Send(f.Master,352,[0,0],success:all);
+        await f.Send(f.Master,352,[1],P.ErrorGeneric);
+        await f.Send(f.Creator,352,[],success:[1,0,0,0,0]);
+        Check.Equal(101,guild.Applications.Count);Check.Equal(2,f.Store.Saves);
+    }
+    private static async Task Pages()
+    {
+        await using var f=new Fixture();await f.Start();
+        var guild=f.Store.Data.Guilds.Single();
+        var row=new P.GuildRow(guild.Id,guild.Name,"Tom","",guild.JoinMode,1,guild.Level);
+        await f.Send(f.Master,140,[0,0],P.ErrorGeneric);
+        await f.Send(f.Master,140,[0,0,0,0,1],P.ErrorGeneric);
+        await f.Send(f.Master,140,new byte[16],success:P.MemberList(140,guild.Id,guild.Name,[new(1,"Tom","",100,0,0,1,true,19,0)]));
+        await f.Send(f.Master,139,[],success:new PacketWriter().U8(1).U32(guild.Id).U16(0).Bytes());
+        await f.Send(f.Master,141,[0],success:new PacketWriter().U8(1).U32(guild.Id).U16(0).U32(0).Bytes());
+        await f.Send(f.Master,141,[1],P.ErrorGeneric);
+        await f.Send(f.Creator,139,[],P.ErrorGeneric);
+        await f.Send(f.Creator,737,Text("First"),P.ErrorGeneric);
+        await f.Send(f.Creator,737,[..Text("First"),0,0,0,0],success:P.Detail(row,LocalGuildRules.MemberLimit));
+        var registry=new LocalGuildRegistry(f.Store.Data);
+        for(ushort id=100;id<131;id++)
+            Check.Equal(LocalGuildError.None,registry.Create(new(id,"Name"+id,"account"+id,0,0,90),"G"+id,"",null,1).Item2);
+        var rows=f.Store.Data.Guilds.OrderBy(g=>g.Id)
+            .Select(g=>new P.GuildRow(g.Id,g.Name,g.Master!.Name,g.Promotion,g.JoinMode,1,g.Level)).ToArray();
+        await f.Send(f.Master,1445,[2,0,0,0,0],P.ErrorGeneric);
+        await f.Send(f.Master,1445,[2,0,0,0,0,0,1],P.ErrorGeneric);
+        await f.Send(f.Master,1445,[2,0,0,0,0,0,0,0],success:P.BoardList(32,0,rows[..30]));
+        await f.Send(f.Master,1445,[2,1,0,0,0,0],success:P.BoardList(32,1,rows[30..]));
+        await f.Send(f.Master,1445,[2,255,0,0,0,0],success:[1,32,0,0,0,255,0]);
+        await f.Send(f.Master,1445,[2,0,1,0,0,0],P.ErrorGeneric);
+        await f.Send(f.Master,1445,[2,255,255,255,255,0],P.ErrorGeneric);
+        await f.Send(f.Master,1445,[0,..Text("irst")],success:P.BoardList(1,0,[row]));
+        Check.Throws<ProtocolException>(()=>P.BoardList(32,0,rows));
+    }
+    private static async Task CancelShape()
+    {
+        await using var f=new Fixture();await f.Start();await f.Draft();
+        await f.Send(f.Creator,733,To("offline"));
+        await f.Send(f.Creator,735,[0,1],P.ErrorGeneric);
+        await f.Send(f.Creator,68,Commit);
+        Check.Equal(1,f.Store.Saves);Check.Equal("Second",f.Store.Data.Guilds.Single(g=>g.Member(2)!=null).Name);
+        await f.Send(f.Target,156,Text("Third"));
+        await f.Send(f.Target,731,Text("welcome"));
+        await f.Send(f.Target,733,To("offline"));
+        await f.Send(f.Target,735,new byte[16]);
+        await f.Send(f.Target,68,Commit,P.ErrorState);
+        Check.Equal(1,f.Store.Saves);
     }
 
     private static async Task Reset()

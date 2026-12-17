@@ -422,6 +422,15 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 await Reply(LocalEntryPackets.RoomReturnOpcode,LocalEntryPackets.Failure(0));
                 return new("LocalEntryRejected",outcome.Status.ToString());
             }
+            if(packet.Opcode==4&&Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Status==LocalEntryStatus.InvalidPhase
+                &&outcome.State is {Selected:null} roster&&LocalEntryRules.CanManageRoster(roster)
+                &&LocalEntryRules.Owns(roster,context.Session.Id)&&command is LocalSelectCommand select
+                &&select.DisplayIndex>=roster.Characters.Length)
+            {
+                // Reject the missing display row without dropping the connection or starting town pushes.
+                await Reply(4,LocalEntryPackets.Failure(2));
+                return new("LocalEntrySelectionRejected");
+            }
             if(packet.Opcode==4&&outcome.Status==LocalEntryStatus.OculusSelectionUnavailable)
             {
                 await Reply(4,LocalEntryPackets.Failure(0));

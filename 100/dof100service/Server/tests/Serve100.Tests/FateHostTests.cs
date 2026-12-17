@@ -61,12 +61,68 @@ internal static class FateHostTests
             await Report("4A10000001000000FC87236B00000000");
             Check.Bytes([1,0x4A,0x10,0,0,1,..new byte[42]],frames.Single().Body);
             await Report("4A10000008000000CF8B236B00000000");
-            Check.True(frames.Select(f=>f.Opcode).SequenceEqual(new ushort[]{1984,681}));
-            Check.Equal(68,frames[0].Body.Length);Check.Equal((byte)8,frames[0].Body[0]);
-            Check.Bytes([1,0x4A,0x10,0,0,8,..new byte[42]],frames[1].Body);
+            Check.Equal((ushort)681,frames.Single().Opcode);
+            Check.Bytes([1,0x4A,0x10,0,0,8,..new byte[42]],frames.Single().Body);
+            foreach(var (action,width) in new (uint,int)[]{(0,12),(1,12),(2,20),(3,16),(4,20),(5,16),(6,20),(7,16),(8,12),(9,16),(10,12),(11,16)})
+            {
+                byte[] input=new byte[width];BinaryPrimitives.WriteUInt32LittleEndian(input,4170);
+                BinaryPrimitives.WriteUInt32LittleEndian(input.AsSpan(4),action);
+                input[^1]=1;
+                Check.True(probe.Accepts(Packet(input)));
+                Check.True(!probe.Accepts(Packet(input[..^1]))&&!probe.Accepts(Packet([..input,1])));
+                var padded=new byte[width==20?32:16];input.CopyTo(padded,0);
+                Check.True(probe.Accepts(Packet(padded)));
+                if(action is 0 or 1 or 8)continue;
+                frames.Clear();
+                await handler.HandleAsync(Packet(input),context,default);
+                Check.Equal(0,frames.Count);
+            }
+            Check.True(!probe.Accepts(Packet(Convert.FromHexString("4A1000000C00000000000000"))));
             var f=await QuestCinematicTests.Fixture.Create("event-4170");
             await f.Reconnect(session.Id);
             var a=f.Account;var runId=Guid.NewGuid();
+            await session.SubmitAsync(new Seed4170(a,LocalDungeonState.Empty,new LocalFateState(a.OwnerGuid,a.Epoch,a.Selected!.Id,Guid.Empty,[])));
+            var snapshot=session.Snapshot;
+            uint due=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()-2);
+            byte[] Login(uint deadline)
+            {
+                var body=new byte[952];body[16]=1;body[83]=0x54;
+                BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(4),deadline-87);
+                BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(25),deadline);
+                return body;
+            }
+            string Action8(uint value)=>Convert.ToHexString(new PacketWriter().U32(4170).U32(8).U32(value).U32(0).Bytes());
+            var login=Login(due);
+            Check.Bytes(login,LocalFateModule.ProjectEvent4170(session,login));
+            var later=Login(due+700);
+            var expected=later.ToArray();
+            login.AsSpan(23,60).CopyTo(expected.AsSpan(23));
+            Check.Bytes(expected,LocalFateModule.ProjectEvent4170(session,later));
+            await Report(Action8(due+1));Check.Equal((ushort)681,frames.Single().Opcode);
+            await Report(Action8(due));
+            Check.True(frames.Select(p=>(p.Class,p.Opcode)).SequenceEqual(new (byte,ushort)[]{(0,1984),(1,681)}));
+            var timer=frames[0].Body;
+            Check.Equal(68,timer.Length);Check.Equal(8u,BinaryPrimitives.ReadUInt32LittleEndian(timer));
+            uint sent=BinaryPrimitives.ReadUInt32LittleEndian(timer.AsSpan(4));
+            Check.True(sent>=due+2&&sent<=DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            Check.Equal((ushort)0x0100,BinaryPrimitives.ReadUInt16LittleEndian(timer.AsSpan(8)));
+            Check.Equal(due+1080,BinaryPrimitives.ReadUInt32LittleEndian(timer.AsSpan(10)));
+            Check.Bytes(new byte[54],timer[14..]);
+            Check.Bytes([1,0x4A,0x10,0,0,8,..new byte[42]],frames[1].Body);
+            timer.AsSpan(8).CopyTo(expected.AsSpan(23));
+            Check.Bytes(expected,LocalFateModule.ProjectEvent4170(session,later));
+            await Report(Action8(due));Check.Equal((ushort)681,frames.Single().Opcode);
+            await Report(Action8(due+1080));Check.Equal((ushort)681,frames.Single().Opcode);
+            Check.Bytes(expected,LocalFateModule.ProjectEvent4170(session,later));
+            Check.True(ReferenceEquals(snapshot,session.Snapshot));
+            var completed=Login(due);completed[24]=5;completed.AsSpan(25,4).Clear();
+            Check.Bytes(completed,LocalFateModule.ProjectEvent4170(session,completed));
+            await Report(Action8(due));Check.Equal((ushort)681,frames.Single().Opcode);
+            Check.Bytes(login,LocalFateModule.ProjectEvent4170(session,login));
+            var next=a with {Epoch=a.Epoch+1};
+            await session.SubmitAsync(new Seed4170(next,LocalDungeonState.Empty,new LocalFateState(next.OwnerGuid,next.Epoch,next.Selected!.Id,Guid.Empty,[])));
+            Check.Bytes(later,LocalFateModule.ProjectEvent4170(session,later));
+            await Report(Action8(due+700));Check.Equal((ushort)681,frames.Single().Opcode);
             var run=LocalDungeonState.Empty with {Owner=a.OwnerGuid,Epoch=a.Epoch,CharacterId=a.Selected!.Id,RunId=runId,Phase=LocalDungeonPhase.Ready};
             var fate=new LocalFateState(a.OwnerGuid,a.Epoch,a.Selected.Id,runId,[]){Authorized=true};
             await session.SubmitAsync(new Seed4170(a,run,fate));
@@ -77,7 +133,7 @@ internal static class FateHostTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("Native event 4170 separates login refusal, return ACK and the timer from Fate 4171",Event4170);
+        yield return("Native event 4170 validates action widths, isolates Fate and reuses the first N1981 timer transition",Event4170);
         yield return("Fate real TCP event bootstrap NPC entry layered map collection five-phase mail and NPC0 return",Flow);
         yield return("Fate real TCP native NPC entry refuses missing8884 and ordinary aux cannot reward outside an activity",EntryQuestGate);
         yield return("Fate real TCP Obes return sentinel21 and24 persists the frozen Seria point and exact replay",NpcSentinelReturn);

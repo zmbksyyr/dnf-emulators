@@ -49,12 +49,25 @@ internal static class MileageBagProtocolTests
             frames.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));
             return ValueTask.CompletedTask;
         },(_,_)=>ValueTask.CompletedTask);
-        async Task Purchase(uint sku,ushort seq,ushort notice,uint amount)
+        async Task Purchase(uint sku,ushort seq,ushort notice,uint amount,bool reject=false,bool coupon=false)
         {
             frames.Clear();
-            var body=new PacketWriter().U8(1).U8(0).U8(1).U8(0).U8(0).U16(ushort.MaxValue).U32(sku).U64(0).Bytes();
+            var before=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
+            var body=new PacketWriter().U8(1).U8(0).U8(1).U8(coupon?(byte)1:(byte)0).U8(0).U16(ushort.MaxValue).U32(sku)
+                .U16(0).U32(coupon?123u:0u).U16(coupon?(ushort)65:(ushort)0).Bytes();
             var raw=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,64,seq,body);
             await LocalMileageModule.BuyAsync(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ClientToServer),context,default);
+            if(reject)
+            {
+                var ack=frames.Single();
+                Check.Equal(((byte)1,(ushort)64,seq,(byte)0),(ack.Class,ack.Opcode,ack.Sequence,ack.Body[0]));
+                var current=await f.Store.ReadAssetsAsync(owner.Snapshot.Get<LocalAccountSnapshot>()!,default);
+                Check.Equal(before.Revision,current.Revision);
+                Check.Equal(before.Receipts.Count,current.Receipts.Count);
+                Check.Equal(before.Mileage,current.Mileage);
+                Check.Equal(amount,current.Items.SingleOrDefault(r=>r.Template.TemplateId==Template)?.Count??0);
+                return;
+            }
             Check.True(frames.Select(p=>(p.Class,p.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,64),(0,notice),(0,14)}));
             Check.True(frames.All(p=>p.Sequence==seq));
             Check.Bytes(LocalCommercePackets.CashBought(sku),frames[0].Body);
@@ -74,12 +87,16 @@ internal static class MileageBagProtocolTests
         try
         {
             NativeGameCodec.Enabled=true;
+            await Purchase(501,99,0,0,reject:true,coupon:true);
             await Purchase(501,100,413,1);
+            await Purchase(501,100,0,1,reject:true);
             await Purchase(501,101,413,2);
             var slot=owner.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single(r=>r.Template.TemplateId==Template).Slot;
             await owner.SubmitAsync(new LocalMileageBagCommand(102,slot,Guid.NewGuid().ToString("N")));
             Check.Equal(20L,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Mileage);
             await Purchase(502,103,524,2);
+            await Purchase(501,100,0,2,reject:true);
+            await Purchase(502,103,0,2,reject:true);
         }
         finally{NativeGameCodec.Enabled=previous;}
     }
@@ -131,7 +148,7 @@ internal static class MileageBagProtocolTests
             else
             {
                 var reply=frames.Single();Check.Equal(((byte)1,(ushort)507),(reply.Class,reply.Opcode));
-                Check.Bytes([0,0,0,body[0],body[1],0,72,0,0,0],reply.Body);
+                Check.Bytes([0,0,0,body[0],body[1],body[2],72,0,0,0],reply.Body);
             }
             var saved=await f.Store.ReadAssetsAsync(owner.Snapshot.Get<LocalAccountSnapshot>()!,default);
             Check.Equal((long)earned,saved.Mileage);Check.Equal(f.Assets.Gold,saved.Gold);Check.Equal(f.Assets.Cera,saved.Cera);
@@ -142,6 +159,12 @@ internal static class MileageBagProtocolTests
         try
         {
             NativeGameCodec.Enabled=true;
+            foreach(int at in new[]{2,3,11,15})
+            {
+                body[at]=1;
+                await Use(9,2,false);
+                body[at]=0;
+            }
             await Use(10,1,true);
             await Use(10,1,false);
             await Use(11,0,true);

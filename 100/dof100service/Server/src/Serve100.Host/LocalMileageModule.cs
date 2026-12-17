@@ -79,11 +79,26 @@ public static class LocalMileageModule
     public static async ValueTask<RouteResult> BuyAsync(WirePacket packet,RouteContext context,CancellationToken token)
     {
         ValueTask Send(byte cls,ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,cls,op,packet.Sequence,body),token);
+        if(!IsMileagePurchase(packet))
+        {
+            await Send(1,64,LocalCommercePackets.CashRejected(0));
+            return new("LocalMileageRejected","Invalid mileage payment selector");
+        }
         var body=packet.Body.ToArray();body[0]=0;
         LocalCashSelection[] rows;
         try{rows=LocalCommercePackets.ReadCashSelections(body);}
         catch(ProtocolException ex){await Send(1,64,LocalCommercePackets.CashRejected(0));return new("LocalMileageRejected",ex.Message);}
-        var effect=await context.Session.SubmitAsync(new LocalMileageBuyCommand(packet.Sequence,[..rows.Select(r=>r.Commodity)],Guid.NewGuid().ToString("N")),token);
+        // Mileage has no coupon debit. Never silently discard a requested coupon or charge the full price.
+        if(rows.Any(row=>row.CouponTemplate!=0))
+        {
+            await Send(1,64,LocalCommercePackets.CashRejected(rows[0].Commodity));
+            return new("LocalMileageRejected","Mileage cart has no coupon payment");
+        }
+        // Reuse the transaction receipt for a resend, including a free offer. Keep separate selections and sessions distinct.
+        var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+        string intent=FormattableString.Invariant($"buy:{context.Session.Id:N}:{account?.Epoch}:{account?.Selected?.Id}:{packet.Sequence}:{Convert.ToHexString(body)}");
+        var operation=new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(intent)).AsSpan(0,16));
+        var effect=await context.Session.SubmitAsync(new LocalMileageBuyCommand(packet.Sequence,[..rows.Select(r=>r.Commodity)],operation.ToString("N")),token);
         var outcome=effect.Outcome as LocalMileageOutcome??throw new ProtocolException("Mileage owner omitted its result");
         if(outcome.Result==LocalMileageStatus.LeaseLost)throw new ProtocolException("Mileage account owner is retired");
         await context.RecordResultAsync("LocalMileage"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
@@ -147,7 +162,11 @@ public static class LocalMileageModule
         {
             var use=LocalQuestTicketPackets.Read(packet.Body);
             if(use.Action!=LocalMileageRules.BagAction)return await inner.HandleAsync(packet,context,token);
-            if(use.List!=0)throw new ProtocolException("Mileage bag inventory selector is not an ordinary bag");
+            if(use.List!=0||use.Reserved!=0||use.Argument0!=0||use.Argument1!=0)
+            {
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,507,packet.Sequence,LocalQuestTicketPackets.Rejected(use)),token);
+                return new("LocalMileageRejected","Mileage bag requires an ordinary source and no extra arguments");
+            }
             // 同一连接重发同一栈的使用请求时，复用资产事务的积分回执键。
             var before=context.Session.Snapshot.Get<LocalAssetsSnapshot>();
             var source=before?.Items.FirstOrDefault(row=>row.Location==0&&row.Slot==use.Slot);

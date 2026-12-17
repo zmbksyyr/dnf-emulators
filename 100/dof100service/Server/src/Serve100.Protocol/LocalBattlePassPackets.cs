@@ -62,6 +62,7 @@ public static class LocalBattlePassPackets
         // 模式仍在 [13]，[14] 缺省为 0。补丁客户端固定 15 字节。
         bool native=Native.NativeGameCodec.Enabled;
         if(native?body.Length is <14 or >16:body.Length!=15)throw new ProtocolException("Invalid Battle Pass social body");
+        if(body.Length==16&&body[15]!=0)throw new ProtocolException("Invalid Battle Pass social padding");
         byte auxiliary=body.Length>14?body[14]:(byte)0;
         if(body[13]>2||body[13]==1&&auxiliary>2||body[13]!=1&&auxiliary!=0)
             throw new ProtocolException("Invalid Battle Pass social body");

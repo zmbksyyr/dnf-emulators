@@ -23,7 +23,7 @@ public sealed partial class LocalPartyWorld
     private static readonly byte WhisperEchoMode=byte.TryParse(Environment.GetEnvironmentVariable("SERVE100_WHISPER_ECHO_MODE"),out var echo)
         &&echo is not (6 or 0x26)?echo:LocalFriendPackets.WhisperSentMode;
 
-    private static bool Online(Peer p)=>p.Current&&!p.Closed&&p.Name.Length>0;
+    private static bool Online(Peer p)=>p.Current&&SessionCurrent(p)&&p.Name.Length>0;
 
     // Must be called under _gate.
     private void QueuePresence(ushort actor,string name,bool online)

@@ -1,3 +1,4 @@
+using Serve100.Game;
 using Serve100.Protocol;
 
 namespace Serve100.Host;
@@ -32,17 +33,26 @@ public static class LocalPartyDungeonModule
                 await context.RecordResultAsync("LocalPartyDungeonLoadHeld","waiting for every party member to finish loading");
                 return new("LocalPartyDungeonLoadHeld","Held until the whole party has loaded");
             }
+            var before=packet.Opcode==117?context.Session.Snapshot.Get<LocalDungeonPendingConfirmationState>():null;
             var result=await inner.HandleAsync(packet,context,token);
-            if(packet.Opcode!=37&&!LocalPartyWorld.Forwarding&&Forwardable(packet.Opcode,result.Outcome))
+            if(!LocalPartyWorld.Forwarding&&Forwardable(packet.Opcode,result.Outcome,before,
+                packet.Opcode==117?context.Session.Snapshot.Get<LocalDungeonPendingConfirmationState>():null))
                 await world.ForwardAsync(context.Session,packet,inner,token);
             return result;
         }
-
-        private static bool Forwardable(ushort opcode,string outcome)=>opcode switch
-        {
-            45=>outcome=="LocalDungeonRoomStarted",
-            39=>outcome=="LocalDungeonCombatAccepted",
-            _=>!outcome.Contains("Rejected",StringComparison.Ordinal)
-        };
     }
+
+    // 仅转发本次真正推进的事件。C117 首次暂存和完全重复共用 PendingConfirmation，
+    // Game 只在新增确认时发布新的不可变状态。个人重放、失效窗口、普通对象确认均留在本连接。
+    private static bool Forwardable(ushort opcode,string outcome,LocalDungeonPendingConfirmationState? before,
+        LocalDungeonPendingConfirmationState? after)=>opcode switch
+    {
+        45=>outcome=="LocalDungeonRoomStarted",
+        39=>outcome=="LocalDungeonCombatAccepted",
+        46=>outcome=="LocalDungeonSettlementCompleted",
+        117=>outcome=="LocalDungeonSettlementEntered"||
+            outcome=="LocalDungeonSettlementPendingConfirmation"&&after is {Confirmations.IsDefaultOrEmpty:false}
+            &&!ReferenceEquals(before,after),
+        _=>false
+    };
 }

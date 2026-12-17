@@ -52,11 +52,10 @@ public static class LocalPartyWorldPackets
         // Legacy/shape variant additionally carries 0x0085 at offset 7.
         uint choice=BinaryPrimitives.ReadUInt32LittleEndian(body[3..]);
         bool marker=body.Length==9&&BinaryPrimitives.ReadUInt16LittleEndian(body[7..])==0x85;
-        if(marker&&body[9..].IndexOfAnyExcept((byte)0)>=0)throw new ProtocolException("Peer answer refusal tail is not native");
-        bool refused=choice!=0||marker;
-        if(!refused&&body.Length>7&&body[7..].IndexOfAnyExcept((byte)0)>=0)
+        // 非零 choice 同样不能把损坏的组队尾部当作拒绝而消费未决邀请。
+        if(!marker&&(mode==0||choice==0)&&body[7..].IndexOfAnyExcept((byte)0)>=0)
             throw new ProtocolException("Peer answer tail is neither acceptance nor the native refusal");
-        return new(BinaryPrimitives.ReadUInt16LittleEndian(body),mode,refused);
+        return new(BinaryPrimitives.ReadUInt16LittleEndian(body),mode,choice!=0||marker);
     }
 
     // ACK11 成功体 `01 + U16 actor + 00`（同 115cn）。37.9.13 消费者 033DC6C0 在 body[3]==1 时

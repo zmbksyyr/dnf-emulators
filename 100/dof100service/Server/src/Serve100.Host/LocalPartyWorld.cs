@@ -448,7 +448,8 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         {
             if(!_peers.TryGetValue(session.Id,out var source)||!Usable(source))
             {
-                if(_peers.TryGetValue(session.Id,out var invalid))await ReplyAsync(invalid,LocalPartyWorldPackets.InviteRequestOpcode,sequence,LocalPartyWorldPackets.CommandRejected(),token);
+                if(_peers.TryGetValue(session.Id,out var invalid))await ReplyAsync(invalid,LocalPartyWorldPackets.InviteRequestOpcode,
+                    sequence,LocalPartyWorldPackets.PeerRejected(19,request.Mode),token);
                 return;
             }
             var target=FindActor(request.Target);
@@ -721,9 +722,9 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         await _gate.WaitAsync(token);
         try
         {
-            if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed)return;
-            if(PartyOfCore(peer) is not {} party)return;
-            await SendFramesAsync(peer,0,[(0,LocalPartyWorldPackets.VitalsNoticeOpcode,VitalsBody(party))],token);
+            if(!_peers.TryGetValue(session.Id,out var peer)||!peer.Current||!SessionCurrent(peer))return;
+            if(PartyOfCore(peer) is not {} party||VitalsBody(party) is not {} vitals)return;
+            await SendFramesAsync(peer,0,[(0,LocalPartyWorldPackets.VitalsNoticeOpcode,vitals)],token);
         }
         finally{_gate.Release();}
     }
@@ -763,7 +764,8 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
                 :_peers.Values.Where(p=>p==peer||SameScene(peer,p)).ToArray();
             if(mode==2&&!targets.Contains(peer))return;
             foreach(var target in targets)
-                if(!echo||target!=peer)await SendFramesAsync(target,0,[(0,LocalPartyWorldPackets.ChatNoticeOpcode,notice)],token);
+                if((!echo||target!=peer)&&target.Current&&SessionCurrent(target))
+                    await SendFramesAsync(target,0,[(0,LocalPartyWorldPackets.ChatNoticeOpcode,notice)],token);
         }
         finally{_gate.Release();}
     }
@@ -992,15 +994,15 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         .Where(p=>!p.Closed&&p.Actor!=0&&p.Profile is not null)
         .Select(p=>new LocalRelayMember(p.Id,p.Actor,p.RemoteAddress)).ToArray();
 
-    private byte[] VitalsBody(Party party)
+    private static byte[]? VitalsBody(Party party)
     {
         var rows=new List<LocalPartyVitalRow>();
         for(byte slot=0;slot<4;slot++)
         {
-            if(party.Slots[slot] is {} member&&!member.Closed&&member.Actor!=0)
+            if(party.Slots[slot] is {Current:true} member&&SessionCurrent(member))
                 rows.Add(new(member.Actor,100,0,slot,0));
         }
-        return LocalPartyWorldPackets.Vitals(rows);
+        return rows.Count==0?null:LocalPartyWorldPackets.Vitals(rows);
     }
 
     private async ValueTask PublishPartyAsync(Party party,int depth,CancellationToken token)
@@ -1010,7 +1012,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         if(depth==0)await BroadcastDirectoryAsync(null,token);
     }
 
-    private bool DirectoryReceiver(Peer p)=>!p.Closed&&p.ChannelId==TownChannelId&&p.Actor!=0&&p.Profile is not null&&p.Ready&&p.Located;
+    private bool DirectoryReceiver(Peer p)=>Usable(p);
 
     // 寻找队伍目录：参考台服 CGameManager::SendPartyList，频道内所有 C12 正式队伍
     // 组成一份 0/9 快照（邀请自动生成的隐式队不列，同台服 IsAutoCreated 过滤）。
@@ -1020,7 +1022,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         foreach(var party in _parties.Values.OrderBy(p=>p.Id))
         {
             if(party.Implicit)continue;
-            var members=party.Slots.Select((p,slot)=>(p,slot)).Where(r=>r.p is {Closed:false,Actor:not 0,Profile:not null}).ToArray();
+            var members=party.Slots.Select((p,slot)=>(p,slot)).Where(r=>r.p is {Current:true}&&SessionCurrent(r.p)).ToArray();
             if(members.Length==0)continue;
             var leader=members.FirstOrDefault(r=>r.p!.Id==party.Leader);
             if(leader.p is null)leader=members[0];
@@ -1129,7 +1131,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             };
             if(_relay is not null&&members.Length>=2)
                 batch.Add((0,LocalPartyWorldPackets.LeaderNoticeOpcode,LocalPartyWorldPackets.LeaderSlot(leaderSlot)));
-            batch.Add((0,LocalPartyWorldPackets.VitalsNoticeOpcode,vitals));
+            if(vitals is not null&&SessionCurrent(target))batch.Add((0,LocalPartyWorldPackets.VitalsNoticeOpcode,vitals));
             if(!await SendFramesAsync(target,0,batch,token))
                 failed.Add(target);
         }

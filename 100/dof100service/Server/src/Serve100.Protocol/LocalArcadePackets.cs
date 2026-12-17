@@ -30,6 +30,7 @@ public static class LocalArcadePackets
     }
     public static LocalArcadeRoundRequest ReadRound(ReadOnlySpan<byte> body)
     {
+        if(body.Length!=19)throw new ProtocolException("Arcade round report requires all 19 bytes");
         var reader=new PacketReader(body);byte phase=reader.U8();uint opponent=reader.U32();
         byte total=reader.U8(),round=reader.U8();uint elapsed=reader.U32();byte opaque=reader.U8(),won=reader.U8();
         ushort attack=reader.U16();uint metric=reader.U32();reader.End();

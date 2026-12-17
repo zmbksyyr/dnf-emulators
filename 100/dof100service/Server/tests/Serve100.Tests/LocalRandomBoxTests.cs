@@ -19,15 +19,25 @@ internal static class LocalRandomBoxTests
         yield return("Keyed random box inactive event exact instances complete quantity and capacity",Rules);
         yield return("Keyed random box atomic source key reward rollback and cold restore",Storage);
         yield return("Keyed random box1122 actual handler delta ACK before N13 replay and inactivity",Handler);
+        yield return("Keyed random box1122 native ACK gain then sorted N14 clears key and publishes merged reward",NativeHandler);
         yield return("Keyed random box complete resource block rejects extra reward and missing key",Resources);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual100 ancient relic complete fixed reward and preserved activity2554",Actual);}
-    private static async Task<QuestCinematicTests.Fixture> Create()
+    private static async Task<QuestCinematicTests.Fixture> Create(bool nativeLayout=false)
     {
         var f=await QuestCinematicTests.Fixture.Create("random-box");var now=DateTimeOffset.UtcNow;
+        if(nativeLayout)
+        {
+            // The observed source and merged reward use slots beyond the default 32-cell tab.
+            f.Sql("UPDATE local_entry_characters SET bag_expansion=24");
+            f.Assets=await f.Store.ReadAssetsAsync(f.Account,default);
+        }
         var seeded=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[LocalGiftBoxRules.Grant(Definition.Source,5,now),
-            LocalGiftBoxRules.Grant(Definition.Key,5,now),LocalGiftBoxRules.Grant(Definition.Reward,7,now)],new());
+            LocalGiftBoxRules.Grant(Definition.Key,nativeLayout?4u:5u,now),LocalGiftBoxRules.Grant(Definition.Reward,7,now)],new());
+        if(nativeLayout)
+            seeded=seeded with {Items=seeded.Items.Select(row=>row with {Slot=row.Template.TemplateId switch
+                {490708133=>107,490708134=>6,490708135=>116,_=>row.Slot}}).ToImmutableArray()};
         using var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,seeded,default);
         write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;return f;
     }
@@ -113,6 +123,40 @@ internal static class LocalRandomBoxTests
         string facts=f.Facts();var rejected=await inactive.SubmitAsync(Request(f.Assets));
         Check.Equal(LocalRandomBoxStatus.Rejected,((LocalRandomBoxOutcome)rejected.Outcome!).Result);Check.Equal(facts,f.Facts());
     }
+    private static async Task NativeHandler()
+    {
+        var f=await Create(nativeLayout:true);
+        await using var owner=new GameSession(8,new Bootstrap(f,new LocalRandomBoxExecutor(f.Store,new Catalog(),new FoundationExecutor())));
+        await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("RandomBoxBoot"));
+        var frames=new List<WirePacket>();
+        var context=new RouteContext(owner,(raw,_)=>{frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
+        var handler=LocalRandomBoxModule.Routes().Single().Value;
+        bool previous=Serve100.Protocol.Native.NativeGameCodec.Enabled;
+        try
+        {
+            Serve100.Protocol.Native.NativeGameCodec.Enabled=true;
+            var raw=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,1122,10,Convert.FromHexString("006B00A59C3F1D0600A69C3F1D040000"));
+            var packet=Serve100.Protocol.Native.NativeGameCodec.LengthCandidates(raw)
+                .Select(bytes=>PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ClientToServer)).Single(BodyProbes.For(1122)!.Accepts);
+            Check.Equal(15,packet.Body.Length);
+            await handler.HandleAsync(packet,context,default);
+            Check.True(frames.Select(x=>(x.Class,x.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,1122),(0,14)}));
+            Check.Equal(168,frames[0].Body.Length);
+            Check.Bytes(Convert.FromHexString("01000004006B00060001007400A79C3F1D04000000"),frames[0].Body[..21]);
+            var delta=frames[1].Body;
+            Check.Equal(3+3*153,delta.Length);
+            Check.Bytes(Convert.FromHexString("0003000600FFFFFFFF00000000"),delta[..13]);
+            Check.Bytes(Convert.FromHexString("6B00A59C3F1D01000000"),delta[(3+153)..(13+153)]);
+            Check.Bytes(Convert.FromHexString("7400A79C3F1D0B000000"),delta[(3+2*153)..(13+2*153)]);
+            var saved=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
+            Check.Equal(1u,Count(saved,490708133));Check.Equal(0u,Count(saved,490708134));Check.Equal(11u,Count(saved,490708135));
+            frames.Clear();await handler.HandleAsync(packet,context,default);
+            Check.True(frames.Select(x=>(x.Class,x.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,1122),(0,13)}));
+            Check.Equal((byte)0,frames[0].Body[0]);
+            Check.True(LocalItemRules.SameAssets(saved,await f.Store.ReadAssetsAsync(owner.Snapshot.Get<LocalAccountSnapshot>()!,default)));
+        }
+        finally{Serve100.Protocol.Native.NativeGameCodec.Enabled=previous;}
+    }
     private const string SourceText="""
         [name]
         `Relic`
@@ -175,7 +219,13 @@ internal static class LocalRandomBoxTests
         var catalog=new LocalPvfRandomBoxCatalog(provider);Check.Equal(1,catalog.Prepare([490708133]));
         var row=catalog.FindRandomBox(490708133)!;Check.Equal(490708134u,row.Key.TemplateId);Check.Equal(490708135u,row.Reward.TemplateId);
         Check.Equal((ushort)2554,row.UsableEvent);Check.True(LocalServerActivities.Current.Contains(row.UsableEvent));Check.Equal((ushort)121,row.Key.FirstBagSlot);
-        Check.Equal("1E8E3D90F677129B50F898EDB32B5724CC1A5A950C46734876C7939B9CCDFFE5",row.Source.ResourceHash);
+        // The PVF listed in resource-manifest.json (4CA336BC...) has a distinct complete set of source hashes.
+        if(row.Source.ResourceHash=="FB3F773C458C82501479AA0571083C793D48506A9558D21A54AC2BBC23563E9F")
+        {
+            Check.Equal("F7A29FAC66E1B0C2071CA604D7C5212A5A497A80B7A11DDCA34A57A4DE091F15",row.Key.ResourceHash);
+            Check.Equal("05DC72835975AB16D85A905BA18A51509B9A81702EEB49DCCA9E0CDBD0B8267B",row.Reward.ResourceHash);
+        }
+        else Check.Equal("1E8E3D90F677129B50F898EDB32B5724CC1A5A950C46734876C7939B9CCDFFE5",row.Source.ResourceHash);
         return Task.CompletedTask;
     }
 }

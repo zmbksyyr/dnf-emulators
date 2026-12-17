@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using Serve100.Game;
 using Serve100.Protocol;
 
@@ -7,6 +9,61 @@ namespace Serve100.Host;
 /// <summary>Native Destiny2 adaptation using the existing routes, serial owner and bounded transport.</summary>
 public static class LocalFateModule
 {
+    // The observed first deadline survives returning to character selection.
+    // This is only a connection-local display cache. No rewards or permanent
+    // progress can be obtained from a client-supplied timestamp.
+    private sealed class Timer4170
+    {
+        public long Epoch;
+        public byte[]? Rows;
+    }
+    private static readonly ConditionalWeakTable<GameSession,Timer4170> Timers4170=new();
+    public static byte[] ProjectEvent4170(GameSession session,byte[] body)
+    {
+        if(body.Length!=952||session.Snapshot.Get<LocalAccountSnapshot>() is not {Selected:not null} owner
+            ||!LocalEntryRules.Owns(owner,session.Id))return body;
+        var clock=Timers4170.GetOrCreateValue(session);
+        lock(clock)
+        {
+            // Do not replace a completed timer or an independently populated
+            // set of rows with a value inferred from an earlier login.
+            if(BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(23))!=0
+                ||BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(25))==0
+                ||body.AsSpan(29,54).ContainsAnyExcept((byte)0))
+            {
+                clock.Rows=null;
+                return body;
+            }
+            if(clock.Epoch!=owner.Epoch||clock.Rows is null)
+            {
+                clock.Epoch=owner.Epoch;
+                clock.Rows=body[23..83];
+                return body;
+            }
+            var projected=body.ToArray();
+            clock.Rows.CopyTo(projected,23);
+            return projected;
+        }
+    }
+    private static byte[]? FirstTimerUpdate(GameSession session,uint reported)
+    {
+        if(!Timers4170.TryGetValue(session,out var clock)
+            ||session.Snapshot.Get<LocalAccountSnapshot>() is not {Selected:not null,Phase:LocalEntryPhase.TownReady} owner
+            ||!LocalEntryRules.Owns(owner,session.Id)
+            ||session.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle})return null;
+        lock(clock)
+        {
+            // 20261217-151024: N1981:150 -> C681:342 -> N1984:343 -> N1981:526.
+            // This single observed transition does not define the later rows.
+            if(clock.Epoch!=owner.Epoch||clock.Rows is not {} rows||BinaryPrimitives.ReadUInt16LittleEndian(rows)!=0)return null;
+            uint due=BinaryPrimitives.ReadUInt32LittleEndian(rows.AsSpan(2));
+            uint now=(uint)Math.Clamp(DateTimeOffset.UtcNow.ToUnixTimeSeconds(),1,int.MaxValue);
+            if(due==0||due>int.MaxValue-1080||reported!=due||now<due||now>=due+1080)return null;
+            BinaryPrimitives.WriteUInt16LittleEndian(rows,0x0100);
+            BinaryPrimitives.WriteUInt32LittleEndian(rows.AsSpan(2),due+1080);
+            return LocalFatePackets.Event4170Timer(now,rows);
+        }
+    }
     private static readonly ushort[] EventOpcodes=[1918,1919,1894,681,1895,1896,18];
     // 原生包体按块补零，TcpServer 先裁掉尾零再逐字节加长，由探针挑真实长度。
     // 没有探针时取第一个候选：成品服 C681 阵营 4B100000 09000000 00000000 会被裁成 5 字节
@@ -22,6 +79,8 @@ public static class LocalFateModule
                 if(packet.Opcode==681 && packet.Body.Length>=4
                     && System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(packet.Body)==4170)
                     {LocalFatePackets.ReadEvent4170(packet.Body);return true;}
+                if(packet.Opcode==18&&packet.Body.Length>16)
+                    {LocalInventoryDiscardPackets.Read(packet.Body);return true;}
                 _=Parse(packet);return true;
             }
             catch(ProtocolException){return false;}
@@ -48,6 +107,9 @@ public static class LocalFateModule
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1}
                 ?new(route.Key,new Handler(route.Value,catalog,battlePass)):route;
         }
+        // Commerce registers its discard-only parser while enumerating inner.
+        // The outer route also accepts the two activity receipts, 9 and 16 bytes.
+        BodyProbes.Register(18,fateProbe);
         foreach(ushort opcode in EventOpcodes.Concat(LocalFateRules.AuxiliaryReportOpcodes))
         {
             var key=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,opcode);
@@ -70,6 +132,8 @@ public static class LocalFateModule
                 uint kind;
                 try{kind=LocalFatePackets.ReadEvent4170(packet.Body);}
                 catch(ProtocolException){return new("LocalEvent4170Ignored","Malformed event report");}
+                if(kind is not (0 or 1 or 8))
+                    return new("LocalEvent4170Ignored",$"Unverified event action {kind}");
                 if(kind==8)
                 {
                     var snapshot=context.Session.Snapshot;
@@ -77,8 +141,9 @@ public static class LocalFateModule
                         &&snapshot.Get<LocalAccountSnapshot>() is {} owner
                         &&snapshot.Get<LocalFateState>()?.Current(owner,dungeon)==true)
                         return new("LocalEvent4170Ignored","Fate run active");
-                    await Send(context,packet.Sequence,0,1984,LocalFatePackets.InactiveEvent4170Timer(
-                        checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds())),token);
+                    // No supported live timer: only the short ACK path is known.
+                    if(FirstTimerUpdate(context.Session,BinaryPrimitives.ReadUInt32LittleEndian(packet.Body[8..])) is {} timer)
+                        await Send(context,packet.Sequence,0,1984,timer,token);
                 }
                 await Send(context,packet.Sequence,1,681,LocalFatePackets.Event4170Reply(kind),token);
                 return new(kind is 1 or 8?"LocalEvent4170Acknowledged":"LocalEvent4170Rejected",$"kind={kind}");

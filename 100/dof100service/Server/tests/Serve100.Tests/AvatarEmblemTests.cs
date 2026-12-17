@@ -5,6 +5,7 @@ using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 namespace Serve100.Tests;
 internal static class AvatarEmblemTests
 {
@@ -22,6 +23,7 @@ internal static class AvatarEmblemTests
     {
         yield return("Emblem PVF multi-colour masks preserve platinum separation and fail closed on unknown fields",Masks);
         yield return("Emblem double-colour avatar and four-colour equipment commit once per native replay and survive cold login",Replays);
+        yield return("Emblem worn and bag wire sequences use committed native cores, remaining and depleted material rows",NativeSequences);
         yield return("Emblem 201/907/908 native packets reject padding and mismatched colors",Packets);
         yield return("Emblem 201/908/907 plans persist their socket blocks and roll back atomically",Storage);
     }
@@ -31,7 +33,7 @@ internal static class AvatarEmblemTests
     private static long Now=>DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     private static LocalSpecialTemplate AvatarTemplate()=>SpecialAssetsTests.Template(LocalSpecialItemKind.Avatar)
         with{InitialAvatarSocketCount=2,InitialAvatarSocketLayout=new(4,4)};
-    private static async Task<QuestCinematicTests.Fixture> Create()
+    private static async Task<QuestCinematicTests.Fixture> Create(byte space=1,uint materialCount=1)
     {
         var f=await QuestCinematicTests.Fixture.Create("emblem");
         var template=AvatarTemplate();
@@ -39,9 +41,15 @@ internal static class AvatarEmblemTests
             new LocalAvatarDetail(Guid.Empty,LocalSpecialAssetsRules.InitialAvatarSockets(template),ImmutableArray<byte>.Empty,0));
         await f.Save(f.Account.Selected! with {Gameplay=f.Account.Selected!.Gameplay
             with{SpecialAssets=new LocalSpecialAssetsState([avatar])}});
+        if(space==3)
+        {
+            var selected=f.Account.Selected!;
+            var worn=selected.Gameplay.SpecialAssets.Items.Single() with {Location=3};
+            await f.Save(selected with {Gameplay=selected.Gameplay with {SpecialAssets=new([worn])}});
+        }
         var granted=LocalAssetsRules.PlanGrant(f.Account,f.Assets,
             new LocalAssetGrant(Equipment(),1,new(1234567u,45)),
-            new LocalAssetGrant(SocketMaterial(),1,new(1234567u,0)),
+            new LocalAssetGrant(SocketMaterial(),materialCount,new(1234567u,0)),
             new LocalAssetGrant(Emblem(2520000),2,new(1234567u,0)),
             new LocalAssetGrant(Emblem(2500000),1,new(1234567u,0)));
         using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,granted,default))
@@ -64,7 +72,9 @@ internal static class AvatarEmblemTests
         var socketWriter=new PacketWriter(16);socketWriter.U16(9).U32(700001).U16(289);
         var socketBody=new byte[16];socketWriter.Bytes().CopyTo(socketBody,0);
         Check.Equal((ushort)289,LocalEmblemPackets.ReadSocket(socketBody).Material);
-        Check.Bytes([1,1,0x21,0x01,20,0,0,0],LocalEmblemPackets.Accepted([new(289,20)]));
+        Check.Bytes([1,9,0,0x21,0x01],LocalEmblemPackets.AcceptedSocket(9,289));
+        Check.Equal((ushort)9,LocalEmblemPackets.ReadSocket([..socketBody,..new byte[7]]).Target);
+        Check.Throws<ProtocolException>(()=>LocalEmblemPackets.ReadSocket([..socketBody,..new byte[8]]));
         return Task.CompletedTask;
     }
     private static Task Masks()
@@ -92,9 +102,21 @@ internal static class AvatarEmblemTests
             =>ValueTask.FromResult(new CommandEffect("Seed",new LocalAssetsOutcome(LocalAssetsStatus.Projected,
                 f.Account,f.Assets,Apply:true,ApplyAccount:true)));
     }
-    private static async Task Replays()
+    private static Task Replays()=>VerifySequence(1,1);
+    private static async Task NativeSequences()
     {
-        var f=await Create();var catalog=new Catalog();
+        bool enabled=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            await VerifySequence(1,1);
+            await VerifySequence(3,2);
+        }
+        finally{NativeGameCodec.Enabled=enabled;}
+    }
+    private static async Task VerifySequence(byte space,uint materialCount)
+    {
+        var f=await Create(space,materialCount);var catalog=new Catalog();
         var initial=LocalAssetsRules.PlanGrant(f.Account,f.Assets,new LocalAssetGrant(Emblem(2550018),2,new(0,0)),
             new LocalAssetGrant(Emblem(2550000),1,new(0,0)));
         using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,initial,default))
@@ -117,14 +139,43 @@ internal static class AvatarEmblemTests
             var packet=PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ClientToServer);
             return (await handlers[op].HandleAsync(packet,context,default)).Outcome;
         }
+        ushort dual=Slot(f,2550018),all=Slot(f,2550000),equipment=Slot(f,700001),material=Slot(f,LocalEquipmentSocketRules.MaterialTemplate);
+        void VerifyFrames(ushort op)
+        {
+            ushort first=op==201&&space==1?(ushort)13:(ushort)14;
+            Check.True(frames.Select(p=>p.Opcode).SequenceEqual(op==908?new ushort[]{14,908,14}:new ushort[]{first,op}));
+            Check.True(frames.All(p=>p.Sequence==op));
+            Check.True(frames[0].Class==0&&frames[1].Class==1);
+            var target=frames[0].Body;
+            if(op==201)
+            {
+                Check.Equal(space,target[0]);
+                int start=(space==1?5:3)+ItemCore.Width+4;
+                foreach(int offset in new[]{2,8})
+                    Check.Equal(2550018,BinaryPrimitives.ReadInt32LittleEndian(target.AsSpan(start+offset)));
+                return;
+            }
+            Check.Equal(3+ItemCore.Width,target.Length);
+            Check.Bytes(new PacketWriter().U8(0).U16(1).U16(equipment).U32(700001).Bytes(),target[..9]);
+            Check.Equal((byte)2,target[63]);
+            Check.Equal(op==908?-1:2550000,BinaryPrimitives.ReadInt32LittleEndian(target.AsSpan(64)));
+            if(op!=908)return;
+            Check.Equal((byte)0,frames[2].Class);
+            var spent=frames[2].Body;
+            Check.Equal(3+ItemCore.Width,spent.Length);
+            Check.Bytes(new PacketWriter().U8(0).U16(1).U16(material)
+                .U32(materialCount==1?uint.MaxValue:LocalEquipmentSocketRules.MaterialTemplate).U32(materialCount-1).Bytes(),spent[..13]);
+            if(materialCount==1)Check.True(spent.Skip(9).All(b=>b==0));
+        }
         async Task Apply(ushort op,byte[] body,ushort source,string prefix)
         {
             Check.Equal(prefix+"Used",await Send(op,body));
-            Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{13,op,13}));
-            Check.Bytes(LocalEmblemPackets.Accepted([new(source,0)]),frames[1].Body);
+            VerifyFrames(op);
+            Check.Bytes(op==908?new PacketWriter().U8(1).U16(equipment).U16(source).Bytes()
+                :LocalEmblemPackets.Accepted([new(source,0)]),frames[1].Body);
             var revision=owner.Snapshot.Get<LocalAssetsSnapshot>()!.Revision;
             Check.Equal(prefix+"Replay",await Send(op,body));
-            Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{13,op,13}));
+            VerifyFrames(op);
             Check.Bytes(LocalEmblemPackets.Rejected(),frames[1].Body);
             Check.Equal(revision,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Revision);
         }
@@ -134,24 +185,24 @@ internal static class AvatarEmblemTests
             Check.Equal(op,frames.Single().Opcode);Check.Equal((byte)0,frames[0].Body[0]);
         }
         Check.Equal(f.Assets.Revision,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Revision);
-        ushort dual=Slot(f,2550018),all=Slot(f,2550000),equipment=Slot(f,700001),material=Slot(f,LocalEquipmentSocketRules.MaterialTemplate);
         Check.Throws<InvalidDataException>(()=>LocalEmblemRules.Plan(f.Account,f.Assets,
-            new(201,1,0,11,[new(dual,12,0),new(dual,12,0)]),catalog,Now));
+            new(201,space,0,11,[new(dual,12,0),new(dual,12,0)]),catalog,Now));
         Check.Throws<InvalidDataException>(()=>LocalEmblemRules.Plan(f.Account,f.Assets,
-            new(201,1,0,11,[new(all,12,0),new(all,12,1)]),catalog,Now));
-        await Apply(201,new PacketWriter().U8(1).U16(0).U32(11).U8(2).U16(dual).U32(12).U8(0).U16(dual).U32(12).U8(1).Bytes(),dual,"LocalEmblem");
+            new(201,space,0,11,[new(all,12,0),new(all,12,1)]),catalog,Now));
+        await Apply(201,new PacketWriter().U8(space).U16(0).U32(11).U8(2).U16(dual).U32(12).U8(0).U16(dual).U32(12).U8(1).Bytes(),dual,"LocalEmblem");
         await Apply(908,new PacketWriter().U16(equipment).U32(13).U16(material).Bytes(),material,"LocalEquipmentSocket");
         await Apply(907,new PacketWriter().U16(equipment).U32(13).U8(1).U16(all).U32(14).U8(0).Bytes(),all,"LocalEquipmentEmblem");
         var more=new PacketWriter().U16(equipment).U32(13).U8(1).U16(Slot(f,2520000)).U32(15).U8(0).Bytes();
         Check.Equal("LocalEquipmentEmblemRejected",await Send(907,more));
         await f.Reconnect(Guid.NewGuid());
-        var sockets=f.Account.Selected!.Gameplay.SpecialAssets.Items.Single(x=>x.Location==1&&x.Slot==0).Avatar!.Sockets;
+        var sockets=f.Account.Selected!.Gameplay.SpecialAssets.Items.Single(x=>x.Location==space&&x.Slot==0).Avatar!.Sockets;
         foreach(int at in new[]{2,8})Check.Equal(2550018,BinaryPrimitives.ReadInt32LittleEndian(sockets.AsSpan(at,4)));
         var saved=LocalItemRules.All(f.Assets).ToList();
         var raw=saved.Single(x=>x.Template.TemplateId==700001).Raw119;
         Check.Equal(2550000,BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(61,4)));
         Check.Equal(-1,BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(65,4)));
-        Check.True(saved.All(x=>x.Template.TemplateId is not (2550018 or 2550000 or LocalEquipmentSocketRules.MaterialTemplate)));
+        Check.True(saved.All(x=>x.Template.TemplateId is not (2550018 or 2550000)));
+        Check.Equal(materialCount-1,saved.SingleOrDefault(x=>x.Template.TemplateId==LocalEquipmentSocketRules.MaterialTemplate)?.Count??0);
         Check.Equal(2u,saved.Single(x=>x.Template.TemplateId==2520000).Count);
     }
     private static async Task Storage()

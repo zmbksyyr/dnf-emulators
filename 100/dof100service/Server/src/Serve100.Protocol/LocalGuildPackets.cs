@@ -54,12 +54,16 @@ public static class LocalGuildPackets
         switch(opcode)
         {
             // 空正文（客户端补块后可能带若干 0）
-            case MemberListOpcode: case MemberListNextOpcode: case MemberListAllNextOpcode: case DisbandOpcode:
-            case ApplyListOpcode: case JoinInfoOpcode: case CreateCancelOpcode: case MyCharactersOpcode: case AccountIndexOpcode:
+            case MemberListNextOpcode: case MemberListAllNextOpcode: case ApplyListOpcode: case CreateCancelOpcode:
+                RequireZeroTail(body,0);
+                return new(opcode,0,0,"","",0);
+            case MemberListOpcode: case DisbandOpcode:
+            case JoinInfoOpcode: case MyCharactersOpcode: case AccountIndexOpcode:
             case JoinCheckOpcode:
                 return new(opcode,0,0,"","",0);
             case MemberListAllOpcode: // 0x3FC900D：U32
-                return new(opcode,0,r.Remaining>=4?r.U32():0,"","",0);
+                RequireZeroTail(body,4);
+                return new(opcode,0,r.U32(),"","",0);
             case CreateCommitOpcode: // 0x4B9405F：U32 1
                 return new(opcode,0,r.U32(),"","",0);
             case NameCheckOpcode: case PromotionCheckOpcode: case NoticeOpcode: // 单个 STR
@@ -77,19 +81,36 @@ public static class LocalGuildPackets
             case CancelApplyOpcode: // 0xDDB55A：U32 公会ID
                 return new(opcode,0,r.U32(),"","",0);
             case ApproveOpcode: // 0x4BEEF47：U32 角色ID + U8 region
-            {uint id=r.U32();return new(opcode,r.U8(),id,"","",0);}
+            {RequireZeroTail(body,5);uint id=r.U32();return new(opcode,r.U8(),id,"","",0);}
             case DenyOpcode: // 0x4BEEDD8：U32 角色ID + U32 region
-            {uint id=r.U32();r.U32();return new(opcode,0,id,"","",0);}
+            {
+                RequireZeroTail(body,8);
+                uint id=r.U32(),region=r.U32();
+                if(region>byte.MaxValue)throw new ProtocolException("Guild applicant region does not fit the roster key");
+                return new(opcode,(byte)region,id,"","",0);
+            }
             case DetailOpcode: // 0x276A7D5：STR 公会名 + U32
-            {string name=Str(ref r,64);return new(opcode,0,r.Remaining>=4?r.U32():0,name,"",0);}
+            {
+                string name=Str(ref r,64);
+                RequireZeroTail(body,body.Length-r.Remaining+4);
+                return new(opcode,0,r.U32(),name,"",0);
+            }
             case BoardOpcode: // 0xDE46F4：U8 mode(2=列表) + U32 页 + U8 分类；其他 mode 为 STR 搜索词
             {
+                if(body.Length<5)throw new ProtocolException("Truncated guild board request");
                 byte mode=r.U8();
-                if(mode==2){uint page=r.Remaining>=4?r.U32():0;byte category=r.Remaining>=1?r.U8():(byte)0;return new(opcode,mode,page,"","",category);}
-                return new(opcode,mode,0,r.Remaining>=4?Str(ref r,64):"","",0);
+                if(mode==2){RequireZeroTail(body,6);return new(opcode,mode,r.U32(),"","",r.U8());}
+                string text=Str(ref r,64);
+                RequireZeroTail(body,body.Length-r.Remaining);
+                return new(opcode,mode,0,text,"",0);
             }
             default: throw new ProtocolException("Unregistered guild opcode");
         }
+    }
+    private static void RequireZeroTail(ReadOnlySpan<byte> body,int length)
+    {
+        if(body.Length<length||body[length..].IndexOfAnyExcept((byte)0)>=0)
+            throw new ProtocolException("Guild request fields are truncated or have a nonzero tail");
     }
     private static string Str(ref PacketReader r,int maximum)=>Decode(r.Block(maximum));
     public static bool TryRead(ushort opcode,ReadOnlySpan<byte> body)
@@ -116,8 +137,9 @@ public static class LocalGuildPackets
     // U32（低字节=等级）、STR 名、STR 会长、STR 宣传语、U32、U8、U8。
     public static byte[] BoardList(int total,int page,IReadOnlyList<GuildRow> rows)
     {
-        var w=new PacketWriter(8192).U8(1).U32((uint)Math.Max(0,total)).U8((byte)Math.Clamp(page,0,255)).U8((byte)Math.Min(rows.Count,255));
-        foreach(var g in rows.Take(255))
+        if(page is <0 or >byte.MaxValue||rows.Count>30||total<rows.Count)throw new ProtocolException("Invalid guild board page");
+        var w=new PacketWriter(16384).U8(1).U32((uint)total).U8((byte)page).U8((byte)rows.Count);
+        foreach(var g in rows)
             RichHead(w,g).S(g.Name,64).S(g.Master,64).S(g.Promotion,256).U32(0).U8(0).U8(0);
         return w.Bytes();
     }
@@ -161,7 +183,9 @@ public static class LocalGuildPackets
     // ACK352 消费者 0x33CB690：U32 数量 {U32 id、STR 名、U8 职业、U8 转职、U8 等级、U8、STR 留言、U32、U8 已读、U8 region}
     public static byte[] ApplyList(IReadOnlyList<ApplicantRow> rows)
     {
-        var w=new PacketWriter(8192).U8(1).U32((uint)rows.Count);
+        // 数量为 U32，申请数不受在会人数限制。按整帧上限写入，不能截断留言或静默漏行。
+        int budget=WireRules.MaximumFrameBytes-WireRules.HeaderSize(TransportKind.Game,PacketDirection.ServerToClient);
+        var w=new PacketWriter(budget).U8(1).U32((uint)rows.Count);
         foreach(var a in rows)w.U32(a.Id).S(a.Name,64).U8(a.Job).U8(a.Grow).U8(a.Level).U8(0).S(a.Message,512).U32(0).U8(0).U8(MemberRegion);
         return w.Bytes();
     }

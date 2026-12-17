@@ -53,20 +53,24 @@ public static class NativeFinishedModule
         [new(13,"0218000000000000"),..NativeFinishedTemplates.AfterSelect];
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,
-        Func<LocalBattlePassDefinition?>? battlePass=null)
+        Func<LocalBattlePassDefinition?>? battlePass=null,LocalBattlePassSchedule? schedule=null)
     {
         if(!NativeGameCodec.Enabled){foreach(var route in routes)yield return route;yield break;}
         var registered=new HashSet<RouteKey>();
         foreach(var route in routes)
         {
             registered.Add(route.Key);
-            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:4 or 8 or 63 or 120 or 143}
-                ? new(route.Key,new PushAfter(route.Value,battlePass)) : route;
+            if(route.Key is not {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1})
+            {yield return route;continue;}
+            IFrameHandler handler=route.Key.Opcode is 4 or 8 or 63 or 120 or 143
+                ?new PushAfter(route.Value,battlePass,schedule):route.Value;
+            if(RosterReplies.ContainsKey(route.Key.Opcode))handler=new BeforeSelection(handler);
+            yield return new(route.Key,handler);
         }
         foreach(var (op,hex) in FirstLoginMode ? NativeFinishedTemplates.FixedReplies : new Dictionary<ushort,string>())
         {
             RouteKey key=new(TransportKind.Game,PacketDirection.ClientToServer,1,op);
-            if(!registered.Contains(key))yield return new(key,new FixedReply(op,Convert.FromHexString(hex)));
+            if(!registered.Contains(key))yield return new(key,new LoginQuery(op,Convert.FromHexString(hex)));
         }
         RouteKey story=new(TransportKind.Game,PacketDirection.ClientToServer,1,1438),guide=new(TransportKind.Game,PacketDirection.ClientToServer,1,495);
         if(!registered.Contains(story))yield return new(story,new NativeClientViewFlags.StoryDigestAccepted());
@@ -98,15 +102,62 @@ public static class NativeFinishedModule
     // 教程副本里 1/1873 回 01 之后紧跟 0/2035（376 字节），客户端随后才发 1/37 加载完成。
     private const string After1873Hex="0100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008C361E6B0000000000000000000000000000000000000000B0040000000000000000000000000000010000000000000000000000000000000000000000000000201C000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000A3230000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
 
-    private sealed class FixedReply(ushort opcode,byte[] body) : IFrameHandler
+    // fin-enter / scan2-fin: after an unsuccessful selection these requests have a failure
+    // envelope even before town bootstrap. Empty probes only prove the zero-length branch.
+    private static readonly IReadOnlyDictionary<ushort,(byte Error,int Size,bool EmptyOnly)> RosterReplies=
+        new Dictionary<ushort,(byte,int,bool)>
+        {
+            [2]=(0,16,true),[16]=(4,16,false),[17]=(1,16,false),[120]=(2,8,false),[143]=(2,16,false),
+            [140]=(1,16,false),[352]=(1,16,false),[737]=(1,16,false),[1445]=(1,16,false),
+            [41]=(22,8,true),[44]=(2,16,true),[45]=(4,16,true),[201]=(4,8,true),[206]=(17,4,true),
+            [256]=(2,16,true),[897]=(1,8,true),[907]=(4,8,true),[908]=(4,16,true),
+            [1122]=(2,16,true),[1772]=(1,8,true),[1830]=(2,4,true)
+        };
+    private static bool InRoster(GameSession session)=>session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:null} account
+        && LocalEntryRules.CanManageRoster(account)&&LocalEntryRules.Owns(account,session.Id);
+    private sealed class BeforeSelection(IFrameHandler inner):IFrameHandler,IBodyProbe
+    {
+        public bool Accepts(WirePacket packet)=>inner is not IBodyProbe probe||probe.Accepts(packet);
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var (error,size,emptyOnly)=RosterReplies[packet.Opcode];
+            bool zeroBlock=packet.Opcode is 2 or 41 or 44 or 45&&packet.Body.Length==16&&packet.Body.AsSpan().IndexOfAnyExcept((byte)0)<0;
+            if(emptyOnly&&packet.Body.Length!=0&&!zeroBlock||!InRoster(context.Session))
+                return await inner.HandleAsync(packet,context,token);
+            var response=new byte[size];
+            if(packet.Opcode==2)response[0]=1;
+            else response[1]=error;
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,response),token);
+            return new(packet.Opcode==2?"NativeEmptyPathReport":"NativeSelectionRequired",$"op={packet.Opcode}");
+        }
+    }
+
+    private sealed class LoginQuery(ushort opcode,byte[] body) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
+            // ACTIVE-SCAN 364-371,397-401 distinguishes an empty query from an all-zero block.
+            bool selected=context.Session.Snapshot.Get<LocalAccountSnapshot>() is {} account
+                &&LocalEntryRules.CanTownSync(account)&&LocalEntryRules.Owns(account,context.Session.Id);
+            byte error=opcode switch
+            {
+                433 when packet.Body.Length==0||packet.Body[0]==0=>7,
+                637 when packet.Body.Length!=0=>2,
+                1499 when packet.Body.Length==0||!selected=>2,
+                1873 when packet.Body.Length==0||!selected=>1,
+                _=>0
+            };
+            if(error!=0)
+            {
+                byte[] rejected=[0,error,0,0,0,0,0,0];
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,rejected),token);
+                return new("NativeLoginQueryRejected",$"op={opcode}; error={error}");
+            }
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,body),token);
             if(opcode==1873)
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2035,packet.Sequence,
                     NativeEventClock.Project(2035,Convert.FromHexString(After1873Hex),checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()))),token);
-            return new("NativeFinishedFixedReply",$"op={opcode}; reply copied from finished-server capture");
+            return new("NativeLoginQueryAccepted",$"op={opcode}");
         }
     }
 
@@ -114,12 +165,13 @@ public static class NativeFinishedModule
     // 156). The native client applies the pushed value locally, so login must send
     // the current character's used/limit; a static full bar makes fatigue items
     // fail the client's local check and no 1/507 request is ever sent.
-    public static byte[] PushBody(NativeFinishedTemplates.Push push,LocalAccountSnapshot? account)
+    public static byte[] PushBody(NativeFinishedTemplates.Push push,LocalAccountSnapshot? account,LocalBattlePassSchedule? schedule=null)
         =>push.Opcode switch
         {
             36 when account?.Selected is {} selected=>LocalEntryPackets.Fatigue(LocalEntryModule.View(selected)),
             // 角色列表和选角共用此模板。尚无回归资格判定，不把样本中的回归活动推给所有账号。
-            108=>NativeEventListTemplate.WithoutEvent(push.Body,2531),
+            108=>NativeEventListTemplate.WithoutEvent(push.Body,2531,schedule?.Active(DateTimeOffset.UtcNow)==true
+                ?(checked((uint)schedule.StartsAt),checked((uint)schedule.EndsAt)):(0u,0u)),
             // 模板 0/342 是成品服样本角色的空已完成表，会把刚发的真实表覆盖掉。
             342 when account?.Selected is {} cleared=>LocalQuestsPackets.ClearedNative(cleared.Gameplay.Quests.Cleared),
             1370=>NativeClientViewFlags.StoryDigest(push.Body,account),
@@ -132,7 +184,7 @@ public static class NativeFinishedModule
     // 与 108 中隐藏的活动 2531 保持一致，避免套用样本账号的回归奖励可领状态和欢迎信。
     // N1141 已由 LocalClassChangeModule 在加载角色时发送。补发零表会抹掉次数和资格。
     public static bool Sent(NativeFinishedTemplates.Push push)=>push.Opcode is not (1141 or 1811 or 1935);
-    private sealed class PushAfter(IFrameHandler inner,Func<LocalBattlePassDefinition?>? battlePass) : IFrameHandler
+    private sealed class PushAfter(IFrameHandler inner,Func<LocalBattlePassDefinition?>? battlePass,LocalBattlePassSchedule? schedule) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -181,7 +233,8 @@ public static class NativeFinishedModule
                 var body=push.Opcode switch
                 {
                     1850 or 1851 or 1852 or 1863=>LocalBattlePassModule.NativeBody(push,context.Session.Snapshot.Get<LocalAccountSnapshot>(),season),
-                    1981 or 2035=>NativeEventClock.Project(push.Opcode,push.Body,now),
+                    1981=>LocalFateModule.ProjectEvent4170(context.Session,NativeEventClock.Project(push.Opcode,push.Body,now)),
+                    2035=>NativeEventClock.Project(push.Opcode,push.Body,now),
                     _=>PushBody(context,push)
                 };
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,push.Opcode,packet.Sequence,body),token);
@@ -190,7 +243,7 @@ public static class NativeFinishedModule
             await context.RecordResultAsync("NativeFinishedPushes",$"{when}=1/{packet.Opcode}; count={sent}");
         }
         // 0/413 商城积分：模板是 0，换成账号钱包里的真实积分。
-        private static byte[] PushBody(RouteContext context,NativeFinishedTemplates.Push push)
+        private byte[] PushBody(RouteContext context,NativeFinishedTemplates.Push push)
         {
             var snapshot=context.Session.Snapshot;
             var account=snapshot.Get<LocalAccountSnapshot>();
@@ -205,7 +258,7 @@ public static class NativeFinishedModule
                         characterLimits:context.CharacterCashPurchaseLimits,policies:context.CashPurchasePolicies,
                         characterPolicies:context.CharacterCashPurchasePolicies);
             }
-            return NativeFinishedModule.PushBody(push,account);
+            return NativeFinishedModule.PushBody(push,account,schedule);
         }
         private static bool InTown(GameSession session)=>
             session.Snapshot.Get<LocalDungeonState>()?.Phase is null or LocalDungeonPhase.Idle;

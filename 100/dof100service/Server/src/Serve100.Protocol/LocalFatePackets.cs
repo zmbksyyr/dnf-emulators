@@ -32,12 +32,23 @@ public sealed record LocalFateWireObject(byte SourceOrdinal,uint SceneSlot,uint 
 /// currency, equipment, or reward authority; Host must publish a Game decision first.</summary>
 public static class LocalFatePackets
 {
-    // Event 4170 shares C681 with event 4171. Its time field is a report, never a grant authority.
+    // 0xAB2E50 gives the minimum operand width for each action. C681 uses
+    // 16-byte blocks. Optional alignment bytes carry no additional operands.
     public static uint ReadEvent4170(ReadOnlySpan<byte> body)
     {
-        if(body.Length is <12 or >16||BinaryPrimitives.ReadUInt32LittleEndian(body)!=4170||body[12..].ContainsAnyExcept((byte)0))
+        if(body.Length<12||BinaryPrimitives.ReadUInt32LittleEndian(body)!=4170)
             throw new ProtocolException("Invalid event 4170 report");
-        return BinaryPrimitives.ReadUInt32LittleEndian(body[4..]);
+        uint action=BinaryPrimitives.ReadUInt32LittleEndian(body[4..]);
+        int width=action switch
+        {
+            0 or 1 or 8 or 10=>12,
+            3 or 5 or 7 or 9 or 11=>16,
+            2 or 4 or 6=>20,
+            _=>throw new ProtocolException("Unknown event 4170 action")
+        };
+        if(body.Length<width||body.Length>(width==20?32:16)||body[width..].ContainsAnyExcept((byte)0))
+            throw new ProtocolException("Invalid event 4170 operands or padding");
+        return action;
     }
     public static byte[] Event4170Reply(uint kind)
     {
@@ -55,11 +66,14 @@ public static class LocalFatePackets
         }
         return ack;
     }
-    // No verified reward owner yet. Preserve the existing disabled timer only for the timer request.
-    public static byte[] InactiveEvent4170Timer(uint now)
+    // N1984 stores ten (U16, U32) rows. The same sixty bytes occur at
+    // N1981 offset 23. In particular, byte 9 is not a standalone reward tier.
+    public static byte[] Event4170Timer(uint now,ReadOnlySpan<byte> rows)
     {
-        var timer=new byte[68];timer[0]=8;timer[9]=5;
+        if(rows.Length!=60||now is 0 or >int.MaxValue)throw new ProtocolException("Invalid event 4170 timer");
+        var timer=new byte[68];timer[0]=8;
         BinaryPrimitives.WriteUInt32LittleEndian(timer.AsSpan(4),now);
+        rows.CopyTo(timer.AsSpan(8));
         return timer;
     }
 

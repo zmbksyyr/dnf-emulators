@@ -22,6 +22,8 @@ internal static class PartyWorldTests
         yield return("Party world invite answer kick leader leave chat and disconnect",PartyLifecycle);
         yield return("Party world repeated C12 with a live roster never emits a failure announcement",CreateWithRoster);
         yield return("Party world C17 town and solo Fate echo before ACK without leaking to town",SelfChat);
+        yield return("Party C10 C11 and C166 preserve request identity and exclude reselected peers",SelectionGuards);
+        yield return("Party dungeon forwards only newly committed C46 and C117 events after both loads",SettlementForwarding);
         yield return("Party world UDP relay endpoint table probe and forwarding",RelayAndProbe);
     }
 
@@ -44,6 +46,8 @@ internal static class PartyWorldTests
         var choiceRefuse=LocalPartyWorldPackets.ReadPeerAnswer(Hex("0100 00 01000000"));
         Check.True(choiceRefuse.Refused);
         Check.Throws<ProtocolException>(()=>LocalPartyWorldPackets.ReadPeerAnswer(Hex("0100 00 00000000 01")));
+        Check.Throws<ProtocolException>(()=>LocalPartyWorldPackets.ReadPeerAnswer(Hex("0100 00 01000000 01")));
+        Check.Throws<ProtocolException>(()=>LocalPartyWorldPackets.ReadPeerAnswer(Hex("0100 00 01000000 8501")));
         Check.Throws<ProtocolException>(()=>LocalPartyWorldPackets.ReadPeerAnswer(Hex("0100 02 000000")));
         Check.Equal((byte)2,LocalPartyWorldPackets.ReadSlot([2,0,0,0]));
         Check.Throws<ProtocolException>(()=>LocalPartyWorldPackets.ReadSlot([4]));
@@ -132,6 +136,7 @@ internal static class PartyWorldTests
         =>await world.EnterTownAsync(peer.Session,peer.View() with {Town=peer.Town,Area=peer.Area,X=peer.X,Y=peer.Y},peer.Profile(),CancellationToken.None);
 
     private sealed record Select(ushort Actor,LocalDungeonPhase Phase=LocalDungeonPhase.Idle,bool SameRun=true):SessionCommand;
+    private sealed record Remember(LocalDungeonPendingConfirmationState Pending):SessionCommand;
     private sealed record Scene(ImmutableArray<IModuleState> StateChanges):IModuleOutcome
     {public string Status=>"Ready";}
     private sealed class PartyExecutor:ICommandExecutor
@@ -140,7 +145,10 @@ internal static class PartyWorldTests
         {
             if(command is Select select)
             {
-                var character=new LocalCharacter(select.Actor,0,"Test",0,100,1,1,new LocalCharacterStats(ImmutableDictionary<string,long>.Empty),
+                var stats=new[]{"hp_max","mp_max","strength","vitality","intelligence","spirit","fire_resistance",
+                    "water_resistance","dark_resistance","light_resistance","inventory_limit","hp_regen_speed",
+                    "mp_regen_speed","move_speed","attack_speed","cast_speed","hit_recovery","jump_power","weight"};
+                var character=new LocalCharacter(select.Actor,0,"Test",0,100,1,1,new LocalCharacterStats(stats.ToImmutableDictionary(k=>k,_=>100L)),
                     38,1,450,234,5,0,"hash");
                 var account=new LocalAccountSnapshot("local",context.SessionId,1,LocalEntryPhase.TownReady,[character],character);
                 var run=new LocalDungeonState(context.SessionId,1,character.Id,select.Phase,0,[]){RunId=Guid.NewGuid()};
@@ -148,8 +156,17 @@ internal static class PartyWorldTests
                     {Authorized=select.Phase!=LocalDungeonPhase.Idle};
                 return ValueTask.FromResult(new CommandEffect("Scene",new Scene([account,run,fate])));
             }
-            var create=(LocalOrdinaryPartyCreateCommand)command;
+            if(command is Remember saved)return ValueTask.FromResult(new CommandEffect("Scene",new Scene([saved.Pending])));
             var current=context.Snapshot.Get<LocalAccountSnapshot>()!;
+            if(command is LocalDungeonPartyRosterCommand)
+                return ValueTask.FromResult(new CommandEffect("Roster",new LocalDungeonOutcome(LocalDungeonStatus.Sync,current,
+                    context.Snapshot.Get<LocalDungeonState>()!)));
+            if(command is LocalDungeonFollowCommand follow)
+            {
+                var next=follow.Leader with {Owner=context.SessionId,CharacterId=current.Selected!.Id,RunId=Guid.NewGuid()};
+                return ValueTask.FromResult(new CommandEffect("Follow",new LocalDungeonOutcome(LocalDungeonStatus.EntryStarted,current,next,true)));
+            }
+            var create=(LocalOrdinaryPartyCreateCommand)command;
             var party=new LocalOrdinaryPartyState(context.SessionId,1,current.Selected!.Id,0,create.KindRaw,create.TitleStyle,
                 create.TitleBytes,create.Capacity,create.Difficulty,create.DetailRaw8,create.OptionsRaw);
             return ValueTask.FromResult(new CommandEffect("Party",new LocalOrdinaryPartyOutcome(create.Supported,current,party)));
@@ -238,6 +255,101 @@ internal static class PartyWorldTests
         await Dispatch(handler,sender,17,solo);
         AssertEcho("0207000002000000414200000000");
         Check.Equal(0,other.Out.Count);
+    }
+
+    private static async Task SelectionGuards()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var a=new Peer(1,"Tom",38,1,executor:new PartyExecutor());var b=new Peer(2,"Eva",38,1,executor:new PartyExecutor());
+        await using var owner=a.Session;await using var guest=b.Session;
+        await owner.SubmitAsync(new Select(1));await guest.SubmitAsync(new Select(2));
+        await Register(world,a,1,"first");await Register(world,b,2,"second");
+        await Enter(world,a);await Enter(world,b);
+        var handler=new LocalPartyWorldModule(world);
+        await world.InviteAsync(owner,new(2,0,0,0,0),1,default);
+        await Check.ThrowsAsync<ProtocolException>(()=>Dispatch(handler,b,11,Hex("0100 00 01000000 0200")));
+        b.Clear();await Dispatch(handler,b,11,Hex("0100 00 00000000"));
+        Check.Bytes([1,1,0,0],b.Frames().Single(f=>f.Class==1&&f.Opcode==11).Body);
+        a.Clear();b.Clear();await Dispatch(handler,b,166,[]);
+        Check.Bytes(Hex("02 0100 64000000 0200 64000100"),b.Frames().Single(f=>f.Class==0&&f.Opcode==153).Body);
+        Check.Equal(0,a.Out.Count);
+        await owner.SubmitAsync(new Select(3));
+        b.Clear();await Dispatch(handler,a,166,[]);
+        await Dispatch(handler,b,166,[]);
+        Check.Bytes(Hex("01 0200 64000100"),b.Frames().Single(f=>f.Opcode==153).Body);
+        await Dispatch(handler,b,17,Hex("02010000000000020000002334000000"));
+        Check.Equal(0,a.Out.Count);
+        Check.Equal(1,b.Frames().Count(f=>f.Class==0&&f.Opcode==12));
+        b.Clear();
+        await world.WhisperAsync(guest,new(1,"hello"u8.ToArray(),"Tom"u8.ToArray()),default);
+        Check.Equal(0,a.Out.Count);
+        Check.Bytes(LocalFriendPackets.Whisper(LocalFriendPackets.WhisperMode,LocalFriendPackets.WhisperOffline,
+            "Tom"u8.ToArray(),0,"hello"u8.ToArray()),b.Frames().Single(f=>f.Class==0&&f.Opcode==65).Body);
+        await world.SendDirectoryAsync(owner,default);
+        Check.Equal(0,a.Out.Count);
+        await Dispatch(handler,a,10,Hex("0200 01 44332211 88776655"));
+        Check.Bytes([0,19,0,1],a.Frames().Single(f=>f.Class==1&&f.Opcode==10).Body);
+    }
+
+    private sealed class SettlementProbe:IFrameHandler
+    {
+        public readonly List<(ushort Op,byte Event)> Replayed=[];
+        public readonly TaskCompletionSource Completed=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            byte step=packet.Body[0];
+            if(LocalPartyWorld.Forwarding)
+            {
+                Replayed.Add((packet.Opcode,step));
+                if(step==9)Completed.TrySetResult();
+                return new("Replayed");
+            }
+            if(step==4)
+            {
+                var run=context.Session.Snapshot.Get<LocalDungeonState>()!;
+                var pending=new LocalDungeonPendingConfirmationState(run.Owner,run.Epoch,run.CharacterId,run.RunId,
+                    0,0,1,"room",0,[new(402,[4])]);
+                await context.Session.SubmitAsync(new Remember(pending),token);
+            }
+            return new(step switch
+            {
+                0=>"LocalDungeonSettlementRetiredWindow",1=>"LocalDungeonSettlementResultReplay",
+                2=>"LocalTutorialPlayResult",3=>"LocalDungeonSettlementObjectConfirmed",
+                4 or 5=>"LocalDungeonSettlementPendingConfirmation",6=>"LocalDungeonSettlementEntered",
+                7=>"LocalDungeonSettlementEntryReplay",8=>"LocalDungeonSettlementPersistenceFailure",
+                9=>"LocalDungeonSettlementCompleted",_=>throw new InvalidOperationException()
+            });
+        }
+    }
+    private static async Task SettlementForwarding()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var a=new Peer(1,"Tom",38,1,executor:new PartyExecutor());var b=new Peer(2,"Eva",38,1,executor:new PartyExecutor());
+        await using var owner=a.Session;await using var guest=b.Session;
+        await owner.SubmitAsync(new Select(1,LocalDungeonPhase.Loading));await guest.SubmitAsync(new Select(2));
+        await Register(world,a,1,"first");
+        var target=new RouteContext(guest,b.Send,(_,_)=>ValueTask.CompletedTask){NativePartyNotices=true};
+        await world.RegisterAsync(guest,b.Send,new IPEndPoint(IPAddress.Loopback,40002),19,"second",2,default,target);
+        await Enter(world,a);await Enter(world,b);
+        await world.InviteAsync(owner,new(2,0,0,0,0),1,default);
+        await world.AnswerAsync(guest,new(1,0,false),2,default);
+        var probe=new SettlementProbe();
+        var handlers=LocalPartyDungeonModule.Routes(new ushort[]{37,46,117}.Select(op=>
+            new KeyValuePair<RouteKey,IFrameHandler>(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),probe)),world)
+            .ToDictionary(x=>x.Key.Opcode,x=>x.Value);
+        var run=owner.Snapshot.Get<LocalDungeonState>()! with {Definition=new(1,1,0,0,0,new(0,0,1,[])),Seed=123};
+        await world.StartPartyDungeonAsync(owner,run,default);
+        await Dispatch(handlers[37],a,37,[37]);
+        await Dispatch(handlers[37],b,37,[37]);
+        for(byte step=0;step<=9;step++)
+        {
+            ushort op=step is >=3 and <=8?(ushort)117:(ushort)46;
+            await Dispatch(handlers[op],a,op,[step]);
+        }
+        await probe.Completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Check.True(probe.Replayed.SequenceEqual(new (ushort,byte)[]{(37,37),(117,4),(117,6),(46,9)}));
+        Check.True(b.Frames().Any(f=>f.Class==0&&f.Opcode==120));
+        Check.True(!b.Frames().Any(f=>f.Class==1&&f.Opcode==16));
     }
 
     // A town entry and each party publication end with a full directory snapshot.

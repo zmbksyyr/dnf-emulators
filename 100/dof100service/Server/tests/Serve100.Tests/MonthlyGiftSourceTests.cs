@@ -17,7 +17,7 @@ internal static class MonthlyGiftSourceTests
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
-        yield return("Actual four captured monthly gift sources open complete native160 pools while unsupported contract stays atomic",Actual);
+        yield return("Actual monthly gifts open complete native160 pools and any missing contract rejects the batch",Actual);
         yield return("Support gift actual reinforcement and amplification packages open all six intact rewards",SupportGiftTests.Actual);
     }
     private static Task Tickets()
@@ -56,20 +56,22 @@ internal static class MonthlyGiftSourceTests
     {
         var character=new LocalCharacter(1,0,"GIFT",0,100,0,0,new CommerceIntegrationTests.Characters().Get(0)!.Stats,38,0,0,0,0,0,box.Template.ResourceHash);
         var account=new LocalAccountSnapshot("local",Guid.NewGuid(),1,LocalEntryPhase.TownReady,[character],character,0);
-        var grant=LocalGiftBoxRules.Grant(box.Template,2,Now);
+        // PlanChange also checks the live clock. Keep the fixed calendar boundary in Source.
+        var grantedAt=DateTimeOffset.UtcNow;
+        var grant=LocalGiftBoxRules.Grant(box.Template,2,grantedAt);
         var source=new LocalItemAsset(Guid.NewGuid(),box.Template,2,0,74,grant.Attributes,grant.Raw119,[]);
         var before=new LocalAssetsSnapshot(account.OwnerGuid,account.Epoch,character.Id,character.Revision,[]){Items=[source]};
         Check.True(box.RandomPools.Length>0);
         foreach(var reward in box.RandomPools.SelectMany(pool=>pool.Entries).Where(row=>row.Weight>0))
             Check.True(reward.Reward.UnavailableReason is null,"Monthly gift reward must be fully supported");
-        var plan=LocalGiftBoxRules.Plan(account,before,74,[],box,Now,random:_=>0);
+        var plan=LocalGiftBoxRules.Plan(account,before,74,[],box,grantedAt,random:_=>0);
         var remaining=plan.Assets.Items.Single(row=>row.InstanceId==source.InstanceId);
         Check.Equal(1u,remaining.Count);Check.Equal(source.Attributes.ExpiresAt!.Value,remaining.Attributes.ExpiresAt!.Value);
         Check.True(plan.Rewards.Length>0);Check.Equal(2u,source.Count);
         Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,before,74,[],box,
             DateTimeOffset.FromUnixTimeSeconds(source.Attributes.ExpiresAt!.Value),random:_=>0));
         Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,before with
-            {Items=[source with {Attributes=source.Attributes with {Locked=true}}]},74,[],box,Now,random:_=>0));
+            {Items=[source with {Attributes=source.Attributes with {Locked=true}}]},74,[],box,grantedAt,random:_=>0));
     }
     private static Task Actual()
     {
@@ -83,16 +85,32 @@ internal static class MonthlyGiftSourceTests
             Check.True(box.Template.FatigueTimeMonthlyDeletion);Check.True(box.RandomUse);Check.Equal((ushort)160,box.RequestOpcode);
             VerifyOpen(box);
         }
-        // Do not turn contract service rewards into inert ordinary items or drop them.
-        catalog.Prepare([490708570]);var contract=catalog.Get(490708570)!;
-        Check.True(contract is not null);
-        Check.True(contract!.RandomPools.SelectMany(pool=>pool.Entries).Any(row=>row.Reward.UnavailableReason is not null));
+        // PVF registration now resolves all four contracts. Check each conversion, then remove one reward
+        // from a copy and require the whole batch to fail without consuming the source.
+        catalog.Prepare([490708570]);
+        var contract=catalog.Get(490708570)??throw new InvalidDataException("Missing contract package");
+        var expected=new Dictionary<uint,byte>{{43,27},{30,22},{2660703,84},{10000391,97}};
+        Check.Equal(4,contract.RandomPools.Length);
+        foreach(var pool in contract.RandomPools)
+        {
+            var row=pool.Entries.Single().Reward;
+            Check.True(row.UnavailableReason is null);
+            Check.Equal(3u,row.Count);
+            Check.True(LocalContractRegistry.TryGet(row.TemplateId,out var grantType));
+            Check.Equal(new LocalContractRegistry.ContractGrant(expected[row.TemplateId],1),grantType);
+        }
         var character=new LocalCharacter(1,0,"GIFT",0,100,0,0,new CommerceIntegrationTests.Characters().Get(0)!.Stats,38,0,0,0,0,0,contract.Template.ResourceHash);
         var account=new LocalAccountSnapshot("local",Guid.NewGuid(),1,LocalEntryPhase.TownReady,[character],character,0);
-        var grant=LocalGiftBoxRules.Grant(contract.Template,1,Now);
+        var now=DateTimeOffset.UtcNow;
+        var grant=LocalGiftBoxRules.Grant(contract.Template,1,now);
         var source=new LocalItemAsset(Guid.NewGuid(),contract.Template,1,0,74,grant.Attributes,grant.Raw119,[]);
         var before=new LocalAssetsSnapshot(account.OwnerGuid,account.Epoch,character.Id,character.Revision,[]){Items=[source]};
-        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,before,74,[],contract,Now,random:_=>0));
+        var plan=LocalGiftBoxRules.Plan(account,before,74,[],contract,now,random:_=>0);
+        Check.True(plan.Rewards.Select(row=>row.TemplateId).Order().SequenceEqual(expected.Keys.Order()));
+        var first=contract.RandomPools[0];var item=first.Entries.Single();
+        var missing=first with {Entries=[item with {Reward=item.Reward with {UnavailableReason="Test missing reward",Template=null}}]};
+        var incomplete=contract with {RandomPools=contract.RandomPools.SetItem(0,missing)};
+        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,before,74,[],incomplete,now,random:_=>0));
         Check.Equal(1u,before.Items.Single().Count);
         return Task.CompletedTask;
     }
