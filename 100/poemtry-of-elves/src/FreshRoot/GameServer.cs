@@ -1458,7 +1458,7 @@ public sealed partial class GameServer
 				int wornEquipSlot = CharStore.InternalSlotForActorSlot(wornActorSlot);
 				var wornEq = CharStore.GetEquipment(s.Selected).FirstOrDefault(e => e.EquipSlot == wornEquipSlot);
 				byte[] worn14 = (wornEq.ItemId > 0)
-					? Packets.WornUpdate14(wornActorSlot, wornEquipSlot, wornEq.ItemId, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected))
+					? Packets.WornUpdate14(wornActorSlot, wornEquipSlot, wornEq.ItemId, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected), CharStore.GetCraftState(s.Selected))
 					: Packets.WornUpdate14(wornActorSlot, wornEquipSlot, 0, null);
 				await SendAsync(stream, s, 0, 14, worn14, "op19-worn14");
 				_log.Write($"DIAG op19-worn14 id={s.Selected.Id} actorSlot={wornActorSlot} equipSlot={wornEquipSlot} item={wornEq.ItemId}");
@@ -2211,7 +2211,7 @@ public sealed partial class GameServer
             break;
         case 1786: await HandleBeastAsync(stream,s,body);break;
         case 1782: case 1783: case 1784: case 1822: case 1823: case 1891: await HandleMiangPacketAsync(stream,s,remote,op,body);break;
-        case 817: case 826: await HandleMedalGemAsync(stream,s,op,body);break;
+        case 817: case 823: case 826: await HandleMedalGemAsync(stream,s,op,body);break;
         case 527: await HandleCrystalSelectionAsync(stream,s,body);break;
         case 201: await HandleAvatarEmblemAsync(stream,s,body);break;
         case 202: await HandleAvatarDisassemblyAsync(stream,s,body);break;
@@ -3903,7 +3903,7 @@ public sealed partial class GameServer
 			if(s.DungeonId==100000151u&&!await GrantWisdomLootAsync(stream,s,Packets.WisdomRewardActor(s.MapId)))break;
             await HandleAntonClearAsync(stream,s);
             OnMiangDungeonCleared(s);
-            if(GuildDungeon.Find(s.DungeonId)!=null)CreditGuildClear(s);
+            if(GuildDungeon.Find(s.DungeonId)!=null)await CreditGuildClearAsync(stream,s);
             await ReviveClearedPartyAsync(s);
             s.SettlementPublished = true;
             await BattlePassFactAsync(stream,s,0,1);

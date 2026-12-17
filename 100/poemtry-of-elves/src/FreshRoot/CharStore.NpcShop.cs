@@ -135,25 +135,37 @@ public sealed partial class CharStore
         }
 
         long grant = NpcShopGrantItem(item);
-        var old = inv.FirstOrDefault(x => x.ItemId == grant);
         int slot;
-        if (old.ItemId > 0)
+        string next;
+        if (MedalDaphne.Dedicated(grant))
         {
-            slot = old.Slot;
-            long total = checked(old.Count + qty);
-            if (total > int.MaxValue) return null;
-            inv.Remove(old);
-            inv.Add((slot, grant, total));
+            // 110: 公会勋章与守护珠进入专属背包 list38，不占主背包格。
+            var bag = GetMedals(row);
+            var trial = bag.Select(x => x with { }).ToList();
+            if (!TryAddMedals(trial, new[] { (grant, (long)qty) })) return null;
+            slot = trial.Where(x => x.Item == grant).OrderBy(x => x.Slot).Last().Slot;
+            next = WithGold(WithInventory(WithMedals(row.StateJson, trial), inv), GetGold(row) - (int)goldCost);
         }
         else
         {
-            var range = CategoryRange(grant);
-            slot = FirstFreeSlot(inv.Select(x => x.Slot).ToHashSet(), range.Start, range.End);
-            if (slot < 0) return null;
-            inv.Add((slot, grant, qty));
+            var old = inv.FirstOrDefault(x => x.ItemId == grant);
+            if (old.ItemId > 0)
+            {
+                slot = old.Slot;
+                long total = checked(old.Count + qty);
+                if (total > int.MaxValue) return null;
+                inv.Remove(old);
+                inv.Add((slot, grant, total));
+            }
+            else
+            {
+                var range = CategoryRange(grant);
+                slot = FirstFreeSlot(inv.Select(x => x.Slot).ToHashSet(), range.Start, range.End);
+                if (slot < 0) return null;
+                inv.Add((slot, grant, qty));
+            }
+            next = WithGold(WithInventory(row.StateJson, inv), GetGold(row) - (int)goldCost);
         }
-
-        string next = WithGold(WithInventory(row.StateJson, inv), GetGold(row) - (int)goldCost);
         foreach (var lim in offer.Limits)
         {
             string pKey = $"{npc}:{shop}:{item}:{lim.Period}:{LimitPeriodKey(lim.Period, now)}";

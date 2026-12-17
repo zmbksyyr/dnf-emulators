@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading.Tasks;
 using Npgsql;
 
 namespace FreshRoot;
@@ -108,11 +109,24 @@ public sealed partial class GameServer
         return true;
     }
 
-    private void CreditGuildClear(GameSession s)
+    private const long GuildClearRewardBox = 490011649; // 公会守护珠礼袋（PVF guilddungeonstyle: gauge ratio 99/100）
+    private async Task CreditGuildClearAsync(Stream stream, GameSession s)
     {
         if(!GuildDungeon.BossDefeated(s)||s.GuildInstance==0||s.DungeonEnteredAt==default)return;
         try{_store.GuildAction(s.Selected,"dungeon-clear",s.GuildInstance,amount:(int)s.DungeonId,
             clearTime:s.DungeonEnteredAt.UtcTicks);}
         catch(Exception ex){_log.Write($"guild clear rejected char={s.Selected.Id} dungeon={s.DungeonId} error={ex.GetType().Name}");}
+        // 110 LocalGuildDungeonProgressRules.Grants: 每人每次通关按当前净化度档位发放 490011649×1。
+        try
+        {
+            var add=_store.AddInventoryItem(s.Selected.AccountId,s.Selected.Id,GuildClearRewardBox,1);
+            if(add.Row==null){_log.Write($"DIAG guild-clear-reward-failed char={s.Selected.Id} item={GuildClearRewardBox}");return;}
+            ApplyTicketRow(s,add.Row);
+            if(add.Slot>=0)
+                await SendAsync(stream,s,0,14,Packets.UpdateItem14(add.Slot,GuildClearRewardBox,add.NewCount,
+                    CharStore.GetUnsealed(s.Selected),CharStore.GetDurability(s.Selected)),"guild-clear-box14");
+            _log.Write($"DIAG guild-clear-reward char={s.Selected.Id} dungeon={s.DungeonId} item={GuildClearRewardBox} slot={add.Slot} count={add.NewCount}");
+        }
+        catch(Exception ex){_log.Write($"DIAG guild-clear-reward-failed char={s.Selected.Id} error={ex.GetType().Name}");}
     }
 }

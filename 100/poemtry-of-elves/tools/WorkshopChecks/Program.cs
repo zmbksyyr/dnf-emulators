@@ -740,6 +740,142 @@ using (var uaDb=new TestDatabase("unique_upgrade_sockets"))
         "unique avatar upgrade inherits rare socket hex: "+(upSock==null?"null":Convert.ToHexString(upSock)));
 }
 
+
+// 公会勋章系统（110 LocalMedalInventory/LocalMedalGem）：list38 勋章/守护珠背包、C823 镶嵌、商店与礼盒入包。
+using (var gmDb=new TestDatabase("guild_medal"))
+{
+    object[] gmMedalBag={new{Slot=0,Item=100380058,Count=1,Gems=""},new{Slot=1,Item=100380017,Count=1,Gems=""},
+        new{Slot=56,Item=90083,Count=2,Gems=""},new{Slot=57,Item=90082,Count=1,Gems=""},
+        new{Slot=58,Item=90001,Count=1,Gems=""},new{Slot=59,Item=90200,Count=1,Gems=""}};
+    var gmh=new CharRow(91,"local91",0,"medal91",100,0,JsonSerializer.Serialize(new{
+        level=100,job=0,gold=1000,inventory=new object[]{new object[]{65,490011648,2000}},
+        equipment=new object[]{new object[]{13,100060745}},medal_inventory=gmMedalBag}));
+    gmDb.Seed(gmh);
+    var gm=gmDb.Open();
+    Check(MedalDaphne.IsMedal(100380058)&&MedalDaphne.IsMedal(100380000)&&MedalDaphne.IsGuardianGem(90083)&&MedalDaphne.IsGuardianGem(90001)
+        &&!MedalDaphne.IsGuardianGem(90200)&&!MedalDaphne.Dedicated(90200),
+        "guild medal catalog restricts list38 to medals and guardian gems 90001-90123");
+    // 装备勋章（list38 -> worn 32）后镶嵌。
+    var equipped=gm.MoveMedal(gmh,38,0,3,32);
+    Check(equipped!=null&&CharStore.GetEquipment(equipped!).Any(e=>e.EquipSlot==32&&e.ItemId==100380058)
+        &&CharStore.GetMedals(equipped!).All(m=>m.Slot!=0),"guild medal equips into worn slot32");
+    var gemmed=gm.AttachGem(equipped!,100380058,56,90083,3,out var gerr);
+    Check(gemmed!=null&&gerr==0&&CharStore.GetCraftState(gemmed!)[65568].Gems=="0000000000005400"
+        &&CharStore.GetMedals(gemmed!).Single(m=>m.Item==90083).Count==1,
+        "C823 embeds guardian gem at socket3 and consumes one stack");
+    var worn14=Packets.WornUpdate14(32,32,100380058,null,null,CharStore.GetCraftState(gemmed!));
+    Check(worn14.Length==156&&BitConverter.ToUInt16(worn14,104+6)==84,
+        "worn N14 carries guardian gems at Raw119 0x65");
+    Check(gm.AttachGem(gemmed!,100380058,57,90082,0,out var gerr2)==null&&gerr2==0x114
+        &&CharStore.GetMedals(gemmed!).Any(m=>m.Slot==57&&m.Item==90082&&m.Count==1),
+        "C823 rejects same guardian-gem attribute group in another socket with error 0x114");
+    var gemmed2=gm.AttachGem(gemmed!,100380058,57,90082,3,out var gerr3);
+    Check(gemmed2!=null&&gerr3==0&&CharStore.GetCraftState(gemmed2!)[65568].Gems=="0000000000005300"
+        &&CharStore.GetMedals(gemmed2!).All(m=>m.Slot!=57),
+        "C823 overwrites the same socket and removes the last gem stack");
+    var gemmed3=gm.AttachGem(gemmed2!,100380058,58,90001,0,out var gerr4);
+    Check(gemmed3!=null&&CharStore.GetCraftState(gemmed3!)[65568].Gems=="0200000000005300",
+        "C823 allows a different attribute group in another socket");
+    Check(gm.AttachGem(gemmed3!,100380058,59,90200,0,out _)==null
+        &&gm.AttachGem(gemmed3!,100380017,58,90001,0,out _)==null,
+        "C823 rejects non-guardian flag gems and mismatched equipped medal");
+    var unequipped=gm.MoveMedal(gemmed3!,3,32,38,ushort.MaxValue);
+    var backMedal=unequipped==null?null:CharStore.GetMedals(unequipped).FirstOrDefault(m=>m.Item==100380058);
+    Check(unequipped!=null&&backMedal!=null&&backMedal.Gems=="0200000000005300"
+        &&CharStore.GetEquipment(unequipped!).All(e=>e.EquipSlot!=32),
+        "unequipping guild medal preserves its embedded guardian gems");
+
+    // 公会勋章/守护珠 NPC 商店（皇室派遣使莱茵 383:150）直接进入 list38。
+    var shopHero=new CharRow(92,"local92",0,"medal92",100,0,JsonSerializer.Serialize(new{
+        level=100,job=0,gold=0,inventory=new object[]{new object[]{65,490011648,2400}}}));
+    // 普通商店使用默认角色档案，需先写入 characters 表供 CommitCharacterState 更新。
+    gmDb.Seed(shopHero);
+    var medalBuy=gm.BuyNpcShop(shopHero,383,150,100380051,1,DateTimeOffset.Parse("2026-12-17T10:00:00Z"));
+    Check(medalBuy!=null&&CharStore.GetMedals(medalBuy!.Row).Any(m=>m.Item==100380051&&m.Slot is >=0 and <=55)
+        &&CharStore.GetInventory(medalBuy.Row).All(i=>i.ItemId!=100380051)
+        &&CharStore.GetInventory(medalBuy.Row).Where(i=>i.ItemId==490011648).Sum(i=>i.Count)==1400,
+        "guild medal shop purchase routes medal into list38 slots0-55");
+    var gemBuy=gm.BuyNpcShop(medalBuy!.Row,383,150,90002,2,DateTimeOffset.Parse("2026-12-17T10:00:01Z"));
+    Check(gemBuy!=null&&CharStore.GetMedals(gemBuy!.Row).Any(m=>m.Item==90002&&m.Count==2&&m.Slot is >=56 and <=111)
+        &&CharStore.GetInventory(gemBuy.Row).All(i=>i.ItemId!=90002),
+        "guild guardian gem shop purchase routes gems into list38 slots56-111");
+
+    // 公会守护珠礼袋 490011649 开盒进入 list38；奖励不落主背包。
+    var giftHero=new CharRow(93,"local93",0,"medal93",100,0,JsonSerializer.Serialize(new{
+        level=100,job=0,gold=0,inventory=new object[]{new object[]{65,490011649,1}},equipment=new object[]{new object[]{13,100060745}}}));
+    gmDb.Seed(giftHero);
+    byte[] giftBody={65,0,1,0,0,0};
+    var giftPlan=GiftCatalog.Build(giftHero,giftBody,160,1700000000);
+    var giftAfter=gm.CommitGift(giftHero,giftPlan);
+    Check(giftPlan.Medals.Count==1&&MedalDaphne.IsGuardianGem(giftPlan.Medals[0].Item)
+        &&giftPlan.Inventory.All(i=>i.ItemId!=giftPlan.Medals[0].Item)
+        &&giftAfter!=null&&CharStore.GetMedals(giftAfter!).Any(m=>m.Item==giftPlan.Medals[0].Item&&m.Slot is >=56 and <=111)
+        &&CharStore.GetInventory(giftAfter!).All(i=>i.ItemId!=giftPlan.Medals[0].Item),
+        "guild guardian gift box grants guardian gem into list38 only");
+
+    // C823 协议入口：N13 c38 → N14 worn → ACK823 → N2 actor。
+    var protoHero=new CharRow(94,"local94",0,"medal94",100,0,JsonSerializer.Serialize(new{
+        level=100,job=0,gold=0,inventory=new object[]{new object[]{65,490011648,10}},
+        equipment=new object[]{new object[]{13,100060745},new object[]{32,100380058}},
+        medal_inventory=new object[]{new{Slot=56,Item=90083,Count=2,Gems=""}}}));
+    gmDb.Seed(protoHero);
+    var protoStore=gmDb.Open();
+    var protoGame=new GameServer(gmDb.Cfg,protoStore,gmDb.Log);
+    const BindingFlags gmFlags=BindingFlags.Instance|BindingFlags.NonPublic;
+    var gmOnline=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",gmFlags)!.GetValue(protoGame)!;
+    var gs=new GameSession{Authed=true,Selected=protoHero,Account=protoHero.AccountId,Phase="Town",Town=12,Area=0,Stream=new MemoryStream()};
+    gmOnline[protoHero.Id]=gs;
+    async Task SendGm(ushort op,byte[] body)=>await (Task)typeof(GameServer).GetMethod("DispatchAsync",gmFlags)!.Invoke(protoGame,[gs.Stream,gs,"local",op,body])!;
+    var c823=new List<byte>();c823.AddRange(BitConverter.GetBytes(100380058u));c823.AddRange(BitConverter.GetBytes((ushort)56));c823.AddRange(BitConverter.GetBytes(90083u));c823.Add((byte)3);
+    await SendGm(823,c823.ToArray());
+    var gmFrames=new List<(byte Cls,ushort Op,byte[] Body)>();
+    var gmRaw=((MemoryStream)gs.Stream).ToArray();
+    for(int at=0;at+16<=gmRaw.Length;)
+    {
+        ushort op=BitConverter.ToUInt16(gmRaw,at+1);
+        int total=BitConverter.ToInt32(gmRaw,at+3);
+        int len=total-16;
+        if(len<0||at+total>gmRaw.Length)break;
+        gmFrames.Add((gmRaw[at],op,gmRaw.AsSpan(at+16,len).ToArray()));
+        at+=total;
+    }
+    var ack823=gmFrames.FirstOrDefault(f=>f.Cls==1&&f.Op==823);
+    Check(gmFrames.Any(f=>f.Cls==0&&f.Op==13&&f.Body.Length>=3&&f.Body[0]==38)
+        &&gmFrames.Any(f=>f.Cls==0&&f.Op==14&&f.Body.Length==156)
+        &&ack823.Op==823&&ack823.Body.SequenceEqual(new byte[]{1})
+        &&gmFrames.Any(f=>f.Cls==0&&f.Op==2)
+        &&CharStore.GetMedals(gs.Selected!).Single(m=>m.Item==90083).Count==1,
+        "dispatch C823 sends c38 N13, N14 worn, ACK823 and actor2: "+string.Join(",",gmFrames.Select(f=>$"{f.Cls}:{f.Op}:{f.Body.Length}")));
+    gs.Stream.SetLength(0);gs.Stream.Position=0;
+    var gemSlot57=new List<byte>();gemSlot57.AddRange(BitConverter.GetBytes(100380058u));gemSlot57.AddRange(BitConverter.GetBytes((ushort)56));gemSlot57.AddRange(BitConverter.GetBytes(90083u));gemSlot57.Add((byte)0);
+    await SendGm(823,gemSlot57.ToArray());
+    var dupRaw=((MemoryStream)gs.Stream).ToArray();
+    Check(dupRaw.Length>=19&&dupRaw[0]==1&&dupRaw[1]==0x37&&dupRaw[2]==0x03&&dupRaw[16]==0&&dupRaw[17]==0x14&&dupRaw[18]==0x01,
+        "dispatch C823 duplicate attribute returns ACK823 [0,0x14,0x01]");
+}
+
+// 公会副本通关奖励：每次通关发放公会守护珠礼袋 490011649（110 guilddungeonstyle gauge ratio 99/100）。
+using (var grDb=new TestDatabase("guild_clear_reward"))
+{
+    var grHero=new CharRow(96,"local96",0,"guild96",100,0,JsonSerializer.Serialize(new{
+        level=100,job=0,gold=1000000,inventory=Array.Empty<object>(),equipment=new object[]{new object[]{13,100060745}}}));
+    grDb.Seed(grHero);
+    var gr=grDb.Open();
+    gr.GuildAction(grHero,"create",text:"勋章公会");
+    grHero=gr.FindCharacter(96)!;
+    var grGame=new GameServer(grDb.Cfg,gr,grDb.Log);
+    const BindingFlags grFlags=BindingFlags.Instance|BindingFlags.NonPublic;
+    var layout=GuildDungeon.Catalog.Value.Layouts.Single(l=>l.Id==8500);
+    var bossMonster=GuildDungeon.Catalog.Value.Rooms[layout.Boss].Single(m=>m[3]==3);
+    var grSession=new GameSession{Authed=true,Selected=grHero,Account=grHero.AccountId,Phase="Dungeon",Town=8,Area=2,
+        DungeonId=8500,MapId=layout.Boss,GuildInstance=1,DungeonEnteredAt=DateTimeOffset.UtcNow,Stream=new MemoryStream()};
+    grSession.KilledByMap[layout.Boss]=new HashSet<uint>{ (uint)bossMonster[0] };
+    var grMethod=typeof(GameServer).GetMethod("CreditGuildClearAsync",grFlags)!;
+    ((Task)grMethod.Invoke(grGame,[grSession.Stream,grSession])!).GetAwaiter().GetResult();
+    var grAfter=gr.FindCharacter(96)!;
+    Check(CharStore.GetInventory(grAfter).Any(i=>i.ItemId==490011649),"guild dungeon clear grants guardian gift box 490011649");
+}
+
 // 魔王契约角色服务：自动修理（副本内触发/6次限额/897已用次数）、7种Buff次数、HP/MP自动恢复标记。
 using (var pcDb=new TestDatabase("premium_contracts"))
 {
@@ -821,6 +957,25 @@ using (var pcDb=new TestDatabase("premium_contracts"))
     await SendPc(897,hpmp);
     var hpmpFrames=PcFrames();
     Check(hpmpFrames.Any(f=>f.Cls==1&&f.Op==897&&f.Body.Length==77&&f.Body[5+4*9+8]==1),"hp/mp recovery report marks slot4 used in dungeon");
+}
+
+// Mode1 装备行守护珠：数据区在模板 offset 61（Late(0x65,8) 块），不能写 65 破坏 69/70 字节块头。
+{
+    var gems = "0000000040000000";
+    var craft = new Dictionary<int, CharStore.CraftState> { [65568] = new CharStore.CraftState(100380059, Gems: gems) };
+    var eq = new[] { (32, 100380059u) };
+    var pkt = Packets.Mode1Dynamic(eq, Array.Empty<(int, int)>(), 0UL, S100LogBytes.TownUserInfo549, null, null, 8, 100, 50, 0, craft);
+    var row = pkt.AsSpan(134, 115).ToArray();
+    bool header = row[57] == 8 && row[58] == 0 && row[59] == 0 && row[60] == 0;
+    bool data = row.AsSpan(61, 8).SequenceEqual(Convert.FromHexString(gems));
+    bool tail = row[69] == 0 && row[70] == 5 && row[71] == 0 && row[72] == 0 && row[73] == 0;
+    Check(pkt[133] == 1 && pkt.Length >= 134 + 115 && header && data && tail,
+        $"mode1 gem row offset61 header={header} data={data} tail={tail} bytes={Convert.ToHexString(row.AsSpan(57, 17))}");
+    var unseal = new Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)> { [65568] = (1, new byte[] { 1 }, new byte[] { 2 }, new byte[] { 3 }) };
+    var pkt2 = Packets.Mode1Dynamic(eq, Array.Empty<(int, int)>(), 0UL, S100LogBytes.TownUserInfo549, null, unseal, 8, 100, 50, 0, craft);
+    var row2 = pkt2.AsSpan(134, 120).ToArray();
+    Check(row2[38] == 1 && row2[62] == 8 && row2.AsSpan(66, 8).SequenceEqual(Convert.FromHexString(gems)) && row2[74] == 0 && row2[75] == 5,
+        $"mode1 gem row shifted by unseal header={row2[62]} bytes={Convert.ToHexString(row2.AsSpan(57, 22))}");
 }
 
 // 三大契约缺口：达人过期回收并退 SP、霸王契约穿戴等级 +10 放宽、晶之契约 C527 选择/N889/30s 消耗。

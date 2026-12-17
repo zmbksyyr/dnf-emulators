@@ -41,6 +41,7 @@ public sealed partial class GameServer
             if(old==next)continue;
             await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,next.ItemId>0?next.ItemId:uint.MaxValue,next.Count,seals,durability),"gift-open-item14-delta");
         }
+        if(plan.Medals.Count>0)await SendAsync(stream,s,0,13,MedalInventory(updated),"gift-open-medal13");
         if(plan.Rewards.Any(r=>JadeInventory.IsCompass(r.Item)))await SendCompassesAsync(stream,s);
         if(plan.Rewards.Any(r=>JadeInventory.IsJade(r.Item)))await SendJadesAsync(stream,s);
         foreach(int slot in plan.NewAvatarSlots)

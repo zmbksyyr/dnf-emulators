@@ -11220,6 +11220,8 @@ public static partial class Packets
 			BitConverter.GetBytes(e.TitleTable).CopyTo(row, baseOffset + 97);
 			BitConverter.GetBytes(e.TitleOption).CopyTo(row, baseOffset + 99);
 		}
+		// 公会勋章守护珠：153B 行 Raw119[0x65..0x6d]（4 个 U16，105+ offset 对应 101）。
+		if (e.Gems.Length == 16) Convert.FromHexString(e.Gems).CopyTo(row, baseOffset + 101);
 	}
 
 	public static byte[] ItemMain13Town(uint gold, List<(int Slot, long ItemId, long Count)> inventory, ushort extraSlots = 0, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null) => ItemMain13(gold,inventory,extraSlots,unsealed,durability,enchant);
@@ -11318,7 +11320,9 @@ public static partial class Packets
 				Array.Copy(BitConverter.GetBytes(item2), 0, array4, 1, 4);
 				array4[10] = 0; array4[11] = 0;
 				ApplyDurability153(array4, 65536 + item, item2, durability, 10);
-				if(craft!=null&&craft.TryGetValue(65536+item,out var c)&&c.Item==item2){if(c.Gems.Length==16)Convert.FromHexString(c.Gems).CopyTo(array4,65);if(c.Quality>0)BitConverter.GetBytes(c.Quality).CopyTo(array4,5);if(c.Myth.Length==10)Convert.FromHexString(c.Myth).CopyTo(array4,74);array4[9]=(byte)c.Upgrade;array4[18]=(byte)(c.Type>=128?128:c.Type);BitConverter.GetBytes((ushort)(c.Type>=128?0:c.Value)).CopyTo(array4,19);
+				byte[]? gemsBytes=null;
+				var cc=craft?.GetValueOrDefault(65536+item);
+				if(craft!=null&&craft.TryGetValue(65536+item,out var c)&&c.Item==item2){if(c.Gems.Length==16)gemsBytes=Convert.FromHexString(c.Gems);if(c.Quality>0)BitConverter.GetBytes(c.Quality).CopyTo(array4,5);if(c.Myth.Length==10)Convert.FromHexString(c.Myth).CopyTo(array4,74);array4[9]=(byte)c.Upgrade;array4[18]=(byte)(c.Type>=128?128:c.Type);BitConverter.GetBytes((ushort)(c.Type>=128?0:c.Value)).CopyTo(array4,19);
 					// Mode1 装备行（NativeEquipmentFields.CreateRow，见 PetInventory.ActorRow 注释）：
 					// linked@14, randomAvatar@18, aux(附魔卡)@22, auxByte(附魔阶段)@26。
 					if(c.EnchantCard!=0){BitConverter.GetBytes(c.EnchantCard).CopyTo(array4,22);array4[26]=0;}}
@@ -11339,11 +11343,17 @@ public static partial class Packets
 				row.Add(0); // raw[81]
 				row.Add(255); // raw[82] = unsealed marker
 				row.AddRange(array4.AsSpan(39).ToArray());
-				list.AddRange(CraftSocketRow(row.ToArray(),craft?.GetValueOrDefault(65536+item)));
+				var built=CraftSocketRow(row.ToArray(),cc);
+					// Mode1 装备行 Raw119[0x65..0x6c] 是 Late(0x65,8) 块的数据区：模板 offset 57 是长度 8，数据在 61..68；
+					// 封印段插在 [39]（+3N+2）、徽章插在 [36]（+4E）都会后移该数据区。
+					if(gemsBytes!=null){int at=61+3*u.Count+2+(cc?.Emblems?.Length??0)*4;if(at+8<=built.Length)Array.Copy(gemsBytes,0,built,at,8);}
+					list.AddRange(built);
 			}
 				else
 				{
-					list.AddRange(CraftSocketRow(array4,craft?.GetValueOrDefault(65536+item)));
+					var built=CraftSocketRow(array4,cc);
+					if(gemsBytes!=null){int at=61+(cc?.Emblems?.Length??0)*4;if(at+8<=built.Length)Array.Copy(gemsBytes,0,built,at,8);}
+					list.AddRange(built);
 				}
 			}
 		}

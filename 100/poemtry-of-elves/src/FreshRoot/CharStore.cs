@@ -726,6 +726,8 @@ public sealed partial class CharStore
 			return 22;
 		case 21:
 			return 23;
+		case 32:
+			return 32;
 		case 0:
 		case 1:
 		case 2:
@@ -1569,7 +1571,7 @@ public sealed partial class CharStore
 
 	public static int WornSlotForEquipment(long itemId)
 	{
-        if (MedalDaphne.Data.Value.Flags.ContainsKey(itemId)) return 32;
+        if (MedalDaphne.IsMedal(itemId)) return 32;
         int pvfSlot = EquipmentMetadata.WornSlot(itemId);
         if (pvfSlot >= 0) return pvfSlot;
         if (GiftCatalog.IsTitle(itemId)) return 17;

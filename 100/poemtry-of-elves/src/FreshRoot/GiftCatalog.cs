@@ -33,7 +33,7 @@ public static class GiftCatalog
     public sealed record Plan(ushort Slot,long Source,List<(int Slot,long ItemId,long Count)> Inventory,
         List<(int Slot,long ItemId,int Period,long PurchasedAt,long Count,int Ability)> Avatars,
         List<Reward> Rewards,List<int> NewAvatarSlots)
-    { public List<PetItem> Pets {get;init;} = new(); public uint OpenCount {get;init;}=1; public Dictionary<int,string> InitialSockets {get;init;} = new(); }
+    { public List<PetItem> Pets {get;init;} = new(); public uint OpenCount {get;init;}=1; public Dictionary<int,string> InitialSockets {get;init;} = new(); public List<(long Item,long Count)> Medals {get;init;} = new(); }
     // 110 规则：礼盒时装的创建模型为 4 时自带 [avatar type select] 第 4 行预开孔。
     private static string AvatarInitialSocketHex(Reward reward)
     {
@@ -85,14 +85,14 @@ public static class GiftCatalog
         if(count is <1 or >100)throw new InvalidDataException("Gift batch count must be between one and one hundred");
         if(count==1)return BuildOne(row,body,opcode,now);
         var single=(byte[])body.Clone();BitConverter.GetBytes(1u).CopyTo(single,2);
-        Plan final=null;var rewards=new List<Reward>();var slots=new List<int>();var initialSockets=new Dictionary<int,string>();
+        Plan final=null;var rewards=new List<Reward>();var slots=new List<int>();var initialSockets=new Dictionary<int,string>();var medals=new List<(long Item,long Count)>();
         for(int i=0;i<count;i++){
-            final=BuildOne(row,single,opcode,now);rewards.AddRange(final.Rewards);slots.AddRange(final.NewAvatarSlots);
+            final=BuildOne(row,single,opcode,now);rewards.AddRange(final.Rewards);slots.AddRange(final.NewAvatarSlots);medals.AddRange(final.Medals);
             foreach(var kv in final.InitialSockets)initialSockets[kv.Key]=kv.Value;
             if(rewards.Count>4096)throw new InvalidDataException("Gift batch contains too many rewards");
             row=CharStore.PreviewGift(row,final);
         }
-        return final with{Rewards=rewards,NewAvatarSlots=slots,OpenCount=count,InitialSockets=initialSockets};
+        return final with{Rewards=rewards,NewAvatarSlots=slots,OpenCount=count,InitialSockets=initialSockets,Medals=medals};
     }
     private static Plan BuildOne(CharRow row,byte[] body,ushort opcode,long now)
     {
@@ -163,9 +163,17 @@ public static class GiftCatalog
         }
         // Apply rewards only after validating and deducting the full opening cost.
         var avatars=CharStore.GetAvatarInventory(row).ToList();var added=new List<int>();var pets=PetInventory.Read(row);var initialSockets=new Dictionary<int,string>();
+        var medalGrants=new List<(long Item,long Count)>();var medalBag=CharStore.GetMedals(row);
         foreach(var reward in rewards)
         {
                         if(reward.Kind=="premium")continue;
+                        if(MedalDaphne.Dedicated(reward.Item))
+                        {
+                            var trial=medalBag.Select(x=>x with{}).ToList();
+                            if(!CharStore.TryAddMedals(trial,new[]{(reward.Item,reward.Count)}))
+                                throw new InvalidDataException("Medal inventory is full");
+                            medalBag=trial;medalGrants.Add((reward.Item,reward.Count));continue;
+                        }
                         if(reward.Kind=="coin"){long balance=inventory.Where(i=>i.ItemId==1).Sum(i=>i.Count);inventory.RemoveAll(i=>i.ItemId==1);inventory.Add((1,1,checked(balance+reward.Count)));continue;}
             if(reward.Kind=="creature")
             {
@@ -251,7 +259,7 @@ public static class GiftCatalog
                 }
             }
         }
-        return new(slot,source.ItemId,inventory,avatars,rewards,added){Pets=pets,InitialSockets=initialSockets};
+        return new(slot,source.ItemId,inventory,avatars,rewards,added){Pets=pets,InitialSockets=initialSockets,Medals=medalGrants};
     }
     private static void ReadSelection(string text,byte[] body,List<Reward> rewards)
     {
