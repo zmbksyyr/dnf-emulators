@@ -6,6 +6,7 @@ public sealed partial class CharStore {
  public CharRow ResetLearnedSkills(CharRow expected) {
   var skills=GetSkills(expected);var planned=new Dictionary<int,(int Level,int Slot)>(skills);
   var floors=SkillBranches.Initial(GetGrowType(expected),expected.Level,expected.Job).ToDictionary(x=>x[0],x=>x[1]);
+  foreach(var floor in AwakeningFreeSkills.Floors(expected))floors[floor.Key]=Math.Max(floors.GetValueOrDefault(floor.Key),floor.Value);
   long refund=0;bool questDiscount=GetCompletedQuests(expected).Contains(SkillQuestDiscounts.QuestId);
   foreach(var pair in skills) {
    var def=SkillBranches.Get(expected.Job,pair.Key,GetGrowType(expected));if(def==null)continue;

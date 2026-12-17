@@ -2227,6 +2227,9 @@ public sealed partial class CharStore
 	}
 
 	public static Dictionary<int, (int Level, int Slot)> GetSkills(CharRow row)
+        => AwakeningFreeSkills.Apply(row, GetStoredSkills(row));
+
+    private static Dictionary<int, (int Level, int Slot)> GetStoredSkills(CharRow row)
 	{
 		Dictionary<int, (int, int)> dictionary = new Dictionary<int, (int, int)>();
 		int[][] initialSkills = SkillCatalog.InitialSkills;

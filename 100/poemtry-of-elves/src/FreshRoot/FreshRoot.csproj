@@ -37,6 +37,7 @@
 <ItemGroup><EmbeddedResource Include="professions.json.gz" /></ItemGroup>
 <ItemGroup><EmbeddedResource Include="workshop.html" /></ItemGroup>
 <ItemGroup><EmbeddedResource Include="guild-workshop.json.gz" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="awakening-sp-discounts.json" /></ItemGroup>
 </Project>
 
 
