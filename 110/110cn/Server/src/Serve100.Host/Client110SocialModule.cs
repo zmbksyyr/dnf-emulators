@@ -20,12 +20,23 @@ public static class Client110SocialModule
     private const ushort PositionCommandOpcode = 35;
     private const ushort RemoveActorNoticeOpcode = 6;
 
-    private readonly record struct TownIdentity(ushort Character, long Epoch, long? Selection)
+    private readonly record struct TownIdentity(ushort Character, long Epoch, long? Selection, Guid? OculusParty)
     {
         // CaptureReady has already verified ownership against this same immutable snapshot.
         public static TownIdentity Capture(SessionSnapshot snapshot, LocalCharacter actor)
             => new(actor.Id, snapshot.Get<LocalAccountSnapshot>()!.Epoch,
-                snapshot.Get<LocalChannelState>()?.SelectionGeneration);
+                snapshot.Get<LocalChannelState>()?.SelectionGeneration, OculusGroup(snapshot, actor));
+    }
+
+    // The public recruitment area is 81/1. In 81/2 a missing or stale party must fail closed.
+    private static Guid? OculusGroup(SessionSnapshot snapshot, LocalCharacter actor)
+    {
+        if (actor is not { Town: 81, Area: 2 }
+            || snapshot.Get<LocalChannelState>() is not { Kind: LocalChannelKind.Oculus } channel)
+            return null;
+        return snapshot.Get<LocalOculusState>() is { } party
+            && snapshot.Get<LocalAccountSnapshot>() is { } account && party.Current(account, channel)
+            ? party.PartyId : Guid.Empty;
     }
 
     private sealed record ReadyPeer(RouteContext Context, LocalCharacter Character, TownIdentity Identity);
@@ -110,7 +121,7 @@ public static class Client110SocialModule
     internal sealed class TownAudience(LocalPartyWorld? parties = null,
         Client110BakalRaidModule.Client110BakalRaidCoordinator? bakalRaid = null, LocalRaidRecruiting? raids = null)
     {
-        // Capture the actor and the original scene before awaiting self delivery.
+        // Freeze both selections and the scene before awaiting self delivery.
         internal Action? Prepare(RouteContext context, SessionSnapshot snapshot, Func<LocalCharacter, byte[]> encode)
         {
             if (context.OnlinePeers is null)
@@ -123,16 +134,20 @@ public static class Client110SocialModule
                 => participant.ChannelId == context.ChannelId
                     && AreaOf(participant, parties, bakalRaid, raids, identity) == origin;
 
+            var recipients = CollectOtherReadyTownPeers(context);
+            recipients.RemoveAll(peer => peer.Character.Id == actor.Id || peer.Context.TrySendBatch is null
+                || !StillHere(peer.Context, peer.Identity));
+            if (recipients.Count == 0)
+                return null;
             return () =>
             {
                 if (!StillHere(context, actorIdentity))
                     return;
                 byte[]? frame = null;
-                foreach (var peer in CollectOtherReadyTownPeers(context))
+                foreach (var peer in recipients)
                 {
                     var target = peer.Context;
-                    if (target.TrySendBatch is not { } enqueue || peer.Character.Id == actor.Id
-                        || !StillHere(target, peer.Identity))
+                    if (target.TrySendBatch is not { } enqueue || !StillHere(target, peer.Identity))
                         continue;
                     frame ??= encode(actor);
                     enqueue([frame], () => StillHere(context, actorIdentity) && StillHere(target, peer.Identity));
@@ -217,7 +232,7 @@ public static class Client110SocialModule
     private static LocalCharacter? CaptureReady(RouteContext context, bool requireTownScene = false)
         => CaptureReady(context, context.Session.Snapshot, requireTownScene);
 
-    private static LocalCharacter? CaptureReady(RouteContext context, SessionSnapshot snapshot, bool requireTownScene = false)
+    internal static LocalCharacter? CaptureReady(RouteContext context, SessionSnapshot snapshot, bool requireTownScene = false)
     {
         if (!snapshot.Active)
             return null;
@@ -444,7 +459,8 @@ public static class Client110SocialModule
         Client110BakalRaidModule.Client110BakalRaidCoordinator? bakalRaid = null,
         uint? departedBakalRaidId = null,
         LocalRaidRecruiting? raids = null,
-        Guid? departedLegacyRaidId = null)
+        Guid? departedLegacyRaidId = null,
+        Guid? departedOculusParty = null)
     {
         byte[]? frame = null;
         bool waitingArea = IsClient110LegionWaitingArea(channelId, oldArea);
@@ -460,6 +476,7 @@ public static class Client110SocialModule
             var peer = otherPeers[i];
             if (peer.Character.Town != oldTown
                 || peer.Character.Area != oldArea
+                || departedOculusParty == Guid.Empty || peer.Identity.OculusParty != departedOculusParty
                 || peer.Character.Id == departedActorId
                 || peer.Context.TrySendBatch is not { } enqueue)
                 continue;
@@ -651,6 +668,8 @@ public static class Client110SocialModule
         if (IsSeriaPrivateRoom(actor.Town, actor.Area) || channel is { PendingPlacement: true }
             || channel is { Kind: LocalChannelKind.SpecialLobby } && actor.Area == 0 && actor.Town != 79)
             return null;
+        if (OculusGroup(snapshot, actor) is { } oculus)
+            return oculus == Guid.Empty ? null : new(actor.Town, actor.Area, oculus, null);
         if (IsClient110LegionWaitingArea(context.ChannelId, actor.Area))
         {
             var member = LocalPartyModule.CaptureScope(context.Session, context.ChannelId, ready: false);
@@ -1524,7 +1543,8 @@ public static class Client110SocialModule
             bool hadTownRecovery = beforeAccount is not null
                 && context.Session.Snapshot.Get<LocalTownRecovery>() is { } beforeRecovery
                 && beforeRecovery.Current(beforeAccount);
-            var before = CaptureReady(context, requireTownScene: true);
+            var beforeSnapshot = context.Session.Snapshot;
+            var before = CaptureReady(context, beforeSnapshot, requireTownScene: true);
             var beforePartyId = before is not null ? ResolvePartyId(parties, context) : null;
             var beforeBakalRaidId = before is not null ? ResolveBakalRaidId(bakalRaid, context) : null;
             var beforeLegacyRaidId = before is not null ? ResolveLegacyRaidId(raids, context) : null;
@@ -1552,7 +1572,8 @@ public static class Client110SocialModule
                 && (after is null || after.Id != before.Id || after.Town != before.Town || after.Area != before.Area))
             {
                 NotifyLeave(otherPeers, context.ChannelId, before.Town, before.Area, before.Id,
-                    context, after, parties, beforePartyId, bakalRaid, beforeBakalRaidId, raids, beforeLegacyRaidId);
+                    context, after, parties, beforePartyId, bakalRaid, beforeBakalRaidId, raids, beforeLegacyRaidId,
+                    OculusGroup(beforeSnapshot, before));
             }
 
             if (after is null
@@ -1573,8 +1594,10 @@ public static class Client110SocialModule
                 ? ResolveLegacyRaidId(raids, context)
                 : null;
 
+            var actorIdentity = TownIdentity.Capture(afterSnapshot, after);
             var sameScenePeers = otherPeers
-                .Where(peer => CanSeePeerInScene(context, after, peer.Context, peer.Character, parties, bakalRaid, raids))
+                .Where(peer => actorIdentity.OculusParty != Guid.Empty && peer.Identity.OculusParty == actorIdentity.OculusParty
+                    && CanSeePeerInScene(context, after, peer.Context, peer.Character, parties, bakalRaid, raids))
                 .DistinctBy(static peer => peer.Character.Id)
                 .ToArray();
             if (sameScenePeers.Length == 0)
@@ -1583,7 +1606,6 @@ public static class Client110SocialModule
             ushort targetTown = after.Town;
             ushort targetArea = after.Area;
             bool specialLobby = IsSpecialLobbySession(context);
-            var actorIdentity = TownIdentity.Capture(afterSnapshot, after);
             bool StillHere(RouteContext participant, TownIdentity identity)
                 => IsInPublicTown(participant, identity, context.ChannelId, targetTown, targetArea,
                     parties, afterPartyId, bakalRaid, afterBakalRaidId, raids, afterLegacyRaidId);

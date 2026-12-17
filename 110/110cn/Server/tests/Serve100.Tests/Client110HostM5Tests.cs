@@ -41,6 +41,9 @@ public static class Client110HostM5Tests
         yield return ("110CN Host M5 queued town updates reject stale actors, owners and selections without losing leave", DeferredTownAudience);
         yield return ("110CN Host M5 queued avatar refresh stays with both original selections and owners", DeferredAvatarAudience);
         yield return ("110CN Host M5 skin notices respect selections and isolated waiting rooms", DeferredSkinNotices);
+        yield return ("110CN Host M5 skin spray uses the live Oculus lobby position", LobbySprayPosition);
+        yield return ("110CN Host M5 skin notices stay with the original Oculus party", OculusAudience);
+        yield return ("110CN Host M5 skin notices freeze recipients before self delivery", SkinRecipientBeforeSelf);
         yield return ("110CN Host M5 queued avatar refresh excludes pending lobby placement on either side", DeferredAvatarPlacement);
         yield return ("110CN Host M5 legion channel uses incremental N23 (no N24), blocks solo C36 into waiting area and isolates waiting area by party", LegionLobbyUsesIncrementalN23AndWaitingAreaEnforcesPartyIsolation);
         yield return ("110CN Host M5 selector-return C35 recovery re-projects same-scene peers and transient town motion skips MySQL save", SelectorReturnTownRecoveryRestoresMutualVisibilityAndSkipsTransientMotionPersistence);
@@ -147,7 +150,7 @@ public static class Client110HostM5Tests
         reader.End();
     }
 
-    private sealed record SetStateCommand(LocalAccountSnapshot Account, LocalChannelState? Channel = null, LocalAssetsSnapshot? Assets = null, LocalTownRecovery? Recovery = null) : SessionCommand;
+    private sealed record SetStateCommand(LocalAccountSnapshot Account, LocalChannelState? Channel = null, LocalAssetsSnapshot? Assets = null, LocalTownRecovery? Recovery = null, LocalOculusState? Oculus = null) : SessionCommand;
 
     private sealed class StateExecutor : ICommandExecutor
     {
@@ -160,6 +163,7 @@ public static class Client110HostM5Tests
                 if (set.Channel is { } channel) builder.Add(channel);
                 if (set.Assets is { } assets) builder.Add(assets);
                 if (set.Recovery is { } recovery) builder.Add(recovery);
+                if (set.Oculus is { } oculus) builder.Add(oculus);
                 return ValueTask.FromResult(new CommandEffect("SetState", new LocalSocialOutcome("Updated", builder.ToImmutable())));
             }
             if (command is LocalChatAuthorizeCommand)
@@ -761,6 +765,79 @@ public static class Client110HostM5Tests
         await handler.HandleAsync(packet, first, default);
         Check.Equal((ushort)1523, fixture.Frames[first.Session].Single().Opcode);
         Check.Equal(0, fixture.Frames[second.Session].Count);
+    }
+
+    private static async Task LobbySprayPosition()
+    {
+        await using var f = new HostM5Fixture();
+        var lobby = new LocalChannelState(LocalChannelKind.Oculus, Ready: true, Position: new LocalTownPoint(81, 1, 500, 220, 5));
+        var actor = await f.AddPeerAsync(61, "喷漆甲", 38, 0, 63, customChannel: lobby);
+        var viewer = await f.AddPeerAsync(62, "喷漆乙", 38, 0, 63, customChannel: lobby);
+        var spray = new byte[22];
+        BinaryPrimitives.WriteInt32LittleEndian(spray.AsSpan(13), 500);
+        BinaryPrimitives.WriteInt32LittleEndian(spray.AsSpan(17), 220);
+        spray[21] = 1;
+        await Client110SkinStorageModule.BuildCommandRoutes()[2139].HandleAsync(ClientPacket(2139, spray), actor, default);
+        foreach (var peer in new[] { actor, viewer })
+        {
+            var body = f.Frames[peer.Session].Single(frame => frame.Opcode == 2434).Body;
+            Check.Equal(81, BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(14)));
+            Check.Equal(1, BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(18)));
+        }
+    }
+
+    private static async Task OculusAudience()
+    {
+        await using var f = new HostM5Fixture();
+        var lobby = new LocalChannelState(LocalChannelKind.Oculus, Ready: true, Position: new LocalTownPoint(81, 2, 500, 220, 5));
+        var actor = await f.AddPeerAsync(61, "等候甲", 38, 0, 63, customChannel: lobby);
+        var viewer = await f.AddPeerAsync(62, "等候乙", 38, 0, 63, customChannel: lobby);
+        async Task Join(RouteContext peer, Guid partyId)
+        {
+            var account = peer.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+            await peer.Session.SubmitAsync(new SetStateCommand(account, lobby, Oculus: LocalOculusState.Empty with
+            {
+                Owner = peer.Session.Id, Epoch = account.Epoch, CharacterId = account.Selected!.Id,
+                SelectionGeneration = lobby.SelectionGeneration, PartyId = partyId, Phase = LocalOculusPhase.Recruiting
+            }));
+        }
+        var handler = Client110SkinStorageModule.BuildCommandRoutes()[1551];
+        var packet = ClientPacket(1551, new PacketWriter(4).U32(10000).Bytes());
+        var party = Guid.NewGuid();
+        await Join(actor, party);
+        await handler.HandleAsync(packet, actor, default);
+        Check.Equal(0, f.Frames[viewer.Session].Count);
+        await Join(viewer, Guid.NewGuid());
+        await handler.HandleAsync(packet, actor, default);
+        Check.Equal(0, f.Frames[viewer.Session].Count);
+        await Join(viewer, party);
+        await handler.HandleAsync(packet, actor, default);
+        Check.Equal((ushort)1523, f.Frames[viewer.Session].Single().Opcode);
+        var guard = await QueueAvatar(f, actor, viewer);
+        await Join(actor, Guid.NewGuid());
+        Check.True(!guard());
+    }
+
+    private static async Task SkinRecipientBeforeSelf()
+    {
+        await using var f = new HostM5Fixture();
+        var actor = await f.AddPeerAsync(61, "表情甲", 38, 0);
+        var viewer = await f.AddPeerAsync(62, "表情乙", 38, 0);
+        var sender = actor with
+        {
+            SendAsync = async (raw, token) =>
+            {
+                await actor.SendAsync(raw, token);
+                var snapshot = viewer.Session.Snapshot;
+                var channel = snapshot.Get<LocalChannelState>()!;
+                await viewer.Session.SubmitAsync(new SetStateCommand(snapshot.Get<LocalAccountSnapshot>()!,
+                    channel with { SelectionGeneration = channel.SelectionGeneration + 1 }), token);
+            }
+        };
+        var handler = Client110SkinStorageModule.BuildCommandRoutes()[1551];
+        await handler.HandleAsync(ClientPacket(1551, new PacketWriter(4).U32(10000).Bytes()), sender, default);
+        Check.Equal((ushort)1523, f.Frames[actor.Session].Single().Opcode);
+        Check.Equal(0, f.Frames[viewer.Session].Count);
     }
 
     private static async Task DeferredAvatarPlacement()

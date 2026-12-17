@@ -423,7 +423,8 @@ public static class Client110SkinStorageModule
                 }
             }
 
-            var point = LocalPartyModule.VisiblePoint(snapshot, character);
+            var point = Client110SocialModule.CaptureReady(context, snapshot, requireTownScene: true) is { } current
+                ? LocalTownRules.Point(current) : LocalPartyModule.VisiblePoint(snapshot, character);
             uint seqId = unchecked((uint)Interlocked.Increment(ref _spraySequenceCounter));
             if (seqId == 0) seqId = unchecked((uint)Interlocked.Increment(ref _spraySequenceCounter));
 
