@@ -16,9 +16,11 @@ public sealed partial class GameServer {
   var before=s.Selected;CharStore.NpcBuyResult? result=null;
   if(CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==17&&body[16]==0){
    uint item=BitConverter.ToUInt32(body,0),qty=BitConverter.ToUInt32(body,4),shop=BitConverter.ToUInt32(body,8),npc=BitConverter.ToUInt32(body,12);
-   result=_store.BuyDaphne(before,npc,shop,item,qty)??_store.BuyMiangShop(before,npc,shop,item,qty,DateTimeOffset.UtcNow);
+   result=_store.BuyDaphne(before,npc,shop,item,qty)??_store.BuyMiangShop(before,npc,shop,item,qty,DateTimeOffset.UtcNow)??_store.BuyNpcShop(before,npc,shop,item,qty,DateTimeOffset.UtcNow);
+   if(result==null)_log.Write($"DIAG npc-buy-rejected npc={npc} shop={shop} item={item} qty={qty}");
+   else _log.Write($"DIAG npc-buy-ok npc={npc} shop={shop} item={item} qty={qty} grant={result.Item} slot={result.Slot}");
   }
-  if(result==null){await SendAsync(stream,s,1,21,new byte[]{0,4,0},"npc-buy-rejected21");return;}ApplyTicketRow(s,result.Row);var ack=new List<byte>{1};Wire.PutU32(ack,(uint)CharStore.GetGold(result.Row));Wire.PutU32(ack,0);Wire.PutU32(ack,0);Wire.PutU32(ack,(uint)_store.GetCera(result.Row));ack.AddRange(Packets.UpdateItem14(result.Slot,result.Item,result.Count).AsSpan(3).ToArray());ack.Add(0);await SendAsync(stream,s,1,21,ack.ToArray(),"daphne-buy21");await SendCraftChangesAsync(stream,s,before);if(JadeInventory.IsCompass(result.Item))await SendCompassesAsync(stream,s);else if(JadeInventory.IsJade(result.Item))await SendJadesAsync(stream,s);await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(result.Row)),"daphne-gold14");
+  if(result==null){await SendAsync(stream,s,1,21,new byte[]{0,4,0},"npc-buy-rejected21");return;}ApplyTicketRow(s,result.Row);var ack=new List<byte>{1};Wire.PutU32(ack,(uint)CharStore.GetGold(result.Row));Wire.PutU32(ack,0);Wire.PutU32(ack,0);Wire.PutU32(ack,(uint)_store.GetCera(result.Row));ack.AddRange(Packets.UpdateItem14(result.Slot,result.Item,result.Count).AsSpan(3).ToArray());ack.Add(0);await SendAsync(stream,s,1,21,ack.ToArray(),"daphne-buy21");await SendCraftChangesAsync(stream,s,before);if(JadeInventory.IsCompass(result.Item))await SendCompassesAsync(stream,s);else if(JadeInventory.IsJade(result.Item))await SendJadesAsync(stream,s);await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(result.Row)),"daphne-gold14");s.LastCommonInventory45=Packets.CommonInventory45(result.Row);await SendAsync(stream,s,0,13,s.LastCommonInventory45,"daphne-common13");
  }
  private async Task HandleEquipmentEmblemAsync(Stream stream,GameSession s,ushort op,byte[] body){
   CharRow row=null;var before=s.Selected;

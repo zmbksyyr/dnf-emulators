@@ -1770,6 +1770,9 @@ public sealed partial class CharStore
 
 	public static (int Start, int End) CategoryRange(long itemId)
 	{
+		// 大区共享材料（圣者金币、世界树果实、世界树之叶等，商店 [show account common item inventory on itemshop]
+		// 声明）都是材料，放材料栏 121-176，不能落到 65-120 的消耗品栏。
+		if (NpcShopCatalog.Current.IsAccountCommon(itemId)) return (Start: 121, End: 176);
 		// 小晶块 3033-3037 固定槽 363-367（2026-12-02 用户定 Route A：留在小晶块仓库，	// 不进材料栏），保留原有行为不动。
 		if (itemId is 3150 or 3166 or 3167 or 3229 or 3332 or 490023247 or 490025698) return (Start: 121, End: 176);
 		int fixedSlot = FixedCubeSlot(itemId);

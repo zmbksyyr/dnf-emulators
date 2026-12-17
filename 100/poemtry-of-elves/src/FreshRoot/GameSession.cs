@@ -191,5 +191,8 @@ public sealed class GameSession
 	internal readonly Dictionary<ushort, int> InteractionTraceCounts = new();
 
 	public ushort Seq;
+
+	// 最近一次发给客户端的大区共享材料列表45内容（op13 list45），用于背包变动后按需补发。
+	public byte[]? LastCommonInventory45;
 }
 

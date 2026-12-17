@@ -371,3 +371,101 @@ using (var enchDb=new TestDatabase("enchant_catalog"))
     Check(petSaved!=null&&PetInventory.Read(petSaved).Single(p=>p.Slot==0).EnchantCard==10162451
         &&CharStore.GetInventory(petSaved).Where(i=>i.ItemId is 10162406 or 10162410).Sum(i=>i.Count)==0,"pet bead from unified catalog: "+whyPet);
 }
+
+// 统一 NPC 商店：规则全部来自 PVF 生成的 npc-shops.json.gz（价格/材料/限购），不再逐商店写死。
+using (var shopDb=new TestDatabase("npc_shop"))
+{
+    var now=new DateTimeOffset(2026,12,17,19,0,0,TimeSpan.FromHours(8));
+    var cubeHero=Hero(1,0,[[367,3037,10]],0);
+    var shortHero=Hero(2,0,[[367,3037,4]],0);
+    var goldHero=Hero(3,0,[],100);
+    var otherShopHero=Hero(4,0,[],10);
+    var aliasHero=Hero(5,0,[],10000);
+    var multiHero=Hero(6,0,[[65,3027,10],[364,3034,10]],0);
+    var limitHero=Hero(7,0,[[65,490709560,16]],0);
+    var equipHero=Hero(8,0,[],3500);
+    var fruitHero=Hero(9,0,[[65,490710872,8]],0);
+    var legacyCoinHero=Hero(10,0,[[91,490707440,1000],[92,490708123,5]],0);
+    var leafHero=Hero(11,0,[[65,490025698,1000]],0);
+    var slotHero=Hero(12,0,[[78,490710872,5],[91,490709560,7]],0);
+    shopDb.Seed(cubeHero,shortHero,goldHero,otherShopHero,aliasHero,multiHero,limitHero,equipHero,fruitHero,legacyCoinHero,leafHero,slotHero);
+    var shop=shopDb.Open();
+    Check(NpcShopCatalog.Current.Count>8000,"unified shop catalog loaded: "+NpcShopCatalog.Current.Count);
+    Check(NpcShopCatalog.Current.IsAccountCommon(490710872),"Seria shop common material flag from shop script");
+
+    var colored=shop.BuyNpcShop(cubeHero,2,15,3034,2,now);
+    Check(colored!=null&&CharStore.GetGold(colored.Row)==0
+        &&CharStore.GetInventory(colored.Row).Single(i=>i.ItemId==3034).Slot==364
+        &&CharStore.GetInventory(colored.Row).Single(i=>i.ItemId==3034).Count==2
+        &&CharStore.GetInventory(colored.Row).All(i=>i.ItemId!=3037),"Seria colored crystal costs 5 clear cubes per unit");
+    Check(shop.BuyNpcShop(shortHero,2,15,3035,1,now)==null,"Seria colored crystal rejects insufficient clear cubes");
+    var clear=shop.BuyNpcShop(goldHero,2,15,3037,1,now);
+    Check(clear!=null&&CharStore.GetGold(clear.Row)==0
+        &&CharStore.GetInventory(clear.Row).Single(i=>i.ItemId==3037).Slot==367,"Seria clear cube gold purchase");
+
+    // 非赛丽亚商店（NPC1 / 店铺2）同样走统一目录：3175 脚本 [price] 10。
+    var other=shop.BuyNpcShop(otherShopHero,1,2,3175,1,now);
+    Check(other!=null&&CharStore.GetGold(other.Row)==0
+        &&CharStore.GetInventory(other.Row).Single(i=>i.ItemId==3175).Count==1,"unified catalog buys from other NPC shop");
+
+    // 10319281 是客户端克隆条目，服务端仍统一发放 10312874。
+    var alias=shop.BuyNpcShop(aliasHero,2,15,10319281,1,now);
+    Check(alias!=null&&CharStore.GetGold(alias.Row)==0
+        &&CharStore.GetInventory(alias.Row).Any(i=>i.ItemId==10312874)
+        &&CharStore.GetInventory(alias.Row).All(i=>i.ItemId!=10319281),"Npc shop grant alias keeps 10312874");
+
+    // 两组材料支付：[need material] 3027x10 + 3034x10。
+    var multi=shop.BuyNpcShop(multiHero,5,5,10099377,1,now);
+    Check(multi!=null&&CharStore.GetInventory(multi.Row).Any(i=>i.ItemId==10099377)
+        &&CharStore.GetInventory(multi.Row).Where(i=>i.ItemId==3027).Sum(i=>i.Count)==0
+        &&CharStore.GetInventory(multi.Row).Where(i=>i.ItemId==3034).Sum(i=>i.Count)==0,"unified shop pays two material pairs");
+
+    // [purchase limit] account weekly 2：一次买满后再次购买被拒绝。
+    var limitOk=shop.BuyNpcShop(limitHero,2,15,490709559,2,now);
+    Check(limitOk!=null&&CharStore.GetInventory(limitOk.Row).Single(i=>i.ItemId==490709559).Count==2,"NPC shop purchase limit allows up to maximum");
+    Check(shop.BuyNpcShop(limitHero,2,15,490709559,1,now)==null,"NPC shop purchase limit rejects over maximum");
+
+    // 装备类商品（Stackable=false）用金币购买，数量只允许 1。
+    var equip=shop.BuyNpcShop(equipHero,1,2,401000104,1,now);
+    Check(equip!=null&&CharStore.GetGold(equip.Row)==0
+        &&CharStore.GetInventory(equip.Row).Any(i=>i.ItemId==401000104),"unified shop buys equipment");
+
+    // 世界树果实（[stack in account common item inventory]）：8 个换梦想白金徽章礼盒 490710903；
+    // 同时 op13 list45 应投影这种大区共享材料供客户端购买校验读取。
+    var common45=Packets.CommonInventory45(fruitHero);
+    Check(common45[0]==45&&BitConverter.ToUInt16(common45,1)==1
+        &&BitConverter.ToUInt32(common45,5)==490710872&&BitConverter.ToUInt32(common45,9)==8,
+        "common inventory45 projects shop account-common material");
+    var fruitBuy=shop.BuyNpcShop(fruitHero,400001121,400000235,490710903,1,now);
+    Check(fruitBuy!=null&&CharStore.GetInventory(fruitBuy.Row).Any(i=>i.ItemId==490710903)
+        &&CharStore.GetInventory(fruitBuy.Row).All(i=>i.ItemId!=490710872),
+        "Seria world-tree-fruit shop exchange 490710903");
+
+    // 共享材料（圣者金币、世界树果实）属于材料栏 121-176，不能落在消耗品栏 65-120；旧存档登录时迁移。
+    Check(CharStore.CategoryRange(490709560)==(121,176)&&CharStore.CategoryRange(490710872)==(121,176)
+        &&CharStore.CategoryRange(490025698)==(121,176),"account-common materials map to material tab 121-176");
+    var moved=shop.NormalizeAccountCommonSlots(slotHero);
+    Check(CharStore.GetInventory(moved).All(i=>i.ItemId is not (490710872 or 490709560) || i.Slot>=121&&i.Slot<=176),
+        "legacy account-common material slots migrate to material tab");
+
+    // 旧版圣者金币 490707440 / 490708123 登录合并为新币 490709560，赛丽亚“圣者金币”页签可购买。
+    var migrated=shop.MigrateSaintCoins(legacyCoinHero);
+    Check(CharStore.GetInventory(migrated).Where(i=>i.ItemId is 490707440 or 490708123).Sum(i=>i.Count)==0
+        &&CharStore.GetInventory(migrated).Where(i=>i.ItemId==490709560).Sum(i=>i.Count)==1005,"legacy Saint coins migrate to 490709560");
+    var saintBuy=shop.BuyNpcShop(migrated,2,15,490709559,1,now);
+    Check(saintBuy!=null&&CharStore.GetInventory(saintBuy.Row).Any(i=>i.ItemId==490709559)
+        &&CharStore.GetInventory(saintBuy.Row).Where(i=>i.ItemId==490709560).Sum(i=>i.Count)==997,"Seria Saint coin shop buys with migrated coins");
+
+    // 伽拉德（7周年商店）世界树之叶：脚本属于大区共享材料，list45 必须包含它，
+    // 且 150 叶兑换 490025681 应成功。之前邮件领取后只刷新主背包、list45 未刷新导致客户端报不足。
+    var leaf45=Packets.CommonInventory45(leafHero);
+    var leafBytes=leaf45.AsSpan(3).ToArray();
+    bool leafIn45=false;
+    for(int i=0;i+153<=leafBytes.Length;i+=153)
+        if(BitConverter.ToUInt32(leafBytes,i+2)==490025698&&BitConverter.ToUInt32(leafBytes,i+6)==1000) leafIn45=true;
+    Check(leaf45[0]==45&&leafIn45,"common inventory45 projects world tree leaf");
+    var leafBuy=shop.BuyNpcShop(leafHero,500000175,400000232,490025681,1,now);
+    Check(leafBuy!=null&&CharStore.GetInventory(leafBuy.Row).Any(i=>i.ItemId==490025681)
+        &&CharStore.GetInventory(leafBuy.Row).Where(i=>i.ItemId==490025698).Sum(i=>i.Count)==850,"Galad shop buys with world tree leaf");
+}
+
