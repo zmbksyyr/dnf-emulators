@@ -31,6 +31,7 @@ public sealed partial class GameServer
         byte grow = CharStore.GetGrowType(row);
         int formOverride = duel ? DuelSkillRules.FormOverrideSkill(row.Job, grow) : 0;
         var floors=SkillBranches.Initial(grow,row.Level,row.Job,duel).ToDictionary(v=>v[0],v=>v[1]);
+        if (!duel) foreach (var floor in AwakeningFreeSkills.Floors(row)) floors[floor.Key] = Math.Max(floors.GetValueOrDefault(floor.Key), floor.Value);
         var legacyFreeRanks = duel ? CharStore.DuelLegacyFreeRanks(row, skills) : null;
         int? learningLevel = duel ? DuelSkillRules.LearningLevel : null;
         for(int i=0;i<count;i++) {
@@ -58,7 +59,7 @@ public sealed partial class GameServer
             if (legacyFreeRanks?.Contains(id) == true) firstPaidRank = Math.Max(2, firstPaidRank);
             long cost = 0;
             for (int rank = firstPaidRank; rank <= Math.Max(target, old.Level); rank++)
-                cost += SkillCatalog.Cost(def, rank);
+                cost += duel ? SkillCatalog.Cost(def, rank) : AwakeningFreeSkills.Cost(row, id, def, rank);
             if(refund==1)cost=-cost;
             if(def.UsesTp)tpDelta+=checked((int)cost);else spDelta+=cost;
             int slot=skills.ContainsKey(id)?old.Slot:SkillCatalog.AllocateSlot(used,def.Active);used.Add(slot);

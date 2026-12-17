@@ -23,6 +23,7 @@
     <EmbeddedResource Include="vagabond-lightsabers.json" />
   </ItemGroup>
 <ItemGroup><EmbeddedResource Include="story-selector.json" /></ItemGroup>  <ItemGroup><EmbeddedResource Include="weapon-job-masks.json.gz" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="awakening-sp-discounts.json" /></ItemGroup>
 </Project>
 
 

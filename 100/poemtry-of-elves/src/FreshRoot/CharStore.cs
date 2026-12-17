@@ -2277,14 +2277,14 @@ public sealed partial class CharStore
 				}
 				if (dictionary2.Count > 0)
 				{
-					return dictionary2;
+					return AwakeningFreeSkills.Apply(row, dictionary2);
 				}
 			}
 		}
 		catch
 		{
 		}
-		return dictionary;
+		return AwakeningFreeSkills.Apply(row, dictionary);
 	}
 
 	public static long GetSpSpent(CharRow row)

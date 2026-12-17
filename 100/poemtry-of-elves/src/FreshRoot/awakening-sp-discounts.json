@@ -1,0 +1,990 @@
+[
+  {
+    "Job": 0,
+    "Skill": 238,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "血魔 · 弑天",
+    "File": "skill/Swordman/BloodRiven.skl"
+  },
+  {
+    "Job": 0,
+    "Skill": 242,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "王者号令 : 吉格降临",
+    "File": "skill/Swordman/ZigAdvent.skl"
+  },
+  {
+    "Job": 0,
+    "Skill": 243,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "雷神降世 : 裁决",
+    "File": "skill/Swordman/LightningGod.skl"
+  },
+  {
+    "Job": 0,
+    "Skill": 245,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "万剑归宗",
+    "File": "skill/Swordman/HandlingSword.skl"
+  },
+  {
+    "Job": 0,
+    "Skill": 303,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "鬼隐 · 夜奈落",
+    "File": "skill/Swordman/TerribleKilling.skl"
+  },
+  {
+    "Job": 1,
+    "Skill": 26,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "念帝旋天破",
+    "File": "skill/Fighter/NenOfBrilliance.skl"
+  },
+  {
+    "Job": 1,
+    "Skill": 48,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "极尽 : 霸皇断空拳",
+    "File": "skill/Fighter/FinalHeaven.skl"
+  },
+  {
+    "Job": 1,
+    "Skill": 96,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "苍宇彗星落",
+    "File": "skill/Fighter/HurricaneSuperSuplex.skl"
+  },
+  {
+    "Job": 2,
+    "Skill": 116,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "超新星核爆",
+    "File": "skill/Gunner/SuperNova.skl"
+  },
+  {
+    "Job": 2,
+    "Skill": 122,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "超时空行军",
+    "File": "skill/Gunner/HellMarch.skl"
+  },
+  {
+    "Job": 2,
+    "Skill": 125,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "毁灭射线",
+    "File": "skill/Gunner/BursterBeamNew.skl"
+  },
+  {
+    "Job": 2,
+    "Skill": 130,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "第七翼动",
+    "File": "skill/Gunner/SeventhFlow/SeventhFlow.skl"
+  },
+  {
+    "Job": 2,
+    "Skill": 381,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "超频 : 伊奎利斯-MR",
+    "File": "skill/Gunner/EqualisMR.skl"
+  },
+  {
+    "Job": 3,
+    "Skill": 70,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "第六元素",
+    "File": "skill/Mage/SestoElemento.skl"
+  },
+  {
+    "Job": 3,
+    "Skill": 245,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "乌洛波洛斯之环",
+    "File": "skill/Mage/Uroboros.skl"
+  },
+  {
+    "Job": 3,
+    "Skill": 314,
+    "Quest": 6413,
+    "Costs": [
+      0
+    ],
+    "Discounts": [
+      0
+    ],
+    "FullyFree": true,
+    "Name": "咒令 : 逆月之蚀",
+    "File": "skill/Mage/BugFall.skl"
+  },
+  {
+    "Job": 3,
+    "Skill": 350,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "欢迎光临人偶之森",
+    "File": "skill/Mage/WoodsOfPuppet.skl"
+  },
+  {
+    "Job": 3,
+    "Skill": 406,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "一骑当千碎霸",
+    "File": "skill/Mage/AvatarFinish.skl"
+  },
+  {
+    "Job": 4,
+    "Skill": 245,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "制裁 : 怒火疾风",
+    "File": "skill/Priest/WrathOfGod.skl"
+  },
+  {
+    "Job": 4,
+    "Skill": 249,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "真龙焚天",
+    "File": "skill/Priest/AdvancedDragon.skl"
+  },
+  {
+    "Job": 4,
+    "Skill": 254,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "永堕 : 混沌弑神",
+    "File": "skill/Priest/UnholyFury.skl"
+  },
+  {
+    "Job": 4,
+    "Skill": 300,
+    "Quest": 6413,
+    "Costs": [
+      0
+    ],
+    "Discounts": [
+      0
+    ],
+    "FullyFree": true,
+    "Name": "信仰之翼 : 裁决",
+    "File": "skill/Priest/Penalty.skl"
+  },
+  {
+    "Job": 5,
+    "Skill": 165,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "决战之日",
+    "File": "skill/ATGunner/Dday.skl"
+  },
+  {
+    "Job": 5,
+    "Skill": 239,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "血舞祭",
+    "File": "skill/ATGunner/BloodNChain.skl"
+  },
+  {
+    "Job": 5,
+    "Skill": 245,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "火力全开",
+    "File": "skill/ATGunner/OperationRaze.skl"
+  },
+  {
+    "Job": 5,
+    "Skill": 250,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "终结者 : 博尔特MX",
+    "File": "skill/ATGunner/MecaBolt.skl"
+  },
+  {
+    "Job": 6,
+    "Skill": 68,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "幽冥链狱 : 索命",
+    "File": "skill/Thief/ChainReaction.skl"
+  },
+  {
+    "Job": 6,
+    "Skill": 72,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "火炎灼空 : 草雉剑",
+    "File": "skill/Thief/SwordOfKusanagi.skl"
+  },
+  {
+    "Job": 6,
+    "Skill": 121,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "天渊星狱",
+    "File": "skill/Thief/NovaRemnant.skl"
+  },
+  {
+    "Job": 6,
+    "Skill": 128,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "亡者君临 : 巴拉克之戮",
+    "File": "skill/Thief/BallacreAdvent.skl"
+  },
+  {
+    "Job": 7,
+    "Skill": 226,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "一字传承 : 极义震天破",
+    "File": "skill/ATFighter/FinalExtremeStrike.skl"
+  },
+  {
+    "Job": 7,
+    "Skill": 230,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "燃火轰天炮",
+    "File": "skill/ATFighter/FireWorks.skl"
+  },
+  {
+    "Job": 7,
+    "Skill": 238,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "极武霸皇踢",
+    "File": "skill/ATFighter/EmperorCombination.skl"
+  },
+  {
+    "Job": 7,
+    "Skill": 243,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "月华万象",
+    "File": "skill/ATFighter/GlanceTheHost.skl"
+  },
+  {
+    "Job": 8,
+    "Skill": 57,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "永罪冰狱",
+    "File": "skill/ATMage/JudekaTheEternal.skl"
+  },
+  {
+    "Job": 8,
+    "Skill": 70,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "末日湮灭",
+    "File": "skill/ATMage/ArmageddonStrike.skl"
+  },
+  {
+    "Job": 8,
+    "Skill": 136,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "血界彼岸",
+    "File": "skill/ATMage/BloodStream.skl"
+  },
+  {
+    "Job": 8,
+    "Skill": 140,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "无限风域",
+    "File": "skill/ATMage/FinalTempest.skl"
+  },
+  {
+    "Job": 8,
+    "Skill": 144,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "禁断之盛宴",
+    "File": "skill/ATMage/ForbiddenParty.skl"
+  },
+  {
+    "Job": 9,
+    "Skill": 255,
+    "Quest": 6413,
+    "Costs": [
+      150,
+      100
+    ],
+    "Discounts": [
+      150,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "超时空碎裂",
+    "File": "skill/DemonicSwordman/TimeBreak.skl"
+  },
+  {
+    "Job": 10,
+    "Skill": 262,
+    "Quest": 6413,
+    "Costs": [
+      150,
+      100
+    ],
+    "Discounts": [
+      150,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "创世",
+    "File": "skill/CreatorMage/CreateSpace.skl"
+  },
+  {
+    "Job": 11,
+    "Skill": 100,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "誓约之剑 : 雷沃汀",
+    "File": "skill/ATSwordman/Laevateinn.skl"
+  },
+  {
+    "Job": 11,
+    "Skill": 104,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "神罚 · 灭世裁决",
+    "File": "skill/ATSwordman/Punishment.skl"
+  },
+  {
+    "Job": 11,
+    "Skill": 108,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "弑神剑 : 诸神献祭",
+    "File": "skill/ATSwordman/Ragnarok.skl"
+  },
+  {
+    "Job": 11,
+    "Skill": 112,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "飞花逐月",
+    "File": "skill/ATSwordman/MoonLightSlash.skl"
+  },
+  {
+    "Job": 11,
+    "Skill": 297,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "黑曜真刃·破晓",
+    "File": "skill/ATSwordman/DayBreak.skl"
+  },
+  {
+    "Job": 12,
+    "Skill": 101,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "暮光之灵 : 黄昏独角兽",
+    "File": "skill/Knight/TwilightUnicorn.skl"
+  },
+  {
+    "Job": 12,
+    "Skill": 105,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "黑曜之眸 : 亚丁降临",
+    "File": "skill/Knight/AtenAdvent.skl"
+  },
+  {
+    "Job": 12,
+    "Skill": 152,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "神圣意志 : 大天使降临",
+    "File": "skill/Knight/JudgementCall.skl"
+  },
+  {
+    "Job": 12,
+    "Skill": 156,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "龙神裁决 : 终末之光",
+    "File": "skill/Knight/LastLight.skl"
+  },
+  {
+    "Job": 13,
+    "Skill": 62,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "极影无形杀",
+    "File": "skill/DemonicLancer/ExtremeSkillArts.skl"
+  },
+  {
+    "Job": 13,
+    "Skill": 66,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "血战天狱",
+    "File": "skill/DemonicLancer/DemonicInferno.skl"
+  },
+  {
+    "Job": 13,
+    "Skill": 110,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "绝命猎杀 : 死亡穿刺",
+    "File": "skill/DemonicLancer/DeathCharge.skl"
+  },
+  {
+    "Job": 13,
+    "Skill": 114,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "幽影暗蚀 : 寂灭",
+    "File": "skill/DemonicLancer/DestroyLight.skl"
+  },
+  {
+    "Job": 14,
+    "Skill": 93,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "救赎彼岸 : 惩戒圣枪",
+    "File": "skill/ATPriest/Brionac.skl"
+  },
+  {
+    "Job": 14,
+    "Skill": 97,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "炎狱祭坛 : 炮烙",
+    "File": "skill/ATPriest/Inferno.skl"
+  },
+  {
+    "Job": 14,
+    "Skill": 101,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "龙威如狱·龙恩如海",
+    "File": "skill/ATPriest/WrathOfGodDragon.skl"
+  },
+  {
+    "Job": 14,
+    "Skill": 105,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "失乐园",
+    "File": "skill/ATPriest/LastGenesis.skl"
+  },
+  {
+    "Job": 15,
+    "Skill": 17,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "月相天陨",
+    "File": "skill/GunBlader/MoonEclipse.skl"
+  },
+  {
+    "Job": 15,
+    "Skill": 40,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "终焉 : 硝烟狂欢",
+    "File": "skill/GunBlader/Incredible.skl"
+  },
+  {
+    "Job": 15,
+    "Skill": 78,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "集结·暮光之翼",
+    "File": "skill/GunBlader/WingsOfTwilight.skl"
+  },
+  {
+    "Job": 15,
+    "Skill": 100,
+    "Quest": 6413,
+    "Costs": [
+      200,
+      100
+    ],
+    "Discounts": [
+      200,
+      100
+    ],
+    "FullyFree": true,
+    "Name": "终焉 : 超世界崩坏",
+    "File": "skill/GunBlader/Exceed.skl"
+  }
+]
