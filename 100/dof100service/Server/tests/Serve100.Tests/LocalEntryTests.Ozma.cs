@@ -54,10 +54,15 @@ internal static partial class LocalEntryTests
         await Notices(3,376,2,2,124,9,120,22,23,53,24);
         await Send(client,120,[],4);await ReadConfirmation(client,4);
         var owner=f.GameSessions.Last();
+        byte[] search=new byte[21];search[5]=5;search[8]=1;search[9]=7;
+        await Send(client,825,search,25);Check.Bytes(new byte[12],(await ReadExpected(client,0,743,25)).Body);
         byte[] target=BitConverter.GetBytes(LocalOzmaGuide.Entrance);
         await Send(client,15,target,5);Check.Equal((byte)0,(await ReadExpected(client,1,15,5)).Body[0]);
         await Send(client,656,[7,7,0,0,0,.."GUIDE12"u8.ToArray(),1,0,0,7],6);
-        await Notices(6,578);Check.Equal((byte)1,(await ReadExpected(client,1,656,6)).Body[0]);await Notices(6,23,24,1434);
+        var roster=(await ReadExpected(client,0,578,6)).Body;
+        Check.Equal((byte)1,(await ReadExpected(client,1,656,6)).Body[0]);await Notices(6,23,24,1434);
+        await Send(client,825,search,26);
+        Check.Bytes([1,0,0,0,1,0,0,0,1,0,0,0,..roster[8..^76],1,0,0,0,0,0],(await ReadExpected(client,0,743,26)).Body);
         var snapshot=owner.Snapshot;
         var account=snapshot.Get<LocalAccountSnapshot>()!;
         var channel=snapshot.Get<LocalChannelState>()!;
@@ -127,16 +132,32 @@ internal static partial class LocalEntryTests
         Check.Equal("Rejected",(await disabled.CreateOzmaGuideAsync(after.Id,default)).Status);
         Check.Equal("Rejected",(await wrongChannel.CreateOzmaGuideAsync(after.Id,default)).Status);
         Check.Equal(0u,owner.Snapshot.Get<LocalRaidState>()!.Key);
+        Check.Equal("Rejected",(await gm.StartOzmaGuideAsync(after.Id,default)).Status);
         foreach(var expected in new[]{"Created","Replayed"})
         {
             var reply=await gm.CreateOzmaGuideAsync(after.Id,default);
             Check.Equal(expected,reply.Status);
-            await Notices(0,23,24,578,574,2066,1330,585,1434,1448,1449,1615);
+            await Notices(0,578);
+            var key=owner.Snapshot.Get<LocalRaidState>()!.Key;
+            Check.Bytes([1,..BitConverter.GetBytes(key)],(await ReadExpected(client,1,656,0)).Body);
+            await Notices(0,23,24,1434);
             Check.True(owner.Snapshot.Get<LocalRaidState>() is {Key:>0,Timer:null,Options.Title:"Guide78"});
             Check.Equal(2,owner.Snapshot.Get<LocalChannelState>()!.Position!.Area);
         }
-        await Send(client,658,[],22);Check.Equal((byte)1,(await ReadExpected(client,1,658,22)).Body[0]);
-        await Notices(22,581,574);
+        Check.Equal("Rejected",(await disabled.StartOzmaGuideAsync(after.Id,default)).Status);
+        Check.Equal("Rejected",(await wrongChannel.StartOzmaGuideAsync(after.Id,default)).Status);
+        Check.Equal("Rejected",(await gm.StartOzmaGuideAsync((ushort)(after.Id+1),default)).Status);
+        var before=owner.Snapshot;
+        var targetRole=new LocalGmSelection(owner.Id,account.Account,after.Id,account.Epoch,before.Get<LocalChannelState>()?.SelectionGeneration);
+        var stale=new LocalRaidCommand(LocalRaidAction.Start,0,78,before.Get<LocalRaidState>()!.Key+1,OperatorTarget:targetRole);
+        Check.True((await owner.SubmitAsync(stale,default)).Outcome is LocalRaidOutcome {Status:"Rejected"});
+        Check.True(owner.Snapshot.Get<LocalRaidState>()!.Timer is null);
+        Check.Equal("Starting",(await gm.StartOzmaGuideAsync(after.Id,default)).Status);
+        await Notices(0,581,574);
+        Check.Equal("Rejected",(await gm.StartOzmaGuideAsync(after.Id,default)).Status);
         Check.Equal("Rejected",(await gm.CreateOzmaGuideAsync(after.Id,default)).Status);
+        // Returning from the first run has populated the inventory snapshot.
+        await Notices(0,23,24,2,13,578,583,570,572,584,574,2066,1615,1330);
+        Check.True(owner.Snapshot.Get<LocalRaidState>()!.Timer!.Running);
     }
 }

@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-public enum LocalRaidAction { Create, Inspect, Query, Leave, Start, Pulse }
+public enum LocalRaidAction { Create, Inspect, Query, Leave, Start, Pulse, Search }
 public sealed record LocalRaidOptions(byte Raid,string Title,byte Option0,byte Option1,byte Option2,ushort Filter);
 public sealed record LocalRaidCommand(LocalRaidAction Action,byte Group,byte Channel,uint Argument=0,
     LocalRaidOptions? Options=null,Func<ushort>? AllocateNumber=null,LocalGmSelection? OperatorTarget=null) : SessionCommand;
@@ -15,6 +15,7 @@ public sealed record LocalRaidOutcome(string Status,LocalCharacter? Leader=null,
     LocalRaidState? Next=null,LocalChannelState? Channel=null) : IModuleOutcome
 {
     public bool GuideReady {get;init;}
+    public LocalRaidOptions? Listing {get;init;}
     public ImmutableArray<IModuleState> StateChanges=>Next is null?[]:[Next,Channel!];
 }
 
@@ -60,9 +61,10 @@ public static class LocalRaid
             ||(channel.Kind,command.Channel) is not ((LocalChannelKind.Siroco,67 or 68) or (LocalChannelKind.Ozma,76 or 78))
             ||command.Action!=LocalRaidAction.Pulse&&context.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
             ||context.Snapshot.Get<LocalTownRecovery>()?.Current(account)==true)return rejected;
-        if(command.OperatorTarget is {} target&&(command.Action!=LocalRaidAction.Create
-            ||command.Channel!=78||!target.Matches(context.SessionId,context.Snapshot)))return rejected;
         var raid=context.Snapshot.Get<LocalRaidState>()??LocalRaidState.Empty;
+        if(command.OperatorTarget is {} target&&(command.Channel!=78||!target.Matches(context.SessionId,context.Snapshot)
+            ||command.Action is not (LocalRaidAction.Create or LocalRaidAction.Start)
+            ||command.Action==LocalRaidAction.Start&&(command.Argument==0||command.Argument!=raid.Key)))return rejected;
         bool ready=guide?.Ready(account,channel,raid)==true;
         if(command.Action==LocalRaidAction.Pulse)
         {
@@ -91,6 +93,9 @@ public static class LocalRaid
                 return Result(new("Created",character,key,team,lobby));
             case LocalRaidAction.Inspect when active&&command.Argument==raid.Key:
                 return Result(new("Inspected",character,raid.Key));
+            case LocalRaidAction.Search:
+                return Result(new LocalRaidOutcome("Searched",character,raid.Key)
+                    {Listing=active&&raid.Timer is null?raid.Options:null});
             case LocalRaidAction.Query when command.Argument<=1:
                 return Result(new LocalRaidOutcome("Queried",active?character:null,raid.Key){GuideReady=ready});
             case LocalRaidAction.Leave when active&&command.Argument==character.Id:

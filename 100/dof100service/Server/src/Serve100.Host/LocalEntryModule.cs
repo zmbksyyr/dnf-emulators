@@ -548,6 +548,9 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case LocalEntryStatus.OculusReady:
                 case LocalEntryStatus.TownReady:
                     await Sync();await Notice(2,LocalActorProjection.Mode1(context,TownView(),full:true));
+                    if(Serve100.Protocol.Native.NativeGameCodec.Enabled)
+                        foreach(var row in LocalRaidPackets.ReadyNotices(context.ChannelId))
+                            await Notice(row.Opcode,row.Body);
                     await context.RecordResultAsync("TownSynchronizationConfirmed","Native visual loading barrier PENDING; UI=NOT_OBSERVED");break;
                 case LocalEntryStatus.AlreadyTownReady:
                 case LocalEntryStatus.TownSyncIgnored:await Sync();break;

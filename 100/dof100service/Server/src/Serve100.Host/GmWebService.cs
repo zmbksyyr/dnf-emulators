@@ -51,7 +51,8 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         ("drop.catalog",false),("dungeon.difficulty-catalog",false),("dungeon.unlock",false),
         ("give.amplify",false),("give.browse",true),("give.package",true),("give.search",true),
         ("give.skin-card",false),("give.weiyang",false),("guild.hall",false),("mail.delete",true),
-        ("quest.accept",true),("quest.ready",false),("raid.ozma-guide",true),("raid.quotas-reset",false),("storage.capacity",true),
+        ("quest.accept",true),("quest.ready",false),("raid.ozma-guide",true),("raid.ozma-guide-start",true),
+        ("raid.quotas-reset",false),("storage.capacity",true),
         ("storage.gold",true),("storage.move",true),("storage.sort",true)
     ];
     private readonly object catalogSync=new();
@@ -178,7 +179,8 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         web.MapPost("/api/characters/{id:long}/set-tp",(long id,HttpContext context,CancellationToken token)=>AdjustTp(id,context,token));
         web.MapPost("/api/characters/{id:long}/reset-fatigue",(long id,HttpContext context,CancellationToken token)=>ResetFatigue(id,context,token));
         web.MapPost("/api/characters/{id:long}/reset-skills",(long id,HttpContext context,CancellationToken token)=>ResetSkills(id,context,token));
-        web.MapPost("/api/characters/{id:long}/ozma-guide",(long id,HttpContext context,CancellationToken token)=>CreateOzmaGuide(id,context,token));
+        web.MapPost("/api/characters/{id:long}/ozma-guide",(long id,HttpContext context,CancellationToken token)=>OzmaGuide(id,context,token,start:false));
+        web.MapPost("/api/characters/{id:long}/ozma-guide/start",(long id,HttpContext context,CancellationToken token)=>OzmaGuide(id,context,token,start:true));
         web.MapGet("/api/characters/{id:long}/cargo",(long id)=>BuildCargoAsync(id));
         MapCargo(web);
         web.MapGet("/api/server-items",(HttpContext context,CancellationToken token)=>SearchServerItems(context,token));
@@ -1271,7 +1273,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         }
     }
 
-    private async Task<IResult> CreateOzmaGuide(long id,HttpContext context,CancellationToken token)
+    private async Task<IResult> OzmaGuide(long id,HttpContext context,CancellationToken token,bool start)
     {
         if(!operators.LocalGmEnabled)return Error(AuthorizationMessage,403);
         if(id is <=0 or >ushort.MaxValue)return Error("角色编号无效。");
@@ -1280,18 +1282,25 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         {
             var row=ReadCharacter(id);
             if(row is null)return Error("角色不存在，请刷新角色列表。",404);
-            if(row.Account!=LocalAccountSnapshot.LocalAccount)return Error("仅限单机 local 账号创建奥兹玛引导队。",403);
+            if(row.Account!=LocalAccountSnapshot.LocalAccount)return Error("仅限单机 local 账号操作奥兹玛引导队。",403);
+            if(start)
+            {
+                var started=await operators.StartOzmaGuideAsync((ushort)id,token);
+                if(started.Status!="Starting")
+                    return Error(started.Reason??"请先使用目标角色在 CH.78 创建奥兹玛单人引导队。",started.Status=="Forbidden"?403:409);
+                return JsonResult(new {message="奥兹玛引导已进入倒计时，请等待 3 秒后查看游戏画面。",replay=false,status=started.Status});
+            }
             var reply=await operators.CreateOzmaGuideAsync((ushort)id,token);
             if(reply.Status is not ("Created" or "Replayed"))
                 return Error(reply.Reason??"建团失败，请先使用目标角色切换到 CH.78。",reply.Status=="Forbidden"?403:409);
             bool replay=reply.Status=="Replayed";
-            string message=(replay?"已在奥兹玛单人引导队中。":"已创建奥兹玛单人引导队。")+"请在 CH.78 找露西尔，点击“开始”。";
+            string message=(replay?"已在奥兹玛单人引导队中。":"已创建奥兹玛单人引导队。")+"请留在 CH.78，准备好后点击网页上的“开始奥兹玛引导”。";
             return JsonResult(new {message,replay,status=reply.Status});
         }
         catch(Exception error) when(error is InvalidDataException or IOException or OverflowException or InvalidOperationException)
         {
-            log.LogWarning(error,"GmWebOzmaGuideFailed {Character}",id);
-            return Error("未能确认建团结果，请在 CH.78 查看攻坚队状态。",503);
+            log.LogWarning(error,"GmWebOzmaGuideFailed {Character} {Start}",id,start);
+            return Error("未能确认操作结果，请在 CH.78 查看攻坚队状态。",503);
         }
     }
 

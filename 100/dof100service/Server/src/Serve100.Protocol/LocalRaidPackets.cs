@@ -13,6 +13,7 @@ public static class LocalRaidPackets
 {
     public const ushort QueryOpcode=650,CreateOpcode=656,LeaveOpcode=657,StartOpcode=658,InspectOpcode=1353;
     public const ushort RosterOpcode=578,StateOpcode=574,CountersOpcode=1434;
+    public const ushort SearchOpcode=825,SearchResultOpcode=743;
     private const int MaximumTitleBytes=255,MaximumNameBytes=30;
     private static readonly Encoding Text=CreateEncoding();
 
@@ -75,17 +76,48 @@ public static class LocalRaidPackets
     public static byte[] ClearedState()=>[0,0xFF];
     public static byte[] GuideSanity(ushort actor)=>new PacketWriter(17).U32(1).U32(Actor(actor)).U32(100).U32(100).U8(0).Bytes();
     public static byte[] GuideStatus()=>[1,1,..new byte[14]];
+    // Second town sync on recruitment channels. The earlier N1330 alone leaves the search menu locked.
+    public static IEnumerable<(ushort Opcode,byte[] Body)> ReadyNotices(int channel)
+    {
+        if(channel is not (67 or 68 or 76 or 78))yield break;
+        yield return (1220,new byte[16]);
+        if(channel==78)yield return (1762,new byte[16]);
+        yield return (1330,GuideStatus());
+    }
 
-    // N578 action=0 的队长记录和名册首行必须使用同一份成员快照。
+    public static (uint Offset,byte Raid,string Title) ReadSearch(ReadOnlySpan<byte> body)
+    {
+        if(body.Length<21||body[0]!=0||body[9] is not (6 or 7))
+            throw new ProtocolException("Invalid raid search");
+        var reader=new PacketReader(body[17..]);
+        var title=reader.Block(MaximumTitleBytes);
+        reader.End();
+        string text;
+        try{text=Text.GetString(title);}
+        catch(DecoderFallbackException){throw new ProtocolException("Invalid raid search text");}
+        if(text.Any(char.IsControl))throw new ProtocolException("Invalid raid search title");
+        return (BinaryPrimitives.ReadUInt32LittleEndian(body[1..]),body[9],text);
+    }
+
+    // Single-player channel. The search row ends after the leader and one role count.
+    public static byte[] EmptySearch()=>new byte[12];
+    public static byte[] SingleSearch(uint key,LocalRaidCreateRequest request,LocalRaidMember leader)
+        =>Header(new PacketWriter().U32(1).U32(1).U32(1),key,request,Member(leader),false)
+            .U8(1).U8(0).U32(0).Bytes();
     public static byte[] Roster(uint key,LocalRaidCreateRequest request,LocalRaidMember leader,bool started=false)
     {
-        var title=EncodeText(request.Title,MaximumTitleBytes);
         var member=Member(leader);
-        return new PacketWriter().U32(Key(key)).U32(0).U32(key).Block(title)
+        return Header(new PacketWriter().U32(Key(key)).U32(0),key,request,member,started)
+            .U8(1).Raw(member).Bytes();
+    }
+    private static PacketWriter Header(PacketWriter writer,uint key,LocalRaidCreateRequest request,byte[] member,bool started)
+    {
+        var title=EncodeText(request.Title,MaximumTitleBytes);
+        return writer.U32(Key(key)).Block(title)
             .U8(request.Raid).U8(started?(byte)2:(byte)0).U8(started?(byte)0:(byte)0xFF).U32(0)
             .U8(request.Option0).U8(request.Option1).U8(request.Option2)
             .U16(0).U8(0).U16(request.Filter).U32(0)
-            .Raw(member).U8(1).Raw(member).Bytes();
+            .Raw(member);
     }
 
     public static byte[] Inspection(uint key,LocalRaidMember leader)=>

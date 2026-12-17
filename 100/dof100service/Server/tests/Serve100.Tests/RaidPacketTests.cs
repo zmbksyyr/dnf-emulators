@@ -78,6 +78,20 @@ internal static class RaidPacketTests
 
     private static Task Requests()
     {
+        Check.True(!LocalRaidPackets.ReadyNotices(19).Any());
+        foreach(int channel in new[]{67,68,76,78})
+        {
+            var ready=LocalRaidPackets.ReadyNotices(channel).ToArray();
+            Check.True(ready.Select(n=>n.Opcode).SequenceEqual(channel==78?new ushort[]{1220,1762,1330}:new ushort[]{1220,1330}));
+            foreach(var row in ready[..^1])Check.Bytes(new byte[16],row.Body);
+        }
+        var search=new byte[21];search[5]=5;search[8]=1;search[9]=7;
+        Check.Equal((0u,(byte)7,""),LocalRaidPackets.ReadSearch(search));
+        search[10]=54;search[11]=78;search[17]=3;
+        Check.Equal((0u,(byte)7,"abc"),LocalRaidPackets.ReadSearch([..search,97,98,99]));
+        Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadSearch(search));
+        Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadSearch(search[..20]));
+        Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadSearch([..search,97,98,99,100]));
         var squad=Convert.FromHexString("0705000000B9A5BCE1580100030700");
         var request=new LocalRaidCreateRequest(7,"攻坚X",1,0,3,7);
         Check.Equal(request,LocalRaidPackets.ReadCreate(squad));
