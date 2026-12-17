@@ -309,10 +309,10 @@ internal sealed partial class TownRouteCatalog
             if(!(PhaseExempt(key)||snapshot.Phases[key.Town]
                 .All(rule=>rule.Kind is "completed quest" or "by event" or "depend townarea event")))
                 return false;
-            var effective=EffectiveMaps(snapshot,snapshot.Areas[key],character);
-            return relaxedQuestGates
-                ? effective.Any(path=>snapshot.Maps.TryGetValue(path,out var map)&&map.Npcs.Any(row=>row.Id==id))
-                : effective.All(path=>snapshot.Maps.TryGetValue(path,out var map)&&map.Npcs.Count(row=>row.Id==id)==1);
+            // Relaxing quest requirements cannot select an event phase or resolve duplicate placements.
+            // EffectiveMaps already narrows a completed quest phase to its selected map.
+            return EffectiveMaps(snapshot,snapshot.Areas[key],character).All(path=>
+                snapshot.Maps.TryGetValue(path,out var map)&&map.Npcs.Count(row=>row.Id==id)==1);
         }
         var arriving=character with {Town=target.Town,Area=target.Area,X=target.X,Y=target.Y,Direction=target.Direction};
         var targetArea=new AreaKey(target.Town,target.Area);

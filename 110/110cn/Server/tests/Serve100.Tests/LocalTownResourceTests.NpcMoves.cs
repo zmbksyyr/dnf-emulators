@@ -108,6 +108,69 @@ internal static partial class LocalTownResourceTests
         return Task.CompletedTask;
     }
 
+    private static LocalTownRoutes EventNpcMoveCatalog(bool onlyEvent=false,bool shared=false)
+    {
+        var routes=NpcMoveCatalog(rows=>
+        {
+            const string map="map/synthetic/lastline.map";
+            const string missing="[name]\n`no support soldier`\n";
+            var original=rows[map];
+            rows["map/synthetic/event.map"]=onlyEvent||shared?original:missing;
+            rows["map/synthetic/after.map"]=original;
+            if(onlyEvent)rows[map]=missing;
+            rows["Town/lastline.twn"]=rows["Town/lastline.twn"].Replace("[/area]",
+                "[phase]\n`synthetic/event.map` `synthetic/after.map`\n[/phase]\n[/area]",StringComparison.Ordinal)
+                +"[phase shift]\n[condition]\n`[by event]` 1\n[phase Index]\n0\n[/phase shift]\n"
+                +"[phase shift]\n[condition]\n`[completed quest]` 901\n[phase Index]\n1\n[/phase shift]\n";
+        },ResourceBudgetPolicy.Client110);
+        routes.RelaxedClient110QuestGates=true;
+        return routes;
+    }
+
+    private static Task EventNpcMove(bool returning,bool onlyEvent)
+    {
+        var routes=EventNpcMoveCatalog(onlyEvent);
+        var post=new LocalTownPoint(115,0,862,345,5);
+        var street=new LocalTownPoint(38,0,1348,248,5);
+        var from=returning?post:street;
+        var actor=ConnectionCharacter(110) with {Town=from.Town,Area=from.Area,X=from.X,Y=from.Y,Direction=from.Direction};
+        Check.True(routes.AllowsPosition(actor,from)&&routes.AllowsPosition(actor,returning?street:post));
+        Check.True(!routes.AllowsNpcWarp(actor,from,returning?street:post,returning?400000040u:400000041u),
+            "Unknown event phase cannot prove the presence of an NPC on only one map");
+        return Task.CompletedTask;
+    }
+
+    private static Task SharedEventNpcMoves()
+    {
+        foreach(bool shared in new[]{true,false})
+        {
+            var routes=EventNpcMoveCatalog(shared:shared);
+            var actor=(shared?ConnectionCharacter(110):ConnectionCharacter(110,901)) with {Town=38,Area=0,X=1300,Y=250};
+            var post=new LocalTownPoint(115,0,862,345,5);
+            foreach(bool relaxed in new[]{false,true})
+            {
+                routes.RelaxedClient110QuestGates=relaxed;
+                Check.True(routes.AllowsNpcWarp(actor,LocalTownRules.Point(actor),post,400000041));
+                var visitor=actor with {Town=115,X=post.X,Y=post.Y,Direction=post.Direction};
+                Check.True(routes.AllowsNpcWarp(visitor,post,new(38,0,1348,248,5),400000040));
+            }
+        }
+        return Task.CompletedTask;
+    }
+
+    private static Task DuplicateNpcMove()
+    {
+        var routes=NpcMoveCatalog(rows=>rows["map/synthetic/lastline.map"]=
+            "[NPC]\n400000041 `[right]` 500 250 0\n400000041 `[right]` 600 250 0\n[/NPC]\n",ResourceBudgetPolicy.Client110);
+        var actor=ConnectionCharacter(110) with {Town=38,Area=0,X=1300,Y=250};
+        foreach(bool relaxed in new[]{false,true})
+        {
+            routes.RelaxedClient110QuestGates=relaxed;
+            Check.True(!routes.AllowsNpcWarp(actor,LocalTownRules.Point(actor),new(115,0,862,345,5),400000041));
+        }
+        return Task.CompletedTask;
+    }
+
     private static Task NpcAreaMoveVisibility()
     {
         var routes=NpcMoveCatalog(rows=>
