@@ -55,8 +55,8 @@ public sealed partial class LocalPartyWorld
         {
             _tradeInvites.Remove((source.Id,target.Id));await Fail(LocalTradePackets.ErrorGone);return;
         }
-        // 与组队一致：ACK10 是客户端的命令屏障，成功也要回。
-        await ReplyAsync(source,LocalPartyWorldPackets.InviteRequestOpcode,sequence,LocalPartyWorldPackets.CommandAccepted(),token);
+        // 同台服 dispatch_sig_4 case 1：交易请求成功不回 ACK10，只有失败才回。外网实测回 ACK10 `01` 后
+        // 发起方约 8 秒后断线（疑似客户端交易等待状态被提前结束），不再照组队的命令屏障做法回成功。
         _log.LogInformation("TradeInviteSent Source={Source} Target={Target}",source.Actor,target.Actor);
     }
 
