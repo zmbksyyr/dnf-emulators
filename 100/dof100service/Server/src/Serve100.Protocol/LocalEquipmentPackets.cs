@@ -38,10 +38,16 @@ public static class LocalEquipmentPackets
             .U32(row.LinkedTemplateId);
         if(row.LinkedTemplateId>0 && row.Slot==9)w.Block(row.LinkedRaw);return w.U32(0).U8(0).Bytes();
     }
-    // 原生 Mode1 装备行：定长 103 字节。
-    // [0]slot [1]id [5]seed（时装是剩余秒数）[9]强化 [10]耐久 U16 [12]linked U32，与 ActorRowBody 开头相同；
-    // [58..94] 是每行都一样的固定标记 05/01/01/01/04/05。强化/增幅/附魔等字段在 16..57 中的位置未确定，
-    // 这一段全部写 0。
+    // 37.9.13 的 Mode0 基础行占 25 字节。每件都带染色块，只有借用外观的光环再带一个块。
+    internal static void WriteNativeSummary(PacketWriter writer,LocalEquipmentView row)
+    {
+        writer.U8(row.Slot).U32(row.TemplateId).Block(row.AvatarColors)
+            .U8(row.Slot==12?unchecked((byte)(row.Reinforcement<<1)):(byte)0).U16(0)
+            .U32(row.LinkedTemplateId).U32(0);
+        if(row.Slot==9 && row.LinkedTemplateId!=0)writer.Block(row.LinkedRaw);
+        writer.U32(0).U8(0);
+    }
+    // 37.9.13 Mode1 的固定部分。以下偏移均不计可变块。
     public const int NativeActorRowWidth=103;
     public static byte[] NativeActorRow(LocalEquipmentView row)
     {
@@ -50,14 +56,17 @@ public static class LocalEquipmentPackets
         r[0]=row.Slot;BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(1),row.TemplateId);
         BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(5),row.Slot<=11?unchecked((uint)row.AvatarLifetimeSeconds):row.QualitySeed);
         r[9]=row.Reinforcement;BinaryPrimitives.WriteUInt16LittleEndian(r.AsSpan(10),row.Durability);
-        BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(12),row.LinkedTemplateId);
+        BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(14),row.LinkedTemplateId);
         r[58]=5;r[67]=1;r[72]=1;r[77]=1;r[86]=4;r[94]=5;
         if(row.Slot>11)return r;
-        // 时装行（slot 0..11）与 ActorRowBody 一样在 24 处带徽章孔、染色两个变长块。
-        // 少了这两个长度，后面整行错位，客户端栈缓冲溢出（DNF+630E7ED，0xC0000409）。
-        var w=new PacketWriter(NativeActorRowWidth+8+row.AvatarSockets.Length+row.AvatarColors.Length)
-            .Raw(r.AsSpan(0,24).ToArray()).Block(row.AvatarSockets).Block(row.AvatarColors).Raw(r.AsSpan(24).ToArray());
-        return w.Bytes();
+        // 原生读取器在耐久后多读两个字节，借用模板后多读一个 U32。
+        // 光环附加块在第 22 字节后，徽章孔和染色在第 30 字节后，即使为空也要写长度。
+        bool linkedAura=row.Slot==9 && row.LinkedTemplateId!=0;
+        var w=new PacketWriter(NativeActorRowWidth+8+row.AvatarSockets.Length+row.AvatarColors.Length
+            +(linkedAura?4+row.LinkedRaw.Length:0));
+        w.Raw(r.AsSpan(0,22));
+        if(linkedAura)w.Block(row.LinkedRaw);
+        return w.Raw(r.AsSpan(22,8)).Block(row.AvatarSockets).Block(row.AvatarColors).Raw(r.AsSpan(30)).Bytes();
     }
     public static byte[] ActorRow(LocalEquipmentView row)
     {

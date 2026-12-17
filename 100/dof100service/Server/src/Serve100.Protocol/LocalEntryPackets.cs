@@ -441,10 +441,10 @@ public static class LocalEntryPackets
     {Validate(character);return new PacketWriter(4).U32(character.Level).Bytes();}
     public static byte[] Mode0(LocalCharacterView character)=>Mode0(character,false);
     // 原生 N2 Mode0：
-    // hdr5 + 140B 状态 + id + 名字 + job/grow/level/0/0 + 仅已穿戴行(slot,id,U32 blobLen,26B) + 固定尾。
+    // hdr5 + 140B 状态 + id + 名字 + job/grow/level/0/0 + 外观行数及各行 + 角色尾部。
     // 未打补丁客户端没有 SceneRaw71/Absent 桩，不能收 S9A1 的 71B 头和 14 槽摘要。
-    private static readonly byte[] NativeMode0Tail=NativeTail(120,(84,8),(92,1),(98,255));
-    // 原生 N2 Mode1：hdr5 + 21B + id + U64 经验 + U32(89)+89B 属性 + mask + 行数 + 103B 行 + 26B + 两页技能 + 尾。
+    private static readonly byte[] NativeMode0Tail=NativeTail(126,(94,8),(102,1),(108,255));
+    // 原生 N2 Mode1：hdr5 + 21B + id + U64 经验 + U32(89)+89B 属性 + mask + 行数 + 装备行 + 26B + 两页技能 + 尾。
     // 行后固定 26 字节 0，技能页后的尾只有 [10]=1。
     private static readonly byte[] NativeMode1Tail=NativeTail(22,(10,1));
     private static byte[] NativeTail(int length,params (int Offset,byte Value)[] values)
@@ -456,16 +456,16 @@ public static class LocalEntryPackets
         // Mode0 是外观：只列时装（slot 0..11）和武器（slot 12），不列防具。
         // 穿着防具也只列武器；把防具也列出来，客户端进城后几秒就崩溃。
         var worn=Equipment(character).Where(row=>row.Slot<=12).ToArray();writer.U8(checked((byte)worn.Length));
-        foreach(var row in worn)writer.U8(row.Slot).U32(row.TemplateId).U32(0).Raw(new byte[26]);
-        // 变身形态：成品服抓包 20261217-145343 @737/@810/@1734，尾部偏移61 = U8 kind + U32 形态ID（未变身全 0）。
+        foreach(var row in worn)LocalEquipmentPackets.WriteNativeSummary(writer,row);
+        // 变身形态偏移从最后一行结束处计算，与外观数量及染色长度无关。
         var tail=(byte[])NativeMode0Tail.Clone();
         if(character.Disguise is {} disguise)
-        {tail[61]=disguise.Kind;System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(62,4),disguise.TemplateId);}
+        {tail[71]=disguise.Kind;System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(72,4),disguise.TemplateId);}
         return writer.Raw(tail).Bytes();
     }
     private static byte[] NativeMode1(LocalCharacterView character)
     {
-        var writer=new PacketWriter(2048).U8(1).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(new byte[21])
+        var writer=new PacketWriter(8192).U8(1).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(new byte[21])
             .U16(character.Id).U64(character.Experience).U32(89).Raw(character.Stats.AsSpan(0,89).ToArray()).U8(character.EquipmentSlotMask);
         var worn=Equipment(character);writer.U8(checked((byte)worn.Count));
         foreach(var row in worn)writer.Raw(LocalEquipmentPackets.NativeActorRow(row));

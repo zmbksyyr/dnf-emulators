@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Host;
@@ -13,6 +14,8 @@ internal static class NativePaddedRequestTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Native avatar town rows keep appearance, socket and following equipment boundaries",AvatarTownRows);
+        yield return("Native avatar dyed and linked rows preserve both blocks and a full equipment set",AvatarVariableRows);
         yield return("Native padded op507 quest ticket picks 19 bytes and rejects truncated or nonzero tail",QuestTicket507);
         yield return("Native padded op707 purchase count accepts 4-byte native and 8-byte zero-tail bodies",FateExchange707);
         yield return("Native padded op1767 mission picks 29 bytes; 1768 and 1772 keep native shapes",BattlePassBodies);
@@ -25,6 +28,91 @@ internal static class NativePaddedRequestTests
         yield return("Native login 0/108 excludes return event 2531 and preserves the remaining rows and extras",LoginVisibility108);
         yield return("Native 0/108 projection respects field boundaries and rejects incomplete templates",VisibilityTemplate108);
         yield return("Native town bootstrap precedes ACK143 once per successful selection on the same connection",TownBootstrapPerSelection);
+    }
+
+    private static LocalEquipmentView Equipment(byte slot)=>new(slot,401500000u+slot,1234567,0,new byte[119]);
+
+    private static Task AvatarTownRows()
+    {
+        bool previous=NativeGameCodec.Enabled;
+        NativeGameCodec.Enabled=true;
+        try
+        {
+            // Two empty M sockets followed by the remaining unused slots.
+            byte[] sockets=new byte[30];
+            Convert.FromHexString("EFFFFFFFFFFFEFFFFFFFFFFF").CopyTo(sockets,0);
+            var skin=Equipment(8) with {AvatarSockets=sockets};
+            var hero=new LocalCharacterView(1,"TEST",0,100,0,0,new byte[92],true)
+            {
+                Worn=[Equipment(15),Equipment(10),skin,Equipment(0),Equipment(1),Equipment(2),Equipment(14)],
+                Disguise=new(2,5002),Skills=[new(1,123,4)]
+            };
+            var appearance=LocalEntryPackets.Mode0(hero);
+            // Name is four bytes, so the first row starts at 161.
+            Check.Equal((byte)5,appearance[160]);
+            int pos=161;
+            foreach(byte slot in new byte[]{0,1,2,8,10})
+            {
+                Check.Equal(slot,appearance[pos]);
+                Check.Equal(401500000u+slot,BinaryPrimitives.ReadUInt32LittleEndian(appearance.AsSpan(pos+1)));
+                Check.True(appearance.AsSpan(pos+5,20).IndexOfAnyExcept((byte)0)<0);
+                pos+=25;
+            }
+            Check.Bytes([2,0x8a,0x13,0,0],appearance[(pos+71)..(pos+76)]);
+            Check.Bytes([8,1,255],[appearance[pos+94],appearance[pos+102],appearance[pos+108]]);
+            var actor=LocalEntryPackets.Mode1(hero,true);
+            Check.Equal((byte)7,actor[130]);
+            pos=131;
+            foreach(byte slot in new byte[]{0,1,2,8,10,14,15})
+            {
+                Check.Equal(slot,actor[pos]);
+                Check.Equal(401500000u+slot,BinaryPrimitives.ReadUInt32LittleEndian(actor.AsSpan(pos+1)));
+                int size=slot==8?30:0;
+                if(slot<=11)
+                {
+                    Check.Equal((uint)size,BinaryPrimitives.ReadUInt32LittleEndian(actor.AsSpan(pos+30)));
+                    if(size>0)Check.Bytes(sockets,actor[(pos+34)..(pos+64)]);
+                    Check.Equal(0u,BinaryPrimitives.ReadUInt32LittleEndian(actor.AsSpan(pos+34+size)));
+                }
+                int extra=slot<=11?8+size:0;
+                Check.Equal((byte)5,actor[pos+58+extra]);
+                pos+=103+extra;
+            }
+            Check.Bytes([1,123,0,4,1,123,0,4],actor[(pos+26)..(pos+34)]);
+            Check.Equal(pos+34+22,actor.Length);
+            return Task.CompletedTask;
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+    }
+
+    private static Task AvatarVariableRows()
+    {
+        bool previous=NativeGameCodec.Enabled;
+        NativeGameCodec.Enabled=true;
+        try
+        {
+            var aura=Equipment(9) with {AvatarColors=[10,20,30,40],LinkedTemplateId=1234,LinkedRaw=[1,2,3],AvatarSockets=new byte[30]};
+            var hero=new LocalCharacterView(1,"TEST",0,100,0,0,new byte[92],true,Weapon:new(123,1234567,45)){Worn=[aura]};
+            var summary=LocalEntryPackets.Mode0(hero);
+            Check.Equal((byte)2,summary[160]);
+            Check.Bytes([4,0,0,0,10,20,30,40],summary[166..174]);
+            Check.Bytes([0xd2,4,0,0,0,0,0,0,3,0,0,0,1,2,3],summary[177..192]);
+            Check.Bytes([12,123,0,0,0],summary[197..202]);
+            var actor=LocalEntryPackets.Mode1(hero);
+            Check.Bytes([0xd2,4,0,0,0,0,0,0,3,0,0,0,1,2,3],actor[145..160]);
+            Check.Equal(30u,BinaryPrimitives.ReadUInt32LittleEndian(actor.AsSpan(168)));
+            Check.Bytes([4,0,0,0,10,20,30,40],actor[202..210]);
+            Check.Bytes([12,123,0,0,0],actor[283..288]);
+            var full=hero with {Worn=Enumerable.Range(0,26).Where(i=>i!=12)
+                .Select(i=>i<12?Equipment((byte)i) with {AvatarSockets=new byte[30]}:Equipment((byte)i)).ToArray(),
+                Skills=Enumerable.Range(1,255).Select(i=>new LocalActorSkillView((ushort)i,(ushort)i,1)).ToArray()};
+            var complete=LocalEntryPackets.Mode1(full,true);
+            Check.Equal((byte)26,complete[130]);
+            Check.Equal(131+12*141+14*103+26+2*(1+3*255)+22,complete.Length);
+            Check.Throws<ProtocolException>(()=>LocalEntryPackets.Mode1(hero with {Worn=[aura with {AvatarSockets=new byte[31]}]}));
+            return Task.CompletedTask;
+        }
+        finally{NativeGameCodec.Enabled=previous;}
     }
 
     private sealed record Scene(LocalDungeonPhase Phase):SessionCommand,IModuleOutcome

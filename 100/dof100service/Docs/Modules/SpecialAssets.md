@@ -52,7 +52,16 @@ Host对永久实例（ExpiresAt为空）投影0，对有效限时实例投影`Ex
 
 宠物105由独立33F6E90读取serial、satiety、mode、exp、可选evolution/progress、level、GB18030 name和tail。宠物serial的原生库存位置为核心offset0x16（038F3340），Actor Mode1完整/Mode3的slot26行在放大字段之后额外携带U32 serial（033EDEA5/033EDEBF）。宠物独立验证，不套用普通装备quality范围；其余有界Actor行字段沿保存的核心投影。本版重新核对后，0374B1C0的专用Raw8实际是名称装饰卡 `{template,absolute expiry}`，不再写入宠物serial；宠物level仍位于其独立尾字段；Mode0的3749D90读取town显示模板、名称和alive。actorMode1另写两个实际已学技能树（U8 count + U16 id/U8 level）；快捷slot在独立NOTI19 protobuf，不能为Mode1自造12slot尾。
 
-`Decorate(character,basicView)` 纯组合普通worn、特殊worn、pet和实际skill，不会回调root View。`BuildProjection(character)` 一次构造特殊container/105/worn全部body，供原有Host恢复流程在发送前合并。公共Mode1/3预算已从旧256B扩大到8192B，Roster为32768B，容纳现有32穿戴行/255技能/32角色的有限字段；TCP已验证avatar+artifact多行不再提交后因writer预算断开。
+`Decorate(character,basicView)` 组合普通装备、特殊穿戴、宠物和技能。`BuildProjection` 构造特殊容器及穿戴通知。选角进城和穿脱刷新共用 [Mode0、Mode1](../../Server/src/Serve100.Protocol/LocalEntryPackets.cs) 和[装备行](../../Server/src/Serve100.Protocol/LocalEquipmentPackets.cs)。Mode1 和 Mode3 的包体预算各为 8192 字节，角色列表为 32768 字节。
+
+### 37.9.13 原生 N2 装扮行
+
+启用 `NativeGameCodec` 时按以下布局投影。偏移均从零开始，块由 U32 字节数和对应数据组成，空块也写长度。旧兼容模式的摘要、装备行和背包装扮后缀各有独立布局。
+
+- Mode0 发送槽 0～11 的时装和槽 12 的武器。无染色且无借用光环附加块时，每行 25 字节。依次写槽号、模板、染色块、外观标记、两个保留字节、借用模板、保留 U32、可选光环块、保留 U32 和 U8。角色尾部从最后一行结束处算起。当前无公会名和宠物名的布局中，变身类型和模板在偏移 71 和 72，标记在 94、102、108。
+- Mode1 每行固定部分 103 字节。耐久后有两个保留字节，借用模板在偏移 14，后接保留 U32。槽 9 且借用模板非零时在偏移 22 插入光环附加块。时装在固定部分偏移 30 处依次插入徽章孔块和染色块，起点随前面的光环块顺延。无借用、无染色时，无孔行共 111 字节，带 30 字节孔数据的行共 141 字节。其他装备不插入这两个块。
+
+匹配客户端 `F8AAF5D94DEA0D2AFB33CDD48530683EDB156585042D2B1FC83393584432BE60` 的外观读取入口为 RVA `03766E60`，装备读取入口为 `0340A040`。[原生协议回归](../../Server/tests/Serve100.Tests/NativePaddedRequestTests.cs)覆盖多件连续穿戴、双 M 孔皮肤、武器装扮、染色、光环附加块、完整装备和两页技能。
 
 ## 验证与边界
 
