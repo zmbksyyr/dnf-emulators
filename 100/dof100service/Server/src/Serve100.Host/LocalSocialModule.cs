@@ -11,20 +11,21 @@ namespace Serve100.Host;
 /// </summary>
 public static class LocalSocialModule
 {
-    // 90CN's current social path answers C290 with ACK + 0/274 friend row;
-    // the 100 client uses the same opcode pair with a name-based request body.
-    public const ushort FriendNoticeOpcode=274;
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
-        LocalPartyWorld? world=null)
+        LocalPartyWorld? world=null,ILocalSocialStore? store=null)
     {
         foreach(var route in inner)yield return route;
+        var friends=world is not null&&store is not null?new LocalFriendService(world,store):null;
+        if(friends is not null)world!.PresenceChanged=friends.OnPresenceAsync;
+        var handler=new Handler(world,friends);
         foreach(ushort opcode in new ushort[]{LocalSocialPackets.SocialOpenOpcode,LocalSocialPackets.AddFriendOpcode,
+            LocalFriendPackets.DeleteFriendOpcode,
             LocalSocialPackets.PartySearchOpcode,LocalSocialPackets.GuildBoardRequestOpcode,
             LocalSocialPackets.GuildBoardDetailOpcode,LocalSocialPackets.GuildBoardLegacyOpcode})
-            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(world));
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),handler);
     }
 
-    private sealed class Handler(LocalPartyWorld? world):IFrameHandler
+    private sealed class Handler(LocalPartyWorld? world,LocalFriendService? friends):IFrameHandler
     {
         private static readonly Encoding NameEncoding=CreateNameEncoding();
         private static Encoding CreateNameEncoding()
@@ -39,35 +40,36 @@ public static class LocalSocialModule
             {
                 case LocalSocialPackets.SocialOpenOpcode:
                     LocalSocialPackets.ReadSocialOpen(packet.Body);
-                    await context.RecordResultAsync("LocalSocialObserved","social window opened; no finished-server reply");
-                    return new("PENDING","Social window has no server reply in the finished capture");
+                    // 社交窗口本身没有 ACK；打开时按当前在线状态整表刷新好友名单(0/273 子类型 0)。
+                    if(friends is not null&&SelectedId(context) is {} viewer)await friends.SendListAsync(context,viewer,token);
+                    await context.RecordResultAsync("LocalSocialObserved","social window opened; friend list refreshed");
+                    return new("LocalSocialOpen","Social window opened");
                 case LocalSocialPackets.AddFriendOpcode:
+                {
                     var nameBytes=LocalSocialPackets.ReadAddFriend(packet.Body);
-                    string name=NameEncoding.GetString(nameBytes);
-                    ushort? target=null;bool online=false;
-                    if(world is not null&&await world.FindPeerByNameAsync(context.Session,name,token) is {} peer)
+                    if(friends is null||SelectedId(context) is not {} owner)
                     {
-                        target=peer.Actor;name=peer.Name;online=true;
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,LocalSocialPackets.AddFriendOpcode,
+                            packet.Sequence,LocalFriendPackets.Failure(LocalFriendPackets.FriendErrorNotFound)),token);
+                        return new("LocalAddFriendUnavailable","Friend storage is not available");
                     }
-                    if(target is null)
+                    var (code,detail)=await friends.AddAsync(context,owner,NameEncoding.GetString(nameBytes),packet.Sequence,token);
+                    await context.RecordResultAsync(code,detail);
+                    return new(code,detail);
+                }
+                case LocalFriendPackets.DeleteFriendOpcode:
+                {
+                    var nameBytes=LocalFriendPackets.ReadDeleteFriend(packet.Body);
+                    if(friends is null||SelectedId(context) is not {} owner)
                     {
-                        var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
-                        var character=account?.Characters.FirstOrDefault(c=>LocalEntryRules.NameKey(c.Name)==LocalEntryRules.NameKey(name));
-                        if(character is not null){target=character.Id;name=character.Name;}
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,LocalFriendPackets.DeleteFriendOpcode,
+                            packet.Sequence,LocalFriendPackets.Failure(LocalFriendPackets.FriendErrorNotFound)),token);
+                        return new("LocalDeleteFriendUnavailable","Friend storage is not available");
                     }
-                    if(target is null)
-                    {
-                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,
-                            LocalSocialPackets.AddFriendOpcode,packet.Sequence,[0,0x15]),token);
-                        await context.RecordResultAsync("LocalAddFriendNotFound",$"name={name}; no matching online/local character");
-                        return new("LocalAddFriendNotFound","Friend target was not found");
-                    }
-                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,
-                        LocalSocialPackets.AddFriendOpcode,packet.Sequence,[1]),token);
-                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,FriendNoticeOpcode,packet.Sequence,
-                        FriendNotice(target.Value,nameBytes,online)),token);
-                    await context.RecordResultAsync("LocalAddFriend",$"actor={target}; name={name}; online={online}");
-                    return new("LocalAddFriend",$"Friend row sent for actor {target}");
+                    var (code,detail)=await friends.DeleteAsync(context,owner,NameEncoding.GetString(nameBytes),packet.Sequence,token);
+                    await context.RecordResultAsync(code,detail);
+                    return new(code,detail);
+                }
                 case LocalSocialPackets.PartySearchOpcode:
                     LocalSocialPackets.ReadPartySearch(packet.Body);
                     // ACK1396 成功分支客户端不读尾部；列表本身由 0/9 目录快照提供（同台服 SendPartyList）。
@@ -97,10 +99,7 @@ public static class LocalSocialModule
                 default:throw new ProtocolException("Unregistered social opcode");
             }
         }
-        private static byte[] FriendNotice(ushort actor,ReadOnlySpan<byte> name,bool online)
-        {
-            var writer=new PacketWriter(48).U16(actor).U8(0).U32((uint)name.Length).Raw(name).U8(online?(byte)1:(byte)0);
-            return writer.Bytes();
-        }
+        private static ushort? SelectedId(RouteContext context)
+            =>context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Id is {} id and not 0?id:null;
     }
 }

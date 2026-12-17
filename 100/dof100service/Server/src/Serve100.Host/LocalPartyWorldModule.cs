@@ -54,7 +54,11 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
                 case LocalPartyWorldPackets.KickOpcode:
                 case LocalPartyWorldPackets.LeaderOpcode: LocalPartyWorldPackets.ReadSlot(packet.Body);break;
                 case LocalPartyWorldPackets.VitalsRequestOpcode: LocalPartyWorldPackets.ReadEmpty(packet.Body);break;
-                case LocalPartyWorldPackets.ChatOpcode: LocalPartyWorldPackets.ReadChat(packet.Body);break;
+                case LocalPartyWorldPackets.ChatOpcode:
+                    // 模式 1 悄悄话带目标名尾部，按 LocalFriendPackets 的有界语法探测长度。
+                    if(packet.Body.Length>0&&packet.Body[0]==LocalFriendPackets.WhisperMode)LocalFriendPackets.ReadWhisper(packet.Body);
+                    else LocalPartyWorldPackets.ReadChat(packet.Body);
+                    break;
                 case LocalPartyWorldPackets.PathReportOpcode: LocalPartyWorldPackets.ReadPathReport(packet.Body);break;
                 case LocalTradePackets.StateOpcode: LocalTradePackets.ReadState(packet.Body);break;
             }
@@ -91,6 +95,9 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
                 LocalPartyWorldPackets.ReadEmpty(packet.Body);
                 await world.RefreshVitalsAsync(context.Session,token);
                 return new("LocalPartyRefresh","Handled by town world");
+            case LocalPartyWorldPackets.ChatOpcode when packet.Body.Length>0&&packet.Body[0]==LocalFriendPackets.WhisperMode:
+                await world.WhisperAsync(context.Session,LocalFriendPackets.ReadWhisper(packet.Body),token);
+                return new("LocalWhisper","Handled by town world");
             case LocalPartyWorldPackets.ChatOpcode:
                 var (mode,text)=LocalPartyWorldPackets.ReadChat(packet.Body);
                 await world.ChatAsync(context.Session,mode,text,token);
