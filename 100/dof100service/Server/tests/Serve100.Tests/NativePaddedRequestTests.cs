@@ -16,6 +16,8 @@ internal static class NativePaddedRequestTests
     {
         yield return("Native avatar town rows keep appearance, socket and following equipment boundaries",AvatarTownRows);
         yield return("Native avatar dyed and linked rows preserve both blocks and a full equipment set",AvatarVariableRows);
+        yield return("Native avatar roster carries all twelve slots and keeps the next character aligned",AvatarRoster);
+        yield return("Native avatar expanded bag fits 480 socketed dyed items and rejects oversized details",AvatarExpandedBag);
         yield return("Native padded op507 quest ticket picks 19 bytes and rejects truncated or nonzero tail",QuestTicket507);
         yield return("Native padded op707 purchase count accepts 4-byte native and 8-byte zero-tail bodies",FateExchange707);
         yield return("Native padded op1767 mission picks 29 bytes; 1768 and 1772 keep native shapes",BattlePassBodies);
@@ -31,6 +33,57 @@ internal static class NativePaddedRequestTests
     }
 
     private static LocalEquipmentView Equipment(byte slot)=>new(slot,401500000u+slot,1234567,0,new byte[119]);
+
+    private static Task AvatarRoster()
+    {
+        bool previous=NativeGameCodec.Enabled;
+        NativeGameCodec.Enabled=true;
+        try
+        {
+            var rows=Enumerable.Range(0,16).Reverse().Select(i=>i<12?Equipment((byte)i) with
+                {AvatarColors=[1,2,3,4],LinkedTemplateId=i is 0 or 9?777u:0,LinkedRaw=i==9?new byte[30]:[]}:Equipment((byte)i)).ToArray();
+            var hero=new LocalCharacterView(1,"TEST",0,100,0,0,new byte[92],true){Worn=rows};
+            var roster=LocalEntryPackets.Roster(Enumerable.Range(1,100).Select(i=>hero with {Id=(ushort)i}).ToArray(),100);
+            int pos=15;
+            for(ushort i=0;i<100;i++)
+            {
+                Check.Equal(i,BinaryPrimitives.ReadUInt16LittleEndian(roster.AsSpan(pos)));
+                pos+=17; // roster index, name block, rename flags, class, level and padding
+                Check.Equal((byte)13,roster[pos++]);
+                for(byte slot=0;slot<=12;slot++)
+                {
+                    Check.Equal(slot,roster[pos]);Check.Equal(401500000u+slot,BinaryPrimitives.ReadUInt32LittleEndian(roster.AsSpan(pos+1)));
+                    int colors=slot<12?4:0;
+                    Check.Equal(colors,BinaryPrimitives.ReadInt32LittleEndian(roster.AsSpan(pos+5)));
+                    if(colors!=0)Check.Bytes([1,2,3,4],roster[(pos+9)..(pos+13)]);
+                    Check.Equal(slot is 0 or 9?777u:0,BinaryPrimitives.ReadUInt32LittleEndian(roster.AsSpan(pos+12+colors)));
+                    if(slot==9)Check.Equal(30,BinaryPrimitives.ReadInt32LittleEndian(roster.AsSpan(pos+20+colors)));
+                    pos+=25+colors+(slot==9?34:0);
+                }
+                pos+=68;
+            }
+            Check.Equal(pos+10,roster.Length);
+            return Task.CompletedTask;
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+    }
+
+    private static Task AvatarExpandedBag()
+    {
+        bool previous=NativeGameCodec.Enabled;
+        NativeGameCodec.Enabled=true;
+        try
+        {
+            var detail=new LocalAvatarWireDetail(new byte[30],[1,2,3,4],0);
+            var items=Enumerable.Range(0,480).Select(i=>new LocalSpecialItemView((ushort)i,401500001,1234567,0,new byte[153],detail)).ToArray();
+            var bag=LocalSpecialAssetsPackets.AvatarBag(items,360);
+            Check.Equal(95525,bag.Length);Check.Equal((ushort)479,BinaryPrimitives.ReadUInt16LittleEndian(bag.AsSpan(5+479*199)));
+            Check.Bytes([4,0,0,0,1,2,3,4,0,0,0,0],bag[^12..]);
+            Check.Throws<ProtocolException>(()=>LocalSpecialAssetsPackets.AvatarBag([items[0] with {Avatar=detail with {Colors=new byte[5]}}]));
+            return Task.CompletedTask;
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+    }
 
     private static Task AvatarTownRows()
     {

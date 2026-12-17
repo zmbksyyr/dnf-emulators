@@ -37,6 +37,7 @@ public static class LocalSpecialAssetsModule
         return new(checked((byte)row.Slot),row.Template.TemplateId,row.Attributes.QualitySeed,row.Attributes.Durability,row.Core153.AsSpan(0,119).ToArray())
         {Reinforcement=row.Attributes.Reinforcement,Forge=row.Attributes.Forge,AmplificationType=row.Attributes.VisibleAmplificationType,
             AmplificationValue=row.Attributes.VisibleAmplificationValue,AvatarSockets=row.Avatar?.Sockets.ToArray()??[],AvatarColors=row.Avatar?.Colors.ToArray()??[],
+            AvatarLifetimeSeconds=AvatarRemainingSeconds(row,now.ToUnixTimeSeconds()),
             LinkedTemplateId=row.Template.WornSlot<=7&&row.Avatar is {Option:<uint.MaxValue} avatar?avatar.Option:0};
     }
     public static LocalCreatureView CreatureView(LocalSpecialAsset row,bool display=false,ILocalPetNameCatalog? names=null)
@@ -51,11 +52,15 @@ public static class LocalSpecialAssetsModule
             display&&remaining!=0,row.Core153.AsSpan(0,119).ToArray(),remaining);
     }
     public static LocalSpecialItemView ItemView(LocalSpecialAsset row)=>ItemView(row,DateTimeOffset.UtcNow);
-    public static int AvatarRemainingSeconds(LocalSpecialAsset row,long now)=>row.Attributes.ExpiresAt is {} expiry
-        ?checked((int)Math.Clamp(expiry-now,0,int.MaxValue)):0;
+    public static int AvatarRemainingSeconds(LocalSpecialAsset row,long now)
+    {
+        if(row.Avatar is null || row.Attributes.ExpiresAt is not {} expiry)return 0;
+        return expiry<=now?-1:checked((int)Math.Min(expiry-now,int.MaxValue));
+    }
     public static LocalSpecialItemView ItemView(LocalSpecialAsset row,DateTimeOffset now)=>new(row.Slot,row.Template.TemplateId,row.Attributes.QualitySeed,row.Attributes.Durability,row.Core153.ToArray(),
         row.Avatar is {} avatar?new(avatar.Sockets.ToArray(),avatar.Colors.ToArray(),avatar.Option):null,row.Pet is null?null:CreatureView(row),
-        row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.VisibleAmplificationType,row.Attributes.VisibleAmplificationValue,row.Attributes.Binding);
+        row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.VisibleAmplificationType,row.Attributes.VisibleAmplificationValue,row.Attributes.Binding)
+        {AvatarLifetimeSeconds=AvatarRemainingSeconds(row,now.ToUnixTimeSeconds())};
     // Every body is built before sending. Root can compose this with ordinary assets, actor, skills and scene restoration.
     public static byte[] PetBagPacket(LocalCharacter c,LocalAssetsSnapshot assets)=>LocalSpecialAssetsPackets.PetBag(
         c.Gameplay.SpecialAssets.Items.Where(r=>r.Location==7).Select(ItemView).ToArray(),
@@ -116,7 +121,9 @@ public static class LocalSpecialAssetsModule
             var notices=new List<(ushort Opcode,byte[] Body)>{(13,LocalAssetsModule.BagPacket(assets)),(2,LocalActorProjection.Mode1(context,view,true))};
             if(move.SourceList==7 || move.DestinationList==7 || move.SourceList==3 && move.SourceSlot is 26 or 33)
             {notices.Add(special[1]);notices.Add(special[3]);notices.Add(special[4]);notices.Add(special[2]);notices.Add((2,LocalActorProjection.Mode0(context,view)));}
-            if(move.SourceList==1 || move.DestinationList==1){notices.Add(special[0]);notices.Add(special[5]);notices.Add((2,LocalActorProjection.Mode0(context,view)));}
+            // 光环与幻化栏直接互换时，两端都在穿戴栏，仍须同步时装和角色外观。
+            if(move.SourceList==1 || move.DestinationList==1 || move.SourceList is 3 or 17 && move.SourceSlot<=11)
+            {notices.Add(special[0]);notices.Add(special[5]);notices.Add((2,LocalActorProjection.Mode0(context,view)));}
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,LocalAssetsPackets.MoveAccepted(move.SourceList,move.SourceSlot,move.Count,move.DestinationList,move.DestinationSlot)),token);
             foreach(var body in notices)await Notice(context,packet.Sequence,body.Opcode,body.Body,token);return new("LocalSpecialAssets"+result.Result);
         }

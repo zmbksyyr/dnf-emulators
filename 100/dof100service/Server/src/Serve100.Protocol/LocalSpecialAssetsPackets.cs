@@ -48,7 +48,9 @@ public static class LocalSpecialAssetsPackets
         if(expansion>360 || expansion%8!=0 || items.Count>120+expansion
             || items.Any(r=>r.Slot>=120+expansion || r.Avatar is null || r.Pet is not null) || items.Select(r=>r.Slot).Distinct().Count()!=items.Count)
             throw new ProtocolException("Avatar bag rows are invalid");
-        var w=new PacketWriter(80000).U8(1).U16(expansion).U16((ushort)items.Count);foreach(var row in items.OrderBy(r=>r.Slot)){w.Raw(Core(row));AvatarSuffix(w,row.Avatar!);}return w.Bytes();
+        // 两个长度前缀、最多 30 字节徽章孔和 4 字节染色、一个 U32 外观选项。
+        var w=new PacketWriter(5+items.Count*(ItemCore.Width+12+30+4)).U8(1).U16(expansion).U16((ushort)items.Count);
+        foreach(var row in items.OrderBy(r=>r.Slot)){w.Raw(Core(row));AvatarSuffix(w,row.Avatar!);}return w.Bytes();
     }
     public static byte[] PetBag(IReadOnlyList<LocalSpecialItemView> items,IReadOnlyList<LocalBagItemView>? supplies=null)
     {

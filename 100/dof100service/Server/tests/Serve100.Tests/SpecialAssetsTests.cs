@@ -111,8 +111,10 @@ internal static class SpecialAssetsTests
             Check.Equal(expiry??0,(long)BinaryPrimitives.ReadInt32LittleEndian(core.AsSpan(56)));
             Check.Equal(expected,BinaryPrimitives.ReadInt32LittleEndian(LocalSpecialAssetsPackets.AvatarBag([item]).AsSpan(11)));
             Check.Equal(expected,BinaryPrimitives.ReadInt32LittleEndian(LocalSpecialAssetsPackets.AvatarWorn([item]).AsSpan(9)));
-            var actor=LocalEquipmentPackets.ActorRow(LocalSpecialAssetsModule.EquipmentView(row with {Location=3},now));
+            var view=LocalSpecialAssetsModule.EquipmentView(row with {Location=3},now);
+            var actor=LocalEquipmentPackets.ActorRow(view);
             Check.Equal(expected,BinaryPrimitives.ReadInt32LittleEndian(actor.AsSpan(5)));
+            Check.Equal(expected,BinaryPrimitives.ReadInt32LittleEndian(LocalEquipmentPackets.NativeActorRow(view).AsSpan(5)));
             Check.Bytes(saved,row.Core153.ToArray());Check.Equal(permanent.InstanceId,row.InstanceId);Check.Equal(permanent.Avatar,row.Avatar);
             Check.Equal(482811653u,row.Attributes.QualitySeed);
             int later=seconds==0?0:seconds>60?seconds-60:-1;

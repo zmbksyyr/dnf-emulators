@@ -363,7 +363,8 @@ public static class LocalEntryPackets
     {
         ArgumentNullException.ThrowIfNull(characters);
         if(capacity is <32 or >MaximumCharacters||characters.Count>capacity)throw new ProtocolException("Roster exceeds the purchased native character capacity");
-        var writer=new PacketWriter(32768).U8(2).U8((byte)characters.Count).U8(5)
+        // 原生每角色最多 112 字节基础字段、13 行外观、12 个染色块内容和一个额外光环块。
+        var writer=new PacketWriter(65536).U8(2).U8((byte)characters.Count).U8(5)
             .U16(capacity).U16(capacity).U16((ushort)characters.Count).U32(0).U16((ushort)characters.Count);
         var ids=new HashSet<ushort>();
         for(int index=0;index<characters.Count;index++)
@@ -376,11 +377,7 @@ public static class LocalEntryPackets
                 .U8(character.GrowType).U8(character.Level).Raw(new byte[2]);
             if(Native.NativeGameCodec.Enabled)
             {
-                // 原生角色列表只列武器（slot 12），每行 25 字节：slot + U32 id + 20 字节 0。
-                // 穿着防具也不列；把防具也列出来或用 19 字节的 Summary，客户端收到列表就崩溃退出。
-                // 时装（slot 0..11）的列表行格式未确定，不列出。
-                var weapons=Equipment(character).Where(row=>row.Slot==12).ToArray();writer.U8(checked((byte)weapons.Length));
-                foreach(var row in weapons)writer.U8(row.Slot).U32(row.TemplateId).Raw(new byte[20]);
+                NativeAppearance(writer,character);
             }
             else
             {
@@ -449,14 +446,17 @@ public static class LocalEntryPackets
     private static readonly byte[] NativeMode1Tail=NativeTail(22,(10,1));
     private static byte[] NativeTail(int length,params (int Offset,byte Value)[] values)
     {var tail=new byte[length];foreach(var (offset,value) in values)tail[offset]=value;return tail;}
+    private static void NativeAppearance(PacketWriter writer,LocalCharacterView character)
+    {
+        // 选角和城镇外观均只列时装 0..11 和武器 12，不列防具。
+        var worn=Equipment(character).Where(row=>row.Slot<=12).ToArray();writer.U8(checked((byte)worn.Length));
+        foreach(var row in worn)LocalEquipmentPackets.WriteNativeSummary(writer,row);
+    }
     private static byte[] NativeMode0(LocalCharacterView character)
     {
         var writer=new PacketWriter(1024).U8(0).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(new byte[140]);
         String(writer.U16(character.Id),character.Name).U8(character.Job).U8(character.GrowType).U8(character.Level).U8(0).U8(0);
-        // Mode0 是外观：只列时装（slot 0..11）和武器（slot 12），不列防具。
-        // 穿着防具也只列武器；把防具也列出来，客户端进城后几秒就崩溃。
-        var worn=Equipment(character).Where(row=>row.Slot<=12).ToArray();writer.U8(checked((byte)worn.Length));
-        foreach(var row in worn)LocalEquipmentPackets.WriteNativeSummary(writer,row);
+        NativeAppearance(writer,character);
         // 变身形态偏移从最后一行结束处计算，与外观数量及染色长度无关。
         var tail=(byte[])NativeMode0Tail.Clone();
         if(character.Disguise is {} disguise)
