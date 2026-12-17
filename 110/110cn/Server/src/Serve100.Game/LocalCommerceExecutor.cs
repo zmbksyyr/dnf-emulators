@@ -605,7 +605,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         npcGrant=LocalGiftBoxRules.Grant(product,count,clock?.Invoke()??DateTimeOffset.UtcNow);
                     }
                     else npcGrant=Grant(offer.TemplateId,count);
-                    next=LocalAssetMutations.PlanPurchase(account,before,PurchaseMaterials(before,offer,count,catalog.AllowsAccountCargoPurchaseMaterials),[npcGrant],new(Gold:-debit));
+                    next=LocalAssetMutations.PlanPurchase(account,before,PurchaseMaterials(before,offer,count,nowUnixSeconds,catalog.AllowsAccountCargoPurchaseMaterials),[npcGrant],new(Gold:-debit));
                     (next,contractGrant)=LocalContractActivation.ActivateNewInventoryContracts(before,next,clock?.Invoke()??DateTimeOffset.UtcNow);
                     status=LocalCommerceStatus.Bought;break;
                 case LocalCashBuyCommand cash:
@@ -1033,14 +1033,13 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
     }
     private static ImmutableArray<LocalFateExchangeCount> SeriaCounts(LocalAssetsSnapshot assets,DateTimeOffset now)
         =>[new(LocalSeriaExchangeRules.Product,(int)Math.Min(1u,LocalSeriaExchangeRules.Purchased(assets,now)))];
-    private static ImmutableArray<LocalAssetDebit> PurchaseMaterials(LocalAssetsSnapshot assets,LocalNpcOffer offer,uint count,bool allowAccountCargo=false)
+    private static ImmutableArray<LocalAssetDebit> PurchaseMaterials(LocalAssetsSnapshot assets,LocalNpcOffer offer,uint count,long now,bool allowAccountCargo=false)
     {
         if(offer.Materials.IsDefault || offer.Materials.Length>2 || offer.Materials.Any(m=>m.TemplateId==0 || m.Count==0)
             || offer.Materials.Select(m=>m.TemplateId).Distinct().Count()!=offer.Materials.Length)
             throw new InvalidDataException("NPC material purchase cost is invalid");
         var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();
         var all=LocalItemRules.All(assets);
-        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         foreach(var material in offer.Materials)
         {
             ulong left=checked((ulong)material.Count*count);
@@ -1052,7 +1051,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             {
                 foreach(var row in all.Where(r=>r.Location==location && r.Template.Kind==LocalItemKind.Stackable
                     && r.Template.TemplateId==material.TemplateId && !r.Attributes.Locked
-                    && (r.Attributes.ExpiresAt is null || r.Attributes.ExpiresAt>now)).OrderBy(r=>r.Slot))
+                    && !LocalFixedExpirationPolicy.IsExpired(r,now)).OrderBy(r=>r.Slot))
                 {
                     uint take=(uint)Math.Min(left,row.Count);if(take>0)debits.Add(new(row.InstanceId,take,row));left-=take;if(left==0)break;
                 }

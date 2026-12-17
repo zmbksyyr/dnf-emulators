@@ -10,7 +10,7 @@ internal static partial class NpcPurchaseTests
     private static Task ValorTraceShop()=>ValorTraceShop(useMySql:false);
     private static Task ValorTraceShopMySql()=>ValorTraceShop(useMySql:true);
 
-    private static async Task ValorTraceShop(bool useMySql, bool fullStack = false)
+    private static async Task ValorTraceShop(bool useMySql, bool fullStack = false, bool? historicalGold = null)
     {
         const string page = "[NPC]\n1\n[type]\n`[etc shop]`\n[sell info]\n[item list]\n13\n[/item list]\n[/sell info]\n";
         const string material = "[stackable type]\n`[material]` 1\n[attach type]\n`[account]`\n[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n";
@@ -71,6 +71,42 @@ internal static partial class NpcPurchaseTests
             fixture.Assets = seed.ProposedAssets;
         }
         var executor = new LocalCommerceExecutor(fixture.AssetsStore,ready,new Items(medalOffer),new FoundationExecutor(),clock:()=>now);
+        if(historicalGold is {} exchangeGold)
+        {
+            var original=fixture.Assets.Items.Single(item=>item.Template.TemplateId==10);
+            long originalGold=fixture.Assets.Gold;
+            now=DateTimeOffset.FromUnixTimeSeconds(original.Attributes.ExpiresAt!.Value);
+            LocalCommerceCommand command=exchangeGold
+                ?new LocalSellCommand(48,1,uint.MaxValue,[new(0,original.Slot,2)])
+                :new LocalNpcBuyCommand(48,12,2,1,uint.MaxValue);
+            bool oldAll=LocalFixedExpirationPolicy.DisableAllItemExpirations,oldFixed=LocalFixedExpirationPolicy.DisableFixedExpirations;
+            try
+            {
+                // A fixed-date exemption alone cannot revive weekly items.
+                LocalFixedExpirationPolicy.DisableFixedExpirations=true;
+                LocalFixedExpirationPolicy.DisableAllItemExpirations=false;
+                var expired=await executor.ExecuteAsync(command,fixture.Context(),default);
+                Check.True(expired.Prepared is null&&expired.Outcome is LocalCommerceOutcome {Result:LocalCommerceStatus.Rejected});
+                LocalFixedExpirationPolicy.DisableAllItemExpirations=true;
+                var pending=await executor.ExecuteAsync(command,fixture.Context(),default);
+                using(var write=pending.Prepared)
+                {
+                    Check.True(write is not null,(pending.Outcome as LocalCommerceOutcome)?.Reason??"Valor trace did not prepare");
+                    Check.True(write!.Commit() is null);
+                }
+                await fixture.Reconnect(Guid.NewGuid());
+                var remaining=fixture.Assets.Items.Single(item=>item.Template.TemplateId==10);
+                Check.Equal(original.InstanceId,remaining.InstanceId);
+                Check.Equal(38u,remaining.Count);
+                Check.Equal(originalGold+(exchangeGold?150000:0),fixture.Assets.Gold);
+                Check.Equal(exchangeGold?0:2,fixture.Assets.Items.Where(item=>item.Template.TemplateId==12).Sum(item=>(int)item.Count));
+                var used=ready.ValorTraceTrade!.Counts(fixture.Assets,now);
+                Check.Equal((ushort)(exchangeGold?2:0),used.GoldUsed);
+                Check.Equal((ushort)(exchangeGold?0:2),used.MedalsUsed);
+            }
+            finally{LocalFixedExpirationPolicy.DisableFixedExpirations=oldFixed;LocalFixedExpirationPolicy.DisableAllItemExpirations=oldAll;}
+            return;
+        }
         var purchase = await executor.ExecuteAsync(new LocalNpcBuyCommand(40,12,5,1,uint.MaxValue),fixture.Context(),default);
         using (var buying = purchase.Prepared ?? throw new InvalidOperationException("Valor trace purchase did not prepare: "+(purchase.Outcome as LocalCommerceOutcome)?.Reason))
         {

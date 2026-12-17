@@ -38,7 +38,7 @@ public sealed record LocalValorTraceTrade(uint NotificationNpc,ImmutableHashSet<
         var input = sale.Rows[0];
         var row = LocalItemRules.All(before).SingleOrDefault(item => item.Location == 0 && item.Slot == input.Slot);
         uint count = input.Count;
-        long? expiry = row?.Attributes.ExpiresAt;
+        long? expiry = row is null ? null : LocalFixedExpirationPolicy.EffectiveDeadline(row);
         if (input.List != 0 || row is not {Template.Kind:LocalItemKind.Stackable} || count == 0 || count > row.Count
             || row.Attributes.Locked || (expiry is { } end && end <= proof.PurchasedAt.ToUnixTimeSeconds())
             || !trade.GoldPrices.TryGetValue(row.Template.TemplateId,out var price))

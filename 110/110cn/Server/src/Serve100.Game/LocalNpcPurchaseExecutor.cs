@@ -46,9 +46,10 @@ internal sealed class LocalNpcPurchaseExecutor(ILocalAssetsStore store,ILocalCom
                 {NpcPurchaseStage=LocalNpcPurchaseStage.Commit});
             // Prevent a prepared debit from consuming a source or granting an item after its expiry.
             var plannedRows=LocalItemRules.All(plan.Assets).Where(r=>r.InstanceId!=Guid.Empty).ToDictionary(r=>r.InstanceId);
+            var grantedIds=grants.Select(g=>g.InstanceId).ToHashSet();
             long? expiry=LocalItemRules.All(before).Where(r=>!plannedRows.TryGetValue(r.InstanceId,out var retained)||retained.Count<r.Count)
-                .Select(r=>r.Attributes.ExpiresAt)
-                .Append(LocalGiftBoxRules.Grant(rule.Product,offer.Equipment?1:request.Count,now,quality).Attributes.ExpiresAt)
+                .Concat(LocalItemRules.All(write.ProposedAssets).Where(r=>grantedIds.Contains(r.InstanceId)))
+                .Select(LocalFixedExpirationPolicy.EffectiveDeadline)
                 .Append(plan.QuotaDeadline)
                 .Where(t=>t is not null).Min();
             return new("LocalCommerce",Prepared:new Prepared(write,success,failure,clock,plan.QuotaNotBefore,expiry));
