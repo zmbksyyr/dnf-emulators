@@ -691,7 +691,9 @@ public static partial class LocalDungeonCombatRules
             }
             else if(input.CleanupBossActor==0)
             {
-                if((report.ReportedOwnerKey!=account.Selected!.Id||report.ReportedOwnerKey is 0 or ushort.MaxValue)
+                // 组队副本：已提交的击杀归属可以是本局队员（与接收时的 teammate 规则一致）。
+                if((report.ReportedOwnerKey!=account.Selected!.Id&&!run.PartyActors.Contains(report.ReportedOwnerKey)
+                        ||report.ReportedOwnerKey is 0 or ushort.MaxValue)
                     &&!PlayerAssistedKill(report,room.Monsters[index],account.Selected!.Id))
                     throw new InvalidDataException($"Committed player death attribution is invalid [actor={actor},version={input.Version},owner={report.ReportedOwnerKey},character={account.Selected?.Id},companion={input.CompanionActor},cleanup={input.CleanupBossActor},script={input.ScriptTerminal is not null},room={room.X},{room.Y},map={room.MapId}]");
             }
@@ -1179,7 +1181,10 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             growth=LocalPetGrowthRules.Plan(account,assets,nextCharacter,nextAssets,run,actor,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),petGrowth);
             if(growth is not null){nextCharacter=growth.Character;nextAssets=growth.Assets;}
         }
+        // 战令击杀证明只认本人亲手击杀；组队副本里归属为队友的击杀照常结算经验/掉落，
+        // 但不计入本人战令（证明校验要求 owner==本人，否则提交抛异常并终止会话导致掉线）。
         var battlePassCombat=!removal&&!assisted&&!report.GmAuthorized&&companion==0&&summoned is null&&!monster.Dummy&&monster.AiScriptIndex is null
+            &&report.ReportedOwnerKey==character.Id
             ?new LocalBattlePassCombatProof(run,nextRun,room,actor):null;
         try{write=battlePassCombat is not null
             ?await store.PrepareBattlePassCombatAsync(account,assets,nextCharacter,nextAssets,battlePassCombat,growth,token)
