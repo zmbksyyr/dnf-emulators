@@ -5,7 +5,7 @@ namespace Serve100.Game;
 public enum LocalRaidAction { Create, Inspect, Query, Leave, Start, Pulse }
 public sealed record LocalRaidOptions(byte Raid,string Title,byte Option0,byte Option1,byte Option2,ushort Filter);
 public sealed record LocalRaidCommand(LocalRaidAction Action,byte Group,byte Channel,uint Argument=0,
-    LocalRaidOptions? Options=null,Func<ushort>? AllocateNumber=null) : SessionCommand;
+    LocalRaidOptions? Options=null,Func<ushort>? AllocateNumber=null,LocalGmSelection? OperatorTarget=null) : SessionCommand;
 public sealed record LocalRaidState(uint Key,LocalRaidOptions? Options) : IModuleState
 {
     public LocalRaidTimer? Timer {get;init;}
@@ -60,6 +60,8 @@ public static class LocalRaid
             ||(channel.Kind,command.Channel) is not ((LocalChannelKind.Siroco,67 or 68) or (LocalChannelKind.Ozma,76 or 78))
             ||command.Action!=LocalRaidAction.Pulse&&context.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
             ||context.Snapshot.Get<LocalTownRecovery>()?.Current(account)==true)return rejected;
+        if(command.OperatorTarget is {} target&&(command.Action!=LocalRaidAction.Create
+            ||command.Channel!=78||!target.Matches(context.SessionId,context.Snapshot)))return rejected;
         var raid=context.Snapshot.Get<LocalRaidState>()??LocalRaidState.Empty;
         bool ready=guide?.Ready(account,channel,raid)==true;
         if(command.Action==LocalRaidAction.Pulse)
@@ -79,11 +81,14 @@ public static class LocalRaid
         switch(command.Action)
         {
             case LocalRaidAction.Create when command.Options is {} options&&Supported(command.Channel,options):
-                if(active)return raid.Timer is null&&raid.Options==options?Result(new("Replayed",character,raid.Key,Channel:channel)):rejected;
+                if(active)return raid.Timer is null&&raid.Options==options&&(command.OperatorTarget is null||ready)?Result(new("Replayed",character,raid.Key,Channel:channel)):rejected;
                 if(command.AllocateNumber?.Invoke() is not ushort number||number is 0 or ushort.MaxValue)return rejected;
                 uint key=number|((uint)command.Channel<<16)|((uint)command.Group<<24);
                 var waiting=new LocalTownPoint(position.Town,2,560,channel.Kind==LocalChannelKind.Siroco?(ushort)243:(ushort)376,0);
-                return Result(new("Created",character,key,new(key,options),channel with {Position=waiting,LastTransition=null}));
+                var team=new LocalRaidState(key,options);
+                var lobby=channel with {Position=waiting,LastTransition=null};
+                if(command.OperatorTarget is not null&&guide?.Ready(account,lobby,team)!=true)return rejected;
+                return Result(new("Created",character,key,team,lobby));
             case LocalRaidAction.Inspect when active&&command.Argument==raid.Key:
                 return Result(new("Inspected",character,raid.Key));
             case LocalRaidAction.Query when command.Argument<=1:

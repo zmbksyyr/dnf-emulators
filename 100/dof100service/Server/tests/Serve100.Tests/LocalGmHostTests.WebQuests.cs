@@ -45,7 +45,7 @@ internal static partial class LocalGmHostTests
             new LocalGameplayRulesTests.ProgressionCatalog(),_=>null,new FoundationExecutor()));
         await owner.SubmitAsync(new BootstrapSeed());
         var id=fixture.Account.Selected!.Id;
-        var stale=new LocalGmQuestTarget(owner.Id,"local",id,fixture.Account.Epoch,1);
+        var stale=new LocalGmSelection(owner.Id,"local",id,fixture.Account.Epoch,1);
         var result=await owner.SubmitAsync(new LocalGmWebQuestCommand(stale,LocalGmWebQuestAction.Accept,100,Guid.NewGuid()));
         Check.True(result.Outcome is LocalGmOutcome {Result:LocalGmStatus.LeaseLost});Check.Equal(0,store.PreparedWrites);
         var frames=new List<WirePacket>();

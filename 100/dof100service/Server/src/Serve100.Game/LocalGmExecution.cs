@@ -12,14 +12,14 @@ public sealed record LocalGmGrantIntent(LocalItemTemplate Template,uint Count,Lo
 public sealed record LocalGmAuditResult(LocalGmStatus Status,uint Id,uint Count,LocalActiveQuest? Active=null,byte Cleared=0);
 public sealed record LocalGmResetSkillsCommand(string Account,ushort Character,long Revision) : SessionCommand;
 public enum LocalGmWebQuestAction { Accept,Complete,Abandon,Uncomplete }
-public sealed record LocalGmQuestTarget(Guid Owner,string Account,ushort Character,long Epoch,long? SelectionGeneration)
+public sealed record LocalGmSelection(Guid Owner,string Account,ushort Character,long Epoch,long? SelectionGeneration)
 {
     public bool Matches(Guid owner,SessionSnapshot snapshot)=>owner==Owner&&snapshot.Active
         &&snapshot.Get<LocalAccountSnapshot>() is {} current&&LocalEntryRules.Owns(current,owner,Account)
         &&current.Epoch==Epoch&&current.Selected?.Id==Character
         &&snapshot.Get<LocalChannelState>()?.SelectionGeneration==SelectionGeneration;
 }
-public sealed record LocalGmWebQuestCommand(LocalGmQuestTarget Target,LocalGmWebQuestAction Action,ushort QuestId,Guid OperationId)
+public sealed record LocalGmWebQuestCommand(LocalGmSelection Target,LocalGmWebQuestAction Action,ushort QuestId,Guid OperationId)
     : SessionCommand;
 
 /// <summary>GM intents use the existing session owner and shared prepared asset transaction.

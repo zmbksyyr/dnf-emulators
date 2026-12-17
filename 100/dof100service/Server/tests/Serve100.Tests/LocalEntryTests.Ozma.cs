@@ -2,6 +2,8 @@ using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Text.Json;
 using Serve100.Game;
+using Serve100.Host;
+using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Protocol;
 
 namespace Serve100.Tests;
@@ -115,5 +117,26 @@ internal static partial class LocalEntryTests
         await Notices(20,578,574,23,24,1434);
         Check.True(owner.Snapshot.Get<LocalRaidState>()!.Timer is null);
         await Send(client,15,target,21);Check.Equal((byte)0,(await ReadExpected(client,1,15,21)).Body[0]);
+
+        var log=NullLogger<LocalGmOperatorService>.Instance;
+        using var gm=new LocalGmOperatorService(Program.Work,new(["local"]),log,route:f.Server.GameRoute);
+        using var disabled=new LocalGmOperatorService(Program.Work,new([]),log,route:f.Server.GameRoute);
+        using var wrongChannel=new LocalGmOperatorService(Program.Work,new(["local"]),log,route:s=>f.Server.GameRoute(s)! with {ChannelId=76});
+        gm.Register(owner);disabled.Register(owner);wrongChannel.Register(owner);
+        Check.Equal("Rejected",(await gm.CreateOzmaGuideAsync((ushort)(after.Id+1),default)).Status);
+        Check.Equal("Rejected",(await disabled.CreateOzmaGuideAsync(after.Id,default)).Status);
+        Check.Equal("Rejected",(await wrongChannel.CreateOzmaGuideAsync(after.Id,default)).Status);
+        Check.Equal(0u,owner.Snapshot.Get<LocalRaidState>()!.Key);
+        foreach(var expected in new[]{"Created","Replayed"})
+        {
+            var reply=await gm.CreateOzmaGuideAsync(after.Id,default);
+            Check.Equal(expected,reply.Status);
+            await Notices(0,23,24,578,574,2066,1330,585,1434,1448,1449,1615);
+            Check.True(owner.Snapshot.Get<LocalRaidState>() is {Key:>0,Timer:null,Options.Title:"Guide78"});
+            Check.Equal(2,owner.Snapshot.Get<LocalChannelState>()!.Position!.Area);
+        }
+        await Send(client,658,[],22);Check.Equal((byte)1,(await ReadExpected(client,1,658,22)).Body[0]);
+        await Notices(22,581,574);
+        Check.Equal("Rejected",(await gm.CreateOzmaGuideAsync(after.Id,default)).Status);
     }
 }

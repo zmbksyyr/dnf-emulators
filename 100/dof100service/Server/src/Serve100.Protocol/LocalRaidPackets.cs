@@ -73,6 +73,8 @@ public static class LocalRaidPackets
     public static byte[] RunningState()=>[2,0,..new byte[14]];
     public static byte[] Removed(uint key)=>new PacketWriter(8).U32(Key(key)).U32(1).Bytes();
     public static byte[] ClearedState()=>[0,0xFF];
+    public static byte[] GuideSanity(ushort actor)=>new PacketWriter(17).U32(1).U32(Actor(actor)).U32(100).U32(100).U8(0).Bytes();
+    public static byte[] GuideStatus()=>[1,1,..new byte[14]];
 
     // N578 action=0 的队长记录和名册首行必须使用同一份成员快照。
     public static byte[] Roster(uint key,LocalRaidCreateRequest request,LocalRaidMember leader,bool started=false)
@@ -140,14 +142,14 @@ public static class LocalRaidPackets
         notices.Add((584,new PacketWriter(5).U8(0).I32(GuideSeconds-elapsed).Bytes()));
         if(opening)notices.Add((StateOpcode,RunningState()));
         // 引导模式初始理智为 100。N2066 角色字段为 32 位，末尾为耗尽标记。
-        notices.Add((2066,new PacketWriter(17).U32(1).U32(actor).U32(100).U32(100).U8(0).Bytes()));
+        notices.Add((2066,GuideSanity(actor)));
         if(opening)
         {
             // N1615 奥兹玛单人绑定组 11，一条角色名记录。
             var name=EncodeText(leader.Name,MaximumNameBytes);
             notices.Add((1615,new PacketWriter().U16(1).U32(11).U16(1).Block(name).U32(0).Bytes()));
         }
-        if(opening||includeStatus)notices.Add((1330,[1,1,..new byte[14]]));
+        if(opening||includeStatus)notices.Add((1330,GuideStatus()));
         return notices;
     }
 

@@ -1,6 +1,7 @@
 (()=>{const y=document.createElement("section");y.className="gm-progression",y.innerHTML=`<h3>角色进阶</h3><div class="progression-actions">
     <button class="write" type="button" data-progress-action="grow">转职 / 觉醒</button>
     <button class="write" type="button" data-progress-action="complete-quests">一键完成主线任务</button>
+    <button class="write" type="button" id="ozma-guide" title="请先切换到 CH.78" hidden disabled>奥兹玛单人建团</button>
     <button class="write" type="button" data-progress-action="unlock-special-slots">开启特殊装备槽</button>
     <button class="write" type="button" data-progress-action="set-sp">设置当前 SP</button>
     <button class="write" type="button" data-progress-action="set-tp">设置 TP 加成</button>
@@ -17,6 +18,32 @@
     <p id="progression-summary"></p><p id="progression-status" role="status"></p>
     <div class="progression-footer"><button type="button" data-close class="secondary">取消</button>
     <button type="submit" id="progression-submit" disabled>确认</button></div></form>`,c.setAttribute("aria-labelledby","progression-title"),document.body.append(c);const e=n=>c.querySelector(`#progression-${n}`),f=new Map;let p=null,o="",s=null,g=0,d=!1,b=null;const $=()=>{d||(g++,c.close())};c.querySelectorAll("[data-close]").forEach(n=>n.onclick=$),c.addEventListener("cancel",n=>{d?n.preventDefault():g++}),document.addEventListener("dnf100:character-selected",()=>{p&&p.id!==selected?.id&&$()});function x(){if(!s)return"读取角色状态…";const issue=window.GmCapabilities?.progressIssue(o);if(issue)return issue;if(s.requiresReselect)return"请先返回选择角色页面，再重新打开此窗口。";if(["pvp-exp","pvp-rank"].includes(o)&&!s.pvp)return"服务端未加载本版决斗资料。";if(o==="set-tp"&&!s.customizationUnlocked)return"本版 TP 从 Lv50 起开放，当前等级还没有 TP。";if(o==="complete-quests")return s.mainQuestIssue||(s.questCount?"":"暂无待完成的主线任务。");if(o==="grow")return growIssue();if(o==="unlock-special-slots"&&(s.specialSlotFlags&19)===19)return"三个槽位均已开启。";if(o==="reset-fatigue"&&!s.fatigueUsed)return"今日还没有消耗疲劳。";if(o==="creature-effect"){if(s.editable===!1)return"此账号有角色在游戏中，请先返回选角或退出游戏。";if(!b?.length)return"服务端没有可发的宠物特效。"}if(o==="expertjob"){if(s.editable===!1)return"此账号有角色在游戏中，请先返回选角或退出游戏。";const n=Number(e("job")?.value??0);if(!n)return s.job?"":"当前没有副职业，不需要清除。";if(!s.levelLimit)return`角色 Lv.${s.characterLevel} 还不能学副职业（允许的副职业等级上限为 0）。`;const r=h(n),a=Number(e("sp")?.value);if(!Number.isInteger(a)||a<1||a>r)return`请输入 1 至 ${r} 之间的等级。`}return""}
+// 建团使用在线角色，不走进阶窗口的离线存档编辑流程。
+const ozmaGuide=y.querySelector("#ozma-guide");
+function updateOzmaGuide(){
+    ozmaGuide.hidden=selected?.accountName!=="local"||!onlineAdminReady
+        ||window.GmCapabilities?.implemented("raid.ozma-guide")!==true;
+    ozmaGuide.disabled=ozmaGuide.hidden||busy||!!window.GmOperationActivity?.pending();
+}
+document.addEventListener("dnf100:state-changed",updateOzmaGuide);
+ozmaGuide.onclick=async ()=>{
+    updateOzmaGuide();
+    if(ozmaGuide.disabled)return;
+    const {id,name}=selected;
+    if(!window.confirm(`请先使用「${name}」切换到 CH.78，等频道加载完成后再确认。\n\n本次只创建奥兹玛单人引导队，不会自动开战。建团后请找露西尔，点击“开始”。`))return;
+    if(selected?.id!==id||busy)return;
+    busy=true;
+    lock();
+    try{
+        const result=await api(`characters/${id}/ozma-guide`,{});
+        message(result.message);
+    }catch(error){
+        message(error.message,true);
+    }finally{
+        busy=false;
+        lock();
+    }
+};
 const awakeningNames=["未觉醒","一次觉醒","二次觉醒","三次觉醒"];
 const awakeningLevels=[0,50,75,100];
 function growIssue(){

@@ -52,7 +52,7 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
                 &&LocalEntryRules.Owns(current,pair.Owner.Id,account)&&current.Selected?.Id==character).ToArray();
         if(candidates.Length!=1)return (0,"请先使用目标角色进入游戏。",false);
         var (owner,initial)=candidates[0];
-        var target=new LocalGmQuestTarget(owner.Id,account,character,initial.Get<LocalAccountSnapshot>()!.Epoch,
+        var target=new LocalGmSelection(owner.Id,account,character,initial.Get<LocalAccountSnapshot>()!.Epoch,
             initial.Get<LocalChannelState>()?.SelectionGeneration);
         int success=0;
         string? firstError=null;
@@ -90,7 +90,7 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
         }
         return (success,firstError,notified);
     }
-    private ValueTask<bool> NotifyQuestsAsync(GameSession owner,LocalGmQuestTarget target,ILocalQuestCatalog quests)
+    private ValueTask<bool> NotifyQuestsAsync(GameSession owner,LocalGmSelection target,ILocalQuestCatalog quests)
     {
         var snapshot=owner.Snapshot;
         if(!target.Matches(owner.Id,snapshot)||snapshot.Get<LocalAccountSnapshot>() is not {Selected:{} character} account

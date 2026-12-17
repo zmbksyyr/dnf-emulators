@@ -33,11 +33,12 @@ public static partial class LocalRaidModule
         }
     }
 
+    // Both entry points share a high water mark, never a second roster.
+    private static long _number;
+    internal static ushort Next()=>checked((ushort)((Interlocked.Increment(ref _number)-1)%65534+1));
+
     private sealed class Handler:IFrameHandler
     {
-        // High water only. No second roster or player state outside the session.
-        private long _number;
-        private ushort Next()=>checked((ushort)((Interlocked.Increment(ref _number)-1)%65534+1));
 
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
