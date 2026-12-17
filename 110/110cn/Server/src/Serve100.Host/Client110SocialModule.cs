@@ -615,7 +615,7 @@ public static class Client110SocialModule
         return recipients;
     }
 
-    private static int DeliverPartyChat110(List<(RouteContext Peer, Func<bool> Current)> recipients, byte[] frame)
+    private static int DeliverChat110(List<(RouteContext Peer, Func<bool> Current)> recipients, byte[] frame)
     {
         int delivered = 0;
         foreach (var (peer, current) in recipients)
@@ -628,12 +628,13 @@ public static class Client110SocialModule
 
     private sealed record ChatPeer(RouteContext Context, LocalCharacter Character, long Epoch, long? Selection)
     {
-        public bool Current()
+        public bool Current(uint? guildId = null)
         {
             var snapshot = Context.Session.Snapshot;
             return snapshot.Get<LocalAccountSnapshot>()?.Epoch == Epoch
                 && snapshot.Get<LocalChannelState>()?.SelectionGeneration == Selection
-                && CaptureReady(Context, snapshot)?.Id == Character.Id;
+                && CaptureReady(Context, snapshot) is { } current && current.Id == Character.Id
+                && (guildId is null || current.Gameplay.Guild?.Id == guildId);
         }
     }
 
@@ -689,25 +690,54 @@ public static class Client110SocialModule
         return new(actor.Town, actor.Area, null, null);
     }
 
-    private static int DeliverLocalChat(ChatPeer sender, byte kind, PublicArea? origin, byte[] frame,
+    // C17 and C416 must agree on who was present before the sender's ACK and echo.
+    private static List<(RouteContext Peer, Func<bool> Current)> CaptureChat110(ChatPeer sender, byte kind,
         LocalPartyWorld? parties, Client110BakalRaidModule.Client110BakalRaidCoordinator? bakalRaid, LocalRaidRecruiting? raids)
     {
+        if (kind is 2 or 9)
+            return CapturePartyChat110(parties, bakalRaid, raids, kind, sender);
+
         var context = sender.Context;
         bool channelWide = kind is 7 or 8;
+        var origin = channelWide ? null : AreaOf(context, parties, bakalRaid, raids);
         if ((!channelWide && origin is null) || context.OnlinePeers is not { } peers)
-            return 0;
-        int delivered = 0;
+            return [];
+        var recipients = new List<(RouteContext Peer, Func<bool> Current)>();
         var seen = new HashSet<GameSession>();
         foreach (var peer in peers())
         {
             if (peer.Session == context.Session || peer.ChannelId != context.ChannelId
-                || peer.TrySendBatch is not { } enqueue || !seen.Add(peer.Session)
-                || CaptureChatPeer(peer) is not { } recipient)
+                || peer.TrySendBatch is null || !seen.Add(peer.Session)
+                || CaptureChatPeer(peer) is not { } recipient
+                || !channelWide && AreaOf(peer, parties, bakalRaid, raids) != origin)
                 continue;
             bool Current() => sender.Current() && recipient.Current()
                 && (channelWide || (AreaOf(context, parties, bakalRaid, raids) == origin
                     && AreaOf(peer, parties, bakalRaid, raids) == origin));
-            if (Current() && enqueue([frame], Current))
+            recipients.Add((peer, Current));
+        }
+        return recipients;
+    }
+
+    private static List<ChatPeer> CaptureGuildChat(ChatPeer sender)
+    {
+        if (sender.Character.Gameplay.Guild is not { } guild)
+            return [];
+        var peers = CollectAllOnlineReadyPeers(sender.Context);
+        peers.RemoveAll(peer => peer.Character.Gameplay.Guild?.Id != guild.Id);
+        return peers;
+    }
+
+    private static async ValueTask<int> DeliverGuildChatAsync(ChatPeer sender, List<ChatPeer> peers,
+        uint guildId, HashSet<ushort>? verifiedMembers, byte[] frame, CancellationToken token)
+    {
+        int delivered = 0;
+        foreach (var peer in peers)
+        {
+            if (verifiedMembers is not null && !verifiedMembers.Contains(peer.Character.Id))
+                continue;
+            if (await DeliverPeerFrameAsync(peer.Context, frame,
+                () => sender.Current(guildId) && peer.Current(guildId), token))
                 delivered++;
         }
         return delivered;
@@ -1028,6 +1058,7 @@ public static class Client110SocialModule
                     await RejectChatAsync(context, packet.Opcode, packet.Sequence, "聊天内容为空、过长或包含无效字符。", token);
                     return new("Client110ChatRejected", "invalid_guild_text");
                 }
+                var guildPeers = CaptureGuildChat(sender);
                 var guildCheck = await ResolveGuildAudienceAsync(context, speaker, guilds, token);
                 if (!guildCheck.Ok)
                 {
@@ -1041,32 +1072,15 @@ public static class Client110SocialModule
                 await context.SendAsync(AckFrame(packet.Opcode, packet.Sequence, LocalChatPackets.Reply(true)), token);
                 await context.SendAsync(selfGuildFrame, token);
 
-                int guildRecipients = 1;
-                foreach (var peer in CollectAllOnlineReadyPeers(context))
-                {
-                    if (peer.Character.Gameplay.Guild?.Id != guildCheck.GuildId)
-                        continue;
-                    if (guildCheck.VerifiedMembers is not null && !guildCheck.VerifiedMembers.Contains(peer.Character.Id))
-                        continue;
-                    var targetPeer = peer.Context;
-                    uint expectedGuild = guildCheck.GuildId;
-                    if (await DeliverPeerFrameAsync(
-                        targetPeer,
-                        peerGuildFrame,
-                        () => sender.Current() && peer.Current() && CaptureReady(targetPeer)?.Gameplay.Guild?.Id == expectedGuild,
-                        token))
-                    {
-                        guildRecipients++;
-                    }
-                }
+                int guildRecipients = 1 + await DeliverGuildChatAsync(sender, guildPeers,
+                    guildCheck.GuildId, guildCheck.VerifiedMembers, peerGuildFrame, token);
 
                 await context.RecordResultAsync("Client110GuildChatDelivered", $"guild={guildCheck.GuildId}; actor={speaker.Id}; recipients={guildRecipients}");
                 return new("Client110GuildChatDelivered", $"guild={guildCheck.GuildId}");
             }
 
             // 4. Party & area/channel ordinary chat (N12 with 110CN trailing U32)
-            var origin = req.Kind is 2 or 9 or 7 or 8 ? null : AreaOf(context, parties, bakalRaid, raids);
-            var group = req.Kind is 2 or 9 ? CapturePartyChat110(parties, bakalRaid, raids, req.Kind, sender) : null;
+            var audience = CaptureChat110(sender, req.Kind, parties, bakalRaid, raids);
             byte[]? selfFrame = null;
             byte[]? peerFrame = null;
             if (!string.IsNullOrEmpty(req.Text))
@@ -1084,14 +1098,7 @@ public static class Client110SocialModule
                 await context.SendAsync(selfFrame, token);
                 recipients = 1;
 
-                if (group is not null)
-                {
-                    recipients += DeliverPartyChat110(group, peerFrame);
-                }
-                else
-                {
-                    recipients += DeliverLocalChat(sender, req.Kind, origin, peerFrame, parties, bakalRaid, raids);
-                }
+                recipients += DeliverChat110(audience, peerFrame);
             }
 
             await context.RecordResultAsync(
@@ -1421,6 +1428,7 @@ public static class Client110SocialModule
             // 3. Linked guild chat (N357 kind=6, strictly scoped to guild members across channels)
             if (req.Kind == 6)
             {
+                var guildPeers = CaptureGuildChat(sender);
                 var guildCheck = await ResolveGuildAudienceAsync(context, speaker, guilds, token);
                 if (!guildCheck.Ok)
                 {
@@ -1434,24 +1442,8 @@ public static class Client110SocialModule
                 await context.SendAsync(AckFrame(packet.Opcode, packet.Sequence, LocalChatPackets.Reply(true)), token);
                 await context.SendAsync(selfGuildFrame, token);
 
-                int guildRecipients = 1;
-                foreach (var peer in CollectAllOnlineReadyPeers(context))
-                {
-                    if (peer.Character.Gameplay.Guild?.Id != guildCheck.GuildId)
-                        continue;
-                    if (guildCheck.VerifiedMembers is not null && !guildCheck.VerifiedMembers.Contains(peer.Character.Id))
-                        continue;
-                    var targetPeer = peer.Context;
-                    uint expectedGuild = guildCheck.GuildId;
-                    if (await DeliverPeerFrameAsync(
-                        targetPeer,
-                        peerGuildFrame,
-                        () => sender.Current() && peer.Current() && CaptureReady(targetPeer)?.Gameplay.Guild?.Id == expectedGuild,
-                        token))
-                    {
-                        guildRecipients++;
-                    }
-                }
+                int guildRecipients = 1 + await DeliverGuildChatAsync(sender, guildPeers,
+                    guildCheck.GuildId, guildCheck.VerifiedMembers, peerGuildFrame, token);
 
                 await context.RecordResultAsync(
                     "Client110LinkedChatDelivered",
@@ -1460,8 +1452,7 @@ public static class Client110SocialModule
             }
 
             // 4. Linked party & ordinary/area chat (N356, no trailing U32)
-            var origin = req.Kind is 2 or 9 or 7 or 8 ? null : AreaOf(context, parties, bakalRaid, raids);
-            var group = req.Kind is 2 or 9 ? CapturePartyChat110(parties, bakalRaid, raids, req.Kind, sender) : null;
+            var audience = CaptureChat110(sender, req.Kind, parties, bakalRaid, raids);
             byte[] areaNotice = Client110SocialPackets.LinkedAreaNotice(req.Kind, speaker.Id, linksBlob, req.Text, guildName);
             byte[] selfFrame = NoticeFrame(Client110SocialPackets.LinkedAreaChatNoticeOpcode, areaNotice, packet.Sequence);
             byte[] peerFrame = NoticeFrame(Client110SocialPackets.LinkedAreaChatNoticeOpcode, areaNotice, 0);
@@ -1470,14 +1461,7 @@ public static class Client110SocialModule
             await context.SendAsync(selfFrame, token);
 
             int recipients = 1;
-            if (group is not null)
-            {
-                recipients += DeliverPartyChat110(group, peerFrame);
-            }
-            else
-            {
-                recipients += DeliverLocalChat(sender, req.Kind, origin, peerFrame, parties, bakalRaid, raids);
-            }
+            recipients += DeliverChat110(audience, peerFrame);
 
             await context.RecordResultAsync(
                 "Client110LinkedChatDelivered",

@@ -32,6 +32,13 @@ public static class Client110HostM5Tests
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
         yield return ("110CN Host M5 C17 plain chat broadcasts +4B N12 to self and same-scene peers without cross-scene leakage", PlainChatBroadcastsPlus4ByteN12);
+        yield return ("110CN B7 social C17 area excludes a same-character reselection during ACK", () => ChatBeforeSelf(3, false));
+        yield return ("110CN B7 social C416 area excludes late arrivals during self echo", () => ChatBeforeSelf(3, true));
+        yield return ("110CN B7 social C416 channel excludes a new selection but keeps distant listeners", () => ChatBeforeSelf(8, true));
+        yield return ("110CN B7 social C17 guild excludes a replacement selection across channels", () => ChatBeforeSelf(6, false));
+        yield return ("110CN B7 social C416 guild excludes a replacement selection across channels", () => ChatBeforeSelf(6, true));
+        yield return ("110CN B7 social C17 queued guild message expires when the sender leaves", () => QueuedGuildChat(false));
+        yield return ("110CN B7 social C416 queued guild message expires when the sender leaves", () => QueuedGuildChat(true));
         yield return ("110CN Host M5 C416 linked chat validates 240B reversed links, emits N358 and rejects legacy 206B links", LinkedChatC416Validates240BAndRejects206B);
         yield return ("110CN Host M5 Seria private room (38,1) isolates dual-player visibility with zero extra frames", SeriaPrivateRoomIsolatesVisibility);
         yield return ("110CN Host M5 public town (38,0) entry exchanges N2 Mode 3 (67B header) and batch N24 snapshot", PublicTownEntryExchangesMode3AndBatchN24);
@@ -413,6 +420,68 @@ public static class Client110HostM5Tests
             foreach (var session in _sessions)
                 await session.DisposeAsync();
         }
+    }
+
+    private static async Task SetChatGuild(RouteContext peer, uint id)
+    {
+        var account = peer.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+        var actor = account.Selected!;
+        actor = actor with { Gameplay = actor.Gameplay with { Guild = id == 0 ? null : new LocalGuildMembership(id, "远征", 1, 1) } };
+        await peer.Session.SubmitAsync(new SetStateCommand(account with { Selected = actor, Characters = [actor] }));
+    }
+
+    private static Task<RouteResult> SendChat(HostM5Fixture f, RouteContext sender, byte kind, bool linked)
+        => linked
+            ? f.DispatchAsync(sender, Client110SocialPackets.LinkedChatOpcode,
+                C416ReversedBody(kind, 0, [MakeLink(Client110SocialPackets.ItemLinkBytes, 5)], "\u007f\u007f[武器]\u007f"))
+            : f.DispatchAsync(sender, Client110SocialPackets.ChatOpcode, C17Body(kind, "集合"));
+
+    private static async Task ChatBeforeSelf(byte kind, bool linked)
+    {
+        await using var f = new HostM5Fixture();
+        var actor = await f.AddPeerAsync(61, "发言甲", 38, 0);
+        int channel = kind == 6 ? 20 : 19;
+        bool lateArrival = linked && kind == 3;
+        var viewer = await f.AddPeerAsync(62, "接收乙", (ushort)(lateArrival ? 39 : 38), 0, channel);
+        var stable = await f.AddPeerAsync(63, "接收丙", (ushort)(kind == 3 ? 38 : 39), 0, channel);
+        if (kind == 6)
+            foreach (var peer in new[] { actor, viewer, stable })
+                await SetChatGuild(peer, 7001);
+        var sender = actor with
+        {
+            SendAsync = async (raw, token) =>
+            {
+                await actor.SendAsync(raw, token);
+                if (f.Frames[actor.Session].Count != (linked ? 2 : 1))
+                    return;
+                var account = viewer.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+                var state = viewer.Session.Snapshot.Get<LocalChannelState>()!;
+                var current = account.Selected! with { Town = 38 };
+                await viewer.Session.SubmitAsync(new SetStateCommand(
+                    account with { Selected = current, Characters = [current] },
+                    lateArrival ? state : state with { SelectionGeneration = state.SelectionGeneration + 1 }), token);
+            }
+        };
+        await SendChat(f, sender, kind, linked);
+        Check.Equal(2, f.Frames[actor.Session].Count);
+        Check.Equal(f.Frames[actor.Session][1].Opcode, f.Frames[stable.Session].Single().Opcode);
+        Check.Equal(0, f.Frames[viewer.Session].Count);
+    }
+
+    private static async Task QueuedGuildChat(bool linked)
+    {
+        await using var f = new HostM5Fixture();
+        var actor = await f.AddPeerAsync(61, "发言甲", 38, 0);
+        var viewer = await f.AddPeerAsync(62, "接收乙", 39, 0, 20);
+        await SetChatGuild(actor, 7001);
+        await SetChatGuild(viewer, 7001);
+        var pending = new List<Func<bool>>();
+        f.Online[f.Online.IndexOf(viewer)] = viewer with { TrySendBatch = (_, guard) => { pending.Add(guard); return true; } };
+        await SendChat(f, actor, 6, linked);
+        var guard = pending.Single();
+        Check.True(guard());
+        await SetChatGuild(actor, 0);
+        Check.True(!guard(), "A departed sender must not publish queued guild chat");
     }
 
     private static async Task PlainChatBroadcastsPlus4ByteN12()
