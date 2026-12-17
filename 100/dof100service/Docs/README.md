@@ -36,6 +36,7 @@
 | 改PVF读取、目录、缓存或批量算法 | [资源](Modules/Resources.md) | 所属业务模块及实际资源验证 |
 | 背包/技能/任务/副本战斗等缺失功能 | [RepairGuide](RepairGuide.md)、[Development](Development.md) | 已有依赖模块，先补证据和真正前置能力 |
 | 协作、AI任务、PR与交接 | [CONTRIBUTING](../CONTRIBUTING.md)、[AGENTS](../AGENTS.md) | [执行范围与联合交付](../CONTRIBUTING.md#执行范围与联合交付)、[任务模板](Templates/FeatureTask.md)、[交接模板](Templates/Handoff.md) |
+| 跨电脑推分支、独立审核与合并 | [Gitee远程交付与独立审核](AgentRemoteReview.md) | [CONTRIBUTING](../CONTRIBUTING.md)、[AGENTS](../AGENTS.md) |
 | 同步平台模板、配置或运行CI | [CI](CI.md) | [Testing](Testing.md)、[模板校验工具](../Tool/Check-Templates.py) |
 | 源码上传、文件集合与校验 | [RepositoryUpload](RepositoryUpload.md) | [配套资源](BundledResources.md)、[许可](../LICENSE_STATUS.md) |
 | 程序包分发 | [Distribution](Distribution.md) | [发布范围](PublicationScope.md)、[许可](../LICENSE_STATUS.md) |
