@@ -409,7 +409,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     }
     private void RequireClient110SaleNpc(uint npc,uint shop)
     {
-        if(shop==0)
+        if(shop==0||LocalDungeonCommerceRules.LostLandShopNpc(shop)!=0)
             throw new InvalidDataException("Shop wire NPC has no visible qualified placement in the current area/story phase")
                 {Data={[nameof(LocalNpcPurchaseStage)]=LocalNpcPurchaseStage.MerchantEligibility}};
         uint effectiveNpc=npc==0?ResolveShopOwnerNpc(shop):npc;
@@ -572,10 +572,10 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     }
     private void PrepareLostLandMaterialShops(HashSet<uint> supported)
     {
-        (uint Npc, uint Shop)[] shops = [(1051, 1005), (1054, 1006), (1052, 1007)];
         int jobLimit = _resources.BudgetPolicy.MaxJobId + 1;
-        foreach(var (npc, shop) in shops)
+        foreach(uint shop in new uint[]{1005,1006,1007})
         {
+            uint npc=LocalDungeonCommerceRules.LostLandShopNpc(shop);
             if(_resources.TryResolve("itemshop", shop) is not {} shopPath)continue;
             string script;
             try{script=_resources.Text(shopPath);}
@@ -650,6 +650,8 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         if(npc is 100000277 or 400001123)
             return _oculusDungeonShops.Contains((dungeon.Id,npc,shop));
         if(!_dungeonShops.Contains((npc,shop)))return false;
+        if(_resources.BudgetPolicy.IsClient110&&LocalDungeonCommerceRules.LostLandShopNpc(shop)!=0
+            &&dungeon.Id!=LocalDungeonCommerceRules.LostLandDungeonId)return false;
         // 110CN Emergency Cube Shop (ItemShop/emergency_cube_shop.shp, npc=0, shop=280) is available from any dungeon room.
         if(_resources.BudgetPolicy.IsClient110&&npc==0&&shop==280)return true;
         if(room.NpcTemplates.Contains(npc))return true;

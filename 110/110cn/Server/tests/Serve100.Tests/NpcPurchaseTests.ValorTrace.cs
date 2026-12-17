@@ -161,6 +161,35 @@ internal static partial class NpcPurchaseTests
         Check.Equal(0u,LocalNpcPurchaseRules.Window(sold.Account.Selected!,week,13,shopLimit,thursdayReset).Used);
     }
 
+    private static Task ValorTraceFutureQuotas()
+    {
+        var trade=new LocalValorTraceTrade(1,ImmutableHashSet.Create(1u),ImmutableDictionary<uint,uint>.Empty,180,60);
+        var reset=new DateTimeOffset(2026,12,17,6,0,0,TimeSpan.FromHours(8));
+        var earlier=reset.AddSeconds(-1);
+        long prior=reset.AddDays(-7).ToUnixTimeSeconds(),current=reset.ToUnixTimeSeconds();
+        uint gold=LocalNpcPurchaseRules.Counter(LocalValorTraceTrade.GoldQuotaProduct);
+        uint medal=LocalNpcPurchaseRules.Counter(LocalValorTraceTrade.MedalQuotaProduct);
+        var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,1,0,[]);
+        LocalAssetsSnapshot Ledger(long goldStart,long medalStart)=>assets with
+        {
+            CashPurchases=assets.CashPurchases.SetItem(gold,new(goldStart,7)).SetItem(medal,new(medalStart,42))
+        };
+        var goldAhead=Ledger(current,prior);
+        Check.True(LocalValorTraceTrade.Window(goldAhead,LocalValorTraceTrade.GoldQuotaProduct,earlier).Future);
+        Check.Equal(new LocalValorTraceCounts(1,60,42),trade.Counts(goldAhead,earlier));
+        Check.Equal(new LocalValorTraceCounts(1,7,0),trade.Counts(goldAhead,reset));
+        Check.Equal(new LocalValorTraceCounts(1,7,180),trade.Counts(Ledger(prior,current),earlier));
+        var bothAhead=Ledger(current,current);
+        var adjusted=trade with {GoldLimit=37,MedalLimit=120};
+        var closed=adjusted.Counts(bothAhead,earlier);
+        Check.Equal(new LocalValorTraceCounts(1,37,120),closed);
+        Check.True(Client110CommercePackets.ValorTraceCounts(closed.Npc,closed.GoldUsed,closed.MedalsUsed)
+            .AsSpan(16).SequenceEqual(new byte[]{120,0,37,0}));
+        Check.Equal(new LocalValorTraceCounts(1,7,42),trade.Counts(bothAhead,reset));
+        Check.Equal(new LocalValorTraceCounts(1,0,0),trade.Counts(bothAhead,reset.AddDays(7)));
+        return Task.CompletedTask;
+    }
+
     private static Task ValorTraceByEventPhaseVariants()
     {
         const uint preClearNpc = 100001567;

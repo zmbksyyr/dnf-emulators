@@ -58,9 +58,16 @@ public sealed record LocalValorTraceTrade(uint NotificationNpc,ImmutableHashSet<
             assets.CashPurchases.GetValueOrDefault(LocalNpcPurchaseRules.Counter(quotaProduct)),WeeklyResetDay);
 
     public LocalValorTraceCounts Counts(LocalAssetsSnapshot assets,DateTimeOffset now)
-        => new(NotificationNpc,
-            (ushort)Math.Min(Window(assets,GoldQuotaProduct,now).Used,GoldLimit),
-            (ushort)Math.Min(Window(assets,MedalQuotaProduct,now).Used,MedalLimit));
+    {
+        return new(NotificationNpc,Used(GoldQuotaProduct,GoldLimit),Used(MedalQuotaProduct,MedalLimit));
+
+        ushort Used(uint product,uint limit)
+        {
+            var window=Window(assets,product,now);
+            // The trade is closed while its saved week is ahead of the server clock.
+            return (ushort)(window.Future ? limit : Math.Min(window.Used,limit));
+        }
+    }
 }
 
 public sealed record LocalValorTraceCounts(uint Npc,ushort GoldUsed,ushort MedalsUsed);

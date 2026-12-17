@@ -442,7 +442,7 @@ public static partial class Client110MallGiftModule
             }
         }
 
-        if (assets is not null)
+        if (account is not null && assets is not null && assets.Current(account) && assets.AccountRevision == account.AssetRevision)
         {
             foreach (var entry in assets.CashPurchases)
             {
@@ -453,6 +453,9 @@ public static partial class Client110MallGiftModule
                 if (LocalNpcPurchaseRules.IsCounter(entry.Key))
                 {
                     uint product = entry.Key & 0x7FFFFFFFu;
+                    // The two aggregate valor trace counters have their own N2269 projection.
+                    if (product is LocalValorTraceTrade.GoldQuotaProduct or LocalValorTraceTrade.MedalQuotaProduct)
+                        continue;
                     if (product is > 0 and <= int.MaxValue)
                         rows[(2, product)] = purchased;
                 }
