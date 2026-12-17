@@ -130,17 +130,6 @@ public sealed partial class GmWebService
         view["blackDiamondActive"]=until>DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         return view;
     }
-    private object[] NativeInventory(CharacterRow row,List<object> list)
-    {
-        using var db=Open();using var tx=db.BeginTransaction(deferred:true);
-        var who=Identify(db,tx,row.Id);
-        return list.Select(v=>{
-            var obj=ObjectOf(v);
-            var issue=GmNativeItems.DeleteIssue(db,tx,who.Cid,(int)obj["listType"]!,(int)obj["slot"]!,(long)obj["itemId"]!);
-            obj["deletable"]=!who.Active&&issue==null;obj["refusal"]=issue;
-            return (object)obj;
-        }).ToArray();
-    }
     private object QuestCatalog(CharacterRow row,List<(int Id,object Row)> values,JsonElement listing)
     {
         var states=values.DistinctBy(x=>x.Id).ToDictionary(x=>x.Id,x=>ObjectOf(x.Row)["status"]!.GetValue<string>());

@@ -8,6 +8,9 @@ namespace Serve100.Game;
 /// <summary>GM delivery through the character mailbox. The attachment is never placed in a bag slot.</summary>
 public sealed record LocalGmMailGrantCommand(string Account, ushort Character, uint TemplateId, uint Count,
     Guid OperationId, string Reason, byte Reinforcement = 0, byte Forge = 0) : SessionCommand;
+// The named pipe accepts only the plain command. Web grants are authorized by the local
+// operator and still run on the recipient's own selected game session.
+public sealed record LocalGmWebMailCommand(LocalGmMailGrantCommand Intent) : SessionCommand;
 public sealed record LocalGmMailAuditResult(long MailId, uint TemplateId, uint Count, string ResourceHash);
 
 internal static class LocalGmMailExecution
@@ -16,15 +19,16 @@ internal static class LocalGmMailExecution
     private const string Version = "AuthorizedLocalGmMail/v1";
     public static async ValueTask<CommandEffect> ExecuteAsync(
         ILocalAssetsStore store, LocalGmPolicy policy, Func<uint, LocalItemTemplate?> items,
-        LocalGmMailGrantCommand command, CommandContext context, CancellationToken token)
+        LocalGmMailGrantCommand command, CommandContext context, CancellationToken token, bool webOperator = false)
     {
         var account = context.Snapshot.Get<LocalAccountSnapshot>() ?? LocalAccountSnapshot.Empty(context.SessionId);
         var assets = context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalGmStatus status, string? reason = null) => new("LocalGm",
             new LocalGmOutcome(status, account, assets, LocalGmOperation.Item, command.TemplateId, command.Count, reason));
         if (!LocalEntryRules.Owns(account, context.SessionId)) return Result(LocalGmStatus.LeaseLost);
-        if (!policy.CanUse(account.Account)) return Result(LocalGmStatus.Forbidden, "Account is not authorized for GM mail grants");
-        if (!policy.CanUse(command.Account) || command.Account != account.Account
+        if (!policy.CanUse(webOperator ? LocalAccountSnapshot.LocalAccount : account.Account))
+            return Result(LocalGmStatus.Forbidden, "Account is not authorized for GM mail grants");
+        if (command.Account != account.Account
             || account.Selected is not { Gameplay.Initialized: true } character || command.Character != character.Id)
             return Result(LocalGmStatus.Rejected, "Operator target is not the currently selected local account and character");
         if (command.TemplateId == 0 || command.Count == 0 || command.Count > 1_000_000

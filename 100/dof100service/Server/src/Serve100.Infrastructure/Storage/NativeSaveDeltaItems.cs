@@ -6,7 +6,7 @@ public static partial class NativeSaveExport
 {
     private sealed record Change(Item? Before,Item? After);
     private static readonly string[] ItemRelated=["native_item_growth","native_item_origin","native_item_protection","native_talisman_instance"];
-    private const string ExtraGrowth="""
+    internal const string ExtraGrowth="""
         (sockets IS NOT NULL OR custom_ability_grades<>0 OR magic_seal IS NOT NULL OR clear_avatar<>0
         OR equipment_sockets IS NOT NULL OR guild_medal_gems IS NOT NULL OR avatar_color<>0
         OR change_ability<>0 OR pending_change_ability<>0 OR amalgamation<>0 OR random_title_enchant<>0

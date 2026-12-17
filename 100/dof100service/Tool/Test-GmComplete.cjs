@@ -14,7 +14,7 @@ const supported = ['character.growtype', 'quest.complete', 'character.unlock', '
     'character.set-tp', 'account.black-diamond', 'character.expertjob', 'character.expertjob.view',
     'give.creature-effect', 'character.creature-effect', 'character.reset-skills', 'character.fatigue',
     'character.pvp-exp', 'character.pvp-rank', 'give.weiyang', 'guild.hall', 'adventure.mercenary',
-    'adventure.view', 'adventure.exp', 'character.equipment-options', 'account.premium'];
+    'adventure.view', 'adventure.exp', 'character.equipment-options', 'account.premium', 'inventory.clear'];
 const uid = '9007199254740993', cid = '9223372036854775807';
 const status = {serverRunning: true, databaseAvailable: true, gmApi: 'ready', configured: true,
     onlineAdminReady: true, onlineMailReady: true};
@@ -206,6 +206,169 @@ async function test(browser, nativeEditing) {
         assert.equal(writes.at(-1).key, 'drop-rates');
         assert.equal(writes.at(-1).body.equipmentDropPercent, 102);
         assert.equal(writes.at(-1).body.revision, '8');
+
+        const weapon = {itemId: 123, name: '测试剑', listType: 0, slot: 9, count: 1, category: '装备',
+            instanceId: '146dddb6-7dc9-499e-8640-835672725001', revision: '33', onlineEditable: true, deletable: true,
+            upgradeEditable: true, upgradeLevel: 3, forgingLevel: 2, canForge: true};
+        const potion = {itemId: 456, name: '测试药', listType: 0, slot: 10, count: 8, category: '消耗品',
+            instanceId: '146dddb6-7dc9-499e-8640-835672725002', revision: '33', onlineEditable: true, deletable: true};
+        const replacement = '146dddb6-7dc9-499e-8640-835672725003';
+        responses.characters = [{...character, online: true}];
+        responses['characters/7/inventory'] = [weapon, potion,
+            {...potion, slot: 11, instanceId: '1337', deletable: false, refusal: '不可删除'},
+            {...potion, slot: 12, instanceId: '1338', listType: 1, category: '装扮'},
+            {...potion, slot: 13, instanceId: '1339', onlineEditable: false}];
+        responses['items/123'] = {id: 123, name: weapon.name, grant: 'mail', maximumCount: 1, grantable: true,
+            reinforceMaximum: 31, forgeMaximum: 8};
+        responses['items/456'] = {id: 456, name: potion.name, grant: 'mail', maximumCount: 9, grantable: true};
+        await page.evaluate(() => refresh());
+        await go('inventory');
+        const tile = slot => page.locator('[data-inventory-key="0:' + slot + '"]');
+        const remove = page.locator('#inventory-detail [data-inventory-delete]');
+        await tile(13).click();
+        assert.ok(await remove.isDisabled());
+        await tile(9).click();
+        const edit = page.locator('[data-inventory-upgrade]');
+        const upgrade = page.locator('#inventory-upgrade-dialog');
+        const level = upgrade.locator('[name=upgradeLevel]'), forge = upgrade.locator('[name=forgingLevel]');
+        const save = upgrade.locator('[type=submit]');
+        await edit.click();
+        assert.equal(await level.inputValue(), '3');
+        assert.equal(await forge.inputValue(), '2');
+        assert.ok(await save.isDisabled());
+        await level.fill('32');
+        assert.ok(await save.isDisabled());
+        await level.fill('10');
+        await forge.fill('8');
+        const before = writes.length;
+        // A replacement in the same slot with the same template must invalidate the open form.
+        responses['characters/7/inventory'][0] = {...weapon, instanceId: replacement};
+        await page.evaluate(() => loadInventory());
+        assert.ok(await upgrade.isHidden());
+        assert.equal(writes.length, before);
+        await edit.click();
+        await level.fill('12');
+        await forge.fill('7');
+        next = {json: {message: '强化修改成功'}};
+        await save.click();
+        await idle();
+        stamp('upgrade-item', {listType: 0, slot: 9, expectedItemId: 123, instanceId: replacement,
+            revision: '33', upgradeLevel: 12, forgingLevel: 7});
+
+        await tile(10).click();
+        await remove.click();
+        next = {json: {message: '删除成功'}};
+        const deleted = page.waitForResponse(r => r.url().endsWith('/delete-item'));
+        await page.locator('#inventory-delete-dialog [data-inventory-delete]').click();
+        await deleted;
+        await idle();
+        const entry = {listType: 0, slot: 10, expectedItemId: 456, instanceId: potion.instanceId};
+        stamp('delete-item', {...entry, revision: '33', expectedRevision: '33'});
+        await page.locator('#inventory-query').fill('测试药');
+        const batch = page.locator('#inventory-batch-dialog');
+        await page.locator('#inventory-batch').click();
+        assert.equal(await batch.locator('.inventory-batch-list input').count(), 1);
+        assert.ok(await batch.locator('[type=submit]').isDisabled());
+        await batch.locator('[data-all]').check();
+        page.once('dialog', dialog => dialog.dismiss());
+        await batch.locator('[type=submit]').click();
+        assert.equal(writes.length, before + 2);
+        await page.keyboard.press('Escape');
+        await page.locator('#inventory-batch').click();
+        assert.equal(await batch.locator('input:checked').count(), 0);
+        await batch.locator('[data-all]').check();
+        page.once('dialog', async dialog => { confirmation = dialog.message(); await dialog.accept(); });
+        next = {json: {message: '已删除 1 格'}};
+        await batch.locator('[type=submit]').click();
+        await idle();
+        assert.match(confirmation, /Test.*1 格.*不可恢复/);
+        stamp('clear-inventory', {items: [entry], revision: '33'});
+
+        const options = responses['characters/7/equipment-options'] = {online: true, editable: false,
+            revision: '34', refusal: '请回到城镇', items: [{list: 0, slot: 9, itemId: 123, instanceId: replacement,
+                name: weapon.name, locationLabel: '背包', upgrade: 3, changeAbility: {slots: [{currentOption: 0, requiredRemodel: 0,
+                    choices: [{id: 1, label: '测试词条'}]}]}}]};
+        await go('equip-options');
+        const eoSave = page.locator('#eo-save');
+        await page.waitForFunction(() => document.querySelector('#eo-write-hint').textContent.includes('回到城镇'));
+        assert.ok(await eoSave.isDisabled());
+        options.editable = true;
+        options.refusal = '';
+        await page.locator('#eo-reload').click();
+        await page.waitForSelector('#eo-save:enabled');
+        await page.locator('#eo-sections select').selectOption('1');
+        next = {json: {message: '词条已保存，未能回读。', readBack: false}};
+        await eoSave.click();
+        await idle();
+        stamp('equipment-options', {list: 0, slot: 9, itemId: 123, instanceId: replacement,
+            revision: '34', changeAbilityOptions: [1]});
+        assert.equal(await page.locator('.gm-feedback').getAttribute('data-tone'), 'warning');
+
+        responses.equipment = {items: [{id: 123, name: weapon.name, type: 'weapon', level: 100,
+            jobs: '[swordman]', rarity: 4}], total: 1};
+        await go('give');
+        await page.locator('#item-results button').click();
+        next = {status: 503, json: {error: '未确认回执'}};
+        await page.locator('#equipment-send').click();
+        await idle();
+        const retryId = writes.at(-1).body.requestId;
+        assert.equal(await page.locator('.gm-feedback strong').textContent(), '结果未确认');
+        next = {json: {message: '回城后投递', status: 'Queued', queued: true}};
+        await page.locator('#equipment-send').click();
+        await idle();
+        assert.equal(writes.at(-1).key, 'characters/7/equipment-mail');
+        assert.equal(writes.at(-1).body.requestId, retryId);
+        assert.equal(writes.at(-1).body.itemId, 123);
+        assert.equal(await page.locator('.gm-feedback strong').textContent(), '等待投递');
+        assert.match(await page.locator('.gm-feedback p').textContent(), /回城后投递/);
+        assert.match(await page.locator('.operation-history li').first().textContent(), /已排队/);
+        assert.ok(await page.locator('.gm-feedback button').first().isHidden());
+        responses.stackables = {items: [{id: 456, name: potion.name, type: 'item'}], total: 1};
+        await go('stackables');
+        await page.locator('#stack-results input').fill('5');
+        next = {json: {message: '已投递', status: 'Granted', queued: false, mailId: 99}};
+        page.once('dialog', dialog => dialog.accept());
+        const delivered = page.waitForResponse(r => r.url().endsWith('/stackable-mail'));
+        await page.locator('#stack-results button.write').click();
+        await delivered;
+        await idle();
+        assert.equal(writes.at(-1).key, 'characters/7/stackable-mail');
+        assert.equal(writes.at(-1).body.count, 5);
+        assert.equal(writes.at(-1).body.itemId, 456);
+        assert.equal(await page.locator('.gm-feedback strong').textContent(), '邮件已发送');
+        assert.ok(await page.locator('.gm-feedback button').first().isVisible());
+
+        const second = {...character, id: 8, name: 'Second', accountId: '8', accountName: 'beta'};
+        responses.characters.push(second);
+        responses['characters/8/inventory'] = [{...weapon, onlineEditable: false, canForge: false, forgingLevel: 0}];
+        responses['characters/8/mail'] = [];
+        await page.evaluate(() => refresh());
+        const beforeSwitch = writes.length;
+        let stalePrompt = false;
+        // The catalog lookup may finish after the operator has changed the selected character.
+        await page.route('**/api/items/456', async route => {
+            await page.evaluate(() => DNF100GMContext.selectCharacter(8));
+            await route.fulfill({json: responses['items/456']});
+        }, {times: 1});
+        const lookup = page.waitForResponse(r => r.url().endsWith('/items/456'));
+        page.once('dialog', dialog => { stalePrompt = true; return dialog.dismiss(); });
+        await page.locator('#stack-results button.write').click();
+        await (await lookup).finished();
+        await go('inventory');
+        assert.equal(await page.evaluate(() => DNF100GMContext.getCharacter().id), 8);
+        assert.equal(stalePrompt, false);
+        assert.equal(writes.length, beforeSwitch);
+        await tile(9).click();
+        await edit.click();
+        assert.ok(await forge.isHidden());
+        await level.fill('8');
+        next = {json: {message: '离线修改成功'}};
+        await save.click();
+        await idle();
+        assert.equal(writes.at(-1).key, 'characters/8/upgrade-item');
+        assert.equal(writes.at(-1).body.forgingLevel, 0);
+        assert.equal(writes.at(-1).body.instanceId, weapon.instanceId);
+        assert.equal(writes.length, beforeSwitch + 1);
     }
     assert.deepEqual(errors, []);
     await page.close();

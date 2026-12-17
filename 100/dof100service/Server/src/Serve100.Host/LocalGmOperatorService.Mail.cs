@@ -9,26 +9,39 @@ namespace Serve100.Host;
 
 public sealed partial class LocalGmOperatorService
 {
-    public async Task<LocalGmOperatorReply> GrantMailAsync(LocalGmMailGrantCommand intent, CancellationToken token)
+    public Task<LocalGmOperatorReply> GrantMailAsync(LocalGmMailGrantCommand intent, CancellationToken token)
+        => GrantMailAsync(intent, token, webOperator: false);
+    internal Task<LocalGmOperatorReply> GrantWebMailAsync(LocalGmMailGrantCommand intent, CancellationToken token)
+        => GrantMailAsync(intent, token, webOperator: true);
+    private async Task<LocalGmOperatorReply> GrantMailAsync(LocalGmMailGrantCommand intent, CancellationToken token, bool webOperator)
     {
         await mailGate.WaitAsync(token);
-        try { return await GrantMailCoreAsync(intent, token); }
+        try { return await GrantMailCoreAsync(intent, token, webOperator); }
         finally { mailGate.Release(); }
     }
-    private async Task<LocalGmOperatorReply> GrantMailCoreAsync(LocalGmMailGrantCommand intent, CancellationToken token)
+    private static bool MailReady(SessionSnapshot snapshot)
+        => snapshot.Active && snapshot.Get<LocalAccountSnapshot>() is { Selected.Gameplay.Initialized: true } account
+            && LocalAssetsRules.CanMove(account, snapshot.Get<LocalDungeonState>(), snapshot.Get<LocalTownRecovery>());
+    private async Task<LocalGmOperatorReply> GrantMailCoreAsync(LocalGmMailGrantCommand intent, CancellationToken token, bool webOperator)
     {
-        if (!policy.CanUse(intent.Account))
+        if (!policy.CanUse(webOperator ? LocalAccountSnapshot.LocalAccount : intent.Account))
             return new("Forbidden", intent.OperationId, "Account is not authorized for operator mail grants");
-        if (mailOutbox.Read(intent.OperationId) is { } pending && pending.Intent != intent)
+        var pending = mailOutbox.Read(intent.OperationId);
+        if (pending is not null && (pending.Intent != intent || pending.WebOperator != webOperator))
             return new("Rejected", intent.OperationId, "Mail operation conflicts with its saved intent");
         if (items is null)
             return new("Rejected", intent.OperationId, "PVF item catalog is unavailable");
         try
         {
             items.PrepareGm(intent.TemplateId);
-            if (items.GetGm(intent.TemplateId) is null)
+            if (items.GetGm(intent.TemplateId) is not { } template)
                 return new("Rejected", intent.OperationId, "PVF item or equipment ID is unknown or unsupported");
-            if (mailOutbox.Read(intent.OperationId) is { } queued && queued.ResourceHash != items.GetGm(intent.TemplateId)!.ResourceHash)
+            if (intent.Count is 0 or > 1_000_000 || intent.Count > template.StackLimit || template.Kind != LocalItemKind.Stackable && intent.Count != 1)
+                return new("Rejected", intent.OperationId, "数量超过物品上限，装备每封只能发送一件。");
+            if (intent.Reinforcement > 31 || intent.Forge > 8 || intent.Forge != 0 && template.Kind != LocalItemKind.Weapon
+                || (intent.Reinforcement != 0 || intent.Forge != 0) && (template.Kind == LocalItemKind.Stackable || template.PvfGiftItem || template.CashPackage || template.CashPackageReward))
+                return new("Rejected", intent.OperationId, "该物品不支持所选强化或锻造属性。");
+            if (pending is not null && pending.ResourceHash != template.ResourceHash)
                 return new("Rejected", intent.OperationId, "物品资源已变化，原离线投递未执行，请重新选择物品发送。");
         }
         catch (Exception error) when (error is InvalidDataException or IOException)
@@ -40,15 +53,18 @@ public sealed partial class LocalGmOperatorService
             && LocalEntryRules.Owns(account, session.Id, intent.Account)
             && account.Account == intent.Account
             && account.Selected?.Id == intent.Character).ToArray();
-        if (candidates.Length == 0 || candidates.Length == 1 && candidates[0].Snapshot.Get<LocalAccountSnapshot>()!.Phase != LocalEntryPhase.TownReady)
-            return QueueMail(intent);
+        if (candidates.Length == 0 || candidates.Length == 1 && !MailReady(candidates[0].Snapshot))
+            return QueueMail(intent, webOperator);
         if (candidates.Length != 1) return new("Rejected", intent.OperationId, "目标角色存在多个在线会话，未执行发放。");
         var session = candidates[0];
-        var first = (await session.SubmitAsync(intent, token)).Outcome as LocalGmOutcome
+        SessionCommand command = webOperator ? new LocalGmWebMailCommand(intent) : intent;
+        var first = (await session.SubmitAsync(command, token)).Outcome as LocalGmOutcome
             ?? throw new InvalidDataException("Unexpected mail owner result");
+        if (first.Result is LocalGmStatus.LeaseLost || first.Result == LocalGmStatus.Rejected && !MailReady(session.Snapshot))
+            return QueueMail(intent, webOperator);
         if (first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))
             return new(first.Status, intent.OperationId, first.Reason);
-        var read = (await session.SubmitAsync(intent, token)).Outcome as LocalGmOutcome
+        var read = (await session.SubmitAsync(command, token)).Outcome as LocalGmOutcome
             ?? throw new InvalidDataException("Unexpected mail readback result");
         if (read.Result != LocalGmStatus.Replay || read.Assets is not { } assets)
             return new(first.Status, intent.OperationId, "Mail grant completed but cold readback was not confirmed");
@@ -56,6 +72,8 @@ public sealed partial class LocalGmOperatorService
             throw new InvalidDataException("Committed mail receipt is absent");
         var result = JsonSerializer.Deserialize<LocalGmMailAuditResult>(receipt.Result)
             ?? throw new InvalidDataException("Committed mail result is absent");
+        if (first.Result == LocalGmStatus.Granted)
+            await NotifyCommittedAsync(read.Account, (ctx, ct) => LocalCommerceModule.ProjectMailboxAsync(ctx, 0, read.Account, ct), token);
         log.LogInformation("OperatorMailResult {OperationId} {Account} {Character} {TemplateId} {Count} {MailId} {Status}",
             intent.OperationId, intent.Account, intent.Character, intent.TemplateId, intent.Count, result.MailId, first.Status);
         return new(first.Status, intent.OperationId, CurrentCera: assets.Cera,

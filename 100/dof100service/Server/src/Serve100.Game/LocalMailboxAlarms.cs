@@ -41,6 +41,8 @@ public sealed class LocalMailboxPresentationExecutor(ICommandExecutor inner) : I
 {
     public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
+        if(command is LocalGmDeleteMailCommand delete)
+            return LocalGmDeleteMailRules.ExecuteAsync(inner,delete,context,token);
         if(command is not (LocalMailAlarmCommand or LocalMailAlarmSentCommand))return inner.ExecuteAsync(command,context,token);
         token.ThrowIfCancellationRequested();var account=context.Snapshot.Get<LocalAccountSnapshot>();
         if(account?.Selected is null || !LocalEntryRules.Owns(account,context.SessionId))throw new LocalEntryLeaseException();

@@ -166,7 +166,8 @@ public static class Program
                 builder.Services.AddSingleton(new LocalGmPolicy(gameplay.GmAccounts));
                 builder.Services.AddSingleton(sp=>new LocalGmOperatorService(root,sp.GetRequiredService<LocalGmPolicy>(),
                     sp.GetRequiredService<ILogger<LocalGmOperatorService>>(),sp.GetRequiredService<LocalPvfItemTemplates>(),
-                    webExecutor:gmWeb?()=>GmExecutor(sp,new FoundationExecutor(),gameplay.ClientDelegatedCombatEnabled):null));
+                    webExecutor:gmWeb?()=>GmExecutor(sp,new FoundationExecutor(),gameplay.ClientDelegatedCombatEnabled):null,
+                    route:session=>sp.GetRequiredService<TcpServer>().GameRoute(session)));
                 builder.Services.AddSingleton<ILocalEntryStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
                 builder.Services.AddSingleton<ILocalAssetsStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
                 builder.Services.AddSingleton<ILocalPlayerMailStore>(sp=>sp.GetRequiredService<SqliteStateStore>());

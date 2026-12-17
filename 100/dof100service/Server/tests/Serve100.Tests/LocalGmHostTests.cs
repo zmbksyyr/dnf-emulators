@@ -20,6 +20,7 @@ internal static partial class LocalGmHostTests
     {
         yield return("GM offline mail CLI persists intent and later online owner delivers exactly once",OfflineMail);
         yield return("GM launcher mail pipe selected target cold readback replay and conflict",LauncherMail);
+        yield return("GM web mail to ordinary online player commits once and sends mailbox and unread notices over TCP",OnlineWebMail);
         yield return("GM real TCP item projection unknown text class rejection and reconnect retain committed UID",Items);
         yield return("GM real TCP forbidden and invalid owner never prepare resources or write player facts",Forbidden);
         yield return("GM real TCP quest clear projects complete flags without reward or unrelated task changes",QuestClear);

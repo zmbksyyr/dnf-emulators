@@ -50,7 +50,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         ("character.set-sp",true),("character.set-tp",true),("character.reset-skills",true),("character.fatigue",true),
         ("drop.catalog",false),("dungeon.difficulty-catalog",false),("dungeon.unlock",false),
         ("give.amplify",false),("give.browse",true),("give.package",true),("give.search",true),
-        ("give.skin-card",false),("give.weiyang",false),("guild.hall",false),("mail.delete",false),
+        ("give.skin-card",false),("give.weiyang",false),("guild.hall",false),("mail.delete",true),
         ("quest.accept",true),("quest.ready",false),("raid.quotas-reset",false),("storage.capacity",true),
         ("storage.gold",true),("storage.move",true),("storage.sort",true)
     ];
@@ -163,7 +163,8 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         web.MapGet("/api/characters",()=>JsonResult(LoadCharacters()));
         web.MapGet("/api/characters/{id:long}/progress",(long id)=>BuildProgress(id) is { } value?JsonResult(value):NotFound());
         web.MapGet("/api/characters/{id:long}/inventory",(long id)=>BuildInventory(id) is { } value?JsonResult(value):NotFound());
-        web.MapGet("/api/characters/{id:long}/mail",(long id)=>BuildMail(id) is { } value?JsonResult(value):NotFound());
+        web.MapGet("/api/characters/{id:long}/mail",(long id)=>BuildSafeMail(id) is { } value?JsonResult(value):NotFound());
+        web.MapPost("/api/characters/{id:long}/delete-mail",(long id,HttpContext context,CancellationToken token)=>DeleteMail(id,context,token));
         web.MapGet("/api/characters/{id:long}/quests",(long id)=>BuildQuests(id) is { } value?JsonResult(value):NotFound());
         web.MapPost("/api/characters/{id:long}/quests",(long id,HttpContext context,CancellationToken token)=>EditQuests(id,context,token));
         web.MapPost("/api/characters/{id:long}/equipment-mail",(long id,HttpContext context,CancellationToken token)=>GrantMail(id,context,token));
@@ -710,54 +711,6 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         catch(JsonException) { return 0; }
     }
 
-    private object[]? BuildMail(long id)
-    {
-        var row=ReadCharacter(id);
-        if(row is null)return null;
-        var result=new List<(long Id,object Row)>();
-        try
-        {
-            using var document=JsonDocument.Parse(row.Gameplay);
-            if(!TryGet(document.RootElement,"Mailbox",out var mailbox)||!TryGet(mailbox,"Mails",out var mails)
-                ||mails.ValueKind!=JsonValueKind.Array)return Array.Empty<object>();
-            foreach(var mail in mails.EnumerateArray())
-            {
-                long itemId=0,count=0;
-                bool attachmentsClaimed=true,hasAttachment=false;
-                if(TryGet(mail,"Attachments",out var attachments)&&attachments.ValueKind==JsonValueKind.Array)
-                {
-                    foreach(var attachment in attachments.EnumerateArray())
-                    {
-                        if(!hasAttachment)
-                        {
-                            if(TryGet(attachment,"Asset",out var asset))
-                            {
-                                if(TryGet(asset,"Template",out var template))itemId=Number(template,"TemplateId");
-                                count=Number(asset,"Count");
-                                hasAttachment=true;
-                            }
-                        }
-                        if(!TryGet(attachment,"Claimed",out var attachmentClaimed)||attachmentClaimed.ValueKind!=JsonValueKind.True)
-                            attachmentsClaimed=false;
-                    }
-                }
-                long gold=Number(mail,"Gold");
-                bool goldClaimed=TryGet(mail,"GoldClaimed",out var claimedGold)&&claimedGold.ValueKind==JsonValueKind.True;
-                bool claimed=(gold==0||goldClaimed)&&attachmentsClaimed;
-                result.Add((Number(mail,"MailId"),new
-                {
-                    id=Number(mail,"MailId"),createdAt=Number(mail,"Created"),claimed,cancelled=false,itemId,listType=1,count,
-                    itemName="",gold,sender=Text(mail,"Sender")??"",
-                    read=TryGet(mail,"Read",out var read)&&read.ValueKind==JsonValueKind.True,
-                    deleted=TryGet(mail,"Deleted",out var deleted)&&deleted.ValueKind==JsonValueKind.True,
-                    expired=false,expiresAt=(long?)null,growth=(object?)null
-                }));
-            }
-        }
-        catch(JsonException) { }
-        return result.OrderByDescending(value=>value.Id).Select(value=>value.Row).ToArray();
-    }
-
     private object? BuildQuests(long id)
     {
         var row=ReadCharacter(id);
@@ -1072,15 +1025,21 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         }
         var row=ReadCharacter(id);
         if(row is null)return Error("角色不存在，请刷新角色列表。",404);
-        Guid operation=Guid.TryParse(Text(body.Value,"requestId"),out var parsed)?parsed:Guid.NewGuid();
+        if(id is <1 or >ushort.MaxValue||!Guid.TryParse(Text(body.Value,"requestId"),out var operation)||operation==Guid.Empty)
+            return Error("角色或邮件请求编号无效，请刷新重试。");
         try
         {
-            var reply=await operators.GrantMailAsync(new LocalGmMailGrantCommand(row.Account,(ushort)id,(uint)itemId,(uint)count,
+            var reply=await operators.GrantWebMailAsync(new LocalGmMailGrantCommand(row.Account,(ushort)id,(uint)itemId,(uint)count,
                 operation,"网页 GM 发放",(byte)reinforcement,(byte)forging),token);
             if(reply.Status is "Granted" or "Replay")
-                return JsonResult(new {message="邮件已发放，请在游戏邮箱中领取。",mailId=reply.MailGrant?.MailId});
-            if(reply.Status=="Queued")
-                return JsonResult(new {message=reply.Reason??"离线投递已保存，目标角色进入城镇后自动送达邮箱。"});
+            {
+                if(!reply.ReadBack||reply.MailGrant is not {} grant)
+                    return Error("邮件已提交，暂未确认回执。请用原请求重试或刷新邮箱核对。",503);
+                return JsonResult(new {status=reply.Status,queued=false,mailId=grant.MailId,
+                    message=reply.Status=="Replay"?"该请求已投递过，未重复发放。":"邮件已送达，请在游戏邮箱中领取。"});
+            }
+            if(reply.Status=="Queued"&&reply.ReadBack)
+                return JsonResult(new {status=reply.Status,queued=true,message=reply.Reason??"邮件已排队，角色回城后自动送达。"});
             return Error(reply.Reason??"邮件发放失败。",reply.Status=="Forbidden"?403:409);
         }
         catch(Exception error) when(error is InvalidDataException or IOException or OverflowException or InvalidOperationException)
@@ -1439,13 +1398,9 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
 
     private async Task<GmCatalogItem[]> CatalogAsync()
     {
-        Task<GmCatalogItem[]>? task;
-        lock(catalogSync)task=catalogTask;
-        if(task is null)
-        {
-            task=LoadCatalogAsync();
-            lock(catalogSync)catalogTask=task;
-        }
+        // Share a single cache writer between the first item-label, equipment and search requests.
+        Task<GmCatalogItem[]> task;
+        lock(catalogSync)task=catalogTask??=LoadCatalogAsync();
         try { return await task; }
         catch
         {

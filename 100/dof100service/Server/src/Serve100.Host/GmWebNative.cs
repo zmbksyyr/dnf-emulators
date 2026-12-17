@@ -21,7 +21,7 @@ public sealed partial class GmWebService
         "tool.health","tool.capabilities","account.list","account.cera","account.premiums","account.black-diamond",
         "account.cargo","character.list","character.progress","character.level","character.exp","character.unlock",
         "character.pvp-exp","character.pvp-rank","character.expertjob.view","character.expertjob",
-        "character.wedding.view","character.wedding.edit","inventory.view","inventory.delete","inventory.gold",
+        "character.wedding.view","character.wedding.edit","inventory.view","inventory.clear","market.view","inventory.delete","inventory.gold",
         "give.item","give.mail","give.equipment","give.stackable","give.categories","give.weiyang-catalog",
         "give.weiyang-direct","give.title","give.creature-effect","character.creature-effect","mail.list","quest.list",
         "quest.edit","raid.progress","raid.quotas","drop.rates","drop.rates-save","drop.preview",
@@ -36,13 +36,13 @@ public sealed partial class GmWebService
         {
             foreach(var key in NativeCaps)map[key]=true;
             map["character.growtype"]=advancement;
-            foreach(var key in new[]{"inventory.clear","give.icon","give.avatar","give.creature",
-                "give.talisman","quest.complete","market.view","market.edit"})map[key]=false;
+            foreach(var key in new[]{"give.icon","give.avatar","give.creature",
+                "give.talisman","quest.complete","market.edit"})map[key]=false;
         }
         return map.Select(pair=>(object)new{key=pair.Key,implemented=pair.Value,note=pair.Value?"":FullOnly}).ToArray();
     }
 
-    private sealed record Identity(long Cid,long Uid,long Revision,string Creation,bool Active);
+    private sealed record Identity(long Cid,long Uid,long Revision,string Creation,bool Active,string Account);
     private static SqliteCommand Command(SqliteConnection db,SqliteTransaction tx,string sql,params object[] args)
     {
         var cmd=db.CreateCommand();cmd.Transaction=tx;cmd.CommandText=sql;
@@ -52,7 +52,7 @@ public sealed partial class GmWebService
     private static Identity Identify(SqliteConnection db,SqliteTransaction tx,long local)
     {
         using var cmd=Command(db,tx,"""
-            SELECT n.id,n.account_id,l.revision,n.creation_id,a.owner IS NOT NULL
+            SELECT n.id,n.account_id,l.revision,n.creation_id,a.owner IS NOT NULL,l.account
             FROM s9a1_local_entry_characters l JOIN s9a1_local_entry_accounts a USING(account)
             JOIN s9a1_accounts m ON m.local_key=l.account JOIN s9a1_roster r ON r.local_id=l.id
             JOIN character n ON n.id=r.native_id AND n.creation_id=r.creation_id AND m.native_id=n.account_id
@@ -60,7 +60,7 @@ public sealed partial class GmWebService
             """,local);
         using var reader=cmd.ExecuteReader();
         if(!reader.Read())throw new InvalidDataException("角色或账号映射已过期，请刷新角色列表。");
-        return new(reader.GetInt64(0),reader.GetInt64(1),reader.GetInt64(2),reader.GetString(3),reader.GetBoolean(4));
+        return new(reader.GetInt64(0),reader.GetInt64(1),reader.GetInt64(2),reader.GetString(3),reader.GetBoolean(4),reader.GetString(5));
     }
     private static JsonObject ObjectOf(object value)=>JsonSerializer.SerializeToNode(value,Json)!.AsObject();
     private static JsonObject PlayerDoc(SqliteConnection db,SqliteTransaction tx,long cid,string domain)
@@ -105,7 +105,7 @@ public sealed partial class GmWebService
                 {
                     var identity=Identify(db,tx,local);
                     var action=route=="dungeon-difficulty"?route+context.Request.QueryString.Value:route;
-                    value=GmNativeCharacter.Handle(db,tx,identity.Cid,identity.Uid,action,null)
+                    value=route=="market"?ReadMarket(db,tx,identity.Cid,identity.Uid,query):GmNativeCharacter.Handle(db,tx,identity.Cid,identity.Uid,action,null)
                         ??GmNativeItems.Handle(db,tx,identity.Cid,identity.Uid,route,null,items);
                     if(value!=null)
                     {
@@ -113,7 +113,8 @@ public sealed partial class GmWebService
                         body["revision"]=identity.Revision.ToString(CultureInfo.InvariantCulture);
                         body["characterId"]=local;
                         body["accountId"]=identity.Uid.ToString(CultureInfo.InvariantCulture);
-                        if(identity.Active)body["editable"]=false;
+                        if(route=="equipment-options")AttachEquipmentInstances(db,tx,local,identity,body);
+                        else if(identity.Active)body["editable"]=false;
                         value=body;
                     }
                 }
@@ -123,9 +124,13 @@ public sealed partial class GmWebService
                 else value=GmNativeGlobal.Handle(db,tx,account,route,null,query);
                 return value==null?Error(FullOnly,501,true):JsonResult(value);
             }
+            if(local>0&&route=="market")return Error(FullOnly,501,true);
             var request=parsed??await ReadJsonAsync(context,token);
             if(request is not {ValueKind:JsonValueKind.Object} input)return Error("请求格式不正确。");
             if(context.Request.ContentLength>1024*1024)return Error("请求太大。",413);
+            if(local>0&&(route is "upgrade-item" or "clear-inventory" or "equipment-options"
+                ||route=="delete-item"&&Number(input,"listType",-1)==0))
+                return await EditWebItems(local,route,input,token);
             var result=await store!.EditOfflinePlayersAsync((db,tx)=>
             {
                 var identity=local>0?Identify(db,tx,local):null;

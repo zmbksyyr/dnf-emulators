@@ -13,6 +13,9 @@ internal static class GmWebServiceTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        foreach(var test in GmWebMailDeleteTests.Cases())yield return test;
+        foreach(var test in GmWebItemTests.Cases())yield return test;
+        foreach(var test in GmMarketTests.Cases())yield return test;
         yield return("GM web equipment types use canonical frontend codes",EquipmentTypes);
         yield return("GM web quest chain closures follow prerequisites dependencies and children",QuestClosures);
         yield return("GM web package job masks keep the all-jobs sentinel and single-job bits",PackageJobs);

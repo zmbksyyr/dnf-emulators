@@ -37,6 +37,8 @@ public sealed class TcpServer : IAsyncDisposable
     public int GameChannelPort(int channelId)=>_gameChannelPorts.TryGetValue(channelId,out int port)
         ?port:throw new InvalidOperationException("Game channel is not listening: "+channelId);
     public int ActiveConnections => _connections.Count;
+    internal RouteContext? GameRoute(GameSession session)
+        =>_connections.Values.FirstOrDefault(c=>ReferenceEquals(c.Session,session)&&c.Game&&!c.IsClosing)?.Context();
     public int ClosingConnections => _connections.Values.Count(c=>c.IsClosing);
     public int WaitingForConnectionSlot => Volatile.Read(ref _waitingForSlot);
     public int AvailableConnectionSlots => _slots.CurrentCount;
@@ -508,11 +510,16 @@ public sealed class TcpServer : IAsyncDisposable
             AdjustmentCommand adjustment=>adjustment,
             _=>new {Type=command.GetType().FullName}
         };
+        public bool Game=>_kind==TransportKind.Game;
+        public RouteContext Context()=>new(_session,QueueSendAsync,(outcome,detail)=>Trace([],outcome,detail))
+        {
+            ChannelId=_channelId,RemoteEndPoint=_remoteEndPoint,NativePartyNotices=_server.NativePartyNotices,
+            NativeChannelInformation=_server.NativeChannelInformation,PetNames=_server.PetNames,NativeTownProfile140=_server.NativeTownProfile140
+        };
         private async Task OpenAndDispatchAsync()
         {
             if (_server._lifecycle != null)
-                await _server._lifecycle.OpenedAsync(_kind,new(_session,QueueSendAsync,
-                    (outcome,detail)=>Trace([],outcome,detail)){ChannelId=_channelId,RemoteEndPoint=_remoteEndPoint,NativePartyNotices=_server.NativePartyNotices,NativeChannelInformation=_server.NativeChannelInformation,PetNames=_server.PetNames,NativeTownProfile140=_server.NativeTownProfile140},_closed.Token);
+                await _server._lifecycle.OpenedAsync(_kind,Context(),_closed.Token);
             await DispatchAsync();
         }
         private async Task ReceiveAsync()

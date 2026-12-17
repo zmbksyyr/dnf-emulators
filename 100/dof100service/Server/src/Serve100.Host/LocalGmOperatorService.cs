@@ -22,7 +22,7 @@ public sealed record LocalGmProgressionReply(string Status,Guid OperationId,stri
 
 /// <summary>Same-OS-user operator IPC submits to existing serial owners; it never opens or modifies player databases.</summary>
 public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy policy,ILogger<LocalGmOperatorService> log,
-    LocalPvfItemTemplates? items=null,Func<ICommandExecutor>? webExecutor=null) : BackgroundService
+    LocalPvfItemTemplates? items=null,Func<ICommandExecutor>? webExecutor=null,Func<GameSession,RouteContext?>? route=null) : BackgroundService
 {
     private const int MaximumFrame=4096;
     private static readonly JsonSerializerOptions Json=new(){MaxDepth=8,UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow};

@@ -38,6 +38,8 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
             // Resolve the active ordinary page once, in the same owner turn as the reset.
             return await inner.ExecuteAsync(new LocalSkillResetCommand(target.Gameplay.SkillStyles?.Active??0,0),context,token);
         }
+        if(command is LocalGmItemCommand edit)
+            return await LocalGmItemRules.OnlineAsync(store,policy,edit,context,token);
         if(command is LocalGmWebValueCommand web)
             return await LocalGmWebValues.ExecuteAsync(store,policy,progression,skills,web,context,token);
         if(command is LocalGmWisdomSupplyCommand supply)
@@ -46,6 +48,8 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
             return await LocalGmWalletExecution.ExecuteAsync(store,policy,wallet,context,token);
         if(command is LocalGmWalletDecreaseCommand decrease)
             return await LocalGmWalletDecreaseExecution.ExecuteAsync(store,policy,decrease,context,token);
+        if(command is LocalGmWebMailCommand webMail)
+            return await LocalGmMailExecution.ExecuteAsync(store,policy,items,webMail.Intent,context,token,webOperator:true);
         if(command is LocalGmMailGrantCommand mail)
             return await LocalGmMailExecution.ExecuteAsync(store,policy,items,mail,context,token);
         if(command is LocalGmCeraGrantCommand cera)

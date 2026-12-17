@@ -1,3 +1,4 @@
+using Serve100.Infrastructure.Storage;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -27,7 +28,6 @@ internal static partial class GmNativeItems
         string? result=action switch
         {
             "delete-item"=>DeleteItem(s,data),
-            "equipment-options"=>SetEquipmentOptions(s,data),
             "creature-effect"=>GiveEffect(s,data,items),
             "grant"=>GiveTitles(s,data,items),
             "weiyang"=>GiveCompass(s,data),
@@ -100,30 +100,7 @@ internal static partial class GmNativeItems
         if(list is not (0 or 1 or 2 or LocalMedalInventory.Location))
             return "仅可删除背包、装扮栏、个人仓库及公会勋章栏中的物品。";
         if(list==0&&slot==0||template<=0)return "金币请用金币修改。";
-        var s=new Store(db,tx,cid,0);
-        return s.Scalar("""
-            SELECT CASE
-              WHEN i.template<>$p2 THEN '物品已变化，请刷新背包。'
-              WHEN g.cargo_locked=1 OR p.state<>0 OR p.sort_lock<>0 THEN '物品已锁定或尚未解锁。'
-              WHEN g.template<>i.template OR p.template<>i.template OR o.template<>i.template OR
-                   d.template<>i.template OR d.data<>i.data OR a.template<>i.template OR a.data<>i.data
-                   THEN '物品附加记录与当前物品不一致，请先检查存档。'
-              WHEN t.template IS NOT NULL THEN '无法从普通背包删除带护石实例的物品。'
-              ELSE '' END
-            FROM native_item i
-            LEFT JOIN native_item_growth g USING(character_id,list,slot)
-            LEFT JOIN native_item_protection p USING(character_id,list,slot)
-            LEFT JOIN native_item_origin o USING(character_id,list,slot)
-            LEFT JOIN native_cash_avatar_period a USING(character_id,list,slot)
-            LEFT JOIN native_talisman_instance t USING(character_id,list,slot)
-            LEFT JOIN native_item_daily d ON d.scope=0 AND d.holder=i.character_id AND d.list=i.list AND d.slot=i.slot
-            WHERE i.character_id=$c AND i.list=$p0 AND i.slot=$p1
-            """,list,slot,template) switch
-        {
-            ""=>null,
-            string issue=>issue,
-            _=>"该槽位物品已不存在，请刷新背包。"
-        };
+        return SqliteStateStore.NativeGmItemIssue(db,tx,cid,list,slot,template);
     }
 
     private static string DeleteItem(Store s,JsonElement data)
