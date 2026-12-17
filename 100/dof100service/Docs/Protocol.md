@@ -259,6 +259,8 @@ C2S/Game/class1/op44为完整15B：`slot U16 / list U8 / nativeReference U32 / t
 | 430 | list U8,slot U16,itemId U32,material I16,name DSTR,mode U8 | 14+nameBytes |
 | 272 | sourceList U8,sourceSlot U16,targetList U8,targetSlot U16,selection I32 | 10 |
 
+两轮历史空请求记录中，C80、430、272、1734 的同号应答应用体均为 `00 02 00`，C205 为 `00 11 00`。本服在解析阶段拒绝空请求，不提交打造命令。此差异只适用于空体，非空截断、材料不足、资格不符及已扣费的概率失败不能据此统一改码。原生长度探针须保留 80 名字后的两个 I16、430 的 mode、272 的完整 selection、1734 的材料槽和 205 的选项。205 的 action 2 还须保留完整的名字长度前缀。以上字段即使为零也计入应用长度。
+
 80用method0强化、1增幅，430用mode0锻造。普通NPC、便携器和固定等级券共用相应请求，由material槽的实际模板区分。同一操作不能混入保护券、NPC额外材料或高级模式。272本轮接确定单颗宝珠，selection=-1/0；593原生13B是附魔师店铺的owner U16/recipe U32/count U8/equipmentList U8/equipmentSlot U16/cardList U8/cardSlot U16，不等于普通卡片直接使用，本轮不挂该店铺路由。1734是智慧产物装备改造：space 0背包/3穿戴，material为材料所在普通背包槽，包体在9字节应用字段后按加密块补0，故9/12字节两种形式都接受，非零尾拒绝；不带NPC字段。改造阶段复用物品核心raw119[10]（与强化等级同址），客户端按装备资源显示为改造阶段。1734成功回包与80完全相同（method0、consumableKind0），损坏result3同样追加返还清单，因此可复用80的ACK编码与差异投影，但必须发送在class1/1734上。
 
 80成功ACK为`01,method U8,materialSlot I16,materialRemaining I32,protectionSlot I16,consumableKind U8,old U8,result U8,new U8,list U8,slot U16,extraSlot I16,[destroyRewards],npcMaterialSlot I16,npcMaterialRemaining I32,extra0 U8,extra1 U8`。固定27B；仅result3追加`count U8`及每条`slot I16,itemId U32,count I32`10B，因此损坏形式28+10×N。其他result没有这个count。未使用的extraSlot/npcMaterialSlot默认FFFF，末两字节保留0；不将未知字段命名成已证实业务。普通NPC和逐级便携器的consumableKind为0，指定等级强化券和增幅券为1（偏移10）。未消费保护券时FFFF；余额取已提交的实际来源槽，不回显客户端自报数量。

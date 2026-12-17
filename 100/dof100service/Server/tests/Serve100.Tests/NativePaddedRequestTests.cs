@@ -24,6 +24,7 @@ internal static class NativePaddedRequestTests
         yield return("Native padded op1831 keeps all 13 opaque bytes including trailing zeros",LuckyBoxGaugeQuery);
         yield return("Native padded op80 upgrade keeps 28 bytes including zero trailing slots",EquipmentUpgrade80);
         yield return("Native padded crafting op430 272 205 1734 pick decoded bodies",EquipmentCraftOthers);
+        yield return("Native crafting probes reject empty requests and retain zero fields with native decoding enabled",NativeCraftFields);
         yield return("Native probes keep op19 32-to-28 op23 16-to-8 and op160 8-to-6 selection",ExistingProbes);
         yield return("Native padded op29 483 31 32 34 pick the captured skill and quest application bodies",SkillAndQuestBodies);
         yield return("Native padded op777 class replacement picks the captured 15-byte body",ClassChange777);
@@ -409,6 +410,23 @@ internal static class NativePaddedRequestTests
         Rejects(1831,request[..12]);
         Rejects(1831,[..request,1]);
         return Task.CompletedTask;
+    }
+
+    private static async Task NativeCraftFields()
+    {
+        bool previous=NativeGameCodec.Enabled;
+        NativeGameCodec.Enabled=true;
+        try
+        {
+            _=LocalEquipmentCraftModule.Routes().ToList();
+            foreach(ushort op in new ushort[]{80,430,272,1734,205})Rejects(op,[]);
+            byte[] randomBook=[2,1,0,1,0,0,0,2,0,2,0,0,0,0,0,0,0,0];
+            Rejects(205,randomBook[..17]);
+            Selected(205,[..randomBook,..new byte[14]],randomBook);
+            await EquipmentUpgrade80();
+            await EquipmentCraftOthers();
+        }
+        finally{NativeGameCodec.Enabled=previous;}
     }
 
     private static Task EquipmentUpgrade80()

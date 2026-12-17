@@ -169,6 +169,13 @@ internal static partial class CommerceIntegrationTests
             var target=CraftItem(before,EquipmentCraftTests.Weapon);var material=CraftItem(before,EquipmentCraftTests.Material);byte[] request=UpgradeRequest(before,method);
             if(method==0)
             {
+                foreach(ushort op in new ushort[]{80,430,272,1734,205})
+                {
+                    await Send(socket,op,[],op);
+                    Check.Bytes([0,op==205?(byte)17:(byte)2,0],(await Expected(socket,1,op,op)).Body);
+                }
+                Check.Equal(0,catalog.QuoteCalls);
+                Check.True(LocalItemRules.SameAssets(before,await fixture.Store.ReadAssetsAsync(fixture.Account,default)));
                 Sql(database,"CREATE TRIGGER reject_craft_tcp BEFORE UPDATE OF attributes_json ON local_weapon_assets BEGIN SELECT RAISE(ABORT,'craft TCP rollback'); END");
                 await Send(socket,80,request,1800);Check.Bytes([0,19,0],(await Expected(socket,1,80,1800)).Body);
                 Check.True(LocalItemRules.SameAssets(before,await fixture.Store.ReadAssetsAsync(fixture.Account,default)));

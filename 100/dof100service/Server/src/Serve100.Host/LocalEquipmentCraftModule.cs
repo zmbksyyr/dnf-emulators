@@ -86,9 +86,10 @@ public static class LocalEquipmentCraftModule
             if(appearance is not null)await Send(0,2,appearance);
             if(opcode==272)await Send(1,opcode,ack);
             return new("LocalEquipmentCrafted");
-            // Native205 reports the shared inventory rejection code; the other
-            // crafting paths keep their reference error.
-            ushort Error()=>opcode==LocalEquipmentCraftPackets.AmplifyBookOpcode?(ushort)17:(ushort)19;
+            // Empty requests have a distinct observed error. A failed attempt or
+            // a nonempty invalid request cannot be classified from that evidence.
+            ushort Error()=>opcode==LocalEquipmentCraftPackets.AmplifyBookOpcode?(ushort)17:
+                packet.Body.Length==0?(ushort)2:(ushort)19;
             ValueTask Send(byte @class,ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,@class,op,packet.Sequence,body),token);
         }
         private LocalEquipmentCraftCommand Parse(WirePacket packet)
