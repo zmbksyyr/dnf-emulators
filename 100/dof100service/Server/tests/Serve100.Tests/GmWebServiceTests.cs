@@ -19,6 +19,7 @@ internal static class GmWebServiceTests
         yield return("GM web CERA increment requires one bounded amount and replays unchanged across balance changes",CeraIncrement);
         yield return("GM web wallet and level results require confirmed readback and report online constraints",AdjustmentResults);
         yield return("GM web readiness follows the local operator policy",WebReadiness);
+        yield return("GM web skill reset checks the selected town owner and skill revision before refunding once",ResetSkills);
     }
 
     private static async Task CeraIncrement()
@@ -73,6 +74,38 @@ internal static class GmWebServiceTests
         var loading=GmWebService.LevelResult(new("Rejected",id,"GM progression changes require a ready town owner"));
         Check.True(Response(loading,409).GetProperty("error").GetString()!.Contains("城镇"));
         return Task.CompletedTask;
+    }
+
+    private static async Task ResetSkills()
+    {
+        var f=await LocalGmGameTests.New("web-reset-skills");
+        var skills=new LocalSkillsExecutor(f.Store,new LocalGameplayRulesTests.SkillsCatalog(),
+            new LocalGameplayRulesTests.ProgressionCatalog(),new FoundationExecutor());
+        LocalGmExecutor Executor(LocalGmPolicy policy)=>new(f.Store,new LocalGameplayRulesTests.QuestCatalog(),_=>null,policy,skills);
+        var gm=Executor(new(["local"]));
+        var before=f.Account.Selected!.Gameplay;
+        var buy=new LocalSkillTrainCommand(new(0,0,[new(10,1,false)]));
+        Check.Equal(LocalGameplayStatus.Learned,((LocalGameplayOutcome)f.Apply(await skills.ExecuteAsync(buy,f.Context,default)).Outcome!).Result);
+        var target=f.Account.Selected!;
+        Check.True(target.Gameplay.Progression.Sp<before.Progression.Sp);
+        var command=new LocalGmResetSkillsCommand(f.Account.Account,target.Id,target.Revision);
+        async Task Denied(LocalGmExecutor executor,LocalGmResetSkillsCommand request,CommandContext context,LocalGmStatus expected)
+        {
+            var effect=await executor.ExecuteAsync(request,context,default);
+            Check.True(effect.Prepared is null);
+            Check.Equal(expected,((LocalGmOutcome)effect.Outcome!).Result);
+        }
+        await Denied(Executor(new([])),command,f.Context,LocalGmStatus.Forbidden);
+        await Denied(gm,command with {Character=0},f.Context,LocalGmStatus.Rejected);
+        await Denied(gm,command with {Account="other"},f.Context,LocalGmStatus.LeaseLost);
+        var duel=f.Context.Snapshot with {Modules=f.Context.Snapshot.Modules!.Add(typeof(LocalChannelState),new LocalChannelState(LocalChannelKind.FreeDuel))};
+        await Denied(gm,command,f.Context with {Snapshot=duel},LocalGmStatus.Rejected);
+        var result=(LocalGameplayOutcome)f.Apply(await gm.ExecuteAsync(command,f.Context,default)).Outcome!;
+        Check.Equal(LocalGameplayStatus.SkillsReset,result.Result);
+        Check.Equal(before.Progression.Sp,f.Account.Selected!.Gameplay.Progression.Sp);
+        Check.True(before.Skills.SequenceEqual(f.Account.Selected!.Gameplay.Skills));
+        await Denied(gm,command,f.Context,LocalGmStatus.Rejected);
+        await f.ColdUnchanged(f.Assets);
     }
 
     private static Task WebReadiness()

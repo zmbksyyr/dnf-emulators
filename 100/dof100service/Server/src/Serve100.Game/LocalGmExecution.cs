@@ -10,6 +10,7 @@ public sealed record LocalGmAuditInput(string Source,string Version,string Accou
     ushort Character,Guid OperationId,string Text,LocalGmRequest Request,string ResourceHash,LocalGmGrantIntent? Grant);
 public sealed record LocalGmGrantIntent(LocalItemTemplate Template,uint Count,LocalItemAttributes Attributes);
 public sealed record LocalGmAuditResult(LocalGmStatus Status,uint Id,uint Count,LocalActiveQuest? Active=null,byte Cleared=0);
+public sealed record LocalGmResetSkillsCommand(string Account,ushort Character,long Revision) : SessionCommand;
 
 /// <summary>GM intents use the existing session owner and shared prepared asset transaction.
 /// OperationId identifies one accepted server intent and its audit; another typed //item is a new grant.</summary>
@@ -21,6 +22,22 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
     public const string Source="GameMaster",Version="AuthorizedLocalGm/v1";
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
+        if(command is LocalGmResetSkillsCommand reset)
+        {
+            var owner=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
+            CommandEffect Reject(LocalGmStatus status,string reason)=>new("LocalGm",
+                new LocalGmOutcome(status,owner,context.Snapshot.Get<LocalAssetsSnapshot>(),LocalGmOperation.ResetSkills,Reason:reason));
+            if(!LocalEntryRules.Owns(owner,context.SessionId,reset.Account))
+                return Reject(LocalGmStatus.LeaseLost,"角色会话已切换，请刷新后再操作。");
+            if(!policy.CanUse(reset.Account))return Reject(LocalGmStatus.Forbidden,"当前账号未获 GM 权限。");
+            if(owner.Selected is not {Gameplay.Initialized:true} target||target.Id!=reset.Character||target.Revision!=reset.Revision)
+                return Reject(LocalGmStatus.Rejected,"目标角色或技能页数据已变化，请刷新后再操作。");
+            if(owner.Phase!=LocalEntryPhase.TownReady||LocalSkillBuilds.IsDuel(context.Snapshot.Get<LocalChannelState>())
+                ||!LocalAssetsRules.CanMove(owner,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
+                return Reject(LocalGmStatus.Rejected,"请用目标角色进入普通城镇后再洗点。");
+            // Resolve the active ordinary page once, in the same owner turn as the reset.
+            return await inner.ExecuteAsync(new LocalSkillResetCommand(target.Gameplay.SkillStyles?.Active??0,0),context,token);
+        }
         if(command is LocalGmWebValueCommand web)
             return await LocalGmWebValues.ExecuteAsync(store,policy,progression,skills,web,context,token);
         if(command is LocalGmWisdomSupplyCommand supply)

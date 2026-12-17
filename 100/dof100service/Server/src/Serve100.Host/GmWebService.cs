@@ -23,7 +23,7 @@ namespace Serve100.Host;
 /// console's core read/write views to the existing local account, asset and
 /// operator paths instead of creating a second player database owner.
 /// </summary>
-public sealed class GmWebService(string root,string pvfPath,string? profilePath,string database,
+public sealed partial class GmWebService(string root,string pvfPath,string? profilePath,string database,
     LocalGmOperatorService operators,LocalPvfItemTemplates items,ILocalQuestCatalog quests,ILocalCommerceCatalog commerce,
     ILogger<GmWebService> log) : IHostedService
 {
@@ -43,11 +43,12 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
     [
         ("account.premium",false),("adventure.exp",false),("adventure.mercenary",false),("adventure.view",false),
         ("character.creatures",false),("character.equipment-options",false),("character.talismans",false),
+        ("character.set-sp",true),("character.set-tp",true),("character.reset-skills",true),("character.fatigue",true),
         ("drop.catalog",false),("dungeon.difficulty-catalog",false),("dungeon.unlock",false),
         ("give.amplify",false),("give.browse",true),("give.package",true),("give.search",true),
         ("give.skin-card",false),("give.weiyang",false),("guild.hall",false),("mail.delete",false),
-        ("quest.accept",true),("quest.ready",false),("raid.quotas-reset",false),("storage.capacity",false),
-        ("storage.gold",false),("storage.move",false),("storage.sort",false)
+        ("quest.accept",true),("quest.ready",false),("raid.quotas-reset",false),("storage.capacity",true),
+        ("storage.gold",true),("storage.move",true),("storage.sort",true)
     ];
     private readonly object catalogSync=new();
     private readonly SemaphoreSlim prepareGate=new(1,1);
@@ -171,6 +172,7 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         web.MapPost("/api/characters/{id:long}/reset-fatigue",(long id,HttpContext context,CancellationToken token)=>ResetFatigue(id,context,token));
         web.MapPost("/api/characters/{id:long}/reset-skills",(long id,HttpContext context,CancellationToken token)=>ResetSkills(id,context,token));
         web.MapGet("/api/characters/{id:long}/cargo",(long id)=>BuildCargoAsync(id));
+        MapCargo(web);
         web.MapGet("/api/characters/{id:long}/premiums",(long id)=>NotFound());
         web.MapGet("/api/characters/{id:long}/creatures",(long id)=>NotFound());
         web.MapGet("/api/creature-effects",()=>JsonResult(Array.Empty<object>()));
@@ -244,7 +246,7 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
             {
                 using(var command=connection.CreateCommand())
                 {
-                    command.CommandText="SELECT personal_capacity FROM local_entry_characters WHERE id=$id";
+                    command.CommandText="SELECT personal_capacity_100 FROM local_entry_characters WHERE id=$id";
                     command.Parameters.AddWithValue("$id",id);
                     personalCapacity=Convert.ToInt64(command.ExecuteScalar()??0,CultureInfo.InvariantCulture);
                 }
@@ -318,7 +320,7 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
             return JsonResult(new
             {
                 created=accountCapacity>0,editable=!IsAccountOnline(row.Account),items,
-                firstCapacity=personalCapacity,accountCapacity,maximumCapacity=256,accountGold,
+                firstCapacity=personalCapacity,accountCapacity,maximumCapacity=CargoMaximum(),accountGold,
                 characterGold=row.Gold,revision=accountRevision.ToString(CultureInfo.InvariantCulture),
                 characterRevision=row.Revision.ToString(CultureInfo.InvariantCulture)
             });
@@ -520,10 +522,12 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
     {
         var row=ReadCharacter(id);
         if(row is null)return null;
-        int fatigue=0,limit=156,growType=0,sp=0,tp=0;
+        int fatigue=0,limit=156,growType=0,sp=0,tp=0,activeSkillPage=0;
         try
         {
             using var document=JsonDocument.Parse(row.Gameplay);
+            if(TryGet(document.RootElement,"SkillStyles",out var styles)&&Number(styles,"Active")==1)
+                activeSkillPage=1;
             if(TryGet(document.RootElement,"Progression",out var progression))
             {
                 fatigue=checked((int)Number(progression,"Fatigue"));
@@ -543,7 +547,8 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
             growType,branches=new[] {new {id=growType,name=jobName}},
             jobs=new[] {new {id=row.Job,name=jobName,maximumLevel=100}},
             fatigue,fatigueLimit=limit,fatigueUsed=used,sp,remainingSp=sp,maximumRemainingSp=65535,minimumRemainingSp=0,
-            activeSkillPage=0,tp,remainingTp=tp,totalTp=tp,bonusTp=tp,maximumBonusTp=65535,minimumBonusTp=0,
+            activeSkillPage,tp,remainingTp=tp,maximumRemainingTp=65535,minimumRemainingTp=0,
+            totalTp=tp,bonusTp=tp,maximumBonusTp=65535,minimumBonusTp=0,
             customizationUnlocked=true,revision
         };
     }
@@ -586,7 +591,7 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
                 bool worn=location==3;
                 result.Add(new
                 {
-                    itemId=templateId,name="",listType=ListType(location),slot=reader.GetInt32(4),count=reader.GetInt64(2),
+                    itemId=templateId,name="",listType=location,slot=reader.GetInt32(4),count=reader.GetInt64(2),
                     category=Category(location,kind),quality=0,durability=Durability(reader.GetString(5)),instance=reader.GetString(0),
                     revision,equipment=worn&&kind!=2,deletable=false
                 });
@@ -608,8 +613,8 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
                 bool worn=location==3;
                 result.Add(new
                 {
-                    itemId=reader.GetInt64(1),name="",listType=ListType(location),slot=reader.GetInt32(4),count=1L,
-                    category=worn?"穿戴":"装备",quality=0,durability=reader.GetInt32(2),instance=reader.GetString(0),
+                    itemId=reader.GetInt64(1),name="",listType=location,slot=reader.GetInt32(4),count=1L,
+                    category=Category(location,0),quality=0,durability=reader.GetInt32(2),instance=reader.GetString(0),
                     revision,equipment=worn,deletable=false
                 });
             }
@@ -633,7 +638,7 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
                 if(templateId<=0)continue;
                 result.Add(new
                 {
-                    itemId=templateId,name="",listType=2,slot=reader.GetInt32(3),count=reader.GetInt64(2),category="材料",quality=0,
+                    itemId=templateId,name="",listType=0,slot=reader.GetInt32(3),count=reader.GetInt64(2),category="材料",quality=0,
                     durability=0,instance=reader.GetString(0),revision,equipment=false,deletable=false
                 });
             }
@@ -641,7 +646,6 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         return result.ToArray();
     }
 
-    private static int ListType(int location)=>location switch {0=>1,2=>2,3=>3,7=>1,12=>2,38=>1,44=>2,45=>2,_=>1};
     private static string Category(int location,int kind)
         =>location switch
         {
@@ -743,7 +747,7 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
 
     private object Capabilities()=>new
     {
-        items=CapabilityRows.Select(row=>new {key=row.Key,implemented=row.Implemented,note=row.Implemented?"":"S9A1 网页 GM 当前只实现了查看与邮件/钱包发放。"}),
+        items=CapabilityRows.Select(row=>new {key=row.Key,implemented=row.Implemented,note=row.Implemented?"":"当前服务端尚未接入这项操作。"}),
         maximumLevel=100,maximumGold=2147483647,maximumCera=2147483647,maximumMailItems=1000
     };
 
@@ -1092,11 +1096,14 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
     }
 
     internal static IResult LevelResult(LocalGmProgressionReply reply)
+        =>ProgressionResult(reply,"角色等级",$"角色等级已调整为 {reply.Level}。");
+
+    internal static IResult ProgressionResult(LocalGmProgressionReply reply,string field,string message)
     {
         if(reply.Status is not ("Granted" or "Replay" or "Unchanged"))
-            return AdjustmentError(reply.Status,reply.Reason,"等级调整失败。");
-        if(reply.Status!="Unchanged"&&!reply.ReadBack)return Error("未能确认角色等级，请刷新核对，重试时请使用原请求。",503);
-        return JsonResult(new {message=$"角色等级已调整为 {reply.Level}。"});
+            return AdjustmentError(reply.Status,reply.Reason,$"{field}调整失败。");
+        if(reply.Status!="Unchanged"&&!reply.ReadBack)return Error($"未能确认{field}，请刷新核对，重试时请使用原请求。",503);
+        return JsonResult(new {message});
     }
 
     private static IResult AdjustmentError(string status,string? reason,string fallback)
@@ -1137,9 +1144,7 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
             ulong target=checked((ulong)desired);
             var experienceReply=await operators.GrantExperienceAsync(row.Account,(ushort)id,target,
                 ProgressionOperation(request,"exp"),"网页 GM 调整经验",token);
-            if(experienceReply.Status is "Granted" or "Replay" or "Unchanged")
-                return JsonResult(new {message=$"角色经验已调整为 {experienceReply.Experience}（Lv.{experienceReply.Level}）。"});
-            return Error(experienceReply.Reason??"经验调整失败。",experienceReply.Status=="Forbidden"?403:409);
+            return ProgressionResult(experienceReply,"角色经验",$"角色经验已调整为 {experienceReply.Experience}（Lv.{experienceReply.Level}）。");
         }
         catch(Exception error) when(error is InvalidDataException or IOException or OverflowException or InvalidOperationException)
         {
@@ -1173,9 +1178,7 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         {
             var reply=await operators.GrantSpAsync(row.Account,(ushort)id,(ushort)desired,
                 ProgressionOperation(request,"sp"),"网页 GM 调整 SP",token);
-            if(reply.Status is "Granted" or "Replay" or "Unchanged")
-                return JsonResult(new {message=$"可用 SP 已调整为 {reply.Sp}。"});
-            return Error(reply.Reason??"SP 调整失败。",reply.Status=="Forbidden"?403:409);
+            return ProgressionResult(reply,"可用 SP",$"可用 SP 已调整为 {reply.Sp}。");
         }
         catch(Exception error) when(error is InvalidDataException or IOException or OverflowException or InvalidOperationException)
         {
@@ -1197,9 +1200,7 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         {
             var reply=await operators.GrantTpAsync(row.Account,(ushort)id,(ushort)desired,
                 ProgressionOperation(request,"tp"),"网页 GM 调整 TP",token);
-            if(reply.Status is "Granted" or "Replay" or "Unchanged")
-                return JsonResult(new {message=$"可用 TP 已调整为 {reply.Tp}。"});
-            return Error(reply.Reason??"TP 调整失败。",reply.Status=="Forbidden"?403:409);
+            return ProgressionResult(reply,"可用 TP",$"可用 TP 已调整为 {reply.Tp}。");
         }
         catch(Exception error) when(error is InvalidDataException or IOException or OverflowException or InvalidOperationException)
         {
@@ -1219,9 +1220,7 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         {
             var reply=await operators.ResetFatigueAsync(row.Account,(ushort)id,ProgressionOperation(request,"fatigue"),
                 "网页 GM 重置疲劳",token);
-            if(reply.Status is "Granted" or "Replay" or "Unchanged")
-                return JsonResult(new {message=$"今日疲劳已重置为 {reply.CurrentFatigue}。"});
-            return Error(reply.Reason??"疲劳重置失败。",reply.Status=="Forbidden"?403:409);
+            return ProgressionResult(reply,"疲劳值",$"今日疲劳已重置为 {reply.CurrentFatigue}。");
         }
         catch(Exception error) when(error is InvalidDataException or IOException or OverflowException or InvalidOperationException)
         {
@@ -1238,10 +1237,13 @@ public sealed class GmWebService(string root,string pvfPath,string? profilePath,
         if(row is null)return Error("角色不存在，请刷新角色列表。",404);
         try
         {
-            var reply=await operators.ResetSkillsAsync(row.Account,(ushort)id,token);
+            if(Text(body.Value,"revision")!=row.Revision.ToString(CultureInfo.InvariantCulture))
+                return Error("角色数据已变化，请关闭弹窗并重新查看当前技能页。",409);
+            var reply=await operators.ResetSkillsAsync(row.Account,(ushort)id,row.Revision,token);
+            if(reply.Status=="Unchanged")return JsonResult(new {message="当前技能页没有可返还的点数，技能未变化。"});
             if(reply.Status=="SkillsReset")
                 return JsonResult(new {message="当前启用技能页已重置，返还对应 SP/TP；另一技能页保留。"});
-            return Error(reply.Reason??"技能重置失败。",reply.Status=="Forbidden"?403:409);
+            return AdjustmentError(reply.Status,reply.Reason,"技能重置失败。");
         }
         catch(Exception error) when(error is InvalidDataException or IOException or OverflowException or InvalidOperationException)
         {

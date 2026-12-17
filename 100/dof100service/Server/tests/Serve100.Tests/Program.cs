@@ -339,6 +339,7 @@ internal static class Program
                 .Concat(Group(nameof(LocalTeleportTests),LocalTeleportTests.Cases()))
                 .Concat(Group(nameof(GmItemCatalogTests),GmItemCatalogTests.Cases()))
                 .Concat(Group(nameof(GmWebServiceTests),GmWebServiceTests.Cases()))
+                .Concat(Group(nameof(GmWebCargoTests),GmWebCargoTests.Cases()))
                 .Concat(Group(nameof(LocalGmWebOfflineTests),LocalGmWebOfflineTests.Cases()))
                 .Concat(Group(nameof(LocalGmHostTests),LocalGmHostTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(LocalGmHostTests),LocalGmHostTests.FullCases()):[]).ToArray();

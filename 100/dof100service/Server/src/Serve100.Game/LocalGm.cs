@@ -12,7 +12,7 @@ public sealed class LocalGmPolicy(IEnumerable<string> accounts)
     public bool CanUse(string account)=>_accounts.Contains(account)||_accounts.Contains("*")&&!string.IsNullOrWhiteSpace(account);
 }
 
-public enum LocalGmOperation { Item,Quest,QuestClear2,QuestUncomplete,Kill,Cera,Apc,Level,Experience,Sp,Tp,Fatigue }
+public enum LocalGmOperation { Item,Quest,QuestClear2,QuestUncomplete,Kill,Cera,Apc,Level,Experience,Sp,Tp,Fatigue,ResetSkills }
 public sealed record LocalGmRequest(LocalGmOperation Operation,uint Id=0,uint Count=1)
 {
     public int Level {get;init;}=-1;

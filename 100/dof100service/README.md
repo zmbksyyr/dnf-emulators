@@ -4,6 +4,10 @@
 
 当前主线把“启动客户端 → 角色选择 → 进入城镇 → 传送门切区”所需的原生链路收进仓库：`DNF控制台` 内置精简启动器，TCLS（5 个调用点）、回环频道和 native-notify 补丁均由控制台自身完成；不再启动成品 `ClientHost`，也不再加载或分发 `DNF100CN.Launcher.Kernel.dll`。
 
+## 单账号存档互转
+
+构建后双击 `dist\存档互转.cmd`，可在同一工作目录下的 service100 和 S9A1 之间转换存档。工具只生成副本，具体路径、覆盖范围和使用限制见[离线存档转换](Docs/OfflineMaintenance.md#单账号存档转换)。
+
 ## 最近维护（2026-12-14 ~ 2026-12-16）
 
 - **控制台 v4 重构 + 一键编译成品**：根目录 [BUILD.bat](BUILD.bat) 直接生成成品目录 `dist\`（`DNF控制台.exe` + `Console\` + `Server\`），目标机器不用装 .NET。控制台改为原生 WinForms（左菜单右内容），服务端路径自动识别、客户端只需选文件夹；点“GM 工具”用默认浏览器打开网页 GM。旧控制台、旧 PUBLISH 发布流程、`Local-Run`/`Launcher-UI` 启动链已归档到 `100banben/_archive/S9A1-console-20261215`。

@@ -96,7 +96,8 @@ internal static partial class SqliteSchemaMigrations
                     counter_id INTEGER PRIMARY KEY REFERENCES test_counter_state(id),total_applied INTEGER NOT NULL,
                     operations INTEGER NOT NULL,last_value INTEGER NOT NULL,last_revision INTEGER NOT NULL);
                 """)]),
-        new(NextSchemaModule.LocalEntry, "local-entry", ["local_entry_accounts", "local_entry_characters", "local_equipped_weapons", "local_weapon_assets", "local_item_assets", "local_asset_sequences", "local_shared_material_assets", "local_cash_purchases", "local_fate_exchange_purchases", "local_account_premium", "local_name_reservations", "local_account_character_services", "local_account_battle_pass", "local_character_social"],
+        new(NextSchemaModule.LocalEntry, "local-entry", ["local_entry_accounts", "local_entry_characters", "local_equipped_weapons", "local_weapon_assets", "local_item_assets", "local_asset_sequences", "local_shared_material_assets", "local_cash_purchases", "local_fate_exchange_purchases", "local_account_premium", "local_name_reservations", "local_account_character_services", "local_account_battle_pass", "local_character_social",
+            "native_play_policy","native_event_center_config","native_skin_dynamic_template"],
             [Sql(1, "创建本地账号和角色", LocalBaseSql),
              Sql(2, "增加完整房间返回点", string.Join('\n', ReturnFields.Select(field =>
                  $"ALTER TABLE local_entry_characters ADD COLUMN {field} INTEGER NULL CHECK({field} BETWEEN 0 AND {(field == "return_direction" ? 7 : 65535)});"))),
@@ -188,7 +189,24 @@ internal static partial class SqliteSchemaMigrations
                     PRIMARY KEY(owner_id,kind,target_id));
                 CREATE INDEX local_character_social_target ON local_character_social(target_id,kind);
                 """),
-             Sql(38,"保存账号商城积分","ALTER TABLE local_entry_accounts ADD COLUMN mileage INTEGER NOT NULL DEFAULT 0 CHECK(typeof(mileage)='integer' AND mileage BETWEEN 0 AND 2147483647);")])
+             Sql(38,"保存账号商城积分","ALTER TABLE local_entry_accounts ADD COLUMN mileage INTEGER NOT NULL DEFAULT 0 CHECK(typeof(mileage)='integer' AND mileage BETWEEN 0 AND 2147483647);"),
+             Sql(39,"保留互转存档的独立玩法配置","""
+                CREATE TABLE native_play_policy(
+                    id INTEGER PRIMARY KEY CHECK(id = 1),
+                    equipment_drop_percent INTEGER NOT NULL CHECK(equipment_drop_percent BETWEEN 0 AND 10000),
+                    world_drop_percent INTEGER NOT NULL CHECK(world_drop_percent BETWEEN 0 AND 10000),
+                    fatigue_multiplier INTEGER NOT NULL CHECK(fatigue_multiplier BETWEEN 0 AND 10),
+                    wisdom_epic_drop_percent INTEGER NOT NULL DEFAULT 100 CHECK(wisdom_epic_drop_percent BETWEEN 0 AND 10000),
+                    wisdom_mythic_drop_percent INTEGER NOT NULL DEFAULT 100 CHECK(wisdom_mythic_drop_percent BETWEEN 0 AND 10000),
+                    free_entry_materials INTEGER NOT NULL DEFAULT 0 CHECK(free_entry_materials IN (0, 1)),
+                    ignore_entry_limits INTEGER NOT NULL DEFAULT 0 CHECK(ignore_entry_limits IN (0, 1)));
+                CREATE TABLE native_event_center_config(
+                    id INTEGER PRIMARY KEY CHECK(id=1),
+                    document TEXT NOT NULL,
+                    version INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE native_skin_dynamic_template(
+                    template INTEGER PRIMARY KEY CHECK(template BETWEEN 1 AND 4294967294));
+                """)])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>

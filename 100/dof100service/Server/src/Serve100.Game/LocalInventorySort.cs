@@ -111,6 +111,21 @@ public static class LocalInventorySortRules
                 _=>throw new InvalidDataException("Inventory sort category is not supported")};
             last=command.Category==9?(ushort)360:Math.Min(checked((ushort)(first+31+before.BagExpansion)),checked((ushort)(first+55)));
         }
+        return Compact(account,before,command,first,last,catalog);
+    }
+
+    // The operator may compact the shared vault. Native sort packets still allow
+    // only the lists and categories validated above.
+    internal static LocalAssetsSnapshot CompactVault(LocalAccountSnapshot account,LocalAssetsSnapshot before)
+    {
+        LocalAssetsRules.Validate(before,account);
+        if(before.AccountCargoCapacity==0)throw new InvalidDataException("请先开通账号金库。");
+        return Compact(account,before,new(20,0){List=12},0,checked((ushort)(before.AccountCargoCapacity-1)),null);
+    }
+
+    private static LocalAssetsSnapshot Compact(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        LocalInventorySortCommand command,ushort first,ushort last,ILocalInventorySortCatalog? catalog)
+    {
         var all=LocalItemRules.All(before);
         var selected=all.Where(row=>row.Location==command.List&&row.Slot>=first&&row.Slot<=last).OrderBy(row=>row.Slot).ToArray();
         if(command.List==0&&selected.Any(row=>row.Template.FirstBagSlot!=first||row.Template.LastBagSlot!=(command.Category==9?360:first+55)||LocalSharedMaterialRules.IsShared(row)))

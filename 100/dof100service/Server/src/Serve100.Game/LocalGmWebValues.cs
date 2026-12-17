@@ -15,6 +15,8 @@ public interface ILocalGmWebValueStore
         LocalGmWebTarget target,CancellationToken token);
     ValueTask<IPreparedLocalAssetsWrite> PrepareWebTargetAsync(LocalGmWebTarget target,LocalAccountSnapshot account,
         LocalAssetsSnapshot assets,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token);
+    ValueTask<IPreparedLocalAssetsWrite> PrepareWebCargoAsync(LocalGmWebTarget target,LocalAccountSnapshot account,
+        LocalAssetsSnapshot assets,LocalAssetsSnapshot next,LocalGmCargoCommand operation,CancellationToken token);
 }
 
 // A planning view for the existing GM rules only. Never log in, select a character, or write
@@ -58,12 +60,15 @@ internal static class LocalGmWebValues
         {
             LocalGmWalletGrantCommand {GoldAmount:0,CeraAmount:>0} wallet when wallet.Account==LocalAccountContext.Current=>wallet.Character,
             LocalGmLevelGrantCommand level when level.Account==LocalAccountContext.Current=>level.Character,
+            LocalGmCargoCommand operation when operation.Account==LocalAccountContext.Current=>operation.Character,
             _=>0
         };
         if(id==0||context.SessionId==Guid.Empty||!context.Snapshot.Active||store is not ILocalGmWebValueStore storage)
             return Refuse(LocalGmStatus.Rejected,"该操作不支持离线调整。");
         if(live!=null)
         {
+            if(command.Intent is LocalGmCargoCommand&&live.Selected!=null)
+                return Refuse(LocalGmStatus.Rejected,"gm_account_online");
             if(!LocalEntryRules.Owns(live,context.SessionId)||live.Selected?.Id==id)
                 return Refuse(LocalGmStatus.LeaseLost,"角色状态已变化，请刷新后重试。");
             if(live.Selected==null?!LocalEntryRules.CanManageRoster(live)
@@ -79,9 +84,12 @@ internal static class LocalGmWebValues
             var snapshot=new SessionSnapshot(true,0,null,ImmutableDictionary<Type,IModuleState>.Empty
                 .Add(typeof(LocalAccountSnapshot),account).Add(typeof(LocalAssetsSnapshot),assets));
             var planContext=new CommandContext(context.SessionId,snapshot);
-            var effect=command.Intent is LocalGmWalletGrantCommand grant
-                ?await LocalGmWalletExecution.ExecuteAsync(scoped,policy,grant,planContext,token)
-                :await LocalGmProgressionExecution.ExecuteAsync(scoped,policy,progression,skills,command.Intent,planContext,token);
+            var effect=command.Intent switch
+            {
+                LocalGmCargoCommand cargo=>await LocalGmCargoRules.ExecuteAsync(storage,target,account,assets,cargo,token),
+                LocalGmWalletGrantCommand grant=>await LocalGmWalletExecution.ExecuteAsync(scoped,policy,grant,planContext,token),
+                _=>await LocalGmProgressionExecution.ExecuteAsync(scoped,policy,progression,skills,command.Intent,planContext,token)
+            };
             if(effect.Prepared is not {} write)return Wrap((LocalGmOutcome)effect.Outcome!,[]);
             try
             {
@@ -90,7 +98,7 @@ internal static class LocalGmWebValues
                 if(live!=null)
                 {
                     // Keep the actual player's selection and inventory. Only the roster and shared wallet changed.
-                    var updated=live with {Characters=result.Account.Characters,Cera=result.Account.Cera,
+                    var updated=live with {Characters=result.Account.Characters,Cera=result.Account.Cera,AccountCargoGold=result.Account.AccountCargoGold,
                         AssetRevision=result.Account.AssetRevision,Premium=result.Account.Premium,Exchange=result.Account.Exchange};
                     publish=[updated];
                     if(live.Selected!=null&&context.Snapshot.Get<LocalAssetsSnapshot>() is {} current)

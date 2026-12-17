@@ -28,6 +28,10 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalAssetsSnapshot assets,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token)
         =>PrepareGameplayChangeCore(account,assets,character,next,null,token,webTarget:target);
 
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareWebCargoAsync(LocalGmWebTarget target,LocalAccountSnapshot account,
+        LocalAssetsSnapshot assets,LocalAssetsSnapshot next,LocalGmCargoCommand operation,CancellationToken token)
+        =>PrepareGameplayChangeCore(account,assets,account.Selected!,next,null,token,webTarget:target,webCargo:operation);
+
     public async Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token)
     {
         try
@@ -251,9 +255,11 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalAvatarDrillPlan? drill=null,LocalAvatarConversionPlan? conversion=null,LocalAvatarDisassemblyPlan? avatarDisassembly=null,LocalEmblemCompoundPlan? emblemCompound=null,LocalAuraSkinPlan? auraSkin=null,
         LocalQualityBoxPlan? qualityBox=null,LocalContainerCouponPlan? containerCoupon=null,LocalCargoStageGiftPlan? cargoStageGift=null,LocalSeriaExchangeProof? seriaPurchase=null,ILocalCommerceCatalog? seriaCatalog=null,LocalNpcPurchaseProof? npcPurchase=null,ILocalCommerceCatalog? npcCatalog=null,LocalAvatarCloneMovePlan? cloneMove=null,LocalAccountCargoGoldCommand? accountCargoGold=null,
         LocalEmblemPlan? emblem=null,LocalEquipmentEmblemPlan? equipmentEmblem=null,LocalEquipmentSocketPlan? equipmentSocket=null,
-        LocalContractGrantProof? contractGrant=null,LocalTutorialCompletionPlan? tutorial=null,LocalGmWebTarget? webTarget=null)
+        LocalContractGrantProof? contractGrant=null,LocalTutorialCompletionPlan? tutorial=null,LocalGmWebTarget? webTarget=null,
+        LocalGmCargoCommand? webCargo=null)
     {
         LocalAssetsRules.Validate(before,expected);
+        if(webCargo is not null)LocalGmCargoRules.Validate(webTarget!,expected,before,next,webCargo);
         if(tutorial is not null)LocalTutorialRules.Validate(expected,before,tutorial);
         else if(nextCharacter.Gameplay.Tutorial!=expected.Selected!.Gameplay.Tutorial)
             throw new InvalidDataException("Tutorial progress requires its dedicated durable proof");
@@ -329,6 +335,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(durability is not null)verifiedAssets=LocalEquipmentDurabilityRules.RestoreTarget(before,verifiedAssets,durability);
         if(accountCargoGold is not null)verifiedAssets=verifiedAssets with {AccountCargoGold=before.AccountCargoGold};
         if(accountCargoOpen is not null)verifiedAssets=verifiedAssets with {AccountCargoCapacity=before.AccountCargoCapacity};
+        if(webCargo is not null)verifiedAssets=verifiedAssets with {AccountCargoGold=before.AccountCargoGold,
+            AccountCargoCapacity=before.AccountCargoCapacity,PersonalCargoCapacity=before.PersonalCargoCapacity};
         if(compound is not null)verifiedCharacter=LocalAvatarDyeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(absoluteCompound is not null)verifiedCharacter=LocalAvatarDyeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(uniqueAvatar is not null)verifiedCharacter=LocalAvatarDyeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
@@ -369,6 +377,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(!LocalItemRules.SameAssets(actual,before))throw new LocalEntryLeaseException();
             LocalOculusGuideBindingRules.ValidateTransition(actual,next);
             if(accountCargoGold is not null)LocalAccountCargoGoldRules.Validate(current,actual,next,accountCargoGold,accountCargoCatalog!);
+            if(webCargo is not null)LocalGmCargoRules.Validate(webTarget!,current,actual,next,webCargo);
             if(luckyBox is not null)LocalAncientHeroLuckyBoxRules.ValidatePlan(current,actual,luckyBox,luckyBoxTowns!);
             if(repairCatalog is not null)_=LocalEquipmentRepairRules.ValidateTransition(current,actual,current.Selected!,next,repairCatalog);
             if(craftCatalog is not null)_=LocalEquipmentCraftRules.ValidateTransition(current,actual,current.Selected!,next,craftCatalog,craftTemplates);

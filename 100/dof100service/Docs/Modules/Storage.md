@@ -1,5 +1,9 @@
 # 存储与事务
 
+LocalEntry schema39 新增 `native_play_policy`、`native_event_center_config` 和 `native_skin_dynamic_template` 三张表。它们在旧库升级时为空，用于[单账号存档转换](../OfflineMaintenance.md#单账号存档转换)保留独立配置。当前游戏逻辑不使用这些配置。角色、钱包、物品和任务继续由本服原有表和事务管理。回退到旧程序时须使用升级前的完整数据库备份。
+
+来源账号 ID、角色 ID 和建角标识保存在 `gameplay_json.NativeOriginV1`。导出按来源身份匹配，缺少来源时使用稳定建角标识。成品库副本中的 `s9a1_skill_points_v1` 辅助表记录本服剩余技能点，`local_extra_json` 记录决斗技能、任务券冷却、HP/MP 和幸运。附加记录仅供本服回读。回读时检查建角标识、职业、等级、经验、职业阶段、技能页和加成。匹配时恢复附加记录，HP/MP 受当前资源上限约束。记录失效时按本服资源重新折算技能点，忽略失效的附加值。详细实现见[新库导入](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.NativeSave.cs)和[导出到副本](../../Server/src/Serve100.Infrastructure/Storage/NativeSaveExport.cs)。
+
 入口：[SqliteStateStore](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.cs)、[LocalEntry部分](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalEntry.cs)及Counter/Adjustment部分；业务接口在Game/Contracts、LocalEntry与示例模块中。
 
 角色表维护账号、职业、等级、资源hash、属性、位置、revision及返回点；账号owner/epoch约束写入。五个return字段要么全空，要么完整有效。选角归位由Game根据只读城镇资源规划房间与地区出口；entry prepared事务允许同时保存房间位置与完整返回点，或在已处于38/1时仅规范返回点并保持房间内位置和状态。仅允许选角阶段、单次revision递增及位置/返回字段变化，其他角色事实保持一致；不增加schema或另开玩家库修复事务。账号接管时旧owner不能覆盖新会话数据。

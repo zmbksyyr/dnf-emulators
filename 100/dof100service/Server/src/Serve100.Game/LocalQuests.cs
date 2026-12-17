@@ -143,6 +143,23 @@ public static class LocalQuestsRules
         if(!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active)||AcceptanceIssue(c,q,catalog) is not null)return false;
         try{ValidateActive(q,active);return true;}catch(InvalidDataException){return false;}
     }
+    public static LocalActiveQuest ImportActive(LocalQuestDefinition quest,uint packed)
+    {
+        var state=InitialActive(quest);
+        if(quest.Kind is LocalQuestKind.DuelTraining or LocalQuestKind.Question or LocalQuestKind.UseItemAndMeetNpc
+            or LocalQuestKind.SeekAndMeetNpc or LocalQuestKind.Cinematic)
+            throw new InvalidDataException("The quest requires additional progress evidence");
+        int count=state.Remaining.Length;
+        if(count is <1 or >3 || packed>>(9*count)!=0)
+            throw new InvalidDataException("Quest counters exceed the stored objective shape");
+        var remaining=Enumerable.Range(0,count).Select(i=>(packed>>(9*i))&511u).ToImmutableArray();
+        if(remaining.Where((n,i)=>n>state.Remaining[i]).Any())
+            throw new InvalidDataException("Quest counters exceed their initial values");
+        state=state with {Remaining=remaining};
+        ValidateActive(quest,state);
+        return state;
+    }
+
     internal static LocalActiveQuest InitialActive(LocalQuestDefinition q)
     {
         ImmutableArray<uint> remaining=q.Kind==LocalQuestKind.DuelTraining?q.Data.Take(3).Select(n=>checked((uint)n)).ToImmutableArray():q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster

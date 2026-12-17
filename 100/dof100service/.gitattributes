@@ -1,5 +1,6 @@
 * text=auto eol=lf
 *.bat text eol=crlf
+Tool/GmStudy/ConvertSaves.cmd text eol=crlf
 Server/tests/Serve100.Tests/Fixtures/** -text
 
 # Preserve the exact bytes recorded by the matched resource manifest.
