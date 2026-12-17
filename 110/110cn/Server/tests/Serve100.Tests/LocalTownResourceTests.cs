@@ -273,6 +273,7 @@ internal static partial class LocalTownResourceTests
             yield return ("110CN Saint Land Q12412 actual routes preserve opening and closing conditions",()=>SaintLandStoryRoute(pvf,profile));
         yield return ("NPC area move prepares role targets and native minimap arrivals without granting ordinary roads", NpcAreaMoves);
         yield return ("NPC area move isolates missing ambiguous conditional and unqualified destinations", NpcAreaMoveRefusals);
+        yield return ("110CN NPC area move never substitutes Seria for missing or ambiguous ordinary navigation", OrdinaryNpcMoveWithoutNavigation);
         yield return ("NPC area move honors quest visibility for both the source and the return destination", NpcAreaMoveVisibility);
         if(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DNF110_PVF_PATH"))
             &&!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH")))
