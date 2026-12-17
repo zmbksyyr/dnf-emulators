@@ -65,17 +65,7 @@ public sealed partial class LocalPartyWorld
         finally{_gate.Release();}
     }
 
-    /// <summary>向在线角色发送一帧；角色不在线返回 false。</summary>
-    public async ValueTask<bool> SendToActorAsync(ushort actor,byte packetClass,ushort opcode,byte[] body,CancellationToken token)
-    {
-        await _gate.WaitAsync(token);
-        try
-        {
-            if(FindActor(actor) is not {} peer||!Online(peer))return false;
-            return await SendFramesAsync(peer,0,[(packetClass,opcode,body)],token);
-        }
-        finally{_gate.Release();}
-    }
+    // 定向发送 SendToActorAsync 见 LocalPartyWorld.Guild.cs（锁外发送，在线判定同 Online）。
 
     /// <summary>
     /// C17 模式 1 悄悄话：按目标名在全服在线角色中查找。找到则给对方发 0/65(模式 1，状态 0，名字=发送者)，
