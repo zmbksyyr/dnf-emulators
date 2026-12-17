@@ -216,14 +216,13 @@ public sealed class Client110ExchangePaymentItemExecutor(
             return new("Client110ExchangePaymentItem", new Client110ExchangePaymentItemOutcome(
                 false, 0, Client110ExchangePaymentItemRules.DefaultErrorCode, "Invalid exchange request position"));
         if (context.Snapshot.Get<Client110ExchangePaymentReplay>() is { } last
-            && last.SamePosition(account, before, channel, request))
-        {
-            if (!request.Slots.IsDefaultOrEmpty && last.Request.Slots.SequenceEqual(request.Slots))
-                return new("Client110ExchangePaymentItem", new Client110ExchangePaymentItemOutcome(
-                    true, last.Reward, Account: account, Before: before, Assets: before) { Replay = last });
-            // A changed quantity or slot at the same sequence must still pass a complete new plan.
-        }
-        else if (request.NativeRequestIsNew == false)
+            && last.SamePosition(account, before, channel, request)
+            && !request.Slots.IsDefaultOrEmpty && last.Request.Slots.SequenceEqual(request.Slots))
+            return new("Client110ExchangePaymentItem", new Client110ExchangePaymentItemOutcome(
+                true, last.Reward, Account: account, Before: before, Assets: before) { Replay = last });
+        // A reused native position cannot replace the committed request with a different payment.
+        // Direct callers without connection metadata still validate changed inputs as new plans.
+        if (request.NativeRequestIsNew == false)
             return new("Client110ExchangePaymentItem", new Client110ExchangePaymentItemOutcome(
                 false, 0, Client110ExchangePaymentItemRules.DefaultErrorCode, "Stale exchange request"));
 

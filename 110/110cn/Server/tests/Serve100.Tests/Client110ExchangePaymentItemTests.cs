@@ -251,7 +251,7 @@ internal static class Client110ExchangePaymentItemTests
                     .ExecuteAsync(command,context,token);
     }
 
-    internal static async Task PaymentHostReplay(bool wrap)
+    internal static async Task PaymentHostReplay(bool wrap,bool conflictingRetry=false)
     {
         var bootstrap=new ExchangeBootstrap();
         await using var owner=new GameSession(8,bootstrap);
@@ -265,18 +265,54 @@ internal static class Client110ExchangePaymentItemTests
         var packet=new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,
             Client110FestivalItemsPackets.ExchangePaymentItemOpcode,request.Sequence,false,
             BuildC2100Body((request.Slots[0].Slot,2))[..53],[]);
-        async Task Exchange()
+        async Task Exchange(WirePacket frame,uint reward=10)
         {
-            var position=sequence.Observe(packet.Sequence);
-            var route=new RouteContext(owner,(_,_)=>ValueTask.CompletedTask,(_,_)=>ValueTask.CompletedTask)
+            var position=sequence.Observe(frame.Sequence);
+            var replies=new List<WirePacket>();
+            var route=new RouteContext(owner,(bytes,_)=>
+                {
+                    replies.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));
+                    return ValueTask.CompletedTask;
+                },(_,_)=>ValueTask.CompletedTask)
                 {NativeRequestPosition=position,NativeRequestIsNew=sequence.IsNew};
-            var result=await handler.HandleAsync(packet,route,default);
-            Check.Equal("Client110ExchangePaymentItemApplied",result.Outcome);
+            var result=await handler.HandleAsync(frame,route,default);
+            Check.Equal(reward==0?"Client110ExchangePaymentItemRejected":"Client110ExchangePaymentItemApplied",result.Outcome);
+            var ack=replies.First();
+            Check.True(ack.Class==1&&ack.Opcode==2100&&ack.Sequence==frame.Sequence);
             f.Sync(owner);
+            if(reward==0)
+            {
+                Check.Bytes([0,1,0],ack.Body);
+                Check.Equal(1,replies.Count);
+                return;
+            }
+            Check.Equal(5,ack.Body.Length);
+            Check.Equal((byte)1,ack.Body[0]);
+            Check.Equal(reward,BinaryPrimitives.ReadUInt32LittleEndian(ack.Body.AsSpan(1)));
+            var inventories=replies.Where(r=>r.Class==0&&r.Opcode==13&&r.Sequence==frame.Sequence).ToArray();
+            Check.Bytes(Client110AssetsSkillsModule.OrdinaryBagPacket110(f.Assets),inventories.Single(r=>r.Body[0]==0).Body);
+            Check.Bytes(Client110AssetsSkillsModule.BuildCommonInventoryChangePacket110(null,f.Assets,force:true)!,
+                inventories.Single(r=>r.Body[0]==45).Body);
         }
-        await Exchange();
+        await Exchange(packet);
         Check.Equal(4u,f.Assets.Items.Single(i=>i.Template.TemplateId==490714219u).Count);
         long revision=f.Assets.Revision;
+        if(conflictingRetry)
+        {
+            var changed=packet with {Body=BuildC2100Body((request.Slots[0].Slot,1))[..53]};
+            await Exchange(changed,0);
+            Check.Equal(revision,f.Assets.Revision);
+            await Exchange(packet);
+            Check.Equal(revision,f.Assets.Revision);
+            await Exchange(changed with {Sequence=(ushort)(packet.Sequence+1)},5);
+            Check.Equal(revision+1,f.Assets.Revision);
+            await Exchange(packet,0);
+            Check.Equal(revision+1,f.Assets.Revision);
+            await f.Reconnect(Guid.NewGuid());
+            Check.Equal(3u,f.Assets.Items.Single(i=>i.Template.TemplateId==490714219u).Count);
+            Check.Equal(15u,f.Assets.Items.Single(i=>i.Template.TemplateId==490714283u).Count);
+            return;
+        }
         if(wrap)
         {
             for(int i=1;i<=ushort.MaxValue;i++)sequence.Observe(unchecked((ushort)(request.Sequence+i)));
@@ -289,7 +325,7 @@ internal static class Client110ExchangePaymentItemTests
             Check.True(f.Account.Selected!.Gameplay.Quests.Active.ContainsKey(3158)&&f.Assets.Revision>revision);
             revision=f.Assets.Revision;
         }
-        await Exchange();
+        await Exchange(packet);
         Check.Equal(wrap?revision+1:revision,f.Assets.Revision);
         await f.Reconnect(Guid.NewGuid());
         Check.Equal(wrap?2u:4u,f.Assets.Items.Single(i=>i.Template.TemplateId==490714219u).Count);

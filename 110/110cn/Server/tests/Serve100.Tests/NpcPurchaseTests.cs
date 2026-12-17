@@ -120,6 +120,8 @@ internal static partial class NpcPurchaseTests
             ()=>Client110ExchangePaymentItemTests.PaymentHostReplay(false));
         yield return("110CN B12 trade MySQL C2100 after a full sequence wrap performs a new exchange",
             ()=>Client110ExchangePaymentItemTests.PaymentHostReplay(true));
+        yield return("110CN B12 trade MySQL C2100 rejects changed retry quantities, replays the original ACK and accepts the next sequence",
+            ()=>Client110ExchangePaymentItemTests.PaymentHostReplay(false,conflictingRetry:true));
         yield return("110CN B9 trade MySQL valor trace medal exchange honors suppressed weekly source expiry",()=>ValorTraceShop(true,historicalGold:false));
         yield return("110CN B9 trade MySQL valor trace gold exchange honors suppressed weekly source expiry",()=>ValorTraceShop(true,historicalGold:true));
         yield return("110CN GaeBolg MySQL selected lobby exchanges and box opening preserve rollback replay and reconnect",GaeBolgExchangeMySql);
