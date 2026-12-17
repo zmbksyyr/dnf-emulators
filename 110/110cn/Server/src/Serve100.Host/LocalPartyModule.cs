@@ -24,6 +24,17 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
     private SemaphoreSlim CompassAdmission(GameSession session)=>_compassAdmissions.GetValue(session,static _=>new(1,1));
 
     private static readonly TimeSpan DisconnectedTicketTtl=TimeSpan.FromMinutes(3);
+    // A send completion belongs only to this offer. A late callback cannot mark a
+    // replacement selection or a later attempt as delivered.
+    private sealed class RejoinOffer((Guid Session,long Epoch,long Selection) recipient,long version)
+    {
+        public (Guid Session,long Epoch,long Selection) Recipient {get;}=recipient;
+        public long RosterVersion {get;}=version;
+        private int _sent;
+        public bool Sent=>Volatile.Read(ref _sent)!=0;
+        public void MarkSent()=>Volatile.Write(ref _sent,1);
+    }
+
     private sealed record DisconnectedPartyTicket(
         string Account,
         ushort CharacterId,
@@ -37,7 +48,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         ImmutableDictionary<uint,LocalDungeonGroundDrop> OriginalGroundDrops,
         DateTimeOffset ExpiresAt)
     {
-        public (Guid Session,long Epoch,long Selection)? Notified {get;init;}
+        public RejoinOffer? Offer {get;init;}
     }
     private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Account,ushort CharacterId),DisconnectedPartyTicket> _disconnectedTickets=new();
 
@@ -656,7 +667,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
 
     private void TryNotifyDisconnectedPartyRejoin110(RouteContext context)
     {
-        if(context.TrySendBatch is not {} send||context.Session.Snapshot.Get<LocalAccountSnapshot>()
+        if(context.TrySendProjection is null&&context.TrySendBatch is null||context.Session.Snapshot.Get<LocalAccountSnapshot>()
             is not {Account:{Length:>0} account,Selected:{Id:>0} character})return;
         var key=(account,character.Id);
         if(!_disconnectedTickets.TryGetValue(key,out var ticket)
@@ -667,8 +678,6 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             _disconnectedTickets.TryRemove(new(key,ticket));
             return;
         }
-        var selection=(context.Session.Id,recipient.Epoch,recipient.SelectionGeneration);
-        if(ticket.Notified==selection)return;
         var liveParty=world.FindById(ticket.PartyId);
         if(liveParty is null||liveParty.Generation!=ticket.PartyGeneration||liveParty.Members.IsEmpty)
         {
@@ -676,15 +685,30 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             return;
         }
         if(liveParty.Members.Length>=liveParty.Settings.Capacity||ticket.ChannelId!=context.ChannelId)return;
-        var offer=ticket with {Notified=selection};
-        if(!_disconnectedTickets.TryUpdate(key,offer,ticket))return;
+        var selection=(context.Session.Id,recipient.Epoch,recipient.SelectionGeneration);
+        if(ticket.Offer is {} previous&&previous.Recipient==selection
+            &&(previous.Sent||previous.RosterVersion==liveParty.Version))return;
+        var offer=new RejoinOffer(selection,liveParty.Version);
+        var queued=ticket with {Offer=offer};
         byte[] n1662=Frame(Client110PartyPackets.DisconnInfoNoticeOpcode,
             Client110PartyPackets.DisconnInfo110(liveParty.Id,(byte)Client110ChannelDirectoryPackets.DefaultServerGroup,checked((ushort)ticket.ChannelId),modeFlag:1));
-        bool Current()=>recipient.IsCurrent()&&DateTimeOffset.UtcNow<=offer.ExpiresAt
-            &&_disconnectedTickets.TryGetValue(key,out var current)&&ReferenceEquals(current,offer)
-            &&world.For(recipient) is null&&world.FindById(offer.PartyId) is {Members.Length:>0} party
-            &&party.Generation==offer.PartyGeneration&&party.Members.Length<party.Settings.Capacity;
-        if(!send([n1662],Current))_disconnectedTickets.TryUpdate(key,ticket,offer);
+        bool Current()=>recipient.IsCurrent()&&DateTimeOffset.UtcNow<=queued.ExpiresAt
+            &&_disconnectedTickets.TryGetValue(key,out var current)&&ReferenceEquals(current,queued)
+            &&world.For(recipient) is null&&world.FindById(queued.PartyId) is {Members.Length:>0} party
+            &&party.Generation==queued.PartyGeneration&&party.Version==offer.RosterVersion
+            &&party.Members.Length<party.Settings.Capacity;
+        if(!_disconnectedTickets.TryUpdate(key,queued,ticket))return;
+        bool accepted=false;
+        try
+        {
+            accepted=context.TrySendProjection is {} project
+                ?project([n1662],Current,offer.MarkSent)
+                :context.TrySendBatch!([n1662],Current);
+        }
+        finally
+        {
+            if(!accepted)_disconnectedTickets.TryUpdate(key,ticket,queued);
+        }
     }
 
     private async ValueTask<RouteResult> HandleRejoinParty110Async(WirePacket packet,IFrameHandler? inner,RouteContext context,CancellationToken token)
@@ -693,31 +717,30 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             return inner is not null?await inner.HandleAsync(packet,context,token):new("LocalPartyRejoinIgnored");
         uint partyKey=Client110PartyPackets.ReadRejoinParty110(packet.Body);
         var identity=await Authorize(context,token);
-        var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
-        if(identity is null||account is null||string.IsNullOrEmpty(account.Account)
-            ||!_disconnectedTickets.TryGetValue((account.Account,identity.Character),out var ticket)
-            ||DateTimeOffset.UtcNow>ticket.ExpiresAt
+        if(identity is null||!identity.IsCurrent()
+            ||!_disconnectedTickets.TryGetValue((identity.Account,identity.Character),out var ticket)
             ||ticket.PartyId!=partyKey
-            ||ticket.ChannelId!=context.ChannelId)
+            ||ticket.ChannelId!=context.ChannelId
+            ||ticket.Offer is {} offer&&offer.Recipient!=(identity.Session.Id,identity.Epoch,identity.SelectionGeneration))
         {
-            if(account is not null&&identity is not null)
-                _disconnectedTickets.TryRemove((account.Account,identity.Character),out _);
             await Reply(context,Client110PartyPackets.RejoinPartyOpcode,packet.Sequence,
                 Client110PartyPackets.RejoinPartyRejected110(20,partyKey),token);
-            return new("Client110PartyRejoinRejected","Expired or missing party rejoin ticket");
+            return new("Client110PartyRejoinRejected","Missing or mismatched party rejoin ticket");
         }
 
+        var key=(identity.Account,identity.Character);
         var liveParty=world.FindById(ticket.PartyId);
-        if(liveParty is null||liveParty.Generation!=ticket.PartyGeneration||liveParty.Members.IsEmpty)
+        if(DateTimeOffset.UtcNow>ticket.ExpiresAt||liveParty is null||liveParty.Generation!=ticket.PartyGeneration||liveParty.Members.IsEmpty)
         {
-            _disconnectedTickets.TryRemove((account.Account,identity.Character),out _);
+            _disconnectedTickets.TryRemove(new(key,ticket));
             await Reply(context,Client110PartyPackets.RejoinPartyOpcode,packet.Sequence,
                 Client110PartyPackets.RejoinPartyRejected110(20,partyKey),token);
-            return new("Client110PartyRejoinRejected","Target party already dissolved");
+            return new("Client110PartyRejoinRejected","Expired ticket or dissolved party");
         }
         if(liveParty.Members.Length>=liveParty.Settings.Capacity)
         {
-            _disconnectedTickets.TryRemove((account.Account,identity.Character),out _);
+            // Keep the original expiry and slot. The next eligible C35 can offer again.
+            if(ticket.Offer is not null)_disconnectedTickets.TryUpdate(key,ticket with {Offer=null},ticket);
             await Reply(context,Client110PartyPackets.RejoinPartyOpcode,packet.Sequence,
                 Client110PartyPackets.RejoinPartyRejected110(7,partyKey),token);
             return new("Client110PartyRejoinRejected","Target party is already full");
@@ -762,7 +785,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
                 await Notice(context,"队伍当前正处于过图或结算阶段，请稍后再试。",token);
                 return new("Client110PartyRejoinRejected",rejoinFailReason??"Active shared dungeon is transitioning or settling");
             }
-            _disconnectedTickets.TryRemove((account.Account,identity.Character),out _);
+            _disconnectedTickets.TryRemove(new(key,ticket));
             return new("Client110PartyRejoinedInDungeon");
         }
 
@@ -782,7 +805,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
                 Client110PartyPackets.RejoinPartyRejected110(20,partyKey),token);
             return new("Client110PartyRejoinRejected",change.Reason);
         }
-        _disconnectedTickets.TryRemove((account.Account,identity.Character),out _);
+        _disconnectedTickets.TryRemove(new(key,ticket));
         await Reply(context,Client110PartyPackets.RejoinPartyOpcode,packet.Sequence,
             Client110PartyPackets.RejoinPartyAccepted110(),token);
         Publish(change,context);
