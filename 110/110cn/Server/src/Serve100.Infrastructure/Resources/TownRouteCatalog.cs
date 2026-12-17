@@ -814,6 +814,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
             return Position(snapshot, Home, level, homeTarget.X, homeTarget.Y, character, relaxedQuestGates) ? homeTarget : null;
         }
         if (!Position(snapshot, target, level, to.X, to.Y, character, relaxedQuestGates)) return null;
+        if (relaxedQuestGates && BastetReturn(snapshot,source,from,to,character,previous)) return to;
         if (relaxedQuestGates && SaintLandStoryRoad(snapshot,source,target,level,character)) return to;
         if (snapshot.DumplingHouse is {} venue && source == new AreaKey(127, 0) && target == Home && to.Direction == 5)
         {

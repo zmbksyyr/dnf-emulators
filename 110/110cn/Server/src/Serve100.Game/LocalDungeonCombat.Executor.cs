@@ -272,7 +272,8 @@ public sealed partial class LocalDungeonCombatExecutor(ILocalAssetsStore store,I
             ||LocalDungeonCombatRules.IsChaosThroneBossDeath(report,room,index,run.Definition.Id));
         bool transformedBoss=!terminal&&!stormCleanup&&!cinematic&&run.Definition!.Id==5114&&room.MapId==312205&&index==0
             &&LocalDungeonCombatRules.IsTransformedBossRemoval(report,monster.Code,run.Definition.Id);
-        bool aicBoss=LocalDungeonCombatRules.IsScriptedStoryBossDeath(report,room,index,run.Definition!);
+        // 剧情终层的销毁也能匹配无归属 Boss 帧。已绑定电影证明时只保留剧情来源。
+        bool aicBoss=!terminal&&LocalDungeonCombatRules.IsScriptedStoryBossDeath(report,room,index,run.Definition!);
         bool gaeBolgPhase4Scripted=report.ReportedOwnerKey!=character.Id
             &&!LocalGuildPartyDungeonCombatRules.SharedOwner(run,report)
             &&LocalDungeonCombatRules.IsGaeBolgPhase4ScriptedKill(report,monster,run.Definition!.Id,room.MapId);
@@ -673,7 +674,7 @@ public sealed partial class LocalDungeonCombatExecutor(ILocalAssetsStore store,I
             &&LocalQuestsRules.IsPendingMonsterKillTarget(character,quests,run,monster.Code);
         var (nextRun,clear,dungeonClear)=AdvanceDeath(run,character,ground,
             summoned is null?run.NativeSummon:new(summoned.AuthorizationKey,summoned.Actor),room,monster,actor,removal,
-            cinematic,report.GmAuthorized,report.EvildomParty?.ElapsedMilliseconds);
+            cinematic,report,report.EvildomParty?.ElapsedMilliseconds);
         nextRun=nextRun with { Damage=removal?run.Damage:LocalDungeonDamage.AfterKill(run,report) };
         nextRun=LocalAbaddonMechanicsRules.Killed(run,nextRun,monster,clear,_time.GetTimestamp(),_time.TimestampFrequency);
         var change=removal?new LocalProgressionChange(character.Level,character.Stats,character.Gameplay.Progression)
@@ -708,7 +709,7 @@ public sealed partial class LocalDungeonCombatExecutor(ILocalAssetsStore store,I
         if(clear)nextCharacter=LocalDungeonCombatRules.AdvanceRoom(nextCharacter,assets,nextRun,room,quests);
         if(dungeonClear)nextCharacter=LocalQuestsRules.AdvanceDungeon(nextCharacter,assets,
             new($"dungeon-clear:{run.RunId:N}",checked((int)run.Definition.Id),LocalQuestDungeonEventKind.DungeonCleared,MapId:room.MapId,Difficulty:run.Definition.Difficulty),quests);
-        var deathResult=new LocalDungeonDeathReceiptResult(actor,actual,clear,dungeonClear,
+        var deathResult=new LocalDungeonDeathReceiptResult(actor,actual,clear||dungeonClear,dungeonClear,
             LocalDungeonCombatRules.RoomMaps(room),nextRun.ClearElapsedMilliseconds,nextRun.MonsterExperienceTotals)
             {AdventureCredit=report.GmAuthorized||removal?null:LocalAdventureExperienceCredit.For(account,character.Level,award),Drops=ground,DropRuleHash=dropHash,QuestDrop=questDrop.Receipt,MaterialPolicy=materialProof,OculusBossPolicy=bossDrop?.Proof,Luck=dropPlan.Luck,FirstHunt=firstHunt,WatcherGauge=watcherGauge,ApcIndependentPolicy=apcIndependent?LocalDungeonApcDropRules.Create(run,monster,dropHash,rewards):null,WeiyangStaticChest=dropPlan.WeiyangStaticChest};
         try
