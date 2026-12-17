@@ -74,6 +74,15 @@ $consoleStage=Join-Path $stage 'console-publish'
 Invoke-Checked '控制台编译失败' { dotnet publish (Join-Path $Root 'Console\src\DnfConsole.csproj') -c Release --nologo -v q `
     "-p:InformationalVersion=$version" -p:DebugType=none -o $consoleStage }
 
+# 本机选装的 GM 组件与玩家库、服务端发布目录分离，不把个人存档打进程序。
+$studioStage=Join-Path $stage 'gm-studio'
+$sdk=Join-Path (Split-Path -Parent $Root) '_gm_extract\full\login'
+$install=Join-Path (Split-Path -Parent $Root) 'service100'
+if((Test-Path -LiteralPath (Join-Path $sdk 'DNF100CN.GM.dll')) -and (Test-Path -LiteralPath (Join-Path $install 'Dnf100.Launcher.Core.dll'))){
+    Step '编译 GM 完整版副本编辑器'
+    Invoke-Checked 'GM 完整版编译失败' { dotnet publish (Join-Path $Root 'Tool\GmStudio\GmStudio.csproj') -c Release -r $rid --self-contained false --nologo -v q -p:DebugType=none -o $studioStage }
+}
+
 # ── 6. 装进 dist ──
 Step "写入 $dist"
 New-Item -ItemType Directory -Force -Path $dist,(Join-Path $dist 'Console'),(Join-Path $dist 'Server') | Out-Null
@@ -87,7 +96,7 @@ if($running.Count -gt 0){
     Write-Host '  服务端已停止。' -ForegroundColor Green
 }
 # Server：镜像程序和资源，保留 runtime（存档/日志）、config\local.json、Script.pvf。
-& robocopy $serverStage (Join-Path $dist 'Server') /MIR /XD runtime GmWeb /XF local.json Script.pvf /NFL /NDL /NJH /NJS /NP | Out-Null
+& robocopy $serverStage (Join-Path $dist 'Server') /MIR /XD runtime GmWeb GmCatalog /XF local.json Script.pvf /NFL /NDL /NJH /NJS /NP | Out-Null
 if($LASTEXITCODE -ge 8){ Fail "复制服务端到 dist 失败 (robocopy $LASTEXITCODE)" }
 $localJson=Join-Path $dist 'Server\config\local.json'
 if(!(Test-Path -LiteralPath $localJson)){ Copy-Item -LiteralPath (Join-Path $dist 'Server\config\local.example.json') -Destination $localJson }
@@ -107,8 +116,7 @@ if(Test-Path -LiteralPath $pvfSrc){
 # 网页 GM 前端：服务端按 <root>\GmWeb 加载，所以放进 dist\Server\GmWeb（先镜像服务端时 /MIR 会删掉它，这里再补上）
 & robocopy (Join-Path $Root 'Server\GmWeb') (Join-Path $dist 'Server\GmWeb') /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
 if($LASTEXITCODE -ge 8){ Fail "复制网页 GM 到 dist 失败 (robocopy $LASTEXITCODE)" }
-# 旧版成品里顶层的 GM 目录已不用
-if(Test-Path -LiteralPath (Join-Path $dist 'GM')){ Remove-Item -LiteralPath (Join-Path $dist 'GM') -Recurse -Force }
+# 顶层 GM 目录由可选的独立编辑器使用，保留本机组件。
 # 控制台 exe：正在运行就先改名让位
 $consoleWasRunning=(Get-Running $consoleExe).Count -gt 0
 if($consoleWasRunning){
@@ -116,6 +124,15 @@ if($consoleWasRunning){
 }
 Copy-Item -LiteralPath (Join-Path $consoleStage 'DnfConsole.exe') -Destination $consoleExe -Force
 Copy-Item -LiteralPath (Join-Path $Root 'Tool\GmStudy\SnapshotPlayers.cmd') -Destination (Join-Path $dist '存档快照.cmd') -Force
+if(Test-Path -LiteralPath $studioStage){
+    & robocopy $studioStage (Join-Path $dist 'GM') /E /NFL /NDL /NJH /NJS /NP | Out-Null
+    if($LASTEXITCODE -ge 8){ Fail '请先关闭 GM 完整版，再重试编译。' }
+}
+$catalog=Join-Path $Root 'Work\GmCatalog'
+if(Test-Path -LiteralPath $catalog){
+    & robocopy $catalog (Join-Path $dist 'Server\GmCatalog') *.json.gz /E /NFL /NDL /NJH /NJS /NP | Out-Null
+    if($LASTEXITCODE -ge 8){ Fail '复制 GM 资源目录失败。' }
+}
 
 # ── 7. 预热 PVF 缓存：服务端第一次启动要花约 2 分钟把 PVF 解析成缓存，放到编译时做，成品第一次打开就快 ──
 $srvRoot=Join-Path $dist 'Server'

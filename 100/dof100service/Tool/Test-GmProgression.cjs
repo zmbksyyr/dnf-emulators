@@ -19,7 +19,7 @@ async function test(page) {
     const responses = {
         'setup': {configured: true, launcherManaged: true},
         'status': {configured: true, serverRunning: true, databaseAvailable: true, gmApi: 'ready',
-            onlineAdminReady: true, onlineMailReady: true},
+            onlineAdminReady: true, onlineMailReady: true, nativeEditing: false},
         'characters': [character, {...character, id: 2, cid: otherCid, name: 'Offline', online: false},
             {...character, id: 3, uid: null, cid: null, accountId: 2, accountName: 'legacy', name: 'Old', online: false}],
         'accounts': [{accountId: uid, accountName: 'alpha', uid}, {accountId: 2, accountName: 'legacy'}],

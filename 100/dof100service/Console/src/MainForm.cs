@@ -307,6 +307,22 @@ internal sealed class MainForm : Form, IPrompt
         buttons.Margin = new Padding(0, 14, 0, 0);
         foreach (var b in new[] { _start, _stop, _restart, _game, _stopGame, _gm }) buttons.Controls.Add(b);
         inner.Controls.Add(buttons);
+        string studio=Path.Combine(_core.P.Root,"GM","GmStudio.exe");
+        if(File.Exists(studio))
+        {
+            var full=Theme.Button("GM 完整版");
+            var tools=Flow();
+            tools.Controls.Add(full);
+            tools.Controls.Add(Theme.Label("独立副本编辑，停服后可写回本服",9f,Theme.Sub));
+            full.Click+=(_,_)=>{
+                try
+                {
+                    Process.Start(new ProcessStartInfo(studio){WorkingDirectory=_core.P.Root,UseShellExecute=false});
+                }
+                catch(Exception ex){Log("无法启动 GM 完整版。"+ex.Message,LogKind.Error);}
+            };
+            inner.Controls.Add(tools);
+        }
         inner.Controls.Add(_autoGame);
         _lastMessage.Margin = new Padding(0, 14, 0, 0);
         inner.Controls.Add(_lastMessage);

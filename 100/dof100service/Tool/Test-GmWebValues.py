@@ -1,4 +1,5 @@
 """Exercise the shipped GM overview in Chromium. All HTTP is fulfilled locally, including writes."""
+import os
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -13,7 +14,8 @@ def test_overview():
     roles = [dict(id=n, accountId=1, classId=1, name=f"Test {n}", level=8, experience=10,
                   revision="12", cera=3200, gold=100, online=False) for n in (1, 2)]
     writes, errors, failures = [], [], []
-    status = dict(configured=True, serverRunning=True, databaseAvailable=True, gmApi="ready",
+    # The existing owner API accepts cera deltas. The original GM uses target balances.
+    status = dict(configured=True, serverRunning=True, databaseAvailable=True, gmApi="ready", nativeEditing=False,
                   onlineAdminReady=True, onlineMailReady=True)
     responses = {
         "setup": {"configured": True, "launcherManaged": True},
@@ -40,7 +42,7 @@ def test_overview():
         return route.fulfill(status=404, body="")
 
     with sync_playwright() as pw:
-        browser = pw.chromium.launch()
+        browser = pw.chromium.launch(channel=os.environ.get("GM_TEST_BROWSER_CHANNEL") or None)
         page = browser.new_page(service_workers="block")
         page.set_default_timeout(5000)
         page.route("**/*", intercept)
@@ -52,13 +54,11 @@ def test_overview():
             page.wait_for_function("!DNF100GMContext.getStatus().busy")
 
         for kind in ("gold", "exp"):
-            page.locator(f".arad-metric[data-tone={kind}]").click()
-            expect(page.locator(f"#{kind}-form button[type=submit]")).to_be_disabled()
+            expect(page.locator(f".arad-metric[data-tone={kind}]")).to_be_disabled()
             page.locator(f"#{kind}-form").evaluate("form => form.requestSubmit()")
-            page.keyboard.press("Escape")
+        page.locator(".arad-metric[data-tone=cera]").click()
         status["onlineAdminReady"] = False
         page.evaluate("applyStatus", status)
-        page.locator("[data-editor=cera]").click()
         expect(charge).to_be_disabled()
         page.locator("#cera").fill("1000")
         page.locator("#cera-form").evaluate("form => form.requestSubmit()")
@@ -66,14 +66,14 @@ def test_overview():
         status["onlineAdminReady"] = True
         page.evaluate("applyStatus", status)
         expect(charge).to_be_enabled()
-        expect(page.locator("#cera-form .gm-town-notice")).to_contain_text("直接保存")
+        expect(page.locator("#cera-form .hint")).to_contain_text("增加的点券数量")
         expect(page.get_by_role("button", name="刷新角色状态")).to_be_hidden()
         for invalid in ["-1", "0", "0.5", "2147483647"]:
             page.locator("#cera").fill(invalid)
             charge.click()
             assert not writes
-        page.locator('#cera-presets [value="1000"]').click()
-        expect(page.locator("#cera-preview")).to_contain_text("4,200")
+        page.locator("#cera").fill("1000")
+        expect(page.locator("#cera-form .hint")).to_contain_text("3200")
         failures.append((503, "unconfirmed", "Readback unavailable"))
         page.locator("#cera-form").evaluate("form => {form.requestSubmit(); form.requestSubmit()}")
         expect(page.locator("#cera-form .arad-value-response")).to_contain_text("未能确认")
@@ -89,10 +89,9 @@ def test_overview():
                 roles[1]["online"] = True
                 page.evaluate("refresh()")
                 page.evaluate("DNF100GMContext.selectCharacter(2)")
-            page.locator("[data-editor=level]").click()
+            page.locator(".arad-metric[data-tone=level]").click()
             expect(level).to_be_enabled()
-            if role == 1:
-                expect(page.locator("#level-form .gm-town-notice")).to_contain_text("直接保存")
+            expect(page.locator("#level-form .hint")).to_contain_text("累计经验")
             page.locator("#level").fill("101")
             level.click()
             expect(level).to_be_visible()
@@ -104,7 +103,7 @@ def test_overview():
             assert (path, header) == (f"/api/characters/{role}/level", "1")
             assert body["value"] == target and "amount" not in body and UUID(body["requestId"]).int
         assert len(writes) == 4
-        page.locator("[data-editor=cera]").click()
+        page.locator(".arad-metric[data-tone=cera]").click()
         page.locator("#cera").fill("500")
         for rejection in [(409, "gm_in_dungeon", "角色在副本中"), (409, "gm_switching", "角色切换中"),
                           (403, "forbidden", "未授权")]:

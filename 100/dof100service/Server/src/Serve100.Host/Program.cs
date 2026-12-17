@@ -12,6 +12,13 @@ namespace Serve100.Host;
 
 public static class Program
 {
+    private static FileStream? LockPlayers(string path)
+    {
+        if(!Path.GetFileName(path).Equals("players.sqlite3",StringComparison.OrdinalIgnoreCase))return null;
+        var dir=Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        return new FileStream(Path.Combine(dir.FullName,"players.s9a1.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.Read);
+    }
+
     // Ticket login and local play use the same character file. Preserve explicit custom paths.
     internal static string GameDatabase(string configured,bool gameplayEnabled)
     {
@@ -30,6 +37,21 @@ public static class Program
         EventHandler<UnobservedTaskExceptionEventArgs>? unobservedHandler=null;
         try
         {
+            if(args is ["--check-gm-copy",var serverPath,var samplePath])
+            {
+                var sample=Path.GetFullPath(samplePath);
+                var serverRoot=Path.GetFullPath(serverPath);
+                if(!File.Exists(sample)||Path.GetFileName(sample)!="players.sqlite3"||
+                    Path.GetFullPath(Path.Combine(serverRoot,"runtime","data","players.sqlite3")).Equals(sample,StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("请指定独立的 GM 编辑副本。");
+                using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(4));
+                var candidate=SqliteStateStore.OpenPlayers(sample,serverRoot);
+                await candidate.InitializeAsync(timeout.Token);
+                await candidate.InitializeLocalEntryAsync(timeout.Token);
+                await candidate.CheckpointPlayersAsync(timeout.Token);
+                Console.WriteLine("PlayersVerified");
+                return 0;
+            }
             if(args.Length>0&&args[0]=="--snapshot-players")
             {
                 if(args.Length!=3)throw new ArgumentException("--snapshot-players <players.sqlite3> <new-directory>");
@@ -114,6 +136,7 @@ public static class Program
             }
             string database=GameDatabase(effective.OwnedRuntimePath("Storage:Database"),gameplay.LocalAccountEnabled),
                 diagnostics=effective.OwnedRuntimePath("Diagnostics:Frames"),stop=effective.OwnedRuntimePath("Lifecycle:StopFile");
+            using var access=LockPlayers(database);
             NativeClientViewFlags.Path=Path.Combine(Path.GetDirectoryName(database)!,"client-view-flags.json");
             string? testDatabase=testModules.CounterEnabled ? effective.OwnedRuntimePath("Storage:TestDatabase") : null;
             if(testDatabase!=null && (!testDatabase.StartsWith(Path.Combine(root,"runtime","test-modules")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)
@@ -340,7 +363,7 @@ public static class Program
                 builder.Services.AddSingleton<IHostedService>(sp=>new GmWebService(root,pvf,effective.ClientProfilePath,database,
                     sp.GetRequiredService<LocalGmOperatorService>(),sp.GetRequiredService<LocalPvfItemTemplates>(),
                     sp.GetRequiredService<ILocalQuestCatalog>(),sp.GetRequiredService<ILocalCommerceCatalog>(),
-                    sp.GetRequiredService<ILogger<GmWebService>>()));
+                    sp.GetRequiredService<ILogger<GmWebService>>(),sp.GetRequiredService<SqliteStateStore>()));
             var host=builder.Build();Exception? primaryFailure=null;
             try
             {

@@ -95,6 +95,14 @@ $id = '31570003-' + ([guid]::NewGuid().ToString().Substring(9))
 
 ## 网页 GM 控制台
 
+控制台设有两个入口。**GM 完整版** 调用已安装的成品组件，只编辑独立快照。确认写回前会对本服停服状态、原库变动与副本可加载性做检查。**GM 工具** 连接本服，使用现有会话命令和新增的原生存档操作。操作路径和保存区别见 [网页 GM 说明](../../Server/GmWeb/README.md)。
+
+### 原生存档操作
+
+`GmWebNative` 分发原生操作。`EditOfflinePlayersAsync` 在同一事务内核对所有账号无 owner、无选角、无外部待处理修改。角色操作核对本地编号、CID、UID 和创建标识，按接口校验版本和回执。刷新派生数据并检查外键后再提交。账号权益、成长加成、配额、活动、公会、词条等操作以各自实现和 `/api/capabilities` 为准。保存原生字段不等于已联通游戏的显示、使用和结算。
+
+### 既有会话命令与本服限制
+
 角色总览的“充值点券”和“修改等级”支持角色离线直接保存，服务端须运行并授权本机账号。完全离线时，网页操作使用不登录、不注册的短生命周期串行执行器；读写均检查真实账号没有 owner 且没有已选角色。处于选角界面或同账号另一角色在城镇时，使用已有会话队列，提交后刷新角色列表与共享余额，不改变实际选角或替换当前角色背包。目标本人在线时仍走原有城镇就绪检查；登录切换、加载、副本或回城未确认时不绕过限制。装备邮件只校验投递资格，不代替穿戴校验。
 
 非选中角色支持网页点券正增量和目标等级。仓库操作另有整个账号须未选角的限制。复用原有成长、技能、钱包和永久收据校验；计划中的目标视图不写入登录状态。保存时在同一事务复验真实 owner、epoch、阶段、选角、角色和账号版本以及资产事实。失去归属时拒绝，不夺取登录权，不把落库推迟到下一次登录。其他命令行及网页写入的在线条件不变。
@@ -103,8 +111,8 @@ $id = '31570003-' + ([guid]::NewGuid().ToString().Substring(9))
 
 `dist/DNF控制台.exe` 启动服务器时附加 `--gm-web`，Host 会在 `127.0.0.1` 的随机回环端口提供网页 GM，并把本次地址写入 `Server/runtime/gm-web.json`；控制台“GM 工具”按钮读取该文件后打开默认浏览器。服务默认只接受回环地址，写请求还要求同源 `Origin` 与 `X-GM-Request: 1` 头。前端资产来源、MIT 署名和当前页面范围见 [GmWeb/README](../../Server/GmWeb/README.md)。
 
-当前网页 GM 复用本项目现有 owner 和存储边界：角色、账号、进度、背包、邮件、任务和物品目录默认做只读查询；装备/物品发放走既有 GM 邮件通道，离线角色进入城镇后按待投递队列送达；GM 装备邮件可指定 0～31 强化和 0～8 武器锻造，系统邮件新资产校验补充锻造普通装备，增幅仍需走游戏内改造；金币/点券上调复用既有组合钱包命令和永久收据，下调走新增的 `LocalGmWalletDecreaseCommand` 与 `gm-wallet-decrease:{operationId}` 永久收据，均不直接写玩家库。在线且城镇就绪的角色可接受任务（`//quest`）、无奖励完成（`//questclear2`）、放弃任务（`LocalQuestAbandonCommand`）、取消完成（`LocalGmQuestUncompleteCommand`，写入 `gm-quest-uncomplete:{operationId}` 收据），以及连前置完成/连后续取消。连锁完成会清理目标及其 Parent/Required 前置（含备选组全部条目），连锁取消会清理目标及通过 Required/Children 关系依赖它的后续任务；取消完成不回收已发奖励、材料、成长或账号事实。以上操作仍受 GM 账号授权、当前选择角色和城镇条件约束，网页请求只负责选择任务并把结果写回界面，客户端内任务列表更新可能需要重新进入角色后确认。等级和经验调整通过新增的 `LocalGmLevelGrantCommand`/`LocalGmExperienceGrantCommand` 进入当前 town owner，可上调也可下调。上调按 PVF 经验阈值重算等级、成长属性、SP/TP，并在等级变化时执行既有觉醒技能推进；下调等级保留已学技能与当前 SP/TP，把累计经验设为目标等级下限并重算成长属性；下调经验不得低于当前等级下限。成功写入 `gm-progression:{operationId}` 永久收据。可用 SP/TP 另通过 `LocalGmSetSpCommand`/`LocalGmSetTpCommand` 替换剩余点数，保留已学技能并分别写入 `gm-sp:{operationId}`/`gm-tp:{operationId}` 收据；输入范围由网页限制为 0～65535。TP 使用 S9A1 现有单一 `Progression.Tp` 余额语义，不另设成品服的独立加成字段。今日疲劳重置通过 `LocalGmResetFatigueCommand` 把当前疲劳恢复到角色上限、刷新疲劳日期并写入 `gm-fatigue:{operationId}` 收据。这些成长操作均以选中目标角色且在城镇就绪为前提。网页通过 `SkillStyles.Active` 确认启用的普通技能页。洗点时 `LocalGmResetSkillsCommand` 在会话队列内核对账号、GM 权限、角色、版本和普通城镇状态，再向技能模块提交一次对应页的 `LocalSkillResetCommand`。返还该页 SP/TP，保留另一页、页面选择与按键布局。角色或页数据已变化时请重新打开弹窗。
+原有会话命令沿用本项目的 owner 和存储边界。角色、账号、进度、背包、邮件、任务和物品目录默认做只读查询；装备/物品发放走既有 GM 邮件通道，离线角色进入城镇后按待投递队列送达；GM 装备邮件可指定 0～31 强化和 0～8 武器锻造，系统邮件新资产校验补充锻造普通装备，增幅仍需走游戏内改造；金币/点券上调复用既有组合钱包命令和永久收据，下调走新增的 `LocalGmWalletDecreaseCommand` 与 `gm-wallet-decrease:{operationId}` 永久收据，均不直接写玩家库。在线且城镇就绪的角色可接受任务（`//quest`）、无奖励完成（`//questclear2`）、放弃任务（`LocalQuestAbandonCommand`）、取消完成（`LocalGmQuestUncompleteCommand`，写入 `gm-quest-uncomplete:{operationId}` 收据），以及连前置完成/连后续取消。连锁完成会清理目标及其 Parent/Required 前置（含备选组全部条目），连锁取消会清理目标及通过 Required/Children 关系依赖它的后续任务；取消完成不回收已发奖励、材料、成长或账号事实。以上操作仍受 GM 账号授权、当前选择角色和城镇条件约束，网页请求只负责选择任务并把结果写回界面，客户端内任务列表更新可能需要重新进入角色后确认。等级和经验调整通过新增的 `LocalGmLevelGrantCommand`/`LocalGmExperienceGrantCommand` 进入当前 town owner，可上调也可下调。上调按 PVF 经验阈值重算等级、成长属性、SP/TP，并在等级变化时执行既有觉醒技能推进；下调等级保留已学技能与当前 SP/TP，把累计经验设为目标等级下限并重算成长属性；下调经验不得低于当前等级下限。成功写入 `gm-progression:{operationId}` 永久收据。可用 SP/TP 另通过 `LocalGmSetSpCommand`/`LocalGmSetTpCommand` 替换剩余点数，保留已学技能并分别写入 `gm-sp:{operationId}`/`gm-tp:{operationId}` 收据；输入范围由网页限制为 0～65535。会话命令的 TP 使用 S9A1 现有单一 `Progression.Tp` 余额语义，不另设成品服的独立加成字段。今日疲劳重置通过 `LocalGmResetFatigueCommand` 把当前疲劳恢复到角色上限、刷新疲劳日期并写入 `gm-fatigue:{operationId}` 收据。这些成长操作均以选中目标角色且在城镇就绪为前提。网页通过 `SkillStyles.Active` 确认启用的普通技能页。洗点时 `LocalGmResetSkillsCommand` 在会话队列内核对账号、GM 权限、角色、版本和普通城镇状态，再向技能模块提交一次对应页的 `LocalSkillResetCommand`。返还该页 SP/TP，保留另一页、页面选择与按键布局。角色或页数据已变化时请重新打开弹窗。
 
 仓库可读取个人仓库、账号金库和两侧金币。写入经 `POST /api/characters/{id}/cargo/{action}` 进入 `LocalGmCargoCommand`，整个账号须离线或处于选角界面。`capacity` 按本服档位免费扩容，`sort` 整理指定仓库，`move` 在账号金库内移动或与背包、个人仓库之间转移物品，`gold` 在角色钱包与金库之间存取已有金币。请求携带 `requestId` 和对应容器版本，跨容器转移及存取金币还需角色版本。角色和账号状态在同一事务复验，发生变更时记录 `gm-cargo:{operationId}` 收据。重复请求须使用相同编号和输入。
 
-礼盒内容经 `GET /api/items/{id}/package` 读取本服目录，页面展示固定、随机和自选组成。双页同时洗点、任务标记可交、装备自定义增幅等仍未接入。网页操作在游戏客户端中的实际显示需另行确认。
+礼盒内容经 `GET /api/items/{id}/package` 读取本服目录，页面展示固定、随机和自选组成。其他模式的操作范围见上文。网页操作在游戏客户端中的实际显示需另行确认。

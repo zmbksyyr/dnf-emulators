@@ -28,10 +28,10 @@ const writes = [];
 let template = detail, filter;
 const env = {
     $, URLSearchParams, selected: {id: 2, name: '测试收件人', classId: 1, level: 1},
-    onlineMailReady: true, onlineAdminReady: true, busy: false,
+    onlineMailReady: true, onlineAdminReady: true, busy: false, GmLastStatus: {nativeEditing: false},
     document: {createElement: () => new Element(), querySelector: $, addEventListener() {}},
     crypto: {randomUUID: () => '00000000-0000-4000-8000-000000000001'},
-    lock() {}, afterMailDelivery() {},
+    lock() {}, afterMailDelivery() {}, gmSaveText: original => original,
     async api(route, body) {
         if (body) { writes.push({route, body}); return {}; }
         if (route === 'item-labels') return {};

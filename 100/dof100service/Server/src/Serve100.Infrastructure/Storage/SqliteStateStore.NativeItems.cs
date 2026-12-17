@@ -17,8 +17,20 @@ public sealed partial class SqliteStateStore
             LEFT JOIN native_item_daily d ON d.scope=0 AND d.holder=i.character_id AND d.list=i.list
                 AND d.slot=i.slot AND d.template=i.template AND d.data=i.data
             WHERE i.character_id=@p0 ORDER BY i.list,i.slot
-            """,r=>refresh==null||refresh.HasSlot(false,id,r.GetInt32(0),r.GetInt32(1))
-                ?RestoreItem(templates,r):null,id).OfType<LocalItemAsset>();
+            """,r=>
+            {
+                int list=r.GetInt32(0),slot=r.GetInt32(1);
+                if(refresh!=null)
+                {
+                    if(!refresh.HasSlot(false,id,list,slot))return null;
+                    // The ordinary asset projection has no avatar, creature, artifact
+                    // or talisman instance owner. Their native rows stay in this file,
+                    // outside ordinary bag allocation. Pet consumables still project.
+                    if(list is 1 or 46||list==LocalItemRules.PetConsumableLocation
+                        &&slot<LocalItemRules.FirstPetConsumableSlot)return null;
+                }
+                return RestoreItem(templates,r);
+            },id).OfType<LocalItemAsset>();
     }
 
     private static IEnumerable<LocalItemAsset> AccountItems(NativeSaveExport.Database db,long owner,LocalPvfItemTemplates templates,PlayerRefresh? refresh)

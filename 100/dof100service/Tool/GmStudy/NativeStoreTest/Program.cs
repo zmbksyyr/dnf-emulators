@@ -59,7 +59,7 @@ internal static partial class Program
             finally{temp.Delete(true);}
             Console.WriteLine(JsonSerializer.Serialize(new {result="PASS",checks=_checks,
                 infrastructure=typeof(SqliteStateStore).Module.ModuleVersionId,game=typeof(LocalGmExecutor).Module.ModuleVersionId,
-                verified=new[]{"empty_bootstrap_121_tables","legacy_sentinel_ignored","snapshot_wal","legacy_two_accounts","legacy_replay",
+                verified=new[]{"empty_bootstrap_121_tables","legacy_sentinel_ignored","snapshot_wal","gm_edit_rollback","gm_edit_owner","legacy_two_accounts","legacy_replay",
                     "legacy_input_unchanged","owner_motion","inventory_and_cargo",
                     "origin_relocation","prepared_dispose","native_failure_rollback",
                     "gm_wallet_replay","owner_takeover","web_gm_vault","restart","external_write_fence","native_edits","opaque_fields",
@@ -250,10 +250,33 @@ internal static partial class Program
         _phase="initialize";
         var store=await Open(path,root,token);
         db.CheckOfflineBeforeLogin();
+        _phase="gm_edit_rollback";
+        bool aborted=false;
+        try
+        {
+            await store.EditOfflinePlayersAsync<bool>((sql,tx)=>{
+                using var cmd=sql.CreateCommand();
+                cmd.Transaction=tx;cmd.CommandText="UPDATE native_inventory SET gold=0; CREATE TABLE test_uncommitted(id INTEGER);";
+                cmd.ExecuteNonQuery();
+                throw new InvalidDataException("intentional rollback");
+            },token);
+        }
+        catch(InvalidDataException error) when(error.Message=="intentional rollback"){aborted=true;}
+        Check(aborted,"edit exception not propagated");
+        Check(await store.EditOfflinePlayersAsync((sql,tx)=>{
+            using var cmd=sql.CreateCommand();
+            cmd.Transaction=tx;cmd.CommandText="SELECT 1 FROM sqlite_schema WHERE name='test_uncommitted'";
+            return cmd.ExecuteScalar()==null;
+        },token),"offline edit leaked changes");
         var definition=LocalAccountCargoUpgradeCatalog.Parse(pvf.ReadText("etc/accountcargo.etc",1024*1024).Replace("\r",""));
         LocalGmExecutor Executor()=>new(store,new LocalQuestCatalog(pvf),_=>null,new(["local"]),new FoundationExecutor());
         var gm=Executor();
         var account=await Login(store,id,token);
+        _phase="gm_edit_owner";
+        bool invoked=false,rejected=false;
+        try{await store.EditOfflinePlayersAsync((_,_)=>invoked=true,token);}
+        catch(InvalidDataException){rejected=true;}
+        Check(rejected&&!invoked,"offline edit allowed during login");
         var assets=await store.ReadAssetsAsync(account,token);
         db.CheckOwner(account,assets);
         db.CheckPreserved(id,baseline);

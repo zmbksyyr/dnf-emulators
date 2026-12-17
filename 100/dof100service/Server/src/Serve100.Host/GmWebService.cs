@@ -15,6 +15,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
+using Serve100.Infrastructure.Storage;
 
 namespace Serve100.Host;
 
@@ -25,8 +26,9 @@ namespace Serve100.Host;
 /// </summary>
 public sealed partial class GmWebService(string root,string pvfPath,string? profilePath,string database,
     LocalGmOperatorService operators,LocalPvfItemTemplates items,ILocalQuestCatalog quests,ILocalCommerceCatalog commerce,
-    ILogger<GmWebService> log) : IHostedService
+    ILogger<GmWebService> log,SqliteStateStore? store=null) : IHostedService
 {
+    private bool NativeEditing=>store!=null&&Path.GetFileName(database).Equals("players.sqlite3",StringComparison.OrdinalIgnoreCase);
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     private static readonly string[] JobNames=
     [
@@ -105,6 +107,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             });
             web.UseDefaultFiles();
             web.UseStaticFiles();
+            if(NativeEditing)GmNativeCatalog.Load(root);
             Map(web);
             await web.StartAsync(cancellationToken);
             app=web;
@@ -137,20 +140,20 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
     }
 
     private const string AuthorizationMessage="本地账号未获 GM 权限，请在服务端配置 Gameplay.GmAccounts 并重启服务端。";
-    internal static IResult WebStatus(bool databaseAvailable,bool authorized)
+    internal static IResult WebStatus(bool databaseAvailable,bool authorized,bool nativeEditing=false)
     {
         bool ready=databaseAvailable&&authorized;
         return JsonResult(new
         {
             name="DNF100CN GM",version="1.0",configured=true,launcherManaged=true,gmApi="ready",
             message=!authorized?AuthorizationMessage:!databaseAvailable?"玩家数据库尚未就绪。":"",
-            serverRunning=true,databaseAvailable,onlineMailReady=ready,onlineAdminReady=ready
+            serverRunning=true,databaseAvailable,onlineMailReady=ready,onlineAdminReady=ready,nativeEditing
         });
     }
 
     private void Map(WebApplication web)
     {
-        web.MapGet("/api/status",()=>WebStatus(File.Exists(database),operators.LocalGmEnabled));
+        web.MapGet("/api/status",()=>WebStatus(File.Exists(database),operators.LocalGmEnabled,NativeEditing));
         web.MapGet("/api/setup",()=>JsonResult(new {configured=true,launcherManaged=true}));
         web.MapPost("/api/setup",()=>Error("GM 连接由 S9A1 启动器管理。",409));
         web.MapGet("/api/capabilities",()=>JsonResult(Capabilities()));
@@ -173,10 +176,6 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         web.MapPost("/api/characters/{id:long}/reset-skills",(long id,HttpContext context,CancellationToken token)=>ResetSkills(id,context,token));
         web.MapGet("/api/characters/{id:long}/cargo",(long id)=>BuildCargoAsync(id));
         MapCargo(web);
-        web.MapGet("/api/characters/{id:long}/premiums",(long id)=>NotFound());
-        web.MapGet("/api/characters/{id:long}/creatures",(long id)=>NotFound());
-        web.MapGet("/api/creature-effects",()=>JsonResult(Array.Empty<object>()));
-        web.MapGet("/api/skin-cards",()=>JsonResult(Array.Empty<object>()));
         web.MapGet("/api/server-items",(HttpContext context,CancellationToken token)=>SearchServerItems(context,token));
         web.MapGet("/api/server-items/browse",(HttpContext context,CancellationToken token)=>BrowseServerItems(context,token));
         web.MapGet("/api/server-items/categories",()=>ServerItemCategories());
@@ -193,8 +192,8 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         web.MapGet("/api/items/{id:long}/icon",(long id)=>Results.NotFound());
         web.MapGet("/api/stackables/{id:long}/icon",(long id)=>Results.NotFound());
         web.MapGet("/api/resource-progress",()=>JsonResult(new {state="idle",stage="",completed=0,total=0}));
-        web.MapPost("/api/resource-progress/retry",()=>JsonResult(new {success=true}));
-        web.MapMethods("/api/{**rest}",["GET","POST","PUT","DELETE"],()=>Error("当前 GM 网页未实现该接口。",404,true));
+        web.MapPost("/api/resource-progress/retry",()=>Error("完整的客户端资源索引请在 GM 完整版中重建。",501,true));
+        web.MapMethods("/api/{**rest}",["GET","POST"],(HttpContext context,CancellationToken token)=>DispatchNative(context,token));
     }
 
     private static IResult JsonResult(object value,int status=200)=>Results.Json(value,Json,statusCode:status);
@@ -586,7 +585,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         string jobName=row.Job>=0&&row.Job<JobNames.Length?JobNames[row.Job]:$"职业 {row.Job}";
         int used=Math.Max(0,limit-fatigue);
         string revision=row.Revision.ToString(CultureInfo.InvariantCulture);
-        return new
+        var result=new
         {
             id=row.Id,level=row.Level,levelLimit=100,experience=row.Experience,gold=row.Gold,cera=row.Cera,job=row.Job,
             growType,branches=new[] {new {id=growType,name=jobName}},
@@ -596,6 +595,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             totalTp=tp,bonusTp=tp,maximumBonusTp=65535,minimumBonusTp=0,
             customizationUnlocked=true,revision
         };
+        return NativeEditing?NativeProgress(row,result):result;
     }
 
     private object? BuildInventory(long id)
@@ -689,7 +689,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
                 });
             }
         }
-        return result.ToArray();
+        return NativeEditing?NativeInventory(row,result):result.ToArray();
     }
 
     private static string Category(int location,int kind)
@@ -771,6 +771,8 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             }
         }
         catch(JsonException) { }
+        if(NativeEditing&&GmNativeCatalog.Get("quests") is {} listing)
+            return QuestCatalog(row,result,listing);
         return new {revision=row.Revision.ToString(CultureInfo.InvariantCulture),
             canEdit=operators.IsCharacterOnline(row.Account,(ushort)id),
             quests=result.OrderBy(value=>value.Id).Select(value=>value.Row).ToArray()};
@@ -793,7 +795,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
 
     private object Capabilities()=>new
     {
-        items=CapabilityRows.Select(row=>new {key=row.Key,implemented=row.Implemented,note=row.Implemented?"":"当前服务端尚未接入这项操作。"}),
+        items=CapabilitiesFor(NativeEditing),
         maximumLevel=100,maximumGold=2147483647,maximumCera=2147483647,maximumMailItems=1000
     };
 
@@ -1105,6 +1107,9 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         if(!increment&&desired is <0 or >int.MaxValue)return Error("目标数值无效。");
         var row=ReadCharacter(id);
         if(row is null)return Error("角色不存在，请刷新角色列表。",404);
+        if(NativeEditing&&!increment&&!operators.IsCharacterOnline(row.Account,(ushort)id))
+            return await DispatchNative(context,token,body);
+        if(NativeEditing&&!increment&&kind=="cera"&&desired<row.Cera)return Error("点券余额不允许下调。",409);
         try
         {
             if(increment)
@@ -1219,6 +1224,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             ||desired is <0 or >ushort.MaxValue)return Error("目标 SP 无效。");
         var row=ReadCharacter(id);
         if(row is null)return Error("角色不存在，请刷新角色列表。",404);
+        if(NativeEditing&&!operators.IsCharacterOnline(row.Account,(ushort)id))return await DispatchNative(context,token,body);
         Guid request=Guid.TryParse(Text(body.Value,"requestId"),out var parsed)?parsed:Guid.NewGuid();
         try
         {
@@ -1241,6 +1247,8 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             ||desired is <0 or >ushort.MaxValue)return Error("目标 TP 无效。");
         var row=ReadCharacter(id);
         if(row is null)return Error("角色不存在，请刷新角色列表。",404);
+        if(NativeEditing&&TryGet(body.Value,"bonus",out var bonus)&&bonus.ValueKind==JsonValueKind.True)
+            return await DispatchNative(context,token,body);
         Guid request=Guid.TryParse(Text(body.Value,"requestId"),out var parsed)?parsed:Guid.NewGuid();
         try
         {
@@ -1261,6 +1269,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         if(body is null)return Error("请求正文无效。");
         var row=ReadCharacter(id);
         if(row is null)return Error("角色不存在，请刷新角色列表。",404);
+        if(NativeEditing&&!operators.IsCharacterOnline(row.Account,(ushort)id))return await DispatchNative(context,token,body);
         Guid request=Guid.TryParse(Text(body.Value,"requestId"),out var parsed)?parsed:Guid.NewGuid();
         try
         {
