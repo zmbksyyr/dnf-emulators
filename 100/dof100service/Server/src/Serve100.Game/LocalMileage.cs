@@ -24,6 +24,7 @@ public sealed record LocalMileageOutcome(LocalMileageStatus Result,LocalAccountS
 {
     public string Status=>Result.ToString();
     public bool RefreshSpecialAssets {get;init;}
+    public LocalAssetsSnapshot? BeforePurchase {get;init;}
     public ImmutableArray<IModuleState> StateChanges=>!Apply||Assets is null?[]:[Account,Assets];
 }
 internal sealed record LocalMileageAudit(string Version,string Account,ushort Character,string Kind,ImmutableArray<uint> Skus,
@@ -137,7 +138,7 @@ public sealed class LocalMileageExecutor(ILocalAssetsStore store,ILocalMileageCa
                 LocalPreparedGameplayProof.Validate(write,account,before,nextCharacter,planned);
                 var status=command is LocalMileageBuyCommand?LocalMileageStatus.Bought:LocalMileageStatus.BagUsed;
                 var success=new CommandEffect("LocalMileage",new LocalMileageOutcome(status,write.ProposedAccount,write.ProposedAssets,before.Mileage,after,Apply:true)
-                    {RefreshSpecialAssets=specials.Count!=0});
+                    {RefreshSpecialAssets=specials.Count!=0,BeforePurchase=status==LocalMileageStatus.Bought?before:null});
                 return new("LocalMileage",Prepared:new LocalDungeonPreparedEffect(write,success,Result(LocalMileageStatus.PersistenceFailure,"Commit rolled back")));
             }
             catch{write.Dispose();throw;}

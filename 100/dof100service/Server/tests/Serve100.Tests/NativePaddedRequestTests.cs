@@ -203,21 +203,35 @@ internal static class NativePaddedRequestTests
                 new(new(TransportKind.Game,PacketDirection.ClientToServer,1,4),inner),
                 new(new(TransportKind.Game,PacketDirection.ClientToServer,1,143),inner)])
                 .ToDictionary(row=>row.Key.Opcode,row=>row.Value);
+            // The support, mileage and other town notifications keep their original order.
+            // This account has no return-event entitlement or claim state.
+            ushort[] expected=[426,402,1616,539,538,2035,1981,1807,1808,1809,1810,1977,1978,1980,2078,413,
+                2091,1850,1851,1852,1863,36,344,344,344,344,344,1331,345,1763,183,1896];
             var frames=new List<WirePacket>();
+            var logs=new List<string?>();
             var context=new RouteContext(session,(bytes,_)=>
             {
                 frames.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));
                 return ValueTask.CompletedTask;
-            },(_,_)=>ValueTask.CompletedTask);
+            },(name,detail)=>
+            {
+                if(name=="NativeFinishedPushes")logs.Add(detail);
+                return ValueTask.CompletedTask;
+            });
             async Task Sync(bool expectPushes)
             {
-                frames.Clear();
+                frames.Clear();logs.Clear();
                 await routes[143].HandleAsync(Packet(143,[0,31,0,0,0,1]),context,default);
-                // The template includes a returnee welcome popup. This session has no such entitlement.
-                var expected=NativeFinishedTemplates.AfterBootstrap.Where(p=>p.Opcode!=1935).ToArray();
+                Check.True(frames.All(p=>p.Opcode is not (1811 or 1935)));
                 Check.Equal((expectPushes?expected.Length:0)+1,frames.Count);
-                if(expectPushes)Check.True(frames.SkipLast(1).Select(p=>(p.Class,p.Opcode))
-                    .SequenceEqual(expected.Select(p=>((byte)0,p.Opcode))));
+                if(expectPushes)
+                {
+                    Check.True(frames.SkipLast(1).Select(p=>(p.Class,p.Opcode))
+                        .SequenceEqual(expected.Select(op=>((byte)0,op))));
+                    Check.Bytes(Hex("0104000000000000"),frames.Single(p=>p.Opcode==2078).Body);
+                    Check.Equal($"before=1/143; count={expected.Length}",logs.Single()!);
+                }
+                else Check.Equal(0,logs.Count);
                 Check.Equal(((byte)1,(ushort)143),(frames[^1].Class,frames[^1].Opcode));
             }
             await routes[4].HandleAsync(Packet(4,[0,0]),context,default);

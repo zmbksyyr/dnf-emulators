@@ -124,6 +124,8 @@ internal static class Program
                 .Concat(suite=="full"?Group(nameof(PetCareTests),PetCareTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(PetGrowthTests),PetGrowthTests.FullCases()):[])
                 .Concat(Group(nameof(PetRenameTests),PetRenameTests.Cases()))
+                .Concat(Group(nameof(MileageBagProtocolTests),MileageBagProtocolTests.Cases()))
+                .Concat(Group(nameof(SupportGuideTests),SupportGuideTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(PetRenameTests),PetRenameTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(PetHatchTests),PetHatchTests.FullCases()):[])
                 .Concat(Group(nameof(PetSupplyWireTests),PetSupplyWireTests.Cases()))

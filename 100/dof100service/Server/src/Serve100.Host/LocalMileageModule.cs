@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
@@ -91,11 +93,37 @@ public static class LocalMileageModule
             await Send(1,64,LocalCommercePackets.CashRejected(rows[0].Commodity,outcome.Result==LocalMileageStatus.InsufficientMileage?(ushort)11:(ushort)20));
             return new("LocalMileage"+outcome.Result,outcome.Reason);
         }
-        // 成品服顺序：1/64 成功 → 0/524 积分 → 背包。
+        // A free mileage product refreshes the current balance (413). Only a debit emits 524.
+        var delta=rows.Length==1?PurchaseDelta(outcome):null;
         for(int i=0;i<rows.Length;i++)await Send(1,64,LocalCommercePackets.CashBought(rows[i].Commodity,(uint)i,(uint)(rows.Length-1),-1));
-        await Send(0,524,LocalMileagePackets.Change(outcome.Before,outcome.After));
-        await ProjectAsync(outcome,packet.Sequence,context,token);
+        if(outcome.Before==outcome.After)await Send(0,413,LocalMileagePackets.Login(outcome.After));
+        else await Send(0,524,LocalMileagePackets.Change(outcome.Before,outcome.After));
+        if(delta is not null && outcome.Assets is {} saved)
+        {
+            await Send(0,14,delta);
+            if(saved.CashPurchases.Keys.Any(id=>!LocalNpcPurchaseRules.IsCounter(id)) || context.CharacterCashPurchaseLimits?.Count>0 || context.CashPurchasePolicies?.Count>0)
+                await Send(0,851,LocalCommerceModule.CashLimitsPacket(saved,context.CashPurchaseLimits,character:outcome.Account.Selected,
+                    characterLimits:context.CharacterCashPurchaseLimits,policies:context.CashPurchasePolicies,characterPolicies:context.CharacterCashPurchasePolicies));
+        }
+        else await ProjectAsync(outcome,packet.Sequence,context,token);
         return new("LocalMileageBought",null);
+    }
+
+    // Only the single ordinary stack case is confirmed. Other containers still need their full projection.
+    private static byte[]? PurchaseDelta(LocalMileageOutcome outcome)
+    {
+        if(outcome.RefreshSpecialAssets || outcome.BeforePurchase is not {} before || outcome.Assets is not {} after)return null;
+        var prior=LocalItemRules.All(before).ToDictionary(row=>row.InstanceId);
+        LocalItemAsset? changed=null;
+        foreach(var row in LocalItemRules.All(after))
+        {
+            if(prior.Remove(row.InstanceId,out var old) && LocalItemRules.Same(old,row))continue;
+            if(changed is not null || row.Location!=0 || row.Template.Kind!=LocalItemKind.Stackable
+                || old is not null && (old.Location!=0 || old.Slot!=row.Slot || old.Count>=row.Count))return null;
+            changed=row;
+        }
+        return prior.Count==0 && changed is not null
+            ?LocalAssetsPackets.OrdinaryBagDelta(null,[LocalAssetsModule.ItemView(changed)],[]):null;
     }
 
     private static async ValueTask ProjectAsync(LocalMileageOutcome outcome,ushort sequence,RouteContext context,CancellationToken token)
@@ -106,7 +134,7 @@ public static class LocalMileageModule
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,projection.Opcode,sequence,projection.Body),token);
     }
 
-    /// <summary>C507 action72（积分魔袋）。成品服 @1156：无 1/507，回 0/14 扣道具 + 0/524 积分。</summary>
+    /// <summary>C507 action72（积分魔袋）成功只同步来源槽与积分，不发 1/507。</summary>
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
     {
         foreach(var route in inner)
@@ -120,7 +148,12 @@ public static class LocalMileageModule
             var use=LocalQuestTicketPackets.Read(packet.Body);
             if(use.Action!=LocalMileageRules.BagAction)return await inner.HandleAsync(packet,context,token);
             if(use.List!=0)throw new ProtocolException("Mileage bag inventory selector is not an ordinary bag");
-            var effect=await context.Session.SubmitAsync(new LocalMileageBagCommand(packet.Sequence,use.Slot,Guid.NewGuid().ToString("N")),token);
+            // 同一连接重发同一栈的使用请求时，复用资产事务的积分回执键。
+            var before=context.Session.Snapshot.Get<LocalAssetsSnapshot>();
+            var source=before?.Items.FirstOrDefault(row=>row.Location==0&&row.Slot==use.Slot);
+            var intent=FormattableString.Invariant($"bag:{context.Session.Id:N}:{source?.InstanceId:N}:{use.Slot}:{packet.Sequence}");
+            var operation=new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(intent)).AsSpan(0,16));
+            var effect=await context.Session.SubmitAsync(new LocalMileageBagCommand(packet.Sequence,use.Slot,operation.ToString("N")),token);
             var outcome=effect.Outcome as LocalMileageOutcome??throw new ProtocolException("Mileage owner omitted its result");
             if(outcome.Result==LocalMileageStatus.LeaseLost)throw new ProtocolException("Mileage account owner is retired");
             await context.RecordResultAsync("LocalMileage"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new{use.Slot,outcome.Before,outcome.After,outcome.Reason}));
@@ -129,7 +162,12 @@ public static class LocalMileageModule
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,507,packet.Sequence,LocalQuestTicketPackets.Rejected(use)),token);
                 return new("LocalMileage"+outcome.Result,outcome.Reason);
             }
-            await ProjectAsync(outcome,packet.Sequence,context,token);
+            var assets=outcome.Assets??throw new ProtocolException("Mileage bag use omitted its committed inventory");
+            var remaining=assets.Items.SingleOrDefault(row=>row.Location==0&&row.Slot==use.Slot);
+            var delta=remaining is null
+                ?LocalAssetsPackets.OrdinaryBagDelta(null,[],[use.Slot])
+                :LocalAssetsPackets.OrdinaryBagDelta(null,[LocalAssetsModule.ItemView(remaining)],[]);
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,14,packet.Sequence,delta),token);
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,524,packet.Sequence,LocalMileagePackets.Change(outcome.Before,outcome.After)),token);
             return new("LocalMileageBagUsed",null);
         }

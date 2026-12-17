@@ -473,6 +473,7 @@ public static class Program
         routes=LocalPetHatchModule.Routes(routes);
         routes=LocalCharacterRenameModule.Routes(routes);
         routes=LocalPetRenameModule.Routes(routes);
+        routes=LocalPetSpeechModule.Routes(routes);
         routes=LocalDisguiseModule.Routes(routes);
         routes=new LocalExperienceItemModule(services.GetRequiredService<LocalPvfItemTemplates>(),quests).Routes(routes);
         routes=routes.Concat(new LocalLevelTicketModule(quests).Routes());

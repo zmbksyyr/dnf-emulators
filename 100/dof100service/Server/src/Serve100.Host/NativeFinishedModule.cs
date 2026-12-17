@@ -70,6 +70,12 @@ public static class NativeFinishedModule
         RouteKey story=new(TransportKind.Game,PacketDirection.ClientToServer,1,1438),guide=new(TransportKind.Game,PacketDirection.ClientToServer,1,495);
         if(!registered.Contains(story))yield return new(story,new NativeClientViewFlags.StoryDigestAccepted());
         if(!registered.Contains(guide))yield return new(guide,new NativeClientViewFlags.UiGuideCompleted());
+        RouteKey support=new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalSupportGuidePackets.Request);
+        if(!registered.Contains(support))
+        {
+            BodyProbes.Register(support.Opcode,new ParseBodyProbe(body=>LocalSupportGuidePackets.Read(body)));
+            yield return new(support,new NativeClientViewFlags.SupportGuideCompleted());
+        }
         // 1/19 移动物品：末尾两个 U8 常为 0，会被当成块补齐裁掉，需要按解析结果选真实长度。
         BodyProbes.Register(19,new ParseProbe(body=>RequestParser.Move(body)));
         // 1/44 用药：保留字段全 0，同样会被裁短。
@@ -115,14 +121,14 @@ public static class NativeFinishedModule
             // 模板 0/342 是成品服样本角色的空已完成表，会把刚发的真实表覆盖掉。
             342 when account?.Selected is {} cleared=>LocalQuestsPackets.ClearedNative(cleared.Gameplay.Quests.Cleared),
             1370=>NativeClientViewFlags.StoryDigest(push.Body,account),
-            // 0/2078：样本取自成品服首登（回归欢迎信待展示=0102）；已展示状态为 0104。
+            // 保留兼容值。未下发欢迎信时也观察到 0102，不能据此判断回归资格或弹窗状态。
             2078=>Convert.FromHexString("0104000000000000"),
             426=>NativeClientViewFlags.UiGuides(push.Body,account),
+            LocalSupportGuidePackets.Notice=>NativeClientViewFlags.SupportGuides(push.Body,account),
             _=>push.Body
         };
-    // 0/1935 `01…` 是成品服 return_system.EventPopupShown=false 时才下发的“回归者欢迎信”弹出指令
-    // （样本为首登抓包）；无回归资格判定时不发，否则每次进城都弹“亲爱冒险家/欢迎回家”信件。
-    public static bool Sent(NativeFinishedTemplates.Push push)=>push.Opcode!=1935;
+    // 与 108 中隐藏的活动 2531 保持一致，避免套用样本账号的回归奖励可领状态和欢迎信。
+    public static bool Sent(NativeFinishedTemplates.Push push)=>push.Opcode is not (1811 or 1935);
     private sealed class PushAfter(IFrameHandler inner) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -131,9 +137,7 @@ public static class NativeFinishedModule
             // 先回 1/143 再推的话客户端不会发 1/1873，所以先推再交给原处理器回 1/143。
             if(packet.Opcode==143&&InTown(context.Session)&&FirstBootstrap(context.Session))
             {
-                foreach(var push in NativeFinishedTemplates.AfterBootstrap.Where(Sent))
-                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,push.Opcode,packet.Sequence,PushBody(context,push)),token);
-                await context.RecordResultAsync("NativeFinishedPushes",$"before=1/143; count={NativeFinishedTemplates.AfterBootstrap.Length}");
+                await SendPushes(NativeFinishedTemplates.AfterBootstrap,"before",packet,context,token);
                 var early=await inner.HandleAsync(packet,context,token);
                 var earlyFlags=Sessions.GetOrCreateValue(context.Session);Func<CancellationToken,Task>[] earlyActions;
                 lock(earlyFlags){earlyActions=[..earlyFlags.Actions];earlyFlags.Actions.Clear();}
@@ -159,10 +163,20 @@ public static class NativeFinishedModule
                 _=>null
             };
             if(pushes is null)return result;
-            foreach(var push in pushes.Where(Sent))
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,push.Opcode,packet.Sequence,PushBody(context,push)),token);
-            await context.RecordResultAsync("NativeFinishedPushes",$"after=1/{packet.Opcode}; count={pushes.Length}");
+            await SendPushes(pushes,"after",packet,context,token);
             return result;
+        }
+        private static async ValueTask SendPushes(NativeFinishedTemplates.Push[] pushes,string when,WirePacket packet,
+            RouteContext context,CancellationToken token)
+        {
+            int sent=0;
+            foreach(var push in pushes)
+            {
+                if(!Sent(push))continue;
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,push.Opcode,packet.Sequence,PushBody(context,push)),token);
+                sent++;
+            }
+            await context.RecordResultAsync("NativeFinishedPushes",$"{when}=1/{packet.Opcode}; count={sent}");
         }
         // 0/413 商城积分：模板是 0，换成账号钱包里的真实积分。
         private static byte[] PushBody(RouteContext context,NativeFinishedTemplates.Push push)
