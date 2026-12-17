@@ -12,6 +12,7 @@ public sealed record LocalEquipmentCraftOutcome(LocalAccountSnapshot Account,Loc
 {
     // Exact immutable transaction input for post-commit deltas and their immediate replay.
     public LocalAssetsSnapshot? BeforeAssets {get;init;}
+    public LocalEquipmentBookLevel? BookLevelError {get;init;}
     public string Status=>LeaseLost?"LeaseLost":Result is null?"Rejected":"Crafted";
     public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null?[]:Replay is null?[Account,Assets]:[Account,Assets,Replay];
 }
@@ -23,7 +24,8 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
         if(command is not LocalEquipmentCraftCommand craft)return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var published=context.Snapshot.Get<LocalAssetsSnapshot>();
-        CommandEffect Reject(string reason,bool lease=false)=>new("LocalEquipmentCraft",new LocalEquipmentCraftOutcome(account,published,Reason:reason,LeaseLost:lease));
+        CommandEffect Reject(string reason,bool lease=false,LocalEquipmentBookLevel? level=null)
+            =>new("LocalEquipmentCraft",new LocalEquipmentCraftOutcome(account,published,Reason:reason,LeaseLost:lease){BookLevelError=level});
         if(!LocalEntryRules.Owns(account,context.SessionId))return Reject("Equipment craft owner is retired",true);
         try
         {
@@ -54,7 +56,7 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
         }
         catch(LocalEntryLeaseException){return Reject("Equipment craft owner is retired",true);}
         catch(LocalEntryPersistenceException ex){return Reject("Equipment craft transaction rolled back: "+ex.Phase);}
-        catch(InvalidDataException ex){return Reject(ex.Message);}
+        catch(InvalidDataException ex){return Reject(ex.Message,level:ex.Data[nameof(LocalEquipmentBookLevel)] as LocalEquipmentBookLevel);}
         catch(OverflowException){return Reject("Equipment craft resource, quantity or wallet overflow");}
     }
     private sealed class Prepared : IPreparedCommandEffect
@@ -65,7 +67,8 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
             LocalEquipmentCraftPlan plan,string request,string scene)
         {
             _write=write;
-            LocalCommerceExecutor.ValidatePrepared(account,before,account.Selected!,plan.Assets,write.ProposedAccount,write.ProposedAssets);
+            var planned=LocalBattlePassGameplayProgress.Normalize(write,account,before,account.Selected!,plan.Assets);
+            LocalCommerceExecutor.ValidatePrepared(account,before,account.Selected!,planned,write.ProposedAccount,write.ProposedAssets);
             var outcome=new LocalEquipmentCraftOutcome(write.ProposedAccount,write.ProposedAssets,plan.Result,Apply:true){BeforeAssets=before};
             var replay=new LocalEquipmentCraftReplay(request,write.ProposedAssets.Revision,write.ProposedAssets.AccountRevision,scene,outcome);
             Success=new("LocalEquipmentCraft",outcome with {Replay=replay});

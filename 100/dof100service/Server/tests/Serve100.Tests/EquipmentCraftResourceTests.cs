@@ -26,6 +26,7 @@ internal static class EquipmentCraftResourceTests
     {
         yield return("Equipment craft actual100 beamsword101040585 and wisdom sword101040708 prices materials penalties and forging limits",ActualResources);
         yield return("Equipment craft actual100 portable devices and fixed tickets via quick slots and TCP",CommerceIntegrationTests.EquipmentConsumableTcp);
+        yield return("Equipment craft actual100 amplification book 490709503 validates target level and book identity before TCP replay and reconnect",CommerceIntegrationTests.EquipmentBookTcp);
     }
     private static Task Run(Action action){action();return Task.CompletedTask;}
 
@@ -92,7 +93,14 @@ internal static class EquipmentCraftResourceTests
     {
         using var effective=EffectiveConfiguration.Load(Program.Root);
         using var provider=new PvfResourceProvider(effective.PvfPath,effective.ClientProfilePath);
-        var commerce=new LocalCommerceCatalog(provider);commerce.Prepare();
+        // Prepare unrelated premium products under the same content policy as the host.
+        var commerce=new LocalCommerceCatalog(provider);bool previous=ResourcePins.Strict;
+        try
+        {
+            ResourcePins.Strict=!string.Equals(effective.Settings["Resources:StrictContentPins"],"false",StringComparison.OrdinalIgnoreCase);
+            commerce.Prepare();
+        }
+        finally{ResourcePins.Strict=previous;}
         var catalog=new LocalEquipmentCraftCatalog(provider,commerce);catalog.Prepare([101040585,101040708]);
         var character=new LocalCharacter(1,0,"catalog",0,100,0,0,new(ImmutableDictionary<string,long>.Empty),2,2,0,0,0,0,"");
         commerce.RequireCraft(character,LocalEquipmentCraftMethod.Reinforce,17);

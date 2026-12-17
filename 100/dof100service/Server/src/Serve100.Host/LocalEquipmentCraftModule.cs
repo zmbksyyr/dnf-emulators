@@ -32,7 +32,13 @@ public static class LocalEquipmentCraftModule
                     Revision=outcome.Assets?.Revision,Result=outcome.Result,ClientUI="NOT_OBSERVED"}));
             if(outcome.LeaseLost)throw new ProtocolException("Equipment crafting account owner is retired");
             if(outcome.Result is not {} result || outcome.Assets is not {} assets)
-            {await Send(1,opcode,LocalEquipmentCraftPackets.Rejected(Error()));return new("LocalEquipmentCraftRejected",outcome.Reason);}
+            {
+                await Send(1,opcode,LocalEquipmentCraftPackets.Rejected(Error()));
+                if(opcode==LocalEquipmentCraftPackets.AmplifyBookOpcode && outcome.BookLevelError is {} level)
+                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                        $"该增幅书要求装备至少{level.Required}级，当前装备为{level.Actual}级，未消耗增幅书。"));
+                return new("LocalEquipmentCraftRejected",outcome.Reason);
+            }
             byte[] ack;
             if(opcode is 80 or 1734)
             {
@@ -106,7 +112,7 @@ public static class LocalEquipmentCraftModule
             {
                 var r=LocalEquipmentCraftPackets.ReadAmplifyBook(packet.Body);
                 return new(packet.Sequence,LocalEquipmentCraftMethod.Ticket,0,checked((ushort)r.TargetSlot),checked((uint)r.TargetItemId),r.BookSlot,
-                    Selection:r.SelectedOption,DisplayName:r.DisplayName){RawMethod=r.Action,BookAction=r.Action};
+                    Selection:r.SelectedOption,DisplayName:r.DisplayName){RawMethod=r.Action,BookAction=r.Action,BookItemId=r.BookItemId};
             }
             if(opcode==430)
             {

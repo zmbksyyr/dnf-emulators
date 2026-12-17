@@ -73,7 +73,10 @@ public sealed record LocalEquipmentCraftCommand(ushort Sequence,LocalEquipmentCr
     // Native205 action: 0 invest, 1 reinvest (twist), 2 random upgrade. -1
     // marks a use that did not come from the amplification book packet.
     public int BookAction {get;init;}=-1;
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public uint? BookItemId {get;init;}
 }
+public sealed record LocalEquipmentBookLevel(int Required,int Actual);
 public sealed record LocalEquipmentCraftInput(LocalEquipmentCraftCommand Command,Guid InstanceId,int Draw,
     LocalEquipmentCraftQuote Quote,string SourceHash,string EnchantHash)
 {
@@ -342,7 +345,8 @@ public static class LocalEquipmentCraftRules
             LocalEquipmentTicketKind.Forge or LocalEquipmentTicketKind.PortableForge=>command.Method==LocalEquipmentCraftMethod.Forge,
             _=>false
         };
-        if(!matches || command.BookAction>=0 && ticket.Kind!=LocalEquipmentTicketKind.Book)
+        if(!matches || command.BookAction>=0 && ticket.Kind!=LocalEquipmentTicketKind.Book
+            || command.BookItemId is {} bookId && (ticket.Kind!=LocalEquipmentTicketKind.Book || bookId!=ticket.TemplateId))
             throw new InvalidDataException("Crafting consumable differs from the requested equipment action");
         if(character.Level<ticket.MinimumCharacterLevel || character.Level>ticket.MaximumCharacterLevel
             || definition.MinimumLevel<ticket.MinimumEquipmentLevel || definition.MinimumLevel>ticket.MaximumEquipmentLevel
@@ -381,8 +385,13 @@ public static class LocalEquipmentCraftRules
                 // The registered action decides whether the book cleans, twists or
                 // rewrites an existing amplification. Level stays untouched unless
                 // the random upgrade action supplies its own weighted levels.
-                if(!definition.CanAmplify || definition.MinimumLevel<ticket.BookMinimumLevel
-                    || definition.Rarity is <2 or >7 || definition.TargetEquipmentSlot is <12 or >25 or 13)
+                if(definition.MinimumLevel<ticket.BookMinimumLevel)
+                {
+                    var error=new InvalidDataException("Equipment level is below the amplification book minimum");
+                    error.Data[nameof(LocalEquipmentBookLevel)]=new LocalEquipmentBookLevel(ticket.BookMinimumLevel,definition.MinimumLevel);
+                    throw error;
+                }
+                if(!definition.CanAmplify || definition.Rarity is <2 or >7 || definition.TargetEquipmentSlot is <12 or >25 or 13)
                     throw new InvalidDataException("Equipment target is not eligible for the amplification book");
                 int action=command.BookAction>=0?command.BookAction:ticket.BookAction;
                 if(ticket.BookAction<0)

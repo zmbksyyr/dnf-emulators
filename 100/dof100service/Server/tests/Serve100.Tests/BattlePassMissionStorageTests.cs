@@ -12,6 +12,7 @@ internal static class BattlePassMissionStorageTests
         yield return("Battle Pass repair mission shares original debit durability receipt rollback and reconnect",RepairProgress);
         yield return("Battle Pass native shop visit fixed mission increment atomic rollback no-op and reconnect",ShopVisit);
         yield return("Battle Pass enchant mission shares bead transaction including same-card reapplication",EnchantProgress);
+        yield return("Battle Pass reinforcement mission commits through the crafting executor with the original debit",ReinforceProgress);
     }
     private static async Task SetPhase(QuestCinematicTests.Fixture f,LocalEntryPhase phase)
     {
@@ -71,6 +72,41 @@ internal static class BattlePassMissionStorageTests
         var refreshed=await Execute(f,definition,new LocalBattlePassMissionRefreshCommand(),now.AddDays(1));
         Check.Equal("MissionsRefreshed",refreshed.Status);Check.True(accepted.MissionState.Season.SequenceEqual(f.Account.Premium.BattlePass.MissionState.Season));
         Check.Equal(accepted.MissionState.WeeklyClaims,f.Account.Premium.BattlePass.MissionState.WeeklyClaims);
+    }
+    private static async Task ReinforceProgress()
+    {
+        var f=await EquipmentCraftTests.Seed("battlepass-reinforce");
+        var now=new DateTimeOffset(2026,10,19,6,0,0,TimeSpan.FromHours(8));
+        var definition=BattlePassMissionTests.Definition();
+        definition=definition with {Missions=definition.Missions.SetItem(1,new(1,3,200,16,"reinforce",-1))};
+        f.Store.BindBattlePassDefinition(definition,()=>now);
+        Check.Equal("MissionsRefreshed",(await Execute(f,definition,new LocalBattlePassMissionRefreshCommand(),now)).Status);
+        LocalItemAsset Item(uint id)=>LocalItemRules.All(f.Assets).Single(i=>i.Template.TemplateId==id);
+        var weapon=Item(EquipmentCraftTests.Weapon);var material=Item(EquipmentCraftTests.Material);
+        var command=new LocalEquipmentCraftCommand(1,LocalEquipmentCraftMethod.Reinforce,weapon.Location,weapon.Slot,
+            weapon.Template.TemplateId,MaterialSlot:checked((short)material.Slot),Npc:1);
+        int draw=0;
+        var executor=new LocalEquipmentCraftExecutor(f.Store,new EquipmentCraftTests.Catalog(),new EquipmentCraftTests.Templates(),
+            new FoundationExecutor(),()=>draw);
+        var before=f.Assets;
+        // Both a failed roll that keeps the level and a successful upgrade are attempts.
+        foreach(ushort sequence in new ushort[]{1,2})
+        {
+            draw=sequence==1?0:99999;
+            var effect=await executor.ExecuteAsync(command with {Sequence=sequence},f.Context(),default);
+            using var prepared=effect.Prepared;
+            var result=(LocalEquipmentCraftOutcome)(prepared?.Commit()??prepared?.Success??effect).Outcome!;
+            Check.True(result.Apply && result.Result?.Succeeded==(sequence==2),result.Reason??"Unexpected reinforcement outcome");
+            f.Account=result.Account;f.Assets=result.Assets!;
+            Check.Equal((int)sequence,f.Account.Premium.BattlePass.MissionState.Daily.Single(r=>r.Id==1).Progress);
+        }
+        Check.Equal(before.Revision+2,f.Assets.Revision);
+        Check.Equal(before.AccountRevision+2,f.Assets.AccountRevision);
+        await f.Reconnect(Guid.NewGuid());
+        Check.Equal(2,f.Account.Premium.BattlePass.MissionState.Daily.Single(r=>r.Id==1).Progress);
+        Check.Equal((byte)1,Item(EquipmentCraftTests.Weapon).Attributes.Reinforcement);
+        Check.Equal(material.Count-4,Item(EquipmentCraftTests.Material).Count);
+        Check.Equal(before.Gold-200,f.Assets.Gold);
     }
     private static async Task EnchantProgress()
     {

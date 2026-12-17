@@ -1,10 +1,11 @@
+using System.Buffers.Binary;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
 
-// Ordinary purchase/storage only. Resource enchant/socket effects are not executed.
+// Template and socket resource contracts. The command and transaction are tested in AvatarEmblemTests.
 internal static class EmblemResourceTests
 {
     private const string SyntheticHash="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -37,10 +38,43 @@ internal static class EmblemResourceTests
     {
         yield return("Emblem exact twenty ordinary shop resources use native fixed289 through360 core ranges",OrdinaryCores);
         yield return("Emblem resource exceptions reject unknown IDs changed type permissions sockets and special detail",InvalidShapes);
+        yield return("Emblem socket device resolves only a complete unambiguous town action",SocketDevices);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
         yield return("Actual readonly Daphne shop twenty emblem templates prepare with independent pinned hashes",ActualResources);
+        yield return("Actual event socket device opens a rare ring for two red emblems and survives reconnect",ActualRing);
+    }
+    private static async Task ActualRing()
+    {
+        using var effective=EffectiveConfiguration.Load(Program.Root);
+        using var provider=new PvfResourceProvider(effective.PvfPath,effective.ClientProfilePath);
+        var templates=new LocalPvfItemTemplates(provider);var catalog=new LocalEmblemSocketCatalog(provider);
+        const uint ring=100322708,device=490709680,stamina=2500026,intelligence=2500023;
+        var now=DateTimeOffset.UtcNow;
+        LocalAssetGrant Grant(uint id,uint count)
+        {
+            templates.PrepareGm(id);
+            return LocalGiftBoxRules.Grant(templates.GetGm(id)!,count,now,123456);
+        }
+        var f=await QuestCinematicTests.Fixture.Create("event-socket");
+        var assets=LocalAssetsRules.PlanGrant(f.Account,f.Assets,Grant(ring,1),Grant(device,4),Grant(stamina,4),Grant(intelligence,4));
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,assets,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        LocalItemAsset Item(uint id)=>LocalItemRules.All(f.Assets).Single(x=>x.Template.TemplateId==id);
+        var target=Item(ring);
+        var open=LocalEquipmentSocketRules.Plan(f.Account,f.Assets,new(1,target.Slot,13,Item(device).Slot),catalog,now.ToUnixTimeSeconds());
+        using(var write=await f.Store.PrepareEquipmentSocketAsync(f.Account,f.Assets,open,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var embed=LocalEquipmentEmblemRules.Plan(f.Account,f.Assets,new(2,target.Slot,13,
+            [new(Item(stamina).Slot,14,0),new(Item(intelligence).Slot,15,1)]),catalog,now.ToUnixTimeSeconds());
+        using(var write=await f.Store.PrepareEquipmentEmblemAsync(f.Account,f.Assets,embed,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        await f.Reconnect(Guid.NewGuid());
+        var saved=Item(ring);Check.Equal(target.InstanceId,saved.InstanceId);Check.Equal((byte)2,saved.Raw119[60]);
+        Check.Equal(stamina,BinaryPrimitives.ReadUInt32LittleEndian(saved.Raw119.AsSpan(61,4)));
+        Check.Equal(intelligence,BinaryPrimitives.ReadUInt32LittleEndian(saved.Raw119.AsSpan(65,4)));
+        foreach(uint id in new[]{device,stamina,intelligence})Check.Equal(3u,Item(id).Count);
     }
     private static char Socket(uint id)=>(char)('A'+(id/10000-250));
     private static string Text(uint id)=>"[stackable type]\n`[avatar emblem]` 0\n[minimum level]\n1\n[usable job]\n`[all]`\n"+
@@ -84,6 +118,20 @@ internal static class EmblemResourceTests
             Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(unknown,false,Text(2500000),SyntheticHash));
         return Task.CompletedTask;
     }
+    private static Task SocketDevices()
+    {
+        const string basic="[stackable type]\n`[etc]` 0\n[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n"
+            +"[action type]\n`[add equipment socket]`\n[/action type]\n";
+        const string places="[action usable place]\n`[seria room]` `[village]` `[dont use assult]`\n[/action usable place]\n";
+        static bool Device(string text)=>LocalEmblemSocketCatalog.IsSocketMaterial(new GiftResourceScript(text));
+        Check.True(Device(basic)&&Device(basic+places));
+        foreach(string invalid in new[]{basic.Replace("[etc]","[material]"),basic.Replace("[add equipment socket]","[portable upgrade]"),
+            basic.Replace("[/action type]",""),basic.Replace("socket]`","socket]` 1"),basic+"[check usable itemlevel]\n55 100\n",
+            basic+places.Replace("[village]","[dungeon]")})
+            Check.True(!Device(invalid));
+        Check.Throws<InvalidDataException>(()=>Device(basic+"[action type]\n`[add equipment socket]`\n[/action type]\n"));
+        return Task.CompletedTask;
+    }
     private static Task ActualResources()
     {
         using var effective=EffectiveConfiguration.Load(Program.Root);
@@ -98,6 +146,14 @@ internal static class EmblemResourceTests
         const string local="E148D741F259209B788E9ABE3B3D7A0BDCA7DEF633FC7A80D5BD0CF9D4F7D05B";
         if(Convert.ToHexString(digest)!=local)Check.True(actual.SequenceEqual(PinnedHashes),"Unrecognized Daphne emblem resource set");
         var sockets=new LocalEmblemSocketCatalog(provider);
+        foreach(uint device in new uint[]{2749124,490709680})
+            Check.Equal(provider.Probe(index.Entries[device]).Sha256,sockets.SocketMaterialHash(device));
+        Check.True(sockets.SocketMaterialHash(490709626) is null&&sockets.SocketMaterialHash(2500026) is null);
+        Check.True(sockets.SocketEquipment(400330400) is null&&sockets.SocketEquipment(27098) is null);
+        Check.True(sockets.SocketEquipment(400070174) is {Rarity:0,WornSlot:14});
+        Check.True(sockets.SocketEquipment(100322708) is {Rarity:2,WornSlot:21});
+        Check.True(sockets.EquipmentSocketTypes(21).SequenceEqual(new ushort[]{1,1}));
+        Check.Equal(1,sockets.EmblemColor(2500026));Check.Equal(1,sockets.EmblemColor(2500023));
         for(int i=0;i<Ids.Length;i++)
         {
             Check.Equal(1<<(Socket(Ids[i])-'A'),sockets.EmblemColor(Ids[i]));

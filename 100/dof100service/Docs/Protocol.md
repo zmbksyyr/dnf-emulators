@@ -257,9 +257,12 @@ C2S/Game/class1/op44 有 15 个有效字节，兼容第 16 字节为零的形式
 | C2S Game/class1 | 完整字段 | 长度 |
 | --- | --- | --- |
 | 80 | method U8,list U8,slot U16,itemId U32,material I16,protection I16,name DSTR,npc I16,npcMaterial I16 | 20+nameBytes |
+| 205 | action U8,targetSlot I16,targetItemId U32,bookSlot I16,bookItemId U32,option U8，action 2 另带 name DSTR | 14 或 18+nameBytes |
 | 1734 | space U8,slot U16,itemId U32,material I16，其后为零对齐尾 | 9或12 |
 | 430 | list U8,slot U16,itemId U32,material I16,name DSTR,mode U8 | 14+nameBytes |
 | 272 | sourceList U8,sourceSlot U16,targetList U8,targetSlot U16,selection I32 | 10 |
+
+205 同时核对装备和增幅书的槽位及模板。提交后依次发送 ACK205 和 N14 背包差量。成功应答为 `01,action U8,bookSlot I16,remaining U32,targetSlot I16,attribute U8,0 U16`，action 2 追加新等级 U8。装备等级低于增幅书要求时，本服在拒绝应答后补发 N488，说明所需等级和实际等级。这是本服提示，未确认成品服在此分支的提示方式。
 
 两轮历史空请求记录中，C80、430、272、1734 的同号应答应用体均为 `00 02 00`，C205 为 `00 11 00`。本服在解析阶段拒绝空请求，不提交打造命令。此差异只适用于空体，非空截断、材料不足、资格不符及已扣费的概率失败不能据此统一改码。原生长度探针须保留 80 名字后的两个 I16、430 的 mode、272 的完整 selection、1734 的材料槽和 205 的选项。205 的 action 2 还须保留完整的名字长度前缀。以上字段即使为零也计入应用长度。
 

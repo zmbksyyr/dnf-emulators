@@ -7,6 +7,9 @@ public interface ILocalEmblemCatalog
 {
     // Native socket-type bits declared by etc/chn_equipmentsockettypelist.etc for one worn slot.
     ImmutableArray<ushort> EquipmentSocketTypes(ushort wornSlot);
+    // Only stackables declaring the socket-opening action supply a material hash.
+    string? SocketMaterialHash(uint templateId);
+    (ushort WornSlot,byte Rarity,string Hash)? SocketEquipment(uint templateId);
     // Native allowed socket mask from the item's [avatar emblem target type];0 means it is not an emblem.
     int EmblemColor(uint templateId);
 }
@@ -204,18 +207,24 @@ public static class LocalEquipmentSocketRules
         var inventory=LocalItemRules.All(before).ToList();
         var target=inventory.SingleOrDefault(x=>x.Location==0&&x.Slot==request.TargetSlot)
             ??throw new InvalidDataException("Equipment socket target slot is empty");
-        if(target.Template.Kind!=LocalItemKind.Equipment
+        if(target.Template.Kind!=LocalItemKind.Equipment||!target.Template.WornSlotIsNative||!LocalItemQuickSlots.OpenInventory(target,before)
             ||target.Template.ResourceExpiration is {} deadline&&deadline<=now
             ||target.Attributes.Locked||target.Attributes.ExpiresAt is {} expiry&&expiry<=now||target.Raw119.Length!=119)
             throw new InvalidDataException("Equipment socket requires a matching unlocked equipment in the main bag");
         if(target.Raw119[60]!=0)throw new InvalidDataException("Equipment already has an opened emblem socket");
+        if(catalog.SocketEquipment(target.Template.TemplateId) is not {} equipment||equipment.Rarity<2
+            ||equipment.WornSlot!=target.Template.WornSlot||equipment.Hash!=target.Template.ResourceHash)
+            throw new InvalidDataException("Equipment socket requires rare or better equipment of a matching type");
         var types=catalog.EquipmentSocketTypes(target.Template.WornSlot);
         if(types.Length is <1 or >2)throw new InvalidDataException("Equipment worn slot declares no native emblem socket");
         var material=inventory.SingleOrDefault(x=>x.Location==0&&x.Slot==request.MaterialSlot)
             ??throw new InvalidDataException("Equipment socket material slot is empty");
-        if(material.Template.TemplateId!=MaterialTemplate||material.Template.Kind!=LocalItemKind.Stackable||material.Count==0
+        if(material.Template is not {Kind:LocalItemKind.Stackable,FirstBagSlot:65,LastBagSlot:120}
+            ||material.Count==0||!LocalItemQuickSlots.OpenInventory(material,before)
+            ||character.Level<material.Template.MinimumLevel||character.Job>=16||(material.Template.UsableJobs&(1<<character.Job))==0
             ||material.Template.ResourceExpiration is {} materialEnd&&materialEnd<=now
-            ||material.InstanceId==Guid.Empty||material.Attributes.Locked||material.Attributes.ExpiresAt is {} end&&end<=now)
+            ||material.InstanceId==Guid.Empty||material.Attributes.Locked||material.Attributes.ExpiresAt is {} end&&end<=now
+            ||catalog.SocketMaterialHash(material.Template.TemplateId) is not {} hash||hash!=material.Template.ResourceHash)
             throw new InvalidDataException("Equipment socket requires its native socket-opening device");
         if(material.InstanceId==target.InstanceId)throw new InvalidDataException("Equipment socket material must be another slot");
         var raw=target.Raw119.ToArray();raw[60]=checked((byte)types.Length);

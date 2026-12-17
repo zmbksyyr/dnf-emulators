@@ -157,6 +157,100 @@ internal static partial class CommerceIntegrationTests
         Check.Equal((byte)7,CraftItem(saved,amplified).Attributes.Reinforcement);
         Check.True(LocalItemRules.All(saved).All(x=>x.Template.TemplateId is not (ticket or furnace or forgeTicket or amplifier or amplifyTicket)));
         await CashCartBarrier(socket,1879);
+
+        // A timed +11 diamond ticket in the quick bar can fail its roll. Either outcome
+        // consumes exactly one ticket, without charging gold or starting an NPC attempt.
+        const uint diamond=490708604;
+        string timed=await CraftSeed("diamond",extra:[Grant(sword),Grant(490708083,6),Grant(diamond)]);
+        await using var other=await Fixture.Create(timed,items:items,craft:craft);
+        using var client=await other.Open();await Enter(client);
+        var inventory=await other.Store.ReadAssetsAsync(other.Account,default);
+        Check.Equal((ushort)11,CraftItem(inventory,sword).Slot);
+        Check.Equal((ushort)5,CraftItem(inventory,diamond).Slot);
+        Check.True(CraftItem(inventory,diamond).Attributes.ExpiresAt>DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        craft.PrepareUse(sword,diamond);
+        var click=new LocalEquipmentCraftCommand(1890,LocalEquipmentCraftMethod.Reinforce,0,11,sword,5);
+        var win=LocalEquipmentCraftRules.Plan(other.Account,inventory,click,craft,items,89999);
+        var loss=LocalEquipmentCraftRules.Plan(other.Account,inventory,click,craft,items,90000);
+        Check.Equal((byte)11,win.Result.NewLevel);Check.Equal((byte)0,loss.Result.NewLevel);
+        Check.True(win.Result.Succeeded && !loss.Result.Succeeded);
+        Check.True(LocalBattlePassGameplayEvents.Events(other.Account,inventory,other.Account.Selected!,win.Assets).IsEmpty);
+        var body=Use(5);
+        await Send(client,80,body,1890);
+        var answer=(await Expected(client,1,80,1890)).Body;
+        Check.Equal(27,answer.Length);Check.True(answer[12] is 0 or 1);
+        var rolled=answer[12]==0?win:loss;
+        var ticketAck=UpgradeAck(0,5,0,0,rolled.Result.ResultCode,rolled.Result.NewLevel,11);
+        ticketAck[10]=1;Check.Bytes(ticketAck,answer);
+        var update=await CraftUpgradeProjection(client,1890);
+        Check.Equal((ushort)5,BinaryPrimitives.ReadUInt16LittleEndian(CraftDeltaRow(update,uint.MaxValue)));
+        await Send(client,80,body,1890);
+        Check.Bytes(answer,(await Expected(client,1,80,1890)).Body);
+        Check.Bytes(update,await CraftUpgradeProjection(client,1890));
+        var final=await other.Store.ReadAssetsAsync(other.Account,default);
+        Check.Equal(inventory.Revision+1,final.Revision);Check.Equal(inventory.Gold,final.Gold);
+        Check.Equal(rolled.Result.NewLevel,CraftItem(final,sword).Attributes.Reinforcement);
+        Check.True(LocalItemRules.All(final).All(x=>x.Template.TemplateId!=diamond));
+        Check.Equal(6U,CraftItem(final,490708083).Count);
+    }
+    internal static async Task EquipmentBookTcp()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var pvf=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var craft=new LocalEquipmentCraftCatalog(pvf);craft.Prepare([]);
+        var items=new LocalPvfItemTemplates(pvf);
+        const uint book=490709503,low=27098,eligible=101040585;
+        LocalAssetGrant Grant(uint id)
+        {
+            items.PrepareGm(id);
+            return LocalGiftBoxRules.Grant(items.GetGm(id)!,1,DateTimeOffset.UtcNow,123456);
+        }
+        var sword=Grant(low);
+        sword=sword with {Attributes=sword.Attributes with {Reinforcement=31},Raw119=sword.Raw119.SetItem(10,31)};
+        string folder=await CraftSeed("amplification-book",extra:[sword,Grant(eligible),Grant(book)]);
+        await using var fixture=await Fixture.Create(folder,items:items,craft:craft);
+        Task<LocalAssetsSnapshot> ReadSaved()=>fixture.Store.ReadAssetsAsync(fixture.Account,default);
+        LocalItemAsset applied;
+        using(var socket=await fixture.Open())
+        {
+            await Enter(socket);var before=await ReadSaved();
+            var source=CraftItem(before,book);var target=CraftItem(before,eligible);
+            byte[] Use(uint id,uint bookId)=>new PacketWriter().U8(2).U16(CraftItem(before,id).Slot).U32(id)
+                .U16(source.Slot).U32(bookId).U8(3).Block(Convert.FromHexString(id==low
+                    ?"CEDED3B0BDA3202D20B0ACC0D7C5B5":"B0B5BADACAA5D5BDD6AECBDDBBD8203A20B9E2BDA3")).Bytes();
+            await Send(socket,205,Use(low,book),1880);
+            Check.Bytes([0,17,0],(await Expected(socket,1,205,1880)).Body);
+            Check.Bytes(LocalServerNoticePackets.Announcement("该增幅书要求装备至少55级，当前装备为50级，未消耗增幅书。"),
+                (await Expected(socket,0,488,1880)).Body);
+            Check.True(LocalItemRules.SameAssets(before,await ReadSaved()));
+            await Send(socket,205,Use(eligible,8238),1881);
+            Check.Bytes([0,17,0],(await Expected(socket,1,205,1881)).Body);
+            Check.True(LocalItemRules.SameAssets(before,await ReadSaved()));
+
+            byte[] request=Use(eligible,book);
+            await Send(socket,205,request,1882);
+            var ack=(await Expected(socket,1,205,1882)).Body;
+            Check.Equal(14,ack.Length);byte level=ack[13];Check.True(level is >=9 and <=12);
+            Check.Bytes(new PacketWriter().U8(1).U8(2).U16(source.Slot).U32(0).U16(target.Slot).U8(3).U16(0).U8(level).Bytes(),ack);
+            var delta=await CraftUpgradeProjection(socket,1882);var row=CraftDeltaRow(delta,eligible);
+            Check.Equal(level,row[10]);Check.Equal((byte)3,row[19]);
+            Check.Equal(source.Slot,BinaryPrimitives.ReadUInt16LittleEndian(CraftDeltaRow(delta,uint.MaxValue)));
+            var saved=await ReadSaved();applied=CraftItem(saved,eligible);
+            Check.Equal(before.Revision+1,saved.Revision);Check.Equal(before.Gold,saved.Gold);
+            Check.Equal(target.InstanceId,applied.InstanceId);Check.Equal(level,applied.Attributes.Reinforcement);
+            Check.Equal((byte)3,applied.Attributes.AmplificationType);Check.Equal((ushort)0,applied.Attributes.AmplificationValue);
+            Check.True(LocalItemRules.Same(CraftItem(before,low),CraftItem(saved,low)));
+            Check.True(LocalItemRules.All(saved).All(x=>x.Template.TemplateId!=book));
+            await Send(socket,205,request,1882);
+            Check.Bytes(ack,(await Expected(socket,1,205,1882)).Body);Check.Bytes(delta,await CraftUpgradeProjection(socket,1882));
+            Check.True(LocalItemRules.SameAssets(saved,await ReadSaved()));await CashCartBarrier(socket,1883);
+        }
+        using var reconnect=await fixture.Open();var bag=(await Enter(reconnect)).Body;
+        Check.Equal(applied.Attributes.Reinforcement,CraftBagRow(bag,eligible)[10]);
+        Check.Equal((byte)3,CraftBagRow(bag,eligible)[19]);
+        var restored=await ReadSaved();Check.True(LocalItemRules.Same(applied,CraftItem(restored,eligible)));
+        Check.Equal((byte)31,CraftItem(restored,low).Attributes.Reinforcement);
+        Check.True(LocalItemRules.All(restored).All(x=>x.Template.TemplateId!=book));
     }
     private static async Task EquipmentUpgradeTcp()
     {
