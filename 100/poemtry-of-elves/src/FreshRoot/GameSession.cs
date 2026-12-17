@@ -112,7 +112,14 @@ public sealed class GameSession
     public DateTimeOffset DungeonEnteredAt;
     public DateTimeOffset? LastCombatWearRun;
     public Dictionary<byte,long>? PremiumDeadlines;
+    public string? ClientGuildName;
+    public string? ClientGuildIntro;
+    public string? ClientGuildWitness;
+    public bool ClientGuildCertified;
     public DateTimeOffset? HpMpRecoveryUsedRun;
+    public int GuildInviteGuild;
+    public int GuildInviteFrom;
+    public long GuildInviteExpires;
     public string? CrystalCycleScene;
     public DateTimeOffset CrystalCycleStartedAt;
 

@@ -959,6 +959,71 @@ using (var pcDb=new TestDatabase("premium_contracts"))
     Check(hpmpFrames.Any(f=>f.Cls==1&&f.Op==897&&f.Body.Length==77&&f.Body[5+4*9+8]==1),"hp/mp recovery report marks slot4 used in dungeon");
 }
 
+// 公会客户端协议：C156 查名 → C731 介绍 → C733 认证邀请 → C68 创建 → 目录/成员/重名检查。
+using (var gcDb=new TestDatabase("guild_client"))
+{
+    var gcHero=new CharRow(111,"local111",0,"guild111",100,0,JsonSerializer.Serialize(new{
+        level=100,job=0,gold=300000,inventory=Array.Empty<object>(),equipment=new object[]{new object[]{13,100060745}}}));
+    gcDb.Seed(gcHero);
+    var gcStore=gcDb.Open();
+    var gcGame=new GameServer(gcDb.Cfg,gcStore,gcDb.Log);
+    const BindingFlags gcFlags=BindingFlags.Instance|BindingFlags.NonPublic;
+    var gcOnline=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",gcFlags)!.GetValue(gcGame)!;
+    var gcs=new GameSession{Authed=true,Selected=gcHero,Account=gcHero.AccountId,Phase="Town",Town=38,Area=1,Stream=new MemoryStream()};
+    gcOnline[gcHero.Id]=gcs;
+    async Task SendGc(ushort op,byte[] body)=>await (Task)typeof(GameServer).GetMethod("DispatchAsync",gcFlags)!.Invoke(gcGame,[gcs.Stream,gcs,"local",op,body])!;
+    List<(byte Cls,ushort Op,byte[] Body)> GcFrames(){
+        var raw=((MemoryStream)gcs.Stream).ToArray();var list=new List<(byte Cls,ushort Op,byte[] Body)>();
+        for(int at=0;at+16<=raw.Length;){ushort op=BitConverter.ToUInt16(raw,at+1);int total=BitConverter.ToInt32(raw,at+3);int len=total-16;
+            if(len<0||at+total>raw.Length)break;list.Add((raw[at],op,raw.AsSpan(at+16,len).ToArray()));at+=total;}
+        gcs.Stream.SetLength(0);gcs.Stream.Position=0;return list;
+    }
+    byte[] Block(string text){var bytes=System.Text.Encoding.GetEncoding(54936).GetBytes(text);var w=new List<byte>();Wire.PutU32(w,(uint)bytes.Length);w.AddRange(bytes);return w.ToArray();}
+    // 查名可用
+    await SendGc(156,Block("测试公会"));
+    var nameFrames=GcFrames();
+    Check(nameFrames.Any(f=>f.Cls==1&&f.Op==156&&f.Body.SequenceEqual(new byte[]{1})),"guild name check available");
+    // 介绍文字
+    await SendGc(731,Block("欢迎加入"));
+    var introFrames=GcFrames();
+    Check(introFrames.Any(f=>f.Cls==1&&f.Op==731&&f.Body.SequenceEqual(new byte[]{1})),"guild introduction accepted");
+    // 认证邀请（私服自动通过）
+    var invite=new List<byte>{1};invite.AddRange(Block("认证人"));
+    await SendGc(733,invite.ToArray());
+    var invFrames=GcFrames();
+    Check(invFrames.Any(f=>f.Cls==1&&f.Op==733&&f.Body.SequenceEqual(new byte[]{1}))
+        &&invFrames.Any(f=>f.Cls==0&&f.Op==673&&f.Body.SequenceEqual(new byte[]{1})),"guild certification invite auto-accepted");
+    // 创建扣 30 万
+    await SendGc(68,new byte[]{1,0,0,0});
+    var createFrames=GcFrames();
+    var ack68=createFrames.FirstOrDefault(f=>f.Cls==1&&f.Op==68);
+    var n71=createFrames.FirstOrDefault(f=>f.Cls==0&&f.Op==71);
+    var n70=createFrames.FirstOrDefault(f=>f.Cls==0&&f.Op==70);
+    var guildAfter=gcStore.FindCharacter(111)!;
+    Check(ack68.Op==68&&ack68.Body.SequenceEqual(new byte[]{1})
+        &&n71.Op==71&&n71.Body.Length>8&&BitConverter.ToUInt32(n71.Body,0)==1
+        &&n70.Op==70&&n70.Body.Length>100
+        &&createFrames.Any(f=>f.Cls==0&&f.Op==127&&f.Body.SequenceEqual(new byte[]{1}))
+        &&createFrames.Any(f=>f.Cls==0&&f.Op==2)
+        &&createFrames.Any(f=>f.Cls==0&&f.Op==13)
+        &&CharStore.GetGold(guildAfter)==0
+        &&gcStore.ReadGuildBook().Guilds.SingleOrDefault(g=>g.Members.ContainsKey(111))?.Name=="测试公会",
+        "guild client create sends ACK68/N71/N70/N127/N2/N13 and debits 300000: "+string.Join(",",createFrames.Select(f=>$"{f.Cls}:{f.Op}:{f.Body.Length}")));
+    // 目录请求 1445 mode2 返回 1 个公会
+    await SendGc(1445,new byte[]{2,0,0,0,0,0});
+    var dirFrames=GcFrames();
+    var dirFrame=dirFrames.FirstOrDefault(f=>f.Cls==1&&f.Op==1445);
+    Check(dirFrame.Op==1445&&dirFrame.Body.Length>10&&dirFrame.Body[0]==1&&BitConverter.ToUInt32(dirFrame.Body,1)==1,
+        "guild directory lists created guild");
+    // 成员列表 140 与重名校验 107
+    await SendGc(140,new byte[]{0,0,0,0});
+    var memFrames=GcFrames();
+    Check(memFrames.Any(f=>f.Cls==1&&f.Op==140&&f.Body.Length>10&&f.Body[0]==1&&BitConverter.ToUInt32(f.Body,1)==1),"guild members returns created guild");
+    await SendGc(156,Block("测试公会"));
+    var dupFrames=GcFrames();
+    Check(dupFrames.Any(f=>f.Cls==1&&f.Op==156&&f.Body.SequenceEqual(new byte[]{0,0,0})),"guild name check for member rejected with error 0");
+}
+
 // Mode1 装备行守护珠：数据区在模板 offset 61（Late(0x65,8) 块），不能写 65 破坏 69/70 字节块头。
 {
     var gems = "0000000040000000";
@@ -1088,4 +1153,415 @@ using (var ctDb=new TestDatabase("premium_gaps"))
     Check(CharStore.GetInventory(crStore.FindCharacter(204)).All(i=>i.ItemId!=3037)
         &&cycLast.Any(f=>f.Cls==0&&f.Op==66&&f.Body.Length==11&&f.Body[2]==97&&BitConverter.ToUInt64(f.Body,3)==0)
         &&cycLast.Any(f=>f.Cls==0&&f.Op==889&&f.Body.SequenceEqual(new byte[]{0,255})),"crystal cycle depletion sends N66 0 and N889 FF");
+}
+
+
+// 公会申请/审批/N2公会投影：角色创建公会后 N2 带公会ID/名称/会标；另一角色 C348 申请、C365 待办、C352 名单、C350 批准后入会。
+using (var gaDb=new TestDatabase("guild_apply_flow"))
+{
+    var gaMaster=new CharRow(121,"local121",0,"gamaster",100,0,JsonSerializer.Serialize(new{
+        level=100,job=0,gold=500000,inventory=Array.Empty<object>(),equipment=Array.Empty<object>()}));
+    var gaApply=new CharRow(122,"local122",0,"gaapply",100,0,JsonSerializer.Serialize(new{
+        level=100,job=0,gold=500000,inventory=Array.Empty<object>(),equipment=Array.Empty<object>()}));
+    gaDb.Seed(gaMaster,gaApply);
+    var gaStore=gaDb.Open();
+    gaStore.GuildAction(gaMaster,"create",text:"测试会");
+    gaMaster=gaStore.FindCharacter(121)!;
+    gaApply=gaStore.FindCharacter(122)!;
+    var gaGame=new GameServer(gaDb.Cfg,gaStore,gaDb.Log);
+    const BindingFlags gaFlags=BindingFlags.Instance|BindingFlags.NonPublic;
+    var gaOnline=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",gaFlags)!.GetValue(gaGame)!;
+    var gaMs=new GameSession{Authed=true,Selected=gaMaster,Account=gaMaster.AccountId,Phase="Town",Town=38,Area=1,Stream=new MemoryStream()};
+    var gaAs=new GameSession{Authed=true,Selected=gaApply,Account=gaApply.AccountId,Phase="Town",Town=38,Area=1,Stream=new MemoryStream()};
+    gaOnline[121]=gaMs;gaOnline[122]=gaAs;
+    async Task SendGa(GameSession ses,ushort op,byte[] body)=>await (Task)typeof(GameServer).GetMethod("DispatchAsync",gaFlags)!.Invoke(gaGame,[ses.Stream,ses,"local",op,body])!;
+    List<(byte Cls,ushort Op,byte[] Body)> GaFrames(GameSession ses){
+        var raw=((MemoryStream)ses.Stream).ToArray();var list=new List<(byte Cls,ushort Op,byte[] Body)>();
+        for(int at=0;at+16<=raw.Length;){ushort op=BitConverter.ToUInt16(raw,at+1);int total=BitConverter.ToInt32(raw,at+3);int len=total-16;
+            if(len<0||at+total>raw.Length)break;list.Add((raw[at],op,raw.AsSpan(at+16,len).ToArray()));at+=total;}
+        ses.Stream.SetLength(0);ses.Stream.Position=0;return list;
+    }
+    byte[] GaText(string text){var bytes=System.Text.Encoding.GetEncoding(54936).GetBytes(text);var w=new List<byte>();Wire.PutU32(w,(uint)bytes.Length);w.AddRange(bytes);return w.ToArray();}
+    // N2 公会产生：测试会 6 字节 + 模板名4字节；应含公会ID/名/会标。
+    var gaN2=(byte[])typeof(GameServer).GetMethod("UserInfo637For",gaFlags)!.Invoke(gaGame,[gaMs,(byte)2,false])!;
+    int gaNameLen=BitConverter.ToInt32(gaN2,147);
+    int gaPetStart=151+gaNameLen+6+350+34;
+    Check(BitConverter.ToUInt32(gaN2,gaPetStart-5)==1
+        &&BitConverter.ToUInt32(gaN2,gaPetStart+15)==6u
+        &&System.Text.Encoding.GetEncoding(54936).GetString(gaN2,gaPetStart+19,6)=="测试会"
+        &&BitConverter.ToUInt32(gaN2,gaPetStart+19+6)==1
+        &&BitConverter.ToUInt16(gaN2,gaPetStart+19+6+4)==0
+        &&BitConverter.ToUInt32(gaN2,gaPetStart+19+6+4+2)==1,"mode0 actor carries guild id/name/mark");
+    // 另一角色申请
+    var applyBody=GaText("测试会").Concat(GaText("请加入")).ToArray();
+    await SendGa(gaAs,348,applyBody);
+    var applyFrames=GaFrames(gaAs);
+    var ack348=applyFrames.FirstOrDefault(f=>f.Cls==1&&f.Op==348);
+    Check(ack348.Op==348&&ack348.Body.Length>10&&ack348.Body[0]==1&&BitConverter.ToUInt32(ack348.Body,1)==1
+        &&gaStore.ReadGuildBook().Guilds.SingleOrDefault(g=>g.Members.ContainsKey(122))==null,"guild apply ACK348 applied struct");
+    await SendGa(gaAs,365,Array.Empty<byte>());
+    var pendingFrames=GaFrames(gaAs);
+    var n308=pendingFrames.FirstOrDefault(f=>f.Cls==0&&f.Op==308);
+    Check(n308.Op==308&&n308.Body.Length>10&&n308.Body[0]==1&&BitConverter.ToUInt32(n308.Body,1)==1,"guild apply C365 returns pending N308");
+    await SendGa(gaAs,1446,Array.Empty<byte>());
+    var accFrames=GaFrames(gaAs);
+    var ack1446=accFrames.FirstOrDefault(f=>f.Cls==1&&f.Op==1446);
+    Check(ack1446.Op==1446&&ack1446.Body.Length>20&&ack1446.Body[0]==1&&ack1446.Body[1]==1,"guild apply C1446 includes pending guild directory");
+    await SendGa(gaAs,736,Array.Empty<byte>());
+    var accAppFrames=GaFrames(gaAs);
+    var ack736=accAppFrames.FirstOrDefault(f=>f.Cls==1&&f.Op==736);
+    Check(ack736.Op==736&&ack736.Body.Length>10&&ack736.Body[0]==1&&ack736.Body[1]==1,"guild apply C736 lists account application");
+    await SendGa(gaMs,352,Array.Empty<byte>());
+    var listFrames=GaFrames(gaMs);
+    var ack352=listFrames.FirstOrDefault(f=>f.Cls==1&&f.Op==352);
+    Check(ack352.Op==352&&ack352.Body.Length>20&&ack352.Body[0]==1&&BitConverter.ToUInt32(ack352.Body,1)==1&&BitConverter.ToUInt32(ack352.Body,5)==122,"guild master C352 lists applicant");
+    // 批准入会：ACK350 + 双方 N58/N2/N70/N127 与 352/308
+    var approveBody=new List<byte>();Wire.PutU32(approveBody,122);approveBody.Add(1);
+    await SendGa(gaMs,350,approveBody.ToArray());
+    var approveFrames=GaFrames(gaMs);
+    var ack350=approveFrames.FirstOrDefault(f=>f.Cls==1&&f.Op==350);
+    var peerFrames=GaFrames(gaAs);
+    var peerN2=peerFrames.FirstOrDefault(f=>f.Cls==0&&f.Op==2);
+    var joined=gaStore.ReadGuildBook().Guilds.SingleOrDefault(g=>g.Id==1);
+    Check(ack350.Op==350&&ack350.Body.Length==6&&ack350.Body[0]==1
+        &&approveFrames.Any(f=>f.Cls==0&&f.Op==58)&&approveFrames.Any(f=>f.Cls==0&&f.Op==70)&&approveFrames.Any(f=>f.Cls==0&&f.Op==127)&&approveFrames.Any(f=>f.Cls==1&&f.Op==352)
+        &&peerFrames.Any(f=>f.Cls==0&&f.Op==58)&&peerN2.Op==2&&peerFrames.Any(f=>f.Cls==0&&f.Op==70)&&peerFrames.Any(f=>f.Cls==0&&f.Op==127&&f.Body.SequenceEqual(new byte[]{4}))&&peerFrames.Any(f=>f.Cls==0&&f.Op==308&&f.Body.SequenceEqual(new byte[]{0}))
+        &&joined!=null&&joined.Members.ContainsKey(122)&&!joined.Applications.Contains(122),
+        "guild approve joins applicant and pushes membership packets");
+    // 批准后的 N2 公会字段也应存在
+    var gaPeerN2=(byte[])typeof(GameServer).GetMethod("UserInfo637For",gaFlags)!.Invoke(gaGame,[gaAs,(byte)2,false])!;
+    int gaPeerNameLen=BitConverter.ToInt32(gaPeerN2,147);
+    int gaPeerPet=151+gaPeerNameLen+6+350+34;
+    Check(BitConverter.ToUInt32(gaPeerN2,gaPeerPet-5)==1&&BitConverter.ToUInt32(gaPeerN2,gaPeerPet+15)==6,"approved member N2 carries guild projection");
+}
+
+// 100 客户端公会完整系统（对照 110）：公告/备注/招募、邀请/审批/退会/踢人/任命/转让/解散、
+// 公会仓库存取/交换、捐献/扩容/购买内容、公会副本 N731、大厅 N1819、N2 投影与城镇恢复。
+using (var gfDb=new TestDatabase("guild_full"))
+{
+    CharRow MakeGf(int id,string acct,string name,string json)=>new CharRow(id,acct,0,name,100,0,json);
+    string InvJson(int gold,object[] inv,Dictionary<string,int>? dur=null,long power=-1)=>JsonSerializer.Serialize(new{
+        level=100,job=0,gold,durability=dur??new Dictionary<string,int>(),stats=new Dictionary<string,long>(power>=0?new Dictionary<string,long>{["guild_power_war"]=power}:new Dictionary<string,long>()),
+        inventory=inv,equipment=Array.Empty<object>()});
+    object[] It(int slot,long item,long count)=>new object[]{slot,item,count};
+    var gfMaster=MakeGf(301,"local301","一号",InvJson(5000000,new[]{It(65,2600414,10),It(9,100060745,1),It(66,3261,1800)},new Dictionary<string,int>{{"9",7}},2000));
+    var gfMember=MakeGf(302,"local302","二号",InvJson(0,Array.Empty<object>()));
+    var gfApply=MakeGf(303,"local303","三号",InvJson(0,Array.Empty<object>()));
+    var gfFree=MakeGf(304,"local304","四号",InvJson(0,Array.Empty<object>()));
+    var gfFive=MakeGf(305,"local305","五号",InvJson(0,Array.Empty<object>()));
+    gfDb.Seed(gfMaster,gfMember,gfApply,gfFree,gfFive);
+    var gfStore=gfDb.Open();
+    var gfGame=new GameServer(gfDb.Cfg,gfStore,gfDb.Log);
+    const BindingFlags gfFlags=BindingFlags.Instance|BindingFlags.NonPublic;
+    var gfOnline=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",gfFlags)!.GetValue(gfGame)!;
+    GameSession NewGf(CharRow row){var ss=new GameSession{Authed=true,Selected=row,Account=row.AccountId,Phase="Town",Town=38,Area=1,Stream=new MemoryStream()};gfOnline[row.Id]=ss;return ss;}
+    var gsM=NewGf(gfMaster);var gs2=NewGf(gfMember);var gs3=NewGf(gfApply);var gs4=NewGf(gfFree);var gs5=NewGf(gfFive);
+    async Task SendGf(GameSession ses,ushort op,byte[] body)=>await (Task)typeof(GameServer).GetMethod("DispatchAsync",gfFlags)!.Invoke(gfGame,[ses.Stream,ses,"local",op,body])!;
+    List<(byte Cls,ushort Op,byte[] Body)> GfFrames(GameSession ses){
+        var raw=((MemoryStream)ses.Stream).ToArray();var list=new List<(byte Cls,ushort Op,byte[] Body)>();
+        for(int at=0;at+16<=raw.Length;){ushort op2=BitConverter.ToUInt16(raw,at+1);int total=BitConverter.ToInt32(raw,at+3);int len=total-16;
+            if(len<0||at+total>raw.Length)break;list.Add((raw[at],op2,raw.AsSpan(at+16,len).ToArray()));at+=total;}
+        ses.Stream.SetLength(0);ses.Stream.Position=0;return list;
+    }
+    byte[] GfText(string text){var bytes=System.Text.Encoding.GetEncoding(54936).GetBytes(text);var w=new List<byte>();Wire.PutU32(w,(uint)bytes.Length);w.AddRange(bytes);return w.ToArray();}
+    byte[] GfU32(uint v){var w=new List<byte>();Wire.PutU32(w,v);return w.ToArray();}
+    byte[] GfConcat(params byte[][] parts)=>parts.SelectMany(x=>x).ToArray();
+    void GfSaveGuild(Action<Guild> change){
+        using var c=new Npgsql.NpgsqlConnection(gfDb.Cfg.ConnectionString);c.Open();
+        using var q=new Npgsql.NpgsqlCommand("SELECT registry FROM fresh_guilds WHERE world=1 FOR UPDATE",c);
+        var book=JsonSerializer.Deserialize<CharStore.GuildBook>((string)q.ExecuteScalar()!)!;
+        change(book.Guilds.Single());
+        q.CommandText="UPDATE fresh_guilds SET registry=@r WHERE world=1";q.Parameters.AddWithValue("r",JsonSerializer.Serialize(book));q.ExecuteNonQuery();
+    }
+    // 建会
+    var gfCreated=gfStore.CreateGuildClient(gsM.Selected,"星辰公会","欢迎来到星辰");
+    gsM.Selected=gfCreated.Row;
+    int gfId=gfCreated.Guild.Id;
+    Check(gfCreated.Guild.Mark==1&&gfCreated.Guild.Notice=="欢迎来到星辰"&&gcMembers(gfId)==1
+        &&gfStore.ReadGuildBook().Guilds.Single(g=>g.Id==gfId).Members[301].Grade==1,"guild full create");
+    int gcMembers(int id)=>gfStore.ReadGuildBook().Guilds.SingleOrDefault(g=>g.Id==id)?.Members.Count??0;
+    // N2 带公会投影（完整校验 DSTR 后专家段标记）
+    var gfN2=(byte[])typeof(GameServer).GetMethod("UserInfo637For",gfFlags)!.Invoke(gfGame,[gsM,(byte)2,false])!;
+    int gfNameLen=BitConverter.ToInt32(gfN2,147);int gfPet=151+gfNameLen+6+350+34;
+    Check(BitConverter.ToUInt32(gfN2,gfPet-5)==(uint)gfId
+        &&BitConverter.ToUInt32(gfN2,gfPet+15)==8u
+        &&System.Text.Encoding.GetEncoding(54936).GetString(gfN2,gfPet+19,8)=="星辰公会"
+        &&BitConverter.ToUInt32(gfN2,gfPet+19+8)==1
+        &&BitConverter.ToUInt16(gfN2,gfPet+19+8+4)==0
+        &&BitConverter.ToUInt32(gfN2,gfPet+19+8+4+2)==1,"N2 mode0 guild projection shifted correctly");
+    // 公告 C154 / 备注 C224
+    await SendGf(gsM,154,GfText("公告第一行\n第二行"));
+    var gfNotice=GfFrames(gsM);
+    Check(gfNotice.Any(f=>f.Cls==1&&f.Op==154&&f.Body.SequenceEqual(new byte[]{1}))
+        &&gfNotice.Any(f=>f.Cls==0&&f.Op==141&&f.Body.Length>12)
+        &&gfStore.ReadGuildBook().Guilds.Single().Notice=="公告第一行\n第二行","guild notice C154 ACK+N141");
+    await SendGf(gsM,224,GfText("我的备注"));
+    var gfMemo=GfFrames(gsM);
+    Check(gfMemo.Any(f=>f.Cls==1&&f.Op==224&&f.Body.SequenceEqual(new byte[]{1}))
+        &&gfMemo.Any(f=>f.Cls==0&&f.Op==197)
+        &&gfStore.ReadGuildBook().Guilds.Single().Members[301].Memo=="我的备注","guild memo C224 ACK+N197");
+    // 招募 C732：宣传+标签（保留审批入会 mode0）
+    uint gfMask=(1u<<5)|(1u<<17);
+    await SendGf(gsM,732,GfConcat(GfU32(gfMask),GfText("招募中"),new byte[]{0},GfU32(3),new byte[]{0}));
+    var gfRecruit=GfFrames(gsM);
+    var gfG=gfStore.ReadGuildBook().Guilds.Single();
+    Check(gfRecruit.Any(f=>f.Cls==1&&f.Op==732&&f.Body.SequenceEqual(new byte[]{1}))
+        &&gfRecruit.Any(f=>f.Cls==0&&f.Op==70)
+        &&gfG.Promotion=="招募中"&&gfG.Tags==3u&&gfG.RecruitmentMode==0,"guild recruitment C732 saved");
+    // 搜索 C1445 三种模式与详情 C737
+    await SendGf(gsM,1445,GfConcat(new byte[]{0},GfText("星辰")));
+    var gfSearch=GfFrames(gsM);
+    var gfDir=gfSearch.FirstOrDefault(f=>f.Cls==1&&f.Op==1445);
+    Check(gfDir.Op==1445&&gfDir.Body[0]==1&&BitConverter.ToUInt32(gfDir.Body,1)==1
+        &&gfDir.Body[5]==0&&gfDir.Body[6]==1&&BitConverter.ToUInt32(gfDir.Body,7)==(uint)gfId,"guild search mode0 name");
+    await SendGf(gsM,1445,GfConcat(new byte[]{1},GfText("一号")));
+    var gfSearch2=GfFrames(gsM);
+    Check(gfSearch2.Any(f=>f.Cls==1&&f.Op==1445&&f.Body[0]==1&&BitConverter.ToUInt32(f.Body,1)==1),"guild search mode1 master");
+    await SendGf(gsM,1445,new byte[]{2,1,0,0,0,0});
+    var gfSearch3=GfFrames(gsM);
+    Check(gfSearch3.Any(f=>f.Cls==1&&f.Op==1445&&f.Body[0]==1&&BitConverter.ToUInt32(f.Body,1)==1),"guild search mode2 tags");
+    await SendGf(gsM,737,GfConcat(GfText("星辰公会"),GfU32(0)));
+    var gfDetail=GfFrames(gsM);
+    var gf737=gfDetail.FirstOrDefault(f=>f.Cls==1&&f.Op==737);
+    Check(gf737.Op==737&&gf737.Body[0]==1&&BitConverter.ToUInt32(gf737.Body,1)==(uint)gfId,"guild detail C737");
+    // 邀请 302 C151 → N147；C152 接受 → N148，入会 grade4
+    await SendGf(gsM,151,GfConcat(new byte[]{1},GfText("二号")));
+    var gfInvFrames=GfFrames(gsM);
+    var gfN147=GfFrames(gs2);
+    Check(gfInvFrames.Any(f=>f.Cls==1&&f.Op==151&&f.Body.SequenceEqual(new byte[]{1}))
+        &&gfN147.Any(f=>f.Cls==0&&f.Op==147&&f.Body.Length>20),"guild invite C151 ACK+N147");
+    await SendGf(gs2,152,new byte[]{1});
+    var gfAcc=GfFrames(gs2);
+    var gfInviter=GfFrames(gsM);
+    var gfAfterJoin=gfStore.ReadGuildBook().Guilds.Single();
+    Check(gfAcc.Any(f=>f.Cls==1&&f.Op==152&&f.Body.SequenceEqual(new byte[]{1}))
+        &&gfAcc.Any(f=>f.Cls==0&&f.Op==58)&&gfAcc.Any(f=>f.Cls==0&&f.Op==2)&&gfAcc.Any(f=>f.Cls==0&&f.Op==70)&&gfAcc.Any(f=>f.Cls==0&&f.Op==127&&f.Body.SequenceEqual(new byte[]{4}))
+        &&gfInviter.Any(f=>f.Cls==0&&f.Op==148)
+        &&gfAfterJoin.Members.ContainsKey(302)&&gfAfterJoin.GradeOf(302)==4,"guild invite accept joins grade4");
+    // 成员无权限改招募：ACK732 [0,7,0]
+    await SendGf(gs2,732,GfConcat(GfU32(1u<<1),GfText(""),new byte[]{0},GfU32(0),new byte[]{0}));
+    var gfRecruitDeny=GfFrames(gs2);
+    Check(gfRecruitDeny.Any(f=>f.Cls==1&&f.Op==732&&f.Body.SequenceEqual(new byte[]{0,7,0})),"guild recruitment member denied 7");
+    // 申请 303 C348 → ACK348 Applied；C365 N308；C352 列表；C350 批准
+    await SendGf(gs3,348,GfConcat(GfText("星辰公会"),GfText("求加入")));
+    var gfApplyFrames=GfFrames(gs3);
+    var gf348=gfApplyFrames.FirstOrDefault(f=>f.Cls==1&&f.Op==348);
+    Check(gf348.Op==348&&gf348.Body[0]==1&&BitConverter.ToUInt32(gf348.Body,1)==(uint)gfId,"guild apply C348 ACK Applied");
+    await SendGf(gs3,365,Array.Empty<byte>());
+    var gfPending=GfFrames(gs3);
+    Check(gfPending.Any(f=>f.Cls==0&&f.Op==308&&f.Body[0]==1&&BitConverter.ToUInt32(f.Body,1)==(uint)gfId),"guild pending C365 N308");
+    await SendGf(gs2,352,Array.Empty<byte>());
+    var gfNoPerm=GfFrames(gs2);
+    Check(gfNoPerm.Any(f=>f.Cls==1&&f.Op==352&&f.Body.SequenceEqual(new byte[]{0,36,0})),"guild applicant list member denied 36");
+    await SendGf(gsM,352,Array.Empty<byte>());
+    var gfList=GfFrames(gsM);
+    var gf352=gfList.FirstOrDefault(f=>f.Cls==1&&f.Op==352);
+    Check(gf352.Op==352&&gf352.Body[0]==1&&BitConverter.ToUInt32(gf352.Body,1)==1&&BitConverter.ToUInt32(gf352.Body,5)==303,"guild applicant list C352");
+    await SendGf(gsM,350,GfConcat(GfU32(303),new byte[]{1}));
+    var gfApproveSelf=GfFrames(gsM);
+    var gfApprovePeer=GfFrames(gs3);
+    var gfAfterApprove=gfStore.ReadGuildBook().Guilds.Single();
+    Check(gfApproveSelf.Any(f=>f.Cls==1&&f.Op==350&&f.Body.Length==6&&f.Body[0]==1)
+        &&gfApproveSelf.Any(f=>f.Cls==0&&f.Op==58)&&gfApproveSelf.Any(f=>f.Cls==0&&f.Op==70)&&gfApproveSelf.Any(f=>f.Cls==1&&f.Op==352)
+        &&gfApprovePeer.Any(f=>f.Cls==0&&f.Op==58)&&gfApprovePeer.Any(f=>f.Cls==0&&f.Op==2)&&gfApprovePeer.Any(f=>f.Cls==0&&f.Op==308&&f.Body.SequenceEqual(new byte[]{0}))
+        &&gfAfterApprove.Members.ContainsKey(303)&&gfAfterApprove.GradeOf(303)==4,"guild approve C350 joins and notifies");
+    // 切自由加入后 304 直接入会
+    await SendGf(gsM,732,GfConcat(GfU32((1u<<1)|(1u<<5)|(1u<<17)),GfText("自由加入"),new byte[]{0},GfU32(5),new byte[]{1}));
+    GfFrames(gsM);
+    await SendGf(gs4,348,GfConcat(GfText("星辰公会"),GfText("直接进")));
+    var gfFreeFrames=GfFrames(gs4);
+    Check(gfFreeFrames.Any(f=>f.Cls==1&&f.Op==348&&f.Body[0]==1)
+        &&gfFreeFrames.Any(f=>f.Cls==0&&f.Op==58)&&gfFreeFrames.Any(f=>f.Cls==0&&f.Op==70)
+        &&gfStore.ReadGuildBook().Guilds.Single().Members.ContainsKey(304),"guild free join mode joins immediately");
+    // 切回审批后 305 申请→撤回
+    await SendGf(gsM,732,GfConcat(GfU32(1u<<1),GfText(""),new byte[]{0},GfU32(0),new byte[]{0}));
+    GfFrames(gsM);
+    await SendGf(gs5,348,GfConcat(GfText("星辰公会"),GfText("待审")));
+    GfFrames(gs5);
+    Check(gfStore.ReadGuildBook().Guilds.Single().Applications.Contains(305),"guild approval mode stores pending");
+    await SendGf(gs5,349,GfU32((uint)gfId));
+    GfFrames(gs5);
+    Check(!gfStore.ReadGuildBook().Guilds.Single().Applications.Contains(305),"guild application cancel C349");
+    // 仓库：C261 查询
+    await SendGf(gsM,261,Array.Empty<byte>());
+    var gfCargoRead=GfFrames(gsM);
+    var gf261=gfCargoRead.FirstOrDefault(f=>f.Cls==1&&f.Op==261);
+    Check(gf261.Op==261&&gf261.Body[0]==1&&BitConverter.ToUInt32(gf261.Body,1)==8&&BitConverter.ToUInt16(gf261.Body,5)==0,"guild cargo C261 initial");
+    // 存入材料 4 个 → ACK247 + N237(159B) + N13
+    byte[] PushBody(byte list,ushort src,uint item,uint cnt,ushort dst){var w=new List<byte>{list};Wire.PutU16(w,src);Wire.PutU32(w,item);Wire.PutU32(w,cnt);Wire.PutU16(w,dst);return w.ToArray();}
+    byte[] PopBody(ushort slot,uint item,uint cnt,byte list){var w=new List<byte>();Wire.PutU16(w,slot);Wire.PutU32(w,item);Wire.PutU32(w,cnt);w.Add(list);return w.ToArray();}
+    byte[] MoveBody(ushort s,uint si,ushort d,uint di){var w=new List<byte>();Wire.PutU16(w,s);Wire.PutU32(w,si);Wire.PutU16(w,d);Wire.PutU32(w,di);return w.ToArray();}
+    await SendGf(gsM,247,PushBody(0,65,2600414,4,0));
+    var gfPush=GfFrames(gsM);
+    var gf247=gfPush.FirstOrDefault(f=>f.Cls==1&&f.Op==247);
+    var gf237=gfPush.FirstOrDefault(f=>f.Cls==0&&f.Op==237);
+    Check(gf247.Op==247&&gf247.Body.Length==10&&gf247.Body[0]==1&&BitConverter.ToUInt32(gf247.Body,4)==4&&BitConverter.ToUInt16(gf247.Body,8)==0
+        &&gf237.Op==237&&gf237.Body.Length==159&&BitConverter.ToUInt32(gf237.Body,0)==8&&BitConverter.ToUInt16(gf237.Body,4)==1
+        &&gfPush.Any(f=>f.Cls==0&&f.Op==13)
+        &&CharStore.GetInventory(gfStore.FindCharacter(301)!).Single(i=>i.ItemId==2600414).Count==6,"guild cargo deposit material");
+    // 取出 2 个
+    await SendGf(gsM,248,PopBody(0,2600414,2,0));
+    var gfPop=GfFrames(gsM);
+    var gf248=gfPop.FirstOrDefault(f=>f.Cls==1&&f.Op==248);
+    Check(gf248.Op==248&&gf248.Body.Length==10&&gf248.Body[0]==1&&BitConverter.ToUInt32(gf248.Body,6)==2
+        &&CharStore.GetInventory(gfStore.FindCharacter(301)!).Single(i=>i.ItemId==2600414).Count==8
+        &&gfStore.ReadGuildBook().Guilds.Single().CargoItems[0].Count==2,"guild cargo withdraw material");
+    // 装备存入保留耐久 → 取出恢复
+    gsM.Selected=gfStore.FindCharacter(301)!;
+    await SendGf(gsM,247,PushBody(0,9,100060745,1,5));
+    GfFrames(gsM);
+    var gfCargoGear=gfStore.ReadGuildBook().Guilds.Single().CargoItems[5];
+    Check(gfCargoGear.ItemId==100060745&&gfCargoGear.Durability==7
+        &&!CharStore.GetInventory(gsM.Selected).Any(i=>i.ItemId==100060745),"guild cargo deposit gear keeps durability");
+    await SendGf(gsM,248,PopBody(5,100060745,1,0));
+    var gfGearPop=GfFrames(gsM);
+    var gfGearSlot=BitConverter.ToUInt16(gfGearPop.First(f=>f.Cls==1&&f.Op==248).Body,4);
+    gsM.Selected=gfStore.FindCharacter(301)!;
+    Check(CharStore.GetInventory(gsM.Selected).Any(i=>i.Slot==gfGearSlot&&i.ItemId==100060745)
+        &&CharStore.GetDurability(gsM.Selected).GetValueOrDefault(gfGearSlot)==7,"guild cargo withdraw gear restores durability");
+    // 仓内交换：放入两件不同物品后 C249
+    await SendGf(gsM,247,PushBody(0,65,2600414,2,0));GfFrames(gsM);gsM.Selected=gfStore.FindCharacter(301)!;
+    await SendGf(gsM,247,PushBody(0,9,100060745,1,1));GfFrames(gsM);gsM.Selected=gfStore.FindCharacter(301)!;
+    await SendGf(gsM,249,MoveBody(0,2600414,1,100060745));
+    var gfSwap=GfFrames(gsM);
+    var gfCargoAfterSwap=gfStore.ReadGuildBook().Guilds.Single().CargoItems;
+    Check(gfSwap.Any(f=>f.Cls==1&&f.Op==249&&f.Body.Length==5&&f.Body[0]==1)
+        &&gfCargoAfterSwap[0].ItemId==100060745&&gfCargoAfterSwap[1].ItemId==2600414,"guild cargo swap C249");
+    // 拒绝：超数量存入 → ACK [0,0,0] + N237 刷新
+    await SendGf(gsM,247,PushBody(0,65,2600414,999,2));
+    var gfPushBad=GfFrames(gsM);
+    Check(gfPushBad.Any(f=>f.Cls==1&&f.Op==247&&f.Body.SequenceEqual(new byte[]{0,0,0}))
+        &&gfPushBad.Any(f=>f.Cls==0&&f.Op==237),"guild cargo invalid deposit rejected and refresh N237");
+    // 捐献 C346：扣金币、基金增加、ACK + N70 + N13 + N488
+    int gfGoldBefore=CharStore.GetGold(gfStore.FindCharacter(301)!);
+    await SendGf(gsM,346,BitConverter.GetBytes(10000));
+    var gfDonate=GfFrames(gsM);
+    Check(gfDonate.Any(f=>f.Cls==1&&f.Op==346&&f.Body.SequenceEqual(new byte[]{1}))
+        &&gfDonate.Any(f=>f.Cls==0&&f.Op==70)&&gfDonate.Any(f=>f.Cls==0&&f.Op==13)&&gfDonate.Any(f=>f.Cls==0&&f.Op==488)
+        &&CharStore.GetGold(gfStore.FindCharacter(301)!)==gfGoldBefore-10000
+        &&gfStore.ReadGuildBook().Guilds.Single().Funds==10000,"guild donate C346");
+    // C17 公会聊天与 /公会捐献 命令
+    byte[] ChatBody(byte kind2,string text){var w=new List<byte>{kind2,0,0,0,0,0,0};w.AddRange(GfText(text));return w.ToArray();}
+    await SendGf(gsM,17,ChatBody(6,"大家好啊"));
+    var gfChatSelf=GfFrames(gsM);
+    var gfChatPeer=GfFrames(gs2);
+    Check(gfChatSelf.Any(f=>f.Cls==1&&f.Op==17&&f.Body.SequenceEqual(new byte[]{1}))
+        &&gfChatSelf.Any(f=>f.Cls==0&&f.Op==65&&f.Body[0]==6)
+        &&gfChatPeer.Any(f=>f.Cls==0&&f.Op==65),"guild chat C17 ACK+N65 broadcast");
+    int gfFundBefore= (int)gfStore.ReadGuildBook().Guilds.Single().Funds;
+    await SendGf(gsM,17,ChatBody(6,"/公会捐献 1000"));
+    var gfDonateChat=GfFrames(gsM);
+    Check(gfDonateChat.Any(f=>f.Cls==1&&f.Op==17&&f.Body.SequenceEqual(new byte[]{1}))
+        &&gfDonateChat.Any(f=>f.Cls==0&&f.Op==70)&&gfDonateChat.Any(f=>f.Cls==0&&f.Op==488)
+        &&gfStore.ReadGuildBook().Guilds.Single().Funds==gfFundBefore+1000
+        ,"guild chat donate command");
+    // 仓库扩容 C265：金币100万/公会战点2000/3261券1800
+    gsM.Selected=gfStore.FindCharacter(301)!;
+    await SendGf(gsM,265,Array.Empty<byte>());
+    var gfUp=GfFrames(gsM);
+    var gfAfterUp=gfStore.ReadGuildBook().Guilds.Single();
+    gsM.Selected=gfStore.FindCharacter(301)!;
+    Check(gfUp.Any(f=>f.Cls==1&&f.Op==265&&f.Body.SequenceEqual(new byte[]{1}))
+        &&gfUp.Any(f=>f.Cls==0&&f.Op==70)&&gfUp.Any(f=>f.Cls==0&&f.Op==237)&&gfUp.Any(f=>f.Cls==0&&f.Op==13)
+        &&gfAfterUp.CargoCapacity==16
+        &&CharStore.GetGold(gsM.Selected)==gfGoldBefore-11000-1000000
+        &&!CharStore.GetInventory(gsM.Selected).Any(i=>i.ItemId==3261)
+        &&(System.Text.Json.Nodes.JsonNode.Parse(gsM.Selected.StateJson)?["stats"]?["guild_power_war"]?.GetValue<long>()??-1)==0,"guild cargo upgrade C265");
+    // 公会点购买内容 C753：先给公会点，再买 11(仓库+16)、12(+8)、16/17/18(成员上限)
+    GfSaveGuild(g=>g.GuildPoints=1000000);
+    await SendGf(gsM,753,GfU32(11));
+    var gfBuy=GfFrames(gsM);
+    var gfBuyAck=gfBuy.FirstOrDefault(f=>f.Cls==1&&f.Op==753);
+    Check(gfBuyAck.Op==753&&gfBuyAck.Body.Length==6&&gfBuyAck.Body[0]==1&&BitConverter.ToUInt32(gfBuyAck.Body,2)==11
+        &&gfBuy.Any(f=>f.Cls==0&&f.Op==70)&&gfBuy.Any(f=>f.Cls==0&&f.Op==237)
+        &&gfStore.ReadGuildBook().Guilds.Single().CargoCapacity==32,"guild buy content C753 cargo 16");
+    await SendGf(gsM,753,GfU32(12));GfFrames(gsM);
+    await SendGf(gsM,753,GfU32(16));GfFrames(gsM);
+    Check(gfStore.ReadGuildBook().Guilds.Single().CargoCapacity==40&&gfStore.ReadGuildBook().Guilds.Single().MemberCapacity==500,"guild buy content cargo 8 and member 500");
+    await SendGf(gsM,753,GfU32(17));GfFrames(gsM);
+    await SendGf(gsM,753,GfU32(18));GfFrames(gsM);
+    await SendGf(gsM,753,GfU32(17));
+    var gfSkip=GfFrames(gsM);
+    Check(gfStore.ReadGuildBook().Guilds.Single().MemberCapacity==1000
+        &&gfSkip.Any(f=>f.Cls==1&&f.Op==753&&f.Body.SequenceEqual(new byte[]{0,0,0})),"guild buy content member tiers and reject duplicate");
+    // 公会副本 C73 → N731；通关 8500 后净化度/公会点/月贡献增加
+    await SendGf(gsM,73,Array.Empty<byte>());
+    var gfDun=GfFrames(gsM);
+    var gf731=gfDun.FirstOrDefault(f=>f.Cls==0&&f.Op==731);
+    Check(gf731.Op==731&&gf731.Body.Length==65&&gf731.Body[0]==1&&BitConverter.ToUInt32(gf731.Body,13)==6,"guild dungeon C73 N731 rows");
+    var gfClearBefore=gfStore.ReadGuildBook().Guilds.Single().GuildPoints;
+    gfStore.GuildAction(gfStore.FindCharacter(301)!,"dungeon-clear",gfId,amount:8500,clearTime:12345);
+    await SendGf(gsM,73,Array.Empty<byte>());
+    var gfDun2=GfFrames(gsM);
+    var gf731b=gfDun2.FirstOrDefault(f=>f.Cls==0&&f.Op==731);
+    var gfGaugeG=gfStore.ReadGuildBook().Guilds.Single();
+    Check(gfGaugeG.DungeonGauges.GetValueOrDefault(8500u)==150&&gfGaugeG.GuildPoints==gfClearBefore+10
+        &&gfGaugeG.Members[301].MonthlyContribution==20
+        &&BitConverter.ToUInt32(gf731b.Body,17)==8500&&BitConverter.ToUInt32(gf731b.Body,17+4)==1,"guild dungeon clear updates gauge/points/contribution");
+    // 大厅 N1819 与 C1762（条件不足拒绝）
+    await SendGf(gsM,339,Array.Empty<byte>());
+    var gfInfo=GfFrames(gsM);
+    var gf1819=gfInfo.FirstOrDefault(f=>f.Cls==0&&f.Op==1819);
+    Check(gf1819.Op==1819&&gf1819.Body.Length==128&&BitConverter.ToUInt32(gf1819.Body,0)==400001060&&BitConverter.ToUInt32(gf1819.Body,4)==1,"guild hall N1819");
+    var gfHallBody=new byte[69];BitConverter.GetBytes(1u).CopyTo(gfHallBody,13);BitConverter.GetBytes(400001060u).CopyTo(gfHallBody,17);
+    await SendGf(gsM,1762,gfHallBody);
+    var gfHall=GfFrames(gsM);
+    Check(gfHall.Any(f=>f.Cls==1&&f.Op==1762&&f.Body.Length==9&&f.Body[0]==1&&BitConverter.ToUInt32(f.Body,1)==1&&BitConverter.ToUInt32(f.Body,5)!=0)
+        &&gfHall.Any(f=>f.Cls==0&&f.Op==488),"guild hall upgrade C1762 rejected with reason");
+    // 职级任命 C126、转让 C155、踢人 C153、退出、解散
+    await SendGf(gsM,126,GfConcat(new byte[]{1},GfText("二号"),new byte[]{2}));
+    var gfGrade=GfFrames(gsM);
+    var gfGradePeer=GfFrames(gs2);
+    Check(gfGrade.Any(f=>f.Cls==1&&f.Op==126&&f.Body[0]==1)
+        &&gfGradePeer.Any(f=>f.Cls==0&&f.Op==140&&f.Body.SequenceEqual(new byte[]{2}))
+        &&gfStore.ReadGuildBook().Guilds.Single().GradeOf(302)==2,"guild grade C126");
+    await SendGf(gsM,155,GfConcat(new byte[]{1},GfText("二号")));
+    var gfDeleg=GfFrames(gsM);
+    var gfDelegPeer=GfFrames(gs2);
+    var gfAfterDeleg=gfStore.ReadGuildBook().Guilds.Single();
+    bool GfN2Then127(List<(byte Cls,ushort Op,byte[] Body)> fs,byte grade)=>fs.Select((f,i)=>f.Cls==0&&f.Op==2&&i+1<fs.Count
+        &&fs[i+1].Cls==0&&fs[i+1].Op==127&&fs[i+1].Body.SequenceEqual(new byte[]{grade})).Any(x=>x);
+    Check(gfDeleg.Any(f=>f.Cls==1&&f.Op==155&&f.Body.SequenceEqual(new byte[]{1}))
+        &&gfDelegPeer.Any(f=>f.Cls==0&&f.Op==149)&&gfDelegPeer.Any(f=>f.Cls==0&&f.Op==150)
+        &&gfDeleg.Any(f=>f.Cls==0&&f.Op==140&&f.Body.SequenceEqual(new byte[]{2}))&&GfN2Then127(gfDeleg,2)
+        &&gfDelegPeer.Any(f=>f.Cls==0&&f.Op==140&&f.Body.SequenceEqual(new byte[]{1}))&&GfN2Then127(gfDelegPeer,1)
+        &&gfAfterDeleg.Master==302&&gfAfterDeleg.GradeOf(302)==1&&gfAfterDeleg.GradeOf(301)==2,"guild delegate C155");
+    await SendGf(gs2,153,GfConcat(new byte[]{1},GfText("一号")));
+    var gfKick=GfFrames(gs2);
+    var gfKicked=GfFrames(gsM);
+    Check(gfKick.Any(f=>f.Cls==1&&f.Op==153&&f.Body[0]==1)
+        &&gfKicked.Any(f=>f.Cls==0&&f.Op==151&&f.Body.Length==0)&&gfKicked.Any(f=>f.Cls==0&&f.Op==2)
+        &&!gfStore.ReadGuildBook().Guilds.Single().Members.ContainsKey(301),"guild kick C153");
+    // 离开公会 C153 空名（304）
+    await SendGf(gs4,153,GfConcat(new byte[]{0},GfText("")));
+    var gfLeave=GfFrames(gs4);
+    Check(gfLeave.Any(f=>f.Cls==1&&f.Op==153&&f.Body[0]==1)
+        &&gfLeave.Any(f=>f.Cls==0&&f.Op==151&&f.Body.Length==0)
+        &&!gfStore.ReadGuildBook().Guilds.Single().Members.ContainsKey(304),"guild leave C153 empty identity");
+    // 仓库非空时解散失败；清空后可解散
+    await SendGf(gs2,303,Array.Empty<byte>());
+    var gfDis1=GfFrames(gs2);
+    Check(gfDis1.Any(f=>f.Cls==1&&f.Op==303&&f.Body.SequenceEqual(new byte[]{0,0,0})),"guild dissolve blocked by cargo");
+    // 取出剩余两件物品
+    gs2.Selected=gfStore.FindCharacter(302)!;
+    // 给会长临时背包空间并取出：slot0 装备、slot1 材料
+    var gfCargoNow=gfStore.ReadGuildBook().Guilds.Single().CargoItems;
+    foreach(var kv in gfCargoNow.OrderBy(k=>k.Key).ToArray()){
+        await SendGf(gs2,248,PopBody((ushort)kv.Key,(uint)kv.Value.ItemId,(uint)kv.Value.Count,0));
+        GfFrames(gs2);gs2.Selected=gfStore.FindCharacter(302)!;
+    }
+    Check(gfStore.ReadGuildBook().Guilds.Single().CargoItems.Count==0,"guild cargo emptied before dissolve");
+    await SendGf(gs2,303,Array.Empty<byte>());
+    var gfDis2=GfFrames(gs2);
+    Check(gfDis2.Any(f=>f.Cls==1&&f.Op==303&&f.Body.SequenceEqual(new byte[]{1}))
+        &&gfDis2.Any(f=>f.Cls==0&&f.Op==151&&f.Body.Length==0)&&gfDis2.Any(f=>f.Cls==0&&f.Op==2)
+        &&gfStore.ReadGuildBook().Guilds.Count==0,"guild dissolve C303");
+    // 城镇恢复：重建公会后调用 RestoreGuildInTownAsync 应推送 N70/N127/N1819
+    var gfRestore=gfStore.CreateGuildClient(gfStore.FindCharacter(301)!,"恢复公会","");
+    gsM.Selected=gfRestore.Row;gfOnline[301]=gsM;
+    var gfRestoreStream=new MemoryStream();var gsRestore=new GameSession{Authed=true,Selected=gfRestore.Row,Account=gfRestore.Row.AccountId,Phase="Town",Stream=gfRestoreStream};gfOnline[301]=gsRestore;
+    await (Task)typeof(GameServer).GetMethod("RestoreGuildInTownAsync",gfFlags)!.Invoke(gfGame,[gsRestore.Stream,gsRestore])!;
+    var gfRestoreFrames=GfFrames(gsRestore);
+    Check(gfRestoreFrames.Any(f=>f.Cls==0&&f.Op==70)&&gfRestoreFrames.Any(f=>f.Cls==0&&f.Op==127&&f.Body.SequenceEqual(new byte[]{1}))
+        &&gfRestoreFrames.Any(f=>f.Cls==0&&f.Op==1819&&f.Body.Length==128),"town guild restore sends N70/N127/N1819");
 }

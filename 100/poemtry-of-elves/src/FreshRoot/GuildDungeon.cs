@@ -113,8 +113,14 @@ public sealed partial class GameServer
     private async Task CreditGuildClearAsync(Stream stream, GameSession s)
     {
         if(!GuildDungeon.BossDefeated(s)||s.GuildInstance==0||s.DungeonEnteredAt==default)return;
-        try{_store.GuildAction(s.Selected,"dungeon-clear",s.GuildInstance,amount:(int)s.DungeonId,
-            clearTime:s.DungeonEnteredAt.UtcTicks);}
+        try{
+            _store.GuildAction(s.Selected,"dungeon-clear",s.GuildInstance,amount:(int)s.DungeonId,
+                clearTime:s.DungeonEnteredAt.UtcTicks);
+            var guild=_store.FindGuildById(s.GuildInstance);
+            if(guild!=null)
+                foreach(var peer in OnlineGuildSessions(guild).ToArray())
+                    await SendToSessionAsync(peer,0,731,GuildClientPackets.DungeonInfo(guild),"guild-clear-info731");
+        }
         catch(Exception ex){_log.Write($"guild clear rejected char={s.Selected.Id} dungeon={s.DungeonId} error={ex.GetType().Name}");}
         // 110 LocalGuildDungeonProgressRules.Grants: 每人每次通关按当前净化度档位发放 490011649×1。
         try

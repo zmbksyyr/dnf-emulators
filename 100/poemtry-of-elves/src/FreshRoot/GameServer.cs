@@ -185,6 +185,9 @@ public sealed partial class GameServer
 
 	private async Task SendAsync(Stream stream, GameSession s, byte cls, ushort op, byte[] body, string what, bool compressed = false, CancellationToken cancellationToken = default)
 	{
+		// 100 客户端 N2 Mode0 会重建角色基础信息，不含本人职级（actor+98E4）；
+		// 公会成员每次收到 Mode0 后补一条 N127，避免重登/每日票据刷新等 N2 把会长身份冲成 0。
+		bool guildGradeRefresh = cls == 0 && op == 2 && !compressed && body.Length is >= 580 and <= 900 && body[0] == 0;
 		await s.SendLock.WaitAsync(cancellationToken);
 		try
 		{
@@ -197,6 +200,12 @@ public sealed partial class GameServer
 		finally
 		{
 			s.SendLock.Release();
+		}
+		if(guildGradeRefresh && s.Selected != null)
+		{
+			var guild = _store.GuildMembership(s.Selected.Id);
+			if(guild != null)
+				await SendAsync(stream, s, 0, 127, new byte[] { guild.GradeOf(s.Selected.Id) }, "guild-grade-refresh127");
 		}
 	}
 
@@ -471,6 +480,54 @@ public sealed partial class GameServer
         return result;
     }
 
+    // 100 客户端 N2 Mode0 公会投影：模式 0 的公会 ID 位于宠物段前 U32，公会名 DSTR 与 U32 会标位于宠物段之后。
+    // 位置按名称长度/光环后移计算，不改变无公会角色的原始模板字节。
+    private byte[] FillGuildSummary(byte[] packet, CharRow row)
+    {
+        var guild = _store.GuildMembership(row.Id);
+        if (guild == null) return packet;
+        try
+        {
+            int nameLen = BitConverter.ToInt32(packet, 147);
+            int rowsStart = 151 + nameLen + 6;
+            int auraExtra = packet.Length - (633 + nameLen);
+            if (rowsStart < 0 || auraExtra < 0 || auraExtra > 8) return packet;
+            int petStart = rowsStart + 14 * 25 + auraExtra + 34;
+            // 100 客户端该段在 110 Pinned100 基础上多一个 U32：宠物前 9B 与 5B 处都可能是 guildId 槽，
+            // 两处同时写入公会 ID（另一槽原值为 0 保留），避免版本差异导致客户端仍判“尚未加入公会”。
+            int guildIdAt = petStart - 9;
+            int guildIdAltAt = petStart - 5;
+            // 原版 CharacterPackets.Mode0 字节布局：宠物本体 15B（U32模板+DSTR空名+U8存活+2B+U32），
+            // 随后 560 起是公会名 DSTR、564 起 U32 会标、568 U16 保留，570 起专家段 U32(1)。
+            int guildBlockAt = petStart + 15;
+            if (guildIdAt < 0 || guildBlockAt + 8 > packet.Length) return packet;
+            var gbk = Encoding.GetEncoding(54936);
+            byte[] full = gbk.GetBytes(guild.Name);
+            byte[] nameBytes;
+            if (full.Length <= 14) nameBytes = full;
+            else
+            {
+                var sb = new StringBuilder();
+                foreach (char ch in guild.Name)
+                {
+                    if (gbk.GetByteCount(sb.ToString() + ch) > 14) break;
+                    sb.Append(ch);
+                }
+                nameBytes = gbk.GetBytes(sb.ToString());
+            }
+            var result = new byte[packet.Length + nameBytes.Length];
+            Array.Copy(packet, 0, result, 0, guildBlockAt);
+            BitConverter.GetBytes((uint)nameBytes.Length).CopyTo(result, guildBlockAt);
+            Array.Copy(nameBytes, 0, result, guildBlockAt + 4, nameBytes.Length);
+            Array.Copy(packet, guildBlockAt + 4, result, guildBlockAt + 4 + nameBytes.Length, packet.Length - guildBlockAt - 4);
+            BitConverter.GetBytes((uint)guild.Id).CopyTo(result, guildIdAt);
+            BitConverter.GetBytes((uint)guild.Id).CopyTo(result, guildIdAltAt);
+            BitConverter.GetBytes((uint)Math.Clamp(1, 1, 15)).CopyTo(result, guildBlockAt + 4 + nameBytes.Length);
+            return result;
+        }
+        catch (Exception ex) { _log.Write($"DIAG guild-summary-failed char={row.Id} error={ex.GetType().Name}"); return packet; }
+    }
+
     private byte[] UserInfo637For(GameSession s, byte phase, bool peer = false)
 	{
 		byte[] array = S100LogBytes.TownUserInfo637.ToArray();
@@ -488,6 +545,7 @@ public sealed partial class GameServer
         if(s.Selected!=null)array=PetInventory.Scene(array,s.Selected);
 		_log.Write($"DIAG userinfo637 id={num} level={value} phase={phase} name={s.Selected?.Name}");
 		byte[] result637 = FillActorName(array, s);
+		if(s.Selected!=null)result637=FillGuildSummary(result637,s.Selected);
 		// Noti 2 Mode 0 (0x14336A4AC..0x14336A526) compares packet[3]/packet[4] against
 		// Noti 1 CHANNELINFO group/id (0x148D90CD8/0x148D90CE0); only an exact match
 		// inserts the peer into Table A (0x143A88DE0) read by Noti 24 (AREA_USERS) and Noti 22.
@@ -516,6 +574,7 @@ public sealed partial class GameServer
         if(s.Selected!=null)array=PetInventory.Scene(array,s.Selected);
 		_log.Write($"DIAG dungeon-userinfo637 id={num} level={value} name={s.Selected?.Name}");
 		byte[] result637 = FillActorName(array, s);
+		if(s.Selected!=null)result637=FillGuildSummary(result637,s.Selected);
 		if (peer) { _log.Write($"DIAG dungeon-userinfo637-peer-A id={num} b3={result637[3]} b4={result637[4]}"); }
 		return result637;
 	}
@@ -2815,6 +2874,7 @@ public sealed partial class GameServer
 			if(!CurrentPlayer(s)||body.Length!=0)break;
             await SendAsync(stream,s,1,120,ContactBook.NamesPacket(_store.Contacts(s.Selected).Blocked,true),"ack-blacklist120");
             await BeginTutorialIfPendingAsync(stream,s);
+            await RestoreGuildInTownAsync(stream,s);
 			break;
 		case 1880:
             await ChangeBranchAsync(stream,s,body);break;
@@ -3207,6 +3267,7 @@ public sealed partial class GameServer
 				}
 			}
 			await SendAsync(stream, s, 1, 143, new byte[2] { 1, 0 }, "ack-tutorial-flag143");
+			await RestoreGuildInTownAsync(stream, s);
 			break;
 		case 15:
             if(s.Selected!=null && s.Phase=="Selected" && !CharStore.IsTutorialFinished(s.Selected))s.Phase="TutorialPreview";
@@ -4414,6 +4475,15 @@ public sealed partial class GameServer
 			break;
 		case 897:
 			await HandleCharacterServiceRequestAsync(stream, s, body);
+			break;
+		case 17:
+			await HandleGuildChatAsync(stream, s, body);
+			break;
+		case 67: case 68: case 73: case 126: case 140: case 151: case 152: case 153: case 154: case 155: case 156: case 158:
+		case 224: case 247: case 248: case 249: case 261: case 265: case 303: case 339: case 346: case 348: case 349: case 350:
+		case 351: case 352: case 365: case 731: case 732: case 733: case 734: case 735: case 736: case 737: case 753:
+		case 1445: case 1446: case 1447: case 1761: case 1762:
+			await HandleClientGuildAsync(stream, s, op, body);
 			break;
 		case 863:
 			await HandleSequentialDungeonInfoAsync(stream, s, body);
