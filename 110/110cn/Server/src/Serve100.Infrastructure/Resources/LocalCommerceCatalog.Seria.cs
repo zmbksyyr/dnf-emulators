@@ -5,6 +5,7 @@ namespace Serve100.Infrastructure.Resources;
 
 public sealed partial class LocalCommerceCatalog
 {
+    private bool _client110RegionalSeriaShop;
     public LocalSeriaExchangeOffer? SeriaExchange {get;private set;}
     private string SeriaShop(uint npc,uint shop,string original)
     {

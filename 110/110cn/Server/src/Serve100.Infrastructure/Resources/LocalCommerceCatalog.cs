@@ -431,13 +431,13 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
                 try
                 {
                     string role=CommerceResourceTexts.Block(npcScript,"role");
-                    verified=Regex.IsMatch(role,$@"`\[item shop(?: 2nd)?\]`\s+{shop}\b",RegexOptions.IgnoreCase);
-                    npcHasMerchantRole=verified||Regex.IsMatch(role,@"`\[(?:item shop(?: 2nd)?|limit trading system|raid shop|simple shop)\]`",RegexOptions.IgnoreCase);
+                    npcHasMerchantRole=Regex.IsMatch(role,@"`\[(?:item shop(?: 2nd)?|limit trading system|raid shop|simple shop)\]`",RegexOptions.IgnoreCase);
                 }
                 catch(InvalidDataException){}
             }
         }
-        if(!verified&&_resources.TryResolve("itemshop",shop) is {} declaredShop)
+        // NPC roles can refer to retired shops. Even an exact role match needs a live script and a wire owner.
+        if(_resources.TryResolve("itemshop",shop) is {} declaredShop)
         {
             string shopPath=TownResourcePathResolver.TryNormalize(declaredShop,"itemshop",".shp",out string normalizedShop)?normalizedShop:declaredShop;
             if(TownResourcePathResolver.ResolveText(shopPath,_resources.OptionalText,out _) is {} shopScript)
@@ -525,6 +525,8 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     }
     private LocalNpcOffer? TryResolveClient110DynamicNpcOffer(uint npc,uint shop,byte job,uint template)
     {
+        // The prepared regional list is authoritative, including rejected exchange offers.
+        if(shop==15&&_client110RegionalSeriaShop)return null;
         var key=(npc,shop,job,template);
         lock(_preheatGate)
         {

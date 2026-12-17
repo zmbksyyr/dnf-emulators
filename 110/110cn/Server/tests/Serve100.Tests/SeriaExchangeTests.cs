@@ -26,6 +26,33 @@ internal static class SeriaExchangeTests
     {
         yield return("Seria regional shop preserves native daily quota currency and rejects altered acquisition rules",Resources);
         yield return("110CN ordinary Seria shop has no legacy exchange and still rejects broken exchange rules",OrdinaryShop);
+        yield return("110CN C21 Seria fallback cannot sell base-only products from a replaced shop",RegionalFallback);
+        yield return("110CN C21 Seria exchange rejects generic checkout when currency validation fails",RejectedExchange);
+    }
+    private static Task RegionalFallback()
+    {
+        var c=new LocalCharacter(1,0,"test",0,20,0,1,new(ImmutableDictionary<string,long>.Empty),38,1,455,125,0,0,"");
+        var regional=Catalog(policy:ResourceBudgetPolicy.Client110);
+        Check.True(regional.SeriaExchange is not null);
+        Check.True(!regional.NpcPurchaseOffers(c,2).Any(offer=>offer.TemplateId==10));
+        Check.Throws<InvalidDataException>(()=>regional.ResolveNpc(c,2,15,10));
+        Check.Throws<InvalidDataException>(()=>regional.ResolveNpc(c,0,15,10));
+        Check.Throws<InvalidDataException>(()=>regional.ResolveNpc(c,0,15,LocalSeriaExchangeRules.Product));
+        return Task.CompletedTask;
+    }
+    private static Task RejectedExchange()
+    {
+        var c=new LocalCharacter(1,0,"test",0,20,0,1,new(ImmutableDictionary<string,long>.Empty),38,1,455,125,0,0,"");
+        var rejected=Catalog(shop:Shop.Replace("490709560","490708123"),policy:ResourceBudgetPolicy.Client110);
+        Check.True(rejected.SeriaExchange is null);
+        Check.True(rejected.MerchantGaps.Any(g=>g.Shop==15&&g.Stage=="ShopRules"));
+        Check.Throws<InvalidDataException>(()=>rejected.ResolveNpc(c,2,15,LocalSeriaExchangeRules.Product));
+        Check.Throws<InvalidDataException>(()=>rejected.ResolveNpc(c,0,15,LocalSeriaExchangeRules.Product));
+        Check.True(!rejected.NpcPurchaseOffers(c,2).Any(offer=>offer.TemplateId==LocalSeriaExchangeRules.Product));
+        var mixed=Catalog(shop:Shop.Replace("490709560","490708123").Replace("490709686","490709686 10"),policy:ResourceBudgetPolicy.Client110);
+        Check.Equal(5u,mixed.ResolveNpc(c,2,15,10).UnitPrice);
+        Check.Throws<InvalidDataException>(()=>mixed.ResolveNpc(c,2,15,LocalSeriaExchangeRules.Product));
+        return Task.CompletedTask;
     }
     private static Task OrdinaryShop()
     {

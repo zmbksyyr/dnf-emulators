@@ -119,7 +119,7 @@ internal sealed partial class TownRouteCatalog
                             string? script=TownResourcePathResolver.ResolveText(mapPath,resources.OptionalText,out string resolvedMapPath);
                             if(script is null){result._gaps.Add(key,mapPath,TownStartupDiagnostics.MissingCommerceMapReason);continue;}
                             var placements=TownNpcPlacements.Read(script,isClient110,out bool hasQuestVisibleRows);
-                            bool seriaImport=TownNpcPlacements.IsSeriaCommerceMap(mapPath);
+                            bool seriaImport=TownNpcPlacements.IsSeriaCommerceMap(mapPath,isClient110);
                             if(seriaImport)
                             {
                                 try
