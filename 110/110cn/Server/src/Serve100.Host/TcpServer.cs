@@ -879,7 +879,8 @@ public sealed class TcpServer : IAsyncDisposable
                 await _server._lifecycle.OpenedAsync(_kind,new(_session,QueueSendAsync,
                     (outcome,detail)=>Trace([],outcome,detail)){AradOnlineSince=AradOnlineSince,ChannelId=_channelId,AuthenticatedAccount=_authenticatedAccount,AdvertisedAddress=_server._options.AdvertisedAddress,NativePartyNotices=_server.NativePartyNotices,NativeChannelInformation=_server.NativeChannelInformation,NativeChannelInformationPreSent=_n1PreSent,Client110Bridge=_server._options.Client110BridgeEnabled,Client110AvatarActions=_server._client110AvatarActions,PetNames=_server.PetNames,SkillCatalog=_server.SkillCatalog,NativeTownProfile140=_server.NativeTownProfile140,NativePeerKey=_nativePeerKey,RelaySources=_server._relaySources,PeerRoutes=_server._peerRoutes,GamePeerAddress=PeerAddress,UdpIdentify=_server._udpIdentify,TcpRttMs=()=>TcpRttProbe.TryGetMinRttMs(_socket),NativeTcpRelayEndpoint=PeerAddress is null?null:_server._advertisedRelay,IsNativePartyTcpRegistered=()=>_server.IsNativePartyTcpRegistered(_nativePeerKey,_session.Id),NativePeerIdentify=_server._udpIdentify?.Endpoint,OnlinePeers=_server.OnlineGameContexts,FindOnlinePeer=_server.FindOnlineGameContext,TrySendBatch=TryQueueBatch,TrySendProjection=TryQueueProjection,
                         Players=_server.Players,SendCompletedAsync=QueueSendCompletedAsync},_closed.Token);
-                _closed.Token.ThrowIfCancellationRequested();_server.Players.Admit(_playerBinding!);
+                _closed.Token.ThrowIfCancellationRequested();
+                if(!_server.Players.TryAdmitOpened(_playerBinding!))return;
             }
             if(_kind==TransportKind.Game)_server._socialPresence?.ConnectionOpened(_channelId);
             await DispatchAsync();
