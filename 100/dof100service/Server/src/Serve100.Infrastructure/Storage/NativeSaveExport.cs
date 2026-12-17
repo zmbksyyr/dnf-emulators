@@ -16,7 +16,7 @@ internal sealed record LocalSaveExtras(string CreationId,byte Job,LocalSkillBuil
     ImmutableDictionary<uint,long> QuestTicketCooldowns,uint Hp,uint Mp,int LuckPoints,int LuckPlayMinutes);
 
 /// <summary>离线转换。调用方提供两个独立快照，目标必须为可丢弃的成品存档副本。</summary>
-public static class NativeSaveExport
+public static partial class NativeSaveExport
 {
     private sealed record Account(string Key,long Cera,long Mileage,int Capacity,long Money);
     private sealed record Origin(long CharacterId,long AccountId,string CreationId);
@@ -26,16 +26,18 @@ public static class NativeSaveExport
     private sealed record Item(long? Owner,int List,int Slot,uint Template,uint Data,LocalItemAttributes Attributes,
         bool Stackable,bool ExtraDetail);
 
-    internal sealed class Database(SqliteConnection connection,SqliteTransaction transaction)
+    internal sealed class Database(SqliteConnection connection,SqliteTransaction transaction,bool local=false)
     {
         private SqliteCommand Command(string sql,object?[] values)
         {
             var command=connection.CreateCommand();
             command.Transaction=transaction;
-            command.CommandText=sql;
+            command.CommandText=local?NativeStorageSql.Rewrite(sql):sql;
             for(int i=0;i<values.Length;i++)command.Parameters.AddWithValue($"@p{i}",values[i]??DBNull.Value);
             return command;
         }
+
+        internal SqliteCommand ReaderCommand(string sql)=>Command(sql,[]);
 
         public List<T> Read<T>(string sql,Func<SqliteDataReader,T> project,params object?[] values)
         {
@@ -90,17 +92,7 @@ public static class NativeSaveExport
         string utc=DateTime.UtcNow.ToString("O",CultureInfo.InvariantCulture);
         var ids=new Dictionary<long,long>();
         var notes=new List<string>();
-        output.Execute("""
-            CREATE TABLE IF NOT EXISTS s9a1_skill_points_v1(
-                character_id INTEGER PRIMARY KEY REFERENCES character(id) ON DELETE CASCADE,
-                level INTEGER NOT NULL, experience INTEGER NOT NULL, branch INTEGER NOT NULL,
-                awakening INTEGER NOT NULL, skills_json TEXT NOT NULL, sp INTEGER NOT NULL, tp INTEGER NOT NULL,
-                other_sp INTEGER, other_tp INTEGER, bonus_json TEXT, local_extra_json TEXT)
-            """);
-        if(output.Value("SELECT 1 FROM pragma_table_info('s9a1_skill_points_v1') WHERE name='bonus_json'") is null)
-            output.Execute("ALTER TABLE s9a1_skill_points_v1 ADD COLUMN bonus_json TEXT");
-        if(output.Value("SELECT 1 FROM pragma_table_info('s9a1_skill_points_v1') WHERE name='local_extra_json'") is null)
-            output.Execute("ALTER TABLE s9a1_skill_points_v1 ADD COLUMN local_extra_json TEXT");
+        EnsureSidecar(target,write);
         foreach(var hero in heroes)
         {
             long id=MatchOrAppend(output,account.Key,owner,hero,reservedNames,notes);
@@ -122,14 +114,36 @@ public static class NativeSaveExport
         return heroes.Count;
     }
 
-    private static Character ReadCharacter(SqliteDataReader r)
+    internal static void EnsureSidecar(SqliteConnection db,SqliteTransaction tx)
+    {
+        var output=new Database(db,tx);
+        output.Execute("""
+            CREATE TABLE IF NOT EXISTS s9a1_skill_points_v1(
+                character_id INTEGER PRIMARY KEY REFERENCES character(id) ON DELETE CASCADE,
+                level INTEGER NOT NULL, experience INTEGER NOT NULL, branch INTEGER NOT NULL,
+                awakening INTEGER NOT NULL, skills_json TEXT NOT NULL, sp INTEGER NOT NULL, tp INTEGER NOT NULL,
+                other_sp INTEGER, other_tp INTEGER, bonus_json TEXT, local_extra_json TEXT)
+            """);
+        if(output.Value("SELECT 1 FROM pragma_table_info('s9a1_skill_points_v1') WHERE name='bonus_json'") is null)
+            output.Execute("ALTER TABLE s9a1_skill_points_v1 ADD COLUMN bonus_json TEXT");
+        if(output.Value("SELECT 1 FROM pragma_table_info('s9a1_skill_points_v1') WHERE name='local_extra_json'") is null)
+            output.Execute("ALTER TABLE s9a1_skill_points_v1 ADD COLUMN local_extra_json TEXT");
+    }
+
+    private static Character ReadCharacter(SqliteDataReader r)=>ReadCharacter(r,true);
+
+    private static Character ReadCharacter(SqliteDataReader r,bool loadProfile)
     {
         int? Optional(int i)=>r.IsDBNull(i)?null:r.GetInt32(i);
-        string json=r.GetString(16);
+        string json=loadProfile?r.GetString(16):"{}";
         var profile=json=="{}"?LocalGameplayProfile.Empty:JsonSerializer.Deserialize<LocalGameplayProfile>(json)
             ??throw new InvalidDataException("缺少角色玩法数据。");
-        using var document=JsonDocument.Parse(json);
-        var origin=document.RootElement.TryGetProperty("NativeOriginV1",out var value)?value.Deserialize<Origin>():null;
+        Origin? origin=null;
+        if(json.Contains("NativeOriginV1",StringComparison.Ordinal))
+        {
+            using var document=JsonDocument.Parse(json);
+            if(document.RootElement.TryGetProperty("NativeOriginV1",out var value))origin=value.Deserialize<Origin>();
+        }
         return new(r.GetInt64(0),r.GetInt32(1),r.GetString(2),r.GetByte(3),r.GetByte(4),r.GetInt64(5),r.GetInt32(6),
             r.GetInt32(7),r.GetInt32(8),r.GetInt32(9),r.GetInt32(10),r.GetInt32(11),
             Optional(12),Optional(13),Optional(14),Optional(15),profile,r.GetInt64(17),origin);
@@ -198,42 +212,57 @@ public static class NativeSaveExport
         return id;
     }
 
-    private static void WriteCharacter(Database db,long id,Character hero,string utc,List<string> warnings)
+    private static void WriteCharacter(Database db,long id,Character hero,string utc,List<string> warnings,
+        Character? before=null,bool inventoryChanged=false,bool live=false,bool unchangedProfile=false)
     {
         var profile=hero.Profile;
         var progress=profile.Progression;
         long experience=checked((long)progress.Experience);
         int branch=progress.GrowType&15,awakening=progress.GrowType>>4;
-        db.Execute("""
+        var previous=before?.Profile;
+        bool growth=before==null||hero.Level!=before.Level||progress.Experience!=previous!.Progression.Experience;
+        if(growth&&previous!=null&&previous.Progression.Experience==progress.Experience)
+            db.Execute("UPDATE native_progress SET level=@p1,updated_utc=@p2 WHERE character_id=@p0",id,hero.Level,utc);
+        else if(growth)db.Execute("""
             INSERT INTO native_progress(character_id,level,experience,updated_utc) VALUES(@p0,@p1,@p2,@p3)
             ON CONFLICT(character_id) DO UPDATE SET level=excluded.level,experience=excluded.experience,
                 updated_utc=excluded.updated_utc WHERE level<>excluded.level OR experience<>excluded.experience
             """,id,hero.Level,experience,utc);
-        db.Execute("""
+        if(previous==null||previous.Progression.GrowType!=progress.GrowType||previous.ClassReplacementCount!=profile.ClassReplacementCount)
+            db.Execute("""
             INSERT INTO native_advancement(character_id,branch,awakening,change_count) VALUES(@p0,@p1,@p2,@p3)
             ON CONFLICT(character_id) DO UPDATE SET branch=excluded.branch,awakening=excluded.awakening,
                 change_count=excluded.change_count
             """,id,branch,awakening,profile.ClassReplacementCount);
-        db.Execute("""
+        if(before==null||inventoryChanged||before.Gold!=hero.Gold)db.Execute("""
             INSERT INTO native_inventory(character_id,gold,revision,updated_utc) VALUES(@p0,@p1,1,@p2)
             ON CONFLICT(character_id) DO UPDATE SET gold=excluded.gold,revision=revision+1,updated_utc=excluded.updated_utc
             """,id,hero.Gold,utc);
-        if(hero.Area<=255)
-            db.Execute("""
-                INSERT INTO native_position(character_id,town_id,area_id,x,y,direction,updated_utc)
-                VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6) ON CONFLICT(character_id) DO UPDATE SET
-                    town_id=excluded.town_id,area_id=excluded.area_id,x=excluded.x,y=excluded.y,
-                    direction=excluded.direction,updated_utc=excluded.updated_utc
-                """,id,hero.Town,hero.Area,hero.X,hero.Y,hero.Direction,utc);
-        else warnings.Add($"角色 {id} 城镇区域号超过 255，未转换当前位置。");
-        if(hero.ReturnTown is not null&&hero.ReturnArea is <=255&&hero.ReturnX is not null&&hero.ReturnY is not null)
-            db.Execute("""
-                INSERT INTO native_previous_town(character_id,town_id,area_id,x,y) VALUES(@p0,@p1,@p2,@p3,@p4)
-                ON CONFLICT(character_id) DO UPDATE SET town_id=excluded.town_id,area_id=excluded.area_id,
-                    x=excluded.x,y=excluded.y
-                """,id,hero.ReturnTown,hero.ReturnArea,hero.ReturnX,hero.ReturnY);
-        else if(hero.ReturnArea>255)warnings.Add($"角色 {id} 返回区域号超过 255，未转换返回点。");
-        if(hero.Capacity>0)
+        if(live&&(hero.Area>255||hero.ReturnArea>255||hero.Capacity is <0 or >264))
+            throw new InvalidDataException("当前角色的位置或仓库容量无法写入成品存档。");
+        if(before==null||(hero.Town,hero.Area,hero.X,hero.Y,hero.Direction)!=(before.Town,before.Area,before.X,before.Y,before.Direction))
+        {
+            if(hero.Area<=255)
+                db.Execute("""
+                    INSERT INTO native_position(character_id,town_id,area_id,x,y,direction,updated_utc)
+                    VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6) ON CONFLICT(character_id) DO UPDATE SET
+                        town_id=excluded.town_id,area_id=excluded.area_id,x=excluded.x,y=excluded.y,
+                        direction=excluded.direction,updated_utc=excluded.updated_utc
+                    """,id,hero.Town,hero.Area,hero.X,hero.Y,hero.Direction,utc);
+            else warnings.Add($"角色 {id} 城镇区域号超过 255，未转换当前位置。");
+        }
+        if(before==null||(hero.ReturnTown,hero.ReturnArea,hero.ReturnX,hero.ReturnY)!=(before.ReturnTown,before.ReturnArea,before.ReturnX,before.ReturnY))
+        {
+            if(hero.ReturnTown is not null&&hero.ReturnArea is <=255&&hero.ReturnX is not null&&hero.ReturnY is not null)
+                db.Execute("""
+                    INSERT INTO native_previous_town(character_id,town_id,area_id,x,y) VALUES(@p0,@p1,@p2,@p3,@p4)
+                    ON CONFLICT(character_id) DO UPDATE SET town_id=excluded.town_id,area_id=excluded.area_id,
+                        x=excluded.x,y=excluded.y
+                    """,id,hero.ReturnTown,hero.ReturnArea,hero.ReturnX,hero.ReturnY);
+            else if(hero.ReturnArea>255)warnings.Add($"角色 {id} 返回区域号超过 255，未转换返回点。");
+            else if(live&&before!=null)db.Execute("DELETE FROM native_previous_town WHERE character_id=@p0",id);
+        }
+        if((live||hero.Capacity>0)&&hero.Capacity!=before?.Capacity)
         {
             int capacity=8+(hero.Capacity+7)/16*16;
             if(capacity!=hero.Capacity)warnings.Add($"角色 {id} 个人仓库向上对齐到 {capacity} 格。");
@@ -242,13 +271,15 @@ public static class NativeSaveExport
                 ON CONFLICT(character_id) DO UPDATE SET capacity=MAX(capacity,excluded.capacity)
                 """,id,capacity);
         }
-        if(!profile.Initialized)
+        if(unchangedProfile)return;
+        if(!profile.Initialized&&!live)
         {
             db.Execute("DELETE FROM s9a1_skill_points_v1 WHERE character_id=@p0",id);
             warnings.Add($"角色 {id} 玩法尚未初始化，未写技能、任务和疲劳。");
             return;
         }
-        if(progress.FatigueDay>0)
+        if(progress.FatigueDay>0&&(previous==null||progress.FatigueDay!=previous.Progression.FatigueDay
+            ||progress.Fatigue!=previous.Progression.Fatigue||progress.FatigueLimit!=previous.Progression.FatigueLimit))
         {
             if(DateOnly.TryParseExact(progress.FatigueDay.ToString(CultureInfo.InvariantCulture),"yyyyMMdd",
                 CultureInfo.InvariantCulture,DateTimeStyles.None,out var day)&&progress.FatigueLimit-progress.Fatigue is >=0 and <=156)
@@ -258,8 +289,16 @@ public static class NativeSaveExport
                     """,id,day.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture),progress.FatigueLimit-progress.Fatigue);
             else warnings.Add($"角色 {id} 疲劳日期或用量超出成品服范围，已保留原值。");
         }
-        WriteQuests(db,id,profile.Quests,warnings);
-        string skills=WriteSkills(db,id,profile,warnings);
+        if(previous==null||!JsonEqual(previous.Quests,profile.Quests))
+            WriteQuests(db,id,profile.Quests,warnings,previous?.Quests);
+        bool skillChange=previous==null||!JsonEqual(previous.Skills,profile.Skills)
+            ||!JsonEqual(previous.SkillStyles,profile.SkillStyles)||!JsonEqual(previous.CommandLocks,profile.CommandLocks)
+            ||!JsonEqual(previous.SkillCommands,profile.SkillCommands);
+        if(!growth&&!skillChange&&previous!=null&&previous.Progression==progress
+            &&JsonEqual(previous.DuelSkills,profile.DuelSkills)&&JsonEqual(previous.QuestTicketCooldowns,profile.QuestTicketCooldowns))return;
+        string skills=skillChange?WriteSkills(db,id,profile,warnings,live):
+            (string?)db.Value("SELECT state_json FROM native_skills WHERE character_id=@p0",id)
+                ??throw new InvalidDataException("成品存档缺少技能状态。");
         // 成品服的额外加成不是可用余额。回读须同时核对成长、技能快照和加成原文。
         var bonus=db.Value("SELECT payload FROM native_character_doc WHERE character_id=@p0 AND domain='skill_point_bonus'",id);
         string creation=(string)db.Value("SELECT creation_id FROM character WHERE id=@p0",id)!;
@@ -276,11 +315,14 @@ public static class NativeSaveExport
             profile.SkillStyles?.Other.Sp,profile.SkillStyles?.Other.Tp,bonus,JsonSerializer.Serialize(extras));
     }
 
+    private static bool JsonEqual<T>(T a,T b)=>EqualityComparer<T>.Default.Equals(a,b)
+        ||JsonElement.DeepEquals(JsonSerializer.SerializeToElement(a),JsonSerializer.SerializeToElement(b));
+
     private static JsonObject State(object? json)
         =>json is null?new JsonObject():JsonNode.Parse((string)json)?.AsObject()
             ??throw new InvalidDataException("无法读取成品存档 JSON。");
 
-    private static string WriteSkills(Database db,long id,LocalGameplayProfile profile,List<string> warnings)
+    private static string WriteSkills(Database db,long id,LocalGameplayProfile profile,List<string> warnings,bool live=false)
     {
         var state=State(db.Value("SELECT state_json FROM native_skills WHERE character_id=@p0",id));
         var first=state["First"]?.AsObject()??new JsonObject();
@@ -302,7 +344,9 @@ public static class NativeSaveExport
             state["Configuration"]=Convert.ToBase64String(locks.AsSpan());
         }
         else state["Configuration"]??=Convert.ToBase64String(new byte[LocalSkillCommandLocks.Length]);
-        if(profile.SkillCommands is {Count:>0})warnings.Add($"角色 {id} 自定义技能指令格式未确认，沿用成品服设置。");
+        if(live)
+            state["Commands"]=JsonSerializer.SerializeToNode(profile.SkillCommands?.ToDictionary(c=>c.Key,c=>c.Value.ToArray()));
+        else if(profile.SkillCommands is {Count:>0})warnings.Add($"角色 {id} 自定义技能指令格式未确认，沿用成品服设置。");
         if(!state.ContainsKey("Commands"))state["Commands"]=null;
         string json=state.ToJsonString();
         db.Execute("""
@@ -312,10 +356,23 @@ public static class NativeSaveExport
         return json;
     }
 
-    private static void WriteQuests(Database db,long id,LocalQuestState quests,List<string> warnings)
+    private static void WriteQuests(Database db,long id,LocalQuestState quests,List<string> warnings,LocalQuestState? before=null)
     {
         var state=State(db.Value("SELECT state_json FROM native_quests WHERE character_id=@p0",id));
         var active=new JsonArray();
+        var completed=quests.Cleared.Where(p=>p.Value!=0).Select(p=>p.Key).ToHashSet();
+        // Preserve native-only tasks the local PVF could not import.
+        if(before!=null)
+        {
+            bool Unknown(ushort key)=>!before.Active.ContainsKey(key)&&!before.Cleared.ContainsKey(key)
+                &&!quests.Active.ContainsKey(key)&&!quests.Cleared.ContainsKey(key);
+            if(state["Active"] is JsonArray original)
+                foreach(var row in original)
+                    if(row?["Id"] is {} key&&Unknown(key.GetValue<ushort>()))active.Add(row.DeepClone());
+            if(state["Completed"] is JsonArray prior)
+                foreach(var key in prior)
+                    if(key!=null&&Unknown(key.GetValue<ushort>()))completed.Add(key.GetValue<ushort>());
+        }
         foreach(var (quest,entry) in quests.Active.OrderBy(pair=>pair.Key))
         {
             var counts=entry.Remaining;
@@ -329,7 +386,7 @@ public static class NativeSaveExport
             active.Add(new JsonObject {["Id"]=quest,["Value"]=value});
         }
         state["Active"]=active;
-        state["Completed"]=JsonSerializer.SerializeToNode(quests.Cleared.Where(p=>p.Value!=0).Select(p=>p.Key).Order());
+        state["Completed"]=JsonSerializer.SerializeToNode(completed.Order());
         db.Execute("""
             INSERT INTO native_quests(character_id,state_json) VALUES(@p0,@p1)
             ON CONFLICT(character_id) DO UPDATE SET state_json=excluded.state_json
@@ -451,6 +508,12 @@ public static class NativeSaveExport
             SELECT character_id,location,slot,attributes_json,NULL,NULL,template_id,quality_seed,durability,raw119,length(detail)
                 FROM local_weapon_assets WHERE account=@p0
             """,ReadItem,account.Key);
+        WriteItemRows(db,account,owner,ids,items,warnings);
+    }
+
+    private static void WriteItemRows(Database db,Account account,long owner,Dictionary<long,long> ids,
+        IEnumerable<Item> items,List<string> warnings,bool live=false)
+    {
         var seen=new HashSet<(long?,int,int)>();
         foreach(var item in items)
         {
@@ -460,9 +523,9 @@ public static class NativeSaveExport
             if(item.List is not (0 or 2 or 3 or 7 or 12 or 38 or 45)||item.Slot>32767
                 ||item.List==12&&item.Slot>=Math.Min(240,account.Capacity))
             {warnings.Add($"{label} 无匹配位置，未写入。");continue;}
-            if(item.ExtraDetail||a.ExpiresAt is not null && (item.List is not (0 or 2 or 12 or 45) || !item.Stackable || a.ExpiresAt is <=0 or >253402300799)
+            if(!live&&(item.ExtraDetail||a.ExpiresAt is not null && (item.List is not (0 or 2 or 12 or 45) || !item.Stackable || a.ExpiresAt is <=0 or >253402300799)
                 ||a.MagicSeal is not null||a.Mythology is not null
-                ||a.EpicExchangeInstance||a.DisjointRestricted||a.BanTransportStone||a.InitialAmplification)
+                ||a.EpicExchangeInstance||a.DisjointRestricted||a.BanTransportStone||a.InitialAmplification))
             {warnings.Add($"{label} 含特殊属性、期限或独立实例信息，未降级为普通物品。");continue;}
             bool vault=item.List==12;
             long actor=item.List is 12 or 45?owner:ids[item.Owner??throw new InvalidDataException("普通物品缺少所属角色。")];
@@ -500,7 +563,7 @@ public static class NativeSaveExport
                 ? "SELECT template,data FROM native_account_vault_item WHERE account_id=@p0 AND slot=@p1"
                 : "SELECT template,data FROM native_item WHERE character_id=@p0 AND slot=@p1 AND list=@p2",
                 r=>(Template:r.GetInt64(0),Data:r.GetInt64(1)),lookup);
-            if(previous.Count>0&&(previous[0].Template!=item.Template||!item.Stackable&&previous[0].Data!=item.Data))
+            if(previous.Count>0&&(previous[0].Template!=item.Template||!live&&!item.Stackable&&previous[0].Data!=item.Data))
             {warnings.Add($"{label} 成品槽位已被其他物品占用，保留原物品。");continue;}
             if(vault)
             {

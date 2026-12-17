@@ -12,6 +12,14 @@ namespace Serve100.Host;
 
 public static class Program
 {
+    // Ticket login and local play use the same character file. Preserve explicit custom paths.
+    internal static string GameDatabase(string configured,bool gameplayEnabled)
+    {
+        if(!gameplayEnabled||!Path.GetFileName(configured).Equals("next-local.db",StringComparison.OrdinalIgnoreCase))
+            return configured;
+        return Path.Combine(Path.GetDirectoryName(configured)!,"players.sqlite3");
+    }
+
     public static async Task<int> Main(string[] args)
     {
         var bootstrapClock=System.Diagnostics.Stopwatch.StartNew();
@@ -22,6 +30,23 @@ public static class Program
         EventHandler<UnobservedTaskExceptionEventArgs>? unobservedHandler=null;
         try
         {
+            if(args.Length>0&&args[0]=="--snapshot-players")
+            {
+                if(args.Length!=3)throw new ArgumentException("--snapshot-players <players.sqlite3> <new-directory>");
+                NativeSaveConversion.CopyPlayers(args[1],args[2]);
+                Console.WriteLine("PlayersSnapshotReady");
+                return 0;
+            }
+            if(args.Length>0&&args[0]=="--prepare-players")
+            {
+                if(args.Length is <2 or >3)throw new ArgumentException("--prepare-players <Server> [single-account reference]");
+                using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(5));
+                string directory=Path.Combine(Path.GetFullPath(args[1]),"runtime","data");
+                await SqliteStateStore.CreatePlayersAsync(Path.Combine(directory,"players.sqlite3"),
+                    Path.Combine(directory,"next-local.db"),args.Length==3?args[2]:null,timeout.Token);
+                Console.WriteLine("PlayersReady");
+                return 0;
+            }
             if(args.Length>0 && args[0]=="--convert-save")return await SaveConversionCommand.RunAsync(args);
             if(args.Contains("--create-release-database",StringComparer.Ordinal))return await ReleaseDatabaseCommand.RunAsync(args);
             if(args.Contains("--gm-cera",StringComparer.Ordinal))return await LocalGmOperatorService.RunClientAsync(args);
@@ -87,7 +112,8 @@ public static class Program
                 pvfSha256=pvfIdentity.Server.Sha256;
                 Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {Kind="PvfStartupIdentity",Identity=pvfIdentity}));
             }
-            string database=effective.OwnedRuntimePath("Storage:Database"),diagnostics=effective.OwnedRuntimePath("Diagnostics:Frames"),stop=effective.OwnedRuntimePath("Lifecycle:StopFile");
+            string database=GameDatabase(effective.OwnedRuntimePath("Storage:Database"),gameplay.LocalAccountEnabled),
+                diagnostics=effective.OwnedRuntimePath("Diagnostics:Frames"),stop=effective.OwnedRuntimePath("Lifecycle:StopFile");
             NativeClientViewFlags.Path=Path.Combine(Path.GetDirectoryName(database)!,"client-view-flags.json");
             string? testDatabase=testModules.CounterEnabled ? effective.OwnedRuntimePath("Storage:TestDatabase") : null;
             if(testDatabase!=null && (!testDatabase.StartsWith(Path.Combine(root,"runtime","test-modules")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)
@@ -105,8 +131,12 @@ public static class Program
             string pvf=effective.PvfPath,probe=effective.PvfProbe;
             if(File.Exists(stop)) File.Delete(stop); // Owned stop request only; never touches the original service.
             builder.Services.Configure<HostOptions>(o=>o.ShutdownTimeout=TimeSpan.FromSeconds(15));
-            builder.Services.AddSingleton(sp=>new SqliteStateStore(database,gameplay.LocalAccountEnabled
-                ?sp.GetRequiredService<LocalPlayerMailPolicy>():null));
+            builder.Services.AddSingleton(sp=>
+            {
+                var carry=gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalPlayerMailPolicy>():null;
+                return Path.GetFileName(database).Equals("players.sqlite3",StringComparison.OrdinalIgnoreCase)
+                    ?SqliteStateStore.OpenPlayers(database,root,carry):new SqliteStateStore(database,carry);
+            });
             builder.Services.AddSingleton<IStateStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
             if(gameplay.LocalAccountEnabled)
             {
@@ -854,5 +884,9 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
         catch(OperationCanceledException) when(_watchStop.IsCancellationRequested) { }
     }
     public async Task StopAsync(CancellationToken cancellationToken)
-    { _watchStop.Cancel();await _watch;await server.StopAsync();File.Delete(ClientLaunchPreparation.ReadyPath(root));_watchStop.Dispose(); }
+    {
+        _watchStop.Cancel();await _watch;await server.StopAsync();
+        File.Delete(ClientLaunchPreparation.ReadyPath(root));_watchStop.Dispose();
+        if(localStore is SqliteStateStore sqlite)await sqlite.CheckpointPlayersAsync(cancellationToken);
+    }
 }

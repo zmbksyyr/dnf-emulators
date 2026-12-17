@@ -15,15 +15,37 @@ public sealed partial class SqliteStateStore
     {
         using var read=source.BeginTransaction(deferred:true);
         using var write=target.BeginTransaction();
+        int count=await ReadNativeRowsAsync(source,read,target,write,root,warnings,token,null);
+        write.Commit();
+        return count;
+    }
+
+    private static async Task<int> ReadNativeRowsAsync(SqliteConnection source,SqliteTransaction read,
+        SqliteConnection target,SqliteTransaction write,string root,List<string> warnings,CancellationToken token,
+        PlayerRefresh? refresh)
+    {
         var from=new NativeSaveExport.Database(source,read);
-        var to=new NativeSaveExport.Database(target,write);
-        if(from.Value("SELECT count(*) FROM account") is not 1L
-            ||to.Value("SELECT count(*) FROM local_entry_characters") is not 0L)
+        var to=new NativeSaveExport.Database(target,write,local:refresh!=null);
+        if(refresh==null&&(from.Value("SELECT count(*) FROM account") is not 1L
+            ||to.Value("SELECT count(*) FROM local_entry_characters") is not 0L))
             throw new InvalidDataException("需要单账号成品存档及全新的本服库。");
-        long owner=(long)from.Value("SELECT id FROM account")!;
+        long owner=refresh?.Uid??(long)from.Value("SELECT id FROM account")!;
+        string account=refresh?.Account??"local";
         var roster=from.Read("SELECT id,slot,name,job,creation_id FROM character WHERE account_id=@p0 ORDER BY slot",
             r=>(Id:r.GetInt64(0),Slot:r.GetInt32(1),Name:r.GetString(2),Job:checked((byte)r.GetInt32(3)),Creation:r.GetString(4)),owner);
-        if(roster.Count is 0 or >68)throw new InvalidDataException("存档角色数不在 1–68 范围。");
+        if(roster.Count>68||roster.Count==0&&refresh==null)throw new InvalidDataException("存档角色数不在 1–68 范围。");
+        if(refresh is {All:false}&&!refresh.Any(owner)&&!roster.Any(r=>refresh.Any(r.Id)))return roster.Count;
+        long Wallet(string sql)=>(long?)from.Value(sql,owner)??0;
+        long capacity=Wallet("SELECT capacity FROM native_account_vault WHERE account_id=@p0");
+        long vaultGold=Wallet("SELECT money FROM native_account_vault WHERE account_id=@p0");
+        long cash=Wallet("SELECT cash FROM native_cash_wallet WHERE account_id=@p0");
+        long points=Wallet("SELECT points FROM native_cash_points WHERE account_id=@p0");
+        to.Execute("""
+            UPDATE local_entry_accounts SET cera=@p0,mileage=@p1,cargo_capacity=@p2,cargo_gold=@p3,
+                character_slot_expansion=MAX(character_slot_expansion,@p4) WHERE account=@p5
+            """,cash,points,capacity,vaultGold,Math.Max(0,roster.Select(r=>r.Slot+1).DefaultIfEmpty().Max()-LocalCharacterSlots.BaseCapacity),account);
+        if(roster.Count==0)return 0;
+        if(refresh is {All:false}&&!refresh.AssetsChanged&&!roster.Any(r=>refresh.HasCharacterChange(r.Id)))return roster.Count;
 
         string data=Path.Combine(root,"Data","Pvf");
         using var pvf=new PvfResourceProvider(Path.Combine(data,"Script.pvf"),Path.Combine(data,"Client100Profile.json"));
@@ -34,21 +56,12 @@ public sealed partial class SqliteStateStore
         var characters=new LocalGameplayCharacterTemplates(new LocalCharacterTemplates(pvf),skillCatalog,growth,tutorials:tutorials);
         var items=new LocalPvfItemTemplates(pvf);
         var quests=new LocalQuestCatalog(pvf);
-        var states=from.Read("SELECT character_id,state_json FROM native_quests",
-            r=>(Id:r.GetInt64(0),State:JsonSerializer.Deserialize<QuestSave>(r.GetString(1))!)).ToDictionary(x=>x.Id,x=>x.State);
+        var states=from.Read("SELECT character_id,state_json FROM native_quests q JOIN character c ON c.id=q.character_id WHERE c.account_id=@p0",
+            r=>(Id:r.GetInt64(0),State:JsonSerializer.Deserialize<QuestSave>(r.GetString(1))!),owner).ToDictionary(x=>x.Id,x=>x.State);
         var active=states.Values.SelectMany(s=>s.Active).Select(q=>q.Id).Distinct().ToArray();
         if(active.Length>0)quests.Prepare(active);
         token.ThrowIfCancellationRequested();
-        long Wallet(string sql)=>(long?)from.Value(sql,owner)??0;
-        long capacity=Wallet("SELECT capacity FROM native_account_vault WHERE account_id=@p0");
-        long vaultGold=Wallet("SELECT money FROM native_account_vault WHERE account_id=@p0");
-        long cash=Wallet("SELECT cash FROM native_cash_wallet WHERE account_id=@p0");
-        long points=Wallet("SELECT points FROM native_cash_points WHERE account_id=@p0");
-        to.Execute("""
-            UPDATE local_entry_accounts SET cera=@p0,mileage=@p1,cargo_capacity=@p2,cargo_gold=@p3,
-                character_slot_expansion=@p4 WHERE account='local'
-            """,cash,points,capacity,vaultGold,Math.Max(0,roster.Max(r=>r.Slot)+1-LocalCharacterSlots.BaseCapacity));
-        foreach(var (table,cols) in new[]{
+        if(refresh==null)foreach(var (table,cols) in new[]{
             ("native_play_policy","id,equipment_drop_percent,world_drop_percent,fatigue_multiplier,wisdom_epic_drop_percent,wisdom_mythic_drop_percent,free_entry_materials,ignore_entry_limits"),
             ("native_event_center_config","id,document,version"),("native_skin_dynamic_template","template")})
         {
@@ -56,7 +69,7 @@ public sealed partial class SqliteStateStore
             foreach(var values in from.Read($"SELECT {cols} FROM {table}",r=>{var row=new object[r.FieldCount];r.GetValues(row);return row;}))
                 to.Execute($"INSERT INTO {table}({cols}) VALUES({bindings})",values);
         }
-        var shared=AccountItems(from,owner,items).ToList();
+        var shared=AccountItems(from,owner,items,refresh).ToList();
         bool hasSidecar=from.Value("SELECT 1 FROM pragma_table_info('s9a1_skill_points_v1') WHERE name='bonus_json'") is 1L;
         bool hasExtras=hasSidecar&&from.Value("SELECT 1 FROM pragma_table_info('s9a1_skill_points_v1') WHERE name='local_extra_json'") is 1L;
         var usedIds=roster.Where(r=>r.Id is >0 and <=65535).Select(r=>r.Id).ToHashSet();
@@ -67,7 +80,7 @@ public sealed partial class SqliteStateStore
             if(!LocalEntryRules.ValidName(row.Name)||row.Job>15||row.Slot is <0 or >67)
                 throw new InvalidDataException($"角色槽 {row.Slot} 的名字、职业或位置不受支持。");
             long sourceId=row.Id;
-            ushort id=sourceId is >0 and <=65535?(ushort)sourceId:(ushort)Enumerable.Range(1,65535).First(i=>usedIds.Add(i));
+            ushort id=refresh?.Id(sourceId,row.Creation)??(sourceId is >0 and <=65535?(ushort)sourceId:(ushort)Enumerable.Range(1,65535).First(i=>usedIds.Add(i)));
             if(id!=sourceId)warnings.Add($"槽 {row.Slot} 的原角色 ID 超出范围，已在新库分配 {id}。");
             var template=characters.Get(row.Job)??throw new InvalidDataException("本地 PVF 缺少该职业。");
             var info=from.Read("""
@@ -140,23 +153,30 @@ public sealed partial class SqliteStateStore
             profile=RestoreSkills(profile,info.Skills,unlocked,pointsRow,growth,skillCatalog,row.Job,info.Level,id,warnings,Doc("skill_point_bonus"));
             var serialized=JsonSerializer.SerializeToNode(profile)!.AsObject();
             serialized["NativeOriginV1"]=JsonSerializer.SerializeToNode(new {CharacterId=sourceId,AccountId=owner,CreationId=row.Creation});
-            var bag=CharacterItems(from,sourceId,items).ToList();
+            var bag=CharacterItems(from,sourceId,items,refresh).ToList();
             if(saved==0)bag.AddRange(shared);
             int expansion=bag.Where(a=>a.Location==0&&!LocalSharedMaterialRules.IsShared(a))
                 .Select(a=>Math.Max(0,((a.Slot-a.Template.FirstBagSlot-32+8)/8)*8)).DefaultIfEmpty().Max();
             if(expansion>24)throw new InvalidDataException($"角色 {id} 背包位置不能由原样槽位表示。");
             var previous=from.Read("SELECT town_id,area_id,x,y FROM native_previous_town WHERE character_id=@p0",
                 r=>new {Town=r.GetInt32(0),Area=r.GetInt32(1),X=r.GetInt32(2),Y=r.GetInt32(3)},sourceId).SingleOrDefault();
-            to.Execute("""
+            bool existing=refresh!=null&&to.Value("SELECT 1 FROM local_entry_characters WHERE id=@p0",id)!=null;
+            if(existing)
+            {
+                RefreshCharacter(to,refresh!,id,sourceId,row.Slot,row.Name,row.Job,info.Level,info.Gold,info.Capacity,
+                    info.Town,info.Area,info.X,info.Y,info.Direction,previous?.Town,previous?.Area,previous?.X,previous?.Y,
+                    JsonSerializer.Serialize(stats),template.SourceHash,serialized,expansion);
+            }
+            else to.Execute("""
                 INSERT INTO local_entry_characters(id,account,storage_slot,name,name_key,job,level,created,revision,stats_json,resource_hash,
                     town,area,x,y,direction,state,wire_tail,gold,coin,personal_capacity_100,gameplay_json,bag_expansion,
                     return_town,return_area,return_x,return_y,return_direction)
-                VALUES(@p0,'local',@p1,@p2,@p3,@p4,@p5,@p6,0,@p7,@p8,@p9,@p10,@p11,@p12,@p13,@p14,100,
+                VALUES(@p0,@p25,@p1,@p2,@p3,@p4,@p5,@p6,0,@p7,@p8,@p9,@p10,@p11,@p12,@p13,@p14,100,
                        @p15,@p16,@p17,@p18,@p19,@p20,@p21,@p22,@p23,@p24)
                 """,id,row.Slot,row.Name,LocalEntryRules.NameKey(row.Name),row.Job,info.Level,created,JsonSerializer.Serialize(stats),
                 template.SourceHash,info.Town,info.Area,info.X,info.Y,info.Direction,profile.Tutorial is {Completed:false}?0:3,
                 info.Gold,LocalEntryRules.InitialRevivalCoins,info.Capacity,serialized.ToJsonString(),expansion,
-                previous?.Town,previous?.Area,previous?.X,previous?.Y,previous==null?null:info.Direction);
+                previous?.Town,previous?.Area,previous?.X,previous?.Y,previous==null?null:info.Direction,account);
             var empty=new LocalAssetsSnapshot(Guid.Empty,0,id,0,[])
                 {PersonalCargoCapacity=checked((ushort)info.Capacity),AccountCargoCapacity=checked((ushort)capacity),BagExpansion=(ushort)expansion};
             foreach(var asset in bag)
@@ -164,13 +184,13 @@ public sealed partial class SqliteStateStore
                 try { LocalItemRules.Validate(asset,empty); }
                 catch(InvalidDataException ex){throw new InvalidDataException($"角色 {id} 的物品 {asset.Template.TemplateId}，容器 {asset.Location}，槽 {asset.Slot} 不符合本服规则。",ex);}
             }
-            await SaveAssetRows(target,write,empty,LocalItemRules.WithItems(empty,bag),token);
+            if(refresh is {All:false})RefreshAssetSlots(to,refresh,id,sourceId,saved==0,bag);
+            if(bag.Count>0)await SaveAssetRows(target,write,empty,LocalItemRules.WithItems(empty,bag),token);
             saved++;
         }
         warnings.Add("本次仅转换单账号的角色、位置、成长、技能、任务、普通物品与钱包等已接入数据。物品 UID 重新分配，复活币取本服初始值，背包按占用推算最小扩展。");
         warnings.Add("未移植的独有业务（含冒险团、战令、邮件、交易记录、活动进度、特殊装扮及宠物等）以原库为准。独立玩法配置只保存，不在游戏内生效。");
         token.ThrowIfCancellationRequested();
-        write.Commit();
         return saved;
     }
 

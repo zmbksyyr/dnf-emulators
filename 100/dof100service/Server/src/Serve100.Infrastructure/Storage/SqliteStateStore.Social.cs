@@ -20,7 +20,7 @@ public sealed partial class SqliteStateStore : ILocalSocialStore
         if(string.IsNullOrWhiteSpace(name))return null;
         try
         {
-            using var db=await OpenLocal(token);using var command=db.CreateCommand();
+            using var db=await OpenLocal(token);using var command=db.StoreCommand();
             command.CommandText=$"SELECT {SocialCharacterColumns} FROM local_entry_characters c WHERE c.name_key=$key ORDER BY c.id LIMIT 1";
             command.Parameters.AddWithValue("$key",LocalEntryRules.NameKey(name.Trim()));
             using var rows=await command.ExecuteReaderAsync(token);
@@ -33,7 +33,7 @@ public sealed partial class SqliteStateStore : ILocalSocialStore
     {
         try
         {
-            using var db=await OpenLocal(token);using var command=db.CreateCommand();
+            using var db=await OpenLocal(token);using var command=db.StoreCommand();
             command.CommandText=$"SELECT {SocialCharacterColumns} FROM local_entry_characters c WHERE c.id=$id";
             command.Parameters.AddWithValue("$id",(long)id);
             using var rows=await command.ExecuteReaderAsync(token);
@@ -46,7 +46,7 @@ public sealed partial class SqliteStateStore : ILocalSocialStore
     {
         try
         {
-            using var db=await OpenLocal(token);using var command=db.CreateCommand();
+            using var db=await OpenLocal(token);using var command=db.StoreCommand();
             command.CommandText=$"""
                 SELECT {SocialCharacterColumns} FROM local_character_social s
                 JOIN local_entry_characters c ON c.id=s.target_id
@@ -67,21 +67,21 @@ public sealed partial class SqliteStateStore : ILocalSocialStore
         try
         {
             using var db=await OpenLocal(token);using var transaction=db.BeginTransaction();
-            using(var exists=db.CreateCommand())
+            using(var exists=db.StoreCommand())
             {
                 exists.Transaction=transaction;
                 exists.CommandText="SELECT COUNT(*) FROM local_character_social WHERE owner_id=$owner AND kind=$kind AND target_id=$target";
                 exists.Parameters.AddWithValue("$owner",(long)owner);exists.Parameters.AddWithValue("$kind",(long)kind);exists.Parameters.AddWithValue("$target",(long)target);
                 if(Convert.ToInt64(await exists.ExecuteScalarAsync(token))!=0)return LocalSocialAddOutcome.AlreadyPresent;
             }
-            using(var count=db.CreateCommand())
+            using(var count=db.StoreCommand())
             {
                 count.Transaction=transaction;
                 count.CommandText="SELECT COUNT(*) FROM local_character_social WHERE owner_id=$owner AND kind=$kind";
                 count.Parameters.AddWithValue("$owner",(long)owner);count.Parameters.AddWithValue("$kind",(long)kind);
                 if(Convert.ToInt64(await count.ExecuteScalarAsync(token))>=maximum)return LocalSocialAddOutcome.Full;
             }
-            using(var insert=db.CreateCommand())
+            using(var insert=db.StoreCommand())
             {
                 insert.Transaction=transaction;
                 insert.CommandText="INSERT INTO local_character_social(owner_id,kind,target_id,created) VALUES($owner,$kind,$target,$created)";
@@ -99,7 +99,7 @@ public sealed partial class SqliteStateStore : ILocalSocialStore
     {
         try
         {
-            using var db=await OpenLocal(token);using var command=db.CreateCommand();
+            using var db=await OpenLocal(token);using var command=db.StoreCommand();
             command.CommandText="DELETE FROM local_character_social WHERE owner_id=$owner AND kind=$kind AND target_id=$target";
             command.Parameters.AddWithValue("$owner",(long)owner);command.Parameters.AddWithValue("$kind",(long)kind);command.Parameters.AddWithValue("$target",(long)target);
             return await command.ExecuteNonQueryAsync(token)==1;
@@ -111,7 +111,7 @@ public sealed partial class SqliteStateStore : ILocalSocialStore
     {
         try
         {
-            using var db=await OpenLocal(token);using var command=db.CreateCommand();
+            using var db=await OpenLocal(token);using var command=db.StoreCommand();
             command.CommandText="SELECT owner_id FROM local_character_social WHERE target_id=$target AND kind=$kind ORDER BY owner_id";
             command.Parameters.AddWithValue("$target",(long)target);command.Parameters.AddWithValue("$kind",(long)kind);
             var list=new List<ushort>();

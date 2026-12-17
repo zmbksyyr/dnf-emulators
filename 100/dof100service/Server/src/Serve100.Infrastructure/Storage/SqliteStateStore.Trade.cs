@@ -18,7 +18,7 @@ public sealed partial class SqliteStateStore : ILocalTradeStore
         var inputs=new[]{a,b};
         try
         {
-            using var db=await OpenAssetsDatabase(token);using var transaction=db.BeginTransaction();
+            using var db=await OpenAssetsDatabase(token);using var transaction=db.BeginTransaction();BeginPlayersWrite(db,transaction);
             var used=new HashSet<Guid>();
             foreach(var side in inputs)
             {
@@ -42,7 +42,7 @@ public sealed partial class SqliteStateStore : ILocalTradeStore
                 var proposed=LocalAssetsRules.ProposedGameplayAccount(expected,before,expected.Selected!,materialized);
                 materialized=BindCarrySnapshot(proposed,materialized);
                 LocalAssetsRules.Validate(materialized,proposed);
-                using(var update=db.CreateCommand())
+                using(var update=db.StoreCommand())
                 {
                     update.Transaction=transaction;update.CommandText="""
                         UPDATE local_entry_characters SET revision=$nextRevision,gold=$gold
@@ -69,7 +69,7 @@ public sealed partial class SqliteStateStore : ILocalTradeStore
                     throw new InvalidDataException("Stored trade facts differ from the authorized complete exchange");
             }
             token.ThrowIfCancellationRequested();
-            try{transaction.Commit();}
+            FlushPlayers(db,transaction,token);try{transaction.Commit();}
             catch(SqliteException ex) when(ex.SqliteErrorCode is 5 or 6 or 19){throw new LocalEntryPersistenceException("TradeCommit",ex);}
             return(results[0],results[1]);
         }

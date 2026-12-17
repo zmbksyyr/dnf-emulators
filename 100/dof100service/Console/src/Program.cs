@@ -61,7 +61,7 @@ internal sealed class AppPaths
     public string LogDir => Path.Combine(RuntimeDir, "logs");
     public string ServerOut => Path.Combine(LogDir, "console-server.out");
     public string AccountsDb => Path.Combine(RuntimeDir, "data", "accounts.db");
-    public string CharactersDb => Path.Combine(RuntimeDir, "data", "next-local.db");
+    public string CharactersDb => Path.Combine(RuntimeDir, "data", "players.sqlite3");
     public string ServerModePath => Path.Combine(ConsoleDir, "server-mode.json");
     /// <summary>用户自选壁纸（设置页“更换壁纸”复制到这里），没有就用内置壁纸。</summary>
     public string CustomWallpaper => Path.Combine(ConsoleDir, "wallpaper.img");

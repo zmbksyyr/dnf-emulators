@@ -11,14 +11,14 @@ public sealed partial class SqliteStateStore
         long accountRevision,CancellationToken token)
     {
         long total;
-        using(var count=db.CreateCommand())
+        using(var count=db.StoreCommand())
         {
             count.Transaction=transaction;count.CommandText="SELECT COUNT(*) FROM local_fate_exchange_purchases WHERE account=$account";
             BindAccount(count);
             total=Convert.ToInt64(await count.ExecuteScalarAsync(token));
         }
         var latest=ImmutableArray.CreateBuilder<LocalFateExchangePurchase>();
-        using(var command=db.CreateCommand())
+        using(var command=db.StoreCommand())
         {
             command.Transaction=transaction;command.CommandText="""
                 SELECT p.product_id,p.period,p.period_key,p.buyer_character_id,p.account_revision,p.character_revision,
@@ -51,7 +51,7 @@ public sealed partial class SqliteStateStore
         if(purchase.AccountRevision!=actual.AccountRevision || purchase.Buyer!=actual.CharacterId || purchase.Receipt.Revision!=actual.Revision
             || !LocalFateExchangeRules.MatchesMaterialization(before,planned,actual))
             throw new InvalidDataException("Account exchange receipt differs from its frozen purchase and actual grant");
-        using var command=db.CreateCommand();command.Transaction=transaction;command.CommandText="""
+        using var command=db.StoreCommand();command.Transaction=transaction;command.CommandText="""
             INSERT INTO local_fate_exchange_purchases(account,event_id,product_id,period,period_key,purchased,buyer_character_id,
                 account_revision,character_revision,receipt_key,receipt_input_json,receipt_result_json,receipt_grants_json)
             VALUES($account,4171,$product,$period,$periodKey,1,$buyer,$accountRevision,$characterRevision,$receiptKey,$input,$result,$grants);

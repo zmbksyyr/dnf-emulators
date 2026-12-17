@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
 using Serve100.Host;
@@ -20,6 +21,52 @@ internal static class GmWebServiceTests
         yield return("GM web wallet and level results require confirmed readback and report online constraints",AdjustmentResults);
         yield return("GM web readiness follows the local operator policy",WebReadiness);
         yield return("GM web skill reset checks the selected town owner and skill revision before refunding once",ResetSkills);
+        yield return("GM web keeps exact native UID and CID separate from local operations and ignores stale mappings",NativeIdentity);
+    }
+
+    private static Task NativeIdentity()
+    {
+        using var db=new SqliteConnection("Data Source=:memory:");
+        db.Open();
+        using var command=db.CreateCommand();
+        command.CommandText="""
+            CREATE TABLE local_entry_accounts(account TEXT,cera INTEGER,asset_revision INTEGER);
+            CREATE TABLE local_entry_characters(id INTEGER,account TEXT,name TEXT,job INTEGER,level INTEGER,gold INTEGER,
+                coin INTEGER,revision INTEGER,gameplay_json TEXT);
+            INSERT INTO local_entry_accounts VALUES('second',1,2),('first',2,3);
+            INSERT INTO local_entry_characters VALUES
+                (7,'second','A',0,1,0,0,0,'{}'),(8,'first','B',0,1,0,0,0,'{}'),(9,'first','C',0,1,0,0,0,'{}');
+            """;
+        command.ExecuteNonQuery();
+        JsonElement Characters()=>JsonSerializer.SerializeToElement(GmWebService.ReadCharacters(db,(account,id)=>account=="second"&&id==7));
+        JsonElement Accounts()=>JsonSerializer.SerializeToElement(GmWebService.ReadAccounts(db));
+        Check.Equal(2,Accounts()[1].GetProperty("accountId").GetInt32());
+        var legacy=Characters()[0];
+        Check.Equal(2,legacy.GetProperty("accountId").GetInt32());
+        Check.Equal(JsonValueKind.Null,legacy.GetProperty("cid").ValueKind);
+        command.CommandText="""
+            ALTER TABLE local_entry_accounts RENAME TO s9a1_local_entry_accounts;
+            ALTER TABLE local_entry_characters RENAME TO s9a1_local_entry_characters;
+            CREATE TABLE s9a1_accounts(local_key TEXT PRIMARY KEY,native_id INTEGER UNIQUE);
+            CREATE TABLE s9a1_roster(local_id INTEGER PRIMARY KEY,native_id INTEGER UNIQUE,creation_id TEXT);
+            CREATE TABLE character(id INTEGER PRIMARY KEY,account_id INTEGER,creation_id TEXT);
+            INSERT INTO s9a1_accounts VALUES('first',31),('second',9007199254740993);
+            INSERT INTO s9a1_roster VALUES(7,9223372036854775807,'a'),(8,15,'b'),(9,16,'c');
+            INSERT INTO character VALUES(9223372036854775807,9007199254740993,'a'),(15,9007199254740993,'b'),(16,31,'new');
+            PRAGMA query_only=ON;
+            """;
+        command.ExecuteNonQuery();
+        const string uid="9007199254740993";
+        Check.Equal(uid,Accounts()[1].GetProperty("accountId").GetString());
+        var native=Characters();
+        Check.Equal(uid,native[0].GetProperty("accountId").GetString());
+        Check.Equal(uid,native[0].GetProperty("uid").GetString());
+        Check.Equal("9223372036854775807",native[0].GetProperty("cid").GetString());
+        Check.Equal(7,native[0].GetProperty("id").GetInt32());
+        Check.True(native[0].GetProperty("online").GetBoolean());
+        Check.Equal(JsonValueKind.Null,native[1].GetProperty("cid").ValueKind);
+        Check.Equal(JsonValueKind.Null,native[2].GetProperty("cid").ValueKind);
+        return Task.CompletedTask;
     }
 
     private static async Task CeraIncrement()

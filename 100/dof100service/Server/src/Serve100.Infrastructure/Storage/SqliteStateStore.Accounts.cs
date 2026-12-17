@@ -17,8 +17,9 @@ public sealed partial class SqliteStateStore
     private static async Task EnsureAccountRow(SqliteConnection db,SqliteTransaction transaction,CancellationToken token)
     {
         string account=LocalAccountContext.Current;
+        EnsurePlayersAccount(db,transaction,account);
         if(account==LocalAccountSnapshot.LocalAccount)return;
-        using var command=db.CreateCommand();command.Transaction=transaction;
+        using var command=db.StoreCommand();command.Transaction=transaction;
         command.CommandText="INSERT INTO local_entry_accounts(account,owner,epoch,phase,selected_id,cera) VALUES($account,NULL,0,5,NULL,$cera) ON CONFLICT(account) DO NOTHING";
         BindAccount(command);command.Parameters.AddWithValue("$cera",ReleaseDatabaseSeed.InitialCera);
         await command.ExecuteNonQueryAsync(token);

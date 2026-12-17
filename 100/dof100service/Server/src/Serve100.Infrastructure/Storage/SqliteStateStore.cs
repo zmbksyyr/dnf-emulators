@@ -47,19 +47,20 @@ public sealed partial class SqliteStateStore : IStateStore, ICounterStore, ILoca
     }
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
+        if(_playersRoot!=null){await InitializePlayersAsync(cancellationToken);return;}
         using var db = new SqliteConnection(_connectionString); await db.OpenAsync(cancellationToken);
         await SqliteSchemaMigrations.InitializeAsync(db, NextSchemaModule.Foundation, cancellationToken);
     }
     public async Task WriteBatchAsync(IReadOnlyList<StateValue> values, CancellationToken cancellationToken)
     {
-        using var db = new SqliteConnection(_connectionString); await db.OpenAsync(cancellationToken);
+        using var db = NewStoreConnection(); await db.OpenAsync(cancellationToken);
         using var transaction = db.BeginTransaction();
         try
         {
             foreach (var value in values)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                using var command = db.CreateCommand(); command.Transaction = transaction;
+                using var command = db.StoreCommand(); command.Transaction = transaction;
                 command.CommandText = "INSERT INTO foundation_state(key,value) VALUES($key,$value) ON CONFLICT(key) DO UPDATE SET value=excluded.value;";
                 command.Parameters.AddWithValue("$key", value.Key); command.Parameters.AddWithValue("$value", value.Value);
                 await command.ExecuteNonQueryAsync(cancellationToken);
@@ -70,8 +71,8 @@ public sealed partial class SqliteStateStore : IStateStore, ICounterStore, ILoca
     }
     public async Task<string?> ReadAsync(string key, CancellationToken cancellationToken)
     {
-        using var db = new SqliteConnection(_connectionString); await db.OpenAsync(cancellationToken);
-        using var command = db.CreateCommand(); command.CommandText = "SELECT value FROM foundation_state WHERE key=$key";
+        using var db = NewStoreConnection(); await db.OpenAsync(cancellationToken);
+        using var command = db.StoreCommand(); command.CommandText = "SELECT value FROM foundation_state WHERE key=$key";
         command.Parameters.AddWithValue("$key", key);
         return await command.ExecuteScalarAsync(cancellationToken) as string;
     }

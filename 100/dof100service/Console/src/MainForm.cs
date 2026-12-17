@@ -469,7 +469,7 @@ internal sealed class MainForm : Form, IPrompt
         _characters.Items.Clear();
         if (name != null)
             foreach (var c in _allCharacters.Where(c => c.Account == name))
-                _characters.Items.Add(new ListViewItem([c.Name, CharacterStore.JobName(c.Job), "Lv." + c.Level, c.Created.ToLocalTime().ToString("yyyy-MM-dd")]));
+                _characters.Items.Add(new ListViewItem([c.Name, CharacterStore.JobName(c.Job), "Lv." + c.Level, c.Created?.ToLocalTime().ToString("yyyy-MM-dd") ?? "—"]));
         if (name != null && _characters.Items.Count == 0)
             _characters.Items.Add(new ListViewItem(["（还没有角色，进游戏创建）", "", "", ""]) { ForeColor = Theme.Dim });
         _characters.EndUpdate();

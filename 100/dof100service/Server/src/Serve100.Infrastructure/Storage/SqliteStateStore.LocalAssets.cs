@@ -58,7 +58,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalAccountSnapshot account,CancellationToken token)
     {
         var weapons=ImmutableArray.CreateBuilder<LocalWeaponAsset>();var items=ImmutableArray.CreateBuilder<LocalItemAsset>();
-        using(var command=db.CreateCommand())
+        using(var command=db.StoreCommand())
         {
             command.Transaction=transaction;
             command.CommandText="""
@@ -83,7 +83,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                     {FrozenTemplate=ReadFrozenWeaponTemplate(attributesJson)});
             }
         }
-        using(var command=db.CreateCommand())
+        using(var command=db.StoreCommand())
         {
             command.Transaction=transaction;command.CommandText="""
                 SELECT instance_id,template_json,count,location,slot,attributes_json,raw119,detail FROM local_item_assets
@@ -102,14 +102,14 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         }
         var selected=account.Selected!;
         var cashPurchases=ImmutableDictionary.CreateBuilder<uint,LocalCashPurchaseCount>();
-        using(var history=db.CreateCommand())
+        using(var history=db.StoreCommand())
         {
             history.Transaction=transaction;history.CommandText="SELECT restriction_id,period_start,count FROM local_cash_purchases WHERE account=$account ORDER BY period_start";
             BindAccount(history);
             using var historyReader=await history.ExecuteReaderAsync(token);
             while(await historyReader.ReadAsync(token))cashPurchases[checked((uint)historyReader.GetInt64(0))]=new(historyReader.GetInt64(1),checked((uint)historyReader.GetInt64(2)));
         }
-        using var wallet=db.CreateCommand();wallet.Transaction=transaction;
+        using var wallet=db.StoreCommand();wallet.Transaction=transaction;
         wallet.CommandText="SELECT gold,coin,personal_capacity_100,(SELECT cargo_capacity FROM local_entry_accounts WHERE account=$account),bag_expansion,(SELECT oculus_guide_bindings_json FROM local_entry_accounts WHERE account=$account),(SELECT treasure_gauge FROM local_entry_accounts WHERE account=$account),(SELECT unique_avatar_gauge FROM local_entry_accounts WHERE account=$account),(SELECT mileage FROM local_entry_accounts WHERE account=$account) FROM local_entry_characters WHERE id=$id";
         BindAccount(wallet);
         wallet.Parameters.AddWithValue("$id",selected.Id);using var values=await wallet.ExecuteReaderAsync(token);
@@ -363,7 +363,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         SqliteConnection? db=null;SqliteTransaction? transaction=null;
         try
         {
-            db=await OpenAssetsDatabase(token);transaction=db.BeginTransaction(deferred:unchanged);
+            db=await OpenAssetsDatabase(token);transaction=db.BeginTransaction(deferred:unchanged);if(!unchanged)BeginPlayersWrite(db,transaction);
             var source=await ReadLocalSnapshot(db,transaction,token);
             var current=webTarget?.Project(source)??source;
             FenceAssets(current,expected);
@@ -434,7 +434,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             uint AllocatePetSerial()
             {
                 // The allocator belongs to this same SQLite transaction: dispose/fault rolls it back with the grant.
-                using var command=db.CreateCommand();command.Transaction=transaction;
+                using var command=db.StoreCommand();command.Transaction=transaction;
                 command.CommandText="""
                     UPDATE local_asset_sequences SET next=MAX(next,$minimum)+1
                     WHERE name='pet_serial' AND MAX(next,$minimum)<=4294967295 RETURNING next-1;
@@ -479,7 +479,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                 || reserved.Any(x=>LocalItemRules.All(materialized).Any(y=>y.InstanceId==x.InstanceId)))
                 throw new InvalidDataException("Reserved assets duplicate an inventory identity");
             SaveReceiptJson(db,transaction,character.Id,materialized.Receipts,receiptBefore,token);
-            using(var update=db.CreateCommand())
+            using(var update=db.StoreCommand())
             {
                 string positionColumns=communicator is null&&teleport is null?"":",town=$town,area=$area,x=$x,y=$y,direction=$direction";
                 if(teleport is not null)positionColumns+=",return_town=$returnTown,return_area=$returnArea,return_x=$returnX,return_y=$returnY,return_direction=$returnDirection";
@@ -522,7 +522,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                 await SavePlayerMailRecipient(db,transaction,expected,playerMail!.Recipient.Revision,mailRecipient,token);
             if(shared)
             {
-                using var wallet=db.CreateCommand();wallet.Transaction=transaction;wallet.CommandText="""
+                using var wallet=db.StoreCommand();wallet.Transaction=transaction;wallet.CommandText="""
                     UPDATE local_entry_accounts SET cera=$cera,mileage=$mileage,cargo_gold=$cargoGold,asset_revision=$next,cargo_capacity=$capacity,treasure_gauge=$gauge,unique_avatar_gauge=$uniqueGauge,oculus_guide_bindings_json=$oculusBindings
                     WHERE account=$account AND owner IS $owner AND epoch=$epoch AND asset_revision=$old AND cera=$before AND cargo_gold=$oldCargoGold AND treasure_gauge=$oldGauge AND mileage=$oldMileage;
                     """;
@@ -540,7 +540,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             }
             foreach(var purchase in materialized.CashPurchases.Where(p=>before.CashPurchases.GetValueOrDefault(p.Key)!=p.Value))
             {
-                using var history=db.CreateCommand();history.Transaction=transaction;
+                using var history=db.StoreCommand();history.Transaction=transaction;
                 history.CommandText="INSERT INTO local_cash_purchases(account,restriction_id,period_start,count) VALUES($account,$id,$period,$count) ON CONFLICT(account,restriction_id,period_start) DO UPDATE SET count=excluded.count";
                 BindAccount(history);
                 history.Parameters.AddWithValue("$id",(long)purchase.Key);history.Parameters.AddWithValue("$period",purchase.Value.PeriodStart);history.Parameters.AddWithValue("$count",(long)purchase.Value.Count);
@@ -557,7 +557,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             var facts=saved with {EmptyRosterProbe=proposed.EmptyRosterProbe,LastSceneTransition=proposed.LastSceneTransition};
             if(!LocalAssetsRules.SameAccountFacts(facts,proposed)||!LocalItemRules.SameAssets(savedAssets,materialized))
                 throw new InvalidDataException("Stored gameplay facts differ from the authorized complete mutation");
-            token.ThrowIfCancellationRequested();return new AssetsWrite(db,transaction,proposed,materialized,progressProof);
+            token.ThrowIfCancellationRequested();FlushPlayers(db,transaction,token);return new AssetsWrite(db,transaction,proposed,materialized,progressProof);
         }
         catch(Exception ex)
         {

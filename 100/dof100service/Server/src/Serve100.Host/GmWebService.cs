@@ -213,7 +213,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
     {
         using var connection=Open();
         using var command=connection.CreateCommand();
-        command.CommandText="SELECT id FROM local_entry_characters WHERE account=$account";
+        command.CommandText=$"SELECT id FROM {LocalTablePrefix(connection)}local_entry_characters WHERE account=$account";
         command.Parameters.AddWithValue("$account",account);
         using var reader=command.ExecuteReader();
         while(reader.Read())
@@ -244,15 +244,16 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             long personalCapacity=0,accountCapacity=0,accountGold=0,accountRevision=0;
             using(var connection=Open())
             {
+                string prefix=LocalTablePrefix(connection);
                 using(var command=connection.CreateCommand())
                 {
-                    command.CommandText="SELECT personal_capacity_100 FROM local_entry_characters WHERE id=$id";
+                    command.CommandText=$"SELECT personal_capacity_100 FROM {prefix}local_entry_characters WHERE id=$id";
                     command.Parameters.AddWithValue("$id",id);
                     personalCapacity=Convert.ToInt64(command.ExecuteScalar()??0,CultureInfo.InvariantCulture);
                 }
                 using(var command=connection.CreateCommand())
                 {
-                    command.CommandText="SELECT cargo_capacity,cargo_gold,asset_revision FROM local_entry_accounts WHERE account=$account";
+                    command.CommandText=$"SELECT cargo_capacity,cargo_gold,asset_revision FROM {prefix}local_entry_accounts WHERE account=$account";
                     command.Parameters.AddWithValue("$account",row.Account);
                     using var reader=command.ExecuteReader();
                     if(reader.Read())
@@ -267,10 +268,11 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             var items=new List<object>();
             using(var connection=Open())
             {
+                string prefix=LocalTablePrefix(connection);
                 using(var command=connection.CreateCommand())
                 {
-                    command.CommandText="""
-                        SELECT template_json,count,location,slot,attributes_json FROM local_item_assets
+                    command.CommandText=$"""
+                        SELECT template_json,count,location,slot,attributes_json FROM {prefix}local_item_assets
                         WHERE (location=2 AND character_id=$id) OR (location=12 AND account=$account)
                         ORDER BY location,slot,rowid
                         """;
@@ -297,8 +299,8 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
                 }
                 using(var command=connection.CreateCommand())
                 {
-                    command.CommandText="""
-                        SELECT template_id,location,slot,attributes_json FROM local_weapon_assets
+                    command.CommandText=$"""
+                        SELECT template_id,location,slot,attributes_json FROM {prefix}local_weapon_assets
                         WHERE (location=2 AND character_id=$id) OR (location=12 AND account=$account)
                         ORDER BY location,slot,rowid
                         """;
@@ -435,39 +437,80 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         return connection;
     }
 
-    private Dictionary<string,long> AccountIds()
+    // A shared players.sqlite3 keeps native_* unchanged. Resolve the local namespace
+    // from this connection, including when a standalone legacy file was renamed.
+    internal static string LocalTablePrefix(SqliteConnection connection)
     {
-        using var connection=Open();
         using var command=connection.CreateCommand();
-        command.CommandText="SELECT account FROM local_entry_accounts ORDER BY account";
+        command.CommandText="SELECT 1 FROM sqlite_schema WHERE type='table' AND name='s9a1_local_entry_characters'";
+        return command.ExecuteScalar() is 1L?"s9a1_":"";
+    }
+
+    // Keep the legacy grouping number only in standalone saves. Native identities
+    // cross the JSON boundary as decimal strings, including values above 2^53.
+    private static (string Sql,bool HasRoster) AccountSource(SqliteConnection connection,string prefix)
+    {
+        if(prefix.Length==0)return ("""
+            SELECT account,cera,asset_revision,row_number() OVER (ORDER BY account) AS account_id,NULL AS uid
+            FROM local_entry_accounts
+            """,false);
+        using var command=connection.CreateCommand();
+        command.CommandText="""
+            SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('s9a1_accounts','s9a1_roster','character')
+            """;
         using var reader=command.ExecuteReader();
-        var result=new Dictionary<string,long>(StringComparer.Ordinal);
-        long next=1;
-        while(reader.Read())result[reader.GetString(0)]=next++;
-        return result;
+        var tables=new HashSet<string>(StringComparer.Ordinal);
+        while(reader.Read())tables.Add(reader.GetString(0));
+        bool mapped=tables.Contains("s9a1_accounts");
+        string uid=mapped?"CAST(m.native_id AS TEXT)":"NULL";
+        string mapping=mapped?"LEFT JOIN s9a1_accounts m ON m.local_key=a.account":"";
+        return ($"""
+            SELECT a.account,a.cera,a.asset_revision,COALESCE({uid},'local:'||a.account) AS account_id,{uid} AS uid
+            FROM s9a1_local_entry_accounts a {mapping}
+            """,mapped&&tables.Contains("s9a1_roster")&&tables.Contains("character"));
     }
 
     private object[] LoadAccounts()
     {
         using var connection=Open();
+        return ReadAccounts(connection);
+    }
+
+    internal static object[] ReadAccounts(SqliteConnection connection)
+    {
+        var source=AccountSource(connection,LocalTablePrefix(connection));
         using var command=connection.CreateCommand();
-        command.CommandText="SELECT account,cera,asset_revision FROM local_entry_accounts ORDER BY account";
+        command.CommandText=$"SELECT account,cera,asset_revision,account_id,uid FROM ({source.Sql}) ORDER BY account";
         using var reader=command.ExecuteReader();
         var result=new List<object>();
-        long id=1;
         while(reader.Read())
-            result.Add(new {accountId=id++,accountName=reader.GetString(0),cera=reader.GetInt64(1),assetRevision=reader.GetInt64(2),adventure=(object?)null});
+            result.Add(new {accountId=reader.GetValue(3),uid=reader.IsDBNull(4)?null:reader.GetString(4),
+                accountName=reader.GetString(0),cera=reader.GetInt64(1),assetRevision=reader.GetInt64(2),adventure=(object?)null});
         return result.ToArray();
     }
 
     private object[] LoadCharacters()
     {
-        var accounts=AccountIds();
         using var connection=Open();
+        return ReadCharacters(connection,operators.IsCharacterOnline);
+    }
+
+    internal static object[] ReadCharacters(SqliteConnection connection,Func<string,ushort,bool> isCharacterOnline)
+    {
+        string prefix=LocalTablePrefix(connection);
+        var source=AccountSource(connection,prefix);
+        // A stale roster entry must not attribute another owner's CID to this character.
+        string cid=source.HasRoster?"CAST(n.id AS TEXT)":"NULL";
+        string roster=source.HasRoster?"""
+            LEFT JOIN s9a1_roster r ON r.local_id=c.id
+            LEFT JOIN character n ON n.id=r.native_id AND n.creation_id=r.creation_id AND n.account_id=a.uid
+            """:"";
         using var command=connection.CreateCommand();
-        command.CommandText="""
-            SELECT c.id,c.account,c.name,c.job,c.level,c.gold,c.coin,c.revision,c.gameplay_json,a.cera
-            FROM local_entry_characters c JOIN local_entry_accounts a ON a.account=c.account
+        command.CommandText=$"""
+            SELECT c.id,c.account,c.name,c.job,c.level,c.gold,c.coin,c.revision,c.gameplay_json,a.cera,
+                   a.account_id,a.uid,{cid}
+            FROM {prefix}local_entry_characters c JOIN ({source.Sql}) a ON a.account=c.account
+            {roster}
             ORDER BY c.id
             """;
         using var reader=command.ExecuteReader();
@@ -477,12 +520,13 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             long id=reader.GetInt64(0);
             string account=reader.GetString(1);
             string gameplay=reader.GetString(8);
-            bool online=operators.IsCharacterOnline(account,(ushort)id);
+            bool online=isCharacterOnline(account,checked((ushort)id));
             result.Add(new
             {
                 id,name=reader.GetString(2),classId=reader.GetInt32(3),level=reader.GetInt32(4),gold=reader.GetInt64(5),
                 coin=reader.GetInt64(6),experience=Experience(gameplay),
-                accountId=accounts.TryGetValue(account,out long accountId)?accountId:1,accountName=account,
+                accountId=reader.GetValue(10),accountName=account,uid=reader.IsDBNull(11)?null:reader.GetString(11),
+                cid=reader.IsDBNull(12)?null:reader.GetString(12),
                 online,revision=reader.GetInt64(7).ToString(CultureInfo.InvariantCulture),cera=reader.GetInt64(9)
             });
         }
@@ -505,10 +549,11 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
     private CharacterRow? ReadCharacter(long id)
     {
         using var connection=Open();
+        string prefix=LocalTablePrefix(connection);
         using var command=connection.CreateCommand();
-        command.CommandText="""
+        command.CommandText=$"""
             SELECT c.id,c.account,c.name,c.job,c.level,c.gold,c.coin,c.revision,c.gameplay_json,a.cera
-            FROM local_entry_characters c JOIN local_entry_accounts a ON a.account=c.account WHERE c.id=$id
+            FROM {prefix}local_entry_characters c JOIN {prefix}local_entry_accounts a ON a.account=c.account WHERE c.id=$id
             """;
         command.Parameters.AddWithValue("$id",id);
         using var reader=command.ExecuteReader();
@@ -564,10 +609,11 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
                 instance="",revision,equipment=false,deletable=false}
         };
         using var connection=Open();
+        string prefix=LocalTablePrefix(connection);
         using(var command=connection.CreateCommand())
         {
-            command.CommandText="""
-                SELECT instance_id,template_json,count,location,slot,attributes_json FROM local_item_assets
+            command.CommandText=$"""
+                SELECT instance_id,template_json,count,location,slot,attributes_json FROM {prefix}local_item_assets
                 WHERE character_id=$id OR (account=$account AND character_id IS NULL)
                 ORDER BY location,slot,rowid
                 """;
@@ -599,8 +645,8 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         }
         using(var command=connection.CreateCommand())
         {
-            command.CommandText="""
-                SELECT instance_id,template_id,durability,location,slot FROM local_weapon_assets
+            command.CommandText=$"""
+                SELECT instance_id,template_id,durability,location,slot FROM {prefix}local_weapon_assets
                 WHERE character_id=$id OR (account=$account AND character_id IS NULL)
                 ORDER BY location,slot,rowid
                 """;
@@ -621,8 +667,8 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         }
         using(var command=connection.CreateCommand())
         {
-            command.CommandText="""
-                SELECT instance_id,template_json,count,slot FROM local_shared_material_assets WHERE account=$account ORDER BY slot
+            command.CommandText=$"""
+                SELECT instance_id,template_json,count,slot FROM {prefix}local_shared_material_assets WHERE account=$account ORDER BY slot
                 """;
             command.Parameters.AddWithValue("$account",row.Account);
             using var reader=command.ExecuteReader();

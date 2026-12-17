@@ -22,7 +22,7 @@ public sealed partial class SqliteStateStore
         =>await PrepareGameplayChangeCore(expected,before,expected.Selected!,next,null,token,premium:purchase,premiumCatalog:catalog);
     private static async Task<LocalAccountPremium> ReadPremium(SqliteConnection db,SqliteTransaction transaction,CancellationToken token)
     {
-        using var query=db.CreateCommand();query.Transaction=transaction;
+        using var query=db.StoreCommand();query.Transaction=transaction;
         query.CommandText="SELECT premium_type,expires_at FROM local_account_premium WHERE account=$account";
         BindAccount(query);
         using var rows=await query.ExecuteReaderAsync(token);var state=LocalAccountPremium.Empty;
@@ -35,14 +35,14 @@ public sealed partial class SqliteStateStore
             _=>throw new InvalidDataException("Unimplemented saved account premium type")
         };
         await rows.DisposeAsync();
-        using(var slots=db.CreateCommand())
+        using(var slots=db.StoreCommand())
         {
             slots.Transaction=transaction;slots.CommandText="SELECT character_slot_expansion FROM local_entry_accounts WHERE account=$account";
             BindAccount(slots);
             state=state with {CharacterSlotExpansion=checked((byte)Convert.ToInt32(await slots.ExecuteScalarAsync(token),System.Globalization.CultureInfo.InvariantCulture))};
         }
         state=state with {Services=await ReadCharacterServices(db,transaction,token)};
-        using(var pass=db.CreateCommand())
+        using(var pass=db.StoreCommand())
         {
             pass.Transaction=transaction;pass.CommandText="SELECT state_json FROM local_account_battle_pass WHERE account=$account";
             BindAccount(pass);
@@ -59,7 +59,7 @@ public sealed partial class SqliteStateStore
         if(before.Premium.CharacterSlotExpansion!=next.Premium.CharacterSlotExpansion)
         {
             _=LocalCharacterSlots.Capacity(next.Premium);
-            using var slots=db.CreateCommand();slots.Transaction=transaction;
+            using var slots=db.StoreCommand();slots.Transaction=transaction;
             slots.CommandText="UPDATE local_entry_accounts SET character_slot_expansion=$next WHERE account=$account AND character_slot_expansion=$before";
             BindAccount(slots);
             slots.Parameters.AddWithValue("$next",next.Premium.CharacterSlotExpansion);
@@ -70,7 +70,7 @@ public sealed partial class SqliteStateStore
         if(before.Premium.BattlePass!=next.Premium.BattlePass)
         {
             LocalBattlePassRules.Validate(next.Premium.BattlePass);
-            using var pass=db.CreateCommand();pass.Transaction=transaction;
+            using var pass=db.StoreCommand();pass.Transaction=transaction;
             pass.CommandText="INSERT INTO local_account_battle_pass(account,state_json) VALUES($account,$state) ON CONFLICT(account) DO UPDATE SET state_json=excluded.state_json";
             BindAccount(pass);
             pass.Parameters.AddWithValue("$state",System.Text.Json.JsonSerializer.Serialize(next.Premium.BattlePass));
@@ -82,7 +82,7 @@ public sealed partial class SqliteStateStore
         {
             long previous=LocalPremiumRules.Deadline(before.Premium,type),expiry=LocalPremiumRules.Deadline(next.Premium,type);
             if(previous==expiry)continue;
-            using var command=db.CreateCommand();command.Transaction=transaction;
+            using var command=db.StoreCommand();command.Transaction=transaction;
             command.CommandText="""
                 INSERT INTO local_account_premium(account,premium_type,expires_at) VALUES($account,$type,$expiry)
                 ON CONFLICT(account,premium_type) DO UPDATE SET expires_at=excluded.expires_at WHERE expires_at=$before;

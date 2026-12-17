@@ -9,12 +9,13 @@ public sealed partial class SqliteStateStore
 {
     public async Task InitializeLocalEntryAsync(CancellationToken token)
     {
+        if(_playersRoot!=null)await InitializePlayersAsync(token);
         using var db=await OpenLocal(token);
-        await SqliteSchemaMigrations.InitializeAsync(db, NextSchemaModule.LocalEntry, token);
+        if(_playersRoot==null)await SqliteSchemaMigrations.InitializeAsync(db, NextSchemaModule.LocalEntry, token);
         // Select WAL only after recognizing/upgrading the database. Keep FULL
         // synchronous commits; separate receipt pages then avoid rewriting and
         // syncing the whole history for each small character/receipt mutation.
-        using var journal=db.CreateCommand();journal.CommandText="PRAGMA journal_mode=WAL";
+        using var journal=db.StoreCommand();journal.CommandText="PRAGMA journal_mode=WAL";
         if(!string.Equals(await journal.ExecuteScalarAsync(token) as string,"wal",StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Local gameplay storage requires WAL journal mode");
     }
@@ -34,10 +35,10 @@ public sealed partial class SqliteStateStore
         SqliteConnection? db=null;SqliteTransaction? transaction=null;
         try
         {
-            db=await OpenLocal(token);transaction=db.BeginTransaction();
+            db=await OpenLocal(token);transaction=db.BeginTransaction();BeginPlayersWrite(db,transaction);
             await EnsureAccountRow(db,transaction,token);
             var before=await ReadLocalSnapshot(db,transaction,token);long epoch=checked(before.Epoch+1);
-            using var command=db.CreateCommand();command.Transaction=transaction;
+            using var command=db.StoreCommand();command.Transaction=transaction;
             command.CommandText="""
                 UPDATE local_entry_accounts SET owner=$owner,epoch=$epoch,phase=$phase,selected_id=NULL
                 WHERE account=$account AND epoch=$oldEpoch AND (owner=$oldOwner OR (owner IS NULL AND $oldOwner IS NULL));
@@ -50,7 +51,7 @@ public sealed partial class SqliteStateStore
             var proposed=await ReadLocalSnapshot(db,transaction,token);
             if(!SameSharedAccount(before,proposed))throw new InvalidDataException("Login cannot change shared account facts");
             token.ThrowIfCancellationRequested();
-            return new LocalWrite(db,transaction,proposed);
+            FlushPlayers(db,transaction,token);return new LocalWrite(db,transaction,proposed);
         }
         catch(Exception ex)
         {
@@ -67,14 +68,14 @@ public sealed partial class SqliteStateStore
         SqliteConnection? db=null;SqliteTransaction? transaction=null;
         try
         {
-            db=await OpenLocal(token);transaction=db.BeginTransaction();var current=await ReadLocalSnapshot(db,transaction,token);Fence(current,expected);
+            db=await OpenLocal(token);transaction=db.BeginTransaction();BeginPlayersWrite(db,transaction);var current=await ReadLocalSnapshot(db,transaction,token);Fence(current,expected);
             if(current.Phase!=LocalEntryPhase.CharacterList)throw new LocalEntryLeaseException();
             if(current.Characters.Length>=LocalCharacterSlots.Capacity(current.Premium))throw new LocalEntryCapacityException();
             string key=LocalEntryRules.NameKey(name);
             if(current.Characters.Any(c=>LocalEntryRules.NameKey(c.Name)==key))throw new LocalEntryNameTakenException();
             if(await NameUnavailable(db,transaction,name,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),token))throw new LocalEntryNameTakenException();
             int slot=Enumerable.Range(0,LocalCharacterSlots.Capacity(current.Premium)).First(index=>current.Characters.All(c=>c.StorageSlot!=index));
-            using var command=db.CreateCommand();command.Transaction=transaction;
+            using var command=db.StoreCommand();command.Transaction=transaction;
             // Existing templates keep their direct-town policy. New resource-backed
             // openings retain their outdoor return point until completion.
             command.CommandText="""
@@ -99,7 +100,7 @@ public sealed partial class SqliteStateStore
             if(!template.StarterEquipment.IsDefaultOrEmpty)
             {
                 // 建角装备与角色行同一事务写入穿戴位。
-                using var rowid=db.CreateCommand();rowid.Transaction=transaction;rowid.CommandText="SELECT last_insert_rowid()";
+                using var rowid=db.StoreCommand();rowid.Transaction=transaction;rowid.CommandText="SELECT last_insert_rowid()";
                 ushort characterId=checked((ushort)Convert.ToInt64(await rowid.ExecuteScalarAsync(token)));
                 var empty=new LocalAssetsSnapshot(Guid.Empty,0,characterId,0,[]);
                 var equipped=LocalItemRules.WithItems(empty,template.StarterEquipment.Select(row=>row with {InstanceId=Guid.NewGuid()}));
@@ -108,7 +109,7 @@ public sealed partial class SqliteStateStore
             var proposed=await ReadLocalSnapshot(db,transaction,token);
             if(!SameSharedAccount(expected,proposed))throw new InvalidDataException("Character creation cannot change shared account facts");
             token.ThrowIfCancellationRequested();
-            return new LocalWrite(db,transaction,proposed);
+            FlushPlayers(db,transaction,token);return new LocalWrite(db,transaction,proposed);
         }
         catch(Exception ex)
         {
@@ -140,7 +141,7 @@ public sealed partial class SqliteStateStore
         SqliteConnection? db=null;SqliteTransaction? transaction=null;
         try
         {
-            db=await OpenLocal(token);transaction=db.BeginTransaction();var current=await ReadLocalSnapshot(db,transaction,token);Fence(current,expected);
+            db=await OpenLocal(token);transaction=db.BeginTransaction();BeginPlayersWrite(db,transaction);var current=await ReadLocalSnapshot(db,transaction,token);Fence(current,expected);
             if(expected.Selected is { } previous)
             {
                 var persisted=current.Characters.SingleOrDefault(c=>c.Id==previous.Id);
@@ -182,7 +183,7 @@ public sealed partial class SqliteStateStore
                             ==JsonSerializer.Serialize(persisted);
                     if(!(motion||roomSelection) || selected.Revision!=checked(persisted.Revision+1) || selected.Direction>7)
                         throw new LocalEntryLeaseException();
-                    using var position=db.CreateCommand();position.Transaction=transaction;
+                    using var position=db.StoreCommand();position.Transaction=transaction;
                     position.CommandText=$"""
                         UPDATE local_entry_characters SET town=$town,area=$area,x=$x,y=$y,direction=$direction,state=$state,
                             wire_tail=$wireTail,revision=$nextRevision{(arrival?",gameplay_json=$gameplay":"")},
@@ -206,7 +207,7 @@ public sealed partial class SqliteStateStore
                     if(await position.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
                 }
             }
-            using var account=db.CreateCommand();account.Transaction=transaction;
+            using var account=db.StoreCommand();account.Transaction=transaction;
             account.CommandText="""
                 UPDATE local_entry_accounts SET phase=$nextPhase,selected_id=$selected,owner=$nextOwner,game_options=$gameOptions,hotkeys=$hotkeys
                 WHERE account=$account AND owner=$owner AND epoch=$epoch AND phase=$phase
@@ -222,7 +223,7 @@ public sealed partial class SqliteStateStore
             var proposed=await ReadLocalSnapshot(db,transaction,token);
             if(!SameSharedAccount(expected,proposed))throw new InvalidDataException("Entry and position saves changed shared account facts");
             token.ThrowIfCancellationRequested();
-            return new LocalWrite(db,transaction,proposed);
+            FlushPlayers(db,transaction,token);return new LocalWrite(db,transaction,proposed);
         }
         catch(Exception ex)
         {
@@ -234,7 +235,7 @@ public sealed partial class SqliteStateStore
     public async Task ReleaseOwnerAsync(Guid owner,CancellationToken token)
     {
         if(owner==Guid.Empty)return;
-        using var db=await OpenLocal(token);using var transaction=db.BeginTransaction();
+        using var db=await OpenLocal(token);using var transaction=db.BeginTransaction();BeginPlayersWrite(db,transaction);
         var current=await ReadLocalSnapshot(db,transaction,token);
         if(current.OwnerGuid!=owner)return;
         if(current.Selected is {} selected)
@@ -242,22 +243,22 @@ public sealed partial class SqliteStateStore
             var frozen=LocalPetCareRules.Freeze(selected.Gameplay,owner,current.Epoch,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             if(!LocalSpecialAssetsRules.SameState(frozen.SpecialAssets,selected.Gameplay.SpecialAssets))
             {
-                using var pet=db.CreateCommand();pet.Transaction=transaction;
+                using var pet=db.StoreCommand();pet.Transaction=transaction;
                 pet.CommandText="UPDATE local_entry_characters SET gameplay_json=$profile,revision=revision+1 WHERE id=$id AND revision=$revision";
                 pet.Parameters.AddWithValue("$profile",await SerializeGameplayAsync(db,transaction,selected.Id,frozen,token));pet.Parameters.AddWithValue("$id",selected.Id);
                 pet.Parameters.AddWithValue("$revision",selected.Revision);
                 if(await pet.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
             }
         }
-        using var command=db.CreateCommand();command.Transaction=transaction;
+        using var command=db.StoreCommand();command.Transaction=transaction;
         command.CommandText="UPDATE local_entry_accounts SET owner=NULL,phase=$phase,selected_id=NULL WHERE account=$account AND owner=$owner";
         BindAccount(command);
         command.Parameters.AddWithValue("$phase",(int)LocalEntryPhase.Exited);command.Parameters.AddWithValue("$owner",owner.ToString("N"));
-        await command.ExecuteNonQueryAsync(token);token.ThrowIfCancellationRequested();transaction.Commit();
+        await command.ExecuteNonQueryAsync(token);token.ThrowIfCancellationRequested();FlushPlayers(db,transaction,token);transaction.Commit();
     }
     private async Task<SqliteConnection> OpenLocal(CancellationToken token)
     {
-        var db=new SqliteConnection(_connectionString){DefaultTimeout=2};
+        var db=NewStoreConnection();db.DefaultTimeout=2;
         try{await db.OpenAsync(token);return db;}catch{db.Dispose();throw;}
     }
     private static void LocalExpected(SqliteCommand command,LocalAccountSnapshot expected)
@@ -275,7 +276,7 @@ public sealed partial class SqliteStateStore
     private async Task<LocalAccountSnapshot> ReadLocalSnapshot(SqliteConnection db,SqliteTransaction transaction,CancellationToken token)
     {
         Guid owner;long epoch,cera,assetRevision,cargoGold;LocalEntryPhase phase;ushort? selectedId;ImmutableArray<byte> gameOptions,hotkeys;
-        using(var account=db.CreateCommand())
+        using(var account=db.StoreCommand())
         {
             account.Transaction=transaction;account.CommandText="SELECT owner,epoch,phase,selected_id,cera,asset_revision,game_options,cargo_gold,hotkeys FROM local_entry_accounts WHERE account=$account";
             BindAccount(account);
@@ -286,7 +287,7 @@ public sealed partial class SqliteStateStore
             gameOptions=ImmutableArray.CreateRange((byte[])reader.GetValue(6));cargoGold=reader.GetInt64(7);hotkeys=ImmutableArray.CreateRange((byte[])reader.GetValue(8));
         }
         var characters=ImmutableArray.CreateBuilder<LocalCharacter>();
-        using(var command=db.CreateCommand())
+        using(var command=db.StoreCommand())
         {
             command.Transaction=transaction;command.CommandText="""
                 SELECT id,storage_slot,name,job,level,created,revision,stats_json,resource_hash,town,area,x,y,direction,state,wire_tail,
@@ -311,7 +312,7 @@ public sealed partial class SqliteStateStore
         }
         // The weapon and character are read under the same transaction and become
         // one immutable character snapshot; ordinary position writes never replace it.
-        using(var command=db.CreateCommand())
+        using(var command=db.StoreCommand())
         {
             command.Transaction=transaction;command.CommandText="""
                 SELECT w.character_id,w.instance_id,w.template_id,w.quality_seed,w.durability,w.maximum_durability,
@@ -343,7 +344,7 @@ public sealed partial class SqliteStateStore
                 characters[index]=character with {Weapon=weaponSlot==12?weapon:character.Weapon,Worn=character.Worn.Add(worn)};
             }
         }
-        using(var command=db.CreateCommand())
+        using(var command=db.StoreCommand())
         {
             command.Transaction=transaction;command.CommandText="""
                 SELECT i.character_id,i.instance_id,i.template_json,i.count,i.slot,i.attributes_json,i.raw119,i.detail

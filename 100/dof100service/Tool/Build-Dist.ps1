@@ -107,7 +107,6 @@ if(Test-Path -LiteralPath $pvfSrc){
 # 网页 GM 前端：服务端按 <root>\GmWeb 加载，所以放进 dist\Server\GmWeb（先镜像服务端时 /MIR 会删掉它，这里再补上）
 & robocopy (Join-Path $Root 'Server\GmWeb') (Join-Path $dist 'Server\GmWeb') /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
 if($LASTEXITCODE -ge 8){ Fail "复制网页 GM 到 dist 失败 (robocopy $LASTEXITCODE)" }
-Copy-Item -LiteralPath (Join-Path $Root 'Tool\GmStudy\ConvertSaves.cmd') -Destination (Join-Path $dist '存档互转.cmd') -Force
 # 旧版成品里顶层的 GM 目录已不用
 if(Test-Path -LiteralPath (Join-Path $dist 'GM')){ Remove-Item -LiteralPath (Join-Path $dist 'GM') -Recurse -Force }
 # 控制台 exe：正在运行就先改名让位
@@ -116,6 +115,7 @@ if($consoleWasRunning){
     Move-Item -LiteralPath $consoleExe -Destination ($consoleExe+'.old'+(Get-Date -Format 'HHmmss')) -Force
 }
 Copy-Item -LiteralPath (Join-Path $consoleStage 'DnfConsole.exe') -Destination $consoleExe -Force
+Copy-Item -LiteralPath (Join-Path $Root 'Tool\GmStudy\SnapshotPlayers.cmd') -Destination (Join-Path $dist '存档快照.cmd') -Force
 
 # ── 7. 预热 PVF 缓存：服务端第一次启动要花约 2 分钟把 PVF 解析成缓存，放到编译时做，成品第一次打开就快 ──
 $srvRoot=Join-Path $dist 'Server'

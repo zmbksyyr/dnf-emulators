@@ -30,7 +30,7 @@ public sealed partial class SqliteStateStore
             // Bounded, read-only page mapping avoids repeatedly reading a large
             // receipt through SQLite's smaller page cache. Connection disposal
             // releases it; writes and synchronous COMMIT retain their settings.
-            using var map=db.CreateCommand();map.CommandText="PRAGMA mmap_size=67108864";
+            using var map=db.StoreCommand();map.CommandText="PRAGMA mmap_size=67108864";
             await map.ExecuteNonQueryAsync(token);return db;
         }
         catch{db.Dispose();throw;}
@@ -44,7 +44,7 @@ public sealed partial class SqliteStateStore
         {
             // Incremental read also supports TEXT. Compare the durable UTF-8
             // without binding or copying the whole history into another value.
-            using var blob=new SqliteBlob(db,"local_character_receipts","receipts_json",characterId,readOnly:true);
+            using var blob=new SqliteBlob(db,db.ReceiptTable(),"receipts_json",characterId,readOnly:true);
             if(blob.Length==cached.Length)
             {
                 byte[] buffer=ArrayPool<byte>.Shared.Rent(ReceiptJsonBlockSize);
@@ -69,7 +69,7 @@ public sealed partial class SqliteStateStore
                 finally{ArrayPool<byte>.Shared.Return(buffer);}
             }
         }
-        using var query=db.CreateCommand();query.Transaction=transaction;
+        using var query=db.StoreCommand();query.Transaction=transaction;
         query.CommandText="SELECT receipts_json FROM local_character_receipts WHERE character_id=$id";
         query.Parameters.AddWithValue("$id",characterId);
         token.ThrowIfCancellationRequested();
@@ -128,7 +128,7 @@ public sealed partial class SqliteStateStore
         if(!value.InPlace||value.Utf8 is null||value.PrefixLength is not {} prefix)return false;
         // Incremental writes have no UPDATE trigger semantics. Preserve every
         // custom observer/index by retaining the ordinary SQL path when present.
-        using(var schema=db.CreateCommand())
+        using(var schema=db.StoreCommand())
         {
             schema.Transaction=transaction;
             schema.CommandText="""
@@ -142,7 +142,7 @@ public sealed partial class SqliteStateStore
         }
         // The complete old bytes were checked in this writer transaction. Do
         // not resize: a length boundary retains the normal SQL append path.
-        using(var blob=new SqliteBlob(db,"local_character_receipts","receipts_json",character,readOnly:false))
+        using(var blob=new SqliteBlob(db,db.ReceiptTable(),"receipts_json",character,readOnly:false))
         {
             if(blob.Length!=checked(prefix+value.Utf8.Length))throw new LocalEntryLeaseException();
             token.ThrowIfCancellationRequested();blob.Position=prefix;blob.Write(value.Utf8);
@@ -150,7 +150,7 @@ public sealed partial class SqliteStateStore
         // Blob IO preserves the TEXT storage class but does not run SQL CHECK.
         // Apply that same native JSON validation before the existing full-byte
         // readback and prepared COMMIT; malformed content cannot be published.
-        using var valid=db.CreateCommand();valid.Transaction=transaction;
+        using var valid=db.StoreCommand();valid.Transaction=transaction;
         valid.CommandText="SELECT typeof(receipts_json)='text' AND json_valid(receipts_json) FROM local_character_receipts WHERE character_id=$id";
         valid.Parameters.AddWithValue("$id",character);token.ThrowIfCancellationRequested();
         if(Convert.ToInt64(valid.ExecuteScalar())!=1)throw new InvalidDataException("Stored receipt history is not valid JSON text");
@@ -192,7 +192,7 @@ public sealed partial class SqliteStateStore
         // 裁剪后不再是旧内容的超集：强制全量重写，避免增量追加把旧键留在磁盘上。
         var write=WriteReceiptJson(pruned,ReferenceEquals(pruned,values)?before:null);
         if(write.Utf8 is null||TryWriteReceiptSuffix(db,tx,character,write,token))return;
-        using var update=db.CreateCommand();update.Transaction=tx;
+        using var update=db.StoreCommand();update.Transaction=tx;
         string payload=write.PrefixLength.HasValue
             ?"CAST(substr(CAST(receipts_json AS BLOB),1,$prefix)||$json AS TEXT)":"CAST($json AS TEXT)";
         update.CommandText=$"UPDATE local_character_receipts SET receipts_json={payload} WHERE character_id=$id";

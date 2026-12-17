@@ -11,13 +11,13 @@ public sealed partial class SqliteStateStore
         SqliteConnection db,SqliteTransaction tx,LocalAccountSnapshot account,CancellationToken token)
     {
         var identities=new HashSet<Guid>();var owned=new HashSet<Guid>();var serials=new HashSet<uint>();
-        using(var command=db.CreateCommand())
+        using(var command=db.StoreCommand())
         {
             command.Transaction=tx;command.CommandText="SELECT instance_id FROM local_weapon_assets UNION ALL SELECT instance_id FROM local_item_assets UNION ALL SELECT instance_id FROM local_shared_material_assets";
             using var reader=await command.ExecuteReaderAsync(token);
             while(await reader.ReadAsync(token)){var id=Guid.ParseExact(reader.GetString(0),"N");Identity(id);owned.Add(id);}
         }
-        using(var command=db.CreateCommand())
+        using(var command=db.StoreCommand())
         {
             command.Transaction=tx;command.CommandText="SELECT receipt_grants_json FROM local_fate_exchange_purchases";
             using var reader=await command.ExecuteReaderAsync(token);

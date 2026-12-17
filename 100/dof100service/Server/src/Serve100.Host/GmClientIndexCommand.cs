@@ -54,7 +54,7 @@ internal static class GmClientIndexCommand
         if (!string.IsNullOrWhiteSpace(serverRoot))
         {
             using var configuration = EffectiveConfiguration.Load(Path.GetFullPath(serverRoot));
-            databasePath = configuration.OwnedRuntimePath("Storage:Database");
+            databasePath = Program.GameDatabase(configuration.OwnedRuntimePath("Storage:Database"), true);
         }
         var databaseFiles = databasePath is not null && File.Exists(databasePath) ? new[] { databasePath } : Array.Empty<string>();
         var characters = Array.Empty<CharacterInfo>();
@@ -66,7 +66,8 @@ internal static class GmClientIndexCommand
                 { DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
                 connection.Open();
                 using var command = connection.CreateCommand();
-                command.CommandText = "SELECT id,name FROM local_entry_characters WHERE account='local' ORDER BY id";
+                string prefix = GmWebService.LocalTablePrefix(connection);
+                command.CommandText = $"SELECT id,name FROM {prefix}local_entry_characters WHERE account='local' ORDER BY id";
                 using var reader = command.ExecuteReader();
                 var rows = new List<CharacterInfo>();
                 while (reader.Read() && rows.Count < 64)

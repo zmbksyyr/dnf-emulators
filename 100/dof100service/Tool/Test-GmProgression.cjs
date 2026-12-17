@@ -10,7 +10,8 @@ const actions = ['set-sp', 'set-tp', 'reset-fatigue', 'reset-skills'];
 const capabilities = ['character.set-sp', 'character.set-tp', 'character.fatigue', 'character.reset-skills', 'give.package'];
 
 async function test(page) {
-    const character = {id: 1, accountId: 1, classId: 1, name: 'Town', level: 60, revision: '12', online: true,
+    const uid = '9007199254740993', cid = '9223372036854775807', otherCid = '9223372036854775806';
+    const character = {id: 1, accountId: uid, accountName: 'alpha', uid, cid, classId: 1, name: 'Town', level: 60, revision: '12', online: true,
         experience: 10, cera: 0, gold: 10};
     const progress = {revision: '12', activeSkillPage: 1, remainingSp: 111, remainingTp: 37,
         maximumRemainingSp: 65535, minimumRemainingSp: 0, maximumRemainingTp: 65535, minimumRemainingTp: 0,
@@ -19,8 +20,9 @@ async function test(page) {
         'setup': {configured: true, launcherManaged: true},
         'status': {configured: true, serverRunning: true, databaseAvailable: true, gmApi: 'ready',
             onlineAdminReady: true, onlineMailReady: true},
-        'characters': [character, {...character, id: 2, name: 'Offline', online: false}],
-        'accounts': [{accountId: 1}],
+        'characters': [character, {...character, id: 2, cid: otherCid, name: 'Offline', online: false},
+            {...character, id: 3, uid: null, cid: null, accountId: 2, accountName: 'legacy', name: 'Old', online: false}],
+        'accounts': [{accountId: uid, accountName: 'alpha', uid}, {accountId: 2, accountName: 'legacy'}],
         'capabilities': {items: capabilities.map(key => ({key, implemented: true}))},
         'characters/1/progress': progress, 'characters/2/progress': progress,
         'characters/1/cargo': {items: [], created: true, editable: false, firstCapacity: 24, accountCapacity: 8,
@@ -56,6 +58,27 @@ async function test(page) {
     });
     await page.goto('http://127.0.0.1/');
     await page.waitForFunction(() => window.GmCapabilities?.loaded && window.DNF100GMContext?.getCharacter()?.id === 1);
+    const identity = page.locator('.gm-selected-identity');
+    assert.equal(await identity.textContent(), 'Town · UID ' + uid + ' · CID ' + cid);
+    await page.locator('.arad-character-open').click();
+    const search = page.locator('#search');
+    const names = page.locator('#characters .account-characters button');
+    await search.fill('UID:' + uid);
+    assert.equal(await names.count(), 2);
+    assert.ok((await page.locator('#characters summary').textContent()).includes('UID ' + uid));
+    await search.fill('UID:9007199254740992');
+    assert.equal(await names.count(), 0);
+    await search.fill('cid ' + otherCid);
+    assert.equal(await names.count(), 1);
+    assert.ok((await names.textContent()).includes('Offline'));
+    assert.equal(await names.locator('.gm-character-cid').textContent(), 'CID ' + otherCid);
+    await search.fill('legacy');
+    assert.equal(await names.count(), 1);
+    assert.equal(await names.locator('.gm-character-cid').count(), 0);
+    await search.fill(cid);
+    assert.equal(await names.count(), 1);
+    await names.click();
+    await page.waitForSelector('.arad-character-dialog', {state: 'hidden'});
     const control = action => page.locator('.progression-actions [data-progress-action="' + action + '"]');
     const select = id => page.evaluate(n => DNF100GMContext.selectCharacter(n), id);
     const submit = page.locator('#progression-submit');
@@ -120,7 +143,7 @@ async function test(page) {
     const browser = await chromium.launch({channel: process.env.GM_TEST_BROWSER_CHANNEL});
     try {
         await test(await browser.newPage({serviceWorkers: 'block'}));
-        console.log('GM progression, cargo and package UI: PASS');
+        console.log('GM UID/CID, progression, cargo and package UI: PASS');
     } finally {
         await browser.close();
     }

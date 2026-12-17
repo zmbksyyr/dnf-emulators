@@ -12,7 +12,7 @@ public sealed partial class SqliteStateStore : ILocalCharacterRenameStore
         =>PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,characterRename:plan);
     private static async Task<bool> NameUnavailable(SqliteConnection db,SqliteTransaction transaction,string name,long now,CancellationToken token)
     {
-        using var query=db.CreateCommand();query.Transaction=transaction;
+        using var query=db.StoreCommand();query.Transaction=transaction;
         query.CommandText="""
             SELECT EXISTS(SELECT 1 FROM local_entry_characters WHERE name_key=$key)
                 OR EXISTS(SELECT 1 FROM local_name_reservations WHERE name_key=$key AND expires_at>$now);
@@ -39,7 +39,7 @@ public sealed partial class SqliteStateStore : ILocalCharacterRenameStore
         SqliteConnection? db=null;SqliteTransaction? transaction=null;
         try
         {
-            db=await OpenLocal(token);transaction=db.BeginTransaction();
+            db=await OpenLocal(token);transaction=db.BeginTransaction();BeginPlayersWrite(db,transaction);
             var current=await ReadLocalSnapshot(db,transaction,token);Fence(current,expected);
             if(!LocalAssetsRules.SameAccountFacts(current with {EmptyRosterProbe=expected.EmptyRosterProbe,LastSceneTransition=expected.LastSceneTransition},expected))
                 throw new LocalEntryLeaseException();
@@ -49,7 +49,7 @@ public sealed partial class SqliteStateStore : ILocalCharacterRenameStore
             var old=current.Characters[request.DisplayIndex];
             if(LocalCharacterRenameRules.State(old).PendingSource==LocalCharacterRenameRules.PurchaseSource)
             {
-                using var reserve=db.CreateCommand();reserve.Transaction=transaction;
+                using var reserve=db.StoreCommand();reserve.Transaction=transaction;
                 reserve.CommandText="""
                     INSERT INTO local_name_reservations(name_key,character_id,expires_at) VALUES($key,$id,$until)
                     ON CONFLICT(name_key) DO UPDATE SET character_id=excluded.character_id,expires_at=excluded.expires_at
@@ -59,7 +59,7 @@ public sealed partial class SqliteStateStore : ILocalCharacterRenameStore
                 reserve.Parameters.AddWithValue("$until",checked(now+LocalCharacterRenameRules.ReservationSeconds));reserve.Parameters.AddWithValue("$now",now);
                 if(await reserve.ExecuteNonQueryAsync(token)!=1)throw new InvalidDataException("Old character name has a conflicting active reservation");
             }
-            using var update=db.CreateCommand();update.Transaction=transaction;
+            using var update=db.StoreCommand();update.Transaction=transaction;
             update.CommandText="""
                 UPDATE local_entry_characters SET name=$name,name_key=$key,gameplay_json=$gameplay,revision=$next
                 WHERE account=$account AND id=$id AND revision=$revision AND name=$old
@@ -74,7 +74,7 @@ public sealed partial class SqliteStateStore : ILocalCharacterRenameStore
             var next=await ReadLocalSnapshot(db,transaction,token);
             var proposed=current with {Characters=current.Characters.Select(c=>c.Id==changed.Id?changed:c).ToImmutableArray()};
             if(!LocalAssetsRules.SameAccountFacts(next,proposed))throw new InvalidDataException("Character rename durable readback differs from its exact plan");
-            token.ThrowIfCancellationRequested();return new LocalWrite(db,transaction,next);
+            token.ThrowIfCancellationRequested();FlushPlayers(db,transaction,token);return new LocalWrite(db,transaction,next);
         }
         catch(Exception ex)
         {

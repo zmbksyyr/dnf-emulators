@@ -8,7 +8,7 @@ namespace Serve100.Infrastructure.Storage;
 
 public sealed partial class SqliteStateStore
 {
-    private static IEnumerable<LocalItemAsset> CharacterItems(NativeSaveExport.Database db,long id,LocalPvfItemTemplates templates)
+    private static IEnumerable<LocalItemAsset> CharacterItems(NativeSaveExport.Database db,long id,LocalPvfItemTemplates templates,PlayerRefresh? refresh)
     {
         return db.Read("""
             SELECT i.list,i.slot,i.template,i.data,i.durability,g.upgrade,g.forge,g.amplify_type,g.amplify_value,
@@ -17,10 +17,11 @@ public sealed partial class SqliteStateStore
             LEFT JOIN native_item_daily d ON d.scope=0 AND d.holder=i.character_id AND d.list=i.list
                 AND d.slot=i.slot AND d.template=i.template AND d.data=i.data
             WHERE i.character_id=@p0 ORDER BY i.list,i.slot
-            """,r=>RestoreItem(templates,r),id);
+            """,r=>refresh==null||refresh.HasSlot(false,id,r.GetInt32(0),r.GetInt32(1))
+                ?RestoreItem(templates,r):null,id).OfType<LocalItemAsset>();
     }
 
-    private static IEnumerable<LocalItemAsset> AccountItems(NativeSaveExport.Database db,long owner,LocalPvfItemTemplates templates)
+    private static IEnumerable<LocalItemAsset> AccountItems(NativeSaveExport.Database db,long owner,LocalPvfItemTemplates templates,PlayerRefresh? refresh)
     {
         var stored=db.Read("""
             SELECT 12,v.slot,v.template,v.data,v.durability,v.upgrade,v.forge,v.amplify_type,v.amplify_value,
@@ -30,14 +31,16 @@ public sealed partial class SqliteStateStore
             UNION ALL SELECT 45,a.slot,a.template,a.amount,0,0,0,0,0,0,0,0,0,d.expires_at
             FROM native_account_common_item a LEFT JOIN native_item_daily d ON d.scope=2 AND d.holder=a.account_id
                 AND d.list=45 AND d.slot=a.slot AND d.template=a.template AND d.data=a.amount WHERE a.account_id=@p0
-            """,r=>RestoreItem(templates,r),owner);
-        foreach(var item in stored)yield return item;
+            """,r=>refresh==null||refresh.HasSlot(true,owner,r.GetInt32(0),r.GetInt32(1))
+                ?RestoreItem(templates,r):null,owner);
+        foreach(var item in stored.OfType<LocalItemAsset>())yield return item;
         var fixedSlots=db.Read("""
             SELECT slot,amount FROM native_crystal_warehouse WHERE account_id=@p0
             UNION ALL SELECT slot,amount FROM native_soul_warehouse WHERE account_id=@p0
             """,r=>(Slot:checked((ushort)r.GetInt32(0)),Amount:checked((uint)r.GetInt64(1))),owner);
         foreach(var entry in fixedSlots)
         {
+            if(refresh!=null&&!refresh.HasSlot(true,owner,0,entry.Slot))continue;
             var template=PrepareNativeItem(templates,LocalSharedMaterialRules.Templates[entry.Slot-363]);
             yield return new(Guid.NewGuid(),template,entry.Amount,0,entry.Slot,new(0,0),ImmutableArray.CreateRange(new byte[119]),[]);
         }

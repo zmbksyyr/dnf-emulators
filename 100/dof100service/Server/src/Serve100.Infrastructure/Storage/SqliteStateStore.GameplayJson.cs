@@ -35,7 +35,7 @@ public sealed partial class SqliteStateStore
     private async Task<string> SerializeGameplayAsync(SqliteConnection db,SqliteTransaction transaction,
         ushort character,LocalGameplayProfile profile,CancellationToken token)
     {
-        using var read=db.CreateCommand();read.Transaction=transaction;
+        using var read=db.StoreCommand();read.Transaction=transaction;
         read.CommandText="SELECT gameplay_json FROM local_entry_characters WHERE id=$id";
         read.Parameters.AddWithValue("$id",character);
         string saved=await read.ExecuteScalarAsync(token) as string??throw new LocalEntryLeaseException();

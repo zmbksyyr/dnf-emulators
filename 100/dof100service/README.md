@@ -4,9 +4,9 @@
 
 当前主线把“启动客户端 → 角色选择 → 进入城镇 → 传送门切区”所需的原生链路收进仓库：`DNF控制台` 内置精简启动器，TCLS（5 个调用点）、回环频道和 native-notify 补丁均由控制台自身完成；不再启动成品 `ClientHost`，也不再加载或分发 `DNF100CN.Launcher.Kernel.dll`。
 
-## 单账号存档互转
+## 单机和多账号共用 players.sqlite3
 
-构建后双击 `dist\存档互转.cmd`，可在同一工作目录下的 service100 和 S9A1 之间转换存档。工具只生成副本，具体路径、覆盖范围和使用限制见[离线存档转换](Docs/OfflineMaintenance.md#单账号存档转换)。
+日常存档在 `dist\Server\runtime\data\players.sqlite3`。本机免登录和账号登录都读写这一个游戏库。新版首次启动会在缺少该文件时读取旧库，已有成品服存档则直接使用。用 `dist\存档快照.cmd` 可以分别取出两边已提交的完整主文件。停服复制、认证和兼容范围见[存档使用说明](Docs/OfflineMaintenance.md#直接使用成品存档)。网页 GM 可以按 UID 查账号、按 CID 查角色。
 
 ## 最近维护（2026-12-14 ~ 2026-12-16）
 

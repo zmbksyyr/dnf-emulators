@@ -13,3 +13,7 @@
 .arad-value-dialog .gm-town-notice {color: var(--accent); margin: 14px 0 0}
 .arad-value-dialog #cera-preview:not(:empty) {margin-top: 14px; color: var(--text)}
 .arad-value-dialog .arad-dialog-actions {flex-wrap: wrap}
+.arad-app .gm-selected-identity {margin: 0 0 12px; color: var(--accent); overflow-wrap: anywhere; font-variant-numeric: tabular-nums}
+.arad-character-dialog #characters summary strong {min-width: 0; overflow-wrap: anywhere}
+.arad-character-dialog #characters .account-characters button span {white-space: normal; overflow-wrap: anywhere}
+.arad-character-dialog .gm-character-cid {display: block; margin-top: 4px; font-variant-numeric: tabular-nums}

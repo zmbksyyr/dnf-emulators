@@ -9,6 +9,8 @@ Copyright (c) 2026 rewio，按 MIT 许可保留，完整文本见 [LICENSE.txt](
 
 ## 启动
 
+新版服务使用 `runtime/data/players.sqlite3`。角色列表支持按 `UID:123` 查账号、按 `CID:456` 查角色。两个编号来自成品库的 `account.id` 和 `character.id`，以十进制字符串传输。已有操作仍按会话的本地角色编号路由，提交前校验映射。旧库缺少对应身份时不会用展示顺序代替 UID。
+
 日常入口 `dist/DNF控制台.exe` 启动服务器时会自动附加 `--gm-web`。服务端启动后
 在 `Server/runtime/gm-web.json` 中写入本次随机回环端口，控制台“GM 工具”按钮
 会读取该文件并用默认浏览器打开。手动启动服务器时可在 Host 参数中显式添加

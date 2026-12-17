@@ -11,7 +11,7 @@
     "SessionQueueCapacity": 16
   },
   "Storage": {
-    "Database": "runtime/data/next-local.db",
+    "Database": "runtime/data/players.sqlite3",
     "TestDatabase": "runtime/test-modules/counter.db"
   },
   "TestModules": {

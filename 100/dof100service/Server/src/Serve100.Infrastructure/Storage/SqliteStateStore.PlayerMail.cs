@@ -37,7 +37,7 @@ public sealed partial class SqliteStateStore : ILocalPlayerMailStore
     private async Task SavePlayerMailRecipient(SqliteConnection db,SqliteTransaction transaction,
         LocalAccountSnapshot expected,long previousRevision,LocalCharacter recipient,CancellationToken token)
     {
-        using var update=db.CreateCommand();update.Transaction=transaction;
+        using var update=db.StoreCommand();update.Transaction=transaction;
         update.CommandText="""
             UPDATE local_entry_characters SET revision=$nextRevision,gameplay_json=$gameplay
             WHERE account=$account AND id=$recipient AND revision=$revision

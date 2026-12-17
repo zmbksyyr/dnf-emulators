@@ -18,7 +18,7 @@ public sealed partial class SqliteStateStore
             {
                 // A character/shared owner conversion retains this UID in the destination
                 // table below. Both operations remain in the same prepared transaction.
-                using var remove=db.CreateCommand();remove.Transaction=tx;
+                using var remove=db.StoreCommand();remove.Transaction=tx;
                 remove.CommandText=$"DELETE FROM {table} WHERE instance_id=$uid";remove.Parameters.AddWithValue("$uid",row.InstanceId.ToString("N"));
                 if(await remove.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
             }
@@ -27,7 +27,7 @@ public sealed partial class SqliteStateStore
                 if(LocalSharedMaterialRules.IsShared(row))throw new InvalidDataException("Shared material template cannot change its fixed slot");
                 // Unique positions are staged only inside this transaction. Rows retain UID/core/detail.
                 // No committed/read snapshot permits the internal255 location; a failed stage rolls back.
-                using var stage=db.CreateCommand();stage.Transaction=tx;
+                using var stage=db.StoreCommand();stage.Transaction=tx;
                 stage.CommandText=$"UPDATE {table} SET location=255,slot=$slot WHERE instance_id=$uid";
                 stage.Parameters.AddWithValue("$slot",temporary++);stage.Parameters.AddWithValue("$uid",row.InstanceId.ToString("N"));
                 if(await stage.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
@@ -38,7 +38,7 @@ public sealed partial class SqliteStateStore
             if(previous.TryGetValue(row.InstanceId,out var old)&&LocalItemRules.Same(row,old))continue;
             bool weapon=row.Template.Kind==LocalItemKind.Weapon,shared=LocalSharedMaterialRules.IsShared(row);
             string table=AssetTable(row);bool update=old is not null && AssetTable(old)==table;
-            using var command=db.CreateCommand();command.Transaction=tx;
+            using var command=db.StoreCommand();command.Transaction=tx;
             // UPDATE retains the primary identity and any external references; only consumed identities are deleted.
             command.CommandText=shared
                 ? update?"""
@@ -88,7 +88,7 @@ public sealed partial class SqliteStateStore
             else{command.Parameters.AddWithValue("$templateJson",JsonSerializer.Serialize(row.Template));command.Parameters.AddWithValue("$count",(long)row.Count);}
             if(await command.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
         }
-        using var validate=db.CreateCommand();validate.Transaction=tx;
+        using var validate=db.StoreCommand();validate.Transaction=tx;
         validate.CommandText="""
             SELECT (SELECT COUNT(*) FROM local_weapon_assets WHERE location=255)+(SELECT COUNT(*) FROM local_item_assets WHERE location=255)
                 +(SELECT COUNT(*) FROM (

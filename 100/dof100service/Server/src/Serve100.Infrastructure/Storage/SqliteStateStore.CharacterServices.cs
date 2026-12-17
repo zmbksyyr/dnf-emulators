@@ -5,7 +5,7 @@ public sealed partial class SqliteStateStore
 {
     private static async Task<LocalServiceDeadlines> ReadCharacterServices(SqliteConnection db,SqliteTransaction transaction,CancellationToken token)
     {
-        using var query=db.CreateCommand();query.Transaction=transaction;
+        using var query=db.StoreCommand();query.Transaction=transaction;
         query.CommandText="SELECT slot,expires_at FROM local_account_character_services WHERE account=$account ORDER BY slot";
         BindAccount(query);
         using var rows=await query.ExecuteReaderAsync(token);var result=LocalServiceDeadlines.Empty;
@@ -17,7 +17,7 @@ public sealed partial class SqliteStateStore
         for(byte slot=0;slot<8;slot++)
         {
             long previous=before.Get(slot),expiry=next.Get(slot);if(previous==expiry)continue;
-            using var command=db.CreateCommand();command.Transaction=transaction;
+            using var command=db.StoreCommand();command.Transaction=transaction;
             command.CommandText="""
                 INSERT INTO local_account_character_services(account,slot,expires_at) VALUES($account,$slot,$expiry)
                 ON CONFLICT(account,slot) DO UPDATE SET expires_at=excluded.expires_at WHERE expires_at=$before;

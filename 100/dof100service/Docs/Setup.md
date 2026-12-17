@@ -52,7 +52,7 @@ ClientDelegatedCombatEnabled明确启用旧服本地战斗模式：客户端计�
 
 经验活动在本机 `Server/config/local.json` 的 `Gameplay` 中设置 `ExperienceMultiplier`，例如10开启十倍、1恢复普通经验。只修改该字段并保留原配置，重启服务端后生效；支持1～100的整数，没有自动结束时间。活动计算、封顶及历史领取边界见[成长规则](Modules/Skills.md#经验与疲劳)。启动日志 `LocalExperienceEventConfigured` 记录实际倍率与已启用经验来源。
 
-默认数据库runtime/data/next-local.db在首次成功运行时自动创建，不要求复制玩家库。数据处理前正常停止自己的实例并备份runtime/data。个人local.json、数据库、日志和就绪文件不上传。
+默认游戏库 `runtime/data/players.sqlite3` 首次运行自动创建。已有该文件时，单机和多账号均直接打开它。仅在目标不存在时读取同目录的旧版 `next-local.db` 生成新文件。操作前请停服备份，详见[存档使用说明](OfflineMaintenance.md#直接使用成品存档)。个人 local.json、数据库、日志和就绪文件不上传。
 
 ## 编译与修复
 

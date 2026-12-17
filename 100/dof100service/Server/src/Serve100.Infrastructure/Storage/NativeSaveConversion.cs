@@ -37,6 +37,46 @@ public static class NativeSaveConversion
         Check(output);
     }
 
+    // A portable backup includes committed WAL frames. Never initialize either
+    // server's tables, import characters or rewrite account identities here.
+    public static void CopyPlayers(string source,string destination)
+    {
+        source=Path.GetFullPath(source);
+        destination=Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
+        if(!File.Exists(source))throw new FileNotFoundException("找不到来源存档。",source);
+        if(Path.Exists(destination))throw new IOException("取档目录已存在，拒绝覆盖。");
+        string parent=Path.GetDirectoryName(destination)??throw new IOException("需要输出子目录。");
+        string stage=Path.Combine(parent,".snapshot-"+Guid.NewGuid().ToString("N"));
+        string file=Path.Combine(stage,"players.sqlite3");
+        Directory.CreateDirectory(stage);
+        try
+        {
+            Snapshot(source,file);
+            using(var check=Open(file,false))
+            using(var query=check.CreateCommand())
+            {
+                query.CommandText="PRAGMA user_version";
+                if(query.ExecuteScalar() is not 2L)throw new InvalidDataException("仅支持 v2 存档。");
+                query.CommandText="""
+                    SELECT COUNT(*) FROM sqlite_schema WHERE type='table'
+                    AND name IN ('account','character','native_progress','native_inventory','native_item')
+                    """;
+                if(query.ExecuteScalar() is not 5L)throw new InvalidDataException("缺少角色存档表。");
+            }
+            if(Directory.EnumerateFileSystemEntries(stage).Any(p=>p!=file))
+                throw new IOException("快照仍有未合入文件。");
+            Directory.Move(stage,destination);
+        }
+        finally
+        {
+            if(Directory.Exists(stage))
+            {
+                foreach(string suffix in new[]{"","-journal","-wal","-shm"})File.Delete(file+suffix);
+                Directory.Delete(stage);
+            }
+        }
+    }
+
     private static void Check(SqliteConnection db)
     {
         using var cmd=db.CreateCommand();

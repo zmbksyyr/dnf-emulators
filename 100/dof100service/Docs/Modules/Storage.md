@@ -1,5 +1,21 @@
 # 存储与事务
 
+## 原生存档与账号身份
+
+默认入口 [OpenPlayers](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Players.cs) 以一个 SQLite 文件承载成品服 v2 结构和本服扩展。新库使用[无数据的建表定义](../../Server/src/Serve100.Infrastructure/Storage/PlayersSchema.sql)，已有文件保留原版表名、列、触发器及 user_version。旧文件的首次建库见[初始化](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.PlayersSeed.cs)。
+
+| 身份 | 原生列 | 本服用途 |
+| --- | --- | --- |
+| UID | `account.id` | 账号身份，`s9a1_accounts` 关联本地登录键。钱包、金库按此归属 |
+| CID | `character.id` | 角色身份，由 `character.account_id` 关联 UID。用 `creation_id` 检测删除后重建 |
+| 会话中的角色编号 | `s9a1_roster.local_id` | 既有协议使用 16 位编号。通过 `native_id` 映射实际 CID，不能按角色名、槽位或显示顺序推断 |
+
+本服保留带 `s9a1_` 前缀的事务、回执、物品实例及会话所需的持久化数据。单机免登录采用 local 键，其他登录使用各自账号键。真实身份授权仍由各端登录系统负责。未绑定的外来账号禁止自动作为同名本服账号登录。
+
+首次载入外来存档时在同一文件内建立本服扩展。之后由原生表的触发器记录待刷新位置，启动时按 UID、CID 和被改动的物品槽位刷新。S9A1 提交前使用连接内的临时触发器记录旧值，执行[增量写入](../../Server/src/Serve100.Infrastructure/Storage/NativeSaveDelta.cs)，原生行和本服扩展共用同一个事务。已有原生表变动还未刷新时拒绝继续写入。两个服务不得同时操作同一个文件。
+
+## 旧库兼容与扩展结构
+
 LocalEntry schema39 新增 `native_play_policy`、`native_event_center_config` 和 `native_skin_dynamic_template` 三张表。它们在旧库升级时为空，用于[单账号存档转换](../OfflineMaintenance.md#单账号存档转换)保留独立配置。当前游戏逻辑不使用这些配置。角色、钱包、物品和任务继续由本服原有表和事务管理。回退到旧程序时须使用升级前的完整数据库备份。
 
 来源账号 ID、角色 ID 和建角标识保存在 `gameplay_json.NativeOriginV1`。导出按来源身份匹配，缺少来源时使用稳定建角标识。成品库副本中的 `s9a1_skill_points_v1` 辅助表记录本服剩余技能点，`local_extra_json` 记录决斗技能、任务券冷却、HP/MP 和幸运。附加记录仅供本服回读。回读时检查建角标识、职业、等级、经验、职业阶段、技能页和加成。匹配时恢复附加记录，HP/MP 受当前资源上限约束。记录失效时按本服资源重新折算技能点，忽略失效的附加值。详细实现见[新库导入](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.NativeSave.cs)和[导出到副本](../../Server/src/Serve100.Infrastructure/Storage/NativeSaveExport.cs)。
@@ -83,7 +99,7 @@ v23增加账号`oculus_guide_bindings_json`，保存引导模式各周首次正�
 
 Release 发布脚本调用 Host 的 `--root <新发布目录> --create-release-database`，以当前迁移在私有临时文件中建立 foundation/local-entry，预置 `local` 账号及1,000,000 CERA，角色数为0。余额与 `foundation_state` 中 `release-local-account/v1` 初始化记录在同一事务写入；关闭连接后重新核对完整性、外键和实际值，再以不覆盖的文件移动发布到 `runtime/data/next-local.db`。目标库或任一 SQLite 侧文件已经存在时拒绝，失败不替换目标；这只是新分发库生成，不是已有玩家库的离线维护或补发入口。常规初始化及已发布迁移保持原行为，不根据余额或缺失初始化记录补券。发布清单仅额外允许这一精确路径及本轮生成摘要，不放行其他本机数据库或 runtime 输出。
 
-正式库默认Server/runtime/data/next-local.db；测试使用独立临时库。升级或恢复前正常停止已核对身份的本实例，确认进程和写入工作结束，备份数据目录及存在的SQLite侧文件。若使用在线备份，必须由经过验证的SQLite Backup API或等价一致快照流程完成；当前没有通用备份CLI，不提供未经实现的命令。
+正式库默认 `Server/runtime/data/players.sqlite3`。测试使用独立临时库。升级或恢复前正常停止已核对身份的本实例，确认进程和写入工作结束，备份数据目录及存在的 SQLite 侧文件。在线备份需要经过验证的 SQLite Backup API 或等价一致快照流程。
 
 本地统一启动可选接收 `StoppedDataBackup`，用于已有停服备份的部署复验。安装阶段及实际启动阶段都在同一实例生命周期锁内检查完整数据文件集合、大小与SHA256；启动在配置/构建后、Host首次打开库前再次复验来源摘要、默认数据库目标及备份。变化、缺失、额外文件或独占读取冲突明确失败，须重新停服备份，不能以旧备份继续升级。此参数不创建备份、不修改业务数据，也不提供可绕开统一启动入口的通用维护锁。
 
