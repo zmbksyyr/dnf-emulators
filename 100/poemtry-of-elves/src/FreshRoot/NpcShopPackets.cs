@@ -24,4 +24,22 @@ public static partial class Packets
             body.AddRange(UpdateItem14(virtualSlot++, item.ItemId, item.Count).AsSpan(3).ToArray());
         return body.ToArray();
     }
+
+    // 100 客户端 ACK707 商店限购次数：U8(1) + 4 张表，每表 I32(count) + count×[I32(itemId) + I32(buyCount)]。
+    // 组 0/1 = 角色 新/旧，组 2/3 = 账号 新/旧；空表 17B（110CN 才扩成 6 表 25B）。
+    public static byte[] ShopPurchaseCounts707(IReadOnlyList<(byte Group, long Product, int Purchased)> counts)
+    {
+        var body = new List<byte> { 1 };
+        for (byte group = 0; group < 4; group++)
+        {
+            var rows = counts.Where(c => c.Group == group).OrderBy(c => c.Product).ToArray();
+            Wire.PutU32(body, (uint)rows.Length);
+            foreach (var row in rows)
+            {
+                Wire.PutU32(body, (uint)row.Product);
+                Wire.PutU32(body, (uint)Math.Max(0, row.Purchased));
+            }
+        }
+        return body.ToArray();
+    }
 }

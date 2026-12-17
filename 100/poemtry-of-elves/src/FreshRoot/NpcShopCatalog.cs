@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Text.Json;
 
 namespace FreshRoot;
@@ -59,6 +60,9 @@ public sealed class NpcShopCatalog
     public int Count => _offers.Count;
     public Offer? Find(uint npc, uint shop, long item)
         => _offers.TryGetValue((npc, shop, item), out var offer) ? offer : null;
+    // 某个 NPC 名下全部商店商品（C707 限购次数查询按 NPC 投影已购次数）。
+    public IEnumerable<(uint Shop, long Item, Offer Offer)> OffersForNpc(uint npc)
+        => _offers.Where(kv => kv.Key.Npc == npc).Select(kv => (kv.Key.Shop, kv.Key.Item, kv.Value));
     // 商店 [show account common inventory item on itemshop] 声明的大区共享材料。
     public bool IsAccountCommon(long item) => _commonItems.Contains(item);
     // 是否为 NPC 商店在售商品：这些商品脚本的 [need material] 是购买价格，开盒时不能再扣一次。

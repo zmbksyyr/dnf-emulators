@@ -2104,6 +2104,7 @@ public sealed partial class GameServer
 		switch (op)
 		{
         case 21: await HandleDaphneBuyAsync(stream,s,body);break;
+        case 707: await HandleShopPurchaseCountAsync(stream,s,body);break;
         case 272: await HandleBeadEnchantAsync(stream,s,body);break;
         case 1421: await HandleSkillSwitchAsync(stream,s,body);break;
         case 316 when s.Selected!=null && Packets.RetainGateRoom(s.DungeonId,s.SirocoChainQuest) && s.LoadedStoryRooms.Contains(s.MapId) && body.Length==7 && body[0] is 1 or 2 or 3 && BitConverter.ToUInt32(body,1)==61235 && (s.Phase=="Dungeon" || (s.Phase=="Town" && body[0]==3)):

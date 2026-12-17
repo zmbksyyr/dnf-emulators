@@ -12,6 +12,13 @@ public sealed partial class GameServer {
   var row=CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==11?_store.AttachGem(s.Selected,BitConverter.ToUInt32(body,0),BitConverter.ToUInt16(body,4),BitConverter.ToUInt32(body,6),body[10]):null;
   if(row==null){await SendAsync(stream,s,1,op,Packets.Fail(1),"medal-gem-rejected");return;}ApplyTicketRow(s,row);await SendAsync(stream,s,0,13,MedalInventory(row),"medal-gem-bag13");await SendAsync(stream,s,0,14,Packets.WornUpdate14(32,32,CharStore.GetEquipment(row).First(e=>e.EquipSlot==32).ItemId),"medal-gem-worn14");await SendSelfActorAsync(stream, s, TownUserInfo549For(s),"medal-gem-actor2");await SendAsync(stream,s,1,op,new byte[]{1},"medal-gem-success");
  }
+ // C707 商店限购次数查询：打开 NPC 商店/重选角色后客户端查询，回 4 张限购表（0/1角色 2/3账号）。
+ private async Task HandleShopPurchaseCountAsync(Stream stream,GameSession s,byte[] body){
+  if(s.Selected==null||body.Length is not (4 or 8)||(body.Length==8&&BitConverter.ToUInt32(body,4)!=0)){await SendAsync(stream,s,1,707,new byte[]{0,0,0},"shop-count-bad707");return;}
+  uint npc=BitConverter.ToUInt32(body,0);var counts=_store.GetNpcShopPurchaseCounts(s.Selected,npc,DateTimeOffset.UtcNow);
+  await SendAsync(stream,s,1,707,Packets.ShopPurchaseCounts707(counts),"shop-count-ok707");
+  _log.Write($"DIAG shop-count707 char={s.Selected.Id} npc={npc} rows=[{string.Join(",",counts.Select(c=>$"{c.Group}:{c.Product}={c.Purchased}"))}]");
+ }
  private async Task HandleDaphneBuyAsync(Stream stream,GameSession s,byte[] body){
   var before=s.Selected;CharStore.NpcBuyResult? result=null;
   if(CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==17&&body[16]==0){

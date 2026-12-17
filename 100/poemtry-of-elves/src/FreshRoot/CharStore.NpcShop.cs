@@ -72,6 +72,29 @@ public sealed partial class CharStore
         return root.ToJsonString();
     }
 
+    // C707 限购次数查询：按 NPC 投影该 NPC 商店限购商品的已购次数。
+    // 100 客户端 ACK707 为 4 张限购表（0/1 角色 新/旧、2/3 账号 新/旧），新式 [purchase limit] 落 0/2。
+    public List<(byte Group, long Product, int Purchased)> GetNpcShopPurchaseCounts(CharRow row, uint npc, DateTimeOffset now)
+    {
+        var rows = new Dictionary<(byte Group, long Product), int>();
+        if (row == null) return new();
+        foreach (var (shop, item, offer) in NpcShopCatalog.Current.OffersForNpc(npc))
+        {
+            foreach (var lim in offer.Limits)
+            {
+                string pKey = $"{npc}:{shop}:{item}:{lim.Period}:{LimitPeriodKey(lim.Period, now)}";
+                int used = lim.Account
+                    ? GetAccountNpcShopUsed(row.AccountId, pKey)
+                    : (JsonNode.Parse(row.StateJson)?["npc_shop_limits"]?[pKey]?.GetValue<int>() ?? 0);
+                if (used <= 0) continue;
+                byte group = lim.Account ? (byte)2 : (byte)0;
+                if (!rows.TryGetValue((group, item), out int prev) || used > prev) rows[(group, item)] = used;
+            }
+        }
+        return rows.OrderBy(kv => kv.Key.Group).ThenBy(kv => kv.Key.Product)
+            .Select(kv => (kv.Key.Group, kv.Key.Product, kv.Value)).ToList();
+    }
+
     public NpcBuyResult? BuyNpcShop(CharRow row, uint npc, uint shop, long item, uint quantity, DateTimeOffset now)
     {
         if (quantity > 65535) return null;

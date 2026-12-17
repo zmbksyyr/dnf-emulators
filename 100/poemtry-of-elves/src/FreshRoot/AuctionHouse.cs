@@ -128,6 +128,22 @@ public sealed partial class GameServer
     private static long AuctionNow() => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
     private string AuctionFilePath() => Path.Combine(_store.StateDir, "auction.json");
+    // 邮件独立存盘：auction.json 含 30 万+ 挂单（约 120MB），邮件领取/删除/标已读若每次全量重写
+    // 拍卖行状态会卡数秒并长时间占住 _auctionLock。邮件变更只写小文件 mails.json；auction.json
+    // 里的 Mails 仅作旧版兼容，加载时以 mails.json 为准。
+    private string MailFilePath() => Path.Combine(_store.StateDir, "mails.json");
+
+    private void SaveMailboxState(AuctionState st)
+    {
+        try
+        {
+            var path = MailFilePath();
+            var tmp = path + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(st.Mails));
+            File.Move(tmp, path, true);
+        }
+        catch (Exception ex) { _log.Write($"DIAG mailbox-save-failed err={ex.Message}"); }
+    }
 
     private async Task<AuctionState> EnsureAuctionStateAsync()
     {
@@ -144,6 +160,12 @@ public sealed partial class GameServer
                     st = JsonSerializer.Deserialize<AuctionState>(await File.ReadAllTextAsync(path)) ?? new AuctionState();
             }
             catch (Exception ex) { _log.Write($"DIAG auction-load-failed path={path} err={ex.Message}"); }
+            try
+            {
+                if (File.Exists(MailFilePath()))
+                    st.Mails = JsonSerializer.Deserialize<List<AuctionMail>>(await File.ReadAllTextAsync(MailFilePath())) ?? st.Mails;
+            }
+            catch (Exception ex) { _log.Write($"DIAG mailbox-load-failed err={ex.Message}"); }
             if (st.NextId < 1) st.NextId = 1;
             if (st.BotGoldPool <= 0 && st.BotListedCount == 0 && st.BotBoughtCount == 0) st.BotGoldPool = AuctionBotPoolStart;
             _auctionState = st;
@@ -157,6 +179,7 @@ public sealed partial class GameServer
     {
         try
         {
+            SaveMailboxState(st);
             var path = AuctionFilePath();
             var tmp = path + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(st));
@@ -8272,7 +8295,7 @@ public sealed partial class GameServer
             list=all.Take(50).ToList();notLoaded=all.Count-list.Count;
             // 过期邮件清理
             int removed = st.Mails.RemoveAll(m => m.ExpiresAt <= now);
-            if (removed > 0) SaveAuctionState(st);
+            if (removed > 0) SaveMailboxState(st);
         }
         finally { _auctionLock.Release(); }
         int pending = list.Count(m => !m.Claimed);
@@ -8369,7 +8392,7 @@ public sealed partial class GameServer
                 if (m.Items.All(x => x.Claimed) && (m.GoldClaimed || (m.Gold <= 0 && m.Cera <= 0))) m.Claimed = true;
                 claimed.Add((m.Id, cid));
             }
-            if (claimed.Count > 0) SaveAuctionState(st);
+            if (claimed.Count > 0) SaveMailboxState(st);
         }
         finally { _auctionLock.Release(); }
         RefreshAuctionSelected(s, after);
@@ -8442,7 +8465,7 @@ public sealed partial class GameServer
                 else m.Saved = true;
                 applied.Add((id, state));
             }
-            if (applied.Count > 0) SaveAuctionState(st);
+            if (applied.Count > 0) SaveMailboxState(st);
         }
         finally { _auctionLock.Release(); }
         // op134 ACK：U8(1) + U32 数量 + 每项 U64 MailId + U16 状态

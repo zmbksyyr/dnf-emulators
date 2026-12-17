@@ -388,7 +388,8 @@ using (var shopDb=new TestDatabase("npc_shop"))
     var legacyCoinHero=Hero(10,0,[[91,490707440,1000],[92,490708123,5]],0);
     var leafHero=Hero(11,0,[[65,490025698,1000]],0);
     var slotHero=Hero(12,0,[[78,490710872,5],[91,490709560,7]],0);
-    shopDb.Seed(cubeHero,shortHero,goldHero,otherShopHero,aliasHero,multiHero,limitHero,equipHero,fruitHero,legacyCoinHero,leafHero,slotHero);
+    var giftHero=Hero(13,0,[[65,490710872,16]],0);
+    shopDb.Seed(cubeHero,shortHero,goldHero,otherShopHero,aliasHero,multiHero,limitHero,equipHero,fruitHero,legacyCoinHero,leafHero,slotHero,giftHero);
     var shop=shopDb.Open();
     Check(NpcShopCatalog.Current.Count>8000,"unified shop catalog loaded: "+NpcShopCatalog.Current.Count);
     Check(NpcShopCatalog.Current.IsAccountCommon(490710872),"Seria shop common material flag from shop script");
@@ -424,6 +425,23 @@ using (var shopDb=new TestDatabase("npc_shop"))
     var limitOk=shop.BuyNpcShop(limitHero,2,15,490709559,2,now);
     Check(limitOk!=null&&CharStore.GetInventory(limitOk.Row).Single(i=>i.ItemId==490709559).Count==2,"NPC shop purchase limit allows up to maximum");
     Check(shop.BuyNpcShop(limitHero,2,15,490709559,1,now)==null,"NPC shop purchase limit rejects over maximum");
+    // C707 限购次数查询：100 客户端 4 张表（0/1 角色、2/3 账号），已购次数按账号累计投影到组2。
+    var limitCounts=shop.GetNpcShopPurchaseCounts(limitOk.Row,2,now);
+    var limit707=Packets.ShopPurchaseCounts707(limitCounts);
+    Check(limitCounts.Any(c=>c.Group==2&&c.Product==490709559&&c.Purchased==2)
+        &&limit707.Length==25&&limit707[0]==1&&BitConverter.ToInt32(limit707,9)==1
+        &&BitConverter.ToInt32(limit707,13)==490709559&&BitConverter.ToInt32(limit707,17)==2,
+        "C707 projects account purchase count into 4-table ACK");
+    // 森中仙灵 玲珑徽章自选礼盒 490710885：脚本 account accumulate 1，重选角色后必须回 1/1。
+    var giftBuy=shop.BuyNpcShop(giftHero,400001121,400000235,490710885,1,now);
+    Check(giftBuy!=null&&CharStore.GetInventory(giftBuy.Row).Any(i=>i.ItemId==490710885),"Seria emblem gift box first purchase");
+    Check(shop.BuyNpcShop(giftBuy!.Row,400001121,400000235,490710885,1,now)==null,"Seria emblem gift box account limit 1 rejects second purchase");
+    var giftCounts=shop.GetNpcShopPurchaseCounts(giftBuy.Row,400001121,now);
+    var gift707=Packets.ShopPurchaseCounts707(giftCounts);
+    Check(giftCounts.Any(c=>c.Group==2&&c.Product==490710885&&c.Purchased==1)
+        &&gift707.Length==25&&gift707[0]==1&&BitConverter.ToInt32(gift707,9)==1
+        &&BitConverter.ToInt32(gift707,13)==490710885&&BitConverter.ToInt32(gift707,17)==1,
+        "C707 projects emblem gift box account-limit count 1");
 
     // 装备类商品（Stackable=false）用金币购买，数量只允许 1。
     var equip=shop.BuyNpcShop(equipHero,1,2,401000104,1,now);
@@ -469,3 +487,37 @@ using (var shopDb=new TestDatabase("npc_shop"))
         &&CharStore.GetInventory(leafBuy.Row).Where(i=>i.ItemId==490025698).Sum(i=>i.Count)==850,"Galad shop buys with world tree leaf");
 }
 
+
+
+// 邮件独立存储 mails.json：领取/删除/标已读只写小文件，不再每次重写 122MB 的 auction.json。
+using (var mailDb=new TestDatabase("mail_split"))
+{
+    var mh=Hero(61,0,[],0);
+    mailDb.Seed(mh);
+    var mstore=mailDb.Open();
+    var mgame=new GameServer(mailDb.Cfg,mstore,mailDb.Log);
+    const BindingFlags mf=BindingFlags.Instance|BindingFlags.NonPublic;
+    var mailId=mgame.GmSendMailAsync(61,mh.AccountId,490710872,8,0,"t","b").GetAwaiter().GetResult();
+    var mailFile=Path.Combine(mailDb.Root,"state","mails.json");
+    var aucFile=Path.Combine(mailDb.Root,"state","auction.json");
+    Check(File.Exists(mailFile)&&File.Exists(aucFile)&&File.ReadAllText(mailFile).Contains("\"ToCharId\":61"),
+        "mail split writes mails.json alongside auction.json");
+    var monline=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",mf)!.GetValue(mgame)!;
+    var mses=new GameSession{Authed=true,Selected=mh,Account=mh.AccountId,Phase="Town",Town=38,Area=1,Stream=new MemoryStream()};
+    monline[mh.Id]=mses;
+    var mdisp=typeof(GameServer).GetMethod("DispatchAsync",mf)!;
+    async Task SendMailOp(ushort op,byte[] body)=>await (Task)mdisp.Invoke(mgame,[mses.Stream,mses,"local",op,body])!;
+    var aucStamp=File.GetLastWriteTimeUtc(aucFile);
+    var b134=new List<byte>();b134.AddRange(BitConverter.GetBytes(1u));b134.AddRange(BitConverter.GetBytes((ulong)mailId));b134.AddRange(BitConverter.GetBytes((ushort)2));
+    await SendMailOp(134,b134.ToArray());
+    await Task.Delay(50);
+    Check(File.GetLastWriteTimeUtc(aucFile)==aucStamp&&File.Exists(mailFile),"mail state change only writes mails.json");
+    var mgame2=new GameServer(mailDb.Cfg,mailDb.Open(),mailDb.Log);
+    var ensure=(Task)typeof(GameServer).GetMethod("EnsureAuctionStateAsync",mf)!.Invoke(mgame2,null)!;
+    await ensure;
+    var mstate=ensure.GetType().GetProperty("Result")!.GetValue(ensure)!;
+    var mails=(System.Collections.IEnumerable)mstate.GetType().GetProperty("Mails")!.GetValue(mstate)!;
+    bool mailRead=false;
+    foreach(var mm in mails){if((ulong)mm.GetType().GetProperty("Id")!.GetValue(mm)! == mailId)mailRead=(bool)mm.GetType().GetProperty("Read")!.GetValue(mm)!;}
+    Check(mailRead,"mailbox reload prefers mails.json over auction.json");
+}
