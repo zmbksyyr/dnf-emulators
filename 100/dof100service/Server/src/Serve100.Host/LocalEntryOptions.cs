@@ -17,7 +17,7 @@ public sealed class LocalEntryOptions
     public DateTimeOffset? BattlePassEndsAt {get;set;}
     public Serve100.Game.LocalBattlePassSchedule BattlePassSchedule()
     {
-        if(BattlePassStartsAt is null&&BattlePassEndsAt is null)return Serve100.Game.LocalBattlePassSchedule.Disabled;
+        if(BattlePassStartsAt is null&&BattlePassEndsAt is null)return Serve100.Game.LocalBattlePassSchedule.Permanent;
         if(BattlePassStartsAt is null||BattlePassEndsAt is null)throw new InvalidOperationException("Both Battle Pass dates are required");
         var schedule=new Serve100.Game.LocalBattlePassSchedule(BattlePassStartsAt.Value.ToUnixTimeSeconds(),BattlePassEndsAt.Value.ToUnixTimeSeconds());
         schedule.Validate();return schedule;

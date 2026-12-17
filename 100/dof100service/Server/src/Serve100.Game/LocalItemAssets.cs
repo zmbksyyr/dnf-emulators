@@ -28,7 +28,9 @@ public sealed record LocalItemTemplate(uint TemplateId,LocalItemKind Kind,ushort
     // core, but their acquisition is driven by independent-drop-card.etc.
     public bool MonsterCard { get; init; }
     public bool InitialSealed { get; init; }
-    public long? ResourceExpiration { get; init; }
+    // 魔改：无视 PVF 写死的截止日期（礼包/限时道具过期后仍可买、可用）。保留“有期限”的语义，
+    // 截止时间统一推到客户端能表示的上限 int.MaxValue（2038-01-19）。
+    public long? ResourceExpiration { get; init => field = value is null ? null : int.MaxValue; }
     // Event collection44 and account common inventory45 are fixed, nonordinary containers.
     public bool FateCollection { get; init; }
     public bool AccountCommonInventory { get; init; }

@@ -4,6 +4,8 @@ namespace Serve100.Game;
 public sealed record LocalBattlePassSchedule(long StartsAt,long EndsAt)
 {
     public static LocalBattlePassSchedule Disabled {get;}=new(0,0);
+    // 魔改：未配置日期时永久开放。客户端按有符号 Unix 秒读截止时间，int.MaxValue（2038-01-19）即上限。
+    public static LocalBattlePassSchedule Permanent {get;}=new(1577808000,int.MaxValue);
     public void Validate()
     {
         if(this==Disabled)return;
