@@ -10,7 +10,7 @@ public sealed partial class GameServer {
  }
  private async Task HandleMedalGemAsync(Stream stream,GameSession s,ushort op,byte[] body){
   var row=CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==11?_store.AttachGem(s.Selected,BitConverter.ToUInt32(body,0),BitConverter.ToUInt16(body,4),BitConverter.ToUInt32(body,6),body[10]):null;
-  if(row==null){await SendAsync(stream,s,1,op,Packets.Fail(1),"medal-gem-rejected");return;}ApplyTicketRow(s,row);await SendAsync(stream,s,0,13,MedalInventory(row),"medal-gem-bag13");await SendAsync(stream,s,0,14,Packets.WornUpdate14(32,32,CharStore.GetEquipment(row).First(e=>e.EquipSlot==32).ItemId),"medal-gem-worn14");await SendAsync(stream,s,0,2,TownUserInfo549For(s),"medal-gem-actor2");await SendAsync(stream,s,1,op,new byte[]{1},"medal-gem-success");
+  if(row==null){await SendAsync(stream,s,1,op,Packets.Fail(1),"medal-gem-rejected");return;}ApplyTicketRow(s,row);await SendAsync(stream,s,0,13,MedalInventory(row),"medal-gem-bag13");await SendAsync(stream,s,0,14,Packets.WornUpdate14(32,32,CharStore.GetEquipment(row).First(e=>e.EquipSlot==32).ItemId),"medal-gem-worn14");await SendSelfActorAsync(stream, s, TownUserInfo549For(s),"medal-gem-actor2");await SendAsync(stream,s,1,op,new byte[]{1},"medal-gem-success");
  }
  private async Task HandleDaphneBuyAsync(Stream stream,GameSession s,byte[] body){
   var before=s.Selected;CharStore.NpcBuyResult? result=null;

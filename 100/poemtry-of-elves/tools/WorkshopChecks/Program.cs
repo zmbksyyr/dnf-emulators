@@ -1,0 +1,294 @@
+using FreshRoot;
+using System.Text.Json;
+using System.Reflection;
+
+var root=Path.Combine(Path.GetTempPath(),"workshop-"+Guid.NewGuid());
+Directory.CreateDirectory(Path.Combine(root,"state"));
+CharRow Hero(int id,int job,int[][] inventory,int gold=500000)=>new(id,"local"+id,0,"hero"+id,100,0,
+    JsonSerializer.Serialize(new{gold,inventory,equipment=new[]{new[]{13,100060745}},expert_job_type=job,expert_job_level=job==1?4:1,expert_job_exp=job==1?246:0,expert_job_durability=295}));
+var a=Hero(1,2,[[9,100060745,1],[66,2600463,1],[65,2600137,2],[233,2610024,2],[121,3166,20]]);
+var b=Hero(2,1,[[65,2600414,2],[9,100060745,1],[10,100260712,1],[66,10015130,1],[233,3714,2],[234,2610040,3],[121,3227,200],[122,3166,200],[123,3167,200]]);
+var c=Hero(3,3,[[9,100060745,1]],1000);
+var d=Hero(4,4,[[65,2600146,1]]);
+File.WriteAllText(Path.Combine(root,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{a,b,c,d}}));
+var cfg=new AppConfig();cfg.Database.Host="127.0.0.1";cfg.Database.Port=1;
+CharStore Open()=>new(cfg,new FileLog(root),root);
+var store=Open();
+void Check(bool ok,string name){if(!ok)throw new Exception(name);Console.WriteLine("PASS "+name);}
+void Deny(Action action,string name){try{action();}catch(InvalidOperationException){Check(true,name);return;}throw new Exception(name);}
+Check(!store.PostgresUp,"isolated file");
+Check(store.ProfessionAction(a,"learn",2600146)==null,"wrong job");
+Check(store.ProfessionAction(a,"learn",2600137,sourceSlot:66)==null,"wrong recipe slot");
+Check(Professions.Catalog.Value.Beads.Keys.All(GuildDungeon.Catalog.Value.BeadItems.Contains),"bead use coverage");
+var learned=store.ProfessionAction(a,"learn",2600137,sourceSlot:65)!;
+Check(learned!=null&&store.ProfessionAction(learned,"learn",2600137)==null,"learn once");
+Check(store.ProfessionAction(learned,"craft",2600137,3)==null&&store.FindCharacter(1)==learned,"insufficient atomic");
+a=store.ProfessionAction(learned,"craft",2600137,2)!;
+Check(CharStore.GetInventory(a).Single(i=>i.ItemId==2610030).Count==2&&store.ProfessionAction(learned,"craft",2600137)==null,"craft two and stale");
+Check(store.EnchantEquipment(b,65,0,10,0)==null&&store.EnchantEquipment(b,65,0,9,1)==null,"bad target/context");
+Check(store.ExtractExpert(a,66,9,123)==null,"extraction stale slot");
+a=store.ExtractExpert(a,66,9,100060745)!;
+Check(a!=null&&CharStore.GetInventory(a).Any(i=>i.ItemId==2610024),"extraction");
+var before=b;
+b=store.EnchantEquipment(b,65,0,9,0)!;
+Check(b!=null&&CharStore.GetCraftState(b)[9].EnchantCard==3714&&store.EnchantEquipment(before,65,0,9,0)==null,"bead and stale");
+Check(store.EnchantEquipment(b,65,0,9,0)==null,"duplicate bead");
+Check(store.ProfessionAction(b,"learn",10015130)==null,"auto learned scroll");
+b=store.MakeBead(b,10015130,233)!;
+Check(CharStore.GetInventory(b).Any(i=>i.ItemId==2600414&&i.Count==2),"card to bead");
+b=store.EnchantEquipment(b,233,3,14,0,10015130)!;
+Check(b!=null&&CharStore.GetCraftState(b)[65549].EnchantCard==3714,"scroll card worn");
+var project=typeof(GameServer).GetMethod("ProjectCraftPacket",BindingFlags.NonPublic|BindingFlags.Static)!;
+byte[] Project(byte[] packet)=>(byte[])project.Invoke(null,[new GameSession{Selected=b},(byte)0,(ushort)14,packet])!;
+Check(BitConverter.ToUInt32(Project(Packets.WornUpdate14(14,13,100060745)),17)==3714&&
+    BitConverter.ToUInt32(Project(Packets.UpdateItem14(9,100060745,1)),17)==3714,"packet bag and worn");
+c=store.CommitDisassembly(c,[9],[(3037u,1u)]).Row;
+foreach(var template in new[]{S100LogBytes.TownUserInfo637,S100LogBytes.DungeonOp2_637}){
+    var summary=template.ToArray();
+    ExpertJobs.FillSummary(summary,c);
+    int pos=161+14*25+34;
+    using var reader=new BinaryReader(new MemoryStream(summary));
+    reader.BaseStream.Position=pos;
+    reader.ReadUInt32();
+    reader.ReadBytes(reader.ReadInt32());
+    reader.ReadBytes(3);
+    reader.ReadUInt32();
+    reader.ReadBytes(reader.ReadInt32());
+    reader.ReadUInt32();reader.ReadUInt16();reader.ReadUInt32();reader.ReadBytes(3);
+    Check(reader.BaseStream.Position==577 && reader.ReadByte()==3 && reader.ReadUInt32()==1 && summary[..577].SequenceEqual(template[..577]) && summary[582..].SequenceEqual(template[582..]),"summary job and disjoint experience");
+}
+Check(ExpertJobs.Info(c).SequenceEqual(new byte[]{0,3,1,0,0,0,39,1,0,0}),"machine level and durability");
+Check(ExpertJobs.Info(a)[1]==2&&ExpertJobs.Info(a).Length==3+4*ExpertJobs.Info(a)[2],"alchemy recipe packet");
+c=store.ProfessionAction(c,"repair",0)!;
+Check(CharStore.GetGold(c)==833,"repair");
+d=store.ProfessionAction(d,"learn",2600146)!;
+Check(d!=null&&ExpertJobs.Info(store.ProfessionAction(d,"abandon",4)!).SequenceEqual(new byte[]{1,0}),"doll recipe and reset");
+d=store.FindCharacter(4)!;
+Deny(()=>store.GuildAction(c,"create",text:"公会"),"insufficient guild gold");
+store.GuildAction(a,"create",text:"测试公会");
+a=store.FindCharacter(1)!;
+Check(CharStore.GetGold(a)==200000,"create debit");
+Deny(()=>store.GuildAction(b,"create",text:"测试公会"),"unique guild");
+store.GuildAction(b,"apply",1);
+Deny(()=>store.GuildAction(b,"approve",1,2),"no self approval");
+store.GuildAction(a,"approve",1,2);
+store.GuildAction(a,"promote",1,2);
+store.GuildAction(b,"invite",1,3);
+store.GuildAction(c,"accept",1);
+Deny(()=>store.GuildAction(b,"kick",1,1),"protect master");
+store.GuildAction(c,"attend");
+Deny(()=>store.GuildAction(c,"attend"),"daily attendance");
+store.GuildAction(b,"donate",amount:10000);
+Deny(()=>store.GuildAction(b,"donate",amount:10000),"stale donation");
+b=store.FindCharacter(2)!;
+Deny(()=>store.GuildAction(b,"deposit",target:3714,amount:1),"reject card cargo");
+store.GuildAction(b,"deposit",target:2600414,amount:1);
+Deny(()=>store.GuildAction(c,"withdraw",target:2600414,amount:1),"member withdrawal denied");
+store.GuildAction(a,"withdraw",target:2600414,amount:1);
+a=store.FindCharacter(1)!;
+Check(CharStore.GetInventory(a).Any(i=>i.ItemId==2600414)&&((Guild)store.GuildAction(a,"info")).Cargo.Count==0,"guild warehouse");
+Deny(()=>store.GuildAction(a,"withdraw",target:2600414,amount:1),"no double withdrawal");
+store.GuildAction(a,"transfer",target:2);
+store.GuildAction(a,"leave");
+store=Open();b=store.FindCharacter(2)!;
+var g=(Guild)store.GuildAction(b,"info");
+Check(g.Master==2&&g.Members.Count==2&&g.Funds==10000&&g.Members[2].Contribution==10&&CharStore.GetGold(b)==490000,"guild restart and funds");
+Check(CharStore.GetCraftState(b)[9].EnchantCard==3714,"enchants persisted");
+store.GuildAction(d,"create",text:"第二公会");
+d=store.FindCharacter(4)!;
+store.GuildAction(d,"disband",text:"第二公会");
+Deny(()=>store.GuildAction(d,"info"),"disband");
+System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+var log=new FileLog(root);
+var game=new GameServer(cfg,store,log);
+var host=new AuthHttpHost(store,log,new AuthPending(),game);
+store.CreateAccount("local2","fixture-2");
+async Task<string> Http(string verb,string json="")
+{
+    using var listener=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
+    listener.Start();
+    var ep=(System.Net.IPEndPoint)listener.LocalEndpoint;
+    using var client=new HttpClient(new HttpClientHandler{UseProxy=false});
+    string url=$"http://127.0.0.1:{ep.Port}/workshop";
+    var request=verb=="GET"?client.GetAsync(url):client.PostAsync(url,new StringContent(json,System.Text.Encoding.UTF8,"application/json"));
+    var socket=await listener.AcceptTcpClientAsync();
+    await (Task)typeof(AuthHttpHost).GetMethod("HandleAsync",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(host,[socket,CancellationToken.None])!;
+    return await (await request).Content.ReadAsStringAsync();
+}
+Check((await Http("GET")).Contains("阿拉德工坊"),"page load");
+async Task<bool> Api(int cid,string module,string action,string pw="fixture-2")
+{
+    var r=await Http("POST",JsonSerializer.Serialize(new{characterId=cid,module,action,account="local2",password=pw}));
+    using var doc=JsonDocument.Parse(r);
+    return doc.RootElement.GetProperty("ok").GetBoolean();
+}
+Check(await Api(2,"characters","list")&&await Api(2,"workshop","info")&&await Api(2,"guild","info"),"owner access");
+Check(!await Api(1,"workshop","info")&&!await Api(2,"workshop","info","wrong")&&!await Api(2,"gold","info"),"account isolation and module restriction");
+Check(!store.DeleteCharacter(b.AccountId,b.Id),"guild owner protected");
+var info=JsonDocument.Parse(await Http("POST",JsonSerializer.Serialize(new{characterId=2,module="workshop",action="info",account="local2",password="fixture-2"})));
+var rev=info.RootElement.GetProperty("result").GetProperty("revision").GetString();
+string request=JsonSerializer.Serialize(new{characterId=2,module="guild",action="donate",account="local2",password="fixture-2",revision=rev,amount=1000});
+Check(JsonDocument.Parse(await Http("POST",request)).RootElement.GetProperty("ok").GetBoolean(),"page write");
+Check(!JsonDocument.Parse(await Http("POST",request)).RootElement.GetProperty("ok").GetBoolean()&&CharStore.GetGold(store.FindCharacter(2))==489000,"page stale revision");
+var machine=Hero(5,3,[[9,100060745,1]]);
+var lesson=System.Text.Json.Nodes.JsonNode.Parse(machine.StateJson)!.AsObject();
+lesson["accepted_quests"]=new System.Text.Json.Nodes.JsonArray(10021);
+lesson["completed_quests"]=new System.Text.Json.Nodes.JsonArray(2710,10020);
+machine=machine with{StateJson=lesson.ToJsonString()};
+var fixture=Path.Combine(root,"machine");
+Directory.CreateDirectory(Path.Combine(fixture,"state"));
+File.WriteAllText(Path.Combine(fixture,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{machine}}));
+var machineStore=new CharStore(cfg,new FileLog(fixture),fixture);
+var used=machineStore.CommitDisassembly(machine,[9],[(3037u,1u)],true).Row;
+Check(BitConverter.ToUInt32(ExpertJobs.Info(used),6)==294,"machine durability");
+Check(!CharStore.WisdomReady(machine,10021)&&CharStore.WisdomReady(used,10021)&&BitConverter.ToUInt32(Packets.ActiveQuestList([10021],used),6)==0,"disassembly lesson progress");
+Check(machineStore.FinishWisdom(used,10021)!=null&&machineStore.FinishWisdom(used,10021)==null,"disassembly lesson once");
+Check(Professions.Catalog.Value.Recipes.Count==341&&Professions.Catalog.Value.Tools.Count==18&&Professions.Catalog.Value.BeadOutput.Count==574,"PVF tables");
+var guildMaps=GuildDungeon.Catalog.Value;
+Check(guildMaps.Layouts.Length==6&&guildMaps.Rooms.Count==41&&guildMaps.Rooms.Values.Sum(r=>r.Length)==277,"guild PVF");
+foreach(var l in guildMaps.Layouts)
+{
+    Check(Packets.DungeonFirstRoom(l.Id)==l.First&&Packets.DungeonRooms(l.Id).Length==l.Rooms.Length,"guild layout "+l.Id);
+    foreach(var r in l.Rooms)
+    {
+        var room=Packets.RoomAt(l.Id,r.X,r.Y);
+        if(room.MapId!=r.Id)throw new Exception("bad route "+l.Id+" map "+r.Id);
+        var actors=GuildDungeon.Placements(r.Id,68);
+        var wire=Packets.StartMap(r.Id,1,null,0,actors);
+        if(wire[18]!=actors.Length||wire.Length!=23+22*actors.Length||actors.Any(v=>v.Item3!=68))throw new Exception("guild room "+r.Id);
+    }
+    var boss=guildMaps.Rooms[l.Boss].Single(m=>m[3]==3);
+    var sess=new GameSession{DungeonId=l.Id,MapId=l.Boss};
+    Check(!GuildDungeon.BossDefeated(sess),"no false Boss "+l.Id);
+    sess.KilledByMap[l.Boss]=[(uint)boss[0]];
+    Check(GuildDungeon.BossDefeated(sess),"guild Boss "+l.Id);
+}
+b=store.FindCharacter(2)!;
+store.GuildAction(b,"dungeon-clear",amount:8500,clearTime:12345);
+Deny(()=>store.GuildAction(b,"dungeon-clear",amount:8500,clearTime:12345),"guild replay");
+Check(((Guild)store.GuildAction(b,"info")).Mileage==10,"guild mileage");
+var stallsRoot=Path.Combine(root,"stalls");Directory.CreateDirectory(Path.Combine(stallsRoot,"state"));
+var seller=Hero(10,1,[]);
+var customer=Hero(11,2,[[9,100060745,1],[10,100260712,1],[233,3714,1],[122,3227,10],[124,3167,10],[65,2600029,2]]);
+var mechanic=Hero(12,3,[]);
+File.WriteAllText(Path.Combine(stallsRoot,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{seller,customer,mechanic}}));
+var shops=new CharStore(cfg,new FileLog(stallsRoot),stallsRoot);
+Check(shops.SetStall(customer,true,100)==null&&shops.SetStall(seller,true,10001)==null,"stall restrictions");
+seller=shops.SetStall(seller,true,1000)!;
+string offer=CharStore.ReadStall(seller).Token;
+Check(shops.UseStall(customer,seller,offer,233,0,10,100260712)==null&&shops.FindCharacter(11)==customer,"wrong gear rollback");
+var paid=shops.UseStall(customer,seller,offer,233,0,9,100060745)!;
+Check(paid!=null&&CharStore.GetCraftState(paid)[9].EnchantCard==3714&&CharStore.GetGold(paid)==499000&&CharStore.GetGold(shops.FindCharacter(10))==501000,"atomic player enchant");
+Check(shops.UseStall(customer,seller,offer,233,0,9,100060745)==null,"stall replay");
+mechanic=shops.SetStall(mechanic,true,2000)!;
+var offer2=CharStore.ReadStall(mechanic).Token;
+var disassembled=shops.UseStall(paid,mechanic,offer2,0,0,10,100260712)!;
+Check(disassembled!=null&&CharStore.GetGold(disassembled)==497000&&!CharStore.GetInventory(disassembled).Any(x=>x.Slot==10)&&CharStore.ReadStall(shops.FindCharacter(12)).Durability==294,"paid disassembly");
+var doll=shops.UseDoll(disassembled,65,2600029,10000000)!;
+Check(doll!=null&&shops.UseDoll(doll,65,2600029,10000001)==null&&guildMaps.Dolls[2600029].Apc==5405,"APC consume and cooldown");
+Check(EquipmentEnchants.Equipped(b).Length==1&&guildMaps.Cards[3714][0]["attack speed"].Single()=="5","PVF enchant effects");
+
+{
+    var personalRoot=Path.Combine(root,"personal235");
+    Directory.CreateDirectory(Path.Combine(personalRoot,"state"));
+    int[] ids=[100110153,18400,10180,114010009,114030010,101040198,101040198,16915,10548];
+    var client=Hero(1,3,ids.Select((item,i)=>new[]{i+9,item,1}).ToArray());
+    File.WriteAllText(Path.Combine(personalRoot,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{client}}));
+    var testLog=new FileLog(personalRoot);
+    var isolated=new CharStore(cfg,testLog,personalRoot);
+    var server=new GameServer(cfg,isolated,testLog);
+    using var wire=new MemoryStream();
+    var local=new GameSession{Authed=true,Account=client.AccountId,Selected=client,Phase="Town",Stream=wire};
+    var priv=BindingFlags.Instance|BindingFlags.NonPublic;
+    var online=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",priv)!.GetValue(server)!;
+    online[client.Id]=local;
+    async Task RunMachine(string hex){
+        wire.SetLength(0);
+        await (Task)typeof(GameServer).GetMethod("HandleDisassembleAsync",priv)!.Invoke(server,[wire,local,Convert.FromHexString(hex),(ushort)235])!;
+    }
+    const string machineRequest="0100000909000B000E000F0011000A000C000D001000";
+    foreach(string malformed in new[]{"020000010900","0100000209000900","01000001090000","010001010900","010000010800","0100000209001200"}){
+        await RunMachine(malformed);
+        Check(isolated.FindCharacter(1)==client,"C235 rejected without debit "+malformed);
+    }
+    await RunMachine(machineRequest);
+    var saved235=isolated.FindCharacter(1)!;
+    Check(!CharStore.GetInventory(saved235).Any(x=>x.Slot>=9&&x.Slot<=17)&&CharStore.GetInventory(saved235).Any(x=>x.ItemId==3037&&x.Count>=45)&&CharStore.GetGold(saved235)==500000,"C235 nine items and materials");
+    Check(BitConverter.ToUInt32(ExpertJobs.Info(saved235),6)==286&&JsonDocument.Parse(saved235.StateJson).RootElement.GetProperty("expert_job_exp").GetInt32()==9,"C235 experience and wear");
+    await RunMachine(machineRequest);
+    Check(isolated.FindCharacter(1)==saved235,"C235 stale slots");
+
+    // The client can send all selected equipment slots (9..64) in one request.
+    foreach(int count in new[]{20,56}){
+        var bag=Enumerable.Range(9,count).Select(slot=>new[]{slot,100060745,1}).ToArray();
+        var batch=Hero(1,3,bag);
+        File.WriteAllText(Path.Combine(personalRoot,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{batch}}));
+        isolated=new CharStore(cfg,testLog,personalRoot);
+        server=new GameServer(cfg,isolated,testLog);
+        local.Selected=batch;
+        ((System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",priv)!.GetValue(server)!)[1]=local;
+        var batchRequest=new List<byte>{1,0,0,(byte)count};
+        foreach(var i in bag.Reverse())batchRequest.AddRange(BitConverter.GetBytes((ushort)i[0]));
+        await RunMachine(Convert.ToHexString(batchRequest.ToArray()));
+        var result=isolated.FindCharacter(1)!;
+        Check(!CharStore.GetInventory(result).Any(i=>i.Slot is >=9 and <=64)
+            && BitConverter.ToUInt32(ExpertJobs.Info(result),6)==295-count
+            && CharStore.GetInventory(result).Any(i=>i.ItemId==3037&&i.Count>0),"C235 batch "+count);
+    }
+}
+
+{
+    var dir=Directory.CreateTempSubdirectory("native-stall-").FullName;
+    Directory.CreateDirectory(Path.Combine(dir,"state"));
+    var vendor=Hero(1,3,[],1000) with{StateJson="""{"level":85,"job":11,"expert_job_type":3,"expert_job_level":2,"expert_job_exp":115,"expert_job_durability":209,"gold":1000}"""};
+    var buyer=Hero(2,0,[[9,100060745,1],[10,100060745,1]],500);
+    // Reproduce the NPC's empty C236 and the live level-three 173/300 machine.
+    var damaged=Hero(3,3,[],10000) with { StateJson="""{"gold":10000,"expert_job_type":3,"expert_job_level":3,"expert_job_exp":160,"expert_job_durability":173}""" };
+    var depleted=Hero(4,3,[],10000) with { StateJson="""{"gold":10000,"expert_job_type":3,"expert_job_level":3,"expert_machine_level":1,"expert_job_durability":0}""" };
+    var higher=Hero(5,3,[],60000) with { StateJson="""{"gold":60000,"expert_job_type":3,"expert_job_level":11,"expert_machine_level":8,"expert_job_durability":399}""" };
+    File.WriteAllText(Path.Combine(dir,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{vendor,buyer,damaged,depleted,higher}}));
+    var shoplog=new FileLog(dir);var db=new CharStore(cfg,shoplog,dir);var shopgame=new GameServer(cfg,db,shoplog);
+    const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+    var players=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",flags)!.GetValue(shopgame)!;
+    GameSession Session(CharRow row)=>players[row.Id]=new GameSession{Authed=true,Selected=row,Account=row.AccountId,Phase="Town",Town=12,Area=0,Stream=new MemoryStream()};
+    var shophost=Session(vendor);var shopcustomer=Session(buyer);
+    async Task Send(GameSession s,ushort op,byte[] body)=>await (Task)typeof(GameServer).GetMethod("DispatchAsync",flags)!.Invoke(shopgame,[s.Stream,s,"local",op,body])!;
+    Check(ExpertJobs.Info(vendor).SequenceEqual(new byte[]{0,3,2,0,0,0,209,0,0,0}),"Lv2 115/133 machine durability 209");
+    await Send(shophost,590,[0,1,0,0,0,65,100,0,0,0,35,0,252,0,0,0]);
+    Check(shophost.DisassemblyShop?.Fee==100 && shopcustomer.Stream.Length>0,"590 opens 525 nearby");
+    await Send(shopcustomer,591,[1,0]);
+    Check(shopcustomer.VisitingMachine==shophost.DisassemblyShop && shopcustomer.VisitingMachine.Entered(vendor,false)[2]==1,"591 enter Lv2");
+    await Send(shopcustomer,235,[1,0,0,1,9,0]);
+    Check(CharStore.GetGold(db.FindCharacter(2))==400 && CharStore.GetGold(db.FindCharacter(1))==1100 &&
+          NativeDisassemblyShop.Durability(shophost.Selected)==208,"paid disassembly transfer");
+    await Send(shophost,592,[]);
+    await Send(shopcustomer,235,[1,0,0,1,10,0]);
+    Check(shophost.DisassemblyShop==null && CharStore.GetGold(db.FindCharacter(2))==400 && CharStore.GetInventory(db.FindCharacter(2)).Any(x=>x.Slot==10),"592 close and deny stale guest");
+    await Send(shophost,590,[0,1,0,0,0,65,255,255,255,255,35,0,252,0,0,0]);
+    Check(shophost.DisassemblyShop==null,"reject invalid fee");
+    var repairSession=Session(damaged);
+    async Task RejectRepair(GameSession who,byte[] payload,string label){
+        var before=db.FindCharacter(who.Selected.Id);
+        var sent=who.Seq;
+        await Send(who,236,payload);
+        Check(db.FindCharacter(who.Selected.Id)==before&&who.Seq>sent,label);
+    }
+    await RejectRepair(shophost,[],"C236 insufficient funds");
+    await RejectRepair(shopcustomer,[],"C236 non disassembler");
+    await RejectRepair(repairSession,[1],"C236 malformed payload");
+    repairSession.Phase="Dungeon";
+    await RejectRepair(repairSession,[],"C236 dungeon rejected");
+    repairSession.Phase="Town";
+    await Send(repairSession,236,[]);
+    Check(NativeDisassemblyShop.Durability(repairSession.Selected)==300&&CharStore.GetGold(repairSession.Selected)==1533&&repairSession.Seq==5,"C236 173/300 cost 8467 with ack, profession and wallet");
+    Check(db.FindCharacter(3)==repairSession.Selected,"C236 persisted");
+    repairSession.Selected=damaged;
+    await RejectRepair(repairSession,[],"C236 stale replay never charges twice");
+    var zero=Session(depleted);
+    await Send(zero,236,[]);
+    Check(NativeDisassemblyShop.Durability(zero.Selected)==300&&CharStore.GetGold(zero.Selected)==0,"C236 zero durability exact fee");
+    var high=Session(higher);
+    await Send(high,236,[]);
+    Check(NativeDisassemblyShop.Durability(high.Selected)==400&&CharStore.GetGold(high.Selected)==59875,"C236 actual repairSession rank 8 cap 400");
+    Check(new CharStore(cfg,shoplog,dir).FindCharacter(3)==db.FindCharacter(3),"C236 reload after repair");
+}

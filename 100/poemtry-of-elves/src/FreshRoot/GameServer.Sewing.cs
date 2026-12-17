@@ -1,13 +1,19 @@
 using System;using System.Linq;using System.IO;using System.Threading.Tasks;
 namespace FreshRoot;
 public sealed partial class GameServer {
+ // One receipt removes one basket entry. Only send these after the whole order commits.
+ private async Task SendBasketResultsAsync(Stream stream, GameSession s, uint[] ids, string label)
+ {
+  for (int i = 0; i < ids.Length; i++)
+   await SendAsync(stream, s, 1, 64, Packets.CashShopPurchased(ids[i], ids.Length, i + 1), label);
+ }
  private async Task<bool> HandleSewingBasketAsync(Stream stream,GameSession s,byte[] body){
   if(body.Length<19||body[1]!=0||body[3]!=0||body[2] is <1 or >32||body.Length!=4+15*body[2])return false;
   var ids=Enumerable.Range(0,body[2]).Select(i=>BitConverter.ToUInt32(body,7+15*i)).ToArray();if(ids.Any(id=>id is not (1999001u or 1999002u)))return false;
   var row=CurrentPlayer(s)?_store.BuySewingBasket(s.Selected,ids):null;
   if(row==null){await SendAsync(stream,s,1,64,Packets.CashShopRejected(20,ids[0],ids.Length),"sewing-basket-rejected64");return true;}
   ApplyTicketRow(s,row);
-  foreach(var g in ids.GroupBy(id=>id))await SendAsync(stream,s,1,64,Packets.CashShopPurchased(g.Key,g.Count(),g.Count()),"sewing-basket-purchased64");
+  await SendBasketResultsAsync(stream,s,ids,"sewing-basket-purchased64");
   await SendItemMain13Async(stream,s);await SendAsync(stream,s,0,53,Packets.CeraWallet53(_store.GetCera(row)),"sewing-basket-wallet53");return true;
  }
  private async Task HandleSewingUseAsync(Stream stream,GameSession s,byte[] body){

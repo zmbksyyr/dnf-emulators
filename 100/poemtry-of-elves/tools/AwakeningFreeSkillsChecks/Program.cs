@@ -9,6 +9,7 @@ using var profileStream = asm.GetManifestResourceStream(asm.GetManifestResourceN
 var profiles = JsonSerializer.Deserialize<JsonElement>(profileStream).EnumerateArray().ToArray();
 using var discountStream = asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n => n.EndsWith("awakening-sp-discounts.json")))!;
 var rules = JsonSerializer.Deserialize<JsonElement>(discountStream).EnumerateArray().ToArray();
+Assert(rules.Length==62 && rules.All(r=>r.GetProperty("Quest").GetUInt32()==SkillQuestDiscounts.QuestId),"Unexpected discount catalog");
 int checks = 0;
 foreach (var rule in rules)
 {
@@ -29,8 +30,8 @@ foreach (var rule in rules)
  var other = free with {StateJson=free.StateJson.Replace($"\"grow_type\":{branch|0x30}",$"\"grow_type\":{((branch % 5) + 1)|0x30}")};
  Assert(!CharStore.GetSkills(other).ContainsKey(skill),$"{job}:{skill} granted to another career");
  var def=SkillBranches.Get(job,skill,(byte)(branch|0x30));
- Assert(def != null && AwakeningFreeSkills.Cost(free,skill,def,1)==0,$"{job}:{skill} still charges SP");
- Assert(AwakeningFreeSkills.Cost(fresh,skill,def!,1)==SkillCatalog.Cost(def!,1),$"{job}:{skill} lost normal paid cost");
+ Assert(def != null && Enumerable.Range(1,SkillCatalog.Cap(def,100)).All(rank=>SkillQuestDiscounts.Cost(job,skill,def,rank,true)==0),$"{job}:{skill} still charges SP");
+ Assert(SkillQuestDiscounts.Cost(job,skill,def!,1,false)==SkillCatalog.Cost(def!,1),$"{job}:{skill} lost normal paid cost");
  Assert(!CharStore.GetDuelSkills(free).ContainsKey(skill),$"{job}:{skill} leaked into duel grants");
  checks++;
 }
@@ -48,6 +49,16 @@ row=store.SetGrowType(row,0x34);
 var quests=Enumerable.Range(1,3).SelectMany(stage=>AwakeningProfiles.Get(0,4,stage).Quests).Distinct().ToArray();
 row=store.SetCompletedQuests(account,row.Id,quests)!;
 Assert(CharStore.GetSkills(row).GetValueOrDefault(243).Level==4,"Third awakening didn't supply rank 4");
+// No stored rank for 243. Granting four ranks must not reimburse an extra 500 SP.
+var initial=SkillBranches.Initial(CharStore.GetGrowType(row),row.Level,row.Job).ToDictionary(a=>a[0],a=>(Level:a[1],Slot:a[2]));
+Assert(initial[230].Level==1,"Expected one starter rank for skill 230");
+initial[230]=(9,initial[230].Slot);
+row=store.SetSkillsAndSpSpent(account,row.Id,initial,1000)!;
+Assert(CharStore.GetSkills(row)[243].Level==4,"Missing derived rank");
+row=store.NormalizeSkillQuestDiscount(row)!;
+Assert(row!=null && CharStore.GetSpSpent(row)==1000-8*35,"Legacy refund includes unpurchased ranks");
+Assert(store.NormalizeSkillQuestDiscount(row!)==null && CharStore.GetSpSpent(store.FindCharacter(created.Id)!)==720,"Legacy discount replay");
+Console.WriteLine("PASS legacy refund excludes derived ranks and runs once");
 var session=new GameSession{Selected=row,Phase="Town",Account=account,GamePort=config.GamePort};
 var flags=BindingFlags.Instance|BindingFlags.NonPublic;
 var reset=typeof(GameServer).GetMethod("HandleSkillResetAsync",flags)!;
@@ -61,9 +72,9 @@ var payload=Convert.FromHexString("0021BA00000A4E010001E60000085C0000113500000A3
 await Call(train,payload);
 row=store.FindCharacter(created.Id)!;
 Assert(CharStore.GetSkills(row).GetValueOrDefault(243).Level==4,"Captured auto-allocation omitted free awakening");
-Assert(CharStore.GetSpSpent(row)==15200,"Captured auto-allocation SP cost changed");
+Assert(CharStore.GetSpSpent(row)==15200-8*35-17*15,"Captured auto-allocation SP cost changed");
 using(var raw=JsonDocument.Parse(row.StateJson))Assert(raw.RootElement.GetProperty("skills").EnumerateArray().Any(s=>s[0].GetInt32()==243&&s[1].GetInt32()==4),"Free awakening wasn't persisted");
-Console.WriteLine("PASS captured auto-allocation: reset -> auto-allocation preserves rank 4, original 15200 SP, saved rank 4");
+Console.WriteLine("PASS captured auto-allocation: reset -> auto-allocation preserves rank 4, 14665 SP after quest 6413 (skill 230 x8, skill 92 x17), saved rank 4");
 await Call(reset,new byte[]{0,0});
 Assert(CharStore.GetSkills(session.Selected!).GetValueOrDefault(243).Level==4 && CharStore.GetSpSpent(session.Selected!)==0,"Repeated reset failed");
 await Call(train,new byte[]{0,1,243,0,1,1,0});

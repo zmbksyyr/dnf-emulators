@@ -3,25 +3,6 @@ using System.Linq;
 using System.Text.Json.Nodes;
 namespace FreshRoot;
 public sealed partial class CharStore {
- public CharRow EnsureStarterAwakeningTickets(CharRow row)
- {
-    if ((GetGrowType(row) >> 4) != 0) return row;
-    var state = JsonNode.Parse(row.StateJson)!.AsObject();
-    if (state["starter_awaken_tickets"]?.GetValue<bool>() == true) return row;
-    var inv = GetInventory(row);
-    var used = inv.Select(x=>x.Slot).ToHashSet();
-    foreach (long ticket in new long[]{490710141,490710142})
-    {
-        if (inv.Any(x=>x.ItemId==ticket && x.Count>0)) continue;
-        int slot = FirstFreeSlot(used,65,88+GetExpansionExtraSlots(row));
-        if (slot < 0) return row; // Retry on next login, without a partial grant.
-        used.Add(slot);
-        inv.Add((slot,ticket,1));
-    }
-    state["starter_awaken_tickets"] = true;
-    return CommitCharacterState(row, WithInventory(state.ToJsonString(),inv)) ?? row;
- }
-
  public (CharRow Row,long Remaining) CommitCompletionTicket(CharRow expected,int slot,long ticket,uint[] quests,int slotBit,byte? grow) {
   var inv=GetInventory(expected);int index=inv.FindIndex(i=>i.Slot==slot&&i.ItemId==ticket&&i.Count>0);if(index<0)return(null,0);
   var item=inv[index];inv.RemoveAt(index);long remaining=item.Count-1;if(remaining>0)inv.Add((slot,ticket,remaining));

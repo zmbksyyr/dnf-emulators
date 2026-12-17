@@ -23,11 +23,43 @@ public static class SirocoQuestChain {
    var layout=layouts[hamelin];
    layouts[hamelin]=layout with { Boss=76329, Rooms=layout.Rooms.Where(r=>r.Id!=76327).ToArray() };
   }
+  using var sub=asm.GetManifestResourceStream("FreshRoot.story-sub-layouts.json")!;
+  layouts.AddRange(JsonSerializer.Deserialize<Layout[]>(sub)!);
+  // D94 maze 0 has two successive drops at the same coordinate.
+  int cartel=layouts.FindIndex(l=>l.Quest==3600 && l.Dungeon==94);
+  if(cartel>=0 && !layouts[cartel].Rooms.Any(r=>r.Id==37055)){
+   var route=layouts[cartel];
+   layouts[cartel]=route with { Rooms=route.Rooms.Append(new Room(37055,0,4,true)).ToArray() };
+  }
   return layouts.ToArray();
  });
  public static bool Handles(uint quest)=>ExileRange(quest)!=null||EpicQuests.IsNpcRange(quest)||quest is 12302 or 12312 or 12314||Layouts.Value.Any(l=>l.Quest==quest);
  public static Layout ForQuest(uint quest)=>Layouts.Value.SingleOrDefault(l=>l.Quest==quest);
- public static Layout ForDungeon(uint dungeon,IEnumerable<uint> accepted)=>Layouts.Value.FirstOrDefault(l=>l.Dungeon==dungeon&&accepted.Contains(l.Quest));
+ // Some clients send only the parent when a single map objective is pending.
+ // Never synthesize a hunt, a collection or a choice between several routes.
+ public static HashSet<uint> RouteIds(IEnumerable<uint> accepted){
+  var ids=accepted.ToHashSet();
+  foreach(var parent in ids.Where(EpicQuests.IsQuestClear).ToArray()){
+   var subs=EpicQuests.RequiredSubs(parent);
+   if(subs.Any(ids.Contains) || ForQuest(parent)!=null)continue;
+   var candidates=subs.Where(id=>ForQuest(id)!=null).ToArray();
+   if(candidates.Length==1 && EpicQuests.IsMapChild(candidates[0]))ids.Add(candidates[0]);
+  }
+  return ids;
+ }
+ public static Layout ForDungeon(uint dungeon,IEnumerable<uint> accepted,uint hint=0){
+  var ids=RouteIds(accepted);
+  var choices=Layouts.Value.Where(l=>l.Dungeon==dungeon && ids.Contains(l.Quest)).ToArray();
+  if(hint!=0){
+   var match=choices.FirstOrDefault(l=>l.Quest==hint);
+   if(match!=null)return match;
+   var child=choices.FirstOrDefault(l=>EpicQuests.ParentOf(l.Quest)==hint);
+   if(child!=null)return child;
+   var parent=choices.FirstOrDefault(l=>l.Quest==EpicQuests.ParentOf(hint));
+   if(parent!=null && ids.Contains(hint))return parent;
+  }
+  return choices.FirstOrDefault();
+ }
  public static void ApplyDungeonInfo(byte[] packet, Layout layout){
   if(layout==null)return;
   var mazes=Layouts.Value.Where(l=>l.Dungeon==layout.Dungeon).ToArray();

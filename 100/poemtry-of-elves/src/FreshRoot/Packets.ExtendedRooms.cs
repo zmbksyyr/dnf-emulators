@@ -1,6 +1,21 @@
 using System;using System.Collections.Generic;using System.IO.Compression;using System.Linq;using System.Text.Json;
 namespace FreshRoot;
 public static partial class Packets {
+ // Use the native map placement in 29. A separate spawn (296) can be
+ // boarded but failed to trigger MOVE_MAP at the North Gate.
+ // The client keeps the parked walker and escort across normal room changes.
+ // Suppress their original placements only on return. Never mark them killed.
+ // Rebuilding a room also recreates broken barricades 10273/10274.
+ // Only reuse rooms loaded in this run, never on fresh dungeon entry.
+ public static bool RetainGateRoom(uint dungeon,uint quest)
+    => dungeon==88 && quest is 3528 or 3529 or 3533;
+ public static byte[] GateStoryRoom(uint map,uint seed,HashSet<uint>? killed,bool revisiting){
+    if(!revisiting) return StartMap(map,seed,killed);
+    var exclude=new HashSet<uint>(killed ?? new HashSet<uint>());
+    foreach(var actor in BaseRoomMonsters(map))
+        if(actor.Item2 is 61235 or 27011 || (map==92416 && actor.Item2==812 && actor.Item4==5)) exclude.Add(actor.Item1);
+    return StartMap(map,seed,exclude);
+ }
  private sealed record ExtendedRoom(uint Id,byte X,byte Y,long[][] Monsters,int[] Enemies,Dictionary<int,int>? Phases=null,Dictionary<int,uint>? Teams=null);
  private static readonly Lazy<Dictionary<uint,ExtendedRoom>> ExtendedQuestRooms=new(()=>{
   var asm=typeof(Packets).Assembly;
@@ -44,14 +59,55 @@ public static partial class Packets {
     Teams=new(){{475,100},{476,100},{477,100},{480,100},{481,100}}
    };
   }
+  // 3528_92270.map has 13 enemies, character-team AT-5T and two soldiers.
+  var lost=map[92270];
+  map[92270]=lost with {Teams=lost.Enemies.ToDictionary(a=>a,_=>100u)};
+  AddCast(92270,464,(10448,69,false),(10448,69,false));
+  // Ghent North Gate 3529 and 3533 place the usable AT-5T on team 200.
+  // Keep its native monster index 4 even when revisiting a cleared room.
+  foreach(uint id in new uint[]{92271,92291}) {
+   var gate=map[id];
+   var walker=(int)gate.Monsters.Single(m=>m[1]==61235)[0];
+   map[id]=gate with {
+    Teams=gate.Enemies.ToDictionary(actor=>actor,actor=>actor==walker?200u:100u),
+    Enemies=gate.Enemies.Where(actor=>actor!=walker).ToArray()
+   };
+  }
+  // Maiwenn is an APC at index zero in these three North Gate quest entries.
+  AddCast(92263,466,(27011,69,false));
+  AddCast(92280,540,(27011,69,false));
+  AddCast(92271,512,(27011,69,false));
+  // Supply Cut 3548: scenes 2227-2229 reference the escort from 92416.
+  AddCast(92416,472,(812,72,false));
+  // Keep native monster indexes 0..4 for the cinematics. Scene 2229
+  // destroys the off-screen dummy at index 4 without a combat death.
+  if(map.TryGetValue(92425,out var supply) && supply.Monsters.Length==5
+     && supply.Monsters[4][1]==63821)
+   map[92425]=supply with { Enemies=supply.Enemies.Where(a=>a!=supply.Monsters[4][0]).ToArray() };
   // Hamelin 3344_76329.map explicitly assigns team 100 to the boss and seven rats.
   if(map.TryGetValue(76329,out var hamelin))
    map[76329]=hamelin with { Teams=hamelin.Enemies.ToDictionary(actor=>actor,_=>100u) };
+  // 3352_76384.map: code 1 is an off-screen placeholder. ElevatorSummon
+  // (object 1112) binds Cyclops via special placement 0, like map 16408.
+  // Reuse actor 423 to keep the next room's actors starting at 424.
+  if(map.TryGetValue(76384,out var lift))
+   map[76384]=lift with {
+    Monsters=new long[][] { new long[]{423,56716,50,0,1,0} },
+    Enemies=new[]{423}
+   };
   // Grozny, quest 3347: two allies and a cinematic dummy, no combat gate.
   map.TryAdd(76330,new ExtendedRoom(76330,0,0,Array.Empty<long[]>(),Array.Empty<int>()));
   map.TryAdd(76331,new ExtendedRoom(76331,1,0,new long[][]{
    new long[]{402,75067,48,0,0,255},new long[]{403,75072,48,0,0,255},
    new long[]{404,75099,48,3,0,255}},Array.Empty<int>(),Teams:new(){{404,100}}));
+  using var sub=asm.GetManifestResourceStream("FreshRoot.story-sub-rooms.json")!;
+  foreach(var r in JsonSerializer.Deserialize<ExtendedRoom[]>(sub)!)map.TryAdd(r.Id,r);
+  // 37055_21424.map: preserve the native placement order for scene 16415.
+  int[] guards={61243,61244,61243,61243,61244,61244,61243};
+  map[37055]=new ExtendedRoom(37055,0,4,
+   guards.Select((code,i)=>new long[]{5600+i,code,77,0,0,255}).ToArray(),
+   Enumerable.Range(5600,guards.Length).ToArray());
+  LoadStoryCast(map);
   return map;
  });
  private static void LoadExtendedQuestRooms(){foreach(var r in ExtendedQuestRooms.Value.Values)StartMapRooms[r.Id]=(r.X,r.Y,r.Monsters.Select(m=>((ushort)m[0],(uint)m[1],(byte)m[2],(byte)m[3],(byte)m[4],(byte)m[5])).ToArray());}

@@ -5,7 +5,11 @@ public static class EquipmentCraftCatalog {
  public static readonly Lazy<Config> Data=new(()=>{using var f=typeof(EquipmentCraftCatalog).Assembly.GetManifestResourceStream("FreshRoot.equipment-craft.json.gz")!;using var z=new GZipStream(f,CompressionMode.Decompress);return JsonSerializer.Deserialize<Config>(z)!;});
 }
 public sealed partial class CharStore {
- public sealed record CraftState(long Item,int Type=0,int Value=0,int Upgrade=0,uint Quality=0,string Myth="",string Gems="",uint[] Emblems=null);
+ // 强化券：PVF 脚本为 [equipment reinforcement ticket] <等级> <成功率> `fixed` <-1>，
+ // 这里只登记服务端会发放的几种。`fixed` 表示成功后把强化等级直接设为 <等级>（覆盖原强化等级），
+ // 失败则保持不变。这几种券都没有 [check usable itemlevel] 等级限制。
+ public static readonly System.Collections.ObjectModel.ReadOnlyDictionary<long,(int Level,int Percent)> ReinforceTickets=new(new Dictionary<long,(int,int)>{{10305815L,(10,100)},{10316114L,(10,90)},{10316123L,(10,10)}});
+ public sealed record CraftState(long Item,int Type=0,int Value=0,int Upgrade=0,uint Quality=0,string Myth="",string Gems="",uint[] Emblems=null,uint EnchantCard=0);
  public static Dictionary<int,CraftState> GetCraftState(CharRow row){if(row==null)return new();return JsonNode.Parse(row.StateJson)?["equipment_craft"]?.Deserialize<Dictionary<int,CraftState>>()??new();}
  private static string WithCraftState(string state,Dictionary<int,CraftState> values){var root=JsonNode.Parse(state)!.AsObject();root["equipment_craft"]=JsonSerializer.SerializeToNode(values);return root.ToJsonString();}
  private static string ForgetMissingCraft(string state,List<(int Slot,long ItemId,long Count)> inv){var row=new CharRow(0,"",0,"",1,0,state);var all=GetCraftState(row);foreach(var key in all.Keys.Where(k=>k<65536&&!inv.Any(i=>i.Slot==k&&i.ItemId==all[k].Item)).ToArray())all.Remove(key);return WithCraftState(state,all);}
@@ -21,6 +25,19 @@ public sealed partial class CharStore {
   if(rule[1] is >=1 and <=4&&choice!=0&&choice!=type)return null;
   if(!ConsumeCraft(inv,bookSlot,bookItem,rule[2]))return null;var next=old with{Type=type};states[targetSlot]=next;
   var row=CommitCharacterState(expected,WithCraftState(WithInventory(expected.StateJson,inv),states));return row==null?null:new(row,bookSlot,inv.Where(i=>i.Slot==bookSlot).Sum(i=>i.Count),targetSlot,next);
+ }
+ public CraftOutcome UseReinforceTicket(CharRow expected,byte list,int targetSlot,uint targetItem,int materialSlot){
+  if(expected==null||list is not (0 or 3))return null;int internalSlot=list==3?InternalSlotForActorSlot(targetSlot):targetSlot;int key=list==3?65536+internalSlot:targetSlot;
+  var inv=GetInventory(expected);bool exists=list==0?inv.Any(i=>i.Slot==targetSlot&&i.ItemId==targetItem&&i.Count==1):GetEquipment(expected).Any(i=>i.EquipSlot==internalSlot&&i.ItemId==targetItem);if(!exists)return null;
+  var material=inv.FirstOrDefault(i=>i.Slot==materialSlot);if(!ReinforceTickets.TryGetValue(material.ItemId,out var rule))return null;
+  if(EquipmentMetadata.Level(targetItem)<=0||WornSlotForEquipment(targetItem) is <11 or >23)return null;
+  var states=GetCraftState(expected);var old=states.GetValueOrDefault(key)??new CraftState(targetItem);if(old.Item!=targetItem)old=new(targetItem);
+  // Do not amplify, overwrite cursed equipment or downgrade existing upgrades.
+  if(old.Type!=0 || old.Upgrade>=rule.Level)return null;
+  if(!ConsumeCraft(inv,materialSlot,material.ItemId,1))return null;
+  bool success=rule.Percent>=100||System.Security.Cryptography.RandomNumberGenerator.GetInt32(100)<rule.Percent;
+  var next=success?old with{Upgrade=rule.Level}:old;if(success)states[key]=next;
+  var row=CommitCharacterState(expected,WithCraftState(WithInventory(expected.StateJson,inv),states));return row==null?null:new(row,materialSlot,inv.Where(i=>i.Slot==materialSlot).Sum(i=>i.Count),targetSlot,next,(byte)old.Upgrade,success?(byte)0:(byte)1,null);
  }
  public CraftOutcome PurifyEquipment(CharRow expected,int targetSlot,uint targetItem,int materialSlot){
   var inv=GetInventory(expected);if(!inv.Any(i=>i.Slot==targetSlot&&i.ItemId==targetItem&&i.Count==1))return null;var states=GetCraftState(expected);var old=states.GetValueOrDefault(targetSlot);if(old==null||old.Item!=targetItem||old.Type is <129 or >132)return null;

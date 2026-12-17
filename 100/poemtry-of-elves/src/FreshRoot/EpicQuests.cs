@@ -52,7 +52,7 @@ public static class EpicQuests
     public static bool IsSubOfCompletedParent(uint questId, HashSet<uint> completed) =>
         SubToParentMap.Value.TryGetValue(questId, out uint parent) && completed.Contains(parent);
 
-    public static List<(uint Parent, uint SubQuest, uint[] Siblings)> FindSubMapClears(uint mapId, uint chainQuest, uint chainBoss, IEnumerable<uint> accepted)
+    public static List<(uint Parent, uint SubQuest, uint[] Siblings)> FindSubMapClears(uint mapId, uint chainQuest, uint chainBoss, IEnumerable<uint> accepted, uint dungeonId = 0)
     {
         var result = new List<(uint, uint, uint[])>();
         var acceptedSet = accepted as HashSet<uint> ?? accepted.ToHashSet();
@@ -60,13 +60,19 @@ public static class EpicQuests
         foreach (var d in SubMapClearList.Value)
         {
             if (!acceptedSet.Contains(d.Parent) || !seenParents.Add(d.Parent)) continue;
-            if (d.MapId == mapId || (chainQuest == d.Parent && chainBoss != 0 && chainBoss == mapId))
+            // Compatibility for runs started on the old normal boss
+            // room 95047 instead of story room 70347. Only credit its active child.
+            bool chessClear = dungeonId == 160 && mapId == 95047 && (chainQuest == 0 || chainQuest == 3469)
+                && d.Parent == 3469 && d.SubQuest == 3476 && d.MapId == 70347 && acceptedSet.Contains(3476);
+            if (chessClear || d.MapId == mapId || ((chainQuest == d.Parent || chainQuest == d.SubQuest && acceptedSet.Contains(d.SubQuest)) && chainBoss != 0 && chainBoss == mapId))
                 result.Add((d.Parent, d.SubQuest, RequiredSubs(d.Parent)));
             else
                 seenParents.Remove(d.Parent);
         }
         return result;
     }
+
+    public static bool IsMapChild(uint id) => SubMapClearList.Value.Any(d=>d.SubQuest==id);
 
     public static int[]? Range(uint quest) => RangeMap.Value.GetValueOrDefault(quest);
     public static bool IsNpcRange(uint quest) => NpcRangeSet.Value.Contains(quest);
@@ -80,6 +86,10 @@ public static class EpicQuests
     {
         if (row == null || !QuestClearMap.Value.TryGetValue(quest, out var def) || def.Required.Length == 0) return false;
         var completed = QuestCatalog.EffectiveCompleted(row).ToHashSet();
+        // Midnight Operation is sequential: speak with NPC 57 (3564),
+        // then clear Night Raid (3565). The dialogue alone must not
+        // expose the final turn-in or remove the dungeon route.
+        if (quest == 3540) return def.Required.All(completed.Contains);
         return def.SubType == 2
             ? def.Required.Any(completed.Contains)
             : def.Required.All(completed.Contains);
@@ -159,7 +169,9 @@ public sealed partial class CharStore
                 var t = def.Targets[i];
                 if (counts[i] >= t.Count) continue;
                 bool dgnMatch = t.Dungeon < 0 || (uint)t.Dungeon == dungeonId;
-                bool monMatch = t.Monster < 0 || (uint)t.Monster == monsterCode;
+                // Q3472 uses story Jamal (70176), while normal Decay Area room 95015 spawns 59054.
+                bool monMatch = t.Monster < 0 || (uint)t.Monster == monsterCode ||
+                    (qid == 3472 && dungeonId == 158 && t.Monster == 70176 && monsterCode == 59054);
                 if (dgnMatch && monMatch)
                 {
                     counts[i]++;

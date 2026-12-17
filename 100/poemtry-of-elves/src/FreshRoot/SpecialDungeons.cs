@@ -9,7 +9,7 @@ public static class SpecialDungeons {
  public static readonly Lazy<Layout[]> PreyFiendWarLayouts=new(()=>{using var f=typeof(SpecialDungeons).Assembly.GetManifestResourceStream("FreshRoot.prey-fiendwar-layouts.json")!;return JsonSerializer.Deserialize<Layout[]>(f)!;});
  // DIAG blade-song: 刃影 163 图经此注册 (DungeonRooms/ApplyInfo 复用);
  // 疲劳/单人/经验不吃特殊图豁免, GameServer 里走 blade-song 明确分支.
- public static Layout Find(uint id)=>Layouts.Value.FirstOrDefault(l=>l.Id==id)??SiroccoChallengeDungeons.Find(id)??SiroccoDungeons.Find(id)??ExileBlackCrowLayouts.Value.FirstOrDefault(l=>l.Id==id)??OzmaRaidLayouts.Value.FirstOrDefault(l=>l.Id==id)??PreyFiendWarLayouts.Value.FirstOrDefault(l=>l.Id==id)??BladeSongDungeons.ToSpecialLayout(BladeSongDungeons.Find(id));
+ public static Layout Find(uint id)=>GuildDungeon.Find(id)??Layouts.Value.FirstOrDefault(l=>l.Id==id)??SiroccoChallengeDungeons.Find(id)??SiroccoDungeons.Find(id)??ExileBlackCrowLayouts.Value.FirstOrDefault(l=>l.Id==id)??OzmaRaidLayouts.Value.FirstOrDefault(l=>l.Id==id)??PreyFiendWarLayouts.Value.FirstOrDefault(l=>l.Id==id)??BladeSongDungeons.ToSpecialLayout(BladeSongDungeons.Find(id));
  // Prey (kind 9): no single entry dungeon — the raid is entered per-dungeon
  // via the run's unlock set (START_RAID op 667 creates the run), so Entry
  // returns 0. Allows is the 15 Prey dungeon IDs (4988-4999, 5001-5003).

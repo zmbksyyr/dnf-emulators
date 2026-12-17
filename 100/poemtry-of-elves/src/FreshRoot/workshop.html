@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>阿拉德工坊</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1080px;padding:4vw 20px;background:#12171e;color:#e6ebed;font:15px/1.65 "Microsoft YaHei",sans-serif}
+h1{font: bold 32px serif;letter-spacing:4px;margin:0;color:#ffdc97}h2{font-size:18px;margin:0 0 12px}p,small{color:#aebdcc}
+section{background:#1c2531;border:1px solid #354154;padding:20px;border-radius:10px;margin:14px 0}
+input,button,select{font:inherit;border:1px solid #435368;border-radius:6px;padding:7px 11px;background:#111a25;color:inherit;max-width:100%}
+input{width:155px}button{cursor:pointer;background:#334761}button:hover{border-color:#ffd68d}button:disabled{opacity:.4}
+.primary{background:#ffcf81;color:#231b11;font-weight:bold}.line{display:flex;flex-wrap:wrap;gap:9px;align-items:end}
+label{display:grid;gap:4px;color:#c3d2e0;font-size:14px}output{color:#ffd88b;display:block;min-height:24px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,370px),1fr));gap:12px}
+.grid section{margin:0}pre{white-space:pre-wrap;overflow:auto;max-height:360px;font:14px/1.8 monospace}
+details{margin-top:14px}summary{cursor:pointer}#recipe,#src,#dst{width:100%}#msg{position:sticky;top:0;background:#12171e;padding:8px 0;z-index:1}
+</style>
+<h1>阿拉德工坊</h1><p>本机角色服务　·　操作前请让角色下线。账号密码仅用于本机验证，关闭页面后需重新输入。</p>
+<section class="line"><label>账号<input id="account" autocomplete="off"></label><label>密码<input type="password" id="pw" autocomplete="off"></label><button class="primary" id="login">读取角色</button><select id="hero" aria-label="角色"></select><button id="logout">退出</button></section>
+<output id="msg" role="status"></output>
+<main hidden id="main">
+<div class="grid">
+<section><h2>副职业</h2><p id="status"></p><label>配方<select id="recipe"></select></label><pre id="cost"></pre>
+<div class="line"><label>制作次数<input type="number" min="1" max="100" value="1" id="qty"></label><button data-act="learn">学习</button><button class="primary" data-act="craft">制作</button></div>
+<details><summary>维护与放弃</summary><p>修理按等级与缺失耐久收费。放弃按次数收取 1千、1万、10万、100万金币，删除初级提取器并清空本职业等级、经验、已学配方及转职任务记录。</p>
+<button data-act="upgrade">升级分解机</button> <button data-act="repair">修理</button> <button data-act="abandon">放弃副职业</button></details></section>
+<section><h2>装备附魔</h2><label>材料槽 · 宝珠、卡片或提取器<select id="src"></select></label><br>
+<label>目标装备<select id="dst"></select></label><p>卡片附魔需在配方栏选中已学的对应品级卷轴。附魔将覆盖原卡片。</p>
+<div class="line"><button data-act="bead">使用宝珠</button><button data-act="card">使用卡片</button></div>
+<p>制作宝珠另需对应精髓。提取时请选择提取器和背包装备，装备会被消耗。当前按基础系数估算产量。</p>
+<button data-act="make-bead">制作宝珠</button> <button data-act="extract">提取装备</button> <button data-act="machine">分解机分解</button>
+<details><summary>穿戴附魔 · PVF 原始单位</summary><pre id="attrs"></pre></details><details><summary>背包清单</summary><pre id="bag"></pre></details></section>
+</div>
+<section><h2>副职业摊位</h2><div class="line">
+<label>单次收费 · 0 至 10,000<input id="fee" type="number" min="0" max="10000" value="1000"></label>
+<button data-act="open-stall">开摊 / 改价</button><button data-act="close-stall">收摊</button><span id="ownShop"></span></div>
+<p>离线摊位仅对其他账号开放。附魔使用顾客的卡片和材料，分解会销毁顾客选中的背包装备。两种服务均消耗摊主 1 点耐久。</p>
+<div class="line"><label>选择摊位<select id="vendor"></select></label><button id="reloadShops">刷新</button><button class="primary" data-act="order">使用摊位</button></div></section>
+<section><h2>公会</h2><div class="line"><button id="mine">我的公会</button><button id="browse">查找公会</button><button data-g="attend">签到</button><button data-g="apply">申请加入</button><button data-g="accept">接受邀请</button></div>
+<pre id="guild"></pre>
+<div class="line"><label>操作<select id="act"></select></label><label>公会编号（空为本会）<input type="number" id="gid"></label><label>目标角色或物品编号<input type="number" id="peer"></label><label>金额、数量或留言序号<input type="number" id="amount"></label></div>
+<br><div class="line"><label style="flex:1">公会名、公告或留言<input id="note" style="width:100%" maxlength="120"></label><button id="submit" class="primary">确认操作</button></div>
+<small>创建消耗 300,000 金币。捐款为 1,000 的整数倍，会长可扩容仓库，8→16→32→48 格各需 100万、150万、230万。仅部分可交易堆叠品可入库，管理可取。解散须仅剩会长、清空仓库并输入公会名，如有余额需输入余额确认销毁。</small></section>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), num=id=>Number($(id).value), say=s=>$('msg').textContent=s;
+let state, recipes, busy=false;
+const jobs=['未转职','附魔师','炼金术师','分解师','控偶师'];
+const guildActions={create:'创建',apply:'申请',cancel:'取消申请',approve:'通过申请',deny:'拒绝申请',invite:'邀请',accept:'接受邀请',decline:'拒绝邀请',leave:'退出',kick:'移除成员',promote:'任命副会长',demote:'取消副会长',transfer:'转让会长',notice:'修改公告',post:'发表留言','delete-post':'删除留言',memo:'个人备注',donate:'捐款',rename:'更名',deposit:'存入物品',withdraw:'取出物品',expand:'仓库扩容',disband:'解散'};
+for(const [k,v] of Object.entries(guildActions))$('act').add(new Option(v,k));
+async function run(fn){
+ if(busy)return;busy=true;say('读取中…');document.querySelectorAll('button,select,input').forEach(x=>x.disabled=true);
+ try{await fn();say('操作完成')}catch(e){say(e.message)}finally{busy=false;document.querySelectorAll('button,select,input').forEach(x=>x.disabled=false)}
+}
+async function api(module,action,fields={}){
+ const r=await fetch('/workshop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({account:$('account').value,password:$('pw').value,characterId:num('hero'),module,action,revision:state?.revision,...fields})});
+ const data=await r.json();if(!data.ok)throw Error(data.error);return data.result
+}
+function options(id,items){let old=$(id).value;$(id).replaceChildren(...items.map(([k,t])=>new Option(t,k)));if(items.some(([k])=>String(k)===old))$(id).value=old}
+function cost(){const r=recipes[$('recipe').value];$('cost').textContent=r?'材料 '+r.Cost.flatMap((n,i,a)=>i%2?[]:[n+' × '+a[i+1]]).join('、')+'\n产出 '+(r.Output.join(' × ')||'直接附魔'):'暂无配方'}
+$('recipe').onchange=cost;
+function render(s){
+ state=s;const j=s.job,bag=s.inventory,job=j.expert_job_type||0;
+ $('ownShop').textContent=j.expert_stall?'当前收费 '+j.expert_stall.fee+' 金币':'未开摊';
+ options('vendor',s.stalls.map(x=>[x.Id,x.Name+' · '+jobs[x.Job]+' Lv.'+x.Level+' · '+x.Fee+' 金币 · 耐久 '+x.Durability]));
+ $('status').textContent=s.Name+' · '+jobs[job]+' Lv.'+(j.expert_job_level||0)+' · 经验 '+(j.expert_job_exp||0)+' · 机器 Lv.'+(j.expert_machine_level||(j.expert_job_type===3?j.expert_job_level:1)||1)+' · 耐久 '+(j.expert_job_durability||0)+' · '+s.gold+' 金币';
+ const held=id=>bag.some(i=>i.ItemId==id), learned=id=>(s.learned||[]).includes(+id);
+ options('recipe',Object.entries(recipes).filter(([id,r])=>r.Job===job).sort(([a],[b])=>Number(held(b)||learned(b))-Number(held(a)||learned(a))).map(([id,r])=>[id,(learned(id)?'已学 ':held(id)?'持有 ':'')+'Lv.'+r.Level+' '+r.Name+' #'+id]));cost();
+ const desc=i=>'槽 '+i.Slot+' · '+(i.name||'')+' #'+i.ItemId+' × '+i.Count;
+ $('attrs').textContent=s.options.map(e=>'#'+e.ItemId+' · '+e.EnchantCard+'\n'+Object.entries(e.options).map(([k,v])=>k+' '+v.join(' / ')).join('\n')).join('\n\n')||'暂无附魔';$('bag').textContent=bag.map(desc).join('\n');
+ options('src',bag.filter(i=>i.tool||i.card||i.bead).map(i=>[i.Slot,desc(i)]));
+ options('dst',[...bag.filter(i=>i.Slot>=9&&i.Slot<=64).map(i=>['0-'+i.Slot,'背包 '+desc(i)+(s.enchanted[i.Slot]?' 附魔 '+s.enchanted[i.Slot]:'')]),...s.equipment.filter(i=>i.actor>=12&&i.actor<=25).map(i=>['3-'+i.actor,'穿戴 '+i.actor+' · '+i.ItemId+(s.enchanted[i.key]?' 附魔 '+s.enchanted[i.key]:'')])]);
+ $('main').hidden=false
+}
+async function load(){if(!num('hero'))throw Error('没有可用角色');$('guild').textContent='';$('gid').value='';recipes=await api('workshop','list');render(await api('workshop','info'))}
+$('login').onclick=()=>run(async()=>{$('main').hidden=true;options('hero',(await api('characters','list')).map(c=>[c.Id,c.Name+' Lv.'+c.Level+' #'+c.Id]));await load()});
+$('reloadShops').onclick=()=>run(async()=>render(await api('workshop','info')));
+$('hero').onchange=()=>run(async()=>{$('main').hidden=true;await load()});
+$('logout').onclick=()=>{$('pw').value='';$('account').value='';location.reload()};
+for(const id of ['account','pw'])$(id).oninput=()=>{$('main').hidden=true;$('hero').replaceChildren()};
+for(const b of document.querySelectorAll('[data-act]'))b.onclick=()=>{
+ let action=b.dataset.act;const [list,target]=$('dst').value.split('-').map(Number);
+ const vendor=state.stalls.find(x=>x.Id===num('vendor'));
+ if(action==='order'&&(!vendor||!target)){say('请选择摊位和装备');return}
+ if(action==='order'&&!confirm($('vendor').selectedOptions[0].text+'\n'+(vendor.Job===3?'永久分解 ':'覆盖附魔 ')+$('dst').selectedOptions[0].text))return;
+ if(action!=='order'&&!confirm('确认'+b.textContent+'？\n'+(['extract','machine'].includes(action)?'销毁 '+$('dst').selectedOptions[0]?.text:['card','bead'].includes(action)?$('dst').selectedOptions[0]?.text+' 将覆盖原附魔':action==='abandon'?'已学配方及进度将清空，收取 '+[1000,10000,100000,1000000][Math.min(state.job.expert_giveups||0,3)]+' 金币':$('recipe').selectedOptions[0]?.text||'')))return;
+ run(async()=>render(await api('workshop',action,{owner:vendor?.Id,token:vendor?.Token,fee:num('fee'),item:action==='abandon'?state.job.expert_job_type:num('recipe'),quantity:action==='craft'?num('qty'):1,gear:list===0?state.inventory.find(i=>i.Slot===target)?.ItemId:0,source:num('src'),list:list||0,target:target||0})))
+};
+async function guild(action){
+ const read=['list','info'].includes(action);
+ const g=await api('guild',action,{guildId:read?0:num('gid'),target:num('peer'),amount:num('amount'),text:action==='list'?'':$('note').value});
+ $('guild').textContent=Array.isArray(g)?g.map(x=>'#'+x.Id+' '+x.Name+' · '+x.Count+'人 '+(x.Invited?'已邀请':x.Applied?'已申请':'')+' '+x.Notice).join('\n')||'暂无公会':
+ g.Members?['#'+g.Id+' '+g.Name+' · 资金 '+g.Funds+' · 公会里程 '+g.Mileage+' · 通关 '+Object.entries(g.Clears).map(([id,n])=>id+' × '+n).join('、'),g.Notice,'仓库 '+Object.keys(g.Cargo).length+'/'+g.Capacity,...Object.entries(g.Cargo).map(([i,n])=>'#'+i+' × '+n),...g.History.slice(-6).map(x=>x.Author+' '+x.Text),...Object.entries(g.Members).map(([id,m])=>id+' '+m.Name+' '+(g.Master==id?'会长':m.Officer?'副会长':'成员')+' · 贡献 '+m.Contribution+' '+m.Memo),'申请 '+g.Applications.join('、'),...g.Board.map((p,i)=>i+' · '+p.Author+' '+p.Text)].join('\n'):'已处理 '+g.Name+' #'+g.guildId;
+ if(!read)render(await api('workshop','info'))
+}
+$('mine').onclick=()=>run(()=>guild('info'));$('browse').onclick=()=>run(()=>guild('list'));
+for(const b of document.querySelectorAll('[data-g]'))b.onclick=()=>run(()=>guild(b.dataset.g));
+$('submit').onclick=()=>{if(confirm('确认'+$('act').selectedOptions[0].text+'？'))run(()=>guild($('act').value))};
+</script></html>

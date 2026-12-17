@@ -26,8 +26,8 @@ public sealed partial class CharStore {
   var done=GetCompletedQuests(expected).Append(quest).Distinct().ToList();var active=GetAcceptedQuests(expected).Except(done).ToList();string state=WithCompletedQuests(WithAcceptedQuests(WithInventory(expected.StateJson,inventory),active),done);
   var root=JsonNode.Parse(state).AsObject();(root["npc_quest_ready"] as JsonObject)?.Remove(quest.ToString());
   if(quest==6423){
-   var skills=GetSkills(expected);long refund=0;foreach(int id in AwakeningRetiredSkills.For(expected.Job))if(skills.Remove(id,out var old)){
-    var def=SkillBranches.Get(expected.Job,id,GetGrowType(expected));if(def!=null&&!def.UsesTp)for(int rank=1;rank<=old.Level;rank++)refund+=SkillCatalog.Cost(def,rank);
+   var skills=GetSkills(expected);long refund=0;bool questDiscount=GetCompletedQuests(expected).Contains(SkillQuestDiscounts.QuestId);foreach(int id in AwakeningRetiredSkills.For(expected.Job))if(skills.Remove(id,out var old)){
+    var def=SkillBranches.Get(expected.Job,id,GetGrowType(expected));if(def!=null&&!def.UsesTp)for(int rank=1;rank<=old.Level;rank++)refund+=SkillQuestDiscounts.Cost(expected.Job,id,def,rank,questDiscount);
    }
    byte grow=(byte)((GetGrowType(expected)&15)|48);root["grow_type"]=grow;SkillBranches.Grant(skills,grow,expected.Level,expected.Job);
    state=WithSkillsAndSpSpent(root.ToJsonString(),skills,Math.Max(0,GetSpSpent(expected)-refund));

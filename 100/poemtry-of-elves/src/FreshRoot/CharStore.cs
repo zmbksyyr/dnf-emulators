@@ -20,7 +20,8 @@ public sealed partial class CharStore
 
 		public List<CharRow> Characters { get; set; } = new List<CharRow>();
 
-		public int NextCharId { get; set; } = 1;
+		public GuildBook GuildRegistry {get;set;}=new();
+        public int NextCharId { get; set; } = 1;
         public Dictionary<string,BattlePassState> BattlePass {get;set;} = new();
         public Dictionary<string,BladeSongState> BladeSong {get;set;} = new(); // 刃影之歌账号状态，旧存档缺此节=默认值
         public Dictionary<string,Dictionary<byte,long>> PremiumExpirations {get;set;} = new();
@@ -32,6 +33,8 @@ public sealed partial class CharStore
 		public Dictionary<string, string> AdventureGroups { get; set; } = new Dictionary<string, string>();
 
 		public Dictionary<string, List<byte>> AccountTutorialFlags { get; set; } = new Dictionary<string, List<byte>>();
+
+
 	}
 
 	private readonly AppConfig _cfg;
@@ -74,7 +77,9 @@ public sealed partial class CharStore
 		270L, 270L, 270L, 270L, 270L, 270L, 270L, 270L, 270L, 270L
 	};
 
-	public bool PostgresUp { get; private set; }
+	private volatile bool _postgresUp;
+    private readonly bool _startedOnPostgres;
+    public bool PostgresUp { get => _postgresUp; private set => _postgresUp=value; }
 
 	// 拍卖行数据目录（state/auction.json）——与 store.json 同目录。
 	public string StateDir => Path.GetDirectoryName(_filePath) ?? ".";
@@ -108,7 +113,7 @@ public sealed partial class CharStore
 				throw new InvalidDataException("读取存档失败，已停止启动，避免覆盖原存档。", ex);
 			}
 		}
-		PostgresUp = ProbePostgres();
+		_startedOnPostgres = PostgresUp = ProbePostgres();
 	}
 
 	private bool ProbePostgres()
@@ -537,62 +542,39 @@ public sealed partial class CharStore
 		return false;
 	}
 
-	public List<CharRow> ListCharacters(string accountId)
-	{
-		//IL_0023: Unknown result type (might be due to invalid IL or missing references)
-		//IL_0029: Expected Obj, but got Unknown
-		//IL_0035: Unknown result type (might be due to invalid IL or missing references)
-		//IL_003b: Expected Obj, but got Unknown
-		if (PostgresUp)
-		{
-			try
-			{
-				NpgsqlConnection val = new NpgsqlConnection(_cfg.ConnectionString);
-				try
-				{
-					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("SELECT id,account_id,slot,name,state_json FROM characters WHERE account_id=@id ORDER BY slot", val);
-					try
-					{
-						val2.Parameters.AddWithValue("id", (object)accountId);
-						NpgsqlDataReader val3 = val2.ExecuteReader(CommandBehavior.Default);
-						try
-						{
-							List<CharRow> list = new List<CharRow>();
-							while (((DbDataReader)(object)val3).Read())
-							{
-								string stateJson = ((DbDataReader)(object)val3).GetString(4);
-								var (level, job) = ParseState(stateJson);
-								list.Add(new CharRow(((DbDataReader)(object)val3).GetInt32(0), ((DbDataReader)(object)val3).GetString(1), ((DbDataReader)(object)val3).GetInt32(2), ((DbDataReader)(object)val3).GetString(3), level, job, stateJson));
-							}
-							return list;
-						}
-						finally
-						{
-							((IDisposable)val3)?.Dispose();
-						}
-					}
-					finally
-					{
-						((IDisposable)val2)?.Dispose();
-					}
-				}
-				finally
-				{
-					((IDisposable)val)?.Dispose();
-				}
-			}
-			catch (Exception ex)
-			{
-				_log.Write("postgres list failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
-			}
-		}
-		return (from c in _file.Characters
-			where c.AccountId == accountId
-			orderby c.Slot
-			select c).ToList();
-	}
+    public List<CharRow> ListCharacters(string accountId)
+    {
+        // Never switch a file-backed installation to an unrelated database.
+        if (_startedOnPostgres)
+        {
+            try { return LoadRoster(accountId); }
+            catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
+            {
+                _log.Write("postgres roster retry: " + ex.Message);
+                return LoadRoster(accountId);
+            }
+        }
+        lock (_gate)
+            return _file.Characters.Where(c=>c.AccountId==accountId).OrderBy(c=>c.Slot).ToList();
+    }
+
+    private List<CharRow> LoadRoster(string accountId)
+    {
+        using var db = new NpgsqlConnection(_cfg.ConnectionString);
+        db.Open();
+        using var cmd = new NpgsqlCommand("SELECT id,account_id,slot,name,state_json FROM characters WHERE account_id=@id ORDER BY slot",db);
+        cmd.Parameters.AddWithValue("id",accountId);
+        using var reader=cmd.ExecuteReader();
+        var roster=new List<CharRow>();
+        while(reader.Read())
+        {
+            var state=reader.GetString(4);
+            var (level,job)=ParseState(state);
+            roster.Add(new CharRow(reader.GetInt32(0),reader.GetString(1),reader.GetInt32(2),reader.GetString(3),level,job,state));
+        }
+        PostgresUp=true;
+        return roster;
+    }
 
 	public static (int Level, int Job) ParseState(string stateJson)
 	{
@@ -636,9 +618,7 @@ public sealed partial class CharStore
 					e.EquipSlot,
 					(int)e.ItemId
 				}).ToArray(),
-            // Creation only. Never recreate consumed tickets on login.
-            inventory = new[] { new[] { 65, 490710141, 1 }, new[] { 66, 490710142, 1 } },
-            starter_awaken_tickets = true,
+			inventory = Array.Empty<int[]>(),
 			avatar_inventory = Array.Empty<int[]>(),
 			inventory_expansion_stage = 0,
 			personal_cargo_expansion_stage = 0,
@@ -1788,7 +1768,7 @@ public sealed partial class CharStore
 	public static (int Start, int End) CategoryRange(long itemId)
 	{
 		// 小晶块 3033-3037 固定槽 363-367（2026-12-02 用户定 Route A：留在小晶块仓库，	// 不进材料栏），保留原有行为不动。
-		if (itemId is 3166 or 3167 or 3229 or 3332 or 490023247 or 490025698) return (Start: 121, End: 176);
+		if (itemId is 3150 or 3166 or 3167 or 3229 or 3332 or 490023247 or 490025698) return (Start: 121, End: 176);
 		int fixedSlot = FixedCubeSlot(itemId);
 		if (fixedSlot >= 0)
 		{
@@ -1798,7 +1778,9 @@ public sealed partial class CharStore
 		{
 			return (Start: 9, End: 64);
 		}
-		if (MailMaterialIds.Contains(itemId) || itemId == 490014022) // PVF talisman refine material
+		int storyTab = DungeonRewards.StoryDropTab(itemId);
+		if (storyTab != 0) return (storyTab, storyTab + 55);
+		if (MailMaterialIds.Contains(itemId) || itemId == 490014022 || DungeonRewards.IsStoryMaterial(itemId)) // PVF talisman refine material
 		{
 			return (Start: 121, End: 176);
 		}
@@ -2098,7 +2080,7 @@ public sealed partial class CharStore
 		}
 	}
 
-	public CharRow? ApplyItemMove(string accountId, int charId, IReadOnlyList<(int EquipSlot, uint ItemId)>? equipment, List<(int Slot, long ItemId, long Count)>? inventory, List<(int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability)>? avatarInventory, List<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars)
+	public CharRow? ApplyItemMove(string accountId, int charId, IReadOnlyList<(int EquipSlot, uint ItemId)>? equipment, List<(int Slot, long ItemId, long Count)>? inventory, List<(int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability)>? avatarInventory, List<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars, int changedAvatarSlot = -1)
 	{
 		return MutateState(accountId, charId, (string st) =>
 		{
@@ -2118,6 +2100,8 @@ public sealed partial class CharStore
 			if (wornAvatars != null)
 			{
 				text = WithWornAvatars(text, wornAvatars);
+                if(changedAvatarSlot is >=0 and <8)
+                    text = AvatarLooks.OnChange(st,text,changedAvatarSlot);
 			}
 			return text;
 		});
@@ -2243,6 +2227,9 @@ public sealed partial class CharStore
 	}
 
 	public static Dictionary<int, (int Level, int Slot)> GetSkills(CharRow row)
+        => AwakeningFreeSkills.Apply(row, GetStoredSkills(row));
+
+    private static Dictionary<int, (int Level, int Slot)> GetStoredSkills(CharRow row)
 	{
 		Dictionary<int, (int, int)> dictionary = new Dictionary<int, (int, int)>();
 		int[][] initialSkills = SkillCatalog.InitialSkills;
@@ -2277,14 +2264,14 @@ public sealed partial class CharStore
 				}
 				if (dictionary2.Count > 0)
 				{
-					return AwakeningFreeSkills.Apply(row, dictionary2);
+					return dictionary2;
 				}
 			}
 		}
 		catch
 		{
 		}
-		return AwakeningFreeSkills.Apply(row, dictionary);
+		return dictionary;
 	}
 
 	public static long GetSpSpent(CharRow row)
@@ -2478,7 +2465,7 @@ public sealed partial class CharStore
 		return MutateState(accountId, charId, (string st) => WithCompletedQuests(st, quests));
 	}
 
-	public (List<uint> Completed, List<uint> AlreadyCompleted, CharRow? Row) CompleteQuests(string accountId, int charId, IReadOnlyList<uint> questIds)
+	public (List<uint> Completed, List<uint> AlreadyCompleted, CharRow? Row) CompleteQuests(string accountId, int charId, IReadOnlyList<uint> questIds, bool settleChildren = false)
 	{
 		CharRow charRow = FindCharacter(charId);
 		if ((object)charRow == null || charRow.AccountId != accountId)
@@ -2500,7 +2487,14 @@ public sealed partial class CharStore
 			accepted.Remove(questId);
 			list.Add(questId);
 		}
-		CharRow item = MutateState(accountId, charId, (string st) => WithCompletedQuests(WithAcceptedQuests(st, accepted), completed));
+		if (settleChildren && (list.Contains(3476u) || (list.Contains(3458u) && list.Contains(3473u))))
+        {
+            var state = SettleFragmentChildren(charRow,list);
+            var saved = state == null ? null : CommitCharacterState(charRow,
+                WithCompletedQuests(WithAcceptedQuests(state,accepted),completed));
+            return (saved == null ? new List<uint>() : list, list2, saved);
+        }
+        CharRow item = MutateState(accountId, charId, (string st) => WithCompletedQuests(WithAcceptedQuests(st, accepted), completed));
 		return (Completed: list, AlreadyCompleted: list2, Row: item);
 	}
 
@@ -2887,10 +2881,11 @@ public sealed partial class CharStore
 	// DIAG blade-song-delete: 活动期间（限制中）活动角色禁删的存储层兜底，
 	// 防 GM/其它路径误删。活动结束的转换在角色列表阶段落标记，这里只看标记+等级；
 	// 未转换前一律不删（fail-safe）。GM 强删是否放行待用户定，现不留后门。
-	private bool BladeSongDeleteBlocked(string accountId, int charId, string stateJson)
+	private bool CharacterDeleteBlocked(string accountId, int charId, string stateJson)
 	{
 		var (level, job) = ParseState(stateJson);
-		var probe = new CharRow(charId, accountId, 0, "", level, job, stateJson);
+		if(GuildMemberDeleteBlocked(charId))return true;
+        var probe = new CharRow(charId, accountId, 0, "", level, job, stateJson);
 		if (!BladeSongRestrictions.IsRestricted(probe)) return false;
 		_log.Write($"DIAG blade-song-delete-blocked char={charId} account={accountId} level={level}");
 		return true;
@@ -2914,7 +2909,7 @@ public sealed partial class CharStore
 				{
 					probe.Parameters.AddWithValue("id", (object)charId);
 					probe.Parameters.AddWithValue("a", (object)accountId);
-					if (((DbCommand)(object)probe).ExecuteScalar() is string probeState && BladeSongDeleteBlocked(accountId, charId, probeState))
+					if (((DbCommand)(object)probe).ExecuteScalar() is string probeState && CharacterDeleteBlocked(accountId, charId, probeState))
 					{
 						return false;
 					}
@@ -2945,7 +2940,7 @@ public sealed partial class CharStore
 		lock (_gate)
 		{
 			CharRow existing = _file.Characters.FirstOrDefault((CharRow c) => c.Id == charId && c.AccountId == accountId);
-			if (existing != null && BladeSongDeleteBlocked(accountId, charId, existing.StateJson))
+			if (existing != null && CharacterDeleteBlocked(accountId, charId, existing.StateJson))
 			{
 				return false;
 			}
@@ -2977,7 +2972,7 @@ public sealed partial class CharStore
 					probe.Parameters.AddWithValue("a", (object)accountId);
 					probe.Parameters.AddWithValue("n", (object)name);
 					using NpgsqlDataReader probeReader = probe.ExecuteReader();
-					if (((DbDataReader)(object)probeReader).Read() && BladeSongDeleteBlocked(accountId, ((DbDataReader)(object)probeReader).GetInt32(0), ((DbDataReader)(object)probeReader).GetString(1)))
+					if (((DbDataReader)(object)probeReader).Read() && CharacterDeleteBlocked(accountId, ((DbDataReader)(object)probeReader).GetInt32(0), ((DbDataReader)(object)probeReader).GetString(1)))
 					{
 						return null;
 					}
@@ -3014,7 +3009,7 @@ public sealed partial class CharStore
 			{
 				return null;
 			}
-			if (BladeSongDeleteBlocked(accountId, _file.Characters[num].Id, _file.Characters[num].StateJson))
+			if (CharacterDeleteBlocked(accountId, _file.Characters[num].Id, _file.Characters[num].StateJson))
 			{
 				return null;
 			}

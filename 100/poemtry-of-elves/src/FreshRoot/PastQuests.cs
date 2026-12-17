@@ -7,7 +7,20 @@ namespace FreshRoot;
 public static class PastQuests
 {
     public sealed record Definition(uint Id,int Level,string Job,int Grow,int Awakening,bool Epic,uint Parent,uint[] Children,uint[][] Required,uint[] Collisions,int[][] Targets,int[][] NonTargets,int[][] Answers);
-    private static readonly Lazy<Definition[]> Data=new(()=>{using var s=typeof(PastQuests).Assembly.GetManifestResourceStream("FreshRoot.past-quests.json");return JsonSerializer.Deserialize<Definition[]>(s);});
+    private static readonly Lazy<Definition[]> Data = new(() =>
+    {
+        using var stream = typeof(PastQuests).Assembly.GetManifestResourceStream("FreshRoot.past-quests.json");
+        var quests = JsonSerializer.Deserialize<Definition[]>(stream);
+        // 觉醒券可提前完成职业分支。「回归阿拉德」的每组前置仍须包含主线 3356。
+        // 统一用于任务列表、下一步推荐和“完成过去的任务”。
+        var returnQuest = quests.Single(q => q.Id == 3427);
+        for (int i = 0; i < returnQuest.Required.Length; i++)
+            returnQuest.Required[i] = returnQuest.Required[i].Append(3356u).Distinct().ToArray();
+        return quests;
+    });
+    private static readonly Lazy<Dictionary<uint,Definition>> EpicBranches = new(() =>
+        Data.Value.Where(q => q.Epic && (q.Required.Length > 1 || q.Collisions.Length > 0)).ToDictionary(q => q.Id));
+    internal static Definition EpicBranch(uint id) => EpicBranches.Value.GetValueOrDefault(id);
     private static readonly string[] Jobs={"swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter","at mage","demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"};
     private static bool CharacterMatches(Definition q,CharRow row)
     {

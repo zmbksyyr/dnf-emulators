@@ -8,8 +8,10 @@ namespace FreshRoot;
 
 public sealed class GameSession
 {
+	public (int Character,ushort Quest,long Until) ReadyStoryTrigger;
 	public int NewBladeCandidateId;
 	public uint SirocoChainQuest;
+    public (int Character,uint Town,uint Area,long Until)? DefaultStorySelection;
     public readonly Dictionary<(uint Map, uint Object), int> StoryObjectReports = new();
     public readonly HashSet<uint> LoadedStoryRooms = new();
 	public string? Account;
@@ -24,6 +26,7 @@ public sealed class GameSession
 
 	public int GamePort;
     public bool RaidWaiting;
+    internal (int Character, ushort Quest, long Until) VideoCall;
 
 	public bool Authed;
 
@@ -33,6 +36,9 @@ public sealed class GameSession
     public bool ChannelReconnect;
 
     public bool ChannelEntryAreaPending;
+
+    // Buff强化（技能换装）1361 全量每次进城只推一次；重新选角时清零，换角色后仍会重推。
+    public bool SkillSwitchPushed;
 
     public bool EntryQuestSyncPending;
 
@@ -87,7 +93,16 @@ public sealed class GameSession
 
 	// DIAG fix-settle31: UTC time the current dungeon run started (stamped
 	// in op16). op46 uses it for the PLAY_RESULT clear time (elapsed ms).
-	public DateTimeOffset DungeonEnteredAt;
+	public int GuildInstance;
+    public int BeastCharacter;
+    public int BeastSet;
+    public volatile NativeDisassemblyShop? DisassemblyShop;
+    public NativeDisassemblyShop? VisitingMachine;
+    public byte BeastAction;
+    public byte ActiveAvatarType=byte.MaxValue;
+    public int ActiveDoll;
+    public long DollExpires;
+    public DateTimeOffset DungeonEnteredAt;
     public DateTimeOffset? LastCombatWearRun;
 
 	// DIAG fix-exit-avatar2: op2 sent on op42 exit is discarded by the client
@@ -134,6 +149,10 @@ public sealed class GameSession
 	public bool Op31Sent;
 
 	public uint PartyId;
+    public MenuOptions SelectedMenu;
+    public long LastMenuApplyTick;
+    public HashSet<uint> ListedTownParties = new();
+    internal StoryPartyRun? StoryParty;
     public ushort SpecialPartyMode;
     public int SpecialRunMembers; public uint SpecialRunPartyId; public byte SpecialRunKind; public EvildomRun Evildom; public OculusRun Oculus;
 	public OzmaRun? Ozma;

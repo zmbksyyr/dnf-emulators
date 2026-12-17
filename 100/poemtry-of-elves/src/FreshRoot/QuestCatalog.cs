@@ -77,7 +77,7 @@ public static class QuestCatalog
     public static IReadOnlyList<uint> EffectiveAccepted(CharRow? row, IReadOnlyList<uint> accepted)
     {
         var completed=row==null?new HashSet<uint>():EffectiveCompleted(row).ToHashSet();
-        return accepted.Where(id=>!completed.Contains(id)&&(row==null||CharacterEligible(row,id))).Distinct().ToArray();
+        return accepted.Where(id=>!completed.Contains(id)&&!EpicQuests.IsSubOfCompletedParent(id,completed)&&(row==null||CharacterEligible(row,id))).Distinct().ToArray();
     }
     public static bool CharacterEligible(CharRow row,uint id)
     {
@@ -109,16 +109,23 @@ public static class QuestCatalog
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<CharRow,IReadOnlyList<uint>> Offers = new();
     public static IReadOnlyList<uint> Available(CharRow row) => Offers.GetValue(row, BuildOffers);
 
+    // PVF event 9999 has six empty mission names and conditions. The two
+    // orphaned Luke steps reference 3878, absent from this client's quest.lst.
     // Old circus, infected area upgrades and PvP resets. Preserve accepted progress.
     private static bool RetiredOffer(uint id) => id is
-        >= 8505 and <= 8512 or >= 20670 and <= 20672 or >= 20698 and <= 20701;
+        3879 or 3880 or >= 5612 and <= 5617 or >= 8505 and <= 8512 or >= 20670 and <= 20672 or >= 20698 and <= 20701;
 
-    internal static List<uint> UtilityCompletable(CharRow row)
+    // The flat catalog keeps only the first prerequisite group. At story joins
+    // any complete group qualifies, but every quest within that group is required.
+    private static bool PrerequisitesMet(Quest q, HashSet<uint> complete, uint? finished = null)
     {
-        var offers = Available(row).ToHashSet();
-        return Quests.Value.Where(q => offers.Contains(q.Id) && !RetiredOffer(q.Id) &&
-            q.Grade is "`[epic]`" or "`[achievement]`" or "`[episode]`" or "`[mission]`" or "`[sub]`")
-            .Select(q => q.Id).Distinct().ToList();
+        var branch = PastQuests.EpicBranch(q.Id);
+        if (branch != null && branch.Collisions.Any(complete.Contains)) return false;
+        if (branch != null && branch.Required.Length > 1)
+            return branch.Required.Any(group => group.Length > 0 &&
+                (!finished.HasValue || group.Contains(finished.Value)) && group.All(complete.Contains));
+        return (!finished.HasValue || q.Previous.Contains(finished.Value)) &&
+            (q.Id == 8935 || q.Previous.All(complete.Contains));
     }
 
     private static IReadOnlyList<uint> BuildOffers(CharRow row)
@@ -131,10 +138,11 @@ public static class QuestCatalog
         // etc/pvpquestlist.etc lists 2670-2674. Do not offer the retired
         // Lv45 PvP reset group, but keep existing accepted quests visible.
         return Array.AsReadOnly(Quests.Value.Where(q=>
-            (!RetiredOffer(q.Id) || accepted.Contains(q.Id))
+            (EpicQuests.ParentOf(q.Id)==0 || accepted.Contains(EpicQuests.ParentOf(q.Id)))
+            && (!RetiredOffer(q.Id) || accepted.Contains(q.Id))
             && !complete.Contains(q.Id)&&!EpicQuests.IsSubOfCompletedParent(q.Id,complete)&&BladeSongRestrictions.CanAcceptQuest(blade,row.Level,q.Id)&&FactionQuests.Visible(row,q.Id)&&CharacterEligible(row,q,grow)&&(accepted.Contains(q.Id)||
             row.Level>=q.Min&&row.Level<=q.Max&&q.Grade!="`[invisible]`"&&q.Grade!="`[system]`"
-            &&(q.Id==8935?true:q.Id==12312?complete.Contains(12311u)||complete.Contains(12323u):q.Id==12392?complete.Contains(12391u)||complete.Contains(12401u):q.Id==12418?complete.Contains(12417u)||complete.Contains(12427u):q.Id==12420?complete.Contains(12419u)||complete.Contains(12428u):q.Previous.All(complete.Contains))&&!q.Excluded.Any(complete.Contains)))
+            &&PrerequisitesMet(q,complete)&&!q.Excluded.Any(complete.Contains)))
             .Select(q=>q.Id).Distinct().Order().ToArray());
     }
     // Validate client story requests before persisting them.
@@ -157,7 +165,8 @@ public static class QuestCatalog
             !CharStore.GetCompletedQuests(row).Contains(finished)) return 0;
         var active = CharStore.GetAcceptedQuests(row);
         var available = Available(row).ToHashSet();
-        var next = Quests.Value.Where(q=>q.Grade==epic && q.Previous.Contains(finished)
+        var complete = EffectiveCompleted(row).ToHashSet();
+        var next = Quests.Value.Where(q=>q.Grade==epic && PrerequisitesMet(q,complete,finished)
             && !active.Contains(q.Id) && available.Contains(q.Id) && PastQuests.CanAcceptKnownQuest(row,q.Id))
             .Select(q=>q.Id).Distinct().Take(2).ToArray();
         return next.Length==1 && !FactionQuests.Handles(next[0]) ? next[0] : 0;
@@ -170,14 +179,14 @@ public static class QuestCatalog
         var accepted = CharStore.GetAcceptedQuests(row).ToHashSet();
         int grow = CharStore.GetGrowType(row);
         bool hasEpicNow = Quests.Value.Any(q => q.Grade == "`[epic]`" && !complete.Contains(q.Id) && CharacterEligible(row, q, grow)
-            && (accepted.Contains(q.Id) || (row.Level >= q.Min && row.Level <= q.Max && q.Previous.All(complete.Contains) && !q.Excluded.Any(complete.Contains))));
+            && (accepted.Contains(q.Id) || (row.Level >= q.Min && row.Level <= q.Max && PrerequisitesMet(q,complete) && !q.Excluded.Any(complete.Contains))));
         if (hasEpicNow) return 0;
         int best = int.MaxValue;
         foreach (var q in Quests.Value)
         {
             if (q.Grade != "`[epic]`" || q.Previous.Length == 0 || q.Min <= row.Level || q.Min > 100 || q.Min - row.Level > 5) continue;
             if (complete.Contains(q.Id) || q.Excluded.Any(complete.Contains)) continue;
-            if (!q.Previous.All(complete.Contains) || !CharacterEligible(row, q, grow)) continue;
+            if (!PrerequisitesMet(q,complete) || !CharacterEligible(row, q, grow)) continue;
             if (q.Min < best) best = q.Min;
         }
         return best == int.MaxValue ? 0 : best;

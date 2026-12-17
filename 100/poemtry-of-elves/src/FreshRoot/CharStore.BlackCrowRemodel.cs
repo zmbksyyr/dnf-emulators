@@ -199,7 +199,7 @@ public sealed partial class GameServer
             {
                 int equipSlot = CharStore.InternalSlotForActorSlot(slot);
                 await SendAsync(stream, s, 0, 14, Packets.WornUpdate14(slot, equipSlot, target.ItemId, CharStore.GetUnsealed(afterGold), CharStore.GetDurability(afterGold)), "change-ability-worn14");
-                await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "change-ability-worn2");
+                await SendSelfActorAsync(stream, s, TownUserInfo549For(s), "change-ability-worn2");
             }
             else
             {
@@ -235,7 +235,7 @@ public sealed partial class GameServer
         {
             int equipSlot = CharStore.InternalSlotForActorSlot(pending.Slot);
             await SendAsync(stream, s, 0, 14, Packets.WornUpdate14(pending.Slot, equipSlot, pending.ItemId, CharStore.GetUnsealed(saved), CharStore.GetDurability(saved)), "set-ability-worn14");
-            await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "set-ability-worn2");
+            await SendSelfActorAsync(stream, s, TownUserInfo549For(s), "set-ability-worn2");
         }
         else
         {
@@ -295,7 +295,7 @@ public sealed partial class GameServer
         {
             int equipSlot = CharStore.InternalSlotForActorSlot(slot);
             await SendAsync(stream, s, 0, 14, Packets.WornUpdate14(slot, equipSlot, target.ItemId, CharStore.GetUnsealed(saved), CharStore.GetDurability(saved)), "select-ability-worn14");
-            await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "select-ability-worn2");
+            await SendSelfActorAsync(stream, s, TownUserInfo549For(s), "select-ability-worn2");
         }
         else
         {

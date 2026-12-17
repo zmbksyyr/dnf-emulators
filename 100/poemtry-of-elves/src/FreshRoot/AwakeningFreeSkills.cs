@@ -56,14 +56,4 @@ public static class AwakeningFreeSkills
         }
         return skills;
     }
-
-    public static int Cost(CharRow row, int skill, SkillCatalog.Def def, int rank)
-    {
-        if (Rules.Value.TryGetValue(row.Job, out var rules))
-        {
-            var rule = rules.SingleOrDefault(r => r.Skill == skill);
-            if (rule != null && CharStore.GetCompletedQuests(row).Contains(rule.Quest)) return 0;
-        }
-        return SkillCatalog.Cost(def, rank);
-    }
 }

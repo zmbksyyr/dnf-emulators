@@ -9,6 +9,12 @@ public static partial class Packets
 {
 	public static readonly (ushort Slot, uint Skill, ushort Level)[] DefaultSkills;
 
+	// 修炼道场：副本 5000 的 DGN (Dungeon/PoongjinTrainingRoom/PoongjinTrainingRoom.dgn)
+	// 唯一房间是地图 36250 (Map/PoongjinTrainingRoom/11100(0,0)start.map)，无原生怪物。
+	public const uint TrainingRoomDungeon = 5000u;
+	public const uint TrainingRoomMap = 36250u;
+	public static bool IsTrainingRoom(uint dungeonId) => dungeonId == TrainingRoomDungeon;
+
 	public static readonly uint[] AvailableQuestIds;
 
 	private static readonly Dictionary<uint, (byte X, byte Y, (ushort Actor, uint Code, byte Level, byte WireType, byte SpecialPassive, byte SpecialPassiveIndex)[] Monsters)> StartMapRooms;
@@ -35,6 +41,8 @@ public static partial class Packets
 [100000484u] = (1, 0, new (ushort,uint,byte,byte,byte,byte)[]{(402, 109010636u, 135, 0, 0, 255),(403, 109010636u, 135, 0, 0, 255),(404, 109010636u, 135, 0, 0, 255),(405, 109010637u, 135, 0, 0, 255),(406, 109010636u, 135, 0, 0, 255),(407, 109010636u, 135, 0, 0, 255),(408, 109010636u, 135, 0, 0, 255),(409, 109010637u, 135, 0, 0, 255),(410, 109010636u, 135, 0, 0, 255),(411, 109010636u, 135, 0, 0, 255),(412, 109010636u, 135, 0, 0, 255),(413, 109010637u, 135, 0, 0, 255)}),
 [100000485u] = (2, 0, new (ushort,uint,byte,byte,byte,byte)[]{(402, 109011083u, 135, 0, 0, 255)}),
 [100000656u] = (2,0,new (ushort,uint,byte,byte,byte,byte)[]{(402,107002770u,135,3,0,255)}),
+			// 修炼道场地图 36250：起始格 (0,0)，无原生怪物（怪物由修炼道场 UI 在客户端侧召唤）。
+			[36250u] = (0, 0, new (ushort,uint,byte,byte,byte,byte)[0]),
             [53127u] = (0, 0, new (ushort, uint, byte, byte, byte, byte)[3]
 			{
 				(402, 62969u, 1, 0, 0, 255),
@@ -10758,6 +10766,7 @@ public static partial class Packets
 		};
         LoadExtendedQuestRooms();
         LoadSpecialDungeonRooms();
+        LoadGuildRooms();
         LoadTutorialRooms();
         ValidateChesterRooms();
 		Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -11027,7 +11036,9 @@ public static partial class Packets
 	{
 		List<byte> list = new List<byte> { 1 };
 		Wire.PutU16(list, (ushort)questId);
-		Wire.PutU32(list, EpicQuests.IsHunt(questId) ? EpicQuests.HuntProgressBits(row, questId) : 1u);
+		Wire.PutU32(list, row != null && QuestCollectionDrops.Handles(questId)
+            ? QuestCollectionDrops.Remaining(row,questId)
+            : EpicQuests.IsHunt(questId) ? EpicQuests.HuntProgressBits(row, questId) : 1u);
         list.Add(0);
         return list.ToArray();
 	}
@@ -11094,7 +11105,7 @@ public static partial class Packets
 		};
 	}
 
-	public static byte[] ItemMain13(uint gold, List<(int Slot, long ItemId, long Count)> inventory, ushort extraSlots = 0, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null)
+	public static byte[] ItemMain13(uint gold, List<(int Slot, long ItemId, long Count)> inventory, ushort extraSlots = 0, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null)
 	{
 		List<(int, long, long)> list = new List<(int, long, long)>
 		{
@@ -11117,6 +11128,7 @@ public static partial class Packets
 			ApplyUnsealed153(array, item, unsealed);
 			// fix5-repair: bag durability U16@11, keyed by bare bag slot.
 			ApplyDurability153(array, item, item2, durability);
+			ApplyItemEnchant(array, 0, item, item2, enchant);
 			list2.AddRange(array);
 		}
 		return list2.ToArray();
@@ -11190,8 +11202,17 @@ public static partial class Packets
 			cur = v > max ? max : (v < 0 ? 0 : v);
 		BitConverter.GetBytes((ushort)cur).CopyTo(row, offset);
 	}
+	// 称号宝珠附魔：S100 EnchantEquipment 把卡号/U8 阶段写进物品行 core 的 [14]/[18]
+	// （CustomizationRaw）。背包 153B 行 base=0，156B 行 base=3，穿戴 153B 行 base=0。
+	private static void ApplyItemEnchant(byte[] row, int baseOffset, int key, long itemId, Dictionary<int,CharStore.CraftState>? enchant)
+	{
+		if (enchant == null || itemId <= 0) return;
+		if (!enchant.TryGetValue(key, out var e) || e.Item!=itemId || e.EnchantCard==0) return;
+		BitConverter.GetBytes(e.EnchantCard).CopyTo(row, baseOffset + 14);
+		row[baseOffset + 18] = 0;
+	}
 
-	public static byte[] ItemMain13Town(uint gold, List<(int Slot, long ItemId, long Count)> inventory, ushort extraSlots = 0, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null) => ItemMain13(gold,inventory,extraSlots,unsealed,durability);
+	public static byte[] ItemMain13Town(uint gold, List<(int Slot, long ItemId, long Count)> inventory, ushort extraSlots = 0, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null) => ItemMain13(gold,inventory,extraSlots,unsealed,durability,enchant);
 
 	public static byte[] InventoryExpanded66(ushort extraSlots)
 	{
@@ -11390,7 +11411,7 @@ public static partial class Packets
 	// at offset 132, the byte right after the stats block — S100
 	// CharacterPackets.Mode1: U32(statsLen).Raw(stats).U8(slotState).
 	// The client reads it to unlock the aux/magic-stone/earring UI.
-	public static byte[] Mode1Dynamic(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, IReadOnlyList<(int Skill, int Level)> skills, ulong totalExp, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars, System.Collections.Generic.Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed, int job, int level, int growType, int equipSlotStat = 0,Dictionary<int,CharStore.CraftState>? craft=null,Dictionary<int,int>? durability=null,Dictionary<int,CharStore.ChangeAbilityState>? abilities=null)
+	public static byte[] Mode1Dynamic(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, IReadOnlyList<(int Skill, int Level)> skills, ulong totalExp, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars, System.Collections.Generic.Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed, int job, int level, int growType, int equipSlotStat = 0,Dictionary<int,CharStore.CraftState>? craft=null,Dictionary<int,int>? durability=null,Dictionary<int,CharStore.ChangeAbilityState>? abilities=null,int buffSkill=0)
 	{
 		byte[] array = Mode1WithEquipment(equipment, template, wornAvatars, unsealed,craft,durability,abilities);
 		int num = equipment.Sum(((int EquipSlot, uint ItemId) e) => Mode1RowLength(e.EquipSlot, unsealed)+(craft?.GetValueOrDefault(65536+e.EquipSlot)?.Emblems?.Length??0)*4);
@@ -11410,6 +11431,17 @@ public static partial class Packets
 		byte[] stats = CharacterStats.BuildStatsBlock(job, level, growType);
 		stats.CopyTo(array2, 40);
 		array2[132] = (byte)equipSlotStat;
+// Buff强化（技能换装）选择位。原生 CharacterPackets.Mode1 在
+// 「EquipmentRows → U32 clone_title → U8 符文数+符文 → U8 玉荣数+玉荣」
+// 之后紧跟 U16：full 模式固定写 0，精简模式写 actor id。
+// 客户端该位置被读成 BUFF 技能，完整刷新写 0 就会把已登记的选择清空，
+// 这也是「重选角色后面板归空、重新勾选技能才恢复」的直接原因。
+// 偏移随穿戴行长度后移（+1 是行数上界之外的行长），不能写死索引。
+if (buffSkill > 0)
+{
+	int buffAt = 140 + num;
+	if (buffAt + 2 <= array2.Length) BitConverter.GetBytes((ushort)buffSkill).CopyTo(array2, buffAt);
+}
 		return array2;
 	}
 
@@ -11464,6 +11496,23 @@ public static partial class Packets
 		return list.ToArray();
 	}
 
+	// 角色服务快照 N897 (77B): U8(1)+U16(1)+U16(0) 头 + 8 行 [U32(0), U32(到期unix), U8(已用)]。
+	// 槽位沿用 etc/chn_characpremium.etc / (r)cerashop.etc [selectable character premium] 的 slot 编号。
+	public static byte[] PremiumServicesSnapshot(IReadOnlyDictionary<byte, long> deadlines, long now)
+	{
+		byte[] body = new byte[77];
+		body[0] = 1;
+		body[1] = 1;
+		for (byte slot = 0; slot < 8; slot++)
+		{
+			long expiry = 0L;
+			if (deadlines != null && deadlines.TryGetValue(PremiumContracts.ServiceKey(slot), out long value) && value > now)
+				expiry = Math.Min(value, uint.MaxValue);
+			BitConverter.GetBytes((uint)expiry).CopyTo(body, 5 + slot * 9 + 4);
+		}
+		return body;
+	}
+
 	public static byte[] CashShopPurchased(uint commodity, int total, int completed)
 	{
 		List<byte> list = new List<byte> { 1, 0 };
@@ -11489,7 +11538,7 @@ public static partial class Packets
 		return list.ToArray();
 	}
 
-	private static byte[] InventoryRow156(int slot, long itemId, long count, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null)
+	private static byte[] InventoryRow156(int slot, long itemId, long count, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null)
 	{
 		byte[] array = new byte[156];
 		array[0] = 0;
@@ -11500,17 +11549,18 @@ public static partial class Packets
 		ApplyUnsealed156(array, slot, unsealed);
 		// fix5-repair: 156B row = 3B prefix + 153B row, durability @11+3=14.
 		ApplyDurability153(array, slot, itemId, durability, 14);
+		ApplyItemEnchant(array, 3, slot, itemId, enchant);
 		return array;
 	}
 
-	public static byte[] NewItem916(int slot, long itemId, long count, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null)
+	public static byte[] NewItem916(int slot, long itemId, long count, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null)
 	{
-		return InventoryRow156(slot, itemId, count, unsealed, durability);
+		return InventoryRow156(slot, itemId, count, unsealed, durability, enchant);
 	}
 
-	public static byte[] UpdateItem14(int slot, long itemId, long count, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null)
+	public static byte[] UpdateItem14(int slot, long itemId, long count, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null)
 	{
-		return InventoryRow156(slot, itemId, count, unsealed, durability);
+		return InventoryRow156(slot, itemId, count, unsealed, durability, enchant);
 	}
 
 	// DIAG fix-worn14: UPDATE_ITEM_LIST (opcode 14) worn-slot delta, sent on
@@ -11524,15 +11574,16 @@ public static partial class Packets
     public static byte[] WornSnapshot13(CharRow row) {
         var equipment=CharStore.GetEquipment(row).Where(e=>e.EquipSlot>=11 && GiftCatalog.AvatarSlot(e.ItemId)<0).OrderBy(e=>CharStore.ActorSlotForEquipSlot(e.EquipSlot)).ToArray();
         var seals=CharStore.GetUnsealed(row);var durability=CharStore.GetDurability(row);
-        var talismans=CharStore.GetWornTalismans(row);var petRows=PetInventory.Worn(PetInventory.Read(row),(CharStore.GetEquipSlotStat(row)&32)!=0);
+        var talismans=CharStore.GetWornTalismans(row);var petRows=PetInventory.WornSnapshot(PetInventory.Read(row),(CharStore.GetEquipSlotStat(row)&32)!=0);
+        var enchant=CharStore.GetItemEnchant(row);
         var result=new List<byte>{3};Wire.PutU16(result,checked((ushort)(equipment.Length+talismans.Count+BitConverter.ToUInt16(petRows,1))));
-        foreach(var item in equipment){var delta=WornUpdate14(CharStore.ActorSlotForEquipSlot(item.EquipSlot),item.EquipSlot,item.ItemId,seals,durability);result.AddRange(delta.AsSpan(3).ToArray());}
+        foreach(var item in equipment){var delta=WornUpdate14(CharStore.ActorSlotForEquipSlot(item.EquipSlot),item.EquipSlot,item.ItemId,seals,durability,enchant);result.AddRange(delta.AsSpan(3).ToArray());}
         foreach(var talisman in talismans.OrderBy(t=>t.Slot)){var core=new byte[153];BitConverter.GetBytes((ushort)talisman.Slot).CopyTo(core,0);BitConverter.GetBytes(talisman.Item).CopyTo(core,2);BitConverter.GetBytes(1u).CopyTo(core,6);talisman.Sockets.CopyTo(core,114);result.AddRange(core);}
-        // Container3 is a complete snapshot: pet row26 must accompany equipment.
+        // Container3 is a complete snapshot of the worn pet channel: creature 26 + artifacts 27/28/29 (+ skin 33 when unlocked), each a 153B Core153 row or its 0xFFFFFFFF delete row.
         result.AddRange(petRows.AsSpan(3).ToArray());return result.ToArray();
     }
 
-	public static byte[] WornUpdate14(int actorSlot, int equipSlot, long itemId, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null)
+	public static byte[] WornUpdate14(int actorSlot, int equipSlot, long itemId, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null)
 	{
 		List<byte> list = new List<byte> { 3 };
 		Wire.PutU16(list, 1);
@@ -11546,6 +11597,7 @@ public static partial class Packets
 			ApplyUnsealed153Worn(row, equipSlot, unsealed);
 			// fix5-repair: worn durability U16@11, keyed 65536 + EquipSlot.
 			ApplyDurability153(row, 65536 + equipSlot, itemId, durability);
+			ApplyItemEnchant(row, 0, 65536 + equipSlot, itemId, enchant);
 		}
 		else
 		{
@@ -11842,7 +11894,9 @@ public static partial class Packets
 			PutU8(list, monsters[i].Item5);
 			PutU8(list, monsters[i].Item6);
 			Wire.PutU32(list, NativeMonsterTeam(mapId,monsters[i].Item1));
-			PutU8(list, WisdomPhase(mapId,monsters[i].Item1)==0&&IsExtendedFriend(mapId,monsters[i].Item1)?(byte)1:(byte)0);
+			// A hostile cinematic double still belongs to the enemy faction on the wire.
+			bool stagedEnemy=IsStoryExtra(mapId,monsters[i].Item1) && NativeMonsterTeam(mapId,monsters[i].Item1)==100;
+			PutU8(list, !stagedEnemy&&WisdomPhase(mapId,monsters[i].Item1)==0&&IsExtendedFriend(mapId,monsters[i].Item1)?(byte)1:(byte)0);
 		}
 		PutZ(list, 3);
 		PutU8(list, byte.MaxValue);
@@ -11855,6 +11909,9 @@ public static partial class Packets
         var special=SpecialDungeons.Find(dungeonId);if(special!=null)return special.Rooms.OrderBy(r=>r.Id==special.First?0:1).Select(r=>r.Id).ToArray();
 		return dungeonId switch
 		{
+            // 修炼道场 (Dungeon/PoongjinTrainingRoom/PoongjinTrainingRoom.dgn) 唯一房间 36250，
+            // 缺这条会回落到 dungeonId=5000 当 mapId，客户端加载不存在的地图脚本直接崩溃。
+            TrainingRoomDungeon => new uint[]{TrainingRoomMap},
             100000003u => new uint[]{100000090u,100000092u,100000093u,100000096u,100000097u,100000099u},
             100000151u => new uint[]{100000221u,100000222u},
             100000196u => new uint[]{100000486u,100000487u,100000548u},
@@ -12583,7 +12640,7 @@ private static readonly Dictionary<uint, int> DungeonBasisLevel = new Dictionary
         Wire.PutU32(list, kills?.SuperChampion ?? 0u);
         Wire.PutU32(list, kills?.Boss ?? 0u);
         // N35 reads a counted map after the four rank values and before cards.
-        // Named rows look up the death actor ID. The marker never grants EXP.
+        // Named rows carry one kill per actor. Boss and total EXP are encoded separately.
         var namedActors = kills?.NamedActors.ToArray() ?? Array.Empty<uint>();
         Wire.PutU32(list, (uint)namedActors.Length);
         foreach (uint actorId in namedActors)

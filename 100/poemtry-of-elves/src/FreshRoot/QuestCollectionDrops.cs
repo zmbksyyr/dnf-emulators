@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
@@ -10,6 +10,10 @@ public static class QuestCollectionDrops {
   var entries=JsonSerializer.Deserialize<Definition[]>(file).ToDictionary(q=>q.Id);
   foreach(var (id,item,count) in ExpertJobs.Collections)
    entries[id]=new Definition(id,new[]{item,count},Array.Empty<int>(),Array.Empty<int[]>());
+  entries[3473]=new Definition(3473,new[]{(int)CharStore.DestructionFragment,3},Array.Empty<int>(),Array.Empty<int[]>());
+  // Character equipment follow-ups require existing clear cubes, no NPC meeting.
+  foreach(var (id,cubes) in new[]{(676u,100),(677u,200),(2711u,300)})
+   entries[id]=new Definition(id,[3037,cubes],[],[]);
   return entries;
  });
  public static bool Handles(uint quest)=>Catalog.Value.ContainsKey(quest);
@@ -54,10 +58,27 @@ public sealed partial class CharStore {
   var updates=new List<(int Slot,long Item,long Count)>();var q=QuestCollectionDrops.Get(quest);
   if(expected==null||q==null||!GetAcceptedQuests(expected).Contains(quest)||GetCompletedQuests(expected).Contains(quest)||!QuestCatalog.CharacterEligible(expected,quest)||QuestCollectionDrops.Remaining(expected,quest)!=0)return(null,updates);
   var inv=GetInventory(expected);
-  foreach(var need in QuestCollectionDrops.Required(q)) {
+  if(quest==3473) {
+   // Combine the three-item debit and four-item credit in the same state commit.
+   var current=QuestCollectionDrops.Held(expected,DestructionFragment);
+   var settled=SetFragmentTotal(expected,current-3+4);
+   if(settled==null)return(null,new());
+   inv=GetInventory(expected with {StateJson=settled});
+   updates.AddRange(inv.Where(i=>i.ItemId==DestructionFragment));
+  }
+  else foreach(var need in QuestCollectionDrops.Required(q)) {
    long remaining=need.Value;
    for(int i=inv.Count-1;i>=0&&remaining>0;i--)if(inv[i].ItemId==need.Key){var item=inv[i];long used=Math.Min(remaining,item.Count);remaining-=used;long left=item.Count-used;inv.RemoveAt(i);if(left>0)inv.Add((item.Slot,item.ItemId,left));updates.Add((item.Slot,left>0?item.ItemId:4294967295L,left));}
    if(remaining>0)return(null,new());
+  }
+  if(quest is 676 or 677 or 2711){
+   // Debit and equipment must commit together, even if the bag is full.
+   var items=QuestRewards.Resolve(expected,quest,0xffff).Items;
+   if(items.Count!=1||items[0].Count!=1)return(null,new());
+   int slot=FirstFreeSlot(inv.Select(i=>i.Slot).ToHashSet(),9,Math.Min(64,32+GetExpansionExtraSlots(expected)));
+   if(slot<0)return(null,new());
+   inv.Add((slot,items[0].Item,1));
+   updates.Add((slot,items[0].Item,1));
   }
   var accepted=GetAcceptedQuests(expected).Where(id=>id!=quest).ToList();var completed=GetCompletedQuests(expected);completed.Add(quest);
   var state=WithCompletedQuests(WithAcceptedQuests(WithInventory(expected.StateJson,inv),accepted),completed);

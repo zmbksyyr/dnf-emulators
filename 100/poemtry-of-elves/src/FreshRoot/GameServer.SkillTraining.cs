@@ -10,6 +10,7 @@ public sealed partial class GameServer
     private static bool CanManageSkills(GameSession s) => s.Phase is "Town" or "DuelLobby";
 
     private async Task HandleSkillResetAsync(Stream stream,GameSession s,byte[] body) {
+        if(!IsDuelChannel(s)&&s.Selected!=null&&s.Account!=null&&s.Selected.AccountId==s.Account){var fixedRow=_store.NormalizeSkillQuestDiscount(s.Selected);if(fixedRow!=null){s.Selected=fixedRow;int fixIndex=s.Roster.FindIndex(c=>c.Id==fixedRow.Id);if(fixIndex>=0)s.Roster[fixIndex]=fixedRow;}}
         bool valid=s.Selected!=null&&s.Account==s.Selected.AccountId&&CanManageSkills(s)&&body.Length==2&&body[0]<=1&&body[1]<=1;
         bool duel=IsDuelChannel(s);var updated=valid?(duel?_store.ResetDuelLearnedSkills(s.Account!,s.Selected!):_store.ResetLearnedSkills(s.Selected!)):null;
         if(updated!=null)ApplyTicketRow(s,updated);
@@ -20,6 +21,8 @@ public sealed partial class GameServer
     private async Task HandleSkillTrainingAsync(Stream stream,GameSession s,byte[] body) {
         async Task Fail(string why){_log.Write("DIAG skill29 rejected "+why);await SendAsync(stream,s,1,29,Packets.BuySkillFail(217),"skill29-fail");}
         if(s.Selected==null||s.Account==null||s.Selected.AccountId!=s.Account||(!CanManageSkills(s)&&s.Phase!="Dungeon")||body.Length<7){await Fail("context/body");return;}
+        var fixedRow=IsDuelChannel(s)?null:_store.NormalizeSkillQuestDiscount(s.Selected);
+        if(fixedRow!=null){s.Selected=fixedRow;int fixIndex=s.Roster.FindIndex(c=>c.Id==fixedRow.Id);if(fixIndex>=0)s.Roster[fixIndex]=fixedRow;}
         var row=s.Selected;int tree=body[0],count=body[1];
         if((tree!=0&&tree!=1&&tree!=255)||count<1||(body.Length!=3+4*count&&body.Length!=7+4*count)){await Fail("tree/length");return;}
         int mode=body[2+4*count];if(mode!=0&&mode!=1&&mode!=3){await Fail("mode");return;}
@@ -34,6 +37,7 @@ public sealed partial class GameServer
         if (!duel) foreach (var floor in AwakeningFreeSkills.Floors(row)) floors[floor.Key] = Math.Max(floors.GetValueOrDefault(floor.Key), floor.Value);
         var legacyFreeRanks = duel ? CharStore.DuelLegacyFreeRanks(row, skills) : null;
         int? learningLevel = duel ? DuelSkillRules.LearningLevel : null;
+        bool questDiscount = CharStore.GetCompletedQuests(row).Contains(SkillQuestDiscounts.QuestId);
         for(int i=0;i<count;i++) {
             int at=2+4*i,id=body[at]|body[at+1]<<8,refund=body[at+2],n=body[at+3];
             if(!seen.Add(id)||refund>1||n==0){await Fail("skill/direction");return;}
@@ -59,7 +63,7 @@ public sealed partial class GameServer
             if (legacyFreeRanks?.Contains(id) == true) firstPaidRank = Math.Max(2, firstPaidRank);
             long cost = 0;
             for (int rank = firstPaidRank; rank <= Math.Max(target, old.Level); rank++)
-                cost += duel ? SkillCatalog.Cost(def, rank) : AwakeningFreeSkills.Cost(row, id, def, rank);
+                cost += duel ? SkillCatalog.Cost(def, rank) : SkillQuestDiscounts.Cost(row.Job, id, def, rank, questDiscount);
             if(refund==1)cost=-cost;
             if(def.UsesTp)tpDelta+=checked((int)cost);else spDelta+=cost;
             int slot=skills.ContainsKey(id)?old.Slot:SkillCatalog.AllocateSlot(used,def.Active);used.Add(slot);

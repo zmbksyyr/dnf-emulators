@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 
 namespace FreshRoot;
 
-public sealed class AuthHttpHost
+public sealed partial class AuthHttpHost
 {
 	public const int Port = 5052;
 
@@ -26,11 +26,14 @@ public sealed class AuthHttpHost
 
 	private TcpListener? _listener;
 
-	public AuthHttpHost(CharStore store, FileLog log, AuthPending pending)
+	private readonly GameServer? _game;
+
+    public AuthHttpHost(CharStore store, FileLog log, AuthPending pending, GameServer? game=null)
 	{
 		_store = store;
 		_log = log;
 		_pending = pending;
+        _game=game;
 	}
 
 	private static IPAddress GetAuthBindAddress()
@@ -118,7 +121,12 @@ public sealed class AuthHttpHost
 					return;
 				}
 				var (text, text2, body) = tuple.Value;
-				if (text != "POST" || (text2 != "/auth/login" && text2 != "/auth/register"))
+				if (_game!=null && text2=="/workshop" && client.Client.RemoteEndPoint is IPEndPoint peer && IPAddress.IsLoopback(peer.Address))
+                {
+                    await WorkshopRequestAsync(stream,text,body,ct);
+                    return;
+                }
+                if (text != "POST" || (text2 != "/auth/login" && text2 != "/auth/register"))
 				{
 					await WriteJsonAsync(stream, 404, new
 					{
@@ -135,7 +143,7 @@ public sealed class AuthHttpHost
 				}
 				else
 				{
-					(status, payload) = Login(body);
+					(status, payload) = Login(body, client.Client);
 				}
 				await WriteJsonAsync(stream, status, payload, ct);
 			}
@@ -175,7 +183,7 @@ public sealed class AuthHttpHost
 		});
 	}
 
-	private (int Status, object Payload) Login(byte[] body)
+	private (int Status, object Payload) Login(byte[] body, Socket connection)
 	{
 		var (text, password, mac, text2) = ParseCredentials(body);
 		if (text2 != null)
@@ -215,7 +223,9 @@ public sealed class AuthHttpHost
 			});
 		}
 		_log.Write($"DIAG auth-login account={text} mac={AuthPending.NormalizeMac(mac)} result=verified");
-		_pending.Set(text, mac);
+		var launcher = LocalLaunch.Peer(connection);
+        _pending.SetVerified(text, mac, launcher);
+        if (launcher != null) _log.Write($"DIAG verified-launcher name={launcher.Name} pid={launcher.Id}");
 		return (Status: 200, Payload: new
 		{
 			ok = true,
@@ -327,7 +337,7 @@ public sealed class AuthHttpHost
 			404 => "Not Found", 
 			_ => "OK", 
 		};
-		string s2 = $"HTTP/1.1 {status} {value}\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n";
+		string s2 = $"HTTP/1.1 {status} {value}\r\nCache-Control: no-store\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n";
 		await stream.WriteAsync(Encoding.ASCII.GetBytes(s2), ct);
 		await stream.WriteAsync(body, ct);
 	}
