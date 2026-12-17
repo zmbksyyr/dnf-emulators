@@ -2200,11 +2200,24 @@ public sealed partial class GameServer
 
     public static bool CanRetryWisdom(GameSession s)=>s.Selected!=null&&s.Account==s.Selected.AccountId&&CharStore.GetFatigue(s.Selected)>0&&CharStore.GetInventory(s.Selected).Where(i=>i.ItemId==10312874).Sum(i=>i.Count)>=18;
     private async Task DispatchAsync(Stream stream,GameSession s,string remote,ushort op,byte[] body){
-        if (_testCommandContext.Value) { await DispatchTestSerializedAsync(stream,s,remote,op,body); return; }
-        await _testCommandGate.WaitAsync();
-        _testCommandContext.Value = true;
-        try { await DispatchTestSerializedAsync(stream,s,remote,op,body); }
-        finally { _testCommandContext.Value = false; _testCommandGate.Release(); }
+        try{
+            if (_testCommandContext.Value) { await DispatchTestSerializedAsync(stream,s,remote,op,body); return; }
+            await _testCommandGate.WaitAsync();
+            _testCommandContext.Value = true;
+            try { await DispatchTestSerializedAsync(stream,s,remote,op,body); }
+            finally { _testCommandContext.Value = false; _testCommandGate.Release(); }
+        }
+        catch(Exception ex) when(ex is not IOException && ex is not OperationCanceledException){
+            _log.Write($"DIAG dispatch-error op={op} remote={remote} account={s.Account??"-"} char={s.Selected?.Id} error={ex.GetType().Name}: {ex.Message}");
+            try{
+                if(op==16){
+                    await SendAsync(stream,s,1,16,Packets.Fail(20),"dispatch-error16");
+                    await SendAsync(stream,s,0,488,CrystalNotice488("副本进入处理异常，请重试。"),"dispatch-error488");
+                }else{
+                    await SendAsync(stream,s,0,488,CrystalNotice488("服务器处理异常，请稍后重试。"),"dispatch-error488");
+                }
+            }catch(Exception inner){_log.Write($"DIAG dispatch-error-notify-failed op={op} error={inner.Message}");}
+        }
     }
     private async Task DispatchTestSerializedAsync(Stream stream,GameSession s,string remote,ushort op,byte[] body){
         var before=s.Selected;
