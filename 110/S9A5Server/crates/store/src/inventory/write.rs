@@ -1,20 +1,18 @@
-use super::load;
+use super::{AssetScope, load};
 use crate::{economy, shops};
 use anyhow::{Result, ensure};
-use game::{
-    accounts::AccountId,
-    inventory::{Assets, Container},
-};
+use game::inventory::{Assets, Container};
 use rusqlite::{Transaction, params};
 use std::collections::BTreeMap;
 
 pub(crate) fn save(
     tx: &Transaction<'_>,
-    account: AccountId,
+    scope: AssetScope,
     character: u16,
     before: Assets,
     mut after: Assets,
 ) -> Result<Assets> {
+    let account = scope.account;
     ensure!(
         before.character == character && after.character == character,
         "资产归属不可变更"
@@ -141,7 +139,7 @@ pub(crate) fn save(
         role_changed,
         account_changed,
     )?;
-    let saved = load(tx, account, character)?;
-    ensure!(saved == after, "资产写入结果不一致");
+    let saved = load(tx, scope, character)?;
+    ensure!(saved == after, crate::StoreError::AssetWriteMismatch);
     Ok(saved)
 }

@@ -12,43 +12,49 @@ pub(crate) use read::load;
 use rusqlite::{Transaction, params};
 pub(crate) use write::save;
 
+/// 由已绑定的仓储提供，资产加载和写后复核共用同一账号及实例配置。
+#[derive(Clone, Copy)]
+pub(crate) struct AssetScope {
+    pub(crate) account: AccountId,
+    pub(crate) shared_materials: bool,
+}
+
 /// 复用调用方的写事务，先核对角色归属及版本，再读取物品和执行变更。
 pub(crate) fn edit_at_revision(
     tx: &Transaction<'_>,
-    account: AccountId,
+    scope: AssetScope,
     character: u16,
     revision: i64,
     edit: impl FnOnce(&mut Assets) -> Result<()>,
 ) -> Result<Assets> {
-    let before = read::load_at_revision(tx, account, character, Some(revision))?;
+    let before = read::load_at_revision(tx, scope, character, Some(revision))?;
     let mut after = before.clone();
     edit(&mut after)?;
-    save(tx, account, character, before, after)
+    save(tx, scope, character, before, after)
 }
 
 impl Store {
     pub fn update_legacy_bags(&self, update: impl Fn(&mut Assets)) -> Result<()> {
-        let mut db = self.conn()?;
-        let tx = crate::database::diagnostics::write(&mut db)?;
-        let characters = tx
-            .prepare(
-                "SELECT DISTINCT i.character_id FROM character_items i
+        self.write(|tx| {
+            let characters = tx
+                .prepare(
+                    "SELECT DISTINCT i.character_id FROM character_items i
                       JOIN characters c ON c.id=i.character_id
                       WHERE c.account=? AND i.container=0 AND i.slot < ?",
-            )?
-            .query_map(
-                params![self.account_id().0, game::inventory::BAG_LEGACY_CAPACITY],
-                |row| row.get(0),
-            )?
-            .collect::<rusqlite::Result<Vec<u16>>>()?;
-        for character in characters {
-            let before = load(&tx, self.account_id(), character)?;
-            let mut after = before.clone();
-            update(&mut after);
-            save(&tx, self.account_id(), character, before, after)?;
-        }
-        tx.commit()?;
-        Ok(())
+                )?
+                .query_map(
+                    params![self.account_id().0, game::inventory::BAG_LEGACY_CAPACITY],
+                    |row| row.get(0),
+                )?
+                .collect::<rusqlite::Result<Vec<u16>>>()?;
+            for character in characters {
+                let before = load(tx, self.asset_scope(), character)?;
+                let mut after = before.clone();
+                update(&mut after);
+                save(tx, self.asset_scope(), character, before, after)?;
+            }
+            Ok(())
+        })
     }
 }
 
@@ -64,11 +70,7 @@ impl AssetRepository for Store {
     }
 
     fn assets(&self, character: u16) -> Result<Assets> {
-        let mut db = self.conn()?;
-        let tx = db.transaction()?;
-        let assets = load(&tx, self.account_id(), character)?;
-        tx.commit()?;
-        Ok(assets)
+        self.snapshot(|tx| load(tx, self.asset_scope(), character))
     }
 
     fn edit_assets(
@@ -77,14 +79,12 @@ impl AssetRepository for Store {
         revision: i64,
         edit: impl FnOnce(&mut Assets, &game::Role) -> Result<()>,
     ) -> Result<Assets> {
-        let mut db = self.conn()?;
-        let tx = crate::database::diagnostics::write(&mut db)?;
-        let account = self.account_id();
-        let saved = edit_at_revision(&tx, account, character, revision, |assets| {
-            let role = crate::characters::load_role(&tx, account, character)?;
-            edit(assets, &role)
-        })?;
-        tx.commit()?;
-        Ok(saved)
+        self.write(|tx| {
+            let account = self.account_id();
+            edit_at_revision(tx, self.asset_scope(), character, revision, |assets| {
+                let role = crate::characters::load_role(tx, account, character)?;
+                edit(assets, &role)
+            })
+        })
     }
 }

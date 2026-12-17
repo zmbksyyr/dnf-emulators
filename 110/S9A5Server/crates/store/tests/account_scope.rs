@@ -8,7 +8,7 @@ use game::{
     shops::{PurchaseLimit, PurchaseOwner, PurchasePeriod},
 };
 use rusqlite::Connection;
-use s9_store::{Database, Store};
+use s9_store::{Database, Store, StoreError};
 use std::{
     path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
@@ -179,6 +179,178 @@ fn shared_connection_keeps_bindings_and_asset_commits_isolated() -> Result<()> {
             (1, gold)
         );
     }
+    Ok(())
+}
+
+#[test]
+fn material_config_is_instance_local_and_reopening_preserves_items() -> Result<()> {
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let file = Scratch(std::env::temp_dir().join(format!("store-materials-{nonce}.sqlite")));
+    let first = AccountId(17);
+    let second = AccountId(23);
+    {
+        let db = Database::open(&file.0, first, &[(role(1), None)], true)?;
+        file.add_account(second)?;
+        let a = db.bind(first)?;
+        let b = db.bind(second)?;
+        b.create_role(role(2), 1, Some(42), |_, _, _| Ok(()))?;
+        Connection::open(&file.0)?.execute(
+            "INSERT INTO account_material_items VALUES(17,363,1,1,42,7,'null')",
+            [],
+        )?;
+        let off = Store::open(&file.0, first, &[], false)?;
+        assert!(a.assets(1)?.shared_materials);
+        let bound = b.town_snapshot(2, [])?.1;
+        assert!(bound.shared_materials);
+        assert_eq!(bound.items.len(), 1);
+        let saved = off.edit_assets(1, 0, |assets, _| {
+            assert!(!assets.shared_materials);
+            assets.gold += 1;
+            Ok(())
+        })?;
+        assert!(!saved.shared_materials);
+        assert_eq!(saved.items[0].quantity, 7);
+        assert!(a.assets(1)?.shared_materials);
+    }
+    for enabled in [false, true] {
+        let assets = Store::open(&file.0, first, &[], enabled)?.assets(1)?;
+        assert_eq!(assets.shared_materials, enabled);
+        assert_eq!(assets.gold, 1);
+        assert_eq!(assets.items[0].quantity, 7);
+        assert_eq!(
+            assets.items[0].position,
+            game::inventory::Position::shared_material(363)?
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn quest_and_pickup_use_the_bound_material_config() -> Result<()> {
+    let run: game::dungeons::Run = serde_json::from_value(serde_json::json!({
+        "id":9, "room":0, "loaded":true, "dead":false, "started":1, "settled":false,
+        "dungeon":3, "map":2, "checkpoint_at":1, "keys":[], "monsters":[], "killed":[],
+        "ground":{"42":{"key":42, "template":0, "quantity":1}}
+    }))?;
+    let mut next = run.clone();
+    next.collected(42);
+    for enabled in [false, true] {
+        let db = Store::open(
+            std::path::Path::new(":memory:"),
+            AccountId(17),
+            &[(role(1), None)],
+            enabled,
+        )?;
+        let (_, saved, _) = db.claim_progress(
+            1,
+            17,
+            0,
+            |progress, assets| {
+                assert_eq!(assets.shared_materials, enabled);
+                progress.claimed = true;
+                assets.gold += 1;
+                Ok(())
+            },
+            None::<fn(&mut Role, &game::inventory::Assets) -> Result<()>>,
+        )?;
+        assert_eq!(saved.shared_materials, enabled);
+        db.checkpoint_solo(1, None, Some(&run))?;
+        let conflict = db.checkpoint_solo(1, None, Some(&run)).unwrap_err();
+        assert_eq!(conflict.downcast_ref(), Some(&StoreError::SoloRunChanged));
+        db.collect_solo_drop(1, &run, &next, 42, |before, after, _| {
+            assert_eq!(before.shared_materials, enabled);
+            assert_eq!(after.shared_materials, enabled);
+            after.gold += 1;
+            Ok(())
+        })?;
+        let read = db.assets(1)?;
+        assert_eq!((read.gold, read.shared_materials), (2, enabled));
+        assert_eq!(db.solo_run(1, 3)?, Some(next.clone()));
+    }
+    Ok(())
+}
+
+#[test]
+fn late_asset_conflicts_and_readback_mismatch_roll_back_both_balances() -> Result<()> {
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let file = Scratch(std::env::temp_dir().join(format!("store-balances-{nonce}.sqlite")));
+    let store = Store::open(&file.0, AccountId(17), &[(role(1), None)], false)?;
+    let db = Connection::open(&file.0)?;
+    let before = store.assets(1)?;
+    for (trigger, expected) in [
+        (
+            "BEFORE UPDATE ON character_assets BEGIN SELECT RAISE(IGNORE); END",
+            StoreError::CharacterAssetsChanged,
+        ),
+        (
+            "BEFORE UPDATE ON account_warehouse BEGIN SELECT RAISE(IGNORE); END",
+            StoreError::AccountWarehouseChanged,
+        ),
+        (
+            "AFTER UPDATE ON account_warehouse BEGIN UPDATE character_assets SET gold=0; END",
+            StoreError::AssetWriteMismatch,
+        ),
+    ] {
+        db.execute_batch(&format!("CREATE TRIGGER conflict {trigger};"))?;
+        let error = store
+            .edit_assets(1, before.revision, |assets, _| {
+                assets.gold += 1;
+                assets.account_warehouse.capacity = 8;
+                assets.account_warehouse.gold += 1;
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!(error.downcast_ref(), Some(&expected), "{error:#}");
+        assert_eq!(store.assets(1)?, before);
+        db.execute_batch("DROP TRIGGER conflict;")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn role_and_asset_rejections_are_typed() -> Result<()> {
+    let store = Store::open(
+        std::path::Path::new(":memory:"),
+        AccountId(17),
+        &[(role(1), None)],
+        false,
+    )?;
+    for (capacity, expected) in [
+        (1, StoreError::RosterFull),
+        (2, StoreError::CharacterNameTaken),
+    ] {
+        let error = store
+            .create_role(role(1), capacity, None, |_, _, _| Ok(()))
+            .unwrap_err();
+        assert_eq!(error.downcast_ref(), Some(&expected));
+    }
+    let error = store.edit_assets(1, 1, |_, _| unreachable!()).unwrap_err();
+    assert_eq!(
+        error.downcast_ref(),
+        Some(&StoreError::AssetRevisionConflict)
+    );
+    Ok(())
+}
+
+#[test]
+fn pending_check_neither_creates_nor_migrates_a_save() -> Result<()> {
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let file = Scratch(std::env::temp_dir().join(format!("store-readonly-{nonce}.sqlite")));
+    let check = |id| Store::has_pending_tutorial_or_solo(&file.0, AccountId(id));
+    assert!(check(17).is_err());
+    assert!(!file.0.exists());
+
+    Connection::open(&file.0)?.execute_batch(
+        r#"CREATE TABLE characters(id INTEGER, account INTEGER, state TEXT);
+           CREATE TABLE solo_runs(character_id INTEGER);
+           INSERT INTO characters VALUES(1,17,'{}'),(2,23,'{"pending_tutorial":1}'),(3,24,'{}');
+           INSERT INTO solo_runs VALUES(3);"#,
+    )?;
+    let before = std::fs::read(&file.0)?;
+    assert!(!check(17)?);
+    assert!(check(23)?);
+    assert!(check(24)?);
+    assert_eq!(std::fs::read(&file.0)?, before);
     Ok(())
 }
 

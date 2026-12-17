@@ -32,7 +32,12 @@ fn character_options_save_and_recover_for_each_slot() {
        BEGIN SELECT RAISE(ABORT, 'test'); END;",
     )
     .unwrap();
-    assert!(dispatch(&app, &mut session, 439, &settings).is_empty());
+    let (reply, writes) = store::observe_writes(|| dispatch(&app, &mut session, 439, &settings));
+    assert!(reply.is_empty());
+    assert_eq!(
+        (writes.commits, writes.rollbacks, writes.failures),
+        (0, 0, 0)
+    );
     dispatch(&app, &mut session, 7, &[]);
     assert!(dispatch(&app, &mut session, 4, &[2, 0]).contains(&pristine));
     drop(db);
@@ -77,6 +82,12 @@ fn account_options_use_v50_length_and_are_shared_before_and_after_select() {
     assert_eq!(wire::u32at(defaults, 818).unwrap(), 300);
     dispatch(&app, &mut session, 7, &[]);
     assert!(dispatch(&app, &mut session, 197, &options).is_empty());
+    let (reply, writes) = store::observe_writes(|| dispatch(&app, &mut session, 197, &options));
+    assert!(reply.is_empty());
+    assert_eq!(
+        (writes.commits, writes.rollbacks, writes.failures),
+        (0, 0, 0)
+    );
     drop(app);
 
     let app = App::fixture(&path, None).unwrap();

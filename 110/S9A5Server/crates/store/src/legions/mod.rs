@@ -5,20 +5,19 @@ use rusqlite::params;
 
 impl Store {
     pub fn checkpoint(&self, id: u16, run: &Island) -> Result<()> {
-        let mut db = self.conn()?;
-        let tx = crate::database::diagnostics::write(&mut db)?;
-        require_role(&tx, self.account_id(), id)?;
-        if run.stage == Stage::Recruiting {
-            tx.execute("DELETE FROM island_runs WHERE character_id=?", [id])?;
-        } else {
-            tx.execute(
-                "INSERT INTO island_runs VALUES(?,?)
+        self.write(|tx| {
+            require_role(tx, self.account_id(), id)?;
+            if run.stage == Stage::Recruiting {
+                tx.execute("DELETE FROM island_runs WHERE character_id=?", [id])?;
+            } else {
+                tx.execute(
+                    "INSERT INTO island_runs VALUES(?,?)
                  ON CONFLICT(character_id) DO UPDATE SET state=excluded.state",
-                params![id, serde_json::to_string(run)?],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
+                    params![id, serde_json::to_string(run)?],
+                )?;
+            }
+            Ok(())
+        })
     }
 
     pub fn resume(&self, id: u16) -> Result<Option<Island>> {

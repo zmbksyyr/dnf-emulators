@@ -3,6 +3,8 @@ mod config;
 #[cfg(debug_assertions)]
 pub mod experiment;
 mod request;
+#[cfg(test)]
+mod tests;
 pub use config::{Level, Logging};
 pub use request::{LogContext, SessionLog};
 use serde::Serialize;
@@ -135,14 +137,23 @@ pub fn observe<T>(work: impl FnOnce() -> anyhow::Result<T>) -> (anyhow::Result<T
                 ("database", "transaction_failed")
             } else if e.is::<std::io::Error>() || e.is::<serde_json::Error>() {
                 ("handle", "internal_error")
+            } else if let Some(error) = e.downcast_ref::<store::StoreError>() {
+                use store::StoreError::*;
+                match error {
+                    CharacterNameTaken => ("validate", "name_taken"),
+                    RosterFull => ("validate", "roster_full"),
+                    AssetRevisionConflict
+                    | CharacterAssetsChanged
+                    | AccountWarehouseChanged
+                    | SoloRunChanged => ("validate", "revision_conflict"),
+                    AssetWriteMismatch | DatabaseMutexPoisoned => ("database", "storage_invariant"),
+                }
             } else {
                 match e.root_cause().to_string().as_str() {
                     "未知账号" => ("validate", "unknown_account"),
                     "角色名字无效" => ("validate", "invalid_name"),
                     "职业不存在" => ("validate", "unknown_job"),
                     "职业分支不可创建" => ("validate", "unsupported_growth"),
-                    "角色名已使用" => ("validate", "name_taken"),
-                    "角色名册已满" => ("validate", "roster_full"),
                     "金币不足"
                     | "随身金币不足"
                     | "修理金币不足"
@@ -157,12 +168,6 @@ pub fn observe<T>(work: impl FnOnce() -> anyhow::Result<T>) -> (anyhow::Result<T
                     | "返回请求长度" => ("parse", "invalid_body"),
                     "副本不在本次选图列表" => ("validate", "dungeon_not_allowed"),
                     "需先完成职业教程" => ("validate", "tutorial_incomplete"),
-                    "资产写入结果不一致" | "database mutex poisoned" => {
-                        ("database", "storage_invariant")
-                    }
-                    s if s.ends_with("已更新，请重新读取") || s.ends_with("存档已变化") => {
-                        ("validate", "revision_conflict")
-                    }
                     s if s.starts_with("缺少当前普通副本配置")
                         || s.starts_with("缺少频道登录模板") =>
                     {

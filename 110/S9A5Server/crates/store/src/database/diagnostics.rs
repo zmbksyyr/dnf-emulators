@@ -37,8 +37,8 @@ pub fn database_failure(e: &anyhow::Error) -> Option<(i32, i32)> {
     Some((ext & 255, ext))
 }
 
-pub(crate) struct Write<'a>(Option<Transaction<'a>>);
-pub(crate) fn write(db: &mut Connection) -> rusqlite::Result<Write<'_>> {
+pub(super) struct Write<'a>(Option<Transaction<'a>>);
+pub(super) fn write(db: &mut Connection) -> rusqlite::Result<Write<'_>> {
     db.transaction_with_behavior(TransactionBehavior::Immediate)
         .map(|tx| Write(Some(tx)))
 }
@@ -50,7 +50,7 @@ impl<'a> Deref for Write<'a> {
     }
 }
 impl Write<'_> {
-    pub fn commit(mut self) -> rusqlite::Result<()> {
+    pub(super) fn commit(mut self) -> rusqlite::Result<()> {
         let result = self.0.take().unwrap().commit();
         count(|w| {
             if result.is_ok() {

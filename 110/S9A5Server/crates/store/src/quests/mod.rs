@@ -122,15 +122,13 @@ impl Store {
         character: u16,
         action: impl FnOnce(&QuestTransaction<'_>) -> Result<T>,
     ) -> Result<T> {
-        let mut db = self.conn()?;
-        let tx = crate::database::diagnostics::write(&mut db)?;
-        let result = action(&QuestTransaction {
-            tx: &tx,
-            account: self.account_id(),
-            character,
-        })?;
-        tx.commit()?;
-        Ok(result)
+        self.write(|tx| {
+            action(&QuestTransaction {
+                tx,
+                scope: self.asset_scope(),
+                character,
+            })
+        })
     }
 
     pub fn accept_quest(&self, character: u16, id: u32, requires: Option<u32>) -> Result<Progress> {
@@ -149,28 +147,27 @@ impl Store {
         if milestones.is_empty() {
             return Ok(None);
         }
-        let mut db = self.conn()?;
-        let tx = crate::database::diagnostics::write(&mut db)?;
-        advance(&tx, self.account_id(), character, milestones)?;
-        let packets = if visible.is_empty() {
-            None
-        } else {
-            let role = characters::load_role(&tx, self.account_id(), character)?;
-            let states = load_all(
-                &tx,
-                self.account_id(),
-                character,
-                visible.iter().copied().chain(unlocks),
-            )?;
-            let assets = states
-                .iter()
-                .any(|(&id, state)| state.accepted && !state.claimed && is_collection(id))
-                .then(|| inventory::load(&tx, self.account_id(), character))
-                .transpose()?;
-            Some(project(&role, states, assets.as_ref())?)
-        };
-        tx.commit()?;
-        Ok(packets)
+        self.write(|tx| {
+            advance(tx, self.account_id(), character, milestones)?;
+            let packets = if visible.is_empty() {
+                None
+            } else {
+                let role = characters::load_role(tx, self.account_id(), character)?;
+                let states = load_all(
+                    tx,
+                    self.account_id(),
+                    character,
+                    visible.iter().copied().chain(unlocks),
+                )?;
+                let assets = states
+                    .iter()
+                    .any(|(&id, state)| state.accepted && !state.claimed && is_collection(id))
+                    .then(|| inventory::load(tx, self.asset_scope(), character))
+                    .transpose()?;
+                Some(project(&role, states, assets.as_ref())?)
+            };
+            Ok(packets)
+        })
     }
 }
 
@@ -207,34 +204,34 @@ impl Store {
 
 pub struct QuestTransaction<'a> {
     tx: &'a Transaction<'a>,
-    account: AccountId,
+    scope: inventory::AssetScope,
     character: u16,
 }
 
 impl QuestTransaction<'_> {
     pub fn role(&self) -> Result<game::Role> {
-        characters::load_role(self.tx, self.account, self.character)
+        characters::load_role(self.tx, self.scope.account, self.character)
     }
 
     pub fn assets(&self) -> Result<Assets> {
-        inventory::load(self.tx, self.account, self.character)
+        inventory::load(self.tx, self.scope, self.character)
     }
 
     pub fn quest_progress(
         &self,
         ids: impl IntoIterator<Item = u32>,
     ) -> Result<BTreeMap<u32, Progress>> {
-        load_all(self.tx, self.account, self.character, ids)
+        load_all(self.tx, self.scope.account, self.character, ids)
     }
 
     pub fn accept_quest(&self, id: u32, requires: Option<u32>) -> Result<Progress> {
-        let mut progress = load(self.tx, self.account, self.character, id)?;
+        let mut progress = load(self.tx, self.scope.account, self.character, id)?;
         let prerequisite_met = match requires {
-            Some(previous) => load(self.tx, self.account, self.character, previous)?.claimed,
+            Some(previous) => load(self.tx, self.scope.account, self.character, previous)?.claimed,
             None => true,
         };
         progress.accept(prerequisite_met)?;
-        let progress = save(self.tx, self.account, self.character, id, progress)?;
+        let progress = save(self.tx, self.scope.account, self.character, id, progress)?;
         Ok(progress)
     }
 
@@ -243,11 +240,11 @@ impl QuestTransaction<'_> {
         id: u32,
         edit: impl FnOnce(&mut Progress) -> Result<()>,
     ) -> Result<Progress> {
-        let before = load(self.tx, self.account, self.character, id)?;
+        let before = load(self.tx, self.scope.account, self.character, id)?;
         let mut after = before;
         edit(&mut after)?;
         if after != before {
-            after = save(self.tx, self.account, self.character, id, after)?;
+            after = save(self.tx, self.scope.account, self.character, id, after)?;
         }
         Ok(after)
     }
@@ -259,24 +256,21 @@ impl QuestTransaction<'_> {
         edit: impl FnOnce(&mut Progress, &mut Assets) -> Result<()>,
         edit_role: Option<impl FnOnce(&mut game::Role, &Assets) -> Result<T>>,
     ) -> Result<(Progress, Assets, Option<(game::Role, T)>)> {
-        let mut progress = load(self.tx, self.account, self.character, id)?;
+        let mut progress = load(self.tx, self.scope.account, self.character, id)?;
         if progress.claimed {
             return Ok((progress, self.assets()?, None));
         }
-        let saved_assets = inventory::edit_at_revision(
-            self.tx,
-            self.account,
-            self.character,
-            revision,
-            |assets| edit(&mut progress, assets),
-        )?;
-        let saved_progress = save(self.tx, self.account, self.character, id, progress)?;
+        let saved_assets =
+            inventory::edit_at_revision(self.tx, self.scope, self.character, revision, |assets| {
+                edit(&mut progress, assets)
+            })?;
+        let saved_progress = save(self.tx, self.scope.account, self.character, id, progress)?;
         let updated = if let Some(edit_role) = edit_role {
             ensure!(saved_progress.claimed, "更新角色需要已交付任务");
             let mut role = self.role()?;
             let output = edit_role(&mut role, &saved_assets)?;
             ensure!(role.id == self.character, "角色编号不可变更");
-            characters::save_role(self.tx, self.account, &role)?;
+            characters::save_role(self.tx, self.scope.account, &role)?;
             Some((role, output))
         } else {
             None

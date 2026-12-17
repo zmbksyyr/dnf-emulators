@@ -22,7 +22,7 @@ pub(crate) fn save_balances(
             params![after.revision, after.gold, after.next_item_id, after.warehouse_capacity,
                 serde_json::to_string(&after.cooldowns)?, after.revival_coins, character, before.revision, account.0],
         )?;
-        ensure!(updated == 1, "角色资产已更新，请重新读取");
+        ensure!(updated == 1, crate::StoreError::CharacterAssetsChanged);
     }
     let warehouse = &mut after.account_warehouse;
     ensure!(
@@ -44,7 +44,7 @@ pub(crate) fn save_balances(
                 previous
             ],
         )?;
-        ensure!(updated == 1, "账号金库已更新，请重新读取");
+        ensure!(updated == 1, crate::StoreError::AccountWarehouseChanged);
     }
     Ok(())
 }

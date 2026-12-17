@@ -47,6 +47,62 @@ function Test-SourceRule([string]$pattern, [string]$message) {
     }
 }
 
+function Test-StoreAccess {
+    # 先识别注释与普通/原始字符串，避免把注释和字符串里的 Rust 示例当成调用。
+    $literals = @'
+(?x)
+  (?<comment> // [^\r\n]* | /\* (?s:.*?) \*/ )
+| \br (?<hash>\#*) " (?<sql>(?s:.*?)) " \k<hash>
+| " (?<sql> (?: [^"\\] | \\. )* ) "
+'@
+    # 收集本文件的导入别名和 type 别名，兼容成组导入及带生命周期的事务类型。
+    $rust = [regex]::Replace($source, $literals, ' ')
+    $types = @{ Connection = 'Connection'; Transaction = 'Transaction'; Savepoint = 'Savepoint' }
+    $aliases = @'
+(?x)
+  \b (?<type>Connection|Transaction|Savepoint) \s+ as \s+ (?<alias>\w+)
+| \b type \s+ (?<alias>\w+) \s* (?: <[^;=<>]*> \s* )? = \s*
+  (?:(?: :: \s*)? rusqlite \s* :: \s*)? (?<type>Connection|Transaction|Savepoint) \b
+'@
+    foreach ($alias in [regex]::Matches($rust, $aliases)) {
+        $types[$alias.Groups['type'].Value] += '|' + $alias.Groups['alias'].Value
+    }
+    $connection = "\b(?:$($types.Connection))\s*::"
+    $transaction = "\b(?:$($types.Transaction)|$($types.Savepoint))\s*::(?:\s*<\s*'\w+\s*>\s*::)?"
+    $tokens = $literals + @"
+| (?<open> $connection \s* (?:open(?:_\w+)?|from_handle(?:_owned)?) \b )
+| (?: \. | $connection ) \s* (?:transaction|transaction_with_behavior|unchecked_transaction) \s* \(
+| (?: \. | $connection | $transaction ) \s* (?:savepoint|savepoint_with_name) \s* \(
+| (?: \. | $transaction ) \s* (?:commit|rollback) \s* \(
+| $transaction \s* (?:new|new_unchecked|with_name) \s* \(
+| \bdiagnostics \s* :: \s* write \s* \(
+"@
+    foreach ($hit in [regex]::Matches($source, $tokens)) {
+        if ($hit.Groups['comment'].Success) { continue }
+        $message = '业务仓储不得自行控制事务。请用 Store::write、Store::snapshot 或复用传入的事务'
+        if ($hit.Groups['open'].Success) {
+            $message = '连接由 database 统一创建。请复用现有连接或使用 database::open_read_only'
+        } elseif ($hit.Groups['sql'].Success) {
+            $sql = $hit.Groups['sql'].Value
+            if (!$hit.Groups['hash'].Success) {
+                $sql = $sql -creplace '\\n', "`n" -creplace '\\[rt]', ' ' -creplace '\\"', '"'
+            }
+            # 识别带引号的序列表名，再跳过 SQL 注释、字面量和引号内的分号。
+            $sql = $sql -replace '"sqlite_sequence"', 'sqlite_sequence' -replace '(\b(?:FROM|JOIN|INTO|UPDATE)\s+|\.)''sqlite_sequence''', '$1sqlite_sequence'
+            $sql = $sql -replace '(?s)/\*.*?\*/|--[^\r\n]*|''(?:''''|[^''])*''|"(?:""|[^"])*"', ' '
+            if ($path -notmatch '/migrations/' -and $sql -match '\bsqlite_sequence\b') {
+                $message = '内部序列仅限 database 和 migrations 访问。建角请用 database::next_character_id'
+            } elseif ($sql -notmatch '(?x)(?:^|;) \s* (?:
+                (?:BEGIN(?:\s+(?:DEFERRED|IMMEDIATE|EXCLUSIVE))?|COMMIT|END|ROLLBACK)
+                (?: \s+ TRANSACTION \b | \s* (?:;|$) )
+              | (?:SAVEPOINT|RELEASE|ROLLBACK\s+TO) \s+
+            )') { continue }
+        }
+        $line = 1 + [regex]::Matches($source.Substring(0, $hit.Index), "`n").Count
+        $issues.Add("$($path):$line $message")
+    }
+}
+
 function Test-LayerSource([string]$layer, [string]$base) {
     $entry = if ($layer -eq 'host') { 'main.rs' } else { 'lib.rs' }
     foreach ($file in Get-ChildItem -LiteralPath $base -Filter '*.rs' -File -Recurse) {
@@ -112,6 +168,7 @@ function Test-LayerSource([string]$layer, [string]$base) {
                 Test-SourceRule '\b(?:application|game|wire)::' '资源层不能引用其他业务库'
             }
             'store' {
+                if (!$path.StartsWith("$base/database/")) { Test-StoreAccess }
                 Test-SourceRule '(?i)\b(?:(?:create|alter|drop)\s+(?:unique\s+)?(?:table|index|view|trigger)\b|pragma\s+(?:application_id|user_version)\s*=)' '持久结构和版本变更应集中在 crates/store/migrations/ 的 SQL 脚本'
                 Test-SourceRule '\b(?:application|resources|wire)::' '存储层只可依赖领域层'
             }

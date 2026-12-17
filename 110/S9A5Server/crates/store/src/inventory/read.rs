@@ -1,27 +1,27 @@
+use super::AssetScope;
 use crate::shops;
 use anyhow::{Context, Result, ensure};
 use game::{
-    accounts::AccountId,
     economy::AccountWarehouse,
     inventory::{Assets, Item, Position},
     shops::PurchaseOwner,
 };
 use rusqlite::Connection;
 
-pub(crate) fn load(db: &Connection, account: AccountId, character: u16) -> Result<Assets> {
-    load_at_revision(db, account, character, None)
+pub(crate) fn load(db: &Connection, scope: AssetScope, character: u16) -> Result<Assets> {
+    load_at_revision(db, scope, character, None)
 }
 
 pub(super) fn load_at_revision(
     db: &Connection,
-    account: AccountId,
+    scope: AssetScope,
     character: u16,
     expected: Option<i64>,
 ) -> Result<Assets> {
-    let (revision, gold, next_item_id, warehouse_capacity, account_warehouse, cooldowns, shared_materials, revival_coins) = db
+    let account = scope.account;
+    let (revision, gold, next_item_id, warehouse_capacity, account_warehouse, cooldowns, revival_coins) = db
         .query_row(
-            "SELECT a.revision, a.gold, a.next_item_id, a.warehouse_capacity, w.revision, w.capacity, w.gold, a.item_cooldowns,
-                    (SELECT shared_materials FROM runtime_assets), a.revival_coins
+            "SELECT a.revision, a.gold, a.next_item_id, a.warehouse_capacity, w.revision, w.capacity, w.gold, a.item_cooldowns, a.revival_coins
          FROM character_assets a JOIN characters c ON c.id=a.character_id
          JOIN account_warehouse w ON w.account_id=c.account WHERE c.id=? AND c.account=?",
             [character, account.0],
@@ -30,13 +30,12 @@ pub(super) fn load_at_revision(
                 AccountWarehouse { revision: row.get(4)?, capacity: row.get(5)?, gold: row.get(6)? },
                 row.get::<_, String>(7)?,
                 row.get(8)?,
-                row.get(9)?,
             )),
         )
         .context("读取角色资产失败")?;
     ensure!(
         expected.is_none_or(|v| v == revision),
-        "资产已更新，请重新读取"
+        crate::StoreError::AssetRevisionConflict
     );
     let mut query = db.prepare(
         "SELECT id,template,quantity,container,slot,metadata,durability,origin_character,sort_locked,trade_lock_until
@@ -79,7 +78,7 @@ pub(super) fn load_at_revision(
         vendor_purchases: shops::lifetime(db, character)?,
         character_purchase_counts: shops::load(db, account, character, PurchaseOwner::Character)?,
         account_purchase_counts: shops::load(db, account, character, PurchaseOwner::Account)?,
-        shared_materials,
+        shared_materials: scope.shared_materials,
         character,
         next_item_id,
     })
