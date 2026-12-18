@@ -133,6 +133,9 @@ internal static class SpecialAssetsTests
         var swap=LocalSpecialMoveRules.Plan(account,profile,Move(1,0,100,1,1,101));Check.True(LocalSpecialAssetsRules.Same(a with {Slot=1},swap.Next.SpecialAssets.Items.Single(r=>r.InstanceId==a.InstanceId)));
         var worn=LocalSpecialMoveRules.Plan(account,swap.Next,Move(1,1,100,3,0));Check.True(LocalSpecialAssetsRules.Same(a with {Location=3},worn.Next.SpecialAssets.Items.Single(r=>r.InstanceId==a.InstanceId)));
         var back=LocalSpecialMoveRules.Plan(account,worn.Next,Move(1,2,0,3,0,100));Check.True(LocalSpecialAssetsRules.Same(a with {Slot=2},back.Next.SpecialAssets.Items.Single(r=>r.InstanceId==a.InstanceId)));
+        var automatic=LocalSpecialMoveRules.Plan(account,worn.Next,Move(1,ushort.MaxValue,0,3,0,100));
+        Check.Equal((ushort)1,automatic.Result.SourceSlot);
+        Check.True(LocalSpecialAssetsRules.Same(a with {Slot=1},automatic.Next.SpecialAssets.Items.Single(r=>r.InstanceId==a.InstanceId)));
         Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(account,profile,Move(1,0,100,3,1)));
         Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(account,profile with {SpecialAssets=new([a with {Attributes=a.Attributes with {Locked=true}}])},Move(1,0,100,3,0)));
         Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(account,profile with {SpecialAssets=new([a with {Attributes=a.Attributes with {ExpiresAt=1}}])},Move(1,0,100,3,0)));

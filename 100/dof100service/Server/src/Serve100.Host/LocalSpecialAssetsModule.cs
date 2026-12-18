@@ -113,13 +113,21 @@ public static partial class LocalSpecialAssetsModule
             await context.RecordResultAsync("LocalSpecialAssets"+result.Result,System.Text.Json.JsonSerializer.Serialize(new{result.Reason,
                 Character=result.Account.Selected?.Id,Revision=result.Account.Selected?.Revision,request.SourceList,request.SourceSlot,request.DestinationList,request.DestinationSlot,ClientUI="NOT_OBSERVED"}));
             if(result.Result==LocalSpecialAssetsStatus.LeaseLost)throw new ProtocolException("Special asset owner is retired");
+            var run=context.Session.Snapshot.Get<LocalDungeonState>();
+            bool inDungeon=run is {Phase:LocalDungeonPhase.Ready or LocalDungeonPhase.Loading} && run.Current(result.Account);
             if(result.Result is LocalSpecialAssetsStatus.Rejected or LocalSpecialAssetsStatus.PersistenceFailure)
             {
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,LocalAssetsPackets.MoveRejected(dto.SourceList,dto.DestinationList)),token);
                 if(result.RefreshPets && result.Account.Selected is {} owner && result.Assets is {} current)
                 {
-                    var actor=LocalEntryModule.View(owner);
                     var projection=BuildProjection(owner,current,context.PetNames);
+                    if(inDungeon)
+                    {
+                        foreach(var body in DungeonNotices(request,projection))
+                            await Notice(context,packet.Sequence,body.Opcode,body.Body,token);
+                        return new("LocalSpecialAssets"+result.Result,result.Reason);
+                    }
+                    var actor=LocalEntryModule.View(owner);
                     if(Serve100.Protocol.Native.NativeGameCodec.Enabled)
                     {
                         foreach(var body in NativePetNotices(context,actor,projection))
@@ -135,13 +143,16 @@ public static partial class LocalSpecialAssetsModule
             }
             if(result.Result is not (LocalSpecialAssetsStatus.Moved or LocalSpecialAssetsStatus.Replayed) || result.Move is not {} move || result.Assets is not {} assets)
                 throw new ProtocolException("Special move omitted its committed complete projection");
-            var c=result.Account.Selected!;var view=LocalEntryModule.View(c);var special=BuildProjection(c,assets,context.PetNames);
+            var c=result.Account.Selected!;var special=BuildProjection(c,assets,context.PetNames);
             List<(ushort Opcode,byte[] Body)> notices;
-            if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&(move.SourceList==3&&move.SourceSlot is 26 or 33
+            if(inDungeon)
+                notices=DungeonNotices(request,special);
+            else if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&(move.SourceList==3&&move.SourceSlot is 26 or 33
                 ||move.DestinationList==3&&move.DestinationSlot is 26 or 33))
-                notices=NativePetNotices(context,view,special);
+                notices=NativePetNotices(context,LocalEntryModule.View(c),special);
             else
             {
+                var view=LocalEntryModule.View(c);
                 notices=[(13,LocalAssetsModule.BagPacket(assets)),(2,LocalActorProjection.Mode1(context,view,true))];
                 if(move.SourceList==7 || move.DestinationList==7 || move.SourceList==3 && move.SourceSlot is 26 or 33)
                 {notices.Add(special[1]);notices.Add(special[3]);notices.Add(special[4]);notices.Add(special[2]);notices.Add((2,LocalActorProjection.Mode0(context,view)));}
@@ -151,6 +162,19 @@ public static partial class LocalSpecialAssetsModule
             }
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,LocalAssetsPackets.MoveAccepted(move.SourceList,move.SourceSlot,move.Count,move.DestinationList,move.DestinationSlot)),token);
             foreach(var body in notices)await Notice(context,packet.Sequence,body.Opcode,body.Body,token);return new("LocalSpecialAssets"+result.Result);
+        }
+        // ACK19 moves the instance on the active actor. Only replace its affected
+        // bag and worn rows here, including pet serials before the pet slots.
+        private static List<(ushort Opcode,byte[] Body)> DungeonNotices(LocalAssetMove request,(ushort Opcode,byte[] Body)[] projection)
+        {
+            ushort slot=request.SourceList is 3 or 17?request.SourceSlot:request.DestinationSlot;
+            return slot switch
+            {
+                <=11=>[projection[0],projection[5]],
+                26 or 33=>[projection[1],projection[2],projection[4]],
+                >=27 and <=29=>[projection[1],projection[3]],
+                _=>throw new ProtocolException("Missing special worn endpoint in dungeon")
+            };
         }
     }
     private static ValueTask Notice(RouteContext context,ushort sequence,ushort opcode,byte[] body,CancellationToken token)
