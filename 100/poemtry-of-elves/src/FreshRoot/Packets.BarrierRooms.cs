@@ -196,4 +196,16 @@ public static partial class Packets {
  };
  public static bool ResumeBarrierRoom(uint map,HashSet<uint> loaded)
     => loaded.Contains(map) && (BarrierRooms.Contains(map) || StoryCastRooms.Contains(map));
+ // Any room already loaded in this run can be restored with create=0: rebuilding it
+ // regenerates destroyed buildings, replays its entry animation and resets the player.
+ // Maps reused by multiple grid cells must still recreate so monsters respawn per cell.
+ public static bool RoomRepeats(uint dungeonId,uint mapId)
+ {
+    var rooms=DungeonRooms(dungeonId);
+    int seen=0;
+    foreach(var room in rooms) if(room==mapId && ++seen>1) return true;
+    return false;
+ }
+ public static bool CanResumeLoadedRoom(uint dungeonId,uint mapId,HashSet<uint> loaded)
+    => loaded.Contains(mapId) && !RoomRepeats(dungeonId,mapId);
 }

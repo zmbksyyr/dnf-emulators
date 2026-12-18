@@ -597,6 +597,46 @@ foreach(bool rightFirst in new[]{true,false})
 }
 
 {
+    // Any previously loaded room is restored with create=0 (no rebuilt buildings,
+    // no replayed entry animation, player keeps the portal entry position).
+    Check(!Packets.CanResumeLoadedRoom(148,53629,new HashSet<uint>())
+        && Packets.CanResumeLoadedRoom(148,53629,new HashSet<uint>{53629}),"loaded room helper 3442");
+    using var testDb=new TestDatabase("prison3442");
+    var hero=new CharRow(1,"prison",0,"test",53,2,"""{"level":53,"job":2,"accepted_quests":[3442],"completed_quests":[3441]}""");
+    testDb.Seed(hero);
+    var cfg=testDb.Cfg;
+    var log=testDb.Log;
+    var store=testDb.Open();
+    var game=new GameServer(cfg,store,log);
+    using var wire=new MemoryStream();
+    var session=new GameSession{Selected=hero,Account=hero.AccountId,Authed=true,Phase="Dungeon",Stream=wire,
+        DungeonId=148,SirocoChainQuest=3442,MapId=53628,AcceptedQuests=[3442]};
+    session.Roster.Add(hero);
+    const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+    ((System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",flags)!.GetValue(game)!)[1]=session;
+    void Dispatch(ushort op,byte x=0,byte y=0)
+    {
+        var data=new byte[op==45?100:8];
+        if(op==45){data[0]=x;data[1]=y;}
+        ((Task)typeof(GameServer).GetMethod("DispatchCoreAsync",flags)!.Invoke(game,[wire,session,"local",op,data])!).GetAwaiter().GetResult();
+    }
+    void Move(byte x,byte y,uint map,string expect)
+    {
+        Dispatch(45,x,y);
+        Check(session.MapId==map && session.Phase=="DungeonSelect","3442 move "+map);
+        Dispatch(37);
+        Check(session.Phase=="Dungeon","3442 loaded "+map);
+        Check(File.ReadLines(log.Path).Any(line=>line.Contains("story-room quest=3442")
+            && line.Contains($"to={map} ") && line.Contains(expect)),"3442 room state "+map);
+    }
+    Dispatch(37);
+    Move(2,2,53629,"create=1 resume=False");
+    Move(2,3,53628,"create=0 resume=True");
+    Move(2,2,53629,"create=0 resume=True");
+    Console.WriteLine("PASS story room 3442 revisit restores loaded rooms with create=0");
+}
+
+{
     // Arden 3597 uses a normal-rank soldier as the only enemy in the boss room.
     System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
     var folder=Directory.CreateTempSubdirectory("arden3597-").FullName;

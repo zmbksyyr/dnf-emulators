@@ -1996,3 +1996,41 @@ using (var lkDb=new TestDatabase("inventory_lock"))
     var lkBad=LkFrames();
     Check(lkBad.Any(f=>f.Cls==1&&f.Op==705&&f.Body.SequenceEqual(new byte[]{0,1,0,0})),"bag lock rejects empty slot");
 }
+
+// 通关过的房间再次进入统一按已加载房间恢复(create=0)：不重建地图、不重放房间动作/过场、不重置角色位置。
+// 以幽冥监狱 3442 (53628/53629) 为例，53629 不在旧屏障/剧情角色白名单中，仍应恢复为已加载房间。
+{
+    Check(!Packets.CanResumeLoadedRoom(148,53629,new HashSet<uint>())
+        && Packets.CanResumeLoadedRoom(148,53629,new HashSet<uint>{53629}),"loaded room resume helper");
+    using var roomDb=new TestDatabase("story_room_3442");
+    var roomHero=new CharRow(1,"prison",0,"test",53,2,"""{"level":53,"job":2,"accepted_quests":[3442],"completed_quests":[3441]}""");
+    roomDb.Seed(roomHero);
+    var roomStore=roomDb.Open();
+    var roomGame=new GameServer(roomDb.Cfg,roomStore,roomDb.Log);
+    using var roomWire=new MemoryStream();
+    var roomSession=new GameSession{Selected=roomHero,Account=roomHero.AccountId,Authed=true,Phase="Dungeon",Stream=roomWire,
+        DungeonId=148,SirocoChainQuest=3442,MapId=53628,AcceptedQuests=[3442]};
+    roomSession.Roster.Add(roomHero);
+    const BindingFlags roomFlags=BindingFlags.Instance|BindingFlags.NonPublic;
+    ((System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",roomFlags)!.GetValue(roomGame)!)[1]=roomSession;
+    void RoomDispatch(ushort op,byte x=0,byte y=0)
+    {
+        var data=new byte[op==45?100:8];
+        if(op==45){data[0]=x;data[1]=y;}
+        ((Task)typeof(GameServer).GetMethod("DispatchCoreAsync",roomFlags)!.Invoke(roomGame,[roomWire,roomSession,"local",op,data])!).GetAwaiter().GetResult();
+    }
+    void RoomMove(byte x,byte y,uint map,string expect)
+    {
+        RoomDispatch(45,x,y);
+        Check(roomSession.MapId==map&&roomSession.Phase=="DungeonSelect","story room 3442 move "+map);
+        RoomDispatch(37);
+        Check(roomSession.Phase=="Dungeon","story room 3442 loaded "+map);
+        Check(File.ReadLines(roomDb.Log.Path).Any(line=>line.Contains("story-room quest=3442")
+            &&line.Contains($"to={map} ")&&line.Contains(expect)),"story room 3442 state "+map+" "+expect);
+    }
+    RoomDispatch(37);
+    RoomMove(2,2,53629,"create=1 resume=False");
+    RoomMove(2,3,53628,"create=0 resume=True");
+    RoomMove(2,2,53629,"create=0 resume=True");
+    Console.WriteLine("PASS story room 3442 revisit restores loaded rooms with create=0");
+}

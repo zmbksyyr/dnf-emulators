@@ -46,9 +46,11 @@ public sealed partial class GameServer {
    return true;
   }
   bool restoreLeg=strongleg && !changeLayer && target.Id is 310023 or 310024 or 310025;
-  bool resume=landingReturn || !target.Layer && s.LoadedStoryRooms.Contains(target.Id)
-      && (restoreLeg || (!changeLayer && Packets.ResumeBarrierRoom(target.Id,s.LoadedStoryRooms))
-          || layout.Rooms.Any(r=>r.Layer && r.X==x && r.Y==y));
+  // Revisiting any loaded room must keep its client state (broken buildings, entry
+  // animation, player position). Only a map reused by several layout cells refreshes.
+  bool uniqueRoom=layout.Rooms.Count(r=>r.Id==target.Id)<=1;
+  bool resume=landingReturn || (!target.Layer && uniqueRoom && s.LoadedStoryRooms.Contains(target.Id)
+      && (restoreLeg || !changeLayer || layout.Rooms.Any(r=>r.Layer && r.X==x && r.Y==y)));
   const uint seed=523124044u;
   int targetIndex=Array.IndexOf(layout.Rooms,target);
   if(targetIndex!=s.Room&&layout.Rooms.Count(r=>r.Id==target.Id)>1)s.KilledByMap.Remove(target.Id);

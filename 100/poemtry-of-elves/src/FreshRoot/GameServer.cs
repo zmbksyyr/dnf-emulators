@@ -4066,10 +4066,12 @@ public sealed partial class GameServer
 				{
 					_log.Write($"DIAG fix-cleared-room id={s.Selected?.Id} mapId={num62} excluded={killedForRoom.Count}");
 				}
-				room29 = s.SpecialRunKind==0 && s.MiangRun==null && s.DungeonId!=100000151u && Packets.ResumeBarrierRoom(num62,s.LoadedStoryRooms)
+				bool resumeRoom = s.SpecialRunKind==0 && s.MiangRun==null && s.DungeonId!=100000151u
+                    && Packets.CanResumeLoadedRoom(s.DungeonId,num62,s.LoadedStoryRooms);
+				room29 = resumeRoom
                     ? Packets.ResumeStoryRoom(b2,b3,523124044u)
                     : StartMapFor(s,num62,killedForRoom,s.DungeonId==100000151u?s.WisdomRewardPlan?.NativeType??(byte)0:(byte)0);
-				_log.Write($"DIAG next-room45 id={s.Selected?.Id} dungeon={s.DungeonId} tx={b2} ty={b3} roomIdx={num63} mapId={num62}");
+				_log.Write($"DIAG next-room45 id={s.Selected?.Id} dungeon={s.DungeonId} tx={b2} ty={b3} roomIdx={num63} mapId={num62} create={(resumeRoom?0:1)} resume={resumeRoom}");
                 // DIAG blade-song: 每房间1疲劳, 切房扣1点并刷新 Selected (下方 fatigue36 才准).
                 if(BladeSongDungeons.FatiguePerRoom(s.DungeonId)>0&&s.Selected!=null&&s.Account!=null){var bladeFatigue=_store.ChargeFatigue(s.Account,s.Selected.Id,BladeSongDungeons.FatiguePerRoom(s.DungeonId));var bladeRefreshed=_store.ListCharacters(s.Account).FirstOrDefault((CharRow c)=>c.Id==s.Selected.Id);if(bladeRefreshed!=null){s.Selected=bladeRefreshed;int bladeRi=s.Roster.FindIndex((CharRow c)=>c.Id==bladeRefreshed.Id);if(bladeRi>=0)s.Roster[bladeRi]=bladeRefreshed;}_log.Write($"DIAG blade-song-room-fatigue char={s.Selected.Id} dungeon={s.DungeonId} map={s.MapId} remaining={bladeFatigue.Remaining} used={bladeFatigue.Used}");}
                 room29=BladeSongDungeons.ApplyMonsterLevel(room29,s.DungeonId); // DIAG blade-song: 怪物等级按 basis 改写
