@@ -386,7 +386,9 @@ public sealed partial class GameServer
 		BladeSongConvertRoster(s);
 		await SendAsync(stream, s, 0, 2, Packets.Roster(s.Roster), "roster");
 		await SendAsync(stream, s, 0, 108, Wire.ZlibCompress(Activities.VisibilityPacket()), "roster-activities108", compressed: true);
-		await SendAsync(stream, s, 0, 1588, BladeSongRosterBody(s), "roster-bladesong1588"); // 刃影之歌真实状态（活动关着时为旧未参加空包）
+		byte[] rosterEvent1588 = BladeSongOpen() ? BladeSongRosterBody(s)
+			: GrowthBoosterOpen() ? GrowthBoosterRosterBody(s) : BladeSongRosterBody(s);
+		await SendAsync(stream, s, 0, 1588, rosterEvent1588, BladeSongOpen() ? "roster-bladesong1588" : "roster-growth1588");
 		await SendAsync(stream, s, 0, 1631, Convert.FromHexString("FFFFFFFF0200000000000000"), "roster-burst1631");
 		string adventureGroup = s.AdventureGroup;
 		if (string.IsNullOrEmpty(adventureGroup) && s.Account != null)
@@ -2253,6 +2255,7 @@ public sealed partial class GameServer
         s.TownAvatarRefreshPending = false;
         await PublishBattlePassAsync(stream,s);
         await PublishBladeSongAsync(stream,s); // 刃影之歌进城 noti1589+2085（活动关着不发）
+        await PublishGrowthBoosterAsync(stream,s); // 升级加速作战(368)进城状态
         await PublishWisdomBuffAsync(stream,s);
 	}
 
@@ -2364,7 +2367,9 @@ public sealed partial class GameServer
         case 880: case 881: case 889: case 890: await HandleEquipmentEmblemAsync(stream,s,op,body);break;
         case 81: case 1538: case 1733: case 1826: await HandleAdjustmentAsync(stream,s,op,body);break;
         case 680:await HandleBladeSongRewardAsync(stream,s,body);break; // 刃影之歌领奖
-        case 681:await HandleBladeSongRequestAsync(stream,s,body);break; // 刃影之歌指定角色/偏好/查询
+        case 681:
+            if (!await TryHandleGrowthBoosterRequestAsync(stream,s,body)) await HandleBladeSongRequestAsync(stream,s,body);
+            break; // 活动请求：升级加速作战(368) / 刃影之歌(2107)
         case 1767:await HandleBattlePassMissionAsync(stream,s,body);break;
         case 1768:await HandleBattlePassRewardAsync(stream,s,body);break;
         case 1772:await HandleBattlePassCommunityAsync(stream,s,body);break;
@@ -2762,8 +2767,10 @@ public sealed partial class GameServer
 				CharRow deleteTarget = string.IsNullOrEmpty(name) ? null : _store.ListCharacters(s.Account).FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.Ordinal));
 				bool bladeDeleteBlocked = deleteTarget != null && (BladeSongRestrictions.IsRestricted(deleteTarget, BladeSongEventEnded())
                     || (BladeSongOpen() && _store.GetBladeSong(s.Account).CharId == deleteTarget.Id));
-				if (bladeDeleteBlocked) _log.Write($"DIAG blade-song-delete-blocked op6 char={deleteTarget.Id} name={name} level={deleteTarget.Level}");
-				int? deletedId = (string.IsNullOrEmpty(name) || bladeDeleteBlocked ? ((int?)null) : _store.DeleteCharacterByName(s.Account, name));
+				bool growthDeleteBlocked = deleteTarget != null && GrowthBoosterOpen()
+					&& _store.GetGrowthBooster(s.Account).CharId == deleteTarget.Id;
+				if (bladeDeleteBlocked || growthDeleteBlocked) _log.Write($"DIAG blade-song-delete-blocked op6 char={deleteTarget.Id} name={name} level={deleteTarget.Level} growth={growthDeleteBlocked}");
+				int? deletedId = (string.IsNullOrEmpty(name) || bladeDeleteBlocked || growthDeleteBlocked ? ((int?)null) : _store.DeleteCharacterByName(s.Account, name));
 				if (!deletedId.HasValue)
 				{
 					await SendAsync(stream, s, 1, 6, Packets.Fail(20), "fail-delete");
