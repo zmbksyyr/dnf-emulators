@@ -71,18 +71,23 @@ public sealed partial class CharStore
     private static BoxReward[]? BuildTalismanPool(int level, string module)
     {
         if (!PvfResources.Available) { _talismanPoolReport = "pvf unavailable"; return null; }
-        if (!PvfResources.TryGetList("list/equipment.lst", out var list) || list.Count == 0)
+        string[] paths = PvfResources.FindPaths("equipment/character/common/talisman/", ".equ");
+        if (paths.Length == 0)
         {
-            _talismanPoolReport = "list/equipment.lst missing";
+            _talismanPoolReport = "talisman paths missing";
             return null;
         }
-        var entries = list.ToArray();
         var found = new ConcurrentDictionary<uint, BoxReward>();
         int failed = 0;
-        Parallel.For(0, entries.Length, i =>
+        Parallel.For(0, paths.Length, i =>
         {
-            var kv = entries[i];
-            if (!PvfResources.TryRead(kv.Value, out string text)) { System.Threading.Interlocked.Increment(ref failed); return; }
+            string path = paths[i];
+            int slash = path.LastIndexOf('/');
+            string file = (slash >= 0 ? path[(slash + 1)..] : path);
+            if (file.StartsWith("chn_", StringComparison.OrdinalIgnoreCase)) file = file[4..];
+            if (!file.EndsWith(".equ", StringComparison.OrdinalIgnoreCase)) return;
+            if (!uint.TryParse(file[..^4], out uint id)) return;
+            if (!PvfResources.TryRead(path, out string text)) { System.Threading.Interlocked.Increment(ref failed); return; }
             int eq = text.IndexOf("[equipment type]", StringComparison.OrdinalIgnoreCase);
             if (eq < 0) return;
             int lineEnd = text.IndexOf('\n', eq);
@@ -95,7 +100,7 @@ public sealed partial class CharStore
             string[] jobs = PvfParse.BracketTokens(PvfParse.Section(text, "usable job"));
             if (jobs.Length == 0) return;
             int[] grows = PvfParse.Ints(PvfParse.Section(text, "useable growtype"));
-            found[kv.Key] = new BoxReward(kv.Key, jobs, grows, level);
+            found[id] = new BoxReward(id, jobs, grows, level);
         });
         var result = found.Values.OrderBy(v => v.Id).ToArray();
         _talismanPoolReport = $"{module}: level={level} items={result.Length} failed={failed}";
