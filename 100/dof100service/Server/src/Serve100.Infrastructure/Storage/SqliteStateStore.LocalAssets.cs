@@ -382,7 +382,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(playerMail is not null)LocalPlayerMailValidation.ValidatePlan(expected,before,playerMail);
         if(battlePassCombat is not null)_=battlePassCombat.Events(expected,before,next);
         LocalBattlePassGameplayProgress? progressProof=_battlePassDefinition is {} passDefinition&&playerMail is null
-            ?new(passDefinition,_battlePassClock(),battlePassCombat,skillMaterial):null;
+            ?new(passDefinition,_battlePassClock(),battlePassCombat,skillMaterial,adventure):null;
         var progressed=progressProof?.Apply(expected,before,nextCharacter,next)??next;
         if(progressed.Premium==next.Premium)progressProof=null;
         bool unchanged=LocalItemRules.SameAssets(before,next) && nextCharacter.Level==expected.Selected!.Level && nextCharacter.State==expected.Selected.State

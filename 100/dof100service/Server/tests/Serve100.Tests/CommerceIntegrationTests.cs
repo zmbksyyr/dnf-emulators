@@ -49,6 +49,7 @@ internal static partial class CommerceIntegrationTests
         yield return("Commerce real TCP17B NPC purchase171B ACK wallet full bag and reconnect",Tcp);
         yield return("Town commerce real TCP regional buy single batch sale wrong shop replay and reconnect",TownShopTcp);
         yield return("Mail real TCP open153 summary claim95 state134 and committed wallet inventory",MailTcp);
+        yield return("Mailbox scope real TCP 97 letters ascending newest claim delta ACK N98 delete and retry",MailScopeTcp);
         yield return("Player mail real TCP94/315/324 cross-character debit escrow reconnect and full64bit claim",PlayerMailTcp);
         yield return("Quests real TCP town and completion clearflags retain marker16 and independent native plaintext",QuestProjectionTcp);
         yield return("Mail pure capacity identity content conflicts and forbidden asset deletion",Rules);
@@ -227,13 +228,21 @@ internal static partial class CommerceIntegrationTests
         await Send(socket,96,[],50);Check.Bytes([1,0,0],(await Expected(socket,1,96,50)).Body);
         var list=await Expected(socket,0,97,50);ReadMailSummary(list.Body,mail.MailId,claimId);
         await Send(socket,95,new PacketWriter().U32(1).I64(claimId).Bytes(),51);
+        // Native claim order: changed bag rows (N14), claim ACK, then the claimed-mail list (N98).
+        AssertDelta((await Expected(socket,0,14,51)).Body,623,(65,10,3));
         var claim=await Expected(socket,1,95,51);Check.Equal(25,claim.Body.Length);Check.Equal(mail.MailId,BinaryPrimitives.ReadInt64LittleEndian(claim.Body.AsSpan(5)));
-        Check.Equal(claimId,BinaryPrimitives.ReadInt64LittleEndian(claim.Body.AsSpan(13)));AssertBag((await Expected(socket,0,13,51)).Body,623,3);
-        await Expected(socket,0,97,51);
+        Check.Equal(claimId,BinaryPrimitives.ReadInt64LittleEndian(claim.Body.AsSpan(13)));
+        var removed=await Expected(socket,0,98,51);
+        // U32 count + one I64 identity, explicitly zero-padded to the 16-byte captured shape.
+        Check.Equal(16,removed.Body.Length);Check.Equal(1u,BinaryPrimitives.ReadUInt32LittleEndian(removed.Body.AsSpan(0)));
+        Check.Equal(mail.MailId,BinaryPrimitives.ReadInt64LittleEndian(removed.Body.AsSpan(4)));
         Check.Equal(uid,LocalItemRules.All((await fixture.Store.ReadAssetsAsync(fixture.Account,default))).Single().InstanceId);
         await Send(socket,134,new PacketWriter().U32(1).I64(mail.MailId).U16(0).Bytes(),52);
-        Check.Equal(15,(await Expected(socket,1,134,52)).Body.Length);Check.Bytes(new byte[6],(await Expected(socket,0,97,52)).Body);
-        await Send(socket,95,new PacketWriter().U32(1).I64(claimId).Bytes(),53);Check.Bytes([0,4,0],(await Expected(socket,1,95,53)).Body);
+        Check.Equal(15,(await Expected(socket,1,134,52)).Body.Length);
+        // ACK134 is the whole reply to the automatic delete; the next frame is the answer to a new open.
+        await Send(socket,96,[],53);Check.Bytes([1,0,0],(await Expected(socket,1,96,53)).Body);
+        Check.Bytes(new byte[6],(await Expected(socket,0,97,53)).Body);
+        await Send(socket,95,new PacketWriter().U32(1).I64(claimId).Bytes(),54);Check.Bytes([0,4,0],(await Expected(socket,1,95,54)).Body);
     }
     private static async Task QuestProjectionTcp()
     {

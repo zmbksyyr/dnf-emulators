@@ -10,16 +10,15 @@ public sealed record LocalMailboxPage(ImmutableArray<LocalMail> Mails,int NotLoa
 
 public static partial class LocalMailboxRules
 {
-    public const int OrdinaryPageSize=20,SavedMailLimit=10;
+    public const int SavedMailLimit=10;
 
     public static LocalMailboxPage Project(LocalMailboxState mailbox)
     {
         Validate(mailbox);
         var active=mailbox.Mails.Where(mail=>!mail.Deleted).ToArray();
-        var ordinary=active.Where(mail=>!mail.Saved).OrderBy(mail=>mail.Created).ThenBy(mail=>mail.MailId).ToArray();
-        // Keep every historical saved letter reachable, including aggregates saved before the ten-letter policy.
-        var mails=ordinary.Take(OrdinaryPageSize).OrderByDescending(mail=>mail.Created).ThenByDescending(mail=>mail.MailId)
-            .Concat(active.Where(mail=>mail.Saved).OrderByDescending(mail=>mail.Created).ThenByDescending(mail=>mail.MailId)).ToImmutableArray();
+        // The native list carries every active letter in creation order, saved ones included.
+        // The same projection bounds what may be claimed or have its state changed.
+        var mails=active.OrderBy(mail=>mail.Created).ThenBy(mail=>mail.MailId).ToImmutableArray();
         var claims=ImmutableDictionary.CreateBuilder<long,long>();
         foreach(var mail in mails)
         {
@@ -32,7 +31,7 @@ public static partial class LocalMailboxRules
         var identityBytes=new byte[unread.Count*sizeof(long)];int index=0;
         foreach(long id in unread.Order())BinaryPrimitives.WriteInt64LittleEndian(identityBytes.AsSpan(index++*sizeof(long)),id);
         string stamp=unread.IsEmpty?string.Empty:Convert.ToHexString(SHA256.HashData(identityBytes));
-        return new(mails,Math.Max(0,ordinary.Length-OrdinaryPageSize),unread.Count,stamp,unread,claims.ToImmutable(),
+        return new(mails,0,unread.Count,stamp,unread,claims.ToImmutable(),
             mails.Select(mail=>mail.MailId).ToImmutableHashSet());
     }
 

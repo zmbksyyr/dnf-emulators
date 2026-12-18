@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
@@ -10,6 +12,7 @@ internal static class AdventurePacketTests
         yield return("Adventure 1331 overview and 1395 share both capsule layouts",Overview);
         yield return("Adventure 1337 absolute level experience and capsule progress",Progress);
         yield return("Adventure 1468 candidate row and empty result",Candidates);
+        yield return("Adventure 433 expedition state keeps 112 template and projects one idle candidate",Expedition);
     }
 
     private static Task Requests()
@@ -89,6 +92,86 @@ internal static class AdventurePacketTests
         Check.True(!LocalAdventurePackets.CanList(new string('月',15)));
         Check.Throws<ProtocolException>(()=>LocalAdventurePackets.CandidatesReply([first with {Name="xx\0"}]));
         Check.Throws<ProtocolException>(()=>LocalAdventurePackets.CandidatesReply(Enumerable.Repeat(first,101).ToArray()));
+        return Task.CompletedTask;
+    }
+
+    private static Task Expedition()
+    {
+        // 3060 real captures: 145343's 112-byte reply and 022507's 136-byte reply differ only by the
+        // area-0 candidate row (autofin01), its member count and the tail. Feeding the 112-byte base
+        // captured before the candidate appeared must reproduce the 136-byte capture byte for byte.
+        byte[] base112B=Convert.FromHexString("0107000000000000000000000000000100000000000000000001FF000002000000000000000000021015000003000000000000000000030C0F140000040000000000000000000406131401000005000000000000000000040D0F16080000060000000000000000000405121711000000");
+        byte[] captured136B=Convert.FromHexString("0107000000000000000000000001000100090000006175746F66696E3031640000000003030100000000000000000001FF000002000000000000000000021015000003000000000000000000030C0F140000040000000000000000000406131401000005000000000000000000040D0F160800000600000000000000000004051217110000000000");
+        LocalAdventureExpeditionCandidate candidate=new(1,"autofin01",100,0,3);
+        Check.Equal(112,base112B.Length);
+        Check.Equal(136,captured136B.Length);
+        Check.Bytes(captured136B,LocalAdventureExpeditionPackets.Info(base112B,candidate));
+
+        // The production template is the verified 112-byte shape; its own area 1-6 attributes are
+        // kept verbatim and no rotated attribute set is guessed from a newer capture.
+        var template=Convert.FromHexString(NativeFinishedTemplates.FixedReplies[433]);
+        var before=(byte[])template.Clone();
+        Check.Bytes(template,LocalAdventureExpeditionPackets.Info(template));
+        var empty=LocalAdventureExpeditionPackets.Info(template,null);
+        Check.Bytes(template,empty);
+        empty[0]=0;
+        Check.Bytes(before,template);
+
+        var built=LocalAdventureExpeditionPackets.Info(template,candidate);
+        Check.Equal(136,built.Length);
+        Check.Bytes(template[..13],built[..13]);
+        Check.Bytes([1,0],built[13..15]);
+        Check.Bytes([1,0,9,0,0,0],built[15..21]);
+        Check.Bytes("autofin01"u8.ToArray(),built[21..30]);
+        Check.Bytes([100,0,0,0,0,3,3],built[30..37]);
+        Check.Bytes(template[15..111],built[37..133]);
+        Check.Bytes([0,0,0],built[133..136]);
+        Check.Bytes(before,template);
+
+        // The row is length-prefixed: names shorter or longer than "autofin01" resize the reply.
+        var two=LocalAdventureExpeditionPackets.Info(template,candidate with {Name="ab"});
+        Check.Equal(129,two.Length);
+        Check.Equal(2u,BinaryPrimitives.ReadUInt32LittleEndian(two.AsSpan(17)));
+        Check.Bytes("ab"u8.ToArray(),two[21..23]);
+        Check.Bytes(template[15..111],two[30..126]);
+        Check.Bytes([0,0,0],two[126..129]);
+        var thirty=LocalAdventureExpeditionPackets.Info(template,candidate with {Name=new string('A',30)});
+        Check.Equal(157,thirty.Length);
+        Check.Equal(30u,BinaryPrimitives.ReadUInt32LittleEndian(thirty.AsSpan(17)));
+        Check.Bytes(thirty[58..155],template[15..112]);
+        Check.Bytes([0,0],thirty[155..157]);
+        // 15 GB18030 Chinese characters are exactly the 30-byte limit; 16 exceed it.
+        var chinese=LocalAdventureExpeditionPackets.Info(template,candidate with {Name=new string('月',15)});
+        Check.Equal(157,chinese.Length);
+        Check.Equal(30u,BinaryPrimitives.ReadUInt32LittleEndian(chinese.AsSpan(17)));
+        Check.True(LocalAdventureExpeditionPackets.CanName(new string('月',15)));
+        Check.True(!LocalAdventureExpeditionPackets.CanName(new string('月',16)));
+        Check.True(!LocalAdventureExpeditionPackets.CanName(new string('A',31)));
+        Check.True(!LocalAdventureExpeditionPackets.CanName("A"));
+        Check.True(!LocalAdventureExpeditionPackets.CanName(""));
+        Check.True(!LocalAdventureExpeditionPackets.CanName("A\0B"));
+        Check.True(!LocalAdventureExpeditionPackets.CanName("A\tB"));
+        Check.True(!LocalAdventureExpeditionPackets.CanName("\uD800"));
+        foreach(var name in new[]{"A",new string('A',31),new string('月',16),"A\0B","A\tB","\uD800",""})
+            Check.Throws<ProtocolException>(()=>LocalAdventureExpeditionPackets.Info(template,candidate with {Name=name}));
+
+        // Level is the 100-level ceiling of this client; job and low-nibble grow type are 0-15.
+        Check.Bytes(built,LocalAdventureExpeditionPackets.Info(template,candidate with {Level=100}));
+        Check.Equal(136,LocalAdventureExpeditionPackets.Info(template,candidate with {Level=1}).Length);
+        foreach(var invalid in new[]{candidate with {Level=0},candidate with {Level=101},candidate with {Job=16},
+            candidate with {Grow=16}})
+            Check.Throws<ProtocolException>(()=>LocalAdventureExpeditionPackets.Info(template,invalid));
+        Check.Equal(136,LocalAdventureExpeditionPackets.Info(template,candidate with {Job=15,Grow=15,Status=7}).Length);
+        Check.Equal((byte)7,LocalAdventureExpeditionPackets.Info(template,candidate with {Status=7})[36]);
+
+        // A template that is not the verified 112-byte no-candidate shape is refused.
+        Check.Throws<ProtocolException>(()=>LocalAdventureExpeditionPackets.Info(template[..111],candidate));
+        var broken=(byte[])template.Clone();broken[0]=0;
+        Check.Throws<ProtocolException>(()=>LocalAdventureExpeditionPackets.Info(broken,candidate));
+        var oneArea=(byte[])template.Clone();oneArea[1]=6;
+        Check.Throws<ProtocolException>(()=>LocalAdventureExpeditionPackets.Info(oneArea,null));
+        var occupied=(byte[])template.Clone();occupied[13]=1;
+        Check.Throws<ProtocolException>(()=>LocalAdventureExpeditionPackets.Info(occupied,candidate));
         return Task.CompletedTask;
     }
 }

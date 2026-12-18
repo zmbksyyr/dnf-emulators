@@ -1,6 +1,8 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Text.Json;
 using Serve100.Game;
+using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
@@ -10,8 +12,10 @@ internal static class MailboxManagementTests
     {
         yield return("Mailbox oldest page keeps historical IDs saved overflow and complete unread facts",()=>Run(Page));
         yield return("Mailbox claim projection excludes text and claimed assets without rewriting identities",()=>Run(Claims));
+        yield return("Mailbox wide page keeps 21st 56th and 97th letters visible claimable and batch-atomic",()=>Run(Wide));
         yield return("Mailbox save limit and visible actions preserve batch atomicity and historical saved letters",()=>Run(Management));
         yield return("Mailbox alarms detect smaller new hashes and advance only after successful sends for the original owner",()=>Run(Alarms));
+        yield return("Mailbox removed-list body and native 16-byte base block widen claim rows to 153 bytes",()=>Run(Wire));
     }
     private static Task Run(Action test){test();return Task.CompletedTask;}
     private static LocalMail Letter(int number,bool saved=false,bool read=false,uint gold=0)
@@ -23,10 +27,14 @@ internal static class MailboxManagementTests
         var ordinary=Enumerable.Range(1,25).Select(number=>Letter(number,read:number==1)).ToArray();
         var saved=Enumerable.Range(101,12).Select(number=>Letter(number,saved:true)).ToArray();
         var before=State([..ordinary,..saved]);string original=JsonSerializer.Serialize(before);var page=LocalMailboxRules.Project(before);
-        Check.Equal(32,page.Mails.Length);Check.Equal(5,page.NotLoaded);Check.Equal(36,page.Unread);
-        Check.Equal(ordinary[19].MailId,page.Mails[0].MailId);Check.Equal(ordinary[0].MailId,page.Mails[19].MailId);
+        // Every active letter is on the native list in creation order; nothing is hidden behind a
+        // second page, so the same identities are visible and actionable.
+        Check.Equal(37,page.Mails.Length);Check.Equal(0,page.NotLoaded);Check.Equal(36,page.Unread);
+        Check.Equal(ordinary[0].MailId,page.Mails[0].MailId);Check.Equal(saved[11].MailId,page.Mails[36].MailId);
+        Check.True(page.Mails.Select(mail=>mail.MailId).SequenceEqual(before.Mails.OrderBy(mail=>mail.Created).ThenBy(mail=>mail.MailId)
+            .Select(mail=>mail.MailId)));
         Check.True(saved.All(mail=>page.AllowedMessages.Contains(mail.MailId)));
-        Check.True(!page.AllowedMessages.Contains(ordinary[20].MailId));Check.True(page.UnreadIds.Contains(ordinary[24].MailId));
+        Check.True(page.AllowedMessages.Contains(ordinary[24].MailId));Check.True(page.UnreadIds.Contains(ordinary[24].MailId));
         Check.Equal(original,JsonSerializer.Serialize(before));Check.Equal(0,page.ClaimToMail.Count);
         var reordered=LocalMailboxRules.Project(State(before.Mails.Reverse().ToArray()));Check.Equal(page.UnreadStamp,reordered.UnreadStamp);
         Check.True(page.Mails.Select(mail=>mail.MailId).SequenceEqual(reordered.Mails.Select(mail=>mail.MailId)));
@@ -35,6 +43,42 @@ internal static class MailboxManagementTests
         var arrival=LocalMailboxRules.Project(State([..before.Mails,smaller]));Check.True(arrival.UnreadStamp!=page.UnreadStamp);
         Check.True(arrival.UnreadIds.Except(page.UnreadIds).SequenceEqual([7L]));
         var empty=LocalMailboxRules.Project(State());Check.Equal(0,empty.Unread);Check.Equal(string.Empty,empty.UnreadStamp);
+    }
+
+    private static void Wide()
+    {
+        var template=new LocalItemTemplate(3033,LocalItemKind.Stackable,121,176,ushort.MaxValue,1000,0,1,ushort.MaxValue,new string('A',64));
+        LocalMailAttachment Attachment(long id,bool claimed=false)=>new(id,new(Guid.NewGuid(),template,2,0,121,new(0,0),
+            ImmutableArray.CreateRange(new byte[119]),[]),claimed);
+        var mails=Enumerable.Range(1,97).Select(number=>Letter(number) with {Attachments=[Attachment((1L<<52)+number)]}).ToArray();
+        var before=State(mails);var page=LocalMailboxRules.Project(before);
+        Check.Equal(97,page.Mails.Length);Check.Equal(0,page.NotLoaded);Check.Equal(97,page.Unread);
+        Check.Equal(mails[0].MailId,page.Mails[0].MailId);Check.Equal(mails[96].MailId,page.Mails[96].MailId);
+        Check.Equal(97,page.ClaimToMail.Count);
+        // The newest letters beyond the former twenty-letter page are claimable as one batch,
+        // including 21, 56 and 97. Nothing else in the aggregate is changed.
+        var newest=new[]{20,55,96};
+        var ids=newest.Select(index=>mails[index].Attachments[0].ClaimId).ToImmutableArray();
+        foreach(long id in ids)Check.True(page.ClaimToMail.ContainsKey(id));
+        string original=JsonSerializer.Serialize(before);
+        var plan=LocalMailboxRules.Claim(before,ids);
+        Check.Equal(3,plan.Claims.Length);Check.Equal(3,plan.Grants.Length);
+        Check.True(plan.Claims.Select(claim=>claim.Mail).SequenceEqual(newest.Select(index=>mails[index].MailId)));
+        Check.Equal(3,plan.Mailbox.Mails.Count(mail=>mail.Read));
+        Check.True(newest.All(index=>plan.Mailbox.Mails[index].FullyClaimed));
+        Check.True(plan.Mailbox.Mails.Where((_,index)=>!newest.Contains(index)).All(mail=>!mail.Read && !mail.FullyClaimed));
+        Check.Equal(original,JsonSerializer.Serialize(before));
+        // A partially claimed multi-attachment letter stays on the list and its remaining claim
+        // is still offered by the next projection instead of deleting the whole letter.
+        var multi=Letter(1) with {Attachments=[Attachment(1001),Attachment(1002)]};
+        var multiState=State(multi);var first=LocalMailboxRules.Claim(multiState,[1001]);
+        Check.Equal(multi.MailId,first.Claims.Single().Mail);Check.True(!first.Mailbox.Mails[0].FullyClaimed);
+        Check.True(!first.Mailbox.Mails[0].Deleted);
+        var next=LocalMailboxRules.Project(first.Mailbox);
+        Check.True(next.ClaimToMail.ContainsKey(1002));Check.True(!next.ClaimToMail.ContainsKey(1001));
+        var second=LocalMailboxRules.Claim(first.Mailbox,[1002]);
+        Check.True(second.Mailbox.Mails[0].FullyClaimed);
+        Check.Throws<InvalidDataException>(()=>LocalMailboxRules.Claim(second.Mailbox,[1002]));
     }
 
     private static void Claims()
@@ -60,16 +104,19 @@ internal static class MailboxManagementTests
         var ten=before.Mails.Take(10).Select(mail=>mail.MailId).ToImmutableArray();var saved=LocalMailboxRules.ChangeVisible(before,ten,3);
         Check.Equal(10,saved.Mails.Count(mail=>mail.Saved));Check.True(saved.Mails.Take(10).All(mail=>mail.Read));
         Check.True(LocalMailboxRules.Project(saved).AllowedMessages.Contains(before.Mails[24].MailId));
+        // Saving is still capped at ten new letters; the visible set no longer hides later mail.
         Check.Throws<InvalidDataException>(()=>LocalMailboxRules.ChangeVisible(saved,[before.Mails[10].MailId],3));
         Check.True(ReferenceEquals(saved,LocalMailboxRules.ChangeVisible(saved,ten,3)));
         Check.Throws<InvalidDataException>(()=>LocalMailboxRules.ChangeVisible(before,before.Mails.Take(11).Select(mail=>mail.MailId).ToImmutableArray(),3));
         Check.Equal(original,JsonSerializer.Serialize(before));
-        Check.Throws<InvalidDataException>(()=>LocalMailboxRules.ChangeVisible(before,[before.Mails[20].MailId],2));
         Check.Throws<InvalidDataException>(()=>LocalMailboxRules.ChangeVisible(before,[before.Mails[0].MailId,before.Mails[0].MailId],2));
         var oldSaved=State(Enumerable.Range(101,12).Select(number=>Letter(number,saved:true)).ToArray());
         Check.True(ReferenceEquals(oldSaved,LocalMailboxRules.ChangeVisible(oldSaved,[oldSaved.Mails[0].MailId],3)));
         var read=LocalMailboxRules.ChangeVisible(before,[before.Mails[0].MailId],2);
         Check.Equal(24,LocalMailboxRules.Project(read).Unread);Check.True(ReferenceEquals(read,LocalMailboxRules.ChangeVisible(read,[before.Mails[0].MailId],2)));
+        // The 21st letter shares the visible projection and can be marked read like the first.
+        var late=LocalMailboxRules.ChangeVisible(before,[before.Mails[20].MailId],2);
+        Check.Equal(24,LocalMailboxRules.Project(late).Unread);Check.True(LocalMailboxRules.Project(late).Mails[20].Read);
         var deleted=LocalMailboxRules.ChangeVisible(saved,[before.Mails[0].MailId],0);
         var replacement=LocalMailboxRules.ChangeVisible(deleted,[before.Mails[10].MailId],3);Check.Equal(10,replacement.Mails.Count(mail=>!mail.Deleted && mail.Saved));
         var unclaimed=State(Letter(1,gold:1));Check.Throws<InvalidDataException>(()=>LocalMailboxRules.ChangeVisible(unclaimed,[unclaimed.Mails[0].MailId],0));
@@ -101,5 +148,30 @@ internal static class MailboxManagementTests
         Check.Equal<int?>(null,LocalMailAlarmRules.Plan(nextAccount,sent,true,false).Count);
         Check.Equal(2,LocalMailAlarmRules.Plan(nextAccount,newMail.Next,false,true).Count);
         var other=nextCharacter with {Id=2};Check.Equal(2,LocalMailAlarmRules.Plan(nextAccount with {Characters=[other],Selected=other},newMail.Next,false,false).Count);
+    }
+
+    private static void Wire()
+    {
+        // NOTI98 is U32 count + I64 mail identities, zero-padded to the 16-byte captured shape:
+        // 1/2/8/22 identities produce 16/32/80/192 bytes, matching the real server bodies.
+        byte[] removed=LocalMailPackets.Removed([0x1122334455667788,0x0102030405060708]);
+        Check.Bytes(Convert.FromHexString("0200000088776655443322110807060504030201000000000000000000000000"),removed);
+        Check.Equal(16,LocalMailPackets.Removed([7]).Length);
+        Check.Equal(80,LocalMailPackets.Removed([1,2,3,4,5,6,7,8]).Length);
+        Check.Equal(192,LocalMailPackets.Removed(Enumerable.Range(1,22).Select(id=>(long)id).ToArray()).Length);
+        Check.Throws<ProtocolException>(()=>LocalMailPackets.Removed([]));
+        Check.Throws<ProtocolException>(()=>LocalMailPackets.Removed([7,7]));
+        Check.Throws<ProtocolException>(()=>LocalMailPackets.Removed([0]));
+        bool previous=Serve100.Protocol.Native.NativeGameCodec.Enabled;
+        try
+        {
+            Serve100.Protocol.Native.NativeGameCodec.Enabled=true;
+            byte[] delta=LocalAssetsPackets.OrdinaryBagUpdate(623,[new(65,10,3,0,new byte[119])]);
+            Check.Equal(3+2*153,delta.Length);Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(delta.AsSpan(1)));
+            var wallet=delta.AsSpan(3,153);Check.Equal(623u,BinaryPrimitives.ReadUInt32LittleEndian(wallet[6..]));
+            var item=delta.AsSpan(156,153);Check.Equal((ushort)65,BinaryPrimitives.ReadUInt16LittleEndian(item));
+            Check.Equal(10u,BinaryPrimitives.ReadUInt32LittleEndian(item[2..]));Check.Equal(3u,BinaryPrimitives.ReadUInt32LittleEndian(item[6..]));
+        }
+        finally{Serve100.Protocol.Native.NativeGameCodec.Enabled=previous;}
     }
 }

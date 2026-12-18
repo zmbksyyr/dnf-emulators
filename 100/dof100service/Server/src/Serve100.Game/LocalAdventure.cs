@@ -54,17 +54,18 @@ public sealed record LocalAdventureOutcome(bool Accepted,LocalAccountSnapshot Ac
 public sealed class LocalAdventurePlan
 {
     public LocalAdventureProfile Before {get;}
+    public LocalAdventureCommand Command {get;}
     public LocalMercenaryResult Result {get;}
     public LocalAssetsSnapshot Assets {get;}
-    private LocalAdventurePlan(LocalAdventureProfile before,LocalMercenaryResult result,LocalAssetsSnapshot assets)
-        =>(Before,Result,Assets)=(before,result,assets);
+    private LocalAdventurePlan(LocalAdventureProfile before,LocalAdventureCommand command,LocalMercenaryResult result,LocalAssetsSnapshot assets)
+        =>(Before,Command,Result,Assets)=(before,command,result,assets);
     internal static LocalAdventurePlan? Create(LocalAdventureProfile profile,
         LocalAssetsSnapshot before,LocalAdventureCommand command,LocalMercenaryRules rules,DateTimeOffset now)
     {
         var state=profile.Mercenary;
         var result=LocalMercenary.Apply(state,command.Opcode,command.Argument,checked((uint)before.Gold),now,rules);
         if(result is null)return null;
-        return new(profile,result,before with {Gold=result.Gold});
+        return new(profile,command,result,before with {Gold=result.Gold});
     }
 }
 

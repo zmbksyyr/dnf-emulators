@@ -381,6 +381,7 @@ internal static class NativePaddedRequestTests
                 await Single(433,[],7,8);
                 await Single(433,new byte[16],7,8);
                 await Send(433,[6,1,2,3,4,5,6]);
+                // 本夹具唯一角色为 22 级：不是满级远征候选，选角前保持已证的 112 字节短表。
                 Check.Equal(112,frames.Single().Body.Length);
                 await Single(637,[],0,8);
                 await Single(637,new byte[16],2,8);
@@ -389,6 +390,12 @@ internal static class NativePaddedRequestTests
             }
             await session.SubmitAsync(new LocalSelectCommand(0));
             Check.True(session.Snapshot.Get<LocalAccountSnapshot>()!.Selected is not null);
+            if(NativeFinishedModule.FirstLoginMode)
+            {
+                // 选角后仍是同一个 22 级角色，C433 不得凭空多出候选行。
+                await Send(433,[6,1,2,3,4,5,6]);
+                Check.Equal(112,frames.Single().Body.Length);
+            }
             await Send(201,[]);
             Check.Equal((ushort)143,frames.Single().Opcode); // forwarded to the original test handler
             if(NativeFinishedModule.FirstLoginMode)

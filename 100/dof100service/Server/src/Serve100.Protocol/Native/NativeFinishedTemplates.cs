@@ -87,6 +87,8 @@ public static class NativeFinishedTemplates
     /// <summary>C&gt;S class1 请求 → 成品服 S&gt;C 同号 class1 固定回包。</summary>
     public static readonly IReadOnlyDictionary<ushort,string> FixedReplies=new Dictionary<ushort,string>
     {
+        // #19 是区域 0 无候选的 112 字节基线；有本人满级候选时 Host 用 LocalAdventureExpeditionPackets
+        // 生成 136 字节，区域 1–6 属性仍沿用本模板，不在这里写死样本 B 的属性轮换。
         [433]="0107000000000000000000000000000100000000000000000001FF000002000000000000000000020F1500000300000000000000000003041317000004000000000000000000040B121611000005000000000000000000040C1317140000060000000000000000000405111412000000", // #19
         [637]="0100000000000000", // #20
         [2]="01000000000000000000000000000000", // #86

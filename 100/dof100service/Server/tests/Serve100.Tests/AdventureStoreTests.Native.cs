@@ -99,4 +99,83 @@ internal static partial class AdventureStoreTests
         }
         finally{NativeGameCodec.Enabled=previous;}
     }
+
+    private static async Task ExpeditionCandidates()
+    {
+        var setup=await Create("expedition",5000);
+        // 建角默认 1 级且成长 0；这里把夹具角色改成满级 100、职业 0、GrowType 0x33（分支 3、觉醒 3），
+        // 候选行应只取低四位 3，与 3060 的 autofin01 一致。
+        var grown=setup.Fixture.Account.Selected!;
+        await setup.Fixture.Save(grown with {Level=100,Gameplay=grown.Gameplay with
+            {Progression=grown.Gameplay.Progression with {GrowType=0x33}}},setup.Fixture.Assets);
+        var store=setup.Fixture.Store;
+        await store.ReleaseOwnerAsync(setup.Fixture.Account.OwnerGuid,default);
+        await using var session=new GameSession(4,new LocalSupportExecutor(store,store,new SupportItems(),
+            new LocalAdventureExecutor(store,Rules,new LocalEntryExecutor(store,new LocalEntryTests.SyntheticTemplates()),()=>Start)));
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            using var module=new LocalEntryModule(store,[],()=>10019);
+            var handlers=NativeFinishedModule.Routes(module.Routes().Where(r=>r.Key.Opcode==143)
+                .Concat(LocalAdventureModule.Routes(Rules)).Concat(LocalRaidModule.Routes()))
+                .ToDictionary(r=>r.Key.Opcode,r=>r.Value);
+            var frames=new List<WirePacket>();
+            var context=new RouteContext(session,(raw,_)=>
+            {
+                frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));
+                return ValueTask.CompletedTask;
+            },(_,_)=>ValueTask.CompletedTask);
+            ushort seq=0;
+            async Task<byte[]> Info(byte[] body)
+            {
+                frames.Clear();
+                var raw=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,433,++seq,body);
+                await handlers[433].HandleAsync(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ClientToServer),context,default);
+                Check.Equal(1,frames.Count);
+                Check.Equal(((byte)1,(ushort)433,seq),(frames[0].Class,frames[0].Opcode,frames[0].Sequence));
+                return frames[0].Body;
+            }
+            void Candidate(byte[] body,ushort selector)
+            {
+                var template=Convert.FromHexString(NativeFinishedTemplates.FixedReplies[433]);
+                // 112 基线 + 13 个候选固定字节 + 6 字节 "GmTest" + 2 个尾部零；9 字节名字时即为 136。
+                Check.Equal(133,body.Length);
+                Check.Bytes([1,0],body[13..15]);
+                Check.Equal(selector,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(15)));
+                Check.Equal(6u,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(17)));
+                Check.Bytes("GmTest"u8.ToArray(),body[21..27]);
+                Check.Equal(100u,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(27)));
+                Check.Bytes([0,3,3],body[31..34]);
+                Check.Bytes(template[15..112],body[34..131]);
+                Check.Bytes([0,0,0],body[130..133]);
+            }
+            await session.SubmitAsync(new LocalLoginCommand());
+            Check.True(session.Snapshot.Get<LocalAccountSnapshot>()!.Selected is null);
+            // 选角前 C433 读账号名册：100 级 GmTest 是唯一候选，与 3060 022507/00009 选角前即回 136 一致。
+            Candidate(await Info([6,1,2,3,4,5,6]),0);
+            // 空/全零请求仍回已证错误 7 的 8 字节拒绝，候选路径不改变拒绝形状。
+            Check.Bytes([0,7,0,0,0,0,0,0],await Info([]));
+            Check.Bytes([0,7,0,0,0,0,0,0],await Info(new byte[16]));
+            await session.SubmitAsync(new LocalSelectCommand(0));
+            Check.True(session.Snapshot.Get<LocalAccountSnapshot>()!.Selected is not null);
+            Candidate(await Info([6,1,2,3,4,5,6,0]),0);
+            // 候选只来自满级角色；有当前选角时优先选角，否则按名册顺序取第一名满级角色。
+            var account=session.Snapshot.Get<LocalAccountSnapshot>()!;
+            var first=account.Characters[0];
+            var low=first with {Id=(ushort)(first.Id+1),StorageSlot=1,Name="低级角色",Level=22};
+            var second=first with {Id=(ushort)(first.Id+2),StorageSlot=2,Name="满级二号",
+                Gameplay=first.Gameplay with {Progression=first.Gameplay.Progression with {GrowType=0x23}}};
+            var roster=account with {Characters=[first,low,second],Selected=null};
+            var plain=NativeFinishedModule.ExpeditionCandidate(roster);
+            Check.True(plain is not null);
+            Check.Equal(((ushort)0,"GmTest"),(plain!.Selector,plain.Name));
+            var chosen=NativeFinishedModule.ExpeditionCandidate(roster with {Selected=second});
+            Check.True(chosen is not null);
+            Check.Equal(((ushort)2,"满级二号",(byte)3),(chosen!.Selector,chosen.Name,chosen.Grow));
+            Check.True(NativeFinishedModule.ExpeditionCandidate(account with {Characters=[low],Selected=null}) is null);
+            Check.True(NativeFinishedModule.ExpeditionCandidate(null) is null);
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+    }
 }

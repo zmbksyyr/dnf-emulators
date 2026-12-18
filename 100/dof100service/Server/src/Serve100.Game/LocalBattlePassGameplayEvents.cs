@@ -10,7 +10,7 @@ namespace Serve100.Game;
 public static class LocalBattlePassGameplayEvents
 {
     public static ImmutableArray<LocalBattlePassMissionEvent> Events(LocalAccountSnapshot account,
-        LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot nextAssets)
+        LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot nextAssets,LocalAdventurePlan? adventure=null)
     {
         if(account.Selected is not {} previous||previous.Id!=nextCharacter.Id||before.CharacterId!=previous.Id
             ||nextAssets.CharacterId!=previous.Id||before.Owner!=account.OwnerGuid||nextAssets.Owner!=before.Owner
@@ -63,7 +63,17 @@ public static class LocalBattlePassGameplayEvents
                     events.Add(new(13));
             }
         }
+        if(adventure is not null)foreach(var fact in Adventure(adventure.Command,adventure.Result))events.Add(fact);
         return events.ToImmutable();
+    }
+
+    // PVF mission 3 ("参加阿拉德冒险", event 60) is the only mission using event 60.
+    // Captured native play advances it only after a successful gold eleven-recruit
+    // (C1801 mode 2); free and ruby draws remain unchanged until separately verified.
+    public static ImmutableArray<LocalBattlePassMissionEvent> Adventure(LocalAdventureCommand command,LocalMercenaryResult? result)
+    {
+        if(command.Opcode!=1801||command.Argument!=2||result is null||result.Draws.Length!=11)return [];
+        return [new(60)];
     }
 
     private static T? Read<T>(string value) where T:class

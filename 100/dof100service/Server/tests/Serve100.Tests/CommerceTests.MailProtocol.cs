@@ -56,11 +56,12 @@ internal static partial class CommerceTests
         byte[] raw=new byte[119];raw[10]=7;raw[13]=1;
         var attachments=Enumerable.Range(1,254).Select(n=>new LocalMailAttachmentView(id+n,new(65,10,1,0,raw),false)).ToArray();
         var pages=LocalMailPackets.MailboxPages([text with {Attachments=attachments},text with {Id=id+500,Created=9,Attachments=[new(id+501,new(66,10,2,0,raw),false),new(id+502,new(67,10,3,0,raw),false)]}],4);
-        Check.Equal(2,pages.Count);Check.Equal((byte)254,pages[0][0]);Check.Equal((byte)0,pages[0][1]);Check.Equal((byte)2,pages[1][0]);Check.Equal((byte)1,pages[1][1]);
-        var reader=new PacketReader(pages[0]);reader.U8();reader.U8();Check.Equal(id+1,reader.I64());reader.U32();reader.Block(30);
+        // Creation order is ascending: the newer id (Created=10) follows the older id+500 (Created=9).
+        Check.Equal(2,pages.Count);Check.Equal((byte)2,pages[0][0]);Check.Equal((byte)0,pages[0][1]);Check.Equal((byte)254,pages[1][0]);Check.Equal((byte)1,pages[1][1]);
+        var reader=new PacketReader(pages[0]);reader.U8();reader.U8();Check.Equal(id+501,reader.I64());reader.U32();reader.Block(30);
         reader.U32();reader.U32();reader.U8();reader.U32();reader.U16();Check.Equal((byte)7,reader.U8());
         reader.U32();reader.U8();reader.U8();reader.U16();var preview=reader.Raw(153);Check.Equal((byte)7,preview[10]);Check.Equal((byte)1,preview[13]);
-        reader.U32();Check.Equal(id,reader.I64());reader.U8();
+        reader.U32();Check.Equal(id+500,reader.I64());reader.U8();
         Check.Throws<ProtocolException>(()=>LocalMailPackets.Mailbox([text with {Attachments=attachments},text with {Id=id+500,Attachments=[new(id+501,new(66,10,2,0,raw),false),new(id+502,new(67,10,3,0,raw),false)]}]));
         byte[] gold=LocalMailPackets.Mailbox([text with {Gold=100}]);Check.Equal((byte)1,gold[0]);Check.Equal(id,BinaryPrimitives.ReadInt64LittleEndian(gold.AsSpan(2)));
         var finished=text with {Gold=100,GoldClaimed=true,Attachments=[new(id+1,new(65,10,1,0,raw),true)]};Check.Equal((byte)0,LocalMailPackets.Mailbox([finished])[0]);
