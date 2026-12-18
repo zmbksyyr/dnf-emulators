@@ -110,7 +110,7 @@
   - 标签：`mirror/<等级>/<目录>/<上游 tag>`；
   - 上游的所有分支与 tag 都会镜像（`ServerS5A3` 自带 149 个分支、194 个 tag，`mirror/90/ServerS5A3/*` 会占大多数，属正常现象）；每日只在上游有新提交或引用变化时更新。
   - 查看历史：`git log mirror/86/ServerS4A21/master`，或 `git clone -b mirror/95/ServerS5A9/main --single-branch <本仓库地址>`。
-  - **`.github/workflows/` 说明**：GitHub 禁止默认 `GITHUB_TOKEN` 推送改动过工作流文件的提交，因此未配置额外令牌时，历史分支会先用 `git filter-repo` 剔除 `.github/workflows/` 路径（提交的作者、时间、说明与其他文件历史仍全部保留；`main` 快照目录内上游的 workflow 文件不受影响）。若想 100% 保留含 workflow 文件的完整历史，在仓库 Secrets 添加细粒度 PAT `MIRROR_PUSH_TOKEN`（仅本仓库；Contents: Read and write、Workflows: Read and write），workflow 检测到该密钥后会自动保留 workflow 历史。
+  - **`.github/workflows/` 说明**：GitHub 禁止默认 `GITHUB_TOKEN` 推送改动过工作流文件的提交。本仓库已配置细粒度 PAT 作为 Actions Secret `MIRROR_PUSH_TOKEN`（仅本仓库；Contents: Read and write、Workflows: Read and write；有效期至 2027-12-19），历史分支 **100% 保留上游 `.github/workflows/` 文件**（唯一例外是 `95JP-Store` 的 >20 MB 大文件瘦身）。若删除该 Secret，workflow 会回退到 `GITHUB_TOKEN` 并先用 `git filter-repo` 从历史分支剔除 `.github/workflows/` 路径（提交的作者、时间、说明与其他文件历史仍保留；`main` 快照目录内上游 workflow 文件不受影响）；若令牌过期或失效，历史镜像步骤会推送失败，更新该 Secret 即可恢复。
 - **`95JP-Store` 历史瘦身**：该上游历史中包含「再战魔界」客户端资产的 90 MB 分卷（7z / pvf / exe），全量镜像会让仓库膨胀 600 MB 以上。推送历史前用 `git filter-repo --strip-blobs-bigger-than 20M` 剔除单个超过 20 MB 的 blob，保留全部 78 条提交的作者、时间、说明与其他文件的历史；`main` 的 `95/95JP-Store/` 快照仍保存上游最新完整内容（HEAD 仅约 47 MB，最大文件 1.65 MB）。
 - **版本追溯**：仓库根目录只保留一份 [`.mirror-meta.json`](.mirror-meta.json)，按仓库统一记录上游地址、快照对应的 commit SHA、提交时间与镜像时间；各仓库目录内不单独存放元数据文件。
 - 某个上游克隆失败时保留现有快照与对应历史分支，输出 warning，不会中断其他仓库同步。
