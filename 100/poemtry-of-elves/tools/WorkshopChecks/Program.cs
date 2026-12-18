@@ -2034,3 +2034,53 @@ using (var lkDb=new TestDatabase("inventory_lock"))
     RoomMove(2,2,53629,"create=0 resume=True");
     Console.WriteLine("PASS story room 3442 revisit restores loaded rooms with create=0");
 }
+
+// 防具耐久归零无客户端 C23 请求时，服务端在耐久结算/进图后按生效的自动修理契约主动触发免费全修；
+// 未购契约或无角色服务时保持只掉耐久不修理。
+{
+    long arNow=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    int arMax=RepairCatalog.MaxDurability(100060745);
+    using var arDb=new TestDatabase("auto_repair_trigger");
+    var arHero=new CharRow(120,"local120",0,"auto120",100,0,JsonSerializer.Serialize(new{
+        level=100,job=0,gold=500000,inventory=Array.Empty<object>(),
+        equipment=new object[]{new object[]{13,100060745}},
+        durability=new Dictionary<string,int>{["65549"]=1}}));
+    var arNoContract=new CharRow(121,"local121",0,"auto121",100,0,JsonSerializer.Serialize(new{
+        level=100,job=0,gold=500000,inventory=Array.Empty<object>(),
+        equipment=new object[]{new object[]{13,100060745}},
+        durability=new Dictionary<string,int>{["65549"]=1}}));
+    arDb.Seed(arHero,arNoContract);
+    using(var arConn=new NpgsqlConnection(arDb.Cfg.ConnectionString)){
+        arConn.Open();
+        using var arCmd=new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,10003,@b)",arConn);
+        arCmd.Parameters.AddWithValue("a",arHero.AccountId);
+        arCmd.Parameters.AddWithValue("b",JsonSerializer.SerializeToUtf8Bytes(new Dictionary<byte,long>{
+            {PremiumContracts.ServiceKey(PremiumContracts.AutoRepairSlot),arNow+604800}}));
+        arCmd.ExecuteNonQuery();
+    }
+    var arStore=arDb.Open();
+    var arGame=new GameServer(arDb.Cfg,arStore,arDb.Log);
+    const BindingFlags arFlags=BindingFlags.Instance|BindingFlags.NonPublic;
+    var arWear=typeof(GameServer).GetMethod("ApplyEquipmentWearAsync",arFlags)!;
+    async Task<List<(byte Cls,ushort Op,byte[] Body)>> arWearOnce(CharRow hero){
+        var session=new GameSession{Authed=true,Selected=hero,Account=hero.AccountId,Phase="Dungeon",
+            DungeonEnteredAt=DateTimeOffset.UtcNow,Stream=new MemoryStream()};
+        await (Task)arWear.Invoke(arGame,[session.Stream,session,false])!;
+        var raw=((MemoryStream)session.Stream).ToArray();var list=new List<(byte Cls,ushort Op,byte[] Body)>();
+        for(int at=0;at+16<=raw.Length;){ushort op=BitConverter.ToUInt16(raw,at+1);int total=BitConverter.ToInt32(raw,at+3);int len=total-16;
+            if(len<0||at+total>raw.Length)break;list.Add((raw[at],op,raw.AsSpan(at+16,len).ToArray()));at+=total;}
+        return list;
+    }
+    var arFrames=await arWearOnce(arStore.FindCharacter(120)!);
+    Check(arFrames.Any(f=>f.Cls==1&&f.Op==23&&f.Body.Length==10&&f.Body[0]==1)
+        &&arFrames.Any(f=>f.Cls==0&&f.Op==13&&f.Body.Length>0&&f.Body[0]==3)
+        &&arFrames.Any(f=>f.Cls==1&&f.Op==897&&f.Body.Length==77&&f.Body[5+6*9+8]==1)
+        &&CharStore.GetDurabilityFor(arStore.FindCharacter(120),100060745,65549)==arMax
+        &&CharStore.GetServiceUsage(arStore.FindCharacter(120),DateTimeOffset.UtcNow)[6]==1,
+        "auto repair triggers on zero durability wear without C23: "+string.Join(",",arFrames.Select(f=>$"{f.Cls}:{f.Op}:{f.Body.Length}")));
+    var noFrames=await arWearOnce(arStore.FindCharacter(121)!);
+    Check(!noFrames.Any(f=>f.Cls==1&&f.Op==23)
+        &&CharStore.GetDurabilityFor(arStore.FindCharacter(121),100060745,65549)==0,
+        "no auto repair without active contract");
+    Console.WriteLine("PASS auto repair server trigger on armor zero durability");
+}

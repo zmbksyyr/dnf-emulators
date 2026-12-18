@@ -2304,6 +2304,7 @@ public sealed partial class GameServer
         await PublishBladeSongAsync(stream,s); // 刃影之歌进城 noti1589+2085（活动关着不发）
         await PublishGrowthBoosterAsync(stream,s); // 升级加速作战(368)进城状态
         await PublishWisdomBuffAsync(stream,s);
+        await TryAutomaticRepairIfBrokenAsync(stream,s,s.Selected,"town-enter");
 	}
 
     public static bool CanRetryWisdom(GameSession s)=>s.Selected!=null&&s.Account==s.Selected.AccountId&&CharStore.GetFatigue(s.Selected)>0&&CharStore.GetInventory(s.Selected).Where(i=>i.ItemId==10312874).Sum(i=>i.Count)>=18;
@@ -3704,6 +3705,7 @@ public sealed partial class GameServer
                 _log.Write($"DIAG zero-enemy-boss id={s.Selected?.Id} dungeon={s.DungeonId} map={s.MapId}");
                 await SendAsync(stream,s,0,31,new byte[1],"zero-enemy-boss31");
             }
+            await TryAutomaticRepairIfBrokenAsync(stream, s, s.Selected, "dungeon-enter");
 			break;
 		}
 		case 40:
