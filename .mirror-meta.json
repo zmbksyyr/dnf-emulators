@@ -1,0 +1,167 @@
+{
+  "updated_at": "2026-12-18-231336",
+  "repos": [
+    {
+      "level": "70",
+      "dir": "Launcher-70s3a3",
+      "path": "70/Launcher-70s3a3",
+      "upstream": "https://github.com/Meowmeow-creator/Launcher-70s3a3.git",
+      "commit": "fe0f87b9970708eae75d5b7380d2ae0c13d49670",
+      "commit_date": "2026-10-30T18:00:10+08:00",
+      "mirrored_at": "2026-12-18-231336"
+    },
+    {
+      "level": "70",
+      "dir": "Server-70s3a3",
+      "path": "70/Server-70s3a3",
+      "upstream": "https://github.com/Meowmeow-creator/Server-70s3a3.git",
+      "commit": "f220b1b475a8ffa75698e1f9bd824055dbb89c9f",
+      "commit_date": "2026-10-30T18:00:06+08:00",
+      "mirrored_at": "2026-12-18-231336"
+    },
+    {
+      "level": "85",
+      "dir": "rednf",
+      "path": "85/rednf",
+      "upstream": "https://github.com/LoyieKing/rednf.git",
+      "commit": "695a6662738d7954d89a5c2b0c8bfac9885a1153",
+      "commit_date": "2026-10-20T14:26:39+08:00",
+      "mirrored_at": "2026-12-18-231336"
+    },
+    {
+      "level": "86",
+      "dir": "86JP",
+      "path": "86/86JP",
+      "upstream": "https://gitgud.io/rewio/86JP.git",
+      "commit": "b0d7e323a81babaa5ce111577c35649b5fcde35d",
+      "commit_date": "2026-08-19T06:34:11+08:00",
+      "mirrored_at": "2026-12-18-231336"
+    },
+    {
+      "level": "86",
+      "dir": "86JPGMTool",
+      "path": "86/86JPGMTool",
+      "upstream": "https://gitgud.io/rewio/86JPGMTool.git",
+      "commit": "62c9ea88a288fb1abe25173de2f98bc62ada4b16",
+      "commit_date": "2026-08-07T13:42:26+08:00",
+      "mirrored_at": "2026-12-18-231336"
+    },
+    {
+      "level": "86",
+      "dir": "S4A12ClientPatch",
+      "path": "86/S4A12ClientPatch",
+      "upstream": "https://gitgud.io/rewio/S4A12ClientPatch.git",
+      "commit": "4adaee8070cfda749ef173c3ceb9c6cb6ea77018",
+      "commit_date": "2026-08-07T15:57:44+08:00",
+      "mirrored_at": "2026-12-18-231336"
+    },
+    {
+      "level": "86",
+      "dir": "S4A21ClientPatch",
+      "path": "86/S4A21ClientPatch",
+      "upstream": "https://gitgud.io/rewio/S4A21ClientPatch.git",
+      "commit": "1402707de1a4d52a8d42a2a5fe330f0227a6d015",
+      "commit_date": "2026-09-21T16:45:11+08:00",
+      "mirrored_at": "2026-12-18-231336"
+    },
+    {
+      "level": "86",
+      "dir": "S4A21GmTool",
+      "path": "86/S4A21GmTool",
+      "upstream": "https://gitgud.io/rewio/S4A21GmTool.git",
+      "commit": "f69cc3c318206dd609f1397bcacc3ea06f7faa08",
+      "commit_date": "2026-08-30T13:50:03Z",
+      "mirrored_at": "2026-12-18-231336"
+    },
+    {
+      "level": "86",
+      "dir": "ServerS4A21",
+      "path": "86/ServerS4A21",
+      "upstream": "https://gitgud.io/rewio/ServerS4A21.git",
+      "commit": "5ea893b6056426d3e0167963d229a2a7efb7376c",
+      "commit_date": "2026-11-24T22:35:49+08:00",
+      "mirrored_at": "2026-12-18-231336"
+    },
+    {
+      "level": "90",
+      "dir": "DNF90GM",
+      "path": "90/DNF90GM",
+      "upstream": "https://github.com/Cec1c/DNF90GM.git",
+      "commit": "64316d7c49f843fe5f36860916719fa6a391f9ba",
+      "commit_date": "2026-10-16T15:45:30+08:00",
+      "mirrored_at": "2026-12-18-231336"
+    },
+    {
+      "level": "90",
+      "dir": "PurpleMagic",
+      "path": "90/PurpleMagic",
+      "upstream": "https://github.com/Cec1c/PurpleMagic.git",
+      "commit": "053f115e8f0b17a535384bf07809b9ff68df49de",
+      "commit_date": "2026-12-16T15:05:38+08:00",
+      "mirrored_at": "2026-12-18-231336"
+    },
+    {
+      "level": "90",
+      "dir": "ServerS5A3",
+      "path": "90/ServerS5A3",
+      "upstream": "https://github.com/Cec1c/ServerS5A3.git",
+      "commit": "c4c91677afb1db3d76f88026a76fd83689c7ec3f",
+      "commit_date": "2026-12-17T23:45:28+08:00",
+      "mirrored_at": "2026-12-18-231336"
+    },
+    {
+      "level": "95",
+      "dir": "95JP-Store",
+      "path": "95/95JP-Store",
+      "upstream": "https://github.com/skyhen/95JP-Store.git",
+      "commit": "0aebe724bf8e5d7872d10ea4359b3d236396b71d",
+      "commit_date": "2026-12-15T20:13:08+08:00",
+      "mirrored_at": "2026-12-18-231336"
+    },
+    {
+      "level": "95",
+      "dir": "ServerS5A9",
+      "path": "95/ServerS5A9",
+      "upstream": "https://github.com/Cec1c/ServerS5A9.git",
+      "commit": "c2ddae6504f0a9146800dda56d5c9c6ee3e1d0b4",
+      "commit_date": "2026-12-10T10:42:11+08:00",
+      "mirrored_at": "2026-12-18-231336"
+    },
+    {
+      "level": "100",
+      "dir": "poemtry-of-elves",
+      "path": "100/poemtry-of-elves",
+      "upstream": "https://gitlab.com/ilzr1314/poemtry-of-elves.git",
+      "commit": "f3c827201d3f3dbcedc3c88801092a8388bbe843",
+      "commit_date": "2026-12-18T07:56:44Z",
+      "mirrored_at": "2026-12-18-231336"
+    },
+    {
+      "level": "110",
+      "dir": "110cn",
+      "path": "110/110cn",
+      "upstream": "https://github.com/1906879626/110cn.git",
+      "commit": "c3dab0b3e347081597214983ec12ce83dc6b66b7",
+      "commit_date": "2026-12-18T13:56:28+08:00",
+      "mirrored_at": "2026-12-18-231336"
+    },
+    {
+      "level": "110",
+      "dir": "S9A5ClientPatch",
+      "path": "110/S9A5ClientPatch",
+      "upstream": "https://github.com/DogDogWoW/S9A5ClientPatch.git",
+      "commit": "54670baa7b9b0e7f7f22abdb039795e8387bb45b",
+      "commit_date": "2026-12-15T14:56:34Z",
+      "mirrored_at": "2026-12-18-231336"
+    },
+    {
+      "level": "110",
+      "dir": "S9A5Server",
+      "path": "110/S9A5Server",
+      "upstream": "https://github.com/DogDogWoW/S9A5Server.git",
+      "commit": "4deb3ded93505d18ca5adb3ba7f5955def879119",
+      "commit_date": "2026-12-17T18:57:47+08:00",
+      "mirrored_at": "2026-12-18-231336"
+    }
+  ]
+}
