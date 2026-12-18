@@ -297,7 +297,8 @@ internal static class OculusCoinTests
         await client.Request(40,new byte[6]);SuccessfulRevival(await client.Request(41,[1,0]),7,3,3);await CheckCoins(f,3,3,7);
         await client.Request(40,new byte[6]);var dead=await Capture(f);deathTimestamp=checked(deathTimestamp+Stopwatch.Frequency*10L);
         var late=await client.Request(41,[1,0]);Check.Bytes([0,0,0],Only(late,1,41).Body);
-        Check.True(late.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,41),(0,23),(0,24)}));
+        Check.True(late.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,41),(0,33),(0,23),(0,24),(0,32)}));
+        Check.Bytes([100],Only(late,0,33).Body);Check.Bytes([(byte)f.Account.Selected!.Id,(byte)(f.Account.Selected.Id>>8),1,0],Only(late,0,32).Body);
         Check.Equal((byte)81,Only(late,0,24).Body[0]);Check.Equal((byte)2,Only(late,0,24).Body[1]);
         Check.Equal(LocalDungeonState.Empty,Run(f));Check.True(f.Party.Scenes!.Parked is {Death:null});Check.Equal(LocalOculusPhase.Running,f.Party.Phase);
         Check.Equal(dead.Account.Selected!.Revision+1,f.Account.Selected!.Revision);Check.True(f.Account.Selected!.Gameplay.Progression.Hp>0);

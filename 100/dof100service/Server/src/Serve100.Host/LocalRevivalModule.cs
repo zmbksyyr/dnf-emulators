@@ -127,11 +127,17 @@ public static class LocalRevivalModule
             if(opcode==41)await Reply(41,LocalRevivalPackets.Rejected());
             // Start native teardown; actor/bag/skills restoration belongs to
             // the client's subsequent real town-position confirmation.
+            // A death timeout is advanced by the server: the client waits in
+            // the revive UI and (outside special modes) never sends C42. The
+            // fail-clear notice plus the area/town notices drive the native
+            // failure scene and teardown; state1 clears the ghost/death state.
+            if(outcome.FailClearReason is byte failClear)await Notice(33,LocalRevivalPackets.FailClear(failClear));
             var actor=LocalEntryModule.View(character);
             if(context.Session.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Oculus or LocalChannelKind.Ozma,Position:{} point})
                 actor=actor with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),X=point.X,Y=point.Y,
                     Direction=point.Direction,AreaState=0};
             await Notice(23,LocalEntryPackets.Area(actor));await Notice(24,LocalEntryPackets.Town(actor));
+            if(outcome.DeathReviveNotice)await Notice(32,LocalRevivalPackets.State(character.Id,true));
         }
         ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,sequence,body),token);
         ValueTask Reply(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,op,sequence,body),token);

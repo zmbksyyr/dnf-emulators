@@ -46,6 +46,10 @@ public sealed record LocalRevivalOutcome(LocalRevivalStatus Result,LocalAccountS
     public LocalTownRecovery? Recovery { get; init; }
     public bool CancelledSelector { get; init; }
     public LocalOculusState? Oculus { get; init; }
+    // A death return must also drive the native fail-clear/scene teardown; the
+    // client only sends C42 by itself for the special modes that arm its timer.
+    public byte? FailClearReason { get; init; }
+    public bool DeathReviveNotice { get; init; }
     public string Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges
     {
@@ -241,13 +245,18 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
             TutorialReturn=command is LocalDungeonReturnCommand {Expired:false} && run.Gate==LocalTutorialRules.Gate
                 && character.Gameplay.Tutorial is {Completed:false} opening && run.Definition?.Id==opening.Dungeon
         }:null;
-        try{LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);return new("LocalRevival",Prepared:new Prepared(write,nextRun,status,pending,account,assets,run));}catch{write.Dispose();throw;}
+        try{LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);
+            bool deathReturn=status==LocalRevivalStatus.Returned&&run.Death is not null;
+            return new("LocalRevival",Prepared:new Prepared(write,nextRun,status,pending,account,assets,run,false,
+                deathReturn&&command is LocalDeathExpiryCommand?(byte)100:null,deathReturn));}
+        catch{write.Dispose();throw;}
     }
     private sealed class Prepared(IPreparedLocalAssetsWrite write,LocalDungeonState run,LocalRevivalStatus status,LocalTownRecovery? recovery,
-        LocalAccountSnapshot before,LocalAssetsSnapshot assets,LocalDungeonState oldRun,bool cancelledSelector=false) : IPreparedCommandEffect
+        LocalAccountSnapshot before,LocalAssetsSnapshot assets,LocalDungeonState oldRun,bool cancelledSelector=false,
+        byte? failClearReason=null,bool deathReviveNotice=false) : IPreparedCommandEffect
     {
         public CommandEffect Success { get; }=new("LocalRevival",new LocalRevivalOutcome(status,write.ProposedAccount,write.ProposedAssets,run,true)
-            {Recovery=recovery,CancelledSelector=cancelledSelector});
+            {Recovery=recovery,CancelledSelector=cancelledSelector,FailClearReason=failClearReason,DeathReviveNotice=deathReviveNotice});
         public CommandEffect? Commit(){try{write.Commit();return null;}catch(LocalEntryPersistenceException){write.Dispose();return new("LocalRevival",
             new LocalRevivalOutcome(LocalRevivalStatus.Rejected,before,assets,oldRun,Reason:"Commit rolled back"));}}
         public void Dispose()=>write.Dispose();

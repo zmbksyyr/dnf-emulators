@@ -136,7 +136,14 @@ public static class LocalOculusModule
             }
         }
         else if((outcome.Result is LocalOculusStatus.Retreated or LocalOculusStatus.RetreatReplay)&&outcome.LobbyPoint is not null)
+        {
+            // A death timeout is server-driven: the client remains in the
+            // revive UI and never sends C42. Use the same fail-clear notice,
+            // lobby teardown and state1 revive notice as an ordinary dungeon.
+            if(outcome.FailClearReason is byte failClear)await Notice(33,LocalRevivalPackets.FailClear(failClear));
             await Lobby(outcome,context,sequence,token);
+            if(outcome.DeathReviveNotice)await Notice(32,LocalRevivalPackets.State(outcome.Account.Selected!.Id,true));
+        }
         await context.RecordResultAsync("LocalOculus"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
         {outcome.Reason,Character=outcome.Account.Selected?.Id,outcome.Party?.PartyId,outcome.Party?.Mode,
             Members=outcome.Party?.Members.Length,Phase=outcome.Party?.Phase.ToString(),outcome.Party?.PrayerProgress,
