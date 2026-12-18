@@ -1,0 +1,273 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text.Json;
+using System.Threading.Tasks;
+
+namespace FreshRoot;
+
+// 装备相关五张表（meta/wear/kinds/price/repair）统一从 Script.pvf 的 list/equipment.lst + .equ 解析，
+// 一次扫描同时产出五张表，经 PvfModuleCache 按 PVF 指纹缓存。
+// PVF 不可用且库无缓存时回退旧的嵌入 JSON 快照。
+public static class EquipmentCatalog
+{
+    public const int CacheSchemaVersion = 1;
+
+    public sealed record Payload(
+        Dictionary<int, int[]> Meta,
+        Dictionary<long, int[]> Wear,
+        Dictionary<long, string> Kinds,
+        Dictionary<int, int> Price,
+        Dictionary<int, int[]> Repair);
+
+    private static readonly Dictionary<string, int> SlotByKind = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["[weapon]"] = 11,
+        ["[shoulder]"] = 12,
+        ["[coat]"] = 13,
+        ["[waist]"] = 14,
+        ["[pants]"] = 15,
+        ["[shoes]"] = 16,
+        ["[title name]"] = 17,
+        ["[support]"] = 18,
+        ["[magic stone]"] = 19,
+        ["[earring]"] = 20,
+        ["[amulet]"] = 21,
+        ["[wrist]"] = 22,
+        ["[ring]"] = 23
+    };
+
+    private static Lazy<Payload> Data = new(Load, true);
+    private static string _lastBuildReport = "";
+
+    public static Dictionary<int, int[]> Meta => Data.Value.Meta;
+    public static Dictionary<long, int[]> Wear => Data.Value.Wear;
+    public static Dictionary<long, string> Kinds => Data.Value.Kinds;
+    public static Dictionary<int, int> Price => Data.Value.Price;
+    public static Dictionary<int, int[]> Repair => Data.Value.Repair;
+
+    public static string BuildReport => string.IsNullOrEmpty(_lastBuildReport) ? "pvf unavailable" : _lastBuildReport;
+
+    public static string Warmup()
+    {
+        var d = Data.Value;
+        return $"items={d.Meta.Count} wear={d.Wear.Count} kinds={d.Kinds.Count} price={d.Price.Count} repair={d.Repair.Count}";
+    }
+
+    public static void ResetForTests() => Data = new Lazy<Payload>(Load, true);
+
+    private static Payload Load()
+    {
+        Payload? cached = PvfModuleCache.LoadOrBuild<Payload>("equipment-catalog", CacheSchemaVersion, BuildFromPvf);
+        if (cached != null) return cached;
+        return LoadLegacy();
+    }
+
+    private sealed class ParsedRow
+    {
+        public int Id;
+        public int Rarity, MinLv, Dur, Price = -1, Value = -1, RepairPrice, Grade;
+        public bool HasDur, HasValue, HasPrice;
+        public string Kind = "";
+        public string ImportPath = "";
+    }
+
+    private static Payload? BuildFromPvf()
+    {
+        if (!PvfResources.Available) { _lastBuildReport = "pvf unavailable"; return null; }
+        if (!PvfResources.TryGetList("list/equipment.lst", out var list) || list.Count == 0)
+        {
+            _lastBuildReport = "list/equipment.lst missing";
+            return null;
+        }
+        var entries = list.OrderBy(x => x.Key).Select(x => (Id: (int)x.Key, Path: x.Value)).ToArray();
+        var rows = new ParsedRow?[entries.Length];
+        Parallel.For(0, entries.Length, i =>
+        {
+            var entry = entries[i];
+            if (PvfResources.TryRead(entry.Path, out string text))
+                rows[i] = ParseRow(entry.Id, text);
+            else
+                rows[i] = new ParsedRow { Id = entry.Id };
+        });
+
+        var meta = new Dictionary<int, int[]>(entries.Length);
+        var kinds = new Dictionary<long, string>(entries.Length);
+        var wear = new Dictionary<long, int[]>(82000);
+        var price = new Dictionary<int, int>(70000);
+        var repair = new Dictionary<int, int[]>(60000);
+        var importSlotCache = new ConcurrentDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var row in rows)
+        {
+            if (row == null) continue;
+            meta[row.Id] = new[] { row.Rarity, row.MinLv, row.Dur };
+            if (row.Kind.Length > 0) kinds[row.Id] = row.Kind;
+            int slot = -1;
+            if (row.Kind.Length > 0)
+            {
+                if (!SlotByKind.TryGetValue(row.Kind, out slot)) slot = -1;
+            }
+            else if (row.ImportPath.Length > 0)
+            {
+                slot = ResolveImportedSlot(row.ImportPath, importSlotCache, 0);
+            }
+            if (slot >= 0)
+            {
+                int sell = row.HasValue ? Math.Max(1, row.Value / 5)
+                    : row.HasPrice ? Math.Max(1, row.Price / 5) : -1;
+                wear[row.Id] = new[] { slot, sell };
+            }
+            if (row.Price > 0) price[row.Id] = row.Price;
+            if (row.HasDur && row.Dur > 0)
+                repair[row.Id] = new[] { row.RepairPrice, row.Grade, row.Dur };
+        }
+
+        _lastBuildReport = $"items={meta.Count} wear={wear.Count} kinds={kinds.Count} price={price.Count} repair={repair.Count}";
+        return new Payload(meta, wear, kinds, price, repair);
+    }
+
+    private static int ResolveImportedSlot(string importPath, ConcurrentDictionary<string, int> cache, int depth)
+    {
+        if (depth > 4 || string.IsNullOrEmpty(importPath)) return -1;
+        if (cache.TryGetValue(importPath, out int cached)) return cached;
+        int slot = -1;
+        if (PvfResources.TryRead(importPath, out string text))
+        {
+            ParseImportHeader(text, out string kind, out string nested);
+            if (kind.Length > 0)
+            {
+                if (!SlotByKind.TryGetValue(kind, out slot)) slot = -1;
+            }
+            else if (nested.Length > 0)
+            {
+                slot = ResolveImportedSlot(nested, cache, depth + 1);
+            }
+        }
+        cache[importPath] = slot;
+        return slot;
+    }
+
+    private static void ParseImportHeader(string text, out string kind, out string nested)
+    {
+        kind = "";
+        nested = "";
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string[] lines = text.Split('\n');
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string line = lines[i].Trim();
+            if (line.Length < 3 || line[0] != '[') continue;
+            int close = line.IndexOf(']');
+            if (close < 2 || (close + 1 < line.Length && line[close + 1] == '/')) continue;
+            string tag = line.Substring(1, close - 1).Trim();
+            if (!seen.Add(tag)) continue;
+            if (!tag.Equals("equipment type", StringComparison.OrdinalIgnoreCase)
+                && !tag.Equals("import script", StringComparison.OrdinalIgnoreCase)) continue;
+            string value = NextValue(lines, i);
+            if (tag.Equals("equipment type", StringComparison.OrdinalIgnoreCase))
+            {
+                kind = Backtick(value);
+                if (kind.Length > 0) return;
+            }
+            else
+            {
+                string p = Backtick(value);
+                if (p.Length > 0) nested = p.StartsWith("equipment/", StringComparison.OrdinalIgnoreCase) ? p : "equipment/" + p.TrimStart('/');
+            }
+        }
+    }
+
+    private static ParsedRow ParseRow(int id, string text)
+    {
+        var row = new ParsedRow { Id = id };
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string[] lines = text.Split('\n');
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string line = lines[i].Trim();
+            if (line.Length < 3 || line[0] != '[') continue;
+            int close = line.IndexOf(']');
+            if (close < 2 || (close + 1 < line.Length && line[close + 1] == '/')) continue;
+            string tag = line.Substring(1, close - 1).Trim().ToLowerInvariant();
+            if (tag != "rarity" && tag != "minimum level" && tag != "durability" && tag != "price"
+                && tag != "value" && tag != "repair price" && tag != "grade"
+                && tag != "equipment type" && tag != "import script") continue;
+            if (!seen.Add(tag)) continue;
+            string value = NextValue(lines, i);
+            switch (tag)
+            {
+                case "rarity": row.Rarity = FirstInt(value, 0); break;
+                case "minimum level": row.MinLv = FirstInt(value, 0); break;
+                case "durability": row.HasDur = true; row.Dur = FirstInt(value, 0); break;
+                case "price": row.HasPrice = true; row.Price = FirstInt(value, -1); break;
+                case "value": row.HasValue = true; row.Value = FirstInt(value, -1); break;
+                case "repair price": row.RepairPrice = FirstInt(value, 0); break;
+                case "grade": row.Grade = FirstInt(value, 0); break;
+                case "equipment type": row.Kind = Backtick(value); break;
+                case "import script":
+                    string p = Backtick(value);
+                    if (p.Length > 0)
+                        row.ImportPath = p.StartsWith("equipment/", StringComparison.OrdinalIgnoreCase) ? p : "equipment/" + p.TrimStart('/');
+                    break;
+            }
+        }
+        return row;
+    }
+
+    private static string NextValue(string[] lines, int index)
+    {
+        for (int j = index + 1; j < lines.Length; j++)
+        {
+            string v = lines[j].Trim();
+            if (v.Length > 0) return v;
+        }
+        return "";
+    }
+
+    private static int FirstInt(string s, int fallback)
+    {
+        for (int i = 0; i < s.Length; i++)
+        {
+            char c = s[i];
+            if (c == '-' || (c >= '0' && c <= '9'))
+            {
+                int start = i;
+                if (c == '-') i++;
+                while (i < s.Length && s[i] >= '0' && s[i] <= '9') i++;
+                if (int.TryParse(s.AsSpan(start, i - start), out int value)) return value;
+                return fallback;
+            }
+        }
+        return fallback;
+    }
+
+    private static string Backtick(string s)
+    {
+        int a = s.IndexOf('`');
+        if (a < 0) return "";
+        int b = s.IndexOf('`', a + 1);
+        return b < 0 ? "" : s.Substring(a + 1, b - a - 1).Trim();
+    }
+
+    private static Payload LoadLegacy()
+    {
+        var asm = typeof(EquipmentCatalog).Assembly;
+        static T ReadGz<T>(System.Reflection.Assembly asm, string resource, JsonSerializerOptions? opts = null)
+        {
+            using var f = asm.GetManifestResourceStream("FreshRoot." + resource)!;
+            using var z = new GZipStream(f, CompressionMode.Decompress);
+            return JsonSerializer.Deserialize<T>(z, opts)!;
+        }
+        var wear = ReadGz<Dictionary<long, int[]>>(asm, "wear-sale.json.gz");
+        var meta = ReadGz<Dictionary<int, int[]>>(asm, "equipment-meta.json.gz");
+        var kinds = ReadGz<Dictionary<long, string>>(asm, "equipment-kinds.json.gz");
+        var price = ReadGz<Dictionary<int, int>>(asm, "equipment-price.json.gz");
+        using var repRaw = asm.GetManifestResourceStream("FreshRoot.equipment-repair.json")!;
+        var repair = JsonSerializer.Deserialize<Dictionary<int, int[]>>(repRaw)!;
+        return new Payload(meta, wear, kinds, price, repair);
+    }
+}

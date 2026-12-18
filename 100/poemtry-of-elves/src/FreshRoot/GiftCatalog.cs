@@ -13,7 +13,7 @@ namespace FreshRoot;
 public static class GiftCatalog
 {
     private static readonly Lazy<Dictionary<long,string>> Definitions = new(() => Load("gift-resources"));
-    private static readonly Lazy<Dictionary<long,string>> Kinds = new(() => Load("equipment-kinds"));
+    private static readonly Lazy<Dictionary<long,string>> Kinds = new(() => EquipmentCatalog.Kinds);
     private static Dictionary<long,string> Load(string name)
     {
         var asm=typeof(GiftCatalog).Assembly;

@@ -139,7 +139,8 @@ public static class Program
 			int noDropCount = DungeonDropRules.Warmup();
 			int questCount = QuestCatalog.Warmup();
 			int skillCount = SkillBranches.Warmup();
-			log.Write($"DIAG pvf-cache warmup autogen=[{autoReport}] noDrop={noDropCount} quests={questCount} skills={skillCount} ms={cacheWatch.ElapsedMilliseconds}");
+			string equipReport = EquipmentCatalog.Warmup();
+			log.Write($"DIAG pvf-cache warmup autogen=[{autoReport}] noDrop={noDropCount} quests={questCount} skills={skillCount} equip=[{equipReport}] ms={cacheWatch.ElapsedMilliseconds}");
 		}
 		catch (Exception ex)
 		{

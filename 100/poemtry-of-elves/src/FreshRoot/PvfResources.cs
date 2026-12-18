@@ -14,7 +14,7 @@ namespace FreshRoot;
 public static class PvfResources
 {
     private static readonly object Gate = new();
-    private static readonly Dictionary<string, string> TextCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, string> TextCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, Dictionary<uint, string>> ListCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Regex ListEntry = new(@"(?<id>\d+)\s+`(?<path>[^`]+)`", RegexOptions.Compiled);
     private const int MaxTextCache = 2048;
@@ -242,29 +242,35 @@ public static class PvfResources
         if (string.IsNullOrWhiteSpace(relativePath)) return false;
         string key = relativePath.Replace('\\', '/').TrimStart('/');
         EnsureAttempted();
+        if (TextCache.TryGetValue(key, out string? cached))
+        {
+            text = cached;
+            return true;
+        }
+        PvfArchive? archive;
+        FileLog? log;
         lock (Gate)
         {
             if (_archive == null && !EnsureOpenLocked()) return false;
-            if (TextCache.TryGetValue(key, out string? cached))
-            {
-                text = cached;
-                return true;
-            }
-            try
-            {
-                int idx = _archive.Find(key);
-                if (idx < 0) return false;
-                text = _archive.ReadText(idx);
-                if (TextCache.Count >= MaxTextCache) TextCache.Clear();
-                TextCache[key] = text;
-                return true;
-            }
-            catch (Exception ex)
-            {
-                _error = ex.Message;
-                _log?.Write($"DIAG pvf-read-failed path={key} reason=\"{ex.Message}\"");
-                return false;
-            }
+            archive = _archive;
+            log = _log;
+        }
+        if (archive == null) return false;
+        try
+        {
+            int idx = archive.Find(key);
+            if (idx < 0) return false;
+            string value = archive.ReadText(idx);
+            if (TextCache.Count >= MaxTextCache) TextCache.Clear();
+            TextCache[key] = value;
+            text = value;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            lock (Gate) _error = ex.Message;
+            log?.Write($"DIAG pvf-read-failed path={key} reason=\"{ex.Message}\"");
+            return false;
         }
     }
 

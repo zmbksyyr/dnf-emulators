@@ -53,6 +53,7 @@ AutogenDungeons.ResetForTests();
 DungeonDropRules.ResetForTests();
 QuestCatalog.ResetForTests();
 SkillBranches.ResetForTests();
+EquipmentCatalog.ResetForTests();
 Check(PvfResources.Initialize(new AppConfig(), db.Log, Directory.GetCurrentDirectory()), "cache: initialize pvf");
 PvfModuleCache.Initialize(db.Cfg, db.Log);
 Check(!PvfResources.ArchiveLoaded, "cache: archive lazy before warmup");
@@ -60,14 +61,17 @@ string report1 = AutogenDungeons.Warmup();
 int noDrop1 = DungeonDropRules.Warmup();
 int quest1 = QuestCatalog.Warmup();
 int skill1 = SkillBranches.Warmup();
+string equip1 = EquipmentCatalog.Warmup();
 Check(report1.Contains("layouts=1600") && report1.Contains("rooms=4647"), "cache: first build report");
 Check(noDrop1 == 156, "cache: first build no-drop count");
 Check(quest1 >= 2926, "cache: first build quest catalog count");
 Check(skill1 == 3755, "cache: first build job skill count");
+Check(equip1.Contains("items=217751") && equip1.Contains("wear=82014") && equip1.Contains("repair=59415"), "cache: first build equipment catalog");
 Check(PvfResources.ArchiveLoaded, "cache: first build opened archive");
-Check(Scalar(db.Cfg.ConnectionString, "SELECT count(*) FROM pvf_module_cache") == 4, "cache: module payloads stored");
+Check(Scalar(db.Cfg.ConnectionString, "SELECT count(*) FROM pvf_module_cache") == 5, "cache: module payloads stored");
 Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='quest-catalog'") > 10000, "cache: quest payload stored");
 Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='all-job-skills'") > 10000, "cache: skill payload stored");
+Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='equipment-catalog'") > 100000, "cache: equipment payload stored");
 Check(Scalar(db.Cfg.ConnectionString, "SELECT count(*) FROM pvf_cache_meta") == 1, "cache: pvf meta stored");
 Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='dungeon-autogen'") > 0, "cache: payload bytes recorded");
 
@@ -80,6 +84,7 @@ AutogenDungeons.ResetForTests();
 DungeonDropRules.ResetForTests();
 QuestCatalog.ResetForTests();
 SkillBranches.ResetForTests();
+EquipmentCatalog.ResetForTests();
 PvfModuleCache.ResetMemory();
 Check(PvfResources.Initialize(new AppConfig(), db.Log, Directory.GetCurrentDirectory()), "cache: reinitialize pvf");
 string logBefore = File.ReadAllText(db.Log.Path);
@@ -87,16 +92,22 @@ string report2 = AutogenDungeons.Warmup();
 int noDrop2 = DungeonDropRules.Warmup();
 int quest2 = QuestCatalog.Warmup();
 int skill2 = SkillBranches.Warmup();
+string equip2 = EquipmentCatalog.Warmup();
 string delta = File.ReadAllText(db.Log.Path)[logBefore.Length..];
-Check(report2 == report1 && noDrop2 == noDrop1 && quest2 == quest1 && skill2 == skill1, "cache: second start returns same data");
+Check(report2 == report1 && noDrop2 == noDrop1 && quest2 == quest1 && skill2 == skill1 && equip2 == equip1, "cache: second start returns same data");
 Check(!PvfResources.ArchiveLoaded, "cache: second start did not open archive");
 Check(delta.Contains("hit=true source=db"), "cache: second start served from database");
 Check(delta.Contains("module=quest-catalog schema=1 hit=true source=db"), "cache: quest catalog served from database");
 Check(delta.Contains("module=all-job-skills schema=1 hit=true source=db"), "cache: job skills served from database");
+Check(delta.Contains("module=equipment-catalog schema=1 hit=true source=db"), "cache: equipment catalog served from database");
 var probeRow = new CharRow(1, "probe", 1, "probe", 100, 0, "{\"grow_type\":0}");
 Check(QuestCatalog.CharacterEligible(probeRow, 62u), "cache: quest payload decoded correctly");
 var probeSkill = SkillBranches.Get(0, 1, 0);
 Check(probeSkill != null && probeSkill.Costs.Length > 0 && probeSkill.Costs[0] == 20 && probeSkill.RequiredLevel == 5, "cache: skill payload decoded correctly");
+Check(EquipmentMetadata.WornSlot(10018) == 13 && EquipmentMetadata.SellPrice(10018) == 1152
+    && EquipmentMetadata.Rarity(10018) == 0 && EquipmentMetadata.Level(10018) == 20, "cache: equipment payload decoded correctly");
+Check(RepairCatalog.Rule(10018) == (6400, 20, 28) && EquipmentMetadata.WornSlot(101010919) == 11
+    && EquipmentCatalog.Kinds.GetValueOrDefault(2681070) == "[title name]", "cache: equipment derived tables decoded correctly");
 Check(delta.Contains("source=metadata"), "cache: fingerprint reused size/mtime metadata");
 
 // 损坏 payload：校验哈希失败后删除并重建
