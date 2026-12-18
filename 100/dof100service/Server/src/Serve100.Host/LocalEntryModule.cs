@@ -197,6 +197,19 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             finally {_admission.Release();}
         }
     }
+    private async ValueTask<bool> HasActiveLocalGameAsync(CancellationToken token)
+    {
+        await _admission.WaitAsync(token);
+        try
+        {
+            if(!_active.TryGetValue(LocalAccountSnapshot.LocalAccount,out var game))return false;
+            var state=game.Snapshot;
+            return state.Active&&state.Get<LocalAccountSnapshot>() is {} account
+                &&LocalEntryRules.Owns(account,game.Id,LocalAccountSnapshot.LocalAccount);
+        }
+        finally{_admission.Release();}
+    }
+
     public static byte[] ReadChannelScript(string path)
     {
         var file=new FileInfo(path);
@@ -732,9 +745,16 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 // A directory-only connection expects 18 immediately after 12.
                 // Only the explicit script request (9) accepts a reply of type 10.
                 opcode=18;
-                bool startup=outcome.State.Stage==3&&module._remoteAccounts is null&&Serve100.Protocol.Native.NativeGameCodec.Enabled;
-                byte[] directory=module._channels?.Directory(id=>module._channelPort(id),localStartup:startup)
-                    ??ChannelDirectoryPackets.Directory([new(19,checked((uint)module._gamePort()))]);
+                // C11/C17 is shared by cached reconnects and the in-game selector.
+                // Only an admitted local game owner can be switching channels.
+                bool local=module._remoteAccounts is null&&Serve100.Protocol.Native.NativeGameCodec.Enabled;
+                bool startup=local&&outcome.State.Stage==3;
+                byte[] directory;
+                if(module._channels is not {} catalog)
+                    directory=ChannelDirectoryPackets.Directory([new(19,checked((uint)module._gamePort()))]);
+                else if(local&&!startup&&!await module.HasActiveLocalGameAsync(token))
+                    directory=catalog.ReconnectDirectory(id=>module._channelPort(id));
+                else directory=catalog.Directory(id=>module._channelPort(id),localStartup:startup);
                 body=ChannelProtection.Protect(directory,outcome.State.Key);
             }
             await context.SendAsync(PacketCodec.EncodeChannel(PacketDirection.ServerToClient,opcode,body),token);

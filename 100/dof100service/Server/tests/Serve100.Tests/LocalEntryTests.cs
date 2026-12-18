@@ -73,6 +73,7 @@ internal static partial class LocalEntryTests
         yield return("Local entry synthetic native PVF index raw5 bounds and source path semantics",SyntheticIndex);
         yield return("Local entry real TCP channel account create select town exit reconnect and restart",RoundTrip);
         yield return("Default local channels register every advertised endpoint and repeated native directory requests keep the login connected",DefaultChannelDirectory);
+        yield return("Native channel directory separates cached reconnect from live switching and initial startup",ReconnectDirectory);
         yield return("Local entry real TCP split and coalesced requests preserve order and complete diagnostics",SplitAndCoalesced);
         yield return("Local entry real TCP invalid names options jobs and phases leave characters unchanged",Invalid);
         yield return("Local entry male gunner native create tail accepts available name and preserves duplicate rejection on reconnect",GunnerCreate);
@@ -742,6 +743,69 @@ internal static partial class LocalEntryTests
                 int port=f.Server.GameChannelPort(ids[index]);Check.True(port>0);
                 Check.Equal((uint)port,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(12+48*index+44)));
             }
+        }
+    }
+
+    private static async Task ReconnectDirectory()
+    {
+        bool previous=Serve100.Protocol.Native.NativeGameCodec.Enabled;
+        int previousWidth=ChannelDirectoryPackets.AddressWidth;
+        try
+        {
+            Serve100.Protocol.Native.NativeGameCodec.Enabled=true;
+            ChannelDirectoryPackets.AddressWidth=32;
+            await using var f=await Fixture.Create(oculusChannels:true,raidChannels:true,nativeChannelInformation:true);
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            int[] towns=[19,8,24,150];
+            int[] all=[19,251,252,8,24,150,69,63,67,68,76,78];
+            async Task DirectoryRequest(bool script,int[] expected)
+            {
+                using var channel=await Client(f.Server.ChannelPort);
+                await CounterTests.Write(channel,PacketCodec.EncodeChannel(PacketDirection.ClientToServer,11,new byte[32]));
+                var login=await Read(channel,TransportKind.Channel);Expect(login,0x7C,12);
+                string key=Encoding.ASCII.GetString(login.Body.AsSpan(4)).TrimEnd('\0');
+                if(script)
+                {
+                    await CounterTests.Write(channel,PacketCodec.EncodeChannel(PacketDirection.ClientToServer,9,[]));
+                    Expect(await Read(channel,TransportKind.Channel),0x7C,10);
+                }
+                await CounterTests.Write(channel,PacketCodec.EncodeChannel(PacketDirection.ClientToServer,17,new byte[24]));
+                var reply=await Read(channel,TransportKind.Channel);Expect(reply,0x7C,18);
+                var body=ChannelProtection.Unprotect(reply.Body,key);
+                const int width=64;
+                Check.Equal((uint)expected.Length,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(8)));
+                int end=12+width*expected.Length;
+                Check.Equal(end+4,body.Length);
+                Check.Bytes(new byte[4],body[end..]);
+                for(int i=0;i<expected.Length;i++)
+                {
+                    int at=12+i*width;
+                    Check.Equal("#ch."+expected[i],Encoding.ASCII.GetString(body,at,20).TrimEnd('\0'));
+                    Check.Equal((uint)f.Server.GameChannelPort(expected[i]),BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at+width-4)));
+                }
+            }
+
+            await DirectoryRequest(true,[19]);
+            await DirectoryRequest(false,towns);
+            await using var game=new GameSession(8,new LocalEntryExecutor(f.Store,new SyntheticTemplates()));
+            var context=new RouteContext(game,(_,_)=>ValueTask.CompletedTask,(_,_)=>ValueTask.CompletedTask)
+                {ChannelId=19,NativeChannelInformation=true};
+            await f.Module.OpenedAsync(TransportKind.Game,context,timeout.Token);
+            await DirectoryRequest(false,towns);
+            var login=f.Module.Routes().Single(r=>r.Key.Transport==TransportKind.Game&&r.Key.Opcode==1).Value;
+            await login.HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,1,1,false,[],[]),context,timeout.Token);
+            await DirectoryRequest(false,all);
+            await game.SubmitAsync(new LocalListCommand(),timeout.Token);
+            await DirectoryRequest(false,all);
+            game.Cancel();await game.Completion.WaitAsync(timeout.Token);
+            await DirectoryRequest(false,towns);
+            await f.Module.ClosedAsync(TransportKind.Game,game);
+            await DirectoryRequest(false,towns);
+        }
+        finally
+        {
+            Serve100.Protocol.Native.NativeGameCodec.Enabled=previous;
+            ChannelDirectoryPackets.AddressWidth=previousWidth;
         }
     }
 

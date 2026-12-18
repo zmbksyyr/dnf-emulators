@@ -79,6 +79,9 @@ internal static class LocalChannelTests
         string text=Encoding.GetEncoding(936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback).GetString(bytes);
         Check.True(!text.Contains("#ch.",StringComparison.Ordinal)&&!text.Contains("<",StringComparison.Ordinal));
         Check.Equal(12,catalog.Entries.Count);
+        var primary=text.Split('\n').Single(line=>line.StartsWith("19 ",StringComparison.Ordinal));
+        var levels=primary.Split("`[south_bel_myre]`",StringSplitOptions.None)[1].Split(' ',StringSplitOptions.RemoveEmptyEntries);
+        Check.Equal("0",levels[5]);Check.Equal("100",levels[6]);
         var complete=catalog.Directory(id=>10000+id);
         Check.Bytes(ChannelDirectoryPackets.Directory([new(19,10019)]),
             catalog.Directory(id=>id==19?10019:throw new InvalidOperationException("Unexpected initial port"),localStartup:true));
