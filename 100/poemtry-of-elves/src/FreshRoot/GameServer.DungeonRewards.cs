@@ -60,7 +60,7 @@ public sealed partial class GameServer {
   if(!drop.Picked){
    if(JadeInventory.IsJade(drop.Item)){
     var raw=drop.Raw??JadeInventory.Create(drop.Item,s.MiangRun?.Compass.Floor??1);
-    int jslot=JadeInventory.FreeSlot(s.Selected);if(jslot<0){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-jade-full43");return true;}
+    int jslot=JadeInventory.FreeSlot(s.Selected,drop.Item);if(jslot<0){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-jade-full43");return true;}
     var jrow=_store.AddJadeItem(s.Account!,s.Selected.Id,drop.Item,raw);if(jrow==null){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-jade-fail43");return true;}
     ApplyTicketRow(s,jrow);drop=drop with{Picked=true,Slot=jslot};await SendJadesAsync(stream,s);
    }else if(JadeInventory.IsCompass(drop.Item)){

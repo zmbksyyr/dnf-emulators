@@ -67,6 +67,22 @@ public sealed partial class CharStore {
   }
   return CommitCharacterState(expected,root.ToJsonString());
  }
+ public CharRow? SortMiangBag(CharRow row,bool compass,uint order){
+  if(order!=0)return null;
+  var items=compass?JadeInventory.ReadCompasses(row):JadeInventory.Read(row);
+  if(items.Select(i=>i.Slot).Distinct().Count()!=items.Count || items.Any(i=>i.Raw.Length!=153 ||
+     (compass ? i.Slot is <0 or >=100 : !JadeInventory.CanOccupy(i.ItemId,i.Slot))))return null;
+  var result=items.Where(i=>i.Slot>=200).ToList();
+  foreach(var page in items.Where(i=>i.Slot<200).GroupBy(i=>i.Slot/100)){
+   int slot=page.Key*100;
+   foreach(var item in page.OrderBy(i=>i.ItemId).ThenBy(i=>i.Slot)){
+    var raw=(byte[])item.Raw.Clone();
+    BitConverter.GetBytes((ushort)slot).CopyTo(raw,0);
+    result.Add(item with{Slot=slot++,Raw=raw});
+   }
+  }
+  return CommitCharacterState(row,compass?JadeInventory.WriteCompassState(row.StateJson,result):JadeInventory.WriteState(row.StateJson,result));
+ }
  public CharRow SortTalismanInventory(CharRow expected,uint order){
   if(expected==null||order!=0)return null;
   var bag=GetTalismanItems(expected);var locks=GetTalismanSortLocks(expected);var result=new List<TalismanItem>();
@@ -121,7 +137,7 @@ public sealed partial class GameServer {
    if(body.Length<10||body.Length>22||BitConverter.ToUInt32(body,0)!=body.Length-4)throw new InvalidDataException();
    int at=4;list=SortField(body,ref at,16);uint category=SortField(body,ref at,24),order=SortField(body,ref at,32);
    if(at!=body.Length)throw new InvalidDataException();
-   if(CurrentPlayer(s)&&s.Phase=="Town")row=list==0?_store.SortInventory(s.Selected,category,order):list==1?_store.SortAvatarInventory(s.Selected,order):list==2?_store.SortPersonalCargo(s.Selected,order):list==12?_store.SortAccountCargo(s.Selected,order):list==46?_store.SortTalismanInventory(s.Selected,order):null;
+   if(CurrentPlayer(s)&&s.Phase=="Town")row=(list==47 || (list==48 && s.MiangPlacedSlot<0))?_store.SortMiangBag(s.Selected,list==48,order):list==0?_store.SortInventory(s.Selected,category,order):list==1?_store.SortAvatarInventory(s.Selected,order):list==2?_store.SortPersonalCargo(s.Selected,order):list==12?_store.SortAccountCargo(s.Selected,order):list==46?_store.SortTalismanInventory(s.Selected,order):null;
   }catch(InvalidDataException){}
   if(row==null){_log.Write($"DIAG sort-rejected list={list} body={Convert.ToHexString(body.AsSpan(0,Math.Min(body.Length,22)))}");await SendAsync(stream,s,1,20,SortAck(false,list),"sort20-rejected");return;}
   ApplyTicketRow(s,row);
@@ -130,6 +146,8 @@ public sealed partial class GameServer {
    if(CharStore.ProjectSkillSwitch(row).Rows.Any(r=>r.List==1))
     await SendSkillSwitchAsync(stream,s,"sort-avatar-switch");
   }
+  else if(list==47)await SendJadesAsync(stream,s);
+  else if(list==48)await SendCompassesAsync(stream,s);
   else if(list==46)await SendAsync(stream,s,0,13,TalismanInventory(row),"sort-talisman13");
   else if(list==2)await SendAsync(stream,s,0,13,Packets.PersonalCargo13(row),"sort-cargo13");
   else if(list==12)await SendAsync(stream,s,0,13,AccountCargo13(s),"sort-account-cargo13");

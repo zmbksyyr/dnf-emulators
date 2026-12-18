@@ -22,7 +22,8 @@ public sealed partial class GameServer {
   if(row==null||packet.Length<139)return packet;
   var talismans=CharStore.GetWornTalismans(row).Where(t=>t.Slot>=34&&t.Slot<=36&&t.Item>0).OrderBy(t=>t.Slot).ToArray();
   var runes=CharStore.GetTalismanItems(row).Where(i=>i.Slot>=320&&i.Slot<=328&&i.Item>0).ToArray();
-  if(talismans.Length==0&&runes.Length==0)return packet;
+  var jades=JadeInventory.Read(row).Where(j=>j.Slot is >=200 and <=208).OrderBy(j=>j.Slot).ToArray();
+  if(talismans.Length==0&&runes.Length==0&&jades.Length==0)return packet;
   int offset=134;
   int existingCount=packet[133];
   for(int i=0;i<existingCount;i++){
@@ -34,7 +35,7 @@ public sealed partial class GameServer {
    else{int extra=packet[offset+35]*4;int n=packet[offset+38+extra];rowLen=115+extra+(n>0?3*n+2:0);}
    offset+=rowLen;
   }
-  if(offset+5>packet.Length)return packet;
+  if(offset+6>packet.Length || packet[offset+4]!=0 || packet[offset+5]!=0)return packet;
   var outBuf=new List<byte>(packet.Length+talismans.Length*115+runes.Length*4);
   outBuf.AddRange(packet.AsSpan(0,offset).ToArray());
   foreach(var t in talismans)outBuf.AddRange(TalismanMode1Row(t));
@@ -51,7 +52,14 @@ public sealed partial class GameServer {
   }else{
    outBuf.Add(packet[offset+4]);
   }
-  outBuf.AddRange(packet.AsSpan(offset+5).ToArray());
+  // Mode1 compact equipment follows the rune IDs, before the buff skill.
+  outBuf.Add(checked((byte)jades.Length));
+  foreach(var jade in jades){
+   outBuf.Add((byte)jade.Slot);
+   Wire.PutU32(outBuf,checked((uint)jade.ItemId));
+   outBuf.AddRange(jade.Raw.AsSpan(128,16).ToArray());
+  }
+  outBuf.AddRange(packet.AsSpan(offset+6).ToArray());
   var result=outBuf.ToArray();
   result[133]=(byte)(existingCount+talismans.Length);
   return result;

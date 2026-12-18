@@ -15,7 +15,7 @@ public sealed partial class GameServer {
  //   cmd 670 RAID_MANAGER_WORK: b[0..4]==0, b[4..8]==charId, b[8..12]==0 -> ack.
  //   cmd 662 RAID_DO_BEHAVIOR / 663 RAID_SET_SYMBOL / 696 RAID_MONSTER_HP:
  //     in-dungeon only; ack (the S100 echo notis 583/584 have no S4 handler).
- //   cmd 867 RAID_REQUEST_RAID_MEMBERS / 1353 REQUEST_RAID_INFO: ack only
+ //   cmd 867 RAID_REQUEST_RAID_MEMBERS: ack only
  //     (member-list / info reply formats are not in S100's Anton path).
  // Entry cost is an item (490021188 x1), NOT fatigue (ozma.etc [ENTRY COST];
  // wiki says fatigue 0). Weekly clear cap 2, daily entry cap 1.
@@ -67,9 +67,6 @@ public sealed partial class GameServer {
    }
    case 867:
     await SendAsync(stream, s, 1, op, Packets.Ack(), "ozma-members-ack867");
-    return true;
-   case 1353:
-    await SendAsync(stream, s, 1, op, Packets.Ack(), "ozma-info-ack1353");
     return true;
   }
   return false;

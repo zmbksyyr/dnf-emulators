@@ -12,7 +12,7 @@ public sealed partial class GameServer
     //   cmd 667 START_RAID (消耗净化之圣物 10316036 x1, 0 疲劳, 日 1 / 周 2, Lv100+, 1-16 人)
     //   cmd 668 SET_RAID_WAITING / 669 REJOIN_RAID / 670 RAID_MANAGER_WORK /
     //   662 RAID_DO_BEHAVIOR / 663 RAID_SET_SYMBOL / 696 RAID_MONSTER_HP /
-    //   867 RAID_REQUEST_RAID_MEMBERS / 1353 REQUEST_RAID_INFO.
+    //   867 RAID_REQUEST_RAID_MEMBERS.
     //   noti 594 (waiting), 595 (PREPARE_START_RAID), 597 (TIMER), 599 (COST), 602 (RESULT).
     private async Task<bool> HandleSiroccoRaidAsync(Stream stream, GameSession s, string remote, ushort op, byte[] body)
     {
@@ -65,9 +65,6 @@ public sealed partial class GameServer
                 return true;
             case 867:
                 await SendAsync(stream, s, 1, op, Packets.Ack(), "sirocco-members-ack867");
-                return true;
-            case 1353:
-                await SendAsync(stream, s, 1, op, Packets.Ack(), "sirocco-info-ack1353");
                 return true;
         }
         return false;

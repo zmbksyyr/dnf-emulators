@@ -77,12 +77,30 @@ public sealed record MenuOptions(byte[] General=null, byte[] Keys=null, byte[] C
     }
 }
 
-public sealed class MenuStore(AppConfig cfg)
+public sealed class MenuStore(AppConfig cfg, string? fileRoot=null)
 {
-    // settings 表 kind=10005 按账号保存菜单选项与快捷键（JSON），不再写 state/menu/*.json。
+    // Select the backend once with CharStore. Never split writes on a transient DB error.
+    string PathFor(string account) => Path.Combine(fileRoot!, "menu",
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(account))) + ".json");
     const int SettingsKind = 10005;
     readonly string _connectionString = cfg.ConnectionString;
     readonly object gate = new();
+
+    MenuOptions SaveFile(string account,int op,int job,byte[] body,out bool changed)
+    {
+        changed=false;
+        var previous=Load(account);
+        var value=previous.Change(op,job,body);
+        if(value==null)return null;
+        var bytes=JsonSerializer.SerializeToUtf8Bytes(value);
+        if(bytes.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(previous)))return value;
+        var path=PathFor(account);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try{File.WriteAllBytes(tmp,bytes);File.Move(tmp,path,true);changed=true;}
+        finally{if(File.Exists(tmp))File.Delete(tmp);}
+        return value;
+    }
 
     static MenuOptions Decode(byte[]? bytes)
     {
@@ -97,6 +115,11 @@ public sealed class MenuStore(AppConfig cfg)
         ArgumentException.ThrowIfNullOrWhiteSpace(account);
         lock(gate)
         {
+            if(fileRoot!=null)
+            {
+                var path=PathFor(account);
+                return Decode(File.Exists(path)?File.ReadAllBytes(path):null);
+            }
             using var conn = new NpgsqlConnection(_connectionString);
             conn.Open();
             using var cmd = new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=@k", conn);
@@ -113,6 +136,7 @@ public sealed class MenuStore(AppConfig cfg)
         ArgumentException.ThrowIfNullOrWhiteSpace(account);
         lock(gate)
         {
+            if(fileRoot!=null)return SaveFile(account,op,job,body,out changed);
             using var conn = new NpgsqlConnection(_connectionString);
             conn.Open();
             using var tx = conn.BeginTransaction();
@@ -144,7 +168,7 @@ public sealed class MenuStore(AppConfig cfg)
 public sealed partial class GameServer
 {
     MenuStore _menu;
-    MenuStore Menu=>System.Threading.LazyInitializer.EnsureInitialized(ref _menu,()=>new MenuStore(_store.Config));
+    MenuStore Menu=>System.Threading.LazyInitializer.EnsureInitialized(ref _menu,()=>new MenuStore(_store.Config,_store.PostgresUp?null:_store.StateDir));
     MenuOptions LoadMenu(GameSession s)
     {
         if(s.Selected==null||s.Selected.AccountId!=s.Account)return new();

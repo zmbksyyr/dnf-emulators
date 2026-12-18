@@ -340,9 +340,9 @@ public static class GiftCatalog
     {
         using var stream=new MemoryStream();using var writer=new BinaryWriter(stream);
         writer.Write((byte)1);writer.Write((byte)0);writer.Write((uint)plan.Source);writer.Write(plan.Slot);writer.Write(plan.OpenCount);writer.Write(0u);writer.Write((ushort)plan.Rewards.Count);
-        foreach(var reward in plan.Rewards){writer.Write((uint)reward.Item);writer.Write((uint)reward.Count);writer.Write((byte)0);writer.Write((byte)1);}
+        foreach(var reward in plan.Rewards){writer.Write((uint)reward.Item);writer.Write((uint)reward.Count);writer.Write((byte)0);
+            // Compass rows use neutral item flags in container 48.
+            writer.Write(JadeInventory.IsCompass(reward.Item) ? (byte)0 : (byte)1);}
         return stream.ToArray();
     }
 }
-
-

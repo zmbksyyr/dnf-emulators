@@ -12,6 +12,14 @@ void Check(bool ok,string name){if(!ok)throw new Exception(name);checks++;}
 byte[] Prefix(byte[] b)=>[..BitConverter.GetBytes(b.Length),..b];
 var store=new MenuStore(testDb.Cfg);
 var general=args.Length==0?Prefix(new byte[394]):File.ReadAllBytes(args[0]);
+var files=new MenuStore(testDb.Cfg,root);
+files.Save("file-only",197,11,general,out bool fileChanged);
+files.Save("file-only",198,11,Prefix([7,8]));
+var reopened=new MenuStore(testDb.Cfg,root);
+Check(fileChanged && reopened.Load("file-only").General.SequenceEqual(general[4..]) &&
+    reopened.Load("file-only").Keys.SequenceEqual(new byte[]{7,8}),"file fallback menu and keys");
+reopened.Save("file-only",197,11,general,out bool repeated);
+Check(!repeated && store.Load("file-only").General==null,"no duplicate or cross-backend write");
 var a=new CharRow(300,"first",0,"测试甲",100,11,"{}");
 var b=a with {Id=301,Name="测试乙",AccountId="second"};
 testDb.Seed(a,b);

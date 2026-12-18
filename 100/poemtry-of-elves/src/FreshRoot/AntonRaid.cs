@@ -28,6 +28,7 @@ public sealed record AntonTimer(int Kind, int Dungeon, long Due, string Action);
 
 public sealed class AntonRaid
 {
+    internal readonly Dictionary<uint,byte> SquadNumbers = new();
     public Guid Instance { get; set; } = Guid.NewGuid();
     public uint Id { get; set; }
     public byte RaidType { get; set; }

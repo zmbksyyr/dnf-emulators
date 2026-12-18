@@ -59,6 +59,8 @@ public sealed partial class GameServer {
   await SendAsync(stream,s,1,707,Packets.ShopPurchaseCounts707(counts),"shop-count-ok707");
   _log.Write($"DIAG shop-count707 char={s.Selected.Id} npc={npc} rows=[{string.Join(",",counts.Select(c=>$"{c.Group}:{c.Product}={c.Purchased}"))}]");
  }
+ private Task SendShopUsageAsync(Stream stream,GameSession s,uint shop) =>
+    SendAsync(stream,s,1,707,_store.MiangPurchaseCounts(s.Selected,DateTimeOffset.UtcNow),$"shop-usage707 shop={shop}");
  private async Task HandleDaphneBuyAsync(Stream stream,GameSession s,byte[] body){
   var before=s.Selected;CharStore.NpcBuyResult? result=null;
   if(CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==17&&body[16]==0){

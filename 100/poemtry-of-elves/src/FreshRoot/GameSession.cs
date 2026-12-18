@@ -142,8 +142,10 @@ public sealed class GameSession
 	public (uint Item,uint Count)[] PreyRewards=Array.Empty<(uint,uint)>();
 	public CosmoFiendWarRun CosmoFiend; public (uint Item,uint Count)[] CosmoFiendRewards=Array.Empty<(uint,uint)>();
 	public int MiangPlacedSlot = -1;
+    public JadeItem? MiangPlacedItem;
 	public int MiangFundingPrice = 0;
-	public MiangRunState? MiangRun;
+	public bool MiangLoadCancelled;
+    public MiangRunState? MiangRun;
 	public DateTimeOffset OculusGridReplayDue; public uint OculusGridReplayMap;
 	public bool SpecialPeerActorsInitialized;
     public HashSet<int> ThroneVisibleActors = new();

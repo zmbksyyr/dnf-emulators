@@ -1507,10 +1507,14 @@ public sealed partial class CharStore
 		try
 		{
 			using JsonDocument jsonDocument = JsonDocument.Parse(row.StateJson);
-			if (jsonDocument.RootElement.TryGetProperty("ex_equip_slot_stat", out var value) && value.ValueKind == JsonValueKind.Number)
-			{
-				return value.GetInt32();
-			}
+			var root = jsonDocument.RootElement;
+            int stat = root.TryGetProperty("ex_equip_slot_stat",out var value) && value.ValueKind == JsonValueKind.Number ? value.GetInt32() : 0;
+            // Imported characters may have the completed quest without its unlock flag.
+            if ((stat & 19) != 19 && root.TryGetProperty("completed_quests",out var done) && done.ValueKind == JsonValueKind.Array)
+                foreach (var quest in done.EnumerateArray())
+                    if (quest.ValueKind == JsonValueKind.Number && quest.TryGetInt32(out var id))
+                        stat |= id switch {649=>1,650=>2,2636=>16,_=>0};
+            return stat;
 		}
 		catch
 		{
@@ -1880,7 +1884,16 @@ public sealed partial class CharStore
 		}
 		if(MedalDaphne.Dedicated(itemId))return AddMedal(charRow,itemId,count);
 		List<(int Slot, long ItemId, long Count)> items = GetInventory(charRow);        if(itemId==1&&count>0){long total=checked(items.Where(i=>i.ItemId==1).Sum(i=>i.Count)+count);if(total>int.MaxValue)return(null,-1,0,false);items.RemoveAll(i=>i.ItemId==1);items.Add((1,1,total));var saved=CommitCharacterState(charRow,WithInventory(charRow.StateJson,items));return(saved,saved==null?-1:1,total,false);}
-		int num = items.FindIndex(((int Slot, long ItemId, long Count) i) => i.ItemId == itemId);
+		if (EquipmentMetadata.WornSlot(itemId) >= 0 && CategoryRange(itemId) == (9,64))
+        {
+            // Each wearable needs its own slot. Reserve the entire grant before committing.
+            var used = items.Select(x => x.Slot).ToHashSet();
+            var free = Enumerable.Range(9,56).Where(slot => !used.Contains(slot)).ToList();
+            if (count < 1 || count > free.Count) return (null,-1,0,false);
+            for (int j=0; j<count; j++) items.Add((free[j],itemId,1));
+            return (CommitCharacterState(charRow, WithInventory(charRow.StateJson,items)),free[0],1,true);
+        }
+        int num = items.FindIndex(((int Slot, long ItemId, long Count) i) => i.ItemId == itemId);
 		int num2;
 		long item;
 		bool item2;
