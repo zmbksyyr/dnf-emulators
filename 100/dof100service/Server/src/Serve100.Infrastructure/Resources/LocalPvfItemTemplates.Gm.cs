@@ -6,11 +6,13 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-public sealed partial class LocalPvfItemTemplates
+public sealed partial class LocalPvfItemTemplates : ILocalGrantedQuestTickets
 {
     // GM acquisition is independent of whether an item's later use action is implemented.
     // Ordinary gameplay still uses its own qualified catalogs. Get never reads resources.
     private ImmutableDictionary<uint,LocalItemTemplate> _gmItems=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
+    private ImmutableDictionary<uint,LocalQuestTicketDefinition> _gmQuestTickets=ImmutableDictionary<uint,LocalQuestTicketDefinition>.Empty;
+    public LocalQuestTicketDefinition? GetGrantedQuestTicket(uint template)=>_gmQuestTickets.GetValueOrDefault(template);
     private long _gmItemBytes;
     public LocalItemTemplate? GetGm(uint id)=>_gmItems.GetValueOrDefault(id)??Get(id);
     public void PrepareGm(uint id)
@@ -26,6 +28,19 @@ public sealed partial class LocalPvfItemTemplates
         if(_gmItems.Count>=32768||_gmItemBytes+bytes>16*1024*1024)throw new InvalidDataException("GM acquisition catalog exceeds its prepared item budget");
         if(Get(id) is null)RegisterGiftTemplates([template]);
         Teleports.Prepare(template,definition);
+        // Web/mail grants may be prepared after the shop and gift-box roots are frozen.
+        // Retain only native, independently parsed use actions. A GM acquisition fallback
+        // alone does not make a ticket executable.
+        if(!equipment&&template.FirstBagSlot==65&&definition.Contains("[action type]",StringComparison.Ordinal))
+        {
+            try
+            {
+                if(LocalQuestTicketResources.IsTicket(definition)
+                    &&LocalQuestTicketResources.Parse(id,definition,hash) is {UnsupportedReason:null} action)
+                    ImmutableInterlocked.TryAdd(ref _gmQuestTickets,id,action);
+            }
+            catch(InvalidDataException){/* Unsupported use metadata does not prevent an intact GM grant. */}
+        }
         _gmItems=_gmItems.SetItem(id,template);_gmItemBytes+=bytes;
     }
 

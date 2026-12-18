@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
+using System.Net.Sockets;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Storage;
@@ -9,6 +10,21 @@ namespace Serve100.Tests;
 
 internal static partial class CommerceIntegrationTests
 {
+    private static async Task CheckCashBalances(Socket socket,ushort sequence,uint cera,uint previousMileage,uint mileage)
+    {
+        byte[] wallet=new byte[13];wallet[0]=1;
+        BinaryPrimitives.WriteUInt32LittleEndian(wallet.AsSpan(1),cera);
+        Check.Bytes(wallet,(await Expected(socket,0,53,sequence)).Body);
+        if(previousMileage==mileage)return; // On replay the next frame must be the inventory.
+        // N524 is 24 bytes. This server projects the current balance as cumulative
+        // mileage and has no separate period ledger. Verify the entire zero tail.
+        byte[] change=new byte[24];
+        BinaryPrimitives.WriteUInt32LittleEndian(change.AsSpan(1),previousMileage);
+        BinaryPrimitives.WriteUInt32LittleEndian(change.AsSpan(5),mileage);
+        BinaryPrimitives.WriteUInt32LittleEndian(change.AsSpan(9),mileage);
+        Check.Bytes(change,(await Expected(socket,0,524,sequence)).Body);
+    }
+
     private static IEnumerable<(string,Func<Task>)> CashProductCases()
     {
         yield return("Cash products real TCP coin wallet pet egg identity atomic rejection replay and reconnect",CashProductsTcp);
@@ -41,11 +57,11 @@ internal static partial class CommerceIntegrationTests
             Check.Equal(LocalSpecialItemKind.Pet,offer.PetTemplate!.Kind);Check.Equal((ushort)26,offer.PetTemplate.WornSlot);
         }
         var autumn=catalog.ResolveCash(character,106036);Check.Equal(666u,autumn.Cera);Check.Equal(310u,autumn.AccountRestriction);Check.Equal(1u,autumn.AccountLimit);
-        var box=items.Get(490709749)!;Check.True(box.CashPackage);Check.Equal(1918159200L,box.ResourceExpiration!.Value);
+        var box=items.Get(490709749)!;Check.True(box.CashPackage);Check.Equal((long)int.MaxValue,box.ResourceExpiration!.Value);
         var package=catalog.ResolvePackage(490709749);Check.Equal(3,package.Contents.Length);
         Check.Equal(2u,package.Contents.Single(c=>c.Template.TemplateId==490709751).Count);
         Check.Equal((byte)100,items.Get(490709751)!.MinimumLevel);
-        Check.Equal(1919368800L,items.Get(490709752)!.ResourceExpiration!.Value);
+        Check.Equal((long)int.MaxValue,items.Get(490709752)!.ResourceExpiration!.Value);
         foreach(var (id,count) in new (uint,uint)[]{(105872,1),(105873,10),(105874,50),(105875,100)})
         {
             var disguise=catalog.ResolveCash(character,id);Check.Equal(count,disguise.Count);Check.Equal(500*count,disguise.Cera);
@@ -55,7 +71,7 @@ internal static partial class CommerceIntegrationTests
         var mold=catalog.ResolveCash(character,105499);Check.Equal(490704427u,mold.TemplateId);Check.Equal(1u,mold.Count);Check.Equal(2590u,mold.Cera);
         Check.Equal((ushort)121,items.Get(mold.TemplateId)!.FirstBagSlot);Check.True(mold.BonusItems.IsEmpty);
         var large=catalog.ResolveCash(character,106034);Check.Equal(33800u,large.Cera);Check.Equal(490709585u,large.TemplateId);
-        Check.Equal(1922997600L,items.Get(large.TemplateId)!.ResourceExpiration!.Value);
+        Check.Equal((long)int.MaxValue,items.Get(large.TemplateId)!.ResourceExpiration!.Value);
         var saint=catalog.ResolvePackage(large.TemplateId);Check.Equal(10,saint.Contents.Length);
         Check.Equal(14u,saint.Contents.Aggregate(0u,(sum,row)=>sum+row.Count));
         foreach(var content in saint.Contents)
@@ -64,7 +80,7 @@ internal static partial class CommerceIntegrationTests
             Check.True(content.Template.CashPackageReward);
             Check.Equal(content.Template.TemplateId==490709628?(ushort)121:(ushort)65,content.Template.FirstBagSlot);
             Check.Equal(content.Template.TemplateId==490709628?5u:1u,content.Count);
-            Check.Equal(content.Template.TemplateId==490709586?1902348000L:1922997600L,content.Template.ResourceExpiration!.Value);
+            Check.Equal((long)int.MaxValue,content.Template.ResourceExpiration!.Value);
         }
         foreach(uint discounted in new uint[]{108749,108750})
         {
@@ -87,11 +103,14 @@ internal static partial class CommerceIntegrationTests
         Sql(path,"DROP TRIGGER reject_mould");
         await Send(socket,64,CommerceTests.CashCartBody(105499),832);
         Check.Bytes(CashCartAck(105499,0,0),(await Expected(socket,1,64,832)).Body);
-        Check.Equal(3410u,BinaryPrimitives.ReadUInt32LittleEndian((await Expected(socket,0,53,832)).Body.AsSpan(1)));
-        await Expected(socket,0,13,832);await CashCartBarrier(socket,833);
+        await CheckCashBalances(socket,832,3410,0,25);
+        var bag=(await Expected(socket,0,13,832)).Body;await CashCartBarrier(socket,833);
         var saved=await fixture.Store.ReadAssetsAsync(fixture.Account,default);var item=saved.Items.Single();
+        Check.Equal(25L,saved.Mileage);Check.Equal(3410L,saved.Cera);
         Check.Equal(490704427u,item.Template.TemplateId);Check.Equal(1u,item.Count);Check.Equal((ushort)121,item.Slot);
-        await Send(socket,64,CommerceTests.CashCartBody(105499),832);await Expected(socket,1,64,832);await Expected(socket,0,53,832);await Expected(socket,0,13,832);
+        await Send(socket,64,CommerceTests.CashCartBody(105499),832);
+        Check.Bytes(CashCartAck(105499,0,0),(await Expected(socket,1,64,832)).Body);
+        await CheckCashBalances(socket,832,3410,25,25);Check.Bytes(bag,(await Expected(socket,0,13,832)).Body);
         await CashCartBarrier(socket,834);Check.True(LocalItemRules.SameAssets(saved,await fixture.Store.ReadAssetsAsync(fixture.Account,default)));
     }
     private static async Task CashProductsTcp()
@@ -105,12 +124,13 @@ internal static partial class CommerceIntegrationTests
         await using(var fixture=await Fixture.Create(folder,commerce:catalog))
         {
             using var socket=await fixture.Open();await Enter(socket);
-            foreach(ushort seq in new ushort[]{710,710})
+            foreach(uint previousMileage in new uint[]{0,206})
             {
+                const ushort seq=710;
                 await Send(socket,64,CommerceTests.CashCartBody(100000,105016),seq);
                 Check.Bytes(CashCartAck(100000,0,1),(await Expected(socket,1,64,seq)).Body);
                 Check.Bytes(CashCartAck(105016,1,1),(await Expected(socket,1,64,seq)).Body);
-                Check.Equal(29320u,BinaryPrimitives.ReadUInt32LittleEndian((await Expected(socket,0,53,seq)).Body.AsSpan(1)));
+                await CheckCashBalances(socket,seq,29320,previousMileage,206);
                 byte[] bag=(await Expected(socket,0,13,seq)).Body;
                 // list0 + expansion + count; two 119-byte wallet rows, coin count at its core+6.
                 Check.Equal(10u,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(5+119+6)));
@@ -120,7 +140,7 @@ internal static partial class CommerceIntegrationTests
                 await Expected(socket,0,105,seq);await CashCartBarrier(socket,711);
             }
             var saved=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
-            Check.Equal(10L,saved.Coin);Check.Equal(29320L,saved.Cera);Check.Equal(0,LocalItemRules.All(saved).Length);
+            Check.Equal(10L,saved.Coin);Check.Equal(29320L,saved.Cera);Check.Equal(206L,saved.Mileage);Check.Equal(0,LocalItemRules.All(saved).Length);
             committed=fixture.Account.Selected!.Gameplay.SpecialAssets;
             var pet=committed.Items.Single();Check.Equal(63022u,pet.Template.TemplateId);Check.Equal((ushort)0,pet.Slot);
             Check.True(pet.InstanceId!=Guid.Empty && pet.Pet!.DetailId!=Guid.Empty && pet.Pet.NativeSerial!=0);
@@ -133,7 +153,8 @@ internal static partial class CommerceIntegrationTests
         await using var reopened=await Fixture.Create(folder,commerce:catalog);
         using var reconnect=await reopened.Open();await Enter(reconnect);
         Check.True(LocalSpecialAssetsRules.SameState(committed,reopened.Account.Selected!.Gameplay.SpecialAssets));
-        Check.Equal(10L,(await reopened.Store.ReadAssetsAsync(reopened.Account,default)).Coin);
+        var restored=await reopened.Store.ReadAssetsAsync(reopened.Account,default);
+        Check.Equal(10L,restored.Coin);Check.Equal(206L,restored.Mileage);
     }
     private static async Task CashProductsRollback()
     {
@@ -175,8 +196,9 @@ internal static partial class CommerceIntegrationTests
             var bought=await Run(owner,new LocalCashBuyCommand(731,[100000,106036]));Check.Equal(LocalCommerceStatus.CashBought,bought.Result);
             Check.Equal(48454L,bought.Assets!.Cera);Check.Equal(10L,bought.Assets.Coin);Check.Equal(1u,bought.Assets.CashPurchases[310].Count);
             committed=LocalItemRules.All(bought.Assets).Single();Check.Equal(490709749u,committed.Template.TemplateId);Check.Equal(1u,committed.Count);
-            Check.Equal((byte)0,committed.Attributes.Binding);Check.Equal(1918159200L,committed.Attributes.ExpiresAt!.Value);
-            Check.Equal(1918159200,BinaryPrimitives.ReadInt32LittleEndian(committed.Raw119.AsSpan(56,4)));
+            Check.Equal(15L,bought.Assets.Mileage);Check.Equal((ushort)3,committed.Slot);
+            Check.Equal((byte)0,committed.Attributes.Binding);Check.Equal((long)int.MaxValue,committed.Attributes.ExpiresAt!.Value);
+            Check.Equal(int.MaxValue,BinaryPrimitives.ReadInt32LittleEndian(committed.Raw119.AsSpan(56,4)));
             var replay=await Run(owner,new LocalCashBuyCommand(731,[100000,106036]));Check.Equal(LocalCommerceStatus.Replayed,replay.Result);
             Check.True(LocalItemRules.SameAssets(bought.Assets,replay.Assets!));
             var limited=await Run(owner,new LocalCashBuyCommand(732,106036));Check.Equal(LocalCommerceStatus.Rejected,limited.Result);
@@ -187,6 +209,7 @@ internal static partial class CommerceIntegrationTests
         await using var reopened=new GameSession(8,new LocalCommerceExecutor(store,catalog,new Items(),new LocalEntryExecutor(store,new Characters()),clock:()=>now));
         await Enter(reopened);var restored=await store.ReadAssetsAsync(Account(reopened),default);
         Check.True(LocalItemRules.Same(committed,LocalItemRules.All(restored).Single()));Check.Equal(1u,restored.CashPurchases[310].Count);
+        Check.Equal(15L,restored.Mileage);
         await reopened.SubmitAsync(new LocalReturnCommand());
         await reopened.SubmitAsync(new LocalCreateCommand(0,"OTHER"));
         await reopened.SubmitAsync(new LocalSelectCommand(1));await reopened.SubmitAsync(new LocalTownSyncCommand());await reopened.SubmitAsync(new LocalTownSyncCommand());
@@ -197,6 +220,7 @@ internal static partial class CommerceIntegrationTests
         now=now.AddSeconds(1);
         var nextWeek=await Run(reopened,new LocalCashBuyCommand(734,106036));Check.Equal(LocalCommerceStatus.CashBought,nextWeek.Result);
         Check.Equal(now.ToUnixTimeSeconds(),nextWeek.Assets!.CashPurchases[310].PeriodStart);
+        Check.Equal(21L,nextWeek.Assets.Mileage);
         using(var db=Open(path))using(var sql=db.CreateCommand()){sql.CommandText="SELECT COUNT(*) FROM local_cash_purchases WHERE restriction_id=310";Check.Equal(2L,(long)sql.ExecuteScalar()!);}
     }
     private static void AssertCashLimitSnapshot(byte[] body)
@@ -218,15 +242,17 @@ internal static partial class CommerceIntegrationTests
             await Enter(socket);
             await Send(socket,64,CommerceTests.CashCartBody(106036),740);
             Check.Bytes(CashCartAck(106036,0,0),(await Expected(socket,1,64,740)).Body);
-            Check.Equal(334u,BinaryPrimitives.ReadUInt32LittleEndian((await Expected(socket,0,53,740)).Body.AsSpan(1)));
+            await CheckCashBalances(socket,740,334,0,6);
             byte[] bag=(await Expected(socket,0,13,740)).Body;
+            Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(bag.AsSpan(5+2*119)));
             Check.Equal(490709749u,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(5+2*119+2)));
-            Check.Equal(1918159200,BinaryPrimitives.ReadInt32LittleEndian(bag.AsSpan(5+2*119+56)));
+            Check.Equal(int.MaxValue,BinaryPrimitives.ReadInt32LittleEndian(bag.AsSpan(5+2*119+56)));
             AssertCashLimitSnapshot((await Expected(socket,0,851,740)).Body);await CashCartBarrier(socket,741);
             await Send(socket,64,CommerceTests.CashCartBody(106036),742);
             Check.Bytes(CashCartFailure(106036,20),(await Expected(socket,1,64,742)).Body);await CashCartBarrier(socket,743);
         }
         using var reconnect=await fixture.Open();await Enter(reconnect,cashLimits:true);
-        Check.Equal(334L,(await fixture.Store.ReadAssetsAsync(fixture.Account,default)).Cera);
+        var saved=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
+        Check.Equal(334L,saved.Cera);Check.Equal(6L,saved.Mileage);
     }
 }

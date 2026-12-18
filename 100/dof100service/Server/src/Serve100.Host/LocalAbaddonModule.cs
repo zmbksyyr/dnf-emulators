@@ -9,6 +9,7 @@ public static class LocalAbaddonModule
     // Install before LocalRevivalModule, which supplies the shared projection gate.
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
     {
+        BodyProbes.Register(1703,new ParseBodyProbe(body=>LocalAbaddonMechanicsPackets.ReadHp(body)));
         foreach(var route in inner)
             if(route.Key is not {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:1701 or 1702 or 1703})yield return route;
         foreach(ushort opcode in new ushort[]{1701,1702,1703})

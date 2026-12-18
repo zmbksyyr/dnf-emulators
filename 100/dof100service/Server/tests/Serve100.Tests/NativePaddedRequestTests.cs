@@ -14,15 +14,19 @@ internal static class NativePaddedRequestTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Native roster queries reject unavailable character state and resume after selection",RosterQueries);
         yield return("Native avatar town rows keep appearance, socket and following equipment boundaries",AvatarTownRows);
         yield return("Native avatar dyed and linked rows preserve both blocks and a full equipment set",AvatarVariableRows);
         yield return("Native avatar roster carries all twelve slots and keeps the next character aligned",AvatarRoster);
         yield return("Native avatar expanded bag fits 480 socketed dyed items and rejects oversized details",AvatarExpandedBag);
+        yield return("Native 201 206 256 907 908 237 44 and 507 retain zero fields and reject short inputs",EmblemAndItemFields);
         yield return("Native padded op507 quest ticket picks 19 bytes and rejects truncated or nonzero tail",QuestTicket507);
         yield return("Native padded op707 purchase count accepts 4-byte native and 8-byte zero-tail bodies",FateExchange707);
         yield return("Native padded op1767 mission picks 29 bytes; 1768 and 1772 keep native shapes",BattlePassBodies);
+        yield return("Native padded op1831 keeps all 13 opaque bytes including trailing zeros",LuckyBoxGaugeQuery);
         yield return("Native padded op80 upgrade keeps 28 bytes including zero trailing slots",EquipmentUpgrade80);
         yield return("Native padded crafting op430 272 205 1734 pick decoded bodies",EquipmentCraftOthers);
+        yield return("Native crafting probes reject empty requests and retain zero fields with native decoding enabled",NativeCraftFields);
         yield return("Native probes keep op19 32-to-28 op23 16-to-8 and op160 8-to-6 selection",ExistingProbes);
         yield return("Native padded op29 483 31 32 34 pick the captured skill and quest application bodies",SkillAndQuestBodies);
         yield return("Native padded op777 class replacement picks the captured 15-byte body",ClassChange777);
@@ -201,19 +205,40 @@ internal static class NativePaddedRequestTests
                 new(new(TransportKind.Game,PacketDirection.ClientToServer,1,4),inner),
                 new(new(TransportKind.Game,PacketDirection.ClientToServer,1,143),inner)])
                 .ToDictionary(row=>row.Key.Opcode,row=>row.Value);
+            // The support, mileage and other town notifications keep their original order.
+            // This account has no return-event entitlement or claim state.
+            ushort[] expected=[426,402,1616,539,538,2035,1981,1807,1808,1809,1810,1977,1978,1980,2078,413,
+                2091,1850,1851,1852,1863,36,344,344,344,344,344,1331,345,1763,1883,183,1896];
             var frames=new List<WirePacket>();
+            var logs=new List<string?>();
             var context=new RouteContext(session,(bytes,_)=>
             {
                 frames.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));
                 return ValueTask.CompletedTask;
-            },(_,_)=>ValueTask.CompletedTask);
+            },(name,detail)=>
+            {
+                if(name=="NativeFinishedPushes")logs.Add(detail);
+                return ValueTask.CompletedTask;
+            });
             async Task Sync(bool expectPushes)
             {
-                frames.Clear();
+                frames.Clear();logs.Clear();
                 await routes[143].HandleAsync(Packet(143,[0,31,0,0,0,1]),context,default);
-                Check.Equal((expectPushes?NativeFinishedTemplates.AfterBootstrap.Length:0)+1,frames.Count);
-                if(expectPushes)Check.True(frames.SkipLast(1).Select(p=>(p.Class,p.Opcode))
-                    .SequenceEqual(NativeFinishedTemplates.AfterBootstrap.Select(p=>((byte)0,p.Opcode))));
+                Check.True(frames.All(p=>p.Opcode is not (1811 or 1935)));
+                Check.Equal((expectPushes?expected.Length:0)+1,frames.Count);
+                if(expectPushes)
+                {
+                    Check.True(frames.SkipLast(1).Select(p=>(p.Class,p.Opcode))
+                        .SequenceEqual(expected.Select(op=>((byte)0,op))));
+                    Check.Bytes(Hex("0104000000000000"),frames.Single(p=>p.Opcode==2078).Body);
+                    uint clock=BinaryPrimitives.ReadUInt32LittleEndian(frames.Single(p=>p.Opcode==2035).Body.AsSpan(105));
+                    var eventState=frames.Single(p=>p.Opcode==1981).Body;
+                    Check.Equal(clock,BinaryPrimitives.ReadUInt32LittleEndian(eventState.AsSpan(4)));
+                    Check.Equal(clock+1080u,BinaryPrimitives.ReadUInt32LittleEndian(eventState.AsSpan(25)));
+                    Check.True(Math.Abs((long)clock-DateTimeOffset.UtcNow.ToUnixTimeSeconds())<60);
+                    Check.Equal($"before=1/143; count={expected.Length}",logs.Single()!);
+                }
+                else Check.Equal(0,logs.Count);
                 Check.Equal(((byte)1,(ushort)143),(frames[^1].Class,frames[^1].Opcode));
             }
             await routes[4].HandleAsync(Packet(4,[0,0]),context,default);
@@ -229,28 +254,116 @@ internal static class NativePaddedRequestTests
             await session.SubmitAsync(new Scene(LocalDungeonPhase.Ready));
             await Sync(false);
             await session.SubmitAsync(new Scene(LocalDungeonPhase.Idle));
+            Check.Throws<ProtocolException>(()=>NativeEventClock.Project(2035,new byte[375],123));
+            var completed=new byte[952];completed[24]=5;
+            Check.Equal(0u,BitConverter.ToUInt32(NativeEventClock.Project(1981,completed,456),25));
             await Sync(true);
             await Sync(false);
         }
         finally {NativeGameCodec.Enabled=previous;}
     }
 
+    private static async Task RosterQueries()
+    {
+        var f=await QuestCinematicTests.Fixture.Create("roster-queries");
+        await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
+        await using var session=new GameSession(8,new LocalEntryExecutor(f.Store,new LocalEntryTests.SyntheticTemplates()));
+        await session.SubmitAsync(new LocalLoginCommand());
+        using var entry=new LocalEntryModule(f.Store,[],()=>0);
+        var frames=new List<WirePacket>();
+        var context=new RouteContext(session,(bytes,_)=>
+        {
+            frames.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));
+            return ValueTask.CompletedTask;
+        },(_,_)=>ValueTask.CompletedTask);
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            (ushort Op,byte Error,int Size)[] empty=[(2,0,16),(16,4,16),(17,1,16),(41,22,8),(44,2,16),
+                (45,4,16),(120,2,8),(140,1,16),(143,2,16),(201,4,8),(206,17,4),(256,2,16),(352,1,16),
+                (737,1,16),(897,1,8),(907,4,8),(908,4,16),(1122,2,16),(1445,1,16),(1772,1,8),(1830,2,4)];
+            var source=entry.Routes().Where(p=>p.Key.Transport==TransportKind.Game&&p.Key.Opcode is 4 or 120 or 143).ToList();
+            var inner=new EntryReply();
+            foreach(var (op,_,_) in empty.Where(row=>row.Op is not (120 or 143)))
+                source.Add(new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),inner));
+            var routes=NativeFinishedModule.Routes(source).ToDictionary(p=>p.Key.Opcode,p=>p.Value);
+            async Task Send(ushort op,byte[] body)
+            {
+                frames.Clear();
+                await routes[op].HandleAsync(Packet(op,body),context,default);
+                Check.True(frames.All(p=>p.Sequence==1));
+            }
+            async Task Single(ushort op,byte[] body,byte error,int size)
+            {
+                await Send(op,body);
+                var ack=frames.Single();
+                Check.Equal(((byte)1,op),(ack.Class,ack.Opcode));
+                var expected=new byte[size];
+                if(error==0)expected[0]=1;else expected[1]=error;
+                Check.Bytes(expected,ack.Body);
+            }
+            await Single(4,[9,0],2,2);
+            foreach(var (op,error,size) in empty)await Single(op,op==143?new byte[6]:[],error,size);
+            Check.True(session.Snapshot.Get<LocalAccountSnapshot>()!.Selected is null);
+            byte[] guild=[1,0,1,0,0,0,0,0],loading=Hex("AC00000000000000D5EC45400104000000000000000000000000000000000000");
+            if(NativeFinishedModule.FirstLoginMode)
+            {
+                await Single(433,[],7,8);
+                await Single(433,new byte[16],7,8);
+                await Send(433,[6,1,2,3,4,5,6]);
+                Check.Equal(112,frames.Single().Body.Length);
+                await Single(637,[],0,8);
+                await Single(637,new byte[16],2,8);
+                await Single(1499,guild,2,8);
+                await Single(1873,loading,1,8);
+            }
+            await session.SubmitAsync(new LocalSelectCommand(0));
+            Check.True(session.Snapshot.Get<LocalAccountSnapshot>()!.Selected is not null);
+            await Send(201,[]);
+            Check.Equal((ushort)143,frames.Single().Opcode); // forwarded to the original test handler
+            if(NativeFinishedModule.FirstLoginMode)
+            {
+                await Send(1499,guild);
+                Check.Bytes([1,1,0,0,0,0,0,0],frames.Single().Body);
+                await Send(1873,loading);
+                Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{1873,2035}));
+                Check.True(Math.Abs((long)BitConverter.ToUInt32(frames[1].Body,105)-DateTimeOffset.UtcNow.ToUnixTimeSeconds())<60);
+            }
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+    }
+
     private static Task LoginVisibility108()
     {
         var push=NativeFinishedTemplates.AfterSelect.Single(p=>p.Opcode==108);
-        var projected=NativeFinishedModule.PushBody(push,null);
+        var projected=NativeEventListTemplate.WithoutEvent(push.Body,2531);
         Check.Equal((ushort)20,new PacketReader(push.Body).U16());
         Check.Equal((ushort)19,new PacketReader(projected).U16());
         // Independently checked projection of the built-in list: 19 events, both extras, one alignment byte.
         Check.Equal(1524,projected.Length);
         Check.Bytes(Hex("703D4700D5CBBF9B24031279441C49D165D77123BB387F899F4540A2371095DA"),
             System.Security.Cryptography.SHA256.HashData(projected));
+        var off=NativeEventListTemplate.WithoutEvent(projected,2520);
+        foreach(var schedule in new[]{LocalBattlePassSchedule.Disabled,new LocalBattlePassSchedule(1,2),
+            new LocalBattlePassSchedule(int.MaxValue-1,int.MaxValue)})
+            Check.Bytes(off,NativeFinishedModule.PushBody(push,null,schedule));
+        var live=NativeFinishedModule.PushBody(push,null,LocalBattlePassSchedule.Permanent);
+        Check.Bytes(off,NativeEventListTemplate.WithoutEvent(live,2520));
+        Check.Equal(projected.Length,live.Length);
+        var original=new PacketWriter().U32(1796508000).U32(1800568800).Bytes();
+        int at=projected.AsSpan().IndexOf(original);
+        Check.True(at>=0);
+        Check.Equal(1577808000u,BitConverter.ToUInt32(live,at));
+        Check.Equal((uint)int.MaxValue,BitConverter.ToUInt32(live,at+4));
+        Check.Equal((uint)int.MaxValue,BitConverter.ToUInt32(live,live.Length-49));
+        Check.Throws<ProtocolException>(()=>NativeEventListTemplate.WithoutEvent(push.Body,2531,(2u,1u)));
         return Task.CompletedTask;
     }
 
     private static Task VisibilityTemplate108()
     {
-        static byte[] Project(byte[] body)=>NativeFinishedModule.PushBody(new(108,Convert.ToHexString(body)),null);
+        static byte[] Project(byte[] body)=>NativeEventListTemplate.WithoutEvent(body,2531);
         // The same two bytes as the excluded ID inside a DSTR or extra must not be touched.
         var id=new PacketWriter().U16(2531).Bytes();
         var other=new PacketWriter().U16(2520).U32(0).Block(id).Block([]).U8(0).Bytes();
@@ -307,6 +420,42 @@ internal static class NativePaddedRequestTests
         return selected.Packet;
     }
 
+    private static Task EmblemAndItemFields()
+    {
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            _=LocalEmblemModule.Routes().ToList();
+            _=LocalTeleportModule.Routes().ToList();
+            _=LocalAvatarDrillModule.Routes((_,_)=>{}).ToList();
+            _=LocalEmblemCompoundModule.Routes(_=>{}).ToList();
+            _=NativeFinishedModule.Routes([]).ToList();
+            _=new LocalQuestTicketModule(null!).Routes([]).ToList();
+            void Verify(ushort op,byte[] body)
+            {
+                int block=Cn115CipherDispatch.Slots[Cn115CipherDispatch.SelectAlgo(op)].BlockSize;
+                var padded=new byte[(body.Length+block-1)/block*block];body.CopyTo(padded,0);
+                Selected(op,padded,body);
+                Rejects(op,[]);Rejects(op,body[..^1]);Rejects(op,[..body,1]);
+            }
+            Verify(201,new PacketWriter().U8(3).U16(9).U32(11).U8(1).U16(289).U32(12).U8(0).Bytes());
+            Verify(907,new PacketWriter().U16(9).U32(11).U8(1).U16(289).U32(12).U8(0).Bytes());
+            Verify(908,new PacketWriter().U16(9).U32(11).U16(65).Bytes());
+            var teleport=new PacketWriter().U16(65).U32(11).U8(0).U32(30).U8(3).U16(10).U16(0).Bytes();
+            Selected(237,teleport,teleport);Rejects(237,teleport[..^1]);
+            int stride=Cn115CipherDispatch.Slots[Cn115CipherDispatch.SelectAlgo(237)].BlockSize;
+            Selected(237,[..teleport,1,..new byte[stride-1]],[..teleport,1]);
+            Rejects(237,[..teleport,1,1]);
+            Verify(206,new PacketWriter().U16(0).U32(11).U16(65).Bytes());
+            Verify(256,new PacketWriter().U8(2).U32(2500000).U16(289).U32(2500001).U16(290).Bytes());
+            var potion=new PacketWriter().U16(65).U8(0).U32(11).U32(12).U32(0).Bytes();
+            Verify(44,potion);Accepts(44,[..potion,0]);
+            Verify(507,Hex("420000000000003A0000000000000000000000"));
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+        return Task.CompletedTask;
+    }
     private static Task QuestTicket507()
     {
         // Every op507 wrapper shares the 19-byte reader, so the probe is registered once for the opcode.
@@ -394,6 +543,35 @@ internal static class NativePaddedRequestTests
         }
         finally { NativeGameCodec.Enabled=wasEnabled; }
         return Task.CompletedTask;
+    }
+
+    private static Task LuckyBoxGaugeQuery()
+    {
+        _=LocalAncientHeroLuckyBoxModule.Routes([]).ToArray();
+        byte[] request=[1,2,3,4,5,6,7,8,9,10,0,0,0];
+        Selected(1831,[..request,0,0,0],request);
+        request[12]=1;
+        Selected(1831,[..request,0,0,0],request);
+        Rejects(1831,request[..12]);
+        Rejects(1831,[..request,1]);
+        return Task.CompletedTask;
+    }
+
+    private static async Task NativeCraftFields()
+    {
+        bool previous=NativeGameCodec.Enabled;
+        NativeGameCodec.Enabled=true;
+        try
+        {
+            _=LocalEquipmentCraftModule.Routes().ToList();
+            foreach(ushort op in new ushort[]{80,430,272,1734,205})Rejects(op,[]);
+            byte[] randomBook=[2,1,0,1,0,0,0,2,0,2,0,0,0,0,0,0,0,0];
+            Rejects(205,randomBook[..17]);
+            Selected(205,[..randomBook,..new byte[14]],randomBook);
+            await EquipmentUpgrade80();
+            await EquipmentCraftOthers();
+        }
+        finally{NativeGameCodec.Enabled=previous;}
     }
 
     private static Task EquipmentUpgrade80()

@@ -64,7 +64,7 @@ public static partial class LocalGiftBoxRules
     public static LocalGiftBoxPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,ushort slot,
         ImmutableArray<LocalGiftBoxSelection> selections,LocalGiftBoxDefinition definition,DateTimeOffset now,
         byte categoryIndex=0,byte categorySubIndex=0,ImmutableArray<LocalGiftBoxAttributeSelection> attributes=default,
-        Func<ulong,ulong>? random=null)
+        Func<ulong,ulong>? random=null,uint openCount=1)
     {
         var source=LocalItemRules.All(before).SingleOrDefault(r=>r.Location==0 && r.Slot==slot)
             ??throw new InvalidDataException("Gift box source slot is empty");
@@ -83,8 +83,9 @@ public static partial class LocalGiftBoxRules
         if(attributes.IsDefault)attributes=[];
         if(attributes.Any(a=>a is null || a.Ability==255) || attributes.Select(a=>a.TemplateId).Distinct().Count()!=attributes.Length)
             throw new InvalidDataException("Gift box attribute choices are invalid");
-        var usage=PlanUsage(character.Gameplay,definition,now);
-        var debits=MaterialDebits(before,source,definition.Materials,now,definition.Usage?.ConsumeSource??true);
+        if(openCount!=1)ValidateBatch(source,definition,openCount);
+        var usage=PlanUsage(character.Gameplay,definition,now,openCount);
+        var debits=MaterialDebits(before,source,definition.Materials,now,definition.Usage?.ConsumeSource??true,openCount);
         ImmutableArray<LocalGiftBoxReward> rewards;
         if(definition.RandomUse)
         {
@@ -93,7 +94,8 @@ public static partial class LocalGiftBoxRules
             {
                 RequireRestrictedEquipment(definition,eligible.SelectMany(p=>p.Entries.Where(e=>e.Weight>0).Select(e=>e.Reward)).Concat(usage.Bonus));
                 EnsureRandomCapacity(account,before,debits,eligible,usage.Bonus,now);
-            });
+            },openCount);
+            if(openCount!=1)rewards=MergeBatch(rewards);
         }
         else if(definition.SelectionCount==-1)
         {

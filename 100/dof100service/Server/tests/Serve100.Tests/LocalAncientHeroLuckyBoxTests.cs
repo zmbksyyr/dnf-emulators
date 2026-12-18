@@ -23,7 +23,7 @@ internal static class LocalAncientHeroLuckyBoxTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("Lucky-box independent limited result gauge maximum next box guarantee and clear",Single);
+        yield return("Lucky-box independent limited result and guarantee on the box filling the gauge",Single);
         yield return("Lucky-box ten-open grade floor doubles only selected ordinary result with sequential gauge",Ten);
         yield return("Lucky-box frozen proof rejects changed rewards gauge source quantities and unrelated state",Proof);
         yield return("Lucky-box source room expiry lock quantity and complete bag failure leave assets unchanged",Rejects);
@@ -44,12 +44,15 @@ internal static class LocalAncientHeroLuckyBoxTests
         =>LocalAncientHeroLuckyBoxRules.Plan(f.Account,before,Request(before,mode,selected),new Catalog(),new Towns(),DateTimeOffset.UtcNow,rolls);
     private static async Task Single()
     {
-        var f=await Create();var before=f.Assets with {TreasureGauge=990};
-        var ordinary=Plan(f,before,Rolls(0,0,0,99999));Check.Equal(1000u,ordinary.Assets.TreasureGauge);
+        var f=await Create();var before=f.Assets with {TreasureGauge=980};
+        var ordinary=Plan(f,before,Rolls(0,0,0,99999));Check.Equal(990u,ordinary.Assets.TreasureGauge);
         Check.Equal(19u,Count(ordinary.Assets,490708135));Check.Equal(2u,Count(ordinary.Assets,21));Check.Equal(0u,Count(ordinary.Assets,30));
         Check.Equal(0u,ordinary.Results[0].LimitedTemplateId);
-        var guaranteed=Plan(f,before with {TreasureGauge=1000},Rolls(0,0,0,999));
-        Check.Equal(2u,Count(guaranteed.Assets,21));Check.Equal(5u,Count(guaranteed.Assets,30));Check.Equal(0u,guaranteed.Assets.TreasureGauge);
+        foreach(var gauge in new uint[]{990,1000})
+        {
+            var guaranteed=Plan(f,before with {TreasureGauge=gauge},Rolls(0,0,0));
+            Check.Equal(2u,Count(guaranteed.Assets,21));Check.Equal(5u,Count(guaranteed.Assets,30));Check.Equal(0u,guaranteed.Assets.TreasureGauge);
+        }
         var independent=Plan(f,f.Assets,Rolls(0,0,0,999));Check.Equal(2u,independent.Results[0].Count);
         Check.Equal(5u,independent.Results[0].LimitedCount);Check.Equal(0u,independent.Assets.TreasureGauge);
         Check.Equal(0u,f.Assets.TreasureGauge);Check.Equal(20u,Count(await f.Store.ReadAssetsAsync(f.Account,default),490708135));
@@ -61,10 +64,10 @@ internal static class LocalAncientHeroLuckyBoxTests
         Check.Equal(10,plan.Results.Length);Check.Equal(1,plan.Results.Count(x=>x.ResultGrade>=2));Check.Equal((byte)2,plan.Results[0].ResultGrade);
         Check.Equal(6u,plan.Results[0].Count);Check.Equal(5u,plan.Results[0].LimitedCount);Check.Equal(5u,Count(plan.Assets,30));
         Check.Equal(18u,Count(plan.Assets,21));Check.Equal(6u,Count(plan.Assets,22));Check.Equal(10u,Count(plan.Assets,490708135));Check.Equal(90u,plan.Assets.TreasureGauge);
-        // First box fills gauge; only the second box must produce a limited result.
-        var sequential=Enumerable.Repeat(0L,33).Concat(new long[]{99999,0}).Concat(Enumerable.Repeat(99999L,8)).ToArray();
-        var next=Plan(f,f.Assets with {TreasureGauge=990},Rolls(sequential),1,9);
-        Check.Equal(0u,next.Results[0].LimitedTemplateId);Check.Equal(30u,next.Results[1].LimitedTemplateId);Check.Equal(80u,next.Assets.TreasureGauge);
+        // With 900 energy the tenth draw reaches the limit. Always roll the last allowed value.
+        var next=Plan(f,f.Assets with {TreasureGauge=900},Rolls(Enumerable.Repeat(0L,33).ToArray()),1,9);
+        Check.True(next.Results.Take(9).All(row=>row.LimitedTemplateId==0));
+        Check.Equal(30u,next.Results[9].LimitedTemplateId);Check.Equal(0u,next.Assets.TreasureGauge);
         Check.Equal(4u,next.Results[9].Count);
     }
     private static async Task Proof()

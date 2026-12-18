@@ -876,7 +876,7 @@ internal static class LocalTownResourceTests
         Check.Equal(new LocalTownPoint(38,1,450,234,5),routes.RoomEntry(38,1));
         Check.Equal(new LocalTownPoint(38, 0, 433, 311, 5), routes.RoomExit(38, 1, 1));
         Check.True(routes.AllowsTransition(Point(0, 519, 247), Point(1, 873, 253), 1));
-        Check.Equal(606, routes.ResourceProbes.Length);
+        Check.Equal(608, routes.ResourceProbes.Length);
         TownEpisodeTests.Actual(routes);
         Check.True(routes.AllowsTransition(Point(0, 104, 227), Point(2, 1085, 249), 1));
         Check.True(routes.AllowsTransition(Point(2, 1085, 249), Point(0, 104, 227), 1));

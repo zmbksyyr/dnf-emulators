@@ -3,7 +3,7 @@ using Serve100.Protocol;
 
 namespace Serve100.Host;
 
-public static class LocalSpecialAssetsModule
+public static partial class LocalSpecialAssetsModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,Action<IEnumerable<uint>>? prepareClones=null)
     {
@@ -114,16 +114,41 @@ public static class LocalSpecialAssetsModule
                 Character=result.Account.Selected?.Id,Revision=result.Account.Selected?.Revision,request.SourceList,request.SourceSlot,request.DestinationList,request.DestinationSlot,ClientUI="NOT_OBSERVED"}));
             if(result.Result==LocalSpecialAssetsStatus.LeaseLost)throw new ProtocolException("Special asset owner is retired");
             if(result.Result is LocalSpecialAssetsStatus.Rejected or LocalSpecialAssetsStatus.PersistenceFailure)
-            {await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,LocalAssetsPackets.MoveRejected(dto.SourceList,dto.DestinationList)),token);return new("LocalSpecialAssets"+result.Result,result.Reason);}
+            {
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,LocalAssetsPackets.MoveRejected(dto.SourceList,dto.DestinationList)),token);
+                if(result.RefreshPets && result.Account.Selected is {} owner && result.Assets is {} current)
+                {
+                    var actor=LocalEntryModule.View(owner);
+                    var projection=BuildProjection(owner,current,context.PetNames);
+                    if(Serve100.Protocol.Native.NativeGameCodec.Enabled)
+                    {
+                        foreach(var body in NativePetNotices(context,actor,projection))
+                            await Notice(context,packet.Sequence,body.Opcode,body.Body,token);
+                        return new("LocalSpecialAssets"+result.Result,result.Reason);
+                    }
+                    // Mode1 先建立已穿对象，再同步宠物背包、穿戴栏和序列号详情。客户端须重新发起交换。
+                    await Notice(context,packet.Sequence,2,LocalActorProjection.Mode1(context,actor,true),token);
+                    foreach(int i in new[]{1,4,2})await Notice(context,packet.Sequence,projection[i].Opcode,projection[i].Body,token);
+                    await Notice(context,packet.Sequence,2,LocalActorProjection.Mode0(context,actor),token);
+                }
+                return new("LocalSpecialAssets"+result.Result,result.Reason);
+            }
             if(result.Result is not (LocalSpecialAssetsStatus.Moved or LocalSpecialAssetsStatus.Replayed) || result.Move is not {} move || result.Assets is not {} assets)
                 throw new ProtocolException("Special move omitted its committed complete projection");
             var c=result.Account.Selected!;var view=LocalEntryModule.View(c);var special=BuildProjection(c,assets,context.PetNames);
-            var notices=new List<(ushort Opcode,byte[] Body)>{(13,LocalAssetsModule.BagPacket(assets)),(2,LocalActorProjection.Mode1(context,view,true))};
-            if(move.SourceList==7 || move.DestinationList==7 || move.SourceList==3 && move.SourceSlot is 26 or 33)
-            {notices.Add(special[1]);notices.Add(special[3]);notices.Add(special[4]);notices.Add(special[2]);notices.Add((2,LocalActorProjection.Mode0(context,view)));}
-            // 光环与幻化栏直接互换时，两端都在穿戴栏，仍须同步时装和角色外观。
-            if(move.SourceList==1 || move.DestinationList==1 || move.SourceList is 3 or 17 && move.SourceSlot<=11)
-            {notices.Add(special[0]);notices.Add(special[5]);notices.Add((2,LocalActorProjection.Mode0(context,view)));}
+            List<(ushort Opcode,byte[] Body)> notices;
+            if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&(move.SourceList==3&&move.SourceSlot is 26 or 33
+                ||move.DestinationList==3&&move.DestinationSlot is 26 or 33))
+                notices=NativePetNotices(context,view,special);
+            else
+            {
+                notices=[(13,LocalAssetsModule.BagPacket(assets)),(2,LocalActorProjection.Mode1(context,view,true))];
+                if(move.SourceList==7 || move.DestinationList==7 || move.SourceList==3 && move.SourceSlot is 26 or 33)
+                {notices.Add(special[1]);notices.Add(special[3]);notices.Add(special[4]);notices.Add(special[2]);notices.Add((2,LocalActorProjection.Mode0(context,view)));}
+                // 光环与幻化栏直接互换时，两端都在穿戴栏，仍须同步时装和角色外观。
+                if(move.SourceList==1 || move.DestinationList==1 || move.SourceList is 3 or 17 && move.SourceSlot<=11)
+                {notices.Add(special[0]);notices.Add(special[5]);notices.Add((2,LocalActorProjection.Mode0(context,view)));}
+            }
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,LocalAssetsPackets.MoveAccepted(move.SourceList,move.SourceSlot,move.Count,move.DestinationList,move.DestinationSlot)),token);
             foreach(var body in notices)await Notice(context,packet.Sequence,body.Opcode,body.Body,token);return new("LocalSpecialAssets"+result.Result);
         }

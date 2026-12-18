@@ -46,6 +46,10 @@ internal static class EquipmentRepairTests
         Check.Equal(new LocalEquipmentRepairRequest(3,12,65535,0,0),LocalEquipmentRepairPackets.Read(Convert.FromHexString("030C00FFFF000000")));
         Check.Equal(new LocalEquipmentRepairRequest(0,11,65535,0,0),LocalEquipmentRepairPackets.Read(Convert.FromHexString("000B00FFFF000000")));
         Check.Equal(new LocalEquipmentRepairRequest(0,65535,1,0,0),LocalEquipmentRepairPackets.Read(Convert.FromHexString("00FFFF0100000000")));
+        Check.Equal(new LocalEquipmentRepairRequest(0,65535,65535,0,0),
+            LocalEquipmentRepairPackets.Read(Convert.FromHexString("00FFFFFFFF0000000000000000000000")));
+        Check.Bytes(Convert.FromHexString("0129DA127F00FFFF0000"),LocalEquipmentRepairPackets.Repaired(2131941929,0,65535));
+        Check.Throws<ProtocolException>(()=>LocalEquipmentRepairPackets.Read(Convert.FromHexString("00FFFFFFFF0000000000000000000001")));
         Check.Bytes(Convert.FromHexString("01E8030000030C000000"),LocalEquipmentRepairPackets.Repaired(1000,3,12));
         foreach(string hex in new[]{"","00000000000000","030C00010000000000","010C000100000000"})
             Check.Throws<ProtocolException>(()=>LocalEquipmentRepairPackets.Read(Convert.FromHexString(hex)));
@@ -78,6 +82,16 @@ internal static class EquipmentRepairTests
         f.Sql($"UPDATE local_item_assets SET attributes_json=json_set(attributes_json,'$.MagicSeal',json('{sealJson}')) WHERE location=3");
         await f.Reconnect(Guid.NewGuid());
         var before=f.Assets;var command=new LocalEquipmentRepairCommand(1,0,65535,65535,0,0);var catalog=new Catalog();
+        var myth=new LocalMythologyState(Hash,3,1,2,3);
+        var upgraded=LocalItemRules.WithItems(before,LocalItemRules.All(before).Select(row=>row.Template.TemplateId==30
+            ?row with {Template=row.Template with {MinimumLevel=100,MythologyHash=Hash,MythologyOptions=3},
+                Raw119=row.Raw119.Take(114).Concat(myth.Bytes()).ToImmutableArray(),Attributes=row.Attributes with {Mythology=myth,MagicSeal=null}}:row));
+        Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Plan(f.Account,upgraded,command,catalog));
+        var repaired=LocalEquipmentRepairRules.Plan(f.Account,upgraded,command,new Catalog(change:r=>r with {SupportsCrafted=true}));
+        var preserved=LocalItemRules.All(repaired).Single(row=>row.Template.TemplateId==30);
+        Check.Equal(myth,preserved.Attributes.Mythology);
+        Check.True(preserved.Raw119.AsSpan(114,5).SequenceEqual(myth.Bytes()));
+        Check.Equal((ushort)50,preserved.Attributes.Durability);
         Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Plan(f.Account,before,command,new Catalog(38)));
         Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Plan(f.Account with {Selected=f.Account.Selected! with {Area=1}},before,command,catalog));
         var single=LocalEquipmentRepairRules.Plan(f.Account,before,new(2,3,14,65535,0,0),catalog);
@@ -138,7 +152,15 @@ internal static class EquipmentRepairTests
     private static Task Actual()
     {
         using var effective=EffectiveConfiguration.Load(Program.Root);using var provider=new PvfResourceProvider(effective.PvfPath,effective.ClientProfilePath);
-        var catalog=new LocalCommerceCatalog(provider);catalog.Prepare();catalog.PreheatItem(27601);
+        var catalog=new LocalCommerceCatalog(provider);var strict=ResourcePins.Strict;
+        try
+        {
+            ResourcePins.Strict=!string.Equals(effective.Settings["Resources:StrictContentPins"],"false",StringComparison.OrdinalIgnoreCase);
+            catalog.Prepare();
+        }
+        finally{ResourcePins.Strict=strict;}
+        Check.Equal(950000u,catalog.SalePrice(3340));
+        catalog.PreheatItem(27601);
         var definition=catalog.FindRepair(27601)!;Check.True(definition is not null);
         var character=new LocalCharacter(1,0,"catalog",0,100,0,0,new(ImmutableDictionary<string,long>.Empty),38,2,0,0,0,0,"");
         catalog.RequireRepair(character,ushort.MaxValue);

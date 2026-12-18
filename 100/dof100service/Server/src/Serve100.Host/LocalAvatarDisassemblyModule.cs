@@ -4,7 +4,10 @@ namespace Serve100.Host;
 public static class LocalAvatarDisassemblyModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(Action<byte,uint,IEnumerable<uint>> prepare)
-    {yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,202),new Handler(prepare));}
+    {
+        BodyProbes.Register(202,new ParseBodyProbe(body=>LocalAvatarDisassemblyPackets.Read(body)));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,202),new Handler(prepare));
+    }
     private sealed class Handler(Action<byte,uint,IEnumerable<uint>> prepare):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)

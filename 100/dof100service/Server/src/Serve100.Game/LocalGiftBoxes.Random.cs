@@ -7,7 +7,7 @@ public static partial class LocalGiftBoxRules
 {
     private static ImmutableArray<LocalGiftBoxReward> Draw(LocalCharacter character,
         ImmutableArray<LocalGiftBoxRandomPool> pools,DateTimeOffset now,Func<ulong,ulong>? random,
-        Action<IReadOnlyList<LocalGiftBoxRandomPool>>? beforeDraw=null)
+        Action<IReadOnlyList<LocalGiftBoxRandomPool>>? beforeDraw=null,uint openCount=1)
     {
         if(pools.IsDefaultOrEmpty || pools.Length>4096)throw new InvalidDataException("Gift random pools are unavailable");
         var eligible=pools.Where(pool=>character.Job<16 && (pool.UsableJobs&(1<<character.Job))!=0
@@ -21,8 +21,9 @@ public static partial class LocalGiftBoxRules
             var pool=eligible[p];
             if(pool.UnavailableReason is {} why)throw new InvalidDataException(why);
             if(pool.DrawCount is <1 or >255 || pool.Entries.IsDefaultOrEmpty || pool.Entries.Length>32768
-                || (draws=checked(draws+pool.DrawCount))>4096)
+                || (draws=checked(draws+pool.DrawCount*(int)openCount))>4096)
                 throw new InvalidDataException("Gift random pool size or draw count is invalid");
+            if(openCount!=1)eligible[p]=pool with {DrawCount=checked(pool.DrawCount*(int)openCount)};
             foreach(var entry in pool.Entries)
             {
                 if(entry.Weight==0)continue;
@@ -90,15 +91,15 @@ public static partial class LocalGiftBoxRules
     }
 
     private static ImmutableArray<LocalAssetDebit> MaterialDebits(LocalAssetsSnapshot before,LocalItemAsset source,
-        ImmutableArray<LocalGiftBoxMaterial> materials,DateTimeOffset now,bool consumeSource=true)
+        ImmutableArray<LocalGiftBoxMaterial> materials,DateTimeOffset now,bool consumeSource=true,uint openCount=1)
     {
         if(materials.IsDefault || materials.Length>255 || materials.Any(m=>m.TemplateId is 0 or uint.MaxValue || m.Count==0))
             throw new InvalidDataException("Gift material requirements are invalid");
         var debits=new Dictionary<Guid,LocalAssetDebit>();
-        if(consumeSource)debits.Add(source.InstanceId,new(source.InstanceId,1,source));
+        if(consumeSource)debits.Add(source.InstanceId,new(source.InstanceId,openCount,source));
         foreach(var requirement in materials)
         {
-            uint remaining=requirement.Count;
+            uint remaining=checked(requirement.Count*openCount);
             foreach(var row in LocalItemRules.All(before).Where(r=>r.Location==0 && r.Template.TemplateId==requirement.TemplateId
                 && (consumeSource || r.InstanceId!=source.InstanceId)
                 && r.Slot<=LocalItemRules.BagLastSlot(r,before) && !r.Attributes.Locked

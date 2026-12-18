@@ -32,9 +32,12 @@ public static class LocalSpecialAssetsPackets
         else BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(6),item.Pet?.NativeSerial??item.QualitySeed);
         if(item.Pet is not null)
         {if(item.Pet.NativeSerial==0 || item.Pet.TemplateId!=item.TemplateId)throw new ProtocolException("Pet core and serial detail disagree");
-            // 038F3340 -> 03AEA491 -> 03ABD1F0: remaining seconds, not the serial. -1 is permanent.
             if(item.Pet.RemainingSeconds< -1)throw new ProtocolException("Invalid creature remaining lifetime");
-            BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(0x16),item.Pet.RemainingSeconds);return raw;}
+            // 3060 145343 #1514/#1521/#1625: permanent creatures have zero here in 153-byte
+            // native rows. The legacy 119-byte reader expects -1. Never rewrite the stored core.
+            int seconds=item.Pet.RemainingSeconds;
+            BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(0x16),seconds==-1&&ItemCore.Width==ItemCore.Native?0:seconds);
+            return raw;}
         raw[10]=item.Reinforcement;BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(11),item.Durability);raw[13]=item.Binding;
         raw[19]=item.AmplificationType;BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(20),item.AmplificationValue);raw[0x57]=item.Forge;return raw;
     }

@@ -9,6 +9,7 @@ public sealed record LocalSpecialMoveReplay(LocalAssetMove Request,long Revision
 public sealed record LocalSpecialAssetsOutcome(LocalSpecialAssetsStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
     LocalAssetMoveResult? Move=null,bool Apply=false,LocalSpecialMoveReplay? Replay=null,string? Reason=null) : IModuleOutcome
 {
+    public bool RefreshPets {get;init;}
     public string Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null?[]:Replay is null?[Account,Assets]:[Account,Assets,Replay];
 }
@@ -31,6 +32,14 @@ public sealed class LocalSpecialAssetsExecutor(ILocalAssetsStore store,ICommandE
             var request=((LocalSpecialAssetsMoveCommand)command).Move;
             if(context.Snapshot.Get<LocalSpecialMoveReplay>() is {} replay && replay.Request==request && replay.Revision==before.Revision && replay.AccountRevision==before.AccountRevision)
                 return new("LocalSpecialAssets",new LocalSpecialAssetsOutcome(LocalSpecialAssetsStatus.Replayed,account,before,replay.Result,true,replay));
+            // 旧客户端视图可能把已穿宠物报成空槽。拒绝本次交换，使用同一已校验快照恢复两端。
+            if(request is {SourceList:7,SourceSlot:<=159,DestinationList:3,DestinationSlot:26 or 33,DestinationTemplate:0,
+                Count:1,DestinationStack:0,ActorIndex:uint.MaxValue,State0:0,State1:0}
+                && account.Selected.Gameplay.SpecialAssets.Items.Any(x=>x.Location==7 && x.Slot==request.SourceSlot
+                    && x.Pet is not null && x.Template.TemplateId==request.SourceTemplate)
+                && account.Selected.Gameplay.SpecialAssets.Items.Any(x=>x.Location==3 && x.Slot==request.DestinationSlot && x.Pet is not null))
+                return new("LocalSpecialAssets",new LocalSpecialAssetsOutcome(LocalSpecialAssetsStatus.Rejected,account,before,
+                    Reason:"Occupied creature slot reported empty"){RefreshPets=true});
             bool allowPremium=context.Snapshot.Get<LocalChannelState>() is null or {Kind:LocalChannelKind.Town};
             var clonePlan=clones is null?null:LocalAvatarCloneMoveRules.Plan(account,request,clones,allowPremium);
             var plan=clonePlan is null?LocalSpecialMoveRules.Plan(account,account.Selected.Gameplay,request,allowPremium)

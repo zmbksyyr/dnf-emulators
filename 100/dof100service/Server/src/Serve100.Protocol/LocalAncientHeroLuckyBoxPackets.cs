@@ -6,7 +6,7 @@ public sealed record LocalAncientHeroLuckyBoxRequest(byte Mode,ushort SourceSlot
 public sealed record LocalAncientHeroLuckyBoxReward(byte BoxType,byte ResultGrade,uint TemplateId,uint Count,
     uint LimitedTemplateId=0,uint LimitedCount=0);
 
-/// <summary>Matched native C1829/C1830 and N1987; unrelated to keyed C1122 boxes.</summary>
+/// <summary>Matched native C1829/C1830/C1831 and N1987; unrelated to keyed C1122 boxes.</summary>
 public static class LocalAncientHeroLuckyBoxPackets
 {
     public static LocalAncientHeroLuckyBoxRequest ReadOpen(ReadOnlySpan<byte> body)
@@ -28,6 +28,12 @@ public static class LocalAncientHeroLuckyBoxPackets
         // Both00652ED0 and00655655 copy exactly the13-byte opaque prefix, no item fields.
         if(body.Length!=13)throw new ProtocolException("Ancient hero lucky-box finish must contain13 bytes");
         return body.ToArray();
+    }
+
+    // C1831 copies 13 opaque bytes. Neither the account nor the gauge comes from this request.
+    public static void ReadGaugeQuery(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=13)throw new ProtocolException("Ancient hero lucky-box gauge query must contain 13 bytes");
     }
 
     public static byte[] Opened(byte mode,int selectedBoxIndex,int treasureGauge,

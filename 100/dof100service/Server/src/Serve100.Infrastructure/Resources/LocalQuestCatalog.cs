@@ -49,7 +49,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         // The full directory depends only on this provider's immutable resources.
         // Explicit subsets still read just their own rows and title rewards.
         var prepared=selected is null
-            ?resources.Cached("quest-catalog","all",()=>new CachedRows(PrepareRows(index,null))).Value
+            ?resources.Cached("quest-catalog","all-weiyang-v1",()=>new CachedRows(PrepareRows(index,null))).Value
             :PrepareRows(index,selected);
         _quests=prepared.Quests;_experience=prepared.Experience;PastQuests=prepared.Past;TicketQuests=prepared.Tickets;
         return _quests.Count;
@@ -342,7 +342,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         {
             if(reward=="item")
             {
-                if(fateIntroduction && LocalGameplayResourceText.Integers(rewardText).SequenceEqual(new[]{0,100}))goldAward=100;
+                if((fateIntroduction||WeiyangIntroduction(id,text)) && LocalGameplayResourceText.Integers(rewardText).SequenceEqual(new[]{0,100}))goldAward=100;
                 else (rewards,rewardRows)=ItemRewards(rewardText);
             }
             else if(reward=="tp"&&id==2674&&kind==LocalQuestKind.DuelTraining&&rewardText.Length==0
@@ -383,6 +383,22 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         return new(id,kind,subtype,data,Hash(text),(byte)low,(byte)high,job,grow,awakening,grade,(ushort)parent,required,answers.ToImmutable(),collisions,targets,nonTargets,children,materials,rewards,award)
             {FateIntroduction=fateIntroduction,FateDungeon=fateDungeon,GoldAward=goldAward,GoldRequirement=goldRequirement,TpAward=tpAward,QuestionChoices=questionChoices,CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,DestinationRequirements=destinationRequirements,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,destinationDungeons,text),
                 AcceptItems=ParseAcceptanceItems(text,kind,materials),SelectionRewardRows=selectionRows,CascadeClear=Data("casecade clear").Select(IdValue).Distinct().ToImmutableArray(),SkillEffects=SkillEffects(text)};
+    }
+    // MiangDevilPalace_01..04.qst. Pin the exact NPCs, prerequisites, side
+    // quest flags and the fourth objective's dungeon/map. Only the 0 100
+    // reward pair changes classification. The usual level, EXP, quest state
+    // and completion evidence rules remain in force.
+    private static bool WeiyangIntroduction(ushort id,string text)
+    {
+        string? expected=id switch
+        {
+            8717=>"AC3E2D25AF3F6B08513D3CFEB5F9DC9FDBB29EF3B48FE56B9E93288DCE7DC938",
+            8718=>"6A72AD7597493E79E52E6BDEBC161A9D1156388E233AF46752A19A627C44AAC6",
+            8719=>"3B5BDC38C49EAB77D63330A92A3791ABF83296364C9B520DC2F11524EC9640B1",
+            8720=>"320B674A3A3215E82F5824DDF72BB564A36CFD0C1E1CCD0E11AA0A48976B5D40",
+            _=>null
+        };
+        return expected!=null&&Hash(text)==expected;
     }
     private static ImmutableArray<LocalQuestItemRequirement> ParseAcceptanceItems(string text,LocalQuestKind kind,
         ImmutableArray<LocalQuestItemRequirement> materials)

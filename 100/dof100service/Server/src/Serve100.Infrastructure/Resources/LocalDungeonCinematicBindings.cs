@@ -26,6 +26,32 @@ internal sealed class LocalDungeonCinematicBindings(PvfResourceProvider resource
         var match=All(text,@"\A\s*\[LIMIT\]\s*1\s*\[DELAY DO BEHAVIOR\]\s*\[ME\]\s*(\d+)\s+100\s*\z");
         return match.Count==1&&int.TryParse(match[0].Groups[1].Value,out int behavior)?behavior:null;
     }
+    internal LocalDungeonDefinition BindWeiyang(LocalDungeonDefinition definition)
+    {
+        // This digest covers the fixed DGN, all nine maps and the extra layer.
+        // The sole [monster] on 400000708 is 407000676 1 0 ... [fixed] [boss].
+        if(definition is not {Id:LocalWeiyangStory.Dungeon,MazeIndex:0,MinimumLevel:95,BasisLevel:95,Difficulty:1,
+                Start.MapId:400000710,Rooms.Length:9,QuestConnections.Count:0,
+                ResourceHash:"2B99A8BDFE5D8975CD202E53AAA0D7791A473D0180C494D95B712AF3B131FA91"}
+            ||definition.Rooms.SingleOrDefault(r=>r.MapId==400000709) is not {CinematicLayer:{MapId:400000708} scene} room)
+            throw new InvalidDataException("Weiyang story maze declaration changed");
+        string mapPath=_index.Entries[room.MapId];
+        string action=resources.ReadText(mapPath[..(mapPath.LastIndexOf('/')+1)]+"Action/Story_CMT_01_03.act",Budget);
+        string transition=resources.ReadText(_movies.Entries[400000064],Budget);
+        string ending=resources.ReadText(_movies.Entries[400000065],Budget);
+        // 03 issues CHANGE MAP. The last scene in 04 destroys monster 0
+        // without SHOW DIE or REWARD. Do not accept generic combat instead.
+        if(Hash(action)!="523A09531D81965D29F44107DD7BFDE7D77FBFEB39EEE3E0B6236677E231E56A"
+            ||Hash(transition)!="DE5C7B4DB753796C007DFD91061E1E80E9FFC5EB0B833AD5B9D9421B60D18704"
+            ||Hash(ending)!="840E70CC0EF2A3E9D6F20CC86FA5374EED37CFEEF9920C5D5D8BDB7F0EB9C245")
+            throw new InvalidDataException("Weiyang story movie transition or destruction changed");
+        scene=scene with {Monsters=[new(407000676,definition.BasisLevel,3)]};
+        scene=scene with {CinematicDestroys=Prepare(scene,false)};
+        var boss=room with {CinematicLayer=scene};
+        var story=definition with {Rooms=definition.Rooms.Replace(room,boss),QuestConnections=[LocalWeiyangStory.Quest]};
+        if(!LocalWeiyangStory.Layer(story,boss))throw new InvalidDataException("Weiyang movie lacks its sole boss destruction");
+        return story with {ResourceHash=Hash(string.Join('\n',definition.ResourceHash,Hash(action),Hash(transition),scene.CinematicDestroys[0].Hash))};
+    }
     public LocalDungeonDefinition Bind(LocalDungeonDefinition definition)
     {
         if(definition.QuestConnections.IsEmpty||definition.Id is 100000194 or 100000325)return definition;

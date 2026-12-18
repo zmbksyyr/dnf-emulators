@@ -51,7 +51,8 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         ("drop.catalog",false),("dungeon.difficulty-catalog",false),("dungeon.unlock",false),
         ("give.amplify",false),("give.browse",true),("give.package",true),("give.search",true),
         ("give.skin-card",false),("give.weiyang",false),("guild.hall",false),("mail.delete",true),
-        ("quest.accept",true),("quest.ready",false),("raid.quotas-reset",false),("storage.capacity",true),
+        ("quest.accept",true),("quest.ready",false),("raid.ozma-guide",true),("raid.ozma-guide-start",true),
+        ("raid.quotas-reset",false),("storage.capacity",true),
         ("storage.gold",true),("storage.move",true),("storage.sort",true)
     ];
     private readonly object catalogSync=new();
@@ -167,6 +168,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         web.MapPost("/api/characters/{id:long}/delete-mail",(long id,HttpContext context,CancellationToken token)=>DeleteMail(id,context,token));
         web.MapGet("/api/characters/{id:long}/quests",(long id)=>BuildQuests(id) is { } value?JsonResult(value):NotFound());
         web.MapPost("/api/characters/{id:long}/quests",(long id,HttpContext context,CancellationToken token)=>EditQuests(id,context,token));
+        web.MapPost("/api/characters/{id:long}/complete-quests",(long id,HttpContext context,CancellationToken token)=>CompleteMainQuests(id,context,token));
         web.MapPost("/api/characters/{id:long}/equipment-mail",(long id,HttpContext context,CancellationToken token)=>GrantMail(id,context,token));
         web.MapPost("/api/characters/{id:long}/stackable-mail",(long id,HttpContext context,CancellationToken token)=>GrantMail(id,context,token));
         web.MapPost("/api/characters/{id:long}/gold",(long id,HttpContext context,CancellationToken token)=>AdjustWallet(id,"gold",context,token));
@@ -177,6 +179,10 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         web.MapPost("/api/characters/{id:long}/set-tp",(long id,HttpContext context,CancellationToken token)=>AdjustTp(id,context,token));
         web.MapPost("/api/characters/{id:long}/reset-fatigue",(long id,HttpContext context,CancellationToken token)=>ResetFatigue(id,context,token));
         web.MapPost("/api/characters/{id:long}/reset-skills",(long id,HttpContext context,CancellationToken token)=>ResetSkills(id,context,token));
+        web.MapPost("/api/characters/{id:long}/ozma-guide",(long id,HttpContext context,CancellationToken token)=>OzmaGuide(id,context,token,start:false));
+        web.MapPost("/api/characters/{id:long}/ozma-guide/start",(long id,HttpContext context,CancellationToken token)=>OzmaGuide(id,context,token,start:true));
+        web.MapPost("/api/characters/{id:long}/weiyang-lobby",(long id,HttpContext context,CancellationToken token)=>WeiyangLobby(id,context,token));
+        web.MapPost("/api/characters/{id:long}/solo-room",(long id,HttpContext context,CancellationToken token)=>SoloRoom(id,context,token));
         web.MapGet("/api/characters/{id:long}/cargo",(long id)=>BuildCargoAsync(id));
         MapCargo(web);
         web.MapGet("/api/server-items",(HttpContext context,CancellationToken token)=>SearchServerItems(context,token));
@@ -586,6 +592,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         }
         catch(JsonException) { }
         string jobName=row.Job>=0&&row.Job<JobNames.Length?JobNames[row.Job]:$"职业 {row.Job}";
+        var (questIds,mainQuestIssue)=MainQuestPreview(row);
         int used=Math.Max(0,limit-fatigue);
         string revision=row.Revision.ToString(CultureInfo.InvariantCulture);
         var result=new
@@ -596,7 +603,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             fatigue,fatigueLimit=limit,fatigueUsed=used,sp,remainingSp=sp,maximumRemainingSp=65535,minimumRemainingSp=0,
             activeSkillPage,tp,remainingTp=tp,maximumRemainingTp=65535,minimumRemainingTp=0,
             totalTp=tp,bonusTp=tp,maximumBonusTp=65535,minimumBonusTp=0,
-            customizationUnlocked=true,revision
+            customizationUnlocked=true,revision,questCount=questIds.Length,questIds,mainQuestIssue
         };
         return NativeEditing?NativeProgress(row,result):result;
     }
@@ -750,7 +757,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
 
     private object Capabilities()=>new
     {
-        items=CapabilitiesFor(NativeEditing,CanChangeAdvancement),
+        items=CapabilitiesFor(NativeEditing,CanChangeAdvancement,CanCompleteMainQuests),
         maximumLevel=100,maximumGold=2147483647,maximumCera=2147483647,maximumMailItems=1000
     };
 
@@ -959,11 +966,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
                 {Kind:LocalItemKind.Weapon or LocalItemKind.Equipment}=>"equipment",
                 {Kind:LocalItemKind.Stackable}=>"stackable",_=>"unknown"
             });
-            uint maximum=template switch
-            {
-                {Kind:LocalItemKind.Stackable}=>Math.Min(template.StackLimit,1_000_000u),
-                _=>1
-            };
+            uint maximum=template is null?1:LocalMailboxRules.GmMailMaximumCount(template);
             bool grantable=template is not null;
             bool equipment=template is not null&&template.Kind is (LocalItemKind.Weapon or LocalItemKind.Equipment);
             bool upgradesAllowed=equipment&&template is not null&&!template.PvfGiftItem&&!template.CashPackage&&!template.CashPackageReward;
@@ -1268,17 +1271,52 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         }
     }
 
+    private async Task<IResult> OzmaGuide(long id,HttpContext context,CancellationToken token,bool start)
+    {
+        if(!operators.LocalGmEnabled)return Error(AuthorizationMessage,403);
+        if(id is <=0 or >ushort.MaxValue)return Error("角色编号无效。");
+        if(await ReadJsonAsync(context,token) is not {ValueKind:JsonValueKind.Object})return Error("请求正文无效。");
+        try
+        {
+            var row=ReadCharacter(id);
+            if(row is null)return Error("角色不存在，请刷新角色列表。",404);
+            if(row.Account!=LocalAccountSnapshot.LocalAccount)return Error("仅限单机 local 账号操作奥兹玛引导队。",403);
+            if(start)
+            {
+                var started=await operators.StartOzmaGuideAsync((ushort)id,token);
+                if(started.Status!="Starting")
+                    return Error(started.Reason??"请先使用目标角色在 CH.78 创建奥兹玛单人引导队。",started.Status=="Forbidden"?403:409);
+                return JsonResult(new {message="奥兹玛引导已进入倒计时，请等待 3 秒后查看游戏画面。",replay=false,status=started.Status});
+            }
+            var reply=await operators.CreateOzmaGuideAsync((ushort)id,token);
+            if(reply.Status is not ("Created" or "Replayed"))
+                return Error(reply.Reason??"建团失败，请先使用目标角色切换到 CH.78。",reply.Status=="Forbidden"?403:409);
+            bool replay=reply.Status=="Replayed";
+            string message=(replay?"已在奥兹玛单人引导队中。":"已创建奥兹玛单人引导队。")+"请留在 CH.78，准备好后点击网页上的“开始奥兹玛引导”。";
+            return JsonResult(new {message,replay,status=reply.Status});
+        }
+        catch(Exception error) when(error is InvalidDataException or IOException or OverflowException or InvalidOperationException)
+        {
+            log.LogWarning(error,"GmWebOzmaGuideFailed {Character} {Start}",id,start);
+            return Error("未能确认操作结果，请在 CH.78 查看攻坚队状态。",503);
+        }
+    }
+
     private async Task<IResult> EditQuests(long id,HttpContext context,CancellationToken token)
     {
+        if(id is <=0 or >ushort.MaxValue)return Error("角色编号无效。");
         var body=await ReadJsonAsync(context,token);
         if(body is null)return Error("请求正文无效。");
         string? action=Text(body.Value,"action");
-        bool giveUp=action=="give-up";
-        bool completeChain=action=="complete-chain";
-        bool uncomplete=action=="uncomplete";
-        bool uncompleteChain=action=="uncomplete-chain";
-        string? prefix=action switch {"accept"=>"//quest","complete" or "complete-chain"=>"//questclear2",_=>null};
-        if(prefix is null&&!giveUp&&!uncomplete&&!uncompleteChain)
+        LocalGmWebQuestAction? operation=action switch
+        {
+            "accept"=>LocalGmWebQuestAction.Accept,
+            "complete" or "complete-chain"=>LocalGmWebQuestAction.Complete,
+            "give-up"=>LocalGmWebQuestAction.Abandon,
+            "uncomplete" or "uncomplete-chain"=>LocalGmWebQuestAction.Uncomplete,
+            _=>null
+        };
+        if(operation is null)
             return Error("当前 GM 网页支持接受任务、放弃任务、无奖励完成、取消完成及连锁操作，其它任务操作未实现。",501,true);
         if(!TryGet(body.Value,"questIds",out var ids)||ids.ValueKind!=JsonValueKind.Array)
             return Error("请选择任务。");
@@ -1293,35 +1331,14 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         var row=ReadCharacter(id);
         if(row is null)return Error("角色不存在，请刷新角色列表。",404);
         Guid request=Guid.TryParse(Text(body.Value,"requestId"),out var parsed)?parsed:Guid.NewGuid();
-        ushort[] targets=completeChain?PrerequisiteClosure(quests,questIds)
-            :uncompleteChain?DependentClosure(quests,questIds):questIds.Distinct().ToArray();
-        int success=0;
-        string? firstError=null;
-        foreach(ushort questId in targets)
-        {
-            if(giveUp)
-            {
-                var reply=await operators.AbandonQuestAsync(row.Account,(ushort)id,questId,token);
-                if(reply.Status=="QuestAbandoned")success++;
-                else firstError??=reply.Reason??reply.Status;
-            }
-            else if(uncomplete||uncompleteChain)
-            {
-                var reply=await operators.UncompleteQuestAsync(row.Account,(ushort)id,questId,QuestOperation(request,questId),token);
-                if(reply.Status=="QuestUncompleted")success++;
-                else firstError??=reply.Reason??reply.Status;
-            }
-            else
-            {
-                var reply=await operators.RunGmCommandAsync(row.Account,(ushort)id,$"{prefix} {questId}",
-                    QuestOperation(request,questId),token);
-                if(reply.Status is "QuestAccepted" or "QuestCleared" or "Replay" or "Unchanged")success++;
-                else firstError??=reply.Reason??reply.Status;
-            }
-        }
+        ushort[] targets=action=="complete-chain"?PrerequisiteClosure(quests,questIds)
+            :action=="uncomplete-chain"?DependentClosure(quests,questIds):questIds.Distinct().ToArray();
+        var (success,firstError,notified)=await operators.EditWebQuestsAsync(row.Account,(ushort)id,operation.Value,
+            targets.Select(questId=>(questId,QuestOperation(request,questId))),quests,token);
         if(success==0)return Error(firstError??"任务修改失败。",409);
         string message=$"已处理 {success}/{targets.Length} 个任务。";
         if(success<targets.Length)message+="部分任务未处理："+(firstError??"");
+        if(!notified)message+="已处理的任务已保存，客户端未能同步，请重选角色查看，无需重复操作。";
         return JsonResult(new {message,replay=false,detail=new { }});
     }
 

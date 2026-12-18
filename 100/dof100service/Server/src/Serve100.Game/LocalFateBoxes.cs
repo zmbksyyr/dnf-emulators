@@ -44,7 +44,9 @@ public static class LocalFateBoxRules
             throw new InvalidDataException("Activity box input or reopening policy is unavailable");
         var source=LocalItemRules.All(before).SingleOrDefault(row=>row.Location==0 && row.Slot==command.Slot)
             ??throw new InvalidDataException("Activity box source is absent");
-        if(!boxes.TryGetValue(source.Template.TemplateId,out var rule) || rule.Source!=source.Template
+        if(!boxes.TryGetValue(source.Template.TemplateId,out var rule)
+            || (commonReward?!LocalFateStageBoxes.Matches(source,rule.Source):rule.Source!=source.Template)
+            || source.Attributes.Locked || source.Attributes.ExpiresAt is {} end&&end<=DateTimeOffset.UtcNow.ToUnixTimeSeconds()
             || !LocalItemRules.ValidTemplate(rule.Source) || rule.Source.Kind!=LocalItemKind.Stackable
             || rule.Source.AccountCommonInventory || rule.Source.FateCollection || !LocalItemRules.OrdinaryNew(source)
             || command.Count>source.Count || account.Selected!.Level<rule.Source.MinimumLevel
@@ -97,7 +99,7 @@ public sealed class LocalFateBoxExecutor(ILocalAssetsStore store,ILocalFateCatal
             var source=LocalItemRules.All(before).SingleOrDefault(row=>row.Location==0 && row.Slot==box.Slot)
                 ??throw new InvalidDataException("Activity box source is absent");
             var phaseRule=definition?.StageBoxes.GetValueOrDefault(source.Template.TemplateId);
-            bool common=phaseRule is not null && phaseRule.Source==source.Template;
+            bool common=phaseRule is not null && LocalFateStageBoxes.Matches(source,phaseRule.Source);
             var plan=common?LocalFateBoxRules.Plan(account,before,definition!,box):rewards is not null
                 ?LocalFateRewardBoxRules.Plan(account,before,rewards,box)
                 :throw new InvalidDataException("Activity box frozen source is unavailable");

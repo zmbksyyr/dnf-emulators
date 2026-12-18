@@ -13,17 +13,17 @@ internal static partial class GmNativeGlobal
     private const string Featured="同期主打活动",Regular="常驻配套事件",Attendance="原生站街与签到";
     private static readonly Activity[] Activities=
     [
-        new(4170,"地下城采矿大亨",Featured,"N108/N2091/C681","event/chn_event/aiolitemining.evt","矿区采集、熔炉抽取与兑换。"),
+        new(4170,"地下城采矿大亨",Featured,"N108/C681","event/chn_event/aiolitemining.evt","矿区采集、熔炉抽取与兑换。"),
         new(374,"最强大作战",Featured,"N108/N1616/C680","event/properdungeonmissionevent.evt","每周推荐地下城与阶段补给。"),
         new(4171,"命运的抉择Ⅱ：混沌的余响",Featured,"N108/C681/C707","event/chn_event/eventfate.evt","关卡挑战与奖励兑换。"),
         new(2585,"机智的畅玩探索",Featured,"N108/N2078/C1873","live/event/chn/2021/0914_wisednflife/","每日、每周与累计探索任务。"),
-        new(143,"裂缝注视者快车道",Featured,"N108/N1807..1811/C613/C614/C694","event/specevent.evt","通行证与通关累计奖励。"),
-        new(2531,"迎冒险家回归 多重好礼大派送",Featured,"N108/N1977..1985/C1758/C1759","ui/event/chn_event_2020/returnevent/","回归签到和推荐地下城任务。"),
+        new(143,"裂缝注视者快车道",Featured,"N108/C613/C614/C694","event/specevent.evt","通行证与通关累计奖励。"),
+        new(2531,"迎冒险家回归 多重好礼大派送",Featured,"N108/N1811/N1935/C1759","ui/event/chn_event_2020/returnevent/","回归签到和推荐地下城任务。"),
         new(2615,"每周任务改版",Featured,"N108/N1769..1771","etc/adventurersystem/weeklymission.etc","周常任务与账号角色绑定。"),
         new(2520,"阿拉德探险记 第7季",Featured,"N108/N1850/C1767/C1768","etc/aradpass_season7.etc","赛季任务和探险奖励。"),
         new(2554,"圣者遗物箱",Featured,"N108/EV2554","etc/randombox.etc","封印遗物和礼盒。"),
         new(2583,"城镇氛围与定时调度",Regular,"N108/N2035","etc/townscheduler.etc","城镇节庆与活动 NPC 排班。",Calendar:false),
-        new(2602,"积分商城任务与成就",Regular,"N108/N2092/C1911","etc/chn_mileageshopmission.etc","商城积分任务及累计领取。",Calendar:false),
+        new(2602,"积分商城任务与成就",Regular,"N108/N2091/N2092/C1911","etc/chn_mileageshopmission.etc","商城积分任务及累计领取。",Calendar:false),
         new(387,"周末/每周累计在线站街",Attendance,"N108/N1761/C680","event/periodconnectionkeepingevent.evt","累计在线时间与分期奖励。",false,true,"ev387"),
         new(2586,"每日签到·再次相逢",Attendance,"N108/N2047/C1877","event/chn_event/chn_youcomeagaindailyattendance.evt","28 天签到记录。",false,true,"ev2586"),
         new(228,"网吧在线站街时间点",Attendance,"N108/C624/N948/N99","etc/pcroomtimepoint.etc","网吧在线时间、每日和周期奖励。",false,false,"pcroom"),

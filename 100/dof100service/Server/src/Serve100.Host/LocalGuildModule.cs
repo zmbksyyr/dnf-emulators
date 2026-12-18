@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using Serve100.Game;
 using Serve100.Protocol;
@@ -21,20 +22,46 @@ public sealed class LocalGuildService
     private readonly SemaphoreSlim _gate=new(1,1);
     // 角色 → 同公会全部成员ID 的无锁快照，供世界聊天在持有世界锁时查询。
     private volatile ImmutableDictionary<ushort,IReadOnlyCollection<ushort>> _membersOf=ImmutableDictionary<ushort,IReadOnlyCollection<ushort>>.Empty;
-    private readonly ConcurrentDictionary<Guid,CreateDraft> _drafts=new();
-    private readonly ConcurrentDictionary<ushort,PendingInvite> _invites=new();
+    private readonly TimeProvider _clock;
+    // 在 _gate 内访问。角色切换（含重选同一角色）后丢弃整个窗口状态。
+    private readonly ConditionalWeakTable<GameSession,Selection> _selections=new();
     private readonly ConcurrentDictionary<ushort,bool> _memberListOpened=new();
 
-    private sealed class CreateDraft
+    private sealed record SelectionKey(Guid Session,string Account,long Epoch,ushort Actor,long Generation);
+    private sealed class Selection(SelectionKey key)
     {
-        public string Name="";public string Promotion="";public bool Authorized;
-        public ushort CreatorActor;public string CreatorName="";public ushort? Founder;public GameSession? Session;
+        public SelectionKey Key {get;}=key;
+        public CreateDraft? Draft;
+        public PendingInvite? Invite;
+        public PendingPermit? Permit;
     }
-    private sealed record PendingInvite(uint GuildId,ushort Inviter,long Expires,Guid? DraftOwner=null);
+    private sealed class CreateDraft(string name,string promotion="")
+    {
+        public string Name {get;}=name;
+        public string Promotion {get;}=promotion;
+        public bool Authorized;
+        public SelectionKey? Founder;
+    }
+    private sealed record PendingInvite(uint GuildId,DateTimeOffset Expires);
+    private sealed record PendingPermit(WeakReference<GameSession> Creator,ushort Actor,CreateDraft Draft,DateTimeOffset Expires);
 
-    public LocalGuildService(ILocalGuildStore store,LocalPartyWorld? world,ILogger log)
+    private Selection? Current(GameSession session,ushort actor)
+    {
+        var snapshot=session.Snapshot;
+        var account=snapshot.Get<LocalAccountSnapshot>();
+        if(!snapshot.Active||account?.Selected?.Id!=actor||!LocalEntryRules.Owns(account,session.Id,session.Account))return null;
+        var key=new SelectionKey(session.Id,account.Account,account.Epoch,actor,snapshot.Get<LocalChannelState>()?.SelectionGeneration??0);
+        if(_selections.TryGetValue(session,out var previous)&&previous.Key==key)return previous;
+        var selection=new Selection(key);
+        _selections.Remove(session);
+        _selections.Add(session,selection);
+        return selection;
+    }
+
+    public LocalGuildService(ILocalGuildStore store,LocalPartyWorld? world,ILogger log,TimeProvider? clock=null)
     {
         _store=store;_world=world;_log=log;
+        _clock=clock??TimeProvider.System;
         _registry=new LocalGuildRegistry(store.Load());
         RebuildIndex();
         if(world is not null)
@@ -99,13 +126,17 @@ public sealed class LocalGuildService
     private async ValueTask<string> DispatchAsync(P.Request r,WirePacket packet,RouteContext context,LocalGuildCharacter self,
         List<Func<ValueTask>> after,CancellationToken token)
     {
+        if(Current(context.Session,self.Id) is not {} selection)
+        {await Ack(context,packet,P.Fail(P.ErrorState),token);return "selection changed";}
         switch(r.Opcode)
         {
             case P.BoardOpcode:
             {
+                if(r.Byte0==2&&r.Value>byte.MaxValue)
+                {await Ack(context,packet,P.Fail(P.ErrorGeneric),token);return "board: page outside ACK range";}
                 var all=_registry.Guilds.Where(g=>r.Byte0==2||string.IsNullOrEmpty(r.Text)||g.Name.Contains(r.Text,StringComparison.OrdinalIgnoreCase))
                     .OrderByDescending(g=>g.Members.Count).ThenBy(g=>g.Id).ToArray();
-                int page=r.Byte0==2?(int)Math.Min(r.Value,255):0;
+                int page=r.Byte0==2?(int)r.Value:0;
                 var rows=all.Skip(page*30).Take(30).Select(Row).ToArray();
                 await Ack(context,packet,P.BoardList(all.Length,page,rows),token);
                 return $"board total={all.Length} page={page} rows={rows.Length}";
@@ -143,48 +174,50 @@ public sealed class LocalGuildService
             }
             case P.NameCheckOpcode:
             {
-                var draft=_drafts.GetOrAdd(context.Session.Id,_=>new());
-                draft.Authorized=false;draft.Founder=null;draft.Name="";draft.Session=context.Session;
-                draft.CreatorActor=self.Id;draft.CreatorName=self.Name;
+                selection.Draft=null;
                 if(_registry.Of(self.Id) is not null){await Ack(context,packet,P.Fail(P.ErrorAlreadyMember),token);return "name check: already member";}
                 if(!LocalGuildRules.ValidName(r.Text)){await Ack(context,packet,P.Fail(P.ErrorInvalidName),token);return "name check: invalid";}
                 if(!_registry.NameAvailable(r.Text)){await Ack(context,packet,P.Fail(P.ErrorDuplicateName),token);return "name check: duplicate";}
-                draft.Name=r.Text.Trim();
+                var draft=selection.Draft=new CreateDraft(r.Text.Trim());
                 await Ack(context,packet,P.Ok(),token);
                 await Notice(context,P.CreateAuthNoticeOpcode,P.CreateAuth(2),token);
                 return $"name check ok: {draft.Name}";
             }
             case P.PromotionCheckOpcode:
             {
-                if(!_drafts.TryGetValue(context.Session.Id,out var draft)||draft.Name.Length==0)
+                if(selection.Draft is not {} draft)
                 {await Ack(context,packet,P.Fail(P.ErrorState),token);return "promotion: no checked name";}
                 if(string.IsNullOrWhiteSpace(r.Text)){await Ack(context,packet,P.Fail(P.ErrorPromoterMissing),token);return "promotion: empty";}
-                draft.Promotion=r.Text.Trim();
+                selection.Draft=new CreateDraft(draft.Name,r.Text.Trim());
                 await Ack(context,packet,P.Ok(),token);
                 return "promotion ok";
             }
             case P.CreatePermitOpcode:
-                return await CreatePermitAsync(r,packet,context,self,after,token);
+                return await CreatePermitAsync(r,packet,context,self,selection,after,token);
             case P.CreatePermitReplyOpcode:
-                return await CreatePermitReplyAsync(r,packet,context,self,after,token);
+                return await CreatePermitReplyAsync(r,packet,context,selection,after,token);
             case P.CreateCancelOpcode:
-                _drafts.TryRemove(context.Session.Id,out _);
+                selection.Draft=null;
                 await Ack(context,packet,P.Ok(),token);
                 return "create cancelled";
             case P.CreateCommitOpcode:
             {
-                if(!_drafts.TryGetValue(context.Session.Id,out var draft)||!draft.Authorized||draft.Name.Length==0)
+                if(r.Value!=1||selection.Draft is not {Authorized:true} draft)
                 {await Ack(context,packet,P.Fail(P.ErrorState),token);return "create: not authorized";}
                 LocalGuildCharacter? founder=null;
-                if(draft.Founder is {} fid&&_world is not null)
+                if(draft.Founder is {} founderKey&&_world is not null)
                 {
-                    var peer=(await _world.OnlinePeersAsync(token)).FirstOrDefault(p=>p.Actor==fid);
+                    var peer=(await _world.OnlinePeersAsync(token)).FirstOrDefault(p=>p.Actor==founderKey.Actor);
+                    if(peer is not null&&Current(peer.Session,peer.Actor)?.Key!=founderKey)
+                    {await Ack(context,packet,P.Fail(P.ErrorState),token);return "create: founder selection changed";}
                     if(peer is not null)founder=CharacterOf(peer);
                 }
+                if(Current(context.Session,self.Id)!=selection)
+                {await Ack(context,packet,P.Fail(P.ErrorState),token);return "create: selection changed";}
                 var (guild,error)=_registry.Create(self,draft.Name,draft.Promotion,founder,Now);
                 if(guild is null){await Ack(context,packet,P.Fail((ushort)error),token);return $"create rejected {error}";}
                 Commit();
-                _drafts.TryRemove(context.Session.Id,out _);
+                selection.Draft=null;
                 await Ack(context,packet,P.Ok(),token);
                 after.Add(()=>RefreshSelfAsync(context,guild.Id,token));
                 if(founder is not null)after.Add(()=>RefreshActorAsync(founder.Id,token));
@@ -208,15 +241,19 @@ public sealed class LocalGuildService
                 if(target is null){await Ack(context,packet,P.Fail(P.ErrorGeneric),token);return $"invite: {r.Text} offline";}
                 var error=_registry.CheckInvite(self.Id,target.Actor,out var guild);
                 if(error!=LocalGuildError.None||guild is null){await Ack(context,packet,P.Fail((ushort)error),token);return $"invite rejected {error}";}
-                _invites[target.Actor]=new(guild.Id,self.Id,Now+120);
+                if(Current(target.Session,target.Actor) is not {} recipient)
+                {await Ack(context,packet,P.Fail(P.ErrorGeneric),token);return "invite: target changed";}
+                recipient.Invite=new(guild.Id,_clock.GetUtcNow().AddSeconds(120));
                 await Ack(context,packet,P.Ok(),token);
                 after.Add(async()=>await _world!.SendToActorAsync(target.Actor,1,P.InvitePushOpcode,P.InvitePush(self.Id,guild.Id,self.Name),token));
                 return $"invite sent target={target.Actor} guild={guild.Id}";
             }
             case P.InviteReplyOpcode:
             {
-                if(!_invites.TryRemove(self.Id,out var invite)||invite.Expires<Now)
+                if(r.Byte0>1||packet.Body.AsSpan(1).ContainsAnyExcept((byte)0)
+                    ||selection.Invite is not {} invite||invite.Expires<=_clock.GetUtcNow())
                 {await Ack(context,packet,P.Fail(P.ErrorGeneric),token);return "invite reply: none pending";}
+                selection.Invite=null;
                 if(r.Byte0!=1){await Ack(context,packet,P.Ok(),token);return "invite declined";}
                 var error=_registry.Join(invite.GuildId,self,Now);
                 if(error!=LocalGuildError.None){await Ack(context,packet,P.Fail((ushort)error),token);return $"join rejected {error}";}
@@ -292,17 +329,14 @@ public sealed class LocalGuildService
             {
                 var error=_registry.Apply(r.Text,self,r.Text2,Now,out var guild);
                 if(error!=LocalGuildError.None||guild is null){await Ack(context,packet,P.Fail((ushort)error),token);return $"apply rejected {error}";}
+                Commit();
+                await Ack(context,packet,P.Applied(Row(guild)),token);
                 if(guild.JoinMode==1)
                 {
-                    _registry.Decide(guild.Master?.Id??0,self.Id,true,Now,out _,out _);
-                    Commit();
-                    await Ack(context,packet,P.Applied(Row(guild)),token);
                     after.Add(()=>RefreshSelfAsync(context,guild.Id,token));
                     after.Add(()=>PublishGuildAsync(guild.Id,self.Id,token));
                     return $"apply joined immediately guild={guild.Id}";
                 }
-                Commit();
-                await Ack(context,packet,P.Applied(Row(guild)),token);
                 return $"applied guild={guild.Id}";
             }
             case P.CancelApplyOpcode:
@@ -316,6 +350,9 @@ public sealed class LocalGuildService
             case P.ApproveOpcode: case P.DenyOpcode:
             {
                 bool approve=r.Opcode==P.ApproveOpcode;
+                // C352 下发的是 (角色 ID, region)，两者必须共同匹配，不能只按低位 ID 消费本服申请。
+                if(r.Value is 0 or >ushort.MaxValue||r.Byte0!=P.MemberRegion)
+                {await Ack(context,packet,P.Fail(P.ErrorGeneric),token);return "decide: invalid applicant key";}
                 var error=_registry.Decide(self.Id,(ushort)r.Value,approve,Now,out var guild,out var application);
                 if(error!=LocalGuildError.None||guild is null){await Ack(context,packet,P.Fail((ushort)error),token);return $"decide rejected {error}";}
                 Commit();
@@ -331,7 +368,10 @@ public sealed class LocalGuildService
             {
                 var guild=_registry.Of(self.Id);
                 var rows=(guild?.Applications??[]).Select(a=>new P.ApplicantRow(a.Id,a.Name,a.Job,a.Grow,a.Level,a.Message)).ToArray();
-                await Ack(context,packet,P.ApplyList(rows),token);
+                byte[] list;
+                try{list=P.ApplyList(rows);}
+                catch(ProtocolException){await Ack(context,packet,P.Fail(P.ErrorGeneric),token);return "apply list exceeds packet budget";}
+                await Ack(context,packet,list,token);
                 return $"apply list rows={rows.Length}";
             }
             case P.JoinCheckOpcode:
@@ -344,17 +384,21 @@ public sealed class LocalGuildService
         throw new ProtocolException("Unregistered guild opcode");
     }
 
-    private async ValueTask<string> CreatePermitAsync(P.Request r,WirePacket packet,RouteContext context,LocalGuildCharacter self,
+    private async ValueTask<string> CreatePermitAsync(P.Request r,WirePacket packet,RouteContext context,LocalGuildCharacter self,Selection selection,
         List<Func<ValueTask>> after,CancellationToken token)
     {
-        if(!_drafts.TryGetValue(context.Session.Id,out var draft)||draft.Name.Length==0||draft.Promotion.Length==0)
+        if(selection.Draft is not {} previous||previous.Promotion.Length==0)
         {await Ack(context,packet,P.Fail(P.ErrorGeneric),token);return "permit: draft incomplete";}
         var founder=string.IsNullOrWhiteSpace(r.Text)||LocalGuildRules.SameName(r.Text,self.Name)?null:await FindOnlineAsync(r.Text,token);
+        // 每次重新请求授权都生成独立的草稿，旧确认窗不能授权新一轮。
+        var draft=selection.Draft=new CreateDraft(previous.Name,previous.Promotion);
         if(founder is not null&&_registry.Of(founder.Actor) is null&&founder.Actor!=self.Id)
         {
             // 原生流程：在线发起人收到 0/672 确认窗（0x116），C734 回复后给创建人 0/673。
-            draft.Founder=founder.Actor;draft.Authorized=false;
-            _invites[founder.Actor]=new(0,self.Id,Now+60,context.Session.Id);
+            if(Current(founder.Session,founder.Actor) is not {} recipient)
+            {await Ack(context,packet,P.Fail(P.ErrorState),token);return "permit: founder changed";}
+            draft.Founder=recipient.Key;
+            recipient.Permit=new(new(context.Session),self.Id,draft,_clock.GetUtcNow().AddSeconds(60));
             await Ack(context,packet,P.Ok(),token);
             after.Add(async()=>await _world!.SendToActorAsync(founder.Actor,0,P.CreateInviteNoticeOpcode,
                 P.CreateInvite(self.Name,r.Byte0,draft.Name,draft.Promotion),token));
@@ -367,17 +411,21 @@ public sealed class LocalGuildService
         return $"permit auto-authorized (founder '{r.Text}' unavailable)";
     }
 
-    private async ValueTask<string> CreatePermitReplyAsync(P.Request r,WirePacket packet,RouteContext context,LocalGuildCharacter self,
+    private async ValueTask<string> CreatePermitReplyAsync(P.Request r,WirePacket packet,RouteContext context,Selection selection,
         List<Func<ValueTask>> after,CancellationToken token)
     {
-        if(!_invites.TryRemove(self.Id,out var invite)||invite.DraftOwner is not {} owner||!_drafts.TryGetValue(owner,out var draft)
-            ||draft.Founder!=self.Id)
+        if(r.Byte0>1||packet.Body.AsSpan(1).ContainsAnyExcept((byte)0)
+            ||selection.Permit is not {} permit||permit.Expires<=_clock.GetUtcNow()
+            ||!permit.Creator.TryGetTarget(out var owner)||Current(owner,permit.Actor)?.Draft!=permit.Draft
+            ||permit.Draft.Founder!=selection.Key)
         {await Ack(context,packet,P.Fail(P.ErrorState),token);return "permit reply: none pending";}
+        selection.Permit=null;
         await Ack(context,packet,P.Ok(),token);
         bool accepted=r.Byte0==1;
+        var draft=permit.Draft;
         draft.Authorized=accepted;
         if(!accepted)draft.Founder=null;
-        ushort creator=draft.CreatorActor;
+        ushort creator=permit.Actor;
         after.Add(async()=>await _world!.SendToActorAsync(creator,0,P.CreateAuthNoticeOpcode,P.CreateAuth(accepted?(byte)1:(byte)0),token));
         return $"permit reply accepted={accepted}";
     }
@@ -494,11 +542,13 @@ public sealed class LocalGuildService
     {
         using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token=cts.Token;
-        if(!online){_memberListOpened.TryRemove(peer.Actor,out _);_invites.TryRemove(peer.Actor,out _);}
+        if(!online)_memberListOpened.TryRemove(peer.Actor,out _);
         LocalGuild? guild;
         await _gate.WaitAsync(token);
         try
         {
+            if(!online&&_selections.TryGetValue(peer.Session,out var state)&&state.Key.Actor==peer.Actor)
+                _selections.Remove(peer.Session);
             guild=_registry.Of(peer.Actor);
             if(guild is not null)
             {

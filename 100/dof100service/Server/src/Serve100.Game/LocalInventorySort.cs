@@ -130,9 +130,9 @@ public static class LocalInventorySortRules
         var selected=all.Where(row=>row.Location==command.List&&row.Slot>=first&&row.Slot<=last).OrderBy(row=>row.Slot).ToArray();
         if(command.List==0&&selected.Any(row=>row.Template.FirstBagSlot!=first||row.Template.LastBagSlot!=(command.Category==9?360:first+55)||LocalSharedMaterialRules.IsShared(row)))
             throw new InvalidDataException("Inventory sort contains an incompatible category");
-        var occupied=selected.Where(row=>row.Attributes.Locked).Select(row=>row.Slot).ToHashSet();
+        var occupied=selected.Where(row=>row.Attributes.PinnedForSort).Select(row=>row.Slot).ToHashSet();
         var destinations=new Dictionary<Guid,ushort>();int slot=first;
-        foreach(var row in OrderOrdinary(selected.Where(row=>!row.Attributes.Locked),command,catalog))
+        foreach(var row in OrderOrdinary(selected.Where(row=>!row.Attributes.PinnedForSort),command,catalog))
         {
             while(occupied.Contains(checked((ushort)slot)))slot++;
             if(slot>last)throw new InvalidDataException("Inventory sort exceeds category capacity");

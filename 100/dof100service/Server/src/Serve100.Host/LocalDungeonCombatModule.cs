@@ -254,6 +254,18 @@ public static class LocalDungeonCombatModule
                 foreach(var frame in frames)await context.SendAsync(frame,token);
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.AbaddonMailId!=0)
                     await LocalAbaddonModule.ProjectMailAsync(outcome.Account,outcome.AbaddonMailId,context,sequence,token);
+                if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.Ozma is {} raid)
+                {
+                    if(outcome.OzmaMailId!=0)
+                    {
+                        await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
+                        var message=raid.Guide.Finished?"奥兹玛攻坚成功，二阶段奖励已发至邮箱。":"一阶段攻坚成功，奖励已发至邮箱。混沌王座已开放。";
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
+                            sequence,LocalServerNoticePackets.Announcement(message)),token);
+                    }
+                    await LocalRaidModule.BoardAsync(context,sequence,token,changed:true);
+                    return;
+                }
                 if(drainPending&&context.Session.Snapshot.Get<LocalDungeonState>() is {} queued&&queued.RunId==outcome.Run.RunId)
                     foreach(ushort actor in queued.PendingBossCleanup.Keys.Order().ToArray())
                     {

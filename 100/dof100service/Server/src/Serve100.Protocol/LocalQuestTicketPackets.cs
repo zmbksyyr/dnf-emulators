@@ -11,6 +11,7 @@ public static class LocalQuestTicketPackets
     // without an opcode echo. Game owns action and resource qualification.
     public static LocalQuestTicketDto Read(ReadOnlySpan<byte> body)
     {
+        if(body.Length!=19)throw new ProtocolException("QuestTicket request length is invalid");
         var reader=new PacketReader(body);
         var dto=new LocalQuestTicketDto(reader.U16(),reader.U8(),reader.U32(),reader.U32(),reader.U32(),reader.U32());
         reader.End();return dto;

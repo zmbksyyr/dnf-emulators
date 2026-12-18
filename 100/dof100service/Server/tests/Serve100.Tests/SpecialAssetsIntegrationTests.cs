@@ -23,7 +23,10 @@ internal static partial class SpecialAssetsIntegrationTests
         yield return("Special sort native20 real TCP avatar pet rollback repeat unsupported talisman and reconnect",SortTcp);
         yield return("Special sort unknown COMMIT retires owner and restores actual SQLite positions",SortUnknown);
         yield return("Pet hatch TCP commit rollback replay identities output and cold reconnect",HatchTcp);
-        yield return("Pet worn TCP slot26 update replacement empty clear and cold reconnect",PetWornTcp);
+        yield return("Native pet rows survive ordinary equipment updates and retain independent serials",NativePetProjection);
+        yield return("Native pet equip and reverse unequip refresh serials before actors and retain the weapon",NativePetMove);
+        yield return("Pet worn TCP slot26 update replacement empty clear and cold reconnect",()=>PetWornTcp(201));
+        yield return("Pet worn TCP same-template stale target rejection resync and serial swap",()=>PetWornTcp(200));
         yield return("Pet nickname TCP default clear custom preservation movement and cold reconnect without saved mutation",PetNamesTcp);
 
         yield return("Pet skin TCP slot33 insert replace rollback replay remove and cold reconnect",PetSkinTcp);

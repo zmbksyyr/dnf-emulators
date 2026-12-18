@@ -15,7 +15,14 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
         // ordinary quest-trigger callback and completion selection fields).
         BodyProbes.Register(31,new ParseBodyProbe(body=>LocalQuestsPackets.ReadId(body,31)));
         BodyProbes.Register(32,new ParseBodyProbe(body=>LocalQuestsPackets.ReadId(body,32)));
-        BodyProbes.Register(33,new ParseBodyProbe(body=>LocalQuestsPackets.ReadTrigger(body)));
+        BodyProbes.Register(33,new ParseBodyProbe(body=>
+        {
+            var callback=LocalQuestsPackets.ReadTrigger(body);
+            // A padded Roy hand-in (explicit 10/20, zero increment, zero tail)
+            // also has a six-byte prefix. Let the native reader try byte seven.
+            if(body.Length==6&&callback is {Id:6420,Increment:0x10 or 0x20})
+                throw new ProtocolException("Roy hand-in requires the explicit trigger field");
+        }));
         BodyProbes.Register(34,new ParseBodyProbe(body=>LocalQuestsPackets.ReadComplete(body)));
         BodyProbes.Register(1261,new ParseBodyProbe(body=>LocalEntryPackets.ReadEmptyRequest(body)));
         BodyProbes.Register(1422,new ParseBodyProbe(body=>LocalPastQuestsPackets.ReadPreview(body)));
@@ -232,6 +239,8 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
                     {
                         await LocalSkillsModule.ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,token);
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2,packet.Sequence,LocalActorProjection.Mode0(context,LocalEntryModule.View(outcome.Account.Selected!))),token);
+                        if(LocalEquipmentSlotRules.IsTerminal(outcome.QuestId))
+                            await ProjectEquipmentSlotsAsync(context,packet.Sequence,outcome.Account.Selected!,token);
                     }
                     // The assets module owns complete bag/worn/wallet projections.
                     await module._assetsProjection(context,packet.Sequence,outcome.Account,assets,token);
@@ -243,12 +252,22 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
             return new("LocalQuests"+outcome.Result,outcome.Reason);
         }
     }
+    // The native equipment window reads the mask in N2 mode 1, not the N342 flag table or the mode 0 appearance.
+    internal static ValueTask ProjectEquipmentSlotsAsync(RouteContext context,ushort sequence,LocalCharacter character,CancellationToken token)
+    {
+        if(context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready})
+            return ValueTask.CompletedTask;
+        return context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2,sequence,
+            LocalActorProjection.Mode1(context,LocalEntryModule.View(character),true)),token);
+    }
     public async ValueTask ProjectAsync(RouteContext context,ushort sequence,LocalCharacter character,LocalAssetsSnapshot assets,CancellationToken token)
     {
         bool inDungeon=context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
         foreach(var packet in ProjectionPackets(character,assets,_quests,inDungeon))
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,packet.Opcode,sequence,packet.Body,compressed:packet.Opcode==356),token);
     }
+    public static byte[] NativeCleared(LocalCharacter character)
+        =>LocalQuestsPackets.ClearedNative(LocalRaid.EntryFlags(character));
     public static (ushort Opcode,byte[] Body)[] ProjectionPackets(LocalCharacter character,LocalAssetsSnapshot assets,ILocalQuestCatalog quests,bool inDungeon=false)
     {
         var active=character.Gameplay.Quests.Active.Keys.Order().Select(id=>new LocalActiveQuestWire(id,LocalQuestsRules.Remaining(character,assets,
@@ -259,7 +278,7 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
         ushort[] available=ordinary.Concat(equipment).Concat(dpl).Distinct().Order().ToArray();
         return [(561,LocalQuestsPackets.Active(active)),(21,LocalQuestsPackets.Available(character.Level,available)),
             Serve100.Protocol.Native.NativeGameCodec.Enabled
-                ?((ushort)342,LocalQuestsPackets.ClearedNative(character.Gameplay.Quests.Cleared))
+                ?((ushort)342,NativeCleared(character))
                 :((ushort)356,LocalQuestsPackets.Cleared(character.Gameplay.Quests.Cleared))];
     }
 }

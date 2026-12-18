@@ -22,18 +22,35 @@ public static class LocalPastQuestsRules
     public static LocalCharacter Complete(LocalCharacter character,ImmutableArray<LocalPastQuestDefinition> definitions,CancellationToken token)
     {
         if(!character.Gameplay.Initialized||character.Level<17)throw new InvalidDataException("Past quests require initialized gameplay and level17");
+        var state=CompleteThrough(character.Job,character.Level-1,character.Gameplay,definitions,token);
+        return ReferenceEquals(state,character.Gameplay.Quests)?character:character with {Gameplay=character.Gameplay with {Quests=state}};
+    }
+
+    // The GM action includes the current level. The in-game past quest action
+    // above keeps its original level threshold and strictly lower level cutoff.
+    public static LocalQuestState CompleteForGm(byte job,byte level,LocalGameplayProfile profile,
+        ImmutableArray<LocalPastQuestDefinition> definitions,CancellationToken token=default)
+    {
+        if(!profile.Initialized||profile.Tutorial is {Completed:false}||level<=1)return profile.Quests;
+        return CompleteThrough(job,level,profile,definitions,token);
+    }
+
+    private static LocalQuestState CompleteThrough(byte job,int maximumLevel,LocalGameplayProfile profile,
+        ImmutableArray<LocalPastQuestDefinition> definitions,CancellationToken token)
+    {
         if(definitions.IsDefault||definitions.Length>=30000)throw new InvalidDataException("Past quest catalog is unavailable or exceeds native bounds");
         var catalog=definitions.ToDictionary(q=>q.Id);
-        var flags=character.Gameplay.Quests.Cleared.ToBuilder();var removed=new HashSet<ushort>();
-        bool Matches(LocalPastQuestDefinition q)=>q.Level<character.Level
-            &&(q.Job<0||q.Job==character.Job)&&(q.Grow<0||q.Grow==(character.Gameplay.Progression.GrowType&15))
-            &&(q.Awakening<0||q.Awakening==(character.Gameplay.Progression.GrowType>>4))
-            &&(q.Targets.IsEmpty||q.Targets.Any(t=>t.Matches(character)))&&!q.NonTargets.Any(t=>t.Matches(character));
+        var flags=profile.Quests.Cleared.ToBuilder();var removed=new HashSet<ushort>();
+        var growType=profile.Progression.GrowType;
+        bool Matches(LocalPastQuestDefinition q)=>q.Level<=maximumLevel
+            &&(q.Job<0||q.Job==job)&&(q.Grow<0||q.Grow==(growType&15))
+            &&(q.Awakening<0||q.Awakening==(growType>>4))
+            &&(q.Targets.IsEmpty||q.Targets.Any(t=>t.Matches(job,growType)))&&!q.NonTargets.Any(t=>t.Matches(job,growType));
         bool AddTree(LocalPastQuestDefinition q,Dictionary<ushort,byte> tree,HashSet<ushort> visiting)
         {
             byte Flag(ushort id)=>flags.GetValueOrDefault(id,tree.GetValueOrDefault(id));
             if(q.Id is 0 or >=30000||!Matches(q)||!visiting.Add(q.Id))return false;
-            if(q.Collisions.Any(id=>Flag(id)!=0||character.Gameplay.Quests.Active.ContainsKey(id)))return false;
+            if(q.Collisions.Any(id=>Flag(id)!=0||profile.Quests.Active.ContainsKey(id)))return false;
             if(q.Answers.Any(a=>Flag(a.Quest)!=a.Answer+1))return false;
             if(!q.Required.IsEmpty&&!q.Required.Any(group=>group.All(id=>Flag(id)!=0)))return false;
             foreach(ushort id in q.Children)
@@ -42,7 +59,7 @@ public static class LocalPastQuestsRules
                 if(!catalog.TryGetValue(id,out var child)||child.Parent!=q.Id||!AddTree(child,tree,visiting))return false;
             }
             byte answer=1;
-            if(character.Gameplay.Quests.Active.GetValueOrDefault(q.Id)?.Answer is {} selected)
+            if(profile.Quests.Active.GetValueOrDefault(q.Id)?.Answer is {} selected)
             {
                 if(q.QuestionChoices==0||selected>=q.QuestionChoices)throw new InvalidDataException("Past quest has an invalid saved answer");
                 answer=checked((byte)(selected+1));
@@ -65,8 +82,8 @@ public static class LocalPastQuestsRules
                 foreach(var pair in tree){flags[pair.Key]=pair.Value;removed.Add(pair.Key);}changed=true;
             }
         }while(changed);
-        return removed.Count==0?character:character with {Gameplay=character.Gameplay with {Quests=character.Gameplay.Quests with
-            {Cleared=flags.ToImmutable(),Active=character.Gameplay.Quests.Active.RemoveRange(removed)}}};
+        return removed.Count==0?profile.Quests:profile.Quests with
+            {Cleared=flags.ToImmutable(),Active=profile.Quests.Active.RemoveRange(removed)};
     }
 }
 

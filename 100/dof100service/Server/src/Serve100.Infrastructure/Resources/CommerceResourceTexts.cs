@@ -65,20 +65,31 @@ internal sealed class CommerceResourceTexts
             ReadOnlySpan<char> line=text.AsSpan(at,lineEnd-at).TrimEnd(" \t");
             if(line.Equals(header.AsSpan(),StringComparison.OrdinalIgnoreCase))
             {
-                if(headerStart>=0)throw new InvalidDataException("Ambiguous commerce field: "+tag);
-                headerStart=at;contentStart=lineEnd<text.Length?lineEnd+1:lineEnd;
+                int start=lineEnd<text.Length?lineEnd+1:lineEnd;
+                if(headerStart>=0)
+                {
+                    // As in GiftResourceScript, only identical attachment declarations may repeat.
+                    string current=Value(start).Trim();
+                    if(!tag.Equals("attach type",StringComparison.OrdinalIgnoreCase)
+                        ||current.Length==0||current!=Value(contentStart).Trim())
+                        throw new InvalidDataException("Ambiguous commerce field: "+tag);
+                }
+                else{headerStart=at;contentStart=start;}
             }
             if(lineEnd>=text.Length)break;at=lineEnd+1;
         }
-        if(headerStart<0)return "";
-        for(int at=contentStart;at<=text.Length;)
+        return headerStart<0?"":Value(contentStart);
+        string Value(int start)
         {
-            int lineEnd=text.IndexOf('\n',at);if(lineEnd<0)lineEnd=text.Length;
-            if(text.AsSpan(at,lineEnd-at).TrimStart(" \t").StartsWith("[",StringComparison.Ordinal))
-                return text.Substring(contentStart,at-contentStart);
-            if(lineEnd>=text.Length)break;at=lineEnd+1;
+            for(int at=start;at<=text.Length;)
+            {
+                int lineEnd=text.IndexOf('\n',at);if(lineEnd<0)lineEnd=text.Length;
+                if(text.AsSpan(at,lineEnd-at).TrimStart(" \t").StartsWith("[",StringComparison.Ordinal))
+                    return text[start..at];
+                if(lineEnd>=text.Length)break;at=lineEnd+1;
+            }
+            return text[start..];
         }
-        return text[contentStart..];
     }
     private static readonly ResourceReadCache<string,Regex> BlockPatterns=new(128,128,4,static _=>1);
     public static string Block(string text,string tag)

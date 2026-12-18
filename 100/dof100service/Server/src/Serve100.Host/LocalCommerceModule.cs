@@ -105,6 +105,32 @@ public static class LocalCommerceModule
     private static ReadOnlySpan<byte> MileageAsCash(ReadOnlySpan<byte> body)
     {if(body.Length==0||body[0]!=1)return body;var copy=body.ToArray();copy[0]=0;return copy;}
 
+    // 3060 123607 #448..452. The result flags are zero even for PVF attach type 1.
+    // Restrict the short update to a single ordinary material reward and a source-only debit.
+    internal static (byte[] Ack,byte[] Delta,byte[] Common,byte[] Collection)? MaterialGiftResult(
+        LocalCashPackageOpenCommand open,LocalCommerceOutcome outcome)
+    {
+        if(open is not {RequestOpcode:160,RandomRequest:true} || outcome.SingleGiftSourceSlot!=open.Slot
+            || outcome.Assets is not {} assets || outcome.GiftGold!=0 || outcome.GiftCoins!=0
+            || outcome.RefreshPersonalCargo || outcome.CargoStageGiftApplied || !outcome.GiftSpecialGrants.IsDefaultOrEmpty
+            || outcome.GiftRewards is not [{Template:{Kind:LocalItemKind.Stackable,FirstBagSlot:121,LastBagSlot:176},
+                Wallet:null,SpecialProduct:null,Broadcast:false,AttachType:0 or 1} reward]
+            || outcome.Grants.IsDefaultOrEmpty || outcome.Grants.Any(g=>g.Location!=0 || g.TemplateId!=reward.TemplateId
+                || g.Slot is <121 or >176) || outcome.Grants.Sum(g=>(long)g.Granted)!=reward.Count)return null;
+        var ids=outcome.Grants.Select(g=>g.InstanceId).ToHashSet();
+        var rows=LocalItemRules.All(assets).Where(r=>r.Location==0 && (r.Slot==open.Slot || ids.Contains(r.InstanceId)))
+            .Select(View).ToArray();
+        bool cleared=rows.All(r=>r.Slot!=open.Slot);
+        if(rows.Length!=ids.Count+(cleared?0:1))return null;
+        byte[] delta=LocalAssetsPackets.OrdinaryBagUpdate(null,rows);
+        if(cleared)
+            delta=new PacketWriter(delta.Length+ItemCore.Width).U8(0).U16(checked((ushort)(rows.Length+1)))
+                .Raw(ItemCore.Empty(open.Slot)).Raw(delta.AsSpan(3)).Bytes();
+        var ack=LocalCommercePackets.SelectionBoxOpened(outcome.OpenedBoxTemplate,open.Slot,
+            [new(reward.TemplateId,reward.Count,0)],open.OpenCount);
+        return (ack,delta,LocalAssetsModule.CommonInventoryPacket(assets),LocalFateModule.CollectionPacket(assets));
+    }
+
     private sealed class Handler(ushort opcode) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -156,8 +182,32 @@ public static class LocalCommerceModule
                     // The result window reads the updated inventory; clear common command pending after the absolute update.
                     await Notice(14,update);await Ack([1]);break;
                 case LocalCashPackageOpenCommand open:
+                    if(opcode==160 && Serve100.Protocol.Native.NativeGameCodec.Enabled && MaterialGiftResult(open,outcome) is {} material)
+                    {
+                        await Ack(material.Ack);
+                        await Notice(14,material.Delta);
+                        await Notice(13,material.Common);
+                        await Notice(13,material.Collection);
+                        break;
+                    }
+                    if(opcode==510 && outcome.OpenedBoxTemplate==LocalCashPackageRules.SaintPackageId)
+                    {
+                        // This fixed package answers on 160. The window lists new quantities with zero flags,
+                        // while inventory updates carry the absolute committed stacks, including a reused source slot.
+                        var rewards=outcome.GiftRewards.Select(row=>new LocalSelectionBoxReward(row.TemplateId,row.Count,0)).ToArray();
+                        var grantedIds=outcome.Grants.Where(g=>g.Location==0).Select(g=>g.InstanceId).ToHashSet();
+                        var rows=LocalItemRules.All(assets).Where(row=>row.Location==0 && (row.Slot==open.Slot || grantedIds.Contains(row.InstanceId)))
+                            .Select(View).ToArray();
+                        var response=LocalCommercePackets.SelectionBoxOpened(outcome.OpenedBoxTemplate,open.Slot,rewards);
+                        var delta=LocalAssetsPackets.OrdinaryBagDelta(null,rows,rows.Any(row=>row.Slot==open.Slot)?[]:[open.Slot]);
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,160,packet.Sequence,response),token);
+                        await Notice(14,delta);
+                        await Notice(13,LocalAssetsModule.CommonInventoryPacket(assets));
+                        await Notice(13,LocalFateModule.CollectionPacket(assets));
+                        break;
+                    }
                     if(opcode==160&&outcome.CargoStageGiftApplied)await Ack(LocalCommercePackets.CargoStageGiftOpened(open.Slot));
-                    else if(opcode==160)await GiftResult(open.Slot);
+                    else if(opcode==160)await GiftResult(open.Slot,open.OpenCount);
                     else await Ack(LocalCommercePackets.CashPackageOpened(open.Slot));
                     await GiftBags();
                     if(outcome.RefreshPersonalCargo)await Notice(13,LocalAssetsModule.CargoPacket(assets,2));
@@ -187,7 +237,9 @@ public static class LocalCommerceModule
                     await Notice(53,LocalEntryPackets.AccountWallet(assets.Cera));
                     // 成品服：0/53 之后紧跟 0/524 积分变动（点券实际扣除额的 1%）。
                     if(mileageBefore>=0&&assets.Mileage>mileageBefore)await Notice(524,LocalMileagePackets.Change(mileageBefore,assets.Mileage));
-                    await Bag();
+                    if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&cash.Lines.Length==1&&cash.Commodity is 105772 or 105773)
+                        await Notice(14,LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)assets.Gold),[]));
+                    else await Bag();
                     if(outcome.RefreshCharacterSlots)await Notice(66,LocalPremiumPackets.CharacterSlots(LocalCharacterSlots.Capacity(assets.Premium)));
                     if(outcome.RefreshPersonalCargo)await Notice(13,LocalAssetsModule.CargoPacket(assets,2));
                     if(outcome.RefreshAccountCargo)await Notice(13,LocalAssetsModule.CargoPacket(assets,12));
@@ -197,6 +249,8 @@ public static class LocalCommerceModule
                     {
                         var actor=LocalEntryModule.View(outcome.Account.Selected!);
                         await Notice(2,LocalActorProjection.Mode1(context,actor));await Notice(2,LocalActorProjection.Mode0(context,actor));
+                        if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&actor.NameTag is {} tag)
+                            await Notice(833,LocalEquipmentPackets.NameTagStatus(tag));
                     }
                     if(outcome.RefreshSkillStyles)
                     {
@@ -245,7 +299,7 @@ public static class LocalCommerceModule
                 if(assets.Items.Any(row=>row.Location==7))await Notice(13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets));
                 if(assets.Items.Any(row=>row.Location==LocalMedalInventory.Location))await Notice(13,LocalAssetsModule.MedalPacket(assets));
             }
-            ValueTask GiftResult(ushort sourceSlot)
+            ValueTask GiftResult(ushort sourceSlot,uint openCount=1)
             {
                 List<LocalSelectionBoxReward> all;
                 if(!outcome.GiftRewards.IsDefaultOrEmpty)
@@ -293,7 +347,7 @@ public static class LocalCommerceModule
                     if(outcome.GiftCoins>0)wallet.Add(new(1,outcome.GiftCoins,0));
                     all=ordinary.Concat(special).Concat(wallet).ToList();
                 }
-                return Ack(LocalCommercePackets.SelectionBoxOpened(outcome.OpenedBoxTemplate,sourceSlot,all.ToArray()));
+                return Ack(LocalCommercePackets.SelectionBoxOpened(outcome.OpenedBoxTemplate,sourceSlot,all.ToArray(),openCount));
             }
             async ValueTask GiftBags()
             {
@@ -353,7 +407,7 @@ public static class LocalCommerceModule
                 case 217:LocalEquipmentRepairPackets.ReadAll(packet.Body);return new LocalEquipmentRepairCommand(packet.Sequence,0,ushort.MaxValue,ushort.MaxValue,0,0);
                 case 393:var unseal=LocalMagicSealPackets.ReadUnseal(packet.Body);return new LocalMagicSealCommand(packet.Sequence,unseal.EquipmentSlot,unseal.ScrollSlot);
                 case 160:var selected=LocalCommercePackets.ReadGiftBoxUse(packet.Body);return new LocalCashPackageOpenCommand(packet.Sequence,selected.Slot)
-                    {RequestOpcode=160,Category=selected.Category,Subcategory=selected.Subcategory,RandomRequest=selected.Random,
+                    {RequestOpcode=160,OpenCount=selected.OpenCount,Category=selected.Category,Subcategory=selected.Subcategory,RandomRequest=selected.Random,
                         Candidates=selected.Candidates.Select(c=>new LocalGiftBoxRequestChoices(
                             c.Items.Select(id=>new LocalGiftBoxSelection(id,0)).ToImmutableArray(),
                             c.Attributes.Select(a=>new LocalGiftBoxAttributeSelection(a.TemplateId,a.Ability)).ToImmutableArray())).ToImmutableArray()};

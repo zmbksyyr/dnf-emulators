@@ -143,7 +143,10 @@ internal static class PotionTests
         foreach(bool guide in new[]{false,true})
         {
             var f=await Fixture.Create();f.PotionCatalog=new OculusStatCatalog();
-            var now=new DateTimeOffset(2026,10,19,12,0,0,TimeSpan.FromHours(8));f.Now=now.ToUnixTimeMilliseconds();
+            // Asset debits also check the actual UTC clock. Use local noon to keep the
+            // simulated 90-second cooldown sequence clear of the weekly 06:00 reset.
+            var local=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));
+            var now=new DateTimeOffset(local.Year,local.Month,local.Day,12,0,0,local.Offset);f.Now=now.ToUnixTimeMilliseconds();
             await f.F.Save(f.F.Account.Selected! with {Level=100});
             var rows=OculusStatCases.Where(row=>(row.Id>=400000000)==guide).ToArray();
             var grants=rows.Select(row=>LocalGiftBoxRules.Grant(LocalPvfGiftItemTemplates.Parse(row.Id,false,OculusStatText(row.Id),Hash),2,now)).ToArray();
@@ -166,6 +169,8 @@ internal static class PotionTests
                 definition with {Dungeons=ImmutableHashSet<uint>.Empty},definition with {WeeklyDeletionDay=null}})
                 Check.Throws<InvalidDataException>(()=>LocalPotionRules.Plan(f.F.Account,before,request,invalid,f.Now,f.Run));
             var original=LocalItemRules.All(before).Single(i=>i.Template.TemplateId==rows[0].Id);
+            Check.True(original.Attributes.ExpiresAt>now.AddSeconds(90).ToUnixTimeSeconds());
+            Check.True(original.Attributes.ExpiresAt>DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             foreach(var template in new[]{original.Template with {MinimumLevel=1},original.Template with {UsableJobs=1},
                 original.Template with {StackLimit=6},original.Template with {WeeklyDeletionDay=6}})
             {
@@ -212,10 +217,23 @@ internal static class PotionTests
             Check.True(acquired.PvfGiftItem);var parsed=LocalPvfPotionCatalog.Parse(acquired,text);
             Check.Equal(180m,parsed.Hp!.Amount);Check.Equal(10000u,parsed.CooldownMilliseconds);Check.Equal(Hash,parsed.ResourceHash);
             Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(acquired with {PvfGiftItem=false},text));
-            if(acquired.ResourceExpiration is {} expiry)
-                Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(acquired with {ResourceExpiration=expiry+1},text));
+            if(lifetime.StartsWith("[expiration date]",StringComparison.Ordinal))
+            {
+                // The local template normalizes every non-null absolute date to I32.MaxValue.
+                Check.Equal((long)int.MaxValue,acquired.ResourceExpiration!.Value);
+                Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(acquired with {ResourceExpiration=null},text));
+            }
+            else
+            {
+                Check.True(acquired.ResourceExpiration is null);
+                Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(acquired with {ResourceExpiration=1},text));
+            }
             if(acquired.RelativeLifetimeSeconds!=0)
                 Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(acquired with {RelativeLifetimeSeconds=1},text));
+            if(acquired.DailyDeletion)
+                Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(acquired with {DailyDeletion=false},text));
+            if(acquired.WeeklyDeletionDay is not null)
+                Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(acquired with {WeeklyDeletionDay=null},text));
         }
         foreach(string block in new[]{metadata,metadata.Replace("`gift`","`ban redeemitem`")})
             Check.Equal(180m,LocalPvfPotionCatalog.Parse(Template(10),Text()+block).Hp!.Amount);
@@ -231,9 +249,13 @@ internal static class PotionTests
     {
         byte[] raw=Convert.FromHexString("410000040302010A00000000000000");var use=LocalPotionPackets.Read(raw);
         Check.Equal((ushort)65,use.Slot);Check.Equal(0x01020304u,use.NativeReference);Check.Equal(10u,use.TemplateId);
-        Check.Bytes(Convert.FromHexString("01410000040302010A000000"),LocalPotionPackets.Accepted(use));
-        Check.Bytes(Convert.FromHexString("00000000040302010A000000"),LocalPotionPackets.Rejected(use));
-        foreach(byte[] bad in new[]{raw[..14],raw.Concat(new byte[]{0}).ToArray(),Convert.FromHexString("410001040302010A00000000000000"),
+        Check.Equal(use,LocalPotionPackets.Read([..raw,0]));
+        Check.Bytes(Convert.FromHexString("01410000040302010A00000000000000"),LocalPotionPackets.Accepted(use));
+        Check.Bytes(Convert.FromHexString("00000000040302010A00000000000000"),LocalPotionPackets.Rejected(use));
+        // 20261217-145343, frames 734–735, complete observed C44 and ACK44 bodies.
+        var captured=LocalPotionPackets.Read(Convert.FromHexString("050000DD4700009E9C3F1D0000000000"));
+        Check.Bytes(Convert.FromHexString("01050000DD4700009E9C3F1D00000000"),LocalPotionPackets.Accepted(captured));
+        foreach(byte[] bad in new byte[][]{raw[..14],[..raw,1],[..raw,0,0],Convert.FromHexString("410001040302010A00000000000000"),
             Convert.FromHexString("410000000000000A00000000000000"),Convert.FromHexString("410000040302010000000000000000"),
             Convert.FromHexString("41000004030201FFFFFFFF00000000"),Convert.FromHexString("410000040302010A00000001000000")})
             Check.Throws<ProtocolException>(()=>LocalPotionPackets.Read(bad));

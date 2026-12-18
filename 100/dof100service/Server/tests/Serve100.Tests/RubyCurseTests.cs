@@ -36,7 +36,38 @@ internal static class RubyCurseTests
         yield return("Ruby actual TCP native progress clear no-board and continued next-floor entry",LocalDungeonSettlementTests.RubyTcp);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Actual Ruby sixty floors prepare both mazes event bosses and unchanged reward resource admission",Actual);}
+    {
+        yield return("Actual Ruby sixty floors prepare both mazes event bosses and unchanged reward resource admission",Actual);
+        yield return("Actual Ruby episode world180 requires each accepted quest and its own royal tomb boss map",Episode);
+    }
+    private static Task Episode()
+    {
+        using var provider=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var quests=new LocalQuestCatalog(provider);quests.Prepare();
+        var catalog=new LocalDungeonCatalog(provider,quests);
+        const uint tomb=100000655;
+        for(ushort id=12404;id<=12406;id++)
+        {
+            var quest=quests.Get(id)!;
+            var actor=TownRouteCatalogTests.Character(100,(ushort)(id-1));
+            actor=actor with {Town=42,Area=0,Gameplay=actor.Gameplay with {Initialized=true}};
+            var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,actor.Id,actor.Revision,[]);
+            Check.True(!catalog.AvailableForCharacter(180,actor).Contains(tomb));
+            actor=LocalQuestsRules.Accept(actor,assets,quest,quests);
+            Check.True(catalog.AvailableForCharacter(180,actor).Contains(tomb),$"Missing Ruby episode {id}");
+            Check.True(!catalog.AvailableForCharacter(180,actor with {Level=99}).Contains(tomb));
+            Check.True(catalog.GetForCharacter(180,tomb,actor,id,[id],2) is null);
+            var definition=catalog.GetForCharacter(180,tomb,actor,id,[id],0)!;
+            Check.Equal((byte)(id-12404),definition.MazeIndex);Check.Equal(4,definition.Rooms.Length);
+            Check.True(definition.RubyFloor is null&&definition.RubyResources is null&&!LocalRubyCurse.Supported(tomb));
+            var target=definition.Rooms.Single(room=>room.X==definition.BossX&&room.Y==definition.BossY);
+            Check.Equal(100002589U+4U*(uint)(id-12404),target.MapId);
+            var run=new LocalDungeonState(assets.Owner,1,actor.Id,LocalDungeonPhase.Ready,180,[tomb],definition){Room=target,RunId=Guid.NewGuid()};
+            Check.Equal(1U,LocalDungeonCombatRules.AdvanceRoom(actor,assets,run,definition.Start,quests).Gameplay.Quests.Active[id].Remaining[0]);
+            Check.Equal(0U,LocalDungeonCombatRules.AdvanceRoom(actor,assets,run,target,quests).Gameplay.Quests.Active[id].Remaining[0]);
+        }
+        return Task.CompletedTask;
+    }
     private static Task Resources()
     {
         Check.Bytes(new byte[]{3,0,0,0,0,0,0,0,0,0,0,0},LocalRubyPackets.Progress(3));

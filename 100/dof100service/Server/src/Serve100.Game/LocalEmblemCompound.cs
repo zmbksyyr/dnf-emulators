@@ -14,7 +14,12 @@ public interface ILocalEmblemCompoundCatalog
 public sealed record LocalEmblemCompoundCommand(ushort Sequence,ImmutableArray<LocalEmblemCompoundInput> Rows):SessionCommand;
 public sealed record LocalEmblemCompoundPlan(LocalEmblemCompoundCommand Request,long Time,int Seed,LocalCharacter Character,
     LocalAssetsSnapshot Assets,ILocalEmblemCompoundCatalog Catalog,ImmutableArray<LocalEmblemCompoundReward> Rewards);
-public sealed record LocalEmblemCompoundReplay(Guid Owner,long Epoch,int Character,LocalEmblemCompoundCommand Request,long Revision,long AccountRevision):IModuleState;
+public sealed record LocalEmblemCompoundReplay(Guid Owner,long Epoch,int Character,LocalEmblemCompoundCommand Request,long Revision,long AccountRevision):IModuleState
+{
+    public bool Matches(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalEmblemCompoundCommand request)
+        =>Owner==account.OwnerGuid && Epoch==account.Epoch && Character==account.Selected?.Id
+            && Revision==assets.Revision && AccountRevision==assets.AccountRevision && LocalEmblemCompoundRules.SameRequest(Request,request);
+}
 public sealed record LocalEmblemCompoundOutcome(LocalAvatarCompoundStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
     string? Reason=null,LocalEmblemCompoundReplay? Replay=null,ImmutableArray<LocalEmblemCompoundReward> Rewards=default):IModuleOutcome
 {
@@ -84,8 +89,7 @@ public sealed class LocalEmblemCompoundExecutor(ILocalAssetsStore store,ILocalEm
         try
         {
             assets=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(assets,account);
-            if(context.Snapshot.Get<LocalEmblemCompoundReplay>() is {} replay&&replay.Owner==account.OwnerGuid&&replay.Epoch==account.Epoch
-                &&replay.Character==account.Selected!.Id&&LocalEmblemCompoundRules.SameRequest(replay.Request,request)&&replay.Revision==assets.Revision&&replay.AccountRevision==assets.AccountRevision)
+            if(context.Snapshot.Get<LocalEmblemCompoundReplay>()?.Matches(account,assets,request)==true)
                 return Reject(LocalAvatarCompoundStatus.Replay);
             var plan=LocalEmblemCompoundRules.Plan(account,assets,request,catalog,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),RandomNumberGenerator.GetInt32(int.MaxValue));
             var write=await store.PrepareEmblemCompoundAsync(account,assets,plan,token);

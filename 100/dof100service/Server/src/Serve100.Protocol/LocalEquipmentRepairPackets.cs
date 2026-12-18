@@ -6,6 +6,9 @@ public static class LocalEquipmentRepairPackets
 {
     public static LocalEquipmentRepairRequest Read(ReadOnlySpan<byte> body)
     {
+        // 100CN Linus, 130045 frame 284. The trailing eight bytes are
+        // reserved. Do not treat arbitrary trailing data as an ordinary repair.
+        if(body.Length==16&&body[8..].IndexOfAnyExcept((byte)0)<0)body=body[..8];
         if(body.Length!=8)throw new ProtocolException("Native NPC equipment repair requires all eight bytes");
         var reader=new PacketReader(body);
         var request=new LocalEquipmentRepairRequest(reader.U8(),reader.U16(),reader.U16(),reader.U16(),reader.U8());reader.End();

@@ -52,16 +52,12 @@ public static class LocalPartyWorldPackets
         // Legacy/shape variant additionally carries 0x0085 at offset 7.
         uint choice=BinaryPrimitives.ReadUInt32LittleEndian(body[3..]);
         bool marker=body.Length==9&&BinaryPrimitives.ReadUInt16LittleEndian(body[7..])==0x85;
-        if(marker&&body[9..].IndexOfAnyExcept((byte)0)>=0)throw new ProtocolException("Peer answer refusal tail is not native");
-        bool refused=choice!=0||marker;
-        if(!refused&&body.Length>7&&body[7..].IndexOfAnyExcept((byte)0)>=0)
+        // 非零 choice 同样不能把损坏的组队尾部当作拒绝而消费未决邀请。
+        if(!marker&&(mode==0||choice==0)&&body[7..].IndexOfAnyExcept((byte)0)>=0)
             throw new ProtocolException("Peer answer tail is neither acceptance nor the native refusal");
-        return new(BinaryPrimitives.ReadUInt16LittleEndian(body),mode,refused);
+        return new(BinaryPrimitives.ReadUInt16LittleEndian(body),mode,choice!=0||marker);
     }
 
-    // 37.9.13 ACK11 consumer reads U16 actor at [1..2], requires body[3]==1,
-    // then reads body[4] as the answer/mode value. A four-byte body with the
-    // mode in body[3] is ignored by the client.
     // ACK11 成功体 `01 + U16 actor + 00`（同 115cn）。37.9.13 消费者 033DC6C0 在 body[3]==1 时
     // 进入交易管理器（03B57010/03B570B0）并打开交易窗口——那是交易应答，不是组队应答；
     // 组队接受必须保持 body[3]!=1，否则组队成功瞬间弹出交易界面、商城提示"交易阶段"。
@@ -165,19 +161,42 @@ public static class LocalPartyWorldPackets
     // text at 11, then zero tail. Only the party/area modes are accepted here.
     public static (byte Mode,byte[] Text) ReadChat(ReadOnlySpan<byte> body)
     {
-        if(body.Length<12||body.Length>512)throw new ProtocolException("Chat request length is outside the native range");
+        if(body.IsEmpty)throw new ProtocolException("Chat request length is outside the native range");
         byte mode=body[0];
         if(mode is not (0 or 2 or 3 or GuildChatMode or GuildChatLegacyMode))throw new ProtocolException("Chat mode is unsupported by the local world");
+        return (mode,ChatText(body).ToArray());
+    }
+
+    // 3060 123607 @323,360. Mode 11 remains refusal-only (90CN reference).
+    public static bool IsMegaphoneRequest(ReadOnlySpan<byte> body)
+    {
+        if(body.IsEmpty||body[0] is not (11 or 13 or 61))return false;
+        _=ChatText(body);
+        return BinaryPrimitives.ReadUInt32LittleEndian(body[3..])<=short.MaxValue;
+    }
+    // Native generic A17 failure in 3060 ACTIVE-SCAN, also used by the roster.
+    public static byte[] ChatUnavailable()=>[0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+
+    private static ReadOnlySpan<byte> ChatText(ReadOnlySpan<byte> body)
+    {
+        if(body.Length<12||body.Length>512)throw new ProtocolException("Chat request length is outside the native range");
         int length=BinaryPrimitives.ReadInt32LittleEndian(body[7..]);
         if(length is <1 or >256||11+length>body.Length)throw new ProtocolException("Chat text length is outside the native range");
         var text=body.Slice(11,length);
         if(text.IndexOf((byte)0)>=0||body[(11+length)..].IndexOfAnyExcept((byte)0)>=0)
             throw new ProtocolException("Chat text or tail contains a non-native byte");
-        return (mode,text.ToArray());
+        return text;
     }
 
     // 公会频道聊天：90CN 轮回实测为 6，旧版为 4（同版客户端两值都按公会频道处理）。
     public const byte GuildChatMode=6, GuildChatLegacyMode=4;
+    // 本人回显的第二个字符串为空。转发给其他玩家仍需要发送者姓名。
+    public static byte[] ChatEcho(byte mode,ushort actor,byte group,ReadOnlySpan<byte> text)
+    {
+        if(mode is not (2 or 3)||actor is 0 or ushort.MaxValue||text.Length is <1 or >256)
+            throw new ProtocolException("Chat echo is outside the native range");
+        return new PacketWriter().U8(mode).U16(actor).U8(group).Block(text).U32(0).Bytes();
+    }
     // 0/12 chat notice: mode, actor, group, text length, text, name length, name.
     public static byte[] Chat(byte mode,ushort actor,byte group,ReadOnlySpan<byte> text,ReadOnlySpan<byte> name)
     {

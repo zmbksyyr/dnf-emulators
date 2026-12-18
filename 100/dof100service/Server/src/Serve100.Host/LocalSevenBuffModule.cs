@@ -4,7 +4,11 @@ namespace Serve100.Host;
 public static class LocalSevenBuffModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
-    {yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,897),new Handler());}
+    {
+        // ReadKnownReport validates the shared envelope for both HP/MP and buff services.
+        BodyProbes.Register(897,new ParseBodyProbe(body=>LocalSevenBuffPackets.ReadKnownReport(body)));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,897),new Handler());
+    }
     private sealed class Handler:IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)

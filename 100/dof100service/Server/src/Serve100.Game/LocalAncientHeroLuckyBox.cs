@@ -13,6 +13,7 @@ public sealed record LocalAncientHeroLuckyBoxReplay(Guid Owner,long Epoch,int Ch
 public sealed record LocalAncientHeroLuckyBoxOutcome(LocalAncientHeroLuckyBoxStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
     ImmutableArray<LocalAncientHeroLuckyBoxResult> Results=default,string? Reason=null,LocalAncientHeroLuckyBoxReplay? Replay=null):IModuleOutcome
 {
+    public LocalAssetsSnapshot? BeforeAssets { get; init; }
     public string Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges=>Result==LocalAncientHeroLuckyBoxStatus.Opened&&Assets is not null&&Replay is not null?[Account,Assets,Replay]:[];
 }
@@ -189,7 +190,7 @@ public sealed class LocalAncientHeroLuckyBoxExecutor(ILocalAssetsStore store,ILo
                 LocalPreparedGameplayProof.Validate(write,account,assets,plan.Character,plan.Assets);
                 var next=write.ProposedAccount;var rows=write.ProposedAssets;
                 var success=new CommandEffect("LocalAncientHeroLuckyBox",new LocalAncientHeroLuckyBoxOutcome(LocalAncientHeroLuckyBoxStatus.Opened,next,rows,plan.Results,
-                    Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision)));
+                    Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision)){BeforeAssets=assets});
                 return new("LocalAncientHeroLuckyBox",Prepared:new LocalDungeonPreparedEffect(write,success,Reject(LocalAncientHeroLuckyBoxStatus.PersistenceFailure,"Commit rolled back")));
             }
             catch{write.Dispose();throw;}

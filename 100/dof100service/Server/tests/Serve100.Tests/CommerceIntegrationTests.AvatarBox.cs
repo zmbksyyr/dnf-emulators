@@ -84,8 +84,8 @@ internal static partial class CommerceIntegrationTests
             using(var socket=await fixture.Open())
             {
                 await Enter(socket);await Send(socket,64,CommerceTests.CashCartBody(106034),880);
-                await Expected(socket,1,64,880);await Expected(socket,0,53,880);await Expected(socket,0,13,880);
-                await Send(socket,510,[3,0,0],881);await Expected(socket,1,510,881);await Expected(socket,0,13,881);
+                await Expected(socket,1,64,880);await Expected(socket,0,53,880);await Expected(socket,0,524,880);await Expected(socket,0,13,880);
+                await Send(socket,510,[3,0,0],881);await SaintPackageProjection(socket,881);
                 await CashCartBarrier(socket,882);
                 var before=await fixture.Store.ReadAssetsAsync(fixture.Account,default);string facts=CashCartFacts(path);
                 var account=fixture.Account;var source=before.Items.Single(r=>r.Template.TemplateId==490709620);

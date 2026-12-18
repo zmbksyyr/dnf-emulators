@@ -10,7 +10,12 @@ internal static partial class CommerceIntegrationTests
     {
         string path=Path.Combine(Program.Work,"cash-weekly-gift.db");await Seed(path);
         var store=new SqliteStateStore(path);var catalog=CashGiftCatalogTests.Catalog();var items=new CashGiftCatalogTests.Items(catalog);
-        var now=new DateTimeOffset(2026,10,17,12,0,0,TimeSpan.FromHours(8));LocalItemAsset[] committed;
+        // The debit checks real time too. Start on the most recent Saturday so
+        // Sunday stays in this purchase week and the 15-day source is still valid.
+        var local=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));
+        var now=new DateTimeOffset(local.Year,local.Month,local.Day,12,0,0,local.Offset)
+            .AddDays(-(((int)local.DayOfWeek+1)%7));
+        LocalItemAsset[] committed;
         await using(var owner=new GameSession(8,new LocalCommerceExecutor(store,catalog,items,new LocalEntryExecutor(store,new Characters()),clock:()=>now)))
         {
             await Enter(owner);var before=await store.ReadAssetsAsync(Account(owner),default);string facts=CashCartFacts(path);
@@ -25,6 +30,8 @@ internal static partial class CommerceIntegrationTests
             Check.Equal(LocalCommerceStatus.CashBought,bought.Result);Check.Equal(36L,bought.Assets!.Cera);Check.Equal(2u,bought.Assets.CashPurchases[940].Count);
             committed=LocalItemRules.All(bought.Assets).ToArray();Check.Equal(2,committed.Length);
             long expiry=now.ToUnixTimeSeconds()+1296000;
+            Check.True(expiry>DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            Check.Equal(0L,bought.Assets.Mileage);
             Check.True(committed.All(row=>row.Template.TemplateId==CashGiftCatalogTests.Box&&row.Count==1&&row.Attributes.ExpiresAt==expiry
                 &&BinaryPrimitives.ReadInt32LittleEndian(row.Raw119.AsSpan(56,4))==expiry));
             // Purchase grants intact sources. Opening is independently planned; a reward gets its own30 days.

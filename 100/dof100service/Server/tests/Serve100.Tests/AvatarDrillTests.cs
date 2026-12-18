@@ -21,6 +21,7 @@ internal static class AvatarDrillTests
         yield return("Avatar drill qualification native vectors no overwrite and complete identity",Rules);
         yield return("Avatar drill atomic debit sockets rollback forged writer and cold recovery",Storage);
         yield return("Avatar drill TCP206 ACK bags replay and unknown COMMIT owner retirement",TcpAndFaults);
+        yield return("Avatar drill 206 committed sockets before ACK and absolute source after ACK in both layouts",CommittedFrames);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual PVF7421 action2 and rare two/three-hole layouts are prepared",Actual);}
@@ -43,7 +44,7 @@ internal static class AvatarDrillTests
     {
         Check.Equal(((ushort)0,100u,(ushort)65),LocalAvatarDrillPackets.Read([0,0,100,0,0,0,65,0]));
         Check.Bytes([1,0,0,65,0],LocalAvatarDrillPackets.Accepted(0,65));Check.Bytes([0,0,0],LocalAvatarDrillPackets.Rejected());
-        foreach(byte[] bad in new byte[][]{[0,0,100,0,0,0,65],[0,0,100,0,0,0,65,0,0],[224,1,100,0,0,0,65,0]})Check.Throws<ProtocolException>(()=>LocalAvatarDrillPackets.Read(bad));
+        foreach(byte[] bad in new byte[][]{[0,0,100,0,0,0,65],[0,0,100,0,0,0,65,0,0],[0,0,100,0,0,0,65,0,0xFF],[224,1,100,0,0,0,65,0]})Check.Throws<ProtocolException>(()=>LocalAvatarDrillPackets.Read(bad));
         var(f,c)=await Create();var original=Avatar(f.Account);var plan=Plan(f,c);
         byte[] expected=Convert.FromHexString("0100FFFFFFFF0200FFFFFFFF000000000000000000000000000000000000");
         Check.Bytes(expected,Avatar(f.Account with {Selected=plan.Character}).Avatar!.Sockets.ToArray());
@@ -111,6 +112,41 @@ internal static class AvatarDrillTests
         await LocalEntryTests.Send(socket,206,[0,0,100,0,0,0,65,0],206);await LocalEntryTests.ReadExpected(socket,0,13,206);Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,206,206)).Body);
         await LocalEntryTests.ReadExpected(socket,0,13,206);
         Check.Equal(2u,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Count);
+    }
+    private static async Task CommittedFrames()
+    {
+        bool previous=Serve100.Protocol.Native.NativeGameCodec.Enabled;
+        try
+        {
+            foreach(bool native in new[]{false,true})
+            {
+                Serve100.Protocol.Native.NativeGameCodec.Enabled=native;
+                var(f,c)=await Create();
+                await using var owner=new GameSession(8,new Bootstrap(f,new LocalAvatarDrillExecutor(f.Store,c,new FoundationExecutor())));
+                await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("DrillBoot"));
+                var handler=LocalAvatarDrillModule.Routes((_,_)=>{}).Single().Value;
+                var frames=new List<WirePacket>();
+                var context=new RouteContext(owner,(raw,_)=>{frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
+                var request=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,206,206,[0,0,100,0,0,0,65,0]),TransportKind.Game,PacketDirection.ClientToServer);
+                await handler.HandleAsync(request,context,default);
+                var expectedOrder=new (byte,ushort)[]{(0,13),(1,206),(0,13)};
+                Check.True(frames.Select(x=>(x.Class,x.Opcode)).SequenceEqual(expectedOrder));
+                int width=native?153:119;
+                byte[] avatars=frames[0].Body,bag=frames[2].Body;
+                Check.Bytes([1,0,0,1,0,0,0,100,0,0,0],avatars[..11]);
+                Check.Bytes([30,0,0,0],avatars[(5+width)..(9+width)]);
+                Check.Bytes(Convert.FromHexString("0100FFFFFFFF0200FFFFFFFF000000000000000000000000000000000000"),avatars[(9+width)..(39+width)]);
+                Check.Bytes([1,0,0,65,0],frames[1].Body);
+                Check.Equal(5+3*width,bag.Length);Check.Bytes([0,0,0,3,0],bag[..5]);
+                Check.Bytes([65,0,0xFD,0x1C,0,0,2,0,0,0],bag[(5+2*width)..(15+2*width)]);
+                string facts=f.Facts();
+                frames.Clear();await handler.HandleAsync(request,context,default);
+                Check.True(frames.Select(x=>(x.Class,x.Opcode)).SequenceEqual(expectedOrder));
+                Check.Bytes(avatars,frames[0].Body);Check.Bytes([0,0,0],frames[1].Body);Check.Bytes(bag,frames[2].Body);
+                Check.Equal(facts,f.Facts());Check.Equal(2u,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Count);
+            }
+        }
+        finally{Serve100.Protocol.Native.NativeGameCodec.Enabled=previous;}
     }
     private static Task Actual()
     {

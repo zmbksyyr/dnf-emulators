@@ -188,6 +188,8 @@ public sealed class LocalCommunicatorExecutor(ILocalAssetsStore store,ILocalQues
         var replay=context.Snapshot.Get<LocalCommunicatorReplay>();
         CommandEffect Reject(LocalCommunicatorStatus status,string? why=null)=>new("LocalCommunicator",new LocalCommunicatorOutcome(status,account,assets,Reason:why));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Reject(LocalCommunicatorStatus.LeaseLost);
+        if(context.Snapshot.Get<LocalChannelState>() is {} channel&&LocalRaid.IsLobby(channel.Kind))
+            return Reject(LocalCommunicatorStatus.Rejected,"RaidLobby");
         try
         {
             var q=quests.Get(LocalCommunicatorRules.QuestId)??throw new InvalidDataException("Communicator objective resource missing");

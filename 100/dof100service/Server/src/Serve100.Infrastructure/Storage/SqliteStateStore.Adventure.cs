@@ -1,0 +1,116 @@
+using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using Serve100.Game;
+using Db=Serve100.Infrastructure.Storage.NativeSaveExport.Database;
+
+namespace Serve100.Infrastructure.Storage;
+
+public sealed partial class SqliteStateStore : ILocalAdventureStore
+{
+    public async Task<(LocalAdventureProfile Profile,LocalAssetsSnapshot? Assets)> ReadAdventureAsync(
+        LocalAccountSnapshot account,bool inventory,CancellationToken token)
+    {
+        try
+        {
+            using var db=await OpenAssetsDatabase(token);
+            using var tx=db.BeginTransaction(deferred:true);
+            var current=await ReadLocalSnapshot(db,tx,token);
+            FenceAssets(current,account);
+            var profile=LocalAdventureProfile.Default(current);
+            if(db is NativeStorageSql.PlayersConnection)
+                profile=ReadAdventure(new(db,tx),current,profile);
+            var assets=inventory?await ReadAssets(db,tx,current,token):null;
+            if(assets!=null)LocalAssetsRules.Validate(assets,current);
+            token.ThrowIfCancellationRequested();
+            tx.Commit();
+            return (profile,assets);
+        }
+        catch(SqliteException ex){throw new LocalEntryPersistenceException("AdventureQuery",ex);}
+        catch(JsonException ex){throw new InvalidDataException("Malformed adventure save",ex);}
+    }
+
+    private sealed record Purchase(int Shop,uint Template,uint Count);
+    private sealed record Selection(byte Job,byte Branch,long CharacterId);
+    private sealed record Expedition(uint Honor,uint Valor,uint ConsecutiveLoginDays,Purchase[]? Purchases,Selection[]? BookSelections,JsonElement Month);
+    private static long AdventureUid(Db sql,string account)=>
+        sql.Value("SELECT native_id FROM s9a1_accounts WHERE local_key=@p0",account) as long? ??throw new LocalEntryLeaseException();
+    private static string? AdventureDoc(Db sql,long uid,string domain)=>
+        sql.Value("SELECT payload FROM native_account_doc WHERE account_id=@p0 AND domain=@p1",uid,domain) as string;
+    private static string Version(long uid,string? payload)=>uid+"-"+(payload==null?"absent":
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload))));
+
+    private static LocalAdventureProfile ReadAdventure(Db sql,LocalAccountSnapshot account,LocalAdventureProfile fallback)
+    {
+        long uid=AdventureUid(sql,account.Account);
+        var row=sql.Read("SELECT name,created,experience FROM native_adventure_account WHERE account_id=@p0",
+            r=>new {Name=r.GetString(0),Created=r.GetInt64(1),Experience=r.GetInt64(2)},uid).SingleOrDefault();
+        long capsule=(long?)sql.Value("SELECT experience FROM native_adventure_growth_capsule WHERE account_id=@p0",uid)??0;
+        string? json=AdventureDoc(sql,uid,"adventure_mercenary");
+        var state=json==null?new LocalMercenaryState():JsonSerializer.Deserialize<LocalMercenaryState>(json)
+            ??throw new InvalidDataException("Invalid mercenary save");
+        if(state.Normal is null)state=state with {Normal=new()};
+        string? expeditionJson=AdventureDoc(sql,uid,"adventure_expedition");
+        var expedition=JsonSerializer.Deserialize<Expedition>(expeditionJson??"{}")
+            ??throw new InvalidDataException("Invalid expedition save");
+        var characters=sql.Read("""
+            SELECT r.local_id,r.native_id FROM s9a1_roster r JOIN character c
+              ON c.id=r.native_id AND c.creation_id=r.creation_id
+            WHERE c.account_id=@p0 AND r.native_id BETWEEN 1 AND 4294967295
+            """,r=>(Local:checked((ushort)r.GetInt64(0)),Native:(uint)r.GetInt64(1)),uid)
+            .ToImmutableDictionary(r=>r.Local,r=>r.Native);
+        var choices=ImmutableDictionary.CreateBuilder<(byte,byte),uint>();
+        foreach(var entry in expedition.BookSelections??[])
+            if(entry is {CharacterId:>0 and <=uint.MaxValue}&&characters.ContainsValue((uint)entry.CharacterId))
+                choices[(entry.Job,entry.Branch)]=(uint)entry.CharacterId;
+        var purchases=ImmutableDictionary.CreateBuilder<uint,uint>();
+        foreach(var entry in expedition.Purchases??[])
+        {
+            if(entry is not {Template:>0,Count:>0})continue;
+            if(entry is {Shop:3,Template:10316361})
+            {
+                // Import the old quota only until the first local period is persisted. It is not a wallet balance.
+                if(state.Month==0)state=state with {Bought=Math.Max(state.Bought,(int)Math.Min(entry.Count,int.MaxValue))};
+                continue;
+            }
+            if(purchases.Count<255)purchases[entry.Template]=entry.Count;
+        }
+        if(state is {Month:0,Bought:>0}&&expedition.Month.ValueKind==JsonValueKind.Number
+            &&expedition.Month.TryGetInt32(out int month)&&month is >=200001 and <=999912&&month%100 is >=1 and <=12)
+            state=state with {Month=month};
+        return fallback with
+        {
+            Name=string.IsNullOrWhiteSpace(row?.Name)?fallback.Name:row.Name,
+            Created=row?.Created is >0 and <=uint.MaxValue?(uint)row.Created:fallback.Created,
+            Experience=Math.Max(0,row?.Experience??0),CapsuleExperience=(ulong)Math.Max(0,capsule),Mercenary=state,Version=Version(uid,json)+Version(uid,expeditionJson),
+            Characters=characters,Selections=choices.ToImmutable(),Purchases=purchases.ToImmutable(),
+            Honor=Math.Min(9999,expedition.Honor),Valor=Math.Min(250,expedition.Valor),Days=expedition.ConsecutiveLoginDays
+        };
+    }
+
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareAdventureAsync(LocalAccountSnapshot account,
+        LocalAssetsSnapshot before,LocalAdventurePlan plan,CancellationToken token)
+    {
+        if(_playersRoot==null||plan.Before.Version==null||plan.Assets.Gold>before.Gold
+            ||plan.Assets.Gold!=plan.Result.Gold||!LocalItemRules.SameAssets(plan.Assets with {Gold=before.Gold},before))
+            throw new InvalidDataException("Invalid adventure wallet plan");
+        return PrepareGameplayChangeCore(account,before,account.Selected!,plan.Assets,null,token,adventure:plan);
+    }
+
+    private static void SaveAdventure(SqliteConnection db,SqliteTransaction tx,LocalAccountSnapshot current,LocalAdventurePlan plan)
+    {
+        var sql=new Db(db,tx);
+        long uid=AdventureUid(sql,current.Account);
+        if(Version(uid,AdventureDoc(sql,uid,"adventure_mercenary"))+Version(uid,AdventureDoc(sql,uid,"adventure_expedition"))!=plan.Before.Version)
+            throw new LocalEntryLeaseException();
+        var json=JsonSerializer.Serialize(plan.Result.State);
+        sql.Execute("""
+            INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+            VALUES(@p0,'adventure_mercenary',@p1,@p2)
+            ON CONFLICT(account_id,domain) DO UPDATE SET payload=excluded.payload,updated_utc=excluded.updated_utc
+            """,uid,json,DateTimeOffset.UtcNow.ToString("O"));
+        if(AdventureDoc(sql,uid,"adventure_mercenary")!=json)throw new InvalidDataException("Mercenary write was not retained");
+    }
+}

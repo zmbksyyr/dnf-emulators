@@ -139,6 +139,13 @@ internal static partial class LocalDungeonSettlementTests
         {
             await server.StartAsync(deadline.Token);await client.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);await owner.SubmitAsync(new SyntheticBootstrapCommand(),deadline.Token);
             ushort seq=1;
+            // Valid, premature result and exit requests cannot clear this boss
+            // or disconnect the owner before the actual death below.
+            await LocalEntryTests.Send(client,46,Play().CompleteBody.ToArray(),seq++);
+            await LocalEntryTests.Send(client,72,[1,2,1],seq);
+            Check.Bytes([0,4,0,2],(await LocalEntryTests.ReadExpected(client,1,72,seq++)).Body);
+            Check.True(!owner.Snapshot.Get<LocalDungeonState>()!.DungeonCleared);
+            Check.Equal(f.Account.Selected!.Revision,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
             await LocalEntryTests.Send(client,39,Death(boss,f.Account.Selected!.Id).CompleteBody.ToArray(),seq);
             await LocalEntryTests.ReadExpected(client,0,38,seq);
             Check.Bytes(new byte[]{1,0,0,0,0,0,0,0,0,0,0,0},(await LocalEntryTests.ReadExpected(client,0,1736,seq)).Body);
@@ -147,6 +154,8 @@ internal static partial class LocalDungeonSettlementTests
             await LocalEntryTests.Send(client,117,Confirmation(boss,f.Account.Selected.Id).CompleteBody.ToArray(),seq);
             Check.Bytes([1,0,(byte)boss,(byte)(boss>>8)],(await LocalEntryTests.ReadExpected(client,0,115,seq++)).Body);
             await LocalEntryTests.Send(client,46,Play().CompleteBody.ToArray(),seq++);
+            await LocalEntryTests.Send(client,69,[],seq++);
+            await LocalEntryTests.Send(client,70,[],seq++);
             await LocalEntryTests.Send(client,120,[],seq);await LocalEntryTests.ReadExpected(client,1,120,seq++);
             Check.True(owner.Snapshot.Get<LocalDungeonSettlementState>() is null);Check.True(!owner.Snapshot.Get<LocalAssetsSnapshot>()!.Receipts.ContainsKey(LocalDungeonSettlementRules.ResultKey(f.Run)));
             // Continue directly with native C16 after the committed no-board

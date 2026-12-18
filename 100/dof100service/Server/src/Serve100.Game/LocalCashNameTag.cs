@@ -79,8 +79,10 @@ public static class LocalCashNameTagRules
         // this purchase path never clears a service without a payment.
         // The checkout owner enforces the native single-purchase gate; this
         // shared validator checks the persisted transition after that plan.
-        if(character.Gameplay.NameTag is null||next.Cera>=before.Cera
-            ||!LocalItemRules.SameAssets(before,next with {Cera=before.Cera})
+        // The 100615 checkout also credits N524 mileage in the same transaction.
+        if(character.Gameplay.NameTag is null||next.Cera<0||next.Cera>=before.Cera
+            ||next.Mileage-before.Mileage!=LocalMileageRules.Earn(before.Cera-next.Cera)
+            ||!LocalItemRules.SameAssets(before,next with {Cera=before.Cera,Mileage=before.Mileage})
             ||!LocalItemRules.SameProfile(character.Gameplay with {NameTag=previous.Gameplay.NameTag},previous.Gameplay)
             ||(character with {Gameplay=previous.Gameplay,Revision=previous.Revision,Stats=previous.Stats})!=previous
             ||!character.Stats.Values.OrderBy(x=>x.Key).SequenceEqual(previous.Stats.Values.OrderBy(x=>x.Key)))

@@ -21,6 +21,8 @@ public sealed class LocalFateExchangeExecutor(ILocalAssetsStore store,ILocalFate
                  LocalCommerceStatus.PersistenceFailure=>LocalFateExchangeQueryStatus.PersistenceFailure,_=>LocalFateExchangeQueryStatus.Rejected},account,[],reason))
             :new("LocalCommerce",new LocalCommerceOutcome(status,account,published,Reason:reason,Error:0));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Failure(LocalCommerceStatus.LeaseLost);
+        if(context.Snapshot.Get<LocalChannelState>() is {} channel&&LocalRaid.IsLobby(channel.Kind))
+            return Failure(LocalCommerceStatus.Rejected,"Activity merchants cannot use the saved town in a raid channel");
         if(!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>())
             || catalog.Definition is not {} definition)return Failure(LocalCommerceStatus.Rejected,"Activity exchange needs a ready town and frozen catalog");
         try

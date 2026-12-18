@@ -172,13 +172,13 @@ internal static class BattlePassTests
         // The rejected batch must not change the original items or claim bits.
         var premium=f.Assets.Premium with {BattlePass=LocalBattlePassState.Empty with {Season=Definition.ResourceHash,Level=2}};
         var template=items.Get(10)!;
-        int slots=LocalItemRules.BagLastSlot(template,f.Assets)-template.FirstBagSlot+1;
-        var almostFull=f.Assets with {Premium=premium,Items=Enumerable.Range(0,slots).Select(i=>
-            new LocalItemAsset(Guid.NewGuid(),template,i==0?999U:1000U,0,checked((ushort)(65+i)),new(0,0),new byte[119].ToImmutableArray(),[])).ToImmutableArray()};
+        var slots=LocalItemQuickSlots.AcquisitionSlots(template,f.Assets).ToArray();
+        var almostFull=f.Assets with {Premium=premium,Items=slots.Select(slot=>
+            new LocalItemAsset(Guid.NewGuid(),template,slot==65?999U:1000U,0,checked((ushort)slot),new(0,0),new byte[119].ToImmutableArray(),[])).ToImmutableArray()};
         var capacityAccount=f.Account with {Premium=premium};
         try{LocalBattlePassRules.Claim(capacityAccount,almostFull,new(1,0,2),Definition,items,DateTimeOffset.UtcNow);throw new InvalidOperationException("Expected batch capacity rejection");}
         catch(InvalidDataException ex){Check.Equal("Asset destination category is full",ex.Message);}
-        Check.Equal(999U,almostFull.Items[0].Count);Check.True(!LocalBattlePassRules.Claimed(almostFull.Premium.BattlePass,1,0));
+        Check.Equal(999U,almostFull.Items.Single(i=>i.Slot==65).Count);Check.True(!LocalBattlePassRules.Claimed(almostFull.Premium.BattlePass,1,0));
         var single=LocalBattlePassRules.Claim(capacityAccount,almostFull,new(0,0,1),Definition,items,DateTimeOffset.UtcNow);
         Check.Equal(1000U,single.Assets.Items.Single(i=>i.Slot==65).Count);
         var plan=LocalBattlePassRules.Claim(f.Account,f.Assets,new(0,0,1),Definition,items,DateTimeOffset.UtcNow);

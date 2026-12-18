@@ -7,7 +7,7 @@ const { chromium } = require('playwright');
 
 const root = path.resolve(__dirname, '../Server/GmWeb');
 const actions = ['set-sp', 'set-tp', 'reset-fatigue', 'reset-skills'];
-const capabilities = ['character.set-sp', 'character.set-tp', 'character.fatigue', 'character.reset-skills', 'give.package'];
+const capabilities = ['character.set-sp', 'character.set-tp', 'character.fatigue', 'character.reset-skills', 'give.package', 'quest.complete'];
 
 async function test(page) {
     const uid = '9007199254740993', cid = '9223372036854775807', otherCid = '9223372036854775806';
@@ -25,6 +25,7 @@ async function test(page) {
         'accounts': [{accountId: uid, accountName: 'alpha', uid}, {accountId: 2, accountName: 'legacy'}],
         'capabilities': {items: capabilities.map(key => ({key, implemented: true}))},
         'characters/1/progress': progress, 'characters/2/progress': progress,
+        'characters/3/progress': {...progress, level: 60, questCount: 2, questIds: [100, 101]},
         'characters/1/cargo': {items: [], created: true, editable: false, firstCapacity: 24, accountCapacity: 8,
             maximumCapacity: 240, accountGold: 43, characterGold: 10},
         'equipment': {items: [], total: 0}, 'stackable-types': [{type: 'booster selection', count: 1}],
@@ -128,6 +129,26 @@ async function test(page) {
     await page.waitForFunction(() => document.querySelector('#progression-status').textContent.includes('没有消耗疲劳'));
     assert.equal(await submit.isDisabled(), true);
     await page.keyboard.press('Escape');
+    const main = control('complete-quests');
+    assert.equal(await main.isDisabled(), true);
+    await select(3);
+    await main.click();
+    await page.waitForSelector('#progression-submit:enabled');
+    assert.match(await page.locator('#progression-summary').innerText(), /2 个 Lv.60.*不发放经验/);
+    assert.equal(await page.locator('.progression-ids').textContent(), '100, 101');
+    await submit.click();
+    await submit.waitFor({state: 'hidden'});
+    await idle();
+    const [mainUrl, mainBody] = writes.at(-1);
+    assert.equal(mainUrl, '/api/characters/3/complete-quests');
+    assert.deepEqual(Object.keys(mainBody).sort(), ['requestId', 'revision']);
+    assert.equal(mainBody.revision, '12');
+    responses['characters/3/progress'] = {...progress, level: 60, questCount: 0, questIds: []};
+    await main.click();
+    await page.waitForFunction(() => document.querySelector('#progression-status').textContent.includes('暂无待完成'));
+    assert.equal(await submit.isDisabled(), true);
+    await page.keyboard.press('Escape');
+    await select(1);
     await page.locator('[data-tab=cargo]').click();
     await page.waitForFunction(() => document.querySelector('#cargo-gold-meta').textContent.includes('43'));
     assert.equal(await page.locator('#cargo-gold-amount').isDisabled(), true);
@@ -135,7 +156,7 @@ async function test(page) {
     await page.locator('.package-open').click();
     await page.waitForSelector('#package-groups h4');
     assert.match(await page.locator('#package-groups h4').innerText(), /挑 2 件/);
-    assert.equal(writes.length, 5);
+    assert.equal(writes.length, 6);
     assert.deepEqual(errors, []);
 }
 

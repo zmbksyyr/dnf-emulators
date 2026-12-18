@@ -128,7 +128,7 @@ public static class Program
             string? pvfSha256=null;
             if(gameplay.LocalAccountEnabled)
             {
-                options.ConfigureLocalGameChannels();
+                options.ConfigureLocalGameChannels(includeRaids:options.NativeGameCodec,includeTowns:options.NativeGameCodec);
                 string? clientDirectory=string.IsNullOrWhiteSpace(gameplay.ClientDirectory)?null:Path.GetFullPath(gameplay.ClientDirectory,root);
                 var pvfIdentity=await PvfStartupIntegrity.CheckAsync(effective.PvfPath,clientDirectory,builder.Configuration["Resources:PvfSha256"]);
                 pvfSha256=pvfIdentity.Server.Sha256;
@@ -167,7 +167,7 @@ public static class Program
                 builder.Services.AddSingleton(sp=>new LocalGmOperatorService(root,sp.GetRequiredService<LocalGmPolicy>(),
                     sp.GetRequiredService<ILogger<LocalGmOperatorService>>(),sp.GetRequiredService<LocalPvfItemTemplates>(),
                     webExecutor:gmWeb?()=>GmExecutor(sp,new FoundationExecutor(),gameplay.ClientDelegatedCombatEnabled):null,
-                    route:session=>sp.GetRequiredService<TcpServer>().GameRoute(session)));
+                    route:session=>sp.GetRequiredService<TcpServer>().GameRoute(session)){TownWorld=sp.GetService<LocalPartyWorld>()});
                 builder.Services.AddSingleton<ILocalEntryStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
                 builder.Services.AddSingleton<ILocalAssetsStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
                 builder.Services.AddSingleton<ILocalPlayerMailStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
@@ -180,6 +180,8 @@ public static class Program
             }
             builder.Services.AddSingleton(_=>new PvfResourceProvider(pvf,effective.ClientProfilePath,
                 Path.Combine(root,"runtime","cache"),pvfSha256,stableSource:true));
+            builder.Services.AddSingleton(sp=>new AdventureResources(sp.GetRequiredService<PvfResourceProvider>(),
+                sp.GetRequiredService<ILogger<AdventureResources>>()));
             builder.Services.AddSingleton<LocalAvatarCompoundCatalog>();
             builder.Services.AddSingleton<LocalAbsoluteAvatarCatalog>();
             builder.Services.AddSingleton<LocalUniqueAvatarCatalog>();
@@ -233,6 +235,7 @@ public static class Program
                 builder.Services.AddSingleton<ILocalTutorialCatalog>(sp=>sp.GetRequiredService<LocalTutorialCatalog>());
                 builder.Services.AddSingleton<ILocalCharacterTemplates>(sp=>new LocalGameplayCharacterTemplates(sp.GetRequiredService<LocalCharacterTemplates>(),sp.GetRequiredService<ILocalSkillCatalog>(),sp.GetRequiredService<ILocalProgressionCatalog>(),tutorials:sp.GetRequiredService<ILocalTutorialCatalog>(),items:sp.GetRequiredService<LocalPvfItemTemplates>()));
                 builder.Services.AddSingleton(sp=>new LocalTownRoutes(sp.GetRequiredService<PvfResourceProvider>()));
+                builder.Services.AddSingleton(sp=>new Lazy<LocalWeiyangRules?>(()=>LocalWeiyangCatalog.Load(sp.GetRequiredService<PvfResourceProvider>())));
                 builder.Services.AddSingleton<ILocalTeleportCatalog>(sp=>sp.GetRequiredService<LocalPvfItemTemplates>().Teleports);
                 builder.Services.AddSingleton(sp=>new LocalFateCatalog(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton<ILocalFateCatalog>(sp=>sp.GetRequiredService<LocalFateCatalog>());
@@ -280,7 +283,7 @@ public static class Program
                     builder.Services.AddSingleton(sp=>new LocalGhentSpecialRewardCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalPvfItemTemplates>()));
                     builder.Services.AddSingleton<ILocalDungeonSpecialRewardCatalog>(sp=>sp.GetRequiredService<LocalGhentSpecialRewardCatalog>());
                 }
-                var channels=LocalChannelCatalog.Read(Path.GetFullPath(gameplay.ChannelScript,root),includeOculus:true);
+                var channels=LocalChannelCatalog.Read(Path.GetFullPath(gameplay.ChannelScript,root),includeOculus:true,includeRaids:options.NativeGameCodec,includeTowns:options.NativeGameCodec);
                 if(options.HttpPort!=0)
                 {
                     // 外网多账号：令牌经原生 1/1 登录请求带上来，只有原生 codec 路由 1/1。
@@ -473,18 +476,22 @@ public static class Program
         routes=LocalPetHatchModule.Routes(routes);
         routes=LocalCharacterRenameModule.Routes(routes);
         routes=LocalPetRenameModule.Routes(routes);
+        routes=LocalPetSpeechModule.Routes(routes);
         routes=LocalDisguiseModule.Routes(routes);
         routes=new LocalExperienceItemModule(services.GetRequiredService<LocalPvfItemTemplates>(),quests).Routes(routes);
         routes=routes.Concat(new LocalLevelTicketModule(quests).Routes());
         if(delegatedCombat)routes=LocalRubyTreasureModule.Routes(LocalTournamentModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests)))));
         if(delegatedCombat)routes=LocalDungeonSpecialRewardsModule.Routes(routes);
+        if(delegatedCombat)routes=LocalWeiyangModule.Routes(routes);
         if(delegatedCombat)routes=LocalAbaddonModule.Routes(routes);
+        routes=routes.Concat(LocalRaidModule.Routes());
         routes=LocalRevivalModule.Routes(routes,quests,services.GetRequiredService<ILocalOculusCatalog>()).Concat(new LocalGmModule(services.GetRequiredService<LocalGmPolicy>(),
             quests,services.GetRequiredService<LocalPvfItemTemplates>(),services.GetRequiredService<LocalPlayerMailPolicy>(),
             services.GetRequiredService<LocalCommerceCatalog>(),services.GetRequiredService<LocalCashAvatarCatalog>(),services.GetRequiredService<LocalGmApcCatalog>(),
             services.GetRequiredService<LocalEquipmentCraftCatalog>()).Routes());
         routes=routes.Concat(LocalRandomBoxModule.Routes());
         routes=LocalAncientHeroLuckyBoxModule.Routes(routes);
+        routes=routes.Concat(LocalAdventureModule.Routes(services.GetRequiredService<AdventureResources>().Rules));
         routes=LocalBattlePassModule.Routes(LocalPremiumModule.Routes(routes),()=>services.GetRequiredService<LocalCommerceCatalog>().BattlePass);
         routes=LocalAutomaticRepairModule.Routes(routes);
         routes=LocalCharacterServiceModule.Routes(LocalHpMpModule.Routes(routes.Concat(LocalSevenBuffModule.Routes())));
@@ -492,10 +499,12 @@ public static class Program
         routes=LocalBuffRegistrationModule.Routes(routes);
         routes=LocalAuraSkinModule.PetUseRoutes(routes,services.GetRequiredService<LocalAuraSkinCatalog>().PreparePet);
         routes=routes.Concat(LocalUniqueAvatarActionModule.Routes(services.GetRequiredService<LocalUniqueAvatarActionCatalog>().Prepare));
+        routes=routes.Concat(LocalTeleportModule.AuraRoutes(services.GetRequiredService<LocalPvfItemTemplates>().Teleports.PrepareAura));
         routes=LocalGuildModule.Routes(routes,services.GetService<LocalGuildService>());
         routes=LocalPartyWorldModule.Routes(routes,services.GetService<LocalPartyWorld>());
         return LocalPartyDungeonModule.Routes(NativeFinishedModule.Routes(LocalTutorialModule.Routes(LocalInventoryAcquisitionModule.Routes(LocalPetCareModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule),
-            services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>()),services.GetRequiredService<LocalCommerceCatalog>().PetCare)))),services.GetService<LocalPartyWorld>());
+            services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>()),services.GetRequiredService<LocalCommerceCatalog>().PetCare))),
+            ()=>services.GetRequiredService<LocalCommerceCatalog>().BattlePass,services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule),services.GetService<LocalPartyWorld>());
     }
     private static LocalGmExecutor GmExecutor(IServiceProvider services,ICommandExecutor inner,bool delegatedCombat)
         =>new(services.GetRequiredService<ILocalAssetsStore>(),services.GetRequiredService<ILocalQuestCatalog>(),
@@ -505,7 +514,8 @@ public static class Program
     private static ICommandExecutor GameplayExecutor(IServiceProvider services,bool delegatedCombat)
     {
         var assets=services.GetRequiredService<ILocalAssetsStore>();
-        ICommandExecutor executor=new LocalEntryExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalCharacterTemplates>(),services.GetRequiredService<ILocalTownRoutes>(),services.GetRequiredService<ILocalQuestCatalog>(),services.GetRequiredService<ILocalOculusCatalog>());
+        ICommandExecutor executor=new LocalEntryExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalCharacterTemplates>(),services.GetRequiredService<ILocalTownRoutes>(),services.GetRequiredService<ILocalQuestCatalog>(),services.GetRequiredService<ILocalOculusCatalog>(),
+            delegatedCombat?new LocalOzmaGuide(services.GetRequiredService<ILocalDungeonCatalog>(),services.GetRequiredService<LocalGmPolicy>()):null);
         var quests=services.GetRequiredService<ILocalQuestCatalog>();
         var progression=services.GetRequiredService<ILocalProgressionCatalog>();
         var luck=delegatedCombat?services.GetRequiredService<ILocalDungeonDropCatalog>().LuckPolicy:null;
@@ -513,6 +523,8 @@ public static class Program
         if(luck is not null)executor=new LocalDungeonLuckExecutor(assets,luck,executor);
         if(delegatedCombat)
         {
+            executor=new LocalWeiyangExecutor(services.GetRequiredService<SqliteStateStore>(),
+                services.GetRequiredService<Lazy<LocalWeiyangRules?>>().Value,executor,services.GetRequiredService<ILocalTownRoutes>());
             executor=new LocalDungeonCombatExecutor(assets,quests,progression,services.GetRequiredService<ILocalDungeonExperienceCatalog>(),
                 executor,true,services.GetRequiredService<ILocalDungeonDropCatalog>(),services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalItemTemplates>().Get,
                 materialDrops:services.GetRequiredService<ILocalAwakeningMaterialDropCatalog>(),oculus:services.GetRequiredService<ILocalOculusCatalog>(),
@@ -606,6 +618,10 @@ public static class Program
         executor=new LocalFateExecutor(assets,services.GetRequiredService<ILocalFateCatalog>(),executor);
         executor=new LocalFateBoxExecutor(assets,services.GetRequiredService<ILocalFateCatalog>(),executor,
             services.GetRequiredService<ILocalFateRewardBoxCatalog>());
+        executor=new LocalSupportExecutor(services.GetRequiredService<SqliteStateStore>(),assets,
+            services.GetRequiredService<LocalPvfItemTemplates>().SupportRewards,executor);
+        executor=new LocalAdventureExecutor(services.GetRequiredService<SqliteStateStore>(),
+            services.GetRequiredService<AdventureResources>().Rules,executor);
         executor=new LocalFateExchangeExecutor(assets,services.GetRequiredService<ILocalFateExchangeCatalog>(),executor);
         executor=new LocalArcadeExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalArcadeCatalog>(),executor,delegatedCombat,services.GetRequiredService<ILocalQuestCatalog>());
         executor=new LocalOculusExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalOculusCatalog>(),executor,delegatedCombat,assetsStore:assets);
@@ -803,10 +819,14 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 items!.RegisterGiftTemplates(ancientHeroLuckyBoxes.Templates);
                 foreach(var unavailable in ancientHeroLuckyBoxes.Unavailable)
                     log.LogWarning("LocalAncientHeroLuckyBoxUnavailable Template={Template} Reason={Reason}",unavailable.Key,unavailable.Value);
-                log.LogInformation("LocalAncientHeroLuckyBoxReady Sources={Sources} Open=1829 Finish=1830 Gauge=1987 ClientUI=NOT_OBSERVED",luckyBoxCount);
+                log.LogInformation("LocalAncientHeroLuckyBoxReady Sources={Sources} Open=1829 Finish=1830 Query=1831 Gauge=1987 ClientUI=NOT_OBSERVED",luckyBoxCount);
             }
             Phase("SpecialItemsAndCashAvatars");
-            int giftBoxes=commerce.PrepareGiftBoxes(quests!.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds).Concat(dungeons?.RubyResources?.TreasureIds??[]),items);
+            int giftBoxes=commerce.PrepareGiftBoxes(quests!.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds).Concat(dungeons?.RubyResources?.TreasureIds??[]).Concat(LocalSupportGiftCatalog.TemplateIds),items);
+            if(resources is PvfResourceProvider supportPvf)OptionalRun("SupportGift",()=>
+            {
+                items!.PrepareSupportGifts(supportPvf,commerce);
+            });
             // 契约道具登记结果只写结构化日志：开礼包时靠登记表把契约折算成账号特权，
             // 登记不全就会留在背包里；不在运行目录落盘额外文件（PR #152 评审意见）。
             try

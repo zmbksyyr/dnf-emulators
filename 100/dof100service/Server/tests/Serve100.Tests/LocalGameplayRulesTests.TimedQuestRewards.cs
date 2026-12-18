@@ -20,7 +20,7 @@ internal static partial class LocalGameplayRulesTests
         var quest=LocalQuestCatalog.Parse(8722,MeetNpc.Replace("1 90","1 10000")) with {Rewards=[new(box.TemplateId,1),new(sealedEquipment.TemplateId,1),new(ordinary.TemplateId,2)]};
         return TimedQuestTransaction(quest,[box,sealedEquipment,ordinary],now,
             new Dictionary<uint,(long? Expiry,byte Binding)>{[box.TemplateId]=(now.ToUnixTimeSeconds()+2592000,0),
-                [sealedEquipment.TemplateId]=(now.AddDays(7).ToUnixTimeSeconds(),1),[ordinary.TemplateId]=(null,0)});
+                [sealedEquipment.TemplateId]=(now.ToUnixTimeSeconds()+2592000,1),[ordinary.TemplateId]=(null,0)});
     }
 
     private static async Task WisdomProductQuest()
@@ -63,8 +63,11 @@ internal static partial class LocalGameplayRulesTests
         await Apply(new LocalQuestTriggerCommand(quest.Id,0,0));
         var before=assets;long revision=account.Selected!.Revision;
         var expired=templates.Select(t=>t.TemplateId==templates[0].TemplateId?t with {ResourceExpiration=now.ToUnixTimeSeconds()-1}:t).ToArray();
+        Check.Equal((long)int.MaxValue,expired[0].ResourceExpiration!.Value);
+        rewardTime=DateTimeOffset.FromUnixTimeSeconds(int.MaxValue);
         var rejected=await Executor(values:expired).ExecuteAsync(new LocalQuestCompleteCommand(quest.Id),Context(account,assets),default);
         Check.Equal(LocalGameplayStatus.Rejected,((LocalGameplayOutcome)rejected.Outcome!).Result);Check.True(rejected.Prepared is null);
+        rewardTime=now;
         var discarded=await executor.ExecuteAsync(new LocalQuestCompleteCommand(quest.Id),Context(account,assets),default);
         Check.True(discarded.Prepared is not null);discarded.Prepared!.Dispose();
         void Sql(string sql)

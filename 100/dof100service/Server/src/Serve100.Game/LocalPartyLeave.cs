@@ -38,6 +38,8 @@ public static class LocalPartyLeave
             return new("LocalPartyLeave",new LocalPartyLeaveOutcome(true,account,active?character.Id:null,
                 Ordinary:active?ordinary! with {Active=false}:null));
         }
+        if(LocalRaid.IsLobby(channel.Kind)&&channel.Ready&&channel.Position is {Area:0 or 1})
+            return new("LocalPartyLeave",new LocalPartyLeaveOutcome(true,account));
         if(channel is not {Kind:LocalChannelKind.Oculus,Ready:true,Position:{}})
             return Reject("Party leave is unavailable in this channel");
         var party=context.Snapshot.Get<LocalOculusState>();

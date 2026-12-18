@@ -181,8 +181,17 @@ internal static class ThirdAwakeningFlowTests
         before=f.Facts();await Apply(new LocalQuestCompleteCommand(12313),LocalGameplayStatus.Completed);Check.Equal(before,f.Facts());
         await f.Reconnect(Guid.NewGuid());Visible(6420);
         await Apply(new LocalQuestAcceptCommand(6420),LocalGameplayStatus.Accepted);
+        _=new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync).Routes([]).ToArray();
+        var probe=BodyProbes.For(33)!;
+        var padded=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,33,1,Convert.FromHexString("2100141920000000"));
+        var picked=Serve100.Protocol.Native.NativeGameCodec.LengthCandidates(padded)
+            .Select(bytes=>PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ClientToServer)).First(probe.Accepts);
+        var callback=LocalQuestsPackets.ReadTrigger(picked.Body);
+        Check.True(callback is {Id:6420,HasExplicitTrigger:true,Trigger:0x20,Increment:0});
+        var handIn=new LocalQuestTriggerCommand(callback.Id,callback.Trigger,callback.Increment){HasExplicitTrigger=true};
+        await Apply(handIn,LocalGameplayStatus.Rejected);
         await f.Position(82,0,383,240);
-        await Apply(new LocalQuestTriggerCommand(6420,0x20,0),LocalGameplayStatus.Progressed);
+        await Apply(handIn,LocalGameplayStatus.Progressed);
         before=f.Facts();Failure(true);await Apply(new LocalQuestCompleteCommand(6420),LocalGameplayStatus.PersistenceFailure);Failure(false);Check.Equal(before,f.Facts());
         await Apply(new LocalQuestCompleteCommand(6420),LocalGameplayStatus.Completed);Check.Equal(0u,Scrolls());Visible(6421);
         await Apply(new LocalQuestAcceptCommand(6421),LocalGameplayStatus.Accepted);

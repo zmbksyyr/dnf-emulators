@@ -34,7 +34,8 @@ internal static class Level100CapsuleResourceTests
             Check.Equal(row.Cooldown,parsed.CooldownMilliseconds);Check.True(parsed.UsablePlaces.SequenceEqual(new[]{"seria room"}));
             Check.True(parsed.Template.PvfGiftItem);Check.Equal(LocalItemKind.Stackable,parsed.Template.Kind);
             Check.Equal((byte)1,parsed.Template.MinimumLevel);Check.Equal(1u,parsed.Template.StackLimit);
-            Check.Equal(1922220000L,parsed.Template.ResourceExpiration!.Value);Check.Equal(Hash,parsed.Template.ResourceHash);
+            // LocalItemTemplate retains the deadline marker but maps archived absolute dates to the native maximum.
+            Check.Equal((long)int.MaxValue,parsed.Template.ResourceExpiration!.Value);Check.Equal(Hash,parsed.Template.ResourceHash);
         }
         var valid=LocalPvfGiftItemTemplates.Parse(CapsuleId,false,Original,Hash);
         foreach(string invalid in new[]{

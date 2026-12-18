@@ -124,7 +124,16 @@ internal static class SevenBuffServiceTests
     private static Task Actual()
     {
         using var config=EffectiveConfiguration.Load(Program.Root);using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
-        var catalog=new LocalCommerceCatalog(provider);catalog.Prepare();
+        // Use the host's configured content policy for unrelated premium products, and independently
+        // pin the service under test to the original or the manifest's 37.9.13 item.
+        bool strict=!string.Equals(config.Settings["Resources:StrictContentPins"],"false",StringComparison.OrdinalIgnoreCase);
+        var content=provider.Probe("stackable/cash/chn_contract_devil/buff_benefits7.stk").Sha256;
+        Check.True(content==LocalSevenBuffService.SourceHash
+            ||!strict&&content=="86D0AFF5A46CE45BC71EC185492411F0529EF2830E259402DBBB6FD8043F22B8");
+        bool previous=ResourcePins.Strict;
+        var catalog=new LocalCommerceCatalog(provider);
+        try{ResourcePins.Strict=strict;catalog.Prepare();}
+        finally{ResourcePins.Strict=previous;}
         var character=new LocalCharacter(1,0,"seven",0,100,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"");
         var offer=catalog.ResolveCash(character,100541);LocalPremiumRules.RequireOffer(offer);Check.Equal(Offer(),offer);
         Check.Equal(0u,LocalServerActivities.InactivePurchaseMileage(2,LocalServerActivities.Current));return Task.CompletedTask;

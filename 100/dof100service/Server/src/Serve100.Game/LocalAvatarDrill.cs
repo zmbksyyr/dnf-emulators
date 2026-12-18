@@ -46,6 +46,7 @@ public static class LocalAvatarDrillRules
             ??throw new InvalidDataException("Drill target is not in the avatar bag");
         var rule=catalog.GetTarget(target.Template.TemplateId)??throw new InvalidDataException("Avatar drill qualification is unavailable");
         if(target.Template.Kind!=LocalSpecialItemKind.Avatar||target.Avatar is not {} detail||target.Attributes.Locked
+            ||target.Template.ResourceExpiration is {} targetEnd&&targetEnd<=now
             ||target.Attributes.ExpiresAt is {} expiry&&expiry<=now||request.AvatarTemplate!=target.Template.TemplateId
             ||rule.Template.ResourceHash!=target.Template.ResourceHash||rule.Template.WornSlot!=target.Template.WornSlot
             ||rule.Grade!=3||target.Template.WornSlot>7

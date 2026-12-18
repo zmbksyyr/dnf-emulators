@@ -67,15 +67,20 @@ internal static partial class CommerceIntegrationTests
     }
     private static async Task<LocalNameTagState> NameTagPurchase(Fixture fixture,Socket socket,uint[] commodities,ushort sequence,long cera,int count)
     {
+        var before=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
         await Send(socket,64,NameTagCart(commodities),sequence);
         for(int i=0;i<commodities.Length;i++)Check.Bytes(CashCartAck(commodities[i],(uint)i,(uint)commodities.Length-1),(await Expected(socket,1,64,sequence)).Body);
         byte[] wallet=new byte[13];wallet[0]=1;BinaryPrimitives.WriteUInt32LittleEndian(wallet.AsSpan(1),checked((uint)cera));
-        Check.Bytes(wallet,(await Expected(socket,0,53,sequence)).Body);AssertBag((await Expected(socket,0,13,sequence)).Body,500,checked((uint)count));
+        Check.Bytes(wallet,(await Expected(socket,0,53,sequence)).Body);
+        long mileage=before.Mileage+(before.Cera-cera)/100;
+        if(mileage!=before.Mileage)
+            Check.Bytes(LocalMileagePackets.Change(before.Mileage,mileage),(await Expected(socket,0,524,sequence)).Body);
+        AssertBag((await Expected(socket,0,13,sequence)).Body,500,checked((uint)count));
         var state=fixture.Account.Selected!.Gameplay.NameTag??throw new InvalidDataException("Committed name tag state is absent");
         AssertNameTagPair((await Expected(socket,0,2,sequence)).Body,1,state);
         AssertNameTagPair((await Expected(socket,0,2,sequence)).Body,0,state);
         await CashCartBarrier(socket,checked((ushort)(sequence+1000)));
-        var saved=await fixture.Store.ReadAssetsAsync(fixture.Account,default);Check.Equal(cera,saved.Cera);Check.Equal((long)count,LocalItemRules.All(saved).Sum(row=>(long)row.Count));
+        var saved=await fixture.Store.ReadAssetsAsync(fixture.Account,default);Check.Equal(cera,saved.Cera);Check.Equal(mileage,saved.Mileage);Check.Equal((long)count,LocalItemRules.All(saved).Sum(row=>(long)row.Count));
         Check.True(LocalItemRules.All(saved).All(row=>row.Template.TemplateId!=CashNameTagTests.Template&&row.Template.TemplateId!=CashNameTagTests.OtherTemplate));
         return state;
     }
@@ -100,7 +105,8 @@ internal static partial class CommerceIntegrationTests
         var wallet=await Expected(socket,0,53,11);Check.Equal(cera,(long)BinaryPrimitives.ReadUInt32LittleEndian(wallet.Body.AsSpan(1)));
         Check.Equal((byte)2,(await Expected(socket,0,13,11)).Body[0]);
         await Send(socket,120,[],12);await Expected(socket,1,120,12);
-        AssertNameTagPair((await Expected(socket,0,2,12)).Body,3,expected);
+        // C120 town binding sends the full local actor in Mode1. Mode3 is tested separately.
+        AssertNameTagPair((await Expected(socket,0,2,12)).Body,1,expected);
         Check.Equal(cera,(await fixture.Store.ReadAssetsAsync(fixture.Account,default)).Cera);
     }
     internal static async Task CashNameTagTcp()

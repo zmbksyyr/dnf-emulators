@@ -5,13 +5,17 @@ namespace Serve100.Host;
 
 public static class LocalUniqueAvatarActionModule
 {
+    private static bool FullProfile(RouteContext context)=>context.NativeTownProfile140||Serve100.Protocol.Native.NativeGameCodec.Enabled;
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(Action<IEnumerable<uint>> prepare)
-    {yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1786),new Handler(prepare));}
+    {
+        BodyProbes.Register(1786,new ParseBodyProbe(body=>LocalUniqueAvatarActionPackets.Read(body)));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1786),new Handler(prepare));
+    }
     public static LocalCharacterView Decorate(RouteContext context,LocalCharacterView view)
     {
         var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();var state=context.Session.Snapshot.Get<LocalUniqueAvatarActionState>();
         var run=context.Session.Snapshot.Get<LocalDungeonState>();
-        return context.NativeTownProfile140&&account is not null&&state is {Action:>1}&&state.Character==view.Id
+        return FullProfile(context)&&account is not null&&state is {Action:>1}&&state.Character==view.Id
             &&state.Current(account,DateTimeOffset.UtcNow.ToUnixTimeSeconds())
             &&(run is null||!run.Current(account)||run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting)
             ?view with {UniqueAvatarAction=new(state.Action,state.Kind)}:view;
@@ -23,7 +27,7 @@ public static class LocalUniqueAvatarActionModule
             byte action=LocalUniqueAvatarActionPackets.Read(packet.Body);LocalUniqueAvatarActionOutcome result;
             try
             {
-                if(!context.NativeTownProfile140)throw new InvalidDataException("Unique avatar action requires matching native140 launcher/server profiles");
+                if(!FullProfile(context))throw new InvalidDataException("Unique avatar action requires matching native140 launcher/server profiles");
                 var character=context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected??throw new InvalidDataException("No selected avatar owner");
                 if(action is 2 or 3)
                 {
@@ -38,8 +42,10 @@ public static class LocalUniqueAvatarActionModule
             if(result.State is not null)
             {
                 var account=context.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+                var actor=LocalEntryModule.View(account.Selected!);
+                if(result.State.Action==1)actor=actor with {UniqueAvatarAction=new(1,0)};
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2,packet.Sequence,
-                    LocalActorProjection.Mode0(context,LocalEntryModule.View(account.Selected!))),token);
+                    LocalActorProjection.Mode0(context,actor)),token);
             }
             else await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1786,packet.Sequence,LocalUniqueAvatarActionPackets.Rejected()),token);
             await context.RecordResultAsync("LocalUniqueAvatarAction"+result.Status,result.Reason??"Native cosmetic state projected; ClientUI NOT_OBSERVED");

@@ -116,11 +116,22 @@ internal static class CashGoldPurchaseTests
         Check.Equal(LocalCommerceStatus.Rejected,(await Buy(3005,Sku,99)).Result);Check.Equal(paid,Facts(f.File));
         // Gold cannot pay the CERA line, and the complete cart rolls back without charging the Gold line.
     }
-    private static Task Actual()
+    private static async Task Actual()
     {
         using var config=EffectiveConfiguration.Load(Program.Root);using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
-        var catalog=new LocalCommerceCatalog(provider);catalog.Prepare();
-        var items=new LocalPvfItemTemplates(provider);items.Prepare(catalog.TemplateIds);catalog.PrepareGiftBoxes(catalog.TemplateIds,items);
+        var catalog=new LocalCommerceCatalog(provider);bool previous=ResourcePins.Strict;
+        Check.Equal(LocalPremiumRules.GrowthSourceHash,provider.Probe("stackable/cash/chn_490706835.stk").Sha256);
+        Check.Equal(LocalPremiumRules.KingSourceHash,provider.Probe("stackable/cash/chn_490706836.stk").Sha256);
+        try{ResourcePins.Strict=!string.Equals(config.Settings["Resources:StrictContentPins"],"false",StringComparison.OrdinalIgnoreCase);catalog.Prepare();}
+        finally{ResourcePins.Strict=previous;}
+        var items=new LocalPvfItemTemplates(provider);
+        // Match Program.cs startup: register acquisition-specific templates before
+        // preparing the remaining ordinary sources, which skip known identities.
+        items.RegisterGiftTemplates(catalog.NpcPurchaseTemplates);
+        // TemplateIds also gains indirect gift rewards during PrepareGiftBoxes. A
+        // seven-day contract available inside a gift is still a service at checkout.
+        var shopSources=catalog.TemplateIds;
+        catalog.PrepareGiftBoxes(shopSources,items);items.Prepare(catalog.TemplateIds);
         var offer=catalog.ResolveCash(Character,105871);Check.Equal(490708134u,offer.TemplateId);Check.Equal(1u,offer.Count);
         Check.Equal(4000000u,offer.Gold);Check.Equal(0u,offer.Cera);Check.True(catalog.TemplateIds.Contains(offer.TemplateId));
         var resources=new CommerceResourceTexts(provider);string path=resources.Resolve("stackable",offer.TemplateId);
@@ -128,13 +139,62 @@ internal static class CashGoldPurchaseTests
         Check.True(items.Get(offer.TemplateId) is {} prepared&&LocalItemRules.SameBoxSourceTemplate(source,prepared));
         Check.True(source.ResourceExpiration is null);Check.Equal(0u,source.RelativeLifetimeSeconds);Check.True(catalog.FindGiftBox(offer.TemplateId) is null);
         for(uint sku=105723;sku<=105735;sku++)Check.Throws<InvalidDataException>(()=>catalog.ResolveCash(Character,sku));
-        foreach(uint sku in new uint[]{105770,105771,103061})
+        foreach(uint sku in new uint[]{105770,105771,103061,105772})
         {
             var premium=catalog.ResolveCash(Character,sku);LocalPremiumRules.RequireOffer(premium);
-            Check.True(!catalog.TemplateIds.Contains(premium.TemplateId));
+            Check.True(!shopSources.Contains(premium.TemplateId));
+            if(catalog.TemplateIds.Contains(premium.TemplateId))Check.True(catalog.GiftTemplateIds.Contains(premium.TemplateId));
         }
-        Check.Throws<InvalidDataException>(()=>catalog.ResolveCash(Character,105772));
-        return Task.CompletedTask;
+        var king=catalog.ResolveCash(Character,105773);
+        Check.Equal(LocalPremiumRules.KingOffer,king);
+        Check.Throws<InvalidDataException>(()=>LocalCashPaymentRules.RequireOffer(king with {Gold=1}));
+        Check.Throws<InvalidDataException>(()=>LocalCashPaymentRules.RequireOffer(king with {AccountLimit=2}));
+        Check.True(catalog.FindGiftBox(king.TemplateId) is {RandomUse:true,RequestOpcode:160,RandomPools.Length:4});
+        await Contracts(catalog,items);
+    }
+    private static async Task Contracts(LocalCommerceCatalog catalog,LocalPvfItemTemplates items)
+    {
+        var f=await QuestCinematicTests.Fixture.Create("contract-gold");
+        var next=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[],new(Gold:8_000_000-f.Assets.Gold,Cera:2000-f.Assets.Cera));
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,next,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var now=DateTimeOffset.UtcNow;
+        var executor=new LocalCommerceExecutor(f.Store,catalog,items,new FoundationExecutor(),clock:()=>now);
+        // 3060 121438 C64 100205 rejects the auction coupon even with sufficient
+        // funds. No fee, listing or stall service is granted by this catalog.
+        var coupon=LocalCommercePackets.ReadCashSelections(Convert.FromHexString("0000010000FFFF6D8701000000000000000000")).Single();
+        Check.Equal(100205u,coupon.Commodity);
+        var buy=new LocalCashBuyCommand(2000,coupon.Commodity)
+            {Selections=[new(coupon.Commodity,coupon.AvatarFlag,coupon.AbilityId,coupon.PurchaseModel)]};
+        string before=f.Facts();
+        var refused=await executor.ExecuteAsync(buy,f.Context(),default);
+        Check.True(refused.Prepared is null&&refused.Outcome is LocalCommerceOutcome {Result:LocalCommerceStatus.Rejected,Error:20});
+        Check.Bytes(Convert.FromHexString("00140000FFFFFFFF6D870100000000000000000000000000"),
+            LocalCommercePackets.CashRejected(coupon.Commodity,((LocalCommerceOutcome)refused.Outcome!).Error));
+        Check.Equal(before,f.Facts());Check.Equal(2000L,(await f.Store.ReadAssetsAsync(f.Account,default)).Cera);
+        async Task Run(LocalCommerceCommand command,LocalCommerceStatus status)
+        {
+            var effect=await executor.ExecuteAsync(command,f.Context(),default);using var prepared=effect.Prepared;
+            var publication=prepared?.Success??effect;if(prepared?.Commit() is {} failure)publication=failure;
+            var result=(LocalCommerceOutcome)publication.Outcome!;Check.Equal(status,result.Result);
+            if(result.Apply){f.Account=result.Account;f.Assets=result.Assets!;}
+        }
+        await Run(new LocalCashBuyCommand(2001,105772),LocalCommerceStatus.CashBought);
+        long stamp=now.ToUnixTimeSeconds();
+        Check.Equal(6_000_000L,f.Assets.Gold);Check.Equal(stamp+7*86400,f.Account.Premium.GrowthExpiresAt);
+        Check.Equal(121u,LocalPremiumRules.GrowthExperience(f.Account.Premium,101,now));
+        Check.Equal(101u,LocalPremiumRules.GrowthExperience(f.Account.Premium,101,now.AddDays(7)));
+        await Run(new LocalCashBuyCommand(2002,105773),LocalCommerceStatus.CashBought);
+        Check.Equal(4_500_000L,f.Assets.Gold);Check.Equal(stamp+3*86400,f.Account.Premium.SkillMasterExpiresAt);
+        Check.True(f.Assets.CashPurchases.ContainsKey(145));
+        await f.Reconnect(Guid.NewGuid());
+        await Run(new LocalCashBuyCommand(2003,105773),LocalCommerceStatus.Rejected);
+        Check.Equal(4_500_000L,f.Assets.Gold);
+        Check.True(!f.Assets.Items.Any(row=>row.Template.TemplateId is 490706835 or 490706836 or 44 or 31 or 10000388 or 2660409));
+        Check.Equal(stamp+10*86400,f.Account.Premium.GrowthExpiresAt);
+        Check.Equal(stamp+3*86400,f.Account.Premium.SkillMasterExpiresAt);
+        Check.Equal(stamp+3*86400,f.Account.Premium.ConquerorExpiresAt);
+        Check.Equal(stamp+3*86400,f.Account.Premium.CrystalExpiresAt);
     }
 }
 

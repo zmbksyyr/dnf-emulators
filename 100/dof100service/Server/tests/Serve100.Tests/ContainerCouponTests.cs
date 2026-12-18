@@ -3,6 +3,7 @@ using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
@@ -28,6 +29,7 @@ internal static class ContainerCouponTests
         yield return("Container coupons SQLite source capacity rollback proof and reconnect",Storage);
         yield return("Container422 no invented ACK committed capacity send failure and replay",()=>Handler());
         yield return("Container422 quick-slot source native request commit and replay",()=>Handler(7));
+        yield return("Container422 native length probe retains the high byte for all supported slot ranges",Padded);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual100 container coupons all registered41 inventory22 cargo sources",Actual);}
@@ -109,6 +111,24 @@ internal static class ContainerCouponTests
     private sealed class Bootstrap(QuestCinematicTests.Fixture f,ICommandExecutor inner):ICommandExecutor
     {public ValueTask<CommandEffect> ExecuteAsync(SessionCommand c,CommandContext context,CancellationToken token)=>c is ObserveFrameCommand {Name:"CouponBoot"}
         ?ValueTask.FromResult(new CommandEffect("CouponBoot",new Boot(f))):inner.ExecuteAsync(c,context,token);}
+    private static Task Padded()
+    {
+        _=LocalContainerCouponModule.Routes().ToArray();
+        var probe=BodyProbes.For(422)!;
+        int block=Cn115CipherDispatch.Slots[Cn115CipherDispatch.SelectAlgo(422)].BlockSize;
+        WirePacket Decode(byte[] raw)=>PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ClientToServer);
+        byte[] Frame(byte[] body)=>PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,422,9,body);
+        foreach(byte slot in new byte[]{3,8,65,120})
+        {
+            var padded=new byte[block];padded[0]=slot;
+            var options=NativeGameCodec.LengthCandidates(Frame(padded)).Select(Decode).ToArray();
+            Check.Equal(1,options[0].Body.Length);Check.Bytes([slot,0],options.Single(probe.Accepts).Body);
+            Check.True(!probe.Accepts(Decode(Frame([slot,0,1]))));
+        }
+        foreach(byte slot in new byte[]{0,2,9,64,121})
+            Check.True(!probe.Accepts(Decode(Frame([slot,0]))));
+        return Task.CompletedTask;
+    }
     private static async Task Handler(ushort? quickSlot=null)
     {
         var(f,c)=await Create();

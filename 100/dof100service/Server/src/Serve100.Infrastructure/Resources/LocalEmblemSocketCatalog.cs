@@ -19,6 +19,51 @@ public sealed class LocalEmblemSocketCatalog(PvfResourceProvider provider):ILoca
     private ImmutableDictionary<ushort,ImmutableArray<ushort>>? _socketTypes;
     private ResourceIndex? _stackableIndex;
     private readonly Dictionary<uint,ushort> _emblemColors=[];
+    // Cache indexed templates only. Rechecking a prepared plan uses the same PVF facts without reading files.
+    private readonly Dictionary<uint,string?> _socketMaterials=[];
+    private readonly Dictionary<uint,(ushort WornSlot,byte Rarity,string Hash)?> _socketEquipment=[];
+    public string? SocketMaterialHash(uint templateId)
+    {
+        lock(_gate)
+        {
+            if(_socketMaterials.TryGetValue(templateId,out var known))return known;
+            _stackableIndex??=provider.ReadCommerceIndex("stackable");
+            if(!_stackableIndex.Entries.TryGetValue(templateId,out string? path))return null;
+            return _socketMaterials[templateId]=IsSocketMaterial(new GiftResourceScript(_resources.Text(path)))?_resources.Hash(path):null;
+        }
+    }
+    internal static bool IsSocketMaterial(GiftResourceScript script)
+    {
+        // Job, level and lifetime come from the stored template and are checked on the actual instance.
+        if(script.Section("stackable type")!="`[etc]` 0"||script.Section("action type")!="`[add equipment socket]`"
+            ||script.Section("usable job").Length==0||script.Section("minimum level")!="1")return false;
+        var action=script.Fields.Where(f=>f.Name is "action type" or "/action type").ToArray();
+        if(action.Length!=2||action[0].Name!="action type"||action[1].Value.Length!=0||action[0].End!=action[1].Start)return false;
+        if(script.Fields.Any(f=>f.Name is not ("name" or "explain" or "flavor text" or "grade" or "rarity"
+            or "usable job" or "/usable job" or "minimum level" or "attach type" or "weight" or "price" or "value"
+            or "icon" or "icon mark" or "stackable type" or "move wav" or "expiration date" or "stack limit"
+            or "action type" or "/action type" or "action usable place" or "/action usable place" or "item category"
+            or "/item category" or "purchase limit" or "/purchase limit" or "need material" or "/need material"
+            or "hide booster info")))return false;
+        var places=script.Fields.Where(f=>f.Name is "action usable place" or "/action usable place").ToArray();
+        return places.Length==0||places.Length==2&&places[0].Name=="action usable place"&&places[1].Name=="/action usable place"
+            &&places[0].End==places[1].Start&&places[1].Value.Length==0
+            &&places[0].Value is "`[seria room]` `[village]` `[dont use assult]`" or "`[village]` `[seria room]`";
+    }
+    public (ushort WornSlot,byte Rarity,string Hash)? SocketEquipment(uint templateId)
+    {
+        lock(_gate)
+        {
+            if(_socketEquipment.TryGetValue(templateId,out var known))return known;
+            if(_resources.TryResolve("equipment",templateId) is not {} path)return null;
+            string text=_resources.Text(path);
+            var type=Regex.Match(CommerceResourceTexts.Section(text,"equipment type").Trim(),@"^`\[(?<type>[^\]]+)\]`(?:\s+\d+)?$");
+            if(!type.Success||!WornSlots.TryGetValue(type.Groups["type"].Value,out var slot)
+                ||!byte.TryParse(CommerceResourceTexts.Section(text,"rarity").Trim(),NumberStyles.None,CultureInfo.InvariantCulture,out var rarity)
+                ||rarity>7)return _socketEquipment[templateId]=null;
+            return _socketEquipment[templateId]=(slot,rarity,_resources.Hash(path));
+        }
+    }
     public ImmutableArray<ushort> EquipmentSocketTypes(ushort wornSlot)
     {
         lock(_gate)
@@ -40,14 +85,25 @@ public sealed class LocalEmblemSocketCatalog(PvfResourceProvider provider):ILoca
                 string text=_resources.Text(path);
                 if(CommerceResourceTexts.Block(text,"stackable type").Contains("[avatar emblem]",StringComparison.OrdinalIgnoreCase))
                 {
-                    var target=Regex.Match(CommerceResourceTexts.Block(text,"avatar emblem target type"),
-                        @"`\[(?<color>[A-DSM]) socket\]`",RegexOptions.IgnoreCase);
-                    if(target.Success)bit=ColorBit(target.Groups["color"].Value);
+                    bit=TargetMask(new GiftResourceScript(text));
                 }
             }
             _emblemColors[templateId]=checked((ushort)bit);
             return bit;
         }
+    }
+    // One item can list several socket colours in a single field or repeat the field.
+    internal static ushort TargetMask(GiftResourceScript script)
+    {
+        ushort mask=0;
+        foreach(var field in script.Fields.Where(f=>f.Name=="avatar emblem target type"))
+        {
+            var tokens=Regex.Match(field.Value,@"^`\[(?<color>[ABCDSM]) socket\]`(?:\s+`\[(?<color>[ABCDSM]) socket\]`)*$",
+                RegexOptions.CultureInvariant|RegexOptions.IgnoreCase);
+            if(!tokens.Success)return 0;
+            foreach(Capture color in tokens.Groups["color"].Captures)mask|=ColorBit(color.Value);
+        }
+        return mask;
     }
     private ImmutableDictionary<ushort,ImmutableArray<ushort>> Load()
     {

@@ -1,17 +1,19 @@
 using System.Buffers.Binary;
+using System.Collections.Immutable;
 using System.Net;
 using System.Net.Sockets;
 using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
 /// <summary>
 /// 100CN 城镇互见 / 普通组队 / UDP 中继的独立合成测试：验证服务端状态机、字节布局、发送顺序和端口中继。
 /// </summary>
-internal static class PartyWorldTests
+internal static partial class PartyWorldTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
@@ -19,6 +21,12 @@ internal static class PartyWorldTests
         yield return("Party world town presence movement area change and disconnect",TownPresence);
         yield return("Party world peer projection forwards own mode1 between mode0 and 0/3",PeerBinding);
         yield return("Party world invite answer kick leader leave chat and disconnect",PartyLifecycle);
+        yield return("Party world repeated C12 with a live roster never emits a failure announcement",CreateWithRoster);
+        yield return("Party world C17 town and solo Fate echo before ACK without leaking to town",SelfChat);
+        yield return("Party world native C17 megaphone is refused privately without spending items",Megaphone);
+        yield return("Megaphone 123607 server C17 spends once and sends N118 N14 A17 to the online owner",ServerMegaphone);
+        yield return("Party C10 C11 and C166 preserve request identity and exclude reselected peers",SelectionGuards);
+        yield return("Party dungeon forwards only newly committed C46 and C117 events after both loads",SettlementForwarding);
         yield return("Party world UDP relay endpoint table probe and forwarding",RelayAndProbe);
     }
 
@@ -41,6 +49,8 @@ internal static class PartyWorldTests
         var choiceRefuse=LocalPartyWorldPackets.ReadPeerAnswer(Hex("0100 00 01000000"));
         Check.True(choiceRefuse.Refused);
         Check.Throws<ProtocolException>(()=>LocalPartyWorldPackets.ReadPeerAnswer(Hex("0100 00 00000000 01")));
+        Check.Throws<ProtocolException>(()=>LocalPartyWorldPackets.ReadPeerAnswer(Hex("0100 00 01000000 01")));
+        Check.Throws<ProtocolException>(()=>LocalPartyWorldPackets.ReadPeerAnswer(Hex("0100 00 01000000 8501")));
         Check.Throws<ProtocolException>(()=>LocalPartyWorldPackets.ReadPeerAnswer(Hex("0100 02 000000")));
         Check.Equal((byte)2,LocalPartyWorldPackets.ReadSlot([2,0,0,0]));
         Check.Throws<ProtocolException>(()=>LocalPartyWorldPackets.ReadSlot([4]));
@@ -84,9 +94,9 @@ internal static class PartyWorldTests
         return Task.CompletedTask;
     }
 
-    private sealed class Peer(ushort actor,string name,byte town,byte area,ushort x=450,ushort y=234)
+    private sealed class Peer(ushort actor,string name,byte town,byte area,ushort x=450,ushort y=234,ICommandExecutor? executor=null)
     {
-        public GameSession Session {get;}=new(8,new FoundationExecutor());
+        public GameSession Session {get;}=new(8,executor??new FoundationExecutor());
         public List<byte[]> Out {get;}=[];
         public ushort Actor {get;}=actor;
         public string Name {get;}=name;
@@ -128,6 +138,279 @@ internal static class PartyWorldTests
     private static async Task Enter(LocalPartyWorld world,Peer peer)
         =>await world.EnterTownAsync(peer.Session,peer.View() with {Town=peer.Town,Area=peer.Area,X=peer.X,Y=peer.Y},peer.Profile(),CancellationToken.None);
 
+    private sealed record Select(ushort Actor,LocalDungeonPhase Phase=LocalDungeonPhase.Idle,bool SameRun=true):SessionCommand;
+    private sealed record Remember(LocalDungeonPendingConfirmationState Pending):SessionCommand;
+    private sealed record Scene(ImmutableArray<IModuleState> StateChanges):IModuleOutcome
+    {public string Status=>"Ready";}
+    private sealed class PartyExecutor:ICommandExecutor
+    {
+        public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+        {
+            if(command is Select select)
+            {
+                var stats=new[]{"hp_max","mp_max","strength","vitality","intelligence","spirit","fire_resistance",
+                    "water_resistance","dark_resistance","light_resistance","inventory_limit","hp_regen_speed",
+                    "mp_regen_speed","move_speed","attack_speed","cast_speed","hit_recovery","jump_power","weight"};
+                var character=new LocalCharacter(select.Actor,0,"Test",0,100,1,1,new LocalCharacterStats(stats.ToImmutableDictionary(k=>k,_=>100L)),
+                    38,1,450,234,5,0,"hash");
+                var account=new LocalAccountSnapshot("local",context.SessionId,1,LocalEntryPhase.TownReady,[character],character);
+                var run=new LocalDungeonState(context.SessionId,1,character.Id,select.Phase,0,[]){RunId=Guid.NewGuid()};
+                var fate=new LocalFateState(context.SessionId,1,character.Id,select.SameRun?run.RunId:Guid.NewGuid(),[])
+                    {Authorized=select.Phase!=LocalDungeonPhase.Idle};
+                return ValueTask.FromResult(new CommandEffect("Scene",new Scene([account,run,fate])));
+            }
+            if(command is Remember saved)return ValueTask.FromResult(new CommandEffect("Scene",new Scene([saved.Pending])));
+            var current=context.Snapshot.Get<LocalAccountSnapshot>()!;
+            if(command is LocalDungeonPartyRosterCommand)
+                return ValueTask.FromResult(new CommandEffect("Roster",new LocalDungeonOutcome(LocalDungeonStatus.Sync,current,
+                    context.Snapshot.Get<LocalDungeonState>()!)));
+            if(command is LocalDungeonFollowCommand follow)
+            {
+                var next=follow.Leader with {Owner=context.SessionId,CharacterId=current.Selected!.Id,RunId=Guid.NewGuid()};
+                return ValueTask.FromResult(new CommandEffect("Follow",new LocalDungeonOutcome(LocalDungeonStatus.EntryStarted,current,next,true)));
+            }
+            var create=(LocalOrdinaryPartyCreateCommand)command;
+            var party=new LocalOrdinaryPartyState(context.SessionId,1,current.Selected!.Id,0,create.KindRaw,create.TitleStyle,
+                create.TitleBytes,create.Capacity,create.Difficulty,create.DetailRaw8,create.OptionsRaw);
+            return ValueTask.FromResult(new CommandEffect("Party",new LocalOrdinaryPartyOutcome(create.Supported,current,party)));
+        }
+    }
+    private static async Task Dispatch(IFrameHandler handler,Peer peer,ushort opcode,byte[] body)
+    {
+        var request=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,opcode,77,body),
+            TransportKind.Game,PacketDirection.ClientToServer);
+        await handler.HandleAsync(request,new RouteContext(peer.Session,peer.Send,(_,_)=>ValueTask.CompletedTask)
+            {NativePartyNotices=true},default);
+    }
+    private static async Task CreateWithRoster()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var leader=new Peer(1,"Tom",38,1,executor:new PartyExecutor());var other=new Peer(2,"Eva",38,1);
+        await using var owner=leader.Session;await using var guest=other.Session;
+        await owner.SubmitAsync(new Select(1));
+        await Register(world,leader,1,"local");await Register(world,other,2,"other");
+        await Enter(world,leader);await Enter(world,other);
+        var handler=LocalOculusModule.Routes([],new OculusPartyTests.Catalog(),world).Single(x=>x.Key.Opcode==12).Value;
+        byte[] preset=Hex("000504000000000500000000000007");
+        leader.Clear();
+        await Dispatch(handler,leader,12,preset);
+        Check.Bytes([1],leader.Frames().Single(f=>f.Class==1&&f.Opcode==12).Body);
+        Check.True(!leader.Frames().Any(f=>f.Opcode==488));
+        await world.InviteAsync(owner,new(2,0,0,0,0),21,default);
+        await world.AnswerAsync(guest,new(1,0,false),22,default);
+        Check.True(await world.PartyHasMultipleMembersAsync(owner,default));
+        leader.Clear();other.Clear();
+        await Dispatch(handler,leader,12,preset);
+        var frames=leader.Frames();
+        Check.Equal((ushort)12,frames.First().Opcode);
+        Check.Bytes([1],frames.Single(f=>f.Class==1&&f.Opcode==12).Body);
+        Check.Equal(4,frames.Count);
+        foreach(var notices in new[]{frames.Skip(1).ToArray(),other.Frames().ToArray()})
+        {
+            Check.True(notices.Select(f=>(f.Class,f.Opcode)).SequenceEqual(new (byte,ushort)[]{(0,9),(0,153),(0,9)}));
+            Check.Bytes([1,0,15,39],notices[0].Body[..4]);
+            Check.Equal((byte)2,notices[0].Body[40]);
+            Check.Bytes([1,0,1,0,..notices[0].Body[4..]],notices[2].Body);
+        }
+        leader.Clear();preset[2]=2;
+        await Dispatch(handler,leader,12,preset);
+        Check.Bytes([0,0,0],leader.Frames().Single(f=>f.Class==1&&f.Opcode==12).Body);
+        Check.Equal(1,leader.Frames().Count(f=>f.Class==0&&f.Opcode==488));
+        Check.True(await world.PartyHasMultipleMembersAsync(owner,default));
+    }
+    private static async Task Megaphone()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var sender=new Peer(7,"Tom",38,1,executor:new PartyExecutor());var other=new Peer(2,"Eva",38,1);
+        await using var owner=sender.Session;await using var guest=other.Session;
+        await owner.SubmitAsync(new Select(7));
+        await Register(world,sender,1,"local");await Register(world,other,2,"other");
+        await Enter(world,sender);await Enter(world,other);
+        sender.Clear();other.Clear();
+        var handler=new LocalPartyWorldModule(world);
+        bool Probe(byte[] body)=>handler.Accepts(new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,17,77,false,body,[]));
+        var before=owner.Snapshot;
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            byte[] server=Hex("0B000041000000020000002331");
+            NativeGameCodec.Enabled=false;
+            Check.True(!Probe(server));
+            NativeGameCodec.Enabled=true;
+            foreach(var invalid in new[]{server[..^1],Hex("0B000000800000020000002331"),Hex("0B00004100000002000000233101"),
+                Hex("0B000041000000020000000031"),Hex("0F000041000000020000002331")})
+                Check.True(!Probe(invalid));
+            foreach(var body in new[]{server,Hex("0D0000420000000E000000B2E2CAD4C0AEB0C861626331323300000000000000")})
+            {
+                Check.True(Probe(body));
+                await Dispatch(handler,sender,17,body);
+                var frames=sender.Out.Select(raw=>PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient)).ToList();
+                Check.Equal(body[0]==13?1:2,frames.Count);
+                Check.True(frames[0] is {Class:1,Opcode:17,Sequence:77});
+                if(body[0]==13)Check.Bytes(Hex("00460100000000000000000000000000"),frames[0].Body);
+                else
+                {
+                    Check.Bytes(Hex("00010000000000000000000000000000"),frames[0].Body);
+                    Check.True(frames[1] is {Class:0,Opcode:488,Sequence:77});
+                    Check.Bytes(LocalServerNoticePackets.Announcement("喇叭功能尚未开放，未消耗道具。"),frames[1].Body);
+                }
+                Check.Equal(0,other.Out.Count);Check.Equal(before,owner.Snapshot);
+                sender.Clear();
+            }
+            await Dispatch(handler,sender,17,Hex("03010000000000020000002331000000"));
+            Check.True(sender.Frames().Any(f=>f.Opcode==12));
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+    }
+    private static async Task SelfChat()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var sender=new Peer(7,"Tom",38,1,executor:new PartyExecutor());var other=new Peer(2,"Eva",38,1);
+        await using var owner=sender.Session;await using var guest=other.Session;
+        await owner.SubmitAsync(new Select(7));
+        await Register(world,sender,1,"local");await Register(world,other,2,"other");
+        await Enter(world,sender);await Enter(world,other);
+        var handler=new LocalPartyWorldModule(world);
+        byte[] town=Hex("03010000000000020000002331000000");
+        byte[] solo=Hex("02010000000000020000002334000000");
+        void AssertEcho(string expected)
+        {
+            var frames=sender.Frames();Check.Equal(2,frames.Count);
+            Check.Equal((byte)0,frames[0].Class);Check.Equal((ushort)12,frames[0].Opcode);Check.Bytes(Hex(expected),frames[0].Body);
+            Check.Equal((byte)1,frames[1].Class);Check.Equal((ushort)17,frames[1].Opcode);Check.Bytes([1],frames[1].Body);
+            Check.Equal((ushort)77,PacketCodec.Decode(sender.Out.Last(),TransportKind.Game,PacketDirection.ServerToClient).Sequence);
+        }
+        sender.Clear();other.Clear();
+        await Dispatch(handler,sender,17,town);
+        AssertEcho("0307000002000000233100000000");
+        Check.Bytes(Hex("0307000002000000233103000000546F6D"),other.Frames().Single(f=>f.Opcode==12).Body);
+        sender.Clear();other.Clear();
+        await Dispatch(handler,sender,17,solo);
+        Check.Equal(0,sender.Out.Count);Check.Equal(0,other.Out.Count);
+        await world.SetInDungeonAsync(owner,true,default);
+        sender.Clear();other.Clear();
+        foreach(var invalid in new[]{new Select(7,LocalDungeonPhase.Loading),new Select(7,LocalDungeonPhase.Ready,false),new Select(8,LocalDungeonPhase.Ready)})
+        {
+            await owner.SubmitAsync(invalid);
+            await Dispatch(handler,sender,17,solo);
+            Check.Equal(0,sender.Out.Count);
+        }
+        await owner.SubmitAsync(new Select(7,LocalDungeonPhase.Ready));
+        await Dispatch(handler,sender,17,solo);
+        AssertEcho("0207000002000000233400000000");
+        sender.Clear();solo[11]=0x41;solo[12]=0x42;
+        await Dispatch(handler,sender,17,solo);
+        AssertEcho("0207000002000000414200000000");
+        Check.Equal(0,other.Out.Count);
+    }
+
+    private static async Task SelectionGuards()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var a=new Peer(1,"Tom",38,1,executor:new PartyExecutor());var b=new Peer(2,"Eva",38,1,executor:new PartyExecutor());
+        await using var owner=a.Session;await using var guest=b.Session;
+        await owner.SubmitAsync(new Select(1));await guest.SubmitAsync(new Select(2));
+        await Register(world,a,1,"first");await Register(world,b,2,"second");
+        await Enter(world,a);await Enter(world,b);
+        var handler=new LocalPartyWorldModule(world);
+        await world.InviteAsync(owner,new(2,0,0,0,0),1,default);
+        await Check.ThrowsAsync<ProtocolException>(()=>Dispatch(handler,b,11,Hex("0100 00 01000000 0200")));
+        b.Clear();await Dispatch(handler,b,11,Hex("0100 00 00000000"));
+        Check.Bytes([1,1,0,0],b.Frames().Single(f=>f.Class==1&&f.Opcode==11).Body);
+        a.Clear();b.Clear();await Dispatch(handler,b,166,[]);
+        Check.Bytes(Hex("02 0100 64000000 0200 64000100"),b.Frames().Single(f=>f.Class==0&&f.Opcode==153).Body);
+        Check.Equal(0,a.Out.Count);
+        await owner.SubmitAsync(new Select(3));
+        b.Clear();await Dispatch(handler,a,166,[]);
+        await Dispatch(handler,b,166,[]);
+        Check.Bytes(Hex("01 0200 64000100"),b.Frames().Single(f=>f.Opcode==153).Body);
+        await Dispatch(handler,b,17,Hex("02010000000000020000002334000000"));
+        Check.Equal(0,a.Out.Count);
+        Check.Equal(1,b.Frames().Count(f=>f.Class==0&&f.Opcode==12));
+        b.Clear();
+        await world.WhisperAsync(guest,new(1,"hello"u8.ToArray(),"Tom"u8.ToArray()),default);
+        Check.Equal(0,a.Out.Count);
+        Check.Bytes(LocalFriendPackets.Whisper(LocalFriendPackets.WhisperMode,LocalFriendPackets.WhisperOffline,
+            "Tom"u8.ToArray(),0,"hello"u8.ToArray()),b.Frames().Single(f=>f.Class==0&&f.Opcode==65).Body);
+        await world.SendDirectoryAsync(owner,default);
+        Check.Equal(0,a.Out.Count);
+        await Dispatch(handler,a,10,Hex("0200 01 44332211 88776655"));
+        Check.Bytes([0,19,0,1],a.Frames().Single(f=>f.Class==1&&f.Opcode==10).Body);
+    }
+
+    private sealed class SettlementProbe:IFrameHandler
+    {
+        public readonly List<(ushort Op,byte Event)> Replayed=[];
+        public readonly TaskCompletionSource Completed=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            byte step=packet.Body[0];
+            if(LocalPartyWorld.Forwarding)
+            {
+                Replayed.Add((packet.Opcode,step));
+                if(step==9)Completed.TrySetResult();
+                return new("Replayed");
+            }
+            if(step==4)
+            {
+                var run=context.Session.Snapshot.Get<LocalDungeonState>()!;
+                var pending=new LocalDungeonPendingConfirmationState(run.Owner,run.Epoch,run.CharacterId,run.RunId,
+                    0,0,1,"room",0,[new(402,[4])]);
+                await context.Session.SubmitAsync(new Remember(pending),token);
+            }
+            return new(step switch
+            {
+                0=>"LocalDungeonSettlementRetiredWindow",1=>"LocalDungeonSettlementResultReplay",
+                2=>"LocalTutorialPlayResult",3=>"LocalDungeonSettlementObjectConfirmed",
+                4 or 5=>"LocalDungeonSettlementPendingConfirmation",6=>"LocalDungeonSettlementEntered",
+                7=>"LocalDungeonSettlementEntryReplay",8=>"LocalDungeonSettlementPersistenceFailure",
+                9=>"LocalDungeonSettlementCompleted",_=>throw new InvalidOperationException()
+            });
+        }
+    }
+    private static async Task SettlementForwarding()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var a=new Peer(1,"Tom",38,1,executor:new PartyExecutor());var b=new Peer(2,"Eva",38,1,executor:new PartyExecutor());
+        await using var owner=a.Session;await using var guest=b.Session;
+        await owner.SubmitAsync(new Select(1,LocalDungeonPhase.Loading));await guest.SubmitAsync(new Select(2));
+        await Register(world,a,1,"first");
+        var target=new RouteContext(guest,b.Send,(_,_)=>ValueTask.CompletedTask){NativePartyNotices=true};
+        await world.RegisterAsync(guest,b.Send,new IPEndPoint(IPAddress.Loopback,40002),19,"second",2,default,target);
+        await Enter(world,a);await Enter(world,b);
+        await world.InviteAsync(owner,new(2,0,0,0,0),1,default);
+        await world.AnswerAsync(guest,new(1,0,false),2,default);
+        var probe=new SettlementProbe();
+        var handlers=LocalPartyDungeonModule.Routes(new ushort[]{37,46,117}.Select(op=>
+            new KeyValuePair<RouteKey,IFrameHandler>(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),probe)),world)
+            .ToDictionary(x=>x.Key.Opcode,x=>x.Value);
+        var run=owner.Snapshot.Get<LocalDungeonState>()! with {Definition=new(1,1,0,0,0,new(0,0,1,[])),Seed=123};
+        await world.StartPartyDungeonAsync(owner,run,default);
+        await Dispatch(handlers[37],a,37,[37]);
+        await Dispatch(handlers[37],b,37,[37]);
+        for(byte step=0;step<=9;step++)
+        {
+            ushort op=step is >=3 and <=8?(ushort)117:(ushort)46;
+            await Dispatch(handlers[op],a,op,[step]);
+        }
+        await probe.Completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Check.True(probe.Replayed.SequenceEqual(new (ushort,byte)[]{(37,37),(117,4),(117,6),(46,9)}));
+        Check.True(b.Frames().Any(f=>f.Class==0&&f.Opcode==120));
+        Check.True(!b.Frames().Any(f=>f.Class==1&&f.Opcode==16));
+    }
+
+    // A town entry and each party publication end with a full directory snapshot.
+    // Implicit parties are never listed. Their incremental roster has marker 9999.
+    private static List<(byte Class,ushort Opcode,byte[] Body)> BeforeEmptyDirectory(Peer peer)
+    {
+        var frames=peer.Frames();
+        var directory=frames.Last();
+        Check.Equal((byte)0,directory.Class);Check.Equal((ushort)9,directory.Opcode);
+        Check.Bytes([0,0,1,0],directory.Body);
+        frames.RemoveAt(frames.Count-1);
+        return frames;
+    }
+
     private static async Task TownPresence()
     {
         await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
@@ -135,7 +418,7 @@ internal static class PartyWorldTests
         foreach(var (p,index) in new[]{(a,0),(b,1),(c,2)})await Register(world,p,(uint)(11+index),"acc"+index);
         await Enter(world,a);
         // Town entry resets the player's own 0/3 to town state 0 (nonzero would remove its entity).
-        var aSelf=a.Frames();Check.Equal(1,aSelf.Count);Check.Equal((ushort)3,aSelf[0].Opcode);
+        var aSelf=BeforeEmptyDirectory(a);Check.Equal(1,aSelf.Count);Check.Equal((ushort)3,aSelf[0].Opcode);
         Check.Equal("01010000",Convert.ToHexString(aSelf[0].Body));
         a.Clear();
         await Enter(world,b);
@@ -149,7 +432,7 @@ internal static class PartyWorldTests
         Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(aFrames[2].Body));
         Check.Equal((uint)38,BinaryPrimitives.ReadUInt32LittleEndian(aFrames[2].Body.AsSpan(2)));
         Check.Equal((byte)1,aFrames[2].Body[6]);
-        var bFrames=b.Frames();
+        var bFrames=BeforeEmptyDirectory(b);
         Check.Equal(4,bFrames.Count);Check.Equal("01020000",Convert.ToHexString(bFrames[0].Body));
         Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(bFrames[1].Body.AsSpan(145)));
         Check.Equal("01010000",Convert.ToHexString(bFrames[2].Body));
@@ -164,7 +447,7 @@ internal static class PartyWorldTests
         Check.Equal((byte)5,moved.Body[6]);
         // A third player in another area sees nobody and is not seen.
         await Enter(world,c);
-        Check.Equal(1,c.Frames().Count);Check.Equal(1,a.Frames().Count);Check.Equal(4,b.Frames().Count);
+        Check.Equal(1,BeforeEmptyDirectory(c).Count);Check.Equal(1,a.Frames().Count);Check.Equal(4,BeforeEmptyDirectory(b).Count);
         // B moves to 38/0: old-area A gets 0/6, new-area C gets 0/2+0/23, and B swaps identities.
         a.Clear();b.Clear();c.Clear();
         await world.EnterTownAsync(b.Session,b.View() with {Town=38,Area=0,X=120,Y=210},b.Profile(),CancellationToken.None);
@@ -173,7 +456,7 @@ internal static class PartyWorldTests
         var cAfter=c.Frames();Check.Equal(3,cAfter.Count);Check.Equal((ushort)2,cAfter[0].Opcode);
         Check.Equal((ushort)3,cAfter[1].Opcode);Check.Equal((ushort)23,cAfter[2].Opcode);
         Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(cAfter[2].Body));
-        var bAfter=b.Frames();Check.Equal(5,bAfter.Count);
+        var bAfter=BeforeEmptyDirectory(b);Check.Equal(5,bAfter.Count);
         Check.Equal("01020000",Convert.ToHexString(bAfter[0].Body));
         Check.Equal((ushort)6,bAfter[1].Opcode);Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(bAfter[1].Body));
         Check.Equal((ushort)2,bAfter[2].Opcode);Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(bAfter[2].Body.AsSpan(145)));
@@ -206,7 +489,7 @@ internal static class PartyWorldTests
         var toA=a.Frames();Check.Equal(3,toA.Count);
         Check.Equal((ushort)2,toA[0].Opcode);Check.Equal((ushort)3,toA[1].Opcode);Check.Equal((ushort)23,toA[2].Opcode);
         // B sees A as mode0, A's own mode1, 0/3 state 0, 0/23.
-        var toB=b.Frames().Skip(1).ToList();
+        var toB=BeforeEmptyDirectory(b).Skip(1).ToList();
         Check.Equal(4,toB.Count);
         Check.Equal((ushort)2,toB[0].Opcode);Check.Equal((byte)0,toB[0].Body[0]);
         Check.Equal((ushort)2,toB[1].Opcode);Check.Bytes(Binding(1),toB[1].Body);
@@ -236,7 +519,7 @@ internal static class PartyWorldTests
         // A pending invite must not survive an explicit refusal.
         await world.AnswerAsync(b.Session,new(1,0,true),12,CancellationToken.None);
         Check.Equal(1,b.Frames().Count);Check.Equal((byte)1,b.Frames()[0].Class);Check.Equal((ushort)11,b.Frames()[0].Opcode);
-        Check.Bytes([1,1,0,1,0],b.Frames()[0].Body);
+        Check.Bytes([1,1,0,0],b.Frames()[0].Body);
         var declined=a.Frames().Single(f=>f.Class==0);Check.Equal((ushort)8,declined.Opcode);Check.Bytes(Hex("0200 0000000000"),declined.Body);
         // Player menu (C10 mode15): ACK10 first, then 0/7 mode15 to the requester.
         a.Clear();b.Clear();
@@ -253,7 +536,8 @@ internal static class PartyWorldTests
         await world.InviteAsync(a.Session,new(2,0,0,0,0),13,CancellationToken.None);
         b.Clear();
         await world.AnswerAsync(b.Session,new(1,0,false),14,CancellationToken.None);
-        var accept=b.Frames();Check.Equal((byte)1,accept[0].Class);Check.Equal((ushort)11,accept[0].Opcode);Check.Bytes([1,1,0,1,0],accept[0].Body);
+        var accept=BeforeEmptyDirectory(b);Check.Equal(3,accept.Count);
+        Check.Equal((byte)1,accept[0].Class);Check.Equal((ushort)11,accept[0].Opcode);Check.Bytes([1,1,0,0],accept[0].Body);
         // Invitation-created parties use title style 0: member count @44, leader slot @60+13*n.
         Check.Equal((ushort)9,accept[1].Opcode);Check.Equal((byte)2,accept[1].Body[44]);Check.Equal((byte)0,accept[1].Body[73]);
         Check.Equal((ushort)153,accept[2].Opcode);Check.Equal((byte)2,accept[2].Body[0]);
@@ -264,34 +548,35 @@ internal static class PartyWorldTests
         a.Clear();b.Clear();c.Clear();
         await world.InviteAsync(a.Session,new(3,0,0,0,0),15,CancellationToken.None);
         await world.AnswerAsync(c.Session,new(1,0,false),16,CancellationToken.None);
-        Check.Equal((byte)3,c.Frames().Single(f=>f.Opcode==9).Body[44]);
-        Check.Equal((byte)3,b.Frames().Single(f=>f.Opcode==9).Body[44]);
+        Check.Equal((byte)3,BeforeEmptyDirectory(c).Single(f=>f.Opcode==9).Body[44]);
+        Check.Equal((byte)3,BeforeEmptyDirectory(b).Single(f=>f.Opcode==9).Body[44]);
         // Leader transfer to slot1 (B): no ACK121; everyone receives N9 with leader slot 1 and N153.
         foreach(var p in new[]{a,b,c})p.Clear();
         await world.LeaderAsync(a.Session,1,17,CancellationToken.None);
         foreach(var p in new[]{a,b,c})
         {
-            var frames=p.Frames();Check.True(frames.Any(f=>f.Opcode==9&&f.Body[86]==1));Check.True(frames.Any(f=>f.Opcode==153));
+            var frames=BeforeEmptyDirectory(p);Check.Equal(2,frames.Count);
+            Check.True(frames.Any(f=>f.Opcode==9&&f.Body[86]==1));Check.True(frames.Any(f=>f.Opcode==153));
         }
         // B (now leader) kicks slot2 (C): ACK14, C gets 0/10 then 0/9 delete; A/B get a 2-member roster.
         foreach(var p in new[]{a,b,c})p.Clear();
         await world.KickAsync(b.Session,2,18,CancellationToken.None);
         Check.Bytes([1],b.Frames().Single(f=>f.Class==1&&f.Opcode==14).Body);
-        var cKick=c.Frames();Check.Equal(2,cKick.Count);Check.Equal((ushort)10,cKick[0].Opcode);Check.Bytes([2,0],cKick[0].Body);
+        var cKick=BeforeEmptyDirectory(c);Check.Equal(2,cKick.Count);Check.Equal((ushort)10,cKick[0].Opcode);Check.Bytes([2,0],cKick[0].Body);
         Check.Equal((ushort)9,cKick[1].Opcode);Check.Equal((byte)3,cKick[1].Body[9]);
         Check.Equal((byte)(partyId&0xff),cKick[1].Body[4]);Check.Equal((byte)(partyId>>8),cKick[1].Body[5]); // kind3 delete carries the real party id
-        Check.Equal((byte)2,a.Frames().Single(f=>f.Opcode==9).Body[44]);
+        Check.Equal((byte)2,BeforeEmptyDirectory(a).Single(f=>f.Opcode==9).Body[44]);
         // A leaves: ACK13 + delete; B remains in a one-member party with N9 count1+N153, then B leaves and disbands.
         a.Clear();b.Clear();
         await world.LeaveAsync(a.Session,partyId,0,19,19,CancellationToken.None);
-        var aLeave=a.Frames();Check.Equal(2,aLeave.Count);Check.Equal((ushort)13,aLeave[0].Opcode);Check.Bytes([1],aLeave[0].Body);
+        var aLeave=BeforeEmptyDirectory(a);Check.Equal(2,aLeave.Count);Check.Equal((ushort)13,aLeave[0].Opcode);Check.Bytes([1],aLeave[0].Body);
         Check.Equal((ushort)9,aLeave[1].Opcode);Check.Equal((byte)3,aLeave[1].Body[9]);
-        var bAfterLeave=b.Frames();Check.Equal((ushort)9,bAfterLeave[0].Opcode);Check.Equal((byte)1,bAfterLeave[0].Body[44]);
+        var bAfterLeave=BeforeEmptyDirectory(b);Check.Equal((ushort)9,bAfterLeave[0].Opcode);Check.Equal((byte)1,bAfterLeave[0].Body[44]);
         Check.Equal((byte)(partyId&0xff),bAfterLeave[0].Body[4]);
         Check.True(await world.PartyHasMultipleMembersAsync(b.Session,CancellationToken.None)==false);
         b.Clear();
         await world.LeaveAsync(b.Session,partyId,0,19,20,CancellationToken.None);
-        Check.Equal(2,b.Frames().Count);Check.Equal((ushort)13,b.Frames()[0].Opcode);
+        Check.Equal(2,BeforeEmptyDirectory(b).Count);Check.Equal((ushort)13,b.Frames()[0].Opcode);
         Check.True(await world.PartyOfAsync(b.Session,CancellationToken.None) is null);
         // Re-form A+B and verify chat scope: A's party chat reaches B but not C; area chat reaches everyone in area.
         foreach(var p in new[]{a,b,c,d})p.Clear();

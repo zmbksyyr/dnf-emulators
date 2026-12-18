@@ -30,7 +30,7 @@ public sealed record LocalItemTemplate(uint TemplateId,LocalItemKind Kind,ushort
     public bool InitialSealed { get; init; }
     // 魔改：无视 PVF 写死的截止日期（礼包/限时道具过期后仍可买、可用）。保留“有期限”的语义，
     // 截止时间统一推到客户端能表示的上限 int.MaxValue（2038-01-19）。
-    public long? ResourceExpiration { get; init => field = value is null ? null : int.MaxValue; }
+    public long? ResourceExpiration { get; init => field = value is >0 and <=int.MaxValue ? int.MaxValue : value; }
     // Event collection44 and account common inventory45 are fixed, nonordinary containers.
     public bool FateCollection { get; init; }
     public bool AccountCommonInventory { get; init; }
@@ -50,6 +50,11 @@ public sealed record LocalItemTemplate(uint TemplateId,LocalItemKind Kind,ushort
 public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte Reinforcement=0,byte Forge=0,
     byte AmplificationType=0,ushort AmplificationValue=0,uint Enchantment=0,byte Binding=0,long? ExpiresAt=null,bool Locked=false)
 {
+    // Read-only overlays from native_item_protection. NativeLockOverlay only
+    // marks a lock added on top of a previously clear cargo_locked flag.
+    [System.Text.Json.Serialization.JsonIgnore] public bool NativeLockOverlay {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore] public bool NativeSortLocked {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore] public bool PinnedForSort=>Locked||NativeSortLocked;
     public byte EnchantUpgradeCount {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool EpicExchangeInstance {get;init;}
@@ -300,7 +305,10 @@ public static class LocalItemRules
             ? OrdinaryNew(row with {Attributes=row.Attributes with {Forge=0},Raw119=row.Raw119.SetItem(0x57,0)})
             : row.Attributes.Reinforcement is >0 and <=31 && row.Raw119[10]==row.Attributes.Reinforcement
                 && OrdinaryNew(row with {Attributes=row.Attributes with {Forge=0,Reinforcement=0},Raw119=row.Raw119.SetItem(0x57,0).SetItem(10,0)}));
-    public static bool OrdinaryNew(LocalItemAsset row)=>!row.Attributes.InitialAmplification&&row.Attributes.MagicSeal is null && row.Attributes.Mythology is null && row.Detail.IsEmpty && row.Attributes.Reinforcement==0
+    public static bool OrdinaryNew(LocalItemAsset row)=>
+        (!(row.Attributes.DisjointRestricted||row.Attributes.BanTransportStone||row.Attributes.EpicExchangeInstance)
+            ||row.Template.Kind is LocalItemKind.Equipment or LocalItemKind.Weapon)
+        && !row.Attributes.InitialAmplification&&row.Attributes.MagicSeal is null && row.Attributes.Mythology is null && row.Detail.IsEmpty && row.Attributes.Reinforcement==0
         && row.Attributes.Forge==0 && row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue==0
         && row.Attributes.Enchantment==0 && row.Attributes.EnchantUpgradeCount==0 && row.Attributes.Binding==(row.Template.InitialSealed?1:0) && !row.Attributes.Locked
         && row.Raw119.Length==119 && row.Raw119[13]==row.Attributes.Binding

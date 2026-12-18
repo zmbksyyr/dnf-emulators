@@ -9,12 +9,14 @@ public sealed class LocalTeleportCatalog : ILocalTeleportCatalog
     private ImmutableDictionary<uint,LocalTeleportDefinition> _definitions=ImmutableDictionary<uint,LocalTeleportDefinition>.Empty;
     private readonly ImmutableArray<LocalTownPoint> _destinations=[];
     private readonly string _destinationHash="";
+    private readonly CommerceResourceTexts? _resources;
+    private readonly Dictionary<uint,LocalAuraTeleportDefinition?> _auras=[];
     public string? UnavailableReason {get;}
     public LocalTeleportCatalog(PvfResourceProvider provider)
     {
         try
         {
-            var texts=new CommerceResourceTexts(provider);
+            var texts=_resources=new CommerceResourceTexts(provider);
             const string destinations="etc/seriaroom/seriaroomwarpinfo.etc";
             _destinations=ParseDestinations(texts.Text(destinations));
             _destinationHash=texts.Hash(destinations);
@@ -25,6 +27,27 @@ public sealed class LocalTeleportCatalog : ILocalTeleportCatalog
     public LocalTeleportCatalog(string destinations,string hash)
     {_destinations=ParseDestinations(destinations);_destinationHash=hash;}
     public LocalTeleportDefinition? Get(uint id)=>_definitions.GetValueOrDefault(id);
+    public LocalAuraTeleportDefinition? Aura(uint id){lock(_auras)return _auras.GetValueOrDefault(id);}
+    public void PrepareAura(uint id)
+    {
+        lock(_auras)
+        {
+            if(_resources is null||_auras.ContainsKey(id))return;
+            if(_auras.Count>=8192)throw new InvalidDataException("Aura travel catalog is full");
+            string path=_resources.Resolve("equipment",id);
+            _auras.Add(id,ParseAura(id,_resources.Text(path),_resources.Hash(path)));
+        }
+    }
+    public static LocalAuraTeleportDefinition? ParseAura(uint id,string text,string hash)
+    {
+        var script=new GiftResourceScript(text);
+        const string ability="`[upgrade solo teleport]` ";
+        string value=script.Section("aura ability");
+        if(script.Section("equipment type")!="`[aurora avatar]` 0"||!value.StartsWith(ability,StringComparison.Ordinal)
+            ||!uint.TryParse(value.AsSpan(ability.Length).Trim(),NumberStyles.None,CultureInfo.InvariantCulture,out uint seconds)||seconds is 0 or >86400
+            ||id==0||hash.Length!=64||!hash.All(Uri.IsHexDigit))return null;
+        return new(id,hash,seconds);
+    }
     // Called by the existing resource preparation path, never by Get or the transaction owner.
     public void Prepare(LocalItemTemplate template,string text)
     {

@@ -113,6 +113,8 @@ internal static partial class RevivalMigrationTests
             byte[] ack=new byte[24];ack[0]=1;ack.AsSpan(2,4).Fill(255);BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(6),100004);
             Check.Bytes(ack,(await LocalEntryTests.ReadExpected(socket,1,64,616)).Body);
             Check.Equal(900u,BinaryPrimitives.ReadUInt32LittleEndian((await LocalEntryTests.ReadExpected(socket,0,53,616)).Body.AsSpan(1)));
+            if(attempt==0)Check.Bytes(Convert.FromHexString("000000000001000000010000000000000000000000000000"),
+                (await LocalEntryTests.ReadExpected(socket,0,524,616)).Body);
             byte[] bag=(await LocalEntryTests.ReadExpected(socket,0,13,616)).Body;
             Check.Equal(1u,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(5+119+6)));
         }
@@ -124,6 +126,6 @@ internal static partial class RevivalMigrationTests
         var coin=(await LocalEntryTests.ReadExpected(socket,0,14,617)).Body;
         Check.Equal(0u,BinaryPrimitives.ReadUInt32LittleEndian(coin.AsSpan(9)));
         var saved=await store.ReadAssetsAsync(owner.Snapshot.Get<LocalAccountSnapshot>()!,default);
-        Check.Equal(0L,saved.Coin);Check.Equal(900L,saved.Cera);
+        Check.Equal(0L,saved.Coin);Check.Equal(900L,saved.Cera);Check.Equal(1L,saved.Mileage);
     }
 }

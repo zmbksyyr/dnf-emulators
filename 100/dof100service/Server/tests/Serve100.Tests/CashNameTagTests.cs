@@ -7,6 +7,8 @@ using System.Text.RegularExpressions;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
+using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
@@ -32,6 +34,7 @@ internal static class CashNameTagTests
     {
         yield return("Cash name tag eight-field resource proof and native 0 FF FF selection reject incomplete policies",Resource);
         yield return("Cash name tag same-style extension replacement expiry and signed deadline use one frozen cart clock",Lifetime);
+        yield return("Cash name tag native 100615 adds slot30 in both N2 modes and projects N833 expiry",NativeTag);
         yield return("Cash name tag independent character profile roundtrip preserves resource identity and expiry boundary",Persistence);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
@@ -75,6 +78,29 @@ internal static class CashNameTagTests
         Check.Throws<InvalidDataException>(()=>LocalCashNameTagCatalog.ParseTemplate(Template,Definition,"bad hash"));
         return Task.CompletedTask;
     }
+    private static Task NativeTag()
+    {
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            var tag=new LocalNameTagView(2681313,0x6B2DF00E);
+            var view=new LocalCharacterView(1,"Tester",0,100,0,0,new byte[LocalEntryPackets.StatsBytes],true);
+            var actor=view with {NameTag=tag};
+            var town=LocalEntryPackets.Mode0(actor);var full=LocalEntryPackets.Mode1(actor);
+            var emptyTown=LocalEntryPackets.Mode0(view);var emptyFull=LocalEntryPackets.Mode1(view);
+            Check.Equal(emptyTown.Length+25,town.Length);Check.Equal(emptyFull.Length+103,full.Length);
+            Check.Equal((byte)1,town[^152]);Check.Equal((byte)1,full[130]);
+            Check.Bytes(Convert.FromHexString("1EE1E928000000000000000000000000000000000000000000"),town[^151..^126]);
+            Check.Bytes(Convert.FromHexString("1EE1E9280001000000000000000000000000000000000000000000000000000EF02D6B0000000000000000000000000000000000000000000000050000000000000000010000000001000000000100000000000000000400000000000000050000000000000000"),full[131..234]);
+            Check.Bytes(emptyTown[^126..],town[^126..]);Check.Bytes(emptyFull[131..140],full[234..243]);
+            Check.Bytes(Convert.FromHexString("E1E928000EF02D6B"),full[243..251]);
+            Check.Bytes(emptyFull[148..],full[251..]);
+            Check.Bytes(Convert.FromHexString("E1E928000EF02D6B"),LocalEquipmentPackets.NameTagStatus(tag));
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+        return Task.CompletedTask;
+    }
     private static Task Lifetime()
     {
         var catalog=Catalog();long now=Time.ToUnixTimeSeconds();
@@ -116,8 +142,10 @@ internal static class CashNameTagTests
         Check.True(JsonSerializer.Deserialize<LocalGameplayProfile>(JsonSerializer.Serialize(LocalGameplayProfile.Empty))!.NameTag is null);
         var owner=Guid.NewGuid();var previous=Character;var account=new LocalAccountSnapshot("local",owner,1,LocalEntryPhase.TownReady,[previous],previous);
         var assets=new LocalAssetsSnapshot(owner,1,previous.Id,previous.Revision,[]){Cera=1000};
-        var purchased=previous with {Gameplay=profile};var paid=assets with {Cera=700};
+        var purchased=previous with {Gameplay=profile};var paid=assets with {Cera=700,Mileage=3};
         LocalCashNameTagRules.ValidateTransition(account,assets,purchased,paid);
+        Check.Throws<InvalidDataException>(()=>LocalCashNameTagRules.ValidateTransition(account,assets,purchased,paid with {Mileage=0}));
+        Check.Throws<InvalidDataException>(()=>LocalCashNameTagRules.ValidateTransition(account,assets,purchased,paid with {Mileage=4}));
         Check.Throws<InvalidDataException>(()=>LocalCashNameTagRules.ValidateTransition(account,assets,purchased,assets));
         var mixed=purchased with {Gameplay=profile with {SpecialAssets=profile.SpecialAssets with {AvatarExpansion=8}}};
         Check.Throws<InvalidDataException>(()=>LocalCashNameTagRules.ValidateTransition(account,assets,mixed,paid));

@@ -24,6 +24,7 @@ public sealed record LocalMileageOutcome(LocalMileageStatus Result,LocalAccountS
 {
     public string Status=>Result.ToString();
     public bool RefreshSpecialAssets {get;init;}
+    public LocalAssetsSnapshot? BeforePurchase {get;init;}
     public ImmutableArray<IModuleState> StateChanges=>!Apply||Assets is null?[]:[Account,Assets];
 }
 internal sealed record LocalMileageAudit(string Version,string Account,ushort Character,string Kind,ImmutableArray<uint> Skus,
@@ -118,6 +119,7 @@ public sealed class LocalMileageExecutor(ILocalAssetsStore store,ILocalMileageCa
                 var bag=(LocalMileageBagCommand)command;kind="bag";
                 var source=LocalItemRules.All(before).SingleOrDefault(row=>row.Location==0&&row.Slot==bag.Slot)
                     ??throw new InvalidDataException("Mileage bag source is absent");
+                if(source.Attributes.Locked)return Result(LocalMileageStatus.Rejected,"Mileage bag is locked");
                 uint amount=catalog.BagAmount(source.Template.TemplateId);
                 if(amount==0||source.Count==0)return Result(LocalMileageStatus.Rejected,"Item is not a mileage bag");
                 if(source.Attributes.ExpiresAt is {} expiry&&expiry<=now.ToUnixTimeSeconds())return Result(LocalMileageStatus.Rejected,"Mileage bag has expired");
@@ -137,7 +139,7 @@ public sealed class LocalMileageExecutor(ILocalAssetsStore store,ILocalMileageCa
                 LocalPreparedGameplayProof.Validate(write,account,before,nextCharacter,planned);
                 var status=command is LocalMileageBuyCommand?LocalMileageStatus.Bought:LocalMileageStatus.BagUsed;
                 var success=new CommandEffect("LocalMileage",new LocalMileageOutcome(status,write.ProposedAccount,write.ProposedAssets,before.Mileage,after,Apply:true)
-                    {RefreshSpecialAssets=specials.Count!=0});
+                    {RefreshSpecialAssets=specials.Count!=0,BeforePurchase=status==LocalMileageStatus.Bought?before:null});
                 return new("LocalMileage",Prepared:new LocalDungeonPreparedEffect(write,success,Result(LocalMileageStatus.PersistenceFailure,"Commit rolled back")));
             }
             catch{write.Dispose();throw;}

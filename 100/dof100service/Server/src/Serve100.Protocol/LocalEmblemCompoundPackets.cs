@@ -6,7 +6,7 @@ public static class LocalEmblemCompoundPackets
     public static ImmutableArray<LocalEmblemCompoundRow> Read(ReadOnlySpan<byte> body)
     {
         var r=new PacketReader(body);int count=r.U8();
-        if(count is <2 or >5)throw new ProtocolException("Emblem compound requires two to five inputs");
+        if(count is <2 or >5||body.Length!=1+count*6)throw new ProtocolException("Emblem compound requires two to five inputs");
         var rows=ImmutableArray.CreateBuilder<LocalEmblemCompoundRow>();
         for(int i=0;i<count;i++) {uint id=r.U32();ushort slot=r.U16();if(id==0||slot is <289 or >360)throw new ProtocolException("Invalid emblem compound source");rows.Add(new(slot,id));}
         r.End();return rows.ToImmutable();

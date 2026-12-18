@@ -47,8 +47,16 @@ public sealed partial class LocalPartyWorld
 
     private static void Enqueue(Peer peer,Func<RouteContext,CancellationToken,ValueTask> action)=>peer.Mailbox?.Writer.TryWrite(action);
 
-    private static Func<RouteContext,CancellationToken,ValueTask> Replay(WirePacket packet,IFrameHandler handler)=>async(context,token)=>
+    private Func<RouteContext,CancellationToken,ValueTask> Replay(PartyDungeonRun run,WirePacket packet,IFrameHandler handler)=>async(context,token)=>
     {
+        // 信箱排队期间队员可能离开、切角或再次进图。旧局的包不能在新局生效。
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(context.Session.Id,out var peer)||peer.Dungeon!=run||!run.Loaded.Contains(peer.Id)
+                ||!peer.Current||!SessionCurrent(peer))return;
+        }
+        finally{_gate.Release();}
         _forwarding.Value=true;
         try{await handler.HandleAsync(packet,context,token);}
         finally{_forwarding.Value=false;}
@@ -148,7 +156,7 @@ public sealed partial class LocalPartyWorld
         foreach(var (id,held) in run.HeldLoads)
         {
             run.Loaded.Add(id);
-            if(_peers.TryGetValue(id,out var member))Enqueue(member,Replay(held.Packet,held.Handler));
+            if(_peers.TryGetValue(id,out var member))Enqueue(member,Replay(run,held.Packet,held.Handler));
         }
         run.HeldLoads.Clear();
         _log.LogInformation("PartyDungeonLoadReleased Run={Run} Members={Count}",run.LeaderRun,run.Members.Count);
@@ -161,10 +169,11 @@ public sealed partial class LocalPartyWorld
         await _gate.WaitAsync(token);
         try
         {
-            if(!_peers.TryGetValue(session.Id,out var peer)||peer.Dungeon is not {} run)return;
+            if(!_peers.TryGetValue(session.Id,out var peer)||peer.Dungeon is not {} run||!run.Loaded.Contains(peer.Id)
+                ||!peer.Current||!SessionCurrent(peer))return;
             foreach(var id in run.Members)
                 if(id!=peer.Id&&run.Loaded.Contains(id)&&_peers.TryGetValue(id,out var member)&&!member.Closed)
-                    Enqueue(member,Replay(packet,handler));
+                    Enqueue(member,Replay(run,packet,handler));
         }
         finally{_gate.Release();}
     }

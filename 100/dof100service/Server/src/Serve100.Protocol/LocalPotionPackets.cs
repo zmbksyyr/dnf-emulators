@@ -5,6 +5,7 @@ public static class LocalPotionPackets
 {
     public static LocalPotionUseRequest Read(ReadOnlySpan<byte> body)
     {
+        if(body.Length is not (15 or 16))throw new ProtocolException("Potion request length is invalid");
         var reader=new PacketReader(body);
         var value=new LocalPotionUseRequest(reader.U16(),reader.U8(),reader.U32(),reader.U32(),reader.U32());
         // 100 客户端在保留字段后多写 1 个零字节（共 16 字节）。

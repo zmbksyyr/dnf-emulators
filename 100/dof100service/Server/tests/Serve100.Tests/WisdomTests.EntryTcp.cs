@@ -27,7 +27,7 @@ internal static partial class WisdomTests
                     WisdomReward=new(LocalWisdomRules.Policy,new('D',64),999999,0,null)};
             await using var owner=new GameSession(8,new EntryExecutor(store,definition,false,false));
             foreach(var command in new SessionCommand[]{new LocalLoginCommand(),new LocalListCommand(),new LocalCreateCommand(0,"FINISHCHECK"),
-                new LocalSelectCommand(0),new LocalTownSyncCommand(),new LocalTownSyncCommand(),new FundEntry(),
+                new LocalSelectCommand(0),new LocalTownSyncCommand(),new LocalTownSyncCommand(),new FundEntry(35),
                 new LocalDungeonSelectCommand(0),new LocalDungeonEnterCommand(LocalWisdomRules.Dungeon,true,0),new LocalDungeonLoadedCommand()})
                 await owner.SubmitAsync(command,deadline.Token);
             ushort character=owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Id;
@@ -79,11 +79,50 @@ internal static partial class WisdomTests
             Check.Bytes(new byte[]{1,1,exitOption},(await LocalEntryTests.ReadExpected(socket,1,72,17)).Body);
             await LocalEntryTests.ReadExpected(socket,0,23,17);await LocalEntryTests.ReadExpected(socket,0,24,17);
             Check.Equal(LocalDungeonPhase.Idle,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
+            if(exitOption==0)await DirectRetry(socket,owner,store,definition,run,deadline.Token);
         }
         static byte[] DeathBody(ushort actor,ushort owner)
         {var body=new byte[74];BinaryPrimitives.WriteUInt32LittleEndian(body,actor);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),owner);return body;}
     }
 
+    private static async Task DirectRetry(Socket socket,GameSession owner,SqliteStateStore store,
+        LocalDungeonDefinition definition,LocalDungeonState original,CancellationToken token)
+    {
+        var body=Convert.FromHexString("97E1F5050000000100FFFF00000000000000000000");
+        var other=body.ToArray();other[4]=1;
+        var account=owner.Snapshot.Get<LocalAccountSnapshot>()!;
+        long revision=account.Selected!.Revision;
+        await LocalEntryTests.Send(socket,16,other,18);
+        Check.Bytes([0,4,0,0],(await LocalEntryTests.ReadExpected(socket,1,16,18)).Body);
+        await LocalEntryTests.Send(socket,16,body,19);
+        Check.Bytes([0,4,0,0],(await LocalEntryTests.ReadExpected(socket,1,16,19)).Body);
+        await LocalEntryTests.ReadExpected(socket,0,488,19);
+        Check.Equal(revision,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
+        Check.Equal(LocalDungeonPhase.Idle,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
+        await owner.SubmitAsync(new FundEntry(19),token);
+        await LocalEntryTests.Send(socket,16,body,20);
+        await LocalEntryTests.ReadExpected(socket,0,9,20);
+        Check.Equal((byte)1,(await LocalEntryTests.ReadExpected(socket,1,16,20)).Body[0]);
+        foreach(ushort op in new ushort[]{13,5,2,2,28,1774,29,36,2,9,120})await LocalEntryTests.ReadExpected(socket,0,op,20);
+        var retry=owner.Snapshot.Get<LocalDungeonState>()!;
+        Check.True(retry.Phase==LocalDungeonPhase.Loading&&retry.RunId!=original.RunId&&retry.RunId!=Guid.Empty);
+        Check.Equal(LocalDungeonSettlementState.Empty,owner.Snapshot.Get<LocalDungeonSettlementState>()!);
+        Check.Equal((ushort)140,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Fatigue);
+        await LocalEntryTests.Send(socket,16,body,21);
+        Check.Equal((byte)1,(await LocalEntryTests.ReadExpected(socket,1,16,21)).Body[0]);
+        Check.Equal(retry.RunId,owner.Snapshot.Get<LocalDungeonState>()!.RunId);
+        await store.ReleaseOwnerAsync(owner.Id,token);
+        await using var login=new GameSession(8,new EntryExecutor(store,definition,false,false));
+        foreach(var command in new SessionCommand[]{new LocalLoginCommand(),new LocalListCommand(),new LocalSelectCommand(0),
+            new LocalTownSyncCommand(),new LocalTownSyncCommand()})await login.SubmitAsync(command,token);
+        var denied=await login.SubmitAsync(new LocalDungeonEnterCommand(LocalWisdomRules.Dungeon,true,0),token);
+        Check.True(denied.Outcome is LocalDungeonOutcome {Result:LocalDungeonStatus.Rejected});
+        var restored=login.Snapshot.Get<LocalAccountSnapshot>()!;
+        var assets=await store.ReadAssetsAsync(restored,token);
+        Check.Equal((ushort)140,restored.Selected!.Gameplay.Progression.Fatigue);
+        Check.Equal(18U,LocalItemRules.All(assets).Single(row=>row.Template.TemplateId==LocalWisdomRules.Ticket).Count);
+        Check.Equal(2,assets.Receipts.Keys.Count(key=>key.StartsWith("wisdom-entry:",StringComparison.Ordinal)));
+    }
     private static async Task AdmissionFeedbackTcp()
     {
         foreach(byte difficulty in new byte[]{0,1})

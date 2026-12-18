@@ -4,6 +4,12 @@ public static class LocalCashPaymentRules
 {
     public static void RequireOffer(LocalCashOffer offer)
     {
+        // The only verified gold-paid product that also writes a weekly purchase counter.
+        if(offer.Commodity==LocalPremiumRules.KingOffer.Commodity)
+        {
+            if(offer!=LocalPremiumRules.KingOffer)throw new InvalidDataException("King contract package price or weekly policy differs from PVF");
+            return;
+        }
         // Native point-only checkout accumulates the actual resource price,
         // including zero. Only a separately verified free weekly source can
         // enter this path; unknown zero-price rows remain unavailable.

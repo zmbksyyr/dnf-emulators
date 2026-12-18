@@ -9,7 +9,8 @@ public static partial class LocalEmblemRules
     // grade come from each item's [avatar emblem target type], never from its id range.
     public static bool IsEmblem(LocalItemTemplate template)=>template.Kind==LocalItemKind.Stackable
         &&template.FirstBagSlot==289&&template.LastBagSlot==360;
-    public static bool Matches(ushort socketType,int bit)=>bit!=0&&(socketType&bit)==bit;
+    public static bool Matches(ushort socketType,int allowedMask)=>
+        allowedMask is >0 and <=ushort.MaxValue&&(socketType&allowedMask)!=0;
     // A socketed item changes only the native socket block: count at[60], emblems at[61..68].
     public static bool SameExceptEquipmentSockets(LocalItemAsset a,LocalItemAsset b)=>a.InstanceId==b.InstanceId
         &&a.Template==b.Template&&a.Count==b.Count&&a.Location==b.Location&&a.Slot==b.Slot&&a.Attributes==b.Attributes

@@ -38,13 +38,13 @@ public static class LocalCommercePackets
     {
         if(body.Length<6 || body.Length>2305)throw new ProtocolException("Gift use length is invalid");
         ushort slot=BinaryPrimitives.ReadUInt16LittleEndian(body);uint opens=BinaryPrimitives.ReadUInt32LittleEndian(body[2..]);
-        if(slot is not (>=3 and <=8 or >=64 and <=120) || opens!=1)throw new ProtocolException("Gift use source or open count is invalid");
+        if(slot is not (>=3 and <=8 or >=64 and <=120) || opens is 0 or >4096)throw new ProtocolException("Gift use source or open count is invalid");
         // Native40954E0 has no category or selection tail for booster/random use.
         // The native 37.9.13 client sends 8 bytes for plain booster use:
         // slot U16 + openCount U32 + two zero tail bytes (e.g. 42 00 01 00 00 00 00 00).
         if(body.Length==6)return new(slot,opens,0,0,true,[]);
         if(body.Length==8 && body[6]==0 && body[7]==0)return new(slot,opens,0,0,true,[]);
-        if(body.Length<14 || body[^1]!=0)throw new ProtocolException("Gift selection header or conditional tail is invalid");
+        if(opens!=1 || body.Length<14 || body[^1]!=0)throw new ProtocolException("Gift selection header or conditional tail is invalid");
         var candidates=new List<LocalGiftBoxChoiceSet>();
         // The ID count is supplied by the resource category, not encoded on the wire.
         // Preserve structurally valid alternatives; the owner selects the resource's exact count.
@@ -86,12 +86,12 @@ public static class LocalCommercePackets
         }
         r.U8();r.U8();r.End();return new(slot,category,subcategory,items);
     }
-    public static byte[] SelectionBoxOpened(uint box,ushort slot,IReadOnlyList<LocalSelectionBoxReward> rewards)
+    public static byte[] SelectionBoxOpened(uint box,ushort slot,IReadOnlyList<LocalSelectionBoxReward> rewards,uint openCount=1)
     {
-        if(box is 0 or uint.MaxValue || rewards.Count is <1 or >ushort.MaxValue)
+        if(box is 0 or uint.MaxValue || rewards.Count is <1 or >ushort.MaxValue || openCount is 0 or >4096)
             throw new ProtocolException("Selection box result identity or reward count is invalid");
-        // Mode0 is the ordinary result presentation. Both request and committed operation open one box.
-        var writer=new PacketWriter().U8(1).U8(0).U32(box).U16(slot).U32(1).U32(0).U16((ushort)rewards.Count);
+        // ACK160 echoes the number of consumed boxes, independently of the merged reward rows.
+        var writer=new PacketWriter().U8(1).U8(0).U32(box).U16(slot).U32(openCount).U32(0).U16((ushort)rewards.Count);
         foreach(var reward in rewards)writer.U32(reward.TemplateId).U32(reward.QuantityOrSeed).U8(0).U8(reward.AttachType);
         return writer.Bytes();
     }

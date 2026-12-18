@@ -11,17 +11,23 @@ public static class LocalDungeonSpecialRewardsModule
     {
         foreach(var route in inner)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,
-                Opcode:4 or 15 or 16 or 37 or 42 or 71 or 72 or 120 or 143}
+                Opcode:4 or 15 or 16 or 37 or 42 or 71 or 72 or 120 or 143 or 1715}
                 ?new(route.Key,new Handler(route.Value)):route;
     }
     private sealed class Handler(IFrameHandler inner) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
+            var prior=packet.Opcode==1715?context.Session.Snapshot.Get<LocalAccountSnapshot>():null;
             var pending=packet.Opcode==71?context.Session.Snapshot.Get<LocalDungeonSettlementState>():null;
             bool before=packet.Opcode is 15 or 16;
             if(before&&Current(context))await ProjectAsync(context,packet.Sequence,token);
             var result=await inner.HandleAsync(packet,context,token);
+            if(result.Outcome=="LocalPing"&&prior?.Selected is {} actor&&Current(context)
+                &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} selected} current
+                &&current.OwnerGuid==prior.OwnerGuid&&current.Epoch==prior.Epoch&&selected.Id==actor.Id
+                &&selected.Gameplay.Progression.FatigueDay>actor.Gameplay.Progression.FatigueDay)
+                await ProjectAsync(context,packet.Sequence,token);
             if(!before&&Current(context)&&result.Outcome is "LocalEntrySelected" or "LocalEntryTownLoading"
                 or "LocalEntryTownReady" or "LocalEntryOculusLoading" or "LocalEntryOculusReady"
                 or "LocalDungeonLoaded" or "LocalDungeonSettlementFreeCard"

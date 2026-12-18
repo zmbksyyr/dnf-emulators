@@ -23,15 +23,16 @@ internal static class EmblemCompoundTests
         yield return("Emblem compound SQLite writer revalidation rollback commit and cold restoration",Storage);
         yield return("Emblem compound real TCP native ACK authoritative inventory and semantic replay",()=>Tcp(false));
         yield return("Emblem compound real TCP reward in high emblem slot345 retains connection and committed result",()=>Tcp(true));
+        yield return("Emblem compound exhausted source replay restores committed inventory without a second success callback",ExhaustedReplay);
         yield return("Emblem compound uncertain COMMIT before and after retires owner and restores actual assets",UnknownCommit);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual emblem compound five gorgeous and two platinum inputs preserve PVF emblem and fragment rewards",Actual);}
     private static LocalEmblemCompoundCommand Request(int count=5)=>new(256,Enumerable.Repeat(new LocalEmblemCompoundInput(289,2500026),count).ToImmutableArray());
-    private static async Task<(QuestCinematicTests.Fixture F,Catalog C)> Create(bool high=false)
+    private static async Task<(QuestCinematicTests.Fixture F,Catalog C)> Create(bool high=false,uint count=8)
     {
         var f=await QuestCinematicTests.Fixture.Create("emblem-compound");var c=new Catalog();
-        var grants=new List<LocalAssetGrant>{LocalGiftBoxRules.Grant(c.Input,8,DateTimeOffset.UtcNow)};
+        var grants=new List<LocalAssetGrant>{LocalGiftBoxRules.Grant(c.Input,count,DateTimeOffset.UtcNow)};
         if(high)grants.AddRange(Enumerable.Range(0,55).Select(i=>LocalGiftBoxRules.Grant(c.Input with {TemplateId=checked((uint)(2600000+i))},1,DateTimeOffset.UtcNow)));
         var next=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],grants.ToImmutableArray(),new());
         using var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,next,default);
@@ -44,7 +45,8 @@ internal static class EmblemCompoundTests
         var rows=LocalEmblemCompoundPackets.Read(Convert.FromHexString("05BA2526002101BA2526002101BA2526002101BA2526002101BA2526002101"));
         Check.Equal(5,rows.Length);Check.True(rows.All(r=>r.Slot==289&&r.Template==2500026));
         Check.Bytes(Convert.FromHexString("010115E9260001000000"),LocalEmblemCompoundPackets.Accepted([(2550037,1)]));
-        foreach(var body in new byte[][]{[],[1],Convert.FromHexString("02BA2526002101"),Convert.FromHexString("02000000002101000000002101")})
+        foreach(var body in new byte[][]{[],[1],Convert.FromHexString("01BA2526002101"),Convert.FromHexString("02BA2526002101"),
+            Convert.FromHexString("02000000002101000000002101"),Convert.FromHexString("02BA2526002101BA2526002101FF")})
             Check.Throws<ProtocolException>(()=>LocalEmblemCompoundPackets.Read(body));
         var(f,c)=await Create();var plan=Plan(f,c);Check.Equal(3u,plan.Assets.Items.Single(i=>i.Template.TemplateId==c.Input.TemplateId).Count);
         Check.Equal(1u,plan.Assets.Items.Single(i=>i.Template.TemplateId==c.Output.TemplateId).Count);Check.Equal(f.Assets.Gold,plan.Assets.Gold);
@@ -93,6 +95,46 @@ internal static class EmblemCompoundTests
         if(high)Check.Equal((ushort)345,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single(i=>i.Template.TemplateId==c.Output.TemplateId).Slot);
         await LocalEntryTests.Send(socket,256,request,256);Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,256,256)).Body);
         await LocalEntryTests.ReadExpected(socket,0,13,256);Check.Equal(3u,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single(i=>i.Template.TemplateId==c.Input.TemplateId).Count);
+    }
+    private static async Task ExhaustedReplay()
+    {
+        bool previous=Serve100.Protocol.Native.NativeGameCodec.Enabled;
+        try
+        {
+            foreach(bool native in new[]{false,true})
+            {
+                Serve100.Protocol.Native.NativeGameCodec.Enabled=native;
+                var(f,c)=await Create(count:5);
+                await using var owner=new GameSession(8,new Bootstrap(f,new LocalEmblemCompoundExecutor(f.Store,c,new FoundationExecutor())));
+                await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("CompoundBoot"));
+                int preparations=0;
+                var handler=LocalEmblemCompoundModule.Routes(_=>preparations++).Single().Value;
+                var frames=new List<WirePacket>();
+                var context=new RouteContext(owner,(raw,_)=>{frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
+                var request=Convert.FromHexString("05BA2526002101BA2526002101BA2526002101BA2526002101BA2526002101");
+                WirePacket Packet(ushort seq,byte[] body)=>PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,256,seq,body),TransportKind.Game,PacketDirection.ClientToServer);
+                await handler.HandleAsync(Packet(256,request),context,default);
+                Check.True(frames.Select(x=>(x.Class,x.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,256),(0,13)}));
+                Check.Bytes(Convert.FromHexString("010115E9260001000000"),frames[0].Body);
+                int width=native?153:119;var bag=frames[1].Body;
+                Check.Equal(5+3*width,bag.Length);Check.Bytes([0,0,0,3,0],bag[..5]);
+                Check.Bytes(Convert.FromHexString("210115E9260001000000"),bag[(5+2*width)..(15+2*width)]);
+                var saved=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
+                Check.Equal(c.Output.TemplateId,saved.Items.Single().Template.TemplateId);
+                string facts=f.Facts();
+                frames.Clear();await handler.HandleAsync(Packet(256,request),context,default);
+                Check.True(frames.Select(x=>(x.Class,x.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,256),(0,13)}));
+                Check.Bytes([0,0,0],frames[0].Body);Check.Bytes(bag,frames[1].Body);
+                foreach(var other in new[]{Packet(257,request),Packet(256,Convert.FromHexString("02BA2526002101BA2526002101"))})
+                {
+                    frames.Clear();await handler.HandleAsync(other,context,default);
+                    Check.Equal((ushort)256,frames.Single().Opcode);Check.Bytes([0,0,0],frames[0].Body);
+                }
+                Check.Equal(1,preparations);Check.Equal(facts,f.Facts());
+                Check.True(LocalItemRules.SameAssets(saved,await f.Store.ReadAssetsAsync(owner.Snapshot.Get<LocalAccountSnapshot>()!,default)));
+            }
+        }
+        finally{Serve100.Protocol.Native.NativeGameCodec.Enabled=previous;}
     }
     private static async Task Actual()
     {

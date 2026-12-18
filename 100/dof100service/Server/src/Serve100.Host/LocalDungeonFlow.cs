@@ -59,7 +59,7 @@ internal static class LocalDungeonFlow
                 // The native solo manager keeps self in slot0 with leader0
                 // (03F98595..03F985B1). Entry does not require a synthetic N9 party.
                 if(outcome.Run.Gate==LocalAbaddonRules.Gate)await AbaddonAsync(context,packet.Sequence,token);
-                await Notice(36,LocalEntryPackets.Fatigue(actor));
+                if(outcome.Run.Gate!=LocalOzmaGuide.Gate)await Notice(36,LocalEntryPackets.Fatigue(actor));
                 // Keep the PVF challenge row native-selectable. The client
                 // must receive the ordinary permission bit so its native
                 // anti-evil/fame check can run when the row is clicked.
@@ -83,12 +83,20 @@ internal static class LocalDungeonFlow
                 await SendRoomAsync(outcome,context,packet.Sequence,token);break;
             case LocalDungeonStatus.RoomReplay:await Reply(45,LocalEntryPackets.Ack());break;
             case LocalDungeonStatus.Loaded:
-                await Reply(37,LocalEntryPackets.Ack());
+                bool guideMove=outcome.Run.Gate==LocalOzmaGuide.Gate
+                    &&outcome.Run.Room?.MapId!=outcome.Run.Definition!.Start.MapId;
+                if(!guideMove)await Reply(37,LocalEntryPackets.Ack());
                 await Notice(37,LocalDungeonPackets.Loaded(actor.Level,actor.Experience,selected.Gameplay.Progression.Sp,selected.Gameplay.Progression.Tp));
                 await Notice(30,new byte[5]);
                 await Notice(120,LocalEntryPackets.TownScene());
                 await Notice(36,LocalEntryPackets.Fatigue(actor));
-                await Notice(3,LocalDungeonPackets.State(actor.Id));break;
+                await Notice(3,LocalDungeonPackets.State(actor.Id));
+                if(outcome.Run.Gate==LocalOzmaGuide.Gate)
+                {
+                    if(!guideMove)await Notice(1584,new byte[16]);
+                    await LocalRaidModule.BoardAsync(context,packet.Sequence,token,status:true);
+                }
+                break;
             case LocalDungeonStatus.EntryReplay:await Reply(16,LocalDungeonPackets.EntryAccepted(actor.Id));break;
             case LocalDungeonStatus.LoadReplay:await Reply(37,LocalEntryPackets.Ack());break;
             case LocalDungeonStatus.Sync:
@@ -117,6 +125,7 @@ internal static class LocalDungeonFlow
             next.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase}).ToArray(),LocalDungeonNavigation.SceneActorBase(outcome.Run),outcome.Run.CreateCurrentRoom)
             {Companions=next.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),TransitionMode=outcome.Run.TransitionMode}));
         await Notice(36,LocalEntryPackets.Fatigue(actor));
+        if(outcome.Run.Gate==LocalOzmaGuide.Gate)await LocalRaidModule.BoardAsync(context,sequence,token);
         ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,sequence,body),token);
     }
 
@@ -170,7 +179,7 @@ internal static class LocalDungeonFlow
                 Wisdom=definition.Id==LocalWisdomRules.Dungeon,HellType=definition.WisdomReward?.Pool switch {3=>6,2=>3,_=>(byte)0}};
         // Native solo and Oculus identities survive loading. Only legacy scene
         // display compatibility needs the remove/rebind pair.
-        if(outcome.Oculus is null&&!context.NativePartyNotices)
+        if(outcome.Oculus is null&&!context.NativePartyNotices&&outcome.Run.Gate!=LocalOzmaGuide.Gate)
             await Notice(9,LocalActorProjection.ActorDisplayRemove(context,actor,false));
         if(acknowledgeEntry)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,16,sequence,
             LocalDungeonPackets.EntryAccepted(actor.Id)),token);
@@ -197,6 +206,12 @@ internal static class LocalDungeonFlow
             await Notice(29,LocalDungeonPackets.Start(run));
         }
         await Notice(36,LocalEntryPackets.Fatigue(actor));
+        if(outcome.Run.Gate==LocalOzmaGuide.Gate)
+        {
+            await Notice(120,LocalEntryPackets.TownScene());
+            await LocalRaidModule.BoardAsync(context,sequence,token,entered:true,status:true);
+            return;
+        }
         await Notice(2,LocalActorProjection.Mode1(context,actor,full:true));
         if(outcome.Oculus is null&&!context.NativePartyNotices)await Notice(9,LocalActorProjection.ActorDisplayAdd(context,actor,false));
         await Notice(120,LocalEntryPackets.TownScene());

@@ -62,6 +62,8 @@ internal static partial class SpecialAssetsIntegrationTests
             long revision=fixture.Account.Selected!.Revision;
             await Send(socket,19,Request(7,1,201,3,33),91);await Updated(socket,91,201,2);Check.Equal(revision,fixture.Account.Selected.Revision);
             await Send(socket,19,Request(7,2,202,3,33),92);Check.Bytes(LocalAssetsPackets.MoveRejected(7,3),(await Expected(socket,1,19,92)).Body);Check.Equal(revision,fixture.Account.Selected.Revision);
+            Actor(await Expected(socket,0,2,92),201,2);await Expected(socket,0,13,92);Worn(await Expected(socket,0,14,92),201,2);
+            await Expected(socket,0,105,92);await Expected(socket,0,2,92);
             await Send(socket,19,Request(7,2,202,3,33,201),93);await Updated(socket,93,202,3);
             var view=LocalEntryModule.View(fixture.Account.Selected!);Check.Equal(200u,view.Pet!.TemplateId);Check.Equal(202u,view.PetSkin!.TemplateId);
             // Mode0 displays the skin template with the actual pet's name/alive state.
@@ -74,7 +76,7 @@ internal static partial class SpecialAssetsIntegrationTests
         await using(var fixture=await Fixture.Create(folder))
         {
             using var socket=await fixture.Open();var entry=await Enter(socket);Worn(entry.Single(x=>x.Opcode==14&&x.Body.Length==241),202,3);
-            Actor(entry.Single(x=>x.Opcode==2&&x.Body[0]==3),202,3);
+            Actor(entry.Single(x=>x.Opcode==2&&x.Sequence==12&&x.Body[0]==1),202,3);
             await Send(socket,19,Request(3,33,202,7,ushort.MaxValue),94);await Updated(socket,94,uint.MaxValue,0);
             var character=fixture.Account.Selected!;Check.True(LocalEntryModule.View(character).PetSkin is null);
             Check.True(LocalSpecialAssetsRules.Same(second with {Slot=0},character.Gameplay.SpecialAssets.Items.Single(x=>x.InstanceId==second.InstanceId)));

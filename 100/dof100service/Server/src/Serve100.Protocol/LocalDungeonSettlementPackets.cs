@@ -24,11 +24,13 @@ public static class LocalDungeonSettlementPackets
             throw new ProtocolException($"Object confirmation requires{length} bytes and the confirmed zero fields");
         return new(BinaryPrimitives.ReadUInt16LittleEndian(body[2..]),BinaryPrimitives.ReadUInt16LittleEndian(body),body.ToArray().ToImmutableArray());
     }
-    public static LocalDungeonPlayResult ReadPlayResult(ReadOnlySpan<byte> body)
+    public static LocalDungeonPlayResult ReadPlayResult(ReadOnlySpan<byte> body,bool native100=false)
     {
         bool compact=body.Length>=42 && (body.Length-42)%7==0;
         bool optional=body.Length>=46 && (body.Length-46)%7==0;
-        if(body.Length>46+7*byte.MaxValue || !compact&&!optional)
+        // 100CN, CH69 20261218 12:49:51. Keep the complete report including
+        // its opaque tail for replay. Only the rank byte affects presentation.
+        if(body.Length>46+7*byte.MaxValue || !compact&&!optional&&!(native100&&body.Length==52))
             throw new ProtocolException("Play result requires42+7*n or46+7*n native bytes");
         return new(body[10],body.ToArray().ToImmutableArray());
     }
@@ -44,8 +46,10 @@ public static class LocalDungeonSettlementPackets
         // The native client retains the clicked position and remaps the reply.
         return new(0,body.Length==1,body.ToArray().ToImmutableArray()){Paid=body.Length==2&&body[0]==1};
     }
-    public static LocalDungeonSettlementExit ReadExit(ReadOnlySpan<byte> body)
+    public static LocalDungeonSettlementExit ReadExit(ReadOnlySpan<byte> body,bool native100=false)
     {
+        if(native100&&body.Length is 4 or 8&&body[3..].IndexOfAnyExcept((byte)0)<0&&body[2]<=1)
+            body=body[..(body[2]==1?3:2)];
         if(body.Length is not (2 or 3) || body[0] is not (1 or 2) || body[1]>3
             || body[0]==2 && (body.Length!=3 || body[2]!=1))
             throw new ProtocolException("Settlement choice requires action1/2 and native option0..3");
@@ -61,7 +65,7 @@ public static class LocalDungeonSettlementPackets
         =>new PacketWriter(16).U8(0).U32(elapsedMilliseconds).U8(0).U8(rankPoint).U8(1).U8(1)
             .U16(character).U32(elapsedMilliseconds).U8(0).Bytes();
     public static byte[] CharacterState(byte level,ulong experience,ushort sp,ushort tp)
-        =>new PacketWriter(91).U8(level).U64(experience).U32(0).U16(sp).U16(sp).U16(tp).U16(tp).Raw(new byte[70]).Bytes();
+        =>LocalDungeonPackets.Loaded(level,experience,sp,tp);
     public static byte[] ClearReward(uint normal,uint champion,uint superChampion,uint boss,uint freeGold=0,uint paidCost=0,
         IReadOnlyList<LocalDungeonCardRewardView>? freeItems=null,uint clearExperience=0,uint rankExperience=0,
         IReadOnlyList<LocalDungeonNamedExperienceView>? namedExperience=null)

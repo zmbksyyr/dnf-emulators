@@ -16,7 +16,7 @@ public static class LocalCargoStageGiftRules
         LocalAssetsRules.Validate(before,account);
         var character=account.Selected??throw new InvalidDataException("Cargo stage gift requires a selected character");
         var template=catalog.Source??throw new InvalidDataException("Cargo stage gift resource unavailable");
-        if(account.Phase!=LocalEntryPhase.TownReady||now<=0||request.RequestOpcode!=160||!request.RandomRequest
+        if(account.Phase!=LocalEntryPhase.TownReady||now<=0||request.RequestOpcode!=160||!request.RandomRequest||request.OpenCount!=1
             ||request.Category!=0||request.Subcategory!=0||request.Selections.IsDefault||!request.Selections.IsEmpty
             ||request.Candidates.IsDefault||!request.Candidates.IsEmpty
             ||template.TemplateId!=SourceId)

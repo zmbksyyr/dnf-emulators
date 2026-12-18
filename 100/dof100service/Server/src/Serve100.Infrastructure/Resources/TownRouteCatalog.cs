@@ -33,7 +33,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
             if (character is null) return Unconditional;
             bool Cleared(ushort id) => character.Gameplay.Quests.Cleared.GetValueOrDefault(id) != 0;
             return All.All(Cleared) && (Any.IsEmpty || Any.Any(Cleared)) && !Except.Any(Cleared)
-                && Started.All(id=>Cleared(id) || character.Gameplay.Quests.Active.ContainsKey(id));
+                && (Started.IsEmpty||Started.Any(id=>Cleared(id) || character.Gameplay.Quests.Active.ContainsKey(id)));
         }
     }
     private sealed record PhaseRule(string Kind, int Id, int Index);
@@ -116,10 +116,10 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
             string xui = resources.ReadText(SeriaWarpCatalog.ResourcePath, MaximumBytes);
             probes.Add(resources.Probe(SeriaWarpCatalog.ResourcePath));
             var npcs=new Dictionary<uint,string>();
-            if(definitions.Any(d=>d.Town==82))
+            if(definitions.Any(d=>d.Town is 75 or 82 or 125))
             {
                 var npcIndex=resources.ReadIndex("npc",MaximumBytes);probes.Add(resources.Probe(npcIndex.SourcePath));
-                foreach(uint npc in new uint[]{352,100000338})
+                foreach(uint npc in new uint[]{352,100000338,353,100000257,400001114,400001093})
                     if(npcIndex.Entries.TryGetValue(npc,out string? path))
                     {npcs[npc]=resources.ReadText(path,MaximumBytes);probes.Add(resources.Probe(path));}
             }
@@ -161,7 +161,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                 var permissionBlocks = Blocks(body, "permission");
                 if (permissionBlocks.Count > 1) throw new InvalidDataException("Town area has duplicate permissions");
                 Permission permission = ReadPermission(permissionBlocks.Count == 0 ? "" : permissionBlocks[0].Groups[1].Value,
-                    false, reason => gaps.Add(key, mapPath, reason),key==new AreaKey(82,0),key.Town==97);
+                    false, reason => gaps.Add(key, mapPath, reason),key==new AreaKey(82,0),key.Town==97,key==new AreaKey(75,0));
                 if (BareTagCount(body, "permission") != permissionBlocks.Count || BareTagCount(body, "/permission") != permissionBlocks.Count)
                 {
                     permission = permission with { Blocked = true };
@@ -252,7 +252,9 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                     && area.Key != TeachingRoomReturn)
                     gaps.Add(area.Key, path, "A Seria-room entrance lacks its matching explicit room return tuple; this entrance stays closed");
         var warps = xui is null ? ImmutableArray<SeriaWarpCatalog.Warp>.Empty : SeriaWarpCatalog.Read(xui, roomText!);
-        var npcWarps=ReadNpcWarps(readable,maps,npcDefinitions,gaps);
+        var npcWarps=ReadEpisodeNpcWarps(readable,maps,npcDefinitions,gaps);
+        npcWarps=npcWarps.AddRange(ReadEpisodeNpcWarps(readable,maps,npcDefinitions,gaps,tower:true));
+        if(ReadMiangNpcWarp(readable,maps,npcDefinitions,gaps) is {} miang)npcWarps=npcWarps.Add(miang);
         var menus=ReadTransportMenus(dock,board,gaps);
         return new(readable, maps.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase), phases.ToImmutableDictionary(),
             returns, room.Gate, exit, towns.Count, declared.Count, declaredRoutes, probes.ToImmutableArray(), gaps.Freeze(), warps,
@@ -290,7 +292,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         return rules.Values.OrderBy(rule => rule.Id).ThenBy(rule => rule.Kind, StringComparer.Ordinal).ToImmutableArray();
     }
 
-    private static Permission ReadPermission(string text, bool route, Action<string> issue,bool memoryEpisode=false,bool offQuestArea=false)
+    private static Permission ReadPermission(string text, bool route, Action<string> issue,bool memoryEpisode=false,bool offQuestArea=false,bool towerEpisode=false)
     {
         var fields = Fields(text);
         byte level = 0;
@@ -315,8 +317,8 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                 "except quest" when !route => except,
                 // 混沌之门(97) 的 [off quest] 表示任务完成后区域关闭（12422 关闭）；
                 // 其他老区域的 off/progress 语义未证实，仍按关闭处理。
-                "off quest" when !route && (memoryEpisode||offQuestArea) => except,
-                "in progress quest" when !route && memoryEpisode => started,
+                "off quest" when !route && (memoryEpisode||offQuestArea||towerEpisode) => except,
+                "in progress quest" when !route && (memoryEpisode||towerEpisode) => started,
                 "quest condition" when route => all,
                 "quest condition or" when route => any,
                 "close quest condition" when route => except,
@@ -332,11 +334,14 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                 else list.Add((ushort)id);
             }
         }
-        // Explicit local policy for the matched third-awakening episode only.
+        // Only the two proven episode scripts may list an in-progress quest stage.
         // Do not infer generic off/progress semantics for other town resources.
         if(memoryEpisode && (level!=95 || !started.SequenceEqual(new ushort[]{6420})
             || !except.SequenceEqual(new ushort[]{6423}) || all.Count!=0 || any.Count!=0))
         {blocked=true;issue("Memory episode permission differs from the supported quest-stage policy and stays closed");}
+        if(towerEpisode && (level!=95 || !started.SequenceEqual(new ushort[]{6061,6062,6063,6064,6065,6066})
+            || !except.SequenceEqual(new ushort[]{6066}) || all.Count!=0 || any.Count!=0))
+        {blocked=true;issue("Tower episode permission differs from the supported quest stages and stays closed");}
         return new(level, all.Distinct().Order().ToImmutableArray(), any.Distinct().Order().ToImmutableArray(),
             except.Distinct().Order().ToImmutableArray(), blocked){Started=started.ToImmutableArray()};
     }

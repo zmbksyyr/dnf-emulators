@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
+using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
@@ -11,6 +12,7 @@ internal static class LocalVideoCommunicationTests
     {
         yield return("Video communication whitelist binds quest connection target NPC and resource shape",SyntheticWhitelist);
         yield return("Video communication actual PVF keeps only the two mainline remote-meet calls",ActualResources);
+        yield return("Video communication rejects malformed menu, stale actors and invalid single-goal state",CallGuards);
     }
 
     // 合成资源：epic 主线 MeetNpc，单行目标 NPC + 单个前置任务（资源形状与真实
@@ -58,6 +60,69 @@ internal static class LocalVideoCommunicationTests
         Check.True(!LocalVideoCommunicationModule.IsVideoCallQuest(call with {UnsupportedReason="unsupported"}));
         Check.True(!LocalVideoCommunicationModule.IsVideoCallQuest(null));
         return Task.CompletedTask;
+    }
+
+    private sealed class Catalog(LocalQuestDefinition quest):ILocalQuestCatalog
+    {
+        public LocalQuestDefinition? Get(ushort id)=>quest.Id==id?quest:null;
+        public ImmutableArray<LocalQuestDefinition> All=>[quest];
+        public uint ExperienceReward(LocalQuestDefinition definition,byte level)=>0;
+    }
+    private sealed record Seed(LocalAccountSnapshot Account):SessionCommand;
+    private sealed record Ready(LocalAccountSnapshot Account):IModuleOutcome
+    {
+        public string Status=>"Ready";
+        public ImmutableArray<IModuleState> StateChanges=>[Account];
+    }
+    private sealed class Owner:ICommandExecutor
+    {
+        public int Triggered,Completed;
+        public bool ChangedActor;
+        public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+        {
+            if(command is Seed seed)return ValueTask.FromResult(new CommandEffect("Seed",new Ready(seed.Account)));
+            var account=context.Snapshot.Get<LocalAccountSnapshot>()!;
+            if(command is LocalQuestTriggerCommand trigger)
+            {
+                Triggered++;
+                var c=account.Selected!;
+                var q=c.Gameplay.Quests;
+                var active=q.Active[trigger.Id] with {Remaining=[0],NpcMet=true};
+                c=c with {Id=ChangedActor?(ushort)9:c.Id,Gameplay=c.Gameplay with {Quests=q with {Active=q.Active.SetItem(trigger.Id,active)}}};
+                return ValueTask.FromResult(new CommandEffect("Trigger",new LocalGameplayOutcome(LocalGameplayStatus.Progressed,
+                    account with {Selected=c,Characters=[c]},null,QuestId:trigger.Id)));
+            }
+            if(command is not LocalQuestCompleteCommand)throw new InvalidOperationException();
+            Completed++;
+            return ValueTask.FromResult(new CommandEffect("Complete",new LocalGameplayOutcome(LocalGameplayStatus.Rejected,account,null)));
+        }
+    }
+    private static async Task CallGuards()
+    {
+        var call=Call(3734,2000,3733);
+        var routes=new LocalVideoCommunicationModule(new Catalog(call)).Routes([]).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
+        var owner=new Owner();await using var session=new GameSession(8,owner);
+        var context=new RouteContext(session,(_,_)=>throw new InvalidOperationException("No projection on rejection"),(_,_)=>ValueTask.CompletedTask);
+        async Task TryCall(ushort op,byte[] body,ImmutableArray<uint> remaining,bool stale=false)
+        {
+            var quest=new LocalActiveQuest(call.Hash,remaining,ImmutableHashSet<string>.Empty);
+            var c=new LocalCharacter(1,0,"Tom",0,100,1,1,new(ImmutableDictionary<string,long>.Empty),14,1,1,1,5,0,"resource")
+                {Gameplay=LocalGameplayProfile.Empty with {Initialized=true,Quests=LocalQuestState.Empty with
+                    {Active=LocalQuestState.Empty.Active.Add(call.Id,quest)}}};
+            await session.SubmitAsync(new Seed(new(session.Account,stale?Guid.NewGuid():session.Id,1,LocalEntryPhase.TownReady,[c],c)));
+            var packet=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,op,1,body),
+                TransportKind.Game,PacketDirection.ClientToServer);
+            var result=await routes[op].HandleAsync(packet,context,default);
+            Check.Equal("LocalVideoCommunicationRejected",result.Outcome);
+        }
+        await TryCall(467,[1],[1]);await TryCall(194,[],[1],stale:true);
+        await TryCall(467,[],[]);await TryCall(194,[],[1,1]);
+        Check.Equal(0,owner.Triggered);Check.Equal(0,owner.Completed);
+        owner.ChangedActor=true;
+        await TryCall(467,[],[1]);Check.Equal(1,owner.Triggered);Check.Equal(0,owner.Completed);
+        owner.ChangedActor=false;
+        await TryCall(467,[0,0],[1]);await TryCall(194,[],[1]);
+        Check.Equal(3,owner.Triggered);Check.Equal(2,owner.Completed);
     }
 
     private static Task ActualResources()

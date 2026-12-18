@@ -47,7 +47,7 @@ internal static class LocalGmMailExecution
             var template = items(command.TemplateId) ?? throw new InvalidDataException("PVF item or equipment ID is unknown or unsupported");
             if (template.TemplateId != command.TemplateId || !LocalItemRules.ValidTemplate(template))
                 throw new InvalidDataException("Prepared PVF item template is invalid");
-            if (command.Count > template.StackLimit || template.Kind != LocalItemKind.Stackable && command.Count != 1)
+            if (command.Count > LocalMailboxRules.GmMailMaximumCount(template))
                 throw new InvalidDataException("Mail quantity exceeds the PVF template limit");
             bool upgrades=command.Reinforcement != 0 || command.Forge != 0;
             if (upgrades && (template.Kind == LocalItemKind.Stackable || template.PvfGiftItem || template.CashPackage || template.CashPackageReward))
@@ -57,10 +57,6 @@ internal static class LocalGmMailExecution
             string key = $"gm-mail:{command.OperationId:N}";
             byte[] seed = SHA256.HashData(Encoding.UTF8.GetBytes($"gm-mail:{command.OperationId:N}:{command.TemplateId}:{template.ResourceHash}"));
             uint quality = template.Kind == LocalItemKind.Stackable ? 0 : 1 + BinaryPrimitives.ReadUInt32LittleEndian(seed) % 999_999_997;
-            var grant = template.PvfGiftItem || template.CashPackage || template.CashPackageReward
-                ? LocalGiftBoxRules.Grant(template, command.Count, DateTimeOffset.UtcNow, quality)
-                : new LocalAssetGrant(template, command.Count, new(quality, template.MaximumDurability,
-                    Reinforcement: command.Reinforcement, Forge: command.Forge));
             string input = JsonSerializer.Serialize(new { Source, Version, command.Account, command.Character, command.TemplateId, command.Count,
                 command.OperationId, command.Reason, command.Reinforcement, command.Forge, ResourceHash = template.ResourceHash });
             if (assets.Receipts.TryGetValue(key, out var prior))
@@ -70,9 +66,14 @@ internal static class LocalGmMailExecution
                 return new("LocalGm", new LocalGmOutcome(LocalGmStatus.Replay, account, assets,
                     LocalGmOperation.Item, command.TemplateId, command.Count));
             }
-            var draft = new LocalSystemMailDraft("S7 GM", "GM 发放", command.Reason, 0, [grant]);
-            var delivery = LocalMailboxRules.Deliver(character.Id, character.Gameplay.Mailbox, key, draft,
-                checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()),upgrades);
+            uint created = checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            var delivery = template.PvfGiftItem || template.CashPackage || template.CashPackageReward
+                ? LocalMailboxRules.DeliverGmGift(character.Id, character.Gameplay.Mailbox, key, command.Reason,
+                    template, command.Count, quality, created)
+                : LocalMailboxRules.Deliver(character.Id, character.Gameplay.Mailbox, key,
+                    new("S7 GM", "GM 发放", command.Reason, 0, LocalMailboxRules.GmMailAttachments(
+                        new(template, command.Count, new(quality, template.MaximumDurability,
+                            Reinforcement: command.Reinforcement, Forge: command.Forge)))), created, upgrades);
             var nextCharacter = character with { Gameplay = character.Gameplay with { Mailbox = delivery.Next } };
             string result = JsonSerializer.Serialize(new { MailId = delivery.MailId, command.TemplateId, command.Count, ResourceHash = template.ResourceHash });
             var planned = LocalAssetMutations.PlanChange(account, assets, [], [], new(), new(key, input, result), nextCharacter);

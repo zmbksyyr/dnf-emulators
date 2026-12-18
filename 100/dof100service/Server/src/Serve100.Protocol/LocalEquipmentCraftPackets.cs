@@ -34,23 +34,29 @@ public static class LocalEquipmentCraftPackets
     // SHA256 AF044678...4507E, base 140000000: senders 03B2F07D..03B2F1CE,
     // 03B2AC12..03B2ACE2 and 040924F6..0409256E. Names use the existing GBK contract.
     // Reference DLL951DED... parses cipher-aligned views; that padding is not an application field.
+    // Native PacketReader can synthesize trailing zeros. Probes must instead retain
+    // the full wire fields, even when the last slot, mode or option is zero.
     public static LocalEquipmentUpgradeRequest ReadUpgrade(ReadOnlySpan<byte> body)
     {
         var r=new PacketReader(body);
         var method=r.U8();var list=r.U8();var slot=r.U16();var id=r.U32();
         var material=unchecked((short)r.U16());var protection=unchecked((short)r.U16());var name=Name(ref r);
+        if(r.Remaining!=4)throw new ProtocolException("Expected both equipment upgrade NPC fields");
         var result=new LocalEquipmentUpgradeRequest(method,list,slot,id,material,protection,name,unchecked((short)r.U16()),unchecked((short)r.U16()));
         r.End();return result;
     }
     public static LocalEquipmentForgeRequest ReadForge(ReadOnlySpan<byte> body)
     {
         var r=new PacketReader(body);var list=r.U8();var slot=r.U16();var id=r.U32();var material=unchecked((short)r.U16());
-        var result=new LocalEquipmentForgeRequest(list,slot,id,material,Name(ref r),r.U8());r.End();return result;
+        var name=Name(ref r);
+        if(r.Remaining!=1)throw new ProtocolException("Expected equipment forge mode");
+        var result=new LocalEquipmentForgeRequest(list,slot,id,material,name,r.U8());r.End();return result;
     }
     // Native1734 reads space/slot/item/material and pads the plain body to the
     // cipher block with zero bytes. Both the unpadded and aligned forms occur.
     public static LocalEquipmentRemodelRequest ReadRemodel(ReadOnlySpan<byte> body)
     {
+        if(body.Length<9)throw new ProtocolException("Truncated equipment remodel request");
         var r=new PacketReader(body);var space=r.U8();var slot=r.U16();var id=r.U32();var material=unchecked((short)r.U16());
         if(space is not (0 or 3) || id==0)throw new ProtocolException("Unsupported equipment remodel request");
         if(r.Remaining>0 && r.Raw(r.Remaining).IndexOfAnyExcept((byte)0)>=0)
@@ -59,12 +65,14 @@ public static class LocalEquipmentCraftPackets
     }
     public static LocalEquipmentBeadRequest ReadBead(ReadOnlySpan<byte> body)
     {
+        if(body.Length!=10)throw new ProtocolException("Invalid equipment bead request length");
         var r=new PacketReader(body);var result=new LocalEquipmentBeadRequest(r.U8(),r.U16(),r.U8(),r.U16(),r.I32());r.End();return result;
     }
     // Native205 reads action, target slot/item, book slot/item and the selected
     // attribute. Only the random upgrade action (2) carries a display name.
     public static LocalEquipmentAmplifyBookRequest ReadAmplifyBook(ReadOnlySpan<byte> body)
     {
+        if(body.Length<14 || body[0]==2 && body.Length<18)throw new ProtocolException("Truncated amplification book request");
         var r=new PacketReader(body);var action=r.U8();var targetSlot=unchecked((short)r.U16());var targetId=r.U32();
         var bookSlot=unchecked((short)r.U16());var bookId=r.U32();var option=r.U8();var name=action==2?Name(ref r):"";
         if(action>2)throw new ProtocolException("Amplification book action is unsupported");

@@ -14,7 +14,8 @@ internal static class LocalPremiumCatalog
     }
     internal static ImmutableArray<LocalCashOffer> Prepare(CommerceResourceTexts resources)
         =>PrepareOne(resources,LocalPremiumRules.Conqueror).AddRange(PrepareOne(resources,LocalPremiumRules.SkillMaster))
-            .AddRange(PrepareOne(resources,LocalPremiumRules.Crystal)).AddRange(LocalCharacterServiceCatalog.Prepare(resources));
+            .AddRange(PrepareOne(resources,LocalPremiumRules.Crystal)).AddRange(PrepareOne(resources,LocalPremiumRules.Growth))
+            .AddRange(LocalCharacterServiceCatalog.Prepare(resources));
     private static ImmutableArray<LocalCashOffer> PrepareOne(CommerceResourceTexts resources,byte premiumType)
     {
         var (commodity,template,gold,hash)=premiumType switch
@@ -22,6 +23,7 @@ internal static class LocalPremiumCatalog
             LocalPremiumRules.Conqueror=>(LocalPremiumRules.Commodity,LocalPremiumRules.TemplateId,LocalPremiumRules.Gold,LocalPremiumRules.SourceHash),
             LocalPremiumRules.SkillMaster=>(LocalPremiumRules.SkillMasterCommodity,LocalPremiumRules.SkillMasterTemplateId,LocalPremiumRules.SkillMasterGold,LocalPremiumRules.SkillMasterSourceHash),
             LocalPremiumRules.Crystal=>(LocalPremiumRules.CrystalCommodity,LocalPremiumRules.CrystalTemplateId,LocalPremiumRules.CrystalGold,LocalPremiumRules.CrystalSourceHash),
+            LocalPremiumRules.Growth=>(LocalPremiumRules.GrowthCommodity,LocalPremiumRules.GrowthTemplateId,LocalPremiumRules.GrowthGold,LocalPremiumRules.GrowthSourceHash),
             _=>throw new InvalidDataException("Unsupported premium catalog type")
         };
         string shop=resources.Text("etc/(r)cerashop.etc");
@@ -37,6 +39,7 @@ internal static class LocalPremiumCatalog
         if(type.Length!=1)throw new InvalidDataException("Premium type is absent or ambiguous");
         var part=type[0].Groups[2].Value;
         if((premiumType==LocalPremiumRules.SkillMaster&&CommerceResourceTexts.Section(part,"over skill").Trim()!="5"
+                ||premiumType==LocalPremiumRules.Growth&&CommerceResourceTexts.Section(part,"bonus exp").Trim()!="20"
                 ||premiumType==LocalPremiumRules.Conqueror&&CommerceResourceTexts.Section(part,"over equipinfo").Trim()!="5 1 10 2 10 3 10 4 10 5 10")
             ||!Regex.IsMatch(part,$@"\[item\]\s*{template}\s*\[term\]\s*7\s*\[/term\]\s*\[/item\]",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)))
             throw new InvalidDataException("Premium entitlement or source duration differs from the verified family");
@@ -51,5 +54,34 @@ internal static class LocalPremiumCatalog
         string path=resources.Resolve("stackable",template);
         if(!ResourcePins.Matches(resources.Hash(path),hash,path))throw new InvalidDataException("Premium source differs from the pinned 100 PVF item");
         return [new(commodity,template,1,0){Gold=gold,Premium=new(premiumType,LocalPremiumRules.Duration,hash)}];
+    }
+    // The shop activates the four verified rewards immediately. Boxes obtained as
+    // inventory items still retain their own daily deletion and C160 handling.
+    internal static LocalCashOffer? PrepareKing(CommerceResourceTexts resources,LocalPvfGiftBoxCatalog gifts)
+    {
+        var offer=LocalPremiumRules.KingOffer;
+        string shop=resources.Text("etc/(r)cerashop.etc");
+        if(Regex.Matches(CommerceResourceTexts.Block(shop,"premium"),@"(?<!\d)105773\s+490706836\s+1\s+1500000\s+0\s+0\s+`3天`\s+0\s+0(?=\s|$)",
+            RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)).Count!=1)return null;
+        var limits=CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(shop,"buy restrict item"));
+        if(limits.Length%5!=0||!limits.Chunk(5).Where(row=>row[1]==offer.Commodity||row[0]==offer.AccountRestriction)
+            .SelectMany(row=>row).SequenceEqual(new double[]{145,105773,101,1,1}))return null;
+        foreach(string key in new[]{"discount list","buy only cera point","buy only cera","not stackable buy","specific product mileage","return user buy restrict code"})
+            if(CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(shop,key)).Any(id=>id==offer.TemplateId||id==offer.Commodity))return null;
+        if(CommerceResourceTexts.Numbers(resources.Text("etc/chn_cerashop_multibonus.etc")).Contains(offer.Commodity)
+            ||CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(resources.Text("etc/chn_coupon.etc"),"coupon")).Contains(offer.Commodity)
+            ||resources.Hash(resources.Resolve("stackable",offer.TemplateId))!=LocalPremiumRules.KingSourceHash)return null;
+        gifts.Prepare([offer.TemplateId]);
+        if(gifts.Get(offer.TemplateId) is not {Template:{DailyDeletion:true,PvfGiftItem:true},RandomUse:true,RequestOpcode:160,RandomPools.Length:4} box)return null;
+        uint[] ids=[44,31,10000388,2660409];
+        byte[] types=[LocalPremiumRules.SkillMaster,LocalPremiumRules.Conqueror,LocalPremiumRules.Crystal,LocalPremiumRules.Growth];
+        for(int i=0;i<ids.Length;i++)
+        {
+            var entries=box.RandomPools[i].Entries;
+            if(box.RandomPools[i].DrawCount!=1||entries.Length!=1||entries[0].Weight!=1000||entries[0].Reward.TemplateId!=ids[i]||entries[0].Reward.Count!=1
+                ||entries[0].Reward.Template is null||!string.IsNullOrEmpty(entries[0].Reward.UnavailableReason)
+                ||!LocalContractRegistry.TryGet(ids[i],out var contract)||contract!=new LocalContractRegistry.ContractGrant(types[i],3))return null;
+        }
+        return offer;
     }
 }

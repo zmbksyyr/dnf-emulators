@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Serve100.Game;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Host;
 
@@ -22,11 +23,40 @@ public static class LocalBattlePassModule
     }
     private sealed class Projection {public Stamp? Last;}
     private sealed record Stamp(Guid Owner,long Epoch,int Character,LocalBattlePassState State);
+    // C143 和 C1772 都会再推一次战令。只读当前会话，不重置周期，也不把样本进度覆盖到已绑定的账号。
+    public static byte[] NativeBody(NativeFinishedTemplates.Push push,LocalAccountSnapshot? account,LocalBattlePassDefinition? catalog)
+    {
+        if(push.Opcode==1863)return LocalBattlePassPackets.EmptySocial();
+        if(account?.Selected is null||catalog is null||push.Opcode is not (1850 or 1851 or 1852))return push.Body;
+        var pass=account.Premium.BattlePass;
+        if(pass.Season.Length==0||pass.Season!=catalog.ResourceHash)return push.Body;
+        return ProgressBody(push.Opcode,pass,catalog)??push.Body;
+    }
+    private static byte[]? ProgressBody(ushort opcode,LocalBattlePassState pass,LocalBattlePassDefinition catalog)
+    {
+        if(opcode==1850)return LocalBattlePassPackets.Info(pass.Advanced,pass.Level,pass.Experience);
+        if(opcode==1852)return LocalBattlePassPackets.Rewards(pass.Claims);
+        var missions=pass.MissionState;
+        if(missions.Daily.Length!=6||missions.Weekly.Length!=6||missions.Season.Length!=30)return null;
+        LocalBattlePassMissionWire[] Rows(IEnumerable<LocalBattlePassMissionProgress> rows)=>rows.Select(row=>
+        {
+            if(!catalog.Missions.TryGetValue(row.Id,out var mission))throw new ProtocolException("Battle Pass mission resource disappeared");
+            return new LocalBattlePassMissionWire(checked((ushort)row.Id),row.Progress,row.Progress>=mission.Target,row.Claimed);
+        }).ToArray();
+        return LocalBattlePassPackets.Missions(Rows(missions.Daily),Rows(missions.Weekly),Rows(missions.Season),
+            missions.WeeklyClaims>=catalog.WeeklyMissionRewardLimit);
+    }
     private sealed class Handler(IFrameHandler? inner,Func<LocalBattlePassDefinition?> definition,ConditionalWeakTable<GameSession,Projection> sent):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             async Task Send(byte cls,ushort opcode,byte[] body)=>await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,cls,opcode,packet.Sequence,body),token);
+            async Task SendNativeSocial(LocalAccountSnapshot current)
+            {
+                var season=definition();
+                foreach(var push in NativeFinishedTemplates.AfterBootstrap.Where(p=>p.Opcode is 1850 or 1851 or 1852 or 1863))
+                    await Send(0,push.Opcode,NativeBody(push,current,season));
+            }
             async Task<bool> RefreshMissions(bool countLogin=false)
             {
                 var catalog=definition();var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
@@ -70,9 +100,7 @@ public static class LocalBattlePassModule
                     if(nativeAccount is null||!LocalEntryRules.Owns(nativeAccount,context.Session.Id))
                         throw new ProtocolException("Battle Pass account owner is retired");
                     await Send(1,1772,LocalBattlePassPackets.Acknowledged());
-                    foreach(var push in Serve100.Protocol.Native.NativeFinishedTemplates.AfterBootstrap.Where(p=>p.Opcode is 1850 or 1851 or 1852))
-                        await Send(0,push.Opcode,push.Body);
-                    await Send(0,1863,LocalBattlePassPackets.EmptySocial());
+                    await SendNativeSocial(nativeAccount);
                     await context.RecordResultAsync("LocalBattlePassNativeSocialAck","native town-loading social read; no save");
                     return new("LocalBattlePassNativeSocialAck",null);
                 }
@@ -86,9 +114,7 @@ public static class LocalBattlePassModule
                 // 1/1772=01 之后推 0/1850、0/1851、0/1852、0/1863，客户端随后才发 1/1873（进城加载完成的前置）。
                 if(outcome.Status=="SocialRead"&&nativeOrder)
                 {
-                    foreach(var push in Serve100.Protocol.Native.NativeFinishedTemplates.AfterBootstrap.Where(p=>p.Opcode is 1850 or 1851 or 1852))
-                        await Send(0,push.Opcode,push.Body);
-                    await Send(0,1863,LocalBattlePassPackets.EmptySocial());
+                    await SendNativeSocial(outcome.Account);
                 }
                 if(outcome.Status=="SocialRead"&&!accepted)
                 {
@@ -177,19 +203,8 @@ public static class LocalBattlePassModule
                     if(pass.Advanced&&(restore||!previous!.State.Advanced))codes.Add(checked(catalog.BuyCode+1));
                     if(codes.Count!=0)await Send(0,68,LocalBattlePassPackets.PurchasedCodes(codes));
                 }
-                await Send(0,1850,LocalBattlePassPackets.Info(pass.Advanced,pass.Level,pass.Experience));
-                var missions=pass.MissionState;
-                if(missions.Daily.Length==6&&missions.Weekly.Length==6&&missions.Season.Length==30)
-                {
-                    LocalBattlePassMissionWire[] Rows(IEnumerable<LocalBattlePassMissionProgress> rows)=>rows.Select(row=>
-                    {
-                        if(!catalog.Missions.TryGetValue(row.Id,out var mission))throw new ProtocolException("Battle Pass mission resource disappeared");
-                        return new LocalBattlePassMissionWire(checked((ushort)row.Id),row.Progress,row.Progress>=mission.Target,row.Claimed);
-                    }).ToArray();
-                    await Send(0,1851,LocalBattlePassPackets.Missions(Rows(missions.Daily),Rows(missions.Weekly),Rows(missions.Season),
-                        missions.WeeklyClaims>=catalog.WeeklyMissionRewardLimit));
-                }
-                await Send(0,1852,LocalBattlePassPackets.Rewards(pass.Claims));
+                foreach(ushort opcode in new ushort[]{1850,1851,1852})
+                    if(ProgressBody(opcode,pass,catalog) is {} body)await Send(0,opcode,body);
                 projection.Last=stamp;
             }
             return result;

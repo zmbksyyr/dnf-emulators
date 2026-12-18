@@ -25,6 +25,7 @@ internal static class QuestTicketResourceTests
     {
         yield return("Quest ticket actual675 empty prerequisite exception is bound to the original decoded source",MagicStonePrerequisite);
         yield return("Equipment slot actual PVF manual projection enables all three native130 tickets and removes cleared targets",EquipmentSlotProjection);
+        yield return("Equipment slot GM tickets prepared after startup commit via 507 and refresh the current character",GrantedSlotTickets);
         yield return("Quest ticket actual DPL village-only resources commit second awakening and all equipment slots inside Seria room",RoomTicketTransactions);
     }
 
@@ -95,11 +96,107 @@ internal static class QuestTicketResourceTests
         public LocalSkillDefinition? Get(byte job,ushort id)=>throw new InvalidOperationException("Equipment quest unexpectedly accessed skills");
         public ImmutableArray<LocalLearnedSkill> Initial(byte job)=>throw new InvalidOperationException("Equipment quest unexpectedly reset skills");
     }
+    private sealed record Seed(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets):SessionCommand,IModuleOutcome
+    {
+        public string Status=>"Seed";
+        public ImmutableArray<IModuleState> StateChanges=>[Account,Assets,LocalDungeonState.Empty];
+    }
+    private sealed class Bootstrap(ICommandExecutor next):ICommandExecutor,IFrameHandler
+    {
+        public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+            =>command is Seed seed?ValueTask.FromResult(new CommandEffect("Seed",seed)):next.ExecuteAsync(command,context,token);
+        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+            =>throw new InvalidOperationException("Use of a prepared ticket was misrouted");
+    }
+    private static async Task GrantedSlotTickets()
+    {
+        bool native=Serve100.Protocol.Native.NativeGameCodec.Enabled;
+        try
+        {
+            Serve100.Protocol.Native.NativeGameCodec.Enabled=true;
+            await GrantedSlotTicketsNative();
+        }
+        finally{Serve100.Protocol.Native.NativeGameCodec.Enabled=native;}
+    }
+    private static async Task GrantedSlotTicketsNative()
+    {
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
+            Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
+        var quests=new LocalQuestCatalog(resources);quests.Prepare([649,650,674,675,2635,2636]);
+        var items=new LocalPvfItemTemplates(resources);
+        var commerce=new LocalCommerceCatalog(resources);
+        var f=await QuestCinematicTests.Fixture.Create("gm-granted-slot-tickets");
+        await f.Save(f.Account.Selected! with {Level=100});
+        await f.Position(38,1,450,234);
+        var executor=new Bootstrap(new LocalQuestTicketExecutor(f.Store,commerce.FindQuestTicket,quests,new NoSkills(),
+            new LocalGameplayRulesTests.ProgressionCatalog(),items,new TicketTown(),f.Executor()));
+        await using var session=new GameSession(8,executor);
+        await f.Reconnect(session.Id);
+        var handler=new LocalQuestTicketModule(quests).Routes([new(new(TransportKind.Game,PacketDirection.ClientToServer,1,507),executor)]).Single().Value;
+        var frames=new List<WirePacket>();
+        var context=new RouteContext(session,(raw,_)=>
+        {
+            frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));
+            return ValueTask.CompletedTask;
+        },(_,_)=>ValueTask.CompletedTask);
+        ushort sequence=0;
+        foreach(var (id,mask) in new (uint,byte)[]{(10319001,1),(490709732,0x11),(490709725,0x13)})
+        {
+            Check.True(commerce.FindQuestTicket(id) is null&&items.GetGrantedQuestTicket(id) is null);
+            items.PrepareGm(id);
+            var grant=LocalGiftBoxRules.Grant(items.GetGm(id)!,1,DateTimeOffset.UtcNow);
+            var next=LocalAssetsRules.PlanGrant(f.Account,f.Assets,grant);
+            using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,next,default))
+            {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+            var source=LocalItemRules.All(f.Assets).Single(i=>i.Template.TemplateId==id);
+            await session.SubmitAsync(new Seed(f.Account,f.Assets));
+            byte[] body=new byte[19];System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(body,source.Slot);body[7]=130;
+            var raw=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,507,++sequence,[..body,..new byte[13]]);
+            var packet=Serve100.Protocol.Native.NativeGameCodec.LengthCandidates(raw)
+                .Select(bytes=>PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ClientToServer)).First(BodyProbes.For(507)!.Accepts);
+            Check.Bytes(body,packet.Body);
+            frames.Clear();
+            var used=await handler.HandleAsync(packet,context,default);
+            Check.True(used.Outcome=="LocalQuestTicketUsed",used.Detail??used.Outcome);
+            f.Sync(session);
+            Check.True(LocalItemRules.All(f.Assets).All(i=>i.InstanceId!=source.InstanceId));
+            Check.Equal(mask,LocalEquipmentSlotRules.UnlockMask(f.Account.Selected!.Gameplay.Quests));
+            Check.True(frames.All(p=>p.Class==0)&&frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{14,2,342,561,21,1330}));
+            Check.Bytes([0,1,0,(byte)source.Slot,0,255,255,255,255,..new byte[147]],frames[0].Body);
+            Check.Equal((byte)1,frames[1].Body[0]);Check.Equal(mask,frames[1].Body[129]);
+            Check.Bytes(LocalActorProjection.Mode1(context,LocalEntryModule.View(f.Account.Selected!),true),frames[1].Body);
+            Check.Equal((byte)0x10,frames[4].Body[4]);Check.Equal((byte)100,frames[4].Body[5]);
+            Check.Bytes([1,1,..new byte[14]],frames[5].Body);
+            frames.Clear();
+            Check.Equal("LocalQuestTicketReplay",(await handler.HandleAsync(packet,context,default)).Outcome);
+            Check.True(frames.All(p=>p.Class==0)&&frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{14,2,342,561,21,1330}));
+            var repeated=await handler.HandleAsync(packet with {Sequence=++sequence},context,default);
+            Check.Equal("LocalQuestTicketRejected",repeated.Outcome);
+        }
+        await f.Reconnect(Guid.NewGuid());
+        Check.Equal((byte)0x13,LocalEquipmentSlotRules.UnlockMask(f.Account.Selected!.Gameplay.Quests));
+        Check.Equal(3,f.Assets.Receipts.Count);
+    }
     private static Task EquipmentSlotProjection()
     {
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
         var quests=new LocalQuestCatalog(resources);quests.Prepare([649,650,674,675,2635,2636]);
-        Check.True(quests.All.All(q=>q.UnsupportedReason is not null),"Ordinary objectives must remain rejected");
+        Check.True(quests.All.All(q=>q.UnsupportedReason is null));
+        foreach(ushort id in new ushort[]{674,675,2635})
+        {
+            var hunt=quests.Get(id)!;
+            Check.True(hunt is {Kind:LocalQuestKind.HuntMonster,Grade:"side",Parent:0});
+            var dungeon=new LocalDungeonDefinition(checked((uint)hunt.Data[0]),1,0,0,0,new(0,0,1,[])){Difficulty=2};
+            Check.True(LocalQuestsRules.IsStandaloneDungeonOffer(hunt,dungeon));
+            Check.True(!LocalQuestsRules.IsStandaloneDungeonOffer(hunt,dungeon with {Difficulty=1}));
+            Check.True(!LocalQuestsRules.IsStandaloneDungeonOffer(hunt,dungeon with {Id=99999}));
+        }
+        foreach(var (id,gold) in new (ushort,uint)[]{(649,150000),(650,400000),(2636,500000)})
+        {
+            var handIn=quests.Get(id)!;
+            Check.True(handIn is {Kind:LocalQuestKind.Seeking,Materials.IsEmpty:false});
+            Check.Equal(gold,handIn.GoldRequirement);
+        }
         Check.True(quests.TicketQuests.All(q=>q.EquipmentSlotQuest&&q.UnsupportedReason is null));
         var c=new LocalCharacter(1,0,"SLOTS",0,100,1,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"SYNTHETIC")
             {Gameplay=LocalGameplayProfile.Empty with {Initialized=true,Progression=LocalProgressionState.Empty with {GrowType=1}}};

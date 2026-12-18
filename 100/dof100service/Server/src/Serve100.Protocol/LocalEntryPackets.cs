@@ -61,6 +61,11 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public byte Channel { get; init; }
     public LocalDisguiseView? Disguise { get; init; }
     public LocalUniqueAvatarActionView? UniqueAvatarAction {get;init;}
+    // 100CN 20261218-022507 / conn9 N2 247,727 and N37 277..405.
+    // Account EXP and the growth capsule continue accruing beyond level 100.
+    internal static ulong VisibleExperience(byte level,ulong accumulated)=>
+        level==100?Math.Min(accumulated,5_317_313_722UL):accumulated;
+    internal ulong ActorExperience=>VisibleExperience(Level,Experience);
 }
 public sealed record LocalUniqueAvatarActionView(byte Action,byte Kind);
 public sealed record LocalDisguiseView(byte Kind,uint TemplateId);
@@ -347,7 +352,7 @@ public static class LocalEntryPackets
         if(routingKey==0)throw new ProtocolException("Native login routing key must be nonzero");
         // fae ScenePackets.Login: native local login state and loopback endpoint;
         // no user-supplied account/password request exists in this profile.
-        if(channelType is not (1 or 8 or 13 or 63))throw new ProtocolException("Unsupported local channel type");
+        if(channelType is not (1 or 8 or 13 or 22 or 63 or 67 or 68 or 69 or 76 or 78))throw new ProtocolException("Unsupported local channel type");
         // Native ACK1 third payload byte after result is game+1148's channel type.
         return new PacketWriter(64).Raw([1,1,1,channelType,1]).U32(routingKey)
             .Block(Encoding.ASCII.GetBytes(ChannelDirectoryPackets.AdvertisedAddress)).U32(gamePort).U32(0).Raw(new byte[2]).Raw([1,1]).Raw(new byte[20]).Bytes();
@@ -440,40 +445,67 @@ public static class LocalEntryPackets
     // 原生 N2 Mode0：
     // hdr5 + 140B 状态 + id + 名字 + job/grow/level/0/0 + 外观行数及各行 + 角色尾部。
     // 未打补丁客户端没有 SceneRaw71/Absent 桩，不能收 S9A1 的 71B 头和 14 槽摘要。
-    private static readonly byte[] NativeMode0Tail=NativeTail(126,(94,8),(102,1),(108,255));
+    private static readonly byte[] NativeMode0Tail=NativeTail(126,(94,8),(102,1));
     // 原生 N2 Mode1：hdr5 + 21B + id + U64 经验 + U32(89)+89B 属性 + mask + 行数 + 装备行 + 26B + 两页技能 + 尾。
-    // 行后固定 26 字节 0，技能页后的尾只有 [10]=1。
+    // 装备行后 26 字节中的 +9/+13 为名称装饰卡模板和到期秒，技能页后的尾部首字节为穿戴宠物等级。
     private static readonly byte[] NativeMode1Tail=NativeTail(22,(10,1));
     private static byte[] NativeTail(int length,params (int Offset,byte Value)[] values)
     {var tail=new byte[length];foreach(var (offset,value) in values)tail[offset]=value;return tail;}
-    private static void NativeAppearance(PacketWriter writer,LocalCharacterView character)
+    private static void NativeAppearance(PacketWriter writer,LocalCharacterView character,bool town=false)
     {
-        // 选角和城镇外观均只列时装 0..11 和武器 12，不列防具。
-        var worn=Equipment(character).Where(row=>row.Slot<=12).ToArray();writer.U8(checked((byte)worn.Length));
+        var tag=town?character.NameTag:null;
+        var worn=Equipment(character).Where(row=>row.Slot<=12).ToArray();writer.U8(checked((byte)(worn.Length+(tag is null?0:1))));
         foreach(var row in worn)LocalEquipmentPackets.WriteNativeSummary(writer,row);
+        // 3060 121438 Mode0 adds one 25-byte slot30 summary, without the expiry.
+        if(tag is not null)LocalEquipmentPackets.WriteNativeSummary(writer,new(30,tag.TemplateId,1,0,[]));
     }
     private static byte[] NativeMode0(LocalCharacterView character)
     {
-        var writer=new PacketWriter(1024).U8(0).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(new byte[140]);
+        var profile=new byte[140];
+        if(character.UniqueAvatarAction is {} action)
+        {
+            if(action.Action is <1 or >3||action.Kind>31)throw new ProtocolException("Invalid native unique avatar action");
+            profile[131]=action.Action;profile[132]=action.Kind;
+        }
+        var writer=new PacketWriter(1024).U8(0).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(profile);
         String(writer.U16(character.Id),character.Name).U8(character.Job).U8(character.GrowType).U8(character.Level).U8(0).U8(0);
-        NativeAppearance(writer,character);
+        NativeAppearance(writer,character,true);
         // 变身形态偏移从最后一行结束处计算，与外观数量及染色长度无关。
         var tail=(byte[])NativeMode0Tail.Clone();
+        // 3060 121438: the locked style is FF at +108, six bytes after the
+        // +102 return-user flag (90CN subtype0: U16/U8/U16 channel fields).
+        // The selected page follows the saved entitlement even with a pet name.
+        tail[108]=character.SkillStyle;
         if(character.Disguise is {} disguise)
         {tail[71]=disguise.Kind;System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(72,4),disguise.TemplateId);}
+        // 3060 145343 第1522/1628行，外观行之后 +34 是宠物模板、昵称块和存活标志。
+        // 先写其后的变身等固定字段，再插入变长昵称，避免尾部偏移被覆盖。
+        if(character.Pet is {TownDisplay:true,RemainingSeconds:not 0} pet)
+            return writer.Raw(tail.AsSpan(0,34))
+                .U32(character.PetSkin is {RemainingSeconds:not 0} skin?skin.TemplateId:pet.TemplateId)
+                .Block(CharacterEncoding.GetBytes(pet.Name)).U8(1).Raw(tail.AsSpan(43)).Bytes();
         return writer.Raw(tail).Bytes();
     }
     private static byte[] NativeMode1(LocalCharacterView character)
     {
         var writer=new PacketWriter(8192).U8(1).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(new byte[21])
-            .U16(character.Id).U64(character.Experience).U32(89).Raw(character.Stats.AsSpan(0,89).ToArray()).U8(character.EquipmentSlotMask);
-        var worn=Equipment(character);writer.U8(checked((byte)worn.Count));
+            .U16(character.Id).U64(character.ActorExperience).U32(89).Raw(character.Stats.AsSpan(0,89).ToArray()).U8(character.EquipmentSlotMask);
+        var worn=Equipment(character);
+        writer.U8(checked((byte)(worn.Count+(character.Pet is null?0:1)+(character.PetSkin is null?0:1)+(character.NameTag is null?0:1))));
         foreach(var row in worn)writer.Raw(LocalEquipmentPackets.NativeActorRow(row));
-        writer.Raw(new byte[26]);
+        if(character.Pet is {} pet)writer.Raw(LocalEquipmentPackets.NativeActorCreature(pet,26));
+        if(character.NameTag is {} tag)writer.Raw(LocalEquipmentPackets.NativeActorNameTag(tag));
+        if(character.PetSkin is {} skin)writer.Raw(LocalEquipmentPackets.NativeActorCreature(skin,33));
+        // Both skill groups are preceded by their selected page (90CN subtype1,
+        // 115 TownSlayerStats). The unexpanded 100 client receives zero here.
+        if(character.NameTag is {} status)
+            writer.Raw(new byte[9]).Raw(LocalEquipmentPackets.NameTagStatus(status)).Raw(new byte[8]);
+        else writer.Raw(new byte[25]);
+        writer.U8(character.SkillStyle==255?(byte)0:character.SkillStyle);
         for(int tree=0;tree<2;tree++)
         {var skills=tree==0?character.Skills:character.SecondSkills??character.Skills;
             writer.U8((byte)skills.Count);foreach(var skill in skills.OrderBy(s=>s.Id))writer.U16(skill.Id).U8(skill.Level);}
-        return writer.Raw(NativeMode1Tail).Bytes();
+        return writer.U8(character.Pet?.Level??0).Raw(NativeMode1Tail.AsSpan(1)).Bytes();
     }
     public static byte[] Mode0(LocalCharacterView character,bool nativeTownProfile140)
     {
@@ -518,7 +550,7 @@ public static class LocalEntryPackets
         Validate(character);
         if(Native.NativeGameCodec.Enabled)return NativeMode1(character);
         var writer=new PacketWriter(8192).U8(1).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(new byte[16])
-            .U16(character.Id).U64(character.Experience).U32(StatsBytes).Raw(character.Stats).U8(character.EquipmentSlotMask);
+            .U16(character.Id).U64(character.ActorExperience).U32(StatsBytes).Raw(character.Stats).U8(character.EquipmentSlotMask);
         EquipmentRows(writer,full?Equipment(character):[],full?character.Pet:null,full?character.PetSkin:null);
         // 0374CEE0 reads the selected BUFF skill and an equipment-row count here.
         // This is not an actor binding ID; full only controls the worn rows above.
@@ -533,7 +565,7 @@ public static class LocalEntryPackets
     public static byte[] Mode3(LocalCharacterView character)
     {
         Validate(character);var writer=new PacketWriter(8192).U8(3).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(new byte[8])
-            .U16(character.Id).U64(character.Experience).U32(StatsBytes).Raw(character.Stats).U8(character.EquipmentSlotMask);
+            .U16(character.Id).U64(character.ActorExperience).U32(StatsBytes).Raw(character.Stats).U8(character.EquipmentSlotMask);
         EquipmentRows(writer,Equipment(character),character.Pet,character.PetSkin);
         return writer.U32(character.NameTag?.TemplateId??0).U32(character.NameTag?.ExpiresAt??0).U8(character.SkillStyle).Raw(new byte[2]).U8(character.Pet?.Level??0)
             .Raw(new byte[12]).Raw(new byte[5]).U32(0).U16(0).U32(0).U32(0).U8(0)

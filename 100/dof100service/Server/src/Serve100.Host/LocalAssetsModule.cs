@@ -156,9 +156,15 @@ public static class LocalAssetsModule
         row.Attributes.QualitySeed,row.Attributes.Durability,ProjectedCore(row))
     {Reinforcement=row.Attributes.Reinforcement,Forge=row.Attributes.Forge,AmplificationType=row.Attributes.VisibleAmplificationType,
         AmplificationValue=row.Attributes.VisibleAmplificationValue};
-    private static byte[] ProjectedCore(LocalItemAsset row)=>row.Attributes.MagicSeal is {} state
-        ?LocalMagicSealPackets.UnsealedCore(row.Raw119.AsSpan(),state.Options.Select(o=>new LocalMagicSealOptionView(o.Id,o.FirstRatio,o.SecondRatio)).ToArray(),state.Seed)
-        :row.Raw119.ToArray();
+    private static byte[] ProjectedCore(LocalItemAsset row)
+    {
+        if(row.Attributes.MagicSeal is {} state)
+            return LocalMagicSealPackets.UnsealedCore(row.Raw119.AsSpan(),state.Options.Select(o=>new LocalMagicSealOptionView(o.Id,o.FirstRatio,o.SecondRatio)).ToArray(),state.Seed);
+        var raw=row.Raw119.ToArray();
+        if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&LocalFateStageBoxes.ProjectDeadline(row))
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(56),int.MaxValue);
+        return raw;
+    }
     // Construct every body before the first send; recovery callers may encode these into one prepared batch.
     public static (ushort Opcode,byte[] Body)[] GameplayPackets(LocalAssetsSnapshot assets,IReadOnlyDictionary<uint,uint>? cashLimits=null,
         LocalCharacter? character=null,IReadOnlyDictionary<uint,uint>? characterLimits=null,IReadOnlyDictionary<uint,LocalCashPurchasePolicy>? cashPolicies=null,

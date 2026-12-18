@@ -10,6 +10,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
+using Serve100.Protocol;
 
 namespace Serve100.Host;
 
@@ -42,54 +43,76 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
             &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current
             &&LocalEntryRules.Owns(current,session.Id,account)
             &&current.Account==account&&current.Selected?.Id==character);
-    public async Task<LocalGmOperatorReply> RunGmCommandAsync(string account,ushort character,string text,Guid operationId,
-        CancellationToken token)
+    internal async Task<(int Success,string? Error,bool Notified)> EditWebQuestsAsync(string account,ushort character,
+        LocalGmWebQuestAction action,IEnumerable<(ushort QuestId,Guid OperationId)> requests,ILocalQuestCatalog quests,CancellationToken token)
     {
-        if(!policy.CanUse(account))return new("Forbidden",operationId,"Account is not authorized for GM commands");
-        var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
-            &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current&&LocalEntryRules.Owns(current,session.Id,account)
-            &&current.Account==account&&current.Selected?.Id==character).ToArray();
-        if(candidates.Length!=1)
-            return new("Rejected",operationId,"Exactly one selected online owner is required for the target");
-        var effect=await candidates[0].SubmitAsync(new LocalGmCommand(text,operationId.ToString("N")),token);
-        var outcome=effect.Outcome as LocalGmOutcome??throw new InvalidDataException("Unexpected GM owner result");
-        return new(outcome.Result.ToString(),operationId,outcome.Reason);
+        if(!policy.CanUse(account))return (0,"当前账号未获 GM 权限。",false);
+        var candidates=_sessions.Values.Select(owner=>(Owner:owner,Snapshot:owner.Snapshot))
+            .Where(pair=>pair.Snapshot.Active&&pair.Snapshot.Get<LocalAccountSnapshot>() is {} current
+                &&LocalEntryRules.Owns(current,pair.Owner.Id,account)&&current.Selected?.Id==character).ToArray();
+        if(candidates.Length!=1)return (0,"请先使用目标角色进入游戏。",false);
+        var (owner,initial)=candidates[0];
+        var target=new LocalGmSelection(owner.Id,account,character,initial.Get<LocalAccountSnapshot>()!.Epoch,
+            initial.Get<LocalChannelState>()?.SelectionGeneration);
+        int success=0;
+        string? firstError=null;
+        bool notified=false;
+        bool refreshSlots=false;
+        try
+        {
+            foreach(var (id,operation) in requests)
+            {
+                var result=await owner.SubmitAsync(new LocalGmWebQuestCommand(target,action,id,operation),token);
+                switch(result.Outcome)
+                {
+                    case LocalGmOutcome {Result:LocalGmStatus.QuestAccepted or LocalGmStatus.QuestCleared
+                        or LocalGmStatus.Granted or LocalGmStatus.Replay or LocalGmStatus.Unchanged}:
+                    case LocalGameplayOutcome {Result:LocalGameplayStatus.Abandoned}:
+                    case LocalGameplayOutcome {Result:LocalGameplayStatus.Rejected,Account.Selected:{} selected}
+                        when action==LocalGmWebQuestAction.Abandon&&!selected.Gameplay.Quests.Active.ContainsKey(id)
+                            &&!selected.Gameplay.Quests.Cleared.ContainsKey(id):
+                        success++;
+                        if(action is LocalGmWebQuestAction.Complete or LocalGmWebQuestAction.Uncomplete
+                            &&LocalEquipmentSlotRules.IsTerminal(id))refreshSlots=true;
+                        break;
+                    case LocalGmOutcome gm:firstError??=gm.Reason??gm.Status;break;
+                    case LocalGameplayOutcome gameplay:firstError??=gameplay.Reason??gameplay.Status;break;
+                    default:firstError??="未收到任务处理结果。";break;
+                }
+                if(!target.Matches(owner.Id,owner.Snapshot))
+                {
+                    firstError??="目标角色会话已变化，请刷新角色列表。";
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            // Even a cancelled web batch may already have committed some operations.
+            if(success>0)notified=await NotifyQuestsAsync(owner,target,quests,refreshSlots);
+        }
+        return (success,firstError,notified);
     }
-    public async Task<LocalGmOperatorReply> AbandonQuestAsync(string account,ushort character,ushort questId,
-        CancellationToken token)
+    private ValueTask<bool> NotifyQuestsAsync(GameSession owner,LocalGmSelection target,ILocalQuestCatalog quests,bool refreshSlots)
     {
-        if(!policy.CanUse(account))return new("Forbidden",Guid.Empty,"Account is not authorized for GM quest changes");
-        var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
-            &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current&&LocalEntryRules.Owns(current,session.Id,account)
-            &&current.Account==account&&current.Selected?.Id==character).ToArray();
-        if(candidates.Length!=1)
-            return new("Rejected",Guid.Empty,"Exactly one selected online owner is required for the target");
-        var effect=await candidates[0].SubmitAsync(new LocalQuestAbandonCommand(questId),token);
-        if(effect.Outcome is not LocalGameplayOutcome outcome)
-            return new("Rejected",Guid.Empty,"Unexpected quest abandon result");
-        if(outcome.Result==LocalGameplayStatus.Abandoned)return new("QuestAbandoned",Guid.Empty);
-        if(outcome.Result==LocalGameplayStatus.Rejected&&outcome.Account.Selected is { } selected
-            &&!selected.Gameplay.Quests.Active.ContainsKey(questId)
-            &&!selected.Gameplay.Quests.Cleared.ContainsKey(questId))
-            return new("QuestAbandoned",Guid.Empty);
-        return new(outcome.Result.ToString(),Guid.Empty,outcome.Reason);
-    }
-    public async Task<LocalGmOperatorReply> UncompleteQuestAsync(string account,ushort character,ushort questId,Guid operationId,
-        CancellationToken token)
-    {
-        if(!policy.CanUse(account))return new("Forbidden",operationId,"Account is not authorized for GM quest changes");
-        var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
-            &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current&&LocalEntryRules.Owns(current,session.Id,account)
-            &&current.Account==account&&current.Selected?.Id==character).ToArray();
-        if(candidates.Length!=1)
-            return new("Rejected",operationId,"Exactly one selected online owner is required for the target");
-        var effect=await candidates[0].SubmitAsync(new LocalGmQuestUncompleteCommand(account,character,questId,operationId,
-            "网页 GM 取消任务完成"),token);
-        if(effect.Outcome is not LocalGmOutcome outcome)
-            return new("Rejected",operationId,"Unexpected GM quest uncomplete result");
-        if(outcome.Result is LocalGmStatus.Granted or LocalGmStatus.Replay or LocalGmStatus.Unchanged)
-            return new("QuestUncompleted",operationId);
-        return new(outcome.Result.ToString(),operationId,outcome.Reason);
+        var snapshot=owner.Snapshot;
+        if(!target.Matches(owner.Id,snapshot)||snapshot.Get<LocalAccountSnapshot>() is not {Selected:{} character} account
+            ||snapshot.Get<LocalAssetsSnapshot>() is not {} assets||!assets.Current(account))return ValueTask.FromResult(false);
+        bool inDungeon=snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
+        return NotifyCommittedAsync(account,async (context,ct)=>
+        {
+            foreach(var packet in LocalQuestsModule.ProjectionPackets(character,assets,quests,inDungeon))
+            {
+                if(!target.Matches(owner.Id,owner.Snapshot))throw new LocalEntryLeaseException();
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,packet.Opcode,0,packet.Body,
+                    compressed:packet.Opcode==356),ct);
+            }
+            if(refreshSlots)
+            {
+                if(!target.Matches(owner.Id,owner.Snapshot))throw new LocalEntryLeaseException();
+                await LocalQuestsModule.ProjectEquipmentSlotsAsync(context,0,character,ct);
+            }
+        },CancellationToken.None);
     }
     public async Task<LocalGmOperatorReply> ResetSkillsAsync(string account,ushort character,long revision,CancellationToken token)
     {

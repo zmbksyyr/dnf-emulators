@@ -31,13 +31,12 @@ public static class LocalSocialPackets
         return name.ToArray();
     }
 
-    // C2S 1/1396: the native party-search request is a fixed 64-byte query body.
-    // The finished server records it without any S2C response; the local server
-    // keeps the same silence.
+    // C2S 1/1396: native party-search captures have 64 bytes including padding.
+    // LocalSocialModule sends ACK1396 and projects the party directory.
     public static void ReadPartySearch(ReadOnlySpan<byte> body)
     {
-        // Native padding is trimmed by TcpServer to the first candidate length;
-        // the observed 64-byte query carries non-zero content through byte 29.
+        // Captures use fields through byte 29. Their zero suffix does not
+        // establish how many of the 64 bytes belong to the application.
         if(body.Length is <30 or >64||body[0]!=1||body[2]!=1)
             throw new ProtocolException("Party-search request differs from the native query");
     }

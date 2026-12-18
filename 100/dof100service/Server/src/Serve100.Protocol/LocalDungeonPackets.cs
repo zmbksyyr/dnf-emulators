@@ -185,7 +185,8 @@ public static class LocalDungeonPackets
     }
     // Native33FB3EB reads U64; the following native U32 remains independent.
     // Requires the resource compatibility tool to replace the launcher's U32 shim.
-    public static byte[] Loaded(byte level,ulong experience,ushort sp=0,ushort tp=0)=>new PacketWriter(96).U8(level).U64(experience).U32(0)
+    public static byte[] Loaded(byte level,ulong experience,ushort sp=0,ushort tp=0)=>new PacketWriter(96).U8(level)
+        .U64(LocalCharacterView.VisibleExperience(level,experience)).U32(0)
         .U16(sp).U16(sp).U16(tp).U16(tp).Raw(new byte[70])
         // 原生 0/37 一律 96 字节，尾部多 5 字节 0。
         .Raw(new byte[Native.NativeGameCodec.Enabled?5:0]).Bytes();

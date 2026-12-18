@@ -51,6 +51,23 @@ internal static class UniqueAvatarActionTests
         }
         Check.Throws<ProtocolException>(()=>LocalEntryPackets.Mode0(c with {UniqueAvatarAction=new(2,5)}));
         var normal=LocalEntryPackets.Mode0(c,true);Check.Equal((byte)1,normal[136]);Check.Equal((byte)0,normal[137]);
+        _=LocalUniqueAvatarActionModule.Routes(_=>{}).ToArray();
+        var enabled=Serve100.Protocol.Native.NativeGameCodec.Enabled;
+        try
+        {
+            Serve100.Protocol.Native.NativeGameCodec.Enabled=true;
+            var native=LocalEntryPackets.Mode0(c);
+            foreach(byte kind in new byte[]{5,19})foreach(byte action in new byte[]{1,2,3})
+            {
+                var raw=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,1786,1,[..Request(action),..new byte[4]]);
+                var picked=Serve100.Protocol.Native.NativeGameCodec.LengthCandidates(raw)
+                    .Select(bytes=>PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ClientToServer)).First(BodyProbes.For(1786)!.Accepts);
+                Check.Bytes(Request(action),picked.Body);
+                var expected=(byte[])native.Clone();expected[136]=action;expected[137]=kind;
+                Check.Bytes(expected,LocalEntryPackets.Mode0(c with {UniqueAvatarAction=new(action,kind)}));
+            }
+        }
+        finally{Serve100.Protocol.Native.NativeGameCodec.Enabled=enabled;}
         return Task.CompletedTask;
     }
     private static async Task<(QuestCinematicTests.Fixture,Catalog)> Create()
@@ -126,6 +143,10 @@ internal static class UniqueAvatarActionTests
     {
         using var provider=new PvfResourceProvider(Path.Combine(Program.ExternalFixtures,"Script.pvf"),Path.Combine(Program.ExternalFixtures,"Client100Profile.json"));
         var catalog=new LocalUniqueAvatarActionCatalog(provider);
+        var travel=new LocalTeleportCatalog(provider);
+        travel.PrepareAura(401590137);travel.PrepareAura(401600048);
+        Check.True(travel.Aura(401590137) is {CooldownSeconds:300,ResourceHash.Length:64});
+        Check.True(travel.Aura(401600048) is null);
         uint[][] sets=[[405550179,405560107,405570076,405500143,405510116,405540115,405520097,405530088],
             [405550209,405560135,405570097,405500174,405510145,405540147,405520129,405530113]];
         for(int i=0;i<sets.Length;i++)

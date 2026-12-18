@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using Serve100.Game;
 using Serve100.Protocol;
 
@@ -7,6 +9,61 @@ namespace Serve100.Host;
 /// <summary>Native Destiny2 adaptation using the existing routes, serial owner and bounded transport.</summary>
 public static class LocalFateModule
 {
+    // The observed first deadline survives returning to character selection.
+    // This is only a connection-local display cache. No rewards or permanent
+    // progress can be obtained from a client-supplied timestamp.
+    private sealed class Timer4170
+    {
+        public long Epoch;
+        public byte[]? Rows;
+    }
+    private static readonly ConditionalWeakTable<GameSession,Timer4170> Timers4170=new();
+    public static byte[] ProjectEvent4170(GameSession session,byte[] body)
+    {
+        if(body.Length!=952||session.Snapshot.Get<LocalAccountSnapshot>() is not {Selected:not null} owner
+            ||!LocalEntryRules.Owns(owner,session.Id))return body;
+        var clock=Timers4170.GetOrCreateValue(session);
+        lock(clock)
+        {
+            // Do not replace a completed timer or an independently populated
+            // set of rows with a value inferred from an earlier login.
+            if(BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(23))!=0
+                ||BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(25))==0
+                ||body.AsSpan(29,54).ContainsAnyExcept((byte)0))
+            {
+                clock.Rows=null;
+                return body;
+            }
+            if(clock.Epoch!=owner.Epoch||clock.Rows is null)
+            {
+                clock.Epoch=owner.Epoch;
+                clock.Rows=body[23..83];
+                return body;
+            }
+            var projected=body.ToArray();
+            clock.Rows.CopyTo(projected,23);
+            return projected;
+        }
+    }
+    private static byte[]? FirstTimerUpdate(GameSession session,uint reported)
+    {
+        if(!Timers4170.TryGetValue(session,out var clock)
+            ||session.Snapshot.Get<LocalAccountSnapshot>() is not {Selected:not null,Phase:LocalEntryPhase.TownReady} owner
+            ||!LocalEntryRules.Owns(owner,session.Id)
+            ||session.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle})return null;
+        lock(clock)
+        {
+            // 20261217-151024: N1981:150 -> C681:342 -> N1984:343 -> N1981:526.
+            // This single observed transition does not define the later rows.
+            if(clock.Epoch!=owner.Epoch||clock.Rows is not {} rows||BinaryPrimitives.ReadUInt16LittleEndian(rows)!=0)return null;
+            uint due=BinaryPrimitives.ReadUInt32LittleEndian(rows.AsSpan(2));
+            uint now=(uint)Math.Clamp(DateTimeOffset.UtcNow.ToUnixTimeSeconds(),1,int.MaxValue);
+            if(due==0||due>int.MaxValue-1080||reported!=due||now<due||now>=due+1080)return null;
+            BinaryPrimitives.WriteUInt16LittleEndian(rows,0x0100);
+            BinaryPrimitives.WriteUInt32LittleEndian(rows.AsSpan(2),due+1080);
+            return LocalFatePackets.Event4170Timer(now,rows);
+        }
+    }
     private static readonly ushort[] EventOpcodes=[1918,1919,1894,681,1895,1896,18];
     // 原生包体按块补零，TcpServer 先裁掉尾零再逐字节加长，由探针挑真实长度。
     // 没有探针时取第一个候选：成品服 C681 阵营 4B100000 09000000 00000000 会被裁成 5 字节
@@ -21,7 +78,9 @@ public static class LocalFateModule
             {
                 if(packet.Opcode==681 && packet.Body.Length>=4
                     && System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(packet.Body)==4170)
-                    return packet.Body.Length>=8;
+                    {LocalFatePackets.ReadEvent4170(packet.Body);return true;}
+                if(packet.Opcode==18&&packet.Body.Length>16)
+                    {LocalInventoryDiscardPackets.Read(packet.Body);return true;}
                 _=Parse(packet);return true;
             }
             catch(ProtocolException){return false;}
@@ -48,6 +107,9 @@ public static class LocalFateModule
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1}
                 ?new(route.Key,new Handler(route.Value,catalog,battlePass)):route;
         }
+        // Commerce registers its discard-only parser while enumerating inner.
+        // The outer route also accepts the two activity receipts, 9 and 16 bytes.
+        BodyProbes.Register(18,fateProbe);
         foreach(ushort opcode in EventOpcodes.Concat(LocalFateRules.AuxiliaryReportOpcodes))
         {
             var key=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,opcode);
@@ -63,24 +125,28 @@ public static class LocalFateModule
             // and16/reference empty activity forms retain their own owner.
             if(packet.Opcode==18 && packet.Body.Length>16 && inner is not null)
                 return await inner.HandleAsync(packet,context,token);
-            // 100 原生客户端的 1/681 事件 4170 是在线时长奖励计时上报：[事件][类型][时间戳][0]。
-            // 原生服务端回 0/1984(68)=[类型][服务器时间][0][档位1..5][下一档时间] 和 1/681(48)=[01][事件][类型]。
-            // 我方未实现在线奖励：回第 5 档、下一档时间 0（全部领完），客户端停止计时，不发奖励。
-            // 不认识该事件就抛协议异常会断线，客户端随之退出。
-            if(packet.Opcode==681 && Serve100.Protocol.Native.NativeGameCodec.Enabled && packet.Body.Length>=8
+            // 4170 与命运活动 4171 共用包号。切回选角的类型 1 仅 ACK，选角过渡的类型 0 返回错误 1。
+            if(packet.Opcode==681 && Serve100.Protocol.Native.NativeGameCodec.Enabled && packet.Body.Length>=4
                 && System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(packet.Body)==4170)
             {
-                uint kind=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(packet.Body[4..]);
-                var timer=new byte[68];
-                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(timer,kind);
-                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(timer.AsSpan(4),(uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-                timer[9]=5;
-                var ack=new byte[48];ack[0]=1;
-                System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(ack.AsSpan(1),4170);
-                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(5),kind);
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1984,packet.Sequence,timer),token);
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,681,packet.Sequence,ack),token);
-                return new("LocalOnlineTimeRewardAcknowledged",$"kind={kind}; online reward not implemented, reported as completed");
+                uint kind;
+                try{kind=LocalFatePackets.ReadEvent4170(packet.Body);}
+                catch(ProtocolException){return new("LocalEvent4170Ignored","Malformed event report");}
+                if(kind is not (0 or 1 or 8))
+                    return new("LocalEvent4170Ignored",$"Unverified event action {kind}");
+                if(kind==8)
+                {
+                    var snapshot=context.Session.Snapshot;
+                    if(snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Ready} dungeon
+                        &&snapshot.Get<LocalAccountSnapshot>() is {} owner
+                        &&snapshot.Get<LocalFateState>()?.Current(owner,dungeon)==true)
+                        return new("LocalEvent4170Ignored","Fate run active");
+                    // No supported live timer: only the short ACK path is known.
+                    if(FirstTimerUpdate(context.Session,BinaryPrimitives.ReadUInt32LittleEndian(packet.Body[8..])) is {} timer)
+                        await Send(context,packet.Sequence,0,1984,timer,token);
+                }
+                await Send(context,packet.Sequence,1,681,LocalFatePackets.Event4170Reply(kind),token);
+                return new(kind is 1 or 8?"LocalEvent4170Acknowledged":"LocalEvent4170Rejected",$"kind={kind}");
             }
             var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
             var run=context.Session.Snapshot.Get<LocalDungeonState>();
@@ -103,8 +169,10 @@ public static class LocalFateModule
                         return new("PENDING","Activity report has no current run; no reply sent");
                     throw new ProtocolException("Unsupported activity route");
                 }
+                // 原生首登在 C8 和 C4 后已下发完整 N108。C120 不再用三项旧列表覆盖活动 NPC 的开放条件。
                 if(packet.Opcode==120 && definition is not null && account?.Selected is not null
-                    && account.Phase==LocalEntryPhase.Selected)
+                    && account.Phase==LocalEntryPhase.Selected
+                    && !(Serve100.Protocol.Native.NativeGameCodec.Enabled && NativeFinishedModule.FirstLoginMode))
                 {
                     LocalEntryPackets.ReadEmptyRequest(packet.Body);
                     var passActive=battlePass?.Active(DateTimeOffset.UtcNow)==true;
@@ -152,6 +220,25 @@ public static class LocalFateModule
                 if(outcome.Status is not (LocalEntryStatus.TownAreaChanged or LocalEntryStatus.TownAreaReplay))
                     throw new ProtocolException("NPC activity town transition failed: "+outcome.Status);
                 var actor=LocalEntryModule.View(outcome.State.Selected!);
+                if(Serve100.Protocol.Native.NativeGameCodec.Enabled && outcome.Status==LocalEntryStatus.TownAreaChanged
+                    && request.DestinationNpc==definition.Town.CampNpc && request.Town==definition.Town.Camp.Town
+                    && request.Area==definition.Town.Camp.Area)
+                {
+                    // The committed town transition advances the character revision. Read its inventory
+                    // before sending any part of the native camp entry (no separate ACK36).
+                    var read=await context.Session.SubmitAsync(new LocalAssetsReadCommand(),token);
+                    if(read.Outcome is not LocalAssetsOutcome {Result:LocalAssetsStatus.Projected,Assets:{} inventory}
+                        || !inventory.Current(outcome.State))
+                        throw new ProtocolException("Fate camp entry omitted current inventory");
+                    var notifications=new (ushort Opcode,byte[] Body)[]
+                    {
+                        (23,LocalEntryPackets.Area(actor)),(24,LocalEntryPackets.Town(actor)),
+                        (2055,StatePacket(outcome.State.Selected!.Gameplay.Fate,definition,DateTimeOffset.UtcNow)),
+                        (13,CollectionPacket(inventory)),(13,LocalAssetsModule.CommonInventoryPacket(inventory))
+                    };
+                    foreach(var notice in notifications)await Send(context,packet.Sequence,0,notice.Opcode,notice.Body,token);
+                    return new("LocalFateTownChanged");
+                }
                 var frames=new[]{PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,36,packet.Sequence,LocalEntryPackets.Ack()),
                     PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,24,packet.Sequence,LocalEntryPackets.Town(actor))};
                 foreach(var frame in frames)await context.SendAsync(frame,token);

@@ -32,7 +32,8 @@ public sealed class ServerOptions
     public int ReceiveQueueCapacity { get; set; } = 16;
     public int SendQueueCapacity { get; set; } = 8;
     public int SessionQueueCapacity { get; set; } = 16;
-    public void ConfigureLocalGameChannels()
+    public void ConfigureLocalGameChannels()=>ConfigureLocalGameChannels(includeRaids:false);
+    public void ConfigureLocalGameChannels(bool includeRaids,bool includeTowns=false)
     {
         // Old local.json files use the source-script identity. Preserve their
         // configured port while publishing the byte-sized native identity.
@@ -46,6 +47,20 @@ public sealed class ServerOptions
         AdditionalGameChannels.TryAdd(LocalChannelCatalog.FreeDuelId,GamePort==0?0:10501);
         AdditionalGameChannels.TryAdd(LocalChannelCatalog.RankedDuelId,GamePort==0?0:10252);
         AdditionalGameChannels.TryAdd(LocalChannelCatalog.OculusId,GamePort==0?0:10063);
+        if(includeRaids)
+        {
+            AdditionalGameChannels.TryAdd(LocalChannelCatalog.SirocoId,GamePort==0?0:10067);
+            AdditionalGameChannels.TryAdd(LocalChannelCatalog.OzmaId,GamePort==0?0:10078);
+            AdditionalGameChannels.TryAdd(LocalChannelCatalog.SirocoGuideId,GamePort==0?0:10068);
+            AdditionalGameChannels.TryAdd(LocalChannelCatalog.OzmaGroupId,GamePort==0?0:10076);
+        }
+        if(includeTowns)
+        {
+            AdditionalGameChannels.TryAdd(LocalChannelCatalog.CapitalId,GamePort==0?0:10008);
+            AdditionalGameChannels.TryAdd(LocalChannelCatalog.CentralParkId,GamePort==0?0:10024);
+            AdditionalGameChannels.TryAdd(LocalChannelCatalog.HarlemId,GamePort==0?0:10150);
+            AdditionalGameChannels.TryAdd(LocalChannelCatalog.WeiyangId,GamePort==0?0:10069);
+        }
         Validate();
     }
     public void Validate()

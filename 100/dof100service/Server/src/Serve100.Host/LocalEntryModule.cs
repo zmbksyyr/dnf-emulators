@@ -69,8 +69,21 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
         var (kind,type)=context.ChannelId switch
         {
             19=>(LocalChannelKind.Town,(byte)1),
+            LocalChannelCatalog.WeiyangId when _channels?.Entries.Any(row=>row.Id==context.ChannelId&&row.Type==69)==true
+                =>(LocalChannelKind.Town,(byte)69),
+            LocalChannelCatalog.CapitalId or LocalChannelCatalog.CentralParkId or LocalChannelCatalog.HarlemId
+                when _channels?.Entries.Any(row=>row.Id==context.ChannelId&&row.Type==22)==true
+                =>(LocalChannelKind.Town,(byte)22),
+            LocalChannelCatalog.SirocoGuideId when _channels?.Entries.Any(row=>row.Id==context.ChannelId&&row.Type==68)==true
+                =>(LocalChannelKind.Siroco,(byte)68),
+            LocalChannelCatalog.OzmaGroupId when _channels?.Entries.Any(row=>row.Id==context.ChannelId&&row.Type==76)==true
+                =>(LocalChannelKind.Ozma,(byte)76),
             LocalChannelCatalog.FreeDuelId when _channels!=null=>(LocalChannelKind.FreeDuel,(byte)13),
             252 when _channels!=null=>(LocalChannelKind.RankedDuel,(byte)8),
+            LocalChannelCatalog.SirocoId when _channels?.Entries.Any(row=>row.Id==LocalChannelCatalog.SirocoId&&row.Type==67)==true
+                =>(LocalChannelKind.Siroco,(byte)67),
+            LocalChannelCatalog.OzmaId when _channels?.Entries.Any(row=>row.Id==LocalChannelCatalog.OzmaId&&row.Type==78)==true
+                =>(LocalChannelKind.Ozma,(byte)78),
             63 when _channels?.Entries.Any(row=>row.Id==LocalChannelCatalog.OculusId&&row.Type==63)==true
                 =>(LocalChannelKind.Oculus,(byte)63),
             _=>throw new InvalidOperationException("Unsupported game channel")
@@ -422,10 +435,19 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 await Reply(LocalEntryPackets.RoomReturnOpcode,LocalEntryPackets.Failure(0));
                 return new("LocalEntryRejected",outcome.Status.ToString());
             }
-            if(packet.Opcode==4&&outcome.Status==LocalEntryStatus.OculusSelectionUnavailable)
+            if(packet.Opcode==4&&Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Status==LocalEntryStatus.InvalidPhase
+                &&outcome.State is {Selected:null} roster&&LocalEntryRules.CanManageRoster(roster)
+                &&LocalEntryRules.Owns(roster,context.Session.Id)&&command is LocalSelectCommand select
+                &&select.DisplayIndex>=roster.Characters.Length)
+            {
+                // Reject the missing display row without dropping the connection or starting town pushes.
+                await Reply(4,LocalEntryPackets.Failure(2));
+                return new("LocalEntrySelectionRejected");
+            }
+            if(packet.Opcode==4&&outcome.Status is LocalEntryStatus.OculusSelectionUnavailable or LocalEntryStatus.RaidSelectionUnavailable)
             {
                 await Reply(4,LocalEntryPackets.Failure(0));
-                return new("LocalEntryOculusSelectionUnavailable");
+                return new("LocalEntry"+outcome.Status);
             }
             if(packet.Opcode==LocalEntryPackets.TownChangeOpcode
                 && outcome.Status is LocalEntryStatus.Invalid or LocalEntryStatus.InvalidPhase or LocalEntryStatus.TownRouteUnavailable)
@@ -463,7 +485,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     var selected=View(state.Selected!);
                     var selectedChannel=context.Session.Snapshot.Get<LocalChannelState>();
                     uint initialTown=selectedChannel?.Kind switch
-                    {LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel=>10U,LocalChannelKind.Oculus=>81U,_=>0U};
+                    {LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel=>10U,LocalChannelKind.Oculus=>81U,
+                        LocalChannelKind.Siroco=>83U,LocalChannelKind.Ozma=>98U,_=>0U};
                     await Reply(4,LocalEntryPackets.Select(selected,initialTown,
                         initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,DateTimeOffset.UtcNow),
                         initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.SkillMaster,DateTimeOffset.UtcNow),
@@ -493,7 +516,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await Sync();await Notice(2,LocalActorProjection.Mode1(context,DuelView(),full:true));break;
                 case LocalEntryStatus.OculusLoading:
                 case LocalEntryStatus.TownLoading:
-                    await Sync();var loading=outcome.Status==LocalEntryStatus.OculusLoading?OculusView():View(state.Selected!);
+                    await Sync();var loading=TownView();
                     await Notice(LocalEntryPackets.SceneIndexInitializeOp,LocalEntryPackets.SceneIndexInitialize());
                     var selfProfile=LocalActorProjection.Mode0(context,loading);
                     var selfBinding=LocalActorProjection.Mode1(context,loading);
@@ -526,7 +549,10 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     break;
                 case LocalEntryStatus.OculusReady:
                 case LocalEntryStatus.TownReady:
-                    await Sync();await Notice(2,LocalActorProjection.Mode1(context,outcome.Status==LocalEntryStatus.OculusReady?OculusView():View(state.Selected!),full:true));
+                    await Sync();await Notice(2,LocalActorProjection.Mode1(context,TownView(),full:true));
+                    if(Serve100.Protocol.Native.NativeGameCodec.Enabled)
+                        foreach(var row in LocalRaidPackets.ReadyNotices(context.ChannelId))
+                            await Notice(row.Opcode,row.Body);
                     await context.RecordResultAsync("TownSynchronizationConfirmed","Native visual loading barrier PENDING; UI=NOT_OBSERVED");break;
                 case LocalEntryStatus.AlreadyTownReady:
                 case LocalEntryStatus.TownSyncIgnored:await Sync();break;
@@ -560,11 +586,13 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     }
                     break;
                 case LocalEntryStatus.DuelMovementObserved:break; // Same silent35/623 contract; session projection only.
+                case LocalEntryStatus.RaidMovementObserved:
                 case LocalEntryStatus.OculusMovementObserved:break; // Channel position only; no native movement ACK.
+                case LocalEntryStatus.RaidAreaChanged:
                 case LocalEntryStatus.OculusAreaChanged:
-                    var oculusArea=OculusView();
-                    await Notice(LocalEntryPackets.AreaOpcode,LocalEntryPackets.Area(oculusArea));
-                    await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(oculusArea));break;
+                    var lobbyArea=TownView();
+                    await Notice(LocalEntryPackets.AreaOpcode,LocalEntryPackets.Area(lobbyArea));
+                    await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(lobbyArea));break;
                 case LocalEntryStatus.DuelArcadeEntrance:
                 case LocalEntryStatus.DuelAreaChanged:
                     var arcadeEntrance=DuelView();
@@ -579,7 +607,12 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                             await module._world.ReturnToTownAsync(context.Session,View(motionReturn),token);
                     }
                     break;
-                case LocalEntryStatus.TutorialReturnEcho:break; // C42 已发送 N23/N24，不再重建场景或发送失败 ACK。
+                case LocalEntryStatus.TutorialReturnEcho:
+                    // 3060 rep-fin-t1_conn-00003 @312–313. C42 already sent N23/N24.
+                    // Close the native pending transition without rebuilding town or consuming C35.
+                    if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&command is LocalTownChangeCommand echo)
+                        await Reply(LocalEntryPackets.TownChangeOpcode,LocalEntryPackets.TownChangeRejected(echo.Town,echo.Area));
+                    break;
                 case LocalEntryStatus.TownAreaChanged:
                 case LocalEntryStatus.TownAreaReplay:
                     var town=View(state.Selected!);
@@ -626,11 +659,11 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 return View(LocalSkillBuilds.Display(state.Selected!,LocalSkillBuilds.IsDuel(channel))) with {Town=checked((byte)spawn.Town),Area=checked((byte)spawn.Area),
                     X=spawn.X,Y=spawn.Y,Direction=spawn.Direction,AreaState=0};
             }
-            LocalCharacterView OculusView()
+            LocalCharacterView TownView()
             {
                 var channel=context.Session.Snapshot.Get<LocalChannelState>();
-                if(channel is not {Kind:LocalChannelKind.Oculus,Position:{} point})
-                    throw new ProtocolException("Oculus channel position is absent");
+                if(channel is null||channel.Kind==LocalChannelKind.Town)return View(state.Selected!);
+                if(channel.Position is not {} point)throw new ProtocolException("Lobby position is absent");
                 return View(state.Selected!) with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),
                     X=point.X,Y=point.Y,Direction=point.Direction,AreaState=0};
             }
@@ -649,8 +682,11 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             else if(p.Opcode==9){opcode=10;body=ChannelProtection.Protect(module._channelScript,outcome.State.Key);}
             else
             {
+                // A directory-only connection expects 18 immediately after 12.
+                // Only the explicit script request (9) accepts a reply of type 10.
                 opcode=18;
-                byte[] directory=module._channels?.Directory(id=>module._channelPort(id))
+                bool startup=outcome.State.Stage==3&&module._remoteAccounts is null&&Serve100.Protocol.Native.NativeGameCodec.Enabled;
+                byte[] directory=module._channels?.Directory(id=>module._channelPort(id),localStartup:startup)
                     ??ChannelDirectoryPackets.Directory([new(19,checked((uint)module._gamePort()))]);
                 body=ChannelProtection.Protect(directory,outcome.State.Key);
             }

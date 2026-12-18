@@ -22,6 +22,17 @@ public static class LocalPremiumRules
     public const byte SkillMaster=27;
     public const byte Crystal=97;
     public const byte Growth=84;
+    public const uint GrowthCommodity=105772,GrowthTemplateId=490706835,GrowthGold=2_000_000;
+    public const string GrowthSourceHash="CD492C42B02CC8673EBF9447FD172951433F5CDCD7533C2759AB21496A9B915B";
+    public const string KingSourceHash="00BCB01A1366A3F532C8A9145CBCF7041836F20E4A53C948500B53C918D207BF";
+    public static LocalCashOffer KingOffer {get;}=new(105773,490706836,1,0)
+    {Gold=1_500_000,AccountRestriction=145,AccountLimit=1,AccountPeriod=LocalCashPurchasePeriod.Weekly};
+    // 3060 121438 C64 105773 activates all four contracts in N1755 without C160.
+    public static LocalAccountPremium GrantKing(LocalAccountPremium before,DateTimeOffset now)
+    {
+        foreach(byte type in new[]{Conqueror,SkillMaster,Growth,Crystal})before=Grant(before,type,3*86400,now);
+        return before;
+    }
     public const uint CrystalCommodity=103061,CrystalTemplateId=10000389,CrystalGold=1_500_000;
     public const string CrystalSourceHash="EB9766C0B0AFFFC814BCD2AC94FEE56E3B2C7DC3F09859F764C6867356437DDF";
     public const uint SkillMasterCommodity=105771,SkillMasterTemplateId=490706834,SkillMasterGold=4_000_000;
@@ -43,6 +54,10 @@ public static class LocalPremiumRules
         =>Remaining(state,Conqueror,now);
     public static ulong Remaining(LocalAccountPremium state,byte type,DateTimeOffset now)
     {Validate(state);return checked((ulong)Math.Max(0,Deadline(state,type)-now.ToUnixTimeSeconds()));}
+    // premiumlist_new.etc type 84 [bonus exp] 20. Apply to the base quest / monster award once.
+    public static uint GrowthExperience(LocalAccountPremium state,uint amount,DateTimeOffset now)
+        =>state.GrowthExpiresAt>now.ToUnixTimeSeconds()?GrowthExperience(amount):amount;
+    internal static uint GrowthExperience(uint amount)=>(uint)Math.Min(uint.MaxValue,(ulong)amount*120/100);
     public static long Deadline(LocalAccountPremium state,byte type)=>type switch
     {Conqueror=>state.ConquerorExpiresAt,SkillMaster=>state.SkillMasterExpiresAt,Crystal=>state.CrystalExpiresAt,Growth=>state.GrowthExpiresAt,LocalCharacterServiceRules.AutoRepairPurchaseType=>state.Services.Get(6),LocalFastJarService.PurchaseType=>state.Services.Get(LocalFastJarService.Slot),LocalSevenBuffService.PurchaseType=>state.Services.Get(LocalSevenBuffService.Slot),LocalHpMpRecoveryService.PurchaseType=>state.Services.Get(4),LocalDoubleJarService.PurchaseType=>state.Services.Get(LocalDoubleJarService.Slot),LocalQuestHelperService.PurchaseType=>state.Services.Get(LocalQuestHelperService.Slot),LocalFreeStaminaService.PurchaseType=>state.Services.Get(LocalFreeStaminaService.Slot),_=>throw new InvalidDataException("Unsupported premium type")};
     public static bool AllowsLevel(LocalAccountSnapshot account,byte minimum,bool eligible,DateTimeOffset now,bool allowPremium=true)
@@ -62,6 +77,8 @@ public static class LocalPremiumRules
                 &&offer.Premium==new LocalPremiumOffer(SkillMaster,Duration,SkillMasterSourceHash)
             ||offer.Commodity==CrystalCommodity&&offer.TemplateId==CrystalTemplateId&&offer.Gold==CrystalGold
                 &&offer.Premium==new LocalPremiumOffer(Crystal,Duration,CrystalSourceHash)
+            ||offer.Commodity==GrowthCommodity&&offer.TemplateId==GrowthTemplateId&&offer.Gold==GrowthGold
+                &&offer.Premium==new LocalPremiumOffer(Growth,Duration,GrowthSourceHash)
             ||offer.Commodity==LocalCharacterServiceRules.AutoRepairCommodity&&offer.TemplateId==LocalCharacterServiceRules.AutoRepairTemplate
                 &&offer.Gold==0&&offer.Cera==LocalCharacterServiceRules.AutoRepairPrice
                 &&offer.Premium==new LocalPremiumOffer(LocalCharacterServiceRules.AutoRepairPurchaseType,Duration,LocalCharacterServiceRules.AutoRepairHash)
@@ -112,19 +129,11 @@ public static class LocalPremiumRules
         if(offer.Type==LocalDoubleJarService.PurchaseType)return LocalDoubleJarService.Extend(before,offer,now);
         if(offer.Type==LocalQuestHelperService.PurchaseType)return LocalQuestHelperService.Extend(before,offer,now);
         if(offer.Type==LocalFreeStaminaService.PurchaseType)return LocalFreeStaminaService.Extend(before,offer,now);
-        string? hash=offer.Type switch {Conqueror=>SourceHash,SkillMaster=>SkillMasterSourceHash,Crystal=>CrystalSourceHash,_=>null};
+        string? hash=offer.Type switch {Conqueror=>SourceHash,SkillMaster=>SkillMasterSourceHash,Crystal=>CrystalSourceHash,Growth=>GrowthSourceHash,_=>null};
         if(hash is null||offer.Seconds!=Duration||offer.ResourceHash!=hash||now.ToUnixTimeSeconds()<=0)
             throw new InvalidDataException("Unsupported premium duration or source");
         // Explicit 90CN reference server policy; not claimed as a recovered 100 client formula.
-        long deadline=checked(Math.Max(now.ToUnixTimeSeconds(),Deadline(before,offer.Type))+offer.Seconds);
-        var premium=offer.Type switch
-        {
-            Conqueror=>before with {ConquerorExpiresAt=deadline},
-            SkillMaster=>before with {SkillMasterExpiresAt=deadline},
-            Crystal=>before with {CrystalExpiresAt=deadline},
-            _=>throw new InvalidDataException("Unsupported premium type")
-        };
-        Validate(premium);return premium;
+        return Grant(before,offer.Type,checked((int)offer.Seconds),now);
     }
     public static void ValidatePlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,
         LocalAssetsSnapshot next,LocalPremiumPurchase purchase,ILocalCommerceCatalog catalog,ILocalCashAvatarCatalog? avatars=null,ILocalItemTemplates? templates=null)
@@ -175,6 +184,11 @@ public static class LocalPremiumRules
             {
                 if(line.CouponTemplate!=0||line.CouponSlot!=0)throw new InvalidDataException("Battle Pass coupon is unsupported");
                 premium=LocalBattlePassRules.Buy(premium,offer);changed=true;continue;
+            }
+            if(offer==KingOffer)
+            {
+                if(line.CouponTemplate!=0||line.CouponSlot!=0)throw new InvalidDataException("King contract coupon is unsupported");
+                premium=GrantKing(premium,purchase.PurchasedAt);changed=true;continue;
             }
             if(offer.Premium is null)continue;
             if(line.CouponTemplate!=0||line.CouponSlot!=0)throw new InvalidDataException("Premium coupon is unsupported");

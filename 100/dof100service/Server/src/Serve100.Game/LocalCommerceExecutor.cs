@@ -9,6 +9,7 @@ public sealed record LocalCashPackageOpenCommand(ushort Seq,ushort Slot) : Local
 {
     public ImmutableArray<LocalGiftBoxSelection> Selections { get; init; }=[];
     public ushort RequestOpcode { get; init; }=510;
+    public uint OpenCount { get; init; }=1;
     public byte Category { get; init; }
     public byte Subcategory { get; init; }
     public bool RandomRequest { get; init; }
@@ -57,6 +58,8 @@ public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccoun
     public bool RefreshNameTag { get; init; }
     public bool PremiumChanged { get; init; }
     public uint OpenedBoxTemplate { get; init; }
+    // Retain the committed debit shape on replay. Additional material costs require full projection.
+    public ushort? SingleGiftSourceSlot { get; init; }
     public ImmutableDictionary<uint,byte> GiftRewardAttachTypes { get; init; }=ImmutableDictionary<uint,byte>.Empty;
     public ImmutableArray<LocalFateExchangeCount> ExchangeCounts { get; init; }=[];
     public ImmutableArray<LocalSpecialAsset> GiftSpecialGrants { get; init; }=[];
@@ -87,6 +90,19 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 if(!queryTown&&LocalDungeonCommerceRules.CurrentRoom(current,queryRun,context.Snapshot.Get<LocalTownRecovery>()) is null)
                     throw new InvalidDataException("NPC count query requires a qualified merchant scene");
                 var assets=await store.ReadAssetsAsync(current,token);LocalAssetsRules.Validate(assets,current);
+                if(context.Snapshot.Get<LocalChannelState>() is {} lobby&&LocalRaid.IsLobby(lobby.Kind))
+                {
+                    // 攻坚频道只投影已确认的商店查询。角色存档保留的是离开普通城镇时的位置。
+                    if(queryTown&&lobby.Ready&&queryRun is null or {Phase:LocalDungeonPhase.Idle})
+                    {
+                        if(lobby is {Kind:LocalChannelKind.Siroco,Position:{Town:83,Area:1 or 2}}&&query.Npc==uint.MaxValue)
+                            return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Rejected,current,[]){Error=7});
+                        if(lobby is {Kind:LocalChannelKind.Ozma,Position:{Town:98,Area:2}}&&query.Npc==0x05F5E400
+                            &&context.Snapshot.Get<LocalRaidState>() is {Key:>0,Options:{Raid:7}})
+                            return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Projected,current,[]));
+                    }
+                    return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Rejected,current,[]));
+                }
                 return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Projected,current,LocalNpcPurchaseExecutor.Counts(catalog,current.Selected!,assets,query.Npc,clock?.Invoke()??DateTimeOffset.UtcNow,queryTown?null:queryRun)));
             }
             catch(LocalEntryLeaseException){return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.LeaseLost,current,[]));}
@@ -99,6 +115,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         var published=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Failure(LocalCommerceStatus result,string? reason=null,ushort error=4)=>new("LocalCommerce",new LocalCommerceOutcome(result,account,published,Reason:reason,Error:error));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Failure(LocalCommerceStatus.LeaseLost);
+        if(commerce is LocalNpcBuyCommand or LocalSellCommand or LocalDisassembleCommand
+            &&context.Snapshot.Get<LocalChannelState>() is {} merchantChannel&&LocalRaid.IsLobby(merchantChannel.Kind))
+            return Failure(LocalCommerceStatus.Rejected,"No transaction is available at a raid lobby merchant");
         var run=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
         bool oculusScene=LocalOculusCommerceRules.IsDungeon(run)||context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus;
         bool town=!oculusScene&&LocalAssetsRules.CanMove(account,run,recovery);
@@ -145,7 +164,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 :$"dungeon:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{run!.RunId:N}:{run.Definition!.Id}:{run.Definition.MazeIndex}:{dungeonRoom.X}:{dungeonRoom.Y}:{dungeonRoom.MapId}:{run.Definition.ResourceHash}";
             // Default ImmutableArray cannot be serialized. Reject malformed public commands before freezing their request.
             if(commerce is LocalCashPackageOpenCommand boxInput && (boxInput.Selections.IsDefault || boxInput.Selections.Length>255 || boxInput.Selections.Any(s=>s is null)
-                    || boxInput.Candidates.IsDefault || boxInput.Candidates.Length>255
+                    || boxInput.Candidates.IsDefault || boxInput.Candidates.Length>255 || boxInput.OpenCount is 0 or >4096
+                    || boxInput.OpenCount!=1&&(boxInput.RequestOpcode!=160||!boxInput.RandomRequest||boxInput.Category!=0||boxInput.Subcategory!=0)
                     || boxInput.Candidates.Any(c=>c is null || c.Items.IsDefault || c.Attributes.IsDefault || c.Items.Any(i=>i is null) || c.Attributes.Any(a=>a is null)))
                 || commerce is LocalAvatarBoxCommand avatarInput && (avatarInput.Choices.IsDefaultOrEmpty || avatarInput.Choices.Length>255 || avatarInput.Choices.Any(c=>c is null))
                 || commerce is LocalSellCommand saleInput && (saleInput.Rows.IsDefault || saleInput.Rows.Any(r=>r is null))
@@ -249,7 +269,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                             choices=LocalGiftBoxRules.ResolveChoices(open,gift.SelectionCount==0?category.Rewards.Length:gift.SelectionCount);
                         }
                         else if(!open.Candidates.IsEmpty)throw new InvalidDataException("Non-selection gift cannot accept choice vectors");
-                        var plan=LocalGiftBoxRules.Plan(account,before,open.Slot,choices.Items,gift,openTime,open.Category,open.Subcategory,choices.Attributes);
+                        var plan=LocalGiftBoxRules.Plan(account,before,open.Slot,choices.Items,gift,openTime,open.Category,open.Subcategory,choices.Attributes,
+                            openCount:open.OpenCount);
                         next=plan.Assets;nextCharacter=plan.Character;giftDebits=plan.Debits;giftRewards=plan.Rewards;
                         if(plan.Rewards.GroupBy(r=>r.TemplateId).Any(g=>g.Select(r=>r.AttachType).Distinct().Count()!=1))
                             throw new InvalidDataException("Gift reward identity has incompatible attachment variants");
@@ -259,7 +280,11 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     {
                         if(open.RequestOpcode!=510 || !open.Selections.IsEmpty || !open.Candidates.IsEmpty || open.RandomRequest)
                             throw new InvalidDataException("Fixed cash package cannot accept choices");
-                        next=LocalCashPackageRules.Open(account,before,open.Slot,catalog.ResolvePackage(box.Template.TemplateId),openTime);
+                        var package=catalog.ResolvePackage(box.Template.TemplateId);
+                        next=LocalCashPackageRules.Open(account,before,open.Slot,package,openTime);
+                        // The result window lists this grant in package order, independently of the merged inventory slots.
+                        if(openedBoxTemplate==LocalCashPackageRules.SaintPackageId)
+                            giftRewards=package.Contents.Select(row=>new LocalGiftBoxReward(row.Template.TemplateId,row.Count,row.Template)).ToImmutableArray();
                     }
                     status=LocalCommerceStatus.PackageOpened;
                     (next,contractGrant)=ActivateContracts(before,next,giftRewards,openTime);
@@ -322,7 +347,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         throw new InvalidDataException("Avatar coupon purchase requires its own verified product qualification");
                     var couponDebits=LocalCashCouponRules.Debits(account,before,ordinaryLines,cashOffers,purchaseTime);
                     foreach(var cashOffer in cashOffers)LocalCashOwnedItems.RequirePurchase(before,cashOffer);
-                    if(cashOffers.Any(offer=>offer.Premium is not null||offer.BattlePass is not null||offer.CharacterSlot is not null))
+                    if(cashOffers.Any(offer=>offer.Premium is not null||offer.BattlePass is not null||offer.CharacterSlot is not null||offer==LocalPremiumRules.KingOffer))
                         premiumPurchase=new(cashLines,purchaseTime);
                     if(cashOffers.Any(offer=>offer.TargetAvatarExpansion!=0))
                     {
@@ -494,6 +519,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     RefreshNameTag=account.Selected!.Gameplay.NameTag!=beforeAccount.Selected!.Gameplay.NameTag,
                     PremiumChanged=account.Premium!=beforeAccount.Premium,
                     OpenedBoxTemplate=openedBoxTemplate,GiftRewardAttachTypes=giftAttachments,GiftRewards=giftRewards,
+                    SingleGiftSourceSlot=giftDebits is [{Expected:{Location:0} source}] && source.Template.TemplateId==openedBoxTemplate
+                        ?source.Slot:null,
                     GiftCoins=openedBoxTemplate!=0?checked((uint)Math.Max(0,assets.Coin-before.Coin)):0,
                     GiftGold=openedBoxTemplate!=0?checked((uint)Math.Max(0,assets.Gold-before.Gold)):0,
                     GiftSpecialGrants=openedBoxTemplate==0?[]:account.Selected!.Gameplay.SpecialAssets.Items
@@ -560,26 +587,30 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             pending[reward.TemplateId]=pending.TryGetValue(reward.TemplateId,out int seen)?checked(seen+count):count;
         }
         if(pending.Count==0)return (next,null);
-        var fresh=before.Items.Select(r=>r.InstanceId).ToHashSet();
+        // Newly planned rows all have Guid.Empty until SQLite materializes them. Identify only
+        // the actual contract slots, and activate just the quantity added to an existing stack.
+        var prior=before.Items.ToDictionary(r=>r.InstanceId,r=>r.Count);
         var order=next.Items.Where(r=>r.Location==0&&pending.ContainsKey(r.Template.TemplateId))
-            .OrderBy(r=>fresh.Contains(r.InstanceId)?1:0).ThenBy(r=>r.Slot).ToArray();
+            .OrderBy(r=>r.Slot).ToArray();
         var premium=next.Premium;int granted=0;
-        var removed=new HashSet<Guid>();var kept=new Dictionary<Guid,uint>();
+        var remaining=new Dictionary<(byte Location,ushort Slot),uint>();
         foreach(var row in order)
         {
             if(!pending.TryGetValue(row.Template.TemplateId,out int need)||need<=0)continue;
             if(!LocalContractRegistry.TryGet(row.Template.TemplateId,out var grant))continue;
-            int take=(int)Math.Min(need,(long)row.Count);
+            var oldCount=prior.GetValueOrDefault(row.InstanceId);
+            if(row.Count<=oldCount)continue;
+            int take=(int)Math.Min(need,(long)row.Count-oldCount);
             long seconds=checked((long)grant.Days*86400L*take);
             if(seconds<=0||seconds>int.MaxValue)throw new InvalidDataException("Contract grant quantity exceeds the supported range");
             premium=LocalPremiumRules.Grant(premium,grant.PremiumType,(int)seconds,now);
             granted+=take;
             if(need==take)pending.Remove(row.Template.TemplateId);else pending[row.Template.TemplateId]=need-take;
-            if(row.Count==(uint)take)removed.Add(row.InstanceId);else kept[row.InstanceId]=row.Count-(uint)take;
+            remaining.Add((row.Location,row.Slot),row.Count-(uint)take);
         }
-        if(granted==0)return (next,null);
-        var items=next.Items.Where(r=>!removed.Contains(r.InstanceId))
-            .Select(r=>kept.TryGetValue(r.InstanceId,out uint left)?r with {Count=left}:r).ToImmutableArray();
+        if(pending.Count!=0)throw new InvalidDataException("Missing inventory for the contract grant");
+        var items=next.Items.Select(r=>remaining.TryGetValue((r.Location,r.Slot),out uint left)?r with {Count=left}:r)
+            .Where(r=>r.Count!=0).ToImmutableArray();
         return (next with {Items=items,Premium=premium},new LocalContractGrantProof(premium,granted));
     }
 

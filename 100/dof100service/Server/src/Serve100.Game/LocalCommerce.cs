@@ -62,6 +62,9 @@ public static partial class LocalMailboxRules
     public static long StableId(string key)=>(BinaryPrimitives.ReadInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(key)))&long.MaxValue) is var id && id>0?id:1;
     public static (LocalMailboxState Next,long MailId,bool Created) Deliver(ushort recipient,LocalMailboxState before,string key,LocalSystemMailDraft draft,uint created,
         bool allowUpgrades=false)
+        =>DeliverCore(recipient,before,key,draft,created,allowUpgrades,false);
+    private static (LocalMailboxState Next,long MailId,bool Created) DeliverCore(ushort recipient,LocalMailboxState before,string key,LocalSystemMailDraft draft,uint created,
+        bool allowUpgrades,bool timedGift)
     {
         if(string.IsNullOrWhiteSpace(key) || key.Length>200 || key!=key.Trim() || key.Any(char.IsControl)
             || draft.Attachments.IsDefault || draft.Attachments.Length>100)throw new InvalidDataException("System mail identity or attachment capacity is invalid");
@@ -79,9 +82,10 @@ public static partial class LocalMailboxRules
         {
             bool upgraded=grant.Attributes.Reinforcement!=0||grant.Attributes.Forge!=0;
             if(!LocalItemRules.ValidTemplate(grant.Template) || grant.Count==0 || grant.Count>grant.Template.StackLimit
-                || grant.PreserveIdentity!=Guid.Empty || !grant.Detail.IsDefaultOrEmpty || grant.Attributes.Locked || grant.Attributes.ExpiresAt is not null
+                || grant.PreserveIdentity!=Guid.Empty || !grant.Detail.IsDefaultOrEmpty || grant.Attributes.Locked || !timedGift&&grant.Attributes.ExpiresAt is not null
                 || upgraded&&!allowUpgrades || grant.Attributes.AmplificationType!=0
-                || grant.Attributes.AmplificationValue!=0 || grant.Attributes.Enchantment!=0 || grant.Attributes.Binding!=0)
+                || grant.Attributes.AmplificationValue!=0 || grant.Attributes.Enchantment!=0
+                || grant.Attributes.Binding!=(timedGift&&grant.Template.InitialSealed?1:0))
                 throw new InvalidDataException("System mail supports complete ordinary equipment and bounded stacks only");
             var raw=grant.Raw119.IsDefault?ImmutableArray.CreateRange(new byte[119]):grant.Raw119;
             if(allowUpgrades)

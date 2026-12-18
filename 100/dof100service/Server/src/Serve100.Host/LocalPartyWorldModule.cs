@@ -57,7 +57,7 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
                 case LocalPartyWorldPackets.ChatOpcode:
                     // 模式 1 悄悄话带目标名尾部，按 LocalFriendPackets 的有界语法探测长度。
                     if(packet.Body.Length>0&&packet.Body[0]==LocalFriendPackets.WhisperMode)LocalFriendPackets.ReadWhisper(packet.Body);
-                    else LocalPartyWorldPackets.ReadChat(packet.Body);
+                    else if(!NativeMegaphone(packet))LocalPartyWorldPackets.ReadChat(packet.Body);
                     break;
                 case LocalPartyWorldPackets.PathReportOpcode: LocalPartyWorldPackets.ReadPathReport(packet.Body);break;
                 case LocalTradePackets.StateOpcode: LocalTradePackets.ReadState(packet.Body);break;
@@ -66,6 +66,9 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
         }
         catch(ProtocolException){return false;}
     }
+
+    private static bool NativeMegaphone(WirePacket packet)=>Serve100.Protocol.Native.NativeGameCodec.Enabled
+        &&LocalPartyWorldPackets.IsMegaphoneRequest(packet.Body);
 
     public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
     {
@@ -98,9 +101,23 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
             case LocalPartyWorldPackets.ChatOpcode when packet.Body.Length>0&&packet.Body[0]==LocalFriendPackets.WhisperMode:
                 await world.WhisperAsync(context.Session,LocalFriendPackets.ReadWhisper(packet.Body),token);
                 return new("LocalWhisper","Handled by town world");
+            case LocalPartyWorldPackets.ChatOpcode when Serve100.Protocol.Native.NativeGameCodec.Enabled
+                &&packet.Body is {Length:>0 and <=512}&&packet.Body[0] is 13 or 61:
+                if(packet.Body[0]==61&&LocalMegaphonePackets.TryServer(packet.Body,out ushort slot,out var message)
+                    &&await world.MegaphoneAsync(context.Session,slot,message,packet.Sequence,token))
+                    return new("LocalMegaphoneCommitted");
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,
+                    packet.Body[0]==13?LocalMegaphonePackets.ChannelRejected():LocalPartyWorldPackets.ChatUnavailable()),token);
+                return new("LocalMegaphoneRejected");
+            case LocalPartyWorldPackets.ChatOpcode when NativeMegaphone(packet):
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,
+                    LocalPartyWorldPackets.ChatUnavailable()),token);
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
+                    packet.Sequence,LocalServerNoticePackets.Announcement("喇叭功能尚未开放，未消耗道具。")),token);
+                return new("LocalMegaphoneUnavailable",$"mode={packet.Body[0]}");
             case LocalPartyWorldPackets.ChatOpcode:
                 var (mode,text)=LocalPartyWorldPackets.ReadChat(packet.Body);
-                await world.ChatAsync(context.Session,mode,text,token);
+                await world.ChatAsync(context.Session,mode,text,token,packet.Sequence);
                 return new("LocalPartyChat","Handled by town world");
             case LocalPartyWorldPackets.PathReportOpcode:
                 var report=LocalPartyWorldPackets.ReadPathReport(packet.Body);

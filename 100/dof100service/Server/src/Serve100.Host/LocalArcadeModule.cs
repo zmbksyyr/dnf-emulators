@@ -8,6 +8,7 @@ public static class LocalArcadeModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
     {
+        BodyProbes.Register(LocalArcadePackets.RoundOpcode,new ParseBodyProbe(body=>LocalArcadePackets.ReadRound(body)));
         foreach(var route in inner)yield return route;
         foreach(ushort opcode in new ushort[]{LocalArcadePackets.CreateOpcode,LocalArcadePackets.SeatOpcode,LocalArcadePackets.RoundOpcode})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler());

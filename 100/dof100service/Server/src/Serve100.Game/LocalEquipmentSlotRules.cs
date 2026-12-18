@@ -2,6 +2,8 @@ namespace Serve100.Game;
 
 public static class LocalEquipmentSlotRules
 {
+    public static bool IsTerminal(uint id)=>id is 649 or 650 or 2636;
+
     // The matched PVF terminal quests are the durable unlock facts. Deriving
     // this projection also repairs characters that used tickets before actor
     // synchronization carried the mask, without another debit or saved owner.

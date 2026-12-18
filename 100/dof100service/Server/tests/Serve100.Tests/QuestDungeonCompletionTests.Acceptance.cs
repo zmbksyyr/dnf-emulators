@@ -30,6 +30,31 @@ internal static partial class QuestDungeonCompletionTests
     private static LocalQuestDefinition NextMainline=>Objective with
         {Id=3178,Grade="epic",Data=[76127],Required=[[3145]],Hash=new('F',64)};
 
+    private static async Task StandaloneAcceptance()
+    {
+        var f=await Fixture.Create("standalone");
+        var next=NextMainline with {Grade="episode",Data=[76126],DestinationRequirements=[new(3,-1)]};
+        var npc=f.Catalog.Get(3150)!;
+        f.Catalog=new LocalGameplayRulesTests.QuestCatalog(Objective,next,npc);
+        Rejected(await f.Execute(new LocalQuestAcceptCommand(next.Id)));
+        await f.Kill();
+        f.Adopt(Commit(await f.Execute(new LocalQuestCompleteCommand(3145))));
+        foreach(var invalid in new[]{next with {DestinationRequirements=[new(4,-1)]},
+            next with {DestinationRequirements=[new(3,4),new(4,-1)]},next with {DestinationRequirements=[]},
+            next with {Data=[76127]},next with {AdvancementChain=4},next with {Grade="normal"}})
+        {
+            f.Catalog=new LocalGameplayRulesTests.QuestCatalog(Objective,invalid,npc);
+            Rejected(await f.Execute(new LocalQuestAcceptCommand(invalid.Id)));
+        }
+        f.Catalog=new LocalGameplayRulesTests.QuestCatalog(Objective,next,npc);
+        var accepted=Commit(await f.Execute(new LocalQuestAcceptCommand(next.Id)));f.Adopt(accepted);
+        Check.True(accepted is {Result:LocalGameplayStatus.Accepted,Remaining:1});
+        Check.True(f.Account.Selected!.Gameplay.Quests.Active[next.Id].Receipts.IsEmpty);
+        Rejected(await f.Execute(new LocalQuestCompleteCommand(next.Id)));
+        await f.Reconnect();
+        Check.Equal(1u,f.Account.Selected!.Gameplay.Quests.Active[next.Id].Remaining.Single());
+    }
+
     private static async Task MainlineAcceptance()
     {
         var f=await Fixture.Create("mainline");

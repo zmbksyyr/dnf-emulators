@@ -124,6 +124,34 @@ internal static class TownEpisodeTests
         Check.True(routes.AllowsMovement(finished,to with {X=59,Y=316}),"Actual completed episode must retain local movement");
         Check.True(routes.AllowsNpcWarp(finished,to,sourcePoint,352),"Actual completed episode must allow its explicit return NPC");
         Check.True(routes.AllowsNpcWarp(finished,to,sourcePoint with {Y=254},352),"Observed native NPC352 return must match actual PVF route");
+        var erika=new LocalTownPoint(22,4,911,242,5);
+        var tower=new LocalTownPoint(75,0,524,238,5);
+        var nativeTower=tower with {Y=148};
+        var towerVisitor=TownRouteCatalogTests.Character(100,3779,6352) with {Town=22,Area=4,X=911,Y=242};
+        Check.True(!routes.AllowsNpcWarp(towerVisitor,erika,tower,100000257));
+        Check.True(!routes.AllowsNpcWarp(towerVisitor,erika,nativeTower,100000257));
+        towerVisitor=towerVisitor with {Gameplay=towerVisitor.Gameplay with {Quests=towerVisitor.Gameplay.Quests with
+            {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(6061,new("SYNTHETIC",[1],ImmutableHashSet<string>.Empty))}}};
+        Check.True(routes.AllowsNpcWarp(towerVisitor,erika,tower,100000257),"Actual NPC353 must reach quest6061 via NPC100000257");
+        var island=erika with {X=790,Y=366};
+        var visitor=towerVisitor with {X=island.X,Y=island.Y};
+        Check.True(routes.AllowsNpcWarp(visitor,island,nativeTower,100000257),"Native Erica menu must enter the tower episode");
+        Check.True(!routes.AllowsNpcWarp(visitor with {Level=94},island,nativeTower,100000257));
+        Check.True(!routes.AllowsNpcWarp(visitor,island,nativeTower with {Y=149},100000257));
+        Check.True(!routes.AllowsNpcWarp(visitor,island,nativeTower with {X=525},100000257));
+        Check.True(!routes.AllowsNpcWarp(visitor,island,nativeTower,100000338));
+        Check.True(!routes.AllowsNpcWarp(towerVisitor with {Level=94},erika,tower,100000257));
+        Check.True(!routes.AllowsNpcWarp(towerVisitor,erika,tower with {Y=239},100000257));
+        Check.True(!routes.AllowsNpcWarp(towerVisitor,erika,tower,100000338));
+        Check.True(!routes.AllowsTransition(towerVisitor,erika,tower));
+        var progressing=TownRouteCatalogTests.Character(100,3779,6061) with {Town=22,Area=4,X=911,Y=242};
+        Check.True(routes.AllowsNpcWarp(progressing,erika,tower,100000257));
+        var towerDone=TownRouteCatalogTests.Character(100,3779,6061,6066) with {Town=22,Area=4,X=911,Y=242};
+        Check.True(!routes.AllowsNpcWarp(towerDone,erika,tower,100000257));
+        Check.True(!routes.AllowsNpcWarp(towerDone,erika,nativeTower,100000257));
+        towerDone=towerDone with {Town=75,Area=0,X=524,Y=238};
+        Check.True(routes.AllowsMovement(towerDone,tower));
+        Check.True(routes.AllowsNpcWarp(towerDone,tower,erika,353));
     }
     private sealed class MovementActivity : ILocalFateCatalog
     {public LocalFateDefinition? Definition {get;}=FateRulesTests.Definition();}

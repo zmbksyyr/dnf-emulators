@@ -11,7 +11,7 @@ internal static class OculusChannelTests
     private const string Town="19 `Synthetic town` 1 `[town]` 11 12 13 14 15 0 100 18 19 20 21 ``";
     private const string Free="501 `Synthetic free` 13 `[pvp]`";
     private const string Ranked="252 `Synthetic ranked` 8 `[pvp]` 1 2 3 4 5 50 90 8 9 10 11 ``";
-    private const string Oculus="63 `#ch.63` 63 `[the_oculus]` 11 12 13 14 15 100 100 18 19 20 21 ``";
+    private const string Oculus="63 `洞察之眼` 63 `[oculus]` 11 12 13 14 15 100 100 18 19 20 21 ``";
     private static string Script=>"[server]\n0\n"+Town+"\n"+Free+"\n"+Ranked+"\n[/server]\n";
 
     public static IEnumerable<(string,Func<Task>)> Cases()
@@ -30,14 +30,16 @@ internal static class OculusChannelTests
         Check.True(ordinary.Entries.All(row=>row.Id!=63));
         var enabled=LocalChannelCatalog.Parse(Script,includeOculus:true);
         Check.True(enabled.Entries.Select(row=>(row.Id,row.Type)).SequenceEqual(new (ushort,byte)[]{(19,22),(251,13),(252,8),(63,63)}));
-        string expected="[server]\n0\n"+Town.Replace(" 1 `[town]`"," 22 `[town]`",StringComparison.Ordinal)+"\n"+Free.Replace("501 `Synthetic free`","251 `#ch.251`",StringComparison.Ordinal)+"\n"
-            +Ranked.Replace("50 90","50 100",StringComparison.Ordinal)+"\n"+Oculus+"\n[/server]\n";
-        Check.Bytes(Encoding.UTF8.GetBytes(expected),enabled.ChannelScript);
+        const string expected="[dungeon]\n  `[south_bel_myre]` `贝尔玛尔公国南部`\n[/dungeon]\n[dungeon]\n  `[none]` `自由练习场`\n[/dungeon]\n"
+            +"[dungeon]\n  `[oculus]` `洞察之眼`\n[/dungeon]\n[server]\n0\n19 `贝尔玛尔公国南部` 22 `[south_bel_myre]` 11 12 13 14 15 0 100 18 19 20 21 ``\n"
+            +"251 `自由练习场` 13 `[none]`\n252 `无双决斗场` 8 `[none]` 1 2 3 4 5 50 100 8 9 10 11 ``\n"+Oculus+"\n[/server]\n";
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        Check.Bytes(Encoding.GetEncoding(936).GetBytes(expected),enabled.ChannelScript);
         Check.Bytes(enabled.ChannelScript,LocalChannelCatalog.Parse(expected,includeOculus:true).ChannelScript);
         string source63="63 `Source Oculus label` 63 `[the_oculus]` 91 92 93 94 95 1 99 98 99 100 101 ``";
         string with63=Script.Replace("[/server]",source63+"\n[/server]",StringComparison.Ordinal);
-        string sourcePublished=Encoding.UTF8.GetString(LocalChannelCatalog.Parse(with63,includeOculus:true).ChannelScript);
-        Check.True(sourcePublished.Contains("63 `#ch.63` 63 `[the_oculus]` 91 92 93 94 95 100 100 98 99 100 101 ``",StringComparison.Ordinal));
+        string sourcePublished=Encoding.GetEncoding(936).GetString(LocalChannelCatalog.Parse(with63,includeOculus:true).ChannelScript);
+        Check.True(sourcePublished.Contains("63 `洞察之眼` 63 `[oculus]` 91 92 93 94 95 100 100 98 99 100 101 ``",StringComparison.Ordinal));
         foreach(string invalid in new[]{
             with63.Replace("63 `Source Oculus label` 63","63 `Source Oculus label` 22",StringComparison.Ordinal),
             with63.Replace("[/server]",source63+"\n[/server]",StringComparison.Ordinal),

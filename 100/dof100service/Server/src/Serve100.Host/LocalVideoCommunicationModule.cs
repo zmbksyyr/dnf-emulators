@@ -46,8 +46,9 @@ public sealed class LocalVideoCommunicationModule(ILocalQuestCatalog quests)
         foreach(var (id,active) in character.Gameplay.Quests.Active)
         {
             var q=catalog.Get(id);
-            if(!IsVideoCallQuest(q))continue;
-            if(active.Remaining.IsDefault||active.Remaining[0]==0&&!active.NpcMet)continue;
+            if(q?.Id!=id||!IsVideoCallQuest(q))continue;
+            if(active.ObjectiveHash!=q.Hash||active.Remaining.IsDefaultOrEmpty||active.Remaining.Length!=1
+                ||active.Remaining[0]==0&&!active.NpcMet)continue;
             return q;
         }
         return null;
@@ -56,9 +57,11 @@ public sealed class LocalVideoCommunicationModule(ILocalQuestCatalog quests)
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
+            if(packet.Opcode==MenuOpcode&&packet.Body.AsSpan().IndexOfAnyExcept((byte)0)>=0)
+                return new("LocalVideoCommunicationRejected","Video menu requires an empty request");
             var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
             var character=account?.Selected;
-            if(character is null||account!.Phase!=LocalEntryPhase.TownReady)
+            if(character is null||account!.Phase!=LocalEntryPhase.TownReady||!LocalEntryRules.Owns(account,context.Session.Id,context.Session.Account))
                 return new("LocalVideoCommunicationRejected","Video call requires a ready town character");
             var call=FindCall(character,quests);
             if(call is null)
@@ -69,8 +72,11 @@ public sealed class LocalVideoCommunicationModule(ILocalQuestCatalog quests)
                 ??throw new ProtocolException("Video call trigger returned an unexpected owner result");
             if(triggerOutcome.Result==LocalGameplayStatus.LeaseLost)
                 throw new ProtocolException("Video call owner lease lost");
-            triggerOutcome.Account.Selected!.Gameplay.Quests.Active.TryGetValue(questId,out var active);
-            if(active is null||active.Remaining.IsDefault||active.Remaining[0]!=0
+            if(triggerOutcome.Account is not {Phase:LocalEntryPhase.TownReady,Selected:{} selected}
+                ||!LocalEntryRules.Owns(triggerOutcome.Account,context.Session.Id,context.Session.Account)
+                ||selected.Id!=character.Id||triggerOutcome.Account.Epoch!=account.Epoch
+                ||!selected.Gameplay.Quests.Active.TryGetValue(questId,out var active)
+                ||active.ObjectiveHash!=call.Hash||!active.NpcMet||active.Remaining.IsDefaultOrEmpty||active.Remaining.Length!=1||active.Remaining[0]!=0
                 ||triggerOutcome.Result is LocalGameplayStatus.Rejected or LocalGameplayStatus.PersistenceFailure)
             {
                 await context.RecordResultAsync("LocalVideoCommunicationRejected",

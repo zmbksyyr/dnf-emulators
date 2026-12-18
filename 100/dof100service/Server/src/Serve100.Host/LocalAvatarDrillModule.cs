@@ -7,21 +7,23 @@ public static class LocalAvatarDrillModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(Action<byte,IEnumerable<uint>> prepare)
     {
+        BodyProbes.Register(206,new ParseBodyProbe(body=>LocalAvatarDrillPackets.Read(body)));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,206),new Handler(prepare));
     }
     private sealed class Handler(Action<byte,IEnumerable<uint>> prepare):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            var request=LocalAvatarDrillPackets.Read(packet.Body);
+            (ushort Avatar,uint Template,ushort Source) request;
             try
             {
+                request=LocalAvatarDrillPackets.Read(packet.Body);
                 var character=context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected??throw new InvalidDataException("Drill has no selected character");
                 if(!character.Gameplay.SpecialAssets.Items.Any(x=>x.Location==1&&x.Slot==request.Avatar&&x.Template.TemplateId==request.Template))
                     throw new InvalidDataException("Drill target no longer matches the selected avatar");
                 await Task.Run(()=>prepare(character.Job,[request.Template]),token);
             }
-            catch(InvalidDataException ex)
+            catch(Exception ex)when(ex is InvalidDataException or ProtocolException)
             {
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,206,packet.Sequence,LocalAvatarDrillPackets.Rejected()),token);
                 await context.RecordResultAsync("LocalAvatarDrillRejected",ex.Message);return new("LocalAvatarDrillRejected",ex.Message);

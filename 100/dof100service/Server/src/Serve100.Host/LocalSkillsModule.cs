@@ -6,11 +6,14 @@ namespace Serve100.Host;
 
 public static class LocalSkillsModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> entryRoutes,ILocalQuestCatalog? quests=null)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> entryRoutes,
+        ILocalQuestCatalog? quests=null,Func<DateTimeOffset>? clock=null)
     {
         foreach(var route in entryRoutes)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:120 or 143}
-                ?new(route.Key,new InitializationHandler(route.Value)):route;
+                ?new(route.Key,new InitializationHandler(route.Value))
+                :quests is not null&&route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:1715}
+                ?new(route.Key,new DayHandler(route.Value,quests,clock)):route;
         BodyProbes.Register(28,new ParseBodyProbe(body=>LocalSkillsPackets.ReadSlot(body)));
         BodyProbes.Register(29,new ParseBodyProbe(body=>LocalSkillsPackets.ReadTraining(body)));
         BodyProbes.Register(483,new ParseBodyProbe(body=>LocalSkillsPackets.ReadReset(body)));
@@ -37,6 +40,44 @@ public static class LocalSkillsModule
             return new("LocalSkillCommandLocks"+outcome.Result,outcome.Reason);
         }
     }
+    // Reuse the authenticated heartbeat and the existing scene projection gate.
+    // A normal ping never opens an extra asset transaction.
+    private sealed class DayHandler(IFrameHandler entry,ILocalQuestCatalog quests,Func<DateTimeOffset>? clock):IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var result=await entry.HandleAsync(packet,context,token);
+            var snapshot=context.Session.Snapshot;
+            if(result.Outcome!="LocalPing"||snapshot.Get<LocalAccountSnapshot>() is not
+                {Phase:LocalEntryPhase.TownReady,Selected:{Gameplay.Initialized:true} actor} owner
+                ||!LocalGameplayInitialization.DayDue(actor.Gameplay,clock?.Invoke()??DateTimeOffset.UtcNow))return result;
+            long selection=snapshot.Get<LocalChannelState>()?.SelectionGeneration??0;
+            var effect=await context.Session.SubmitAsync(new LocalGameplayDayCommand(owner.Epoch,actor.Id,selection),token);
+            if(effect.Outcome is not LocalGameplayOutcome outcome||outcome.Result==LocalGameplayStatus.LeaseLost)
+                throw new ProtocolException("Daily refresh lost its session owner");
+            if(outcome.Result!=LocalGameplayStatus.Initialized||outcome.Assets is not {} assets)
+            {
+                if(outcome.Result!=LocalGameplayStatus.Unchanged)
+                    await context.RecordResultAsync("LocalGameplayDay"+outcome.Result,outcome.Reason??"Refresh deferred");
+                return result;
+            }
+            var current=context.Session.Snapshot;
+            if(current.Get<LocalAccountSnapshot>() is not {} account||account.OwnerGuid!=owner.OwnerGuid||account.Epoch!=owner.Epoch
+                ||account.Selected?.Id!=actor.Id||(current.Get<LocalChannelState>()?.SelectionGeneration??0)!=selection)return result;
+            var character=outcome.Account.Selected!;
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,36,packet.Sequence,
+                LocalEntryPackets.Fatigue(LocalEntryModule.View(character))),token);
+            if(character.Gameplay.Quests.DailyDay!=actor.Gameplay.Quests.DailyDay)
+            {
+                bool inDungeon=current.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
+                foreach(var projected in LocalQuestsModule.ProjectionPackets(character,assets,quests,inDungeon))
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,projected.Opcode,packet.Sequence,
+                        projected.Body,compressed:projected.Opcode==356),token);
+            }
+            await context.RecordResultAsync("LocalGameplayDayRefreshed",$"day={character.Gameplay.Progression.FatigueDay}");
+            return result;
+        }
+    }
     private sealed class InitializationHandler(IFrameHandler entry) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -50,12 +91,21 @@ public static class LocalSkillsModule
                 if(initialized.Outcome is not LocalGameplayOutcome {Result:LocalGameplayStatus.Initialized or LocalGameplayStatus.Unchanged})
                     throw new ProtocolException("Selected character gameplay initialization failed");
             }
-            var result=await entry.HandleAsync(packet,context,token);
-            if(result.Outcome is "LocalEntryTownLoading" or "LocalEntryDuelLoading" or "LocalEntryOculusLoading" && context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character})
+            // 3060 123607 @93/96/98/99/100 and 131043 @88/91/93/94/95:
+            // the local skill pages precede the first full equipment binding.
+            // Otherwise the native wearer can evaluate a skill requirement
+            // before N19. Do not suppress C19 or relax weapon eligibility.
+            bool projected=false;
+            var route=Serve100.Protocol.Native.NativeGameCodec.Enabled
+                &&before is {Phase:LocalEntryPhase.Selected,Selected:{} selected}
+                &&(selected.Weapon is not null||selected.Worn.Any(r=>r.Slot is 12 or LocalOffhandWeaponRules.Slot))
+                &&!LocalSkillBuilds.IsDuel(context.Session.Snapshot.Get<LocalChannelState>())
+                ?context with {SendAsync=BindWeapon}:context;
+            var result=await entry.HandleAsync(packet,route,token);
+            if(!projected&&result.Outcome is ("LocalEntryTownLoading" or "LocalEntryDuelLoading" or "LocalEntryOculusLoading")
+                &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character})
             {
-                var displayed=LocalSkillBuilds.Display(character,LocalSkillBuilds.IsDuel(context.Session.Snapshot.Get<LocalChannelState>()));
-                var configuration=displayed.Gameplay.CommandLocks?.ToArray()??EmptyCommandLocks();
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,376,packet.Sequence,LocalSkillsPackets.CommandLocks(configuration)),token);
+                await Locks(character,token);
                 await ProjectAsync(context,packet.Sequence,character,token);
             }
             // Apply committed conversion preferences after the final ready
@@ -71,6 +121,30 @@ public static class LocalSkillsModule
                         LocalSkillsPackets.CommandLocks(configuration.AsSpan())),token);
             }
             return result;
+
+            ValueTask Locks(LocalCharacter actor,CancellationToken ct)
+            {
+                var displayed=LocalSkillBuilds.Display(actor,LocalSkillBuilds.IsDuel(context.Session.Snapshot.Get<LocalChannelState>()));
+                var configuration=displayed.Gameplay.CommandLocks?.ToArray()??EmptyCommandLocks();
+                return context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,376,packet.Sequence,LocalSkillsPackets.CommandLocks(configuration)),ct);
+            }
+            async ValueTask BindWeapon(byte[] frame,CancellationToken ct)
+            {
+                if(!projected&&before is {Selected:{} prior}
+                    &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Phase:LocalEntryPhase.TownLoading,Selected:{} actor} loading
+                    &&loading.OwnerGuid==before.OwnerGuid&&loading.Epoch==before.Epoch&&actor.Id==prior.Id
+                    &&PacketCodec.Decode(frame,TransportKind.Game,PacketDirection.ServerToClient) is
+                        {Class:0,Opcode:2,Body:[1,..]} binding&&binding.Sequence==packet.Sequence
+                    &&binding.Body.Length>=28&&System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(binding.Body.AsSpan(26))==actor.Id)
+                {
+                    projected=true;
+                    await ProjectAsync(context,packet.Sequence,actor,ct);
+                    await context.SendAsync(frame,ct);
+                    await Locks(actor,ct);
+                    return;
+                }
+                await context.SendAsync(frame,ct);
+            }
         }
     }
     private static byte[] EmptyCommandLocks()

@@ -30,7 +30,24 @@ public static class LocalRandomBoxModule
                 :LocalRandomBoxPackets.Rejected();
             var frames=new List<byte[]>{PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1122,packet.Sequence,reply)};
             if(outcome.Assets is {} assets)
-                frames.Add(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,packet.Sequence,LocalAssetsModule.BagPacket(assets)));
+            {
+                if(Serve100.Protocol.Native.NativeGameCodec.Enabled && outcome.Result==LocalRandomBoxStatus.Opened
+                    && request.SourceTemplateId==490708133 && request.KeyTemplateId==490708134
+                    && outcome.Rewards.All(row=>row.Template.TemplateId==490708135))
+                {
+                    // ACK1122 displays this opening's gain. N14 then restores absolute quantities,
+                    // including exhausted slots and any reward that reused one of those slots.
+                    var slots=outcome.Rewards.Select(row=>row.Slot).Append(request.SourceSlot).Append(request.KeySlot)
+                        .Distinct().Order().ToArray();
+                    var bag=LocalItemRules.All(assets).Where(row=>row.Location==0).ToDictionary(row=>row.Slot);
+                    var delta=new PacketWriter().U8(0).U16(checked((ushort)slots.Length));
+                    foreach(var slot in slots)
+                        delta.Raw(bag.TryGetValue(slot,out var row)
+                            ?ItemCore.Widen(LocalAssetsPackets.ItemRow(LocalAssetsModule.ItemView(row))):ItemCore.Empty(slot));
+                    frames.Add(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,14,packet.Sequence,delta.Bytes()));
+                }
+                else frames.Add(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,packet.Sequence,LocalAssetsModule.BagPacket(assets)));
+            }
             foreach(var frame in frames)await context.SendAsync(frame,token);
             await context.RecordResultAsync("LocalRandomBox"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
                 {request.SourceSlot,request.SourceTemplateId,request.KeySlot,request.KeyTemplateId,request.Count,outcome.Reason,ClientUI="NOT_OBSERVED"}));

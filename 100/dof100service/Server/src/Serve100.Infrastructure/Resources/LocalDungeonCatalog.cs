@@ -16,6 +16,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
 {
     private const int Budget=1024*1024;
     private const int TrainingGate=102;
+    public LocalDungeonDefinition? OzmaGuideEntrance=>OzmaGuideDungeon(LocalOzmaGuide.Entrance);
+    public LocalDungeonDefinition? OzmaGuideDungeon(uint id)=>Current().Ozma.GetValueOrDefault(id);
     private readonly object _gate=new();
     private sealed record SkyBranch(LocalQuestDefinition Quest,LocalDungeonDefinition Dungeon);
     private sealed record Snapshot(ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>> Gran,
@@ -30,6 +32,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         public ImmutableArray<LocalDungeonDefinition> StormLane {get;init;}=[];
         public ImmutableArray<LocalDungeonDefinition> Ruby {get;init;}=[];
         public ImmutableArray<LocalDungeonDefinition> Abaddon {get;init;}=[];
+        public ImmutableDictionary<uint,LocalDungeonDefinition> Ozma {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
     }
     private sealed record PreparedRuby([property:JsonConverter(typeof(RubyDefinitionsConverter))] ImmutableArray<LocalDungeonDefinition> Values);
     private sealed class RubyDefinitionsConverter : JsonConverter<ImmutableArray<LocalDungeonDefinition>>
@@ -331,7 +334,11 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),code=>monsters.Entries.ContainsKey(code),
                 resources.ReadText("etc/itemdropinfo_clearreward.etc",Budget),abaddonItems.Get);
             _snapshot=new(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline,Advancement=advancement,Farming=farming,
-                Training=training.ToImmutable(),Wisdom=wisdom,StormLane=storm,Ruby=ruby,Abaddon=abaddon};return _snapshot;
+                Training=training.ToImmutable(),Wisdom=wisdom,StormLane=storm,Ruby=ruby,Abaddon=abaddon,
+                Ozma=PrepareOzmaGuides(()=>resources.ReadText(worlds.Entries[LocalOzmaGuide.Gate],Budget),
+                    id=>resources.ReadText(dungeons.Entries[id],Budget),id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),
+                    code=>monsters.Entries.ContainsKey(code),PrepareOzmaRewards)};
+            return _snapshot;
         }
     }
     internal static ImmutableArray<SelectorRow> ParseSkySelector(string text)

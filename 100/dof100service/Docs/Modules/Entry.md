@@ -1,5 +1,17 @@
 # 本地账号与角色合同
 
+## 攻坚频道
+
+本地原生模式提供希洛克普通 67、单人 68，奥兹玛普通 76、单人 78。默认端口为 10067、10068、10076、10078，已有 Server.AdditionalGameChannels 同编号映射优先。四个频道均要求完成教程且角色达到 100 级。
+
+希洛克城镇 83 和奥兹玛城镇 98 的临时坐标、攻坚队号和名册只在当前选角中有效，普通角色返回点不被准备区覆盖。切换角色清空队伍。准备区拒绝普通地下城、普通城镇商店交易、传送药和通讯器传送。CH.78 的本机 GM 单人引导可在开战后进入绝望分岔路，见[入场条件](../Protocols/AdventureRaid.md#奥兹玛单人引导)。其他范围见[攻坚队准备区](../Protocols/AdventureRaid.md#攻坚队准备区)。
+
+## 地区频道
+
+本地原生模式下，皇都 8、中央公园 24、哈林 150 使用普通城镇逻辑，默认端口分别为 10008、10024、10150。进入地区频道仍按角色存档加载城镇。频道脚本和地址目录由服务端生成，重启客户端可重新获取频道信息。
+
+## 账号与角色入口
+
 账号的游戏设置是持久化字节值；共享资产和玩法事务比较账号快照时按设置内容比较，不能按 `ImmutableArray` 底层对象身份判断会话失效。实际设置内容变化仍使旧快照校验失败。转职回归覆盖保存372字节设置后提交、回滚、重试和重连。
 
 入口：[LocalEntryModule](../../Server/src/Serve100.Host/LocalEntryModule.cs) → [LocalEntryExecutor](../../Server/src/Serve100.Game/LocalEntry.cs) → [SqliteStateStore.LocalEntry](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalEntry.cs)。字节在[LocalEntryPackets](../../Server/src/Serve100.Protocol/LocalEntryPackets.cs)。

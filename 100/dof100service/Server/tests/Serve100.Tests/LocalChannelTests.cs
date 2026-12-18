@@ -17,11 +17,12 @@ internal static class LocalChannelTests
     private const string Free="501 `Synthetic free` 13 `[pvp]` 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ``";
     // Distinct opaque fields catch off-by-one edits around the native min/max columns.
     private const string Ranked="252 `Synthetic ranked` 8 `[pvp]` 1 2 3 4 5 50 90 8 9 10 11 ``";
-    private const string RankedPublished="252 `Synthetic ranked` 8 `[pvp]` 1 2 3 4 5 50 100 8 9 10 11 ``";
+    private const string RankedPublished="252 `无双决斗场` 8 `[none]` 1 2 3 4 5 50 100 8 9 10 11 ``";
     private static string Script=>Prefix+"[server] 1\n"+Town+"\n251 `Synthetic unused` 40 `[crack]` 0\n"+Free+"\n"+Ranked+"\n[/server]\n";
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Local channel catalog preserves confirmed ids and types and refuses invalid source rows",Catalog);
+        yield return("Native channel script uses GBK labels, separate categories and real town and raid identities",NativeNames);
         yield return("Local channel directory has independent fixed byte fields and distinct actual ports",DirectoryBytes);
         yield return("Local channel endpoints reject duplicate configured ports",EndpointConfiguration);
         yield return("Local legacy501 configuration preserves endpoint and rejects ambiguous aliases",LegacyConfiguration);
@@ -33,12 +34,15 @@ internal static class LocalChannelTests
     {
         var catalog=LocalChannelCatalog.Parse(Script);
         Check.True(catalog.Entries.Select(c=>(c.Id,c.Type)).SequenceEqual(new (ushort,byte)[]{(19,22),(251,13),(252,8)}));
-        string published=Encoding.UTF8.GetString(catalog.ChannelScript);
-        Check.Equal(Prefix+"[server]\n0\n"+Town.Replace(" 1 "," 22 ",StringComparison.Ordinal)+"\n"+Free.Replace("501 `Synthetic free`","251 `#ch.251`",StringComparison.Ordinal)+"\n"+RankedPublished+"\n[/server]\n",published);
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        string published=Encoding.GetEncoding(936).GetString(catalog.ChannelScript);
+        Check.Equal("[dungeon]\n  `[south_bel_myre]` `贝尔玛尔公国南部`\n[/dungeon]\n[dungeon]\n  `[none]` `自由练习场`\n[/dungeon]\n[server]\n0\n"
+            +Town.Replace("19 `Synthetic town` 1 `[town]`","19 `贝尔玛尔公国南部` 22 `[south_bel_myre]`",StringComparison.Ordinal)+"\n"
+            +Free.Replace("501 `Synthetic free` 13 `[pvp]`","251 `自由练习场` 13 `[none]`",StringComparison.Ordinal)+"\n"+RankedPublished+"\n[/server]\n",published);
         // Independently read the native level columns; the old 50..90 row must
         // reject level100 while the published row admits both supported edges.
         var fields=published.Split('\n').Single(line=>line.StartsWith("252 ",StringComparison.Ordinal))
-            .Split("`[pvp]`",StringSplitOptions.None)[1].Split(' ',StringSplitOptions.RemoveEmptyEntries);
+            .Split("`[none]`",StringSplitOptions.None)[1].Split(' ',StringSplitOptions.RemoveEmptyEntries);
         int minimum=int.Parse(fields[5]),maximum=int.Parse(fields[6]);
         int legacyMaximum=int.Parse(Ranked.Split("`[pvp]`",StringSplitOptions.None)[1]
             .Split(' ',StringSplitOptions.RemoveEmptyEntries)[6]);
@@ -60,6 +64,42 @@ internal static class LocalChannelTests
         File.WriteAllText(path,Script,new UTF8Encoding(false));Check.Bytes(catalog.ChannelScript,LocalChannelCatalog.Read(path).ChannelScript);
         File.WriteAllBytes(path,[0xFF]);Check.Throws<DecoderFallbackException>(()=>LocalChannelCatalog.Read(path));
         Check.Throws<InvalidDataException>(()=>LocalChannelCatalog.Parse(new string('x',65537)));
+        return Task.CompletedTask;
+    }
+
+    private static Task NativeNames()
+    {
+        string source=Script.Replace("Synthetic town","<4::channel_info_dname_0>",StringComparison.Ordinal)
+            .Replace("Synthetic ranked","<chn_channel_info_045>",StringComparison.Ordinal);
+        var catalog=LocalChannelCatalog.Parse(source,includeOculus:true,includeRaids:true,includeTowns:true);
+        var bytes=catalog.ChannelScript;
+        Check.True(bytes.AsSpan().IndexOf(Convert.FromHexString("B6B4B2ECD6AED1DB"))>=0);
+        Check.True(bytes.AsSpan().IndexOf(Convert.FromHexString("B0C2D7C8C2EAB9A5BCE1D5BD28B5A5C8CB29"))>=0);
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        string text=Encoding.GetEncoding(936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback).GetString(bytes);
+        Check.True(!text.Contains("#ch.",StringComparison.Ordinal)&&!text.Contains("<",StringComparison.Ordinal));
+        Check.Equal(12,catalog.Entries.Count);
+        var complete=catalog.Directory(id=>10000+id);
+        Check.Bytes(ChannelDirectoryPackets.Directory([new(19,10019)]),
+            catalog.Directory(id=>id==19?10019:throw new InvalidOperationException("Unexpected initial port"),localStartup:true));
+        Check.Bytes(complete,catalog.Directory(id=>10000+id));
+        var options=new ServerOptions();
+        options.ConfigureLocalGameChannels(true,true);
+        Check.Equal(10069,options.AdditionalGameChannels[LocalChannelCatalog.WeiyangId]);
+        var admission=LocalEntryPackets.Login(10069,catalog.Entries.Single(row=>row.Id==69).Type);
+        Check.Bytes(Convert.FromHexString("01010145"),admission.AsSpan(0,4).ToArray());
+        Check.Throws<ProtocolException>(()=>LocalEntryPackets.Login(10070,70));
+        foreach(var (id,type,name,category) in new (ushort,byte,string,string)[]{
+            (8,22,"皇都","ispin_island"),(24,22,"中央公园","central_park"),(150,22,"哈林","new_harlem"),
+            (69,69,"云上长安","miang"),
+            (63,63,"洞察之眼","oculus"),(67,67,"希洛克攻坚战","siroco_raid"),(68,68,"希洛克攻坚战(单人)","siroco_guide"),
+            (76,76,"奥兹玛攻坚战","ozma_raid"),(78,78,"奥兹玛攻坚战(单人)","ozma_raid_single")})
+        {
+            Check.True(catalog.Entries.Single(row=>row.Id==id).Type==type);
+            Check.True(text.Contains($"[dungeon]\n  `[{category}]` `{name}`\n[/dungeon]",StringComparison.Ordinal));
+            Check.True(text.Contains($"\n{id} `{name}` {type} `[{category}]` 0 0 0 0 0 {(type==22?0:100)} 100 ",StringComparison.Ordinal));
+        }
+        Check.Bytes(bytes,LocalChannelCatalog.Parse(text,includeOculus:true,includeRaids:true,includeTowns:true).ChannelScript);
         return Task.CompletedTask;
     }
 

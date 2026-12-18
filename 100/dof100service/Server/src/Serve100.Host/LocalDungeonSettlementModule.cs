@@ -95,14 +95,14 @@ public static class LocalDungeonSettlementModule
                 switch(packet.Opcode)
                 {
                     case 117:var boss=LocalDungeonSettlementPackets.ReadBossConfirmation(packet.Body);command=new LocalDungeonBossConfirmationCommand(boss.Actor,boss.ReportedOwnerKey,boss.CompleteBody);break;
-                    case 46:var play=LocalDungeonSettlementPackets.ReadPlayResult(packet.Body);command=new LocalDungeonPlayResultCommand(play.RankPoint,play.CompleteBody);break;
+                    case 46:var play=LocalDungeonSettlementPackets.ReadPlayResult(packet.Body,Serve100.Protocol.Native.NativeGameCodec.Enabled);command=new LocalDungeonPlayResultCommand(play.RankPoint,play.CompleteBody);break;
                     case 1645:LocalOculusPackets.ReadMovieCompleted(packet.Body);command=new LocalOculusMovieCompletedCommand();break;
                     case 69:LocalDungeonSettlementPackets.ReadEmpty(packet.Body);command=new LocalDungeonCardScrollCommand();break;
                     case 70:LocalDungeonSettlementPackets.ReadEmpty(packet.Body);command=new LocalDungeonCardLayoutCommand();break;
                     case 71:var card=LocalDungeonSettlementPackets.ReadCard(packet.Body);command=card.Paid
                         ? new LocalDungeonPaidCardCommand(card.Member,card.CompleteBody)
                         : new LocalDungeonFreeCardCommand(card.Member,card.Automatic,card.CompleteBody);break;
-                    case 72:var exit=LocalDungeonSettlementPackets.ReadExit(packet.Body);command=new LocalDungeonSettlementExitCommand(exit.Action,exit.Option,exit.CompleteBody);break;
+                    case 72:var exit=LocalDungeonSettlementPackets.ReadExit(packet.Body,Serve100.Protocol.Native.NativeGameCodec.Enabled);command=new LocalDungeonSettlementExitCommand(exit.Action,exit.Option,exit.CompleteBody);break;
                     default:throw new ProtocolException("Unexpected settlement request");
                 }
                 var response=await context.Session.SubmitAsync(command,token);
@@ -136,6 +136,18 @@ public static class LocalDungeonSettlementModule
                     await Reply(71,LocalDungeonSettlementPackets.PaidCardRejected(outcome.Settlement?.EmptyCardRevealed==true));
                     return new("LocalDungeonSettlement"+outcome.Result,outcome.Reason);
                 }
+                if(outcome.Result==LocalDungeonSettlementStatus.Rejected
+                    &&(outcome.Run.Definition?.Id==LocalWeiyangRules.Entrance
+                        ||LocalRubyCurse.Supported(outcome.Run.Definition?.Id??0)
+                        ||packet.Opcode==72&&LocalRubyCurse.Supported(outcome.Settlement?.ExitDungeon??0)))
+                {
+                    // Ruby has no generic reward board. A premature play
+                    // result or a late card request grants no state and must
+                    // not tear down the connection while a floor is active.
+                    if(command is LocalDungeonSettlementExitCommand choice)
+                        await Reply(72,LocalDungeonSettlementPackets.ExitRejected(choice.Option,4));
+                    if(packet.Opcode is 46 or 69 or 70 or 72)return new("LocalDungeonSettlementRejected",outcome.Reason);
+                }
                 if(packet.Opcode==72&&(outcome.Run.Definition?.Tournament is not null||outcome.Settlement?.TournamentExit==true
                         ||outcome.Run.Definition?.Id==LocalWisdomRules.Dungeon)
                     &&outcome.Result is LocalDungeonSettlementStatus.Rejected or LocalDungeonSettlementStatus.PersistenceFailure)
@@ -168,7 +180,7 @@ public static class LocalDungeonSettlementModule
                         var receipt=outcome.Receipt??throw new ProtocolException("Settlement has no committed result");
                         await Notice(34,LocalDungeonSettlementPackets.PlayResult(character.Id,receipt.ElapsedMilliseconds,receipt.RankPoint));
                         await Notice(37,LocalDungeonSettlementPackets.CharacterState(character.Level,profile.Experience,profile.Sp,profile.Tp));
-                        if(outcome.Run.Definition?.Abaddon==true)
+                        if(outcome.Run.Definition?.Abaddon==true||outcome.Run.Definition?.Id==LocalWeiyangRules.Entrance)
                         {
                             await Notice(35,LocalDungeonSettlementPackets.ClearResultWithoutCards());
                             await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));

@@ -124,6 +124,11 @@ internal static class Program
                 .Concat(suite=="full"?Group(nameof(PetCareTests),PetCareTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(PetGrowthTests),PetGrowthTests.FullCases()):[])
                 .Concat(Group(nameof(PetRenameTests),PetRenameTests.Cases()))
+                .Concat(Group(nameof(MileageBagProtocolTests),MileageBagProtocolTests.Cases()))
+                .Concat(Group(nameof(GmMainQuestTests),GmMainQuestTests.Cases()))
+                .Concat(Group(nameof(SupportGuideTests),SupportGuideTests.Cases()))
+                .Concat(Group(nameof(SupportGiftResourceTests),SupportGiftResourceTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(SupportGiftResourceTests),SupportGiftResourceTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(PetRenameTests),PetRenameTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(PetHatchTests),PetHatchTests.FullCases()):[])
                 .Concat(Group(nameof(PetSupplyWireTests),PetSupplyWireTests.Cases()))
@@ -134,6 +139,8 @@ internal static class Program
                 .Concat(Group(nameof(AvatarDyeTests),AvatarDyeTests.Cases()))
                 .Concat(Group(nameof(AvatarCloneMoveTests),AvatarCloneMoveTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(AvatarCloneMoveTests),AvatarCloneMoveTests.FullCases()):[])
+                .Concat(Group(nameof(NativeInventorySocialProbeTests),NativeInventorySocialProbeTests.Cases()))
+                .Concat(Group(nameof(LocalGuildLifecycleTests),LocalGuildLifecycleTests.Cases()))
                 .Concat(Group(nameof(AvatarDrillTests),AvatarDrillTests.Cases()))
                 .Concat(Group(nameof(AvatarDisassemblyTests),AvatarDisassemblyTests.Cases()))
                 .Concat(Group(nameof(AvatarEmblemTests),AvatarEmblemTests.Cases())).Concat(Group(nameof(EmblemCompoundTests),EmblemCompoundTests.Cases())).Concat(suite=="full"?Group(nameof(EmblemCompoundTests),EmblemCompoundTests.FullCases()):[])
@@ -341,6 +348,8 @@ internal static class Program
                 .Concat(Group(nameof(GmWebServiceTests),GmWebServiceTests.Cases()))
                 .Concat(Group(nameof(GmWebCargoTests),GmWebCargoTests.Cases()))
                 .Concat(Group(nameof(LocalGmWebOfflineTests),LocalGmWebOfflineTests.Cases()))
+                .Concat(Group(nameof(LocalWeiyangTests),LocalWeiyangTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(LocalWeiyangTests),LocalWeiyangTests.FullCases()):[])
                 .Concat(Group(nameof(LocalGmHostTests),LocalGmHostTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(LocalGmHostTests),LocalGmHostTests.FullCases()):[]).ToArray();
             tests=tests.Concat(suite=="full"?Group(nameof(CommerceIntegrationTests),CommerceIntegrationTests.FullAvatarCases()):[]).ToArray();
@@ -348,6 +357,11 @@ internal static class Program
             tests=tests.Concat(suite=="full"?Group(nameof(CommerceIntegrationTests),CommerceIntegrationTests.FullAuraGiftCases()):[]).ToArray();
             tests=tests.Concat(suite=="full"?Group(nameof(Level100ResourceTests),Level100ResourceTests.FullCases()):[]).ToArray();
             tests=tests.Concat(Group(nameof(OculusProtocolTests),OculusProtocolTests.Cases()))
+                .Concat(Group(nameof(MercenaryTests),MercenaryTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(MercenaryTests),MercenaryTests.FullCases()):[])
+                .Concat(Group(nameof(AdventureStoreTests),AdventureStoreTests.Cases()))
+                .Concat(Group(nameof(AdventurePacketTests),AdventurePacketTests.Cases()))
+                .Concat(Group(nameof(RaidPacketTests),RaidPacketTests.Cases()))
                 .Concat(Group(nameof(OculusChannelTests),OculusChannelTests.Cases()))
                 .Concat(Group(nameof(OculusPartyTests),OculusPartyTests.Cases()))
                 .Concat(Group(nameof(OculusEntryTests),OculusEntryTests.Cases()))

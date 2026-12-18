@@ -1,0 +1,90 @@
+using System.Collections.Immutable;
+using Serve100.Protocol;
+
+namespace Serve100.Tests;
+
+internal static class RaidProgressPacketTests
+{
+    private const uint Start=0x60000000,Fork=400001551,Terror=400001552,Tower=400001554,Throne=400001555;
+    private static readonly LocalRaidMember Leader=new(735,"队长",9,0x25,100);
+
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("Ozma guide progress opens Terror then Throne with a shared clock and ends without fabricated cards",Phases);
+        yield return("Ozma guide progress restarts the tower timer and rejects unavailable routes",Auxiliary);
+    }
+
+    private static LocalOzmaProgress Progress(byte phase,params uint[] ids)=>new(phase,ids.ToImmutableHashSet());
+    private static (ushort Opcode,byte[] Body)[] Notices(LocalOzmaProgress progress,int elapsed,uint current=0,bool changed=false)
+        =>LocalRaidPackets.OzmaNotices(new(Start,elapsed,current),Leader,progress,
+            includeParticipants:current!=0,changed:changed).ToArray();
+
+    // Synthetic post-clear vectors based on ozma.etc and the opening packet format.
+    private static Task Phases()
+    {
+        var first=Progress(0,Fork);
+        var cleared=Notices(first,150,changed:true);
+        Check.True(cleared.Select(p=>p.Opcode).SequenceEqual(new ushort[]{583,570,572,584,2066}));
+        Symbols(cleared[1].Body,(51,1),(107,1),(129,1));
+        var entering=Notices(first,155,Terror);
+        Check.True(entering.Select(p=>p.Opcode).SequenceEqual(new ushort[]{571,583,572,584,2066}));
+        Check.Bytes(Convert.FromHexString("01108AD7170101DF02"),entering[0].Body);
+        Check.Bytes(Convert.FromHexString("001051E3F5050052E3F5050053E3F5050054E3F5050356E3F5050057E3F5050058E3F5050059E3F50502"
+            +"5BE3F505025CE3F505025DE3F505025EE3F505020F8AD71703108AD71700118AD71702128AD71702108AD717"),entering[2].Body);
+        var second=Progress(1,Fork,Terror);
+        var next=Notices(second,725,changed:true);
+        Check.True(next.Select(p=>p.Opcode).SequenceEqual(new ushort[]{570,572,584,574,2066}));
+        Symbols(next[0].Body,(51,1),(105,1),(106,1),(107,1),(129,1),(237,10000),(239,1),(302,10000),(303,10000));
+        Check.Bytes(Convert.FromHexString("010560E3F5050261E3F5050263E3F5050264E3F50502138AD7170000000000"),next[1].Body);
+        Check.Bytes(Convert.FromHexString("003B0B0000"),next[2].Body);
+        Check.Bytes([2,1,..new byte[14]],next[3].Body);
+        var throne=Notices(second,730,Throne);
+        Check.True(throne.Select(p=>p.Opcode).SequenceEqual(new ushort[]{571,572,584,2066}));
+        Check.Bytes(Convert.FromHexString("01138AD7170101DF02"),throne[0].Body);
+        Check.Bytes(Convert.FromHexString("138AD717"),throne[1].Body[^4..]);
+        var final=Notices(Progress(1,Fork,Terror,Throne),830,changed:true).Single();
+        Check.Equal((ushort)572,final.Opcode);
+        Check.Bytes(Convert.FromHexString("010560E3F5050261E3F5050263E3F5050264E3F50502138AD7170300000000"),final.Body);
+        return Task.CompletedTask;
+    }
+
+    private static void Symbols(byte[] body,params (int Id,int Value)[] expected)
+    {
+        var reader=new PacketReader(body);
+        Check.Equal((byte)100,reader.U8());
+        var actual=new List<(int,int)>();
+        for(int i=0;i<100;i++)
+        {
+            int id=reader.I32(),value=reader.I32();
+            if(value!=0)actual.Add((id,value));
+        }
+        reader.End();
+        Check.True(actual.SequenceEqual(expected));
+    }
+
+    private static Task Auxiliary()
+    {
+        var first=Progress(0,Fork);
+        Check.Bytes(Convert.FromHexString("01128AD7170101DF02"),Notices(first,300,Tower)[0].Body);
+        var reset=Progress(0,Fork,Tower) with {AuxiliaryReset=370};
+        var closed=Notices(reset,370);
+        Check.Equal((byte)1,closed[1].Body[^5]);
+        Check.Bytes(Convert.FromHexString("01128AD7179E0200602C010000"),closed[0].Body);
+        Check.Bytes(Convert.FromHexString("01128AD7179E02006001000000"),Notices(reset,669)[0].Body);
+        var reopened=Notices(reset,670);
+        Check.Equal((byte)0,reopened[1].Body[^5]);
+        Check.Bytes(Convert.FromHexString("02128AD717CA0300602C010000"),reopened[0].Body);
+        Check.Throws<ProtocolException>(()=>Notices(reset,369));
+        Check.Throws<ProtocolException>(()=>Notices(reset,669,Tower));
+        Check.Throws<ProtocolException>(()=>Notices(first,299,Tower));
+        Check.Throws<ProtocolException>(()=>Notices(first,400,Throne));
+        Check.Throws<ProtocolException>(()=>Notices(first,400,Fork));
+        Check.Throws<ProtocolException>(()=>Notices(first,400,100000598));
+        Check.Throws<ProtocolException>(()=>Notices(LocalOzmaProgress.Initial,120,Terror));
+        Check.Throws<ProtocolException>(()=>Notices(Progress(1,Terror),400));
+        Check.Throws<ProtocolException>(()=>Notices(Progress(1,Fork,Terror),400,Tower));
+        Check.Throws<ProtocolException>(()=>Notices(Progress(0,400001553),400));
+        Check.Throws<ProtocolException>(()=>Notices(Progress(2,Fork,Terror),400));
+        return Task.CompletedTask;
+    }
+}

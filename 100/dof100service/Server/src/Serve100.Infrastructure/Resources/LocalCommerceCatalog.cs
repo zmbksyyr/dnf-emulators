@@ -154,6 +154,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         var nameTags=new LocalCashNameTagCatalog(_resources);nameTags.Prepare();
         foreach(var offer in nameTags.Offers)_cash.Add(offer.Commodity,new(offer.Commodity,offer.Template.TemplateId,1,offer.Cera){NameTag=offer});
         _giftBoxes??=new(_resources);
+        if(LocalPremiumCatalog.PrepareKing(_resources,_giftBoxes) is {} king){_cash.Add(king.Commodity,king);supported.Add(king.TemplateId);}
         foreach(var offer in LocalPvfCashGiftCatalog.Prepare(_resources,_giftBoxes)){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
         foreach(var offer in LocalPvfCashFatigueCatalog.Prepare(_resources,_giftBoxes)){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
         foreach(var offer in LocalAvatarDyeCatalog.PrepareCash(_resources,_giftBoxes)){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
@@ -208,6 +209,10 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         CharacterCashPurchasePolicies=characterPolicies.ToImmutable();
         _resources.Text("etc/disjoint.etc");
         foreach(uint id in supported)PreheatItem(id);
+        // Gold coins can arrive in a GM mail after login without ever being stocked by a merchant.
+        // Resolve their resale value at startup, with the same sale restrictions as other materials.
+        if(_resources.TryResolve("stackable",3340) is {} coin&&coin.EndsWith("material/gold_coin.stk",StringComparison.OrdinalIgnoreCase))
+            PreheatItem(3340);
         _prepared=true;return _npc.Count+_dungeonNpc.Count+_cash.Count;
     }
     // Explicit startup preload also covers already saved ordinary instances and reward inputs.

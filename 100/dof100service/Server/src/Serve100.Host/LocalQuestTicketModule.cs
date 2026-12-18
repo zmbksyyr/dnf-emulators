@@ -39,6 +39,22 @@ public sealed class LocalQuestTicketModule(ILocalQuestCatalog quests)
                 :outcome.Result is LocalQuestTicketStatus.Used or LocalQuestTicketStatus.Replay;
             var bodies=new List<(byte Class,ushort Opcode,byte[] Body,bool Compressed)>();
             if(preview)bodies.Add((1,1422,LocalQuestTicketPackets.PreviewResult(success),false));
+            else if(success&&Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Replay is {EquipmentUnlock:true})
+            {
+                // 3060 121438 frames 1068–1074, 1101–1107. The slot delta replaces
+                // the legacy ACK debit. Mode 1 carries the committed mask at byte 129.
+                if(outcome.Account.Selected is not {} character||outcome.Assets is not {} assets)
+                    throw new ProtocolException("Equipment ticket omitted its committed character or assets");
+                LocalAssetsRules.Validate(assets,outcome.Account);
+                var remaining=LocalItemRules.All(assets).SingleOrDefault(i=>i.Location==0&&i.Slot==dto!.Slot);
+                var delta=remaining is null?LocalAssetsPackets.OrdinaryBagDelta(null,[],[dto!.Slot])
+                    :LocalAssetsPackets.OrdinaryBagDelta(null,[LocalAssetsModule.ItemView(remaining)],[]);
+                bodies.Add((0,14,delta,false));
+                bodies.Add((0,2,LocalActorProjection.Mode1(context,LocalEntryModule.View(character),true),false));
+                foreach(var projection in LocalQuestsModule.ProjectionPackets(character,assets,quests).OrderBy(p=>p.Opcode==342?0:1))
+                    bodies.Add((0,projection.Opcode,projection.Body,false));
+                bodies.Add((0,1330,[1,1,..new byte[14]],false));
+            }
             else
             {
                 bodies.Add((1,507,success?LocalQuestTicketPackets.Accepted(dto!):LocalQuestTicketPackets.Rejected(dto!),false));
@@ -59,8 +75,8 @@ public sealed class LocalQuestTicketModule(ILocalQuestCatalog quests)
                         bodies.Add((0,projection.Opcode,projection.Body,false));
                 }
             }
-            // Construct every frame before the first send. ACK507 must reach the
-            // old source slot before its native local debit and complete13 refresh.
+            // Construct every frame before the first send. Legacy actions keep
+            // ACK507 ahead of the source slot refresh.
             var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,
                 packet.Sequence,p.Body,compressed:p.Compressed)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);

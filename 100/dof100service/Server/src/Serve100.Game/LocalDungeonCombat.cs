@@ -84,7 +84,10 @@ public sealed record LocalDungeonCombatOutcome(LocalDungeonCombatStatus Result,L
     public string ProvenanceVersion { get; init; }=LocalDungeonCombatRules.Version;
     public LocalOculusState? Oculus { get; init; }
     public long AbaddonMailId {get;init;}
-    public ImmutableArray<IModuleState> StateChanges=>Apply&&Result==LocalDungeonCombatStatus.Deferred?[Run]:!Apply||Assets is null?[]:Oculus is {} party?[Account,Assets,Run,party]:[Account,Assets,Run];
+    public long OzmaMailId {get;init;}
+    public LocalRaidState? Ozma {get;init;}
+    public ImmutableArray<IModuleState> StateChanges=>Apply&&Result==LocalDungeonCombatStatus.Deferred?[Run]:!Apply||Assets is null?[]:
+        Oculus is {} party?[Account,Assets,Run,party]:Ozma is {} team?[Account,Assets,Run,team]:[Account,Assets,Run];
 }
 public sealed class LocalDungeonPreparedEffect(IPreparedLocalAssetsWrite write,CommandEffect success,CommandEffect rolledBack) : IPreparedCommandEffect
 {
@@ -212,6 +215,7 @@ public static partial class LocalDungeonCombatRules
     }
     public static bool DungeonClearEvidence(LocalDungeonState next,LocalDungeonRoom room,bool cinematic)
     {
+        if(next.Gate==LocalOzmaGuide.Gate)return LocalOzmaRun.DeadBoss(next,room);
         // 智慧剧情(12176, dungeon 100000197) 的基础房清空不算通关：只有剧情层里
         // Type3 终端(107002770)被击杀才写入 DungeonCleared（上游 PR#166 语义）。
         if(next.Definition is {Id:100000197})
@@ -248,7 +252,7 @@ public static partial class LocalDungeonCombatRules
         // 结尾电影舞台层地图也算清图事实：中央竞技场 quest6305 的 [clear map] 目标就是
         // 电影层 655508（客户端在结算后不会真正进入层，但原生清图目标按层地图记）。
         // 智慧剧情(12176)例外：层地图 100000656 的清图必须由层内 Type3 终端击杀推进。
-        if(room.CinematicLayer is {} layer&&!LocalWisdomStory.Layer(run.Definition,room))
+        if(room.CinematicLayer is {} layer&&!LocalWisdomStory.CombatLayer(run.Definition,room))
             character=LocalQuestsRules.AdvanceDungeon(character,assets,
                 new(RoomKey(run,room)+":"+layer.MapId,checked((int)run.Definition!.Id),LocalQuestDungeonEventKind.RoomCleared,MapId:layer.MapId,Difficulty:run.Definition.Difficulty),quests);
         return character;
@@ -787,7 +791,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         {
             // 智慧剧情(12176, dungeon 100000197)：层未加载/未准备好前必须拒绝，等客户端在
             // 层内提交终端击杀，不能按本地过场 no-op 接受（上游 PR#166 语义）。
-            if(run.Definition is {Id:100000197})
+            if(run.Definition is {Id:100000197 or LocalWeiyangStory.Dungeon})
                 return Result(LocalDungeonCombatStatus.Rejected,reason:"No living player in a current loaded run");
             // 过场脚本/玩家剧本死亡期间客户端仍会上报移除包；拒绝会回 op39 拒绝包并打断
             // 过场（安息之墓 100002476 卡动画）。这类包不再推进任何进度，按无副作用接受，
@@ -843,6 +847,9 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(stormCleanup&&!(room.StormCleanup?.Index==index?LocalStormLaneRules.MatchesCleanup(report,character.Id):LocalStormLaneRules.Matches(report)))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Storm Lane dummy requires its bound zero-reward cleanup report");
         bool cinematic=LocalDungeonCinematicDestroy.Rule(room,index) is not null&&LocalDungeonCinematicDestroy.Matches(report);
+        if(run.Definition.Id==LocalWeiyangStory.Dungeon&&room.MapId==400000708
+            &&(!LocalWisdomStory.Loaded(run)||!cinematic))
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Weiyang requires its loaded movie destruction");
         // A cinematic control dummy may only be removed by its frozen DESTROY,
         // never by an ordinary attributed kill (including a testing plugin).
         if(monster.Dummy&&LocalDungeonCinematicDestroy.Rule(room,index) is not null&&!cinematic)
@@ -1011,12 +1018,18 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                     Apply:true,Reason:"Waiting for committed boss death"));
             }
         }
-        uint award=removal||run.Definition.DisableExperience||monster.AiScriptIndex is not null||monster.HellPhase==8?0:experience.Reward(run.Definition,monster,run.RewardLevel);
+        uint basis=removal||run.Definition.DisableExperience||monster.AiScriptIndex is not null||monster.HellPhase==8?0:experience.Reward(run.Definition,monster,run.RewardLevel);
+        uint award=LocalPremiumRules.GrowthExperience(account.Premium,basis,_time.GetUtcNow());
         string input=LocalDungeonCombatRules.Input(account,run,room,actor,monster,report,experience.Hash,award,cleanupBoss,scriptProof,unattributed,summoned,stormProof);
         if(assets.Receipts.TryGetValue(key,out var prior))
         {
             if(!run.DeadActors.Contains(actor))
                 return Result(LocalDungeonCombatStatus.Rejected,actor,"Death qualification conflicts with its permanent receipt");
+            // A duplicate C39 can cross a contract deadline. Recheck the same immutable death
+            // with the other possible award, then use only its previously committed result.
+            if(prior.Input!=input&&basis!=LocalPremiumRules.GrowthExperience(basis))
+                input=LocalDungeonCombatRules.Input(account,run,room,actor,monster,report,experience.Hash,
+                    award==basis?LocalPremiumRules.GrowthExperience(basis):basis,cleanupBoss,scriptProof,unattributed,summoned,stormProof);
             if(prior.Input!=input)
             {
                 // NOTI38 may make the native client report its own complete C39
@@ -1163,6 +1176,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             LocalDungeonCombatRules.RoomMaps(room),nextRun.ClearElapsedMilliseconds,nextRun.MonsterExperienceTotals)
             {Drops=ground,DropRuleHash=dropHash,QuestDrop=questDrop.Receipt,MaterialPolicy=materialProof,OculusBossPolicy=bossDrop?.Proof,Luck=dropPlan.Luck,FirstHunt=firstHunt,ApcIndependentPolicy=apcIndependent?LocalDungeonApcDropRules.Create(run,monster,dropHash,rewards):null});
         LocalAssetsSnapshot nextAssets;long abaddonMailId=0;
+        LocalRaidState? ozma=null;long ozmaMailId=0;
         try
         {
             nextAssets=LocalAssetMutations.PlanChange(account,assets,[],questDrop.Grants,new(),new(key,input,result),nextCharacter);
@@ -1172,6 +1186,9 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                 (nextCharacter,nextAssets,abaddonMailId)=LocalAbaddonMailRules.Floor(nextCharacter,nextAssets,nextRun,key,_time.GetUtcNow());
             nextAssets=LocalOculusBossDropRules.Attach(nextAssets,key,bossDrop?.Proof);
             nextAssets=LocalDungeonFirstHuntRules.Attach(nextAssets,key,firstHunt);
+            if(dungeonClear&&run.Gate==LocalOzmaGuide.Gate)
+                (ozma,nextCharacter,nextAssets,ozmaMailId)=LocalOzmaRun.Complete(context.Snapshot.Get<LocalRaidState>(),
+                    nextRun,nextCharacter,nextAssets,key,_time);
         }
         catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
         IPreparedLocalAssetsWrite write;
@@ -1193,13 +1210,14 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         catch(LocalEntryPersistenceException){return Result(LocalDungeonCombatStatus.Rejected,actor,"Preparation rolled back");}
         try
         {
-            if(abaddonMailId==0)LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);
+            if(abaddonMailId==0&&ozmaMailId==0)LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);
             else LocalCommerceExecutor.ValidatePrepared(account,assets,nextCharacter,
                 LocalBattlePassGameplayProgress.Normalize(write,account,assets,nextCharacter,nextAssets),write.ProposedAccount,write.ProposedAssets);
             bool questChanged=!questDrop.Grants.IsEmpty||!LocalItemRules.SameProfile(character.Gameplay with {Progression=nextCharacter.Gameplay.Progression},nextCharacter.Gameplay);
             var accepted=new CommandEffect("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Accepted,
                 write.ProposedAccount,write.ProposedAssets,nextRun,actor,actual,questChanged,change.Level!=character.Level,true)
                 {Drops=ground,DropRuleHash=dropHash,QuestItemsChanged=!questDrop.Grants.IsEmpty,DungeonClearCommitted=dungeonClear,
+                    Ozma=ozma,OzmaMailId=ozmaMailId,
                     ProvenanceVersion=stormCleanup?LocalStormLaneRules.SourceVersion(stormProof!):summoned is not null?LocalDungeonSummonRules.Version:unattributed?LocalDungeonCombatRules.UnattributedVersion:terminal?LocalDungeonScriptTerminal.SourceVersion(scriptProof!):report.GmAuthorized?LocalDungeonCombatRules.GmVersion:cleanup?LocalDungeonCombatRules.BossCleanupVersion:companion!=0?LocalDungeonCombatRules.CompanionVersion:LocalDungeonCombatRules.Version});
             return new("LocalDungeonCombat",Prepared:new LocalDungeonPreparedEffect(write,accepted,
                 Result(LocalDungeonCombatStatus.Rejected,actor,"Commit rolled back")));

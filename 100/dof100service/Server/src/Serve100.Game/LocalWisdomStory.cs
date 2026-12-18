@@ -10,11 +10,13 @@ public static class LocalWisdomStory
             &&room.Monsters[0] is {Code:109011083,Level:135,Type:0,Dummy:false,BlocksRoom:true}
             &&room.CinematicLayer is {MapId:100000656,X:2,Y:0,Monsters.Length:1,Companions.Length:0} scene
             &&scene.Monsters[0] is {Code:107002770,Level:135,Type:3,Dummy:true,BlocksRoom:true};
+    public static bool CombatLayer(LocalDungeonDefinition? definition,LocalDungeonRoom room)
+        =>Layer(definition,room)||LocalWeiyangStory.Layer(definition,room);
     public static bool Loaded(LocalDungeonState run)=>run.InCinematicLayer&&run.Room is {} room
-        &&Layer(run.Definition,room)&&run.InitializedLayers.Contains((room.X,room.Y));
-    public static LocalDungeonRoom Room(LocalDungeonState run)=>run.Room is {} room&&Layer(run.Definition,room)
+        &&CombatLayer(run.Definition,room)&&run.InitializedLayers.Contains((room.X,room.Y));
+    public static LocalDungeonRoom Room(LocalDungeonState run)=>run.Room is {} room&&CombatLayer(run.Definition,room)
         &&run.InitializedLayers.Contains((room.X,room.Y))&&(run.InCinematicLayer||run.DungeonCleared)
             ?room.CinematicLayer!:run.Room??run.Definition!.Start;
     public static IEnumerable<LocalDungeonRoom> CombatRooms(LocalDungeonDefinition definition)
-        =>LocalDungeonNavigation.OrderedRooms(definition).SelectMany(room=>Layer(definition,room)?new[]{room,room.CinematicLayer!}:new[]{room});
+        =>LocalDungeonNavigation.OrderedRooms(definition).SelectMany(room=>CombatLayer(definition,room)?new[]{room,room.CinematicLayer!}:new[]{room});
 }

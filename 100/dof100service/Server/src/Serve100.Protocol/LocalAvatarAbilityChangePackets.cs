@@ -5,6 +5,7 @@ public static class LocalAvatarAbilityChangePackets
     // AF044 03B25DC0/03B25E72..EDB. Both containers are implicit: ordinary0 and avatar1.
     public static (ushort Source,uint SourceTemplate,ushort Avatar,uint AvatarTemplate,byte Ability) Read(ReadOnlySpan<byte> body)
     {
+        if(body.Length!=13)throw new ProtocolException("Avatar ability request length is invalid");
         var r=new PacketReader(body);ushort source=r.U16();uint sourceTemplate=r.U32();ushort avatar=r.U16();
         uint avatarTemplate=r.U32();byte ability=r.U8();r.End();
         if(avatar>479||sourceTemplate is 0 or uint.MaxValue||avatarTemplate is 0 or uint.MaxValue||ability==255)
