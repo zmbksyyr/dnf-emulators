@@ -177,8 +177,20 @@ jobs:
         timeout-minutes: 60
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 可选：带 Contents + Workflows 写权限的细粒度 PAT（仓库 Secrets 名 MIRROR_PUSH_TOKEN）。
+          # 未配置时使用 GITHUB_TOKEN，并自动从历史分支中剔除 .github/workflows/ 路径（见脚本说明）。
+          PUSH_TOKEN: ${{ secrets.MIRROR_PUSH_TOKEN }}
         run: |
           set -euo pipefail
+          if [ -n "${PUSH_TOKEN:-}" ]; then
+            AGG_URL="https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            STRIP_WORKFLOWS=0
+            echo "Using MIRROR_PUSH_TOKEN: workflow files are kept in history mirrors."
+          else
+            AGG_URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            STRIP_WORKFLOWS=1
+            echo "Using GITHUB_TOKEN: .github/workflows/ paths are stripped from history mirrors (GitHub forbids GITHUB_TOKEN from pushing workflow files)."
+          fi
           REPOS=(
             "70|Server-70s3a3|https://github.com/Meowmeow-creator/Server-70s3a3.git"
             "70|Launcher-70s3a3|https://github.com/Meowmeow-creator/Launcher-70s3a3.git"
@@ -219,11 +231,18 @@ jobs:
               continue
             fi
             extra=""
+            # GITHUB_TOKEN 无法推送任何修改过 .github/workflows 的提交（GitHub 平台限制，workflows 权限不可授予 GITHUB_TOKEN）。
+            # 未配置 MIRROR_PUSH_TOKEN 时，仅从历史分支里剔除该目录，提交本身（作者、时间、说明、其他文件历史）全部保留；
+            # main 的快照目录仍完整保留上游 .github/workflows 下的文件。
+            if [ "$STRIP_WORKFLOWS" = "1" ] && [ "$(git -C "$hsrc" rev-list --all --count -- '.github/workflows')" -gt 0 ]; then
+              git -C "$hsrc" filter-repo --path-glob '.github/workflows/*' --invert-paths --prune-empty=never --force
+              extra="$extra (strip .github/workflows)"
+            fi
             if [ "$dir" = "95JP-Store" ]; then
               # 瘦身：剔除历史中单个大于 20MB 的 blob（再战魔界 7z / pvf / exe 的 90MB 分卷等），
               # 保留全部 commit 的作者、时间、说明与其他文件的历史；当前快照仍在 main 的 95/95JP-Store。
               git -C "$hsrc" filter-repo --strip-blobs-bigger-than 20M --force
-              extra=" (slim: strip blobs > 20M)"
+              extra="$extra (slim: strip blobs > 20M)"
             fi
             git -C "$hsrc" remote add aggregate "$AGG_URL"
             push_refs=()
