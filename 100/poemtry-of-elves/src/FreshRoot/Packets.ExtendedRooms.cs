@@ -108,6 +108,17 @@ public static partial class Packets {
    guards.Select((code,i)=>new long[]{5600+i,code,77,0,0,255}).ToArray(),
    Enumerable.Range(5600,guards.Length).ToArray());
   LoadStoryCast(map);
+  // Episode tower: APC placement 0 is the boss. The sword at placement 1
+  // in the last scene is needed by cinematic 13704, not a second clear gate.
+  void TowerRoom(uint id,int boss,int companion=0){
+   var actors=new List<long[]>{new long[]{402,boss,95,8,0,255}};
+   if(companion!=0)actors.Add(new long[]{403,companion,95,5,0,255});
+   map.Add(id,new ExtendedRoom(id,0,0,actors.ToArray(),new[]{402},Teams:new(){{402,100}}));
+  }
+  TowerRoom(100000151,25434);
+  TowerRoom(100000152,5447);
+  TowerRoom(100000153,10453);
+  TowerRoom(100000154,481,482);
   return map;
  });
  private static void LoadExtendedQuestRooms(){foreach(var r in ExtendedQuestRooms.Value.Values)StartMapRooms[r.Id]=(r.X,r.Y,r.Monsters.Select(m=>((ushort)m[0],(uint)m[1],(byte)m[2],(byte)m[3],(byte)m[4],(byte)m[5])).ToArray());}

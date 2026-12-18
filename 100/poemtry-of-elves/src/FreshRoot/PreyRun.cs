@@ -87,7 +87,9 @@ public sealed class PreyRun {
  }
  // Returns true when this clear newly changes the run (phase advance / finish).
  // Always credits the clearing character, even for a repeat clear.
+ private readonly HashSet<(uint Dungeon,uint Character)> credits=new();
  public bool MarkCleared(uint id, uint charId, DateTimeOffset now) {
+  if (charId!=0 && !credits.Add((id,charId))) return false;
   if (charId != 0) {
    if (IsPhase1(id)) ClearedP1ByChar[charId] = ClearedP1ByChar.TryGetValue(charId, out int n) ? n + 1 : 1;
    else if (IsSkyNest(id)) ClearedP2BossByChar.Add(charId);

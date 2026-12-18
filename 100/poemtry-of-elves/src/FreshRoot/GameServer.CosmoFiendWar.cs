@@ -200,7 +200,8 @@ public sealed partial class GameServer
         bool changed = run.MarkCleared(s.DungeonId, now);
         _log.Write($"DIAG cosmofiend-clear id={s.Selected?.Id} raid={run.Id} dungeon={s.DungeonId} changed={changed} finished={run.Finished} cleared=[{string.Join(",", run.Cleared)}]");
         if (!changed) return;
-        foreach (var member in SpecialMembers(s))
+        await SettleOtherRaidSquadsAsync(s);
+  foreach (var member in SpecialMembers(s))
         {
             await SendAsync(member.Stream, member, 0, 583, run.TimerPacket(now), "cosmofiend-clear-timer597");
             if (run.Finished) await SendAsync(member.Stream, member, 0, 588, run.ResultPacket(true), "cosmofiend-clear-result602");
@@ -227,28 +228,11 @@ public sealed partial class GameServer
             _log.Write($"DIAG cosmofiend-normal-card id={s.Selected?.Id} dungeon={s.DungeonId} particles={particles} undying=50");
             return s.Selected;
         }
-        var now = DateTimeOffset.UtcNow;
-        var recorded = _store.RecordCosmoFiendClear(s.Selected, now, out bool granted);
-        if (recorded == null) return null;
-        if (!granted)
-        {
-            s.CardEquipment = 0;
-            s.FreeCardClaimed = true;
-            _log.Write($"DIAG cosmofiend-settle-cap id={s.Selected?.Id} dungeon={s.DungeonId}");
-            return recorded;
-        }
-        ApplyTicketRow(s, recorded);
-        bool isGuideOrSolo = CosmoFiendWarRun.IsGuideMap(s.DungeonId) || CosmoFiendWarRun.IsSoloMap(s.DungeonId);
-        uint antimatter = isGuideOrSolo
-            ? (Random.Shared.Next(100) < 10 ? 12u : (uint)Random.Shared.Next(6, 10))
-            : (Random.Shared.Next(100) < 10 ? 20u : (uint)Random.Shared.Next(11, 14));
-        uint undying = isGuideOrSolo ? 75u : 100u;
-        s.CosmoFiendRewards = new (uint, uint)[] { (10308807u, undying), (10306750u, antimatter) };
-        s.CardEquipment = 0;
-        s.FreeCardClaimed = false;
-        _log.Write($"DIAG cosmofiend-settle-card id={s.Selected?.Id} dungeon={s.DungeonId} guideOrSolo={isGuideOrSolo} particles={antimatter} undying={undying}");
-        await SendDungeonCountsAsync(stream, s);
-        return recorded;
+        s.CosmoFiendRewards=s.RaidFinalItems;
+        s.CardEquipment=0;
+        s.FreeCardClaimed=s.RaidFinalItems.Length==0;
+        await SendDungeonCountsAsync(stream,s);
+        return s.Selected;
     }
 
     // Noti 1434 (0x59A, DNF_unpacked.exe 0x02A4FEF0): 团本已用入场/通关次数表 (map @ raidMgr+0x380).

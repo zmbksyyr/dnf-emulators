@@ -106,6 +106,8 @@ Console.WriteLine("PASS female second set 1786 summon/transform/revert/dismiss")
         Check(summary[136]==action && summary[137]==29 && testSession.BeastSet==1040,"Gale wire");
     }
     testSession.Phase="Dungeon";
+    var galeDungeon=(byte[])typeof(GameServer).GetMethod("DungeonUserInfo637For",flags)!.Invoke(game,[testSession,false])!;
+    Check(galeDungeon[136]==1 && galeDungeon[137]==29,"Gale dungeon");
     Check(!UniqueAvatars.RequestBeast(testSession,request3),"town action limited to town");
     testSession.Phase="Town";
     foreach(long coat in new long[]{412500150,412500151,412500183}){
@@ -116,19 +118,18 @@ Console.WriteLine("PASS female second set 1786 summon/transform/revert/dismiss")
     long[] clones=[412550192,412560118,412570084,412500151,412510125,412540126,412520110,412530102];
     foreach(int offset in new[]{0,-1}){
         wear=clones.Select((id,slot)=>new long[]{slot,id+offset,3,123456,AvatarOptionRules.Default(id+offset)}).ToArray();
-        int effect=offset==0?1040:1009;
+        int effect=offset==0?0:1009;
         Check(UniqueAvatars.Equipped(Worn())==(8,effect),"female clone/original");
         testSession=new GameSession{Selected=Worn(),Phase="Town"};
         foreach(byte action in new byte[]{2,3,2,1}){
             request3[16]=action;
-            Check(UniqueAvatars.RequestBeast(testSession,request3),"clone/original action");
+            Check(UniqueAvatars.RequestBeast(testSession,request3)==(offset!=0),"clone/original action");
             var data=new byte[140];UniqueAvatars.FillBeast(data,testSession);
-            Check(data[136]==action && data[137]==(offset==0?29:1),"clone/original type");
+            Check(offset==0 ? data[136]==0 && data[137]==255 : data[136]==action && data[137]==1,"clone/original type");
         }
         testSession.Phase="Dungeon";
         var dungeon=(byte[])typeof(GameServer).GetMethod("DungeonUserInfo637For",flags)!.Invoke(game,[testSession,false])!;
-        if(offset==0)Check(dungeon[136]==1 && dungeon[137]==29,"clone dungeon");
-        else Check(dungeon[137]!=29,"first dungeon isolation");
+        Check(dungeon[137]!=29,"first and clone dungeon isolation");
         wear[0][1]=clones[0]-1-offset;
         Check(UniqueAvatars.Equipped(Worn()).Effect==0,"no mixed clone/original");
     }
@@ -137,9 +138,10 @@ Console.WriteLine("PASS female second set 1786 summon/transform/revert/dismiss")
 }
 
 {
+    foreach(long target in new long[]{412510125,412510243}){
     var dir=Directory.CreateTempSubdirectory("gale-").FullName;
     Directory.CreateDirectory(Path.Combine(dir,"state"));
-    const long src=412510228, target=412510243;
+    const long src=412510228;
     var sample=new CharRow(1,"local",0,"test",85,11,JsonSerializer.Serialize(new {
         job=11,level=85,equipment=new[]{new long[]{4,src},new long[]{11,CharStore.StarterWeaponForJob(11)}},
         worn_avatars=new[]{new long[]{4,src,3,111,AvatarOptionRules.Default(src)}},
@@ -157,18 +159,19 @@ Console.WriteLine("PASS female second set 1786 summon/transform/revert/dismiss")
     Move(1,7,3,4);
     var saved=db.SortAvatarInventory(user.Selected,0);
     user.Selected=Open().FindCharacter(1);
-    Check(AvatarLooks.Resolve(user.Selected).Single()==(4,(uint)src),"look after sort/reload");
+    Check(target==412510125 ? AvatarLooks.Resolve(user.Selected).Single()==(4,(uint)src) : !AvatarLooks.Resolve(user.Selected).Any(),"look after sort/reload");
     Check(CharStore.GetWornAvatars(user.Selected).Single()==(4,target,3,222,AvatarOptionRules.Default(target)),"original attributes");
     Check(CharStore.GetAvatarInventory(user.Selected).Single().ItemId==src,"source retained");
     foreach(bool town in new[]{true,false}){
         var info=(byte[])typeof(GameServer).GetMethod(town?"UserInfo637For":"DungeonUserInfo637For",flags)!.Invoke(server,town?[user,(byte)2,false]:[user,false])!;
         int pos=157+BitConverter.ToInt32(info,147)+4*25;
-        Check(BitConverter.ToUInt32(info,pos+1)==target && BitConverter.ToUInt32(info,pos+12)==src,"separate display ID");
+        Check(BitConverter.ToUInt32(info,pos+1)==target && (target==412510125?BitConverter.ToUInt32(info,pos+12)==src:BitConverter.ToUInt32(info,pos+12)!=src),"separate display ID");
     }
     var tmp=System.Text.Json.Nodes.JsonNode.Parse(user.Selected.StateJson)!;
     tmp["avatar_inventory"]=new System.Text.Json.Nodes.JsonArray();
     Check(!AvatarLooks.Resolve(user.Selected with{StateJson=tmp.ToJsonString()}).Any(),"missing source");
     Move(3,4,1,9);Move(1,9,3,4);
     Check(!AvatarLooks.Resolve(user.Selected).Any()&&CharStore.GetWornAvatars(user.Selected).Single().ItemId==target,"clear look");
-    Console.WriteLine("PASS actual swap, bag sort, reload, actor packets, remove source and clear");
+    Console.WriteLine("PASS swap, reload, actor packets and clear "+target);
+    }
 }

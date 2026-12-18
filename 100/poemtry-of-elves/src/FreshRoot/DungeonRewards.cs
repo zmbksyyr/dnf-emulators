@@ -28,6 +28,10 @@ public sealed partial class CharStore {
    int existing=gear?-1:inv.FindIndex(i=>i.ItemId==reward.Item && (limit==int.MaxValue || i.Count<=limit-reward.Count));if(existing>=0){var old=inv[existing];inv[existing]=(old.Slot,old.ItemId,checked(old.Count+reward.Count));continue;}
    var range=gear?(Start:9,End:64):CategoryRange(reward.Item);int slot=FirstFreeSlot(inv.Select(i=>i.Slot).ToHashSet(),range.Start,range.End);if(slot<0)return null;inv.Add((slot,reward.Item,reward.Count));if(gear)durability[slot]=RepairCatalog.MaxDurability((int)reward.Item);
   }
-  var json=WithInventory(expected.StateJson,inv);foreach(var item in durability)json=WithDurability(json,item.Key,item.Value);state=JsonNode.Parse(json)!.AsObject();if(gold>0||goldCost>0)state["gold"]=GetGold(expected)+gold-goldCost;state["talisman_inventory"]=JsonSerializer.SerializeToNode(special);receipts[key]=true;state["dungeon_reward_receipts"]=receipts;return CommitCharacterState(expected,state.ToJsonString());
+  var json=WithInventory(expected.StateJson,inv);foreach(var item in durability)json=WithDurability(json,item.Key,item.Value);state=JsonNode.Parse(json)!.AsObject();if(gold>0||goldCost>0)state["gold"]=GetGold(expected)+gold-goldCost;state["talisman_inventory"]=JsonSerializer.SerializeToNode(special);if(key.StartsWith("raid-final:",StringComparison.Ordinal)){
+   if(state["raid_pending"] is not JsonObject pending || !pending.Remove(key))return null;
+   if(pending.Count==0)state.Remove("raid_pending");
+  }
+  receipts[key]=true;state["dungeon_reward_receipts"]=receipts;return CommitCharacterState(expected,state.ToJsonString());
  }
 }

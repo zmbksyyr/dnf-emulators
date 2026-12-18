@@ -174,13 +174,28 @@ public sealed partial class GameServer
         return true;
     }
 
+    // Cinematics 2843 and 2863 end in CHANGE MAP. The new rooms contain
+    // a destroyed copy of the boss and a clear dummy respectively.
+    private static (uint Boss, uint End, ushort Actor) StoryEndLayer(GameSession s) =>
+        (s.SirocoChainQuest,s.DungeonId) switch {
+            (3858,193) => (70484,70487,477),
+            (3984,312) => (76979,76989,461),
+            (3991,313) => (77037,77038,0), // scene starts on map load
+            _ => default
+        };
+
     private async Task TryClearStorySceneAsync(Stream stream,GameSession s,uint quest)
     {
         if(s.Phase!="Dungeon" || s.SettlementStarted || !CurrentPlayer(s) ||
            s.SirocoChainQuest!=quest || !s.AcceptedQuests.Contains(quest) ||
            SirocoQuestChain.ForQuest(quest) is not {} layout ||
-           layout.Dungeon!=s.DungeonId || layout.Boss!=s.MapId ||
-           Packets.RoomMonsterCount(s.MapId)!=0)return;
+           layout.Dungeon!=s.DungeonId)return;
+        var end=StoryEndLayer(s);
+        if(end.End!=0){
+            if(layout.Boss!=end.Boss || s.MapId!=end.End || !s.LayerSceneConfirmed ||
+               !s.LoadedStoryRooms.Contains(end.Boss) || !s.LoadedStoryRooms.Contains(end.End) ||
+               (end.Actor!=0 && !s.LayerBossConfirmed))return;
+        }else if(layout.Boss!=s.MapId || Packets.RoomMonsterCount(s.MapId)!=0)return;
         s.SettlementStarted=true;
         await ReviveClearedPartyAsync(s);
         await SendAsync(stream,s,0,31,new byte[1],"story-scene-clear31");

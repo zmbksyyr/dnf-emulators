@@ -60,10 +60,6 @@ public static class UniqueAvatars
             AvatarOptionRules.CanWear(row,a.ItemId,a.Ability)).DistinctBy(a=>a.Slot).ToArray();
         int effect=parts.Length==8 && parts.All(a=>Parts[a.ItemId].Effect==Parts[parts[0].ItemId].Effect)
             ? Parts[parts[0].ItemId].Effect : 0;
-        // Female swordman's first clone set keeps its clone category and gets Gale only as a complete set.
-        if (row.Job == 11 && parts.Length == 8 && parts.All(a => a.ItemId is
-            412550192 or 412560118 or 412570084 or 412500151 or 412510125 or 412540126 or 412520110 or 412530102))
-            effect = 1040;
         return (parts.Length,effect);
     }
 }

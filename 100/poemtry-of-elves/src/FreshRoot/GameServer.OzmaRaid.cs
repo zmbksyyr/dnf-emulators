@@ -130,6 +130,7 @@ public sealed partial class GameServer {
   bool changed = run.MarkCleared(s.DungeonId, now);
   if (!changed) return;
   _log.Write($"DIAG ozma-clear id={s.Selected?.Id} raid={run.Id} dungeon={s.DungeonId} phase={run.Phase} break={run.InBreak} chaos={run.ChaosLevel} cleared=[{string.Join(",", run.Cleared)}] unlocked=[{string.Join(",", run.Unlocked)}]");
+  await SettleOtherRaidSquadsAsync(s);
   foreach (var member in SpecialMembers(s)) await SendAsync(member.Stream, member, 0, 583, run.TimerPacket(now), "ozma-clear-timer597");
  }
  // op46 settlement for Ozma raid (官网 a20210618ozma/page5.html + ozma.etc):
@@ -147,7 +148,6 @@ public sealed partial class GameServer {
   var run = s.Ozma;
   if (run == null || !OzmaRun.IsOzmaDungeon(s.DungeonId)) return s.Selected;
   var now = DateTimeOffset.UtcNow;
-  uint[] patterns = { 490021205u, 490021206u, 490021207u }; // 毁灭/绝望/恐怖的纹样
   if (OzmaRun.IsPhase1(s.DungeonId)) {
    var p1List = new List<(uint Item, uint Count)>();
    if (OzmaRun.IsGuideDungeon(s.DungeonId))
@@ -170,23 +170,27 @@ public sealed partial class GameServer {
    _log.Write($"DIAG ozma-settle-mid id={s.Selected?.Id} dungeon={s.DungeonId} phase=2");
    return s.Selected;
   }
-  var cleared = _store.RecordOzmaClear(s.Selected, now, out bool granted);
-  if (cleared == null) { _log.Write($"DIAG ozma-reward-save-failed id={s.Selected?.Id} dungeon={s.DungeonId}"); return s.Selected; }
-  if (!granted) {
-   s.FreeCardClaimed = true;
-   s.CardEquipment = 0;
-   _log.Write($"DIAG ozma-reward-quota id={s.Selected?.Id} dungeon={s.DungeonId}");
-   return cleared;
-  }
+  s.OzmaRewards = s.RaidFinalItems;
+  s.FreeCardClaimed = s.OzmaRewards.Length==0;
+  s.CardEquipment = 0;
+  if(s.FreeCardClaimed)return s.Selected;
+  long clearSeconds = (long)(now - run.PhaseStartedAt).TotalSeconds;
+  await SendAsync(stream, s, 0, 587, OzmaRun.RewardPacket((ushort)s.Selected.Id, s.Selected.Name, (byte)s.Selected.Job, 1, 0, 490021192L, 1), "ozma-reward-list601");
+  await SendAsync(stream, s, 0, 588, run.ResultPacket(clearSeconds), "ozma-result602");
+  _log.Write($"DIAG ozma-settle-prepared id={s.Selected?.Id} dungeon={s.DungeonId} phase=2 items=[{string.Join(",", s.OzmaRewards.Select(r => $"{r.Item}x{r.Count}"))}]");
+  return s.Selected;
+ }
+ private static (uint Item,uint Count)[] RollOzmaFinal(uint dungeon) {
+  uint[] patterns = {490021205u,490021206u,490021207u};
   var list = new List<(uint Item, uint Count)>();
   int roll = Random.Shared.Next(10000);
-  if (OzmaRun.IsGuideDungeon(s.DungeonId)) {
+  if (OzmaRun.IsGuideDungeon(dungeon)) {
    list.Add((10308807u, 120u)); // 不渝之咏 x120
    uint[] counts = { 9u, 10u, 11u, 12u, 16u };
    if (roll < 6500) list.Add((490021192u, counts[Random.Shared.Next(counts.Length)]));
    else if (roll < 8000) { list.Add((490021192u, 12u)); list.Add((490021193u, 10u)); }
    else { list.Add((490021192u, 9u)); list.Add((patterns[Random.Shared.Next(patterns.Length)], 1u)); }
-  } else if (OzmaRun.IsSquadDungeon(s.DungeonId)) {
+  } else if (OzmaRun.IsSquadDungeon(dungeon)) {
    list.Add((10308807u, 160u)); // 不渝之咏 x160
    uint[] counts = { 13u, 14u, 15u, 16u, 20u };
    if (roll < 6500) list.Add((490021192u, counts[Random.Shared.Next(counts.Length)]));
@@ -205,14 +209,6 @@ public sealed partial class GameServer {
     list.Add((patterns[Random.Shared.Next(patterns.Length)], 1u));
    }
   }
-  s.OzmaRewards = list.ToArray();
-  s.CardEquipment = 0;
-  s.FreeCardClaimed = false; // 保持玩家手动翻牌!
-  ApplyTicketRow(s, cleared);
-  long clearSeconds = (long)(now - run.PhaseStartedAt).TotalSeconds;
-  await SendAsync(stream, s, 0, 587, OzmaRun.RewardPacket((ushort)s.Selected.Id, s.Selected.Name, (byte)s.Selected.Job, 1, 0, 490021192L, 1), "ozma-reward-list601");
-  await SendAsync(stream, s, 0, 588, run.ResultPacket(clearSeconds), "ozma-result602");
-  _log.Write($"DIAG ozma-settle-prepared id={s.Selected?.Id} dungeon={s.DungeonId} phase=2 items=[{string.Join(",", s.OzmaRewards.Select(r => $"{r.Item}x{r.Count}"))}]");
-  return cleared;
+  return list.ToArray();
  }
 }

@@ -10,7 +10,7 @@ public static class AvatarLooks
     private const string Key = "avatar_looks";
 
     private static bool CanCopy(long id) =>
-        UniqueAvatars.Parts.TryGetValue(id, out var part) && part.Season is 0 or 3;
+        UniqueAvatars.Parts.TryGetValue(id, out var part) && part.Season == 0;
 
     // Capture the outgoing instance in the same transaction that moves it
     // back to the bag. Slot numbers change during sorting, so never store one.

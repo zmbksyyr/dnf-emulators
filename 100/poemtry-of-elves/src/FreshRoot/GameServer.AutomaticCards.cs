@@ -13,7 +13,8 @@ public sealed class SettlementCardRound {
  public readonly Dictionary<int,int> FreeOwners=new(),PaidOwners=new();
  public readonly Dictionary<GameSession,HashSet<int>> PublishedFree=new(),PublishedPaid=new();
  public DateTimeOffset Deadline;
- public SettlementCardRound(GameSession[] members){Members=members;PaidRewards=members.Select((p,i)=>(i,Item:DungeonRewards.Card(p.Selected.Level))).ToDictionary(x=>x.i,x=>x.Item);Gold=members.Select((p,i)=>(i,Amount:(uint)Random.Shared.Next(Math.Max(1,p.Selected.Level)*170,Math.Max(1,p.Selected.Level)*230+1))).ToDictionary(x=>x.i,x=>x.Amount);Rewards=members.Select((p,i)=>(i,p.CardEquipment)).ToDictionary(x=>x.i,x=>x.CardEquipment);}
+ internal static uint RollGold(int level)=>(uint)Random.Shared.Next(Math.Max(1,level)*170,Math.Max(1,level)*230+1);
+ public SettlementCardRound(GameSession[] members){Members=members;PaidRewards=members.Select((p,i)=>(i,Item:DungeonRewards.Card(p.Selected.Level))).ToDictionary(x=>x.i,x=>x.Item);Gold=members.Select((p,i)=>(i,Amount:p.RaidFinalGold>0?p.RaidFinalGold:RollGold(p.Selected.Level))).ToDictionary(x=>x.i,x=>x.Amount);Rewards=members.Select((p,i)=>(i,p.CardEquipment)).ToDictionary(x=>x.i,x=>x.CardEquipment);}
 }
 public sealed partial class GameServer {
  private void EnsureCardRound(GameSession s){
@@ -63,7 +64,7 @@ public sealed partial class GameServer {
    if(!round.PublishedFree.TryGetValue(viewer,out var free))round.PublishedFree[viewer]=free=new();
    if(!round.PublishedPaid.TryGetValue(viewer,out var paid))round.PublishedPaid[viewer]=paid=new();
    if(viewer!=s&&round.FreeOwners.Keys.All(free.Contains)&&round.PaidOwners.Keys.All(paid.Contains))continue;
-   await SendAsync(viewer.Stream,viewer,1,71,EncodeCardOwners(s,viewer),"settle-party-card71");
+   await SendToSessionAsync(viewer,1,71,EncodeCardOwners(s,viewer),"settle-party-card71");
    free.UnionWith(round.FreeOwners.Keys);paid.UnionWith(round.PaidOwners.Keys);
   }
  }
@@ -112,7 +113,7 @@ public sealed partial class GameServer {
   int card=requested<0?PickRandomFreeCard(s.CardRound!):requested;
   if(card<0||card>3||used.Contains(card))return false;
   var grantList=s.ExileRewards.Length>0?s.ExileRewards.Select(r=>((long)r.Item,(long)r.Count)).ToList():s.BlackCrowRewards.Length>0?s.BlackCrowRewards.Select(r=>((long)r.Item,(long)r.Count)).ToList():s.SiroccoRewards.Length>0?s.SiroccoRewards.Select(r=>((long)r.Item,(long)r.Count)).ToList():s.OzmaRewards.Length>0?s.OzmaRewards.Select(r=>((long)r.Item,(long)r.Count)).ToList():s.PreyRewards.Length>0?s.PreyRewards.Select(r=>((long)r.Item,(long)r.Count)).ToList():s.CosmoFiendRewards.Length>0?s.CosmoFiendRewards.Select(r=>((long)r.Item,(long)r.Count)).ToList():new List<(long,long)>{(s.CardEquipment,1)};
-  var before=CharStore.GetInventory(s.Selected);var row=_store.GrantDungeonLoot(s.Selected,$"card:{s.DungeonEnteredAt.UtcTicks}",grantList,checked((int)s.CardRound.Gold[CardMemberSlot(s)]));
+  var before=CharStore.GetInventory(s.Selected);var row=_store.GrantDungeonLoot(s.Selected,s.RaidFinalKey ?? $"card:{s.DungeonEnteredAt.UtcTicks}",grantList,checked((int)s.CardRound.Gold[CardMemberSlot(s)]));
   if(row==null){s.AutoCardDue=DateTimeOffset.UtcNow.AddSeconds(5);_log.Write($"DIAG card-claim-deferred char={s.Selected.Id} reason=inventory-full");return false;}
   ApplyTicketRow(s,row);s.FreeCardIndex=card;s.FreeCardClaimed=true;s.AutoCardDue=default;s.CardRound!.FreeOwners[card]=CardMemberSlot(s);
   var afterInv=CharStore.GetInventory(row);
@@ -134,7 +135,7 @@ public sealed partial class GameServer {
   bool changed=false;var round=s.CardRound;
   foreach(var member in CardMembers(s)){
    if(member.CardRound!=round||member.FreeCardIndex>=0||!member.CardLayoutReady||member.AutoCardDue==default||now<member.AutoCardDue||member.Phase!="Dungeon")continue;
-   changed|=await ClaimFreeCardAsync(member.Stream,member,"timeout");
+   if(member.Stream is {} live)changed|=await ClaimFreeCardAsync(live,member,"timeout");
   }
   if(changed)await SendCardOwnersAsync(stream,s);
  }
