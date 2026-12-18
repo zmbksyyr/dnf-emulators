@@ -29,8 +29,8 @@ jobs:
 
       - name: Remove legacy group directories (one-off layout migration)
         run: |
-          # 旧版按“等级+季度”命名的一级目录，迁移到纯等级目录后清理；不存在则自动跳过
-          for old in 70S3A3 86JP-S4A12 86JP-S4A21 90CN-S5A3 95JP 100CN 110CN S9A5 1031TW; do
+          # 旧版按“等级+季度”命名的一级目录，以及已改为 85/ 的旧 1031/ 目录；不存在则自动跳过
+          for old in 70S3A3 86JP-S4A12 86JP-S4A21 90CN-S5A3 95JP 100CN 110CN S9A5 1031TW 1031; do
             if [ -d "$old" ]; then
               rm -rf "$old"
               echo "Removed legacy directory $old"
@@ -39,7 +39,7 @@ jobs:
           exit 0
 
       # 每条：LEVEL|DIR|UPSTREAM_URL
-      # LEVEL = 一级目录，纯等级/版本号（70/86/90/95/100/110/1031）
+      # LEVEL = 一级目录，纯等级/版本号（70/85/86/90/95/100/110）
       # DIR   = 二级目录，沿用上游仓库原名；仅同名冲突时在原名后加后缀（当前无冲突）
       - name: Mirror all upstream repositories
         run: |
@@ -47,6 +47,7 @@ jobs:
           REPOS=(
             "70|Server-70s3a3|https://github.com/Meowmeow-creator/Server-70s3a3.git"
             "70|Launcher-70s3a3|https://github.com/Meowmeow-creator/Launcher-70s3a3.git"
+            "85|rednf|https://github.com/LoyieKing/rednf.git"
             "86|86JP|https://gitgud.io/rewio/86JP.git"
             "86|86JPGMTool|https://gitgud.io/rewio/86JPGMTool.git"
             "86|S4A12ClientPatch|https://gitgud.io/rewio/S4A12ClientPatch.git"
@@ -62,9 +63,10 @@ jobs:
             "110|110cn|https://github.com/1906879626/110cn.git"
             "110|S9A5Server|https://github.com/DogDogWoW/S9A5Server.git"
             "110|S9A5ClientPatch|https://github.com/DogDogWoW/S9A5ClientPatch.git"
-            "1031|rednf|https://github.com/LoyieKing/rednf.git"
           )
           TMP="$(mktemp -d)"
+          META_DIR="$TMP/meta"
+          mkdir -p "$META_DIR"
           fail=0
           for entry in "${REPOS[@]}"; do
             IFS='|' read -r level dir url <<< "$entry"
@@ -85,20 +87,50 @@ jobs:
             # 同步上游源码（含各仓库自己的 README）到目标目录，仅排除 .git（浅克隆，不带上游历史）
             rsync -a --delete \
               --exclude='.git' \
+              --exclude='.mirror-meta.json' \
               "$src/" "$dest/"
-            # 记录本次镜像对应的上游提交，便于追溯快照版本
+            # 元数据只保留在仓库根目录一份，清理旧版散落在各仓库目录内的文件
+            rm -f "$dest/.mirror-meta.json"
             sha="$(git -C "$src" rev-parse HEAD)"
             cdate="$(git -C "$src" log -1 --format=%cI)"
-            {
-              printf '{\n'
-              printf '  "upstream": "%s",\n' "$url"
-              printf '  "commit": "%s",\n' "$sha"
-              printf '  "commit_date": "%s",\n' "$cdate"
-              printf '  "mirrored_at": "%s"\n' "$MIRROR_TS"
-              printf '}\n'
-            } > "$dest/.mirror-meta.json"
+            printf '{"level":"%s","dir":"%s","path":"%s/%s","upstream":"%s","commit":"%s","commit_date":"%s","mirrored_at":"%s"}\n' \
+              "$level" "$dir" "$level" "$dir" "$url" "$sha" "$cdate" "$MIRROR_TS" > "$META_DIR/$level--$dir.json"
             echo "Mirrored $dir -> $level/$dir @ ${sha:0:12}"
           done
+          # 清理历史遗留在各仓库目录内的 .mirror-meta.json，确保外层仅有一份
+          find "$GITHUB_WORKSPACE" -mindepth 2 -name '.mirror-meta.json' -not -path '*/.git/*' -delete
+          # 合并写入根目录 .mirror-meta.json；克隆失败的上游沿用上一次记录
+          export META_DIR MIRROR_TS
+          python3 - <<'PY'
+          import glob, json, os
+          root_meta = os.path.join(os.environ["GITHUB_WORKSPACE"], ".mirror-meta.json")
+          by_path = {}
+          if os.path.exists(root_meta):
+              try:
+                  with open(root_meta, encoding="utf-8") as f:
+                      old = json.load(f)
+                  if isinstance(old, dict):
+                      for r in old.get("repos", []):
+                          if isinstance(r, dict) and r.get("path"):
+                              by_path[r["path"]] = r
+              except Exception as exc:
+                  print(f"Warning: failed to parse existing metadata: {exc}")
+          for fp in glob.glob(os.path.join(os.environ["META_DIR"], "*.json")):
+              with open(fp, encoding="utf-8") as f:
+                  item = json.load(f)
+              by_path[item["path"]] = item
+          def sort_key(r):
+              lvl = str(r.get("level", ""))
+              return (int(lvl) if lvl.isdigit() else 10**9, lvl, str(r.get("dir", "")))
+          meta = {
+              "updated_at": os.environ["MIRROR_TS"],
+              "repos": sorted(by_path.values(), key=sort_key),
+          }
+          with open(root_meta, "w", encoding="utf-8", newline="\n") as f:
+              json.dump(meta, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+          print(f"Wrote {root_meta} with {len(meta['repos'])} repo(s)")
+          PY
           echo "FAILED_COUNT=$fail" >> "$GITHUB_ENV"
 
       - name: Commit synchronized source
