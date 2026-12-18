@@ -63,6 +63,7 @@ EmblemCatalog.ResetForTests();
 EnchantCatalog.ResetForTests();
 GiftCatalog.ResetForTests();
 AccountCargoPolicy.ResetForTests();
+GrowthBoosterCatalog.ResetForTests();
 Check(PvfResources.Initialize(new AppConfig(), db.Log, Directory.GetCurrentDirectory()), "cache: initialize pvf");
 PvfModuleCache.Initialize(db.Cfg, db.Log);
 Check(!PvfResources.ArchiveLoaded, "cache: archive lazy before warmup");
@@ -79,7 +80,8 @@ int emblem1 = EmblemCatalog.Warmup();
 int enchant1 = EnchantCatalog.Warmup();
 int gift1 = GiftCatalog.Warmup();
 int cargo1 = AccountCargoPolicy.Warmup();
-Console.WriteLine($"INFO gift={gift1} report={GiftCatalog.BuildReport} cargo={cargo1} report={AccountCargoPolicy.BuildReport}");
+int growth1 = GrowthBoosterCatalog.Warmup();
+Console.WriteLine($"INFO gift={gift1} report={GiftCatalog.BuildReport} cargo={cargo1} report={AccountCargoPolicy.BuildReport} growth={growth1} report={GrowthBoosterCatalog.BuildReport}");
 Check(report1.Contains("layouts=1600") && report1.Contains("rooms=4647"), "cache: first build report");
 Check(noDrop1 == 156, "cache: first build no-drop count");
 Check(quest1 >= 2926, "cache: first build quest catalog count");
@@ -96,8 +98,12 @@ Check(enchant1 == 3755 && EnchantCatalog.TryGet(490710447, out var giftBead) && 
     && giftBead.Types.Contains("support") && giftBead.Rarities != null && !giftBead.Rarities.Contains(2)
     && EnchantCatalog.TryGet(490703763, out var randomBead) && randomBead.RandomTitle == 10001
     && randomBead.Limited.Contains(400330167L), "cache: first build enchant beads");
+Check(growth1 == 11 && GrowthBoosterCatalog.Current.FirstLoginItem == 490025807
+    && GrowthBoosterCatalog.RewardForLevel(10) is { Item: 490025811, Count: 1 }
+    && GrowthBoosterCatalog.RewardForLevel(100) is { Item: 490025832, Count: 1 }
+    && GrowthBoosterCatalog.Current.ConnectEventIndex == 851, "cache: first build growth booster catalog");
 Check(PvfResources.ArchiveLoaded, "cache: first build opened archive");
-Check(Scalar(db.Cfg.ConnectionString, "SELECT count(*) FROM pvf_module_cache") == 13, "cache: module payloads stored");
+Check(Scalar(db.Cfg.ConnectionString, "SELECT count(*) FROM pvf_module_cache") == 14, "cache: module payloads stored");
 Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='quest-catalog'") > 10000, "cache: quest payload stored");
 Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='all-job-skills'") > 10000, "cache: skill payload stored");
 Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='equipment-catalog'") > 100000, "cache: equipment payload stored");
@@ -111,6 +117,7 @@ Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cach
 Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='enchant-beads'") > 5000, "cache: enchant beads payload stored");
 Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='gift-resources'") > 100000, "cache: gift resources payload stored");
 Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='account-cargo-policy'") > 50000, "cache: account cargo policy payload stored");
+Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='growth-booster'") > 100, "cache: growth booster payload stored");
 
 PvfResources.ReleaseArchive();
 Check(!PvfResources.ArchiveLoaded, "cache: archive released after import");
@@ -130,6 +137,7 @@ EmblemCatalog.ResetForTests();
 EnchantCatalog.ResetForTests();
 GiftCatalog.ResetForTests();
 AccountCargoPolicy.ResetForTests();
+GrowthBoosterCatalog.ResetForTests();
 PvfModuleCache.ResetMemory();
 Check(PvfResources.Initialize(new AppConfig(), db.Log, Directory.GetCurrentDirectory()), "cache: reinitialize pvf");
 string logBefore = File.ReadAllText(db.Log.Path);
@@ -146,8 +154,9 @@ int emblem2 = EmblemCatalog.Warmup();
 int enchant2 = EnchantCatalog.Warmup();
 int gift2 = GiftCatalog.Warmup();
 int cargo2 = AccountCargoPolicy.Warmup();
+int growth2 = GrowthBoosterCatalog.Warmup();
 string delta = File.ReadAllText(db.Log.Path)[logBefore.Length..];
-Check(report2 == report1 && noDrop2 == noDrop1 && quest2 == quest1 && skill2 == skill1 && equip2 == equip1 && npcQuest2 == npcQuest1 && pastQuest2 == pastQuest1 && reward2 == reward1 && shop2 == shop1 && emblem2 == emblem1 && enchant2 == enchant1 && gift2 == gift1 && cargo2 == cargo1, "cache: second start returns same data");
+Check(report2 == report1 && noDrop2 == noDrop1 && quest2 == quest1 && skill2 == skill1 && equip2 == equip1 && npcQuest2 == npcQuest1 && pastQuest2 == pastQuest1 && reward2 == reward1 && shop2 == shop1 && emblem2 == emblem1 && enchant2 == enchant1 && gift2 == gift1 && cargo2 == cargo1 && growth2 == growth1, "cache: second start returns same data");
 Check(!PvfResources.ArchiveLoaded, "cache: second start did not open archive");
 Check(delta.Contains("hit=true source=db"), "cache: second start served from database");
 Check(delta.Contains("module=quest-catalog schema=1 hit=true source=db"), "cache: quest catalog served from database");
@@ -161,6 +170,7 @@ Check(delta.Contains("module=emblem-catalog schema=1 hit=true source=db"), "cach
 Check(delta.Contains("module=enchant-beads schema=1 hit=true source=db"), "cache: enchant beads served from database");
 Check(delta.Contains("module=gift-resources schema=1 hit=true source=db"), "cache: gift resources served from database");
 Check(delta.Contains("module=account-cargo-policy schema=1 hit=true source=db"), "cache: account cargo policy served from database");
+Check(delta.Contains("module=growth-booster schema=1 hit=true source=db"), "cache: growth booster served from database");
 var probeRow = new CharRow(1, "probe", 1, "probe", 100, 0, "{\"grow_type\":0}");
 Check(QuestCatalog.CharacterEligible(probeRow, 62u), "cache: quest payload decoded correctly");
 var probeSkill = SkillBranches.Get(0, 1, 0);
@@ -190,6 +200,10 @@ Check(EnchantCatalog.TryGet(490710447, out var cachedBead) && cachedBead.Card ==
     && EnchantCatalog.RandomTitleJob(10001) >= 0, "cache: enchant bead payload decoded correctly");
 Check(GiftCatalog.Contains(27) && GiftCatalog.Contains(490710470) && GiftCatalog.Contains(490710469)
     && !GiftCatalog.Contains(490710514), "cache: gift resources payload decoded correctly");
+Check(GrowthBoosterCatalog.NextReward(0) is { Level: 10, Item: 490025811 }
+    && GrowthBoosterCatalog.NextReward(10) is { Level: 20, Item: 490025814 }
+    && GrowthBoosterCatalog.NextReward(90) is { Level: 95, Item: 490025831 }
+    && GrowthBoosterCatalog.NextReward(100) == null, "cache: growth booster payload decoded correctly");
 Check(AccountCargoPolicy.Allows(101550507, false) && AccountCargoPolicy.Allows(101550507, true)
     && AccountCargoPolicy.Allows(10018, true)
     && AccountCargoPolicy.Allows(10020, false) && !AccountCargoPolicy.Allows(10020, true)

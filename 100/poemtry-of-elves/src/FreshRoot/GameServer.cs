@@ -2366,7 +2366,9 @@ public sealed partial class GameServer
         case 908: await HandleEquipmentSocketOpenAsync(stream,s,body);break;
         case 880: case 881: case 889: case 890: await HandleEquipmentEmblemAsync(stream,s,op,body);break;
         case 81: case 1538: case 1733: case 1826: await HandleAdjustmentAsync(stream,s,op,body);break;
-        case 680:await HandleBladeSongRewardAsync(stream,s,body);break; // 刃影之歌领奖
+        case 680:
+            if (!await TryHandleGrowthBoosterRewardAsync(stream,s,body)) await HandleBladeSongRewardAsync(stream,s,body);
+            break; // 活动领奖：升级加速作战(368) / 刃影之歌(2107)
         case 681:
             if (!await TryHandleGrowthBoosterRequestAsync(stream,s,body)) await HandleBladeSongRequestAsync(stream,s,body);
             break; // 活动请求：升级加速作战(368) / 刃影之歌(2107)

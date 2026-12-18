@@ -25,6 +25,10 @@ public sealed partial class CharStore
         public int SupportMode { get; set; }
         public long RegisteredAt { get; set; }
         public bool InfoFirstPending { get; set; }
+        // 已领取里程碑等级（noti1589 字节 1..2 的已领等级奖励）。
+        public int ClaimedLevelReward { get; set; }
+        // [first login reward] 首登礼盒是否已发。
+        public bool FirstLoginRewardSent { get; set; }
     }
 
     private static void NormalizeGrowthBooster(GrowthBoosterState state)
@@ -32,6 +36,7 @@ public sealed partial class CharStore
         state.CharId = Math.Max(0, state.CharId);
         state.InitialLevel = Math.Clamp(state.InitialLevel, 0, 100);
         state.SupportMode = state.SupportMode is 0 or 1 ? state.SupportMode : 0;
+        state.ClaimedLevelReward = Math.Clamp(state.ClaimedLevelReward, 0, 100);
         if (state.CharId == 0) state.RosterIndex = -1;
     }
 

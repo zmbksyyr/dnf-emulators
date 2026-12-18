@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace FreshRoot;
@@ -10,7 +12,8 @@ namespace FreshRoot;
 // 成功回执 45B 与刃影之歌共用 EVENT_REPLY 结构，但活动/状态独立存储（settings kind=-368）。
 public sealed partial class GameServer
 {
-    private const ushort GrowthBoosterActivityId = 368;
+    private const ushort GrowthBoosterActivityId = GrowthBoosterCatalog.ActivityId;
+    private readonly SemaphoreSlim _growthBoosterClaimGate = new(1, 1);
 
     private bool GrowthBoosterOpen()
     {
@@ -31,6 +34,7 @@ public sealed partial class GameServer
         BitConverter.GetBytes(0xFFFFFFFFu).CopyTo(body, 2);
         if (string.IsNullOrEmpty(s.Account) || !GrowthBoosterOpen()) return body;
         var state = _store.GetGrowthBooster(s.Account);
+        body[0] = (byte)(state.FirstLoginRewardSent ? 1 : 0);
         int index = state.CharId == 0 ? -1 : s.Roster.FindIndex(c => c.Id == state.CharId);
         if (index >= 0)
         {
@@ -38,7 +42,7 @@ public sealed partial class GameServer
             BitConverter.GetBytes((uint)index).CopyTo(body, 2);
             BitConverter.GetBytes((ushort)state.InitialLevel).CopyTo(body, 6);
         }
-        _log.Write($"DIAG growth-booster roster1588 account={s.Account} open=True char={state.CharId} index={index} initialLevel={state.InitialLevel} mode={state.SupportMode}");
+        _log.Write($"DIAG growth-booster roster1588 account={s.Account} open=True char={state.CharId} index={index} initialLevel={state.InitialLevel} mode={state.SupportMode} firstLoginReward={state.FirstLoginRewardSent}");
         return body;
     }
 
@@ -49,18 +53,48 @@ public sealed partial class GameServer
         bool participating = s.Selected != null && state.CharId != 0 && s.Selected.Id == state.CharId;
         var info = new byte[43];
         info[0] = (byte)(participating ? 1 : 0);
+        BitConverter.GetBytes((ushort)(participating ? state.ClaimedLevelReward : 0)).CopyTo(info, 1);
         info[4] = (byte)(participating && state.InfoFirstPending ? 0 : 1);
         info[10] = (byte)(state.SupportMode == 1 ? 1 : 0);
         await SendAsync(stream, s, 0, 1589, info, "growth-booster-info1589");
         var missions = new byte[808];
         await SendAsync(stream, s, 0, 2085, missions, "growth-booster-missions2085");
-        _log.Write($"DIAG growth-booster publish1589-2085 account={s.Account} char={s.Selected?.Id} participating={participating} first={info[4] == 0} mode={state.SupportMode}");
+        _log.Write($"DIAG growth-booster publish1589-2085 account={s.Account} char={s.Selected?.Id} participating={participating} first={info[4] == 0} mode={state.SupportMode} claimedLevel={(participating ? state.ClaimedLevelReward : 0)}");
     }
 
     private async Task PublishGrowthBoosterAsync(Stream stream, GameSession s)
     {
         if (!CurrentPlayer(s) || !GrowthBoosterActive) return;
         var state = _store.GetGrowthBooster(s.Account);
+        bool participating = s.Selected != null && state.CharId != 0 && s.Selected.Id == state.CharId;
+        if (participating && !state.FirstLoginRewardSent)
+        {
+            await _growthBoosterClaimGate.WaitAsync();
+            try
+            {
+                state = _store.GetGrowthBooster(s.Account);
+                participating = state.CharId != 0 && s.Selected != null && s.Selected.Id == state.CharId;
+                if (participating && !state.FirstLoginRewardSent)
+                {
+                    var cat = GrowthBoosterCatalog.Current;
+                    if (cat.FirstLoginItem > 0 && cat.FirstLoginCount > 0)
+                    {
+                        string title = "升级加速作战角色专享礼盒";
+                        string body = "欢迎参加升级加速作战，活动角色专享礼盒已通过邮件发放，请在邮箱领取。";
+                        await GrantGrowthBoosterMailAsync(s, s.Selected.Id, title, body, cat.FirstLoginItem, cat.FirstLoginCount);
+                        state.FirstLoginRewardSent = true;
+                        bool saved = _store.SaveGrowthBooster(state);
+                        _log.Write($"DIAG growth-booster first-login-reward account={s.Account} char={s.Selected.Id} item={cat.FirstLoginItem}x{cat.FirstLoginCount} saved={saved}");
+                        if (!saved)
+                        {
+                            state = _store.GetGrowthBooster(s.Account);
+                        }
+                        await AlarmMailboxAsync(s.Selected.Id);
+                    }
+                }
+            }
+            finally { _growthBoosterClaimGate.Release(); }
+        }
         await SendGrowthBoosterInfoAsync(stream, s, state);
         if (state.InfoFirstPending)
         {
@@ -68,6 +102,83 @@ public sealed partial class GameServer
             if (!_store.SaveGrowthBooster(state))
                 _log.Write($"DIAG growth-booster publish-save-failed account={s.Account} char={s.Selected.Id}");
         }
+    }
+
+    // 升级加速作战奖励走邮件（PVF [levelup reward] 自带 event_368_mail_* 模板）：
+    // 按收件角色 + 确定性标题去重，发信后由调用方推进账号状态；进程内索引用
+    // _growthBoosterClaimGate 串行化。
+    private async Task GrantGrowthBoosterMailAsync(GameSession s, int charId, string title, string body, long item, int count)
+    {
+        var auction = await EnsureAuctionStateAsync();
+        bool mailExists;
+        await _auctionLock.WaitAsync();
+        try
+        {
+            mailExists = auction.Mails.Any(m => m.ToCharId == charId && m.Title == title);
+            if (!mailExists)
+                AppendAuctionMail(auction, charId, s.Account!, "升级加速作战", title, body, 0, 0,
+                    new List<(long, long)> { (item, count) });
+        }
+        finally { _auctionLock.Release(); }
+        if (mailExists)
+            _log.Write($"DIAG growth-booster mail-dedup account={s.Account} char={charId} title={title}");
+    }
+
+    // C2S 680 活动奖励：升级加速作战(368) [368,1] 领取下一个已达成的等级里程碑奖励。
+    // 每次点击按 ClaimedLevelReward 顺序推进一档（Lv10→Lv20→…→Lv100），
+    // 未达成或已领完时回失败；成功时邮件发放奖励、更新 1589/2085 后回 680 成功。
+    private async Task<bool> TryHandleGrowthBoosterRewardAsync(Stream stream, GameSession s, byte[] body)
+    {
+        var f = BladeSongFields(body);
+        if (f.Length == 0 || f[0] != GrowthBoosterActivityId) return false;
+        if (BladeSongOpen()) return false;
+        _log.Write($"DIAG growth-booster cmd680 account={s.Account ?? "-"} phase={s.Phase} len={body.Length} fields=[{string.Join(",", f)}] hex={Convert.ToHexString(body)}");
+        if (!GrowthBoosterOpen())
+        {
+            _log.Write($"DIAG growth-booster cmd680-closed account={s.Account ?? "-"} phase={s.Phase}");
+            await SendBladeSongReplyAsync(stream, s, 680, false, eventId: GrowthBoosterActivityId);
+            return true;
+        }
+        if (body.Length != 8 || !CurrentPlayer(s) || string.IsNullOrEmpty(s.Account) || f[1] != 1)
+        {
+            await SendBladeSongReplyAsync(stream, s, 680, false, eventId: GrowthBoosterActivityId);
+            return true;
+        }
+
+        await _growthBoosterClaimGate.WaitAsync();
+        try
+        {
+            var state = _store.GetGrowthBooster(s.Account);
+            bool participating = state.CharId != 0 && s.Selected != null && s.Selected.Id == state.CharId;
+            int charLevel = s.Selected?.Level ?? 0;
+            var eligible = GrowthBoosterCatalog.Current.LevelRewards
+                .Where(r => r.Level > state.ClaimedLevelReward && r.Level <= charLevel && r.Item > 0 && r.Count > 0)
+                .OrderBy(r => r.Level)
+                .ToArray();
+            bool ok = participating && eligible.Length > 0;
+            var reward = eligible.LastOrDefault();
+            _log.Write($"DIAG growth-booster claim-level account={s.Account} char={s.Selected?.Id} level={charLevel} participating={participating} claimed={state.ClaimedLevelReward} eligible={eligible.Length} upto={(reward == null ? -1 : reward.Level)} ok={ok}");
+            if (!ok)
+            {
+                await SendBladeSongReplyAsync(stream, s, 680, false, eventId: GrowthBoosterActivityId);
+                return true;
+            }
+
+            foreach (var item in eligible)
+            {
+                string title = $"升级加速作战达成Lv{item.Level}奖励";
+                string bodyText = $"恭喜活动角色达成Lv{item.Level}，达成奖励已通过邮件发放，请在邮箱领取。";
+                await GrantGrowthBoosterMailAsync(s, s.Selected!.Id, title, bodyText, item.Item, item.Count);
+            }
+            state.ClaimedLevelReward = reward!.Level;
+            if (!_store.SaveGrowthBooster(state))
+                _log.Write($"DIAG growth-booster claim-mark-failed account={s.Account} char={s.Selected.Id} level={reward.Level}");
+            await AlarmMailboxAsync(s.Selected.Id);
+            await SendGrowthBoosterInfoAsync(stream, s, state);
+            await SendBladeSongReplyAsync(stream, s, 680, true, eventId: GrowthBoosterActivityId);
+            return true;
+        }
+        finally { _growthBoosterClaimGate.Release(); }
     }
 
     // C2S 681 活动请求：仅接管活动号 368 且当前不是刃影之歌模式。
