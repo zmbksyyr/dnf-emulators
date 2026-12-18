@@ -1230,7 +1230,7 @@ public static class Client110AssetsSkillsModule
                     : Client110AssetsPackets.Cargo(2, 8, []),
                 0x31 => assets is not null
                     ? CargoPacket110(assets, 0x31)
-                    : Client110AssetsPackets.Cargo(0x31, 8, []),
+                    : Client110AssetsPackets.Cargo(0x31, LocalCashCargoRules.Client110ExtendedOpeningCapacity, []),
                 12 => assets is not null
                     ? CargoPacket110(assets, 12)
                     : Client110AssetsPackets.Cargo(12, 0, [], 0),

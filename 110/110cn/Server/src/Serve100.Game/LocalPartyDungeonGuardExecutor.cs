@@ -142,7 +142,11 @@ public sealed class LocalPartyDungeonGuardExecutor(ICommandExecutor inner) : ICo
                 or LocalCrystalCycleTickCommand or LocalInventoryDiscardCommand
                 or LocalAutomaticRepairCommand or LocalSevenBuffCommand or LocalHpMpRecoveryCommand or LocalCrystalSelectionCommand=>true,
             LocalAssetsMoveCommand move=>run.Phase==LocalDungeonPhase.Ready
-                &&LocalAssetsRules.CanMoveEquipment(account,run,move.Move,snapshot.Get<LocalTownRecovery>()),
+                &&LocalAssetsRules.CanMoveEquipment(account,run,move.Move,snapshot.Get<LocalTownRecovery>(),
+                    allowDungeonCargo:LocalDungeonOwlSummons.IsResultCargoMove(account,run,snapshot.Get<LocalDungeonSettlementState>(),move.Move)
+                        &&LocalDungeonOwlSummons.PreAuthorizedRoom(snapshot,account,run,snapshot.Get<LocalAssetsSnapshot>(),
+                            DateTimeOffset.UtcNow.ToUnixTimeSeconds(),move.Move) is not null,
+                    settlement:snapshot.Get<LocalDungeonSettlementState>()),
             LocalNpcBuyCommand or LocalSellCommand or LocalDisassembleCommand=>
                 LocalDungeonCommerceRules.LoadedRoom(account,run,snapshot.Get<LocalTownRecovery>()) is not null,
             LocalCashBuyCommand {AllowLivingDungeonPurchase:true}=>

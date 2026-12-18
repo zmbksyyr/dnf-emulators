@@ -45,7 +45,8 @@ public static partial class Program
             });
         }
         bool degrade110Legacy=effective.ResourceBudget.IsClient110&&bridge110;
-        builder.Services.AddSingleton(new MySqlStateStore(databaseLease, fastRuntimePath: bridge110));
+        builder.Services.AddSingleton(new MySqlStateStore(databaseLease, fastRuntimePath: bridge110,
+            client110ExtendedCargo: bridge110));
         builder.Services.AddSingleton<IStateStore>(sp=>sp.GetRequiredService<MySqlStateStore>());
         if(gameplay.LocalAccountEnabled)
         {

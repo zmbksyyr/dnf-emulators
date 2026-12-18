@@ -328,7 +328,8 @@ public static partial class LocalAssetsRules
             || account.Selected.Gameplay.Progression.Hp==0 || run.Definition is not {} definition
             || string.IsNullOrWhiteSpace(definition.ResourceHash) || run.Room is not {} room
             || !run.InitializedRooms.Contains((room.X,room.Y)))return false;
-        if(cargoMove && (run.DungeonCleared || settlement?.Current(account,run)==true))return false;
+        if(cargoMove && (run.DungeonCleared || settlement?.Current(account,run)==true)
+            && !LocalDungeonOwlSummons.IsResultCargoMove(account,run,settlement,move))return false;
         return LocalDungeonNavigation.OrderedRooms(definition).SingleOrDefault(r=>r.X==room.X && r.Y==room.Y)==room;
     }
     public static void Validate(LocalAssetsSnapshot assets,LocalAccountSnapshot account)
@@ -489,8 +490,9 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
         }
         var dungeon=context.Snapshot.Get<LocalDungeonState>();
         long nowUnixSeconds=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var cargoRequest=(command as LocalAssetsMoveCommand)?.Move;
         bool preDungeonOwlCargo=townScene is null
-            &&LocalDungeonOwlSummons.PreAuthorizedRoom(context.Snapshot,account,dungeon,previous,nowUnixSeconds) is not null;
+            &&LocalDungeonOwlSummons.PreAuthorizedRoom(context.Snapshot,account,dungeon,previous,nowUnixSeconds,cargoRequest) is not null;
         bool dungeonMove=account.Phase==LocalEntryPhase.Selected&&townScene is null&&command is LocalAssetsMoveCommand dm
             &&dungeon is not null&&(dungeon.SharedPartyGeneration==Guid.Empty||dungeon.CurrentSharedRoom(account,context.Snapshot))
             &&LocalAssetsRules.CanMoveEquipment(account,dungeon,dm.Move,context.Snapshot.Get<LocalTownRecovery>(),
@@ -615,7 +617,7 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                 catch{migration.Dispose();throw;}
             }
             bool dungeonOwlCargo=townScene is null
-                &&LocalDungeonOwlSummons.AuthorizedRoom(context.Snapshot,account,dungeon,before,nowUnixSeconds) is not null;
+                &&LocalDungeonOwlSummons.AuthorizedRoom(context.Snapshot,account,dungeon,before,nowUnixSeconds,cargoRequest) is not null;
             if(command is LocalClient110PermutationSortCommand permSort)
             {
                 if(!(permSort.List is 2 or 12 or LocalItemRules.ExtendedPersonalCargoLocation && dungeonOwlCargo)
