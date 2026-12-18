@@ -13,7 +13,10 @@ internal static class LocalTeleportTests
         {WeaponQualification=LocalWeaponQualification.None};
     internal static readonly LocalTownPoint Arrival=new(39,0,582,177,5);
     internal sealed class Catalog : ILocalTeleportCatalog
-    {public LocalTeleportDefinition? Get(uint id)=>id==Item.TemplateId?new(Item,10000,[Arrival],new string('B',64)):null;}
+    {
+        public LocalTeleportDefinition? Get(uint id)=>id==Item.TemplateId?new(Item,10000,[Arrival],new string('B',64)):null;
+        public LocalAuraTeleportDefinition? Aura(uint id)=>id==501?new(id,SpecialAssetsTests.Template(LocalSpecialItemKind.Avatar,9,id).ResourceHash,300):null;
+    }
     internal sealed class Towns : ILocalTownRoutes
     {
         public bool IsRoom(ushort town,ushort area)=>town==38&&area==1;
@@ -25,6 +28,49 @@ internal static class LocalTeleportTests
     {
         yield return("Teleport catalog recognizes resource type attributes and alternate IDs without authorizing unrelated items",Resources);
         yield return("Teleport potion transaction failure tamper cooldown ownership and reload preserve item and position",Transactions);
+        yield return("Teleport personal aura native point qualification cooldown and cold inventory",Personal);
+    }
+    private static async Task Personal()
+    {
+        byte[] wire=Convert.FromHexString("FFFFFFFFFFFFFFFF27000000004602B1000500000000000000");
+        Check.Equal(new LocalTeleportRequest(9,0,3,39,0,582,177),LocalTeleportPackets.ReadAura(wire));
+        Check.Throws<ProtocolException>(()=>LocalTeleportPackets.ReadAura(wire[..^1]));
+        foreach(int at in new[]{0,7,9,14,16,17,24})
+        {
+            var bad=wire.ToArray();bad[at]=0x80;
+            Check.Throws<ProtocolException>(()=>LocalTeleportPackets.ReadAura(bad));
+        }
+        var f=await LocalGmGameTests.New("aura-warp");
+        var catalog=new Catalog();var towns=new Towns();var aura=catalog.Aura(501)!;
+        const string text="[equipment type]\n`[aurora avatar]` 0\n[aura ability]\n`[upgrade solo teleport]` 300\n[/aura ability]";
+        Check.Equal(aura,LocalTeleportCatalog.ParseAura(501,text,aura.ResourceHash)!);
+        Check.True(LocalTeleportCatalog.ParseAura(501,text.Replace("solo","party"),aura.ResourceHash) is null);
+        var use=new LocalTeleportCommand(7,9,501,3,39,0,582,177);long now=2000000000000;
+        var executor=new LocalTeleportExecutor(f.Store,catalog,towns,new FoundationExecutor(),()=>now);
+        async Task<LocalTeleportOutcome> Move(LocalTeleportCommand request)
+        {
+            var context=new CommandContext(f.Account.OwnerGuid,new(true,0,null,ImmutableDictionary<Type,IModuleState>.Empty
+                .Add(typeof(LocalAccountSnapshot),f.Account).Add(typeof(LocalAssetsSnapshot),f.Assets)
+                .Add(typeof(LocalChannelState),new LocalChannelState(LocalChannelKind.Town))));
+            return (LocalTeleportOutcome)f.Apply(await executor.ExecuteAsync(request,context,default)).Outcome!;
+        }
+        Check.Equal(LocalTeleportStatus.Rejected,(await Move(use)).Result);
+        var grant=LocalGiftSpecialRewards.Avatar(new(SpecialAssetsTests.Template(LocalSpecialItemKind.Avatar,9,501),
+            new Dictionary<byte,ushort>{{0,ushort.MaxValue}}.ToImmutableDictionary()){Model=3},0,DateTimeOffset.UtcNow,1234567);
+        var c=f.Account.Selected!;
+        await f.Save(c with {Gameplay=LocalSpecialAssetsRules.PlanGrant(c.Gameplay,[grant])},f.Assets);
+        Check.Equal(LocalTeleportStatus.Rejected,(await Move(use)).Result);
+        c=f.Account.Selected!;var row=c.Gameplay.SpecialAssets.Items.Single() with {Location=3,Slot=9};
+        LocalCharacter Wearing(LocalSpecialAsset item)=>c with {Gameplay=c.Gameplay with {SpecialAssets=new([item])}};
+        foreach(var invalid in new[]{row with {Slot=11},row with {Attributes=row.Attributes with {ExpiresAt=now/1000}}})
+            Check.Throws<InvalidDataException>(()=>LocalTeleportRules.Plan(f.Account with {Selected=Wearing(invalid)},f.Assets,use,aura,now,towns));
+        await f.Save(Wearing(row),f.Assets);
+        Check.Equal(LocalTeleportStatus.Rejected,(await Move(use with {Town=75})).Result);
+        var result=await Move(use);Check.True(result.Result==LocalTeleportStatus.Used,result.Reason??result.Status);
+        Check.Equal(LocalTeleportStatus.Rejected,(await Move(use with {Sequence=8})).Result);
+        var restored=(await new SqliteStateStore(f.Path).ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default)).Selected!;
+        Check.Equal(Arrival,LocalTownRules.Point(restored));Check.Equal(now+300000,restored.Gameplay.AuraTeleportReadyAt);
+        Check.Equal(0L,restored.Gameplay.TeleportPotionUsedAt);Check.Equal(row.InstanceId,restored.Gameplay.SpecialAssets.Items.Single().InstanceId);
     }
     private static Task Resources()
     {

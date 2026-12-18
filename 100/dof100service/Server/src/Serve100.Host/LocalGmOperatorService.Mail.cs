@@ -36,8 +36,8 @@ public sealed partial class LocalGmOperatorService
             items.PrepareGm(intent.TemplateId);
             if (items.GetGm(intent.TemplateId) is not { } template)
                 return new("Rejected", intent.OperationId, "PVF item or equipment ID is unknown or unsupported");
-            if (intent.Count is 0 or > 1_000_000 || intent.Count > template.StackLimit || template.Kind != LocalItemKind.Stackable && intent.Count != 1)
-                return new("Rejected", intent.OperationId, "数量超过物品上限，装备每封只能发送一件。");
+            if (intent.Count == 0 || intent.Count > LocalMailboxRules.GmMailMaximumCount(template))
+                return new("Rejected", intent.OperationId, "每封邮件最多发送十组可堆叠物品，装备每封只能发送一件。");
             if (intent.Reinforcement > 31 || intent.Forge > 8 || intent.Forge != 0 && template.Kind != LocalItemKind.Weapon
                 || (intent.Reinforcement != 0 || intent.Forge != 0) && (template.Kind == LocalItemKind.Stackable || template.PvfGiftItem || template.CashPackage || template.CashPackageReward))
                 return new("Rejected", intent.OperationId, "该物品不支持所选强化或锻造属性。");

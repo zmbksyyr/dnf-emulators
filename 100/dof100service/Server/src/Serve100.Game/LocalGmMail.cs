@@ -47,7 +47,7 @@ internal static class LocalGmMailExecution
             var template = items(command.TemplateId) ?? throw new InvalidDataException("PVF item or equipment ID is unknown or unsupported");
             if (template.TemplateId != command.TemplateId || !LocalItemRules.ValidTemplate(template))
                 throw new InvalidDataException("Prepared PVF item template is invalid");
-            if (command.Count > template.StackLimit || template.Kind != LocalItemKind.Stackable && command.Count != 1)
+            if (command.Count > LocalMailboxRules.GmMailMaximumCount(template))
                 throw new InvalidDataException("Mail quantity exceeds the PVF template limit");
             bool upgrades=command.Reinforcement != 0 || command.Forge != 0;
             if (upgrades && (template.Kind == LocalItemKind.Stackable || template.PvfGiftItem || template.CashPackage || template.CashPackageReward))
@@ -71,8 +71,9 @@ internal static class LocalGmMailExecution
                 ? LocalMailboxRules.DeliverGmGift(character.Id, character.Gameplay.Mailbox, key, command.Reason,
                     template, command.Count, quality, created)
                 : LocalMailboxRules.Deliver(character.Id, character.Gameplay.Mailbox, key,
-                    new("S7 GM", "GM 发放", command.Reason, 0, [new(template, command.Count, new(quality, template.MaximumDurability,
-                        Reinforcement: command.Reinforcement, Forge: command.Forge))]), created, upgrades);
+                    new("S7 GM", "GM 发放", command.Reason, 0, LocalMailboxRules.GmMailAttachments(
+                        new(template, command.Count, new(quality, template.MaximumDurability,
+                            Reinforcement: command.Reinforcement, Forge: command.Forge)))), created, upgrades);
             var nextCharacter = character with { Gameplay = character.Gameplay with { Mailbox = delivery.Next } };
             string result = JsonSerializer.Serialize(new { MailId = delivery.MailId, command.TemplateId, command.Count, ResourceHash = template.ResourceHash });
             var planned = LocalAssetMutations.PlanChange(account, assets, [], [], new(), new(key, input, result), nextCharacter);

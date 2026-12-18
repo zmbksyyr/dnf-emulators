@@ -8,6 +8,33 @@ internal static class LocalGmMailAttributeTests
     {
         yield return("GM mail preserves bounded reinforcement and forging through claim",AttributesAndClaim);
         yield return("GM mail computes gift lifespan once and leaves ordinary delivery strict",TimedGift);
+        yield return("GM mail splits ten legal stacks and rejects excess without partial delivery",StackedMail);
+    }
+
+    private static async Task StackedMail()
+    {
+        var f=await LocalGmGameTests.New("gm-split-mail");
+        var template=new LocalItemTemplate(700002,LocalItemKind.Stackable,65,120,ushort.MaxValue,10,0,1,ushort.MaxValue,
+            new string('C',64));
+        Check.Equal(100u,LocalMailboxRules.GmMailMaximumCount(template));
+        Check.Equal(1_000_000u,LocalMailboxRules.GmMailMaximumCount(template with {StackLimit=uint.MaxValue}));
+        var executor=new LocalGmExecutor(f.Store,new LocalGameplayRulesTests.QuestCatalog(),id=>id==template.TemplateId?template:null,
+            new(["local"]),new FoundationExecutor());
+        var command=new LocalGmMailGrantCommand("local",f.Account.Selected!.Id,template.TemplateId,91,Guid.NewGuid(),"Ten stacks");
+        async Task<LocalGmOutcome> Send(LocalGmMailGrantCommand request)=>
+            (LocalGmOutcome)f.Apply(await executor.ExecuteAsync(request,f.Context,default)).Outcome!;
+        Check.Equal(LocalGmStatus.Rejected,(await Send(command with {Count=101})).Result);
+        Check.True(f.Account.Selected!.Gameplay.Mailbox.Mails.IsEmpty);
+        Check.Equal(LocalGmStatus.Granted,(await Send(command)).Result);
+        Check.Equal(LocalGmStatus.Replay,(await Send(command)).Result);
+        Check.Equal(LocalGmStatus.Rejected,(await Send(command with {Count=90})).Result);
+        var mail=f.Account.Selected!.Gameplay.Mailbox.Mails.Single();
+        Check.Equal(10,mail.Attachments.Length);
+        Check.True(mail.Attachments.Take(9).All(a=>a.Asset.Count==10));
+        Check.Equal(1u,mail.Attachments[^1].Asset.Count);
+        Check.Equal(10,mail.Attachments.Select(a=>a.Asset.InstanceId).Distinct().Count());
+        Check.Equal(10,mail.Attachments.Select(a=>a.ClaimId).Distinct().Count());
+        await f.ColdUnchanged(f.Assets);
     }
 
     private static async Task TimedGift()

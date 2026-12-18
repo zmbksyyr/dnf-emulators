@@ -47,7 +47,7 @@ public sealed partial class LocalGmOperatorService
         using var resources = new PvfResourceProvider(effective.PvfPath, effective.ClientProfilePath);
         var items = new LocalPvfItemTemplates(resources); items.PrepareGm(intent.TemplateId);
         var template = items.GetGm(intent.TemplateId);
-        if (template is null || intent.Count == 0 || intent.Count > template.StackLimit || template.Kind != LocalItemKind.Stackable && intent.Count != 1)
+        if (template is null || intent.Count == 0 || intent.Count > LocalMailboxRules.GmMailMaximumCount(template))
             return new("Rejected", intent.OperationId, "物品不支持普通邮件附件，或数量超过 PVF 上限。");
         var entry = new LocalGmMailOutbox(root).Enqueue(intent, template.ResourceHash);
         return entry.Result is null ? new("Queued", intent.OperationId, "离线投递已保存，目标角色进入城镇后自动送达邮箱。", ReadBack: true)

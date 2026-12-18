@@ -4,6 +4,20 @@ public sealed record LocalTeleportRequest(ushort Slot,uint TemplateId,byte List,
 public static class LocalTeleportPackets
 {
     public const ushort Opcode=237;
+    public const ushort AuraOpcode=462;
+    // Personal move from the aura HUD. Neither an inventory ID nor a party member
+    // is selected. Do not accept the other warp producers on this route.
+    public static LocalTeleportRequest ReadAura(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=25)throw new ProtocolException("Personal teleport must contain 25 bytes");
+        var r=new PacketReader(body);
+        if(r.U32()!=uint.MaxValue||r.U32()!=uint.MaxValue)throw new ProtocolException("Unknown teleport source");
+        var use=new LocalTeleportRequest(9,0,3,r.U32(),r.U8(),r.U16(),r.U16());
+        if(use.Town>byte.MaxValue||use.X>=short.MaxValue||use.Y>=short.MaxValue||r.U32()!=5||r.U32()!=0)
+            throw new ProtocolException("Invalid personal teleport point or mode");
+        r.End();
+        return use;
+    }
     // SoloTeleportConfirm uses 16B. The potion producer03963383..0396341A appends U8(1).
     public static LocalTeleportRequest Read(ReadOnlySpan<byte> body)
     {

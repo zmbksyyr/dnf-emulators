@@ -445,7 +445,7 @@ public static class LocalEntryPackets
     // 原生 N2 Mode0：
     // hdr5 + 140B 状态 + id + 名字 + job/grow/level/0/0 + 外观行数及各行 + 角色尾部。
     // 未打补丁客户端没有 SceneRaw71/Absent 桩，不能收 S9A1 的 71B 头和 14 槽摘要。
-    private static readonly byte[] NativeMode0Tail=NativeTail(126,(94,8),(102,1),(108,255));
+    private static readonly byte[] NativeMode0Tail=NativeTail(126,(94,8),(102,1));
     // 原生 N2 Mode1：hdr5 + 21B + id + U64 经验 + U32(89)+89B 属性 + mask + 行数 + 装备行 + 26B + 两页技能 + 尾。
     // 装备行后 26 字节中的 +9/+13 为名称装饰卡模板和到期秒，技能页后的尾部首字节为穿戴宠物等级。
     private static readonly byte[] NativeMode1Tail=NativeTail(22,(10,1));
@@ -472,6 +472,10 @@ public static class LocalEntryPackets
         NativeAppearance(writer,character,true);
         // 变身形态偏移从最后一行结束处计算，与外观数量及染色长度无关。
         var tail=(byte[])NativeMode0Tail.Clone();
+        // 3060 121438: the locked style is FF at +108, six bytes after the
+        // +102 return-user flag (90CN subtype0: U16/U8/U16 channel fields).
+        // The selected page follows the saved entitlement even with a pet name.
+        tail[108]=character.SkillStyle;
         if(character.Disguise is {} disguise)
         {tail[71]=disguise.Kind;System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(72,4),disguise.TemplateId);}
         // 3060 145343 第1522/1628行，外观行之后 +34 是宠物模板、昵称块和存活标志。
@@ -492,9 +496,12 @@ public static class LocalEntryPackets
         if(character.Pet is {} pet)writer.Raw(LocalEquipmentPackets.NativeActorCreature(pet,26));
         if(character.NameTag is {} tag)writer.Raw(LocalEquipmentPackets.NativeActorNameTag(tag));
         if(character.PetSkin is {} skin)writer.Raw(LocalEquipmentPackets.NativeActorCreature(skin,33));
+        // Both skill groups are preceded by their selected page (90CN subtype1,
+        // 115 TownSlayerStats). The unexpanded 100 client receives zero here.
         if(character.NameTag is {} status)
-            writer.Raw(new byte[9]).Raw(LocalEquipmentPackets.NameTagStatus(status)).Raw(new byte[9]);
-        else writer.Raw(new byte[26]);
+            writer.Raw(new byte[9]).Raw(LocalEquipmentPackets.NameTagStatus(status)).Raw(new byte[8]);
+        else writer.Raw(new byte[25]);
+        writer.U8(character.SkillStyle==255?(byte)0:character.SkillStyle);
         for(int tree=0;tree<2;tree++)
         {var skills=tree==0?character.Skills:character.SecondSkills??character.Skills;
             writer.U8((byte)skills.Count);foreach(var skill in skills.OrderBy(s=>s.Id))writer.U16(skill.Id).U8(skill.Level);}

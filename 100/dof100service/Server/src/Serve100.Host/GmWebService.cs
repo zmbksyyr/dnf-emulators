@@ -966,11 +966,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
                 {Kind:LocalItemKind.Weapon or LocalItemKind.Equipment}=>"equipment",
                 {Kind:LocalItemKind.Stackable}=>"stackable",_=>"unknown"
             });
-            uint maximum=template switch
-            {
-                {Kind:LocalItemKind.Stackable}=>Math.Min(template.StackLimit,1_000_000u),
-                _=>1
-            };
+            uint maximum=template is null?1:LocalMailboxRules.GmMailMaximumCount(template);
             bool grantable=template is not null;
             bool equipment=template is not null&&template.Kind is (LocalItemKind.Weapon or LocalItemKind.Equipment);
             bool upgradesAllowed=equipment&&template is not null&&!template.PvfGiftItem&&!template.CashPackage&&!template.CashPackageReward;

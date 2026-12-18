@@ -11,6 +11,7 @@ internal static class LocalSkillStyleStateTests
     {
         yield return("SkillStyle821 native C260 and independent N19 byte vectors",Wire);
         yield return("SkillStyle821 all actor notifications agree on durable unlock state",ActorOwnership);
+        yield return("SkillStyle821 native actor unlock and active page preserve two independent trees and variable pet name",NativeActorPages);
         yield return("SkillStyle821 synthetic existing pages preserve independent builds",Pages);
         yield return("SkillStyle821 existing pages receive independent growth advancement and replacement",SharedGrowth);
         yield return("SkillStyle821 quest discounts and maximum refunds use every page paid ranks",QuestRefunds);
@@ -114,6 +115,35 @@ internal static class LocalSkillStyleStateTests
             Check.Equal(style,LocalEntryPackets.Mode3(current)[133]);
         }
         Check.Throws<ProtocolException>(()=>LocalEntryPackets.Mode0(view with {SkillStyle=2}));
+        return Task.CompletedTask;
+    }
+    private static Task NativeActorPages()
+    {
+        bool previous=Serve100.Protocol.Native.NativeGameCodec.Enabled;
+        try
+        {
+            Serve100.Protocol.Native.NativeGameCodec.Enabled=true;
+            var locked=new LocalCharacterView(3,"style",0,22,0,1,new byte[LocalEntryPackets.StatsBytes],true)
+                {Skills=[new(9,10,3)]};
+            var baseline=LocalEntryPackets.Mode0(locked);
+            Check.Equal((byte)255,baseline[^18]);Check.Equal((byte)1,baseline[^24]);
+            Check.Bytes(Convert.FromHexString("00010A0003010A0003"),LocalEntryPackets.Mode1(locked)[156..165]);
+            foreach(byte page in new byte[]{0,1})
+            {
+                var active=locked with {SkillStyle=page,SecondSkills=[new(2,20,2)]};
+                var expected=(byte[])baseline.Clone();expected[^18]=page;
+                Check.Bytes(expected,LocalEntryPackets.Mode0(active));
+                var actor=LocalEntryPackets.Mode1(active,true);
+                Check.Equal(page,actor[156]);
+                Check.Bytes(Convert.FromHexString("010A000301140002"),actor[157..165]);
+                var dressed=active with {Pet=new(100330838,1,"PET",1,0,100,0,0,0,0,true),NameTag=new(2681313,0x6B2DF00E)};
+                Check.Equal(page,LocalEntryPackets.Mode0(dressed)[^18]);
+                Check.Bytes(actor[156..165],LocalEntryPackets.Mode1(dressed,true)[366..375]);
+            }
+            Check.Throws<ProtocolException>(()=>LocalEntryPackets.Mode0(locked with {SkillStyle=1}));
+            Check.Throws<ProtocolException>(()=>LocalEntryPackets.Mode1(locked with {SkillStyle=2,SecondSkills=[]}));
+        }
+        finally{Serve100.Protocol.Native.NativeGameCodec.Enabled=previous;}
         return Task.CompletedTask;
     }
     private static Task SharedGrowth()

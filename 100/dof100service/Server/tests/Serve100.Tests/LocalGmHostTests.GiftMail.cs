@@ -50,6 +50,36 @@ internal static partial class LocalGmHostTests
             Check.Equal(count,LocalItemRules.All(f.Assets).Single(row=>row.Template.TemplateId==reward).Count);
             await f.ColdUnchanged(f.Assets);
         }
+        // This real gift has [stack limit] 1 and a seven-day lifetime. One GM
+        // request creates two claims with distinct identities and one deadline.
+        foreach(var (id,count) in new (uint,uint)[]{(490017630,2),(114010043,1)})
+        {
+            items.PrepareGm(id);
+            var template=items.GetGm(id)!;
+            Check.Equal(1u,template.StackLimit);
+            Check.Equal(id==114010043,template.InitialSealed);
+            var command=new LocalGmWebMailCommand(new("local",f.Account.Selected!.Id,id,count,Guid.NewGuid(),"GM mail"));
+            var result=(LocalGmOutcome)await Run(command);
+            Check.True(result.Result==LocalGmStatus.Granted,$"GM send {id}: {result.Reason}");
+            Check.Equal(LocalGmStatus.Replay,((LocalGmOutcome)await Run(command)).Result);
+            var letter=f.Account.Selected!.Gameplay.Mailbox.Mails.Single(m=>m.Attachments.Any(a=>a.Asset.Template.TemplateId==id));
+            Check.Equal((int)count,letter.Attachments.Length);
+            foreach(var attachment in letter.Attachments)
+            {
+                Check.Equal(1u,attachment.Asset.Count);
+                if(id==490017630)Check.Equal((long?)letter.Created+7*86400,attachment.Asset.Attributes.ExpiresAt);
+                else {Check.Equal((byte)1,attachment.Asset.Attributes.Binding);Check.Equal((byte)1,attachment.Asset.Raw119[13]);}
+            }
+            var claim=(LocalCommerceOutcome)await Run(new LocalMailClaimCommand(++sequence,letter.Attachments.Select(a=>a.ClaimId).ToImmutableArray()));
+            Check.True(claim.Result==LocalCommerceStatus.MailClaimed,$"GM claim {id}: {claim.Reason}");
+            await f.ColdUnchanged(f.Assets);
+            foreach(var attachment in letter.Attachments)
+            {
+                var item=LocalItemRules.All(f.Assets).Single(x=>x.InstanceId==attachment.Asset.InstanceId);
+                Check.Equal(attachment.Asset.Attributes.ExpiresAt,item.Attributes.ExpiresAt);
+                Check.Equal(attachment.Asset.Attributes.Binding,item.Attributes.Binding);
+            }
+        }
         var archived=await Receive(490023499,1);
         bool previous=NativeGameCodec.Enabled;
         try

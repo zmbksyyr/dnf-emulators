@@ -143,6 +143,10 @@ internal static class UniqueAvatarActionTests
     {
         using var provider=new PvfResourceProvider(Path.Combine(Program.ExternalFixtures,"Script.pvf"),Path.Combine(Program.ExternalFixtures,"Client100Profile.json"));
         var catalog=new LocalUniqueAvatarActionCatalog(provider);
+        var travel=new LocalTeleportCatalog(provider);
+        travel.PrepareAura(401590137);travel.PrepareAura(401600048);
+        Check.True(travel.Aura(401590137) is {CooldownSeconds:300,ResourceHash.Length:64});
+        Check.True(travel.Aura(401600048) is null);
         uint[][] sets=[[405550179,405560107,405570076,405500143,405510116,405540115,405520097,405530088],
             [405550209,405560135,405570097,405500174,405510145,405540147,405520129,405530113]];
         for(int i=0;i<sets.Length;i++)

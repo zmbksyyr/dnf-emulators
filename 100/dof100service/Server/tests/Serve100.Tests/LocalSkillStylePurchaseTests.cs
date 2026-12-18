@@ -199,7 +199,13 @@ internal static class LocalSkillStylePurchaseTests
     private static Task Actual()
     {
         using var config=EffectiveConfiguration.Load(Program.Root);using var resources=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
-        var catalog=new LocalCommerceCatalog(resources);catalog.Prepare();var offer=catalog.ResolveCash(Character(),100494);LocalSkillStyles.RequireOffer(offer);
+        bool strict=!string.Equals(config.Settings["Resources:StrictContentPins"],"false",StringComparison.OrdinalIgnoreCase);
+        var hash=resources.Probe("stackable/cash/skilltree_plusitem.stk").Sha256;
+        Check.True(hash==LocalSkillStyles.SourceHash||!strict&&hash=="EAEC7BCBF1D0E5AD3FFC1F140770963A8B88E7616B26480FF9FB124D4089144B");
+        var catalog=new LocalCommerceCatalog(resources);bool previous=ResourcePins.Strict;
+        try{ResourcePins.Strict=strict;catalog.Prepare();}
+        finally{ResourcePins.Strict=previous;}
+        var offer=catalog.ResolveCash(Character(),100494);LocalSkillStyles.RequireOffer(offer);
         Check.True(!catalog.TemplateIds.Contains(821));Check.Equal(5800u,offer.Cera);Check.Equal(0u,offer.CharacterRestriction);
         var skills=new LocalSkillCatalog(resources);skills.Prepare(Enumerable.Range(0,16).Select(i=>(byte)i));
         int checkedPages=0;

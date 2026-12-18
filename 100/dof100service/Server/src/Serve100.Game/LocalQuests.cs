@@ -890,6 +890,22 @@ public static class LocalQuestsRules
             &&q.Data.Chunk(width).Any(row=>row.Length==width&&(row[0]==definition.Id||row[0]==-1&&listed)
                 &&LocalQuestDrops.MeetsDifficulty(row[1],definition.Difficulty));
     }
+    // The next Soldoros floor has a different room map. After handing in the
+    // cleared floor, C31 can accept its successor but cannot credit the old room.
+    public static bool IsSoldorosFollowup(LocalCharacter character,LocalQuestDefinition quest,LocalDungeonState run)
+    {
+        if(run is not {Gate:156,DungeonCleared:true,Phase:LocalDungeonPhase.Ready,
+                Definition:{Id:100000004,Difficulty:0,MazeIndex:<=3} tower,Room:{} room}
+            ||room.MapId!=100000151+tower.MazeIndex||!run.ClearedRooms.Contains((room.X,room.Y))
+            ||quest is not {Grade:"episode",Kind:LocalQuestKind.ClearMap,Parent:0,Subtype:-1,MinimumLevel:95,
+                UnsupportedReason:null,AdvancementChain:0,AwakeningAward:null}
+            ||quest.Id is <6063 or >6065||quest.Id!=6063+tower.MazeIndex
+            ||!quest.Data.SequenceEqual([100000152+tower.MazeIndex])||!IsStandaloneDungeonOffer(quest,tower)
+            ||!quest.Materials.IsEmpty||!quest.AcceptItems.IsEmpty)return false;
+        ushort previous=(ushort)(quest.Id-1);
+        return tower.QuestConnections.SetEquals([previous])&&quest.Required.Length==1
+            &&quest.Required[0].SequenceEqual([previous])&&character.Gameplay.Quests.Cleared.GetValueOrDefault(previous)!=0;
+    }
     public static void RequireDungeonChildAcceptance(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,
         ILocalQuestCatalog catalog,LocalDungeonState run,LocalAccountSnapshot? account=null)
     {
@@ -1123,7 +1139,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             // A top-level mainline may target the next maze or a town. Accepting
             // it does not confirm that objective in the current dungeon.
             bool mainlineAcceptance=command is LocalQuestAcceptCommand&&q.Parent==0&&q.Grade=="epic";
-            if(inDungeon&&!mainlineAcceptance)LocalQuestsRules.RequireDungeonObjective(q,run!,quests);
+            bool nextTowerFloor=inDungeon&&command is LocalQuestAcceptCommand&&LocalQuestsRules.IsSoldorosFollowup(account.Selected!,q,run!);
+            if(inDungeon&&!mainlineAcceptance&&!nextTowerFloor)LocalQuestsRules.RequireDungeonObjective(q,run!,quests);
             bool standaloneAcceptance=inDungeon&&command is LocalQuestAcceptCommand
                 &&LocalQuestsRules.IsStandaloneDungeonOffer(q,run!.Definition!);
             var originalSelected=account.Selected!;

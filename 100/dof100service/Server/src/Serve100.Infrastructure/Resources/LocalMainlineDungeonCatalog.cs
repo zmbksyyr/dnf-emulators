@@ -124,7 +124,7 @@ internal sealed class LocalMainlineDungeonCatalog
         // Explicit quest subsets and legacy exclusions change the prepared gates
         // and maze graph even when the archive itself is the same.
         string key=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            new {Quests=questRows,Legacy=legacy.Order().ToArray(),WeiyangStory=1,RubyEpisode=1},SnapshotJson)));
+            new {Quests=questRows,Legacy=legacy.Order().ToArray(),WeiyangStory=1,RubyEpisode=1,SoldorosEpisode=1},SnapshotJson)));
         return resources.Cached("mainline-dungeon-catalog",key,()=>new CachedMainline(PrepareCore(resources,quests,legacy,questRows)))
             .Value.Bind(quests);
     }
@@ -165,6 +165,7 @@ internal sealed class LocalMainlineDungeonCatalog
         var worldTexts=worlds.Entries.ToDictionary(row=>checked((int)row.Key),row=>resources.ReadText(row.Value,Budget));
         IncludeWisdomIntroduction(quests,mainline,mainlineQuests);
         IncludeRubyEpisode(quests,mainline,mainlineQuests);
+        IncludeSoldorosEpisode(quests,mainline,mainlineQuests);
         // 8720 is a side quest. Its sole world-map selector owns the link;
         // the fixed story maze itself has no [quest connection] block.
         if(quests.Get(LocalWeiyangStory.Quest) is {UnsupportedReason:null,Grade:"side",Kind:LocalQuestKind.ClearMap,
@@ -190,6 +191,31 @@ internal sealed class LocalMainlineDungeonCatalog
             id=>monsters.Entries.ContainsKey(id),id=>aics.Entries.ContainsKey(id),
             new LocalMonsterObjectTypes(resources,monsters.Entries).Lookup,optionalLoop,
             definition=>new LocalDungeonCinematicBindings(resources).BindWeiyang(definition));
+    }
+    // Erika's episode takes place in town75. The four single-room story mazes
+    // use one selector ID and are outside the epic dependency closure.
+    private const uint SoldorosTower=100000004;
+    private static void IncludeSoldorosEpisode(ILocalQuestCatalog quests,ISet<uint> destinations,ISet<ushort> connections)
+    {
+        for(ushort id=6062;id<=6065;id++)
+        {
+            if(quests.Get(id) is not {UnsupportedReason:null,Grade:"episode",Kind:LocalQuestKind.ClearMap,
+                Subtype:-1,MinimumLevel:95} quest || !quest.Data.SequenceEqual([100000151+id-6062])
+                ||!quest.DestinationDungeons.SequenceEqual([(int)SoldorosTower])
+                ||quest.Required.Length!=1||!quest.Required[0].SequenceEqual(new ushort[]{(ushort)(id-1)}))continue;
+            destinations.Add(SoldorosTower);connections.Add(id);
+        }
+    }
+    private static void RequireSoldorosEpisode(LocalDungeonDefinition definition,ImmutableArray<LocalDungeonCatalog.SelectorRow> rows)
+    {
+        int maze=definition.MazeIndex;
+        ushort quest=(ushort)(6062+maze);
+        if(maze>3||definition.MinimumLevel!=95||definition.BasisLevel!=95||definition.Difficulty!=0
+            ||!rows.Any(row=>row.Dungeon==SoldorosTower&&row.InProgress&&row.Quest==quest)
+            ||!definition.QuestConnections.SetEquals([quest])||definition.Rooms.Length!=1
+            ||definition.Start.MapId!=100000151+maze||definition.BossX!=0||definition.BossY!=0
+            ||!definition.Start.Monsters.Any(m=>m is {Type:3,Level:95,AiScriptIndex:not null,Dummy:false}))
+            throw new InvalidDataException("Soldoros tower requires its active episode selector, map and boss APC");
     }
     private const uint RubyEpisode=100000655;
     private static void IncludeRubyEpisode(ILocalQuestCatalog quests,ISet<uint> destinations,ISet<ushort> connections)
@@ -269,6 +295,8 @@ internal sealed class LocalMainlineDungeonCatalog
             try
             {
                 var rows=LocalDungeonCatalog.ParseSkySelector(text).Where(row=>wanted.Contains(row.Dungeon)
+                    &&(row.Dungeon!=SoldorosTower||gate==156&&row.InProgress&&row.Quest is >=6062 and <=6065
+                        &&mainlineQuests.Contains((ushort)row.Quest))
                     &&(row.Dungeon!=RubyEpisode||gate==LocalRubyCurse.Gate&&row.InProgress&&row.Quest is >=12404 and <=12406
                         &&mainlineQuests.Contains((ushort)row.Quest))
                     &&(row.Dungeon!=LocalWeiyangStory.Dungeon||gate==246&&row.InProgress&&row.Quest==LocalWeiyangStory.Quest)).ToImmutableArray();
@@ -296,6 +324,7 @@ internal sealed class LocalMainlineDungeonCatalog
                         throw new InvalidDataException("Quest"+q+": "+(quests.Get(q)?.UnsupportedReason??"quest is unprepared"));
                     var definition=LocalDungeonCatalog.ParseDefinition(id,text,readMap,knownMonster,maze,mainline:true,knownAic:knownAic,objectTypes:objectTypes)
                         ??throw new InvalidDataException("Mainline maze is missing");
+                    if(id==SoldorosTower)RequireSoldorosEpisode(definition,gates[156]);
                     if(id==RubyEpisode&&(maze>2||definition.MinimumLevel!=100||definition.Difficulty!=0
                         ||!definition.QuestConnections.SetEquals([(ushort)(12404+maze)])||definition.Rooms.Length!=4
                         ||!definition.Rooms.Any(room=>room.X==definition.BossX&&room.Y==definition.BossY

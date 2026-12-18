@@ -91,12 +91,21 @@ public static class LocalSkillsModule
                 if(initialized.Outcome is not LocalGameplayOutcome {Result:LocalGameplayStatus.Initialized or LocalGameplayStatus.Unchanged})
                     throw new ProtocolException("Selected character gameplay initialization failed");
             }
-            var result=await entry.HandleAsync(packet,context,token);
-            if(result.Outcome is "LocalEntryTownLoading" or "LocalEntryDuelLoading" or "LocalEntryOculusLoading" && context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character})
+            // 3060 123607 @93/96/98/99/100 and 131043 @88/91/93/94/95:
+            // the local skill pages precede the first full equipment binding.
+            // Otherwise the native wearer can evaluate a skill requirement
+            // before N19. Do not suppress C19 or relax weapon eligibility.
+            bool projected=false;
+            var route=Serve100.Protocol.Native.NativeGameCodec.Enabled
+                &&before is {Phase:LocalEntryPhase.Selected,Selected:{} selected}
+                &&(selected.Weapon is not null||selected.Worn.Any(r=>r.Slot is 12 or LocalOffhandWeaponRules.Slot))
+                &&!LocalSkillBuilds.IsDuel(context.Session.Snapshot.Get<LocalChannelState>())
+                ?context with {SendAsync=BindWeapon}:context;
+            var result=await entry.HandleAsync(packet,route,token);
+            if(!projected&&result.Outcome is ("LocalEntryTownLoading" or "LocalEntryDuelLoading" or "LocalEntryOculusLoading")
+                &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character})
             {
-                var displayed=LocalSkillBuilds.Display(character,LocalSkillBuilds.IsDuel(context.Session.Snapshot.Get<LocalChannelState>()));
-                var configuration=displayed.Gameplay.CommandLocks?.ToArray()??EmptyCommandLocks();
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,376,packet.Sequence,LocalSkillsPackets.CommandLocks(configuration)),token);
+                await Locks(character,token);
                 await ProjectAsync(context,packet.Sequence,character,token);
             }
             // Apply committed conversion preferences after the final ready
@@ -112,6 +121,30 @@ public static class LocalSkillsModule
                         LocalSkillsPackets.CommandLocks(configuration.AsSpan())),token);
             }
             return result;
+
+            ValueTask Locks(LocalCharacter actor,CancellationToken ct)
+            {
+                var displayed=LocalSkillBuilds.Display(actor,LocalSkillBuilds.IsDuel(context.Session.Snapshot.Get<LocalChannelState>()));
+                var configuration=displayed.Gameplay.CommandLocks?.ToArray()??EmptyCommandLocks();
+                return context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,376,packet.Sequence,LocalSkillsPackets.CommandLocks(configuration)),ct);
+            }
+            async ValueTask BindWeapon(byte[] frame,CancellationToken ct)
+            {
+                if(!projected&&before is {Selected:{} prior}
+                    &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Phase:LocalEntryPhase.TownLoading,Selected:{} actor} loading
+                    &&loading.OwnerGuid==before.OwnerGuid&&loading.Epoch==before.Epoch&&actor.Id==prior.Id
+                    &&PacketCodec.Decode(frame,TransportKind.Game,PacketDirection.ServerToClient) is
+                        {Class:0,Opcode:2,Body:[1,..]} binding&&binding.Sequence==packet.Sequence
+                    &&binding.Body.Length>=28&&System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(binding.Body.AsSpan(26))==actor.Id)
+                {
+                    projected=true;
+                    await ProjectAsync(context,packet.Sequence,actor,ct);
+                    await context.SendAsync(frame,ct);
+                    await Locks(actor,ct);
+                    return;
+                }
+                await context.SendAsync(frame,ct);
+            }
         }
     }
     private static byte[] EmptyCommandLocks()

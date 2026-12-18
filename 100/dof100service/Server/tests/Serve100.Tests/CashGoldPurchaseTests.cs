@@ -155,11 +155,23 @@ internal static class CashGoldPurchaseTests
     private static async Task Contracts(LocalCommerceCatalog catalog,LocalPvfItemTemplates items)
     {
         var f=await QuestCinematicTests.Fixture.Create("contract-gold");
-        var next=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[],new(Gold:8_000_000-f.Assets.Gold));
+        var next=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[],new(Gold:8_000_000-f.Assets.Gold,Cera:2000-f.Assets.Cera));
         using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,next,default))
         {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
         var now=DateTimeOffset.UtcNow;
         var executor=new LocalCommerceExecutor(f.Store,catalog,items,new FoundationExecutor(),clock:()=>now);
+        // 3060 121438 C64 100205 rejects the auction coupon even with sufficient
+        // funds. No fee, listing or stall service is granted by this catalog.
+        var coupon=LocalCommercePackets.ReadCashSelections(Convert.FromHexString("0000010000FFFF6D8701000000000000000000")).Single();
+        Check.Equal(100205u,coupon.Commodity);
+        var buy=new LocalCashBuyCommand(2000,coupon.Commodity)
+            {Selections=[new(coupon.Commodity,coupon.AvatarFlag,coupon.AbilityId,coupon.PurchaseModel)]};
+        string before=f.Facts();
+        var refused=await executor.ExecuteAsync(buy,f.Context(),default);
+        Check.True(refused.Prepared is null&&refused.Outcome is LocalCommerceOutcome {Result:LocalCommerceStatus.Rejected,Error:20});
+        Check.Bytes(Convert.FromHexString("00140000FFFFFFFF6D870100000000000000000000000000"),
+            LocalCommercePackets.CashRejected(coupon.Commodity,((LocalCommerceOutcome)refused.Outcome!).Error));
+        Check.Equal(before,f.Facts());Check.Equal(2000L,(await f.Store.ReadAssetsAsync(f.Account,default)).Cera);
         async Task Run(LocalCommerceCommand command,LocalCommerceStatus status)
         {
             var effect=await executor.ExecuteAsync(command,f.Context(),default);using var prepared=effect.Prepared;
