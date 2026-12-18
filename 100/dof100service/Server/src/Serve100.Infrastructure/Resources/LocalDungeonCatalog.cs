@@ -16,6 +16,10 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
 {
     private const int Budget=1024*1024;
     private const int TrainingGate=102;
+    // 这些世界地图里不挂任务（-1）或要求已完成任务的普通行，按通用普通迷宫开放：
+    // 亡者峡谷塔区 100、安徒恩普通 28、卢克 32、泰波尔斯 45。
+    // 已有专门目录的副本（主线、深渊、红玉等）不在这里重复；解析不了的塔类格式跳过。
+    private static readonly ImmutableArray<int> OrdinaryWorldGates=[100,28,32,45];
     public LocalDungeonDefinition? OzmaGuideEntrance=>OzmaGuideDungeon(LocalOzmaGuide.Entrance);
     public LocalDungeonDefinition? OzmaGuideDungeon(uint id)=>Current().Ozma.GetValueOrDefault(id);
     private readonly object _gate=new();
@@ -33,6 +37,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         public ImmutableArray<LocalDungeonDefinition> Ruby {get;init;}=[];
         public ImmutableArray<LocalDungeonDefinition> Abaddon {get;init;}=[];
         public ImmutableDictionary<uint,LocalDungeonDefinition> Ozma {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
+        public ImmutableDictionary<int,ImmutableArray<SelectorRow>> OrdinaryRows {get;init;}=ImmutableDictionary<int,ImmutableArray<SelectorRow>>.Empty;
+        public ImmutableDictionary<uint,LocalDungeonDefinition> Ordinary {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
     }
     private sealed record PreparedRuby([property:JsonConverter(typeof(RubyDefinitionsConverter))] ImmutableArray<LocalDungeonDefinition> Values);
     private sealed class RubyDefinitionsConverter : JsonConverter<ImmutableArray<LocalDungeonDefinition>>
@@ -86,7 +92,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         return snapshot.Gran.Values.SelectMany(rows=>rows).Concat(snapshot.Sky.Values.Select(row=>row.Dungeon))
             .Concat(snapshot.PassOrdinary.Values).Concat(snapshot.Advancement.Select(row=>row.Dungeon)).Concat(snapshot.Mainline?.Definitions??[])
             .Concat(snapshot.Farming.Select(row=>row.Dungeon)).Concat(snapshot.Training.Values)
-            .Concat(snapshot.Wisdom).Concat(snapshot.StormLane).Concat(snapshot.Ruby).Concat(snapshot.Abaddon).ToImmutableArray();
+            .Concat(snapshot.Wisdom).Concat(snapshot.StormLane).Concat(snapshot.Ruby).Concat(snapshot.Abaddon)
+            .Concat(snapshot.Ordinary.Values).ToImmutableArray();
     }
     public ImmutableArray<LocalDungeonResourceIssue> UnavailableMainlineMazes=>Current().Mainline?.Issues??[];
     public ImmutableArray<uint> Available(int gate,byte level)=>gate==TrainingGate
@@ -105,6 +112,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             return character.Gameplay.Initialized && character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)3167)!=0
                 ?pass.MinimumLevel:null;
         if(snapshot.Mainline?.Contains(gate,id)==true)return snapshot.Mainline.MinimumEntryLevel(gate,id,character);
+        if(OrdinaryRow(snapshot,gate,id,character) is not null)return snapshot.Ordinary[id].MinimumLevel;
         // Gran/training ordinary definitions have no separate quest unlock here.
         return Get(gate,id,100)?.MinimumLevel;
     }
@@ -125,6 +133,9 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(gate==LocalStormLaneRules.Gate&&LocalStormLaneRules.Allowed(character))ids.AddRange(snapshot.StormLane.Select(row=>row.Id));
         if(gate==LocalRubyCurse.Gate&&LocalRubyCurse.Allowed(character))ids.AddRange(snapshot.Ruby.Select(row=>row.Id));
         if(gate==LocalAbaddonRules.Gate)ids.AddRange(snapshot.Abaddon.Where(row=>LocalAbaddonRules.Allowed(character,row.Id)).Select(row=>row.Id));
+        if(snapshot.OrdinaryRows.TryGetValue(gate,out var ordinary))
+            ids.AddRange(ordinary.Select(row=>row.Dungeon).Distinct().Where(id=>OrdinaryRow(snapshot,gate,id,character) is not null
+                &&character.Level>=snapshot.Ordinary[id].MinimumLevel));
         return ids.Distinct().Order().ToImmutableArray();
     }
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests)
@@ -190,6 +201,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 if(snapshot.Sky.TryGetValue(quest,out var branch)&&branch.Dungeon.Id==id&&QualifiedSky(snapshot,quest,character))return branch.Dungeon;
             return snapshot.PassOrdinary.GetValueOrDefault(id);
         }
+        if(Current() is var current&&current.OrdinaryRows.ContainsKey(gate))
+            return OrdinaryRow(current,gate,id,character) is not null&&character.Level>=current.Ordinary[id].MinimumLevel?current.Ordinary[id]:null;
         if(gate!=2||!Current().Gran.TryGetValue(id,out var rows))return null;
         if(eligibleQuests.IsDefault||questHint!=0&&(questHint>ushort.MaxValue||!eligibleQuests.Contains((ushort)questHint)))
             throw new InvalidDataException("Quest maze selection has no current server-qualified quest");
@@ -200,6 +213,10 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         {var branch=rows.FirstOrDefault(d=>d.QuestConnections.Contains(quest));if(branch is not null)return character.Level>=branch.MinimumLevel?branch:null;}
         return Get(gate,id,character.Level);
     }
+    private static SelectorRow? OrdinaryRow(Snapshot snapshot,int gate,uint id,LocalCharacter character)
+        =>!snapshot.OrdinaryRows.TryGetValue(gate,out var rows)||!snapshot.Ordinary.ContainsKey(id)?null
+            :rows.FirstOrDefault(row=>row.Dungeon==id&&(row.Quest==-1||character.Gameplay.Initialized
+                &&character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)row.Quest)!=0));
     private static bool PassAllowed(Snapshot snapshot,uint id,LocalCharacter character)=>snapshot.PassOrdinary.TryGetValue(id,out var ordinary)
         &&character.Gameplay.Initialized&&character.Level>=ordinary.MinimumLevel&&character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)3167)!=0;
     private bool QualifiedSky(Snapshot snapshot,ushort id,LocalCharacter character)
@@ -310,6 +327,41 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             mainline=mainline?.BindCinematics(cinematics);
             farming=farming.Select(row=>row with {Dungeon=cinematics.Bind(row.Dungeon)}).ToImmutableArray();
             foreach(uint id in training.Keys.ToArray())training[id]=cinematics.Bind(training[id]);
+            var ordinaryRows=ImmutableDictionary.CreateBuilder<int,ImmutableArray<SelectorRow>>();
+            var ordinaryDefinitions=ImmutableDictionary.CreateBuilder<uint,LocalDungeonDefinition>();
+            if(quests is not null)
+                foreach(int gate in OrdinaryWorldGates)
+                {
+                    if(!worlds.Entries.TryGetValue(gate,out var ordinaryWorld))continue;
+                    ImmutableArray<SelectorRow> selector;
+                    try{selector=ParseSkySelector(resources.ReadText(ordinaryWorld,Budget));}catch(InvalidDataException){continue;}
+                    var kept=ImmutableArray.CreateBuilder<SelectorRow>();
+                    foreach(var row in selector.Where(row=>!row.InProgress))
+                    {
+                        if(legacy.Contains(row.Dungeon)||mainline?.Contains(gate,row.Dungeon)==true||LocalAbaddonRules.Supported(row.Dungeon))continue;
+                        if(!ordinaryDefinitions.ContainsKey(row.Dungeon))
+                        {
+                            if(!dungeons.Entries.TryGetValue(row.Dungeon,out var ordinaryPath))continue;
+                            try
+                            {
+                                var parsed=ParseDefinition(row.Dungeon,resources.ReadText(ordinaryPath,Budget),
+                                    map=>maps.Entries.TryGetValue(map,out var mapPath)?resources.ReadDungeonMapText(mapPath,Budget)
+                                        :throw new InvalidDataException("Dungeon room resource is missing"),
+                                    code=>monsters.Entries.ContainsKey(code),objectTypes:objectTypes.Lookup);
+                                if(parsed is null)continue;
+                                // 掉落池只覆盖 3-100 级怪物；更高等级的普通本先开放进图，普通掉落关闭，
+                                // 等掉落池按原生等级窗口扩展后再放开。
+                                var actorLevels=parsed.Rooms.SelectMany(room=>room.Monsters).Select(monster=>monster.Level).ToArray();
+                                if(actorLevels.Length==0||actorLevels.Any(level=>level is <LocalDungeonDropCatalog.MinimumPoolLevel or >LocalDungeonDropCatalog.MaximumPoolLevel))
+                                    parsed=parsed with {DisableDrops=true};
+                                ordinaryDefinitions[row.Dungeon]=cinematics.Bind(parsed);
+                            }
+                            catch(InvalidDataException){continue;}
+                        }
+                        kept.Add(row);
+                    }
+                    if(kept.Count!=0)ordinaryRows[gate]=kept.ToImmutable();
+                }
             var wisdom=wisdomEquipment is null?ImmutableArray<LocalDungeonDefinition>.Empty:
                 BuildWisdom(resources.ReadText(worlds.Entries[LocalWisdomRules.Gate],Budget),resources.ReadText(dungeons.Entries[LocalWisdomRules.Dungeon],Budget),
                     resources.ReadText("etc/hellparty.etc",Budget),
@@ -335,6 +387,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 resources.ReadText("etc/itemdropinfo_clearreward.etc",Budget),abaddonItems.Get);
             _snapshot=new(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline,Advancement=advancement,Farming=farming,
                 Training=training.ToImmutable(),Wisdom=wisdom,StormLane=storm,Ruby=ruby,Abaddon=abaddon,
+                OrdinaryRows=ordinaryRows.ToImmutable(),Ordinary=ordinaryDefinitions.ToImmutable(),
                 Ozma=PrepareOzmaGuides(()=>resources.ReadText(worlds.Entries[LocalOzmaGuide.Gate],Budget),
                     id=>resources.ReadText(dungeons.Entries[id],Budget),id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),
                     code=>monsters.Entries.ContainsKey(code),PrepareOzmaRewards)};

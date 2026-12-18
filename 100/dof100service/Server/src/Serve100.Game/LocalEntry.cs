@@ -347,6 +347,30 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                             ||before.Phase!=LocalEntryPhase.TownReady||before.Selected is not {} oculusCharacter
                             ||context.Snapshot.Get<LocalDungeonState>()?.Phase is not (null or LocalDungeonPhase.Idle))
                             return Result(LocalEntryStatus.InvalidPhase);
+                        // 招募厅以外的区域（赛丽亚旅馆等）走 PVF 道路，同决斗频道；
+                        // 只在没有进行中的队伍时放行，大厅 1/2 之间仍按招募/等待点校验。
+                        if(oculusOrigin.Area is not (1 or 2)||change.Area is not (1 or 2))
+                        {
+                            if(change.NativeNpc||change.TransitionKind!=0||change.TargetNpcId!=0
+                                ||oculusOrigin.Town!=81||change.Town!=81||!LocalOculusLobbyRules.Eligible(oculusCharacter))
+                                return Result(LocalEntryStatus.Invalid);
+                            if(oculusOrigin.Area==2||change.Area==2)return Result(LocalEntryStatus.InvalidPhase);
+                            var sideParty=context.Snapshot.Get<LocalOculusState>();
+                            if(sideParty?.Current(before,channel)==true&&sideParty.Phase!=LocalOculusPhase.Recruiting)
+                                return Result(LocalEntryStatus.InvalidPhase);
+                            if(towns is null)return Result(LocalEntryStatus.TownRouteUnavailable);
+                            var sideTarget=new LocalTownPoint(81,change.Area,change.X,change.Y,change.Direction);
+                            bool sideOrigin=change.PreviousTown==oculusOrigin.Town&&change.PreviousArea==oculusOrigin.Area;
+                            bool sideReplay=channel.LastTransition is {} sidePrior&&sidePrior.CharacterId==oculusCharacter.Id
+                                &&sidePrior.To==sideTarget&&oculusOrigin==sideTarget
+                                &&sidePrior.From.Town==change.PreviousTown&&sidePrior.From.Area==change.PreviousArea;
+                            if(!sideOrigin&&!sideReplay)return Result(LocalEntryStatus.Invalid);
+                            var sideFrom=sideReplay?channel.LastTransition!.From:oculusOrigin;
+                            if(!towns.AllowsTransition(oculusCharacter,sideFrom,sideTarget))return Result(LocalEntryStatus.Invalid);
+                            return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.OculusAreaChanged,before)
+                                {Channel=channel with {Position=sideTarget,LastTransition=sideReplay?channel.LastTransition:
+                                    new(oculusCharacter.Id,oculusOrigin,sideTarget,false)}});
+                        }
                         if(change.NativeNpc||change.TransitionKind!=0||change.TargetNpcId!=0
                             ||oculusOrigin.Town!=81||oculusOrigin.Area is not (1 or 2)||change.Town!=81
                             ||change.Area is not (1 or 2)||!LocalOculusLobbyRules.Eligible(oculusCharacter))
@@ -487,7 +511,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     return Result(LocalEntryStatus.InvalidPhase);
                 if(towns is null)return Result(LocalEntryStatus.TownRouteUnavailable);
                 var point=origin with {X=x,Y=y};
-                if(!LocalOculusLobbyRules.Eligible(character)||origin.Town!=81||origin.Area is not (1 or 2)
+                if(!LocalOculusLobbyRules.Eligible(character)||origin.Town!=81
                     ||!towns.AllowsPosition(character,point))return Result(LocalEntryStatus.Invalid);
                 return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.OculusMovementObserved,before)
                     {Channel=channel with {Position=point}});

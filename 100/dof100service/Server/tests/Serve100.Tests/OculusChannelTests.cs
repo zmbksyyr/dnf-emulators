@@ -22,6 +22,7 @@ internal static class OculusChannelTests
         yield return("Oculus lobby phases and motion preserve saved character and non-PvP skills",LobbyProtection);
         yield return("Oculus C36 requires the current recruiting party and revalidates native lobby transfers",LobbyTransfers);
         yield return("Oculus re-selection generation publishes only after a successful selection commit",SelectionGeneration);
+        yield return("Oculus side areas such as the inn follow PVF roads and stay closed during a run",SideAreas);
     }
 
     private static Task Catalog()
@@ -167,6 +168,29 @@ internal static class OculusChannelTests
         }
     }
 
+    private static async Task SideAreas()
+    {
+        var original=Character();var store=new EntryBoundary(original);
+        await using var owner=Owner(store,new SyntheticOculusCatalog(),new Routes {SideRoads=true});
+        await Outcome(owner,new LocalLoginCommand(LocalChannelKind.Oculus),LocalEntryStatus.LoggedIn);
+        await Outcome(owner,new LocalSelectCommand(0),LocalEntryStatus.Selected);
+        await Outcome(owner,new LocalTownSyncCommand(BootstrapOnly:true),LocalEntryStatus.OculusLoading);
+        await Outcome(owner,new LocalTownSyncCommand(),LocalEntryStatus.OculusReady);
+        int writes=store.Saves;
+        // 本机抓到的旅馆门：C36 Town=81 Area=3 X=822 Y=193 Prev=81:1。
+        var inn=new LocalTownChangeCommand(81,3,822,193,5,81,1);
+        foreach(var wrong in new[]{inn with {PreviousArea=2},inn with {Town=82},inn with {TransitionKind=5},inn with {NativeNpc=true},inn with {Area=4}})
+            await Outcome(owner,wrong,LocalEntryStatus.Invalid);
+        await Outcome(owner,inn,LocalEntryStatus.OculusAreaChanged);
+        Check.Equal(new LocalTownPoint(81,3,822,193,5),owner.Snapshot.Get<LocalChannelState>()!.Position);
+        await Outcome(owner,inn,LocalEntryStatus.OculusAreaChanged);
+        await Outcome(owner,new LocalPositionCommand(700,200,5),LocalEntryStatus.OculusMovementObserved);
+        await Outcome(owner,new LocalTownChangeCommand(81,2,700,260,5,81,3),LocalEntryStatus.InvalidPhase);
+        await Outcome(owner,new LocalTownChangeCommand(81,1,100,300,5,81,3),LocalEntryStatus.OculusAreaChanged);
+        await owner.SubmitAsync(new SeedPartyCommand(LocalOculusPhase.Running));
+        await Outcome(owner,inn with {X=100,Y=300},LocalEntryStatus.InvalidPhase);
+        Check.Equal(writes,store.Saves);Check.Equal(0,store.CharacterWrites);
+    }
     private static async Task LobbyTransfers()
     {
         var original=Character();var store=new EntryBoundary(original);
@@ -250,9 +274,12 @@ internal static class OculusChannelTests
     {
         public int HomeReads {get;private set;}
         public bool IsRoom(ushort town,ushort area)=>town==38&&area==1;
+        public bool SideRoads {get;init;}
         public bool AllowsPosition(ushort town,ushort area,byte level,ushort x,ushort y)
-            =>town==81&&area is 1 or 2&&level==100&&x<=1200&&y<=600;
-        public bool AllowsTransition(LocalTownPoint from,LocalTownPoint to,byte level)=>false;
+            =>town==81&&(area is 1 or 2||SideRoads&&area==3)&&level==100&&x<=1200&&y<=600;
+        // 只给旅馆测试开 81:1<->81:3 两条路。
+        public bool AllowsTransition(LocalTownPoint from,LocalTownPoint to,byte level)
+            =>SideRoads&&from.Town==81&&to.Town==81&&(from.Area,to.Area) is (1,3) or (3,1);
         public LocalTownPoint? RoomExit(ushort town,ushort area,byte level)=>null;
         public LocalTownPoint? RoomEntry(ushort town,byte level)
         {HomeReads++;return new(38,1,111,222,5);}
