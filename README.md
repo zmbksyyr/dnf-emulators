@@ -104,10 +104,15 @@
 
 [`.github/workflows/mirror.yml`](.github/workflows/mirror.yml) 每天北京时间 06:00（cron `0 22 * * *`）自动运行，也可在 Actions 页面手动触发。
 
-- **浅克隆**：每个上游用 `git clone --depth 1`，只取默认分支最新一个快照；同步时排除 `.git`，因此本仓库内**不含上游 git 历史**（提交记录、作者、标签）。
-- **本仓库自己的历史**：每次同步若内容有变化，会生成一个 `Sync upstream source <时间>` 提交，即"每次快照一个 commit"，可用于对比两次同步之间的差异。上游的变更只发生在各自上游仓库，本仓库不会向上游推送。
-- **版本追溯**：仓库根目录只保留一份 [`.mirror-meta.json`](.mirror-meta.json)，按仓库统一记录上游地址、快照对应的 commit SHA、提交时间与镜像时间，便于确认镜像对应上游哪个提交；各仓库目录内不单独存放元数据文件。
-- 某个上游克隆失败时保留现有快照与 `.mirror-meta.json` 中上一次记录，并输出 warning，不会中断其他仓库同步。
+- **快照（`main` 分支）**：一级目录按等级、二级目录按上游原名存放各上游默认分支的当前内容，用 `git clone --depth 1` 取快照并排除上游 `.git`；每次内容有变化生成一个 `Sync upstream source <时间>` 提交，便于对比两次同步之间的差异。上游的变更只发生在各自上游仓库，本仓库不会向上游推送。
+- **完整历史（`mirror/` 分支）**：每个上游的完整 commit 历史另存为隔离命名空间，与 `main` 的快照目录树互不干扰：
+  - 分支：`mirror/<等级>/<目录>/<上游分支>`，如 `mirror/70/Server-70s3a3/main`；
+  - 标签：`mirror/<等级>/<目录>/<上游 tag>`；
+  - 上游的所有分支与 tag 都会镜像（`ServerS5A3` 自带 149 个分支、194 个 tag，`mirror/90/ServerS5A3/*` 会占大多数，属正常现象）；每日只在上游有新提交或引用变化时更新。
+  - 查看历史：`git log mirror/86/ServerS4A21/master`，或 `git clone -b mirror/95/ServerS5A9/main --single-branch <本仓库地址>`。
+- **`95JP-Store` 历史瘦身**：该上游历史中包含「再战魔界」客户端资产的 90 MB 分卷（7z / pvf / exe），全量镜像会让仓库膨胀 600 MB 以上。推送历史前用 `git filter-repo --strip-blobs-bigger-than 20M` 剔除单个超过 20 MB 的 blob，保留全部 78 条提交的作者、时间、说明与其他文件的历史；`main` 的 `95/95JP-Store/` 快照仍保存上游最新完整内容（HEAD 仅约 47 MB，最大文件 1.65 MB）。
+- **版本追溯**：仓库根目录只保留一份 [`.mirror-meta.json`](.mirror-meta.json)，按仓库统一记录上游地址、快照对应的 commit SHA、提交时间与镜像时间；各仓库目录内不单独存放元数据文件。
+- 某个上游克隆失败时保留现有快照与对应历史分支，输出 warning，不会中断其他仓库同步。
 
 ## 来源、许可与免责声明
 
