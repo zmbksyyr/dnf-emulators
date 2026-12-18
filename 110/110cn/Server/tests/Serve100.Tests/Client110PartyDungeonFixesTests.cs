@@ -39,6 +39,8 @@ internal static partial class Client110PartyDungeonFixesTests
             ThreePlayerInDungeonLeaveAndKickPreserveStableSlotsWithN10N9Kind2N26);
         yield return ("110CN Shared guild event fills read-only baseline for unchanged peers and C45 forwards 18B RoomExtension with requester-only ACK45",
             SharedGuildEventReadOnlyBaselineCommitAndC45ExtensionRequesterOnlyAck);
+        yield return ("110CN Shared party settlement derives distinct deterministic card-draw seeds per member without altering solo runs",
+            SharedPartyCardDrawSeedDerivesDistinctSeedsPerMemberWithoutChangingSolo);
         foreach (var extra in Batch20261210Cases())
             yield return extra;
     }
@@ -387,6 +389,50 @@ internal static partial class Client110PartyDungeonFixesTests
         Check.Equal(LocalDungeonPhase.Ready, current.Run.Phase);
         Check.Equal(2, current.Loaded.Count);
         Check.Equal(1, f.Sent[1].Count(p => p.Class == 1 && p.Opcode == 37 && p.Sequence == 702));
+    }
+
+    private static Task SharedPartyCardDrawSeedDerivesDistinctSeedsPerMemberWithoutChangingSolo()
+    {
+        var room = new LocalDungeonRoom(0, 0, 15u, []);
+        var def = new LocalDungeonDefinition(15u, 22, 0, 0, 0, room) { Rooms = [room] };
+        var runId = Guid.Parse("11111111-2222-3333-4444-555555555555");
+        var soloRun = new LocalDungeonState(Guid.NewGuid(), 1, 10, LocalDungeonPhase.Ready, 100, [def.Id], def, 77777u)
+        {
+            RunId = runId,
+            Room = room
+        };
+
+        // 单人副本保持原 Seed 不变，确保既有单人确定性零回归
+        Check.Equal(77777u, LocalDungeonSettlementExecutor.CardDrawRun(soloRun, 10).Seed);
+        Check.Equal(77777u, LocalDungeonSettlementExecutor.CardDrawRun(soloRun, 20).Seed);
+
+        // 组队共享副本：同局同基础 Seed 下，不同队员派生互不相同且稳定可重放的抽卡种子
+        var sharedRun = soloRun with
+        {
+            SharedPartyGeneration = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+            PartyMemberCount = 2
+        };
+        uint seedChar1 = LocalDungeonSettlementExecutor.CardDrawRun(sharedRun, 10).Seed;
+        uint seedChar2 = LocalDungeonSettlementExecutor.CardDrawRun(sharedRun, 20).Seed;
+        uint seedChar3 = LocalDungeonSettlementExecutor.CardDrawRun(sharedRun, 30).Seed;
+        Check.True(seedChar1 != 0 && seedChar2 != 0 && seedChar3 != 0, "Derived party card seeds must be non-zero");
+        Check.True(seedChar1 != seedChar2 && seedChar1 != seedChar3 && seedChar2 != seedChar3,
+            "Party members in the same run must receive distinct card-draw seeds");
+        Check.Equal(seedChar1, LocalDungeonSettlementExecutor.CardDrawRun(sharedRun, 10).Seed);
+
+        // 不同局（RunId 不同）对同一角色派生不同种子
+        var nextRun = sharedRun with { RunId = Guid.Parse("66666666-7777-8888-9999-aaaaaaaaaaaa") };
+        Check.True(seedChar1 != LocalDungeonSettlementExecutor.CardDrawRun(nextRun, 10).Seed,
+            "Different party runs must derive distinct member card-draw seeds");
+
+        // 仅携带 PartyCombatMembers 时同样识别为多人共享局
+        var combatPartyRun = soloRun with
+        {
+            PartyCombatMembers = [10, 20]
+        };
+        Check.Equal(seedChar1, LocalDungeonSettlementExecutor.CardDrawRun(combatPartyRun, 10).Seed);
+        Check.Equal(seedChar2, LocalDungeonSettlementExecutor.CardDrawRun(combatPartyRun, 20).Seed);
+        return Task.CompletedTask;
     }
 
     // -------------------------------------------------------------------------

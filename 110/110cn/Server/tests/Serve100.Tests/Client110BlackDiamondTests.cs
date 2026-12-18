@@ -178,17 +178,46 @@ internal static class Client110BlackDiamondTests
         Check.Throws<InvalidDataException>(() => LocalDungeonClearExperienceRules.Validate(
             receipt with { BlackDiamondClearExperienceAward = bdBonus + 1 }, run));
 
-        // 2) N35 Sec1 偏移 +8..+11 精准写入黑钻通关经验（expSlot=2）
+        // 2) N35 Sec1 偏移 +8..+11 精准写入黑钻通关经验（expSlot=2），且 Sec6 首标志位仅黑钻时置 1
+        byte[] n35Ordinary = Client110DungeonPackets.SettlementCardsN35(
+            100000u, 0u, 0u, 0u,
+            freeGold: 5000u,
+            paidCost: 15000u,
+            clearExperience: clearWithGrowth,
+            rankExperience: 3000u);
+        Check.Equal((byte)0, n35Ordinary[224]); // 195 + 29*1 = 224 (Sec6 first flag byte)
+
         byte[] n35 = Client110DungeonPackets.SettlementCardsN35(
             100000u, 0u, 0u, 0u,
             freeGold: 5000u,
             paidCost: 0u,
             clearExperience: clearWithGrowth,
             rankExperience: 3000u,
-            blackDiamondExperience: bdBonus);
+            blackDiamondExperience: bdBonus,
+            blackDiamondCard: true);
         Check.Equal(clearWithGrowth, BinaryPrimitives.ReadUInt32LittleEndian(n35.AsSpan(0, 4)));
         Check.Equal(3000u, BinaryPrimitives.ReadUInt32LittleEndian(n35.AsSpan(4, 4)));
         Check.Equal(bdBonus, BinaryPrimitives.ReadUInt32LittleEndian(n35.AsSpan(8, 4)));
+        Check.Equal((byte)1, n35[224]);
+
+        byte[] n35PartyBd = Client110DungeonPackets.SettlementCardsMultiSeatN35(
+            100000u, 0u, 0u, 0u,
+            [
+                new(0, 5000u, []),
+                new(1, 5000u, [])
+            ],
+            paidCost: 0u,
+            blackDiamondCard: true);
+        Check.Equal((byte)1, n35PartyBd[195 + 29 * 2]);
+        byte[] n35PartyNormal = Client110DungeonPackets.SettlementCardsMultiSeatN35(
+            100000u, 0u, 0u, 0u,
+            [
+                new(0, 5000u, []),
+                new(1, 5000u, [])
+            ],
+            paidCost: 15000u,
+            blackDiamondCard: false);
+        Check.Equal((byte)0, n35PartyNormal[195 + 29 * 2]);
 
         // 3) 黑钻免费翻牌计划校验：Cost==0 && BlackDiamondFree==true 放行，非黑钻 Cost==0 仍严格拒绝
         var freeBlackDiamondPaidCard = new LocalDungeonPaidCardRewardPlan("LocalPaidGold/v1", SampleHash, Cost: 0, Gold: 12000, Items: [])
