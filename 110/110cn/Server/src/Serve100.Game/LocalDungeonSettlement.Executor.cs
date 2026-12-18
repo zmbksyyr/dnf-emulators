@@ -846,8 +846,12 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 && old.ExitBody==Convert.ToBase64String(new byte[]{1,old.ExitOption.Value,1});
             if(old.ExitBody!=body && !confirmation)return Reject("Settlement exit conflicts with its original option");
             var assets=await ReadAssetsAsync(context,account,token);
-            if(confirmation)return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(
-                LocalDungeonSettlementStatus.ExitConfirmed,account,run,old,assets));
+            if(confirmation)
+            {
+                if(old.ExitOption==1)old.MarkNextTaskConfirmed();
+                return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(
+                    LocalDungeonSettlementStatus.ExitConfirmed,account,run,old,assets));
+            }
             var returned=new LocalRevivalOutcome(LocalRevivalStatus.Returned,account,assets,run);
             return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.ExitReplay,account,run,old,assets){Return=returned,MenuFatigue=retryFatigue});
         }
@@ -910,8 +914,12 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 && old.ExitBody==Convert.ToBase64String(new byte[]{1,old.ExitOption.Value,1});
             if(old.ExitBody!=body&&!confirmation)return Reject("Settlement exit conflicts with its original option");
             var replayAssets=await ReadAssetsAsync(context,account,token);
-            if(confirmation)return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(
-                LocalDungeonSettlementStatus.ExitConfirmed,account,run,old,replayAssets));
+            if(confirmation)
+            {
+                if(old.ExitOption==1)old.MarkNextTaskConfirmed();
+                return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(
+                    LocalDungeonSettlementStatus.ExitConfirmed,account,run,old,replayAssets));
+            }
             var returned=new LocalRevivalOutcome(LocalRevivalStatus.Returned,account,replayAssets,run);
             return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.ExitReplay,account,run,old,replayAssets){Return=returned,MenuFatigue=retryFatigue});
         }

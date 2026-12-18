@@ -1227,10 +1227,10 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         ?await Selector(LocalDungeonStatus.SelectorAcknowledged,run)
                         :Result(LocalDungeonStatus.SelectorAcknowledged,run);
                 var exitSettlement=context.Snapshot.Get<LocalDungeonSettlementState>();
-                bool nextTaskQuickSelect=select.Target!=0
-                    &&run.Phase==LocalDungeonPhase.Idle
+                bool nextTaskQuickSelect=run.Phase==LocalDungeonPhase.Idle
                     &&exitSettlement is {ExitOption:1,WeiyangReservedReturn:false,ExitDifficulty:>0}
-                    &&exitSettlement.Exited(account,run);
+                    &&exitSettlement.Exited(account,run)
+                    &&exitSettlement.ConsumeNextTaskConfirmed();
                 var selector=new LocalDungeonState(context.SessionId,account.Epoch,character.Id,LocalDungeonPhase.Selecting,gate.Value,permissions)
                     {
                         Client110SpecialLobbyEntry=client110LobbyReady,
@@ -1379,12 +1379,11 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 bool wisdomPotion=false;
                 byte effectiveDifficulty=enter.Difficulty;
                 bool inheritedDifficultyApplied=false;
-                bool inheritNextTaskDifficulty=!bypassStoryMember
-                    &&enter.Difficulty==0
+                bool inheritNextTaskDifficulty=enter.Difficulty==0
                     &&enter.ChallengeStage==0
                     &&run.Phase==LocalDungeonPhase.Selecting
                     &&run.NextTaskPreferredDifficulty is >0
-                    &&run.NextTaskTargetDungeon==enter.Dungeon
+                    &&(run.NextTaskTargetDungeon==0||run.NextTaskTargetDungeon==enter.Dungeon)
                     &&!LocalRubyCurse.Supported(enter.Dungeon)
                     &&!LocalStormLaneRules.Supported(enter.Dungeon)
                     &&!(LocalWisdomRules.SupportedGate(run.Gate)&&selectedDungeon==LocalWisdomRules.Dungeon);

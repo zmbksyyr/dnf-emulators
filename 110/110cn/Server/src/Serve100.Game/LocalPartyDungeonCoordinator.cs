@@ -313,8 +313,7 @@ public sealed partial class LocalPartyDungeonCoordinator(LocalPartyWorld world,I
                 if(outcome.Result==LocalDungeonStatus.Rejected)return Rejected(roster,outcome.Reason??"A member failed shared admission",participant.Member.Identity,outcome);
                 plans.Add(new(participant,outcome,capture.Plan){Admission=capture.Admission});
             }
-            if(leaderPlannedFirst&&command is LocalDungeonEnterCommand inheritedEnter&&inheritedEnter.Difficulty==0
-                &&memberIdentity?.BypassMemberStoryPermission!=true
+            if(command is LocalDungeonEnterCommand inheritedEnter&&inheritedEnter.Difficulty==0
                 &&plans.Any(p=>p.Outcome.Run.NextTaskOriginalDifficulty==0))
             {
                 byte minPartyDifficulty=plans.Min(p=>p.Outcome.Run.Definition?.Difficulty??(byte)0);
@@ -327,7 +326,7 @@ public sealed partial class LocalPartyDungeonCoordinator(LocalPartyWorld world,I
                         var capture=new LocalPartyDungeonPlanningStore(assetsStore,guildStore);
                         var executor=new LocalDungeonExecutor(entryStore,towns,catalog,new FoundationExecutor(),capture,quests,
                             clientDelegatedCombat:previous?.Run.Gate==LocalOperationHopeAdmission.Gate&&guildEventPlannerFactory is not null,
-                            luck:preparedLuck,planningIdentity:memberIdentity,
+                            luck:preparedLuck,planningIdentity:fixedIdentity,
                             guildStore:guildStore is null?null:capture,guildCatalog:guildCatalog,client110Fame:client110Fame);
                         CommandEffect effect;
                         try {effect=await executor.ExecuteAsync(alignedEnter,new(participant.Member.Identity.Session.Id,participant.Snapshot),token);}
