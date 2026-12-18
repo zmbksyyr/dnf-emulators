@@ -1,0 +1,1 @@
+int TCPSocket::pollErrorEvent() const

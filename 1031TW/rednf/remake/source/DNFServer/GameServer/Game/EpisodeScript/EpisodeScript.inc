@@ -1,0 +1,4 @@
+EpisodeScript::EpisodeScript()
+{
+    clear();
+}

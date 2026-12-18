@@ -1,0 +1,3 @@
+TimerQueue::~TimerQueue() throw()
+{
+}

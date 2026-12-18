@@ -1,0 +1,4 @@
+CMTRand::CMTRand()
+{
+    seed();
+}

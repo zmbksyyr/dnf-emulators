@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../client-network/DNF100.ClientNetwork.csproj" />
+    <EmbeddedResource Include="town-scenes.json" LogicalName="Dnf100.TownScenes" />
+    <EmbeddedResource Include="native-dungeon-entry-fixture.json" LogicalName="Dnf100.NativeDungeonFixture" />
+    <EmbeddedResource Include="native-gold-pickup-fixture.json" LogicalName="Dnf100.NativeGoldFixture" />
+    <EmbeddedResource Include="native-dungeon-navigation-fixture.json" LogicalName="Dnf100.NativeNavigationFixture" />
+    <EmbeddedResource Include="native-quest-navigation-fixture.json" LogicalName="Dnf100.NativeQuestNavigationFixture" />
+    <EmbeddedResource Include="certified-dungeon3.json" LogicalName="Dnf100.CertifiedDungeon3" />
+    <EmbeddedResource Include="certified-dungeon3-maze1.json" LogicalName="Dnf100.CertifiedDungeon3Maze1" />
+    <EmbeddedResource Include="shared-dungeon-catalog.json" LogicalName="Dnf100.SharedDungeonCatalog" />
+    <EmbeddedResource Include="static-passive-maps.json" LogicalName="Dnf100.StaticPassiveMaps" />
+    <EmbeddedResource Include="native-settlement-fixture.json" LogicalName="Dnf100.NativeSettlementFixture" />
+    <EmbeddedResource Include="native-appearance-fixture.json" LogicalName="Dnf100.NativeAppearanceFixture" />
+    <Reference Include="DfoServer"><HintPath>../helper-modern-gm/DfoServer.dll</HintPath><Private>true</Private></Reference>
+    <Reference Include="PvfLib"><HintPath>../helper-modern-gm/PvfLib.dll</HintPath><Private>true</Private></Reference>
+  </ItemGroup>
+</Project>

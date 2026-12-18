@@ -1,0 +1,611 @@
+{
+  "schema": "Dnf100.SharedDungeonCatalog/v1",
+  "sourceAssemblySha256": "951DED221392B26366E88CCA653592C543B34D42E3896AE3F993B9AAEFE60E09",
+  "resourceSource": {
+    "Profile": 1,
+    "IndexPath": "list/dungeon.lst",
+    "IndexSha256": "9E045673B99FD6CC4E38A56B471D431A9B7E3AB22B01223672BECF1059B7CA90",
+    "ResourceId": 5,
+    "Path": "dungeon/act1/sunderland.dgn",
+    "PayloadBytes": 875,
+    "PayloadSha256": "105712899813F588A8BCD2AE662F1F61D1BE90A6BDE6FF43FD84BF355B0CA3FE"
+  },
+  "layouts": [
+    {
+      "dungeon": 5,
+      "maze": 0,
+      "startX": 0,
+      "startY": 1,
+      "rooms": [
+        {
+          "x": 0,
+          "y": 1,
+          "map": 58554,
+          "doors": 1,
+          "boss": false,
+          "actors": [
+            {
+              "definition": 0,
+              "code": 3,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 1,
+              "code": 1,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 2,
+              "code": 1,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 3,
+              "code": 3,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            }
+          ],
+          "objects": 7,
+          "companions": 0
+        },
+        {
+          "x": 1,
+          "y": 1,
+          "map": 58555,
+          "doors": 14,
+          "boss": false,
+          "actors": [
+            {
+              "definition": 0,
+              "code": 1,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 1,
+              "code": 1,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 2,
+              "code": 6,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 3,
+              "code": 5,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 4,
+              "code": 2,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 5,
+              "code": 2,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 6,
+              "code": 2,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 7,
+              "code": 10,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            }
+          ],
+          "objects": 70,
+          "companions": 0
+        },
+        {
+          "x": 1,
+          "y": 0,
+          "map": 58556,
+          "doors": 9,
+          "boss": false,
+          "actors": [
+            {
+              "definition": 0,
+              "code": 5003,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 1,
+              "code": 5001,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 2,
+              "code": 5001,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 3,
+              "code": 5001,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 4,
+              "code": 5001,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 5,
+              "code": 5001,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            }
+          ],
+          "objects": 87,
+          "companions": 0
+        },
+        {
+          "x": 2,
+          "y": 0,
+          "map": 58557,
+          "doors": 12,
+          "boss": false,
+          "actors": [
+            {
+              "definition": 0,
+              "code": 5003,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 1,
+              "code": 5001,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 2,
+              "code": 5001,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 3,
+              "code": 5001,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            }
+          ],
+          "objects": 78,
+          "companions": 0
+        },
+        {
+          "x": 2,
+          "y": 1,
+          "map": 58558,
+          "doors": 10,
+          "boss": false,
+          "actors": [
+            {
+              "definition": 0,
+              "code": 5003,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 1,
+              "code": 5001,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 2,
+              "code": 5001,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 3,
+              "code": 5003,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 4,
+              "code": 13,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 5,
+              "code": 13,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            }
+          ],
+          "objects": 29,
+          "companions": 0
+        },
+        {
+          "x": 2,
+          "y": 2,
+          "map": 58559,
+          "doors": 7,
+          "boss": false,
+          "actors": [
+            {
+              "definition": 0,
+              "code": 8,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 1,
+              "code": 8,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 2,
+              "code": 8,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 3,
+              "code": 8,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 4,
+              "code": 13,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 5,
+              "code": 13,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            }
+          ],
+          "objects": 41,
+          "companions": 0
+        },
+        {
+          "x": 1,
+          "y": 2,
+          "map": 58560,
+          "doors": 3,
+          "boss": false,
+          "actors": [
+            {
+              "definition": 0,
+              "code": 6,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 1,
+              "code": 5,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 2,
+              "code": 5,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 3,
+              "code": 8,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 4,
+              "code": 8,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 5,
+              "code": 3,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 6,
+              "code": 3,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 7,
+              "code": 10,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            }
+          ],
+          "objects": 14,
+          "companions": 0
+        },
+        {
+          "x": 3,
+          "y": 2,
+          "map": 58561,
+          "doors": 4,
+          "boss": true,
+          "actors": [
+            {
+              "definition": 0,
+              "code": 9,
+              "level": 6,
+              "type": 3,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 1,
+              "code": 8,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 2,
+              "code": 13,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 3,
+              "code": 13,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 4,
+              "code": 8,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 5,
+              "code": 5,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 6,
+              "code": 6,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            },
+            {
+              "definition": 7,
+              "code": 8,
+              "level": 6,
+              "type": 0,
+              "attached": false,
+              "attachmentIndex": 0,
+              "required": true,
+              "team": 100
+            }
+          ],
+          "objects": 61,
+          "companions": 0
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+AvatarConvertServer::~AvatarConvertServer()
+{
+}

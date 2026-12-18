@@ -1,0 +1,4 @@
+STAgitUpgradeInfo::STAgitUpgradeInfo()
+{
+    clear();
+}

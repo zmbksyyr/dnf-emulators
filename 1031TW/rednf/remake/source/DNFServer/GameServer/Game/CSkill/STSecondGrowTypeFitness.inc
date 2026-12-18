@@ -1,0 +1,4 @@
+STSecondGrowTypeFitness::STSecondGrowTypeFitness()
+{
+    clear();
+}

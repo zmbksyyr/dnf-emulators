@@ -1,0 +1,3 @@
+DBUpdatePcroomDailyReward::~DBUpdatePcroomDailyReward()
+{
+}

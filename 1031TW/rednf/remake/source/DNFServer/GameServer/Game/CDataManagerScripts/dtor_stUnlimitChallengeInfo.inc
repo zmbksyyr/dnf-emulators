@@ -1,0 +1,1 @@
+stUnlimitChallengeInfo::~stUnlimitChallengeInfo() {}

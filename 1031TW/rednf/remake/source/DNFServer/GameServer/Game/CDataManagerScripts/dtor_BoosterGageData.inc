@@ -1,0 +1,1 @@
+BoosterGageData::~BoosterGageData() {}

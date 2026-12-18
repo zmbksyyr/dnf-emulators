@@ -1,0 +1,1 @@
+int truncateToInt(float value)

@@ -1,0 +1,169 @@
+pub(crate) mod diagnostics;
+mod error;
+use crate::migrations;
+use anyhow::{Context, Result};
+pub use error::StoreError;
+use game::{Role, accounts::AccountId};
+use rusqlite::{Connection, Transaction, params};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard},
+};
+
+#[derive(Clone)]
+pub struct Database {
+    connection: Arc<Mutex<Connection>>,
+    shared_materials: bool,
+}
+
+pub struct Store {
+    account: AccountId,
+    database: Database,
+}
+
+pub(crate) fn open_read_only(path: &Path) -> Result<Connection> {
+    Ok(Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?)
+}
+
+/// 在建角写事务内预分配 JSON 所需的编号，由随后的插入推进全库序列。
+pub(crate) fn next_character_id(tx: &Transaction<'_>) -> Result<u16> {
+    let last: u16 = tx.query_row(
+        "SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name='characters'),0)",
+        [],
+        |row| row.get(0),
+    )?;
+    last.checked_add(1).context("角色编号已用尽")
+}
+
+impl Database {
+    /// 初始化实例时指定首个账号。已有库必须包含该账号，不能借此创建账号。
+    pub fn open(
+        path: &Path,
+        account: AccountId,
+        initial_roles: &[(Role, Option<u32>)],
+        shared_materials: bool,
+    ) -> Result<Self> {
+        let mut db = Connection::open(path)?;
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        db.execute_batch("PRAGMA foreign_keys=ON;")?;
+        write_on(&mut db, |tx| {
+            if migrations::apply(tx)? {
+                seed(tx, account, initial_roles)?;
+            }
+            crate::accounts::require_account(tx, account)
+        })?;
+        Ok(Self {
+            connection: Arc::new(Mutex::new(db)),
+            shared_materials,
+        })
+    }
+
+    /// 仅供持有数据库的装配方传入已认证身份。业务层只持有返回的账号仓储。
+    pub fn bind(&self, account: AccountId) -> Result<Store> {
+        let db = self.conn()?;
+        crate::accounts::require_account(&db, account)?;
+        Ok(Store {
+            account,
+            database: self.clone(),
+        })
+    }
+
+    fn conn(&self) -> Result<MutexGuard<'_, Connection>> {
+        self.connection
+            .lock()
+            .map_err(|_| StoreError::DatabaseMutexPoisoned.into())
+    }
+}
+
+impl Store {
+    pub const SCHEMA_VERSION: i32 = migrations::VERSION;
+
+    pub fn open(
+        path: &Path,
+        account: AccountId,
+        initial_roles: &[(Role, Option<u32>)],
+        shared_materials: bool,
+    ) -> Result<Self> {
+        let database = Database::open(path, account, initial_roles, shared_materials)?;
+        Ok(Self { account, database })
+    }
+
+    pub fn account_id(&self) -> AccountId {
+        self.account
+    }
+
+    pub(crate) fn asset_scope(&self) -> crate::inventory::AssetScope {
+        crate::inventory::AssetScope {
+            account: self.account,
+            shared_materials: self.database.shared_materials,
+        }
+    }
+
+    pub(crate) fn conn(&self) -> Result<MutexGuard<'_, Connection>> {
+        self.database.conn()
+    }
+
+    /// 回调内复用 tx，只在提交成功后返回结果。提前返回时未调用的回调也可能在持锁期间析构。
+    /// 回调及捕获对象的 Drop 均不得重新取锁。需在解锁后释放的资源由外层持有，回调借用。
+    pub(crate) fn write<T>(&self, action: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
+        let mut db = self.conn()?;
+        write_on(&mut db, action)
+    }
+
+    /// 多条相关查询共用读快照，不计入写事务统计。回调和析构遵守 write 的持锁约束。
+    pub(crate) fn snapshot<T>(&self, action: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let mut db = self.conn()?;
+        let tx = db.transaction()?;
+        let result = action(&tx)?;
+        tx.commit()?;
+        Ok(result)
+    }
+}
+
+/// 开库或持锁预检后，直接在已有连接上执行一次写事务。回调及其析构不得重新获取连接。
+pub(crate) fn write_on<T>(
+    db: &mut Connection,
+    action: impl FnOnce(&Transaction<'_>) -> Result<T>,
+) -> Result<T> {
+    let tx = diagnostics::write(db)?;
+    let result = action(&tx)?;
+    tx.commit()?;
+    Ok(result)
+}
+
+fn seed(
+    tx: &Transaction<'_>,
+    account: AccountId,
+    initial_roles: &[(Role, Option<u32>)],
+) -> Result<()> {
+    tx.execute("INSERT INTO accounts(id) VALUES(?)", [account.0])?;
+    tx.execute(
+        "INSERT INTO account_warehouse(account_id) VALUES(?)",
+        [account.0],
+    )?;
+    // 正常启动传入空名册。测试角色与初装只在首次建库时写入。
+    for (slot, (role, weapon)) in initial_roles.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO characters(id,account,slot,state) VALUES(?,?,?,?)",
+            params![role.id, account.0, slot, serde_json::to_string(role)?],
+        )?;
+        tx.execute(
+            "INSERT INTO character_assets(character_id,next_item_id) VALUES(?,?)",
+            params![role.id, if weapon.is_some() { 2 } else { 1 }],
+        )?;
+        if let Some(template) = weapon {
+            tx.execute(
+                "INSERT INTO character_items(character_id,origin_character,id,template,quantity,container,slot,metadata)
+                 VALUES(?1,?1,1,?2,1,1,0,'null')",
+                params![role.id, template],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

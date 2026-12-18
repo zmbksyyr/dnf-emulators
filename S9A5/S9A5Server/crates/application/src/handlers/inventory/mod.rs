@@ -1,0 +1,405 @@
+mod operations;
+mod retry;
+mod warehouse;
+use crate::{
+    App,
+    session::{Scene, Session},
+};
+use anyhow::{Context, Result, ensure};
+use game::{
+    Role,
+    inventory::{AssetRepository, Assets},
+};
+use wire::{
+    Packet,
+    inventory::{self, BagMove},
+    reinforcement,
+    runes::{self, RuneRequest},
+    sorting::{self, InventorySort, SortLock},
+    trade_locks,
+};
+
+#[derive(Clone, Copy)]
+pub(crate) enum AssetRoute {
+    Gear,
+    Crafting,
+    Shop,
+    Inventory,
+    Discard,
+    Durability,
+    Repair,
+    Other,
+}
+
+impl App {
+    pub(crate) fn asset_route(&self, op: u16, body: &[u8]) -> Option<AssetRoute> {
+        Some(match op {
+            wire::gear_growth::GROW
+            | wire::gear_upgrade::UPGRADE
+            | wire::fusion::FUSE
+            | wire::fusion::SEPARATE => AssetRoute::Gear,
+            18 if wire::discard::DiscardRequest::parse(body).is_ok_and(|request| {
+                !request.includes_shared_materials() || self.shared_materials
+            }) =>
+            {
+                AssetRoute::Discard
+            }
+            21 | 22 | 707 => AssetRoute::Shop,
+            19
+            | 20
+            | 305..=308
+            | 400
+            | wire::consumables::USE
+            | runes::MOUNT
+            | runes::REMOVE
+            | sorting::LOCK
+            | sorting::UNLOCK
+            | trade_locks::LOCK..=trade_locks::CANCEL_UNLOCK => AssetRoute::Inventory,
+            reinforcement::USE_TICKET
+            | wire::forging::FORGE
+            | wire::dimensional::INVEST
+            | wire::enchant::APPLY_BEAD
+            | wire::inheritance::INHERIT
+            | inventory::MOUNT_GUARDIAN_GEM
+            | wire::sockets::OPEN
+            | wire::sockets::INLAY
+            | wire::sockets::AVATAR_OPEN
+            | wire::sockets::AVATAR_INLAY => AssetRoute::Crafting,
+            48 => AssetRoute::Durability,
+            23 => AssetRoute::Repair,
+            18 => AssetRoute::Other,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn inventory_request(
+        &self,
+        s: &mut Session,
+        op: u16,
+        b: &[u8],
+        now: u64,
+    ) -> Result<Vec<Packet>> {
+        if matches!(op, 305..=308) {
+            return self.account_warehouse_request(s, op, b);
+        }
+        if op == wire::consumables::USE {
+            let combat = s.in_active_combat();
+            ensure!(
+                s.account.is_some() && (s.scene == Scene::Town || combat),
+                "当前场景无法使用道具"
+            );
+            let id = s.selected.context("缺少道具使用角色")?;
+            let request = crate::diagnostics::parsed(wire::consumables::UseItem::parse(b))?;
+            crate::diagnostics::record(|f| f.item = Some(request.template));
+            return self.edit_player_assets(id, |_, assets, role| {
+                let before = assets.clone();
+                assets.use_item(
+                    &self.resources.items,
+                    role,
+                    request.source,
+                    request.template,
+                    combat,
+                    now,
+                )?;
+                assets.items.sort_by_key(|item| item.position);
+                let mut packets = vec![
+                    request.ack(true),
+                    inventory::bag_slot_update(
+                        request.slot,
+                        request.source,
+                        assets,
+                        &self.resources.items,
+                    )?,
+                ];
+                packets.extend(inventory::acquired_bag_items(
+                    &before,
+                    assets,
+                    &self.resources.items,
+                )?);
+                Ok(packets)
+            });
+        }
+        if op == 400 {
+            ensure!(
+                s.account.is_some() && s.scene == Scene::Town,
+                "扩容券只能在城镇使用"
+            );
+            let id = s.selected.context("缺少扩容券角色")?;
+            let (slot, source) = inventory::warehouse_ticket_slot(b)?;
+            return self.edit_player_assets(id, |_, assets, role| {
+                assets.expand_warehouse(&self.resources.items, role, source)?;
+                let mut packets = vec![wire::a(400, [1])];
+                packets.extend(crate::projection::containers::warehouse_ticket_update(
+                    slot,
+                    source,
+                    assets,
+                    &self.resources.items,
+                )?);
+                Ok(packets)
+            });
+        }
+        if op == 48 {
+            let [slot] = b else {
+                anyhow::bail!("耐久请求须携带一个装备槽")
+            };
+            if s.scene == Scene::Training {
+                return Ok(vec![]);
+            }
+            ensure!(
+                s.account.is_some() && s.in_active_combat(),
+                "耐久请求需要已加载的存活角色"
+            );
+            let id = s.selected.context("缺少耐久请求角色")?;
+            return self.edit_player_assets(id, |_, assets, _| {
+                assets
+                    .wear_equipment(&self.resources.items, *slot)?
+                    .map(|position| {
+                        inventory::durability_update(position, assets, &self.resources.items)
+                    })
+                    .into_iter()
+                    .collect()
+            });
+        }
+        if op == 23 {
+            ensure!(
+                s.account.is_some() && s.scene == Scene::Town,
+                "普通修理需要在城镇进行"
+            );
+            let request = crate::diagnostics::parsed(inventory::RepairRequest::parse(b))?;
+            let id = s.selected.context("缺少修理请求角色")?;
+            return self.edit_player_assets(id, |_, assets, _| {
+                assets.repair_equipment(&self.resources.items, request.target)?;
+                Ok(vec![request.ack(assets.gold)?])
+            });
+        }
+        if op == 18 {
+            let discard = wire::discard::DiscardRequest::parse(b);
+            if s.scene == Scene::Town
+                || discard.as_ref().is_ok_and(|request| {
+                    !request.includes_shared_materials() || self.shared_materials
+                })
+            {
+                let discard = discard?;
+                ensure!(
+                    !discard.includes_private_crystals() || s.in_active_combat(),
+                    "私有晶块只能在战斗中消耗"
+                );
+                ensure!(
+                    s.account.is_some()
+                        && (s.scene == Scene::Town
+                            || s.in_active_combat()
+                            || (s.scene == Scene::Training
+                                && discard.includes_shared_materials()
+                                && self.shared_materials)),
+                    "当前场景无法丢弃物品"
+                );
+                let id = s.selected.context("缺少丢弃角色")?;
+                let quest_items = discard.includes_quest_slots()
+                    && !self.resources.quests.client_quests.is_empty();
+                let states = quest_items
+                    .then(|| {
+                        self.db
+                            .quest_progress(id, self.resources.quests.client_quests.iter().copied())
+                    })
+                    .transpose()?;
+                return self.edit_player_assets(id, |base, assets, _| {
+                    let previous_locks = trade_locks::rows(assets, 0);
+                    assets.expire_trade_locks(now);
+                    let prior = states
+                        .as_ref()
+                        .map(|states| self.active_quest_rows(states, Some(assets)))
+                        .transpose()?;
+                    operations::discard_items(&discard, assets, &self.resources.items)?;
+                    let mut packets = vec![
+                        discard.ack(),
+                        inventory::main_inventory(base, assets, &self.resources.items)?,
+                    ];
+                    packets.extend(crate::projection::containers::shared_updates(
+                        &discard,
+                        assets,
+                        &self.resources.items,
+                    )?);
+                    packets.extend(crate::projection::containers::restore_after_move(
+                        previous_locks,
+                        assets,
+                        now,
+                    ));
+                    if let Some(states) = &states {
+                        let current = self.active_quest_rows(states, Some(assets))?;
+                        if prior.as_ref() != Some(&current) {
+                            packets.push(wire::quests::active_progress(&current)?);
+                        }
+                    }
+                    Ok(packets)
+                });
+            }
+        }
+        if op == 19
+            && s.scene == Scene::Town
+            && let Some(id) = s.selected
+        {
+            let movement = crate::diagnostics::parsed(BagMove::parse(b))?;
+            if movement.changes_equipment() {
+                crate::diagnostics::route("equipment_change");
+            }
+            crate::diagnostics::record(|f| {
+                f.item = Some(movement.source);
+                f.quantity = Some(movement.quantity)
+            });
+            return self.edit_player_assets(id, |base, assets, role| {
+                let previous_locks = trade_locks::rows(assets, 0);
+                let prior_fame = role.fame(
+                    &self.resources.catalog,
+                    &self.resources.items,
+                    assets.fame_equipment(),
+                );
+                assets.expire_trade_locks(now);
+                if movement.uses_account_warehouse() {
+                    self.check_account_warehouse_stage(assets)?;
+                }
+                let quantity =
+                    operations::move_bag(&movement, assets, &self.resources.items, role)?;
+                assets.items.sort_by_key(|item| item.position);
+                let mut packets = vec![movement.ack(quantity)];
+                packets.extend(crate::projection::containers::movement(
+                    &movement,
+                    base,
+                    id,
+                    assets,
+                    &self.resources.items,
+                )?);
+                let fame = role.fame(
+                    &self.resources.catalog,
+                    &self.resources.items,
+                    assets.fame_equipment(),
+                );
+                if movement.changes_equipment() || fame != prior_fame {
+                    packets.extend(self.equipment_actors(s, assets, fame)?);
+                }
+                packets.extend(crate::projection::containers::restore_after_move(
+                    previous_locks,
+                    assets,
+                    now,
+                ));
+                Ok(packets)
+            });
+        }
+        if op == 20
+            && s.scene == Scene::Town
+            && let Some(id) = s.selected
+        {
+            let sorting = crate::diagnostics::parsed(InventorySort::parse(b))?;
+            return self.edit_player_assets(id, |base, assets, _| {
+                let previous_locks = trade_locks::rows(assets, 0);
+                assets.expire_trade_locks(now);
+                if sorting.uses_account_warehouse() {
+                    self.check_account_warehouse_stage(assets)?;
+                }
+                operations::sort_inventory(&sorting, assets, &self.resources.items)?;
+                assets.items.sort_by_key(|item| item.position);
+                let mut packets = vec![
+                    sorting.acknowledgment(),
+                    sorting.snapshot(base, assets, &self.resources.items)?,
+                ];
+                packets.extend(crate::projection::containers::restore_after_move(
+                    previous_locks,
+                    assets,
+                    now,
+                ));
+                Ok(packets)
+            });
+        }
+        if matches!(op, sorting::LOCK | sorting::UNLOCK) {
+            ensure!(
+                s.account.is_some() && s.scene == Scene::Town,
+                "整理锁需要已入城角色"
+            );
+            let character = s.selected.context("缺少整理锁角色")?;
+            let request = SortLock::parse(b)?;
+            let locked = op == sorting::LOCK;
+            return self.edit_player_assets(character, |_, assets, _| {
+                operations::set_sort_lock(&request, assets, &self.resources.items, locked)?;
+                Ok(vec![request.acknowledgment(locked)])
+            });
+        }
+        if matches!(op, trade_locks::LOCK..=trade_locks::CANCEL_UNLOCK) {
+            ensure!(
+                s.account.is_some() && s.scene == Scene::Town,
+                "交易保护需要已入城角色"
+            );
+            let id = s.selected.context("缺少交易保护角色")?;
+            let request = trade_locks::Request::parse(op, b)?;
+            return self.edit_player_assets(id, |_, assets, _| {
+                let previous_locks = trade_locks::rows(assets, 0);
+                assets.expire_trade_locks(now);
+                let state = assets.change_trade_lock(
+                    &self.resources.items,
+                    request.position,
+                    request.action,
+                    now,
+                )?;
+                let mut packets = vec![request.accepted(state)];
+                packets.extend(crate::projection::containers::restore_after_move(
+                    previous_locks,
+                    assets,
+                    now,
+                ));
+                Ok(packets)
+            });
+        }
+        if matches!(op, runes::MOUNT | runes::REMOVE)
+            && s.scene == Scene::Town
+            && let Some(id) = s.selected
+        {
+            let request = RuneRequest::parse(op, b)?;
+            return self.edit_player_assets(id, |_, assets, role| {
+                if let Some((source, template)) = request.source() {
+                    assets.mount_rune(
+                        &self.resources.items,
+                        role,
+                        request.socket(),
+                        source,
+                        template,
+                    )?;
+                } else {
+                    assets.remove_rune(&self.resources.items, request.socket())?;
+                };
+                assets.items.sort_by_key(|item| item.position);
+                let mut packets =
+                    vec![inventory::talisman_inventory(assets, &self.resources.items)];
+                let fame = role.fame(
+                    &self.resources.catalog,
+                    &self.resources.items,
+                    assets.fame_equipment(),
+                );
+                packets.extend(self.equipment_actors(s, assets, fame)?);
+                packets.push(request.ack());
+                Ok(packets)
+            });
+        }
+        if op != 18 {
+            crate::diagnostics::reject("validate", "wrong_scene");
+        }
+        self.dispatch_scene(s, op, b, now)
+    }
+
+    pub(crate) fn edit_player_assets(
+        &self,
+        id: u16,
+        edit: impl FnOnce(&[u8], &mut Assets, &Role) -> Result<Vec<Packet>>,
+    ) -> Result<Vec<Packet>> {
+        let revision = self.db.asset_revision(id)?;
+        let mut packets = None;
+        let mut gold_delta = None;
+        self.db.edit_assets(id, revision, |assets, role| {
+            let before = assets.gold;
+            packets = Some(edit(self.main_bag_template_for(role)?, assets, role)?);
+            if assets.gold != before {
+                gold_delta = assets.gold.checked_sub(before);
+            }
+            Ok(())
+        })?;
+        crate::diagnostics::record(|f| f.gold_delta = gold_delta);
+        packets.context("缺少已提交资产回执")
+    }
+}

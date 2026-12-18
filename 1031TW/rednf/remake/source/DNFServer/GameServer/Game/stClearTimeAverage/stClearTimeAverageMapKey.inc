@@ -1,0 +1,4 @@
+stClearTimeAverageMapKey::stClearTimeAverageMapKey()
+{
+    clear();
+}

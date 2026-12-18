@@ -1,0 +1,3 @@
+CStackableItem::~CStackableItem()
+{
+}

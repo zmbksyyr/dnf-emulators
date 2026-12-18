@@ -1,0 +1,3 @@
+CItemGenerator::~CItemGenerator()
+{
+}

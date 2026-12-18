@@ -1,0 +1,4 @@
+GlobalScriptTutorial::~GlobalScriptTutorial()
+{
+    clearScript();
+}

@@ -1,0 +1,4 @@
+GameResultType::GameResultType()
+{
+    Clear();
+}

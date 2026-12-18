@@ -1,0 +1,2 @@
+# 保持研发资料原始字节，避免自动换行转换导致 SHA256 清单失配。
+* -text whitespace=cr-at-eol

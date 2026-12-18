@@ -1,0 +1,4 @@
+TournamentRewardItemRate::TournamentRewardItemRate()
+{
+    Clear();
+}

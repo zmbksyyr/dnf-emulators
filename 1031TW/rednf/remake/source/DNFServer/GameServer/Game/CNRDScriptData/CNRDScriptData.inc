@@ -1,0 +1,5 @@
+CNRDScriptData::CNRDScriptData()
+{
+    clear();
+    create();
+}

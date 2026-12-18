@@ -1,0 +1,3 @@
+InterCheckStayTimeEvent::~InterCheckStayTimeEvent()
+{
+}

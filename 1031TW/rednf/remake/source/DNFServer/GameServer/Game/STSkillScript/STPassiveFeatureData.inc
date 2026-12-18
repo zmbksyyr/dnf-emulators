@@ -1,0 +1,4 @@
+STPassiveFeatureData::STPassiveFeatureData()
+{
+    clear();
+}

@@ -1,0 +1,1 @@
+bool delete_pid()

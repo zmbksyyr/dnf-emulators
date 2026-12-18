@@ -1,0 +1,41 @@
+use crate::{Packet, n, u32at};
+use anyhow::{Result, ensure};
+
+pub fn character_options(options: &[u8; 1024]) -> Packet {
+    let mut body = Vec::with_capacity(1028);
+    body.extend(1024u32.to_le_bytes());
+    body.extend(options);
+    n(376, body)
+}
+
+pub fn account_options(
+    packet: &mut Packet,
+    options: Option<&[u8; 510]>,
+    quick_chat: &[Option<[u8; 300]>; 2],
+) -> Result<()> {
+    let previous = u32at(&packet.body, 0)? as usize;
+    ensure!(
+        matches!(previous, 500 | 510) && packet.body.len() == previous + 612,
+        "账号设置基础包不完整"
+    );
+    let mut body = 510u32.to_le_bytes().to_vec();
+    if let Some(options) = options {
+        body.extend(options);
+    } else {
+        body.extend(&packet.body[4..4 + previous]);
+        for _ in 0..(510 - previous) / 2 {
+            body.extend(0x7fffu16.to_le_bytes());
+        }
+    }
+    let tail = &packet.body[4 + previous..];
+    for (original, chat) in tail.as_chunks::<304>().0.iter().zip(quick_chat) {
+        ensure!(u32at(original, 0)? == 300, "快捷聊天基础块缺失");
+        body.extend(300u32.to_le_bytes());
+        match chat {
+            Some(content) => body.extend(content),
+            None => body.extend(&original[4..]),
+        }
+    }
+    packet.body = body;
+    Ok(())
+}

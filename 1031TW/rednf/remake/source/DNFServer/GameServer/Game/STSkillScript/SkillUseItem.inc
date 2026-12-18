@@ -1,0 +1,4 @@
+SkillUseItem::SkillUseItem()
+{
+    clear();
+}

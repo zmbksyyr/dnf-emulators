@@ -1,0 +1,3 @@
+WarRoom::~WarRoom()
+{
+}

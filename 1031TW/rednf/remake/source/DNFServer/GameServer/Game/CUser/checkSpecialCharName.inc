@@ -1,0 +1,1 @@
+bool checkSpecialCharName(char* name)

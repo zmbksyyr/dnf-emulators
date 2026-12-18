@@ -1,0 +1,1 @@
+IArea::IArea(int mapIndex)

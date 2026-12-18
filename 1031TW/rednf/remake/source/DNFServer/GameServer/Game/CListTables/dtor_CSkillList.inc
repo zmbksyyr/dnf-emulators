@@ -1,0 +1,4 @@
+CSkillList::~CSkillList()
+{
+    destroy();
+}

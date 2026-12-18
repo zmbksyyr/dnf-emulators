@@ -1,0 +1,4 @@
+SlotType::SlotType()
+{
+    clear();
+}

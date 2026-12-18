@@ -1,0 +1,3 @@
+CheckStayTimeEvent::~CheckStayTimeEvent()
+{
+}

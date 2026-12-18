@@ -1,0 +1,4 @@
+GreyImage::~GreyImage()
+{
+    reset();
+}

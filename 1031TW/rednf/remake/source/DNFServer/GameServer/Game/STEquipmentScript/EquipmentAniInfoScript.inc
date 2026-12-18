@@ -1,0 +1,4 @@
+EquipmentAniInfoScript::EquipmentAniInfoScript()
+{
+    clear();
+}

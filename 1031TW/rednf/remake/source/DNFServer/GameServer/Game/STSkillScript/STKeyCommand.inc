@@ -1,0 +1,4 @@
+STKeyCommand::STKeyCommand()
+{
+    clear();
+}

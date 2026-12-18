@@ -1,0 +1,3 @@
+void CCeraShopBonusItemEvent::StartEvent()
+{
+}

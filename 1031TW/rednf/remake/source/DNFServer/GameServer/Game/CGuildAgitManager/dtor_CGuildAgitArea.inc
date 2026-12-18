@@ -1,0 +1,3 @@
+CGuildAgitArea::~CGuildAgitArea()
+{
+}

@@ -1,0 +1,15 @@
+[package]
+name="s9-resources"
+version.workspace=true
+edition.workspace=true
+license.workspace=true
+[dependencies]
+anyhow.workspace=true
+blake3.workspace=true
+serde={workspace=true,features=["rc"]}
+serde_json.workspace=true
+aes={version="0.8.4",features=["zeroize"]}
+encoding_rs="0.8"
+flate2.workspace=true
+rmp-serde.workspace=true
+memchr="2"

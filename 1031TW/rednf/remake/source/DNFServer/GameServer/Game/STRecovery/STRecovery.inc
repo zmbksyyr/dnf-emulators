@@ -1,0 +1,4 @@
+STRecovery::STRecovery()
+{
+    clear();
+}

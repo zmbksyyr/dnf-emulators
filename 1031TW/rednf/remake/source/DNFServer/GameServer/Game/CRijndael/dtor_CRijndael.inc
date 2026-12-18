@@ -1,0 +1,3 @@
+CRijndael::~CRijndael()
+{
+}

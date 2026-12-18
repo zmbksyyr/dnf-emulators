@@ -1,0 +1,17 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "GameNative", "GameNative\GameNative.vcxproj", "{8549BC5B-4AC9-5DE4-AE38-A07B811FE9B1}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "MultiInstance", "MultiInstance\MultiInstance.vcxproj", "{E1333248-A2D7-51D0-ACDC-E37E4A09FD0E}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Release|x64 = Release|x64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{8549BC5B-4AC9-5DE4-AE38-A07B811FE9B1}.Release|x64.ActiveCfg = Release|x64
+		{8549BC5B-4AC9-5DE4-AE38-A07B811FE9B1}.Release|x64.Build.0 = Release|x64
+		{E1333248-A2D7-51D0-ACDC-E37E4A09FD0E}.Release|x64.ActiveCfg = Release|x64
+		{E1333248-A2D7-51D0-ACDC-E37E4A09FD0E}.Release|x64.Build.0 = Release|x64
+	EndGlobalSection
+EndGlobal

@@ -1,0 +1,1 @@
+StageMapList::~StageMapList() {}

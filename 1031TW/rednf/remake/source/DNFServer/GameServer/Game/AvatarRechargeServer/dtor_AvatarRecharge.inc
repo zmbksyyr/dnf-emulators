@@ -1,0 +1,3 @@
+ARAD::SCRIPT::AvatarRecharge::~AvatarRecharge()
+{
+}

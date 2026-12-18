@@ -1,0 +1,1 @@
+DBDispatcher::DBDispatcher() throw()

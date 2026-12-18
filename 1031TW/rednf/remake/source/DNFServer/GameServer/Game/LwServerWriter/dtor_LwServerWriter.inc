@@ -1,0 +1,3 @@
+LwServerWriter::~LwServerWriter()
+{
+}

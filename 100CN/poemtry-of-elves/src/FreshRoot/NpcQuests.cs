@@ -1,0 +1,43 @@
+using System;
+using System.Linq;
+using System.Collections.Generic;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+namespace FreshRoot;
+public static class NpcQuests {
+ public sealed record Definition(uint Id,string Type,int[] Data);
+ private static readonly Lazy<Dictionary<uint,Definition>> Catalog=new(()=>{
+  var a=typeof(NpcQuests).Assembly;using var f=a.GetManifestResourceStream(a.GetManifestResourceNames().Single(n=>n.EndsWith("npc-quests.json")));
+  return JsonSerializer.Deserialize<Definition[]>(f).ToDictionary(q=>q.Id);
+ });
+ public static bool Handles(uint id)=>Catalog.Value.ContainsKey(id);
+ public static bool Eligible(CharRow row,uint id)=>row!=null&&Handles(id)&&QuestCatalog.CharacterEligible(row,id)&&CharStore.GetAcceptedQuests(row).Contains(id)&&!CharStore.GetCompletedQuests(row).Contains(id);
+ public static uint Remaining(CharRow row,uint id){
+  var q=Catalog.Value[id];int count=(q.Data.Length-1)/2;uint mask=0;
+  long missing=0;for(int i=0;i<count;i++)missing+=Math.Max(0,q.Data[i*2+1]-QuestCollectionDrops.Held(row,q.Data[i*2]));mask=(uint)Math.Min(511,missing);
+  if(!AwakeningDialogue.Ready(row,id))mask|=1u<<(count==0?0:9);
+  return mask;
+ }
+ public static int[] Items(uint id)=>Catalog.Value[id].Data.SkipLast(1).ToArray();
+}
+public sealed partial class CharStore {
+ public CharRow MeetQuestNpc(CharRow row,uint id){
+  if(!NpcQuests.Eligible(row,id))return null;
+  if(AwakeningDialogue.Ready(row,id))return row;
+  var root=JsonNode.Parse(row.StateJson).AsObject();var flags=root["npc_quest_ready"] as JsonObject??new JsonObject();flags[id.ToString()]=true;root["npc_quest_ready"]=flags;
+  return CommitCharacterState(row,root.ToJsonString());
+ }
+ public CharRow ResetQuestNpc(CharRow row,uint id){
+  var root=JsonNode.Parse(row.StateJson).AsObject();(root["npc_quest_ready"] as JsonObject)?.Remove(id.ToString());return CommitCharacterState(row,root.ToJsonString());
+ }
+ public (CharRow Row,List<(int Slot,long Item,long Count)> Updates) FinishQuestNpc(CharRow row,uint id){
+  if(WorldTreeStory.Handles(id))return FinishWorldTreeStory(row,id);
+  var updates=new List<(int Slot,long Item,long Count)>();if(!NpcQuests.Eligible(row,id)||NpcQuests.Remaining(row,id)!=0)return(null,updates);
+  var inv=GetInventory(row);var data=NpcQuests.Items(id);
+  for(int j=0;j<data.Length;j+=2){long left=data[j+1];for(int i=inv.Count-1;i>=0&&left>0;i--)if(inv[i].ItemId==data[j]){var item=inv[i];long used=Math.Min(left,item.Count);left-=used;inv.RemoveAt(i);if(item.Count>used)inv.Add((item.Slot,item.ItemId,item.Count-used));updates.Add((item.Slot,item.Count>used?item.ItemId:4294967295L,item.Count-used));}if(left>0)return(null,new());}
+  if(!PlanGuideReward(row,id,inv,updates))return(null,new());
+  var state=WithCompletedQuests(WithAcceptedQuests(WithInventory(row.StateJson,inv),GetAcceptedQuests(row).Where(q=>q!=id).ToList()),GetCompletedQuests(row).Append(id).Distinct().ToList());
+  var root=JsonNode.Parse(state).AsObject();MarkGuideReward(root,id);(root["npc_quest_ready"] as JsonObject)?.Remove(id.ToString());var saved=CommitCharacterState(row,root.ToJsonString());return(saved,saved==null?new():updates);
+ }
+}
+

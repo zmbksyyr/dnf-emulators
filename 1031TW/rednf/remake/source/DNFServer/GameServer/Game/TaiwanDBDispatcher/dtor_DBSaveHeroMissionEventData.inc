@@ -1,0 +1,3 @@
+DBSaveHeroMissionEventData::~DBSaveHeroMissionEventData()
+{
+}

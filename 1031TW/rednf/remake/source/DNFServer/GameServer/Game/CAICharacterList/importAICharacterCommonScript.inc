@@ -1,0 +1,1 @@
+bool importAICharacterCommonScript(STAICharacterCommonScript* script,

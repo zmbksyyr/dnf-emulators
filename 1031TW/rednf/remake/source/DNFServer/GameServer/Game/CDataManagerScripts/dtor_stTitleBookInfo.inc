@@ -1,0 +1,1 @@
+stTitleBookInfo::~stTitleBookInfo() {}

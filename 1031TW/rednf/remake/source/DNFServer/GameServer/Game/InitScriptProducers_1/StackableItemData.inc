@@ -1,0 +1,4 @@
+StackableItemData::StackableItemData()
+{
+    clear();
+}

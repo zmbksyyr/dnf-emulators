@@ -1,0 +1,4 @@
+SimpleEncryption::~SimpleEncryption()
+{
+    uninitialize();
+}

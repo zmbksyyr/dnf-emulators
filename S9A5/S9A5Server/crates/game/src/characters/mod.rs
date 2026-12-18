@@ -1,0 +1,101 @@
+mod fame;
+
+use crate::skills::Row;
+use anyhow::{Context, Result, ensure};
+use resources::{Career, Catalog};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Role {
+    pub id: u16,
+    pub name: String,
+    pub job: u8,
+    pub grow: u8,
+    pub level: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experience: Option<u64>,
+    pub stage: u8,
+    pub bonus_sp: i32,
+    pub bonus_tp: i32,
+    pub skills: Vec<Row>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub created: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_town: Option<resources::TownSpawn>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_tutorial: Option<u32>,
+}
+impl Role {
+    pub fn new_character(catalog: &Catalog, name: String, job: u8, grow: u8) -> Result<Self> {
+        ensure!(
+            !name.is_empty() && name.trim() == name && name.chars().all(char::is_alphanumeric),
+            "角色名字无效"
+        );
+        let career = catalog.jobs.get(&job).context("职业不存在")?;
+        let grow = if career.branches == [0] && grow == 1 {
+            0
+        } else {
+            grow
+        };
+        ensure!(career.supports_creation(grow), "职业分支不可创建");
+        let mut role = Self {
+            id: 0,
+            name,
+            job,
+            grow,
+            level: 1,
+            experience: None,
+            stage: 0,
+            bonus_sp: 0,
+            bonus_tp: 0,
+            skills: Vec::new(),
+            created: true,
+            last_town: None,
+            pending_tutorial: None,
+        };
+        role.refresh(catalog, false)?;
+        role.points(catalog)?;
+        Ok(role)
+    }
+
+    pub fn complete_tutorial(&mut self, dungeon: u32) -> Result<()> {
+        ensure!(self.pending_tutorial == Some(dungeon), "当前角色没有此教程");
+        self.pending_tutorial = None;
+        Ok(())
+    }
+
+    pub fn career<'a>(&self, c: &'a Catalog) -> Result<&'a Career> {
+        c.jobs.get(&self.job).context("unknown job")
+    }
+
+    pub fn cumulative_experience(&self, c: &Catalog) -> Result<u64> {
+        let level = usize::from(self.level);
+        let minimum = *c
+            .experience
+            .get(level.checked_sub(1).context("角色等级不能为零")?)
+            .context("角色等级超出经验表")?;
+        Ok(self.experience.unwrap_or(minimum).max(minimum))
+    }
+
+    pub fn gain_experience(&mut self, c: &Catalog, award: u64) -> Result<()> {
+        let cap = *c.experience.last().context("缺少累计经验表")?;
+        let current = self.cumulative_experience(c)?;
+        let total = current.saturating_add(award).min(cap);
+        let level = u8::try_from(c.experience.partition_point(|&start| start <= total))?;
+        if level > self.level {
+            self.level = level;
+            self.refresh(c, false)?;
+            self.points(c)?;
+        }
+        self.experience = Some(total);
+        Ok(())
+    }
+}
+
+pub trait Repository {
+    fn roles(&self) -> Result<Vec<Role>>;
+    fn roster(&self) -> Result<Vec<(u16, Role)>>;
+    fn role_at_slot(&self, slot: u16) -> Result<Role>;
+    fn get(&self, id: u16) -> Result<Role>;
+    fn change<T>(&self, id: u16, edit: impl FnOnce(&mut Role) -> Result<T>) -> Result<T>;
+}

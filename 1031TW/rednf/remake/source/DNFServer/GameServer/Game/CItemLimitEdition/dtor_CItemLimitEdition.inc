@@ -1,0 +1,3 @@
+CItemLimitEdition::~CItemLimitEdition()
+{
+}

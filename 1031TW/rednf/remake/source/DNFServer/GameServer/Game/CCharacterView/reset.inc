@@ -1,0 +1,4 @@
+void CCharacterView::reset()
+{
+    disableSaveCharacView();
+}

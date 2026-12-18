@@ -1,0 +1,1 @@
+CAICharacter::getIndepentDropItem() const

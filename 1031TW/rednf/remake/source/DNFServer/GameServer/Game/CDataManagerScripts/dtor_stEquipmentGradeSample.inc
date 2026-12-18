@@ -1,0 +1,1 @@
+stEquipmentGradeSample::~stEquipmentGradeSample() {}

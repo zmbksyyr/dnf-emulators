@@ -1,0 +1,8 @@
+{
+  "directory": 40701,
+  "ordinary": 40702,
+  "gm": 40703,
+  "island": 40704,
+  "database": "fixture.sqlite3",
+  "run_directory": "."
+}

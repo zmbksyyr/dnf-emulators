@@ -1,0 +1,1 @@
+STTowerFullDialog::STTowerFullDialog()

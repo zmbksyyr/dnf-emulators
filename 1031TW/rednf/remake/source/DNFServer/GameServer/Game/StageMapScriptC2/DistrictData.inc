@@ -1,0 +1,4 @@
+DistrictData::DistrictData()
+{
+    clear();
+}

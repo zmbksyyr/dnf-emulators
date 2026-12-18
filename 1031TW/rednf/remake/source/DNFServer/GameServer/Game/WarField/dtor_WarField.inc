@@ -1,0 +1,3 @@
+WarField::~WarField()
+{
+}

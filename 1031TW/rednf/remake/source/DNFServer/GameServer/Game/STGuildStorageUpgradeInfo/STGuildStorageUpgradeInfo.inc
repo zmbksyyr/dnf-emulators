@@ -1,0 +1,4 @@
+STGuildStorageUpgradeInfo::STGuildStorageUpgradeInfo()
+{
+    clear();
+}

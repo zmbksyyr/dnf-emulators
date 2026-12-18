@@ -1,0 +1,3 @@
+InGameEventScript::~InGameEventScript()
+{
+}

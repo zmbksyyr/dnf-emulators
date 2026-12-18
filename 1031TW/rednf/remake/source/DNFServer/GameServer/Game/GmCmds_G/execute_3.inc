@@ -1,0 +1,3 @@
+void CVillageAttackedStopCmd::execute()
+{
+}

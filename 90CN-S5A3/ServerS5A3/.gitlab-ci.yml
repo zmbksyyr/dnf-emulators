@@ -1,0 +1,10 @@
+# GitHub is authoritative. This optional mirror check is never a release gate.
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+    - when: never
+mirror-notice:
+  image: alpine:3.22
+  script:
+    - echo 'Source and PRs https://github.com/Cec1c/ServerS5A3'
+    - echo 'GitGud is an asynchronous mirror. Linux CI runs on GitHub.'

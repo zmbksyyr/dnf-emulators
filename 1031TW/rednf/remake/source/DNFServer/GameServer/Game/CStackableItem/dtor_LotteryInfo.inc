@@ -1,0 +1,1 @@
+LotteryInfo::~LotteryInfo() {}

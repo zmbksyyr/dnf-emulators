@@ -1,0 +1,3 @@
+AvatarFixedHiddenOptionServer::AvatarFixedHiddenOptionServer()
+{
+}

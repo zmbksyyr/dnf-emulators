@@ -1,0 +1,3 @@
+InterSelectMobileAuthReward::~InterSelectMobileAuthReward()
+{
+}

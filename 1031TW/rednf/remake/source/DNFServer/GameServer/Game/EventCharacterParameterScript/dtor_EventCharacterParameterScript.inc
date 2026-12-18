@@ -1,0 +1,1 @@
+EventCharacterParameterScript::~EventCharacterParameterScript() {}

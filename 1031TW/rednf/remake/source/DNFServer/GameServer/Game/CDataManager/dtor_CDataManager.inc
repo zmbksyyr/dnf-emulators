@@ -1,0 +1,4 @@
+CDataManager::~CDataManager()
+{
+    destroy();
+}

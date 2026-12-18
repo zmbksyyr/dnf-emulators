@@ -1,0 +1,1 @@
+bool Neof_registerSignalHandlers()

@@ -1,0 +1,4 @@
+CItemList::~CItemList()
+{
+    destroy();
+}

@@ -1,0 +1,4 @@
+void CHadesServerProxy::OnDisconnect()
+{
+    RunConnTimer();
+}

@@ -1,0 +1,1 @@
+CraneMinigameManager::~CraneMinigameManager() {}

@@ -1,0 +1,4 @@
+SigAradJumpingCharacter::SigAradJumpingCharacter()
+{
+    init();
+}

@@ -1,0 +1,1 @@
+bool CItemLimitEditionMgr::empty() const

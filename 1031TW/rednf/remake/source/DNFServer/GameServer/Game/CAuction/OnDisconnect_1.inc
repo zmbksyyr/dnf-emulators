@@ -1,0 +1,4 @@
+void CCeraAuctionServerProxy::OnDisconnect()
+{
+    Init();
+}

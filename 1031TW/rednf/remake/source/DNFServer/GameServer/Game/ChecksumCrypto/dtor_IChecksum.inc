@@ -1,0 +1,3 @@
+IChecksum::~IChecksum()
+{
+}

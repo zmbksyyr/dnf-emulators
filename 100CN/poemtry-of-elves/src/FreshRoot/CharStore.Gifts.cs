@@ -1,0 +1,104 @@
+using System.Collections.Generic;
+using System;
+using System.IO;
+using System.Text.Json;
+using System.Linq;
+using System.Data.Common;
+using Npgsql;
+
+namespace FreshRoot;
+
+public sealed partial class CharStore
+{
+    internal static CharRow PreviewGift(CharRow row,GiftCatalog.Plan plan){
+        string state=PetInventory.Write(WithAvatarInventory(WithInventory(row.StateJson,plan.Inventory),plan.Avatars,null,plan.InitialSockets),PetInventory.NormalizeArtifactSlots(PetInventory.NormalizeSeeds(plan.Pets)));
+        if(plan.Medals.Count>0){var bag=GetMedals(row);if(!TryAddMedals(bag,plan.Medals))throw new InvalidDataException("Medal inventory is full");state=WithMedals(state,bag);}
+        return row with{StateJson=state};
+    }
+    public CharRow CommitGift(CharRow expected,GiftCatalog.Plan plan)
+    {
+        var planPets=PetInventory.NormalizeArtifactSlots(PetInventory.NormalizeSeeds(plan.Pets));
+        string state=WithAvatarInventory(WithInventory(expected.StateJson,plan.Inventory),plan.Avatars,null,plan.InitialSockets);
+        state=PetInventory.Write(state,planPets);
+        var previous=GetInventory(expected);
+        var invClean=new System.Collections.Generic.List<(int Slot,long ItemId,long Count)>();
+        var miangJades=JadeInventory.ReadState(state);
+        var miangCompasses=JadeInventory.ReadCompassState(state);
+        bool miangChanged=false;
+        foreach(var item in plan.Inventory) {
+            bool isNew=!previous.Any(old=>old.Slot==item.Slot&&old.ItemId==item.ItemId);
+            if(isNew && JadeInventory.IsCompass(item.ItemId)) {
+                for(long c=0;c<item.Count;c++){int cs=JadeInventory.FreeCompassSlot(miangCompasses);if(cs<0)return null;var raw=JadeInventory.CreateCompass(item.ItemId);BitConverter.GetBytes((ushort)cs).CopyTo(raw,0);miangCompasses.Add(new(cs,item.ItemId,raw));}
+                miangChanged=true;continue;
+            }
+            if(isNew && JadeInventory.IsJade(item.ItemId)) {
+                for(long c=0;c<item.Count;c++){int js=JadeInventory.FreeSlot(miangJades,item.ItemId);if(js<0)return null;var raw=JadeInventory.Create(item.ItemId,1);BitConverter.GetBytes((ushort)js).CopyTo(raw,0);miangJades.Add(new(js,item.ItemId,raw));}
+                miangChanged=true;continue;
+            }
+            invClean.Add(item);
+            int maximum=RepairCatalog.MaxDurability((int)item.ItemId);
+            if(maximum>0&&isNew)state=WithDurability(state,item.Slot,maximum);
+        }
+        if(miangChanged){state=WithInventory(state,invClean);state=JadeInventory.WriteState(state,miangJades);state=JadeInventory.WriteCompassState(state,miangCompasses);}
+        if(plan.Medals.Count>0){var bag=GetMedals(expected);if(!TryAddMedals(bag,plan.Medals))return null;state=WithMedals(state,bag);}
+        var candidate=expected with {StateJson=state};
+        if(!GetInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(invClean.OrderBy(i=>i.Slot))
+            || !GetAvatarInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(plan.Avatars.OrderBy(i=>i.Slot))
+            || !PetInventory.Read(candidate).OrderBy(i=>i.Slot).SequenceEqual(planPets.OrderBy(i=>i.Slot)))return null;
+        return plan.Rewards.Any(r=>r.Kind=="premium")?CommitPremiumGift(expected,state,plan.Rewards):CommitCharacterState(expected,state);
+    }
+    private CharRow CommitCharacterState(CharRow expected,string state,int ceraCost=0,int? level=null)
+    {
+        var updated=expected with {StateJson=state,Level=level??expected.Level};
+        if(PostgresUp)
+        {
+            try
+            {
+                using var connection=new NpgsqlConnection(_cfg.ConnectionString);
+                ((DbConnection)(object)connection).Open();
+                using var tx=ceraCost>0 ? connection.BeginTransaction() : null;
+                using var command=new NpgsqlCommand("UPDATE characters SET state_json=@next, revision=revision+1 WHERE id=@id AND account_id=@account AND state_json=@previous",connection);
+                command.Parameters.AddWithValue("next",state);command.Parameters.AddWithValue("previous",expected.StateJson);
+                command.Parameters.AddWithValue("id",expected.Id);command.Parameters.AddWithValue("account",expected.AccountId);
+                command.Transaction=tx;
+                if(command.ExecuteNonQuery()!=1)return null;
+                if(tx!=null){DebitInTransaction(connection,tx,expected.AccountId,ceraCost);tx.Commit();}
+                return updated;
+            }
+            catch(Exception ex)
+            {
+                _log.Write("DIAG gift persistence rejected (database was not switched): "+ex.Message);
+                return null;
+            }
+        }
+        lock(_gate)
+        {
+            int index=_file.Characters.FindIndex(c=>c.Id==expected.Id && c.AccountId==expected.AccountId && c.StateJson==expected.StateJson);
+            if(index<0)return null;
+            int wallet = _file.AccountCera.GetValueOrDefault(expected.AccountId);
+            if(ceraCost<0 || wallet<ceraCost)return null;
+            if(ceraCost>0)_file.AccountCera[expected.AccountId]=wallet-ceraCost;
+            _file.Characters[index]=updated;
+            string temporary=_filePath+".gift-"+Guid.NewGuid().ToString("N")+".tmp";
+            try
+            {
+                using(var output=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                {
+                    JsonSerializer.Serialize(output,_file);output.Flush(true);
+                }
+                File.Move(temporary,_filePath,true);
+                return updated;
+            }
+            catch(Exception ex)
+            {
+                _file.Characters[index]=expected;
+                if(ceraCost>0)_file.AccountCera[expected.AccountId]=wallet;
+                try { if(File.Exists(temporary))File.Delete(temporary); } catch(IOException) {} catch(UnauthorizedAccessException) {}
+                _log.Write("DIAG gift persistence failed; source and rewards rolled back: "+ex.Message);
+                return null;
+            }
+        }
+    }
+}
+
+

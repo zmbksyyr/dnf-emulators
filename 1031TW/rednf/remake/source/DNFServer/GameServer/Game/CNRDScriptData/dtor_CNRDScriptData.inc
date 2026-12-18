@@ -1,0 +1,4 @@
+CNRDScriptData::~CNRDScriptData()
+{
+    destroy();
+}

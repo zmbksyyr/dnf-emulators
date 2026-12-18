@@ -1,0 +1,687 @@
+use super::*;
+use std::borrow::Cow;
+use Field::*;
+
+#[derive(Clone, Copy)]
+enum Field {
+    Name,
+    AttachType,
+    Icon,
+    EquipmentType,
+    AmalgamationPart,
+    Durability,
+    SubType,
+    Rarity,
+    Grade,
+    MountingSlot,
+    MinimumLevel,
+    MaximumLevel,
+    UsableJob,
+    UsableGrowtype,
+    RequiredJobSkill,
+    CreatureSpecies,
+    CreatureMinimumLevel,
+    ItemCategory,
+    AvatarFuncFilter,
+    AvatarSelectAbility,
+    AvatarTypeSelect,
+    EmblemSocketDefault,
+    CreateRandomOption,
+    FixedOptionLevel,
+    Count,
+}
+
+#[derive(Default)]
+pub(super) struct Fields<'a> {
+    values: [Option<Cow<'a, [Token]>>; Field::Count as usize],
+    pub(super) parent: Option<String>,
+    unsupported: bool,
+    discard_blocked: bool,
+    personal_warehouse_blocked: bool,
+    account_warehouse_blocked: bool,
+    special_shop_cost: bool,
+    repair: Vec<(&'static str, i32)>,
+    fame: Option<i32>,
+    fame_addition: Option<i32>,
+    fame_table: Option<(String, i32)>,
+    fame_excluded: bool,
+    reinforcement_blocked: bool,
+    forging_blocked: bool,
+    dimensional_blocked: bool,
+    dimensional_role_levels: Option<[u8; 2]>,
+    reinforcement_discount: Option<f32>,
+    amplification_discount: Option<f32>,
+    enhancement_level_curve: bool,
+    enchant_blocked: bool,
+    inheritance_blocked: bool,
+    pub(super) growth_parent: Option<String>,
+}
+
+fn lowercase(value: &str) -> Cow<'_, str> {
+    if value.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(value.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(value)
+    }
+}
+
+impl<'a> Fields<'a> {
+    pub(super) fn parse(tokens: &'a [Token]) -> Self {
+        Self::parse_with(tokens, Cow::Borrowed)
+    }
+
+    // A leaf borrows the current script. Only imported parents survive the visitor.
+    fn parse_with<'t>(tokens: &'t [Token], keep: impl Fn(&'t [Token]) -> Cow<'a, [Token]>) -> Self {
+        let mut fields = Self::default();
+        let mut block_tags: Vec<_> = tokens
+            .iter()
+            .filter_map(|token| text(Some(token), 3)?.strip_prefix("[/"))
+            .collect();
+        block_tags.sort_unstable();
+        block_tags.dedup();
+        let mut blocks = Vec::new();
+        for (key, values) in sections(tokens) {
+            let key = lowercase(key);
+            let key = key.as_ref();
+            fields.discard_blocked |= blocks_discard(key, values);
+            fields.personal_warehouse_blocked |= blocks_warehouse(key, values, false);
+            fields.account_warehouse_blocked |= blocks_warehouse(key, values, true);
+            fields.special_shop_cost |= special_shop_cost(key);
+            match key {
+                "[level section ability]" | "[level linear ability]" => fields.enhancement_level_curve = true,
+                "[impossible contents]" => {
+                    for value in values.iter().filter_map(|token| text(Some(token), 6)) {
+                        match value {
+                            "upgrade" => fields.reinforcement_blocked = true,
+                            "enchant upgrade" => fields.enchant_blocked = true,
+                            "separate upgrade" => fields.forging_blocked = true,
+                            "amplify upgrade" => fields.dimensional_blocked = true,
+                            "succession" | "inherit" => (),
+                            _ => continue,
+                        }
+                        fields.inheritance_blocked = true;
+                    }
+                }
+                "[remodel group]" | "[rental type]" | "[usable period]"
+                    if integer(values.first()).is_some_and(|value| value > 0) =>
+                {
+                    fields.inheritance_blocked = true;
+                    fields.forging_blocked |= key == "[remodel group]";
+                }
+                "[expiration date]" if !values.is_empty() => fields.inheritance_blocked = true,
+                "[limit upgradable level]" => match dimensional::role_levels(values) {
+                    Some(levels) if fields.dimensional_role_levels.is_none() => fields.dimensional_role_levels = levels,
+                    Some(_) => (),
+                    None => fields.dimensional_blocked = true,
+                },
+                _ => (),
+            }
+            if let Some(end) = key.strip_prefix("[/") {
+                if blocks.last() == Some(&end) {
+                    blocks.pop();
+                }
+            } else {
+                if blocks.is_empty() {
+                    match (key, values) {
+                        ("[fame value]", [value]) => fields.fame = integer(Some(value)),
+                        ("[add fame value]", [value]) => fields.fame_addition = integer(Some(value)),
+                        ("[fame table]", [name, index]) => {
+                            fields.fame_table = text(Some(name), 6)
+                                .zip(integer(Some(index)))
+                                .map(|(name, index)| (name.to_ascii_lowercase(), index));
+                        }
+                        ("[fame value exclusion]", _) => fields.fame_excluded = true,
+                        ("[upgrade cost discount]", [rate, reinforcement, amplification]) => {
+                            let discount = |mode| match integer(Some(mode)) {
+                                Some(0) => Some(0.0),
+                                Some(1) => crate::equipment::reinforcement::factor(rate).ok(),
+                                _ => None,
+                            };
+                            fields.reinforcement_discount = discount(reinforcement);
+                            fields.amplification_discount = discount(amplification);
+                        }
+                        _ => ()
+                    }
+                    let op = match key {
+                        "[grade]" => "grade",
+                        "[price]" => "price",
+                        "[value]" => "value",
+                        "[repair price]" => "repair",
+                        "[add price]" => "add_price",
+                        "[add value]" => "add_value",
+                        "[add repair price]" => "add_repair",
+                        "[import script]" => "import",
+                        "[level section ability]" | "[level linear ability]" => "level",
+                        _ => "",
+                    };
+                    if !op.is_empty() {
+                        let value = match values {
+                            [token] if token.kind == 0 => token.value,
+                            _ => i32::MIN,
+                        };
+                        fields.repair.push((op, value));
+                    }
+                }
+                if let Some(tag) = key.strip_prefix('[')
+                    && let Ok(index) = block_tags.binary_search(&tag)
+                {
+                    blocks.push(block_tags[index]);
+                }
+            }
+            // Retain only fields this equipment model actually interprets.
+            let stored = match key {
+                "[name]" => Name,
+                "[attach type]" => AttachType,
+                "[icon]" => Icon,
+                "[equipment type]" => EquipmentType,
+                "[amalgamation part]" => AmalgamationPart,
+                "[durability]" => Durability,
+                "[sub type]" => SubType,
+                "[rarity]" => Rarity,
+                "[grade]" => Grade,
+                "[mounting slot]" => MountingSlot,
+                "[minimum level]" => MinimumLevel,
+                "[maximum level]" => MaximumLevel,
+                "[usable job]" => UsableJob,
+                "[usable growtype]" | "[useable growtype]" => UsableGrowtype,
+                "[required job skill]" => RequiredJobSkill,
+                "[creature species]" => CreatureSpecies,
+                "[creature minimum level]" => CreatureMinimumLevel,
+                "[item category]" => ItemCategory,
+                "[avatar func filter]" => AvatarFuncFilter,
+                "[avatar select ability]" => AvatarSelectAbility,
+                "[avatar type select]" => AvatarTypeSelect,
+                "[emblem socket default]" => EmblemSocketDefault,
+                "[create random option]" => CreateRandomOption,
+                "[fixed option level]" => FixedOptionLevel,
+                "[expiration date]" => {
+                    fields.unsupported |= !values.is_empty();
+                    continue;
+                }
+                "[usable period]" | "[daily delete item]" => {
+                    fields.unsupported |= !values.is_empty() && integer(values.first()) != Some(0);
+                    continue;
+                }
+                "[fatiguetime monthly delete]"
+                | "[monthly delete]"
+                | "[weekly delete item]"
+                | "[clear avatar]"
+                | "[random clear avatar]"
+                | "[spectrum avatar]" => {
+                    fields.unsupported = true;
+                    continue;
+                }
+                "[import script]" => {
+                    if let Some(parent) = text(values.first(), 6) {
+                        fields.parent = Some(resource_path("equipment", parent));
+                    } else {
+                        fields.unsupported = true;
+                    }
+                    continue;
+                }
+                "[import ability script]" => {
+                    if let [id, path] = values
+                        && integer(Some(id)).is_some_and(|id| id > 0)
+                        && let Some(path) = text(Some(path), 6)
+                    {
+                        fields.growth_parent = Some(resource_path("equipment", path));
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            let slot = &mut fields.values[stored as usize];
+            if matches!(stored, UsableJob | UsableGrowtype | RequiredJobSkill | CreateRandomOption)
+                && let Some(existing) = slot
+            {
+                existing.to_mut().extend_from_slice(values);
+            } else {
+                *slot = Some(keep(values));
+            }
+        }
+        fields
+    }
+}
+
+#[test]
+fn equipment_fields_preserve_overrides_and_inheritance() {
+    let tag = |key: &str| Token { kind: 3, value: 0, text: Some(key.into()) };
+    let int = |value| Token { kind: 0, value, text: None };
+    let parent = Fields::parse_with(
+        &[tag("[fixed option level]"), int(4), tag("[grade]"), int(9)],
+        |v| Cow::Owned(v.to_vec()),
+    );
+    let sources = HashMap::from([("equipment/base.equ".into(), parent)]);
+    let tokens = [
+        tag("[import script]"), Token { kind: 6, value: 0, text: Some("base.equ".into()) },
+        tag("[grade]"), int(1), tag("[GRADE]"), int(2),
+        tag("[usable growtype]"), int(3), tag("[useable growtype]"), int(4),
+        tag("[scope]"), tag("[fame value]"), int(99), tag("[/scope]"),
+    ];
+    let root = Fields::parse(&tokens);
+    assert_eq!(root.fame, None);
+    assert!(matches!(root.values[Grade as usize], Some(Cow::Borrowed(_))));
+    assert_eq!(root.values[UsableGrowtype as usize].as_deref().unwrap(), [int(3), int(4)]);
+    let chain = layers(&root, &sources).unwrap();
+    assert_eq!(growth_field(&chain, &sources, Grade).unwrap(), [int(2)]);
+    assert_eq!(growth_field(&chain, &sources, FixedOptionLevel).unwrap(), [int(4)]);
+}
+
+fn item_fame(chain: &[&Fields], tables: &FameTables) -> u32 {
+    if chain.iter().any(|layer| layer.fame_excluded) {
+        return 0;
+    }
+    let base = chain.iter().find_map(|layer| {
+        layer.fame.or_else(|| {
+            let (name, index) = layer.fame_table.as_ref()?;
+            tables.get(name)?.get(index).copied()
+        })
+    }).unwrap_or(0);
+    let additional = chain.iter().find_map(|layer| layer.fame_addition).unwrap_or(0);
+    base.saturating_add(additional).max(0) as u32
+}
+
+pub(super) fn load_imports(
+    archive: &mut Archive,
+    root: &Fields,
+    sources: &mut HashMap<String, Fields<'static>>,
+) -> Result<()> {
+    let mut pending = Vec::new();
+    pending.extend(root.parent.iter().chain(&root.growth_parent).cloned());
+    while let Some(path) = pending.pop() {
+        if sources.contains_key(&path) {
+            continue;
+        }
+        let fields = Fields::parse_with(&archive.read_tokens(&path)?, |v| Cow::Owned(v.to_vec()));
+        pending.extend(fields.parent.iter().chain(&fields.growth_parent).cloned());
+        sources.insert(path, fields);
+    }
+    Ok(())
+}
+
+pub(super) fn layers<'a>(
+    mut fields: &'a Fields<'a>,
+    sources: &'a HashMap<String, Fields<'static>>,
+) -> Option<Vec<&'a Fields<'a>>> {
+    let mut chain: Vec<&Fields> = Vec::new();
+    loop {
+        if fields.unsupported
+            || chain.len() >= 32
+            || chain.iter().any(|&old| std::ptr::eq(old, fields))
+        {
+            return None;
+        }
+        chain.push(fields);
+        match fields.parent.as_deref() {
+            Some(parent) => fields = sources.get(parent)?,
+            None => return Some(chain),
+        }
+    }
+}
+
+fn growth_field<'a>(
+    chain: &[&'a Fields<'a>],
+    sources: &'a HashMap<String, Fields<'static>>,
+    tag: Field,
+) -> Option<&'a [Token]> {
+    let mut visited = HashSet::new();
+    for mut layer in chain.iter().copied() {
+        loop {
+            if let Some(tokens) = layer.values[tag as usize].as_deref() {
+                return Some(tokens);
+            }
+            let Some(path) = &layer.growth_parent else { break };
+            if !visited.insert(path) || visited.len() > 32 {
+                break;
+            }
+            let Some(parent) = sources.get(path) else { break };
+            layer = parent;
+        }
+    }
+    None
+}
+
+fn prices_for(chain: &[&Fields]) -> Option<[i32; 4]> {
+    fn read(chain: &[&Fields], state: &mut [i32; 4]) -> Option<()> {
+        let (file, parent) = chain.split_first()?;
+        if let Some(index) = file.repair.iter().position(|(op, _)| *op == "import") {
+            for &(op, value) in &file.repair[..index] {
+                apply(state, op, value)?;
+            }
+            read(parent, state)?;
+        }
+        for &(op, value) in &file.repair {
+            if op != "import" {
+                apply(state, op, value)?;
+            }
+        }
+        if state[3] == -1 {
+            state[3] = if state[2] == -1 { state[1] } else { state[2] };
+        }
+        if state[2] == -1 {
+            state[2] = state[1];
+        }
+        Some(())
+    }
+    fn apply(state: &mut [i32; 4], op: &str, value: i32) -> Option<()> {
+        if value == i32::MIN {
+            return None;
+        }
+        match op {
+            "grade" => state[0] = value,
+            "price" => state[1] = value,
+            "value" => state[2] = value,
+            "repair" => state[3] = value,
+            "add_price" => state[1] = state[1].checked_add(value)?,
+            "add_value" => state[2] = state[2].checked_add(value)?,
+            "add_repair" => state[3] = state[3].checked_add(value)?,
+            _ => return None,
+        }
+        Some(())
+    }
+    let mut state = [-1, 0, -1, -1];
+    read(chain, &mut state)?;
+    Some(state)
+}
+
+pub(super) fn definition(
+    id: u32,
+    chain: &[&Fields],
+    sources: &HashMap<String, Fields<'static>>,
+    jobs: &Arc<Jobs>,
+    wear_rules: &mut HashSet<Arc<WearRequirements>>,
+    jade_pools: Option<&Arc<JadePools>>,
+    names: &HashMap<&str, &str>,
+    repair_rate: Option<f32>,
+    sale_rate: Option<i32>,
+    fame: &FameTables,
+    growth: &crate::items::growth::Curves,
+) -> Option<(Category, ItemDefinition)> {
+    let field = |tag: Field| {
+        chain
+            .iter()
+            .find_map(|layer| layer.values[tag as usize].as_deref())
+            .unwrap_or(&[])
+    };
+    let number = |tag: Field, default: i32| {
+        if let Some(token) = field(tag).first() {
+            integer(Some(token))
+        } else {
+            Some(default)
+        }
+    };
+    let kind = lowercase(text(field(EquipmentType).first(), 6)?);
+    let fusion_part = if kind == "[amalgamation stone]" {
+        let [part] = field(AmalgamationPart) else { return None };
+        let (Category::Ordinary, part) = slot(&lowercase(text(Some(part), 6)?))? else { return None };
+        Some(part)
+    } else {
+        None
+    };
+    let (category, slot) = if let Some(part) = fusion_part {
+        (Category::FusionStone, part)
+    } else {
+        slot(&kind)?
+    };
+    let minimum_level = u8::try_from(number(MinimumLevel, 0)?).ok()?;
+    let mut initial_growth_exp = 0;
+    let growth_values = |tag| growth_field(chain, sources, tag).unwrap_or_default();
+    let (fixed_growth, custom_options) = match growth_values(CreateRandomOption) {
+        [] if growth_values(FixedOptionLevel).is_empty() => (None, None),
+        values if category == Category::Ordinary && values.len() == 12 => {
+            let level = match growth_values(FixedOptionLevel) {
+                [] => 1,
+                [level] => u8::try_from(integer(Some(level))?).ok().filter(|&level| level > 0)?,
+                levels if levels.len() == 4 && levels.iter().all(|level| integer(Some(level)) == Some(1)) => 1,
+                _ => return None,
+            };
+            if level > 1 {
+                initial_growth_exp = growth.experience(minimum_level, level)?;
+            } else if minimum_level >= 110 {
+                initial_growth_exp = growth.experience(minimum_level, 1).unwrap_or_default();
+            }
+            let (fixed, custom) = crate::items::CustomOptions::parse(values, growth)?;
+            (custom.is_none().then_some(fixed), custom)
+        }
+        _ => return None,
+    };
+    let durability = u16::try_from(number(Durability, 0)?).ok()?;
+    let subtype = number(SubType, 0)?;
+    let jade = if category == Category::Jade {
+        if integer(field(EquipmentType).get(1)) != Some(16) {
+            return None;
+        }
+        Some(jade_pools?.definition(subtype, number(Rarity, 0)?, field(MountingSlot))?)
+    } else {
+        None
+    };
+    let mut pet_level = 0;
+    match category {
+        Category::Pet => {
+            if subtype != 0
+                || integer(field(EquipmentType).get(1)) != Some(0)
+                || (field(SubType).is_empty() && number(CreatureSpecies, 0)? <= 0)
+            {
+                return None;
+            }
+        }
+        Category::Artifact => {
+            pet_level = u8::try_from(number(CreatureMinimumLevel, 0)?).ok()?;
+            if durability != 0 || pet_level > 1 {
+                return None;
+            }
+        }
+        Category::Talisman if integer(field(EquipmentType).get(1)) != Some(16) => {
+            return None;
+        }
+        Category::Medal if integer(field(EquipmentType).get(1)) != Some(21) => return None,
+        Category::Avatar
+            if integer(field(EquipmentType).get(1)) != Some(0)
+                || !(0..=2).contains(&number(AvatarFuncFilter, 0)?)
+                || field(ItemCategory)
+                    .iter()
+                    .any(|token| text(Some(token), 6) == Some("clear avatar"))
+                || (!field(AvatarSelectAbility).is_empty()
+                    && integer(field(AvatarSelectAbility).first()) != Some(0)) =>
+        {
+            return None;
+        }
+        _ => {}
+    }
+    let declared_jobs = field(UsableJob);
+    let allowed_jobs = if declared_jobs.is_empty()
+        || declared_jobs
+            .iter()
+            .any(|token| text(Some(token), 6).is_some_and(|job| job.eq_ignore_ascii_case("[all]")))
+    {
+        None
+    } else {
+        let allowed: Vec<_> = declared_jobs
+            .iter()
+            .filter_map(|token| {
+                jobs.labels.get(lowercase(text(Some(token), 6)?).as_ref()).copied()
+            })
+            .collect();
+        if allowed.is_empty() {
+            return None;
+        }
+        Some(allowed)
+    };
+    let grows = field(UsableGrowtype)
+        .iter()
+        .map(|token| u8::try_from(integer(Some(token))?).ok())
+        .collect::<Option<Vec<_>>>()?;
+    let mut skills = Vec::new();
+    let required = field(RequiredJobSkill);
+    if !required.len().is_multiple_of(2) {
+        return None;
+    }
+    for pair in required.as_chunks::<2>().0 {
+        let label = lowercase(text(pair.first(), 6)?);
+        let value = integer(pair.get(1))?;
+        if value >= 0
+            && let Some(&job) = jobs.labels.get(label.as_ref())
+        {
+            skills.push((job, u16::try_from(value).ok()?));
+        }
+    }
+    let ordinary = matches!(category, Category::Ordinary | Category::Title);
+    let prices = prices_for(chain);
+    let buy_price = prices.and_then(|[_, price, _, _]| {
+        (matches!(category, Category::Ordinary | Category::FusionStone)
+            && price > 0
+            && !chain.iter().any(|layer| layer.special_shop_cost))
+        .then_some(i64::from(price))
+    });
+    let equipment_sale = prices.and_then(|[_, _, value, _]| {
+        (matches!(category, Category::Ordinary | Category::FusionStone) && value > 0).then_some(EquipmentSale {
+            value,
+            rate: sale_rate?,
+        })
+    });
+    let repair = prices.and_then(|[grade, _, _, price]| {
+        (price >= 0 && durability > 0 && matches!(category, Category::Ordinary | Category::Charm))
+            .then_some(RepairPrice {
+                grade: u8::try_from(grade).ok()?,
+                price,
+                rate: repair_rate?,
+            })
+    });
+    let maximum = number(MaximumLevel, if ordinary { 110 } else { 0 })?;
+    let name = field(Name)
+        .first()
+        .and_then(|token| match token.kind {
+            6 | 8 => token.text.as_deref(),
+            _ => None,
+        })
+        .and_then(|name| {
+            if name.starts_with('<') {
+                names
+                    .get(name.strip_prefix("<3::")?.strip_suffix('>')?)
+                    .copied()
+            } else {
+                Some(name)
+            }
+        })
+        .filter(|name| !name.trim().is_empty())
+        .map_or_else(|| format!("装备 {id}"), str::to_owned);
+    let avatar_socket_colors = if category == Category::Avatar {
+        sockets::avatar_layout(field(EmblemSocketDefault), field(AvatarTypeSelect))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let avatar_drill_required = !avatar_socket_colors.is_empty() && slot <= 7 && number(Grade, 0) == Some(3);
+    let avatar_requires_source = category == Category::Avatar
+        && text(field(Icon).first(), 6)
+            .and_then(|icon| icon.rsplit(['/', '\\']).next())
+            .is_some_and(|icon| icon.eq_ignore_ascii_case("IconClone.img"));
+    let enhancement_fame_rarity = if category == Category::Ordinary
+        && !chain.iter().any(|layer| layer.fame_excluded)
+    {
+        number(Rarity, 0).and_then(|value| u8::try_from(value).ok()).filter(|&value| value < 8)
+    } else {
+        None
+    };
+    let enhancement_grade = if category == Category::Ordinary && !chain.iter().any(|layer| layer.enhancement_level_curve) {
+        prices.and_then(|[grade, ..]| u8::try_from(grade).ok()).filter(|&grade| grade < 113)
+    } else {
+        None
+    };
+    let wear = WearRequirements {
+        jobs: jobs.clone(),
+        allowed_jobs,
+        grows,
+        skills,
+        weapon_subtype: (kind == "[weapon]" || fusion_part == Some(0)).then_some(subtype),
+        maximum_level: if maximum > 0 {
+            Some(u8::try_from(maximum).ok()?)
+        } else {
+            None
+        },
+        ordinary,
+        pet_level,
+        fusion_part,
+    };
+    let wear = if let Some(shared) = wear_rules.get(&wear) {
+        shared.clone()
+    } else {
+        let rule = Arc::new(wear);
+        wear_rules.insert(rule.clone());
+        rule
+    };
+    Some((
+        category,
+        ItemDefinition {
+            template: id,
+            name,
+            max_stack: 1,
+            equipment_slot: (!matches!(category, Category::Jade | Category::Charm | Category::FusionStone)).then_some(slot),
+            fame: item_fame(chain, fame),
+            enhancement_fame_rarity,
+            enhancement_grade,
+            reinforcement_blocked: category == Category::FusionStone || chain.iter().any(|layer| layer.reinforcement_blocked),
+            forging_blocked: category == Category::FusionStone || chain.iter().any(|layer| layer.forging_blocked),
+            reinforcement_discount: chain.iter().find_map(|layer| layer.reinforcement_discount),
+            amplification_discount: chain.iter().find_map(|layer| layer.amplification_discount),
+            reinforcement_ticket: None,
+            amplification_ticket: None,
+            forging_ticket: None,
+            dimensional_book: None,
+            amplification_protection: None,
+            enchant_bead: None,
+            enchant_blocked: category == Category::FusionStone || chain.iter().any(|layer| layer.enchant_blocked),
+            inheritance_rarity: (category == Category::Ordinary
+                && !chain.iter().any(|layer| layer.inheritance_blocked)
+                && text(field(AttachType).first(), 6) == Some("[trade]"))
+                .then(|| number(Rarity, 0).and_then(|value| u8::try_from(value).ok())).flatten(),
+            socket_colors: avatar_socket_colors,
+            avatar_drill_required,
+            socket_material: None,
+            dimensional_blocked: category == Category::FusionStone || chain.iter().any(|layer| layer.dimensional_blocked),
+            dimensional_role_levels: chain.iter().find_map(|layer| layer.dimensional_role_levels),
+            minimum_level,
+            consumable: false,
+            use_recipe: None,
+            buy_price,
+            sell_price: None,
+            equipment_sale,
+            client_material: None,
+            bag_page: None,
+            bind_on_equip: false,
+            personal_warehouse_blocked: chain.iter().any(|layer| layer.personal_warehouse_blocked),
+            account_warehouse_allowed: matches!(
+                category,
+                Category::Ordinary | Category::Title | Category::Charm | Category::FusionStone
+            ) && warehouse_attach_allowed(field(AttachType))
+                && !chain.iter().any(|layer| layer.account_warehouse_blocked),
+            discard_blocked: chain.iter().any(|layer| layer.discard_blocked),
+            warehouse_ticket: None,
+            client_equipment: Some(ClientEquipment {
+                template: id,
+                durability: if matches!(
+                    category,
+                    Category::Pet | Category::Avatar | Category::Talisman | Category::Medal
+                ) {
+                    0
+                } else {
+                    durability
+                },
+                avatar_ability: (category == Category::Avatar).then_some(0),
+                creature: matches!(category, Category::Pet | Category::Artifact),
+                fixed_growth,
+                initial_growth_exp,
+            }),
+            custom_options,
+            rune_color: None,
+            guardian_gem: false,
+            charm: category == Category::Charm,
+            avatar_requires_source,
+            repair,
+            jade,
+            wear_job: None,
+            wear_grow: None,
+            pvf_wear: Some(wear),
+        },
+    ))
+}

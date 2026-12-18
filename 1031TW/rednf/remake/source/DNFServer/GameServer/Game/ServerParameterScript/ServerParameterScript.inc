@@ -1,0 +1,4 @@
+ServerParameterScript::ServerParameterScript()
+{
+    clear();
+}

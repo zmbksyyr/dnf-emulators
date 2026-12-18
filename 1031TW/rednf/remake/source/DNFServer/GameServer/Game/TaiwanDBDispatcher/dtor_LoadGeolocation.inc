@@ -1,0 +1,3 @@
+LoadGeolocation::~LoadGeolocation()
+{
+}

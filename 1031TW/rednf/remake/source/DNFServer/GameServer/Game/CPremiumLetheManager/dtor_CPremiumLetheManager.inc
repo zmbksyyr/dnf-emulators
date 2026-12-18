@@ -1,0 +1,3 @@
+CPremiumLetheManager::~CPremiumLetheManager()
+{
+}

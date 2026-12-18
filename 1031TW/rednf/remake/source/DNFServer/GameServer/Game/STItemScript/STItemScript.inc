@@ -1,0 +1,4 @@
+STItemScript::STItemScript()
+{
+    Clear();
+}

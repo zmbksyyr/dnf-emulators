@@ -1,0 +1,4 @@
+PvpResultRecvFlag::PvpResultRecvFlag()
+{
+    Clear();
+}

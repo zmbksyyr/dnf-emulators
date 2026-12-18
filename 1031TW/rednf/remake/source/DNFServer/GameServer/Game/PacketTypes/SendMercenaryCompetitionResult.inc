@@ -1,0 +1,1 @@
+SendMercenaryCompetitionResult::SendMercenaryCompetitionResult() {}

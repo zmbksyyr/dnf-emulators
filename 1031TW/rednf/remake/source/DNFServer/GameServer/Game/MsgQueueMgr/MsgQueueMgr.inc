@@ -1,0 +1,3 @@
+MsgQueueMgr::MsgQueueMgr()
+{
+}

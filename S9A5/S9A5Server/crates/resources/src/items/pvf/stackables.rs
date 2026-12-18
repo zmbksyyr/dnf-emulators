@@ -1,0 +1,466 @@
+use super::*;
+
+impl ItemCatalog {
+    pub(super) fn merge_stackables(
+        &mut self,
+        archive: &mut Archive,
+        configured: &BTreeSet<u32>,
+        jobs: &Jobs,
+        fame: &FameTables,
+    ) -> Result<()> {
+        let dimensional = dimensional::registrations(archive)?;
+        let stackables = archive.shared_list("list/stackable.lst")?;
+        let mut entries = HashMap::<String, Vec<u32>>::with_capacity(stackables.len());
+        for (&id, path) in stackables.iter() {
+            let Ok(id) = u32::try_from(id) else { continue };
+            if id > 1 && !configured.contains(&id) && !self.0.contains_key(&id) {
+                entries.entry(resource_path("stackable", path)).or_default().push(id);
+            }
+        }
+        let names = archive
+            .read_text("string/stackable.chn.str")
+            .unwrap_or_default();
+        let names: HashMap<_, _> = names
+            .lines()
+            .filter_map(|line| line.split_once('>'))
+            .collect();
+        let mut beads = Vec::new();
+        let mut cards = BTreeMap::new();
+        archive.visit_paths(entries.keys(), |_, path, script| {
+            let tokens = script.as_slice();
+            let ids = &entries[path];
+            let mut ticket = false;
+            let mut quest = false;
+            let mut legacy_acquisition = false;
+            let mut enchant_table = false;
+            let mut device = None;
+            let mut protection = false;
+            let mut bead = false;
+            let mut reinforcement = None;
+            let mut amplification = None;
+            let mut forging = None;
+            // Classify once, before running the stricter parsers for matching scripts.
+            for (i, token) in tokens.iter().enumerate() {
+                let Some(tag) = token.text.as_deref() else { continue };
+                match (token.kind, tag) {
+                    (3, "[stackable type]") => {
+                        let fields = &tokens[i + 1..];
+                        quest |= text(fields.first(), 6) == Some("[quest]");
+                        legacy_acquisition |= matches!(fields, [kind, mode, rest @ ..]
+                            if text(Some(kind), 6) == Some("[upgradable legacy]")
+                                && integer(Some(mode)) == Some(1)
+                                && rest.first().is_none_or(|next| next.kind == 3));
+                    }
+                    (3, "[equipment reinforcement ticket]") => reinforcement = Some(tag),
+                    (3, "[equipment amplify reinforcement ticket]") => amplification = Some(tag),
+                    (3, "[equipment separate reinforcement ticket]") => forging = Some(tag),
+                    (3, "[enchant table]") => enchant_table = true,
+                    (6, "[upgrade cargo]") => ticket = true,
+                    (6, "[amplify protect equipment]") => protection = true,
+                    (6, "[enchant waste]") => bead = true,
+                    (6, "[add equipment socket]") if device.is_none() => device = Some(sockets::Kind::Equipment),
+                    (6, "[add avatar socket]") if device.is_none() => device = Some(sockets::Kind::Avatar),
+                    (6, "[avatar emblem]") if device.is_none() => device = Some(sockets::Kind::Emblem),
+                    _ => (),
+                }
+            }
+            let fixed = |tag, max| fixed_enhancement_ticket(tokens, jobs, tag, max);
+            let reinforcement = reinforcement.and_then(|tag| fixed(tag, 13));
+            let amplification = amplification.and_then(|tag| fixed(tag, 13));
+            let forging = forging.and_then(|tag| fixed(tag, 8));
+            let protection = protection.then(|| dimensional::protection(tokens, jobs)).flatten();
+            let bead = bead.then(|| enchant::bead(tokens, jobs)).flatten();
+            let socket_material = device.and_then(|kind| sockets::material(tokens, jobs, kind));
+            if enchant_table && let Some(slots) = enchant::card_slots(tokens) {
+                cards.insert(path.to_owned(), (slots, enchant::base_fame(tokens, fame.get("enchant"))));
+            }
+            let enhancement = reinforcement.is_some() || amplification.is_some() || forging.is_some();
+            let story_food = matches!(path, "stackable/food_strawberry.stk" | "stackable/plant_lamihwaleaf.stk");
+            if !ticket && !enhancement && protection.is_none() && bead.is_none() && socket_material.is_none()
+                && !quest && !legacy_acquisition && !path.starts_with("stackable/material/")
+                && !story_food
+                && !ids.iter().any(|&id| dimensional.contains_key(&id) || crate::items::shared_material_slot(id).is_some())
+            {
+                return Ok(());
+            }
+            for &id in ids {
+                let book = dimensional.get(&id).and_then(|entry| dimensional::book(tokens, jobs, *entry));
+                if let Some(mut item) = stackable_definition(id, tokens, &names, ticket.then_some(jobs), enhancement,
+                    book.is_some() || bead.is_some() || socket_material.is_some() || legacy_acquisition,
+                    story_food)
+                {
+                    item.reinforcement_ticket = reinforcement.clone().map(Box::new);
+                    item.amplification_ticket = amplification.clone().map(Box::new);
+                    item.forging_ticket = forging.clone().map(Box::new);
+                    item.dimensional_book = book.map(Box::new);
+                    item.socket_material = socket_material.clone().map(Box::new);
+                    if matches!(item.bag_page, Some(BagPage::Emblems)) {
+                        item.fame = sockets::emblem_fame(tokens, fame);
+                    }
+                    if protection.is_some() {
+                        item.buy_price = None;
+                        item.amplification_protection = protection.clone().map(Box::new);
+                    }
+                    if crate::items::shared_material_slot(id).is_some() {
+                        item.bag_page = Some(BagPage::Materials);
+                    }
+                    if let Some(bead) = &bead {
+                        item.buy_price = None;
+                        beads.push((item, bead.clone()));
+                    } else {
+                        self.0.insert(id, item);
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        let needed = beads.iter().filter_map(|(_, bead)| {
+            stackables.get(&(bead.card as i32)).map(|path| resource_path("stackable", path))
+        }).filter(|path| !entries.contains_key(path)).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>();
+        archive.visit_tokens(&needed, |path, tokens| {
+            if let Some(slots) = enchant::card_slots(tokens) {
+                cards.insert(path.to_owned(), (slots, enchant::base_fame(tokens, fame.get("enchant"))));
+            }
+            Ok(())
+        })?;
+        self.1 = stackables.iter().filter_map(|(&id, path)| {
+            let (_, value) = cards.get(&resource_path("stackable", path))?;
+            (*value != 0).then_some((u32::try_from(id).ok()?, *value))
+        }).collect();
+        for (mut item, mut bead) in beads {
+            if let Some((slots, _)) = stackables.get(&(bead.card as i32)).and_then(|path| cards.get(&resource_path("stackable", path))) {
+                bead.slots = slots.clone();
+                item.enchant_bead = Some(Box::new(bead));
+                self.0.insert(item.template, item);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn prepare_drop_materials(
+        &mut self,
+        archive: &mut Archive,
+        paths: &BTreeMap<u32, String>,
+    ) -> Result<()> {
+        self.prepare_drop_materials_with_names(archive, paths, &mut None)
+    }
+
+    pub(crate) fn prepare_drop_materials_with_names(
+        &mut self,
+        archive: &mut Archive,
+        paths: &BTreeMap<u32, String>,
+        source: &mut Option<String>,
+    ) -> Result<()> {
+        if paths.keys().all(|id| self.0.contains_key(id)) {
+            return Ok(());
+        }
+        // Borrow the decoded text only for this batch. A failed read can be retried.
+        if source.is_none() {
+            *source = archive.read_text("string/stackable.chn.str").ok();
+        }
+        let names = source.as_deref().unwrap_or_default()
+            .lines()
+            .filter_map(|line| line.split_once('>'))
+            .collect();
+        for (&id, path) in paths {
+            if !self.0.contains_key(&id) {
+                let tokens = archive.read_tokens(path)?;
+                if let Some(item) = stackable_definition(id, &tokens, &names, None, false, false, false) {
+                    self.0.insert(id, item);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn fixed_enhancement_ticket(
+    tokens: &[Token], jobs: &Jobs, effect: &str, maximum: u8,
+) -> Option<FixedEnhancementTicket> {
+    let mut fields = HashMap::new();
+    for (tag, values) in sections(tokens) {
+        match tag {
+            "[minimum level]" | "[maximum level]" | "[check usable itemlevel]"
+            | "[usable job]" | "[action usable place]" => {
+                if fields.insert(tag, values).is_some() { return None; }
+            }
+            tag if tag == effect => {
+                if fields.insert(tag, values).is_some() { return None; }
+            }
+            "[name]" | "[name2]" | "[explain]" | "[explain detail]" | "[flavor text]"
+            | "[grade]" | "[rarity]" | "[attach type]" | "[price]" | "[value]" | "[icon]"
+            | "[stackable type]" | "[move wav]" | "[stack limit]" | "[weight]" | "[field image]"
+            | "[/usable job]" | "[/action usable place]" | "[item category]" | "[/item category]"
+            | "[icon marks]" | "[/icon marks]" | "[hide booster info]"
+            | "[need material]" | "[/need material]" | "[usable period]" => (),
+            _ => return None,
+        }
+    }
+    let [level, chance, mode, sentinel] = *fields.get(effect)? else {
+        return None;
+    };
+    let level = u8::try_from(integer(Some(level))?).ok()?;
+    let success_chance = u8::try_from(integer(Some(chance))?).ok()?;
+    if !(1..=maximum).contains(&level) || !(1..=100).contains(&success_chance)
+        || text(Some(mode), 6) != Some("fixed") || integer(Some(sentinel)) != Some(-1)
+    {
+        return None;
+    }
+    let mut allowed = Vec::new();
+    for token in fields.get("[usable job]").copied().unwrap_or_default() {
+        let label = text(Some(token), 6)?.to_ascii_lowercase();
+        if label == "[all]" { allowed.clear(); break; }
+        allowed.push(*jobs.labels.get(&label)?);
+    }
+    if let Some(places) = fields.get("[action usable place]")
+        && !places.iter().any(|place| matches!(text(Some(place), 6), Some("[village]" | "[all]")))
+    {
+        return None;
+    }
+    let minimum = match fields.get("[minimum level]") {
+        None => 0,
+        Some([min]) => u8::try_from(integer(Some(min))?).ok()?,
+        _ => return None,
+    };
+    let role_maximum = match fields.get("[maximum level]") {
+        None => None,
+        Some([max]) => {
+            let max = u8::try_from(integer(Some(max))?).ok()?;
+            if max < minimum { return None; }
+            Some(max)
+        }
+        _ => return None,
+    };
+    let equipment_levels = match fields.get("[check usable itemlevel]") {
+        None => None,
+        Some([min, max]) => {
+            let min = u8::try_from(integer(Some(min))?).ok()?;
+            let max = u8::try_from(integer(Some(max))?).ok()?;
+            if min > max { return None; }
+            Some([min, max])
+        }
+        _ => return None,
+    };
+    Some(FixedEnhancementTicket { target_level: level, success_chance, role_maximum, equipment_levels, jobs: allowed })
+}
+
+fn stackable_definition(
+    id: u32,
+    tokens: &[Token],
+    names: &HashMap<&str, &str>,
+    warehouse_jobs: Option<&Jobs>,
+    enhancement_ticket: bool,
+    equipment_consumable: bool,
+    story_food_path: bool,
+) -> Option<ItemDefinition> {
+    let fields: HashMap<_, _> = sections(tokens).collect();
+    let field = |key| fields.get(key).copied().unwrap_or_default();
+    let ticket = warehouse_jobs.is_some();
+    let story_food = match id {
+        1000 => ("[hp recovery]", 60),
+        1004 => ("[mp recovery]", 70),
+        _ => ("", 0),
+    };
+    let story_food = story_food_path && matches!(field(story_food.0), [operation, amount, cadence, target]
+        if text(Some(operation), 6) == Some("+") && integer(Some(amount)) == Some(story_food.1)
+            && integer(Some(cadence)) == Some(1000) && text(Some(target), 6) == Some("myself"));
+    let type_fields = field("[stackable type]");
+    let page = match (
+        ticket,
+        text(type_fields.first(), 6)?,
+        integer(type_fields.get(1))?,
+    ) {
+        (true, "[etc]", 0) => BagPage::Consumables,
+        (false, "[etc]", 0 | 1) if equipment_consumable => BagPage::Consumables,
+        (false, "[enchant waste]", 0) if equipment_consumable => BagPage::Consumables,
+        (false, "[waste]", 0) if equipment_consumable => BagPage::Consumables,
+        (false, "[waste]", 5) if story_food => BagPage::Consumables,
+        (false, "[upgradable legacy]", 1) if equipment_consumable => BagPage::Consumables,
+        (false, "[avatar emblem]", 0) if equipment_consumable => BagPage::Emblems,
+        (false, "[etc]", 1) if enhancement_ticket => BagPage::Consumables,
+        (false, "[material]", 0 | 1) => BagPage::Materials,
+        (false, "[material]", 2) if crate::items::shared_material_slot(id).is_some() => BagPage::Materials,
+        (false, "[quest]", 0) => BagPage::Quest,
+        _ => return None,
+    };
+    let quest = matches!(page, BagPage::Quest);
+    if [
+        "[expiration date]",
+        "[stack in account inventory]",
+        "[stack in account common item inventory]",
+    ]
+    .into_iter()
+    .any(|tag| !field(tag).is_empty())
+        || [
+            "[usable period]",
+            "[daily delete item]",
+            "[weekly delete item]",
+            "[monthly delete]",
+            "[fatiguetime monthly delete]",
+        ]
+        .into_iter()
+        .any(|tag| !field(tag).is_empty() && integer(field(tag).first()) != Some(0))
+    {
+        return None;
+    }
+    let minimum_level =
+        u8::try_from(integer(field("[minimum level]").first()).unwrap_or(0)).ok()?;
+    let warehouse_ticket = if let Some(jobs) = warehouse_jobs {
+        let [action, target @ ..] = field("[action type]") else {
+            return None;
+        };
+        if text(Some(action), 6)? != "[upgrade cargo]" || !fields.contains_key("[/action type]") {
+            return None;
+        }
+        let target_capacity = match target {
+            [] => None,
+            [token] => {
+                let capacity = u16::try_from(integer(Some(token))?).ok()?;
+                if capacity <= INITIAL_WAREHOUSE_CAPACITY
+                    || !WarehouseTicket::valid_capacity(capacity)
+                {
+                    return None;
+                }
+                Some(capacity)
+            }
+            _ => return None,
+        };
+        let places = field("[action usable place]");
+        if places.iter().any(|token| {
+            !matches!(
+                text(Some(token), 6),
+                Some("[village]" | "[seria room]" | "[dont use assult]")
+            )
+        }) || (!places.is_empty()
+            && !places
+                .iter()
+                .any(|token| text(Some(token), 6) == Some("[village]")))
+        {
+            return None;
+        }
+        let maximum_level =
+            u8::try_from(integer(field("[maximum level]").first()).unwrap_or(255)).ok()?;
+        if maximum_level < minimum_level {
+            return None;
+        }
+        let allowed_jobs = field("[usable job]");
+        let jobs = if allowed_jobs.is_empty()
+            || allowed_jobs
+                .iter()
+                .any(|token| text(Some(token), 6) == Some("[all]"))
+        {
+            None
+        } else {
+            Some(
+                allowed_jobs
+                    .iter()
+                    .map(|token| {
+                        jobs.labels
+                            .get(&text(Some(token), 6)?.to_ascii_lowercase())
+                            .copied()
+                    })
+                    .collect::<Option<Vec<_>>>()?,
+            )
+        };
+        Some(WarehouseTicket {
+            target_capacity,
+            maximum_level,
+            jobs,
+        })
+    } else {
+        None
+    };
+    let max_stack =
+        u32::try_from(integer(field("[stack limit]").first()).unwrap_or(9_999_999)).ok()?;
+    if !(1..=i32::MAX as u32).contains(&max_stack) {
+        return None;
+    }
+    let name = field("[name]")
+        .first()
+        .and_then(|token| token.text.as_deref())
+        .and_then(|name| {
+            if name.starts_with('<') {
+                names
+                    .get(name.strip_prefix("<13::")?.strip_suffix('>')?)
+                    .map(|value| value.trim())
+                    .filter(|value| !value.is_empty())
+            } else {
+                Some(name)
+            }
+        })
+        .unwrap_or("")
+        .trim();
+    let personal_blocked = fields
+        .iter()
+        .any(|(tag, values)| blocks_warehouse(tag, values, false));
+    let price = integer(field("[price]").first()).filter(|&price| price > 0);
+    let sale_value = match integer(field("[value]").first()) {
+        None | Some(-1) => price,
+        Some(value) if value > 0 => Some(value),
+        _ => None,
+    };
+    let ordinary_gold = !ticket && !enhancement_ticket && !equipment_consumable && !quest && !story_food
+        && !fields.keys().any(|tag| special_shop_cost(tag));
+    Some(ItemDefinition {
+        template: id,
+        name: if name.is_empty() {
+            format!("材料 {id}")
+        } else {
+            name.to_owned()
+        },
+        max_stack,
+        equipment_slot: None,
+        fame: 0,
+        enhancement_fame_rarity: None,
+        enhancement_grade: None,
+        reinforcement_discount: None,
+        amplification_discount: None,
+        reinforcement_blocked: false,
+        forging_blocked: false,
+        reinforcement_ticket: None,
+        amplification_ticket: None,
+        forging_ticket: None,
+        dimensional_book: None,
+        amplification_protection: None,
+        enchant_bead: None,
+        enchant_blocked: false,
+        inheritance_rarity: None,
+        socket_colors: Vec::new(),
+        avatar_drill_required: false,
+        socket_material: None,
+        dimensional_blocked: false,
+        dimensional_role_levels: None,
+        minimum_level,
+        consumable: false,
+        use_recipe: None,
+        buy_price: price.filter(|_| ordinary_gold).map(i64::from),
+        sell_price: sale_value
+            .map(|value| i64::from(value / 5))
+            .filter(|&value| value > 0 && !ticket && !quest),
+        equipment_sale: None,
+        client_material: Some(id),
+        bag_page: Some(page),
+        bind_on_equip: false,
+        personal_warehouse_blocked: quest || personal_blocked,
+        account_warehouse_allowed: !quest
+            && warehouse_attach_allowed(field("[attach type]"))
+            && !fields
+                .iter()
+                .any(|(tag, values)| blocks_warehouse(tag, values, true)),
+        discard_blocked: fields
+            .iter()
+            .any(|(tag, values)| blocks_discard(tag, values)),
+        warehouse_ticket: warehouse_ticket.map(Box::new),
+        client_equipment: None,
+        custom_options: None,
+        rune_color: None,
+        guardian_gem: false,
+        charm: false,
+        avatar_requires_source: false,
+        repair: None,
+        jade: None,
+        wear_job: None,
+        wear_grow: None,
+        pvf_wear: None,
+    })
+}

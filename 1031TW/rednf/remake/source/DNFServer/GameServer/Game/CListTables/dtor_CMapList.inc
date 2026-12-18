@@ -1,0 +1,4 @@
+CMapList::~CMapList()
+{
+    destroy();
+}

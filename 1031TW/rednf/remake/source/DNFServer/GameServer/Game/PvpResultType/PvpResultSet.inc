@@ -1,0 +1,3 @@
+PvpResultSet::PvpResultSet()
+{
+}

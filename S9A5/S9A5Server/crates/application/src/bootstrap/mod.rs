@@ -1,0 +1,533 @@
+mod equipment;
+mod import;
+mod profile;
+mod quests;
+mod resource_cache;
+use crate::{App, Config, SoloConfig, handlers::accounts::LOCAL_ACCOUNT};
+use anyhow::{Context, Result, ensure};
+use game::{Repository, Role, shops::Vendor};
+use resources::{
+    Catalog,
+    dungeons::{ClearExperience, MonsterExperience, SoloDungeon},
+    items::ItemCatalog,
+    items::account_warehouse,
+    pvf::Archive,
+    quests::milestones::{MilestoneCatalog, SoloObjective},
+};
+use wire::Templates;
+
+use std::{collections::BTreeMap, fs, path::Path};
+use store::Store;
+
+pub(crate) struct Resources {
+    pub(crate) catalog: Catalog,
+    pub(crate) items: ItemCatalog,
+    pub(crate) milestones: MilestoneCatalog,
+    pub(crate) quests: quests::QuestIndex,
+    pub(crate) account_warehouse_rules: Option<account_warehouse::Catalog>,
+    pub(crate) vendor: Option<Vendor>,
+    pub(crate) town_shops: resources::shops::Catalog,
+    pub(crate) equipment: equipment::EquipmentRules,
+    pub(crate) solo_dungeons: BTreeMap<u32, Vec<SoloDungeon>>,
+    // 只存副本编号和路线下标，入口共享同一份迷宫与房间定义。
+    routes_by_region: BTreeMap<(u32, u32), Vec<(u32, usize)>>,
+    pub(crate) tutorials: resources::tutorial::Catalog,
+    #[cfg(debug_assertions)]
+    pub(crate) light: bool,
+    pub(crate) starter_weapons: BTreeMap<(u8, u8), u32>,
+}
+
+impl Resources {
+    pub(crate) fn routes_in(&self, region: (u32, u32)) -> impl Iterator<Item = &SoloDungeon> {
+        self.routes_by_region
+            .get(&region)
+            .into_iter()
+            .flatten()
+            .map(|(id, index)| &self.solo_dungeons[id][*index])
+    }
+}
+
+pub fn prepare(input: &Path, out: &Path) -> Result<()> {
+    let catalog = resources::prepare(input)?;
+    fs::write(out, serde_json::to_vec(&catalog)?)?;
+    Ok(())
+}
+
+impl App {
+    pub fn open(database: &Path, catalog: Option<&Path>) -> Result<Self> {
+        Self::from_config(&Config {
+            database: database.into(),
+            catalog: catalog.map(Path::to_path_buf),
+            ..Config::default()
+        })
+    }
+
+    pub fn from_config(config: &Config) -> Result<Self> {
+        Self::load(config, |_, _| Ok(Vec::new()), false)
+    }
+
+    pub(crate) fn load(
+        config: &Config,
+        initial_roles: impl FnOnce(
+            &Catalog,
+            &BTreeMap<(u8, u8), u32>,
+        ) -> Result<Vec<(Role, Option<u32>)>>,
+        isolated_routes: bool,
+    ) -> Result<Self> {
+        Self::load_observed(config, initial_roles, isolated_routes, None)
+    }
+
+    pub fn from_config_observed(
+        config: &Config,
+        report: &mut dyn FnMut(crate::diagnostics::Startup),
+    ) -> Result<Self> {
+        Self::load_observed(config, |_, _| Ok(Vec::new()), false, Some(report))
+    }
+
+    fn load_observed(
+        config: &Config,
+        initial_roles: impl FnOnce(
+            &Catalog,
+            &BTreeMap<(u8, u8), u32>,
+        ) -> Result<Vec<(Role, Option<u32>)>>,
+        isolated_routes: bool,
+        report: Option<&mut dyn FnMut(crate::diagnostics::Startup)>,
+    ) -> Result<Self> {
+        let mode = config.resource_mode(cfg!(any(debug_assertions, test)), isolated_routes)?;
+        if report.is_none() {
+            eprintln!("resource mode={mode}");
+        }
+        let mut profile = profile::Timings::new(
+            report,
+            config.logging.level == crate::diagnostics::Level::Trace,
+        );
+        if config.pvf.is_some() {
+            profile.begin("pvf_open");
+        }
+        let cache_dir = resource_cache::Cache::directory(config);
+        let (mut archive, digest) = if let Some(pvf) = &config.pvf {
+            let (archive, digest) = Archive::open_with_digest(&pvf.path, cache_dir.is_some())?;
+            (Some(archive), digest)
+        } else {
+            (None, None)
+        };
+        if config.pvf.is_some() {
+            profile.mark("pvf_open");
+        }
+        profile.begin("cache");
+        profile.cache(if cache_dir.is_some() && digest.is_some() {
+            "enabled"
+        } else if std::env::var_os("DNF_RESOURCE_CACHE").is_some() {
+            "unavailable"
+        } else {
+            "disabled"
+        });
+        let mut cache = resource_cache::Cache::open(cache_dir, digest);
+        profile.mark("cache");
+        if let Some(archive) = &mut archive {
+            profile.begin("index");
+            cache.prepare_index(archive);
+            profile.cache_result("index", cache.status("index"));
+            profile.resources("index", Some(archive));
+        }
+        profile.begin("careers");
+        let c: Catalog = if let Some(archive) = &mut archive {
+            match cache.catalog() {
+                Some(c) => c,
+                None => {
+                    resources::prepare_pvf(archive).context("读取 PVF 职业、技能与幽暗岛目录")?
+                }
+            }
+        } else {
+            #[cfg(any(debug_assertions, test))]
+            match &config.catalog {
+                Some(path) => serde_json::from_slice(&fs::read(path)?)?,
+                None => {
+                    serde_json::from_slice(include_bytes!("../../../../resources/catalog.json"))?
+                }
+            }
+            #[cfg(not(any(debug_assertions, test)))]
+            anyhow::bail!("Release 需要配置 pvf.path");
+        };
+        c.validate()?;
+        cache.publish_catalog(&c);
+        profile.count(c.jobs.len());
+        profile.cache_result("careers", cache.status("careers"));
+        profile.resources("careers", archive.as_mut());
+        let mut items = ItemCatalog::default();
+        let (account_warehouse_rules, town_shops, native_quests) = if let Some(archive) =
+            &mut archive
+        {
+            profile.begin("equipment");
+            if let Some(restored) = cache.restore(archive) {
+                items = restored;
+            } else {
+                items.merge_from_pvf(archive).context("读取 PVF 装备目录")?;
+                cache.publish(&items);
+            }
+            profile.count(items.definitions().len());
+            profile.cache_result("equipment", cache.status("equipment"));
+            profile.resources("equipment", Some(archive));
+            profile.begin("quests_shops");
+            (
+                account_warehouse::Catalog::load(archive).context("读取 PVF 账号金库档位")?,
+                resources::shops::Catalog::load(archive).context("读取 PVF 城镇商店")?,
+                resources::quests::Catalog::load(archive, &items).context("读取 PVF 任务目录")?,
+            )
+        } else {
+            profile.begin("quests_shops");
+            (
+                None,
+                resources::shops::Catalog::default(),
+                resources::quests::Catalog::default(),
+            )
+        };
+        profile.count(native_quests.definitions().len());
+        profile.resources("quests_shops", archive.as_mut());
+        profile.begin("workshop");
+        let equipment = equipment::EquipmentRules::load(archive.as_mut(), &mut items)?;
+        profile.resources("workshop", archive.as_mut());
+        profile.begin("dungeons");
+        let use_native_routes = archive.is_some() && !isolated_routes;
+        let sources = match &config.solo_dungeon {
+            Some(SoloConfig::Routes(routes)) => routes.as_slice(),
+            Some(single) => std::slice::from_ref(single),
+            None => &[],
+        };
+        ensure!(
+            sources.len() <= wire::solo::MAX_PERMISSION_ROUTES,
+            "离线副本目录超过选图列表容量"
+        );
+        let clear_experience = if !c.experience.is_empty() && (use_native_routes
+            || sources.iter().any(|source| matches!(source, SoloConfig::Pvf(source) if source.clear_experience.is_none())))
+        {
+            archive.as_mut().map(|archive| ClearExperience::load(archive, &native_quests)).transpose()?.flatten()
+        } else {
+            None
+        };
+        let monster_experience = if !c.experience.is_empty()
+            && (use_native_routes
+                || sources
+                    .iter()
+                    .any(|source| matches!(source, SoloConfig::Pvf(_))))
+        {
+            archive
+                .as_mut()
+                .map(MonsterExperience::load)
+                .transpose()?
+                .flatten()
+        } else {
+            None
+        };
+        let mut solo_dungeons = BTreeMap::<u32, Vec<SoloDungeon>>::new();
+        let mut loader = archive.as_mut().map(|archive| {
+            resources::dungeons::DungeonLoader::new(
+                archive,
+                clear_experience.as_ref(),
+                monster_experience.as_ref(),
+            )
+        });
+        if let Some(loader) = loader.as_mut().filter(|_| use_native_routes) {
+            let discovered = loader.discover(&mut items)?;
+            profile.skipped(loader.skipped_count());
+            let mut selections = BTreeMap::<_, std::collections::BTreeSet<_>>::new();
+            for route in &discovered {
+                selections
+                    .entry((route.town, route.area))
+                    .or_default()
+                    .insert(route.id);
+            }
+            for (region, ids) in &selections {
+                if ids.len() > wire::solo::MAX_PERMISSION_ROUTES {
+                    profile.skipped(1);
+                    if profile.details() {
+                        eprintln!("跳过入口 {:?}，{} 个副本超过选图容量", region, ids.len());
+                    }
+                }
+            }
+            for route in discovered {
+                if selections[&(route.town, route.area)].len() <= wire::solo::MAX_PERMISSION_ROUTES
+                {
+                    solo_dungeons.entry(route.id).or_default().push(route);
+                }
+            }
+        }
+        profile.count(solo_dungeons.len());
+        profile.resources("dungeons", loader.as_mut().map(|loader| loader.archive()));
+        profile.begin("tutorial");
+        #[cfg(debug_assertions)]
+        let light = profile::light(config)?;
+        #[cfg(not(debug_assertions))]
+        let light = false;
+        let tutorials = if let Some(loader) = loader.as_mut().filter(|_| !light) {
+            let mut catalog = resources::tutorial::Catalog::load(loader.archive())?;
+            let mut opened = std::collections::BTreeSet::new();
+            let mut attempted = std::collections::BTreeSet::new();
+            for route in catalog
+                .routes()
+                .filter(|route| attempted.insert(route.dungeon))
+            {
+                match loader.tutorial(route, &mut items) {
+                    Ok(dungeon) if !solo_dungeons.contains_key(&route.dungeon) => {
+                        solo_dungeons.insert(route.dungeon, vec![dungeon]);
+                        opened.insert(route.dungeon);
+                    }
+                    Ok(_) => {
+                        profile.skipped(1);
+                        if profile.details() {
+                            eprintln!("跳过教程 {}，编号与正式副本冲突", route.dungeon);
+                        }
+                    }
+                    Err(error) => {
+                        profile.skipped(1);
+                        if profile.details() {
+                            eprintln!("跳过教程 {}: {error:#}", route.dungeon);
+                        }
+                    }
+                }
+            }
+            profile.count(opened.len());
+            catalog.retain(|route| opened.contains(&route.dungeon));
+            catalog
+        } else {
+            resources::tutorial::Catalog::default()
+        };
+        profile.resources("tutorial", loader.as_mut().map(|loader| loader.archive()));
+        profile.begin("archive_release");
+        // Only append explicit debug data after the native catalog and routes have been built.
+        #[cfg(any(debug_assertions, test))]
+        let milestones = {
+            if config.items.is_some()
+                && let Some(loader) = &mut loader
+            {
+                loader.reset_items();
+            }
+            config.debug_content(&mut items)?
+        };
+        #[cfg(not(any(debug_assertions, test)))]
+        let milestones = MilestoneCatalog::default();
+        if let Some(vendor) = &config.vendor {
+            ensure!(
+                !town_shops.has_shop(vendor.shop),
+                "调试商店 {} 与原生商店冲突",
+                vendor.shop
+            );
+        }
+        let native_ids: std::collections::BTreeSet<_> = if sources.is_empty() {
+            Default::default()
+        } else {
+            solo_dungeons.keys().copied().collect()
+        };
+        for source in sources {
+            let dungeon = match source {
+                SoloConfig::File(path) => {
+                    let bytes = fs::read(path).with_context(|| path.display().to_string())?;
+                    SoloDungeon::parse(&bytes, &items)
+                        .with_context(|| path.display().to_string())?
+                }
+                SoloConfig::Pvf(source) => loader
+                    .as_mut()
+                    .context("普通副本需要原始 PVF")?
+                    .configured(source, &mut items)
+                    .with_context(|| {
+                        format!("读取 PVF 普通副本 {} 迷宫 {}", source.id, source.maze)
+                    })?,
+                SoloConfig::Routes(_) => anyhow::bail!("单人副本配置应为平面列表"),
+            };
+            ensure!(
+                dungeon.clear_experience == 0 || !c.experience.is_empty(),
+                "副本 {} 配置了结算经验，但缺少累计经验表",
+                dungeon.id
+            );
+            ensure!(
+                !native_ids.contains(&dungeon.id),
+                "调试副本 {} 与原生副本冲突",
+                dungeon.id
+            );
+            if !solo_dungeons.contains_key(&dungeon.id) {
+                let occupied = solo_dungeons
+                    .values()
+                    .filter(|routes| {
+                        routes.iter().any(|r| {
+                            r.tutorial.is_none() && (r.town, r.area) == (dungeon.town, dungeon.area)
+                        })
+                    })
+                    .count();
+                ensure!(
+                    occupied < wire::solo::MAX_PERMISSION_ROUTES,
+                    "副本 {} 所在区域超过选图列表容量",
+                    dungeon.id
+                );
+            }
+            let variants = solo_dungeons.entry(dungeon.id).or_default();
+            ensure!(
+                variants.iter().all(|route| route.maze != dungeon.maze),
+                "单人副本 {} 迷宫 {} 重复",
+                dungeon.id,
+                dungeon.maze
+            );
+            ensure!(
+                variants
+                    .first()
+                    .is_none_or(|route| route.shares_entrance(&dungeon)),
+                "单人副本 {} 的迷宫入口不一致",
+                dungeon.id
+            );
+            variants.push(dungeon);
+        }
+        drop(loader);
+        drop(archive);
+        profile.mark("archive_release");
+        profile.begin("milestones");
+        for entry in milestones.definitions() {
+            ensure!(
+                native_quests.by_progress_id(entry.id).is_none(),
+                "进度编号 {} 与 PVF 任务冲突",
+                entry.id
+            );
+            if let Some(id) = entry.client_quest {
+                ensure!(
+                    native_quests.get(id).is_none(),
+                    "调试任务 {id} 与 PVF 任务冲突"
+                );
+            }
+            ensure!(
+                entry.experience == 0 || !c.experience.is_empty(),
+                "任务 {} 配置了经验，但缺少累计经验表",
+                entry.id
+            );
+            let Some(objective) = entry.solo else {
+                continue;
+            };
+            let variants = solo_dungeons
+                .get(&objective.dungeon())
+                .with_context(|| format!("进度 {} 缺少对应的单人副本", entry.id))?;
+            if let SoloObjective::Kill { monster, .. } = objective {
+                ensure!(
+                    variants
+                        .iter()
+                        .flat_map(|dungeon| &dungeon.rooms)
+                        .any(|room| room.enemies().any(|entry| entry.template == monster)),
+                    "进度 {} 的怪物不在副本路线内",
+                    entry.id
+                );
+            }
+            if let SoloObjective::ClearMap { map, .. } = objective {
+                ensure!(
+                    variants
+                        .iter()
+                        .flat_map(|dungeon| &dungeon.rooms)
+                        .any(|room| room.can_clear_map(map)),
+                    "进度 {} 的有效目标地图不在副本路线内",
+                    entry.id
+                );
+            }
+        }
+        profile.count(milestones.definitions().len());
+        profile.mark("milestones");
+        profile.begin("validation");
+        let mut routes_by_region = BTreeMap::<_, Vec<_>>::new();
+        for (&id, routes) in &solo_dungeons {
+            for (index, route) in routes.iter().enumerate() {
+                if route.tutorial.is_none() {
+                    routes_by_region
+                        .entry((route.town, route.area))
+                        .or_default()
+                        .push((id, index));
+                }
+            }
+        }
+        let wire = Templates::load()?;
+        let quests = quests::QuestIndex::build(
+            native_quests,
+            &milestones,
+            &solo_dungeons,
+            &town_shops,
+            &wire,
+        )?;
+        let mut starter_weapons = BTreeMap::new();
+        for (&job, career) in &c.jobs {
+            for (grow, &weapon) in career.weapons.iter().enumerate() {
+                let grow = u8::try_from(grow)?;
+                if weapon > 1 && career.supports_creation(grow) {
+                    let template = items.register_starter_weapon(job, grow, weapon)?;
+                    starter_weapons.insert((job, grow), template);
+                }
+            }
+        }
+        if let Some(dir) = config
+            .database
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+        {
+            fs::create_dir_all(dir)?
+        }
+        if let Some(vendor) = &config.vendor {
+            vendor.validate(&items)?;
+        }
+        profile.mark("validation");
+        profile.begin("database");
+        let roles = initial_roles(&c, &starter_weapons)?;
+        let db = Store::open(
+            &config.database,
+            LOCAL_ACCOUNT,
+            &roles,
+            config.shared_materials,
+        )?;
+        db.update_legacy_bags(|assets| assets.relocate_legacy_materials(&items))?;
+        profile.mark("database");
+        Ok(Self {
+            shared_materials: config.shared_materials,
+            resources: Resources {
+                catalog: c,
+                items,
+                milestones,
+                quests,
+                account_warehouse_rules,
+                vendor: config.vendor.clone(),
+                town_shops,
+                equipment,
+                solo_dungeons,
+                routes_by_region,
+                tutorials,
+                #[cfg(debug_assertions)]
+                light,
+                starter_weapons,
+            },
+            db,
+            wire,
+        })
+    }
+    pub fn summary(&self) -> Result<String> {
+        let counts = format!(
+            "{} roles, {} skills, {} dungeons, {} cards, {} wearables",
+            self.db.roles()?.len(),
+            self.resources
+                .catalog
+                .jobs
+                .values()
+                .map(|career| career.skills.len())
+                .sum::<usize>(),
+            self.resources.catalog.dungeons.len(),
+            self.resources.catalog.cards.len(),
+            self.resources
+                .items
+                .definitions()
+                .filter(|item| item.client_equipment.is_some())
+                .count()
+        );
+        let (ordinary, tutorials) = self.resources.solo_dungeons.values().flatten().fold(
+            (0, 0),
+            |(ordinary, tutorials), route| {
+                if route.tutorial.is_some() {
+                    (ordinary, tutorials + 1)
+                } else {
+                    (ordinary + 1, tutorials)
+                }
+            },
+        );
+        Ok(format!(
+            "{counts}\n{ordinary} ordinary routes, {tutorials} tutorial routes"
+        ))
+    }
+}

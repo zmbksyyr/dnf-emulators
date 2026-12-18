@@ -1,0 +1,3 @@
+SHOPPER::~SHOPPER()
+{
+}

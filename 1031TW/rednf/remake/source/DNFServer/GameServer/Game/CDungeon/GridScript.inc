@@ -1,0 +1,4 @@
+GridScript::GridScript()
+{
+    clear();
+}

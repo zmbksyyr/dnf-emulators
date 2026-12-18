@@ -1,0 +1,3 @@
+EmblemCompoundServer::~EmblemCompoundServer()
+{
+}

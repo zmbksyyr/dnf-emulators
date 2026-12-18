@@ -1,0 +1,1 @@
+unsigned int CSystemTime::getCurTickCount()

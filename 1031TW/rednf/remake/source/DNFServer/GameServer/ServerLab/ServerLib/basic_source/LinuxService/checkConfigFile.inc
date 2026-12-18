@@ -1,0 +1,1 @@
+bool nsl::LinuxService::checkConfigFile()

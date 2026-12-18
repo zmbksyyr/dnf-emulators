@@ -1,0 +1,3 @@
+CTradeSpace::~CTradeSpace()
+{
+}

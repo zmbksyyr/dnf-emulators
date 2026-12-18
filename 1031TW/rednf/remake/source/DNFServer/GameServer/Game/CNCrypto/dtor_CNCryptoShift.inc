@@ -1,0 +1,3 @@
+CNCryptoShift::~CNCryptoShift()
+{
+}

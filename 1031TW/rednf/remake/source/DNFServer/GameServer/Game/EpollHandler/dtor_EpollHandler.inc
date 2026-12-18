@@ -1,0 +1,5 @@
+EpollHandler::~EpollHandler()
+{
+    destroy();
+    release();
+}

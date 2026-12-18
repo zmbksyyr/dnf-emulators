@@ -1,0 +1,3 @@
+void CTradeSpace::unlock()
+{
+}

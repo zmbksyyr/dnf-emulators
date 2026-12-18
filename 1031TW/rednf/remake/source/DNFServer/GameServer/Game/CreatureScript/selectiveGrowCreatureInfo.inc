@@ -1,0 +1,4 @@
+selectiveGrowCreatureInfo::selectiveGrowCreatureInfo()
+{
+    clear();
+}

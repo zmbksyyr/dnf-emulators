@@ -1,0 +1,3 @@
+CSpecialMonsterDrop::~CSpecialMonsterDrop()
+{
+}

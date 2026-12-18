@@ -1,0 +1,3 @@
+DBInsertGiveBoxEventReward::~DBInsertGiveBoxEventReward()
+{
+}

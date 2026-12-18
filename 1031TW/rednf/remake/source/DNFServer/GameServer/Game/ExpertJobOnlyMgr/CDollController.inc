@@ -1,0 +1,3 @@
+CDollController::CDollController()
+{
+}

@@ -1,0 +1,1 @@
+WorkThread::WorkThread(int id)

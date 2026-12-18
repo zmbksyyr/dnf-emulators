@@ -1,0 +1,1 @@
+ISession* TCPUser::getSession()

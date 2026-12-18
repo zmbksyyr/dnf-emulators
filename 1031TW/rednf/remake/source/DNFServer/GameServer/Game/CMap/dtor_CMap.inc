@@ -1,0 +1,4 @@
+CMap::~CMap()
+{
+    destroy();
+}

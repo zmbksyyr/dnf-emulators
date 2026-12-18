@@ -1,0 +1,3 @@
+CGuildWarEvent::~CGuildWarEvent()
+{
+}

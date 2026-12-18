@@ -1,0 +1,1 @@
+InvalidCharData::~InvalidCharData() {}

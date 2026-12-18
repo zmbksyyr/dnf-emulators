@@ -1,0 +1,4 @@
+CMonsterManager::~CMonsterManager()
+{
+    destroy();
+}

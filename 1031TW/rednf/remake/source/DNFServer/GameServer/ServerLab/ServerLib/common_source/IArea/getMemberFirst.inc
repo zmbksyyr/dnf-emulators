@@ -1,0 +1,1 @@
+ISession* IArea::getMemberFirst()

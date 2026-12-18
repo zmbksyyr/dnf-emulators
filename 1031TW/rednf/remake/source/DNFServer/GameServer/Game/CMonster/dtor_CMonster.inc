@@ -1,0 +1,3 @@
+CMonster::~CMonster()
+{
+}

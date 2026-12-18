@@ -1,0 +1,4 @@
+EventProcessManager::~EventProcessManager()
+{
+    destroy();
+}

@@ -1,0 +1,4 @@
+STAICharacterMapArrangeData::STAICharacterMapArrangeData()
+{
+    Clear();
+}

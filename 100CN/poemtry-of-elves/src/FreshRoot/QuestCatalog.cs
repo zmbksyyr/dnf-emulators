@@ -1,0 +1,195 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+
+namespace FreshRoot;
+
+public static class QuestCatalog
+{
+    private sealed record Quest(uint Id,int Min,int Max,string Job,string Grade,uint[] Previous,uint[] Excluded,int Grow=-1,int Stage=-1,int Chain=0,int[][] Targets=null,int[][] NonTargets=null);
+    private static readonly string[] Jobs={"swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter","at mage","demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"};
+    private static readonly Lazy<Quest[]> Quests=new(()=>{
+        var asm=typeof(QuestCatalog).Assembly;using var input=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith(".quest-catalog.json")||n=="quest-catalog.json"))!;
+        var main=JsonSerializer.Deserialize<Quest[]>(input)!;
+        // DIAG blade-song-quests: 合并刃影专属任务目录（blade-quest-catalog.json，
+        // 12450-12461 剧情链 + 12443-12446 指引；12486-12497 无原文不进目录）。
+        // 主目录已有的 ID 以主目录为准，不覆盖。
+        var known=main.Select(q=>q.Id).ToHashSet();
+        var blade=BladeSongRestrictions.QuestEntries.Where(e=>!known.Contains(e.Id))
+            .Select(e=>new Quest(e.Id,e.Min,e.Max,e.Job,e.Grade,e.Previous,Array.Empty<uint>(),e.Grow,-1,0,Array.Empty<int[]>(),Array.Empty<int[]>()));
+        return main.Concat(blade).ToArray();
+    });
+
+    // Main-story quests that carry a cinematic (PVF cinematic.lst,
+    // Cataclysm Act story folders /Q<id>/). 181 ids, all [epic] grade,
+    // Min level 1-97. A Lv.100 character is presented to the client as
+    // having completed all of them, so the client no longer triggers
+    // their town-entry CGs. Only applies at Level>=100; lower levels are
+    // unaffected. Derived from PVF, not invented. Server-side view only:
+    // the stored completed_quests in the DB is NOT changed.
+    public static readonly uint[] MainStoryQuestIds = new uint[]
+    {
+        3145u, 3146u, 3147u, 3148u, 3149u, 3150u, 3151u, 3154u, 3230u, 3232u,
+        3236u, 3237u, 3238u, 3239u, 3240u, 3241u, 3242u, 3243u, 3244u, 3245u,
+        3246u, 3247u, 3248u, 3257u, 3259u, 3261u, 3262u, 3263u, 3264u, 3265u,
+        3271u, 3272u, 3273u, 3274u, 3275u, 3333u, 3336u, 3337u, 3340u, 3342u,
+        3343u, 3344u, 3349u, 3350u, 3351u, 3352u, 3354u, 3355u, 3356u, 3447u,
+        3449u, 3452u, 3456u, 3463u, 3465u, 3466u, 3468u, 3469u, 3482u, 3483u,
+        3486u, 3487u, 3490u, 3493u, 3494u, 3495u, 3496u, 3498u, 3499u, 3503u,
+        3505u, 3506u, 3508u, 3623u, 3625u, 3627u, 3628u, 3629u, 3630u, 3634u,
+        3636u, 3639u, 3640u, 3642u, 3643u, 3645u, 3647u, 3648u, 3649u, 3650u,
+        3651u, 3653u, 3654u, 3656u, 3658u, 3659u, 3661u, 3662u, 3667u, 3669u,
+        3675u, 3676u, 3678u, 3732u, 3737u, 3740u, 3745u, 3746u, 3748u, 3749u,
+        3752u, 3753u, 3754u, 3838u, 3841u, 3843u, 3851u, 3854u, 3857u, 3859u,
+        3861u, 3864u, 3875u, 3876u, 3881u, 3946u, 3947u, 3960u, 3961u, 3962u,
+        3963u, 3966u, 3967u, 3969u, 3970u, 3975u, 3976u, 3981u, 3984u, 3985u,
+        3987u, 3990u, 3991u, 3997u, 3998u, 3999u, 4830u, 6925u, 10412u, 10414u,
+        10415u, 10416u, 10417u, 10421u, 10423u, 10424u, 12103u, 12105u, 12107u, 12108u,
+        12109u, 12110u, 12111u, 12113u, 12115u, 12117u, 12118u, 12119u, 12123u, 12127u,
+        12128u, 12129u, 12132u, 12133u, 12134u, 12137u, 12138u, 12139u, 12140u, 12141u,
+        21410u
+    };
+
+    private static readonly HashSet<uint> MainStoryQuestSet = new HashSet<uint>(MainStoryQuestIds);
+
+    // Effective completed quest ids for SENDING to the client.
+    // Auto-unlock raid channel prerequisite quests (etc/enterablespecialchannel.etc):
+    //   Lv95+: 8672 (超时空漩涡), 8935 ([伊希斯攻坚战]前往夜之摩天楼)
+    //   Lv100+: 12312 (希洛克攻坚战), 12422 (混沌之奥兹玛攻坚战)
+    public static List<uint> EffectiveCompleted(CharRow row)
+    {
+        var list = CharStore.GetCompletedQuests(row);
+        if (row != null && row.Level >= 95)
+        {
+            if (!list.Contains(8672u)) list.Add(8672u);
+            if (!list.Contains(8935u)) list.Add(8935u);
+        }
+        if (row != null && row.Level >= 100)
+        {
+            if (!list.Contains(12312u)) list.Add(12312u);
+            if (!list.Contains(12422u)) list.Add(12422u);
+        }
+        return list;
+    }
+
+    // Effective accepted quest ids for SENDING to the client.
+    public static IReadOnlyList<uint> EffectiveAccepted(CharRow? row, IReadOnlyList<uint> accepted)
+    {
+        var completed=row==null?new HashSet<uint>():EffectiveCompleted(row).ToHashSet();
+        return accepted.Where(id=>!completed.Contains(id)&&!EpicQuests.IsSubOfCompletedParent(id,completed)&&(row==null||CharacterEligible(row,id))).Distinct().ToArray();
+    }
+    public static bool CharacterEligible(CharRow row,uint id)
+    {
+        // DIAG blade-song-quests: 专属任务只有活动角色可接；12486-12497 无 PVF 原文，
+        // 条件没查到，一律不可接（不猜等级/前置）。
+        if(BladeSongRestrictions.IsUnmappedBladeQuest(id))return false;
+        if(BladeSongRestrictions.IsBladeQuest(id)&&!BladeSongRestrictions.IsBladeSongChar(row))return false;
+        var q=Quests.Value.FirstOrDefault(q=>q.Id==id);
+        return q==null || CharacterEligible(row,q);
+    }
+    private static bool CharacterEligible(CharRow row,Quest q, int? knownGrow = null)
+    {
+        if(q.Chain==20) return ExpertJobs.Eligible(row,q.Id,q.Previous);
+        int grow=knownGrow ?? CharStore.GetGrowType(row),branch=grow&15,stage=grow>>4;
+        string job=row.Job>=0&&row.Job<Jobs.Length?"`["+Jobs[row.Job]+"]`":"";
+        bool Target(int[] t)=>t.Length==3&&(t[0]<0||t[0]==row.Job)&&(t[1]<0||t[1]==branch)&&(t[2]<0||t[2]==stage);
+        return (q.Job==""||q.Job=="`[all]`"||q.Job==job)&&(q.Grow<0||q.Grow==branch)
+            &&(q.Chain<2||q.Chain-2==stage)
+            &&(q.Targets==null||q.Targets.Length==0||q.Targets.Any(Target))
+            &&!(q.NonTargets??Array.Empty<int[]>()).Any(Target);
+    }
+    public static byte[] Completed(CharRow row)
+    {
+        var bytes=new byte[30004];BitConverter.GetBytes(30000u).CopyTo(bytes,0);
+        if(row!=null)foreach(uint id in EffectiveCompleted(row))if(id>0&&id<30000)bytes[4+id]=1;
+        return Wire.ZlibCompress(bytes);
+    }
+    // Cache by immutable row identity during the offer and finish sequence.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<CharRow,IReadOnlyList<uint>> Offers = new();
+    public static IReadOnlyList<uint> Available(CharRow row) => Offers.GetValue(row, BuildOffers);
+
+    // PVF event 9999 has six empty mission names and conditions. The two
+    // orphaned Luke steps reference 3878, absent from this client's quest.lst.
+    // Old circus, infected area upgrades and PvP resets. Preserve accepted progress.
+    private static bool RetiredOffer(uint id) => id is
+        3879 or 3880 or >= 5612 and <= 5617 or >= 8505 and <= 8512 or >= 20670 and <= 20672 or >= 20698 and <= 20701;
+
+    // The flat catalog keeps only the first prerequisite group. At story joins
+    // any complete group qualifies, but every quest within that group is required.
+    private static bool PrerequisitesMet(Quest q, HashSet<uint> complete, uint? finished = null)
+    {
+        var branch = PastQuests.EpicBranch(q.Id);
+        if (branch != null && branch.Collisions.Any(complete.Contains)) return false;
+        if (branch != null && branch.Required.Length > 1)
+            return branch.Required.Any(group => group.Length > 0 &&
+                (!finished.HasValue || group.Contains(finished.Value)) && group.All(complete.Contains));
+        return (!finished.HasValue || q.Previous.Contains(finished.Value)) &&
+            (q.Id == 8935 || q.Previous.All(complete.Contains));
+    }
+
+    private static IReadOnlyList<uint> BuildOffers(CharRow row)
+    {
+        int grow = CharStore.GetGrowType(row);
+        var blade = BladeSongRestrictions.Parse(row);
+        var complete=EffectiveCompleted(row).ToHashSet();var accepted=CharStore.GetAcceptedQuests(row).ToHashSet();
+        // DIAG blade-song-quests: 限制中的活动角色可接列表只剩 etc [acceptable quest list]；
+        // 非活动角色看不到专属任务。活动结束的转换在角色列表阶段已落标记，这里不用再判结束。
+        // etc/pvpquestlist.etc lists 2670-2674. Do not offer the retired
+        // Lv45 PvP reset group, but keep existing accepted quests visible.
+        return Array.AsReadOnly(Quests.Value.Where(q=>
+            (EpicQuests.ParentOf(q.Id)==0 || accepted.Contains(EpicQuests.ParentOf(q.Id)))
+            && (!RetiredOffer(q.Id) || accepted.Contains(q.Id))
+            && !complete.Contains(q.Id)&&!EpicQuests.IsSubOfCompletedParent(q.Id,complete)&&BladeSongRestrictions.CanAcceptQuest(blade,row.Level,q.Id)&&FactionQuests.Visible(row,q.Id)&&CharacterEligible(row,q,grow)&&(accepted.Contains(q.Id)||
+            row.Level>=q.Min&&row.Level<=q.Max&&q.Grade!="`[invisible]`"&&q.Grade!="`[system]`"
+            &&PrerequisitesMet(q,complete)&&!q.Excluded.Any(complete.Contains)))
+            .Select(q=>q.Id).Distinct().Order().ToArray());
+    }
+    // Validate client story requests before persisting them.
+    public static bool CanRequestStory(CharRow row, uint id)
+    {
+        var active = CharStore.GetAcceptedQuests(row);
+        if (active.Contains(id)) return true;
+        if (RetiredOffer(id)) return false;
+        if (id is >=6062 and <=6065) return Available(row).Contains(id);
+        uint parent = EpicQuests.ParentOf(id);
+        if (parent != 0 && Quests.Value.Any(q=>q.Id==parent && q.Grade=="`[epic]`"))
+            return active.Contains(parent);
+        return !Quests.Value.Any(q=>q.Id==id && q.Grade=="`[epic]`" && q.Previous.Length>0)
+            || Available(row).Contains(id);
+    }
+
+    public static uint NextEpic(CharRow row, uint finished)
+    {
+        const string epic = "`[epic]`";
+        if (!Quests.Value.Any(q=>q.Id==finished && q.Grade==epic) ||
+            !CharStore.GetCompletedQuests(row).Contains(finished)) return 0;
+        var active = CharStore.GetAcceptedQuests(row);
+        var available = Available(row).ToHashSet();
+        var complete = EffectiveCompleted(row).ToHashSet();
+        var next = Quests.Value.Where(q=>q.Grade==epic && PrerequisitesMet(q,complete,finished)
+            && !active.Contains(q.Id) && available.Contains(q.Id) && PastQuests.CanAcceptKnownQuest(row,q.Id))
+            .Select(q=>q.Id).Distinct().Take(2).ToArray();
+        return next.Length==1 && !FactionQuests.Handles(next[0]) ? next[0] : 0;
+    }
+
+    public static int NextBlockedEpicMinLevel(CharRow? row)
+    {
+        if (row == null || row.Level >= 100) return 0;
+        var complete = EffectiveCompleted(row).ToHashSet();
+        var accepted = CharStore.GetAcceptedQuests(row).ToHashSet();
+        int grow = CharStore.GetGrowType(row);
+        bool hasEpicNow = Quests.Value.Any(q => q.Grade == "`[epic]`" && !complete.Contains(q.Id) && CharacterEligible(row, q, grow)
+            && (accepted.Contains(q.Id) || (row.Level >= q.Min && row.Level <= q.Max && PrerequisitesMet(q,complete) && !q.Excluded.Any(complete.Contains))));
+        if (hasEpicNow) return 0;
+        int best = int.MaxValue;
+        foreach (var q in Quests.Value)
+        {
+            if (q.Grade != "`[epic]`" || q.Previous.Length == 0 || q.Min <= row.Level || q.Min > 100 || q.Min - row.Level > 5) continue;
+            if (complete.Contains(q.Id) || q.Excluded.Any(complete.Contains)) continue;
+            if (!PrerequisitesMet(q,complete) || !CharacterEligible(row, q, grow)) continue;
+            if (q.Min < best) best = q.Min;
+        }
+        return best == int.MaxValue ? 0 : best;
+    }
+}

@@ -1,0 +1,3 @@
+CData::~CData()
+{
+}

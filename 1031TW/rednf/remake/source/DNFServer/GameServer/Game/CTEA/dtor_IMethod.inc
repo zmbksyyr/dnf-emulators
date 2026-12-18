@@ -1,0 +1,3 @@
+IMethod::~IMethod()
+{
+}

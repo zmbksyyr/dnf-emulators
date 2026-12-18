@@ -1,0 +1,1 @@
+CreatureCommonScript::~CreatureCommonScript() {}

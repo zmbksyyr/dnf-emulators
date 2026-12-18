@@ -1,0 +1,3 @@
+DBUpdateExitTime::~DBUpdateExitTime()
+{
+}

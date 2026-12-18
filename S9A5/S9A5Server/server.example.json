@@ -1,0 +1,19 @@
+{
+  "directory": 33101,
+  "ordinary": 33102,
+  "island": 33104,
+  "gm": 33103,
+  "database": "data/server.sqlite3",
+  "run_directory": "data/run",
+  "logging": {
+    "level": "info",
+    "unhandled_packet_max_bytes": 256,
+    "slow_request_ms": 100,
+    "max_file_mb": 64,
+    "retention_days": 7,
+    "max_total_mb": 1024
+  },
+  "pvf": {
+    "path": "data/Script.pvf"
+  }
+}

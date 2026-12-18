@@ -1,0 +1,1 @@
+stMercenarySystemInfo::~stMercenarySystemInfo() {}

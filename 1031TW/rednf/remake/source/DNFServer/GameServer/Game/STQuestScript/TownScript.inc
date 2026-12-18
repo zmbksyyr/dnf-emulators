@@ -1,0 +1,4 @@
+TownScript::TownScript()
+{
+    clear();
+}

@@ -1,0 +1,3 @@
+CreateCharacterRestrictPolicy::~CreateCharacterRestrictPolicy()
+{
+}

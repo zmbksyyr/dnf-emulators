@@ -1,0 +1,1 @@
+InterDispatcher::InterDispatcher() throw()

@@ -1,0 +1,3 @@
+InterLoadHeroMissionEventData::~InterLoadHeroMissionEventData()
+{
+}

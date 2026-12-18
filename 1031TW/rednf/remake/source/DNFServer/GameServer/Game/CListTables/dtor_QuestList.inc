@@ -1,0 +1,4 @@
+QuestList::~QuestList()
+{
+    destroy();
+}

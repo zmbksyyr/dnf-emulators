@@ -1,0 +1,3 @@
+LwConsole::~LwConsole()
+{
+}

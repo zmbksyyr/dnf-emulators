@@ -1,0 +1,1 @@
+seriaRoomDecoEventScript::~seriaRoomDecoEventScript() {}

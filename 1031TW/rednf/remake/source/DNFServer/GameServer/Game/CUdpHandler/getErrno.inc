@@ -1,0 +1,4 @@
+int getErrno()
+{
+    return errno;
+}

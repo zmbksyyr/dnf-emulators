@@ -1,0 +1,144 @@
+mod claim;
+mod collection;
+mod command;
+mod eligibility;
+mod progress;
+pub(crate) use progress::QuestState;
+#[cfg(test)]
+mod tests;
+
+use crate::{
+    App,
+    handlers::dungeons::BattleProgress,
+    session::{Scene, Session},
+};
+use anyhow::{Context, Result, ensure};
+use game::{
+    Repository,
+    dungeons::Run,
+    inventory::{AssetRepository, Assets},
+    quests::{Progress, ProgressRepository},
+};
+use resources::{
+    quests::milestones::{Milestone, MonsterReward, RewardItem, SoloObjective},
+    quests::{Objective, Quest, quest_progress_id},
+};
+use std::collections::BTreeMap;
+use wire::{Packet, equipment, inventory, quests};
+
+impl App {
+    fn cleared_story_room(&self, run: &Run, quest: &Quest) -> bool {
+        let Some((dungeon, map)) = self.resources.quests.story_room(quest) else {
+            return false;
+        };
+        run.loaded
+            && !run.dead
+            && run.cleared.is_some()
+            && (run.dungeon_id(), run.current_map()) == (dungeon, map)
+            && self.resources.solo_dungeons[&dungeon].iter().any(|route| {
+                Some(route.maze) == run.maze()
+                    && route.story_quest() == quest.progress.client_quest.map(u32::from)
+                    && route
+                        .rooms
+                        .last()
+                        .is_some_and(|room| room.can_clear_map(map))
+            })
+    }
+
+    pub(crate) fn quest_command(
+        &self,
+        s: &mut Session,
+        op: u16,
+        b: &[u8],
+    ) -> Result<Option<Vec<Packet>>> {
+        if op == 33
+            && s.scene == Scene::Solo
+            && let Some(packet) = self.solo_clear_quest_ack(s, b)?
+        {
+            return Ok(Some(vec![packet]));
+        }
+        if matches!(op, 31..=34)
+            && let Some(id) = s.selected
+            && !self.resources.quests.client_quests.is_empty()
+            && let Ok(quest) = quests::peek_id(b)
+            && (s.scene == Scene::Town
+                || (s.scene == Scene::Solo
+                    && matches!(op, 31 | 34)
+                    && self
+                        .resources
+                        .quests
+                        .native_quests
+                        .get(quest)
+                        .is_some_and(|quest| self.resources.quests.story_room(quest).is_some())))
+        {
+            let native = self.resources.quests.native_quests.get(quest);
+            if let Some(entry) = native.map(|quest| &quest.progress).or_else(|| {
+                self.resources
+                    .milestones
+                    .quest(quest)
+                    .filter(|_| s.scene == Scene::Town)
+            }) {
+                return self.quest_request(s, id, op, b, entry, native).map(Some);
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn solo_clear_quest_ack(
+        &self,
+        session: &Session,
+        body: &[u8],
+    ) -> Result<Option<Packet>> {
+        let Ok(id) = quests::peek_id(body) else {
+            return Ok(None);
+        };
+        let Some(quest) = self.resources.quests.native_quests.get(id) else {
+            return Ok(None);
+        };
+        let Objective::Battle(SoloObjective::ClearMap { dungeon, map }) = &quest.objective else {
+            return Ok(None);
+        };
+        quests::clear_confirmation(body)?;
+        let run = session.solo.as_ref().context("缺少清图任务的战局")?;
+        ensure!(
+            run.loaded
+                && run.cleared.is_some()
+                && run.dungeon_id() == *dungeon
+                && run.current_map() == *map,
+            "当前战局尚未通关任务指定地图"
+        );
+        let character = session.selected.context("缺少清图任务的角色")?;
+        let progress = self.db.progress(character, quest.progress.id)?;
+        ensure!(
+            progress.accepted && !progress.claimed && progress.completed >= quest.progress.target,
+            "清图任务目标尚未完成"
+        );
+        Ok(Some(quests::acknowledgment(33, id, 0)))
+    }
+
+    pub(crate) fn solo_quest_advances(
+        &self,
+        dungeon: u32,
+        battle: &BattleProgress,
+    ) -> Vec<(u32, u32, bool)> {
+        if battle.killed.is_none() && battle.cleared_map.is_none() {
+            return Vec::new();
+        }
+        let objectives = [
+            battle
+                .killed
+                .map(|(_, monster)| SoloObjective::Kill { dungeon, monster }),
+            battle
+                .cleared_map
+                .map(|map| SoloObjective::ClearMap { dungeon, map }),
+            battle.cleared.then_some(SoloObjective::Clear { dungeon }),
+        ];
+        let mut advances = Vec::new();
+        for objective in objectives.into_iter().flatten() {
+            if let Some(matches) = self.resources.quests.solo_targets.get(&objective) {
+                advances.extend_from_slice(matches);
+            }
+        }
+        advances
+    }
+}

@@ -1,0 +1,4 @@
+RandomOptionScript::RandomOptionScript()
+{
+    clear();
+}

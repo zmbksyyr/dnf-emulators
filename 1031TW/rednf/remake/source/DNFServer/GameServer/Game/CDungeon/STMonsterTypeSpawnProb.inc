@@ -1,0 +1,4 @@
+STMonsterTypeSpawnProb::STMonsterTypeSpawnProb()
+{
+    clear();
+}

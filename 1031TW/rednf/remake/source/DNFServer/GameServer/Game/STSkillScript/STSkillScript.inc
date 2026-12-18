@@ -1,0 +1,4 @@
+STSkillScript::STSkillScript()
+{
+    Clear();
+}

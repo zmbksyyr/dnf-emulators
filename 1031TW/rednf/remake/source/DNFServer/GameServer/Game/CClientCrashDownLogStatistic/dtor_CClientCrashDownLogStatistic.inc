@@ -1,0 +1,3 @@
+CClientCrashDownLogStatistic::~CClientCrashDownLogStatistic()
+{
+}

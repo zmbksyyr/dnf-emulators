@@ -1,0 +1,4 @@
+GameWorld::~GameWorld()
+{
+    destroy();
+}

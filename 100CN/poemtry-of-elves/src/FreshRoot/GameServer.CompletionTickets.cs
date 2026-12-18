@@ -1,0 +1,46 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+namespace FreshRoot;
+public sealed partial class GameServer {
+ private static void ApplyTicketRow(GameSession s,CharRow row) {
+  s.Selected=row;int index=s.Roster.FindIndex(c=>c.Id==row.Id);if(index>=0)s.Roster[index]=row;
+  s.AcceptedQuests.Clear();s.AcceptedQuests.AddRange(CharStore.GetAcceptedQuests(row));
+ }
+ private async Task ProjectCompletionTicketsAsync(Stream stream,GameSession s,IReadOnlyList<uint> completedEvents) {
+  // Mode1 does not contain the career/awakening byte: Mode0 must precede it.
+  await SendAsync(stream,s,0,2,UserInfo637For(s,2),"ticket-state-summary2");
+  await SendSelfActorAsync(stream, s, TownUserInfo549For(s),"ticket-state-details2");
+  foreach(var wt in CharStore.GetWornTalismans(s.Selected))
+   await SendAsync(stream,s,0,14,TalismanWorn14(wt),"ticket-talisman-worn14");
+  await SendAsync(stream,s,0,19,Packets.SkillInfoTown(AvailableSp(s,s.Selected.Level),SkillList(s),CharStore.AvailableTp(s.Selected)),"ticket-state-skills19");
+  // Native ACK34 kind2 activates awakening state in the player's skill UI.
+  // Mode0 only refreshing the actor and a generic completion ACK are insufficient.
+  int stage=CharStore.GetGrowType(s.Selected)>>4;
+  var awakening=AwakeningProfiles.Get(s.Selected.Job,CharStore.GetGrowType(s.Selected)&15,stage);
+  if(awakening!=null&&stage is >=1 and <=2&&awakening.Quests.Length>0) {
+   var skills=SkillList(s);var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)awakening.Quests.Last());ack.Add(0);Wire.PutU32(ack,0);ack.Add(0);ack.Add(2);ack.Add((byte)stage);
+   for(int preset=0;preset<2;preset++){ack.Add((byte)skills.Count);foreach(var skill in skills.OrderBy(x=>x.Skill)){ack.Add((byte)skill.Slot);Wire.PutU16(ack,(ushort)skill.Skill);ack.Add((byte)skill.Level);}}
+   await SendAsync(stream,s,1,34,ack.ToArray(),"ticket-awakening-skill-state34");
+  }
+  await SendAsync(stream,s,0,342,QuestCatalog.Completed(s.Selected),"ticket-state-completed342",compressed:true);
+  foreach(uint quest in completedEvents.Distinct().Where(q=>CharStore.GetCompletedQuests(s.Selected).Contains(q))) {
+   var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)quest);ack.Add(0);Wire.PutU32(ack,0);ack.AddRange(new byte[3]);
+   await SendAsync(stream,s,1,34,ack.ToArray(),"ticket-state-quest-clear34");
+  }
+  await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"ticket-state-active561");
+  await SendAsync(stream,s,0,21,Packets.QuestList(s.Selected.Level,QuestCatalog.Available(s.Selected)),"ticket-state-available21");
+  s.TicketProjectionCharacter=s.Selected.Id;
+ }
+ private async Task ReconcileTicketProjectionAsync(Stream stream,GameSession s,ushort op) {
+  if(op is not (1715 or 485 or 29 or 31) || s.Phase!="Town" || s.Selected==null || s.Account!=s.Selected.AccountId || s.TicketProjectionCharacter==s.Selected.Id)return;
+  var before=_store.FindCharacter(s.Selected.Id);if(before==null)return;
+  var complete=CharStore.GetCompletedQuests(before);
+  var events=AwakeningProfiles.SlotChains.Where(c=>complete.Contains(c[1])).SelectMany(c=>c).ToArray();
+  if((CharStore.GetGrowType(before)>>4)==0&&events.Length==0){s.TicketProjectionCharacter=before.Id;return;}
+  var updated=_store.ReconcileCompletionTickets(before);if(updated==null)return;
+  ApplyTicketRow(s,updated);await ProjectCompletionTicketsAsync(stream,s,events);
+ }
+}

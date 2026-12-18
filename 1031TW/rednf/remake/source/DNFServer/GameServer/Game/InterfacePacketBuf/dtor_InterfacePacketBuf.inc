@@ -1,0 +1,3 @@
+InterfacePacketBuf::~InterfacePacketBuf()
+{
+}

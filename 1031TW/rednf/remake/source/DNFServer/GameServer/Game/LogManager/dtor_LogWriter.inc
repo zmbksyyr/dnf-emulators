@@ -1,0 +1,3 @@
+LogWriter::~LogWriter()
+{
+}

@@ -1,0 +1,3 @@
+AttackInfo::~AttackInfo()
+{
+}

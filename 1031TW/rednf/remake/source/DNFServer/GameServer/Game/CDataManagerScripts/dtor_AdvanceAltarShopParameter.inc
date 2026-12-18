@@ -1,0 +1,1 @@
+advancealtar::AdvanceAltarShopParameter::~AdvanceAltarShopParameter() {}

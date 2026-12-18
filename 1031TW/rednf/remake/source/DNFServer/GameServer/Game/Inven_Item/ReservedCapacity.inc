@@ -1,0 +1,4 @@
+ReservedCapacity::ReservedCapacity()
+{
+    reset();
+}

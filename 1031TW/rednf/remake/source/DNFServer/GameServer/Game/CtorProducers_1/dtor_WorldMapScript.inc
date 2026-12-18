@@ -1,0 +1,3 @@
+WorldMapScript::~WorldMapScript()
+{
+}

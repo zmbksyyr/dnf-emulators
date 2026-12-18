@@ -1,0 +1,3 @@
+STPassiveObjectDestroy::~STPassiveObjectDestroy()
+{
+}

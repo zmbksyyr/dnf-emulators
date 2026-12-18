@@ -1,0 +1,3 @@
+TaiwanInterfaceDBDispatcher::~TaiwanInterfaceDBDispatcher()
+{
+}

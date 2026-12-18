@@ -1,0 +1,115 @@
+using System;using System.IO;using System.Linq;using System.Collections.Generic;using System.Threading.Tasks;
+namespace FreshRoot;
+public sealed record DungeonGroundDrop(uint Key,ushort Scene,long Item,long Count,uint Map,bool Picked=false,int Slot=-1,byte[]? Raw=null);
+public static partial class Packets {
+ public static byte[] GroundDeath(ushort actor,ushort owner,IEnumerable<DungeonGroundDrop> drops){var rows=drops.ToArray();var b=new List<byte>();Wire.PutU16(b,actor);Wire.PutU16(b,(ushort)rows.Length);foreach(var d in rows){Wire.PutU32(b,d.Key);byte[] row;if(d.Raw!=null&&d.Raw.Length==153){row=(byte[])d.Raw.Clone();BitConverter.GetBytes(d.Scene).CopyTo(row,0);}else{row=new byte[153];BitConverter.GetBytes(d.Scene).CopyTo(row,0);BitConverter.GetBytes((uint)d.Item).CopyTo(row,2);BitConverter.GetBytes((uint)d.Count).CopyTo(row,6);BitConverter.GetBytes((ushort)RepairCatalog.MaxDurability((int)d.Item)).CopyTo(row,11);}b.AddRange(row);Wire.PutU16(b,ushort.MaxValue);Wire.PutU16(b,owner);}b.AddRange(new byte[]{0,0,255,0,0});return b.ToArray();}
+ public static byte[] GroundPicked(DungeonGroundDrop d,ushort owner,int slot){var b=new List<byte>();Wire.PutU32(b,d.Key);Wire.PutU16(b,owner);b.AddRange(new byte[8]);Wire.PutU16(b,owner);Wire.PutU16(b,(ushort)slot);b.Add(0);return b.ToArray();}
+}
+public sealed partial class GameServer {
+ private async Task<bool> GrantWisdomLootAsync(Stream stream,GameSession s,uint actor){
+  if(s.DungeonId!=100000151u||actor>ushort.MaxValue||Packets.WisdomPhase(s.MapId,(ushort)actor)!=8)return true;if(s.WisdomLootGranted)return true;
+  if(!s.KilledByMap.TryGetValue(s.MapId,out var killed)||Packets.ClearedEnemyCount(s.MapId,killed)<Packets.RoomMonsterCount(s.MapId))return false;
+  s.WisdomLootPlan??=(s.WisdomRewardPlan??=DungeonRewards.PrepareWisdom(s.DungeonDifficulty)).Rewards;ushort scene=500;foreach(var item in s.WisdomLootPlan){uint key=(uint)(10000+scene);s.GroundDrops[key]=new(key,scene++,item.Item,item.Count,s.MapId);}s.WisdomLootGranted=true;
+  await SendAsync(stream,s,0,38,Packets.GroundDeath((ushort)actor,0,s.GroundDrops.Values.Where(d=>d.Map==s.MapId&&!d.Picked)),"wisdom-ground38");return true;
+ }
+ private async Task<bool> HandleDungeonPickupAsync(Stream stream,GameSession s,byte[] body){if(body.Length<4)return IsStoryDropRoom(s);if(!s.GroundDrops.TryGetValue(BitConverter.ToUInt32(body,0),out var drop)){if(!IsStoryDropRoom(s) && s.DungeonId is not (100000151u or 100000003u))return false;await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-unknown43");return true;}
+  if(s.Phase!="Dungeon"||s.Selected==null||s.Account!=s.Selected.AccountId||drop.Map!=s.MapId)return true;
+  if(drop.Item==0){
+   var run=s.StoryParty;
+   if(run!=null && run.Winners.TryGetValue(drop.Key,out var winner)){
+    s.GroundDrops[drop.Key]=drop with{Picked=true};
+    await SendAsync(stream,s,1,43,new byte[]{1},"party-gold-replay43");
+    await SendAsync(stream,s,0,39,Packets.PickupGoldResult39(drop.Key,winner,0),"party-gold-replay39");
+    await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(s.Selected)),"party-gold-wallet14");
+    return true;
+   }
+   if(!drop.Picked){
+    // A concurrent character update can invalidate the snapshot used by the
+    // conditional write. Retry only that conflict, with the same pickup receipt.
+    var expected=s.Selected;
+    var receipt=$"pickup:{s.DungeonEnteredAt.UtcTicks}:{drop.Key}";
+    CharRow? credited=null;
+    string reason="write";
+    for(int attempt=0;attempt<2;attempt++){
+     if(drop.Count is <=0 or >int.MaxValue){reason="invalid-count";break;}
+     if(drop.Count>int.MaxValue-CharStore.GetGold(expected)){reason="wallet-overflow";}
+     else{
+      reason="write";
+      credited=_store.GrantDungeonLoot(expected,receipt,new List<(long,long)>(),gold:(int)drop.Count);
+      if(credited!=null)break;
+     }
+     if(attempt!=0 || !CurrentPlayer(s))break;
+     var latest=_store.FindCharacter(expected.Id);
+     if(latest==null || latest.AccountId!=expected.AccountId || latest.StateJson==expected.StateJson)break;
+     expected=latest;
+     _log.Write($"DIAG gold-pickup-retry43 char={expected.Id} dungeon={s.DungeonId} map={s.MapId} key={drop.Key} amount={drop.Count}");
+    }
+    if(credited==null){
+     _log.Write($"DIAG gold-pickup-denied43 reason={reason} char={expected.Id} level={expected.Level} dungeon={s.DungeonId} map={s.MapId} key={drop.Key} amount={drop.Count} balance={CharStore.GetGold(expected)}");
+     await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-gold-fail43");return true;
+    }
+    ApplyTicketRow(s,credited);
+    if(run!=null && run.GoldKeys.Contains(drop.Key))await PublishStoryGoldAsync(s,run,drop);
+    s.GroundDrops[drop.Key]=drop with{Picked=true};
+   }
+   await SendAsync(stream,s,1,43,new byte[]{1},"ground-gold43");
+   await SendAsync(stream,s,0,39,Packets.PickupGoldResult39(drop.Key,(ushort)s.Selected.Id,(uint)drop.Count),"ground-gold39");
+   await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(s.Selected)),"ground-gold14");
+   return true;
+  }
+  if(!drop.Picked){
+   if(JadeInventory.IsJade(drop.Item)){
+    var raw=drop.Raw??JadeInventory.Create(drop.Item,s.MiangRun?.Compass.Floor??1);
+    int jslot=JadeInventory.FreeSlot(s.Selected,drop.Item);if(jslot<0){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-jade-full43");return true;}
+    var jrow=_store.AddJadeItem(s.Account!,s.Selected.Id,drop.Item,raw);if(jrow==null){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-jade-fail43");return true;}
+    ApplyTicketRow(s,jrow);drop=drop with{Picked=true,Slot=jslot};await SendJadesAsync(stream,s);
+   }else if(JadeInventory.IsCompass(drop.Item)){
+    var raw=drop.Raw??JadeInventory.CreateCompass(drop.Item);
+    int cslot=JadeInventory.FreeCompassSlot(s.Selected);if(cslot<0){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-compass-full43");return true;}
+    var crow=_store.AddCompassItem(s.Account!,s.Selected.Id,drop.Item,raw);if(crow==null){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-compass-fail43");return true;}
+    ApplyTicketRow(s,crow);drop=drop with{Picked=true,Slot=cslot};await SendCompassesAsync(stream,s);
+   }else{
+    var specialBefore=CharStore.GetTalismanItems(s.Selected);var before=CharStore.GetInventory(s.Selected);var row=_store.GrantDungeonLoot(s.Selected,$"pickup:{s.DungeonEnteredAt.UtcTicks}:{drop.Key}",new List<(long,long)>{(drop.Item,drop.Count)});if(row==null){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-full43");return true;}ApplyTicketRow(s,row);
+    if(CharStore.IsRune(drop.Item)||CharStore.IsTalisman(drop.Item)){
+     var next=CharStore.GetTalismanItems(row).First(i=>i.Item==drop.Item&&specialBefore.All(old=>old.Slot!=i.Slot));drop=drop with{Picked=true,Slot=next.Slot};
+     await SendAsync(stream,s,0,13,TalismanInventory(row),"ground-rune-inventory46");
+    }else{var next=CharStore.GetInventory(row).First(i=>i.ItemId==drop.Item&&!before.Contains(i));drop=drop with{Picked=true,Slot=next.Slot};await SendAsync(stream,s,0,14,Packets.UpdateItem14(next.Slot,next.ItemId,next.Count,CharStore.GetUnsealed(row),CharStore.GetDurability(row)),"ground-item14");}
+   }
+   s.GroundDrops[drop.Key]=drop;}
+  await SendAsync(stream,s,1,43,new byte[]{1},"ground-pick43");await SendAsync(stream,s,0,39,Packets.GroundPicked(drop,(ushort)s.Selected.Id,drop.Slot),"ground-remove39");return true;
+ }
+ private async Task<CharRow> GrantOculusLootAsync(Stream stream,GameSession s){
+  // Oculus settlement reward (op46), mirroring the GrantWisdomLootAsync pattern
+  // (counter first, then GrantDungeonLoot with a per-run receipt key, then op14).
+  // Item IDs from the client Script.pvf stackable catalog (D:\muse工作\stk-catalog.tsv):
+  //   10313061 暴戾搜捕团的灵魂 [material] = 官网/17173 的"黑暗灵魂" (Grim Seeker's Dark Souls);
+  //   10315126 被蚕食的灵魂 [material].
+  // Flip reward (modes 0/2/6): 90-110 dark souls per clear while the weekly quota
+  // lasts (17173: 通关翻牌保底 90-110; DFO: 90-110 Grim Seeker's Dark Souls).
+  // Mode 3 special reward: 100 被蚕食的灵魂 (DNF 官网).
+  // 净化的灵魂箱 (10313457) is NOT granted here: 官网/17173 confirm it is the
+  // quest reward for 外传任务【复活圣殿】安息 after collecting 1260 dark
+  // souls, not a clear drop; the quest ID is not in quest-catalog.json (no names),
+  // so no quest wiring exists. Not guessed.
+  // dungeon-rewards.json is NOT touched: it is an equipment-only pool (Gear[]),
+  // and adding stackable material IDs there would make IsEquipment() treat souls
+  // as gear (wrong slots + durability). Oculus rewards are granted directly here.
+  ushort mode=s.SpecialPartyMode;
+  bool expired=mode==3&&s.Oculus!=null&&s.Oculus.Expired(DateTimeOffset.UtcNow);
+  if(expired){_log.Write($"DIAG oculus-settle-expired id={s.Selected?.Id} dungeon={s.DungeonId} mode={mode}");return s.Selected;}
+  var row=_store.RecordOculusReward(s.Selected,mode,DateTimeOffset.UtcNow,out bool granted);
+  if(row==null){_log.Write($"DIAG oculus-reward-save-failed id={s.Selected?.Id} dungeon={s.DungeonId} mode={mode}");return null;}
+  if(!granted){s.FreeCardClaimed=true;s.OculusRewards=Array.Empty<(uint,uint)>();_log.Write($"DIAG oculus-reward-quota id={s.Selected?.Id} dungeon={s.DungeonId} mode={mode}");return s.Selected;}
+  long item=mode==3?10315126L:10313061L;
+  long count=mode==3?100L:Random.Shared.Next(90,111);
+  var before=CharStore.GetInventory(row);
+  var loot=_store.GrantDungeonLoot(row,$"oculus-settle:{s.DungeonEnteredAt.UtcTicks}:{s.DungeonId}",mode==3?new List<(long,long)>{(item,count)}:new List<(long,long)>{(10313058L,46L),(item,count)});
+  if(loot==null){_log.Write($"DIAG oculus-reward-full id={s.Selected?.Id} dungeon={s.DungeonId} mode={mode} item={item} count={count}");return row;}
+  ApplyTicketRow(s,loot);s.FreeCardClaimed=true;s.OculusRewards=mode==3?new[]{((uint)item,(uint)count)}:new[]{(10313058u,46u),((uint)item,(uint)count)};
+  foreach(var crystal in CharStore.GetInventory(loot).Where(i=>i.ItemId==10313058&&!before.Contains(i)))await SendAsync(stream,s,0,14,Packets.UpdateItem14(crystal.Slot,crystal.ItemId,crystal.Count),"oculus-crystal14");
+  var next=CharStore.GetInventory(loot).FirstOrDefault(i=>i.ItemId==item&&!before.Contains(i));
+  if(next.ItemId==item)await SendAsync(stream,s,0,14,Packets.UpdateItem14(next.Slot,next.ItemId,next.Count),"oculus-settle-reward14");
+  _log.Write($"DIAG oculus-settle-reward id={s.Selected?.Id} dungeon={s.DungeonId} mode={mode} item={item} count={count}");
+  return loot;
+ }
+}

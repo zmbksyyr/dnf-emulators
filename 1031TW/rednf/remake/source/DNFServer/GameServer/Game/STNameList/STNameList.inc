@@ -1,0 +1,4 @@
+STNameList::STNameList()
+{
+    Clear();
+}

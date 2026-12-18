@@ -1,0 +1,1 @@
+SecretShopScript::~SecretShopScript() {}

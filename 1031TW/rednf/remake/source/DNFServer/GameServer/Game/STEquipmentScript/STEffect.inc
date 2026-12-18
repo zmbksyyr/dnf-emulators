@@ -1,0 +1,4 @@
+effect::STEffect::STEffect()
+{
+    clear();
+}

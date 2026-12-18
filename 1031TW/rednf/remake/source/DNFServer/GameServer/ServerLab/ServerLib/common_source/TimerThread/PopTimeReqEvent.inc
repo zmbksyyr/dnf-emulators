@@ -1,0 +1,1 @@
+ITimeEntity* TimerThread::PopTimeReqEvent()

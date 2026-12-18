@@ -1,0 +1,262 @@
+mod combat;
+mod entrance;
+mod settlement;
+mod training;
+
+use crate::{
+    App,
+    session::{Scene, Session},
+};
+use anyhow::{Context, Result, ensure};
+use game::{Role, dungeons::Run};
+use resources::Catalog;
+use wire::{
+    Packet, a, inventory,
+    solo::EntryRequest,
+    town::{Location, book, scene},
+};
+
+#[derive(Default)]
+pub struct BattleProgress {
+    pub killed: Option<(u16, u32)>,
+    pub experience: u32,
+    pub cleared: bool,
+    pub cleared_map: Option<u32>,
+}
+
+#[derive(Default)]
+pub(crate) struct SoloRequest {
+    pub packets: Option<Vec<Packet>>,
+    progress: BattleProgress,
+    resumed: Option<Run>,
+    clear_experience: u32,
+}
+
+impl Session {
+    pub fn exit_solo(&mut self, catalog: &Catalog) -> Result<Vec<Packet>> {
+        let role = self.role.as_ref().context("缺少返城角色")?;
+        let skill_book = book(role, catalog)?;
+        let id = role.id;
+        self.scene = Scene::Town;
+        self.solo = None;
+        self.solo_choices.clear();
+        self.solo_death_deadline = None;
+        let mut packets = vec![scene(id, 0)];
+        packets.extend(crate::projection::towns::location(self.loc, id));
+        packets.push(skill_book);
+        Ok(packets)
+    }
+
+    pub fn finish_tutorial(
+        &mut self,
+        destination: resources::TownSpawn,
+        catalog: &Catalog,
+    ) -> Result<Vec<Packet>> {
+        self.loc = Location::new(
+            destination.town,
+            destination.area,
+            destination.x,
+            destination.y,
+        );
+        self.exit_solo(catalog)
+    }
+}
+
+impl App {
+    pub(crate) fn prepare_solo(
+        &self,
+        s: &Session,
+        next: &mut Session,
+        op: u16,
+        b: &[u8],
+        now: u64,
+        guide_complete: bool,
+    ) -> Result<SoloRequest> {
+        let mut request = SoloRequest::default();
+        if next.channel != 11 || next.role.is_none() {
+            return Ok(request);
+        }
+        let (op, body) = if guide_complete {
+            (42, &[][..])
+        } else {
+            (op, b)
+        };
+        request.packets = match op {
+            15 if next.scene == Scene::Town && body.len() == 4 => {
+                self.open_solo_gate(next, wire::u32at(body, 0)?)?
+            }
+            16 if next.scene == Scene::SoloSelection => {
+                if EntryRequest::is_training(body) {
+                    next.scene = Scene::Gate;
+                    next.solo_choices.clear();
+                    return Ok(request);
+                }
+                let entry = crate::diagnostics::parsed(EntryRequest::parse(body))?;
+                ensure!(
+                    s.solo_choices().contains(&entry.dungeon),
+                    "副本不在本次选图列表"
+                );
+                request.resumed = self
+                    .db
+                    .solo_run(s.selected.context("缺少副本角色")?, entry.dungeon)?;
+                Some(self.enter_solo(next, entry, request.resumed.as_ref(), now)?)
+            }
+            42 if matches!(next.scene, Scene::SoloSelection | Scene::Solo) => {
+                ensure!(body.is_empty(), "返回请求长度");
+                if s.scene == Scene::SoloSelection
+                    && let [only] = s.solo_choices()
+                {
+                    request.resumed = self
+                        .db
+                        .solo_run(s.selected.context("缺少副本角色")?, *only)?;
+                }
+                let mut packets = vec![a(42, [1])];
+                packets.extend(next.exit_solo(&self.resources.catalog)?);
+                Some(packets)
+            }
+            _ => {
+                let Some(run) = s.solo.as_ref() else {
+                    return Ok(request);
+                };
+                let route = self
+                    .frozen_solo_route(run)
+                    .context("缺少当前普通副本配置")?;
+                if matches!(op, 46 | 69..=72) {
+                    let packets = next.solo_result(op, body, route, &self.resources.catalog)?;
+                    if op == 46 {
+                        request.clear_experience = route.clear_experience;
+                    }
+                    packets
+                } else {
+                    self.solo_combat(next, op, body, route, now, &mut request.progress)?
+                }
+            }
+        };
+        Ok(request)
+    }
+
+    pub(crate) fn commit_solo(
+        &self,
+        s: &Session,
+        next: &mut Session,
+        solo: SoloRequest,
+        tutorial_return: Option<(&Run, resources::TownSpawn)>,
+        op: u16,
+        now: u64,
+        packets: &mut Vec<Packet>,
+    ) -> Result<()> {
+        let previous_solo = s.solo.as_ref().or(solo.resumed.as_ref());
+        let battle_progress = solo.progress;
+        if let Some((before, destination)) = tutorial_return {
+            let character = s.selected.context("缺少职业教程角色")?;
+            let role = self.db.finish_tutorial(character, before, |role| {
+                role.remember_town(destination);
+                Ok(role.clone())
+            })?;
+            next.refresh_role(role);
+            return Ok(());
+        }
+        if solo.clear_experience != 0 {
+            return self.award_solo_clear(
+                next,
+                previous_solo.context("缺少结算前的副本存档")?,
+                solo.clear_experience,
+                packets,
+            );
+        }
+        if let Some(character) = next.selected
+            && previous_solo != next.solo.as_ref()
+        {
+            if let Some(run) = next.solo.as_mut() {
+                run.mark_checkpoint(now);
+            }
+            if op == 41 && s.solo_death_deadline().is_some() {
+                self.db.revive_solo_with_coin(
+                    character,
+                    previous_solo.context("缺少复活前的副本存档")?,
+                    next.solo.as_ref().context("缺少复活后的副本存档")?,
+                    |coins| {
+                        packets.push(inventory::revival_coin_update(coins));
+                        Ok(())
+                    },
+                )?;
+                return Ok(());
+            }
+            let advances = next.solo.as_ref().map_or_else(Vec::new, |run| {
+                self.solo_quest_advances(run.dungeon_id(), &battle_progress)
+            });
+            let collections = next
+                .solo
+                .as_ref()
+                .zip(battle_progress.killed)
+                .and_then(|(run, (_, monster))| {
+                    self.resources
+                        .quests
+                        .collection_kills
+                        .get(&(run.dungeon_id(), monster))
+                })
+                .map_or(&[][..], Vec::as_slice);
+            let experience = battle_progress.experience;
+            if advances.is_empty() && collections.is_empty() && experience == 0 {
+                self.db
+                    .checkpoint_solo(character, previous_solo, next.solo.as_ref())?;
+            } else {
+                let run = next.solo.as_ref().context("缺少击杀后的副本存档")?;
+                let (growth, update) = self.db.checkpoint_solo_with_progress(
+                    character,
+                    previous_solo.context("缺少击杀前的副本存档")?,
+                    run,
+                    &advances,
+                    &self.resources.quests.client_quests,
+                    !collections.is_empty(),
+                    (experience != 0).then_some(|role: &mut Role| {
+                        let old_level = role.level;
+                        let old_experience = role.cumulative_experience(&self.resources.catalog)?;
+                        role.gain_experience(&self.resources.catalog, u64::from(experience))?;
+                        if role.cumulative_experience(&self.resources.catalog)? == old_experience {
+                            return Ok(Vec::new());
+                        }
+                        crate::projection::experience::experience(
+                            role,
+                            &self.resources.catalog,
+                            old_level != role.level,
+                        )
+                    }),
+                    |id| self.is_collection_quest(id),
+                    |states, assets| {
+                        if let Some((key, monster)) = battle_progress.killed {
+                            self.grant_collection_items(
+                                run,
+                                key,
+                                monster,
+                                collections,
+                                states,
+                                assets,
+                            )?;
+                        }
+                        Ok(())
+                    },
+                    |states, pair| {
+                        let mut updates = Vec::new();
+                        if let Some((before, after)) = pair
+                            && let Some(update) =
+                                inventory::acquired_bag_items(before, after, &self.resources.items)?
+                        {
+                            updates.push(update);
+                        }
+                        updates.push(wire::quests::active_progress(
+                            &self.active_quest_rows(states, pair.map(|(_, after)| after))?,
+                        )?);
+                        Ok(updates)
+                    },
+                )?;
+                if let Some((role, updates)) = growth {
+                    next.refresh_role(role);
+                    packets.extend(updates);
+                }
+                packets.extend(update.into_iter().flatten());
+            }
+        }
+        Ok(())
+    }
+}

@@ -1,0 +1,3 @@
+void CUser::_updateNPCRelationship()
+{
+}

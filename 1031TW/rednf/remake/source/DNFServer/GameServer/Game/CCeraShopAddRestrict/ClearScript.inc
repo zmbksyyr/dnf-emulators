@@ -1,0 +1,3 @@
+void ScriptLoader::ClearScript()
+{
+}

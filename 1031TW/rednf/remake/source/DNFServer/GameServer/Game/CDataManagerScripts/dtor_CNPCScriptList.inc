@@ -1,0 +1,1 @@
+CNPCScriptList::~CNPCScriptList()

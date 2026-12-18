@@ -1,0 +1,4 @@
+BlueMarbleMapScript::BlueMarbleMapScript()
+{
+    clear();
+}

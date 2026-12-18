@@ -1,0 +1,3 @@
+CAuctionAveragePrice::CAuctionAveragePrice()
+{
+}

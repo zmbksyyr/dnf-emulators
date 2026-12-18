@@ -1,0 +1,3 @@
+CClearCondition::~CClearCondition()
+{
+}

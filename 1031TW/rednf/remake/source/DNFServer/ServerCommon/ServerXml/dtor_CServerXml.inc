@@ -1,0 +1,4 @@
+CServerXml::~CServerXml()
+{
+    InitString();
+}

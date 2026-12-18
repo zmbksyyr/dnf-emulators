@@ -1,0 +1,4 @@
+CParty::CItemRoutingData::CItemRoutingData()
+{
+    Reset();
+}

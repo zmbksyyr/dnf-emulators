@@ -1,0 +1,3 @@
+DBSelectPcroomDailyReward::~DBSelectPcroomDailyReward()
+{
+}

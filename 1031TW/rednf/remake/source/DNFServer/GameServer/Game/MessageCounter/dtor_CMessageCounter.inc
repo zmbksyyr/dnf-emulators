@@ -1,0 +1,1 @@
+CMessageCounter::~CMessageCounter() {}

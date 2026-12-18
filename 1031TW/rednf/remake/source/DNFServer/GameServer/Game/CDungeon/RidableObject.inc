@@ -1,0 +1,4 @@
+RidableObject::RidableObject()
+{
+    clear();
+}

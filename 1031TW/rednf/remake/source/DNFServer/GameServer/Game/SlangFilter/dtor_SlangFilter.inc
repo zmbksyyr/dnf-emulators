@@ -1,0 +1,3 @@
+SlangFilter::~SlangFilter()
+{
+}

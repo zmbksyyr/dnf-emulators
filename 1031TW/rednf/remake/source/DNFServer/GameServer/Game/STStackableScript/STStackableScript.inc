@@ -1,0 +1,4 @@
+STStackableScript::STStackableScript()
+{
+    Clear();
+}

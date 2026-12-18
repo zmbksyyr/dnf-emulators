@@ -1,0 +1,1 @@
+CUnixTimer::CUnixTimer() throw()

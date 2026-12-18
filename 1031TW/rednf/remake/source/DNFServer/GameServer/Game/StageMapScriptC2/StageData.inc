@@ -1,0 +1,4 @@
+StageData::StageData()
+{
+    clear();
+}

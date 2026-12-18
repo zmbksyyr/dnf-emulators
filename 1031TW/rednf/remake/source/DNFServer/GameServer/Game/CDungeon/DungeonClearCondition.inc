@@ -1,0 +1,4 @@
+DungeonClearCondition::DungeonClearCondition()
+{
+    clear();
+}

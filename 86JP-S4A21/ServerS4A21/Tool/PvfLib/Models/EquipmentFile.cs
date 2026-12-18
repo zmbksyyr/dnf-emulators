@@ -1,0 +1,367 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace PvfLib
+{
+    public sealed class EquipmentEmancipateEntry
+    {
+        public int ItemId { get; set; }
+        public int Count { get; set; }
+    }
+
+    public sealed class EquipmentEmancipateInfo
+    {
+        public int Type { get; set; } = -1;
+        public List<EquipmentEmancipateEntry> Inputs { get; } = new List<EquipmentEmancipateEntry>();
+        public List<EquipmentEmancipateEntry> Outputs { get; } = new List<EquipmentEmancipateEntry>();
+
+        // [emancipate] 内部的 [equipment grow]：龙跃武器的成长值规则。
+        public EquipmentGrowInfo Grow { get; set; }
+    }
+
+    // [equipment grow] 描述龙跃武器的成长值规则。
+    // 当前 PVF 里恒为 "1 N"：第一个值是成长值类型，第二个值是该武器的星级上限。
+    public sealed class EquipmentGrowInfo
+    {
+        public int Type { get; set; } = -1;
+
+        public int StageLimit { get; set; }
+
+        public bool HasValue => Type >= 0 && StageLimit > 0;
+    }
+    
+    
+    
+    
+    public class EquipmentFile : PvfModelBase
+    {
+        #region 基本信息
+
+        public string Name { get; set; }
+        public string Name2 { get; set; }
+        public string Explain { get; set; }
+        public string BasicExplain { get; set; }
+        public string DetailExplain { get; set; }
+        public string FlavorText { get; set; }
+        public int Grade { get; set; } = -1;
+        public int Rarity { get; set; } = -1;
+        public int MinimumLevel { get; set; } = -1;
+        public int MaximumLevel { get; set; } = -1;
+
+        #endregion
+
+        #region 装备类型
+
+        
+        public string EquipmentType { get; set; }
+        public int SubType { get; set; } = -1;
+        
+        public string AttachType { get; set; }
+        public string ItemGroupName { get; set; }
+
+        #endregion
+
+        #region 战斗属性
+
+        public int PhysicalAttack { get; set; }
+        public int MagicalAttack { get; set; }
+        public int PhysicalDefense { get; set; }
+        public int MagicalDefense { get; set; }
+        public int[] EquipmentPhysicalDefense { get; set; }
+        public int[] EquipmentMagicalDefense { get; set; }
+        public int[] EquipmentPhysicalAttack { get; set; }
+        public int[] EquipmentMagicalAttack { get; set; }
+        public int HpMax { get; set; }
+        public int MpMax { get; set; }
+        public int AttackSpeed { get; set; }
+        public int CastSpeed { get; set; }
+        public int MoveSpeed { get; set; }
+        public int MpRegenSpeed { get; set; }
+        public int HpRegenSpeed { get; set; }
+        public int PhysicalCriticalHit { get; set; }
+        public int MagicalCriticalHit { get; set; }
+        public int HitRecovery { get; set; }
+        public int AttackSuccess { get; set; }
+        public int CreatureFoodConsumeRate { get; set; }
+        // 快捷栏纹章的杀怪经验加成（百分比, 如 30 = +30%）。
+        public int ExpAdvantage { get; set; }
+
+        #endregion
+
+        #region 经济属性
+
+        public int Price { get; set; } = -1;
+        public int RepairPrice { get; set; } = -1;
+        public int AddRepairPrice { get; set; } = -1;
+        public int Value { get; set; } = -1;
+        // [add price] is a signed purchase-price adjustment.  Zero means the
+        // tag is absent; -1 is a valid adjustment and must not mean "missing".
+        public int AddPrice { get; set; }
+        public int AddValue { get; set; } = -1;
+        public int CreationRate { get; set; } = -1;
+        public int Durability { get; set; } = -1;
+        public int Weight { get; set; } = -1;
+        public int CoolTime { get; set; } = -1;
+        public int InventoryLimit { get; set; } = -1;
+        public string NeedMaterial { get; set; }
+        /// <summary>
+        /// Additive reinforcement/amplification success weight on a 100000-point scale.
+        /// </summary>
+        public int UpgradeProbabilityIncrease { get; set; }
+
+        #endregion
+
+        #region 外观
+
+        
+        public string Icon { get; set; }
+        public string FieldImage { get; set; }
+        public string IconMark { get; set; }
+        public string MoveWav { get; set; }
+
+        #endregion
+
+        #region 其他常用
+
+        public int PartSetIndex { get; set; } = -1;
+        public int OutputIndex { get; set; } = -1;
+        public int[] ForceResultItemRule { get; set; }
+        public int ClearAvatar { get; set; }
+        public List<int> EnableDye { get; set; } = new List<int>();
+        public bool IsDyeEnabled => EnableDye.Count > 0 && EnableDye[0] == 1;
+        
+        public string UsableJob { get; set; }
+        public string ImpossibleContents { get; set; }
+        public List<string> ImpossibleContentItems { get; set; } = new List<string>();
+
+        /// <summary>
+        /// PVF [item category] 段值，用于判定克隆装扮等特殊类别。
+        /// </summary>
+        public string ItemCategory { get; set; }
+        public EquipmentEmancipateInfo Emancipate { get; set; }
+
+        // 龙跃武器的成长值规则。PVF 里 [equipment grow] 位于 [emancipate] 内部，
+        // 这里直接透出，方便业务方判定该装备是否为龙跃武器。
+        public EquipmentGrowInfo Grow => Emancipate?.Grow;
+
+        #endregion
+        #region 解析
+
+        public static EquipmentFile Parse(string content)
+        {
+            if (string.IsNullOrEmpty(content))
+                return new EquipmentFile { Content = content ?? "", Root = new ScriptNode { Tag = "ROOT" } };
+
+            var root = new ScriptParser().Parse(content);
+            var equ = new EquipmentFile { Root = root, Content = content };
+
+            foreach (var node in root.Children)
+            {
+                string data = node.DataItems.Count > 0 ? node.GetFirstDataContent(content).Trim() : "";
+                switch (node.Tag.ToLowerInvariant())
+                {
+                    
+                    case "name": equ.Name = StripBacktick(data); break;
+                    case "name2": equ.Name2 = StripBacktick(data); break;
+                    case "explain": equ.Explain = StripBacktick(data); break;
+                    case "basic explain": equ.BasicExplain = StripBacktick(data); break;
+                    case "detail explain": equ.DetailExplain = StripBacktick(data); break;
+                    case "flavor text": equ.FlavorText = StripBacktick(data); break;
+                    case "grade": equ.Grade = ParseInt(data); break;
+                    case "rarity": equ.Rarity = ParseInt(data); break;
+                    case "minimum level": equ.MinimumLevel = ParseInt(data); break;
+                    case "maximum level": equ.MaximumLevel = ParseInt(data); break;
+
+                    
+                    case "equipment type": equ.EquipmentType = data; break;
+                    case "sub type": equ.SubType = ParseInt(data); break;
+                    case "attach type": equ.AttachType = StripBacktick(data); break;
+                    case "item group name": equ.ItemGroupName = StripBacktick(data); break;
+
+                    
+                    case "physical attack": equ.PhysicalAttack = ParseInt(data); break;
+                    case "magical attack": equ.MagicalAttack = ParseInt(data); break;
+                    case "physical defense": equ.PhysicalDefense = ParseInt(data); break;
+                    case "magical defense": equ.MagicalDefense = ParseInt(data); break;
+                    case "equipment physical defense": equ.EquipmentPhysicalDefense = ParseIntArray(data); break;
+                    case "equipment magical defense": equ.EquipmentMagicalDefense = ParseIntArray(data); break;
+                    case "equipment physical attack": equ.EquipmentPhysicalAttack = ParseIntArray(data); break;
+                    case "equipment magical attack": equ.EquipmentMagicalAttack = ParseIntArray(data); break;
+                    case "hp max": equ.HpMax = ParseInt(data); break;
+                    case "mp max": equ.MpMax = ParseInt(data); break;
+                    case "attack speed": equ.AttackSpeed = ParseInt(data); break;
+                    case "cast speed": equ.CastSpeed = ParseInt(data); break;
+                    case "move speed": equ.MoveSpeed = ParseInt(data); break;
+                    case "mp regen speed": equ.MpRegenSpeed = ParseInt(data); break;
+                    case "hp regen speed": equ.HpRegenSpeed = ParseInt(data); break;
+                    case "physical critical hit": equ.PhysicalCriticalHit = ParseInt(data); break;
+                    case "magical critical hit": equ.MagicalCriticalHit = ParseInt(data); break;
+                    case "hit recovery": equ.HitRecovery = ParseInt(data); break;
+                    case "attack success": equ.AttackSuccess = ParseInt(data); break;
+                    case "creature food consume rate": equ.CreatureFoodConsumeRate = ParseInt(data); break;
+                    case "exp advantage": equ.ExpAdvantage = ParseInt(data); break;
+
+                    
+                    case "price": equ.Price = ParseInt(data); break;
+                    case "repair price": equ.RepairPrice = ParseInt(data); break;
+                    case "add repair price": equ.AddRepairPrice = ParseInt(data); break;
+                    case "value": equ.Value = ParseInt(data); break;
+                    case "add price": equ.AddPrice = ParseInt(data); break;
+                    case "add value": equ.AddValue = ParseInt(data); break;
+                    case "creation rate": equ.CreationRate = ParseInt(data); break;
+                    case "durability": equ.Durability = ParseInt(data); break;
+                    case "weight": equ.Weight = ParseInt(data); break;
+                    case "cool time": equ.CoolTime = ParseInt(data); break;
+                    case "inventory limit": equ.InventoryLimit = ParseInt(data); break;
+                    case "need material": equ.NeedMaterial = data; break;
+                    case "emancipate": equ.Emancipate = ParseEmancipate(node, content); break;
+                    case "upgrade prob increase": equ.UpgradeProbabilityIncrease = ParseInt(data); break;
+
+                    
+                    case "icon": equ.Icon = data; break;
+                    case "field image": equ.FieldImage = data; break;
+                    case "icon mark": equ.IconMark = data; break;
+                    case "move wav": equ.MoveWav = StripBacktick(data); break;
+
+                    
+                    case "part set index": equ.PartSetIndex = ParseInt(data); break;
+                    case "output index": equ.OutputIndex = ParseInt(data); break;
+                    case "force result item rule": equ.ForceResultItemRule = ParseIntArray(data); break;
+                    case "clear avatar": equ.ClearAvatar = ParseInt(data); break;
+                    case "enable dye": equ.EnableDye = ParseIntList(node, content); break;
+                    case "usable job": equ.UsableJob = StripBacktick(data); break;
+                    case "impossible contents":
+                        equ.ImpossibleContents = data;
+                        equ.ImpossibleContentItems = ParseStringList(node, content);
+                        break;
+                    case "item category": equ.ItemCategory = StripBacktick(data); break;
+                }
+            }
+
+            if (equ.EnableDye.Count == 0)
+                equ.EnableDye = ParseInlineTagInts(content, "enable dye");
+
+            return equ;
+        }
+
+        private static List<string> ParseStringList(ScriptNode node, string content)
+        {
+            var result = new List<string>();
+            if (node == null || node.DataItems == null)
+                return result;
+
+            foreach (var item in node.DataItems)
+            {
+                var raw = item.GetContent(content).Trim();
+                var value = StripBacktick(raw);
+                if (!string.IsNullOrWhiteSpace(value))
+                    result.Add(value.Trim());
+            }
+
+            return result;
+        }
+
+        private static List<int> ParseIntList(ScriptNode node, string content)
+        {
+            return PvfScriptValueReader.ReadIntegers(node, content);
+        }
+
+        private static List<int> ParseInlineTagInts(string content, string tag)
+        {
+            if (string.IsNullOrWhiteSpace(content) || string.IsNullOrWhiteSpace(tag))
+                return new List<int>();
+
+            var pattern = @"\[" + Regex.Escape(tag) + @"\](?<body>.*?)\[/"
+                + Regex.Escape(tag) + @"\]";
+            var match = Regex.Match(
+                content,
+                pattern,
+                RegexOptions.IgnoreCase | RegexOptions.Singleline);
+            if (!match.Success)
+                return new List<int>();
+
+            var values = ParseIntArray(match.Groups["body"].Value);
+            return values != null ? new List<int>(values) : new List<int>();
+        }
+
+        // [equipment grow] 嵌套在 [emancipate] 内部，数据行形如 "1 N"：
+        // 成长值类型 + 星级上限。缺项或格式非法时返回 null，
+        // 调用方据此判定该装备不是龙跃武器。
+        private static EquipmentGrowInfo ParseEquipmentGrow(string data)
+        {
+            var values = ParseIntArray(data);
+            if (values == null || values.Length < 2)
+                return null;
+
+            var type = values[0];
+            var stageLimit = values[1];
+            if (type < 0 || stageLimit <= 0)
+                return null;
+
+            return new EquipmentGrowInfo
+            {
+                Type = type,
+                StageLimit = stageLimit,
+            };
+        }
+
+        private static EquipmentEmancipateInfo ParseEmancipate(ScriptNode node, string content)        {
+            var info = new EquipmentEmancipateInfo();
+            if (node == null)
+                return info;
+
+            foreach (var child in node.Children)
+            {
+                switch (child.Tag.ToLowerInvariant())
+                {
+                    case "emancipate type":
+                        info.Type = ParseInt(child.GetFirstDataContent(content));
+                        break;
+                    case "equipment grow":
+                        var growData = child.DataItems.Count > 0
+                            ? child.GetFirstDataContent(content)
+                            : string.Empty;
+                        info.Grow = ParseEquipmentGrow(growData);
+                        break;
+                    case "input":
+                        ParseEmancipateEntries(child, content, info.Inputs);
+                        break;
+                    case "output":
+                        ParseEmancipateEntries(child, content, info.Outputs);
+                        break;
+                }
+            }
+
+            return info;
+        }
+
+        private static void ParseEmancipateEntries(
+            ScriptNode node,
+            string content,
+            List<EquipmentEmancipateEntry> entries)
+        {
+            if (node == null || entries == null)
+                return;
+
+            foreach (var item in node.DataItems)
+            {
+                var values = ParseIntArray(item.GetContent(content));
+                for (var index = 0; index + 1 < values.Length; index += 2)
+                {
+                    if (values[index] <= 0 || values[index + 1] <= 0)
+                        continue;
+
+                    entries.Add(new EquipmentEmancipateEntry
+                    {
+                        ItemId = values[index],
+                        Count = values[index + 1],
+                    });
+                }
+            }
+        }
+
+        #endregion
+    }
+}

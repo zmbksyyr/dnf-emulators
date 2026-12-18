@@ -1,0 +1,3 @@
+BlueMarbleUserInfo::~BlueMarbleUserInfo()
+{
+}

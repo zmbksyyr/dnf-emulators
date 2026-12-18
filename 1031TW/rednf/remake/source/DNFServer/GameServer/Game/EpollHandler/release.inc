@@ -1,0 +1,3 @@
+void EpollHandler::release()
+{
+}

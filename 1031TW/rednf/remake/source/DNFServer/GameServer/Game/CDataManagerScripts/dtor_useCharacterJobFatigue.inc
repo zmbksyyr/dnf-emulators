@@ -1,0 +1,1 @@
+useCharacterJobFatigue::~useCharacterJobFatigue() {}

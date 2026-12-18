@@ -1,0 +1,113 @@
+name: Windows 构建
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+  release:
+    types: [released]
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: 1.98.0-x86_64-pc-windows-msvc
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  check:
+    name: 仓库检查和离线单元测试
+    if: github.event_name != 'push' || !github.event.deleted
+    runs-on: windows-2025
+    concurrency:
+      group: windows-check-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &rust
+        name: 安装 Rust MSVC 工具链
+        run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --no-self-update
+      - name: 缓存测试依赖
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: windows-x64-test
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - run: ./scripts/check-repository.ps1
+      - run: ./scripts/check-architecture.ps1
+      - run: cargo test --locked --workspace --lib --bins
+
+  package:
+    name: 生成临时玩家包
+    needs: check
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_type == 'branch')
+    runs-on: windows-2025
+    steps:
+      - *checkout
+      - *rust
+      - &release-cache
+        name: 缓存发布依赖
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: windows-x64-release
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - &docs
+        name: 安装标准库许可文档
+        run: rustup component add rust-docs
+      - &package
+        name: 打包 Windows x64 玩家 ZIP
+        run: ./scripts/package-release.ps1 -OutputDirectory "$env:RUNNER_TEMP/player"
+      - name: 上传玩家 ZIP 并保留 3 天
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/player/S9A5Server-*-win-x64.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 3
+
+  release:
+    name: 发布正式版玩家包
+    needs: check
+    if: github.event_name == 'release' || (github.event_name == 'push' && github.ref_type == 'tag' && github.event.created)
+    concurrency:
+      group: windows-release-${{ github.ref }}
+    runs-on: windows-2025
+    permissions:
+      contents: write
+    steps:
+      - *checkout
+      - *rust
+      - *release-cache
+      - *docs
+      - *package
+      - name: 按标签创建正式版或补传已有版本的玩家 ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = @(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/player" -Filter 'S9A5Server-*-win-x64.zip' -File)
+          if ($files.Count -ne 1) { throw '需要唯一的玩家 ZIP' }
+          $zip = $files[0]
+          $tag = $env:GITHUB_REF_NAME
+          $repo = $env:GITHUB_REPOSITORY
+          $ref = [uri]::EscapeDataString($env:GITHUB_REF)
+          $commit = gh api "repos/$repo/commits/$ref" --jq .sha
+          if ($LASTEXITCODE -or $commit -ne (git rev-parse HEAD)) { throw '标签与构建提交不符' }
+
+          $url = "$env:GITHUB_API_URL/repos/$repo/releases/tags/$([uri]::EscapeDataString($tag))"
+          $release = Invoke-RestMethod -Uri $url -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } -SkipHttpErrorCheck -StatusCodeVariable status
+          if ($status -eq 404 -and $env:GITHUB_EVENT_NAME -eq 'push') {
+            gh release create --repo $repo --verify-tag --generate-notes -- $tag $zip.FullName
+          } elseif ($status -ne 200) {
+            throw "查询 Release 失败，HTTP $status"
+          } elseif ($release.draft -or $release.prerelease) {
+            Write-Host '跳过草稿和预发布版本'
+          } elseif ($release.assets.name -contains $zip.Name) {
+            Write-Host '同名玩家包已存在，保留原附件'
+          } else {
+            gh release upload --repo $repo -- $tag $zip.FullName
+          }

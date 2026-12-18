@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>PurpleMagic</AssemblyName>
+    <Version>1.2.3</Version>
+    <Product>PurpleMagic</Product><AssemblyTitle>PurpleMagic</AssemblyTitle><Description>PurpleMagic</Description>
+    <PublishAot>true</PublishAot>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IlcOptimizationPreference>Size</IlcOptimizationPreference>
+    <PortableInput Condition="'$(PortableInput)'==''">$(MSBuildThisFileDirectory)..\..\runtime\flutter-build\portable-input</PortableInput>
+    <ApplicationIcon>$(PortableInput)\app_icon.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\Engine\SafeFiles.cs" Link="SafeFiles.cs" />
+    <Compile Include="..\Engine\LauncherPaths.cs" Link="LauncherPaths.cs" />
+    <EmbeddedResource Include="$(PortableInput)\payload.zip" LogicalName="payload.zip" />
+    <EmbeddedResource Include="$(PortableInput)\payload.json" LogicalName="payload.json" />
+  </ItemGroup>
+</Project>

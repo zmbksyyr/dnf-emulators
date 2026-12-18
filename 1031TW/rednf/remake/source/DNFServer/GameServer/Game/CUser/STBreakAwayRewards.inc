@@ -1,0 +1,4 @@
+STBreakAwayRewards::STBreakAwayRewards()
+{
+    clear();
+}

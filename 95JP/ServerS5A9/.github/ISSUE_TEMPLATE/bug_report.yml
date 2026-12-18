@@ -1,0 +1,59 @@
+name: "错误报告 / Bug report"
+description: "反馈 DNF 95 服务端逻辑、协议、Docker/MariaDB、Rust 边车或构建工具的问题"
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先搜索已有 Issue 并阅读 `docs/DOCKER_DEPLOYMENT.md` 与 `docs/KNOWN_ISSUES.md`。中文或 English 均可；版本不明确时可填“未知”。
+        此处公开可见，提交日志、报错或截图前请务必移除密码、管理令牌、数据库连接串、玩家账号和真实公网 IP。
+        注：旧版 SQLite 与已归档的 `archive/legacy-gmweb/` 不再维护；GM 界面与登录器问题请前往 `Cec1c/PurpleMagic`。
+  - type: dropdown
+    id: component
+    attributes:
+      label: "问题范围 / Component"
+      options:
+        - 游戏玩法、副本与团本（魔界大战 / 普雷·伊希斯 / 超时空漩涡 / 卢克 / 安徒恩等）
+        - 登录、频道、组队或网络协议
+        - UDP 组队中转（内置 C# 或 Rust Sidecar）
+        - Docker 部署与 MariaDB 持久化
+        - PvfLib、构建、ArchitectureCheck 或自测
+        - 管理 HTTP API (/api/*) 或游戏内嵌客户端页面
+        - CI、文档或其他
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: "实际结果与预期 / Actual and expected behavior"
+      placeholder: "发生了什么？预期行为应该是什么？"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "复现步骤 / Steps to reproduce"
+      description: "涉及组队、跨频道或团本时，请注明人数、队长/队员视角及事件先后顺序。"
+      placeholder: |
+        1. 使用的职业、副本/功能与部署方式（Docker + MariaDB 或源码）
+        2. 单人或多人组队，具体操作步骤
+        3. 出现的现象及复现频率
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: "版本与环境 / Versions and environment"
+      description: "填写已知项即可。提交 SHA 与 PVF SHA-256 有助于快速定位。"
+      placeholder: |
+        服务端提交 SHA：
+        Docker / .NET SDK / OS：
+        MariaDB 版本：
+        UDP 中转模式（InProcess / Sidecar）：
+        客户端版本与 Script.pvf SHA-256（如相关）：
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "日志、报错与补充 / Logs and context"
+      description: "请粘贴脱敏后的最小日志片段、退出码或堆栈信息。"

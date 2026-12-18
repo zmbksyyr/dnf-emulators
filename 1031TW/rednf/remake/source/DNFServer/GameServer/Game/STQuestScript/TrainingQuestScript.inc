@@ -1,0 +1,1 @@
+TrainingQuestScript::TrainingQuestScript()

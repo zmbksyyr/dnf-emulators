@@ -1,0 +1,4 @@
+STDeadTowerData::STDeadTowerData()
+{
+    clear();
+}

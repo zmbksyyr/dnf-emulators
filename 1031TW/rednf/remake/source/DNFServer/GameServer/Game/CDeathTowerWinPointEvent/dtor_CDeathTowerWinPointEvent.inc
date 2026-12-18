@@ -1,0 +1,1 @@
+CDeathTowerWinPointEvent::~CDeathTowerWinPointEvent() {}

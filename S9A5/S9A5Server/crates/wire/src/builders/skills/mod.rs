@@ -1,0 +1,65 @@
+use crate::{
+    Packet, a, n,
+    protocol::{message, var},
+};
+use anyhow::{Context, Result};
+use game::Role;
+use resources::Catalog;
+
+pub fn book(r: &Role, c: &Catalog) -> Result<Packet> {
+    let (sp, tp) = r.points(c)?;
+    let mut page = vec![8];
+    var(&mut page, sp.into());
+    page.push(16);
+    var(&mut page, tp.into());
+    let mut passive_page = page.clone();
+    let career = r.career(c)?;
+    for s in &r.skills {
+        let mut row = vec![8];
+        var(&mut row, s.slot.into());
+        row.push(16);
+        var(&mut row, s.id.into());
+        row.push(24);
+        var(&mut row, s.level.into());
+        message(&mut passive_page, 26, &row);
+        let keys = &career
+            .skills
+            .get(&s.id)
+            .context("missing skill definition")?
+            .command;
+        if !keys.is_empty() {
+            message(&mut row, 34, keys)
+        }
+        message(&mut page, 26, &row)
+    }
+    let mut pages = vec![];
+    message(&mut pages, 18, &page);
+    message(&mut pages, 18, &passive_page);
+    let mut b = (pages.len() as u32).to_le_bytes().to_vec();
+    b.extend(pages);
+    Ok(n(19, b))
+}
+
+pub fn moved(from: u8, to: u8) -> Packet {
+    a(28, [1, 0, from, to])
+}
+
+pub fn learned(r: &Role, c: &Catalog, changes: &[(u16, i16)]) -> Result<Packet> {
+    let (sp, tp) = r.points(c)?;
+    let mut ack = vec![1, 0];
+    ack.extend(sp.to_le_bytes());
+    ack.extend(tp.to_le_bytes());
+    ack.push(changes.len().try_into()?);
+    for &(id, _) in changes {
+        let row = r
+            .skills
+            .iter()
+            .find(|s| s.id == id)
+            .context("missing skill")?;
+        ack.push(row.slot.try_into()?);
+        ack.extend(id.to_le_bytes());
+        ack.extend([row.level, 0])
+    }
+    ack.push(0);
+    Ok(a(29, ack))
+}

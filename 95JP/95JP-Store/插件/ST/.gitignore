@@ -1,0 +1,13 @@
+/build/
+/backup/
+__pycache__/
+*.pyc
+*.log
+*.i64
+*.id0
+*.id1
+*.id2
+*.nam
+*.til
+# Deliberate exception: reviewed plugin delivery, not arbitrary build outputs.
+!/release/ST.dll

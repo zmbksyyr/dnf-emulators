@@ -1,0 +1,32 @@
+name: server_manager
+description: "服务端管理工具 — 精灵之诗（Flutter 版，移植自 WinForms v1.1）"
+publish_to: 'none'
+
+version: 1.1.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  # SHA256：GM 管道名 = "DNF100-GM-" + SHA256(大写 store.json 路径)前 24 个 hex
+  crypto: ^3.0.8
+  # 命名管道：Dart 标准库在 Windows 上没有命名管道客户端，用 win32 包 FFI
+  # 直接调 CreateFileW / ReadFile / WriteFile（见 lib/services/gm_pipe_win32.dart）。
+  win32: ^6.4.0
+  ffi: ^2.2.0
+  # 配置页“浏览…”：选 store.json / FreshRoot 文件夹
+  file_picker: ^13.4.1
+  # 桌面窗口：固定初始尺寸 + 最小尺寸（标准标题栏，不做无边框自绘）
+  # 与登录器同款版本（2026-11-26 在 PC 上编通过的版本，不用 0.7.x 的新 nativeapi）
+  window_manager: ^0.4.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

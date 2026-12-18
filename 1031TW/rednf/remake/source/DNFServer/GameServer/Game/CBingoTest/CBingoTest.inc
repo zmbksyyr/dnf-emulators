@@ -1,0 +1,3 @@
+CBingoTest::CBingoTest()
+{
+}

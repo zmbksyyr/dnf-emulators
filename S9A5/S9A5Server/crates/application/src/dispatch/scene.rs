@@ -1,0 +1,213 @@
+use crate::{
+    App,
+    session::{Scene, Session},
+};
+use anyhow::{Context, Result, ensure};
+use game::Repository;
+use resources::Catalog;
+use wire::{Packet, Templates, a, builders::accounts::server_time, u16at};
+
+impl App {
+    pub(crate) fn dispatch_scene(
+        &self,
+        s: &mut Session,
+        op: u16,
+        b: &[u8],
+        now: u64,
+    ) -> Result<Vec<Packet>> {
+        let mut guide_complete = false;
+        if op == 143
+            && b == [0, 31, 0, 0, 0, 1]
+            && let Some(character) = s.selected
+        {
+            if s.scene == Scene::Town
+                && let Some(tutorial) = s.tutorial_skip
+            {
+                crate::diagnostics::route("tutorial_skip");
+                let packets = vec![a(op, [1, 0])];
+                let role = self.db.change(character, |role| {
+                    role.complete_tutorial(tutorial)?;
+                    Ok(role.clone())
+                })?;
+                s.refresh_role(role);
+                s.tutorial_skip = None;
+                return Ok(packets);
+            }
+            if let Some(tutorial) = self.db.get(character)?.pending_tutorial {
+                ensure!(
+                    s.solo
+                        .as_ref()
+                        .is_some_and(|run| run.dungeon_id() == tutorial
+                            && run.loaded
+                            && run.cleared.is_some()),
+                    "需先完成职业教程"
+                );
+                guide_complete = true;
+            }
+        }
+        let mut next = s.clone();
+        let entry = if op == 666
+            && s.scene == Scene::Selection
+            && let Some(id) = s.selected
+        {
+            let entry = self.town_entry(id)?;
+            next.role = Some(entry.role.clone());
+            Some(entry)
+        } else {
+            None
+        };
+        self.prepare_island(&mut next, op, entry.as_ref())?;
+        let mut solo = self.prepare_solo(s, &mut next, op, b, now, guide_complete)?;
+        let mut packets = match solo.packets.take() {
+            Some(packets) => packets,
+            None if op == 1 && next.account.is_none() => self.login(&mut next, b, now)?,
+            None => next.character_and_town_request(
+                op,
+                b,
+                &self.db,
+                &self.resources.catalog,
+                &self.wire,
+                now,
+            )?,
+        };
+        let tutorial_exit = s.solo.as_ref().and_then(|run| {
+            if !(op == 42 || guide_complete) || !run.loaded {
+                return None;
+            }
+            self.solo_tutorial(run.dungeon_id())?;
+            let role = s.role.as_ref()?;
+            let route = self.resources.tutorials.get(role.job, role.grow)?;
+            (route.dungeon == run.dungeon_id()).then_some((run, route.destination))
+        });
+        // 跳过时先 C42 返城，期间可能同步城镇位置，随后才用 C143 确认。
+        if next.scene != Scene::Town {
+            next.tutorial_skip = None;
+        } else if let Some((run, _)) = tutorial_exit
+            && run.cleared.is_none()
+        {
+            next.tutorial_skip = Some(run.dungeon_id());
+        }
+        let tutorial_return = tutorial_exit.filter(|(run, _)| run.cleared.is_some());
+        if let Some((_, destination)) = tutorial_return {
+            crate::diagnostics::route("tutorial_complete");
+            packets = if guide_complete {
+                vec![wire::a(143, [1, 0])]
+            } else {
+                vec![wire::a(42, [1])]
+            };
+            packets.extend(next.finish_tutorial(destination, &self.resources.catalog)?);
+        }
+        self.project_character_transition(s, &mut next, op, now, entry.as_ref(), &mut packets)?;
+        self.commit_island(s, &mut next, op, now, &mut packets)?;
+        let permissions = if next.channel == 11
+            && next.scene == Scene::Town
+            && (s.scene != Scene::Town || s.town_region() != next.town_region())
+            && !self.resources.solo_dungeons.is_empty()
+        {
+            Some(match &entry {
+                Some(entry) => self.solo_permissions_with_quests(
+                    &next,
+                    &entry.quests.completed,
+                    &entry.quests.active,
+                )?,
+                None => self.solo_permissions(&next)?,
+            })
+        } else {
+            None
+        };
+        if s.scene == Scene::Training && next.scene == Scene::Town {
+            let role = next.selected.context("练习角色不存在")?;
+            packets.extend(self.practice_return(role)?.into_iter().flatten());
+        }
+        if s.scene == Scene::Solo
+            && next.scene == Scene::Town
+            && tutorial_return.is_none()
+            && !self.resources.quests.client_quests.is_empty()
+        {
+            let role = next.selected.context("副本返城角色不存在")?;
+            packets.extend(self.quest_snapshots(role)?);
+        }
+        if let Some(allowed) = permissions {
+            if let Some(packet) = packets.iter_mut().find(|p| p.kind == 0 && p.id == 5) {
+                *packet = allowed;
+            } else {
+                packets.push(allowed);
+            }
+        }
+        self.commit_solo(s, &mut next, solo, tutorial_return, op, now, &mut packets)?;
+        self.save_town_location(s, &mut next, op)?;
+        *s = next;
+        Ok(packets)
+    }
+}
+
+impl Session {
+    pub(crate) fn character_and_town_request(
+        &mut self,
+        op: u16,
+        b: &[u8],
+        db: &impl Repository,
+        c: &Catalog,
+        t: &Templates,
+        now: u64,
+    ) -> Result<Vec<Packet>> {
+        if op == 1554 {
+            return Ok(vec![a(op, [1, 0, 0])]);
+        }
+        if self.account.is_none() {
+            crate::diagnostics::reject("validate", "not_authenticated");
+            return Ok(vec![]);
+        }
+        match op {
+            3 | 7 => return Ok(self.leave_character(op)),
+            4 if self.selected.is_none() => {
+                crate::diagnostics::route("character_select");
+                let role = db.role_at_slot(crate::diagnostics::parsed(u16at(b, 0))?)?;
+                let packets = crate::projection::experience::selected(t, &role)?;
+                self.selected = Some(role.id);
+                self.role = Some(role.into());
+                return Ok(packets);
+            }
+            637 | 143 => return Ok(vec![a(op, [1, 0])]),
+            1959 => return Ok(vec![server_time(now, 1)]),
+            217 => return Ok(vec![]),
+            _ => {}
+        }
+        let Some(id) = self.selected else {
+            crate::diagnostics::reject("validate", "no_character");
+            return Ok(vec![]);
+        };
+        if op == 666 {
+            return self.enter_town(c, t);
+        }
+        if self.scene == Scene::Selection {
+            crate::diagnostics::reject("validate", "wrong_scene");
+            return Ok(vec![]);
+        }
+        let role = self.role.clone().context("尚未绑定角色")?;
+        if self.channel == 91
+            && self.island_admitted
+            && let Some(v) = self.island_request(op, b, &role, c, now)?
+        {
+            return Ok(v);
+        }
+        match op {
+            28 | 29 => self.skill_request(id, op, b, db, c),
+            35 | 623 | 36 | 237 | 1633 | 1418 => self.town_request(id, op, b),
+            _ => {
+                if let Some(out) = self.training_request(id, op, b, c)? {
+                    return Ok(out);
+                }
+                // 已知命令的状态拒绝仍按原协议静默。只有分派链终点能判定未匹配。
+                if matches!(op,1|4|12|13|15|16|18..=23|31..=34|37..=43|45|46|69..=72|117|166|439|2043..=2046|2143)
+                    || crate::diagnostics::already_rejected()
+                {
+                    crate::diagnostics::reject("validate", "wrong_scene");
+                } else {
+                    crate::diagnostics::reject("dispatch", "unhandled_packet");
+                }
+                Ok(vec![])
+            }
+        }
+    }
+}

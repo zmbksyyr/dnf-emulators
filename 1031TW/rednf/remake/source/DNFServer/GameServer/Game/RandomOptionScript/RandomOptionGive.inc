@@ -1,0 +1,4 @@
+RandomOptionGive::RandomOptionGive()
+{
+    clear();
+}

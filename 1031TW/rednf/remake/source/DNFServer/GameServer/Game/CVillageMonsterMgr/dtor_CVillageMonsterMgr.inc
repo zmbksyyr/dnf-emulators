@@ -1,0 +1,3 @@
+CVillageMonsterMgr::~CVillageMonsterMgr()
+{
+}

@@ -1,0 +1,4 @@
+TournamentMonster::TournamentMonster()
+{
+    Clear();
+}

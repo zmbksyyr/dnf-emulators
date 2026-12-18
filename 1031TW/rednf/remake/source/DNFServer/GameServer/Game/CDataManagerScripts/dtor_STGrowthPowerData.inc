@@ -1,0 +1,1 @@
+STGrowthPowerData::~STGrowthPowerData() {}

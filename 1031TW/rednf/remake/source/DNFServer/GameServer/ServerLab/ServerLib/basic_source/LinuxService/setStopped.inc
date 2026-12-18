@@ -1,0 +1,1 @@
+void nsl::LinuxService::setStopped()

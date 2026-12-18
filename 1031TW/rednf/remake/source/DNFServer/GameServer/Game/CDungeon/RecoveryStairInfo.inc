@@ -1,0 +1,3 @@
+RecoveryStairInfo::RecoveryStairInfo()
+{
+}

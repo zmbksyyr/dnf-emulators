@@ -1,0 +1,3 @@
+advancealtar::SurvivalRewardData::~SurvivalRewardData()
+{
+}

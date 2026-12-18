@@ -1,0 +1,2 @@
+// ---- seriaDecoObjectInfo ----
+seriaDecoObjectInfo::seriaDecoObjectInfo() {}

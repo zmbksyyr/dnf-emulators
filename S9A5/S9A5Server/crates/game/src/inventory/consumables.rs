@@ -1,0 +1,62 @@
+use super::{Assets, BAG_CONSUMABLE_SLOTS, Container, Position};
+use crate::Role;
+use anyhow::{Context, Result, ensure};
+use resources::items::{ItemCatalog, UseScene};
+use serde_json::Value;
+
+impl Assets {
+    pub fn use_item(
+        &mut self,
+        catalog: &ItemCatalog,
+        role: &Role,
+        source: Position,
+        expected_template: u32,
+        in_combat: bool,
+        now: u64,
+    ) -> Result<()> {
+        ensure!(
+            source.container == Container::Shortcut
+                || (source.container == Container::Bag
+                    && BAG_CONSUMABLE_SLOTS.contains(&source.slot)),
+            "道具使用需要消耗品栏或快捷栏"
+        );
+        let index = self.index(source).context("消耗品槽为空")?;
+        let item = &self.items[index];
+        let definition = catalog.get(item.template)?;
+        let recipe = definition.use_recipe.as_ref().context("道具没有使用配方")?;
+        ensure!(
+            definition.client_material == Some(expected_template)
+                && item.metadata.is_null()
+                && definition.can_wear(role.level, role.job, role.grow, |skill| {
+                    role.skills
+                        .iter()
+                        .any(|row| row.id == skill && row.level > 0)
+                }),
+            "道具实例或角色资格不符"
+        );
+        ensure!(
+            matches!(
+                (recipe.scene, in_combat),
+                (UseScene::Either, _) | (UseScene::Town, false) | (UseScene::Combat, true)
+            ),
+            "当前场景无法使用该道具"
+        );
+        ensure!(
+            self.cooldowns
+                .get(&recipe.cooldown_group)
+                .is_none_or(|&until| until <= now),
+            "道具仍在冷却"
+        );
+        let until = now
+            .checked_add(u64::from(recipe.cooldown_seconds))
+            .context("道具冷却超出范围")?;
+        let reward = catalog.get(recipe.reward.template)?;
+        let mut candidate = self.clone();
+        candidate.take(index, 1)?;
+        candidate.grant(reward, recipe.reward.quantity, Value::Null)?;
+        candidate.cooldowns.retain(|_, deadline| *deadline > now);
+        candidate.cooldowns.insert(recipe.cooldown_group, until);
+        *self = candidate;
+        Ok(())
+    }
+}

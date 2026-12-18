@@ -1,0 +1,29 @@
+# Build outputs
+bin/
+obj/
+*.dll
+*.exe
+*.pdb
+
+# Runtime data (never commit)
+log/
+state/
+runtime/
+*.log
+
+# Python
+__pycache__/
+*.pyc
+
+# Research / reference material (not part of the project)
+M1-*.md
+s100_index.json
+s100_*.bin
+s100_*.log
+
+# Local / private
+*.user
+.vs/
+
+# Local activity-switch backups
+成长活动保留/backups/

@@ -1,0 +1,3 @@
+LevelupSupportEventManger::~LevelupSupportEventManger()
+{
+}

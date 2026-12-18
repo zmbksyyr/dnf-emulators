@@ -1,0 +1,4 @@
+TradeSlot::TradeSlot() throw()
+{
+    Reset();
+}

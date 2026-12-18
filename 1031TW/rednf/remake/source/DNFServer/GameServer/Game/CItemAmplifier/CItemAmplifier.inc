@@ -1,0 +1,3 @@
+CItemAmplifier::CItemAmplifier()
+{
+}

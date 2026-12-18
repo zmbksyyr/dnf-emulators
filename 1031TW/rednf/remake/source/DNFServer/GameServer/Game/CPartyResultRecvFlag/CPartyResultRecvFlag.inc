@@ -1,0 +1,4 @@
+CPartyResultRecvFlag::CPartyResultRecvFlag()
+{
+    Clear();
+}

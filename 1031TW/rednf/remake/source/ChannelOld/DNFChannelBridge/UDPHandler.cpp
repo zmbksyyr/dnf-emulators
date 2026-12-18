@@ -1,0 +1,35 @@
+#include "ChannelServiceApp.h"
+
+DWORD tagPacketHeader::getPacketID()
+{
+    return msg_no;
+}
+
+ChannelServiceApp::UDPHandler::UDPHandler()
+{
+}
+
+ChannelServiceApp::ChannelService::FPMessageHandlerExtra ChannelServiceApp::ChannelService::GetMessageHandlerExtra(int n)
+{
+    if ((n < 0) || (0x1ff < n))
+    {
+        return NULL;
+    }
+    return m_pfnMsgExtra[n];
+}
+
+ChannelServiceApp::UDPHandlerRelay::UDPHandlerRelay()
+{
+}
+
+void ChannelServiceApp::UDPHandlerRelay::dispatch(char* szBlock, int nSize, int Catagory)
+{
+    LPPACKET_HEADER pPCK = (LPPACKET_HEADER)szBlock;
+    int nProtoID = pPCK->getPacketID();
+    DWORD ret = 0;
+    ChannelService::FPMessageHandlerExtra Handler = getManager()->GetMessageHandlerExtra(nProtoID);
+    if (Handler != NULL)
+    {
+        ret = (getManager()->*Handler)(pPCK);
+    }
+}

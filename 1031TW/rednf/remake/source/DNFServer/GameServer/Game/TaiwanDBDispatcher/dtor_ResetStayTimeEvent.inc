@@ -1,0 +1,3 @@
+ResetStayTimeEvent::~ResetStayTimeEvent()
+{
+}

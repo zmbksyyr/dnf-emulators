@@ -1,0 +1,3 @@
+SkillSlot::~SkillSlot()
+{
+}

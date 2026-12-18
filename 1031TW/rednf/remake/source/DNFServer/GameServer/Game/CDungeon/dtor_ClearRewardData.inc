@@ -1,0 +1,3 @@
+advancealtar::ClearRewardData::~ClearRewardData()
+{
+}

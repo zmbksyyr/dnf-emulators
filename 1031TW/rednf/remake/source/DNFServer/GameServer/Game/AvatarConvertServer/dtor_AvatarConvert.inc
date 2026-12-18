@@ -1,0 +1,3 @@
+AvatarConvert::~AvatarConvert()
+{
+}

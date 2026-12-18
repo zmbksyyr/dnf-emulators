@@ -1,0 +1,1 @@
+SlangNameData::~SlangNameData() {}

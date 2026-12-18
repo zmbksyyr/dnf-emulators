@@ -1,0 +1,3 @@
+NullPolicy::~NullPolicy()
+{
+}

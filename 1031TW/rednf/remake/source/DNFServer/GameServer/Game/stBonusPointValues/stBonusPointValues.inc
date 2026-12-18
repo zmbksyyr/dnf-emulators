@@ -1,0 +1,4 @@
+stBonusPointValues::stBonusPointValues()
+{
+    clear();
+}

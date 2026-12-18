@@ -1,0 +1,4 @@
+CItemLimitEditionMgr::~CItemLimitEditionMgr()
+{
+    clear();
+}

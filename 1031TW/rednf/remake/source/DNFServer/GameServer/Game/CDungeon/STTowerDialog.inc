@@ -1,0 +1,4 @@
+STTowerDialog::STTowerDialog()
+{
+    clear();
+}

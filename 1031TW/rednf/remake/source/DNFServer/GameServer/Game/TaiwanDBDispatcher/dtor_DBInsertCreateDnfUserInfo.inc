@@ -1,0 +1,3 @@
+DBInsertCreateDnfUserInfo::~DBInsertCreateDnfUserInfo()
+{
+}

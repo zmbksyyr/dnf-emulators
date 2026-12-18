@@ -1,0 +1,4 @@
+CDungeonList::~CDungeonList()
+{
+    destroy();
+}

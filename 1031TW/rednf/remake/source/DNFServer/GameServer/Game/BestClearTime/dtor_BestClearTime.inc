@@ -1,0 +1,3 @@
+BestClearTime::~BestClearTime()
+{
+}

@@ -1,0 +1,4 @@
+SkillLevelFeature::SkillLevelFeature()
+{
+    clear();
+}

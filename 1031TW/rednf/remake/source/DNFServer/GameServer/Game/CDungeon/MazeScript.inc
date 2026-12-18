@@ -1,0 +1,4 @@
+MazeScript::MazeScript()
+{
+    clear();
+}

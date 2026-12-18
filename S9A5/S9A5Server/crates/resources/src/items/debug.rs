@@ -1,0 +1,282 @@
+//! Validation of explicitly supplied item definitions.
+use super::*;
+
+impl ItemCatalog {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        Self::parse_with_base(bytes, None)
+    }
+
+    pub fn append_debug_items(&mut self, bytes: &[u8]) -> Result<()> {
+        let extra = Self::parse_with_base(bytes, Some(self))?;
+        let mapping = |item: &ItemDefinition| {
+            item.client_material.or(item.client_equipment.map(|gear| gear.template))
+        };
+        let mut mapped: std::collections::BTreeSet<_> =
+            self.definitions().filter_map(mapping).collect();
+        for item in extra.definitions() {
+            ensure!(!self.0.contains_key(&item.template),
+                "调试物品编号 {} 与原生物品重复", item.template);
+            if let Some(id) = mapping(item) {
+                ensure!(mapped.insert(id), "调试物品的客户端映射 {id} 重复");
+            }
+        }
+        self.0.extend(extra.0);
+        Ok(())
+    }
+
+    fn parse_with_base(bytes: &[u8], base: Option<&Self>) -> Result<Self> {
+        let mut items = BTreeMap::new();
+        let mut client_ids = std::collections::BTreeSet::new();
+        for mut item in serde_json::from_slice::<Vec<ItemDefinition>>(bytes)? {
+            if item.bag_page.is_none()
+                && !item.consumable
+                && item.use_recipe.is_none()
+                && item.rune_color.is_none()
+                && !item.guardian_gem
+                && item.client_equipment.is_none()
+                && item.client_material.and_then(shared_material_slot).is_some()
+            {
+                item.bag_page = Some(BagPage::Materials);
+            }
+            ensure!(
+                item.template != 0 && !item.name.trim().is_empty() && item.max_stack > 0,
+                "物品定义无效，编号 {}",
+                item.template
+            );
+            if let Some(slot) = item.equipment_slot {
+                ensure!(
+                    (slot < 16 || item.is_creature() || item.is_talisman() || item.is_medal())
+                        && item.max_stack == 1
+                        && !item.consumable,
+                    "装备定义无效，编号 {}",
+                    item.template
+                );
+            }
+            if let Some(ticket) = &item.warehouse_ticket {
+                ensure!(
+                    matches!(item.bag_page, Some(BagPage::Consumables))
+                        && item.equipment_slot.is_none()
+                        && item.client_material.is_some()
+                        && ticket.maximum_level >= item.minimum_level
+                        && ticket.target_capacity.is_none_or(|target| {
+                            target > INITIAL_WAREHOUSE_CAPACITY
+                                && WarehouseTicket::valid_capacity(target)
+                        }),
+                    "个人金库扩容券资源无效"
+                );
+            }
+            for (ticket, maximum) in [
+                (&item.reinforcement_ticket, 13),
+                (&item.amplification_ticket, 13),
+                (&item.forging_ticket, 8),
+            ] {
+                let Some(ticket) = ticket else { continue };
+                ensure!(
+                    item.equipment_slot.is_none() && item.client_material.is_some()
+                    && matches!(item.bag_page, Some(BagPage::Consumables))
+                    && (1..=maximum).contains(&ticket.target_level)
+                    && (1..=100).contains(&ticket.success_chance)
+                    && ticket.role_maximum.is_none_or(|max| max >= item.minimum_level)
+                    && ticket.equipment_levels.is_none_or(|[min, max]| min <= max),
+                    "装备打造券定义无效，编号 {}", item.template
+                );
+            }
+            if let Some(book) = &item.dimensional_book {
+                ensure!(
+                    item.equipment_slot.is_none() && item.client_material.is_some()
+                    && matches!(item.bag_page, Some(BagPage::Consumables))
+                    && (1..=item.max_stack).contains(&book.count) && book.fixed_attribute <= 4
+                    && book.role_maximum.is_none_or(|max| max >= item.minimum_level)
+                    && book.equipment_levels.is_none_or(|[min, max]| min <= max),
+                    "异次元属性书定义无效，编号 {}", item.template
+                );
+            }
+            if let Some(protection) = &item.amplification_protection {
+                ensure!(item.equipment_slot.is_none() && item.client_material.is_some()
+                    && matches!(item.bag_page, Some(BagPage::Materials))
+                    && protection.role_maximum.is_none_or(|max| item.minimum_level <= max)
+                    && protection.equipment_levels.is_none_or(|[min, max]| min <= max),
+                    "增幅保护定义无效，编号 {}", item.template);
+            }
+            if let Some(bead) = &item.enchant_bead {
+                ensure!(item.equipment_slot.is_none() && item.client_material.is_some()
+                    && matches!(item.bag_page, Some(BagPage::Consumables))
+                    && bead.card != 0 && !bead.slots.is_empty()
+                    && bead.slots.iter().all(|slot| matches!(slot, 0..=11 | 13))
+                    && item.minimum_level <= bead.maximum
+                    && bead.equipment_levels.is_none_or(|[min, max]| min <= max),
+                    "宝珠定义无效，编号 {}", item.template);
+            }
+            if !item.socket_colors.is_empty() {
+                let avatar = item.is_avatar();
+                ensure!(item.client_equipment.is_some()
+                    && if avatar {
+                        item.socket_colors.len() <= 5
+                            && item.socket_colors.iter().all(|color| matches!(color, 1 | 2 | 4 | 8 | 16 | 0xffef | 0xffff))
+                    } else {
+                        item.socket_colors.len() <= 2 && item.equipment_slot.is_some_and(|slot| (2..=11).contains(&slot))
+                            && item.socket_colors.iter().all(|color| matches!(color, 1 | 2 | 4 | 8 | 16))
+                    },
+                    "装备徽章孔定义无效，编号 {}", item.template);
+            }
+            ensure!(!item.avatar_drill_required || item.is_avatar() && !item.socket_colors.is_empty()
+                && item.equipment_slot.is_some_and(|slot| slot <= 7), "装扮打孔部位无效，编号 {}", item.template);
+            if let Some(material) = &item.socket_material {
+                ensure!(item.client_material.is_some() && item.equipment_slot.is_none()
+                    && (material.mask == 0 && matches!(item.bag_page, Some(BagPage::Consumables))
+                        || material.mask != 0 && matches!(item.bag_page, Some(BagPage::Emblems)))
+                    && (!material.avatar_drill || material.mask == 0)
+                    && material.maximum.is_none_or(|max| item.minimum_level <= max),
+                    "徽章或打孔装置定义无效，编号 {}", item.template);
+            }
+            if let Some(rarity) = item.enhancement_fame_rarity {
+                ensure!(rarity < 8 && item.equipment_slot.is_some_and(|slot| matches!(slot, 0 | 2..=11 | 13))
+                    && item.client_equipment.is_some(), "装备强化名望定义无效，编号 {}", item.template);
+            }
+            for discount in [item.reinforcement_discount, item.amplification_discount].into_iter().flatten() {
+                ensure!((0.0..=100.0).contains(&discount) && item.equipment_slot.is_some(),
+                    "装备强化折扣无效，编号 {}", item.template);
+            }
+            if let Some(options) = item.client_equipment.and_then(|gear| gear.fixed_growth) {
+                ensure!(
+                    item.equipment_slot.is_some_and(|slot| slot < 14)
+                    && options.iter().all(|&value| value != 0),
+                    "装备固定词条定义无效，编号 {}", item.template
+                );
+            }
+            ensure!(item.client_equipment.is_none_or(|gear| gear.initial_growth_exp == 0 || gear.fixed_growth.is_some()),
+                "装备初始经验缺少词条，编号 {}", item.template);
+            ensure!(
+                item.buy_price.is_none_or(|price| price > 0)
+                    && item.sell_price.is_none_or(|price| price > 0)
+                    && match (item.buy_price, item.sell_price) {
+                        (Some(buy), Some(sell)) => sell <= buy,
+                        _ => true,
+                    },
+                "物品价格无效，编号 {}",
+                item.template
+            );
+            if let Some(client) = item.client_material {
+                ensure!(
+                    client > 1
+                        && client <= i32::MAX as u32
+                        && (item.max_stack > 1
+                            || item.rune_color.is_some()
+                            || item.bag_page.is_some())
+                        && item.max_stack <= i32::MAX as u32
+                        && item.equipment_slot.is_none()
+                        && client_ids.insert(client),
+                    "客户端材料映射无效，编号 {}",
+                    item.template
+                );
+            }
+            if let Some(color) = item.rune_color {
+                ensure!(
+                    (1..=5).contains(&color)
+                        && item.client_material.is_some()
+                        && item.client_equipment.is_none()
+                        && !item.consumable,
+                    "符文定义无效，编号 {}",
+                    item.template
+                );
+            }
+            if item.guardian_gem {
+                ensure!(
+                    item.client_material.is_some()
+                        && item.client_equipment.is_none()
+                        && item.rune_color.is_none()
+                        && !item.consumable,
+                    "守护珠定义无效，编号 {}",
+                    item.template
+                );
+            }
+            ensure!(
+                item.bag_page.is_none()
+                    || (item.client_material.is_some()
+                        && item.rune_color.is_none()
+                        && !item.guardian_gem
+                        && item.client_equipment.is_none()),
+                "道具分页定义无效，编号 {}",
+                item.template
+            );
+            if let Some(equipment) = item.client_equipment {
+                let valid_slot = if item.charm {
+                    item.equipment_slot.is_none()
+                        && equipment.avatar_ability.is_none()
+                        && !equipment.creature
+                } else if item.is_talisman() || item.is_medal() {
+                    !equipment.creature
+                        && equipment.avatar_ability.is_none()
+                        && equipment.durability == 0
+                } else if equipment.creature {
+                    equipment.avatar_ability.is_none()
+                        && matches!(item.equipment_slot, Some(26..=29))
+                        && (item.equipment_slot != Some(26) || equipment.durability == 0)
+                } else if equipment.avatar_ability.is_some() {
+                    matches!(item.equipment_slot, Some(0..=11)) && equipment.durability == 0
+                } else {
+                    matches!(item.equipment_slot, Some(0..=13)) && equipment.durability > 0
+                };
+                ensure!(
+                    equipment.template > 1
+                        && equipment.template <= i32::MAX as u32
+                        && valid_slot
+                        && client_ids.insert(equipment.template),
+                    "客户端装备映射无效，编号 {}",
+                    item.template
+                );
+            }
+            ensure!(
+                !item.avatar_requires_source || (item.is_avatar() && item.max_stack == 1),
+                "外观来源只能用于单件装扮，编号 {}",
+                item.template
+            );
+            ensure!(
+                !item.bind_on_equip || item.ordinary_shop_equipment(),
+                "穿戴绑定仅支持普通装备，编号 {}",
+                item.template
+            );
+            ensure!(
+                !item.charm
+                    || (item.client_equipment.is_some() && item.max_stack == 1 && !item.consumable),
+                "纹章定义无效，编号 {}",
+                item.template
+            );
+            ensure!(
+                item.repair.is_none_or(|price| {
+                    price.price >= 0
+                        && price.rate > 0.0
+                        && price.rate <= 1.0
+                        && item
+                            .client_equipment
+                            .is_some_and(|gear| gear.durability > 0)
+                }),
+                "装备修理价格无效，编号 {}",
+                item.template
+            );
+            let id = item.template;
+            ensure!(items.insert(id, item).is_none(), "物品定义重复，编号 {id}");
+        }
+        let catalog = Self(items, BTreeMap::new(), growth::Curves::default(), BTreeMap::new());
+        for item in catalog.definitions() {
+            if let Some(recipe) = &item.use_recipe {
+                let reward = catalog.0.get(&recipe.reward.template)
+                    .or_else(|| base?.0.get(&recipe.reward.template))
+                    .with_context(|| format!("未知物品 {}", recipe.reward.template))?;
+                ensure!(
+                    item.consumable
+                        && matches!(item.bag_page, Some(BagPage::Consumables))
+                        && reward.template != item.template
+                        && matches!(reward.bag_page, Some(BagPage::Materials))
+                        && recipe.reward.quantity > 0
+                        && recipe.cooldown_group > 0
+                        && recipe.cooldown_seconds > 0,
+                    "道具使用配方无效，编号 {}",
+                    item.template
+                );
+            }
+        }
+        Ok(catalog)
+    }
+
+}

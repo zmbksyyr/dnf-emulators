@@ -1,0 +1,4 @@
+stClearTimeAverage::stClearTimeAverage()
+{
+    clear();
+}

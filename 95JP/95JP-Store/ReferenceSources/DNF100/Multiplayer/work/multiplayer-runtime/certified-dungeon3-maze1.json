@@ -1,0 +1,284 @@
+{
+  "pvfSha256": "8d305cf207b2372a4e73fd308f3964eccfcdcd65f7a2f097b22c42c70ef3a465",
+  "dungeon": 3,
+  "maze": 1,
+  "start": [
+    0,
+    1
+  ],
+  "boss": [
+    4,
+    0
+  ],
+  "rooms": [
+    {
+      "x": 0,
+      "y": 1,
+      "map": 76121,
+      "boss": false,
+      "validated": true,
+      "doors": 1,
+      "requiredActors": 4,
+      "nativeActors": [
+        {
+          "definition": 0,
+          "code": 1,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 1,
+          "code": 1,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 2,
+          "code": 1,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 3,
+          "code": 1,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        }
+      ]
+    },
+    {
+      "x": 1,
+      "y": 1,
+      "map": 76122,
+      "boss": false,
+      "validated": true,
+      "doors": 5,
+      "requiredActors": 5,
+      "nativeActors": [
+        {
+          "definition": 0,
+          "code": 1,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 1,
+          "code": 1,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 2,
+          "code": 1,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 3,
+          "code": 1,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 4,
+          "code": 2,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        }
+      ]
+    },
+    {
+      "x": 2,
+      "y": 1,
+      "map": 76123,
+      "boss": false,
+      "validated": true,
+      "doors": 6,
+      "requiredActors": 7,
+      "nativeActors": [
+        {
+          "definition": 0,
+          "code": 1,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 1,
+          "code": 1,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 2,
+          "code": 1,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 3,
+          "code": 2,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 4,
+          "code": 2,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 5,
+          "code": 2,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 6,
+          "code": 1,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        }
+      ]
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "map": 76124,
+      "boss": false,
+      "validated": true,
+      "doors": 9,
+      "requiredActors": 5,
+      "nativeActors": [
+        {
+          "definition": 0,
+          "code": 1,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 1,
+          "code": 11,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 2,
+          "code": 1,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 3,
+          "code": 1,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 4,
+          "code": 1,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        }
+      ]
+    },
+    {
+      "x": 3,
+      "y": 0,
+      "map": 76125,
+      "boss": false,
+      "validated": true,
+      "doors": 5,
+      "requiredActors": 6,
+      "nativeActors": [
+        {
+          "definition": 0,
+          "code": 11,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 1,
+          "code": 2,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 2,
+          "code": 2,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 3,
+          "code": 11,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 4,
+          "code": 1,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 5,
+          "code": 2,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        }
+      ]
+    },
+    {
+      "x": 4,
+      "y": 0,
+      "map": 76126,
+      "boss": true,
+      "validated": true,
+      "doors": 4,
+      "requiredActors": 2,
+      "nativeActors": [
+        {
+          "definition": 0,
+          "code": 107000903,
+          "type": 3,
+          "attached": false,
+          "attachmentIndex": 0
+        },
+        {
+          "definition": 1,
+          "code": 107000906,
+          "type": 0,
+          "attached": false,
+          "attachmentIndex": 0
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+WpBonusPointResult::WpBonusPointResult()
+{
+    clear();
+}

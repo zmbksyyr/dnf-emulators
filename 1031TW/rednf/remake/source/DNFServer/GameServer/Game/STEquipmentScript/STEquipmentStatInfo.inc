@@ -1,0 +1,4 @@
+STEquipmentStatInfo::STEquipmentStatInfo()
+{
+    clear();
+}

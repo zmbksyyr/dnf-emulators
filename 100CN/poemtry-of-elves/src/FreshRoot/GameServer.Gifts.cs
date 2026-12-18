@@ -1,0 +1,73 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace FreshRoot;
+
+public sealed partial class GameServer
+{
+    private async Task OpenGiftAsync(Stream stream, GameSession s, byte[] body, ushort opcode)
+    {
+        GiftCatalog.Plan plan;
+        var previous=s.Selected==null?new System.Collections.Generic.List<(int Slot,long ItemId,long Count)>():CharStore.GetInventory(s.Selected);
+        try
+        {
+            if(s.Selected==null || s.Account==null || s.Selected.AccountId!=s.Account)
+                throw new InvalidDataException("Gift has no authenticated character owner");
+            plan=GiftCatalog.Build(s.Selected,body,opcode,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        }
+        catch(Exception ex) when(ex is InvalidDataException or ArgumentException or OverflowException or FormatException or InvalidOperationException)
+        {
+            _log.Write($"DIAG gift-open-rejected op={opcode} account={s.Account} char={s.Selected?.Id} slot={(body.Length>=2?System.BitConverter.ToUInt16(body,0):-1)} length={body.Length} payload={System.Convert.ToHexString(body)} reason={ex.Message}");
+            await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(4),"gift-open-rejected");
+            return;
+        }
+        CharRow updated=_store.CommitGift(s.Selected,plan);
+        if(updated==null)
+        {
+            await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(4),"gift-open-persist-failed");
+            return;
+        }
+        s.Selected=updated;
+        int index=s.Roster.FindIndex(c=>c.Id==updated.Id);
+        if(index>=0)s.Roster[index]=updated;
+        // Publish the committed compass rows before the result window is built.
+        if(plan.Rewards.Any(r=>JadeInventory.IsCompass(r.Item)))await SendCompassesAsync(stream,s);
+        await SendAsync(stream,s,1,opcode,opcode==510?Packets.CeraPackageOpened510(plan.Slot):GiftCatalog.Opened(plan),"gift-open-ack");
+        // Publish only changed slots: an unrelated quickbar item must not be re-announced.
+        var seals=CharStore.GetUnsealed(updated);var durability=CharStore.GetDurability(updated);
+        var finalInv=CharStore.GetInventory(updated);
+        foreach(int slot in previous.Select(i=>i.Slot).Union(finalInv.Select(i=>i.Slot)).OrderBy(i=>i)) {
+            var old=previous.SingleOrDefault(i=>i.Slot==slot);var next=finalInv.SingleOrDefault(i=>i.Slot==slot);
+            if(old==next)continue;
+            await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,next.ItemId>0?next.ItemId:uint.MaxValue,next.Count,seals,durability),"gift-open-item14-delta");
+        }
+        if(plan.Medals.Count>0)await SendAsync(stream,s,0,13,MedalInventory(updated),"gift-open-medal13");
+        if(plan.Rewards.Any(r=>JadeInventory.IsJade(r.Item)))await SendJadesAsync(stream,s);
+        foreach(int slot in plan.NewAvatarSlots)
+        {
+            var row=plan.Avatars.Single(a=>a.Slot==slot);
+            await SendAsync(stream,s,0,916,Packets.NewAvatar916(row.Slot,row.ItemId,row.Period,row.PurchasedAt,row.Ability,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),CharStore.GetAvatarBagSocket(updated,row.Slot)),"gift-open-new-avatar");
+        }
+        if(plan.Rewards.Any(r=>r.Kind=="premium"))await SendPremiumContractsAsync(stream,s);
+        if(plan.Rewards.Any(r=>r.Kind is "creature" or "creature_food" or "creature_artifact"))await SendPetsAsync(stream,s);
+        _log.Write($"DIAG gift-open-ok op={opcode} account={s.Account} char={updated.Id} source={plan.Source} rewards={plan.Rewards.Count} avatars={plan.NewAvatarSlots.Count}");
+    }
+
+    private async Task SendAvatarInventoryAsync(Stream stream,GameSession s)
+    {
+        if(s.Selected==null)return;
+        // Initial inventory snapshots use NOTI13, with the specialized avatar
+        // expansion/count header. NOTI14 can announce an item if absent locally.
+        var rows=CharStore.GetAvatarInventory(s.Selected);
+        var socketMap=CharStore.GetAvatarBagSockets(s.Selected);
+        var locks=CharStore.GetAvatarSortLocks(s.Selected);
+        using var bytes=new MemoryStream();using var writer=new BinaryWriter(bytes);
+        writer.Write((byte)1);writer.Write((ushort)0);writer.Write((ushort)rows.Count);
+        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        foreach(var row in rows)
+            writer.Write(Packets.AvatarRow168(row.Slot,row.ItemId,row.Period,row.PurchasedAt,row.Ability,now,CharStore.GetAvatarBagSocket(s.Selected,row.Slot),locks.Contains(row.Slot)).AsSpan(3));
+        await SendAsync(stream,s,0,13,bytes.ToArray(),"avatar-bag-snapshot");
+    }
+}

@@ -1,0 +1,3 @@
+PvpResultType::PvpResultType()
+{
+}

@@ -1,0 +1,18 @@
+//! 同一数据库上的账号仓储共用连接，每个仓储的账号绑定不可更改。
+mod accounts;
+mod characters;
+mod database;
+mod dungeons;
+mod economy;
+mod inventory;
+mod legions;
+mod migrations;
+mod quests;
+mod settings;
+mod shops;
+
+pub use characters::RosterEntry;
+pub use database::{
+    Database, Store, StoreError,
+    diagnostics::{database_failure, observe_writes},
+};

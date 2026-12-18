@@ -1,0 +1,4 @@
+BlueMarbleInfoScript::BlueMarbleInfoScript()
+{
+    clear();
+}

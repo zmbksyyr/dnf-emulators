@@ -1,0 +1,3 @@
+CFieldLengthChecker::CFieldLengthChecker()
+{
+}

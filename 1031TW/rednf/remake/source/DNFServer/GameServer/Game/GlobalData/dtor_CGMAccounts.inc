@@ -1,0 +1,3 @@
+WongWork::CGMAccounts::~CGMAccounts()
+{
+}

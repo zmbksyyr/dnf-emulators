@@ -1,0 +1,3 @@
+QuestMovieInfo::~QuestMovieInfo()
+{
+}

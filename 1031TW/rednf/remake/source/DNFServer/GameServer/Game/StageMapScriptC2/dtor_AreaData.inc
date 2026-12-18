@@ -1,0 +1,3 @@
+AreaData::~AreaData()
+{
+}

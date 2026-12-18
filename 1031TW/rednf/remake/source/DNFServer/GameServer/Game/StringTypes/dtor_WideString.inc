@@ -1,0 +1,4 @@
+WideString::~WideString()
+{
+    getData()->decRef();
+}

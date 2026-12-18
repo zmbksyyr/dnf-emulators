@@ -1,0 +1,4 @@
+DNFLex::~DNFLex()
+{
+    CloseInputStream();
+}

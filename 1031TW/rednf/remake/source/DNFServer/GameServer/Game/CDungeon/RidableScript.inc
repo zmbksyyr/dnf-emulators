@@ -1,0 +1,4 @@
+RidableScript::RidableScript()
+{
+    clear();
+}

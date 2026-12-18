@@ -1,0 +1,1 @@
+CTournamentDungeonReward::~CTournamentDungeonReward() {}

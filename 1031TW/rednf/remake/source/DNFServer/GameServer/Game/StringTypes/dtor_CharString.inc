@@ -1,0 +1,4 @@
+CharString::~CharString()
+{
+    getData()->decRef();
+}

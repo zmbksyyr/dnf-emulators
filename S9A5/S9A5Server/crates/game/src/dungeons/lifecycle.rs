@@ -1,0 +1,138 @@
+use super::Run;
+use crate::{Role, inventory::Assets};
+use anyhow::{Context, Result, ensure};
+use resources::dungeons::SoloDungeon;
+
+// 客户端倒计时十秒，服务端以整秒计时，保留完整操作窗口。
+const DEATH_RETURN_SECONDS: u64 = 11;
+
+impl Run {
+    pub fn start(id: u64, now: u64, dungeon: &SoloDungeon, difficulty: u8) -> Result<Self> {
+        ensure!(difficulty <= dungeon.maximum_difficulty(), "副本难度不可用");
+        let mut run = Self::new(id, now, dungeon);
+        run.difficulty = difficulty;
+        Ok(run)
+    }
+
+    pub fn confirm_loaded(&mut self) -> bool {
+        !std::mem::replace(&mut self.loaded, true)
+    }
+
+    pub fn die(&mut self) -> Result<bool> {
+        ensure!(self.loaded && self.cleared.is_none(), "当前不在战斗");
+        Ok(!std::mem::replace(&mut self.dead, true))
+    }
+
+    pub fn revival_deadline(&self, dungeon: &SoloDungeon, now: u64) -> Option<u64> {
+        (self.loaded && self.dead && self.cleared.is_none() && dungeon.tutorial.is_none())
+            .then(|| now.saturating_add(DEATH_RETURN_SECONDS))
+    }
+
+    pub fn revive(&mut self, dungeon: &SoloDungeon, now: u64, deadline: Option<u64>) -> Result<()> {
+        ensure!(self.loaded && self.cleared.is_none(), "当前不在战斗");
+        ensure!(self.dead, "角色尚未死亡");
+        if dungeon.tutorial.is_none() {
+            ensure!(deadline.is_some_and(|end| now < end), "复活倒计时已结束");
+        }
+        self.dead = false;
+        Ok(())
+    }
+
+    pub fn charge_revival(&self, next: &Self, wallet: &mut Assets) -> Result<()> {
+        ensure!(
+            self.loaded
+                && self.dead
+                && self.cleared.is_none()
+                && next.loaded
+                && !next.dead
+                && next.cleared.is_none()
+                && self.id == next.id
+                && self.dungeon == next.dungeon
+                && self.maze == next.maze
+                && self.room == next.room
+                && self.map == next.map,
+            "单人副本复活状态无效"
+        );
+        wallet.revival_coins = wallet
+            .revival_coins
+            .checked_sub(1)
+            .context("复活币余额不足")?;
+        Ok(())
+    }
+
+    pub fn settle(&mut self, dungeon: &SoloDungeon) -> Result<u64> {
+        ensure!(dungeon.tutorial.is_none(), "职业教程清场后直接返回城镇");
+        let end = self.cleared.filter(|_| self.loaded).context("尚未通关")?;
+        self.settled = true;
+        Ok(end)
+    }
+
+    pub fn can_confirm_result(&self) -> bool {
+        self.loaded && self.settled && self.cleared.is_some()
+    }
+
+    pub fn require_new_settlement(&self, next: &Self) -> Result<()> {
+        ensure!(
+            self.loaded
+                && !self.settled
+                && self.cleared.is_some()
+                && next.can_confirm_result()
+                && self.cleared == next.cleared
+                && self.id == next.id
+                && self.dungeon == next.dungeon
+                && self.maze == next.maze,
+            "单人副本结算状态无效"
+        );
+        Ok(())
+    }
+
+    pub fn finish_tutorial(&self, role: &mut Role) -> Result<()> {
+        ensure!(self.loaded && self.cleared.is_some(), "职业教程尚未清场");
+        role.complete_tutorial(self.dungeon)
+    }
+}
+
+#[test]
+fn solo_revival_deadline_and_repeat_settlement_follow_run_state() -> Result<()> {
+    let mut dungeon = SoloDungeon::parse(
+        br#"{"id":3,"town":38,"area":2,"rooms":[{"map":76126,"cell":[0,0],
+        "monsters":[{"ordinal":1,"template":1122,"level":3,"boss":true}]}]}"#,
+        &resources::items::ItemCatalog::parse(b"[]")?,
+    )?;
+    let mut run = Run::start(12, 1, &dungeon, 0)?;
+    assert!(run.die().is_err());
+    assert!(run.confirm_loaded());
+    assert!(!run.confirm_loaded());
+    assert!(run.die()?);
+    assert!(!run.die()?);
+    let end = run.revival_deadline(&dungeon, 2);
+    assert_eq!(end, Some(13));
+    assert!(run.revive(&dungeon, 13, end).is_err());
+    assert!(run.dead);
+    run.revive(&dungeon, 12, end)?;
+    assert!(run.revive(&dungeon, 12, end).is_err());
+    assert!(run.settle(&dungeon).is_err());
+    let key = run.keys()[0];
+    run.kill(&dungeon, key, 15, true, false)?;
+    let cleared = run.clone();
+    assert_eq!(run.settle(&dungeon)?, 15);
+    cleared.require_new_settlement(&run)?;
+    assert_eq!(run.settle(&dungeon)?, 15);
+    assert!(run.require_new_settlement(&run).is_err());
+    assert!(run.die().is_err());
+    dungeon.tutorial = Some(resources::TownSpawn {
+        town: 38,
+        area: 2,
+        x: 0,
+        y: 0,
+    });
+    let mut tutorial = Run::start(13, 1, &dungeon, 0)?;
+    tutorial.confirm_loaded();
+    assert!(tutorial.die()?);
+    assert_eq!(tutorial.revival_deadline(&dungeon, 2), None);
+    tutorial.revive(&dungeon, 20, None)?;
+    let key = tutorial.keys()[0];
+    tutorial.kill(&dungeon, key, 21, true, false)?;
+    assert!(tutorial.settle(&dungeon).is_err());
+    Ok(())
+}

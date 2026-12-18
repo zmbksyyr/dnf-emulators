@@ -1,0 +1,1 @@
+IMessageStruct* WorkThread::PopTransaction()

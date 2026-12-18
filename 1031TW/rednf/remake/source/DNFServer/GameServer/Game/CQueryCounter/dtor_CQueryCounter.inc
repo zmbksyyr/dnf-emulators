@@ -1,0 +1,3 @@
+CQueryCounter::~CQueryCounter()
+{
+}

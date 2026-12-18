@@ -1,0 +1,3 @@
+CEventStayTime::~CEventStayTime()
+{
+}

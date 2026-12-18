@@ -1,0 +1,1 @@
+stBroadCastItemScript::~stBroadCastItemScript() {}

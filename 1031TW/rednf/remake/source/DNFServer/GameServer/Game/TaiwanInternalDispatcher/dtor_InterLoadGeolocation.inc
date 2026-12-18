@@ -1,0 +1,3 @@
+InterLoadGeolocation::~InterLoadGeolocation()
+{
+}

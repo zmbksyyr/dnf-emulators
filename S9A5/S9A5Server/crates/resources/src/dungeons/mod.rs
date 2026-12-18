@@ -1,0 +1,314 @@
+mod entrance;
+mod experience;
+mod loot;
+mod pvf;
+
+pub use experience::{ClearExperience, MonsterExperience};
+pub use pvf::DungeonLoader;
+pub(crate) use pvf::decode_door_grid;
+
+use crate::{items::ItemCatalog, quests::milestones::RewardItem};
+use anyhow::{Result, ensure};
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+pub const MAX_ROOMS: usize = 64;
+pub const MAX_ROOM_MONSTERS: usize = 64;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PvfDungeon {
+    pub id: u32,
+    pub town: u32,
+    pub area: u32,
+    #[serde(default)]
+    pub selection: u32,
+    #[serde(default)]
+    pub maze: u8,
+    #[serde(default)]
+    pub drops: BTreeMap<String, Vec<RewardItem>>,
+    #[serde(default)]
+    pub clear_experience: Option<u32>,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct SoloDungeon {
+    pub id: u32,
+    pub town: u32,
+    pub area: u32,
+    #[serde(default)]
+    pub selection: u32,
+    #[serde(default)]
+    pub minimum_level: u8,
+    #[serde(default)]
+    pub maze: u8,
+    pub rooms: Vec<Arc<Room>>,
+    #[serde(default)]
+    pub clear_experience: u32,
+    #[serde(skip)]
+    pub tutorial: Option<crate::TownSpawn>,
+    #[serde(skip)]
+    entrance: entrance::Rules,
+    #[serde(skip)]
+    minimum_before_town: u8,
+    #[serde(default)]
+    allow_backtracking: bool,
+    #[serde(default)]
+    difficulty_level_bonus: Vec<u8>,
+    #[serde(skip)]
+    pub material_drops: Option<Arc<loot::MaterialDrops>>,
+    #[serde(skip)]
+    pub gold_drops: Option<Arc<loot::GoldDrops>>,
+    #[serde(skip)]
+    pub equipment_drops: Option<Arc<loot::EquipmentDrops>>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Deserialize)]
+pub struct Room {
+    pub cell: [u8; 2],
+    pub map: u32,
+    #[serde(skip)]
+    exits: Option<u8>,
+    #[serde(default)]
+    pub monsters: Vec<Monster>,
+    #[serde(skip)]
+    pub layer: Option<Box<Layer>>,
+    #[serde(skip)]
+    pub boss_retirements: Vec<u32>,
+    #[serde(skip)]
+    pub object_rewards: Vec<ObjectReward>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct ObjectReward {
+    pub association: u8,
+    pub attempts: u8,
+    pub pool: Vec<(u32, u32)>,
+}
+
+pub const OBJECT_REWARD_SCALE: u32 = 10_000;
+
+impl ObjectReward {
+    pub fn select(&self, mut roll: u32) -> Option<u32> {
+        for &(template, weight) in &self.pool {
+            let Some(remaining) = roll.checked_sub(weight) else { return Some(template); };
+            roll = remaining;
+        }
+        None
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Layer {
+    pub map: u32,
+    pub monsters: Vec<Monster>,
+}
+
+impl Room {
+    pub fn enemies(&self) -> impl Iterator<Item = &Monster> {
+        self.monsters.iter().filter(|monster| !monster.nonblocking)
+    }
+
+    pub fn can_clear_map(&self, map: u32) -> bool {
+        self.map == map && self.enemies().next().is_some()
+            || self.layer.as_ref().is_some_and(|layer| layer.map == map && layer.monsters.iter().any(|monster| !monster.nonblocking))
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Deserialize)]
+pub struct Monster {
+    pub ordinal: u32,
+    pub template: u32,
+    pub level: u8,
+    #[serde(default)]
+    pub boss: bool,
+    #[serde(skip)]
+    pub ai_character: bool,
+    #[serde(default)]
+    pub nonblocking: bool,
+    #[serde(skip)]
+    pub cinematic_retirement: bool,
+    #[serde(skip)]
+    pub experience: u32,
+    #[serde(skip)]
+    pub deferred_parent: Option<u8>,
+    #[serde(default)]
+    pub drops: Box<[RewardItem]>,
+}
+
+impl SoloDungeon {
+    pub fn maximum_difficulty(&self) -> u8 {
+        self.difficulty_level_bonus.len() as u8
+    }
+
+    pub fn monster_level(&self, base: u8, difficulty: u8) -> u8 {
+        let bonus = difficulty
+            .checked_sub(1)
+            .and_then(|index| self.difficulty_level_bonus.get(usize::from(index)))
+            .copied()
+            .unwrap_or(0);
+        base + bonus
+    }
+
+    pub fn parse(bytes: &[u8], items: &ItemCatalog) -> Result<Self> {
+        let value: Self = serde_json::from_slice(bytes)?;
+        value.validate(items)?;
+        Ok(value)
+    }
+
+    pub fn destination(&self, from: usize, cell: [u8; 2]) -> Option<usize> {
+        let here = self.rooms.get(from)?;
+        if let Some(exits) = here.exits {
+            let (outgoing, incoming) = exit_bits(here.cell, cell)?;
+            return self.rooms.iter().position(|room| {
+                room.cell == cell
+                    && exits & outgoing != 0
+                    && room.exits.is_some_and(|mask| mask & incoming != 0)
+            });
+        }
+        if self.allow_backtracking
+            && let Some(previous) = from.checked_sub(1)
+            && self.rooms[previous].cell == cell
+        {
+            return Some(previous);
+        }
+        let next = from + 1;
+        (self.rooms.get(next)?.cell == cell).then_some(next)
+    }
+
+    pub fn has_entry_quests(&self) -> bool {
+        self.entrance.town_quests.has_quests()
+            || !self.entrance.dungeon_quests.is_empty()
+            || !self.entrance.active_quests.is_empty()
+    }
+
+    pub fn allows_entry(&self, level: u8, completed: &[u32], active: &[u32]) -> bool {
+        level >= self.minimum_level && self.entrance.allows(completed, active)
+    }
+
+    pub fn matches_selection(&self, key: u32) -> bool {
+        self.selection == key || self.entrance.gate != 0 && self.entrance.gate == key
+    }
+
+    pub fn shares_entrance(&self, other: &Self) -> bool {
+        (self.town, self.area, self.selection, self.entrance.gate)
+            == (other.town, other.area, other.selection, other.entrance.gate)
+    }
+
+    pub fn story_quest(&self) -> Option<u32> {
+        self.entrance.maze_quest
+    }
+
+    fn validate(&self, items: &ItemCatalog) -> Result<()> {
+        let value = self;
+        ensure!(
+            self.difficulty_level_bonus.len() <= 4
+                && self
+                    .difficulty_level_bonus
+                    .first()
+                    .is_none_or(|&bonus| bonus > 0)
+                && self
+                    .difficulty_level_bonus
+                    .windows(2)
+                    .all(|pair| pair[0] < pair[1]),
+            "副本难度加成应为最多四个递增值"
+        );
+        let maximum_bonus = self.difficulty_level_bonus.last().copied().unwrap_or(0);
+        ensure!(
+            value.id != 0
+                && value.id != 5000
+                && value.selection != 5000
+                && (1..=MAX_ROOMS).contains(&value.rooms.len()),
+            "单人副本编号、入口或房间数无效"
+        );
+        let mut cells = BTreeSet::new();
+        for (index, room) in value.rooms.iter().enumerate() {
+            ensure!(
+                room.map > 0 && cells.insert(room.cell) && room.monsters.len() <= MAX_ROOM_MONSTERS,
+                "单人副本地图、坐标或怪物数量无效"
+            );
+            if room.exits.is_none()
+                && let Some(previous) = index.checked_sub(1).map(|i| value.rooms[i].cell)
+            {
+                let [x, y] = room.cell;
+                ensure!(
+                    u16::from(x.abs_diff(previous[0])) + u16::from(y.abs_diff(previous[1])) == 1,
+                    "单人副本路线有不相邻房间"
+                );
+            }
+            let mut ordinals = BTreeSet::new();
+            for monster in &room.monsters {
+                ensure!(
+                    monster.template > 0
+                        && monster.level > 0
+                        && monster.level.checked_add(maximum_bonus).is_some()
+                        && ordinals.insert((monster.ai_character, monster.deferred_parent, monster.ordinal))
+                        && monster.deferred_parent.is_none_or(|parent| {
+                            parent <= i8::MAX as u8 && !monster.boss && !monster.nonblocking && !monster.cinematic_retirement
+                        })
+                        && monster.drops.len() <= 16
+                        && (!monster.nonblocking || monster.drops.is_empty()),
+                    "单人副本怪物定义或掉落数量无效"
+                );
+                for reward in &monster.drops {
+                    let item = items.get(reward.template)?;
+                    ensure!(
+                        item.client_material.is_some()
+                            && (1..=item.max_stack).contains(&reward.quantity),
+                        "副本掉落需要可显示的普通材料及有效数量"
+                    );
+                }
+            }
+        }
+        let last = value.rooms.last().unwrap();
+        let layer = last.layer.as_ref();
+        ensure!(value.rooms[..value.rooms.len() - 1].iter().all(|room| room.layer.is_none()),
+            "当前只支持任务末房的过场切层");
+        ensure!(value.rooms[..value.rooms.len() - 1].iter().all(|room| room.boss_retirements.is_empty())
+            && (last.boss_retirements.is_empty() || (self.entrance.maze_quest.is_some() && layer.is_none()
+                && last.enemies().filter(|actor| actor.boss).count() == 1
+                && last.boss_retirements.iter().all(|ordinal| {
+                    last.enemies().any(|actor| actor.ordinal == *ordinal && !actor.boss
+                        && !actor.cinematic_retirement && actor.deferred_parent.is_none())
+                }))), "首领触发的撤场名单只能属于对应任务末房");
+        if let Some(layer) = layer {
+            ensure!(self.entrance.maze_quest.is_some() && layer.map != last.map
+                && (1..MAX_ROOM_MONSTERS).contains(&last.monsters.len())
+                && last.enemies().all(|actor| actor.cinematic_retirement && !actor.boss)
+                && matches!(layer.monsters.as_slice(), [boss] if boss.boss && boss.cinematic_retirement && !boss.nonblocking),
+                "任务末房分层对象配置无效");
+        }
+        let mut leaders = layer.map_or(&last.monsters, |layer| &layer.monsters).iter()
+            .filter(|monster| monster.boss && !monster.nonblocking);
+        // 教程按末房实际清场判定，可没有首领，也可能同时有首领和占位首领。
+        let valid_leaders = if self.tutorial.is_some() {
+            last.enemies().any(|actor| actor.deferred_parent.is_none())
+        } else {
+            leaders.next().is_some_and(|first| {
+                leaders.all(|other| self.entrance.maze_quest.is_some()
+                    && other.template == first.template && !first.cinematic_retirement && !other.cinematic_retirement)
+            })
+        };
+        ensure!(
+            valid_leaders
+                && value.rooms[..value.rooms.len() - 1]
+                    .iter()
+                    .all(|room| room.enemies().all(|monster| !monster.boss)),
+            "单人副本末房首领配置无效"
+        );
+        Ok(())
+    }
+}
+
+pub(crate) fn exit_bits(from: [u8; 2], to: [u8; 2]) -> Option<(u8, u8)> {
+    let dx = i16::from(to[0]) - i16::from(from[0]);
+    let dy = i16::from(to[1]) - i16::from(from[1]);
+    match (dx, dy) {
+        (1, 0) => Some((1, 4)),
+        (0, -1) => Some((2, 8)),
+        (-1, 0) => Some((4, 1)),
+        (0, 1) => Some((8, 2)),
+        _ => None,
+    }
+}

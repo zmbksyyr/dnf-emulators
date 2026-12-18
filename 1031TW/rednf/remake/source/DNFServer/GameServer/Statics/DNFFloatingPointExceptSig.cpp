@@ -1,0 +1,19 @@
+// df_statics_r — DNFFloatingPointExceptSig（ORIG DNFFloatingPointExceptSig.o 拆分）
+#include <stdio.h>
+#include <iostream>
+
+#include "DNFFloatingPointExceptSig.h"
+#include "DNFApplication.h"
+
+void CFloatingPointExceptSig::handle(int sig)
+{
+    puts("Recv SIGFPE signal --> make Dump Core file.");
+    if (m_app != 0)
+    {
+        m_app->App_Stop();
+    }
+    dump_core_file();
+}
+CFloatingPointExceptSig::~CFloatingPointExceptSig()
+{
+}

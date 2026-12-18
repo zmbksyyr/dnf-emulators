@@ -1,0 +1,1 @@
+T* CStreamGuard::GetInBuffer()

@@ -1,0 +1,239 @@
+use crate::{
+    App,
+    session::{Scene, Session},
+};
+use anyhow::Result;
+use game::{Repository, inventory::AssetRepository};
+use wire::{
+    Packet,
+    inventory::{self, BagMove},
+    reinforcement, runes,
+    sorting::{self, InventorySort, SortLock},
+    trade_locks,
+};
+
+impl App {
+    pub(crate) fn restore_inventory_retry(
+        &self,
+        session: &Session,
+        op: u16,
+        body: &[u8],
+        now: u64,
+    ) -> Result<Vec<Packet>> {
+        let mut packets = wire::rejected(op, body);
+        if (session.scene == Scene::Town
+            || matches!(op, 18 | wire::consumables::USE) && session.in_active_combat()
+            || op == 18 && self.shared_materials && session.scene == Scene::Training)
+            && let Some(id) = session.selected
+        {
+            let assets = self.db.assets(id)?;
+            let role = self.db.get(id)?;
+            let base = self.main_bag_template_for(&role)?;
+            if op == wire::consumables::USE {
+                let request = wire::consumables::UseItem::parse(body)?;
+                packets.push(inventory::bag_slot_update(
+                    request.slot,
+                    request.source,
+                    &assets,
+                    &self.resources.items,
+                )?);
+            } else if op == reinforcement::USE_TICKET {
+                packets.push(inventory::main_inventory(
+                    base,
+                    &assets,
+                    &self.resources.items,
+                )?);
+                packets.push(inventory::gold_update(&assets));
+                let request = reinforcement::Request::parse(body)?;
+                if request.target.container == game::inventory::Container::Worn {
+                    let fame = role.fame(
+                        &self.resources.catalog,
+                        &self.resources.items,
+                        assets.fame_equipment(),
+                    );
+                    packets.extend(self.equipment_actors(session, &assets, fame)?);
+                }
+            } else if op == wire::forging::FORGE {
+                packets.push(inventory::main_inventory(
+                    base,
+                    &assets,
+                    &self.resources.items,
+                )?);
+                let request = wire::forging::Request::parse(body)?;
+                if request.target.container == game::inventory::Container::Worn {
+                    let fame = role.fame(
+                        &self.resources.catalog,
+                        &self.resources.items,
+                        assets.fame_equipment(),
+                    );
+                    packets.extend(self.equipment_actors(session, &assets, fame)?);
+                }
+            } else if op == wire::dimensional::INVEST {
+                packets.push(inventory::main_inventory(
+                    base,
+                    &assets,
+                    &self.resources.items,
+                )?);
+            } else if op == wire::enchant::APPLY_BEAD {
+                let request = wire::enchant::Request::parse(body)?;
+                packets.extend(crate::projection::equipment::enchant(
+                    &request,
+                    &assets,
+                    &self.resources.items,
+                )?);
+                if request.target.container == game::inventory::Container::Worn {
+                    let fame = role.fame(
+                        &self.resources.catalog,
+                        &self.resources.items,
+                        assets.fame_equipment(),
+                    );
+                    packets.extend(self.equipment_actors(session, &assets, fame)?);
+                }
+            } else if op == wire::inheritance::INHERIT {
+                let request = wire::inheritance::Request::parse(body)?;
+                packets.push(inventory::main_inventory(
+                    base,
+                    &assets,
+                    &self.resources.items,
+                )?);
+                if request.currency == 0 {
+                    packets.push(inventory::gold_update(&assets));
+                }
+                let worn = crate::projection::equipment::worn_updates(
+                    &request,
+                    &assets,
+                    &self.resources.items,
+                )?;
+                if !worn.is_empty() {
+                    packets.extend(worn);
+                    let fame = role.fame(
+                        &self.resources.catalog,
+                        &self.resources.items,
+                        assets.fame_equipment(),
+                    );
+                    packets.extend(self.equipment_actors(session, &assets, fame)?);
+                }
+            } else if op == inventory::MOUNT_GUARDIAN_GEM {
+                packets =
+                    crate::projection::equipment::guardian_gems(&assets, &self.resources.items)?
+                        .to_vec();
+                packets.push(wire::a(op, [1]));
+            } else if matches!(op, wire::sockets::OPEN | wire::sockets::AVATAR_OPEN) {
+                let request = wire::sockets::Open::parse(op, body)?;
+                packets.extend(crate::projection::equipment::restore(
+                    &request,
+                    &assets,
+                    &self.resources.items,
+                )?);
+            } else if matches!(op, wire::sockets::INLAY | wire::sockets::AVATAR_INLAY) {
+                let request = wire::sockets::Inlay::parse(op, body)?;
+                packets.extend(crate::projection::equipment::inlay(
+                    &request,
+                    &assets,
+                    &self.resources.items,
+                )?);
+                if request.target.container == game::inventory::Container::Worn {
+                    let fame = role.fame(
+                        &self.resources.catalog,
+                        &self.resources.items,
+                        assets.fame_equipment(),
+                    );
+                    packets.extend(self.equipment_actors(session, &assets, fame)?);
+                }
+            } else if op == 19 {
+                let movement = BagMove::parse(body)?;
+                packets.extend(crate::projection::containers::movement(
+                    &movement,
+                    base,
+                    id,
+                    &assets,
+                    &self.resources.items,
+                )?);
+                if movement.changes_equipment() || movement.moves_shortcut() {
+                    let fame = role.fame(
+                        &self.resources.catalog,
+                        &self.resources.items,
+                        assets.fame_equipment(),
+                    );
+                    packets.extend(self.equipment_actors(session, &assets, fame)?);
+                }
+                packets.extend(crate::projection::containers::restore_after_move(
+                    trade_locks::rows(&assets, 0),
+                    &assets,
+                    now,
+                ));
+            } else if matches!(op, trade_locks::LOCK..=trade_locks::CANCEL_UNLOCK) {
+                packets.push(trade_locks::Request::parse(op, body)?.refresh(&assets, now));
+            } else if matches!(op, runes::MOUNT | runes::REMOVE) {
+                packets.push(inventory::talisman_inventory(
+                    &assets,
+                    &self.resources.items,
+                ));
+                let fame = role.fame(
+                    &self.resources.catalog,
+                    &self.resources.items,
+                    assets.fame_equipment(),
+                );
+                packets.extend(self.equipment_actors(session, &assets, fame)?);
+            } else if matches!(op, 305..=308) {
+                let inventory = if matches!(op, 305 | 306) {
+                    inventory::main_inventory(base, &assets, &self.resources.items)?
+                } else {
+                    inventory::gold_update(&assets)
+                };
+                packets.extend([
+                    inventory,
+                    inventory::account_warehouse(&assets, &self.resources.items)?,
+                ]);
+            } else if op == 400 {
+                let (slot, source) = inventory::warehouse_ticket_slot(body)?;
+                packets.extend(crate::projection::containers::warehouse_ticket_update(
+                    slot,
+                    source,
+                    &assets,
+                    &self.resources.items,
+                )?);
+            } else if matches!(op, sorting::LOCK | sorting::UNLOCK) {
+                packets.extend(SortLock::parse(body)?.restore(&assets));
+            } else if op == 20 {
+                packets.push(InventorySort::parse(body)?.snapshot(
+                    base,
+                    &assets,
+                    &self.resources.items,
+                )?);
+                packets.extend(crate::projection::containers::restore_after_move(
+                    trade_locks::rows(&assets, 0),
+                    &assets,
+                    now,
+                ));
+            } else {
+                packets.push(inventory::main_inventory(
+                    base,
+                    &assets,
+                    &self.resources.items,
+                )?);
+                if op == 18 {
+                    packets.extend(crate::projection::containers::shared_updates(
+                        &wire::discard::DiscardRequest::parse(body)?,
+                        &assets,
+                        &self.resources.items,
+                    )?);
+                }
+                if op == 21
+                    && let Some(vendor) = &self.resources.vendor
+                    && vendor.purchase_limits.contains_key(&wire::u32at(body, 0)?)
+                {
+                    packets.push(wire::shop::purchase_count_update(
+                        &game::shops::purchase_counts(Some(vendor), &assets, now),
+                    ));
+                }
+                packets.extend(crate::projection::containers::restore_after_move(
+                    trade_locks::rows(&assets, 0),
+                    &assets,
+                    now,
+                ));
+            }
+        }
+        Ok(packets)
+    }
+}

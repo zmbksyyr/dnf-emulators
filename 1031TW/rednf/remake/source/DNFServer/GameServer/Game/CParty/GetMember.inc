@@ -1,0 +1,1 @@
+CParty::cMember* CParty::GetMember()
