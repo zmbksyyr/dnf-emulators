@@ -25,13 +25,23 @@ public sealed partial class CharStore {
   if(quest==6420){int index=inventory.FindIndex(i=>i.ItemId==EnlightenmentItem&&i.Count>0);if(index<0)return(null,-1,0);var item=inventory[index];slot=item.Slot;remaining=item.Count-1;inventory.RemoveAt(index);if(remaining>0)inventory.Add((slot,item.ItemId,remaining));}
   var done=GetCompletedQuests(expected).Append(quest).Distinct().ToList();var active=GetAcceptedQuests(expected).Except(done).ToList();string state=WithCompletedQuests(WithAcceptedQuests(WithInventory(expected.StateJson,inventory),active),done);
   var root=JsonNode.Parse(state).AsObject();(root["npc_quest_ready"] as JsonObject)?.Remove(quest.ToString());
-  if(quest==6423){
+  if(quest==6423) state=ThirdAwakeningState(expected,root);
+  else state=root.ToJsonString();
+  return(CommitCharacterState(expected,state),slot,remaining);
+ }
+
+ public static CharRow RestoreCompletedThirdAwakening(CharRow row){
+  byte grow=GetGrowType(row);
+  var profile=AwakeningProfiles.Get(row.Job,grow&15,3);
+  if((grow>>4)!=2 || profile==null || row.Level<profile.MinLevel ||
+     !profile.Quests.Contains(6423u) || profile.Quests.Except(GetCompletedQuests(row)).Any()) return row;
+  return row with {StateJson=ThirdAwakeningState(row,JsonNode.Parse(row.StateJson).AsObject())};
+ }
+ private static string ThirdAwakeningState(CharRow expected,JsonObject root){
    var skills=GetSkills(expected);long refund=0;bool questDiscount=GetCompletedQuests(expected).Contains(SkillQuestDiscounts.QuestId);foreach(int id in AwakeningRetiredSkills.For(expected.Job))if(skills.Remove(id,out var old)){
     var def=SkillBranches.Get(expected.Job,id,GetGrowType(expected));if(def!=null&&!def.UsesTp)for(int rank=1;rank<=old.Level;rank++)refund+=SkillQuestDiscounts.Cost(expected.Job,id,def,rank,questDiscount);
    }
    byte grow=(byte)((GetGrowType(expected)&15)|48);root["grow_type"]=grow;SkillBranches.Grant(skills,grow,expected.Level,expected.Job);
-   state=WithSkillsAndSpSpent(root.ToJsonString(),skills,Math.Max(0,GetSpSpent(expected)-refund));
-  }else state=root.ToJsonString();
-  return(CommitCharacterState(expected,state),slot,remaining);
+   return WithSkillsAndSpSpent(root.ToJsonString(),skills,Math.Max(0,GetSpSpent(expected)-refund));
  }
 }

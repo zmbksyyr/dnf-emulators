@@ -32,7 +32,7 @@ public sealed partial class CharStore
                 miangChanged=true;continue;
             }
             if(isNew && JadeInventory.IsJade(item.ItemId)) {
-                for(long c=0;c<item.Count;c++){int js=JadeInventory.FreeSlot(miangJades);if(js<0)return null;var raw=JadeInventory.Create(item.ItemId,1);BitConverter.GetBytes((ushort)js).CopyTo(raw,0);miangJades.Add(new(js,item.ItemId,raw));}
+                for(long c=0;c<item.Count;c++){int js=JadeInventory.FreeSlot(miangJades,item.ItemId);if(js<0)return null;var raw=JadeInventory.Create(item.ItemId,1);BitConverter.GetBytes((ushort)js).CopyTo(raw,0);miangJades.Add(new(js,item.ItemId,raw));}
                 miangChanged=true;continue;
             }
             invClean.Add(item);

@@ -51,7 +51,7 @@ public sealed partial class GameServer
         var grow=CharStore.GetGrowType(row);
         return row.Job>=0 && row.Job<16 && row.Job==key/16 && (key&15)>0 &&
             (key&15)<=AdventureBranches[row.Job] && (grow&15)==(key&15) &&
-            ((grow>>4)&7) is 2 or 3 && row.Level>0 && row.Id>0 &&
+            ((grow>>4)&7) is 2 or 3 && row.Level>=90 && row.Id>0 &&
             !string.IsNullOrEmpty(row.Name) && !row.Name.Contains('\0') &&
             Encoding.GetEncoding(54936).GetByteCount(row.Name)<=29;
     }

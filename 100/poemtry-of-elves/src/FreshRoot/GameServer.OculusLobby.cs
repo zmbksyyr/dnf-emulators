@@ -15,7 +15,13 @@ public sealed partial class GameServer {
   bool isExile=!isOculus&&!isFiend&&IsSpecialChannel(s,105);
   bool isBlackCrow=!isOculus&&!isFiend&&!isExile&&IsSpecialChannel(s,107);
   if(s.Town==SiroccoChallengeDungeons.WaitingTown && s.Area==SiroccoChallengeDungeons.WaitingArea)await SendSiroccoChallengeSequentialAsync(stream,s);
-  if(IsSpecialChannel(s,115)||IsSpecialChannel(s,114)||IsSpecialChannel(s,113)||IsSpecialChannel(s,109))await SendRaidEntranceInfoAsync(stream,s);
+  if(IsSpecialChannel(s,115)||IsSpecialChannel(s,114)||IsSpecialChannel(s,113)||IsSpecialChannel(s,109)){
+   await SendRaidEntranceInfoAsync(stream,s);
+   if(s.Phase=="Town" && s.Anton==null){
+    await SendAsync(stream,s,0,577,AntonPackets.Directory(ChannelRaidsFor(s)),"raid-initial-directory577");
+    await SendAsync(stream,s,0,579,RaidWaitingPacket(s),"raid-initial-waiting579");
+   }
+  }
   if(!isOculus&&!isFiend&&!isExile&&!isBlackCrow)return;
   var now=DateTimeOffset.UtcNow;
   var latest=s.Phase=="Town"?_store.FindCharacter(s.Selected.Id):s.Selected;

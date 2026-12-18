@@ -48,6 +48,35 @@ public sealed partial class CharStore
         return root.ToJsonString();
     }
 
+    internal byte[] MiangPurchaseCounts(CharRow row, DateTimeOffset now)
+    {
+        // C707 reads four counted lists: item and group limits for each owner.
+        var pairs = new List<byte>();
+        var offers = MiangCatalog.Current.ShopOffersByKey.Values
+            .SelectMany(o => o.Limits.Where(l => l.Owner == "account").Select(l => (o,l)))
+            .GroupBy(x => x.o.ItemId);
+        var states = ListCharacters(row.AccountId)
+            .Select(c => JsonNode.Parse(c.StateJson)?["miang_shop_limits"]).ToArray();
+        foreach (var group in offers)
+        {
+            int count = 0;
+            foreach (var (o,l) in group)
+            {
+                string key = $"{o.ShopId}:{o.ItemId}:{l.Period}:{LimitPeriodKey(l.Period, now)}";
+                foreach (var state in states)
+                    if (int.TryParse(state?[key]?.ToString(), out int used)) count = Math.Max(count, used);
+            }
+            if (count == 0) continue;
+            Wire.PutU32(pairs, (uint)group.Key);
+            Wire.PutU32(pairs, (uint)count);
+        }
+        var body = new List<byte>{1};
+        Wire.PutU32(body,0); Wire.PutU32(body,0);
+        Wire.PutU32(body,(uint)(pairs.Count/8)); body.AddRange(pairs);
+        Wire.PutU32(body,0);
+        return body.ToArray();
+    }
+
     public NpcBuyResult? BuyMiangShop(CharRow row, uint npc, uint shop, long item, uint quantity, DateTimeOffset now)
     {
         if (quantity < 1 || quantity > 65535) return null;
@@ -100,7 +129,7 @@ public sealed partial class CharStore
         {
             if (quantity != 1) return null;
             var jades = JadeInventory.ReadState(nextState);
-            outSlot = JadeInventory.FreeSlot(jades);
+            outSlot = JadeInventory.FreeSlot(jades, item);
             if (outSlot < 0) return null;
             nextState = JadeInventory.Add(nextState, outSlot, item, JadeInventory.Create(item, 1));
         }
@@ -176,6 +205,7 @@ public sealed partial class CharStore
         if (cost.Gold > 0 && gold < cost.Gold) { err = 1; return false; }
         if (cost.Count > 0)
         {
+            if(!inv.Any(i=>i.Slot==preferredMaterialSlot && i.ItemId==cost.Material)){err=2;return false;}
             long have = inv.Where(i => i.ItemId == cost.Material).Sum(i => i.Count);
             if (have < cost.Count) { err = 2; return false; }
             int need = cost.Count;
@@ -210,7 +240,7 @@ public sealed partial class CharStore
         var jades = JadeInventory.Read(expected);
         var itemA = jades.FirstOrDefault(i => i.Slot == slotA);
         var itemB = jades.FirstOrDefault(i => i.Slot == slotB);
-        if (itemA == null || itemB == null || (idA != 0 && itemA.ItemId != idA) || (idB != 0 && itemB.ItemId != idB))
+        if (itemA == null || itemB == null || itemA.ItemId != idA || itemB.ItemId != idB)
             return new(null, 4, -1, 0);
 
         var oddA = cat.FindOdd(itemA.ItemId);
@@ -305,7 +335,7 @@ public sealed partial class CharStore
         BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(136), (ushort)Math.Min(power, 65535));
 
         jades.RemoveAll(i => i.Slot == slotA || i.Slot == slotB);
-        int outSlot = JadeInventory.FreeSlot(jades);
+        int outSlot = JadeInventory.FreeSlot(jades, chosenTpl.ItemId);
         if (outSlot < 0) return new(null, 4, -1, 0);
         BitConverter.GetBytes((ushort)outSlot).CopyTo(raw, 0);
         jades.Add(new(outSlot, chosenTpl.ItemId, raw));
@@ -321,7 +351,7 @@ public sealed partial class CharStore
         var cat = MiangCatalog.Current;
         var jades = JadeInventory.Read(expected);
         var target = jades.FirstOrDefault(i => i.Slot == slot);
-        if (target == null || (itemId != 0 && target.ItemId != itemId)) return new(null, 4, -1, 0);
+        if (target == null || target.ItemId != itemId) return new(null, 4, -1, 0);
         var odd = cat.FindOdd(target.ItemId);
         if (odd == null || odd.Attach != "sealing" || target.Raw[13] != 0) return new(null, 4, -1, 0);
 
@@ -352,7 +382,7 @@ public sealed partial class CharStore
         foreach (var (slot, id) in sources)
         {
             var item = compasses.FirstOrDefault(i => i.Slot == slot);
-            if (item == null || (id != 0 && item.ItemId != id)) return new(null, 4, -1, 0);
+            if (item == null || item.ItemId != id) return new(null, 4, -1, 0);
             var def = cat.FindCompass(item.ItemId);
             if (def == null || def.Damaged || def.Special) return new(null, 4, -1, 0);
             defs.Add(def);
@@ -388,7 +418,7 @@ public sealed partial class CharStore
         var jades = JadeInventory.Read(expected);
         var target = compasses.FirstOrDefault(i => i.Slot == compassSlot);
         var sacrifice = jades.FirstOrDefault(i => i.Slot == sacrificeOddSlot);
-        if (target == null || sacrifice == null || (compassId != 0 && target.ItemId != compassId))
+        if (target == null || sacrifice == null || target.ItemId != compassId)
             return new(null, 4, -1, 0);
 
         var cDef = cat.FindCompass(target.ItemId);
@@ -429,26 +459,29 @@ public sealed partial class CharStore
         return saved == null ? new(null, 4, -1, 0) : new(saved, 0, compassSlot, target.ItemId);
     }
 
-    public (CharRow? Row, uint ErrorCode) CommitMiangEntry(CharRow expected, int compassSlot, MiangCatalog.CompassDef compass, bool consumeCompass, DateTimeOffset now)
+    public (CharRow[]? Rows, uint ErrorCode) CommitMiangParty(CharRow[] rows, JadeItem placed,
+        MiangCatalog.CompassDef compass, DateTimeOffset now, bool preview = false)
     {
+        if (rows.Length is <1 or >4 || rows.Select(x=>x.Id).Distinct().Count()!=rows.Length ||
+            rows.Length>1 && !compass.Party || placed.ItemId != compass.ItemId) return (null,4);
+        var plans = new string[rows.Length];
         var floor = MiangCatalog.Current.FloorsById[compass.Floor];
-        if (expected.Level < compass.MinLevel) return (null, 7);
-        if (JadeInventory.WornVirtualPower(expected) < floor.RequiredPower) return (null, 22);
-
-        var refreshed = RefreshDailyFatigue(expected, now);
-        int fatigue = GetFatigue(refreshed);
-        if (fatigue < compass.MinFatigue) return (null, 8);
-        int nextFatigue = Math.Max(0, fatigue - compass.EntryFatigue);
-
-        string nextState = WithFatigue(refreshed.StateJson, nextFatigue);
-        if (consumeCompass)
+        for(int i=0;i<rows.Length;i++)
         {
-            var compasses = JadeInventory.ReadCompassState(nextState);
-            if (compasses.RemoveAll(c => c.Slot == compassSlot) != 1) return (null, 4);
-            nextState = JadeInventory.WriteCompassState(nextState, compasses);
+            var row=rows[i];
+            if (row.Level < compass.MinLevel) return (null,7);
+            if (JadeInventory.WornVirtualPower(row) < floor.RequiredPower) return (null,22);
+            var refreshed=row with {StateJson=NormalizeFatigueState(row.StateJson,now)};
+            int fatigue=GetFatigue(refreshed);
+            if (fatigue < compass.MinFatigue) return (null,8);
+            plans[i]=WithFatigue(refreshed.StateJson,Math.Max(0,fatigue-compass.EntryFatigue));
         }
-
-        var saved = CommitCharacterState(refreshed, nextState);
-        return saved == null ? (null, 4u) : (saved, 0u);
+        var bag=JadeInventory.ReadCompassState(plans[0]);
+        if(bag.Count(x=>x.Slot==placed.Slot)!=1 ||
+           bag.RemoveAll(x=>x.Slot==placed.Slot && x.ItemId==placed.ItemId && x.Raw.SequenceEqual(placed.Raw))!=1) return (null,4);
+        plans[0]=JadeInventory.WriteCompassState(plans[0],bag);
+        if (preview) return (rows,0);
+        var saved=CommitSpecialParty(rows,plans);
+        return (saved,saved==null?4u:0u);
     }
 }

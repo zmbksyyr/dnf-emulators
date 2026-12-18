@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -757,6 +757,17 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,1370,BitConverter.GetBytes((uint)s.Selected.Level),"entry-post-quests-story1370");
         await SendAdventureAsync(stream,s,1331,Array.Empty<byte>());
         await RefreshConquestAsync(stream,s);
+        // N342 includes raid gates. Replaying C34 here retriggers quest cinematics.
+        // SelectBurst precedes Town during a channel transfer.
+        // POST_CHARAC_INFO initializes the native raid window's three-second entry timer.
+        // Do not repeat on C825 refresh or on creation: both would restart the timer.
+        if (IsAnyRaidChannel(s))
+            await SendAsync(stream,s,0,1220,new byte[]{0},"raid-post-character1220");
+        if (IsModernRaidChannel(s) && s.Anton == null)
+        {
+            await SendAsync(stream,s,0,577,AntonPackets.Directory(ChannelRaidsFor(s)),"raid-ready-directory577");
+            await SendAsync(stream,s,0,579,RaidWaitingPacket(s),"raid-ready-waiting579");
+        }
         s.EntryQuestSyncPending = false;
         _log.Write($"DIAG entry-quest-sync char={s.Selected.Id} active={s.AcceptedQuests.Count} available={available.Count}");
     }
@@ -1411,6 +1422,26 @@ public sealed partial class GameServer
 		}
 		if(srcList==12||dstList==12){await HandleAccountCargoMoveAsync(stream,s,srcList,srcSlot,dstList,num3,num2,num);return;}
         if(srcList==2||dstList==2){await HandlePersonalCargoMoveAsync(stream,s,srcList,srcSlot,dstList,num3,num2,num);return;}
+        // Both Miang pages can send the empty destination first. Validate both
+        // ends before swapping so a stale drag cannot move a replacement item.
+        if (srcList is 47 or 48 && dstList==srcList)
+        {
+            var bag=srcList==47 ? JadeInventory.Read(s.Selected) : JadeInventory.ReadCompasses(s.Selected);
+            long At(ushort slot)=>bag.FirstOrDefault(i=>i.Slot==slot)?.ItemId ?? 0;
+            if (At(srcSlot)!=num || At(num3)!=value || (num==0 && value==0))
+            {
+                await SendAsync(stream,s,1,19,Packets.MoveItemspaceFail(2,srcList,dstList,num),"stale-miang19");
+                if(srcList==47)await SendJadesAsync(stream,s);else await SendCompassesAsync(stream,s);
+                return;
+            }
+            if(num==0){
+                (srcSlot,num3)=(num3,srcSlot);
+                srcSlotOrig=srcSlot;
+                dstSlotOrig=num3;
+                num2=value2;
+                num=value;
+            }
+        }
         MoveOutcome outcome;
         if(srcList==38||dstList==38){outcome=MoveMedalItemspace(s,srcList,srcSlot,dstList,num3,num2);}
         else if(srcList==47||dstList==47||srcList==48||dstList==48){outcome=MoveMiangItemspace(s,srcList,srcSlot,dstList,num3,num2);}
@@ -1999,7 +2030,9 @@ public sealed partial class GameServer
 			{
 				return MoveFail("invalid item move quantity");
 			}
-			if (item2.Item2 > 0 && item2.Item2 != item.Item2)
+			if (EquipmentMetadata.WornSlot(item.Item2) >= 0 && (item2.Item2 > 0 || moveCount > 1))
+                return MoveFail("equipment requires a separate slot");
+            if (item2.Item2 > 0 && item2.Item2 != item.Item2)
 			{
 				return MoveFail("cannot merge different items");
 			}
@@ -2083,7 +2116,7 @@ public sealed partial class GameServer
 
     private async Task TownBurstAsync(Stream stream, GameSession s)
 	{
-        if(s.Selected!=null){ApplyTicketRow(s,_store.NormalizeDenseOre(s.Selected));ApplyTicketRow(s,_store.MigrateMedals(s.Selected));ApplyTicketRow(s,_store.MigrateSaintCoins(_store.SyncWorldTreeAccount(s.Selected)));ApplyTicketRow(s,_store.NormalizeAccountCommonSlots(s.Selected));ApplyTicketRow(s,_store.NormalizeEmblemSlots(s.Selected));}
+        if(s.Selected!=null){ApplyTicketRow(s,_store.NormalizeJadeSlots(s.Selected));ApplyTicketRow(s,_store.NormalizeDenseOre(s.Selected));ApplyTicketRow(s,_store.MigrateMedals(s.Selected));ApplyTicketRow(s,_store.MigrateSaintCoins(_store.SyncWorldTreeAccount(s.Selected)));ApplyTicketRow(s,_store.NormalizeAccountCommonSlots(s.Selected));ApplyTicketRow(s,_store.NormalizeEmblemSlots(s.Selected));}
 		byte[] array = Packets.UserArea((uint)(s.Selected?.Id ?? 0), s.Town, s.Area, s.X, s.Y, s.Dir);
 		_log.Write($"DIAG op23-layout id={s.Selected?.Id} town={s.Town} area={s.Area} x={s.X} y={s.Y} bytes={BitConverter.ToString(array)}");
 		await SendTownInventoryBeforeAreaAsync(stream, s, "town-before-area");
@@ -2267,9 +2300,16 @@ public sealed partial class GameServer
         }
         if (IsDuelChannel(s) && await RouteDuelAsync(s, op, body)) return;
         if(await HandleOculusMovieAsync(stream,s,remote,op,body))return;
+        if(await HandlePendingMiangAsync(s,remote,op,body))return;
+        if(op==37 && s.MiangLoadCancelled && s.Phase=="Town" && s.DungeonId==0)return;
+        if(await RouteMiangPartyAsync(s,remote,op,body))return;
         if(await RouteSpecialPartyAsync(stream,s,remote,op,body))return;
         if(op==16 && await RouteStoryEntryAsync(stream,s,remote,body))return;
-		if(op>=650&&op<=662){await HandleAntonOpAsync(stream,s,op,body);return;}
+        if(op==707 && CurrentPlayer(s) && body.Length==4){
+            await SendShopUsageAsync(stream,s,BitConverter.ToUInt32(body,0));return;
+        }
+		if(op==825 && IsAnyRaidChannel(s)){await RaidSearchAsync(stream,s,body);return;}
+        if(op>=650&&op<=662){await HandleAntonOpAsync(stream,s,op,body);return;}
         if(op is 1793 or 1794 or 1802 or 1836)
             _log.Write($"adventure-pending char={s.Selected?.Id} op={op} length={body.Length} data={Convert.ToHexString(body.AsSpan(0,Math.Min(body.Length,64)))}");
 		switch (op)
@@ -3785,14 +3825,14 @@ public sealed partial class GameServer
             // Some story bosses (Arden 3597) have normal rank. Use only the
             // active maze's boss, and let an explicit objective take precedence.
             var clearRoute = s.SirocoChainQuest == 0 ? null : SirocoQuestChain.ForQuest(s.SirocoChainQuest);
-            bool clearRoom = clearRoute is { Target: > 0 }
+            bool clearRoom = s.MiangRun!=null ? s.MiangRun.IsBoss(s.Room) : clearRoute is { Target: > 0 }
                 ? clearRoute.Dungeon == s.DungeonId && clearRoute.Target == s.MapId
                 : Packets.IsBossRoom(s.MapId) || BladeSongDungeons.IsBossRoom(s.DungeonId,s.MapId)
                   || (clearRoute is { Boss: > 0 } && clearRoute.Dungeon == s.DungeonId && clearRoute.Boss == s.MapId);
             if (!s.SettlementStarted && s.DungeonId != 7115 && clearRoom)
 			{
 				int roomCount = Packets.RoomMonsterCount(s.MapId);
-				if (roomCount > 0 && Packets.ClearedEnemyCount(s.MapId,killedInRoom) >= roomCount)
+				if (s.MiangRun!=null ? RoomMonstersFor(s).Length>0 && RoomMonstersFor(s).All(m=>killedInRoom.Contains(m.Item1)) : roomCount > 0 && Packets.ClearedEnemyCount(s.MapId,killedInRoom) >= roomCount)
 				{
 					uint wisdomQuest=s.DungeonId==100000195u&&s.MapId==100000482u?12174u:s.DungeonId==100000197u&&s.MapId==100000656u?12176u:s.DungeonId==100000163u&&s.MapId==100000301u?6226u:s.DungeonId==100000164u&&s.MapId==100000306u?6227u:s.DungeonId==100000165u&&s.MapId==100000311u?6228u:s.DungeonId==100000196u&&s.MapId==100000548u?12171u:s.DungeonId==400000186u&&s.MapId==400000708u?8720u:s.DungeonId==100000618u&&s.MapId==100002276u?12384u:0u;
                     if(SirocoQuestChain.ForQuest(s.SirocoChainQuest)?.Target==s.MapId)wisdomQuest=s.SirocoChainQuest;
@@ -3830,6 +3870,7 @@ public sealed partial class GameServer
                         }
                     }
                     s.SettlementStarted = true;
+                    OnMiangDungeonCleared(s);
                     await ReviveClearedPartyAsync(s);
                     await MarkEvildomClearAsync(s);
                     await MarkOzmaClearAsync(s);
@@ -4283,6 +4324,10 @@ public sealed partial class GameServer
         case 1406: case 1491: case 1800: case 1801: case 1805:
             await AdventureEconomyAsync(stream,s,op,body);
             break;
+        case 781:
+            // No cross-server roster provider yet. Explicit failure avoids leaving a pending request.
+            await SendAsync(stream,s,1,op,[0,3,0],$"server-list781 unsupported char={s.Selected?.Id} server={(body.Length==1?(int)body[0]:-1)}");
+            break;
         case 1395: case 1468: case 1469: case 1470:
             await SendAdventureAsync(stream,s,op,body);
             break;
@@ -4508,6 +4553,9 @@ public sealed partial class GameServer
 		case 863:
 			await HandleSequentialDungeonInfoAsync(stream, s, body);
 			break;
+        case 1353:
+            await SendRaidInfoAsync(stream,s,body);
+            break;
 		case 1361:
 			await SendAsync(stream, s, 1, 1361, Packets.Ack(), "raid-entrance-ack1361");
 			await SendRaidEntranceInfoAsync(stream, s);
@@ -4519,8 +4567,7 @@ public sealed partial class GameServer
 		case 669:
 		case 670:
 		case 696:
-		case 867:
-		case 1353:
+
 			// Raid ops (shared S4 raid protocol): Ozma (kind 8) and Prey (kind 9).
 			// In-run ops route by active run; op 667 creation routes by channel
 			// (Ozma channel 109 -> Ozma, otherwise Prey if the player holds the
@@ -4694,20 +4741,3 @@ public sealed partial class GameServer
 		}
 	}
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

@@ -85,9 +85,6 @@ public sealed partial class GameServer
             case 867:
                 await SendAsync(stream, s, 1, op, Packets.Ack(), "cosmofiend-members-ack867");
                 return true;
-            case 1353:
-                await SendAsync(stream, s, 1, op, Packets.Ack(), "cosmofiend-info-ack1353");
-                return true;
         }
         return false;
     }

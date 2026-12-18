@@ -48,7 +48,7 @@ if(edge && (n!=max || raid is not ("Prey" or "CosmoFiend")))continue;
 try{
  var dir=Path.Combine(tmp,raid+n);
  Directory.CreateDirectory(Path.Combine(dir,"state"));
- var chars=Enumerable.Range(1,n).Select(i=>new CharRow(i,"account"+i,0,"hero"+i,100,0,JsonSerializer.Serialize(new{level=100,job=0,inventory=new long[][]{[65,ticket,2]}}))).ToArray();
+ var chars=Enumerable.Range(1,n).Select(i=>new CharRow(i,"account"+i,0,"hero"+i,100,0,JsonSerializer.Serialize(new{level=100,job=0,completed_quests=new[]{8672,8935,12312,12422},inventory=new long[][]{[65,ticket,2]}}))).ToArray();
  File.WriteAllText(Path.Combine(dir,"state/store.json"),JsonSerializer.Serialize(new{Characters=chars}));
  var log=new FileLog(dir);var db=new CharStore(cfg,log,dir);var table=ChannelTable.Load(channels,log);
  var group=raid switch{"Ozma"=>109,"Prey"=>114,"Sirocco"=>113,_=>115};
@@ -63,13 +63,117 @@ try{
  Task Op(GameSession s,ushort op,params byte[] body)=>Call("DispatchAsync",s.Stream,s,"fixture",op,body);
  long Qty(CharRow r,long item)=>CharStore.GetInventory(r).Where(x=>x.ItemId==item).Sum(x=>x.Count);
  var leader=players[0];
- leader.Anton=lobby;
+ byte raidType=raid switch{"Ozma"=>7,"Prey"=>3,"Sirocco"=>6,_=>2};
+ async Task CheckLobby(GameSession viewer,int expected){
+  var start=(int)viewer.Stream.Length;
+  viewer.EntryQuestSyncPending=true;
+  await Call("CompleteEntryQuestSyncAsync",viewer.Stream,viewer);
+  var data=((MemoryStream)viewer.Stream).ToArray();
+  var packets=new List<int>();
+  for(int pos=start;pos<data.Length;pos+=BitConverter.ToInt32(data,pos+3)){
+   var op=BitConverter.ToUInt16(data,pos+1);
+   if(data[pos]==1 && op==34)throw new Exception("replayed quest turn-in at entry");
+   if(data[pos]==0 && op==342){
+    var flags342=Wire.ZlibDecompress(data[(pos+16)..(pos+BitConverter.ToInt32(data,pos+3))]);
+    foreach(int id in new[]{8672,8935,12312,12422})if(flags342[4+id]!=1)throw new Exception("lost raid gate");
+    packets.Add(op);
+   }
+   if(data[pos]!=0 || op is not (1220 or 577 or 579))continue;
+   packets.Add(op);
+   if(op==577 && BitConverter.ToInt32(data,pos+16)!=expected)throw new Exception("raid directory count");
+  }
+  if(!packets.SequenceEqual(new[]{342,1220,577,579}))throw new Exception("raid entry lists");
+ }
+ await CheckLobby(leader,0);
+ await CheckLobby(leader,0);
+ await Op(leader,659,1,raidType);
+ if(!leader.RaidWaiting)throw new Exception("waiting");
+ await Op(leader,659,0,raidType);
+ if(leader.RaidWaiting)throw new Exception("cancel waiting");
+ await Op(leader,656,raidType,3,0,0,0,49,50,51,0,0,0,0);
+ lobby=leader.Anton??throw new Exception("create raid");
+ if(leader.PartyId==0||lobby.RaidType!=raidType)throw new Exception("leader squad");
+ var wire=((MemoryStream)leader.Stream).ToArray();
+ bool gotParty=false;
+ await CheckLobby(players[1],1);
+ async Task Search(GameSession viewer,string term,int expected,int offset=0){
+  var query=new List<byte>{0};
+  Wire.PutU32(query,(uint)offset);query.AddRange(new byte[8]);AntonPackets.PutStr(query,term);
+  var start=(int)viewer.Stream.Length;
+  await Op(viewer,825,query.ToArray());
+  var data=((MemoryStream)viewer.Stream).ToArray();
+  if(data[start]!=0||BitConverter.ToUInt16(data,start+1)!=743||
+      BitConverter.ToUInt32(data,start+24)!=expected)throw new Exception("raid search count");
+  if(expected==1&&(BitConverter.ToUInt32(data,start+28)!=lobby.Id ||
+      data[^6]!=1 || BitConverter.ToUInt32(data,data.Length-4)!=leader.Selected.Id))
+      throw new Exception("raid search object");
+ }
+ await Search(leader,"",1);
+ await Search(players[1],"123",1);
+ await Search(players[1],"hero1",1);
+ await Search(players[1],"missing",0);
+ await Search(players[1],"",0,33);
+ await Op(players[1],825,1);
+ if(BitConverter.ToUInt16(((MemoryStream)players[1].Stream).ToArray(),(int)players[1].Stream.Length-19)!=742)
+    throw new Exception("other channel waiting");
+ int created=-1,waiting=-1;
+ for(int pos=0;pos<wire.Length;pos+=BitConverter.ToInt32(wire,pos+3)){
+  var opcode=BitConverter.ToUInt16(wire,pos+1);
+  if(wire[pos]==1 && opcode==656)created=pos;
+  if(wire[pos]==0 && opcode==579)waiting=pos;
+ }
+ if(created<0||waiting<=created)throw new Exception("waiting list after create");
+ for(int off=0;off<wire.Length;off+=BitConverter.ToInt32(wire,off+3))
+    if(wire[off]==0&&BitConverter.ToUInt16(wire,off+1)==9&&BitConverter.ToUInt16(wire,off+18)==leader.PartyId)gotParty=true;
+ if(!gotParty)throw new Exception("leader squad not published");
+ async Task Move(int squad){
+   var body=new byte[12];
+   body[0]=(byte)(raid=="Prey"?2:0);body[4]=1;body[8]=(byte)(raid=="Prey"?10*squad+1:squad);
+   await Op(leader,661,body);
+   if(leader.PartyId==0||((Dictionary<uint,byte>)typeof(AntonRaid).GetField("SquadNumbers",flags).GetValue(lobby))[leader.PartyId]!=squad)throw new Exception("move raid squad");
+ }
+ await Move(2);await Move(1);
+ async Task CheckCosts(int expected){
+   var ms=(MemoryStream)leader.Stream;int offset=(int)ms.Length;
+   await Op(leader,650,0);
+   var data=ms.ToArray();
+   offset+=BitConverter.ToInt32(data,offset+3);
+   if(BitConverter.ToUInt16(data,offset+1)!=585||BitConverter.ToInt32(data,offset+16)!=expected)throw new Exception("cost count");
+   for(int i=0;i<expected;i++){
+    int pos=offset+20+5*i;
+    if(BitConverter.ToUInt16(data,pos)!=i+1||BitConverter.ToUInt16(data,pos+3)!=2)throw new Exception("cost detail");
+   }
+ }
+ await CheckCosts(1);
+ async Task CheckInfo(GameSession viewer,byte kind,int expected){
+    var ms=(MemoryStream)viewer.Stream;
+    int offset=(int)ms.Length;
+    await Op(viewer,1353,[kind,..BitConverter.GetBytes(lobby.Id)]);
+    var reply=ms.ToArray()[(offset+16)..];
+    if(reply[0]!=1||reply[1]!=kind||BitConverter.ToUInt32(reply,2)!=lobby.Id)throw new Exception("raid-info header");
+    int pos=6;
+    void Member(int id){
+        if(BitConverter.ToUInt16(reply,pos)!=id)throw new Exception("raid-info id");
+        int len=BitConverter.ToInt32(reply,pos+3);
+        if(System.Text.Encoding.ASCII.GetString(reply,pos+7,len)!="hero"+id||reply[pos+17+len]!=100)throw new Exception("raid-info name/level");
+        if(reply[pos+2]!=100 || reply[pos+9+len]!=1+(id-1)/4 || reply[pos+10+len]!=(id-1)%4)
+            throw new Exception($"raid-info level/squad/seat for {id}");
+        if(reply[pos+33+len]!=(raid=="Prey"?10*(1+(id-1)/4)+(id-1)%4+1:0))throw new Exception("prey seat");
+        pos+=70+len;
+    }
+    if(kind!=1){if(BitConverter.ToUInt32(reply,pos)!=lobby.Id)throw new Exception("object");pos+=29;Member(1);}
+    if(kind!=0){if(reply[pos++]!=expected)throw new Exception("count");for(int j=1;j<=expected;j++)Member(j);}
+    if(pos!=reply.Length)throw new Exception("trailing data");
+ }
+ await CheckInfo(leader,0,1);await CheckInfo(leader,1,1);await CheckInfo(leader,2,1);
  foreach(var target in players.Skip(1)){
   byte[] invite=new byte[13];invite[0]=(byte)target.Selected.Id;invite[2]=10;
   await Call("HandleRaidInviteAsync",leader,invite);
   await Call("HandleRaidReplyAsync",target.Stream,target,new byte[]{1,0,10,0,0,0,0});
   if(target.Anton!=lobby||target.PartyId==0)throw new Exception($"Invite {target.Selected.Id}");
  }
+ await CheckCosts(n);await CheckInfo(players.Last(),1,n);await CheckInfo(leader,2,n);
+ Console.WriteLine($"PASS raid roster {raid} {n}");
  Console.WriteLine($"AUDIT {raid} {n} squads={string.Join(",",players.GroupBy(s=>s.PartyId).Select(g=>g.Count()))}");
  Task Start()=>Call("Start"+raid+(raid=="CosmoFiend"?"War":"Raid")+"Async",leader.Stream,leader,Array.Empty<byte>(),(ushort)667);
  var last=players.Last();
