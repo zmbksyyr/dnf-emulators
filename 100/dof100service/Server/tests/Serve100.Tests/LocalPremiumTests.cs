@@ -56,6 +56,11 @@ internal static class LocalPremiumTests
         Check.True(LocalPremiumPackets.Status(22,604800).AsSpan().SequenceEqual(Convert.FromHexString("020016803A090000000000")));
         Check.True(LocalPremiumPackets.Status(22,0).AsSpan().SequenceEqual(Convert.FromHexString("0200160000000000000000")));
         Check.Bytes(Convert.FromHexString("0200540100000000000000"),LocalPremiumPackets.Status(84,1));
+        // N1755 after C64 105773, excluding the block padding.
+        Check.Bytes(Convert.FromHexString("0416BE0C0900000000001BBB0D0900000000005480F40300000000006180F4030000000000"),
+            LocalPremiumPackets.Active([(22,0x90CBE),(27,0x90DBB),(84,259200),(97,259200)]));
+        Check.Throws<ProtocolException>(()=>LocalPremiumPackets.Active([(22,1),(22,2)]));
+        Check.Throws<ProtocolException>(()=>LocalPremiumPackets.Active([(84,0)]));
         Check.Throws<ProtocolException>(()=>LocalPremiumPackets.Status(85,1));
         var view=new LocalCharacterView(1,"contract",0,20,0,123,new byte[92],true);
         byte[] empty=LocalEntryPackets.Select(view),active=LocalEntryPackets.Select(view,conquerorRemaining:604800);
@@ -141,7 +146,9 @@ internal static class LocalPremiumTests
         LocalAssetMove move=new(1,0,row.Slot,template.TemplateId,0,3,14,0,0,uint.MaxValue,0,0);
         Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(f.Account,f.Assets,move));
         f.Sql("INSERT INTO local_account_premium VALUES('local',22,"+(DateTimeOffset.UtcNow.ToUnixTimeSeconds()+3600)+")");
-        await f.Reconnect(Guid.NewGuid());var plan=LocalAssetsRules.Plan(f.Account,f.Assets,move);
+        await f.Reconnect(Guid.NewGuid());
+        Check.Throws<InvalidDataException>(()=>LocalAssetsRules.PlanContainerMove(f.Account,f.Assets,move,allowPremium:false));
+        var plan=LocalAssetsRules.Plan(f.Account,f.Assets,move);
         using(var write=await f.Store.PrepareAssetsAsync(f.Account,f.Assets,plan.Next,default))
         {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
         f.Sql("UPDATE local_account_premium SET expires_at=1");await f.Reconnect(Guid.NewGuid());
@@ -239,14 +246,16 @@ internal static class LocalPremiumTests
     private static Task Actual()
     {
         using var config=EffectiveConfiguration.Load(Program.Root);using var resources=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
-        var catalog=new LocalCommerceCatalog(resources);catalog.Prepare();
+        var catalog=new LocalCommerceCatalog(resources);bool previous=ResourcePins.Strict;
+        try{ResourcePins.Strict=!string.Equals(config.Settings["Resources:StrictContentPins"],"false",StringComparison.OrdinalIgnoreCase);catalog.Prepare();}
+        finally{ResourcePins.Strict=previous;}
         string premium=resources.ReadCommerceText("etc/premiumlist_new.etc");
         LocalPremiumCatalog.RequireOverequipList(premium);
         Check.Throws<InvalidDataException>(()=>LocalPremiumCatalog.RequireOverequipList(premium.Replace("`[skin avatar]`","`[flag]`",StringComparison.Ordinal)));
         var c=new LocalCharacter(1,0,"contract",0,1,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"");
         var offer=catalog.ResolveCash(c,LocalPremiumRules.Commodity);LocalPremiumRules.RequireOffer(offer);
         Check.True(!catalog.TemplateIds.Contains(offer.TemplateId));
-        foreach(uint unknown in new uint[]{100043,105772})Check.Throws<InvalidDataException>(()=>catalog.ResolveCash(c,unknown));
+        foreach(uint unknown in new uint[]{100043,100205})Check.Throws<InvalidDataException>(()=>catalog.ResolveCash(c,unknown));
         return Task.CompletedTask;
     }
     private sealed record SetProjection(LocalAccountSnapshot Account,LocalChannelKind Kind=LocalChannelKind.Town):SessionCommand;

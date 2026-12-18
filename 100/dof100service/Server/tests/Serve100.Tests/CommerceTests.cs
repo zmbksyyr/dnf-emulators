@@ -25,12 +25,27 @@ internal static partial class CommerceTests
         yield return("Commerce closed PVF NPC/shop/job/price and recovery restrictions",()=>Run(Catalog));
         yield return("Commerce equipment monetary value excludes skill container values",()=>Run(EquipmentValue));
         yield return("Commerce zero-price disposal keeps purchase prices and forbidden sale closed",()=>Run(ZeroSaleValue));
+        yield return("Commerce gold coin 3340 sale is prepared before the first GM delivery",()=>Run(GoldCoin));
         yield return("Player mail independent94/315/324 native fields and explicit reference padding",()=>Run(PlayerMailWire));
         yield return("Mailbox97 full64bit IDs text-only rows and continuation page boundaries",()=>Run(MailboxWire));
         yield return("Commerce padded request body probes select native lengths",()=>Run(CommercePaddingProbe));
         yield return("Cash cart independent native ordinary rows and final-index24B ACK vectors",()=>Run(CashCartWire));
     }
     private static Task Run(Action action){action();return Task.CompletedTask;}
+    private static void GoldCoin()
+    {
+        foreach(bool banned in new[]{false,true})
+        {
+            const string path="stackable/material/gold_coin.stk";
+            var catalog=FixtureCatalog(change:(texts,indices)=>
+            {
+                ((Dictionary<long,string>)indices["stackable"])[3340]=path;
+                texts[path]="[price]\n1000000\n[value]\n4750000\n[stack limit]\n1000\n"+(banned?"[cannot sell]\n1\n":"");
+            });
+            if(banned)Check.Throws<InvalidDataException>(()=>catalog.SalePrice(3340));
+            else Check.Equal(950000u,catalog.SalePrice(3340));
+        }
+    }
     private static void CommercePaddingProbe()
     {
         _=LocalCommerceModule.Routes().ToList();

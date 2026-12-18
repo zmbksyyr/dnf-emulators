@@ -10,6 +10,7 @@ public enum LocalQuestTicketStatus { Used,Replay,Preview,Rejected,LeaseLost,Pers
 public sealed record LocalQuestTicketReplay(string Scene,LocalQuestTicketCommand? Request,long Revision,long AccountRevision) : IModuleState
 {
     public static LocalQuestTicketReplay Empty {get;}=new("",null,-1,-1);
+    public bool EquipmentUnlock {get;init;}
 }
 public sealed record LocalQuestTicketOutcome(LocalQuestTicketStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
     string? Reason=null,bool Apply=false,LocalQuestTicketReplay? Replay=null,LocalQuestAcceptReplay? QuestReplay=null) : IModuleOutcome
@@ -29,6 +30,10 @@ public sealed class LocalQuestTicketExecutor(ILocalAssetsStore store,Func<uint,L
     ILocalQuestTicketCatalog quests,ILocalSkillCatalog skills,ILocalProgressionCatalog progression,
     ILocalItemTemplates items,ILocalTownRoutes towns,ICommandExecutor inner,Func<long>? clock=null) : ICommandExecutor
 {
+    private LocalQuestTicketDefinition GetTicket(uint template)=>tickets(template)
+        ??(items as ILocalGrantedQuestTickets)?.GetGrantedQuestTicket(template)
+        ??throw new InvalidDataException("Quest ticket resource is unavailable");
+
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
         if(command is not (LocalQuestTicketCommand or LocalQuestTicketPreviewCommand))return await inner.ExecuteAsync(command,context,token);
@@ -45,12 +50,12 @@ public sealed class LocalQuestTicketExecutor(ILocalAssetsStore store,Func<uint,L
             string scene=$"{account.OwnerGuid:N}:{account.Epoch}:{c.Id}:{c.Town}:{c.Area}";
             if(command is LocalQuestTicketCommand repeated&&context.Snapshot.Get<LocalQuestTicketReplay>() is {} replay
                 &&replay.Scene==scene&&replay.Request==repeated&&replay.Revision==before.Revision&&replay.AccountRevision==before.AccountRevision)
-                return new("LocalQuestTicket",new LocalQuestTicketOutcome(LocalQuestTicketStatus.Replay,account,before));
+                return new("LocalQuestTicket",new LocalQuestTicketOutcome(LocalQuestTicketStatus.Replay,account,before,Replay:replay));
             long now=(clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))();
             LocalItemAsset source;LocalQuestTicketDefinition ticket;
             if(command is LocalQuestTicketPreviewCommand preview)
             {
-                ticket=tickets(preview.TemplateId)??throw new InvalidDataException("Quest ticket resource is unavailable");
+                ticket=GetTicket(preview.TemplateId);
                 if(ticket.NativeAction is not (77 or 101))throw new InvalidDataException("This ticket has no native preview");
                 source=LocalItemRules.All(before).Where(i=>i.Location==0&&i.Template.TemplateId==preview.TemplateId)
                     .OrderBy(i=>i.Slot).FirstOrDefault(i=>!i.Attributes.Locked&&!(i.Attributes.ExpiresAt is {} expiry&&expiry<=now/1000))
@@ -63,7 +68,7 @@ public sealed class LocalQuestTicketExecutor(ILocalAssetsStore store,Func<uint,L
                     throw new InvalidDataException("Unsupported quest ticket arguments");
                 source=LocalItemRules.All(before).SingleOrDefault(i=>i.Location==request.List&&i.Slot==request.Slot)
                     ??throw new InvalidDataException("Quest ticket source slot is empty");
-                ticket=tickets(source.Template.TemplateId)??throw new InvalidDataException("Quest ticket resource is unavailable");
+                ticket=GetTicket(source.Template.TemplateId);
                 if(ticket.NativeAction!=request.Action)throw new InvalidDataException("Quest ticket action does not match the source");
             }
             Qualify(c,source,ticket,now,towns);
@@ -100,7 +105,12 @@ public sealed class LocalQuestTicketExecutor(ILocalAssetsStore store,Func<uint,L
             {
                 LocalPreparedGameplayProof.Validate(write,account,before,nextCharacter,planned);
                 var next=write.ProposedAccount;var assets=write.ProposedAssets;
-                var savedReplay=new LocalQuestTicketReplay(scene,(LocalQuestTicketCommand)command,assets.Revision,assets.AccountRevision);
+                var savedReplay=new LocalQuestTicketReplay(scene,(LocalQuestTicketCommand)command,assets.Revision,assets.AccountRevision)
+                {
+                    EquipmentUnlock=ticket is {Kind:LocalQuestTicketKind.AnyQuest,NativeAction:130}
+                        &&ticket.Arguments is [674,649] or [675,650] or [2635,2636]
+                        &&plan.Completed.Any(id=>LocalEquipmentSlotRules.IsTerminal(id))
+                };
                 var success=new CommandEffect("LocalQuestTicket",new LocalQuestTicketOutcome(LocalQuestTicketStatus.Used,next,assets,
                     Apply:true,Replay:savedReplay,QuestReplay:acceptReplay));
                 return new("LocalQuestTicket",Prepared:new LocalDungeonPreparedEffect(write,success,Reject(LocalQuestTicketStatus.PersistenceFailure,"Commit")));

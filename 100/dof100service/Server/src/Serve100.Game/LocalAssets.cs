@@ -50,7 +50,9 @@ public sealed record LocalAssetsOutcome(LocalAssetsStatus Result, LocalAccountSn
     LocalAssetMoveResult? Move=null, bool Apply=false, bool ApplyAccount=false, string? Reason=null) : IModuleOutcome
 {
     public string Status=>Result.ToString();
-    public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null ? [] : ApplyAccount ? [Account,Assets] : [Assets];
+    public LocalMegaphoneDelivery? Megaphone {get;init;}
+    public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null ? [] : Megaphone is {} sent?
+        [Account,Assets,sent.Receipt]:ApplyAccount ? [Account,Assets] : [Assets];
 }
 public sealed record LocalAssetsReadCommand : SessionCommand;
 public sealed record LocalAssetsMoveCommand(LocalAssetMove Move) : SessionCommand;
@@ -330,7 +332,7 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is not (LocalAssetsReadCommand or LocalAssetsMoveCommand or LocalInventorySortCommand or LocalSharedMaterialImportCommand or LocalInventoryExpiryCommand))return await inner.ExecuteAsync(command,context,token);
+        if(command is not (LocalAssetsReadCommand or LocalAssetsMoveCommand or LocalInventorySortCommand or LocalSharedMaterialImportCommand or LocalInventoryExpiryCommand or LocalMegaphoneCommand))return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>() ?? LocalAccountSnapshot.Empty(context.SessionId);
         var previous=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalAssetsStatus status,string? reason=null)=>new("LocalAssets",new LocalAssetsOutcome(status,account,previous,Reason:reason));
@@ -344,6 +346,13 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                 before=before with {LastMove=previous.LastMove};
             if(command is LocalAssetsReadCommand)
                 return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Projected,account,before,Apply:true));
+            if(command is LocalMegaphoneCommand horn)
+            {
+                var (after,delivery)=await LocalMegaphone.PlanAsync(store,context,account,before,horn,token);
+                var spend=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,after,token);
+                try{return new("LocalAssets",Prepared:new ImportPrepared(spend,account,before,account.Selected!,after,megaphone:delivery));}
+                catch{spend.Dispose();throw;}
+            }
             if(command is LocalInventoryExpiryCommand)
             {
                 var next=templates is null?before:LocalInventoryExpiryRules.Plan(account,before,templates,DateTimeOffset.UtcNow);
@@ -403,13 +412,13 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
         private readonly IPreparedLocalAssetsWrite _write;private readonly CommandEffect _failure;private int _disposed;
         public CommandEffect Success {get;}
         public ImportPrepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot planned,
-            LocalAssetsStatus status=LocalAssetsStatus.Projected)
+            LocalAssetsStatus status=LocalAssetsStatus.Projected,LocalMegaphoneDelivery? megaphone=null)
         {
             _write=write;var assets=write.ProposedAssets;var expected=LocalAssetsRules.ProposedGameplayAccount(account,before,character,assets);
             if(!LocalAssetsRules.MatchesMaterialization(before,planned,assets)||!LocalAssetsRules.SameAccountFacts(expected,write.ProposedAccount))
                 throw new InvalidDataException("Prepared gameplay asset change differs from its complete source facts");
             LocalAssetsRules.Validate(assets,write.ProposedAccount);
-            Success=new("LocalAssets",new LocalAssetsOutcome(status,write.ProposedAccount,assets,Apply:true,ApplyAccount:true));
+            Success=new("LocalAssets",new LocalAssetsOutcome(status,write.ProposedAccount,assets,Apply:true,ApplyAccount:true){Megaphone=megaphone});
             _failure=new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.PersistenceFailure,account,before,Reason:"ImportCommit"));
         }
         public CommandEffect? Commit(){try{_write.Commit();return null;}catch(LocalEntryPersistenceException){Dispose();return _failure;}}

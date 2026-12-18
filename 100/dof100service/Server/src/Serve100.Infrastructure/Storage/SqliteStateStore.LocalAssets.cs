@@ -105,6 +105,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                 ImmutableArray.CreateRange((byte[])reader.GetValue(6)),ImmutableArray.CreateRange((byte[])reader.GetValue(7))));
         }
         var selected=account.Selected!;
+        if(db is NativeStorageSql.PlayersConnection)
+            ReadNativeProtection(db,transaction,selected.Id,weapons,items);
         var cashPurchases=ImmutableDictionary.CreateBuilder<uint,LocalCashPurchaseCount>();
         using(var history=db.StoreCommand())
         {
@@ -260,7 +262,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalQualityBoxPlan? qualityBox=null,LocalContainerCouponPlan? containerCoupon=null,LocalCargoStageGiftPlan? cargoStageGift=null,LocalSeriaExchangeProof? seriaPurchase=null,ILocalCommerceCatalog? seriaCatalog=null,LocalNpcPurchaseProof? npcPurchase=null,ILocalCommerceCatalog? npcCatalog=null,LocalAvatarCloneMovePlan? cloneMove=null,LocalAccountCargoGoldCommand? accountCargoGold=null,
         LocalEmblemPlan? emblem=null,LocalEquipmentEmblemPlan? equipmentEmblem=null,LocalEquipmentSocketPlan? equipmentSocket=null,
         LocalContractGrantProof? contractGrant=null,LocalTutorialCompletionPlan? tutorial=null,LocalGmWebTarget? webTarget=null,
-        LocalGmCargoCommand? webCargo=null,LocalGmItemCommand? webItems=null,LocalAdventurePlan? adventure=null,LocalSupportPlan? support=null)
+        LocalGmCargoCommand? webCargo=null,LocalGmItemCommand? webItems=null,LocalAdventurePlan? adventure=null,LocalSupportPlan? support=null,
+        LocalWeiyangCompass? weiyang=null)
     {
         LocalAssetsRules.Validate(before,expected);
         if(webItems is not null)LocalGmItemRules.Validate(webTarget,expected,before,next,webItems);
@@ -331,6 +334,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             {AuraSkinUnlocked=expected.Selected!.Gameplay.AuraSkinUnlocked,PetSkinUnlocked=expected.Selected.Gameplay.PetSkinUnlocked}};
         if(skillStyle is not null)verifiedCharacter=verifiedCharacter with {Gameplay=verifiedCharacter.Gameplay with {SkillStyles=expected.Selected!.Gameplay.SkillStyles}};
         if(tutorial is not null)verifiedCharacter=LocalTutorialRules.Restore(verifiedCharacter,expected.Selected!);
+        if(premium is null&&freePurchase is not null&&!freePurchase.Lines.IsDefault
+            &&freePurchase.Lines.Any(row=>row?.Commodity==LocalPremiumRules.KingOffer.Commodity))
+            throw new InvalidDataException("King contract counter requires a complete premium cart proof");
         var verifiedAssets=skillStyle is null&&premium is null&&battlePass is null&&battlePassMission is null?next:next with {Premium=before.Premium};
         if(luckyBox is not null)verifiedAssets=verifiedAssets with {TreasureGauge=before.TreasureGauge};
         if(automaticRepair is not null)verifiedAssets=LocalAutomaticRepairRules.RestoreTargets(before,verifiedAssets,automaticRepair);
@@ -444,6 +450,11 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             }
             if(adventure is not null)SaveAdventure(db,transaction,current,adventure);
             if(support is not null)SaveSupportGift(db,transaction,current,support);
+            if(weiyang is not null)
+            {
+                if(unchanged)throw new InvalidDataException("A compass requires a committed admission");
+                ConsumeWeiyang(db,transaction,current,weiyang);
+            }
             if(unchanged)
             {
                 token.ThrowIfCancellationRequested();
@@ -466,7 +477,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                 uint serial=checked((uint)Convert.ToInt64(value));
                 if(!identityIndex.Serials.Add(serial))throw new InvalidDataException("Native pet serial duplicates a saved pet");return serial;
             }
-            var materialized=LocalItemRules.WithItems(next,LocalItemRules.All(next).Select(x=>x.InstanceId==Guid.Empty?x with {InstanceId=Allocate()}:x));
+            // A split creates a distinct item. The native sort lock remains with the source UID.
+            var materialized=LocalItemRules.WithItems(next,LocalItemRules.All(next).Select(x=>x.InstanceId==Guid.Empty
+                ?x with {InstanceId=Allocate(),Attributes=x.Attributes.NativeSortLocked?x.Attributes with {NativeSortLocked=false}:x.Attributes}:x));
             long revision=checked(before.Revision+1);
             bool shared=next.AccountCargoGold!=before.AccountCargoGold||next.UniqueAvatarGauge!=before.UniqueAvatarGauge||next.Cera!=before.Cera||next.Mileage!=before.Mileage||next.Premium!=before.Premium||next.TreasureGauge!=before.TreasureGauge||next.AccountCargoCapacity!=before.AccountCargoCapacity||!SameCargo(before,next)||!LocalItemRules.SameCashPurchases(before,next)||!LocalOculusGuideBindingRules.Same(before,next);
             materialized=materialized with {Revision=revision,LastMove=next.LastMove,

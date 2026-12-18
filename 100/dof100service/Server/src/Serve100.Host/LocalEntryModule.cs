@@ -69,6 +69,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
         var (kind,type)=context.ChannelId switch
         {
             19=>(LocalChannelKind.Town,(byte)1),
+            LocalChannelCatalog.WeiyangId when _channels?.Entries.Any(row=>row.Id==context.ChannelId&&row.Type==69)==true
+                =>(LocalChannelKind.Town,(byte)69),
             LocalChannelCatalog.CapitalId or LocalChannelCatalog.CentralParkId or LocalChannelCatalog.HarlemId
                 when _channels?.Entries.Any(row=>row.Id==context.ChannelId&&row.Type==22)==true
                 =>(LocalChannelKind.Town,(byte)22),
@@ -605,7 +607,12 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                             await module._world.ReturnToTownAsync(context.Session,View(motionReturn),token);
                     }
                     break;
-                case LocalEntryStatus.TutorialReturnEcho:break; // C42 已发送 N23/N24，不再重建场景或发送失败 ACK。
+                case LocalEntryStatus.TutorialReturnEcho:
+                    // 3060 rep-fin-t1_conn-00003 @312–313. C42 already sent N23/N24.
+                    // Close the native pending transition without rebuilding town or consuming C35.
+                    if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&command is LocalTownChangeCommand echo)
+                        await Reply(LocalEntryPackets.TownChangeOpcode,LocalEntryPackets.TownChangeRejected(echo.Town,echo.Area));
+                    break;
                 case LocalEntryStatus.TownAreaChanged:
                 case LocalEntryStatus.TownAreaReplay:
                     var town=View(state.Selected!);

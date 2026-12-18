@@ -78,9 +78,16 @@ internal static class LocalChannelTests
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         string text=Encoding.GetEncoding(936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback).GetString(bytes);
         Check.True(!text.Contains("#ch.",StringComparison.Ordinal)&&!text.Contains("<",StringComparison.Ordinal));
-        Check.Equal(11,catalog.Entries.Count);
+        Check.Equal(12,catalog.Entries.Count);
+        var options=new ServerOptions();
+        options.ConfigureLocalGameChannels(true,true);
+        Check.Equal(10069,options.AdditionalGameChannels[LocalChannelCatalog.WeiyangId]);
+        var admission=LocalEntryPackets.Login(10069,catalog.Entries.Single(row=>row.Id==69).Type);
+        Check.Bytes(Convert.FromHexString("01010145"),admission.AsSpan(0,4).ToArray());
+        Check.Throws<ProtocolException>(()=>LocalEntryPackets.Login(10070,70));
         foreach(var (id,type,name,category) in new (ushort,byte,string,string)[]{
             (8,22,"皇都","ispin_island"),(24,22,"中央公园","central_park"),(150,22,"哈林","new_harlem"),
+            (69,69,"云上长安","miang"),
             (63,63,"洞察之眼","oculus"),(67,67,"希洛克攻坚战","siroco_raid"),(68,68,"希洛克攻坚战(单人)","siroco_guide"),
             (76,76,"奥兹玛攻坚战","ozma_raid"),(78,78,"奥兹玛攻坚战(单人)","ozma_raid_single")})
         {

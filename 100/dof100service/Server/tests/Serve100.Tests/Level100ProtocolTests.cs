@@ -13,6 +13,7 @@ internal static class Level100ProtocolTests
     {
         yield return("Level100 noti37 independent U64 boundaries preserve reserved field SP TP and full tail",CharacterStateVectors);
         yield return("Level100 actor modes1 and3 retain U64 experience stat block and complete conditional tails",ActorVectors);
+        yield return("Level100 actor and dungeon display cap preserves cumulative adventure experience",CappedDisplay);
     }
 
     // Literal bytes are independent of PacketWriter and include both sides of U32.
@@ -23,6 +24,24 @@ internal static class Level100ProtocolTests
         (4_294_967_296UL,"0000000001000000"),
         (5_317_313_722UL,"BAC4EF3C01000000")
     ];
+
+    private static Task CappedDisplay()
+    {
+        const ulong cap=5_317_313_722;
+        foreach(var (level,total,shown) in new (byte,ulong,ulong)[]{
+            (99,cap-1,cap-1),(99,cap+1,cap+1),(100,cap,cap),(100,cap+56_403,cap),(100,ulong.MaxValue,cap)})
+        {
+            var character=new LocalCharacterView(1,"测试",0,level,0,1,new byte[92],true,Experience:total);
+            Check.Equal(shown,BinaryPrimitives.ReadUInt64LittleEndian(LocalEntryPackets.Mode1(character).AsSpan(23)));
+            Check.Equal(shown,BinaryPrimitives.ReadUInt64LittleEndian(LocalEntryPackets.Mode3(character).AsSpan(15)));
+            var body=LocalDungeonPackets.Loaded(level,total,13,20);
+            Check.Equal(level,body[0]);
+            Check.Equal(shown,BinaryPrimitives.ReadUInt64LittleEndian(body.AsSpan(1)));
+            Check.Bytes(body,LocalDungeonSettlementPackets.CharacterState(level,total,13,20));
+            Check.Equal(total,character.Experience);
+        }
+        return Task.CompletedTask;
+    }
 
     private static Task CharacterStateVectors()
     {

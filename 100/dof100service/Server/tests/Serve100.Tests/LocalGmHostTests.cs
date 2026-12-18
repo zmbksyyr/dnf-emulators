@@ -46,7 +46,9 @@ internal static partial class LocalGmHostTests
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
         yield return("GM actual PVF Ozma guide validates admission and first two native rooms",ActualOzmaGuide);
+        yield return("GM actual PVF Ozma guide full route commits phase receipts and reward mail",OzmaGuideProgressTests.ActualRoute);
         yield return("GM actual PVF mailbox twelve shared materials and ordinary categories claim merge replay and switch",ActualMailMatrix);
+        yield return("GM actual PVF timed gift mail, stacked pet feed, guide stones and archived Fate boxes",ActualGiftMail);
         yield return("GM actual PVF dynamic item preparation carries weight and persists TCP grant without bypassing rejection",ActualResources);
         yield return("GM special actual PVF dynamic direct grants prepare full products and project three categories",ActualSpecialItems);
         yield return("GM actual PVF broad acquisition grants teleport111 title recipe emblem rune and timed special details",ActualBroadItems);

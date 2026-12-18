@@ -50,6 +50,11 @@ public sealed record LocalItemTemplate(uint TemplateId,LocalItemKind Kind,ushort
 public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte Reinforcement=0,byte Forge=0,
     byte AmplificationType=0,ushort AmplificationValue=0,uint Enchantment=0,byte Binding=0,long? ExpiresAt=null,bool Locked=false)
 {
+    // Read-only overlays from native_item_protection. NativeLockOverlay only
+    // marks a lock added on top of a previously clear cargo_locked flag.
+    [System.Text.Json.Serialization.JsonIgnore] public bool NativeLockOverlay {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore] public bool NativeSortLocked {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore] public bool PinnedForSort=>Locked||NativeSortLocked;
     public byte EnchantUpgradeCount {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool EpicExchangeInstance {get;init;}

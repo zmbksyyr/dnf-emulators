@@ -124,7 +124,7 @@ internal sealed class LocalMainlineDungeonCatalog
         // Explicit quest subsets and legacy exclusions change the prepared gates
         // and maze graph even when the archive itself is the same.
         string key=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            new {Quests=questRows,Legacy=legacy.Order().ToArray(),WeiyangStory=1},SnapshotJson)));
+            new {Quests=questRows,Legacy=legacy.Order().ToArray(),WeiyangStory=1,RubyEpisode=1},SnapshotJson)));
         return resources.Cached("mainline-dungeon-catalog",key,()=>new CachedMainline(PrepareCore(resources,quests,legacy,questRows)))
             .Value.Bind(quests);
     }
@@ -164,6 +164,7 @@ internal sealed class LocalMainlineDungeonCatalog
         }
         var worldTexts=worlds.Entries.ToDictionary(row=>checked((int)row.Key),row=>resources.ReadText(row.Value,Budget));
         IncludeWisdomIntroduction(quests,mainline,mainlineQuests);
+        IncludeRubyEpisode(quests,mainline,mainlineQuests);
         // 8720 is a side quest. Its sole world-map selector owns the link;
         // the fixed story maze itself has no [quest connection] block.
         if(quests.Get(LocalWeiyangStory.Quest) is {UnsupportedReason:null,Grade:"side",Kind:LocalQuestKind.ClearMap,
@@ -189,6 +190,19 @@ internal sealed class LocalMainlineDungeonCatalog
             id=>monsters.Entries.ContainsKey(id),id=>aics.Entries.ContainsKey(id),
             new LocalMonsterObjectTypes(resources,monsters.Entries).Lookup,optionalLoop,
             definition=>new LocalDungeonCinematicBindings(resources).BindWeiyang(definition));
+    }
+    private const uint RubyEpisode=100000655;
+    private static void IncludeRubyEpisode(ILocalQuestCatalog quests,ISet<uint> destinations,ISet<ushort> connections)
+    {
+        // The three world180 in-progress rows are story mazes. They do not
+        // grant an ordinary floor, a treasury item or weekly clear progress.
+        for(ushort id=12404;id<=12406;id++)
+        {
+            if(quests.Get(id) is not {UnsupportedReason:null,Grade:"episode",Kind:LocalQuestKind.ClearMap,Subtype:-1,MinimumLevel:100} quest
+                ||!quest.Data.SequenceEqual([100002589+4*(id-12404)])||!quest.DestinationDungeons.SequenceEqual([(int)RubyEpisode])
+                ||quest.Required.Length!=1||!quest.Required[0].SequenceEqual(new ushort[]{(ushort)(id-1)}))continue;
+            destinations.Add(RubyEpisode);connections.Add(id);
+        }
     }
     internal static void IncludeWisdomIntroduction(ILocalQuestCatalog quests,ISet<uint> destinations,ISet<ushort> connections)
     {
@@ -255,6 +269,8 @@ internal sealed class LocalMainlineDungeonCatalog
             try
             {
                 var rows=LocalDungeonCatalog.ParseSkySelector(text).Where(row=>wanted.Contains(row.Dungeon)
+                    &&(row.Dungeon!=RubyEpisode||gate==LocalRubyCurse.Gate&&row.InProgress&&row.Quest is >=12404 and <=12406
+                        &&mainlineQuests.Contains((ushort)row.Quest))
                     &&(row.Dungeon!=LocalWeiyangStory.Dungeon||gate==246&&row.InProgress&&row.Quest==LocalWeiyangStory.Quest)).ToImmutableArray();
                 if(!rows.IsEmpty)gates.Add(gate,rows);
             }
@@ -280,6 +296,11 @@ internal sealed class LocalMainlineDungeonCatalog
                         throw new InvalidDataException("Quest"+q+": "+(quests.Get(q)?.UnsupportedReason??"quest is unprepared"));
                     var definition=LocalDungeonCatalog.ParseDefinition(id,text,readMap,knownMonster,maze,mainline:true,knownAic:knownAic,objectTypes:objectTypes)
                         ??throw new InvalidDataException("Mainline maze is missing");
+                    if(id==RubyEpisode&&(maze>2||definition.MinimumLevel!=100||definition.Difficulty!=0
+                        ||!definition.QuestConnections.SetEquals([(ushort)(12404+maze)])||definition.Rooms.Length!=4
+                        ||!definition.Rooms.Any(room=>room.X==definition.BossX&&room.Y==definition.BossY
+                            &&room.MapId==100002589+4*maze&&room.Monsters.Any(m=>m.Type==3))))
+                        throw new InvalidDataException("Ruby episode must match its fixed quest and boss room");
                     if(id==LocalWeiyangStory.Dungeon)
                     {
                         if(bindWeiyang is null||!mainlineQuests.Contains(LocalWeiyangStory.Quest)

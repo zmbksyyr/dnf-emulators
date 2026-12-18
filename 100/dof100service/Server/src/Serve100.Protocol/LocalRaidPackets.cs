@@ -9,7 +9,7 @@ public sealed record LocalRaidMember(ushort Actor,string Name,byte Job,byte Grow
 public sealed record LocalRaidClock(uint StartedAt,int ElapsedSeconds,uint CurrentDungeon=0);
 
 /// <summary>100CN 攻坚队名册、准备状态及奥兹玛引导模式首图的客户端投影。</summary>
-public static class LocalRaidPackets
+public static partial class LocalRaidPackets
 {
     public const ushort QueryOpcode=650,CreateOpcode=656,LeaveOpcode=657,StartOpcode=658,InspectOpcode=1353;
     public const ushort RosterOpcode=578,StateOpcode=574,CountersOpcode=1434;
@@ -151,64 +151,9 @@ public static class LocalRaidPackets
     private const uint GuideEntrance=400001551,TimedDungeon=400001554;
     private const int GuideSeconds=3600,TimerSeconds=300;
 
-    // 开场、首图入场和定时刷新共享同一时间基准。N574 运行态位于首个阶段时钟和理智值之间。
     public static IEnumerable<(ushort Opcode,byte[] Body)> OzmaNotices(LocalRaidClock clock,LocalRaidMember leader,
         bool opening=false,bool includeParticipants=false,bool includeStatus=false)
-    {
-        if(clock.StartedAt==0||clock.StartedAt>int.MaxValue-GuideSeconds||clock.ElapsedSeconds is <0 or >GuideSeconds
-            ||clock.CurrentDungeon is not (0 or GuideEntrance)||includeParticipants&&clock.CurrentDungeon==0
-            ||opening&&clock.CurrentDungeon!=0)
-            throw new ProtocolException("Invalid Ozma guide clock or dungeon");
-        ushort actor=Actor(leader.Actor);
-        var notices=new List<(ushort Opcode,byte[] Body)>(8);
-        if(includeParticipants)
-            notices.Add((571,new PacketWriter(9).U8(1).U32(clock.CurrentDungeon).U8(1).U8(1).U16(actor).Bytes()));
-        int elapsed=clock.ElapsedSeconds;
-        int next=Math.Min(GuideSeconds,(elapsed/TimerSeconds+1)*TimerSeconds);
-        bool unlocked=elapsed>=TimerSeconds;
-        // 100CN N583 的计时器序号是 U8，N584 只有阶段和剩余秒数。
-        notices.Add((583,new PacketWriter(13).U8(unlocked?(byte)2:(byte)1).U32(TimedDungeon)
-            .U32(clock.StartedAt+(uint)next).I32(next-elapsed).Bytes()));
-        if(opening)notices.Add((570,OzmaSymbols()));
-        notices.Add((572,OzmaBoard(clock.CurrentDungeon,unlocked)));
-        notices.Add((584,new PacketWriter(5).U8(0).I32(GuideSeconds-elapsed).Bytes()));
-        if(opening)notices.Add((StateOpcode,RunningState()));
-        // 引导模式初始理智为 100。N2066 角色字段为 32 位，末尾为耗尽标记。
-        notices.Add((2066,GuideSanity(actor)));
-        if(opening)
-        {
-            // N1615 奥兹玛单人绑定组 11，一条角色名记录。
-            var name=EncodeText(leader.Name,MaximumNameBytes);
-            notices.Add((1615,new PacketWriter().U16(1).U32(11).U16(1).Block(name).U32(0).Bytes()));
-        }
-        if(opening||includeStatus)notices.Add((1330,GuideStatus()));
-        return notices;
-    }
-
-    private static byte[] OzmaBoard(uint current,bool unlocked)
-    {
-        ReadOnlySpan<uint> dungeons=[
-            100000593,100000594,100000595,100000596,100000598,100000599,100000600,100000601,
-            100000603,100000604,100000605,100000606,GuideEntrance,400001552,400001553,TimedDungeon];
-        var board=new PacketWriter(86).U8(0).U8((byte)dungeons.Length);
-        foreach(uint dungeon in dungeons)
-        {
-            bool open=dungeon is 100000593 or 100000594 or 100000595 or GuideEntrance||dungeon==TimedDungeon&&unlocked;
-            board.U32(dungeon).U8(open?(byte)0:(byte)2);
-        }
-        return board.U32(current).Bytes();
-    }
-
-    private static byte[] OzmaSymbols()
-    {
-        // 开场地图共有 100 个符号，只有 107、129 在初始化时置位。
-        ReadOnlySpan<(int First,int Last)> ranges=[
-            (51,71),(102,107),(121,126),(129,129),(140,140),(201,223),(227,242),(245,264),(300,305)];
-        var symbols=new PacketWriter(801).U8(100);
-        foreach(var (first,last) in ranges)
-            for(int id=first;id<=last;id++)symbols.I32(id).I32(id is 107 or 129?1:0);
-        return symbols.Bytes();
-    }
+        =>OzmaNotices(clock,leader,LocalOzmaProgress.Initial,opening,includeParticipants,includeStatus);
 
     private static ushort Actor(ushort value)=>value is 0 or ushort.MaxValue
         ?throw new ProtocolException("Invalid raid actor"):value;

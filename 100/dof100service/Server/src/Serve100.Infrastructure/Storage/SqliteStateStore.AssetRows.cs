@@ -74,7 +74,10 @@ public sealed partial class SqliteStateStore
                 command.Parameters.AddWithValue("$location",row.Location);
             }
             command.Parameters.AddWithValue("$uid",row.InstanceId.ToString("N"));command.Parameters.AddWithValue("$slot",row.Slot);
-            command.Parameters.AddWithValue("$attributes",weapon?SerializeWeaponAttributes(row):JsonSerializer.Serialize(row.Attributes));command.Parameters.AddWithValue("$raw",row.Raw119.ToArray());
+            // A protection row is authoritative in its own table. Do not turn
+            // its transient effective lock into a second cargo_locked flag.
+            var stored=row.Attributes.NativeLockOverlay?row with {Attributes=row.Attributes with {Locked=false}}:row;
+            command.Parameters.AddWithValue("$attributes",weapon?SerializeWeaponAttributes(stored):JsonSerializer.Serialize(stored.Attributes));command.Parameters.AddWithValue("$raw",row.Raw119.ToArray());
             command.Parameters.AddWithValue("$detail",row.Detail.ToArray());
             if(weapon)
             {

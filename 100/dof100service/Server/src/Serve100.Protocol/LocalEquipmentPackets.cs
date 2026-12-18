@@ -52,6 +52,10 @@ public static class LocalEquipmentPackets
     private static byte[] NativeActorCore(LocalEquipmentView row,bool creature)
     {
         Validate(row,creature);
+        return NativeActorFields(row,creature);
+    }
+    private static byte[] NativeActorFields(LocalEquipmentView row,bool creature)
+    {
         // 3060 145343 第1523行：26槽从1199开始，107字节。永久宠物的附加四字节为零。
         int extra=creature?4:0;
         var r=new byte[NativeActorRowWidth+extra];
@@ -64,6 +68,16 @@ public static class LocalEquipmentPackets
     }
     internal static byte[] NativeActorCreature(LocalCreatureView pet,byte slot)
         =>NativeActorCore(new(slot,pet.TemplateId,pet.NativeSerial,0,pet.Core119??new byte[119]),true);
+    // 3060 121438 N2 Mode1: slot 30 has a 103-byte fixed row. Keep it out of
+    // ordinary equipment validation and project the account-backed expiry at +31.
+    internal static byte[] NativeActorNameTag(LocalNameTagView tag)
+    {
+        var row=NativeActorFields(new(30,tag.TemplateId,1,0,[]),false);
+        BinaryPrimitives.WriteUInt32LittleEndian(row.AsSpan(31),tag.ExpiresAt);
+        return row;
+    }
+    public static byte[] NameTagStatus(LocalNameTagView tag)
+        =>new PacketWriter(8).U32(tag.TemplateId).U32(tag.ExpiresAt).Bytes();
     public static byte[] NativeActorRow(LocalEquipmentView row)
     {
         var r=NativeActorCore(row,false);

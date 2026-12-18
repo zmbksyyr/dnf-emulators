@@ -16,6 +16,9 @@ internal static partial class CommerceIntegrationTests
         yield return("Gift random SQLite materials rollback replay without redraw and relative expiry retained on reconnect",RandomGiftStorage);
         yield return("Gift ordinary relative lifetime freezes typed expiry and core56 within absolute deletion",RandomGiftRelative);
         yield return("Gift random real TCP6B160 ACK before13 and source request-shape rejection",RandomGiftTcp);
+        yield return("Gift batch C160 quantity, materials, quota and independent draws before atomic commit",GiftBatchRules);
+        yield return("Gift batch native C160 material result and source-first delta",GiftBatchNativeMaterial);
+        yield return("Gift batch TCP C160 consumes a stack once and echoes actual quantities",GiftBatchTcp);
         foreach(var test in RandomGiftCapacityCases())yield return test;
     }
     private static LocalGiftBoxDefinition RandomGift(params LocalGiftBoxRandomPool[] pools)=>new(GiftTemplate(GiftBoxId),-1,[])
@@ -41,7 +44,8 @@ internal static partial class CommerceIntegrationTests
         for(int i=0;i<8;i++){Check.Equal((uint)(60100+i),eight.Attributes[i].TemplateId);Check.Equal((byte)(i%2),eight.Attributes[i].Ability);}
         foreach(int offset in new[]{0,2,40,41,45,81})
         {var bad=(byte[])body.Clone();bad[offset]=255;Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadGiftBoxUse(bad));}
-        foreach(byte[] bad in new byte[][]{new byte[5],new byte[7],body[..81],[..body,0],Convert.FromHexString("410002000000")})
+        foreach(byte[] bad in new byte[][]{new byte[5],new byte[7],body[..81],[..body,0],Convert.FromHexString("410000000000"),
+            Convert.FromHexString("410001100000"),Convert.FromHexString("410002000000000062AE0A000000")})
             Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadGiftBoxUse(bad));
         var command=new LocalCashPackageOpenCommand(970,65){RequestOpcode=160,Candidates=[
             new([new(GiftStackId,0)],[]),new([new(GiftStackId,0),new(GiftMaterialId,0)],[new(GiftStackId,1)])]};

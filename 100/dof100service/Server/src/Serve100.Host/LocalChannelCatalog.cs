@@ -14,6 +14,7 @@ public sealed class LocalChannelCatalog
     public const ushort TownId=19,FreeDuelId=251,RankedDuelId=252,OculusId=63;
     public const ushort SirocoId=67,SirocoGuideId=68,OzmaGroupId=76,OzmaId=78;
     public const ushort CapitalId=8,CentralParkId=24,HarlemId=150;
+    public const ushort WeiyangId=69;
     private static readonly LocalChannelCatalogEntry[] Required=
         [new(TownId,22),new(FreeDuelId,13),new(RankedDuelId,8)];
     private readonly byte[] _channelScript;
@@ -84,6 +85,7 @@ public sealed class LocalChannelCatalog
             Add(new(CapitalId,22),"皇都","ispin_island",townLimits);
             Add(new(CentralParkId,22),"中央公园","central_park",townLimits);
             Add(new(HarlemId,22),"哈林","new_harlem",townLimits);
+            Add(new(WeiyangId,69),"云上长安","miang",WithLimits(townLimits,100,100));
         }
         if(includeOculus)
         {

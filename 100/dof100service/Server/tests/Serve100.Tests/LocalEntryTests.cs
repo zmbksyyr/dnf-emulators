@@ -1221,7 +1221,8 @@ internal static partial class LocalEntryTests
         public IEnumerable<GameSession> GameSessions=>Sessions.Where(s=>s.Snapshot.Get<LocalAccountSnapshot>()!=null);
         private int _disposed;
         public static async Task<Fixture> Create(string? database=null,Func<ILocalEntryStore,ILocalEntryStore>? storeFactory=null,TraceGate? traceGate=null,bool duelChannels=false,ILocalTownRoutes? towns=null,
-            ILocalArcadeCatalog? arcadeCatalog=null,bool delegatedCombat=true,ILocalCharacterTemplates? templates=null,bool oculusChannels=false,bool nativeChannelInformation=false,bool raidChannels=false,ILocalDungeonCatalog? guide=null)
+            ILocalArcadeCatalog? arcadeCatalog=null,bool delegatedCombat=true,ILocalCharacterTemplates? templates=null,bool oculusChannels=false,bool nativeChannelInformation=false,bool raidChannels=false,ILocalDungeonCatalog? guide=null,
+            bool guideCombat=false)
         {
             string folder=Path.Combine(Program.Work,"entry-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             database ??=Path.Combine(folder,"entry.db");var store=new SqliteStateStore(database);await store.InitializeLocalEntryAsync(default);
@@ -1243,6 +1244,7 @@ internal static partial class LocalEntryTests
                         guide:guide==null?null:new LocalOzmaGuide(guide,new LocalGmPolicy(["local"])));
                     if(guide!=null)executor=new LocalRevivalExecutor(store,
                         new LocalDungeonExecutor(store,LocalTownResourceTests.ConnectionRoutes(),guide,executor,store,clientDelegatedCombat:true));
+                    if(guideCombat)executor=OzmaGuideProgressTests.WithCombat(store,executor);
                     if(raidCommerce is not null)executor=new LocalFateExchangeExecutor(store,new RaidActivityShop(),
                         new LocalCommerceExecutor(store,raidCommerce,new CommerceIntegrationTests.Items(),executor));
                     if(arcadeCatalog is not null)executor=new LocalArcadeExecutor(executorStore,arcadeCatalog,executor,delegatedCombat);

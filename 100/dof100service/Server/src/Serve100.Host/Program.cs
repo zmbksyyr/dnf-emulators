@@ -167,7 +167,7 @@ public static class Program
                 builder.Services.AddSingleton(sp=>new LocalGmOperatorService(root,sp.GetRequiredService<LocalGmPolicy>(),
                     sp.GetRequiredService<ILogger<LocalGmOperatorService>>(),sp.GetRequiredService<LocalPvfItemTemplates>(),
                     webExecutor:gmWeb?()=>GmExecutor(sp,new FoundationExecutor(),gameplay.ClientDelegatedCombatEnabled):null,
-                    route:session=>sp.GetRequiredService<TcpServer>().GameRoute(session)));
+                    route:session=>sp.GetRequiredService<TcpServer>().GameRoute(session)){TownWorld=sp.GetService<LocalPartyWorld>()});
                 builder.Services.AddSingleton<ILocalEntryStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
                 builder.Services.AddSingleton<ILocalAssetsStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
                 builder.Services.AddSingleton<ILocalPlayerMailStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
@@ -235,6 +235,7 @@ public static class Program
                 builder.Services.AddSingleton<ILocalTutorialCatalog>(sp=>sp.GetRequiredService<LocalTutorialCatalog>());
                 builder.Services.AddSingleton<ILocalCharacterTemplates>(sp=>new LocalGameplayCharacterTemplates(sp.GetRequiredService<LocalCharacterTemplates>(),sp.GetRequiredService<ILocalSkillCatalog>(),sp.GetRequiredService<ILocalProgressionCatalog>(),tutorials:sp.GetRequiredService<ILocalTutorialCatalog>(),items:sp.GetRequiredService<LocalPvfItemTemplates>()));
                 builder.Services.AddSingleton(sp=>new LocalTownRoutes(sp.GetRequiredService<PvfResourceProvider>()));
+                builder.Services.AddSingleton(sp=>new Lazy<LocalWeiyangRules?>(()=>LocalWeiyangCatalog.Load(sp.GetRequiredService<PvfResourceProvider>())));
                 builder.Services.AddSingleton<ILocalTeleportCatalog>(sp=>sp.GetRequiredService<LocalPvfItemTemplates>().Teleports);
                 builder.Services.AddSingleton(sp=>new LocalFateCatalog(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton<ILocalFateCatalog>(sp=>sp.GetRequiredService<LocalFateCatalog>());
@@ -481,6 +482,7 @@ public static class Program
         routes=routes.Concat(new LocalLevelTicketModule(quests).Routes());
         if(delegatedCombat)routes=LocalRubyTreasureModule.Routes(LocalTournamentModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests)))));
         if(delegatedCombat)routes=LocalDungeonSpecialRewardsModule.Routes(routes);
+        if(delegatedCombat)routes=LocalWeiyangModule.Routes(routes);
         if(delegatedCombat)routes=LocalAbaddonModule.Routes(routes);
         routes=routes.Concat(LocalRaidModule.Routes());
         routes=LocalRevivalModule.Routes(routes,quests,services.GetRequiredService<ILocalOculusCatalog>()).Concat(new LocalGmModule(services.GetRequiredService<LocalGmPolicy>(),
@@ -520,6 +522,8 @@ public static class Program
         if(luck is not null)executor=new LocalDungeonLuckExecutor(assets,luck,executor);
         if(delegatedCombat)
         {
+            executor=new LocalWeiyangExecutor(services.GetRequiredService<SqliteStateStore>(),
+                services.GetRequiredService<Lazy<LocalWeiyangRules?>>().Value,executor,services.GetRequiredService<ILocalTownRoutes>());
             executor=new LocalDungeonCombatExecutor(assets,quests,progression,services.GetRequiredService<ILocalDungeonExperienceCatalog>(),
                 executor,true,services.GetRequiredService<ILocalDungeonDropCatalog>(),services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalItemTemplates>().Get,
                 materialDrops:services.GetRequiredService<ILocalAwakeningMaterialDropCatalog>(),oculus:services.GetRequiredService<ILocalOculusCatalog>(),

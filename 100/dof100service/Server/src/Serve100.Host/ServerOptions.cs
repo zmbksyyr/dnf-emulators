@@ -59,6 +59,7 @@ public sealed class ServerOptions
             AdditionalGameChannels.TryAdd(LocalChannelCatalog.CapitalId,GamePort==0?0:10008);
             AdditionalGameChannels.TryAdd(LocalChannelCatalog.CentralParkId,GamePort==0?0:10024);
             AdditionalGameChannels.TryAdd(LocalChannelCatalog.HarlemId,GamePort==0?0:10150);
+            AdditionalGameChannels.TryAdd(LocalChannelCatalog.WeiyangId,GamePort==0?0:10069);
         }
         Validate();
     }

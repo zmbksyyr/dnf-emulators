@@ -161,15 +161,31 @@ public static class LocalPartyWorldPackets
     // text at 11, then zero tail. Only the party/area modes are accepted here.
     public static (byte Mode,byte[] Text) ReadChat(ReadOnlySpan<byte> body)
     {
-        if(body.Length<12||body.Length>512)throw new ProtocolException("Chat request length is outside the native range");
+        if(body.IsEmpty)throw new ProtocolException("Chat request length is outside the native range");
         byte mode=body[0];
         if(mode is not (0 or 2 or 3 or GuildChatMode or GuildChatLegacyMode))throw new ProtocolException("Chat mode is unsupported by the local world");
+        return (mode,ChatText(body).ToArray());
+    }
+
+    // 3060 123607 @323,360. Mode 11 remains refusal-only (90CN reference).
+    public static bool IsMegaphoneRequest(ReadOnlySpan<byte> body)
+    {
+        if(body.IsEmpty||body[0] is not (11 or 13 or 61))return false;
+        _=ChatText(body);
+        return BinaryPrimitives.ReadUInt32LittleEndian(body[3..])<=short.MaxValue;
+    }
+    // Native generic A17 failure in 3060 ACTIVE-SCAN, also used by the roster.
+    public static byte[] ChatUnavailable()=>[0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+
+    private static ReadOnlySpan<byte> ChatText(ReadOnlySpan<byte> body)
+    {
+        if(body.Length<12||body.Length>512)throw new ProtocolException("Chat request length is outside the native range");
         int length=BinaryPrimitives.ReadInt32LittleEndian(body[7..]);
         if(length is <1 or >256||11+length>body.Length)throw new ProtocolException("Chat text length is outside the native range");
         var text=body.Slice(11,length);
         if(text.IndexOf((byte)0)>=0||body[(11+length)..].IndexOfAnyExcept((byte)0)>=0)
             throw new ProtocolException("Chat text or tail contains a non-native byte");
-        return (mode,text.ToArray());
+        return text;
     }
 
     // 公会频道聊天：90CN 轮回实测为 6，旧版为 4（同版客户端两值都按公会频道处理）。

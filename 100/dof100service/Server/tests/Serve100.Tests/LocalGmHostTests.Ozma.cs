@@ -12,7 +12,8 @@ internal static partial class LocalGmHostTests
     {
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
             Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
-        var catalog=new LocalDungeonCatalog(resources);
+        var templates=new LocalPvfItemTemplates(resources);
+        var catalog=new LocalDungeonCatalog(resources,itemTemplates:templates);
         var dungeon=catalog.OzmaGuideEntrance??throw new InvalidDataException("Missing Ozma guide entrance");
         Check.True(dungeon is {Id:400001551,MinimumLevel:100,Difficulty:0,BossX:4,BossY:0,
             EntryFatigueCost:0,RoomFatigueCost:0,DisableExperience:true,ExperienceMultiplier:0,
@@ -48,6 +49,7 @@ internal static partial class LocalGmHostTests
         try
         {
             NativeGameCodec.Enabled=true;
+            OzmaGuideMaps(resources,catalog,templates,character);
             Room(dungeon.Start,0,400004342,[]);
             Room(dungeon.Rooms.Single(r=>r.X==1&&r.Y==0),1,400004343,
                 [109013005,109013005,107002248,109013005,109013005,107002248]);

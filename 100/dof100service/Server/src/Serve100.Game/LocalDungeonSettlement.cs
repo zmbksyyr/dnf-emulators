@@ -13,6 +13,7 @@ public sealed record LocalDungeonSettlementState(Guid Owner,long Epoch,ushort Ch
     public string? ExitBody { get; init; }
     public uint ExitDungeon { get; init; }
     public int ExitGate { get; init; }
+    internal LocalWisdomRetry? WisdomRetry {get;init;}
     public bool PaidCardRevealed { get; init; }
     public bool TournamentExit {get;init;}
     public bool OculusMovieCompleted {get;init;}
@@ -440,7 +441,7 @@ public static class LocalDungeonSettlementRules
             byte[] body=Convert.FromBase64String(input.Body);
             bool compact=body.Length>=42 && (body.Length-42)%7==0;
             bool optional=body.Length>=46 && (body.Length-46)%7==0;
-            if(body.Length>46+7*byte.MaxValue || !compact&&!optional
+            if(body.Length>46+7*byte.MaxValue || !compact&&!optional&&body.Length!=52
                 || input.Body!=Convert.ToBase64String(body)
                 || receipt.Input!=JsonSerializer.Serialize(entry with {Body=input.Body})
                 || receipt.Result!=JsonSerializer.Serialize(result) || result.RankPoint!=body[10]
@@ -793,7 +794,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 return Fail(LocalDungeonSettlementStatus.Rejected,"Tournament uses its dedicated four-round reward owner");
             if(command is LocalDungeonSettlementExitCommand exit)
                 return await ExitAsync(exit,context,account,run,old,token);
-            if(run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(run.Definition?.Id??0))
+            bool guide=run.Gate==LocalOzmaGuide.Gate;
+            if(guide||run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(run.Definition?.Id??0))
             {
                 if(tryPending)return Fail(LocalDungeonSettlementStatus.ConfirmationSkipped,"Special dungeon has no result-board confirmation queue");
                 if(command is LocalDungeonBossConfirmationCommand or LocalDungeonPlayResultCommand)
@@ -802,7 +804,13 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     var current=await entryStore.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);
                     if(current.Selected?.Id!=account.Selected?.Id||current.Selected?.Revision!=account.Selected?.Revision)throw new LocalEntryLeaseException();
                     var currentAssets=await assetsStore.ReadAssetsAsync(account,token);
-                    if(LocalRubyCurse.Supported(run.Definition?.Id??0))LocalRubyCurse.RequireEntry(currentAssets,run);
+                    if(guide)
+                    {
+                        if(run.Owner!=context.SessionId||run.Epoch!=account.Epoch||run.CharacterId!=current.Selected?.Id
+                            ||context.Snapshot.Get<LocalRaidState>() is not {Timer.Running:true})
+                            return Fail(LocalDungeonSettlementStatus.Rejected,"Stale guide run");
+                    }
+                    else if(LocalRubyCurse.Supported(run.Definition?.Id??0))LocalRubyCurse.RequireEntry(currentAssets,run);
                     else LocalWisdomRules.RequireEntry(currentAssets,run);
                     if(command is LocalDungeonBossConfirmationCommand objectConfirmation)
                     {
@@ -812,9 +820,15 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     }
                     var specialResult=(LocalDungeonPlayResultCommand)command;
                     int length=specialResult.CompleteBody.Length;
-                    if(length<42||length>46+7*byte.MaxValue||(length-42)%7!=0&&(length-46)%7!=0||specialResult.CompleteBody[10]!=specialResult.RankPoint)
+                    if(length<42||length>46+7*byte.MaxValue||length!=52&&(length-42)%7!=0&&(length-46)%7!=0||specialResult.CompleteBody[10]!=specialResult.RankPoint)
                         return Fail(LocalDungeonSettlementStatus.Rejected,"Wisdom C46 shape is unsupported");
-                    if(LocalRubyCurse.Supported(run.Definition?.Id??0))_=LocalRubyCurse.RequireClear(account,currentAssets,run);
+                    if(guide)
+                    {
+                        if(!run.DungeonCleared||context.Snapshot.Get<LocalRaidState>()?.Guide.LastRun!=run.RunId
+                            ||!currentAssets.Receipts.ContainsKey(LocalOzmaRun.Key(run.RunId)))
+                            return Fail(LocalDungeonSettlementStatus.Rejected,"Guide clear receipt missing");
+                    }
+                    else if(LocalRubyCurse.Supported(run.Definition?.Id??0))_=LocalRubyCurse.RequireClear(account,currentAssets,run);
                     else
                     {
                         ushort terminal=LocalWisdomRules.RequireClear(account,currentAssets,run);
@@ -1071,7 +1085,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                         throw new InvalidDataException("Play result conflicts with its frozen settlement");
                     status=replay?LocalDungeonSettlementStatus.ResultReplay:LocalDungeonSettlementStatus.Completed;
                     bool immediateCompletion=!replay&&result.FreeCardReward is null&&result.CompletionReward is not null;
-                    state=state with {ResultSent=true,EmptyCardRevealed=state.EmptyCardRevealed||run.Definition.Abaddon||immediateCompletion
+                    state=state with {ResultSent=true,EmptyCardRevealed=state.EmptyCardRevealed||run.Definition.Abaddon||run.Definition.Id==LocalWeiyangRules.Entrance||immediateCompletion
                         || (result.OculusReward is null||replay)&&LocalDungeonSettlementRules.HasFreeCardClaim(assets,run,result)};
                 }
                 else
@@ -1336,7 +1350,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         var before=await assetsStore.ReadAssetsAsync(account,token);
         var proof=LocalDungeonSettlementRules.ReadEntry(account,before,run,OculusScope(context,account,before,run));
         LocalDungeonSettlementRules.ReadResult(before,run,proof);
-        if(command.Option==1&&!old.LayoutSent&&proof.Oculus is null&&run.Definition?.Abaddon!=true)
+        if(command.Option==1&&!old.LayoutSent&&proof.Oculus is null&&run.Definition?.Abaddon!=true&&run.Definition?.Id!=LocalWeiyangRules.Entrance)
             return Reject("Select-other exit before native card layout");
         var state=old with {ExitOption=command.Option,ExitBody=body,ExitDungeon=run.Definition!.Id,ExitGate=run.Gate};
         // Reuse the actual return transaction and town recovery barrier. No
@@ -1370,6 +1384,9 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         // This is an exit projection, never a fabricated result/card receipt.
         var state=new LocalDungeonSettlementState(run.Owner,run.Epoch,run.CharacterId,run.RunId,boss)
             {ExitOption=command.Option,ExitBody=Convert.ToBase64String(command.CompleteBody.AsSpan()),ExitDungeon=run.Definition!.Id,ExitGate=run.Gate};
+        if(command.Option==0&&run.Gate==LocalWisdomRules.Gate&&run.Definition.Id==LocalWisdomRules.Dungeon&&account.Selected is {} actor)
+            state=state with {WisdomRetry=new(context.Snapshot.Get<LocalChannelState>()?.SelectionGeneration??0,
+                actor.Town,actor.Area,run.Definition.Difficulty)};
         var inner=await next.ExecuteAsync(new LocalDungeonReturnCommand(),context,token);
         CommandEffect Project(CommandEffect effect)
         {

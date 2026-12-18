@@ -20,7 +20,7 @@ public sealed partial record LocalGameplayProfile
 public static partial class LocalGiftBoxRules
 {
     private static (LocalGameplayProfile Profile,ImmutableArray<LocalGiftBoxReward> Bonus) PlanUsage(
-        LocalGameplayProfile profile,LocalGiftBoxDefinition definition,DateTimeOffset now)
+        LocalGameplayProfile profile,LocalGiftBoxDefinition definition,DateTimeOffset now,uint openCount)
     {
         if(definition.Usage is not {} policy)return(profile,[]);
         if(policy.WeeklyResetDay>6 || policy.AccumulatedRewards.IsDefault || policy.AccumulatedRewards.Length>255
@@ -43,15 +43,15 @@ public static partial class LocalGiftBoxRules
         if(old.NextUseMilliseconds>milliseconds || policy.CooldownGroup!=0
             && profile.GiftBoxCooldownGroups.GetValueOrDefault(policy.CooldownGroup)>milliseconds)
             throw new InvalidDataException("Gift box cooldown has not elapsed");
-        if(policy.DailyLimit>0 && daily>=policy.DailyLimit || policy.WeeklyLimit>0 && weekly>=policy.WeeklyLimit)
+        if(policy.DailyLimit>0 && (ulong)daily+openCount>policy.DailyLimit || policy.WeeklyLimit>0 && (ulong)weekly+openCount>policy.WeeklyLimit)
             throw new InvalidDataException("Gift box period use limit has been reached");
         uint maximum=Math.Max(policy.AccumulatedLimit,policy.AccumulatedRewards.Select(r=>r.Count).DefaultIfEmpty().Max());
         uint accumulated=old.AccumulatedCount<maximum?checked(old.AccumulatedCount+1):old.AccumulatedCount;
         var bonus=policy.AccumulatedRewards.Where(r=>r.Count>old.AccumulatedCount && r.Count<=accumulated)
             .SelectMany(r=>r.Rewards).ToImmutableArray();
         long next=checked(milliseconds+policy.CooldownMilliseconds);
-        var state=new LocalGiftBoxUseState(dayKey,weekKey,policy.DailyLimit>0?checked(daily+1):0,
-            policy.WeeklyLimit>0?checked(weekly+1):0,accumulated,next);
+        var state=new LocalGiftBoxUseState(dayKey,weekKey,policy.DailyLimit>0?checked(daily+openCount):0,
+            policy.WeeklyLimit>0?checked(weekly+openCount):0,accumulated,next);
         if(!profile.GiftBoxUses.ContainsKey(id) && profile.GiftBoxUses.Count>=32768)
             throw new InvalidDataException("Gift usage state capacity is full");
         var groups=profile.GiftBoxCooldownGroups;

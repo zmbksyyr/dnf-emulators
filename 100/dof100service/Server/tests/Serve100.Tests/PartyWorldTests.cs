@@ -6,13 +6,14 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
 /// <summary>
 /// 100CN 城镇互见 / 普通组队 / UDP 中继的独立合成测试：验证服务端状态机、字节布局、发送顺序和端口中继。
 /// </summary>
-internal static class PartyWorldTests
+internal static partial class PartyWorldTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
@@ -22,6 +23,8 @@ internal static class PartyWorldTests
         yield return("Party world invite answer kick leader leave chat and disconnect",PartyLifecycle);
         yield return("Party world repeated C12 with a live roster never emits a failure announcement",CreateWithRoster);
         yield return("Party world C17 town and solo Fate echo before ACK without leaking to town",SelfChat);
+        yield return("Party world native C17 megaphone is refused privately without spending items",Megaphone);
+        yield return("Megaphone 123607 server C17 spends once and sends N118 N14 A17 to the online owner",ServerMegaphone);
         yield return("Party C10 C11 and C166 preserve request identity and exclude reselected peers",SelectionGuards);
         yield return("Party dungeon forwards only newly committed C46 and C117 events after both loads",SettlementForwarding);
         yield return("Party world UDP relay endpoint table probe and forwarding",RelayAndProbe);
@@ -214,6 +217,50 @@ internal static class PartyWorldTests
         Check.Bytes([0,0,0],leader.Frames().Single(f=>f.Class==1&&f.Opcode==12).Body);
         Check.Equal(1,leader.Frames().Count(f=>f.Class==0&&f.Opcode==488));
         Check.True(await world.PartyHasMultipleMembersAsync(owner,default));
+    }
+    private static async Task Megaphone()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var sender=new Peer(7,"Tom",38,1,executor:new PartyExecutor());var other=new Peer(2,"Eva",38,1);
+        await using var owner=sender.Session;await using var guest=other.Session;
+        await owner.SubmitAsync(new Select(7));
+        await Register(world,sender,1,"local");await Register(world,other,2,"other");
+        await Enter(world,sender);await Enter(world,other);
+        sender.Clear();other.Clear();
+        var handler=new LocalPartyWorldModule(world);
+        bool Probe(byte[] body)=>handler.Accepts(new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,17,77,false,body,[]));
+        var before=owner.Snapshot;
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            byte[] server=Hex("0B000041000000020000002331");
+            NativeGameCodec.Enabled=false;
+            Check.True(!Probe(server));
+            NativeGameCodec.Enabled=true;
+            foreach(var invalid in new[]{server[..^1],Hex("0B000000800000020000002331"),Hex("0B00004100000002000000233101"),
+                Hex("0B000041000000020000000031"),Hex("0F000041000000020000002331")})
+                Check.True(!Probe(invalid));
+            foreach(var body in new[]{server,Hex("0D0000420000000E000000B2E2CAD4C0AEB0C861626331323300000000000000")})
+            {
+                Check.True(Probe(body));
+                await Dispatch(handler,sender,17,body);
+                var frames=sender.Out.Select(raw=>PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient)).ToList();
+                Check.Equal(body[0]==13?1:2,frames.Count);
+                Check.True(frames[0] is {Class:1,Opcode:17,Sequence:77});
+                if(body[0]==13)Check.Bytes(Hex("00460100000000000000000000000000"),frames[0].Body);
+                else
+                {
+                    Check.Bytes(Hex("00010000000000000000000000000000"),frames[0].Body);
+                    Check.True(frames[1] is {Class:0,Opcode:488,Sequence:77});
+                    Check.Bytes(LocalServerNoticePackets.Announcement("喇叭功能尚未开放，未消耗道具。"),frames[1].Body);
+                }
+                Check.Equal(0,other.Out.Count);Check.Equal(before,owner.Snapshot);
+                sender.Clear();
+            }
+            await Dispatch(handler,sender,17,Hex("03010000000000020000002331000000"));
+            Check.True(sender.Frames().Any(f=>f.Opcode==12));
+        }
+        finally{NativeGameCodec.Enabled=previous;}
     }
     private static async Task SelfChat()
     {

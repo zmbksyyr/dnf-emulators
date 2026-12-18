@@ -28,9 +28,9 @@ internal static partial class LocalEntryTests
     }
     private static Task OzmaGuideTcp()=>RunOzmaGuideTcp(new GuideCatalog(),false);
 
-    internal static async Task RunOzmaGuideTcp(ILocalDungeonCatalog catalog,bool completed)
+    internal static async Task RunOzmaGuideTcp(ILocalDungeonCatalog catalog,bool completed,bool finishGuide=false)
     {
-        await using var f=await Fixture.Create(raidChannels:true,guide:catalog);
+        await using var f=await Fixture.Create(raidChannels:true,guide:catalog,guideCombat:finishGuide);
         using(var seed=await Open(f))
         {
             await List(seed);await Create(seed,"GUIDE",2);
@@ -159,5 +159,6 @@ internal static partial class LocalEntryTests
         // Returning from the first run has populated the inventory snapshot.
         await Notices(0,23,24,2,13,578,583,570,572,584,574,2066,1615,1330);
         Check.True(owner.Snapshot.Get<LocalRaidState>()!.Timer!.Running);
+        if(completed&&finishGuide)await OzmaGuideProgressTests.Finish(owner,client,f.Database);
     }
 }

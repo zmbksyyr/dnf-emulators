@@ -7,6 +7,7 @@ internal static class LocalRubyProjection
 {
     internal static IEnumerable<(ushort Opcode,byte[] Body)> Packets(LocalAssetsSnapshot assets,LocalDungeonState run)
     {
+        if(run.Definition is {} definition&&!LocalRubyCurse.Supported(definition.Id))yield break;
         var progress=LocalRubyCurse.Progress(assets,DateTimeOffset.UtcNow);
         uint dungeon=run.Definition?.Id??LocalRubyCurse.Ids[Math.Min(progress.Cleared,(byte)59)];
         // Hidden clear must retain its native kind for the Ruby-box window.

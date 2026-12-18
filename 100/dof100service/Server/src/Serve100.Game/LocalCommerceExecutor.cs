@@ -9,6 +9,7 @@ public sealed record LocalCashPackageOpenCommand(ushort Seq,ushort Slot) : Local
 {
     public ImmutableArray<LocalGiftBoxSelection> Selections { get; init; }=[];
     public ushort RequestOpcode { get; init; }=510;
+    public uint OpenCount { get; init; }=1;
     public byte Category { get; init; }
     public byte Subcategory { get; init; }
     public bool RandomRequest { get; init; }
@@ -57,6 +58,8 @@ public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccoun
     public bool RefreshNameTag { get; init; }
     public bool PremiumChanged { get; init; }
     public uint OpenedBoxTemplate { get; init; }
+    // Retain the committed debit shape on replay. Additional material costs require full projection.
+    public ushort? SingleGiftSourceSlot { get; init; }
     public ImmutableDictionary<uint,byte> GiftRewardAttachTypes { get; init; }=ImmutableDictionary<uint,byte>.Empty;
     public ImmutableArray<LocalFateExchangeCount> ExchangeCounts { get; init; }=[];
     public ImmutableArray<LocalSpecialAsset> GiftSpecialGrants { get; init; }=[];
@@ -161,7 +164,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 :$"dungeon:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{run!.RunId:N}:{run.Definition!.Id}:{run.Definition.MazeIndex}:{dungeonRoom.X}:{dungeonRoom.Y}:{dungeonRoom.MapId}:{run.Definition.ResourceHash}";
             // Default ImmutableArray cannot be serialized. Reject malformed public commands before freezing their request.
             if(commerce is LocalCashPackageOpenCommand boxInput && (boxInput.Selections.IsDefault || boxInput.Selections.Length>255 || boxInput.Selections.Any(s=>s is null)
-                    || boxInput.Candidates.IsDefault || boxInput.Candidates.Length>255
+                    || boxInput.Candidates.IsDefault || boxInput.Candidates.Length>255 || boxInput.OpenCount is 0 or >4096
+                    || boxInput.OpenCount!=1&&(boxInput.RequestOpcode!=160||!boxInput.RandomRequest||boxInput.Category!=0||boxInput.Subcategory!=0)
                     || boxInput.Candidates.Any(c=>c is null || c.Items.IsDefault || c.Attributes.IsDefault || c.Items.Any(i=>i is null) || c.Attributes.Any(a=>a is null)))
                 || commerce is LocalAvatarBoxCommand avatarInput && (avatarInput.Choices.IsDefaultOrEmpty || avatarInput.Choices.Length>255 || avatarInput.Choices.Any(c=>c is null))
                 || commerce is LocalSellCommand saleInput && (saleInput.Rows.IsDefault || saleInput.Rows.Any(r=>r is null))
@@ -265,7 +269,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                             choices=LocalGiftBoxRules.ResolveChoices(open,gift.SelectionCount==0?category.Rewards.Length:gift.SelectionCount);
                         }
                         else if(!open.Candidates.IsEmpty)throw new InvalidDataException("Non-selection gift cannot accept choice vectors");
-                        var plan=LocalGiftBoxRules.Plan(account,before,open.Slot,choices.Items,gift,openTime,open.Category,open.Subcategory,choices.Attributes);
+                        var plan=LocalGiftBoxRules.Plan(account,before,open.Slot,choices.Items,gift,openTime,open.Category,open.Subcategory,choices.Attributes,
+                            openCount:open.OpenCount);
                         next=plan.Assets;nextCharacter=plan.Character;giftDebits=plan.Debits;giftRewards=plan.Rewards;
                         if(plan.Rewards.GroupBy(r=>r.TemplateId).Any(g=>g.Select(r=>r.AttachType).Distinct().Count()!=1))
                             throw new InvalidDataException("Gift reward identity has incompatible attachment variants");
@@ -342,7 +347,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         throw new InvalidDataException("Avatar coupon purchase requires its own verified product qualification");
                     var couponDebits=LocalCashCouponRules.Debits(account,before,ordinaryLines,cashOffers,purchaseTime);
                     foreach(var cashOffer in cashOffers)LocalCashOwnedItems.RequirePurchase(before,cashOffer);
-                    if(cashOffers.Any(offer=>offer.Premium is not null||offer.BattlePass is not null||offer.CharacterSlot is not null))
+                    if(cashOffers.Any(offer=>offer.Premium is not null||offer.BattlePass is not null||offer.CharacterSlot is not null||offer==LocalPremiumRules.KingOffer))
                         premiumPurchase=new(cashLines,purchaseTime);
                     if(cashOffers.Any(offer=>offer.TargetAvatarExpansion!=0))
                     {
@@ -514,6 +519,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     RefreshNameTag=account.Selected!.Gameplay.NameTag!=beforeAccount.Selected!.Gameplay.NameTag,
                     PremiumChanged=account.Premium!=beforeAccount.Premium,
                     OpenedBoxTemplate=openedBoxTemplate,GiftRewardAttachTypes=giftAttachments,GiftRewards=giftRewards,
+                    SingleGiftSourceSlot=giftDebits is [{Expected:{Location:0} source}] && source.Template.TemplateId==openedBoxTemplate
+                        ?source.Slot:null,
                     GiftCoins=openedBoxTemplate!=0?checked((uint)Math.Max(0,assets.Coin-before.Coin)):0,
                     GiftGold=openedBoxTemplate!=0?checked((uint)Math.Max(0,assets.Gold-before.Gold)):0,
                     GiftSpecialGrants=openedBoxTemplate==0?[]:account.Selected!.Gameplay.SpecialAssets.Items

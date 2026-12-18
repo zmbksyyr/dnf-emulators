@@ -31,21 +31,33 @@ public static partial class LocalRaidModule
             await Notice(RosterOpcode,Roster(raid.Key,new(options.Raid,options.Title,options.Option0,
                 options.Option1,options.Option2,options.Filter),Member(leader),started:true));
         }
+        if(Current()&&context.Session.Snapshot.Get<LocalDungeonState>() is {Gate:LocalOzmaGuide.Gate,DungeonCleared:true} cleared
+            &&raid.Guide.LastRun==cleared.RunId)
+        {
+            var returned=await context.Session.SubmitAsync(new LocalDungeonReturnCommand {OzmaRun=cleared.RunId},token);
+            if(returned.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned} town)
+            {
+                await LocalRevivalModule.SendAsync(town,context,0,42,token);
+                if(Current())await BoardAsync(context,0,token,changed:true);
+            }
+            return;
+        }
         if(Current())await BoardAsync(context,0,token,opening:result.Status=="Opened");
     }
 
     private static LocalRaidMember Member(LocalCharacter c)=>new(c.Id,c.Name,c.Job,c.Gameplay.Progression.GrowType,c.Level);
     internal static async ValueTask BoardAsync(RouteContext context,ushort sequence,CancellationToken token,
-        bool opening=false,bool entered=false,bool status=false)
+        bool opening=false,bool entered=false,bool status=false,bool changed=false)
     {
         var snapshot=context.Session.Snapshot;
         if(snapshot.Get<LocalRaidState>() is not {Timer:{Running:true} timer} raid
             ||snapshot.Get<LocalAccountSnapshot>()?.Selected is not {} leader)return;
         var run=snapshot.Get<LocalDungeonState>();
-        bool inside=run is {Gate:LocalOzmaGuide.Gate,Definition.Id:LocalOzmaGuide.Entrance,Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
+        bool inside=run is {Gate:LocalOzmaGuide.Gate,Definition:not null,DungeonCleared:false,Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
         if(entered&&!inside)return;
-        var clock=new LocalRaidClock(timer.StartedAt,timer.Reported,inside&&!opening?LocalOzmaGuide.Entrance:0u);
-        foreach(var row in OzmaNotices(clock,Member(leader),opening,entered,status))
+        var progress=new LocalOzmaProgress(raid.Guide.Phase,raid.Guide.Cleared,raid.Guide.AuxiliaryReset);
+        var clock=new LocalRaidClock(timer.StartedAt,Math.Max(timer.Reported,progress.AuxiliaryReset),inside&&!opening?run!.Definition!.Id:0u);
+        foreach(var row in OzmaNotices(clock,Member(leader),progress,opening,entered,status,changed))
         {
             if(!ReferenceEquals(context.Session.Snapshot.Get<LocalRaidState>(),raid))return;
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,row.Opcode,sequence,row.Body),token);

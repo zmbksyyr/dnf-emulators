@@ -2,6 +2,20 @@ namespace Serve100.Protocol;
 
 public static class LocalPremiumPackets
 {
+    // 3060 121438 N1755 is a complete snapshot of the active contracts.
+    public static byte[] Active(IReadOnlyList<(byte Type,ulong Remaining)> rows)
+    {
+        if(rows.Count is <1 or >4||rows.Select(row=>row.Type).Distinct().Count()!=rows.Count)
+            throw new ProtocolException("Invalid active contract snapshot");
+        var writer=new PacketWriter(1+9*rows.Count).U8((byte)rows.Count);
+        foreach(var (type,remaining) in rows.OrderBy(row=>row.Type))
+        {
+            if(type is not (22 or 27 or 84 or 97)||remaining is 0 or >253402300799UL)
+                throw new ProtocolException("Invalid active contract type or remaining duration");
+            writer.U8(type).U64(remaining);
+        }
+        return writer.Bytes();
+    }
     // AF044 N66 case8 at RVA033F391F: U16 subtype then U8 total capacity.
     public static byte[] CharacterSlots(byte capacity)
     {

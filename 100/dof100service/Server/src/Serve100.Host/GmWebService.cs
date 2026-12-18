@@ -181,6 +181,8 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         web.MapPost("/api/characters/{id:long}/reset-skills",(long id,HttpContext context,CancellationToken token)=>ResetSkills(id,context,token));
         web.MapPost("/api/characters/{id:long}/ozma-guide",(long id,HttpContext context,CancellationToken token)=>OzmaGuide(id,context,token,start:false));
         web.MapPost("/api/characters/{id:long}/ozma-guide/start",(long id,HttpContext context,CancellationToken token)=>OzmaGuide(id,context,token,start:true));
+        web.MapPost("/api/characters/{id:long}/weiyang-lobby",(long id,HttpContext context,CancellationToken token)=>WeiyangLobby(id,context,token));
+        web.MapPost("/api/characters/{id:long}/solo-room",(long id,HttpContext context,CancellationToken token)=>SoloRoom(id,context,token));
         web.MapGet("/api/characters/{id:long}/cargo",(long id)=>BuildCargoAsync(id));
         MapCargo(web);
         web.MapGet("/api/server-items",(HttpContext context,CancellationToken token)=>SearchServerItems(context,token));

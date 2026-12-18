@@ -57,10 +57,6 @@ internal static class LocalGmMailExecution
             string key = $"gm-mail:{command.OperationId:N}";
             byte[] seed = SHA256.HashData(Encoding.UTF8.GetBytes($"gm-mail:{command.OperationId:N}:{command.TemplateId}:{template.ResourceHash}"));
             uint quality = template.Kind == LocalItemKind.Stackable ? 0 : 1 + BinaryPrimitives.ReadUInt32LittleEndian(seed) % 999_999_997;
-            var grant = template.PvfGiftItem || template.CashPackage || template.CashPackageReward
-                ? LocalGiftBoxRules.Grant(template, command.Count, DateTimeOffset.UtcNow, quality)
-                : new LocalAssetGrant(template, command.Count, new(quality, template.MaximumDurability,
-                    Reinforcement: command.Reinforcement, Forge: command.Forge));
             string input = JsonSerializer.Serialize(new { Source, Version, command.Account, command.Character, command.TemplateId, command.Count,
                 command.OperationId, command.Reason, command.Reinforcement, command.Forge, ResourceHash = template.ResourceHash });
             if (assets.Receipts.TryGetValue(key, out var prior))
@@ -70,9 +66,13 @@ internal static class LocalGmMailExecution
                 return new("LocalGm", new LocalGmOutcome(LocalGmStatus.Replay, account, assets,
                     LocalGmOperation.Item, command.TemplateId, command.Count));
             }
-            var draft = new LocalSystemMailDraft("S7 GM", "GM 发放", command.Reason, 0, [grant]);
-            var delivery = LocalMailboxRules.Deliver(character.Id, character.Gameplay.Mailbox, key, draft,
-                checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()),upgrades);
+            uint created = checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            var delivery = template.PvfGiftItem || template.CashPackage || template.CashPackageReward
+                ? LocalMailboxRules.DeliverGmGift(character.Id, character.Gameplay.Mailbox, key, command.Reason,
+                    template, command.Count, quality, created)
+                : LocalMailboxRules.Deliver(character.Id, character.Gameplay.Mailbox, key,
+                    new("S7 GM", "GM 发放", command.Reason, 0, [new(template, command.Count, new(quality, template.MaximumDurability,
+                        Reinforcement: command.Reinforcement, Forge: command.Forge))]), created, upgrades);
             var nextCharacter = character with { Gameplay = character.Gameplay with { Mailbox = delivery.Next } };
             string result = JsonSerializer.Serialize(new { MailId = delivery.MailId, command.TemplateId, command.Count, ResourceHash = template.ResourceHash });
             var planned = LocalAssetMutations.PlanChange(account, assets, [], [], new(), new(key, input, result), nextCharacter);

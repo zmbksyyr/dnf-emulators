@@ -57,6 +57,7 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
         int success=0;
         string? firstError=null;
         bool notified=false;
+        bool refreshSlots=false;
         try
         {
             foreach(var (id,operation) in requests)
@@ -71,6 +72,8 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
                         when action==LocalGmWebQuestAction.Abandon&&!selected.Gameplay.Quests.Active.ContainsKey(id)
                             &&!selected.Gameplay.Quests.Cleared.ContainsKey(id):
                         success++;
+                        if(action is LocalGmWebQuestAction.Complete or LocalGmWebQuestAction.Uncomplete
+                            &&LocalEquipmentSlotRules.IsTerminal(id))refreshSlots=true;
                         break;
                     case LocalGmOutcome gm:firstError??=gm.Reason??gm.Status;break;
                     case LocalGameplayOutcome gameplay:firstError??=gameplay.Reason??gameplay.Status;break;
@@ -86,11 +89,11 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
         finally
         {
             // Even a cancelled web batch may already have committed some operations.
-            if(success>0)notified=await NotifyQuestsAsync(owner,target,quests);
+            if(success>0)notified=await NotifyQuestsAsync(owner,target,quests,refreshSlots);
         }
         return (success,firstError,notified);
     }
-    private ValueTask<bool> NotifyQuestsAsync(GameSession owner,LocalGmSelection target,ILocalQuestCatalog quests)
+    private ValueTask<bool> NotifyQuestsAsync(GameSession owner,LocalGmSelection target,ILocalQuestCatalog quests,bool refreshSlots)
     {
         var snapshot=owner.Snapshot;
         if(!target.Matches(owner.Id,snapshot)||snapshot.Get<LocalAccountSnapshot>() is not {Selected:{} character} account
@@ -103,6 +106,11 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
                 if(!target.Matches(owner.Id,owner.Snapshot))throw new LocalEntryLeaseException();
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,packet.Opcode,0,packet.Body,
                     compressed:packet.Opcode==356),ct);
+            }
+            if(refreshSlots)
+            {
+                if(!target.Matches(owner.Id,owner.Snapshot))throw new LocalEntryLeaseException();
+                await LocalQuestsModule.ProjectEquipmentSlotsAsync(context,0,character,ct);
             }
         },CancellationToken.None);
     }

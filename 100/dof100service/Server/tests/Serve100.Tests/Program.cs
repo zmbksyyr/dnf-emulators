@@ -348,6 +348,8 @@ internal static class Program
                 .Concat(Group(nameof(GmWebServiceTests),GmWebServiceTests.Cases()))
                 .Concat(Group(nameof(GmWebCargoTests),GmWebCargoTests.Cases()))
                 .Concat(Group(nameof(LocalGmWebOfflineTests),LocalGmWebOfflineTests.Cases()))
+                .Concat(Group(nameof(LocalWeiyangTests),LocalWeiyangTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(LocalWeiyangTests),LocalWeiyangTests.FullCases()):[])
                 .Concat(Group(nameof(LocalGmHostTests),LocalGmHostTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(LocalGmHostTests),LocalGmHostTests.FullCases()):[]).ToArray();
             tests=tests.Concat(suite=="full"?Group(nameof(CommerceIntegrationTests),CommerceIntegrationTests.FullAvatarCases()):[]).ToArray();

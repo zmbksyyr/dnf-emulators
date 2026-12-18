@@ -9,6 +9,7 @@ public sealed record LocalRaidCommand(LocalRaidAction Action,byte Group,byte Cha
 public sealed record LocalRaidState(uint Key,LocalRaidOptions? Options) : IModuleState
 {
     public LocalRaidTimer? Timer {get;init;}
+    public LocalOzmaRun Guide {get;init;}=new();
     public static LocalRaidState Empty {get;}=new(0,null);
 }
 public sealed record LocalRaidOutcome(string Status,LocalCharacter? Leader=null,uint Key=0,
@@ -69,7 +70,7 @@ public static class LocalRaid
         if(command.Action==LocalRaidAction.Pulse)
         {
             // Only advance the timer belonging to this selection and the current raid.
-            if(!ready||command.Argument!=raid.Key||raid.Timer is not {} clock||
+            if(!ready||command.Argument!=raid.Key||raid.Guide.Finished&&context.Snapshot.Get<LocalDungeonState>() is not {DungeonCleared:true}||raid.Timer is not {} clock||
                 clock.Advance(guide!.Time) is not {} update)return rejected;
             var next=raid with {Timer=update};
             return Result(new(clock.Running?"Pulse":"Opened",character,raid.Key,next,channel));

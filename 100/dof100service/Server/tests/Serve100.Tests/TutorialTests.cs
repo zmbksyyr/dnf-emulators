@@ -209,9 +209,15 @@ internal static class TutorialTests
             frames.Clear();
             byte[] echo=Convert.FromHexString("26000000008D06DE00052600000000000000000000");
             var saved=f.Facts();
-            Check.Equal("LocalEntryTutorialReturnEcho",await Dispatch(36,16,echo));
-            Check.Equal("LocalEntryTutorialReturnEcho",await Dispatch(36,17,echo));
-            Check.Equal(0,frames.Count);
+            foreach(ushort sequence in new ushort[]{16,17})
+            {
+                Check.Equal("LocalEntryTutorialReturnEcho",await Dispatch(36,sequence,echo));
+                var ack=frames.Single();
+                Check.True(ack is {Class:1,Opcode:36}&&ack.Sequence==sequence);
+                Check.Bytes(Convert.FromHexString("0000002600000000"),ack.Body);
+                Check.Equal(recovery,owner.Snapshot.Get<LocalTownRecovery>());
+                frames.Clear();
+            }
             foreach(int index in new[]{5,9,14,15,16,20})
             {
                 var other=echo.ToArray();
@@ -235,7 +241,7 @@ internal static class TutorialTests
             Check.True(frames.All(p=>p.Class==0));
             Check.True(frames.Take(5).Select(p=>p.Opcode).SequenceEqual(new ushort[]{2,2,13,14,53}));
             Check.True(frames[2].Body[0]==0); // Ordinary bag, not just cargo or special bags.
-            Check.True(frames.TakeLast(6).Select(p=>p.Opcode).SequenceEqual(new ushort[]{97,19,561,21,356,120}));
+            Check.True(frames.TakeLast(6).Select(p=>p.Opcode).SequenceEqual(new ushort[]{97,19,561,21,342,120}));
             Check.Equal(LocalTownRecovery.Empty,owner.Snapshot.Get<LocalTownRecovery>());
             frames.Clear();
             await Dispatch(35,5,position);

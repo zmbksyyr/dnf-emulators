@@ -7,6 +7,30 @@ internal static class LocalGmMailAttributeTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("GM mail preserves bounded reinforcement and forging through claim",AttributesAndClaim);
+        yield return("GM mail computes gift lifespan once and leaves ordinary delivery strict",TimedGift);
+    }
+
+    private static async Task TimedGift()
+    {
+        var f=await LocalGmGameTests.New("gm-timed-mail");
+        var template=new LocalItemTemplate(700001,LocalItemKind.Stackable,65,120,ushort.MaxValue,10,0,1,ushort.MaxValue,
+            new string('A',64)){PvfGiftItem=true,RelativeLifetimeSeconds=3600};
+        var executor=new LocalGmExecutor(f.Store,new LocalGameplayRulesTests.QuestCatalog(),id=>id==template.TemplateId?template:null,
+            new(["local"]),new FoundationExecutor());
+        var command=new LocalGmWebMailCommand(new("local",f.Account.Selected!.Id,template.TemplateId,3,Guid.NewGuid(),"Timed gift"));
+        async Task<LocalGmOutcome> Send()=>(LocalGmOutcome)f.Apply(await executor.ExecuteAsync(command,f.Context,default)).Outcome!;
+        Check.Equal(LocalGmStatus.Granted,(await Send()).Result);
+        Check.Equal(LocalGmStatus.Replay,(await Send()).Result);
+        var mail=f.Account.Selected!.Gameplay.Mailbox.Mails.Single();
+        var item=mail.Attachments.Single();
+        long deadline=(long)mail.Created+3600;
+        Check.Equal((long?)deadline,item.Asset.Attributes.ExpiresAt);
+        var grant=LocalGiftBoxRules.Grant(template,3,DateTimeOffset.FromUnixTimeSeconds(mail.Created));
+        Check.Throws<InvalidDataException>(()=>LocalMailboxRules.Deliver(1,LocalMailboxState.Empty,"ordinary",
+            new("Sender","Title","Body",0,[grant]),mail.Created));
+        var claim=LocalMailboxRules.ClaimIntoInventory(f.Account,f.Assets,[item.ClaimId]);
+        var received=LocalItemRules.All(claim.Assets).Single(asset=>asset.InstanceId==item.Asset.InstanceId);
+        Check.Equal((long?)deadline,received.Attributes.ExpiresAt);Check.Equal(3u,received.Count);
     }
 
     private static async Task AttributesAndClaim()

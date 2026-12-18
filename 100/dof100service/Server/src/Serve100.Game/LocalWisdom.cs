@@ -20,6 +20,15 @@ public interface ILocalWisdomEquipmentCatalog
 public sealed record LocalWisdomEntryInput(string Policy,Guid Owner,long Epoch,ushort Character,Guid Run,uint Dungeon,
     string ResourceHash,uint Variant,byte Difficulty,uint TicketCount,uint Seed,LocalWisdomReward Reward,ImmutableArray<LocalAssetDebit> Debits);
 public sealed record LocalWisdomPass(uint Item,uint Count);
+// A confirmed retry may go straight to C16. This session-only marker replaces
+// C15 for exactly the same choice and never supplies a run, fee or reward.
+internal sealed record LocalWisdomRetry(long Selection,ushort Town,ushort Area,byte Difficulty)
+{
+    internal bool Matches(LocalChannelState? channel,LocalCharacter actor,LocalDungeonEnterCommand request)=>
+        (channel is null||channel.Kind==LocalChannelKind.Town)&&(channel?.SelectionGeneration??0)==Selection
+        &&actor.Town==Town&&actor.Area==Area&&request.Dungeon==LocalWisdomRules.Dungeon
+        &&request.NormalOptions&&!request.TrainingOptions&&request.ChallengeStage==0&&request.Difficulty==Difficulty;
+}
 public static partial class LocalWisdomRules
 {
     public const uint Dungeon=100000151,Ticket=10312874;

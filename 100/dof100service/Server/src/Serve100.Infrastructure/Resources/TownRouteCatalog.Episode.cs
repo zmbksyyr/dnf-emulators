@@ -11,11 +11,12 @@ internal sealed partial class TownRouteCatalog
         if(!LocalTownRules.SameArea(LocalTownRules.Point(character),point))return false;
         var snapshot=Current();var key=new AreaKey(point.Town,point.Area);
         if(Position(snapshot,key,character.Level,point.X,point.Y,character))return true;
-        // Completing 6423 closes admission, not movement in the saved episode.
+        // A final hand-in closes admission while the return NPC remains reachable.
         // Retain every other resource condition and signed coordinate bound.
-        return key==new AreaKey(82,0) && character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)6423)>0
+        ushort last=key switch { (82,0)=>6423,(75,0)=>6066,_=>0 };
+        return last!=0 && character.Gameplay.Quests.Cleared.GetValueOrDefault(last)>0
             && point.X<=short.MaxValue && point.Y<=short.MaxValue && snapshot.Areas.TryGetValue(key,out var area)
-            && area.Permission.Except.SequenceEqual(new ushort[]{6423})
+            && area.Permission.Except.SequenceEqual(new ushort[]{last})
             && (area.Permission with {Except=[]}).Allows(character.Level,character)
             && EffectiveMaps(snapshot,area,character).All(path=>snapshot.Maps.ContainsKey(path));
     }
@@ -23,33 +24,38 @@ internal sealed partial class TownRouteCatalog
     private sealed record NpcWarp(AreaKey Source,AreaKey Target,TownNpcPlacements.Placement SourceNpc,
         TownNpcPlacements.Placement TargetNpc,LocalTownPoint Destination,NpcWarpKind Kind);
     private static ImmutableArray<NpcWarp> ReadEpisodeNpcWarps(IReadOnlyDictionary<AreaKey,Area> areas,
-        IReadOnlyDictionary<string,Map> maps,IReadOnlyDictionary<uint,string>? definitions,Gaps gaps)
+        IReadOnlyDictionary<string,Map> maps,IReadOnlyDictionary<uint,string>? definitions,Gaps gaps,bool tower=false)
     {
-        var outside=new AreaKey(22,4);var episode=new AreaKey(82,0);
+        var outside=new AreaKey(22,4);var episode=new AreaKey(tower?(ushort)75:(ushort)82,0);
+        uint originId=tower?353u:352u,arrivalId=tower?100000257u:100000338u;
         if(!areas.ContainsKey(episode))return [];
         try
         {
-            if(!areas.ContainsKey(outside) || definitions is null || !definitions.TryGetValue(352,out string? source)
-                || !definitions.TryGetValue(100000338,out string? target))throw new InvalidDataException("Episode NPC scripts are unavailable");
-            Role(source,100000338);Role(target,352);
+            if(!areas.ContainsKey(outside) || definitions is null || !definitions.TryGetValue(originId,out string? source)
+                || !definitions.TryGetValue(arrivalId,out string? target))throw new InvalidDataException("Episode NPC scripts are unavailable");
+            Role(source,arrivalId,tower);Role(target,originId,false);
             string data=LocalGameplayResourceText.Section(source,"npc role data");
             var prefix=Regex.Match(data,@"\A\s*`\[move town\]`",RegexOptions.CultureInvariant);
             if(!prefix.Success)throw new InvalidDataException("Episode NPC role is not move-town");
             data=data[prefix.Length..];
-            foreach(var (tag,expected) in new (string,int[])[]{("in progress quest",[6420]),("open quest",[6420,6421,6422]),("close quest",[6423])})
+            (string,int[])[] stages=tower
+                ?[("in progress quest",[6061]),("open quest",[6061,6062,6063,6064,6065]),("close quest",[6066])]
+                :[("in progress quest",[6420]),("open quest",[6420,6421,6422]),("close quest",[6423])];
+            foreach(var (tag,expected) in stages)
                 if(!LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(data,tag)).SequenceEqual(expected))
                     throw new InvalidDataException("Episode NPC quest conditions differ from supported resource");
             string remaining=Regex.Replace(data,@"\[(in progress quest|open quest|close quest)\].*?\[/\1\]","",RegexOptions.Singleline|RegexOptions.CultureInvariant);
             if(!string.IsNullOrWhiteSpace(remaining) || LocalGameplayResourceText.Section(target,"npc role data").Length!=0)
                 throw new InvalidDataException("Episode NPC has an unsupported additional role condition");
-            var a=Placement(outside,352);var b=Placement(episode,100000338);
+            var a=Placement(outside,originId);var b=Placement(episode,arrivalId);
             if(a.Y>short.MaxValue-30 || b.Y>short.MaxValue-30)throw new InvalidDataException("Episode NPC arrival exceeds coordinate capacity");
-            return [new(outside,episode,a,b,new(82,0,b.X,(ushort)(b.Y+30),5),NpcWarpKind.EpisodeEntry),
+            return [new(outside,episode,a,b,new(episode.Town,0,b.X,(ushort)(b.Y+30),5),NpcWarpKind.EpisodeEntry),
                 new(episode,outside,b,a,new(22,4,a.X,(ushort)(a.Y+30),5),NpcWarpKind.EpisodeReturn)];
-            void Role(string text,uint destination)
+            void Role(string text,uint destination,bool shop)
             {
                 string body=LocalGameplayResourceText.Section(text,"role");
-                if(!Regex.IsMatch(body,@"\A\s*`\[move town\]`\s+"+destination+@"\s*\z",RegexOptions.CultureInvariant))
+                string expected=shop?@"`\[item shop\]`\s+244\s+":"";
+                if(!Regex.IsMatch(body,@"\A\s*"+expected+@"`\[move town\]`\s+"+destination+@"\s*\z",RegexOptions.CultureInvariant))
                     throw new InvalidDataException("Episode NPC move-town target differs from the supported pair");
             }
             TownNpcPlacements.Placement Placement(AreaKey key,uint id)
@@ -60,7 +66,7 @@ internal sealed partial class TownRouteCatalog
             }
         }
         catch(InvalidDataException ex)
-        {gaps.Add(episode,"npc/352+100000338",ex.Message+"; NPC transfer stays closed");return [];}
+        {gaps.Add(episode,$"npc/{originId}+{arrivalId}",ex.Message+"; NPC transfer stays closed");return [];}
     }
     public bool AllowsNpcWarp(LocalCharacter character,LocalTownPoint from,LocalTownPoint to,uint targetNpcId)
     {
@@ -84,11 +90,12 @@ internal sealed partial class TownRouteCatalog
         }
         else if(warp.Kind==NpcWarpKind.EpisodeEntry)
         {
+            bool tower=warp.Target.Town==75;
             if(!Position(snapshot,warp.Source,character.Level,from.X,from.Y,character)
-                || !Started(6420) || Cleared(6423))return false;
+                || (tower?!Started(6061)||Cleared(6066):!Started(6420)||Cleared(6423)))return false;
         }
-        else if(character.Level<95 || !Started(6420) && !Cleared(6423))return false;
-        // After 6423 the episode area no longer admits entry. Its explicitly
+        else if(character.Level<95 || (warp.Source.Town==75?!Started(6061)&&!Cleared(6066):!Started(6420)&&!Cleared(6423)))return false;
+        // After the final quest the episode area no longer admits entry. Its explicitly
         // declared return NPC remains usable to leave the persisted scene.
         return Present(warp.Source,warp.SourceNpc) && Present(warp.Target,warp.TargetNpc);
         bool Present(AreaKey key,TownNpcPlacements.Placement npc)=>snapshot.Areas.TryGetValue(key,out var area)

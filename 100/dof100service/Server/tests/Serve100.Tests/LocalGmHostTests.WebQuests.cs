@@ -35,7 +35,9 @@ internal static partial class LocalGmHostTests
 
     private static async Task WebQuestNative()
     {
-        var catalog=new LocalGameplayRulesTests.QuestCatalog(LocalQuestCatalog.Parse(100,LocalGameplayRulesTests.MeetNpc));
+        var catalog=new LocalGameplayRulesTests.QuestCatalog(LocalQuestCatalog.Parse(100,LocalGameplayRulesTests.MeetNpc),
+            LocalQuestCatalog.Parse(649,LocalGameplayRulesTests.MeetNpc),LocalQuestCatalog.Parse(650,LocalGameplayRulesTests.MeetNpc),
+            LocalQuestCatalog.Parse(2636,LocalGameplayRulesTests.MeetNpc));
         var policy=new LocalGmPolicy(["local"]);
         var executor=new DelegatingExecutor();
         await using var owner=new GameSession(8,executor);
@@ -87,9 +89,20 @@ internal static partial class LocalGmHostTests
             fail=false;await Edit(LocalGmWebQuestAction.Complete,complete);
             Check.Equal(3,store.PreparedWrites);
             await Edit(LocalGmWebQuestAction.Uncomplete,Guid.NewGuid());Check.Equal(4,store.PreparedWrites);
+            foreach(var action in new[]{LocalGmWebQuestAction.Complete,LocalGmWebQuestAction.Uncomplete})
+            {
+                frames.Clear();
+                var slots=await service.EditWebQuestsAsync("local",id,action,
+                    [(649,Guid.NewGuid()),(650,Guid.NewGuid()),(2636,Guid.NewGuid())],catalog,default);
+                Check.True(slots.Success==3&&slots.Notified);
+                Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{561,21,342,2}));
+                Check.Equal((byte)1,frames[3].Body[0]);
+                // Native mode 1 has 40 bytes before 89 stat bytes, followed by the equipment mask.
+                Check.Equal((byte)(action==LocalGmWebQuestAction.Complete?0x13:0),frames[3].Body[129]);
+            }
             frames.Clear();leaveCharacter=true;
             var switched=await service.EditWebQuestsAsync("local",id,LocalGmWebQuestAction.Accept,[(100,Guid.NewGuid())],catalog,default);
-            Check.True(switched.Success==1&&!switched.Notified);Check.Equal(5,store.PreparedWrites);
+            Check.True(switched.Success==1&&!switched.Notified);Check.Equal(11,store.PreparedWrites);
             Check.Equal((ushort)561,frames.Single().Opcode);
         }
         finally{NativeGameCodec.Enabled=prior;}

@@ -58,7 +58,7 @@ public static class LocalEquipmentRepairRules
         if(row.Template.Kind==LocalItemKind.Stackable || row.Location is not (0 or 3)
             || row.Location==0 && row.Slot>LocalItemRules.BagLastSlot(row,assets)
             || row.Attributes.Locked || row.Attributes.ExpiresAt is not null
-            || !Ordinary(row))
+            || !Ordinary(row) && !LocalEquipmentCraftRules.RepairableMythology(row))
             throw new InvalidDataException("Equipment repair requires an ordinary unmodified unlocked equipment instance");
     }
     public static LocalAssetsSnapshot Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalEquipmentRepairCommand request,

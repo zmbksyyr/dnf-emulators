@@ -105,6 +105,8 @@ public static class LocalCashCartRules
             {premiumState=LocalCharacterSlots.Buy(premiumState,cashOffer);continue;}
             if(cashOffer.BattlePass is not null)
             {premiumState=LocalBattlePassRules.Buy(premiumState,cashOffer);continue;}
+            if(cashOffer==LocalPremiumRules.KingOffer)
+            {premiumState=LocalPremiumRules.GrantKing(premiumState,purchaseTime);continue;}
             if(cashOffer.Premium is {} premium)
             {LocalPremiumRules.RequireOffer(cashOffer);premiumState=LocalPremiumRules.Extend(premiumState,premium,purchaseTime);continue;}
             if(cashOffer.SkillStyle is not null)

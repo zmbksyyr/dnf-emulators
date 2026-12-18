@@ -96,6 +96,8 @@ public sealed class LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests
                 else foreach(var projection in LocalQuestsModule.ProjectionPackets(character,assets,module._quests,
                     inDungeon:context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready}))
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,projection.Opcode,packet.Sequence,projection.Body,compressed:projection.Opcode==356),token);
+                if(outcome.Result==LocalGmStatus.QuestCleared&&LocalEquipmentSlotRules.IsTerminal(outcome.Id))
+                    await LocalQuestsModule.ProjectEquipmentSlotsAsync(context,packet.Sequence,character,token);
             }
             return new("LocalGm"+outcome.Result,outcome.Reason);
         }

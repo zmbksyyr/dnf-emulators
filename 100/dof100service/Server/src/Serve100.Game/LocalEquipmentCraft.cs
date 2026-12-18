@@ -102,6 +102,8 @@ public static class LocalEquipmentCraftRules
     // Only the known ordinary equipment fields may vary. Unknown detail and opaque
     // cores remain under their existing owner; crafting cannot erase them.
     public static bool Ordinary(LocalItemAsset row)=>Craftable(row,false);
+    internal static bool RepairableMythology(LocalItemAsset row)=>row.Template.MythologyHash is not null
+        &&Craftable(row with {Attributes=row.Attributes with {MagicSeal=null}},true);
     private static bool Craftable(LocalItemAsset row,bool allowMythology)
     {
         if(row.Template.Kind==LocalItemKind.Stackable || row.Raw119.Length!=119 || row.Detail.IsDefault || row.Attributes.MagicSeal is not null

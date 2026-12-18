@@ -288,6 +288,10 @@ public static class LocalQuestsRules
         }
         else if(q.Kind==LocalQuestKind.SeekAndMeetNpc&&trigger is 0 or 0x10 or 0x20)
         {
+            if(q.Id==6420&&(run is not null||c is not {Town:82,Area:0}
+                ||!q.Data.SequenceEqual(new[]{10313702,1,100000338})
+                ||!q.Materials.SequenceEqual(new[]{new LocalQuestItemRequirement(10313702,1)})))
+                throw new InvalidDataException("Roy's scroll hand-in requires the memory episode and the original scroll target");
             if(Requirements(q.Materials).Any(r=>Held(assets).GetValueOrDefault(r.Key)<r.Value))throw new InvalidDataException("NPC hand-in materials are missing");
             if(active.NpcMet)return c;
             active=active with {NpcMet=true};
@@ -868,10 +872,28 @@ public static class LocalQuestsRules
         }
         throw new InvalidDataException("Passive hunt confirmation has no committed current-run object death");
     }
+    // A standalone dungeon task has no parent to validate. Match the PVF dungeon
+    // and difficulty as a pair. RequireDungeonObjective still checks the concrete
+    // room, enemy or collection source before acceptance.
+    public static bool IsStandaloneDungeonOffer(LocalQuestDefinition q,LocalDungeonDefinition definition)
+    {
+        if(q.Parent!=0||q.Grade is not ("side" or "mission" or "episode" or "achievement" or "daily mission")
+            ||!IsDungeonObjective(q)&&q.Kind!=LocalQuestKind.Seeking
+            ||q.AdvancementChain!=0||q.AwakeningAward is not null||!q.Children.IsEmpty
+            ||q.Grade=="daily mission"&&!LocalDailyQuestRules.Supported(q))return false;
+        bool listed=q.DestinationRequirements.Any(d=>d.Dungeon==definition.Id
+            &&LocalQuestDrops.MeetsDifficulty(d.MinimumDifficulty,definition.Difficulty));
+        if(q.Kind is not (LocalQuestKind.HuntMonster or LocalQuestKind.HuntEnemy))return listed;
+        // Earring quest 2635 declares both dungeons in the hunt rows, without [dungeon info].
+        int width=q.Kind==LocalQuestKind.HuntMonster?4:5;
+        return (listed||q.DestinationRequirements.IsEmpty&&q.DestinationDungeons.IsEmpty)
+            &&q.Data.Chunk(width).Any(row=>row.Length==width&&(row[0]==definition.Id||row[0]==-1&&listed)
+                &&LocalQuestDrops.MeetsDifficulty(row[1],definition.Difficulty));
+    }
     public static void RequireDungeonChildAcceptance(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,
         ILocalQuestCatalog catalog,LocalDungeonState run,LocalAccountSnapshot? account=null)
     {
-        RequireDungeonObjective(q,run);
+        RequireDungeonObjective(q,run,catalog);
         if(q.Parent==0||catalog.Get(q.Parent) is not {Kind:LocalQuestKind.QuestClear} parent
             ||!LocalQuestMixedDungeonParents.Connected(parent,run.Definition!,catalog)
             ||!c.Gameplay.Quests.Active.TryGetValue(parent.Id,out var active))
@@ -1102,6 +1124,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             // it does not confirm that objective in the current dungeon.
             bool mainlineAcceptance=command is LocalQuestAcceptCommand&&q.Parent==0&&q.Grade=="epic";
             if(inDungeon&&!mainlineAcceptance)LocalQuestsRules.RequireDungeonObjective(q,run!,quests);
+            bool standaloneAcceptance=inDungeon&&command is LocalQuestAcceptCommand
+                &&LocalQuestsRules.IsStandaloneDungeonOffer(q,run!.Definition!);
             var originalSelected=account.Selected!;
             var refreshed=LocalDailyQuestRules.Refresh(originalSelected.Gameplay,quests,(clock??(()=>DateTimeOffset.UtcNow))(),LocalDailyQuestRules.Supported(q));
             var selected=ReferenceEquals(refreshed,originalSelected.Gameplay)?originalSelected:originalSelected with {Gameplay=refreshed};
@@ -1109,11 +1133,12 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             var replay=LocalQuestAcceptReplay.For(account,context.Snapshot.Get<LocalQuestAcceptReplay>());
             if(command is LocalQuestAcceptCommand)
             {
-                if(inDungeon&&!mainlineAcceptance&&(q.DungeonCinematicTarget is null||q.Parent!=0)&&!(q.Kind==LocalQuestKind.QuestClear&&selected.Gameplay.Quests.Active.ContainsKey(id)))
+                bool childAcceptance=inDungeon&&!mainlineAcceptance&&!standaloneAcceptance;
+                if(childAcceptance&&(q.DungeonCinematicTarget is null||q.Parent!=0)&&!(q.Kind==LocalQuestKind.QuestClear&&selected.Gameplay.Quests.Active.ContainsKey(id)))
                     LocalQuestsRules.RequireDungeonChildAcceptance(selected,before,q,quests,run!,account);
                 character=LocalQuestsRules.Accept(selected,before,q,quests,towns,advanceTownRange:!inDungeon);
                 if(!ReferenceEquals(character,selected))next=LocalQuestAcceptanceItems.Plan(account,before,character,q,items);
-                if(inDungeon&&!mainlineAcceptance&&q.DungeonCinematicTarget is null&&!ReferenceEquals(character,selected))character=LocalQuestsRules.ApplyClearedRoomToNewChild(account,character,before,q,quests,run!);
+                if(childAcceptance&&q.DungeonCinematicTarget is null&&!ReferenceEquals(character,selected))character=LocalQuestsRules.ApplyClearedRoomToNewChild(account,character,before,q,quests,run!);
                 status=LocalGameplayStatus.Accepted;
             }
             else if(command is LocalQuestAbandonCommand){character=LocalQuestsRules.Abandon(selected,id,quests);status=LocalGameplayStatus.Abandoned;}
@@ -1224,7 +1249,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     if(claimed.TpAward!=0)character=character with {Gameplay=LocalSkillBuilds.ApplyProgression(character.Gameplay,
                         character.Gameplay.Progression with {Tp=checked((ushort)(character.Gameplay.Progression.Tp+claimed.TpAward))})};
                     var growth=LocalProgressionRules.AddExperience(character.Job,level,character.Stats,character.Gameplay.Progression,
-                        quests.ExperienceReward(claimed,level),progression);
+                        LocalPremiumRules.GrowthExperience(account.Premium,quests.ExperienceReward(claimed,level),rewardTime),progression);
                     character=character with {Level=growth.Level,Stats=growth.Stats,Gameplay=LocalSkillBuilds.ApplyProgression(character.Gameplay,growth.Progression)};
                     if(claimed.AwakeningAward is not null||!claimed.SkillEffects.IsEmpty||!claimed.CascadeClear.IsEmpty
                         ||character.Level!=level&&(character.Gameplay.Progression.GrowType&15)!=0&&skills is not null)

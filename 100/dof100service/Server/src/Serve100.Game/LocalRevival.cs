@@ -7,7 +7,10 @@ namespace Serve100.Game;
 public sealed record LocalPlayerDeath(ushort X,ushort Y,ushort RelatedActor,long Started,string Input);
 public sealed record LocalPlayerDeathCommand(ushort X,ushort Y,ushort RelatedActor) : SessionCommand;
 public sealed record LocalCoinRevivalCommand(ushort Target) : SessionCommand;
-public sealed record LocalDungeonReturnCommand(bool Expired=false) : SessionCommand;
+public sealed record LocalDungeonReturnCommand(bool Expired=false) : SessionCommand
+{
+    public Guid? OzmaRun {get;init;}
+}
 public sealed record LocalDungeonSelectionReturnCommand : SessionCommand;
 public sealed record LocalDeathExpiryCommand(Guid Run,uint Cycle) : SessionCommand;
 public sealed record LocalTownRecovery(Guid Owner,long Epoch,ushort CharacterId,Guid RunId) : IModuleState
@@ -80,6 +83,10 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
         var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalRevivalStatus status,string? reason=null)=>new("LocalRevival",new LocalRevivalOutcome(status,account,assets,run,Reason:reason));
+        if(command is LocalDungeonReturnCommand {OzmaRun:{} finished}
+            &&(finished==Guid.Empty||run.RunId!=finished||run.Gate!=LocalOzmaGuide.Gate||!run.DungeonCleared
+                ||context.Snapshot.Get<LocalRaidState>()?.Guide.LastRun!=finished||assets?.Receipts.ContainsKey(LocalOzmaRun.Key(finished))!=true))
+            return Result(LocalRevivalStatus.Ignored,"Obsolete raid return");
         if(command is (LocalDungeonReturnCommand or LocalDungeonSelectionReturnCommand) && LocalEntryRules.Owns(account,context.SessionId)
             && run.Phase==LocalDungeonPhase.Idle && context.Snapshot.Get<LocalTownRecovery>() is {} pendingReturn && pendingReturn.Current(account))
         {

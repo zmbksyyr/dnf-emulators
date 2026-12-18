@@ -73,7 +73,9 @@ public static class LocalQuestsPackets
     public static byte[] Available(byte level,IReadOnlyList<ushort> ids)
     {
         if(level==0 || ids.Any(id=>id is 0 or >=30000) || ids.Distinct().Count()!=ids.Count)throw new ProtocolException("Invalid quest manual projection");
-        var p=new LocalGameplayProto().UInt(1,21).UInt(2,level);foreach(ushort id in ids.Order())p.UInt(4,id);byte[] body=p.Bytes();
+        var p=new LocalGameplayProto();
+        if(!Native.NativeGameCodec.Enabled)p.UInt(1,21);
+        p.UInt(2,level);foreach(ushort id in ids.Order())p.UInt(4,id);byte[] body=p.Bytes();
         return new PacketWriter(body.Length+4).U32((uint)body.Length).Raw(body).Bytes();
     }
     public static byte[] Cleared(IReadOnlyDictionary<ushort,byte> rows)

@@ -1,0 +1,117 @@
+using System.Collections.Immutable;
+
+namespace Serve100.Protocol;
+
+/// <summary>一次单人攻坚的两阶段进度。AuxiliaryReset 为上一次通关启示之塔时的累计开战秒数。</summary>
+public sealed record LocalOzmaProgress(byte Phase,IReadOnlySet<uint> Cleared,int AuxiliaryReset=0)
+{
+    public static LocalOzmaProgress Initial {get;}=new(0,ImmutableHashSet<uint>.Empty);
+}
+
+public static partial class LocalRaidPackets
+{
+    private const uint GuideTerror=400001552,GuideThrone=400001555;
+    private const byte BoardOpen=0,BoardClosed=1,BoardHidden=2,BoardCleared=3;
+
+    // 3060 040047 conn8 的开场和 300 秒解锁确定 N570/572/583/584 的布局。
+    // 后续进度依据 ozma.etc 的两段 SINGLE RAID PHASE，只支持已实抓的 SINGLE RAID TYPE 1。
+    public static IEnumerable<(ushort Opcode,byte[] Body)> OzmaNotices(LocalRaidClock clock,LocalRaidMember leader,
+        LocalOzmaProgress progress,bool opening=false,bool includeParticipants=false,bool includeStatus=false,bool changed=false)
+    {
+        int elapsed=clock.ElapsedSeconds,reset=progress.AuxiliaryReset;
+        bool fork=progress.Cleared.Contains(GuideEntrance),terror=progress.Cleared.Contains(GuideTerror);
+        bool finished=progress.Cleared.Contains(GuideThrone);
+        if(clock.StartedAt==0||clock.StartedAt>int.MaxValue-GuideSeconds||elapsed is <0 or >GuideSeconds
+            ||progress.Phase>1||progress.Cleared.Any(id=>id is not (GuideEntrance or GuideTerror or TimedDungeon or GuideThrone))
+            ||terror&&!fork||progress.Phase==1&&!terror||finished&&progress.Phase!=1
+            ||reset<0||reset>elapsed||reset is >0 and <TimerSeconds
+            ||opening&&(clock.CurrentDungeon!=0||progress.Phase!=0||progress.Cleared.Count!=0||reset!=0)
+            ||includeParticipants&&clock.CurrentDungeon==0)
+            throw new ProtocolException("Invalid Ozma guide clock or progress");
+        ushort actor=Actor(leader.Actor);
+        int cycle=elapsed-reset;
+        byte tower=cycle>=TimerSeconds?BoardOpen:reset==0?BoardHidden:BoardClosed;
+        var board=OzmaBoard(clock.CurrentDungeon,progress.Phase,fork,terror,tower,finished);
+        var notices=new List<(ushort Opcode,byte[] Body)>(8);
+        if(includeParticipants)
+            notices.Add((571,new PacketWriter(9).U8(1).U32(clock.CurrentDungeon).U8(1).U8(1).U16(actor).Bytes()));
+        if(!terror)
+        {
+            int next=Math.Min(GuideSeconds,reset+(cycle/TimerSeconds+1)*TimerSeconds);
+            notices.Add((583,new PacketWriter(13).U8(tower==BoardOpen?(byte)2:(byte)1).U32(TimedDungeon)
+                .U32(clock.StartedAt+(uint)next).I32(next-elapsed).Bytes()));
+        }
+        // 王座已通关时只更新地图，不能重置首领血量或重新宣告运行中。
+        if((opening||changed)&&!finished)notices.Add((570,OzmaSymbols(progress.Phase,fork,terror)));
+        notices.Add((572,board));
+        if(finished)return notices;
+        // N584 的 0 是战斗计时，单人模式两阶段共用 SINGLE RAID TIME OVER。
+        notices.Add((584,new PacketWriter(5).U8(0).I32(GuideSeconds-elapsed).Bytes()));
+        if(opening||changed&&progress.Phase==1)
+        {
+            var state=RunningState();
+            state[1]=progress.Phase;
+            notices.Add((StateOpcode,state));
+        }
+        notices.Add((2066,GuideSanity(actor)));
+        if(opening)
+        {
+            var name=EncodeText(leader.Name,MaximumNameBytes);
+            notices.Add((1615,new PacketWriter().U16(1).U32(11).U16(1).Block(name).U32(0).Bytes()));
+        }
+        if(opening||includeStatus)notices.Add((1330,GuideStatus()));
+        return notices;
+    }
+
+    private static byte[] OzmaBoard(uint current,byte phase,bool fork,bool terror,byte tower,bool finished)
+    {
+        // 奥兹玛统一按编号排序。仅从已完成地下城推导明确的地图联动，不替未上报的支线首领记击杀。
+        ReadOnlySpan<uint> first=[
+            100000593,100000594,100000595,100000596,100000598,100000599,100000600,100000601,
+            100000603,100000604,100000605,100000606,GuideEntrance,GuideTerror,400001553,TimedDungeon];
+        ReadOnlySpan<uint> second=[100000608,100000609,100000611,100000612,GuideThrone];
+        var dungeons=phase==0?first:second;
+        var board=new PacketWriter(6+5*dungeons.Length).U8(phase).U8((byte)dungeons.Length);
+        bool valid=current==0;
+        foreach(uint dungeon in dungeons)
+        {
+            byte state=dungeon switch
+            {
+                100000593 or 100000594 or 100000595=>BoardOpen,
+                100000596=>fork?BoardCleared:BoardHidden,
+                GuideEntrance=>fork?BoardCleared:BoardOpen,
+                100000598 or 100000599 or 100000600=>fork?BoardOpen:BoardHidden,
+                100000601=>terror?BoardCleared:BoardHidden,
+                GuideTerror=>terror?BoardCleared:fork?BoardOpen:BoardHidden,
+                TimedDungeon=>tower,
+                GuideThrone=>finished?BoardCleared:BoardOpen,
+                _=>BoardHidden
+            };
+            if(dungeon==current&&state==BoardOpen&&dungeon is GuideEntrance or GuideTerror or TimedDungeon or GuideThrone)
+                valid=true;
+            board.U32(dungeon).U8(state);
+        }
+        if(!valid)throw new ProtocolException("Current dungeon is not open on the Ozma guide board");
+        return board.U32(current).Bytes();
+    }
+
+    private static byte[] OzmaSymbols(byte phase,bool fork,bool terror)
+    {
+        // 本版 ozma.etc.symbol 的 100 个符号。107、129 是开场初始化和路线类型。
+        ReadOnlySpan<(int First,int Last)> ranges=[
+            (51,71),(102,107),(121,126),(129,129),(140,140),(201,223),(227,242),(245,264),(300,305)];
+        var symbols=new PacketWriter(801).U8(100);
+        foreach(var (first,last) in ranges)
+            for(int id=first;id<=last;id++)
+                symbols.I32(id).I32(id switch
+                {
+                    107 or 129=>1,
+                    51 when fork=>1, // 100000596 DGN HP
+                    105 when terror=>1, // 1PHASE SUCCESS
+                    106 or 239 when phase==1=>1, // 2PHASE INIT / OZMA 1PHASE
+                    237 or 302 or 303 when phase==1=>10000, // OZMA HP / PATTERN HP / PATTERN MAX HP
+                    _=>0
+                });
+        return symbols.Bytes();
+    }
+}

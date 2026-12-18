@@ -63,6 +63,7 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     public uint ResourceVariant {get;init;}
     public uint EntryTicketCount {get;init;}
     public LocalWisdomReward? WisdomReward {get;init;}
+    [JsonIgnore] public LocalOzmaRewards? OzmaRewards {get;init;}
     public ImmutableArray<LocalWisdomPass> WisdomPasses {get;init;}=[];
     // Local reward-owner scope for completion, card and quest reward pools,
     // independent of the PVF monster ground-drop qualification below.
@@ -117,6 +118,7 @@ public interface ILocalDungeonCatalog
 {
     // An isolated guide run never grants a town selector permission.
     LocalDungeonDefinition? OzmaGuideEntrance=>null;
+    LocalDungeonDefinition? OzmaGuideDungeon(uint id)=>id==LocalOzmaGuide.Entrance?OzmaGuideEntrance:null;
     LocalRubyResources? RubyResources=>null;
     // Diagnostic metadata only; never grants selector or entry permission.
     byte? MinimumEntryLevel(int gate,uint id,LocalCharacter character)=>null;
@@ -257,7 +259,11 @@ public sealed record LocalDungeonFollowCommand(LocalDungeonState Leader,byte Par
 public sealed record LocalDungeonPartyRosterCommand(Guid RunId,byte PartyMemberCount,ImmutableHashSet<ushort> PartyActors) : SessionCommand;
 public sealed record LocalDungeonSceneControlCommand(byte State,byte Kind) : SessionCommand;
 public sealed record LocalDungeonMoveCommand(byte X,byte Y) : SessionCommand
-{ public bool Layer { get; init; } public ushort Sequence { get; init; } }
+{
+    public bool Layer { get; init; }
+    public ushort Sequence { get; init; }
+    public (Guid Run,uint Map,byte X,byte Y)? ExpectedRoom {get;init;}
+}
 public sealed record LocalDungeonDrainWisdomLayerCommand(Guid RunId,ushort Sequence) : SessionCommand;
 public static class LocalDungeonNavigation
 {
@@ -429,14 +435,14 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 ||LocalRaid.EntryFlags(character).GetValueOrDefault((ushort)12422)==0
                 ||catalog.OzmaGuideEntrance is not {Id:LocalOzmaGuide.Entrance}
                 ||command is LocalDungeonFollowCommand or LocalDungeonPartyRosterCommand
-                ||command is LocalDungeonEnterCommand e&&(!e.NormalOptions||e.Dungeon!=LocalOzmaGuide.Entrance
+                ||command is LocalDungeonEnterCommand e&&(!e.NormalOptions||!raid.Guide.Open(e.Dungeon,timer.Elapsed(TimeProvider.System))
                     ||e.Difficulty!=0||e.ChallengeStage!=0||e.QuestHint!=0)
-                ||command is LocalDungeonSelectCommand s&&s.Target!=LocalOzmaGuide.Entrance
+                ||command is LocalDungeonSelectCommand s&&!raid.Guide.Open(s.Target,timer.Elapsed(TimeProvider.System))
                 ||command is not LocalDungeonSelectCommand&&(!current||run.Gate!=LocalOzmaGuide.Gate))
-                return Result(LocalDungeonStatus.Rejected,run,reason:"Raid requires a running Ozma guide and its first map");
+                return Result(LocalDungeonStatus.Rejected,run,reason:"Raid requires a running Ozma guide and an unlocked map");
         }
-        else if(command is LocalDungeonSelectCommand {Target:LocalOzmaGuide.Entrance}
-            or LocalDungeonEnterCommand {Dungeon:LocalOzmaGuide.Entrance})
+        else if(command is LocalDungeonSelectCommand {Target:>=400001551 and <=400001555}
+            or LocalDungeonEnterCommand {Dungeon:>=400001551 and <=400001555})
             return Result(LocalDungeonStatus.Rejected,run,reason:"Ozma guide is not a town dungeon");
         CommandEffect Unavailable(uint target,string reason)
         {
@@ -504,7 +510,9 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(loading)return Result(LocalDungeonStatus.Rejected,run,reason:"A run is already active");
                 int? gate=guide?LocalOzmaGuide.Gate:towns.DungeonGate(character.Town,character.Area);
                 if(gate is null)return Result(LocalDungeonStatus.Rejected,run,reason:"Current area is not a supported dungeon gate");
-                ImmutableArray<uint> permissions=guide?[LocalOzmaGuide.Entrance]:catalog.AvailableForCharacter(gate.Value,character);
+                if(guide&&catalog.OzmaGuideDungeon(select.Target) is null)
+                    return Result(LocalDungeonStatus.Rejected,run,reason:"No verified Ozma guide resource");
+                ImmutableArray<uint> permissions=guide?[select.Target]:catalog.AvailableForCharacter(gate.Value,character);
                 if(select.Target!=0 && !permissions.Contains(select.Target))
                     return Unavailable(select.Target,"Target is not permitted by this gate and level");
                 // The native target handshake continues directly to entry. Reopening
@@ -524,6 +532,15 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 }
                 return await Selector(LocalDungeonStatus.SelectorOpened,selector,true);
             case LocalDungeonEnterCommand enter:
+                if(!current&&context.Snapshot.Get<LocalDungeonSettlementState>() is
+                    {ExitDungeon:LocalWisdomRules.Dungeon,ExitGate:LocalWisdomRules.Gate,ExitOption:0,WisdomRetry:{} retry} previous
+                    &&previous.Exited(account,run)&&previous.RunId!=Guid.Empty&&retry.Matches(channel,character,enter))
+                {
+                    // Local only: rejected attempts retain Idle. A committed
+                    // entry consumes the marker together with the new run.
+                    run=new(context.SessionId,account.Epoch,character.Id,LocalDungeonPhase.Selecting,LocalWisdomRules.Gate,[enter.Dungeon]);
+                    current=true;
+                }
                 if(!current || (!enter.NormalOptions&&!enter.TrainingOptions) || !run.Permissions.Contains(enter.Dungeon))
                     return Unavailable(enter.Dungeon,"Unsupported options or no current selector permission");
                 if(LocalFarmingDungeonRules.Challenge(enter.Dungeon)
@@ -606,9 +623,14 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     catch(Exception error) when(error is InvalidDataException or JsonException)
                     {return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
                 }
-                try{definition=guide?catalog.OzmaGuideEntrance:catalog.GetForCharacter(run.Gate,selectedDungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage);}
+                try{definition=guide?catalog.OzmaGuideDungeon(selectedDungeon):catalog.GetForCharacter(run.Gate,selectedDungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage);}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 if(definition is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary PVF maze is available");
+                if(guide&&selectedDungeon is LocalOzmaRun.Terror or LocalOzmaRun.Throne
+                    &&(definition.OzmaRewards is not {} reward||reward.Dungeon!=selectedDungeon||reward.ResourceHash.Length!=64))
+                    return Result(LocalDungeonStatus.Rejected,run,reason:"Missing guide reward resources");
+                if(guide&&definition is not {EntryFatigueCost:0,RoomFatigueCost:0,DisableExperience:true,DisableDrops:true,DisableClearReward:true,UsesOrdinaryRewards:false})
+                    return Result(LocalDungeonStatus.Rejected,run,reason:"Invalid guide reward or fatigue policy");
                 if(definition.Id==LocalWisdomRules.Dungeon&&assetsStore is null)
                     return Result(LocalDungeonStatus.Rejected,run,reason:"Wisdom requires the durable ticket and fatigue transaction");
                 if(LocalAbaddonRules.Supported(enter.Dungeon)
@@ -751,6 +773,9 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
             }
             case LocalDungeonMoveCommand move:
                 if(!current||!loading||run.Death is not null)return Result(LocalDungeonStatus.Rejected,run,reason:"No living player in the current room");
+                if(move.ExpectedRoom is {} expected&&(run.Phase!=LocalDungeonPhase.Ready||run.DungeonCleared||run.Room is not {} origin
+                    ||expected!=(run.RunId,origin.MapId,origin.X,origin.Y)))
+                    return Result(LocalDungeonStatus.Rejected,run,reason:"Room changed before movement");
                 if(LocalAbaddonMechanicsRules.Failed(run))return Result(LocalDungeonStatus.Rejected,run,reason:"Abaddon attempt has failed");
                 if(run.Definition?.Tournament is not null)return Result(LocalDungeonStatus.Rejected,run,reason:"Tournament rounds share one arena and do not use room movement");
                 var room=run.Room??run.Definition!.Start;

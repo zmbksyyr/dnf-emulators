@@ -22,6 +22,7 @@ internal static partial class QuestDungeonCompletionTests
         yield return("Quest3145 and3198 weapon acquisition preserves pinned skill permissions and rejects malformed templates",RewardWeaponPermissions);
         foreach(var test in MixedCases())yield return test;
         yield return("Dungeon mainline acceptance preserves prerequisites scene fences and initial objectives across reconnect",MainlineAcceptance);
+        yield return("Dungeon standalone 31 accepts only current PVF objectives without retroactive progress",StandaloneAcceptance);
         yield return("Real TCP dungeon mainline accept31 projects once and rejects completion in the previous maze",MainlineAcceptanceTcp);
         yield return("Quest dungeon completion enforces loaded living current owner and saved objective evidence",Eligibility);
         yield return("Dungeon NPC material hand-in admits only a connected parentless epic seek-and-meet goal and debits materials once",DungeonNpcHandIn);

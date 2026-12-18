@@ -16,6 +16,7 @@ internal static class RaidPacketTests
         yield return("Raid query counters, rejection, departure and state reset have independent byte vectors",Responses);
         yield return("Ozma guide starts once and coalesces late clock ticks through expiration",Countdown);
         yield return("Ozma guide notices track stage time, board, entry and sanity",Ozma);
+        foreach(var item in RaidProgressPacketTests.Cases())yield return item;
         yield return("Native raid entrance flags respect level and active quests without changing completion records",EntranceFlags);
     }
 
