@@ -878,7 +878,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         if(command.Option==1&&!old.LayoutSent&&proof.Oculus is null&&run.Definition?.Abaddon!=true
             &&run.Definition?.DisableClearReward!=true&&run.Definition?.UsesOrdinaryRewards!=false)
             return Reject("Select-other exit before native card layout");
-        var state=old with {ExitOption=command.Option,ExitBody=body,ExitDungeon=run.Definition!.Id,ExitGate=run.Gate};
+        var state=old with {ExitOption=command.Option,ExitBody=body,ExitDungeon=run.Definition!.Id,ExitGate=run.Gate,ExitDifficulty=run.Definition.Difficulty};
         // Reuse the actual return transaction and town recovery barrier. No
         // reward or second transaction is introduced by the option handshake.
         // Pass only the already-read candidate to the nested return operation;
@@ -927,7 +927,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             LocalDungeonSettlementStatus.ChoicePreview,account,run,old,before));
         // This is an exit projection, never a fabricated result/card receipt.
         var state=new LocalDungeonSettlementState(run.Owner,run.Epoch,run.CharacterId,run.RunId,boss)
-            {ExitOption=command.Option,ExitBody=body,ExitDungeon=run.Definition!.Id,ExitGate=run.Gate,
+            {ExitOption=command.Option,ExitBody=body,ExitDungeon=run.Definition!.Id,ExitGate=run.Gate,ExitDifficulty=run.Definition.Difficulty,
                 WeiyangReservedReturn=run.WeiyangEntry is not null&&command.WeiyangReservedReturn,
                 WeiyangExit=run.WeiyangEntry is not null,ResultSent=run.WeiyangEntry is not null&&old?.Current(account,run)==true&&old.ResultSent};
         // Pass only the already-read candidate to the nested return operation;

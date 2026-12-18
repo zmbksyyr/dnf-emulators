@@ -13,6 +13,8 @@ public sealed record LocalDungeonSettlementState(Guid Owner,long Epoch,ushort Ch
     public string? ExitBody { get; init; }
     public uint ExitDungeon { get; init; }
     public int ExitGate { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public byte ExitDifficulty { get; init; }
     public bool PaidCardRevealed { get; init; }
     public bool TournamentExit {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
