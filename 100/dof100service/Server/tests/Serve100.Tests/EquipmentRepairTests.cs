@@ -46,6 +46,10 @@ internal static class EquipmentRepairTests
         Check.Equal(new LocalEquipmentRepairRequest(3,12,65535,0,0),LocalEquipmentRepairPackets.Read(Convert.FromHexString("030C00FFFF000000")));
         Check.Equal(new LocalEquipmentRepairRequest(0,11,65535,0,0),LocalEquipmentRepairPackets.Read(Convert.FromHexString("000B00FFFF000000")));
         Check.Equal(new LocalEquipmentRepairRequest(0,65535,1,0,0),LocalEquipmentRepairPackets.Read(Convert.FromHexString("00FFFF0100000000")));
+        Check.Equal(new LocalEquipmentRepairRequest(0,65535,65535,0,0),
+            LocalEquipmentRepairPackets.Read(Convert.FromHexString("00FFFFFFFF0000000000000000000000")));
+        Check.Bytes(Convert.FromHexString("0129DA127F00FFFF0000"),LocalEquipmentRepairPackets.Repaired(2131941929,0,65535));
+        Check.Throws<ProtocolException>(()=>LocalEquipmentRepairPackets.Read(Convert.FromHexString("00FFFFFFFF0000000000000000000001")));
         Check.Bytes(Convert.FromHexString("01E8030000030C000000"),LocalEquipmentRepairPackets.Repaired(1000,3,12));
         foreach(string hex in new[]{"","00000000000000","030C00010000000000","010C000100000000"})
             Check.Throws<ProtocolException>(()=>LocalEquipmentRepairPackets.Read(Convert.FromHexString(hex)));
