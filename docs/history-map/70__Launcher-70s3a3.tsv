@@ -1,0 +1,8 @@
+# upstream: https://github.com/Meowmeow-creator/Launcher-70s3a3.git
+# rewritten_to: 70/Launcher-70s3a3/
+# command: git filter-repo --strip-blobs-bigger-than 20M --to-subdirectory-filter 70/Launcher-70s3a3 --force
+# note: new=0000000000000000000000000000000000000000 means the commit became empty after stripping blobs >20MB and was dropped
+old                                      new
+9a1e05b3e783858274a848a205ccc2f842724942 80e8ab6ca051fa0638635f73eec2d15b642252c3
+cd3025fd0673bdb1e3d4b93b8918aac9b899262b a0d47d155fb54da9baaa4987e062ac5b6add789f
+fe0f87b9970708eae75d5b7380d2ae0c13d49670 3bb0239beac61cb762985d5a3c57b80048bb99f1
