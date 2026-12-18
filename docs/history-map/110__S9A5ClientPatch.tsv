@@ -1,0 +1,6 @@
+# upstream: https://github.com/DogDogWoW/S9A5ClientPatch.git
+# rewritten_to: 110/S9A5ClientPatch/
+# command: git filter-repo --strip-blobs-bigger-than 20M --to-subdirectory-filter 110/S9A5ClientPatch --force
+# note: new=0000000000000000000000000000000000000000 means the commit became empty after stripping blobs >20MB and was dropped
+old                                      new
+54670baa7b9b0e7f7f22abdb039795e8387bb45b 6ce4cc450a1a4658eee5fda2ca82ea1a319a0186
