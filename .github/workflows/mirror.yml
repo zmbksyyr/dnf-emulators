@@ -22,10 +22,34 @@ jobs:
       - name: Check out aggregate repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Set mirror timestamp (Asia/Shanghai)
         run: echo "MIRROR_TS=$(TZ=Asia/Shanghai date +'%Y-%m-%d-%H%M%S')" >> "$GITHUB_ENV"
+
+      - name: Install git-filter-repo
+        run: |
+          if command -v git-filter-repo >/dev/null 2>&1; then
+            git-filter-repo --version
+            exit 0
+          fi
+          installed=0
+          for attempt in 1 2 3; do
+            if sudo curl -fsSL https://raw.githubusercontent.com/newren/git-filter-repo/main/git-filter-repo -o /usr/local/bin/git-filter-repo && sudo chmod +x /usr/local/bin/git-filter-repo; then
+              installed=1
+              break
+            fi
+            sleep 5
+          done
+          if [ "$installed" -ne 1 ]; then
+            echo "Fallback: installing git-filter-repo via pip"
+            python3 -m pip install --break-system-packages --quiet git-filter-repo || true
+          fi
+          if ! command -v git-filter-repo >/dev/null 2>&1; then
+            echo "::error::git-filter-repo is not available"
+            exit 1
+          fi
+          git-filter-repo --version
 
       - name: Remove legacy group directories (one-off layout migration)
         run: |
@@ -84,7 +108,7 @@ jobs:
               fail=$((fail + 1))
               continue
             fi
-            # 同步上游源码（含各仓库自己的 README）到目标目录，仅排除 .git（浅克隆，不带上游历史）
+            # 同步上游源码（含各仓库自己的 README）到目标目录，仅排除 .git（main 只放快照，完整历史见 mirror/ 分支）
             rsync -a --delete \
               --exclude='.git' \
               --exclude='.mirror-meta.json' \
@@ -145,8 +169,85 @@ jobs:
             git push origin HEAD:${{ github.ref_name }}
           fi
 
+      # 把每个上游的完整 git 历史镜像到独立命名空间，与 main 的快照目录树互不干扰：
+      #   refs/heads/* -> refs/heads/mirror/<LEVEL>/<DIR>/*   （保留全部分支）
+      #   refs/tags/*  -> refs/tags/mirror/<LEVEL>/<DIR>/*
+      # 95JP-Store 历史含 90MB 分卷二进制，推送前用 git-filter-repo 剔除 >20MB 的 blob 做瘦身。
+      - name: Mirror upstream git histories
+        timeout-minutes: 60
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          REPOS=(
+            "70|Server-70s3a3|https://github.com/Meowmeow-creator/Server-70s3a3.git"
+            "70|Launcher-70s3a3|https://github.com/Meowmeow-creator/Launcher-70s3a3.git"
+            "85|rednf|https://github.com/LoyieKing/rednf.git"
+            "86|86JP|https://gitgud.io/rewio/86JP.git"
+            "86|86JPGMTool|https://gitgud.io/rewio/86JPGMTool.git"
+            "86|S4A12ClientPatch|https://gitgud.io/rewio/S4A12ClientPatch.git"
+            "86|ServerS4A21|https://gitgud.io/rewio/ServerS4A21.git"
+            "86|S4A21GmTool|https://gitgud.io/rewio/S4A21GmTool.git"
+            "86|S4A21ClientPatch|https://gitgud.io/rewio/S4A21ClientPatch.git"
+            "90|ServerS5A3|https://github.com/Cec1c/ServerS5A3.git"
+            "90|PurpleMagic|https://github.com/Cec1c/PurpleMagic.git"
+            "90|DNF90GM|https://github.com/Cec1c/DNF90GM.git"
+            "95|95JP-Store|https://github.com/skyhen/95JP-Store.git"
+            "95|ServerS5A9|https://github.com/Cec1c/ServerS5A9.git"
+            "100|poemtry-of-elves|https://gitlab.com/ilzr1314/poemtry-of-elves.git"
+            "110|110cn|https://github.com/1906879626/110cn.git"
+            "110|S9A5Server|https://github.com/DogDogWoW/S9A5Server.git"
+            "110|S9A5ClientPatch|https://github.com/DogDogWoW/S9A5ClientPatch.git"
+          )
+          AGG_URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          TMP="$(mktemp -d)"
+          ok=0
+          failed=0
+          for entry in "${REPOS[@]}"; do
+            IFS='|' read -r level dir url <<< "$entry"
+            hsrc="$TMP/hist/$dir"
+            mkdir -p "$TMP/hist"
+            cloned=0
+            for attempt in 1 2 3; do
+              rm -rf "$hsrc"
+              if git clone --mirror "$url" "$hsrc"; then cloned=1; break; fi
+              sleep $((10 * attempt))
+            done
+            if [ "$cloned" -ne 1 ]; then
+              echo "::warning::History clone failed for $dir ($url); keeping existing history branches."
+              failed=$((failed + 1))
+              continue
+            fi
+            extra=""
+            if [ "$dir" = "95JP-Store" ]; then
+              # 瘦身：剔除历史中单个大于 20MB 的 blob（再战魔界 7z / pvf / exe 的 90MB 分卷等），
+              # 保留全部 commit 的作者、时间、说明与其他文件的历史；当前快照仍在 main 的 95/95JP-Store。
+              git -C "$hsrc" filter-repo --strip-blobs-bigger-than 20M --force
+              extra=" (slim: strip blobs > 20M)"
+            fi
+            git -C "$hsrc" remote add aggregate "$AGG_URL"
+            push_refs=()
+            if [ -n "$(git -C "$hsrc" for-each-ref --format='%(refname)' refs/heads)" ]; then
+              push_refs+=("refs/heads/*:refs/heads/mirror/$level/$dir/*")
+            fi
+            if [ -n "$(git -C "$hsrc" for-each-ref --format='%(refname)' refs/tags)" ]; then
+              push_refs+=("refs/tags/*:refs/tags/mirror/$level/$dir/*")
+            fi
+            if [ "${#push_refs[@]}" -gt 0 ]; then
+              git -C "$hsrc" push --force --prune aggregate "${push_refs[@]}"
+            fi
+            commits="$(git -C "$hsrc" rev-list --all --count)"
+            echo "Mirrored history $dir -> mirror/$level/$dir/* ($commits commits)$extra"
+            ok=$((ok + 1))
+          done
+          {
+            echo "HIST_OK=$ok"
+            echo "HIST_FAILED=$failed"
+          } >> "$GITHUB_ENV"
+
       - name: Summary
         run: |
           echo "### Daily mirror $MIRROR_TS" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Failed clones: ${FAILED_COUNT:-0}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Failed snapshot clones: ${FAILED_COUNT:-0}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Upstreams configured: 18" >> "$GITHUB_STEP_SUMMARY"
+          echo "- History mirrors updated: ${HIST_OK:-0}; failed: ${HIST_FAILED:-0}" >> "$GITHUB_STEP_SUMMARY"
