@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics;
 namespace Serve100.Game;
 
 // Null is the historical direct-town policy. Only newly created, resource-backed
@@ -8,6 +9,13 @@ public sealed record LocalTutorialDefinition(byte Job,LocalDungeonDefinition Dun
 public interface ILocalTutorialCatalog { LocalTutorialDefinition? Get(byte job); }
 public sealed record LocalTutorialCompleteCommand(Guid ReturnRun=default):SessionCommand;
 public sealed record LocalTutorialFinishRunCommand(Guid RunId):SessionCommand;
+public sealed record LocalTutorialSceneCommand(Guid RunId,bool PlayResult):SessionCommand;
+public sealed record LocalTutorialScene(ushort Actor,uint ElapsedMilliseconds,bool ResultSent=false);
+public sealed record LocalTutorialSceneOutcome(LocalCharacter Character,LocalDungeonState Run):IModuleOutcome
+{
+    public string Status=>Run.TutorialScene!.ResultSent?"TutorialPlayResult":"TutorialRoomCleared";
+    public ImmutableArray<IModuleState> StateChanges=>[Run];
+}
 public sealed record LocalTutorialAutoEntryCommand(long Epoch,ushort Character,string ResourceHash):SessionCommand;
 public sealed record LocalTutorialCompletionPlan(LocalCharacter Character,LocalAssetsSnapshot Assets,LocalTutorialDefinition Definition);
 public sealed record LocalTutorialOutcome(bool Completed,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,string? Reason=null):IModuleOutcome
@@ -40,7 +48,7 @@ public static class LocalTutorialRules
             Gameplay=c.Gameplay with {Tutorial=c.Gameplay.Tutorial! with {Completed=true}}};
         return new(next,assets,definition);
     }
-    public static void RequireClearedOpening(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalTutorialDefinition definition,
+    public static ushort RequireClearedOpening(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalTutorialDefinition definition,
         LocalDungeonState run,Guid runId)
     {
         if(runId==Guid.Empty||run.RunId!=runId||!run.Current(account)||run.Gate!=Gate||run.Phase!=LocalDungeonPhase.Ready
@@ -52,11 +60,16 @@ public static class LocalTutorialRules
         // Opening maps may have no type3 boss. Use the frozen terminal room
         // and real death receipts, without changing ordinary clear eligibility.
         ushort first=LocalDungeonNavigation.ActorBase(run);
-        bool committedClear=false;
+        ushort clearActor=0;
         for(int i=0;i<room.Monsters.Length;i++)
             if(room.Monsters[i].BlocksRoom)
-                committedClear|=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,checked((ushort)(first+i))).RoomCleared;
-        if(!committedClear)throw new InvalidDataException("Opening terminal clear receipt is missing");
+            {
+                ushort actor=checked((ushort)(first+i));
+                if(!LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,actor).RoomCleared)continue;
+                if(clearActor!=0)throw new InvalidDataException("Opening terminal clear receipt is ambiguous");
+                clearActor=actor;
+            }
+        return clearActor!=0?clearActor:throw new InvalidDataException("Opening terminal clear receipt is missing");
     }
     public static LocalCharacter Restore(LocalCharacter next,LocalCharacter before)=>next with
         {Town=before.Town,Area=before.Area,X=before.X,Y=before.Y,Direction=before.Direction,State=before.State,RoomReturnPoint=before.RoomReturnPoint,
@@ -76,7 +89,7 @@ public sealed class LocalTutorialExecutor(ILocalEntryStore entryStore,ILocalAsse
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
         var account=context.Snapshot.Get<LocalAccountSnapshot>();
-        if(command is not (LocalTutorialCompleteCommand or LocalTutorialFinishRunCommand or LocalTutorialAutoEntryCommand) && (command is not LocalDungeonSelectCommand||account?.Selected is not {} selected||!LocalTutorialRules.Pending(selected)))
+        if(command is not (LocalTutorialCompleteCommand or LocalTutorialFinishRunCommand or LocalTutorialAutoEntryCommand or LocalTutorialSceneCommand) && (command is not LocalDungeonSelectCommand||account?.Selected is not {} selected||!LocalTutorialRules.Pending(selected)))
             return await inner.ExecuteAsync(command,context,token);
         if(account?.Selected is not {} c||!LocalEntryRules.Owns(account,context.SessionId))throw new LocalEntryLeaseException();
         var assets=await assetsStore.ReadAssetsAsync(account,token);
@@ -89,6 +102,30 @@ public sealed class LocalTutorialExecutor(ILocalEntryStore entryStore,ILocalAsse
                 ||context.Snapshot.Get<LocalChannelState>() is {Kind:not LocalChannelKind.Town})
                 return Reject("Tutorial requires the selected ordinary game channel");
             var definition=LocalTutorialRules.Match(c,catalog)??throw new InvalidDataException("No pending tutorial");
+            // A cleared opening advances the native scene only. C42 still owns
+            // the actual return. Do not grant ordinary settlement eligibility.
+            if(command is LocalTutorialSceneCommand scene)
+            {
+                var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
+                if(scene.PlayResult!=(run.TutorialScene is not null)||run.TutorialScene is {ResultSent:true})
+                    return Reject("Opening scene transition is early or already applied");
+                LocalAssetsRules.Validate(assets,account);
+                ushort actor=LocalTutorialRules.RequireClearedOpening(account,assets,definition,run,scene.RunId);
+                LocalTutorialScene next;
+                if(run.TutorialScene is {} started)
+                {
+                    if(started.Actor!=actor)return Reject("Opening terminal actor changed");
+                    next=started with {ResultSent=true};
+                }
+                else
+                {
+                    long now=Stopwatch.GetTimestamp();
+                    uint elapsed=run.StartedAtTimestamp<=0||now<run.StartedAtTimestamp?0:
+                        (uint)Math.Min(uint.MaxValue,(now-run.StartedAtTimestamp)*1000d/Stopwatch.Frequency);
+                    next=new(actor,elapsed);
+                }
+                return new("LocalTutorial",new LocalTutorialSceneOutcome(c,run with {TutorialScene=next}));
+            }
             if(command is LocalTutorialAutoEntryCommand automatic)
             {
                 var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;

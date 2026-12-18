@@ -1,8 +1,10 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
@@ -73,7 +75,7 @@ internal static class WeaponSkinTests
         var registry=new RouteRegistry(LocalWeaponSkinModule.Routes([new(new(TransportKind.Game,PacketDirection.ClientToServer,1,507),new UnexpectedUse())],prepare));
         var frames=new List<WirePacket>();
         var context=new RouteContext(owner,(raw,_)=>{frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},
-            (_,_)=>ValueTask.CompletedTask);
+            (_,_)=>ValueTask.CompletedTask){NativeChannelInformation=true};
         async Task Send(ushort op,ushort seq,byte[] body,bool success,params ushort[] notices)
         {
             frames.Clear();
@@ -113,12 +115,30 @@ internal static class WeaponSkinTests
         Check.Bytes(Convert.FromHexString("040100786900000000"),frames[2].Body);
         Check.True(!f.Assets.Items.Any(row=>row.InstanceId==item.InstanceId));
         saved=f.Facts();await Send(507,3,use,false);Check.Equal(saved,f.Facts());
-        await Send(1565,4,Select(27000),true,1546);Check.Bytes(Convert.FromHexString("0478690000"),frames[1].Body);
-        await f.Reconnect(Guid.NewGuid());
-        var state=f.Account.Selected!.Gameplay.WeaponSkins!;Check.True(state.Owned.SequenceEqual(new uint[]{27000})&&state.Selected==27000);
-        Check.True(f.Assets.Weapons.IsEmpty&&f.Assets.Items.Single().Count==1);
-        var clear=LocalWeaponSkinRules.Plan(f.Account,f.Assets,new(5,LocalWeaponSkinAction.Select,0,Guid.Empty,0,null));
-        using(var write=await f.Store.PrepareWeaponSkinAsync(f.Account,f.Assets,clear,default))write.Commit();
+        async Task SelectInTown(ushort sequence,uint weapon)
+        {
+            await Send(1565,sequence,Select(weapon),true,1546,2);
+            Check.Bytes(Convert.FromHexString(weapon==0?"0400000000":"0478690000"),frames[1].Body);
+            var appearance=frames[2].Body;
+            Check.Equal(sequence,frames[2].Sequence);
+            Check.Equal((byte)0,appearance[0]);
+            Check.Equal((byte)19,appearance[4]);
+            Check.Equal(weapon,BinaryPrimitives.ReadUInt32LittleEndian(appearance.AsSpan(5+120)));
+            Check.Equal(f.Account.Selected!.Id,BinaryPrimitives.ReadUInt16LittleEndian(appearance.AsSpan(5+140)));
+        }
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            await SelectInTown(4,27000);
+            saved=f.Facts();await Send(1565,5,Select(0)[..^1],false);Check.Equal(saved,f.Facts());
+            await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("SkinBoot"));
+            var state=f.Account.Selected!.Gameplay.WeaponSkins!;
+            Check.True(state.Owned.SequenceEqual(new uint[]{27000})&&state.Selected==27000);
+            Check.True(f.Assets.Weapons.IsEmpty&&f.Assets.Items.Single().Count==1);
+            await SelectInTown(6,0);
+        }
+        finally{NativeGameCodec.Enabled=previous;}
         await f.Reconnect(Guid.NewGuid());Check.Equal(0u,f.Account.Selected!.Gameplay.WeaponSkins!.Selected);
     }
 

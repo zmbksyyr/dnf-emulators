@@ -187,6 +187,7 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     public int NextGroundSlot { get; init; }=1;
     public ImmutableHashSet<(byte X,byte Y)> ClearedRooms { get; init; }=ImmutableHashSet<(byte,byte)>.Empty;
     public bool DungeonCleared { get; init; }
+    public LocalTutorialScene? TutorialScene {get;init;}
     public LocalRubyEntry? RubyEntry {get;init;}
     public LocalAbaddonEntry? AbaddonEntry {get;init;}
     public LocalAbaddonRoomClock? AbaddonClock {get;init;}
@@ -658,7 +659,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 var started=run with {Phase=LocalDungeonPhase.Loading,Definition=definition,RunId=Guid.NewGuid(),ActorFirst=allocation.First,
                     RewardLevel=character.Level,StartedAtTimestamp=Stopwatch.GetTimestamp(),DeadActors=ImmutableHashSet<ushort>.Empty,
                     DeadPassiveObjects=ImmutableHashSet<(byte,byte,uint)>.Empty,
-                    ClearedRooms=ImmutableHashSet<(byte,byte)>.Empty,DungeonCleared=false,ClearElapsedMilliseconds=0,MonsterExperienceTotals=[0,0,0,0],ProficiencyKills=null,
+                    ClearedRooms=ImmutableHashSet<(byte,byte)>.Empty,DungeonCleared=false,TutorialScene=null,ClearElapsedMilliseconds=0,MonsterExperienceTotals=[0,0,0,0],ProficiencyKills=null,
                     Room=definition.Start,Visited=ImmutableHashSet.Create((definition.Start.X,definition.Start.Y)),InitializedRooms=ImmutableHashSet<(byte,byte)>.Empty,
                     InCinematicLayer=false,TransitionMode=0,LastLayerSequence=null,PendingWisdomLayer=null,InitializedLayers=ImmutableHashSet<(byte,byte)>.Empty,
                     Seed=seed,RequestedDungeon=enter.Dungeon,RubyEntry=null,AbaddonEntry=null,AbaddonClock=null,AbaddonSymbols=0};

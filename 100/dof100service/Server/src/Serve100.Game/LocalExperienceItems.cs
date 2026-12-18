@@ -19,6 +19,7 @@ public sealed record LocalExperienceItemOutcome(LocalExperienceItemStatus Result
     LocalAssetsSnapshot? Assets,string? Reason=null,bool Apply=false,LocalExperienceItemReplay? Replay=null,
     uint ExperienceAward=0,bool InDungeon=false) : IModuleOutcome
 {
+    public uint? SourceTemplateId {get;init;}=Replay?.Request.TemplateId;
     public string Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null&&Replay is not null?[Account,Assets,Replay]:[];
 }
@@ -163,7 +164,9 @@ public sealed class LocalExperienceItemExecutor(ILocalAssetsStore store,ILocalEx
         var run=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
         var settlement=context.Snapshot.Get<LocalDungeonSettlementState>();
         bool inDungeon=run is not null&&LocalRevivalRules.Active(account,run);
-        CommandEffect Reject(LocalExperienceItemStatus status,string? reason=null)=>new("LocalExperienceItem",new LocalExperienceItemOutcome(status,account,assets,reason,InDungeon:inDungeon));
+        CommandEffect Reject(LocalExperienceItemStatus status,string? reason=null,uint? replayTemplate=null)=>
+            new("LocalExperienceItem",new LocalExperienceItemOutcome(status,account,assets,reason,InDungeon:inDungeon)
+                {SourceTemplateId=replayTemplate??use?.TemplateId});
         if(!LocalEntryRules.Owns(account,context.SessionId))return Reject(LocalExperienceItemStatus.LeaseLost);
         if(!LocalExperienceItemRules.CanUse(account,run,recovery,settlement))
             return Reject(LocalExperienceItemStatus.Rejected,"Experience item requires a living character in a ready town or loaded dungeon");
@@ -174,7 +177,7 @@ public sealed class LocalExperienceItemExecutor(ILocalAssetsStore store,ILocalEx
             if(context.Snapshot.Get<LocalExperienceItemReplay>() is {} replay&&replay.Scene==scene
                 &&(book is null?replay.Request==use:replay.Request.NativeBook&&replay.Request.Sequence==book.Sequence&&replay.Request.Slot==book.Slot)
                 &&replay.Revision==assets.Revision&&replay.AccountRevision==assets.AccountRevision)
-                return Reject(LocalExperienceItemStatus.Replay,"Already applied; return authoritative growth without applying the native callback twice");
+                return Reject(LocalExperienceItemStatus.Replay,"Already applied; return authoritative growth without applying the native callback twice",replay.Request.TemplateId);
             if(book is not null)
             {
                 var source=LocalItemRules.All(assets).SingleOrDefault(i=>i.Location==0&&i.Slot==book.Slot)

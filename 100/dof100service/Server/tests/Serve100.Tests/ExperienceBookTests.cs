@@ -21,6 +21,7 @@ internal static class ExperienceBookTests
     {
         yield return("Native books30 independent slot ACK vectors and closed six-source resource grammar",Resources);
         yield return("Native books all six awards one debit level100 guard replay and cold restoration",Lifecycle);
+        yield return("Native books30 level100 distinguishes SP and TP books without debiting inventory or points",SkillBookRefusal);
         yield return("Native books unknown COMMIT stops owner and recovers actual growth and quantity",Unknown);
         yield return("Native books30 actual slot3 TCP rollback ACK absolute progression replay and cold recovery",CommerceIntegrationTests.ExperienceBookTcp);
     }
@@ -75,7 +76,32 @@ internal static class ExperienceBookTests
         }
         var full=await Create();await full.Save(full.Account.Selected! with {Level=100,Gameplay=full.Account.Selected!.Gameplay with {Progression=full.Account.Selected.Gameplay.Progression with {Experience=495000}}});
         var rejected=await Executor(full.Store).ExecuteAsync(new LocalExperienceBookCommand(3,3),full.Context(),default);Check.Equal(LocalExperienceItemStatus.Rejected,((LocalExperienceItemOutcome)rejected.Outcome!).Result);
+        Check.Equal("角色已满级，无法使用经验书。",LocalExperienceItemModule.BookFailure((LocalExperienceItemOutcome)rejected.Outcome!));
         Check.Equal(1u,LocalItemRules.All(await full.Store.ReadAssetsAsync(full.Account,default)).Single().Count);
+    }
+    private static async Task SkillBookRefusal()
+    {
+        var f=await QuestCinematicTests.Fixture.Create("skill-books");var c=f.Account.Selected!;
+        await f.Save(c with {Level=100,Gameplay=c.Gameplay with {Progression=c.Gameplay.Progression with {Experience=495000,Sp=13,Tp=3,Hp=100,Mp=80}}});
+        uint[] ids=[1031,1038,1204,1205,80003];
+        var stack=new Catalog().Get(1034)!;
+        var next=LocalAssetsRules.PlanGrant(f.Account,f.Assets,ids.Select(id=>
+            LocalGiftBoxRules.Grant(stack with {TemplateId=id},1,DateTimeOffset.UtcNow)).ToArray());
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,next,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var executor=Executor(f.Store);string before=f.Facts();
+        foreach(uint id in ids)
+        {
+            var source=LocalItemRules.All(f.Assets).Single(r=>r.Template.TemplateId==id);
+            var effect=await executor.ExecuteAsync(new LocalExperienceBookCommand(1,source.Slot),f.Context(),default);
+            var result=(LocalExperienceItemOutcome)effect.Outcome!;
+            Check.True(effect.Prepared is null&&result.Result==LocalExperienceItemStatus.Rejected&&result.SourceTemplateId==id);
+            string kind=id is 1204 or 1205?"TP":"SP";
+            Check.Equal($"暂不支持使用这本 {kind} 技能书，道具未消耗。",LocalExperienceItemModule.BookFailure(result));
+        }
+        Check.Equal(before,f.Facts());
+        var items=LocalItemRules.All(await f.Store.ReadAssetsAsync(f.Account,default));
+        foreach(uint id in ids)Check.Equal(1u,items.Single(r=>r.Template.TemplateId==id).Count);
     }
     private sealed record Boot(QuestCinematicTests.Fixture F):IModuleOutcome
     {public string Status=>"BookBoot";public ImmutableArray<IModuleState> StateChanges=>[F.Account,F.Assets];}
@@ -115,11 +141,13 @@ internal static partial class CommerceIntegrationTests
         {
             using var socket=await f.Open();await Enter(socket);string path=Path.Combine(folder,"commerce.db");
             Sql(path,"CREATE TRIGGER reject_book BEFORE DELETE ON local_item_assets BEGIN SELECT RAISE(ABORT,'synthetic book debit rollback'); END");
-            await Send(socket,30,[3,0],31);Check.Bytes([0,0,0],(await Expected(socket,1,30,31)).Body);await Expected(socket,0,488,31);
+            await Send(socket,30,[3,0],31);Check.Bytes([0,0,0],(await Expected(socket,1,30,31)).Body);
+            Check.Bytes(LocalServerNoticePackets.Announcement("道具保存失败，请稍后重试。"),(await Expected(socket,0,488,31)).Body);
             Check.Equal(0UL,f.Account.Selected!.Gameplay.Progression.Experience);Check.Equal(1,LocalItemRules.All(await f.Store.ReadAssetsAsync(f.Account,default)).Length);Sql(path,"DROP TRIGGER reject_book");
             await Send(socket,30,[3,0],32);await BookProjection(socket,32,true);Check.Equal(100UL,f.Account.Selected!.Gameplay.Progression.Experience);Check.Equal((byte)2,f.Account.Selected.Level);
             await Send(socket,30,[3,0],32);await BookProjection(socket,32,false);Check.Equal(100UL,f.Account.Selected.Gameplay.Progression.Experience);
-            await Send(socket,30,[3,0],33);Check.Bytes([0,0,0],(await Expected(socket,1,30,33)).Body);await Expected(socket,0,488,33);
+            await Send(socket,30,[3,0],33);Check.Bytes([0,0,0],(await Expected(socket,1,30,33)).Body);
+            Check.Bytes(LocalServerNoticePackets.Announcement("暂时无法使用该道具，请确认物品栏位置、锁定状态和使用条件。"),(await Expected(socket,0,488,33)).Body);
         }
         await using(var f=await Fixture.Create(folder,experienceCatalog:catalog,items:catalog))
         {using var socket=await f.Open();await Enter(socket);Check.Equal(100UL,f.Account.Selected!.Gameplay.Progression.Experience);Check.Equal(0,LocalItemRules.All(await f.Store.ReadAssetsAsync(f.Account,default)).Length);}

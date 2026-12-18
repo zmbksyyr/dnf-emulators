@@ -13,12 +13,104 @@ internal static class GiftOrdinaryAcquisitionTests
     {
         yield return("Gift intact ordinary families preserve containers expiry and shared-material rejection",Rules);
         yield return("Gift fresh monster cards preserve ordinary state and reject ambiguous classifications",Cards);
+        yield return("Gift reward exceptions reject conflicting fields and unrelated item families",RewardGuards);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
         yield return("Actual gift intact disguise quality cube and material rewards retain complete acquisition",Actual);
         yield return("Actual gift fresh monster cards retain resource identity and ordinary professional slots",ActualCards);
         yield return("Actual revival coin sources credit the coin wallet while non-target gift rewards keep identity",ActualRevivalCoinGift);
+        yield return("Actual Toby conquest wisdom and golden ticket boxes grant complete rewards",ActualEventBoxes);
+    }
+    private static Task RewardGuards()
+    {
+        const string header="[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n[attach type]\n`[account]`\n";
+        const string box=header+"[stackable type]\n`[booster]` 0\n[usable period]\n7\n[stack limit]\n1\n";
+        void Reject(uint id,string text)=>Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(id,false,text,Hash));
+        Reject(490014072,box+"[usable period]\n8\n");
+        Reject(490014073,box+"[stack limit]\n2\n");
+        Reject(900101,box+"[usable period]\n7\n");
+        Reject(490017646,header.Replace("level]\n1","level]\n0")+"[stackable type]\n`[waste]` 0\n");
+        Reject(900101,header+"[stackable type]\n`[upgradable legacy]` 1\n[fix upgrade]\n0\n[int data]\n123 1000 1\n");
+        const string ticket="[stackable type]\n`[etc]` 1\n[usable period]\n30\n[stack limit]\n1\n"
+            +"[trade limit]\n1 `[account]`\n[check usable itemlevel]\n55 100\n[equipment amplify reinforcement ticket]\n7 30 `fixed` -1\n";
+        Reject(490708576,ticket);
+        Reject(490708575,ticket.Replace("amplify ",""));
+        Reject(490708575,ticket.Replace("55 100","55 105"));
+        return Task.CompletedTask;
+    }
+
+    private static Task ActualEventBoxes()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var resources=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var boxes=new LocalPvfGiftBoxCatalog(resources);
+        boxes.Prepare([490017643,490013868,490013873,490709097,490709477,490708560]);
+        LocalGiftBoxDefinition Box(uint id)=>boxes.Get(id)??throw new InvalidDataException($"{id}: {boxes.UnavailableReasons.GetValueOrDefault(id)}");
+        var now=DateTimeOffset.UtcNow;
+        var character=new LocalCharacter(1,0,"EVENT",0,100,0,0,new CommerceIntegrationTests.Characters().Get(0)!.Stats,38,0,0,0,0,0,Hash)
+            {Gameplay=LocalGameplayProfile.Empty with {Initialized=true,Progression=LocalProgressionState.Empty with {Hp=100}}};
+        var account=new LocalAccountSnapshot("local",Guid.NewGuid(),1,LocalEntryPhase.TownReady,[character],character,0);
+        LocalAssetsSnapshot Inventory(LocalItemTemplate template,uint count=1)
+        {
+            var grant=LocalGiftBoxRules.Grant(template,count,now);
+            var item=new LocalItemAsset(Guid.NewGuid(),template,count,0,74,grant.Attributes,grant.Raw119,[]);
+            return new(account.OwnerGuid,account.Epoch,character.Id,character.Revision,[]){Items=[item]};
+        }
+        LocalGiftBoxPlan Open(uint id,ulong roll=0)
+        {
+            var box=Box(id);
+            foreach(var entry in box.RandomPools.SelectMany(pool=>pool.Entries))
+                Check.True(entry.Reward.UnavailableReason is null,$"{id} -> {entry.Reward.TemplateId}: {entry.Reward.UnavailableReason}");
+            return LocalGiftBoxRules.Plan(account,Inventory(box.Template),74,[],box,now,random:_=>roll);
+        }
+        uint[] revivalSources=[490705120,490705688,490706536,490707049,490707729,490708953,490709465];
+        boxes.Prepare(revivalSources);
+        foreach(uint id in revivalSources)
+        {
+            var source=Box(id);
+            var result=LocalGiftBoxRules.Plan(account,Inventory(source.Template,3),74,[],source,now,random:_=>0,openCount:2);
+            Check.Equal(2L,result.Assets.Coin);
+            Check.Equal(1u,result.Assets.Items.Single().Count);
+            Check.Equal(id,result.Assets.Items.Single().Template.TemplateId);
+        }
+        Check.True(Open(490013868).Rewards.Select(r=>r.TemplateId).SequenceEqual([400330263u,490014273u,490013869u]));
+        var toby=Open(490017643);
+        Check.True(toby.Rewards.Select(r=>(r.TemplateId,r.Count)).SequenceEqual([(400330301u,1u),(490017646u,5u),(490017644u,1u)]));
+        Check.Equal(5u,toby.Assets.Items.Single(i=>i.Template.TemplateId==490017646).Count);
+        Check.True(Open(490013873).Rewards.Select(r=>r.TemplateId).SequenceEqual([490014071u,490014072u,490014073u]));
+        foreach(uint id in new uint[]{490014072,490014073})
+        {
+            Check.Equal(7*86400u,Box(id).Template.RelativeLifetimeSeconds);
+            Check.Equal(1u,Box(id).Template.StackLimit);
+            Check.Equal(3,Open(id).Rewards.Length);
+        }
+        foreach(var (roll,id) in new (ulong,uint)[]{(0,490708575),(8500,490708576),(9700,490708577),(9900,490708578)})
+        {
+            var reward=Open(490708560,roll).Rewards.Single();
+            Check.Equal(id,reward.TemplateId);
+            Check.True(reward.Template is {AccountAfterFirstTrade:true,RelativeLifetimeSeconds:2592000,StackLimit:1});
+        }
+        var lottery=new LocalPvfLotteryCatalog(resources);
+        foreach(uint id in new uint[]{490709097,490709477})
+        {
+            var box=Box(id);
+            var jars=box.Categories.SelectMany(c=>c.Rewards).Select(r=>r.TemplateId).ToArray();
+            Check.Equal(11,jars.Distinct().Count());
+            lottery.Prepare(jars);
+            foreach(var category in box.Categories)
+            foreach(var jar in category.Rewards)
+            {
+                var choice=LocalGiftBoxRules.Plan(account,Inventory(box.Template),74,[new(jar.TemplateId,0)],box,now,category.Index,category.SubIndex);
+                var source=choice.Assets.Items.Single().Template;
+                Check.Equal(jar.TemplateId,source.TemplateId);
+                Check.True(lottery.FindLottery(jar.TemplateId)!=null,$"{jar.TemplateId}: {lottery.Unavailable.GetValueOrDefault(jar.TemplateId)}");
+                var draw=LocalLotteryRules.Plan(account,Inventory(source),new(1,74),lottery,now,_=>0);
+                Check.Equal(LocalItemKind.Equipment,draw.Rewards.Single().Template!.Kind);
+            }
+            Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,Inventory(box.Template),74,[new(490708575,0)],box,now));
+        }
+        return Task.CompletedTask;
     }
     private static string Definition(string type)=>"[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n[stackable type]\n"+type+"\n[stack limit]\n1000\n[trade limit]\n1 `[account]`\n[usable period]\n30\n";
     private static Task Rules()

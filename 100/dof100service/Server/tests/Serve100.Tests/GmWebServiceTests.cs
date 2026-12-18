@@ -17,6 +17,8 @@ internal static class GmWebServiceTests
         foreach(var test in GmWebItemTests.Cases())yield return test;
         foreach(var test in GmMarketTests.Cases())yield return test;
         yield return("GM web equipment types use canonical frontend codes",EquipmentTypes);
+        yield return("GM web catalog ranks exact and continuous matches before ordered Chinese names",CatalogSearch);
+        yield return("GM web catalog keeps duplicate equipment names and distinguishes their jobs and origins",CatalogEquipment);
         yield return("GM web quest chain closures follow prerequisites dependencies and children",QuestClosures);
         yield return("GM web package job masks keep the all-jobs sentinel and single-job bits",PackageJobs);
         yield return("GM web item job labels convert to the frontend class mask",JobMasks);
@@ -169,6 +171,43 @@ internal static class GmWebServiceTests
             Check.Equal(authorized,status.GetProperty("onlineMailReady").GetBoolean());
             Check.Equal(authorized,string.IsNullOrEmpty(status.GetProperty("message").GetString()));
         }
+        return Task.CompletedTask;
+    }
+
+    private static Task CatalogSearch()
+    {
+        const string query="神兽装扮礼盒";
+        GmCatalogItem[] rows=
+        [
+            new(490709636,"stackable","booster selection","stackable/cash/chn_490709636.stk","神兽神器装扮1部位自选礼盒"),
+            new(10203,"stackable","etc","stackable/cash/test.stk","限时神兽装扮礼盒"),
+            new(123,"stackable","etc","stackable/cash/test2.stk",query),
+            new(11234,"stackable","etc","stackable/神奇兽装扮礼盒.stk","装扮神兽礼盒"),
+            new(45,"stackable","etc","stackable/cash/test3.stk","神兽装扮礼盒（永久）")
+        ];
+        uint[] Find(string? term)=>GmWebService.SearchCatalog(rows,term).Select(item=>item.Id).ToArray();
+        Check.True(Find(" "+query+" ").SequenceEqual(new uint[]{123,10203,45,490709636}));
+        Check.True(Find("123").SequenceEqual(new uint[]{123,11234}));
+        Check.True(Find("CASH/TEST2.STK").SequenceEqual(new uint[]{123}));
+        Check.True(Find("神兽神").SequenceEqual(new uint[]{490709636}));
+        Check.True(Find("神神兽").Length==0&&Find("兽神礼装").Length==0);
+        Check.True(Find("神兽1礼盒").Length==0&&Find("csh/tes").Length==0&&Find("*").Length==0);
+        Check.True(Find(null).SequenceEqual(rows.Select(item=>item.Id))&&Find("  ").SequenceEqual(Find(null)));
+        return Task.CompletedTask;
+    }
+
+    private static Task CatalogEquipment()
+    {
+        var first=new GmCatalogItem(101570499,"equipment","装备","equipment/character/swordman/avatar/face/101570499.equ",
+            "梦幻克隆装扮脸部",Jobs:"swordman,demonic swordman");
+        var second=first with {Id=101570532,Path="equipment/character/swordman/avatar/face/101570532.equ"};
+        var result=GmWebService.SearchCatalog([first,second],"梦幻脸部").ToArray();
+        Check.True(result.SequenceEqual(new[]{first,second}));
+        Check.Equal(second.Path,result.Skip(1).Take(1).Single().Path);
+        Check.Equal("鬼剑士（男）、黑暗武士",GmWebService.CatalogJobLabel(first.Jobs));
+        Check.Equal("鬼剑士（女）",GmWebService.CatalogJobLabel("[at swordman]"));
+        Check.Equal("全职业",GmWebService.CatalogJobLabel("all"));
+        Check.Equal("职业未识别",GmWebService.CatalogJobLabel("unknown"));
         return Task.CompletedTask;
     }
 

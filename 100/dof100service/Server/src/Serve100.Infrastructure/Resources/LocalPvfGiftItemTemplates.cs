@@ -31,10 +31,9 @@ public static class LocalPvfGiftItemTemplates
         if(reinforcementTicket&&!monsterSource)
         {
             var tickets=script.Fields.Where(f=>f.Name is "equipment reinforcement ticket" or "equipment amplify reinforcement ticket").ToArray();
-            // The 50/90-percent monthly rewards acquire the same intact ordinary
-            // ticket as the 100-percent family. Its use probability is resource data,
-            // not a grant-time roll or an equipment attribute.
-            if(tickets.Length!=1||!Regex.IsMatch(tickets[0].Value,@"^(7|10|11|12|13)\s+(50|90|100)\s+`fixed`\s+-1$",RegexOptions.CultureInvariant)
+            // The roll belongs to equipment crafting. Opening the box grants the intact ticket.
+            if(tickets.Length!=1||!(Regex.IsMatch(tickets[0].Value,@"^(7|10|11|12|13)\s+(50|90|100)\s+`fixed`\s+-1$",RegexOptions.CultureInvariant)
+                    ||IsGoldenAmplifyTicket(id,script,tickets[0]))
                 ||script.Section("stack limit") is {Length:>0} stackLimit
                     &&(!uint.TryParse(stackLimit,NumberStyles.None,CultureInfo.InvariantCulture,out uint maximum)||maximum==0)
                 ||script.Fields.Any(f=>f.Name=="action type"))
@@ -76,7 +75,10 @@ public static class LocalPvfGiftItemTemplates
         // These intact ordinary reward sources occur in the Battle Pass reward table.
         // Ordinary NPC shop products acquire the intact source into the main inventory;
         // random loot stays a later use effect owned by its own consumer.
-        bool lotterySource=!equipment&&(battlePassSource||monsterSource||shopProductSource)&&stackableType=="`[upgradable legacy]` 1";
+        bool wisdomJar=!equipment&&stackableType=="`[upgradable legacy]` 1"
+            &&(id is >=490709086 and <=490709096 or >=490709478 and <=490709488)
+            &&attach=="`[account]`"&&script.Section("fix upgrade")=="0"&&script.Section("int data").Length!=0;
+        bool lotterySource=!equipment&&(battlePassSource||monsterSource||shopProductSource||wisdomJar)&&stackableType=="`[upgradable legacy]` 1";
         // Their use effects remain outside this acquisition path.
         // Matched action29/275 sources use039E9EC0 -> ordinary03B038E0 independently of Battle Pass; use has its own owner.
         bool keyedRandomBox=!equipment&&stackableType=="`[random upgradable legacy]` 1"&&script.Section("action type")=="`[randombox]` 1";
@@ -113,7 +115,9 @@ public static class LocalPvfGiftItemTemplates
             && !(!equipment && attach is "`[trade limit]`" or "`[trade limit account]`"))
             throw new InvalidDataException("Gift acquisition requires unsupported attachment or sealing state: "+attach);
         long? expiration=Expiration(script.Section("expiration date"));
-        uint lifetime=RelativeLifetime(script.Section("usable period"));
+        // Both Lv95 sub-boxes repeat their own lifetime and stack size verbatim.
+        bool conquestBox=!equipment&&(id is 490014072 or 490014073)&&stackableType=="`[booster]` 0";
+        uint lifetime=RelativeLifetime(script.Section("usable period",allowIdentical:conquestBox));
         if(lifetime==0 && script.Fields.Any(f=>f.Name=="usable period" && f.Value.Length==0))
             throw new InvalidDataException("Gift relative lifetime is empty");
         bool daily=false;byte? weekly=null;
@@ -214,7 +218,9 @@ public static class LocalPvfGiftItemTemplates
             // A minimal storage definition reuses the established number/job/container validation.
             // The original resource hash remains the identity; no resource bytes are altered.
             string minimum=Default(script.Section("minimum level"),"1");
-            if(questTicket&&minimum=="0")minimum="1";
+            bool growthPotion=id==490017646&&stackableType=="`[waste]` 0"&&attach=="`[account]`"
+                &&script.Section("action type")=="`[quest_growth_drug]`"&&script.Section("maximum level")=="99";
+            if((questTicket||growthPotion)&&minimum=="0")minimum="1";
             string usableJobs=script.Section("usable job");
             // The five Ruby containers and their16 guide-stone box children put the attachment label in
             // the job block. Admit their intact, account-bound booster core
@@ -224,7 +230,7 @@ public static class LocalPvfGiftItemTemplates
                 &&stackableType=="`[booster]` 0"&&minimum=="1")usableJobs="`[all]`";
             string plain="[minimum level]\n"+minimum
                 +"\n[usable job]\n"+usableJobs+"\n[/usable job]\n[stackable type]\n`["
-                +storageType+"]` 0\n[stack limit]\n"+Default(script.Section("stack limit"),uint.MaxValue.ToString(CultureInfo.InvariantCulture))+"\n";
+                +storageType+"]` 0\n[stack limit]\n"+Default(script.Section("stack limit",allowIdentical:conquestBox),uint.MaxValue.ToString(CultureInfo.InvariantCulture))+"\n";
             result=LocalPvfItemTemplates.Parse(id,false,plain,hash);
         }
         if(emblem)result=result with {FirstBagSlot=289,LastBagSlot=360};
@@ -244,6 +250,13 @@ public static class LocalPvfGiftItemTemplates
     }
 
     private static string Default(string value,string fallback)=>value.Length==0?fallback:value;
+    private static bool IsGoldenAmplifyTicket(uint id,GiftResourceScript script,GiftResourceScript.Field ticket)
+    {
+        int level=id switch {490708575=>7,490708576=>10,490708577=>11,490708578=>12,_=>0};
+        return level!=0&&ticket.Name=="equipment amplify reinforcement ticket"&&ticket.Value==$"{level} 30 `fixed` -1"
+            &&script.Section("usable period")=="30"&&script.Section("trade limit")=="1 `[account]`"
+            &&script.Section("stack limit")=="1"&&script.Section("check usable itemlevel")=="55 100";
+    }
     private static void RequireUpgradeBuffSource(GiftResourceScript script,string type)
     {
         // These are intact stackable reward sources. The 1000 argument belongs
@@ -326,16 +339,14 @@ internal sealed class GiftResourceScript
         }
         Fields=fields;
     }
-    internal string Section(string name)
+    internal string Section(string name,bool allowIdentical=false)
     {
         string? value=null;
         foreach(var field in Fields)
         {
             if(field.Name!=name)continue;
             if(value is null){value=field.Value;continue;}
-            // Only identical attachment assignments may repeat; all other
-            // duplicate fields retain the same refusal.
-            if(name!="attach type"||field.Value!=value)
+            if(field.Value!=value||name!="attach type"&&!allowIdentical)
                 throw new InvalidDataException("Ambiguous gift resource field: "+name);
         }
         return value??"";
