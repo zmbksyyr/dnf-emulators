@@ -7,9 +7,9 @@ using System.Text.Json;
 
 namespace FreshRoot;
 
-// 统一徽章目录（由 pvf-s100 gen-emblems 从当前 PVF 生成）：
+// 统一徽章目录（从 Script.pvf 解析并经 PvfModuleCache 按指纹缓存）：
 // 徽章颜色/品级、时装初始插槽、徽章合成配方与随机池、时装分解配置、璀璨徽章升级映射。
-public sealed class EmblemCatalog
+public sealed partial class EmblemCatalog
 {
     public sealed record EmblemDef(int Grade, int Mask, int StackLimit);
     public sealed record AvatarDef(int Grade, int WornSlot, ushort[] Sockets);
@@ -18,32 +18,6 @@ public sealed class EmblemCatalog
     public sealed record Node(bool Leaf, Pool[] Pools);
     public sealed record Tier(int Min, int Max, uint[] Boosters);
     public sealed record Recipe(int Grade, int Count, uint Root);
-
-    private sealed class RawFile
-    {
-        public Dictionary<long, RawEmblem> Emblems { get; set; } = new();
-        public Dictionary<long, RawAvatar> Avatars { get; set; } = new();
-        public Dictionary<int, int> AvatarPoints { get; set; } = new();
-        public Dictionary<int, int> EmblemPoints { get; set; } = new();
-        public List<Tier> Tiers { get; set; } = new();
-        public Dictionary<long, Node> Nodes { get; set; } = new();
-        public List<Recipe> Compound { get; set; } = new();
-        public Dictionary<long, long> Upgrade { get; set; } = new();
-        public long UpgradeTicket { get; set; } = 490706394;
-        public long DrillItem { get; set; } = 7421;
-    }
-    private sealed class RawEmblem
-    {
-        public int Grade { get; set; }
-        public int Mask { get; set; }
-        public int StackLimit { get; set; }
-    }
-    private sealed class RawAvatar
-    {
-        public int Grade { get; set; }
-        public int WornSlot { get; set; } = -1;
-        public ushort[] Sockets { get; set; } = Array.Empty<ushort>();
-    }
 
     private readonly Dictionary<long, EmblemDef> _emblems = new();
     private readonly Dictionary<long, AvatarDef> _avatars = new();
@@ -56,27 +30,19 @@ public sealed class EmblemCatalog
     public long UpgradeTicket { get; }
     public long DrillItem { get; }
 
-    public static readonly Lazy<EmblemCatalog> Instance = new(() => new EmblemCatalog());
+    public static Lazy<EmblemCatalog> Instance = new(() => new EmblemCatalog());
     public static EmblemCatalog Current => Instance.Value;
 
     private EmblemCatalog()
     {
-        using var stream = typeof(EmblemCatalog).Assembly.GetManifestResourceStream("FreshRoot.emblem-catalog.json.gz")
-            ?? throw new InvalidOperationException("FreshRoot.emblem-catalog.json.gz is missing");
-        using var gz = new GZipStream(stream, CompressionMode.Decompress);
-        var raw = JsonSerializer.Deserialize<RawFile>(gz, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
-            ?? new RawFile();
-        foreach (var (id, e) in raw.Emblems)
-            _emblems[id] = new EmblemDef(e.Grade, e.Mask, e.StackLimit);
-        foreach (var (id, a) in raw.Avatars)
-            _avatars[id] = new AvatarDef(a.Grade, a.WornSlot, a.Sockets ?? Array.Empty<ushort>());
+        CachePayload raw = EnsurePayload();
+        foreach (var (id, e) in raw.Emblems ?? new()) _emblems[id] = e;
+        foreach (var (id, a) in raw.Avatars ?? new()) _avatars[id] = new AvatarDef(a.Grade, a.WornSlot, a.Sockets ?? Array.Empty<ushort>());
         _avatarPoints = raw.AvatarPoints ?? new();
         _emblemPoints = raw.EmblemPoints ?? new();
-        _tiers = raw.Tiers ?? new();
-        foreach (var (id, n) in raw.Nodes)
-            _nodes[id] = new Node(n.Leaf, n.Pools ?? Array.Empty<Pool>());
-        foreach (var r in raw.Compound ?? new())
-            _recipes[(r.Grade, r.Count)] = r.Root;
+        _tiers = (raw.Tiers ?? Array.Empty<Tier>()).ToList();
+        foreach (var (id, n) in raw.Nodes ?? new()) _nodes[id] = new Node(n.Leaf, n.Pools ?? Array.Empty<Pool>());
+        foreach (var r in raw.Compound ?? Array.Empty<Recipe>()) _recipes[(r.Grade, r.Count)] = r.Root;
         _upgrade = raw.Upgrade ?? new();
         UpgradeTicket = raw.UpgradeTicket > 0 ? raw.UpgradeTicket : 490706394;
         DrillItem = raw.DrillItem > 0 ? raw.DrillItem : 7421;
