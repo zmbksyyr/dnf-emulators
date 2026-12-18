@@ -30,7 +30,8 @@ internal static class ExperienceBookTests
     private static Task Resources()
     {
         Check.Equal((ushort)3,LocalExperienceBookPackets.Read([3,0]));Check.Equal((ushort)65,LocalExperienceBookPackets.Read([65,0]));
-        foreach(int n in new[]{0,1,3,4})Check.Throws<ProtocolException>(()=>LocalExperienceBookPackets.Read(new byte[n]));
+        Check.Equal((ushort)99,LocalExperienceBookPackets.Read([0x63,0,..new byte[14]]));
+        foreach(int n in new[]{0,1,3,4,15,17})Check.Throws<ProtocolException>(()=>LocalExperienceBookPackets.Read(new byte[n]));
         Check.Bytes(Convert.FromHexString("010300006400000000000000"),LocalExperienceBookPackets.Accepted(3,100));Check.Bytes([0,0,0],LocalExperienceBookPackets.Rejected());
         var catalog=new Catalog();var prepared=new LocalExperienceItemResources();
         for(int i=0;i<Ids.Length;i++)
@@ -144,9 +145,10 @@ internal static partial class CommerceIntegrationTests
             await Send(socket,30,[3,0],31);Check.Bytes([0,0,0],(await Expected(socket,1,30,31)).Body);
             Check.Bytes(LocalServerNoticePackets.Announcement("道具保存失败，请稍后重试。"),(await Expected(socket,0,488,31)).Body);
             Check.Equal(0UL,f.Account.Selected!.Gameplay.Progression.Experience);Check.Equal(1,LocalItemRules.All(await f.Store.ReadAssetsAsync(f.Account,default)).Length);Sql(path,"DROP TRIGGER reject_book");
-            await Send(socket,30,[3,0],32);await BookProjection(socket,32,true);Check.Equal(100UL,f.Account.Selected!.Gameplay.Progression.Experience);Check.Equal((byte)2,f.Account.Selected.Level);
-            await Send(socket,30,[3,0],32);await BookProjection(socket,32,false);Check.Equal(100UL,f.Account.Selected.Gameplay.Progression.Experience);
-            await Send(socket,30,[3,0],33);Check.Bytes([0,0,0],(await Expected(socket,1,30,33)).Body);
+            byte[] nativeBook=[3,0,..new byte[14]];
+            await Send(socket,30,nativeBook,32);await BookProjection(socket,32,true);Check.Equal(100UL,f.Account.Selected!.Gameplay.Progression.Experience);Check.Equal((byte)2,f.Account.Selected.Level);
+            await Send(socket,30,nativeBook,32);await BookProjection(socket,32,false);Check.Equal(100UL,f.Account.Selected.Gameplay.Progression.Experience);
+            await Send(socket,30,nativeBook,33);Check.Bytes([0,0,0],(await Expected(socket,1,30,33)).Body);
             Check.Bytes(LocalServerNoticePackets.Announcement("暂时无法使用该道具，请确认物品栏位置、锁定状态和使用条件。"),(await Expected(socket,0,488,33)).Body);
         }
         await using(var f=await Fixture.Create(folder,experienceCatalog:catalog,items:catalog))
