@@ -27,6 +27,10 @@ internal static partial class Client110PartyDungeonFixesTests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B16 party queued C37 cannot count toward the next room", () => QueuedRoomRequest(37, false));
+        yield return ("110CN B16 party queued C37 cannot release the next room for a waiting leader", () => QueuedRoomRequest(37, true));
+        yield return ("110CN B16 party queued C191 cannot change the next room scene", () => QueuedRoomRequest(191, false));
+        yield return ("110CN B16 party same-room C37 stays valid when another player finishes loading", SameRoomCompletion);
         yield return ("110CN PartyGuard whitelists C1709/read-only commands, allows ch88 special-channel consumables, and returns typed refusals without N488 throws",
             GuardWhitelistsBenignCommandsAndAllowsClient110SpecialChannelConsumables);
         yield return ("110CN Shared dungeon C43 pickup maps 16-bit SceneSlot to 32-bit ObjectKey and silently rejects stale slots with error 21",
@@ -318,6 +322,71 @@ internal static partial class Client110PartyDungeonFixesTests
         }
         Check.Equal(1, f.Sent[0].Count(p => p.Class == 1 && p.Opcode == 45));
         Check.Equal(0, f.Sent[1].Count(p => p.Class == 1 && p.Opcode == 45));
+    }
+
+    private static async Task QueuedRoomRequest(ushort opcode, bool leaderLoaded)
+    {
+        await using var f = await MultiPartyDungeonFixture.CreateAsync(2, false);
+        await f.EnterAndLoadFirstRoomAsync();
+        var before = f.Coordinator.For(f.Leader)!;
+        ushort actor = LocalDungeonNavigation.ActorBase(before.Run);
+        var killed = await f.Coordinator.ExecuteAsync(f.Leader, LocalGuildPartyDungeonTests.Death(actor, f.Leader.Character));
+        Check.True(killed.Accepted, killed.Reason ?? "The first room must be clear");
+        var gate = LocalSessionProjectionGate.ForParty(before.Roster.Generation);
+        await gate.WaitAsync();
+        Task<RouteResult> delayed;
+        try
+        {
+            // The leader owns the projection gate while the follower's previous-room packet arrives.
+            delayed = f.SendAsync(1, opcode, opcode == 37 ? new byte[8] : new byte[] { 1, 3 }, 601).AsTask();
+            Check.True(!delayed.IsCompleted);
+            var moved = await f.Coordinator.ExecuteAsync(f.Leader, new LocalDungeonMoveCommand(1, 0));
+            Check.True(moved.Accepted, moved.Reason ?? "The party must enter the second room");
+            if (leaderLoaded)
+                Check.True((await f.Coordinator.ExecuteAsync(f.Leader, new LocalDungeonLoadedCommand())).Accepted);
+        }
+        finally { gate.Release(); }
+        await delayed.WaitAsync(TimeSpan.FromSeconds(5));
+        var next = f.Coordinator.For(f.Leader)!;
+        Check.Equal(before.Run.RunId, next.Run.RunId);
+        Check.Equal(before.RoomGeneration + 1, next.RoomGeneration);
+        Check.Equal(LocalDungeonPhase.Loading, next.Run.Phase);
+        Check.Equal(leaderLoaded ? 1 : 0, next.Loaded.Count);
+        Check.True(!next.Loaded.Contains(f.Players[1].Session.Id));
+        Check.True(f.Sent.All(frames => frames.All(packet => packet.Opcode is not (170 or 37))));
+        if (opcode == 191)
+        {
+            await f.SendAsync(1, 191, [1, 3], 602);
+            Check.True(f.Sent.All(frames => frames.Count(packet => packet.Opcode == 170) == 1));
+        }
+        if (!leaderLoaded)
+            await f.SendAsync(0, 37, new byte[8], 603);
+        Check.Equal(LocalDungeonPhase.Loading, f.Coordinator.For(f.Leader)!.Run.Phase);
+        await f.SendAsync(1, 37, new byte[8], 604);
+        Check.Equal(LocalDungeonPhase.Ready, f.Coordinator.For(f.Leader)!.Run.Phase);
+    }
+
+    private static async Task SameRoomCompletion()
+    {
+        await using var f = await MultiPartyDungeonFixture.CreateAsync(2, false);
+        Check.Equal("LocalPartyDungeonSelectorOpened", (await f.SendAsync(0, 15, new byte[4], 701)).Outcome);
+        var entered = await f.Coordinator.ExecuteAsync(f.Leader, new LocalDungeonEnterCommand(42, true, 0));
+        Check.True(entered.Accepted, entered.Reason ?? "The party must enter its first room");
+        var gate = LocalSessionProjectionGate.ForParty(f.Coordinator.For(f.Leader)!.Roster.Generation);
+        await gate.WaitAsync();
+        Task<RouteResult> delayed;
+        try
+        {
+            delayed = f.SendAsync(1, 37, new byte[8], 702).AsTask();
+            Check.True(!delayed.IsCompleted);
+            Check.True((await f.Coordinator.ExecuteAsync(f.Leader, new LocalDungeonLoadedCommand())).Accepted);
+        }
+        finally { gate.Release(); }
+        await delayed.WaitAsync(TimeSpan.FromSeconds(5));
+        var current = f.Coordinator.For(f.Leader)!;
+        Check.Equal(LocalDungeonPhase.Ready, current.Run.Phase);
+        Check.Equal(2, current.Loaded.Count);
+        Check.Equal(1, f.Sent[1].Count(p => p.Class == 1 && p.Opcode == 37 && p.Sequence == 702));
     }
 
     // -------------------------------------------------------------------------

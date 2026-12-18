@@ -244,13 +244,13 @@ public sealed partial class LocalPartyModule
             :Client110PartyPackets.Members110(detail,members,leader.Slot,legion:legion);
     }
 
-    private void Invite(LocalPartyInvitation invitation,RouteContext source)
+    private bool TryQueueInvitation(LocalPartyInvitation invitation,RouteContext source)
     {
         var sender=Find(source,invitation.Inviter);var recipient=Find(source,invitation.Invitee);
-        if(sender is null||recipient?.TrySendBatch is null)return;
+        if(sender is null||recipient?.TrySendBatch is null)return false;
         var frames=Actor(sender,recipient).ToList();
         var character=sender.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected;
-        if(character is null)return;
+        if(character is null)return false;
         // N7 writes this same native town-condition cache after Mode0. Do not
         // clear the real value or reinterpret it as independent HP/MP.
         ushort condition=LocalEntryModule.View(character).Stats[84];
@@ -259,7 +259,7 @@ public sealed partial class LocalPartyModule
             ?Client110PartyPackets.Invite110(invitation.Inviter.Character,invitation.Peer,partyId,condition)
             :LocalPartyPeerPackets.Invite(invitation.Inviter.Character,invitation.Peer,partyId,condition);
         frames.Add(Frame(7,inviteBody));
-        recipient.TrySendBatch(frames,()=>world.Pending(invitation));
+        return recipient.TrySendBatch(frames,()=>world.Pending(invitation));
     }
 
     private static void Decline(LocalPartyInvitation invitation,uint rawValue,RouteContext source)
