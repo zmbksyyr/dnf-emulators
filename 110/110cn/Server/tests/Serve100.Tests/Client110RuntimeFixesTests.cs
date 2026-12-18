@@ -2960,6 +2960,61 @@ public static class Client110RuntimeFixesTests
             Check.Equal(0u, f.Account.Selected!.Gameplay.Quests.Active[13128].Remaining[0]);
         }
 
+        // Q13128: the blocking cinematic NPC is reported first, then the real boss.
+        {
+            var q = LocalQuestCatalog.Parse(13128,
+                "[grade]\n`[episode]`\n[job]\n`[all]`\n[level]\n110 10000\n[type]\n`[clear map]`\n[sub type]\n-1\n[int data]\n100005059\n[/int data]\n[dungeon info]\n100002781 -1\n[/dungeon info]",
+                retainUnsupportedEligibility: false, isClient110: true);
+            var quests = new StaticQuestCatalog([q]);
+            var layer = new LocalDungeonRoom(4, 0, 100005059,
+                [new(109013494, 103, 0, true), new(109013496, 103, 0, false), new(109013488, 103, 3, true)], 0);
+            var baseRoom = new LocalDungeonRoom(4, 0, 100004785,
+                [new(109014032, 103, 3, false){ Dummy=true }, new(109013496, 103, 0, false),
+                 new(109013494, 103, 0, false), new(63821, 103, 3, false){ Dummy=true }], 0) { CinematicLayer=layer };
+            var def = new LocalDungeonDefinition(100002781, 110, 0, 4, 0, baseRoom)
+            { Rooms=[baseRoom], QuestConnections=ImmutableHashSet.Create((ushort)13128), ResourceHash=hash,
+              BasisLevel=110, DisableDrops=true, Client110RelaxedStory=true };
+            var (f, nav, combat) = await SetupRun("q13128-zelle-deferred-layer-cleanup", def, quests, q);
+            await using var fixture = f;
+            f.Apply(await nav.ExecuteAsync(new LocalDungeonLoadedCommand(), f.Context, default));
+            var layerMove=(LocalDungeonOutcome)f.Apply(await nav.ExecuteAsync(new LocalDungeonMoveCommand(4,0){Layer=true,Sequence=31},f.Context,default)).Outcome!;
+            Check.Equal(LocalDungeonStatus.RoomStarted,layerMove.Result);
+            var ready=(LocalDungeonOutcome)f.Apply(await nav.ExecuteAsync(new LocalDungeonLoadedCommand(),f.Context,default)).Outcome!;
+            ushort npc=LocalDungeonNavigation.SceneActorBase(ready.Run), boss=checked((ushort)(npc+2));
+            var queued=(LocalDungeonCombatOutcome)f.Apply(await combat.ExecuteAsync(LocalDungeonSettlementTests.Report(npc,ushort.MaxValue,7),f.Context,default)).Outcome!;
+            Check.Equal(LocalDungeonCombatStatus.Deferred,queued.Result);
+            Check.Equal(100005059u,queued.Run.PendingBossCleanup[npc].MapId);
+            var premature=(LocalDungeonCombatOutcome)f.Apply(await combat.ExecuteAsync(new LocalDungeonDrainCleanupCommand(queued.Run.RunId,npc),f.Context,default)).Outcome!;
+            Check.True(premature.Result!=LocalDungeonCombatStatus.Accepted && !premature.Run.DungeonCleared);
+            var settle=new LocalDungeonSettlementExecutor(f.Store,f.Store,new FoundationExecutor());
+            var confirmation=(LocalDungeonSettlementOutcome)f.Apply(await settle.ExecuteAsync(
+                LocalDungeonSettlementTests.Confirmation(boss,f.Account.Selected!.Id),f.Context,default)).Outcome!;
+            Check.Equal(LocalDungeonSettlementStatus.PendingConfirmation,confirmation.Result);
+            Check.True(confirmation.PendingConfirmation is not null);
+            var kill=(LocalDungeonCombatOutcome)f.Apply(await combat.ExecuteAsync(LocalDungeonSettlementTests.Report(boss,ushort.MaxValue,0),f.Context,default)).Outcome!;
+            Check.Equal(LocalDungeonCombatStatus.Accepted,kill.Result);
+            Check.True(kill.Run.DeadActors.Contains(boss) && !kill.Run.DungeonCleared);
+            Check.Equal(1u,f.Account.Selected!.Gameplay.Quests.Active[13128].Remaining[0]);
+            var wrong=(LocalDungeonCombatOutcome)f.Apply(await combat.ExecuteAsync(new LocalDungeonDrainCleanupCommand(Guid.NewGuid(),npc),f.Context,default)).Outcome!;
+            Check.Equal(LocalDungeonCombatStatus.Rejected,wrong.Result);
+            var drained=(LocalDungeonCombatOutcome)f.Apply(await combat.ExecuteAsync(new LocalDungeonDrainCleanupCommand(kill.Run.RunId,npc),f.Context,default)).Outcome!;
+            Check.Equal(LocalDungeonCombatStatus.Accepted,drained.Result);
+            Check.True(drained.Run.DungeonCleared && drained.Run.PendingBossCleanup.IsEmpty);
+            Check.Equal(0u,f.Account.Selected!.Gameplay.Quests.Active[13128].Remaining[0]);
+            Check.Equal(0u,drained.ExperienceAward);
+            Check.True(drained.Drops.IsEmpty);
+            var finished=f.Context;
+            finished=finished with { Snapshot=finished.Snapshot with { Modules=finished.Snapshot.Modules!.Add(
+                typeof(LocalDungeonPendingConfirmationState),confirmation.PendingConfirmation!) } };
+            var settled=(LocalDungeonSettlementOutcome)f.Apply(await settle.ExecuteAsync(
+                new LocalDungeonTryConfirmPendingCommand(),finished,default)).Outcome!;
+            Check.True(settled.Result==LocalDungeonSettlementStatus.Entered,settled.Reason??"Expected cached confirmation to enter settlement");
+            Check.True(f.Assets.Receipts.ContainsKey(LocalDungeonSettlementRules.EntryKey(drained.Run)));
+            var repeat=(LocalDungeonCombatOutcome)f.Apply(await combat.ExecuteAsync(new LocalDungeonDrainCleanupCommand(kill.Run.RunId,npc),f.Context,default)).Outcome!;
+            Check.Equal(LocalDungeonCombatStatus.Rejected,repeat.Result);
+            Check.Equal(0u,f.Account.Selected!.Gameplay.Quests.Active[13128].Remaining[0]);
+        }
+
         // Case 3: Empty-base Boss room with purely non-blocking cutscene layer (100002877 shape) -> still clears on base Loaded
         {
             var quests = new StaticQuestCatalog([]);
