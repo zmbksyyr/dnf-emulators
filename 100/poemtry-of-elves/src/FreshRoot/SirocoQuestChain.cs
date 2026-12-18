@@ -31,6 +31,12 @@ public static class SirocoQuestChain {
    var route=layouts[cartel];
    layouts[cartel]=route with { Rooms=route.Rooms.Append(new Room(37055,0,4,true)).ToArray() };
   }
+  // The four Tower of Despair episode mazes share an entry, but not a clear flag.
+  for(byte maze=0;maze<4;maze++){
+   uint quest=6062u+maze, room=100000151u+maze;
+   if(!layouts.Any(l=>l.Quest==quest))
+    layouts.Add(new Layout(quest,100000004,room,room,room,new[]{new Room(room,0,0,false)},maze));
+  }
   return layouts.ToArray();
  });
  public static bool Handles(uint quest)=>ExileRange(quest)!=null||EpicQuests.IsNpcRange(quest)||quest is 12302 or 12312 or 12314||Layouts.Value.Any(l=>l.Quest==quest);

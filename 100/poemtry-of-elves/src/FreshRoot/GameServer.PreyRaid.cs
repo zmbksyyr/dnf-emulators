@@ -141,6 +141,7 @@ public sealed partial class GameServer {
   bool changed = run.MarkCleared(s.DungeonId, (uint)(s.Selected?.Id ?? 0), now);
   _log.Write($"DIAG prey-clear id={s.Selected?.Id} raid={run.Id} dungeon={s.DungeonId} phase={run.Phase} changed={changed} cleared=[{string.Join(",", run.Cleared)}] p1credit={(run.ClearedP1ByChar.TryGetValue((uint)(s.Selected?.Id ?? 0), out int n) ? n : 0)}");
   if (!changed) return;
+  await SettleOtherRaidSquadsAsync(s);
   foreach (var member in SpecialMembers(s)) await SendAsync(member.Stream, member, 0, 583, run.TimerPacket(now), "prey-clear-timer597");
  }
  // op46 settlement for Prey raid dungeons — 对齐官网 a20190618version/page1.htm:
@@ -165,18 +166,9 @@ public sealed partial class GameServer {
    _log.Write($"DIAG prey-settle-mid id={s.Selected?.Id} dungeon={s.DungeonId} phase={run.Phase}");
    return s.Selected;
   }
-  uint charId = (uint)(s.Selected?.Id ?? 0);
-  if (!run.RewardEligible(charId)) {
-   s.CardEquipment = 0;
-   s.FreeCardClaimed = true;
-   _log.Write($"DIAG prey-settle-sacrificed id={s.Selected?.Id} dungeon={s.DungeonId} p1={(run.ClearedP1ByChar.TryGetValue(charId, out int n) ? n : 0)} p2boss={run.ClearedP2BossByChar.Contains(charId)}");
-   return s.Selected;
-  }
-  uint p2Stones = Random.Shared.Next(100) switch { < 10 => 24u, < 40 => 13u, < 70 => 12u, _ => 11u };
-  s.PreyRewards = new (uint, uint)[] { (10308807u, 150u), (10308559u, p2Stones) };
-  s.CardEquipment = 0;
-  s.FreeCardClaimed = false;
-  _log.Write($"DIAG prey-settle-p2-card id={s.Selected?.Id} dungeon={s.DungeonId} stones={p2Stones} undying=150");
+  s.PreyRewards=s.RaidFinalItems;
+  s.CardEquipment=0;
+  s.FreeCardClaimed=s.PreyRewards.Length==0;
   await Task.CompletedTask;
   return s.Selected;
  }

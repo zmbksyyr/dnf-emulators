@@ -36,7 +36,7 @@ public sealed partial class CharStore {
  // Ozma full-raid clear: weekly clear +1 (cap 2/week, ozma.etc WEEKLY CLEAR
  // COUNT). Returns the saved row, or null when the save lost the race;
  // granted=false means the weekly clears for this period are used up.
- public CharRow RecordOzmaClear(CharRow expected, DateTimeOffset now, out bool granted) {
+ public CharRow RecordOzmaClear(CharRow expected, DateTimeOffset now, out bool granted, string rewardKey=null, (uint Item,uint Count)[] rewards=null, int gold=0) {
   granted = false;
   if (expected == null) return null;
   string state = NormalizeDungeonCountsState(expected.StateJson, now, out var counts);
@@ -44,6 +44,6 @@ public sealed partial class CharStore {
   var root = JsonNode.Parse(state)!.AsObject();
   root["ozma_weekly"] = counts.OzmaWeekly + 1;
   granted = true;
-  return CommitCharacterState(expected, root.ToJsonString());
+  return SaveRaidReservation(expected, root, rewardKey, rewards, gold);
  }
 }

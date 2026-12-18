@@ -155,7 +155,8 @@ public sealed partial class GameServer
         var now = DateTimeOffset.UtcNow;
         if (!s.Sirocco.MarkCleared(s.DungeonId, now)) return;
         _log.Write($"DIAG sirocco-clear party={s.PartyId} raid={s.Sirocco.Id} dungeon={s.DungeonId} phase={s.Sirocco.Phase} inBreak={s.Sirocco.InBreak} finished={s.Sirocco.Finished}");
-        foreach (var member in SpecialMembers(s))
+        await SettleOtherRaidSquadsAsync(s);
+  foreach (var member in SpecialMembers(s))
         {
             await SendAsync(member.Stream, member, 0, 583, s.Sirocco.TimerPacket(now), "sirocco-clear-timer597");
             if (s.Sirocco.Finished)
@@ -182,7 +183,6 @@ public sealed partial class GameServer
             s.CardEquipment = 0;
             return s.Selected;
         }
-        var now = DateTimeOffset.UtcNow;
         CharRow row = s.Selected;
         var list = new List<(uint Item, uint Count)>();
         if (isP1Final)
@@ -190,35 +190,21 @@ public sealed partial class GameServer
             list.Add((10316031u, (uint)Random.Shared.Next(3, 5))); // 紫英花瓣 3~4
             list.Add((10312874u, (uint)Random.Shared.Next(10, 21))); // 时间引导石 10~20
         }
-        else if (isP2Final)
-        {
-            if (!run.FlipEligible)
-            {
-                s.FreeCardClaimed = true;
-                s.CardEquipment = 0;
-                _log.Write($"DIAG sirocco-settle-ineligible id={s.Selected?.Id} cleared={run.Cleared.Count}");
-                return s.Selected;
-            }
-            row = _store.RecordSiroccoRaidClear(s.Selected, now, out bool granted);
-            if (row == null) return null;
-            if (!granted)
-            {
-                s.FreeCardClaimed = true;
-                s.CardEquipment = 0;
-                _log.Write($"DIAG sirocco-settle-quota id={s.Selected?.Id}");
-                return s.Selected;
-            }
-            ApplyTicketRow(s, row);
+        else list.AddRange(s.RaidFinalItems);
+        s.SiroccoRewards = list.ToArray();
+        s.CardEquipment = 0;
+        s.FreeCardClaimed = list.Count==0;
+        _log.Write($"DIAG sirocco-settle-prepared id={s.Selected?.Id} dungeon={s.DungeonId} items=[{string.Join(",", s.SiroccoRewards.Select(r => $"{r.Item}x{r.Count}"))}]");
+        return row;
+    }
+    private static (uint Item,uint Count)[] RollSiroccoFinal()
+    {
+        var list=new List<(uint Item,uint Count)>();
             list.Add((10316031u, (uint)Random.Shared.Next(12, 21))); // 紫英花瓣 12~20
             list.Add((10316032u, (uint)Random.Shared.Next(3, 6)));  // 精巧的紫英花瓣 3~5
             list.Add((10312874u, (uint)Random.Shared.Next(20, 41))); // 时间引导石 20~40
             if (Random.Shared.Next(100) < 8)
                 list.Add((10316033u, 1u)); // 无形残香 x1 (8% 大奖)
-        }
-        s.SiroccoRewards = list.ToArray();
-        s.CardEquipment = 0;
-        s.FreeCardClaimed = false; // 保持玩家手动翻牌!
-        _log.Write($"DIAG sirocco-settle-prepared id={s.Selected?.Id} dungeon={s.DungeonId} items=[{string.Join(",", s.SiroccoRewards.Select(r => $"{r.Item}x{r.Count}"))}]");
-        return row;
+        return list.ToArray();
     }
 }

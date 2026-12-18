@@ -10,7 +10,11 @@ public sealed partial class GameServer {
  private async Task<bool> FinishEvildomRewardsAsync(GameSession[] party){
   foreach(var p in party){
    if(!p.SettlementPublished)await SpecialDispatchAsync(p,"evildom-transition",46,Array.Empty<byte>());
-   if(!p.FreeCardClaimed){p.CardLayoutReady=true;if(!await ClaimFreeCardAsync(p.Stream,p,"evildom-transition"))return false;await SendCardOwnersAsync(p.Stream,p);_log.Write($"DIAG evildom-transition-71 char={p.Selected.Id} slot={CardMemberSlot(p)} card={p.FreeCardIndex} item={p.CardEquipment} reason=evildom-transition-71");}
+   if(!p.FreeCardClaimed){p.CardLayoutReady=true;if(!await ClaimFreeCardAsync(p.Stream,p,"evildom-transition")){
+     // A reserved raid final survives exit and will be retried on character select.
+     if(p.RaidFinalKey!=null && p.Selected.StateJson.Contains(p.RaidFinalKey,StringComparison.Ordinal))continue;
+     return false;
+    }await SendCardOwnersAsync(p.Stream,p);_log.Write($"DIAG evildom-transition-71 char={p.Selected.Id} slot={CardMemberSlot(p)} card={p.FreeCardIndex} item={p.CardEquipment} reason=evildom-transition-71");}
   }return true;
  }
  // All callers hold the party gate; use internal dispatch to avoid routing the same action twice.

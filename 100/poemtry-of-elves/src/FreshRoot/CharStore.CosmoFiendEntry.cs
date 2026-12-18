@@ -19,7 +19,7 @@ public sealed partial class CharStore
         return CommitCharacterState(expected, root.ToJsonString());
     }
 
-    public CharRow RecordCosmoFiendClear(CharRow expected, DateTimeOffset now, out bool granted)
+    public CharRow RecordCosmoFiendClear(CharRow expected, DateTimeOffset now, out bool granted, string rewardKey=null, (uint Item,uint Count)[] rewards=null, int gold=0)
     {
         granted = false;
         if (expected == null) return null;
@@ -28,6 +28,6 @@ public sealed partial class CharStore
         var root = JsonNode.Parse(state)!.AsObject();
         root["cosmofiend_weekly"] = counts.CosmoFiendWeekly + 1;
         granted = true;
-        return CommitCharacterState(expected, root.ToJsonString());
+        return SaveRaidReservation(expected, root, rewardKey, rewards, gold);
     }
 }

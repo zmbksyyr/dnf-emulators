@@ -91,7 +91,25 @@ public sealed partial class GameServer
     }
     private async Task ClearPartyOnDisconnectAsync(GameSession s)
     {
-        await _partyGate.WaitAsync();try{foreach(var key in _invitations.Where(x=>x.Value.From==s||x.Value.To==s).Select(x=>x.Key).ToArray())_invitations.Remove(key);var left=_parties.Leave(s.PartyId,s.Account??"");s.PartyId=0;foreach(var m in left)if(_online.TryGetValue((int)m.Item2,out var member))await SendToSessionAsync(member,0,9,NativePartyInfo(member),"party-disconnect9");}finally{_partyGate.Release();}
+        await _partyGate.WaitAsync();
+        try
+        {
+            foreach(var key in _invitations.Where(x=>x.Value.From==s||x.Value.To==s).Select(x=>x.Key).ToArray())
+                _invitations.Remove(key);
+            var oldParty=s.PartyId;
+            var run=ModernRun(s);
+            var left=_parties.Leave(oldParty,s.Account??"");
+            s.PartyId=0;
+            foreach(var m in left)
+            {
+                if(!_online.TryGetValue((int)m.Item2,out var member) || member.Account!=m.Item1 || member.PartyId!=oldParty)continue;
+                // Keep the frozen card indices, but validate later commands against the survivors.
+                if(run!=null && member.SpecialRunPartyId==oldParty && ReferenceEquals(ModernRun(member),run))
+                    member.SpecialRunMembers=left.Count;
+                await SendToSessionAsync(member,0,9,NativePartyInfo(member),"party-disconnect9");
+            }
+        }
+        finally{_partyGate.Release();}
     }
     private byte[] NativePartyRemoval(GameSession s,uint partyId)
     {var channel=ChannelOp1For(s);var b=new List<byte>();Wire.PutU16(b,1);Wire.PutU16(b,9999);Wire.PutU16(b,(ushort)partyId);b.Add(channel[7]);b.Add(channel[9]);b.Add(0);b.Add(3);b.Add(0);return b.ToArray();}

@@ -151,6 +151,7 @@ public static class QuestCatalog
         var active = CharStore.GetAcceptedQuests(row);
         if (active.Contains(id)) return true;
         if (RetiredOffer(id)) return false;
+        if (id is >=6062 and <=6065) return Available(row).Contains(id);
         uint parent = EpicQuests.ParentOf(id);
         if (parent != 0 && Quests.Value.Any(q=>q.Id==parent && q.Grade=="`[epic]`"))
             return active.Contains(parent);

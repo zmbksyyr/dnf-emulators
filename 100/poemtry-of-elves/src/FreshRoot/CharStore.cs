@@ -30,7 +30,8 @@ public sealed partial class CharStore
         // 点券（账号级），旧存档没有此节时为空，启动迁移会从角色 state_json 搬过来
         public Dictionary<string,int> AccountCera {get;set;} = new();
 
-		public Dictionary<string, string> AdventureGroups { get; set; } = new Dictionary<string, string>();
+		public Dictionary<string,string> AdventureLedgers {get;set;} = new();
+        public Dictionary<string, string> AdventureGroups { get; set; } = new Dictionary<string, string>();
 
 		public Dictionary<string, List<byte>> AccountTutorialFlags { get; set; } = new Dictionary<string, List<byte>>();
 

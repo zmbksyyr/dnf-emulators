@@ -19,7 +19,7 @@ public sealed partial class CharStore
         return CommitCharacterState(expected, root.ToJsonString());
     }
 
-    public CharRow RecordSiroccoRaidClear(CharRow expected, DateTimeOffset now, out bool granted)
+    public CharRow RecordSiroccoRaidClear(CharRow expected, DateTimeOffset now, out bool granted, string rewardKey=null, (uint Item,uint Count)[] rewards=null, int gold=0)
     {
         granted = false;
         if (expected == null) return null;
@@ -29,6 +29,6 @@ public sealed partial class CharStore
         var root = JsonNode.Parse(state)!.AsObject();
         root["sirocco_raid_weekly"] = counts.SiroccoRaidWeekly + 1;
         granted = true;
-        return CommitCharacterState(expected, root.ToJsonString());
+        return SaveRaidReservation(expected, root, rewardKey, rewards, gold);
     }
 }

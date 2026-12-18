@@ -11,6 +11,7 @@ public sealed class GameSession
 	public (int Character,ushort Quest,long Until) ReadyStoryTrigger;
 	public int NewBladeCandidateId;
 	public uint SirocoChainQuest;
+    public bool LayerBossConfirmed, LayerSceneConfirmed;
     public (int Character,uint Town,uint Area,long Until)? DefaultStorySelection;
     public readonly Dictionary<(uint Map, uint Object), int> StoryObjectReports = new();
     public readonly HashSet<uint> LoadedStoryRooms = new();
@@ -41,6 +42,8 @@ public sealed class GameSession
     public bool SkillSwitchPushed;
 
     public bool EntryQuestSyncPending;
+    public long ConquestWake;
+    public int AdventureRegionDay;
 
     public byte[]? AuctionSearchRequest;
     public ushort AuctionSearchOpcode=186;
@@ -80,7 +83,10 @@ public sealed class GameSession
 	public bool SettlementStarted = false;
 
 	public bool SettlementPublished = false;
-	public SettlementCardRound? CardRound;
+	internal string? RaidFinalKey;
+    internal uint RaidFinalGold;
+    internal (uint Item,uint Count)[] RaidFinalItems = [];
+    public SettlementCardRound? CardRound;
 	public int FreeCardIndex=-1, PaidCardIndex=-1;
 	public bool CardScrollReady;
 
@@ -99,6 +105,7 @@ public sealed class GameSession
     public volatile NativeDisassemblyShop? DisassemblyShop;
     public NativeDisassemblyShop? VisitingMachine;
     public byte BeastAction;
+    public (int Character, DateTimeOffset Run) GaleBuff;
     public byte ActiveAvatarType=byte.MaxValue;
     public int ActiveDoll;
     public long DollExpires;
