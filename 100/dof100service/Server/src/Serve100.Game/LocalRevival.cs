@@ -46,8 +46,9 @@ public sealed record LocalRevivalOutcome(LocalRevivalStatus Result,LocalAccountS
     public LocalTownRecovery? Recovery { get; init; }
     public bool CancelledSelector { get; init; }
     public LocalOculusState? Oculus { get; init; }
-    // A death return publishes the client's weakened condition after the town
-    // actor has been rebuilt; 100 would clear it instead of applying weakness.
+    // A failed-run death return publishes the client's weakened condition after
+    // the town actor has been rebuilt; 100 would clear it instead of applying
+    // weakness. A cleared run returns at full health and never carries it.
     public byte? WeaknessCondition { get; init; }
     public bool DeathReviveNotice { get; init; }
     public string Status=>Result.ToString();
@@ -248,8 +249,9 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
         }:null;
         try{LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);
             bool deathReturn=status==LocalRevivalStatus.Returned&&run.Death is not null;
+            bool failedRun=status==LocalRevivalStatus.Returned&&!run.DungeonCleared;
             return new("LocalRevival",Prepared:new Prepared(write,nextRun,status,pending,account,assets,run,false,
-                deathReturn?LocalRevivalRules.DeathWeaknessCondition:null,deathReturn));}
+                failedRun&&deathReturn?LocalRevivalRules.DeathWeaknessCondition:null,deathReturn));}
         catch{write.Dispose();throw;}
     }
     private sealed class Prepared(IPreparedLocalAssetsWrite write,LocalDungeonState run,LocalRevivalStatus status,LocalTownRecovery? recovery,
