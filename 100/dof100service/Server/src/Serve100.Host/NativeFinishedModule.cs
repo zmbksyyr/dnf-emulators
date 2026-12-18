@@ -169,6 +169,7 @@ public static class NativeFinishedModule
         =>push.Opcode switch
         {
             36 when account?.Selected is {} selected=>LocalEntryPackets.Fatigue(LocalEntryModule.View(selected)),
+            1330 when account?.Selected is {Gameplay.Tutorial:{Completed:false}} opening=>LocalRaidPackets.GuideStatus(opening.Id),
             // 角色列表和选角共用此模板。尚无回归资格判定，不把样本中的回归活动推给所有账号。
             108=>NativeEventListTemplate.WithoutEvent(push.Body,2531,schedule?.Active(DateTimeOffset.UtcNow)==true
                 ?(checked((uint)schedule.StartsAt),checked((uint)schedule.EndsAt)):(0u,0u)),

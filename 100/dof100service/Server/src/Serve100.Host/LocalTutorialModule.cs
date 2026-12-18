@@ -15,7 +15,18 @@ public static class LocalTutorialModule
         foreach(var (opcode,body) in new (ushort,byte[])[]{(2,LocalActorProjection.Mode1(context,actor,full:true)),
             (23,LocalEntryPackets.Area(actor)),(24,LocalEntryPackets.Town(actor))})
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
+        if(Serve100.Protocol.Native.NativeGameCodec.Enabled)
+        {
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
+                LocalPartyWorldPackets.UserStateOpcode,sequence,TownState(actor)),token);
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1330,sequence,
+                LocalRaidPackets.GuideStatus(actor.Id)),token);
+        }
     }
+    // C37 set the local user to scene state. Restore the same town state as a
+    // fresh selection once N24 has registered the returning actor.
+    private static byte[] TownState(LocalCharacterView actor)=>
+        LocalPartyWorldPackets.UserState(actor.Id,LocalPartyWorldPackets.TownState);
     // Both the skipped and cleared openings acknowledge C42 before rebuilding the town actor.
     // Keep this inside the revival projection gate, after the return and completion commits.
     internal static async ValueTask<RouteResult> ReturnAsync(LocalRevivalOutcome returned,LocalTownRecovery recovery,
@@ -36,10 +47,11 @@ public static class LocalTutorialModule
             (1,42,LocalEntryPackets.Ack()),
             (0,2,LocalActorProjection.Mode0(context,actor)),
             (0,23,LocalEntryPackets.Area(actor)),(0,24,LocalEntryPackets.Town(actor)),
+            (0,LocalPartyWorldPackets.UserStateOpcode,TownState(actor)),
             (0,2,LocalActorProjection.Mode1(context,actor,full:true)),
             (0,19,LocalSkillsModule.SkillsBody(character)),(0,376,LocalSkillsModule.CommandLocksBody(character)),
             (0,14,LocalAssetsPackets.EquippedItems(assets.Worn.Select(LocalAssetsModule.ItemView).ToArray())),
-            (0,120,LocalEntryPackets.TownScene()),(0,36,LocalEntryPackets.Fatigue(actor)),(0,1330,LocalRaidPackets.GuideStatus())];
+            (0,120,LocalEntryPackets.TownScene()),(0,36,LocalEntryPackets.Fatigue(actor)),(0,1330,LocalRaidPackets.GuideStatus(actor.Id))];
         var frames=projection.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,sequence,p.Body)).ToArray();
         await context.RecordResultAsync("LocalTutorialCompleted","Opening and return committed; UI=NOT_OBSERVED");
         foreach(var frame in frames)await context.SendAsync(frame,token);

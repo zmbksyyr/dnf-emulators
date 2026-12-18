@@ -201,14 +201,24 @@ internal static class TutorialTests
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var token=deadline.Token;
         await f.Reconnect(owner.Id);
+        // An existing account creates another character on the same connection.
+        // Do not let the sample's hard-coded actor 1 satisfy the notification checks.
+        var template=new LocalEntryTests.SyntheticTemplates().Get(0)! with {Gameplay=f.Account.Selected!.Gameplay};
+        using(var list=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Phase=LocalEntryPhase.CharacterList,Selected=null},false,token))
+        {list.Commit();f.Account=list.Proposed;}
+        using(var add=await f.Store.PrepareCreateAsync(f.Account,"Second",template,2,token))
+        {add.Commit();f.Account=add.Proposed;}
+        var next=f.Account.Characters.Single(row=>row.Name=="Second");
+        using(var select=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Phase=LocalEntryPhase.Selected,Selected=next},false,token))
+        {select.Commit();f.Account=select.Proposed;}
+        f.Assets=await f.Store.ReadAssetsAsync(f.Account,token);
+        Check.True(next.Id>1);
         await owner.SubmitAsync(new ObserveFrameCommand("TutorialBoot"),token);
-        Check.Equal("SelectorAcknowledged",(await owner.SubmitAsync(new LocalDungeonSelectCommand(777),token)).Status);
-        Check.Equal("EntryStarted",(await owner.SubmitAsync(new LocalDungeonEnterCommand(777,true,0),token)).Status);
         var frames=new List<WirePacket>();
         var context=new RouteContext(owner,(raw,_)=>{
             frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));
             return ValueTask.CompletedTask;
-        },(_,_)=>ValueTask.CompletedTask);
+        },(_,_)=>ValueTask.CompletedTask){NativePartyNotices=true};
         bool previous=NativeGameCodec.Enabled;
         NativeGameCodec.Enabled=true;
         try
@@ -222,10 +232,27 @@ internal static class TutorialTests
                 Check.True(routes.TryGet(packet.Key,out var handler));
                 return (await handler.HandleAsync(packet,context,token)).Outcome;
             }
+            byte[] townState=[1,(byte)next.Id,(byte)(next.Id>>8),0];
+            byte[] status=[..townState,..new byte[12]];
+            Check.Equal("LocalEntryTownLoading",await Dispatch(120,6,[]));
+            if(NativeFinishedModule.FirstLoginMode)
+                Check.Bytes(status,frames.Single(p=>p is {Class:0,Opcode:1330}).Body);
+            frames.Clear();
+            Check.Equal("LocalDungeonSelectorAcknowledged",await Dispatch(15,7,BitConverter.GetBytes(777u)));
+            frames.Clear();
+            Check.Equal("LocalDungeonEntryStarted",await Dispatch(16,8,[..BitConverter.GetBytes(777u),..new byte[17]]));
+            Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{16,5,2,2,28,29,36,120,14,13,1330}));
+            Check.Bytes([3,0,0],frames[^3].Body);
+            Check.Bytes(status,frames[^1].Body);
+            frames.Clear();
             await Dispatch(191,10,[0,1]);
             Check.Equal(0,frames.Count);
             Check.Equal(LocalDungeonPhase.Loading,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
-            Check.Equal("Loaded",(await owner.SubmitAsync(new LocalDungeonLoadedCommand(),token)).Status);
+            Check.Equal("LocalDungeonLoaded",await Dispatch(37,11,new byte[16]));
+            Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{37,37,30,120,36,3,1330}));
+            Check.Bytes([1,townState[1],townState[2],1],frames[^2].Body);
+            Check.Bytes(status,frames[^1].Body);
+            frames.Clear();
             var run=owner.Snapshot.Get<LocalDungeonState>()!;
             var before=owner.Snapshot.Get<LocalAccountSnapshot>()!;
             var facts=f.Facts();
@@ -272,18 +299,19 @@ internal static class TutorialTests
             await Dispatch(42,1,[]);
             var account=owner.Snapshot.Get<LocalAccountSnapshot>()!;
             Check.True(account.Selected!.Gameplay.Tutorial!.Completed);
-            Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{42,2,23,24,2,19,376,14,120,36,1330}));
+            Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{42,2,23,24,3,2,19,376,14,120,36,1330}));
             Check.True(frames[0].Class==1&&frames.Skip(1).All(frame=>frame.Class==0)&&frames.All(frame=>frame.Sequence==1));
             Check.Bytes([1],frames[0].Body);
-            Check.Equal((byte)0,frames[1].Body[0]);Check.Equal((byte)1,frames[4].Body[0]);
+            Check.Equal((byte)0,frames[1].Body[0]);Check.Equal((byte)1,frames[5].Body[0]);
             var town=LocalEntryModule.View(account.Selected);
             Check.Bytes(LocalEntryPackets.Area(town),frames[2].Body);
             Check.Bytes(LocalEntryPackets.Town(town),frames[3].Body);
-            Check.Bytes(LocalSkillsModule.SkillsBody(account.Selected),frames[5].Body);
-            Check.Bytes(LocalSkillsModule.CommandLocksBody(account.Selected),frames[6].Body);
-            Check.Bytes([3,0,0],frames[7].Body);
-            Check.Bytes(LocalEntryPackets.Fatigue(town),frames[9].Body);
-            Check.Bytes([1,1,..new byte[14]],frames[10].Body);
+            Check.Bytes(townState,frames[4].Body);
+            Check.Bytes(LocalSkillsModule.SkillsBody(account.Selected),frames[6].Body);
+            Check.Bytes(LocalSkillsModule.CommandLocksBody(account.Selected),frames[7].Body);
+            Check.Bytes([3,0,0],frames[8].Body);
+            Check.Bytes(LocalEntryPackets.Fatigue(town),frames[10].Body);
+            Check.Bytes(status,frames[11].Body);
             var recovery=owner.Snapshot.Get<LocalTownRecovery>();
             Check.True(recovery is {SelectorOnly:false,TutorialReturn:true} && recovery.RunId==run.RunId && recovery.Current(account),
                 "Tutorial completion lost the returning run before town position confirmation");
