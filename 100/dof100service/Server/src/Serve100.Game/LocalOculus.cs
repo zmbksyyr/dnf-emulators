@@ -44,7 +44,7 @@ public sealed record LocalOculusOutcome(LocalOculusStatus Result,LocalAccountSna
     public LocalTownPoint? LobbyPoint { get; init; }
     public LocalTownRecovery? Recovery { get; init; }
     public bool ClearSceneState { get; init; }
-    public byte? FailClearReason { get; init; }
+    public byte? WeaknessCondition { get; init; }
     public bool DeathReviveNotice { get; init; }
     string IModuleOutcome.Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges
@@ -428,7 +428,7 @@ public sealed partial class LocalOculusExecutor(ILocalEntryStore store,ILocalOcu
                 var success=new CommandEffect("LocalOculus",new LocalOculusOutcome(LocalOculusStatus.Retreated,write.ProposedAccount,parked,true)
                     {Assets=write.ProposedAssets,ResetSelector=LocalDungeonState.Empty,ClearSceneState=true,
                         Recovery=new(account.OwnerGuid,account.Epoch,character.Id,run.RunId),LobbyPoint=LocalOculusLobbyRules.WaitingPoint(catalog,party.Mode),
-                        FailClearReason=command is LocalDeathExpiryCommand?(byte)100:null,DeathReviveNotice=true});
+                        WeaknessCondition=LocalRevivalRules.DeathWeaknessCondition,DeathReviveNotice=true});
                 return new("LocalOculus",Prepared:new EndPrepared(write,success,Reject("Oculus death return commit rolled back")));
             }
             catch{write.Dispose();throw;}

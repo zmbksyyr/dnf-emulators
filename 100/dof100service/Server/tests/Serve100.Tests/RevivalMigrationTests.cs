@@ -36,7 +36,7 @@ internal static partial class RevivalMigrationTests
         Check.Throws<ProtocolException>(()=>LocalRevivalPackets.ReadRevive(new byte[1]));
         Check.Bytes([1,14,0,0],LocalRevivalPackets.Accepted(14));Check.Bytes([14,0,0,0],LocalRevivalPackets.State(14,false));
         Check.Bytes([14,0,1,0],LocalRevivalPackets.State(14,true));Check.Bytes([0,0,0],LocalRevivalPackets.Rejected());
-        Check.Bytes([100],LocalRevivalPackets.FailClear(100));Check.Bytes([0],LocalRevivalPackets.FailClear(0));
+        Check.Bytes([10],LocalRevivalPackets.Weakness(10));Check.Bytes([100],LocalRevivalPackets.Weakness(100));
         var expected=new byte[122];Convert.FromHexString("00010001000100000009000000").CopyTo(expected,0);
         Check.Bytes(expected,LocalRevivalPackets.Coin(9));return Task.CompletedTask;
     }
@@ -177,14 +177,14 @@ internal static partial class RevivalMigrationTests
         await LocalEntryTests.ReadExpected(socket,0,32,53);
         // No client42, heartbeat or synthetic tick is sent. Read waits for the
         // actual lifecycle timer, including native idle expiry and teardown.
-        var fail=await ReadClockPacket(socket);
-        Check.Equal((ushort)33,fail.Opcode);Check.Bytes([100],fail.Body);
         var area=await ReadClockPacket(socket);
         Check.Equal((ushort)23,area.Opcode);Check.True(watch.Elapsed>=TimeSpan.FromSeconds(9.9));
         var town=await LocalEntryTests.Read(socket);Check.Equal((ushort)24,town.Opcode);
         Check.Equal((byte)0,town.Body[^1]);
         var revived=await LocalEntryTests.Read(socket);
         Check.Equal((ushort)32,revived.Opcode);Check.Bytes([1,0,1,0],revived.Body);
+        var weakness=await LocalEntryTests.Read(socket);
+        Check.Equal((ushort)33,weakness.Opcode);Check.Bytes([10],weakness.Body);
         await LocalEntryTests.Send(socket,42,[],58); // Native timeout may follow the server's clock.
         Check.Bytes(area.Body,(await LocalEntryTests.ReadExpected(socket,0,23,58)).Body);
         Check.Bytes(town.Body,(await LocalEntryTests.ReadExpected(socket,0,24,58)).Body);

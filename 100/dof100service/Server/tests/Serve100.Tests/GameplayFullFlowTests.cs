@@ -500,11 +500,11 @@ internal static partial class GameplayFullFlowTests
         var watch=Stopwatch.StartNew();await LocalEntryTests.Send(reconnect,40,Convert.FromHexString("BC021C010000"),61);
         await LocalEntryTests.ReadExpected(reconnect,0,32,61);
         // No C42, ping, synthetic expiry command or fake clock advances this return.
-        var fail=await ClockPacket(reconnect,f.Token);Check.Equal((ushort)33,fail.Opcode);Check.Equal((ushort)0,fail.Sequence);Check.Bytes([100],fail.Body);
         var area=await ClockPacket(reconnect,f.Token);Check.Equal((ushort)23,area.Opcode);Check.Equal((ushort)0,area.Sequence);
         Check.True(watch.Elapsed>=TimeSpan.FromSeconds(9.9));var town=await LocalEntryTests.Read(reconnect);
         Check.Equal((ushort)24,town.Opcode);Check.Equal((byte)0,town.Body[^1]);
         var revived=await LocalEntryTests.Read(reconnect);Check.Equal((ushort)32,revived.Opcode);Check.Bytes([(byte)id,(byte)(id>>8),1,0],revived.Body);
+        var weakness=await LocalEntryTests.Read(reconnect);Check.Equal((ushort)33,weakness.Opcode);Check.Equal((ushort)0,weakness.Sequence);Check.Bytes([10],weakness.Body);
         await Restore(f,reconnect,id,62,NextQuest,1,true,1,equipped);
         Check.Equal(itemFacts,ItemFacts(f.Database));Check.True(LocalItemRules.Same(equipped,LocalItemRules.All(f.Assets).Single()));
         Check.Equal(1L,f.Assets.Coin);Check.Equal(0L,f.Assets.Gold);Check.Equal(0L,f.Assets.Cera);
