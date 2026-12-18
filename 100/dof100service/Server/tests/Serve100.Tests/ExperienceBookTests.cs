@@ -5,6 +5,7 @@ using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 namespace Serve100.Tests;
 
 internal static class ExperienceBookTests
@@ -32,6 +33,15 @@ internal static class ExperienceBookTests
         Check.Equal((ushort)3,LocalExperienceBookPackets.Read([3,0]));Check.Equal((ushort)65,LocalExperienceBookPackets.Read([65,0]));
         Check.Equal((ushort)99,LocalExperienceBookPackets.Read([0x63,0,..new byte[14]]));
         foreach(int n in new[]{0,1,3,4,15,17})Check.Throws<ProtocolException>(()=>LocalExperienceBookPackets.Read(new byte[n]));
+        bool previousCodec=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;var nativeRoutes=NativeFinishedModule.Routes([],null,null).ToArray();
+            var probe=BodyProbes.For(30);Check.True(probe is not null);
+            Check.True(probe!.Accepts(new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,30,1,false,[0x63,0,..new byte[14]],[])));
+            Check.True(!probe.Accepts(new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,30,1,false,[0x63],[])));
+        }
+        finally{NativeGameCodec.Enabled=previousCodec;}
         Check.Bytes(Convert.FromHexString("010300006400000000000000"),LocalExperienceBookPackets.Accepted(3,100));Check.Bytes([0,0,0],LocalExperienceBookPackets.Rejected());
         var catalog=new Catalog();var prepared=new LocalExperienceItemResources();
         for(int i=0;i<Ids.Length;i++)

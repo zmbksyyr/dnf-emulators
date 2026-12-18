@@ -92,6 +92,8 @@ public static class NativeFinishedModule
         BodyProbes.Register(19,new ParseProbe(body=>RequestParser.Move(body)));
         // 1/44 用药：保留字段全 0，同样会被裁短。
         BodyProbes.Register(44,new ParseProbe(body=>LocalPotionPackets.Read(body)));
+        // 1/30 技能书：原生16字节道具使用信封，末尾十四个零会被裁短，须保留槽位供原处理器读取。
+        BodyProbes.Register(30,new ParseProbe(body=>LocalExperienceBookPackets.Read(body)));
         // 1/117 首领/对象确认：40 字节，末尾两个字节为 0，不注册会被裁成 38 字节并判协议错误断线。
         BodyProbes.Register(117,new ParseProbe(body=>LocalDungeonSettlementPackets.ReadBossConfirmation(body)));
     }
