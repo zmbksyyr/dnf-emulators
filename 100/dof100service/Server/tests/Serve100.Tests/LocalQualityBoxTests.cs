@@ -89,6 +89,13 @@ internal static class LocalQualityBoxTests
         var first=LocalQualityBoxPackets.ReadMythologySingle(Convert.FromHexString("1A00030000"));
         Check.Equal((byte)0,first.Option);
         foreach(int length in new[]{0,1,3,4,6,9,10})Check.Throws<ProtocolException>(()=>LocalQualityBoxPackets.ReadMythologySingle(new byte[length]));
+        var routes=LocalQualityBoxModule.Routes([]).ToArray();
+        byte[] padded=[..body,..new byte[6]];
+        var probe=BodyProbes.For(81);Check.True(probe is not null);
+        Check.True(probe!.Accepts(new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,81,1,false,padded[..10],[])));
+        Check.True(!probe.Accepts(new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,81,1,false,padded[..9],[])));
+        Check.True(BodyProbes.For(1733)!.Accepts(new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,1733,1,false,Convert.FromHexString("23004500"),[])));
+        Check.True(BodyProbes.For(1826)!.Accepts(new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,1826,1,false,Convert.FromHexString("1A00030000"),[])));
         return Task.CompletedTask;
     }
     private static LocalItemAsset Target(LocalAssetsSnapshot a)=>LocalItemRules.All(a).Single(x=>x.Template.TemplateId==1001);
