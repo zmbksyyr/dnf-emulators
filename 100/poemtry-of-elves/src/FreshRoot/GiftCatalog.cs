@@ -55,9 +55,10 @@ public static partial class GiftCatalog
     }
     private static string Kind(long id,string declared)
     {
-        // 复活币（道具 1）无论礼包池声明为 etc/stackable/cera，都发放到复活币货币槽（slot 1），
-        // 不能作为普通背包物品占格，否则客户端无法使用且重选角色后不显示图标。
-        if(id==1)return "coin";
+        // 复活币（道具 1/42）无论礼包池声明为 etc/stackable/cera，都发放到复活币货币槽（slot 1）。
+        // 42（stackable/cash/coin_general.stk）在本客户端没有可右键使用的动作，作为背包物品只会
+        // 占格且无法使用，按 110 参考实现直接记入复活币货币（1 个 42 = 1 个复活币）。
+        if(id is 1 or 42)return "coin";
         // 护石/符文不在装备列表内（或误落在装备目录），必须优先识别，才能进入护石栏发放分支。
         if(CharStore.IsTalisman(id))return "talisman";
         if(CharStore.IsRune(id))return "rune";

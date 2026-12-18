@@ -700,6 +700,34 @@ using (var gdb=new TestDatabase("gift_presockets"))
 }
 
 
+// 礼盒奖励 42（coin_general.stk 复活币）：本客户端不能右键使用，礼包直接记入 slot 1 复活币余额；
+// 旧存档背包里的 42 由 NormalizeRevivalCoins 1:1 合并，op507 兜底使用也按同样口径。
+using (var r42db=new TestDatabase("gift_revival_coin_42"))
+{
+    var r42hero=Hero(82,0,[[65,490025818,1],[1,1,100]],0);
+    var r42legacy=Hero(84,0,[[118,42,6],[1,1,104]],0);
+    var r42useHero=Hero(85,0,[[118,42,6],[1,1,104]],0);
+    r42db.Seed(r42hero,r42legacy,r42useHero);
+    var r42store=r42db.Open();
+    var r42plan=GiftCatalog.Build(r42hero,new byte[]{65,0,1,0,0,0},160,1700000000);
+    var r42after=r42store.CommitGift(r42hero,r42plan);
+    Check(r42plan.Rewards.Any(r=>r.Item==42&&r.Kind=="coin"&&r.Count==3)
+        &&r42plan.Inventory.All(i=>i.ItemId!=42)
+        &&r42after!=null
+        &&CharStore.GetInventory(r42after!).Where(i=>i.ItemId==1&&i.Slot==1).Sum(i=>i.Count)==103
+        &&CharStore.GetInventory(r42after!).All(i=>i.ItemId!=42),
+        "gift box revival coin reward 42 credits slot1 currency (100->103)");
+    var r42bag=r42legacy;
+    var r42norm=r42store.NormalizeRevivalCoins(r42bag);
+    Check(CharStore.GetInventory(r42norm).Where(i=>i.ItemId==1&&i.Slot==1).Sum(i=>i.Count)==110
+        &&CharStore.GetInventory(r42norm).All(i=>i.ItemId!=42),
+        "legacy item42 stack merges into revival currency 104+6=110");
+    var r42used=r42store.UseRevivalCoinItem(r42useHero,118,42);
+    Check(r42used!=null&&CharStore.GetInventory(r42used!).Where(i=>i.ItemId==1&&i.Slot==1).Sum(i=>i.Count)==110
+        &&CharStore.GetInventory(r42used!).All(i=>i.ItemId!=42),
+        "op507 item42 use consumes one and credits revival currency");
+}
+
 // 带孔穿戴时装（Mode1 123B扩展行）叠加宠物注入时行遍历不得错位。
 {
     var skinSocks=EmblemCatalog.Current.InitialSockets(412580091);

@@ -5,13 +5,23 @@ public sealed partial class CharStore {
  // 否则 ItemMain13 会把它合成到 (1,1,总数) 而普通槽行不再下发，重选角色后图标消失。
  public CharRow NormalizeRevivalCoins(CharRow expected){
   var inv=GetInventory(expected);
-  var rows=inv.Where(i=>i.ItemId==1).ToArray();
+  // 42（stackable/cash/coin_general.stk，使用后补充1个复活币）在本客户端不可右键使用，
+  // 其他来源/旧存档可能把它发进普通背包槽；与道具 1 一样 1:1 合并成 slot 1 复活币余额。
+  var rows=inv.Where(i=>i.ItemId==1||i.ItemId==42).ToArray();
   if(rows.Length==0)return expected;
-  if(rows.Length==1&&rows[0].Slot==1)return expected;
+  if(rows.Length==1&&rows[0].ItemId==1&&rows[0].Slot==1)return expected;
   long total=rows.Sum(i=>i.Count);
-  inv.RemoveAll(i=>i.ItemId==1);
+  inv.RemoveAll(i=>i.ItemId==1||i.ItemId==42);
   if(total>0)inv.Add((1,1,total));
   return CommitCharacterState(expected,WithInventory(expected.StateJson,inv))??expected;
+ }
+ public CharRow? UseRevivalCoinItem(CharRow expected,int slot,long itemId){
+  if(itemId is not (1 or 42))return null;
+  var inv=GetInventory(expected);int at=inv.FindIndex(i=>i.Slot==slot&&i.ItemId==itemId&&i.Count>0);if(at<0)return null;
+  var item=inv[at];if(item.Count>1)inv[at]=(slot,itemId,item.Count-1);else inv.RemoveAt(at);
+  long total=checked(inv.Where(i=>i.ItemId==1||i.ItemId==42).Sum(i=>i.Count)+1);
+  inv.RemoveAll(i=>i.ItemId==1||i.ItemId==42);if(total>0)inv.Add((1,1,total));
+  return CommitCharacterState(expected,WithInventory(expected.StateJson,inv));
  }
  public CharRow SpendRevivalCoin(CharRow expected){
   var inv=GetInventory(expected);long coins=inv.Where(i=>i.ItemId==1).Sum(i=>i.Count);if(coins<=0)return null;

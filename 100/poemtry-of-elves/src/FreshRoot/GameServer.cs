@@ -1090,6 +1090,25 @@ public sealed partial class GameServer
 			await SendPremiumContractsAsync(stream, s);
 			return;
 		}
+		// 复活币（道具 42，coin_general.stk）使用后补充1个复活币：扣 1 个 42 并记入 slot 1 复活币余额。
+		// 本客户端通常不会为 42 发 op507（所以发放时已直接记货币），这里兜底处理仍留在背包里的 42。
+		if (item.ItemId == 42 && action == 193)
+		{
+			var used = _store.UseRevivalCoinItem(row, slot, item.ItemId);
+			if (used == null) { await SendTicket507FailAsync(stream, s, slot, action); return; }
+			ApplyTicketRow(s, used);
+			byte[] coinAck = new byte[8];
+			coinAck[0] = 1;
+			BitConverter.GetBytes(slot).CopyTo(coinAck, 1);
+			BitConverter.GetBytes(action).CopyTo(coinAck, 4);
+			await SendAsync(stream, s, 1, 507, coinAck, "ack-use507-revival");
+			long left = item.Count - 1;
+			await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(slot, left > 0 ? 42 : uint.MaxValue, left, CharStore.GetUnsealed(used), CharStore.GetDurability(used)), "use507-revival-item14");
+			long coins = CharStore.GetInventory(used).Where(i => i.ItemId == 1).Sum(i => i.Count);
+			await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(1, 1, coins), "use507-revival-coin14");
+			_log.Write($"DIAG use507-revival id={row.Id} slot={slot} item=42 remaining={left} coins={coins}");
+			return;
+		}
 		bool fatiguePotion = CharStore.FatiguePotionAmount(item.ItemId)>0;
 		bool capsule = GrowthCapsules.IsCapsule(item.ItemId);
 		// 普通消耗品（如成长加速恢复药剂 490025813 等药水）：客户端走 op507 action=193，
