@@ -54,7 +54,11 @@ public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte
     // marks a lock added on top of a previously clear cargo_locked flag.
     [System.Text.Json.Serialization.JsonIgnore] public bool NativeLockOverlay {get;init;}
     [System.Text.Json.Serialization.JsonIgnore] public bool NativeSortLocked {get;init;}
-    [System.Text.Json.Serialization.JsonIgnore] public bool PinnedForSort=>Locked||NativeSortLocked;
+    // 本地位置锁（C1/705），整理背包时固定位置。
+    [System.Text.Json.Serialization.JsonPropertyName("S9A1SortLock")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SortLocked {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore] public bool PinnedForSort=>Locked||NativeSortLocked||SortLocked;
     public byte EnchantUpgradeCount {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool EpicExchangeInstance {get;init;}

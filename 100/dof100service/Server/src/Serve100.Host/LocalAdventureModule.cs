@@ -8,7 +8,7 @@ public static class LocalAdventureModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(LocalMercenaryRules? rules)
     {
-        foreach(ushort op in new ushort[]{QueryOpcode,CandidatesOpcode,1800,1801,1805,1406})
+        foreach(ushort op in new ushort[]{QueryOpcode,CandidatesOpcode,1800,1801,1805,1406,LocalAdventureTraits.Opcode})
         {
             BodyProbes.Register(op,new ParseBodyProbe(body=>Parse(op,body)));
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler(rules));
@@ -110,6 +110,15 @@ public static class LocalAdventureModule
                     await Ack(CandidatesReply(Members(outcome.Account,profile)
                         .Where(c=>c.Job==selector.Job&&c.Grow==selector.Grow).ToArray(),LocalChannelInformationPackets.ServerGroup));
                     break;
+                case LocalAdventureTraits.Opcode:
+                {
+                    // 成品服只回 S0/1878 当前能力状态和 S1/1795，无背包或角色推送。
+                    var traits=LocalAdventureTraits.Normalize(profile.Mercenary.Traits);
+                    await Notice(LocalAdventureTraits.StateOpcode,LocalMercenaryPackets.Traits(
+                        LocalAdventureTraits.Remaining(LocalAdventureTraits.Level(profile.Experience),traits),traits));
+                    await Ack(LocalMercenaryPackets.Reply(op,true,arg));
+                    break;
+                }
                 default:
                     var assets=outcome.Assets!;
                     var state=profile.Mercenary;
@@ -126,7 +135,9 @@ public static class LocalAdventureModule
                         var characters=Members(outcome.Account,profile).Where(c=>c.Level>=100&&c.Id<=int.MaxValue)
                             .Select(c=>((int)c.Id,c.Name,c.Job,c.Grow,4,1,0));
                         foreach(var row in LocalMercenaryPackets.State(roles,state.Capsules,state.GoldRecruits,
-                            state.FreeRecruit,characters,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),extended:op!=1801))
+                            state.FreeRecruit,characters,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),extended:op!=1801,
+                            traitPoints:LocalAdventureTraits.Remaining(LocalAdventureTraits.Level(profile.Experience),state.Traits),
+                            traits:LocalAdventureTraits.Normalize(state.Traits)))
                             await Notice(row.Op,row.Body);
                     }
                     if(op is 1805 or 1406)await Notice(ProfileOpcode,Profile(View(outcome.Account,profile)));

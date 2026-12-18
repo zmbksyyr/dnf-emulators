@@ -19,6 +19,17 @@ public static class LocalMercenaryPackets
             case 1800 when body.Length==1:return reader.U8();
             case 1801 when body.Length==4:return reader.I32();
             case 1805 when body.IsEmpty:return 0;
+            case 1795:
+            {
+                // 原生请求补零到 16 字节；有效内容为 I32 项目号 + U8 点数。
+                if(body.Length>16||body.Length>5&&body[5..].IndexOfAnyExcept((byte)0)>=0)
+                    throw new ProtocolException("Unexpected adventure trait request shape");
+                Span<byte> padded=stackalloc byte[5];body[..Math.Min(5,body.Length)].CopyTo(padded);
+                int index=System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(padded);
+                byte points=padded[4];
+                if(index is >=0 and <4&&points is >=1 and <=40||index==4&&points==0)return index<<8|points;
+                throw new ProtocolException("Unexpected adventure trait request values");
+            }
             case 1406 when body.Length==9:
                 byte shop=reader.U8();
                 uint item=reader.U32();
@@ -35,6 +46,7 @@ public static class LocalMercenaryPackets
         {
             1805 when addedTokens>=0=>new PacketWriter(5).U8(1).I32(addedTokens).Bytes(),
             1800 or 1406=>[1],
+            1795=>[1,(byte)(addedTokens>>8)],
             _=>throw new ProtocolException("Missing mercenary reply data")
         };
     }
@@ -49,6 +61,14 @@ public static class LocalMercenaryPackets
         return writer.Bytes();
     }
 
+    // S0/1878：I32 剩余点数 + 四项等级各 U8，原生补零。
+    public static byte[] Traits(int remaining,IReadOnlyList<int>? traits)
+    {
+        var writer=new PacketWriter(12).I32(remaining);
+        for(int i=0;i<4;i++)writer.U8((byte)Math.Clamp(traits is {Count:4}?traits[i]:0,0,255));
+        return writer.I32(0).Bytes();
+    }
+
     public static byte[] Counters(int capsules,int goldRecruits,bool freeRecruit)
         =>new PacketWriter(11).I32(capsules).I32(goldRecruits).U8(1).U8(freeRecruit?(byte)1:(byte)0).U8(1).Bytes();
 
@@ -56,7 +76,7 @@ public static class LocalMercenaryPackets
         IEnumerable<(int Id,int Grade,byte Job,byte Branch,int Level,int Power)> roles,
         int capsules,int goldRecruits,bool freeRecruit,
         IEnumerable<(int Id,string Name,byte Job,byte Branch,int Grade,int Level,int Power)> characters,
-        long now,bool extended)
+        long now,bool extended,int traitPoints=4,IReadOnlyList<int>? traits=null)
     {
         var players=characters.ToArray();
         var mercenaries=roles.OrderBy(x=>x.Id).ToArray();
@@ -74,7 +94,7 @@ public static class LocalMercenaryPackets
         ];
         if(extended)
         {
-            result.Add((1878,new PacketWriter().I32(4).I64(0).Bytes()));
+            result.Add((1878,Traits(traitPoints,traits)));
             var regions=new PacketWriter().I32(7).I32(0).I32(1).I32(10001).I32(8);
             for(int i=1;i<=8;i++)regions.I32(i).Raw(new byte[11]);
             result.Add((1881,regions.Bytes()));

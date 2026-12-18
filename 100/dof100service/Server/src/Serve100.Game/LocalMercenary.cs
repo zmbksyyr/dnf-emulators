@@ -35,6 +35,8 @@ public sealed record LocalMercenaryState
     [JsonPropertyName("S9A1RubyBalance")] public int Rubies {get;init;}
     [JsonPropertyName("S9A1RubyMonth")] public int Month {get;init;}
     [JsonPropertyName("S9A1RubyPurchases")] public int Bought {get;init;}
+    // 冒险团能力强化四项等级：体力、回避率、暴击率、攻击速度（C1/1795）。
+    [JsonPropertyName("S9A1Traits")] public ImmutableArray<int> Traits {get;init;}=[0,0,0,0];
     [JsonExtensionData] public Dictionary<string,JsonElement>? Extra {get;init;}
 }
 

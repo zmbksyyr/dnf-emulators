@@ -114,7 +114,8 @@ public static partial class LocalAssetsRules
             else if(!original.TryGetValue(row.InstanceId,out var old)
                 || (!Frozen(old,row) && !(socketedItems is {} socketed && socketed.Contains(row.InstanceId)
                         && LocalEmblemRules.SameExceptEquipmentSockets(old,row))
-                    && row.InstanceId!=unsealed && !repaired.Contains(row.InstanceId) && !crafted.Contains(row.InstanceId))
+                    && row.InstanceId!=unsealed && !repaired.Contains(row.InstanceId) && !crafted.Contains(row.InstanceId)
+                    && !LocalItemLockRules.OnlyLocksAdded(old,row))
                 || oldReserved.Any(x=>x.InstanceId==row.InstanceId) && row.Count!=old.Count && !transferred.Contains(row.InstanceId))
                 throw new InvalidDataException("Gameplay mutation forges an identity or changes a frozen asset");
         }
@@ -226,6 +227,7 @@ public static partial class LocalAssetsRules
         static IEnumerable<string> Cargo(LocalAssetsSnapshot assets)=>LocalItemRules.All(assets).Where(x=>LocalItemRules.SharedLocation(x.Location)||LocalSharedMaterialRules.IsShared(x))
             .OrderBy(x=>x.Slot).Select(x=>System.Text.Json.JsonSerializer.Serialize(x));
     }
+    internal static bool FrozenAsset(LocalItemAsset a,LocalItemAsset b)=>Frozen(a,b);
     private static bool Frozen(LocalItemAsset a,LocalItemAsset b)=>a.Template==b.Template && a.Attributes==b.Attributes
         && LocalItemRules.Bytes(a.Raw119,b.Raw119) && LocalItemRules.Bytes(a.Detail,b.Detail);
     private static bool QuantityCompatible(LocalItemAsset a,LocalItemAsset b)

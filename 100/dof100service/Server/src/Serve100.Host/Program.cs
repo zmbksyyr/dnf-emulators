@@ -478,6 +478,7 @@ public static class Program
         routes=LocalPetHatchModule.Routes(routes);
         routes=LocalCharacterRenameModule.Routes(routes);
         routes=LocalCharacterOrderModule.Routes(routes);
+        routes=LocalItemLockModule.Routes(routes);
         routes=LocalPetRenameModule.Routes(routes);
         routes=LocalPetSpeechModule.Routes(routes);
         routes=LocalDisguiseModule.Routes(routes);

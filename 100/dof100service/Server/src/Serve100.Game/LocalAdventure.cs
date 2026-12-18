@@ -63,7 +63,13 @@ public sealed class LocalAdventurePlan
         LocalAssetsSnapshot before,LocalAdventureCommand command,LocalMercenaryRules rules,DateTimeOffset now)
     {
         var state=profile.Mercenary;
-        var result=LocalMercenary.Apply(state,command.Opcode,command.Argument,checked((uint)before.Gold),now,rules);
+        LocalMercenaryResult? result;
+        if(command.Opcode==LocalAdventureTraits.Opcode)
+        {
+            var traits=LocalAdventureTraits.Apply(LocalMercenary.Current(state,now),LocalAdventureTraits.Level(profile.Experience),command.Argument);
+            result=traits is null?null:new(traits,checked((uint)before.Gold),0,[]);
+        }
+        else result=LocalMercenary.Apply(state,command.Opcode,command.Argument,checked((uint)before.Gold),now,rules);
         if(result is null)return null;
         return new(profile,command,result,before with {Gold=result.Gold});
     }
@@ -95,7 +101,7 @@ public sealed class LocalAdventureExecutor(ILocalAdventureStore store,LocalMerce
             var request=(LocalAdventureCommand)command;
             bool overview=request.Opcode is 1331 or 1395 or 1468;
             if(request.Opcode==1395&&request.Argument!=character.Id)return Reject("Actor");
-            if(!overview&&(rules is null||request.Opcode is not (1800 or 1801 or 1805 or 1406)
+            if(!overview&&(rules is null||request.Opcode is not (1800 or 1801 or 1805 or 1406 or LocalAdventureTraits.Opcode)
                 ||account.Phase!=LocalEntryPhase.TownReady
                 ||channel?.Kind is LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel
                 ||context.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
@@ -109,7 +115,7 @@ public sealed class LocalAdventureExecutor(ILocalAdventureStore store,LocalMerce
             var history=context.Snapshot.Get<LocalAdventureReceipt>();
             ImmutableArray<LocalAdventureCommand> recent=history?.Character==character.Id&&history.Selection==selection?history.Recent:[];
             // A delayed retry may follow other successful spends. Sequences wrap and are local to the selection.
-            if(request.Opcode is 1406 or 1801)
+            if(request.Opcode is 1406 or 1801 or LocalAdventureTraits.Opcode)
             {
                 if(recent.Contains(request))return Reject("Repeated");
                 if(recent.Length>=16)recent=recent.RemoveAt(0);

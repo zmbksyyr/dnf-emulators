@@ -187,6 +187,8 @@ public static class LocalAssetsModule
         // explicitly by move, reward, and commerce handlers below.
         if(assets.Items.Any(row=>row.Location==LocalMedalInventory.Location))
             packets.Add((13,MedalPacket(assets)));
+        // 成品服登录与背包同步都会带 S0/251 物品锁列表；没有锁时不发。
+        if(LocalItemLockModule.ProtectionsPacket(assets) is {} protections)packets.Add((LocalItemLockRules.ProtectionsOpcode,protections));
         return packets.ToArray();
     }
     public static async ValueTask ProjectGameplayAsync(RouteContext context,ushort sequence,LocalAccountSnapshot account,

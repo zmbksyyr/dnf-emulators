@@ -338,7 +338,7 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is not (LocalAssetsReadCommand or LocalAssetsMoveCommand or LocalInventorySortCommand or LocalSharedMaterialImportCommand or LocalInventoryExpiryCommand or LocalMegaphoneCommand))return await inner.ExecuteAsync(command,context,token);
+        if(command is not (LocalAssetsReadCommand or LocalAssetsMoveCommand or LocalInventorySortCommand or LocalSharedMaterialImportCommand or LocalInventoryExpiryCommand or LocalMegaphoneCommand or LocalItemLockCommand))return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>() ?? LocalAccountSnapshot.Empty(context.SessionId);
         var previous=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalAssetsStatus status,string? reason=null)=>new("LocalAssets",new LocalAssetsOutcome(status,account,previous,Reason:reason));
@@ -358,6 +358,17 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                 var spend=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,after,token);
                 try{return new("LocalAssets",Prepared:new ImportPrepared(spend,account,before,account.Selected!,after,megaphone:delivery));}
                 catch{spend.Dispose();throw;}
+            }
+            if(command is LocalItemLockCommand itemLock)
+            {
+                if(!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
+                    return Result(LocalAssetsStatus.Rejected,"Item locks require a ready town");
+                var locked=LocalItemLockRules.Plan(before,itemLock);
+                if(locked is null)return Result(LocalAssetsStatus.Rejected,"Item lock target is empty");
+                if(ReferenceEquals(locked,before))return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Projected,account,before,Apply:true));
+                var lockWrite=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,locked,token);
+                try{return new("LocalAssets",Prepared:new ImportPrepared(lockWrite,account,before,account.Selected!,locked));}
+                catch{lockWrite.Dispose();throw;}
             }
             if(command is LocalInventoryExpiryCommand)
             {
