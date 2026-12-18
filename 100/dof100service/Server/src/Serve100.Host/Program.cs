@@ -322,6 +322,7 @@ public static class Program
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalDeathLifecycle>() : null,runId:runtimeLog!.RunId,
                 nativePartyNotices:gameplay.LocalAccountEnabled&&gameplay.NativePartyNotices,nativeChannelInformation:gameplay.LocalAccountEnabled,
                 petNames:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalPetNameCatalog>():null,
+                proficiency:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalProgressionCatalog>():null,
                 nativeTownProfile140:gameplay.NativeTownProfile140));
             builder.Services.AddSingleton<IHostedService>(sp=>new FoundationService(sp.GetRequiredService<TcpServer>(),sp.GetRequiredService<IStateStore>(),
                 sp.GetRequiredService<IResourceProvider>(),sp.GetRequiredService<IHostApplicationLifetime>(),sp.GetRequiredService<ILogger<FoundationService>>(),probe,stop,

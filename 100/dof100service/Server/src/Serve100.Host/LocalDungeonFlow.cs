@@ -86,11 +86,13 @@ internal static class LocalDungeonFlow
                 bool guideMove=outcome.Run.Gate==LocalOzmaGuide.Gate
                     &&outcome.Run.Room?.MapId!=outcome.Run.Definition!.Start.MapId;
                 if(!guideMove)await Reply(37,LocalEntryPackets.Ack());
-                await Notice(37,LocalDungeonPackets.Loaded(actor.Level,actor.Experience,selected.Gameplay.Progression.Sp,selected.Gameplay.Progression.Tp));
+                await Notice(37,LocalActorProjection.Experience(context,selected));
                 await Notice(30,new byte[5]);
                 await Notice(120,LocalEntryPackets.TownScene());
                 await Notice(36,LocalEntryPackets.Fatigue(actor));
                 await Notice(3,LocalDungeonPackets.State(actor.Id));
+                if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Run.Gate==LocalTutorialRules.Gate)
+                    await Notice(1330,LocalRaidPackets.GuideStatus(actor.Id));
                 if(outcome.Run.Gate==LocalOzmaGuide.Gate)
                 {
                     if(!guideMove)await Notice(1584,new byte[16]);
@@ -212,16 +214,19 @@ internal static class LocalDungeonFlow
             await LocalRaidModule.BoardAsync(context,sequence,token,entered:true,status:true);
             return;
         }
-        await Notice(2,LocalActorProjection.Mode1(context,actor,full:true));
+        bool opening=Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Run.Gate==LocalTutorialRules.Gate;
+        // The opening already bound the actor before N28/N29.
+        if(!opening)await Notice(2,LocalActorProjection.Mode1(context,actor,full:true));
         if(outcome.Oculus is null&&!context.NativePartyNotices)await Notice(9,LocalActorProjection.ActorDisplayAdd(context,actor,false));
         await Notice(120,LocalEntryPackets.TownScene());
         // 原生客户端进教程：0/120 之后还要发 0/14 已穿装备、0/13、0/1330，然后才回 1/143。
-        if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Run.Gate==LocalTutorialRules.Gate
-            &&(outcome.Assets??context.Session.Snapshot.Get<LocalAssetsSnapshot>()) is {} worn)
+        if(opening&&(outcome.Assets??context.Session.Snapshot.Get<LocalAssetsSnapshot>()) is {} openingAssets)
         {
-            await Notice(14,LocalAssetsModule.WornPacket(worn));
-            await Notice(13,new byte[8]);
-            await Notice(1330,Convert.FromHexString("01010000000000000000000000000000"));
+            await Notice(14,LocalAssetsPackets.EquippedItems(openingAssets.Worn.Select(LocalAssetsModule.ItemView).ToArray()));
+            // N13 list 0 replaces the ordinary bag. A zero-filled body declares
+            // zero rows, dropping even the wallet rows sent on first entry.
+            await Notice(13,LocalAssetsModule.BagPacket(openingAssets));
+            await Notice(1330,LocalRaidPackets.GuideStatus(actor.Id));
         }
         if(outcome.Oculus is {} party)await Notice(1771,LocalOculusModule.RunningState(party));
         if(outcome.OculusEntryCounts is {} counts)await Notice(1769,LocalOculusModule.EntryCounters(counts));

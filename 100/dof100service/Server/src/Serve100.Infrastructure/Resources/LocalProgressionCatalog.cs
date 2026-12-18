@@ -5,10 +5,11 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-public sealed class LocalProgressionCatalog(PvfResourceProvider resources) : ILocalProgressionCatalog
+public sealed class LocalProgressionCatalog(PvfResourceProvider resources) : ILocalProgressionCatalog,ILocalProficiencyCatalog
 {
     private readonly object _gate=new();
     private ImmutableArray<long> _thresholds;
+    private LocalProficiencyTable? _proficiency;
     private ImmutableDictionary<byte,ushort>? _sp;
     private ImmutableDictionary<byte,ushort>? _tp;
     private readonly Dictionary<byte,LocalGrowthTable> _growth=[];
@@ -33,7 +34,28 @@ public sealed class LocalProgressionCatalog(PvfResourceProvider resources) : ILo
         var thresholds=ValidateThresholds(resources.ReadExperienceThresholds(1024*1024));
         var points=ParsePointTables(resources.ReadText("etc/sptable.etc",1024*1024));
         var replacement=ParseClassReplacement(resources.ReadText("character/growup.etc",1024*1024));
+        _proficiency=ParseProficiency(resources.ReadText("etc/honorlevel.etc",1024*1024));
         _thresholds=thresholds;_sp=points.Sp;_tp=points.Tp;ClassReplacementPolicy=replacement;
+    }
+    public LocalProficiency Project(ulong experience)
+        =>(_proficiency??throw new InvalidOperationException("Proficiency table is not prepared")).Project(experience);
+    public static LocalProficiencyTable ParseProficiency(string text)
+    {
+        var tokens=LocalGameplayResourceText.Section(text,"honor expert exp table")
+            .Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        if(tokens.Length is 0 or >8192||tokens.Length%2!=0)
+            throw new InvalidDataException("Missing or incomplete honor expert exp table");
+        var costs=ImmutableArray.CreateBuilder<ulong>(tokens.Length/2);
+        for(int i=0;i<tokens.Length;i+=2)
+        {
+            string value=tokens[i+1];
+            if(!int.TryParse(tokens[i],NumberStyles.None,CultureInfo.InvariantCulture,out int level)||level!=costs.Count+1
+                ||value.Length<3||value[0]!='`'||value[^1]!='`'
+                ||!ulong.TryParse(value.AsSpan(1,value.Length-2),NumberStyles.None,CultureInfo.InvariantCulture,out ulong cost))
+                throw new InvalidDataException("Invalid honor expert exp table row");
+            costs.Add(cost);
+        }
+        return new(costs.MoveToImmutable());
     }
     public static LocalClassReplacementPolicy ParseClassReplacement(string text)
     {

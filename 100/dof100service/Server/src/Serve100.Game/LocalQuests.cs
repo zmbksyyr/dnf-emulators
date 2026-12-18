@@ -1333,7 +1333,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             var write=await store.PrepareGameplayChangeAsync(account,before,character,next,token);
             try{return new("LocalQuests",Prepared:new LocalGameplayPrepared(write,account,before,character,next,
                 (a,b)=>new LocalGameplayOutcome(status,a,b,QuestId:id,Remaining:remaining,ExperienceAward:experience,Apply:true)
-                {QuestReplay=command is LocalQuestTriggerCommand changed
+                {ExperienceCommitted=experience>0,QuestReplay=command is LocalQuestTriggerCommand changed
                     ?replay.Confirm(a,b,q,changed.Trigger,remaining,inDungeon?run:null).Replay:replay,
                     QuestReply=command is LocalQuestTriggerCommand && q.Kind==LocalQuestKind.ReachRange?LocalQuestReply.AckOnly:LocalQuestReply.FullProjection}));}
             catch{write.Dispose();throw;}

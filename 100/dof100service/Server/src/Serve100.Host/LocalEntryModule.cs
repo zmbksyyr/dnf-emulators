@@ -206,7 +206,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     }
     public static LocalCharacterView View(LocalCharacter c) => LocalSpecialAssetsModule.Decorate(c,new(c.Id,c.Name,c.Job,c.Level,c.Gameplay.Progression.GrowType,c.Created,Stats(c.Stats),!LocalTutorialRules.Pending(c),
         checked((byte)c.Town),checked((byte)c.Area),c.X,c.Y,c.Direction,c.State,
-        Experience:c.Gameplay.Progression.Experience,
+        Experience:c.ExperienceBalance.Character,
         FatigueUsed:c.Gameplay.Initialized?checked((ushort)(c.Gameplay.Progression.FatigueLimit-c.Gameplay.Progression.Fatigue)): (ushort)0,
         FatigueLimit:c.Gameplay.Progression.FatigueLimit,
         Weapon:c.Weapon is {} weapon ? new(weapon.TemplateId,weapon.QualitySeed,weapon.Durability) : null)
@@ -405,10 +405,18 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             if(result.Outcome is LocalTutorialOutcome tutorial)
             {
                 if(!tutorial.Completed)throw new ProtocolException("Tutorial completion rejected: "+tutorial.Reason);
-                await Reply(143,LocalEntryPackets.BootstrapAccepted());
-                await LocalTutorialModule.ProjectCompletionAsync(tutorial,context,packet.Sequence,token);
                 await context.RecordResultAsync("LocalTutorialCompleted","Opening completion saved; UI=NOT_OBSERVED");
-                return new("LocalTutorialCompleted");
+                // Direct skip can be either of the two initial town syncs. Count this C143
+                // once, using the committed character and the same scene pipeline as C120.
+                if(Serve100.Protocol.Native.NativeGameCodec.Enabled
+                    &&tutorial.Account.Phase is LocalEntryPhase.Selected or LocalEntryPhase.TownLoading)
+                    result=await context.Session.SubmitAsync(new LocalTownSyncCommand(BootstrapOnly:true),token);
+                else
+                {
+                    await Reply(143,LocalEntryPackets.BootstrapAccepted());
+                    await LocalTutorialModule.ProjectCompletionAsync(tutorial,context,packet.Sequence,token);
+                    return new("LocalTutorialCompleted");
+                }
             }
             if(result.Outcome is LocalDungeonOutcome dungeonOutcome)
             {
@@ -521,7 +529,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     var selfProfile=LocalActorProjection.Mode0(context,loading);
                     var selfBinding=LocalActorProjection.Mode1(context,loading);
                     await Notice(2,selfProfile);await Notice(2,selfBinding);
-                    await Late(LocalEntryPackets.SceneCompleteOpcode,LocalEntryPackets.SceneComplete());
+                    bool openingTown=NativeFinishedModule.OpeningTown(packet,context);
+                    if(!openingTown)await Late(LocalEntryPackets.SceneCompleteOpcode,LocalEntryPackets.SceneComplete());
                     // Native town initialization already registers the local
                     // solo actor. N9 is an actual party membership operation.
                     if(!context.NativePartyNotices)await Notice(LocalEntryPackets.ActorDisplayOpcode,
@@ -535,6 +544,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await Late(22,LocalEntryPackets.Position(loading,login:true));await Late(23,LocalEntryPackets.Area(loading,login:true));
                     await Late(53,LocalEntryPackets.AccountWallet(state.Cera));
                     await Late(24,LocalEntryPackets.Town(loading,login:true));
+                    if(openingTown)await Late(LocalEntryPackets.SceneCompleteOpcode,LocalEntryPackets.SceneComplete());
                     await context.RecordResultAsync(outcome.Status==LocalEntryStatus.OculusLoading?"OculusProjectionSent":"TownProjectionSent",
                         "Awaiting subsequent client synchronization; UI=NOT_OBSERVED");
                     if(outcome.Status==LocalEntryStatus.TownLoading&&module._world!=null&&context.ChannelId==19)
@@ -555,6 +565,21 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                             await Notice(row.Opcode,row.Body);
                     await context.RecordResultAsync("TownSynchronizationConfirmed","Native visual loading barrier PENDING; UI=NOT_OBSERVED");break;
                 case LocalEntryStatus.AlreadyTownReady:
+                    await Sync();
+                    if(Serve100.Protocol.Native.NativeGameCodec.Enabled
+                        &&context.Session.Snapshot.Get<LocalTownRecovery>() is {TutorialReturn:true} recovery
+                        &&(packet.Opcode==120||packet.Opcode==143&&LocalEntryPackets.ReadBootstrapRequest(packet.Body).CompletesOpening))
+                    {
+                        var signal=packet.Opcode==143?LocalTownRecoverySignal.OpeningStage31:LocalTownRecoverySignal.OpeningTownSync;
+                        var confirmed=await context.Session.SubmitAsync(new LocalTownRecoveryConfirmedCommand(signal,recovery.RunId),token);
+                        if(confirmed.Outcome is LocalTownRecoveryOutcome {Restored:true,Account.Selected:{} openingActor})
+                        {
+                            if(module._world!=null&&context.ChannelId==19)
+                                await module._world.ReturnToTownAsync(context.Session,View(openingActor),token);
+                            await context.RecordResultAsync("TownStateRestored","Tutorial stage 31 followed by C120; UI=NOT_OBSERVED");
+                        }
+                    }
+                    break;
                 case LocalEntryStatus.TownSyncIgnored:await Sync();break;
                 case LocalEntryStatus.AccountInfo:
                     // 两种会话模式：首登模式回 0/53 + 0/63 空包；再登模式（登录后立即发 0/173）
@@ -608,7 +633,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     }
                     break;
                 case LocalEntryStatus.TutorialReturnEcho:
-                    // 3060 rep-fin-t1_conn-00003 @312–313. C42 already sent N23/N24.
+                    // Local replay rep-fin-t1_conn-00003 @312–313. C42 already sent N23/N24.
                     // Close the native pending transition without rebuilding town or consuming C35.
                     if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&command is LocalTownChangeCommand echo)
                         await Reply(LocalEntryPackets.TownChangeOpcode,LocalEntryPackets.TownChangeRejected(echo.Town,echo.Area));

@@ -75,7 +75,10 @@ public static partial class LocalRaidPackets
     public static byte[] Removed(uint key)=>new PacketWriter(8).U32(Key(key)).U32(1).Bytes();
     public static byte[] ClearedState()=>[0,0xFF];
     public static byte[] GuideSanity(ushort actor)=>new PacketWriter(17).U32(1).U32(Actor(actor)).U32(100).U32(100).U8(0).Bytes();
-    public static byte[] GuideStatus()=>[1,1,..new byte[14]];
+    // Native N1330 reads a count and rows of actor U16 + flag U8. Keep the
+    // captured padding, but address the selected actor during the opening.
+    public static byte[] GuideStatus(ushort actor=1)=>
+        new PacketWriter(16).U8(1).U16(Actor(actor)).U8(0).Raw(new byte[12]).Bytes();
     // Second town sync on recruitment channels. The earlier N1330 alone leaves the search menu locked.
     public static IEnumerable<(ushort Opcode,byte[] Body)> ReadyNotices(int channel)
     {

@@ -1,4 +1,5 @@
 using Serve100.Protocol;
+using Serve100.Game;
 
 namespace Serve100.Host;
 
@@ -27,8 +28,24 @@ public static class LocalActorProjection
             character=character with {Pet=pet with {Name=""}};
         return LocalEntryPackets.Mode0(Bind(context,LocalUniqueAvatarActionModule.Decorate(context,LocalDisguiseModule.Decorate(context,character))),context.NativeTownProfile140);
     }
+    private static LocalProficiencyView Proficiency(RouteContext context,LocalCharacter character)
+    {
+        if(!Serve100.Protocol.Native.NativeGameCodec.Enabled||character.Level!=LocalProgressionRules.MaximumLevel
+            ||context.Proficiency is not {} table)return default;
+        var value=table.Project(character.ExperienceBalance.Proficiency);
+        return new(value.Level,value.Experience);
+    }
+    public static byte[] Experience(RouteContext context,LocalCharacter character)
+    {
+        var state=character.Gameplay.Progression;
+        return LocalDungeonPackets.Loaded(character.Level,character.ExperienceBalance.Character,state.Sp,state.Tp,Proficiency(context,character));
+    }
     public static byte[] Mode1(RouteContext context,LocalCharacterView character,bool full=false)
-        =>LocalEntryPackets.Mode1(Bind(context,character),full);
+    {
+        if(context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} current&&current.Id==character.Id)
+            character=character with {Proficiency=Proficiency(context,current)};
+        return LocalEntryPackets.Mode1(Bind(context,character),full);
+    }
     public static byte[] Mode3(RouteContext context,LocalCharacterView character)
         =>LocalEntryPackets.Mode3(Bind(context,character));
     public static byte[] ActorDisplayRemove(RouteContext context,LocalCharacterView character,bool nativePartyNotices)

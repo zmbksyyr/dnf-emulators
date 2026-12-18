@@ -61,12 +61,14 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public byte Channel { get; init; }
     public LocalDisguiseView? Disguise { get; init; }
     public LocalUniqueAvatarActionView? UniqueAvatarAction {get;init;}
+    public LocalProficiencyView Proficiency {get;init;}
     // 100CN 20261218-022507 / conn9 N2 247,727 and N37 277..405.
     // Account EXP and the growth capsule continue accruing beyond level 100.
     internal static ulong VisibleExperience(byte level,ulong accumulated)=>
         level==100?Math.Min(accumulated,5_317_313_722UL):accumulated;
     internal ulong ActorExperience=>VisibleExperience(Level,Experience);
 }
+public readonly record struct LocalProficiencyView(uint Level,ulong Experience);
 public sealed record LocalUniqueAvatarActionView(byte Action,byte Kind);
 public sealed record LocalDisguiseView(byte Kind,uint TemplateId);
 public sealed record LocalActorSkillView(ushort Slot,ushort Id,byte Level);
@@ -291,6 +293,8 @@ public static class LocalEntryPackets
     // failure envelopes. Sync120 and Bootstrap143 have no proven failure form.
     public static byte[] Failure(byte code)=>[0,code];
     public static byte[] BootstrapAccepted()=>[1,0];
+    // 3060 fin-create #722. The native C42 success body spans two 8-byte blocks.
+    public static byte[] TutorialReturnAccepted()=>[1,..new byte[15]];
     public static byte[] SyncAccepted()=>[0,0];
     // Distinct class0 notification, not the class1 synchronization reply.
     // Fixed fae InitialTown and independent pcap packets234/452 have this
@@ -488,7 +492,12 @@ public static class LocalEntryPackets
     }
     private static byte[] NativeMode1(LocalCharacterView character)
     {
-        var writer=new PacketWriter(8192).U8(1).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(new byte[21])
+        // Native mode 1 carries the proficiency level at +7 and within-level XP at +11.
+        var writer=new PacketWriter(8192).U8(1).U16(1).U8(character.ServerGroup).U8(character.Channel)
+            .U16(0).U32(character.Proficiency.Level).U64(character.Proficiency.Experience)
+            // 3060 fin-create #571/601 -> #726: only byte +24 of Mode1 changes
+            // when the opening finishes. Keep actor ID at +26 and XP at +28.
+            .Raw(new byte[5]).U8(character.TutorialDone?(byte)1:(byte)0).U8(0)
             .U16(character.Id).U64(character.ActorExperience).U32(89).Raw(character.Stats.AsSpan(0,89).ToArray()).U8(character.EquipmentSlotMask);
         var worn=Equipment(character);
         writer.U8(checked((byte)(worn.Count+(character.Pet is null?0:1)+(character.PetSkin is null?0:1)+(character.NameTag is null?0:1))));

@@ -48,9 +48,10 @@ public sealed class TcpServer : IAsyncDisposable
     public bool NativeChannelInformation { get; }
     public bool NativeTownProfile140 {get;}
     public ILocalPetNameCatalog? PetNames { get; }
+    private ILocalProficiencyCatalog? Proficiency { get; }
     public TcpServer(ServerOptions options, RouteRegistry routes, IDiagnosticSink diagnostics, ILogger log,
         Func<GameSession>? sessionFactory = null, IConnectionLifecycle? lifecycle = null, string? runId = null,bool nativePartyNotices=false,bool nativeChannelInformation=false,
-        ILocalPetNameCatalog? petNames=null,bool nativeTownProfile140=false)
+        ILocalPetNameCatalog? petNames=null,bool nativeTownProfile140=false,ILocalProficiencyCatalog? proficiency=null)
     {
         options.Validate(); _options=options;_remoteFilter=new(options.AllowedRemoteAddresses); _routes=routes;_diagnostics=diagnostics;_log=log;
         _tcpRelay=new LocalTcpRelay(log);
@@ -65,6 +66,7 @@ public sealed class TcpServer : IAsyncDisposable
         NativePartyNotices=nativePartyNotices;NativeChannelInformation=nativeChannelInformation;
         NativeTownProfile140=nativeTownProfile140;
         PetNames=petNames;
+        Proficiency=proficiency;
         _slots=new(options.MaximumConnections,options.MaximumConnections);
     }
     public async Task StartAsync(CancellationToken cancellationToken = default)
@@ -513,10 +515,12 @@ public sealed class TcpServer : IAsyncDisposable
             _=>new {Type=command.GetType().FullName}
         };
         public bool Game=>_kind==TransportKind.Game;
-        public RouteContext Context()=>new(_session,QueueSendAsync,(outcome,detail)=>Trace([],outcome,detail))
+        public RouteContext Context()=>Context((outcome,detail)=>Trace([],outcome,detail));
+        private RouteContext Context(Func<string,string?,ValueTask> trace)=>new(_session,QueueSendAsync,trace)
         {
             ChannelId=_channelId,RemoteEndPoint=_remoteEndPoint,NativePartyNotices=_server.NativePartyNotices,
-            NativeChannelInformation=_server.NativeChannelInformation,PetNames=_server.PetNames,NativeTownProfile140=_server.NativeTownProfile140
+            NativeChannelInformation=_server.NativeChannelInformation,PetNames=_server.PetNames,NativeTownProfile140=_server.NativeTownProfile140,
+            Proficiency=_server.Proficiency
         };
         private async Task OpenAndDispatchAsync()
         {
@@ -613,7 +617,7 @@ public sealed class TcpServer : IAsyncDisposable
                             var before=_session.Snapshot;
                             try
                             {
-                                result=await handler.HandleAsync(packet,new(_session,QueueSendAsync,(outcome,detail)=>Trace(raw,outcome,detail,payload:payload)){ChannelId=_channelId,RemoteEndPoint=_remoteEndPoint,NativePartyNotices=_server.NativePartyNotices,NativeChannelInformation=_server.NativeChannelInformation,PetNames=_server.PetNames,NativeTownProfile140=_server.NativeTownProfile140},_closed.Token);
+                                result=await handler.HandleAsync(packet,Context((outcome,detail)=>Trace(raw,outcome,detail,payload:payload)),_closed.Token);
                                 break;
                             }
                             // 原生补零长度猜短了：只在没发出任何包、会话状态未变时换下一个候选长度重试，不会重复执行。

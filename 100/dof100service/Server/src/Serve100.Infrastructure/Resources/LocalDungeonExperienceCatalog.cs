@@ -17,6 +17,7 @@ public sealed class LocalDungeonExperienceCatalog(PvfResourceProvider resources,
     private string? _hash;
     private LocalDungeonClearExperienceRate? _clear;
     private LocalDungeonExperienceRates? _rates;
+    private LevelPenalty? _cappedPenalty;
     private LocalDungeonRankExperienceRate? _rank;
     public LocalDungeonClearExperienceRate ClearExperience {get{lock(_gate)return _clear??throw new InvalidOperationException("Clear experience must be prepared outside the owner");}}
     public LocalDungeonRankExperienceRate RankExperience {get{lock(_gate)return _rank??throw new InvalidOperationException("Rank experience must be prepared outside the owner");}}
@@ -31,14 +32,16 @@ public sealed class LocalDungeonExperienceCatalog(PvfResourceProvider resources,
             string parameters=resources.ReadText("etc/(r)serverparameter.etc",1024*1024);
             var clear=ParseClearExperience(parameters);var rates=ParseRates(parameters);
             var rank=ParseRank(parameters,resources.ReadText("etc/ranksysteminfo.etc",1024*1024));
-            string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("LocalDungeonExperience/PvfNamed3/v3\n"+text+"\n"+parameters)));
+            string penalties=resources.ReadText("etc/worldmapexppenaltytable.etc",1024*1024);
+            var capped=ParseLevelPenalty(penalties);
+            string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("LocalDungeonExperience/Proficiency/v4\n"+text+"\n"+parameters+"\n"+penalties)));
             if(_experienceEvent.Multiplier!=1)
             {
                 string source="LocalExperienceEvent/v1\nResourceHash:"+hash+"\nMultiplier:"
                     +_experienceEvent.Multiplier.ToString(CultureInfo.InvariantCulture)+"\n";
                 hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source)));
             }
-            _levels=levels;_hash=hash;_clear=clear;_rates=rates;_rank=rank;return levels.Count;
+            _levels=levels;_hash=hash;_clear=clear;_rates=rates;_rank=rank;_cappedPenalty=capped;return levels.Count;
         }
     }
     public static LocalDungeonClearExperienceRate ParseClearExperience(string text)
@@ -54,7 +57,7 @@ public sealed class LocalDungeonExperienceCatalog(PvfResourceProvider resources,
         lock(_gate)
         {
             if(_levels is null)throw new InvalidOperationException("Monster experience must be prepared outside the owner");
-            uint ordinaryReward=Reward(_levels,monsterLevel,playerLevel,type,multiplier);
+            uint ordinaryReward=Reward(_levels,monsterLevel,playerLevel,type,multiplier,_cappedPenalty);
             return _experienceEvent.Apply(ordinaryReward);
         }
     }
@@ -67,7 +70,7 @@ public sealed class LocalDungeonExperienceCatalog(PvfResourceProvider resources,
             // profile covers both unconnected mazes and qualified quest mazes.
             decimal multiplier=dungeon.UsesOrdinaryRewards?Multiplier(dungeon,_rates):dungeon.ExperienceMultiplier;
             if(multiplier==0)return 0;
-            return _experienceEvent.Apply(Reward(_levels,monsterLevel,playerLevel,type,multiplier));
+            return _experienceEvent.Apply(Reward(_levels,monsterLevel,playerLevel,type,multiplier,_cappedPenalty));
         }
     }
     public uint Reward(LocalDungeonDefinition dungeon,LocalDungeonMonster monster,uint playerLevel)
@@ -144,12 +147,36 @@ public sealed class LocalDungeonExperienceCatalog(PvfResourceProvider resources,
         }
         return levels.ToImmutable();
     }
+    internal sealed record LevelPenalty(int Minimum,ImmutableArray<decimal> Rates)
+    {
+        public decimal At(long difference)=>Rates[(int)Math.Clamp(difference-Minimum,0,Rates.Length-1)];
+    }
+    internal static LevelPenalty ParseLevelPenalty(string text)
+    {
+        var fields=LocalGameplayResourceText.Section(text,"penalty table info").Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        if(fields.Length is 0 or >1022||fields.Length%2!=0)throw new InvalidDataException("Incomplete level penalty table");
+        var rates=ImmutableArray.CreateBuilder<decimal>(fields.Length/2);
+        int first=0;
+        for(int i=0;i<fields.Length;i+=2)
+        {
+            if(!int.TryParse(fields[i],NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out int difference)
+                ||difference is <-255 or >255||i!=0&&difference!=first+rates.Count
+                ||!decimal.TryParse(fields[i+1],NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out decimal rate)
+                ||rate is <=0 or >1)throw new InvalidDataException("Invalid level penalty row");
+            if(i==0)first=difference;
+            rates.Add(rate);
+        }
+        if(first>0||first+rates.Count<=0)throw new InvalidDataException("Missing equal-level penalty");
+        return new(first,rates.MoveToImmutable());
+    }
     public static uint Reward(ImmutableDictionary<uint,uint> levels,uint monsterLevel,uint playerLevel,uint type,decimal multiplier)
+        =>Reward(levels,monsterLevel,playerLevel,type,multiplier,null);
+    private static uint Reward(ImmutableDictionary<uint,uint> levels,uint monsterLevel,uint playerLevel,uint type,decimal multiplier,LevelPenalty? capped)
     {
         if(monsterLevel is 0 or >255 || playerLevel is 0 or >255 || type>3 || multiplier<=0
             || !levels.TryGetValue(monsterLevel,out uint basis))throw new InvalidDataException("Monster experience source or reward inputs are unsupported");
         long difference=(long)monsterLevel-playerLevel;
-        decimal penalty=difference switch
+        decimal penalty=playerLevel==LocalProgressionRules.MaximumLevel&&capped is not null?capped.At(difference):difference switch
         {
             <=-7=>0.05m,-6=>0.20m,-5=>0.50m,-4=>0.75m,
             -3 or -2 or -1 or 0=>1m,1 or 2 or 3=>1.12m,4 or 5=>1m,

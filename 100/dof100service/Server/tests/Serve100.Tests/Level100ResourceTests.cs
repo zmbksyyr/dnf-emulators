@@ -15,9 +15,75 @@ internal static class Level100ResourceTests
         yield return("Level100 PVF experience high/low words preserve signed-low bits and reject incomplete pairs",NativeExperience);
         yield return("Level100 progression tables require complete EXP SP and TP through the supported cap",CompleteTables);
         yield return("Level100 fractional character growth continues through levels91 to100 without cumulative rounding",Growth);
+        yield return("Level100 proficiency PVF rows reject gaps duplicates zero and overflow, clamp level penalties",ProficiencyTables);
+    }
+    private static Task ProficiencyTables()
+    {
+        const string tag="[honor expert exp table]\n";
+        var table=LocalProgressionCatalog.ParseProficiency(tag+"1 `1000000` 2 `1040000` 3 `5000000000`\n[/honor expert exp table]");
+        Check.Equal(new LocalProficiency(0,999999),table.Project(999999));
+        Check.Equal(new LocalProficiency(1,0),table.Project(1000000));
+        Check.Equal(new LocalProficiency(2,4999999999),table.Project(5002039999));
+        Check.Equal(new LocalProficiency(3,0),table.Project(ulong.MaxValue));
+        foreach(string invalid in new[]{"","1","1 `0`","1 `22` 3 `30`","1 `20` 1 `22`","1 `18446744073709551615` 2 `1`"})
+            Check.Throws<InvalidDataException>(()=>LocalProgressionCatalog.ParseProficiency(tag+invalid));
+        string quest="[difficulty]\n`M` 10 `10` 10\n[/difficulty]\n[exp reward table]\n100 -1 280168 -1\n[/exp reward table]\n";
+        foreach(string name in new[]{"green","grey","epic green","epic grey"})
+            quest+="["+name+" level penalty]\n12 100 30\n";
+        var xp=LocalQuestExperienceTable.Parse(quest);
+        Check.Equal(8405u,xp.Calculate(new(1,"M",false,false,false),100));
+        Check.Equal(84890u,xp.Calculate(new(1,"M",false,false,false),99));
+        Check.Equal(84890u,xp.Calculate(new(1,"10",false,false,false),100));
+        Check.Equal(84890u,xp.Calculate(new(1,"M",true,false,false),100));
+        Check.Equal(0u,xp.Calculate(new(1,"M",false,false,true),100));
+        const string header="[penalty table info]\n";
+        var rates=LocalDungeonExperienceCatalog.ParseLevelPenalty(header+"-1 0.7 0 1 1 0.3");
+        Check.Equal(0.7m,rates.At(-255));Check.Equal(1m,rates.At(0));Check.Equal(0.3m,rates.At(35));
+        foreach(string invalid in new[]{"","0 1 1","0 1 2 0.5","-1 0.3","0 0","0 1 0 1"})
+            Check.Throws<InvalidDataException>(()=>LocalDungeonExperienceCatalog.ParseLevelPenalty(header+invalid));
+        return Task.CompletedTask;
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
+        yield return("Level100 proficiency actual PVF Ghent kills quest and level costs",()=>
+        {
+            using var configuration=EffectiveConfiguration.Load(Program.Root);
+            using var resources=new PvfResourceProvider(configuration.PvfPath,configuration.ClientProfilePath);
+            var catalog=new LocalProgressionCatalog(resources);catalog.Prepare([0]);
+            Check.Equal((long)LocalExperienceBalance.Level100Threshold,catalog.ThresholdForNext(99));
+            Check.Equal(new LocalProficiency(10,0),catalog.Project(12006104));
+            Check.Equal(new LocalProficiency(11,0),catalog.Project(13486348));
+            Check.Equal(new LocalProficiency(305,0),catalog.Project(3918030043168));
+            const int budget=1024*1024;
+            var maps=resources.ReadIndex("map",budget).Entries;
+            var monsters=resources.ReadIndex("monster",budget).Entries;
+            const uint id=100000002;
+            var definition=LocalDungeonCatalog.ParseDefinition(id,resources.ReadText(resources.ReadIndex("dungeon",budget).Entries[id],budget),
+                map=>resources.ReadText(maps[map],budget),code=>monsters.ContainsKey(code),3,true,_=>true)!;
+            var room=definition.Rooms.First(r=>r.MapId==100000079);
+            var rewards=new LocalDungeonExperienceCatalog(resources);rewards.Prepare();
+            ulong total=12255229;
+            Check.Equal(new LocalProficiency(10,249125),catalog.Project(total));
+            var ordinary=room.Monsters.Where(m=>m.Code is 109009959 or 109009963 or 109009962).ToArray();
+            Check.Equal(9,ordinary.Length);
+            foreach(var monster in ordinary)
+            {
+                uint award=rewards.Reward(definition,monster,100);
+                Check.Equal(6267u,award);total+=award;
+            }
+            Check.Equal(new LocalProficiency(10,305528),catalog.Project(total));
+            var quests=new LocalQuestCatalog(resources);quests.Prepare([62]);
+            var quest=quests.Get(62)!;
+            Check.Equal(84890u,quests.ExperienceReward(quest,99));
+            uint ordinaryAward=quests.ExperienceReward(quest,100);
+            Check.Equal(8405u,ordinaryAward);
+            var now=DateTimeOffset.FromUnixTimeSeconds(1000);
+            Check.Equal(8405u,LocalPremiumRules.GrowthExperience(LocalAccountPremium.Empty,ordinaryAward,now));
+            uint handIn=LocalPremiumRules.GrowthExperience(new LocalAccountPremium{GrowthExpiresAt=1001},ordinaryAward,now);
+            Check.Equal(10086u,handIn);
+            Check.Equal(new LocalProficiency(10,315614),catalog.Project(total+handIn));
+            return Task.CompletedTask;
+        });
         yield return("Level100 actual PVF thresholds all job growth SP TP and level100 reward resources remain complete",()=>
         {
             using var configuration=EffectiveConfiguration.Load(Program.Root);

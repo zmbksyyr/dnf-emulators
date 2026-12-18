@@ -16,6 +16,37 @@ internal static class Level100ProgressionTests
         yield return("Level100 old UInt32 JSON and high cumulative EXP restore through replacement owner and new SQLite store",Restore);
         yield return("Level100 low and high saved EXP asset owner and receipts survive dispose prepare and COMMIT SQL rollback",Rollback);
         yield return("Level100 quest award receipt remains UInt32 while cumulative EXP crosses99 to100",QuestAward);
+        yield return("Level100 proficiency separates capped role from kill and clear rewards including crossing hit",CappedAwards);
+    }
+    private static Task CappedAwards()
+    {
+        var stats=new LocalEntryTests.SyntheticTemplates().Get(0)!.Stats;
+        const ulong cap=5317313722;
+        var hit=LocalProgressionRules.AddExperience(0,99,stats,State(cap-1),10,new Catalog());
+        Check.Equal(new LocalExperienceBalance(cap,9),hit.Balance);
+        var capped=LocalProgressionRules.AddExperience(0,100,hit.Stats,hit.Progression,6267,new Catalog());
+        Check.Equal(new LocalExperienceBalance(cap,6276),capped.Balance);
+        Check.Equal(hit.Progression.Sp,capped.Progression.Sp);Check.Equal(hit.Progression.Tp,capped.Progression.Tp);
+        Check.True(ReferenceEquals(hit.Stats,capped.Stats));
+        var reward=new LocalDungeonSettlementReceiptResult(100,90,[10,0,0,6267],500)
+        {
+            RankExperienceAward=100,NamedExperience=[new(50001,10)],
+            ClearExperience=new("test",new(new string('A',64),1),cap+6276,cap+6876)
+        };
+        var run=LocalDungeonState.Empty with {RewardLevel=100};
+        var display=LocalDungeonCharacterAwards.From(run,reward,100);
+        Check.True(display.Kills.All(x=>x==0)&&display.Named is null&&display.Clear==0&&display.Rank==0);
+        var crossing=LocalDungeonProficiencyKills.Empty.Add(0,9,50001).Add(3,6267,null);
+        display=LocalDungeonCharacterAwards.From(run with {RewardLevel=99,ProficiencyKills=crossing},reward,100);
+        Check.Equal(1u,display.Kills[0]);Check.Equal(1u,display.Named!.Value.Single().Experience);Check.Equal(0u,display.Kills[3]);
+        Check.Equal(0u,display.Clear);Check.Equal(0u,display.Rank);
+        display=LocalDungeonCharacterAwards.From(run with {RewardLevel=99},reward with
+            {ClearExperience=reward.ClearExperience with {Before=cap-520,After=cap+80}},100);
+        Check.Equal(500u,display.Clear);Check.Equal(20u,display.Rank);
+        display=LocalDungeonCharacterAwards.From(run with {RewardLevel=99},reward,99);
+        Check.Equal(500u,display.Clear);Check.Equal(100u,display.Rank);Check.Equal(6267u,display.Kills[3]);
+        Check.Equal(6267u,reward.MonsterExperienceTotals[3]);Check.Equal(100u,reward.RankExperienceAward);
+        return Task.CompletedTask;
     }
     // Frozen cumulative thresholds from exptable.tbl SHA2564890A0A8...2B7;
     // this synthetic catalog neither loads PVF nor computes the expected rows.
@@ -169,6 +200,7 @@ internal static class Level100ProgressionTests
         var ready=Commit(await executor.ExecuteAsync(new LocalQuestTriggerCommand(100,0,0),Context(account,assets),default));account=ready.Account;assets=ready.Assets!;
         var completed=Commit(await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(account,assets),default));
         Check.Equal(LocalGameplayStatus.Completed,completed.Result);Check.Equal(1U,completed.ExperienceAward);
+        Check.True(completed.ExperienceCommitted);
         Check.Equal(5317313722UL,completed.Account.Selected!.Gameplay.Progression.Experience);Check.Equal((byte)100,completed.Account.Selected.Level);
         Check.Equal((ushort)280,completed.Account.Selected.Gameplay.Progression.Sp);Check.Equal((ushort)4,completed.Account.Selected.Gameplay.Progression.Tp);
         Check.Equal((ushort)320,completed.Account.Selected.Gameplay.DuelSkills!.Sp);Check.Equal((ushort)8,completed.Account.Selected.Gameplay.DuelSkills.Tp);
@@ -176,6 +208,7 @@ internal static class Level100ProgressionTests
         account=await Login(store);assets=await store.ReadAssetsAsync(account,default);string original=Facts(path);
         var replay=await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(account,assets),default);
         Check.True(replay.Prepared is null);Check.Equal(1U,((LocalGameplayOutcome)replay.Outcome!).ExperienceAward);Check.Equal(original,Facts(path));
+        Check.True(!((LocalGameplayOutcome)replay.Outcome!).ExperienceCommitted);
         Check.Equal(5317313722UL,SavedExperience(path));
         Check.Equal((ushort)320,account.Selected!.Gameplay.DuelSkills!.Sp);
         Check.Equal(new LocalLearnedSkill(10,1,13),account.Selected.Gameplay.DuelSkills.Skills.Single());

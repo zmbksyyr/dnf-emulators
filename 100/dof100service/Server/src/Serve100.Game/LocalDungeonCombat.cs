@@ -1157,6 +1157,14 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         var totals=nextRun.MonsterExperienceTotals.ToArray();
         int kind=Math.Min(monster.Type,(byte)3);totals[kind]=(uint)Math.Min(uint.MaxValue,(ulong)totals[kind]+actual);
         nextRun=nextRun with {MonsterExperienceTotals=totals.ToImmutableArray()};
+        if(run.RewardLevel<LocalProgressionRules.MaximumLevel&&change.Level==LocalProgressionRules.MaximumLevel
+            &&change.Balance.Proficiency>character.ExperienceBalance.Proficiency)
+        {
+            ulong excess=Math.Min(actual,change.Balance.Proficiency-character.ExperienceBalance.Proficiency);
+            var split=nextRun.ProficiencyKills??LocalDungeonProficiencyKills.Empty;
+            nextRun=nextRun with {ProficiencyKills=split.Add(kind,excess,
+                LocalDungeonNamedExperienceRules.IsNamed(run.Definition,monster)?monster.Code:null)};
+        }
         var nextCharacter=character with {Level=change.Level,Stats=change.Stats,Gameplay=LocalSkillBuilds.ApplyProgression(character.Gameplay,change.Progression)};
         if(change.Level!=character.Level&&(change.Progression.GrowType&15)!=0&&skills is not null)
             nextCharacter=nextCharacter with {Gameplay=LocalSkillsRules.Advance(character.Job,change.Level,

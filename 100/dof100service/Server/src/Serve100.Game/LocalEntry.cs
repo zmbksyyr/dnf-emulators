@@ -58,6 +58,8 @@ public sealed record LocalCharacter(ushort Id, byte StorageSlot, string Name, by
     string StoredResourceHash, ushort WireTail=100, LocalTownPoint? RoomReturnPoint=null, LocalEquippedWeapon? Weapon=null)
 {
     public LocalGameplayProfile Gameplay { get; init; } = LocalGameplayProfile.Empty;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public LocalExperienceBalance ExperienceBalance=>LocalExperienceBalance.From(Level,Gameplay.Progression.Experience);
     public ImmutableArray<LocalItemAsset> Worn { get; init; } = [];
 }
 public sealed record LocalAccountSnapshot(string Account, Guid OwnerGuid, long Epoch, LocalEntryPhase Phase,
@@ -416,7 +418,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     var target=new LocalTownPoint((ushort)change.Town,change.Area,change.X,change.Y,change.Direction);
                     var declared=new LocalTownPoint((ushort)change.PreviousTown,change.PreviousArea,0,0,0);
                     // 原生教程退出时，C42 与原地 C36 可连续到达。已提交的落点无需再切区；
-                    // 这不是道路许可，也不能代替稍后的真实 C35 恢复。
+                    // 原地回显不授予道路许可，回城确认仍需 C35 或教程阶段 31 后的 C120。
                     if(change is {NativeZeroTail:true,NativeNpc:false,TransitionKind:0,TargetNpcId:0}
                         && origin==target && LocalTownRules.SameArea(origin,declared)
                         && before.Selected!.Gameplay.Tutorial is {Completed:true} completedOpening && completedOpening.ReturnPoint==target

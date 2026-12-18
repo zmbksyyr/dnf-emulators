@@ -41,6 +41,11 @@ public static class LocalRevivalModule
             if(result.Outcome is not ("LocalEntryPositionSaved" or "LocalEntryOculusMovementObserved" or "LocalEntryRaidMovementObserved"))return result;
             var confirmation=await context.Session.SubmitAsync(new LocalTownRecoveryConfirmedCommand(),token);
             if(confirmation.Outcome is not LocalTownRecoveryOutcome {Restored:true,Assets:{} assets} outcome)return result;
+            if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.TutorialReturn)
+            {
+                await context.RecordResultAsync("TownStateRestored","Tutorial C35 confirmed the previously projected return; UI=NOT_OBSERVED");
+                return result;
+            }
             var actor=LocalEntryModule.View(outcome.Account.Selected!);
             if(context.Session.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Oculus or LocalChannelKind.Ozma,Position:{} point})
                 actor=actor with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),X=point.X,Y=point.Y,
@@ -83,6 +88,10 @@ public static class LocalRevivalModule
                 return new("LocalOculus"+returned.Result,returned.Reason);
             }
             var outcome=result.Outcome as LocalRevivalOutcome??throw new ProtocolException("Revival owner returned an unexpected result");
+            if(packet.Opcode==42&&Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Result==LocalRevivalStatus.Returned
+                &&context.Session.Snapshot.Get<LocalTownRecovery>() is {TutorialReturn:true,SelectorOnly:false} recovery
+                &&recovery.Current(outcome.Account))
+                return await LocalTutorialModule.ReturnAsync(outcome,recovery,context,packet.Sequence,token);
             await SendAsync(outcome,context,packet.Sequence,packet.Opcode,token);
             return new("LocalRevival"+outcome.Result,outcome.Reason);
         }

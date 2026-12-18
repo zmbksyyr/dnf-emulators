@@ -8,6 +8,7 @@ internal static class AdventurePacketTests
     {
         yield return("Adventure self and class selector request boundaries",Requests);
         yield return("Adventure 1331 overview and 1395 share both capsule layouts",Overview);
+        yield return("Adventure 1337 absolute level experience and capsule progress",Progress);
         yield return("Adventure 1468 candidate row and empty result",Candidates);
     }
 
@@ -57,6 +58,21 @@ internal static class AdventurePacketTests
             view with {Members=Enumerable.Repeat(member,101).ToArray()},
             view with {Purchases=Enumerable.Range(1,257).ToDictionary(x=>(uint)x,_=>1u)}})
             Check.Throws<ProtocolException>(()=>LocalAdventurePackets.Profile(invalid));
+        return Task.CompletedTask;
+    }
+
+    private static Task Progress()
+    {
+        Check.Equal((ushort)1337,LocalAdventurePackets.ProgressOpcode);
+        // Synthetic high words keep both 64-bit counters distinct from adjacent reserved fields.
+        Check.Bytes(Convert.FromHexString("341228000000280000000000000005040302010000000000000000000000"
+            +"887766554433221140420F000000000000000000000000000000"),
+            LocalAdventurePackets.Progress(0x1234,40,0x102030405,0x1122334455667788,1000000));
+        Check.Bytes([5,0,40,0,0,0,1,..new byte[49]],LocalAdventurePackets.Progress(5,1,0,0,0));
+        Check.Throws<ProtocolException>(()=>LocalAdventurePackets.Progress(0,1,0,0,0));
+        Check.Throws<ProtocolException>(()=>LocalAdventurePackets.Progress(1,0,0,0,0));
+        Check.Throws<ProtocolException>(()=>LocalAdventurePackets.Progress(1,41,0,0,0));
+        Check.Throws<ProtocolException>(()=>LocalAdventurePackets.Progress(1,1,0,0,1));
         return Task.CompletedTask;
     }
 

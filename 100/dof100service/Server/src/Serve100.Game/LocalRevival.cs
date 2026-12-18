@@ -20,14 +20,23 @@ public sealed record LocalTownRecovery(Guid Owner,long Epoch,ushort CharacterId,
     // Its pending projection still blocks another dungeon entry until native C35.
     public bool SelectorOnly { get; init; }
     public bool TutorialReturn { get; init; }
+    public bool TutorialStageConfirmed { get; init; }
+    public bool AtTutorialReturn(LocalAccountSnapshot account)=>TutorialReturn&&!SelectorOnly&&Current(account)
+        &&account.Selected is {Gameplay.Tutorial:{Completed:true} opening} actor
+        &&LocalTownRules.Point(actor)==opening.ReturnPoint;
     public bool Current(LocalAccountSnapshot account)=>RunId!=Guid.Empty && Owner==account.OwnerGuid
         && Epoch==account.Epoch && CharacterId==account.Selected?.Id && account.Phase==LocalEntryPhase.TownReady;
 }
-public sealed record LocalTownRecoveryConfirmedCommand : SessionCommand;
+public enum LocalTownRecoverySignal { Position,OpeningStage31,OpeningTownSync }
+public sealed record LocalTownRecoveryConfirmedCommand(LocalTownRecoverySignal Signal=LocalTownRecoverySignal.Position,
+    Guid TutorialRun=default) : SessionCommand;
 public sealed record LocalTownRecoveryOutcome(LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,bool Restored) : IModuleOutcome
 {
-    public string Status=>Restored?"Restored":"Ignored";
-    public ImmutableArray<IModuleState> StateChanges=>Restored && Assets is not null?[Assets,LocalTownRecovery.Empty]:[];
+    public LocalTownRecovery? Pending {get;init;}
+    public bool TutorialReturn {get;init;}
+    public string Status=>Restored?"Restored":Pending is not null?"OpeningStageConfirmed":"Ignored";
+    public ImmutableArray<IModuleState> StateChanges=>Restored && Assets is not null?[Assets,LocalTownRecovery.Empty]:
+        Pending is {} pending?[pending]:[];
 }
 public enum LocalRevivalStatus { Dead, Revived, Replay, Returned, Ignored, Rejected }
 public sealed record LocalRevivalOutcome(LocalRevivalStatus Result,LocalAccountSnapshot Account,
@@ -65,7 +74,7 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is LocalTownRecoveryConfirmedCommand)
+        if(command is LocalTownRecoveryConfirmedCommand confirmation)
         {
             var current=context.Snapshot.Get<LocalAccountSnapshot>();
             var recovery=context.Snapshot.Get<LocalTownRecovery>();
@@ -73,9 +82,23 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
             if(current is null || recovery is null || !recovery.Current(current)
                 || !LocalEntryRules.Owns(current,context.SessionId) || active is {Phase:not LocalDungeonPhase.Idle})
                 return new("LocalTownRecovery",new LocalTownRecoveryOutcome(current??LocalAccountSnapshot.Empty(context.SessionId),null,false));
+            // Native tutorial return already sent the actor and inventory with ACK42. Some
+            // clients finish stage 31 and C120 without reporting a new position until they move.
+            if(confirmation.Signal!=LocalTownRecoverySignal.Position)
+            {
+                if(confirmation.TutorialRun!=recovery.RunId||!recovery.AtTutorialReturn(current)
+                    ||context.Snapshot.Get<LocalChannelState>() is {Kind:not LocalChannelKind.Town})
+                    return new("LocalTownRecovery",new LocalTownRecoveryOutcome(current,null,false));
+                if(confirmation.Signal==LocalTownRecoverySignal.OpeningStage31)
+                    return new("LocalTownRecovery",new LocalTownRecoveryOutcome(current,null,false)
+                        {Pending=recovery with {TutorialStageConfirmed=true}});
+                if(confirmation.Signal!=LocalTownRecoverySignal.OpeningTownSync||!recovery.TutorialStageConfirmed)
+                    return new("LocalTownRecovery",new LocalTownRecoveryOutcome(current,null,false));
+            }
             var durableAssets=await store.ReadAssetsAsync(current,token);
             LocalAssetsRules.Validate(durableAssets,current);
-            return new("LocalTownRecovery",new LocalTownRecoveryOutcome(current,durableAssets,true));
+            return new("LocalTownRecovery",new LocalTownRecoveryOutcome(current,durableAssets,true)
+                {TutorialReturn=recovery.TutorialReturn&&current.Selected?.Gameplay.Tutorial?.Completed==true});
         }
         if(command is not (LocalPlayerDeathCommand or LocalCoinRevivalCommand or LocalDungeonReturnCommand or LocalDungeonSelectionReturnCommand or LocalDeathExpiryCommand))
             return await inner.ExecuteAsync(command,context,token);

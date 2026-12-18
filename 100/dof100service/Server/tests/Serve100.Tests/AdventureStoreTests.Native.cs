@@ -16,6 +16,7 @@ internal static partial class AdventureStoreTests
         Sql(setup,"UPDATE native_adventure_account SET name='Group02',created=20261201,experience=1030000027;");
         await using var session=new GameSession(4,new LocalSupportExecutor(store,store,new SupportItems(),
             new LocalAdventureExecutor(store,Rules,new LocalEntryExecutor(store,new LocalEntryTests.SyntheticTemplates()),()=>Start)));
+        Check.True(await LocalAdventureModule.ProgressAsync(session,default) is null);
         await session.SubmitAsync(new LocalLoginCommand());
         await session.SubmitAsync(new LocalSelectCommand(0));
         await session.SubmitAsync(new LocalTownSyncCommand());
@@ -63,6 +64,18 @@ internal static partial class AdventureStoreTests
             ushort actor=session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Id;
             await Send(1395,[(byte)actor,(byte)(actor>>8),..new byte[14]],1395);
             Check.Bytes([1,..profile],frames[0].Body);
+            // The compact notice must read the committed account again, including a level rollover.
+            Sql(setup,"""
+                UPDATE native_adventure_account SET experience=1591800042;
+                INSERT OR REPLACE INTO native_adventure_growth_capsule(account_id,experience)
+                    SELECT account_id,12000001 FROM native_adventure_account;
+                """);
+            var progress=await LocalAdventureModule.ProgressAsync(session,default)??throw new InvalidDataException("Missing adventure progress");
+            Check.Equal(actor,BinaryPrimitives.ReadUInt16LittleEndian(progress));
+            Check.Equal(4u,BinaryPrimitives.ReadUInt32LittleEndian(progress.AsSpan(6)));
+            Check.Equal(42UL,BinaryPrimitives.ReadUInt64LittleEndian(progress.AsSpan(14)));
+            Check.Equal(12000001UL,BinaryPrimitives.ReadUInt64LittleEndian(progress.AsSpan(30)));
+            Check.Equal(1000000u,BinaryPrimitives.ReadUInt32LittleEndian(progress.AsSpan(38)));
             await Send(1395,[0,0,..new byte[14]],1395);
             Check.Equal((byte)0,frames.Single().Body[0]);
             await Send(1468,[0,0x21,..new byte[14]],1468);

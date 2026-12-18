@@ -8,6 +8,7 @@ public sealed record LocalGameplayOutcome(LocalGameplayStatus Result,LocalAccoun
 {
     public string Status=>Result.ToString();
     public LocalQuestAcceptReplay? QuestReplay { get; init; }
+    public bool ExperienceCommitted {get;init;}
     public LocalDuelTrainingSkills? TrainingSkills {get;init;}
     public LocalDuelAutoAllocation? AutoAllocation {get;init;}
     public LocalQuestReply QuestReply { get; init; }=LocalQuestReply.FullProjection;
