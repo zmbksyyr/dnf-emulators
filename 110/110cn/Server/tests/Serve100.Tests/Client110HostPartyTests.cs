@@ -67,6 +67,10 @@ public static class Client110HostPartyTests
             PartyConnectArbitrationDirectFastRelayFallbackAndMixedParty);
         yield return ("110CN Ordinary channel advanced dungeon party create/modify/search/join (Meister=9, DCOD=10, max=21) and 100-cap isolation",
             OrdinaryChannelAdvancedDungeonPartyCreateSearchAndJoinUnderClient110Bridge);
+        yield return ("110CN N9 FullSync and MembersUpdate project real member fatigue rows in ascending slot order",
+            PartyN9FatigueArrayAndMembersUpdateAsync);
+        yield return ("110CN Adventure friend cross-area C10(15), cross-map C2147 inspect, and cross-map C2148 invite/apply/channel-guard",
+            AdventureFriendCrossMapPartyInviteAndCrossAreaMenuAsync);
     }
 
     public static async Task RunAsync()
@@ -179,6 +183,20 @@ public static class Client110HostPartyTests
         byte[] c1396 = BuildSearch110(requester: 11, channel: 19, group: 1, title: "abc");
         Check.Equal(Client110PartyPackets.SearchRequestBytes, c1396.Length);
         RoundTrip(1396, c1396, 26);
+
+        // C2147 (slot 5, bs=8, 52B -> encrypted 56B), C2148 (slot 6, bs=8, 53B -> encrypted 56B).
+        byte[] c2147 = BuildExpandingUserInfo2147(0, 1, "AdvHero");
+        Check.Equal(Client110PartyPackets.ExpandingPartyUserInfoRequestBytes, c2147.Length);
+        var parsed2147 = Client110PartyPackets.ReadExpandingPartyUserInfo110(RoundTrip(Client110PartyPackets.ExpandingPartyUserInfoOpcode, c2147, 27).Body);
+        Check.Equal(0, parsed2147.ActionType);
+        Check.Equal(1, parsed2147.LookupMode);
+        Check.Equal("AdvHero", parsed2147.TargetName);
+
+        byte[] c2148 = BuildExpandingJoinOrInvite2148(1, "AdvHero");
+        Check.Equal(Client110PartyPackets.ExpandingPartyJoinOrInviteRequestBytes, c2148.Length);
+        var parsed2148 = Client110PartyPackets.ReadExpandingPartyJoinOrInvite110(RoundTrip(Client110PartyPackets.ExpandingPartyJoinOrInviteOpcode, c2148, 28).Body);
+        Check.Equal(1, parsed2148.LookupMode);
+        Check.Equal("AdvHero", parsed2148.TargetName);
 
         return Task.CompletedTask;
     }
@@ -347,9 +365,10 @@ public static class Client110HostPartyTests
             Check.Bytes([1], p0CreateFrames.Single(p => p.Class == 1 && p.Opcode == 12).Body);
             var n9Solo = p0CreateFrames.Single(p => p.Class == 0 && p.Opcode == 9).Body;
             int expectedSolo100Len = 74 + title.Length;
-            Check.Equal(expectedSolo100Len + 13 + 1, n9Solo.Length);
+            Check.Equal(expectedSolo100Len + 13 + 1 + 4, n9Solo.Length);
             Check.Equal((byte)Client110ChannelDirectoryPackets.DefaultServerGroup, n9Solo[6]);
             Check.Equal((byte)19, n9Solo[7]);
+            Check.Equal(1u, BinaryPrimitives.ReadUInt32LittleEndian(n9Solo.AsSpan(n9Solo.Length - 9, 4)));
             var n153Solo = p0CreateFrames.Single(p => p.Class == 0 && p.Opcode == 153).Body;
             Check.Equal(1 + 6 * 1, n153Solo.Length);
             Check.Equal((byte)1, n153Solo[0]);
@@ -365,7 +384,7 @@ public static class Client110HostPartyTests
             var searchList = f.Sent[1].Single(p => p.Class == 0 && p.Opcode == 9).Body;
             Check.Equal((ushort)1, BinaryPrimitives.ReadUInt16LittleEndian(searchList.AsSpan(0, 2)));
             Check.Equal((ushort)1, BinaryPrimitives.ReadUInt16LittleEndian(searchList.AsSpan(2, 2)));
-            Check.Equal(n9Solo.Length, searchList.Length); // [count(2)+pages(2)] + row[4..] == single N9 length
+            Check.Equal(n9Solo.Length - 4, searchList.Length); // Search rows omit the 4B per-member fatigue array (U32(0) only).
             // Leader Mode0 uses 110CN Mode0 (no legacy Mode1, no 13B N23).
             Check.True(f.Sent[1].Any(p => p.Class == 0 && p.Opcode == 2 && p.Body[0] == 0), "Search must project 110CN Mode0 for leader");
             AssertNoLegacyTownContamination(f.Sent[1]);
@@ -410,8 +429,9 @@ public static class Client110HostPartyTests
             foreach (int i in new[] { 0, 1 })
             {
                 var n9Two = f.Sent[i].Single(p => p.Class == 0 && p.Opcode == 9).Body;
-                Check.Equal(expectedTwo100Len + 13 + 2, n9Two.Length);
+                Check.Equal(expectedTwo100Len + 13 + 2 + 8, n9Two.Length);
                 Check.Equal((byte)Client110ChannelDirectoryPackets.DefaultServerGroup, n9Two[6]);
+                Check.Equal(2u, BinaryPrimitives.ReadUInt32LittleEndian(n9Two.AsSpan(n9Two.Length - 13, 4)));
                 var n153Two = f.Sent[i].Single(p => p.Class == 0 && p.Opcode == 153).Body;
                 Check.Equal(1 + 6 * 2, n153Two.Length);
                 Check.Equal((byte)2, n153Two[0]);
@@ -436,9 +456,9 @@ public static class Client110HostPartyTests
             foreach (int i in new[] { 0, 1 })
             {
                 var n9Transferred = f.Sent[i].Single(p => p.Class == 0 && p.Opcode == 9).Body;
-                Check.Equal(expectedTwo100Len + 13 + 2, n9Transferred.Length);
-                // LeaderSlot is at Post-Member offset (n9[^14]).
-                Check.Equal((byte)1, n9Transferred[^14]);
+                Check.Equal(expectedTwo100Len + 13 + 2 + 8, n9Transferred.Length);
+                // LeaderSlot is at Post-Member offset before the 4B+8B fatigue array and 1B legion selector (n9[^22]).
+                Check.Equal((byte)1, n9Transferred[^22]);
                 Check.Equal(1 + 6 * 2, f.Sent[i].Single(p => p.Class == 0 && p.Opcode == 153).Body.Length);
                 AssertNoLegacyTownContamination(f.Sent[i]);
             }
@@ -456,8 +476,8 @@ public static class Client110HostPartyTests
             Check.Equal((byte)3, kickedRemove[9]);
 
             var survivorN9 = f.Sent[1].Single(p => p.Class == 0 && p.Opcode == 9).Body;
-            Check.Equal(expectedSolo100Len + 13 + 1, survivorN9.Length);
-            Check.Equal((byte)1, survivorN9[^14]); // surviving member remains at slot 1 as leader
+            Check.Equal(expectedSolo100Len + 13 + 1 + 4, survivorN9.Length);
+            Check.Equal((byte)1, survivorN9[^18]); // surviving member remains at slot 1 as leader
             Check.Equal(1 + 6 * 1, f.Sent[1].Single(p => p.Class == 0 && p.Opcode == 153).Body.Length);
             AssertNoLegacyTownContamination(f.Sent[0]);
             AssertNoLegacyTownContamination(f.Sent[1]);
@@ -653,7 +673,7 @@ public static class Client110HostPartyTests
             Check.True(n10Idx >= 0 && n9UpdateIdx > n10Idx && n26Idx > n9UpdateIdx,
                 "110CN surviving teammate must receive N10 -> N9(kind=2) -> N26 in strict order");
             Check.Bytes(new byte[] { 1, 0 }, f.Sent[0][n10Idx].Body);
-            Check.Equal(29 + 14, f.Sent[0][n9UpdateIdx].Body.Length);
+            Check.Equal(29 + 14 + 4, f.Sent[0][n9UpdateIdx].Body.Length);
             Check.True(!f.Sent[0].Any(p => p.Class == 0 && p.Opcode == 9 && (p.Body.Length < 10 || p.Body[9] != 2)),
                 "110CN must never re-emit N9(kind=0) FullSync to surviving teammates while still in dungeon");
             Check.True(!f.Sent[0].Any(p => p.Class == 0 && p.Opcode == 11),
@@ -2045,6 +2065,187 @@ public static class Client110HostPartyTests
                 throw new InvalidOperationException($"Timed out after {timeoutMs}ms waiting for arbitration settlement");
             await Task.Delay(15);
         }
+    }
+
+    private static byte[] BuildExpandingUserInfo2147(int actionType, int lookupMode, string targetName)
+    {
+        byte[] body = new byte[Client110PartyPackets.ExpandingPartyUserInfoRequestBytes];
+        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(Client110PartyPackets.ExpandingPartyUserInfoHeaderBytes, 4), actionType);
+        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(Client110PartyPackets.ExpandingPartyUserInfoHeaderBytes + 4, 4), lookupMode);
+        body[Client110PartyPackets.ExpandingPartyUserInfoHeaderBytes + 8] = (byte)Client110ChannelDirectoryPackets.DefaultServerGroup;
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        System.Text.Encoding.GetEncoding(54936).GetBytes(targetName).CopyTo(body, Client110PartyPackets.ExpandingPartyUserInfoHeaderBytes + 9);
+        return body;
+    }
+
+    private static byte[] BuildExpandingJoinOrInvite2148(int lookupMode, string targetName, byte flag = 0)
+    {
+        byte[] body = new byte[Client110PartyPackets.ExpandingPartyJoinOrInviteRequestBytes];
+        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(Client110PartyPackets.ExpandingPartyUserInfoHeaderBytes, 4), lookupMode);
+        body[Client110PartyPackets.ExpandingPartyUserInfoHeaderBytes + 8] = (byte)Client110ChannelDirectoryPackets.DefaultServerGroup;
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        System.Text.Encoding.GetEncoding(54936).GetBytes(targetName).CopyTo(body, Client110PartyPackets.ExpandingPartyUserInfoHeaderBytes + 9);
+        body[^1] = flag;
+        return body;
+    }
+
+    private static async Task PartyN9FatigueArrayAndMembersUpdateAsync()
+    {
+        // 1. Protocol codec verification for Members110 and MembersUpdate110 with ascending fatigue rows.
+        LocalPartyMemberView[] sparseMembers =
+        [
+            new(3, 102, new(0, 0, 0, 0, 0, 0, 0)),
+            new(0, 101, new(0, 0, 0, 0, 0, 0, 0))
+        ];
+        Client110PartyFatigueRow[] fatigueRows =
+        [
+            new(0, 12, 156),
+            new(3, 40, 188)
+        ];
+        var detail = new LocalOculusPartySelfView(9999, 701, 1, 19, 0, 101, 0, 0, 1, 0, 0,
+            new(0, 0, 0), new(0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+            new(0, 0, 0, 0, 0, 0, 0), new(0, 0, 0, 0, 0, 0, 0, 0, 0));
+        byte[] fullSync = Client110PartyPackets.Members110(detail, sparseMembers, 0, fatigues: fatigueRows);
+        Check.Equal(2u, BinaryPrimitives.ReadUInt32LittleEndian(fullSync.AsSpan(fullSync.Length - 13, 4)));
+        Check.Equal((ushort)12, BinaryPrimitives.ReadUInt16LittleEndian(fullSync.AsSpan(fullSync.Length - 9, 2)));
+        Check.Equal((ushort)156, BinaryPrimitives.ReadUInt16LittleEndian(fullSync.AsSpan(fullSync.Length - 7, 2)));
+        Check.Equal((ushort)40, BinaryPrimitives.ReadUInt16LittleEndian(fullSync.AsSpan(fullSync.Length - 5, 2)));
+        Check.Equal((ushort)188, BinaryPrimitives.ReadUInt16LittleEndian(fullSync.AsSpan(fullSync.Length - 3, 2)));
+        Check.Equal((byte)0, fullSync[^1]);
+
+        byte[] membersUpdate = Client110PartyPackets.MembersUpdate110(detail, sparseMembers, 0, fatigues: fatigueRows);
+        Check.Bytes(fullSync.AsSpan(fullSync.Length - 13, 13).ToArray(), membersUpdate.AsSpan(membersUpdate.Length - 13, 13).ToArray());
+        Check.Throws<ProtocolException>(() => Client110PartyPackets.Members110(detail, sparseMembers, 0, fatigues: [fatigueRows[1], fatigueRows[0]]));
+
+        // 2. Host integration: two players with custom remaining/limit fatigue publish exact N9 fatigue rows.
+        await using var f = await PartyHostFixture.CreateAsync(client110Bridge: true, playerCount: 2);
+        long today = LocalProgressionRules.DayKey(DateTimeOffset.UtcNow);
+        await f.Players[0].Change(c => c with
+        {
+            Gameplay = c.Gameplay with { Progression = c.Gameplay.Progression with { Fatigue = 120, FatigueLimit = 156, FatigueDay = today } }
+        }, f.Store);
+        await f.Players[1].Change(c => c with
+        {
+            Gameplay = c.Gameplay with { Progression = c.Gameplay.Progression with { Fatigue = 148, FatigueLimit = 188, FatigueDay = today } }
+        }, f.Store);
+        await FormPartyAsync(f);
+
+        var p0N9 = f.Sent[0].Last(p => p.Class == 0 && p.Opcode == 9).Body;
+        Check.Equal(2u, BinaryPrimitives.ReadUInt32LittleEndian(p0N9.AsSpan(p0N9.Length - 13, 4)));
+        Check.Equal((ushort)36, BinaryPrimitives.ReadUInt16LittleEndian(p0N9.AsSpan(p0N9.Length - 9, 2)));
+        Check.Equal((ushort)156, BinaryPrimitives.ReadUInt16LittleEndian(p0N9.AsSpan(p0N9.Length - 7, 2)));
+        Check.Equal((ushort)40, BinaryPrimitives.ReadUInt16LittleEndian(p0N9.AsSpan(p0N9.Length - 5, 2)));
+        Check.Equal((ushort)188, BinaryPrimitives.ReadUInt16LittleEndian(p0N9.AsSpan(p0N9.Length - 3, 2)));
+    }
+
+    private static async Task AdventureFriendCrossMapPartyInviteAndCrossAreaMenuAsync()
+    {
+        await using var f = await PartyHostFixture.CreateAsync(client110Bridge: true, playerCount: 3);
+        for (int i = 0; i < f.Players.Count; i++)
+        {
+            Check.Equal("LocalPartyPeerRegistered",
+                (await f.SendAsync(i, 2, BuildUdpRegister(port: (ushort)(7601 + i)), seq: (ushort)(1 + i))).Outcome);
+        }
+
+        // Customize distinct character names, adventure names, and move P1 to another area in the same town.
+        await f.Players[0].Change(c => c with { Name = "主号战士", Town = 38, Area = 0 }, f.Store);
+        await f.Players[1].Change(c => c with { Name = "帝炉弑天", Town = 40, Area = 2 }, f.Store);
+        await f.Players[2].Change(c => c with { Name = "跨区队友", Town = 40, Area = 2 }, f.Store);
+        foreach (var (idx, advName) in new[] { (0, "主号冒险团"), (1, "炙瑾"), (2, "三号冒险团") })
+        {
+            var acc = f.Players[idx].Account with { Adventure = f.Players[idx].Account.Adventure with { Name = advName } };
+            f.Store.Accounts[acc.Account] = new(acc, f.Store.Accounts[acc.Account].Assets);
+            await f.Players[idx].Publish(acc, f.Store.Accounts[acc.Account].Assets);
+        }
+
+        // 1. 110CN same-channel cross-area C10(kind=15) succeeds and returns 11B N7(kind=15), while 100-cap still rejects.
+        f.ClearFrames();
+        ushort uid1 = f.Players[1].Identity.Character;
+        byte[] c10Menu = new PacketWriter(13).U16(uid1).U8(LocalPartyPeerPackets.NearbyMenuKind).U32(0).U16(1).U32(0).Bytes();
+        var crossAreaMenuRes = await f.SendAsync(0, 10, c10Menu, seq: 10);
+        Check.Equal("LocalNearbyMenuQueued", crossAreaMenuRes.Outcome);
+        Check.Equal(Client110PartyPackets.NearbyMenuBytes110, f.Sent[0].Single(p => p.Class == 0 && p.Opcode == 7).Body.Length);
+
+        await using (var legacy = await PartyHostFixture.CreateAsync(client110Bridge: false, playerCount: 2))
+        {
+            for (int i = 0; i < 2; i++)
+                await legacy.SendAsync(i, 2, BuildUdpRegister(port: (ushort)(7701 + i)), seq: (ushort)(1 + i));
+            await legacy.Players[0].Change(c => c with { Town = 38, Area = 0 }, legacy.Store);
+            await legacy.Players[1].Change(c => c with { Town = 40, Area = 1 }, legacy.Store);
+            byte[] legacyMenu = new PacketWriter(13).U16(legacy.Players[1].Identity.Character).U8(LocalPartyPeerPackets.NearbyMenuKind).U32(0).U16(0).U32(0).Bytes();
+            var legacyRes = await legacy.SendAsync(0, 10, legacyMenu, seq: 11);
+            Check.Equal("LocalNearbyMenuRejected", legacyRes.Outcome);
+        }
+
+        // 2. C2147 cross-map inspect by adventure name & character name returns U8(1)+U32(0)+U32(uid)+Mode0[3..]+Mode3[3..].
+        var bridgeRoutes = Client110BridgeModule.Routes().ToDictionary(kv => kv.Key, kv => kv.Value);
+        var c2147Handler = bridgeRoutes[new(TransportKind.Game, PacketDirection.ClientToServer, 1, Client110PartyPackets.ExpandingPartyUserInfoOpcode)];
+        foreach (var (lookupMode, targetName) in new[] { (0, "帝炉弑天"), (1, "炙瑾") })
+        {
+            f.ClearFrames();
+            var inspectRes = await c2147Handler.HandleAsync(ClientPacket(Client110PartyPackets.ExpandingPartyUserInfoOpcode,
+                BuildExpandingUserInfo2147(0, lookupMode, targetName), seq: 12), f.Contexts[0], CancellationToken.None);
+            Check.Equal("Client110ExpandingPartyUserInfoProjected", inspectRes.Outcome);
+            var ack2147 = f.Sent[0].Single(p => p.Class == 1 && p.Opcode == Client110PartyPackets.ExpandingPartyUserInfoOpcode);
+            Check.Equal((byte)1, ack2147.Body[0]);
+            Check.Equal((uint)uid1, BinaryPrimitives.ReadUInt32LittleEndian(ack2147.Body.AsSpan(5, 4)));
+        }
+
+        // 3. Cross-map C2148 invite by adventure name: sender receives 7B ACK2148 (resultType=0), target receives N2 Mode0 + 19B N7(kind=0).
+        f.ClearFrames();
+        var inviteRes = await f.SendAsync(0, Client110PartyPackets.ExpandingPartyJoinOrInviteOpcode,
+            BuildExpandingJoinOrInvite2148(1, "炙瑾"), seq: 13);
+        Check.Equal("Client110ExpandingPartyJoinOrInviteInvited", inviteRes.Outcome);
+        var ack2148 = f.Sent[0].Single(p => p.Class == 1 && p.Opcode == Client110PartyPackets.ExpandingPartyJoinOrInviteOpcode).Body;
+        Check.Equal(Client110PartyPackets.ExpandingPartyJoinOrInviteAckBytes, ack2148.Length);
+        Check.Equal((byte)1, ack2148[0]);
+        Check.Equal(0u, BinaryPrimitives.ReadUInt32LittleEndian(ack2148.AsSpan(1, 4)));
+        Check.Equal((byte)Client110ChannelDirectoryPackets.DefaultServerGroup, ack2148[5]);
+        Check.Equal((byte)19, ack2148[6]);
+
+        Check.True(f.Sent[1].Any(p => p.Class == 0 && p.Opcode == 2 && p.Body[0] == 0));
+        var n7 = f.Sent[1].Single(p => p.Class == 0 && p.Opcode == 7).Body;
+        Check.Equal(Client110PartyPackets.OrdinaryInviteBytes, n7.Length);
+        Check.Equal(f.Players[0].Identity.Character, BinaryPrimitives.ReadUInt16LittleEndian(n7.AsSpan(0, 2)));
+
+        // P1 accepts via C11 -> 2-member party formed.
+        Check.Equal("LocalPartyJoined",
+            (await f.SendAsync(1, 11, new PacketWriter(7).U16(f.Players[0].Identity.Character).U8(0).U32(0).Bytes(), seq: 14)).Outcome);
+        Check.Equal(2, f.World.For(f.Players[0].Identity)!.Members.Length);
+
+        // 4. Solo P2 clicks non-leader member P1 via C2148 -> automatically forwarded to leader P0 with resultType=1 (application).
+        f.ClearFrames();
+        var applyRes = await f.SendAsync(2, Client110PartyPackets.ExpandingPartyJoinOrInviteOpcode,
+            BuildExpandingJoinOrInvite2148(0, "帝炉弑天"), seq: 15);
+        Check.Equal("Client110ExpandingPartyJoinOrInviteInvited", applyRes.Outcome);
+        var applyAck = f.Sent[2].Single(p => p.Class == 1 && p.Opcode == Client110PartyPackets.ExpandingPartyJoinOrInviteOpcode).Body;
+        Check.Equal(Client110PartyPackets.ExpandingPartyJoinOrInviteAckBytes, applyAck.Length);
+        Check.Equal((byte)1, applyAck[0]);
+        Check.Equal(1u, BinaryPrimitives.ReadUInt32LittleEndian(applyAck.AsSpan(1, 4)));
+        Check.True(f.Sent[0].Any(p => p.Class == 0 && p.Opcode == 7 && p.Body.Length == Client110PartyPackets.OrdinaryInviteBytes));
+        Check.True(!f.Sent[1].Any(p => p.Class == 0 && p.Opcode == 7));
+
+        // 5. Offline target & cross-channel target return strict 7B failure ACK2148 + N488 notice.
+        f.ClearFrames();
+        var offlineRes = await f.SendAsync(0, Client110PartyPackets.ExpandingPartyJoinOrInviteOpcode,
+            BuildExpandingJoinOrInvite2148(0, "不存在的角色"), seq: 16);
+        Check.Equal("Client110ExpandingPartyJoinOrInviteRejected", offlineRes.Outcome);
+        var offlineAck = f.Sent[0].Single(p => p.Class == 1 && p.Opcode == Client110PartyPackets.ExpandingPartyJoinOrInviteOpcode).Body;
+        Check.Equal(Client110PartyPackets.ExpandingPartyJoinOrInviteAckBytes, offlineAck.Length);
+        Check.Equal((byte)0, offlineAck[0]);
+        Check.Equal((ushort)1, BinaryPrimitives.ReadUInt16LittleEndian(offlineAck.AsSpan(1, 2)));
+        Check.True(f.Sent[0].Any(p => p.Class == 0 && p.Opcode == 488));
+
+        f.ClearFrames();
+        var crossChSender = f.Contexts[0] with { ChannelId = 20 };
+        var crossChRes = await f.Module.HandleAsync(
+            ClientPacket(Client110PartyPackets.ExpandingPartyJoinOrInviteOpcode, BuildExpandingJoinOrInvite2148(1, "炙瑾"), seq: 17),
+            null, crossChSender, CancellationToken.None);
+        Check.Equal("Client110ExpandingPartyJoinOrInviteRejected", crossChRes.Outcome);
+        var crossChAck = f.Sent[0].Single(p => p.Class == 1 && p.Opcode == Client110PartyPackets.ExpandingPartyJoinOrInviteOpcode).Body;
+        Check.Equal(Client110PartyPackets.ExpandingPartyJoinOrInviteAckBytes, crossChAck.Length);
+        Check.Equal((byte)0, crossChAck[0]);
+        Check.True(f.Sent[0].Any(p => p.Class == 0 && p.Opcode == 488));
     }
 
     private sealed class StubOkHandler : IFrameHandler

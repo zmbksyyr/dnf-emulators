@@ -265,9 +265,9 @@ internal static partial class Client110PartyDungeonFixesTests
         // N10 = 2B [leftSlot, reason]
         Check.Bytes([expectedLeftSlot, expectedWalkoutReason], frames[n10Idx].Body);
 
-        // N9(kind=2) 精确长度 = 29 + 14 * n；+12 为 memberCount，成员从 +13 起每条 14B，尾部 16B 中 +1 为 leaderSlot
+        // N9(kind=2) 精确长度 = 29 + 14 * n + 4 * n（成员疲劳数组）；+12 为 memberCount，成员从 +13 起每条 14B，尾部 16B+4*n 中 +2 为 leaderSlot
         byte[] n9 = frames[n9Idx].Body;
-        Check.Equal(29 + 14 * expectedRemainingSlots.Length, n9.Length);
+        Check.Equal(29 + 18 * expectedRemainingSlots.Length, n9.Length);
         Check.Equal((byte)2, n9[9]);
         Check.Equal((byte)expectedRemainingSlots.Length, n9[12]);
         for (int i = 0; i < expectedRemainingSlots.Length; i++)
