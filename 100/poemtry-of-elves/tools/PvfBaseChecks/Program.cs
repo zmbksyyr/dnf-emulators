@@ -31,6 +31,7 @@ Check(PvfResources.TryReadByListId("list/map.lst", 100003512u, out string mapPat
     && mapText.Contains("[monster]"), "map list lookup");
 Check(PvfResources.TryGetList("list/dungeon.lst", out var dungeons) && dungeons.Count > 500
     && PvfResources.TryGetList("list/map.lst", out var maps) && maps.Count > 1000, "catalog lists cached");
+Check(PvfResources.FindPaths("stackable/", ".stk").Length > 100000, "archive path enumeration finds stackable scripts");
 Check(!PvfResources.TryRead("no/such/file.dgn", out _), "missing path returns false");
 
 var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -59,6 +60,7 @@ PastQuests.ResetForTests();
 QuestRewards.ResetForTests();
 NpcShopCatalog.ResetForTests();
 EmblemCatalog.ResetForTests();
+EnchantCatalog.ResetForTests();
 Check(PvfResources.Initialize(new AppConfig(), db.Log, Directory.GetCurrentDirectory()), "cache: initialize pvf");
 PvfModuleCache.Initialize(db.Cfg, db.Log);
 Check(!PvfResources.ArchiveLoaded, "cache: archive lazy before warmup");
@@ -72,6 +74,7 @@ int pastQuest1 = PastQuests.Warmup();
 int reward1 = QuestRewards.Warmup();
 int shop1 = NpcShopCatalog.Warmup();
 int emblem1 = EmblemCatalog.Warmup();
+int enchant1 = EnchantCatalog.Warmup();
 Check(report1.Contains("layouts=1600") && report1.Contains("rooms=4647"), "cache: first build report");
 Check(noDrop1 == 156, "cache: first build no-drop count");
 Check(quest1 >= 2926, "cache: first build quest catalog count");
@@ -84,8 +87,12 @@ Check(shop1 == 9296 && NpcShopCatalog.Current.IsAccountCommon(490710872) && NpcS
     "cache: first build npc shops");
 Check(emblem1 == 2395 && EmblemCatalog.Current.IsEmblem(2050) && EmblemCatalog.Current.InitialSockets(101550507) is { Length: 30 },
     "cache: first build emblem catalog");
+Check(enchant1 == 3755 && EnchantCatalog.TryGet(490710447, out var giftBead) && giftBead.Card == 490708173
+    && giftBead.Types.Contains("support") && giftBead.Rarities != null && !giftBead.Rarities.Contains(2)
+    && EnchantCatalog.TryGet(490703763, out var randomBead) && randomBead.RandomTitle == 10001
+    && randomBead.Limited.Contains(400330167L), "cache: first build enchant beads");
 Check(PvfResources.ArchiveLoaded, "cache: first build opened archive");
-Check(Scalar(db.Cfg.ConnectionString, "SELECT count(*) FROM pvf_module_cache") == 10, "cache: module payloads stored");
+Check(Scalar(db.Cfg.ConnectionString, "SELECT count(*) FROM pvf_module_cache") == 11, "cache: module payloads stored");
 Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='quest-catalog'") > 10000, "cache: quest payload stored");
 Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='all-job-skills'") > 10000, "cache: skill payload stored");
 Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='equipment-catalog'") > 100000, "cache: equipment payload stored");
@@ -96,6 +103,7 @@ Check(Scalar(db.Cfg.ConnectionString, "SELECT count(*) FROM pvf_cache_meta") == 
 Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='dungeon-autogen'") > 0, "cache: payload bytes recorded");
 Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='npc-shops'") > 5000, "cache: npc shops payload stored");
 Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='emblem-catalog'") > 50000, "cache: emblem catalog payload stored");
+Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='enchant-beads'") > 5000, "cache: enchant beads payload stored");
 
 PvfResources.ReleaseArchive();
 Check(!PvfResources.ArchiveLoaded, "cache: archive released after import");
@@ -112,6 +120,7 @@ PastQuests.ResetForTests();
 QuestRewards.ResetForTests();
 NpcShopCatalog.ResetForTests();
 EmblemCatalog.ResetForTests();
+EnchantCatalog.ResetForTests();
 PvfModuleCache.ResetMemory();
 Check(PvfResources.Initialize(new AppConfig(), db.Log, Directory.GetCurrentDirectory()), "cache: reinitialize pvf");
 string logBefore = File.ReadAllText(db.Log.Path);
@@ -125,8 +134,9 @@ int pastQuest2 = PastQuests.Warmup();
 int reward2 = QuestRewards.Warmup();
 int shop2 = NpcShopCatalog.Warmup();
 int emblem2 = EmblemCatalog.Warmup();
+int enchant2 = EnchantCatalog.Warmup();
 string delta = File.ReadAllText(db.Log.Path)[logBefore.Length..];
-Check(report2 == report1 && noDrop2 == noDrop1 && quest2 == quest1 && skill2 == skill1 && equip2 == equip1 && npcQuest2 == npcQuest1 && pastQuest2 == pastQuest1 && reward2 == reward1 && shop2 == shop1 && emblem2 == emblem1, "cache: second start returns same data");
+Check(report2 == report1 && noDrop2 == noDrop1 && quest2 == quest1 && skill2 == skill1 && equip2 == equip1 && npcQuest2 == npcQuest1 && pastQuest2 == pastQuest1 && reward2 == reward1 && shop2 == shop1 && emblem2 == emblem1 && enchant2 == enchant1, "cache: second start returns same data");
 Check(!PvfResources.ArchiveLoaded, "cache: second start did not open archive");
 Check(delta.Contains("hit=true source=db"), "cache: second start served from database");
 Check(delta.Contains("module=quest-catalog schema=1 hit=true source=db"), "cache: quest catalog served from database");
@@ -137,6 +147,7 @@ Check(delta.Contains("module=past-quests schema=1 hit=true source=db"), "cache: 
 Check(delta.Contains("module=quest-rewards schema=1 hit=true source=db"), "cache: quest rewards served from database");
 Check(delta.Contains("module=npc-shops schema=1 hit=true source=db"), "cache: npc shops served from database");
 Check(delta.Contains("module=emblem-catalog schema=1 hit=true source=db"), "cache: emblem catalog served from database");
+Check(delta.Contains("module=enchant-beads schema=1 hit=true source=db"), "cache: enchant beads served from database");
 var probeRow = new CharRow(1, "probe", 1, "probe", 100, 0, "{\"grow_type\":0}");
 Check(QuestCatalog.CharacterEligible(probeRow, 62u), "cache: quest payload decoded correctly");
 var probeSkill = SkillBranches.Get(0, 1, 0);
@@ -162,6 +173,8 @@ var shopProbe = NpcShopCatalog.Current.Find(1u, 2u, 3175);
 Check(shopProbe != null && shopProbe.Price == 10 && shopProbe.Stackable
     && NpcShopCatalog.Current.Find(1u, 2u, 401000104) is { Price: 3500, Stackable: false }
     && NpcShopCatalog.Current.IsAccountCommon(490710872), "cache: npc shop payload decoded correctly");
+Check(EnchantCatalog.TryGet(490710447, out var cachedBead) && cachedBead.Card == 490708173 && cachedBead.Rarities.Length == 3
+    && EnchantCatalog.RandomTitleJob(10001) >= 0, "cache: enchant bead payload decoded correctly");
 Check(EmblemCatalog.Current.GetEmblem(2050) is { Grade: 1, Mask: 1 }
     && EmblemCatalog.Current.GetEmblem(2057) is { Mask: 4 }
     && EmblemCatalog.Current.RecipeRoot(1, 2) != null

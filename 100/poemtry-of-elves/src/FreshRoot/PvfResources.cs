@@ -276,6 +276,25 @@ public static class PvfResources
 
     public static string? Read(string relativePath) => TryRead(relativePath, out string text) ? text : null;
 
+    // 枚举归档中满足前缀/后缀的文件路径（供需要全量扫描 stackable 等目录的模块使用）。
+    public static string[] FindPaths(string prefix, string suffix)
+    {
+        EnsureAttempted();
+        lock (Gate)
+        {
+            if (_archive == null && !EnsureOpenLocked()) return Array.Empty<string>();
+            var archive = _archive!;
+            var list = new List<string>();
+            for (int i = 0; i < archive.FileCount; i++)
+            {
+                string p = archive.GetPath(i);
+                if (p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && p.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                    list.Add(p.Replace('\\', '/'));
+            }
+            return list.ToArray();
+        }
+    }
+
     public static bool TryGetList(string listPath, out IReadOnlyDictionary<uint, string> entries)
     {
         entries = new Dictionary<uint, string>();
