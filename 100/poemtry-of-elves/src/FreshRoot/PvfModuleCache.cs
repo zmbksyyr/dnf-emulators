@@ -449,6 +449,16 @@ public static class PvfModuleCache
                 cleanup.Parameters.AddWithValue("f", fingerprint);
                 cleanup.ExecuteNonQuery();
             }
+            // 重建成功后只保留当前 schema 版本，清理该模块历史版本缓存。
+            using (var prune = new NpgsqlCommand(
+                "DELETE FROM pvf_module_cache WHERE module=@m AND schema_version<>@v", conn))
+            {
+                prune.Parameters.AddWithValue("m", module);
+                prune.Parameters.AddWithValue("v", schemaVersion);
+                int pruned = prune.ExecuteNonQuery();
+                if (pruned > 0)
+                    _log?.Write($"DIAG pvf-cache module={module} schema={schemaVersion} pruned-old-schema={pruned}");
+            }
             _log?.Write($"DIAG pvf-cache module={module} schema={schemaVersion} saved plain={plain.Length} gzip={payload.Length} fingerprint={ShortFp(fingerprint)} ms={sw.ElapsedMilliseconds}");
         }
         catch (Exception ex)

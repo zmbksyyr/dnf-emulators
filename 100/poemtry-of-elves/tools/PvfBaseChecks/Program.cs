@@ -87,6 +87,8 @@ Check(delta.Contains("source=metadata"), "cache: fingerprint reused size/mtime m
     conn.Open();
     using var cmd = new NpgsqlCommand("UPDATE pvf_module_cache SET payload=decode('00','hex'), payload_sha256='deadbeef' WHERE module='dungeon-drop-rules'", conn);
     cmd.ExecuteNonQuery();
+    using var oldSchema = new NpgsqlCommand("INSERT INTO pvf_module_cache(module, schema_version, fingerprint, payload, payload_sha256, payload_bytes) VALUES('dungeon-drop-rules', 0, 'legacy', decode('00','hex'), 'legacy', 1)", conn);
+    oldSchema.ExecuteNonQuery();
 }
 PvfModuleCache.ResetMemory();
 DungeonDropRules.ResetForTests();
@@ -99,6 +101,8 @@ Check(PvfResources.ArchiveLoaded, "cache: corrupt rebuild opened archive");
 Check(deltaCorrupt.Contains("corrupt=hash-mismatch"), "cache: corrupt payload detected");
 Check(Scalar(db.Cfg.ConnectionString, "SELECT count(*) FROM pvf_module_cache WHERE module='dungeon-drop-rules' AND schema_version=1") == 1,
     "cache: corrupt row replaced");
+Check(Scalar(db.Cfg.ConnectionString, "SELECT count(*) FROM pvf_module_cache WHERE module='dungeon-drop-rules' AND schema_version<>1") == 0,
+    "cache: rebuild prunes old schema versions");
 
 // PVF 缺失：回退使用数据库最近缓存，不打开归档
 {
