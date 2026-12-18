@@ -11,6 +11,8 @@ internal static partial class AdventureStoreTests
         yield return("Support welcome claim order, rollback, duplicate and cold login",SupportClaim);
         yield return("Support existing period, stale claim and unrelated progress survive",SupportExisting);
         yield return("Adventure native session bootstrap, padded requests, failure and committed notice order",NativeRoutes);
+        yield return("Adventure level 100 proficiency, nine kill credits, quest rollback and cold projections",Proficiency);
+        yield return("Adventure dungeon progress reads only committed totals and rejects stale owners",ProgressRead);
         yield return("Adventure legacy store only serves the selected actor profile",Legacy);
         yield return("Adventure players daily tokens, ruby purchases, recruitment and cold login",Daily);
         yield return("Adventure imported purchase quota is retained once and never credited as currency",ImportedQuota);

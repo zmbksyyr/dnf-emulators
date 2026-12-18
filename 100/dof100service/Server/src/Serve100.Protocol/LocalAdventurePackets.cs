@@ -11,7 +11,7 @@ public sealed record LocalAdventureView(string Name,uint Level,ulong Experience,
 
 public static class LocalAdventurePackets
 {
-    public const ushort ProfileOpcode=1331,QueryOpcode=1395,CandidatesOpcode=1468;
+    public const ushort ProfileOpcode=1331,ProgressOpcode=1337,QueryOpcode=1395,CandidatesOpcode=1468;
     private const int MemberBytes=52,MaximumMembers=100;
     private static readonly Encoding Text=CreateEncoding();
     private static Encoding CreateEncoding()
@@ -49,6 +49,22 @@ public static class LocalAdventurePackets
 
     public static byte[] Profile(LocalAdventureView view)=>Overview(view,false);
     public static byte[] QueryReply(LocalAdventureView view)=>Overview(view,true);
+
+    // N1337 只刷新当前等级、级内经验和胶囊累计，字段均为更新后的绝对值。
+    // 角色号后为 40 字节的数据块。末尾保留原生通知中的十个零字节。
+    public static byte[] Progress(ushort actor,uint level,ulong experience,ulong capsuleExperience,uint capsuleProgress)
+    {
+        if(actor==0||level is 0 or >40||capsuleExperience==0&&capsuleProgress!=0)
+            throw new ProtocolException("Invalid adventure progress");
+        var body=new byte[56];
+        BinaryPrimitives.WriteUInt16LittleEndian(body,actor);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(2),40);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(6),level);
+        BinaryPrimitives.WriteUInt64LittleEndian(body.AsSpan(14),experience);
+        BinaryPrimitives.WriteUInt64LittleEndian(body.AsSpan(30),capsuleExperience);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(38),capsuleProgress);
+        return body;
+    }
 
     private static byte[] Overview(LocalAdventureView view,bool reply)
     {

@@ -38,8 +38,7 @@ public sealed class LocalExperienceItemModule(ILocalExperienceItemCatalog catalo
                 LocalAssetsRules.Validate(assets,outcome.Account);
                 if(outcome.InDungeon)
                 {
-                    var progress=character.Gameplay.Progression;
-                    bodies.Add((0,37,LocalDungeonPackets.Loaded(character.Level,progress.Experience,progress.Sp,progress.Tp),false));
+                    bodies.Add((0,37,LocalActorProjection.Experience(context,character),false));
                     bodies.Add((0,13,LocalAssetsModule.BagPacket(assets),false));
                 }
                 else

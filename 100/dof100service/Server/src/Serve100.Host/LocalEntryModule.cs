@@ -206,7 +206,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     }
     public static LocalCharacterView View(LocalCharacter c) => LocalSpecialAssetsModule.Decorate(c,new(c.Id,c.Name,c.Job,c.Level,c.Gameplay.Progression.GrowType,c.Created,Stats(c.Stats),!LocalTutorialRules.Pending(c),
         checked((byte)c.Town),checked((byte)c.Area),c.X,c.Y,c.Direction,c.State,
-        Experience:c.Gameplay.Progression.Experience,
+        Experience:c.ExperienceBalance.Character,
         FatigueUsed:c.Gameplay.Initialized?checked((ushort)(c.Gameplay.Progression.FatigueLimit-c.Gameplay.Progression.Fatigue)): (ushort)0,
         FatigueLimit:c.Gameplay.Progression.FatigueLimit,
         Weapon:c.Weapon is {} weapon ? new(weapon.TemplateId,weapon.QualitySeed,weapon.Durability) : null)

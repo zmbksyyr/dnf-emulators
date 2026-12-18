@@ -35,18 +35,48 @@ public static class LocalAdventureModule
         }
     }
 
+    private static (uint Level,ulong Experience,uint CapsuleProgress) ProgressValues(LocalAdventureProgress profile)
+    {
+        int level=LocalAdventureProfile.LevelStarts.Count(n=>n<=profile.Experience);
+        return ((uint)level,checked((ulong)(profile.Experience-LocalAdventureProfile.LevelStarts[level-1])),
+            profile.CapsuleExperience>=11691495?1000000u:0u);
+    }
+
+    internal static ValueTask<byte[]?> AfterRewardAsync(RouteContext context,LocalCharacter character,CancellationToken token)
+    {
+        if(!Serve100.Protocol.Native.NativeGameCodec.Enabled||character.Level!=LocalProgressionRules.MaximumLevel
+            ||context.Proficiency is null||context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Id!=character.Id)
+            return ValueTask.FromResult<byte[]?>(null);
+        return ProgressAsync(context.Session,token);
+    }
+
+    // 经验入账后再通过原会话读取账号累计，避免重算触发器的取整、历史最高值和胶囊上限。
+    internal static async ValueTask<byte[]?> ProgressAsync(GameSession session,CancellationToken token)
+    {
+        var snapshot=session.Snapshot;
+        if(snapshot.Get<LocalAccountSnapshot>() is not {Selected:{Id:>0} actor} owner)return null;
+        var selection=snapshot.Get<LocalChannelState>()?.SelectionGeneration??0;
+        var effect=await session.SubmitAsync(new LocalAdventureProgressCommand(owner.Epoch,actor.Id,actor.Revision,selection),token);
+        var current=session.Snapshot;
+        if(effect.Outcome is not LocalAdventureOutcome {Accepted:true,Progress:{} profile} outcome
+            ||!ReferenceEquals(outcome.Account,owner)||!ReferenceEquals(current.Get<LocalAccountSnapshot>(),owner)
+            ||current.Get<LocalChannelState>()?.SelectionGeneration!=snapshot.Get<LocalChannelState>()?.SelectionGeneration)
+            return null;
+        var (level,experience,capsuleProgress)=ProgressValues(profile);
+        return Progress(actor.Id,level,experience,profile.CapsuleExperience,capsuleProgress);
+    }
+
     private static LocalAdventureView View(LocalAccountSnapshot account,LocalAdventureProfile profile)
     {
         var members=Members(account,profile).GroupBy(c=>(c.Job,c.Grow))
             .Select(g=>g.OrderByDescending(c=>c.RegisteredId!=0).ThenByDescending(c=>c.Level).First())
             .OrderBy(c=>c.Job).ThenBy(c=>c.Grow).ToArray();
-        int level=LocalAdventureProfile.LevelStarts.Count(n=>n<=profile.Experience);
+        var (level,experience,capsuleProgress)=ProgressValues(new(profile.Experience,profile.CapsuleExperience));
         var purchases=profile.Purchases;
         if(profile.Mercenary.Bought>0)purchases=purchases.SetItem(10316361,(uint)profile.Mercenary.Bought);
-        return new(CanName(profile.Name)?profile.Name:"本地冒险团",checked((uint)level),
-            checked((ulong)(profile.Experience-LocalAdventureProfile.LevelStarts[level-1])),members,
+        return new(CanName(profile.Name)?profile.Name:"本地冒险团",level,experience,members,
             account.Selected!.Id,profile.Created,profile.Honor,profile.Valor,(uint)Math.Clamp(profile.Mercenary.Tokens,0,10000),
-            purchases,profile.CapsuleExperience,profile.CapsuleExperience>=11691495?1000000u:0u,profile.Days,
+            purchases,profile.CapsuleExperience,capsuleProgress,profile.Days,
             LocalChannelInformationPackets.ServerGroup);
     }
 

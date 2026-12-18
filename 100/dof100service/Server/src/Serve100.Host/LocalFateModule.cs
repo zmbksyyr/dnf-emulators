@@ -384,7 +384,7 @@ public static class LocalFateModule
                 break;
             case LocalFateStatus.EntryReplay:Ack(16,LocalFatePackets.EntryAccepted());break;
             case LocalFateStatus.Loaded:
-                Ack(37,LocalEntryPackets.Ack());Notice(37,LocalDungeonPackets.Loaded(actor.Level,actor.Experience,character.Gameplay.Progression.Sp,character.Gameplay.Progression.Tp));
+                Ack(37,LocalEntryPackets.Ack());Notice(37,LocalActorProjection.Experience(context,character));
                 Notice(30,new byte[5]);Notice(3,LocalDungeonPackets.State(actor.Id));break;
             case LocalFateStatus.LoadReplay:Ack(37,LocalEntryPackets.Ack());break;
             case LocalFateStatus.Node:case LocalFateStatus.NodeReplay:

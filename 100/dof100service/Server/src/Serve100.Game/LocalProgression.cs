@@ -8,7 +8,10 @@ public interface ILocalProgressionCatalog
     ushort TraitPointsAtLevel(byte level)=>0;
     LocalCharacterStats Growth(byte job,byte level,byte growType,LocalCharacterStats saved);
 }
-public sealed record LocalProgressionChange(byte Level,LocalCharacterStats Stats,LocalProgressionState Progression);
+public sealed record LocalProgressionChange(byte Level,LocalCharacterStats Stats,LocalProgressionState Progression)
+{
+    public LocalExperienceBalance Balance=>LocalExperienceBalance.From(Level,Progression.Experience);
+}
 public static class LocalProgressionRules
 {
     public const byte MaximumLevel=100;
@@ -36,7 +39,10 @@ public static class LocalProgressionRules
     {
         if(job>15 || level is 0 or >MaximumLevel || before.GrowType>0x3f || (before.GrowType&15)>5)
             throw new InvalidDataException("Unsupported character progression inputs");
-        ulong experience=before.Experience>ulong.MaxValue-amount?ulong.MaxValue:before.Experience+amount;
+        // Keep the durable contribution and all reward receipts in lifetime units.
+        // A capped character only gains proficiency, never levels, stats or skill points.
+        ulong experience=before.Experience+Math.Min((ulong)amount,ulong.MaxValue-before.Experience);
+        if(level==MaximumLevel)return new(level,stats,before with {Experience=experience});
         byte nextLevel=level;long sp=before.Sp,tp=before.Tp;
         while(nextLevel<MaximumLevel)
         {

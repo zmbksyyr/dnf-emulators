@@ -12,6 +12,8 @@ public sealed partial record LocalGameplayProfile(ImmutableArray<LocalLearnedSki
     public LocalTutorialProgress? Tutorial {get;init;}
 }
 public sealed record LocalLearnedSkill(ushort Id,byte Level,ushort Slot);
+// Experience is the durable lifetime counter used by receipts and account rewards.
+// Character bars and proficiency are derived together by LocalExperienceBalance.
 public sealed record LocalProgressionState(ulong Experience,ushort Sp,ushort Tp,byte GrowType,
     ushort Fatigue,ushort FatigueLimit,long FatigueDay,uint Hp,uint Mp)
 {

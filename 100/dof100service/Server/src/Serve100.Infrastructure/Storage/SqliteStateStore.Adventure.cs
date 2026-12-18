@@ -10,6 +10,39 @@ namespace Serve100.Infrastructure.Storage;
 
 public sealed partial class SqliteStateStore : ILocalAdventureStore
 {
+    // One read snapshot for the lease, selected character and both trigger-maintained totals.
+    // A missing account has no projection. Only the capsule is optional before the first award.
+    public async Task<LocalAdventureProgress?> ReadAdventureProgressAsync(LocalAccountSnapshot account,CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if(_playersRoot is null||account.Account!=LocalAccountContext.Current||account.Selected is not {} character)return null;
+        try
+        {
+            using var db=await OpenLocal(token);
+            using var command=db.StoreCommand();
+            command.CommandText="""
+                SELECT a.experience,coalesce(g.experience,0)
+                FROM local_entry_accounts e
+                JOIN local_entry_characters c ON c.id=e.selected_id AND c.account=e.account
+                JOIN s9a1_accounts m ON m.local_key=e.account
+                JOIN native_adventure_account a ON a.account_id=m.native_id
+                LEFT JOIN native_adventure_growth_capsule g ON g.account_id=m.native_id
+                WHERE e.account=$account AND e.owner=$owner AND e.epoch=$epoch AND e.phase=$phase
+                  AND e.selected_id=$id AND c.revision=$revision AND e.asset_revision=$assetRevision
+                """;
+            BindAccount(command);LocalExpected(command,account);
+            command.Parameters.AddWithValue("$id",character.Id);
+            command.Parameters.AddWithValue("$revision",character.Revision);
+            command.Parameters.AddWithValue("$assetRevision",account.AssetRevision);
+            using var reader=await command.ExecuteReaderAsync(token);
+            if(!await reader.ReadAsync(token))return null;
+            long experience=reader.GetInt64(0),capsule=reader.GetInt64(1);
+            if(experience<0||capsule<0)return null;
+            return new LocalAdventureProgress(experience,(ulong)capsule);
+        }
+        catch(SqliteException ex){throw new LocalEntryPersistenceException("AdventureProgress",ex);}
+    }
+
     public async Task<(LocalAdventureProfile Profile,LocalAssetsSnapshot? Assets)> ReadAdventureAsync(
         LocalAccountSnapshot account,bool inventory,CancellationToken token)
     {

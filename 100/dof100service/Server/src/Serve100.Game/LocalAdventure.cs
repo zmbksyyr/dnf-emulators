@@ -30,18 +30,22 @@ public sealed record LocalAdventureProfile(string Name,uint Created,long Experie
 
 public interface ILocalAdventureStore
 {
+    Task<LocalAdventureProgress?> ReadAdventureProgressAsync(LocalAccountSnapshot account,CancellationToken token);
     Task<(LocalAdventureProfile Profile,LocalAssetsSnapshot? Assets)> ReadAdventureAsync(LocalAccountSnapshot account,
         bool inventory,CancellationToken token);
     ValueTask<IPreparedLocalAssetsWrite> PrepareAdventureAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalAdventurePlan plan,CancellationToken token);
 }
 
+public readonly record struct LocalAdventureProgress(long Experience,ulong CapsuleExperience);
+public sealed record LocalAdventureProgressCommand(long Epoch,ushort Character,long Revision,long Selection):SessionCommand;
 public sealed record LocalAdventureCommand(ushort Opcode,int Argument=0,ushort Sequence=0):SessionCommand;
 public sealed record LocalAdventureReceipt(ushort Character,long Selection,ImmutableArray<LocalAdventureCommand> Recent):IModuleState;
 public sealed record LocalAdventureOutcome(bool Accepted,LocalAccountSnapshot Account,LocalAdventureProfile? Profile=null,
     LocalAssetsSnapshot? Assets=null,LocalMercenaryResult? Result=null,LocalAdventureReceipt? Receipt=null,
     string? Reason=null):IModuleOutcome
 {
+    public LocalAdventureProgress? Progress {get;init;}
     public string Status=>Accepted?"Accepted":"Rejected";
     public ImmutableArray<IModuleState> StateChanges=>Receipt is null?[]:[Account,Assets!,Receipt];
 }
@@ -69,28 +73,38 @@ public sealed class LocalAdventureExecutor(ILocalAdventureStore store,LocalMerce
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is not LocalAdventureCommand request)return await inner.ExecuteAsync(command,context,token);
+        if(command is not (LocalAdventureCommand or LocalAdventureProgressCommand))return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         CommandEffect Reject(string reason)=>new("LocalAdventure",new LocalAdventureOutcome(false,account,Reason:reason));
         if(!LocalEntryRules.Owns(account,context.SessionId)||account.Selected is not {} character
             ||account.Phase is not (LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady))return Reject("Selection");
-        bool overview=request.Opcode is 1331 or 1395 or 1468;
         var channel=context.Snapshot.Get<LocalChannelState>();
-        if(request.Opcode==1395&&request.Argument!=character.Id)return Reject("Actor");
-        if(!overview&&(rules is null||request.Opcode is not (1800 or 1801 or 1805 or 1406)
-            ||account.Phase!=LocalEntryPhase.TownReady
-            ||channel?.Kind is LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel
-            ||context.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
-            ||context.Snapshot.Get<LocalTownRecovery>()?.Current(account)==true))return Reject("Scene");
+        long selection=channel?.SelectionGeneration??0;
         try
         {
+            if(command is LocalAdventureProgressCommand refresh)
+            {
+                if(refresh.Epoch!=account.Epoch||refresh.Character!=character.Id||refresh.Revision!=character.Revision
+                    ||refresh.Selection!=selection)return Reject("Selection");
+                var progress=await store.ReadAdventureProgressAsync(account,token);
+                token.ThrowIfCancellationRequested();
+                if(progress is not {Experience:>=0})return Reject("Unavailable");
+                return new("LocalAdventure",new LocalAdventureOutcome(true,account){Progress=progress});
+            }
+            var request=(LocalAdventureCommand)command;
+            bool overview=request.Opcode is 1331 or 1395 or 1468;
+            if(request.Opcode==1395&&request.Argument!=character.Id)return Reject("Actor");
+            if(!overview&&(rules is null||request.Opcode is not (1800 or 1801 or 1805 or 1406)
+                ||account.Phase!=LocalEntryPhase.TownReady
+                ||channel?.Kind is LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel
+                ||context.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
+                ||context.Snapshot.Get<LocalTownRecovery>()?.Current(account)==true))return Reject("Scene");
             var (profile,assets)=await store.ReadAdventureAsync(account,!overview,token);
             token.ThrowIfCancellationRequested();
             var now=clock?.Invoke()??DateTimeOffset.UtcNow;
             if(overview)return new("LocalAdventure",new LocalAdventureOutcome(true,account,
                 profile with {Mercenary=LocalMercenary.Current(profile.Mercenary,now)}));
             if(assets is null||profile.Version is null)return Reject("Unavailable");
-            long selection=channel?.SelectionGeneration??0;
             var history=context.Snapshot.Get<LocalAdventureReceipt>();
             ImmutableArray<LocalAdventureCommand> recent=history?.Character==character.Id&&history.Selection==selection?history.Recent:[];
             // A delayed retry may follow other successful spends. Sequences wrap and are local to the selection.

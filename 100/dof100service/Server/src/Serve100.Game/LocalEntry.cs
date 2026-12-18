@@ -58,6 +58,8 @@ public sealed record LocalCharacter(ushort Id, byte StorageSlot, string Name, by
     string StoredResourceHash, ushort WireTail=100, LocalTownPoint? RoomReturnPoint=null, LocalEquippedWeapon? Weapon=null)
 {
     public LocalGameplayProfile Gameplay { get; init; } = LocalGameplayProfile.Empty;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public LocalExperienceBalance ExperienceBalance=>LocalExperienceBalance.From(Level,Gameplay.Progression.Experience);
     public ImmutableArray<LocalItemAsset> Worn { get; init; } = [];
 }
 public sealed record LocalAccountSnapshot(string Account, Guid OwnerGuid, long Epoch, LocalEntryPhase Phase,

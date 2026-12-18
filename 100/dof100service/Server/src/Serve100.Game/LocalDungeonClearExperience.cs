@@ -15,6 +15,44 @@ public sealed record LocalDungeonClearExperienceProof(string Policy,LocalDungeon
 }
 public sealed record LocalDungeonRankExperienceRate(string ResourceHash,ImmutableArray<byte> Grades,ImmutableArray<decimal> Rates);
 
+public sealed record LocalDungeonProficiencyKills(ImmutableArray<ulong> Totals,ImmutableDictionary<uint,ulong> Named)
+{
+    public static LocalDungeonProficiencyKills Empty {get;}=new([0,0,0,0],ImmutableDictionary<uint,ulong>.Empty);
+    public LocalDungeonProficiencyKills Add(int kind,ulong amount,uint? code)=>new(
+        Totals.SetItem(kind,checked(Totals[kind]+amount)),
+        code is {} id?Named.SetItem(id,checked(Named.GetValueOrDefault(id)+amount)):Named);
+}
+
+public readonly record struct LocalDungeonCharacterAwards(ImmutableArray<uint> Kills,uint Clear,uint Rank,
+    ImmutableArray<LocalDungeonNamedExperience>? Named)
+{
+    // N35 displays ordinary XP only. Never change the persisted death or settlement receipts:
+    // their totals drive proficiency, adventure EXP, capsule accrual and replay validation.
+    public static LocalDungeonCharacterAwards From(LocalDungeonState run,LocalDungeonSettlementReceiptResult reward,byte level)
+    {
+        if(level<LocalProgressionRules.MaximumLevel)return new(reward.MonsterExperienceTotals,reward.ClearExperienceAward,
+            reward.RankExperienceAward,reward.NamedExperience);
+        if(run.RewardLevel==LocalProgressionRules.MaximumLevel)return new([0,0,0,0],0,0,null);
+        var kills=reward.MonsterExperienceTotals;
+        var named=reward.NamedExperience;
+        if(run.ProficiencyKills is {} excess)
+        {
+            static uint Subtract(uint amount,ulong overflow)=>overflow>=amount?0:amount-(uint)overflow;
+            kills=kills.Select((amount,kind)=>Subtract(amount,excess.Totals[kind])).ToImmutableArray();
+            named=named?.Select(row=>row with {Experience=Subtract(row.Experience,excess.Named.GetValueOrDefault(row.Code))})
+                .Where(row=>row.Experience!=0).ToImmutableArray();
+        }
+        uint clear=reward.ClearExperienceAward,rank=reward.RankExperienceAward;
+        if(reward.ClearExperience is {} proof)
+        {
+            ulong room=LocalExperienceBalance.Level100Threshold-Math.Min(LocalExperienceBalance.Level100Threshold,proof.Before);
+            clear=(uint)Math.Min(room,clear);
+            rank=(uint)Math.Min(room-clear,rank);
+        }
+        return new(kills,clear,rank,named);
+    }
+}
+
 public static class LocalDungeonClearExperienceRules
 {
     // Explicit local policy: committed kill EXP is the base. Its level, dungeon

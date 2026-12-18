@@ -222,9 +222,13 @@ public static class LocalDungeonCombatModule
                     bodies.Add((1770,namedRooms));
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted)
                 {
-                    var character=outcome.Account.Selected!;var progress=character.Gameplay.Progression;
+                    var character=outcome.Account.Selected!;
                     if(outcome.ExperienceAward>0||outcome.LeveledUp)
-                        bodies.Add((37,LocalDungeonPackets.Loaded(character.Level,progress.Experience,progress.Sp,progress.Tp)));
+                    {
+                        bodies.Add((37,LocalActorProjection.Experience(context,character)));
+                        if(outcome.ExperienceAward>0&&await LocalAdventureModule.AfterRewardAsync(context,character,token) is {} progress)
+                            bodies.Add((LocalAdventurePackets.ProgressOpcode,progress));
+                    }
                     // Native NOTI37 applies the new level, SP/TP and fixed-skill
                     // refresh. Keep the matched in-room upgrade delta-only;
                     // full actor/skill projection belongs to town/bootstrap.

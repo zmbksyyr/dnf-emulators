@@ -145,10 +145,12 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
                         $"quest={id}; reason={outcome.Reason}; UI=NOT_OBSERVED");
                     if(outcome.Result!=LocalGameplayStatus.Completed||outcome.Account.Selected is not {} nextCharacter
                         ||outcome.Assets is not {} nextAssets)break;
+                    bool refresh=await BeginCappedRewardAsync(context,sequence,outcome,token);
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,34,sequence,
                         LocalQuestsPackets.Completed(id,outcome.ExperienceAward)),token);
                     await module.ProjectAsync(context,sequence,nextCharacter,nextAssets,token);
                     await module._assetsProjection(context,sequence,outcome.Account,nextAssets,token);
+                    if(refresh)await SendAdventureAsync(context,sequence,nextCharacter,token);
                 }
                 catch(InvalidDataException error)
                 {
@@ -219,6 +221,7 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
                     LocalActorProjection.Mode0(context,LocalEntryModule.View(outcome.Account.Selected!))),token);
                 await LocalSkillsModule.ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,token);
             }
+            bool cappedReward=await BeginCappedRewardAsync(context,packet.Sequence,outcome,token);
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,body),token);
             if(outcome.QuestReply==LocalQuestReply.FullProjection && outcome.Assets is {} assets&&outcome.Result is not (LocalGameplayStatus.Rejected or LocalGameplayStatus.PersistenceFailure))
             {
@@ -227,15 +230,14 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
                     await module._assetsProjection(context,packet.Sequence,outcome.Account,assets,token);
                 if(outcome.Result==LocalGameplayStatus.Completed)
                 {
-                    if(inDungeon)
+                    if(inDungeon&&!cappedReward)
                     {
-                        var character=outcome.Account.Selected!;var growth=character.Gameplay.Progression;
                         // Native NOTI37 applies cumulative EXP, level and SP/TP
                         // without rebuilding an actor or skill table in the room.
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,37,packet.Sequence,
-                            LocalDungeonPackets.Loaded(character.Level,growth.Experience,growth.Sp,growth.Tp)),token);
+                            LocalActorProjection.Experience(context,outcome.Account.Selected!)),token);
                     }
-                    else if(awakening is null)
+                    else if(!inDungeon&&awakening is null)
                     {
                         await LocalSkillsModule.ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,token);
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2,packet.Sequence,LocalActorProjection.Mode0(context,LocalEntryModule.View(outcome.Account.Selected!))),token);
@@ -246,11 +248,28 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
                     await module._assetsProjection(context,packet.Sequence,outcome.Account,assets,token);
                 }
             }
+            if(cappedReward)await SendAdventureAsync(context,packet.Sequence,outcome.Account.Selected!,token);
             if(outcome.Result is LocalGameplayStatus.Progressed or LocalGameplayStatus.Completed&&inDungeon
                 &&module._quests.Get(outcome.QuestId) is {Kind:LocalQuestKind.Cinematic})
                 await LocalDungeonCombatModule.TryCinematicMovieSettlementAsync(context,packet.Sequence,module._quests,token,questCallback:true);
             return new("LocalQuests"+outcome.Result,outcome.Reason);
         }
+    }
+    // The quest acknowledgement retains the earned amount. N37 independently
+    // supplies the capped character counter and the new proficiency before it.
+    private static async ValueTask<bool> BeginCappedRewardAsync(RouteContext context,ushort sequence,LocalGameplayOutcome outcome,CancellationToken token)
+    {
+        if(!Serve100.Protocol.Native.NativeGameCodec.Enabled||context.Proficiency is null
+            ||outcome is not {Result:LocalGameplayStatus.Completed,ExperienceCommitted:true,Account.Selected:{Level:LocalProgressionRules.MaximumLevel} actor})
+            return false;
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,37,sequence,
+            LocalActorProjection.Experience(context,actor)),token);
+        return true;
+    }
+    private static async ValueTask SendAdventureAsync(RouteContext context,ushort sequence,LocalCharacter character,CancellationToken token)
+    {
+        if(await LocalAdventureModule.AfterRewardAsync(context,character,token) is {} body)
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalAdventurePackets.ProgressOpcode,sequence,body),token);
     }
     // The native equipment window reads the mask in N2 mode 1, not the N342 flag table or the mode 0 appearance.
     internal static ValueTask ProjectEquipmentSlotsAsync(RouteContext context,ushort sequence,LocalCharacter character,CancellationToken token)

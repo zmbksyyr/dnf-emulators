@@ -86,7 +86,7 @@ internal static class LocalDungeonFlow
                 bool guideMove=outcome.Run.Gate==LocalOzmaGuide.Gate
                     &&outcome.Run.Room?.MapId!=outcome.Run.Definition!.Start.MapId;
                 if(!guideMove)await Reply(37,LocalEntryPackets.Ack());
-                await Notice(37,LocalDungeonPackets.Loaded(actor.Level,actor.Experience,selected.Gameplay.Progression.Sp,selected.Gameplay.Progression.Tp));
+                await Notice(37,LocalActorProjection.Experience(context,selected));
                 await Notice(30,new byte[5]);
                 await Notice(120,LocalEntryPackets.TownScene());
                 await Notice(36,LocalEntryPackets.Fatigue(actor));

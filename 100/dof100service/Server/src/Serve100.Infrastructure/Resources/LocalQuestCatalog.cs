@@ -511,6 +511,11 @@ public sealed class LocalQuestExperienceTable
         if(level<1||level>=_base.Length||!_difficulty.TryGetValue(policy.Difficulty,out long rate))throw new InvalidDataException("Quest EXP level or difficulty is unsupported");
         long penalty=policy.IgnoreLevel?100:_basic;int difference=playerLevel-level;
         if(!policy.IgnoreLevel)foreach(string color in new[]{"green","grey"}){var p=_penalties[(policy.Epic?"epic ":"")+color];if(difference>=p[0]&&difference<=p[1]){penalty=p[2];break;}}
+        // Capped non-epic letter difficulties are percentages of the quest-level row.
+        // The level penalty applies before the account growth bonus in the quest owner.
+        if(playerLevel==LocalProgressionRules.MaximumLevel&&!policy.Epic&&rate>=0
+            &&policy.Difficulty.Length==1&&char.IsAsciiLetter(policy.Difficulty[0]))
+            return checked((uint)(_base[level]*rate*penalty/10000));
         return checked((uint)(checked(_base[level]*checked(1000+rate))/1000*penalty/100));
     }
 }
