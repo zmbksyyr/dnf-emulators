@@ -5,7 +5,7 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Storage;
 
-public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValueStore
+public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValueStore,ILocalWeaponSkinStore
 {
     public async Task<(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets)> ReadWebTargetAsync(
         LocalGmWebTarget target,CancellationToken token)
@@ -246,6 +246,11 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,auraSkin:plan);
     public ValueTask<IPreparedLocalAssetsWrite> PrepareTutorialCompletionAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalTutorialCompletionPlan plan,CancellationToken token)
         =>PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,tutorial:plan);
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareAwakeningRecoveryAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAwakeningRecovery recovery,ILocalSkillCatalog skills,CancellationToken token)
+        =>PrepareGameplayChangeCore(expected,before,character,before,null,token,skillCatalog:skills,awakeningRecovery:recovery);
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareWeaponSkinAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalWeaponSkinPlan plan,CancellationToken token)
+        =>PrepareGameplayChangeCore(account,before,plan.Character,plan.Assets,null,token,weaponSkin:plan);
     private async ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeCore(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,LocalPlayerMailPlan? playerMail,CancellationToken token,LocalCommunicatorPlan? communicator=null,
         ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null,LocalAvatarDyePlan? dye=null,
@@ -254,7 +259,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalBattlePassPlan? battlePass=null,ILocalItemTemplates? battlePassTemplates=null,
         LocalBattlePassMissionPlan? battlePassMission=null,LocalBattlePassCombatProof? battlePassCombat=null,LocalSkillMaterialConsumePlan? skillMaterial=null,ILocalItemTemplates? skillMaterialTemplates=null,
         LocalAncientHeroLuckyBoxPlan? luckyBox=null,ILocalTownRoutes? luckyBoxTowns=null,bool? accountCargoOpen=null,ILocalCommerceCatalog? accountCargoCatalog=null,
-        ILocalSkillCatalog? skillCatalog=null,LocalSkillMasterExpiry? skillMasterExpiry=null,
+        ILocalSkillCatalog? skillCatalog=null,LocalSkillMasterExpiry? skillMasterExpiry=null,LocalAwakeningRecovery? awakeningRecovery=null,
         LocalAutomaticRepairPlan? automaticRepair=null,LocalSevenBuffPlan? sevenBuff=null,LocalHpMpRecoveryPlan? hpMpRecovery=null,
         LocalCrystalSelectionPlan? crystalSelection=null,LocalEquipmentDurabilityPlan? durability=null,LocalSkillStylePurchase? skillStyle=null,LocalTeleportPlan? teleport=null,LocalAvatarAbilityChangePlan? avatarAbility=null,
         LocalAvatarCompoundPlan? compound=null,LocalAbsoluteAvatarPlan? absoluteCompound=null,LocalUniqueAvatarPlan? uniqueAvatar=null,
@@ -263,7 +268,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalEmblemPlan? emblem=null,LocalEquipmentEmblemPlan? equipmentEmblem=null,LocalEquipmentSocketPlan? equipmentSocket=null,
         LocalContractGrantProof? contractGrant=null,LocalTutorialCompletionPlan? tutorial=null,LocalGmWebTarget? webTarget=null,
         LocalGmCargoCommand? webCargo=null,LocalGmItemCommand? webItems=null,LocalAdventurePlan? adventure=null,LocalSupportPlan? support=null,
-        LocalWeiyangCompass? weiyang=null)
+        LocalWeiyangCompass? weiyang=null,LocalWeaponSkinPlan? weaponSkin=null)
     {
         LocalAssetsRules.Validate(before,expected);
         if(webItems is not null)LocalGmItemRules.Validate(webTarget,expected,before,next,webItems);
@@ -295,6 +300,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(avatarAbility is not null)LocalAvatarAbilityChangeRules.ValidatePlan(expected,before,avatarAbility);
         if(durability is not null)LocalEquipmentDurabilityRules.ValidatePlan(expected,before,durability);
         if(auraSkin is not null)LocalAuraSkinRules.ValidatePlan(expected,before,auraSkin);
+        if(weaponSkin is not null)LocalWeaponSkinRules.ValidatePlan(expected,before,weaponSkin);
         if(dye is not null)LocalAvatarDyeRules.ValidatePlan(expected,before,dye);
         if(hatch is not null)LocalPetHatchRules.ValidatePlan(expected,before,hatch);
         if(characterRename is not null)LocalCharacterRenameRules.ValidatePlan(expected,before,characterRename);
@@ -320,6 +326,11 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(cloneMove is not null)verifiedCharacter=LocalAvatarDyeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(hatch is not null)verifiedCharacter=LocalPetHatchRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(skillMasterExpiry is not null)verifiedCharacter=verifiedCharacter with {Gameplay=expected.Selected!.Gameplay};
+        if(awakeningRecovery is not null)
+        {
+            LocalAwakeningSkills.ValidateRecovery(expected,nextCharacter,skillCatalog!,awakeningRecovery);
+            verifiedCharacter=verifiedCharacter with {Gameplay=verifiedCharacter.Gameplay with {SkillStyles=expected.Selected!.Gameplay.SkillStyles}};
+        }
         if(automaticRepair is not null)verifiedCharacter=LocalCharacterServiceRules.RestoreUsage(verifiedCharacter,expected.Selected!);
         if(sevenBuff is not null)verifiedCharacter=LocalCharacterServiceRules.RestoreUsage(verifiedCharacter,expected.Selected!);
         if(teleport is not null)verifiedCharacter=LocalTeleportRules.RestoreOrigin(nextCharacter,expected.Selected!);
@@ -338,6 +349,11 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             &&freePurchase.Lines.Any(row=>row?.Commodity==LocalPremiumRules.KingOffer.Commodity))
             throw new InvalidDataException("King contract counter requires a complete premium cart proof");
         var verifiedAssets=skillStyle is null&&premium is null&&battlePass is null&&battlePassMission is null?next:next with {Premium=before.Premium};
+        if(weaponSkin is not null)
+        {
+            verifiedCharacter=verifiedCharacter with {Gameplay=verifiedCharacter.Gameplay with {WeaponSkins=expected.Selected!.Gameplay.WeaponSkins}};
+            if(weaponSkin.Request.Action==LocalWeaponSkinAction.Make)verifiedAssets=LocalWeaponSkinRules.RestoreCore(verifiedAssets);
+        }
         if(luckyBox is not null)verifiedAssets=verifiedAssets with {TreasureGauge=before.TreasureGauge};
         if(automaticRepair is not null)verifiedAssets=LocalAutomaticRepairRules.RestoreTargets(before,verifiedAssets,automaticRepair);
         if(containerCoupon is not null)verifiedAssets=LocalContainerCouponRules.RestoreCapacity(before,verifiedAssets);
@@ -422,6 +438,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(petGrowth is not null)LocalPetGrowthRules.ValidatePlan(current,actual,petGrowth);
             if(rename is not null)LocalPetRenameRules.ValidatePlan(current,actual,rename);
             if(auraSkin is not null)LocalAuraSkinRules.ValidatePlan(current,actual,auraSkin);
+            if(weaponSkin is not null)LocalWeaponSkinRules.ValidatePlan(current,actual,weaponSkin);
             if(compound is not null)LocalAvatarCompoundRules.ValidatePlan(current,actual,compound);
             if(absoluteCompound is not null)LocalAbsoluteAvatarRules.ValidatePlan(current,actual,absoluteCompound);
             if(uniqueAvatar is not null)LocalUniqueAvatarRules.ValidatePlan(current,actual,uniqueAvatar);

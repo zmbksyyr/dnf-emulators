@@ -18,6 +18,7 @@ public sealed record LocalSkillDefinition(ushort Id,bool Active,int RequiredLeve
     public int TpCost(int rank)=>rank>0 && UsesTp ? TpCosts[Math.Min(rank-1,TpCosts.Length-1)]
         : throw new InvalidDataException("Skill rank or TP cost is invalid");
     public LocalSkillQuestDiscount? QuestDiscount { get; init; }
+    public bool SecondAwakening { get; init; }
     public ImmutableDictionary<int,bool> ThirdAwakeningRequirements { get; init; }=ImmutableDictionary<int,bool>.Empty;
     public int Cap(byte level,byte growType,bool skillMaster=false)
     {
@@ -64,6 +65,7 @@ public interface ILocalSkillCatalog
     ImmutableArray<LocalLearnedSkill> Initial(byte job);
     bool SupportsBranch(byte job,byte grow)=>false;
     ImmutableArray<LocalSkillRequirement> AdvancementGrants(byte job,byte level,byte growType)=>[];
+    ImmutableArray<LocalSkillDefinition> SecondAwakenings(byte job)=>[];
 }
 public sealed record LocalAdvancementSkillGrant(ushort Id,byte Level,byte RequiredLevel,byte Awakening);
 public sealed record LocalSkillTrainingEntry(ushort Id,byte Levels,bool Refund);
@@ -101,7 +103,8 @@ public static class LocalSkillsRules
         var learned=rows.OrderBy(s=>s.Id).ToImmutableArray();Validate(learned);
         var duel=profile.DuelSkills is null?null:LocalSkillBuilds.Capture(Advance(job,level,LocalSkillBuilds.ForDuel(profile),growType,catalog));
         var styles=profile.SkillStyles is {} style?style with {Other=LocalSkillStyles.CapturePage(Advance(job,level,LocalSkillStyles.Other(profile),growType,catalog))}:null;
-        return profile with {Skills=learned,Progression=profile.Progression with {GrowType=growType},DuelSkills=duel,SkillStyles=styles};
+        var advanced=profile with {Skills=learned,Progression=profile.Progression with {GrowType=growType},DuelSkills=duel,SkillStyles=styles};
+        return LocalAwakeningSkills.GrantPage(job,level,advanced,catalog);
     }
     public static LocalGameplayProfile ApplyQuestEffects(byte job,byte level,LocalGameplayProfile before,LocalGameplayProfile after,
         ImmutableArray<LocalSkillQuestEffect> effects,ILocalSkillCatalog catalog,bool skillMaster=false)
@@ -146,7 +149,10 @@ public static class LocalSkillsRules
             LocalSkillBuilds.ForDuel(before),LocalSkillBuilds.ForDuel(after),effects,catalog));
         var styles=after.SkillStyles is {} style?style with {Other=LocalSkillStyles.CapturePage(ApplyQuestEffects(job,level,
             LocalSkillStyles.Other(before),LocalSkillStyles.Other(after),effects,catalog,skillMaster))}:null;
-        return after with {Skills=learned,Progression=after.Progression with {Sp=(ushort)sp},DuelSkills=duel,SkillStyles=styles};
+        // Refund only ranks actually present before the quest. A ticket may
+        // clear 6413 without changing the saved awakening stage.
+        var settled=after with {Skills=learned,Progression=after.Progression with {Sp=(ushort)sp},DuelSkills=duel,SkillStyles=styles};
+        return LocalAwakeningSkills.GrantPage(job,level,settled,catalog,skillMaster);
     }
     public static ImmutableArray<LocalLearnedSkill> SwapSlots(byte job,LocalGameplayProfile profile,byte tree,byte source,byte destination,
         ILocalSkillCatalog catalog,int contextIndex=-1,byte mode=0)
@@ -199,6 +205,7 @@ public static class LocalSkillsRules
             if(entry.Refund)
             {
                 int freeLevel=Math.Max(definition.FreeLevel,grants.GetValueOrDefault(entry.Id));
+                freeLevel=Math.Max(freeLevel,LocalAwakeningSkills.FreeRank(definition,level,profile,skillMaster));
                 if(previous is null || rank<freeLevel)throw new LocalSkillRuleException("Refund would remove a free grant or unpurchased rank",18);
                 for(int i=rank+1;i<=before;i++)
                     if(definition.UsesTp)tp=checked(tp+definition.TpCost(i));

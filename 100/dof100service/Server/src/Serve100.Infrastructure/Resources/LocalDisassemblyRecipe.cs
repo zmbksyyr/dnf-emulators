@@ -7,12 +7,16 @@ namespace Serve100.Infrastructure.Resources;
 internal sealed record LocalDisassemblyRecipe(uint Cube,uint Cubes,ImmutableArray<uint> Additional,double LowDivisor,
     double HighDivisor,double LowChance,uint Expanded,double ExpandedDivisor,double ExtraChance,double ExpandedChance,int Level)
 {
-    public static LocalDisassemblyRecipe Parse(uint template,string item,string config)
+    internal static void RequireDisassemblable(string item)
     {
         if(CommerceResourceTexts.Number(item,"disjoint",1)==0 || CommerceResourceTexts.Number(item,"cannot disjoint")!=0
             || CommerceResourceTexts.Block(item,"impossible contents").Contains("disjoint",StringComparison.OrdinalIgnoreCase)
             || CommerceResourceTexts.Section(item,"attach type").Contains("trade delete",StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("PVF prohibits equipment disassembly");
+    }
+    public static LocalDisassemblyRecipe Parse(uint template,string item,string config)
+    {
+        RequireDisassemblable(item);
         var events=CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(config,"event result"));
         if(events.Length%3!=0 || events.Chunk(3).Any(row=>row[0]==template))throw new InvalidDataException("Event disassembly recipe is unsupported");
         foreach(Match block in Regex.Matches(CommerceResourceTexts.Block(config,"independent result"),@"(?ims)^\[particular item\]\s*(.*?)^\[/particular item\]"))

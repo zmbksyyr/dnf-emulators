@@ -16,6 +16,7 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
     private readonly Dictionary<byte,ImmutableDictionary<byte,LocalAdvancementBranch>> _namedBranches=[];
     private readonly Dictionary<byte,string> _characterPaths=[];
     private readonly Dictionary<byte,ImmutableArray<LocalLearnedSkill>> _initial=[];
+    private readonly Dictionary<byte,ImmutableArray<LocalSkillDefinition>> _secondAwakenings=[];
     private readonly Dictionary<(byte,ushort),LocalSkillDefinition> _definitions=[];
     private readonly Dictionary<(byte,ushort),string> _unsupported=[];
     private readonly HashSet<byte> _prepared=[];
@@ -47,6 +48,8 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
                     if(parsed.Definition is {} definition)_definitions[(job,id)]=definition;
                     else _unsupported[(job,id)]=$"job={job}, id={id}, path={path}: {parsed.Rejection}";
                 }
+                _secondAwakenings[job]=_definitions.Where(p=>p.Key.Item1==job&&p.Value.SecondAwakening)
+                    .Select(p=>p.Value).OrderBy(d=>d.Id).ToImmutableArray();
                 _prepared.Add(job);
                 try{_ = Initial(job);}
                 catch{_prepared.Remove(job);throw;}
@@ -60,6 +63,14 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
         {
             if(!_prepared.Contains(job))throw new InvalidOperationException("Skill job must be prepared outside the session owner");
             return _definitions.GetValueOrDefault((job,id));
+        }
+    }
+    public ImmutableArray<LocalSkillDefinition> SecondAwakenings(byte job)
+    {
+        lock(_gate)
+        {
+            if(!_prepared.Contains(job))throw new InvalidOperationException("Skill job must be prepared outside the session owner");
+            return _secondAwakenings[job];
         }
     }
     private ImmutableDictionary<ushort,byte> Grants(byte job)
@@ -258,6 +269,7 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
             ordinary?costs:costs.IsEmpty?[0]:costs,prerequisites.ToImmutable(),freeLevel,
             sourceHash??Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))),ordinary)
             {TpCosts=tp?specialCosts:[],GuildSkill=Regex.IsMatch(text,@"(?im)^[ \t]*\[guild skill\]"),
+                SecondAwakening=LocalGameplayResourceText.Section(text,"awakening").Trim()=="2",
                 QuestDiscount=ParseQuestDiscount(text),ThirdAwakeningRequirements=ParseThirdAwakeningRequirements(text)};
         LocalSkillsRules.ValidateDefinition(result);return result;
     }

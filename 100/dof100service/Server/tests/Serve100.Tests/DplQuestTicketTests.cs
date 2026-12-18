@@ -45,6 +45,19 @@ internal static class DplQuestTicketTests
         Check.True(completed.Completed.SequenceEqual(new ushort[]{6413}));
         Check.Equal(new LocalQuestItemRequirement(10313702,1),completed.FunctionalItems.Single());
         Check.Equal((byte)0x21,completed.Character.Gameplay.Progression.GrowType);
+        Check.Equal(new LocalLearnedSkill(245,4,102),completed.Character.Gameplay.Skills.Single());
+        var berserker=c with {Gameplay=c.Gameplay with {Progression=c.Gameplay.Progression with {GrowType=0x23,Sp=17},
+            SkillStyles=new(0,new([new(238,2,7)],31,9)),DuelSkills=new([],19,4)}};
+        var coupon=LocalQuestTicketRules.Complete(berserker,upper,quests.TicketQuests,skills,skillMaster:true).Character;
+        Check.Equal(new LocalLearnedSkill(238,5,102),coupon.Gameplay.Skills.Single());
+        Check.Equal((ushort)17,coupon.Gameplay.Progression.Sp);
+        Check.Equal(new LocalLearnedSkill(238,5,7),coupon.Gameplay.SkillStyles!.Other.Skills.Single());
+        Check.Equal((ushort)331,coupon.Gameplay.SkillStyles.Other.Sp);
+        Check.Equal((byte)4,coupon.Gameplay.DuelSkills!.Skills.Single().Level);
+        Check.Bytes(LocalSkillsPackets.Skills(17,0,[new(102,238,5)],331,9,[new(7,238,5)]),LocalSkillsModule.SkillsBody(coupon));
+        var final=LocalSkillsRules.Advance(0,100,coupon.Gameplay,0x33,skills);
+        Check.Equal(new LocalLearnedSkill(238,5,102),final.Skills.Single(s=>s.Id==238));
+        Check.True(final.Skills.All(s=>s.Id is not (242 or 243 or 245 or 303)));
         Check.Equal(c.Gameplay.Progression.Experience,completed.Character.Gameplay.Progression.Experience);
         Check.True(!completed.Character.Gameplay.Quests.Cleared.ContainsKey(12313));
         Check.True(LocalQuestsRules.AcceptanceIssue(completed.Character,quests.Get(6420)!,quests) is null);
@@ -60,6 +73,12 @@ internal static class DplQuestTicketTests
         Check.True(items.Get(10313702) is {Kind:LocalItemKind.Stackable,FirstBagSlot:177,LastBagSlot:232});
         await OrdinaryAcceptance(quests,c,assets,legacy);
         var all=new LocalQuestCatalog(resources);all.Prepare();
+        var third=LocalQuestTicketRules.Complete(berserker,Ticket(10314891),all.TicketQuests,skills,skillMaster:true);
+        Check.Equal((byte)0x33,third.Character.Gameplay.Progression.GrowType);
+        Check.True(third.Completed.Contains((ushort)6413)&&third.Completed.Contains((ushort)12313));
+        Check.Equal((byte)5,third.Character.Gameplay.Skills.Single(s=>s.Id==238).Level);
+        Check.Equal(new LocalLearnedSkill(238,5,7),third.Character.Gameplay.SkillStyles!.Other.Skills.Single(s=>s.Id==238));
+        Check.Equal((ushort)331,third.Character.Gameplay.SkillStyles.Other.Sp);
         var dungeons=new LocalDungeonCatalog(resources,all);
         foreach(var (id,dungeon) in new (ushort,uint)[]{(6226,100000163),(6227,100000164),(6228,100000165),(6413,100000175)})
         {

@@ -223,6 +223,7 @@ public static class Program
                 builder.Services.AddSingleton<ILocalItemTemplates>(sp=>sp.GetRequiredService<LocalPvfItemTemplates>());
                 builder.Services.AddSingleton<LocalInventorySortCatalog>();
                 builder.Services.AddSingleton(sp=>new LocalPlayerMailPolicy(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<ILocalItemTemplates>()));
+                builder.Services.AddSingleton<LocalWeaponSkinCatalog>();
                 builder.Services.AddSingleton<ILocalPlayerMailPolicy>(sp=>sp.GetRequiredService<LocalPlayerMailPolicy>());
                 // 积分商店目录：启动时按 GM 发道具同样的方式预加载每件商品模板（PVF 里不存在的不上架）。
                 builder.Services.AddSingleton(sp=>{var items=sp.GetRequiredService<LocalPvfItemTemplates>();var commerce=sp.GetRequiredService<LocalCommerceCatalog>();
@@ -499,6 +500,7 @@ public static class Program
         routes=LocalCrystalContractModule.Routes(routes);
         routes=LocalBuffRegistrationModule.Routes(routes);
         routes=LocalAuraSkinModule.PetUseRoutes(routes,services.GetRequiredService<LocalAuraSkinCatalog>().PreparePet);
+        routes=LocalWeaponSkinModule.Routes(routes,services.GetRequiredService<LocalWeaponSkinCatalog>().Prepare);
         routes=routes.Concat(LocalUniqueAvatarActionModule.Routes(services.GetRequiredService<LocalUniqueAvatarActionCatalog>().Prepare));
         routes=routes.Concat(LocalTeleportModule.AuraRoutes(services.GetRequiredService<LocalPvfItemTemplates>().Teleports.PrepareAura));
         routes=LocalGuildModule.Routes(routes,services.GetService<LocalGuildService>());
@@ -566,6 +568,7 @@ public static class Program
         executor=new LocalContainerCouponExecutor(assets,services.GetRequiredService<LocalPvfContainerCouponCatalog>(),services.GetRequiredService<ILocalTownRoutes>(),executor);
         executor=new LocalAvatarDyeExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().AvatarDyes,executor);
         executor=new LocalAuraSkinExecutor(assets,services.GetRequiredService<LocalAuraSkinCatalog>(),executor);
+        executor=new LocalWeaponSkinExecutor(services.GetRequiredService<SqliteStateStore>(),executor);
         executor=new LocalAvatarConversionExecutor(assets,services.GetRequiredService<LocalAvatarConversionCatalog>(),executor);
         executor=new LocalAvatarCompoundExecutor(assets,services.GetRequiredService<LocalAvatarCompoundCatalog>(),executor);
         executor=new LocalAbsoluteAvatarExecutor(assets,services.GetRequiredService<LocalAbsoluteAvatarCatalog>(),executor);

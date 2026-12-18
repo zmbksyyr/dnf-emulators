@@ -129,6 +129,9 @@ public interface ILocalAssetsStore
     ValueTask<IPreparedLocalAssetsWrite> PrepareSkillMasterExpiryAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalCharacter character,LocalSkillMasterExpiry expiry,ILocalSkillCatalog skills,CancellationToken token)
         =>throw new NotSupportedException("Contract expiry requires exact skill refund proof");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareAwakeningRecoveryAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAwakeningRecovery recovery,ILocalSkillCatalog skills,CancellationToken token)
+        =>throw new NotSupportedException("Inactive page recovery requires exact second awakening grants");
 
     ValueTask<IPreparedLocalAssetsWrite> PrepareCharacterRenameGrantAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalCharacterRenameGrantPlan plan,CancellationToken token)
