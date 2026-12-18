@@ -25,39 +25,50 @@ jobs:
           fetch-depth: 0
 
       - name: Set mirror timestamp (Asia/Shanghai)
-        run: |
-          echo "MIRROR_TS=$(TZ=Asia/Shanghai date +'%Y-%m-%d-%H%M%S')" >> "$GITHUB_ENV"
+        run: echo "MIRROR_TS=$(TZ=Asia/Shanghai date +'%Y-%m-%d-%H%M%S')" >> "$GITHUB_ENV"
 
-      # Each entry: GROUP|DIR|UPSTREAM_URL
-      # 等级目录/仓库目录 由 README 定义；这里只同步上游源码，保留仓库目录下我们自己的 README.md
+      - name: Remove legacy group directories (one-off layout migration)
+        run: |
+          # 旧版按“等级+季度”命名的一级目录，迁移到纯等级目录后清理；不存在则自动跳过
+          for old in 70S3A3 86JP-S4A12 86JP-S4A21 90CN-S5A3 95JP 100CN 110CN S9A5 1031TW; do
+            if [ -d "$old" ]; then
+              rm -rf "$old"
+              echo "Removed legacy directory $old"
+            fi
+          done
+          exit 0
+
+      # 每条：LEVEL|DIR|UPSTREAM_URL
+      # LEVEL = 一级目录，纯等级/版本号（70/86/90/95/100/110/1031）
+      # DIR   = 二级目录，沿用上游仓库原名；仅同名冲突时在原名后加后缀（当前无冲突）
       - name: Mirror all upstream repositories
         run: |
           set -euo pipefail
           REPOS=(
-            "70S3A3|Server-70s3a3|https://github.com/Meowmeow-creator/Server-70s3a3.git"
-            "70S3A3|Launcher-70s3a3|https://github.com/Meowmeow-creator/Launcher-70s3a3.git"
-            "86JP-S4A12|86JP|https://gitgud.io/rewio/86JP.git"
-            "86JP-S4A12|86JPGMTool|https://gitgud.io/rewio/86JPGMTool.git"
-            "86JP-S4A12|S4A12ClientPatch|https://gitgud.io/rewio/S4A12ClientPatch.git"
-            "86JP-S4A21|ServerS4A21|https://gitgud.io/rewio/ServerS4A21.git"
-            "86JP-S4A21|S4A21GmTool|https://gitgud.io/rewio/S4A21GmTool.git"
-            "86JP-S4A21|S4A21ClientPatch|https://gitgud.io/rewio/S4A21ClientPatch.git"
-            "90CN-S5A3|ServerS5A3|https://github.com/Cec1c/ServerS5A3.git"
-            "90CN-S5A3|PurpleMagic|https://github.com/Cec1c/PurpleMagic.git"
-            "90CN-S5A3|DNF90GM|https://github.com/Cec1c/DNF90GM.git"
-            "95JP|95JP-Store|https://github.com/skyhen/95JP-Store.git"
-            "95JP|ServerS5A9|https://github.com/Cec1c/ServerS5A9.git"
-            "100CN|poemtry-of-elves|https://gitlab.com/ilzr1314/poemtry-of-elves.git"
-            "110CN|110cn|https://github.com/1906879626/110cn.git"
-            "S9A5|S9A5Server|https://github.com/DogDogWoW/S9A5Server.git"
-            "S9A5|S9A5ClientPatch|https://github.com/DogDogWoW/S9A5ClientPatch.git"
-            "1031TW|rednf|https://github.com/LoyieKing/rednf.git"
+            "70|Server-70s3a3|https://github.com/Meowmeow-creator/Server-70s3a3.git"
+            "70|Launcher-70s3a3|https://github.com/Meowmeow-creator/Launcher-70s3a3.git"
+            "86|86JP|https://gitgud.io/rewio/86JP.git"
+            "86|86JPGMTool|https://gitgud.io/rewio/86JPGMTool.git"
+            "86|S4A12ClientPatch|https://gitgud.io/rewio/S4A12ClientPatch.git"
+            "86|ServerS4A21|https://gitgud.io/rewio/ServerS4A21.git"
+            "86|S4A21GmTool|https://gitgud.io/rewio/S4A21GmTool.git"
+            "86|S4A21ClientPatch|https://gitgud.io/rewio/S4A21ClientPatch.git"
+            "90|ServerS5A3|https://github.com/Cec1c/ServerS5A3.git"
+            "90|PurpleMagic|https://github.com/Cec1c/PurpleMagic.git"
+            "90|DNF90GM|https://github.com/Cec1c/DNF90GM.git"
+            "95|95JP-Store|https://github.com/skyhen/95JP-Store.git"
+            "95|ServerS5A9|https://github.com/Cec1c/ServerS5A9.git"
+            "100|poemtry-of-elves|https://gitlab.com/ilzr1314/poemtry-of-elves.git"
+            "110|110cn|https://github.com/1906879626/110cn.git"
+            "110|S9A5Server|https://github.com/DogDogWoW/S9A5Server.git"
+            "110|S9A5ClientPatch|https://github.com/DogDogWoW/S9A5ClientPatch.git"
+            "1031|rednf|https://github.com/LoyieKing/rednf.git"
           )
           TMP="$(mktemp -d)"
           fail=0
           for entry in "${REPOS[@]}"; do
-            IFS='|' read -r group dir url <<< "$entry"
-            dest="$GITHUB_WORKSPACE/$group/$dir"
+            IFS='|' read -r level dir url <<< "$entry"
+            dest="$GITHUB_WORKSPACE/$level/$dir"
             src="$TMP/$dir"
             mkdir -p "$dest"
             ok=0
@@ -71,11 +82,22 @@ jobs:
               fail=$((fail + 1))
               continue
             fi
-            # 同步上游源码（含各仓库自己的 README）到目标目录，仅排除 .git
+            # 同步上游源码（含各仓库自己的 README）到目标目录，仅排除 .git（浅克隆，不带上游历史）
             rsync -a --delete \
               --exclude='.git' \
               "$src/" "$dest/"
-            echo "Mirrored $dir -> $group/$dir"
+            # 记录本次镜像对应的上游提交，便于追溯快照版本
+            sha="$(git -C "$src" rev-parse HEAD)"
+            cdate="$(git -C "$src" log -1 --format=%cI)"
+            {
+              printf '{\n'
+              printf '  "upstream": "%s",\n' "$url"
+              printf '  "commit": "%s",\n' "$sha"
+              printf '  "commit_date": "%s",\n' "$cdate"
+              printf '  "mirrored_at": "%s"\n' "$MIRROR_TS"
+              printf '}\n'
+            } > "$dest/.mirror-meta.json"
+            echo "Mirrored $dir -> $level/$dir @ ${sha:0:12}"
           done
           echo "FAILED_COUNT=$fail" >> "$GITHUB_ENV"
 
