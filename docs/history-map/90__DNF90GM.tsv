@@ -1,0 +1,8 @@
+# upstream: https://github.com/Cec1c/DNF90GM.git
+# rewritten_to: 90/DNF90GM/
+# command: git filter-repo --strip-blobs-bigger-than 20M --to-subdirectory-filter 90/DNF90GM --force
+# note: new=0000000000000000000000000000000000000000 means the commit became empty after stripping blobs >20MB and was dropped
+old                                      new
+5731b8598512b47a5a8abbebb77733747569f6f4 2b50a77b07c1cc83cde1133b038193f2a68822b2
+64316d7c49f843fe5f36860916719fa6a391f9ba 03442251431895700c3dfa347515a2cafb4b43aa
+f5235bc3034492c3f58e07ea3dd85c81c5d228a6 580fd56fc291fe0106effc1290f9fbcfd078d926
