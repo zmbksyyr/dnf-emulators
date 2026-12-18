@@ -21,11 +21,11 @@ public static partial class GiftCatalog
         string[] slots={"hat avatar","hair avatar","face avatar","coat avatar","pants avatar","shoes avatar","breast avatar","waist avatar","skin avatar","aurora avatar","weapon avatar","aura skin avatar"};
         return Array.IndexOf(slots,kind.Trim('[',']'));
     }
-    public sealed record Reward(long Item,long Count,string Kind,int Model=3,int Ability=0);
+    public sealed record Reward(long Item,long Count,string Kind,int Model=3,int Ability=0,int Upgrade=0,int Separate=0);
     public sealed record Plan(ushort Slot,long Source,List<(int Slot,long ItemId,long Count)> Inventory,
         List<(int Slot,long ItemId,int Period,long PurchasedAt,long Count,int Ability)> Avatars,
         List<Reward> Rewards,List<int> NewAvatarSlots)
-    { public List<PetItem> Pets {get;init;} = new(); public uint OpenCount {get;init;}=1; public Dictionary<int,string> InitialSockets {get;init;} = new(); public List<(long Item,long Count)> Medals {get;init;} = new(); }
+    { public List<PetItem> Pets {get;init;} = new(); public uint OpenCount {get;init;}=1; public Dictionary<int,string> InitialSockets {get;init;} = new(); public List<(long Item,long Count)> Medals {get;init;} = new(); public Dictionary<int,CharStore.CraftState> Craft {get;init;} = new(); public List<CharStore.TalismanItem> Talismans {get;init;} = new(); }
     // 110 规则：礼盒时装的创建模型为 4 时自带 [avatar type select] 第 4 行预开孔。
     private static string AvatarInitialSocketHex(Reward reward)
     {
@@ -55,6 +55,12 @@ public static partial class GiftCatalog
     }
     private static string Kind(long id,string declared)
     {
+        // 复活币（道具 1）无论礼包池声明为 etc/stackable/cera，都发放到复活币货币槽（slot 1），
+        // 不能作为普通背包物品占格，否则客户端无法使用且重选角色后不显示图标。
+        if(id==1)return "coin";
+        // 护石/符文不在装备列表内（或误落在装备目录），必须优先识别，才能进入护石栏发放分支。
+        if(CharStore.IsTalisman(id))return "talisman";
+        if(CharStore.IsRune(id))return "rune";
         if(AvatarSlot(id)>=0)return "avatar";
         if(IsCreatureConsumable(id))return "creature_food";
         if(Kinds.Value.TryGetValue(id,out var kind))
@@ -94,7 +100,11 @@ public static partial class GiftCatalog
         var source=inventory.SingleOrDefault(i=>i.Slot==slot);
         if(source.ItemId<=0 || source.Count<1 || !Definitions.Value.TryGetValue(source.ItemId,out var text))
             throw new InvalidDataException("No gift definition for the item in this slot");
-        foreach(var policy in new[]{"usable date","enable period","usable count","use limit","set epic exchange instance type","set disjoint instance type","set ban transport stone"})
+        // [set disjoint instance type] 只是成长型圣物礼盒的语义标记（所产装备为互斥实例：
+        // 不可分解/合成，装备脚本自身已带 [impossible contents] disjoint 与 [usable period] 30）；
+        // [set epic exchange instance type] 同样只是给产出的史诗装备打"可/不可用于黑暗灵魂转换器"
+        // 的语义标记，装备携带的字段由脚本自身决定。两者都不影响服务端开盒与发奖，不再拒绝。
+        foreach(var policy in new[]{"usable date","enable period","usable count","use limit","set ban transport stone"})
             if(Regex.IsMatch(text,@"(?m)^\["+Regex.Escape(policy)+@"\]"))
                 throw new InvalidDataException("Gift requires an unavailable source policy: "+policy);
         string minimum=Section(text,"minimum level"),maximum=Section(text,"maximum level");
@@ -104,7 +114,7 @@ public static partial class GiftCatalog
         // 满级邮件发放的最高天礼盒（CharStore.Level100Mail）是服务端自己发出的，
         // 其 PVF 材料要求（诺斯匹斯的文书 10313056 ×400）属于官服的兑换途径，
         // 若照常校验，免费的礼盒会全部被拒，且客户端只会提示“物品栏空间不足”。
-                // NPC 商店在售商品的 [need material] 是购买价格（如圣者金币 490709560），
+        // NPC 商店在售商品的 [need material] 是购买价格（如圣者金币 490709560），
         // 开盒时不能再次扣除；110 同源注释也明确“do not charge an owned box a second time”。
         long[] need=IssuedFreeBoxes.Contains(source.ItemId)||NpcShopCatalog.Current.IsShopGood(source.ItemId)||Section(text,"need material").Length==0?Array.Empty<long>():Numbers(Section(text,"need material"));
         if(need.Length%2!=0 || need.Any(v=>v<=0))throw new InvalidDataException("Malformed gift material list");
@@ -155,10 +165,26 @@ public static partial class GiftCatalog
         }
         // Apply rewards only after validating and deducting the full opening cost.
         var avatars=CharStore.GetAvatarInventory(row).ToList();var added=new List<int>();var pets=PetInventory.Read(row);var initialSockets=new Dictionary<int,string>();
+        var talismans=CharStore.GetTalismanItems(row).ToList();
+        var craftAdds=new Dictionary<int,CharStore.CraftState>();
         var medalGrants=new List<(long Item,long Count)>();var medalBag=CharStore.GetMedals(row);
         foreach(var reward in rewards)
         {
                         if(reward.Kind=="premium")continue;
+                        if(reward.Kind is "talisman" or "rune")
+                        {
+                            // 护石进护石栏 0..79（随机 3 个 1..5 符文气息孔），符文进 80..319。
+                            // 与打开护石盒 OpenGuideTalismanBox/合成池使用同一套 talisman_inventory 存储。
+                            for(long n=0;n<reward.Count;n++)
+                            {
+                                int free=reward.Kind=="talisman"
+                                    ? CharStore.FirstFreeSlot(talismans.Select(t=>t.Slot).ToHashSet(),0,79)
+                                    : CharStore.FirstFreeSlot(talismans.Select(t=>t.Slot).ToHashSet(),80,319);
+                                if(free<0)throw new InvalidDataException("Talisman inventory is full");
+                                talismans.Add(new CharStore.TalismanItem(free,(uint)reward.Item,reward.Kind=="talisman"?RandomTalismanCamps():new byte[3]));
+                            }
+                            continue;
+                        }
                         if(MedalDaphne.Dedicated(reward.Item))
                         {
                             var trial=medalBag.Select(x=>x with{}).ToList();
@@ -247,11 +273,13 @@ public static partial class GiftCatalog
                         int free=CharStore.FirstFreeSlot(used,range.Start,range.End);
                         if(free<0)throw new InvalidDataException("Main inventory is full");
                         inventory.Add((free,reward.Item,equipment?1:reward.Count));
+                        if(equipment && reward.Upgrade>0)
+                            craftAdds[free]=new CharStore.CraftState(reward.Item,Upgrade:reward.Upgrade);
                     }
                 }
             }
         }
-        return new(slot,source.ItemId,inventory,avatars,rewards,added){Pets=pets,InitialSockets=initialSockets,Medals=medalGrants};
+        return new(slot,source.ItemId,inventory,avatars,rewards,added){Pets=pets,InitialSockets=initialSockets,Medals=medalGrants,Craft=craftAdds,Talismans=talismans};
     }
     private static void ReadSelection(string text,byte[] body,List<Reward> rewards)
     {
@@ -265,6 +293,12 @@ public static partial class GiftCatalog
             {if(chosen!=null)throw new InvalidDataException("Ambiguous gift category");chosen=block.Groups[1].Value[header.Length..];}
         }
         if(chosen==null)throw new InvalidDataException("Gift category or color is not in the resource");
+        // 成长型圣物/史诗武器礼盒在分类块内附带单行强化与锻造等级：
+        //   [booster equipment upgrade] 10   产出装备强化 +10
+        //   [booster equipment separate] 5   产出装备锻造 +5
+        int upgradeLevel=0,separateLevel=0;
+        { var m=Regex.Match(chosen,@"(?m)^\[booster equipment upgrade\][ \t]*\r?\n[ \t]*(\d+)"); if(m.Success)upgradeLevel=int.Parse(m.Groups[1].Value); }
+        { var m=Regex.Match(chosen,@"(?m)^\[booster equipment separate\][ \t]*\r?\n[ \t]*(\d+)"); if(m.Success)separateLevel=int.Parse(m.Groups[1].Value); }
         var products=new List<Reward>();
         foreach(Match block in Regex.Matches(chosen,@"(?ms)^\[([^/\]\r\n]+)\]\s*(.*?)^\[/\1\]"))
         {
@@ -276,11 +310,13 @@ public static partial class GiftCatalog
             for(int i=0;i<values.Length;i+=width)
             {
                 if(kind=="avatar" && values[i+3]!=0)throw new InvalidDataException("Unsupported avatar resource period");
-                products.Add(new(values[i],values[i+1],Kind(values[i],kind),kind=="avatar"?(int)values[i+2]:3));
+                products.Add(new(values[i],values[i+1],Kind(values[i],kind),kind=="avatar"?(int)values[i+2]:3,
+                    Upgrade:kind=="equipment"?upgradeLevel:0,Separate:kind=="equipment"?separateLevel:0));
             }
         }
         // Reject modifiers rather than silently issuing an incorrectly configured item.
-        string remainder=Regex.Replace(chosen,@"(?ms)^\[([^/\]\r\n]+)\]\s*(.*?)^\[/\1\]","").Trim();
+        string stripped=Regex.Replace(chosen,@"(?m)^\[booster equipment (?:upgrade|separate)\][ \t]*\r?\n[ \t]*\d+[ \t]*\r?$","");
+        string remainder=Regex.Replace(stripped,@"(?ms)^\[([^/\]\r\n]+)\]\s*(.*?)^\[/\1\]","").Trim();
         if(remainder.Length!=0 || products.Count==0)throw new InvalidDataException("Gift has unsupported category modifiers");
         int selection=int.Parse(Section(text,"booster selection num"));int count=selection==0?products.Count:selection;
         if(count<1 || count>255)throw new InvalidDataException("Invalid gift selection count");
@@ -328,13 +364,21 @@ public static partial class GiftCatalog
             }
         }
     }
+    // 护石随机符文气息：从 1..5 取三个不重复（与 CharStore.TalismanBoxes 的洗牌法一致）。
+    private static byte[] RandomTalismanCamps()
+    {
+        var camps=new byte[]{1,2,3,4,5};
+        for(int i=0;i<3;i++){int j=RandomNumberGenerator.GetInt32(i,5);(camps[i],camps[j])=(camps[j],camps[i]);}
+        return camps[..3];
+    }
+
     public static byte[] Opened(Plan plan)
     {
         using var stream=new MemoryStream();using var writer=new BinaryWriter(stream);
         writer.Write((byte)1);writer.Write((byte)0);writer.Write((uint)plan.Source);writer.Write(plan.Slot);writer.Write(plan.OpenCount);writer.Write(0u);writer.Write((ushort)plan.Rewards.Count);
-        foreach(var reward in plan.Rewards){writer.Write((uint)reward.Item);writer.Write((uint)reward.Count);writer.Write((byte)0);
-            // Compass rows use neutral item flags in container 48.
-            writer.Write(JadeInventory.IsCompass(reward.Item) ? (byte)0 : (byte)1);}
+        foreach(var reward in plan.Rewards){writer.Write((uint)reward.Item);writer.Write((uint)reward.Count);writer.Write((byte)0);writer.Write((byte)1);}
         return stream.ToArray();
     }
 }
+
+

@@ -11227,6 +11227,14 @@ public static partial class Packets
 	{
 		if (enchant == null || itemId <= 0) return;
 		if (!enchant.TryGetValue(key, out var e) || e.Item!=itemId) return;
+		// 强化等级 raw[10]；增幅/异次元属性 raw[19]（128 表示锁定/净化中）与 raw[20..21] 数值。
+		// 与穿戴 115B 行（Mode1 array4[9]/[18]/[19]）及账号金库 153B 行（core[10]/[19]/[20]）同布局。
+		if (e.Upgrade != 0) row[baseOffset + 10] = (byte)e.Upgrade;
+		if (e.Type != 0)
+		{
+			row[baseOffset + 19] = (byte)(e.Type >= 128 ? 128 : e.Type);
+			BitConverter.GetBytes((ushort)(e.Type >= 128 ? 0 : e.Value)).CopyTo(row, baseOffset + 20);
+		}
 		if (e.EnchantCard != 0)
 		{
 			BitConverter.GetBytes(e.EnchantCard).CopyTo(row, baseOffset + 14);

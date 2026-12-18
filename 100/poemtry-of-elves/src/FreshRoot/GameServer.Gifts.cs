@@ -32,18 +32,18 @@ public sealed partial class GameServer
         s.Selected=updated;
         int index=s.Roster.FindIndex(c=>c.Id==updated.Id);
         if(index>=0)s.Roster[index]=updated;
-        // Publish the committed compass rows before the result window is built.
-        if(plan.Rewards.Any(r=>JadeInventory.IsCompass(r.Item)))await SendCompassesAsync(stream,s);
         await SendAsync(stream,s,1,opcode,opcode==510?Packets.CeraPackageOpened510(plan.Slot):GiftCatalog.Opened(plan),"gift-open-ack");
         // Publish only changed slots: an unrelated quickbar item must not be re-announced.
-        var seals=CharStore.GetUnsealed(updated);var durability=CharStore.GetDurability(updated);
+        var seals=CharStore.GetUnsealed(updated);var durability=CharStore.GetDurability(updated);var craft=CharStore.GetItemEnchant(updated);
         var finalInv=CharStore.GetInventory(updated);
         foreach(int slot in previous.Select(i=>i.Slot).Union(finalInv.Select(i=>i.Slot)).OrderBy(i=>i)) {
             var old=previous.SingleOrDefault(i=>i.Slot==slot);var next=finalInv.SingleOrDefault(i=>i.Slot==slot);
             if(old==next)continue;
-            await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,next.ItemId>0?next.ItemId:uint.MaxValue,next.Count,seals,durability),"gift-open-item14-delta");
+            await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,next.ItemId>0?next.ItemId:uint.MaxValue,next.Count,seals,durability,craft),"gift-open-item14-delta");
         }
         if(plan.Medals.Count>0)await SendAsync(stream,s,0,13,MedalInventory(updated),"gift-open-medal13");
+        if(plan.Rewards.Any(r=>r.Kind is "talisman" or "rune"))await SendAsync(stream,s,0,13,TalismanInventory(updated),"gift-open-talisman13");
+        if(plan.Rewards.Any(r=>JadeInventory.IsCompass(r.Item)))await SendCompassesAsync(stream,s);
         if(plan.Rewards.Any(r=>JadeInventory.IsJade(r.Item)))await SendJadesAsync(stream,s);
         foreach(int slot in plan.NewAvatarSlots)
         {
@@ -52,7 +52,7 @@ public sealed partial class GameServer
         }
         if(plan.Rewards.Any(r=>r.Kind=="premium"))await SendPremiumContractsAsync(stream,s);
         if(plan.Rewards.Any(r=>r.Kind is "creature" or "creature_food" or "creature_artifact"))await SendPetsAsync(stream,s);
-        _log.Write($"DIAG gift-open-ok op={opcode} account={s.Account} char={updated.Id} source={plan.Source} rewards={plan.Rewards.Count} avatars={plan.NewAvatarSlots.Count}");
+        _log.Write($"DIAG gift-open-ok op={opcode} account={s.Account} char={updated.Id} source={plan.Source} rewards={plan.Rewards.Count} avatars={plan.NewAvatarSlots.Count} craft={plan.Craft.Count} talismans={plan.Talismans.Count}");
     }
 
     private async Task SendAvatarInventoryAsync(Stream stream,GameSession s)
@@ -71,3 +71,6 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,13,bytes.ToArray(),"avatar-bag-snapshot");
     }
 }
+
+
+

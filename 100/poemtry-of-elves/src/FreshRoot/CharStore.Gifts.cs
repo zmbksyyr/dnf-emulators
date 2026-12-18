@@ -13,6 +13,8 @@ public sealed partial class CharStore
     internal static CharRow PreviewGift(CharRow row,GiftCatalog.Plan plan){
         string state=PetInventory.Write(WithAvatarInventory(WithInventory(row.StateJson,plan.Inventory),plan.Avatars,null,plan.InitialSockets),PetInventory.NormalizeArtifactSlots(PetInventory.NormalizeSeeds(plan.Pets)));
         if(plan.Medals.Count>0){var bag=GetMedals(row);if(!TryAddMedals(bag,plan.Medals))throw new InvalidDataException("Medal inventory is full");state=WithMedals(state,bag);}
+        if(plan.Craft.Count>0){var craft=GetCraftState(row);foreach(var kv in plan.Craft)craft[kv.Key]=kv.Value;state=WithCraftState(state,craft);}
+        if(plan.Talismans.Count>0){var root=System.Text.Json.Nodes.JsonNode.Parse(state)!.AsObject();root["talisman_inventory"]=System.Text.Json.JsonSerializer.SerializeToNode(plan.Talismans);state=root.ToJsonString();}
         return row with{StateJson=state};
     }
     public CharRow CommitGift(CharRow expected,GiftCatalog.Plan plan)
@@ -41,6 +43,8 @@ public sealed partial class CharStore
         }
         if(miangChanged){state=WithInventory(state,invClean);state=JadeInventory.WriteState(state,miangJades);state=JadeInventory.WriteCompassState(state,miangCompasses);}
         if(plan.Medals.Count>0){var bag=GetMedals(expected);if(!TryAddMedals(bag,plan.Medals))return null;state=WithMedals(state,bag);}
+        if(plan.Craft.Count>0){var craft=GetCraftState(expected);foreach(var kv in plan.Craft)craft[kv.Key]=kv.Value;state=WithCraftState(state,craft);}
+        if(plan.Talismans.Count>0){var root=System.Text.Json.Nodes.JsonNode.Parse(state)!.AsObject();root["talisman_inventory"]=System.Text.Json.JsonSerializer.SerializeToNode(plan.Talismans);state=root.ToJsonString();}
         var candidate=expected with {StateJson=state};
         if(!GetInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(invClean.OrderBy(i=>i.Slot))
             || !GetAvatarInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(plan.Avatars.OrderBy(i=>i.Slot))

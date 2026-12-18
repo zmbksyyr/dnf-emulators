@@ -943,6 +943,12 @@ public sealed partial class GameServer
 		if (zero0 != 0 || zero1 != 0 || zero2 != 0 || zero3 != 0 || (action != 130 && action != 119 && action != 122))
 		{
 			// Match the action to the actual inventory item in HandleGenericUse507Async.
+			if (zero0 == 0 && zero1 == 0 && zero2 == 0 && zero3 == 0 && s.Selected != null)
+			{
+				var probeRow = _store.FindCharacter(s.Selected.Id);
+				var probeItem = probeRow == null ? default : CharStore.GetInventory(probeRow).FirstOrDefault(i => i.Slot == slot);
+				if (probeItem.ItemId > 0 && await TryHandleGrowthBoosterUse507Async(stream, s, slot, action, probeRow!, probeItem)) return;
+			}
 			if ((action is 193 or 58) && zero0 == 0 && zero1 == 0 && zero2 == 0 && zero3 == 0)
 			{
 				await HandleGenericUse507Async(stream, s, slot, action);
@@ -985,6 +991,10 @@ public sealed partial class GameServer
 			case 490710143: quests = new uint[] { 674, 649 }; minLevel = 60; slotBit = 1; break;
 			case 490710144: quests = new uint[] { 675, 650 }; minLevel = 65; slotBit = 2; break;
 			case 490710145: quests = new uint[] { 2635, 2636 }; minLevel = 90; slotBit = 16; break;
+			case 490025823: quests = new uint[] { 674, 649 }; minLevel = 60; slotBit = 1; break;
+			case 490025824: quests = new uint[] { 675, 650 }; minLevel = 65; slotBit = 2; break;
+			case 490025829: quests = new uint[] { 2635, 2636 }; minLevel = 90; slotBit = 16; break;
+			case 490025838: quests = new uint[] { 2670, 2671, 2672, 2673, 2674 }; minLevel = 1; slotBit = 0; break;
 			default:
 				_log.Write($"DIAG ticket507-notticket char={charId} slot={slot} item={item.ItemId}");
 				await SendTicket507FailAsync(stream, s, slot, action);
@@ -1029,9 +1039,9 @@ public sealed partial class GameServer
     // publish mode0, mode1 and skills after the single durable ticket commit.
 	private async Task HandleAwakeningTicketAsync(Stream stream, GameSession s, ushort slot, uint action, long ticketItemId, int charId, string account, CharRow row)
     {
-        int stage=action==119?1:2;long expectedTicket=stage==1?490710141L:490710142L;
+        int stage=action==119?1:2;long expectedTicket=stage==1?490710141L:490710142L;long boosterTicket=stage==1?490025821L:490025826L;
         byte oldGrow=CharStore.GetGrowType(row);var profile=AwakeningProfiles.Get(row.Job,oldGrow&15,stage);
-        if(ticketItemId!=expectedTicket || profile==null || profile.Quests.Length==0 || (oldGrow>>4)!=stage-1 || row.Level<profile.MinLevel ||
+        if((ticketItemId!=expectedTicket && ticketItemId!=boosterTicket) || profile==null || profile.Quests.Length==0 || (oldGrow>>4)!=stage-1 || row.Level<profile.MinLevel ||
            (DateTimeOffset.UtcNow-s.LastTicketUse).TotalMilliseconds<1000)
         {await SendTicket507FailAsync(stream,s,slot,action);return;}
         byte newGrow=(byte)((oldGrow&15)|(stage<<4));
@@ -1058,6 +1068,12 @@ public sealed partial class GameServer
 		int idx = inv.FindIndex(i => i.Slot == slot && i.Count > 0);
 		if (idx < 0) { _log.Write($"DIAG use507-noslot char={row.Id} slot={slot}"); await SendTicket507FailAsync(stream, s, slot, action); return; }
 		var item = inv[idx];
+		if (GiftCatalog.RetiredEventItem(item.ItemId))
+		{
+			_log.Write($"DIAG use507-retired char={row.Id} slot={slot} item={item.ItemId}");
+			await SendTicket507FailAsync(stream, s, slot, action);
+			return;
+		}
 		if (action == 193 && row.AccountId == s.Account && PremiumContracts.TryResolveContractItem(item.ItemId, out byte contractKey, out _))
 		{
 			var consumed = _store.UseContractItem(row, slot, item.ItemId);
@@ -1075,7 +1091,11 @@ public sealed partial class GameServer
 			return;
 		}
 		bool fatiguePotion = CharStore.FatiguePotionAmount(item.ItemId)>0;
-        if (action==58 ? !fatiguePotion : !GrowthCapsules.IsCapsule(item.ItemId))
+		bool capsule = GrowthCapsules.IsCapsule(item.ItemId);
+		// 普通消耗品（如成长加速恢复药剂 490025813 等药水）：客户端走 op507 action=193，
+		// 扣 1 个并回 ACK/op14，回血回蓝等效果由客户端本地结算（与旧 op44 通用消耗品行为一致）。
+		bool ordinary = action == 193 && !fatiguePotion && !capsule;
+        if (action==58 ? !fatiguePotion : (!capsule && !ordinary))
 		{
 			_log.Write($"DIAG use507-notutility char={row.Id} slot={slot} item={item.ItemId} action={action}");
 			await SendTicket507FailAsync(stream, s, slot, action);
@@ -1083,7 +1103,15 @@ public sealed partial class GameServer
 		}
 		if (row.AccountId != s.Account) return;
         long remaining = item.Count - 1;
-        var saved = fatiguePotion ? _store.UseFatiguePotion(row,slot,item.ItemId) : _store.UseGrowthCapsule(row,slot,item.ItemId,GrowthCapsules.TargetLevel(item.ItemId));
+        CharRow? saved;
+        if (fatiguePotion) saved = _store.UseFatiguePotion(row,slot,item.ItemId);
+        else if (capsule) saved = _store.UseGrowthCapsule(row,slot,item.ItemId,GrowthCapsules.TargetLevel(item.ItemId));
+        else
+        {
+            inv.RemoveAt(idx);
+            if (remaining > 0) inv.Add((slot,item.ItemId,remaining));
+            saved = _store.ApplyItemMove(s.Account, s.Selected.Id, null, inv, null, null);
+        }
         if (saved == null) { await SendTicket507FailAsync(stream, s, slot, action); return; }
 		ApplyTicketRow(s, saved);
 		byte[] ack = new byte[8];
