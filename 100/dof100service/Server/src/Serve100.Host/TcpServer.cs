@@ -123,11 +123,16 @@ public sealed class TcpServer : IAsyncDisposable
                     }
                     // 组队 TCP 中继与游戏共用端口（同台服 df_relay_r 语法）：客户端连上即发首包，
                     // 头两字节 00 00 为中继登录，游戏首包恒为 class1。窥探有上限，超时按游戏连接处理。
-                    if(kind==TransportKind.Game&&await PeekRelayAsync(socket))
+                    if(kind==TransportKind.Game)
                     {
-                        var relaySocket=socket;socket=null;
-                        _=_tcpRelay.RunAsync(relaySocket,_stop.Token);
-                        continue;
+                        var peer=await ClassifyGameSocketAsync(socket);
+                        if(peer==GamePeer.Closed)continue;
+                        if(peer==GamePeer.Relay)
+                        {
+                            var relaySocket=socket;socket=null;
+                            _=_tcpRelay.RunAsync(relaySocket,_stop.Token);
+                            continue;
+                        }
                     }
                     Interlocked.Increment(ref _waitingForSlot);
                     try {await _slots.WaitAsync(_stop.Token);ownsSlot=true;}
@@ -169,23 +174,35 @@ public sealed class TcpServer : IAsyncDisposable
         catch(Exception ex) when (_stop.IsCancellationRequested && ex is OperationCanceledException or SocketException or ObjectDisposedException) { }
         catch(Exception ex) { _stop.Cancel();_log.LogError(ex,"ListenerFailed {Transport}",kind);throw; }
     }
-    private async Task<bool> PeekRelayAsync(Socket socket)
+    private enum GamePeer { Game, Relay, Closed }
+    private async Task<GamePeer> ClassifyGameSocketAsync(Socket socket)
     {
-        byte[] probe=new byte[2];int seen=0;
+        // A local game client waits for N1. Do not stall it, or the next accept on
+        // this listener, for the full remote relay window on every reconnect.
+        bool loopback=socket.RemoteEndPoint is IPEndPoint ep&&IPAddress.IsLoopback(ep.Address);
+        byte[] probe=new byte[2];
+        bool partialRelay=false;
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
-        timeout.CancelAfter(TimeSpan.FromMilliseconds(1500));
+        timeout.CancelAfter(loopback?150:1500);
         try
         {
-            while(seen<2)
+            while(true)
             {
-                seen=await socket.ReceiveAsync(probe,SocketFlags.Peek,timeout.Token);
-                if(seen==0)return false;
-                if(seen<2)await Task.Delay(10,timeout.Token);
+                int seen=await socket.ReceiveAsync(probe,SocketFlags.Peek,timeout.Token);
+                if(seen==0)return GamePeer.Closed;
+                if(probe[0]!=0)return GamePeer.Game;
+                if(seen==2)return LocalTcpRelay.IsRelayPrefix(probe)?GamePeer.Relay:GamePeer.Game;
+                if(!partialRelay)
+                {
+                    partialRelay=true;
+                    if(loopback)timeout.CancelAfter(1500);
+                }
+                await Task.Delay(10,timeout.Token);
             }
-            return LocalTcpRelay.IsRelayPrefix(probe);
         }
-        catch(OperationCanceledException) when(!_stop.IsCancellationRequested){return false;}
-        catch(SocketException){return false;}
+        catch(OperationCanceledException) when(!_stop.IsCancellationRequested)
+        {return partialRelay?GamePeer.Closed:GamePeer.Game;}
+        catch(SocketException){return GamePeer.Closed;}
     }
     private async Task RunConnectionAsync(Connection c)
     {
@@ -333,6 +350,20 @@ public sealed class TcpServer : IAsyncDisposable
                 bool expectedClose=IsClosing && exception is OperationCanceledException or ChannelClosedException or ObjectDisposedException;
                 // frames.jsonl is the complete per-frame record. Events/console only receive frames that need
                 // attention; logging every frame there blocks receive, dispatch and send on a slow writer.
+                // Preserve selection milestones when high-volume frame logs rotate.
+                // Log only the phase, never the account snapshot or packet body.
+                if(_native!=null&&exception==null&&
+                    (outcome=="Received"&&cls==1&&op is 4 or 7 or 8
+                    ||outcome=="Sent"&&(cls==1&&op is 1 or 4 or 7||cls==0&&op==2&&correlation?.RequestOpcode==8)
+                    ||detail==null&&outcome is "LocalEntrySelected" or "LocalEntrySelectionRejected"
+                        or "LocalEntryRaidSelectionUnavailable" or "LocalEntryOculusSelectionUnavailable"
+                        or "LocalEntryTownLoading" or "LocalEntryTownReady"))
+                {
+                    using var entryScope=_server._log.BeginScope(context);
+                    _server._log.LogInformation("NativeEntryStep {Connection} {Channel} {Direction} {Class} {Opcode} {Outcome}",
+                        Id,_channelId,direction,cls,op,outcome);
+                    return;
+                }
                 if(!NeedsAttention(outcome,exception,expectedClose))return;
                 using var scope=_server._log.BeginScope(context);
                 _server._log.Log(exception is null || expectedClose ? LogLevel.Information : LogLevel.Error,exception,

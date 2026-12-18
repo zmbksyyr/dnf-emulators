@@ -57,6 +57,8 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public byte EquipmentSlotMask { get; init; }
     public bool RenamePending {get;init;}
     public bool PurchasedRename {get;init;}
+    public bool SirocoEntry {get;init;}
+    public bool OzmaEntry {get;init;}
     public byte ServerGroup { get; init; }
     public byte Channel { get; init; }
     public LocalDisguiseView? Disguise { get; init; }
@@ -395,7 +397,15 @@ public static class LocalEntryPackets
             }
             // Native100 row tail is 68 bytes; favorite position at offset65
             // is zero because the local owner has no favorite/order feature.
-            writer.Raw(new byte[68]);
+            var tail=new byte[68];
+            if(Native.NativeGameCodec.Enabled)
+            {
+                // The selector reads this before C4, long before the N342 quest list.
+                // 100CN roster flags start at +49. Use the shared raid indices 6/9.
+                tail[49+6]=character.SirocoEntry?(byte)1:(byte)0;
+                tail[49+9]=character.OzmaEntry?(byte)1:(byte)0;
+            }
+            writer.Raw(tail);
         }
         return writer.U8(1).U8(0).U32(0).U32(0).Bytes();
     }

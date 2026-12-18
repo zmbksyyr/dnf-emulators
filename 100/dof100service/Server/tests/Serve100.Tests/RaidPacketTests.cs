@@ -18,6 +18,7 @@ internal static class RaidPacketTests
         yield return("Ozma guide notices track stage time, board, entry and sanity",Ozma);
         foreach(var item in RaidProgressPacketTests.Cases())yield return item;
         yield return("Native raid entrance flags respect level and active quests without changing completion records",EntranceFlags);
+        yield return("Native character list keeps raid flags per row before selection and after reconnect",RaidReselection);
     }
 
     private sealed class GuideClock:TimeProvider
@@ -75,6 +76,124 @@ internal static class RaidPacketTests
         expected[4+12312]=3;expected[4+12422]=2;
         Check.Bytes(expected,LocalQuestsModule.NativeCleared(With(quests with {Cleared=pending.Cleared.Add(12422,2)})));
         return Task.CompletedTask;
+    }
+
+    private static async Task RaidReselection()
+    {
+        var f=await QuestCinematicTests.Fixture.Create("raid-reselection");
+        await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
+        f.Sql("UPDATE local_entry_characters SET level=100");
+        var templates=new LocalEntryTests.SyntheticTemplates();
+        var hero=f.Account.Characters.Single() with {Level=100,Stats=templates.Get(0)!.Stats};
+        var quests=LocalQuestState.Empty;
+        var active=new LocalActiveQuest("active",[],ImmutableHashSet<string>.Empty);
+        var completed=quests with {Cleared=quests.Cleared.Add(12312,3).Add(12422,2)};
+        var pending=new LocalTutorialProgress(777,new string('A',64),new(38,0,1677,222,5));
+        LocalCharacter Row(ushort id,LocalQuestState q,byte level=100,bool opening=false)=>hero with
+        {
+            Id=id,Name="TEST",Level=level,StorageSlot=(byte)(id-1),
+            Gameplay=hero.Gameplay with {Quests=q,Tutorial=opening?pending:null}
+        };
+        var rows=LocalAccountSnapshot.Empty(Guid.NewGuid()) with {Characters=[
+            Row(1,quests),Row(2,quests with {Active=quests.Active.Add(12312,active)}),
+            Row(3,quests with {Active=quests.Active.Add(12422,active)}),Row(4,completed),
+            Row(5,completed,99),Row(6,completed,opening:true)]};
+        var previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=false;
+            Check.Bytes(LocalEntryPackets.Roster(rows.Characters.Select(LocalEntryModule.View).ToArray()),LocalEntryModule.RosterBody(rows));
+            NativeGameCodec.Enabled=true;
+            var list=LocalEntryModule.RosterBody(rows);
+            int offset=15;
+            foreach(var pair in new (byte Siroco,byte Ozma)[]{(1,1),(0,1),(1,0),(1,1),(0,0),(0,0)})
+            {
+                // index + 4-byte ASCII name block + flags/job/grow/level/padding + no appearance rows
+                offset+=17;
+                Check.Equal((byte)0,list[offset++]);
+                var tail=new byte[68];tail[55]=pair.Siroco;tail[58]=pair.Ozma;
+                Check.Bytes(tail,list.AsSpan(offset,68).ToArray());
+                offset+=68;
+            }
+            Check.Equal(list.Length,offset+10);
+            Check.True(rows.Characters[0].Gameplay.Quests.Cleared.IsEmpty);
+
+            const string script="""
+                [server]
+                0
+                19 `#ch.19` 22 `[town]` 0 0 0 0 0 0 100 0 0 0 0 ``
+                501 `free` 13 `[pvp]`
+                252 `ranked` 8 `[pvp]` 0 0 0 0 0 50 90 0 0 0 0 ``
+                [/server]
+                """;
+            var catalog=LocalChannelCatalog.Parse(script,includeRaids:true);
+            using var module=new LocalEntryModule(f.Store,catalog.ChannelScript,()=>10019,catalog,id=>10000+id);
+            var routes=NativeFinishedModule.Routes(module.Routes()).Where(r=>r.Key.Transport==TransportKind.Game)
+                .ToDictionary(r=>r.Key.Opcode,r=>r.Value);
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await using var old=new GameSession(8,new LocalEntryExecutor(f.Store,templates));
+            await using var replacement=new GameSession(8,new LocalEntryExecutor(f.Store,templates));
+            // The first owner returns to the roster on 76. The second opens
+            // a new connection to 19 without an orderly C3 from the old owner.
+            foreach(var kind in new[]{LocalChannelKind.Ozma,LocalChannelKind.Town})
+            {
+                var owner=kind==LocalChannelKind.Ozma?old:replacement;
+                var frames=new List<WirePacket>();
+                var context=new RouteContext(owner,(bytes,_)=>{
+                    frames.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));
+                    return ValueTask.CompletedTask;
+                },(_,_)=>ValueTask.CompletedTask){ChannelId=kind==LocalChannelKind.Ozma?76:19,NativePartyNotices=true,NativeChannelInformation=true};
+                async Task Dispatch(ushort opcode,byte[] body)
+                {
+                    frames.Clear();
+                    var request=new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,opcode,1,false,body,[]);
+                    await routes[opcode].HandleAsync(request,context,timeout.Token);
+                }
+                await module.OpenedAsync(TransportKind.Game,context,timeout.Token);
+                Check.True(frames.Single() is {Class:0,Opcode:1});
+                await Dispatch(1554,[]);
+                Check.True(owner.Snapshot.Get<LocalAccountSnapshot>()==null);
+                if(owner==replacement)Check.True(old.Snapshot.Active);
+                await Dispatch(1,[]);
+                Check.Equal(kind==LocalChannelKind.Ozma?(byte)76:(byte)1,frames.Single(p=>p is {Class:1,Opcode:1}).Body[3]);
+                if(kind==LocalChannelKind.Ozma)
+                {
+                    await Dispatch(4,[0,0]);
+                    await Dispatch(120,[]);await Dispatch(120,[]);
+                    await Dispatch(7,[]);
+                    Check.True(frames.Single() is {Class:1,Opcode:7});
+                }
+                await Dispatch(8,[255,255,2]);
+                var roster=frames.Single(p=>p is {Class:0,Opcode:2}).Body;
+                int tailOffset=roster.Length-10-68;
+                Check.Equal((byte)1,roster[tailOffset+55]);Check.Equal((byte)1,roster[tailOffset+58]);
+                if(owner==replacement)
+                {
+                    // Finish the old socket cleanup after the new list but before the new selection.
+                    Check.True(old.Completion.IsCompleted);
+                    await module.ClosedAsync(TransportKind.Game,old);
+                    // An abandoned extra connection must not retire the owner already showing the list.
+                    await using var probe=new GameSession(8,new LocalEntryExecutor(f.Store,templates));
+                    await module.OpenedAsync(TransportKind.Game,context with {Session=probe},timeout.Token);
+                    await module.ClosedAsync(TransportKind.Game,probe);
+                    Check.True(owner.Snapshot.Active);
+                    var epoch=owner.Snapshot.Get<LocalAccountSnapshot>()!.Epoch;
+                    await Dispatch(1,[]);
+                    Check.Equal(0,frames.Count);
+                    Check.Equal(epoch,owner.Snapshot.Get<LocalAccountSnapshot>()!.Epoch);
+                    await Dispatch(4,[1,0]);
+                    Check.Equal((byte)0,frames.Single(p=>p is {Class:1,Opcode:4}).Body[0]);
+                    Check.Equal(LocalEntryPhase.CharacterList,owner.Snapshot.Get<LocalAccountSnapshot>()!.Phase);
+                }
+                await Dispatch(4,[0,0]);
+                Check.Equal((byte)1,frames.Single(p=>p is {Class:1,Opcode:4}).Body[0]);
+                await Dispatch(120,[]);await Dispatch(120,[]);
+                Check.Equal(kind,owner.Snapshot.Get<LocalChannelState>()!.Kind);
+                Check.Equal(LocalEntryPhase.TownReady,owner.Snapshot.Get<LocalAccountSnapshot>()!.Phase);
+            }
+            await module.ClosedAsync(TransportKind.Game,replacement);
+        }
+        finally{NativeGameCodec.Enabled=previous;}
     }
 
     private static Task Requests()

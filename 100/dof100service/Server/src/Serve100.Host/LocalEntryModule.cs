@@ -88,7 +88,9 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 =>(LocalChannelKind.Oculus,(byte)63),
             _=>throw new InvalidOperationException("Unsupported game channel")
         };
-        if(_remoteAccounts!=null)
+        // A socket or a channel handshake alone must not retire a player on the roster.
+        // Native local clients send C1 after N1. Plain clients still need an unsolicited S1.
+        if(_remoteAccounts!=null||context.NativeChannelInformation&&Serve100.Protocol.Native.NativeGameCodec.Enabled)
         {
             lock(_pendingAdmission)_pendingAdmission[context.Session]=(kind,type);
             if(context.NativeChannelInformation)await SendChannelInformation(context,token);
@@ -98,7 +100,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     }
     private async ValueTask SendChannelInformation(RouteContext context,CancellationToken token)
     {
-        // One initial notification per admitted connection, before ACK1.
+        // One initial notification per game connection, before ACK1.
         // The same checked identity is used by every later actor projection.
         byte channel=LocalActorProjection.Channel(context);
         byte[] material=System.Security.Cryptography.RandomNumberGenerator.GetBytes(LocalChannelInformationPackets.CodecMaterialLength);
@@ -110,19 +112,22 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalChannelInformationPackets.Opcode,0,
             LocalChannelInformationPackets.Create(channel,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),material,udp)),token);
     }
-    /// <summary>外网多账号：1/1 带上来的令牌换成账号，绑定到会话后再走原有准入流程。令牌无效直接断开。</summary>
-    private async ValueTask AdmitRemoteAsync(WirePacket packet,RouteContext context,CancellationToken token)
+    /// <summary>首次登录请求才接管账号。外网仍须先校验登录令牌。</summary>
+    private async ValueTask AdmitPendingAsync(WirePacket packet,RouteContext context,CancellationToken token)
     {
         (LocalChannelKind Kind,byte Type) pending;
         lock(_pendingAdmission){if(!_pendingAdmission.Remove(context.Session,out pending))return;} // 同一连接重复的 1/1 不再准入
-        string? ticket=RemoteAccounts.ReadTicket(packet.Body);
-        string? account=_remoteAccounts!.Resolve(ticket);
-        if(account==null)
+        if(_remoteAccounts!=null)
         {
-            await context.RecordResultAsync("RemoteLoginRejected","login ticket missing, unknown or expired");
-            throw new ProtocolException("Remote login ticket is missing, unknown or expired; log in through the launcher again");
+            string? ticket=RemoteAccounts.ReadTicket(packet.Body);
+            string? account=_remoteAccounts.Resolve(ticket);
+            if(account==null)
+            {
+                await context.RecordResultAsync("RemoteLoginRejected","login ticket missing, unknown or expired");
+                throw new ProtocolException("Remote login ticket is missing, unknown or expired; log in through the launcher again");
+            }
+            context.Session.Account=account;
         }
-        context.Session.Account=account;
         await AdmitAsync(context,pending.Kind,pending.Type,sendChannelInformation:false,token);
     }
     private async ValueTask AdmitAsync(RouteContext context,LocalChannelKind kind,byte type,bool sendChannelInformation,CancellationToken token)
@@ -170,7 +175,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     public async ValueTask ClosedAsync(TransportKind transport,GameSession session)
     {
         if(transport!=TransportKind.Game)return;
-        lock(_pendingAdmission)_pendingAdmission.Remove(session);
+        // No login was attempted, so this connection never acquired a lease or world registration.
+        lock(_pendingAdmission)if(_pendingAdmission.Remove(session))return;
         if(_world!=null)
         {
             try{await _world.DisconnectAsync(session,CancellationToken.None);}catch(Exception){}
@@ -213,6 +219,22 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
         {BuffSkill=c.Gameplay.BuffRegistration is {Skill:>0} buff&&c.Gameplay.Skills.Any(s=>s.Id==buff.Skill&&s.Level>0)?buff.Skill:(ushort)0,
             Worn=c.Worn.Select(LocalAssetsModule.EquipmentView).ToArray(),EquipmentSlotMask=(byte)(LocalEquipmentSlotRules.UnlockMask(c.Gameplay.Quests)|(c.Gameplay.AuraSkinUnlocked?8:0)|(c.Gameplay.PetSkinUnlocked?32:0)),
             RenamePending=LocalCharacterRenameRules.State(c).Pending,PurchasedRename=LocalCharacterRenameRules.State(c).PendingSource==LocalCharacterRenameRules.PurchaseSource});
+    public static byte[] RosterBody(LocalAccountSnapshot account)
+    {
+        return LocalEntryPackets.Roster(account.Characters.Select(RosterView).ToArray(),LocalCharacterSlots.Capacity(account.Premium));
+
+        static LocalCharacterView RosterView(LocalCharacter character)
+        {
+            var view=View(character);
+            if(!Serve100.Protocol.Native.NativeGameCodec.Enabled)return view;
+            var quests=LocalRaid.EntryFlags(character);
+            return view with
+            {
+                SirocoEntry=LocalRaid.Eligible(LocalChannelKind.Siroco,character)&&quests.GetValueOrDefault((ushort)12312)!=0,
+                OzmaEntry=LocalRaid.Eligible(LocalChannelKind.Ozma,character)&&quests.GetValueOrDefault((ushort)12422)!=0
+            };
+        }
+    }
     private static byte[] Stats(LocalCharacterStats s)
     {
         return LocalEntryPackets.Stats(new LocalStatsView(checked((uint)s.Get("hp_max")),checked((uint)s.Get("mp_max")),
@@ -272,7 +294,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             }
             if(packet.Opcode==1)
             {
-                if(module._remoteAccounts!=null)await module.AdmitRemoteAsync(packet,context,token);
+                await module.AdmitPendingAsync(packet,context,token);
                 var deferred=module.TakeDeferred(context.Session);
                 foreach(var raw in deferred)await context.SendAsync(raw,token);
                 return new("NativeLogin",$"released={deferred.Count}");
@@ -667,7 +689,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 NativeFinishedModule.Defer(context.Session,PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body));
                 return ValueTask.CompletedTask;
             }
-            ValueTask Roster()=>Notice(2,LocalEntryPackets.Roster(state.Characters.Select(View).ToArray(),LocalCharacterSlots.Capacity(state.Premium)));
+            ValueTask Roster()=>Notice(2,RosterBody(state));
             ValueTask Wallet()=>Notice(53,LocalEntryPackets.AccountWallet(state.Cera));
             ValueTask ClearWorld()
             {
