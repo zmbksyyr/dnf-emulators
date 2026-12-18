@@ -132,8 +132,20 @@ public static class LocalFateModule
                 uint kind;
                 try{kind=LocalFatePackets.ReadEvent4170(packet.Body);}
                 catch(ProtocolException){return new("LocalEvent4170Ignored","Malformed event report");}
-                if(kind is not (0 or 1 or 8))
+                if(kind is not (0 or 1 or 2 or 8))
                     return new("LocalEvent4170Ignored",$"Unverified event action {kind}");
+                if(kind==2)
+                {
+                    // 20261219-020449: action 2 is the timed mining start. The
+                    // client reports (timestamp, zero, duration=2880); we stamp
+                    // the three state pushes with server time and grant nothing.
+                    uint now=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                    await Send(context,packet.Sequence,0,1982,LocalFatePackets.Event4170MiningState(now),token);
+                    await Send(context,packet.Sequence,0,1985,LocalFatePackets.Event4170MiningTimer(now),token);
+                    await Send(context,packet.Sequence,0,1983,LocalFatePackets.Event4170MiningBoard(now),token);
+                    await Send(context,packet.Sequence,1,681,LocalFatePackets.Event4170Reply(kind),token);
+                    return new("LocalEvent4170MiningStarted","kind=2");
+                }
                 if(kind==8)
                 {
                     var snapshot=context.Session.Snapshot;
