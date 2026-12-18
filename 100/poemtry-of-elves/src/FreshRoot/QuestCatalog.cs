@@ -5,13 +5,14 @@ using System.Text.Json;
 
 namespace FreshRoot;
 
-public static class QuestCatalog
+public static partial class QuestCatalog
 {
     private sealed record Quest(uint Id,int Min,int Max,string Job,string Grade,uint[] Previous,uint[] Excluded,int Grow=-1,int Stage=-1,int Chain=0,int[][] Targets=null,int[][] NonTargets=null);
     private static readonly string[] Jobs={"swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter","at mage","demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"};
-    private static readonly Lazy<Quest[]> Quests=new(()=>{
-        var asm=typeof(QuestCatalog).Assembly;using var input=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith(".quest-catalog.json")||n=="quest-catalog.json"))!;
-        var main=JsonSerializer.Deserialize<Quest[]>(input)!;
+    private static Lazy<Quest[]> Quests=new Lazy<Quest[]>(BuildMergedQuests,true);
+    public static void ResetForTests() => Quests=new Lazy<Quest[]>(BuildMergedQuests,true);
+    private static Quest[] BuildMergedQuests(){
+        var main=LoadMainCatalog();
         // DIAG blade-song-quests: 合并刃影专属任务目录（blade-quest-catalog.json，
         // 12450-12461 剧情链 + 12443-12446 指引；12486-12497 无原文不进目录）。
         // 主目录已有的 ID 以主目录为准，不覆盖。
@@ -19,7 +20,7 @@ public static class QuestCatalog
         var blade=BladeSongRestrictions.QuestEntries.Where(e=>!known.Contains(e.Id))
             .Select(e=>new Quest(e.Id,e.Min,e.Max,e.Job,e.Grade,e.Previous,Array.Empty<uint>(),e.Grow,-1,0,Array.Empty<int[]>(),Array.Empty<int[]>()));
         return main.Concat(blade).ToArray();
-    });
+    }
 
     // Main-story quests that carry a cinematic (PVF cinematic.lst,
     // Cataclysm Act story folders /Q<id>/). 181 ids, all [epic] grade,

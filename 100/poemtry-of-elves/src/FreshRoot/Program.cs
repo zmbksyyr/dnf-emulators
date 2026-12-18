@@ -137,7 +137,9 @@ public static class Program
 			Stopwatch cacheWatch = Stopwatch.StartNew();
 			string autoReport = AutogenDungeons.Warmup();
 			int noDropCount = DungeonDropRules.Warmup();
-			log.Write($"DIAG pvf-cache warmup autogen=[{autoReport}] noDrop={noDropCount} ms={cacheWatch.ElapsedMilliseconds}");
+			int questCount = QuestCatalog.Warmup();
+			int skillCount = SkillBranches.Warmup();
+			log.Write($"DIAG pvf-cache warmup autogen=[{autoReport}] noDrop={noDropCount} quests={questCount} skills={skillCount} ms={cacheWatch.ElapsedMilliseconds}");
 		}
 		catch (Exception ex)
 		{

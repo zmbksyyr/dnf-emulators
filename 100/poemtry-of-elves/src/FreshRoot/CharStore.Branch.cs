@@ -34,7 +34,7 @@ public sealed partial class CharStore
     }
 
 }
-public static class SkillBranches
+public static partial class SkillBranches
 {
     private static readonly Lazy<System.Collections.Generic.Dictionary<int,int[][]>> Grants=new(()=>{
         var asm=typeof(SkillBranches).Assembly;using var input=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("branch-grants.json")))!;
@@ -65,10 +65,15 @@ public static class SkillBranches
         Grant(skills,grow,level,job,duel);return skills.Select(s=>new[]{s.Key,s.Value.Level,s.Value.Slot}).ToArray();
     }
     private sealed record Metadata(int[] Growth,int[] Max,int[] Cost,int[] Required,int[] Interval,int[] Prereq,bool Active,int[] Tp);
-    private static readonly Lazy<System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,Metadata>>> Data=new(()=>{
+    private static Lazy<System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,Metadata>>> Data=new Lazy<System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,Metadata>>>(LoadSkills,true);
+    public static void ResetForTests()=>Data=new Lazy<System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,Metadata>>>(LoadSkills,true);
+    private static System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,Metadata>> LoadSkills(){
+        var cached=PvfModuleCache.LoadOrBuild<System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,Metadata>>>("all-job-skills",1,BuildSkillsFromPvf);
+        if(cached!=null)return cached;
+        // PVF 不可用且无库缓存时回退旧嵌入快照。
         var asm=typeof(SkillBranches).Assembly;using var input=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("all-job-skills.json")))!;
         return JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,Metadata>>>(input)!;
-    });
+    }
     public static SkillCatalog.Def Get(int id,byte grow) => Get(0,id,grow);
     public static SkillCatalog.Def Get(int job,int id,byte grow)
     {
