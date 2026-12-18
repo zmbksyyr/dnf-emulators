@@ -211,7 +211,6 @@ jobs:
             "110|S9A5Server|https://github.com/DogDogWoW/S9A5Server.git"
             "110|S9A5ClientPatch|https://github.com/DogDogWoW/S9A5ClientPatch.git"
           )
-          AGG_URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           TMP="$(mktemp -d)"
           ok=0
           failed=0
