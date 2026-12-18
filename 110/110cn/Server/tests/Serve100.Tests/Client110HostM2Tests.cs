@@ -1209,13 +1209,14 @@ public static class Client110HostM2Tests
         await h.DispatchAsync(19, MoveBody(0, 121, MaterialTemplate.TemplateId, 5, 2, 1, 0, 0));
         Check.Equal(1, h.Sent.Count(p => p.Class == 1 && p.Opcode == 19));
         Check.Equal(0, h.Sent.Count(p => p.Class == 0 && p.Opcode == 13));
-        Check.Equal(0, h.Sent.Count(p => p.Class == 0 && p.Opcode == 1360));
+        Check.Equal(0, h.Sent.Count(p => p.Class == 0 && p.Opcode is 1360 or 1361));
 
         // 3. 移动已登记的 BUFF 换装武器 (0:9 -> 2:0)：依然不发 N13，但精准下发 1 帧 191B N1360 且 part=12 更新为 list=2, slot=0
         h.Sent.Clear();
         await h.DispatchAsync(19, MoveBody(0, 9, WeaponTemplate.TemplateId, 1, 2, 0, 0, 0));
         Check.Equal(1, h.Sent.Count(p => p.Class == 1 && p.Opcode == 19));
         Check.Equal(0, h.Sent.Count(p => p.Class == 0 && p.Opcode == 13));
+        Check.Equal(0, h.Sent.Count(p => p.Class == 0 && p.Opcode == 1361));
         var n1360 = h.Sent.Single(p => p.Class == 0 && p.Opcode == 1360);
         Check.Equal(191, n1360.Body.Length);
         int part12Offset = 1 + 12 * 5;
@@ -1228,7 +1229,7 @@ public static class Client110HostM2Tests
         h.Sent.Clear();
         await h.DispatchAsync(19, MoveBody(2, 1, MaterialTemplate.TemplateId, 5, 0, 121, 0, 0));
         Check.Equal(0, h.Sent.Count(p => p.Class == 0 && p.Opcode == 13));
-        Check.Equal(0, h.Sent.Count(p => p.Class == 0 && p.Opcode == 1360));
+        Check.Equal(0, h.Sent.Count(p => p.Class == 0 && p.Opcode is 1360 or 1361));
     }
 
     private static byte[] MoveBody(byte srcList, ushort srcSlot, uint srcTemplate, uint count,
