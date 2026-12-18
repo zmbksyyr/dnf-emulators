@@ -2,22 +2,22 @@ using FreshRoot;
 using Npgsql;
 using System.Text.Json;
 using System.Reflection;
+using TestSupport;
 
-var root=Path.Combine(Path.GetTempPath(),"workshop-"+Guid.NewGuid());
-Directory.CreateDirectory(Path.Combine(root,"state"));
+using var db=new TestDatabase("workshop");
+var root=db.Root;
 CharRow Hero(int id,int job,int[][] inventory,int gold=500000)=>new(id,"local"+id,0,"hero"+id,100,0,
-    JsonSerializer.Serialize(new{gold,inventory,equipment=new[]{new[]{13,100060745}},expert_job_type=job,expert_job_level=job==1?4:1,expert_job_exp=job==1?246:0,expert_job_durability=295}));
+    JsonSerializer.Serialize(new{level=100,job=0,gold,inventory,equipment=new[]{new[]{13,100060745}},expert_job_type=job,expert_job_level=job==1?4:1,expert_job_exp=job==1?246:0,expert_job_durability=295}));
 var a=Hero(1,2,[[9,100060745,1],[66,2600463,1],[65,2600137,2],[233,2610024,2],[121,3166,20]]);
 var b=Hero(2,1,[[65,2600414,2],[67,2683177,2],[9,100060745,1],[10,100260712,1],[66,10015130,1],[233,3714,2],[234,2610040,3],[121,3227,200],[122,3166,200],[123,3167,200]]);
 var c=Hero(3,3,[[9,100060745,1]],1000);
 var d=Hero(4,4,[[65,2600146,1]]);
-File.WriteAllText(Path.Combine(root,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{a,b,c,d}}));
-var cfg=new AppConfig();cfg.Database.Host="127.0.0.1";cfg.Database.Port=1;
-CharStore Open()=>new(cfg,new FileLog(root),root);
+var cfg=db.Cfg;
+db.Seed(a,b,c,d);
+CharStore Open()=>db.Open();
 var store=Open();
 void Check(bool ok,string name){if(!ok)throw new Exception(name);Console.WriteLine("PASS "+name);}
 void Deny(Action action,string name){try{action();}catch(InvalidOperationException){Check(true,name);return;}throw new Exception(name);}
-Check(!store.PostgresUp,"isolated file");
 Check(store.ProfessionAction(a,"learn",2600146)==null,"wrong job");
 Check(store.ProfessionAction(a,"learn",2600137,sourceSlot:66)==null,"wrong recipe slot");
 Check(Professions.Catalog.Value.Beads.Keys.All(GuildDungeon.Catalog.Value.BeadItems.Contains),"bead use coverage");
@@ -136,10 +136,9 @@ var lesson=System.Text.Json.Nodes.JsonNode.Parse(machine.StateJson)!.AsObject();
 lesson["accepted_quests"]=new System.Text.Json.Nodes.JsonArray(10021);
 lesson["completed_quests"]=new System.Text.Json.Nodes.JsonArray(2710,10020);
 machine=machine with{StateJson=lesson.ToJsonString()};
-var fixture=Path.Combine(root,"machine");
-Directory.CreateDirectory(Path.Combine(fixture,"state"));
-File.WriteAllText(Path.Combine(fixture,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{machine}}));
-var machineStore=new CharStore(cfg,new FileLog(fixture),fixture);
+using var machineDb=new TestDatabase("workshop_machine");
+machineDb.Seed(machine);
+var machineStore=machineDb.Open();
 var used=machineStore.CommitDisassembly(machine,[9],[(3037u,1u)],true).Row;
 Check(BitConverter.ToUInt32(ExpertJobs.Info(used),6)==294,"machine durability");
 Check(!CharStore.WisdomReady(machine,10021)&&CharStore.WisdomReady(used,10021)&&BitConverter.ToUInt32(Packets.ActiveQuestList([10021],used),6)==0,"disassembly lesson progress");
@@ -168,12 +167,12 @@ b=store.FindCharacter(2)!;
 store.GuildAction(b,"dungeon-clear",amount:8500,clearTime:12345);
 Deny(()=>store.GuildAction(b,"dungeon-clear",amount:8500,clearTime:12345),"guild replay");
 Check(((Guild)store.GuildAction(b,"info")).Mileage==10,"guild mileage");
-var stallsRoot=Path.Combine(root,"stalls");Directory.CreateDirectory(Path.Combine(stallsRoot,"state"));
+using var stallsDb=new TestDatabase("workshop_stalls");
 var seller=Hero(10,1,[]);
 var customer=Hero(11,2,[[9,100060745,1],[10,100260712,1],[233,3714,1],[122,3227,10],[124,3167,10],[65,2600029,2]]);
 var mechanic=Hero(12,3,[]);
-File.WriteAllText(Path.Combine(stallsRoot,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{seller,customer,mechanic}}));
-var shops=new CharStore(cfg,new FileLog(stallsRoot),stallsRoot);
+stallsDb.Seed(seller,customer,mechanic);
+var shops=stallsDb.Open();
 Check(shops.SetStall(customer,true,100)==null&&shops.SetStall(seller,true,10001)==null,"stall restrictions");
 seller=shops.SetStall(seller,true,1000)!;
 string offer=CharStore.ReadStall(seller).Token;
@@ -190,14 +189,13 @@ Check(doll!=null&&shops.UseDoll(doll,65,2600029,10000001)==null&&guildMaps.Dolls
 Check(EquipmentEnchants.Equipped(b).Length==1&&guildMaps.Cards[3714][0]["attack speed"].Single()=="5","PVF enchant effects");
 
 {
-    var personalRoot=Path.Combine(root,"personal235");
-    Directory.CreateDirectory(Path.Combine(personalRoot,"state"));
+    using var personalDb=new TestDatabase("workshop_personal");
     int[] ids=[100110153,18400,10180,114010009,114030010,101040198,101040198,16915,10548];
     var client=Hero(1,3,ids.Select((item,i)=>new[]{i+9,item,1}).ToArray());
-    File.WriteAllText(Path.Combine(personalRoot,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{client}}));
-    var testLog=new FileLog(personalRoot);
-    var isolated=new CharStore(cfg,testLog,personalRoot);
-    var server=new GameServer(cfg,isolated,testLog);
+    personalDb.Seed(client);
+    var testLog=personalDb.Log;
+    var isolated=personalDb.Open();
+    var server=new GameServer(personalDb.Cfg,isolated,testLog);
     using var wire=new MemoryStream();
     var local=new GameSession{Authed=true,Account=client.AccountId,Selected=client,Phase="Town",Stream=wire};
     var priv=BindingFlags.Instance|BindingFlags.NonPublic;
@@ -223,9 +221,9 @@ Check(EquipmentEnchants.Equipped(b).Length==1&&guildMaps.Cards[3714][0]["attack 
     foreach(int count in new[]{20,56}){
         var bag=Enumerable.Range(9,count).Select(slot=>new[]{slot,100060745,1}).ToArray();
         var batch=Hero(1,3,bag);
-        File.WriteAllText(Path.Combine(personalRoot,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{batch}}));
-        isolated=new CharStore(cfg,testLog,personalRoot);
-        server=new GameServer(cfg,isolated,testLog);
+        personalDb.Seed(batch);
+        isolated=personalDb.Open();
+        server=new GameServer(personalDb.Cfg,isolated,testLog);
         local.Selected=batch;
         ((System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",priv)!.GetValue(server)!)[1]=local;
         var batchRequest=new List<byte>{1,0,0,(byte)count};
@@ -239,16 +237,15 @@ Check(EquipmentEnchants.Equipped(b).Length==1&&guildMaps.Cards[3714][0]["attack 
 }
 
 {
-    var dir=Directory.CreateTempSubdirectory("native-stall-").FullName;
-    Directory.CreateDirectory(Path.Combine(dir,"state"));
-    var vendor=Hero(1,3,[],1000) with{StateJson="""{"level":85,"job":11,"expert_job_type":3,"expert_job_level":2,"expert_job_exp":115,"expert_job_durability":209,"gold":1000}"""};
+    using var shopDb=new TestDatabase("workshop_shop");
+    var vendor=Hero(1,3,[],1000) with{StateJson="""{"level":100,"job":11,"expert_job_type":3,"expert_job_level":2,"expert_job_exp":115,"expert_job_durability":209,"gold":1000}"""};
     var buyer=Hero(2,0,[[9,100060745,1],[10,100060745,1]],500);
     // Reproduce the NPC's empty C236 and the live level-three 173/300 machine.
-    var damaged=Hero(3,3,[],10000) with { StateJson="""{"gold":10000,"expert_job_type":3,"expert_job_level":3,"expert_job_exp":160,"expert_job_durability":173}""" };
-    var depleted=Hero(4,3,[],10000) with { StateJson="""{"gold":10000,"expert_job_type":3,"expert_job_level":3,"expert_machine_level":1,"expert_job_durability":0}""" };
-    var higher=Hero(5,3,[],60000) with { StateJson="""{"gold":60000,"expert_job_type":3,"expert_job_level":11,"expert_machine_level":8,"expert_job_durability":399}""" };
-    File.WriteAllText(Path.Combine(dir,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{vendor,buyer,damaged,depleted,higher}}));
-    var shoplog=new FileLog(dir);var db=new CharStore(cfg,shoplog,dir);var shopgame=new GameServer(cfg,db,shoplog);
+    var damaged=Hero(3,3,[],10000) with { StateJson="""{"level":100,"job":0,"gold":10000,"expert_job_type":3,"expert_job_level":3,"expert_job_exp":160,"expert_job_durability":173}""" };
+    var depleted=Hero(4,3,[],10000) with { StateJson="""{"level":100,"job":0,"gold":10000,"expert_job_type":3,"expert_job_level":3,"expert_machine_level":1,"expert_job_durability":0}""" };
+    var higher=Hero(5,3,[],60000) with { StateJson="""{"level":100,"job":0,"gold":60000,"expert_job_type":3,"expert_job_level":11,"expert_machine_level":8,"expert_job_durability":399}""" };
+    shopDb.Seed(vendor,buyer,damaged,depleted,higher);
+    var shoplog=shopDb.Log;var shopStore=shopDb.Open();var shopgame=new GameServer(shopDb.Cfg,shopStore,shoplog);
     const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
     var players=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",flags)!.GetValue(shopgame)!;
     GameSession Session(CharRow row)=>players[row.Id]=new GameSession{Authed=true,Selected=row,Account=row.AccountId,Phase="Town",Town=12,Area=0,Stream=new MemoryStream()};
@@ -260,19 +257,19 @@ Check(EquipmentEnchants.Equipped(b).Length==1&&guildMaps.Cards[3714][0]["attack 
     await Send(shopcustomer,591,[1,0]);
     Check(shopcustomer.VisitingMachine==shophost.DisassemblyShop && shopcustomer.VisitingMachine.Entered(vendor,false)[2]==1,"591 enter Lv2");
     await Send(shopcustomer,235,[1,0,0,1,9,0]);
-    Check(CharStore.GetGold(db.FindCharacter(2))==400 && CharStore.GetGold(db.FindCharacter(1))==1100 &&
+    Check(CharStore.GetGold(shopStore.FindCharacter(2))==400 && CharStore.GetGold(shopStore.FindCharacter(1))==1100 &&
           NativeDisassemblyShop.Durability(shophost.Selected)==208,"paid disassembly transfer");
     await Send(shophost,592,[]);
     await Send(shopcustomer,235,[1,0,0,1,10,0]);
-    Check(shophost.DisassemblyShop==null && CharStore.GetGold(db.FindCharacter(2))==400 && CharStore.GetInventory(db.FindCharacter(2)).Any(x=>x.Slot==10),"592 close and deny stale guest");
+    Check(shophost.DisassemblyShop==null && CharStore.GetGold(shopStore.FindCharacter(2))==400 && CharStore.GetInventory(shopStore.FindCharacter(2)).Any(x=>x.Slot==10),"592 close and deny stale guest");
     await Send(shophost,590,[0,1,0,0,0,65,255,255,255,255,35,0,252,0,0,0]);
     Check(shophost.DisassemblyShop==null,"reject invalid fee");
     var repairSession=Session(damaged);
     async Task RejectRepair(GameSession who,byte[] payload,string label){
-        var before=db.FindCharacter(who.Selected.Id);
+        var before=shopStore.FindCharacter(who.Selected.Id);
         var sent=who.Seq;
         await Send(who,236,payload);
-        Check(db.FindCharacter(who.Selected.Id)==before&&who.Seq>sent,label);
+        Check(shopStore.FindCharacter(who.Selected.Id)==before&&who.Seq>sent,label);
     }
     await RejectRepair(shophost,[],"C236 insufficient funds");
     await RejectRepair(shopcustomer,[],"C236 non disassembler");
@@ -282,7 +279,7 @@ Check(EquipmentEnchants.Equipped(b).Length==1&&guildMaps.Cards[3714][0]["attack 
     repairSession.Phase="Town";
     await Send(repairSession,236,[]);
     Check(NativeDisassemblyShop.Durability(repairSession.Selected)==300&&CharStore.GetGold(repairSession.Selected)==1533&&repairSession.Seq==5,"C236 173/300 cost 8467 with ack, profession and wallet");
-    Check(db.FindCharacter(3)==repairSession.Selected,"C236 persisted");
+    Check(shopStore.FindCharacter(3)==repairSession.Selected,"C236 persisted");
     repairSession.Selected=damaged;
     await RejectRepair(repairSession,[],"C236 stale replay never charges twice");
     var zero=Session(depleted);
@@ -291,7 +288,7 @@ Check(EquipmentEnchants.Equipped(b).Length==1&&guildMaps.Cards[3714][0]["attack 
     var high=Session(higher);
     await Send(high,236,[]);
     Check(NativeDisassemblyShop.Durability(high.Selected)==400&&CharStore.GetGold(high.Selected)==59875,"C236 actual repairSession rank 8 cap 400");
-    Check(new CharStore(cfg,shoplog,dir).FindCharacter(3)==db.FindCharacter(3),"C236 reload after repair");
+    Check(shopDb.Open().FindCharacter(3)==shopStore.FindCharacter(3),"C236 reload after repair");
 }
 
 // 统一附魔目录：PVF 礼包装备宝珠、随机称号宝珠、目标类型/品级/白名单校验。

@@ -122,7 +122,6 @@ public sealed partial class CharStore
                 book=JsonSerializer.Deserialize<GuildBook>(JsonSerializer.Serialize(_file.GuildRegistry))!;
             }
             NormalizeGuildRanks(book);
-            }
             int id=actor.Id;
             Guild? Of(int who)=>book.Guilds.SingleOrDefault(g=>g.Members.ContainsKey(who));
             var own=Of(id);
