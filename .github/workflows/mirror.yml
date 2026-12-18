@@ -54,7 +54,7 @@ jobs:
 
       # 每个上游：完整克隆 → git filter-repo 剔除历史中 >20MB 的 blob 并把全部历史重写进 <等级>/<目录>/
       # → 将重写后的默认分支历史合并进 main（-X theirs 处理与旧快照目录的 add/add 冲突）。
-      # 重写会改变提交 SHA，新旧对照表写入 docs/history-map/<等级>__<目录>.tsv 并随 main 提交。
+      # 重写会改变提交 SHA，新旧对照表写入 docs/history-map/<等级>__<目录>.tsv 并随合并提交入库。
       # 上游的 .github/workflows/ 重写后位于子目录内，不会触碰仓库根目录的 .github/workflows/，
       # 因此仅用默认 GITHUB_TOKEN 即可推送，无需任何 PAT / Secret。
       - name: Merge rewritten upstream histories into main
@@ -62,9 +62,15 @@ jobs:
         env:
           GIT_TERMINAL_PROMPT: "0"
         run: |
-          set -euo pipefail
+          set -uo pipefail
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          # 针对 runner 访问 github.com 偶发的连接重置/EOF：强制 HTTP/1.1、加大 postBuffer、放宽低速超时
+          git config --global http.version HTTP/1.1
+          git config --global http.postBuffer 524288000
+          git config --global http.lowSpeedLimit 1000
+          git config --global http.lowSpeedTime 120
 
           # 每条：LEVEL|DIR|UPSTREAM_URL
           # LEVEL = 一级目录，纯等级/版本号（70/85/86/90/95/100/110）
@@ -98,6 +104,34 @@ jobs:
           merged=0
           failed=0
 
+          # 重写会改变提交 SHA：记录新旧对照表（new 为全零表示该提交剔除大文件后变空被丢弃）
+          write_map() {
+            local src="$1" level="$2" dir="$3" url="$4" rel="$5"
+            local map="$src/.git/filter-repo/commit-map"
+            [ -f "$map" ] || return 0
+            {
+              printf '# upstream: %s\n' "$url"
+              printf '# rewritten_to: %s/\n' "$rel"
+              printf '# command: git filter-repo --strip-blobs-bigger-than 20M --to-subdirectory-filter %s --force\n' "$rel"
+              printf '# note: new=0000000000000000000000000000000000000000 means the commit became empty after stripping blobs >20MB and was dropped\n'
+              cat "$map"
+            } > "$MAP_DIR/${level}__${dir}.tsv"
+          }
+
+          # 单次 push 体积过大容易被远端重置连接：每个上游合并成功后立即推送，
+          # 既减小单次 push 体积，也让中途失败时已完成的合并保留在远端、下次运行自动跳过（重写结果确定，SHA 稳定）。
+          push_main() {
+            local attempt
+            for attempt in 1 2 3 4 5; do
+              if git push origin HEAD:main; then
+                return 0
+              fi
+              echo "::warning::git push failed (attempt $attempt/5); retrying in $((10 * attempt))s..."
+              sleep $((10 * attempt))
+            done
+            return 1
+          }
+
           for entry in "${REPOS[@]}"; do
             IFS='|' read -r level dir url <<< "$entry"
             rel="$level/$dir"
@@ -105,9 +139,10 @@ jobs:
             rm -rf "$src"
 
             cloned=0
-            for attempt in 1 2 3; do
+            for attempt in 1 2 3 4 5 6; do
               rm -rf "$src"
               if git clone --quiet "$url" "$src"; then cloned=1; break; fi
+              echo "Clone attempt $attempt/6 failed for $rel; retrying in $((10 * attempt))s..."
               sleep $((10 * attempt))
             done
             if [ "$cloned" -ne 1 ]; then
@@ -131,34 +166,37 @@ jobs:
 
             if git merge-base --is-ancestor "$remote_ref" HEAD; then
               echo "$rel: already up to date ($(git rev-parse --short "$remote_ref"))"
-            else
-              if git merge --allow-unrelated-histories --no-edit -X theirs \
-                   -m "Merge upstream history: $rel (rewritten into $rel/)" "$remote_ref" >/dev/null; then
-                merged=$((merged + 1))
-                echo "$rel: merged $(git rev-parse --short "$remote_ref") into main"
-              else
-                echo "::warning::Merge failed for $rel; keeping existing main content."
-                git merge --abort 2>/dev/null || true
-                failed=$((failed + 1))
-                continue
-              fi
+              write_map "$src" "$level" "$dir" "$url" "$rel"
+              ok=$((ok + 1))
+              continue
             fi
 
-            # 记录新旧 SHA 对照表（new 为全零表示该提交剔除大文件后变空被丢弃）
-            map="$src/.git/filter-repo/commit-map"
-            if [ -f "$map" ]; then
-              {
-                printf '# upstream: %s\n' "$url"
-                printf '# rewritten_to: %s/\n' "$rel"
-                printf '# command: git filter-repo --strip-blobs-bigger-than 20M --to-subdirectory-filter %s --force\n' "$rel"
-                printf '# note: new=0000000000000000000000000000000000000000 means the commit became empty after stripping blobs >20MB and was dropped\n'
-                cat "$map"
-              } > "$MAP_DIR/${level}__${dir}.tsv"
+            # 合并但先不提交：把本次的新旧 SHA 对照表一起 stage 进合并提交
+            if ! git merge --allow-unrelated-histories --no-ff --no-commit -X theirs "$remote_ref"; then
+              echo "::warning::Merge failed for $rel; keeping existing main content."
+              git merge --abort 2>/dev/null || true
+              failed=$((failed + 1))
+              continue
             fi
+            write_map "$src" "$level" "$dir" "$url" "$rel"
+            git add -- "$MAP_DIR/${level}__${dir}.tsv"
+            if ! git commit -q -m "Merge upstream history: $rel (rewritten into $rel/)"; then
+              echo "::warning::Commit failed for $rel; keeping existing main content."
+              git merge --abort 2>/dev/null || true
+              failed=$((failed + 1))
+              continue
+            fi
+            merged=$((merged + 1))
+            echo "$rel: merged $(git rev-parse --short "$remote_ref") into main"
             ok=$((ok + 1))
+
+            if ! push_main; then
+              echo "::error::Failed to push main after merging $rel; earlier merges are already on the remote and will be skipped on the next run."
+              exit 1
+            fi
           done
 
-          # SHA 对照表纳入版本控制
+          # 已是最新但对照表有变化的仓库（如首次补齐 map），一并提交
           git add -A docs/history-map
           if [ -n "$(git diff --cached --name-only)" ]; then
             git commit -q -m "docs: update upstream SHA history-map ($MIRROR_TS)"
@@ -171,8 +209,12 @@ jobs:
           } >> "$GITHUB_ENV"
 
           if [ "$(git rev-parse HEAD)" != "$BASE" ]; then
-            git push origin HEAD:main
-            echo "Pushed updated main ($(git rev-parse --short HEAD))."
+            if push_main; then
+              echo "Pushed updated main ($(git rev-parse --short HEAD))."
+            else
+              echo "::error::Failed to push main."
+              exit 1
+            fi
           else
             echo "main is already up to date; nothing to push."
           fi
