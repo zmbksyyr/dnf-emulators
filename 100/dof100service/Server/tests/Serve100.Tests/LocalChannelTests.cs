@@ -79,6 +79,10 @@ internal static class LocalChannelTests
         string text=Encoding.GetEncoding(936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback).GetString(bytes);
         Check.True(!text.Contains("#ch.",StringComparison.Ordinal)&&!text.Contains("<",StringComparison.Ordinal));
         Check.Equal(12,catalog.Entries.Count);
+        var complete=catalog.Directory(id=>10000+id);
+        Check.Bytes(ChannelDirectoryPackets.Directory([new(19,10019)]),
+            catalog.Directory(id=>id==19?10019:throw new InvalidOperationException("Unexpected initial port"),localStartup:true));
+        Check.Bytes(complete,catalog.Directory(id=>10000+id));
         var options=new ServerOptions();
         options.ConfigureLocalGameChannels(true,true);
         Check.Equal(10069,options.AdditionalGameChannels[LocalChannelCatalog.WeiyangId]);

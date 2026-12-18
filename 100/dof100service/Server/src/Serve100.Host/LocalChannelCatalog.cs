@@ -127,9 +127,12 @@ public sealed class LocalChannelCatalog
             +limits.Groups[2].Value+maximum.ToString(CultureInfo.InvariantCulture)+limits.Groups[3].Value;
     }
 
-    public byte[] Directory(Func<ushort,int> actualPort)
+    public byte[] Directory(Func<ushort,int> actualPort,bool localStartup=false)
     {
         ArgumentNullException.ThrowIfNull(actualPort);
+        // MiniLauncher waits for the primary game endpoint at startup. The
+        // directory-only request in the channel selector still lists all rows.
+        if(localStartup)return ChannelDirectoryPackets.Directory([new(TownId,checked((uint)actualPort(TownId)))]);
         var channels=Entries.Select(channel=>new ChannelDirectoryView(channel.Id,checked((uint)actualPort(channel.Id)))).ToArray();
         return ChannelDirectoryPackets.Directory(channels);
     }

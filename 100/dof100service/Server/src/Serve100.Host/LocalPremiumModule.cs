@@ -28,19 +28,22 @@ public static class LocalPremiumModule
             {sent.Remove(context.Session);return result;}
             bool duel=LocalSkillBuilds.IsDuel(context.Session.Snapshot.Get<LocalChannelState>());
             var projection=sent.GetOrCreateValue(context.Session);
-            var now=clock();bool native=Serve100.Protocol.Native.NativeGameCodec.Enabled,changed=false;
+            // 121438 C64 projects the purchased contracts with one N1755.
+            // During C4 the client has not loaded its town inventory yet.
+            // Use the verified per-contract N66 path for login and expiry.
+            var now=clock();bool snapshot=packet.Opcode==64&&Serve100.Protocol.Native.NativeGameCodec.Enabled,changed=false;
             List<(byte Type,ulong Remaining)>? active=null;
             foreach(byte type in new[]{LocalPremiumRules.Conqueror,LocalPremiumRules.SkillMaster,LocalPremiumRules.Growth,LocalPremiumRules.Crystal})
             {
                 ulong remaining=duel&&type!=LocalPremiumRules.Crystal?0:LocalPremiumRules.Remaining(account.Premium,type,now);
-                if(native&&remaining!=0)(active??=[]).Add((type,remaining));
+                if(snapshot&&remaining!=0)(active??=[]).Add((type,remaining));
                 long deadline=LocalPremiumRules.Deadline(account.Premium,type);
                 var stamp=new Stamp(account.OwnerGuid,account.Epoch,character.Id,deadline,remaining!=0,duel);
                 var last=projection.Last.GetValueOrDefault(type);
                 if(last==stamp)continue;
                 // C4 carries selection. The first subsequent owner input also
                 // clears an expired native flag; refunds follow PVF on reconnect.
-                if(native&&remaining!=0)changed=true;
+                if(snapshot&&remaining!=0)changed=true;
                 else if(deadline!=0||last is {Active:true})
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,66,packet.Sequence,
                         LocalPremiumPackets.Status(type,remaining)),token);

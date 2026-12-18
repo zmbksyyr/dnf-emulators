@@ -685,7 +685,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 // A directory-only connection expects 18 immediately after 12.
                 // Only the explicit script request (9) accepts a reply of type 10.
                 opcode=18;
-                byte[] directory=module._channels?.Directory(id=>module._channelPort(id))
+                bool startup=outcome.State.Stage==3&&module._remoteAccounts is null&&Serve100.Protocol.Native.NativeGameCodec.Enabled;
+                byte[] directory=module._channels?.Directory(id=>module._channelPort(id),localStartup:startup)
                     ??ChannelDirectoryPackets.Directory([new(19,checked((uint)module._gamePort()))]);
                 body=ChannelProtection.Protect(directory,outcome.State.Key);
             }
