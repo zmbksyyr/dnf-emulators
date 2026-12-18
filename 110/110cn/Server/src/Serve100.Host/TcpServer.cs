@@ -229,6 +229,10 @@ public sealed class TcpServer : IAsyncDisposable
                 _log.LogInformation("PartyRelayReady {Address} TCP {Port} UDP {FirstPort} count {PortCount}",
                     _advertisedRelay.Address,_advertisedRelay.Port,_options.NativePartyUdpRelayFirstPort,_options.NativePartyUdpRelayPortCount);
             }
+            else if(_options.Client110BridgeEnabled&&!_options.NativePartyRelayEnabled&&(_partyWorld is not null||_options.NativeP2pEnabled))
+            {
+                _log.LogWarning("PartyRelayDisabled Client110Bridge=True NativePartyRelayEnabled=False; 110CN party P2P arbitration has no TCP/UDP relay fallback");
+            }
             var endpoints=new[]{(TransportKind.Channel,_options.ChannelPort,0),(TransportKind.Game,_options.GamePort,19)}
                 .Concat(_options.AdditionalGameChannels.Select(c=>(TransportKind.Game,c.Value,c.Key)));
             foreach (var (kind,port,channelId) in endpoints)
