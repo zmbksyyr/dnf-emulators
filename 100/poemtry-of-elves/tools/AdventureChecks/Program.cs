@@ -1,19 +1,24 @@
 #nullable disable
 using FreshRoot;
+using Npgsql;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using TestSupport;
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 var asm=args.Length==0?null:Assembly.LoadFrom(args[0]);
-var path=Path.Combine(Path.GetTempPath(),"trial-"+Guid.NewGuid());
-Directory.CreateDirectory(Path.Combine(path,"state"));
-var cfg=new AppConfig();cfg.Database.Port=1;
-var log=new FileLog(path);
-var a=new CharRow(1,"alpha",1,"剑帝",100,11,"{\"grow_type\":36}");
+using var testDb=new TestDatabase("adventure");
+var path=testDb.Root;
+var cfg=testDb.Cfg;
+var log=testDb.Log;
+var a=new CharRow(1,"alpha",1,"剑帝",100,11,"{\"level\":100,\"job\":11,\"grow_type\":36}");
 var b=a with {Id=2,Name="Other",AccountId="beta"};
-var c=a with {Id=3,Name="Low",StateJson="{\"grow_type\":20}"};
-File.WriteAllText(Path.Combine(path,"state","store.json"),JsonSerializer.Serialize(new {Characters=new[]{a,b,c},Accounts=new[]{new AccountRow("alpha",1797143769,null),new AccountRow("beta",1797143769,null)},AdventureGroups=new Dictionary<string,string>{{"alpha","123456"},{"beta","测试团"}}}));
-GameServer Server()=>new GameServer(cfg,new CharStore(cfg,log,path),log);
+var c=a with {Id=3,Slot=2,Name="Low",StateJson="{\"level\":100,\"job\":11,\"grow_type\":20}"};
+testDb.Seed(a,b,c);
+var seedStore=testDb.Open();
+seedStore.SetAdventureGroup("alpha","123456");
+seedStore.SetAdventureGroup("beta","测试团");
+GameServer Server()=>new GameServer(cfg,testDb.Open(),log);
 var server=Server();
 var session=new GameSession{Selected=a,Account="alpha",Phase="Town"};
 var method=typeof(GameServer).GetMethod("AdventureResponse",BindingFlags.NonPublic|BindingFlags.Instance);
@@ -71,15 +76,28 @@ Console.WriteLine("PASS five wire sequences");
 var town=typeof(GameServer).GetMethod("AdventureEconomyAsync",BindingFlags.NonPublic|BindingFlags.Instance);
 var range=CharStore.CategoryRange(10316361);
 var full=Enumerable.Range(range.Start,range.End-range.Start+1).Select(i=>new[]{i,3030,1}).ToArray();
-CharRow Init(int id,int level,bool packed=false)=>new CharRow(id,"alpha",id,"Test"+id,level,11,JsonSerializer.Serialize(new{gold=200000,grow_type=36,exp=CharStore.TotalExpForLevel(level),inventory=packed?full:Array.Empty<int[]>()}));
+CharRow Init(int id,int level,bool packed=false)=>new CharRow(id,"alpha",id,"Test"+id,level,11,JsonSerializer.Serialize(new{level,job=11,gold=200000,grow_type=36,exp=CharStore.TotalExpForLevel(level),inventory=packed?full:Array.Empty<int[]>()}));
 var main=Init(1,100);var low=Init(2,55);var packed=Init(3,100,true);
-string file=Path.Combine(path,"state","store.json");
-File.WriteAllText(file,JsonSerializer.Serialize(new{Characters=new[]{main,low,packed},Accounts=new[]{new AccountRow("alpha",1797143769,null)},AdventureGroups=new Dictionary<string,string>{{"alpha","123456"}}}));
+using(var conn=new NpgsqlConnection(cfg.ConnectionString)){conn.Open();using var del=new NpgsqlCommand("DELETE FROM settings; DELETE FROM characters",conn);del.ExecuteNonQuery();}
+testDb.Seed(main,low,packed);
+testDb.Open().SetAdventureGroup("alpha","123456");
 server=Server();session.Selected=main;
-JsonElement Ledger()=>JsonDocument.Parse(JsonDocument.Parse(File.ReadAllText(file)).RootElement.GetProperty("AdventureLedgers").GetProperty("alpha").GetString()).RootElement;
+string Snapshot(){
+ using var c=new NpgsqlConnection(cfg.ConnectionString);c.Open();
+ var sb=new StringBuilder();
+ using(var q=new NpgsqlCommand("SELECT account_id,kind,encode(body,'hex') FROM settings ORDER BY account_id,kind",c)){using var r=q.ExecuteReader();while(r.Read())sb.Append(r.GetString(0)).Append(':').Append(r.GetInt32(1)).Append(':').Append(r.GetString(2)).Append(';');}
+ using(var q=new NpgsqlCommand("SELECT id,state_json FROM characters ORDER BY id",c)){using var r=q.ExecuteReader();while(r.Read())sb.Append(r.GetInt32(0)).Append(':').Append(r.GetString(1)).Append(';');}
+ return sb.ToString();
+}
+JsonElement Ledger(){
+ using var c=new NpgsqlConnection(cfg.ConnectionString);c.Open();
+ using var q=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=-18830",c);q.Parameters.AddWithValue("a","alpha");
+ var bytes=(byte[]?)q.ExecuteScalar()??throw new Exception("ledger missing");
+ return JsonDocument.Parse(Encoding.UTF8.GetString(bytes)).RootElement;
+}
 int checks=0,guide=-1,regionsSeen=0;
 async Task<byte[]> Try(ushort op,byte[] request,bool ok=true,long award=0){
- var ms=new MemoryStream();var before=File.ReadAllText(file);
+ var ms=new MemoryStream();var before=Snapshot();
  await (Task)town.Invoke(server,new object[]{ms,session,op,request,award,true});
  var buffer=ms.ToArray();byte[] ack=null;
  for(int i=0;i<buffer.Length;){
@@ -105,7 +123,7 @@ async Task<byte[]> Try(ushort op,byte[] request,bool ok=true,long award=0){
   i+=size;
  }
  if(op!=1337)Check(ack!=null&&ack[0]==(ok?1:0));else Check(buffer.Length>0);
- if(!ok)Check(before==File.ReadAllText(file));
+ if(!ok)Check(before==Snapshot());
  checks++;return ack;
 }
 byte[] Buy(int item,int n=1)=>[3,..BitConverter.GetBytes(item),..BitConverter.GetBytes(n)];
@@ -152,11 +170,11 @@ byte[] Req(int id,params int[] actors){
 }
 int ops=0;
 byte[] Act(ushort op,byte[] req,bool ok=true,int who=1,int advance=0){
- var before=File.ReadAllText(file);
+ var before=Snapshot();
  var res=(System.Runtime.CompilerServices.ITuple)action.Invoke(Store(),new object[]{Store().FindCharacter(who),op,req,t});
  if((res[0]!=null)!=ok)throw new Exception($"op {op} at {ops}");
  ops++;
- if(!ok){Check(before==File.ReadAllText(file));return null;}
+ if(!ok){Check(before==Snapshot());return null;}
  return (byte[])res[1].GetType().GetMethod("Snapshot",flags).Invoke(res[1],new object[]{t.AddHours(advance).ToUnixTimeSeconds()});
 }
 var first=Req(30001,1);var key=first[..8];
