@@ -663,11 +663,11 @@ using (var wbDb=new TestDatabase("wisdom_buff"))
         "wisdom buff icon uses 473/474 buff 1301");
     var wbSolo=wb.SpendWisdomEntry(wb1!,true,nowUnix+2);
     Check(wbSolo.Row!=null&&wbSolo.Boosted&&wbSolo.Remaining==4&&CharStore.WisdomBuffRemaining(wbSolo.Row,nowUnix+2)==4
-        &&CharStore.WisdomStoneCount(wbSolo.Row)==32,
-        "wisdom solo entry consumes stones and one buff charge");
+        &&CharStore.WisdomStoneCount(wbSolo.Row)==32&&CharStore.GetFatigue(wbSolo.Row)==148,
+        "wisdom solo entry consumes stones, 8 fatigue and one buff charge");
     var wbParty=wb.SpendWisdomEntry(wbSolo.Row!,false,nowUnix+3);
-    Check(wbParty.Row!=null&&!wbParty.Boosted&&wbParty.Remaining==4&&CharStore.WisdomStoneCount(wbParty.Row)==14,
-        "wisdom party entry consumes stones but no buff charge");
+    Check(wbParty.Row!=null&&!wbParty.Boosted&&wbParty.Remaining==4&&CharStore.WisdomStoneCount(wbParty.Row)==14&&CharStore.GetFatigue(wbParty.Row)==140,
+        "wisdom party entry consumes stones and 8 fatigue but no buff charge");
     int wc0=0;var wp0=DungeonRewards.PrepareWisdom(0,bound=>{wc0++;return wc0==1?50000L:wc0==2?bound/10:0L;},false);
     int wc1=0;var wp1=DungeonRewards.PrepareWisdom(0,bound=>{wc1++;return wc1==1?50000L:wc1==2?bound/10:0L;},true);
     Check(wp0.NativeType==0&&wp1.NativeType==3,"wisdom buff doubles epic hit rate: "+wp0.NativeType+"/"+wp1.NativeType);
@@ -1692,6 +1692,225 @@ using (var acDb=new TestDatabase("account_cargo"))
         var snap=st.AccountCargoSnapshot(account);
         return snap["Gold"]?.Deserialize<long>()??0;
     }
+}
+
+// 副本入口统一校验：5107 根特城外可进入；缺房间表的副本拒绝进入而不是发无效 mapId 导致客户端闪退。
+using (var dgDb=new TestDatabase("dungeon_guard"))
+{
+    var dgHero=new CharRow(902,"local902",0,"dungeon902",100,0,JsonSerializer.Serialize(new{
+        level=100,job=11,gold=0,fatigue=156,accepted_quests=new uint[]{6371},inventory=new object[]{new object[]{65,10312874,54}},equipment=new object[]{new object[]{13,100060745}}}));
+    dgDb.Seed(dgHero);
+    Check(!Packets.IsDungeonSupported(5107)&&!Packets.IsDungeonSupported(100000165)
+        &&Packets.IsDungeonSupported(100000151)
+        &&!Packets.IsDungeonSupported(1)&&!Packets.IsDungeonSupported(3600)
+        &&Packets.IsDungeonSupported(200)&&Packets.IsDungeonSupported(530)&&Packets.IsDungeonSupported(4)
+        &&Packets.IsDungeonSupported(100000018)&&Packets.IsDungeonSupported(100002511)&&Packets.IsDungeonSupported(100002512)
+        &&Packets.RoomMonsterCount(100003442u)==0&&Packets.RoomMonsterCount(100003443u)==19&&Packets.IsBossRoom(100003443u)
+        &&Packets.TryGetBossRoomCoords(100002511u,out byte abx,out byte aby)&&abx==1&&aby==0,
+        "autogen dungeon rooms/layouts loaded from PVF dgn+map; no-map legacy entries still rejected");
+    var q6371=SirocoQuestChain.ForDungeon(5107,new[]{6371u},6371);
+    var q6372=SirocoQuestChain.ForDungeon(5107,new[]{6372u},6372);
+    var q6378=SirocoQuestChain.ForDungeon(5107,new[]{6378u},6378);
+    var q6228=SirocoQuestChain.ForDungeon(100000165,new[]{6228u},6228);
+    Check(q6371!=null&&q6371.First==35909u&&q6371.Boss==35916u&&q6371.Target==35916u&&q6371.Maze==0&&q6371.Rooms.Length==8
+        &&q6372!=null&&q6372.First==35917u&&q6372.Boss==35925u&&q6372.Maze==1&&q6372.Rooms.Length==9
+        &&q6378!=null&&q6378.First==292101549u&&q6378.Boss==292101555u&&q6378.Maze==7&&q6378.Rooms.Length==7
+        &&q6228!=null&&q6228.First==100000307u&&q6228.Boss==100000311u&&q6228.Rooms.Length==5
+        &&SirocoQuestChain.ForDungeon(5107,Array.Empty<uint>(),0)==null
+        &&CharStore.WisdomQuest(6371)&&CharStore.WisdomQuest(6378),
+        "quest special dungeon layouts for 6371-6378/6228");
+    Check(Packets.RoomMonsterCount(35909u)==4&&Packets.RoomMonsterCount(35916u)==5
+        &&Packets.RoomMonsterCount(35925u)==8&&Packets.RoomMonsterCount(292101555u)==1
+        &&Packets.IsMapDataReady(35901u)&&Packets.IsMapDataReady(292101137u)&&!Packets.IsMapDataReady(5107u),
+        "quest special dungeon rooms loaded from map scripts");
+    var q12483=SirocoQuestChain.ForDungeon(100002576,new[]{12483u},0);
+    Check(!Packets.IsDungeonSupported(100002576)&&CharStore.WisdomQuest(12483)
+        &&q12483!=null&&q12483.Quest==12483&&q12483.First==100003453u&&q12483.Boss==100003512u&&q12483.Target==100003512u&&q12483.Maze==0&&q12483.Rooms.Length==2
+        &&Packets.IsMapDataReady(100003453u)&&Packets.IsMapDataReady(100003512u)
+        &&Packets.RoomMonsterCount(100003453u)==0&&Packets.RoomMonsterCount(100003512u)==18
+        &&!Packets.IsBossRoom(100003453u)&&Packets.IsBossRoom(100003512u),
+        "watcher of crack quest 12483 layout/rooms (18 monsters, boss 109013276)");
+    var dgStore=dgDb.Open();
+    var dgGame=new GameServer(dgDb.Cfg,dgStore,dgDb.Log);
+    const BindingFlags dgFlags=BindingFlags.Instance|BindingFlags.NonPublic;
+    var dgOnline=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",dgFlags)!.GetValue(dgGame)!;
+    var dgs=new GameSession{Authed=true,Selected=dgHero,Account=dgHero.AccountId,Phase="Town",Town=6,Area=1,Stream=new MemoryStream()};
+    dgs.AcceptedQuests.Add(6371);
+    dgOnline[dgHero.Id]=dgs;
+    async Task SendDg(ushort op,byte[] body)=>await (Task)typeof(GameServer).GetMethod("DispatchAsync",dgFlags)!.Invoke(dgGame,[dgs.Stream,dgs,"local",op,body])!;
+    List<(byte Cls,ushort Op,byte[] Body)> DgFrames(){
+        var raw=((MemoryStream)dgs.Stream).ToArray();var list=new List<(byte Cls,ushort Op,byte[] Body)>();
+        for(int at=0;at+16<=raw.Length;){ushort op=BitConverter.ToUInt16(raw,at+1);int total=BitConverter.ToInt32(raw,at+3);int len=total-16;
+            if(len<0||at+total>raw.Length)break;list.Add((raw[at],op,raw.AsSpan(at+16,len).ToArray()));at+=total;}
+        dgs.Stream.SetLength(0);dgs.Stream.Position=0;return list;
+    }
+    int dgFatigueBefore=CharStore.GetFatigue(dgHero);
+    var dgBad=new byte[25];BitConverter.GetBytes(1u).CopyTo(dgBad,0);
+    await SendDg(16,dgBad);
+    var dgBadFrames=DgFrames();
+    Check(dgBadFrames.Any(f=>f.Cls==1&&f.Op==16&&f.Body.SequenceEqual(new byte[]{0,20,0}))
+        &&dgBadFrames.Any(f=>f.Cls==0&&f.Op==488)
+        &&!dgBadFrames.Any(f=>f.Op==29||f.Op==28)
+        &&dgs.Phase=="Town"&&dgs.DungeonId==0&&dgs.MapId==0
+        &&CharStore.GetFatigue(dgStore.FindCharacter(902))==dgFatigueBefore,
+        "unsupported dungeon rejected without invalid mapId or fatigue charge: "+string.Join(",",dgBadFrames.Select(f=>$"{f.Cls}:{f.Op}:{f.Body.Length}")));
+    var dgNoQuest=new byte[25];BitConverter.GetBytes(5107u).CopyTo(dgNoQuest,0);BitConverter.GetBytes(6371u).CopyTo(dgNoQuest,16);
+    dgs.AcceptedQuests.Clear();
+    await SendDg(16,dgNoQuest);
+    var dgNoQuestFrames=DgFrames();
+    Check(dgNoQuestFrames.Any(f=>f.Cls==1&&f.Op==16&&f.Body.SequenceEqual(new byte[]{0,20,0}))
+        &&dgNoQuestFrames.Any(f=>f.Cls==0&&f.Op==488)&&!dgNoQuestFrames.Any(f=>f.Op==29||f.Op==28)
+        &&dgs.Phase=="Town"&&dgs.DungeonId==0&&dgs.MapId==0,
+        "quest dungeon 5107 rejected when quest not accepted");
+    dgs.AcceptedQuests.Add(6371);
+    var dgGood=new byte[25];BitConverter.GetBytes(5107u).CopyTo(dgGood,0);BitConverter.GetBytes(6371u).CopyTo(dgGood,16);
+    await SendDg(16,dgGood);
+    var dgGoodFrames=DgFrames();
+    Check(dgGoodFrames.Any(f=>f.Cls==1&&f.Op==16&&f.Body.Length==4&&f.Body[0]==1&&f.Body[1]==3)
+        &&dgGoodFrames.Any(f=>f.Cls==0&&f.Op==28)&&dgGoodFrames.Any(f=>f.Cls==0&&f.Op==29)
+        &&dgs.DungeonId==5107&&dgs.MapId==35909u&&dgs.SirocoChainQuest==6371&&dgs.Phase=="DungeonSelect",
+        "quest dungeon 5107 enters via quest layout 6371: "+string.Join(",",dgGoodFrames.Select(f=>$"{f.Cls}:{f.Op}:{f.Body.Length}")));
+    dgs.Phase="Dungeon";
+    var dgMove=new byte[100];dgMove[0]=4;dgMove[1]=0;
+    await SendDg(45,dgMove);
+    var dgMoveFrames=DgFrames();
+    Check(dgMoveFrames.Any(f=>f.Cls==1&&f.Op==45&&f.Body.SequenceEqual(new byte[]{1}))
+        &&dgMoveFrames.Any(f=>f.Cls==0&&f.Op==29)
+        &&dgs.MapId==35910u&&dgs.Phase=="DungeonSelect"&&dgs.SirocoChainQuest==6371,
+        "quest dungeon 5107 moves rooms via quest layout");
+    dgs.AcceptedQuests.Clear();dgs.AcceptedQuests.Add(12483);
+    dgs.Phase="Town";dgs.DungeonId=0;dgs.MapId=0;dgs.Room=0;dgs.SirocoChainQuest=0;dgs.LoadedStoryRooms.Clear();
+    var dgW=new byte[25];BitConverter.GetBytes(100002576u).CopyTo(dgW,0);
+    await SendDg(16,dgW);
+    var dgWFrames=DgFrames();
+    Check(dgWFrames.Any(f=>f.Cls==1&&f.Op==16&&f.Body.Length==4&&f.Body[0]==1&&f.Body[1]==3)
+        &&dgWFrames.Any(f=>f.Cls==0&&f.Op==29)&&!dgWFrames.Any(f=>f.Op==488)
+        &&dgs.DungeonId==100002576&&dgs.MapId==100003453u&&dgs.SirocoChainQuest==12483&&dgs.Phase=="DungeonSelect",
+        "watcher of crack story dungeon enters via quest 12483 layout");
+    dgs.Phase="Dungeon";
+    var dgWMove=new byte[100];dgWMove[0]=1;dgWMove[1]=0;
+    await SendDg(45,dgWMove);
+    var dgWMoveFrames=DgFrames();
+    Check(dgWMoveFrames.Any(f=>f.Cls==1&&f.Op==45&&f.Body.SequenceEqual(new byte[]{1}))
+        &&dgWMoveFrames.Any(f=>f.Cls==0&&f.Op==29)
+        &&dgs.MapId==100003512u&&dgs.Phase=="DungeonSelect",
+        "watcher of crack story dungeon moves to boss room 100003512");
+    dgs.Phase="Dungeon";
+    for(int waj=6400;waj<6418;waj++){var kb=new byte[4];BitConverter.GetBytes((uint)waj).CopyTo(kb,0);await SendDg(39,kb);}
+    var dgWKillFrames=DgFrames();
+    var dgWRow=dgStore.FindCharacter(902)!;
+    Check(dgWKillFrames.Any(f=>f.Cls==0&&f.Op==31)&&CharStore.WisdomReady(dgWRow,12483),
+        "watcher of crack boss room clear marks quest 12483 ready");
+    // 完成任务12483后解锁裂缝注视者/终末的引导（原版要求通关任务12483）。
+    var dgDone=dgStore.CompleteQuests("local902",902,new[]{12483u});
+    Check(dgDone.Row!=null&&CharStore.GetCompletedQuests(dgDone.Row).Contains(12483),
+        "watcher unlock quest 12483 marked completed");
+    dgs.Selected=dgDone.Row!;
+    // 自动生成副本 100002511（裂缝注视者重复版）：直接进入首房、切首领房、清完19只怪触发结算。
+    dgs.AcceptedQuests.Clear();dgs.Phase="Town";dgs.DungeonId=0;dgs.MapId=0;dgs.Room=0;dgs.SirocoChainQuest=0;dgs.LoadedStoryRooms.Clear();dgs.Op31Sent=false;dgs.SettlementStarted=false;
+    var agEnter=new byte[25];BitConverter.GetBytes(100002511u).CopyTo(agEnter,0);
+    await SendDg(16,agEnter);
+    var agFrames=DgFrames();
+    Check(agFrames.Any(f=>f.Cls==1&&f.Op==16&&f.Body.Length==4&&f.Body[0]==1&&f.Body[1]==3)
+        &&agFrames.Any(f=>f.Cls==0&&f.Op==28)&&agFrames.Any(f=>f.Cls==0&&f.Op==29)
+        &&dgs.DungeonId==100002511&&dgs.MapId==100003442u&&dgs.Phase=="DungeonSelect"&&dgs.SirocoChainQuest==0,
+        "autogen dungeon 100002511 enters first room 100003442");
+    dgs.Phase="Dungeon";
+    var agMove=new byte[100];agMove[0]=1;agMove[1]=0;
+    await SendDg(45,agMove);
+    var agMoveFrames=DgFrames();
+    Check(agMoveFrames.Any(f=>f.Cls==1&&f.Op==45&&f.Body.SequenceEqual(new byte[]{1}))
+        &&agMoveFrames.Any(f=>f.Cls==0&&f.Op==29)&&dgs.MapId==100003443u&&dgs.Room==1,
+        "autogen dungeon 100002511 moves to boss room 100003443");
+    var agDropMethod=typeof(GameServer).GetMethod("RollStoryDropsWithRandom",dgFlags)!;
+    var agDropSample=new List<DungeonGroundDrop>();
+    for(int agSeed=0;agSeed<200&&agDropSample.Count==0;agSeed++){
+        var rolled=(List<DungeonGroundDrop>)agDropMethod.Invoke(dgGame,new object[]{dgs,(ushort)402,new Random(agSeed)})!;
+        if(rolled.Count>0)agDropSample=rolled;
+    }
+    Check(agDropSample.Count>0&&agDropSample.All(d=>d.Map==100003443u)&&agDropSample.Any(d=>d.Count>0),
+        "autogen dungeon 100002511 monsters roll PVF ground drops");
+    dgs.Phase="Dungeon";
+    for(int agActor=402;agActor<421;agActor++){var ab=new byte[4];BitConverter.GetBytes((uint)agActor).CopyTo(ab,0);await SendDg(39,ab);}
+    var agKillFrames=DgFrames();
+    Check(agKillFrames.Any(f=>f.Cls==0&&f.Op==31)&&dgs.SettlementStarted,
+        "autogen dungeon 100002511 boss room clear triggers settlement31");
+    var agRowAfter=dgStore.FindCharacter(902)!;
+    Check(CharStore.WisdomStoneCount(agRowAfter)==27&&CharStore.GetFatigue(agRowAfter)==146,
+        "watcher entry consumes 27 guidance stones and 8 fatigue");
+    // 门票不足拒绝进入：再进一次消耗剩余27石；第三次无票被拒绝且不扣疲劳。
+    dgs.Phase="Town";dgs.DungeonId=0;dgs.MapId=0;dgs.Room=0;dgs.SirocoChainQuest=0;dgs.LoadedStoryRooms.Clear();dgs.SettlementStarted=false;dgs.Op31Sent=false;dgs.KilledByMap.Clear();dgs.GroundDrops.Clear();
+    await SendDg(16,agEnter);
+    var agSecondFrames=DgFrames();
+    var agRowSecond=dgStore.FindCharacter(902)!;
+    Check(agSecondFrames.Any(f=>f.Cls==1&&f.Op==16&&f.Body.Length==4&&f.Body[0]==1&&f.Body[1]==3)
+        &&dgs.DungeonId==100002511&&dgs.MapId==100003442u
+        &&CharStore.WisdomStoneCount(agRowSecond)==0&&CharStore.GetFatigue(agRowSecond)==138,
+        "second watcher entry consumes remaining stones and 8 fatigue");
+    dgs.Phase="Town";dgs.DungeonId=0;dgs.MapId=0;dgs.Room=0;dgs.SirocoChainQuest=0;dgs.LoadedStoryRooms.Clear();dgs.SettlementStarted=false;dgs.Op31Sent=false;
+    await SendDg(16,agEnter);
+    var agNoTicketFrames=DgFrames();
+    var agRowDenied=dgStore.FindCharacter(902)!;
+    Check(agNoTicketFrames.Any(f=>f.Cls==1&&f.Op==16&&f.Body.SequenceEqual(new byte[]{0,20,0}))
+        &&agNoTicketFrames.Any(f=>f.Cls==0&&f.Op==488)
+        &&!agNoTicketFrames.Any(f=>f.Op==28||f.Op==29)
+        &&dgs.Phase=="Town"&&dgs.DungeonId==0
+        &&CharStore.WisdomStoneCount(agRowDenied)==0&&CharStore.GetFatigue(agRowDenied)==138,
+        "watcher entry rejected when tickets insufficient without charging fatigue");
+    // 同一地图占多个格子的副本（60：11101 在 (1,0) 和 (1,1)）：换格子清空旧击杀并重新可杀。
+    dgs.Phase="Town";dgs.DungeonId=0;dgs.MapId=0;dgs.Room=0;dgs.KilledByMap.Clear();dgs.SettlementStarted=false;dgs.Op31Sent=false;
+    var agDup=new byte[25];BitConverter.GetBytes(60u).CopyTo(agDup,0);
+    await SendDg(16,agDup);DgFrames();
+    dgs.Phase="Dungeon";
+    var agKill1=new byte[4];BitConverter.GetBytes(402u).CopyTo(agKill1,0);await SendDg(39,agKill1);DgFrames();
+    bool killedBefore=dgs.KilledByMap.TryGetValue(11101u,out var agKilledSet)&&agKilledSet.Contains(402u);
+    var dupMove=new byte[100];dupMove[0]=1;dupMove[1]=1;
+    await SendDg(45,dupMove);var dupMoveFrames=DgFrames();
+    bool resetAfterMove=!dgs.KilledByMap.TryGetValue(11101u,out var agKilledAfter)||!agKilledAfter.Contains(402u);
+    Check(killedBefore&&resetAfterMove&&dgs.MapId==11101u&&dgs.Room==3,
+        "autogen repeated map cell resets kills when moving to another cell");
+    // 自动生成的剧情任务布局（Quest 12430 -> 副本 400001383，迷宫0）：接任务后走 Siroco 任务布局并切房。
+    var agLayouts=SirocoQuestChain.Layouts.Value;
+    Check(agLayouts.GroupBy(l=>l.Quest).All(g=>g.Count()==1)
+        &&SirocoQuestChain.ForDungeon(400001383u,new[]{12430u},12430) is {} aql&&aql.Quest==12430u&&aql.First==400004000u&&aql.Boss==400004001u&&aql.Maze==0&&aql.Rooms.Length==2,
+        "autogen quest layout 12430 merged into SirocoQuestChain without duplicate quests");
+    dgs.AcceptedQuests.Clear();dgs.AcceptedQuests.Add(12430);dgs.Phase="Town";dgs.DungeonId=0;dgs.MapId=0;dgs.Room=0;dgs.SirocoChainQuest=0;dgs.LoadedStoryRooms.Clear();dgs.SettlementStarted=false;dgs.Op31Sent=false;
+    var aqEnter=new byte[25];BitConverter.GetBytes(400001383u).CopyTo(aqEnter,0);
+    await SendDg(16,aqEnter);
+    var aqFrames=DgFrames();
+    Check(aqFrames.Any(f=>f.Cls==1&&f.Op==16&&f.Body.Length==4&&f.Body[0]==1&&f.Body[1]==3)
+        &&aqFrames.Any(f=>f.Cls==0&&f.Op==29)&&dgs.DungeonId==400001383&&dgs.MapId==400004000u&&dgs.SirocoChainQuest==12430,
+        "autogen quest dungeon 400001383 enters via quest 12430 layout");
+    dgs.Phase="Dungeon";
+    var aqMove=new byte[100];aqMove[0]=1;aqMove[1]=0;
+    await SendDg(45,aqMove);
+    var aqMoveFrames=DgFrames();
+    Check(aqMoveFrames.Any(f=>f.Cls==1&&f.Op==45&&f.Body.SequenceEqual(new byte[]{1}))
+        &&aqMoveFrames.Any(f=>f.Cls==0&&f.Op==29)&&dgs.MapId==400004001u&&dgs.Room==1,
+        "autogen quest dungeon 400001383 moves to boss room 400004001 via quest layout");
+    // 空首领房自动结算：501 两房都无怪，进入首领房 15092 读图完成(op37)即发 noti31。
+    dgs.AcceptedQuests.Clear();dgs.Phase="Town";dgs.DungeonId=0;dgs.MapId=0;dgs.Room=0;dgs.SirocoChainQuest=0;dgs.LoadedStoryRooms.Clear();dgs.SettlementStarted=false;dgs.Op31Sent=false;dgs.KilledByMap.Clear();
+    var zbEnter=new byte[25];BitConverter.GetBytes(501u).CopyTo(zbEnter,0);
+    await SendDg(16,zbEnter);DgFrames();
+    dgs.Phase="Dungeon";
+    var zbMove=new byte[100];zbMove[0]=1;zbMove[1]=0;
+    await SendDg(45,zbMove);DgFrames();
+    dgs.Phase="DungeonSelect";
+    await SendDg(37,Array.Empty<byte>());
+    var zbFrames=DgFrames();
+    Check(zbFrames.Any(f=>f.Cls==0&&f.Op==31)&&dgs.SettlementStarted&&dgs.DungeonId==501&&dgs.MapId==15092u,
+        "autogen empty-enemy boss room triggers clear31 after loading");
+    // 共享已有地图但布局坐标不同（100000018 的 100000097 布局在 (1,0)，全局表是 (3,1)）：op29 坐标按布局覆盖。
+    dgs.Phase="Town";dgs.DungeonId=0;dgs.MapId=0;dgs.Room=0;dgs.LoadedStoryRooms.Clear();dgs.SettlementStarted=false;dgs.Op31Sent=false;dgs.KilledByMap.Clear();
+    var ovEnter=new byte[25];BitConverter.GetBytes(100000018u).CopyTo(ovEnter,0);
+    await SendDg(16,ovEnter);DgFrames();
+    dgs.Phase="Dungeon";
+    var ovMove=new byte[100];ovMove[0]=1;ovMove[1]=0;
+    await SendDg(45,ovMove);
+    var ovFrames=DgFrames();
+    var ov29=ovFrames.LastOrDefault(f=>f.Cls==0&&f.Op==29);
+    Check(dgs.MapId==100000097u&&dgs.Room==1&&ov29.Body!=null&&ov29.Body.Length>=2&&ov29.Body[0]==1&&ov29.Body[1]==0,
+        "autogen shared map StartMap uses per-layout room coords");
 }
 
 // 背包整理锁定：C705/C706 锁定栏位、整理跳过锁定槽、N13 行 [96]=1、打开数据持久化。

@@ -3409,7 +3409,7 @@ public sealed partial class GameServer
             if(System.BitConverter.ToUInt32(body,0)==100000151u){
              bool wisdomSolo=_parties.Members(s.PartyId).Count<=1 && s.StoryParty==null;
              var wisdomEntry=s.Selected!=null&&s.Account==s.Selected.AccountId?_store.SpendWisdomEntry(s.Selected,wisdomSolo,DateTimeOffset.UtcNow.ToUnixTimeSeconds()):default;
-             if(wisdomEntry.Row==null){await SendAsync(stream,s,1,16,new byte[]{0,4,0,0},"wisdom-ticket-rejected16");break;}
+             if(wisdomEntry.Row==null){_log.Write($"DIAG wisdom-ticket-rejected char={s.Selected?.Id} stones={(s.Selected==null?0:CharStore.WisdomStoneCount(s.Selected))}");await SendAsync(stream,s,1,16,Packets.Fail(20),"wisdom-ticket-rejected16");await SendAsync(stream,s,0,488,CrystalNotice488("入场材料不足：需要18个时间引导石。"),"wisdom-ticket-rejected488");s.DungeonId=0;s.DungeonDifficulty=0;break;}
              ApplyTicketRow(s,wisdomEntry.Row);
              wisdomPlan=DungeonRewards.PrepareWisdom(body[4],null,wisdomEntry.Boosted);
              _log.Write($"DIAG wisdom-entry-buff char={wisdomEntry.Row.Id} solo={wisdomSolo} boosted={wisdomEntry.Boosted} remaining={wisdomEntry.Remaining}");
@@ -3437,6 +3437,29 @@ public sealed partial class GameServer
              }else if(s.SpecialRunKind!=11||s.BlackCrow==null||!s.BlackCrow.CanEnter(s.DungeonId)){await SendAsync(stream,s,1,16,Packets.Fail(20),"blackcrow-entry-denied16");break;}
             }
             if(s.DungeonId!=requestedDungeon)_log.Write($"DIAG scroll-scene-route char={s.Selected?.Id} requested={requestedDungeon} actual={s.DungeonId} maze=1 map=100000443");
+            // 外传任务/事件任务等特殊副本按任务布局（SirocoQuestChain）解析，不进入主线副本房间表。
+            var sirocoLayout=SirocoQuestChain.ForDungeon(s.DungeonId,
+                QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests)
+                    .Where(id=>!EpicQuests.IsQuestClear(id)||!EpicQuests.QuestClearReady(s.Selected,id)),entry.Hint);
+            bool dungeonReady=sirocoLayout!=null
+                ? sirocoLayout.Rooms.Length>0&&sirocoLayout.Rooms.All(r=>Packets.IsMapDataReady(r.Id))
+                : Packets.IsDungeonSupported(s.DungeonId);
+            if(!dungeonReady){
+                _log.Write($"DIAG dungeon-unsupported char={s.Selected?.Id} requested={requestedDungeon} dungeon={s.DungeonId} rooms={Packets.DungeonRooms(s.DungeonId).Length} quest={sirocoLayout?.Quest??0}");
+                await SendAsync(stream,s,1,16,Packets.Fail(20),"dungeon-unsupported16");
+                await SendAsync(stream,s,0,488,CrystalNotice488("该副本暂不支持进入，请选择其他副本。"),"dungeon-unsupported488");
+                s.DungeonId=0;s.DungeonDifficulty=0;
+                break;
+            }
+            if(sirocoLayout!=null)_log.Write($"DIAG story-layout char={s.Selected?.Id} dungeon={s.DungeonId} hint={entry.Hint} quest={sirocoLayout.Quest} first={sirocoLayout.First} boss={sirocoLayout.Boss}");
+            if(s.DungeonId is 100002511u or 100002512u){
+                var watcherBlocked=CharStore.WatcherEntryBlockReason(s.Selected);
+                if(watcherBlocked!=null){_log.Write($"DIAG watcher-entry-denied char={s.Selected?.Id} dungeon={s.DungeonId} reason={watcherBlocked}");await SendAsync(stream,s,1,16,Packets.Fail(20),"watcher-entry-denied16");await SendAsync(stream,s,0,488,CrystalNotice488($"无法进入：{watcherBlocked}。"),"watcher-entry-denied488");s.DungeonId=0;s.DungeonDifficulty=0;break;}
+                var watcherEntry=s.Selected!=null&&s.Account==s.Selected.AccountId?_store.SpendWatcherEntry(s.Selected):null;
+                if(watcherEntry==null){_log.Write($"DIAG watcher-ticket-rejected char={s.Selected?.Id} dungeon={s.DungeonId} stones={(s.Selected==null?0:CharStore.WisdomStoneCount(s.Selected))}");await SendAsync(stream,s,1,16,Packets.Fail(20),"watcher-ticket-rejected16");await SendAsync(stream,s,0,488,CrystalNotice488("入场材料不足：需要27个时间引导石，或1个裂缝注视者通行证。"),"watcher-ticket-rejected488");s.DungeonId=0;s.DungeonDifficulty=0;break;}
+                ApplyTicketRow(s,watcherEntry.Row);
+                _log.Write($"DIAG watcher-entry char={watcherEntry.Row.Id} dungeon={s.DungeonId} source={watcherEntry.Source} item={watcherEntry.ItemId} consumed={watcherEntry.Count} reusable={watcherEntry.Reusable} remaining={CharStore.WisdomStoneCount(watcherEntry.Row)} fatigue={CharStore.GetFatigue(watcherEntry.Row)}");
+            }
 
 			// DIAG fix-exit-return: remember the town spot before entering, so
 			// op42 can send the player back to the pre-entry position.
@@ -3468,7 +3491,7 @@ public sealed partial class GameServer
             if(bladeLayout!=null)_log.Write($"DIAG blade-song-enter char={s.Selected?.Id} dungeon={s.DungeonId} kind={bladeLayout.Kind} stage={bladeLayout.Stage} area={bladeLayout.Area} basis={bladeLayout.BasisLevel} rooms={bladeLayout.Rooms.Length} fatiguePerRoom={BladeSongDungeons.FatiguePerRoom(s.DungeonId)}");
 			int cargoNewCapacity64 = (((object)s.Selected == null) ? 156 : CharStore.GetFatigue(s.Selected));
 			int cargoNewStage64 = (((object)s.Selected == null) ? 156 : CharStore.GetFatigueLimit(s.Selected));
-			if (!TutorialCatalog.IsTutorial(s.DungeonId) && !Packets.IsTrainingRoom(s.DungeonId) && (SpecialDungeons.Find(s.DungeonId)==null || BlackCrowRun.IsDailyDungeon(s.DungeonId) || BladeSongDungeons.FatiguePerRoom(s.DungeonId)>0) && !ExileRun.IsExileDungeon(s.DungeonId) && !BlackCrowRun.IsChargedDungeon(s.DungeonId) && !AntonRaidCatalog.IsAntonRaidDungeon((int)s.DungeonId) && (object)s.Selected != null)
+			if (!TutorialCatalog.IsTutorial(s.DungeonId) && !Packets.IsTrainingRoom(s.DungeonId) && (SpecialDungeons.Find(s.DungeonId)==null || BlackCrowRun.IsDailyDungeon(s.DungeonId) || BladeSongDungeons.FatiguePerRoom(s.DungeonId)>0) && !ExileRun.IsExileDungeon(s.DungeonId) && !BlackCrowRun.IsChargedDungeon(s.DungeonId) && !AntonRaidCatalog.IsAntonRaidDungeon((int)s.DungeonId) && s.DungeonId is not (100000151u or 100002511u or 100002512u) && (object)s.Selected != null)
 			{
 				(int, int) tuple3 = _store.ChargeFatigue(s.Account, s.Selected.Id, BladeSongDungeons.IsBladeSongDungeon(s.DungeonId)?BladeSongDungeons.FatiguePerRoom(s.DungeonId):1); // DIAG blade-song: 每房间1疲劳, 进图先扣首房
 				cargoNewCapacity64 = tuple3.Item1;
@@ -3487,10 +3510,6 @@ public sealed partial class GameServer
 				}
 			}
 			s.WisdomBossMap=s.DungeonId==100000151u?new uint[]{100000222u,100000491u,100000492u,100000493u}[Random.Shared.Next(4)]:0u;
-            var sirocoLayout=SirocoQuestChain.ForDungeon(s.DungeonId,
-                QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests)
-                    .Where(id=>!EpicQuests.IsQuestClear(id)||!EpicQuests.QuestClearReady(s.Selected,id)),entry.Hint);
-            if(sirocoLayout!=null)_log.Write($"DIAG story-layout char={s.Selected?.Id} dungeon={s.DungeonId} hint={entry.Hint} quest={sirocoLayout.Quest} first={sirocoLayout.First} boss={sirocoLayout.Boss}");
             s.SirocoChainQuest=sirocoLayout?.Quest??0;
             s.LoadedStoryRooms.Clear();
             s.StoryObjectReports.Clear();
@@ -3501,7 +3520,7 @@ public sealed partial class GameServer
             if(s.DungeonId is 100000176u or 100000177u or 100000178u or 100000179u or 100000180u or 100000181u)_log.Write($"DIAG delos-enter id={s.Selected?.Id} dungeon={s.DungeonId} firstRoom={s.MapId} rooms={Packets.DungeonRooms(s.DungeonId).Length}");
 			// fix-card-autoflip-exit: 进新图前补翻（安全网；正常流程已在 op42 补翻过）。
 			await ClaimFreeCardOnExitAsync(stream,s,"exit");
-			s.AutoCardDue=default;s.GroundDrops.Clear();s.WisdomLootGranted=false;s.WisdomLootPlan=wisdomPlan?.Rewards;s.WisdomRewardPlan=wisdomPlan;s.WisdomPillarInitialized=false;s.CardEquipment=0;s.PlayerDead = false; s.Kills = 0;
+			s.AutoCardDue=default;s.GroundDrops.Clear();s.GroundDropCounter=0;s.WisdomLootGranted=false;s.WisdomLootPlan=wisdomPlan?.Rewards;s.WisdomRewardPlan=wisdomPlan;s.WisdomPillarInitialized=false;s.CardEquipment=0;s.PlayerDead = false; s.Kills = 0;
 			s.Room = 0;
 			s.Op43Count = 0;
 			s.PickedDrops.Clear();
@@ -3570,6 +3589,7 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_3.ToArray(), "dungeon-1546-3");
 			byte[] dungeonInfo28 = Packets.DungeonInfo(s.DungeonId, s.DungeonDifficulty);
             SirocoQuestChain.ApplyDungeonInfo(dungeonInfo28,sirocoLayout);
+            if(sirocoLayout==null&&AutogenDungeons.TryGeneric(s.DungeonId,out var autogenInfo))dungeonInfo28[7]=autogenInfo.Maze;
             SpecialDungeons.ApplyInfo(dungeonInfo28,s.DungeonId);
             TutorialCatalog.ApplyInfo(dungeonInfo28,s.DungeonId);
             if(EnlightenmentScene.IsCurrent(s))dungeonInfo28[7]=1; // PVF maze1, not the old initial cinematic.
@@ -3621,6 +3641,12 @@ public sealed partial class GameServer
                 if(zready!=null){ApplyTicketRow(s,zready);await SendAsync(stream,s,0,561,Packets.ActiveQuestList(s.AcceptedQuests,zready),"zero-enemy-clear561");}
                 s.SettlementStarted=true;
                 await SendAsync(stream,s,0,31,new byte[1],"zero-enemy-clear31");
+            }
+            // 自动生成副本的空首领房（PVF里怪物由剧情事件生成）：进场即视为可通关，避免卡在无怪房间。
+            if(!s.SettlementStarted&&AutogenDungeons.TryGeneric(s.DungeonId,out var zeroBoss)&&zeroBoss.Boss==s.MapId&&Packets.RoomMonsterCount(s.MapId)==0){
+                s.SettlementStarted=true;
+                _log.Write($"DIAG zero-enemy-boss id={s.Selected?.Id} dungeon={s.DungeonId} map={s.MapId}");
+                await SendAsync(stream,s,0,31,new byte[1],"zero-enemy-boss31");
             }
 			break;
 		}
@@ -3875,15 +3901,16 @@ public sealed partial class GameServer
             bool clearRoom = s.MiangRun!=null ? s.MiangRun.IsBoss(s.Room) : clearRoute is { Target: > 0 }
                 ? clearRoute.Dungeon == s.DungeonId && clearRoute.Target == s.MapId
                 : Packets.IsBossRoom(s.MapId) || BladeSongDungeons.IsBossRoom(s.DungeonId,s.MapId)
-                  || (clearRoute is { Boss: > 0 } && clearRoute.Dungeon == s.DungeonId && clearRoute.Boss == s.MapId);
+                  || (clearRoute is { Boss: > 0 } && clearRoute.Dungeon == s.DungeonId && clearRoute.Boss == s.MapId)
+                  || (AutogenDungeons.TryGeneric(s.DungeonId,out var autogenClear) && autogenClear.Boss == s.MapId);
             if (!s.SettlementStarted && s.DungeonId != 7115 && clearRoom)
 			{
 				int roomCount = Packets.RoomMonsterCount(s.MapId);
 				if (s.MiangRun!=null ? RoomMonstersFor(s).Length>0 && RoomMonstersFor(s).All(m=>killedInRoom.Contains(m.Item1)) : roomCount > 0 && Packets.ClearedEnemyCount(s.MapId,killedInRoom) >= roomCount)
 				{
-					uint wisdomQuest=s.DungeonId==100000195u&&s.MapId==100000482u?12174u:s.DungeonId==100000197u&&s.MapId==100000656u?12176u:s.DungeonId==100000163u&&s.MapId==100000301u?6226u:s.DungeonId==100000164u&&s.MapId==100000306u?6227u:s.DungeonId==100000165u&&s.MapId==100000311u?6228u:s.DungeonId==100000196u&&s.MapId==100000548u?12171u:s.DungeonId==400000186u&&s.MapId==400000708u?8720u:s.DungeonId==100000618u&&s.MapId==100002276u?12384u:0u;
+					uint wisdomQuest=s.DungeonId==100000195u&&s.MapId==100000482u?12174u:s.DungeonId==100000197u&&s.MapId==100000656u?12176u:s.DungeonId==100000163u&&s.MapId==100000301u?6226u:s.DungeonId==100000164u&&s.MapId==100000306u?6227u:s.DungeonId==100000165u&&s.MapId==100000311u?6228u:s.DungeonId==100000196u&&s.MapId==100000548u?12171u:s.DungeonId==400000186u&&s.MapId==400000708u?8720u:s.DungeonId==100000618u&&s.MapId==100002276u?12384u:s.DungeonId==100002576u&&s.MapId==100003512u?12483u:0u;
                     if(SirocoQuestChain.ForQuest(s.SirocoChainQuest)?.Target==s.MapId)wisdomQuest=s.SirocoChainQuest;
-                    if(wisdomQuest!=0&&s.Selected!=null&&s.Account==s.Selected.AccountId&&s.AcceptedQuests.Contains(wisdomQuest)) {
+                    if(wisdomQuest!=0&&CharStore.WisdomQuest(wisdomQuest)&&s.Selected!=null&&s.Account==s.Selected.AccountId&&s.AcceptedQuests.Contains(wisdomQuest)) {
                         var ready=_store.SetWisdomReady(s.Selected,wisdomQuest,true);
                         if(ready==null)break;
                         ApplyTicketRow(s,ready);
@@ -3972,8 +3999,11 @@ public sealed partial class GameServer
 					break;
 				}
 				if(s.DungeonId==100000151u&&b2==1&&b3==0&&Packets.IsWisdomBossMap(s.WisdomBossMap))num62=s.WisdomBossMap;
+				int prevRoom63=s.Room;
                 s.MapId = num62;
 				s.Room = num63;
+				// 自动生成副本里同一张地图可能占多个格子：换格子时清掉该地图旧击杀，重新刷怪。
+				if(AutogenDungeons.MapRepeats(s.DungeonId,prevRoom63,num63,num62))s.KilledByMap.Remove(num62);
 				// DIAG fix-cleared-room: omit monsters already killed in this room.
 				s.KilledByMap.TryGetValue(num62, out HashSet<uint>? killedForRoom);
 				if (killedForRoom != null && killedForRoom.Count > 0)

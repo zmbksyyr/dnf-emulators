@@ -24,7 +24,7 @@ public static class EvildomBossRewards {
  }
 }
 public static partial class Packets {
- public static bool IsRoomBossActor(uint map,ushort actor)=>StartMapRooms.TryGetValue(map,out var room)&&room.Item3.Any(m=>m.Item1==actor&&m.Item4==3);
+ public static bool IsRoomBossActor(uint map,ushort actor)=>TryGetRoom(map,out var room)&&room.Item3.Any(m=>m.Item1==actor&&m.Item4==3);
 }
 public sealed partial class GameServer {
  private async Task<bool> SendEvildomBossDropsAsync(Stream stream,GameSession s,ushort actor){

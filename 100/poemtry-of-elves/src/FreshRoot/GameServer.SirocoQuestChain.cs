@@ -50,16 +50,18 @@ public sealed partial class GameServer {
       && (restoreLeg || (!changeLayer && Packets.ResumeBarrierRoom(target.Id,s.LoadedStoryRooms))
           || layout.Rooms.Any(r=>r.Layer && r.X==x && r.Y==y));
   const uint seed=523124044u;
+  int targetIndex=Array.IndexOf(layout.Rooms,target);
+  if(targetIndex!=s.Room&&layout.Rooms.Count(r=>r.Id==target.Id)>1)s.KilledByMap.Remove(target.Id);
   s.KilledByMap.TryGetValue(target.Id,out var killed);
   var packet=resume ? Packets.ResumeStoryRoom(x,y,seed)
       : (layout.Dungeon==88 || target.Id==92416) ? Packets.GateStoryRoom(target.Id,seed,killed,s.LoadedStoryRooms.Contains(target.Id))
-      : Packets.StartMap(target.Id,seed,killed);
+      : Packets.StartMap(target.Id,seed,killed,roomX:target.X,roomY:target.Y);
   // Same XY does not identify the return floor. Exit the layer (2)
   // while retaining the base room (create=0), unlike a normal walk (0).
   bool returning=here.Layer && !target.Layer && here.X==x && here.Y==y;
   packet[2]=(byte)(landingReturn ? 0 : target.Layer ? 1 : returning ? 2 : 0);
   s.MapId=target.Id;
-  s.Room=Array.IndexOf(layout.Rooms,target);
+  s.Room=targetIndex;
   s.RoomKills.Clear();
   s.Phase="DungeonSelect";
   _log.Write($"DIAG story-room quest={layout.Quest} from={here.Id} to={target.Id} layer={target.Layer} transition={packet[2]} create={packet[13]} resume={resume} bytes={packet.Length}");

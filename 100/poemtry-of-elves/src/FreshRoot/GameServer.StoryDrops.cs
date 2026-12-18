@@ -173,10 +173,19 @@ public sealed partial class GameServer
     private static readonly Lazy<HashSet<uint>> StoryDungeonIds = new(() =>
         SirocoQuestChain.Layouts.Value.Select(l => l.Dungeon).ToHashSet());
 
+    // 普通副本/剧情副本/自动生成副本统一使用 PVF 怪物掉落表；
+    // 仅排除专用玩法（智慧引导/风暴航路/特殊战役/教程/修炼场/PVF 标记禁掉落的副本）。
     private static bool IsStoryDropRoom(GameSession s) =>
-        s.SpecialRunKind == 0 && s.MiangRun == null && s.SiroccoChallenge == null
-        && s.DungeonId is not (100000151u or 100000003u) && !TutorialCatalog.IsTutorial(s.DungeonId)
-        && (StoryDungeonIds.Value.Contains(s.DungeonId) || s.SirocoChainQuest != 0);
+        s.Selected != null && s.DungeonId != 0 && s.SpecialRunKind == 0
+        && s.MiangRun == null && s.SiroccoChallenge == null
+        && s.DungeonId is not (100000151u or 100000003u)
+        && !TutorialCatalog.IsTutorial(s.DungeonId) && !Packets.IsTrainingRoom(s.DungeonId)
+        && !DungeonDropRules.IsNoDrop(s.DungeonId)
+        && !ExileRun.IsExileDungeon(s.DungeonId) && !BlackCrowRun.IsBlackCrowDungeon(s.DungeonId)
+        && !CosmoFiendWarRun.IsNormalSpaceMap(s.DungeonId) && !OzmaRun.IsOzmaDungeon(s.DungeonId)
+        && !PreyRun.IsPreyDungeon(s.DungeonId) && !SiroccoDungeons.IsRaidDungeon(s.DungeonId)
+        && !AntonRaidCatalog.IsAntonRaidDungeon((int)s.DungeonId)
+        && (SpecialDungeons.Find(s.DungeonId) == null || GuildDungeon.Find(s.DungeonId) != null);
 
     // Called only after the current room and duplicate death checks in op39.
     private List<DungeonGroundDrop> RollStoryDrops(GameSession s, ushort actor) =>
@@ -210,8 +219,8 @@ public sealed partial class GameServer
         foreach (var (item,count) in loot.Concat(DungeonRewards.StoryMaterials(mob.Item3,mob.Item2,s.DungeonDifficulty,rng))
             .Concat(DungeonRewards.StoryExtras(mob.Item3,mob.Item2,s.DungeonDifficulty,rng)))
         {
-            ushort scene = run?.NextScene() ?? checked((ushort)(2000 + s.GroundDrops.Count));
-            uint key = run==null ? 200000u + scene : (uint)System.Threading.Interlocked.Increment(ref partyDropSequence);
+            ushort scene = run?.NextScene() ?? checked((ushort)(2000 + (s.GroundDropCounter % 60000)));
+            uint key = run==null ? 200000u + (uint)(++s.GroundDropCounter) : (uint)System.Threading.Interlocked.Increment(ref partyDropSequence);
             var drop = new DungeonGroundDrop(key,scene,item,count,s.MapId);
             s.GroundDrops.Add(key,drop);
             drops.Add(drop);

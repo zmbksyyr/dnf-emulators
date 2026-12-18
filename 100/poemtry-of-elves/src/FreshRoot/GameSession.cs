@@ -22,13 +22,11 @@ public sealed class GameSession
 	public bool IsLoopback;
 
 	public string? AdventureGroup;
-    public (string Account, string Name, bool Confirmed)? PendingAdventureName;
 
 	public int Peer;
 
 	public int GamePort;
     public bool RaidWaiting;
-    public AntonRaid? ViewedRaid;
     internal (int Character, ushort Quest, long Until) VideoCall;
 
 	public bool Authed;
@@ -39,8 +37,6 @@ public sealed class GameSession
     public bool ChannelReconnect;
 
     public bool ChannelEntryAreaPending;
-    // Only a channel handoff waits for its first position before appearing to other players.
-    public long TownPeerPositionDeadline;
 
     // Buff强化（技能换装）1361 全量每次进城只推一次；重新选角时清零，换角色后仍会重推。
     public bool SkillSwitchPushed;
@@ -48,7 +44,6 @@ public sealed class GameSession
     public bool EntryQuestSyncPending;
     public long ConquestWake;
     public int AdventureRegionDay;
-    internal AdventureRun? AdventureBattle;
 
     public byte[]? AuctionSearchRequest;
     public ushort AuctionSearchOpcode=186;
@@ -88,8 +83,7 @@ public sealed class GameSession
 	public bool SettlementStarted = false;
 
 	public bool SettlementPublished = false;
-	internal SiroccoDraw? RaidDraw;
-    internal string? RaidFinalKey;
+	internal string? RaidFinalKey;
     internal uint RaidFinalGold;
     internal (uint Item,uint Count)[] RaidFinalItems = [];
     public SettlementCardRound? CardRound;
@@ -148,22 +142,12 @@ public sealed class GameSession
 	public (uint Item,uint Count)[] PreyRewards=Array.Empty<(uint,uint)>();
 	public CosmoFiendWarRun CosmoFiend; public (uint Item,uint Count)[] CosmoFiendRewards=Array.Empty<(uint,uint)>();
 	public int MiangPlacedSlot = -1;
-    public JadeItem? MiangPlacedItem;
 	public int MiangFundingPrice = 0;
-	public bool MiangLoadCancelled;
-    public MiangRunState? MiangRun;
+	public MiangRunState? MiangRun;
 	public DateTimeOffset OculusGridReplayDue; public uint OculusGridReplayMap;
-    public bool SpecialPeerActorsInitialized;
-    public bool OzmaRoomTransition;
-    internal readonly System.Threading.SemaphoreSlim RaidMarkLock = new(1,1);
-    internal readonly Dictionary<int,uint> RaidMarks = new();
-    public uint RaidClockDue;
-    public byte RaidClockPhase;
-    public AntonState RaidClockState;
+	public bool SpecialPeerActorsInitialized;
     public HashSet<int> ThroneVisibleActors = new();
-    // Dungeon actor lifetime spans multiple independently loaded rooms.
-    public HashSet<int> ThroneInitializedActors = new();
-	public uint SpecialPeerReadyMap, SpecialPeerPublishedMap; public bool PlayerDead; public Dictionary<uint,DungeonGroundDrop> GroundDrops=new(); public uint CardEquipment; public bool WisdomLootGranted; public DungeonRewards.WisdomPlan? WisdomRewardPlan; public bool WisdomPillarInitialized; public List<(long Item,long Count)>? WisdomLootPlan; public uint WisdomBossMap; public uint MapId;
+	public uint SpecialPeerReadyMap, SpecialPeerPublishedMap; public bool PlayerDead; public Dictionary<uint,DungeonGroundDrop> GroundDrops=new(); public int GroundDropCounter; public uint CardEquipment; public bool WisdomLootGranted; public DungeonRewards.WisdomPlan? WisdomRewardPlan; public bool WisdomPillarInitialized; public List<(long Item,long Count)>? WisdomLootPlan; public uint WisdomBossMap; public uint MapId;
 	public int WisdomBuffShown=-1; // 最近一次已同步给客户端的智慧的引导增益剩余次数（-1=未同步）
 
 	public int Kills;

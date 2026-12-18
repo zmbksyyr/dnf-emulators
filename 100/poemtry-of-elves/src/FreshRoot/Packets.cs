@@ -19,6 +19,24 @@ public static partial class Packets
 
 	private static readonly Dictionary<uint, (byte X, byte Y, (ushort Actor, uint Code, byte Level, byte WireType, byte SpecialPassive, byte SpecialPassiveIndex)[] Monsters)> StartMapRooms;
 
+	private static bool TryGetRoom(uint mapId, out (byte X, byte Y, (ushort Actor, uint Code, byte Level, byte WireType, byte SpecialPassive, byte SpecialPassiveIndex)[] Monsters) room)
+	{
+		if (StartMapRooms.TryGetValue(mapId, out room)) return true;
+		if (AutogenDungeons.TryGetRoom(mapId, out var auto))
+		{
+			var monsters = new (ushort, uint, byte, byte, byte, byte)[auto.Monsters.Length];
+			for (int i = 0; i < monsters.Length; i++)
+			{
+				long[] m = auto.Monsters[i];
+				monsters[i] = ((ushort)m[0], (uint)m[1], (byte)m[2], (byte)m[3], (byte)m[4], (byte)m[5]);
+			}
+			room = (auto.X, auto.Y, monsters);
+			return true;
+		}
+		room = default;
+		return false;
+	}
+
 	static Packets()
 	{
 		DefaultSkills = new (ushort, uint, ushort)[7]
@@ -11059,7 +11077,7 @@ public static partial class Packets
 		foreach (uint num2 in array2)
 		{
 			Wire.PutU16(list, (ushort)num2);
-			Wire.PutU32(list, row != null && CharStore.WisdomReady(row,num2) ? 0u : row != null && AwakeningDialogue.Handles(num2) ? AwakeningDialogue.Remaining(row,num2) : row != null && NpcQuests.Handles(num2) ? NpcQuests.Remaining(row,num2) : row != null && QuestCollectionDrops.Handles(num2) ? QuestCollectionDrops.Remaining(row,num2) : row != null && EpicQuests.IsHunt(num2) ? EpicQuests.HuntProgressBits(row,num2) : row != null && EpicQuests.IsQuestClear(num2) ? (EpicQuests.QuestClearReady(row,num2) ? 0u : 1u) : row != null && ((num2 == 5154 && CharStore.GhostHuntReady(row)) || (num2==SirocoStory.Quest&&CharStore.SirocoStoryReady(row)) || (num2==CharStore.EnlightenmentQuest&&CharStore.EnlightenmentReady(row))) ? 0u : 1u);
+			Wire.PutU32(list, row != null && SeriaDailyQuest.Handles(num2) ? SeriaDailyQuest.Remaining(row, DateTimeOffset.UtcNow) : row != null && CharStore.WisdomReady(row,num2) ? 0u : row != null && AwakeningDialogue.Handles(num2) ? AwakeningDialogue.Remaining(row,num2) : row != null && NpcQuests.Handles(num2) ? NpcQuests.Remaining(row,num2) : row != null && QuestCollectionDrops.Handles(num2) ? QuestCollectionDrops.Remaining(row,num2) : row != null && EpicQuests.IsHunt(num2) ? EpicQuests.HuntProgressBits(row,num2) : row != null && EpicQuests.IsQuestClear(num2) ? (EpicQuests.QuestClearReady(row,num2) ? 0u : 1u) : row != null && ((num2 == 5154 && CharStore.GhostHuntReady(row)) || (num2==SirocoStory.Quest&&CharStore.SirocoStoryReady(row)) || (num2==CharStore.EnlightenmentQuest&&CharStore.EnlightenmentReady(row))) ? 0u : 1u);
 		}
 		return list.ToArray();
 	}
@@ -11323,7 +11341,7 @@ public static partial class Packets
 				ApplyDurability153(array4, 65536 + item, item2, durability, 10);
 				byte[]? gemsBytes=null;
 				var cc=craft?.GetValueOrDefault(65536+item);
-				if(craft!=null&&craft.TryGetValue(65536+item,out var c)&&c.Item==item2){if(c.Gems.Length==16)gemsBytes=Convert.FromHexString(c.Gems);if(c.Quality>0)BitConverter.GetBytes(c.Quality).CopyTo(array4,5);if(c.Myth.Length==10)Convert.FromHexString(c.Myth).CopyTo(array4,74);array4[9]=(byte)c.Upgrade;array4[27]=(byte)(c.Type>=128?128:c.Type);BitConverter.GetBytes((ushort)(c.Type>=128?0:c.Value)).CopyTo(array4,28);
+				if(craft!=null&&craft.TryGetValue(65536+item,out var c)&&c.Item==item2){if(c.Gems.Length==16)gemsBytes=Convert.FromHexString(c.Gems);if(c.Quality>0)BitConverter.GetBytes(c.Quality).CopyTo(array4,5);if(c.Myth.Length==10)Convert.FromHexString(c.Myth).CopyTo(array4,74);array4[9]=(byte)c.Upgrade;array4[18]=(byte)(c.Type>=128?128:c.Type);BitConverter.GetBytes((ushort)(c.Type>=128?0:c.Value)).CopyTo(array4,19);
 					// Mode1 装备行（NativeEquipmentFields.CreateRow，见 PetInventory.ActorRow 注释）：
 					// linked@14, randomAvatar@18, aux(附魔卡)@22, auxByte(附魔阶段)@26。
 					if(c.EnchantCard!=0){BitConverter.GetBytes(c.EnchantCard).CopyTo(array4,22);array4[26]=0;}}
@@ -11857,12 +11875,13 @@ if (buffSkill > 0)
 	{
 		bossX = 0;
 		bossY = 0;
+        if(!HasNativeDungeonRooms(dungeonId)&&AutogenDungeons.TryBossCoords(dungeonId,out bossX,out bossY))return true;
         if(dungeonId==400000186u){bossX=6;bossY=1;return true;}
         if(dungeonId==100000197u){bossX=2;return true;}
         
 		foreach (uint mapId in DungeonRooms(dungeonId))
 		{
-			if (!StartMapRooms.TryGetValue(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
+			if (!TryGetRoom(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
 			{
 				continue;
 			}
@@ -11934,12 +11953,12 @@ if (buffSkill > 0)
 
 	// DIAG fix-cleared-room: exclude actors already killed in this run so a
 	// cleared room stays empty when the player walks back into it.
-	public static byte[] StartMap(uint mapId, uint seed, HashSet<uint>? excludeActors, byte wisdomType = 0, (ushort,uint,byte,byte,byte,byte)[]? placements=null, uint? spawnTeam=null)
+	public static byte[] StartMap(uint mapId, uint seed, HashSet<uint>? excludeActors, byte wisdomType = 0, (ushort,uint,byte,byte,byte,byte)[]? placements=null, byte? roomX = null, byte? roomY = null)
 	{
 		List<byte> list = new List<byte>();
-		(byte, byte, (ushort, uint, byte, byte, byte, byte)[]) tuple = ((byte, byte, (ushort, uint, byte, byte, byte, byte)[]))(StartMapRooms.TryGetValue(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) value) ? (((int, int, (ushort, uint, byte, byte, byte, byte)[]))value) : (0, 0, Array.Empty<(ushort, uint, byte, byte, byte, byte)>()));
-		PutU8(list, tuple.Item1);
-		PutU8(list, tuple.Item2);
+		(byte, byte, (ushort, uint, byte, byte, byte, byte)[]) tuple = ((byte, byte, (ushort, uint, byte, byte, byte, byte)[]))(TryGetRoom(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) value) ? (((int, int, (ushort, uint, byte, byte, byte, byte)[]))value) : (0, 0, Array.Empty<(ushort, uint, byte, byte, byte, byte)>()));
+		PutU8(list, roomX ?? tuple.Item1);
+		PutU8(list, roomY ?? tuple.Item2);
 		PutU8(list, 0);
 		Wire.PutU32(list, seed);
 		PutU8(list, 2);
@@ -11972,7 +11991,7 @@ if (buffSkill > 0)
 			PutU8(list, 0);
 			PutU8(list, monsters[i].Item5);
 			PutU8(list, monsters[i].Item6);
-			Wire.PutU32(list, spawnTeam ?? NativeMonsterTeam(mapId,monsters[i].Item1));
+			Wire.PutU32(list, NativeMonsterTeam(mapId,monsters[i].Item1));
 			// A hostile cinematic double still belongs to the enemy faction on the wire.
 			bool stagedEnemy=IsStoryExtra(mapId,monsters[i].Item1) && NativeMonsterTeam(mapId,monsters[i].Item1)==100;
 			PutU8(list, !stagedEnemy&&WisdomPhase(mapId,monsters[i].Item1)==0&&IsExtendedFriend(mapId,monsters[i].Item1)?(byte)1:(byte)0);
@@ -11982,7 +12001,7 @@ if (buffSkill > 0)
 		return list.ToArray();
 	}
 
-	public static uint[] DungeonRooms(uint dungeonId)
+	private static uint[]? NativeDungeonRoomsOrNull(uint dungeonId)
 	{
         if(dungeonId!=7115 && TutorialCatalog.Find(dungeonId) is {} tutorial)return tutorial.Rooms.Select(r=>r.Id).ToArray();
         var special=SpecialDungeons.Find(dungeonId);if(special!=null)return special.Rooms.OrderBy(r=>r.Id==special.First?0:1).Select(r=>r.Id).ToArray();
@@ -11995,10 +12014,8 @@ if (buffSkill > 0)
             100000151u => new uint[]{100000221u,100000222u},
             100000196u => new uint[]{100000486u,100000487u,100000548u},
             100000164u => new uint[]{100000302u,100000303u,100000304u,100000305u,100000306u},
-            100000165u => new uint[]{100000307u,100000308u,100000309u,100000310u,100000311u},
             100000163u => new uint[]{100000297u,100000298u,100000299u,100000300u,100000301u},
             400000186u => new uint[]{400000710u,400000713u,400000712u,400000711u,400000714u,400000715u,400000716u,400000717u,400000709u},
-            100002576u => new uint[]{100003453u,100003512u},
             100000197u => new uint[]{100000483u,100000484u,100000485u},
             100000195u => new uint[]{100000480u,100000481u,100000482u},
             
@@ -12478,16 +12495,22 @@ if (buffSkill > 0)
 			// dungeon 291100434 (Dungeon/KContents3/Oculus/TheOculus.dgn) basisLv=99 minLv=99
 			291100434u => new uint[11] { 292106852u, 292106853u, 292106854u, 292106855u, 292106856u, 292106857u, 292106858u, 292106859u, 292106860u, 292106861u, 292106862u }, 
 			53u => new uint[15] { 16408u, 16400u, 16402u, 16403u, 16404u, 16405u, 16406u, 16407u, 16410u, 16411u, 16412u, 16413u, 16414u, 16415u, 16409u }, 
-			_ => Array.Empty<uint>(), 
+			_ => null,
 		};
 	}
+
+	public static uint[] DungeonRooms(uint dungeonId) => NativeDungeonRoomsOrNull(dungeonId) ?? AutogenDungeons.Rooms(dungeonId);
+
+	public static bool HasNativeDungeonRooms(uint dungeonId) => NativeDungeonRoomsOrNull(dungeonId) is { Length: > 0 };
+
+	public static bool HasCuratedRoom(uint mapId) => StartMapRooms.ContainsKey(mapId);
 
 	// DIAG fix-boss-clear: a room is a boss room if any monster has WireType 3.
 	public static bool IsBossRoom(uint mapId)
 	{
         if(TutorialCatalog.IsBoss(mapId))return true;
         
-		if (!StartMapRooms.TryGetValue(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
+		if (!TryGetRoom(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
 		{
 			return false;
 		}
@@ -12506,7 +12529,8 @@ if (buffSkill > 0)
 	{
         if(TutorialCatalog.Map(mapId) is {} tutorial && !(mapId>=53127&&mapId<=53130))return tutorial.Enemies.Length;
         if(ExtendedQuestRooms.Value.TryGetValue(mapId,out var extended))return extended.Enemies.Length;
-		if (!StartMapRooms.TryGetValue(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
+        if(!StartMapRooms.ContainsKey(mapId)&&AutogenDungeons.TryGetRoom(mapId,out var autoRoom))return autoRoom.Enemies.Length;
+		if (!TryGetRoom(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
 		{
 			return 0;
 		}
@@ -12520,7 +12544,7 @@ if (buffSkill > 0)
 		code = 0;
 		level = 0;
 		specialPassive = 0;
-		if (!StartMapRooms.TryGetValue(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
+		if (!TryGetRoom(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
 		{
 			return false;
 		}
@@ -12677,7 +12701,7 @@ private static readonly Dictionary<uint, int> DungeonBasisLevel = new Dictionary
 	// known basis level (screen still opens via noti 34).
 	public static uint ClearExpFor(uint dungeonId, double dungeonMultiplier, int difficultyIndex)
 	{
-		if (!DungeonBasisLevel.TryGetValue(dungeonId, out int basisLevel)) return 0;
+		if (!DungeonBasisLevel.TryGetValue(dungeonId, out int basisLevel) && !AutogenDungeons.TryBasis(dungeonId, out basisLevel)) return 0;
 		if (basisLevel < 1 || basisLevel > ClearExpByLevel.Length) return 0;
 		if (difficultyIndex < 0 || difficultyIndex > 4) difficultyIndex = 0;
 		double num = Math.Floor((double)ClearExpByLevel[basisLevel - 1] * dungeonMultiplier * DifficultyExpRate[difficultyIndex]);
@@ -12786,13 +12810,27 @@ private static readonly Dictionary<uint, int> DungeonBasisLevel = new Dictionary
 		uint[] array = DungeonRooms(dungeonId);
 		if (array.Length == 0)
 		{
-			return dungeonId;
+			return 0u;
 		}
 		return array[0];
 	}
 
+	// 进副本前统一校验：房间表与全部房间怪物数据必须齐全，否则客户端会加载不存在的 mapId 闪退。
+	public static bool IsDungeonSupported(uint dungeonId)
+	{
+		uint[] rooms = DungeonRooms(dungeonId);
+		if (rooms.Length == 0) return false;
+		for (int i = 0; i < rooms.Length; i++)
+			if (!IsMapDataReady(rooms[i])) return false;
+		return true;
+	}
+
+	// 外传任务/事件任务等特殊副本的房间数据校验（由 SirocoQuestChain 布局提供）。
+	public static bool IsMapDataReady(uint mapId) => StartMapRooms.ContainsKey(mapId) || AutogenDungeons.TryGetRoom(mapId, out _);
+
 	public static (uint MapId, int Index) RoomAt(uint dungeonId, byte x, byte y)
     {
+        if(!HasNativeDungeonRooms(dungeonId)&&AutogenDungeons.TryRoomAt(dungeonId,x,y,out uint autoMap,out int autoIndex))return (autoMap,autoIndex);
         if(TutorialCatalog.Find(dungeonId) is {} tutorial){int ti=Array.FindIndex(tutorial.Rooms,r=>r.X==x&&r.Y==y);return ti<0?(0u,-1):(tutorial.Rooms[ti].Id,ti);}
 		uint[] array = DungeonRooms(dungeonId);
 		for (int i = 0; i < array.Length; i++)
