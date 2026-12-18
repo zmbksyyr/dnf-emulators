@@ -543,7 +543,8 @@ public static partial class Program
                 maximumConnections:options.MaximumConnections,raids:sp.GetService<LocalBlackExileModule>(),
                 evildomWar:sp.GetRequiredService<LocalEvildomWarHost>(),evildomChallenge:sp.GetRequiredService<LocalEvildomChallengeHost>(),
                 guildDungeons:sp.GetService<LocalGuildDungeonModule>(),parties:sp.GetService<LocalPartyWorld>(),
-                bakalRaid:bridge110?sp.GetService<Client110BakalRaidModule.Client110BakalRaidCoordinator>():null));
+                bakalRaid:bridge110?sp.GetService<Client110BakalRaidModule.Client110BakalRaidCoordinator>():null,
+                commerce:bridge110?sp.GetRequiredService<ILocalCommerceCatalog>():null));
             if(gameplay.RaidLobbiesEnabled)
             {
                 options.NativeP2pEnabled=true;

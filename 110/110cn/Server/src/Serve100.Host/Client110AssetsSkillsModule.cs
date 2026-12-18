@@ -206,6 +206,10 @@ public static class Client110AssetsSkillsModule
             return;
         }
 
+        // 特殊频道在 Loading 时只允许读库存，到 Ready 才能冻结大厅位置并提交清理。
+        if (result.Outcome == "LocalEntrySpecialLobbyReady")
+            await RefreshValorTracesAsync(context, packet.Sequence, DateTimeOffset.UtcNow, null, token);
+
         if (result.Outcome is "LocalEntryTownReady" or "LocalEntryDuelReady" or "LocalEntrySpecialLobbyReady" or "LocalEntryOculusReady" or "LocalEntryRaidReady")
         {
             // LocalEntryModule emitted a second N2 Mode 1 (full: true) for *Ready while skipping legacy RuneRefresh
@@ -227,6 +231,42 @@ public static class Client110AssetsSkillsModule
                     Client110SkillsMailPackets.CommandLockNoticeFromStored(configuration.AsSpan()), token);
             }
         }
+    }
+
+    // Called under the session projection gate. Defer the weekly reset while the player is in combat.
+    internal static async ValueTask<bool> RefreshValorTracesAsync(RouteContext context, ushort sequence,
+        DateTimeOffset now, LocalValorTraceTrade? trade, CancellationToken token)
+    {
+        var snapshot = context.Session.Snapshot;
+        if (snapshot.Get<LocalAccountSnapshot>() is not { Selected: not null } account
+            || snapshot.Get<LocalAssetsSnapshot>() is not { } before || !before.BelongsTo(account))
+            return false;
+        var scene = account.Phase == LocalEntryPhase.Selected
+            ? LocalChannelTownScene.CaptureTown(snapshot, context.Session.Id, account) : null;
+        if (!LocalChannelTownScene.ReadyTownOrClient110Lobby(account, scene)
+            || !LocalAssetsRules.CanMove(account, snapshot.Get<LocalDungeonState>(), snapshot.Get<LocalTownRecovery>(), scene))
+            return false;
+
+        var assets = before;
+        if (LocalInventoryExpiryRules.HasRetirableExpired(before, now, valorTracesOnly: true))
+        {
+            var result = await context.Session.SubmitAsync(new LocalInventoryExpiryCommand { ValorTracesOnly = true }, token);
+            if (result.Outcome is not LocalAssetsOutcome { Result: LocalAssetsStatus.Projected, Assets: { } cleaned })
+            {
+                if (result.Outcome is LocalAssetsOutcome { Result: LocalAssetsStatus.LeaseLost })
+                    throw new ProtocolException("Valor trace expiry lost the account lease");
+                await context.RecordResultAsync("Client110ValorTraceExpiryFailed", (result.Outcome as LocalAssetsOutcome)?.Reason);
+                return false;
+            }
+            assets = cleaned;
+            await ProjectOrdinaryBagChange110Async(context, sequence, before, assets, token);
+            foreach (byte list in new byte[] { 2, LocalItemRules.ExtendedPersonalCargoLocation, 12 })
+                if (BuildCargoChangePacket110(before, assets, list) is { } body)
+                    await NoticeAsync(context, sequence, Client110EntryPackets.CargoNoticeOpcode, body, token);
+        }
+        if (trade is not null)
+            await Client110QuestsCommerceModule.ProjectValorTraceCountsAsync(context, sequence, trade.Counts(assets, now), token);
+        return true;
     }
 
     private sealed class EntryProjectionHandler(IFrameHandler entry) : IFrameHandler
