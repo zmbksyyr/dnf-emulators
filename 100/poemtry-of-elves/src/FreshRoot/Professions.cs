@@ -18,7 +18,7 @@ public static class Professions
         Dictionary<int,int[]> Auto,Dictionary<int,Tool> Tools,Dictionary<int,int> BeadOutput,
         Dictionary<int,int[]> Remove,Dictionary<int,int> Stacks,HashSet<int> Trade,Dictionary<int,string> Names);
     public static readonly Lazy<Rules> Catalog = new(() => {
-        using var data = typeof(Professions).Assembly.GetManifestResourceStream("FreshRoot.professions.json.gz")!;
+        using var data = PvfAssetCache.Open("FreshRoot.professions.json.gz");
         using var gzip = new GZipStream(data,CompressionMode.Decompress);
         return JsonSerializer.Deserialize<Rules>(gzip)!;
     });

@@ -94,11 +94,11 @@ public sealed class MiangCatalog
 
     private MiangCatalog()
     {
-        using (var s = typeof(MiangCatalog).Assembly.GetManifestResourceStream("FreshRoot.miang-catalog.json.gz")!)
+        using (var s = PvfAssetCache.Open("FreshRoot.miang-catalog.json.gz"))
         using (var gz = new GZipStream(s, CompressionMode.Decompress))
             Data = JsonSerializer.Deserialize<CatalogData>(gz)!;
 
-        using (var s = typeof(MiangCatalog).Assembly.GetManifestResourceStream("FreshRoot.miang-dungeons.json.gz")!)
+        using (var s = PvfAssetCache.Open("FreshRoot.miang-dungeons.json.gz"))
         using (var gz = new GZipStream(s, CompressionMode.Decompress))
             Dungeons = JsonSerializer.Deserialize<DungeonData>(gz)!;
 

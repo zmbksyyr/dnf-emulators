@@ -6,7 +6,7 @@ namespace FreshRoot;
 public static class QuestCollectionDrops {
  public sealed record Definition(uint Id,int[] Requirements,int[] Dungeons,int[][] Rules);
  private static readonly Lazy<Dictionary<uint,Definition>> Catalog=new(()=>{
-  var asm=typeof(QuestCollectionDrops).Assembly;using var file=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("quest-collection-drops.json")));
+  var asm=typeof(QuestCollectionDrops).Assembly;using var file=PvfAssetCache.Open("FreshRoot.quest-collection-drops.json");
   var entries=JsonSerializer.Deserialize<Definition[]>(file).ToDictionary(q=>q.Id);
   foreach(var (id,item,count) in ExpertJobs.Collections)
    entries[id]=new Definition(id,new[]{item,count},Array.Empty<int>(),Array.Empty<int[]>());

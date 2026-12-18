@@ -8,7 +8,7 @@ namespace FreshRoot;
 public static class EquipmentAdjustments {
  public sealed record QualityRule(int MinimumPercent,int MaximumPercent,int MinimumLevel,string[] Jobs,string[] Parts,int[] ExcludedRarities,int MinimumItemLevel,int MaximumItemLevel,int Kind,int RequiredRarity);
  public sealed record Catalog(Dictionary<long,QualityRule> Quality,Dictionary<long,byte[][]> Myth,Dictionary<long,long[]> Texture,Dictionary<int,Dictionary<long,int>> TextureCosts);
- public static readonly Lazy<Catalog> Data=new(()=>{using var f=typeof(EquipmentAdjustments).Assembly.GetManifestResourceStream("FreshRoot.equipment-adjustments.json")!;return JsonSerializer.Deserialize<Catalog>(f)!;});
+ public static readonly Lazy<Catalog> Data=new(()=>{using var f=PvfAssetCache.Open("FreshRoot.equipment-adjustments.json");return JsonSerializer.Deserialize<Catalog>(f)!;});
  public static string Part(long item) => CharStore.WornSlotForEquipment(item) switch {11=>"[weapon]",12=>"[shoulder]",13=>"[coat]",14=>"[waist]",15=>"[pants]",16=>"[shoes]",18=>"[support]",19=>"[magic stone]",20=>"[earring]",21=>"[amulet]",22=>"[wrist]",23=>"[ring]",_=>""};
  public static bool Allowed(CharRow row,long source,long target) {
   if(!Data.Value.Quality.TryGetValue(source,out var r))return false;

@@ -23,7 +23,7 @@ public static class EpicQuests
     private static readonly Lazy<Meta> Data = new(() =>
     {
         var asm = typeof(EpicQuests).Assembly;
-        using var input = asm.GetManifestResourceStream("FreshRoot.epic-quests-meta.json")!;
+        using var input = PvfAssetCache.Open("FreshRoot.epic-quests-meta.json");
         return JsonSerializer.Deserialize<Meta>(input)!;
     });
 

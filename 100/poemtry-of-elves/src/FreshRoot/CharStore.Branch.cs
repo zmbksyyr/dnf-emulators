@@ -37,11 +37,11 @@ public sealed partial class CharStore
 public static partial class SkillBranches
 {
     private static readonly Lazy<System.Collections.Generic.Dictionary<int,int[][]>> Grants=new(()=>{
-        var asm=typeof(SkillBranches).Assembly;using var input=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("branch-grants.json")))!;
+        var asm=typeof(SkillBranches).Assembly;using var input=PvfAssetCache.Open("FreshRoot.branch-grants.json");
         return JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<int,int[][]>>(input)!;
     });
     private static readonly Lazy<System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,int[][]>>> InitialGrants=new(()=>{
-        var asm=typeof(SkillBranches).Assembly;using var input=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("initial-job-skills.json")))!;
+        var asm=typeof(SkillBranches).Assembly;using var input=PvfAssetCache.Open("FreshRoot.initial-job-skills.json");
         return JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,int[][]>>>(input)!;
     });
     private static System.Collections.Generic.IEnumerable<int[]> BasicGrants(int job,int branch) {
@@ -71,7 +71,7 @@ public static partial class SkillBranches
         var cached=PvfModuleCache.LoadOrBuild<System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,Metadata>>>("all-job-skills",1,BuildSkillsFromPvf);
         if(cached!=null)return cached;
         // PVF 不可用且无库缓存时回退旧嵌入快照。
-        var asm=typeof(SkillBranches).Assembly;using var input=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("all-job-skills.json")))!;
+        var asm=typeof(SkillBranches).Assembly;using var input=PvfAssetCache.Open("FreshRoot.all-job-skills.json");
         return JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,Metadata>>>(input)!;
     }
     public static SkillCatalog.Def Get(int id,byte grow) => Get(0,id,grow);

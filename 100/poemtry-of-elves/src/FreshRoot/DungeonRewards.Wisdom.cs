@@ -12,7 +12,7 @@ public static partial class DungeonRewards
     public sealed record WisdomPoolItem(long Id, int Weight);
     private static readonly Lazy<Dictionary<string, WisdomPoolItem[]>> WisdomPools = new(() =>
     {
-        using var stream = typeof(DungeonRewards).Assembly.GetManifestResourceStream("FreshRoot.wisdom-pools.json")!;
+        using var stream = PvfAssetCache.Open("FreshRoot.wisdom-pools.json");
         var pools = JsonSerializer.Deserialize<Dictionary<string, WisdomPoolItem[]>>(stream)!;
         foreach (var key in new[] { "1", "2", "3" })
         {
@@ -24,7 +24,7 @@ public static partial class DungeonRewards
     });
     private static readonly Lazy<JsonDocument> WisdomRules = new(() =>
     {
-        using var stream = typeof(DungeonRewards).Assembly.GetManifestResourceStream("FreshRoot.wisdom-drops.json")!;
+        using var stream = PvfAssetCache.Open("FreshRoot.wisdom-drops.json");
         return JsonDocument.Parse(stream);
     });
 

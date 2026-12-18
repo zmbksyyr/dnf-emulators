@@ -2,7 +2,7 @@
 namespace FreshRoot;
 public static class EquipmentCraftCatalog {
  public sealed record Config(Dictionary<long,int[]> Books,Dictionary<long,int> Purify,Dictionary<long,int[]> Tickets,float[][] Rows,float[] Type,float[] Rarity,float[] Rarity100,float[] Cost,float[] Cost100,float[] Bonus);
- public static readonly Lazy<Config> Data=new(()=>{using var f=typeof(EquipmentCraftCatalog).Assembly.GetManifestResourceStream("FreshRoot.equipment-craft.json.gz")!;using var z=new GZipStream(f,CompressionMode.Decompress);return JsonSerializer.Deserialize<Config>(z)!;});
+ public static readonly Lazy<Config> Data=new(()=>{using var f=PvfAssetCache.Open("FreshRoot.equipment-craft.json.gz");using var z=new GZipStream(f,CompressionMode.Decompress);return JsonSerializer.Deserialize<Config>(z)!;});
 }
 public sealed partial class CharStore {
  // 强化券：PVF 脚本为 [equipment reinforcement ticket] <等级> <成功率> `fixed` <-1>，

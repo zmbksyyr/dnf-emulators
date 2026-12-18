@@ -149,7 +149,11 @@ public static class Program
 			int giftCount = GiftCatalog.Warmup();
 			int cargoCount = AccountCargoPolicy.Warmup();
 			int growthCount = GrowthBoosterCatalog.Warmup();
-			log.Write($"DIAG pvf-cache warmup autogen=[{autoReport}] noDrop={noDropCount} quests={questCount} skills={skillCount} equip=[{equipReport}] npcQuests={npcQuestCount} pastQuests={pastQuestCount} rewards={rewardCount} shops={shopCount} emblems={emblemCount} enchants={enchantCount} gifts={giftCount} cargoPolicy={cargoCount} growth={growthCount} ms={cacheWatch.ElapsedMilliseconds}");
+			int battlePassCount = BattlePassCatalog.Warmup();
+			int namedMonsterCount = NamedMonsterCatalog.Warmup();
+			string talismanPoolReport = CharStore.WarmupTalismanPools();
+			string assetReport = PvfAssetCache.WarmupAll();
+			log.Write($"DIAG pvf-cache warmup autogen=[{autoReport}] noDrop={noDropCount} quests={questCount} skills={skillCount} equip=[{equipReport}] npcQuests={npcQuestCount} pastQuests={pastQuestCount} rewards={rewardCount} shops={shopCount} emblems={emblemCount} enchants={enchantCount} gifts={giftCount} cargoPolicy={cargoCount} growth={growthCount} battlePass={battlePassCount} namedMonsters={namedMonsterCount} talisman=[{talismanPoolReport}] {assetReport} ms={cacheWatch.ElapsedMilliseconds}");
 		}
 		catch (Exception ex)
 		{

@@ -92,8 +92,7 @@ public static class UniqueAvatarCatalog
 
     private static Meta Load()
     {
-        using var stream = typeof(UniqueAvatarCatalog).Assembly
-            .GetManifestResourceStream("FreshRoot.unique-avatar.json")
+        using var stream = PvfAssetCache.Open("FreshRoot.unique-avatar.json")
             ?? throw new InvalidDataException("缺少嵌入资源 unique-avatar.json");
         using var doc = JsonDocument.Parse(stream);
         var root = doc.RootElement;

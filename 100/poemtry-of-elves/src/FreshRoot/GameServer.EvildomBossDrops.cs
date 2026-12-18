@@ -3,7 +3,7 @@ namespace FreshRoot;
 public static class EvildomBossRewards {
  public sealed record Pool(int Rarity,int Weight,int[] Items);
  public sealed record Catalog(int Material,Pool[] Pools);
- private static readonly Lazy<Catalog> Data=new(()=>{using var f=typeof(EvildomBossRewards).Assembly.GetManifestResourceStream("FreshRoot.evildom-boss-runes.json")!;var c=JsonSerializer.Deserialize<Catalog>(f)!;if(c.Pools.Sum(p=>p.Weight)!=10000||c.Pools.Any(p=>p.Items.Length==0))throw new InvalidDataException("Invalid PVF rune reward pool");return c;});
+ private static readonly Lazy<Catalog> Data=new(()=>{using var f=PvfAssetCache.Open("FreshRoot.evildom-boss-runes.json");var c=JsonSerializer.Deserialize<Catalog>(f)!;if(c.Pools.Sum(p=>p.Weight)!=10000||c.Pools.Any(p=>p.Items.Length==0))throw new InvalidDataException("Invalid PVF rune reward pool");return c;});
  public static List<(long Item,long Count)> Draw(ushort mode,Random random){
   int count,bright=0;
   switch(mode){case 0:case 6:count=21;break;case 1:int roll=random.Next(4);count=roll<2?25+roll:21;if(roll>=2)bright=roll+2;break;case 2:count=12+random.Next(2);break;default:throw new InvalidDataException("Unsupported Evildom reward mode");}

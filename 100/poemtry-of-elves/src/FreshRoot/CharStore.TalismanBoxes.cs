@@ -8,8 +8,8 @@ namespace FreshRoot;
 public sealed partial class CharStore {
  public sealed record TalismanItem(int Slot,uint Item,byte[] Sockets);
  private sealed record BoxReward(uint Id,string[] Jobs,int[] Grows,int Level);
- private static readonly Lazy<BoxReward[]> TalismanBoxPool=new(()=>{using var input=typeof(CharStore).Assembly.GetManifestResourceStream("FreshRoot.talisman-box-pool.json")!;return JsonSerializer.Deserialize<BoxReward[]>(input)!;});
- private static readonly Lazy<BoxReward[]> SaintTalismanBoxPool=new(()=>{using var input=typeof(CharStore).Assembly.GetManifestResourceStream("FreshRoot.saint-talisman-box-pool.json")!;return JsonSerializer.Deserialize<BoxReward[]>(input)!;});
+ private static Lazy<BoxReward[]> TalismanBoxPool=new(LoadTalismanPool, true);
+ private static Lazy<BoxReward[]> SaintTalismanBoxPool=new(LoadSaintTalismanPool, true);
  private static readonly string[] BoxJobs={"swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter","at mage","demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"};
  public static List<TalismanItem> GetTalismanItems(CharRow row){var data=JsonNode.Parse(row.StateJson)?["talisman_inventory"];return data==null?new():JsonSerializer.Deserialize<List<TalismanItem>>(data.ToJsonString())!;}
  public static readonly HashSet<long> RuneStoneBoxIds = new() { 10317422, 10329039, 490026412, 10321127, 10310787 };

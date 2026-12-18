@@ -2,11 +2,11 @@ using System;using System.Linq;using System.Collections.Generic;using System.Tex
 namespace FreshRoot;
 public static partial class DungeonRewards {
  public sealed record Gear(long Id,int Level,int Rarity,int Weight);
- private static readonly Lazy<Gear[]> Gears=new(()=>{using var f=typeof(DungeonRewards).Assembly.GetManifestResourceStream("FreshRoot.dungeon-rewards.json");return JsonSerializer.Deserialize<Gear[]>(f)!;});
+ private static readonly Lazy<Gear[]> Gears=new(()=>{using var f=PvfAssetCache.Open("FreshRoot.dungeon-rewards.json");return JsonSerializer.Deserialize<Gear[]>(f)!;});
  public static bool IsEquipment(long id)=>Gears.Value.Any(g=>g.Id==id)||QuestRewards.IsEquipment(id);
  // The full gear catalog also contains untranslated CHN templates. Keep it for
  // inventory classification, but never issue unresolved-name templates as cards.
- private static readonly Lazy<HashSet<long>> NamedCardItems=new(()=>{using var f=typeof(DungeonRewards).Assembly.GetManifestResourceStream("FreshRoot.card-reward-items.json")!;return JsonSerializer.Deserialize<HashSet<long>>(f)!;});
+ private static readonly Lazy<HashSet<long>> NamedCardItems=new(()=>{using var f=PvfAssetCache.Open("FreshRoot.card-reward-items.json");return JsonSerializer.Deserialize<HashSet<long>>(f)!;});
  public static uint Card(int level){var all=Gears.Value.Where(g=>g.Level<=level&&g.Rarity is 0 or 1 or 2&&NamedCardItems.Value.Contains(g.Id)).ToArray();if(all.Length==0)throw new System.IO.InvalidDataException("No named card rewards for level "+level);int top=all.Max(g=>g.Level);var pool=all.Where(g=>g.Level>=top-5).ToArray();return checked((uint)pool[Random.Shared.Next(pool.Length)].Id);}
  public static List<(long Item,long Count)> Wisdom(byte difficulty)=>PrepareWisdom(difficulty).Rewards;
 

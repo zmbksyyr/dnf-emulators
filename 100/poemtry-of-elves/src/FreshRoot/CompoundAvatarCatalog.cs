@@ -77,8 +77,7 @@ public static class CompoundAvatarCatalog
 
     private static Dictionary<int, Dictionary<int, CompoundAvatarPool>> Load()
     {
-        using var stream = typeof(CompoundAvatarCatalog).Assembly
-            .GetManifestResourceStream("FreshRoot.compound-avatar.json")
+        using var stream = PvfAssetCache.Open("FreshRoot.compound-avatar.json")
             ?? throw new InvalidDataException("缺少嵌入资源 compound-avatar.json");
         using var doc = JsonDocument.Parse(stream);
         var jobs = new Dictionary<int, Dictionary<int, CompoundAvatarPool>>();

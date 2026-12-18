@@ -2,7 +2,7 @@
 namespace FreshRoot;
 public static class OculusRules {
  public sealed record ModeRules(int Mode,uint Dungeon,int Time,int Day,int Week,int Reward,int[] Recruiting,int[] Waiting,uint[] StartMaps,uint Boss,uint[] Named,uint[] Imposters,uint[] Beasts,uint[] Soryun,int[] CoinBonuses,int[] PrayerBonuses,int[][] Plans,int[]? AttackBonuses=null,int[]? ExtraAttackBonuses=null);
- private static readonly Lazy<ModeRules[]> Data=new(()=>{using var f=typeof(OculusRules).Assembly.GetManifestResourceStream("FreshRoot.oculus-rules.json")!;return JsonSerializer.Deserialize<ModeRules[]>(f)!;});
+ private static readonly Lazy<ModeRules[]> Data=new(()=>{using var f=PvfAssetCache.Open("FreshRoot.oculus-rules.json");return JsonSerializer.Deserialize<ModeRules[]>(f)!;});
  public static ModeRules For(ushort mode)=>Data.Value.FirstOrDefault(r=>r.Mode==mode)??Data.Value.Single(r=>r.Mode==0);
  public static byte[] CountsPacket(CharStore.DungeonCounts c,ushort mode){
   var b=new byte[22];foreach(int m in new[]{0,2,6}){b[m]=(byte)Math.Clamp(c.OculusDaily,0,127);b[7+m]=(byte)Math.Clamp(c.OculusWeekly,0,127);b[14+m]=(byte)Math.Clamp(c.OculusRewardWeekly,0,127);}

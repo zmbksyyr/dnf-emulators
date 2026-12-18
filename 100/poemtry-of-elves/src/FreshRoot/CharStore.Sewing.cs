@@ -13,7 +13,7 @@ public sealed partial class CharStore {
   return CommitCharacterState(expected,WithInventory(expected.StateJson,inv),cost);
  }
  private sealed record SewingGroup(int Kind,int Weight,int[][] Rows);
- private static readonly Lazy<SewingGroup[]> SewingPool=new(()=>{using var f=typeof(CharStore).Assembly.GetManifestResourceStream("FreshRoot.sewing-pool.json.gz")!;using var z=new System.IO.Compression.GZipStream(f,System.IO.Compression.CompressionMode.Decompress);return System.Text.Json.JsonSerializer.Deserialize<SewingGroup[]>(z)!;});
+ private static readonly Lazy<SewingGroup[]> SewingPool=new(()=>{using var f=PvfAssetCache.Open("FreshRoot.sewing-pool.json.gz");using var z=new System.IO.Compression.GZipStream(f,System.IO.Compression.CompressionMode.Decompress);return System.Text.Json.JsonSerializer.Deserialize<SewingGroup[]>(z)!;});
  public (CharRow Row,int Slot,long Item,int Kind,int Tier) OpenSewing(CharRow expected,int sourceSlot,int keySlot=-1){
   if(expected==null)return(null,0,0,0,0);var inv=GetInventory(expected);var source=inv.FirstOrDefault(i=>i.Slot==sourceSlot&&i.ItemId==490710946&&i.Count>0);if(source.ItemId==0||inv.Where(i=>i.ItemId==490710947).Sum(i=>i.Count)<2)return(null,0,0,0,0);
   if(keySlot>=0&&!inv.Any(i=>i.Slot==keySlot&&i.ItemId==490710947&&i.Count>0))return(null,0,0,0,0);

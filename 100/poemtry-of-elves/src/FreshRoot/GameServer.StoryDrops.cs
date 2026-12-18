@@ -13,7 +13,7 @@ public static partial class DungeonRewards
         double[] Party, int[][] Gold, int[][] Ranges, int[][] Gear, int[][] Stacks);
     private static readonly Lazy<StoryRules> Story = new(() =>
     {
-        using var input = typeof(DungeonRewards).Assembly.GetManifestResourceStream("FreshRoot.story-drops.json.gz")!;
+        using var input = PvfAssetCache.Open("FreshRoot.story-drops.json.gz");
         using var gzip = new GZipStream(input, CompressionMode.Decompress);
         return JsonSerializer.Deserialize<StoryRules>(gzip)!;
     });
@@ -23,7 +23,7 @@ public static partial class DungeonRewards
     // difficulty rates followed by five counts. Conditional lists stay separate.
     private static readonly Lazy<ILookup<(int Source,int Key),int[]>> MaterialRules = new(() =>
     {
-        using var input = typeof(DungeonRewards).Assembly.GetManifestResourceStream("FreshRoot.story-materials.json")!;
+        using var input = PvfAssetCache.Open("FreshRoot.story-materials.json");
         return JsonSerializer.Deserialize<int[][]>(input)!.ToLookup(r => (r[0],r[1]));
     });
 
@@ -35,7 +35,7 @@ public static partial class DungeonRewards
     // rate in ppm and count or five difficulty rates followed by five counts.
     private static readonly Lazy<ILookup<(int Source,int Key),int[]>> ExtraRules = new(() =>
     {
-        using var input = typeof(DungeonRewards).Assembly.GetManifestResourceStream("FreshRoot.story-extra-drops.json")!;
+        using var input = PvfAssetCache.Open("FreshRoot.story-extra-drops.json");
         var rows = JsonSerializer.Deserialize<int[][]>(input)!;
         if (rows.Any(r => r.Length != (r[0] >= 2 ? 14 : 6) || r[0] is <0 or >3 ||
                           r[3] is not (9 or 65 or 233 or 289)) ||
@@ -48,7 +48,7 @@ public static partial class DungeonRewards
     // Monster, five difficulty rates, then (page ID, relative weight) pairs.
     private static readonly Lazy<ILookup<int,int[]>> StoryBooks = new(() =>
     {
-        using var input=typeof(DungeonRewards).Assembly.GetManifestResourceStream("FreshRoot.story-book-drops.json")!;
+        using var input=PvfAssetCache.Open("FreshRoot.story-book-drops.json");
         var groups=JsonSerializer.Deserialize<int[][]>(input)!;
         if(groups.Any(g=>g.Length<8 || g.Length%2!=0 || g.Skip(6).Any(x=>x<=0)))
             throw new System.IO.InvalidDataException("Invalid story book group");
