@@ -10,17 +10,9 @@ using System.Security.Cryptography;
 namespace FreshRoot;
 
 // Frozen from this server's Script.pvf. No reward IDs supplied by a client are trusted.
-public static class GiftCatalog
+public static partial class GiftCatalog
 {
-    private static readonly Lazy<Dictionary<long,string>> Definitions = new(() => Load("gift-resources"));
     private static readonly Lazy<Dictionary<long,string>> Kinds = new(() => EquipmentCatalog.Kinds);
-    private static Dictionary<long,string> Load(string name)
-    {
-        var asm=typeof(GiftCatalog).Assembly;
-        using var raw=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith(name+".json.gz")))!;
-        using var gzip=new GZipStream(raw,CompressionMode.Decompress);
-        return JsonSerializer.Deserialize<Dictionary<long,string>>(gzip)!;
-    }
     public static bool IsTitle(long id) => Kinds.Value.TryGetValue(id, out var kind) && kind == "[title name]";
     public static bool IsCreature(long id) => Kinds.Value.TryGetValue(id, out var kind) && kind.Contains("creature");
     public static int AvatarSlot(long id)

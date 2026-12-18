@@ -1,7 +1,6 @@
 ﻿using System;using System.IO;using System.Linq;using System.Collections.Generic;using System.Text.Json;using System.Text.Json.Nodes;using System.IO.Compression;using System.Threading.Tasks;using Npgsql;
 namespace FreshRoot;
-public static class AccountCargoPolicy {
- private static readonly Lazy<Dictionary<long,string>> Attach=new(()=>{using var f=typeof(AccountCargoPolicy).Assembly.GetManifestResourceStream("FreshRoot.account-cargo-policy.json.gz");using var z=new GZipStream(f,CompressionMode.Decompress);return JsonSerializer.Deserialize<Dictionary<long,string>>(z);});
+public static partial class AccountCargoPolicy {
  public static bool Allows(long item,bool unsealed){var attach=Attach.Value.GetValueOrDefault(item);return attach is "[trade]" or "[free]" or "[account]" or "[trade limit]" or "[trade limit] 1" || !unsealed&&attach is "[sealing]" or "[sealing trade]";}
 }
 public sealed partial class CharStore {
