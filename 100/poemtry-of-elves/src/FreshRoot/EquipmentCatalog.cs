@@ -40,6 +40,20 @@ public static class EquipmentCatalog
         ["[ring]"] = 23
     };
 
+    // 服务端自定义时装（狂风套，仅存在于 unique-avatars.json / 展示变体，不在 PVF 装备列表中），
+    // 保留其部位类别，避免自定义装扮丢失槽位识别。
+    private static readonly Dictionary<long, string> CustomAvatarKinds = new()
+    {
+        [412550318] = "[hat avatar]",
+        [412560226] = "[hair avatar]",
+        [412570182] = "[face avatar]",
+        [412500277] = "[coat avatar]",
+        [412510243] = "[pants avatar]",
+        [412540248] = "[shoes avatar]",
+        [412520229] = "[breast avatar]",
+        [412530208] = "[waist avatar]"
+    };
+
     private static Lazy<Payload> Data = new(Load, true);
     private static string _lastBuildReport = "";
 
@@ -126,6 +140,7 @@ public static class EquipmentCatalog
                 repair[row.Id] = new[] { row.RepairPrice, row.Grade, row.Dur };
         }
 
+        foreach (var kv in CustomAvatarKinds) kinds.TryAdd(kv.Key, kv.Value);
         _lastBuildReport = $"items={meta.Count} wear={wear.Count} kinds={kinds.Count} price={price.Count} repair={repair.Count}";
         return new Payload(meta, wear, kinds, price, repair);
     }

@@ -6,10 +6,39 @@ using System.Text.Json.Nodes;
 namespace FreshRoot;
 public static class NpcQuests {
  public sealed record Definition(uint Id,string Type,int[] Data);
- private static readonly Lazy<Dictionary<uint,Definition>> Catalog=new(()=>{
+ public const int CacheSchemaVersion=1;
+ private static Lazy<Dictionary<uint,Definition>> Catalog=new(Load,true);
+ public static void ResetForTests()=>Catalog=new Lazy<Dictionary<uint,Definition>>(Load,true);
+ public static int Warmup()=>Catalog.Value.Count;
+ private static Dictionary<uint,Definition> Load(){
+  var cached=PvfModuleCache.LoadOrBuild<Definition[]>("npc-quests",CacheSchemaVersion,BuildFromPvf);
+  if(cached!=null)return cached.ToDictionary(q=>q.Id);
   var a=typeof(NpcQuests).Assembly;using var f=a.GetManifestResourceStream(a.GetManifestResourceNames().Single(n=>n.EndsWith("npc-quests.json")));
   return JsonSerializer.Deserialize<Definition[]>(f).ToDictionary(q=>q.Id);
- });
+ }
+ private static Definition[]? BuildFromPvf(){
+  if(!PvfResources.TryGetList("list/quest.lst",out var list))return null;
+  var result=new List<Definition>();
+  foreach(var kv in list){
+   if(!PvfResources.TryRead(kv.Value,out var text))continue;
+   string type=Section(text,"type");
+   if(type!="`[meet npc]`"&&type!="`[seek n meet npc]`")continue;
+   string data=SectionRaw(text,"int data");
+   var nums=new List<int>();
+   foreach(var part in data.Split((char[])null,StringSplitOptions.RemoveEmptyEntries))
+    if(int.TryParse(part,out int n))nums.Add(n);
+   result.Add(new Definition(kv.Key,type,nums.ToArray()));
+  }
+  return result.Count>0?result.ToArray():null;
+ }
+ private static string Section(string text,string tag){
+  var m=System.Text.RegularExpressions.Regex.Match(text,"(?im)^\\["+System.Text.RegularExpressions.Regex.Escape(tag)+@"\]\s*\r?\n([^\r\n]*)");
+  return m.Success?m.Groups[1].Value.Trim():"";
+ }
+ private static string SectionRaw(string text,string tag){
+  var m=System.Text.RegularExpressions.Regex.Match(text,"(?im)^\\["+System.Text.RegularExpressions.Regex.Escape(tag)+@"\]\s*\r?\n([\s\S]*?)(?=^\[(?:/"+System.Text.RegularExpressions.Regex.Escape(tag)+@"|[^\]]+)\]\s*$|\z)");
+  return m.Success?m.Groups[1].Value.Trim():"";
+ }
  public static bool Handles(uint id)=>Catalog.Value.ContainsKey(id);
  public static bool Eligible(CharRow row,uint id)=>row!=null&&Handles(id)&&QuestCatalog.CharacterEligible(row,id)&&CharStore.GetAcceptedQuests(row).Contains(id)&&!CharStore.GetCompletedQuests(row).Contains(id);
  public static uint Remaining(CharRow row,uint id){

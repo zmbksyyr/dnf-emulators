@@ -140,7 +140,10 @@ public static class Program
 			int questCount = QuestCatalog.Warmup();
 			int skillCount = SkillBranches.Warmup();
 			string equipReport = EquipmentCatalog.Warmup();
-			log.Write($"DIAG pvf-cache warmup autogen=[{autoReport}] noDrop={noDropCount} quests={questCount} skills={skillCount} equip=[{equipReport}] ms={cacheWatch.ElapsedMilliseconds}");
+			int npcQuestCount = NpcQuests.Warmup();
+			int pastQuestCount = PastQuests.Warmup();
+			int rewardCount = QuestRewards.Warmup();
+			log.Write($"DIAG pvf-cache warmup autogen=[{autoReport}] noDrop={noDropCount} quests={questCount} skills={skillCount} equip=[{equipReport}] npcQuests={npcQuestCount} pastQuests={pastQuestCount} rewards={rewardCount} ms={cacheWatch.ElapsedMilliseconds}");
 		}
 		catch (Exception ex)
 		{

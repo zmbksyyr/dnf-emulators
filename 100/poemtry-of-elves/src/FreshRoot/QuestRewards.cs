@@ -6,18 +6,25 @@ using System.Text.Json;
 
 namespace FreshRoot;
 
-public static class QuestRewards
+public static partial class QuestRewards
 {
     public sealed record QuestEntry(int Lv, uint Exp, long Diff, int Epic, int Ign, long Gold, long[][] Fix, long[][] Sel);
     private sealed record Payload(long[] ExpTable, int[] GoldTable, Dictionary<string, QuestEntry> Quests, Dictionary<string, int>? ItemCats = null);
 
-    private static readonly Lazy<Payload> Data = new(() =>
+    public const int CacheSchemaVersion = 1;
+    private static Lazy<Payload> Data = new(Load, true);
+    public static int Warmup() => Data.Value.Quests.Count;
+    public static int ItemCategoryCount => ItemCatMap.Value.Count;
+    public static void ResetForTests() => Data = new Lazy<Payload>(Load, true);
+    private static Payload Load()
     {
+        var cached = PvfModuleCache.LoadOrBuild<Payload>("quest-rewards", CacheSchemaVersion, BuildFromPvf);
+        if (cached != null) return cached;
         var asm = typeof(QuestRewards).Assembly;
         using var raw = asm.GetManifestResourceStream("FreshRoot.quest-rewards.json.gz")!;
         using var gz = new GZipStream(raw, CompressionMode.Decompress);
         return JsonSerializer.Deserialize<Payload>(gz)!;
-    });
+    }
 
     private static readonly Lazy<Dictionary<long, int>> ItemCatMap = new(() =>
     {
