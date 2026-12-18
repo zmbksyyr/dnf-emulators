@@ -125,8 +125,7 @@ public static class LocalSkillsModule
             ValueTask Locks(LocalCharacter actor,CancellationToken ct)
             {
                 var displayed=LocalSkillBuilds.Display(actor,LocalSkillBuilds.IsDuel(context.Session.Snapshot.Get<LocalChannelState>()));
-                var configuration=displayed.Gameplay.CommandLocks?.ToArray()??EmptyCommandLocks();
-                return context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,376,packet.Sequence,LocalSkillsPackets.CommandLocks(configuration)),ct);
+                return context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,376,packet.Sequence,CommandLocksBody(displayed)),ct);
             }
             async ValueTask BindWeapon(byte[] frame,CancellationToken ct)
             {
@@ -147,6 +146,8 @@ public static class LocalSkillsModule
             }
         }
     }
+    internal static byte[] CommandLocksBody(LocalCharacter character)=>
+        LocalSkillsPackets.CommandLocks(character.Gameplay.CommandLocks?.ToArray()??EmptyCommandLocks());
     private static byte[] EmptyCommandLocks()
     {
         var configuration=Enumerable.Repeat((byte)255,512).ToArray();configuration[186]=configuration[187]=0;return configuration;

@@ -62,7 +62,7 @@ public static class NativeFinishedModule
             registered.Add(route.Key);
             if(route.Key is not {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1})
             {yield return route;continue;}
-            IFrameHandler handler=route.Key.Opcode is 4 or 8 or 63 or 120 or 143
+            IFrameHandler handler=route.Key.Opcode is 4 or 8 or 36 or 63 or 120 or 143
                 ?new PushAfter(route.Value,battlePass,schedule):route.Value;
             if(RosterReplies.ContainsKey(route.Key.Opcode))handler=new BeforeSelection(handler);
             yield return new(route.Key,handler);
@@ -184,6 +184,11 @@ public static class NativeFinishedModule
     // 与 108 中隐藏的活动 2531 保持一致，避免套用样本账号的回归奖励可领状态和欢迎信。
     // N1141 已由 LocalClassChangeModule 在加载角色时发送。补发零表会抹掉次数和资格。
     public static bool Sent(NativeFinishedTemplates.Push push)=>push.Opcode is not (1141 or 1811 or 1935);
+    // Opening exit has its own short town sequence. The full first-login list is
+    // for regular town entry and must not start another guide during this transition.
+    private static readonly NativeFinishedTemplates.Push[] AfterOpening=[
+        ..NativeFinishedTemplates.AfterBootstrap.Where(p=>p.Opcode is 183 or 1896),
+        NativeFinishedTemplates.AfterSelect.Single(p=>p.Opcode==108)];
     private sealed class PushAfter(IFrameHandler inner,Func<LocalBattlePassDefinition?>? battlePass,LocalBattlePassSchedule? schedule) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -192,14 +197,15 @@ public static class NativeFinishedModule
             // 先回 1/143 再推的话客户端不会发 1/1873，所以先推再交给原处理器回 1/143。
             if(packet.Opcode==143&&InTown(context.Session)&&FirstBootstrap(context.Session))
             {
-                await SendPushes(NativeFinishedTemplates.AfterBootstrap,"before",packet,context,token);
+                var recovery=context.Session.Snapshot.Get<LocalTownRecovery>();
+                bool opening=context.Session.Snapshot.Get<LocalAccountSnapshot>() is {} player&&recovery?.AtTutorialReturn(player)==true;
+                await SendPushes(opening?AfterOpening:NativeFinishedTemplates.AfterBootstrap,"before",packet,context,token);
                 var early=await inner.HandleAsync(packet,context,token);
-                var earlyFlags=Sessions.GetOrCreateValue(context.Session);Func<CancellationToken,Task>[] earlyActions;
-                lock(earlyFlags){earlyActions=[..earlyFlags.Actions];earlyFlags.Actions.Clear();}
-                foreach(var action in earlyActions)await action(token);
+                await FlushDeferred(context,token);
                 return early;
             }
             var result=await inner.HandleAsync(packet,context,token);
+            if(packet.Opcode==36&&result.Outcome!="LocalEntryTutorialReturnEcho")return result;
             // 返回选角不换连接。只有新的选角成功才开始下一轮城镇初始化。
             bool selected=packet.Opcode==4&&result.Outcome=="LocalEntrySelected";
             if(selected)
@@ -210,6 +216,7 @@ public static class NativeFinishedModule
             await FlushDeferred(context,token);
             NativeFinishedTemplates.Push[]? pushes=packet.Opcode switch
             {
+                36 when result.Outcome=="LocalEntryTutorialReturnEcho"&&FirstBootstrap(context.Session)=>AfterOpening,
                 8 when FirstLoginMode&&result.Outcome.Contains("List",StringComparison.Ordinal)=>AfterList(context),
                 4 when FirstLoginMode&&selected=>AfterSelect,
                 63 when FirstLoginMode&&result.Outcome.Contains("AccountInfo",StringComparison.Ordinal)=>NativeFinishedTemplates.AfterAccountInfo,

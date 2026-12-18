@@ -7,7 +7,7 @@ namespace Serve100.Host;
 public static class LocalTutorialModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes)
-        =>routes.Select(route=>route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:39 or 42 or 46 or 120 or 143}
+        =>routes.Select(route=>route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:39 or 46 or 120 or 143}
             ?new KeyValuePair<RouteKey,IFrameHandler>(route.Key,new Handler(route.Value)):route);
     public static async ValueTask ProjectCompletionAsync(LocalTutorialOutcome outcome,RouteContext context,ushort sequence,CancellationToken token)
     {
@@ -16,32 +16,51 @@ public static class LocalTutorialModule
             (23,LocalEntryPackets.Area(actor)),(24,LocalEntryPackets.Town(actor))})
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
     }
+    // Both the skipped and cleared openings acknowledge C42 before rebuilding the town actor.
+    // Keep this inside the revival projection gate, after the return and completion commits.
+    internal static async ValueTask<RouteResult> ReturnAsync(LocalRevivalOutcome returned,LocalTownRecovery recovery,
+        RouteContext context,ushort sequence,CancellationToken token)
+    {
+        if(returned.Account.Selected?.Gameplay.Tutorial is {Completed:true})
+        {
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,42,sequence,LocalEntryPackets.Ack()),token);
+            return new("LocalRevivalReturned","Tutorial return replay");
+        }
+        var done=await context.Session.SubmitAsync(new LocalTutorialCompleteCommand(recovery.RunId),token);
+        if(done.Outcome is not LocalTutorialOutcome {Completed:true,Account.Selected:{} character,Assets:{} assets} outcome
+            ||!recovery.AtTutorialReturn(outcome.Account))
+            throw new ProtocolException("Tutorial completion was not committed for this return");
+        LocalAssetsRules.Validate(assets,outcome.Account);
+        var actor=LocalEntryModule.View(character);
+        (byte Class,ushort Opcode,byte[] Body)[] projection=[
+            (1,42,LocalEntryPackets.Ack()),
+            (0,2,LocalActorProjection.Mode0(context,actor)),
+            (0,23,LocalEntryPackets.Area(actor)),(0,24,LocalEntryPackets.Town(actor)),
+            (0,2,LocalActorProjection.Mode1(context,actor,full:true)),
+            (0,19,LocalSkillsModule.SkillsBody(character)),(0,376,LocalSkillsModule.CommandLocksBody(character)),
+            (0,14,LocalAssetsPackets.EquippedItems(assets.Worn.Select(LocalAssetsModule.ItemView).ToArray())),
+            (0,120,LocalEntryPackets.TownScene()),(0,36,LocalEntryPackets.Fatigue(actor)),(0,1330,LocalRaidPackets.GuideStatus())];
+        var frames=projection.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,sequence,p.Body)).ToArray();
+        await context.RecordResultAsync("LocalTutorialCompleted","Opening and return committed; UI=NOT_OBSERVED");
+        foreach(var frame in frames)await context.SendAsync(frame,token);
+        return new("LocalRevivalReturned");
+    }
     private sealed class Handler(IFrameHandler inner):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var before=context.Session.Snapshot.Get<LocalAccountSnapshot>();
             bool native=Serve100.Protocol.Native.NativeGameCodec.Enabled;
-            // 原生客户端：教程副本按普通副本走完通关、结算、翻牌，玩家 1/42 离开时才记完成并回城。
-            if(packet.Opcode==42&&native&&before?.Selected is {Gameplay.Tutorial.Completed:false}
-                &&context.Session.Snapshot.Get<LocalDungeonState>() is {Gate:LocalTutorialRules.Gate})
-            {
-                var left=await inner.HandleAsync(packet,context,token);
-                var done=await context.Session.SubmitAsync(new LocalTutorialCompleteCommand(),token);
-                var outcome=done.Outcome as LocalTutorialOutcome??throw new ProtocolException("Unexpected opening completion result");
-                await context.RecordResultAsync(outcome.Completed?"LocalTutorialCompleted":"LocalTutorialCompletionRejected",outcome.Reason);
-                return left;
-            }
-            // 教程副本没有 1/117 首领确认，也就没有结算入场凭据，这次 1/46 不回包。
+            // 开场没有普通副本的 1/117 结算凭据，保留独立的 1/46 处理。
             if(packet.Opcode==46&&native&&before?.Selected is {Gameplay.Tutorial.Completed:false}
                 &&context.Session.Snapshot.Get<LocalDungeonState>() is {Gate:LocalTutorialRules.Gate})
             {
                 LocalDungeonSettlementPackets.ReadPlayResult(packet.Body);
-                await context.RecordResultAsync("LocalTutorialPlayResult","Opening play result accepted without settlement; no reply (finished server sends none)");
+                await context.RecordResultAsync("LocalTutorialPlayResult","Opening play result accepted without ordinary settlement");
                 return new("LocalTutorialPlayResult");
             }
             var result=await inner.HandleAsync(packet,context,token);
-            if(packet.Opcode is 42 or 46)return result;
+            if(packet.Opcode==46)return result;
             var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
             if(!native&&result.Outcome is "LocalDungeonCombatAccepted" or "LocalDungeonCombatReplay"
                 &&account?.Selected is {Gameplay.Tutorial.Completed:false}

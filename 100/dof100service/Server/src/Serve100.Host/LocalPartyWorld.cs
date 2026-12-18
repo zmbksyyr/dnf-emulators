@@ -395,7 +395,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         finally{_gate.Release();}
     }
 
-    /// <summary>副本结算/回城后，客户端用真实的 C35 城镇位置确认；此时重新把 actor 加入原城镇场景。</summary>
+    /// <summary>普通回城由 C35 确认，教程回城也可由阶段 31 后的 C120 确认。确认后重新加入城镇场景。</summary>
     public async ValueTask<bool> ReturnToTownAsync(GameSession session,LocalCharacterView view,CancellationToken token)
     {
         await _gate.WaitAsync(token);

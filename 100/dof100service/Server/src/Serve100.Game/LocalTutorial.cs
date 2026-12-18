@@ -6,14 +6,14 @@ namespace Serve100.Game;
 public sealed record LocalTutorialProgress(uint Dungeon,string ResourceHash,LocalTownPoint ReturnPoint,bool Completed=false);
 public sealed record LocalTutorialDefinition(byte Job,LocalDungeonDefinition Dungeon,LocalTownPoint ReturnPoint,string Hash);
 public interface ILocalTutorialCatalog { LocalTutorialDefinition? Get(byte job); }
-public sealed record LocalTutorialCompleteCommand:SessionCommand;
+public sealed record LocalTutorialCompleteCommand(Guid ReturnRun=default):SessionCommand;
 public sealed record LocalTutorialFinishRunCommand(Guid RunId):SessionCommand;
 public sealed record LocalTutorialAutoEntryCommand(long Epoch,ushort Character,string ResourceHash):SessionCommand;
 public sealed record LocalTutorialCompletionPlan(LocalCharacter Character,LocalAssetsSnapshot Assets,LocalTutorialDefinition Definition);
 public sealed record LocalTutorialOutcome(bool Completed,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,string? Reason=null):IModuleOutcome
 {
     public string Status=>Completed?"TutorialCompleted":"TutorialRejected";
-    // 原生 C42 先登记回城，再提交教程完成。保留已有的 LocalTownRecovery，交给首次有效 C35 消费。
+    // 原生 C42 完成教程后保留该次回城标记，等待有效位置或开场结束同步。
     public ImmutableArray<IModuleState> StateChanges=>Completed&&Assets is not null?
         [Account,Assets,LocalDungeonState.Empty,LocalDungeonSettlementState.Empty,LocalDungeonPendingConfirmationState.Empty]:[];
 }
@@ -125,6 +125,11 @@ public sealed class LocalTutorialExecutor(ILocalEntryStore entryStore,ILocalAsse
                 }
                 catch{write.Dispose();throw;}
             }
+            if(command is LocalTutorialCompleteCommand {ReturnRun:var returnRun}&&returnRun!=Guid.Empty
+                &&(context.Snapshot.Get<LocalTownRecovery>() is not {TutorialReturn:true,SelectorOnly:false} pending
+                    ||pending.RunId!=returnRun||!pending.Current(account)
+                    ||context.Snapshot.Get<LocalDungeonState>() is not {Phase:LocalDungeonPhase.Idle}))
+                return Reject("Tutorial return no longer belongs to the selected opening");
             if(command is LocalTutorialFinishRunCommand finish)
                 LocalTutorialRules.RequireClearedOpening(account,assets,definition,context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty,finish.RunId);
             if(!towns.AllowsPosition(c,definition.ReturnPoint)||towns.IsRoom(definition.ReturnPoint.Town,definition.ReturnPoint.Area))

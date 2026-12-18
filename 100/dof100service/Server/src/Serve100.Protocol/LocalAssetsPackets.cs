@@ -93,6 +93,16 @@ public static class LocalAssetsPackets
         if(!weapon.Equipment || weapon.Slot!=12)throw new ProtocolException("Ordinary weapon update requires native slot12");
         return new PacketWriter(3+ItemCore.Native).U8(3).U16(1).Raw(ItemCore.Widen(ItemRow(weapon))).Bytes();
     }
+    // A scene refresh lists equipped items only. Empty rows are removal instructions.
+    public static byte[] EquippedItems(IReadOnlyList<LocalBagItemView> items)
+    {
+        if(items.Count>OrdinaryWearSlots.Length||items.Select(row=>row.Slot).Distinct().Count()!=items.Count
+            ||items.Any(row=>!row.Equipment||!OrdinaryWearSlots.Contains(row.Slot)))
+            throw new ProtocolException("Invalid equipped item update");
+        var writer=new PacketWriter(3+items.Count*ItemCore.Native).U8(3).U16(checked((ushort)items.Count));
+        foreach(var item in items.OrderBy(row=>row.Slot))writer.Raw(ItemCore.Widen(ItemRow(item)));
+        return writer.Bytes();
+    }
     public static byte[] OrdinaryWornSet(IReadOnlyList<LocalBagItemView> items,bool compactMedal=false)
     {
         var slots=compactMedal?CompactWearSlots:OrdinaryWearSlots;
