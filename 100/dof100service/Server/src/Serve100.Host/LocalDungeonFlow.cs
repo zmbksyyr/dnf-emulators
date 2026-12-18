@@ -214,15 +214,18 @@ internal static class LocalDungeonFlow
             await LocalRaidModule.BoardAsync(context,sequence,token,entered:true,status:true);
             return;
         }
-        bool opening=Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Run.Gate==LocalTutorialRules.Gate;
-        // The opening already bound the actor before N28/N29.
-        if(!opening)await Notice(2,LocalActorProjection.Mode1(context,actor,full:true));
+        bool native=Serve100.Protocol.Native.NativeGameCodec.Enabled;
+        // Native Mode1 already included all worn rows before N28/N29. Rebinding
+        // after the map starts replaces the actor that owns the weapon appearance.
+        if(!native)await Notice(2,LocalActorProjection.Mode1(context,actor,full:true));
         if(outcome.Oculus is null&&!context.NativePartyNotices)await Notice(9,LocalActorProjection.ActorDisplayAdd(context,actor,false));
         await Notice(120,LocalEntryPackets.TownScene());
-        // 原生客户端进教程：0/120 之后还要发 0/14 已穿装备、0/13、0/1330，然后才回 1/143。
-        if(opening&&(outcome.Assets??context.Session.Snapshot.Get<LocalAssetsSnapshot>()) is {} openingAssets)
+        // Only refresh actual ordinary equipment. Empty N14 rows would remove slots.
+        if(native && (!selected.Worn.IsEmpty || outcome.Run.Gate==LocalTutorialRules.Gate))
+            await Notice(14,LocalAssetsPackets.EquippedItems(selected.Worn.Select(LocalAssetsModule.ItemView).ToArray()));
+        if(native && outcome.Run.Gate==LocalTutorialRules.Gate
+            && (outcome.Assets??context.Session.Snapshot.Get<LocalAssetsSnapshot>()) is {} openingAssets)
         {
-            await Notice(14,LocalAssetsPackets.EquippedItems(openingAssets.Worn.Select(LocalAssetsModule.ItemView).ToArray()));
             // N13 list 0 replaces the ordinary bag. A zero-filled body declares
             // zero rows, dropping even the wallet rows sent on first entry.
             await Notice(13,LocalAssetsModule.BagPacket(openingAssets));

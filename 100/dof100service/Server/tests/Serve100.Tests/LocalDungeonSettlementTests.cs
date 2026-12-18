@@ -29,6 +29,8 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Dungeon equipment movement allows living loaded combat while preserving loading recovery and cargo restrictions",ClearedEquipmentGates);
         yield return("Dungeon combat and cleared equipment TCP wear unequip occupied swap replay SQL rollback and cold reload preserve receipts",ClearedEquipmentTcp);
         yield return("Dungeon equipment TCP retains actor and scene across swap unequip replay and adjacent room loading",EquipmentRoomTcp);
+        yield return("Dungeon native entry binds weapon avatar and weapon once before the room and refreshes equipped rows",DungeonWeaponAvatar);
+        yield return("Dungeon special equipment moves refresh avatars pets and artifacts without rebuilding actors",DungeonSpecialMoves);
         yield return("Dungeon 85 counter attack fleeing soldiers commit uncredited script removal",CounterAttackFleeCleanup);
         yield return("Dungeon 141 dummy-only boss room self-dependent reason7 cleanup reaches settlement",DummyOnlyBossRoomCleanup);
         yield return("Dungeon 92 haze city ending movie boss counts as boss-room cleanup",HazeCityEndingMovieBossCleanup);

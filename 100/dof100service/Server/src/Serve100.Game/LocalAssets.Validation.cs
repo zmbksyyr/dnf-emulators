@@ -29,6 +29,8 @@ public static partial class LocalAssetsRules
         if(before.Premium!=next.Premium&&(contractGrant is null||next.Premium!=contractGrant.Premium))
             throw new InvalidDataException("Account premium changes require their dedicated purchase proof");
         LocalCharacterRenameRules.RequireUnchanged(previous,character);
+        if(!LocalWeaponSkinRules.Same(previous.Gameplay.WeaponSkins,character.Gameplay.WeaponSkins))
+            throw new InvalidDataException("Weapon skin state requires its dedicated proof");
         if(previous.Gameplay.AuraSkinUnlocked!=character.Gameplay.AuraSkinUnlocked||previous.Gameplay.PetSkinUnlocked!=character.Gameplay.PetSkinUnlocked)
             throw new InvalidDataException("Aura skin unlock requires its dedicated ticket proof");
         if(before.TreasureGauge!=next.TreasureGauge)throw new InvalidDataException("Treasure gauge changes require their dedicated lucky-box proof");
@@ -80,6 +82,9 @@ public static partial class LocalAssetsRules
         var transferred=ValidateMailTransfers(previous.Gameplay.Mailbox,character.Gameplay.Mailbox,before,next);
         var original=oldItems.Concat(oldReserved).ToDictionary(x=>x.InstanceId);
         var inventory=LocalItemRules.All(next);var reserved=character.Gameplay.ReservedAssets();
+        if(inventory.Any(row=>row.Location==12&&row.Template.TemplateId==LocalWeaponSkinRules.CharacterSkin
+            &&!oldItems.Any(old=>old.Location==12&&old.InstanceId==row.InstanceId)))
+            throw new InvalidDataException("Character-bound weapon skins cannot enter account cargo");
         foreach(var row in inventory.Where(row=>row.Location==0&&LocalMedalInventory.IsMedal(row.Template)))
             if(!oldItems.Any(old=>LocalItemRules.Same(old,row)))
                 throw new InvalidDataException("A medal grant or move must use its native inventory38");

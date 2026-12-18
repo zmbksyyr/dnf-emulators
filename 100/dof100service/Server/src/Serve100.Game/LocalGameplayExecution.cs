@@ -90,23 +90,23 @@ public sealed class LocalGameplayCharacterTemplates(ILocalCharacterTemplates inn
     // 教程完成本来只改 Completed 和返回点（LocalTutorialRules.Complete），新角色出生点就是返回点 38/0/1677,222，
     // 所以建角直接写 Completed=true，1/4 首登尾部发 03 01 1E 1F 后正常进城。SERVE100_TUTORIAL_SKIP=0 关闭。
     private static bool SkipOpening=>Environment.GetEnvironmentVariable("SERVE100_TUTORIAL_SKIP")=="1"; // 默认关：成品服新号照常进教程
-    public LocalCharacterTemplate? Get(byte job)
-    {
-        var template=inner.Get(job);
-        return template is null?null:template with {Gameplay=LocalGameplayInitialization.Initialize(job,template.Stats,
-            template.Gameplay,skills,progression,(clock??(()=>DateTimeOffset.UtcNow))()) with
-            {Tutorial=tutorials?.Get(job) is {} opening?new(opening.Dungeon.Id,opening.Hash,opening.ReturnPoint,SkipOpening):null},
-            StarterEquipment=Starter(job,template.CreateEquipmentIds)};
-    }
+    public LocalCharacterTemplate? Get(byte job)=>Get(job,0);
     public LocalCharacterTemplate? Get(byte job,byte growType)
     {
         if(growType>5 || growType!=0 && !skills.SupportsBranch(job,growType))return null;
-        var template=Get(job);
+        var template=inner.Get(job);
+        if(template is null)return null;
+        var gameplay=LocalGameplayInitialization.Initialize(job,template.Stats,
+            template.Gameplay,skills,progression,(clock??(()=>DateTimeOffset.UtcNow))()) with
+            {Tutorial=tutorials?.Get(job) is {} opening?new(opening.Dungeon.Id,opening.Hash,opening.ReturnPoint,SkipOpening):null};
         // Explicit new-character policy: level one in the selected profession.
         // Reuse resource grants at that level; do not grant awakening, quest
         // completion, level15 rewards or alter existing characters.
-        return template is null || growType==0?template:template with
-        {Gameplay=LocalSkillsRules.Advance(job,1,template.Gameplay,growType,skills)};
+        return template with
+        {
+            Gameplay=growType==0?gameplay:LocalSkillsRules.Advance(job,1,gameplay,growType,skills),
+            StarterEquipment=Starter(job,growType<template.CreateEquipmentByBranch.Length?template.CreateEquipmentByBranch[growType]:[])
+        };
     }
 }
 
@@ -165,6 +165,7 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
             if(initialize)
             {
                 var initialized=LocalGameplayInitialization.Initialize(selected.Job,selected.Stats,profile,skills,progression,now);
+                if(!refresh)initialized=LocalAwakeningSkills.Recover(selected with {Gameplay=initialized},account.Premium,skills,now);
                 initialized=LocalGameplayInitialization.RefreshDay(initialized,quests,now);
                 if(duel)initialized=LocalSkillBuilds.InitializeDuel(initialized);
                 if(refresh&&ReferenceEquals(initialized,profile))return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before));
@@ -192,7 +193,8 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
             else if(command is LocalSkillResetCommand reset)
             {
                 if(reset.Tree>1 || reset.Action>1)return Reject(LocalGameplayStatus.Rejected,"Unsupported reset style or duel mode",19);
-                training=LocalSkillResetRules.Reset(selected.Job,selected.Level,profile,reset.Tree,skills);
+                training=LocalSkillResetRules.Reset(selected.Job,selected.Level,profile,reset.Tree,skills,
+                    !duel&&LocalPremiumRules.Remaining(account.Premium,LocalPremiumRules.SkillMaster,now)>0);
                 if(training.Sp==profile.Progression.Sp && training.Tp==profile.Progression.Tp && training.Skills.SequenceEqual(profile.Skills))
                     return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before,Apply:true){TrainingSkills=LocalDuelTrainingSkills.Empty,AutoAllocation=Automatic(account)});
                 profile=profile with {Skills=training.Skills,Progression=profile.Progression with {Sp=training.Sp,Tp=training.Tp}};
@@ -221,6 +223,8 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
             }
             var write=contractExpiry is not null
                 ?await store.PrepareSkillMasterExpiryAsync(account,before,character,contractExpiry,skills,token)
+                :initialize&&!refresh&&!ReferenceEquals(original.SkillStyles,profile.SkillStyles)
+                ?await store.PrepareAwakeningRecoveryAsync(account,before,character,new(now,duel,quests),skills,token)
                 :await store.PrepareGameplayChangeAsync(account,before,character,before,token);
             try{return new("LocalSkills",Prepared:new LocalGameplayPrepared(write,account,before,character,before,
                 (next,items)=>new LocalGameplayOutcome(status,next,items,training,QuestId:trainingQuest,Apply:true)

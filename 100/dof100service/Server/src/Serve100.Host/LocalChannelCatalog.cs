@@ -74,7 +74,11 @@ public sealed class LocalChannelCatalog
             string tail=rows[channel.Id].Tail;
             switch(channel.Id)
             {
-                case TownId: Add(channel,"贝尔玛尔公国南部","south_bel_myre",tail);break;
+                case TownId:
+                    // Native auto-selection checks the cached script before opening the game socket.
+                    Add(channel,"贝尔玛尔公国南部","south_bel_myre",
+                        includeTowns?WithLimits(tail,0,LocalProgressionRules.MaximumLevel):tail);
+                    break;
                 case FreeDuelId: Add(channel,"自由练习场","none",tail);break;
                 case RankedDuelId: Add(channel,"无双决斗场","none",WithLimits(tail,LocalDuelEntryRules.MinimumLevel,LocalProgressionRules.MaximumLevel));break;
             }
@@ -130,10 +134,15 @@ public sealed class LocalChannelCatalog
     public byte[] Directory(Func<ushort,int> actualPort,bool localStartup=false)
     {
         ArgumentNullException.ThrowIfNull(actualPort);
-        // MiniLauncher waits for the primary game endpoint at startup. The
-        // directory-only request in the channel selector still lists all rows.
+        // MiniLauncher waits for the primary game endpoint at startup.
         if(localStartup)return ChannelDirectoryPackets.Directory([new(TownId,checked((uint)actualPort(TownId)))]);
-        var channels=Entries.Select(channel=>new ChannelDirectoryView(channel.Id,checked((uint)actualPort(channel.Id)))).ToArray();
-        return ChannelDirectoryPackets.Directory(channels);
+        return DirectoryRows(Entries,actualPort);
     }
+
+    // Preserve ordinary alternatives for clients with older cached channel scripts.
+    internal byte[] ReconnectDirectory(Func<ushort,int> actualPort)=>
+        DirectoryRows(Entries.Where(row=>row.Type==22),actualPort);
+
+    private static byte[] DirectoryRows(IEnumerable<LocalChannelCatalogEntry> rows,Func<ushort,int> actualPort)=>
+        ChannelDirectoryPackets.Directory(rows.Select(row=>new ChannelDirectoryView(row.Id,checked((uint)actualPort(row.Id)))).ToArray());
 }

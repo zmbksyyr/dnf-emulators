@@ -21,6 +21,7 @@ internal static class TcpTests
         yield return ("Real TCP wrong CRC and incomplete EOF rejection",Rejected);
         yield return ("Real TCP disconnect cancels blocked command and late mutation",Disconnect);
         yield return ("Real TCP normal stop joins tasks and releases both ports",Stop);
+        yield return ("Loopback early EOF and split relay login never create a game owner",RelayProbe);
         yield return ("Startup bind failure releases earlier listener",BindFailure);
         yield return ("Concurrent peer close and server stop release all tracked tasks",ConcurrentClose);
         yield return ("Received frame batch preserved while dispatch queue is backpressured",BatchClose);
@@ -180,6 +181,26 @@ internal static class TcpTests
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {await context.SendAsync(ProtocolTests.Sample("retry_pcap0856_S2C_op37.bin"),token);return new("TestOnlySyntheticReply");}
+    }
+    private static async Task RelayProbe()
+    {
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        var sink=new MemorySink();await using var server=Server(sink);await server.StartAsync();
+        using(var abandoned=await Client(server.GamePort,timeout.Token))
+            abandoned.Shutdown(SocketShutdown.Send);
+        using var relay=await Client(server.GamePort,timeout.Token);
+        await Write(relay,[0],timeout.Token);
+        // Once the relay prefix has started, keep waiting for its second byte.
+        await Task.Delay(300,timeout.Token);
+        byte[] login=[0,0,12,0,1,0,0,0,0,0,0,0];
+        byte[] ping=[2,0,13,0,1,0,0,0,0,0,0,0,42];
+        await Write(relay,[..login[1..],..ping],timeout.Token);
+        var echo=new byte[ping.Length];
+        using var stream=new NetworkStream(relay,ownsSocket:false);
+        await stream.ReadExactlyAsync(echo,timeout.Token);
+        Check.Bytes(ping,echo);
+        Check.Equal(0,sink.Count("Connected"));
+        Check.Equal(0,server.ActiveConnections);
     }
     private static async Task ConcurrentClose()
     {

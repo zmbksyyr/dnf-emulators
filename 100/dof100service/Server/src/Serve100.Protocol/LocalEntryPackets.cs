@@ -47,6 +47,7 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     ushort FatigueUsed=0, ushort FatigueLimit=156, LocalWeaponView? Weapon=null)
 {
     public IReadOnlyList<LocalEquipmentView> Worn { get; init; } = [];
+    public uint WeaponSkin {get;init;}
     public LocalCreatureView? Pet { get; init; }
     public LocalCreatureView? PetSkin { get; init; }
     public LocalNameTagView? NameTag { get; init; }
@@ -57,6 +58,8 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public byte EquipmentSlotMask { get; init; }
     public bool RenamePending {get;init;}
     public bool PurchasedRename {get;init;}
+    public bool SirocoEntry {get;init;}
+    public bool OzmaEntry {get;init;}
     public byte ServerGroup { get; init; }
     public byte Channel { get; init; }
     public LocalDisguiseView? Disguise { get; init; }
@@ -395,7 +398,15 @@ public static class LocalEntryPackets
             }
             // Native100 row tail is 68 bytes; favorite position at offset65
             // is zero because the local owner has no favorite/order feature.
-            writer.Raw(new byte[68]);
+            var tail=new byte[68];
+            if(Native.NativeGameCodec.Enabled)
+            {
+                // The selector reads this before C4, long before the N342 quest list.
+                // 100CN roster flags start at +49. Use the shared raid indices 6/9.
+                tail[49+6]=character.SirocoEntry?(byte)1:(byte)0;
+                tail[49+9]=character.OzmaEntry?(byte)1:(byte)0;
+            }
+            writer.Raw(tail);
         }
         return writer.U8(1).U8(0).U32(0).U32(0).Bytes();
     }
@@ -466,6 +477,9 @@ public static class LocalEntryPackets
     private static byte[] NativeMode0(LocalCharacterView character)
     {
         var profile=new byte[140];
+        // 100CN N2 Mode0 reads 140 bytes at 0376BFE8, then the weapon appearance
+        // from profile + 0x78 at 0376D3CF. The equipped weapon row remains intact.
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(profile.AsSpan(120,4),character.WeaponSkin);
         if(character.UniqueAvatarAction is {} action)
         {
             if(action.Action is <1 or >3||action.Kind>31)throw new ProtocolException("Invalid native unique avatar action");

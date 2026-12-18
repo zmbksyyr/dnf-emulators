@@ -93,10 +93,14 @@ public sealed partial class LocalGmOperatorService
         }
         try
         {
+            var priorLevel=selected&&intent is LocalGmLevelGrantCommand?target.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Level:null;
             var first=await Submit();
             if(first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))return (first,null);
             // Keep both owner and intent pinned: never reroute a readback after a switch.
             var read=await Submit();
+            if(priorLevel.HasValue&&first.Result==LocalGmStatus.Granted&&read.Result==LocalGmStatus.Replay
+                &&first.Account.Selected?.Level!=priorLevel)
+                await NotifySkillChangeAsync(first.Account,levelChanged:true);
             return (first,read.Result==LocalGmStatus.Replay?read:null);
         }
         catch(OperationCanceledException error) when(!token.IsCancellationRequested)

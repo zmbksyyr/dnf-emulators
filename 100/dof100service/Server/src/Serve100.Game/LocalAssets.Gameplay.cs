@@ -109,6 +109,8 @@ public static partial class LocalAssetsRules
             throw new InvalidDataException("Move source is locked or expired");
         void Position(LocalItemAsset row,byte list,ushort slot)
         {
+            if(list==12&&row.Location!=12&&row.Template.TemplateId==LocalWeaponSkinRules.CharacterSkin)
+                throw new InvalidDataException("Character-bound weapon skins cannot enter account cargo");
             var moved=row with {Location=list,Slot=slot};
             if(!LocalItemRules.Position(moved,before) || list==0&&LocalMedalInventory.IsMedal(row.Template)
                 || list==0 && !LocalSharedMaterialRules.IsShared(moved) && slot>LocalItemRules.BagLastSlot(moved,before)

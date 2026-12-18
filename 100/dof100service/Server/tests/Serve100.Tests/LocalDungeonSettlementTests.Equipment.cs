@@ -53,6 +53,7 @@ internal static partial class LocalDungeonSettlementTests
         Check.True(LocalAssetsRules.CanMoveEquipment(loading,null,move with {SourceList=3,DestinationList=0}));
         Check.True(!LocalAssetsRules.CanMoveEquipment(loading,LocalDungeonState.Empty,move with {DestinationList=2}));
         Check.True(!LocalAssetsRules.CanMoveEquipment(loading,LocalDungeonState.Empty,move,recovery));
+        Check.True(LocalAssetsRules.CanMoveEquipment(loading,LocalDungeonState.Empty,move,recovery with {Epoch=recovery.Epoch+1}));
         Check.True(!LocalAssetsRules.CanMove(loading,null));
     }
 

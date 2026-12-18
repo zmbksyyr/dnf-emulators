@@ -129,6 +129,9 @@ public interface ILocalAssetsStore
     ValueTask<IPreparedLocalAssetsWrite> PrepareSkillMasterExpiryAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalCharacter character,LocalSkillMasterExpiry expiry,ILocalSkillCatalog skills,CancellationToken token)
         =>throw new NotSupportedException("Contract expiry requires exact skill refund proof");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareAwakeningRecoveryAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAwakeningRecovery recovery,ILocalSkillCatalog skills,CancellationToken token)
+        =>throw new NotSupportedException("Inactive page recovery requires exact second awakening grants");
 
     ValueTask<IPreparedLocalAssetsWrite> PrepareCharacterRenameGrantAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalCharacterRenameGrantPlan plan,CancellationToken token)
@@ -225,14 +228,17 @@ public static partial class LocalAssetsRules
         // A freshly created character auto-equips its starter weapon (bag 9 -> slot 12)
         // before the client reports the town ready; the inventory is already projected.
         if(equipmentExchange && account.Phase==LocalEntryPhase.TownLoading && account.Selected is not null
-            && LocalEntryRules.Owns(account,account.OwnerGuid) && recovery?.Current(account)!=true
+            && LocalEntryRules.Owns(account,account.OwnerGuid) && recovery?.MatchesOwner(account)!=true
             && (run is null || run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting
                 || run.Owner!=account.OwnerGuid || run.Epoch!=account.Epoch || run.CharacterId!=account.Selected.Id))
             return true;
-        // Equipment may be exchanged while a loaded dungeon room is active;
-        // other containers remain town-only and still use the normal gate.
-        if(!equipmentExchange
-            || !LocalEntryRules.Owns(account,account.OwnerGuid) || recovery?.Current(account)==true
+        return equipmentExchange && CanExchangeInDungeon(account,run,recovery);
+    }
+    // Ordinary and special equipment share the room checks. Each move planner
+    // still owns its allowed endpoints, wearer, locks and capacity.
+    internal static bool CanExchangeInDungeon(LocalAccountSnapshot account,LocalDungeonState? run,LocalTownRecovery? recovery)
+    {
+        if(!LocalEntryRules.Owns(account,account.OwnerGuid) || recovery?.Current(account)==true
             || run is null || !run.Current(account) || run.Phase!=LocalDungeonPhase.Ready || run.RunId==Guid.Empty
             || run.InCinematicLayer || run.Death is not null || !account.Selected!.Gameplay.Initialized
             || account.Selected.Gameplay.Progression.Hp==0 || run.Definition is not {} definition

@@ -8,7 +8,9 @@ public static class LocalSpecialMoveRules
     public static bool IsSpecialRoute(LocalAssetMove move)=>move.SourceList==1 || move.DestinationList==1
         || move.SourceList==7 && move.SourceSlot<LocalItemRules.FirstPetConsumableSlot
         || move.DestinationList==7 && move.DestinationSlot<LocalItemRules.FirstPetConsumableSlot
-        || move.SourceList is 3 or 17 && move.SourceSlot is <=11 or >=26 and <=29 or 33
+        || HasWornEndpoint(move);
+    internal static bool HasWornEndpoint(LocalAssetMove move)=>
+        move.SourceList is 3 or 17 && move.SourceSlot is <=11 or >=26 and <=29 or 33
         || move.DestinationList is 3 or 17 && move.DestinationSlot is <=11 or >=26 and <=29 or 33;
     public static (LocalGameplayProfile Next,LocalAssetMoveResult Result) Plan(LocalAccountSnapshot account,LocalGameplayProfile profile,LocalAssetMove request,bool allowPremium=true)
     {
@@ -75,6 +77,6 @@ public static class LocalSpecialMoveRules
         if(target is not null){Check(target,sourceList,sourceSlot);rows[rows.IndexOf(target)]=target with {Location=sourceList,Slot=sourceSlot};}
         var next=profile with {SpecialAssets=profile.SpecialAssets with {Items=rows.ToImmutableArray()}};
         LocalSpecialAssetsRules.ValidateSpecialTransition(profile,next);
-        return(next,new(request.SourceList,request.SourceSlot,request.Count,request.DestinationList,destinationSlot));
+        return(next,new(request.SourceList,sourceSlot,request.Count,request.DestinationList,destinationSlot));
     }
 }

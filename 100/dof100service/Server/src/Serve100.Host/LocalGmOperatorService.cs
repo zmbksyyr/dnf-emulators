@@ -123,6 +123,8 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
         if(candidates.Length!=1)
             return new("Rejected",Guid.Empty,"Exactly one selected online owner is required for the target");
         var effect=await candidates[0].SubmitAsync(new LocalGmResetSkillsCommand(account,character,revision),token);
+        if(effect.Outcome is LocalGameplayOutcome {Result:LocalGameplayStatus.SkillsReset} reset)
+            await NotifySkillChangeAsync(reset.Account);
         return effect.Outcome switch
         {
             LocalGmOutcome rejected=>new(rejected.Status,Guid.Empty,rejected.Reason),
@@ -160,6 +162,7 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
         if(candidates.Length!=1)
             return new("Rejected",operationId,"Exactly one selected online owner is required for the target");
         var session=candidates[0];
+        var before=session.Snapshot.Get<LocalAccountSnapshot>()?.Selected;
         var first=(await session.SubmitAsync(command,token)).Outcome as LocalGmOutcome
             ??throw new InvalidDataException("Unexpected GM progression owner result");
         if(first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay or LocalGmStatus.Unchanged))
@@ -169,6 +172,13 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
             ??throw new InvalidDataException("Unexpected GM progression readback result");
         if(read.Result is not (LocalGmStatus.Replay or LocalGmStatus.Unchanged))
             return new(first.Status,operationId,"GM progression completed but cold readback was not confirmed");
+        if(first.Result==LocalGmStatus.Granted&&before?.Id==character)
+        {
+            bool levelChanged=command is (LocalGmLevelGrantCommand or LocalGmExperienceGrantCommand)
+                &&first.Account.Selected?.Level!=before.Level;
+            if(levelChanged||command is LocalGmSetSpCommand or LocalGmSetTpCommand)
+                await NotifySkillChangeAsync(first.Account,levelChanged);
+        }
         return ProgressionReply(read,operationId,true);
     }
     private static LocalGmProgressionReply ProgressionReply(LocalGmOutcome outcome,Guid operationId,bool readBack)

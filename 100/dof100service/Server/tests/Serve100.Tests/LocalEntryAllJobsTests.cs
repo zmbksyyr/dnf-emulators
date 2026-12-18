@@ -8,7 +8,29 @@ namespace Serve100.Tests;
 internal static partial class LocalEntryTests
 {
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("All sixteen jobs and supported creation branches actual PVF create TCP initialize save and reconnect",AllJobsCreate);}
+    {
+        yield return("All sixteen jobs and supported creation branches actual PVF create TCP initialize save and reconnect",AllJobsCreate);
+        yield return("Actual PVF starter weapons follow slayer branches and special base jobs",ActualStarterWeapons);
+    }
+
+    private static Task ActualStarterWeapons()
+    {
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
+        var basis=new LocalCharacterTemplates(resources);
+        byte[] jobs=[0,9,10,11];
+        var skills=new LocalSkillCatalog(resources);skills.Prepare(jobs);
+        var progression=new LocalProgressionCatalog(resources);progression.Prepare(jobs);
+        var items=new LocalPvfItemTemplates(resources);
+        items.Prepare(jobs.SelectMany(job=>basis.Get(job)!.CreateEquipmentIds));
+        var templates=new LocalGameplayCharacterTemplates(basis,skills,progression,items:items);
+        uint Weapon(byte job,byte branch)=>templates.Get(job,branch)!.StarterEquipment.Single(row=>row.Slot==12).Template.TemplateId;
+        uint[] expected=[401040091,101010912,101030782,401000102,101010912];
+        for(byte branch=1;branch<=5;branch++)Check.Equal(expected[branch-1],Weapon(0,branch));
+        Check.Equal(401040091u,Weapon(11,4));
+        Check.Equal(101010912u,Weapon(9,0));
+        Check.Equal(106040493u,Weapon(10,0));
+        return Task.CompletedTask;
+    }
 
     private static async Task AllJobsCreate()
     {

@@ -113,7 +113,7 @@ internal static partial class LocalGameplayRulesTests
         Check.Throws<LocalSkillRuleException>(()=>LocalSkillsRules.Advance(0,100,before with {Initialized=false},1,catalog));
         var full=before with {Skills=Enumerable.Range(102,153).Select(i=>new LocalLearnedSkill((ushort)(i+1000),1,(ushort)i)).ToImmutableArray()};
         SkillError(7,()=>LocalSkillsRules.Advance(0,100,full,0x11,catalog));
-        return Task.CompletedTask;
+        return AwakeningRecovery();
     }
     private static Task GmAdvancement()
     {

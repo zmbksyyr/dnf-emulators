@@ -28,8 +28,12 @@ public sealed class LocalSpecialAssetsExecutor(ILocalAssetsStore store,ICommandE
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
             LocalSpecialAssetsRules.Validate(account.Selected!.Gameplay.SpecialAssets);
             if(command is LocalSpecialAssetsReadCommand)return new("LocalSpecialAssets",new LocalSpecialAssetsOutcome(LocalSpecialAssetsStatus.Projected,account,before));
-            if(!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))return Failure(LocalSpecialAssetsStatus.Rejected,"Special moves require a ready town owner");
             var request=((LocalSpecialAssetsMoveCommand)command).Move;
+            var run=context.Snapshot.Get<LocalDungeonState>();
+            var recovery=context.Snapshot.Get<LocalTownRecovery>();
+            if(!LocalAssetsRules.CanMove(account,run,recovery)
+                && !(LocalSpecialMoveRules.HasWornEndpoint(request) && LocalAssetsRules.CanExchangeInDungeon(account,run,recovery)))
+                return Failure(LocalSpecialAssetsStatus.Rejected,"Special moves require a ready town or equipment exchange in a loaded dungeon room");
             if(context.Snapshot.Get<LocalSpecialMoveReplay>() is {} replay && replay.Request==request && replay.Revision==before.Revision && replay.AccountRevision==before.AccountRevision)
                 return new("LocalSpecialAssets",new LocalSpecialAssetsOutcome(LocalSpecialAssetsStatus.Replayed,account,before,replay.Result,true,replay));
             // 旧客户端视图可能把已穿宠物报成空槽。拒绝本次交换，使用同一已校验快照恢复两端。

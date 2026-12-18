@@ -24,8 +24,9 @@ public sealed record LocalTownRecovery(Guid Owner,long Epoch,ushort CharacterId,
     public bool AtTutorialReturn(LocalAccountSnapshot account)=>TutorialReturn&&!SelectorOnly&&Current(account)
         &&account.Selected is {Gameplay.Tutorial:{Completed:true} opening} actor
         &&LocalTownRules.Point(actor)==opening.ReturnPoint;
-    public bool Current(LocalAccountSnapshot account)=>RunId!=Guid.Empty && Owner==account.OwnerGuid
-        && Epoch==account.Epoch && CharacterId==account.Selected?.Id && account.Phase==LocalEntryPhase.TownReady;
+    internal bool MatchesOwner(LocalAccountSnapshot account)=>RunId!=Guid.Empty && Owner==account.OwnerGuid
+        && Epoch==account.Epoch && CharacterId==account.Selected?.Id;
+    public bool Current(LocalAccountSnapshot account)=>MatchesOwner(account) && account.Phase==LocalEntryPhase.TownReady;
 }
 public enum LocalTownRecoverySignal { Position,OpeningStage31,OpeningTownSync }
 public sealed record LocalTownRecoveryConfirmedCommand(LocalTownRecoverySignal Signal=LocalTownRecoverySignal.Position,

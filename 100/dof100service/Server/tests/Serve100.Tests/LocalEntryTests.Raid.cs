@@ -31,11 +31,12 @@ internal static partial class LocalEntryTests
             }
             var packet=await Read(channel,TransportKind.Channel);Expect(packet,0x7C,18);
             byte[] body=ChannelProtection.Unprotect(packet.Body,key);
-            Check.Equal(11u,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(8)));
+            ushort[] ids=[19,251,252,8,24,150,69,63,67,68,76,78];
+            Check.Equal((uint)ids.Length,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(8)));
             int stride=32+ChannelDirectoryPackets.AddressWidth;
-            foreach(ushort id in new ushort[]{67,68,76,78})
+            foreach(ushort id in ids)
             {
-                int index=Enumerable.Range(0,11).Single(i=>Encoding.ASCII.GetString(body,12+i*stride,20).TrimEnd('\0')=="#ch."+id);
+                int index=Enumerable.Range(0,ids.Length).Single(i=>Encoding.ASCII.GetString(body,12+i*stride,20).TrimEnd('\0')=="#ch."+id);
                 Check.Equal((uint)f.Server.GameChannelPort(id),BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(12+(index+1)*stride-4)));
             }
             if(!explicitScript)

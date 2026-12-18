@@ -19,6 +19,8 @@ internal static class NativePaddedRequestTests
         yield return("Native avatar dyed and linked rows preserve both blocks and a full equipment set",AvatarVariableRows);
         yield return("Native avatar roster carries all twelve slots and keeps the next character aligned",AvatarRoster);
         yield return("Native avatar expanded bag fits 480 socketed dyed items and rejects oversized details",AvatarExpandedBag);
+        yield return("Native weapon skin page 4 accepts C1591 and C1565 and preserves cancellation",WeaponSkinPackets);
+        yield return("Native weapon skin login projects page 4 and Mode0 without changing worn rows",WeaponSkinLogin);
         yield return("Native 201 206 256 907 908 237 44 and 507 retain zero fields and reject short inputs",EmblemAndItemFields);
         yield return("Native padded op507 quest ticket picks 19 bytes and rejects truncated or nonzero tail",QuestTicket507);
         yield return("Native padded op707 purchase count accepts 4-byte native and 8-byte zero-tail bodies",FateExchange707);
@@ -37,6 +39,73 @@ internal static class NativePaddedRequestTests
     }
 
     private static LocalEquipmentView Equipment(byte slot)=>new(slot,401500000u+slot,1234567,0,new byte[119]);
+
+    private static Task WeaponSkinPackets()
+    {
+        Check.Equal((1u,(ushort)9),LocalWeaponSkinPackets.ReadMake(Hex("0401000000000900")));
+        Check.Equal((2u,(ushort)25),LocalWeaponSkinPackets.ReadMake(Hex("0402000000001900")));
+        foreach(var bad in new[]{"04010000000009","040100000000090000","0301000000000900","0403000000000900","0401000000010900"})
+            Check.Throws<ProtocolException>(()=>LocalWeaponSkinPackets.ReadMake(Hex(bad)));
+        Check.Bytes([1],LocalWeaponSkinPackets.MakeAck(true));
+        Check.Bytes([0,0x17,0],LocalWeaponSkinPackets.MakeAck(false));
+        byte[] select=[..Hex("0400000078563412"),..new byte[36]];
+        Check.Equal(0x12345678u,LocalWeaponSkinPackets.ReadSelect(select));
+        Check.Bytes([1,..select],LocalWeaponSkinPackets.SelectAck(true,0x12345678));
+        Check.Bytes([0,0x17,0],LocalWeaponSkinPackets.SelectAck(false,0x12345678));
+        byte[] cancel=[4,..new byte[43]];
+        Check.Equal(0u,LocalWeaponSkinPackets.ReadSelect(cancel));
+        Check.Bytes([1,..cancel],LocalWeaponSkinPackets.SelectAck(true,0));
+        Check.Throws<ProtocolException>(()=>LocalWeaponSkinPackets.ReadSelect(select[..^1]));
+        Check.Throws<ProtocolException>(()=>LocalWeaponSkinPackets.ReadSelect([..select,0]));
+        foreach(int index in new[]{0,1,8,43})
+        {
+            var bad=select.ToArray();bad[index]=1;
+            Check.Throws<ProtocolException>(()=>LocalWeaponSkinPackets.ReadSelect(bad));
+        }
+        Check.Bytes([4,0,0,0,0],LocalWeaponSkinPackets.Owned([]));
+        Check.Bytes([4,0,0,0,0],LocalWeaponSkinPackets.Selected(0));
+        Check.Throws<ProtocolException>(()=>LocalWeaponSkinPackets.Owned([0]));
+        Check.Throws<ProtocolException>(()=>LocalWeaponSkinPackets.Owned([1,1]));
+        Check.Throws<ProtocolException>(()=>LocalWeaponSkinPackets.Owned(Enumerable.Range(1,65536).Select(i=>(uint)i)));
+        return Task.CompletedTask;
+    }
+
+    private static Task WeaponSkinLogin()
+    {
+        bool previous=NativeGameCodec.Enabled;
+        NativeGameCodec.Enabled=true;
+        try
+        {
+            var template=new LocalEntryTests.SyntheticTemplates().Get(0)!;
+            var hero=new LocalCharacter(1,0,"SKIN",0,100,0,1,template.Stats,38,1,450,235,5,3,template.SourceHash,
+                Weapon:new(Guid.NewGuid(),27098,123456,10,10,1,1,template.SourceHash));
+            LocalCharacter WithSkin(uint id)=>hero with {Gameplay=hero.Gameplay with {WeaponSkins=new([12345,0x12345678],id)}};
+            LocalAccountSnapshot Account(LocalCharacter c)=>new("local",Guid.NewGuid(),1,LocalEntryPhase.TownReady,[c],c);
+            var active=WithSkin(0x12345678);
+            var cancelled=WithSkin(0);
+            var pages=NativeFinishedTemplates.AfterAccountInfo.Where(p=>p.Opcode is 1545 or 1546).ToArray();
+            Check.Equal(2,pages.Count(p=>p.Body[0]==4));
+            foreach(var push in pages)
+            {
+                Check.Bytes(push.Body,NativeFinishedModule.PushBody(push,null));
+                Check.Bytes(push.Body,NativeFinishedModule.PushBody(push,Account(hero)));
+                byte[] expected=push.Body[0]!=4?push.Body:push.Opcode==1545
+                    ?Hex("04020039300000785634120000"):Hex("0478563412");
+                Check.Bytes(expected,NativeFinishedModule.PushBody(push,Account(active)));
+                Check.Bytes(push.Opcode==1546?push.Body:expected,NativeFinishedModule.PushBody(push,Account(cancelled)));
+            }
+            var baseline=LocalEntryModule.View(hero);
+            var projected=LocalEntryModule.View(active);
+            var appearance=LocalEntryPackets.Mode0(baseline);
+            Check.Bytes(appearance,LocalEntryPackets.Mode0(LocalEntryModule.View(cancelled)));
+            Check.Equal(0u,BinaryPrimitives.ReadUInt32LittleEndian(appearance.AsSpan(125)));
+            BinaryPrimitives.WriteUInt32LittleEndian(appearance.AsSpan(125),0x12345678);
+            Check.Bytes(appearance,LocalEntryPackets.Mode0(projected));
+            Check.Bytes(LocalEntryPackets.Mode1(baseline),LocalEntryPackets.Mode1(projected));
+            return Task.CompletedTask;
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+    }
 
     private static Task AvatarRoster()
     {
