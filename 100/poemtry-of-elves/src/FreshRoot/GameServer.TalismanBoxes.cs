@@ -1,7 +1,7 @@
 ﻿using System;using System.IO;using System.Collections.Generic;using System.Linq;using System.Threading.Tasks;
 namespace FreshRoot;
 public sealed partial class GameServer {
- private static byte[] TalismanRow(CharStore.TalismanItem item){var row=new byte[153];BitConverter.GetBytes((ushort)item.Slot).CopyTo(row,0);BitConverter.GetBytes(item.Item).CopyTo(row,2);BitConverter.GetBytes(CharStore.IsTalisman(item.Item)?999999998u:1u).CopyTo(row,6);if(item.Sockets!=null)item.Sockets.AsSpan(0,Math.Min(item.Sockets.Length,5)).CopyTo(row.AsSpan(114));return row;}
+ private static byte[] TalismanRow(CharStore.TalismanItem item,bool locked=false){var row=new byte[153];BitConverter.GetBytes((ushort)item.Slot).CopyTo(row,0);BitConverter.GetBytes(item.Item).CopyTo(row,2);BitConverter.GetBytes(CharStore.IsTalisman(item.Item)?999999998u:1u).CopyTo(row,6);if(item.Sockets!=null)item.Sockets.AsSpan(0,Math.Min(item.Sockets.Length,5)).CopyTo(row.AsSpan(114));if(locked)row[96]=1;return row;}
  private static byte[] TalismanMode1Row(CharStore.TalismanItem item){
   var row=new byte[115];
   row[0]=(byte)item.Slot;
@@ -29,7 +29,7 @@ public sealed partial class GameServer {
    if(offset>=packet.Length)return packet;
    int actorSlot=packet[offset];
    int rowLen;
-   if(actorSlot<=11)rowLen=123;
+   if(actorSlot<=11)rowLen=Packets.ActorAvatarRowLength(packet,offset);
    else if(actorSlot==26||actorSlot==33)rowLen=119;
    else{int extra=packet[offset+35]*4;int n=packet[offset+38+extra];rowLen=115+extra+(n>0?3*n+2:0);}
    offset+=rowLen;
@@ -56,7 +56,7 @@ public sealed partial class GameServer {
   result[133]=(byte)(existingCount+talismans.Length);
   return result;
  }
- private static byte[] TalismanInventory(CharRow row){var items=CharStore.GetTalismanItems(row);var data=new List<byte>{46};Wire.PutU16(data,(ushort)items.Count);foreach(var item in items.OrderBy(i=>i.Slot))data.AddRange(TalismanRow(item));return data.ToArray();}
+ private static byte[] TalismanInventory(CharRow row){var items=CharStore.GetTalismanItems(row);var locks=CharStore.GetTalismanSortLocks(row);var data=new List<byte>{46};Wire.PutU16(data,(ushort)items.Count);foreach(var item in items.OrderBy(i=>i.Slot))data.AddRange(TalismanRow(item,locks.Contains(item.Slot)));return data.ToArray();}
  private async Task HandleGuideTalismanBoxAsync(Stream stream,GameSession s,byte[] body){
   if(!CurrentPlayer(s)||s.Phase!="Town"||body.Length!=4||BitConverter.ToUInt16(body,0)!=0){await SendAsync(stream,s,1,27,Packets.Fail(1),"talisman-box-rejected27");return;}
   int sourceSlot=BitConverter.ToUInt16(body,2);var result=_store.OpenGuideTalismanBox(s.Selected,sourceSlot);

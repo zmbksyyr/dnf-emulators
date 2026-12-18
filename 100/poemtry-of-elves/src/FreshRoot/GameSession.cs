@@ -111,6 +111,17 @@ public sealed class GameSession
     public long DollExpires;
     public DateTimeOffset DungeonEnteredAt;
     public DateTimeOffset? LastCombatWearRun;
+    public Dictionary<byte,long>? PremiumDeadlines;
+    public string? ClientGuildName;
+    public string? ClientGuildIntro;
+    public string? ClientGuildWitness;
+    public bool ClientGuildCertified;
+    public DateTimeOffset? HpMpRecoveryUsedRun;
+    public int GuildInviteGuild;
+    public int GuildInviteFrom;
+    public long GuildInviteExpires;
+    public string? CrystalCycleScene;
+    public DateTimeOffset CrystalCycleStartedAt;
 
 	// DIAG fix-exit-avatar2: op2 sent on op42 exit is discarded by the client
 	// mid-transition (fashion stays missing in town). Re-send it on the
@@ -137,6 +148,7 @@ public sealed class GameSession
 	public bool SpecialPeerActorsInitialized;
     public HashSet<int> ThroneVisibleActors = new();
 	public uint SpecialPeerReadyMap, SpecialPeerPublishedMap; public bool PlayerDead; public Dictionary<uint,DungeonGroundDrop> GroundDrops=new(); public uint CardEquipment; public bool WisdomLootGranted; public DungeonRewards.WisdomPlan? WisdomRewardPlan; public bool WisdomPillarInitialized; public List<(long Item,long Count)>? WisdomLootPlan; public uint WisdomBossMap; public uint MapId;
+	public int WisdomBuffShown=-1; // 最近一次已同步给客户端的智慧的引导增益剩余次数（-1=未同步）
 
 	public int Kills;
 
@@ -191,5 +203,8 @@ public sealed class GameSession
 	internal readonly Dictionary<ushort, int> InteractionTraceCounts = new();
 
 	public ushort Seq;
+
+	// 最近一次发给客户端的大区共享材料列表45内容（op13 list45），用于背包变动后按需补发。
+	public byte[]? LastCommonInventory45;
 }
 

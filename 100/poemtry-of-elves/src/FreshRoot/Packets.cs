@@ -11105,7 +11105,7 @@ public static partial class Packets
 		};
 	}
 
-	public static byte[] ItemMain13(uint gold, List<(int Slot, long ItemId, long Count)> inventory, ushort extraSlots = 0, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null)
+	public static byte[] ItemMain13(uint gold, List<(int Slot, long ItemId, long Count)> inventory, ushort extraSlots = 0, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null, HashSet<int>? sortLock = null)
 	{
 		List<(int, long, long)> list = new List<(int, long, long)>
 		{
@@ -11129,6 +11129,7 @@ public static partial class Packets
 			// fix5-repair: bag durability U16@11, keyed by bare bag slot.
 			ApplyDurability153(array, item, item2, durability);
 			ApplyItemEnchant(array, 0, item, item2, enchant);
+			if (sortLock != null && sortLock.Contains(item)) array[96] = 1;
 			list2.AddRange(array);
 		}
 		return list2.ToArray();
@@ -11207,12 +11208,24 @@ public static partial class Packets
 	private static void ApplyItemEnchant(byte[] row, int baseOffset, int key, long itemId, Dictionary<int,CharStore.CraftState>? enchant)
 	{
 		if (enchant == null || itemId <= 0) return;
-		if (!enchant.TryGetValue(key, out var e) || e.Item!=itemId || e.EnchantCard==0) return;
-		BitConverter.GetBytes(e.EnchantCard).CopyTo(row, baseOffset + 14);
-		row[baseOffset + 18] = 0;
+		if (!enchant.TryGetValue(key, out var e) || e.Item!=itemId) return;
+		if (e.EnchantCard != 0)
+		{
+			BitConverter.GetBytes(e.EnchantCard).CopyTo(row, baseOffset + 14);
+			row[baseOffset + 18] = 0;
+		}
+		// 随机称号附魔（2022耕耘宝珠等）：物品核心 [97:99] 表号、[99:101] 选项号，
+		// 客户端据此在 randomtitleenchant.etc 中解析技能与等级。
+		if (e.TitleTable != 0 && e.TitleOption != 0)
+		{
+			BitConverter.GetBytes(e.TitleTable).CopyTo(row, baseOffset + 97);
+			BitConverter.GetBytes(e.TitleOption).CopyTo(row, baseOffset + 99);
+		}
+		// 公会勋章守护珠：153B 行 Raw119[0x65..0x6d]（4 个 U16，105+ offset 对应 101）。
+		if (e.Gems.Length == 16) Convert.FromHexString(e.Gems).CopyTo(row, baseOffset + 101);
 	}
 
-	public static byte[] ItemMain13Town(uint gold, List<(int Slot, long ItemId, long Count)> inventory, ushort extraSlots = 0, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null) => ItemMain13(gold,inventory,extraSlots,unsealed,durability,enchant);
+	public static byte[] ItemMain13Town(uint gold, List<(int Slot, long ItemId, long Count)> inventory, ushort extraSlots = 0, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null, HashSet<int>? sortLock = null) => ItemMain13(gold,inventory,extraSlots,unsealed,durability,enchant,sortLock);
 
 	public static byte[] InventoryExpanded66(ushort extraSlots)
 	{
@@ -11238,7 +11251,7 @@ public static partial class Packets
 	// DIAG fix4-sealed: 115B rows carry unseal. S100 NativeEquipmentFields.CreateRow:
 	// count at [38] (raw[71]), then per attr 3B (id/w1/w2), then raw[81], 255 (raw[82]).
 	// Row length = 115 + 3N + 2; tail after [39] shifts right. unsealed keyed by EquipSlot.
-	public static byte[] Mode1WithEquipment(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars, System.Collections.Generic.Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed,Dictionary<int,CharStore.CraftState>? craft=null,Dictionary<int,int>? durability=null,Dictionary<int,CharStore.ChangeAbilityState>? abilities=null)
+	public static byte[] Mode1WithEquipment(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars, System.Collections.Generic.Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed,Dictionary<int,CharStore.CraftState>? craft=null,Dictionary<int,int>? durability=null,Dictionary<int,CharStore.ChangeAbilityState>? abilities=null,IReadOnlyDictionary<int, byte[]>? avatarSockets=null)
 	{
 		byte[] array = template.AsSpan(134, 115).ToArray();
 		byte[] array2 = template.AsSpan(249, 115).ToArray();
@@ -11292,7 +11305,9 @@ public static partial class Packets
 				long purchasedAt = tuple?.Item2 ?? 0;
 				int ability = tuple?.Item3 ?? 0;
 				var (avatarValue, expiresAt) = AvatarExpiry(period, purchasedAt, nowUnix);
-				list.AddRange(AvatarRow123(num, item2, avatarValue, ability, expiresAt));
+				byte[]? socketBytes = null;
+				if (avatarSockets != null) avatarSockets.TryGetValue(item, out socketBytes);
+				list.AddRange(AvatarRow123(num, item2, avatarValue, ability, expiresAt, socketBytes));
 			}
 			else
 			{
@@ -11306,7 +11321,12 @@ public static partial class Packets
 				Array.Copy(BitConverter.GetBytes(item2), 0, array4, 1, 4);
 				array4[10] = 0; array4[11] = 0;
 				ApplyDurability153(array4, 65536 + item, item2, durability, 10);
-				if(craft!=null&&craft.TryGetValue(65536+item,out var c)&&c.Item==item2){if(c.Gems.Length==16)Convert.FromHexString(c.Gems).CopyTo(array4,65);if(c.Quality>0)BitConverter.GetBytes(c.Quality).CopyTo(array4,5);if(c.Myth.Length==10)Convert.FromHexString(c.Myth).CopyTo(array4,74);array4[9]=(byte)c.Upgrade;array4[18]=(byte)(c.Type>=128?128:c.Type);BitConverter.GetBytes((ushort)(c.Type>=128?0:c.Value)).CopyTo(array4,19);}
+				byte[]? gemsBytes=null;
+				var cc=craft?.GetValueOrDefault(65536+item);
+				if(craft!=null&&craft.TryGetValue(65536+item,out var c)&&c.Item==item2){if(c.Gems.Length==16)gemsBytes=Convert.FromHexString(c.Gems);if(c.Quality>0)BitConverter.GetBytes(c.Quality).CopyTo(array4,5);if(c.Myth.Length==10)Convert.FromHexString(c.Myth).CopyTo(array4,74);array4[9]=(byte)c.Upgrade;array4[18]=(byte)(c.Type>=128?128:c.Type);BitConverter.GetBytes((ushort)(c.Type>=128?0:c.Value)).CopyTo(array4,19);
+					// Mode1 装备行（NativeEquipmentFields.CreateRow，见 PetInventory.ActorRow 注释）：
+					// linked@14, randomAvatar@18, aux(附魔卡)@22, auxByte(附魔阶段)@26。
+					if(c.EnchantCard!=0){BitConverter.GetBytes(c.EnchantCard).CopyTo(array4,22);array4[26]=0;}}
 				if(abilities!=null&&abilities.TryGetValue(65536+item,out var ab)&&ab.Item==item2){BitConverter.GetBytes(ab.Packed).CopyTo(array4,102);}
 				// fix4-sealed: insert unseal segment at [39]; count at [38].
 				// fix5-seal: worn seal is keyed 65536 + EquipSlot (canonical).
@@ -11324,11 +11344,17 @@ public static partial class Packets
 				row.Add(0); // raw[81]
 				row.Add(255); // raw[82] = unsealed marker
 				row.AddRange(array4.AsSpan(39).ToArray());
-				list.AddRange(CraftSocketRow(row.ToArray(),craft?.GetValueOrDefault(65536+item)));
+				var built=CraftSocketRow(row.ToArray(),cc);
+					// Mode1 装备行 Raw119[0x65..0x6c] 是 Late(0x65,8) 块的数据区：模板 offset 57 是长度 8，数据在 61..68；
+					// 封印段插在 [39]（+3N+2）、徽章插在 [36]（+4E）都会后移该数据区。
+					if(gemsBytes!=null){int at=61+3*u.Count+2+(cc?.Emblems?.Length??0)*4;if(at+8<=built.Length)Array.Copy(gemsBytes,0,built,at,8);}
+					list.AddRange(built);
 			}
 				else
 				{
-					list.AddRange(CraftSocketRow(array4,craft?.GetValueOrDefault(65536+item)));
+					var built=CraftSocketRow(array4,cc);
+					if(gemsBytes!=null){int at=61+(cc?.Emblems?.Length??0)*4;if(at+8<=built.Length)Array.Copy(gemsBytes,0,built,at,8);}
+					list.AddRange(built);
 				}
 			}
 		}
@@ -11376,23 +11402,40 @@ public static partial class Packets
 		return 123;
 	}
 
-	public static byte[] AvatarRow123(int actorSlot, uint itemId, uint avatarValue, int ability, uint expiresAt)
+	// 时装 actor 行（旧 123B 布局）在 offset 30 处为 U32 插槽块长度；带孔时行尾向后扩展 sockLen 字节。
+	public static int ActorAvatarRowLength(byte[] packet, int offset)
 	{
-		byte[] array = new byte[123];
-		array[0] = (byte)actorSlot;
-		BitConverter.GetBytes(itemId).CopyTo(array, 1);
-		BitConverter.GetBytes(avatarValue).CopyTo(array, 5);
-		BitConverter.GetBytes((ushort)Math.Clamp(ability, 0, 65535)).CopyTo(array, 10);
-		BitConverter.GetBytes(expiresAt).CopyTo(array, 39);
-		BitConverter.GetBytes(4u).CopyTo(array, 57);
-		BitConverter.GetBytes(8u).CopyTo(array, 65);
-		BitConverter.GetBytes(5u).CopyTo(array, 78);
-		BitConverter.GetBytes(1u).CopyTo(array, 87);
-		BitConverter.GetBytes(1u).CopyTo(array, 92);
-		BitConverter.GetBytes(1u).CopyTo(array, 97);
-		BitConverter.GetBytes(4u).CopyTo(array, 106);
-		BitConverter.GetBytes(5u).CopyTo(array, 114);
-		return array;
+		if (offset + 34 > packet.Length) return 123;
+		uint sockLen = BitConverter.ToUInt32(packet, offset + 30);
+		return sockLen <= 30 ? 123 + (int)sockLen : 123;
+	}
+
+	public static byte[] AvatarRow123(int actorSlot, uint itemId, uint avatarValue, int ability, uint expiresAt, byte[]? sockets = null)
+	{
+		// 先按 S100 CreateRow 的旧 123B 布局填充（空 sockets 时输出必须与旧版逐字节一致），
+		// 再把 offset 30 起的 8 个零字节（Block(sockets)+Block(colors) 空块）替换为实际内容。
+		byte[] legacy = new byte[123];
+		legacy[0] = (byte)actorSlot;
+		BitConverter.GetBytes(itemId).CopyTo(legacy, 1);
+		BitConverter.GetBytes(avatarValue).CopyTo(legacy, 5);
+		BitConverter.GetBytes((ushort)Math.Clamp(ability, 0, 65535)).CopyTo(legacy, 10);
+		BitConverter.GetBytes(expiresAt).CopyTo(legacy, 39);
+		BitConverter.GetBytes(4u).CopyTo(legacy, 57);
+		BitConverter.GetBytes(8u).CopyTo(legacy, 65);
+		BitConverter.GetBytes(5u).CopyTo(legacy, 78);
+		BitConverter.GetBytes(1u).CopyTo(legacy, 87);
+		BitConverter.GetBytes(1u).CopyTo(legacy, 92);
+		BitConverter.GetBytes(1u).CopyTo(legacy, 97);
+		BitConverter.GetBytes(4u).CopyTo(legacy, 106);
+		BitConverter.GetBytes(5u).CopyTo(legacy, 114);
+		byte[] sock = sockets ?? Array.Empty<byte>();
+		if (sock.Length == 0) return legacy;
+		var list = new List<byte>(legacy.AsSpan(0, 30).ToArray());
+		Wire.PutU32(list, (uint)sock.Length);
+		list.AddRange(sock);
+		Wire.PutU32(list, 0); // colors 空块
+		list.AddRange(legacy.AsSpan(38).ToArray());
+		return list.ToArray();
 	}
 
 	public static byte[] Mode1Dynamic(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, IReadOnlyList<(int Skill, int Level)> skills, ulong totalExp, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars)
@@ -11411,10 +11454,11 @@ public static partial class Packets
 	// at offset 132, the byte right after the stats block — S100
 	// CharacterPackets.Mode1: U32(statsLen).Raw(stats).U8(slotState).
 	// The client reads it to unlock the aux/magic-stone/earring UI.
-	public static byte[] Mode1Dynamic(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, IReadOnlyList<(int Skill, int Level)> skills, ulong totalExp, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars, System.Collections.Generic.Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed, int job, int level, int growType, int equipSlotStat = 0,Dictionary<int,CharStore.CraftState>? craft=null,Dictionary<int,int>? durability=null,Dictionary<int,CharStore.ChangeAbilityState>? abilities=null,int buffSkill=0)
+	public static byte[] Mode1Dynamic(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, IReadOnlyList<(int Skill, int Level)> skills, ulong totalExp, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars, System.Collections.Generic.Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed, int job, int level, int growType, int equipSlotStat = 0,Dictionary<int,CharStore.CraftState>? craft=null,Dictionary<int,int>? durability=null,Dictionary<int,CharStore.ChangeAbilityState>? abilities=null,int buffSkill=0,IReadOnlyDictionary<int,byte[]>? avatarSockets=null)
 	{
-		byte[] array = Mode1WithEquipment(equipment, template, wornAvatars, unsealed,craft,durability,abilities);
-		int num = equipment.Sum(((int EquipSlot, uint ItemId) e) => Mode1RowLength(e.EquipSlot, unsealed)+(craft?.GetValueOrDefault(65536+e.EquipSlot)?.Emblems?.Length??0)*4);
+		byte[] array = Mode1WithEquipment(equipment, template, wornAvatars, unsealed,craft,durability,abilities,avatarSockets);
+		int num = equipment.Sum(((int EquipSlot, uint ItemId) e) => Mode1RowLength(e.EquipSlot, unsealed)+(craft?.GetValueOrDefault(65536+e.EquipSlot)?.Emblems?.Length??0)*4
+			+ (avatarSockets != null && avatarSockets.TryGetValue(e.EquipSlot, out var ws) ? ws.Length : 0));
 		int length = 134 + num + 26;
 		List<byte> list = new List<byte>();
 		list.AddRange(array.AsSpan(0, length).ToArray());
@@ -11498,7 +11542,7 @@ if (buffSkill > 0)
 
 	// 角色服务快照 N897 (77B): U8(1)+U16(1)+U16(0) 头 + 8 行 [U32(0), U32(到期unix), U8(已用)]。
 	// 槽位沿用 etc/chn_characpremium.etc / (r)cerashop.etc [selectable character premium] 的 slot 编号。
-	public static byte[] PremiumServicesSnapshot(IReadOnlyDictionary<byte, long> deadlines, long now)
+	public static byte[] PremiumServicesSnapshot(IReadOnlyDictionary<byte, long> deadlines, long now, byte[]? used = null)
 	{
 		byte[] body = new byte[77];
 		body[0] = 1;
@@ -11509,6 +11553,7 @@ if (buffSkill > 0)
 			if (deadlines != null && deadlines.TryGetValue(PremiumContracts.ServiceKey(slot), out long value) && value > now)
 				expiry = Math.Min(value, uint.MaxValue);
 			BitConverter.GetBytes((uint)expiry).CopyTo(body, 5 + slot * 9 + 4);
+			if (used != null && slot < used.Length) body[5 + slot * 9 + 8] = used[slot];
 		}
 		return body;
 	}
@@ -11561,6 +11606,24 @@ if (buffSkill > 0)
 	public static byte[] UpdateItem14(int slot, long itemId, long count, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null)
 	{
 		return InventoryRow156(slot, itemId, count, unsealed, durability, enchant);
+	}
+	// VariousBuff（增益/状态图标）：473 写入或更新一行，474 移除一行。
+	// 单行 = U8 行数(1) + U32 buffId + U32 剩余次数/显示值 + U32 0 + U32 0；移除仅 U8 行数 + U32 buffId。
+	public static byte[] VariousBuff473(uint buffId, uint value)
+	{
+		var list = new List<byte> { 1 };
+		Wire.PutU32(list, buffId);
+		Wire.PutU32(list, value);
+		Wire.PutU32(list, 0);
+		Wire.PutU32(list, 0);
+		return list.ToArray();
+	}
+
+	public static byte[] VariousBuff474(uint buffId)
+	{
+		var list = new List<byte> { 1 };
+		Wire.PutU32(list, buffId);
+		return list.ToArray();
 	}
 
 	// DIAG fix-worn14: UPDATE_ITEM_LIST (opcode 14) worn-slot delta, sent on
@@ -11629,6 +11692,14 @@ if (buffSkill > 0)
 		return body.ToArray();
 	}
 
+	// DIAG automatic repair rejected (110 LocalCommercePackets.Rejected(0)): [0][U16 error=0].
+	public static byte[] RepairRejected(ushort error = 0)
+	{
+		List<byte> body = new List<byte> { 0 };
+		Wire.PutU16(body, error);
+		return body.ToArray();
+	}
+
 	public static byte[] MoveItemspaceAck(byte srcList, ushort srcSlot, uint moveValue, byte dstList, ushort dstSlot)
 	{
 		List<byte> list = new List<byte> { 1, srcList };
@@ -11668,30 +11739,38 @@ if (buffSkill > 0)
 		return (AvatarValue: (uint)((num3 <= nowUnix) ? uint.MaxValue : Math.Min(num3 - nowUnix, 2147483647L)), ExpiresAt: (uint)num3);
 	}
 
-	public static byte[] AvatarRow168(int slot, long itemId, int period, long purchasedAt, int ability, long nowUnix)
+	public static byte[] AvatarRow168(int slot, long itemId, int period, long purchasedAt, int ability, long nowUnix, byte[]? sockets = null, bool locked = false)
 	{
 		(uint AvatarValue, uint ExpiresAt) tuple = AvatarExpiry(period, purchasedAt, nowUnix);
 		uint item = tuple.AvatarValue;
 		uint item2 = tuple.ExpiresAt;
-		byte[] array = new byte[168];
+		byte[] array = new byte[156];
 		array[0] = 1;
 		array[1] = 1;
 		BitConverter.GetBytes((ushort)Math.Clamp(slot, 0, 65535)).CopyTo(array, 3);
 		BitConverter.GetBytes((uint)Math.Clamp(itemId, 0L, 4294967295L)).CopyTo(array, 5);
 		BitConverter.GetBytes(item).CopyTo(array, 9);
+		if (locked) array[99] = 1;
 		BitConverter.GetBytes((ushort)Math.Clamp(ability, 0, 65535)).CopyTo(array, 14);
 		BitConverter.GetBytes(item2).CopyTo(array, 59);
-		return array;
+		// 时装后缀：Block(sockets) + Block(colors 空) + U32 option。空 sockets 时仍为原 168 字节。
+		var list = new List<byte>(array);
+		byte[] sock = sockets ?? Array.Empty<byte>();
+		Wire.PutU32(list, (uint)sock.Length);
+		list.AddRange(sock);
+		Wire.PutU32(list, 0);
+		Wire.PutU32(list, 0);
+		return list.ToArray();
 	}
 
-	public static byte[] NewAvatar916(int slot, long itemId, int period, long purchasedAt, int ability, long nowUnix)
+	public static byte[] NewAvatar916(int slot, long itemId, int period, long purchasedAt, int ability, long nowUnix, byte[]? sockets = null)
 	{
-		return AvatarRow168(slot, itemId, period, purchasedAt, ability, nowUnix);
+		return AvatarRow168(slot, itemId, period, purchasedAt, ability, nowUnix, sockets);
 	}
 
-	public static byte[] UpdateAvatar14(int slot, long itemId, int period, long purchasedAt, int ability, long nowUnix)
+	public static byte[] UpdateAvatar14(int slot, long itemId, int period, long purchasedAt, int ability, long nowUnix, byte[]? sockets = null, bool locked = false)
 	{
-		return AvatarRow168(slot, itemId, period, purchasedAt, ability, nowUnix);
+		return AvatarRow168(slot, itemId, period, purchasedAt, ability, nowUnix, sockets, locked);
 	}
 
 	public static byte[] CeraPackageOpened510(ushort slot)

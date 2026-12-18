@@ -30,12 +30,13 @@ public static partial class DungeonRewards
 
     // These are the workspace's configured compatibility rates, not recovered official rates.
     // Freeze this complete plan at admission; rendering, death and settlement reuse it.
-    public static WisdomPlan PrepareWisdom(byte difficulty, Func<long, long>? draw = null)
+    public static WisdomPlan PrepareWisdom(byte difficulty, Func<long, long>? draw = null, bool potionBoost = false)
     {
         var cfg = WisdomRules.Value.RootElement;
         int scale = cfg.GetProperty("scale").GetInt32();
         var rates = cfg.GetProperty("rates");
         int epic = rates.GetProperty("epicWeight").GetInt32();
+        if (potionBoost) epic = Math.Min(scale, checked(epic * 2)); // 智慧的引导增益：史诗命中率翻倍
         int mythic = rates.GetProperty("mythicWeight").GetInt32();
         int gold = rates.GetProperty("goldPillarWeight").GetInt32();
         int companion = rates.TryGetProperty("rainbowEpicWeight", out var companionValue) ? companionValue.GetInt32() : epic;

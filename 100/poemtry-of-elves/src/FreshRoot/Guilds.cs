@@ -12,19 +12,58 @@ public sealed class Guild
     public int Id {get;set;}
     public string Name {get;set;}="";
     public int Master {get;set;}
+    public uint Mark {get;set;}=1;
+    public long CreatedAt {get;set;}
     public string Notice {get;set;}="";
+    public string Introduction {get;set;}="";
+    public string Promotion {get;set;}="";
+    public uint Tags {get;set;}
+    public byte RecruitmentMode {get;set;}
     public int Capacity {get;set;}=8;
+    public int MemberCapacity {get;set;}=300;
+    public int CargoCapacity {get;set;}=8;
+    public Dictionary<int,GuildCargoItem> CargoItems {get;set;}=new();
+    public long CargoRevision {get;set;}
+    public long ServicesRevision {get;set;}
+    public long GuildPoints {get;set;}
+    public ulong Experience {get;set;}
+    public uint PublicFunds {get;set;}
+    public uint GuildCrystal {get;set;}
+    public long Funds {get;set;}
+    public long Mileage {get;set;}
+    public HashSet<uint> PurchasedContents {get;set;}=new();
+    public Dictionary<uint,uint> DungeonGauges {get;set;}=new();
+    public byte GuardianLevel {get;set;}=1;
+    public long GuardianUpgradeEndsAt {get;set;}
     public Dictionary<int,int> Cargo {get;set;}=new();
     public List<Post> History {get;set;}=new();
-    public long Mileage {get;set;}
     public Dictionary<int,long> LastDungeonClear {get;set;}=new();
     public Dictionary<int,int> Clears {get;set;}=new();
-    public long Funds {get;set;}
     public Dictionary<int,Member> Members {get;set;}=new();
     public HashSet<int> Applications {get;set;}=new();
+    public Dictionary<int,string> ApplicationMessages {get;set;}=new();
+    public Dictionary<int,long> ApplicationTimes {get;set;}=new();
     public HashSet<int> Invitations {get;set;}=new();
+    public Dictionary<int,long> InviteTimes {get;set;}=new();
     public List<Post> Board {get;set;}=new();
-    public record Member(string Name,bool Officer=false,long Contribution=0,string Attendance="",string Memo="");
+    public byte GradeOf(int id)
+    {
+        if(Master==id)return 1;
+        if(!Members.TryGetValue(id,out var m))return 0;
+        return m.Grade is >=1 and <=5?m.Grade:(m.Officer?(byte)2:(byte)4);
+    }
+    public int EffectiveMemberCapacity=>MemberCapacity>0?MemberCapacity:Capacity;
+    public sealed class GuildCargoItem
+    {
+        public long ItemId {get;set;}
+        public long Count {get;set;}
+        public int Durability {get;set;}=-1;
+        public string? Craft {get;set;}
+    }
+    // Grade 等字段必须作为主构造参数，System.Text.Json 才能稳定往返；
+    // 放 record 正文时旧数据可能只剩默认值 0。
+    public record Member(string Name,bool Officer=false,long Contribution=0,string Attendance="",string Memo="",
+        byte Grade=0,long MonthlyContribution=0,int ContributionMonth=0);
     public record Post(int Author,string Text,DateTime Utc);
 }
 
@@ -51,7 +90,15 @@ public sealed partial class CharStore
         public int Next {get;set;}=1;
         public List<Guild> Guilds {get;set;}=new();
     }
-    public object GuildAction(CharRow actor,string action,int guildId=0,int target=0,string text="",int amount=0,long clearTime=0)
+    // 旧版本把 Member.Grade 写在 record 正文，JSON 往返后可能丢成 0；
+    // 会长以 Guild.Master 为准，读取/保存时顺手回写成 1。
+    internal static void NormalizeGuildRanks(GuildBook book)
+    {
+        foreach(var g in book.Guilds)
+            if(g.Members.TryGetValue(g.Master,out var m)&&m.Grade!=1)
+                g.Members[g.Master]=m with{Grade=1};
+    }
+    public object GuildAction(CharRow actor,string action,int guildId=0,int target=0,string text="",int amount=0,long clearTime=0,string intro="")
     {
         lock(_gate)
         {
@@ -74,6 +121,7 @@ public sealed partial class CharStore
                 if(!_file.Characters.Contains(actor))throw new InvalidOperationException("角色状态已变化");
                 book=JsonSerializer.Deserialize<GuildBook>(JsonSerializer.Serialize(_file.GuildRegistry))!;
             }
+            NormalizeGuildRanks(book);
             int id=actor.Id;
             Guild? Of(int who)=>book.Guilds.SingleOrDefault(g=>g.Members.ContainsKey(who));
             var own=Of(id);
@@ -87,9 +135,9 @@ public sealed partial class CharStore
             Need(text.Length<=120&&!text.Any(char.IsControl));
             void Join(Guild group,CharRow row)
             {
-                Need(Of(row.Id)==null);
-                foreach(var other in book.Guilds){other.Applications.Remove(row.Id);other.Invitations.Remove(row.Id);}
-                group.Members.Add(row.Id,new(row.Name));
+                Need(Of(row.Id)==null&&group.Members.Count<group.EffectiveMemberCapacity);
+                foreach(var other in book.Guilds){other.Applications.Remove(row.Id);other.Invitations.Remove(row.Id);other.InviteTimes.Remove(row.Id);other.ApplicationMessages.Remove(row.Id);other.ApplicationTimes.Remove(row.Id);}
+                group.Members.Add(row.Id,new(row.Name){Grade=4});
             }
             if(action=="list")
                 return book.Guilds.Where(x=>x.Name.Contains(text,StringComparison.OrdinalIgnoreCase))
@@ -99,27 +147,31 @@ public sealed partial class CharStore
                 Need(own==null&&Regex.IsMatch(text,@"^[\p{L}\p{Nd}]{2,12}$")&&
                      !book.Guilds.Any(x=>string.Equals(x.Name,text,StringComparison.OrdinalIgnoreCase)));
                 debit=300000;
-                g=new Guild{Id=book.Next++,Name=text,Master=id};
-                book.Guilds.Add(g);Join(g,actor);
+                g=new Guild{Id=book.Next++,Name=text,Master=id,Introduction=intro,Notice=intro,Mark=1,CreatedAt=DateTimeOffset.UtcNow.ToUnixTimeSeconds()};
+                book.Guilds.Add(g);Join(g,actor);g.Members[id]=g.Members[id] with{Grade=1};
             }
             else if(g==null)throw new InvalidOperationException("未找到公会");
             else switch(action)
             {
                 case "info":Need(own==g);return g;
-                case "apply":Need(own==null&&g.Applications.Add(id));break;
-                case "cancel":Need(g.Applications.Remove(id));break;
+                case "apply":
+                    Need(own==null);
+                    if(g.Applications.Contains(id))Need(g.ApplicationMessages.GetValueOrDefault(id,"")==text);
+                    else{g.Applications.Add(id);g.ApplicationMessages[id]=text;g.ApplicationTimes[id]=DateTimeOffset.UtcNow.ToUnixTimeSeconds();}
+                    break;
+                case "cancel":Need(g.Applications.Remove(id));g.ApplicationMessages.Remove(id);g.ApplicationTimes.Remove(id);break;
                 case "invite":Need(staff&&peer!=null&&Of(target)==null&&g.Invitations.Add(target));break;
                 case "accept":Need(g.Invitations.Contains(id));Join(g,actor);break;
                 case "decline":Need(g.Invitations.Remove(id));break;
                 case "approve":Need(staff&&peer!=null&&g.Applications.Contains(target));Join(g,peer!);break;
-                case "deny":Need(staff&&g.Applications.Remove(target));break;
+                case "deny":Need(staff&&g.Applications.Remove(target));g.ApplicationMessages.Remove(target);g.ApplicationTimes.Remove(target);break;
                 case "leave":Need(!master&&g.Members.Remove(id));break;
                 case "kick":Need(staff&&target!=id&&target!=g.Master&&g.Members.ContainsKey(target)
                     &&(master||!g.Members[target].Officer));g.Members.Remove(target);break;
                 case "promote":case "demote":case "transfer":
                     Need(master&&target!=id&&g.Members.ContainsKey(target));
-                    g.Members[target]=g.Members[target] with{Officer=action=="promote"};
-                    if(action=="transfer")g.Master=target;
+                    g.Members[target]=g.Members[target] with{Officer=action=="promote",Grade=action=="promote"?(byte)2:(byte)4};
+                    if(action=="transfer"){g.Members[id]=g.Members[id] with{Officer=true,Grade=2};g.Master=target;g.Members[target]=g.Members[target] with{Officer=false,Grade=1};}
                     break;
                 case "rename":Need(master&&Regex.IsMatch(text,@"^[\p{L}\p{Nd}]{2,12}$")&&
                      !book.Guilds.Any(x=>string.Equals(x.Name,text,StringComparison.OrdinalIgnoreCase)));
@@ -140,6 +192,12 @@ public sealed partial class CharStore
                     g.LastDungeonClear[id]=clearTime;
                     g.Clears[amount]=checked(g.Clears.GetValueOrDefault(amount)+1);
                     g.Mileage=checked(g.Mileage+10);
+                    g.GuildPoints=checked(g.GuildPoints+10);
+                    {int ginc=amount switch{8500=>150,8503=>75,8504=>75,8505=>50,8507=>50,8508=>30,_=>0};
+                     if(ginc>0){uint prev=g.DungeonGauges.GetValueOrDefault((uint)amount);g.DungeonGauges[(uint)amount]=(uint)Math.Min(10000,(long)prev+ginc);}}
+                    {var mt=DateTime.UtcNow.AddHours(8);int month=mt.Year*100+mt.Month;var mm=g.Members[id];
+                     if(mm.ContributionMonth!=month){mm=mm with{MonthlyContribution=0,ContributionMonth=month};}
+                     g.Members[id]=mm with{MonthlyContribution=checked(mm.MonthlyContribution+20)};}
                     break;
                 case "donate":
                     Need(own==g&&amount>0&&amount%1000==0);debit=amount;
@@ -172,7 +230,7 @@ public sealed partial class CharStore
                     g.History.Add(new(id,action+" "+target+" × "+amount,DateTime.UtcNow));
                     if(g.History.Count>100)g.History.RemoveRange(0,g.History.Count-100);
                     break;
-                case "disband":Need(master&&g.Members.Count==1&&text==g.Name&&g.Cargo.Count==0&&
+                case "disband":Need(master&&g.Members.Count==1&&text==g.Name&&g.Cargo.Count==0&&g.CargoItems.Count==0&&
                     (g.Funds==0||amount==g.Funds));book.Guilds.Remove(g);break;
                 default:throw new ArgumentException("未知公会操作");
             }
@@ -209,4 +267,19 @@ public sealed partial class CharStore
             return new {action,guildId=g!.Id,g.Name,gold=GetGold(updated)};
         }
     }
+    public GuildBook ReadGuildBook()
+    {
+        try
+        {
+            using var db=new NpgsqlConnection(_cfg.ConnectionString);
+            db.Open();
+            using var cmd=new NpgsqlCommand("SELECT to_regclass('fresh_guilds')::text",db);
+            if(cmd.ExecuteScalar() is not string)return new GuildBook();
+            cmd.CommandText="SELECT registry FROM fresh_guilds WHERE world=1";
+            return cmd.ExecuteScalar() is string s?JsonSerializer.Deserialize<GuildBook>(s)??new GuildBook():new GuildBook();
+        }
+        catch(Exception e){_log.Write("Guild book read failed: "+e.GetType().Name);return new GuildBook();}
+    }
+    public Guild? FindGuildById(int id)=>ReadGuildBook().Guilds.FirstOrDefault(g=>g.Id==id);
+    public bool GuildNameAvailable(string name)=>!ReadGuildBook().Guilds.Any(g=>string.Equals(g.Name,name,StringComparison.OrdinalIgnoreCase));
 }

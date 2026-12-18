@@ -82,7 +82,9 @@ public sealed partial class CharStore
         if (ticket.Count==1) inv.RemoveAt(at);
         else inv[at]=(ticket.Slot,ticket.ItemId,ticket.Count-1);
         bag[index]=(a.Slot,part.Other,a.Period,a.PurchasedAt,a.Count,a.Ability);
-        return CommitCharacterState(row,WithAvatarInventory(WithInventory(row.StateJson,inv),bag));
+        var initialSockets=new Dictionary<int,string>();
+        if(GetAvatarBagSocket(row,slot) is { Length: > 0 } socket)initialSockets[slot]=Convert.ToHexString(socket);
+        return CommitCharacterState(row,WithAvatarInventory(WithInventory(row.StateJson,inv),bag,null,initialSockets));
     }
 }
 

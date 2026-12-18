@@ -9,7 +9,7 @@ public sealed partial class CharStore {
  // 这里只登记服务端会发放的几种。`fixed` 表示成功后把强化等级直接设为 <等级>（覆盖原强化等级），
  // 失败则保持不变。这几种券都没有 [check usable itemlevel] 等级限制。
  public static readonly System.Collections.ObjectModel.ReadOnlyDictionary<long,(int Level,int Percent)> ReinforceTickets=new(new Dictionary<long,(int,int)>{{10305815L,(10,100)},{10316114L,(10,90)},{10316123L,(10,10)}});
- public sealed record CraftState(long Item,int Type=0,int Value=0,int Upgrade=0,uint Quality=0,string Myth="",string Gems="",uint[] Emblems=null,uint EnchantCard=0);
+ public sealed record CraftState(long Item,int Type=0,int Value=0,int Upgrade=0,uint Quality=0,string Myth="",string Gems="",uint[] Emblems=null,uint EnchantCard=0,ushort TitleTable=0,ushort TitleOption=0);
  public static Dictionary<int,CraftState> GetCraftState(CharRow row){if(row==null)return new();return JsonNode.Parse(row.StateJson)?["equipment_craft"]?.Deserialize<Dictionary<int,CraftState>>()??new();}
  private static string WithCraftState(string state,Dictionary<int,CraftState> values){var root=JsonNode.Parse(state)!.AsObject();root["equipment_craft"]=JsonSerializer.SerializeToNode(values);return root.ToJsonString();}
  private static string ForgetMissingCraft(string state,List<(int Slot,long ItemId,long Count)> inv){var row=new CharRow(0,"",0,"",1,0,state);var all=GetCraftState(row);foreach(var key in all.Keys.Where(k=>k<65536&&!inv.Any(i=>i.Slot==k&&i.ItemId==all[k].Item)).ToArray())all.Remove(key);return WithCraftState(state,all);}

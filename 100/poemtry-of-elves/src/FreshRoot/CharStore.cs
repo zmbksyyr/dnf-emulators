@@ -97,6 +97,8 @@ public sealed partial class CharStore
 		}
 	}
 
+	internal AppConfig Config => _cfg;
+
 	public CharStore(AppConfig cfg, FileLog log, string root)
 	{
 		_cfg = cfg;
@@ -724,6 +726,8 @@ public sealed partial class CharStore
 			return 22;
 		case 21:
 			return 23;
+		case 32:
+			return 32;
 		case 0:
 		case 1:
 		case 2:
@@ -1475,6 +1479,21 @@ public sealed partial class CharStore
 				if (hasSrcD) text = WithDurability(text, dstSlot, ds);
 				if (hasDstD) text = WithDurability(text, srcSlot, dd);
 			}
+			if (srcEmptied)
+			{
+				bool srcLocked = StateHasSortLock(text, srcSlot);
+				text = WithSortLock(text, srcSlot, false);
+				if (srcLocked) text = WithSortLock(text, dstSlot, true);
+			}
+			else
+			{
+				bool srcLocked = StateHasSortLock(text, srcSlot);
+				bool dstLocked = StateHasSortLock(text, dstSlot);
+				if (srcLocked) text = WithSortLock(text, srcSlot, false);
+				if (dstLocked) text = WithSortLock(text, dstSlot, false);
+				if (srcLocked) text = WithSortLock(text, dstSlot, true);
+				if (dstLocked) text = WithSortLock(text, srcSlot, true);
+			}
 			return MoveCraftRecords(text,srcSlot,dstSlot,!srcEmptied);
 		});
 	}
@@ -1567,7 +1586,7 @@ public sealed partial class CharStore
 
 	public static int WornSlotForEquipment(long itemId)
 	{
-        if (MedalDaphne.Data.Value.Flags.ContainsKey(itemId)) return 32;
+        if (MedalDaphne.IsMedal(itemId)) return 32;
         int pvfSlot = EquipmentMetadata.WornSlot(itemId);
         if (pvfSlot >= 0) return pvfSlot;
         if (GiftCatalog.IsTitle(itemId)) return 17;
@@ -1768,6 +1787,11 @@ public sealed partial class CharStore
 
 	public static (int Start, int End) CategoryRange(long itemId)
 	{
+		// 徽章专属背包：100 客户端固定占主背包槽 289-360（PVF [avatar emblem] 物品）。
+		if (EmblemCatalog.Current.IsEmblem(itemId)) return (Start: 289, End: 360);
+		// 大区共享材料（圣者金币、世界树果实、世界树之叶等，商店 [show account common item inventory on itemshop]
+		// 声明）都是材料，放材料栏 121-176，不能落到 65-120 的消耗品栏。
+		if (NpcShopCatalog.Current.IsAccountCommon(itemId)) return (Start: 121, End: 176);
 		// 小晶块 3033-3037 固定槽 363-367（2026-12-02 用户定 Route A：留在小晶块仓库，	// 不进材料栏），保留原有行为不动。
 		if (itemId is 3150 or 3166 or 3167 or 3229 or 3332 or 490023247 or 490025698) return (Start: 121, End: 176);
 		int fixedSlot = FixedCubeSlot(itemId);
@@ -1951,10 +1975,11 @@ public sealed partial class CharStore
 		}
 	}
 
-	private static string WithAvatarInventory(string stateJson, List<(int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability)> items)
+	private static string WithAvatarInventory(string stateJson, List<(int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability)> items, Dictionary<string, List<string>>? oldSockets = null, Dictionary<int, string>? initialSockets = null)
 	{
 		try
 		{
+			oldSockets ??= CollectAvatarSockets(stateJson);
 			JsonObject jsonObject = JsonNode.Parse(stateJson)?.AsObject() ?? new JsonObject();
 			JsonArray jsonArray = new JsonArray();
 			foreach (var item7 in items.OrderBy(((int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability) i) => i.Slot))
@@ -1972,6 +1997,8 @@ public sealed partial class CharStore
 				jsonArray2.Add(item4);
 				jsonArray2.Add(item5);
 				jsonArray2.Add(item6);
+				string socketHex = initialSockets != null && initialSockets.TryGetValue(item, out var seeded) ? seeded : TakeAvatarSocket(oldSockets, item2, item4);
+				jsonArray2.Add(socketHex);
 				jsonArray.Add(jsonArray2);
 			}
 			jsonObject["avatar_inventory"] = jsonArray;
@@ -2051,10 +2078,11 @@ public sealed partial class CharStore
 		}
 	}
 
-	private static string WithWornAvatars(string stateJson, List<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)> items)
+	private static string WithWornAvatars(string stateJson, List<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)> items, Dictionary<string, List<string>>? oldSockets = null)
 	{
 		try
 		{
+			oldSockets ??= CollectAvatarSockets(stateJson);
 			JsonObject jsonObject = JsonNode.Parse(stateJson)?.AsObject() ?? new JsonObject();
 			JsonArray jsonArray = new JsonArray();
 			foreach (var item6 in items.OrderBy(((int Slot, long ItemId, int Period, long PurchasedAt, int Ability) i) => i.Slot))
@@ -2070,6 +2098,7 @@ public sealed partial class CharStore
 				jsonArray2.Add(item3);
 				jsonArray2.Add(item4);
 				jsonArray2.Add(item5);
+				jsonArray2.Add(TakeAvatarSocket(oldSockets, item2, item4));
 				jsonArray.Add(jsonArray2);
 			}
 			jsonObject["worn_avatars"] = jsonArray;
@@ -2094,13 +2123,14 @@ public sealed partial class CharStore
 			{
 				text = WithInventory(text, inventory);
 			}
+			var oldAvatarSockets = CollectAvatarSockets(st);
 			if (avatarInventory != null)
 			{
-				text = WithAvatarInventory(text, avatarInventory);
+				text = WithAvatarInventory(text, avatarInventory, oldAvatarSockets);
 			}
 			if (wornAvatars != null)
 			{
-				text = WithWornAvatars(text, wornAvatars);
+				text = WithWornAvatars(text, wornAvatars, oldAvatarSockets);
                 if(changedAvatarSlot is >=0 and <8)
                     text = AvatarLooks.OnChange(st,text,changedAvatarSlot);
 			}

@@ -78,8 +78,9 @@ foreach(var box in new[]{490016720,490021603})
     var rewards=Open(box).Rewards;
     Check(rewards.Count>0&&!rewards.Any(r=>r.Item is 490016725 or 490021624),"retired rewards");
 }
-try {Open(490711078);throw new Exception("free open");} catch(InvalidDataException e) when(e.Message.Contains("material")){}
-Check(Open(490711078,false,2).Inventory.Single(i=>i.ItemId==490708133).Count==1,"material deduction");
+// 490711078 是赛丽亚商店商品（[need material] 490708133x1 是购买价），开盒不再二次扣材料。
+Check(Open(490711078).Rewards.Count>0,"shop gift opens without charging need material again");
+Check(Open(490711078,false,2).Inventory.Single(i=>i.ItemId==490708133).Count==2,"shop gift keeps owned material on open");
 Console.WriteLine("PASS four seasonal packages, costs, retired items and event boxes");
 
 var title=store.AddInventoryItem("mock",1,100331161,1);
