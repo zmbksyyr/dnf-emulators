@@ -78,7 +78,13 @@ internal sealed partial class TownRouteCatalog
         bool nativeReturn=warp is {Kind:NpcWarpKind.EpisodeReturn,SourceNpc:{X:383,Y:210}}
             && warp.TargetNpc.Id==352 && warp.Destination==new LocalTownPoint(22,4,657,242,5)
             && warp.Source==new AreaKey(82,0) && to==new LocalTownPoint(22,4,657,254,5);
-        if(warp is null || to!=warp.Destination && !nativeReturn || from.Direction>7 || from.X>short.MaxValue || from.Y>short.MaxValue
+        // The island's Erica menu sends 524/148 in C36. The event NPC itself
+        // stands at 524/208. Preserve the resource-derived 524/238 route too.
+        bool ericaEntry=warp is {Kind:NpcWarpKind.EpisodeEntry,SourceNpc:{Id:353,X:911,Y:212},
+                TargetNpc:{Id:100000257,X:524,Y:208}}
+            && warp.Source==new AreaKey(22,4) && warp.Destination==new LocalTownPoint(75,0,524,238,5)
+            && to==new LocalTownPoint(75,0,524,148,5);
+        if(warp is null || to!=warp.Destination && !nativeReturn && !ericaEntry || from.Direction>7 || from.X>short.MaxValue || from.Y>short.MaxValue
             || character.Town!=from.Town || character.Area!=from.Area
             || !Position(snapshot,warp.Target,character.Level,to.X,to.Y,character))return false;
         bool Cleared(ushort id)=>character.Gameplay.Quests.Cleared.GetValueOrDefault(id)>0;
