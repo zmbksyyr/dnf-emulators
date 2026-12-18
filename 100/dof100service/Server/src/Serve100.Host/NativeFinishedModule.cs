@@ -37,6 +37,13 @@ public static class NativeFinishedModule
     /// </summary>
     public static bool FirstLoginMode {get;} = Environment.GetEnvironmentVariable("SERVE100_NATIVE_FIRST_LOGIN_MODE")!="0";
 
+    // fin-create #578..586: only the pending opening puts N124 after N24
+    // and the live N1141 immediately before fatigue and guide status.
+    internal static bool OpeningTown(WirePacket packet,RouteContext context)=>
+        packet.Opcode==120&&FirstLoginMode&&NativeGameCodec.Enabled
+        &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Phase:LocalEntryPhase.TownLoading,Selected:{Gameplay.Tutorial.Completed:false}}
+        &&context.Session.Snapshot.Get<LocalChannelState>() is not {Kind:not LocalChannelKind.Town};
+
     // 1/8 的角色列表 0/2 之后紧跟 0/1767（16 字节 0）和 0/108（活动列表，与选角后那份相同）。
     // 首登顺序：0/2、0/1767、0/173（已存客户端设置）、0/108。0/173 登录时不发（LocalEntryModule），只在这里发一次。
     private static NativeFinishedTemplates.Push[] AfterList(RouteContext context)
@@ -214,6 +221,12 @@ public static class NativeFinishedModule
                 var flags=Sessions.GetOrCreateValue(context.Session);
                 lock(flags)flags.Bootstrap=false;
             }
+            if(result.Outcome=="LocalEntryTownLoading"&&OpeningTown(packet,context))
+            {
+                await SendPushes(NativeFinishedTemplates.AfterTownLoading,"opening",packet,context,token,openingTown:true);
+                await FlushDeferred(context,token);
+                return result;
+            }
             await FlushDeferred(context,token);
             NativeFinishedTemplates.Push[]? pushes=packet.Opcode switch
             {
@@ -230,7 +243,7 @@ public static class NativeFinishedModule
             return result;
         }
         private async ValueTask SendPushes(NativeFinishedTemplates.Push[] pushes,string when,WirePacket packet,
-            RouteContext context,CancellationToken token)
+            RouteContext context,CancellationToken token,bool openingTown=false)
         {
             int sent=0;
             uint now=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
@@ -251,7 +264,9 @@ public static class NativeFinishedModule
                     2035=>NativeEventClock.Project(push.Opcode,push.Body,now),
                     _=>PushBody(context,push)
                 };
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,push.Opcode,packet.Sequence,body),token);
+                var frame=PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,push.Opcode,packet.Sequence,body);
+                if(openingTown&&push.Opcode is 36 or 1330)Defer(context.Session,frame);
+                else await context.SendAsync(frame,token);
                 sent++;
             }
             await context.RecordResultAsync("NativeFinishedPushes",$"{when}=1/{packet.Opcode}; count={sent}");

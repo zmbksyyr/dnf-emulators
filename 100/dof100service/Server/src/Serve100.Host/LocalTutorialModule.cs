@@ -34,7 +34,7 @@ public static class LocalTutorialModule
     {
         if(returned.Account.Selected?.Gameplay.Tutorial is {Completed:true})
         {
-            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,42,sequence,LocalEntryPackets.Ack()),token);
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,42,sequence,LocalEntryPackets.TutorialReturnAccepted()),token);
             return new("LocalRevivalReturned","Tutorial return replay");
         }
         var done=await context.Session.SubmitAsync(new LocalTutorialCompleteCommand(recovery.RunId),token);
@@ -44,9 +44,9 @@ public static class LocalTutorialModule
         LocalAssetsRules.Validate(assets,outcome.Account);
         var actor=LocalEntryModule.View(character);
         (byte Class,ushort Opcode,byte[] Body)[] projection=[
-            (1,42,LocalEntryPackets.Ack()),
+            (1,42,LocalEntryPackets.TutorialReturnAccepted()),
             (0,2,LocalActorProjection.Mode0(context,actor)),
-            (0,23,LocalEntryPackets.Area(actor)),(0,24,LocalEntryPackets.Town(actor)),
+            (0,23,LocalEntryPackets.Area(actor,login:true)),(0,24,LocalEntryPackets.Town(actor,login:true)),
             (0,LocalPartyWorldPackets.UserStateOpcode,TownState(actor)),
             (0,2,LocalActorProjection.Mode1(context,actor,full:true)),
             (0,19,LocalSkillsModule.SkillsBody(character)),(0,376,LocalSkillsModule.CommandLocksBody(character)),
@@ -63,6 +63,17 @@ public static class LocalTutorialModule
         {
             var before=context.Session.Snapshot.Get<LocalAccountSnapshot>();
             bool native=Serve100.Protocol.Native.NativeGameCodec.Enabled;
+            // After C42, the old scene can still report removed entities. Answer
+            // only for this returning opener, before the general cinematic no-op.
+            if(native&&packet.Opcode==39&&before is not null&&LocalEntryRules.Owns(before,context.Session.Id)
+                &&context.Session.Snapshot.Get<LocalTownRecovery>()?.AtTutorialReturn(before)==true
+                &&context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Idle}
+                &&LocalDungeonPackets.ReadDeathReport(packet.Body) is {ActorKey:>0 and <ushort.MaxValue,ReportedOwnerKey:ushort.MaxValue} late)
+            {
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,39,packet.Sequence,
+                    LocalDungeonPackets.TutorialCleanupRejected((ushort)late.ActorKey)),token);
+                return new("LocalTutorialCleanupRejected","Opening scene already closed");
+            }
             // 开场没有普通副本的 1/117 结算凭据，保留独立的 1/46 处理。
             if(packet.Opcode==46&&native&&before?.Selected is {Gameplay.Tutorial.Completed:false}
                 &&context.Session.Snapshot.Get<LocalDungeonState>() is {Gate:LocalTutorialRules.Gate})

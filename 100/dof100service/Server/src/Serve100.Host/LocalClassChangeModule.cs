@@ -18,11 +18,15 @@ public sealed class LocalClassChangeModule(ILocalQuestCatalog quests)
             if(result.Outcome=="LocalEntryTownLoading" && before is {Phase:LocalEntryPhase.Selected,Selected:{} prior}
                 && after is {Phase:LocalEntryPhase.TownLoading,Selected:{Gameplay.Initialized:true} character}
                 && before.OwnerGuid==after.OwnerGuid && before.Epoch==after.Epoch && prior.Id==character.Id)
+            {
                 // Native I32 meaning is incomplete. Local policy exposes ordinary
                 // branches and blocks awakened profiles; the server checks costs/levels.
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1141,packet.Sequence,
+                var frame=PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1141,packet.Sequence,
                     LocalClassChangePackets.ReplacementState(character.Gameplay.ClassReplacementCount,
-                        character.Gameplay.Progression.GrowType>5?50:0)),token);
+                        character.Gameplay.Progression.GrowType>5?50:0));
+                if(NativeFinishedModule.OpeningTown(packet,context))NativeFinishedModule.Defer(context.Session,frame);
+                else await context.SendAsync(frame,token);
+            }
             return result;
         }
     }

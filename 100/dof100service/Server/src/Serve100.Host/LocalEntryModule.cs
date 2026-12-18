@@ -529,7 +529,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     var selfProfile=LocalActorProjection.Mode0(context,loading);
                     var selfBinding=LocalActorProjection.Mode1(context,loading);
                     await Notice(2,selfProfile);await Notice(2,selfBinding);
-                    await Late(LocalEntryPackets.SceneCompleteOpcode,LocalEntryPackets.SceneComplete());
+                    bool openingTown=NativeFinishedModule.OpeningTown(packet,context);
+                    if(!openingTown)await Late(LocalEntryPackets.SceneCompleteOpcode,LocalEntryPackets.SceneComplete());
                     // Native town initialization already registers the local
                     // solo actor. N9 is an actual party membership operation.
                     if(!context.NativePartyNotices)await Notice(LocalEntryPackets.ActorDisplayOpcode,
@@ -543,6 +544,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await Late(22,LocalEntryPackets.Position(loading,login:true));await Late(23,LocalEntryPackets.Area(loading,login:true));
                     await Late(53,LocalEntryPackets.AccountWallet(state.Cera));
                     await Late(24,LocalEntryPackets.Town(loading,login:true));
+                    if(openingTown)await Late(LocalEntryPackets.SceneCompleteOpcode,LocalEntryPackets.SceneComplete());
                     await context.RecordResultAsync(outcome.Status==LocalEntryStatus.OculusLoading?"OculusProjectionSent":"TownProjectionSent",
                         "Awaiting subsequent client synchronization; UI=NOT_OBSERVED");
                     if(outcome.Status==LocalEntryStatus.TownLoading&&module._world!=null&&context.ChannelId==19)

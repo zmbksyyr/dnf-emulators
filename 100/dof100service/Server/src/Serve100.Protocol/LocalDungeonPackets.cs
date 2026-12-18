@@ -111,6 +111,8 @@ public static class LocalDungeonPackets
     // and optional flag is0; opaque scalar fields keep the existing solo
     // selector's zero projection. This prepares the scene, not a loaded ACK.
     public static byte[] SelectorPreparation47()=>new byte[47];
+    // fin-create #743..747: stale opening reports echo the instance after U16 error 4.
+    public static byte[] TutorialCleanupRejected(ushort actor)=>new PacketWriter(8).U8(0).U16(4).U16(actor).Raw([0,0,0]).Bytes();
     public static byte[] DeathRejected(uint actor)=>new PacketWriter(3).U8(0).U16(actor<ushort.MaxValue?(ushort)actor:ushort.MaxValue).Bytes();
     public static byte[] DeathNotice(ushort actor)=>new PacketWriter(8).U16(actor).U16(0).Raw([0,0,255,0]).Bytes();
     public static byte[] Permissions(IReadOnlyList<uint> ids)
