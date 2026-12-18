@@ -39,4 +39,33 @@ public sealed partial class CharStore
             return null;
         }
     }
+    // Apply the quest-6413 reimbursement only to the isolated duel ledger.
+    public CharRow? NormalizeDuelSkillQuestDiscount(CharRow expected)
+    {
+        try
+        {
+            if (expected == null || !GetCompletedQuests(expected).Contains(SkillQuestDiscounts.QuestId)) return null;
+            var root = JsonNode.Parse(expected.StateJson)?.AsObject();
+            const string marker = "duel_skill_quest_discount";
+            if (root == null || root.ContainsKey(marker) || root["duel_skills"] is not JsonArray) return null;
+            byte grow = GetGrowType(expected);
+            var floors = SkillBranches.Initial(grow, expected.Level, expected.Job, duel: true).ToDictionary(x => x[0], x => x[1]);
+            var skills = GetDuelSkills(expected);
+            var legacyFreeRanks = DuelLegacyFreeRanks(expected, skills);
+            long discount = 0;
+            foreach (var pair in skills)
+            {
+                var def = SkillBranches.Get(expected.Job, pair.Key, grow);
+                if (def == null || def.UsesTp) continue;
+                int floor = Math.Max(floors.GetValueOrDefault(pair.Key), legacyFreeRanks.Contains(pair.Key) ? 1 : 0);
+                for (int rank = floor + 1; rank <= pair.Value.Level; rank++)
+                    discount += SkillQuestDiscounts.DiscountFor(expected.Job, pair.Key, rank);
+            }
+            root[marker] = true;
+            long spent = Math.Max(0L, GetDuelSpSpent(expected) - discount);
+            string state = WithDuelSkillsAndSpSpent(root.ToJsonString(), skills, spent, legacyFreeRanks);
+            return CommitCharacterState(expected, state);
+        }
+        catch { return null; }
+    }
 }

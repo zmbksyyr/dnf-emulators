@@ -63,7 +63,7 @@ public sealed partial class GameServer
             if (legacyFreeRanks?.Contains(id) == true) firstPaidRank = Math.Max(2, firstPaidRank);
             long cost = 0;
             for (int rank = firstPaidRank; rank <= Math.Max(target, old.Level); rank++)
-                cost += duel ? SkillCatalog.Cost(def, rank) : SkillQuestDiscounts.Cost(row.Job, id, def, rank, questDiscount);
+                cost += SkillQuestDiscounts.Cost(row.Job, id, def, rank, questDiscount);
             if(refund==1)cost=-cost;
             if(def.UsesTp)tpDelta+=checked((int)cost);else spDelta+=cost;
             int slot=skills.ContainsKey(id)?old.Slot:SkillCatalog.AllocateSlot(used,def.Active);used.Add(slot);

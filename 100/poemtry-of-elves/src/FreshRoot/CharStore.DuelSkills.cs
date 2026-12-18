@@ -118,10 +118,11 @@ public sealed partial class CharStore
         try
         {
             using var doc = JsonDocument.Parse(expected.StateJson);
-            if (doc.RootElement.TryGetProperty("duel_skills", out var profile) && profile.ValueKind == JsonValueKind.Array) return expected;
+            if (doc.RootElement.TryGetProperty("duel_skills", out var profile) && profile.ValueKind == JsonValueKind.Array) return NormalizeDuelSkillQuestDiscount(expected) ?? expected;
         }
         catch { }
-        return SetDuelSkillsAndSpSpent(accountId, expected, InitialDuelSkills(expected), 0, clearLegacyGrants: true) ?? expected;
+        var created = SetDuelSkillsAndSpSpent(accountId, expected, InitialDuelSkills(expected), 0, clearLegacyGrants: true) ?? expected;
+        return NormalizeDuelSkillQuestDiscount(created) ?? created;
     }
 
     internal CharRow? SetDuelSkillsAndSpSpent(string accountId, CharRow expected, IReadOnlyDictionary<int, (int Level, int Slot)> skills, long spSpent, bool clearLegacyGrants = false)
@@ -140,6 +141,7 @@ public sealed partial class CharStore
         var floors = SkillBranches.Initial(grow, expected.Level, expected.Job, duel: true).ToDictionary(x => x[0], x => x[1]);
         var legacyFreeRanks = DuelLegacyFreeRanks(expected, skills);
         int formOverride = DuelSkillRules.FormOverrideSkill(expected.Job, grow);
+        bool questDiscount = GetCompletedQuests(expected).Contains(SkillQuestDiscounts.QuestId);
         long refund = 0;
         foreach (var pair in skills)
         {
@@ -150,7 +152,7 @@ public sealed partial class CharStore
             int floor = suppressForm ? 0 : Math.Max(floors.GetValueOrDefault(pair.Key), legacyFree ? 1 : 0);
             if (pair.Value.Level <= floor) continue;
             int paidRankStart = Math.Max(floor + 1, legacyFree ? 2 : 1);
-            if (!def.UsesTp) for (int rank = paidRankStart; rank <= pair.Value.Level; rank++) refund += SkillCatalog.Cost(def, rank);
+            if (!def.UsesTp) for (int rank = paidRankStart; rank <= pair.Value.Level; rank++) refund += SkillQuestDiscounts.Cost(expected.Job, pair.Key, def, rank, questDiscount);
 
             // Retain the dormant passive's slot for the level-zero client entry.
             if (floor == 0 && !suppressForm) planned.Remove(pair.Key);
