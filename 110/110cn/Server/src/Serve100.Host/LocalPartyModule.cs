@@ -956,7 +956,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         {
             Publish(change,context);
             if(change.Invitation is {} pending&&!change.Replayed)
-                Invite(pending,context);
+                TryQueueInvitation(pending,context);
         }
         return new("Client110ExpandingPartyJoinOrInvite"+change.Status,change.Reason);
     }
