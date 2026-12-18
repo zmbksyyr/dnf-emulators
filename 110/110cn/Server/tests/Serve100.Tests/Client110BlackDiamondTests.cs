@@ -205,6 +205,23 @@ internal static class Client110BlackDiamondTests
             new LocalDungeonPaidCardRewardPlan("LocalPaidGold/v1", SampleHash, Cost: 0, Gold: 0, Items: [], UnavailableReason: "disabled")
             { BlackDiamondFree = true }));
 
+        // 4) 黑钻免费翻牌抽中宠物装备卡（PetArtifact）：Cost==0 && BlackDiamondFree==true 放行，非黑钻 Cost==0 或黑钻 Cost!=0 严格拒绝
+        var artifactTemplate = new LocalSpecialTemplate(100350002u, LocalSpecialItemKind.PetArtifact, 27, 45, 1, ushort.MaxValue, SampleHash);
+        var freeBlackDiamondArtifactCard = new LocalDungeonPaidCardRewardPlan(
+            LocalDungeonCardArtifactRules.PaidPolicy, SampleHash, Cost: 0, Gold: 0, Items: [])
+        {
+            Artifact = new LocalDungeonCardArtifactReward(artifactTemplate, 123456u),
+            BlackDiamondFree = true
+        };
+        LocalDungeonSettlementRules.ValidatePaidPlan(freeBlackDiamondArtifactCard);
+        LocalDungeonCardArtifactRules.Validate(freeBlackDiamondArtifactCard);
+        LocalDungeonSettlementRules.ValidatePaidPlan(
+            freeBlackDiamondArtifactCard with { Cost = 1000, BlackDiamondFree = false });
+        Check.Throws<InvalidDataException>(() => LocalDungeonCardArtifactRules.Validate(
+            freeBlackDiamondArtifactCard with { BlackDiamondFree = false }));
+        Check.Throws<InvalidDataException>(() => LocalDungeonCardArtifactRules.Validate(
+            freeBlackDiamondArtifactCard with { Cost = 1000 }));
+
         return Task.CompletedTask;
     }
 
