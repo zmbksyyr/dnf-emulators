@@ -71,8 +71,17 @@ public static class LocalSpecialAssetsPackets
     {
         if(items.Any(r=>r.Slot>11 || r.Avatar is null || r.Pet is not null) || items.Select(r=>r.Slot).Distinct().Count()!=items.Count)
             throw new ProtocolException("Avatar worn details are invalid");
-        var w=new PacketWriter(12*(ItemCore.Width+80)+3).U8(3).U16(12);for(ushort slot=0;slot<12;slot++)
-        {var row=items.SingleOrDefault(r=>r.Slot==slot);if(row is null)w.Raw(Empty(slot));else{w.Raw(Core(row));AvatarSuffix(w,row.Avatar!);}}return w.Bytes();
+        // 原生客户端由 Mode1 和 ACK19 建立武器装扮。N14 重写槽 10 会使副本角色空手，
+        // 即便预览仍显示正确。省略整行，不能用空槽覆盖，仍需同步其后的光环幻化槽 11。
+        bool native=ItemCore.Width==ItemCore.Native;
+        var w=new PacketWriter(12*(ItemCore.Width+80)+3).U8(3).U16(native?(ushort)11:(ushort)12);
+        for(ushort slot=0;slot<12;slot++)
+        {
+            if(native && slot==10)continue;
+            var row=items.SingleOrDefault(r=>r.Slot==slot);
+            if(row is null)w.Raw(Empty(slot));else{w.Raw(Core(row));AvatarSuffix(w,row.Avatar!);}
+        }
+        return w.Bytes();
     }
     public static byte[] ArtifactWorn(IReadOnlyList<LocalSpecialItemView> items)
     {

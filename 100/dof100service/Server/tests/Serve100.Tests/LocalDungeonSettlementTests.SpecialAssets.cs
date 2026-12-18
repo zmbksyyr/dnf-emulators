@@ -32,7 +32,20 @@ internal static partial class LocalDungeonSettlementTests
         bool previous=NativeGameCodec.Enabled;
         try
         {
+            var item=LocalSpecialAssetsModule.ItemView(avatar);
+            NativeGameCodec.Enabled=false;
+            var legacy=LocalSpecialAssetsPackets.AvatarWorn([item]);
+            Check.Bytes([3,12,0],legacy[..3]);
+            Check.Bytes([10,0,0x30,0xee,0xef,0x17],legacy.AsSpan(3+10*119,6).ToArray());
             NativeGameCodec.Enabled=true;
+            var aura=item with {Slot=9,TemplateId=401590137,Avatar=new(new byte[30],new byte[4],0)};
+            var skin=item with {Slot=11,TemplateId=401590138};
+            var worn=LocalSpecialAssetsPackets.AvatarWorn([aura,item,skin]);
+            Check.Bytes([3,11,0],worn[..3]);
+            Check.Bytes(worn,LocalSpecialAssetsPackets.AvatarWorn([aura,skin]));
+            int last=3+10*153+12+30+4;
+            Check.Equal(last+153+12,worn.Length);
+            Check.Bytes(LocalSpecialAssetsPackets.Core(skin),worn[last..(last+153)]);
             await LocalDungeonFlow.SendAsync(request,entry,context,deadline.Token);
             Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{16,5,2,2,28,29,36,120,14}));
             var look=frames[2].Body;var actor=frames[3].Body;
@@ -136,9 +149,12 @@ internal static partial class LocalDungeonSettlementTests
             Check.True(frames[0].Class==1 && frames.Skip(1).All(p=>p.Class==0) && frames.All(p=>p.Sequence==sequence));
             Check.Bytes(status=="Rejected"?[0,4,0,from,to,0,0,0,0]:[1,..body[..3],..body[7..14]],frames[0].Body);
             ushort slot=from is 3 or 17?source:destination;
-            ushort[] opcodes=worn is null?[19]:slot==26?[19,13,105,14]:[19,13,14];
+            ushort[] opcodes=worn is null||slot==10?[19]:slot==26?[19,13,105,14]:[19,13,14];
             Check.True(frames.Select(p=>p.Opcode).SequenceEqual(opcodes));
             if(worn is null)return;
+            var equipped=Current().Gameplay.SpecialAssets.Items.SingleOrDefault(row=>row.Location==3&&row.Slot==slot);
+            Check.Equal(worn.Value,equipped?.Template.TemplateId??uint.MaxValue);
+            if(slot==10)return;
             Check.Equal(slot<=11?(byte)1:(byte)7,frames[1].Body[0]);
             var update=frames[^1].Body;
             Check.Equal((byte)3,update[0]);

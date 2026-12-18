@@ -170,6 +170,7 @@ public static partial class LocalSpecialAssetsModule
             ushort slot=request.SourceList is 3 or 17?request.SourceSlot:request.DestinationSlot;
             return slot switch
             {
+                10 when Serve100.Protocol.Native.NativeGameCodec.Enabled=>[],
                 <=11=>[projection[0],projection[5]],
                 26 or 33=>[projection[1],projection[2],projection[4]],
                 >=27 and <=29=>[projection[1],projection[3]],
