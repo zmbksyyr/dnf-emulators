@@ -23,7 +23,7 @@
   110cn/  S9A5Server/  S9A5ClientPatch/
 ```
 
-命名规则：**一级目录按等级/版本划分；二级目录沿用上游仓库原名，只有同名冲突时才追加后缀**。仓库根目录只保留一份 `.mirror-meta.json`，统一记录全部上游地址与对应 commit。
+命名规则：**一级目录按等级/版本划分；二级目录沿用上游仓库原名，只有同名冲突时才追加后缀**。每个上游的完整提交历史都会被重写并合并进 `main` 的对应子目录，仓库只有 `main` 一条主线；重写前后的新旧 commit SHA 对照表见 [`docs/history-map/`](docs/history-map/README.md)。
 
 ## 版本阶段速览（避免混淆）
 
@@ -104,16 +104,12 @@
 
 [`.github/workflows/mirror.yml`](.github/workflows/mirror.yml) 每天北京时间 06:00（cron `0 22 * * *`）自动运行，也可在 Actions 页面手动触发。
 
-- **快照（`main` 分支）**：一级目录按等级、二级目录按上游原名存放各上游默认分支的当前内容，用 `git clone --depth 1` 取快照并排除上游 `.git`；每次内容有变化生成一个 `Sync upstream source <时间>` 提交，便于对比两次同步之间的差异。上游的变更只发生在各自上游仓库，本仓库不会向上游推送。
-- **完整历史（`mirror/` 分支）**：每个上游的完整 commit 历史另存为隔离命名空间，与 `main` 的快照目录树互不干扰：
-  - 分支：`mirror/<等级>/<目录>/<上游分支>`，如 `mirror/70/Server-70s3a3/main`；
-  - 标签：`mirror/<等级>/<目录>/<上游 tag>`；
-  - 上游的所有分支与 tag 都会镜像（`ServerS5A3` 自带 149 个分支、194 个 tag，`mirror/90/ServerS5A3/*` 会占大多数，属正常现象）；每日只在上游有新提交或引用变化时更新。
-  - 查看历史：`git log mirror/86/ServerS4A21/master`，或 `git clone -b mirror/95/ServerS5A9/main --single-branch <本仓库地址>`。
-  - **`.github/workflows/` 说明**：GitHub 禁止默认 `GITHUB_TOKEN` 推送改动过工作流文件的提交。本仓库已配置细粒度 PAT 作为 Actions Secret `MIRROR_PUSH_TOKEN`（仅本仓库；Contents: Read and write、Workflows: Read and write；有效期至 2027-12-19），历史分支 **100% 保留上游 `.github/workflows/` 文件**（唯一例外是 `95JP-Store` 的 >20 MB 大文件瘦身）。若删除该 Secret，workflow 会回退到 `GITHUB_TOKEN` 并先用 `git filter-repo` 从历史分支剔除 `.github/workflows/` 路径（提交的作者、时间、说明与其他文件历史仍保留；`main` 快照目录内上游 workflow 文件不受影响）；若令牌过期或失效，历史镜像步骤会推送失败，更新该 Secret 即可恢复。
-- **`95JP-Store` 历史瘦身**：该上游历史中包含「再战魔界」客户端资产的 90 MB 分卷（7z / pvf / exe），全量镜像会让仓库膨胀 600 MB 以上。推送历史前用 `git filter-repo --strip-blobs-bigger-than 20M` 剔除单个超过 20 MB 的 blob，保留全部 78 条提交的作者、时间、说明与其他文件的历史；`main` 的 `95/95JP-Store/` 快照仍保存上游最新完整内容（HEAD 仅约 47 MB，最大文件 1.65 MB）。
-- **版本追溯**：仓库根目录只保留一份 [`.mirror-meta.json`](.mirror-meta.json)，按仓库统一记录上游地址、快照对应的 commit SHA、提交时间与镜像时间；各仓库目录内不单独存放元数据文件。
-- 某个上游克隆失败时保留现有快照与对应历史分支，输出 warning，不会中断其他仓库同步。
+- **单一 `main` 主线**：每个上游仓库都会被完整克隆，先用 `git filter-repo --strip-blobs-bigger-than 20M` 剔除历史中超过 20 MB 的大文件，再用 `--to-subdirectory-filter <等级>/<目录>` 把该上游的全部历史重写进对应子目录，最后把重写后的默认分支历史合并进 `main`。因此所有文件都在等级子目录下：`git log -- 86/ServerS4A21` 可查看该上游的完整历史，`git log --follow -- 86/ServerS4A21/README.md` 可追踪单个文件；上游的变更只发生在各自上游仓库，本仓库不会向上游推送。
+- **为什么不再需要专用令牌**：上游的 `.github/workflows/` 经子目录重写后位于 `86/ServerS4A21/.github/workflows/` 这类普通路径，永远到不了仓库根目录的 `.github/workflows/`。GitHub 对默认 `GITHUB_TOKEN` 的限制只针对根目录工作流文件，因此同步 workflow 只用默认令牌即可推送，不需要 PAT、`MIRROR_PUSH_TOKEN` 或任何其他 Secret。
+- **版本追溯（`docs/history-map/`）**：历史重写会改变提交 SHA。每次运行都会把 `git filter-repo` 生成的新旧 SHA 对照表写入 [`docs/history-map/<等级>__<目录>.tsv`](docs/history-map/README.md)（`old` 为上游原始 SHA，`new` 为合并进本仓库后的 SHA；`new` 为全零表示该提交剔除大文件后变空被丢弃），并随 `main` 提交。可据此在上游仓库与本仓库之间互相定位任意提交。
+- **`95JP-Store` 历史瘦身**：该上游历史中包含「再战魔界」客户端资产的 90 MB 分卷（7z / pvf / exe），全量历史会让仓库膨胀 600 MB 以上。剔除单个超过 20 MB 的 blob 后保留全部提交的作者、时间、说明与其他文件历史；`main` 的 `95/95JP-Store/` 当前内容仍保存上游最新完整快照（HEAD 仅约 47 MB，最大文件 1.65 MB）。该 20 MB 阈值对所有上游统一生效，其余上游历史上没有超过 20 MB 的文件，不受影响。
+- **幂等与容错**：上游无新提交时，重写得到的提交 SHA 与上次完全一致，合并为 no-op，不会产生空提交；上游有新提交时只合并新增历史。某个上游克隆或合并失败时输出 warning 并保留 `main` 中现有内容，不会中断其他仓库同步。
+- **历史沿革**：早期版本曾把完整历史另存为 `mirror/<等级>/<目录>/<上游分支>` 分支与 `mirror/...` 标签，并依赖带 Workflows 权限的 `MIRROR_PUSH_TOKEN`；该方案已废弃，相关分支、标签、Secret 与根目录 `.mirror-meta.json` 均已清理。
 
 ## 来源、许可与免责声明
 

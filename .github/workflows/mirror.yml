@@ -16,13 +16,14 @@ concurrency:
 jobs:
   mirror:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
 
     steps:
-      - name: Check out aggregate repository
+      - name: Check out main
         uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          ref: main
+          fetch-depth: 0
 
       - name: Set mirror timestamp (Asia/Shanghai)
         run: echo "MIRROR_TS=$(TZ=Asia/Shanghai date +'%Y-%m-%d-%H%M%S')" >> "$GITHUB_ENV"
@@ -51,146 +52,23 @@ jobs:
           fi
           git-filter-repo --version
 
-      - name: Remove legacy group directories (one-off layout migration)
-        run: |
-          # 旧版按“等级+季度”命名的一级目录，以及已改为 85/ 的旧 1031/ 目录；不存在则自动跳过
-          for old in 70S3A3 86JP-S4A12 86JP-S4A21 90CN-S5A3 95JP 100CN 110CN S9A5 1031TW 1031; do
-            if [ -d "$old" ]; then
-              rm -rf "$old"
-              echo "Removed legacy directory $old"
-            fi
-          done
-          exit 0
-
-      # 每条：LEVEL|DIR|UPSTREAM_URL
-      # LEVEL = 一级目录，纯等级/版本号（70/85/86/90/95/100/110）
-      # DIR   = 二级目录，沿用上游仓库原名；仅同名冲突时在原名后加后缀（当前无冲突）
-      - name: Mirror all upstream repositories
+      # 每个上游：完整克隆 → git filter-repo 剔除历史中 >20MB 的 blob 并把全部历史重写进 <等级>/<目录>/
+      # → 将重写后的默认分支历史合并进 main（-X theirs 处理与旧快照目录的 add/add 冲突）。
+      # 重写会改变提交 SHA，新旧对照表写入 docs/history-map/<等级>__<目录>.tsv 并随 main 提交。
+      # 上游的 .github/workflows/ 重写后位于子目录内，不会触碰仓库根目录的 .github/workflows/，
+      # 因此仅用默认 GITHUB_TOKEN 即可推送，无需任何 PAT / Secret。
+      - name: Merge rewritten upstream histories into main
+        timeout-minutes: 110
+        env:
+          GIT_TERMINAL_PROMPT: "0"
         run: |
           set -euo pipefail
-          REPOS=(
-            "70|Server-70s3a3|https://github.com/Meowmeow-creator/Server-70s3a3.git"
-            "70|Launcher-70s3a3|https://github.com/Meowmeow-creator/Launcher-70s3a3.git"
-            "85|rednf|https://github.com/LoyieKing/rednf.git"
-            "86|86JP|https://gitgud.io/rewio/86JP.git"
-            "86|86JPGMTool|https://gitgud.io/rewio/86JPGMTool.git"
-            "86|S4A12ClientPatch|https://gitgud.io/rewio/S4A12ClientPatch.git"
-            "86|ServerS4A21|https://gitgud.io/rewio/ServerS4A21.git"
-            "86|S4A21GmTool|https://gitgud.io/rewio/S4A21GmTool.git"
-            "86|S4A21ClientPatch|https://gitgud.io/rewio/S4A21ClientPatch.git"
-            "90|ServerS5A3|https://github.com/Cec1c/ServerS5A3.git"
-            "90|PurpleMagic|https://github.com/Cec1c/PurpleMagic.git"
-            "90|DNF90GM|https://github.com/Cec1c/DNF90GM.git"
-            "95|95JP-Store|https://github.com/skyhen/95JP-Store.git"
-            "95|ServerS5A9|https://github.com/Cec1c/ServerS5A9.git"
-            "100|poemtry-of-elves|https://gitlab.com/ilzr1314/poemtry-of-elves.git"
-            "110|110cn|https://github.com/1906879626/110cn.git"
-            "110|S9A5Server|https://github.com/DogDogWoW/S9A5Server.git"
-            "110|S9A5ClientPatch|https://github.com/DogDogWoW/S9A5ClientPatch.git"
-          )
-          TMP="$(mktemp -d)"
-          META_DIR="$TMP/meta"
-          mkdir -p "$META_DIR"
-          fail=0
-          for entry in "${REPOS[@]}"; do
-            IFS='|' read -r level dir url <<< "$entry"
-            dest="$GITHUB_WORKSPACE/$level/$dir"
-            src="$TMP/$dir"
-            mkdir -p "$dest"
-            ok=0
-            for attempt in 1 2 3; do
-              rm -rf "$src"
-              if git clone --depth 1 "$url" "$src"; then ok=1; break; fi
-              sleep $((5 * attempt))
-            done
-            if [ "$ok" -ne 1 ]; then
-              echo "::warning::Failed to clone $dir from $url; keeping existing snapshot."
-              fail=$((fail + 1))
-              continue
-            fi
-            # 同步上游源码（含各仓库自己的 README）到目标目录，仅排除 .git（main 只放快照，完整历史见 mirror/ 分支）
-            rsync -a --delete \
-              --exclude='.git' \
-              --exclude='.mirror-meta.json' \
-              "$src/" "$dest/"
-            # 元数据只保留在仓库根目录一份，清理旧版散落在各仓库目录内的文件
-            rm -f "$dest/.mirror-meta.json"
-            sha="$(git -C "$src" rev-parse HEAD)"
-            cdate="$(git -C "$src" log -1 --format=%cI)"
-            printf '{"level":"%s","dir":"%s","path":"%s/%s","upstream":"%s","commit":"%s","commit_date":"%s","mirrored_at":"%s"}\n' \
-              "$level" "$dir" "$level" "$dir" "$url" "$sha" "$cdate" "$MIRROR_TS" > "$META_DIR/$level--$dir.json"
-            echo "Mirrored $dir -> $level/$dir @ ${sha:0:12}"
-          done
-          # 清理历史遗留在各仓库目录内的 .mirror-meta.json，确保外层仅有一份
-          find "$GITHUB_WORKSPACE" -mindepth 2 -name '.mirror-meta.json' -not -path '*/.git/*' -delete
-          # 合并写入根目录 .mirror-meta.json；克隆失败的上游沿用上一次记录
-          export META_DIR MIRROR_TS
-          python3 - <<'PY'
-          import glob, json, os
-          root_meta = os.path.join(os.environ["GITHUB_WORKSPACE"], ".mirror-meta.json")
-          by_path = {}
-          if os.path.exists(root_meta):
-              try:
-                  with open(root_meta, encoding="utf-8") as f:
-                      old = json.load(f)
-                  if isinstance(old, dict):
-                      for r in old.get("repos", []):
-                          if isinstance(r, dict) and r.get("path"):
-                              by_path[r["path"]] = r
-              except Exception as exc:
-                  print(f"Warning: failed to parse existing metadata: {exc}")
-          for fp in glob.glob(os.path.join(os.environ["META_DIR"], "*.json")):
-              with open(fp, encoding="utf-8") as f:
-                  item = json.load(f)
-              by_path[item["path"]] = item
-          def sort_key(r):
-              lvl = str(r.get("level", ""))
-              return (int(lvl) if lvl.isdigit() else 10**9, lvl, str(r.get("dir", "")))
-          meta = {
-              "updated_at": os.environ["MIRROR_TS"],
-              "repos": sorted(by_path.values(), key=sort_key),
-          }
-          with open(root_meta, "w", encoding="utf-8", newline="\n") as f:
-              json.dump(meta, f, ensure_ascii=False, indent=2)
-              f.write("\n")
-          print(f"Wrote {root_meta} with {len(meta['repos'])} repo(s)")
-          PY
-          echo "FAILED_COUNT=$fail" >> "$GITHUB_ENV"
-
-      - name: Commit synchronized source
-        run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -A
-          if git diff --cached --quiet; then
-            echo "Upstream source is already current."
-          else
-            git commit -m "Sync upstream source $MIRROR_TS"
-            git push origin HEAD:${{ github.ref_name }}
-          fi
 
-      # 把每个上游的完整 git 历史镜像到独立命名空间，与 main 的快照目录树互不干扰：
-      #   refs/heads/* -> refs/heads/mirror/<LEVEL>/<DIR>/*   （保留全部分支）
-      #   refs/tags/*  -> refs/tags/mirror/<LEVEL>/<DIR>/*
-      # 95JP-Store 历史含 90MB 分卷二进制，推送前用 git-filter-repo 剔除 >20MB 的 blob 做瘦身。
-      - name: Mirror upstream git histories
-        timeout-minutes: 60
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # 可选：带 Contents + Workflows 写权限的细粒度 PAT（仓库 Secrets 名 MIRROR_PUSH_TOKEN）。
-          # 未配置时使用 GITHUB_TOKEN，并自动从历史分支中剔除 .github/workflows/ 路径（见脚本说明）。
-          PUSH_TOKEN: ${{ secrets.MIRROR_PUSH_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [ -n "${PUSH_TOKEN:-}" ]; then
-            AGG_URL="https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-            STRIP_WORKFLOWS=0
-            echo "Using MIRROR_PUSH_TOKEN: workflow files are kept in history mirrors."
-          else
-            AGG_URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-            STRIP_WORKFLOWS=1
-            echo "Using GITHUB_TOKEN: .github/workflows/ paths are stripped from history mirrors (GitHub forbids GITHUB_TOKEN from pushing workflow files)."
-          fi
+          # 每条：LEVEL|DIR|UPSTREAM_URL
+          # LEVEL = 一级目录，纯等级/版本号（70/85/86/90/95/100/110）
+          # DIR   = 二级目录，沿用上游仓库原名；仅同名冲突时在原名后加后缀（当前无冲突）
           REPOS=(
             "70|Server-70s3a3|https://github.com/Meowmeow-creator/Server-70s3a3.git"
             "70|Launcher-70s3a3|https://github.com/Meowmeow-creator/Launcher-70s3a3.git"
@@ -211,61 +89,99 @@ jobs:
             "110|S9A5Server|https://github.com/DogDogWoW/S9A5Server.git"
             "110|S9A5ClientPatch|https://github.com/DogDogWoW/S9A5ClientPatch.git"
           )
+
+          BASE="$(git rev-parse HEAD)"
           TMP="$(mktemp -d)"
+          MAP_DIR="$PWD/docs/history-map"
+          mkdir -p "$MAP_DIR" "$TMP/src"
           ok=0
+          merged=0
           failed=0
+
           for entry in "${REPOS[@]}"; do
             IFS='|' read -r level dir url <<< "$entry"
-            hsrc="$TMP/hist/$dir"
-            mkdir -p "$TMP/hist"
+            rel="$level/$dir"
+            src="$TMP/src/$dir"
+            rm -rf "$src"
+
             cloned=0
             for attempt in 1 2 3; do
-              rm -rf "$hsrc"
-              if git clone --mirror "$url" "$hsrc"; then cloned=1; break; fi
+              rm -rf "$src"
+              if git clone --quiet "$url" "$src"; then cloned=1; break; fi
               sleep $((10 * attempt))
             done
             if [ "$cloned" -ne 1 ]; then
-              echo "::warning::History clone failed for $dir ($url); keeping existing history branches."
+              echo "::warning::Clone failed for $rel ($url); keeping existing main content."
               failed=$((failed + 1))
               continue
             fi
-            extra=""
-            # GITHUB_TOKEN 无法推送任何修改过 .github/workflows 的提交（GitHub 平台限制，workflows 权限不可授予 GITHUB_TOKEN）。
-            # 未配置 MIRROR_PUSH_TOKEN 时，仅从历史分支里剔除该目录，提交本身（作者、时间、说明、其他文件历史）全部保留；
-            # main 的快照目录仍完整保留上游 .github/workflows 下的文件。
-            if [ "$STRIP_WORKFLOWS" = "1" ] && [ "$(git -C "$hsrc" rev-list --all --count -- '.github/workflows')" -gt 0 ]; then
-              git -C "$hsrc" filter-repo --path-glob '.github/workflows/*' --invert-paths --prune-empty=never --force
-              extra="$extra (strip .github/workflows)"
+
+            # ① 剔除历史中单个超过 20MB 的 blob；② 把全部历史重写进 <level>/<dir>/ 子目录。
+            # 两步合并在同一次 filter-repo 调用中完成，commit-map 直接是「上游原始 SHA → 最终 SHA」。
+            if ! (cd "$src" && git filter-repo --strip-blobs-bigger-than 20M --to-subdirectory-filter "$rel" --force >/dev/null); then
+              echo "::warning::git filter-repo failed for $rel; keeping existing main content."
+              failed=$((failed + 1))
+              continue
             fi
-            if [ "$dir" = "95JP-Store" ]; then
-              # 瘦身：剔除历史中单个大于 20MB 的 blob（再战魔界 7z / pvf / exe 的 90MB 分卷等），
-              # 保留全部 commit 的作者、时间、说明与其他文件的历史；当前快照仍在 main 的 95/95JP-Store。
-              git -C "$hsrc" filter-repo --strip-blobs-bigger-than 20M --force
-              extra="$extra (slim: strip blobs > 20M)"
+
+            branch="$(git -C "$src" symbolic-ref --short HEAD)"
+            remote_ref="refs/remotes/upstream/$dir/$branch"
+            git update-ref -d "$remote_ref" 2>/dev/null || true
+            git fetch --quiet "$src" "refs/heads/$branch:$remote_ref"
+
+            if git merge-base --is-ancestor "$remote_ref" HEAD; then
+              echo "$rel: already up to date ($(git rev-parse --short "$remote_ref"))"
+            else
+              if git merge --allow-unrelated-histories --no-edit -X theirs \
+                   -m "Merge upstream history: $rel (rewritten into $rel/)" "$remote_ref" >/dev/null; then
+                merged=$((merged + 1))
+                echo "$rel: merged $(git rev-parse --short "$remote_ref") into main"
+              else
+                echo "::warning::Merge failed for $rel; keeping existing main content."
+                git merge --abort 2>/dev/null || true
+                failed=$((failed + 1))
+                continue
+              fi
             fi
-            git -C "$hsrc" remote add aggregate "$AGG_URL"
-            push_refs=()
-            if [ -n "$(git -C "$hsrc" for-each-ref --format='%(refname)' refs/heads)" ]; then
-              push_refs+=("refs/heads/*:refs/heads/mirror/$level/$dir/*")
+
+            # 记录新旧 SHA 对照表（new 为全零表示该提交剔除大文件后变空被丢弃）
+            map="$src/.git/filter-repo/commit-map"
+            if [ -f "$map" ]; then
+              {
+                printf '# upstream: %s\n' "$url"
+                printf '# rewritten_to: %s/\n' "$rel"
+                printf '# command: git filter-repo --strip-blobs-bigger-than 20M --to-subdirectory-filter %s --force\n' "$rel"
+                printf '# note: new=0000000000000000000000000000000000000000 means the commit became empty after stripping blobs >20MB and was dropped\n'
+                cat "$map"
+              } > "$MAP_DIR/${level}__${dir}.tsv"
             fi
-            if [ -n "$(git -C "$hsrc" for-each-ref --format='%(refname)' refs/tags)" ]; then
-              push_refs+=("refs/tags/*:refs/tags/mirror/$level/$dir/*")
-            fi
-            if [ "${#push_refs[@]}" -gt 0 ]; then
-              git -C "$hsrc" push --force --prune aggregate "${push_refs[@]}"
-            fi
-            commits="$(git -C "$hsrc" rev-list --all --count)"
-            echo "Mirrored history $dir -> mirror/$level/$dir/* ($commits commits)$extra"
             ok=$((ok + 1))
           done
+
+          # SHA 对照表纳入版本控制
+          git add -A docs/history-map
+          if [ -n "$(git diff --cached --name-only)" ]; then
+            git commit -q -m "docs: update upstream SHA history-map ($MIRROR_TS)"
+          fi
+
           {
-            echo "HIST_OK=$ok"
-            echo "HIST_FAILED=$failed"
+            echo "SYNC_OK=$ok"
+            echo "SYNC_MERGED=$merged"
+            echo "SYNC_FAILED=$failed"
           } >> "$GITHUB_ENV"
 
+          if [ "$(git rev-parse HEAD)" != "$BASE" ]; then
+            git push origin HEAD:main
+            echo "Pushed updated main ($(git rev-parse --short HEAD))."
+          else
+            echo "main is already up to date; nothing to push."
+          fi
+
       - name: Summary
+        if: always()
         run: |
-          echo "### Daily mirror $MIRROR_TS" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Failed snapshot clones: ${FAILED_COUNT:-0}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Upstreams configured: 18" >> "$GITHUB_STEP_SUMMARY"
-          echo "- History mirrors updated: ${HIST_OK:-0}; failed: ${HIST_FAILED:-0}" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### Daily mirror $MIRROR_TS"
+            echo "- Upstreams configured: 18"
+            echo "- Synced: ${SYNC_OK:-0}; newly merged: ${SYNC_MERGED:-0}; failed: ${SYNC_FAILED:-0}"
+          } >> "$GITHUB_STEP_SUMMARY"
