@@ -212,6 +212,14 @@ internal static class TutorialTests
         using(var select=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Phase=LocalEntryPhase.Selected,Selected=next},false,token))
         {select.Commit();f.Account=select.Proposed;}
         f.Assets=await f.Store.ReadAssetsAsync(f.Account,token);
+        if(!positionFirst)
+        {
+            var items=new CommerceIntegrationTests.Items();
+            var seeded=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[
+                new(items.Get(10)!,5,new(0,0)),new(items.Get(20)!,1,new(123,10))],new(Gold:500));
+            using var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,seeded,token);
+            write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;
+        }
         Check.True(next.Id>1);
         await owner.SubmitAsync(new ObserveFrameCommand("TutorialBoot"),token);
         var frames=new List<WirePacket>();
@@ -225,7 +233,7 @@ internal static class TutorialTests
         {
             using var entry=new LocalEntryModule(f.Store,[],()=>0);
             var routes=new RouteRegistry(NativeFinishedModule.Routes(LocalTutorialModule.Routes(
-                LocalRevivalModule.Routes(entry.Routes(),new LocalGameplayRulesTests.QuestCatalog()))));
+                LocalRevivalModule.Routes(LocalAssetsModule.Routes(entry.Routes()),new LocalGameplayRulesTests.QuestCatalog()))));
             async Task<string> Dispatch(ushort op,ushort sequence,byte[] body)
             {
                 var packet=new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,op,sequence,false,body,[]);
@@ -237,12 +245,21 @@ internal static class TutorialTests
             Check.Equal("LocalEntryTownLoading",await Dispatch(120,6,[]));
             if(NativeFinishedModule.FirstLoginMode)
                 Check.Bytes(status,frames.Single(p=>p is {Class:0,Opcode:1330}).Body);
+            var initialBag=frames.Single(p=>p is {Class:0,Opcode:13}&&p.Body[0]==0).Body;
+            int rows=positionFirst?2:4;
+            Check.Equal(5+rows*ItemCore.Native,initialBag.Length);
+            Check.Equal((ushort)rows,BinaryPrimitives.ReadUInt16LittleEndian(initialBag.AsSpan(3)));
+            Check.Equal((ushort)0,BinaryPrimitives.ReadUInt16LittleEndian(initialBag.AsSpan(5)));
+            Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(initialBag.AsSpan(5+ItemCore.Native)));
             frames.Clear();
             Check.Equal("LocalDungeonSelectorAcknowledged",await Dispatch(15,7,BitConverter.GetBytes(777u)));
             frames.Clear();
             Check.Equal("LocalDungeonEntryStarted",await Dispatch(16,8,[..BitConverter.GetBytes(777u),..new byte[17]]));
             Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{16,5,2,2,28,29,36,120,14,13,1330}));
             Check.Bytes([3,0,0],frames[^3].Body);
+            // No inventory change occurred on admission. An empty replacement
+            // would leave the client without its bag through C42 and C120.
+            Check.Bytes(initialBag,frames[^2].Body);
             Check.Bytes(status,frames[^1].Body);
             frames.Clear();
             await Dispatch(191,10,[0,1]);

@@ -220,10 +220,12 @@ internal static class LocalDungeonFlow
         if(outcome.Oculus is null&&!context.NativePartyNotices)await Notice(9,LocalActorProjection.ActorDisplayAdd(context,actor,false));
         await Notice(120,LocalEntryPackets.TownScene());
         // 原生客户端进教程：0/120 之后还要发 0/14 已穿装备、0/13、0/1330，然后才回 1/143。
-        if(opening&&(outcome.Assets??context.Session.Snapshot.Get<LocalAssetsSnapshot>()) is {} worn)
+        if(opening&&(outcome.Assets??context.Session.Snapshot.Get<LocalAssetsSnapshot>()) is {} openingAssets)
         {
-            await Notice(14,LocalAssetsPackets.EquippedItems(worn.Worn.Select(LocalAssetsModule.ItemView).ToArray()));
-            await Notice(13,new byte[8]);
+            await Notice(14,LocalAssetsPackets.EquippedItems(openingAssets.Worn.Select(LocalAssetsModule.ItemView).ToArray()));
+            // N13 list 0 replaces the ordinary bag. A zero-filled body declares
+            // zero rows, dropping even the wallet rows sent on first entry.
+            await Notice(13,LocalAssetsModule.BagPacket(openingAssets));
             await Notice(1330,LocalRaidPackets.GuideStatus(actor.Id));
         }
         if(outcome.Oculus is {} party)await Notice(1771,LocalOculusModule.RunningState(party));
