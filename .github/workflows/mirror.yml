@@ -1,0 +1,98 @@
+name: Daily mirror
+
+on:
+  schedule:
+    # 06:00 Asia/Shanghai = 22:00 UTC previous day
+    - cron: '0 22 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out aggregate repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set mirror timestamp (Asia/Shanghai)
+        run: |
+          echo "MIRROR_TS=$(TZ=Asia/Shanghai date +'%Y-%m-%d-%H%M%S')" >> "$GITHUB_ENV"
+
+      # Each entry: GROUP|DIR|UPSTREAM_URL
+      # 等级目录/仓库目录 由 README 定义；这里只同步上游源码，保留仓库目录下我们自己的 README.md
+      - name: Mirror all upstream repositories
+        run: |
+          set -euo pipefail
+          REPOS=(
+            "70S3A3|Server-70s3a3|https://github.com/Meowmeow-creator/Server-70s3a3.git"
+            "70S3A3|Launcher-70s3a3|https://github.com/Meowmeow-creator/Launcher-70s3a3.git"
+            "86JP-S4A12|86JP|https://gitgud.io/rewio/86JP.git"
+            "86JP-S4A12|86JPGMTool|https://gitgud.io/rewio/86JPGMTool.git"
+            "86JP-S4A12|S4A12ClientPatch|https://gitgud.io/rewio/S4A12ClientPatch.git"
+            "86JP-S4A21|ServerS4A21|https://gitgud.io/rewio/ServerS4A21.git"
+            "86JP-S4A21|S4A21GmTool|https://gitgud.io/rewio/S4A21GmTool.git"
+            "86JP-S4A21|S4A21ClientPatch|https://gitgud.io/rewio/S4A21ClientPatch.git"
+            "90CN-S5A3|ServerS5A3|https://github.com/Cec1c/ServerS5A3.git"
+            "90CN-S5A3|PurpleMagic|https://github.com/Cec1c/PurpleMagic.git"
+            "90CN-S5A3|DNF90GM|https://github.com/Cec1c/DNF90GM.git"
+            "95JP|95JP-Store|https://github.com/skyhen/95JP-Store.git"
+            "95JP|ServerS5A9|https://github.com/Cec1c/ServerS5A9.git"
+            "100CN|poemtry-of-elves|https://gitlab.com/ilzr1314/poemtry-of-elves.git"
+            "110CN|110cn|https://github.com/1906879626/110cn.git"
+            "S9A5|S9A5Server|https://github.com/DogDogWoW/S9A5Server.git"
+            "S9A5|S9A5ClientPatch|https://github.com/DogDogWoW/S9A5ClientPatch.git"
+            "1031TW|rednf|https://github.com/LoyieKing/rednf.git"
+          )
+          TMP="$(mktemp -d)"
+          fail=0
+          for entry in "${REPOS[@]}"; do
+            IFS='|' read -r group dir url <<< "$entry"
+            dest="$GITHUB_WORKSPACE/$group/$dir"
+            src="$TMP/$dir"
+            mkdir -p "$dest"
+            ok=0
+            for attempt in 1 2 3; do
+              rm -rf "$src"
+              if git clone --depth 1 "$url" "$src"; then ok=1; break; fi
+              sleep $((5 * attempt))
+            done
+            if [ "$ok" -ne 1 ]; then
+              echo "::warning::Failed to clone $dir from $url; keeping existing snapshot."
+              fail=$((fail + 1))
+              continue
+            fi
+            # 同步上游源码（含各仓库自己的 README）到目标目录，仅排除 .git
+            rsync -a --delete \
+              --exclude='.git' \
+              "$src/" "$dest/"
+            echo "Mirrored $dir -> $group/$dir"
+          done
+          echo "FAILED_COUNT=$fail" >> "$GITHUB_ENV"
+
+      - name: Commit synchronized source
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Upstream source is already current."
+          else
+            git commit -m "Sync upstream source $MIRROR_TS"
+            git push origin HEAD:${{ github.ref_name }}
+          fi
+
+      - name: Summary
+        run: |
+          echo "### Daily mirror $MIRROR_TS" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Failed clones: ${FAILED_COUNT:-0}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Upstreams configured: 18" >> "$GITHUB_STEP_SUMMARY"
