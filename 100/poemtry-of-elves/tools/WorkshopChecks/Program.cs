@@ -2135,3 +2135,70 @@ using (var lkDb=new TestDatabase("inventory_lock"))
         &&CharStore.GetTalismanItems(rbReload).All(t=>t.Item!=100400000),"rune box rewards persisted");
     Console.WriteLine("PASS rune random boxes open with job/rarity rules");
 }
+
+// 升级加速作战(368) 与刃影之歌(2107) 同时开启：681 按活动号分流、创建新角色回传角色ID可绑定、
+// 选角 1588 优先显示已指定的升级加速角色；刃影之歌绑定仍独立可用。
+{
+    using var gbDb=new TestDatabase("growth_both_activities");
+    var gbSeed=gbDb.Open();
+    gbSeed.TrySaveActivitiesSnapshot(new ActivityControl.Snapshot(1,true,new[]{
+        new ActivityControl.Entry(368,"升级加速作战",true),
+        new ActivityControl.Entry(851,"升级加速作战·任务奖励",true),
+        new ActivityControl.Entry(2107,"刃影之歌",true)
+    }),0);
+    gbSeed.CreateAccount("growthboth","fixture-0");
+    var gbChar=gbSeed.CreateCharacter("growthboth","gtone",0,0,1)!;
+    gbSeed.CreateAccount("growthid","fixture-0");
+    var gbIdChar=gbSeed.CreateCharacter("growthid","gtid",3,0,1)!;
+    gbSeed.CreateAccount("bladeboth","fixture-0");
+    var gbBladeChar=gbSeed.CreateCharacter("bladeboth","bladeone",11,0,5)!;
+    var gbStore=gbDb.Open();
+    var gbGame=new GameServer(gbDb.Cfg,gbStore,gbDb.Log);
+    const BindingFlags gbFlags=BindingFlags.Instance|BindingFlags.NonPublic;
+    var gbDispatch=typeof(GameServer).GetMethod("DispatchCoreAsync",gbFlags)!;
+    (GameSession Session,MemoryStream Wire) gbNewSession(string account,CharRow? candidate=null){
+        var s=new GameSession{Account=account,Authed=true,Phase="CharacterList",Stream=new MemoryStream(),NewBladeCandidateId=candidate?.Id??0};
+        s.Roster=gbStore.ListCharacters(account);
+        return(s,(MemoryStream)s.Stream);
+    }
+    List<(byte Cls,ushort Op,byte[] Body)> gbFrames(MemoryStream wire){
+        var raw=wire.ToArray();var list=new List<(byte,ushort,byte[])>();
+        for(int at=0;at+16<=raw.Length;){ushort op=BitConverter.ToUInt16(raw,at+1);int total=BitConverter.ToInt32(raw,at+3);int len=total-16;
+            if(len<0||at+total>raw.Length)break;list.Add((raw[at],op,raw.AsSpan(at+16,len).ToArray()));at+=total;}
+        return list;
+    }
+    byte[] gbFields(params uint[] values){var b=new byte[values.Length*4];for(int i=0;i<values.Length;i++)BitConverter.GetBytes(values[i]).CopyTo(b,i*4);return b;}
+    void gbSend(GameSession s,MemoryStream wire,ushort op,byte[] body){
+        ((Task)gbDispatch.Invoke(gbGame,[wire,s,"local",op,body])!).GetAwaiter().GetResult();
+    }
+    // 1) 两个活动都开：368 指定已有角色成功（不再被刃影之歌拦截）
+    var gbS1=gbNewSession("growthboth");
+    gbSend(gbS1.Session,gbS1.Wire,681,gbFields(368,1,0,0));
+    var gbReply=gbFrames(gbS1.Wire).LastOrDefault(f=>f.Op==681);
+    Check(gbReply.Body.Length==45&&gbReply.Body[0]==1&&BitConverter.ToUInt32(gbReply.Body,1)==368
+        &&gbStore.GetGrowthBooster("growthboth").CharId==gbChar.Id,"growth booster binds with blade song open");
+    var gbInfo=gbFrames(gbS1.Wire).Where(f=>f.Op==1588).LastOrDefault();
+    Check(gbInfo.Body.Length==9&&gbInfo.Body[1]==1&&BitConverter.ToUInt32(gbInfo.Body,2)==0,"growth booster bind 1588 index");
+    // 2) 选角刷新 1588 仍显示升级加速角色（不被刃影之歌空状态覆盖）
+    gbS1.Wire.SetLength(0);gbSend(gbS1.Session,gbS1.Wire,8,[0,0,0]);
+    var gbRoster1588=gbFrames(gbS1.Wire).LastOrDefault(f=>f.Op==1588);
+    Check(gbRoster1588.Body.Length==9&&gbRoster1588.Body[1]==1&&BitConverter.ToUInt32(gbRoster1588.Body,2)==0
+        &&BitConverter.ToUInt16(gbRoster1588.Body,6)==gbChar.Level,"growth booster roster keeps primary state");
+    // 3) 创建新角色后客户端回传角色ID（超出名单下标范围）也能绑定
+    var gbS2=gbNewSession("growthid");
+    gbSend(gbS2.Session,gbS2.Wire,681,gbFields(368,1,(uint)gbIdChar.Id,0));
+    var gbReply2=gbFrames(gbS2.Wire).LastOrDefault(f=>f.Op==681);
+    Check(gbReply2.Body.Length==45&&gbReply2.Body[0]==1&&gbStore.GetGrowthBooster("growthid").CharId==gbIdChar.Id,
+        "growth booster accepts created character id");
+    // 4) 刃影之歌同时开启时仍可独立指定刃影角色（2107 走刃影逻辑）
+    var gbS3=gbNewSession("bladeboth",gbBladeChar);
+    gbSend(gbS3.Session,gbS3.Wire,681,gbFields(2107,1,0,0));
+    var gbReply3=gbFrames(gbS3.Wire).LastOrDefault(f=>f.Op==681);
+    Check(gbReply3.Body.Length==45&&gbReply3.Body[0]==1&&gbStore.GetBladeSong("bladeboth").CharId==gbBladeChar.Id
+        &&gbStore.GetGrowthBooster("bladeboth").CharId==0,"blade song still binds independently");
+    gbS3.Wire.SetLength(0);gbSend(gbS3.Session,gbS3.Wire,8,[0,0,0]);
+    var gbRosterBlade=gbFrames(gbS3.Wire).LastOrDefault(f=>f.Op==1588);
+    Check(gbRosterBlade.Body.Length==9&&gbRosterBlade.Body[1]==1&&BitConverter.ToUInt32(gbRosterBlade.Body,2)==0,
+        "blade song roster shows bound blade character");
+    Console.WriteLine("PASS growth booster and blade song coexist for create/bind");
+}

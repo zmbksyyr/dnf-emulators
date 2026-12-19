@@ -25,7 +25,22 @@ public sealed partial class GameServer
             && (e.EndUtc == null || now < e.EndUtc);
     }
 
-    private bool GrowthBoosterActive => GrowthBoosterOpen() && !BladeSongOpen();
+    private enum LevelupActivity { None, GrowthBooster, BladeSong }
+
+    // 368(升级加速作战) 与 2107(刃影之歌) 可能同时开启，但选角 1588/进城 1589/2085
+    // 共用同一套协议：优先已指定的升级加速角色，其次已指定的刃影角色；都未指定时
+    // 优先升级加速作战（客户端 368 活动窗口）。
+    private LevelupActivity PrimaryLevelupActivity(GameSession s)
+    {
+        bool gb = GrowthBoosterOpen(), bs = BladeSongOpen();
+        if (!gb && !bs) return LevelupActivity.None;
+        if (gb && bs && !string.IsNullOrEmpty(s.Account))
+        {
+            if (_store.GetGrowthBooster(s.Account).CharId != 0) return LevelupActivity.GrowthBooster;
+            if (_store.GetBladeSong(s.Account).CharId != 0) return LevelupActivity.BladeSong;
+        }
+        return gb ? LevelupActivity.GrowthBooster : LevelupActivity.BladeSong;
+    }
 
     // noti1588 选角状态 9B：U8 首奖已发 + U8 已指定 + U32 角色下标 + U16 指定时等级 + U8 0。
     private byte[] GrowthBoosterRosterBody(GameSession s)
@@ -64,7 +79,7 @@ public sealed partial class GameServer
 
     private async Task PublishGrowthBoosterAsync(Stream stream, GameSession s)
     {
-        if (!CurrentPlayer(s) || !GrowthBoosterActive) return;
+        if (!CurrentPlayer(s) || PrimaryLevelupActivity(s) != LevelupActivity.GrowthBooster) return;
         var state = _store.GetGrowthBooster(s.Account);
         bool participating = s.Selected != null && state.CharId != 0 && s.Selected.Id == state.CharId;
         if (participating && !state.FirstLoginRewardSent)
@@ -131,7 +146,6 @@ public sealed partial class GameServer
     {
         var f = BladeSongFields(body);
         if (f.Length == 0 || f[0] != GrowthBoosterActivityId) return false;
-        if (BladeSongOpen()) return false;
         _log.Write($"DIAG growth-booster cmd680 account={s.Account ?? "-"} phase={s.Phase} len={body.Length} fields=[{string.Join(",", f)}] hex={Convert.ToHexString(body)}");
         if (!GrowthBoosterOpen())
         {
@@ -187,7 +201,6 @@ public sealed partial class GameServer
     {
         var f = BladeSongFields(body);
         if (f.Length == 0 || f[0] != GrowthBoosterActivityId) return false;
-        if (BladeSongOpen()) return false;
         _log.Write($"DIAG growth-booster cmd681 account={s.Account ?? "-"} phase={s.Phase} len={body.Length} fields=[{string.Join(",", f)}] hex={Convert.ToHexString(body)}");
         if (!GrowthBoosterOpen())
         {
@@ -205,7 +218,8 @@ public sealed partial class GameServer
         {
             // 指定活动角色：每账号 1 个；已有指定只允许重复指定同一角色（幂等）。
             if (s.Roster.Count == 0) s.Roster = _store.ListCharacters(s.Account);
-            int index = f[2] <= int.MaxValue ? (int)f[2] : -1;
+            int raw = f[2] <= int.MaxValue ? (int)f[2] : -1;
+            int index = raw >= 0 && raw < s.Roster.Count ? raw : s.Roster.FindIndex(c => c.Id == raw);
             var target = index >= 0 && index < s.Roster.Count ? s.Roster[index] : null;
             var state = _store.GetGrowthBooster(s.Account);
             bool ok = false;
@@ -223,7 +237,7 @@ public sealed partial class GameServer
                 ok = _store.SaveGrowthBooster(state);
                 if (!ok) state = _store.GetGrowthBooster(s.Account);
             }
-            _log.Write($"DIAG growth-booster register account={s.Account} index={index} char={target?.Id} level={target?.Level} existing={state.CharId} ok={ok}");
+            _log.Write($"DIAG growth-booster register account={s.Account} raw={raw} index={index} char={target?.Id} level={target?.Level} existing={state.CharId} ok={ok}");
             if (ok)
                 await SendAsync(stream, s, 0, 1588, GrowthBoosterRosterBody(s), "growth-booster-register1588");
             await SendBladeSongReplyAsync(stream, s, 681, ok, eventId: GrowthBoosterActivityId);

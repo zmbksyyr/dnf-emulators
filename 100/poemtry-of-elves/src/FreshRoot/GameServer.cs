@@ -386,9 +386,9 @@ public sealed partial class GameServer
 		BladeSongConvertRoster(s);
 		await SendAsync(stream, s, 0, 2, Packets.Roster(s.Roster), "roster");
 		await SendAsync(stream, s, 0, 108, Wire.ZlibCompress(Activities.VisibilityPacket()), "roster-activities108", compressed: true);
-		byte[] rosterEvent1588 = BladeSongOpen() ? BladeSongRosterBody(s)
-			: GrowthBoosterOpen() ? GrowthBoosterRosterBody(s) : BladeSongRosterBody(s);
-		await SendAsync(stream, s, 0, 1588, rosterEvent1588, BladeSongOpen() ? "roster-bladesong1588" : "roster-growth1588");
+		var levelupActivity = PrimaryLevelupActivity(s);
+		byte[] rosterEvent1588 = levelupActivity == LevelupActivity.GrowthBooster ? GrowthBoosterRosterBody(s) : BladeSongRosterBody(s);
+		await SendAsync(stream, s, 0, 1588, rosterEvent1588, levelupActivity == LevelupActivity.GrowthBooster ? "roster-growth1588" : "roster-bladesong1588");
 		await SendAsync(stream, s, 0, 1631, Convert.FromHexString("FFFFFFFF0200000000000000"), "roster-burst1631");
 		string adventureGroup = s.AdventureGroup;
 		if (string.IsNullOrEmpty(adventureGroup) && s.Account != null)

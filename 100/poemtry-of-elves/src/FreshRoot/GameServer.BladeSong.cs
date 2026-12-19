@@ -106,7 +106,7 @@ public sealed partial class GameServer
     // 活动关着或不是当前在线角色就不发新包）。
     private async Task PublishBladeSongAsync(Stream stream, GameSession s)
     {
-        if (!CurrentPlayer(s) || !BladeSongOpen()) return;
+        if (!CurrentPlayer(s) || PrimaryLevelupActivity(s) != LevelupActivity.BladeSong) return;
         var state = _store.GetBladeSong(s.Account);
         if (s.Selected.Id == state.CharId && state.CharId != 0)
         {
