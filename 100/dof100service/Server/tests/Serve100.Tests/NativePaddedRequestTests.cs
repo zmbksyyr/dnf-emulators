@@ -277,7 +277,7 @@ internal static class NativePaddedRequestTests
             // The support, mileage and other town notifications keep their original order.
             // This account has no return-event entitlement or claim state.
             ushort[] expected=[426,402,1616,539,538,2035,1981,1807,1808,1809,1810,1977,1978,1980,2078,413,
-                2091,1850,1851,1852,1863,476,36,344,344,344,344,344,1331,345,1763,1883,183,1896];
+                2091,1850,1851,1852,1863,476,2047,36,344,344,344,344,344,1331,345,1763,1883,183,1896];
             var frames=new List<WirePacket>();
             var logs=new List<string?>();
             var context=new RouteContext(session,(bytes,_)=>

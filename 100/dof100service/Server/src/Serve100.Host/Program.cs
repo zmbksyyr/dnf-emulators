@@ -507,6 +507,7 @@ public static class Program
         routes=LocalGuildModule.Routes(routes,services.GetService<LocalGuildService>());
         routes=LocalPartyWorldModule.Routes(routes,services.GetService<LocalPartyWorld>());
         routes=LocalPeriodConnectionModule.Routes(routes);
+        routes=LocalDailyAttendanceModule.Routes(routes);
         return LocalPartyDungeonModule.Routes(NativeFinishedModule.Routes(LocalTutorialModule.Routes(LocalInventoryAcquisitionModule.Routes(LocalPetCareModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule),
             services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>()),services.GetRequiredService<LocalCommerceCatalog>().PetCare))),
             ()=>services.GetRequiredService<LocalCommerceCatalog>().BattlePass,services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule),services.GetService<LocalPartyWorld>());
@@ -612,6 +613,7 @@ public static class Program
         executor=new LocalPeriodConnectionExecutor(services.GetRequiredService<SqliteStateStore>(),assets,
             services.GetRequiredService<ILocalItemTemplates>(),executor);
         executor=new LocalFissureWatcherExecutor(assets,services.GetRequiredService<ILocalItemTemplates>(),executor);
+        executor=new LocalDailyAttendanceExecutor(assets,executor);
         if(delegatedCombat)executor=new LocalDungeonSettlementExecutor(services.GetRequiredService<ILocalEntryStore>(),assets,executor,
             cardRewards:services.GetRequiredService<ILocalDungeonCardRewardCatalog>(),
             paidCardRewards:services.GetRequiredService<ILocalDungeonPaidCardRewardCatalog>(),

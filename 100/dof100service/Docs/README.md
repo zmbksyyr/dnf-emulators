@@ -21,6 +21,7 @@
 | 普通药水恢复、扣除与冷却 | [药水](Modules/Potions.md) | [资产](Modules/Assets.md)、[44协议](Protocol.md#普通恢复药剂44) |
 | 固定、百分比及等级表经验道具 | [经验道具](Modules/ExperienceItems.md) | [资产](Modules/Assets.md)、[44协议](Protocol.md#普通恢复药剂44) |
 | 直升目标等级胶囊及职业选择 | [等级胶囊](Modules/LevelCapsules.md) | [经验道具](Modules/ExperienceItems.md)、[507协议](Protocol.md#直升100胶囊507action193) |
+| 每日签到2586第一天领取、收据与状态投影 | [每日签到·再次相逢](Modules/DailyAttendance.md) | [2586协议](Protocol.md#每日签到再次相逢2586)、[存储](Modules/Storage.md) |
 | 同账号玩家寄信、邮箱管理与附件合堆 | [邮箱](Modules/Mailbox.md) | [商务](Modules/Commerce.md)、[资产](Modules/Assets.md)、[协议](Protocol.md) |
 | 城镇玩家之间的物品/金币交易 | [交易](Modules/Trade.md) | [交易协议](Protocols/Trade.md)、[资产](Modules/Assets.md)、[存储](Modules/Storage.md) |
 | 技能学习、普通任务与成长 | [技能](Modules/Skills.md)、[任务](Modules/Quests.md) | [资源](Modules/Resources.md)、[存储](Modules/Storage.md) |
