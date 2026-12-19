@@ -31,6 +31,9 @@ public static class Client110HostM5Tests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B120 town entry drops reselected actors during roster delivery",()=>TownEntryDelivery(2));
+        yield return ("110CN B120 town entry rebuilds the pending snapshot without departed actors",()=>TownEntryDelivery(24));
+        yield return ("110CN B120 town entry keeps both actors across normal revisions",()=>TownEntryDelivery(0));
         yield return ("110CN B119 town Weiyang first placement restores both peers after early recovery",()=>WeiyangPlacement(true));
         yield return ("110CN B119 town Weiyang subsequent movement does not repeat lobby rosters",()=>WeiyangPlacement(false));
         yield return ("110CN B119 town special channel private gate hides movement and departures",()=>LobbyVisibility(0,false));
@@ -845,6 +848,42 @@ public static class Client110HostM5Tests
             Check.Equal(LocalEntryPackets.PositionOpcode, frames[0].Opcode);
             Check.Equal((ushort)6, frames[1].Opcode);
         }
+    }
+
+    private static async Task TownEntryDelivery(ushort staleAt)
+    {
+        await using var fixture = new HostM5Fixture();
+        var first = await fixture.AddPeerAsync(61, "留守甲", 38, 0);
+        var second = await fixture.AddPeerAsync(62, "留守乙", 38, 0);
+        var viewer = await fixture.AddPeerAsync(63, "进城者", 38, 0, phase: LocalEntryPhase.Selected);
+        bool changed = false;
+        async ValueTask Write(byte[] raw, Func<bool>? guard, CancellationToken ct)
+        {
+            var message = PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient);
+            if (!changed && message.Opcode == (staleAt == 24 ? 24 : 2))
+            {
+                changed = true;
+                var snapshot = second.Session.Snapshot;
+                var owner = snapshot.Get<LocalAccountSnapshot>()!;
+                var channel = snapshot.Get<LocalChannelState>()!;
+                var updated = owner.Selected! with { Revision = owner.Selected!.Revision + 1 };
+                await second.Session.SubmitAsync(new SetStateCommand(
+                    owner with { Selected = updated, Characters = [updated] },
+                    channel with { SelectionGeneration = channel.SelectionGeneration + (staleAt == 0 ? 0 : 1) }), ct);
+            }
+            if (guard is not null && !guard()) throw new LocalPlayerProjectionStaleException();
+            await viewer.SendAsync(raw, ct);
+        }
+        var entering = viewer with { SendAsync = (frame, ct) => Write(frame, null, ct), SendCompletedAsync = Write };
+        await fixture.DispatchAsync(entering, LocalEntryPackets.SyncOpcode, []);
+        Check.True(changed);
+        var sent = fixture.Frames[viewer.Session];
+        Check.Equal(staleAt == 2 ? 1 : 2, sent.Count(p => p.Opcode == LocalEntryPackets.RosterOpcode));
+        var town = sent.Single(p => p.Opcode == LocalEntryPackets.TownOpcode);
+        Check.Equal((ushort)(staleAt == 0 ? 2 : 1), BinaryPrimitives.ReadUInt16LittleEndian(town.Body.AsSpan(8)));
+        Check.Equal((ushort)61, BinaryPrimitives.ReadUInt16LittleEndian(town.Body.AsSpan(10)));
+        Check.Equal(2, fixture.Frames[first.Session].Count);
+        Check.Equal(staleAt == 0 ? 2 : 0, fixture.Frames[second.Session].Count);
     }
 
     private static async Task DeferredTownAudience()

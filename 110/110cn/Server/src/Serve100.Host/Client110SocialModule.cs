@@ -1652,35 +1652,55 @@ public static class Client110SocialModule
                 or Client110FestivalItemsPackets.TeleportOpcode
                 or Client110FestivalItemsPackets.AuraTeleportOpcode)
             {
-                var otherViews = new LocalCharacterView[sameScenePeers.Length];
-                for (int i = 0; i < sameScenePeers.Length; i++)
+                bool ViewerCurrent() => StillHere(context, actorIdentity);
+                bool Visible(ReadyPeer peer) => StillHere(peer.Context, peer.Identity);
+                async ValueTask<bool> SendViewAsync(byte[] frame, Func<bool> current)
                 {
-                    var otherView = BuildView(sameScenePeers[i].Context, sameScenePeers[i].Character) with
+                    if (!current()) return false;
+                    if (context.SendCompletedAsync is not { } send)
+                    {
+                        await context.SendAsync(frame, token);
+                        return true;
+                    }
+                    try { await send(frame, current, token); return true; }
+                    catch (LocalPlayerProjectionStaleException) { return false; }
+                }
+
+                var shown = new List<(ReadyPeer Peer, LocalCharacterView View)>(sameScenePeers.Length);
+                foreach (var peer in sameScenePeers)
+                {
+                    bool Current() => ViewerCurrent() && Visible(peer);
+                    var snapshot = peer.Context.Session.Snapshot;
+                    if (!Current() || CaptureReady(peer.Context, snapshot, requireTownScene: true) is not { } current
+                        || TownIdentity.Capture(snapshot, current) != peer.Identity)
+                        continue;
+                    var otherView = BuildView(peer.Context, current) with
                     {
                         // Bit0 enables the native town actor click/menu guard (0x143ffd6b9 / 0x14400ecd4).
-                        AreaState = (byte)(sameScenePeers[i].Character.State | 1)
+                        AreaState = (byte)(current.State | 1)
                     };
-                    otherViews[i] = otherView;
-                    await context.SendAsync(
-                        NoticeFrame(
-                            LocalEntryPackets.RosterOpcode,
-                            LocalActorProjection.Client110Mode0(context, sameScenePeers[i].Context.Session.Snapshot, otherView),
-                            packet.Sequence),
-                        token);
+                    var roster = NoticeFrame(LocalEntryPackets.RosterOpcode,
+                        LocalActorProjection.Client110Mode0(context, snapshot, otherView), packet.Sequence);
+                    if (!await SendViewAsync(roster, Current)) continue;
                     if (specialLobby)
                     {
                         // 特殊频道大厅/准备房间/巴卡尔营地对齐 100 级团本通道：发 N2 Mode 0 + N23 (Area) 单人增量入场，绝不发 N24 覆盖整个场景。
-                        await context.SendAsync(
-                            PeerAreaFrame110(otherView, sameScenePeers[i].Character, packet.Sequence),
-                            token);
+                        await SendViewAsync(PeerAreaFrame110(otherView, current, packet.Sequence), Current);
                     }
+                    else shown.Add((peer, otherView));
                 }
 
-                if (!specialLobby)
+                // A stale member must not cancel other actors' positions. Each retry removes
+                // at least one original member and never admits a late arrival.
+                shown.RemoveAll(row => !Visible(row.Peer));
+                while (shown.Count > 0 && ViewerCurrent())
                 {
-                    await context.SendAsync(
-                        NoticeFrame(LocalEntryPackets.TownOpcode, Client110SocialPackets.TownSnapshot(targetTown, targetArea, otherViews), packet.Sequence),
-                        token);
+                    var views = shown.Select(row => row.View).ToArray();
+                    var town = NoticeFrame(LocalEntryPackets.TownOpcode,
+                        Client110SocialPackets.TownSnapshot(targetTown, targetArea, views), packet.Sequence);
+                    if (await SendViewAsync(town, () => ViewerCurrent() && shown.All(row => Visible(row.Peer)))
+                        || shown.RemoveAll(row => !Visible(row.Peer)) == 0)
+                        break;
                 }
 
                 var selfView = BuildView(context, after) with
