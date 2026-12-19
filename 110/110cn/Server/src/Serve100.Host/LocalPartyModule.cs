@@ -786,22 +786,25 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             return;
         }
         if(liveParty.Members.Length>=liveParty.Settings.Capacity||ticket.ChannelId!=context.ChannelId)return;
+        var selection=(context.Session.Id,recipient.Epoch,recipient.SelectionGeneration);
+        if(ticket.Recipient==selection&&ticket.Offer is {} previous&&previous.Covers(liveParty.Version))return;
         if(ticket.WaitForEndpoints&&!ReadyPeers(context,recipient,liveParty.Members[0].Identity))return;
         bool CanOffer(LocalPartyRoster roster)=>dungeons is not null&&dungeons.HasActiveCohort(roster.Generation)
             ?dungeons.CanOfferRejoin(roster,ticket.OriginalRunId)
             :roster.Members.All(member=>member.Identity.IsCurrent());
         if(!CanOffer(liveParty))return;
-        var selection=(context.Session.Id,recipient.Epoch,recipient.SelectionGeneration);
-        if(ticket.Recipient==selection&&ticket.Offer is {} previous&&previous.Covers(liveParty.Version))return;
         var offer=new RejoinOffer(liveParty.Version);
-        var queued=ticket with {Recipient=selection,Offer=offer,WaitForEndpoints=false};
+        // A queued retry may still be dropped. Keep its C2 requirement until confirmation.
+        var queued=ticket with {Recipient=selection,Offer=offer};
         byte[] n1662=Frame(Client110PartyPackets.DisconnInfoNoticeOpcode,
             Client110PartyPackets.DisconnInfo110(liveParty.Id,(byte)Client110ChannelDirectoryPackets.DefaultServerGroup,checked((ushort)ticket.ChannelId),modeFlag:1));
         bool Current()=>offer.Check(recipient.IsCurrent()&&DateTimeOffset.UtcNow<=queued.ExpiresAt
             &&_disconnectedTickets.TryGetValue(key,out var current)&&ReferenceEquals(current,queued)
             &&world.For(recipient) is null&&world.FindById(queued.PartyId) is {Members.Length:>0} party
             &&party.Generation==queued.PartyGeneration&&party.Version==offer.RosterVersion
-            &&party.Members.Length<party.Settings.Capacity&&CanOffer(party));
+            &&party.Members.Length<party.Settings.Capacity&&CanOffer(party)
+            &&(!queued.WaitForEndpoints||LocalPartyPeerState.Ready(recipient)
+                &&party.Members.All(member=>LocalPartyPeerState.Ready(member.Identity))));
         if(!_disconnectedTickets.TryUpdate(key,queued,ticket))return;
         bool accepted=false;
         try
@@ -838,8 +841,9 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         void ReleaseOffer(bool waitForEndpoints=false)
         {
             // Preserve the original slot and deadline. Never clear a newer request's offer.
-            if(ticket.Offer is not null)_disconnectedTickets.TryUpdate(key,ticket with
-                {Offer=null,WaitForEndpoints=waitForEndpoints},ticket);
+            // A direct C1646 can precede the first prompt or follow an already released one.
+            if(ticket.Offer is not null||waitForEndpoints&&!ticket.WaitForEndpoints)
+                _disconnectedTickets.TryUpdate(key,ticket with {Offer=null,WaitForEndpoints=waitForEndpoints},ticket);
         }
         var liveParty=world.FindById(ticket.PartyId);
         if(DateTimeOffset.UtcNow>ticket.ExpiresAt||liveParty is null||liveParty.Generation!=ticket.PartyGeneration||liveParty.Members.IsEmpty)
