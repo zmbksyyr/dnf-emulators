@@ -32,6 +32,9 @@ public static class Client110SocialSuiteTests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B138 social party status skips a member joining during the echo",()=>CommunityStatusFlow(false,StatusInterleave.LateJoin));
+        yield return ("110CN B138 social party status queue expires on leave and rejoin",()=>CommunityStatusFlow(false,StatusInterleave.Rejoin));
+        yield return ("110CN B138 social party status keeps original members through a settings edit",()=>CommunityStatusFlow(false,StatusInterleave.Settings));
         yield return ("110CN B118 social entry status does not expose a former friend after removal",()=>CommunityStatusFlow(true,StatusInterleave.EntryRemove));
         yield return ("110CN B118 social entry status still shows a retained friend after a save",()=>CommunityStatusFlow(true,StatusInterleave.EntrySave));
         yield return ("110CN B117 social direct status acknowledgement stops after a reselection during echo",()=>CommunityStatusFlow(false,StatusInterleave.DirectReselect));
@@ -312,6 +315,7 @@ public static class Client110SocialSuiteTests
     }
 
     private enum StatusInterleave { None, Sender, Viewer, Guild, Revision, SenderRevision, QueuedReselect, QueuedSave,
+        LateJoin, Rejoin, Settings,
         DirectReselect, DirectSave, EchoReselect, EchoSave, EntryRemove, EntrySave }
     private static async Task CommunityStatusFlow(bool friends,StatusInterleave interleave=StatusInterleave.None)
     {
@@ -364,6 +368,35 @@ public static class Client110SocialSuiteTests
             await b.SubmitAsync(new TestStateCmd(viewer,channel));
         }
         Check.Bytes([5],Client110PacketCodec.TrimKnownC2SPadding(1,1709,[5,0,0,0,0,0,0,0]));
+        if(interleave is StatusInterleave.LateJoin or StatusInterleave.Rejoin or StatusInterleave.Settings)
+        {
+            await using var parties=new LocalPartyWorld();
+            var leader=LocalPartyIdentity.Capture(a,19)!;
+            var member=LocalPartyIdentity.Capture(unrelated,19)!;
+            Check.True((await parties.SetAsync(leader,LocalPartyPreferences.Default)).Accepted);
+            async Task Join()
+            {
+                Check.True((await parties.InviteAsync(leader,member,member.Character)).Accepted);
+                Check.True((await parties.AnswerAsync(member,leader.Character,true)).Accepted);
+            }
+            if(interleave!=StatusInterleave.LateJoin)await Join();
+            var delayedSource=source with {SendAsync=async (raw,ct)=>
+            {
+                await source.SendAsync(raw,ct);
+                if(interleave==StatusInterleave.LateJoin&&Decode(raw).Opcode==1742)await Join();
+            }};
+            await new Client110CommunityStatusModule(parties,store).HandleAsync(Request([5]),delayedSource,default);
+            if(interleave==StatusInterleave.Rejoin)
+            {
+                Check.True((await parties.LeaveAsync(member)).Accepted);
+                await Join();
+            }
+            if(interleave==StatusInterleave.Settings)
+                Check.True((await parties.SetAsync(leader,LocalPartyPreferences.Default with {Capacity=3})).Accepted);
+            Check.True(queued.Single(row=>row.Target==b).Guard());
+            Check.Equal(interleave==StatusInterleave.Settings?1:0,queued.Count(row=>row.Target==unrelated&&row.Guard()));
+            return;
+        }
         if(interleave is StatusInterleave.QueuedReselect or StatusInterleave.QueuedSave)
         {
             using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(10));
