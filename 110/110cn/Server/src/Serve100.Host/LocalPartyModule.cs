@@ -262,6 +262,8 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         bool removal=context.Client110Bridge&&packet.Opcode is 13 or 14;
         var roster=(transfer||removal)&&CaptureScope(context.Session,context.ChannelId) is {} sender?world.For(sender):null;
         var observedInvite=context.Client110Bridge&&answer is not null?world.InvitationFor(context.Session):null;
+        var selectedPeer=context.Client110Bridge&&invite is {Kind:0}?FindCharacter(context,invite.Target):null;
+        var selectedInvite=ObserveInvite(context,selectedPeer);
         byte targetSlot=transfer?LocalPartyPeerPackets.ReadLeaderSlot(packet.Body):(byte)0;
         var member=roster?.Members.FirstOrDefault(m=>m.Slot==targetSlot);
         byte kind=invite?.Kind??answer?.Kind??0;
@@ -269,18 +271,12 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         LocalPartyChange change;
         if(identity is null||!context.NativePartyNotices||!context.NativeChannelInformation)
             change=new(false,"Rejected","No current ordinary town character");
+        else if(context.Client110Bridge&&invite is {Kind:0})
+            change=await InviteSelectedAsync(context,identity,selectedPeer,selectedInvite,invite.Peer,token);
         else if(invite is not null)
         {
             var target=FindCharacter(context,invite.Target);
             var other=kind==0&&target is not null?await AuthorizePeer(target,token):null;
-            // 110CN 允许未组队玩家右键点击队伍中的任意非队长队员发起入队申请，自动转发给当前在线队长审批。
-            if(context.Client110Bridge&&kind==0&&other is not null&&world.For(identity) is null
-                &&world.For(other) is {} targetParty&&targetParty.Leader!=other.Session.Id
-                &&targetParty.Members.FirstOrDefault(m=>m.Identity.Session.Id==targetParty.Leader) is {} leaderMember
-                &&Find(context,leaderMember.Identity) is {} leaderPeer)
-            {
-                other=await AuthorizePeer(leaderPeer,token);
-            }
             change=other is null||!ReadyPeers(context,identity,other)?new(false,"Rejected","The target or party endpoints are unavailable")
                 :await world.InviteAsync(identity,other,invite.Peer,token);
         }
@@ -620,6 +616,25 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         {return null;}
     }
 
+    private LocalPartyInviteSelection? ObserveInvite(RouteContext source,RouteContext? peer)
+        =>peer is not null&&peer.ChannelId==source.ChannelId
+            &&CaptureScope(source.Session,source.ChannelId) is {} sender&&CaptureScope(peer.Session,peer.ChannelId) is {} target
+            ?world.ObserveInvite(sender,target):null;
+
+    private async Task<LocalPartyChange> InviteSelectedAsync(RouteContext source,LocalPartyIdentity sender,RouteContext? peer,
+        LocalPartyInviteSelection? observed,uint peerKey,CancellationToken token)
+    {
+        if(peer is null||observed is null)
+            return new(false,"Rejected","The target or party endpoints are unavailable");
+        if(sender!=observed.Sender||await AuthorizePeer(peer,token)!=observed.Target)
+            return new(false,"Rejected","The original party membership changed");
+        var recipient=observed.Recipient;
+        if(recipient!=observed.Target&&(Find(source,recipient) is not {} leader||await AuthorizePeer(leader,token)!=recipient))
+            return new(false,"Rejected","The original party membership changed");
+        return !ReadyPeers(source,sender,recipient)?new(false,"Rejected","The target or party endpoints are unavailable")
+            :await world.InviteCurrentAsync(observed,peerKey,token);
+    }
+
     private static RouteContext? FindCharacter(RouteContext context,ushort uid)
     {
         var matches=(context.OnlinePeers?.Invoke()??[]).Where(peer=>peer.ChannelId==context.ChannelId
@@ -908,6 +923,8 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             return await RejectExpandingAsync(0,"Bakal raid channel uses raid party recruitment",
                 "当前攻坚队频道请通过攻坚队招募界面组队。");
 
+        var targetPeer=Client110BridgeModule.FindOnlinePeerByName(context,req.TargetName,preferAdventureName:req.LookupMode==1);
+        var selectedInvite=ObserveInvite(context,targetPeer);
         var identity=await Authorize(context,token);
         if(identity is null||!context.NativePartyNotices||!context.NativeChannelInformation)
             return await RejectExpandingAsync(0,"No current ordinary town character",
@@ -916,7 +933,6 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         if(string.IsNullOrWhiteSpace(req.TargetName))
             return await RejectExpandingAsync(1,"Empty target name","目标玩家不在线或尚未进入游戏。");
 
-        var targetPeer=Client110BridgeModule.FindOnlinePeerByName(context,req.TargetName,preferAdventureName:req.LookupMode==1);
         if(targetPeer is null)
             return await RejectExpandingAsync(1,"Target player is offline","目标玩家不在线或尚未进入游戏。");
         if(targetPeer.Session==context.Session)
@@ -925,22 +941,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             return await RejectExpandingAsync(0,"Target player is in another channel",
                 "目标玩家不在当前频道，请先切换至同一频道后再组队。");
 
-        var other=await AuthorizePeer(targetPeer,token);
-        bool isApplication=false;
-        if(other is not null&&world.For(identity) is null&&world.For(other) is {} targetParty)
-        {
-            isApplication=true;
-            if(targetParty.Leader!=other.Session.Id
-                &&targetParty.Members.FirstOrDefault(m=>m.Identity.Session.Id==targetParty.Leader) is {} leaderMember
-                &&Find(context,leaderMember.Identity) is {} leaderPeer)
-            {
-                other=await AuthorizePeer(leaderPeer,token);
-            }
-        }
-
-        var change=other is null||!ReadyPeers(context,identity,other)
-            ?new(false,"Rejected","The target or party endpoints are unavailable")
-            :await world.InviteAsync(identity,other,0,token);
+        var change=await InviteSelectedAsync(context,identity,targetPeer,selectedInvite,0,token);
 
         try
         {
@@ -959,7 +960,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             byte channelGroup=(byte)Client110ChannelDirectoryPackets.DefaultServerGroup;
             byte channelNo=checked((byte)context.ChannelId);
             await Reply(context,Client110PartyPackets.ExpandingPartyJoinOrInviteOpcode,packet.Sequence,
-                Client110PartyPackets.ExpandingPartyJoinOrInviteAcceptedAck110(isApplication?1u:0u,channelGroup,channelNo),token);
+                Client110PartyPackets.ExpandingPartyJoinOrInviteAcceptedAck110(selectedInvite?.IsApplication==true?1u:0u,channelGroup,channelNo),token);
         }
         finally
         {

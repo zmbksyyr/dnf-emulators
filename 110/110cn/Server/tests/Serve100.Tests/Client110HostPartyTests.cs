@@ -30,6 +30,12 @@ public static class Client110HostPartyTests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B31 party C10 delayed application cannot become a solo invitation", () => DelayedApplication(false, ApplicationRace.Left));
+        yield return ("110CN B31 party C2148 delayed application cannot follow a member into another team", () => DelayedApplication(true, ApplicationRace.NewParty));
+        yield return ("110CN B31 party C10 delayed application rejects the same member readmitted to the same slot", () => DelayedApplication(false, ApplicationRace.Readmitted));
+        yield return ("110CN B31 party C2148 delayed application cannot change approvers after leadership transfer", () => DelayedApplication(true, ApplicationRace.Transferred));
+        yield return ("110CN B31 party C2148 application still reaches the same leader after renaming", () => DelayedApplication(true, ApplicationRace.Renamed));
+        yield return ("110CN B31 party C10 application survives an unrelated member leaving", () => DelayedApplication(false, ApplicationRace.OtherLeft));
         yield return ("110CN B29 party C2148 conflict publishes a pruned member to the surviving leader", () => RejectedCrossMapPrune(1, false));
         yield return ("110CN B29 party C2148 failed rejection ACK still publishes leadership succession", () => RejectedCrossMapPrune(0, true));
         yield return ("110CN B29 party C2148 conflict without pruning leaves unrelated members quiet", () => RejectedCrossMapPrune(null, false));
@@ -967,6 +973,68 @@ public static class Client110HostPartyTests
         Check.True(!f.Sent.SelectMany(p=>p).Any(p=>p.Class==0&&p.Opcode==9));
         // Fresh requests for the current slot or membership still work.
         Check.Equal(kick?"LocalPartyKicked":"LocalPartyLeft",(await f.SendAsync(player,opcode,kick?[slot]:[0,0,0,0],2)).Outcome);
+    }
+
+    private enum ApplicationRace { Left, NewParty, Readmitted, Transferred, Renamed, OtherLeft }
+    private static async Task DelayedApplication(bool crossMap, ApplicationRace race)
+    {
+        await using var f = await PartyHostFixture.CreateAsync(true, 4);
+        for (int i = 0; i < 4; i++)
+            await f.SendAsync(i, 2, BuildUdpRegister(port: (ushort)(7901 + i)), (ushort)(100 + i));
+        var leader = f.Players[0].Identity;
+        var clicked = f.Players[1].Identity;
+        var applicant = f.Players[2].Identity;
+        var other = f.Players[3].Identity;
+        Check.True((await f.World.InviteAsync(leader, clicked, 1)).Accepted);
+        var before = (await f.World.AnswerAsync(clicked, leader.Character, true)).Roster!;
+        if (race == ApplicationRace.OtherLeft)
+            Check.True((await f.World.RejoinAsync(other, before.Id, before.Generation, 2)).Accepted);
+        ushort opcode = crossMap ? Client110PartyPackets.ExpandingPartyJoinOrInviteOpcode : (ushort)10;
+        var body = crossMap ? BuildExpandingJoinOrInvite2148(0, f.Players[1].Account.Selected!.Name)
+            : new PacketWriter(13).U16(clicked.Character).U8(0).U32(0).U32(0).U16(0).Bytes();
+        f.ClearFrames();
+        Task<RouteResult> pending;
+        // Hold the applicant's authorization, without blocking either target or the party owner.
+        await using (var held = await f.Players[2].Session.ReserveAsync())
+        {
+            pending = f.SendAsync(2, opcode, body, 1).AsTask();
+            Check.True(!pending.IsCompleted);
+            if (race == ApplicationRace.Renamed)
+                Check.True((await f.World.SetAsync(leader, before.Settings with { TitleBytes = [65] })).Accepted);
+            else if (race == ApplicationRace.OtherLeft)
+                Check.True((await f.World.LeaveAsync(other)).Accepted);
+            else if (race == ApplicationRace.Transferred)
+                Check.True((await f.World.TransferLeaderAsync(leader, before, before.Members.Single(m => m.Identity == clicked))).Accepted);
+            else
+            {
+                Check.True((await f.World.LeaveAsync(clicked)).Accepted);
+                if (race == ApplicationRace.NewParty)
+                {
+                    Check.True((await f.World.InviteAsync(other, clicked, 2)).Accepted);
+                    Check.True((await f.World.AnswerAsync(clicked, other.Character, true)).Accepted);
+                }
+                else if (race == ApplicationRace.Readmitted)
+                    Check.True((await f.World.RejoinAsync(clicked, before.Id, before.Generation, 1)).Accepted);
+            }
+        }
+        var result = await pending;
+        string prefix = crossMap ? "Client110ExpandingPartyJoinOrInvite" : "LocalParty";
+        if (race is not (ApplicationRace.Renamed or ApplicationRace.OtherLeft))
+        {
+            Check.Equal(prefix + "Rejected", result.Outcome);
+            Check.Equal((byte)0, f.Sent[2].Single(p => p.Class == 1 && p.Opcode == opcode).Body[0]);
+            Check.True(f.Players.All(p => f.World.InvitationFor(p.Session) is null));
+            Check.True(!f.Sent.SelectMany(frames => frames).Any(p => p.Class == 0 && p.Opcode == 7));
+            f.ClearFrames();
+            result = await f.SendAsync(2, opcode, body, 2);
+        }
+        Check.Equal(prefix + "Invited", result.Outcome);
+        int recipient = race switch { ApplicationRace.NewParty => 3, ApplicationRace.Left or ApplicationRace.Transferred => 1, _ => 0 };
+        var invitation = f.World.InvitationFor(f.Players[recipient].Session)!;
+        Check.Equal(applicant, invitation.Inviter);
+        Check.Equal(f.Players[recipient].Identity, invitation.Invitee);
+        Check.Equal(1, f.Sent.SelectMany(frames => frames).Count(p => p.Class == 0 && p.Opcode == 7));
+        Check.True(f.Sent[recipient].Any(p => p.Class == 0 && p.Opcode == 7));
     }
 
     private static async Task DelayedAnswer(bool accept)
