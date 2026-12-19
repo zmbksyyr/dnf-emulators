@@ -8,7 +8,7 @@ Git仓库自带服务端需要的频道脚本、sk.dat和解码配置，不提�
 2. 准备匹配的完整客户端，DNF.exe与Script.pvf在同一目录。一键启动选择客户端后，在服务端缺少PVF时自动准备非空文件的本地副本，不限制固定大小或SHA256。仅启动服务端时也可自行将Script.pvf放到 `Server/Data/Pvf/Script.pvf`，运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)确认文件存在且非空。Git检出和Git源码ZIP均不包含该文件，本仓库不提供PVF下载链接。
 3. 日常使用双击[一键启动.bat](../一键启动.bat)打开新版登录器，选择客户端后点击“启动游戏”；首次使用需要 WebView2 Runtime。使用说明见[开始使用](../开始使用.md)。只需前台服务端时用 [START_SERVER.bat](../Tool/Commands/START_SERVER.bat)。
 4. 脚本先核对资源，自动生成缺失的config/local.json；无.git的源码ZIP在机器装有Git时会建立本地源码导入快照并检查Git对象完整性，没有Git时直接按源码文件内容摘要构建；随后自动编译并运行Host。已有Git仓库、配置与数据保留，本地PVF不纳入构建身份。
-5. 等实际日志出现ResourceReady和FoundationReady，服务端监听目录7001、普通游戏10019、自由决斗10501和排位10252；后两者可按[入口合同](Modules/Entry.md#决斗场选择入口)配置。停止用[STOP_SERVER.bat](../Tool/Commands/STOP_SERVER.bat)或前台Ctrl+C。
+5. 等实际日志出现ResourceReady和FoundationReady，服务端监听目录7001、普通游戏10019、自由决斗10501和排位10252；后两者可按[入口合同](Modules/Entry-01.md#决斗场选择入口)配置。停止用[STOP_SERVER.bat](../Tool/Commands/STOP_SERVER.bat)或前台Ctrl+C。
 
 不附.NET运行时或编译输出，源码首次使用仍必须编译，BAT替使用者完成这个步骤。没有Git也可以直接编译；已有Git仓库但无提交时源码启动仍要求先提交；源码ZIP不要嵌在其他Git仓库内。自身实例仍运行时拒绝覆盖在线DLL。启动失败的交互窗口等待回车，自动化调用返回非零退出码。
 
@@ -26,7 +26,7 @@ Data/
     Client100Profile.json
 ```
 
-上述布局中Script.pvf由用户在本地补齐，其余三个资源及清单随Git提供。已验证的参考PVF为SK封装的302793466字节，SHA256为 `8D305CF207B2372A4E73FD308F3964ECCFCDCD65F7A2F097B22C42C70EF3A465`，服务端只读其副本。现有本地PVF保留，禁止用 `git add` 或 `git add -f` 重新纳入跟踪。运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)检查PVF存在且非空并记录实际SHA256，以及三个默认配套输入的大小与SHA256；可在本机配置`Resources:PvfSha256`固定本次部署的期望摘要。若配置`Gameplay:ClientDirectory`，同时检查两端PVF大小与SHA256一致。实际Host启动也在打开玩家库和监听端口前独立检查这些条件；未配置客户端目录的独立服务端仍可运行。参考资源身份及条目哈希见[特殊资产](Modules/SpecialAssets.md#配套资源身份与启动检查)。高级 Tool/Commands/START_SERVER会自动调用同样检查。资源来源与交付边界见[BundledResources](BundledResources.md)。
+上述布局中Script.pvf由用户在本地补齐，其余三个资源及清单随Git提供。已验证的参考PVF为SK封装的302793466字节，SHA256为 `8D305CF207B2372A4E73FD308F3964ECCFCDCD65F7A2F097B22C42C70EF3A465`，服务端只读其副本。现有本地PVF保留，禁止用 `git add` 或 `git add -f` 重新纳入跟踪。运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)检查PVF存在且非空并记录实际SHA256，以及三个默认配套输入的大小与SHA256；可在本机配置`Resources:PvfSha256`固定本次部署的期望摘要。若配置`Gameplay:ClientDirectory`，同时检查两端PVF大小与SHA256一致。实际Host启动也在打开玩家库和监听端口前独立检查这些条件；未配置客户端目录的独立服务端仍可运行。参考资源身份及条目哈希见[特殊资产](Modules/SpecialAssets-02.md#配套资源身份与启动检查)。高级 Tool/Commands/START_SERVER会自动调用同样检查。资源来源与交付边界见[BundledResources](BundledResources.md)。
 
 ## 配置与数据库
 
@@ -50,7 +50,7 @@ ClientProfile是PVF封装解码配置的历史字段名。需要自定义资源�
 
 ClientDelegatedCombatEnabled明确启用旧服本地战斗模式：客户端计算伤害与怪物HP，服务端校验当前生成对象并共同保存死亡、经验、任务和收据。此模式依赖LocalAccountEnabled和127.0.0.1入口，未开启时报告只作观察；它不提供逐击服务端伤害裁决。具体范围见[Combat](Modules/Combat.md)。
 
-经验活动在本机 `Server/config/local.json` 的 `Gameplay` 中设置 `ExperienceMultiplier`，例如10开启十倍、1恢复普通经验。只修改该字段并保留原配置，重启服务端后生效；支持1～100的整数，没有自动结束时间。活动计算、封顶及历史领取边界见[成长规则](Modules/Skills.md#经验与疲劳)。启动日志 `LocalExperienceEventConfigured` 记录实际倍率与已启用经验来源。
+经验活动在本机 `Server/config/local.json` 的 `Gameplay` 中设置 `ExperienceMultiplier`，例如10开启十倍、1恢复普通经验。只修改该字段并保留原配置，重启服务端后生效；支持1～100的整数，没有自动结束时间。活动计算、封顶及历史领取边界见[成长规则](Modules/Skills-01.md#经验与疲劳)。启动日志 `LocalExperienceEventConfigured` 记录实际倍率与已启用经验来源。
 
 默认游戏库 `runtime/data/players.sqlite3` 首次运行自动创建。已有该文件时，单机和多账号均直接打开它。仅在目标不存在时读取同目录的旧版 `next-local.db` 生成新文件。操作前请停服备份，详见[存档使用说明](OfflineMaintenance.md#直接使用成品存档)。个人 local.json、数据库、日志和就绪文件不上传。
 

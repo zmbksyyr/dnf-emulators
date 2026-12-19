@@ -72,7 +72,7 @@
 }
 ```
 
-`RelayBindAddress`/`RelayAdvertisedAddress` 留空时分别跟随 `Server:Address`/`Server:AdvertisedAddress`。`PublicAreas` 留空=所有城镇区域互见；填写如 `["38/0","39/0","54/1"]` 后仅这些公开区域互见（队友仍保留队伍身份）。若真机确认 ACK1 偏移 5 不能改为每连接路由键，可临时设 `"DynamicRoutingKey": false` 回退固定键。多人共享副本尚未接入，队伍内 `C15/C16` 会收到失败提示；组队范围与待验项见 [Entry 模块](Docs/Modules/Entry.md#城镇互见与普通组队)。
+`RelayBindAddress`/`RelayAdvertisedAddress` 留空时分别跟随 `Server:Address`/`Server:AdvertisedAddress`。`PublicAreas` 留空=所有城镇区域互见；填写如 `["38/0","39/0","54/1"]` 后仅这些公开区域互见（队友仍保留队伍身份）。若真机确认 ACK1 偏移 5 不能改为每连接路由键，可临时设 `"DynamicRoutingKey": false` 回退固定键。多人共享副本尚未接入，队伍内 `C15/C16` 会收到失败提示；组队范围与待验项见 [Entry 模块](Docs/Modules/Entry-02.md#城镇互见与普通组队)。
 
 ### 启动
 
