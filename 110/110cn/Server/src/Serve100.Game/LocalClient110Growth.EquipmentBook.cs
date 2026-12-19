@@ -468,6 +468,9 @@ public static partial class LocalClient110GrowthRules
             throw new InvalidDataException("Fusion equipment or material template changed");
         if (target.InstanceId == donor.InstanceId || target.Attributes.Locked || donor.Attributes.Locked)
             throw NativeError(214, "Fusion equipment or material is locked");
+        if (target.Location == 0 && !LocalItemQuickSlots.OpenInventory(target, before)
+            || donor.Location == 0 && !LocalItemQuickSlots.OpenInventory(donor, before) && !LocalSharedMaterialRules.IsShared(donor))
+            throw new InvalidDataException("Fusion target or material slot is not open");
         if (target.Attributes.Amalgamation is not null)
             throw new InvalidDataException("Target equipment is already fused");
         if (target.Template.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment) || target.Count != 1)
@@ -482,7 +485,9 @@ public static partial class LocalClient110GrowthRules
         if (catalog.InspectEquipmentRarity(target.Template.TemplateId) is { } rarity && !recipe.TargetRarities.Contains(rarity))
             throw new InvalidDataException("Target equipment rarity is ineligible for fusion");
 
-        bool isMistGear = cmd.IsMistGearFlag != 0 || recipe.IsMistGearPart;
+        bool isMistGear = recipe.IsMistGearPart;
+        if (cmd.IsMistGearFlag > 1 || cmd.IsMistGearFlag != 0 && !isMistGear)
+            throw new InvalidDataException("The selected fusion recipe cannot grant MistGear status");
         byte[] raw = target.Raw119.ToArray();
         LocalItemAttributes nextAttrs;
 
@@ -601,11 +606,15 @@ public static partial class LocalClient110GrowthRules
             throw new InvalidDataException("Separation target template changed");
         if (target.Attributes.Locked)
             throw NativeError(214, "Separation target equipment is locked");
+        if (target.Location == 0 && !LocalItemQuickSlots.OpenInventory(target, before))
+            throw new InvalidDataException("Separation target slot is not open");
         var fusion = target.Attributes.Amalgamation
             ?? throw new InvalidDataException("Target equipment has no fusion to separate");
 
         var recipe = catalog.FindFusionRecipe(fusion.SourceTemplateId);
-        bool isMistGear = cmd.IsMistGearFlag != 0 || fusion.Group == 19 || recipe is { IsMistGearPart: true };
+        bool isMistGear = LocalMistGearRules.IsHazyMistGearFusion(target) || recipe is { IsMistGearPart: true };
+        if (cmd.IsMistGearFlag > 1 || cmd.IsMistGearFlag != 0 && !isMistGear)
+            throw new InvalidDataException("The attached fusion is not a MistGear part");
         long sepGold = recipe?.SeparateGoldCost ?? (isMistGear ? 250_000L : 0L);
         var sepMats = recipe?.SeparateMaterials ?? ImmutableArray<Client110MaterialRequirement>.Empty;
 

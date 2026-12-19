@@ -33,6 +33,10 @@ public static class Client110EquipmentBookTests
         yield return ("110CN B98 craft C2134 Seon upgrade requires an open equipment slot", () => UpgradeSlot(false));
         yield return ("110CN C1561 routes fusion series exchange (6/7/8/9/18) cleanly without MistGear pollution",
             FusionExchange1561Routing);
+        yield return ("110CN B128 scent cannot impersonate a MistGear part", () => ScentFusion(1, 0, 8));
+        yield return ("110CN B128 MistGear extraction cannot consume ordinary scent fusion", () => ScentFusion(0, 1, 8));
+        yield return ("110CN B128 fusion cannot target an unopened equipment slot", () => ScentFusion(0, 0, 0));
+        yield return ("110CN B128 ordinary scent fuses and returns as the original material", () => ScentFusion(0, 0, 8));
         yield return ("110CN C1738/C1739 fusion & separation (Group 6 cross-texture, Group 7 Bakal 3-option roundtrip, Group 19 MistGear, 4B failure ACK)",
             FusionAndSeparation1738_1739Flow);
         yield return ("110CN MistGear anti-dupe: Group 19 transfer clears source IsMistGear, blocks C1561/fused disassembly & yields exactly 1x 10344903 for pure MistGear",
@@ -614,6 +618,39 @@ public static class Client110EquipmentBookTests
     }
 
     // ======================== Case 5: C1738 / C1739 融合与分离全链路 ========================
+
+    private static Task ScentFusion(byte fusionFlag, byte separationFlag, ushort expansion)
+    {
+        const uint scent = LocalAmalgamationCore.ScentTemplateId;
+        var target = MakeEquip(101001101, 0, 41, LocalItemKind.Weapon, 12, 100);
+        var account = ReadyAccount();
+        var before = MakeAssets(account, 0, target, MakeStack(scent, 121, 1)) with { BagExpansion = expansion };
+        var catalog = new FakeGrowthCatalog();
+        catalog.Templates[scent] = StackTemplate(scent);
+        catalog.FusionRecipes[scent] = new(1, scent, 100, 100, [4, 6], false, true, false, 0, [], 0, []);
+        var fuse = new LocalClient110FusionCommand(1, 41, 101001101, 0, 121, scent, 0, -1, fusionFlag);
+        LocalClient110GrowthPlan Fuse() => LocalClient110GrowthRules.Plan(account, before, fuse, catalog, 1_700_000_000, 1);
+        if (fusionFlag != 0 || expansion == 0)
+            Check.Throws<InvalidDataException>(() => Fuse());
+        else
+        {
+            var fused = Fuse().Assets;
+            var weapon = LocalItemRules.All(fused).Single();
+            Check.True(weapon.Attributes.Amalgamation is { Group: 0, SourceTemplateId: scent });
+            Check.False(LocalMistGearRules.IsHazyMistGearFusion(weapon));
+            var separate = new LocalClient110SeparationCommand(2, 41, 101001101, 0, separationFlag);
+            LocalClient110GrowthPlan Separate() => LocalClient110GrowthRules.Plan(account, fused, separate, catalog, 1_700_000_000, 2);
+            if (separationFlag != 0)
+                Check.Throws<InvalidDataException>(() => Separate());
+            else
+            {
+                var after = Separate();
+                Check.Equal(scent, after.Result.ReturnItemId);
+                Check.True(LocalItemRules.All(after.Assets).Single(r => r.InstanceId == target.InstanceId).Attributes.Amalgamation is null);
+            }
+        }
+        return Task.CompletedTask;
+    }
 
     private static Task FusionAndSeparation1738_1739Flow()
     {
