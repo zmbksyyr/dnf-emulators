@@ -1545,7 +1545,9 @@ public static partial class LocalQuestsRules
         foreach(ushort linked in q.CascadeClear)
         {
             if(linked==0||linked>=maxCascadeId||linked==q.Id)throw new InvalidDataException("Invalid cascade-clear quest identity");
-            cleared=cleared.SetItem(linked,1);active=active.Remove(linked);
+            // A completed question stores answer + 1. Replacing it invalidates its permanent receipt.
+            if(cleared.GetValueOrDefault(linked)==0)cleared=cleared.SetItem(linked,1);
+            active=active.Remove(linked);
         }
         var profile=c.Gameplay with {Progression=c.Gameplay.Progression with {GrowType=grow},
             Quests=c.Gameplay.Quests with {Active=active,Cleared=cleared}};

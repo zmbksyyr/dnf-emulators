@@ -8,6 +8,10 @@ internal static class Client110QuestClaimFlowTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B133 quest cascade preserves a completed question and its receipt",
+            () => CascadeCompletion(true));
+        yield return ("110CN B133 quest cascade still clears an unfinished linked objective",
+            () => CascadeCompletion(false));
         yield return ("110CN B132 quest ineligible enemy cannot block lower difficulty settlement",
             () => PendingHunt(LocalQuestKind.HuntEnemy, 1, false));
         yield return ("110CN B132 quest ineligible monster cannot block lower difficulty settlement",
@@ -130,6 +134,39 @@ internal static class Client110QuestClaimFlowTests
         var room = new LocalDungeonRoom(0, 0, 701, [new(101, 20, 0)]) { PassiveObjectCodes = [80454] };
         var run = LocalDungeonState.Empty with { Definition = new(123, 1, 0, 0, 0, room) { Difficulty = difficulty } };
         Check.Equal(blocks, LocalQuestsRules.HasPendingRoomObjective(active, catalog, run, room));
+        return Task.CompletedTask;
+    }
+
+    private static Task CascadeCompletion(bool answered)
+    {
+        var main = LocalQuestCatalog.Parse(7013, LocalGameplayRulesTests.MeetNpc) with
+            { Client110Verified = true, CascadeClear = [7014] };
+        var linked = LocalQuestCatalog.Parse(7014, LocalGameplayRulesTests.MeetNpc) with
+            { Client110Verified = true };
+        var character = QuestCharacter();
+        if (answered)
+        {
+            linked = linked with
+            {
+                Kind = LocalQuestKind.Question, QuestionChoices = 2,
+                NpcRangeTarget = new(100, 39, 0, 2000, 240, new string('A', 64))
+            };
+            var state = character.Gameplay.Quests;
+            character = character with { Gameplay = character.Gameplay with
+                { Quests = state with { Cleared = state.Cleared.Add(linked.Id, 2) } } };
+        }
+        else
+        {
+            character = LocalQuestsRules.Accept(character, new(Guid.NewGuid(), 1, 1, 0, []), linked,
+                new LocalGameplayRulesTests.QuestCatalog(main, linked));
+        }
+        var result = LocalQuestsRules.MarkCompleted(character, main);
+        Check.Equal((byte)1, result.Gameplay.Quests.Cleared[main.Id]);
+        Check.True(!result.Gameplay.Quests.Active.ContainsKey(linked.Id));
+        if (answered)
+            LocalQuestQuestions.ValidateCompletion(result, linked,
+                new(linked.Id, linked.Hash, 0, 22, 13, 0, []) { QuestionAnswer = 1 });
+        else Check.Equal((byte)1, result.Gameplay.Quests.Cleared[linked.Id]);
         return Task.CompletedTask;
     }
 
