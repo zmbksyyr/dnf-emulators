@@ -493,6 +493,7 @@ public static class Program
             services.GetRequiredService<LocalEquipmentCraftCatalog>()).Routes());
         routes=routes.Concat(LocalRandomBoxModule.Routes());
         routes=LocalAncientHeroLuckyBoxModule.Routes(routes);
+        routes=LocalFissureWatcherModule.Routes(routes);
         routes=routes.Concat(LocalAdventureModule.Routes(services.GetRequiredService<AdventureResources>().Rules));
         routes=LocalBattlePassModule.Routes(LocalPremiumModule.Routes(routes),()=>services.GetRequiredService<LocalCommerceCatalog>().BattlePass);
         routes=LocalAutomaticRepairModule.Routes(routes);
@@ -606,6 +607,7 @@ public static class Program
         executor=new LocalTradeExecutor(executor);
         executor=new LocalRevivalExecutor(assets,executor);
         executor=new LocalWiseDnfLifeExecutor(assets,services.GetRequiredService<ILocalItemTemplates>(),executor);
+        executor=new LocalFissureWatcherExecutor(assets,services.GetRequiredService<ILocalItemTemplates>(),executor);
         if(delegatedCombat)executor=new LocalDungeonSettlementExecutor(services.GetRequiredService<ILocalEntryStore>(),assets,executor,
             cardRewards:services.GetRequiredService<ILocalDungeonCardRewardCatalog>(),
             paidCardRewards:services.GetRequiredService<ILocalDungeonPaidCardRewardCatalog>(),
@@ -876,6 +878,9 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             // Event 2585 daily-login reward. PrepareGm reads the PVF common
             // inventory flag; the generic Prepare path does not set it.
             items.PrepareGm(LocalWiseDnfLifeRules.DailyLoginTemplate);
+            // Event 143 daily-login reward is a PVF gift item with a clamped
+            // resource deadline; PrepareGm keeps that creation policy.
+            items.PrepareGm(LocalFissureWatcherRules.DailyLoginTemplate);
             int lotteries=commerce.PrepareLottery(commerce.TemplateIds.Concat(commerce.GiftTemplateIds).Concat(existingIds),items);
             log.LogInformation("LocalLotteryReady Sources={Sources} Unavailable={Unavailable} ClientUI=NOT_OBSERVED",lotteries,commerce.LotteryUnavailable.Count);
             Phase("ItemPricesAndLottery");
