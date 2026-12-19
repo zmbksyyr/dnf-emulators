@@ -6,7 +6,7 @@ alwaysApply: false
 
 # 资源与存储
 
-- 资源只读，不默认重算现有存档属性。`Script.pvf` 是本地只读输入，默认 `Server/Data/Pvf/Script.pvf`，**禁止** `git add`/`git add -f`。
+- 资源只读，不默认重算现有存档属性。`Script.pvf` 是本地只读输入，默认 `Server/Data/Pvf/Script.pvf`，**禁止** `git add`/`git add -f`。允许用户修改本地 PVF：清单里的 PVF 大小/SHA256 仅作来源参考，不以固定摘要限制版本，改后重启并保持客户端与服务端版本一致；全新检出由用户自行提供匹配 PVF，不编造下载链接。来源说明见 [BundledResources](../Docs/BundledResources.md)。
 - Git 只交付 [resource-manifest.json](../Server/Data/resource-manifest.json) 中 `IncludedInGit=true` 的三项：`channel_info.etc`、`Pvf/sk.dat`、`Pvf/Client100Profile.json`；有意更换时同步更新清单和兼容验证。
 - 不输出解码后的配置内容；不扩展到其他客户端、密钥、玩家库、原始抓包、dump 或本机配置。
 - 物品获取、容器、钱包、奖励、detail、改造：先读 [资产接入约束](../Docs/AssetRules.md)。

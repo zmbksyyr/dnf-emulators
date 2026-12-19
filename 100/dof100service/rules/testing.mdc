@@ -9,5 +9,6 @@ alwaysApply: false
 - 普通修复只跑受影响回归：`Tool/Commands/TEST.bat --group <组>` 或 `--case '<用例名子串>'`；`--list` 查看用例，`--rerun-failed '<报告.json>'` 复跑失败项。
 - 公共静态检查 + smoke：`Tool/Commands/CHECK.bat`（需要 Python 3）。完整 basic/full 仅在确实需要时显式执行。
 - 测试使用独立合成数据、独立库/端口，不依赖客户端；保留已有失败，不跳过或加白名单来通过。
+- 测试结果绑定当前提交、源码摘要、BuildId 和实际 DLL；改代码或解决冲突后更新受影响验证。
 - 输入未变化的通过结果可复用，不重复执行已通过检查。
 - 详细：[Testing](../Docs/Testing.md)。

@@ -7,7 +7,7 @@ alwaysApply: true
 
 - 本地 DNF100 服务端：C# / .NET 10，五个项目 `Serve100.Host`、`Serve100.Protocol`、`Serve100.Game`、`Serve100.Infrastructure`、`Serve100.Tests`，源码在 `Server/src`、测试在 `Server/tests`。
 - 配套：`ClientTools/`（登录器、资源兼容工具）、`Plugins/QuickTest100`（客户端测试插件）、`Tool/`（PowerShell 脚本，入口在 `Tool/Commands/*.bat`）。
-- 完整约定以 [AGENTS.md](../AGENTS.md) 和 [CONTRIBUTING.md](../CONTRIBUTING.md) 为准；本规则只做摘要，冲突时以原文为准。
+- 完整约定以 [AGENTS.md](../AGENTS.md)（含“按改动范围读什么”表）和 [CONTRIBUTING.md](../CONTRIBUTING.md) 为准；本规则只做摘要，冲突时以原文为准。
 
 ## 阅读顺序
 
