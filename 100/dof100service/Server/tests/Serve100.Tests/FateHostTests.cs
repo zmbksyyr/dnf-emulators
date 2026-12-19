@@ -203,6 +203,13 @@ internal static class FateHostTests
             var fate=new LocalFateState(a.OwnerGuid,a.Epoch,a.Selected.Id,runId,[]){Authorized=true};
             await session.SubmitAsync(new Seed4170(a,run,fate));
             await Report("4A10000008000000643D226B00000000");Check.Equal(0,frames.Count);
+            // 20261219-020449: action 1（开始采矿）成品服 ACK 后重发 N1981；
+            // 缺了这份矿态快照客户端就停留在“开始采矿”页.
+            await Report("4A10000001000000FC87236B00000000");
+            Check.True(frames.Select(p=>(p.Class,p.Opcode)).SequenceEqual(
+                new (byte,ushort)[]{(1,681),(0,1981)}));
+            Check.Equal(952,frames[1].Body.Length);
+            Check.True(BinaryPrimitives.ReadUInt32LittleEndian(frames[1].Body.AsSpan(4))>0);
         }
         finally{Serve100.Protocol.Native.NativeGameCodec.Enabled=native;}
     }

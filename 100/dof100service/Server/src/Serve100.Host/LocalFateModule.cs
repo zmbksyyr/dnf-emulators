@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using Serve100.Game;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Host;
 
@@ -166,6 +167,18 @@ public static class LocalFateModule
                     &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null,Phase:not LocalEntryPhase.CharacterList};
                 await Send(context,packet.Sequence,1,681,channelInitial
                     ?LocalFatePackets.Event4170Success(0):LocalFatePackets.Event4170Reply(kind),token);
+                if(kind==1
+                    &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null} startOwner
+                    &&LocalEntryRules.Owns(startOwner,context.Session.Id))
+                {
+                    // 20261219-020449: the real client's action 1（开始采矿）is
+                    // answered by ACK681 and then a full N1981矿态快照. Without
+                    // that refresh the mining UI closes/never opens.
+                    uint now=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                    var state=NativeFinishedTemplates.AfterBootstrap.First(p=>p.Opcode==1981).Body;
+                    await Send(context,packet.Sequence,0,1981,
+                        ProjectEvent4170(context.Session,NativeEventClock.Project(1981,state,now)),token);
+                }
                 return new(kind is 1 or 8?"LocalEvent4170Acknowledged":"LocalEvent4170Rejected",$"kind={kind}");
             }
             var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
