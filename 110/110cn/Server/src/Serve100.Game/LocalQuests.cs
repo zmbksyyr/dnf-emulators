@@ -582,16 +582,21 @@ public static partial class LocalQuestsRules
                     {
                         if(row/5>=active.Remaining.Length||active.Remaining[row/5]==0)continue;
                         int dungeon=quest.Data[row],code=quest.Data[row+2],kind=quest.Data[row+3];
-                        if(dungeon!=-1&&dungeon!=definition.Id)continue;
+                        if(dungeon!=-1&&dungeon!=definition.Id||quest.Data[row+1]>definition.Difficulty)continue;
                         if(kind==3?room.PassiveObjectCodes.Contains((uint)code):room.Monsters.Any(monster=>monster.Code==(uint)code))return true;
                     }
                     break;
                 case LocalQuestKind.HuntMonster:
-                    for(int row=0;row+3<quest.Data.Length;row+=4)
+                    int stride=HuntStride(quest);
+                    for(int row=0;row+stride<=quest.Data.Length;row+=stride)
                     {
-                        if(row/4>=active.Remaining.Length||active.Remaining[row/4]==0)continue;
-                        int dungeon=quest.Data[row],code=quest.Data[row+2];
-                        if((dungeon==-1||dungeon==definition.Id)&&room.Monsters.Any(monster=>monster.Code==(uint)code))return true;
+                        if(row/stride>=active.Remaining.Length||active.Remaining[row/stride]==0)continue;
+                        int dungeon=quest.Data[row];
+                        bool regional=stride==5&&dungeon is -2 or -4;
+                        if(regional?(!quest.DestinationDungeons.IsEmpty&&!quest.DestinationDungeons.Any(id=>id==definition.Id))
+                            :dungeon!=-1&&dungeon!=definition.Id)continue;
+                        int minimum=quest.Data[row+(regional?2:1)],code=quest.Data[row+(regional?3:2)];
+                        if(minimum<=definition.Difficulty&&room.Monsters.Any(monster=>monster.Code==(uint)code))return true;
                     }
                     break;
                 case LocalQuestKind.ClearMap:

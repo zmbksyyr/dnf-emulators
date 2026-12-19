@@ -8,6 +8,14 @@ internal static class Client110QuestClaimFlowTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B132 quest ineligible enemy cannot block lower difficulty settlement",
+            () => PendingHunt(LocalQuestKind.HuntEnemy, 1, false));
+        yield return ("110CN B132 quest ineligible monster cannot block lower difficulty settlement",
+            () => PendingHunt(LocalQuestKind.HuntMonster, 1, false));
+        yield return ("110CN B132 quest eligible passive enemy still blocks scripted settlement",
+            () => PendingHunt(LocalQuestKind.HuntEnemy, 2, true));
+        yield return ("110CN B132 quest eligible monster still blocks scripted settlement",
+            () => PendingHunt(LocalQuestKind.HuntMonster, 3, true));
         yield return ("110CN B131 quest room cannot borrow a lower difficulty from another destination",
             () => RoomDifficulty(123, 1, false));
         yield return ("110CN B131 quest room accepts its own minimum difficulty",
@@ -106,6 +114,22 @@ internal static class Client110QuestClaimFlowTests
             new("room", dungeon, LocalQuestDungeonEventKind.RoomCleared, MapId: 701, Difficulty: difficulty), catalog);
         Check.Equal(eligible ? 0u : 1u, LocalQuestsRules.Remaining(result, assets, quest, catalog));
         Check.Equal(eligible, result.Gameplay.Quests.Active[quest.Id].Receipts.Contains("room"));
+        return Task.CompletedTask;
+    }
+
+    private static Task PendingHunt(LocalQuestKind kind, byte difficulty, bool blocks)
+    {
+        var quest = LocalQuestCatalog.Parse(7012, LocalGameplayRulesTests.MeetNpc) with
+        {
+            Client110Verified = true, Kind = kind,
+            Data = kind == LocalQuestKind.HuntEnemy ? [123, 2, 80454, 3, 1] : [123, 2, 101, 1]
+        };
+        var catalog = new LocalGameplayRulesTests.QuestCatalog(quest);
+        var assets = new LocalAssetsSnapshot(Guid.NewGuid(), 1, 1, 0, []);
+        var active = LocalQuestsRules.Accept(QuestCharacter(), assets, quest, catalog);
+        var room = new LocalDungeonRoom(0, 0, 701, [new(101, 20, 0)]) { PassiveObjectCodes = [80454] };
+        var run = LocalDungeonState.Empty with { Definition = new(123, 1, 0, 0, 0, room) { Difficulty = difficulty } };
+        Check.Equal(blocks, LocalQuestsRules.HasPendingRoomObjective(active, catalog, run, room));
         return Task.CompletedTask;
     }
 
