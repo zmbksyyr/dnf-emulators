@@ -32,6 +32,8 @@ public sealed class Client110RepurchaseLedger : IModuleState
     }
     internal Client110RepurchaseLedger Add(LocalAccountSnapshot account,LocalSellCommand sale,LocalItemAsset source,uint count,long price)
     {
+        // 整理锁只固定原背包中的物品。部分出售时保留原堆的锁，新实例不继承。
+        source=LocalInventorySortRules.WithoutBagSortLock(source);
         if(source.InstanceId==Guid.Empty||source.Location!=0||price is <0 or >int.MaxValue
             ||source.Template.Kind is not (LocalItemKind.Stackable or LocalItemKind.Equipment or LocalItemKind.Weapon)
             ||source.Template.RentalWeapon||LocalItemRules.GrantLocation(source.Template)!=0

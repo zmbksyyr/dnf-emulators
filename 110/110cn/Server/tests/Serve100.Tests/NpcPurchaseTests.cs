@@ -46,6 +46,10 @@ internal static partial class NpcPurchaseTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B33 shop repurchase merges into the original sort-locked stack without clearing its lock",
+            ()=>RepurchaseFlow(false,false,layout:SaleLayout.Partial,sortLock:true));
+        yield return("110CN B33 shop upgraded weapon repurchase drops only the old bag sorting lock",
+            ()=>RepurchaseFlow(false,false,layout:SaleLayout.Weapon,sortLock:true));
         yield return("110CN B17 shop C310 holds a failed repurchase for retry and preserves owner identity",()=>RepurchaseFlow(false,true));
         yield return("110CN B17 shop mixed sale preserves line prices and stale C310 cannot buy the next row",()=>RepurchaseFlow(false,false));
         yield return("110CN B17 shop repurchase prefers the original high slot over a nearly full lower slot",()=>RepurchaseFlow(false,false,layout:SaleLayout.Partial));
@@ -119,6 +123,8 @@ internal static partial class NpcPurchaseTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        yield return("110CN B33 shop MySQL partial repurchase retains the original bag sorting lock after reconnect",
+            ()=>RepurchaseFlow(true,false,layout:SaleLayout.Partial,sortLock:true));
         yield return("110CN B17 shop MySQL C310 restores only the sold quantity and persists gold and fresh identity",()=>RepurchaseFlow(true,false));
         yield return("110CN B12 trade MySQL spring exchange rechecks a cold character and replays only the exact last payment",
             Client110ExchangePaymentItemTests.PaymentMySql);
