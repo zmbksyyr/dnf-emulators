@@ -25,6 +25,9 @@ public static class Client110ItemsAndGrowthTests
         yield return ("110CN B126 collection extraction preserves attached MistGear part", () => ExtractEquipment(19, 8));
         yield return ("110CN B126 collection extraction cannot consume an unopened slot", () => ExtractEquipment(0, 0));
         yield return ("110CN B126 collection extraction converts an accessible unfused custom epic", () => ExtractEquipment(0, 8));
+        yield return ("110CN B127 MistGear exchange rejects resonance material as a target", () => MistExchange(100051162, false));
+        yield return ("110CN B127 MistGear exchange rejects fully specified options without a pool", () => MistExchange(100051112, true));
+        yield return ("110CN B127 MistGear exchange keeps the original UID and spends four options", () => MistExchange(100051112, false));
         yield return ("110CN B106 one-click change refuses to strip locked worn equipment", () => EquipChangeGuard(locked: true));
         yield return ("110CN B106 one-click change requires an open source slot", () => EquipChangeGuard(expansion: 0));
         yield return ("110CN B106 one-click change cannot truncate a ticket or equipment slot", () => EquipChangeGuard(wide: true));
@@ -127,6 +130,30 @@ public static class Client110ItemsAndGrowthTests
             Check.Equal(123_456UL, result.Attributes.Epic110Options!.OptionExp);
             foreach (ushort id in new ushort[] { 40001, 40002, 40003, 40004 })
                 Check.Equal(1u, plan.Character.Gameplay.CustomOptionCollection[$"14:{id}"]);
+        }
+        return Task.CompletedTask;
+    }
+
+    private static Task MistExchange(uint targetId, bool missingPool)
+    {
+        var source = MakeEquipment(0, 9, 100051112, 14, 105, new(755_039, 40005, 40006, 40007, 40008, IsMistGear: true));
+        var (account, before) = BuildTownSessionState(Guid.NewGuid(), [source]);
+        var hero = account.Selected!;
+        var gameplay = LocalCustomOptionCollectionRules.AddOptions(hero.Gameplay, 14, [40001, 40002, 40003, 40004]);
+        hero = hero with { Gameplay = gameplay };
+        account = account with { Selected = hero, Characters = [hero] };
+        var catalog = new CustomCollectionTestCatalog { MissingOptions = missingPool };
+        var cmd = new LocalClient110MistGearExchangeCommand(1, 9, 100051112, 0, targetId, 10, 40001, 40002, 40003, 40004, 1);
+        LocalClient110GrowthPlan Plan() => LocalClient110GrowthRules.Plan(account, before, cmd, catalog, 1_750_000_000, 7);
+        if (targetId != 100051112 || missingPool)
+            Check.Throws<InvalidDataException>(() => Plan());
+        else
+        {
+            var plan = Plan();
+            var item = LocalItemRules.All(plan.Assets).Single();
+            Check.Equal(source.InstanceId, item.InstanceId);
+            Check.True(item.Attributes.Epic110Options is { IsMistGear: true, Option0: 40001, Option1: 40002, Option2: 40003, Option3: 40004 });
+            Check.True(plan.Character.Gameplay.CustomOptionCollection.Values.All(n => n == 0));
         }
         return Task.CompletedTask;
     }
@@ -3637,8 +3664,9 @@ public static class Client110ItemsAndGrowthTests
         public bool HasCollectionCatalog => true;
         public bool IsCustomEpic(uint templateId) => templateId == 100051112u;
         public bool IsValidCollectionOption(ushort groupId, ushort optionId) => groupId == 14 && optionId is >= 40001 and <= 40010;
+        public bool MissingOptions { get; init; }
         public ImmutableArray<ushort> ValidCustomOptions(uint templateId, ushort wornSlot)
-            => [40001, 40002, 40003, 40004, 40005, 40006, 40007, 40008, 40009, 40010];
+            => MissingOptions ? [] : [40001, 40002, 40003, 40004, 40005, 40006, 40007, 40008, 40009, 40010];
         public Client110GrowthItemMeta? InspectStackable(uint templateId) => null;
         public Client110GrowthEquipmentMeta? InspectEquipment(uint templateId) => templateId switch
         {

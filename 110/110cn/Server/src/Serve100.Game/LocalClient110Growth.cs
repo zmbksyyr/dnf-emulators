@@ -1245,16 +1245,21 @@ public static partial class LocalClient110GrowthRules
             ?? throw new InvalidDataException("MistGear target equipment template is unavailable");
         if (targetTemplate.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment))
             throw new InvalidDataException("MistGear target must be equipment");
+        if (catalog.HasCollectionCatalog && !catalog.IsCustomEpic(targetTemplate.TemplateId)
+            || catalog.InspectEquipment(targetTemplate.TemplateId) is { OnlyGrowthMaterial: true } or { HasFixedOptions: true })
+            throw new InvalidDataException("MistGear exchange requires a custom epic target");
 
         // 校验或补齐 4 条自选自定义词条
         var validPool = catalog.ValidCustomOptions(targetTemplate.TemplateId, targetTemplate.WornSlot);
+        if (validPool.IsDefaultOrEmpty || validPool.Length < 4)
+            throw new InvalidDataException("MistGear target equipment requires 4 valid custom options");
         ushort[] opts = [cmd.Option0, cmd.Option1, cmd.Option2, cmd.Option3];
         var chosen = new HashSet<ushort>();
         for (int i = 0; i < 4; i++)
         {
             if (opts[i] != 0)
             {
-                if (!validPool.IsDefaultOrEmpty && !validPool.Contains(opts[i]))
+                if (!validPool.Contains(opts[i]))
                     throw new InvalidDataException($"Selected MistGear option {opts[i]} is invalid for target equipment");
                 if (!chosen.Add(opts[i]))
                     throw new InvalidDataException("Selected MistGear options must be distinct");
@@ -1262,12 +1267,10 @@ public static partial class LocalClient110GrowthRules
         }
         if (chosen.Count < 4)
         {
-            if (validPool.IsDefaultOrEmpty || validPool.Length < 4)
-                throw new InvalidDataException("MistGear target equipment requires 4 valid custom options");
             foreach (ushort cand in validPool)
             {
                 if (chosen.Count == 4) break;
-                if (chosen.Add(cand))
+                if (cand != 0 && chosen.Add(cand))
                 {
                     for (int i = 0; i < 4; i++)
                     {
@@ -1277,6 +1280,8 @@ public static partial class LocalClient110GrowthRules
             }
         }
 
+        if (chosen.Count != 4)
+            throw new InvalidDataException("MistGear target requires four distinct nonzero options");
         bool isTicket = source.Template.Kind == LocalItemKind.Stackable;
         if (isTicket)
         {
