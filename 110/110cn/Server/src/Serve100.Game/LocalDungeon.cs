@@ -418,6 +418,12 @@ public sealed record LocalMaterialEntryCost(
         bool IsFreeFatigue(uint itemId)
             => !FreeFatiguePassItemIds.IsDefaultOrEmpty && FreeFatiguePassItemIds.Contains(itemId);
 
+        // An old save can retain closed slots and opaque cores. Check only matching
+        // entry items, including reusable passes that never reach the debit path.
+        bool UsableSource(LocalItemAsset row)
+            => LocalItemQuickSlots.OpenInventory(row, assets) && !row.Raw119.IsDefault && !row.Detail.IsDefault
+                && LocalItemRules.OrdinaryUsable(row);
+
         // 1. 无限制通行证优先（不消耗数量）：0 疲劳时仅匹配无限制免疲劳通行证；有疲劳时优先无限制免疲劳，其次普通无限制。
         if (!ReusableFreePassItemIds.IsDefaultOrEmpty)
         {
@@ -431,7 +437,7 @@ public sealed record LocalMaterialEntryCost(
                     continue;
                 foreach (var row in bagRows)
                 {
-                    if (row.Template.TemplateId != passId)
+                    if (row.Template.TemplateId != passId || !UsableSource(row))
                         continue;
                     var deadline = LocalFixedExpirationPolicy.EffectiveDeadline(row);
                     var key = (isFree ? 0 : 1, deadline.HasValue ? 0 : 1, deadline ?? long.MaxValue, idx, row.Slot);
@@ -463,7 +469,7 @@ public sealed record LocalMaterialEntryCost(
                     continue;
                 foreach (var row in bagRows)
                 {
-                    if (row.Template.TemplateId != passId)
+                    if (row.Template.TemplateId != passId || !UsableSource(row))
                         continue;
                     var deadline = LocalFixedExpirationPolicy.EffectiveDeadline(row);
                     var key = (deadline.HasValue ? 0 : 1, deadline ?? long.MaxValue, idx, row.Slot);
@@ -508,7 +514,7 @@ public sealed record LocalMaterialEntryCost(
         }
 
         var orderedMaterials = bagRows
-            .Where(r => candidateOrder.ContainsKey(r.Template.TemplateId))
+            .Where(r => candidateOrder.ContainsKey(r.Template.TemplateId) && UsableSource(r))
             .OrderBy(r => candidateOrder[r.Template.TemplateId].Tier)
             .ThenBy(r => LocalFixedExpirationPolicy.EffectiveDeadline(r) ?? long.MaxValue)
             .ThenBy(r => candidateOrder[r.Template.TemplateId].OrderIdx)

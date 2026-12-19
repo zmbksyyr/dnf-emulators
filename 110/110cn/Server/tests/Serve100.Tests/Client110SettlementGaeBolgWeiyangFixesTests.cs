@@ -22,6 +22,14 @@ internal static class Client110SettlementGaeBolgWeiyangFixesTests
             MaterialRetryRequiresFullCost);
         yield return ("110CN B52 dungeon Storm Wrath rechecks the pass at confirmation and keeps other exits available",
             MaterialRetryRechecksPass);
+        yield return ("110CN B79 dungeon Storm Wrath refuses a reusable pass outside the open bag",
+            () => UnusableRetryPass(reusable: true));
+        yield return ("110CN B79 dungeon Arbitrator refuses an opaque free-fatigue pass in a quick slot",
+            () => UnusableRetryPass(reusable: false));
+        yield return ("110CN B79 dungeon material debits skip closed and opaque stacks before fallback",
+            MaterialDebitSources);
+        yield return ("110CN B79 dungeon opened and quick slots still support zero-fatigue retries without prepayment",
+            UsableRetryPasses);
         yield return ("110CN B67 dungeon Operation Hope retry checks minimum fatigue and both reset boundaries",
             HopeRetryEligibility);
         yield return ("110CN B67 dungeon Operation Hope keeps the cleared room when a retry is unavailable",
@@ -222,6 +230,74 @@ internal static class Client110SettlementGaeBolgWeiyangFixesTests
     }
 
     private static readonly DateTimeOffset RetryTime = new(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+
+    private static LocalItemAsset EntryItem(uint id, ushort slot, uint count = 1, bool opaque = false)
+    {
+        var template = new LocalItemTemplate(id, LocalItemKind.Stackable, 121, 176,
+            ushort.MaxValue, 100, 0, 1, ushort.MaxValue, HashA);
+        var raw = new byte[119];
+        if (opaque) raw[41] = 1;
+        return new(Guid.NewGuid(), template, count, 0, slot, new(0, 0), raw.ToImmutableArray(), []);
+    }
+
+    private static async Task UnusableRetryPass(bool reusable)
+    {
+        var cost = reusable
+            ? new LocalMaterialEntryCost(10327283, 30, "金绿柱石", "风暴逆鳞（普通）", [])
+                { ReusableFreePassItemIds = [10338768], FreeFatiguePassItemIds = [10338768] }
+            : new LocalMaterialEntryCost(10345004, 36, "雾核", "均衡仲裁者", [10350579])
+                { FreeFatiguePassItemIds = [10350579] };
+        var window = CreateRetryWindow(reusable ? 100003295u : LocalDungeonCombatRules.ArbitratorDungeonId, cost, 0);
+        var pass = reusable ? EntryItem(10338768, 153) : EntryItem(10350579, 3, opaque: true);
+        var assets = window.Assets with { BagExpansion = 0, Items = [pass] };
+        LocalAssetsRules.Validate(assets, window.Account);
+        window = window with { Assets = assets };
+        var rejected = await window.Exit([pass]);
+        Check.Equal(LocalDungeonSettlementStatus.Rejected, rejected.Result);
+        Check.True(!rejected.Apply && rejected.Return is null && rejected.StateChanges.IsEmpty);
+        Check.Equal(LocalDungeonRechallengeStatus.FatigueUnavailable,
+            LocalDungeonSettlementRules.Rechallenge(window.Account.Selected!, assets, window.Run.Definition, RetryTime));
+        Check.Equal(LocalDungeonSettlementStatus.Exited, (await window.Exit([pass], option: 3)).Result);
+    }
+
+    private static Task MaterialDebitSources()
+    {
+        var cost = new LocalMaterialEntryCost(10345004, 36, "雾核", "均衡仲裁者", [], [490033194])
+            { FallbackMaterialItemIds = [10345005] };
+        var window = CreateRetryWindow(LocalDungeonCombatRules.ArbitratorDungeonId, cost, 20);
+        var closed = EntryItem(490033194, 153, 10);
+        var opaque = EntryItem(10345004, 121, 10, opaque: true);
+        var ordinary = EntryItem(10345004, 152, 35);
+        var assets = window.Assets with { BagExpansion = 0, Items = [closed, opaque, ordinary] };
+        LocalAssetsRules.Validate(assets, window.Account);
+        Check.True(!cost.TryPlanDebits(assets, RetryTime, out var missing) && missing.IsEmpty);
+        var fallback = EntryItem(10345005, 122, 2);
+        assets = assets with { Items = assets.Items.Add(fallback) };
+        Check.True(cost.TryPlanDebits(assets, RetryTime, out var debits));
+        var after = LocalAssetMutations.PlanChange(window.Account, assets, debits, [], new(), debitTime: RetryTime);
+        Check.True(after.Items.Contains(closed) && after.Items.Contains(opaque));
+        Check.True(after.Items.Any(row => LocalItemRules.Same(row, fallback with { Count = 1 })));
+        Check.True(after.Items.All(row => row.InstanceId != ordinary.InstanceId));
+        return Task.CompletedTask;
+    }
+
+    private static async Task UsableRetryPasses()
+    {
+        var cost = new LocalMaterialEntryCost(10327283, 30, "金绿柱石", "风暴逆鳞（普通）", [10338766])
+            { ReusableFreePassItemIds = [10338768], FreeFatiguePassItemIds = [10338768, 10338766] };
+        var window = CreateRetryWindow(100003295, cost, 0);
+        window = window with { Assets = window.Assets with { BagExpansion = 8 } };
+        foreach (var pass in new[] { EntryItem(10338768, 153), EntryItem(10338766, 3) })
+        {
+            var assets = window.Assets with { Items = [pass] };
+            Check.True(cost.TryPlanAdmission(assets, RetryTime, false, out var debits, out var free, out var reusable));
+            Check.True(free && reusable == (pass.Slot == 153));
+            Check.True(reusable ? debits.IsEmpty : debits.Single().InstanceId == pass.InstanceId);
+            var accepted = await window.Exit([pass]);
+            Check.Equal(LocalDungeonSettlementStatus.Exited, accepted.Result);
+            Check.True(LocalItemRules.Same(pass, accepted.Assets!.Items.Single()));
+        }
+    }
 
     private sealed record RetryWindow(LocalAccountSnapshot Account, LocalDungeonState Run,
         LocalAssetsSnapshot Assets, LocalDungeonSettlementState Settlement)
