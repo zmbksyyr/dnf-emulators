@@ -68,6 +68,7 @@ public static class LocalRevivalRules
     public static bool Active(LocalAccountSnapshot account,LocalDungeonState run)=>run.Current(account)
         && run.Phase==LocalDungeonPhase.Ready && run.RunId!=Guid.Empty && run.Definition is not null;
     public static bool Due(LocalDungeonState run,long now,long frequency)=>run.Death is {} death
+        && run.Definition?.SpiritHeaven is null
         && frequency>0 && now>=death.Started && (now-death.Started)/(double)frequency>=(run.Definition?.Abaddon==true?3.5:10);
     public const byte DeathWeaknessCondition=10;
     public static string Input(LocalDungeonState run,LocalPlayerDeathCommand command)=>JsonSerializer.Serialize(new
