@@ -71,6 +71,9 @@ public sealed class Client110AccountFriendModule(
         return context with { SendAsync = Send };
     }
 
+    private static Client110AccountFriendWriter Writer(RouteContext context, LocalAccountSnapshot login)
+        => new(login, () => CurrentLogin(context, login));
+
     private long NowUnix() => (clock ?? (() => DateTimeOffset.UtcNow))().ToUnixTimeSeconds();
 
     private async Task<(string Account, string AdventureName)?> ResolveTargetAsync(
@@ -217,7 +220,19 @@ public sealed class Client110AccountFriendModule(
         => context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0, opcode, sequence, body), token);
 
     private static KeyValuePair<RouteKey, IFrameHandler> Route(ushort opcode, IFrameHandler handler)
-        => new(new(TransportKind.Game, PacketDirection.ClientToServer, 1, opcode), handler);
+        => new(new(TransportKind.Game, PacketDirection.ClientToServer, 1, opcode), new LoginBoundHandler(handler));
+
+    private sealed class LoginBoundHandler(IFrameHandler inner) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
+        {
+            try { return await inner.HandleAsync(packet, context, token); }
+            catch (Client110AccountFriendLeaseException)
+            {
+                return new("Client110AccountFriendLeaseLost", "The initiating login has expired");
+            }
+        }
+    }
 
     private sealed class AddRequestHandler(Client110AccountFriendModule module) : IFrameHandler
     {
@@ -246,7 +261,7 @@ public sealed class Client110AccountFriendModule(
             long now = 0;
             ushort err = 0;
             var (nextSender, nextTarget) = await module.store.MutatePairAsync(
-                account.Account, target.Account,
+                Writer(context, account), target.Account,
                 (s, t) =>
                 {
                     now = module.NowUnix();
@@ -314,7 +329,7 @@ public sealed class Client110AccountFriendModule(
 
             ushort err = 0;
             var (nextSelf, nextRequester) = await module.store.MutatePairAsync(
-                account.Account, requesterAccount,
+                Writer(context, account), requesterAccount,
                 (a, b) =>
                 {
                     now = module.NowUnix();
@@ -371,7 +386,7 @@ public sealed class Client110AccountFriendModule(
                 : account.Adventure.Name!;
             ushort err = 0;
             await module.store.MutatePairAsync(
-                account.Account, entry.TargetAccount,
+                Writer(context, account), entry.TargetAccount,
                 (a, b) =>
                 {
                     var (na, nb, e) = Client110AccountFriendRules.Delete(a, b, account.Account, entry.TargetAccount);
@@ -422,7 +437,7 @@ public sealed class Client110AccountFriendModule(
 
             ushort err = 0;
             var (nextSelf, nextPeer) = await module.store.MutatePairAsync(
-                account.Account, matched.PeerAccount,
+                Writer(context, account), matched.PeerAccount,
                 (a, b) =>
                 {
                     now = module.NowUnix();
@@ -461,7 +476,7 @@ public sealed class Client110AccountFriendModule(
             context = BindReplies(context, account);
 
             ushort err = 0;
-            var committed = await module.store.MutateSingleAsync(account.Account, state =>
+            var committed = await module.store.MutateSingleAsync(Writer(context, account), state =>
             {
                 var (next, e) = Client110AccountFriendRules.UpdateFriendInfo(state, req.TargetAdventureName, req.Memo, req.GroupIndex);
                 err = e;
@@ -497,7 +512,7 @@ public sealed class Client110AccountFriendModule(
             context = BindReplies(context, account);
 
             var groups = rows.Select(r => new Client110AccountFriendGroup(r.IconIndex, r.Name)).ToArray();
-            var next = await module.store.MutateSingleAsync(account.Account,
+            var next = await module.store.MutateSingleAsync(Writer(context, account),
                 state => Client110AccountFriendRules.UpdateGroups(state, groups), token);
             await SendAckAsync(context, packet.Opcode, packet.Sequence,
                 Client110AccountFriendPackets.UpdateGroupsAcceptedAck(), token);

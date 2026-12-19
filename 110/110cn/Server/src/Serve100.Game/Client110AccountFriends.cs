@@ -43,16 +43,29 @@ public sealed record Client110AccountFriendState
     public ImmutableArray<Client110AccountFriendRequestEntry> OutgoingRequests { get; init; } = [];
 }
 
+// The live check belongs to the initiating connection. The persistent store also
+// checks that login against the locked account row before changing either side.
+public readonly record struct Client110AccountFriendWriter(LocalAccountSnapshot Login, Func<bool> IsCurrent)
+{
+    public void RequireCurrent()
+    {
+        if (!LocalEntryRules.Owns(Login, Login.OwnerGuid) || !IsCurrent())
+            throw new Client110AccountFriendLeaseException();
+    }
+}
+
+public sealed class Client110AccountFriendLeaseException : Exception;
+
 public interface IClient110AccountFriendStore
 {
     Task<Client110AccountFriendState> ReadAsync(string account, CancellationToken token);
     Task<(string Account, string AdventureName)?> FindByAdventureNameAsync(string adventureName, CancellationToken token);
     Task<Client110AccountFriendState> MutateSingleAsync(
-        string account,
+        Client110AccountFriendWriter writer,
         Func<Client110AccountFriendState, Client110AccountFriendState> mutate,
         CancellationToken token);
     Task<(Client110AccountFriendState First, Client110AccountFriendState Second)> MutatePairAsync(
-        string accountA,
+        Client110AccountFriendWriter writer,
         string accountB,
         Func<Client110AccountFriendState, Client110AccountFriendState, (Client110AccountFriendState, Client110AccountFriendState)> mutate,
         CancellationToken token);
@@ -87,22 +100,25 @@ public sealed class InMemoryClient110AccountFriendStore : IClient110AccountFrien
     }
 
     public Task<Client110AccountFriendState> MutateSingleAsync(
-        string account,
+        Client110AccountFriendWriter writer,
         Func<Client110AccountFriendState, Client110AccountFriendState> mutate,
         CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         lock (_gate)
         {
+            writer.RequireCurrent();
+            string account = writer.Login.Account;
             var current = _states.GetValueOrDefault(account, Client110AccountFriendState.Empty);
             var next = mutate(current);
+            writer.RequireCurrent();
             _states[account] = next;
             return Task.FromResult(next);
         }
     }
 
     public Task<(Client110AccountFriendState First, Client110AccountFriendState Second)> MutatePairAsync(
-        string accountA,
+        Client110AccountFriendWriter writer,
         string accountB,
         Func<Client110AccountFriendState, Client110AccountFriendState, (Client110AccountFriendState, Client110AccountFriendState)> mutate,
         CancellationToken token)
@@ -110,9 +126,12 @@ public sealed class InMemoryClient110AccountFriendStore : IClient110AccountFrien
         token.ThrowIfCancellationRequested();
         lock (_gate)
         {
+            writer.RequireCurrent();
+            string accountA = writer.Login.Account;
             var curA = _states.GetValueOrDefault(accountA, Client110AccountFriendState.Empty);
             var curB = _states.GetValueOrDefault(accountB, Client110AccountFriendState.Empty);
             var (nextA, nextB) = mutate(curA, curB);
+            writer.RequireCurrent();
             _states[accountA] = nextA;
             _states[accountB] = nextB;
             return Task.FromResult((nextA, nextB));

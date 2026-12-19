@@ -61,8 +61,21 @@ internal sealed partial class MySqlStateStore : IClient110AccountFriendStore
         }
     }
 
+    private static async Task LockFriendWriterAsync(MySqlWriteTransaction write,
+        Client110AccountFriendWriter writer, CancellationToken token)
+    {
+        using var command = LocalCommand(write, """
+            SELECT 1 FROM local_entry_accounts
+            WHERE account=@account AND owner=@owner AND epoch=@epoch AND phase<>@exited FOR UPDATE
+            """);
+        AddLocalExpected(command, writer.Login);
+        command.Parameters.AddWithValue("@exited", (int)LocalEntryPhase.Exited);
+        if (await command.ExecuteScalarAsync(token) is null)
+            throw new Client110AccountFriendLeaseException();
+    }
+
     async Task<Client110AccountFriendState> IClient110AccountFriendStore.MutateSingleAsync(
-        string account,
+        Client110AccountFriendWriter writer,
         Func<Client110AccountFriendState, Client110AccountFriendState> mutate,
         CancellationToken token)
     {
@@ -70,13 +83,16 @@ internal sealed partial class MySqlStateStore : IClient110AccountFriendStore
         try
         {
             write = await _lease.BeginWriteAsync(token, IsolationLevel.RepeatableRead);
-            await LockLocalAccountAsync(write, account, token);
+            string account = writer.Login.Account;
+            await LockFriendWriterAsync(write, writer, token);
             var previous = await ReadReturnValueAsync<Client110AccountFriendState>(
                 write.Connection, write.Transaction, AccountFriendsKey(account), token)
                 ?? Client110AccountFriendState.Empty;
+            writer.RequireCurrent();
             var next = mutate(previous);
             if (!ReferenceEquals(next, previous))
                 await SaveReturnValueAsync(write, AccountFriendsKey(account), next, token);
+            writer.RequireCurrent();
             write.Commit();
             write.Dispose();
             write = null;
@@ -92,15 +108,16 @@ internal sealed partial class MySqlStateStore : IClient110AccountFriendStore
     }
 
     async Task<(Client110AccountFriendState First, Client110AccountFriendState Second)> IClient110AccountFriendStore.MutatePairAsync(
-        string accountA,
+        Client110AccountFriendWriter writer,
         string accountB,
         Func<Client110AccountFriendState, Client110AccountFriendState, (Client110AccountFriendState, Client110AccountFriendState)> mutate,
         CancellationToken token)
     {
+        string accountA = writer.Login.Account;
         if (string.Equals(accountA, accountB, StringComparison.Ordinal))
         {
             var single = await ((IClient110AccountFriendStore)this).MutateSingleAsync(
-                accountA, s => mutate(s, s).Item1, token);
+                writer, s => mutate(s, s).Item1, token);
             return (single, single);
         }
 
@@ -110,8 +127,9 @@ internal sealed partial class MySqlStateStore : IClient110AccountFriendStore
             write = await _lease.BeginWriteAsync(token, IsolationLevel.RepeatableRead);
             // Lock accounts in deterministic lexicographical order to guarantee deadlock freedom.
             bool aFirst = StringComparer.Ordinal.Compare(accountA, accountB) < 0;
-            await LockLocalAccountAsync(write, aFirst ? accountA : accountB, token);
-            await LockLocalAccountAsync(write, aFirst ? accountB : accountA, token);
+            if (!aFirst) await LockLocalAccountAsync(write, accountB, token);
+            await LockFriendWriterAsync(write, writer, token);
+            if (aFirst) await LockLocalAccountAsync(write, accountB, token);
 
             var prevA = await ReadReturnValueAsync<Client110AccountFriendState>(
                 write.Connection, write.Transaction, AccountFriendsKey(accountA), token)
@@ -119,6 +137,7 @@ internal sealed partial class MySqlStateStore : IClient110AccountFriendStore
             var prevB = await ReadReturnValueAsync<Client110AccountFriendState>(
                 write.Connection, write.Transaction, AccountFriendsKey(accountB), token)
                 ?? Client110AccountFriendState.Empty;
+            writer.RequireCurrent();
             var (nextA, nextB) = mutate(prevA, prevB);
 
             if (!ReferenceEquals(nextA, prevA))
@@ -126,6 +145,7 @@ internal sealed partial class MySqlStateStore : IClient110AccountFriendStore
             if (!ReferenceEquals(nextB, prevB))
                 await SaveReturnValueAsync(write, AccountFriendsKey(accountB), nextB, token);
 
+            writer.RequireCurrent();
             write.Commit();
             write.Dispose();
             write = null;

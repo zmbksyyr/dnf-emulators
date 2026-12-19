@@ -16,7 +16,7 @@ internal static partial class Client110ActiveEventsFixTests
         var (self, assets) = MakeTownAccountAndAssets(session.Id, "cloud:904", 201, "AlphaChar", "AlphaAdv", []);
         await session.SubmitAsync(new SeedStateCommand(self, assets));
         if (opcode != 1431)
-            await store.MutatePairAsync(self.Account, peer, (a, b) =>
+            await store.MutatePairAsync(new(self, static () => true), peer, (a, b) =>
             {
                 var invite = Client110AccountFriendRules.AddRequest(b, a, peer, "BetaAdv", self.Account, "AlphaAdv",
                     "hi", 2, "theirs", now);
@@ -69,7 +69,7 @@ internal static partial class Client110ActiveEventsFixTests
     }
 
     // Interleave the other user's transaction immediately after the handler's unlocked read.
-    private sealed class AfterRequestRead(InMemoryClient110AccountFriendStore inner, Func<Task> afterRead)
+    private sealed class AfterRequestRead(InMemoryClient110AccountFriendStore inner, Func<Task> afterRead, Func<Task>? beforeWrite = null)
         : IClient110AccountFriendStore
     {
         public async Task<Client110AccountFriendState> ReadAsync(string account, CancellationToken token)
@@ -82,14 +82,92 @@ internal static partial class Client110ActiveEventsFixTests
         public Task<(string Account, string AdventureName)?> FindByAdventureNameAsync(string name, CancellationToken token)
             => inner.FindByAdventureNameAsync(name, token);
 
-        public Task<Client110AccountFriendState> MutateSingleAsync(string account,
+        public async Task<Client110AccountFriendState> MutateSingleAsync(Client110AccountFriendWriter account,
             Func<Client110AccountFriendState, Client110AccountFriendState> mutate, CancellationToken token)
-            => inner.MutateSingleAsync(account, mutate, token);
+        {
+            if (beforeWrite is not null) await beforeWrite();
+            return await inner.MutateSingleAsync(account, mutate, token);
+        }
 
-        public Task<(Client110AccountFriendState First, Client110AccountFriendState Second)> MutatePairAsync(
-            string a, string b, Func<Client110AccountFriendState, Client110AccountFriendState,
+        public async Task<(Client110AccountFriendState First, Client110AccountFriendState Second)> MutatePairAsync(
+            Client110AccountFriendWriter a, string b, Func<Client110AccountFriendState, Client110AccountFriendState,
                 (Client110AccountFriendState, Client110AccountFriendState)> mutate, CancellationToken token)
-            => inner.MutatePairAsync(a, b, mutate, token);
+        {
+            if (beforeWrite is not null) await beforeWrite();
+            return await inner.MutatePairAsync(a, b, mutate, token);
+        }
+    }
+
+    private static async Task FriendWriteLogin(ushort opcode, bool revision = false)
+    {
+        const long now = 1764800000;
+        var store = new InMemoryClient110AccountFriendStore();
+        await using var session = new GameSession(16, new SeedStateExecutor());
+        await using var peer = new GameSession(16, new SeedStateExecutor());
+        var (self, assets) = MakeTownAccountAndAssets(session.Id, "cloud:904", 201, "AlphaChar", "AlphaAdv", []);
+        var (other, theirs) = MakeTownAccountAndAssets(peer.Id, "cloud:905", 202, "BetaChar", "BetaAdv", []);
+        await session.SubmitAsync(new SeedStateCommand(self, assets));
+        await peer.SubmitAsync(new SeedStateCommand(other, theirs));
+        store.RegisterAdventureName(other.Account, "BetaAdv");
+        if (opcode is >= 1432 and <= 1435)
+            await store.MutatePairAsync(new(self, static () => true), other.Account, (a, b) =>
+            {
+                var invite = Client110AccountFriendRules.AddRequest(b, a, other.Account, "BetaAdv",
+                    self.Account, "AlphaAdv", "hi", 2, "theirs", now);
+                if (opcode is 1432 or 1434) return (invite.Target, invite.Sender);
+                var pair = Client110AccountFriendRules.Accept(invite.Target, invite.Sender,
+                    self.Account, "AlphaAdv", other.Account, "BetaAdv", 1, "old", now);
+                return (pair.Accepter, pair.Requester);
+            }, default);
+        var before = await store.ReadAsync(self.Account, default);
+        var remote = await store.ReadAsync(other.Account, default);
+        bool changed = false;
+        async Task Change()
+        {
+            changed = true;
+            var next = revision ? self with { AssetRevision = self.AssetRevision + 1 } : opcode switch
+            {
+                1432 => self with { Phase = LocalEntryPhase.Exited },
+                1433 => self with { Account = "cloud:912" },
+                _ => self with { Epoch = self.Epoch + 1 }
+            };
+            await session.SubmitAsync(new SeedStateCommand(next, assets));
+        }
+        var delayed = opcode is 1432 or 1433 or 1434
+            ? new AfterRequestRead(store, Change)
+            : new AfterRequestRead(store, () => Task.CompletedTask, Change);
+        int replies = 0, notices = 0;
+        var recipient = new RouteContext(peer, (_, _) => { notices++; return ValueTask.CompletedTask; },
+            (_, _) => ValueTask.CompletedTask) { Client110Bridge = true };
+        var sender = new RouteContext(session, (_, _) => { replies++; return ValueTask.CompletedTask; },
+            (_, _) => ValueTask.CompletedTask) { Client110Bridge = true, OnlinePeers = () => [recipient] };
+        var input = new PacketWriter(64);
+        if (opcode == 1434) input.U8(4);
+        input.Block("BetaAdv"u8);
+        if (opcode == 1431) input.Block("hi"u8);
+        if (opcode is 1431 or 1432) input.U8(1).Block("mine"u8);
+        if (opcode == 1435) input.Block("edited"u8).U8(3);
+        var body = opcode == 1675 ? new byte[61] : input.Bytes();
+        if (opcode == 1675) body[17] = (byte)'G';
+        var handler = new Client110AccountFriendModule(delayed, () => DateTimeOffset.FromUnixTimeSeconds(now))
+            .Routes().Single(r => r.Key.Opcode == opcode).Value;
+        await handler.HandleAsync(new(TransportKind.Game, PacketDirection.ClientToServer, 1, opcode, 82, false,
+            body, []), sender, default);
+        Check.True(changed);
+        var mine = await store.ReadAsync(self.Account, default);
+        var theirsNow = await store.ReadAsync(other.Account, default);
+        if (revision)
+        {
+            Check.Equal("mine", mine.Friends.Single().Memo);
+            Check.Equal("theirs", theirsNow.Friends.Single().Memo);
+            Check.Equal(3, replies);
+            Check.Equal(2, notices);
+            return;
+        }
+        Check.Equal(before, mine);
+        Check.Equal(remote, theirsNow);
+        Check.Equal(0, replies);
+        Check.Equal(0, notices);
     }
 
     private enum ReplyChange { Exit, Queued, Relog, Account, Revision }
@@ -106,7 +184,7 @@ internal static partial class Client110ActiveEventsFixTests
         await peer.SubmitAsync(new SeedStateCommand(other, theirs));
         store.RegisterAdventureName(other.Account, "BetaAdv");
         if (opcode == 1432)
-            await store.MutatePairAsync(self.Account, other.Account, (a, b) =>
+            await store.MutatePairAsync(new(self, static () => true), other.Account, (a, b) =>
             {
                 var invite = Client110AccountFriendRules.AddRequest(b, a, other.Account, "BetaAdv", self.Account,
                     "AlphaAdv", "hi", 2, "theirs", now);
@@ -184,7 +262,7 @@ internal static partial class Client110ActiveEventsFixTests
         await using var session = new GameSession(16, new SeedStateExecutor());
         var (self, assets) = MakeTownAccountAndAssets(session.Id, "cloud:904", 201, "AlphaChar", "AlphaAdv", []);
         await session.SubmitAsync(new SeedStateCommand(self, assets));
-        var saved = await store.MutateSingleAsync(self.Account, s => s with
+        var saved = await store.MutateSingleAsync(new(self, static () => true), s => s with
         {
             Friends = [new("cloud:905", "Beta", 1, "private", now - 90)],
             IncomingRequests = [new("cloud:906", "Incoming", "hi", 0, "", deadline)],
@@ -228,7 +306,7 @@ internal static partial class Client110ActiveEventsFixTests
         await using var session = new GameSession(16, new SeedStateExecutor());
         var (self, assets) = MakeTownAccountAndAssets(session.Id, "cloud:904", 201, "AlphaChar", "AlphaAdv", []);
         await session.SubmitAsync(new SeedStateCommand(self, assets));
-        await store.MutateSingleAsync(self.Account, s => s with
+        await store.MutateSingleAsync(new(self, static () => true), s => s with
         {
             IncomingRequests = [new("cloud:906", "Expiring", "hi", 0, "", now + 1)]
         }, default);
@@ -265,7 +343,7 @@ internal static partial class Client110ActiveEventsFixTests
 
         async Task Issue(bool replace)
         {
-            await store.MutatePairAsync(sender, receiver, (s, t) =>
+            await store.MutatePairAsync(new(self with { Account = sender }, static () => true), receiver, (s, t) =>
             {
                 if (replace)
                 {
