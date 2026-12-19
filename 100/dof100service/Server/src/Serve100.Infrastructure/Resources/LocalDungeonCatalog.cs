@@ -32,6 +32,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         public ImmutableArray<LocalDungeonDefinition> StormLane {get;init;}=[];
         public ImmutableArray<LocalDungeonDefinition> Ruby {get;init;}=[];
         public ImmutableArray<LocalDungeonDefinition> Abaddon {get;init;}=[];
+        public ImmutableArray<LocalDungeonDefinition> Grief {get;init;}=[];
         public ImmutableDictionary<uint,LocalDungeonDefinition> Ozma {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
     }
     private sealed record PreparedRuby([property:JsonConverter(typeof(RubyDefinitionsConverter))] ImmutableArray<LocalDungeonDefinition> Values);
@@ -86,7 +87,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         return snapshot.Gran.Values.SelectMany(rows=>rows).Concat(snapshot.Sky.Values.Select(row=>row.Dungeon))
             .Concat(snapshot.PassOrdinary.Values).Concat(snapshot.Advancement.Select(row=>row.Dungeon)).Concat(snapshot.Mainline?.Definitions??[])
             .Concat(snapshot.Farming.Select(row=>row.Dungeon)).Concat(snapshot.Training.Values)
-            .Concat(snapshot.Wisdom).Concat(snapshot.StormLane).Concat(snapshot.Ruby).Concat(snapshot.Abaddon).ToImmutableArray();
+            .Concat(snapshot.Wisdom).Concat(snapshot.StormLane).Concat(snapshot.Ruby).Concat(snapshot.Abaddon).Concat(snapshot.Grief).ToImmutableArray();
     }
     public ImmutableArray<LocalDungeonResourceIssue> UnavailableMainlineMazes=>Current().Mainline?.Issues??[];
     public ImmutableArray<uint> Available(int gate,byte level)=>gate==TrainingGate
@@ -105,6 +106,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             return character.Gameplay.Initialized && character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)3167)!=0
                 ?pass.MinimumLevel:null;
         if(snapshot.Mainline?.Contains(gate,id)==true)return snapshot.Mainline.MinimumEntryLevel(gate,id,character);
+        if(gate==LocalGriefRules.Gate&&LocalGriefRules.Supported(id))return (byte)LocalGriefRules.MinimumLevel;
         // Gran/training ordinary definitions have no separate quest unlock here.
         return Get(gate,id,100)?.MinimumLevel;
     }
@@ -125,6 +127,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(gate==LocalStormLaneRules.Gate&&LocalStormLaneRules.Allowed(character))ids.AddRange(snapshot.StormLane.Select(row=>row.Id));
         if(gate==LocalRubyCurse.Gate&&LocalRubyCurse.Allowed(character))ids.AddRange(snapshot.Ruby.Select(row=>row.Id));
         if(gate==LocalAbaddonRules.Gate)ids.AddRange(snapshot.Abaddon.Where(row=>LocalAbaddonRules.Allowed(character,row.Id)).Select(row=>row.Id));
+        if(gate==LocalGriefRules.Gate&&!snapshot.Grief.IsEmpty&&LocalGriefRules.Allowed(character,LocalGriefRules.FirstDungeon))ids.Add(LocalGriefRules.FirstDungeon);
         return ids.Distinct().Order().ToImmutableArray();
     }
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests)
@@ -141,6 +144,12 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             var prison=Current().Abaddon.SingleOrDefault(row=>row.Id==id);
             return gate==LocalAbaddonRules.Gate&&LocalAbaddonRules.Allowed(character,id)
                 &&prison?.SelectableDifficulties.Contains(difficulty)==true?prison with {Difficulty=difficulty}:null;
+        }
+        if(LocalGriefRules.Supported(id))
+        {
+            var floor=Current().Grief.SingleOrDefault(row=>row.Id==id);
+            return gate==LocalGriefRules.Gate&&LocalGriefRules.Allowed(character,id)&&difficulty==0&&floor is not null
+                ?floor:null;
         }
         if(LocalRubyCurse.Supported(id))
         {
@@ -287,6 +296,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 .Concat(LocalStormLaneRules.NormalIds).Concat(Enumerable.Range(100000139,12).Select(id=>(uint)id))
                 .Concat(LocalRubyCurse.Ids).Concat(Enumerable.Range(100000640,11).Select(id=>(uint)id))
                 .Concat(LocalAbaddonRules.Ids)
+                .Concat(Enumerable.Range((int)LocalGriefRules.FirstDungeon,LocalGriefRules.TopFloor).Select(id=>(uint)id))
                 .Concat(new uint[]{7123,5100,100000194,100000325,291100433,291100434,100000006,100000156,123,124,LocalWisdomRules.Dungeon}).ToHashSet();
             var mainline=quests is null?null:LocalMainlineDungeonCatalog.Prepare(resources,quests,legacy);
             var farmingAics=quests is null?null:resources.ReadIndex("aicharacter",Budget);
@@ -328,13 +338,17 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 .AddRange(BuildRubyHidden(rubyParameters,id=>resources.ReadText(dungeons.Entries[id],Budget),id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),code=>monsters.Entries.ContainsKey(code)))
                 .ToImmutableArray())).Values.Select(row=>row with {RubyResources=rubyRules}).ToImmutableArray();
             var abaddonItems=itemTemplates??new LocalPvfItemTemplates(resources);
-            if(quests is not null)abaddonItems.Prepare([10313060,490014289]);
+            if(quests is not null)abaddonItems.Prepare([10313060,490014289,10161065,4473]);
             var abaddon=quests is null?ImmutableArray<LocalDungeonDefinition>.Empty:BuildAbaddon(resources.ReadText(worlds.Entries[100],Budget),
                 resources.ReadText("etc/abaddonimprisoned/abaddonimprisonedinfo.etc",Budget),id=>resources.ReadText(dungeons.Entries[id],Budget),
                 id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),code=>monsters.Entries.ContainsKey(code),
                 resources.ReadText("etc/itemdropinfo_clearreward.etc",Budget),abaddonItems.Get);
+            var grief=quests is null?ImmutableArray<LocalDungeonDefinition>.Empty:BuildGrief(resources.ReadText(worlds.Entries[100],Budget),
+                resources.ReadText("etc/towerofgrief.etc",Budget),id=>resources.ReadText(dungeons.Entries[id],Budget),
+                id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),maps.Entries,code=>monsters.Entries.ContainsKey(code),
+                code=>farmingAics!.Entries.ContainsKey(code),abaddonItems.Get);
             _snapshot=new(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline,Advancement=advancement,Farming=farming,
-                Training=training.ToImmutable(),Wisdom=wisdom,StormLane=storm,Ruby=ruby,Abaddon=abaddon,
+                Training=training.ToImmutable(),Wisdom=wisdom,StormLane=storm,Ruby=ruby,Abaddon=abaddon,Grief=grief,
                 Ozma=PrepareOzmaGuides(()=>resources.ReadText(worlds.Entries[LocalOzmaGuide.Gate],Budget),
                     id=>resources.ReadText(dungeons.Entries[id],Budget),id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),
                     code=>monsters.Entries.ContainsKey(code),PrepareOzmaRewards)};

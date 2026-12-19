@@ -39,3 +39,5 @@ C1702 空包表示客户端自报挑战失败，只能终止当前有计时的�
 物品爆率、倍率和既有抽样代码未改，PVF 未写入。前四层装备选择、标题授予及完整怪物 AI 暂未新增。精确加时／冷却／增益是已核对消费者和只读资源的客户端机制，服务端看守不是独立的 HP 或技能裁决器。
 
 对应实现为 `LocalAbaddonRules`、`LocalAbaddonMailRules`、`LocalAbaddonMechanicsExecutor`、`LocalDungeonCatalog.Abaddon`、现有副本／死亡／复活／结算链和 `SqliteStateStore.Abaddon`，投影见[协议合同](../Protocols/Abaddon.md)。专项用例为 `AbaddonTests`。客户端 UI 为 `NOT_OBSERVED`；用户需验收邮件提示／领取、最佳及本次用时窗、加时／冷却抵扣、三色交互、死亡自动复活、超时失败倒计时及重进／回城。未自行启动客户端或部署在线输出。
+
+同属亡者峡谷的悲叹之塔见[悲叹之塔](GriefTower.md)；它使用独立入口、收据与层数规则，不复用本页的五狱政策。
