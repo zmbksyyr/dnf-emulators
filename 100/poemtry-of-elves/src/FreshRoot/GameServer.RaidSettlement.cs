@@ -148,7 +148,7 @@ public sealed partial class GameServer
                 if(run is OzmaRun oz)await SendAsync(p.Stream,p,0,588,oz.ResultPacket((long)(now-oz.PhaseStartedAt).TotalSeconds),"raid-final588");
                 if(run is SiroccoRun si)await SendAsync(p.Stream,p,0,588,si.ResultPacket(true),"raid-final588");
                 if(run is CosmoFiendWarRun cf)await SendAsync(p.Stream,p,0,588,cf.ResultPacket(true),"raid-final588");
-                if(run is PreyRun pr)await SendAsync(p.Stream,p,0,583,pr.TimerPacket(now),"raid-final583");
+                await SendRaidClockAsync(p,now);
                 await SendDungeonCountsAsync(p.Stream,p);
             }
             catch(Exception e) when(e is IOException or ObjectDisposedException or System.Net.Sockets.SocketException)

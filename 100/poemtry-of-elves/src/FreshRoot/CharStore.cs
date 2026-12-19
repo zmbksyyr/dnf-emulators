@@ -1797,7 +1797,7 @@ public sealed partial class CharStore
 		// 声明）都是材料，放材料栏 121-176，不能落到 65-120 的消耗品栏。
 		if (NpcShopCatalog.Current.IsAccountCommon(itemId)) return (Start: 121, End: 176);
 		// 小晶块 3033-3037 固定槽 363-367（2026-12-02 用户定 Route A：留在小晶块仓库，	// 不进材料栏），保留原有行为不动。
-		if (itemId is 3150 or 3166 or 3167 or 3229 or 3332 or 490023247 or 490025698) return (Start: 121, End: 176);
+		if (itemId is 3150 or 3166 or 3167 or 3229 or 3332 or 490023247 or 490025698 or 10316036 or 10308560 or 10306760 or 490021188) return (Start: 121, End: 176);
 		int fixedSlot = FixedCubeSlot(itemId);
 		if (fixedSlot >= 0)
 		{

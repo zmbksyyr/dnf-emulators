@@ -502,6 +502,8 @@ public sealed partial class GameServer
             var permission=S100LogBytes.DungeonOp5.ToArray();
             BinaryPrimitives.WriteUInt32LittleEndian(permission.AsSpan(2),m.DungeonId);
             await SendAsync(ms, m, 0, 5, permission, "miang-dgn-op5");
+            if(ActiveCombatTest(m).Enabled)
+                await SendSelfActorAsync(ms,m,DungeonUserInfo549For(m),"miang-test-combat");
             await SendPetsAsync(ms,m);
             await SendAsync(ms, m, 0, 13, Packets.ItemHead13(), "miang-dgn-item13-head");
             await SendAsync(ms, m, 0, 1437, S100LogBytes.Town1437.ToArray(), "miang-dgn-1437");

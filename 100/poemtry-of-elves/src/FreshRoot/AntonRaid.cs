@@ -31,6 +31,8 @@ public sealed class AntonRaid
     internal readonly Dictionary<uint,byte> SquadNumbers = new();
     public Guid Instance { get; set; } = Guid.NewGuid();
     public uint Id { get; set; }
+    public byte InviteMode, HardMode, ModeOption;
+    public byte RoleMask=7;
     public byte RaidType { get; set; }
     public int CharacterId { get; set; }
     public string Title { get; set; } = "安徒恩攻坚队";

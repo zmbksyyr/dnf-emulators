@@ -1,0 +1,45 @@
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace FreshRoot;
+public sealed partial class GameServer
+{
+    // Keep the raid UI's state and remaining-time notification together.
+    // The original run owns the deadline, including the intermission.
+    private async Task SendRaidClockAsync(GameSession s,DateTimeOffset now,bool force=true,bool refreshMaps=false)
+    {
+        var run=ModernRun(s);
+        if(run==null || s.Stream==null || s.PartyId==0 || s.SpecialRunPartyId!=s.PartyId)return;
+        var timer=run switch{
+            OzmaRun a=>a.TimerPacket(now), PreyRun b=>b.TimerPacket(now),
+            SiroccoRun c=>c.TimerPacket(now), CosmoFiendWarRun d=>d.TimerPacket(now),
+            _=>null
+        };
+        if(timer==null)return;
+        int left=BitConverter.ToInt32(timer,9);
+        uint due=BitConverter.ToUInt32(timer,5);
+        bool pause=run is SiroccoRun {InBreak:true} or OzmaRun {InBreak:true};
+        bool finished=run is SiroccoRun {Finished:true} or OzmaRun {Finished:true} or PreyRun {Finished:true} or CosmoFiendWarRun {Finished:true};
+        byte phase=run is SiroccoRun {Phase:2} or OzmaRun {Phase:2} or PreyRun {Phase:2}?(byte)1:(byte)0;
+        var state=finished?AntonState.Reward:left==0?AntonState.Failed:pause?AntonState.Intermission:AntonState.Fighting;
+        if(s.Anton is {} raid){raid.State=state;raid.Phase=phase;}
+        if(!force && s.RaidClockDue==due && s.RaidClockPhase==phase && s.RaidClockState==state){
+            if(refreshMaps && !finished && left>0)await SendLinkedMapsAsync(s,run);
+            return;
+        }
+        await SendToSessionAsync(s,0,574,[(byte)state,phase],"raid-clock574");
+        await SendToSessionAsync(s,0,583,timer,"raid-clock583");
+        await SendToSessionAsync(s,0,584,AntonPackets.Remaining(timer[0],left),$"raid-remaining584 char={s.Selected?.Id} phase={phase} seconds={left}");
+        if(!finished && left>0)await SendLinkedMapsAsync(s,run);
+        s.RaidClockDue=due;s.RaidClockPhase=phase;s.RaidClockState=state;
+    }
+
+    private async Task RefreshRaidClocksAsync(GameSession s,DateTimeOffset now)
+    {
+        var run=ModernRun(s);
+        if(run==null)return;
+        foreach(var peer in _online.Values.Where(p=>p.GamePort==s.GamePort && CurrentPlayer(p) && ReferenceEquals(ModernRun(p),run)))
+            await SendRaidClockAsync(peer,now,force:false,refreshMaps:true);
+    }
+}

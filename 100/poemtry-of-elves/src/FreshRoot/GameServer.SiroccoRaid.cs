@@ -36,7 +36,7 @@ public sealed partial class GameServer
                 }
                 await SendAsync(stream, s, 1, op, Packets.Ack(), "sirocco-rejoin-ack669");
                 await SendAsync(stream, s, 0, 581, Array.Empty<byte>(), "sirocco-rejoin-prepare595");
-                await SendAsync(stream, s, 0, 583, s.Sirocco.TimerPacket(now), "sirocco-rejoin-timer597");
+                await SendRaidClockAsync(s,now);
                 _log.Write($"DIAG sirocco-rejoin id={s.Selected?.Id} raid={s.Sirocco.Id}");
                 return true;
             }
@@ -120,6 +120,7 @@ public sealed partial class GameServer
                 rows[i] = entered;
             }
             var run = new SiroccoRun((uint)s.Selected.Id, now);
+            run.Link.Start(party);
             for (int i = 0; i < party.Length; i++)
             {
                 party[i].Sirocco = run;
@@ -137,7 +138,7 @@ public sealed partial class GameServer
                 long left = CharStore.GetInventory(p.Selected).Where(i => i.ItemId == SiroccoDungeons.EntryCostItem).Sum(i => i.Count);
                 await SendAsync(p.Stream, p, 0, 585, SiroccoRun.CostPacket((ushort)p.Selected.Id, true, left), "sirocco-start-cost599");
                 await SendAsync(p.Stream, p, 0, 581, Array.Empty<byte>(), "sirocco-start-prepare595");
-                await SendAsync(p.Stream, p, 0, 583, run.TimerPacket(now), "sirocco-start-timer597");
+                if(ackOp!=658)await SendRaidClockAsync(p,now); // C658 refreshes after N578.
                 await SendDungeonCountsAsync(p.Stream, p);
             }
             return true;
@@ -152,10 +153,12 @@ public sealed partial class GameServer
         var now = DateTimeOffset.UtcNow;
         if (!s.Sirocco.MarkCleared(s.DungeonId, now)) return;
         _log.Write($"DIAG sirocco-clear party={s.PartyId} raid={s.Sirocco.Id} dungeon={s.DungeonId} phase={s.Sirocco.Phase} inBreak={s.Sirocco.InBreak} finished={s.Sirocco.Finished}");
+        ApplyRaidSupport(s,now);
         await SettleOtherRaidSquadsAsync(s);
+        await RefreshRaidClocksAsync(s,now);
   foreach (var member in SpecialMembers(s))
         {
-            await SendAsync(member.Stream, member, 0, 583, s.Sirocco.TimerPacket(now), "sirocco-clear-timer597");
+
             if (s.Sirocco.Finished)
                 await SendAsync(member.Stream, member, 0, 588, s.Sirocco.ResultPacket(true), "sirocco-clear-result602");
         }

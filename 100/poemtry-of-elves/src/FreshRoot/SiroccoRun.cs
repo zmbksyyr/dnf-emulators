@@ -4,17 +4,49 @@ using System.Linq;
 
 namespace FreshRoot;
 
-// Sirocco raid guide/squad run state — DATA/FRAMEWORK ONLY (see
-// SiroccoDungeons.cs: no start op is wired, so no code path creates
-// this yet). Mirrors OculusRun/EvildomRun shape for the day the
-// guide-mode start op is captured live.
-// Guide rules (17173 + PVF .dgn): coin limit 4 per dungeon, phase 1
-// 40 min + 5 min standby + phase 2 40 min, flip reward needs >= 2
-// dungeon clears, entry consumes NO fatigue (.dgn [no fatigue] +
-// [enter without fatigue] 1), weekly 2 / daily 1 (shared across the
-// 4 raid modes).
+// One object per attack group, shared across all participating squads.
 public sealed class SiroccoRun
 {
+    internal readonly RaidLink Link = new();
+    public const uint NormalGate = 100000231, HardGate = 100000343;
+    public uint FirstGate {get; private set;}
+    // PVF FLOOR is a navigation layer within the pursuit phase.
+    public int Floor=>!GatesOpen?0:!Cleared.Contains(FirstGate+7)?1:
+        Cleared.Contains(FirstGate+8) && Cleared.Contains(FirstGate+9)?3:2;
+    public bool GatesOpen => GateProgress==4;
+    public int GateProgress { get; private set; }
+    public int ResetCount { get; private set; }
+    private readonly byte[] order = [1,2,3,4];
+    public int GateRank(uint id)=>IsGate(id) ? order[id-GateBase(id)] : 0;
+    public static uint GateBase(uint id)=>id is >=100000343 and <=100000346 ? HardGate : NormalGate;
+    public static bool IsGate(uint id)=>id is >=100000231 and <=100000234 or >=100000343 and <=100000346;
+    public static bool IsTeamMap(uint id)=>id is >=100000231 and <=100000246 or >=100000261 and <=100000274
+        or >=100000343 and <=100000372 or 100000550;
+    public bool CorrectSet(uint id) => FirstGate==0 || (FirstGate==HardGate)==(id is >=100000343 and <=100000372 or 100000550);
+    public uint NextGate => FirstGate==0 || GatesOpen ? 0 : FirstGate+(uint)Array.IndexOf(order,(byte)(GateProgress+1));
+    internal void ChooseGate(uint id){
+        if(FirstGate==0 && IsGate(id)) FirstGate=GateBase(id);
+    }
+    internal void ResetGates(){
+        if(GatesOpen)return;
+        GateProgress=0;
+        ResetCount++;
+        for(uint i=0;i<4;i++)Symbols[203+i]=0;
+    }
+    internal bool Signal(uint id,DateTimeOffset now){
+        Tick(now);
+        if(Finished || Failed || Phase!=1 || InBreak || GatesOpen || !IsGate(id) || !CorrectSet(id))return false;
+        ChooseGate(id);
+        if(GateRank(id)<=GateProgress)return false;
+        if(id!=NextGate){ResetGates();return false;}
+        Symbols[203+id-FirstGate]=1;
+        GateProgress++;
+        if(GatesOpen){
+            for(uint i=0;i<4;i++)Cleared.Add(FirstGate+i);
+            CoinsUsed=0;
+        }
+        return true;
+    }
     public uint Id;
     public byte Phase;
     public bool InBreak;
@@ -29,6 +61,8 @@ public sealed class SiroccoRun
 
     public SiroccoRun(uint leaderCharId, DateTimeOffset now)
     {
+        Random.Shared.Shuffle(order.AsSpan());
+        for(uint i=0;i<4;i++){Symbols[232+i]=order[i];Symbols[203+i]=0;}
         Id = 0xC90000u | (leaderCharId & 0xFFFFu);
         Phase = 1;
         PhaseStartedAt = now;
@@ -63,6 +97,8 @@ public sealed class SiroccoRun
         Tick(now);
         if (Finished || Failed) return false;
         if (!SiroccoDungeons.IsRaidDungeon(id) || Cleared.Contains(id)) return false;
+        if(Link.Team && !IsTeamMap(id))return false;
+        if(IsTeamMap(id) && (!CorrectSet(id) || (!GatesOpen && !IsGate(id))))return false;
         // Allow entering Phase 2 immediately if player starts a Phase 2 map during break
         if (InBreak && SiroccoDungeons.IsPhase2(id))
         {
@@ -79,6 +115,8 @@ public sealed class SiroccoRun
 
     public bool MarkCleared(uint id, DateTimeOffset now)
     {
+        Tick(now);
+        if(IsGate(id) || !CanEnter(id,now))return false;
         if (!Cleared.Add(id)) return false;
         CoinsUsed = 0;
         if (Phase == 1 && SiroccoDungeons.IsPhase1Final(id))

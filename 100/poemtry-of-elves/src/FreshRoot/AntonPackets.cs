@@ -37,7 +37,8 @@ public static class AntonPackets
     private static void Member(List<byte> w, CharRow row, AntonRaid raid, byte squad = 1, byte position = 0)
     {
         Wire.PutU16(w, (ushort)row.Id);
-        w.Add(checked((byte)row.Level));
+        // The local participant lookup matches name and origin server. LV is at +0x3D.
+        w.Add((byte)(raid.Id >> 24));
         PutStr(w, row.Name, 30);
         w.Add((byte)row.Job);
         w.Add((byte)CharStore.GetGrowType(row));
@@ -45,7 +46,9 @@ public static class AntonPackets
         w.Add(position);
         Wire.PutU32(w, (uint)row.Id);
         w.Add((byte)(raid.Id >> 16));
-        w.Add((byte)(raid.Id >> 24));
+        // The raid list projects member +0x3D into character level.
+        // The channel index is already in the raid ID, not this byte.
+        w.Add(checked((byte)row.Level));
         w.Add((byte)row.Level);
         Wire.PutU32(w, 0);
         Wire.PutU16(w, 0);
@@ -70,24 +73,38 @@ public static class AntonPackets
     }
 
     // One raid object (directory entry + create body).
-    private static void Object(List<byte> w, AntonRaid raid, CharRow row)
+    private static void Object(List<byte> w, AntonRaid raid, CharRow row, string displayTitle=null)
     {
         Wire.PutU32(w, raid.Id);
-        PutStr(w, raid.Title, 80);
+        PutStr(w, displayTitle??raid.Title, 80);
         w.Add(raid.RaidType);
         w.Add((byte)raid.State);
         w.Add((byte)raid.Phase);
         Wire.PutU32(w, 0);
-        Z(w, 8);
-        w.Add(7);
-        Z(w, 2);
+        // Object offsets 138,13a,13b..13f,141,140,145,142.
+        w.Add(raid.InviteMode);
+        w.Add(raid.HardMode);
+        Z(w,6);
+        w.Add(raid.RoleMask);
+        w.Add(0);
+        w.Add(raid.ModeOption);
         Member(w, row, raid);
     }
 
     // N743 uses the same object as N577 followed by a count and one role/id pair per seat.
     internal static void SearchEntry(List<byte> w, AntonRaid raid, CharRow leader, CharRow[] members)
     {
-        Object(w,raid,leader);
+        // This client hides the normal badge. Keep a readable caption in search only.
+        string caption=raid.Title;
+        if(raid.RaidType==6){
+            var status=raid.State switch{
+                AntonState.Recruiting=>"招募中",AntonState.Preparing=>"准备中",
+                AntonState.Fighting=>"攻坚中",AntonState.Intermission=>"休整中",_=>"已结束"
+            };
+            string suffix=$" [{(raid.HardMode!=0?"困难":"普通")}·{status}]";
+            if(Gbk.GetByteCount(caption+suffix)<=80)caption+=suffix;
+        }
+        Object(w,raid,leader,caption);
         w.Add(checked((byte)members.Length));
         foreach(var member in members)
         {
@@ -120,7 +137,7 @@ public static class AntonPackets
         }
     }
 
-    // noti 578 RAID_MODIFY, kind 0 = create (Object + members), 2 = object only.
+    // noti 578 RAID_MODIFY, kind 0 = create (Object + members), 2 = object only, 3 = roster only.
     public static byte[] Modify(AntonRaid raid, CharRow row, int kind, IReadOnlyList<Seat>? members=null)
     {
         List<byte> w = new();
@@ -132,6 +149,10 @@ public static class AntonPackets
             var roster=members??new[]{new Seat(row,1,0)};
             w.Add((byte)roster.Count);
             foreach(var member in roster)Member(w, member.Row, raid, member.Squad, member.Position);
+        }
+        else if (kind == 3)
+        {
+            AppendInfo(w,raid,row,1,members ?? throw new ArgumentNullException(nameof(members)));
         }
         else if (kind == 2)
         {

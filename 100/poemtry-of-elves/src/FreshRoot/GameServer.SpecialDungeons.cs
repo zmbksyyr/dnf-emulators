@@ -226,6 +226,14 @@ public sealed partial class GameServer {
   foreach(var viewer in party.Where(p=>p.SpecialPeerReadyMap==s.MapId)){
    var ready=party.Where(p=>p.SpecialPeerReadyMap==s.MapId && p!=viewer).ToArray();
    if(ready.Length==0)continue;
+   // A fresh C37 publishes each new pair both ways. Do not replay old
+   // pairs when a third member loads, or spawn any monsters a second time.
+   if(viewer.OzmaRoomTransition && viewer.SpecialRunKind==8 && viewer.Ozma!=null &&
+      SpecialDungeons.Find(viewer.DungeonId)?.Rooms.FirstOrDefault(r=>r.Id==viewer.MapId) is {} room){
+    foreach(var peer in ready.Where(p=>p.SpecialRunKind==8 && p.Ozma==viewer.Ozma &&
+       p.SpecialRunPartyId==viewer.PartyId && (pending.Contains(viewer)||pending.Contains(p))))
+     await SendPeerMapAsync(viewer,peer,room,"ozma");
+   }
    var states=new List<byte>{checked((byte)ready.Length)};
    foreach(var peer in ready){Wire.PutU16(states,checked((ushort)peer.Selected.Id));states.Add(S100LogBytes.DungeonOp3[3]);}
    await SendToSessionAsync(viewer,0,3,states.ToArray(),"special-dungeon-peer-loaded3");
@@ -276,19 +284,8 @@ public sealed partial class GameServer {
    // Native Oculus NONEGRID: U32 state/U32 result/U8 prayer/U8 total coins/
    // U8 used coins/U32 result value (15 bytes).
    if(s.Oculus!=null){await SendAsync(stream,s,0,1770,s.Oculus.GridPacket(),"oculus-grid1770");await SendOculusStateAsync(s,DateTimeOffset.UtcNow,"oculus-running1771");}
-  }else if(s.SpecialRunKind==8){
-  // Ozma raid timer: noti 597 RAID_SET_TIMER (S100 AntonPackets.Timer:
-  // U8 kind / U32 dungeon / U32 due / U32 remaining).
-  if(s.Ozma!=null)await SendAsync(stream,s,0,597,s.Ozma.TimerPacket(DateTimeOffset.UtcNow),"ozma-running597");
-  }else if(s.SpecialRunKind==9){
-  // Prey raid timer: same noti 597 shape (60-minute total limit).
-  if(s.Prey!=null)await SendAsync(stream,s,0,597,s.Prey.TimerPacket(DateTimeOffset.UtcNow),"prey-running597");
-  }else if(s.SpecialRunKind==10){
-  // Sirocco raid timer: noti 597 (40 min per phase + 5 min break).
-  if(s.Sirocco!=null)await SendAsync(stream,s,0,597,s.Sirocco.TimerPacket(DateTimeOffset.UtcNow),"sirocco-running597");
-  }else if(s.SpecialRunKind==12){
-  // Cosmo Fiend War timer: noti 597 (60-minute total limit).
-  if(s.CosmoFiend!=null)await SendAsync(stream,s,0,597,s.CosmoFiend.TimerPacket(DateTimeOffset.UtcNow),"cosmofiend-running597");
+   }else if(s.SpecialRunKind is 8 or 9 or 10 or 12){
+  await SendRaidClockAsync(s,DateTimeOffset.UtcNow);
   }else if(s.SpecialRunKind==7){
   // Exile campaign progress: noti 1948 (49-byte state packet).
   await SendExileProgressAsync(stream,s);

@@ -12,6 +12,7 @@ namespace FreshRoot;
 //   入场门票: 微型粒子加速器 (10306760) x1, 0 疲劳, 日 1 / 周 2, 1-8 人, 限时 60 分钟, 单图 4 复活币.
 public sealed class CosmoFiendWarRun
 {
+    internal readonly RaidLink Link = new();
     public const byte Kind = 12;
     public const long EntryCostItem = 10306760L; // 微型粒子加速器
     public const int EntryCostCount = 1;
@@ -29,6 +30,9 @@ public sealed class CosmoFiendWarRun
     public static bool IsCosmoFiendDungeon(uint id) => IsRaidMap(id) || IsGuideMap(id) || IsSoloMap(id) || IsNormalSpaceMap(id);
     public static bool IsBossDungeon(uint id) => id is 291100339u or 291100364u or 5356u or 5346u or 400000016u;
 
+    public static readonly uint[] Bases = [291100361,291100362,291100363];
+    public static readonly uint[] Worlds = [291100339,291100364];
+    public bool BasesOpen => Bases.All(Cleared.Contains);
     public uint Id;
     public bool Finished;
     public bool Failed;
@@ -61,14 +65,18 @@ public sealed class CosmoFiendWarRun
     {
         Tick(now);
         if (Finished || Failed || !IsCosmoFiendDungeon(id) || Cleared.Contains(id)) return false;
+        if(Link.Team && !IsRaidMap(id))return false;
+        if(Worlds.Contains(id) && !BasesOpen)return false;
         return Remaining(now) > 0;
     }
 
     public bool MarkCleared(uint id, DateTimeOffset now)
     {
+        Tick(now);
+        if (!CanEnter(id, now)) return false;
         if (!Cleared.Add(id)) return false;
         CoinsUsed = 0;
-        if (IsBossDungeon(id)) Finished = true;
+        if (IsBossDungeon(id) && (!IsRaidMap(id) || Worlds.All(Cleared.Contains))) Finished = true;
         return true;
     }
 

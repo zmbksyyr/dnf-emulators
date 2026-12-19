@@ -37,7 +37,7 @@ public sealed partial class GameServer {
     if (body.Length < 4 || BitConverter.ToUInt32(body, 0) != s.Ozma.Id) { await SendAsync(stream, s, 1, op, Packets.Fail(20), "ozma-rejoin-mismatch669"); return true; }
     await SendAsync(stream, s, 1, op, Packets.Ack(), "ozma-rejoin-ack669");
     await SendAsync(stream, s, 0, 581, Array.Empty<byte>(), "ozma-rejoin-prepare595");
-    await SendAsync(stream, s, 0, 583, s.Ozma.TimerPacket(now), "ozma-rejoin-timer597");
+    await SendRaidClockAsync(s,now);
     _log.Write($"DIAG ozma-rejoin id={s.Selected?.Id} raid={s.Ozma.Id}");
     return true;
    }
@@ -99,6 +99,7 @@ public sealed partial class GameServer {
     rows[i] = entered;
    }
    var run = new OzmaRun((uint)s.Selected.Id, now);
+            run.Link.Start(party);
    for (int i = 0; i < party.Length; i++) {
     party[i].Ozma = run;
     party[i].OzmaRewards = Array.Empty<(uint, uint)>();
@@ -114,7 +115,7 @@ public sealed partial class GameServer {
     long left = CharStore.GetInventory(p.Selected).Where(i => i.ItemId == OzmaRun.EntryCostItem).Sum(i => i.Count);
     await SendAsync(p.Stream, p, 0, 585, OzmaRun.CostPacket((ushort)p.Selected.Id, true, left), "ozma-start-cost599");
     await SendAsync(p.Stream, p, 0, 581, Array.Empty<byte>(), "ozma-start-prepare595");
-    await SendAsync(p.Stream, p, 0, 583, run.TimerPacket(now), "ozma-start-timer597");
+    if(ackOp!=658)await SendRaidClockAsync(p,now); // C658 refreshes after N578.
     await SendDungeonCountsAsync(p.Stream, p);
    }
    return true;
@@ -127,8 +128,9 @@ public sealed partial class GameServer {
   bool changed = run.MarkCleared(s.DungeonId, now);
   if (!changed) return;
   _log.Write($"DIAG ozma-clear id={s.Selected?.Id} raid={run.Id} dungeon={s.DungeonId} phase={run.Phase} break={run.InBreak} chaos={run.ChaosLevel} cleared=[{string.Join(",", run.Cleared)}] unlocked=[{string.Join(",", run.Unlocked)}]");
-  await SettleOtherRaidSquadsAsync(s);
-  foreach (var member in SpecialMembers(s)) await SendAsync(member.Stream, member, 0, 583, run.TimerPacket(now), "ozma-clear-timer597");
+  ApplyRaidSupport(s,now);
+        await SettleOtherRaidSquadsAsync(s);
+  await RefreshRaidClocksAsync(s,now);
  }
  // op46 settlement for Ozma raid (官网 a20210618ozma/page5.html + ozma.etc):
  //   1 阶段阻截通关翻牌:
