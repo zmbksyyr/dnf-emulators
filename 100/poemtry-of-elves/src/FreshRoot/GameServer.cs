@@ -600,11 +600,7 @@ public sealed partial class GameServer
 		ulong num = (((object)s.Selected == null) ? 0 : CharStore.GetExp(s.Selected));
 		if(GaleActive(s)) readOnlyList=readOnlyList.Select(e=>(e.Item1,GaleDisplay(e.Item1,e.Item2))).ToArray();
         var craft=CharStore.GetCraftState(s.Selected);
-        var test=ActiveCombatTest(s);
-        if(test.Power>1)ProjectTestPower(s.Selected,readOnlyList,craft,test.Power);
         byte[] array = Packets.Mode1Dynamic(readOnlyList, list, num, S100LogBytes.DungeonOp2_549, ((object)s.Selected == null) ? null : CharStore.GetWornAvatars(s.Selected), CharStore.GetUnsealed(s.Selected), s.Selected?.Job ?? 0, s.Selected?.Level ?? 1, (object)s.Selected == null ? 0 : CharStore.GetGrowType(s.Selected), CharStore.GetEquipSlotStat(s.Selected),craft,CharStore.GetDurability(s.Selected),CharStore.GetChangeAbility(s.Selected),BuffSkillFor(s),(object)s.Selected == null ? null : CharStore.GetWornAvatarSockets(s.Selected));
-        if(test.Protect)ProjectTestProtection(array);
-        if(test.Power>1)ProjectTestBase(array,test.Power);
         FillUserChannel(array, s);
 		if(s.Selected!=null){array=PetInventory.Actor(array,s.Selected);array=InjectTalismansAndRunesIntoMode1(array,s.Selected);}
         ushort num2 = (ushort)(s.Selected?.Id ?? 0);
@@ -2289,8 +2285,6 @@ public sealed partial class GameServer
         bool first=run!=null && actor<=ushort.MaxValue && (!s.KilledByMap.TryGetValue(s.MapId,out var killed)||!killed.Contains(actor));
         await DispatchCoreAsync(stream,s,remote,op,body);
         await SyncCommonInventoryAsync(stream,s);
-        if(op==39 && _specialDispatch.Value!=s && s.Sirocco?.Link.Enabled==true)
-            await AdvanceTestGateAsync(s);
         if(first && run==s.StoryParty) await MirrorStoryDeathAsync(s,run!,(ushort)actor,remote,body);
         await MaybeAutomaticCardAsync(stream,s,DateTimeOffset.UtcNow);await MaybePublishOculusAsync(s,DateTimeOffset.UtcNow);await MaybePublishExileAsync(s,DateTimeOffset.UtcNow);
         if(before==null||s.Selected?.Id!=before.Id||!CurrentPlayer(s)||!BattlePassOpen()||op is 1767 or 1768 or 1772)return;
@@ -2821,7 +2815,6 @@ public sealed partial class GameServer
                 }
             }
 			UnregisterOnline(s);
-			s.CombatTest=default;
             RegisterOnline(s);
             var pendingName = s.PendingAdventureName;
             s.PendingAdventureName = null;
@@ -3633,10 +3626,6 @@ public sealed partial class GameServer
 		}
 		case 40:
             if(s.Phase=="Dungeon" && !s.SettlementStarted && s.Selected!=null && body.Length==6){
-                if(ActiveCombatTest(s).Protect){
-                    await TestRestoreLifeAsync(s);
-                    break;
-                }
                 bool firstReport = !s.PlayerDead;
                 s.PlayerDead = true;
                 await PublishPlayerLifeAsync(s);

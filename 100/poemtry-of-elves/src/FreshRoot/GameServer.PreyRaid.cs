@@ -138,14 +138,7 @@ public sealed partial class GameServer {
   var run = s.Prey;
   bool changed = run.MarkCleared(s.DungeonId, (uint)(s.Selected?.Id ?? 0), now);
   _log.Write($"DIAG prey-clear id={s.Selected?.Id} raid={run.Id} dungeon={s.DungeonId} phase={run.Phase} changed={changed} cleared=[{string.Join(",", run.Cleared)}] p1credit={(run.ClearedP1ByChar.TryGetValue((uint)(s.Selected?.Id ?? 0), out int n) ? n : 0)}");
-  if (!changed){
-   if(run.Link.Enabled && run.Phase==1){
-    ApplyRaidSupport(s,now);
-    if(run.Phase==2)await RefreshRaidClocksAsync(s,now);
-   }
-   return;
-  }
-  ApplyRaidSupport(s,now);
+  if (!changed)return;
         await SettleOtherRaidSquadsAsync(s);
   await RefreshRaidClocksAsync(s,now);
  }

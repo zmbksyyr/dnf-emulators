@@ -199,7 +199,6 @@ public sealed partial class GameServer
         _log.Write($"DIAG cosmofiend-clear id={s.Selected?.Id} raid={run.Id} dungeon={s.DungeonId} changed={changed} finished={run.Finished} cleared=[{string.Join(",", run.Cleared)}]");
         if (!changed) return;
         if(CosmoFiendWarRun.Worlds.Contains(s.DungeonId))run.Link.Contributors.Add(s.PartyId);
-        ApplyRaidSupport(s,now);
         await SettleOtherRaidSquadsAsync(s);
         await RefreshRaidClocksAsync(s,now);
   foreach (var member in SpecialMembers(s))

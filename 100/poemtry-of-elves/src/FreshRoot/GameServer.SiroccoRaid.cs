@@ -156,7 +156,6 @@ public sealed partial class GameServer
         _log.Write($"DIAG sirocco-clear party={s.PartyId} raid={s.Sirocco.Id} dungeon={s.DungeonId} phase={s.Sirocco.Phase} inBreak={s.Sirocco.InBreak} finished={s.Sirocco.Finished}");
         foreach(var p in SpecialMembers(s).Where(p=>p.Phase=="Dungeon" && p.DungeonId==s.DungeonId && p.Sirocco==s.Sirocco))
             s.Sirocco.Credit(p.Selected.Id,s.DungeonId);
-        ApplyRaidSupport(s,now);
         await SettleOtherRaidSquadsAsync(s);
         await RefreshRaidClocksAsync(s,now);
     }
