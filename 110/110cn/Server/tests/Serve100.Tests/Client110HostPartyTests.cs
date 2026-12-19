@@ -64,6 +64,10 @@ public static class Client110HostPartyTests
         yield return ("110CN B95 party nearby menu cannot switch to a newly created team", () => DelayedMenu(MenuChange.Created));
         yield return ("110CN B95 party nearby menu cannot follow the target out of a team", () => DelayedMenu(MenuChange.Left));
         yield return ("110CN B95 party nearby menu retains the same team after a rename", () => DelayedMenu(MenuChange.Renamed));
+        yield return ("110CN B100 party search rejects a reselection of the same character", () => DelayedSearch(SearchChange.Reselected));
+        yield return ("110CN B100 party search rejects a later login with the same character UID", () => DelayedSearch(SearchChange.Login));
+        yield return ("110CN B100 party search cannot borrow a character selected after the request", () => DelayedSearch(SearchChange.Unselected));
+        yield return ("110CN B100 party search survives a position and revision change", () => DelayedSearch(SearchChange.Moved));
         yield return ("110CN B5 party refused N7 releases the same sender's retry and queues it only once", () => RefusedInvitation(false));
         yield return ("110CN B5 party refused N7 leaves the receiver available to another sender", () => RefusedInvitation(true));
         yield return ("110CN B5 party failed application preserves the accepting leader and original roster", () => FailedPeerList(1));
@@ -1692,6 +1696,63 @@ public static class Client110HostPartyTests
         {
             await stranger.Session.DisposeAsync();
         }
+    }
+
+    private enum SearchChange { Reselected, Login, Unselected, Moved }
+
+    private static async Task DelayedSearch(SearchChange change)
+    {
+        await using var f = await PartyHostFixture.CreateAsync(true);
+        var viewer = f.Players[1];
+        var leader = f.Players[0].Identity;
+        var party = (await f.World.SetAsync(leader, LocalPartyPreferences.Default)).Roster!;
+        var request = BuildSearch110(viewer.Identity.Character, channel: 19, group: 1);
+        var account = viewer.Account;
+        var channel = viewer.Session.Snapshot.Get<LocalChannelState>()!;
+        if (change == SearchChange.Unselected)
+            await viewer.Publish(account with { Phase = LocalEntryPhase.CharacterList, Selected = null });
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Task update;
+        Task<RouteResult> pending;
+        // The change is ahead of authorization on the same player queue, but not yet visible at receipt.
+        await using (var held = await viewer.Session.ReserveAsync(deadline.Token))
+        {
+            if (change == SearchChange.Login)
+            {
+                var next = account with { Epoch = account.Epoch + 1 };
+                var assets = f.Store.Accounts[next.Account].Assets with { Epoch = next.Epoch };
+                f.Store.Accounts[next.Account] = new(next, assets);
+                update = viewer.Publish(next, assets);
+            }
+            else if (change == SearchChange.Moved)
+                update = viewer.Change(c => c with { X = 451, Revision = c.Revision + 1 }, f.Store);
+            else
+                update = viewer.Publish(account, channel with { SelectionGeneration = channel.SelectionGeneration + 1 });
+            pending = f.Module.HandleAsync(ClientPacket(1396, request, 401), null, f.Contexts[1], deadline.Token).AsTask();
+            Check.False(pending.IsCompleted);
+        }
+        await update.WaitAsync(deadline.Token);
+        var result = await pending.WaitAsync(deadline.Token);
+        if (change != SearchChange.Moved)
+        {
+            Check.Equal("LocalPartySearchRejected", result.Outcome);
+            var rejected = f.Sent[1].Single();
+            Check.True(rejected is { Class: 1, Opcode: 1396, Sequence: 401 });
+            Check.Bytes([0, 0, 0, 0], rejected.Body);
+            f.ClearFrames();
+            result = await f.SendAsync(1, 1396, request, 402);
+        }
+        Check.Equal("LocalPartySearchQueued", result.Outcome);
+        var frames = f.Sent[1];
+        Check.Equal(3, frames.Count);
+        Check.True(frames[0] is { Class: 1, Opcode: 1396 });
+        Check.Equal((ushort)(change == SearchChange.Moved ? 401 : 402), frames[0].Sequence);
+        Check.Bytes([1], frames[0].Body);
+        Check.True(frames[1] is { Class: 0, Opcode: 2 } && frames[1].Body[0] == 0);
+        Check.True(frames[2] is { Class: 0, Opcode: 9 });
+        Check.Bytes([1, 0, 1, 0], frames[2].Body[..4]);
+        Check.Equal(party.Id, BinaryPrimitives.ReadUInt16LittleEndian(frames[2].Body.AsSpan(4)));
+        Check.True(f.World.For(viewer.Identity) is null && ReferenceEquals(party, f.World.For(leader)));
     }
 
     private enum MenuChange { ViewerReselected, TargetReselected, Created, Left, Renamed }
