@@ -16,6 +16,7 @@ public sealed partial class SqliteStateStore
             foreach(var character in current.Characters)
                 result.Add(new(character.Id,character.Name,ReadReceiptJson(db,transaction,character.Id,token).Values
                     .Where(row=>row.Key.StartsWith("abaddon-",StringComparison.Ordinal)||row.Key.StartsWith("dungeon-death:",StringComparison.Ordinal)
+                        ||row.Key.StartsWith("grief-",StringComparison.Ordinal)
                         ||row.Key.StartsWith("dungeon-settlement:",StringComparison.Ordinal))
                     .ToImmutableDictionary()));
             token.ThrowIfCancellationRequested();transaction.Commit();return result.MoveToImmutable();

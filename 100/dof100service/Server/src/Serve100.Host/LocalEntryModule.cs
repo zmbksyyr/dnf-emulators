@@ -49,7 +49,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     private static readonly bool NativeCodecProbe=Environment.GetEnvironmentVariable("SERVE100_NATIVE_CODEC_PROBE")=="1";
     // 组队副本只支持普通副本；带专属准入/资产事务的特殊副本仍需单人进入。
     private static bool PartyUnsupported(uint dungeon)=>dungeon==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(dungeon)
-        ||LocalStormLaneRules.Supported(dungeon)||LocalAbaddonRules.Supported(dungeon);
+        ||LocalStormLaneRules.Supported(dungeon)||LocalAbaddonRules.Supported(dungeon)||LocalGriefRules.Supported(dungeon);
     private const ushort NativeHandshakeOpcode=1554;
     // 未打补丁的客户端用 684 查重名（包体与 692 相同：u32 长度 + GBK 名字），可用时回 1/684 = 01。
     private const ushort NativeNameOpcode=684;

@@ -209,6 +209,8 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                 nextRun=nextRun with {Death=new(death.X,death.Y,death.RelatedActor,now,input)};
                 nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[],new(),new($"death:{run.RunId:N}:{nextRun.DeathCycle}",input,"self-forfeit-hp0"));
                 progression=progression with {Hp=0};status=LocalRevivalStatus.Dead;break;
+            case LocalCoinRevivalCommand when run.Definition?.GriefFloor>0:
+                return Result(LocalRevivalStatus.Rejected,"Grief tower PVF prohibits coin revival");
             case LocalCoinRevivalCommand revive when run.Definition?.Abaddon!=true:
                 if(LocalRubyCurse.Supported(run.Definition!.Id))return Result(LocalRevivalStatus.Rejected,"Ruby PVF prohibits coin revival");
                 if(revive.Target!=character.Id)return Result(LocalRevivalStatus.Rejected,"Revival target is not the current player");

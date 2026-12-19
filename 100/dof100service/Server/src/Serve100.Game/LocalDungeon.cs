@@ -89,6 +89,9 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     public LocalRubyResources? RubyResources {get;init;}
     public bool Abaddon {get;init;}
     public LocalAbaddonFixedReward? AbaddonReward {get;init;}
+    public int GriefFloor {get;init;}
+    public ImmutableArray<LocalGriefTicket> GriefTickets {get;init;}=[];
+    public string GriefRewardTable {get;init;}="";
     public LocalAbaddonMechanics? AbaddonMechanics {get;init;}
     public ImmutableArray<LocalAbaddonMailReward> AbaddonMailRewards {get;init;}=[];
     public LocalSpiritHeaven? SpiritHeaven {get;init;}
@@ -191,6 +194,7 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     public LocalTutorialScene? TutorialScene {get;init;}
     public LocalRubyEntry? RubyEntry {get;init;}
     public LocalAbaddonEntry? AbaddonEntry {get;init;}
+    public LocalGriefEntry? GriefEntry {get;init;}
     public LocalAbaddonRoomClock? AbaddonClock {get;init;}
     public byte AbaddonSymbols {get;init;}
     // Spirit Heaven starts its fixed timeout clock on the first committed room
@@ -592,6 +596,11 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         try{LocalAbaddonRules.RequireEntry(await assetsStore.ReadAssetsAsync(account,token),run);}
                         catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
                     }
+                    if(LocalGriefRules.Supported(run.Definition?.Id??0)&&assetsStore is not null)
+                    {
+                        try{LocalGriefRules.RequireEntry(await assetsStore.ReadAssetsAsync(account,token),run);}
+                        catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
+                    }
                     return Result(LocalDungeonStatus.EntryReplay,run);
                 }
                 if(!guide&&((run.Gate!=LocalTutorialRules.Gate && towns.DungeonGate(character.Town,character.Area)!=run.Gate)
@@ -614,6 +623,10 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 uint selectedDungeon=enter.Dungeon;
                 LocalAssetsSnapshot? stormAssets=null;
                 LocalAssetsSnapshot? rubyAssetsEntry=null;
+                LocalAssetsSnapshot? griefAssets=null;
+                LocalAbaddonHistory? griefHistory=null;
+                LocalGriefPlan? griefPlan=null;
+                Guid nextRunId=Guid.NewGuid();
                 if(LocalRubyCurse.Supported(enter.Dungeon))
                 {
                     if(assetsStore is null||run.Gate!=LocalRubyCurse.Gate||!LocalRubyCurse.Allowed(character)||enter.Difficulty!=2)
@@ -636,6 +649,21 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     catch(Exception error) when(error is InvalidDataException or JsonException)
                     {return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
                 }
+                if(LocalGriefRules.Supported(enter.Dungeon))
+                {
+                    if(assetsStore is null||run.Gate!=LocalGriefRules.Gate||!LocalGriefRules.Allowed(character,enter.Dungeon)
+                        ||enter.Difficulty!=0||enter.ChallengeStage!=0)
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"Grief tower requires its qualified solo entrance");
+                    griefAssets=await assetsStore.ReadAssetsAsync(account,token);
+                    try
+                    {
+                        var allHistory=await assetsStore.ReadAbaddonHistoryAsync(account,token);
+                        griefHistory=allHistory.SingleOrDefault(row=>row.Character==character.Id)
+                            ??throw new InvalidDataException("Grief tower history is absent for the selected character");
+                        selectedDungeon=LocalGriefRules.Dungeon(LocalGriefRules.NextFloor(griefHistory));
+                    }
+                    catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
+                }
                 try{definition=guide?catalog.OzmaGuideDungeon(selectedDungeon):catalog.GetForCharacter(run.Gate,selectedDungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage);}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 if(definition is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary PVF maze is available");
@@ -655,6 +683,13 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(enter.ChallengeStage!=definition.ChallengeStage)return Result(LocalDungeonStatus.Rejected,run,reason:"Requested challenge stage differs from the frozen PVF dungeon");
                 if(definition.Id!=selectedDungeon||!definition.QuestConnections.IsEmpty&&!definition.QuestConnections.Any(eligible.Contains))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"The selected maze has no current accepted quest qualification");
+                if(griefHistory is not null&&griefAssets is not null)
+                {
+                    if(definition.GriefFloor==0||!LocalGriefRules.Supported(enter.Dungeon))
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"Grief tower floor resource is unavailable");
+                    try{griefPlan=LocalGriefRules.Plan(griefAssets,griefHistory,character,nextRunId,enter.Dungeon,seed,definition,DateTimeOffset.UtcNow);}
+                    catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
+                }
                 if(definition.Tournament is not null)
                 {
                     try{definition=LocalTournamentRules.Freeze(definition,seed);}
@@ -665,14 +700,15 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 // The hint chooses among server-qualified resource branches;
                 // it never creates acceptance or bypasses selector permission.
-                var started=run with {Phase=LocalDungeonPhase.Loading,Definition=definition,RunId=Guid.NewGuid(),ActorFirst=allocation.First,
+                var started=run with {Phase=LocalDungeonPhase.Loading,Definition=definition,RunId=nextRunId,ActorFirst=allocation.First,
                     RewardLevel=character.Level,StartedAtTimestamp=Stopwatch.GetTimestamp(),DeadActors=ImmutableHashSet<ushort>.Empty,
                     DeadPassiveObjects=ImmutableHashSet<(byte,byte,uint)>.Empty,
                     ClearedRooms=ImmutableHashSet<(byte,byte)>.Empty,DungeonCleared=false,TutorialScene=null,ClearElapsedMilliseconds=0,MonsterExperienceTotals=[0,0,0,0],ProficiencyKills=null,
                     Room=definition.Start,Visited=ImmutableHashSet.Create((definition.Start.X,definition.Start.Y)),InitializedRooms=ImmutableHashSet<(byte,byte)>.Empty,
                     InCinematicLayer=false,TransitionMode=0,LastLayerSequence=null,PendingWisdomLayer=null,InitializedLayers=ImmutableHashSet<(byte,byte)>.Empty,
-                    Seed=seed,RequestedDungeon=enter.Dungeon,RubyEntry=null,AbaddonEntry=null,AbaddonClock=null,AbaddonSymbols=0,
+                    Seed=seed,RequestedDungeon=enter.Dungeon,RubyEntry=null,AbaddonEntry=null,GriefEntry=null,AbaddonClock=null,AbaddonSymbols=0,
                     SpiritLoadedAtTimestamp=0,SpiritRemainingSeconds=0,SpiritTimedOut=false};
+                if(griefPlan is not null)started=started with {GriefEntry=griefPlan.Entry};
                 if(rubyAssetsEntry is not null)started=started with {RubyEntry=LocalRubyCurse.CreateEntry(rubyAssetsEntry,started)};
                 if(assetsStore is not null)
                 {
@@ -701,13 +737,16 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         }
                     }
                     catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
-                    var assets=abaddonAssets??rubyAssetsEntry??stormAssets??context.Snapshot.Get<LocalAssetsSnapshot>();
+                    var assets=abaddonAssets??rubyAssetsEntry??stormAssets??griefAssets??context.Snapshot.Get<LocalAssetsSnapshot>();
                     if(assets is null||!assets.Current(account))assets=await assetsStore.ReadAssetsAsync(account,token);
                     var next=character with {Gameplay=character.Gameplay with {Progression=progress}};
                     LocalAssetsSnapshot nextAssets=assets;
                     if(started.AbaddonEntry is {} abaddonAdmission)
                         nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[],new(),
                             new(LocalAbaddonRules.EntryKey(started.RunId),JsonSerializer.Serialize(abaddonAdmission),"admitted"),next);
+                    if(started.GriefEntry is {} griefAdmission&&griefPlan is not null)
+                        nextAssets=LocalAssetMutations.PlanChange(account,assets,griefPlan.Debits,[],new(),
+                            new(LocalGriefRules.EntryKey(started.RunId),JsonSerializer.Serialize(griefAdmission),"admitted"),next);
                     if(started.RubyEntry is not null)
                         nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[],new(),
                             new(LocalRubyCurse.EntryKey(started.RunId),JsonSerializer.Serialize(started.RubyEntry),"admitted"),next);
