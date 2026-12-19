@@ -33,6 +33,11 @@ public static class Client110ItemsAndGrowthTests
         yield return ("110CN B108 single crystal cannot truncate the option index", () => SingleCrystal(258, 1008));
         yield return ("110CN B108 single crystal only replaces the selected option", () => SingleCrystal(2, 1008));
         yield return ("110CN B108 crystal planner rejects incomplete selections and four locked options", CrystalSelection);
+        yield return ("110CN B109 growth cannot spend tickets from unopened slots", () => GrowthTicket(97, 0));
+        yield return ("110CN B109 growth rejects an unsupported ticket core", () => GrowthTicket(65, 0, true));
+        yield return ("110CN B109 expanded slots support growth tickets", () => GrowthTicket(97, 8));
+        yield return ("110CN B109 quick slots support growth tickets", () => GrowthTicket(3, 0));
+        yield return ("110CN B109 crystal selection skips unusable stacks and never substitutes an explicit slot", CrystalStack);
         yield return ("110CN Phase1 weapon clone avatar box, 110 gift tags, worn quality box, 105/110 inheritance/texture & packets",
             Phase1GiftBoxesQualityAndCraftFlow);
         yield return ("110CN Phase1 22 new Codec padding rules, C507 shifted actions (72/203/242/245/quest tickets) & consumables module",
@@ -183,6 +188,51 @@ public static class Client110ItemsAndGrowthTests
                      cmd with { SingleChangeOptionId = 1008 } })
             Check.Throws<InvalidDataException>(() =>
                 LocalClient110GrowthRules.Plan(account, assets, invalid, new StubGrowthCatalog(), 1_750_000_000, 1));
+        return Task.CompletedTask;
+    }
+
+    private static Task GrowthTicket(ushort slot, ushort expansion, bool invalidCore = false)
+    {
+        var target = MakeEquipment(0, 9, 10510001, 14, 105, new(100, 1001, 1002, 1003, 1004));
+        var material = MakeEquipment(0, 10, 10510002, 14, 105, new(400, 201, 202, 203, 204));
+        var ticket = MakeStackable(slot, 3600001, 2);
+        if (invalidCore) ticket = ticket with { Raw119 = ticket.Raw119.SetItem(90, 1) };
+        var (account, assets) = BuildTownSessionState(Guid.NewGuid(), [target, material, ticket], gold: 0);
+        var before = assets with { BagExpansion = expansion };
+        LocalAssetsRules.Validate(before, account);
+        var cmd = new LocalClient110OptionGrowthCommand(1, 0, 9, 10510001, 10, 10510002, 0, slot, 0);
+        LocalClient110GrowthPlan Plan() => LocalClient110GrowthRules.Plan(account, before, cmd, new StubGrowthCatalog(), 1_750_000_000, 1);
+        if (invalidCore || slot == 97 && expansion == 0)
+            Check.Throws<InvalidDataException>(() => Plan());
+        else
+        {
+            var plan = Plan();
+            LocalClient110GrowthRules.ValidatePlan(account, before, plan);
+            var rows = LocalItemRules.All(plan.Assets);
+            Check.Equal(2, rows.Length);
+            Check.Equal(1u, rows.Single(x => x.InstanceId == ticket.InstanceId).Count);
+            Check.Equal(500UL, rows.Single(x => x.InstanceId == target.InstanceId).Attributes.Epic110Options!.OptionExp);
+        }
+        return Task.CompletedTask;
+    }
+
+    private static Task CrystalStack()
+    {
+        var target = MakeEquipment(0, 9, 10510001, 14, 105, new(123, 1001, 1002, 1003, 1004));
+        var broken = MakeStackable(65, 3600003, 2) with { Detail = [1] };
+        var valid = MakeStackable(66, 3600003, 2);
+        var closed = MakeStackable(97, 3600003, 2);
+        var (account, assets) = BuildTownSessionState(Guid.NewGuid(), [target, broken, valid, closed]);
+        var before = assets with { BagExpansion = 0 };
+        LocalAssetsRules.Validate(before, account);
+        LocalClient110GrowthPlan Plan(ushort slot) => LocalClient110GrowthRules.Plan(account, before,
+            new LocalClient110OptionLotteryCommand(1, 0, 9, 10510001, 1, slot), new StubGrowthCatalog(), 1_750_000_000, 1);
+        var after = LocalItemRules.All(Plan(ushort.MaxValue).Assets);
+        Check.Equal(1u, after.Single(r => r.InstanceId == valid.InstanceId).Count);
+        Check.Equal(2u, after.Single(r => r.InstanceId == broken.InstanceId).Count);
+        Check.Equal(2u, after.Single(r => r.InstanceId == closed.InstanceId).Count);
+        Check.Throws<InvalidDataException>(() => Plan(65));
+        Check.Throws<InvalidDataException>(() => Plan(97));
         return Task.CompletedTask;
     }
 

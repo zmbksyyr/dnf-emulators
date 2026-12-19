@@ -563,7 +563,7 @@ public static partial class LocalClient110GrowthRules
         {
             var ticket = rows.SingleOrDefault(r => r.Location == 0 && r.Slot == cmd.TicketSlot)
                 ?? throw new InvalidDataException("Option growth ticket is absent");
-            RequireUsableTicket(ticket, now);
+            RequireUsableTicket(ticket, before, now);
             var meta = catalog.InspectStackable(ticket.Template.TemplateId);
             if (isTransfer)
             {
@@ -746,7 +746,7 @@ public static partial class LocalClient110GrowthRules
         {
             var ticket = rows.SingleOrDefault(r => r.Location == 0 && r.Slot == cmd.TicketSlot)
                 ?? throw new InvalidDataException("Option transmit ticket is absent");
-            RequireUsableTicket(ticket, now);
+            RequireUsableTicket(ticket, before, now);
             var meta = catalog.InspectStackable(ticket.Template.TemplateId);
             if (meta is not { Kind: Client110GrowthItemKind.TransmitTicket })
                 throw new InvalidDataException("Slot item is not a valid option transmit ticket");
@@ -793,9 +793,9 @@ public static partial class LocalClient110GrowthRules
         var rows = LocalItemRules.All(before);
         var ticket = rows.SingleOrDefault(r => r.Location == 0 && r.Slot == (ushort)cmd.TicketSlot)
             ?? throw new InvalidDataException("Equip change ticket is absent");
-        RequireUsableTicket(ticket, now);
+        RequireUsableTicket(ticket, before, now);
         var meta = catalog.InspectStackable(ticket.Template.TemplateId);
-        if (!LocalItemQuickSlots.OpenInventory(ticket, before) || meta is not { Kind: Client110GrowthItemKind.EquipChangeTicket })
+        if (meta is not { Kind: Client110GrowthItemKind.EquipChangeTicket })
             throw new InvalidDataException("Slot item is not a valid equip change ticket");
 
         var debits = ImmutableArray.Create(new LocalAssetDebit(ticket.InstanceId, 1, ticket));
@@ -1014,7 +1014,7 @@ public static partial class LocalClient110GrowthRules
         {
             crystal = rows.SingleOrDefault(r => r.Location == 0 && r.Slot == cmd.CrystalSlot)
                 ?? throw new InvalidDataException("Option lottery crystal slot is empty");
-            RequireUsableTicket(crystal, now);
+            RequireUsableTicket(crystal, before, now);
             var meta = catalog.InspectStackable(crystal.Template.TemplateId);
             if (meta is null || meta.Kind != requiredKind)
                 throw new InvalidDataException("Slot item is not a valid dimensional crystal");
@@ -1022,9 +1022,7 @@ public static partial class LocalClient110GrowthRules
         else
         {
             int lockCount = System.Numerics.BitOperations.PopCount(cmd.LockedOptionMask);
-            crystal = rows.Where(r => r.Location == 0 && r.Template.Kind == LocalItemKind.Stackable
-                    && r.Count > 0 && !r.Attributes.Locked
-                    && !LocalFixedExpirationPolicy.IsExpired(r, now)
+            crystal = rows.Where(r => UsableTicket(r, before, now)
                     && catalog.InspectStackable(r.Template.TemplateId) is { } m && m.Kind == requiredKind)
                 .OrderBy(r => catalog.InspectStackable(r.Template.TemplateId)?.SubMode == lockCount ? 0 : 1)
                 .ThenBy(r => r.Slot)
@@ -1282,7 +1280,7 @@ public static partial class LocalClient110GrowthRules
         bool isTicket = source.Template.Kind == LocalItemKind.Stackable;
         if (isTicket)
         {
-            RequireUsableTicket(source, now);
+            RequireUsableTicket(source, before, now);
             var meta = catalog.InspectStackable(source.Template.TemplateId);
             if (meta is not { Kind: Client110GrowthItemKind.MistGearTicket or Client110GrowthItemKind.MistGearMaterial })
                 throw new InvalidDataException("Source stackable is not a MistGear exchange ticket");
@@ -1399,7 +1397,7 @@ public static partial class LocalClient110GrowthRules
             ?? throw new InvalidDataException("Weapon clone transform ticket is absent");
         if (cmd.TicketItemId != 0 && ticket.Template.TemplateId != cmd.TicketItemId)
             throw new InvalidDataException("Weapon clone transform ticket template mismatch");
-        RequireUsableTicket(ticket, now);
+        RequireUsableTicket(ticket, before, now);
 
         var meta = catalog.InspectStackable(ticket.Template.TemplateId);
         var expectedKind = cmd.IsSkin ? Client110GrowthItemKind.SkinCloneTransform : Client110GrowthItemKind.WeaponCloneTransform;
@@ -1595,12 +1593,15 @@ public static partial class LocalClient110GrowthRules
             throw new InvalidDataException("Growth requires a single weapon or equipment item");
     }
 
-    private static void RequireUsableTicket(LocalItemAsset row, long now)
+    private static bool UsableTicket(LocalItemAsset row, LocalAssetsSnapshot before, long now)
+        => row.Template.Kind == LocalItemKind.Stackable && row.Count > 0
+            && LocalItemQuickSlots.OpenInventory(row, before) && LocalItemRules.OrdinaryUsable(row)
+            && !LocalFixedExpirationPolicy.IsExpired(row, now);
+
+    private static void RequireUsableTicket(LocalItemAsset row, LocalAssetsSnapshot before, long now)
     {
-        if (row.Template.Kind != LocalItemKind.Stackable || row.Count == 0 || row.Attributes.Locked)
-            throw new InvalidDataException("Growth ticket is absent, locked or depleted");
-        if (LocalFixedExpirationPolicy.IsExpired(row, now))
-            throw new InvalidDataException("Growth ticket has expired");
+        if (!UsableTicket(row, before, now))
+            throw new InvalidDataException("Growth ticket is unavailable in the current inventory");
     }
 }
 

@@ -937,7 +937,7 @@ public static partial class LocalClient110GrowthRules
 
         var cube = rows.SingleOrDefault(r => r.Location == 0 && r.Slot == cmd.CubeSlot)
             ?? throw new InvalidDataException("Bakal flame roll cube is absent");
-        RequireUsableTicket(cube, now);
+        RequireUsableTicket(cube, before, now);
 
         bool isOpenCube = rules.OpenCubeIds.Contains(cube.Template.TemplateId);
         bool isRerollCube = rules.RerollCubeIds.Contains(cube.Template.TemplateId);
@@ -1061,7 +1061,7 @@ public static partial class LocalClient110GrowthRules
 
         var cube = rows.SingleOrDefault(r => r.Location == 0 && r.Slot == cmd.CubeSlot)
             ?? throw new InvalidDataException("Bakal auto-roll cube is absent");
-        RequireUsableTicket(cube, now);
+        RequireUsableTicket(cube, before, now);
         if (!rules.RerollCubeIds.Contains(cube.Template.TemplateId))
             throw new InvalidDataException("Selected item is not a Bakal flame reroll cube");
 

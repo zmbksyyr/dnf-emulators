@@ -32,7 +32,7 @@ public static partial class LocalClient110GrowthRules
         var rows = LocalItemRules.All(before);
         var ticket = rows.SingleOrDefault(row => row.Location == 0 && row.Slot == command.TicketSlot)
             ?? throw new InvalidDataException("Bakal weapon effect ticket is absent");
-        RequireUsableTicket(ticket, now);
+        RequireUsableTicket(ticket, before, now);
         if (ticket.Template.TemplateId != BakalWeaponEffectTicketTemplate
             || catalog.InspectStackable(ticket.Template.TemplateId) is not { Kind: Client110GrowthItemKind.BakalWeaponEffectRegistration }
             || catalog.PrepareStackableTemplate(ticket.Template.TemplateId) is not { } definition
