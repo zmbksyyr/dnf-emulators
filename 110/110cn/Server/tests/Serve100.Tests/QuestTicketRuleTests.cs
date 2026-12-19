@@ -9,6 +9,12 @@ internal static class QuestTicketRuleTests
     private const string Hash="0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B113 quest ticket historical fixed stamp honors disabled fixed deadlines",
+            ()=>TicketLifetime(relative:false,disableAll:false,allowed:true));
+        yield return("110CN B113 quest ticket historical period honors disabled item lifetimes",
+            ()=>TicketLifetime(relative:true,disableAll:true,allowed:true));
+        yield return("110CN B113 quest ticket fixed-only exemption leaves relative deadlines active",
+            ()=>TicketLifetime(relative:true,disableAll:false,allowed:false));
         yield return("Quest ticket explicit targets include current-level unaccepted quests and preserve unrelated facts",ExplicitTargets);
         yield return("Quest ticket ordered trees preserve saved question answers and reject collisions",Choices);
         yield return("Quest ticket family rewards grant only declared gold or matching titles without filtering clear facts",Rewards);
@@ -33,6 +39,35 @@ internal static class QuestTicketRuleTests
 
     private sealed class VisibilityCatalog(params LocalQuestTicketQuestDefinition[] rows):ILocalQuestTicketCatalog
     {public ImmutableArray<LocalQuestTicketQuestDefinition> TicketQuests=>rows.ToImmutableArray();}
+    private static Task TicketLifetime(bool relative,bool disableAll,bool allowed)
+    {
+        var ticket=Ticket(LocalQuestTicketKind.AnyQuest,5000);
+        var template=new LocalItemTemplate(ticket.TemplateId,LocalItemKind.Stackable,65,120,ushort.MaxValue,100,0,1,ushort.MaxValue,Hash)
+            {PvfGiftItem=true,RelativeLifetimeSeconds=relative?3600u:0u,ResourceExpiration=relative?null:100000};
+        var raw=new byte[119];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(56),100000);
+        var source=new LocalItemAsset(Guid.NewGuid(),template,1,0,65,new(0,0,ExpiresAt:100000),raw.ToImmutableArray(),[]);
+        var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,1,0,[]){Items=[source]};
+        var catalog=new VisibilityCatalog(Quest(5000));
+        var actor=Character();
+        bool fixedBefore=LocalFixedExpirationPolicy.DisableFixedExpirations;
+        bool allBefore=LocalFixedExpirationPolicy.DisableAllItemExpirations;
+        try
+        {
+            LocalFixedExpirationPolicy.DisableFixedExpirations=true;
+            LocalFixedExpirationPolicy.DisableAllItemExpirations=disableAll;
+            Check.Equal(allowed,LocalQuestTicketRules.ItemCandidates(actor,catalog,assets,_=>ticket).Contains((ushort)5000));
+            if(allowed)LocalQuestTicketExecutor.QualifySource(actor,source,ticket,100000000);
+            else Check.Throws<InvalidDataException>(()=>LocalQuestTicketExecutor.QualifySource(actor,source,ticket,100000000));
+            LocalQuestTicketExecutor.QualifySource(actor,source,ticket,99999999);
+            return Task.CompletedTask;
+        }
+        finally
+        {
+            LocalFixedExpirationPolicy.DisableFixedExpirations=fixedBefore;
+            LocalFixedExpirationPolicy.DisableAllItemExpirations=allBefore;
+        }
+    }
     private static Task OwnedCandidates()
     {
         var ticket=Ticket(LocalQuestTicketKind.AnyQuest,5000) with {MinimumLevel=90};
