@@ -258,8 +258,10 @@ Check(resolved62.Exp == 270519u && resolved62.Gold == 4428u && resolved62.Items.
 Check(resolved7341.Exp == 343001u && resolved7341.Items.Contains((3307L, 1L)), "cache: quest reward items decoded correctly");
 Check(QuestRewards.IsEquipment(24164) && QuestRewards.CategoryRange(3307) == (121, 176) && !QuestRewards.IsEquipment(3307), "cache: quest reward item categories decoded correctly");
 Check(CharStore.CategoryRange(490023244) == (121, 176) && CharStore.CategoryRange(490023243) == (121, 176)
-    && CharStore.CategoryRange(2683441) == (121, 176) && CharStore.CategoryRange(1117) == (65, 120),
-    "cache: pvf stackable material types classify to material tab");
+    && CharStore.CategoryRange(2683441) == (65, 120) && CharStore.CategoryRange(15) == (65, 120)
+    && CharStore.CategoryRange(490710281) == (65, 120) && CharStore.CategoryRange(490710315) == (65, 120)
+    && CharStore.CategoryRange(1117) == (65, 120),
+    "cache: only non-cash pvf [material] items classify to material tab; consumables stay 65-120");
 Check(delta.Contains("source=metadata"), "cache: fingerprint reused size/mtime metadata");
 var shopProbe = NpcShopCatalog.Current.Find(1u, 2u, 3175);
 Check(shopProbe != null && shopProbe.Price == 10 && shopProbe.Stackable

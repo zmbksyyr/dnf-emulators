@@ -1694,11 +1694,13 @@ public sealed partial class CharStore
 			try
 			{
 				if (id <= 0 || id > uint.MaxValue) return null;
-				if (!PvfResources.TryReadByListId("list/stackable.lst", (uint)id, out _, out string script)) return null;
+				if (!PvfResources.TryReadByListId("list/stackable.lst", (uint)id, out string path, out string script)) return null;
 				string type = PvfParse.Token(script, "stackable type") ?? "";
 				if (type.StartsWith("[material expert job]", StringComparison.OrdinalIgnoreCase)) return ((int Start, int End)?)(233, 288);
-				if (type.StartsWith("[material]", StringComparison.OrdinalIgnoreCase)) return ((int Start, int End)?)(121, 176);
-				if (type.StartsWith("[etc]", StringComparison.OrdinalIgnoreCase)) return ((int Start, int End)?)(121, 176);
+				// [material]/[etc] 只是 PVF 堆叠类型，不等于客户端材料栏：调整箱、增幅书、保护券、
+				// 通行证、任务完成券等商城/活动消耗品同样是 [material]/[etc]。只有非商城目录的
+				// [material] 才归材料栏 121-176；[etc] 与 stackable/cash 下的统一留在消耗品栏 65-120。
+				if (type.StartsWith("[material]", StringComparison.OrdinalIgnoreCase) && !path.StartsWith("stackable/cash/", StringComparison.OrdinalIgnoreCase)) return ((int Start, int End)?)(121, 176);
 				if (type.StartsWith("[quest]", StringComparison.OrdinalIgnoreCase)) return ((int Start, int End)?)(177, 232);
 				if (type.StartsWith("[avatar emblem]", StringComparison.OrdinalIgnoreCase)) return ((int Start, int End)?)(289, 360);
 			}
@@ -1709,12 +1711,13 @@ public sealed partial class CharStore
 
 	private static bool IsMaterialTabItem(long itemId)
 	{
-		if (MailMaterialIds.Contains(itemId) || itemId is 490014022 or 490023244 or 2683441 || DungeonRewards.IsStoryMaterial(itemId)) return true;
+		if (MailMaterialIds.Contains(itemId) || itemId is 490014022 or 490023244 || DungeonRewards.IsStoryMaterial(itemId)) return true;
 		var pvfTab = PvfStackableTab(itemId);
 		return pvfTab.HasValue && pvfTab.Value.Start == 121;
 	}
 
-	// 兼容修复前遗留：材料类物品误落在消耗品栏 65-120 的（如新活动材料、PVF [material]/[etc] 道具）迁移到材料栏。
+	// 双向纠正旧存档：材料类误落消耗品栏 65-120 的（如新活动材料、PVF [material] 道具）迁回材料/任务/副职业/徽章栏；
+	// 之前被误按 [material]/[etc] 归进材料栏 121-176 的普通消耗品（调整箱、增幅书、通行证等）迁回消耗品栏 65-120。
 	public CharRow NormalizeMaterialSlots(CharRow expected)
 	{
 		if (expected == null) return expected;
@@ -1732,6 +1735,19 @@ public sealed partial class CharStore
 			inv[at] = (target, item.ItemId, item.Count);
 			changed = true;
 			_log.Write($"DIAG material-slot-normalize char={expected.Id} item={item.ItemId} {item.Slot}->{target} count={item.Count}");
+		}
+		foreach (var item in inv.Where(i => i.Slot is >= 121 and <= 176).ToArray())
+		{
+			var range = CategoryRange(item.ItemId);
+			if (range.Start != 65 || range.End != 120) continue;
+			var used = inv.Select(i => i.Slot).ToHashSet();
+			int target = FirstFreeSlot(used, range.Start, range.End);
+			if (target < 0) continue;
+			int at = inv.FindIndex(i => i.Slot == item.Slot);
+			if (at < 0) continue;
+			inv[at] = (target, item.ItemId, item.Count);
+			changed = true;
+			_log.Write($"DIAG consumable-slot-normalize char={expected.Id} item={item.ItemId} {item.Slot}->{target} count={item.Count}");
 		}
 		return changed ? CommitCharacterState(expected, WithInventory(expected.StateJson, inv)) ?? expected : expected;
 	}

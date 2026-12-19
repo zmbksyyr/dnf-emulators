@@ -2474,26 +2474,29 @@ using (var lkDb=new TestDatabase("inventory_lock"))
         "activity/mail grants supply usable expansion item variants");
     Console.WriteLine("PASS expansion item unified purchase/use/normalize");
 }
-// 材料栏归类与旧存档迁移：精炼的魂灭结晶 490023244 ([material])、奇异的矿石 2683441 ([etc])
-// 以及活动/新副本材料不能再落入消耗品栏 65-120；BOSS 掉落池按 PVF 独立掉落/智能掉落/
-// 特殊奖励 booster 包含 100 级神器/传说/史诗/神话装备，而不是固定保底旧装备。
+// 材料栏归类与旧存档迁移：非商城 [material] 材料（490023244 精炼的魂灭结晶等）进材料栏 121-176；
+// [etc] 与 stackable/cash 下的 [material]/[etc] 消耗品（调整箱 15、通行证 490710281、保护券 490710315、奇异矿石 2683441 等）留在消耗品栏 65-120；
+// BOSS 掉落池按 PVF 独立掉落/智能掉落/特殊奖励 booster 包含 100 级神器/传说/史诗/神话装备，而不是固定保底旧装备。
 {
-    Check(CharStore.CategoryRange(490023244)==(121,176) && CharStore.CategoryRange(2683441)==(121,176)
-        && CharStore.CategoryRange(1117)==(65,120), "material stackable types map to material tab 121-176");
+    Check(CharStore.CategoryRange(490023244)==(121,176) && CharStore.CategoryRange(2683441)==(65,120)
+        && CharStore.CategoryRange(15)==(65,120) && CharStore.CategoryRange(490710281)==(65,120)
+        && CharStore.CategoryRange(490710315)==(65,120) && CharStore.CategoryRange(1117)==(65,120),
+        "material tab keeps only real materials; consumables stay in 65-120");
     using var matDb=new TestDatabase("material_slots");
     var matHero=new CharRow(960,"matacct",0,"mather",100,0,
         JsonSerializer.Serialize(new{level=100,job=0,gold=0,inventory=new object[]{
-            new object[]{66,2683441,3}, new object[]{67,490023244,115},
-            new object[]{68,1117,1}, new object[]{121,3166,5}, new object[]{122,10313057,10}}}));
+            new object[]{66,490023244,115}, new object[]{67,15,1}, new object[]{68,1117,1},
+            new object[]{121,3166,5}, new object[]{122,10313057,10}, new object[]{150,490710281,5}}}));
     matDb.Seed(matHero);
     var matStore=matDb.Open();
     var matSaved=matStore.NormalizeMaterialSlots(matHero);
     var matInv=CharStore.GetInventory(matSaved);
     Check(matInv.Single(i=>i.ItemId==490023244).Slot is >=121 and <=176
-        && matInv.Single(i=>i.ItemId==2683441).Slot is >=121 and <=176
+        && matInv.Single(i=>i.ItemId==15).Slot is >=65 and <=120
         && matInv.Single(i=>i.ItemId==1117).Slot is >=65 and <=120
+        && matInv.Single(i=>i.ItemId==490710281).Slot is >=65 and <=120
         && matInv.Single(i=>i.ItemId==10313057).Slot==122,
-        "misplaced materials migrate from consumable tab to material tab");
+        "misplaced materials migrate to material tab and misrouted consumables migrate back to 65-120");
     (long Item,long Count) indepHit=(0,0);
     for(int seed=0;seed<200000 && indepHit.Item==0;seed++)
         indepHit=BossDropCatalog.RollIndependent(109010644,0,new Random(seed)).FirstOrDefault();
