@@ -1,0 +1,91 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+using Serve100.Game;
+using Db=Serve100.Infrastructure.Storage.NativeSaveExport.Database;
+
+namespace Serve100.Infrastructure.Storage;
+
+// Event 387 keeps its account state in native_account_doc[period_connection], the
+// same document the GM activity reset and editors use. Unknown/preserved keys
+// survive a gameplay write; only the fields owned here are patched.
+public sealed partial class SqliteStateStore:ILocalPeriodConnectionStore
+{
+    private static LocalPeriodConnectionState ParsePeriodConnection(long uid,string? raw)
+    {
+        string version=Version(uid,raw);
+        if(string.IsNullOrWhiteSpace(raw))return LocalPeriodConnectionState.Default with {Version=version};
+        try
+        {
+            if(JsonNode.Parse(raw) is not JsonObject doc)throw new InvalidDataException("Invalid period_connection document");
+            long Number(string name,long fallback)
+            {
+                var node=doc[name];
+                return node is null?fallback:node.GetValue<long>();
+            }
+            long edition=Number("Edition",2),current=Number("CurrentPeriod",1),online=Number("OnlineSeconds",0),
+                reached=Number("ReachedMask",0),claimed=Number("ClaimedMask",0),signed=Number("SignedCount",0),
+                observed=Number("ObservedAt",0);
+            if(edition<0||edition>uint.MaxValue||current<0||current>uint.MaxValue||online<0||online>uint.MaxValue
+                ||reached<0||reached>uint.MaxValue||claimed<0||claimed>uint.MaxValue
+                ||signed<0||signed>LocalPeriodConnectionRules.MaximumSigned||observed<0)
+                throw new InvalidDataException("period_connection fields are out of range");
+            return new((uint)edition,(uint)current,online,(uint)reached,(uint)claimed,(uint)signed,observed,version);
+        }
+        catch(Exception ex) when(ex is JsonException or InvalidOperationException or FormatException or OverflowException)
+        {throw new InvalidDataException("Invalid period_connection payload",ex);}
+    }
+
+    public async Task<LocalPeriodConnectionState> ReadPeriodConnectionAsync(LocalAccountSnapshot account,CancellationToken token)
+    {
+        if(_playersRoot==null)return LocalPeriodConnectionState.Default;
+        try
+        {
+            using var db=await OpenAssetsDatabase(token);
+            using var tx=db.BeginTransaction(deferred:true);
+            var current=await ReadLocalSnapshot(db,tx,token);
+            FenceAssets(current,account);
+            var sql=new Db(db,tx);
+            long uid=AdventureUid(sql,current.Account);
+            var state=ParsePeriodConnection(uid,AdventureDoc(sql,uid,"period_connection"));
+            token.ThrowIfCancellationRequested();
+            tx.Commit();
+            return state;
+        }
+        catch(SqliteException ex){throw new LocalEntryPersistenceException("PeriodConnectionQuery",ex);}
+    }
+
+    public ValueTask<IPreparedLocalAssetsWrite> PreparePeriodConnectionAsync(LocalAccountSnapshot account,
+        LocalAssetsSnapshot before,LocalPeriodConnectionPlan plan,CancellationToken token)
+    {
+        if(_playersRoot==null)throw new InvalidDataException("Period connection requires a players database");
+        plan.Validate();
+        return PrepareGameplayChangeCore(account,before,account.Selected!,plan.Assets,null,token,periodConnection:plan);
+    }
+
+    private static void SavePeriodConnection(SqliteConnection db,SqliteTransaction tx,LocalAccountSnapshot current,LocalPeriodConnectionPlan plan)
+    {
+        var sql=new Db(db,tx);
+        long uid=AdventureUid(sql,current.Account);
+        string? raw=AdventureDoc(sql,uid,"period_connection");
+        var before=ParsePeriodConnection(uid,raw);
+        if(before.Version!=plan.Before.Version)throw new LocalEntryLeaseException();
+        plan.Validate();
+        var doc=raw is null?new JsonObject():JsonNode.Parse(raw) as JsonObject
+            ??throw new InvalidDataException("Invalid period_connection document");
+        doc["Edition"]=plan.After.Edition;
+        doc["CurrentPeriod"]=plan.After.CurrentPeriod;
+        doc["OnlineSeconds"]=plan.After.OnlineSeconds;
+        doc["ReachedMask"]=plan.After.ReachedMask;
+        doc["ClaimedMask"]=plan.After.ClaimedMask;
+        doc["SignedCount"]=plan.After.SignedCount;
+        doc["ObservedAt"]=plan.After.ObservedAt;
+        string updated=doc.ToJsonString();
+        sql.Execute("""
+            INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+            VALUES(@p0,'period_connection',@p1,@p2)
+            ON CONFLICT(account_id,domain) DO UPDATE SET payload=excluded.payload,updated_utc=excluded.updated_utc
+            """,uid,updated,DateTimeOffset.UtcNow.ToString("O"));
+        if(AdventureDoc(sql,uid,"period_connection")!=updated)throw new InvalidDataException("Period connection write was not retained");
+    }
+}

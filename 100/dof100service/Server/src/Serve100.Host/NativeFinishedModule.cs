@@ -299,6 +299,8 @@ public static class NativeFinishedModule
             uint now=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             var season=pushes.Any(p=>p.Opcode is 1850 or 1851 or 1852)?battlePass?.Invoke():null;
             (byte[] Profile,byte[] Counters)? adventure=null;
+            if(ReferenceEquals(pushes,NativeFinishedTemplates.AfterBootstrap))
+                pushes=LocalPeriodConnectionModule.WithBootstrapStatus(pushes,context.Session.Snapshot.Get<LocalAccountSnapshot>());
             foreach(var push in pushes)
             {
                 if(!Sent(push))continue;
@@ -312,6 +314,7 @@ public static class NativeFinishedModule
                     1883=>adventure!.Value.Counters,
                     1981=>LocalFateModule.ProjectEvent4170(context.Session,NativeEventClock.Project(push.Opcode,push.Body,now)),
                     2035=>NativeEventClock.Project(push.Opcode,push.Body,now),
+                    1761=>await LocalPeriodConnectionModule.Bootstrap(context.Session,token),
                     _=>PushBody(context,push)
                 };
                 var frame=PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,push.Opcode,packet.Sequence,body);
