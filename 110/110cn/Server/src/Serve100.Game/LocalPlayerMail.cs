@@ -32,7 +32,13 @@ public sealed partial record LocalGameplayProfile
 {
     public LocalMailSendQuota MailSendQuota { get; init; }=LocalMailSendQuota.Empty;
 }
-public sealed record LocalPlayerMailAttachmentInput(byte Space,ushort Slot,uint TemplateId,uint Count);
+public sealed record LocalPlayerMailAttachmentInput(byte Space,ushort Slot,uint TemplateId,uint Count)
+{
+    // 110CN reports Space 36 for the twelve fixed shared crystal slots in list 0.
+    public byte SourceLocation(bool allowClient110ExtendedMail)
+        =>allowClient110ExtendedMail && Space==36 && LocalSharedMaterialRules.TrySlot(TemplateId,out ushort sharedSlot)
+            && Slot==sharedSlot ? (byte)0 : Space;
+}
 public abstract record LocalPlayerMailCommand(ushort Sequence) : SessionCommand;
 public sealed record LocalPlayerMailRecipientCommand(ushort Seq,string Name,byte Mode=0) : LocalPlayerMailCommand(Seq);
 public sealed record LocalPlayerMailSendCommand(ushort Seq,string Recipient,uint Gold,ImmutableArray<LocalPlayerMailAttachmentInput> Attachments,
@@ -142,11 +148,7 @@ public static class LocalPlayerMailRules
         string key="player:"+operation.ToString("N");long mailId=LocalMailboxRules.StableId($"mail:{recipient.Id}:{key}");
         foreach(var input in send.Attachments)
         {
-            // 110CN 客户端从共用晶体槽(363..374)拖入邮件附件时上报 Space=36(0x24)，
-            // 服务端内部该 12 种晶体固定存放于 Location=0 的 363..374 槽。
-            byte sourceLocation=policy.AllowClient110ExtendedMail && input.Space==36
-                && LocalSharedMaterialRules.TrySlot(input.TemplateId,out ushort sharedSlot) && input.Slot==sharedSlot
-                ?(byte)0:input.Space;
+            byte sourceLocation=input.SourceLocation(policy.AllowClient110ExtendedMail);
             bool allowedSpace=sourceLocation==0
                 || policy.AllowClient110ExtendedMail && sourceLocation is LocalWeiyangAssetRules.OddInventory or LocalWeiyangAssetRules.CompassInventory;
             if(!allowedSpace || !sources.Add((sourceLocation,input.Slot)) || input.Count==0 || input.Count>int.MaxValue || input.TemplateId>int.MaxValue)

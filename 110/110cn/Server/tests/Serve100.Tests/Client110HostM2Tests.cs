@@ -34,6 +34,10 @@ public static class Client110HostM2Tests
             OpenMailboxC96AndClaimMailC95AndChangeStateC134);
         yield return ("110CN Host M2 C324 recipient lookup 4B tail (no charId) and C94 player mail send with 188B N14 delta",
             RecipientLookupC324AndSendPlayerMailC94);
+        yield return ("110CN B55 mail C94 replay restores the remaining shared crystals", () => ReplaySharedCrystalMail(94, 4));
+        yield return ("110CN B55 mail C94 replay clears the depleted shared slot", () => ReplaySharedCrystalMail(94, 20));
+        yield return ("110CN B55 mail C315 replay restores ordinary and shared source slots together", () => ReplaySharedCrystalMail(315, 20));
+        yield return ("110CN B55 mail Space 36 cannot alias ordinary materials or double debit a shared slot", RejectCrystalMailAliases);
         yield return ("110CN Host M2 mailbox regressions: entry unread N97+N99, tab=1 N2345/C2086, common45/pet7/medal38 claims, C134/C95 errors and Epic110 sealed/long-body mail",
             MailboxRegressions110);
         yield return ("110CN Host M2 C19 bag<->cargo/extended-cargo/intra-bag skips full N13 and uses 188B N14 on replay",
@@ -881,6 +885,78 @@ public static class Client110HostM2Tests
         Check.Equal(4u, delivered.Attachments.Single().Asset.Count);
     }
 
+    private static async Task ReplaySharedCrystalMail(ushort opcode, uint sent)
+    {
+        await using var h = new HostHarness();
+        var crystal = MakeStackAsset(ClearCubeTemplate, 0, 367, 20);
+        var material = MakeStackAsset(MaterialTemplate, 0, 121, 10);
+        h.SeedCharacter(1, "Sender110", 0, 110, 0, true, gold: 100000, items: [crystal, material]);
+        h.SeedCharacter(2, "Recv110", 2, 85, 3, true);
+        await h.EnterTownReadyAsync();
+        h.Sent.Clear();
+        bool batch = opcode == 315;
+        var request = new PacketWriter(64).Block("Recv110"u8).U32(0);
+        if (batch) request.U8(2);
+        request.U8(36).U16(367).U32(ClearCubeTemplate.TemplateId).U32(sent);
+        if (batch) request.U8(0).U16(121).U32(MaterialTemplate.TemplateId).U32(3);
+        byte[] body = request.Block("crystals"u8).U32(0).U8(1).Bytes();
+
+        ushort sequence = await h.DispatchAsync(opcode, body);
+        var first = h.Sent.Single(p => p.Class == 0 && p.Opcode == 14).Body;
+        int rows = batch ? 3 : 2;
+        Check.Equal(3 + rows * Client110AssetsPackets.ItemRowBytes, first.Length);
+        Check.Equal(batch ? 98000u : 99000u, BinaryPrimitives.ReadUInt32LittleEndian(first.AsSpan(9)));
+        int crystalRow = 3 + (rows - 1) * Client110AssetsPackets.ItemRowBytes;
+        Check.Equal((ushort)367, BinaryPrimitives.ReadUInt16LittleEndian(first.AsSpan(crystalRow)));
+        Check.Equal(sent == 20 ? uint.MaxValue : ClearCubeTemplate.TemplateId,
+            BinaryPrimitives.ReadUInt32LittleEndian(first.AsSpan(crystalRow + 2)));
+        Check.Equal(20u - sent, BinaryPrimitives.ReadUInt32LittleEndian(first.AsSpan(crystalRow + 6)));
+        if (batch)
+        {
+            int materialRow = 3 + Client110AssetsPackets.ItemRowBytes;
+            Check.Equal((ushort)121, BinaryPrimitives.ReadUInt16LittleEndian(first.AsSpan(materialRow)));
+            Check.Equal(7u, BinaryPrimitives.ReadUInt32LittleEndian(first.AsSpan(materialRow + 6)));
+        }
+
+        // Drop the first response and retry the exact command through the same session owner.
+        var committed = h.Session.Snapshot.Get<LocalAssetsSnapshot>()!;
+        var receipt = h.Session.Snapshot.Get<LocalPlayerMailReplay>()!;
+        h.Sent.Clear();
+        var result = await h.DispatchWithSeqAsync(opcode, body, sequence);
+        Check.Equal("Client110PlayerMailReplayed", result.Outcome);
+        Check.Equal(2, h.Sent.Count);
+        Check.True(h.Sent[0].Class == 1 && h.Sent[0].Opcode == opcode && h.Sent[0].Sequence == sequence);
+        Check.Bytes([1], h.Sent[0].Body);
+        Check.True(h.Sent[1] is { Class: 0, Opcode: 14 });
+        Check.Bytes(first, h.Sent[1].Body);
+        Check.True(LocalItemRules.SameAssets(committed, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!));
+        var mail = h.Store.Account.Characters.Single(c => c.Id == 2).Gameplay.Mailbox.Mails.Single();
+        Check.Equal(receipt.Result.MailId, mail.MailId);
+        Check.Equal(sent, mail.Attachments.Single(a => a.Asset.Slot == 367).Asset.Count);
+    }
+
+    private static async Task RejectCrystalMailAliases()
+    {
+        await using var h = new HostHarness();
+        h.SeedCharacter(1, "Sender110", 0, 110, 0, true, gold: 100000,
+            items: [MakeStackAsset(ClearCubeTemplate, 0, 367, 20), MakeStackAsset(MaterialTemplate, 0, 121, 10)]);
+        h.SeedCharacter(2, "Recv110", 2, 85, 3, true);
+        await h.EnterTownReadyAsync();
+        var before = h.Session.Snapshot.Get<LocalAssetsSnapshot>()!;
+        foreach (bool duplicate in new[] { false, true })
+        {
+            h.Sent.Clear();
+            var request = new PacketWriter(64).Block("Recv110"u8).U32(0).U8(2)
+                .U8(36).U16(367).U32(ClearCubeTemplate.TemplateId).U32(1);
+            if (duplicate) request.U8(0).U16(367).U32(ClearCubeTemplate.TemplateId).U32(1);
+            else request.U8(36).U16(121).U32(MaterialTemplate.TemplateId).U32(1);
+            await h.DispatchAsync(315, request.Block("invalid"u8).U32(0).U8(1).Bytes());
+            Check.True(h.Sent.Single() is { Class: 1, Opcode: 315, Body: [0, _, _] });
+            Check.True(LocalItemRules.SameAssets(before, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!));
+            Check.True(h.Store.Account.Characters.Single(c => c.Id == 2).Gameplay.Mailbox.Mails.IsEmpty);
+        }
+    }
+
     private static async Task MailboxRegressions110()
     {
         // 1. M2 进城未读红点 (N97+N99) + M3 tab=1 快递邮包发 N2345 不清 N97 + C2086 安全拒绝 + M1/M4 共用库存45/宠物7/勋章38 领取刷新 + M6 C134/C95 错误码
@@ -1288,11 +1364,11 @@ public static class Client110HostM2Tests
             return seq;
         }
 
-        public async Task DispatchWithSeqAsync(ushort opcode, byte[] body, ushort seq)
+        public async Task<RouteResult> DispatchWithSeqAsync(ushort opcode, byte[] body, ushort seq)
         {
             var key = new RouteKey(TransportKind.Game, PacketDirection.ClientToServer, 1, opcode);
             Check.True(_registry.TryGet(key, out var handler), $"Route op={opcode} must be registered");
-            await handler.HandleAsync(MakeC2SPacket(opcode, body, seq), Context, CancellationToken.None);
+            return await handler.HandleAsync(MakeC2SPacket(opcode, body, seq), Context, CancellationToken.None);
         }
 
         public async ValueTask DisposeAsync()
@@ -1543,6 +1619,7 @@ public static class Client110HostM2Tests
         public long ItemWeight(uint templateId) => 1;
         public LocalPlayerMailAttachmentPolicy? Attachment(uint templateId) => templateId switch
         {
+            3037 => new LocalPlayerMailAttachmentPolicy(3037, ResourceHashA, LocalMailAttachmentRule.Free),
             2600001 => new LocalPlayerMailAttachmentPolicy(2600001, ResourceHashA, LocalMailAttachmentRule.Free),
             100100 => new LocalPlayerMailAttachmentPolicy(100100, ResourceHashA, LocalMailAttachmentRule.Free),
             10040099 => new LocalPlayerMailAttachmentPolicy(10040099, ResourceHashA, LocalMailAttachmentRule.Sealed),
