@@ -29,6 +29,10 @@ public static class Client110ItemsAndGrowthTests
         yield return ("110CN B107 transmit cannot destroy an attached film", () => TransmitMaterial(fused: true));
         yield return ("110CN B107 transmit rejects an unopened material slot", () => TransmitMaterial(closed: true));
         yield return ("110CN B107 transmit installs an eligible option and consumes only the donor", () => TransmitMaterial());
+        yield return ("110CN B108 single crystal never rerolls all options for a zero ID", () => SingleCrystal(2, 0));
+        yield return ("110CN B108 single crystal cannot truncate the option index", () => SingleCrystal(258, 1008));
+        yield return ("110CN B108 single crystal only replaces the selected option", () => SingleCrystal(2, 1008));
+        yield return ("110CN B108 crystal planner rejects incomplete selections and four locked options", CrystalSelection);
         yield return ("110CN Phase1 weapon clone avatar box, 110 gift tags, worn quality box, 105/110 inheritance/texture & packets",
             Phase1GiftBoxesQualityAndCraftFlow);
         yield return ("110CN Phase1 22 new Codec padding rules, C507 shifted actions (72/203/242/245/quest tickets) & consumables module",
@@ -137,6 +141,48 @@ public static class Client110ItemsAndGrowthTests
             Check.True(row.Attributes.Epic110Options is { Option1: 40005, TransferredMask: 2 });
             Check.Equal(50_000L, next.Gold);
         }
+        return Task.CompletedTask;
+    }
+
+    private static async Task SingleCrystal(uint index, ushort option)
+    {
+        var store = new InMemoryGrowthStore();
+        var executor = new LocalClient110GrowthExecutor(store, new StubGrowthCatalog(), new SeedOnlyExecutor(),
+            clock: () => 1_750_000_000, seedGenerator: () => 1);
+        await using var session = new GameSession(8, executor);
+        var target = MakeEquipment(0, 9, 10510001, 14, 105, new(123, 1001, 1002, 1003, 1004));
+        var crystal = MakeStackable(65, 3600003, 2);
+        var (account, assets) = BuildTownSessionState(session.Id, [target, crystal]);
+        store.Seed(account, assets);
+        await session.SubmitAsync(new SeedCommand(account, assets));
+        var context = new RouteContext(session, (_, _) => ValueTask.CompletedTask, (_, _) => ValueTask.CompletedTask)
+            { Client110Bridge = true };
+        var result = await Client110GrowthModule.HandleCrystalAction507Async(
+            new(65, 0, 0, 344, 9, (index << 16) | option), 1, context, default);
+        if (index > 3 || option == 0)
+        {
+            Check.Equal("Client110OptionCrystalRejected", result.Outcome);
+            Check.True(LocalItemRules.SameAssets(assets, store.CurrentAssets));
+        }
+        else
+        {
+            Check.Equal("Client110OptionCrystalUsed", result.Outcome);
+            var rows = LocalItemRules.All(store.CurrentAssets);
+            Check.Equal(1u, rows.Single(r => r.InstanceId == crystal.InstanceId).Count);
+            Check.True(rows.Single(r => r.InstanceId == target.InstanceId).Attributes.Epic110Options
+                is { Option0: 1001, Option1: 1002, Option2: 1008, Option3: 1004, OptionExp: 123 });
+        }
+    }
+
+    private static Task CrystalSelection()
+    {
+        var target = MakeEquipment(0, 9, 10510001, 14, 105, new(123, 1001, 1002, 1003, 1004));
+        var (account, assets) = BuildTownSessionState(Guid.NewGuid(), [target, MakeStackable(65, 3600003, 2)]);
+        var cmd = new LocalClient110OptionLotteryCommand(1, 0, 9, 10510001, 0, 65);
+        foreach (var invalid in new[] { cmd with { LockedOptionMask = 15 }, cmd with { SingleChangeSlot = 2 },
+                     cmd with { SingleChangeOptionId = 1008 } })
+            Check.Throws<InvalidDataException>(() =>
+                LocalClient110GrowthRules.Plan(account, assets, invalid, new StubGrowthCatalog(), 1_750_000_000, 1));
         return Task.CompletedTask;
     }
 

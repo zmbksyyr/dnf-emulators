@@ -990,6 +990,12 @@ public static partial class LocalClient110GrowthRules
     {
         if (cmd.TargetList is not (0 or 3) || (cmd.LockedOptionMask & ~0x0F) != 0)
             throw new InvalidDataException("Invalid option lottery target or lock mask");
+        bool single = cmd.SingleChangeSlot != byte.MaxValue || cmd.SingleChangeOptionId != 0;
+        if (single && (cmd.SingleChangeSlot > 3 || cmd.SingleChangeOptionId == 0 || cmd.IsLevelReroll
+                       || cmd.IsEquipmentLottery || cmd.LockedOptionMask != 0))
+            throw new InvalidDataException("Invalid single option crystal selection");
+        if (cmd.LockedOptionMask == 0x0F)
+            throw new InvalidDataException("At least one option must be available to reroll");
 
         var rows = LocalItemRules.All(before);
         var target = rows.SingleOrDefault(r => r.Location == cmd.TargetList && r.Slot == cmd.TargetSlot)
@@ -1140,7 +1146,7 @@ public static partial class LocalClient110GrowthRules
                 ulong rolledExp = Math.Max(currentOpt.OptionExp, catalog.ExpForLevel(rolledLv));
                 nextOpt = currentOpt with { OptionExp = rolledExp };
             }
-            else if (cmd.SingleChangeSlot <= 3 && cmd.SingleChangeOptionId != 0)
+            else if (single)
             {
                 // C507 Action=344 指定更改单条词条魔方
                 var validPool = catalog.ValidCustomOptions(target.Template.TemplateId, target.Template.WornSlot);
