@@ -51,6 +51,10 @@ public static class Client110HostPartyTests
         yield return ("110CN B8 party C13 still applies after an unrelated party rename",()=>DelayedRemoval(RemovalRace.LeaveRenamed));
         yield return ("110CN B8 party old C11 acceptance cannot consume a replacement invitation",()=>DelayedAnswer(true));
         yield return ("110CN B8 party old C11 refusal cannot consume a replacement invitation",()=>DelayedAnswer(false));
+        yield return ("110CN B46 party queued refusal cannot clear a repeat invitation",()=>DelayedDecline(0,1,false));
+        yield return ("110CN B46 party queued refusal cannot clear a reciprocal invitation",()=>DelayedDecline(1,0,false));
+        yield return ("110CN B46 party queued refusal cannot contradict a successful join",()=>DelayedDecline(0,1,true));
+        yield return ("110CN B46 party unrelated invitation still allows the queued refusal",()=>DelayedDecline(2,1,false));
         yield return ("110CN B5 party refused N7 releases the same sender's retry and queues it only once", () => RefusedInvitation(false));
         yield return ("110CN B5 party refused N7 leaves the receiver available to another sender", () => RefusedInvitation(true));
         yield return ("110CN B5 party failed application preserves the accepting leader and original roster", () => FailedPeerList(1));
@@ -1035,6 +1039,44 @@ public static class Client110HostPartyTests
         Check.Equal(f.Players[recipient].Identity, invitation.Invitee);
         Check.Equal(1, f.Sent.SelectMany(frames => frames).Count(p => p.Class == 0 && p.Opcode == 7));
         Check.True(f.Sent[recipient].Any(p => p.Class == 0 && p.Opcode == 7));
+    }
+
+    private static async Task DelayedDecline(int sender,int receiver,bool joinBeforeWrite)
+    {
+        await using var f=await PartyHostFixture.CreateAsync(true,3);
+        for(int i=0;i<3;i++)
+            await f.SendAsync(i,2,BuildUdpRegister(port:(ushort)(8001+i)),(ushort)(100+i));
+        byte[] Invite(int target)=>new PacketWriter(13).U16(f.Players[target].Identity.Character).U8(0).U32(123).U16(0).U32(0).Bytes();
+        Check.Equal("LocalPartyInvited",(await f.SendAsync(0,10,Invite(1),1)).Outcome);
+
+        // Retain the exact N8 guard that the connection will run again at write time.
+        var original=f.Contexts[0];
+        Func<bool>? canWrite=null;
+        f.Contexts[0]=original with {TrySendBatch=(frames,guard)=>
+        {
+            if(frames.Count==1&&PacketCodec.Decode(frames[0],TransportKind.Game,PacketDirection.ServerToClient)
+                is {Class:0,Opcode:8} refusal)
+            {
+                Check.Bytes(LocalPartyPeerPackets.Declined(f.Players[1].Identity.Character,0),refusal.Body);
+                Check.True(guard());
+                canWrite=guard;
+                return true;
+            }
+            return original.TrySendBatch!(frames,guard);
+        }};
+        var no=new PacketWriter(9).U16(f.Players[0].Identity.Character).U8(0).U32(0).U16(0x85).Bytes();
+        Check.Equal("LocalPartyDeclined",(await f.SendAsync(1,11,no,2)).Outcome);
+        f.Contexts[0]=original;
+        Check.True(canWrite is not null&&canWrite());
+
+        Check.Equal("LocalPartyInvited",(await f.SendAsync(sender,10,Invite(receiver),3)).Outcome);
+        var replacement=f.World.InvitationFor(f.Players[receiver].Session)!;
+        Check.True(f.World.Pending(replacement));
+        var yes=new PacketWriter(7).U16(f.Players[sender].Identity.Character).U8(0).U32(0).Bytes();
+        if(joinBeforeWrite)Check.Equal("LocalPartyJoined",(await f.SendAsync(receiver,11,yes,4)).Outcome);
+        Check.Equal(sender==2,canWrite!());
+        if(!joinBeforeWrite)Check.Equal("LocalPartyJoined",(await f.SendAsync(receiver,11,yes,4)).Outcome);
+        Check.Equal(2,f.World.For(f.Players[receiver].Identity)!.Members.Length);
     }
 
     private static async Task DelayedAnswer(bool accept)

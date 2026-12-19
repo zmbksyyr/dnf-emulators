@@ -108,6 +108,21 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             &&invitation.Inviter.IsCurrent()&&invitation.Invitee.IsCurrent();
     }
 
+    // N8 identifies a responder but has no invitation generation. A late rejection must
+    // not clear a new invitation between these players or contradict a successful join.
+    public bool CanSendDecline(LocalPartyInvitation declined)
+    {
+        var snapshot=_owner.Snapshot;
+        var sender=declined.Inviter;var responder=declined.Invitee;
+        if(!snapshot.Active||snapshot.Get<LocalPartyWorldState>() is not {} state
+            ||!sender.IsCurrent(false)||!responder.IsCurrent(false))return false;
+        bool PendingBetween(LocalPartyIdentity from,LocalPartyIdentity to)
+            =>state.Invitations.TryGetValue(to.Session.Id,out var pending)
+                &&pending.Inviter==from&&pending.Invitee==to&&!Expired(pending,_clock);
+        return !PendingBetween(sender,responder)&&!PendingBetween(responder,sender)
+            &&state.For(sender)?.Members.Any(member=>member.Identity==responder)!=true;
+    }
+
     public Task<LocalPartyChange> SetAsync(LocalPartyIdentity identity,LocalPartyPreferences preferences,CancellationToken token=default)
         =>SubmitAsync(new Set(identity,preferences),token);
     public Task<LocalPartyChange> InviteAsync(LocalPartyIdentity from,LocalPartyIdentity to,uint peer,CancellationToken token=default)

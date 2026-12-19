@@ -284,11 +284,13 @@ public sealed partial class LocalPartyModule
         return recipient.TrySendBatch(frames,()=>world.Pending(invitation));
     }
 
-    private static void Decline(LocalPartyInvitation invitation,uint rawValue,RouteContext source)
+    private void Decline(LocalPartyInvitation invitation,uint rawValue,RouteContext source)
     {
         var recipient=Find(source,invitation.Inviter);
-        recipient?.TrySendBatch?.Invoke([Frame(8,LocalPartyPeerPackets.Declined(invitation.Invitee.Character,rawValue))],
-            ()=>invitation.Inviter.IsCurrent(false)&&invitation.Invitee.IsCurrent(false));
+        if(recipient?.TrySendBatch is not {} send)return;
+        send([Frame(8,LocalPartyPeerPackets.Declined(invitation.Invitee.Character,rawValue))],
+            ()=>recipient.Client110Bridge?world.CanSendDecline(invitation)
+                :invitation.Inviter.IsCurrent(false)&&invitation.Invitee.IsCurrent(false));
     }
 
     private static IEnumerable<byte[]> Actor(RouteContext peer,RouteContext? recipient=null)
