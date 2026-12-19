@@ -19,6 +19,16 @@ public static partial class Client110EndgameEntryCostTests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B74 dungeon queued admission notices retire on same-character reselection",
+            () => AdmissionNotices(NoticeCase.Queued));
+        yield return ("110CN B74 dungeon admission notices skip a later login before the first write",
+            () => AdmissionNotices(NoticeCase.Relogin));
+        yield return ("110CN B74 dungeon guarded admission write retires while waiting on the queue",
+            () => AdmissionNotices(NoticeCase.Waiting));
+        yield return ("110CN B74 dungeon direct admission notices stop between bag and fatigue after switching",
+            () => AdmissionNotices(NoticeCase.Switched));
+        yield return ("110CN B74 dungeon admission notices keep bag then fatigue for the charged selection",
+            () => AdmissionNotices(NoticeCase.Current));
         yield return ("110CN B47 dungeon material entry and zero-fatigue retry share effective pass deadlines",
             () => WithAdmissionExpiryPolicy(MaterialAdmissionExpiry));
         yield return ("110CN B47 dungeon Wisdom retries respect the supplied time and relative expiry policy",
@@ -49,6 +59,59 @@ public static partial class Client110EndgameEntryCostTests
             HigherDungeonDifficultyMatchedTicketsAndZeroFatigueFallback);
         yield return ("110CN Wisdom and Watcher prioritize soonest-expiring passes and event/limited time guide stones over permanent stones",
             WisdomAndWatcherEventStoneAndExpiryPassPriority);
+    }
+
+    private enum NoticeCase { Queued, Relogin, Waiting, Switched, Current }
+
+    private static async Task AdmissionNotices(NoticeCase scenario)
+    {
+        await using var session = new GameSession(8, new SeededExecutor(new FoundationExecutor()));
+        var (account, assets) = CreateAccountAndAssets(session.Id, 3010, "Charged", 126, []);
+        var channel = new LocalChannelState(LocalChannelKind.Town, Ready: true) { SelectionGeneration = 7 };
+        await session.SubmitAsync(new SeedSnapshotCommand(account, assets, channel));
+        var outcome = new LocalCommerceOutcome(LocalCommerceStatus.EndgameAdmitted, account, assets)
+            { ConsumedTicketId = 10350759, ChargedFatigue = 30 };
+        var sent = new List<ushort>();
+        static ushort Opcode(byte[] raw) => PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient).Opcode;
+        async ValueTask Send(byte[] frame, CancellationToken token)
+        {
+            sent.Add(Opcode(frame));
+            if (scenario == NoticeCase.Switched && sent.Count == 1)
+            {
+                var (other, inventory) = CreateAccountAndAssets(session.Id, 3011, "Other", 156, []);
+                await session.SubmitAsync(new SeedSnapshotCommand(other, inventory, channel with { SelectionGeneration = 8 }), token);
+            }
+        }
+        var context = new RouteContext(session, Send, (_, _) => ValueTask.CompletedTask);
+        Func<bool>? queued = null;
+        if (scenario == NoticeCase.Queued)
+            context = context with { TrySendBatch = (frames, guard) =>
+            {
+                Check.True(frames.Select(Opcode).SequenceEqual(new ushort[] { 13, 36 }));
+                queued = guard;
+                return true;
+            }};
+        if (scenario == NoticeCase.Waiting)
+            context = context with { SendCompletedAsync = async (frame, guard, token) =>
+            {
+                Check.True(guard?.Invoke() == true);
+                await session.SubmitAsync(new SeedSnapshotCommand(account, assets, channel with { SelectionGeneration = 8 }), token);
+                if (!guard!()) throw new LocalPlayerProjectionStaleException();
+                await Send(frame, token);
+            }};
+        var member = new Client110EndgameEntryCostHelper.MemberTarget(context, account.Account, 3010, "Charged",
+            scenario == NoticeCase.Queued ? (ushort)0 : (ushort)3);
+        if (scenario == NoticeCase.Relogin)
+            await session.SubmitAsync(new SeedSnapshotCommand(account with { Epoch = 2 }, assets with { Epoch = 2 }, channel));
+        await Client110EndgameEntryCostHelper.SyncAfterAdmissionAsync(member, outcome, default);
+        if (scenario == NoticeCase.Queued)
+        {
+            Check.True(queued?.Invoke() == true);
+            await session.SubmitAsync(new SeedSnapshotCommand(account, assets, channel with { SelectionGeneration = 8 }));
+            Check.True(!queued!(), "An old admission batch must not reach a later selection of the same character");
+        }
+        ushort[] expected = scenario switch { NoticeCase.Current => [13, 36], NoticeCase.Switched => [13], _ => [] };
+        Check.True(sent.SequenceEqual(expected), "Unexpected admission notice for the current selection");
     }
 
     private static Task LindsayExchange(string path, string profile)

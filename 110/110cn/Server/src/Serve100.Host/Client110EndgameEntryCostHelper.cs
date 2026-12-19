@@ -74,7 +74,22 @@ internal static class Client110EndgameEntryCostHelper
         ushort CharacterId,
         string CharacterName,
         ushort Sequence,
-        LocalCommerceOwnerScope? ExpectedScope = null);
+        LocalCommerceOwnerScope? ExpectedScope = null)
+    {
+        // Capture the recipient before waiting on any member. Bakal already supplies
+        // the original selection when it defers synchronization until raid start.
+        public LocalCommerceOwnerScope? NoticeScope { get; } = ExpectedScope ?? Capture(Context, Account, CharacterId);
+
+        private static LocalCommerceOwnerScope? Capture(RouteContext context, string account, ushort character)
+        {
+            var snapshot = context.Session.Snapshot;
+            if (!snapshot.Active || snapshot.Get<LocalAccountSnapshot>() is not { } owner
+                || owner.Account != account || owner.Selected?.Id != character || !LocalEntryRules.Owns(owner, context.Session.Id))
+                return null;
+            return new(account, owner.OwnerGuid, owner.Epoch, character,
+                snapshot.Get<LocalChannelState>()?.SelectionGeneration ?? 0);
+        }
+    }
 
     internal sealed record ChargeResult(
         bool Success,
@@ -265,6 +280,17 @@ internal static class Client110EndgameEntryCostHelper
     internal static async ValueTask SyncAfterAdmissionAsync(
         MemberTarget member, LocalCommerceOutcome outcome, CancellationToken token, bool bestEffort = false)
     {
+        var session = member.Context.Session;
+        if (member.NoticeScope is not { } scope || scope.Owner != session.Id
+            || !scope.Matches(outcome.Account, session.Snapshot.Get<LocalChannelState>()))
+            return;
+        bool Current()
+        {
+            var snapshot = session.Snapshot;
+            return snapshot.Active && snapshot.Get<LocalAccountSnapshot>() is { } owner
+                && LocalEntryRules.Owns(owner, session.Id) && scope.Matches(owner, snapshot.Get<LocalChannelState>());
+        }
+        if (!Current()) return;
         var notices = new List<byte[]>(2);
         if (outcome.ConsumedTicketId != 0 && outcome.Assets is { } updatedAssets)
         {
@@ -283,13 +309,23 @@ internal static class Client110EndgameEntryCostHelper
         {
             if (member.Context.TrySendBatch is { } enqueue && member.Sequence == 0)
             {
-                enqueue(notices, () => member.Context.Session.Snapshot.Active);
+                enqueue(notices, Current);
             }
             else
             {
                 foreach (var frame in notices)
-                    await member.Context.SendAsync(frame, token);
+                {
+                    if (!Current()) return;
+                    if (member.Context.SendCompletedAsync is { } send)
+                        await send(frame, Current, token);
+                    else
+                        await member.Context.SendAsync(frame, token);
+                }
             }
+        }
+        catch (LocalPlayerProjectionStaleException)
+        {
+            // Retiring a selection only cancels its notices, never the committed charge.
         }
         catch (Exception) when (bestEffort)
         {
