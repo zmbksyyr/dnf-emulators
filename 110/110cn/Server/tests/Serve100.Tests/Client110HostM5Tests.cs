@@ -31,6 +31,9 @@ public static class Client110HostM5Tests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B140 town pending entry snapshot uses the latest coordinates after movement",()=>EntryPosition(false,true));
+        yield return ("110CN B140 town special lobby entry uses the updated temporary position",()=>EntryPosition(true,true));
+        yield return ("110CN B140 town a stationary actor retains its original entry position",()=>EntryPosition(false,false));
         yield return ("110CN B139 town stale removal cannot erase a same-scene reconnect",()=>QueuedTownDeparture(false,38));
         yield return ("110CN B139 town stale area exit cannot hide a returning actor",()=>QueuedTownDeparture(true,38));
         yield return ("110CN B139 town a reconnect in another town still clears the previous model",()=>QueuedTownDeparture(false,39));
@@ -917,6 +920,46 @@ public static class Client110HostM5Tests
         }
         Check.Equal(returnTown != 38, departure.Current());
         Check.Equal(returnTown == 38 ? 1 : 0, pending.Count(row => row.Opcode == LocalEntryPackets.RosterOpcode && row.Current()));
+    }
+
+    private static async Task EntryPosition(bool special, bool move)
+    {
+        await using var fixture = new HostM5Fixture();
+        var lobby = new LocalChannelState(LocalChannelKind.SpecialLobby, true, new LocalTownPoint(146, 1, 500, 220, 5))
+        {
+            SpecialChannelId = 81, RelaxedClient110Admission = true, SelectionGeneration = 1
+        };
+        var actor = special
+            ? await fixture.AddPeerAsync(53, "走动甲", 146, 1, 81, LocalEntryPhase.Selected, customChannel: lobby)
+            : await fixture.AddPeerAsync(53, "走动甲", 38, 0, x: 500, y: 220);
+        var viewer = special
+            ? await fixture.AddPeerAsync(54, "进城乙", 146, 0, 81, LocalEntryPhase.Selected,
+                customChannel: lobby with { Position = new LocalTownPoint(146, 0, 562, 234, 5) })
+            : await fixture.AddPeerAsync(54, "进城乙", 38, 0, phase: LocalEntryPhase.Selected);
+        var entering = viewer with
+        {
+            SendAsync = async (raw, ct) =>
+            {
+                await viewer.SendAsync(raw, ct);
+                if (!move || fixture.Frames[viewer.Session].Last().Opcode != LocalEntryPackets.RosterOpcode) return;
+                var owner = actor.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+                var moved = owner.Selected! with { X = 620, Y = 245 };
+                await actor.Session.SubmitAsync(special
+                    ? new SetStateCommand(owner, lobby with { Position = new LocalTownPoint(146, 1, 620, 245, 5) })
+                    : new SetStateCommand(owner with { Selected = moved, Characters = [moved] }), ct);
+            }
+        };
+        if (special)
+            await fixture.DispatchAsync(entering, LocalEntryPackets.TownChangeOpcode, C36Body110(146, 1, 510, 202, 5, 146, 0));
+        else
+            await fixture.DispatchAsync(entering, LocalEntryPackets.SyncOpcode, []);
+        var frames = fixture.Frames[viewer.Session];
+        Check.Equal(2, frames.Count);
+        Check.Equal(LocalEntryPackets.RosterOpcode, frames[0].Opcode);
+        Check.Equal(special ? LocalEntryPackets.AreaOpcode : LocalEntryPackets.TownOpcode, frames[1].Opcode);
+        int offset = special ? 10 : 12;
+        Check.Equal((ushort)(move ? 620 : 500), BinaryPrimitives.ReadUInt16LittleEndian(frames[1].Body.AsSpan(offset)));
+        Check.Equal((ushort)(move ? 245 : 220), BinaryPrimitives.ReadUInt16LittleEndian(frames[1].Body.AsSpan(offset + 2)));
     }
 
     private static async Task DeferredTownAudience()

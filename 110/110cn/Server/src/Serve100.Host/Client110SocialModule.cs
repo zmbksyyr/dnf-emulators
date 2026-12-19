@@ -1674,6 +1674,16 @@ public static class Client110SocialModule
             {
                 bool ViewerCurrent() => StillHere(context, actorIdentity);
                 bool Visible(ReadyPeer peer) => StillHere(peer.Context, peer.Identity);
+                LocalCharacterView? PositionNow(ReadyPeer peer, LocalCharacterView view)
+                {
+                    // A peer may have moved while this connection waited for roster writes.
+                    var snapshot = peer.Context.Session.Snapshot;
+                    if (CaptureReady(peer.Context, snapshot, requireTownScene: true) is not { } latest
+                        || TownIdentity.Capture(snapshot, latest) != peer.Identity
+                        || latest.Town != targetTown || latest.Area != targetArea || !Visible(peer))
+                        return null;
+                    return view with { X = latest.X, Y = latest.Y, Direction = latest.Direction, AreaState = (byte)(latest.State | 1) };
+                }
                 async ValueTask<bool> SendViewAsync(byte[] frame, Func<bool> current)
                 {
                     if (!current()) return false;
@@ -1705,17 +1715,30 @@ public static class Client110SocialModule
                     if (specialLobby)
                     {
                         // 特殊频道大厅/准备房间/巴卡尔营地对齐 100 级团本通道：发 N2 Mode 0 + N23 (Area) 单人增量入场，绝不发 N24 覆盖整个场景。
-                        await SendViewAsync(PeerAreaFrame110(otherView, current, packet.Sequence), Current);
+                        if (PositionNow(peer, otherView) is { } area)
+                            await SendViewAsync(NoticeFrame(LocalEntryPackets.AreaOpcode,
+                                Client110EntryPackets.Area(area), packet.Sequence), Current);
                     }
                     else shown.Add((peer, otherView));
                 }
 
                 // A stale member must not cancel other actors' positions. Each retry removes
                 // at least one original member and never admits a late arrival.
-                shown.RemoveAll(row => !Visible(row.Peer));
                 while (shown.Count > 0 && ViewerCurrent())
                 {
-                    var views = shown.Select(row => row.View).ToArray();
+                    var views = new List<LocalCharacterView>(shown.Count);
+                    for (int index = 0; index < shown.Count;)
+                    {
+                        var row = shown[index];
+                        if (PositionNow(row.Peer, row.View) is not { } position)
+                        {
+                            shown.RemoveAt(index);
+                            continue;
+                        }
+                        views.Add(position);
+                        index++;
+                    }
+                    if (views.Count == 0) break;
                     var town = NoticeFrame(LocalEntryPackets.TownOpcode,
                         Client110SocialPackets.TownSnapshot(targetTown, targetArea, views), packet.Sequence);
                     if (await SendViewAsync(town, () => ViewerCurrent() && shown.All(row => Visible(row.Peer)))
