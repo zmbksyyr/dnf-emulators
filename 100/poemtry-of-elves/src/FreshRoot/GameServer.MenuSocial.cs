@@ -100,7 +100,7 @@ public sealed partial class GameServer
     {
         if(!CurrentPlayer(s))return;
         var row=s.Selected;
-        var name=op==136?ContactBook.ReadFriendAddName(body):ContactBook.ReadName(body);
+        var name=op is 136 or 290?ContactBook.ReadFriendAddName(body):ContactBook.ReadName(body);
         CharRow target=null;
         if(name!=null)
         {
@@ -114,14 +114,21 @@ public sealed partial class GameServer
         }
         else if(body.Length==2&&_online.TryGetValue(BinaryPrimitives.ReadUInt16LittleEndian(body),out var peer)
             &&CurrentPlayer(peer)&&SharesTown(s,peer))target=peer.Selected;
-        if(target!=null&&(op==60||op==136)&&_store.Contacts(target).Blocks(row.Id))target=null;
-        var editOp=op==136?60:op;
+        if(target!=null&&(op is 60 or 136 or 290)&&_store.Contacts(target).Blocks(row.Id))target=null;
+        var editOp=op is 136 or 290?60:op;
         var saved=target!=null&&CurrentPlayer(s)&&s.Selected.Id==row.Id?_store.EditContact(row,editOp,target):null;
         if(saved!=null)ApplyTicketRow(s,saved);
         _log.Write($"contacts char={row.Id} op={op} length={body.Length} updated={saved!=null}");
         await SendAsync(stream,s,1,op,saved!=null?Packets.Ack():Packets.Fail(20),"contact-edit");
         if(saved!=null&&op is 118 or 119)
             await SendAsync(stream,s,1,120,ContactBook.NamesPacket(_store.Contacts(saved).Blocked,true),"contact-blacklist");
+        if(saved!=null&&op is 136 or 290)
+        {
+            var rows=new List<FriendListRow>();
+            var targets=new List<CharRow>();
+            CollectFriendList(saved,true,rows,targets);
+            await SendAsync(stream,s,0,FriendPackets.FriendListNoticeOpcode,FriendPackets.FriendList(true,rows),"friend-list273");
+        }
     }
 
     // The same visibility and leader checks used by the invitation flow apply to browsing.

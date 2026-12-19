@@ -2576,3 +2576,59 @@ using (var lkDb=new TestDatabase("inventory_lock"))
         "stale player trade commit rolls back");
     Console.WriteLine("PASS C136 friend add and player trade state helpers");
 }
+// 冒险团好友刷新协议：C1676 应答的 N273/N1690/N1364/N1365 与 C1431/C1675 解析。
+{
+    static byte[] Cat(params byte[][] parts)
+    {
+        var all = new List<byte>();
+        foreach (var p in parts) all.AddRange(p);
+        return all.ToArray();
+    }
+    var groups = FriendPackets.AccountFriendGroups(AccountFriendBook.DefaultGroups());
+    Check(groups.Length == 48 && groups[0] == 0 && BitConverter.ToUInt32(groups, 1) == 8
+        && FriendPackets.DecodeText(groups.AsSpan(5, 8).ToArray()) == "我的好友",
+        "N1690 four friend groups without count byte");
+    var accInfo = FriendPackets.AccountFriendInfo(new[]
+    {
+        new AccountFriendInfoRow(0, 1, "宁小白", 66, 8, 0, 0, "宁小白", "好友", 0, false, 1, 0, 0)
+    });
+    Check(accInfo[0] == 1 && accInfo[1] == 0 && accInfo[2] == 0 && accInfo[3] == 1
+        && BitConverter.ToUInt32(accInfo, 4) == 6,
+        "N1364 account friend info row header");
+    var accRequests = FriendPackets.AccountFriendRequests(new[]
+    {
+        new AccountFriendRequestRow(0, "脆皮乳猪", "hello", 2000000000u)
+    });
+    Check(accRequests[0] == 1 && accRequests[1] == 0 && BitConverter.ToUInt32(accRequests, 2) == 8,
+        "N1365 account friend request snapshot");
+    var accList = FriendPackets.FriendList(true, new[]
+    {
+        new FriendListRow(1, 2, "脆皮乳猪", 66, 8, 0, 1)
+    });
+    Check(BitConverter.ToUInt32(accList, 0) == 0 && BitConverter.ToUInt32(accList, 4) == 1
+        && accList[8] == 1 && BitConverter.ToUInt16(accList, 9) == 2 && accList[11] == 8,
+        "N273 character friend list full rows");
+    var addBody = Cat(FriendPackets.Block("脆皮乳猪", 24), FriendPackets.Block("加个好友", 48),
+        new byte[] { 1 }, FriendPackets.Block("备注", 48));
+    var parsedAdd = FriendPackets.ReadAddRequest(addBody);
+    Check(parsedAdd != null && parsedAdd.AdventureName == "脆皮乳猪" && parsedAdd.Message == "加个好友"
+        && parsedAdd.GroupIndex == 1 && parsedAdd.Memo == "备注",
+        "C1431 account friend add request parse");
+    Check(FriendPackets.FriendAddReply(true).SequenceEqual(new byte[] { 1 })
+        && FriendPackets.FriendAddReply(false, 18).SequenceEqual(new byte[] { 0, 18, 0 }),
+        "account friend add reply layout");
+    var groupReq = new byte[61];
+    for (int i = 0; i < 4; i++)
+    {
+        groupReq[13 + i] = (byte)i;
+        var nameBytes = FriendPackets.Block("组" + i, 10);
+        Array.Copy(nameBytes, 4, groupReq, 17 + i * 11, nameBytes.Length - 4);
+    }
+    var parsedGroups = FriendPackets.ReadUpdateGroupsRequest(groupReq);
+    Check(parsedGroups != null && parsedGroups.Length == 4 && parsedGroups[2].Icon == 2
+        && parsedGroups[2].Name == "组2", "C1675 account friend group update parse");
+    var defaultBook = AccountFriendBook.Normalize(null);
+    Check(defaultBook.Groups.Length == 4 && defaultBook.Groups.All(g => g.Name.Length > 0),
+        "account friend default groups are initialized");
+    Console.WriteLine("PASS account friend refresh protocol builders and parsers");
+}

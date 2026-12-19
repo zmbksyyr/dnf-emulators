@@ -4565,7 +4565,19 @@ public sealed partial class GameServer
         case 118:
         case 119:
         case 136:
+        case 290:
             await HandleContactAsync(stream,s,op,body);
+            break;
+        case 1676:
+            await HandleFriendRefreshAsync(stream,s,body);
+            break;
+        case 1431:
+        case 1432:
+        case 1433:
+        case 1434:
+        case 1435:
+        case 1675:
+            await HandleAccountFriendAsync(stream,s,op,body);
             break;
         case 379:
             if(body.Length<=16)await ListTownPartiesAsync(stream,s);
