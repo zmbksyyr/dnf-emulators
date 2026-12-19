@@ -37,6 +37,10 @@ internal static partial class AssetsTests
         Check.Equal((byte)0,equipped.Attributes.Binding);Check.Equal((byte)0,equipped.Raw119[13]);
         Check.Equal((byte)0,LocalAssetsModule.ItemView(equipped).Binding);
         Check.True(LocalItemRules.SameQuantities(assets,worn),"first wear unseal must conserve the frozen quantity");
+        // Full gameplay-plan validation (also used by the SQLite move commit)
+        // must accept the sanctioned seal bit transition as the same instance.
+        var wornAccount=account with {Selected=account.Selected! with {Revision=worn.Revision,Worn=worn.Worn}};
+        LocalAssetsRules.ValidateGameplayPlan(wornAccount,assets,wornAccount.Selected!,worn);
         LocalAssetsRules.Validate(worn,account with {Selected=account.Selected! with {Revision=worn.Revision,Worn=worn.Worn}});
 
         // Moving between bag slots is not wearing: the seal remains.

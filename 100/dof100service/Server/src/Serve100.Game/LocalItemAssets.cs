@@ -275,13 +275,9 @@ public static class LocalItemRules
             // First wear clears the binding/seal flag on an originally sealed
             // instance. That is a state change of the same asset, not a change
             // in its frozen quantity identity; both raw byte copies normalize.
-            var attributes=row.Attributes;
-            var raw=row.Raw119;
-            if(row.Template.InitialSealed&&row.Attributes.Binding is 0 or 1&&raw.Length==119&&raw[13] is 0 or 1)
-            {
-                attributes=attributes with {Binding=0};
-                raw=raw.SetItem(13,(byte)0);
-            }
+            var identity=LocalBindingOnWearRules.FrozenIdentity(row);
+            var attributes=identity.Attributes;
+            var raw=identity.Raw119;
             if(row.Template.Kind==LocalItemKind.Stackable)raw=raw.Skip(10).ToImmutableArray();
             return JsonSerializer.Serialize(new {row.Template,Attributes=attributes,Raw119=raw,row.Detail});
         }).ToDictionary(group=>group.Key,group=>group.Sum(row=>(long)row.Count));
