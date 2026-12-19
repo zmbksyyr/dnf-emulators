@@ -4,6 +4,7 @@ using Serve100.Host;
 using Serve100.Infrastructure;
 using Serve100.Infrastructure.Resources;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
@@ -35,6 +36,7 @@ internal static class BattlePassTests
         yield return("Battle Pass owner route publishes committed claim and retries state after send failure",Route);
         yield return("Battle Pass rejected claims show native text without changing rewards or disguising success",ClaimFailureFeedback);
         yield return("Battle Pass approved maximum bonus consumes one threshold atomically and keeps remainder",MaximumBonus);
+        yield return("Battle Pass EV2520 padded Lv1 basic claim capture keeps native reply order",Ev2520ClaimCapture);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual100 Battle Pass SKU prices PVF level rewards and native template ownership",Actual);}
@@ -205,6 +207,83 @@ internal static class BattlePassTests
             &&LocalBattlePassRules.Claimed(f.Account.Premium.BattlePass,level,1)));
         await f.Reconnect(Guid.NewGuid());
         Check.Throws<InvalidDataException>(()=>LocalBattlePassRules.Claim(f.Account,f.Assets,new(1,1,50),Definition,items,DateTimeOffset.UtcNow));
+    }
+    private static async Task Ev2520ClaimCapture()
+    {
+        // Frozen native capture (EV2520 Lv.1 basic tier): 19-byte application body padded to 32 bytes.
+        var wireBody=Convert.FromHexString("00008C6100000000B8E809450100000100000000000000000000000000000000");
+        var claim=wireBody[..19];
+        Check.Equal(32,wireBody.Length);
+        Check.Throws<ProtocolException>(()=>LocalBattlePassPackets.ReadClaim(wireBody));
+        Check.Equal(((byte)0,(byte)0,1),LocalBattlePassPackets.ReadClaim(claim));
+        Check.True(claim.Length==19&&claim[13]==0&&claim[14]==0);
+
+        bool previous=NativeGameCodec.Enabled;
+        NativeGameCodec.Enabled=true;
+        try
+        {
+            _=LocalBattlePassModule.Routes([],()=>null).ToList();
+            var raw=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,1768,35,wireBody);
+            WirePacket? selected=null;
+            foreach(var cut in NativeGameCodec.LengthCandidates(raw))
+            {
+                var trial=PacketCodec.Decode(cut,TransportKind.Game,PacketDirection.ClientToServer);
+                if(BodyProbes.For(1768)?.Accepts(trial)==true){selected=trial;break;}
+            }
+            Check.True(selected is not null);
+            Check.Bytes(claim,selected!.Body);
+            Check.Equal(((byte)0,(byte)0,1),LocalBattlePassPackets.ReadClaim(selected.Body));
+
+            var f=await QuestCinematicTests.Fixture.Create("battlepass-ev2520-capture");
+            var now=DateTimeOffset.UtcNow;
+            var missions=new LocalBattlePassMissionState
+            {
+                DailyPeriod=LocalBattlePassMissionRules.DailyPeriod(now),WeeklyPeriod=LocalBattlePassMissionRules.WeeklyPeriod(now),
+                Daily=Enumerable.Range(1,6).Select(id=>new LocalBattlePassMissionProgress(id)).ToImmutableArray(),
+                Weekly=Enumerable.Range(23,6).Select(id=>new LocalBattlePassMissionProgress(id)).ToImmutableArray(),
+                Season=Enumerable.Range(42,30).Select(id=>new LocalBattlePassMissionProgress(id)).ToImmutableArray()
+            };
+            var definition=Definition with
+            {
+                Missions=Enumerable.Range(1,84).ToImmutableDictionary(id=>id,id=>new LocalBattlePassMissionDefinition(id,10,200,3,"fixture",-1))
+            };
+            var saved=new LocalBattlePassState(definition.ResourceHash){MissionState=missions};
+            f.Sql("INSERT INTO local_account_battle_pass(account,state_json) VALUES('"+f.Account.Account+"','"
+                +System.Text.Json.JsonSerializer.Serialize(saved).Replace("'","''")+"')");
+            await using var session=new GameSession(8,new LocalBattlePassExecutor(f.Store,definition,new Items(),new SetExecutor()));
+            await f.Reconnect(session.Id);
+            long before=LocalItemRules.All(f.Assets).Where(row=>row.Template.TemplateId==10).Sum(row=>(long)row.Count);
+            await session.SubmitAsync(new SetState(f.Account,f.Assets));
+            Check.True(LocalEntryRules.Owns(session.Snapshot.Get<LocalAccountSnapshot>()!,session.Id));
+            // Production wraps the Battle Pass routes with the shared acquisition projection.
+            var handler=LocalInventoryAcquisitionModule.Routes(LocalBattlePassModule.Routes([],()=>definition))
+                .Single(r=>r.Key.Opcode==1768).Value;
+            var frames=new List<WirePacket>();
+            var context=new RouteContext(session,(bytes,_)=>
+            {
+                frames.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;
+            },(_,_)=>ValueTask.CompletedTask);
+            var result=await handler.HandleAsync(selected!,context,default);
+            Check.Equal("LocalBattlePassClaimed",result.Outcome);
+            // Captured order: ACK1768, bag increment N14, then state projections N1850/N1851/N1852/N1863.
+            Check.True(frames.Select(frame=>frame.Opcode).SequenceEqual(new ushort[]{1768,14,1850,1851,1852,1863}));
+            Check.Bytes(new byte[]{1},frames[0].Body);
+            var delta=frames[1].Body;
+            int rows=System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(delta.AsSpan(1));
+            Check.True(delta[0]==0&&rows>=1&&delta.Length==3+rows*ItemCore.Width);
+            Check.True(Enumerable.Range(0,rows).Any(i=>
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(delta.AsSpan(3+i*ItemCore.Width+2))==10));
+            Check.Bytes(LocalBattlePassPackets.Info(false,1,0),frames[2].Body);
+            Check.Equal(505,frames[3].Body.Length);
+            Check.Bytes(Convert.FromHexString("01"+new string('0',54)),frames[4].Body);
+            Check.Bytes(new byte[8],frames[5].Body);
+            var current=session.Snapshot.Get<LocalAccountSnapshot>()!;
+            var after=session.Snapshot.Get<LocalAssetsSnapshot>()!;
+            Check.True(LocalBattlePassRules.Claimed(current.Premium.BattlePass,1,0));
+            Check.True(!LocalBattlePassRules.Claimed(current.Premium.BattlePass,1,1));
+            Check.Equal(before+1,LocalItemRules.All(after).Where(row=>row.Template.TemplateId==10).Sum(row=>(long)row.Count));
+        }
+        finally{NativeGameCodec.Enabled=previous;}
     }
     private static Task Actual()
     {
