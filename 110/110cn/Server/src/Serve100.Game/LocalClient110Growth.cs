@@ -697,18 +697,18 @@ public static partial class LocalClient110GrowthRules
         var target = rows.SingleOrDefault(r => r.Location == cmd.TargetList && r.Slot == cmd.TargetSlot)
             ?? throw new InvalidDataException("Option transmit target equipment is absent");
         RequireGrowthEquipment(target, cmd.TargetItemId);
+        if (target.Location == 0 && !LocalItemQuickSlots.OpenInventory(target, before))
+            throw new InvalidDataException("Option transmit target slot is not open");
 
         var debits = ImmutableArray.CreateBuilder<LocalAssetDebit>();
         var nextGameplay = character.Gameplay;
+        var validPool = catalog.ValidCustomOptions(target.Template.TemplateId, target.Template.WornSlot);
         ushort incomingOptionId;
         if (cmd.DictionaryOptionId > 0)
         {
             if (cmd.DictionaryOptionId > ushort.MaxValue)
                 throw new InvalidDataException("Dictionary option ID exceeds native U16 range");
             incomingOptionId = (ushort)cmd.DictionaryOptionId;
-            var validPool = catalog.ValidCustomOptions(target.Template.TemplateId, target.Template.WornSlot);
-            if (!validPool.IsDefaultOrEmpty && !validPool.Contains(incomingOptionId))
-                throw new InvalidDataException("Selected dictionary option is not valid for target equipment");
             nextGameplay = LocalCustomOptionCollectionRules.ConsumeOption(nextGameplay, target.Template.WornSlot, incomingOptionId, 1);
         }
         else
@@ -722,6 +722,8 @@ public static partial class LocalClient110GrowthRules
             RequireGrowthEquipment(material, cmd.MaterialItemId);
             if (material.InstanceId == target.InstanceId || material.Attributes.Locked)
                 throw new InvalidDataException("Option transmit material is locked or identical to target");
+            if (!LocalItemQuickSlots.OpenInventory(material, before) || material.Attributes.Amalgamation is not null)
+                throw new InvalidDataException("Option transmit cannot consume fused or inaccessible equipment");
 
             incomingOptionId = ResolveEffectiveOptions(material, catalog)?.GetOption(cmd.MaterialOptionSlot) ?? 0;
             if (incomingOptionId == 0)
@@ -735,6 +737,9 @@ public static partial class LocalClient110GrowthRules
             nextGameplay = LocalCustomOptionCollectionRules.CollectFromCustomEquipment(
                 nextGameplay, material, catalog, excludeOptionSlot: cmd.MaterialOptionSlot);
         }
+
+        if (!validPool.IsDefaultOrEmpty && !validPool.Contains(incomingOptionId))
+            throw new InvalidDataException("Transferred option is not valid for the target equipment");
 
         long goldCost = 0;
         if (cmd.TicketSlot > 0)

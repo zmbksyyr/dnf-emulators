@@ -25,6 +25,10 @@ public static class Client110ItemsAndGrowthTests
         yield return ("110CN B106 one-click change requires an open source slot", () => EquipChangeGuard(expansion: 0));
         yield return ("110CN B106 one-click change cannot truncate a ticket or equipment slot", () => EquipChangeGuard(wide: true));
         yield return ("110CN B106 one-click change swaps both upgrades and spends one ticket", () => EquipChangeGuard());
+        yield return ("110CN B107 transmit rejects a donor-only option on a same-part target", () => TransmitMaterial(foreign: true));
+        yield return ("110CN B107 transmit cannot destroy an attached film", () => TransmitMaterial(fused: true));
+        yield return ("110CN B107 transmit rejects an unopened material slot", () => TransmitMaterial(closed: true));
+        yield return ("110CN B107 transmit installs an eligible option and consumes only the donor", () => TransmitMaterial());
         yield return ("110CN Phase1 weapon clone avatar box, 110 gift tags, worn quality box, 105/110 inheritance/texture & packets",
             Phase1GiftBoxesQualityAndCraftFlow);
         yield return ("110CN Phase1 22 new Codec padding rules, C507 shifted actions (72/203/242/245/quest tickets) & consumables module",
@@ -106,6 +110,32 @@ public static class Client110ItemsAndGrowthTests
             Check.True(rows.Single(x => x.InstanceId == fresh.InstanceId) is { Location: 3, Slot: 14, Attributes.Reinforcement: 12 });
             Check.True(rows.Single(x => x.InstanceId == worn.InstanceId) is { Location: 0, Slot: 41, Attributes.Reinforcement: 3 });
             Check.Equal(1u, rows.Single(x => x.InstanceId == ticket.InstanceId).Count);
+        }
+        return Task.CompletedTask;
+    }
+
+    private static Task TransmitMaterial(bool foreign = false, bool fused = false, bool closed = false)
+    {
+        var target = MakeEquipment(0, 9, 100051112, 14, 105, new(100, 40001, 40002, 40003, 40004));
+        var donor = MakeEquipment(0, 41, foreign ? 100051113u : 100051112u, 14, 105,
+            foreign ? new LocalEpic110OptionState(100, 41005, 41006, 41007, 41008) : new(100, 40005, 40006, 40007, 40008));
+        if (fused)
+            donor = donor with { Attributes = donor.Attributes with { Amalgamation = new LocalAmalgamationState(100230903) { Group = 6 } } };
+        var (account, assets) = BuildTownSessionState(Guid.NewGuid(), [target, donor]);
+        var before = assets with { BagExpansion = closed ? (ushort)0 : (ushort)8 };
+        LocalAssetsRules.Validate(before, account);
+        var command = new LocalClient110OptionTransmitCommand(1, 0, 9, target.Template.TemplateId, 1,
+            41, donor.Template.TemplateId, 0, 0, 0);
+        LocalClient110GrowthPlan Plan() => LocalClient110GrowthRules.Plan(account, before, command, new MutatedCrystalTestCatalog(), 1_750_000_000, 1);
+        if (foreign || fused || closed)
+            Check.Throws<InvalidDataException>(() => Plan());
+        else
+        {
+            var next = Plan().Assets;
+            var row = LocalItemRules.All(next).Single();
+            Check.Equal(target.InstanceId, row.InstanceId);
+            Check.True(row.Attributes.Epic110Options is { Option1: 40005, TransferredMask: 2 });
+            Check.Equal(50_000L, next.Gold);
         }
         return Task.CompletedTask;
     }
