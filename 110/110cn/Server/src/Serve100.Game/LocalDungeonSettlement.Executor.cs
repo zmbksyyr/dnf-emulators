@@ -869,11 +869,13 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         else if(retryFatigue==0 && run.Definition?.Abaddon!=true&&!LocalGuildDungeonRules.Supported(run.Definition?.Id??0)&&run.Definition?.MaterialEntryCost is null)return Reject("No fatigue available for a retry");
         await entryStore.ValidateLocalCharacterAsync(account,token);
         var before=await ReadAssetsAsync(context,account,token);
-        if(retryFatigue==0 && !LocalStormWrathWeeklyRules.Supports(run.Definition?.Id??0)
+        // A pass shown in the result window may no longer be usable when retry is confirmed.
+        // Check the current inventory before retiring this run. Only the next admission debits it.
+        if(command.Option==0 && !LocalStormWrathWeeklyRules.Supports(run.Definition?.Id??0)
             && run.Definition?.Abaddon!=true && !LocalGuildDungeonRules.Supported(run.Definition?.Id??0)
             && run.Definition?.MaterialEntryCost is {} retryCost
-            && !retryCost.TryPlanAdmission(before,now,fatigueAvailable:false,out _,out _,out _))
-            return Reject("No fatigue available for a retry");
+            && !retryCost.TryPlanAdmission(before,now,fatigueAvailable:retryFatigue is >0,out _,out _,out _))
+            return Reject(retryFatigue==0?"No fatigue available for a retry":retryCost.ShortageMessage());
         var proof=LocalDungeonSettlementRules.ReadEntry(account,before,run,OculusScope(context,account,before,run));
         LocalDungeonSettlementRules.ReadResult(before,run,proof);
         if(command.Option==1&&!old.LayoutSent&&proof.Oculus is null&&run.Definition?.Abaddon!=true
