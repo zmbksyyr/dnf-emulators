@@ -567,12 +567,11 @@ public static partial class LocalEquipmentCraftRules
         var ticketRow=LocalItemRules.All(before).SingleOrDefault(row=>row.Location==0 && row.Slot==command.MaterialSlot)
             ??throw new InvalidDataException("Equipment ticket slot is empty");
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        if(ticketRow.Count==0 || ticketRow.Template.Kind!=LocalItemKind.Stackable || ticketRow.Raw119.Length!=119
-            || !ticketRow.Detail.IsEmpty || ticketRow.Attributes.Locked
-            || LocalFixedExpirationPolicy.IsExpired(ticketRow,now)
-            || ticketRow.InstanceId==source.InstanceId || ticketRow.Raw119[10]!=ticketRow.Attributes.Reinforcement
-            || ticketRow.Raw119[19]!=ticketRow.Attributes.AmplificationType
-            || BinaryPrimitives.ReadUInt16LittleEndian(ticketRow.Raw119.AsSpan(20,2))!=ticketRow.Attributes.AmplificationValue)
+        // A stored slot may be closed. A valid ticket may already have exhausted its trade count.
+        if(ticketRow.InstanceId==Guid.Empty || ticketRow.InstanceId==source.InstanceId || ticketRow.Count==0
+            || ticketRow.Template.Kind!=LocalItemKind.Stackable || ticketRow.Raw119.IsDefault || ticketRow.Detail.IsDefault
+            || !LocalItemQuickSlots.OpenInventory(ticketRow,before) || LocalFixedExpirationPolicy.IsExpired(ticketRow,now)
+            || !LocalItemRules.OrdinaryUsable(ticketRow))
             throw new InvalidDataException("Equipment ticket instance is locked, expired or unsupported");
         var ticket=catalog.FindEquipmentTicket(ticketRow.Template.TemplateId)
             ??throw new InvalidDataException("Equipment ticket resource is unavailable");
@@ -592,9 +591,6 @@ public static partial class LocalEquipmentCraftRules
                 ||ticket.ChancePercent is <1 or >100
                 ||command.ProtectionSlot!=-1||command.NpcMaterialSlot!=-1||command.BookAction!=-1||command.Selection!=-1
                 ||(!isRandomTicket && (ticketRow.Template.FirstBagSlot!=65||ticketRow.Template.LastBagSlot!=120))
-                ||!LocalItemQuickSlots.OpenInventory(ticketRow,before)
-                // A received forge ticket may have exhausted its trade count. Consumption retains that state.
-                ||!LocalItemRules.OrdinaryUsable(ticketRow)
                 ||account.Selected!.Level<ticketRow.Template.MinimumLevel||(account.Selected.Job<=15?(ticketRow.Template.UsableJobs&(1<<account.Selected.Job))==0:account.Selected.Job!=16||ticketRow.Template.UsableJobs!=ushort.MaxValue)
             :command.Method==LocalEquipmentCraftMethod.Forge)
             throw new InvalidDataException("Forge ticket requires its exact native430 mode and complete source");
