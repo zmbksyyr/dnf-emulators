@@ -781,7 +781,8 @@ public static partial class LocalClient110GrowthRules
         long now,
         int seed)
     {
-        if (cmd.NewEquipSlots.Length != 14 || cmd.NewEquipItemIds.Length != 14 || cmd.TicketList != 0 || cmd.TicketSlot < 0)
+        if (cmd.NewEquipSlots.Length != 14 || cmd.NewEquipItemIds.Length != 14 || cmd.TicketList != 0
+            || cmd.TicketSlot is < 0 or > ushort.MaxValue)
             throw new InvalidDataException("Invalid one-click equip change request");
 
         var rows = LocalItemRules.All(before);
@@ -789,7 +790,7 @@ public static partial class LocalClient110GrowthRules
             ?? throw new InvalidDataException("Equip change ticket is absent");
         RequireUsableTicket(ticket, now);
         var meta = catalog.InspectStackable(ticket.Template.TemplateId);
-        if (meta is not { Kind: Client110GrowthItemKind.EquipChangeTicket })
+        if (!LocalItemQuickSlots.OpenInventory(ticket, before) || meta is not { Kind: Client110GrowthItemKind.EquipChangeTicket })
             throw new InvalidDataException("Slot item is not a valid equip change ticket");
 
         var debits = ImmutableArray.Create(new LocalAssetDebit(ticket.InstanceId, 1, ticket));
@@ -803,6 +804,8 @@ public static partial class LocalClient110GrowthRules
             int bagSlot = cmd.NewEquipSlots[i];
             int itemId = cmd.NewEquipItemIds[i];
             if (bagSlot < 0) continue;
+            if (bagSlot > ushort.MaxValue)
+                throw new InvalidDataException("One-click equip change source slot is out of range");
 
             ushort wornSlot = checked((ushort)(12 + i));
             if (wornSlot is 13 or 24)
@@ -814,13 +817,16 @@ public static partial class LocalClient110GrowthRules
                 throw new InvalidDataException("One-click equip change item template mismatch");
             if (newEquip.Template.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment)
                 || newEquip.Template.WornSlot != wornSlot
-                || newEquip.Attributes.Locked
+                || !LocalItemQuickSlots.OpenInventory(newEquip, before)
+                || newEquip.Attributes.Locked || LocalFixedExpirationPolicy.IsExpired(newEquip, now)
                 || !usedNewIds.Add(newEquip.InstanceId))
             {
                 throw new InvalidDataException("One-click equip change target item is invalid or duplicate");
             }
 
             var oldWorn = mutable.SingleOrDefault(r => r.Location == 3 && r.Slot == wornSlot);
+            if (oldWorn is not null && (oldWorn.Attributes.Locked || LocalFixedExpirationPolicy.IsExpired(oldWorn, now)))
+                throw new InvalidDataException("One-click equip change cannot transfer locked or expired worn equipment");
             mutable.Remove(newEquip);
             if (oldWorn is not null)
             {

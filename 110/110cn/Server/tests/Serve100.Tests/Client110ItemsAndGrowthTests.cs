@@ -21,6 +21,10 @@ public static class Client110ItemsAndGrowthTests
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
         yield return ("110CN C2152 Bakal weapon effect registration", WeaponEffectRegistrationFlow);
+        yield return ("110CN B106 one-click change refuses to strip locked worn equipment", () => EquipChangeGuard(locked: true));
+        yield return ("110CN B106 one-click change requires an open source slot", () => EquipChangeGuard(expansion: 0));
+        yield return ("110CN B106 one-click change cannot truncate a ticket or equipment slot", () => EquipChangeGuard(wide: true));
+        yield return ("110CN B106 one-click change swaps both upgrades and spends one ticket", () => EquipChangeGuard());
         yield return ("110CN Phase1 weapon clone avatar box, 110 gift tags, worn quality box, 105/110 inheritance/texture & packets",
             Phase1GiftBoxesQualityAndCraftFlow);
         yield return ("110CN Phase1 22 new Codec padding rules, C507 shifted actions (72/203/242/245/quest tickets) & consumables module",
@@ -73,6 +77,37 @@ public static class Client110ItemsAndGrowthTests
             OptionLevelTransferAndEquipChangeSeonTemplateSyncFlow);
         yield return ("110CN C202/C256 emit lightweight N14 delta (no 26KB N13 flood), Archer multi-job gift box & C1499 stale guild filter",
             AvatarDisassemblyDeltaSyncEmblemDeltaArcherGiftAndGuildRankingFixes);
+    }
+
+    private static Task EquipChangeGuard(bool locked = false, ushort expansion = 8, bool wide = false)
+    {
+        var worn = MakeEquipment(3, 14, 10510001, 14, 105, reinforcement: 12);
+        worn = worn with { Attributes = worn.Attributes with { Locked = locked } };
+        var fresh = MakeEquipment(0, 41, 10510003, 14, 105, reinforcement: 3);
+        var ticket = MakeStackable(65, 3600002, 2);
+        var (account, assets) = BuildTownSessionState(Guid.NewGuid(), [worn, fresh, ticket]);
+        var before = assets with { BagExpansion = expansion };
+        LocalAssetsRules.Validate(before, account);
+        var slots = Enumerable.Repeat(-1, 14).ToImmutableArray().SetItem(2, 41);
+        var ids = Enumerable.Repeat(0, 14).ToImmutableArray().SetItem(2, 10510003);
+        var cmd = new LocalClient110EquipChangeCommand(1, slots, ids, 0, 65);
+        LocalClient110GrowthPlan Plan(LocalClient110EquipChangeCommand request) =>
+            LocalClient110GrowthRules.Plan(account, before, request, new StubGrowthCatalog(), 1_750_000_000, 1);
+        if (wide)
+        {
+            Check.Throws<InvalidDataException>(() => Plan(cmd with { TicketSlot = 65536 + 65 }));
+            Check.Throws<InvalidDataException>(() => Plan(cmd with { NewEquipSlots = slots.SetItem(2, 65536 + 41) }));
+        }
+        else if (locked || expansion == 0)
+            Check.Throws<InvalidDataException>(() => Plan(cmd));
+        else
+        {
+            var rows = LocalItemRules.All(Plan(cmd).Assets);
+            Check.True(rows.Single(x => x.InstanceId == fresh.InstanceId) is { Location: 3, Slot: 14, Attributes.Reinforcement: 12 });
+            Check.True(rows.Single(x => x.InstanceId == worn.InstanceId) is { Location: 0, Slot: 41, Attributes.Reinforcement: 3 });
+            Check.Equal(1u, rows.Single(x => x.InstanceId == ticket.InstanceId).Count);
+        }
+        return Task.CompletedTask;
     }
 
     private static async Task WeaponEffectRegistrationFlow()
