@@ -20,6 +20,44 @@ internal static partial class NpcPurchaseTests
                 :Commerce.ExecuteAsync(command,context,token);
     }
 
+    private static Task ReturnCapacity(ushort expansion,bool full,ushort originalSlot=153)
+    {
+        var original=LocalPlayerTradeTests.Item(6,originalSlot);
+        var open=LocalPlayerTradeTests.Item(4,121);
+        var owner=LocalPlayerTradeTests.Participant(1,"buyer",500,original,open);
+        var before=owner.Assets! with {BagExpansion=expansion};
+        if(full)before=before with {Items=Enumerable.Range(121,32)
+            .Select(s=>LocalPlayerTradeTests.Item(100,(ushort)s)).Append(original).ToImmutableArray()};
+        LocalAssetsRules.Validate(before,owner.Account);
+        var entry=new Client110RepurchaseEntry(1,2,50,original with {Count=2,Slot=121});
+        if(full)
+        {
+            Check.Throws<InvalidDataException>(()=>Client110RepurchaseLedger.PlanReturn(owner.Account,before,entry));
+            Check.Equal(500L,before.Gold);
+            Check.True(LocalItemRules.Same(original,before.Items.Single(x=>x.InstanceId==original.InstanceId)));
+            return Task.CompletedTask;
+        }
+        var next=Client110RepurchaseLedger.PlanReturn(owner.Account,before,entry);
+        var target=expansion==0&&originalSlot==153?open:original;
+        var other=target==original?open:original;
+        Check.Equal(450L,next.Gold);
+        Check.True(LocalItemRules.Same(target with {Count=target.Count+2},next.Items.Single(x=>x.InstanceId==target.InstanceId)));
+        Check.True(LocalItemRules.Same(other,next.Items.Single(x=>x.InstanceId==other.InstanceId)));
+        Client110RepurchaseLedger.ValidateReturn(before,next,[new(target.InstanceId,110,0,target.Slot,2)],entry);
+        return Task.CompletedTask;
+    }
+    private static Task ReturnProof()
+    {
+        var stack=LocalPlayerTradeTests.Item(6,153);
+        var before=LocalPlayerTradeTests.Participant(1,"buyer",500,stack).Assets! with {BagExpansion=0};
+        var entry=new Client110RepurchaseEntry(1,2,50,stack with {Count=2,Slot=121});
+        var proposed=before with {Gold=450,Items=[stack with {Count=8}]};
+        var grant=new LocalAssetGrantResult(stack.InstanceId,110,0,153,2);
+        Client110RepurchaseLedger.ValidateReturn(before with {BagExpansion=8},proposed with {BagExpansion=8},[grant],entry);
+        Check.Throws<InvalidDataException>(()=>Client110RepurchaseLedger.ValidateReturn(before,proposed,[grant],entry));
+        Check.Throws<InvalidDataException>(()=>Client110RepurchaseLedger.ValidateReturn(before,proposed,[grant with {Slot=121}],entry));
+        return Task.CompletedTask;
+    }
     internal enum SaleLayout { Ordinary,Partial,Split,Weapon }
     internal static async Task RepurchaseFlow(bool mysql,bool failure,bool single=false,SaleLayout layout=SaleLayout.Ordinary,bool sortLock=false)
     {

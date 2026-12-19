@@ -48,6 +48,11 @@ internal static partial class NpcPurchaseTests
     {
         yield return("110CN B43 shop dragon flame exchange consumes a traded crystal and preserves the residual stack",()=>DragonFlameExchange(false));
         yield return("110CN B43 shop dragon flame exchange combines bag and traded cargo crystals and checks their identity",()=>DragonFlameExchange(true));
+        yield return("110CN B97 shop repurchase skips a closed original stack in favor of an open stack",()=>ReturnCapacity(0,false));
+        yield return("110CN B97 shop repurchase cannot use closed space when the bag is full",()=>ReturnCapacity(0,true));
+        yield return("110CN B97 shop repurchase checks the actual grant slot before publication",ReturnProof);
+        yield return("110CN B97 shop repurchase prefers the original stack after expansion",()=>ReturnCapacity(8,false));
+        yield return("110CN B97 shop repurchase still prefers a usable quick slot",()=>ReturnCapacity(0,false,3));
         yield return("110CN B33 shop repurchase merges into the original sort-locked stack without clearing its lock",
             ()=>RepurchaseFlow(false,false,layout:SaleLayout.Partial,sortLock:true));
         yield return("110CN B33 shop upgraded weapon repurchase drops only the old bag sorting lock",
