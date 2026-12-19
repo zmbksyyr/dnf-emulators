@@ -145,6 +145,7 @@ public static partial class GiftCatalog
             else throw new InvalidDataException("Item is not a booster gift");
         }
         rewards.RemoveAll(r=>RetiredEventItem(r.Item));
+        for(int i=0;i<rewards.Count;i++){var mapped=ExpansionCatalog.UsableGrantVariant(rewards[i].Item);if(mapped!=rewards[i].Item)rewards[i]=rewards[i] with{Item=mapped};}
         if(rewards.Count==0 || rewards.Count>4096 || rewards.Any(r=>r.Item<=0 || r.Item>=uint.MaxValue || r.Count<1 || r.Count>int.MaxValue))
             throw new InvalidDataException("Invalid gift reward identity or count");
         // Plan every row first. Failure leaves both the source and all rewards untouched.

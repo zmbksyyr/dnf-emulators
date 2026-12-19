@@ -9,6 +9,7 @@ public sealed partial class GameServer
 {
     private async Task OpenGiftAsync(Stream stream, GameSession s, byte[] body, ushort opcode)
     {
+        if (await TryOpenExpansionBoosterAsync(stream, s, body, opcode)) return;
         GiftCatalog.Plan plan;
         var previous=s.Selected==null?new System.Collections.Generic.List<(int Slot,long ItemId,long Count)>():CharStore.GetInventory(s.Selected);
         try
@@ -64,7 +65,7 @@ public sealed partial class GameServer
         var socketMap=CharStore.GetAvatarBagSockets(s.Selected);
         var locks=CharStore.GetAvatarSortLocks(s.Selected);
         using var bytes=new MemoryStream();using var writer=new BinaryWriter(bytes);
-        writer.Write((byte)1);writer.Write((ushort)0);writer.Write((ushort)rows.Count);
+        writer.Write((byte)1);writer.Write(CharStore.GetAvatarExpansionExtraSlots(s.Selected));writer.Write((ushort)rows.Count);
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         foreach(var row in rows)
             writer.Write(Packets.AvatarRow168(row.Slot,row.ItemId,row.Period,row.PurchasedAt,row.Ability,now,CharStore.GetAvatarBagSocket(s.Selected,row.Slot),locks.Contains(row.Slot)).AsSpan(3));

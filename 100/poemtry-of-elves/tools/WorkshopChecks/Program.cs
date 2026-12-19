@@ -2299,3 +2299,178 @@ using (var lkDb=new TestDatabase("inventory_lock"))
         "blackcrow weekly still requires special channel");
     Console.WriteLine("PASS special reward quotas, grants and blackcrow daily entry");
 }
+
+// 扩展类物品统一逻辑：商城购买直接生效（物品栏/金库/装扮栏/技能类型），
+// 活动发放保留可右键物品；专用 opcode 400/422/260 与 507 兜底均可生效。
+{
+    using var exDb = new TestDatabase("expansion_items");
+    string ExState(params object[] inv) => JsonSerializer.Serialize(new
+    {
+        level = 100, job = 0, grow_type = 1, gold = 0, cera = 0, fatigue = 156,
+        inventory = inv
+    });
+    var exHero = new CharRow(950, "expteam", 0, "exptester", 100, 0, ExState(
+        new object[] { 65, 490025819, 1 },
+        new object[] { 66, 490005371, 1 },
+        new object[] { 67, 490025817, 1 },
+        new object[] { 68, 821, 1 },
+        new object[] { 69, 110, 1 },
+        new object[] { 70, 2683901, 1 }));
+    var exCash = new CharRow(951, "cashacct", 0, "cashtester", 100, 0, ExState());
+    var exLegacy = new CharRow(952, "legacyacct", 0, "legacytester", 100, 0, ExState(
+        new object[] { 10, 110, 1 },
+        new object[] { 11, 821, 2 },
+        new object[] { 12, 2683901, 1 },
+        new object[] { 13, 490005371, 1 }));
+    exDb.Seed(exHero, exCash, exLegacy);
+    var exStore = exDb.Open();
+    Check(exStore.SetCera("expteam", 950, 1000000) != null, "expansion test setup cera exp");
+    Check(exStore.SetCera("cashacct", 951, 1000000) != null, "expansion test setup cera cash");
+    var exGame = new GameServer(exDb.Cfg, exStore, exDb.Log);
+    var exDispatch = typeof(GameServer).GetMethod("DispatchCoreAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    var exUserInfo = typeof(GameServer).GetMethod("UserInfo637For", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    var exOnline = (ConcurrentDictionary<int, GameSession>)typeof(GameServer).GetField("_online", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(exGame)!;
+    GameSession ExSession(CharRow row)
+    {
+        var s = new GameSession { Selected = row, Account = row.AccountId, Authed = true, Phase = "Town", Town = 38, Area = 0, Stream = new MemoryStream(), Roster = new List<CharRow> { row } };
+        exOnline[row.Id] = s;
+        return s;
+    }
+    List<(byte Cls, ushort Op, byte[] Body)> ExFrames(GameSession session)
+    {
+        var raw = ((MemoryStream)session.Stream).ToArray();
+        var list = new List<(byte, ushort, byte[])>();
+        for (int at = 0; at + 16 <= raw.Length;)
+        {
+            ushort op = BitConverter.ToUInt16(raw, at + 1); int total = BitConverter.ToInt32(raw, at + 3); int len = total - 16;
+            if (len < 0 || at + total > raw.Length) break;
+            list.Add((raw[at], op, raw.AsSpan(at + 16, len).ToArray())); at += total;
+        }
+        return list;
+    }
+    void ExSend(GameSession session, ushort op, byte[] body)
+    {
+        ((Task)exDispatch.Invoke(exGame, new object[] { session.Stream, session, "local", op, body })!).GetAwaiter().GetResult();
+    }
+    byte[] ExSlot(ushort slot) { var b = new byte[2]; BitConverter.GetBytes(slot).CopyTo(b, 0); return b; }
+    byte[] ExUse507(ushort slot, uint action)
+    {
+        var b = new byte[19]; BitConverter.GetBytes(slot).CopyTo(b, 0); BitConverter.GetBytes(action).CopyTo(b, 7); return b;
+    }
+    byte[] ExBuy64(uint commodity)
+    {
+        var b = new byte[19]; b[2] = 1; BitConverter.GetBytes(commodity).CopyTo(b, 7); return b;
+    }
+
+    var exS = ExSession(exHero);
+    // 1) 成长物品栏扩展券：客户端专用 C2S 422（body U16 slot）直接 +8 格
+    ExSend(exS, 422, ExSlot(65));
+    var exF422 = ExFrames(exS);
+    Check(exF422.Any(f => f.Op == 422 && f.Body.Length == 1 && f.Body[0] == 1)
+        && exF422.Any(f => f.Op == 66 && f.Body.SequenceEqual(new byte[] { 11, 0, 8, 0 }))
+        && CharStore.GetExpansionStage(exS.Selected!) == 1
+        && !CharStore.GetInventory(exS.Selected!).Any(i => i.Slot == 65),
+        "C422 inventory expansion ticket +8 slots");
+    // 2) 成长银质金库工具 490025817：右键 booster（op160）直接升银质 40 格，不再产出不可用的 110
+    exS.Stream!.SetLength(0);
+    var exOpenBody = new byte[8]; BitConverter.GetBytes((ushort)67).CopyTo(exOpenBody, 0); BitConverter.GetBytes(1u).CopyTo(exOpenBody, 4);
+    ExSend(exS, 160, exOpenBody);
+    var exF160 = ExFrames(exS);
+    Check(exF160.Any(f => f.Op == 160 && f.Body.Length > 0 && f.Body[0] == 1)
+        && exF160.Any(f => f.Op == 66 && f.Body.SequenceEqual(new byte[] { 1, 0, 40, 0 }))
+        && CharStore.GetCargoStage(exS.Selected!) == 2 && CharStore.GetCargoCapacity(exS.Selected!) == 40
+        && !CharStore.GetInventory(exS.Selected!).Any(i => i.Slot == 67),
+        "growth silver cargo booster opens into direct 40-slot cargo upgrade");
+    // 3) 通用装扮栏扩展券 490005371 右键（507 任意 action）-> +8 格 + op66 type14 + 装扮栏快照
+    exS.Stream!.SetLength(0);
+    ExSend(exS, 507, ExUse507(66, 294));
+    var exF507 = ExFrames(exS);
+    var exAvSnap = exF507.FirstOrDefault(f => f.Op == 13 && f.Body.Length >= 5 && f.Body[0] == 1);
+    Check(exF507.Any(f => f.Op == 507 && f.Body.Length == 8 && f.Body[0] == 1)
+        && exF507.Any(f => f.Op == 66 && f.Body.SequenceEqual(new byte[] { 14, 0, 8, 0 }))
+        && CharStore.GetAvatarStage(exS.Selected!) == 1 && exAvSnap.Body.Length > 0
+        && BitConverter.ToUInt16(exAvSnap.Body, 1) == 8,
+        "generic avatar expansion ticket via 507 expands avatar bag and snapshot header");
+    // 4) 通用金库扩展券（[upgrade cargo]）：专用 C2S 400 + U16 slot
+    var exCargoRow = new CharRow(953, "cargoacct", 0, "cargotester", 100, 0, ExState(new object[] { new object[] { 5, 10302218, 1 } }));
+    exDb.Seed(exCargoRow);
+    var exCS = ExSession(exCargoRow);
+    ExSend(exCS, 400, ExSlot(5));
+    var exF400 = ExFrames(exCS);
+    Check(exF400.Any(f => f.Op == 400 && f.Body.Length == 1 && f.Body[0] == 1)
+        && exF400.Any(f => f.Op == 66 && f.Body.SequenceEqual(new byte[] { 1, 0, 24, 0 }))
+        && CharStore.GetCargoStage(exCS.Selected!) == 1 && CharStore.GetCargoCapacity(exCS.Selected!) == 24,
+        "C400 cargo expansion ticket advances one stage");
+
+    // 5) 商城装扮栏扩展券(1阶段)：commodity 102644 直接生效，不发 2683901 物品
+    var exCashS = ExSession(exCash);
+    ExSend(exCashS, 64, ExBuy64(102644));
+    var exF64a = ExFrames(exCashS);
+    Check(exF64a.Any(f => f.Op == 64 && f.Body.Length >= 1 && f.Body[0] == 1)
+        && exF64a.Any(f => f.Op == 66 && f.Body.SequenceEqual(new byte[] { 14, 0, 8, 0 }))
+        && CharStore.GetAvatarStage(exCashS.Selected!) == 1
+        && !CharStore.GetInventory(exCashS.Selected!).Any(i => i.ItemId == 2683901 || i.ItemId == 490005371),
+        "cash shop avatar expansion purchases directly without item");
+    // 6) 商城技能类型扩展券：commodity 100494 直接解锁第二套技能类型，不发 821 物品
+    exCashS.Stream!.SetLength(0);
+    ExSend(exCashS, 64, ExBuy64(100494));
+    var exF64b = ExFrames(exCashS);
+    var exMode0 = (byte[])exUserInfo.Invoke(exGame, new object[] { exCashS, (byte)2, false })!;
+    Check(exF64b.Any(f => f.Op == 64 && f.Body.Length >= 1 && f.Body[0] == 1)
+        && exF64b.Any(f => f.Op == 2 && f.Body.Length >= 620 && f.Body[619] == 0)
+        && exF64b.Any(f => f.Op == 19)
+        && CharStore.IsSkillTreeExpanded(exCashS.Selected!)
+        && !CharStore.GetInventory(exCashS.Selected!).Any(i => i.ItemId == 821)
+        && CharStore.GetSkillTreeSnapshots(exCashS.Selected!).Count == 2
+        && exMode0[619] == 0,
+        "cash shop skill tree expansion directly unlocks dual skill trees");
+    // 再用第二张应被拒绝（已解锁），不扣点券
+    int exCeraBefore = exStore.GetCera(exCashS.Selected);
+    exCashS.Stream!.SetLength(0);
+    ExSend(exCashS, 64, ExBuy64(100494));
+    var exF64c = ExFrames(exCashS);
+    Check(exF64c.Any(f => f.Op == 64 && f.Body.Length >= 1 && f.Body[0] == 0)
+        && exStore.GetCera(exCashS.Selected) == exCeraBefore,
+        "cash shop second skill tree purchase rejected without charge");
+    // 7) 技能类型切换 C2S 260：第一/第二套技能独立保存并按 active 回包
+    var exDistinct = new Dictionary<int, (int Level, int Slot)> { [1] = (1, 1) };
+    var exWithActive = exStore.SetSkillsAndSpSpent("cashacct", 951, exDistinct, 0);
+    Check(exWithActive != null, "expansion skill tree setup active skills");
+    exCashS.Selected = exWithActive!; exCashS.Roster[0] = exWithActive!;
+    exCashS.Stream!.SetLength(0);
+    ExSend(exCashS, 260, new byte[] { 0 });
+    var exF260a = ExFrames(exCashS);
+    Check(exF260a.Any(f => f.Op == 260 && f.Body.SequenceEqual(new byte[] { 1, 1 }))
+        && CharStore.GetActiveSkillTree(exCashS.Selected!) == 1
+        && CharStore.GetSkills(exCashS.Selected!).Count >= 1
+        && exF260a.Any(f => f.Op == 19),
+        "C260 switches to second skill tree and projects skill info");
+    exCashS.Stream!.SetLength(0);
+    ExSend(exCashS, 260, new byte[] { 1 });
+    var exF260b = ExFrames(exCashS);
+    Check(exF260b.Any(f => f.Op == 260 && f.Body.SequenceEqual(new byte[] { 1, 0 }))
+        && CharStore.GetActiveSkillTree(exCashS.Selected!) == 0
+        && CharStore.GetSkills(exCashS.Selected!).TryGetValue(1, out var exRestored) && exRestored.Level == 1 && exRestored.Slot == 1,
+        "C260 switches back and restores first skill tree");
+    var exMode1 = (byte[])typeof(GameServer).GetMethod("TownUserInfo549For", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(exGame, new object[] { exCashS })!;
+    Check(exMode1.Length > 200, "dual skill tree projects Mode1 with second tree block");
+
+    // 8) 修复前遗留物品：110 转可右键 490025817，821 自动解锁，阶段装扮券自动生效
+    var exLegacySaved = exStore.NormalizeExpansionItems(exLegacy);
+    Check(exLegacySaved != null
+        && CharStore.GetInventory(exLegacySaved!).Any(i => i.Slot == 10 && i.ItemId == 490025817)
+        && !CharStore.GetInventory(exLegacySaved!).Any(i => i.ItemId == 821 || i.ItemId == 2683901)
+        && CharStore.GetInventory(exLegacySaved!).Any(i => i.Slot == 13 && i.ItemId == 490005371)
+        && CharStore.IsSkillTreeExpanded(exLegacySaved!)
+        && CharStore.GetAvatarStage(exLegacySaved!) == 1,
+        "legacy unusable expansion items normalized");
+    // 9) 活动/邮件发放归一化：110 -> 490025817，阶段装扮券 -> 可右键 490005371
+    var exGrant = exStore.AddInventoryItem("legacyacct", 952, 110, 1);
+    var exGrant2 = exStore.AddInventoryItem("legacyacct", 952, 2683902, 1);
+    Check(ExpansionCatalog.UsableGrantVariant(110) == 490025817
+        && ExpansionCatalog.UsableGrantVariant(2683902) == 490005371
+        && exGrant.Row != null && CharStore.GetInventory(exGrant.Row).Any(i => i.ItemId == 490025817)
+        && exGrant2.Row != null && CharStore.GetInventory(exGrant2.Row).Any(i => i.ItemId == 490005371),
+        "activity/mail grants supply usable expansion item variants");
+    Console.WriteLine("PASS expansion item unified purchase/use/normalize");
+}

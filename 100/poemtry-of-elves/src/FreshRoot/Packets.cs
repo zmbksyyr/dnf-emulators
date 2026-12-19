@@ -10998,6 +10998,30 @@ public static partial class Packets
 		return list4.ToArray();
 	}
 
+	public static byte[] SkillInfoTrees(IReadOnlyList<SkillTreeSnapshot> trees)
+	{
+		var root = new List<byte>();
+		root.Add(8); PutVarint(root, 19);
+		foreach (var tree in trees)
+		{
+			var block = new List<byte>();
+			block.Add(8); PutVarint(block, (uint)Math.Max(0, tree.Sp));
+			block.Add(16); PutVarint(block, (uint)Math.Max(0, tree.Tp));
+			foreach (var (slot, skill, level) in tree.Skills)
+			{
+				var row = new List<byte>();
+				row.Add(8); PutVarint(row, (uint)slot);
+				row.Add(16); PutVarint(row, (uint)skill);
+				row.Add(24); PutVarint(row, (uint)Math.Max(0, level));
+				block.Add(26); PutVarint(block, (uint)row.Count); block.AddRange(row);
+			}
+			root.Add(18); PutVarint(root, (uint)block.Count); root.AddRange(block);
+		}
+		var result = new List<byte>();
+		Wire.PutU32(result, (uint)root.Count); result.AddRange(root);
+		return result.ToArray();
+	}
+
 	public static byte[] BuySkillAck(int tree, int sp, int tp, IReadOnlyList<(int Slot, int Skill, int Level)> changed, int mode)
 	{
 		List<byte> list = new List<byte>();
@@ -11269,6 +11293,14 @@ public static partial class Packets
 		return list.ToArray();
 	}
 
+	public static byte[] AvatarExpanded66(ushort extraSlots)
+	{
+		List<byte> list = new List<byte>();
+		Wire.PutU16(list, 14);
+		Wire.PutU16(list, extraSlots);
+		return list.ToArray();
+	}
+
 	public static byte[] Mode1WithEquipment(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars)
 	{
 		return Mode1WithEquipment(equipment, template, wornAvatars, null);
@@ -11480,7 +11512,7 @@ public static partial class Packets
 	// at offset 132, the byte right after the stats block — S100
 	// CharacterPackets.Mode1: U32(statsLen).Raw(stats).U8(slotState).
 	// The client reads it to unlock the aux/magic-stone/earring UI.
-	public static byte[] Mode1Dynamic(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, IReadOnlyList<(int Skill, int Level)> skills, ulong totalExp, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars, System.Collections.Generic.Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed, int job, int level, int growType, int equipSlotStat = 0,Dictionary<int,CharStore.CraftState>? craft=null,Dictionary<int,int>? durability=null,Dictionary<int,CharStore.ChangeAbilityState>? abilities=null,int buffSkill=0,IReadOnlyDictionary<int,byte[]>? avatarSockets=null)
+	public static byte[] Mode1Dynamic(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, IReadOnlyList<(int Skill, int Level)> skills, ulong totalExp, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars, System.Collections.Generic.Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed, int job, int level, int growType, int equipSlotStat = 0,Dictionary<int,CharStore.CraftState>? craft=null,Dictionary<int,int>? durability=null,Dictionary<int,CharStore.ChangeAbilityState>? abilities=null,int buffSkill=0,IReadOnlyDictionary<int,byte[]>? avatarSockets=null,IReadOnlyList<(int Skill, int Level)>? secondSkills=null)
 	{
 		byte[] array = Mode1WithEquipment(equipment, template, wornAvatars, unsealed,craft,durability,abilities,avatarSockets);
 		int num = equipment.Sum(((int EquipSlot, uint ItemId) e) => Mode1RowLength(e.EquipSlot, unsealed)+(craft?.GetValueOrDefault(65536+e.EquipSlot)?.Emblems?.Length??0)*4
@@ -11494,7 +11526,13 @@ public static partial class Packets
 			Wire.PutU16(list, (ushort)num2);
 			list.Add((byte)Math.Clamp(value, 0, 255));
 		}
-		list.Add(0);
+		list.Add((byte)(secondSkills?.Count ?? 0));
+		if (secondSkills != null)
+			foreach (var (secondSkill, secondLevel) in secondSkills.OrderBy(s => s.Skill))
+			{
+				Wire.PutU16(list, (ushort)secondSkill);
+				list.Add((byte)Math.Clamp(secondLevel, 0, 255));
+			}
 		list.AddRange(new byte[21]);
 		byte[] array2 = list.ToArray();
 		BitConverter.GetBytes(ClientExperience(level, totalExp)).CopyTo(array2, 28);

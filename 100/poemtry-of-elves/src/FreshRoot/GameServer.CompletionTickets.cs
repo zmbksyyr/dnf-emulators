@@ -15,7 +15,7 @@ public sealed partial class GameServer {
   await SendSelfActorAsync(stream, s, TownUserInfo549For(s),"ticket-state-details2");
   foreach(var wt in CharStore.GetWornTalismans(s.Selected))
    await SendAsync(stream,s,0,14,TalismanWorn14(wt),"ticket-talisman-worn14");
-  await SendAsync(stream,s,0,19,Packets.SkillInfoTown(AvailableSp(s,s.Selected.Level),SkillList(s),CharStore.AvailableTp(s.Selected)),"ticket-state-skills19");
+  await SendAsync(stream,s,0,19,SkillInfoFor(s,true,AvailableSp(s,s.Selected.Level),CharStore.AvailableTp(s.Selected)),"ticket-state-skills19");
   // Native ACK34 kind2 activates awakening state in the player's skill UI.
   // Mode0 only refreshing the actor and a generic completion ACK are insufficient.
   int stage=CharStore.GetGrowType(s.Selected)>>4;

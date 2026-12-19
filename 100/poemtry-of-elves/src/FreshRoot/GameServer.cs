@@ -374,6 +374,15 @@ public sealed partial class GameServer
 		return SkillsForClient(s).OrderBy(kv => kv.Value.Slot).Select(kv => (kv.Value.Slot, kv.Key, kv.Value.Level)).ToList();
 	}
 
+	private static byte[] SkillInfoFor(GameSession s, bool town, int? sp = null, int? tp = null)
+	{
+		if (s.Selected != null && !IsDuelChannel(s) && CharStore.IsSkillTreeExpanded(s.Selected))
+			return Packets.SkillInfoTrees(CharStore.GetSkillTreeSnapshots(s.Selected));
+		int spValue = sp ?? AvailableSp(s, s.Selected?.Level ?? 1);
+		int tpValue = tp ?? AvailableTp(s);
+		return town ? Packets.SkillInfoTown(spValue, SkillList(s), tpValue) : Packets.SkillInfo(spValue, SkillList(s), tpValue);
+	}
+
 	private async Task SendRosterAsync(Stream stream, GameSession s)
 	{
 		s.Roster = _store.ListCharacters(s.Account);
@@ -542,6 +551,7 @@ public sealed partial class GameServer
         byte value = (array[157] = (byte)(s.Selected?.Level ?? 1));
 		FillMode0Shoulder(array, s);
         if(s.Selected!=null)ExpertJobs.FillSummary(array,s.Selected);
+        array[619] = (byte)CharStore.SkillTreeWireIndex(s.Selected);
         UniqueAvatars.FillBeast(array,s);
         array = FillTownAvatarSummary(array, s);
         if(s.Selected!=null)array=PetInventory.Scene(array,s.Selected);
@@ -567,6 +577,7 @@ public sealed partial class GameServer
         byte value = (array[157] = (byte)(s.Selected?.Level ?? 1));
 		FillMode0Shoulder(array, s);
         if(s.Selected!=null)ExpertJobs.FillSummary(array,s.Selected);
+        array[619] = (byte)CharStore.SkillTreeWireIndex(s.Selected);
         // Never carry a town ride action into combat.
         if(s.Selected!=null && UniqueAvatars.Equipped(s.Selected).Effect==1040){
             array[136]=1;
@@ -587,7 +598,7 @@ public sealed partial class GameServer
 		List<(int, int)> list = Mode1SkillsFor(s);
 		ulong num = (((object)s.Selected == null) ? 0 : CharStore.GetExp(s.Selected));
 		if(GaleActive(s)) readOnlyList=readOnlyList.Select(e=>(e.Item1,GaleDisplay(e.Item1,e.Item2))).ToArray();
-		byte[] array = Packets.Mode1Dynamic(readOnlyList, list, num, S100LogBytes.DungeonOp2_549, ((object)s.Selected == null) ? null : CharStore.GetWornAvatars(s.Selected), CharStore.GetUnsealed(s.Selected), s.Selected?.Job ?? 0, s.Selected?.Level ?? 1, (object)s.Selected == null ? 0 : CharStore.GetGrowType(s.Selected), CharStore.GetEquipSlotStat(s.Selected),CharStore.GetCraftState(s.Selected),CharStore.GetDurability(s.Selected),CharStore.GetChangeAbility(s.Selected),BuffSkillFor(s),(object)s.Selected == null ? null : CharStore.GetWornAvatarSockets(s.Selected));        FillUserChannel(array, s);
+		byte[] array = Packets.Mode1Dynamic(readOnlyList, list, num, S100LogBytes.DungeonOp2_549, ((object)s.Selected == null) ? null : CharStore.GetWornAvatars(s.Selected), CharStore.GetUnsealed(s.Selected), s.Selected?.Job ?? 0, s.Selected?.Level ?? 1, (object)s.Selected == null ? 0 : CharStore.GetGrowType(s.Selected), CharStore.GetEquipSlotStat(s.Selected),CharStore.GetCraftState(s.Selected),CharStore.GetDurability(s.Selected),CharStore.GetChangeAbility(s.Selected),BuffSkillFor(s),(object)s.Selected == null ? null : CharStore.GetWornAvatarSockets(s.Selected),CharStore.GetInactiveSkillTreeClient(s.Selected));        FillUserChannel(array, s);
 		if(s.Selected!=null){array=PetInventory.Actor(array,s.Selected);array=InjectTalismansAndRunesIntoMode1(array,s.Selected);}
         ushort num2 = (ushort)(s.Selected?.Id ?? 0);
 		array[26] = (byte)(num2 & 0xFF);
@@ -622,7 +633,7 @@ public sealed partial class GameServer
 		IReadOnlyList<(int, uint)> readOnlyList = (((object)s.Selected == null) ? CharStore.StarterEquipmentForJob(0) : CharStore.GetEquipment(s.Selected));
 		List<(int, int)> list = Mode1SkillsFor(s);
 		ulong num = (((object)s.Selected == null) ? 0 : CharStore.GetExp(s.Selected));
-		byte[] array = Packets.Mode1Dynamic(readOnlyList, list, num, S100LogBytes.TownUserInfo549, ((object)s.Selected == null) ? null : CharStore.GetWornAvatars(s.Selected), CharStore.GetUnsealed(s.Selected), s.Selected?.Job ?? 0, s.Selected?.Level ?? 1, (object)s.Selected == null ? 0 : CharStore.GetGrowType(s.Selected), CharStore.GetEquipSlotStat(s.Selected),CharStore.GetCraftState(s.Selected),CharStore.GetDurability(s.Selected),CharStore.GetChangeAbility(s.Selected),BuffSkillFor(s),(object)s.Selected == null ? null : CharStore.GetWornAvatarSockets(s.Selected));
+		byte[] array = Packets.Mode1Dynamic(readOnlyList, list, num, S100LogBytes.TownUserInfo549, ((object)s.Selected == null) ? null : CharStore.GetWornAvatars(s.Selected), CharStore.GetUnsealed(s.Selected), s.Selected?.Job ?? 0, s.Selected?.Level ?? 1, (object)s.Selected == null ? 0 : CharStore.GetGrowType(s.Selected), CharStore.GetEquipSlotStat(s.Selected),CharStore.GetCraftState(s.Selected),CharStore.GetDurability(s.Selected),CharStore.GetChangeAbility(s.Selected),BuffSkillFor(s),(object)s.Selected == null ? null : CharStore.GetWornAvatarSockets(s.Selected),CharStore.GetInactiveSkillTreeClient(s.Selected));
         FillUserChannel(array, s);
 		if(s.Selected!=null){array=PetInventory.Actor(array,s.Selected);array=InjectTalismansAndRunesIntoMode1(array,s.Selected);}
         ushort num2 = (ushort)(s.Selected?.Id ?? 0);
@@ -694,6 +705,7 @@ public sealed partial class GameServer
         if(s.Selected!=null && s.Selected.AccountId==s.Account && s.SpecialRunKind==0)
             ApplyTicketRow(s,_store.RecoverRaidCards(s.Selected));
         if(s.Selected!=null)ApplyTicketRow(s,_store.NormalizeAvatarOptions(s.Selected)??s.Selected);
+        if(s.Selected!=null)ApplyTicketRow(s,_store.NormalizeExpansionItems(s.Selected)??s.Selected);
         if(s.Selected!=null)ApplyTicketRow(s,_store.NormalizeRevivalCoins(s.Selected));
         if(s.Selected!=null)ApplyTicketRow(s,_store.NormalizeSeriaDailyQuest(s.Selected));
         if(!IsDuelChannel(s)&&s.Selected!=null){var fixedSkillRow=_store.NormalizeSkillQuestDiscount(s.Selected);if(fixedSkillRow!=null){s.Selected=fixedSkillRow;int fixedSkillIndex=s.Roster.FindIndex(c=>c.Id==fixedSkillRow.Id);if(fixedSkillIndex>=0)s.Roster[fixedSkillIndex]=fixedSkillRow;}}
@@ -816,7 +828,7 @@ public sealed partial class GameServer
             await SendSelfActorAsync(stream, s, TownUserInfo549For(s), "town-userinfo549-lazy");
             await SendQuickbarReconcileAsync(stream, s);
             await SendJadesAsync(stream,s);
-			await SendAsync(stream, s, 0, 19, Packets.SkillInfoTown(AvailableSp(s, s.Selected.Level), SkillList(s), AvailableTp(s)), "town-skill19-lazy");
+			await SendAsync(stream, s, 0, 19, SkillInfoFor(s, true, AvailableSp(s, s.Selected.Level), AvailableTp(s)), "town-skill19-lazy");
 			s.BackpackInitSent = true;
 			_log.Write($"DIAG backpack-init-lazy id={s.Selected.Id} bag+worn=13");
 		}
@@ -904,6 +916,13 @@ public sealed partial class GameServer
 		uint action = Wire.ReadU32(body, ref off);
 		uint zero2 = Wire.ReadU32(body, ref off);
 		uint zero3 = Wire.ReadU32(body, ref off);
+		if (zero0 == 0 && zero1 == 0 && zero2 == 0 && zero3 == 0 && s.Selected != null && CurrentPlayer(s))
+		{
+			var expansionRow = _store.FindCharacter(s.Selected.Id);
+			var expansionItem = expansionRow == null ? default : CharStore.GetInventory(expansionRow).FirstOrDefault(i => i.Slot == slot);
+			if (expansionItem.ItemId > 0 && ExpansionCatalog.Resolve(expansionItem.ItemId) != null
+				&& await TryHandleExpansionUse507Async(stream, s, slot, action, expansionRow!, expansionItem)) return;
+		}
 		if (zero0 != 0 || zero1 != 0 || zero2 != 0 || zero3 != 0 || (action != 130 && action != 119 && action != 122))
 		{
 			// Match the action to the actual inventory item in HandleGenericUse507Async.
@@ -1378,6 +1397,11 @@ public sealed partial class GameServer
 		if (!treeOk || tail != 0xFFFFFFFFu || body[7] != 0)
 		{
 			await SendAsync(stream, s, 1, 28, Packets.Fail(20), "skillslot28-badbody");
+			return;
+		}
+		if (!IsDuelChannel(s) && CharStore.IsSkillTreeExpanded(s.Selected) && tree != CharStore.GetActiveSkillTree(s.Selected))
+		{
+			await SendAsync(stream, s, 1, 28, Packets.Fail(20), "skillslot28-stale-tree");
 			return;
 		}
 		var skills = ActiveSkills(s);
@@ -2107,7 +2131,7 @@ public sealed partial class GameServer
                 e.EquipSlot == 11 && CharStore.CanUseOffHand(row, e.ItemId)))
         {
             await SendAsync(stream, s, 0, 19,
-                Packets.SkillInfoTown(AvailableSp(s, row.Level), SkillList(s), AvailableTp(s)),
+                SkillInfoFor(s, true, AvailableSp(s, row.Level), AvailableTp(s)),
                 reason + "-lightsaber-skills19");
         }
         var bag = Packets.ItemMain13Town((uint)Math.Max(0, CharStore.GetGold(row)),
@@ -2227,7 +2251,7 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_1.ToArray(), "town-1546-1");
 		await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_2.ToArray(), "town-1546-2");
 		await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_3.ToArray(), "town-1546-3");
-		await SendAsync(stream, s, 0, 19, Packets.SkillInfoTown(AvailableSp(s, s.Selected?.Level ?? 1), SkillList(s), AvailableTp(s)), "town-skill19");
+		await SendAsync(stream, s, 0, 19, SkillInfoFor(s, true, AvailableSp(s, s.Selected?.Level ?? 1), AvailableTp(s)), "town-skill19");
 		await SendAsync(stream, s, 0, 120, S100LogBytes.TownOp120Noti.ToArray(), "town-noti120");
 		await SendSkillSwitchAsync(stream, s, "town-1361");
 		await SendAsync(stream, s, 0, 172, S100LogBytes.Town172.ToArray(), "town-172");
@@ -2961,11 +2985,23 @@ public sealed partial class GameServer
         case 485:
 		{
 			int sp = AvailableSp(s, s.Selected?.Level ?? 1);
-			await SendAsync(stream, s, 0, 19, (s.Phase == "Town") ? Packets.SkillInfoTown(sp, SkillList(s), AvailableTp(s)) : Packets.SkillInfo(sp, SkillList(s), AvailableTp(s)), "skill19-on-485");
+			await SendAsync(stream, s, 0, 19, SkillInfoFor(s, s.Phase == "Town", sp, AvailableTp(s)), "skill19-on-485");
 			break;
 		}
 		case 28:
 			await HandleChangeSkillSlotAsync(stream, s, body);
+			break;
+		case 260:
+			await HandleChangeSkillTreeAsync(stream, s, body);
+			break;
+		case 400:
+			await HandleUpgradeCargoAsync(stream, s, body);
+			break;
+		case 422:
+			await HandleUpgradeInventoryAsync(stream, s, body);
+			break;
+		case 1111:
+			await HandleUpgradeAvatarAsync(stream, s, body);
 			break;
         case 29:
             await HandleSkillTrainingAsync(stream,s,body);
@@ -3588,7 +3624,7 @@ public sealed partial class GameServer
             await SendAsync(stream, s, 1, 37, Packets.Ack(), "ack-finish-loading37");
 			await SendAsync(stream, s, 0, 30, new byte[5], "finish-loading30-zeros");
 
-			await SendAsync(stream, s, 0, 19, Packets.SkillInfo(AvailableSp(s, s.Selected?.Level ?? 1), SkillList(s), AvailableTp(s)), "finish-skill19");
+			await SendAsync(stream, s, 0, 19, SkillInfoFor(s, false, AvailableSp(s, s.Selected?.Level ?? 1), AvailableTp(s)), "finish-skill19");
 			await SendSkillSwitchAsync(stream, s, "finish-1361");
 			await SendAsync(stream, s, 0, 120, S100LogBytes.TownOp120Noti.ToArray(), "finish-noti120");
 			await SendAsync(stream, s, 0, 36, FatiguePacketFor(s), "finish-fatigue36");
@@ -4660,7 +4696,7 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 1, 29, Packets.BuySkillFail(code), "buy-skill29-fail");
 			if ((object)s.Selected != null)
 			{
-				await SendAsync(stream, s, 0, 19, Packets.SkillInfoTown(AvailableSp(s, s.Selected.Level), SkillList(s), AvailableTp(s)), "buy-skill29-fail-resync19");
+				await SendAsync(stream, s, 0, 19, SkillInfoFor(s, true, AvailableSp(s, s.Selected.Level), AvailableTp(s)), "buy-skill29-fail-resync19");
 			}
 		}
 	}

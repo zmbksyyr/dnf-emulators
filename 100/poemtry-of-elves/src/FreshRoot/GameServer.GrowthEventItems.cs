@@ -72,7 +72,7 @@ public sealed partial class GameServer
         await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)level, CharStore.GetExp(s.Selected), (ushort)AvailableSp(s, level), (ushort)AvailableTp(s)), "use507-level-exp37");
         await SendAsync(stream, s, 0, 2, UserInfo637For(s, 2), "use507-level-state2");
         await SendSelfActorAsync(stream, s, TownUserInfo549For(s), "use507-level-details2");
-        await SendAsync(stream, s, 0, 19, Packets.SkillInfoTown(AvailableSp(s, level), SkillList(s), CharStore.AvailableTp(s.Selected)), "use507-level-skills19");
+        await SendAsync(stream, s, 0, 19, SkillInfoFor(s, true, AvailableSp(s, level), CharStore.AvailableTp(s.Selected)), "use507-level-skills19");
         await SendAsync(stream, s, 0, 21, Packets.QuestList(level, QuestCatalog.Available(s.Selected)), "use507-level-questlist21");
         await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected), "use507-level-active561");
     }

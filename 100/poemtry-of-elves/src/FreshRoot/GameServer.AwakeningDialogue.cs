@@ -25,7 +25,7 @@ public sealed partial class GameServer {
   if(quest==6423){
    await SendAsync(stream,s,0,2,UserInfo637For(s,2),"third-awakening-summary2");
    await SendSelfActorAsync(stream, s, TownUserInfo549For(s),"third-awakening-details2");
-   await SendAsync(stream,s,0,19,Packets.SkillInfoTown(AvailableSp(s,result.Row.Level),SkillList(s),CharStore.AvailableTp(result.Row)),"third-awakening-skills19");
+   await SendAsync(stream,s,0,19,SkillInfoFor(s,true,AvailableSp(s,result.Row.Level),CharStore.AvailableTp(result.Row)),"third-awakening-skills19");
    ack.Add(0);ack.Add(2);ack.Add(3);var skills=SkillList(s);
    for(int preset=0;preset<2;preset++){ack.Add(checked((byte)skills.Count));foreach(var skill in skills){ack.Add((byte)skill.Slot);Wire.PutU16(ack,(ushort)skill.Skill);ack.Add((byte)skill.Level);}}
   }else ack.AddRange(new byte[3]);

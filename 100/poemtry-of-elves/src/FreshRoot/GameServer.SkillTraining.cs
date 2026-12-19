@@ -14,7 +14,7 @@ public sealed partial class GameServer
         bool valid=s.Selected!=null&&s.Account==s.Selected.AccountId&&CanManageSkills(s)&&body.Length==2&&body[0]<=1&&body[1]<=1;
         bool duel=IsDuelChannel(s);var updated=valid?(duel?_store.ResetDuelLearnedSkills(s.Account!,s.Selected!):_store.ResetLearnedSkills(s.Selected!)):null;
         if(updated!=null)ApplyTicketRow(s,updated);
-        if(s.Selected!=null)await SendAsync(stream,s,0,19,Packets.SkillInfoTown(AvailableSp(s,s.Selected.Level),SkillList(s),AvailableTp(s)),"skill483-snapshot19");
+        if(s.Selected!=null)await SendAsync(stream,s,0,19,SkillInfoFor(s,true,AvailableSp(s,s.Selected.Level),AvailableTp(s)),"skill483-snapshot19");
         await SendAsync(stream,s,1,483,updated!=null?new byte[]{1,body[0],body[1]}:Packets.BuySkillFail(19),"skill483-reset");
         _log.Write($"DIAG skill483 reset id={s.Selected?.Id} accepted={updated!=null} request={Convert.ToHexString(body)} sp={(s.Selected==null?0:AvailableSp(s,s.Selected.Level))}");
     }
@@ -25,6 +25,7 @@ public sealed partial class GameServer
         if(fixedRow!=null){s.Selected=fixedRow;int fixIndex=s.Roster.FindIndex(c=>c.Id==fixedRow.Id);if(fixIndex>=0)s.Roster[fixIndex]=fixedRow;}
         var row=s.Selected;int tree=body[0],count=body[1];
         if((tree!=0&&tree!=1&&tree!=255)||count<1||(body.Length!=3+4*count&&body.Length!=7+4*count)){await Fail("tree/length");return;}
+        if(!IsDuelChannel(s)&&CharStore.IsSkillTreeExpanded(row)&&tree!=CharStore.GetActiveSkillTree(row)){await Fail("tree/stale");return;}
         int mode=body[2+4*count];if(mode!=0&&mode!=1&&mode!=3){await Fail("mode");return;}
         bool duel=IsDuelChannel(s);var skills=duel?CharStore.GetDuelSkills(row):CharStore.GetSkills(row);var planned=new Dictionary<int,(int Level,int Slot)>(skills);
         bool autoAllocation=mode==1&&body.Length==7+4*count;
@@ -95,7 +96,7 @@ public sealed partial class GameServer
         s.Selected=updated;int index=s.Roster.FindIndex(c=>c.Id==row.Id);if(index>=0)s.Roster[index]=updated;
         int sp=AvailableSp(s,updated.Level),tp=AvailableTp(s);
         await SendAsync(stream,s,1,29,Packets.BuySkillAck(tree,sp,tp,changed,mode),"skill29-ack");
-        await SendAsync(stream,s,0,19,Packets.SkillInfoTown(sp,SkillList(s),tp),"skill29-sync");
+        await SendAsync(stream,s,0,19,SkillInfoFor(s,true,sp,tp),"skill29-sync");
     }
 }
 

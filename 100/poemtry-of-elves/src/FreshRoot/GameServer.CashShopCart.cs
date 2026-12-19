@@ -67,6 +67,12 @@ public sealed partial class GameServer
         _ => -1
     };
 
+    private static int AvatarStageIndex(uint commodity) => ExpansionCatalog.CashAvatarStageIndex(commodity);
+
+    private static bool IsSpecialContainerCommodity(uint commodity) =>
+        ExpansionStageIndex(commodity) >= 0 || CargoStageIndex(commodity) >= 0
+        || AvatarStageIndex(commodity) >= 0 || commodity == ExpansionCatalog.CashSkillTreeCommodity;
+
     // 商城 C64 结算：一次请求是一个购物车，每行 15B 可以有各自的商品。
     // 旧实现强制整单同一 commodity，结算两种商品时被 malformed 拒绝。
     private async Task HandleCashShopCartAsync(Stream stream, GameSession s, byte[] body)
@@ -205,7 +211,7 @@ public sealed partial class GameServer
             {
                 bool accountCargo = Array.IndexOf(CharStore.AccountCargoSales, line.Commodity) >= 0;
                 bool battlePass = line.Offer.Item == BattlePassCatalog.Value.Certificate || line.Offer.Item == BattlePassCatalog.Value.Package;
-                if (accountCargo || battlePass || ExpansionStageIndex(line.Commodity) >= 0 || CargoStageIndex(line.Commodity) >= 0)
+                if (accountCargo || battlePass || IsSpecialContainerCommodity(line.Commodity))
                 {
                     await RejectAsync(20, line.Commodity, "mixed-special", "mixed-special");
                     return;
@@ -217,7 +223,7 @@ public sealed partial class GameServer
             var single = lines[0];
             bool special = Array.IndexOf(CharStore.AccountCargoSales, single.Commodity) >= 0
                 || single.Offer.Item == BattlePassCatalog.Value.Certificate || single.Offer.Item == BattlePassCatalog.Value.Package
-                || ExpansionStageIndex(single.Commodity) >= 0 || CargoStageIndex(single.Commodity) >= 0;
+                || IsSpecialContainerCommodity(single.Commodity);
             if (special)
             {
                 await RejectAsync(20, single.Commodity, "coupon", "coupon-unsupported");
@@ -237,8 +243,11 @@ public sealed partial class GameServer
 
         int expansionIndex = lineCount == 1 ? ExpansionStageIndex(lines[0].Commodity) : -1;
         int cargoIndex = lineCount == 1 ? CargoStageIndex(lines[0].Commodity) : -1;
+        int avatarIndex = lineCount == 1 ? AvatarStageIndex(lines[0].Commodity) : -1;
+        bool isSkillTree = lineCount == 1 && lines[0].Commodity == ExpansionCatalog.CashSkillTreeCommodity && lines[0].Offer.Item == ExpansionCatalog.CashSkillTreeItem;
         bool isExpansion = expansionIndex >= 0 && s.Selected != null;
         bool isCargo = cargoIndex >= 0 && s.Selected != null;
+        bool isAvatarExpansion = avatarIndex >= 0 && s.Selected != null;
         if (isExpansion && CharStore.GetExpansionStage(s.Selected) != expansionIndex)
         {
             _log.Write($"DIAG buy-cerashop64-expansion-stage id={s.Selected?.Id} commodity={lines[0].Commodity} stage={CharStore.GetExpansionStage(s.Selected)} want={expansionIndex} -> Rejected(20)");
@@ -250,6 +259,20 @@ public sealed partial class GameServer
         {
             _log.Write($"DIAG buy-cerashop64-cargo-stage id={s.Selected?.Id} commodity={lines[0].Commodity} stage={CharStore.GetCargoStage(s.Selected)} want={cargoIndex} -> Rejected(20)");
             await SendAsync(stream, s, 1, 64, Packets.CashShopRejected(20, lines[0].Commodity), "buy-cerashop64-rejected-cargo-stage");
+            await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(ceraBefore), "buy-cerashop64-noti53");
+            return;
+        }
+        if (isAvatarExpansion && CharStore.GetAvatarStage(s.Selected) != avatarIndex)
+        {
+            _log.Write($"DIAG buy-cerashop64-avatar-stage id={s.Selected?.Id} commodity={lines[0].Commodity} stage={CharStore.GetAvatarStage(s.Selected)} want={avatarIndex} -> Rejected(20)");
+            await SendAsync(stream, s, 1, 64, Packets.CashShopRejected(20, lines[0].Commodity), "buy-cerashop64-rejected-avatar-stage");
+            await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(ceraBefore), "buy-cerashop64-noti53");
+            return;
+        }
+        if (isSkillTree && (s.Selected == null || CharStore.IsSkillTreeExpanded(s.Selected)))
+        {
+            _log.Write($"DIAG buy-cerashop64-skilltree-expanded id={s.Selected?.Id} commodity={lines[0].Commodity} -> Rejected(20)");
+            await SendAsync(stream, s, 1, 64, Packets.CashShopRejected(20, lines[0].Commodity), "buy-cerashop64-rejected-skilltree");
             await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(ceraBefore), "buy-cerashop64-noti53");
             return;
         }
@@ -269,16 +292,18 @@ public sealed partial class GameServer
         int expansionExtra = 0;
         int cargoNewStage = -1;
         int cargoNewCapacity = 0;
+        int avatarNewStage = -1;
+        int avatarNewExtra = 0;
+        bool skillTreeUnlocked = false;
         bool premiumChanged = false;
         var notices = new List<CashCartNotice>();
-        var staleCoinSlots = new HashSet<int>();
         var couponUpdates = new List<(int Slot, long ItemId, long Remaining)>();
         if (!CurrentPlayer(s) || s.Account!=s.Selected?.AccountId || s.Selected==null)
         {
             await RejectAsync(20,firstCommodity,"context","context");
             return;
         }
-        if (isExpansion || isCargo)
+        if (isExpansion || isCargo || isAvatarExpansion || isSkillTree)
         {
             var updated=_store.SetCera(s.Account,s.Selected.Id,newCera,ceraBefore);
             if(updated==null){await RejectAsync(20,firstCommodity,"wallet","wallet");return;}
@@ -301,6 +326,25 @@ public sealed partial class GameServer
                     UpdateCashCartSelectedRow(s, adv.Row);
                     cargoNewStage = adv.NewStage;
                     cargoNewCapacity = 8 + adv.NewStage * 16;
+                }
+            }
+            else if (isAvatarExpansion)
+            {
+                var adv = _store.AdvanceAvatarStage(s.Account, s.Selected.Id, avatarIndex);
+                if (adv.Row != null)
+                {
+                    UpdateCashCartSelectedRow(s, adv.Row);
+                    avatarNewStage = adv.NewStage;
+                    avatarNewExtra = adv.NewStage * 8;
+                }
+            }
+            else if (isSkillTree)
+            {
+                var unlocked = _store.UnlockSkillTree(s.Account, s.Selected.Id);
+                if (unlocked != null)
+                {
+                    UpdateCashCartSelectedRow(s, unlocked);
+                    skillTreeUnlocked = true;
                 }
             }
         }
@@ -338,23 +382,6 @@ public sealed partial class GameServer
                     premiums.Add(new GiftCatalog.Reward(item,count,"premium"));
                 else
                 {
-                    // Death UI reads reserved slot 1, even for a first purchase in a dungeon.
-                    if(item==1)
-                    {
-                        if(inv.Any(x=>x.Slot==1 && x.ItemId!=1)){
-                            await RejectAsync(20,line.Commodity,"reserved","coin-slot");return;
-                        }
-                        foreach(var old in inv.Where(x=>x.ItemId==1)){
-                            if(old.Slot!=1)staleCoinSlots.Add(old.Slot);
-                            count+=old.Count;
-                        }
-                        if(count<=0 || count>int.MaxValue){await RejectAsync(20,line.Commodity,"full","coins");return;}
-                        inv.RemoveAll(x=>x.ItemId==1);
-                        inv.Add((1,1,count));
-                        notices.RemoveAll(n=>!n.IsAvatar && n.ItemId==1);
-                        notices.Add(new CashCartNotice{Slot=1,ItemId=1,Count=count,IsNew=false});
-                        continue;
-                    }
                     int idx=inv.FindIndex(x=>x.ItemId==item);
                     var range=CharStore.CategoryRange(item);
                     var used=inv.Select(x=>x.Slot).ToHashSet();
@@ -399,9 +426,21 @@ public sealed partial class GameServer
             if (cargoNewStage >= 1)
                 await SendAsync(stream, s, 0, 66, Packets.CargoExpanded66((ushort)cargoNewCapacity), "buy-cerashop64-noti66-cargo-expanded");
         }
-        foreach(int slot in staleCoinSlots)
-            if(!CharStore.GetInventory(s.Selected).Any(x=>x.Slot==slot))
-                await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,uint.MaxValue,0),"buy-coin-remove-old14");
+        else if (isAvatarExpansion)
+        {
+            _log.Write($"DIAG buy-cerashop64-avatar-granted commodity={lines[0].Commodity} stage={avatarIndex}->{avatarNewStage} extraSlots={avatarNewExtra}");
+            if (avatarNewStage >= 1)
+                await SendAsync(stream, s, 0, 66, Packets.AvatarExpanded66((ushort)avatarNewExtra), "buy-cerashop64-noti66-avatar-expanded");
+        }
+        else if (isSkillTree)
+        {
+            _log.Write($"DIAG buy-cerashop64-skilltree-granted commodity={lines[0].Commodity} unlocked={skillTreeUnlocked}");
+            if (skillTreeUnlocked && s.Selected != null)
+            {
+                await SendAsync(stream, s, 0, 2, UserInfo637For(s, 2), "buy-cerashop64-skilltree-mode0");
+                await SendAsync(stream, s, 0, 19, Packets.SkillInfoTrees(CharStore.GetSkillTreeSnapshots(s.Selected)), "buy-cerashop64-skilltree-skills19");
+            }
+        }
         foreach (var update in couponUpdates)
             await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(update.Slot, update.ItemId, update.Remaining), "buy-cerashop64-coupon14");
         foreach (var notice in notices)

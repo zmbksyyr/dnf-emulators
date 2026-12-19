@@ -1776,6 +1776,12 @@ public sealed partial class CharStore
 		{
 			return (Row: null, Slot: -1, NewCount: 0L, IsNew: false);
 		}
+		long usableGrant = ExpansionCatalog.UsableGrantVariant(itemId);
+		if (usableGrant != itemId)
+		{
+			_log.Write($"DIAG expansion-grant-normalize char={charId} item={itemId}->{usableGrant} count={count}");
+			itemId = usableGrant;
+		}
 		if(MedalDaphne.Dedicated(itemId))return AddMedal(charRow,itemId,count);
 		List<(int Slot, long ItemId, long Count)> items = GetInventory(charRow);        if((itemId==1||itemId==42)&&count>0){long total=checked(items.Where(i=>i.ItemId==1||i.ItemId==42).Sum(i=>i.Count)+count);if(total>int.MaxValue)return(null,-1,0,false);items.RemoveAll(i=>i.ItemId==1||i.ItemId==42);items.Add((1,1,total));var saved=CommitCharacterState(charRow,WithInventory(charRow.StateJson,items));return(saved,saved==null?-1:1,total,false);}
 		int num = items.FindIndex(((int Slot, long ItemId, long Count) i) => i.ItemId == itemId);
