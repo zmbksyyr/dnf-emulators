@@ -823,7 +823,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         var now=_time.GetUtcNow();
         ushort? retryFatigue=command.Option==0?LocalProgressionRules.RefreshFatigue(account.Selected.Gameplay.Progression,now).Fatigue:null;
         if(run.WeiyangEntry is not null||run.Definition?.Id is LocalWisdomRules.Dungeon or LocalWatcherRules.Dungeon or LocalWatcherRules.EndGuide||LocalRubyCurse.Supported(run.Definition?.Id??0))
-            return await ExitWisdomAsync(command,context,account,run,old,retryFatigue,token);
+            return await ExitWisdomAsync(command,context,account,run,old,retryFatigue,now,token);
         if(command.Action==2)
         {
             // Native action2 updates the proposed button choice only. The client
@@ -902,7 +902,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         return inner.Prepared is {} prepared?new("LocalDungeonSettlement",Prepared:new ExitPrepared(prepared,Project)):Project(inner);
     }
     private async ValueTask<CommandEffect> ExitWisdomAsync(LocalDungeonSettlementExitCommand command,CommandContext context,
-        LocalAccountSnapshot account,LocalDungeonState run,LocalDungeonSettlementState? old,ushort? retryFatigue,CancellationToken token)
+        LocalAccountSnapshot account,LocalDungeonState run,LocalDungeonSettlementState? old,ushort? retryFatigue,DateTimeOffset now,CancellationToken token)
     {
         CommandEffect Reject(string reason)=>new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.Rejected,account,run,old,Reason:reason));
         string body=Convert.ToBase64String(command.CompleteBody.AsSpan());
@@ -924,10 +924,16 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             ?LocalRubyCurse.RequireClear(account,before,run):LocalWatcherRules.Supported(run.Definition?.Id??0)
                 ?LocalWatcherRules.RequireClear(account,before,run):LocalWisdomRules.RequireClear(account,before,run);
         if(retryFatigue==0
-            && run.Definition?.MaterialEntryCost?.TryPlanAdmission(before,_time.GetUtcNow(),fatigueAvailable:false,out _,out _,out _)!=true)
+            && run.Definition?.MaterialEntryCost?.TryPlanAdmission(before,now,fatigueAvailable:false,out _,out _,out _)!=true)
             return Reject("No fatigue available for a special dungeon retry");
         if(command.Action==2)return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(
             LocalDungeonSettlementStatus.ChoicePreview,account,run,old,before));
+        // A retry must not discard the cleared room and its remaining drops when
+        // this run spent the last pass, guide stones or Terminal Guide gauge.
+        if(command.Option==0 && run.WeiyangEntry is null
+            && run.Definition?.Id is LocalWisdomRules.Dungeon or LocalWatcherRules.Dungeon or LocalWatcherRules.EndGuide
+            && LocalDungeonSettlementRules.Rechallenge(account.Selected!,before,run.Definition,now)!=LocalDungeonRechallengeStatus.Allowed)
+            return Reject("Special dungeon retry requires the current entry materials or pass and any required gauge");
         // This is an exit projection, never a fabricated result/card receipt.
         var state=new LocalDungeonSettlementState(run.Owner,run.Epoch,run.CharacterId,run.RunId,boss)
             {ExitOption=command.Option,ExitBody=body,ExitDungeon=run.Definition!.Id,ExitGate=run.Gate,
