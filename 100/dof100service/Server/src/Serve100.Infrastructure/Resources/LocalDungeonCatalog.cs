@@ -32,6 +32,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         public ImmutableArray<LocalDungeonDefinition> StormLane {get;init;}=[];
         public ImmutableArray<LocalDungeonDefinition> Ruby {get;init;}=[];
         public ImmutableArray<LocalDungeonDefinition> Abaddon {get;init;}=[];
+        public ImmutableArray<LocalDungeonDefinition> ValleyTower {get;init;}=[];
+        public ImmutableArray<LocalValleyTowerEntry> ValleyDirectory {get;init;}=[];
         public ImmutableDictionary<uint,LocalDungeonDefinition> Ozma {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
     }
     private sealed record PreparedRuby([property:JsonConverter(typeof(RubyDefinitionsConverter))] ImmutableArray<LocalDungeonDefinition> Values);
@@ -86,9 +88,10 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         return snapshot.Gran.Values.SelectMany(rows=>rows).Concat(snapshot.Sky.Values.Select(row=>row.Dungeon))
             .Concat(snapshot.PassOrdinary.Values).Concat(snapshot.Advancement.Select(row=>row.Dungeon)).Concat(snapshot.Mainline?.Definitions??[])
             .Concat(snapshot.Farming.Select(row=>row.Dungeon)).Concat(snapshot.Training.Values)
-            .Concat(snapshot.Wisdom).Concat(snapshot.StormLane).Concat(snapshot.Ruby).Concat(snapshot.Abaddon).ToImmutableArray();
+            .Concat(snapshot.Wisdom).Concat(snapshot.StormLane).Concat(snapshot.Ruby).Concat(snapshot.Abaddon).Concat(snapshot.ValleyTower).ToImmutableArray();
     }
     public ImmutableArray<LocalDungeonResourceIssue> UnavailableMainlineMazes=>Current().Mainline?.Issues??[];
+    public ImmutableArray<LocalValleyTowerEntry> ValleyTowerDirectory=>Current().ValleyDirectory;
     public ImmutableArray<uint> Available(int gate,byte level)=>gate==TrainingGate
         ?Current().Training.Values.Where(d=>level>=d.MinimumLevel).OrderBy(d=>d.Id).Select(d=>d.Id).ToImmutableArray()
         :gate==2
@@ -96,6 +99,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             .OrderBy(d=>d.Id).Select(d=>d.Id).ToImmutableArray():[];
     public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>gate==TrainingGate
         ?Current().Training.TryGetValue(id,out var training)&&level>=training.MinimumLevel?training:null
+        :gate==LocalValleyTowerRules.Gate
+        ?Current().ValleyTower.SingleOrDefault(row=>row.Id==id) is {} tower&&level>=tower.MinimumLevel?tower:null
         :gate==2
         &&Current().Gran.TryGetValue(id,out var rows)&&rows.Single(d=>d.QuestConnections.IsEmpty) is {} value&&level>=value.MinimumLevel?value:null;
     public byte? MinimumEntryLevel(int gate,uint id,LocalCharacter character)
@@ -125,6 +130,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(gate==LocalStormLaneRules.Gate&&LocalStormLaneRules.Allowed(character))ids.AddRange(snapshot.StormLane.Select(row=>row.Id));
         if(gate==LocalRubyCurse.Gate&&LocalRubyCurse.Allowed(character))ids.AddRange(snapshot.Ruby.Select(row=>row.Id));
         if(gate==LocalAbaddonRules.Gate)ids.AddRange(snapshot.Abaddon.Where(row=>LocalAbaddonRules.Allowed(character,row.Id)).Select(row=>row.Id));
+        if(gate==LocalValleyTowerRules.Gate)ids.AddRange(snapshot.ValleyTower.Where(row=>LocalValleyTowerRules.Allowed(character,row.Id)
+            &&character.Level>=row.MinimumLevel).Select(row=>row.Id));
         return ids.Distinct().Order().ToImmutableArray();
     }
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests)
@@ -136,6 +143,12 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage)
     {
         if(gate==LocalTutorialRules.Gate)return difficulty==0&&challengeStage==0&&LocalTutorialRules.Match(character,tutorials) is {} opening&&opening.Dungeon.Id==id?opening.Dungeon:null;
+        if(id==LocalValleyTowerRules.Dazzlement)
+        {
+            var tower=Current().ValleyTower.SingleOrDefault(row=>row.Id==id);
+            return gate==LocalValleyTowerRules.Gate&&tower is not null&&LocalValleyTowerRules.Allowed(character,id)
+                &&character.Level>=tower.MinimumLevel&&difficulty==0&&challengeStage==0?tower:null;
+        }
         if(LocalAbaddonRules.Supported(id))
         {
             var prison=Current().Abaddon.SingleOrDefault(row=>row.Id==id);
@@ -333,8 +346,12 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 resources.ReadText("etc/abaddonimprisoned/abaddonimprisonedinfo.etc",Budget),id=>resources.ReadText(dungeons.Entries[id],Budget),
                 id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),code=>monsters.Entries.ContainsKey(code),
                 resources.ReadText("etc/itemdropinfo_clearreward.etc",Budget),abaddonItems.Get);
+            var (valleyTower,valleyDirectory)=quests is null?(ImmutableArray<LocalDungeonDefinition>.Empty,ImmutableArray<LocalValleyTowerEntry>.Empty):BuildValleyTowers(resources.ReadText(worlds.Entries[100],Budget),
+                resources.ReadText("etc/towerofdazzlement.etc",Budget),maps,id=>resources.ReadText(dungeons.Entries[id],Budget),
+                id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),code=>monsters.Entries.ContainsKey(code));
             _snapshot=new(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline,Advancement=advancement,Farming=farming,
                 Training=training.ToImmutable(),Wisdom=wisdom,StormLane=storm,Ruby=ruby,Abaddon=abaddon,
+                ValleyTower=valleyTower,ValleyDirectory=valleyDirectory,
                 Ozma=PrepareOzmaGuides(()=>resources.ReadText(worlds.Entries[LocalOzmaGuide.Gate],Budget),
                     id=>resources.ReadText(dungeons.Entries[id],Budget),id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),
                     code=>monsters.Entries.ContainsKey(code),PrepareOzmaRewards)};

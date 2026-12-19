@@ -376,6 +376,8 @@ internal static class Program
                 .Concat(Group(nameof(RubyCurseTests),RubyCurseTests.Cases()))
                 .Concat(Group(nameof(AbaddonTests),AbaddonTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(AbaddonTests),AbaddonTests.FullCases()):[])
+                .Concat(Group(nameof(ValleyTowerTests),ValleyTowerTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(ValleyTowerTests),ValleyTowerTests.FullCases()):[])
                 .Concat(Group(nameof(RubyExtensionTests),RubyExtensionTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(RubyExtensionTests),RubyExtensionTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(RubyCurseTests),RubyCurseTests.FullCases()):[])
