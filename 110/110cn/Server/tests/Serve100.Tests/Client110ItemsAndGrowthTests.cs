@@ -21,6 +21,10 @@ public static class Client110ItemsAndGrowthTests
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
         yield return ("110CN C2152 Bakal weapon effect registration", WeaponEffectRegistrationFlow);
+        yield return ("110CN B126 collection extraction preserves attached armor film", () => ExtractEquipment(6, 8));
+        yield return ("110CN B126 collection extraction preserves attached MistGear part", () => ExtractEquipment(19, 8));
+        yield return ("110CN B126 collection extraction cannot consume an unopened slot", () => ExtractEquipment(0, 0));
+        yield return ("110CN B126 collection extraction converts an accessible unfused custom epic", () => ExtractEquipment(0, 8));
         yield return ("110CN B106 one-click change refuses to strip locked worn equipment", () => EquipChangeGuard(locked: true));
         yield return ("110CN B106 one-click change requires an open source slot", () => EquipChangeGuard(expansion: 0));
         yield return ("110CN B106 one-click change cannot truncate a ticket or equipment slot", () => EquipChangeGuard(wide: true));
@@ -97,6 +101,34 @@ public static class Client110ItemsAndGrowthTests
             OptionLevelTransferAndEquipChangeSeonTemplateSyncFlow);
         yield return ("110CN C202/C256 emit lightweight N14 delta (no 26KB N13 flood), Archer multi-job gift box & C1499 stale guild filter",
             AvatarDisassemblyDeltaSyncEmblemDeltaArcherGiftAndGuildRankingFixes);
+    }
+
+    private static Task ExtractEquipment(byte group, ushort expansion)
+    {
+        var source = MakeEquipment(0, 41, 100051112, 14, 105,
+            new LocalEpic110OptionState(123_456, 40001, 40002, 40003, 40004, IsMistGear: group == 19));
+        if (group != 0)
+        {
+            uint film = group == 19 ? LocalMistGearRules.MistGearPartTemplateId : 100230903u;
+            source = source with { Attributes = source.Attributes with { Amalgamation = new LocalAmalgamationState(film) { Group = group } } };
+        }
+        var (account, assets) = BuildTownSessionState(Guid.NewGuid(), [source]);
+        var before = assets with { BagExpansion = expansion };
+        LocalAssetsRules.Validate(before, account);
+        LocalClient110GrowthPlan Plan() => LocalClient110GrowthRules.Plan(account, before,
+            new LocalClient110CollectionExtractCommand(1, 100051112, 41), new CustomCollectionTestCatalog(), 1_750_000_000, 7);
+        if (group != 0 || expansion == 0)
+            Check.Throws<InvalidDataException>(() => Plan());
+        else
+        {
+            var plan = Plan();
+            var result = LocalItemRules.All(plan.Assets).Single();
+            Check.Equal(100051162u, result.Template.TemplateId);
+            Check.Equal(123_456UL, result.Attributes.Epic110Options!.OptionExp);
+            foreach (ushort id in new ushort[] { 40001, 40002, 40003, 40004 })
+                Check.Equal(1u, plan.Character.Gameplay.CustomOptionCollection[$"14:{id}"]);
+        }
+        return Task.CompletedTask;
     }
 
     private static Task EquipChangeGuard(bool locked = false, ushort expansion = 8, bool wide = false)

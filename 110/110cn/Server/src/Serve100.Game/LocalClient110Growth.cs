@@ -1475,8 +1475,11 @@ public static partial class LocalClient110GrowthRules
         var source = rows.SingleOrDefault(r => r.Location == 0 && r.Slot == (ushort)cmd.Slot)
             ?? throw new InvalidDataException("Collection extract source equipment is absent");
         RequireGrowthEquipment(source, cmd.ItemId);
-        if (source.Attributes.Locked)
-            throw new InvalidDataException("Collection extract source equipment is locked");
+        if (!LocalItemQuickSlots.OpenInventory(source, before) || source.Attributes.Locked
+            || LocalFixedExpirationPolicy.IsExpired(source, now))
+            throw new InvalidDataException("Collection extract source equipment is unavailable");
+        if (source.Attributes.Amalgamation is not null)
+            throw new InvalidDataException("Separate the fusion before extracting custom options");
         if (!LocalCustomOptionCollectionRules.IsCustomCollectibleEquipment(source, catalog))
             throw new InvalidDataException("Equipment does not carry extractable custom options");
 
