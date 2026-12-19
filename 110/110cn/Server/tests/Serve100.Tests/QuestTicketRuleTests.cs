@@ -9,6 +9,14 @@ internal static class QuestTicketRuleTests
     private const string Hash="0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B135 quest ticket preview rejects a closed expansion slot",
+            ()=>TicketSlot(120,LocalQuestTicketStatus.Rejected));
+        yield return("110CN B135 quest ticket direct use refuses a closed expansion slot",
+            ()=>TicketSlot(120,LocalQuestTicketStatus.Rejected,use:true));
+        yield return("110CN B135 quest ticket preview skips opaque stock before a usable duplicate",
+            ()=>TicketSlot(66,LocalQuestTicketStatus.Preview,opaqueFirst:true));
+        yield return("110CN B135 quest ticket preview accepts a usable quick slot without spending it",
+            ()=>TicketSlot(3,LocalQuestTicketStatus.Preview));
         yield return("110CN B134 quest ticket rejects an unfinished external prerequisite above its level cap",
             ()=>OutsideLevel(51,false));
         yield return("110CN B134 quest ticket may substitute at the external prerequisite level cap",
@@ -65,6 +73,42 @@ internal static class QuestTicketRuleTests
             Check.Equal(previouslyCleared,result.Character.Gameplay.Quests.Cleared.ContainsKey(outside.Id));
         }
         return Task.CompletedTask;
+    }
+
+    private sealed class TicketItems(LocalItemTemplate template):ILocalItemTemplates
+    {
+        public LocalItemTemplate? Get(uint id)=>id==template.TemplateId?template:null;
+    }
+    private static async Task TicketSlot(ushort slot,LocalQuestTicketStatus expected,bool use=false,bool opaqueFirst=false)
+    {
+        var ticket=Ticket(LocalQuestTicketKind.Quest);
+        var actor=Character() with {Revision=1};
+        var owner=Guid.NewGuid();
+        var account=new LocalAccountSnapshot(LocalAccountSnapshot.LocalAccount,owner,1,LocalEntryPhase.TownReady,[actor],actor);
+        var template=new LocalItemTemplate(ticket.TemplateId,LocalItemKind.Stackable,65,120,ushort.MaxValue,100,0,1,ushort.MaxValue,Hash)
+            {PvfGiftItem=true};
+        var source=new LocalItemAsset(Guid.NewGuid(),template,1,0,slot,new(0,0),new byte[119].ToImmutableArray(),[]);
+        var assets=new LocalAssetsSnapshot(owner,1,actor.Id,actor.Revision,[]){Items=[source],BagExpansion=0};
+        if(opaqueFirst)
+        {
+            var opaque=source with {InstanceId=Guid.NewGuid(),Slot=65,Raw119=source.Raw119.SetItem(41,1)};
+            assets=assets with {Items=[opaque,source]};
+        }
+        LocalAssetsRules.Validate(assets,account);
+        var store=new Client110BakalRaidTests.InMemoryBakalMailStore();
+        store.Seed(account,assets);
+        var modules=ImmutableDictionary<Type,IModuleState>.Empty.Add(typeof(LocalAccountSnapshot),account)
+            .Add(typeof(LocalAssetsSnapshot),assets);
+        var executor=new LocalQuestTicketExecutor(store,id=>id==ticket.TemplateId?ticket:null,
+            new VisibilityCatalog(Quest(5000)),Skills,new LocalGameplayRulesTests.ProgressionCatalog(),
+            new TicketItems(template),new ExperienceItemProtocolTests.Towns(),new FoundationExecutor());
+        SessionCommand command=use?new LocalQuestTicketCommand(slot,0,0,ticket.NativeAction,0,0,1)
+            :new LocalQuestTicketPreviewCommand(ticket.TemplateId);
+        var effect=await executor.ExecuteAsync(command,new CommandContext(owner,new(true,0,null,modules)),default);
+        using var prepared=effect.Prepared;
+        Check.True(prepared is null);
+        Check.Equal(expected,((LocalQuestTicketOutcome)effect.Outcome!).Result);
+        Check.True(ReferenceEquals(assets,store.CurrentAssets));
     }
 
     private static Task TicketLifetime(bool relative,bool disableAll,bool allowed)
