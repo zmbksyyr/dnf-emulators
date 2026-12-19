@@ -157,17 +157,17 @@ public static partial class LocalWisdomRules
         if(count==0)throw new InvalidDataException("Wisdom ticket cost is absent");
         ValidateMaterials(materials);
         long now=when.ToUnixTimeSeconds();
+        var rows=LocalItemRules.All(assets);
         if(!passes.IsDefaultOrEmpty)
         {
-            var usableRows=LocalItemRules.All(assets).Where(Usable).ToArray();
             LocalItemAsset? bestPass=null;uint bestCount=0;
             (int HasExp,long ExpAt,int PassIdx,ushort Slot) bestKey=default;
             for(int idx=0;idx<passes.Length;idx++)
             {
                 var pass=passes[idx];
-                foreach(var item in usableRows)
+                foreach(var item in rows)
                 {
-                    if(item.Template.TemplateId!=pass.Item||item.Count<pass.Count)continue;
+                    if(item.Template.TemplateId!=pass.Item||item.Count<pass.Count||!Usable(item))continue;
                     var deadline=LocalFixedExpirationPolicy.EffectiveDeadline(item);
                     var key=(deadline.HasValue?0:1,deadline??long.MaxValue,idx,item.Slot);
                     if(bestPass is null||key.CompareTo(bestKey)<0)
@@ -179,7 +179,7 @@ public static partial class LocalWisdomRules
             if(bestPass is not null){debits=[new(bestPass.InstanceId,bestCount,bestPass)];return true;}
         }
         var result=ImmutableArray.CreateBuilder<LocalAssetDebit>();uint remaining=count;
-        foreach(var item in LocalItemRules.All(assets).Where(item=>Usable(item)&&Stone(item.Template.TemplateId,materials,extraMaterials))
+        foreach(var item in rows.Where(item=>Stone(item.Template.TemplateId,materials,extraMaterials)&&Usable(item))
             .OrderBy(item=>LocalFixedExpirationPolicy.EffectiveDeadline(item)??long.MaxValue)
             .ThenBy(item=>item.Template.TemplateId==Ticket?1:0)
             .ThenBy(item=>item.Slot))
@@ -191,8 +191,8 @@ public static partial class LocalWisdomRules
         return remaining==0;
 
         bool Usable(LocalItemAsset item)=>item.Template.Kind==LocalItemKind.Stackable&&item.Count>0
-            &&LocalItemQuickSlots.OpenInventory(item,assets)&&!item.Attributes.Locked
-            &&!LocalFixedExpirationPolicy.IsExpired(item,now);
+            &&LocalItemQuickSlots.OpenInventory(item,assets)&&!LocalFixedExpirationPolicy.IsExpired(item,now)
+            &&!item.Raw119.IsDefault&&!item.Detail.IsDefault&&LocalItemRules.OrdinaryUsable(item);
     }
     private static bool Stone(uint item,ImmutableArray<LocalWisdomMaterial> materials,ImmutableArray<uint> extraMaterials=default)
         =>item==Ticket||!materials.IsDefaultOrEmpty&&materials.Any(source=>source.Item==item)

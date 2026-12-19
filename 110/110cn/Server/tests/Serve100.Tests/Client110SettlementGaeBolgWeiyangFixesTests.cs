@@ -14,6 +14,16 @@ internal static class Client110SettlementGaeBolgWeiyangFixesTests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B89 dungeon Wisdom keeps an opaque pass and spends ordinary stones once",
+            () => WisdomAdmission(121, WisdomPass(opaque: true), EntryItem(LocalWisdomRules.Ticket, 121, 19)));
+        yield return ("110CN B89 dungeon Wisdom excludes opaque stones from selector, retry and admission",
+            () => WisdomAdmission(null, EntryItem(LocalWisdomRules.Ticket, 121, 1, opaque: true), EntryItem(LocalWisdomRules.Ticket, 122, 17)));
+        yield return ("110CN B89 dungeon Wisdom skips an opaque stack before debiting an eligible one",
+            () => WisdomAdmission(122, EntryItem(LocalWisdomRules.Ticket, 121, 18, opaque: true), EntryItem(LocalWisdomRules.Ticket, 122, 18)));
+        yield return ("110CN B89 dungeon Wisdom valid traded pass still takes priority over stones",
+            () => WisdomAdmission(65, WisdomPass(traded: true), EntryItem(LocalWisdomRules.Ticket, 121, 18)));
+        yield return ("110CN B89 dungeon Wisdom ordinary stones alone still pay for admission",
+            () => WisdomAdmission(121, EntryItem(LocalWisdomRules.Ticket, 121, 18)));
         yield return ("110CN B84 dungeon Storm Wrath guide enters the hero map and debits only once",
             () => StormGuideEntry(100003295, 100003297, 2));
         yield return ("110CN B84 dungeon Storm Castle adventure retry accepts the original guide request",
@@ -313,6 +323,70 @@ internal static class Client110SettlementGaeBolgWeiyangFixesTests
         var raw = new byte[119];
         if (opaque) raw[41] = 1;
         return new(Guid.NewGuid(), template, count, 0, slot, new(0, 0), raw.ToImmutableArray(), []);
+    }
+
+    private static LocalItemAsset WisdomPass(bool opaque = false, bool traded = false)
+    {
+        var pass = EntryItem(490014522, 65, opaque: opaque);
+        return pass with
+        {
+            Template = pass.Template with { FirstBagSlot = 65, LastBagSlot = 120, TradePolicy = traded ? new(1, false, HashA) : null },
+            Attributes = pass.Attributes with { TradeState = traded ? new(1, 1, false, HashA) : null }
+        };
+    }
+
+    private sealed class WisdomTicketCatalog(LocalDungeonDefinition definition) : ILocalDungeonCatalog
+    {
+        public ImmutableArray<uint> Available(int gate, byte level) => gate == LocalWisdomRules.Client110Gate ? [definition.Id] : [];
+        public LocalDungeonDefinition? Get(int gate, uint id, byte level) => Available(gate, level).Contains(id) ? definition : null;
+    }
+
+    private static async Task WisdomAdmission(ushort? chargedSlot, params LocalItemAsset[] items)
+    {
+        var room = new LocalDungeonRoom(0, 0, 100000222, [new(109010632, 100, 3) { HellPhase = 3 }]);
+        var definition = new LocalDungeonDefinition(LocalWisdomRules.Dungeon, 96, 0, 0, 0, room)
+        {
+            Rooms = [room], ResourceHash = HashA, EntryTicketCount = 18, EntryFatigueCost = 8, RoomFatigueCost = 0,
+            DisableClearReward = true, WisdomPasses = [new(490014522, 1)],
+            WisdomReward = new(LocalWisdomRules.BoostedPolicy, HashE, 999999, 0, null)
+        };
+        var store = new Client110BakalRaidTests.InMemoryBakalMailStore();
+        var dungeon = new LocalDungeonExecutor(store, new GaeBolgTown(), new WisdomTicketCatalog(definition),
+            new FoundationExecutor(), store, disableOrdinaryCheckpoints: true);
+        await using var session = new GameSession(8, new SeedWrapExecutor(dungeon));
+        var character = MakeCharacter(110, 5002, "WisdomTicket", 156) with { Revision = 1, Town = 174, Area = 1 };
+        var account = new LocalAccountSnapshot("cloud:5002", session.Id, 1, LocalEntryPhase.TownReady, [character], character);
+        var assets = new LocalAssetsSnapshot(session.Id, 1, character.Id, 1, []) { Items = items.ToImmutableArray() };
+        LocalAssetsRules.Validate(assets, account);
+        store.Seed(account, assets);
+        await session.SubmitAsync(new SeedCommand(account, assets, LocalDungeonState.Empty));
+        var selected = (LocalDungeonOutcome)(await session.SubmitAsync(new LocalDungeonSelectCommand(definition.Id))).Outcome!;
+        Check.Equal(LocalDungeonStatus.SelectorOpened, selected.Result);
+        Check.Equal(chargedSlot is null ? 18u : 0u, selected.RequiredEntryTickets);
+        Check.Equal(chargedSlot is null ? LocalDungeonRechallengeStatus.EntryCostUnavailable : LocalDungeonRechallengeStatus.Allowed,
+            LocalDungeonSettlementRules.Rechallenge(character, assets, definition, RetryTime));
+        Check.Equal(assets, store.CurrentAssets);
+        var enter = new LocalDungeonEnterCommand(definition.Id, true, 0);
+        var result = (LocalDungeonOutcome)(await session.SubmitAsync(enter)).Outcome!;
+        if (chargedSlot is null)
+        {
+            Check.Equal(LocalDungeonStatus.Rejected, result.Result);
+            Check.Equal(LocalDungeonRejection.WisdomTicketUnavailable, result.Rejection);
+            Check.Equal(selected.Run, session.Snapshot.Get<LocalDungeonState>()!);
+            Check.Equal(assets, store.CurrentAssets);
+            Check.Equal(account, store.Account);
+            return;
+        }
+        Check.True(result.Result == LocalDungeonStatus.EntryStarted, result.Reason ?? "Expected Wisdom admission");
+        Check.Equal(LocalDungeonStatus.EntryReplay, ((LocalDungeonOutcome)(await session.SubmitAsync(enter)).Outcome!).Result);
+        Check.Equal(2L, store.CurrentAssets.Revision);
+        Check.Equal((ushort)148, store.Account.Selected!.Gameplay.Progression.Fatigue);
+        foreach (var item in items)
+        {
+            uint debit = item.Slot != chargedSlot ? 0u : item.Template.TemplateId == LocalWisdomRules.Ticket ? 18u : 1u;
+            var saved = store.CurrentAssets.Items.SingleOrDefault(row => row.InstanceId == item.InstanceId);
+            Check.True(item.Count == debit ? saved is null : saved is not null && LocalItemRules.Same(item with { Count = item.Count - debit }, saved));
+        }
     }
 
     private static async Task UnusableRetryPass(bool reusable)
