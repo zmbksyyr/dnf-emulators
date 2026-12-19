@@ -4,8 +4,6 @@
 
 把分散在 GitHub / GitLab / GitGud 的 DNF 各版本模拟端开源项目，按**游戏等级/版本**聚合成一个镜像仓库，每天定时同步上游源码。本仓库只做源码镜像与索引，不替代上游，也不修改上游代码；功能实现与问题反馈请以各上游为准。
 
-> **与 Gitea 镜像的关系**：本仓库前身为自建 Gitea（`yourong` 账号）上的 18 个 `DNF-…` 镜像仓库，现已统一迁入 GitHub 的 `main` 单主线，Gitea 侧不再维护并计划关闭。原 Gitea 镜像名、命名方式与整理出的仓库说明已并入本 README（镜像名对照见下文「旧 Gitea 镜像名对照」）。
-
 ## 目录结构
 
 ```text
@@ -26,31 +24,6 @@
 ```
 
 命名规则：**一级目录按等级/版本划分；二级目录沿用上游仓库原名，只有同名冲突时才追加后缀**。每个上游的完整提交历史都会被重写并合并进 `main` 的对应子目录，仓库只有 `main` 一条主线；重写前后的新旧 commit SHA 对照表见 [`docs/history-map/`](docs/history-map/README.md)。
-
-### 旧 Gitea 镜像名对照（已停用）
-
-Gitea 侧曾按全 ASCII 规则 `DNF-{等级/季度}-{组件}-{项目}-{作者ID}` 统一命名（等级/季度开头便于排序分组，作者取上游 owner、不写中文贴吧昵称）。迁移后这些名字不再使用，仅作旧记录对照：
-
-| 本仓库目录 | 等级/季度 | 组件 | 原 Gitea 镜像名 |
-|---|---|---|---|
-| [`70/Server-70s3a3`](70/Server-70s3a3) | 70S3A3 | 服务端 | `DNF-70S3A3-Server-Meowmeow-creator` |
-| [`70/Launcher-70s3a3`](70/Launcher-70s3a3) | 70S3A3 | 启动器 | `DNF-70S3A3-Launcher-Meowmeow-creator` |
-| [`85/rednf`](85/rednf) | 1031TW（台服 1031） | 服务端（源码重建） | `DNF-1031TW-Rebuild-Server-LoyieKing` |
-| [`86/86JP`](86/86JP) | 86JP-S4A12 | 服务端 | `DNF-86JP-S4A12-Server-rewio` |
-| [`86/86JPGMTool`](86/86JPGMTool) | 86JP-S4A12 | GM 工具 | `DNF-86JP-S4A12-GMTool-rewio` |
-| [`86/S4A12ClientPatch`](86/S4A12ClientPatch) | 86JP-S4A12 | 客户端补丁 | `DNF-86JP-S4A12-ClientPatch-rewio` |
-| [`86/ServerS4A21`](86/ServerS4A21) | 86JP-S4A21 | 服务端 | `DNF-86JP-S4A21-Server-rewio` |
-| [`86/S4A21GmTool`](86/S4A21GmTool) | 86JP-S4A21 | GM 工具 | `DNF-86JP-S4A21-GMTool-rewio` |
-| [`86/S4A21ClientPatch`](86/S4A21ClientPatch) | 86JP-S4A21 | 客户端补丁 | `DNF-86JP-S4A21-ClientPatch-rewio` |
-| [`90/ServerS5A3`](90/ServerS5A3) | 90CN-S5A3 | 服务端 | `DNF-90CN-S5A3-Server-Cec1c` |
-| [`90/PurpleMagic`](90/PurpleMagic) | 90CN-S5A3 | 登录器 / GM | `DNF-90CN-S5A3-LauncherGM-Cec1c` |
-| [`90/DNF90GM`](90/DNF90GM) | 90CN-S5A3 | GM 工具 | `DNF-90CN-S5A3-GMTool-Cec1c` |
-| [`95/95JP-Store`](95/95JP-Store) | 95JP-S5A9 | 服务端（社区联机修复） | `DNF-95JP-S5A9-Community-skyhen` |
-| [`95/ServerS5A9`](95/ServerS5A9) | 95JP-S5A9 | 服务端 | `DNF-95JP-S5A9-Server-Cec1c` |
-| [`100/poemtry-of-elves`](100/poemtry-of-elves) | 100CN | 服务端 | `DNF-100CN-ElvesPoem-Server-ilzr1314` |
-| [`110/110cn`](110/110cn) | 110CN（幽暗岛） | 服务端 | `DNF-110CN-YouanIsland-Server-1906879626` |
-| [`110/S9A5Server`](110/S9A5Server) | S9A5（DOF 110 末期） | 服务端 | `DNF-S9A5-Server-DogDogWoW` |
-| [`110/S9A5ClientPatch`](110/S9A5ClientPatch) | S9A5（DOF 110 末期） | 客户端补丁 | `DNF-S9A5-ClientPatch-DogDogWoW` |
 
 ## 版本阶段速览（避免混淆）
 
@@ -132,11 +105,10 @@ Gitea 侧曾按全 ASCII 规则 `DNF-{等级/季度}-{组件}-{项目}-{作者ID
 [`.github/workflows/mirror.yml`](.github/workflows/mirror.yml) 每天北京时间 06:00（cron `0 22 * * *`）自动运行，也可在 Actions 页面手动触发。
 
 - **单一 `main` 主线**：每个上游仓库都会被完整克隆，先用 `git filter-repo --strip-blobs-bigger-than 20M` 剔除历史中超过 20 MB 的大文件，再用 `--to-subdirectory-filter <等级>/<目录>` 把该上游的全部历史重写进对应子目录，最后把重写后的默认分支历史合并进 `main`。因此所有文件都在等级子目录下：`git log -- 86/ServerS4A21` 可查看该上游的完整历史，`git log --follow -- 86/ServerS4A21/README.md` 可追踪单个文件；上游的变更只发生在各自上游仓库，本仓库不会向上游推送。
-- **为什么不再需要专用令牌**：上游的 `.github/workflows/` 经子目录重写后位于 `86/ServerS4A21/.github/workflows/` 这类普通路径，永远到不了仓库根目录的 `.github/workflows/`。GitHub 对默认 `GITHUB_TOKEN` 的限制只针对根目录工作流文件，因此同步 workflow 只用默认令牌即可推送，不需要 PAT、`MIRROR_PUSH_TOKEN` 或任何其他 Secret。
+- **仅用默认令牌**：上游的 `.github/workflows/` 经子目录重写后位于 `86/ServerS4A21/.github/workflows/` 这类普通路径，永远到不了仓库根目录的 `.github/workflows/`。GitHub 对默认 `GITHUB_TOKEN` 的推送限制只针对根目录工作流文件，因此同步 workflow 只用仓库自带的默认令牌即可推送，无需配置 PAT 或任何 Secret。
 - **版本追溯（`docs/history-map/`）**：历史重写会改变提交 SHA。每次运行都会把 `git filter-repo` 生成的新旧 SHA 对照表写入 [`docs/history-map/<等级>__<目录>.tsv`](docs/history-map/README.md)（`old` 为上游原始 SHA，`new` 为合并进本仓库后的 SHA；`new` 为全零表示该提交剔除大文件后变空被丢弃），并随 `main` 提交。可据此在上游仓库与本仓库之间互相定位任意提交。
 - **`95JP-Store` 历史瘦身**：该上游历史中包含「再战魔界」客户端资产的 90 MB 分卷（7z / pvf / exe），全量历史会让仓库膨胀 600 MB 以上。剔除单个超过 20 MB 的 blob 后保留全部提交的作者、时间、说明与其他文件历史；`main` 的 `95/95JP-Store/` 当前内容仍保存上游最新完整快照（HEAD 仅约 47 MB，最大文件 1.65 MB）。该 20 MB 阈值对所有上游统一生效，其余上游历史上没有超过 20 MB 的文件，不受影响。
 - **幂等与容错**：上游无新提交时，重写得到的提交 SHA 与上次完全一致，合并为 no-op，不会产生空提交；上游有新提交时只合并新增历史。某个上游克隆或合并失败时输出 warning 并保留 `main` 中现有内容，不会中断其他仓库同步。
-- **历史沿革**：早期版本曾把完整历史另存为 `mirror/<等级>/<目录>/<上游分支>` 分支与 `mirror/...` 标签，并依赖带 Workflows 权限的 `MIRROR_PUSH_TOKEN`；该方案已废弃，相关分支、标签、Secret 与根目录 `.mirror-meta.json` 均已清理。
 
 ## 来源、许可与免责声明
 
