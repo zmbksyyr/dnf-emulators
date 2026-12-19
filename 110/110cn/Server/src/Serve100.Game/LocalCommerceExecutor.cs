@@ -747,6 +747,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         if(line.List==0)
                         {
                             var row=LocalItemRules.All(before).SingleOrDefault(a=>a.Location==0 && a.Slot==line.Slot)??throw new InvalidDataException("Sale source is absent");
+                            if(!LocalItemQuickSlots.OpenInventory(row,before))
+                                throw new InvalidDataException("Sale source slot is not open");
                             if(catalog.ValorTraceTrade?.GoldPrices.ContainsKey(row.Template.TemplateId) == true)
                                 throw new InvalidDataException("Valor trace material cannot be sold as an ordinary item");
                             if(line.Count>row.Count || row.Template.Kind!=LocalItemKind.Stackable && line.Count!=1)throw new InvalidDataException("Sale amount exceeds source quantity");

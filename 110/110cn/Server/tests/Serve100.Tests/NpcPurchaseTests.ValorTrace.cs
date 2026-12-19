@@ -10,7 +10,8 @@ internal static partial class NpcPurchaseTests
     private static Task ValorTraceShop()=>ValorTraceShop(useMySql:false);
     private static Task ValorTraceShopMySql()=>ValorTraceShop(useMySql:true);
 
-    private static async Task ValorTraceShop(bool useMySql, bool fullStack = false, bool? historicalGold = null)
+    internal static Task ValorTraceSlot()=>ValorTraceShop(false,checkCapacity:true);
+    private static async Task ValorTraceShop(bool useMySql, bool fullStack = false, bool? historicalGold = null, bool checkCapacity = false)
     {
         const string page = "[NPC]\n1\n[type]\n`[etc shop]`\n[sell info]\n[item list]\n13\n[/item list]\n[/sell info]\n";
         const string material = "[stackable type]\n`[material]` 1\n[attach type]\n`[account]`\n[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n";
@@ -69,6 +70,19 @@ internal static partial class NpcPurchaseTests
             seed.Commit();
             fixture.Account = seed.ProposedAccount;
             fixture.Assets = seed.ProposedAssets;
+        }
+        if(checkCapacity)
+        {
+            var traceRow=fixture.Assets.Items.Single(item=>item.Template.TemplateId==10);
+            var closed=traceRow with {Slot=checked((ushort)(traceRow.Template.FirstBagSlot+32))};
+            var before=fixture.Assets with {BagExpansion=0,Items=fixture.Assets.Items.Replace(traceRow,closed)};
+            LocalAssetsRules.Validate(before,fixture.Account);
+            var proof=new LocalValorTraceGoldProof(new LocalSellCommand(41,1,uint.MaxValue,[new(0,closed.Slot,2)]),now,null);
+            var expanded=LocalValorTraceTrade.PlanGold(fixture.Account,before with {BagExpansion=8},proof,ready);
+            Check.Equal(before.Gold+150000L,expanded.Assets.Gold);
+            Check.Throws<InvalidDataException>(()=>LocalValorTraceTrade.PlanGold(fixture.Account,before,proof,ready));
+            Check.Equal((ushort)0,ready.ValorTraceTrade!.Counts(before,now).GoldUsed);
+            return;
         }
         var executor = new LocalCommerceExecutor(fixture.AssetsStore,ready,new Items(medalOffer),new FoundationExecutor(),clock:()=>now);
         if(historicalGold is {} exchangeGold)
