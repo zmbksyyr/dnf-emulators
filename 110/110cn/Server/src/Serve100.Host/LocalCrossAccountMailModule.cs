@@ -90,7 +90,7 @@ public sealed class LocalCrossAccountMailModule(ILocalSocialTransferStore store,
                     && replay.RecipientAccount == recipient.Account.Account && replay.RecipientCharacter == selectedRecipient.Id)
                 {
                     await owners.ReleaseReservationsAsync(); sendingSuccess = true;
-                    await SendSender(sender.Assets!);
+                    await SendSender(sender.Assets!, replayed: send);
                     return new("LocalPlayerMailReplayed");
                 }
                 var mail = LocalPlayerMailRules.PlanToRecipient(sender.Account, sender.Assets!, recipient.Account, selectedRecipient.Id,
@@ -154,7 +154,8 @@ public sealed class LocalCrossAccountMailModule(ILocalSocialTransferStore store,
             }
             ValueTask Ack(byte[] body) => LocalSocialDelivery.SendFramesAsync(context,
                 [PacketCodec.EncodeGame(PacketDirection.ServerToClient, 1, packet.Opcode, packet.Sequence, body)], token);
-            async ValueTask SendSender(LocalAssetsSnapshot assets,LocalAssetsSnapshot? before=null)
+            async ValueTask SendSender(LocalAssetsSnapshot assets, LocalAssetsSnapshot? before = null,
+                LocalPlayerMailSendCommand? replayed = null)
             {
                 // Build the projection from the committed immutable assets, without rerunning the business request.
                 byte[][] inventory;
@@ -166,6 +167,20 @@ public sealed class LocalCrossAccountMailModule(ILocalSocialTransferStore store,
                     };
                     foreach (var (weiyangOpcode, weiyangBody) in Client110AssetsSkillsModule.BuildWeiyangInventoryChangePackets110(before, assets))
                         list.Add(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0, weiyangOpcode, packet.Sequence, weiyangBody));
+                    // A replay has no old slots for the delta. The full projection above already
+                    // includes every nonempty bag. Restore each emptied source bag only once.
+                    if (replayed is not null)
+                    {
+                        foreach (byte location in new[] { LocalWeiyangAssetRules.OddInventory, LocalWeiyangAssetRules.CompassInventory })
+                        {
+                            if (!replayed.Attachments.Any(a => a.Space == location) || assets.Items.Any(row => row.Location == location))
+                                continue;
+                            var body = location == LocalWeiyangAssetRules.OddInventory
+                                ? Client110AssetsSkillsModule.WeiyangOddBagPacket110(assets)
+                                : Client110AssetsSkillsModule.WeiyangCompassBagPacket110(assets);
+                            list.Add(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0, Client110EntryPackets.CargoNoticeOpcode, packet.Sequence, body));
+                        }
+                    }
                     inventory = list.ToArray();
                 }
                 else
