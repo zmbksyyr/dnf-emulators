@@ -89,6 +89,13 @@ public sealed record LocalEndgameAdmissionCommand(
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public ImmutableArray<uint> PriorityTicketIds { get; init; } = default;
 }
+public static class LocalEndgameAdmissionRules
+{
+    public static bool UsableTicket(LocalAssetsSnapshot assets,LocalItemAsset row,long nowUnix)
+        =>row.Template.Kind==LocalItemKind.Stackable&&row.Count>0&&LocalItemQuickSlots.OpenInventory(row,assets)
+            &&!row.Raw119.IsDefault&&!row.Detail.IsDefault&&LocalItemRules.OrdinaryUsable(row)
+            &&!LocalFixedExpirationPolicy.IsExpired(row,nowUnix);
+}
 public sealed record LocalCommerceOwnerScope(string Account, Guid Owner, long Epoch, ushort CharacterId, long SelectionGeneration)
 {
     public bool Matches(LocalAccountSnapshot? account, LocalChannelState? channel)
@@ -944,10 +951,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     var admissionNow=clock?.Invoke()??DateTimeOffset.UtcNow;
                     long admissionUnix=admissionNow.ToUnixTimeSeconds();
                     var admissionDebits=ImmutableArray.CreateBuilder<LocalAssetDebit>();
-                    var bagRows=LocalItemRules.All(before)
-                        .Where(r=>r.Location==0 && r.Template.Kind==LocalItemKind.Stackable && !r.Attributes.Locked
-                            && r.Count>0 && !LocalFixedExpirationPolicy.IsExpired(r,admissionUnix))
-                        .OrderBy(r=>r.Slot).ToArray();
+                    var bagRows=LocalItemRules.All(before);
                     var refreshedBefore=admission.FatigueCost>0
                         ?LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,admissionNow)
                         :character.Gameplay.Progression;
@@ -966,7 +970,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                             int priorityTier=IsPriorityTicket(candidateId)?0:1;
                             foreach(var row in bagRows)
                             {
-                                if(row.Template.TemplateId!=candidateId)continue;
+                                if(row.Template.TemplateId!=candidateId||!LocalEndgameAdmissionRules.UsableTicket(before,row,admissionUnix))continue;
                                 var deadline=LocalFixedExpirationPolicy.EffectiveDeadline(row);
                                 var key=(priorityTier,deadline.HasValue?0:1,deadline??long.MaxValue,idx,row.Slot);
                                 if(best is null || key.CompareTo(bestKey)<0){best=row;bestKey=key;}

@@ -97,7 +97,7 @@ internal static class Client110EndgameEntryCostHelper
         List<(string Account, ushort CharacterId, uint ConsumedTicketId)> ChargedTickets);
 
     /// <summary>
-    /// 统计角色真实背包（Location=0）中未锁定、未过期的指定门票总张数。
+    /// 统计角色背包中可用于实际入场扣费的指定门票总张数。
     /// 当会话尚未挂载真实 LocalAssetsSnapshot（纯协议单测桩）时返回 null。
     /// </summary>
     public static ulong? CountTicketInSnapshot(RouteContext context, uint ticketItemId, DateTimeOffset now)
@@ -111,12 +111,7 @@ internal static class Client110EndgameEntryCostHelper
         ulong total = 0;
         foreach (var row in LocalItemRules.All(assets))
         {
-            if (row.Location == 0
-                && row.Template.Kind == LocalItemKind.Stackable
-                && row.Template.TemplateId == ticketItemId
-                && !row.Attributes.Locked
-                && row.Count > 0
-                && !LocalFixedExpirationPolicy.IsExpired(row, nowUnix))
+            if (row.Template.TemplateId == ticketItemId && LocalEndgameAdmissionRules.UsableTicket(assets, row, nowUnix))
             {
                 total += row.Count;
             }
@@ -125,7 +120,7 @@ internal static class Client110EndgameEntryCostHelper
     }
 
     /// <summary>
-    /// 检查快照中是否至少持有 1 张候选门票（未锁定、未过期）。
+    /// 检查快照中是否至少持有 1 张可用于实际入场扣费的候选门票。
     /// 当会话尚未挂载真实 LocalAssetsSnapshot（纯协议单测桩）时返回 true 以免阻塞纯协议单测。
     /// </summary>
     public static bool HasAnyTicketInSnapshot(RouteContext context, ImmutableArray<uint> ticketIds, DateTimeOffset now, out uint matchedTicketId)
@@ -137,15 +132,10 @@ internal static class Client110EndgameEntryCostHelper
         if (assets is null)
             return true;
         long nowUnix = now.ToUnixTimeSeconds();
-        var bagRows = LocalItemRules.All(assets)
-            .Where(r => r.Location == 0 && r.Template.Kind == LocalItemKind.Stackable
-                && !r.Attributes.Locked && r.Count > 0
-                && !LocalFixedExpirationPolicy.IsExpired(r, nowUnix))
-            .OrderBy(r => r.Slot)
-            .ToArray();
+        var bagRows = LocalItemRules.All(assets);
         foreach (uint candidateId in ticketIds)
         {
-            if (bagRows.Any(r => r.Template.TemplateId == candidateId))
+            if (bagRows.Any(r => r.Template.TemplateId == candidateId && LocalEndgameAdmissionRules.UsableTicket(assets, r, nowUnix)))
             {
                 matchedTicketId = candidateId;
                 return true;

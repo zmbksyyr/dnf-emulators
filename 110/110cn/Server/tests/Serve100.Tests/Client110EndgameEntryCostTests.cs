@@ -19,6 +19,16 @@ public static partial class Client110EndgameEntryCostTests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B94 dungeon White Ocean closed slot cannot waive fatigue",
+            () => TicketSourceAdmission(TicketSourceCase.Closed));
+        yield return ("110CN B94 dungeon White Ocean preserves an opaque ticket and spends a valid one",
+            () => TicketSourceAdmission(TicketSourceCase.Fallback));
+        yield return ("110CN B94 dungeon unusable mandatory entry ticket preserves inventory and fatigue",
+            () => TicketSourceAdmission(TicketSourceCase.Mandatory));
+        yield return ("110CN B94 dungeon White Ocean traded quick slot ticket still waives fatigue once",
+            () => TicketSourceAdmission(TicketSourceCase.Traded));
+        yield return ("110CN B94 dungeon White Ocean optional ticket remains optional with fatigue",
+            () => TicketSourceAdmission(TicketSourceCase.NoTicket));
         yield return ("110CN B74 dungeon queued admission notices retire on same-character reselection",
             () => AdmissionNotices(NoticeCase.Queued));
         yield return ("110CN B74 dungeon admission notices skip a later login before the first write",
@@ -59,6 +69,77 @@ public static partial class Client110EndgameEntryCostTests
             HigherDungeonDifficultyMatchedTicketsAndZeroFatigueFallback);
         yield return ("110CN Wisdom and Watcher prioritize soonest-expiring passes and event/limited time guide stones over permanent stones",
             WisdomAndWatcherEventStoneAndExpiryPassPriority);
+    }
+
+    private enum TicketSourceCase { Closed, Fallback, Mandatory, Traded, NoTicket }
+
+    private static async Task TicketSourceAdmission(TicketSourceCase scenario)
+    {
+        bool mandatory = scenario == TicketSourceCase.Mandatory;
+        bool traded = scenario == TicketSourceCase.Traded;
+        uint firstId = mandatory ? 10337790u : 10347350u;
+        var ticket = MakeStackable(firstId, 100) with { TradePolicy = traded ? new(1, false, SampleHash) : null };
+        var alternative = MakeStackable(10350759, 100);
+        var raw = new byte[119];
+        if (scenario is TicketSourceCase.Mandatory or TicketSourceCase.Fallback) raw[41] = 1;
+        var first = new LocalItemAsset(Guid.NewGuid(), ticket, 1, 0, scenario == TicketSourceCase.Closed ? (ushort)153 : (ushort)3,
+            new(0, 0) { TradeState = traded ? new(1, 1, false, SampleHash) : null }, raw.ToImmutableArray(), []);
+        var fallback = new LocalItemAsset(Guid.NewGuid(), alternative, 2, 0, 152, new(0, 0), new byte[119].ToImmutableArray(), []);
+        var templates = new SimpleItemTemplates();
+        templates.Add(ticket);
+        templates.Add(alternative);
+        var now = new DateTimeOffset(2026, 11, 28, 12, 0, 0, TimeSpan.FromHours(8));
+        var store = new Client110BakalRaidTests.InMemoryBakalMailStore();
+        var commerce = new LocalCommerceExecutor(store, new Client110BakalRaidTests.DummyCommerceCatalog(),
+            templates, new FoundationExecutor(), clock: () => now);
+        await using var session = new GameSession(8, new SeededExecutor(commerce));
+        ushort fatigue = scenario == TicketSourceCase.Closed || traded ? (ushort)0 : (ushort)156;
+        var (account, inventory) = CreateAccountAndAssets(session.Id, 3030, "SoloEntry", fatigue,
+            scenario == TicketSourceCase.NoTicket ? [] : scenario == TicketSourceCase.Fallback ? [first, fallback] : [first]);
+        var assets = inventory with { BagExpansion = 0 };
+        LocalAssetsRules.Validate(assets, account);
+        store.Seed(account, assets);
+        await session.SubmitAsync(new SeedSnapshotCommand(account, assets, null));
+        var context = new RouteContext(session, (_, _) => ValueTask.CompletedTask, (_, _) => ValueTask.CompletedTask);
+        var command = new LocalEndgameAdmissionCommand("test:b94:solo", mandatory ? "巴卡尔" : "白云溪谷", 30,
+            mandatory ? [firstId] : [], mandatory ? [] : [firstId, alternative.TemplateId], mandatory ? [] : [firstId]);
+        ulong? count = Client110EndgameEntryCostHelper.CountTicketInSnapshot(context, firstId, now);
+        bool found = Client110EndgameEntryCostHelper.HasAnyTicketInSnapshot(context,
+            mandatory ? command.RequiredTicketIds : command.OptionalTicketIds, now, out uint matched);
+        bool hasFatigue = Client110EndgameEntryCostHelper.HasFatigueInSnapshot(context, 30,
+            command.OptionalTicketIds, command.FreeFatigueTicketIds, now, command.RequiredTicketIds);
+        Check.Equal(assets, store.CurrentAssets);
+
+        // Exercise the authoritative write independently of the host's precheck.
+        var entered = (LocalCommerceOutcome)(await session.SubmitAsync(command)).Outcome!;
+        uint expected = traded ? firstId : scenario == TicketSourceCase.Fallback ? alternative.TemplateId : 0u;
+        if (scenario is TicketSourceCase.Closed or TicketSourceCase.Mandatory)
+        {
+            Check.Equal(LocalCommerceStatus.Rejected, entered.Result);
+            Check.Equal((ushort)(mandatory ? 18 : 19), entered.Error);
+            Check.Equal(assets, store.CurrentAssets);
+            Check.Equal(account, store.Account);
+        }
+        else
+        {
+            Check.Equal(LocalCommerceStatus.EndgameAdmitted, entered.Result);
+            Check.Equal(expected, entered.ConsumedTicketId);
+            Check.Equal((ushort)(traded ? 0 : 30), entered.ChargedFatigue);
+            var replay = (LocalCommerceOutcome)(await session.SubmitAsync(command)).Outcome!;
+            Check.Equal(LocalCommerceStatus.EndgameAdmitted, replay.Result);
+            Check.Equal(2L, store.CurrentAssets.Revision);
+            Check.Equal((ushort)(traded ? 0 : 126), store.Account.Selected!.Gameplay.Progression.Fatigue);
+            if (scenario == TicketSourceCase.Fallback)
+            {
+                Check.True(store.CurrentAssets.Items.Contains(first));
+                Check.True(store.CurrentAssets.Items.Contains(fallback with { Count = 1 }));
+            }
+            else Check.True(store.CurrentAssets.Items.IsEmpty);
+        }
+        Check.Equal(traded ? 1UL : 0UL, count!.Value);
+        Check.Equal(expected != 0, found);
+        Check.Equal(expected, matched);
+        Check.Equal(scenario != TicketSourceCase.Closed, hasFatigue);
     }
 
     private enum NoticeCase { Queued, Relogin, Waiting, Switched, Current }
