@@ -24,6 +24,13 @@ public static class Client110EquipmentBookTests
             CarvingAndFusionUpgrade1721Flow);
         yield return ("110CN C1721 Dusky Island upgrades the attached film when both preview IDs identify the bracelet",
             DuskyIslandAttachedFilm);
+        yield return ("110CN B98 craft C1721 rejects a carving donor in an unopened slot", () => CarvingSlots(41, 40, 0));
+        yield return ("110CN B98 craft C1721 rejects a carving target in an unopened slot", () => CarvingSlots(40, 41, 0));
+        yield return ("110CN B98 craft C1721 expanded slots transfer reinforcement and charge gold once", () => CarvingSlots(40, 41, 8));
+        yield return ("110CN B98 craft C1721 carving cannot spend an unopened voucher", () => CarvingVoucherSlot(70001));
+        yield return ("110CN B98 craft C1721 carving cannot consume its target as the voucher", () => CarvingVoucherSlot(100051198));
+        yield return ("110CN B98 craft C1721 film upgrade requires an open equipment slot", () => UpgradeSlot(true));
+        yield return ("110CN B98 craft C2134 Seon upgrade requires an open equipment slot", () => UpgradeSlot(false));
         yield return ("110CN C1561 routes fusion series exchange (6/7/8/9/18) cleanly without MistGear pollution",
             FusionExchange1561Routing);
         yield return ("110CN C1738/C1739 fusion & separation (Group 6 cross-texture, Group 7 Bakal 3-option roundtrip, Group 19 MistGear, 4B failure ACK)",
@@ -375,6 +382,82 @@ public static class Client110EquipmentBookTests
     }
 
     // ======================== Case 3: C1721 贴膜升神 & 跨级铭刻 ========================
+
+    private static Task CarvingSlots(ushort sourceSlot, ushort targetSlot, ushort expansion)
+    {
+        var account = ReadyAccount();
+        var source = MakeEquip(100050882, 0, sourceSlot, LocalItemKind.Equipment, 14, 100, reinforce: 11);
+        var target = MakeEquip(100051198, 0, targetSlot, LocalItemKind.Equipment, 14, 105);
+        var before = MakeAssets(account, 50_000, source, target) with { BagExpansion = expansion };
+        LocalAssetsRules.Validate(before, account);
+        var command = new LocalClient110CarvingOrFusionUpgradeCommand(1, 0, sourceSlot, 100050882, targetSlot, 100051198,
+            1, 1, 1, 0, 0, 0, -1);
+        LocalClient110GrowthPlan Plan() => LocalClient110GrowthRules.Plan(account, before, command, new FakeGrowthCatalog(), 1_700_000_000, 1);
+        if (expansion == 0)
+            Check.Throws<InvalidDataException>(() => Plan());
+        else
+        {
+            var plan = Plan();
+            LocalClient110GrowthRules.ValidatePlan(account, before, plan);
+            Check.Equal(25_000L, plan.Assets.Gold);
+            var rows = LocalItemRules.All(plan.Assets);
+            Check.Equal((byte)0, rows.Single(r => r.InstanceId == source.InstanceId).Attributes.Reinforcement);
+            Check.Equal((byte)11, rows.Single(r => r.InstanceId == target.InstanceId).Attributes.Reinforcement);
+        }
+        return Task.CompletedTask;
+    }
+
+    private static Task CarvingVoucherSlot(int rejectedVoucher)
+    {
+        var account = ReadyAccount();
+        var source = MakeEquip(100050882, 0, 9, LocalItemKind.Equipment, 14, 100, reinforce: 11);
+        var target = MakeEquip(100051198, 0, 10, LocalItemKind.Equipment, 14, 105);
+        var voucher = MakeStack(70001, 97, 2, 65, 120);
+        var before = MakeAssets(account, 0, source, target, voucher) with { BagExpansion = 0 };
+        LocalAssetsRules.Validate(before, account);
+        var command = new LocalClient110CarvingOrFusionUpgradeCommand(1, 1, 9, 100050882, 10, 100051198,
+            1, 1, 1, 0, 0, 0, 70001);
+        LocalClient110GrowthPlan Plan(LocalAssetsSnapshot assets, int voucherId = 70001) =>
+            LocalClient110GrowthRules.Plan(account, assets, command with { PortableTemplateId = voucherId }, new FakeGrowthCatalog(), 1_700_000_000, 1);
+        var after = Plan(before with { BagExpansion = 8 }).Assets;
+        Check.Equal(1u, LocalItemRules.All(after).Single(r => r.InstanceId == voucher.InstanceId).Count);
+        Check.Equal((byte)11, LocalItemRules.All(after).Single(r => r.InstanceId == target.InstanceId).Attributes.Reinforcement);
+        Check.Throws<InvalidDataException>(() => Plan(before, rejectedVoucher));
+        return Task.CompletedTask;
+    }
+
+    private static Task UpgradeSlot(bool film)
+    {
+        var account = ReadyAccount();
+        var catalog = new FakeGrowthCatalog();
+        uint sourceId = film ? 100301597u : 100051198u;
+        uint targetId = film ? 100301753u : 100051204u;
+        ushort part = film ? (ushort)19 : (ushort)14;
+        var item = MakeEquip(sourceId, 0, 41, LocalItemKind.Equipment, part, 105,
+            epic110: film ? null : new LocalEpic110OptionState(OptionExp: 2_808_799UL, Option0: 101, Option1: 102, Option2: 103, Option3: 104));
+        catalog.Templates[targetId] = EquipTemplate(targetId, LocalItemKind.Equipment, part, 110);
+        SessionCommand command;
+        if (film)
+        {
+            catalog.FusionUpgrades[sourceId] = new(1, sourceId, targetId, 200_000, [new(10327283, 300)]);
+            command = new LocalClient110CarvingOrFusionUpgradeCommand(1, 2, 41, sourceId, ushort.MaxValue, targetId, 1, 1, 1, 0, 0, 0, -1);
+        }
+        else
+        {
+            catalog.SeonUpgrades[sourceId] = new(sourceId, targetId, 2_808_798UL, 200_000, [new(10327283, 300)]);
+            command = new LocalClient110SeonUpgradeCommand(1, 0, 41);
+        }
+        var before = MakeAssets(account, 500_000, item, MakeStack(10327283, 121, 301)) with { BagExpansion = 0 };
+        LocalAssetsRules.Validate(before, account);
+        LocalClient110GrowthPlan Plan(LocalAssetsSnapshot assets) =>
+            LocalClient110GrowthRules.Plan(account, assets, command, catalog, 1_700_000_000, 1);
+        var after = Plan(before with { BagExpansion = 8 }).Assets;
+        Check.Equal(targetId, LocalItemRules.All(after).Single(r => r.InstanceId == item.InstanceId).Template.TemplateId);
+        Check.Equal(300_000L, after.Gold);
+        Check.Equal(1u, LocalItemRules.All(after).Single(r => r.Slot == 121).Count);
+        Check.Throws<InvalidDataException>(() => Plan(before));
+        return Task.CompletedTask;
+    }
 
     private static Task DuskyIslandAttachedFilm()
     {
