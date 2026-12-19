@@ -31,6 +31,14 @@ internal static partial class Client110PartyDungeonFixesTests
         yield return ("110CN B16 party queued C37 cannot release the next room for a waiting leader", () => QueuedRoomRequest(37, true));
         yield return ("110CN B16 party queued C191 cannot change the next room scene", () => QueuedRoomRequest(191, false));
         yield return ("110CN B16 party same-room C37 stays valid when another player finishes loading", SameRoomCompletion);
+        yield return ("110CN B56 party queued dungeon C14 cannot acquire permission from a later promotion", () => QueuedDungeonKick(true));
+        yield return ("110CN B56 party queued dungeon C14 survives an unrelated departure", () => QueuedDungeonKick(false));
+        yield return ("110CN B56 party town C14 behind the dungeon gate cannot kick a replacement", () => QueuedTownRemoval(true, false));
+        yield return ("110CN B56 party town C13 behind the dungeon gate cannot undo readmission", () => QueuedTownRemoval(false, false));
+        yield return ("110CN B56 party town C14 behind the dungeon gate survives a rename", () => QueuedTownRemoval(true, true));
+        yield return ("110CN B56 party queued C11 approval cannot admit a repeat applicant", () => QueuedApplicationAnswer(true, true));
+        yield return ("110CN B56 party queued C11 refusal cannot consume a repeat application", () => QueuedApplicationAnswer(false, true));
+        yield return ("110CN B56 party queued C11 approval survives an identical C10 replay", () => QueuedApplicationAnswer(true, false));
         yield return ("110CN PartyGuard whitelists C1709/read-only commands, allows ch88 special-channel consumables, and returns typed refusals without N488 throws",
             GuardWhitelistsBenignCommandsAndAllowsClient110SpecialChannelConsumables);
         yield return ("110CN Shared dungeon C43 pickup maps 16-bit SceneSlot to 32-bit ObjectKey and silently rejects stale slots with error 21",
@@ -366,6 +374,129 @@ internal static partial class Client110PartyDungeonFixesTests
         Check.Equal(LocalDungeonPhase.Loading, f.Coordinator.For(f.Leader)!.Run.Phase);
         await f.SendAsync(1, 37, new byte[8], 604);
         Check.Equal(LocalDungeonPhase.Ready, f.Coordinator.For(f.Leader)!.Run.Phase);
+    }
+
+    private static async Task QueuedApplicationAnswer(bool accept, bool replace)
+    {
+        await using var f = await MultiPartyDungeonFixture.CreateAsync(2, false);
+        var world = f.Core.World;
+        var applicant = f.Players[1].Identity;
+        Check.True((await world.LeaveAsync(applicant)).Accepted);
+        var endpoint = new PacketWriter().U8(1).Raw([127, 0, 0, 1]).Raw([127, 0, 0, 1])
+            .U8(0x27).U8(0x10).U32(1500).Block("mac110test12"u8).Bytes();
+        await f.SendAsync(0, 2, endpoint, 751);
+        await f.SendAsync(1, 2, endpoint, 752);
+        var application = new PacketWriter(13).U16(f.Leader.Character).U8(0).U32(123).U16(0).U32(0).Bytes();
+        Check.Equal("LocalPartyInvited", (await f.SendAsync(1, 10, application, 753)).Outcome);
+        var original = world.InvitationFor(f.Leader.Session)!;
+        var yes = new PacketWriter(7).U16(applicant.Character).U8(0).U32(0).Bytes();
+        var no = new PacketWriter(9).U16(applicant.Character).U8(0).U32(0).U16(0x85).Bytes();
+        var gate = LocalSessionProjectionGate.ForParty(world.For(f.Leader)!.Generation);
+        await gate.WaitAsync();
+        Task<RouteResult> pending;
+        LocalPartyInvitation current;
+        try
+        {
+            pending = f.SendAsync(0, 11, accept ? yes : no, 754).AsTask();
+            Check.False(pending.IsCompleted);
+            if (replace)
+            {
+                // Forming a separate party cancels the old application. Leaving permits another C10.
+                Check.True((await world.SetAsync(applicant, LocalPartyPreferences.Default)).Accepted);
+                Check.False(world.Pending(original));
+                Check.True((await world.LeaveAsync(applicant)).Accepted);
+            }
+            var second = await f.SendAsync(1, 10, application, 755).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            Check.Equal(replace ? "LocalPartyInvited" : "LocalPartyReplay", second.Outcome);
+            current = world.InvitationFor(f.Leader.Session)!;
+            Check.Equal(!replace, ReferenceEquals(original, current));
+            f.ClearFrames();
+        }
+        finally { gate.Release(); }
+        var result = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        Check.Equal(replace ? "LocalPartyRejected" : "LocalPartyJoined", result.Outcome);
+        Check.Bytes(LocalPartyPeerPackets.AnswerReply(!replace, applicant.Character, 0),
+            f.Sent[0].Single(p => p is { Class: 1, Opcode: 11, Sequence: 754 }).Body);
+        if (replace)
+        {
+            Check.True(world.Pending(current) && world.For(applicant) is null);
+            Check.True(!f.Sent[1].Any(p => p.Class == 0 && p.Opcode is 8 or 9));
+            Check.Equal("LocalPartyJoined", (await f.SendAsync(0, 11, yes, 756)).Outcome);
+        }
+        Check.Equal(2, world.For(f.Leader)!.Members.Length);
+    }
+
+    private static async Task QueuedDungeonKick(bool promoted)
+    {
+        await using var f = await MultiPartyDungeonFixture.CreateAsync(3, false);
+        await f.EnterAndLoadFirstRoomAsync();
+        var before = f.Coordinator.For(f.Leader)!;
+        int actor = promoted ? 1 : 0;
+        var requester = f.Players[actor].Identity;
+        var victim = f.Players[2].Identity;
+        var gate = LocalSessionProjectionGate.ForParty(before.Roster.Generation);
+        await gate.WaitAsync();
+        Task<RouteResult> pending;
+        try
+        {
+            pending = f.SendAsync(actor, 14, [2], 731).AsTask();
+            Check.False(pending.IsCompleted);
+            // A departure already holding the projection gate commits before the kick is handled.
+            var left = await f.Coordinator.LeaveOrdinaryAsync(f.Players[1 - actor].Identity, null, default);
+            Check.True(left.Accepted, left.Reason ?? "The earlier departure must succeed");
+            Check.Equal(requester.Session.Id, f.Coordinator.For(requester)!.Roster.Leader);
+        }
+        finally { gate.Release(); }
+        var result = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        Check.Equal(promoted ? "LocalPartyDungeonRejected" : "LocalPartyDungeonMemberDeparted", result.Outcome);
+        Check.Bytes(LocalPartyPeerPackets.KickReply(!promoted),
+            f.Sent[actor].Single(p => p is { Class: 1, Opcode: 14, Sequence: 731 }).Body);
+        Check.Equal(promoted, f.Coordinator.For(victim) is not null);
+        Check.Equal(promoted, f.Core.World.For(victim) is not null);
+        if (promoted)
+        {
+            Check.Equal(LocalDungeonPhase.Ready, f.Players[2].Session.Snapshot.Get<LocalDungeonState>()!.Phase);
+            Check.True(f.Sent.All(list => !list.Any(p => p.Class == 0 && p.Opcode == Client110PartyPackets.WalkoutNoticeOpcode)));
+        }
+    }
+
+    private static async Task QueuedTownRemoval(bool kick, bool rename)
+    {
+        await using var f = await MultiPartyDungeonFixture.CreateAsync(3, false);
+        var world = f.Core.World;
+        var other = f.Players[1].Identity;
+        var replacement = f.Players[2].Identity;
+        Check.True((await world.LeaveAsync(replacement)).Accepted);
+        var before = world.For(f.Leader)!;
+        var gate = LocalSessionProjectionGate.ForParty(before.Generation);
+        await gate.WaitAsync();
+        Task<RouteResult> pending;
+        int actor = kick ? 0 : 1;
+        ushort opcode = kick ? (ushort)14 : (ushort)13;
+        try
+        {
+            // This shared host also gates town packets before they reach ordinary party authorization.
+            pending = f.SendAsync(actor, opcode, kick ? [1] : new byte[4], 741).AsTask();
+            Check.False(pending.IsCompleted);
+            if (rename)
+                Check.True((await world.SetAsync(f.Leader, before.Settings with { TitleBytes = [65] })).Accepted);
+            else
+            {
+                Check.True((await world.LeaveAsync(other)).Accepted);
+                var joining = kick ? replacement : other;
+                Check.True((await world.InviteAsync(f.Leader, joining, 0)).Accepted);
+                var after = (await world.AnswerAsync(joining, f.Leader.Character, true)).Roster!;
+                Check.Equal(before.Generation, after.Generation);
+                Check.Equal((byte)1, after.Members.Single(m => m.Identity == joining).Slot);
+            }
+        }
+        finally { gate.Release(); }
+        var result = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        Check.Equal(rename ? "LocalPartyKicked" : "LocalPartyRejected", result.Outcome);
+        var ack = f.Sent[actor].Single(p => p.Class == 1 && p.Opcode == opcode && p.Sequence == 741);
+        Check.Bytes(kick ? LocalPartyPeerPackets.KickReply(rename) : LocalPartyPackets.LeaveReply(false), ack.Body);
+        Check.Equal(rename ? 1 : 2, world.For(f.Leader)!.Members.Length);
+        if (!rename) Check.Equal(before.Generation, world.For(kick ? replacement : other)!.Generation);
     }
 
     private static async Task SameRoomCompletion()

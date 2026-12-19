@@ -123,6 +123,11 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             return await HandleRealtimeCall110Async(packet,inner,context,token);
         if(packet is {Transport:TransportKind.Game,Class:1,Opcode:Client110PartyPackets.RejoinPartyOpcode})
             return await HandleRejoinParty110Async(packet,inner,context,token);
+        // Even town C11/C13/C14 pass through the shared dungeon projection gate.
+        // Keep the original request and memberships across that wait and player authorization.
+        var observedInvite=context.Client110Bridge&&packet.Opcode==11?world.InvitationFor(context.Session):null;
+        var removalRoster=context.Client110Bridge&&packet.Opcode is 13 or 14
+            &&CaptureScope(context.Session,context.ChannelId) is {} removing?world.For(removing):null;
         if(raids is not null&&await raids.HandleAsync(packet,context,token) is {} raidResult)return raidResult;
         bool client110LegionDungeonEntry=context.Client110Bridge&&packet.Opcode is 15 or 16
             &&LocalSpecialChannelRules.IsClient110LegionOrPreBakal(context.ChannelId);
@@ -156,7 +161,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         {
             if(packet.Opcode!=12||ReadCreate(packet.Body,context).SemiRaidType is var semiRaidType
                 &&(semiRaidType is 0 or 5 or 7 or 8||((client110LegionLobby||context.Client110Bridge)&&semiRaidType<=21)))
-                return await PartyAsync(packet,context,token);
+                return await PartyAsync(packet,context,observedInvite,removalRoster,token);
         }
         if(dungeons is null&&packet.Opcode==LocalWeiyangPackets.DungeonCommand&&world.RequiresSharedAdmission(context.Session.Id)
             &&packet.Body.Length==18&&packet.Body[13]==2)
@@ -260,7 +265,8 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             Depart(character.Id,context);
     }
 
-    private async ValueTask<RouteResult> PartyAsync(WirePacket packet,RouteContext context,CancellationToken token)
+    private async ValueTask<RouteResult> PartyAsync(WirePacket packet,RouteContext context,
+        LocalPartyInvitation? observedInvite,LocalPartyRoster? removalRoster,CancellationToken token)
     {
         // Parse all fields before authorization or touching the shared owner.
         var invite=packet.Opcode==10
@@ -274,10 +280,9 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         byte slot=packet.Opcode==14?LocalPartyPeerPackets.ReadKick(packet.Body):(byte)0;
         bool transfer=packet.Opcode==LocalPartyPeerPackets.TransferLeaderOpcode;
         // C11 identifies the sender, C13 has no party ID and C14 only identifies a slot.
-        // Capture before awaiting either player owner. The party owner checks this again atomically.
+        // The party owner checks the original invitation or membership again atomically.
         bool removal=context.Client110Bridge&&packet.Opcode is 13 or 14;
-        var roster=(transfer||removal)&&CaptureScope(context.Session,context.ChannelId) is {} sender?world.For(sender):null;
-        var observedInvite=context.Client110Bridge&&answer is not null?world.InvitationFor(context.Session):null;
+        var roster=transfer&&CaptureScope(context.Session,context.ChannelId) is {} sender?world.For(sender):removalRoster;
         var selectedPeer=context.Client110Bridge&&invite is {Kind:0}?FindCharacter(context,invite.Target):null;
         var selectedInvite=ObserveInvite(context,selectedPeer);
         byte targetSlot=transfer?LocalPartyPeerPackets.ReadLeaderSlot(packet.Body):(byte)0;
