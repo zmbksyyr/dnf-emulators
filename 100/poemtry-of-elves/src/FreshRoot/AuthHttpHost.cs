@@ -224,8 +224,17 @@ public sealed partial class AuthHttpHost
 		}
 		_log.Write($"DIAG auth-login account={text} mac={AuthPending.NormalizeMac(mac)} result=verified");
 		var launcher = LocalLaunch.Peer(connection);
-        _pending.SetVerified(text, mac, launcher);
-        if (launcher != null) _log.Write($"DIAG verified-launcher name={launcher.Name} pid={launcher.Id}");
+		string remoteIp = "";
+		try
+		{
+			if (connection.RemoteEndPoint is IPEndPoint endpoint) remoteIp = endpoint.Address.ToString();
+		}
+		catch
+		{
+		}
+		_pending.SetVerified(text, mac, launcher, remoteIp);
+		if (launcher != null) _log.Write($"DIAG verified-launcher name={launcher.Name} pid={launcher.Id}");
+		if (remoteIp.Length != 0) _log.Write($"DIAG auth-login-source account={text} remote={AuthPending.NormalizeIp(remoteIp)}");
 		return (Status: 200, Payload: new
 		{
 			ok = true,

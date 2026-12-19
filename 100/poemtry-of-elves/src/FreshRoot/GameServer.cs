@@ -2682,6 +2682,18 @@ public sealed partial class GameServer
                 }
                 else _log.Write($"DIAG local-launch-unmatched pid={gameProcess?.Id} parent={gameProcess?.Parent}");
             }
+            // 客户端未发送 opcode 585（缺 MAC 认证包）时，退回按连接来源 IP 认领
+            // 刚由登录器 HTTP 验证过的待登录记录，避免卡在未认证返回 fail-userinfo-unauth。
+            if (!s.Authed && s.Account == null && s.Selected == null &&
+                _pending != null && body.Length == 3 &&
+                _pending.TryTakeByRemoteIp(s.RemoteAddress, out var ipAccount, out var ipMac))
+            {
+                s.Account = ipAccount;
+                s.Mac = ipMac;
+                s.Authed = true;
+                _store.EnsureAccount(ipAccount);
+                _log.Write($"DIAG session-account mid={ipAccount} remote={remote} mac={ipMac} from=pending-login-by-remote-ip");
+            }
             if (!s.Authed)
 			{
 				await SendAsync(stream, s, 1, 8, Packets.Fail(1), "fail-userinfo-unauth");
