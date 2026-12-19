@@ -6,6 +6,68 @@ namespace Serve100.Tests;
 
 internal static partial class Client110ActiveEventsFixTests
 {
+    private static async Task AccountFriendGroupReply(ushort opcode, byte requested)
+    {
+        const long now = 1764800000;
+        const string peer = "cloud:905";
+        var store = new InMemoryClient110AccountFriendStore();
+        store.RegisterAdventureName(peer, "BetaAdv");
+        await using var session = new GameSession(16, new SeedStateExecutor());
+        var (self, assets) = MakeTownAccountAndAssets(session.Id, "cloud:904", 201, "AlphaChar", "AlphaAdv", []);
+        await session.SubmitAsync(new SeedStateCommand(self, assets));
+        if (opcode != 1431)
+            await store.MutatePairAsync(self.Account, peer, (a, b) =>
+            {
+                var invite = Client110AccountFriendRules.AddRequest(b, a, peer, "BetaAdv", self.Account, "AlphaAdv",
+                    "hi", 2, "theirs", now);
+                if (opcode == 1432) return (invite.Target, invite.Sender);
+                var pair = Client110AccountFriendRules.Accept(invite.Target, invite.Sender,
+                    self.Account, "AlphaAdv", peer, "BetaAdv", 1, "old", now);
+                return (pair.Accepter, pair.Requester);
+            }, default);
+        var module = new Client110AccountFriendModule(store, () => DateTimeOffset.FromUnixTimeSeconds(now));
+        var packets = new List<WirePacket>();
+        var ctx = new RouteContext(session, (frame, _) =>
+        {
+            packets.Add(PacketCodec.Decode(frame, TransportKind.Game, PacketDirection.ServerToClient));
+            return ValueTask.CompletedTask;
+        }, (_, _) => ValueTask.CompletedTask) { Client110Bridge = true };
+        var input = new PacketWriter(48).Block("betaadv"u8.ToArray());
+        if (opcode == 1431) input.Block("hi"u8.ToArray());
+        if (opcode == 1435) input.Block("mine"u8.ToArray()).U8(requested);
+        else input.U8(requested).Block("mine"u8.ToArray());
+        var handler = module.Routes().Single(r => r.Key.Opcode == opcode).Value;
+        await handler.HandleAsync(new(TransportKind.Game, PacketDirection.ClientToServer, 1, opcode, 82, false,
+            input.Bytes(), []), ctx, default);
+
+        var current = await store.ReadAsync(self.Account, default);
+        byte expected = requested <= 4 ? requested : (byte)0;
+        var reply = packets.Single(p => p.Opcode == opcode);
+        Check.Equal((ushort)82, reply.Sequence);
+        if (opcode == 1431)
+        {
+            var outgoing = current.OutgoingRequests.Single();
+            Check.Equal(expected, outgoing.GroupIndex);
+            Check.Equal("mine", outgoing.Memo);
+            Check.Equal("", (await store.ReadAsync(peer, default)).IncomingRequests.Single().Memo);
+        }
+        else
+        {
+            var saved = current.Friends.Single();
+            Check.Equal(expected, saved.GroupIndex);
+            Check.Equal("mine", saved.Memo);
+            Check.Equal("BetaAdv", saved.AdventureName);
+            Check.Equal("theirs", (await store.ReadAsync(peer, default)).Friends.Single().Memo);
+            packets.Clear();
+            await module.ProjectAllAsync(ctx, 83, default);
+            Check.Equal(expected, packets.Single(p => p.Opcode == 1364).Body[^6]);
+        }
+        var expectedBody = opcode == 1435
+            ? Client110AccountFriendPackets.UpdateInfoAcceptedAck("BetaAdv", "mine", expected)
+            : Client110AccountFriendPackets.AddOrAcceptAcceptedAck("BetaAdv", expected, "mine");
+        Check.True(reply.Body.SequenceEqual(expectedBody), "Friend reply must agree with the committed group and name");
+    }
+
     // Interleave the other user's transaction immediately after the handler's unlocked read.
     private sealed class AfterRequestRead(InMemoryClient110AccountFriendStore inner, Func<Task> afterRead)
         : IClient110AccountFriendStore

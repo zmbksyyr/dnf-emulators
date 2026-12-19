@@ -238,8 +238,9 @@ public sealed class Client110AccountFriendModule(
 
             await NotifyPeerIfOnlineAsync(context, target.Account, _ =>
                 [PeerNotice(Client110AccountFriendPackets.RequestInfoNoticeOpcode, RequestsBody(nextTarget, now))]);
+            var saved = nextSender.OutgoingRequests.Single(r => r.PeerAccount == target.Account);
             await SendAckAsync(context, packet.Opcode, packet.Sequence,
-                Client110AccountFriendPackets.AddOrAcceptAcceptedAck(target.AdventureName, req.GroupIndex, req.Memo), token);
+                Client110AccountFriendPackets.AddOrAcceptAcceptedAck(saved.AdventureName, saved.GroupIndex, saved.Memo), token);
             await SendRequestsAsync(context, packet.Sequence, nextSender, now, token);
             await context.RecordResultAsync("Client110AccountFriendAddAccepted", $"target={target.AdventureName}");
             return new("Client110AccountFriendAddAccepted", $"target={target.AdventureName}");
@@ -304,8 +305,9 @@ public sealed class Client110AccountFriendModule(
             await NotifyPeerIfOnlineAsync(context, requesterAccount, peer =>
                 [PeerNotice(Client110AccountFriendPackets.FriendInfoNoticeOpcode, FriendsBody(peer, nextRequester, now)),
                  PeerNotice(Client110AccountFriendPackets.RequestInfoNoticeOpcode, RequestsBody(nextRequester, now))]);
+            var saved = nextSelf.Friends.First(f => f.TargetAccount == requesterAccount);
             await SendAckAsync(context, packet.Opcode, packet.Sequence,
-                Client110AccountFriendPackets.AddOrAcceptAcceptedAck(requesterAdv, req.GroupIndex, req.Memo), token);
+                Client110AccountFriendPackets.AddOrAcceptAcceptedAck(saved.AdventureName, saved.GroupIndex, saved.Memo), token);
             await SendFriendsAsync(context, packet.Sequence, nextSelf, now, token);
             await SendRequestsAsync(context, packet.Sequence, nextSelf, now, token);
             await context.RecordResultAsync("Client110AccountFriendAccepted", $"peer={requesterAdv}");
@@ -427,7 +429,7 @@ public sealed class Client110AccountFriendModule(
             }
 
             ushort err = 0;
-            await module.store.MutateSingleAsync(account.Account, state =>
+            var committed = await module.store.MutateSingleAsync(account.Account, state =>
             {
                 var (next, e) = Client110AccountFriendRules.UpdateFriendInfo(state, req.TargetAdventureName, req.Memo, req.GroupIndex);
                 err = e;
@@ -440,9 +442,11 @@ public sealed class Client110AccountFriendModule(
                 return new("Client110AccountFriendUpdateRejected", $"err={err}");
             }
 
+            var saved = committed.Friends.First(f =>
+                string.Equals(f.AdventureName, req.TargetAdventureName, StringComparison.OrdinalIgnoreCase));
             await SendAckAsync(context, packet.Opcode, packet.Sequence,
-                Client110AccountFriendPackets.UpdateInfoAcceptedAck(req.TargetAdventureName, req.Memo, req.GroupIndex), token);
-            await context.RecordResultAsync("Client110AccountFriendUpdated", $"target={req.TargetAdventureName}; group={req.GroupIndex}");
+                Client110AccountFriendPackets.UpdateInfoAcceptedAck(saved.AdventureName, saved.Memo, saved.GroupIndex), token);
+            await context.RecordResultAsync("Client110AccountFriendUpdated", $"target={saved.AdventureName}; group={saved.GroupIndex}");
             return new("Client110AccountFriendUpdated", $"target={req.TargetAdventureName}");
         }
     }

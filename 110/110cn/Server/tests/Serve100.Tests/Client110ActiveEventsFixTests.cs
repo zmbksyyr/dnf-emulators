@@ -24,6 +24,13 @@ internal static partial class Client110ActiveEventsFixTests
         yield return ("110CN TrainingRoom persistent E2E: C1528 chunk merge + C1529 stopwatch -> C1526/C1527 exact wire & storage", TrainingRoomPersistentEndToEnd);
         yield return ("110CN DungeonAndLife persistent E2E: C1921 build/upgrade/move/deco + C1908 tree -> N2089/N2086/N2096", DungeonAndLifePersistentEndToEnd);
         yield return ("110CN TitleBook persistent E2E: C404 put + N344 5-cat + C405 get/direct-equip swap N14 + 11B unlock fail", TitleBookPersistentEndToEnd);
+        yield return ("110CN B44 social request add replies with the persisted default group", () => AccountFriendGroupReply(1431, 255));
+        yield return ("110CN B44 social request accept replies with the group used on refresh", () => AccountFriendGroupReply(1432, 5));
+        yield return ("110CN B44 social request edit uses the saved group and canonical adventure name", () => AccountFriendGroupReply(1435, 255));
+        yield return ("110CN B44 social request valid fourth group and private memo survive all three operations", async () =>
+        {
+            foreach (ushort opcode in new ushort[] { 1431, 1432, 1435 }) await AccountFriendGroupReply(opcode, 4);
+        });
         yield return ("110CN B39 social request stale acceptance preserves a same-second reissue", () => RequestRace(1432, false));
         yield return ("110CN B39 social request stale refusal preserves a same-second reissue", () => RequestRace(1434, false));
         yield return ("110CN B39 social request stale cancellation preserves a same-second reissue", () => RequestRace(1434, true));
