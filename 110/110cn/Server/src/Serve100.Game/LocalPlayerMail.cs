@@ -81,6 +81,19 @@ public static class LocalPlayerMailRules
         return checked(day.Year*10000+day.Month*100+day.Day);
     }
     public static long DailyGoldLimit(byte level)=>10000L*level*level;
+    // A request timestamp can predate the most recent committed business day.
+    // Postage-only letters must not roll back the gold counter either.
+    internal static LocalMailSendQuota? NextQuota(LocalCharacter sender, long now, uint gold)
+    {
+        var previous=sender.Gameplay.MailSendQuota;
+        int day=DayId(now);
+        if(previous.DayId<0 || previous.SentGold<0)return null;
+        if(day<previous.DayId)return gold==0?previous:null;
+        long alreadySent=day==previous.DayId?previous.SentGold:0;
+        if(alreadySent>DailyGoldLimit(sender.Level)-gold)return null;
+        return new(day,alreadySent+gold);
+    }
+
     public static LocalCharacter Recipient(LocalAccountSnapshot account,string name,byte mode)
     {
         if(mode!=0 || !TextFits(name,19,19) || string.IsNullOrWhiteSpace(name))
@@ -120,10 +133,10 @@ public static class LocalPlayerMailRules
         uint fee=Fee(send.Gold,send.Attachments.Length);long debit=checked((long)fee+send.Gold);
         if(debit>before.Gold)throw Reject(LocalPlayerMailError.InsufficientGold,"Mail gold and postage exceed the sender balance");
         if(send.Gold>LocalGoldExpansionRules.CarryLimit(recipient,policy))throw Reject(LocalPlayerMailError.ReceiverGoldLimit,"Attached gold exceeds the recipient carry limit");
-        int day=DayId(now);var quota=sender.Gameplay.MailSendQuota;
+        var quota=sender.Gameplay.MailSendQuota;
         if(quota.DayId<0 || quota.SentGold<0)throw Reject(LocalPlayerMailError.Invalid,"Saved player mail quota is invalid");
-        long sent=checked((quota.DayId==day?quota.SentGold:0)+send.Gold);
-        if(sent>DailyGoldLimit(sender.Level))throw Reject(LocalPlayerMailError.DailyGoldLimit,"Player mail daily gold quota exceeded");
+        var nextQuota=NextQuota(sender,now,send.Gold)
+            ??throw Reject(LocalPlayerMailError.DailyGoldLimit,"Mail gold exceeds the daily limit or predates its committed day");
         var original=LocalItemRules.All(before);var rows=original.ToList();var sources=new HashSet<(byte,ushort)>();
         var attachments=ImmutableArray.CreateBuilder<LocalMailAttachment>();
         string key="player:"+operation.ToString("N");long mailId=LocalMailboxRules.StableId($"mail:{recipient.Id}:{key}");
@@ -278,7 +291,7 @@ public static class LocalPlayerMailRules
         var mailbox=recipient.Gameplay.Mailbox with {Mails=recipient.Gameplay.Mailbox.Mails.Add(letter)};
         LocalMailboxRules.Validate(mailbox);
         return new(LocalItemRules.WithItems(before,rows) with {Gold=before.Gold-debit},
-            sender with {Gameplay=sender.Gameplay with {MailSendQuota=new(day,sent)}},
+            sender with {Gameplay=sender.Gameplay with {MailSendQuota=nextQuota}},
             recipient with {Gameplay=recipient.Gameplay with {Mailbox=mailbox}},mailId,fee,send,now,operation);
     }
     // A transferable seal is a resource permission plus a complete saved state;

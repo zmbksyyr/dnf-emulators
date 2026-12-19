@@ -20,6 +20,10 @@ internal static partial class PlayerMailTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        yield return("110CN B45 mail MySQL previous day cannot mint another allowance for either recipient type",QuotaBackwardGold);
+        yield return("110CN B45 mail MySQL text and item letters keep the newer quota across cold reads",QuotaBackwardLetter);
+        yield return("110CN B45 mail MySQL an obsolete plan cannot reverse a committed quota day",QuotaStalePlan);
+        yield return("110CN B45 mail MySQL next 0600 resets once and same day enforces the remaining limit",QuotaForward);
         yield return("110CN B40 mail MySQL preserves quick stack identities and receipt after a cold read",QuickSlotColdRead);
         yield return("Player mail fee quota CP936 attachment permissions and pure plan boundaries",Rules);
         yield return("Player mail shared MySQL sender recipient gold full UID split UID quota and cold claim",SharedTransaction);
