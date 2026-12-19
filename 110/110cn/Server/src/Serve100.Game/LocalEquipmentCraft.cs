@@ -593,7 +593,8 @@ public static partial class LocalEquipmentCraftRules
                 ||command.ProtectionSlot!=-1||command.NpcMaterialSlot!=-1||command.BookAction!=-1||command.Selection!=-1
                 ||(!isRandomTicket && (ticketRow.Template.FirstBagSlot!=65||ticketRow.Template.LastBagSlot!=120))
                 ||!LocalItemQuickSlots.OpenInventory(ticketRow,before)
-                ||!LocalItemRules.OrdinaryNew(ticketRow)
+                // A received forge ticket may have exhausted its trade count. Consumption retains that state.
+                ||!LocalItemRules.OrdinaryUsable(ticketRow)
                 ||account.Selected!.Level<ticketRow.Template.MinimumLevel||(account.Selected.Job<=15?(ticketRow.Template.UsableJobs&(1<<account.Selected.Job))==0:account.Selected.Job!=16||ticketRow.Template.UsableJobs!=ushort.MaxValue)
             :command.Method==LocalEquipmentCraftMethod.Forge)
             throw new InvalidDataException("Forge ticket requires its exact native430 mode and complete source");
