@@ -150,9 +150,14 @@ public static class LocalPetEvolutionRules
             var eqAssets = LocalAssetMutations.PlanChange(account, before,
                 [new(source.InstanceId, 1, source), new(equipTarget.InstanceId, 1, equipTarget)],
                 [grant], new());
-            var resultSlot = (LocalItemRules.All(eqAssets).FirstOrDefault(row => row.InstanceId == Guid.Empty && row.Template.TemplateId == chosenId)
-                ?? LocalItemRules.All(eqAssets).First(row => row.Location == 0 && row.Template.TemplateId == chosenId)).Slot;
-            return new(request, now, character, eqAssets, catalog, 0, resultSlot, townScene);
+            // A one-item reward may merge into an existing stack. The first stack of
+            // that template can be full and is not necessarily the changed slot.
+            var previous = LocalItemRules.All(before).Where(row => row.Location == 0 && row.Template.TemplateId == chosenId)
+                .ToDictionary(row => row.InstanceId, row => row.Count);
+            var received = LocalItemRules.All(eqAssets).SingleOrDefault(row => row.Location == 0
+                && row.Template.TemplateId == chosenId && row.Count > previous.GetValueOrDefault(row.InstanceId))
+                ?? throw new InvalidDataException("Transformation result has no ordinary inventory destination");
+            return new(request, now, character, eqAssets, catalog, 0, received.Slot, townScene);
         }
         var state = character.Gameplay.SpecialAssets;
         LocalSpecialAssetsRules.Validate(state);
@@ -200,7 +205,8 @@ public static class LocalPetEvolutionRules
     public static void ValidatePlan(LocalAccountSnapshot account, LocalAssetsSnapshot before, LocalPetEvolutionPlan plan)
     {
         var expected = Plan(account, before, plan.Request, plan.Catalog, plan.UsedAt, plan.TownScene);
-        if (!LocalItemRules.SameAssets(expected.Assets, plan.Assets)
+        if (expected.TargetLocation != plan.TargetLocation || expected.TargetSlot != plan.TargetSlot
+            || !LocalItemRules.SameAssets(expected.Assets, plan.Assets)
             || !LocalAssetsRules.SameAccountFacts(account with { Selected = expected.Character }, account with { Selected = plan.Character }))
             throw new InvalidDataException("Pet evolution plan changes unrelated identities or character facts");
         LocalAssetsRules.ValidateGameplayPlan(account, before, RestoreDetails(plan.Character, account.Selected!), plan.Assets, townScene: plan.TownScene);

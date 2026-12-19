@@ -15,6 +15,9 @@ internal static partial class PetEvolutionPersistenceTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B122 converter reports the stack that grew after a full one", () => ConverterDestination(10, 123));
+        yield return ("110CN B122 converter proof rejects a redirected result slot or list", () => ConverterDestination(7, 122, verify: true));
+        yield return ("110CN B122 converter still reports the first stack when it can merge", () => ConverterDestination(7, 122));
         yield return ("110CN B121 transformation refuses a voucher outside current capacity", () => ConverterSlots(97, 121));
         yield return ("110CN B121 transformation refuses a target outside current capacity", () => ConverterSlots(3, 153));
         yield return ("110CN B121 transformation refuses unknown source and target cores", () => ConverterSlots(3, 121, opaque: true));
@@ -93,6 +96,32 @@ internal static partial class PetEvolutionPersistenceTests
             LocalPetEvolutionRules.ValidatePlan(account, assets, plan);
         }
         Check.Equal(2, assets.Items.Length);
+        return Task.CompletedTask;
+    }
+
+    private static Task ConverterDestination(uint first, ushort expected, bool verify = false)
+    {
+        var (account, empty) = AvatarServiceTestSeed.Empty();
+        var earlier = StackConverter.Row(StackConverter.Reward, 122, first);
+        var later = StackConverter.Row(StackConverter.Reward, 123, 2);
+        var before = empty with { Items = [StackConverter.Row(StackConverter.Voucher, 3),
+            StackConverter.Row(StackConverter.Target, 121), earlier, later] };
+        var plan = LocalPetEvolutionRules.Plan(account, before, new(3, 3, 0, 0, 146, 0, 121),
+            new StackConverter(), 1_800_000_000);
+        Check.Equal((byte)0, plan.TargetLocation);
+        Check.Equal(expected, plan.TargetSlot);
+        Check.Equal(2, plan.Assets.Items.Length);
+        foreach (var old in new[] { earlier, later })
+        {
+            var row = plan.Assets.Items.Single(x => x.InstanceId == old.InstanceId);
+            Check.Equal(old.Count + (old.Slot == expected ? 1u : 0u), row.Count);
+        }
+        LocalPetEvolutionRules.ValidatePlan(account, before, plan);
+        if (verify)
+        {
+            Check.Throws<InvalidDataException>(() => LocalPetEvolutionRules.ValidatePlan(account, before, plan with { TargetSlot = 123 }));
+            Check.Throws<InvalidDataException>(() => LocalPetEvolutionRules.ValidatePlan(account, before, plan with { TargetLocation = 7 }));
+        }
         return Task.CompletedTask;
     }
 
