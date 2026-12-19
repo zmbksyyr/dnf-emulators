@@ -10,7 +10,11 @@ public sealed partial class LocalDungeonDropCatalog
     public ILocalDungeonFirstHuntPolicy? FirstHuntPolicy=>Current.FirstHunts;
     private static ImmutableArray<LocalDungeonDefinition> FirstHuntDefinitions(IEnumerable<LocalDungeonDefinition> definitions)
     {
-        var rows=definitions.Take(MaximumDefinitions+1).OrderBy(d=>d.Id).ThenBy(d=>d.MazeIndex).ToImmutableArray();
+        // Tower of Grave uses one native dungeon id for 100 persisted floors;
+        // each floor has its own map resource and disables ordinary drops, so
+        // it is not a first-hunt drop source and must not alias those floors.
+        var rows=definitions.Where(d=>!LocalGraveRules.Supported(d.Id))
+            .Take(MaximumDefinitions+1).OrderBy(d=>d.Id).ThenBy(d=>d.MazeIndex).ToImmutableArray();
         if(rows.IsEmpty||rows.Length>MaximumDefinitions||rows.Any(d=>!HashValid(d.ResourceHash)
             ||d.ResourceVariant!=0&&d.Id!=LocalWisdomRules.Dungeon&&!LocalRubyCurse.Supported(d.Id)))
             throw new InvalidDataException("First-hunt source identity or preparation capacity is invalid");
