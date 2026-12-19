@@ -24,6 +24,12 @@ internal static partial class Client110ActiveEventsFixTests
         yield return ("110CN TrainingRoom persistent E2E: C1528 chunk merge + C1529 stopwatch -> C1526/C1527 exact wire & storage", TrainingRoomPersistentEndToEnd);
         yield return ("110CN DungeonAndLife persistent E2E: C1921 build/upgrade/move/deco + C1908 tree -> N2089/N2086/N2096", DungeonAndLifePersistentEndToEnd);
         yield return ("110CN TitleBook persistent E2E: C404 put + N344 5-cat + C405 get/direct-equip swap N14 + 11B unlock fail", TitleBookPersistentEndToEnd);
+        yield return ("110CN B69 social add drops the request list on relog during the ACK", () => FriendReplyLogin(1431, ReplyChange.Relog));
+        yield return ("110CN B69 social accept drops a private ACK after logout during peer delivery", () => FriendReplyLogin(1432, ReplyChange.Exit));
+        yield return ("110CN B69 social accept rechecks the queued ACK before the socket write", () => FriendReplyLogin(1432, ReplyChange.Queued));
+        yield return ("110CN B69 social accept stops both lists on relog during the ACK", () => FriendReplyLogin(1432, ReplyChange.Relog));
+        yield return ("110CN B69 social accept drops the final list on account change at the same epoch", () => FriendReplyLogin(1432, ReplyChange.Account));
+        yield return ("110CN B69 social accept keeps the full reply across an asset revision", () => FriendReplyLogin(1432, ReplyChange.Revision));
         yield return ("110CN B54 social refresh stops if the login changes during the store read", () => FriendRefresh(RefreshStep.Read));
         yield return ("110CN B54 social refresh drops private friend data after logout during groups", () => FriendRefresh(RefreshStep.Groups));
         yield return ("110CN B54 social refresh binds requests to the original account even at the same epoch", () => FriendRefresh(RefreshStep.Friends));
