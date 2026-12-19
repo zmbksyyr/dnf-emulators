@@ -55,6 +55,10 @@ public static class Client110HostPartyTests
         yield return ("110CN B46 party queued refusal cannot clear a reciprocal invitation",()=>DelayedDecline(1,0,false));
         yield return ("110CN B46 party queued refusal cannot contradict a successful join",()=>DelayedDecline(0,1,true));
         yield return ("110CN B46 party unrelated invitation still allows the queued refusal",()=>DelayedDecline(2,1,false));
+        yield return ("110CN B51 party cross-area profile stops after the viewer is kicked",()=>QueuedProfile(ProfileChange.Kick));
+        yield return ("110CN B51 party cross-area profile cannot follow a readmitted viewer",()=>QueuedProfile(ProfileChange.ViewerRejoins));
+        yield return ("110CN B51 party cross-area profile cannot follow a readmitted sender",()=>QueuedProfile(ProfileChange.SenderRejoins));
+        yield return ("110CN B51 party cross-area profile survives a party rename",()=>QueuedProfile(ProfileChange.Rename));
         yield return ("110CN B5 party refused N7 releases the same sender's retry and queues it only once", () => RefusedInvitation(false));
         yield return ("110CN B5 party refused N7 leaves the receiver available to another sender", () => RefusedInvitation(true));
         yield return ("110CN B5 party failed application preserves the accepting leader and original roster", () => FailedPeerList(1));
@@ -1039,6 +1043,58 @@ public static class Client110HostPartyTests
         Check.Equal(f.Players[recipient].Identity, invitation.Invitee);
         Check.Equal(1, f.Sent.SelectMany(frames => frames).Count(p => p.Class == 0 && p.Opcode == 7));
         Check.True(f.Sent[recipient].Any(p => p.Class == 0 && p.Opcode == 7));
+    }
+
+    private enum ProfileChange { Kick, ViewerRejoins, SenderRejoins, Rename }
+
+    private sealed class PartyLevelUp(PartyHostFixture fixture,int player) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            await fixture.Players[player].Change(c=>c with {Level=101},fixture.Store);
+            return new("SyntheticPartyLevelUp");
+        }
+    }
+
+    private static async Task QueuedProfile(ProfileChange change)
+    {
+        await using var f=await PartyHostFixture.CreateAsync(true);
+        await FormPartyAsync(f);
+        await f.Players[1].Change(c=>c with {Town=40,Area=2},f.Store);
+        var leader=f.Players[0].Identity;
+        var other=f.Players[1].Identity;
+        var roster=f.World.For(leader)!;
+        int sender=change==ProfileChange.SenderRejoins?1:0;
+        int viewer=1-sender;
+        var original=f.Contexts[viewer];
+        Func<bool>? canWrite=null;
+        f.Contexts[viewer]=original with {TrySendBatch=(frames,guard)=>
+        {
+            var notice=PacketCodec.Decode(frames.Single(),TransportKind.Game,PacketDirection.ServerToClient);
+            Check.True(notice is {Class:0,Opcode:2}&&notice.Body[0]==0);
+            Check.True(canWrite is null&&guard());
+            canWrite=guard;
+            return true;
+        }};
+        // Only the reward effect is synthetic. Retain the real party N2 until the membership change commits.
+        var claim=new PacketWriter(10).U16(34).U16(21331).U16(ushort.MaxValue).U16(1).U16(ushort.MaxValue).Bytes();
+        await f.Module.HandleAsync(ClientPacket(34,claim,42),new PartyLevelUp(f,sender),f.Contexts[sender],default);
+        f.Contexts[viewer]=original;
+        Check.True(canWrite is not null&&canWrite());
+        if(change==ProfileChange.Rename)
+            Check.True((await f.World.SetAsync(leader,roster.Settings with {TitleBytes=[65]})).Accepted);
+        else if(change==ProfileChange.Kick)
+            Check.True((await f.World.KickAsync(leader,1)).Accepted);
+        else
+        {
+            Check.True((await f.World.LeaveAsync(other)).Accepted);
+            Check.True((await f.World.InviteAsync(leader,other,0)).Accepted);
+            var returned=(await f.World.AnswerAsync(other,leader.Character,true)).Roster!;
+            Check.Equal(roster.Generation,returned.Generation);
+            Check.Equal((byte)1,returned.Members.Single(m=>m.Identity==other).Slot);
+        }
+        Check.True(leader.IsCurrent()&&other.IsCurrent());
+        Check.Equal(change==ProfileChange.Rename,canWrite!());
     }
 
     private static async Task DelayedDecline(int sender,int receiver,bool joinBeforeWrite)

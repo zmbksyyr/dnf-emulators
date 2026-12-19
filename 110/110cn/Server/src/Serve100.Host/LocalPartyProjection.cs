@@ -567,6 +567,7 @@ public sealed partial class LocalPartyModule
         var myPos=VisiblePoint(after,character);
         var view=ActorView(after,character);
         var oldView=ActorView(before,prior);
+        var sender=roster.Members.Single(m=>m.Identity==identity);
         foreach(var member in roster.Members)
         {
             if(member.Identity==identity)continue;
@@ -578,8 +579,11 @@ public sealed partial class LocalPartyModule
             if(LocalTownVisibility.SharedArea(peerPos,myPos))continue;
             byte[] nextMode0=LocalActorProjection.Mode0(peer,after,view);
             if(nextMode0.AsSpan().SequenceEqual(LocalActorProjection.Mode0(peer,before,oldView)))continue;
-            var receiver=member.Identity;
-            send([Frame(2,nextMode0)],()=>receiver.IsCurrent(false)&&identity.IsCurrent(false));
+            // A player can leave and rejoin the same slot without changing selection.
+            // Keep both original memberships, while allowing unrelated roster updates.
+            send([Frame(2,nextMode0)],()=>member.Identity.IsCurrent(false)&&identity.IsCurrent(false)
+                &&world.FindById(roster.Id) is {} live&&live.Generation==roster.Generation
+                &&live.Members.Any(m=>ReferenceEquals(m,sender))&&live.Members.Any(m=>ReferenceEquals(m,member)));
         }
     }
 
