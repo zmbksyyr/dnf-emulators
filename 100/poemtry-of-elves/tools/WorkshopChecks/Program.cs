@@ -2084,3 +2084,54 @@ using (var lkDb=new TestDatabase("inventory_lock"))
         "no auto repair without active contract");
     Console.WriteLine("PASS auto repair server trigger on armor zero durability");
 }
+
+// [rune random box] 护石/符文礼盒统一开盒：魔界大战/圣痕/符文礼盒按 runesystem.etc 的职业与品质概率发放。
+{
+    using var rbDb=new TestDatabase("rune_random_box");
+    var rbHero=new CharRow(130,"local130",0,"rune130",100,0,JsonSerializer.Serialize(new{
+        level=100,job=0,grow_type=1,gold=0,inventory=new object[]{
+            new object[]{3,490708142,2},
+            new object[]{4,490708141,1},
+            new object[]{5,490014161,1},
+            new object[]{6,10317422,1},
+            new object[]{7,490022746,1},
+            new object[]{8,490022747,1},
+            new object[]{10,490708180,1}
+        }}));
+    rbDb.Seed(rbHero);
+    var rbStore=rbDb.Open();
+    var rbFirst=rbStore.OpenGuideTalismanBox(rbHero,3);
+    Check(rbFirst.Row!=null&&rbFirst.Reward!=null&&rbFirst.Reward.Slot is >=0 and <80&&rbFirst.Remaining==1
+        &&CharStore.IsTalisman(rbFirst.Reward.Item),"talisman box opens magic-box stone 490708142");
+    var rbInfo=CharStore.FindTalisman(rbFirst.Reward!.Item);
+    Check(rbInfo!=null&&rbInfo.Value.Level==95&&rbInfo.Value.Rarity is 2 or 3,"talisman box reward from pool");
+    var rbSecond=rbStore.OpenGuideTalismanBox(rbFirst.Row!,3);
+    Check(rbSecond.Row!=null&&rbSecond.Remaining==0&&CharStore.GetInventory(rbSecond.Row).All(i=>i.Slot!=3),"talisman box consumes last stack");
+    var rbJob=rbStore.OpenGuideTalismanBox(rbSecond.Row!,4);
+    var rbJobInfo=rbJob.Reward==null?null:CharStore.FindTalisman(rbJob.Reward.Item);
+    Check(rbJobInfo!=null&&rbJobInfo.Value.Level==95&&rbJobInfo.Value.Rarity==3
+        &&rbJobInfo.Value.Jobs.Contains("swordman")&&rbJobInfo.Value.Grows.Contains(1),"talisman box 490708141 job unique");
+    var rbRare=rbStore.OpenGuideTalismanBox(rbJob.Row!,5);
+    var rbRareInfo=rbRare.Reward==null?null:CharStore.FindTalisman(rbRare.Reward.Item);
+    Check(rbRareInfo!=null&&rbRareInfo.Value.Level==95&&rbRareInfo.Value.Rarity==2
+        &&rbRareInfo.Value.Jobs.Contains("swordman")&&rbRareInfo.Value.Grows.Contains(1),"talisman box 490014161 job rare");
+    var rbRune=rbStore.OpenGuideTalismanBox(rbRare.Row!,6);
+    Check(rbRune.Reward!=null&&rbRune.Reward.Slot is >=80 and <320&&rbRune.Remaining==0
+        &&CharStore.IsRune(rbRune.Reward.Item)&&RuneBoxCatalog.RuneMeta(rbRune.Reward.Item)!=null,"rune stone 10317422 opens rune");
+    var rbRuneJob=rbStore.OpenGuideTalismanBox(rbRune.Row!,7);
+    var rbRuneMeta=rbRuneJob.Reward==null?null:RuneBoxCatalog.RuneMeta(rbRuneJob.Reward.Item);
+    Check(rbRuneMeta!=null&&rbRuneMeta.Job=="swordman"&&rbRuneMeta.Grow==1
+        &&EvildomBossRewards.RuneRarity(rbRuneJob.Reward!.Item)==3,"rune box 490022746 job unique");
+    var rbRuneMid=rbStore.OpenGuideTalismanBox(rbRuneJob.Row!,8);
+    var rbRuneMidMeta=rbRuneMid.Reward==null?null:RuneBoxCatalog.RuneMeta(rbRuneMid.Reward.Item);
+    Check(rbRuneMidMeta!=null&&rbRuneMidMeta.Job=="swordman"&&rbRuneMidMeta.Grow==1
+        &&EvildomBossRewards.RuneRarity(rbRuneMid.Reward!.Item)<=2,"rune box 490022747 job normal~rare");
+    var rbWrong=rbStore.OpenGuideTalismanBox(rbRuneMid.Row!,10);
+    Check(rbWrong.Row==null,"non-box item rejected by rune box open");
+    var rbReload=rbDb.Open().FindCharacter(130)!;
+    Check(CharStore.GetInventory(rbReload).All(i=>i.ItemId is not (490708142 or 490708141 or 490014161 or 10317422 or 490022746 or 490022747))
+        &&CharStore.GetInventory(rbReload).Any(i=>i.Slot==10&&i.ItemId==490708180)
+        &&CharStore.GetTalismanItems(rbReload).Count==7
+        &&CharStore.GetTalismanItems(rbReload).All(t=>t.Item!=100400000),"rune box rewards persisted");
+    Console.WriteLine("PASS rune random boxes open with job/rarity rules");
+}

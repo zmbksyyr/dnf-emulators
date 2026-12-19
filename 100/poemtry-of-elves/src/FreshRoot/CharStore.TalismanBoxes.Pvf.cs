@@ -10,7 +10,7 @@ namespace FreshRoot;
 
 public sealed partial class CharStore
 {
-    private const int TalismanPoolCacheSchema = 1;
+    private const int TalismanPoolCacheSchema = 2;
     private static BoxReward[]? _talismanPoolCache;
     private static BoxReward[]? _saintTalismanPoolCache;
     private static string _talismanPoolReport = "";
@@ -32,9 +32,12 @@ public sealed partial class CharStore
         {
             var normal = LoadTalismanPool();
             var saint = LoadSaintTalismanPool();
-            return normal.Length == 631 && saint.Length == 882
-                && normal.Any(v => v.Id == 100400307 && v.Jobs.Contains("swordman") && v.Grows.Contains(1) && v.Level == 95)
-                && saint.Any(v => v.Id == 100400617 && v.Jobs.Contains("swordman") && v.Level == 100);
+            return normal.Length == 630 && saint.Length == 882
+                && normal.Any(v => v.Id == 100400307 && v.Rarity == 2 && v.Jobs.Contains("swordman") && v.Grows.Contains(1) && v.Level == 95)
+                && normal.Any(v => v.Rarity == 3 && v.Level == 95)
+                && !normal.Any(v => v.Id == 100400000)
+                && saint.Any(v => v.Id == 100400617 && v.Rarity == 2 && v.Jobs.Contains("swordman") && v.Level == 100)
+                && saint.Any(v => v.Id == 100400617 && v.Level == 100) && saint.Any(v => v.Rarity == 3 && v.Level == 100);
         }
     }
 
@@ -65,7 +68,17 @@ public sealed partial class CharStore
         _talismanPoolReport = "legacy-embedded";
         using var input = typeof(CharStore).Assembly.GetManifestResourceStream("FreshRoot." + module + ".json")
             ?? throw new InvalidDataException(module + ".json missing");
-        return JsonSerializer.Deserialize<BoxReward[]>(input) ?? Array.Empty<BoxReward>();
+        return (JsonSerializer.Deserialize<BoxReward[]>(input) ?? Array.Empty<BoxReward>())
+            .Where(v => v.Id != 100400000).ToArray();
+    }
+
+    // 测试/诊断：查询护石池条目的等级、品质（2=稀有/圣痕，3=神器/光芒圣痕）、职业与阶位限制。
+    public static (int Level, int Rarity, string[] Jobs, int[] Grows)? FindTalisman(uint itemId)
+    {
+        foreach (var pool in new[] { LoadTalismanPool(), LoadSaintTalismanPool() })
+            foreach (var item in pool)
+                if (item.Id == itemId) return (item.Level, item.Rarity, item.Jobs, item.Grows);
+        return null;
     }
 
     private static BoxReward[]? BuildTalismanPool(int level, string module)
@@ -97,10 +110,12 @@ public sealed partial class CharStore
             if (nl >= 0) line = line.Substring(0, nl);
             if (!line.Contains("`[talisman]`", StringComparison.Ordinal)) return;
             if (PvfParse.Int(text, "minimum level", 0) != level) return;
+            int rarity = PvfParse.Int(text, "rarity", 0);
+            if (rarity is not (2 or 3)) return;
             string[] jobs = PvfParse.BracketTokens(PvfParse.Section(text, "usable job"));
             if (jobs.Length == 0) return;
             int[] grows = PvfParse.Ints(PvfParse.Section(text, "useable growtype"));
-            found[id] = new BoxReward(id, jobs, grows, level);
+            found[id] = new BoxReward(id, jobs, grows, level) { Rarity = rarity };
         });
         var result = found.Values.OrderBy(v => v.Id).ToArray();
         _talismanPoolReport = $"{module}: level={level} items={result.Length} failed={failed}";

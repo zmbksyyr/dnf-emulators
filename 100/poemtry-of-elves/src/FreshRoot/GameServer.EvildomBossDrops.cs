@@ -12,6 +12,7 @@ public static class EvildomBossRewards {
   if(bright>0)result.Add((10310787,bright));return result;
  }
  public static int RuneRarity(uint itemId){foreach(var p in Data.Value.Pools)if(Array.IndexOf(p.Items,(int)itemId)>=0)return p.Rarity;return 1;}
+ public static int[] ItemsForRarity(int rarity){foreach(var p in Data.Value.Pools)if(p.Rarity==rarity)return p.Items;return Array.Empty<int>();}
  public static int MaxRuneRarity => Data.Value.Pools.Max(p=>p.Rarity);
  public static uint DrawRune(int targetRarity,Random random){
   var pool=Data.Value.Pools.FirstOrDefault(p=>p.Rarity==targetRarity)??throw new InvalidDataException("Rune rarity pool unavailable");
