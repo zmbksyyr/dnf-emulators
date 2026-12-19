@@ -757,14 +757,20 @@ public static partial class LocalQuestsRules
             if(c.Gameplay.Quests.Cleared.GetValueOrDefault(childId)!=0)continue;
             if(!c.Gameplay.Quests.Active.ContainsKey(childId)||catalog.Get(childId) is not {HasUnsupportedEligibility:false} child)continue;
             if(child.Kind is not (LocalQuestKind.Seeking or LocalQuestKind.ClearMap)||!child.Materials.IsEmpty
-                ||!child.Rewards.IsEmpty||child.GoldAward!=0||child.TpAward!=0||child.AwakeningAward is not null)continue;
+                ||child.GoldAward!=0||child.GoldRequirement!=0||child.PercentExperienceAward!=0||child.TpAward!=0
+                ||child.AwakeningAward is not null||child.ExpertJobAward!=0||child.CreatureEvolutionAward!=0
+                ||!child.SkillEffects.IsEmpty||!child.CascadeClear.IsEmpty)continue;
             uint remaining;
-            try{remaining=Remaining(c,assets,child,catalog);}
+            try
+            {
+                remaining=Remaining(c,assets,child,catalog);
+                // Match normal claims: a choice for another job does not require this character to choose.
+                if(remaining==0&&!Rewards(c,child).IsEmpty)continue;
+            }
             catch(InvalidDataException){continue;}
             if(remaining!=0)continue;
-            // Rewarded hidden children must use the existing ordinary child
-            // claim path, which saves their wallet change and permanent receipt.
-            if(catalog.GoldReward(child,c.Level)!=0)continue;
+            // Only a separate child claim applies level-dependent rewards and saves their receipt.
+            if(catalog.GoldReward(child,c.Level)!=0||catalog.ExperienceReward(child,c.Level)!=0)continue;
             c=MarkCompleted(c,child);
         }
         return c;

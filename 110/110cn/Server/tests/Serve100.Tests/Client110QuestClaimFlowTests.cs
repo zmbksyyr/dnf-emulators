@@ -8,6 +8,18 @@ internal static class Client110QuestClaimFlowTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B115 quest hidden child preserves level based experience for its own claim",
+            () => TownChild(125, q => q));
+        yield return ("110CN B115 quest hidden child preserves percentage experience for its own claim",
+            () => TownChild(0, q => q with { PercentExperienceAward = 5 }));
+        yield return ("110CN B115 quest parent cannot bypass a child reward choice",
+            () => TownChild(0, q => q with { SelectionRewardRows = [new(new(2600001, 1))] }));
+        yield return ("110CN B115 quest parent cannot skip a child gold charge",
+            () => TownChild(0, q => q with { GoldRequirement = 100 }));
+        yield return ("110CN B115 quest parent ignores a child choice reserved for another job",
+            () => TownChild(0, q => q with { SelectionRewardRows = [new(new(2600001, 1), Job: 1)] }, automatic: true));
+        yield return ("110CN B115 quest parent still clears a reward free satisfied child",
+            () => TownChild(0, q => q, automatic: true));
         yield return ("110CN B111 quest inaccessible material cannot finish a collection",
             () => CollectionSource(120, false, false));
         yield return ("110CN B111 quest NPC ignores an opaque material before another usable stack",
@@ -74,15 +86,43 @@ internal static class Client110QuestClaimFlowTests
             Kind = talk ? LocalQuestKind.SeekAndMeetNpc : LocalQuestKind.Seeking
         };
 
-    private static Task CollectionSource(ushort slot, bool opaque, bool traded)
-    {
-        var quest = CollectionQuest(opaque);
-        var catalog = new LocalGameplayRulesTests.QuestCatalog(quest);
-        var character = new LocalCharacter(1, 0, "Collection", 0, 22, 1, 0, new(ImmutableDictionary<string, long>.Empty),
+    private static LocalCharacter QuestCharacter()
+        => new(1, 0, "Collection", 0, 22, 1, 0, new(ImmutableDictionary<string, long>.Empty),
             39, 0, 2000, 240, 0, 0, "SYNTHETIC")
         {
             Gameplay = new([], new(0, 13, 0, 0, 156, 156, 0, 100, 80), LocalQuestState.Empty, true)
         };
+
+    private static Task TownChild(uint experience, Func<LocalQuestDefinition, LocalQuestDefinition> configure,
+        bool automatic = false)
+    {
+        var parent = LocalQuestCatalog.Parse(7010, LocalGameplayRulesTests.MeetNpc) with
+        {
+            Client110Verified = true, Kind = LocalQuestKind.QuestClear, Grade = "epic", Subtype = 2,
+            Data = [7011], Children = [7011]
+        };
+        var child = configure(LocalQuestCatalog.Parse(7011, LocalGameplayRulesTests.MeetNpc) with
+        {
+            Client110Verified = true, Kind = LocalQuestKind.Seeking, Grade = "sub", Data = [], Parent = parent.Id
+        });
+        var catalog = new LocalGameplayRulesTests.QuestCatalog(parent, child) { Award = experience };
+        var assets = new LocalAssetsSnapshot(Guid.NewGuid(), 1, 1, 0, []);
+        var first = LocalQuestsRules.Accept(QuestCharacter(), assets, parent, catalog);
+        var ready = LocalQuestsRules.Accept(first, assets, child, catalog);
+        Check.Equal(0u, LocalQuestsRules.Remaining(ready, assets, child, catalog));
+        var result = LocalQuestsRules.AutoCompleteSatisfiedTownChildren(ready, assets, parent, catalog);
+        Check.Equal(automatic, result.Gameplay.Quests.Cleared.ContainsKey(child.Id));
+        Check.Equal(!automatic, result.Gameplay.Quests.Active.ContainsKey(child.Id));
+        Check.True(result.Gameplay.Quests.Active.ContainsKey(parent.Id));
+        if (!automatic) Check.True(ReferenceEquals(ready, result));
+        return Task.CompletedTask;
+    }
+
+    private static Task CollectionSource(ushort slot, bool opaque, bool traded)
+    {
+        var quest = CollectionQuest(opaque);
+        var catalog = new LocalGameplayRulesTests.QuestCatalog(quest);
+        var character = QuestCharacter();
         var empty = new LocalAssetsSnapshot(Guid.NewGuid(), 1, character.Id, 0, []);
         var actor = LocalQuestsRules.Accept(character, empty, quest, catalog);
         var template = new LocalItemTemplate(2600001, LocalItemKind.Stackable, 65, 120, ushort.MaxValue, 2, 0, 1,
