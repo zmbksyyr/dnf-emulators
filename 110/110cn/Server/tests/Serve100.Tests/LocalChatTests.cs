@@ -17,6 +17,11 @@ internal static class LocalChatTests
     {
         yield return ("110CN plain area chat separates Prey raids and expires on regroup",()=>RaidAreaChat(50,LocalChannelKind.Prey,59,4,5,true));
         yield return ("110CN linked area chat separates Ozma raids and expires on regroup",()=>RaidAreaChat(76,LocalChannelKind.Ozma,98,2,1,true,true));
+        yield return ("110CN B59 social paid channel megaphone survives a lost ACK without replaying the debit",()=>PaidDelivery110(false,1));
+        yield return ("110CN B59 social paid server megaphone survives a lost linked echo",()=>PaidDelivery110(true,2));
+        yield return ("110CN B59 social paid server megaphone survives a cancelled inventory refresh",()=>PaidDelivery110(true,3));
+        yield return ("110CN B59 social failed listener cannot suppress the next paid recipient",()=>PaidDelivery110(false,0));
+        yield return ("110CN B59 social rolled back megaphone is never announced",()=>PaidDelivery110(false,-1));
         yield return ("110CN queued area and private chat cannot follow a new character selection",Selection110);
         yield return ("Prey area chat separates raid decks and invalidates queued messages on regroup",()=>RaidAreaChat(50,LocalChannelKind.Prey,59,4,5));
         yield return ("Siroco area chat separates waiting raids and invalidates queued messages on regroup",()=>RaidAreaChat(67,LocalChannelKind.Siroco,83,2,1));
@@ -52,6 +57,58 @@ internal static class LocalChatTests
         Check.True(f.Frames[first.Session].Any(p=>p.Opcode==LocalChatPackets.AreaOpcode));
         f.Clear();await f.Send(first,1,target:"玩家2");Check.Equal(1,f.Frames[second.Session].Count);
     }
+    private static async Task PaidDelivery110(bool linked,int failAt)
+    {
+        await using var f=new Fixture(client110:true,linked110:linked);
+        var sender=await f.Add(1);var first=await f.Add(2);var other=await f.Add(3,1);
+        var remote=await f.Add(4,1,20);
+        byte kind=linked?(byte)61:(byte)13;
+        uint slot=linked?68u:66u;
+        Task<RouteResult> Send()=>f.Send(sender,kind,slot:slot,sequence:42);
+        var store=f.Stores[0];
+        store.FailCommit=failAt<0;
+        var initial=store.Assets.Items.Single(x=>x.Slot==slot);
+        f.Sending=(session,packet)=>
+        {
+            if(session==first.Session && failAt==0)throw new IOException("listener disconnected");
+            if(session==sender.Session && f.Frames[session].Count==failAt)
+            {
+                if(failAt==3)throw new OperationCanceledException("cancelled after debit");
+                throw new IOException("speaker disconnected");
+            }
+            return ValueTask.CompletedTask;
+        };
+        if(failAt<0)
+        {
+            Check.Equal("Client110ChatRejected",(await Send()).Outcome);
+            Check.Equal(0,store.Writes);
+            Check.True(f.Pending.Count==0 && f.Frames[other.Session].Count==0);
+            Check.True(LocalItemRules.Same(initial,store.Assets.Items.Single(x=>x.Slot==slot)));
+            return;
+        }
+        if(failAt==3)await Check.ThrowsAsync<OperationCanceledException>(async()=>await Send());
+        else if(failAt>0)await Check.ThrowsAsync<IOException>(async()=>await Send());
+        else await Send();
+        Check.Equal(1,store.Writes);
+        Check.Equal(initial.Count-1,store.Assets.Items.Single(x=>x.Slot==slot).Count);
+        var received=f.Frames[other.Session].Single();
+        Check.Equal((ushort)(linked?358:118),received.Opcode);
+        Check.Equal((ushort)0,received.Sequence);
+        Check.Equal(linked?1:0,f.Frames[remote.Session].Count);
+        if(linked)Check.Bytes(received.Body,f.Frames[remote.Session].Single().Body);
+        var guard=f.Pending.Single(x=>x.Session==other.Session).Guard;
+        Check.True(guard());
+        var channel=other.Session.Snapshot.Get<LocalChannelState>()!;
+        await f.Change(other,x=>x,channel with {SelectionGeneration=channel.SelectionGeneration+1});
+        Check.True(!guard());
+        f.Sending=null;
+        f.Clear();
+        Check.Equal("Client110ChatReplay",(await Send()).Outcome);
+        Check.Equal(1,store.Writes);
+        Check.Equal(1,f.Frames[sender.Session].Count);
+        Check.True(f.Pending.Count==0&&f.Frames[other.Session].Count==0&&f.Frames[remote.Session].Count==0);
+    }
+
     private static async Task Selection110()
     {
         foreach(bool linked in new[]{false,true})
