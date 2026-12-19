@@ -43,6 +43,10 @@ internal static partial class Client110PartyDungeonFixesTests
         yield return ("110CN B61 party queued C121 cannot target a member who rejoined the same slot", () => QueuedLeadership(HandoffChange.Rejoined));
         yield return ("110CN B61 party queued C121 cannot borrow a later promotion", () => QueuedLeadership(HandoffChange.Promoted));
         yield return ("110CN B61 party unchanged C121 updates all peers and invalidates the old leader's invitation", () => QueuedLeadership(HandoffChange.None));
+        yield return ("110CN B66 party queued C10 cannot recruit through a later promotion", () => QueuedInvite(InviteChange.Promoted));
+        yield return ("110CN B66 party queued C10 application cannot switch approvers", () => QueuedInvite(InviteChange.Transferred));
+        yield return ("110CN B66 party queued C10 application cannot follow a readmitted member", () => QueuedInvite(InviteChange.Readmitted));
+        yield return ("110CN B66 party queued C10 application still reaches the original leader after renaming", () => QueuedInvite(InviteChange.Renamed));
         yield return ("110CN PartyGuard whitelists C1709/read-only commands, allows ch88 special-channel consumables, and returns typed refusals without N488 throws",
             GuardWhitelistsBenignCommandsAndAllowsClient110SpecialChannelConsumables);
         yield return ("110CN Shared dungeon C43 pickup maps 16-bit SceneSlot to 32-bit ObjectKey and silently rejects stale slots with error 21",
@@ -442,6 +446,63 @@ internal static partial class Client110PartyDungeonFixesTests
             Check.Equal(1, f.Sent[i].Count(p => p.Class == 0 && p.Opcode == 9));
             Check.Bytes([target], f.Sent[i].Single(p => p.Class == 0 && p.Opcode == 26).Body);
         }
+    }
+
+    private enum InviteChange { Promoted, Transferred, Readmitted, Renamed }
+
+    private static async Task QueuedInvite(InviteChange change)
+    {
+        await using var f = await MultiPartyDungeonFixture.CreateAsync(3, false);
+        var world = f.Core.World;
+        Check.True((await world.LeaveAsync(f.Players[2].Identity)).Accepted);
+        var endpoint = new PacketWriter().U8(1).Raw([127, 0, 0, 1]).Raw([127, 0, 0, 1])
+            .U8(0x27).U8(0x10).U32(1500).Block("mac110test12"u8).Bytes();
+        for (int i = 0; i < 3; i++) await f.SendAsync(i, 2, endpoint, (ushort)(770 + i));
+        f.ClearFrames();
+        var before = world.For(f.Leader)!;
+        var member = before.Members.Single(m => m.Identity == f.Players[1].Identity);
+        bool recruiting = change == InviteChange.Promoted;
+        int sender = recruiting ? 1 : 2;
+        var target = f.Players[recruiting ? 2 : 1].Identity;
+        var body = new PacketWriter(13).U16(target.Character).U8(0).U32(123).U16(0).U32(0).Bytes();
+        // The dungeon host serializes a solo applicant on the session and a teammate on the party.
+        var gate = recruiting ? LocalSessionProjectionGate.ForParty(before.Generation)
+            : LocalSessionProjectionGate.For(f.Players[sender].Session);
+        Check.True(await gate.WaitAsync(TimeSpan.FromSeconds(5)));
+        Task<RouteResult> pending;
+        try
+        {
+            pending = f.SendAsync(sender, 10, body, 773).AsTask();
+            Check.False(pending.IsCompleted);
+            if (change == InviteChange.Renamed)
+                Check.True((await world.SetAsync(f.Leader, before.Settings with { TitleBytes = [65] })).Accepted);
+            else if (change == InviteChange.Readmitted)
+            {
+                Check.True((await world.LeaveAsync(member.Identity)).Accepted);
+                Check.True((await world.RejoinAsync(member.Identity, before.Id, before.Generation, member.Slot)).Accepted);
+            }
+            else
+                Check.True((await world.TransferLeaderAsync(f.Leader, before, member)).Accepted);
+        }
+        finally { gate.Release(); }
+        var result = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        if (change != InviteChange.Renamed)
+        {
+            Check.Equal("LocalPartyRejected", result.Outcome);
+            Check.Bytes([0, 0, 0, 0], f.Sent[sender].Single(p => p is { Class: 1, Opcode: 10, Sequence: 773 }).Body);
+            Check.True(f.Players.All(p => world.InvitationFor(p.Session) is null));
+            Check.False(f.Sent.SelectMany(frames => frames).Any(p => p is { Class: 0, Opcode: 7 }));
+            f.ClearFrames();
+            result = await f.SendAsync(sender, 10, body, 774);
+        }
+        Check.Equal("LocalPartyInvited", result.Outcome);
+        int recipient = change switch { InviteChange.Promoted => 2, InviteChange.Transferred => 1, _ => 0 };
+        var invitation = world.InvitationFor(f.Players[recipient].Session)!;
+        Check.Equal(f.Players[sender].Identity, invitation.Inviter);
+        Check.Equal(f.Players[recipient].Identity, invitation.Invitee);
+        Check.Bytes([1], f.Sent[sender].Single(p => p is { Class: 1, Opcode: 10 }).Body);
+        Check.Equal(1, f.Sent.SelectMany(frames => frames).Count(p => p is { Class: 0, Opcode: 7 }));
+        Check.True(f.Sent[recipient].Any(p => p is { Class: 0, Opcode: 7 }));
     }
 
     private static async Task QueuedApplicationAnswer(bool accept, bool replace)
