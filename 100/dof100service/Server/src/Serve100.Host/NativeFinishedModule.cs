@@ -165,10 +165,27 @@ public static class NativeFinishedModule
             byte[] reply=opcode==433
                 ?LocalAdventureExpeditionPackets.Info(body,ExpeditionCandidate(context.Session.Snapshot.Get<LocalAccountSnapshot>()))
                 :body;
+            LocalWiseDnfLifeOutcome? explore=null;
+            if(opcode==1873)
+            {
+                try
+                {
+                    var explored=await context.Session.SubmitAsync(new LocalWiseDnfLifeCommand(packet.Body),token);
+                    explore=explored.Outcome as LocalWiseDnfLifeOutcome;
+                }
+                catch(NotSupportedException) { }
+            }
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,reply),token);
             if(opcode==1873)
+            {
+                if(LocalWiseDnfLifeRules.Read(packet.Body)==LocalWiseDnfLifeAction.DailyLogin
+                    &&explore is {Result:LocalWiseDnfLifeStatus.Changed,Assets:{} changedAssets})
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,packet.Sequence,
+                        LocalAssetsModule.CommonInventoryPacket(changedAssets)),token);
+                byte flags=explore?.Flags??LocalWiseDnfLifeRules.Flags(context.Session.Snapshot.Get<LocalAssetsSnapshot>());
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2035,packet.Sequence,
-                    NativeEventClock.Project(2035,Convert.FromHexString(After1873Hex),checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()))),token);
+                    LocalWiseDnfLifeModule.State(flags,checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()))),token);
+            }
             return new("NativeLoginQueryAccepted",$"op={opcode}");
         }
     }
