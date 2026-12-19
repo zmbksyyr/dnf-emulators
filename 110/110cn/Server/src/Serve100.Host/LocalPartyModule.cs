@@ -123,7 +123,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             return await HandleRealtimeCall110Async(packet,inner,context,token);
         if(packet is {Transport:TransportKind.Game,Class:1,Opcode:Client110PartyPackets.RejoinPartyOpcode})
             return await HandleRejoinParty110Async(packet,inner,context,token);
-        // Even town C10/C11/C13/C14/C121 pass through the shared dungeon projection gate.
+        // Even town C10/C11/C12/C13/C14/C121 pass through the shared dungeon projection gate.
         // Keep the original request and memberships across that wait and player authorization.
         var invite=packet.Opcode==10&&Handles(packet)
             ?(context.Client110Bridge?Client110PartyPackets.ReadInvite110(packet.Body):LocalPartyPeerPackets.ReadInvite(packet.Body))
@@ -131,8 +131,9 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         var selectedPeer=context.Client110Bridge&&invite is {Kind:0}?FindCharacter(context,invite.Target):null;
         var selectedInvite=ObserveInvite(context,selectedPeer);
         var observedInvite=context.Client110Bridge&&packet.Opcode==11?world.InvitationFor(context.Session):null;
-        var observedRoster=context.Client110Bridge&&packet.Opcode is 13 or 14 or LocalPartyPeerPackets.TransferLeaderOpcode
-            &&CaptureScope(context.Session,context.ChannelId) is {} actor?world.For(actor):null;
+        var actor=context.Client110Bridge&&packet.Opcode is 12 or 13 or 14 or LocalPartyPeerPackets.TransferLeaderOpcode
+            ?CaptureScope(context.Session,context.ChannelId):null;
+        var observedRoster=actor is null?null:world.For(actor);
         if(raids is not null&&await raids.HandleAsync(packet,context,token) is {} raidResult)return raidResult;
         bool client110LegionDungeonEntry=context.Client110Bridge&&packet.Opcode is 15 or 16
             &&LocalSpecialChannelRules.IsClient110LegionOrPreBakal(context.ChannelId);
@@ -166,7 +167,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         {
             if(packet.Opcode!=12||ReadCreate(packet.Body,context).SemiRaidType is var semiRaidType
                 &&(semiRaidType is 0 or 5 or 7 or 8||((client110LegionLobby||context.Client110Bridge)&&semiRaidType<=21)))
-                return await PartyAsync(packet,context,(invite,selectedPeer,selectedInvite),observedInvite,observedRoster,token);
+                return await PartyAsync(packet,context,(invite,selectedPeer,selectedInvite),observedInvite,actor,observedRoster,token);
         }
         if(dungeons is null&&packet.Opcode==LocalWeiyangPackets.DungeonCommand&&world.RequiresSharedAdmission(context.Session.Id)
             &&packet.Body.Length==18&&packet.Body[13]==2)
@@ -272,7 +273,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
 
     private async ValueTask<RouteResult> PartyAsync(WirePacket packet,RouteContext context,
         (LocalPartyInviteRequest? Request,RouteContext? Peer,LocalPartyInviteSelection? Selection) invitation,
-        LocalPartyInvitation? observedInvite,LocalPartyRoster? roster,CancellationToken token)
+        LocalPartyInvitation? observedInvite,LocalPartyIdentity? actor,LocalPartyRoster? roster,CancellationToken token)
     {
         // Parse all fields before authorization or touching the shared owner.
         var (invite,selectedPeer,selectedInvite)=invitation;
@@ -320,11 +321,16 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
                 :await world.AnswerAsync(identity,answer.Target,answer.Accepted,token);
         }
         else if(settings is not null)
-            change=await world.SetAsync(identity,new(settings.KindRaw,settings.TitleStyle,settings.TitleBytes.ToImmutableArray(),
-                    settings.Capacity,settings.Difficulty,settings.DetailRaw6,settings.DetailRaw8,settings.Dungeon,settings.OptionsRaw)
-                    {SemiRaidType=settings.SemiRaidType,SemiRaidMode=settings.SemiRaidMode,EvildomChallenge=identity.EvildomChallenge,
-                        AllowClient110OrdinarySemiRaid=context.Client110Bridge,
-                        Client110UnknownForest=context.Client110Bridge&&context.ChannelId==87&&settings.SemiRaidType==16},token);
+        {
+            var preferences=new LocalPartyPreferences(settings.KindRaw,settings.TitleStyle,settings.TitleBytes.ToImmutableArray(),
+                settings.Capacity,settings.Difficulty,settings.DetailRaw6,settings.DetailRaw8,settings.Dungeon,settings.OptionsRaw)
+                {SemiRaidType=settings.SemiRaidType,SemiRaidMode=settings.SemiRaidMode,EvildomChallenge=identity.EvildomChallenge,
+                    AllowClient110OrdinarySemiRaid=context.Client110Bridge,
+                    Client110UnknownForest=context.Client110Bridge&&context.ChannelId==87&&settings.SemiRaidType==16};
+            change=!context.Client110Bridge?await world.SetAsync(identity,preferences,token)
+                :actor!=identity?new(false,"Rejected","The original party selection changed")
+                :await world.SetCurrentAsync(identity,preferences,roster,token);
+        }
         else if(transfer)
         {
             var peer=roster?.Leader==identity.Session.Id&&member is not null&&member.Identity!=identity?Find(context,member.Identity):null;

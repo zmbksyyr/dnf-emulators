@@ -47,6 +47,11 @@ internal static partial class Client110PartyDungeonFixesTests
         yield return ("110CN B66 party queued C10 application cannot switch approvers", () => QueuedInvite(InviteChange.Transferred));
         yield return ("110CN B66 party queued C10 application cannot follow a readmitted member", () => QueuedInvite(InviteChange.Readmitted));
         yield return ("110CN B66 party queued C10 application still reaches the original leader after renaming", () => QueuedInvite(InviteChange.Renamed));
+        yield return ("110CN B75 party queued C12 cannot borrow a later promotion", () => QueuedSettings(SettingsChange.Promoted));
+        yield return ("110CN B75 party queued C12 update cannot recreate a party after leaving", () => QueuedSettings(SettingsChange.Left));
+        yield return ("110CN B75 party queued C12 update cannot modify a replacement party", () => QueuedSettings(SettingsChange.Recreated));
+        yield return ("110CN B75 party queued C12 create cannot modify a party formed by invitation", () => QueuedSettings(SettingsChange.InvitationAccepted));
+        yield return ("110CN B75 party queued C12 update survives another member leaving", () => QueuedSettings(SettingsChange.PeerLeft));
         yield return ("110CN PartyGuard whitelists C1709/read-only commands, allows ch88 special-channel consumables, and returns typed refusals without N488 throws",
             GuardWhitelistsBenignCommandsAndAllowsClient110SpecialChannelConsumables);
         yield return ("110CN Shared dungeon C43 pickup maps 16-bit SceneSlot to 32-bit ObjectKey and silently rejects stale slots with error 21",
@@ -446,6 +451,64 @@ internal static partial class Client110PartyDungeonFixesTests
             Check.Equal(1, f.Sent[i].Count(p => p.Class == 0 && p.Opcode == 9));
             Check.Bytes([target], f.Sent[i].Single(p => p.Class == 0 && p.Opcode == 26).Body);
         }
+    }
+
+    private enum SettingsChange { Promoted, Left, Recreated, InvitationAccepted, PeerLeft }
+
+    private static async Task QueuedSettings(SettingsChange change)
+    {
+        await using var f = await MultiPartyDungeonFixture.CreateAsync(2, false);
+        var world = f.Core.World;
+        int actor = change == SettingsChange.Promoted ? 1 : 0;
+        var sender = f.Players[actor].Identity;
+        var peer = f.Players[1 - actor].Identity;
+        if (change == SettingsChange.InvitationAccepted)
+        {
+            Check.True((await world.LeaveAsync(sender)).Accepted);
+            Check.True((await world.LeaveAsync(peer)).Accepted);
+            Check.True((await world.InviteAsync(sender, peer, 1)).Accepted);
+        }
+        var body = new PacketWriter().U8(0).U8(0).Block("New"u8).U8(4).U32(0).U8(0)
+            .U16(0).U8(0).U8(0).U16(0).U8(0).U32(uint.MaxValue).Bytes();
+        var gate = world.For(sender) is { } party ? LocalSessionProjectionGate.ForParty(party.Generation)
+            : LocalSessionProjectionGate.For(sender.Session);
+        Check.True(await gate.WaitAsync(TimeSpan.FromSeconds(5)));
+        Task<RouteResult> pending;
+        LocalPartyRoster? current;
+        try
+        {
+            pending = f.SendAsync(actor, 12, body, 780).AsTask();
+            Check.False(pending.IsCompleted);
+            if (change == SettingsChange.InvitationAccepted)
+                Check.True((await world.AnswerAsync(peer, sender.Character, true)).Accepted);
+            else if (change is SettingsChange.Left or SettingsChange.Recreated)
+            {
+                Check.True((await world.LeaveAsync(sender)).Accepted);
+                if (change == SettingsChange.Recreated)
+                    Check.True((await world.SetAsync(sender, LocalPartyPreferences.Default)).Accepted);
+            }
+            else
+                Check.True((await world.LeaveAsync(peer)).Accepted);
+            current = world.For(sender);
+            if (change == SettingsChange.Left) Check.True(current is null);
+            else Check.Equal(sender.Session.Id, current!.Leader);
+        }
+        finally { gate.Release(); }
+        var result = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        if (change != SettingsChange.PeerLeft)
+        {
+            Check.Equal("LocalPartyRejected", result.Outcome);
+            Check.True(ReferenceEquals(current, world.For(sender)));
+            Check.Bytes([0, 0, 0], f.Sent[actor].Single(p => p is { Class: 1, Opcode: 12, Sequence: 780 }).Body);
+            Check.False(f.Sent.SelectMany(frames => frames).Any(p => p is { Class: 0, Opcode: 9 }));
+            f.ClearFrames();
+            result = await f.SendAsync(actor, 12, body, 781);
+        }
+        Check.Equal(current is null ? "LocalPartyCreated" : "LocalPartyUpdated", result.Outcome);
+        Check.Bytes([1], f.Sent[actor].Single(p => p is { Class: 1, Opcode: 12 }).Body);
+        var updated = world.For(sender)!;
+        Check.True(updated.Settings.TitleBytes.AsSpan().SequenceEqual("New"u8));
+        if (current is not null) Check.Equal(current.Generation, updated.Generation);
     }
 
     private enum InviteChange { Promoted, Transferred, Readmitted, Renamed }
