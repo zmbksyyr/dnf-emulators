@@ -200,6 +200,19 @@ public sealed partial class GameServer
         int members = s.PartyId == 0 ? 1 : _parties.Members(s.PartyId).Count;
         var run = s.StoryParty?.Party == s.PartyId ? s.StoryParty : null;
         var loot = DungeonRewards.StoryLoot(mob.Item3,mob.Item4,s.DungeonDifficulty,members,rng);
+        if (mob.Item4 is 3 or 8)
+        {
+            foreach (var (item, count) in BossDropCatalog.RollIndependent(mob.Item2, s.DungeonDifficulty, rng))
+            {
+                loot.Add((item, count));
+                _log.Write($"DIAG story-independent-drop dungeon={s.DungeonId} map={s.MapId} monster={mob.Item2} item={item} count={count}");
+            }
+            if (SpecialRewardCatalog.TryRollSmartDrop(s.DungeonId, s.Selected?.Job ?? -1, rng, out uint smartItem))
+            {
+                loot.Add((smartItem, 1));
+                _log.Write($"DIAG story-smart-drop dungeon={s.DungeonId} map={s.MapId} monster={mob.Item2} item={smartItem}");
+            }
+        }
         if (run != null)
         {
             // One gold roll per actor, including a miss. Gear and materials stay personal.

@@ -701,7 +701,8 @@ foreach(bool rightFirst in new[]{true,false})
     {
         int tab=rule[3];
         // 徽章专属背包按 110 规则固定为 72 格（289-360）；其它故事页签仍为 56 格。
-        var expectedRange = tab == 289 ? (289, 360) : (tab, tab + 55);
+        // 奇异的矿石 2683441 为 [etc] 材料，归材料栏 121-176。
+        var expectedRange = rule[2] == 2683441 ? (121, 176) : tab == 289 ? (289, 360) : (tab, tab + 55);
         Check(CharStore.CategoryRange(rule[2])==expectedRange, $"story tab {rule[2]}");
         Check(!DungeonRewards.IsStoryMaterial(rule[2]), $"duplicate material {rule[2]}");
         Check(rule.Length==(rule[0]>=2 ? 14 : 6), "drop rule shape");

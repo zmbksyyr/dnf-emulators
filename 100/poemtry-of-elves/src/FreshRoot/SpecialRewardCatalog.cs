@@ -147,6 +147,34 @@ public static partial class SpecialRewardCatalog
             .ToList();
     }
 
+    // 副本对应的 [smart drop] 类型：由特殊奖励里的 [smart drop] booster 反查（根特皇宫/记忆之地/无底坑道）。
+    public static string? SmartDungeonType(uint dungeonId)
+    {
+        if (!TryGet(dungeonId, out var block)) return null;
+        var data = Data;
+        foreach (var rows in block.Rows.Values)
+            foreach (var row in rows)
+                if (row.Kind == 0 && data.Boosters.TryGetValue((uint)row.Item, out var booster)
+                    && booster.SmartDrop && booster.DungeonType.Length > 0)
+                    return booster.DungeonType;
+        return null;
+    }
+
+    // 击杀怪物时的智能掉落（根特皇宫 1.83% 神器 / 记忆之地、无底坑道 0.56% 传说）。
+    public static bool TryRollSmartDrop(uint dungeonId, int job, Random random, out uint item)
+    {
+        item = 0;
+        string? type = SmartDungeonType(dungeonId);
+        if (type == null || !Data.SmartTables.TryGetValue(type, out var table) || table.CreationRate <= 0)
+            return false;
+        int rate = Math.Clamp(table.CreationRate, 0, 10000);
+        if (random.Next(10000) >= rate) return false;
+        uint? picked = PickSmartDrop(table, Data.SmartJobs, job, random);
+        if (!picked.HasValue) return false;
+        item = picked.Value;
+        return true;
+    }
+
     private static uint? PickSmartDrop(SmartTable table, Dictionary<uint, string[]> jobs, int job, Random random)
     {
         string? jobName = job >= 0 && job < AbsoluteAvatarCatalog.JobNames.Length ? AbsoluteAvatarCatalog.JobNames[job] : null;

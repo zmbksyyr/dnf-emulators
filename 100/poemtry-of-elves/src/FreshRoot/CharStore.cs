@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
@@ -1683,6 +1684,58 @@ public sealed partial class CharStore
 		return changed ? CommitCharacterState(row, state.ToJsonString()) ?? row : row;
 	}
 
+	private static readonly ConcurrentDictionary<long, (int Start, int End)?> PvfStackableTabs = new();
+
+	private static (int Start, int End)? PvfStackableTab(long itemId)
+	{
+		if (!PvfResources.Available) return null;
+		return PvfStackableTabs.GetOrAdd(itemId, static id =>
+		{
+			try
+			{
+				if (id <= 0 || id > uint.MaxValue) return null;
+				if (!PvfResources.TryReadByListId("list/stackable.lst", (uint)id, out _, out string script)) return null;
+				string type = PvfParse.Token(script, "stackable type") ?? "";
+				if (type.StartsWith("[material expert job]", StringComparison.OrdinalIgnoreCase)) return ((int Start, int End)?)(233, 288);
+				if (type.StartsWith("[material]", StringComparison.OrdinalIgnoreCase)) return ((int Start, int End)?)(121, 176);
+				if (type.StartsWith("[etc]", StringComparison.OrdinalIgnoreCase)) return ((int Start, int End)?)(121, 176);
+				if (type.StartsWith("[quest]", StringComparison.OrdinalIgnoreCase)) return ((int Start, int End)?)(177, 232);
+				if (type.StartsWith("[avatar emblem]", StringComparison.OrdinalIgnoreCase)) return ((int Start, int End)?)(289, 360);
+			}
+			catch { }
+			return null;
+		});
+	}
+
+	private static bool IsMaterialTabItem(long itemId)
+	{
+		if (MailMaterialIds.Contains(itemId) || itemId is 490014022 or 490023244 or 2683441 || DungeonRewards.IsStoryMaterial(itemId)) return true;
+		var pvfTab = PvfStackableTab(itemId);
+		return pvfTab.HasValue && pvfTab.Value.Start == 121;
+	}
+
+	// 兼容修复前遗留：材料类物品误落在消耗品栏 65-120 的（如新活动材料、PVF [material]/[etc] 道具）迁移到材料栏。
+	public CharRow NormalizeMaterialSlots(CharRow expected)
+	{
+		if (expected == null) return expected;
+		var inv = GetInventory(expected);
+		bool changed = false;
+		foreach (var item in inv.Where(i => i.Slot is >= 65 and <= 120).ToArray())
+		{
+			var range = CategoryRange(item.ItemId);
+			if (range.Start is not (121 or 177 or 233 or 289)) continue;
+			var used = inv.Select(i => i.Slot).ToHashSet();
+			int target = FirstFreeSlot(used, range.Start, range.End);
+			if (target < 0) continue;
+			int at = inv.FindIndex(i => i.Slot == item.Slot);
+			if (at < 0) continue;
+			inv[at] = (target, item.ItemId, item.Count);
+			changed = true;
+			_log.Write($"DIAG material-slot-normalize char={expected.Id} item={item.ItemId} {item.Slot}->{target} count={item.Count}");
+		}
+		return changed ? CommitCharacterState(expected, WithInventory(expected.StateJson, inv)) ?? expected : expected;
+	}
+
 	public static (int Start, int End) CategoryRange(long itemId)
 	{
 		// 徽章专属背包：100 客户端固定占主背包槽 289-360（PVF [avatar emblem] 物品）。
@@ -1702,11 +1755,11 @@ public sealed partial class CharStore
 			return (Start: 9, End: 64);
 		}
 		int storyTab = DungeonRewards.StoryDropTab(itemId);
-		if (storyTab != 0) return (storyTab, storyTab + 55);
-		if (MailMaterialIds.Contains(itemId) || itemId == 490014022 || DungeonRewards.IsStoryMaterial(itemId)) // PVF talisman refine material
+		if (IsMaterialTabItem(itemId))
 		{
 			return (Start: 121, End: 176);
 		}
+		if (storyTab != 0) return (storyTab, storyTab + 55);
 		if (itemId == OldMapId || MailQuestIds.Contains(itemId))
 		{
 			return (Start: 177, End: 232);
@@ -1718,6 +1771,11 @@ public sealed partial class CharStore
 		if (MailAvatarEmblemIds.Contains(itemId) || AdditionalGiftEmblems.Contains(itemId))
 		{
 			return (Start: 289, End: 344);
+		}
+		var pvfTab = PvfStackableTab(itemId);
+		if (pvfTab.HasValue)
+		{
+			return pvfTab.Value;
 		}
 		var questRange = QuestRewards.CategoryRange(itemId);
 		if (questRange.HasValue)
