@@ -887,7 +887,7 @@ public static class Client110SocialModule
     private static async ValueTask<RouteResult> HandleMegaphoneAsync(
         WirePacket packet,
         RouteContext context,
-        LocalCharacter speaker,
+        ChatPeer sender,
         byte kind,
         uint slot,
         string text,
@@ -897,6 +897,7 @@ public static class Client110SocialModule
         string successOutcome,
         CancellationToken token)
     {
+        var speaker = sender.Character;
         if (context.ChannelId is < 0 or > byte.MaxValue)
         {
             await RejectChatAsync(context, packet.Opcode, packet.Sequence, "当前频道不允许使用喇叭。", token);
@@ -945,7 +946,10 @@ public static class Client110SocialModule
                 slot,
                 text,
                 linksBlob is null ? "" : Convert.ToBase64String(linksBlob),
-                linkCount),
+                linkCount)
+            {
+                Speaker = new LocalChatSpeakerIdentity(sender.Account, sender.Epoch, speaker.Id, speaker.Created, sender.Selection)
+            },
             token);
         var outcome = submit.Outcome as LocalChatOutcome
             ?? throw new ProtocolException("Missing chat owner result");
@@ -1035,7 +1039,7 @@ public static class Client110SocialModule
             if (LocalChatRules.MegaphoneItem(req.Kind) != 0)
             {
                 return await HandleMegaphoneAsync(
-                    packet, context, speaker, req.Kind, req.Slot, req.Text,
+                    packet, context, sender, req.Kind, req.Slot, req.Text,
                     linksBlob: null, linkCount: 0, prepareItem, "Client110ChatMegaphoneDelivered", token);
             }
 
@@ -1403,7 +1407,7 @@ public static class Client110SocialModule
             if (LocalChatRules.MegaphoneItem(req.Kind) != 0)
             {
                 return await HandleMegaphoneAsync(
-                    packet, context, speaker, req.Kind, req.Slot, req.Text,
+                    packet, context, sender, req.Kind, req.Slot, req.Text,
                     linksBlob, linkCount, prepareItem, "Client110LinkedChatDelivered", token);
             }
 
