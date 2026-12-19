@@ -303,25 +303,39 @@ public static class NativeFinishedModule
             var season=pushes.Any(p=>p.Opcode is 1850 or 1851 or 1852)?battlePass?.Invoke():null;
             (byte[] Profile,byte[] Counters)? adventure=null;
             bool bootstrap=ReferenceEquals(pushes,NativeFinishedTemplates.AfterBootstrap);
+            bool attendance=bootstrap;
             // A fresh login has not necessarily materialized its character assets
             // yet. Read the committed snapshot before projecting attendance state.
             if(bootstrap
                 &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null}
                 &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is null)
             {
-                var read=await context.Session.SubmitAsync(new LocalAssetsReadCommand(),token);
-                if(read.Outcome is not LocalAssetsOutcome {Result:LocalAssetsStatus.Projected})
-                    throw new InvalidDataException("Daily attendance requires the committed character assets");
+                try
+                {
+                    var read=await context.Session.SubmitAsync(new LocalAssetsReadCommand(),token);
+                    if(read.Outcome is not LocalAssetsOutcome {Result:LocalAssetsStatus.Projected})
+                        throw new InvalidDataException("Daily attendance requires the committed character assets");
+                }
+                catch(NotSupportedException) { attendance=false; }
             }
             if(bootstrap)
                 pushes=LocalPeriodConnectionModule.WithBootstrapStatus(pushes,context.Session.Snapshot.Get<LocalAccountSnapshot>());
-            if(bootstrap)
+            if(attendance)
                 pushes=LocalDailyAttendanceModule.WithBootstrapStatus(pushes,context.Session.Snapshot.Get<LocalAssetsSnapshot>(),true);
             foreach(var push in pushes)
             {
                 if(!Sent(push))continue;
                 if(push.Opcode is LocalAdventurePackets.ProfileOpcode or 1883)
                     adventure??=await LocalAdventureModule.Bootstrap(context.Session,token);
+                // Older tests and hosts without the period-connection executor
+                // have no persisted online-session projection. Keep their
+                // bootstrap sequence unchanged instead of retiring the owner.
+                byte[]? periodState=null;
+                if(push.Opcode==1761)
+                {
+                    periodState=await LocalPeriodConnectionModule.TryBootstrap(context.Session,token);
+                    if(periodState is null)continue;
+                }
                 var body=push.Opcode switch
                 {
                     1850 or 1851 or 1852 or 1863=>LocalBattlePassModule.NativeBody(push,context.Session.Snapshot.Get<LocalAccountSnapshot>(),season),
@@ -330,7 +344,7 @@ public static class NativeFinishedModule
                     1883=>adventure!.Value.Counters,
                     1981=>LocalFateModule.ProjectEvent4170(context.Session,NativeEventClock.Project(push.Opcode,push.Body,now)),
                     2035=>NativeEventClock.Project(push.Opcode,push.Body,now),
-                    1761=>await LocalPeriodConnectionModule.Bootstrap(context.Session,token),
+                    1761=>periodState!,
                     _=>PushBody(context,push)
                 };
                 var frame=PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,push.Opcode,packet.Sequence,body);

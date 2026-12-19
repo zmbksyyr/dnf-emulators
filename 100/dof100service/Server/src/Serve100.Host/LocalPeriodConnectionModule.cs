@@ -84,6 +84,13 @@ public static class LocalPeriodConnectionModule
         var state=(effect.Outcome as LocalPeriodConnectionOutcome)?.State??LocalPeriodConnectionState.Default;
         return State(state);
     }
+    // Hosts and focused fixtures that do not install the period-connection
+    // executor retain their previous bootstrap frames.
+    internal static async ValueTask<byte[]?> TryBootstrap(GameSession session,CancellationToken token)
+    {
+        try { return await Bootstrap(session,token); }
+        catch(NotSupportedException) { return null; }
+    }
 
     // The generated login template predates the enabled activity. Insert the
     // projected S0/1761 where the capture places the activity status, without
