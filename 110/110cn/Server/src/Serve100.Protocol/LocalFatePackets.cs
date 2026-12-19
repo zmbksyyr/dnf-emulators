@@ -170,7 +170,10 @@ public static class LocalFatePackets
     // N1896's counted ID list is a separate notification, not a success ACK.
     public static LocalFateAbilityReportRequest ReadAbilityReport12(ReadOnlySpan<byte> body)
     {
-        Width(body,12);Zero(body[..4]);
+        // 110CN 客户端把该报告补零到 16 字节；两者都保留完整原始字段。
+        if(body.Length is not (12 or 16))throw new ProtocolException("Fate body must contain12 bytes");
+        if(body.Length==16)Zero(body[12..]);
+        Zero(body[..4]);
         return new(BinaryPrimitives.ReadUInt32LittleEndian(body[4..]),BinaryPrimitives.ReadUInt32LittleEndian(body[8..]),Copy(body));
     }
     // Matched AF044 sender45B1C0 writes an opaque caller U32 then fixed zero U32;
@@ -221,7 +224,11 @@ public static class LocalFatePackets
         && BinaryPrimitives.ReadInt32LittleEndian(body[4..])==9;
     public static LocalFateFactionRequest ReadFaction12(ReadOnlySpan<byte> body)
     {
-        Width(body,12);if(!IsFaction(body))throw new ProtocolException("Invalid fate faction selector");
+        // 110CN 客户端发送 event/action9/faction 再加 4 字节零尾（共16字节）；
+        // 100CN 原生为 12 字节，两种都接受且保留完整体。
+        if(body.Length is not (12 or 16))throw new ProtocolException("Fate body must contain12 bytes");
+        if(body.Length==16)Zero(body[12..]);
+        if(!IsFaction(body))throw new ProtocolException("Invalid fate faction selector");
         return new(BinaryPrimitives.ReadInt32LittleEndian(body[8..]),Copy(body));
     }
     public static bool IsShop(ReadOnlySpan<byte> body)=>body.Length>=8
