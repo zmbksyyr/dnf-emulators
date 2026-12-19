@@ -134,6 +134,8 @@ public sealed partial class GameServer {
     if(!await FinishEvildomRewardsAsync(party)){await SendAsync(stream,s,1,42,Packets.Fail(22),"special-return-reward-full42");return true;}
    }
    bool clearRun=clearedReturn&&((s.SpecialRunKind==5&&s.Evildom?.Completed==true)||(s.SpecialRunKind==8&&s.Ozma?.Finished==true)||(s.SpecialRunKind==9&&s.Prey?.Finished==true)||(s.SpecialRunKind==10&&s.Sirocco?.Finished==true)||(s.SpecialRunKind==12&&s.CosmoFiend?.Finished==true)||(s.SpecialRunKind==7&&s.Exile?.Phase==ExileRun.PhaseCompleted)||(s.SpecialRunKind==11&&s.BlackCrow!=null));
+   bool resetSupport=s.Sirocco is {Phase:1,InBreak:false} pursuit &&
+      (s.DungeonId==pursuit.FirstGate+7 || s.DungeonId==pursuit.FirstGate+14 || s.DungeonId==pursuit.FirstGate+15);
    if(!clearRun&&s.SpecialRunKind==11&&s.BlackCrow!=null&&s.MapId!=0){
     s.BlackCrow.LastMapId=s.MapId;
     foreach(var kv in s.KilledByMap)s.BlackCrow.SavedKills[kv.Key]=new HashSet<uint>(kv.Value);
@@ -150,6 +152,7 @@ public sealed partial class GameServer {
     await SendDungeonCountsAsync(p.Stream,p);
    }
    if(clearRun)foreach(var p in party){ResetRaidCards(p);bool wasBc=p.SpecialRunKind==11;p.SpecialRunPartyId=0;p.SpecialRunKind=0;p.SpecialRunMembers=0;p.Evildom=null;p.Oculus=null;p.Ozma=null;p.Prey=null;p.Sirocco=null;p.CosmoFiend=null;p.Exile=null;p.BlackCrow=null;if(wasBc)await SendAsync(p.Stream,p,0,2002,BuildBlackCrowState2002(5,2),"blackcrow-state2002-clear");}
+   if(resetSupport)await RefreshRaidClocksAsync(s,DateTimeOffset.UtcNow);
    _log.Write($"DIAG special-retreat waiting-room party={s.PartyId} members={party.Length} clearRun={clearRun}");return true;
   }finally{_partyGate.Release();}
  }
@@ -186,7 +189,12 @@ public sealed partial class GameServer {
   if(s.SpecialRunPartyId!=s.PartyId||s.PartyId==0)return;
   if(s.SpecialRunKind==5)await SendSpecialRunningAsync(s.Stream,s);
   await _partyGate.WaitAsync();try{
+  bool newRoom=s.SpecialPeerReadyMap!=s.MapId;
   s.SpecialPeerReadyMap=s.MapId;
+  if(newRoom && s.Sirocco is {Phase:1,InBreak:false} dawn &&
+     (s.DungeonId==dawn.FirstGate+7 || ((s.DungeonId==dawn.FirstGate+14 || s.DungeonId==dawn.FirstGate+15) &&
+       s.MapId==SiroccoDungeons.Find(s.DungeonId)?.Boss)))
+      await RefreshRaidClocksAsync(s,DateTimeOffset.UtcNow);
   var party=SpecialMembers(s);
   if(party.Length<2||party.Length!=s.SpecialRunMembers){_log.Write($"DIAG special-peer-skip party={s.PartyId} map={s.MapId} members={party.Length}/{s.SpecialRunMembers}");return;}
   if(IsIndependentThrone(s)){await SendThroneRoomPeersAsync(s,party);return;}

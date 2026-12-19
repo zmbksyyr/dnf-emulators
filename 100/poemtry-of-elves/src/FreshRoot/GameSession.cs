@@ -88,7 +88,8 @@ public sealed class GameSession
 	public bool SettlementStarted = false;
 
 	public bool SettlementPublished = false;
-	internal string? RaidFinalKey;
+	internal SiroccoDraw? RaidDraw;
+    internal string? RaidFinalKey;
     internal uint RaidFinalGold;
     internal (uint Item,uint Count)[] RaidFinalItems = [];
     public SettlementCardRound? CardRound;
@@ -158,6 +159,8 @@ public sealed class GameSession
     internal int CannonPowerCharacter;
     public bool SpecialPeerActorsInitialized;
     public bool OzmaRoomTransition;
+    internal readonly System.Threading.SemaphoreSlim RaidMarkLock = new(1,1);
+    internal readonly Dictionary<int,uint> RaidMarks = new();
     public uint RaidClockDue;
     public byte RaidClockPhase;
     public AntonState RaidClockState;

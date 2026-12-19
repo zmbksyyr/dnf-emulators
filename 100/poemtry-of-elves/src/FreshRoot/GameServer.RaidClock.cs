@@ -25,13 +25,26 @@ public sealed partial class GameServer
         var state=finished?AntonState.Reward:left==0?AntonState.Failed:pause?AntonState.Intermission:AntonState.Fighting;
         if(s.Anton is {} raid){raid.State=state;raid.Phase=phase;}
         if(!force && s.RaidClockDue==due && s.RaidClockPhase==phase && s.RaidClockState==state){
-            if(refreshMaps && !finished && left>0)await SendLinkedMapsAsync(s,run);
+            if(refreshMaps && !finished && left>0){
+                await SendLinkedMapsAsync(s,run);
+                if(run is SiroccoRun raidRun)await SyncRaidMarksAsync(s,raidRun);
+            }
             return;
         }
+        if(run is SiroccoRun {Phase:2} && s.RaidClockPhase==0)
+            await SendToSessionAsync(s,0,581,Array.Empty<byte>(),"sirocco-phase2-prepare581");
         await SendToSessionAsync(s,0,574,[(byte)state,phase],"raid-clock574");
         await SendToSessionAsync(s,0,583,timer,"raid-clock583");
         await SendToSessionAsync(s,0,584,AntonPackets.Remaining(timer[0],left),$"raid-remaining584 char={s.Selected?.Id} phase={phase} seconds={left}");
         if(!finished && left>0)await SendLinkedMapsAsync(s,run);
+        // N574 creates the map panel; replay the full roster after initialization,
+        // including when the squad returns to town or explicitly synchronizes.
+        if(run is SiroccoRun && !finished && left>0 && s.Anton?.RaidType==6){
+            var seats=DisplayRoster(s);
+            await BindRaidRosterAsync(s,seats);
+            _log.Write($"DIAG raid-map-roster viewer={s.Selected.Id} seats={string.Join(",",seats.Select(x=>$"{x.Row.Id}@{x.Squad}.{x.Position}"))}");
+        }
+        if(run is SiroccoRun current)await SyncRaidMarksAsync(s,current,replay:true);
         s.RaidClockDue=due;s.RaidClockPhase=phase;s.RaidClockState=state;
     }
 

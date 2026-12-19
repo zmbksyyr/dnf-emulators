@@ -191,7 +191,7 @@ public sealed partial class GameServer
         if (raid == null || s.Selected == null) return;
         long now = AntonNow();
         await SendAsync(stream, s, 0, 578, AntonPackets.Modify(raid, _online.TryGetValue(raid.CharacterId,out var raidLeader)?raidLeader.Selected:s.Selected, create ? 0 : 2, DisplayRoster(s)), "anton-modify578");
-        if(create && IsModernRaidChannel(s) && raid.CharacterId!=s.Selected.Id)
+        if(create && IsModernRaidChannel(s) && (raid.RaidType==6 || raid.CharacterId!=s.Selected.Id))
             await BindRaidRosterAsync(s,DisplayRoster(s));
         await SendAsync(stream, s, 0, 574, AntonPackets.State(raid), "anton-state574");
         if(IsModernRaidChannel(s)){
@@ -246,6 +246,10 @@ public sealed partial class GameServer
         long now = AntonNow();
         try
         {
+            if((op==651 || op==652) && (s.RaidDraw?.Has(s)==true || s.Anton?.RaidType==6 && IsModernRaidChannel(s))){
+                await HandleSiroccoDrawAsync(s,op,body,DateTimeOffset.UtcNow);
+                return;
+            }
             switch (op)
             {
                 case 650: // RAID_ENTRY_COST_INFO: 1B stage<=1
@@ -374,6 +378,16 @@ public sealed partial class GameServer
                     if (IsModernRaidChannel(s))
                     {
                         AntonRequire(s);
+                        if(s.Sirocco is {InBreak:true} pursuit && IsSpecialChannel(s,113)){
+                            var now2=DateTimeOffset.UtcNow;
+                            if(s.Anton.CharacterId!=s.Selected.Id || body.Length!=0 || !pursuit.Resume(now2)){
+                                await AntonFailAsync(stream,s,658,20,"only leader can resume");
+                                return;
+                            }
+                            await SendAsync(stream,s,1,658,Packets.Ack(),"sirocco-resume658");
+                            await RefreshRaidClocksAsync(s,now2);
+                            return;
+                        }
                         if(ModernRun(s)!=null || s.Anton.State!=AntonState.Recruiting){
                             await AntonFailAsync(stream,s,658,20,"raid already started");
                             return;
@@ -412,7 +426,9 @@ public sealed partial class GameServer
                         throw new InvalidDataException("Raid waiting channel");
                     await SendAsync(stream, s, 1, 659, Packets.Ack(), "anton-ack659");
                     await SendAsync(stream, s, 0, 577, AntonPackets.Directory(ChannelRaidsFor(s)), "anton-list577");
-                    s.RaidWaiting=body[0]!=0;
+                    // C659 carries the current button state. Zero requests entry.
+                    s.RaidWaiting=body[0]==0 && s.Anton==null && s.Phase=="Town";
+                    _log.Write($"DIAG raid-standby char={s.Selected.Id} button={body[0]} type={body[1]} phase={s.Phase} waiting={s.RaidWaiting}");
                     foreach(var peer in _online.Values.Where(p=>p.GamePort==s.GamePort&&p.Stream!=null))
                         await SendToSessionAsync(peer,0,579,RaidWaitingPacket(s),"raid-waiting579");
                     break;

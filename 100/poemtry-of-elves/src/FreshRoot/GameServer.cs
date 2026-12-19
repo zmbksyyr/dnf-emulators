@@ -179,6 +179,7 @@ public sealed partial class GameServer
 			{
 				await TryIssueDamagedCompassMailAsync(session);
 				session.Stream = null;
+                await BroadcastRaidMarksAsync(session);
                 await LeaveDuelAsync(session, disconnected: true);
                 await ClearPartyOnDisconnectAsync(session);
 				UnregisterOnline(session);
@@ -4105,6 +4106,11 @@ public sealed partial class GameServer
             else counted=SpecialDungeons.Find(s.DungeonId)!=null?s.Selected:_store.RecordDungeonClear(s.Selected,s.DungeonId,DateTimeOffset.UtcNow);
             if(counted==null)_log.Write($"DIAG dungeon-count-save-failed id={s.Selected.Id} dungeon={s.DungeonId}");
             else if(!ReferenceEquals(counted,s.Selected)){s.Selected=counted;int ri=s.Roster.FindIndex((CharRow c)=>c.Id==s.Selected.Id);if(ri>=0)s.Roster[ri]=s.Selected;_log.Write($"DIAG dungeon-count-clear id={s.Selected.Id} dungeon={s.DungeonId}");}
+            if(s.Sirocco?.Finished==true && SiroccoRun.IsTeamMap(s.DungeonId)){
+                s.FreeCardClaimed=true;
+                await SendAsync(stream,s,0,31,new byte[]{1},"sirocco-team-return31");
+                break;
+            }
             EnsureCardRound(s);
             // EnsureCardRound freezes rewards for every member before anyone sees N35.
             if(s.DungeonId==100000151u)s.FreeCardClaimed=true;
@@ -4166,6 +4172,7 @@ public sealed partial class GameServer
 			break;
 		}
 		case 69:
+            if(s.Sirocco?.Finished==true && SiroccoRun.IsTeamMap(s.DungeonId))break;
 			if (!s.SettlementPublished || s.Phase != "Dungeon" || body.Length != 0) break;
 			s.CardScrollReady = true;
 			await SendAsync(stream, s, 1, 69, new byte[] { 1 }, "settle-scroll69");
@@ -4294,6 +4301,7 @@ public sealed partial class GameServer
             if(s.Prey is {Finished:false} preyRun && PreyRun.IsSkyNest(s.DungeonId))
                 preyRun.NestEntered=LinkedPlayers(s).Any(p=>p.PartyId!=s.PartyId && Visiting(p) && PreyRun.IsSkyNest(p.DungeonId));
             s.Phase = "Town";
+            await BroadcastRaidMarksAsync(s);
 			_log.Write($"DIAG exit-phase id={s.Selected?.Id} phase=Town (exit-dungeon, was Dungeon)");
 			byte[] body4 = Packets.UserArea((uint)s.Selected.Id, exitTown, exitArea, exitX, exitY, exitDir);
 			_log.Write($"DIAG exit-dungeon id={s.Selected.Id} dungeon={s.DungeonId} -> town={exitTown} area={exitArea} x={exitX} y={exitY}");

@@ -123,6 +123,7 @@ public sealed partial class GameServer
             run.Link.Start(party);
             for (int i = 0; i < party.Length; i++)
             {
+                party[i].RaidDraw=null;
                 party[i].Sirocco = run;
                 party[i].SiroccoRewards = Array.Empty<(uint, uint)>();
                 party[i].SpecialRunKind = SiroccoDungeons.Kind;
@@ -153,15 +154,11 @@ public sealed partial class GameServer
         var now = DateTimeOffset.UtcNow;
         if (!s.Sirocco.MarkCleared(s.DungeonId, now)) return;
         _log.Write($"DIAG sirocco-clear party={s.PartyId} raid={s.Sirocco.Id} dungeon={s.DungeonId} phase={s.Sirocco.Phase} inBreak={s.Sirocco.InBreak} finished={s.Sirocco.Finished}");
+        foreach(var p in SpecialMembers(s).Where(p=>p.Phase=="Dungeon" && p.DungeonId==s.DungeonId && p.Sirocco==s.Sirocco))
+            s.Sirocco.Credit(p.Selected.Id,s.DungeonId);
         ApplyRaidSupport(s,now);
         await SettleOtherRaidSquadsAsync(s);
         await RefreshRaidClocksAsync(s,now);
-  foreach (var member in SpecialMembers(s))
-        {
-
-            if (s.Sirocco.Finished)
-                await SendAsync(member.Stream, member, 0, 588, s.Sirocco.ResultPacket(true), "sirocco-clear-result602");
-        }
     }
 
     // op46 结算 (官网 a20200922version/index.html):
@@ -175,8 +172,9 @@ public sealed partial class GameServer
         s.SiroccoRewards = Array.Empty<(uint, uint)>();
         var run = s.Sirocco;
         if (run == null || !SiroccoDungeons.IsRaidDungeon(s.DungeonId)) return s.Selected;
-        bool isP1Final = SiroccoDungeons.IsPhase1Final(s.DungeonId);
-        bool isP2Final = SiroccoDungeons.IsPhase2Final(s.DungeonId);
+        // Team pursuit has no individual phase-one card. Reserve only a real final win.
+        bool isP1Final = !SiroccoRun.IsTeamMap(s.DungeonId) && SiroccoDungeons.IsPhase1Final(s.DungeonId);
+        bool isP2Final = run.Finished && SiroccoDungeons.IsPhase2Final(s.DungeonId) && !SiroccoRun.IsTeamMap(s.DungeonId);
         if (!isP1Final && !isP2Final)
         {
             s.FreeCardClaimed = true;

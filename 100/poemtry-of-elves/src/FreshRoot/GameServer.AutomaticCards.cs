@@ -136,6 +136,7 @@ public sealed partial class GameServer {
   finally{if(owns){_testCommandContext.Value=false;_testCommandGate.Release();}}
  }
  private async Task AutomaticCardsCoreAsync(Stream stream,GameSession s,DateTimeOffset now){
+  if(s.RaidDraw is {} draw && draw.Has(s) && now>=draw.Due)await AdvanceDrawAsync(draw,now,true);
   var due=s.CardRound?.Deadline??s.AutoCardDue;
   if(due==default||now<due||s.Phase!="Dungeon"||!s.SettlementPublished||!s.CardLayoutReady)return;
   bool changed=false;var round=s.CardRound;

@@ -8,9 +8,13 @@ System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Inst
 var root=Directory.CreateTempSubdirectory("Campaign-").FullName;
 Directory.CreateDirectory(root+"/state");
 var path=root+"/state/store.json";
-var rows=new[]{new CharRow(1,"a",0,"test",100,3,CharStore.NewState(3,100,51)),
+var rows=new[]{
+ new CharRow(2,"a",0,"sim2",2,3,CharStore.NewState(3,2,51)),
+ new CharRow(3,"a",0,"sim3",1,3,CharStore.NewState(3,1,51)),
+ new CharRow(4,"a",0,"sim4",89,3,CharStore.NewState(3,89,51)),
+new CharRow(1,"a",0,"test",100,3,CharStore.NewState(3,100,51)),
               new CharRow(6,"b",0,"other",100,3,CharStore.NewState(3,100,51))};
-File.WriteAllText(path,JsonSerializer.Serialize(new{Characters=rows,AdventureGroups=new{a="first",b="second"},
+File.WriteAllText(path,JsonSerializer.Serialize(new{Characters=rows,AccountCera=new{a=500},AdventureGroups=new{a="first",b="second"},
     AdventureLedgers=new{a="""{"Hires":[{"Id":1,"Grade":1,"Job":3,"Grow":3}]}"""}}));
 var cfg=new AppConfig();cfg.Database.Host="127.0.0.1";cfg.Database.Port=1;
 var log=new FileLog(root);var db=new CharStore(cfg,log,root);
@@ -38,6 +42,11 @@ async Task Op(GameSession p,ushort op,byte[] body,bool ok=true){
  Check(stream.ToArray().AsSpan().EndsWith(end),"reply "+op+" "+ok);
 }
 JsonNode Read(string key="a")=>JsonNode.Parse(JsonNode.Parse(File.ReadAllText(path))["AdventureLedgers"][key].GetValue<string>());
+var live=Convert.FromHexString("0100000001000000000000000000000000000000000000000000000002000000000000000000000001000000000000000000000003000000000000000000000004000000");
+await Op(a,1793,live);await Op(a,1794,GetBytes(2));
+live[28]=6;await Op(a,1793,live,false);
+live[28]=2;live[24]=9;await Op(a,1793,live,false);
+Console.WriteLine("PASS V34 local roster, foreign actor and invalid world");
 await Op(a,1800,[0]);await Op(a,1793,[],false);
 await Op(a,1793,Start(2),false);await Op(a,1793,Start(1,1,1),false);
 await Op(a,1793,Start(1,6),false);await Op(a,1793,Start(1,0),false);
@@ -85,3 +94,23 @@ Check(entry[0]==0&&entry[1]==0&&ToUInt32(entry,14)==100003453&&entry[18]==0,"rif
 Check(boss[0]==1&&boss[1]==0&&boss[18]==18&&Packets.IsBossRoom(100003512),"rift boss");
 Check(Packets.StartMap(100002576,1)[0]==6,"Blade map");
 Console.WriteLine("PASS world selection, materials and rift");
+
+
+byte[] Gallery(ushort op,byte[] body){
+ var (reply,profile)=((byte[],byte[]))typeof(GameServer).GetMethod("AdventureResponse",flags).Invoke(server,[a,op,body]);
+ Check(reply[0]==1,"gallery");return profile;
+}
+Check(Gallery(1331,[])[90]==3,"gallery auto");
+Check(Gallery(1470,[3,35])[90]==0 && Gallery(1331,[])[90]==0,"explicit removal");
+Check(Gallery(1469,[1,1,0,0,0,3,35])[90]==3,"manual restore");
+Console.WriteLine("PASS gallery auto, manual removal and restore");
+async Task Dispatch(ushort op,byte[] body)=>await (Task)typeof(GameServer).GetMethod("DispatchAsync",flags).Invoke(server,[a.Stream,a,"sim",op,body]);
+a.Phase="Dungeon";a.PlayerDead=true;a.BackpackInitSent=true;
+var cart=new byte[19];cart[2]=1;GetBytes(100004).CopyTo(cart,7);
+long Coins()=>CharStore.GetInventory(a.Selected).Where(x=>x.ItemId==1).Sum(x=>x.Count);
+long original=Coins();var wallet=db.GetCera(a.Selected);
+await Dispatch(64,cart);await Dispatch(64,cart);
+Check(CharStore.GetInventory(a.Selected).Single(x=>x.ItemId==1).Slot==1 && Coins()==original+2 && db.GetCera(a.Selected)==wallet-200,"coin purchase");
+await Dispatch(41,[1,0]);Check(!a.PlayerDead && Coins()==original+1,"revival");
+await Dispatch(41,[1,0]);Check(Coins()==original+1,"duplicate");
+Console.WriteLine("PASS in-dungeon purchase, slot 1, revival and duplicate");

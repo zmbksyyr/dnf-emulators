@@ -77,6 +77,8 @@ public sealed partial class GameServer
     // service nor the dungeon, reward and persistence code sees synthetic IDs.
     private AntonPackets.Seat[] DisplayRoster(GameSession s){
         var real=RaidRoster(s);
+        // The navigation panel represents real players. Test assistants only drive objectives.
+        if(s.Anton?.RaidType==6)return real.OrderBy(x=>x.Squad).ThenBy(x=>x.Position).ToArray();
         var link=LinkFor(ModernRun(s));
         return link is {Enabled:true} ? [..real,..link.DisplayOnly] : real;
     }
@@ -120,10 +122,10 @@ public sealed partial class GameServer
         switch(run){
             case SiroccoRun r:
                 if(r.GatesOpen){
-                    if(r.Phase!=1 || r.InBreak)return prefix+(r.InBreak?" · 等待二阶段":" · 二阶段");
+                    if(r.Phase!=1 || r.InBreak)return prefix+(r.InBreak?" · 团长找阿甘左开启二阶段":$" · 二阶段 第{r.Floor-3}层");
                     uint gate=r.FirstGate%1000;
                     return prefix+" · 四门已开 · "+(r.Floor switch{
-                        1=>$"下一层 {gate+4}–{gate+7}，通关 {gate+7} 推进",
+                        1=>$"先进入 {gate+7} 开放其余三图，通关该图推进",
                         2=>$"通关 {gate+8} 和 {gate+9} 推进",
                         _=>$"前往 {gate+14}、{gate+15}"
                     });
@@ -325,6 +327,7 @@ public sealed partial class GameServer
         foreach(var squad in peers.GroupBy(p=>p.PartyId)){
             var lead=SpecialMembers(squad.First()).FirstOrDefault();
             if(lead==null || !GateRoom(lead))continue;
+            foreach(var member in squad.Where(GateRoom))r.Credit(member.Selected.Id,member.DungeonId);
             var actor=Packets.BaseRoomMonsters(lead.MapId).Single(m=>m.Item4==3);
             await DispatchCoreAsync(lead.Stream,lead,"raid-doors",39,
                 [..BitConverter.GetBytes((uint)actor.Item1),..BitConverter.GetBytes((ushort)lead.Selected.Id)]);
@@ -354,7 +357,11 @@ public sealed partial class GameServer
                 await SendAsync(s.Stream,s,1,16,Packets.Fail(20),"raid-door-already-done");
                 return true;
             }
-            bool unique=run is SiroccoRun && SiroccoRun.IsGate(id) ||
+            if(run is SiroccoRun {Floor:1} dawn && id>=dawn.FirstGate+4 && id<dawn.FirstGate+7 && !DawnActive(s,dawn)){
+                await SendAsync(s.Stream,s,1,16,Packets.Fail(20),"sirocco-dawn-required");
+                return true;
+            }
+            bool unique=run is SiroccoRun ||
                 run is CosmoFiendWarRun && (CosmoFiendWarRun.Worlds.Contains(id) || CosmoFiendWarRun.Bases.Contains(id)) ||
                 run is OzmaRun && OzmaRun.Phase1Main.Contains(id) ||
                 run is PreyRun && (PreyRun.Sanctuaries.Contains(id) || PreyRun.NormalSanctuaries.Contains(id));
@@ -389,24 +396,82 @@ public sealed partial class GameServer
         return false;
     }
 
+    // N571 identifies participants by the same character IDs as N578.
+    // Track delivery per viewer so a panel rebuild can replay active rooms.
+    private async Task SyncRaidMarksAsync(GameSession viewer,SiroccoRun run,bool replay=false){
+        await viewer.RaidMarkLock.WaitAsync();
+        try{
+            if(viewer.Stream==null || viewer.Sirocco!=run)return;
+            var visible=new Dictionary<int,uint>();
+            if(!run.Finished && !run.Failed && !run.InBreak && run.Remaining(DateTimeOffset.UtcNow)>0){
+                foreach(var p in LinkedPlayers(viewer)){
+                    uint id=p.DungeonId;
+                    if(p.Phase!="Dungeon" || p.SettlementStarted || !run.Link.Seats.ContainsKey(p.Selected.Id)
+                       || !SiroccoDungeons.IsRaidDungeon(id) || run.Cleared.Contains(id))continue;
+                    if(id!=100000550 && (run.Phase==1
+                        ? id<run.FirstGate || id>=run.FirstGate+16 || (id-run.FirstGate)/4!=run.Floor
+                        : id<run.CoffinStart || id>=run.CoffinStart+14 || Math.Min((id-run.CoffinStart)/4,2u)+4!=run.Floor))continue;
+                    visible[p.Selected.Id]=id;
+                }
+            }
+            var previous=viewer.RaidMarks;
+            async Task Notify(int who,uint dungeon,bool entered){
+                await SendToSessionAsync(viewer,0,571,AntonPackets.Participation((int)dungeon,entered,who),
+                    $"sirocco-mark571 viewer={viewer.Selected.Id} char={who} dungeon={dungeon} entered={entered}");
+            }
+            foreach(var (who,id) in previous)
+                if(visible.GetValueOrDefault(who)!=id)await Notify(who,id,false);
+            foreach(var (who,id) in visible)
+                if(replay || previous.GetValueOrDefault(who)!=id)await Notify(who,id,true);
+            previous.Clear();
+            foreach(var (who,id) in visible)previous[who]=id;
+        }finally{viewer.RaidMarkLock.Release();}
+    }
+
+    private async Task BroadcastRaidMarksAsync(GameSession s){
+        if(s.Sirocco is not {} run)return;
+        foreach(var viewer in LinkedPlayers(s))await SyncRaidMarksAsync(viewer,run);
+    }
+
     private async Task RaidRoomLoadedAsync(GameSession s){
+        await BroadcastRaidMarksAsync(s);
         if(s.Prey is {} p && PreyRun.IsSkyNest(s.DungeonId) && !p.NestEntered){
             p.NestEntered=true;
             await RefreshRaidClocksAsync(s,DateTimeOffset.UtcNow);
         }
     }
 
+    private bool DawnActive(GameSession s,SiroccoRun r)=>LinkedPlayers(s).Any(p=>
+        Visiting(p) && p.DungeonId==r.FirstGate+7 && !p.SettlementStarted);
+
     private async Task SendLinkedMapsAsync(GameSession s,object run){
         var state=new AntonRaid();
         void Add(uint id,bool done,bool open)=>state.DungeonStates[(int)id]=done?3:open?0:2;
         switch(run){
+            case SiroccoRun phaseTwo when phaseTwo.Phase==2 && phaseTwo.Link.Team:
+                state.Symbols[201]=phaseTwo.Floor;
+                state.Symbols[105]=1;
+                state.Symbols[106]=1;
+                state.Symbols[226]=10000*(3-phaseTwo.TrueCoffins)/3;
+                await SendToSessionAsync(s,0,570,AntonPackets.Symbols(state),"sirocco-phase2-symbols570");
+                for(uint n=0;n<14;n++){
+                    uint map=phaseTwo.CoffinStart+n;
+                    state.DungeonStates[(int)map]=Math.Min(n/4,2u)+4!=phaseTwo.Floor?2:phaseTwo.Cleared.Contains(map)?3:0;
+                }
+                break;
             case SiroccoRun r when r.Phase==1 && !r.InBreak && r.Link.Team:
                 await SendToSessionAsync(s,0,570,DoorSymbols(r),"raid-gate-symbols570");
+                if(r.Floor==1){
+                    state.Symbols[211]=DawnActive(s,r)?1:0;
+                    await SendToSessionAsync(s,0,570,AntonPackets.Symbols(state),"raid-dawn570");
+                }
                 uint start=r.FirstGate!=0?r.FirstGate:s.Anton?.HardMode==1?SiroccoRun.HardGate:SiroccoRun.NormalGate;
+                if(start==SiroccoRun.HardGate)Add(SiroccoRun.SkyCastle,r.Cleared.Contains(SiroccoRun.SkyCastle),r.Floor==3);
                 for(int i=0;i<16;i++){
                     int id=(int)start+i;
                     state.DungeonStates[id]=i/4!=r.Floor?2:r.Cleared.Contains((uint)id)?3:
-                        i is 12 or 13 ? 1 : 0;
+                        i is 12 or 13 && !LinkedPlayers(s).Any(p=>Visiting(p) && !p.SettlementStarted &&
+                            p.DungeonId==(uint)id+2 && p.MapId==SiroccoDungeons.Find(p.DungeonId)?.Boss) ? 1 : 0;
                 }
                 _log.Write($"DIAG sirocco-floor char={s.Selected.Id} floor={r.Floor} first={start}");
                 break;

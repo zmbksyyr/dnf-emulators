@@ -34,7 +34,7 @@ public static class SiroccoDungeons
            or (>= 100000359u and <= 100000372u); // Hard CHN
 
     public static bool IsPhase1Final(uint id) => id is 100000246u or 100000402u or 100000462u or 100000358u;
-    public static bool IsPhase2Final(uint id) => id is >=100000269u and <=100000271u or 100000416u or 100000476u or 100000372u;
+    public static bool IsPhase2Final(uint id) => id is >=100000269u and <=100000271u or 100000416u or 100000476u or >=100000367u and <=100000369u;
 
     public static bool IsRaidDungeon(uint id) => IsPhase1(id) || IsPhase2(id);
 

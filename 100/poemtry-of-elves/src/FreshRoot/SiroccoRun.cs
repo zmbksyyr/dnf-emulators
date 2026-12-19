@@ -11,7 +11,11 @@ public sealed class SiroccoRun
     public const uint NormalGate = 100000231, HardGate = 100000343;
     public uint FirstGate {get; private set;}
     // PVF FLOOR is a navigation layer within the pursuit phase.
-    public int Floor=>!GatesOpen?0:!Cleared.Contains(FirstGate+7)?1:
+    public uint CoffinStart=>FirstGate==HardGate?100000359u:100000261u;
+    public int Floor=>Phase==2 ?
+        !Enumerable.Range(0,4).All(i=>Cleared.Contains(CoffinStart+(uint)i))?4:
+        Cleared.Contains(CoffinStart+6)&&Cleared.Contains(CoffinStart+7)?6:5 :
+        !GatesOpen?0:!Cleared.Contains(FirstGate+7)?1:
         Cleared.Contains(FirstGate+8) && Cleared.Contains(FirstGate+9)?3:2;
     public bool GatesOpen => GateProgress==4;
     public int GateProgress { get; private set; }
@@ -69,16 +73,20 @@ public sealed class SiroccoRun
         ExpiresAt = now.AddSeconds(SiroccoDungeons.Phase1Seconds);
     }
 
+    internal bool Resume(DateTimeOffset now)
+    {
+        if(!InBreak || Failed || Finished || Phase!=1)return false;
+        InBreak=false;
+        Phase=2;
+        PhaseStartedAt=now;
+        ExpiresAt=now.AddSeconds(SiroccoDungeons.Phase2Seconds);
+        return true;
+    }
+
     public void Tick(DateTimeOffset now)
     {
         if (Finished || Failed) return;
-        if (InBreak && now >= BreakEndsAt)
-        {
-            InBreak = false;
-            Phase = 2;
-            PhaseStartedAt = now;
-            ExpiresAt = now.AddSeconds(SiroccoDungeons.Phase2Seconds);
-        }
+        if (InBreak && now >= BreakEndsAt) Resume(now);
         else if (!InBreak && now >= ExpiresAt) Failed = true;
     }
 
@@ -90,7 +98,14 @@ public sealed class SiroccoRun
     }
 
     // Flip reward eligibility: >= 2 dungeon clears (official).
-    public bool FlipEligible => Cleared.Count >= 2;
+    private readonly Dictionary<int,HashSet<uint>> personal = new();
+    internal void Credit(int character,uint dungeon){
+        if(!personal.TryGetValue(character,out var maps))personal[character]=maps=new();
+        maps.Add(dungeon);
+    }
+    internal bool FlipEligible(int character)=>personal.TryGetValue(character,out var maps) && maps.Count>=2;
+    public const uint SkyCastle=100000550;
+    public int TrueCoffins=>Enumerable.Range(8,3).Count(i=>Cleared.Contains(CoffinStart+(uint)i));
 
     public bool CanEnter(uint id, DateTimeOffset now)
     {
@@ -99,13 +114,10 @@ public sealed class SiroccoRun
         if (!SiroccoDungeons.IsRaidDungeon(id) || Cleared.Contains(id)) return false;
         if(Link.Team && !IsTeamMap(id))return false;
         if(IsTeamMap(id) && (!CorrectSet(id) || (!GatesOpen && !IsGate(id))))return false;
-        // Allow entering Phase 2 immediately if player starts a Phase 2 map during break
-        if (InBreak && SiroccoDungeons.IsPhase2(id))
-        {
-            InBreak = false;
-            Phase = 2;
-            PhaseStartedAt = now;
-            ExpiresAt = now.AddSeconds(SiroccoDungeons.Phase2Seconds);
+        if(id==SkyCastle && (FirstGate!=HardGate || Floor!=3))return false;
+        if(IsTeamMap(id) && GatesOpen && id!=SkyCastle){
+            if(Phase==1 && SiroccoDungeons.IsPhase1(id) && (id-FirstGate)/4!=Floor)return false;
+            if(Phase==2 && SiroccoDungeons.IsPhase2(id) && Math.Min((id-CoffinStart)/4,2u)+4!=Floor)return false;
         }
         if (InBreak) return false;
         if (Phase == 1 && !SiroccoDungeons.IsPhase1(id)) return false;
@@ -119,13 +131,16 @@ public sealed class SiroccoRun
         if(IsGate(id) || !CanEnter(id,now))return false;
         if (!Cleared.Add(id)) return false;
         CoinsUsed = 0;
-        if (Phase == 1 && SiroccoDungeons.IsPhase1Final(id))
+        bool endPursuit=IsTeamMap(id)
+            ? Cleared.Contains(FirstGate+14) && Cleared.Contains(FirstGate+15) && (FirstGate!=HardGate || Cleared.Contains(SkyCastle))
+            : SiroccoDungeons.IsPhase1Final(id);
+        if (Phase == 1 && endPursuit)
         {
             InBreak = true;
             BreakEndsAt = now.AddSeconds(SiroccoDungeons.BreakSeconds);
             return true;
         }
-        if (Phase == 2 && SiroccoDungeons.IsPhase2Final(id))
+        if (Phase == 2 && SiroccoDungeons.IsPhase2Final(id) && (!IsTeamMap(id) || TrueCoffins==3))
         {
             Finished = true;
             return true;

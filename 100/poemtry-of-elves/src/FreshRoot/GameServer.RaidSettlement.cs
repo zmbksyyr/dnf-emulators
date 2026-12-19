@@ -82,7 +82,7 @@ public sealed partial class GameServer
                 if(!winner.Prey.RewardEligible(id))return [];
                 uint stones=Random.Shared.Next(100) switch {<10=>24u,<40=>13u,<70=>12u,_=>11u};
                 return [(10308807,150),(10308559,stones)];
-            case 10:return winner.Sirocco.FlipEligible ? RollSiroccoFinal() : [];
+            case 10:return (SiroccoRun.IsTeamMap(winner.DungeonId) ? winner.Sirocco.FlipEligible(member.Selected.Id) : winner.Sirocco.Cleared.Count>=2) ? RollSiroccoFinal() : [];
             case 12:
                 bool solo=CosmoFiendWarRun.IsGuideMap(winner.DungeonId)||CosmoFiendWarRun.IsSoloMap(winner.DungeonId);
                 uint amount=solo ? (Random.Shared.Next(100)<10?12u:(uint)Random.Shared.Next(6,10))
@@ -104,11 +104,14 @@ public sealed partial class GameServer
             p.Selected!=null && p.Selected.AccountId==p.Account && CurrentPlayer(p)).ToArray();
         var now=DateTimeOffset.UtcNow;
         string key="raid-final:"+Guid.NewGuid().ToString("N");
+        var draw=run is SiroccoRun si && SiroccoRun.IsTeamMap(winner.DungeonId)
+            ? new SiroccoDraw(key,now,si.PhaseStartedAt) : null;
         foreach(var p in members)
         {
+            if(draw!=null)draw.Add(p);
             var items=RollRaidFinal(winner,p);
             if(items.Length==0)continue;
-            int gold=p.PartyId==winner.PartyId ? (int)SettlementCardRound.RollGold(p.Selected.Level) : 0;
+            int gold=draw!=null || p.PartyId==winner.PartyId ? (int)SettlementCardRound.RollGold(p.Selected.Level) : 0;
             var row=_store.ReserveRaidCard(p.Selected,p.SpecialRunKind,key,items,gold,now,out bool granted);
             if(row==null)
             {
@@ -122,7 +125,8 @@ public sealed partial class GameServer
                 continue;
             }
             ApplyTicketRow(p,row);
-            if(p.PartyId==winner.PartyId)
+            if(draw!=null)draw.Items[p.Selected.Id]=items;
+            else if(p.PartyId==winner.PartyId)
             {
                 p.RaidFinalKey=key;
                 p.RaidFinalGold=(uint)gold;
@@ -139,6 +143,11 @@ public sealed partial class GameServer
                         await SpecialDispatchAsync(p,"raid-finish",46,[]);
                     await SpecialDispatchAsync(p,"raid-finish",42,[]);
                 }
+                if(draw!=null){
+                    await SendRaidClockAsync(p,now);
+                    await SendDungeonCountsAsync(p.Stream,p);
+                    continue;
+                }
                 var before=CharStore.GetInventory(p.Selected);
                 var row=_store.RecoverRaidCards(p.Selected,key);
                 ApplyTicketRow(p,row);
@@ -146,7 +155,7 @@ public sealed partial class GameServer
                     await SendAsync(p.Stream,p,0,14,Packets.UpdateItem14(item.Slot,item.ItemId,item.Count,
                         CharStore.GetUnsealed(row),CharStore.GetDurability(row)),"raid-shared-reward14");
                 if(run is OzmaRun oz)await SendAsync(p.Stream,p,0,588,oz.ResultPacket((long)(now-oz.PhaseStartedAt).TotalSeconds),"raid-final588");
-                if(run is SiroccoRun si)await SendAsync(p.Stream,p,0,588,si.ResultPacket(true),"raid-final588");
+
                 if(run is CosmoFiendWarRun cf)await SendAsync(p.Stream,p,0,588,cf.ResultPacket(true),"raid-final588");
                 await SendRaidClockAsync(p,now);
                 await SendDungeonCountsAsync(p.Stream,p);
@@ -163,6 +172,12 @@ public sealed partial class GameServer
                 p.SettlementStarted=p.SettlementPublished=false;p.CardRound=null;
                 ResetRaidCards(p);
             }
+        }
+        if(draw!=null){
+            await RefreshRaidClocksAsync(winner,now);
+            await draw.Broadcast(this,588,draw.Result,"result");
+        }else if(run is SiroccoRun solo){
+            foreach(var p in members)await SendToSessionAsync(p,0,588,solo.ResultPacket(true),"sirocco-solo588");
         }
     }
 }

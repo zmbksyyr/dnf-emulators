@@ -94,17 +94,7 @@ public static class AntonPackets
     // N743 uses the same object as N577 followed by a count and one role/id pair per seat.
     internal static void SearchEntry(List<byte> w, AntonRaid raid, CharRow leader, CharRow[] members)
     {
-        // This client hides the normal badge. Keep a readable caption in search only.
-        string caption=raid.Title;
-        if(raid.RaidType==6){
-            var status=raid.State switch{
-                AntonState.Recruiting=>"招募中",AntonState.Preparing=>"准备中",
-                AntonState.Fighting=>"攻坚中",AntonState.Intermission=>"休整中",_=>"已结束"
-            };
-            string suffix=$" [{(raid.HardMode!=0?"困难":"普通")}·{status}]";
-            if(Gbk.GetByteCount(caption+suffix)<=80)caption+=suffix;
-        }
-        Object(w,raid,leader,caption);
+        Object(w,raid,leader);
         w.Add(checked((byte)members.Length));
         foreach(var member in members)
         {

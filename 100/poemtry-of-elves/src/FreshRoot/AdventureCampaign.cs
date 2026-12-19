@@ -49,7 +49,7 @@ internal sealed record AdventureRun(string Account,int Actor,int Region,int Dung
             if(hire==0 && server==0 && character==0)continue;
             if(hire!=0){
                 if(hire<0 || server!=0 || character!=0 || !data.Hires.Any(h=>h.Id==hire))return false;
-            }else if(server!=1 || character<=0 || !owned.Contains(character))return false;
+            }else if(server is not (0 or 1) || character<=0 || !owned.Contains(character))return false;
             if(!seen.Add((hire,character)))return false;
         }
         return seen.Count>0;

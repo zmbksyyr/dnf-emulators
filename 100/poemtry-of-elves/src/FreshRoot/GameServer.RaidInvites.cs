@@ -17,7 +17,7 @@ public sealed partial class GameServer {
  private byte[] ModernRaidEntryCosts(GameSession s){
   long ticket=IsSpecialChannel(s,115)?CosmoFiendWarRun.EntryCostItem:IsSpecialChannel(s,114)?PreyRun.EntryCostItem:IsSpecialChannel(s,113)?SiroccoDungeons.EntryCostItem:OzmaRun.EntryCostItem;
   var rows=RaidSessions(s);var b=new List<byte>();
-  var extra=LinkFor(ModernRun(s))?.DisplayOnly ?? [];
+  var extra=s.Anton?.RaidType==6 ? Array.Empty<AntonPackets.Seat>() : LinkFor(ModernRun(s))?.DisplayOnly ?? [];
   Wire.PutU32(b,(uint)(rows.Length+extra.Length));
   foreach(var member in rows){
    long count=CharStore.GetInventory(member.Selected).Where(i=>i.ItemId==ticket).Sum(i=>i.Count);

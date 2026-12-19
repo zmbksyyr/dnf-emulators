@@ -49,12 +49,17 @@ foreach(uint target in new uint[]{100000269,100000270,100000271}){
  typeof(SiroccoRun).GetMethod("ChooseGate",flags).Invoke(run,[100000231u]);
  for(int rank=1;rank<=4;rank++)
      if(!(bool)typeof(SiroccoRun).GetMethod("Signal",flags).Invoke(run,[run.NextGate,startedAt]))throw new Exception("signal");
- run.MarkCleared(100000246,startedAt);
+ foreach(uint d in new uint[]{100000238,100000239,100000240,100000246})
+    if(!run.MarkCleared(d,startedAt)||run.InBreak)throw new Exception("early pursuit finish");
+ if(!run.MarkCleared(100000245,startedAt))throw new Exception("other gate");
  if(!run.InBreak || run.Remaining(startedAt)!=300)throw new Exception("intermission");
  var next=startedAt.AddSeconds(300);run.Tick(next);
  if(run.Phase!=2 || run.Remaining(next)!=2400)throw new Exception("phase 2 clock");
- run.MarkCleared(100000274,next);
- if(run.Finished || !run.MarkCleared(target,next) || !run.Finished || run.MarkCleared(target,next))throw new Exception("true coffin");
+ foreach(uint d in new uint[]{100000261,100000262,100000263,100000264,100000267,100000268,100000274})
+    if(!run.MarkCleared(d,next))throw new Exception("phase 2 layer "+d);
+ foreach(var other in new uint[]{100000269,100000270,100000271}.Where(x=>x!=target))
+    if(!run.MarkCleared(other,next)||run.Finished||run.MarkCleared(other,next))throw new Exception("premature coffin");
+ if(!run.MarkCleared(target,next) || !run.Finished || run.MarkCleared(target,next))throw new Exception("true coffin");
 }
 var expiredAt=startedAt.AddHours(2);
 if(new SiroccoRun(1,startedAt).MarkCleared(100000246,expiredAt)||
@@ -91,7 +96,7 @@ if(credit.ClearedP1ByChar[1]!=1)throw new Exception("Prey duplicate credit");
 foreach(var (raid,max,ticket,baseRoute) in new (string,int,long,uint[])[]{
  ("Ozma",12,OzmaRun.EntryCostItem,[100000592,100000594,100000596,100000599,100000601,100000604,100000603,100000610,100000611,100000608,100000612]),
  ("Prey",12,PreyRun.EntryCostItem,[400000032,400000033,400000034,400000035,400000036,400000037,400000039,400000040,400000041,400000042,400000046]),
- ("Sirocco",16,SiroccoDungeons.EntryCostItem,[100000231,100000232,100000233,100000234,100000246,100000274,100000269]),
+ ("Sirocco",16,SiroccoDungeons.EntryCostItem,[100000231,100000232,100000233,100000234,100000246,100000274,100000270,100000271,100000269]),
  ("CosmoFiend",8,CosmoFiendWarRun.EntryCostItem,[291100340,291100341,291100364])
 })
 foreach(var n in duo?new[]{2}:new[]{4,max}){
@@ -141,9 +146,9 @@ try{
  }
  await CheckLobby(leader,0);
  await CheckLobby(leader,0);
- await Op(leader,659,1,raidType);
- if(!leader.RaidWaiting)throw new Exception("waiting");
  await Op(leader,659,0,raidType);
+ if(!leader.RaidWaiting)throw new Exception("waiting");
+ await Op(leader,659,1,raidType);
  if(leader.RaidWaiting)throw new Exception("cancel waiting");
  await Op(leader,656,raidType,3,0,0,0,49,50,51,0,(byte)(hard?1:0),0,7);
  lobby=leader.Anton??throw new Exception("create raid");
@@ -165,7 +170,7 @@ try{
   if(raid=="Sirocco" && expected==1){
     var len=BitConverter.ToInt32(data,start+32);
     var caption=System.Text.Encoding.GetEncoding(54936).GetString(data,start+36,len);
-    if(!caption.Contains(hard?"困难·招募中":"普通·招募中") || lobby.Title!="123" ||
+    if(caption!=lobby.Title || data[start+36+len+1]!=(byte)AntonState.Recruiting || lobby.Title!="123" ||
        data[start+36+len+8]!=(hard?1:0))throw new Exception("mode or status");
   }
  }
@@ -178,7 +183,7 @@ try{
  if(BitConverter.ToUInt16(((MemoryStream)players[1].Stream).ToArray(),(int)players[1].Stream.Length-19)!=742)
     throw new Exception("other channel waiting");
  foreach(byte enabled in new byte[]{1,0}){
-  await Op(players[1],659,enabled,raidType);
+  await Op(players[1],659,(byte)(1-enabled),raidType);
   int offset=(int)leader.Stream.Length;
   await Op(leader,825,1);
   var list=((MemoryStream)leader.Stream).ToArray();
@@ -281,14 +286,26 @@ try{
  await Op(leader,658);
  foreach(var p in players){
   var data=((MemoryStream)p.Stream).ToArray();
-  int state=-1,timer=-1,remain=-1,full=-1,bound=-1;
+  int state=-1,timer=-1,remain=-1,full=-1,bound=-1,afterMap=-1;
   for(int i=beforeStart[p];i<data.Length;i+=BitConverter.ToInt32(data,i+3)){
    if(data[i]!=0)continue;
    switch(BitConverter.ToUInt16(data,i+1)){
     case 578:
       if(BitConverter.ToInt32(data,i+20)==3){
           if(data[i+24]!=n || BitConverter.ToUInt32(data,i+16)!=lobby.Id)throw new Exception("bind roster");
-          bound=i;break;
+          if(remain<0)bound=i;
+          else {
+            afterMap=i;
+            int seatOffset=i+25;
+            for(int j=0;j<n;j++){
+              int len=BitConverter.ToInt32(data,seatOffset+3);
+              if(BitConverter.ToUInt16(data,seatOffset)!=players[j].Selected.Id ||
+                 data[seatOffset+9+len]!=1+j/groupSize || data[seatOffset+10+len]!=j%groupSize)
+                throw new Exception("missing raid member on map");
+              seatOffset+=70+len;
+            }
+          }
+          break;
       }
       full=i;
       if(BitConverter.ToInt32(data,i+20)!=0 || data[i+24+29+70+5]!=n)throw new Exception("start roster");
@@ -298,6 +315,7 @@ try{
     case 584:remain=i;break;
    }
   }
+  if(raidType==6 && afterMap<=remain)throw new Exception("no map roster after clock");
   if(raidType is 6 or 7 && !(full>=0 && bound>full && state>bound))throw new Exception("bind order");
   if(state<0||timer<=state||remain<=timer||data[state+16]!=2||BitConverter.ToUInt32(data,remain+17)==0||
      BitConverter.ToUInt32(data,remain+17)!=BitConverter.ToUInt32(data,timer+25))throw new Exception($"clock start {p.Selected.Id}");
@@ -349,19 +367,20 @@ try{
    var offsets=players.Select(p=>(int)p.Stream.Length).ToArray();
    var enabled=await Support(true,token);
    if(enabled.GetProperty("simulated").GetInt32()!=capacity-n)throw new Exception("display count");
+   int visible=raid=="Sirocco"?n:capacity;
    byte[] common=null;
    foreach(var p in players){
      var ms=(MemoryStream)p.Stream;
      int off=offsets[Array.IndexOf(players,p)];
      var data=ms.ToArray();
-     if(BitConverter.ToUInt16(data,off+1)!=578 || BitConverter.ToInt32(data,off+20)!=3 || data[off+24]!=capacity)
+     if(BitConverter.ToUInt16(data,off+1)!=578 || BitConverter.ToInt32(data,off+20)!=3 || data[off+24]!=visible)
        throw new Exception("display broadcast");
      var list=data[(off+24)..(off+BitConverter.ToInt32(data,off+3))];
      if(common!=null && !list.SequenceEqual(common))throw new Exception("different roster");
      common=list;
      int pos=1;
      HashSet<int> ids=new(),seats=new();
-     for(int j=0;j<capacity;j++){
+     for(int j=0;j<visible;j++){
        int id=BitConverter.ToUInt16(list,pos),len=BitConverter.ToInt32(list,pos+3);
        int squad=list[pos+9+len],seat=list[pos+10+len];
        if(!ids.Add(id)||!seats.Add(4*squad+seat)||seat>=4||squad<1||squad>capacity/4 ||
@@ -384,6 +403,21 @@ try{
    if(((MemoryStream)leader.Stream).ToArray()[disabled+24]!=n)throw new Exception("display removal");
    await Support(true,token);
  }
+  void CheckMarks(Dictionary<int,uint> expected){
+    foreach(var viewer in players){
+      var bytes=((MemoryStream)viewer.Stream).ToArray();
+      var marks=new Dictionary<int,uint>();
+      for(int off=0;off<bytes.Length;off+=BitConverter.ToInt32(bytes,off+3)){
+        if(bytes[off]!=0 || BitConverter.ToUInt16(bytes,off+1)!=571)continue;
+        int who=BitConverter.ToUInt16(bytes,off+23);
+        if(bytes[off+21]!=0)marks[who]=BitConverter.ToUInt32(bytes,off+17);
+        else marks.Remove(who);
+      }
+      if(marks.Count!=expected.Count || expected.Any(kv=>marks.GetValueOrDefault(kv.Key)!=kv.Value))
+        throw new Exception($"N571 viewer={viewer.Selected.Id} expected={string.Join(",",expected)} got={string.Join(",",marks)}");
+    }
+  }
+
  if(raid=="Sirocco"){
    var r=leader.Sirocco;
    uint first=hard?100000343u:100000231u;
@@ -406,6 +440,7 @@ try{
        }
        await Select(group[0],first+(uint)i);
        foreach(var p in group)await Op(p,37);
+       CheckMarks(active.Take((i+1)*groupSize).ToDictionary(p=>p.Selected.Id,p=>p.DungeonId));
        int loadStart=(int)group[0].Stream.Length;
        await Op(group[0],45,2,1);
        foreach(var p in group)await Op(p,37);
@@ -486,7 +521,7 @@ try{
            int code=BitConverter.ToUInt16(all,ix+1);
            if(code==570 && all[ix+16]>=1 && BitConverter.ToInt32(all,ix+17)==201 &&
               BitConverter.ToInt32(all,ix+21)==1)floorSent=true;
-           if(code==572 && floorSent && all[ix+17]==16){
+           if(code==572 && floorSent && all[ix+17]==(hard?17:16)){
               for(int k=0;k<16;k++){
                  if(BitConverter.ToUInt32(all,ix+18+k*5)!=first+k || all[ix+22+k*5]!=(k>=4&&k<8?0:2))
                     throw new Exception("floor 1 open doors");
@@ -501,9 +536,10 @@ try{
    if((await Support()).GetProperty("assisted").GetArrayLength()!=4-leads.Length)throw new Exception("gate assistance");
    foreach(var p in active)await Op(p,46);
    foreach(var p in leads)await Op(p,42);
+   CheckMarks(new());
    if(players.Any(p=>p.Phase!="Town"))throw new Exception("gate return");
    Console.WriteLine($"PASS manual gates hard={hard} squads={leads.Length} assisted={4-leads.Length} town={town}");
-   route=hard ? [100000350,100000351,100000352,100000358,100000372] : [100000238,100000239,100000240,100000246,100000274,100000269];
+   route=hard ? [100000350,100000351,100000352,100000358,100000357,100000550,100000359,100000360,100000361,100000362,100000365,100000366,100000372,100000369,100000368,100000367] : [100000238,100000239,100000240,100000245,100000246,100000261,100000262,100000263,100000264,100000267,100000268,100000274,100000270,100000271,100000269];
  }
  if(raid=="CosmoFiend"){
     await Op(leader,16,[..BitConverter.GetBytes(291100364u),0]);
@@ -513,6 +549,32 @@ try{
  if(assisted && raid=="Ozma")route=split?[100000594,100000604,100000596,100000603,100000610,100000611,100000612]:[100000594,100000596,100000610,100000611,100000612];
  if(assisted && raid=="Prey")route=split?[400000032,400000033,400000039,400000040,400000041,400000046]:[400000039,400000040,400000046];
  foreach(uint d in route){
+  if(raid=="Sirocco" && d is 100000261 or 100000359){
+    var run=leader.Sirocco;
+    if(!run.InBreak || players.Any(x=>x.SiroccoRewards.Length!=0))throw new Exception("phase 1 reward or break");
+    await Op(players[1],658);
+    if(!run.InBreak)throw new Exception("nonleader resume");
+    await Op(leader,658);
+    if(run.InBreak||run.Floor!=4||run.Phase!=2||players.Any(x=>x.RaidClockPhase!=1))throw new Exception("resume");
+    foreach(var viewer in players){
+      byte[] wire2=((MemoryStream)viewer.Stream).ToArray();bool layer=false,open=false;
+      for(int ix=0;ix<wire2.Length;ix+=BitConverter.ToInt32(wire2,ix+3)){
+        if(wire2[ix]!=0)continue;
+        var code=BitConverter.ToUInt16(wire2,ix+1);
+        if(code==570)for(int k=0;k<wire2[ix+16];k++){
+          if(BitConverter.ToUInt32(wire2,ix+17+8*k)==201 && BitConverter.ToInt32(wire2,ix+21+8*k)==4)layer=true;
+        }
+        if(layer && code==572 && wire2[ix+17]==14){
+          for(int k=0;k<14;k++)
+            if(BitConverter.ToUInt32(wire2,ix+18+k*5)!=run.CoffinStart+k || wire2[ix+22+k*5]!=(k<4?0:2))
+              throw new Exception("bad coffin state");
+          open=true;
+        }
+      }
+      if(!open)throw new Exception("missing coffin data");
+    }
+    Console.WriteLine("PASS shared phase 2 leader restart and maps");
+  }
   if(raid=="Sirocco" && d is 100000239 or 100000351 && leader.Sirocco.Floor!=2)throw new Exception("floor 2");
   if(raid=="Sirocco" && d is 100000246 or 100000358 && leader.Sirocco.Floor!=3)throw new Exception("floor 3");
   bool final=d==route.Last();
@@ -549,6 +611,10 @@ try{
   }
   if(active.Any(s=>s.DungeonId!=d||s.Phase!="Dungeon"||s.MapId==0))throw new Exception("load");
   var lead=active[0];
+  if(raid=="Sirocco"){
+    CheckMarks(active.ToDictionary(p=>p.Selected.Id,p=>d));
+    Console.WriteLine($"PASS N571 room={d} viewers={players.Length} members={active.Length}");
+  }
   if(raid=="Prey" && final && (!lead.Prey.NestEntered || !lead.Prey.CanEnter(400000043,DateTimeOffset.UtcNow)))throw new Exception("nest");
   if(final && assisted && raid!="Sirocco" && (await Support()).GetProperty("assisted").GetArrayLength()==0)throw new Exception("no virtual objective");
   if(final && edge && raid=="Prey"){
@@ -568,6 +634,39 @@ try{
   if(natural!=active.Length){
    Console.WriteLine($"AUDIT GAP {raid} {d} boss={Packets.IsBossRoom(lead.MapId)} map={lead.MapId} mobs={monsters.Length} settled={natural}");
    throw new Exception("clear failed");
+  }
+  if(raid=="Sirocco" && final){
+    foreach(var p in active)await Op(p,46);
+    await Op(active[0],42);
+    CheckMarks(new());
+    if(players.Any(p=>p.Phase!="Town"))throw new Exception("not in town");
+    if(hard)await Call("AutomaticCardsCoreAsync",leader.Stream,leader,DateTimeOffset.UtcNow.AddSeconds(20));
+    else foreach(var p in players){await Op(p,651,1);await Op(p,651,1);}
+    if(!hard)foreach(var p in players.SkipLast(1))await Op(p,652,1,2);
+    foreach(var p in players)
+      if(!beforeFinal[p].SequenceEqual(CharStore.GetInventory(p.Selected)))throw new Exception("early payout");
+    if(hard)await Call("AutomaticCardsCoreAsync",leader.Stream,leader,DateTimeOffset.UtcNow.AddSeconds(40));
+    else await Op(players.Last(),652,1,3);
+    foreach(var p in players){
+       var inv=CharStore.GetInventory(p.Selected).ToArray();
+       await Op(p,652,1,3);await Op(p,651,1);
+       if(!inv.SequenceEqual(CharStore.GetInventory(p.Selected)))throw new Exception("repeat grant");
+       var drawBytes=((MemoryStream)p.Stream).ToArray();int results=0,skip=0,lists=0;
+       for(int off=0;off<drawBytes.Length;off+=BitConverter.ToInt32(drawBytes,off+3)){
+           if(drawBytes[off]!=0)continue;
+           switch(BitConverter.ToUInt16(drawBytes,off+1)){
+             case 588:results++;break;
+             case 586:skip++;break;
+             case 587:if(drawBytes[off+17]!=players.Length)throw new Exception("wrong team");lists++;break;
+           }
+       }
+       if(results!=1||skip!=1||lists!=3)throw new Exception($"draw {p.Selected.Id} {results}/{skip}/{lists}");
+       if(!inv.Any(x=>x.ItemId==10316031))throw new Exception("no petals");
+       if(inv.Count(x=>x.ItemId==10316031)!=1)throw new Exception("duplicate petals");
+       foreach(var x in inv.Where(x=>x.ItemId!=ticket))expected[p][(uint)x.ItemId]=x.Count;
+    }
+    Console.WriteLine($"PASS joint draw players={players.Length}");
+    continue;
   }
   if(final){
    foreach(var p in players.Except(active)){
@@ -625,6 +724,7 @@ try{
   Console.WriteLine($"AUDIT {raid} {n} dungeon={d} plans={planned} match={got} duplicate={dup} squad={squad} map={active[0].MapId} othersPublished={players.Except(active).Count(s=>s.SettlementPublished)} {sample}");
   if(got!=planned||dup!=0||final&&planned!=active.Length)throw new Exception("card settlement");
   await Op(active[0],42);
+  if(raid=="Sirocco")CheckMarks(new());
   if(active.Any(s=>s.Phase!="Town")){Console.WriteLine("AUDIT return failed "+active[0].Phase);throw new Exception("route incomplete");}
   if(disconnect){
    var delayed=active.Last();
