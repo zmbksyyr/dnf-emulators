@@ -52,6 +52,11 @@ internal static partial class Client110PartyDungeonFixesTests
         yield return ("110CN B75 party queued C12 update cannot modify a replacement party", () => QueuedSettings(SettingsChange.Recreated));
         yield return ("110CN B75 party queued C12 create cannot modify a party formed by invitation", () => QueuedSettings(SettingsChange.InvitationAccepted));
         yield return ("110CN B75 party queued C12 update survives another member leaving", () => QueuedSettings(SettingsChange.PeerLeft));
+        yield return ("110CN B80 party queued C166 drops N153 after the requester leaves", () => QueuedRealtime(RealtimeChange.Left));
+        yield return ("110CN B80 party queued C166 drops N153 after same-slot readmission", () => QueuedRealtime(RealtimeChange.Readmitted));
+        yield return ("110CN B80 party queued C166 drops N153 when the requester reselects", () => QueuedRealtime(RealtimeChange.RequesterReselected));
+        yield return ("110CN B80 party queued C166 drops N153 when another member reselects", () => QueuedRealtime(RealtimeChange.PeerReselected));
+        yield return ("110CN B80 party queued C166 retains both rows after a rename", () => QueuedRealtime(RealtimeChange.Renamed));
         yield return ("110CN PartyGuard whitelists C1709/read-only commands, allows ch88 special-channel consumables, and returns typed refusals without N488 throws",
             GuardWhitelistsBenignCommandsAndAllowsClient110SpecialChannelConsumables);
         yield return ("110CN Shared dungeon C43 pickup maps 16-bit SceneSlot to 32-bit ObjectKey and silently rejects stale slots with error 21",
@@ -451,6 +456,56 @@ internal static partial class Client110PartyDungeonFixesTests
             Check.Equal(1, f.Sent[i].Count(p => p.Class == 0 && p.Opcode == 9));
             Check.Bytes([target], f.Sent[i].Single(p => p.Class == 0 && p.Opcode == 26).Body);
         }
+    }
+
+    private enum RealtimeChange { Left, Readmitted, RequesterReselected, PeerReselected, Renamed }
+
+    private static async Task QueuedRealtime(RealtimeChange change)
+    {
+        await using var f = await MultiPartyDungeonFixture.CreateAsync(2, false);
+        var world = f.Core.World;
+        var leader = f.Leader;
+        var peer = f.Players[1].Identity;
+        var party = world.For(leader)!;
+        var source = f.Contexts[0];
+        bool queued = false;
+        async ValueTask Deliver(byte[] raw, Func<bool>? guard, CancellationToken token)
+        {
+            Check.False(queued);
+            queued = true;
+            Check.True(guard?.Invoke() ?? true);
+            if (change == RealtimeChange.Left)
+                Check.True((await world.LeaveAsync(leader)).Accepted);
+            else if (change == RealtimeChange.Readmitted)
+            {
+                Check.True((await world.LeaveAsync(peer)).Accepted);
+                Check.True((await world.RejoinAsync(peer, party.Id, party.Generation, 1)).Accepted);
+            }
+            else if (change == RealtimeChange.Renamed)
+                Check.True((await world.SetAsync(leader, party.Settings with { TitleBytes = [65] })).Accepted);
+            else
+            {
+                var player = f.Players[change == RealtimeChange.RequesterReselected ? 0 : 1];
+                var channel = player.Session.Snapshot.Get<LocalChannelState>()!;
+                await player.Publish(channel with { SelectionGeneration = channel.SelectionGeneration + 1 });
+            }
+            if (guard is not null && !guard()) throw new LocalPlayerProjectionStaleException();
+            await source.SendAsync(raw, token);
+        }
+        var context = source with { SendAsync = (raw, token) => Deliver(raw, null, token), SendCompletedAsync = Deliver };
+        var result = await f.Module.HandleAsync(ClientPacket(166, [], 790), null, context, CancellationToken.None);
+        Check.True(queued);
+        Check.Equal(0, f.Sent[1].Count);
+        if (change != RealtimeChange.Renamed)
+        {
+            Check.Equal(0, f.Sent[0].Count);
+            Check.Equal("Client110PartyRealtimeStale", result.Outcome);
+            return;
+        }
+        Check.Equal("Client110PartyRealtimeProjected", result.Outcome);
+        var notice = f.Sent[0].Single();
+        Check.True(notice is { Class: 0, Opcode: 153, Sequence: 0 });
+        Check.Bytes([2, 1, 0, 100, 0, 0, 0, 2, 0, 100, 0, 0, 0], notice.Body);
     }
 
     private enum SettingsChange { Promoted, Left, Recreated, InvitationAccepted, PeerLeft }

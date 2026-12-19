@@ -744,9 +744,24 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             throw new ProtocolException("110CN C166 party realtime request requires an empty body");
         if(CaptureScope(context.Session,context.ChannelId,ready:false) is not {} id||world.For(id) is not {} roster)
             return new("Client110PartyRealtimeNoParty");
+        // N153 carries character IDs but no party or admission ID. Settings edits retain
+        // the immutable member array, while leaving and returning to the same slot replaces it.
+        bool Current()=>world.For(id) is {} live&&live.Generation==roster.Generation&&live.Members==roster.Members
+            &&roster.Members.All(member=>member.Identity.IsCurrent(false));
+        if(!Current())return new("Client110PartyRealtimeStale");
         var realtime=BuildRealtimeViews110(roster,context);
-        if(realtime.Count>0)
-            await context.SendAsync(Frame(153,LocalPartyPeerPackets.Realtime(realtime,roster.Settings.Client110UnknownForest)),token);
+        var frame=Frame(153,LocalPartyPeerPackets.Realtime(realtime,roster.Settings.Client110UnknownForest));
+        if(context.SendCompletedAsync is {} send)
+        {
+            try{await send(frame,Current,token);}
+            catch(LocalPlayerProjectionStaleException){return new("Client110PartyRealtimeStale");}
+        }
+        else if(context.TrySendBatch is {} enqueue)
+        {
+            if(!enqueue([frame],Current))return new("Client110PartyRealtimeStale");
+        }
+        else if(Current())await context.SendAsync(frame,token);
+        else return new("Client110PartyRealtimeStale");
         return new("Client110PartyRealtimeProjected");
     }
 
