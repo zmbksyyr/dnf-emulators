@@ -808,6 +808,10 @@ public static partial class LocalClient110GrowthRules
                 ?? throw new InvalidDataException($"Bakal craft source weapon slot {slot} is empty");
             if (r.Template.Kind != LocalItemKind.Weapon || r.Count != 1 || r.Attributes.Locked)
                 throw NativeError(214, "Bakal craft source weapon is invalid or locked");
+            if (!LocalItemQuickSlots.OpenInventory(r, before) || LocalFixedExpirationPolicy.IsExpired(r, now))
+                throw new InvalidDataException("Bakal craft source weapon is unavailable");
+            if (r.Attributes.Amalgamation is not null)
+                throw new InvalidDataException("Separate the fusion before using a dragon weapon for crafting");
             return r;
         }
 

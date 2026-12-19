@@ -47,6 +47,9 @@ public static class Client110EquipmentBookTests
         yield return ("110CN B93 craft expanded equipment slots can be previewed and disassembled together", () => DisassemblySlots(8, true));
         yield return ("110CN Bakal fusion weapon full suite: C2074 craft, C2075 option change, C2091/C2092 flame roll/apply & C1903 auto-roll (7B/9B)",
             BakalWeaponFullSuiteFlow);
+        yield return ("110CN B129 three dragon conversion protects an attached fusion weapon", () => DragonConversion(true, 8));
+        yield return ("110CN B129 three dragon conversion rejects a closed ingredient slot", () => DragonConversion(false, 0));
+        yield return ("110CN B129 three dragon conversion accepts reordered eligible sources after expansion", () => DragonConversion(false, 8));
         yield return ("110CN real Script.pvf end-to-end verification for Equipment Book catalogs & texture substitutions",
             RealPvfEquipmentBookVerification);
     }
@@ -962,6 +965,52 @@ public static class Client110EquipmentBookTests
     }
 
     // ======================== Case 6: 巴卡尔融合武器全套系统 ========================
+
+    private static FakeGrowthCatalog DragonCatalog()
+    {
+        var catalog = new FakeGrowthCatalog
+        {
+            BakalRules = new([101001062], [101001061], [101001063],
+                ImmutableDictionary<int, uint>.Empty.Add(1, 101001067), [101001067],
+                [new(10327283, 100)], [new(10327283, 50)], [1, 2, 10, 20], [110, 120, 181],
+                ImmutableDictionary<byte, byte>.Empty.Add(10, 110), [10343706], [10340761])
+        };
+        catalog.Templates[101001067] = EquipTemplate(101001067, LocalItemKind.Weapon, 12, 105);
+        return catalog;
+    }
+
+    private static Task DragonConversion(bool fused, ushort expansion)
+    {
+        var first = MakeEquip(101001062, 0, 9, LocalItemKind.Weapon, 12, 105);
+        var second = MakeEquip(101001061, 0, 41, LocalItemKind.Weapon, 12, 105);
+        if (fused)
+        {
+            var film = new LocalAmalgamationState(101001067) { Group = 7 };
+            second = second with
+            {
+                Attributes = second.Attributes with { Amalgamation = film },
+                Raw119 = second.Raw119.SetItem(0x72, 1).SetItem(0x73, 2).SetItem(0x74, 120)
+            };
+        }
+        var third = MakeEquip(101001063, 0, 11, LocalItemKind.Weapon, 12, 105);
+        var account = ReadyAccount();
+        var before = MakeAssets(account, 0, first, second, third, MakeStack(10327283, 121, 101)) with { BagExpansion = expansion };
+        LocalAssetsRules.Validate(before, account);
+        var cmd = new LocalClient110BakalWeaponCraftCommand(1, 11, 9, 41, 121, 122, 123, 1);
+        LocalClient110GrowthPlan Plan() => LocalClient110GrowthRules.Plan(account, before, cmd, DragonCatalog(), 1_700_000_000, 7);
+        if (fused || expansion == 0)
+            Check.Throws<InvalidDataException>(() => Plan());
+        else
+        {
+            var rows = LocalItemRules.All(Plan().Assets);
+            Check.Equal(2, rows.Length);
+            Check.Equal(1u, rows.Single(x => x.Template.TemplateId == 10327283).Count);
+            var weapon = rows.Single(x => x.Template.Kind == LocalItemKind.Weapon);
+            Check.Equal(101001067u, weapon.Template.TemplateId);
+            Check.Bytes([1, 2, 0], weapon.Raw119.AsSpan(0x72, 3).ToArray());
+        }
+        return Task.CompletedTask;
+    }
 
     private static Task BakalWeaponFullSuiteFlow()
     {
