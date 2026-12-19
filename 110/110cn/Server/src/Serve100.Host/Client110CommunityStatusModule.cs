@@ -21,9 +21,15 @@ internal sealed class Client110CommunityStatusModule(LocalPartyWorld? parties,IL
         if(applied is not null&&frame is not null&&snapshot.Get<LocalAccountSnapshot>()?.Selected?.Name==actor?.Name
             &&LocalCommunityStatus.Current(snapshot)==applied)
         {
+            // The echo can wait on a busy socket. Do not resolve either end of an old
+            // status frame against a replacement selection after it completes.
+            var players=context.Players;
+            var peers=result!.Changed?players?.CurrentPlayers():null;
+            var source=peers?.SingleOrDefault(p=>ReferenceEquals(p.Identity.Session,context.Session)
+                &&LocalCommunityStatus.Current(p.Snapshot)==applied&&p.Account.Selected?.Name==actor?.Name);
             await context.SendAsync(frame,token);
-            if(result!.Changed&&context.Players is {} players&&players.TryGet(context.Session,out var source))
-                await PublishAsync(context,players,source,frame,applied.Value,token);
+            if(source is not null&&LocalCommunityStatus.Current(context.Session.Snapshot)==applied)
+                await PublishAsync(context,players!,source,peers!,frame,applied.Value,token);
         }
         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,
             applied is null?[0,3,0]:[1]),token);
@@ -45,10 +51,15 @@ internal sealed class Client110CommunityStatusModule(LocalPartyWorld? parties,IL
     }
 
     private async ValueTask PublishAsync(RouteContext context,LocalPlayerConnections players,LocalPlayerConnectionView source,
-        byte[] frame,byte value,CancellationToken token)
+        IReadOnlyList<LocalPlayerConnectionView> peers,byte[] frame,byte value,CancellationToken token)
     {
-        var guildMembers=await ReadGuildMembersAsync(source.Account,token);
-        foreach(var peer in players.CurrentPlayers())
+        if(!players.TryGet(source.Identity.Session,out var current)||current.Identity!=source.Identity
+            ||current.Account.Selected?.Name!=source.Account.Selected?.Name
+            ||LocalCommunityStatus.Current(current.Snapshot)!=LocalCommunityStatus.Current(source.Snapshot))return;
+        // A normal save can advance the lease revisions while the echo is in flight.
+        var guildMembers=current.Account.Selected?.Gameplay.Guild?.Id==source.Account.Selected?.Gameplay.Guild?.Id
+            ?await ReadGuildMembersAsync(current.Account,token):null;
+        foreach(var peer in peers)
         {
             if(peer.Identity==source.Identity||!Related(source,peer,guildMembers))continue;
             if(context.OnlinePeer(peer.Identity.Session.Id) is not {Client110Bridge:true,TrySendProjection:{} send})continue;
@@ -82,6 +93,10 @@ internal sealed class Client110CommunityStatusModule(LocalPartyWorld? parties,IL
         var current=currentPeers.SingleOrDefault(peer=>peer.Identity==source.Identity);
         var target=currentPeers.SingleOrDefault(peer=>peer.Identity==receiver.Identity);
         if(current is null||target is null)return false;
+        // A roster read for the original guild cannot certify another guild.
+        if(current.Account.Selected?.Gameplay.Guild?.Id!=source.Account.Selected?.Gameplay.Guild?.Id
+            ||target.Account.Selected?.Gameplay.Guild?.Id!=receiver.Account.Selected?.Gameplay.Guild?.Id)
+            guildMembers=null;
         return (LocalCommunityStatus.Current(current.Snapshot)?.Value??LocalCommunityStatus.Online)==value
             &&current.Account.Selected?.Name==source.Account.Selected?.Name&&Related(current,target,guildMembers);
     }
