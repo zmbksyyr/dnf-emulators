@@ -39,7 +39,7 @@ public sealed class LocalBurningFatigueExecutor(ILocalAssetsStore store,ICommand
                 LocalBurningFatigueRules.IsEnabled(assets),Reason:"Unsupported burning-fatigue payload"));
         try
         {
-            assets??=await store.ReadAssetsAsync(account,token);
+        if(assets is null||!assets.Current(account))assets=await store.ReadAssetsAsync(account,token);
             LocalAssetsRules.Validate(assets,account);
             if(LocalBurningFatigueRules.IsEnabled(assets))
                 return new("LocalBurningFatigue",new LocalBurningFatigueOutcome(LocalBurningFatigueStatus.Replay,account,assets,true));

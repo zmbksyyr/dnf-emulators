@@ -37,7 +37,7 @@ public sealed class LocalFissureWatcherExecutor(ILocalAssetsStore store,ILocalIt
         if(account.Selected is not {} character||!LocalEntryRules.Owns(account,context.SessionId))
             return new("LocalFissureWatcher",new LocalFissureWatcherOutcome(LocalFissureWatcherStatus.Invalid,account,assets,
                 Reason:"No current selected character"));
-        assets??=await store.ReadAssetsAsync(account,token);
+        if(assets is null||!assets.Current(account))assets=await store.ReadAssetsAsync(account,token);
         LocalAssetsRules.Validate(assets,account);
         if(!LocalFissureWatcherRules.IsDailyLoginClaim(request.Payload))
             return new("LocalFissureWatcher",new LocalFissureWatcherOutcome(LocalFissureWatcherStatus.Invalid,account,assets,

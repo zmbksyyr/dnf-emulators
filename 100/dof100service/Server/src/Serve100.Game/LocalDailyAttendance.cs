@@ -34,7 +34,7 @@ public sealed class LocalDailyAttendanceExecutor(ILocalAssetsStore store,IComman
         if(account.Selected is not {} character||!LocalEntryRules.Owns(account,context.SessionId))
             return new("LocalDailyAttendance",new LocalDailyAttendanceOutcome(LocalDailyAttendanceStatus.Invalid,account,assets,
                 Reason:"No current selected character"));
-        assets??=await store.ReadAssetsAsync(account,token);
+        if(assets is null||!assets.Current(account))assets=await store.ReadAssetsAsync(account,token);
         LocalAssetsRules.Validate(assets,account);
         if(LocalDailyAttendanceRules.FirstDayClaimed(assets))
             return new("LocalDailyAttendance",new LocalDailyAttendanceOutcome(LocalDailyAttendanceStatus.Replay,account,assets));

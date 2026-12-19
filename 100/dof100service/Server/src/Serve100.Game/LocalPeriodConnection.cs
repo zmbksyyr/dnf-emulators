@@ -119,7 +119,7 @@ public sealed class LocalPeriodConnectionExecutor(ILocalPeriodConnectionStore st
             return new("LocalPeriodConnection",new LocalPeriodConnectionOutcome(LocalPeriodConnectionStatus.Unchanged,account,state,assets));
         if(account.Selected is not {} actor||!LocalEntryRules.Owns(account,context.SessionId))
             return Invalid(account,state,assets,"No current selected character");
-        assets??=await inventory.ReadAssetsAsync(account,token);
+        if(assets is null||!assets.Current(account))assets=await inventory.ReadAssetsAsync(account,token);
         LocalAssetsRules.Validate(assets,account);
         uint templateId=request.Action==LocalPeriodConnectionAction.Sign?LocalPeriodConnectionRules.SignRewardTemplate
             :LocalPeriodConnectionRules.ClaimFirstRewardTemplate;

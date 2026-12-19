@@ -61,7 +61,7 @@ public sealed class LocalWiseDnfLifeExecutor(ILocalAssetsStore store,ILocalItemT
         if(account.Selected is not {} character||!LocalEntryRules.Owns(account,context.SessionId))
             return new("LocalWiseDnfLife",new LocalWiseDnfLifeOutcome(LocalWiseDnfLifeStatus.Invalid,account,assets,
                 LocalWiseDnfLifeRules.Flags(assets),Reason:"No current selected character"));
-        assets??=await store.ReadAssetsAsync(account,token);
+        if(assets is null||!assets.Current(account))assets=await store.ReadAssetsAsync(account,token);
         LocalAssetsRules.Validate(assets,account);
         byte flags=LocalWiseDnfLifeRules.Flags(assets);
         var action=LocalWiseDnfLifeRules.Read(request.Payload);
