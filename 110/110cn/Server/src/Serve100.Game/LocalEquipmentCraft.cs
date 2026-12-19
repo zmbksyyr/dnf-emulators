@@ -439,19 +439,30 @@ public static partial class LocalEquipmentCraftRules
                 return prot is not null && prot.TemplateId==row.Template.TemplateId && prot.ResourceHash==row.Template.ResourceHash
                     && prot.Method==command.Method && old>=prot.MinimumUpgradeLevel && old<=prot.MaximumUpgradeLevel?prot:null;
             }
+            bool UsableProtection(LocalItemAsset row)=>row.InstanceId!=Guid.Empty && !row.Raw119.IsDefault && !row.Detail.IsDefault
+                && LocalItemQuickSlots.OpenInventory(row,before) && LocalItemRules.OrdinaryUsable(row);
             (LocalItemAsset Row,LocalEquipmentProtectionDefinition Def)? BestProtection(bool preserveOnly)
-                =>LocalItemRules.All(before)
+            {
+                var best=LocalItemRules.All(before)
                     .Select(row=>(Row:row,Def:ResolveProtection(row)))
                     .Where(item=>item.Def is not null && (!preserveOnly || item.Def.PreserveLevelOnFailure))
-                    .OrderBy(item=>item.Def!.PreserveLevelOnFailure?0:1)
+                    .Select(item=>(item.Row,item.Def,Usable:UsableProtection(item.Row)))
+                    .OrderByDescending(item=>item.Usable)
+                    .ThenByDescending(item=>item.Def!.PreserveLevelOnFailure)
                     .ThenBy(item=>LocalFixedExpirationPolicy.EffectiveExpiry(item.Row) ?? long.MaxValue)
                     .ThenBy(item=>item.Row.Slot)
-                    .Select(item=>((LocalItemAsset Row,LocalEquipmentProtectionDefinition Def)?)(item.Row,item.Def!))
                     .FirstOrDefault();
+                if(best.Def is null)return null;
+                if(best.Usable)return (best.Row,best.Def);
+                // A valid explicit ticket can stand on its own. Never turn a formerly protected
+                // attempt into an unprotected destruction because the only match cannot be spent.
+                if(preserveOnly)return null;
+                throw new InvalidDataException("No matching equipment protection ticket has an open slot and a valid core");
+            }
             if(command.ProtectionSlot>=0)
             {
                 var candidate=LocalItemRules.All(before).SingleOrDefault(row=>row.Location==0 && row.Slot==command.ProtectionSlot);
-                if(candidate is null || ResolveProtection(candidate) is not {} candidateDef)
+                if(candidate is null || ResolveProtection(candidate) is not {} candidateDef || !UsableProtection(candidate))
                     throw new InvalidDataException("Equipment protection ticket is unavailable or invalid");
                 if(quote.PenaltyType==3 && !candidateDef.PreserveLevelOnFailure && BestProtection(preserveOnly:true) is {} preferred)
                 {protectionRow=preferred.Row;protectionDef=preferred.Def;}
