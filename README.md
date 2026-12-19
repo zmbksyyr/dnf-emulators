@@ -1,4 +1,4 @@
-# DNF 模拟端开源项目 · 按等级聚合镜像
+# DNF 模拟端开源项目聚合镜像
 
 [![Daily mirror](../../actions/workflows/mirror.yml/badge.svg)](../../actions/workflows/mirror.yml)
 
@@ -24,13 +24,6 @@
 ```
 
 命名规则：**一级目录按等级/版本划分；二级目录沿用上游仓库原名，只有同名冲突时才追加后缀**。每个上游的完整提交历史都会被重写并合并进 `main` 的对应子目录，仓库只有 `main` 一条主线；重写前后的新旧 commit SHA 对照表见 [`docs/history-map/`](docs/history-map/README.md)。
-
-## 版本阶段速览（避免混淆）
-
-- **86 有两代**：`S4A12` 更早、最先停更；`S4A21` 更晚、相对完善。两者 ItemCore 结构不同，数据库与 DLL 不可混用。
-- **110 目录含两类**：`110cn` 是 110 幽暗岛（110中期）；`S9A5Server` / `S9A5ClientPatch` 对应 S9A5 = DOF 110「创新世纪·第十章·外传」，是 110→115 前最后一版（2024.11.21 末期形态，喂养模式已删除）。
-- **100 精灵之诗是早期在研**：V34.1.6.0，主线到天帷巨兽，团本未开。
-- **rednf 不是模拟端**：对台服 1031 原版服务端 ELF 的 C++ 逆向重建，单列 `85/`。
 
 ## 官方版本更新图
 
@@ -105,7 +98,6 @@
 [`.github/workflows/mirror.yml`](.github/workflows/mirror.yml) 每天北京时间 06:00（cron `0 22 * * *`）自动运行，也可在 Actions 页面手动触发。
 
 - **单一 `main` 主线**：每个上游仓库都会被完整克隆，先用 `git filter-repo --strip-blobs-bigger-than 20M` 剔除历史中超过 20 MB 的大文件，再用 `--to-subdirectory-filter <等级>/<目录>` 把该上游的全部历史重写进对应子目录，最后把重写后的默认分支历史合并进 `main`。因此所有文件都在等级子目录下：`git log -- 86/ServerS4A21` 可查看该上游的完整历史，`git log --follow -- 86/ServerS4A21/README.md` 可追踪单个文件；上游的变更只发生在各自上游仓库，本仓库不会向上游推送。
-- **仅用默认令牌**：上游的 `.github/workflows/` 经子目录重写后位于 `86/ServerS4A21/.github/workflows/` 这类普通路径，永远到不了仓库根目录的 `.github/workflows/`。GitHub 对默认 `GITHUB_TOKEN` 的推送限制只针对根目录工作流文件，因此同步 workflow 只用仓库自带的默认令牌即可推送，无需配置 PAT 或任何 Secret。
 - **版本追溯（`docs/history-map/`）**：历史重写会改变提交 SHA。每次运行都会把 `git filter-repo` 生成的新旧 SHA 对照表写入 [`docs/history-map/<等级>__<目录>.tsv`](docs/history-map/README.md)（`old` 为上游原始 SHA，`new` 为合并进本仓库后的 SHA；`new` 为全零表示该提交剔除大文件后变空被丢弃），并随 `main` 提交。可据此在上游仓库与本仓库之间互相定位任意提交。
 - **`95JP-Store` 历史瘦身**：该上游历史中包含「再战魔界」客户端资产的 90 MB 分卷（7z / pvf / exe），全量历史会让仓库膨胀 600 MB 以上。剔除单个超过 20 MB 的 blob 后保留全部提交的作者、时间、说明与其他文件历史；`main` 的 `95/95JP-Store/` 当前内容仍保存上游最新完整快照（HEAD 仅约 47 MB，最大文件 1.65 MB）。该 20 MB 阈值对所有上游统一生效，其余上游历史上没有超过 20 MB 的文件，不受影响。
 - **幂等与容错**：上游无新提交时，重写得到的提交 SHA 与上次完全一致，合并为 no-op，不会产生空提交；上游有新提交时只合并新增历史。某个上游克隆或合并失败时输出 warning 并保留 `main` 中现有内容，不会中断其他仓库同步。
