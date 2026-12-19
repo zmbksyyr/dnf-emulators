@@ -26,9 +26,8 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
     private static readonly TimeSpan DisconnectedTicketTtl=TimeSpan.FromMinutes(3);
     // A send completion belongs only to this offer. A late callback cannot mark a
     // replacement selection or a later attempt as delivered.
-    private sealed class RejoinOffer((Guid Session,long Epoch,long Selection) recipient,long version)
+    private sealed class RejoinOffer(long version)
     {
-        public (Guid Session,long Epoch,long Selection) Recipient {get;}=recipient;
         public long RosterVersion {get;}=version;
         private const int Queued=0,Sent=1,Dropped=2;
         private int _state;
@@ -60,6 +59,8 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         ImmutableDictionary<uint,LocalDungeonGroundDrop> OriginalGroundDrops,
         DateTimeOffset ExpiresAt)
     {
+        // Retain the selection across retryable refusals even when the old prompt is released.
+        public (Guid Session,long Epoch,long Selection)? Recipient {get;init;}
         public RejoinOffer? Offer {get;init;}
         public bool WaitForEndpoints {get;init;}
     }
@@ -791,9 +792,9 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             :roster.Members.All(member=>member.Identity.IsCurrent());
         if(!CanOffer(liveParty))return;
         var selection=(context.Session.Id,recipient.Epoch,recipient.SelectionGeneration);
-        if(ticket.Offer is {} previous&&previous.Recipient==selection&&previous.Covers(liveParty.Version))return;
-        var offer=new RejoinOffer(selection,liveParty.Version);
-        var queued=ticket with {Offer=offer,WaitForEndpoints=false};
+        if(ticket.Recipient==selection&&ticket.Offer is {} previous&&previous.Covers(liveParty.Version))return;
+        var offer=new RejoinOffer(liveParty.Version);
+        var queued=ticket with {Recipient=selection,Offer=offer,WaitForEndpoints=false};
         byte[] n1662=Frame(Client110PartyPackets.DisconnInfoNoticeOpcode,
             Client110PartyPackets.DisconnInfo110(liveParty.Id,(byte)Client110ChannelDirectoryPackets.DefaultServerGroup,checked((ushort)ticket.ChannelId),modeFlag:1));
         bool Current()=>offer.Check(recipient.IsCurrent()&&DateTimeOffset.UtcNow<=queued.ExpiresAt
@@ -820,12 +821,13 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         if(!context.Client110Bridge)
             return inner is not null?await inner.HandleAsync(packet,context,token):new("LocalPartyRejoinIgnored");
         uint partyKey=Client110PartyPackets.ReadRejoinParty110(packet.Body);
+        var requested=CaptureScope(context.Session,context.ChannelId);
         var identity=await Authorize(context,token);
-        if(identity is null||!identity.IsCurrent()
+        if(identity is null||identity!=requested||!identity.IsCurrent()
             ||!_disconnectedTickets.TryGetValue((identity.Account,identity.Character),out var ticket)
             ||ticket.PartyId!=partyKey
             ||ticket.ChannelId!=context.ChannelId
-            ||ticket.Offer is {} offer&&offer.Recipient!=(identity.Session.Id,identity.Epoch,identity.SelectionGeneration))
+            ||ticket.Recipient is {} recipient&&recipient!=(identity.Session.Id,identity.Epoch,identity.SelectionGeneration))
         {
             await Reply(context,Client110PartyPackets.RejoinPartyOpcode,packet.Sequence,
                 Client110PartyPackets.RejoinPartyRejected110(20,partyKey),token);

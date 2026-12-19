@@ -40,6 +40,14 @@ internal static partial class Client110PartyDungeonFixesTests
             () => TownRejoinRetry(RejoinRetry.QueueRefused));
         yield return ("110CN Party disconnect rejoin retry rejects an old selection reply and allows the next offer",
             () => TownRejoinRetry(RejoinRetry.OldSelection));
+        yield return ("110CN B85 party rejoin rejects an old selection retry after the team was full",
+            () => TownRejoinRetry(RejoinRetry.ReselectedAfterFull));
+        yield return ("110CN B85 party rejoin rejects an old selection retry after an endpoint failure",
+            () => TownRejoinRetry(RejoinRetry.ReselectedAfterEndpoint));
+        yield return ("110CN B85 party rejoin keeps the original selection across authorization before the first offer",
+            () => TownRejoinRetry(RejoinRetry.QueuedBeforeOffer));
+        yield return ("110CN B85 party rejoin allows an immediate retry from the same selection once a slot opens",
+            () => TownRejoinRetry(RejoinRetry.DirectRetryAfterFull));
         yield return ("110CN B36 party queued rejoin dropped while recipient selects a dungeon retries without roster changes",
             () => TownRejoinRetry(RejoinRetry.QueuedRecipientSelecting));
         yield return ("110CN B36 party queued rejoin checks the leader again before writing and retries after loading",
@@ -543,7 +551,8 @@ internal static partial class Client110PartyDungeonFixesTests
 
     private enum RejoinRetry { QueuedWhileFull, FullAtReply, WrongParty, WrongChannel, QueueRefused, OldSelection,
         Endpoint, Busy, Selector, LoadingRace, AckFailure, QueuedRecipientSelecting, QueuedLeaderLoading, DeliveredBeforeSelect,
-        LateKick, LateKickFailure, KickBeforeClose, LeaveAfterLogin, LateClose }
+        LateKick, LateKickFailure, KickBeforeClose, LeaveAfterLogin, LateClose,
+        ReselectedAfterFull, ReselectedAfterEndpoint, QueuedBeforeOffer, DirectRetryAfterFull }
 
     private static async Task TownRejoinRetry(RejoinRetry scenario)
     {
@@ -689,6 +698,22 @@ internal static partial class Client110PartyDungeonFixesTests
                 f.Sent[1].Single(p => p.Class == 1 && p.Opcode == Client110PartyPackets.RejoinPartyOpcode).Body);
         }
 
+        if (scenario == RejoinRetry.QueuedBeforeOffer)
+        {
+            // Reselection is queued ahead of C1646 authorization, but the request arrives under the old selection.
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            Task pending;
+            await using (await session.ReserveAsync(deadline.Token))
+            {
+                var channel = session.Snapshot.Get<LocalChannelState>()!;
+                var reselect = player.Publish(channel with { SelectionGeneration = channel.SelectionGeneration + 1 });
+                var confirm = Reply(context, party.Id, 20);
+                Check.False(confirm.IsCompleted);
+                pending = Task.WhenAll(reselect, confirm);
+            }
+            await pending.WaitAsync(deadline.Token);
+            Check.True(world.For(player.Identity) is null);
+        }
         if (scenario is RejoinRetry.KickBeforeClose or RejoinRetry.LeaveAfterLogin)
         {
             if (scenario == RejoinRetry.LeaveAfterLogin)
@@ -780,12 +805,35 @@ internal static partial class Client110PartyDungeonFixesTests
             Check.True(offers[1].Current());
             offers[1].Sent?.Invoke();
         }
-        else if (scenario == RejoinRetry.OldSelection)
+        else if (scenario is RejoinRetry.OldSelection or RejoinRetry.ReselectedAfterFull
+            or RejoinRetry.ReselectedAfterEndpoint or RejoinRetry.DirectRetryAfterFull)
         {
+            if (scenario is RejoinRetry.ReselectedAfterFull or RejoinRetry.DirectRetryAfterFull)
+            {
+                Check.True((await world.SetAsync(f.Leader, party.Settings with { Capacity = 1 })).Accepted);
+                await Reply(context, party.Id, 7);
+                Check.True((await world.SetAsync(f.Leader, party.Settings with { Capacity = 2 })).Accepted);
+            }
+            else if (scenario == RejoinRetry.ReselectedAfterEndpoint)
+            {
+                var prior = f.Contexts[0];
+                f.Contexts[0] = prior with { NativePeerKey = 0 };
+                await Reply(context, party.Id, 23);
+                f.Contexts[0] = prior;
+            }
+            // No new C35 or N1662 between the refusal and this retry.
+            if (scenario == RejoinRetry.DirectRetryAfterFull)
+            {
+                await Reply(context, party.Id, 0);
+                Check.Equal(party.Generation, world.For(player.Identity)!.Generation);
+                Check.Equal(1, offers.Count);
+                return;
+            }
             var channel = session.Snapshot.Get<LocalChannelState>()!;
             await player.Publish(channel with { SelectionGeneration = channel.SelectionGeneration + 1 });
             Check.False(first.Current());
             await Reply(context, party.Id, 20);
+            Check.True(world.For(player.Identity) is null);
             await Move();
             Check.Equal(2, offers.Count);
             Check.True(offers[1].Current());
