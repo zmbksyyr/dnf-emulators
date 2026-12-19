@@ -856,6 +856,14 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             return Reject("No current committed settlement result to exit");
         if(command.Option==0 && Client110AdvancedClearCards.SupportsReturnToTownOnlyRechallenge(run.Definition?.Id??0u))
             return Reject("Weekly advanced dungeon does not allow direct rechallenge");
+        if(retryFatigue is {} hopeFatigue && run.Definition is {Id:LocalOperationHopeAdmission.Dungeon} hope)
+        {
+            var eligibility=LocalDungeonSettlementRules.OperationHopeRetry(account.Selected.Gameplay,hope,hopeFatigue,now);
+            if(eligibility==LocalDungeonRechallengeStatus.FatigueUnavailable)
+                return Reject("Insufficient fatigue for an Operation Hope retry");
+            if(eligibility!=LocalDungeonRechallengeStatus.Allowed)
+                return Reject("Operation Hope retry requires a remaining daily and weekly visit");
+        }
         if(command.Option==0 && LocalStormWrathWeeklyRules.Supports(run.Definition?.Id??0))
         {
             try

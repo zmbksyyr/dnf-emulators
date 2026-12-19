@@ -22,6 +22,12 @@ internal static class Client110SettlementGaeBolgWeiyangFixesTests
             MaterialRetryRequiresFullCost);
         yield return ("110CN B52 dungeon Storm Wrath rechecks the pass at confirmation and keeps other exits available",
             MaterialRetryRechecksPass);
+        yield return ("110CN B67 dungeon Operation Hope retry checks minimum fatigue and both reset boundaries",
+            HopeRetryEligibility);
+        yield return ("110CN B67 dungeon Operation Hope keeps the cleared room when a retry is unavailable",
+            HopeRetryRefused);
+        yield return ("110CN B67 dungeon Operation Hope valid retry and town exit do not spend a second visit",
+            HopeRetryAllowed);
         yield return ("110CN GaeBolg F4 vehicle-attributed kill on 109015730 commits clear, passes receipt replay, and suppresses N31",
             GaeBolgPhase4VehicleKillClearsAndSuppressesN31);
         yield return ("110CN GaeBolg F4 C1645 handles CloseReplay and disbanded shared fallback without getting stuck",
@@ -239,7 +245,7 @@ internal static class Client110SettlementGaeBolgWeiyangFixesTests
         }
     }
 
-    private static RetryWindow CreateRetryWindow(uint dungeon, LocalMaterialEntryCost matCost, ushort fatigue)
+    private static RetryWindow CreateRetryWindow(uint dungeon, LocalMaterialEntryCost? matCost, ushort fatigue)
     {
         Guid ownerId = Guid.NewGuid();
         var character = MakeCharacter(110, 5002, "FreePassRetry", fatigue) with { Revision = 2 };
@@ -283,6 +289,89 @@ internal static class Client110SettlementGaeBolgWeiyangFixesTests
         var assets = new LocalAssetsSnapshot(ownerId, 1, character.Id, character.Revision, []) { Revision = 2, Receipts = receipts };
         var settlement = new LocalDungeonSettlementState(ownerId, 1, character.Id, run.RunId, bossActor, ResultSent: true, LayoutSent: true);
         return new(account, run, assets, settlement);
+    }
+
+    private static RetryWindow HopeWindow(ushort fatigue, byte daily, byte weekly)
+    {
+        var window = CreateRetryWindow(LocalOperationHopeAdmission.Dungeon, null, fatigue);
+        var room = window.Run.Room!;
+        var quota = new LocalOperationHopeQuota(6, 30, DayOfWeek.Thursday);
+        var definition = window.Run.Definition! with
+        {
+            EntryFatigueCost = 4, UsesOrdinaryRewards = false, UsesOrdinaryMonsterDrops = false,
+            OperationHopeQuota = quota,
+            OperationHope = new([6171], [new(6171, 107001276, 10307438, 60, HashA)],
+                ImmutableDictionary<uint, LocalOperationHopeMap>.Empty, [room.MapId], 4, 4, 26, 100)
+        };
+        var run = window.Run with { Gate = LocalOperationHopeAdmission.Gate, Definition = definition, RewardLevel = 110 };
+        var character = window.Account.Selected!;
+        var entered = LocalOperationHopeAdmission.Enter(character.Gameplay, quota, run.RunId, RetryTime);
+        var usage = entered.OperationHopeEntries! with { DailyUsed = daily, WeeklyUsed = weekly };
+        character = character with { Gameplay = entered with { OperationHopeEntries = usage } };
+        var account = window.Account with { Selected = character, Characters = [character] };
+
+        // This dungeon revalidates both the boss death and its dedicated card before returning.
+        ushort actor = window.Settlement.BossActor;
+        var body = new byte[74];
+        BinaryPrimitives.WriteUInt32LittleEndian(body, actor);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4), character.Id);
+        string key = LocalDungeonCombatRules.DeathKey(run, room, actor);
+        string input = LocalDungeonCombatRules.Input(account, run, room, actor, room.Monsters[0],
+            new(actor, character.Id, body.ToImmutableArray()), HashA, 0);
+        var death = new LocalDungeonDeathReceiptResult(actor, 0, true, true, [room.MapId],
+            run.ClearElapsedMilliseconds, run.MonsterExperienceTotals);
+        var receipts = window.Assets.Receipts.Add(key, new(key, input, JsonSerializer.Serialize(death), 1));
+        var equipment = new LocalItemTemplate(811, LocalItemKind.Equipment, 9, 64, 14, 1, 45, 1, ushort.MaxValue, HashE)
+            { WornSlotIsNative = true };
+        var material = new LocalItemTemplate(10307917, LocalItemKind.Stackable, 121, 176, ushort.MaxValue, 999, 0, 1, ushort.MaxValue, HashA);
+        var raw = new byte[119].ToImmutableArray();
+        var card = new LocalDungeonCardRewardPlan(LocalOperationHopeMission.CardPolicy, HashA, 0,
+            [new(equipment, new(123456, 45), raw, []), new(material, new(0, 0), raw, []) { StackCount = 130 }]);
+        var result = receipts[LocalDungeonSettlementRules.ResultKey(run)];
+        var payload = JsonSerializer.Deserialize<LocalDungeonSettlementReceiptResult>(result.Result)! with { FreeCardReward = card };
+        receipts = receipts.SetItem(result.Key, result with { Result = JsonSerializer.Serialize(payload) });
+        return window with { Account = account, Run = run, Assets = window.Assets with { Receipts = receipts } };
+    }
+
+    private static Task HopeRetryEligibility()
+    {
+        static LocalDungeonRechallengeStatus? Retry(RetryWindow window, DateTimeOffset when) =>
+            LocalDungeonSettlementRules.Rechallenge(window.Account.Selected!, window.Assets, window.Run.Definition, when, client110Bridge: true);
+        var daily = HopeWindow(4, 6, 12);
+        var weekly = HopeWindow(4, 1, 30);
+        var tomorrow = new DateTimeOffset(2026, 12, 9, 6, 0, 0, TimeSpan.FromHours(8));
+        var thursday = tomorrow.AddDays(1);
+        Check.Equal(LocalDungeonRechallengeStatus.FatigueUnavailable, Retry(HopeWindow(3, 1, 1), RetryTime));
+        Check.Equal(LocalDungeonRechallengeStatus.EntryCostUnavailable, Retry(daily, tomorrow.AddSeconds(-1)));
+        Check.Equal(LocalDungeonRechallengeStatus.Allowed, Retry(daily, tomorrow));
+        Check.Equal(LocalDungeonRechallengeStatus.EntryCostUnavailable, Retry(weekly, thursday.AddSeconds(-1)));
+        Check.Equal(LocalDungeonRechallengeStatus.Allowed, Retry(weekly, thursday));
+        return Task.CompletedTask;
+    }
+
+    private static async Task HopeRetryRefused()
+    {
+        foreach (var window in new[] { HopeWindow(4, 6, 12), HopeWindow(4, 1, 30), HopeWindow(3, 1, 1) })
+        {
+            var result = await window.Exit([]);
+            Check.Equal(LocalDungeonSettlementStatus.Rejected, result.Result);
+            Check.True(!result.Apply && result.Return is null && result.StateChanges.IsEmpty);
+            Check.Equal(window.Run.RunId, result.Run.RunId);
+            Check.Equal(window.Settlement, result.Settlement);
+        }
+    }
+
+    private static async Task HopeRetryAllowed()
+    {
+        var remaining = HopeWindow(4, 5, 29);
+        var allowed = await remaining.Exit([]);
+        Check.True(allowed.Result == LocalDungeonSettlementStatus.Exited, allowed.Reason ?? "Expected Operation Hope retry");
+        Check.Equal(remaining.Account.Selected!.Gameplay.OperationHopeEntries, allowed.Account.Selected!.Gameplay.OperationHopeEntries);
+        Check.Equal((ushort)4, allowed.Account.Selected.Gameplay.Progression.Fatigue);
+        Check.Equal(remaining.Assets.Revision, allowed.Assets!.Revision);
+        var exhausted = HopeWindow(4, 6, 30);
+        Check.Equal(LocalDungeonSettlementStatus.ChoicePreview, (await exhausted.Exit([], action: 2)).Result);
+        Check.Equal(LocalDungeonSettlementStatus.Exited, (await exhausted.Exit([], option: 3)).Result);
     }
 
     private static async Task GaeBolgPhase4VehicleKillClearsAndSuppressesN31()
