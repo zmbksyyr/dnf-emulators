@@ -156,6 +156,9 @@ internal static class FateHostTests
             var a=f.Account;var runId=Guid.NewGuid();
             await session.SubmitAsync(new Seed4170(a,LocalDungeonState.Empty,new LocalFateState(a.OwnerGuid,a.Epoch,a.Selected!.Id,Guid.Empty,[])));
             var snapshot=session.Snapshot;
+            // 校验一次新建普通频道连接的动作 0 成功回显（当前频道 19 已选角）。
+            await Report("4A100000000000009467226B00000000");
+            Check.Bytes([1,0x4A,0x10,0,0,0,..new byte[42]],frames.Single().Body);
             uint due=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()-2);
             byte[] Login(uint deadline)
             {

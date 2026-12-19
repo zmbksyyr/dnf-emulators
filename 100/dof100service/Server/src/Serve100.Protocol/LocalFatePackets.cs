@@ -50,20 +50,24 @@ public static class LocalFatePackets
             throw new ProtocolException("Invalid event 4170 operands or padding");
         return action;
     }
-    public static byte[] Event4170Reply(uint kind)
+    /// <summary>Success echo used by channel switching (action 0/1/8) and the two
+    /// native activity actions. The first byte is the result; event and action
+    /// follow little-endian, then alignment zeros.</summary>
+    public static byte[] Event4170Success(uint kind)
     {
         var ack=new byte[48];
+        ack[0]=1;
+        BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(1),4170);
+        BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(5),kind);
+        return ack;
+    }
+    public static byte[] Event4170Reply(uint kind)
+    {
         if(kind is 1 or 2 or 8)
-        {
-            ack[0]=1;
-            BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(1),4170);
-            BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(5),kind);
-        }
-        else
-        {
-            ack[1]=1;
-            BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(3),4170);
-        }
+            return Event4170Success(kind);
+        var ack=new byte[48];
+        ack[1]=1;
+        BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(3),4170);
         return ack;
     }
     // 20261219-020449: C681[4170] action 2 (reportedAt, zero, 2880) enters the
