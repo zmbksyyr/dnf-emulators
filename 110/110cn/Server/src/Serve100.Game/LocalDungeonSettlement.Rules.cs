@@ -773,13 +773,15 @@ public static class LocalDungeonSettlementRules
                 throw new InvalidDataException("Paid-card plan contains an unsupported ordinary item core or detail");
         }
     }
+    private static LocalDungeonPaidRewardReceiptInput PaidCardInput(LocalDungeonState run,LocalDungeonPaidCardRewardPlan reward)
+        =>new(reward.Artifact is null?"local100-paid-card-v2":"local100-paid-artifact-v1",run.FactOwner,run.FactEpoch,run.CharacterId,
+            run.RunId,ResultKey(run),0,Convert.ToBase64String(new byte[]{1,0}),reward);
     public static LocalRewardReceipt PaidCardReceipt(LocalDungeonState run,LocalDungeonSettlementReceiptResult? result=null,LocalDungeonCardLuckClaim? luck=null)
     {
         if(result?.PaidCardReward is {} reward)
         {
             ValidatePaidPlan(reward);
-            var paidInput=new LocalDungeonPaidRewardReceiptInput(reward.Artifact is null?"local100-paid-card-v2":"local100-paid-artifact-v1",run.FactOwner,run.FactEpoch,run.CharacterId,
-                run.RunId,ResultKey(run),0,Convert.ToBase64String(new byte[]{1,0}),reward);
+            var paidInput=PaidCardInput(run,reward);
             return new(PaidCardKey(run),JsonSerializer.Serialize(paidInput),JsonSerializer.Serialize(
                 new LocalDungeonPaidCardReceiptResult(reward.Cost,reward.Gold,checked((uint)reward.Items.Length+(reward.Artifact is null?0U:1U))){Luck=luck}));
         }
@@ -795,7 +797,8 @@ public static class LocalDungeonSettlementRules
         LocalDungeonCardLuckRules.ValidateClaim(result?.PaidCardReward?.Luck,claim.Luck);
         var expected=PaidCardReceipt(run,result,claim.Luck);
         if(previous.Key!=expected.Key || previous.Revision<=0 || previous.Revision>assets.Revision
-            || previous.Input!=expected.Input || previous.Result!=expected.Result || previous.Grants.IsDefault)
+            || previous.Input!=expected.Input && (result?.PaidCardReward is not {} frozen || !MatchesCardJson(PaidCardInput(run,frozen),previous.Input))
+            || previous.Result!=expected.Result || previous.Grants.IsDefault)
             throw new InvalidDataException("Paid-card claim conflicts with its original frozen entitlement");
         LocalDungeonCardArtifactRules.ValidatePaidReceipt(result?.PaidCardReward,previous.SpecialGrants);
         var items=result?.PaidCardReward?.Items??ImmutableArray<LocalDungeonPaidCardItemReward>.Empty;

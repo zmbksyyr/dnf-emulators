@@ -232,6 +232,8 @@ class0/1734发送所有已准备日常副本的完整剩余次数快照，选角
 
 110CN 自动翻牌因背包栏位不足改投邮件时，日常特殊奖励次数按同一事务提交的免费牌和每日序号收据计算。计数与重复领取共用交付校验，直接入包核对实际物品明细，转邮件核对角色与本次副本对应的邮件编号且不允许同时入包。收取或删除邮件不返还次数。邮件投递未提交时不扣次。
 
+重放副本结算和已付款翻牌时，物品模板兼容新增租赁武器标记前的完整收据格式。仅允许旧格式省略值为假的 `RentalWeapon` 字段，仍校验原有价格、奖励、角色、副本和发放记录。重放沿用原收据，不改写历史、不重新抽取或扣费。
+
 ## 根特每日特殊翻牌
 
 [LocalGhentSpecialRewardCatalog](../../Server/src/Serve100.Infrastructure/Resources/LocalGhentSpecialRewardCatalog.cs)在启动前读取本地只读PVF的`etc/dungeonspecialreward.etc`、四个材料/智能容器及`smartdroptable.etc`、`smartdropjob.etc`，冻结两种难度的普通日常kind0奖励。当前资源每日每角色6次，重置沿既有UTC+8 06:00日界；这是特殊奖励上限，次数用完仍可依疲劳和任务资格正常入场。特权kind4、周常kind2、组队kind1与账号额外权益尚未接入。

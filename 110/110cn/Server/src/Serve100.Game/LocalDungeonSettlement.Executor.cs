@@ -535,12 +535,13 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                         account,run,state,assets,result,true), client110Bridge:client110Window);
                 }
             }
-            var receipt=new LocalRewardReceipt(key,JsonSerializer.Serialize(input),JsonSerializer.Serialize(result));
+            string receiptInput=JsonSerializer.Serialize(input);
             if(replay)
             {
                 var prior=assets.Receipts[key];
                 bool sameBodyOnly=false;
-                if(prior.Input!=receipt.Input&&prior.Result==receipt.Result&&input is LocalDungeonSettlementReceiptInput currentInput)
+                bool sameResult=LocalDungeonSettlementRules.MatchesCardJson(result,prior.Result);
+                if(prior.Input!=receiptInput&&sameResult&&input is LocalDungeonSettlementReceiptInput currentInput)
                 {
                     try
                     {
@@ -549,7 +550,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     }
                     catch(JsonException){}
                 }
-                if(prior.Revision<=0 || prior.Result!=receipt.Result || prior.Input!=receipt.Input&&!sameBodyOnly)
+                if(prior.Revision<=0 || !sameResult || prior.Input!=receiptInput&&!sameBodyOnly)
                     throw new InvalidDataException("Settlement duplicate conflicts with the original complete input or result");
                 if(!prior.Grants.IsEmpty)
                 {
@@ -581,7 +582,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 result=result with {AbaddonTimes=LocalAbaddonMailRules.Times(await assetsStore.ReadAbaddonHistoryAsync(account,token),run,result.ElapsedMilliseconds)};
             if(command is LocalDungeonPlayResultCommand&&rental is not null&&guildClear is null)
                 result=result with {RentalPointsAward=LocalDungeonRentalRewardRules.Award(assets,run,rental)};
-            receipt=receipt with {Result=JsonSerializer.Serialize(result)};
+            var receipt=new LocalRewardReceipt(key,receiptInput,JsonSerializer.Serialize(result));
             // A clear reward must not depend on the optional free-card gold plan.
             // If the kill weight is zero (for example a fully scripted cleanup),
             // the PVF completion material is committed with the result receipt so
