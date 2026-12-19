@@ -15,6 +15,13 @@ internal static class LocalChatTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B64 social blank area text gets a failure reply without a broadcast",()=>Text110(false,3,"　 ",false));
+        yield return ("110CN B64 social overlong party text is rejected before encoding",()=>Text110(false,2,new string('字',256),false));
+        yield return ("110CN B64 social linked area rejects two item labels for one record",()=>Text110(true,3,"\x7f\x7f[甲]\x7f \x7f\x7f[乙]\x7f",false));
+        yield return ("110CN B64 social linked whisper rejects an unfinished item label",()=>Text110(true,1,"\x7f\x7f[甲]",false));
+        yield return ("110CN B64 social linked chat rejects a control character before encoding",()=>Text110(true,3,"a\nb",false));
+        yield return ("110CN B64 social area accepts the native 255 character boundary",()=>Text110(false,3,new string('字',255),true));
+        yield return ("110CN B64 social linked area still accepts a complete item label",()=>Text110(true,3,"出售 \x7f\x7f[甲]\x7f",true));
         yield return ("110CN plain area chat separates Prey raids and expires on regroup",()=>RaidAreaChat(50,LocalChannelKind.Prey,59,4,5,true));
         yield return ("110CN linked area chat separates Ozma raids and expires on regroup",()=>RaidAreaChat(76,LocalChannelKind.Ozma,98,2,1,true,true));
         yield return ("110CN B59 social paid channel megaphone survives a lost ACK without replaying the debit",()=>PaidDelivery110(false,1));
@@ -240,6 +247,32 @@ internal static class LocalChatTests
             public void Dispose() { }
         }
     }
+    private static async Task Text110(bool linked,byte kind,string text,bool valid)
+    {
+        await using var f=new Fixture(client110:true,linked110:linked);
+        var sender=await f.Add(1);
+        var peer=await f.Add(2);
+        var result=await f.Send(sender,kind,text,target:"玩家2",sequence:23);
+        var frames=f.Frames[sender.Session];
+        Check.Equal(2,frames.Count);
+        Check.Equal((ushort)(linked?416:17),frames[0].Opcode);
+        Check.Equal((ushort)23,frames[0].Sequence);
+        Check.Bytes(LocalChatPackets.Reply(valid),frames[0].Body);
+        if(!valid)
+        {
+            Check.Equal(linked?"Client110LinkedChatRejected":"Client110ChatRejected",result.Outcome);
+            Check.Equal(LocalServerNoticePackets.Opcode,frames[1].Opcode);
+            Check.Equal(0,f.Frames[peer.Session].Count);
+            Check.True(sender.Session.Snapshot.Active);
+            f.Clear();
+            await f.Send(sender,3,"继续聊天",sequence:24);
+            Check.Bytes([1],f.Frames[sender.Session][0].Body);
+        }
+        var message=f.Frames[peer.Session].Single();
+        Check.Equal(linked?Client110SocialPackets.LinkedAreaChatNoticeOpcode:Client110SocialPackets.ChatNoticeOpcode,message.Opcode);
+        Check.Bytes(f.Frames[sender.Session][1].Body,message.Body);
+    }
+
     private sealed class Fixture(bool linkedMegaphonesEnabled=false,bool client110=false,bool linked110=false) : IAsyncDisposable
     {
         public readonly LocalPartyWorld World=new();public readonly List<RouteContext> Peers=[];

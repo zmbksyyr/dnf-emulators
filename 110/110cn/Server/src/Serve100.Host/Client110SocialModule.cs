@@ -1094,26 +1094,19 @@ public static class Client110SocialModule
             }
 
             // 4. Party & area/channel ordinary chat (N12 with 110CN trailing U32)
+            if (!LocalChatRules.ValidMessage(req.Text, 0))
+            {
+                await RejectChatAsync(context, packet.Opcode, packet.Sequence, "聊天内容为空、过长或包含无效字符。", token);
+                return new("Client110ChatRejected", "invalid_text");
+            }
+
             var audience = CaptureChat110(sender, req.Kind, parties, bakalRaid, raids);
-            byte[]? selfFrame = null;
-            byte[]? peerFrame = null;
-            if (!string.IsNullOrEmpty(req.Text))
-            {
-                byte[] notice = Client110SocialPackets.ChatNotice(req.Kind, speaker.Id, req.Text, speaker.Gameplay.Guild?.Name ?? "");
-                selfFrame = NoticeFrame(Client110SocialPackets.ChatNoticeOpcode, notice, packet.Sequence);
-                peerFrame = NoticeFrame(Client110SocialPackets.ChatNoticeOpcode, notice, 0);
-            }
-
+            byte[] notice = Client110SocialPackets.ChatNotice(req.Kind, speaker.Id, req.Text, speaker.Gameplay.Guild?.Name ?? "");
+            byte[] selfFrame = NoticeFrame(Client110SocialPackets.ChatNoticeOpcode, notice, packet.Sequence);
+            byte[] peerFrame = NoticeFrame(Client110SocialPackets.ChatNoticeOpcode, notice, 0);
             await context.SendAsync(AckFrame(packet.Opcode, packet.Sequence, LocalChatPackets.Reply(true)), token);
-
-            int recipients = 0;
-            if (selfFrame is not null && peerFrame is not null)
-            {
-                await context.SendAsync(selfFrame, token);
-                recipients = 1;
-
-                recipients += DeliverChat110(audience, peerFrame);
-            }
+            await context.SendAsync(selfFrame, token);
+            int recipients = 1 + DeliverChat110(audience, peerFrame);
 
             await context.RecordResultAsync(
                 "Client110ChatDelivered",
@@ -1391,6 +1384,13 @@ public static class Client110SocialModule
                 return await HandleMegaphoneAsync(
                     packet, context, speaker, req.Kind, req.Slot, req.Text,
                     linksBlob, linkCount, prepareItem, "Client110LinkedChatDelivered", token);
+            }
+
+            // Validate before looking up other players or writing a bounded N356/N357 string.
+            if (!LocalChatRules.ValidMessage(req.Text, linkCount))
+            {
+                await RejectChatAsync(context, packet.Opcode, packet.Sequence, "聊天内容或物品链接无效。", token);
+                return new("Client110LinkedChatRejected", "invalid_linked_text");
             }
 
             // 2. Linked private chat (N357, no trailing peer DSTR, no trailing U32)
