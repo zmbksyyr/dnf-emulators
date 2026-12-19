@@ -796,6 +796,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 return await ExitAsync(exit,context,account,run,old,token);
             if(run.Definition?.GriefFloor>0)
                 return Fail(LocalDungeonSettlementStatus.Rejected,"Grief tower result board and rewards are not verified for this client");
+            if(run.Definition?.GraveFloor>0)
+                return Fail(LocalDungeonSettlementStatus.Rejected,"Grave tower result board and rewards are not verified for this client");
             bool guide=run.Gate==LocalOzmaGuide.Gate;
             if(guide||run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(run.Definition?.Id??0))
             {

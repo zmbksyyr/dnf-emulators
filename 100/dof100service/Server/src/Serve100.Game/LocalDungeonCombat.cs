@@ -216,6 +216,11 @@ public static partial class LocalDungeonCombatRules
     public static bool DungeonClearEvidence(LocalDungeonState next,LocalDungeonRoom room,bool cinematic)
     {
         if(next.Gate==LocalOzmaGuide.Gate)return LocalOzmaRun.DeadBoss(next,room);
+        // 冥灵之塔每层只有一个阶段怪；参考实现按“当前层房间清空”进入下一阶段，
+        // 普通/命名品质的层同样算过关，不能只认 Type3 Boss。
+        if(next.Definition is {GraveFloor:>0} graveDefinition
+            &&room.X==graveDefinition.BossX&&room.Y==graveDefinition.BossY
+            &&RoomCleared(next,room))return true;
         // 智慧剧情(12176, dungeon 100000197) 的基础房清空不算通关：只有剧情层里
         // Type3 终端(107002770)被击杀才写入 DungeonCleared（上游 PR#166 语义）。
         if(next.Definition is {Id:100000197})
@@ -1190,6 +1195,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             nextAssets=LocalAssetMutations.PlanChange(account,assets,[],questDrop.Grants,new(),new(key,input,result),nextCharacter);
             if(dungeonClear&&LocalRubyCurse.Supported(run.Definition.Id))nextAssets=LocalRubyCurse.AttachClear(nextAssets,nextRun,key);
             if(dungeonClear&&run.Definition.GriefFloor>0)nextAssets=LocalGriefRules.AttachClear(nextAssets,nextRun,key);
+            if(dungeonClear&&run.Definition.GraveFloor>0)nextAssets=LocalGraveRules.AttachClear(nextAssets,nextRun,key);
             if(clear&&run.Definition.Abaddon)nextAssets=LocalAbaddonRules.AttachRoom(nextAssets,nextRun,key);
             if(clear&&run.Definition.Abaddon)
                 (nextCharacter,nextAssets,abaddonMailId)=LocalAbaddonMailRules.Floor(nextCharacter,nextAssets,nextRun,key,_time.GetUtcNow());

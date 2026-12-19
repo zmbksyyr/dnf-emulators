@@ -36,6 +36,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         public ImmutableArray<LocalValleyTowerEntry> ValleyDirectory {get;init;}=[];
         public ImmutableArray<LocalDungeonDefinition> SpiritHeaven {get;init;}=[];
         public ImmutableArray<LocalDungeonDefinition> Grief {get;init;}=[];
+        public ImmutableArray<LocalDungeonDefinition> Grave {get;init;}=[];
         public ImmutableDictionary<uint,LocalDungeonDefinition> Ozma {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
     }
     private sealed record PreparedRuby([property:JsonConverter(typeof(RubyDefinitionsConverter))] ImmutableArray<LocalDungeonDefinition> Values);
@@ -91,7 +92,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             .Concat(snapshot.PassOrdinary.Values).Concat(snapshot.Advancement.Select(row=>row.Dungeon)).Concat(snapshot.Mainline?.Definitions??[])
             .Concat(snapshot.Farming.Select(row=>row.Dungeon)).Concat(snapshot.Training.Values)
             .Concat(snapshot.Wisdom).Concat(snapshot.StormLane).Concat(snapshot.Ruby).Concat(snapshot.Abaddon).Concat(snapshot.ValleyTower)
-            .Concat(snapshot.SpiritHeaven).Concat(snapshot.Grief).ToImmutableArray();
+            .Concat(snapshot.SpiritHeaven).Concat(snapshot.Grief).Concat(snapshot.Grave).ToImmutableArray();
     }
     public ImmutableArray<LocalDungeonResourceIssue> UnavailableMainlineMazes=>Current().Mainline?.Issues??[];
     public ImmutableArray<LocalValleyTowerEntry> ValleyTowerDirectory=>Current().ValleyDirectory;
@@ -106,6 +107,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         ?Current().ValleyTower.SingleOrDefault(row=>row.Id==id) is {} tower&&level>=tower.MinimumLevel?tower:null
         :gate==2
         &&Current().Gran.TryGetValue(id,out var rows)&&rows.Single(d=>d.QuestConnections.IsEmpty) is {} value&&level>=value.MinimumLevel?value:null;
+    public LocalDungeonDefinition? GraveFloor(int floor)=>Current().Grave.FirstOrDefault(row=>row.GraveFloor==floor);
     public byte? MinimumEntryLevel(int gate,uint id,LocalCharacter character)
     {
         var snapshot=Current();
@@ -114,6 +116,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 ?pass.MinimumLevel:null;
         if(snapshot.Mainline?.Contains(gate,id)==true)return snapshot.Mainline.MinimumEntryLevel(gate,id,character);
         if(gate==LocalGriefRules.Gate&&LocalGriefRules.Supported(id))return (byte)LocalGriefRules.MinimumLevel;
+        if(gate==LocalGraveRules.Gate&&LocalGraveRules.Supported(id))return (byte)LocalGraveRules.MinimumLevel;
         // Gran/training ordinary definitions have no separate quest unlock here.
         return Get(gate,id,100)?.MinimumLevel;
     }
@@ -139,6 +142,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(gate==LocalSpiritHeavenRules.Gate)ids.AddRange(snapshot.SpiritHeaven
             .Where(row=>character.Level>=row.MinimumLevel&&LocalSpiritHeavenRules.Allowed(character)).Select(row=>row.Id));
         if(gate==LocalGriefRules.Gate&&!snapshot.Grief.IsEmpty&&LocalGriefRules.Allowed(character,LocalGriefRules.FirstDungeon))ids.Add(LocalGriefRules.FirstDungeon);
+        if(gate==LocalGraveRules.Gate&&!snapshot.Grave.IsEmpty&&LocalGraveRules.Allowed(character))ids.Add(LocalGraveRules.Dungeon);
         return ids.Distinct().Order().ToImmutableArray();
     }
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests)
@@ -174,6 +178,12 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             var floor=Current().Grief.SingleOrDefault(row=>row.Id==id);
             return gate==LocalGriefRules.Gate&&LocalGriefRules.Allowed(character,id)&&difficulty==0&&floor is not null
                 ?floor:null;
+        }
+        if(LocalGraveRules.Supported(id))
+        {
+            var floor=Current().Grave.FirstOrDefault(row=>row.GraveFloor==1);
+            return gate==LocalGraveRules.Gate&&LocalGraveRules.Allowed(character)
+                &&difficulty==LocalGraveRules.Difficulty&&challengeStage==0&&floor is not null?floor:null;
         }
         if(LocalRubyCurse.Supported(id))
         {
@@ -322,6 +332,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 .Concat(LocalAbaddonRules.Ids)
                 .Concat(new uint[]{LocalSpiritHeavenRules.Dungeon})
                 .Concat(Enumerable.Range((int)LocalGriefRules.FirstDungeon,LocalGriefRules.TopFloor).Select(id=>(uint)id))
+                .Concat(new uint[]{LocalGraveRules.Dungeon})
                 .Concat(new uint[]{7123,5100,100000194,100000325,291100433,291100434,100000006,100000156,123,124,LocalWisdomRules.Dungeon}).ToHashSet();
             var mainline=quests is null?null:LocalMainlineDungeonCatalog.Prepare(resources,quests,legacy);
             var farmingAics=quests is null?null:resources.ReadIndex("aicharacter",Budget);
@@ -380,9 +391,13 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 resources.ReadText("etc/towerofgrief.etc",Budget),id=>resources.ReadText(dungeons.Entries[id],Budget),
                 id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),maps.Entries,code=>monsters.Entries.ContainsKey(code),
                 code=>farmingAics!.Entries.ContainsKey(code),abaddonItems.Get);
+            var grave=quests is null?ImmutableArray<LocalDungeonDefinition>.Empty:BuildGrave(resources.ReadText(worlds.Entries[100],Budget),
+                resources.ReadText("etc/dungeonetc/towerofgravedungeoninfo.etc",Budget),id=>resources.ReadText(dungeons.Entries[id],Budget),
+                id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),maps.Entries,code=>monsters.Entries.ContainsKey(code),
+                code=>farmingAics!.Entries.ContainsKey(code));
             _snapshot=new(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline,Advancement=advancement,Farming=farming,
                 Training=training.ToImmutable(),Wisdom=wisdom,StormLane=storm,Ruby=ruby,Abaddon=abaddon,
-                ValleyTower=valleyTower,ValleyDirectory=valleyDirectory,SpiritHeaven=spiritHeaven,Grief=grief,
+                ValleyTower=valleyTower,ValleyDirectory=valleyDirectory,SpiritHeaven=spiritHeaven,Grief=grief,Grave=grave,
                 Ozma=PrepareOzmaGuides(()=>resources.ReadText(worlds.Entries[LocalOzmaGuide.Gate],Budget),
                     id=>resources.ReadText(dungeons.Entries[id],Budget),id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),
                     code=>monsters.Entries.ContainsKey(code),PrepareOzmaRewards)};
