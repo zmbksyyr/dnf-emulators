@@ -1544,7 +1544,10 @@ public static partial class LocalQuestsRules
     {
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         return LocalItemRules.All(assets).Where(r=>r.Location==0
-            &&(!q.Client110Verified||!r.Attributes.Locked&&!LocalFixedExpirationPolicy.IsExpired(r,now)));
+            &&(!q.Client110Verified||!r.Attributes.Locked&&!LocalFixedExpirationPolicy.IsExpired(r,now)
+                &&(r.Template.Kind!=LocalItemKind.Stackable
+                    ||(LocalItemQuickSlots.OpenInventory(r,assets)||LocalSharedMaterialRules.IsShared(r))
+                        &&LocalItemRules.OrdinaryUsable(r))));
     }
     private static ImmutableDictionary<uint,ulong> Held(LocalAssetsSnapshot assets,LocalQuestDefinition q)
         =>HandInRows(assets,q).GroupBy(r=>r.Template.TemplateId).ToImmutableDictionary(g=>g.Key,g=>g.Aggregate(0UL,(n,r)=>checked(n+r.Count)));

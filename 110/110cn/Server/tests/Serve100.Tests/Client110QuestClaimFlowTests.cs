@@ -8,6 +8,12 @@ internal static class Client110QuestClaimFlowTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B111 quest inaccessible material cannot finish a collection",
+            () => CollectionSource(120, false, false));
+        yield return ("110CN B111 quest NPC ignores an opaque material before another usable stack",
+            () => CollectionSource(65, true, false));
+        yield return ("110CN B111 quest traded quick slot materials remain spendable",
+            () => CollectionSource(3, false, true));
         yield return ("110CN B13 quest collection excludes locked stacks from the remaining mask",
             () => UnusableMaterials(locked: true, talk: false));
         yield return ("110CN B13 quest NPC hand-in counts only unexpired items and honors the lifetime policy",
@@ -67,6 +73,39 @@ internal static class Client110QuestClaimFlowTests
             Client110Verified = true,
             Kind = talk ? LocalQuestKind.SeekAndMeetNpc : LocalQuestKind.Seeking
         };
+
+    private static Task CollectionSource(ushort slot, bool opaque, bool traded)
+    {
+        var quest = CollectionQuest(opaque);
+        var catalog = new LocalGameplayRulesTests.QuestCatalog(quest);
+        var character = new LocalCharacter(1, 0, "Collection", 0, 22, 1, 0, new(ImmutableDictionary<string, long>.Empty),
+            39, 0, 2000, 240, 0, 0, "SYNTHETIC")
+        {
+            Gameplay = new([], new(0, 13, 0, 0, 156, 156, 0, 100, 80), LocalQuestState.Empty, true)
+        };
+        var empty = new LocalAssetsSnapshot(Guid.NewGuid(), 1, character.Id, 0, []);
+        var actor = LocalQuestsRules.Accept(character, empty, quest, catalog);
+        var template = new LocalItemTemplate(2600001, LocalItemKind.Stackable, 65, 120, ushort.MaxValue, 2, 0, 1,
+            ushort.MaxValue, quest.Hash) { TradePolicy = traded ? new(1, false, quest.Hash) : null };
+        var raw = new byte[119];
+        if (opaque) raw[41] = 1;
+        var source = new LocalItemAsset(Guid.NewGuid(), template, 2, 0, slot,
+            new(0, 0) { TradeState = traded ? new(1, 1, false, quest.Hash) : null }, raw.ToImmutableArray(), []);
+        var assets = empty with { Items = [source], BagExpansion = 0 };
+        if (traded)
+        {
+            Check.Equal(0u, LocalQuestsRules.Remaining(actor, assets, quest, catalog));
+            Check.Equal(source.InstanceId, LocalQuestsRules.Materials(assets, quest).Single().InstanceId);
+            return Task.CompletedTask;
+        }
+        Check.Equal(opaque ? 514u : 1u, LocalQuestsRules.Remaining(actor, assets, quest, catalog));
+        Check.Throws<InvalidDataException>(() => LocalQuestsRules.Materials(assets, quest));
+        if (opaque)
+            Check.Throws<InvalidDataException>(() => LocalQuestsRules.Trigger(actor, assets, quest, 0, 0, catalog));
+        var usable = source with { InstanceId = Guid.NewGuid(), Slot = 66, Raw119 = new byte[119].ToImmutableArray() };
+        Check.Equal(usable.InstanceId, LocalQuestsRules.Materials(assets with { Items = [source, usable] }, quest).Single().InstanceId);
+        return Task.CompletedTask;
+    }
 
     private static async Task UnusableMaterials(bool locked, bool talk)
     {
