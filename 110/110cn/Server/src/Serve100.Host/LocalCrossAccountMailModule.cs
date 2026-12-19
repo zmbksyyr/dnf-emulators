@@ -75,9 +75,11 @@ public sealed class LocalCrossAccountMailModule(ILocalSocialTransferStore store,
                     await Ack(foundBody);
                     return new("LocalPlayerMailRecipientFound");
                 }
+                var recipientSnapshot = recipientContext == null ? null : owners.Snapshot(recipientContext);
+                var recipientSelection = recipientSnapshot?.Get<LocalChannelState>()?.SelectionGeneration;
                 var recipient = recipientContext == null
                     ? await module._store.ReadSocialParticipantAsync(destination.Account, token)
-                    : await ReadOwner(recipientContext, owners.Snapshot(recipientContext));
+                    : await ReadOwner(recipientContext, recipientSnapshot!);
                 var selectedRecipient = recipient.Account.Characters.SingleOrDefault(c => c.Id == destination.Character.Id
                     && LocalEntryRules.NameKey(c.Name) == LocalEntryRules.NameKey(send.Recipient))
                     ?? throw new LocalPlayerMailRejectedException(LocalPlayerMailError.RecipientMissing, "Player mail recipient changed before reservation");
@@ -125,10 +127,22 @@ public sealed class LocalCrossAccountMailModule(ILocalSocialTransferStore store,
                 {
                     // This immediate arrival hint owns no successfully-sent alarm baseline. Normal mailbox routes
                     // continue to maintain LocalMailAlarmState after their complete projections are sent.
-                    int unread = LocalMailboxRules.Project(afterRecipient.Account.Selected.Gameplay.Mailbox).Unread;
+                    var committed = afterRecipient.Account;
+                    var mailbox = committed.Selected!.Gameplay.Mailbox;
+                    var page = LocalMailboxRules.Project(mailbox);
+                    // Reservations are already released. Never bind an old absolute count to a later
+                    // selection, or let a queued arrival overwrite a newer mailbox projection.
+                    bool ArrivalCurrent(SessionSnapshot snapshot)
+                        => snapshot.Get<LocalChannelState>()?.SelectionGeneration == recipientSelection
+                            && snapshot.Get<LocalAccountSnapshot>() is { Selected: { } current } account
+                            && account.Account == committed.Account && account.OwnerGuid == committed.OwnerGuid
+                            && account.Epoch == committed.Epoch && current.Id == selectedRecipient.Id
+                            // A separate transaction can reload the same mailbox into a new object.
+                            && (ReferenceEquals(current.Gameplay.Mailbox, mailbox)
+                                || page.UnreadIds.SetEquals(LocalMailboxRules.Project(current.Gameplay.Mailbox).UnreadIds));
                     notifications.Add(LocalSocialDelivery.SendFramesAsync(recipientContext,
-                        [PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0, 99, 0, LocalMailPackets.AlarmCount(unread))],
-                        CancellationToken.None).AsTask());
+                        [PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0, 99, 0, LocalMailPackets.AlarmCount(page.Unread))],
+                        CancellationToken.None, TimeSpan.FromSeconds(5), context.Client110Bridge ? ArrivalCurrent : null).AsTask());
                 }
                 await Task.WhenAll(notifications);
                 return new("LocalPlayerMailSent");

@@ -1,5 +1,7 @@
 # 邮箱与玩家寄信
 
+110CN 跨账号寄信的即时未读数提示只发给提交时选中的收件角色。入队前和实际发送时均核对账号、选角代次和未读信件集合。若收件人重新选角或未读信件发生变化，旧提示失效。重新读取相同的未读信件仍保留提示。已提交的信件、发件回执及正常邮箱刷新不受影响。
+
 寄给在线账号时，服务端用收件账号的会话 ID 在连接表中定位接收者。收件方换线时重新核验账号归属，再决定是否能提交。
 
 邮件复用 `LocalCharacter.Gameplay.Mailbox`、现有普通资产模型和 `GameSession` 串行 owner。同账号玩家寄信入口为 [LocalPlayerMailExecutor](../../Server/src/Serve100.Game/LocalPlayerMail.cs)，共同提交在 [MySqlStateStore.AssetOperations](../../Server/src/Serve100.Infrastructure/Storage/MySqlStateStore.AssetOperations.cs)；跨账号沿下述双 owner 适配器及共同事务。没有独立钱包、背包或 UID 登记数据库。
