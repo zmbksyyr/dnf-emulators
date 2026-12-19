@@ -151,6 +151,7 @@ public static class LocalSpecialAssetsRules
         {
             var actual=next.SpecialAssets.Items.SingleOrDefault(x=>x.InstanceId==row.InstanceId);
             var normalized=row with {Location=actual?.Location??row.Location,Slot=actual?.Slot??row.Slot};
+            normalized=LocalBindingOnWearRules.Position(normalized,row.Location,actual?.Location??row.Location);
             if(actual is null || !(Same(normalized,actual)
                 || socketed is {} allowed && allowed.Contains(row.Avatar?.DetailId??Guid.Empty) && SameExceptAvatarSockets(normalized,actual)))
                 throw new InvalidDataException("Special move must preserve complete instance, core and detail identity");

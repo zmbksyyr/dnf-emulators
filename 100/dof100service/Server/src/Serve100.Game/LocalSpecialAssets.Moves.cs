@@ -73,8 +73,8 @@ public static class LocalSpecialMoveRules
             if(list==3 && (!LocalSpecialAssetsRules.FitsWornSlot(row.Template,slot) || !LocalPremiumRules.AllowsLevel(account,row.Template.MinimumLevel,row.Template.Kind==LocalSpecialItemKind.Avatar,DateTimeOffset.FromUnixTimeSeconds(now),allowPremium)
                 || (row.Template.UsableJobs&(1<<account.Selected!.Job))==0))throw new InvalidDataException("Special instance does not fit the current wearer or endpoint");
         }
-        if(source is not null){Check(source,destinationList,destinationSlot);rows[rows.IndexOf(source)]=source with {Location=destinationList,Slot=destinationSlot};}
-        if(target is not null){Check(target,sourceList,sourceSlot);rows[rows.IndexOf(target)]=target with {Location=sourceList,Slot=sourceSlot};}
+        if(source is not null){Check(source,destinationList,destinationSlot);rows[rows.IndexOf(source)]=LocalBindingOnWearRules.Position(source,source.Location,destinationList) with {Location=destinationList,Slot=destinationSlot};}
+        if(target is not null){Check(target,sourceList,sourceSlot);rows[rows.IndexOf(target)]=LocalBindingOnWearRules.Position(target,target.Location,sourceList) with {Location=sourceList,Slot=sourceSlot};}
         var next=profile with {SpecialAssets=profile.SpecialAssets with {Items=rows.ToImmutableArray()}};
         LocalSpecialAssetsRules.ValidateSpecialTransition(profile,next);
         return(next,new(request.SourceList,sourceSlot,request.Count,request.DestinationList,destinationSlot));

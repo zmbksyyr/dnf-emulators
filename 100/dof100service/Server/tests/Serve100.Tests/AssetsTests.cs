@@ -21,6 +21,7 @@ internal static partial class AssetsTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         foreach(var test in ItemProtectionCases())yield return test;
+        foreach(var test in SealingOnWearCases())yield return test;
         yield return("Inventory sort slot compaction preserves locks shortcuts full identities and unrelated categories",InventorySortRules);
         yield return("Inventory native protection reads existing locks without changing cargo or local attributes",NativeProtection);
         yield return("Native weapon login sends learned skills before the equipped actor and inventory",NativeWeaponLogin);
