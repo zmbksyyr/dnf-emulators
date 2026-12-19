@@ -390,6 +390,7 @@ internal static class Program
                 .Concat(Group(nameof(WiseDnfLifeTests),WiseDnfLifeTests.Cases()))
                 .Concat(Group(nameof(BurningFatigueTests),BurningFatigueTests.Cases()))
                 .Concat(Group(nameof(PeriodConnectionTests),PeriodConnectionTests.Cases()))
+                .Concat(Group(nameof(FissureWatcherTests),FissureWatcherTests.Cases()))
                 .Concat(Group(nameof(OculusCoinTests),OculusCoinTests.Cases()))
                 .Concat(Group(nameof(OculusCommerceTests),OculusCommerceTests.Cases()))
                 .Concat(Group(nameof(OculusRepairTests),OculusRepairTests.Cases()))

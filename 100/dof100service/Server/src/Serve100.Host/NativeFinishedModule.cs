@@ -218,7 +218,8 @@ public static class NativeFinishedModule
     // 156). The native client applies the pushed value locally, so login must send
     // the current character's used/limit; a static full bar makes fatigue items
     // fail the client's local check and no 1/507 request is ever sent.
-    public static byte[] PushBody(NativeFinishedTemplates.Push push,LocalAccountSnapshot? account,LocalBattlePassSchedule? schedule=null)
+    public static byte[] PushBody(NativeFinishedTemplates.Push push,LocalAccountSnapshot? account,LocalBattlePassSchedule? schedule=null,
+        LocalAssetsSnapshot? assets=null)
         =>push.Opcode switch
         {
             36 when account?.Selected is {} selected=>LocalEntryPackets.Fatigue(LocalEntryModule.View(selected)),
@@ -237,6 +238,8 @@ public static class NativeFinishedModule
             2078=>Convert.FromHexString("0104000000000000"),
             426=>NativeClientViewFlags.UiGuides(push.Body,account),
             LocalSupportGuidePackets.Notice=>NativeClientViewFlags.SupportGuides(push.Body,account),
+            // EV143 每日登录状态：未领时显示可领，收据存在时显示已领。
+            538 when account?.Selected is not null=>LocalFissureWatcherModule.DailyLoginState(LocalFissureWatcherRules.DailyLoginClaimed(assets)),
             _=>push.Body
         };
     // 与 108 中隐藏的活动 2531 保持一致，避免套用样本账号的回归奖励可领状态和欢迎信。
@@ -349,7 +352,7 @@ public static class NativeFinishedModule
                         characterLimits:context.CharacterCashPurchaseLimits,policies:context.CashPurchasePolicies,
                         characterPolicies:context.CharacterCashPurchasePolicies);
             }
-            return NativeFinishedModule.PushBody(push,account,schedule);
+            return NativeFinishedModule.PushBody(push,account,schedule,snapshot.Get<LocalAssetsSnapshot>());
         }
         private static bool InTown(GameSession session)=>
             session.Snapshot.Get<LocalDungeonState>()?.Phase is null or LocalDungeonPhase.Idle;
