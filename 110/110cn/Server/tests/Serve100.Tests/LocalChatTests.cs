@@ -15,6 +15,14 @@ internal static class LocalChatTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B77 social plain whisper echo stops on same-character reselection",()=>SpeakerReply110(false,1,SpeakerChange.Reselect));
+        yield return ("110CN B77 social linked whisper guard prevents a delayed echo at the socket",()=>SpeakerReply110(true,1,SpeakerChange.Queued));
+        yield return ("110CN B77 social channel echo and peer delivery cannot follow another account at the same epoch",()=>SpeakerReply110(false,8,SpeakerChange.Account));
+        yield return ("110CN B77 social pending whisper cannot follow a replaced recipient",()=>SpeakerReply110(true,1,SpeakerChange.Peer));
+        yield return ("110CN B77 social paid horn stops old personal frames but reaches its listeners",()=>SpeakerReply110(false,13,SpeakerChange.Reselect));
+        yield return ("110CN B77 social linked horn suppresses a stale bag update after the echo",()=>SpeakerReply110(true,61,SpeakerChange.AfterEcho));
+        yield return ("110CN B77 social linked whisper survives an ordinary speaker revision",()=>SpeakerReply110(true,1,SpeakerChange.Revision));
+        yield return ("110CN B77 social paid horn keeps its echo and bag update after a revision",()=>SpeakerReply110(false,13,SpeakerChange.Revision));
         yield return ("110CN B64 social blank area text gets a failure reply without a broadcast",()=>Text110(false,3,"　 ",false));
         yield return ("110CN B64 social overlong party text is rejected before encoding",()=>Text110(false,2,new string('字',256),false));
         yield return ("110CN B64 social linked area rejects two item labels for one record",()=>Text110(true,3,"\x7f\x7f[甲]\x7f \x7f\x7f[乙]\x7f",false));
@@ -64,6 +72,72 @@ internal static class LocalChatTests
         Check.True(f.Frames[first.Session].Any(p=>p.Opcode==LocalChatPackets.AreaOpcode));
         f.Clear();await f.Send(first,1,target:"玩家2");Check.Equal(1,f.Frames[second.Session].Count);
     }
+    private enum SpeakerChange { Reselect, Queued, Account, Peer, AfterEcho, Revision }
+
+    private static async Task SpeakerReply110(bool linked,byte kind,SpeakerChange change)
+    {
+        await using var f=new Fixture(client110:true,linked110:linked);
+        var speaker=await f.Add(1);
+        var listener=await f.Add(2);
+        var channel=speaker.Session.Snapshot.Get<LocalChannelState>()!;
+        bool paid=kind is 13 or 61;
+        ushort slot=kind==61?(ushort)68:(ushort)66;
+        bool changed=false;
+        async Task Interleave()
+        {
+            changed=true;
+            if(change==SpeakerChange.Account)
+                await f.Change(speaker,a=>a with {Account="cloud:99"});
+            else if(change==SpeakerChange.Revision)
+                await f.Change(speaker,a=>a with {AssetRevision=a.AssetRevision+1});
+            else
+                await f.Change(speaker,a=>a,channel with {SelectionGeneration=channel.SelectionGeneration+1});
+        }
+        if(change==SpeakerChange.Peer)f.Hold=true;
+        else if(change==SpeakerChange.Queued)
+        {
+            var deliver=speaker.SendAsync;
+            speaker=speaker with {SendCompletedAsync=async (frame,guard,token)=>
+            {
+                if(f.Frames[speaker.Session].Count==1)
+                {
+                    Check.True(guard?.Invoke()==true);
+                    await Interleave();
+                    if(!guard!())throw new LocalPlayerProjectionStaleException();
+                }
+                await deliver(frame,token);
+            }};
+        }
+        else f.Sending=async (session,packet)=>
+        {
+            if(session==speaker.Session && f.Frames[session].Count==(change==SpeakerChange.AfterEcho?2:1))
+                await Interleave();
+        };
+
+        await f.Send(speaker,kind,target:"玩家2",slot:paid?slot:0u,sequence:93);
+        var frames=f.Frames[speaker.Session];
+        Check.Equal((ushort)(linked?416:17),frames[0].Opcode);
+        Check.Equal((ushort)93,frames[0].Sequence);
+        Check.Bytes([1],frames[0].Body);
+        if(change==SpeakerChange.Peer)
+        {
+            var guard=f.Pending.Single(p=>p.Session==listener.Session).Guard;
+            Check.True(guard());
+            await f.Change(listener,a=>a with {Account="cloud:98"});
+            Check.True(!guard());
+            return;
+        }
+        Check.True(changed);
+        int expected=change==SpeakerChange.Revision?(paid?3:2):change==SpeakerChange.AfterEcho?2:1;
+        Check.Equal(expected,frames.Count);
+        Check.Equal(paid||change==SpeakerChange.Revision?1:0,f.Frames[listener.Session].Count);
+        if(!paid)return;
+        Check.Equal(1,f.Stores[0].Writes);
+        Check.Equal(2u,f.Stores[0].Assets.Items.Single(x=>x.Slot==slot).Count);
+        Check.Equal((ushort)(linked?358:118),f.Frames[listener.Session].Single().Opcode);
+        if(expected==3)Check.Equal((ushort)14,frames[2].Opcode);
+    }
+
     private static async Task PaidDelivery110(bool linked,int failAt)
     {
         await using var f=new Fixture(client110:true,linked110:linked);

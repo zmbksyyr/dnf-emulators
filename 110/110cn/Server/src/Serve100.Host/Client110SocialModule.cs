@@ -626,14 +626,14 @@ public static class Client110SocialModule
 
     private static readonly object MegaphonePrepareLock = new();
 
-    private sealed record ChatPeer(RouteContext Context, LocalCharacter Character, long Epoch, long? Selection)
+    private sealed record ChatPeer(RouteContext Context, LocalCharacter Character, string Account, long Epoch, long? Selection)
     {
         public bool Current(uint? guildId = null)
         {
             var snapshot = Context.Session.Snapshot;
-            return snapshot.Get<LocalAccountSnapshot>()?.Epoch == Epoch
+            return snapshot.Get<LocalAccountSnapshot>() is { } owner && owner.Account == Account && owner.Epoch == Epoch
                 && snapshot.Get<LocalChannelState>()?.SelectionGeneration == Selection
-                && CaptureReady(Context, snapshot) is { } current && current.Id == Character.Id
+                && CaptureReady(Context, snapshot) is { } current && current.Id == Character.Id && current.Created == Character.Created
                 && (guildId is null || current.Gameplay.Guild?.Id == guildId);
         }
     }
@@ -641,10 +641,29 @@ public static class Client110SocialModule
     private static ChatPeer? CaptureChatPeer(RouteContext context)
     {
         var snapshot = context.Session.Snapshot;
-        return CaptureReady(context, snapshot) is { } character
-            ? new(context, character, snapshot.Get<LocalAccountSnapshot>()!.Epoch,
-                snapshot.Get<LocalChannelState>()?.SelectionGeneration)
+        return CaptureReady(context, snapshot) is { } character && snapshot.Get<LocalAccountSnapshot>() is { } owner
+            ? new(context, character, owner.Account, owner.Epoch, snapshot.Get<LocalChannelState>()?.SelectionGeneration)
             : null;
+    }
+
+    // The speaker can reselect while the ACK, private echo or inventory update waits.
+    // Guard only personal replies. A paid broadcast still belongs to its original listeners.
+    private static RouteContext BindSpeakerReplies(ChatPeer speaker)
+    {
+        var context = speaker.Context;
+        bool Current() => speaker.Current();
+        async ValueTask Send(byte[] frame, CancellationToken token)
+        {
+            if (!Current()) return;
+            if (context.SendCompletedAsync is not { } send)
+            {
+                await context.SendAsync(frame, token);
+                return;
+            }
+            try { await send(frame, Current, token); }
+            catch (LocalPlayerProjectionStaleException) { }
+        }
+        return context with { SendAsync = Send };
     }
 
     private readonly record struct PublicArea(ushort Town, ushort Area, Guid? Group, uint? Bakal);
@@ -1011,6 +1030,7 @@ public static class Client110SocialModule
             if (gmBridge is not null && req.Text.StartsWith("//", StringComparison.Ordinal))
                 return await HandleGmChatAsync(packet, req, speaker, context, gmBridge, token);
 
+            context = BindSpeakerReplies(sender);
             // 1. Megaphone (standard consumable deduction + 188B N14 + N118 server/channel broadcast)
             if (LocalChatRules.MegaphoneItem(req.Kind) != 0)
             {
@@ -1374,6 +1394,7 @@ public static class Client110SocialModule
                 return new("Client110LinkedChatRejected", $"kind={req.Kind}; channel={context.ChannelId}");
             }
 
+            context = BindSpeakerReplies(sender);
             byte[] linksBlob = req.PackLinksBlob();
             byte linkCount = (byte)req.Links.Count;
             string guildName = speaker.Gameplay.Guild?.Name ?? "";
