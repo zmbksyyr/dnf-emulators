@@ -68,11 +68,6 @@ public static class LocalPastQuestsRules
         if(!catalog.TryGetValue(stopAtInclusiveId,out _))
             throw new InvalidDataException($"目标主线终点任务 Q{stopAtInclusiveId} 不在当前任务目录中");
 
-        bool BranchMatches(LocalPastQuestDefinition q)=>(q.Job<0||q.Job==character.Job)
-            &&(q.Grow<0||q.Grow==(character.Gameplay.Progression.GrowType&15))
-            &&(q.Awakening<0||q.Awakening==(character.Gameplay.Progression.GrowType>>4))
-            &&(q.Targets.IsEmpty||q.Targets.Any(t=>t.Matches(character)))&&!q.NonTargets.Any(t=>t.Matches(character));
-
         // 1. 先桥接 100 级关键前置，并按标准规则清完所有低于当前等级的过去主线（Lv.1~109）
         var current=character;
         var baseFlags=current.Gameplay.Quests.Cleared.ToBuilder();
@@ -85,49 +80,7 @@ public static class LocalPastQuestsRules
             current=current with {Gameplay=current.Gameplay with {Quests=current.Gameplay.Quests with {Cleared=baseFlags.ToImmutable()}}};
         current=Complete(current,definitions,token);
 
-        // 2. 从目标终章沿 PVF 真实前置链反向收集必须已清的主线祖先节点（含终章本身）
-        var flags=current.Gameplay.Quests.Cleared.ToBuilder();
-        var removed=new HashSet<ushort>();
-        var visited=new HashSet<ushort>();
-        void MarkAncestors(ushort id,byte requiredFlag)
-        {
-            token.ThrowIfCancellationRequested();
-            if(id is 0 or >=30000||!visited.Add(id))return;
-            if(catalog.TryGetValue(id,out var def)&&BranchMatches(def))
-            {
-                if(!def.Required.IsEmpty)
-                {
-                    var group=def.Required.FirstOrDefault(g=>g.All(r=>flags.GetValueOrDefault(r)!=0));
-                    if(group.IsDefault)group=def.Required[0];
-                    foreach(ushort reqId in group)MarkAncestors(reqId,1);
-                }
-                foreach(var ans in def.Answers)
-                    MarkAncestors(ans.Quest,checked((byte)(ans.Answer+1)));
-                foreach(ushort childId in def.Children)
-                    MarkAncestors(childId,1);
-            }
-            if(flags.GetValueOrDefault(id)==0)
-            {
-                flags[id]=requiredFlag==0?(byte)1:requiredFlag;
-                removed.Add(id);
-            }
-            else if(requiredFlag>1&&flags[id]!=requiredFlag)
-            {
-                flags[id]=requiredFlag;
-                removed.Add(id);
-            }
-            if(current.Gameplay.Quests.Active.ContainsKey(id))removed.Add(id);
-        }
-
-        MarkAncestors(stopAtInclusiveId,1);
-        var nextCleared=flags.ToImmutable();
-        var nextActive=current.Gameplay.Quests.Active.RemoveRange(removed);
-        // 清理任何已出现在 Cleared 中但仍残留在 Active 的任务
-        foreach(ushort activeId in nextActive.Keys.ToArray())
-            if(nextCleared.GetValueOrDefault(activeId)!=0)nextActive=nextActive.Remove(activeId);
-        if(ReferenceEquals(nextCleared,character.Gameplay.Quests.Cleared)&&ReferenceEquals(nextActive,character.Gameplay.Quests.Active))
-            return character;
-        return current with {Gameplay=current.Gameplay with {Quests=current.Gameplay.Quests with {Cleared=nextCleared,Active=nextActive}}};
+        return MarkChapter(character,current,catalog,0,stopAtInclusiveId,token);
     }
 
     public static LocalCharacter SkipEpicChapter(LocalCharacter character,ImmutableArray<LocalPastQuestDefinition> definitions,
@@ -141,21 +94,26 @@ public static class LocalPastQuestsRules
         if(startQuestId!=0&&(!catalog.TryGetValue(startQuestId,out var startDef)||!startDef.Epic))
             throw new InvalidDataException($"Start skip quest Q{startQuestId} is not a valid epic quest");
 
+        return MarkChapter(character,character,catalog,startQuestId,endQuestId,token);
+    }
+
+    private static LocalCharacter MarkChapter(LocalCharacter character,LocalCharacter current,
+        IReadOnlyDictionary<ushort,LocalPastQuestDefinition> catalog,ushort startQuestId,ushort endQuestId,CancellationToken token)
+    {
         bool BranchMatches(LocalPastQuestDefinition q)=>(q.Job<0||q.Job==character.Job)
             &&(q.Grow<0||q.Grow==(character.Gameplay.Progression.GrowType&15))
             &&(q.Awakening<0||q.Awakening==(character.Gameplay.Progression.GrowType>>4))
             &&(q.Targets.IsEmpty||q.Targets.Any(t=>t.Matches(character)))&&!q.NonTargets.Any(t=>t.Matches(character));
 
-        var current=character;
         var flags=current.Gameplay.Quests.Cleared.ToBuilder();
         if(character.Level>=100)
         {
             foreach(ushort prereqId in LocalQuestsRules.Client110Level100PrerequisiteQuests)
                 if(flags.GetValueOrDefault(prereqId)==0)flags[prereqId]=1;
         }
-        var removed=new HashSet<ushort>();
         var visited=new HashSet<ushort>();
-        void MarkAncestors(ushort id,byte requiredFlag)
+        var answers=new Dictionary<ushort,byte>();
+        void MarkAncestors(ushort id)
         {
             token.ThrowIfCancellationRequested();
             if(id is 0 or >=30000||!visited.Add(id))return;
@@ -165,30 +123,49 @@ public static class LocalPastQuestsRules
                 {
                     var group=def.Required.FirstOrDefault(g=>g.All(r=>flags.GetValueOrDefault(r)!=0));
                     if(group.IsDefault)group=def.Required[0];
-                    foreach(ushort reqId in group)MarkAncestors(reqId,1);
+                    foreach(ushort reqId in group)MarkAncestors(reqId);
                 }
                 foreach(var ans in def.Answers)
-                    MarkAncestors(ans.Quest,checked((byte)(ans.Answer+1)));
-                foreach(ushort childId in def.Children)
-                    MarkAncestors(childId,1);
+                {
+                    // An ordinary prerequisite (or the start quest) may have been visited first.
+                    // Collect every answer constraint, even when the node itself is already marked.
+                    if(ans.Quest is 0 or >=30000||ans.Answer==byte.MaxValue)
+                        throw new InvalidDataException("Invalid chapter answer prerequisite");
+                    byte flag=(byte)(ans.Answer+1);
+                    if(!answers.TryAdd(ans.Quest,flag)&&answers[ans.Quest]!=flag)
+                        throw new InvalidDataException("Chapter requires contradictory answers");
+                    MarkAncestors(ans.Quest);
+                }
+                foreach(ushort childId in def.Children)MarkAncestors(childId);
             }
-            if(flags.GetValueOrDefault(id)==0)
-            {
-                flags[id]=requiredFlag==0?(byte)1:requiredFlag;
-                removed.Add(id);
-            }
-            else if(requiredFlag>1&&flags[id]!=requiredFlag)
-            {
-                flags[id]=requiredFlag;
-                removed.Add(id);
-            }
-            if(current.Gameplay.Quests.Active.ContainsKey(id))removed.Add(id);
+            if(flags.GetValueOrDefault(id)==0)flags[id]=1;
         }
 
-        if(startQuestId!=0)MarkAncestors(startQuestId,1);
-        MarkAncestors(endQuestId,1);
+        if(startQuestId!=0)MarkAncestors(startQuestId);
+        MarkAncestors(endQuestId);
+        // Use the original state. Complete() may have supplied a first-choice default during this same GM operation.
+        var original=character.Gameplay.Quests;
+        foreach(ushort id in visited)
+        {
+            byte saved=original.Cleared.GetValueOrDefault(id);
+            if(original.Active.GetValueOrDefault(id)?.Answer is {} selected)
+            {
+                if(!catalog.TryGetValue(id,out var rule)||selected>=rule.QuestionChoices||saved!=0&&saved!=selected+1)
+                    throw new InvalidDataException("Chapter has an invalid saved answer");
+                saved=(byte)(selected+1);
+            }
+            if(answers.TryGetValue(id,out byte required))
+            {
+                if(saved!=0&&saved!=required)
+                    throw new InvalidDataException("Chapter conflicts with a saved answer");
+                if(catalog.TryGetValue(id,out var question)&&question.QuestionChoices>0&&required>question.QuestionChoices)
+                    throw new InvalidDataException("Chapter requires an unavailable answer");
+                flags[id]=required;
+            }
+            else if(saved!=0)flags[id]=saved;
+        }
         var nextCleared=flags.ToImmutable();
-        var nextActive=current.Gameplay.Quests.Active.RemoveRange(removed);
+        var nextActive=current.Gameplay.Quests.Active;
         foreach(ushort activeId in nextActive.Keys.ToArray())
             if(nextCleared.GetValueOrDefault(activeId)!=0)nextActive=nextActive.Remove(activeId);
         if(ReferenceEquals(nextCleared,character.Gameplay.Quests.Cleared)&&ReferenceEquals(nextActive,character.Gameplay.Quests.Active))
