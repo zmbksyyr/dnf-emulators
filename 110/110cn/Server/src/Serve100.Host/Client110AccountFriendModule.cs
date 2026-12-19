@@ -389,7 +389,7 @@ public sealed class Client110AccountFriendModule(
                 Writer(context, account), entry.TargetAccount,
                 (a, b) =>
                 {
-                    var (na, nb, e) = Client110AccountFriendRules.Delete(a, b, account.Account, entry.TargetAccount);
+                    var (na, nb, e) = Client110AccountFriendRules.Delete(a, b, account.Account, entry);
                     err = e;
                     return (na, nb);
                 }, token);

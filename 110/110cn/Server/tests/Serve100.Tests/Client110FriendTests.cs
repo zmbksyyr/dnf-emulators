@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Text;
 using Serve100.Game;
+using Serve100.Infrastructure.Storage;
 using Serve100.Host;
 using Serve100.Protocol;
 
@@ -10,6 +11,11 @@ internal static partial class Client110FriendTests
 {
     public static IEnumerable<(string Name, Func<Task> Run)> Cases()
     {
+        yield return ("110CN B76 social delete preserves an identical friendship remade in the same second", () => DeleteRaceAsync(DeleteChange.Replaced));
+        yield return ("110CN B76 social delete cannot erase an unrelated peer record", () => DeleteRaceAsync(DeleteChange.OtherPair));
+        yield return ("110CN B76 social delete protects a new friendship after a legacy read", () => DeleteRaceAsync(DeleteChange.LegacyReplaced));
+        yield return ("110CN B76 social delete permits an ordinary memo and group edit", () => DeleteRaceAsync(DeleteChange.Edited));
+        yield return ("110CN B76 social delete accepts matching legacy snapshots", () => DeleteRaceAsync(DeleteChange.Legacy));
         yield return ("110CN B72 social add does not send an updated list to a different character", () => CharacterReplyAsync(290));
         yield return ("110CN B72 social removal drops the queued ACK and notice on relog", () => CharacterReplyAsync(119));
         yield return ("110CN B72 social refresh drops a queued list on same-character reselection", () => CharacterReplyAsync(1676));
@@ -21,6 +27,81 @@ internal static partial class Client110FriendTests
         yield return ("110CN B10 social offline notice expires when the friend returns on the same connection", () => QueuedDepartureAsync(0));
         yield return ("110CN B10 social offline notice stays with the viewer's original selection", () => QueuedDepartureAsync(1));
         yield return ("110CN B10 social offline notice does not follow another character with the same friend", () => QueuedDepartureAsync(2));
+    }
+
+    private enum DeleteChange { Replaced, OtherPair, LegacyReplaced, Edited, Legacy }
+
+    private static async Task DeleteRaceAsync(DeleteChange change, MySqlStateStore? database = null)
+    {
+        const string actor = "cloud:913", peer = "cloud:914";
+        const long now = 1764800000;
+        IClient110AccountFriendStore store = database is null ? new InMemoryClient110AccountFriendStore() : database;
+        await using var session = new GameSession(16, new SeedExecutor());
+        await using var other = new GameSession(16, new SeedExecutor());
+        async Task<LocalAccountSnapshot> Login(GameSession owner, string name)
+        {
+            var account = new LocalAccountSnapshot(name, owner.Id, 1, LocalEntryPhase.Authenticated, [], null);
+            if (database is not null)
+            {
+                using var login = await database.PrepareLoginAsync(owner.Id, name, default);
+                login.Commit();
+                account = login.Proposed;
+            }
+            await owner.SubmitAsync(new Seed(account, new LocalAssetsSnapshot(owner.Id, account.Epoch, 0, 0, [])));
+            return account;
+        }
+        var self = await Login(session, actor);
+        await Login(other, peer);
+        var writer = new Client110AccountFriendWriter(self, static () => true);
+        (Client110AccountFriendState, Client110AccountFriendState) Befriend(
+            Client110AccountFriendState a, Client110AccountFriendState b)
+        {
+            var request = Client110AccountFriendRules.AddRequest(b, a, peer, "Beta", actor, "Alpha", "hi", 2, "peer", now);
+            var accepted = Client110AccountFriendRules.Accept(request.Target, request.Sender,
+                actor, "Alpha", peer, "Beta", 1, "mine", now);
+            Check.Equal((ushort)0, accepted.ErrorCode);
+            return (accepted.Accepter, accepted.Requester);
+        }
+        if (change is DeleteChange.Legacy or DeleteChange.LegacyReplaced)
+            await store.MutatePairAsync(writer, peer, (a, b) =>
+                (a with { Friends = [new(peer, "Beta", 1, "mine", now)] },
+                 b with { Friends = [new(actor, "Alpha", 2, "peer", now)] }), default);
+        else await store.MutatePairAsync(writer, peer, Befriend, default);
+
+        var delayed = new Client110ActiveEventsFixTests.AfterRequestRead(store, async () =>
+        {
+            if (change == DeleteChange.Legacy) return;
+            if (change == DeleteChange.Edited)
+            {
+                await store.MutateSingleAsync(writer, a =>
+                    Client110AccountFriendRules.UpdateFriendInfo(a, "Beta", "edited", 4).Next, default);
+                return;
+            }
+            // The peer removed the old pair and both players accepted a new invitation.
+            await store.MutatePairAsync(writer, peer, (a, b) =>
+            {
+                var (left, right) = Befriend(a with { Friends = [] }, b with { Friends = [] });
+                return (change == DeleteChange.OtherPair ? a : left, right);
+            }, default);
+        });
+        var receiver = Context(other, out var notices);
+        var sender = Context(session, out var frames) with { OnlinePeers = () => [receiver] };
+        var handler = new Client110AccountFriendModule(delayed).Routes().Single(r => r.Key.Opcode == 1433).Value;
+        await handler.HandleAsync(Packet(1433, new PacketWriter().Block("beta"u8).Bytes()), sender, default);
+        var after = await store.ReadAsync(actor, default);
+        var remote = await store.ReadAsync(peer, default);
+        if (change is DeleteChange.Legacy or DeleteChange.Edited)
+        {
+            Check.True(after.Friends.IsEmpty && remote.Friends.IsEmpty);
+            Check.Equal((ushort)1366, notices.Single().Opcode);
+            Check.Equal(2, frames.Count);
+            Check.Equal((byte)1, frames[0].Body[0]);
+            return;
+        }
+        Check.Equal("mine", after.Friends.Single().Memo);
+        Check.Equal("peer", remote.Friends.Single().Memo);
+        Check.Equal(0, notices.Count);
+        Check.Bytes(Client110AccountFriendPackets.RejectedAck(21), frames.Single().Body);
     }
 
     private static async Task CharacterReplyAsync(ushort opcode, bool revision = false)

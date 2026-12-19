@@ -69,7 +69,7 @@ internal static partial class Client110ActiveEventsFixTests
     }
 
     // Interleave the other user's transaction immediately after the handler's unlocked read.
-    private sealed class AfterRequestRead(InMemoryClient110AccountFriendStore inner, Func<Task> afterRead, Func<Task>? beforeWrite = null)
+    internal sealed class AfterRequestRead(IClient110AccountFriendStore inner, Func<Task> afterRead, Func<Task>? beforeWrite = null)
         : IClient110AccountFriendStore
     {
         public async Task<Client110AccountFriendState> ReadAsync(string account, CancellationToken token)

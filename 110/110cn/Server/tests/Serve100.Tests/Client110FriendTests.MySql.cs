@@ -9,11 +9,25 @@ internal static partial class Client110FriendTests
 {
     public static IEnumerable<(string Name, Func<Task> Run)> MySqlCases()
     {
+        yield return ("110CN B76 social MySQL stale delete preserves a same-second friendship across reads", DeleteReissuedMySqlAsync);
         yield return ("110CN B71 social MySQL rejects stale group edits after same-session relog", () => AccountTakeoverAsync(false));
         yield return ("110CN B71 social MySQL rejects a stale bilateral acceptance after takeover", () => AccountTakeoverAsync(true));
         yield return ("110CN account friends MySQL rolls back both rows if the writer retires before commit", RetiredWriterRollbackAsync);
         yield return ("110CN B39 social MySQL preserves the request across cold reads and distinguishes same-second reissues", RequestColdReadAsync);
         yield return ("110CN friends persist in MySQL across cold read and roll back an uncommitted removal", MySqlPersistenceAsync);
+    }
+
+    private static async Task DeleteReissuedMySqlAsync()
+    {
+        await using var database = await MySqlTestDatabase.CreateAsync();
+        await using var lease = await MySqlLocalEntryTests.Activate(database);
+        var store = new MySqlStateStore(lease);
+        await store.InitializeLocalEntryAsync(default);
+        await DeleteRaceAsync(DeleteChange.Replaced, store);
+        await database.Factory.ClearPoolAsync();
+        IClient110AccountFriendStore cold = new MySqlStateStore(lease);
+        Check.Equal("mine", (await cold.ReadAsync("cloud:913", default)).Friends.Single().Memo);
+        Check.Equal("peer", (await cold.ReadAsync("cloud:914", default)).Friends.Single().Memo);
     }
 
     private static async Task AccountTakeoverAsync(bool pair)

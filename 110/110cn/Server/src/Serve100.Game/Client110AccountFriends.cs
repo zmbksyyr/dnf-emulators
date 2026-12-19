@@ -10,7 +10,12 @@ public sealed record Client110AccountFriendEntry(
     string AdventureName,
     byte GroupIndex,
     string Memo,
-    long LastSeenUnix);
+    long LastSeenUnix)
+{
+    // Both sides of a new relationship share this ID. Legacy rows omit it.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public Guid FriendshipId { get; init; }
+}
 
 public sealed record Client110AccountFriendRequestEntry(
     string PeerAccount,
@@ -232,15 +237,25 @@ public static class Client110AccountFriendRules
         byte requesterGroup = outgoing.GroupIndex <= 4 ? outgoing.GroupIndex : (byte)0;
         string requesterMemo = outgoing.Memo;
 
+        // A same-second re-add can have the same names, timestamps and memos.
+        // A legacy invitation has no RequestId, so allocate an ID once for both sides.
+        var friendshipId = incoming.RequestId == Guid.Empty ? Guid.NewGuid() : incoming.RequestId;
+        ImmutableArray<Client110AccountFriendEntry> Connect(ImmutableArray<Client110AccountFriendEntry> friends,
+            string account, string name, byte group, string note)
+        {
+            for (int i = 0; i < friends.Length; i++)
+                if (friends[i].TargetAccount == account)
+                    return friends.SetItem(i, friends[i] with { FriendshipId = friendshipId });
+            return friends.Add(new(account, name, group, note, nowUnix) { FriendshipId = friendshipId });
+        }
+
         var nextAccepter = accepterState with
         {
             IncomingRequests = accepterState.IncomingRequests
                 .Where(r => !string.Equals(r.PeerAccount, requesterAccount, StringComparison.Ordinal)).ToImmutableArray(),
             OutgoingRequests = accepterState.OutgoingRequests
                 .Where(r => !string.Equals(r.PeerAccount, requesterAccount, StringComparison.Ordinal)).ToImmutableArray(),
-            Friends = accepterState.Friends.Any(f => string.Equals(f.TargetAccount, requesterAccount, StringComparison.Ordinal))
-                ? accepterState.Friends
-                : accepterState.Friends.Add(new Client110AccountFriendEntry(requesterAccount, requesterAdventureName, accepterGroup, memo, nowUnix))
+            Friends = Connect(accepterState.Friends, requesterAccount, requesterAdventureName, accepterGroup, memo)
         };
         var nextRequester = requesterState with
         {
@@ -248,9 +263,7 @@ public static class Client110AccountFriendRules
                 .Where(r => !string.Equals(r.PeerAccount, accepterAccount, StringComparison.Ordinal)).ToImmutableArray(),
             IncomingRequests = requesterState.IncomingRequests
                 .Where(r => !string.Equals(r.PeerAccount, accepterAccount, StringComparison.Ordinal)).ToImmutableArray(),
-            Friends = requesterState.Friends.Any(f => string.Equals(f.TargetAccount, accepterAccount, StringComparison.Ordinal))
-                ? requesterState.Friends
-                : requesterState.Friends.Add(new Client110AccountFriendEntry(accepterAccount, accepterAdventureName, requesterGroup, requesterMemo, nowUnix))
+            Friends = Connect(requesterState.Friends, accepterAccount, accepterAdventureName, requesterGroup, requesterMemo)
         };
         return (nextAccepter, nextRequester, 0);
     }
@@ -259,9 +272,17 @@ public static class Client110AccountFriendRules
         Client110AccountFriendState actorState,
         Client110AccountFriendState peerState,
         string actorAccount,
-        string peerAccount)
+        Client110AccountFriendEntry expected)
     {
-        if (!actorState.Friends.Any(f => string.Equals(f.TargetAccount, peerAccount, StringComparison.Ordinal)))
+        string peerAccount = expected.TargetAccount;
+        var current = actorState.Friends.FirstOrDefault(f => f.TargetAccount == peerAccount);
+        var other = peerState.Friends.FirstOrDefault(f => f.TargetAccount == actorAccount);
+        // Memo and group edits don't replace the relationship. A missing reverse
+        // row may still be cleaned up locally, but never delete a different pair.
+        if (current is null || current.FriendshipId != expected.FriendshipId
+            || (current.FriendshipId == Guid.Empty && (current.LastSeenUnix != expected.LastSeenUnix
+                || current.AdventureName != expected.AdventureName))
+            || (other is not null && other.FriendshipId != current.FriendshipId))
             return (actorState, peerState, 21);
         var nextActor = actorState with
         {
