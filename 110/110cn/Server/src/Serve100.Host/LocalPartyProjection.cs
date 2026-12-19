@@ -23,11 +23,12 @@ public sealed partial class LocalPartyModule
             if(delta.Before is {} before)
                 foreach(var removed in before.Members.Where(member=>delta.After?.Members.Any(next=>next.Identity==member.Identity)!=true))
                 {
+                    // Publication can trail the sender's ACK. A player already readmitted elsewhere
+                    // may have disconnected in the meantime. Only retire tickets from an older login.
+                    var key=(removed.Identity.Account,removed.Identity.Character);
                     if(!string.Equals(change.Status,"Closed",StringComparison.OrdinalIgnoreCase)
-                        &&removed.Identity.Session.Snapshot.Get<LocalAccountSnapshot>() is {Account:{Length:>0} removedAcc})
-                    {
-                        _disconnectedTickets.TryRemove((removedAcc,removed.Identity.Character),out _);
-                    }
+                        &&_disconnectedTickets.TryGetValue(key,out var ticket)&&ticket.DisconnectEpoch<removed.Identity.Epoch)
+                        _disconnectedTickets.TryRemove(new(key,ticket));
                     var recipient=Find(source,removed.Identity);
                     if(recipient?.TrySendBatch is {} send)
                     {

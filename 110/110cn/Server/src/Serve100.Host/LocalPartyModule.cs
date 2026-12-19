@@ -49,6 +49,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
     private sealed record DisconnectedPartyTicket(
         string Account,
         ushort CharacterId,
+        long DisconnectEpoch,
         ushort PartyId,
         Guid PartyGeneration,
         byte OriginalSlot,
@@ -226,6 +227,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             pendingTicket=new(
                 accName,
                 selChar.Id,
+                closingMember.Identity.Epoch,
                 beforeRoster.Id,
                 beforeRoster.Generation,
                 closingMember.Slot,
@@ -246,7 +248,10 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             var now=DateTimeOffset.UtcNow;
             foreach(var entry in _disconnectedTickets)
                 if(entry.Value.ExpiresAt<now)_disconnectedTickets.TryRemove(entry);
-            _disconnectedTickets[(pendingTicket.Account,pendingTicket.CharacterId)]=pendingTicket;
+            // A later login can finish its own disconnect while this close waits for dungeon cleanup.
+            // Preserve the newer ticket, including its original deadline and any in-flight offer.
+            _disconnectedTickets.AddOrUpdate((pendingTicket.Account,pendingTicket.CharacterId),pendingTicket,
+                (_,current)=>current.DisconnectEpoch>=pendingTicket.DisconnectEpoch?current:pendingTicket);
         }
         await EvictRemovedLegionWaitingMembersAsync(closed,context,CancellationToken.None);
         if(beforeRoster is not null)
