@@ -31,6 +31,9 @@ public static class Client110HostM5Tests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B139 town stale removal cannot erase a same-scene reconnect",()=>QueuedTownDeparture(false,38));
+        yield return ("110CN B139 town stale area exit cannot hide a returning actor",()=>QueuedTownDeparture(true,38));
+        yield return ("110CN B139 town a reconnect in another town still clears the previous model",()=>QueuedTownDeparture(false,39));
         yield return ("110CN B120 town entry drops reselected actors during roster delivery",()=>TownEntryDelivery(2));
         yield return ("110CN B120 town entry rebuilds the pending snapshot without departed actors",()=>TownEntryDelivery(24));
         yield return ("110CN B120 town entry keeps both actors across normal revisions",()=>TownEntryDelivery(0));
@@ -884,6 +887,36 @@ public static class Client110HostM5Tests
         Check.Equal((ushort)61, BinaryPrimitives.ReadUInt16LittleEndian(town.Body.AsSpan(10)));
         Check.Equal(2, fixture.Frames[first.Session].Count);
         Check.Equal(staleAt == 0 ? 2 : 0, fixture.Frames[second.Session].Count);
+    }
+
+    private static async Task QueuedTownDeparture(bool room, ushort returnTown)
+    {
+        await using var fixture = new HostM5Fixture();
+        var actor = await fixture.AddPeerAsync(51, "离开甲", 38, 0);
+        var viewer = await fixture.AddPeerAsync(52, "留守乙", 38, 0);
+        var pending = new List<(ushort Opcode, Func<bool> Current)>();
+        fixture.Online[fixture.Online.IndexOf(viewer)] = viewer with
+        {
+            TrySendBatch = (batch, guard) =>
+            {
+                var packet = PacketCodec.Decode(batch.First(), TransportKind.Game, PacketDirection.ServerToClient);
+                pending.Add((packet.Opcode, guard));
+                return true;
+            }
+        };
+        await fixture.DispatchAsync(actor, room ? LocalEntryPackets.RoomReturnOpcode : LocalEntryPackets.ReturnOpcode, []);
+        var departure = pending.Single();
+        Check.Equal(room ? LocalEntryPackets.AreaOpcode : (ushort)6, departure.Opcode);
+        Check.True(departure.Current());
+        if (room)
+            await fixture.DispatchAsync(actor, LocalEntryPackets.TownChangeOpcode, C36Body110(38, 0, 510, 202, 5, 38, 1));
+        else
+        {
+            var next = await fixture.AddPeerAsync(51, "离开甲", returnTown, 0, phase: LocalEntryPhase.Selected);
+            await fixture.DispatchAsync(next, LocalEntryPackets.SyncOpcode, []);
+        }
+        Check.Equal(returnTown != 38, departure.Current());
+        Check.Equal(returnTown == 38 ? 1 : 0, pending.Count(row => row.Opcode == LocalEntryPackets.RosterOpcode && row.Current()));
     }
 
     private static async Task DeferredTownAudience()

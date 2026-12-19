@@ -477,6 +477,26 @@ public static class Client110SocialModule
         // 而 N23 ChangeArea（0x14400ec5a..0x14400ee17）在目标 town/area 与当前房间不同时仅移出城镇渲染模型，保留 CUser 与队伍。
         // 因此同角色切换房间必须发 N23，只有真正离场（下线/退选角）才发 N6，且跳过仍在同队/同团的队友。
         bool areaTransition = movedAfter is not null && movedAfter.Id == departedActorId;
+        bool InOriginalScene(RouteContext candidate)
+        {
+            var snapshot = candidate.Session.Snapshot;
+            if (candidate.ChannelId != channelId || snapshot.Get<LocalAccountSnapshot>()?.Selected?.Id != departedActorId
+                || CaptureReady(candidate, snapshot, requireTownScene: true) is not { } actor)
+                return false;
+            var identity = TownIdentity.Capture(snapshot, actor);
+            return identity.OculusParty == departedOculusParty
+                && IsInPublicTown(candidate, identity, channelId, oldTown, oldArea, parties,
+                    waitingArea ? departedPartyId : null, bakalRaid, bakalCampArea ? departedBakalRaidId : null,
+                    raids, legacyRaidIsolated ? departedLegacyRaidId : null);
+        }
+        bool Returned()
+        {
+            if (InOriginalScene(departedContext)) return true;
+            if (departedContext.Players is { } players)
+                return players.FindUid(departedActorId, channelId) is { } replacement
+                    && departedContext.OnlinePeer(replacement.Identity.Session.Id) is { } live && InOriginalScene(live);
+            return departedContext.OnlinePeers?.Invoke().Any(InOriginalScene) == true;
+        }
         for (int i = 0; i < otherPeers.Count; i++)
         {
             var peer = otherPeers[i];
@@ -523,11 +543,11 @@ public static class Client110SocialModule
 
             var targetPeer = peer.Context;
             var sendFrame = frame;
-            // The actor is already gone. Only the original viewer can receive its removal.
+            // Removal carries only a UID. Never remove a character already visible again.
             var targetIdentity = peer.Identity;
             enqueue([sendFrame], () => IsInPublicTown(targetPeer, targetIdentity, channelId, oldTown, oldArea, parties,
                 waitingArea ? departedPartyId : null, bakalRaid, bakalCampArea ? departedBakalRaidId : null,
-                raids, legacyRaidIsolated ? departedLegacyRaidId : null));
+                raids, legacyRaidIsolated ? departedLegacyRaidId : null) && !Returned());
         }
     }
 
