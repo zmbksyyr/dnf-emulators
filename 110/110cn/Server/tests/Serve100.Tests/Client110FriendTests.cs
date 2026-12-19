@@ -11,6 +11,9 @@ internal static partial class Client110FriendTests
 {
     public static IEnumerable<(string Name, Func<Task> Run)> Cases()
     {
+        yield return ("110CN B137 social friend add cannot save two generations of one UID", () => FriendLookupRace(10));
+        yield return ("110CN B137 social friend add cannot save two owners of a reused name", () => FriendLookupRace(11));
+        yield return ("110CN B137 social friend add still acknowledges the same identity after a revision", () => FriendLookupRace(0));
         yield return ("110CN B136 social queued add cannot write a reselected character list", () => FriendQueue(false, true));
         yield return ("110CN B136 social queued removal cannot erase a reselected character friend", () => FriendQueue(true, true));
         yield return ("110CN B136 social queued add permits movement by the original character", () => FriendQueue(false, false));
@@ -105,6 +108,38 @@ internal static partial class Client110FriendTests
         Check.Equal("peer", remote.Friends.Single().Memo);
         Check.Equal(0, notices.Count);
         Check.Bytes(Client110AccountFriendPackets.RejectedAck(21), frames.Single().Body);
+    }
+
+    private static async Task FriendLookupRace(ushort replacementId)
+    {
+        var store = new FriendStore();
+        await using var session = new GameSession(16, new LocalClient110FriendExecutor(store, store, store, new SeedExecutor()));
+        var target = Character(10, "Friend");
+        store.SetTarget(target);
+        var old = LocalClient110FriendIdentity.From(1, store.Targets[target.Id].Account, target);
+        var actor = Character(53, "Self");
+        await SeedAsync(session, store, actor with { Gameplay = actor.Gameplay with { Client110Friends = [old] } });
+        store.AfterDirectoryRead = () =>
+        {
+            store.Targets.Remove(target.Id);
+            store.SetTarget(replacementId == 0 ? target with { Revision = target.Revision + 1 }
+                : target with { Id = replacementId, Created = target.Created + 1 });
+        };
+        var module = new Client110FriendModule();
+        var context = Context(session, out var frames);
+        var request = Packet(290, new PacketWriter().U16(ushort.MaxValue).U8(1).Block("Friend"u8).Bytes());
+        var reply = await module.HandleAsync(request, context, default);
+        Check.Equal(replacementId == 0 ? "Client110FriendAlreadyAdded" : "Client110FriendRejected", reply.Outcome);
+        Check.Equal(old, store.Account.Selected!.Gameplay.Client110Friends!.Value.Single());
+        Check.Equal(actor.Revision, store.Account.Selected!.Revision);
+        Check.Equal(replacementId == 0 ? 2 : 1, frames.Count);
+        if (replacementId == 0) return;
+        // Retrying with a fresh directory snapshot now replaces the deleted identity.
+        frames.Clear();
+        Check.Equal("Client110FriendAdded", (await module.HandleAsync(request, context, default)).Outcome);
+        var saved = store.Account.Selected!.Gameplay.Client110Friends!.Value.Single();
+        Check.Equal(replacementId, saved.Character);
+        Check.Equal(target.Created + 1, saved.Created);
     }
 
     private static async Task FriendQueue(bool remove, bool reselect)
@@ -538,9 +573,16 @@ internal static partial class Client110FriendTests
                 LocalEntryPhase.Authenticated, [character], null);
             Targets[character.Id] = new(account, character);
         }
+        public Action? AfterDirectoryRead { get; set; }
         public Task<IReadOnlyList<LocalSocialCharacter>> ReadClient110FriendTargetsAsync(
             IReadOnlyList<ushort> characters, CancellationToken token)
-            => Task.FromResult<IReadOnlyList<LocalSocialCharacter>>(characters.Where(Targets.ContainsKey).Select(id => Targets[id]).ToArray());
+        {
+            var rows = characters.Where(Targets.ContainsKey).Select(id => Targets[id]).ToArray();
+            var after = AfterDirectoryRead;
+            AfterDirectoryRead = null;
+            after?.Invoke();
+            return Task.FromResult<IReadOnlyList<LocalSocialCharacter>>(rows);
+        }
 
         public Task<LocalSocialCharacter?> FindSocialCharacterAsync(string name, CancellationToken token)
             => Task.FromResult(Targets.Values.SingleOrDefault(row => LocalEntryRules.NameKey(row.Character.Name) == LocalEntryRules.NameKey(name)));

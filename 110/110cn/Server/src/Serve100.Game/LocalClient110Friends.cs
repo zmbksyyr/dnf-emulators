@@ -111,6 +111,11 @@ public sealed class LocalClient110FriendExecutor(ILocalAssetsStore assetsStore, 
             int index = current.FindIndex(friend => targetIdentity.Matches(friend.Account, friend.Character, request.Server));
 
             bool adding = request.Action == LocalClient110FriendAction.Add;
+            // UID lookup and name lookup can straddle a delete/recreate or rename.
+            // A mixed generation must not be persisted as two rows in the same list.
+            if (adding && index < 0 && current.Any(row => row.Character.Id == target.Character.Id
+                || LocalEntryRules.NameKey(row.Character.Name) == LocalEntryRules.NameKey(target.Character.Name)))
+                return Failure(LocalClient110FriendStatus.Rejected, "Friend identity changed during lookup");
             if (adding && index >= 0)
                 return new("LocalClient110Friends", new LocalClient110FriendOutcome(
                     LocalClient110FriendStatus.AlreadyAdded, account, current, target));
