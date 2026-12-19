@@ -7,6 +7,11 @@ namespace Serve100.Game;
 
 public static class LocalDungeonSettlementRules
 {
+    // Other dungeons may report zero here because a separate admission owner charges fatigue.
+    internal static bool RetryWithoutFatigue(LocalDungeonDefinition? definition)
+        =>definition?.Abaddon==true||LocalGuildDungeonRules.Supported(definition?.Id??0)
+            ||definition is {Id:LocalDungeonCommerceRules.LostLandDungeonId,EntryFatigueCost:0,RoomFatigueCost:0,MaterialEntryCost:null};
+
     public static LocalDungeonRechallengeStatus? Rechallenge(LocalCharacter character,LocalAssetsSnapshot assets,
         LocalDungeonDefinition? definition,DateTimeOffset when,bool client110Bridge=false)
     {
@@ -31,7 +36,7 @@ public static class LocalDungeonSettlementRules
                 ?LocalDungeonRechallengeStatus.FatigueUnavailable
                 :LocalDungeonRechallengeStatus.EntryCostUnavailable;
         }
-        if(definition.Abaddon||LocalGuildDungeonRules.Supported(definition.Id))
+        if(RetryWithoutFatigue(definition))
             return LocalDungeonRechallengeStatus.Allowed;
         if(!fatigueAvailable)
             return LocalDungeonRechallengeStatus.FatigueUnavailable;

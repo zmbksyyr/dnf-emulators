@@ -14,6 +14,16 @@ internal static class Client110SettlementGaeBolgWeiyangFixesTests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B99 dungeon Lost Land card layout and skip keep retry open at zero fatigue",
+            LostLandRetryMenu);
+        yield return ("110CN B99 dungeon Lost Land confirms a free retry at zero fatigue",
+            () => LostLandRetryExit(0));
+        yield return ("110CN B99 dungeon Lost Land retry leaves remaining fatigue intact",
+            () => LostLandRetryExit(5));
+        yield return ("110CN B99 dungeon a charged map still requires fatigue and allows returning to town",
+            ChargedRetryAtZero);
+        yield return ("110CN B99 dungeon free retry still requires the committed clear",
+            LostLandRetryMissingProof);
         yield return ("110CN B89 dungeon Wisdom keeps an opaque pass and spends ordinary stones once",
             () => WisdomAdmission(121, WisdomPass(opaque: true), EntryItem(LocalWisdomRules.Ticket, 121, 19)));
         yield return ("110CN B89 dungeon Wisdom excludes opaque stones from selector, retry and admission",
@@ -516,6 +526,83 @@ internal static class Client110SettlementGaeBolgWeiyangFixesTests
         return new(account, run, assets, settlement);
     }
 
+    private static RetryWindow LostLandWindow(ushort fatigue, ushort cost = 0)
+    {
+        var window = CreateRetryWindow(4000, null, fatigue);
+        var definition = window.Run.Definition! with { EntryFatigueCost = cost, RoomFatigueCost = 0 };
+        var run = window.Run with { Gate = 101, Definition = definition, RewardLevel = 110 };
+        var death = RetryBossDeath(window.Account, run, window.Settlement.BossActor);
+        return window with { Run = run, Assets = window.Assets with { Receipts = window.Assets.Receipts.Add(death.Key, death) } };
+    }
+
+    private static async Task LostLandRetryMenu()
+    {
+        var window = LostLandWindow(0);
+        var store = new Client110BakalRaidTests.InMemoryBakalMailStore();
+        store.Seed(window.Account, window.Assets);
+        var executor = new LocalDungeonSettlementExecutor(store, store, new StubReturnExecutor(),
+            timeProvider: new FixedTimeProvider(RetryTime));
+        var context = new CommandContext(window.Account.OwnerGuid, new(true, 0, null, ImmutableDictionary<Type, IModuleState>.Empty
+            .Add(typeof(LocalAccountSnapshot), window.Account)
+            .Add(typeof(LocalAssetsSnapshot), window.Assets)
+            .Add(typeof(LocalDungeonState), window.Run)
+            .Add(typeof(LocalDungeonSettlementState), window.Settlement)));
+        var layout = (LocalDungeonSettlementOutcome)(await executor.ExecuteAsync(
+            new LocalDungeonCardLayoutCommand { Client110Bridge = true }, context, default)).Outcome!;
+        Check.True(layout.Result == LocalDungeonSettlementStatus.Layout, layout.Reason ?? "Expected a valid result window");
+        Check.Equal((ushort)0, layout.MenuFatigue!.Value);
+        Check.Equal(LocalDungeonRechallengeStatus.Allowed, layout.Rechallenge);
+        var skip = (LocalDungeonSettlementOutcome)(await executor.ExecuteAsync(
+            new LocalDungeonCardSkipCommand { Client110Bridge = true }, context, default)).Outcome!;
+        Check.Equal(LocalDungeonRechallengeStatus.Allowed, skip.Rechallenge);
+        Check.Equal(window.Assets, store.CurrentAssets);
+    }
+
+    private static async Task LostLandRetryExit(ushort fatigue)
+    {
+        var window = LostLandWindow(fatigue);
+        Check.Equal(LocalDungeonSettlementStatus.ChoicePreview, (await window.Exit([], action: 2)).Result);
+        var confirmed = await window.Exit([]);
+        Check.True(confirmed.Result == LocalDungeonSettlementStatus.Exited, confirmed.Reason ?? "Expected Lost Land retry");
+        Check.Equal(4000u, confirmed.Settlement!.ExitDungeon);
+        Check.Equal((byte)0, confirmed.Settlement.ExitOption!.Value);
+        Check.Equal(fatigue, confirmed.Account.Selected!.Gameplay.Progression.Fatigue);
+        Check.Equal(window.Assets.Revision, confirmed.Assets!.Revision);
+    }
+
+    private static async Task ChargedRetryAtZero()
+    {
+        var window = LostLandWindow(0, cost: 1);
+        Check.Equal(LocalDungeonRechallengeStatus.FatigueUnavailable, LocalDungeonSettlementRules.Rechallenge(
+            window.Account.Selected!, window.Assets, window.Run.Definition, RetryTime, client110Bridge: true));
+        Check.Equal(LocalDungeonSettlementStatus.Rejected, (await window.Exit([])).Result);
+        Check.Equal(LocalDungeonSettlementStatus.Exited, (await window.Exit([], option: 3)).Result);
+    }
+
+    private static async Task LostLandRetryMissingProof()
+    {
+        var window = LostLandWindow(0);
+        var key = LocalDungeonSettlementRules.ResultKey(window.Run);
+        window = window with { Assets = window.Assets with { Receipts = window.Assets.Receipts.Remove(key) } };
+        var denied = await window.Exit([]);
+        Check.Equal(LocalDungeonSettlementStatus.Rejected, denied.Result);
+        Check.True(!denied.Apply && denied.Return is null && denied.StateChanges.IsEmpty);
+    }
+
+    private static LocalRewardReceipt RetryBossDeath(LocalAccountSnapshot account, LocalDungeonState run, ushort actor)
+    {
+        var room = run.Room!;
+        var body = new byte[74];
+        BinaryPrimitives.WriteUInt32LittleEndian(body, actor);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4), run.CharacterId);
+        string key = LocalDungeonCombatRules.DeathKey(run, room, actor);
+        string input = LocalDungeonCombatRules.Input(account, run, room, actor, room.Monsters[0],
+            new(actor, run.CharacterId, body.ToImmutableArray()), HashA, 0);
+        var death = new LocalDungeonDeathReceiptResult(actor, 0, true, true, [room.MapId],
+            run.ClearElapsedMilliseconds, run.MonsterExperienceTotals);
+        return new(key, input, JsonSerializer.Serialize(death), 1);
+    }
+
     private static RetryWindow HopeWindow(ushort fatigue, byte daily, byte weekly)
     {
         var window = CreateRetryWindow(LocalOperationHopeAdmission.Dungeon, null, fatigue);
@@ -536,16 +623,8 @@ internal static class Client110SettlementGaeBolgWeiyangFixesTests
         var account = window.Account with { Selected = character, Characters = [character] };
 
         // This dungeon revalidates both the boss death and its dedicated card before returning.
-        ushort actor = window.Settlement.BossActor;
-        var body = new byte[74];
-        BinaryPrimitives.WriteUInt32LittleEndian(body, actor);
-        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4), character.Id);
-        string key = LocalDungeonCombatRules.DeathKey(run, room, actor);
-        string input = LocalDungeonCombatRules.Input(account, run, room, actor, room.Monsters[0],
-            new(actor, character.Id, body.ToImmutableArray()), HashA, 0);
-        var death = new LocalDungeonDeathReceiptResult(actor, 0, true, true, [room.MapId],
-            run.ClearElapsedMilliseconds, run.MonsterExperienceTotals);
-        var receipts = window.Assets.Receipts.Add(key, new(key, input, JsonSerializer.Serialize(death), 1));
+        var death = RetryBossDeath(account, run, window.Settlement.BossActor);
+        var receipts = window.Assets.Receipts.Add(death.Key, death);
         var equipment = new LocalItemTemplate(811, LocalItemKind.Equipment, 9, 64, 14, 1, 45, 1, ushort.MaxValue, HashE)
             { WornSlotIsNative = true };
         var material = new LocalItemTemplate(10307917, LocalItemKind.Stackable, 121, 176, ushort.MaxValue, 999, 0, 1, ushort.MaxValue, HashA);

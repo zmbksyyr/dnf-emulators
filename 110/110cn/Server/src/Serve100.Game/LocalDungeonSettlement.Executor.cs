@@ -874,7 +874,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             }
             catch(InvalidDataException error){return Reject(error.Message);}
         }
-        else if(retryFatigue==0 && run.Definition?.Abaddon!=true&&!LocalGuildDungeonRules.Supported(run.Definition?.Id??0)&&run.Definition?.MaterialEntryCost is null)return Reject("No fatigue available for a retry");
+        else if(retryFatigue==0 && run.Definition?.MaterialEntryCost is null&&!LocalDungeonSettlementRules.RetryWithoutFatigue(run.Definition))
+            return Reject("No fatigue available for a retry");
         await entryStore.ValidateLocalCharacterAsync(account,token);
         var before=await ReadAssetsAsync(context,account,token);
         // A pass shown in the result window may no longer be usable when retry is confirmed.
