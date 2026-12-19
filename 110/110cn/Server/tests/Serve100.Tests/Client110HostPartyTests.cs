@@ -59,6 +59,11 @@ public static class Client110HostPartyTests
         yield return ("110CN B51 party cross-area profile cannot follow a readmitted viewer",()=>QueuedProfile(ProfileChange.ViewerRejoins));
         yield return ("110CN B51 party cross-area profile cannot follow a readmitted sender",()=>QueuedProfile(ProfileChange.SenderRejoins));
         yield return ("110CN B51 party cross-area profile survives a party rename",()=>QueuedProfile(ProfileChange.Rename));
+        yield return ("110CN B95 party nearby menu rejects a reselected viewer", () => DelayedMenu(MenuChange.ViewerReselected));
+        yield return ("110CN B95 party nearby menu rejects a reselected target", () => DelayedMenu(MenuChange.TargetReselected));
+        yield return ("110CN B95 party nearby menu cannot switch to a newly created team", () => DelayedMenu(MenuChange.Created));
+        yield return ("110CN B95 party nearby menu cannot follow the target out of a team", () => DelayedMenu(MenuChange.Left));
+        yield return ("110CN B95 party nearby menu retains the same team after a rename", () => DelayedMenu(MenuChange.Renamed));
         yield return ("110CN B5 party refused N7 releases the same sender's retry and queues it only once", () => RefusedInvitation(false));
         yield return ("110CN B5 party refused N7 leaves the receiver available to another sender", () => RefusedInvitation(true));
         yield return ("110CN B5 party failed application preserves the accepting leader and original roster", () => FailedPeerList(1));
@@ -1687,6 +1692,55 @@ public static class Client110HostPartyTests
         {
             await stranger.Session.DisposeAsync();
         }
+    }
+
+    private enum MenuChange { ViewerReselected, TargetReselected, Created, Left, Renamed }
+
+    private static async Task DelayedMenu(MenuChange change)
+    {
+        await using var f = await PartyHostFixture.CreateAsync(true);
+        var viewer = f.Players[0];
+        var target = f.Players[1];
+        if (change is MenuChange.Left or MenuChange.Renamed)
+            Check.True((await f.World.SetAsync(target.Identity, LocalPartyPreferences.Default)).Accepted);
+        var body = new PacketWriter(13).U16(target.Identity.Character).U8(15).U32(0).U16(1).U32(0).Bytes();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Task<RouteResult> pending;
+        Task selection = Task.CompletedTask;
+        await using (var held = await viewer.Session.ReserveAsync(deadline.Token))
+        {
+            // A selection command ahead of authorization has not published yet when the click arrives.
+            if (change == MenuChange.ViewerReselected)
+                selection = viewer.Publish(new LocalChannelState(LocalChannelKind.Town) { SelectionGeneration = 2 });
+            pending = f.Module.HandleAsync(ClientPacket(10, body, 301), null, f.Contexts[0], deadline.Token).AsTask();
+            Check.False(pending.IsCompleted);
+            if (change == MenuChange.TargetReselected)
+                await target.Publish(new LocalChannelState(LocalChannelKind.Town) { SelectionGeneration = 2 });
+            else if (change == MenuChange.Left)
+                Check.True((await f.World.LeaveAsync(target.Identity, deadline.Token)).Accepted);
+            else if (change is MenuChange.Created or MenuChange.Renamed)
+                Check.True((await f.World.SetAsync(target.Identity, LocalPartyPreferences.Default with { TitleBytes = [65] }, deadline.Token)).Accepted);
+        }
+        await selection.WaitAsync(deadline.Token);
+        var result = await pending.WaitAsync(deadline.Token);
+        if (change != MenuChange.Renamed)
+        {
+            Check.Equal("LocalNearbyMenuRejected", result.Outcome);
+            var failure = f.Sent[0].Single();
+            Check.True(failure is { Class: 1, Opcode: 10, Sequence: 301 });
+            Check.Bytes([0, 0, 0, 15], failure.Body);
+            f.ClearFrames();
+            result = await f.SendAsync(0, 10, body, 302);
+        }
+        Check.Equal("LocalNearbyMenuQueued", result.Outcome);
+        Check.Equal(0, f.Sent[1].Count);
+        Check.Equal(2, f.Sent[0].Count);
+        Check.True(f.Sent[0][0] is { Class: 1, Opcode: 10 });
+        Check.Bytes([1], f.Sent[0][0].Body);
+        var menu = f.Sent[0][1];
+        Check.True(menu is { Class: 0, Opcode: 7 });
+        ushort id = f.World.For(target.Identity)?.Id ?? ushort.MaxValue;
+        Check.Bytes([2, 0, 15, 0, 0, 0, 0, (byte)id, (byte)(id >> 8), 1, 0], menu.Body);
     }
 
     private static async Task TownClickMenu11BInspectMode0Mode3AndBakalRoutingSplit()

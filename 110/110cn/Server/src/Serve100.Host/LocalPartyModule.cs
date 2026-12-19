@@ -129,7 +129,8 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         var invite=packet.Opcode==10&&Handles(packet)
             ?(context.Client110Bridge?Client110PartyPackets.ReadInvite110(packet.Body):LocalPartyPeerPackets.ReadInvite(packet.Body))
             :null;
-        var selectedPeer=context.Client110Bridge&&invite is {Kind:0}?FindCharacter(context,invite.Target):null;
+        var selectedPeer=context.Client110Bridge&&invite is {Kind:0 or LocalPartyPeerPackets.NearbyMenuKind}
+            ?FindCharacter(context,invite.Target):null;
         var selectedInvite=ObserveInvite(context,selectedPeer);
         var observedInvite=context.Client110Bridge&&packet.Opcode==11?world.InvitationFor(context.Session):null;
         var actor=context.Client110Bridge&&packet.Opcode is 12 or 13 or 14 or LocalPartyPeerPackets.TransferLeaderOpcode
@@ -279,7 +280,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         // Parse all fields before authorization or touching the shared owner.
         var (invite,selectedPeer,selectedInvite)=invitation;
         if(invite is {Kind:LocalPartyPeerPackets.NearbyMenuKind})
-            return await NearbyMenuAsync(packet,context,invite,token);
+            return await NearbyMenuAsync(packet,context,invite,selectedInvite,token);
         var answer=packet.Opcode==11?LocalPartyPeerPackets.ReadAnswer(packet.Body):null;
         var settings=packet.Opcode==12?ReadCreate(packet.Body,context):null;
         uint leave=packet.Opcode==13?LocalPartyPackets.ReadLeave(packet.Body):0;
@@ -551,7 +552,8 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             :"当前无法执行队伍操作，请确认队长权限、队伍人数和城镇就绪状态。"
     };
 
-    private async ValueTask<RouteResult> NearbyMenuAsync(WirePacket packet,RouteContext context,LocalPartyInviteRequest request,CancellationToken token)
+    private async ValueTask<RouteResult> NearbyMenuAsync(WirePacket packet,RouteContext context,LocalPartyInviteRequest request,
+        LocalPartyInviteSelection? observed,CancellationToken token)
     {
         var viewer=await Authorize(context,token);
         bool validBody=packet.Body.Length==13
@@ -560,14 +562,19 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             &&NearbyScene(context.Session.Snapshot)
             &&viewer.Character!=request.Target&&validBody
             ?FindCharacter(context,request.Target):null;
+        // A character UID survives reselection. Do not resolve an old click against a new selection.
+        if(context.Client110Bridge&&(observed is null||viewer!=observed.Sender
+            ||peer?.Session!=observed.Target.Session||!observed.Target.IsCurrent()))peer=null;
         var target=peer is null?null:await AuthorizePeer(peer,token);
         bool bakalChannel=context.Client110Bridge&&context.ChannelId==Client110BakalRaidPackets.ChannelId;
         ushort? ResolveTargetPartyId(LocalPartyIdentity candidate)
             =>bakalChannel?bakalRaid?.TryGetActivePartyWireId(candidate.Session.Id):world.For(candidate)?.Id;
-        var partyId=target is null?null:ResolveTargetPartyId(target);
+        var partyId=context.Client110Bridge&&!bakalChannel?observed?.TargetParty?.Id
+            :target is null?null:ResolveTargetPartyId(target);
         bool Visible()
         {
             if(viewer is null||target is null||target.Character!=request.Target||!viewer.IsCurrent()||!target.IsCurrent())return false;
+            if(context.Client110Bridge&&target!=observed?.Target)return false;
             var source=viewer.Session.Snapshot;
             var destination=target.Session.Snapshot;
             if(!NearbyScene(source)||!NearbyScene(destination)
