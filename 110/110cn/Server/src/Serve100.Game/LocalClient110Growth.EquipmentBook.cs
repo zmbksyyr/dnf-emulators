@@ -994,12 +994,16 @@ public static partial class LocalClient110GrowthRules
             throw new InvalidDataException("Invalid Bakal flame apply choice");
 
         var rows = LocalItemRules.All(before);
-        // C2092 请求体不携带 list 字节，先查背包再查穿戴栏定位匹配目标武器
-        var weapon = rows.SingleOrDefault(r => r.Location == 0 && r.Slot == cmd.TargetSlot
-                && (cmd.TargetItemId == 0 || r.Template.TemplateId == cmd.TargetItemId))
-            ?? rows.SingleOrDefault(r => r.Location == 3 && r.Slot == cmd.TargetSlot
-                && (cmd.TargetItemId == 0 || r.Template.TemplateId == cmd.TargetItemId))
+        // C2092 不带 list。背包与穿戴栏可能存在同格同模板的两把武器，按洗练时的实例区分。
+        bool Matches(LocalItemAsset row) => row.Slot == cmd.TargetSlot
+            && (cmd.TargetItemId == 0 || row.Template.TemplateId == cmd.TargetItemId)
+            && (cmd.ExpectedRoll is null || row.InstanceId == cmd.ExpectedRoll.WeaponInstanceId);
+        var weapon = rows.SingleOrDefault(r => r.Location == 0 && Matches(r))
+            ?? rows.SingleOrDefault(r => r.Location == 3 && Matches(r))
             ?? throw new InvalidDataException("Bakal flame apply target weapon is absent");
+        if (cmd.ExpectedRoll is { } roll && (weapon.Template.TemplateId != roll.WeaponTemplateId
+            || !weapon.Raw119.AsSpan(FusionOptionOffset, 3).SequenceEqual(roll.WeaponCore.AsSpan(FusionOptionOffset, 3))))
+            throw new InvalidDataException("Bakal weapon or fusion options changed after rolling");
         if (weapon.Attributes.Locked)
             throw NativeError(214, "Bakal weapon is locked");
         if (!IsBakalWeaponTarget(weapon, rules))

@@ -38,6 +38,13 @@ public static class Client110ItemsAndGrowthTests
         yield return ("110CN B109 expanded slots support growth tickets", () => GrowthTicket(97, 8));
         yield return ("110CN B109 quick slots support growth tickets", () => GrowthTicket(3, 0));
         yield return ("110CN B109 crystal selection skips unusable stacks and never substitutes an explicit slot", CrystalStack);
+        yield return ("110CN B110 flame roll cannot be applied to an identical second weapon", () => ConfirmFlame(FlameCase.Other));
+        yield return ("110CN B110 flame roll keep cannot cancel another weapon's candidate", () => ConfirmFlame(FlameCase.OtherKeep));
+        yield return ("110CN B110 flame roll chooses the worn UID over an identical bag slot", () => ConfirmFlame(FlameCase.Worn));
+        yield return ("110CN B110 flame roll rejects a changed original option", () => ConfirmFlame(FlameCase.Changed));
+        yield return ("110CN B110 flame roll is retired by a fresh selection of the same character", () => ConfirmFlame(FlameCase.Reselected));
+        yield return ("110CN B110 flame roll applies once to its original weapon", () => ConfirmFlame(FlameCase.Apply));
+        yield return ("110CN B110 flame roll keep clears only its own candidate", () => ConfirmFlame(FlameCase.Keep));
         yield return ("110CN Phase1 weapon clone avatar box, 110 gift tags, worn quality box, 105/110 inheritance/texture & packets",
             Phase1GiftBoxesQualityAndCraftFlow);
         yield return ("110CN Phase1 22 new Codec padding rules, C507 shifted actions (72/203/242/245/quest tickets) & consumables module",
@@ -234,6 +241,74 @@ public static class Client110ItemsAndGrowthTests
         Check.Throws<InvalidDataException>(() => Plan(65));
         Check.Throws<InvalidDataException>(() => Plan(97));
         return Task.CompletedTask;
+    }
+
+    private enum FlameCase { Other, OtherKeep, Worn, Changed, Reselected, Apply, Keep }
+
+    private static async Task ConfirmFlame(FlameCase scenario)
+    {
+        const uint template = 101001067;
+        var store = new InMemoryGrowthStore();
+        var catalog = new StubGrowthCatalog
+        {
+            BakalRules = new([], [], [], ImmutableDictionary<int, uint>.Empty, [template], [], [],
+                [1, 2], [120, 181], ImmutableDictionary<byte, byte>.Empty, [], [10340761])
+        };
+        var executor = new LocalClient110GrowthExecutor(store, catalog, new SeedOnlyExecutor(),
+            clock: () => 1_750_000_000, seedGenerator: () => 1);
+        await using var session = new GameSession(8, executor);
+        bool worn = scenario == FlameCase.Worn;
+        var weapon = MakeEquipment(0, 9, template, 12, 105);
+        weapon = weapon with
+        {
+            Template = weapon.Template with { Kind = LocalItemKind.Weapon, WornSlotIsNative = false },
+            Location = worn ? (byte)3 : (byte)0, Slot = worn ? (ushort)12 : (ushort)9,
+            Raw119 = weapon.Raw119.SetItem(0x72, 1).SetItem(0x73, 2).SetItem(0x74, 120)
+        };
+        var other = weapon with { InstanceId = Guid.NewGuid(), Location = 0, Slot = worn ? (ushort)12 : (ushort)10 };
+        var cube = MakeStackable(65, 10340761, 2);
+        var (account, assets) = BuildTownSessionState(session.Id, []);
+        if (worn)
+        {
+            var hero = account.Selected! with { Worn = [weapon], Weapon = LocalItemRules.ToWeapon(weapon).Weapon };
+            account = account with { Selected = hero, Characters = [hero] };
+        }
+        assets = LocalItemRules.WithItems(assets, [weapon, other, cube]);
+        var town = new LocalChannelState(LocalChannelKind.Town, true);
+        store.Seed(account, assets);
+        await session.SubmitAsync(new SeedCommand(account, assets, town));
+        var roll = await session.SubmitAsync(new LocalClient110BakalWeaponFlameRollCommand(1, weapon.Location, weapon.Slot, 65));
+        Check.True(roll.Outcome is LocalClient110GrowthOutcome { StatusKind: LocalClient110GrowthStatus.Succeeded });
+        var pending = session.Snapshot.Get<LocalBakalPendingRoll>()!;
+        Check.Equal(weapon.InstanceId, pending.WeaponInstanceId);
+        Check.Equal((byte)181, pending.CandidateOption2);
+        if (scenario == FlameCase.Reselected)
+            await session.SubmitAsync(new SeedCommand(store.Account, store.CurrentAssets, town with { SelectionGeneration = 1 }));
+        if (scenario == FlameCase.Changed)
+        {
+            var changed = LocalItemRules.All(store.CurrentAssets).Select(x => x.InstanceId == weapon.InstanceId
+                ? x with { Raw119 = x.Raw119.SetItem(0x72, 2).SetItem(0x73, 1) } : x);
+            store.Seed(store.Account, LocalItemRules.WithItems(store.CurrentAssets, changed));
+        }
+        var before = store.CurrentAssets;
+        ushort slot = scenario is FlameCase.Other or FlameCase.OtherKeep ? other.Slot : weapon.Slot;
+        byte keep = scenario is FlameCase.Keep or FlameCase.OtherKeep ? (byte)1 : (byte)0;
+        var request = new LocalClient110BakalWeaponFlameApplyCommand(2, slot, template, keep);
+        var result = (LocalClient110GrowthOutcome)(await session.SubmitAsync(request)).Outcome!;
+        if (scenario is FlameCase.Other or FlameCase.OtherKeep or FlameCase.Changed or FlameCase.Reselected)
+        {
+            Check.Equal(LocalClient110GrowthStatus.Rejected, result.StatusKind);
+            Check.True(LocalItemRules.SameAssets(before, store.CurrentAssets));
+            Check.Equal(pending.WeaponInstanceId, session.Snapshot.Get<LocalBakalPendingRoll>()!.WeaponInstanceId);
+            return;
+        }
+        Check.Equal(LocalClient110GrowthStatus.Succeeded, result.StatusKind);
+        var rows = LocalItemRules.All(store.CurrentAssets);
+        Check.Equal(1u, rows.Single(x => x.InstanceId == cube.InstanceId).Count);
+        Check.Equal((byte)120, rows.Single(x => x.InstanceId == other.InstanceId).Raw119[0x74]);
+        Check.Equal(keep == 1 ? (byte)120 : (byte)181, rows.Single(x => x.InstanceId == weapon.InstanceId).Raw119[0x74]);
+        var repeated = await session.SubmitAsync(request with { Sequence = 3, ApplyNewOption = 0 });
+        Check.True(repeated.Outcome is LocalClient110GrowthOutcome { StatusKind: LocalClient110GrowthStatus.Rejected });
     }
 
     private static async Task WeaponEffectRegistrationFlow()
@@ -3578,8 +3653,9 @@ public static class Client110ItemsAndGrowthTests
             _ => null
         };
 
+        public Client110BakalWeaponRules? BakalRules { get; init; }
         public Client110BakalWeaponRules? GetBakalWeaponRules()
-            => new([], [], [], ImmutableDictionary<int, uint>.Empty, [101001067u], [], [],
+            => BakalRules ?? new([], [], [], ImmutableDictionary<int, uint>.Empty, [101001067u], [], [],
                 [1, 2], [120], ImmutableDictionary<byte, byte>.Empty, [], []);
 
         public LocalItemTemplate? PrepareStackableTemplate(uint templateId)

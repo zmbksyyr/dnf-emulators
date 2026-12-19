@@ -1670,13 +1670,15 @@ public sealed class LocalClient110GrowthExecutor(
 
             // DNF.exe 实证: C2092 byte[19]==0(0x140875bf0 右按钮「应用转换属性」)应用新词条,
             // byte[19]==1(0x140875af0->0x1408761b0 左按钮「应用当前属性」/关窗)保留旧词条。
-            if (command is LocalClient110BakalWeaponFlameApplyCommand applyCmd
-                && applyCmd.ApplyNewOption == 0
-                && applyCmd.CandidateOption2 == 0
-                && context.Snapshot.Get<LocalBakalPendingRoll>() is { } pendingRoll)
+            if (command is LocalClient110BakalWeaponFlameApplyCommand applyCmd)
             {
+                var pendingRoll = context.Snapshot.Get<LocalBakalPendingRoll>();
+                if (pendingRoll is null || pendingRoll.WeaponInstanceId == Guid.Empty
+                    || pendingRoll.Owner?.Matches(account, context.Snapshot.Get<LocalChannelState>()) != true)
+                    throw new InvalidDataException("No Bakal flame roll belongs to the current selection");
                 command = applyCmd with
                 {
+                    ExpectedRoll = pendingRoll,
                     CandidateOption0 = pendingRoll.CandidateOption0,
                     CandidateOption1 = pendingRoll.CandidateOption1,
                     CandidateOption2 = pendingRoll.CandidateOption2
@@ -1695,13 +1697,19 @@ public sealed class LocalClient110GrowthExecutor(
                 if (command is LocalClient110BakalWeaponFlameRollCommand or LocalClient110BakalWeaponAutoRollCommand)
                 {
                     var weaponRow = LocalItemRules.All(plan.Assets)
-                        .FirstOrDefault(r => r.Location == plan.Result.ResultList && r.Slot == plan.Result.ResultSlot);
+                        .SingleOrDefault(r => r.Location == plan.Result.ResultList && r.Slot == plan.Result.ResultSlot)
+                        ?? throw new InvalidDataException("Rolled Bakal weapon is absent");
                     nextPending = new LocalBakalPendingRoll(
-                        weaponRow?.InstanceId ?? Guid.Empty,
+                        weaponRow.InstanceId,
                         plan.Result.ResultItemId,
                         plan.Result.CandidateOption0,
                         plan.Result.CandidateOption1,
-                        plan.Result.CandidateOption2);
+                        plan.Result.CandidateOption2)
+                    {
+                        Owner = new(account.Account, account.OwnerGuid, account.Epoch, account.Selected!.Id,
+                            context.Snapshot.Get<LocalChannelState>()?.SelectionGeneration ?? 0),
+                        WeaponCore = weaponRow.Raw119
+                    };
                 }
                 else if (command is LocalClient110BakalWeaponFlameApplyCommand)
                 {
