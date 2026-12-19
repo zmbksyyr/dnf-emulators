@@ -128,7 +128,6 @@ public sealed partial class GameServer {
   bool changed = run.MarkCleared(s.DungeonId, now);
   if (!changed) return;
   _log.Write($"DIAG ozma-clear id={s.Selected?.Id} raid={run.Id} dungeon={s.DungeonId} phase={run.Phase} break={run.InBreak} chaos={run.ChaosLevel} cleared=[{string.Join(",", run.Cleared)}] unlocked=[{string.Join(",", run.Unlocked)}]");
-  ApplyRaidSupport(s,now);
         await SettleOtherRaidSquadsAsync(s);
   await RefreshRaidClocksAsync(s,now);
  }

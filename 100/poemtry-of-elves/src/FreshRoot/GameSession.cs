@@ -153,10 +153,6 @@ public sealed class GameSession
 	public bool MiangLoadCancelled;
     public MiangRunState? MiangRun;
 	public DateTimeOffset OculusGridReplayDue; public uint OculusGridReplayMap;
-	internal TestCombatSettings CombatTest;
-    internal long CannonPowerUntil;
-    internal uint CannonPowerMap;
-    internal int CannonPowerCharacter;
     public bool SpecialPeerActorsInitialized;
     public bool OzmaRoomTransition;
     internal readonly System.Threading.SemaphoreSlim RaidMarkLock = new(1,1);

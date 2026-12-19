@@ -17,15 +17,13 @@ public sealed partial class GameServer {
  private byte[] ModernRaidEntryCosts(GameSession s){
   long ticket=IsSpecialChannel(s,115)?CosmoFiendWarRun.EntryCostItem:IsSpecialChannel(s,114)?PreyRun.EntryCostItem:IsSpecialChannel(s,113)?SiroccoDungeons.EntryCostItem:OzmaRun.EntryCostItem;
   var rows=RaidSessions(s);var b=new List<byte>();
-  var extra=s.Anton?.RaidType==6 ? Array.Empty<AntonPackets.Seat>() : LinkFor(ModernRun(s))?.DisplayOnly ?? [];
-  Wire.PutU32(b,(uint)(rows.Length+extra.Length));
+  Wire.PutU32(b,(uint)rows.Length);
   foreach(var member in rows){
    long count=CharStore.GetInventory(member.Selected).Where(i=>i.ItemId==ticket).Sum(i=>i.Count);
    Wire.PutU16(b,(ushort)member.Selected.Id);
    b.Add(count>0 || ModernRun(member)!=null ? (byte)1 : (byte)0);
    Wire.PutU16(b,(ushort)Math.Clamp(count,0,short.MaxValue));
   }
-  foreach(var seat in extra){Wire.PutU16(b,(ushort)seat.Row.Id);b.Add(1);Wire.PutU16(b,0);}
   return b.ToArray();
  }
  private byte[] RaidWaitingPacket(GameSession s){

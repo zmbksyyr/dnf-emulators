@@ -48,29 +48,6 @@ public sealed class GmApplication
         }
         case "status":
 			return Status();
-		case "test-raid-door":
-            return await _game.TestRaidLinkAsync(payload.GetProperty("charId").GetInt32(),
-                instance:payload.GetProperty("instance").GetString(),door:payload.GetProperty("door").GetInt32());
-        case "test-raid-get":
-            return await _game.TestRaidLinkAsync(payload.GetProperty("charId").GetInt32());
-        case "test-raid-sync":
-            return await _game.TestRaidLinkAsync(payload.GetProperty("charId").GetInt32(),
-                instance:payload.GetProperty("instance").GetString(),sync:true);
-        case "test-raid-set":
-            return await _game.TestRaidLinkAsync(payload.GetProperty("charId").GetInt32(),
-                payload.GetProperty("enabled").GetBoolean(),payload.GetProperty("instance").GetString());
-        case "test-combat-get":
-            return await _game.TestCombatAsync(payload.GetProperty("charId").GetInt32());
-        case "test-combat-set":
-            return await _game.TestCombatAsync(payload.GetProperty("charId").GetInt32(),
-                payload.GetProperty("protect").GetBoolean(),payload.GetProperty("power").GetInt32());
-        case "test-cannon-wave":
-            return await _game.TestCannonWaveAsync(payload.GetProperty("charId").GetInt32(),
-                payload.GetProperty("boost").GetBoolean(),payload.GetProperty("token").GetString());
-        case "test-skip-sirocco-cannon":
-            return await _game.TestSkipSiroccoCannonAsync(payload.GetProperty("charId").GetInt32());
-        case "test-clear-room-now":
-            return await _game.TestClearRoomNowAsync(payload.GetProperty("charId").GetInt32());
 		case "characters":
 			return Characters();
 		case "fatigue-status":
