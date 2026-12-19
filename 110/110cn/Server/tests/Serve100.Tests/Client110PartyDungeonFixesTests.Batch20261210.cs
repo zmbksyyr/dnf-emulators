@@ -40,6 +40,12 @@ internal static partial class Client110PartyDungeonFixesTests
             () => TownRejoinRetry(RejoinRetry.QueueRefused));
         yield return ("110CN Party disconnect rejoin retry rejects an old selection reply and allows the next offer",
             () => TownRejoinRetry(RejoinRetry.OldSelection));
+        yield return ("110CN B36 party queued rejoin dropped while recipient selects a dungeon retries without roster changes",
+            () => TownRejoinRetry(RejoinRetry.QueuedRecipientSelecting));
+        yield return ("110CN B36 party queued rejoin checks the leader again before writing and retries after loading",
+            () => TownRejoinRetry(RejoinRetry.QueuedLeaderLoading));
+        yield return ("110CN B36 party delivered rejoin stays delivered when the leader enters and leaves selection",
+            () => TownRejoinRetry(RejoinRetry.DeliveredBeforeSelect));
         yield return ("110CN B14 party reoffers town rejoin once the missing endpoint is restored",
             () => TownRejoinRetry(RejoinRetry.Endpoint));
         yield return ("110CN B14 party reoffers after the original team returns from a different dungeon",
@@ -526,7 +532,7 @@ internal static partial class Client110PartyDungeonFixesTests
     // -------------------------------------------------------------------------
 
     private enum RejoinRetry { QueuedWhileFull, FullAtReply, WrongParty, WrongChannel, QueueRefused, OldSelection,
-        Endpoint, Busy, Selector, LoadingRace, AckFailure }
+        Endpoint, Busy, Selector, LoadingRace, AckFailure, QueuedRecipientSelecting, QueuedLeaderLoading, DeliveredBeforeSelect }
 
     private static async Task TownRejoinRetry(RejoinRetry scenario)
     {
@@ -599,7 +605,34 @@ internal static partial class Client110PartyDungeonFixesTests
         await Move();
         var first = offers.Single();
         Check.True(first.Current());
-        if (scenario != RejoinRetry.QueuedWhileFull) first.Sent?.Invoke();
+        if (scenario is RejoinRetry.QueuedRecipientSelecting or RejoinRetry.QueuedLeaderLoading or RejoinRetry.DeliveredBeforeSelect)
+        {
+            bool alreadySent = scenario == RejoinRetry.DeliveredBeforeSelect;
+            if (alreadySent) first.Sent!.Invoke();
+            var busy = scenario == RejoinRetry.QueuedRecipientSelecting ? player : f.Players[0];
+            var roster = world.For(f.Leader)!;
+            await busy.Publish(LocalDungeonState.Empty with
+            {
+                Owner = busy.Session.Id, Epoch = busy.Account.Epoch, CharacterId = busy.Identity.Character,
+                Phase = scenario == RejoinRetry.QueuedLeaderLoading ? LocalDungeonPhase.Loading : LocalDungeonPhase.Selecting
+            });
+            // TCP rechecks an enqueued frame just before writing. A failed check gets no callback.
+            if (!alreadySent) Check.False(first.Current());
+            if (busy != player) await Move();
+            Check.Equal(1, offers.Count);
+            await busy.Publish(LocalDungeonState.Empty);
+            Check.True(ReferenceEquals(roster, world.For(f.Leader)));
+            await Move();
+            await Move();
+            Check.Equal(alreadySent ? 1 : 2, offers.Count);
+            if (!alreadySent)
+            {
+                Check.False(first.Current());
+                Check.True(offers[1].Current());
+                offers[1].Sent!.Invoke();
+            }
+        }
+        else if (scenario != RejoinRetry.QueuedWhileFull) first.Sent?.Invoke();
         if (scenario == RejoinRetry.AckFailure)
         {
             f.ClearFrames();

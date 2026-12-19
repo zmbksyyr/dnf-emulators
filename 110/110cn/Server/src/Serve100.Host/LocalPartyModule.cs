@@ -30,9 +30,20 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
     {
         public (Guid Session,long Epoch,long Selection) Recipient {get;}=recipient;
         public long RosterVersion {get;}=version;
-        private int _sent;
-        public bool Sent=>Volatile.Read(ref _sent)!=0;
-        public void MarkSent()=>Volatile.Write(ref _sent,1);
+        private const int Queued=0,Sent=1,Dropped=2;
+        private int _state;
+        public bool Covers(long currentVersion)=>Volatile.Read(ref _state) switch
+        {
+            Sent=>true,Queued=>RosterVersion==currentVersion,_=>false
+        };
+        // A failed TCP guard discards this frame without invoking the sent callback.
+        // Keep the selection binding, but let a later move queue a fresh offer.
+        public bool Check(bool current)
+        {
+            if(!current)Interlocked.CompareExchange(ref _state,Dropped,Queued);
+            return current&&Volatile.Read(ref _state)!=Dropped;
+        }
+        public void MarkSent()=>Interlocked.CompareExchange(ref _state,Sent,Queued);
     }
 
     private sealed record DisconnectedPartyTicket(
@@ -741,23 +752,21 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         }
         if(liveParty.Members.Length>=liveParty.Settings.Capacity||ticket.ChannelId!=context.ChannelId)return;
         if(ticket.WaitForEndpoints&&!ReadyPeers(context,recipient,liveParty.Members[0].Identity))return;
-        if(dungeons is not null&&dungeons.HasActiveCohort(liveParty.Generation))
-        {
-            if(!dungeons.CanOfferRejoin(liveParty,ticket.OriginalRunId))return;
-        }
-        else if(liveParty.Members.Any(member=>!member.Identity.IsCurrent()))return;
+        bool CanOffer(LocalPartyRoster roster)=>dungeons is not null&&dungeons.HasActiveCohort(roster.Generation)
+            ?dungeons.CanOfferRejoin(roster,ticket.OriginalRunId)
+            :roster.Members.All(member=>member.Identity.IsCurrent());
+        if(!CanOffer(liveParty))return;
         var selection=(context.Session.Id,recipient.Epoch,recipient.SelectionGeneration);
-        if(ticket.Offer is {} previous&&previous.Recipient==selection
-            &&(previous.Sent||previous.RosterVersion==liveParty.Version))return;
+        if(ticket.Offer is {} previous&&previous.Recipient==selection&&previous.Covers(liveParty.Version))return;
         var offer=new RejoinOffer(selection,liveParty.Version);
         var queued=ticket with {Offer=offer,WaitForEndpoints=false};
         byte[] n1662=Frame(Client110PartyPackets.DisconnInfoNoticeOpcode,
             Client110PartyPackets.DisconnInfo110(liveParty.Id,(byte)Client110ChannelDirectoryPackets.DefaultServerGroup,checked((ushort)ticket.ChannelId),modeFlag:1));
-        bool Current()=>recipient.IsCurrent()&&DateTimeOffset.UtcNow<=queued.ExpiresAt
+        bool Current()=>offer.Check(recipient.IsCurrent()&&DateTimeOffset.UtcNow<=queued.ExpiresAt
             &&_disconnectedTickets.TryGetValue(key,out var current)&&ReferenceEquals(current,queued)
             &&world.For(recipient) is null&&world.FindById(queued.PartyId) is {Members.Length:>0} party
             &&party.Generation==queued.PartyGeneration&&party.Version==offer.RosterVersion
-            &&party.Members.Length<party.Settings.Capacity;
+            &&party.Members.Length<party.Settings.Capacity&&CanOffer(party));
         if(!_disconnectedTickets.TryUpdate(key,queued,ticket))return;
         bool accepted=false;
         try
