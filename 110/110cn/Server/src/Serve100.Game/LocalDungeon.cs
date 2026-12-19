@@ -1624,7 +1624,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                                 started.RunId,definition.Id,definition.ResourceHash,watcher.Hash,definition.MazeIndex,started.Seed,
                                 admitted.ToUnixTimeSeconds(),definition.WatcherReward!,selectedTickets){Gauge=gauge,Prion=prion.Debit};
                             nextAssets=LocalAssetMutations.PlanChange(account,assets,selectedTickets.Debits,[],new(),
-                                new(LocalWatcherRules.EntryKey(started.RunId),JsonSerializer.Serialize(input),"admitted"),next);
+                                new(LocalWatcherRules.EntryKey(started.RunId),JsonSerializer.Serialize(input),"admitted"),next,debitTime:admitted);
                         }
                         catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
                     }

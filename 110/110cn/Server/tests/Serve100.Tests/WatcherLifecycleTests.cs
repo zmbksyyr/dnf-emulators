@@ -21,6 +21,12 @@ internal static partial class WatcherLifecycleTests
             ()=>ConfirmSpecialRetry(LocalWatcherRules.Dungeon));
         yield return("110CN B57 dungeon Terminal Guide preserves uncollected gear when another ticket cannot replace gauge",
             ()=>ConfirmSpecialRetry(LocalWatcherRules.EndGuide));
+        yield return("110CN B62 dungeon Watcher spends a live timed pass before a retired fixed deadline",
+            ()=>WithWatcherExpiry(true,false,WatcherTimedPass));
+        yield return("110CN B62 dungeon Terminal Guide orders event stone stacks by slot when all deadlines are disabled",
+            ()=>WithWatcherExpiry(true,true,TerminalStoneOrder));
+        yield return("110CN B62 dungeon Watcher rejects expired tickets and retains reusable pass priority",
+            ()=>WithWatcherExpiry(false,false,WatcherExpiryGuards));
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
