@@ -111,40 +111,91 @@ public static class LocalPastQuestsRules
             foreach(ushort prereqId in LocalQuestsRules.Client110Level100PrerequisiteQuests)
                 if(flags.GetValueOrDefault(prereqId)==0)flags[prereqId]=1;
         }
-        var visited=new HashSet<ushort>();
-        var answers=new Dictionary<ushort,byte>();
-        void MarkAncestors(ushort id)
+        var visited=ImmutableHashSet<ushort>.Empty;
+        var answers=ImmutableDictionary<ushort,byte>.Empty;
+        var original=character.Gameplay.Quests;
+        int visits=0;
+
+        bool ReserveAnswers(LocalPastQuestDefinition route)
         {
-            token.ThrowIfCancellationRequested();
-            if(id is 0 or >=30000||!visited.Add(id))return;
-            if(catalog.TryGetValue(id,out var def)&&BranchMatches(def))
+            foreach(var (question,choice) in route.Answers)
             {
-                if(!def.Required.IsEmpty)
-                {
-                    var group=def.Required.FirstOrDefault(g=>g.All(r=>flags.GetValueOrDefault(r)!=0));
-                    if(group.IsDefault)group=def.Required[0];
-                    foreach(ushort reqId in group)MarkAncestors(reqId);
-                }
-                foreach(var ans in def.Answers)
-                {
-                    // An ordinary prerequisite (or the start quest) may have been visited first.
-                    // Collect every answer constraint, even when the node itself is already marked.
-                    if(ans.Quest is 0 or >=30000||ans.Answer==byte.MaxValue)
-                        throw new InvalidDataException("Invalid chapter answer prerequisite");
-                    byte flag=(byte)(ans.Answer+1);
-                    if(!answers.TryAdd(ans.Quest,flag)&&answers[ans.Quest]!=flag)
-                        throw new InvalidDataException("Chapter requires contradictory answers");
-                    MarkAncestors(ans.Quest);
-                }
-                foreach(ushort childId in def.Children)MarkAncestors(childId);
+                if(question is 0 or >=30000||choice==byte.MaxValue)
+                    throw new InvalidDataException("Invalid chapter answer prerequisite");
+                byte saved=original.Cleared.GetValueOrDefault(question);
+                if(saved!=0&&saved!=choice+1
+                    ||original.Active.GetValueOrDefault(question)?.Answer is {} selected&&selected!=choice
+                    ||answers.TryGetValue(question,out byte required)&&required!=choice+1)return false;
+                answers=answers.SetItem(question,(byte)(choice+1));
             }
-            if(flags.GetValueOrDefault(id)==0)flags[id]=1;
+            return true;
         }
 
-        if(startQuestId!=0)MarkAncestors(startQuestId);
-        MarkAncestors(endQuestId);
+        bool MarkGroup(ImmutableArray<ushort> group,bool alternative)
+        {
+            // Reserve every direct answer before descending into a sibling's earlier
+            // story merges. For example Q12167 can require Q3873 alongside Q21089.
+            foreach(ushort id in group)
+            {
+                if(!catalog.TryGetValue(id,out var q)||!BranchMatches(q))
+                {
+                    if(alternative&&flags.GetValueOrDefault(id)==0)return false;
+                    continue;
+                }
+                if(alternative&&flags.GetValueOrDefault(id)==0
+                    &&q.Collisions.Any(other=>flags.GetValueOrDefault(other)!=0||original.Active.ContainsKey(other)))return false;
+                if(!ReserveAnswers(q))return false;
+            }
+            foreach(ushort id in group)if(!MarkAncestors(id))return false;
+            return true;
+        }
+
+        bool MarkRequired(LocalPastQuestDefinition def)
+        {
+            if(def.Required.IsEmpty)return true;
+            if(def.Required.Length==1)return MarkGroup(def.Required[0],false);
+            var completed=def.Required.FirstOrDefault(g=>g.All(id=>flags.GetValueOrDefault(id)!=0));
+            if(!completed.IsDefault)return MarkGroup(completed,false);
+
+            // An eligible first step can still end at an incompatible earlier fork.
+            // Restore all provisional state before attempting the next PVF group.
+            var before=flags.ToImmutable();
+            var seen=visited;
+            var constraints=answers;
+            foreach(var group in def.Required)
+            {
+                if(MarkGroup(group,true))return true;
+                flags=before.ToBuilder();
+                visited=seen;
+                answers=constraints;
+            }
+            // Northmyre Q21095 also lists awakening award quests which deliberately
+            // do not enter PastQuests. Rejoin at the common Q3355 story only.
+            return def.Id==21095&&catalog.ContainsKey(3355)&&def.Required.Any(g=>g is [21096])
+                &&def.Required.All(g=>g.Length==1&&(!catalog.TryGetValue(g[0],out var q)||!BranchMatches(q)))
+                &&MarkAncestors(3355);
+        }
+
+        bool MarkAncestors(ushort id)
+        {
+            token.ThrowIfCancellationRequested();
+            if(id is 0 or >=30000||visited.Contains(id))return true;
+            // Bound retries as well as distinct visits within the native quest space.
+            if(++visits>=30000)throw new InvalidDataException("Chapter prerequisite search exceeds native bounds");
+            visited=visited.Add(id);
+            if(catalog.TryGetValue(id,out var def)&&BranchMatches(def))
+            {
+                if(!ReserveAnswers(def)||!MarkRequired(def))return false;
+                foreach(var ans in def.Answers)if(!MarkAncestors(ans.Quest))return false;
+                foreach(ushort childId in def.Children)if(!MarkAncestors(childId))return false;
+            }
+            if(flags.GetValueOrDefault(id)==0)flags[id]=1;
+            return true;
+        }
+
+        if(startQuestId!=0&&!MarkAncestors(startQuestId)||!MarkAncestors(endQuestId))
+            throw new InvalidDataException("Chapter has no matching prerequisite route");
         // Use the original state. Complete() may have supplied a first-choice default during this same GM operation.
-        var original=character.Gameplay.Quests;
         foreach(ushort id in visited)
         {
             byte saved=original.Cleared.GetValueOrDefault(id);
