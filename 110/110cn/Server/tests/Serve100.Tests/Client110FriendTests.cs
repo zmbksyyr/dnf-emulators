@@ -11,6 +11,9 @@ internal static partial class Client110FriendTests
 {
     public static IEnumerable<(string Name, Func<Task> Run)> Cases()
     {
+        yield return ("110CN B136 social queued add cannot write a reselected character list", () => FriendQueue(false, true));
+        yield return ("110CN B136 social queued removal cannot erase a reselected character friend", () => FriendQueue(true, true));
+        yield return ("110CN B136 social queued add permits movement by the original character", () => FriendQueue(false, false));
         yield return ("110CN B76 social delete preserves an identical friendship remade in the same second", () => DeleteRaceAsync(DeleteChange.Replaced));
         yield return ("110CN B76 social delete cannot erase an unrelated peer record", () => DeleteRaceAsync(DeleteChange.OtherPair));
         yield return ("110CN B76 social delete protects a new friendship after a legacy read", () => DeleteRaceAsync(DeleteChange.LegacyReplaced));
@@ -102,6 +105,41 @@ internal static partial class Client110FriendTests
         Check.Equal("peer", remote.Friends.Single().Memo);
         Check.Equal(0, notices.Count);
         Check.Bytes(Client110AccountFriendPackets.RejectedAck(21), frames.Single().Body);
+    }
+
+    private static async Task FriendQueue(bool remove, bool reselect)
+    {
+        var store = new FriendStore();
+        await using var session = new GameSession(16, new LocalClient110FriendExecutor(store, store, store, new SeedExecutor()));
+        var source = Character(53, "Self");
+        var target = Character(10, "Friend");
+        store.SetTarget(target);
+        var identity = LocalClient110FriendIdentity.From(1, store.Targets[target.Id].Account, target);
+        if (remove) source = source with { Gameplay = source.Gameplay with { Client110Friends = [identity] } };
+        await SeedAsync(session, store, source);
+        var assets = session.Snapshot.Get<LocalAssetsSnapshot>()!;
+        var channel = new LocalChannelState(LocalChannelKind.Town, true) { SelectionGeneration = 1 };
+        await session.SubmitAsync(new Seed(store.Account, assets, channel));
+        var moved = source with { X = 100 };
+        var next = store.Account with { Characters = [moved], Selected = moved };
+        var context = Context(session, out var frames);
+        var request = remove ? Packet(119, new PacketWriter().Block([]).U8(0).Block("Friend"u8).Bytes())
+            : Packet(290, new PacketWriter().U16(10).U8(1).Block("Friend"u8).Bytes());
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        Task<SessionResult> preceding;
+        Task<RouteResult> pending;
+        await using (await session.ReserveAsync(deadline.Token))
+        {
+            store.Seed(next, assets);
+            preceding = session.SubmitAsync(new Seed(next, assets,
+                channel with { SelectionGeneration = reselect ? 2 : 1 }), deadline.Token);
+            pending = new Client110FriendModule().HandleAsync(request, context, deadline.Token).AsTask();
+            Check.Equal(2, session.QueuedCommands);
+        }
+        await preceding;
+        Check.Equal(reselect ? "Client110FriendRejected" : "Client110FriendAdded", (await pending).Outcome);
+        Check.Equal(reselect ? remove : !remove, store.Account.Selected!.Gameplay.Client110Friends?.Contains(identity) == true);
+        Check.Equal(reselect ? 0 : 2, frames.Count);
     }
 
     private static async Task CharacterReplyAsync(ushort opcode, bool revision = false)
