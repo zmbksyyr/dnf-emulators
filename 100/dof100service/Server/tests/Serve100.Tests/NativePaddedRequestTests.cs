@@ -16,6 +16,7 @@ internal static class NativePaddedRequestTests
     {
         yield return("Native roster queries reject unavailable character state and resume after selection",RosterQueries);
         yield return("Native avatar town rows keep appearance, socket and following equipment boundaries",AvatarTownRows);
+        yield return("Native Mode1 ordinary worn rows carry enchant amplification and forge fields",TownActorEquipmentAttributes);
         yield return("Native avatar dyed and linked rows preserve both blocks and a full equipment set",AvatarVariableRows);
         yield return("Native avatar roster carries all twelve slots and keeps the next character aligned",AvatarRoster);
         yield return("Native avatar expanded bag fits 480 socketed dyed items and rejects oversized details",AvatarExpandedBag);
@@ -206,6 +207,36 @@ internal static class NativePaddedRequestTests
             }
             Check.Bytes([1,123,0,4,1,123,0,4],actor[(pos+26)..(pos+34)]);
             Check.Equal(pos+34+22,actor.Length);
+            return Task.CompletedTask;
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+    }
+
+    private static Task TownActorEquipmentAttributes()
+    {
+        bool previous=NativeGameCodec.Enabled;
+        NativeGameCodec.Enabled=true;
+        try
+        {
+            var raw=new byte[119];BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(14),3604);raw[18]=3;
+            var weapon=Equipment(12) with {Raw119=raw,Reinforcement=31,Forge=8,AmplificationType=3,AmplificationValue=100};
+            var hero=new LocalCharacterView(1,"TEST",0,100,0,0,new byte[92],true){Worn=[weapon]};
+            var actor=LocalEntryPackets.Mode1(hero,true);
+            Check.Equal((byte)1,actor[130]);
+            int row=131;
+            Check.Equal(3604u,BinaryPrimitives.ReadUInt32LittleEndian(actor.AsSpan(row+22)));
+            Check.Equal((byte)3,actor[row+26]);Check.Equal((byte)3,actor[row+27]);
+            Check.Equal((ushort)100,BinaryPrimitives.ReadUInt16LittleEndian(actor.AsSpan(row+28)));
+            Check.Equal((byte)8,actor[row+39]);
+            Check.Equal(131+103+50,actor.Length);
+            // Appearance rows use different meaning for their core; only ordinary
+            // equipment projects the enchant/amplify/forge fields into the compact row.
+            var avatarRaw=new byte[119];BinaryPrimitives.WriteUInt32LittleEndian(avatarRaw.AsSpan(14),9999);
+            var avatar=Equipment(0) with {Raw119=avatarRaw,Forge=8,AmplificationType=3,AmplificationValue=100};
+            var withAvatar=LocalEntryPackets.Mode1(hero with {Worn=[avatar]},true);
+            Check.True(withAvatar.AsSpan(131+22,5).IndexOfAnyExcept((byte)0)<0);
+            Check.True(withAvatar.AsSpan(131+27,3).IndexOfAnyExcept((byte)0)<0);
+            Check.Equal((byte)0,withAvatar[131+39]);
             return Task.CompletedTask;
         }
         finally{NativeGameCodec.Enabled=previous;}

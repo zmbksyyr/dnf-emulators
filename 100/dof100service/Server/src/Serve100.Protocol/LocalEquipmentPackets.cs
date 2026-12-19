@@ -81,6 +81,15 @@ public static class LocalEquipmentPackets
     public static byte[] NativeActorRow(LocalEquipmentView row)
     {
         var r=NativeActorCore(row,false);
+        // 原生 Mode1 的 103 字节普通装备行也携带附魔、增幅和锻造：
+        // 22..25 为附魔卡片 ID，26 为卡片升级数，27/28..29 为增幅类型/数值，39 为锻造等级。
+        // 这些与库存核心 raw119[14..18]、raw119[19..21]、raw119[0x57] 同义，不能只写耐久与强化。
+        var raw=row.Raw119;
+        if(row.Slot>11)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(22),BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(14,4)));
+            r[26]=raw[18];r[27]=row.AmplificationType;BinaryPrimitives.WriteUInt16LittleEndian(r.AsSpan(28),row.AmplificationValue);r[39]=row.Forge;
+        }
         if(row.Slot>11)return r;
         // 原生读取器在耐久后多读两个字节，借用模板后多读一个 U32。
         // 光环附加块在第 22 字节后，徽章孔和染色在第 30 字节后，即使为空也要写长度。
