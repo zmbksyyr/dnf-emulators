@@ -34,6 +34,12 @@ public static class Client110HostM2Tests
             OpenMailboxC96AndClaimMailC95AndChangeStateC134);
         yield return ("110CN Host M2 C324 recipient lookup 4B tail (no charId) and C94 player mail send with 188B N14 delta",
             RecipientLookupC324AndSendPlayerMailC94);
+        yield return ("110CN B82 mail C94 refuses a stack in the first unopened material slot", () => MailSourceSlot(94,153,false));
+        yield return ("110CN B82 mail C315 cannot debit crystals and postage for a closed second source", () => MailSourceSlot(315,176,false));
+        yield return ("110CN B82 mail cross-account planning cannot use an unopened source", () => MailPlanSlot(true));
+        yield return ("110CN B82 mail prepared append rechecks the attachment source against capacity", () => MailPlanSlot(false));
+        yield return ("110CN B82 mail C94 permits the last open material slot", () => MailSourceSlot(94,152,true));
+        yield return ("110CN B82 mail C315 permits a quick slot and a fixed shared crystal slot together", () => MailSourceSlot(315,8,true));
         yield return ("110CN B70 mail C94 same recipient case change cannot charge twice", () => RecipientCaseRetry(94, false, false));
         yield return ("110CN B70 mail C315 same recipient case change preserves escrow and quota", () => RecipientCaseRetry(315, false, false));
         yield return ("110CN B70 mail different recipient with the same sequence still gets a letter", () => RecipientCaseRetry(94, false, false, changeRecipient: true));
@@ -888,6 +894,70 @@ public static class Client110HostM2Tests
         Check.Equal("Hello 110CN", delivered.Body);
         Check.Equal(1000u, delivered.Gold);
         Check.Equal(4u, delivered.Attachments.Single().Asset.Count);
+    }
+
+    private static async Task MailSourceSlot(ushort opcode, ushort slot, bool open)
+    {
+        await using var h = new HostHarness();
+        var material = MakeStackAsset(MaterialTemplate, 0, slot, 10);
+        var crystal = MakeStackAsset(ClearCubeTemplate, 0, 367, 20);
+        h.SeedCharacter(1, "Sender110", 0, 110, 0, true, gold: 100000, items: [material, crystal]);
+        h.SeedCharacter(2, "Recv110", 2, 85, 3, true);
+        await h.EnterTownReadyAsync();
+        h.Sent.Clear();
+        var before = h.Session.Snapshot.Get<LocalAssetsSnapshot>()!;
+        var quota = h.Store.Account.Selected!.Gameplay.MailSendQuota;
+        var request = new PacketWriter(64).Block("Recv110"u8).U32(1000);
+        if (opcode == 315) request.U8(2).U8(36).U16(367).U32(ClearCubeTemplate.TemplateId).U32(2);
+        request.U8(0).U16(slot).U32(MaterialTemplate.TemplateId).U32(4);
+        ushort seq = await h.DispatchAsync(opcode, request.Block("parcel"u8).U32(0).U8(1).Bytes());
+        var ack = h.Sent.Single(p => p.Class == 1 && p.Opcode == opcode && p.Sequence == seq);
+        var after = h.Session.Snapshot.Get<LocalAssetsSnapshot>()!;
+        var mailbox = h.Store.Account.Characters.Single(c => c.Id == 2).Gameplay.Mailbox;
+        if (!open)
+        {
+            Check.True(ack.Body is [0, _, _]);
+            Check.Equal(1, h.Sent.Count);
+            Check.True(LocalItemRules.SameAssets(before, after));
+            Check.True(mailbox.Mails.IsEmpty && h.Session.Snapshot.Get<LocalPlayerMailReplay>() is null);
+            Check.Equal(quota, h.Store.Account.Selected!.Gameplay.MailSendQuota);
+            return;
+        }
+        Check.Bytes([1], ack.Body);
+        Check.Equal(opcode == 315 ? 96950L : 97950L, after.Gold);
+        Check.Equal(6u, after.Items.Single(r => r.InstanceId == material.InstanceId).Count);
+        Check.Equal(opcode == 315 ? 18u : 20u, after.Items.Single(r => r.InstanceId == crystal.InstanceId).Count);
+        Check.Equal(opcode == 315 ? 2 : 1, mailbox.Mails.Single().Attachments.Length);
+    }
+
+    private static async Task MailPlanSlot(bool crossAccount)
+    {
+        await using var h = new HostHarness();
+        h.SeedCharacter(1, "Sender110", 0, 110, 0, true, gold: 100000,
+            items: [MakeStackAsset(MaterialTemplate, 0, 153, 10)]);
+        h.SeedCharacter(2, "Recv110", 2, 85, 3, true);
+        await h.EnterTownReadyAsync();
+        var account = h.Store.Account;
+        var assets = h.Session.Snapshot.Get<LocalAssetsSnapshot>()!;
+        var command = new LocalPlayerMailSendCommand(33, "Recv110", 0, [new(0,153,MaterialTemplate.TemplateId,4)], "parcel");
+        var policy = new TestPlayerMailPolicy();
+        var opened = assets with { BagExpansion = 8 };
+        var id = Guid.NewGuid();
+        if (crossAccount)
+        {
+            var other = new LocalAccountSnapshot("cloud:92", Guid.NewGuid(), 1, LocalEntryPhase.CharacterList,
+                [account.Characters.Single(c => c.Id == 2)], null);
+            LocalPlayerMailPlan Plan(LocalAssetsSnapshot source) =>
+                LocalPlayerMailRules.PlanToRecipient(account, source, other, 2, command, policy, 1770000000, id);
+            Check.Equal(6u, Plan(opened).Assets.Items.Single().Count);
+            Check.Throws<LocalPlayerMailRejectedException>(() => Plan(assets));
+            return;
+        }
+        var plan = LocalPlayerMailRules.Plan(account, opened, command, policy, 1770000000, id);
+        LocalPlayerMailValidation.ValidatePlan(account, opened, plan);
+        // Keep the proposed capacity equal to the actual one so only source eligibility differs.
+        var closed = plan with { Assets = plan.Assets with { BagExpansion = assets.BagExpansion } };
+        Check.Throws<InvalidDataException>(() => LocalPlayerMailValidation.ValidatePlan(account, assets, closed));
     }
 
     private static async Task RecipientCaseRetry(ushort opcode, bool changeBody, bool changeSequence, bool changeRecipient = false)
