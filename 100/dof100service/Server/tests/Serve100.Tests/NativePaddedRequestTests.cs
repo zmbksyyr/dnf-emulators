@@ -277,7 +277,7 @@ internal static class NativePaddedRequestTests
             // The support, mileage and other town notifications keep their original order.
             // This account has no return-event entitlement or claim state.
             ushort[] expected=[426,402,1616,539,538,2035,1981,1807,1808,1809,1810,1977,1978,1980,2078,413,
-                2091,1850,1851,1852,1863,36,344,344,344,344,344,1331,345,1763,1883,183,1896];
+                2091,1850,1851,1852,1863,476,2047,36,344,344,344,344,344,1331,345,1763,1883,183,1896];
             var frames=new List<WirePacket>();
             var logs=new List<string?>();
             var context=new RouteContext(session,(bytes,_)=>
@@ -381,6 +381,7 @@ internal static class NativePaddedRequestTests
                 await Single(433,[],7,8);
                 await Single(433,new byte[16],7,8);
                 await Send(433,[6,1,2,3,4,5,6]);
+                // 本夹具唯一角色为 22 级：不是满级远征候选，选角前保持已证的 112 字节短表。
                 Check.Equal(112,frames.Single().Body.Length);
                 await Single(637,[],0,8);
                 await Single(637,new byte[16],2,8);
@@ -389,6 +390,12 @@ internal static class NativePaddedRequestTests
             }
             await session.SubmitAsync(new LocalSelectCommand(0));
             Check.True(session.Snapshot.Get<LocalAccountSnapshot>()!.Selected is not null);
+            if(NativeFinishedModule.FirstLoginMode)
+            {
+                // 选角后仍是同一个 22 级角色，C433 不得凭空多出候选行。
+                await Send(433,[6,1,2,3,4,5,6]);
+                Check.Equal(112,frames.Single().Body.Length);
+            }
             await Send(201,[]);
             Check.Equal((ushort)143,frames.Single().Opcode); // forwarded to the original test handler
             if(NativeFinishedModule.FirstLoginMode)

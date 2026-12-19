@@ -17,7 +17,7 @@ public static class InputPreflight
     public const string BaselineCommit="7f33f79ceec144909f5a5f4a3bab8885ea090964";
     public const string EvidenceManifestSha256="3E4EAC61A2B99FF50DDD435C972A66EA0EE30EAE8619660617708CD285B0962D";
     private const string ProfileSha256="DF01E9A78304C92F9F00A6B8C596F3EBADD4F5C5B20D2051A6A5EC019B25305A";
-    private const string ChannelSha256="9396598201BE4FD8479E16432CBF136A2529B5DA2785ABE6B3BF6D3359722793";
+    private const string ChannelSha256="6AEF9B586E3E15979A68AB0D82357DE0A012F10793A0B98F07CFCEB188C1885F";
 
     public static async Task<InputPreflightReport> CheckAsync(EffectiveConfiguration effective,string? evidenceRootOverride=null,CancellationToken token=default)
     {

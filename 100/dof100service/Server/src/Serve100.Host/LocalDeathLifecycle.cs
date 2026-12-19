@@ -73,7 +73,9 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                 var card=snapshot.Get<LocalDungeonSettlementState>();
                 bool cardDue=LocalDungeonSettlementRules.CardTimeoutDue(card,run,_time);
                 bool abaddonDue=LocalAbaddonMechanicsRules.Due(run,_time.GetTimestamp(),_time.TimestampFrequency);
-                if(run?.Death is null&&!ritualDue&&!countdownDue&&!cardDue&&!abaddonDue)continue;
+                bool spiritDue=run is {Definition.SpiritHeaven:not null,SpiritTimedOut:false,Phase:LocalDungeonPhase.Ready,SpiritLoadedAtTimestamp:>0}
+                    &&LocalSpiritHeavenRules.Advance(run,System.Diagnostics.Stopwatch.GetTimestamp(),System.Diagnostics.Stopwatch.Frequency) is not null;
+                if(run?.Death is null&&!ritualDue&&!countdownDue&&!cardDue&&!abaddonDue&&!spiritDue)continue;
                 await LocalRevivalModule.ProjectionGate.WaitAsync(token);
                 try
                 {
@@ -83,6 +85,14 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                         if(tick.Outcome is LocalRevivalOutcome returned)await LocalRevivalModule.SendAsync(returned,context,0,42,token);
                         else if(tick.Outcome is not LocalAbaddonMechanicsOutcome {Status:"Failed" or "Ignored"})
                             throw new ProtocolException("Abaddon clock failed to commit its current failure or return");
+                    }
+                    if(spiritDue)
+                    {
+                        var tick=await context.Session.SubmitAsync(new LocalSpiritHeavenClockCommand(run!.RunId),token);
+                        if(tick.Outcome is LocalDungeonOutcome {Result:LocalDungeonStatus.SpiritHeavenIdle}) { }
+                        else if(tick.Outcome is LocalDungeonOutcome spirit)
+                            await LocalDungeonFlow.ProjectSpiritClockAsync(spirit,context,token);
+                        else throw new ProtocolException("Spirit Heaven clock has no current dungeon outcome");
                     }
                     if(cardDue)
                     {
@@ -124,7 +134,7 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                     // A timed-out ritual may already have torn the dungeon
                     // down. Read the now-published death owner again.
                     run=context.Session.Snapshot.Get<LocalDungeonState>();
-                    if(run?.Death is not null&&!LocalAbaddonMechanicsRules.Failed(run))
+                    if(run?.Death is not null&&run.Definition?.SpiritHeaven is null&&!LocalAbaddonMechanicsRules.Failed(run))
                     {
                         var result=await context.Session.SubmitAsync(new LocalDeathExpiryCommand(run.RunId,run.DeathCycle),token);
                         if(result.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned or LocalRevivalStatus.Revived} outcome)

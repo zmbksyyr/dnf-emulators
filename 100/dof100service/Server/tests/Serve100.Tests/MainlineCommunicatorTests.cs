@@ -25,9 +25,10 @@ internal static class MainlineCommunicatorTests
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Mainline communicator actual12121 item12122 scene and12123 dependency stay resource-bound",ActualResources);}
-    private static Task ActualResources()
+    private static async Task ActualResources()
     {
-        using var provider=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
         var quests=new LocalQuestCatalog(provider);quests.Prepare(new ushort[]{12121,12122,12123});var q=quests.Get(Id)!;
         Check.True(LocalCommunicatorRules.Supported(q),q.UnsupportedReason??"communicator resources");
         Check.True(quests.Get(12121)!.Rewards.Any(r=>r.Template==10312154&&r.Count==1));
@@ -36,15 +37,45 @@ internal static class MainlineCommunicatorTests
         var templates=new LocalPvfItemTemplates(provider);templates.Prepare(new uint[]{10312154});var template=templates.Get(10312154)!;
         Check.True(template is not null);Check.Equal((ushort)65,template!.FirstBagSlot);Check.Equal((ushort)120,template.LastBagSlot);
         Check.Equal((byte)96,template.MinimumLevel);Check.Equal(1U,template.StackLimit);
+        Check.Equal(template.ResourceHash,q.CommunicatorTarget.ItemHash);
         string item=provider.ReadText("stackable/10312001/10312154.stk",1024*1024);
         Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(10312154,false,item,new('A',64)));
         Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(10312155,false,item,template.ResourceHash));
         Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(10312154,false,item.Replace("3000","3001"),template.ResourceHash));
-        return Task.CompletedTask;
+        var catalog=new LocalCommerceCatalog(provider);bool previous=ResourcePins.Strict;
+        try{ResourcePins.Strict=!string.Equals(config.Settings["Resources:StrictContentPins"],"false",StringComparison.OrdinalIgnoreCase);catalog.Prepare();}
+        finally{ResourcePins.Strict=previous;}
+        var f=await QuestCinematicTests.Fixture.Create("communicator-shop");var c=f.Account.Selected!;
+        await f.Save(c with {Level=96,Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.SetItem(12121,1)}}});
+        var purchase=new LocalNpcBuyCommand(25,10312154,1,100000198,100000311);
+        Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(f.Account.Selected!,purchase.Npc,purchase.Shop,purchase.Template));
+        await f.Position(76,0,1783,300);
+        var offer=catalog.ResolveNpc(f.Account.Selected!,purchase.Npc,purchase.Shop,purchase.Template);
+        Check.Equal(10000u,offer.UnitPrice);Check.True(offer.Materials.IsEmpty&&!offer.Equipment);
+        var wallet=LocalAssetsRules.PlanChange(f.Account,f.Assets,[],[],new(Gold:10000-f.Assets.Gold));
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,wallet,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var executor=new LocalCommerceExecutor(f.Store,catalog,templates,new FoundationExecutor());
+        var bought=await NpcPurchaseTests.Buy(f,executor,purchase);
+        var source=f.Assets.Items.Single(r=>r.Template.TemplateId==10312154);
+        Check.Equal(0L,f.Assets.Gold);Check.Equal(1u,source.Count);Check.Equal(template.ResourceHash,source.Template.ResourceHash);
+        var context=f.Context();
+        var replay=await executor.ExecuteAsync(purchase,new(f.Account.OwnerGuid,context.Snapshot with
+            {Modules=context.Snapshot.Modules!.SetItem(typeof(LocalCommerceReplay),bought.Replay!)}),default);
+        Check.True(replay.Prepared is null&&replay.Outcome is LocalCommerceOutcome {Result:LocalCommerceStatus.Replayed});
+        var denied=await executor.ExecuteAsync(purchase with {Sequence=26},f.Context(),default);
+        Check.True(denied.Prepared is null&&denied.Outcome is LocalCommerceOutcome {Result:LocalCommerceStatus.Rejected});
+        await f.Reconnect(Guid.NewGuid());
+        Check.Equal(0L,f.Assets.Gold);Check.True(LocalItemRules.Same(source,f.Assets.Items.Single(r=>r.Template.TemplateId==10312154)));
     }
     private static byte[] Body(ushort slot)=>new PacketWriter(19).U16(slot).U8(0).U32(0).U32(239).U32(0).U32(0).Bytes();
     private static Task Wire()
     {
+        var original=Definition().CommunicatorTarget! with {ItemHash=LocalCommunicatorTarget.OriginalItemHash};
+        var alternate=original with {ItemHash=LocalCommunicatorTarget.AlternateItemHash};
+        Check.True(original.MatchesItem(original.ItemHash)&&!original.MatchesItem(alternate.ItemHash));
+        Check.True(alternate.MatchesItem(alternate.ItemHash)&&alternate.MatchesItem(original.ItemHash));
+        Check.True(!alternate.MatchesItem(new string('F',64)));
         byte[] known=Convert.FromHexString("69000000000000EF0000000000000000000000");
         var useEcho=LocalQuestsPackets.ReadTrigger(Convert.FromHexString("21005A2F100000"));
         var meetEcho=LocalQuestsPackets.ReadTrigger(Convert.FromHexString("21005A2F200000"));

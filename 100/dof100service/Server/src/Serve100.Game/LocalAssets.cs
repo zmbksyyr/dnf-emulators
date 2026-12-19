@@ -45,7 +45,7 @@ public sealed record LocalAssetsSnapshot(Guid Owner, long Epoch, ushort Characte
     public LocalEquippedWeapon? Equipped=>Weapons.SingleOrDefault(w=>w.Location==3&&w.Slot==12)?.Weapon;
     public ImmutableArray<LocalItemAsset> Worn=>LocalItemRules.All(this).Where(row=>row.Location==3).OrderBy(row=>row.Slot).ToImmutableArray();
 }
-public enum LocalAssetsStatus { Projected, Moved, Replayed, Rejected, LeaseLost, PersistenceFailure, Sorted }
+public enum LocalAssetsStatus { Projected, Moved, Replayed, Rejected, LeaseLost, PersistenceFailure, Sorted, Protected }
 public sealed record LocalAssetsOutcome(LocalAssetsStatus Result, LocalAccountSnapshot Account, LocalAssetsSnapshot? Assets,
     LocalAssetMoveResult? Move=null, bool Apply=false, bool ApplyAccount=false, string? Reason=null) : IModuleOutcome
 {
@@ -66,6 +66,9 @@ public interface IPreparedLocalAssetsWrite : IDisposable
 }
 public interface ILocalAssetsStore
 {
+    ValueTask<IPreparedLocalAssetsWrite> PrepareItemProtectionAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalItemProtectionTarget target,CancellationToken token)
+        =>throw new NotSupportedException("Native item protection storage is unavailable");
     ValueTask<IPreparedLocalAssetsWrite> PrepareTutorialCompletionAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalTutorialCompletionPlan plan,CancellationToken token)
         =>throw new NotSupportedException("Tutorial completion requires an atomic durable store");
     ValueTask<IPreparedLocalAssetsWrite> PrepareNpcPurchaseAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
@@ -338,7 +341,7 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is not (LocalAssetsReadCommand or LocalAssetsMoveCommand or LocalInventorySortCommand or LocalSharedMaterialImportCommand or LocalInventoryExpiryCommand or LocalMegaphoneCommand))return await inner.ExecuteAsync(command,context,token);
+        if(command is not (LocalAssetsReadCommand or LocalAssetsMoveCommand or LocalInventorySortCommand or LocalItemProtectionCommand or LocalSharedMaterialImportCommand or LocalInventoryExpiryCommand or LocalMegaphoneCommand))return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>() ?? LocalAccountSnapshot.Empty(context.SessionId);
         var previous=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalAssetsStatus status,string? reason=null)=>new("LocalAssets",new LocalAssetsOutcome(status,account,previous,Reason:reason));
@@ -396,6 +399,17 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                 try{return new("LocalAssets",Prepared:new Prepared(sorting,account,before,sorted,null,LocalAssetsStatus.Sorted));}
                 catch{sorting.Dispose();throw;}
             }
+            if(command is LocalItemProtectionCommand protection)
+            {
+                if(!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
+                    return Result(LocalAssetsStatus.Rejected,"Item protection requires a ready town");
+                var target=LocalItemProtectionRules.Plan(before,protection);
+                IPreparedLocalAssetsWrite protectionWrite;
+                try{protectionWrite=await store.PrepareItemProtectionAsync(account,before,target,token);}
+                catch(NotSupportedException){return Result(LocalAssetsStatus.Rejected,"Native item protection storage is unavailable");}
+                try{return new("LocalAssets",Prepared:new ProtectionPrepared(protectionWrite,account,before,target));}
+                catch{protectionWrite.Dispose();throw;}
+            }
             var request=((LocalAssetsMoveCommand)command).Move;
             if(!LocalAssetsRules.CanMoveEquipment(account,context.Snapshot.Get<LocalDungeonState>(),request,context.Snapshot.Get<LocalTownRecovery>()))
                 return Result(LocalAssetsStatus.Rejected,"Moves require a ready town or equipment exchange in a loaded dungeon room");
@@ -449,6 +463,30 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                 throw new InvalidDataException("Prepared assets differ from the authorized complete container move");
             Success=new("LocalAssets",new LocalAssetsOutcome(status,proposedAccount,proposedAssets,move,true,true));
             _failure=new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.PersistenceFailure,before,assets,Reason:"Commit"));
+        }
+        public CommandEffect? Commit()
+        {try{_write.Commit();return null;}catch(LocalEntryPersistenceException){Dispose();return _failure;}}
+        public void Dispose(){if(Interlocked.Exchange(ref _disposed,1)==0)_write.Dispose();}
+    }
+    private sealed class ProtectionPrepared : IPreparedCommandEffect
+    {
+        private readonly IPreparedLocalAssetsWrite _write;
+        private readonly CommandEffect _failure;
+        private int _disposed;
+        public CommandEffect Success { get; }
+        public ProtectionPrepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot account,LocalAssetsSnapshot before,
+            LocalItemProtectionTarget target)
+        {
+            _write=write;
+            var proposedAccount=write.ProposedAccount;var proposedAssets=write.ProposedAssets;
+            var expectedAssets=LocalItemProtectionRules.Project(before,target);
+            var expectedAccount=LocalAssetsRules.ProposedGameplayAccount(account,before,account.Selected!,expectedAssets);
+            LocalAssetsRules.Validate(proposedAssets,proposedAccount);
+            if(!LocalAssetsRules.SameAccountFacts(proposedAccount,expectedAccount)
+                ||!LocalItemRules.SameAssets(proposedAssets,expectedAssets)||!proposedAssets.Current(expectedAccount))
+                throw new InvalidDataException("Prepared item protection differs from the authorized native protection change");
+            Success=new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Protected,proposedAccount,proposedAssets,Apply:true,ApplyAccount:true));
+            _failure=new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.PersistenceFailure,account,before,Reason:"Commit"));
         }
         public CommandEffect? Commit()
         {try{_write.Commit();return null;}catch(LocalEntryPersistenceException){Dispose();return _failure;}}

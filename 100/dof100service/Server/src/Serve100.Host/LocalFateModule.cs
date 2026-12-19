@@ -132,8 +132,20 @@ public static class LocalFateModule
                 uint kind;
                 try{kind=LocalFatePackets.ReadEvent4170(packet.Body);}
                 catch(ProtocolException){return new("LocalEvent4170Ignored","Malformed event report");}
-                if(kind is not (0 or 1 or 8))
+                if(kind is not (0 or 1 or 2 or 8))
                     return new("LocalEvent4170Ignored",$"Unverified event action {kind}");
+                if(kind==2)
+                {
+                    // 20261219-020449: action 2 is the timed mining start. The
+                    // client reports (timestamp, zero, duration=2880); we stamp
+                    // the three state pushes with server time and grant nothing.
+                    uint now=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                    await Send(context,packet.Sequence,0,1982,LocalFatePackets.Event4170MiningState(now),token);
+                    await Send(context,packet.Sequence,0,1985,LocalFatePackets.Event4170MiningTimer(now),token);
+                    await Send(context,packet.Sequence,0,1983,LocalFatePackets.Event4170MiningBoard(now),token);
+                    await Send(context,packet.Sequence,1,681,LocalFatePackets.Event4170Reply(kind),token);
+                    return new("LocalEvent4170MiningStarted","kind=2");
+                }
                 if(kind==8)
                 {
                     var snapshot=context.Session.Snapshot;
@@ -145,7 +157,15 @@ public static class LocalFateModule
                     if(FirstTimerUpdate(context.Session,BinaryPrimitives.ReadUInt32LittleEndian(packet.Body[8..])) is {} timer)
                         await Send(context,packet.Sequence,0,1984,timer,token);
                 }
-                await Send(context,packet.Sequence,1,681,LocalFatePackets.Event4170Reply(kind),token);
+                // A newly opened ordinary channel connection reports action 0;
+                // the observed reply is the same success echo as action 1.
+                // The two duel lobby endpoints keep their distinct native reply.
+                // An unbound context (channel 0) is not a channel connection.
+                bool channelInitial=kind==0&&context.ChannelId>0
+                    &&context.ChannelId is not (LocalChannelCatalog.FreeDuelId or LocalChannelCatalog.RankedDuelId)
+                    &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null,Phase:not LocalEntryPhase.CharacterList};
+                await Send(context,packet.Sequence,1,681,channelInitial
+                    ?LocalFatePackets.Event4170Success(0):LocalFatePackets.Event4170Reply(kind),token);
                 return new(kind is 1 or 8?"LocalEvent4170Acknowledged":"LocalEvent4170Rejected",$"kind={kind}");
             }
             var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();

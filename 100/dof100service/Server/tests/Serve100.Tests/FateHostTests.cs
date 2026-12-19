@@ -99,12 +99,12 @@ internal static class FateHostTests
             },(_,_)=>ValueTask.CompletedTask);
             WirePacket Packet(byte[] body)=>PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,681,47,body),
                 TransportKind.Game,PacketDirection.ClientToServer);
-            async Task Report(string hex)
+            async Task Report(string hex,int trim=12)
             {
                 frames.Clear();
                 var body=Convert.FromHexString(hex);
-                Check.True(probe.Accepts(Packet(body))&&probe.Accepts(Packet(body[..12])));
-                Check.True(!probe.Accepts(Packet(body[..11]))&&!probe.Accepts(Packet([..body[..12],1])));
+                Check.True(probe.Accepts(Packet(body))&&probe.Accepts(Packet(body[..trim])));
+                Check.True(!probe.Accepts(Packet(body[..(trim-1)]))&&!probe.Accepts(Packet([..body[..trim],1])));
                 await handler.HandleAsync(Packet(body),context,default);
                 Check.True(frames.All(p=>p.Sequence==47));
             }
@@ -115,6 +115,27 @@ internal static class FateHostTests
             await Report("4A10000008000000CF8B236B00000000");
             Check.Equal((ushort)681,frames.Single().Opcode);
             Check.Bytes([1,0x4A,0x10,0,0,8,..new byte[42]],frames.Single().Body);
+            // 20261219-020449: the real action 2 shape is 32 bytes; the 20-byte
+            // operand block is followed by native zero padding. It must emit
+            // N1982 -> N1985 -> N1983 -> ACK681 with one shared server stamp.
+            var miningRequest="4A10000002000000A677256B00000000400B0000000000000000000000000000";
+            await Report(miningRequest,20);
+            Check.True(frames.Select(p=>(p.Class,p.Opcode)).SequenceEqual(
+                new (byte,ushort)[]{(0,1982),(0,1985),(0,1983),(1,681)}));
+            var stamp=BinaryPrimitives.ReadUInt32LittleEndian(frames[0].Body.AsSpan(4));
+            Check.True(stamp>0);
+            foreach(var push in frames.Take(3))
+            {
+                Check.Equal(stamp,BinaryPrimitives.ReadUInt32LittleEndian(push.Body.AsSpan(4)));
+                Check.Equal(2u,BinaryPrimitives.ReadUInt32LittleEndian(push.Body));
+            }
+            Check.Equal(80,frames[0].Body.Length);
+            Check.Equal(16,frames[1].Body.Length);
+            Check.Equal(224,frames[2].Body.Length);
+            Check.Equal(2880u,BinaryPrimitives.ReadUInt32LittleEndian(frames[1].Body.AsSpan(8)));
+            Check.Equal(1u,BinaryPrimitives.ReadUInt32LittleEndian(frames[0].Body.AsSpan(8)));
+            Check.Equal(5u,BinaryPrimitives.ReadUInt32LittleEndian(frames[0].Body.AsSpan(16)));
+            Check.Bytes([1,0x4A,0x10,0,0,2,..new byte[42]],frames[3].Body);
             foreach(var (action,width) in new (uint,int)[]{(0,12),(1,12),(2,20),(3,16),(4,20),(5,16),(6,20),(7,16),(8,12),(9,16),(10,12),(11,16)})
             {
                 byte[] input=new byte[width];BinaryPrimitives.WriteUInt32LittleEndian(input,4170);
@@ -124,7 +145,7 @@ internal static class FateHostTests
                 Check.True(!probe.Accepts(Packet(input[..^1]))&&!probe.Accepts(Packet([..input,1])));
                 var padded=new byte[width==20?32:16];input.CopyTo(padded,0);
                 Check.True(probe.Accepts(Packet(padded)));
-                if(action is 0 or 1 or 8)continue;
+                if(action is 0 or 1 or 2 or 8)continue;
                 frames.Clear();
                 await handler.HandleAsync(Packet(input),context,default);
                 Check.Equal(0,frames.Count);
@@ -135,6 +156,9 @@ internal static class FateHostTests
             var a=f.Account;var runId=Guid.NewGuid();
             await session.SubmitAsync(new Seed4170(a,LocalDungeonState.Empty,new LocalFateState(a.OwnerGuid,a.Epoch,a.Selected!.Id,Guid.Empty,[])));
             var snapshot=session.Snapshot;
+            // 校验一次新建普通频道连接的动作 0 成功回显（当前频道 19 已选角）。
+            await Report("4A100000000000009467226B00000000");
+            Check.Bytes([1,0x4A,0x10,0,0,0,..new byte[42]],frames.Single().Body);
             uint due=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()-2);
             byte[] Login(uint deadline)
             {

@@ -285,9 +285,19 @@ public static class LocalCommerceModule
                 case LocalMailReadCommand:
                     await Ack(LocalMailPackets.OpenAccepted(LocalMailboxRules.Project(outcome.Account.Selected!.Gameplay.Mailbox).NotLoaded));await Mail(true);break;
                 case LocalMailClaimCommand:
-                    await Ack(LocalCommercePackets.Claimed(outcome.Claims));await Bag();await Mail();break;
+                    // Native claim order: bag delta, claim ACK, claimed-mail removal list. The client
+                    // then asks to delete fully claimed letters with C134 state 0; nothing else is pushed.
+                    await Notice(14,ClaimBagUpdate(outcome));
+                    await Ack(LocalCommercePackets.Claimed(outcome.Claims));
+                    await Notice(98,LocalMailPackets.Removed(outcome.Claims.Select(claim=>claim.Mail).Distinct().ToArray()));
+                    if(outcome.Grants.Any(grant=>grant.Location==LocalItemRules.PetConsumableLocation))
+                        await Notice(13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets));
+                    if(outcome.Grants.Any(grant=>grant.Location==LocalMedalInventory.Location))
+                        await Notice(13,LocalAssetsModule.MedalPacket(assets));
+                    break;
                 case LocalMailChangeCommand change:
-                    await Ack(LocalCommercePackets.MailChanged(change.Ids,change.State));await Mail();break;
+                    await Ack(LocalCommercePackets.MailChanged(change.Ids,change.State));
+                    if(change.State!=0)await Mail();break;
                 default:throw new ProtocolException("Commerce wire command unsupported");
             }
             return new("LocalCommerce"+outcome.Result);
@@ -501,6 +511,17 @@ public static class LocalCommerceModule
             throw new ProtocolException("Mail alarm differs from its current committed mailbox");
         if(plan.Count is {} count)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,99,sequence,LocalMailPackets.AlarmCount(count)),token);
         await context.Session.SubmitAsync(new LocalMailAlarmSentCommand(plan),token);
+    }
+    // NOTI14 carries absolute post-claim rows for the ordinary bag. Only rows actually
+    // changed by this claim are sent, plus the wallet row when a claimed letter carries gold.
+    private static byte[] ClaimBagUpdate(LocalCommerceOutcome outcome)
+    {
+        var assets=outcome.Assets??throw new ProtocolException("Mail claim omitted its committed assets");
+        var changed=outcome.Grants.Where(grant=>grant.Location==0).Select(grant=>grant.InstanceId).ToHashSet();
+        var rows=LocalItemRules.All(assets).Where(row=>row.Location==0 && changed.Contains(row.InstanceId)).Select(View).ToArray();
+        var mailbox=outcome.Account.Selected!.Gameplay.Mailbox;
+        bool wallet=outcome.Claims.Any(claim=>mailbox.Mails.Any(mail=>mail.MailId==claim.Mail && mail.Gold>0));
+        return LocalAssetsPackets.OrdinaryBagUpdate(wallet?checked((uint)assets.Gold):null,rows);
     }
     private static LocalMailView[] Mails(LocalMailboxPage page)=>page.Mails.Select(m=>new LocalMailView(m.MailId,m.Sender,m.Body,m.Gold,m.Created,
         m.Attachments.Select(a=>new LocalMailAttachmentView(a.ClaimId,new(a.Asset.Slot,a.Asset.Template.TemplateId,a.Asset.Template.Kind==LocalItemKind.Stackable?a.Asset.Count:a.Asset.Attributes.QualitySeed,

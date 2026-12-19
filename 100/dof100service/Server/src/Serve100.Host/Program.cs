@@ -128,7 +128,7 @@ public static class Program
             string? pvfSha256=null;
             if(gameplay.LocalAccountEnabled)
             {
-                options.ConfigureLocalGameChannels(includeRaids:options.NativeGameCodec,includeTowns:options.NativeGameCodec);
+                options.ConfigureLocalGameChannels(includeRaids:options.NativeGameCodec,includeTowns:options.NativeGameCodec,includeCatalog:options.NativeGameCodec);
                 string? clientDirectory=string.IsNullOrWhiteSpace(gameplay.ClientDirectory)?null:Path.GetFullPath(gameplay.ClientDirectory,root);
                 var pvfIdentity=await PvfStartupIntegrity.CheckAsync(effective.PvfPath,clientDirectory,builder.Configuration["Resources:PvfSha256"]);
                 pvfSha256=pvfIdentity.Server.Sha256;
@@ -284,7 +284,7 @@ public static class Program
                     builder.Services.AddSingleton(sp=>new LocalGhentSpecialRewardCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalPvfItemTemplates>()));
                     builder.Services.AddSingleton<ILocalDungeonSpecialRewardCatalog>(sp=>sp.GetRequiredService<LocalGhentSpecialRewardCatalog>());
                 }
-                var channels=LocalChannelCatalog.Read(Path.GetFullPath(gameplay.ChannelScript,root),includeOculus:true,includeRaids:options.NativeGameCodec,includeTowns:options.NativeGameCodec);
+                var channels=LocalChannelCatalog.Read(Path.GetFullPath(gameplay.ChannelScript,root),includeOculus:true,includeRaids:options.NativeGameCodec,includeTowns:options.NativeGameCodec,publishAll:options.NativeGameCodec);
                 if(options.HttpPort!=0)
                 {
                     // 外网多账号：令牌经原生 1/1 登录请求带上来，只有原生 codec 路由 1/1。
@@ -493,6 +493,7 @@ public static class Program
             services.GetRequiredService<LocalEquipmentCraftCatalog>()).Routes());
         routes=routes.Concat(LocalRandomBoxModule.Routes());
         routes=LocalAncientHeroLuckyBoxModule.Routes(routes);
+        routes=LocalFissureWatcherModule.Routes(routes);
         routes=routes.Concat(LocalAdventureModule.Routes(services.GetRequiredService<AdventureResources>().Rules));
         routes=LocalBattlePassModule.Routes(LocalPremiumModule.Routes(routes),()=>services.GetRequiredService<LocalCommerceCatalog>().BattlePass);
         routes=LocalAutomaticRepairModule.Routes(routes);
@@ -505,6 +506,8 @@ public static class Program
         routes=routes.Concat(LocalTeleportModule.AuraRoutes(services.GetRequiredService<LocalPvfItemTemplates>().Teleports.PrepareAura));
         routes=LocalGuildModule.Routes(routes,services.GetService<LocalGuildService>());
         routes=LocalPartyWorldModule.Routes(routes,services.GetService<LocalPartyWorld>());
+        routes=LocalPeriodConnectionModule.Routes(routes);
+        routes=LocalDailyAttendanceModule.Routes(routes);
         return LocalPartyDungeonModule.Routes(NativeFinishedModule.Routes(LocalTutorialModule.Routes(LocalInventoryAcquisitionModule.Routes(LocalPetCareModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule),
             services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>()),services.GetRequiredService<LocalCommerceCatalog>().PetCare))),
             ()=>services.GetRequiredService<LocalCommerceCatalog>().BattlePass,services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule),services.GetService<LocalPartyWorld>());
@@ -605,6 +608,12 @@ public static class Program
         executor=new LocalPlayerMailExecutor(services.GetRequiredService<ILocalPlayerMailStore>(),services.GetRequiredService<ILocalPlayerMailPolicy>(),executor);
         executor=new LocalTradeExecutor(executor);
         executor=new LocalRevivalExecutor(assets,executor);
+        executor=new LocalWiseDnfLifeExecutor(assets,services.GetRequiredService<ILocalItemTemplates>(),executor);
+        executor=new LocalBurningFatigueExecutor(assets,executor);
+        executor=new LocalPeriodConnectionExecutor(services.GetRequiredService<SqliteStateStore>(),assets,
+            services.GetRequiredService<ILocalItemTemplates>(),executor);
+        executor=new LocalFissureWatcherExecutor(assets,services.GetRequiredService<ILocalItemTemplates>(),executor);
+        executor=new LocalDailyAttendanceExecutor(assets,executor);
         if(delegatedCombat)executor=new LocalDungeonSettlementExecutor(services.GetRequiredService<ILocalEntryStore>(),assets,executor,
             cardRewards:services.GetRequiredService<ILocalDungeonCardRewardCatalog>(),
             paidCardRewards:services.GetRequiredService<ILocalDungeonPaidCardRewardCatalog>(),
@@ -872,6 +881,15 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             foreach(uint id in quests.RewardTemplateIds.Concat(quests.MaterialTemplateIds).Concat(existingIds).Distinct().Where(id=>items.Get(id) is not null))
                 commerce.PreheatItem(id);
             itemCount=items.Prepare(commerce.TemplateIds);
+            // Event 2585 daily-login reward. PrepareGm reads the PVF common
+            // inventory flag; the generic Prepare path does not set it.
+            items.PrepareGm(LocalWiseDnfLifeRules.DailyLoginTemplate);
+            // Event 387 sign/accumulated reward boxes: read the intact PVF
+            // booster sources without performing their use effect.
+            foreach(uint id in LocalPeriodConnectionRules.RewardTemplates)items.PrepareGm(id);
+            // Event 143 daily-login reward is a PVF gift item with a clamped
+            // resource deadline; PrepareGm keeps that creation policy.
+            items.PrepareGm(LocalFissureWatcherRules.DailyLoginTemplate);
             int lotteries=commerce.PrepareLottery(commerce.TemplateIds.Concat(commerce.GiftTemplateIds).Concat(existingIds),items);
             log.LogInformation("LocalLotteryReady Sources={Sources} Unavailable={Unavailable} ClientUI=NOT_OBSERVED",lotteries,commerce.LotteryUnavailable.Count);
             Phase("ItemPricesAndLottery");

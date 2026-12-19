@@ -22,6 +22,7 @@ internal static class LocalChannelTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Local channel catalog preserves confirmed ids and types and refuses invalid source rows",Catalog);
+        yield return("Published full channel catalog lists all confirmed rows with distinct actual endpoints",FullCatalog);
         yield return("Native channel script uses GBK labels, separate categories and real town and raid identities",NativeNames);
         yield return("Local channel directory has independent fixed byte fields and distinct actual ports",DirectoryBytes);
         yield return("Local channel endpoints reject duplicate configured ports",EndpointConfiguration);
@@ -106,14 +107,51 @@ internal static class LocalChannelTests
         return Task.CompletedTask;
     }
 
+    private static Task FullCatalog()
+    {
+        var catalog=LocalChannelCatalog.Read(Path.Combine(Program.Root,"Data","channel_info.etc"),
+            includeOculus:true,includeRaids:true,includeTowns:true,publishAll:true);
+        Check.Equal(50,catalog.Entries.Count);
+        ushort[] expected=[1,3,4,5,6,7,8,9,10,11,15,20,24,28,19,30,31,32,33,34,35,39,40,41,42,43,
+            251,252,45,49,150,52,50,55,57,62,64,65,69,167,67,68,71,72,73,76,78,80,180,181];
+        Check.True(catalog.Entries.Select(row=>row.Id).SequenceEqual(expected));
+        Check.Equal((byte)22,catalog.Entries.Single(row=>row.Id==11).Type);
+        Check.Equal((byte)34,catalog.Entries.Single(row=>row.Id==39).Type);
+        Check.Equal((byte)69,catalog.Entries.Single(row=>row.Id==69).Type);
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        string text=Encoding.GetEncoding(936).GetString(catalog.ChannelScript);
+        Check.True(text.Contains("[dungeon]\n  `[sujue]` `虚祖`\n[/dungeon]",StringComparison.Ordinal));
+        Check.True(text.Contains("\n11 `虚祖` 22 `[sujue]` 0 0 0 0 0 0 100 0 0 0 0 ``\n",StringComparison.Ordinal));
+        Check.True(text.Contains("\n251 `自由练习场` 13 `[none]` 0 0 0 0 0 50 100 0 0 0 0 ``\n",StringComparison.Ordinal));
+        Check.Bytes(catalog.ChannelScript,LocalChannelCatalog.Parse(text,publishAll:true).ChannelScript);
+        byte[] directory=catalog.Directory(id=>10000+id);
+        Check.Equal(12+50*48,directory.Length);
+        Check.Equal(50u,BinaryPrimitives.ReadUInt32LittleEndian(directory.AsSpan(8)));
+        for(int index=0;index<50;index++)
+        {
+            int offset=12+index*48;
+            Check.Equal("#ch."+expected[index],Encoding.ASCII.GetString(directory,offset,20).TrimEnd('\0'));
+            Check.Equal(600u,BinaryPrimitives.ReadUInt32LittleEndian(directory.AsSpan(offset+20)));
+            Check.Equal(0u,BinaryPrimitives.ReadUInt32LittleEndian(directory.AsSpan(offset+24)));
+            Check.Equal((uint)(10000+expected[index]),BinaryPrimitives.ReadUInt32LittleEndian(directory.AsSpan(offset+44)));
+        }
+        var options=new ServerOptions{ChannelPort=7101,GamePort=11019};
+        options.ConfigureLocalGameChannels(includeRaids:true,includeTowns:true,includeCatalog:true);
+        Check.Equal(50,options.AdditionalGameChannels.Count+1);
+        Check.Equal(10501,options.AdditionalGameChannels[251]);
+        Check.Equal(10003,options.AdditionalGameChannels[3]);
+        Check.Equal(10011,options.AdditionalGameChannels[11]);
+        return Task.CompletedTask;
+    }
+
     private static Task DirectoryBytes()
     {
         // Independent synthetic plaintext: one server0, three rows, Fixed20 name,
         // capacity/load U32, Fixed16 loopback, actual-port U32. No production builder for the expected bytes.
         byte[] expected=Convert.FromHexString("010000000000000003000000"+
-            "2363682e31390000000000000000000000000000f4010000000000003132372e302e302e310000000000000023270000"+
-            "2363682e32353100000000000000000000000000f4010000000000003132372e302e302e310000000000000005290000"+
-            "2363682e32353200000000000000000000000000f4010000000000003132372e302e302e31000000000000000c280000");
+            "2363682e3139000000000000000000000000000058020000000000003132372e302e302e310000000000000023270000"+
+            "2363682e3235310000000000000000000000000058020000000000003132372e302e302e310000000000000005290000"+
+            "2363682e3235320000000000000000000000000058020000000000003132372e302e302e31000000000000000c280000");
         var catalog=LocalChannelCatalog.Parse(Script);
         Check.Bytes(expected,catalog.Directory(id=>id switch {19=>10019,251=>10501,252=>10252,_=>throw new InvalidOperationException()}));
         Check.Throws<ProtocolException>(()=>catalog.Directory(_=>0));

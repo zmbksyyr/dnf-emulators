@@ -33,7 +33,7 @@ public sealed class ServerOptions
     public int SendQueueCapacity { get; set; } = 8;
     public int SessionQueueCapacity { get; set; } = 16;
     public void ConfigureLocalGameChannels()=>ConfigureLocalGameChannels(includeRaids:false);
-    public void ConfigureLocalGameChannels(bool includeRaids,bool includeTowns=false)
+    public void ConfigureLocalGameChannels(bool includeRaids,bool includeTowns=false,bool includeCatalog=false)
     {
         // Old local.json files use the source-script identity. Preserve their
         // configured port while publishing the byte-sized native identity.
@@ -46,7 +46,10 @@ public sealed class ServerOptions
         }
         AdditionalGameChannels.TryAdd(LocalChannelCatalog.FreeDuelId,GamePort==0?0:10501);
         AdditionalGameChannels.TryAdd(LocalChannelCatalog.RankedDuelId,GamePort==0?0:10252);
-        AdditionalGameChannels.TryAdd(LocalChannelCatalog.OculusId,GamePort==0?0:10063);
+        // Full native catalog publishes Oculus at its captured script identity 65;
+        // the legacy 63 identity stays available only in the small compatibility set.
+        if(!includeCatalog||LocalChannelCatalog.NativeCatalogIds.Contains(LocalChannelCatalog.OculusId))
+            AdditionalGameChannels.TryAdd(LocalChannelCatalog.OculusId,GamePort==0?0:10063);
         if(includeRaids)
         {
             AdditionalGameChannels.TryAdd(LocalChannelCatalog.SirocoId,GamePort==0?0:10067);
@@ -61,6 +64,10 @@ public sealed class ServerOptions
             AdditionalGameChannels.TryAdd(LocalChannelCatalog.HarlemId,GamePort==0?0:10150);
             AdditionalGameChannels.TryAdd(LocalChannelCatalog.WeiyangId,GamePort==0?0:10069);
         }
+        if(includeCatalog)
+            foreach(ushort id in LocalChannelCatalog.NativeCatalogIds)
+                if(id!=LocalChannelCatalog.TownId)
+                    AdditionalGameChannels.TryAdd(id,GamePort==0?0:LocalChannelCatalog.DefaultPort(id));
         Validate();
     }
     public void Validate()
@@ -77,7 +84,7 @@ public sealed class ServerOptions
             || (ChannelPort == GamePort && ChannelPort != 0)) throw new InvalidOperationException("Use distinct channel/game ports");
         if(HttpPort is <0 or >65535 || TicketLifetimeHours is <1 or >168) throw new InvalidOperationException("Invalid Server:HttpPort or Server:TicketLifetimeHours");
         if(HttpPort!=0 && (HttpPort==ChannelPort || HttpPort==GamePort || AdditionalGameChannels.ContainsValue(HttpPort))) throw new InvalidOperationException("Server:HttpPort must differ from game/channel ports");
-        if(AdditionalGameChannels.Count>16 || AdditionalGameChannels.Any(c=>c.Key is <=0 or >65535 or 19 || c.Value is <0 or >65535))
+        if(AdditionalGameChannels.Count>64 || AdditionalGameChannels.Any(c=>c.Key is <=0 or >65535 or 19 || c.Value is <0 or >65535))
             throw new InvalidOperationException("Invalid additional game channel endpoints");
         var ports=AdditionalGameChannels.Values.Append(ChannelPort).Append(GamePort).Where(p=>p!=0).ToArray();
         if(ports.Distinct().Count()!=ports.Length)throw new InvalidOperationException("Each channel needs a distinct endpoint");

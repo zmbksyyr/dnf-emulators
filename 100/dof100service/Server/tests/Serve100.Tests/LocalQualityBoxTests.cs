@@ -89,6 +89,13 @@ internal static class LocalQualityBoxTests
         var first=LocalQualityBoxPackets.ReadMythologySingle(Convert.FromHexString("1A00030000"));
         Check.Equal((byte)0,first.Option);
         foreach(int length in new[]{0,1,3,4,6,9,10})Check.Throws<ProtocolException>(()=>LocalQualityBoxPackets.ReadMythologySingle(new byte[length]));
+        var routes=LocalQualityBoxModule.Routes([]).ToArray();
+        byte[] padded=[..body,..new byte[6]];
+        var probe=BodyProbes.For(81);Check.True(probe is not null);
+        Check.True(probe!.Accepts(new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,81,1,false,padded[..10],[])));
+        Check.True(!probe.Accepts(new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,81,1,false,padded[..9],[])));
+        Check.True(BodyProbes.For(1733)!.Accepts(new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,1733,1,false,Convert.FromHexString("23004500"),[])));
+        Check.True(BodyProbes.For(1826)!.Accepts(new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,1826,1,false,Convert.FromHexString("1A00030000"),[])));
         return Task.CompletedTask;
     }
     private static LocalItemAsset Target(LocalAssetsSnapshot a)=>LocalItemRules.All(a).Single(x=>x.Template.TemplateId==1001);
@@ -497,8 +504,9 @@ internal static class LocalQualityBoxTests
     private static Task Actual()
     {
         using var config=EffectiveConfiguration.Load(Program.Root);using var pvf=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
-        var items=new LocalPvfItemTemplates(pvf);items.Prepare([27601,101040585]);var catalog=new LocalQualityBoxCatalog(pvf);
-        Check.Equal(2,catalog.Prepare([27601,101040585],items));Check.True(catalog.Source(15) is not null);Check.True(catalog.Source(897) is not null);Check.True(catalog.Source(14) is null);
+        var items=new LocalPvfItemTemplates(pvf);items.Prepare([27601,101040585]);
+        var commerce=new LocalCommerceCatalog(pvf);var catalog=commerce.QualityBoxes;
+        Check.Equal(2,commerce.PrepareQualityBoxes([27601,101040585],items));Check.True(catalog.Source(14) is null);
         Check.Equal(LocalItemKind.Weapon,catalog.Target(27601)!.Kind);
         string path=pvf.ReadCommerceIndex("stackable").Entries[15];string text=pvf.ReadCommerceText(path),hash=pvf.Probe(path).Sha256;
         Check.Throws<InvalidDataException>(()=>LocalQualityBoxCatalog.ParseSource(15,text+"\n[cool time]\n5000\n",hash));
@@ -510,12 +518,20 @@ internal static class LocalQualityBoxTests
         {
             Check.True(catalog.Source(supported) is not null);
             string p=pvf.ReadCommerceIndex("stackable").Entries[supported],t=pvf.ReadCommerceText(p),h=pvf.Probe(p).Sha256;
-            Check.True(LocalQualityBoxCatalog.ParseSource(supported,t,h) is not null);
+            Check.Equal(h,catalog.Source(supported)!.ResourceHash);
+            Check.Equal(catalog.Source(supported)!,items.Get(supported)!);
+            Check.Throws<InvalidDataException>(()=>LocalQualityBoxCatalog.ParseSource(supported,t,supported==15?liberatedHash:hash));
+            if(supported is 490013009 or 490013699)
+            {
+                string wrongDate=t.Contains("`2020-",StringComparison.Ordinal)?t.Replace("`2020-","`2030-"):t.Replace("`2030-","`2020-");
+                Check.Throws<InvalidDataException>(()=>LocalQualityBoxCatalog.ParseSource(supported,wrongDate,h));
+            }
             Check.Throws<InvalidDataException>(()=>LocalQualityBoxCatalog.ParseSource(supported,t+"\n[cool time]\n5000\n",h));
         }
         Check.True(catalog.Source(490017880) is null);Check.True(catalog.MythologySource(490017880) is not null);
         string mythologyPath=pvf.ReadCommerceIndex("stackable").Entries[490017880],mythologyText=pvf.ReadCommerceText(mythologyPath),mythologyHash=pvf.Probe(mythologyPath).Sha256;
-        Check.True(LocalQualityBoxCatalog.ParseMythologySource(mythologyText,mythologyHash) is not null);
+        Check.Equal(mythologyHash,catalog.MythologySource(490017880)!.ResourceHash);
+        Check.Equal(catalog.MythologySource(490017880)!,items.Get(490017880)!);
         foreach(string bad in new[]{mythologyText.Replace("`[mythology kaleido]`","`[kaleido]`",StringComparison.Ordinal),
             mythologyText.Replace("490018223 100","490018223 10",StringComparison.Ordinal)})
             Check.Throws<InvalidDataException>(()=>LocalQualityBoxCatalog.ParseMythologySource(bad,mythologyHash));

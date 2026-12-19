@@ -38,6 +38,58 @@ internal static partial class CommerceIntegrationTests
         return Task.CompletedTask;
     }
 
+    private static Task GiftBatchCoinRules()
+    {
+        var (account,before)=GiftState();
+        var box=before.Items.Single() with {Count=3};
+        before=before with {Items=[box],Coin=uint.MaxValue-2L};
+        var coin=GiftCoins(1);
+        var pool=new LocalGiftBoxRandomPool(1,[new(1000,coin)]);
+        int draws=0;
+        LocalGiftBoxPlan Plan(uint count,params LocalGiftBoxRandomPool[] pools)=>
+            LocalGiftBoxRules.Plan(account,before,65,[],RandomGift(pools),GiftNow,random:_=>{draws++;return 0;},openCount:count);
+        Check.Throws<InvalidDataException>(()=>Plan(3,pool));
+        Check.Throws<InvalidDataException>(()=>Plan(2,pool,new(1,[new(1,RandomReward(1))])));
+        Check.Throws<InvalidDataException>(()=>Plan(2,pool with {Entries=[new(1,coin),new(1,RandomReward(1))]}));
+        foreach(var bad in new[]{coin with {Wallet=new(Gold:1,Coin:1)},coin with {Wallet=new(Coin:2)},
+            coin with {TemplateId=0,Wallet=new(Gold:1)},coin with {Template=GiftTemplate(GiftStackId)}})
+            Check.Throws<InvalidDataException>(()=>Plan(2,pool with {Entries=[new(1,bad)]}));
+        Check.Equal(0,draws);
+        var opened=Plan(2,pool);
+        Check.Equal(2,draws);Check.Equal((long)uint.MaxValue,opened.Assets.Coin);
+        Check.Equal(2u,opened.Rewards.Single().Count);Check.Equal(2L,opened.Rewards.Single().Wallet!.Coin);
+        Check.Equal(1u,opened.Assets.Items.Single().Count);Check.Equal(box.InstanceId,opened.Assets.Items.Single().InstanceId);
+        Check.Equal(uint.MaxValue-2L,before.Coin);Check.Equal(3u,before.Items.Single().Count);
+        return Task.CompletedTask;
+    }
+
+    private static async Task GiftBatchCoinTcp()
+    {
+        string folder=Path.Combine(Program.Work,"batch-coin-tcp");Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,"commerce.db");await Seed(path);
+        var definition=RandomGift(new LocalGiftBoxRandomPool(1,[new(1000,GiftCoins(1))]));
+        await using var fixture=await Fixture.Create(folder,commerce:new GiftCatalog(definition),items:new GiftTemplates());
+        using var socket=await fixture.Open();await Enter(socket);
+        await Send(socket,64,CommerceTests.CashCartBody(900001,900001,900001),995);
+        for(int i=0;i<3;i++)await Expected(socket,1,64,995);
+        await Expected(socket,0,53,995);await Expected(socket,0,13,995);
+        string facts=CashCartFacts(path);
+        await Send(socket,160,Convert.FromHexString("0300040000000000"),996);
+        Check.Equal((byte)0,(await Expected(socket,1,160,996)).Body[0]);Check.Equal(facts,CashCartFacts(path));
+        for(int attempt=0;attempt<2;attempt++)
+        {
+            await Send(socket,160,Convert.FromHexString("0300020000000000"),997);
+            Check.Bytes(Convert.FromHexString("010061AE0A0003000200000000000000010001000000020000000000"),(await Expected(socket,1,160,997)).Body);
+            var bag=(await Expected(socket,0,13,997)).Body;
+            AssertBag(bag,500,0);Check.Equal(5+3*119,bag.Length);
+            Check.Bytes(Convert.FromHexString("01000100000002000000"),bag.AsSpan(5+119,10).ToArray());
+            Check.Bytes(Convert.FromHexString("030061AE0A0001000000"),bag.AsSpan(5+2*119,10).ToArray());
+            var saved=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
+            Check.Equal(2L,saved.Coin);Check.Equal(1u,saved.Items.Single().Count);
+            if(attempt==0)facts=CashCartFacts(path);else Check.Equal(facts,CashCartFacts(path));
+        }
+    }
+
     private static Task GiftBatchNativeMaterial()
     {
         bool previous=NativeGameCodec.Enabled;

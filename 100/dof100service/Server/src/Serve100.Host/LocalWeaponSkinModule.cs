@@ -76,6 +76,9 @@ public static class LocalWeaponSkinModule
             var result=response.Outcome as LocalWeaponSkinOutcome??throw new ProtocolException("Weapon skin owner omitted its result");
             if(result.Result==LocalWeaponSkinStatus.LeaseLost)throw new ProtocolException("Weapon skin account owner retired");
             bool ok=result.Result==LocalWeaponSkinStatus.Committed;
+            // N1546 updates the wardrobe. Only the native town Mode0 profile carries the visible weapon skin.
+            var appearance=ok&&action==LocalWeaponSkinAction.Select&&Serve100.Protocol.Native.NativeGameCodec.Enabled
+                ?LocalActorProjection.Mode0(context,LocalEntryModule.View(result.Account.Selected!)):null;
             // ACK507 consumes the old local item. Replace the bag only after the acknowledgement.
             await Send(1,packet.Opcode,Ack(ok));
             if(ok)
@@ -84,6 +87,7 @@ public static class LocalWeaponSkinModule
                 var state=result.Account.Selected!.Gameplay.WeaponSkins;
                 if(action==LocalWeaponSkinAction.Unlock)await Send(0,1545,LocalWeaponSkinPackets.Owned(state!.Owned));
                 if(action!=LocalWeaponSkinAction.Make)await Send(0,1546,LocalWeaponSkinPackets.Selected(state?.Selected??0));
+                if(appearance is not null)await Send(0,2,appearance);
             }
             string name="LocalWeaponSkin"+result.Result;
             await context.RecordResultAsync(name,System.Text.Json.JsonSerializer.Serialize(new

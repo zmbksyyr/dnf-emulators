@@ -50,22 +50,46 @@ public static class LocalFatePackets
             throw new ProtocolException("Invalid event 4170 operands or padding");
         return action;
     }
-    public static byte[] Event4170Reply(uint kind)
+    /// <summary>Success echo used by channel switching (action 0/1/8) and the two
+    /// native activity actions. The first byte is the result; event and action
+    /// follow little-endian, then alignment zeros.</summary>
+    public static byte[] Event4170Success(uint kind)
     {
         var ack=new byte[48];
-        if(kind is 1 or 8)
-        {
-            ack[0]=1;
-            BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(1),4170);
-            BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(5),kind);
-        }
-        else
-        {
-            ack[1]=1;
-            BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(3),4170);
-        }
+        ack[0]=1;
+        BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(1),4170);
+        BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(5),kind);
         return ack;
     }
+    public static byte[] Event4170Reply(uint kind)
+    {
+        if(kind is 1 or 2 or 8)
+            return Event4170Success(kind);
+        var ack=new byte[48];
+        ack[1]=1;
+        BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(3),4170);
+        return ack;
+    }
+    // 20261219-020449: C681[4170] action 2 (reportedAt, zero, 2880) enters the
+    // timed mining state and is answered by N1982, N1985, N1983, then ACK681.
+    // The three pushes share one server timestamp at offset 4. Their remaining
+    // operands are the one captured initial mining board; no reward is granted.
+    private static readonly byte[] MiningStateTemplate=Convert.FromHexString(
+        "02000000A777256B010000000000000005000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000");
+    private static readonly byte[] MiningTimerTemplate=Convert.FromHexString(
+        "02000000A777256B400B000000000000");
+    private static readonly byte[] MiningBoardTemplate=Convert.FromHexString(
+        "02000000A777256B010100010000000201000000000006010001000000070100000000000300000000000003000000000000030000000000000300000000000003000000000000040000000000000400000000000004000000000000040000000000000400000000000004000000000000040000000000000400000000000004000000000000040000000000000500000000000005000000000000050000000000000500000000000005000000000000050000000000000500000000000005000000000000050000000000000500000000000000000000000000000000000000");
+    private static byte[] Event4170MiningPush(byte[] template,uint now)
+    {
+        if(now is 0 or >int.MaxValue)throw new ProtocolException("Invalid event 4170 mining time");
+        var body=(byte[])template.Clone();
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(4),now);
+        return body;
+    }
+    public static byte[] Event4170MiningState(uint now)=>Event4170MiningPush(MiningStateTemplate,now);
+    public static byte[] Event4170MiningTimer(uint now)=>Event4170MiningPush(MiningTimerTemplate,now);
+    public static byte[] Event4170MiningBoard(uint now)=>Event4170MiningPush(MiningBoardTemplate,now);
     // N1984 stores ten (U16, U32) rows. The same sixty bytes occur at
     // N1981 offset 23. In particular, byte 9 is not a standalone reward tier.
     public static byte[] Event4170Timer(uint now,ReadOnlySpan<byte> rows)

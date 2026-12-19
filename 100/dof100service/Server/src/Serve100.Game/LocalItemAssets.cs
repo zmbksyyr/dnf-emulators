@@ -270,9 +270,17 @@ public static class LocalItemRules
     }
     public static bool SameQuantities(LocalAssetsSnapshot a,LocalAssetsSnapshot b)
     {
-        static Dictionary<string,long> Totals(LocalAssetsSnapshot assets)=>All(assets).GroupBy(row=>JsonSerializer.Serialize(new
-            {row.Template,row.Attributes,Raw119=row.Template.Kind==LocalItemKind.Stackable?row.Raw119.Skip(10).ToImmutableArray():row.Raw119,row.Detail}))
-            .ToDictionary(group=>group.Key,group=>group.Sum(row=>(long)row.Count));
+        static Dictionary<string,long> Totals(LocalAssetsSnapshot assets)=>All(assets).GroupBy(row=>
+        {
+            // First wear clears the binding/seal flag on an originally sealed
+            // instance. That is a state change of the same asset, not a change
+            // in its frozen quantity identity; both raw byte copies normalize.
+            var identity=LocalBindingOnWearRules.FrozenIdentity(row);
+            var attributes=identity.Attributes;
+            var raw=identity.Raw119;
+            if(row.Template.Kind==LocalItemKind.Stackable)raw=raw.Skip(10).ToImmutableArray();
+            return JsonSerializer.Serialize(new {row.Template,Attributes=attributes,Raw119=raw,row.Detail});
+        }).ToDictionary(group=>group.Key,group=>group.Sum(row=>(long)row.Count));
         var left=Totals(a);var right=Totals(b);return left.Count==right.Count&&left.All(pair=>right.TryGetValue(pair.Key,out long count)&&count==pair.Value);
     }
     // The native core packs the upgrade into the low five bits of byte10.

@@ -12,8 +12,11 @@ public static class LocalAssetsModule
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:143 or 120}
                 ? new(route.Key,new ProjectionHandler(route.Value)) : route;
         BodyProbes.Register(20,new ParseBodyProbe(body=>LocalInventorySortPackets.Read(body)));
+        BodyProbes.Register(LocalItemProtectionPackets.EquipmentLockOpcode,new ParseBodyProbe(body=>LocalItemProtectionPackets.Read(body)));
+        BodyProbes.Register(LocalItemProtectionPackets.PositionLockOpcode,new ParseBodyProbe(body=>LocalItemProtectionPackets.Read(body)));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,19),new MoveHandler());
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,20),new SortHandler(prepareSort));
+        foreach(var route in LocalItemProtectionModule.RouteHandlers())yield return route;
     }
     private sealed class SortHandler(Action<IEnumerable<LocalInventorySortSource>>? prepareSort) : IFrameHandler
     {

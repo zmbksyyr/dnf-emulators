@@ -5,6 +5,18 @@ namespace Serve100.Host;
 
 public sealed class LocalExperienceItemModule(ILocalExperienceItemCatalog catalog,ILocalQuestCatalog quests)
 {
+    internal static string BookFailure(LocalExperienceItemOutcome outcome)
+    {
+        if(outcome.Result==LocalExperienceItemStatus.PersistenceFailure)return "道具保存失败，请稍后重试。";
+        return outcome.SourceTemplateId switch
+        {
+            80003=>"暂不支持使用这本 SP 技能书，道具未消耗。",
+            uint id when LocalExperienceBookRules.Amount(id)!=0&&outcome.Account.Selected?.Level>=LocalProgressionRules.MaximumLevel
+                =>"角色已满级，无法使用经验书。",
+            _=>"暂时无法使用该道具，请确认物品栏位置、锁定状态和使用条件。"
+        };
+    }
+
     public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
     {
         foreach(var route in inner)
@@ -24,13 +36,17 @@ public sealed class LocalExperienceItemModule(ILocalExperienceItemCatalog catalo
             var result=await context.Session.SubmitAsync(command,token);
             var outcome=result.Outcome as LocalExperienceItemOutcome??throw new ProtocolException("Experience item owner omitted its result");
             if(outcome.Result==LocalExperienceItemStatus.LeaseLost)throw new ProtocolException("Experience item account owner is retired");
+            var skill=book&&outcome.SourceTemplateId is {} template?LocalExperienceBookRules.SkillAward(template):null;
             var bodies=new List<(byte Class,ushort Opcode,byte[] Body,bool Compressed)>
                 {(1,book?(ushort)30:(ushort)44,book
-                    ?outcome.Result==LocalExperienceItemStatus.Used?LocalExperienceBookPackets.Accepted(slot,outcome.ExperienceAward):LocalExperienceBookPackets.Rejected()
+                    ?outcome.Result==LocalExperienceItemStatus.Used
+                        ?skill is {} award
+                            ?LocalExperienceBookPackets.SkillAccepted(slot,LocalExperienceBookRules.NativeKind(award.Kind),award.Amount)
+                            :LocalExperienceBookPackets.Accepted(slot,outcome.ExperienceAward)
+                        :LocalExperienceBookPackets.Rejected()
                     :outcome.Result==LocalExperienceItemStatus.Used?LocalPotionPackets.Accepted(use!):LocalPotionPackets.Rejected(use!),false)};
             if(book&&outcome.Result is LocalExperienceItemStatus.Rejected or LocalExperienceItemStatus.PersistenceFailure)
-                bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
-                    outcome.Result==LocalExperienceItemStatus.PersistenceFailure?"经验书保存失败，请稍后重试。":"经验书无法使用，请确认角色未满100级、道具未锁定且在物品栏中。"),false));
+                bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(BookFailure(outcome)),false));
             if(outcome.Result is LocalExperienceItemStatus.Used or LocalExperienceItemStatus.Replay)
             {
                 if(outcome.Account.Selected is not {} character||outcome.Assets is not {} assets)
@@ -59,7 +75,7 @@ public sealed class LocalExperienceItemModule(ILocalExperienceItemCatalog catalo
                 packet.Sequence,p.Body,compressed:p.Compressed)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);
             await context.RecordResultAsync("LocalExperienceItem"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
-                {TemplateId=use?.TemplateId,Slot=slot,NativeBook=book,outcome.ExperienceAward,outcome.InDungeon,outcome.Reason,
+                {TemplateId=outcome.SourceTemplateId,Slot=slot,NativeBook=book,outcome.ExperienceAward,outcome.InDungeon,outcome.Reason,
                     Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
             return new("LocalExperienceItem"+outcome.Result,outcome.Reason);
         }

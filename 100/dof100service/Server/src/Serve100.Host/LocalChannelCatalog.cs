@@ -15,6 +15,15 @@ public sealed class LocalChannelCatalog
     public const ushort SirocoId=67,SirocoGuideId=68,OzmaGroupId=76,OzmaId=78;
     public const ushort CapitalId=8,CentralParkId=24,HarlemId=150;
     public const ushort WeiyangId=69;
+    // Published byte-sized local identities from the full channel catalog. Their
+    // default endpoints remain distinct even though the native server used one
+    // port for every address: each client connection is identified by IP+port.
+    public static readonly ushort[] NativeCatalogIds=
+    [
+        1,3,4,5,6,7,8,9,10,11,15,20,24,28,19,30,31,32,33,34,35,39,40,41,42,43,
+        251,252,45,49,150,52,50,55,57,62,64,65,69,167,67,68,71,72,73,76,78,80,180,181
+    ];
+    public static int DefaultPort(ushort id)=>id==FreeDuelId?10501:10000+id;
     private static readonly LocalChannelCatalogEntry[] Required=
         [new(TownId,22),new(FreeDuelId,13),new(RankedDuelId,8)];
     private readonly byte[] _channelScript;
@@ -23,18 +32,19 @@ public sealed class LocalChannelCatalog
     public IReadOnlyList<LocalChannelCatalogEntry> Entries { get; }
     public byte[] ChannelScript=>_channelScript.ToArray();
 
-    public static LocalChannelCatalog Read(string path,bool includeOculus=false,bool includeRaids=false,bool includeTowns=false)
+    public static LocalChannelCatalog Read(string path,bool includeOculus=false,bool includeRaids=false,bool includeTowns=false,bool publishAll=false)
     {
         var file=new FileInfo(path);
         if(!file.Exists)throw new FileNotFoundException("External matching channel script is required",path);
         if(file.Length is <=0 or >65536)throw new InvalidDataException("Channel script exceeds bounded input size");
-        return Parse(File.ReadAllText(path,new UTF8Encoding(false,true)),includeOculus,includeRaids,includeTowns);
+        return Parse(File.ReadAllText(path,new UTF8Encoding(false,true)),includeOculus,includeRaids,includeTowns,publishAll);
     }
 
-    public static LocalChannelCatalog Parse(string text,bool includeOculus=false,bool includeRaids=false,bool includeTowns=false)
+    public static LocalChannelCatalog Parse(string text,bool includeOculus=false,bool includeRaids=false,bool includeTowns=false,bool publishAll=false)
     {
         if(Encoding.UTF8.GetByteCount(text) is <=0 or >65536)
             throw new InvalidDataException("Channel script exceeds bounded input size");
+        if(publishAll)return ParseAll(text);
         var sections=Regex.Matches(text,@"(?im)^\s*\[server\]");
         if(sections.Count!=1)throw new InvalidDataException("Channel script must have one local server section");
         int bodyStart=sections[0].Index+sections[0].Length;
@@ -120,6 +130,49 @@ public sealed class LocalChannelCatalog
             categories.TryAdd(category,name);
             published.Add(FormattableString.Invariant($"{entry.Id} `{name}` {entry.Type} `[{category}]`{tail}"));
         }
+    }
+
+    private static LocalChannelCatalog ParseAll(string text)
+    {
+        var sections=Regex.Matches(text,@"(?im)^\s*\[server\]");
+        if(sections.Count!=1)throw new InvalidDataException("Channel script must have one local server section");
+        int bodyStart=sections[0].Index+sections[0].Length;
+        int end=text.IndexOf("[/server]",bodyStart,StringComparison.OrdinalIgnoreCase);
+        if(end<0)throw new InvalidDataException("Channel script has an unterminated server section");
+        string body=text[bodyStart..end];
+        var rows=new List<(ushort Id,string Name,byte Type,string Category,string Tail)>();
+        var ids=new HashSet<ushort>();
+        foreach(Match line in Regex.Matches(body,@"(?m)^[\t ]*(\d+)[\t ]+`([^`\r\n]*)`[\t ]+(\d+)[\t ]+`([^`\r\n]*)`(?<tail>[^\r\n]*)$"))
+        {
+            if(!ushort.TryParse(line.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out ushort id)
+                ||id is 0 or >Byte.MaxValue||!ids.Add(id))throw new InvalidDataException("Invalid or duplicate local channel identity");
+            if(!byte.TryParse(line.Groups[3].Value,NumberStyles.None,CultureInfo.InvariantCulture,out byte type)||type==0)
+                throw new InvalidDataException("Invalid channel type");
+            string name=line.Groups[2].Value,category=line.Groups[4].Value,tail=line.Groups["tail"].Value;
+            if(name.Length==0||category.Length==0||!Regex.IsMatch(tail,@"^(?:\s+-?\d+(?:\.\d+)?){11}\s+``\s*$"))
+                throw new InvalidDataException("Malformed local channel row "+id);
+            rows.Add((id,name,type,category,tail.TrimEnd()));
+        }
+        if(rows.Count is <1 or >64)throw new InvalidDataException("Invalid local channel count");
+        foreach(var required in Required)
+        {
+            var row=rows.SingleOrDefault(x=>x.Id==required.Id);
+            if(row.Id!=required.Id)throw new InvalidDataException("Required channel is absent from the matching external script: "+required.Id);
+            bool typeMatches=required.Id==TownId?row.Type is 1 or 22:row.Type==required.Type;
+            if(!typeMatches)throw new InvalidDataException("Unexpected type for local channel "+required.Id);
+        }
+        var script=new StringBuilder();
+        var categories=new HashSet<(string Category,string Name)>();
+        foreach(var row in rows)
+            if(categories.Add((row.Category,row.Name)))
+                script.Append($"[dungeon]\n  `{row.Category}` `{row.Name}`\n[/dungeon]\n");
+        script.Append("[server]\n0\n");
+        foreach(var row in rows)
+            script.Append(FormattableString.Invariant($"{row.Id} `{row.Name}` {row.Type} `{row.Category}`{row.Tail}\n"));
+        script.Append("[/server]\n");
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var gbk=Encoding.GetEncoding(936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);
+        return new(gbk.GetBytes(script.ToString()),rows.Select(row=>new LocalChannelCatalogEntry(row.Id,row.Type)).ToArray());
     }
 
     private static string WithLimits(string tail,int minimum,int maximum)

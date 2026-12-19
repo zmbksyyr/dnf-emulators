@@ -21,6 +21,25 @@ public sealed class LocalQualityBoxCatalog:ILocalQualityBoxCatalog
     public static readonly ImmutableArray<uint> SourceIds=[15,897,10150860,10150861,10150862,10150863,10150903,10302434,490000155,2683895,490013009,490013699];
     // 490017880 is the only PVF stackable declaring `[action type] [mythology kaleido]`.
     public const uint MythologySourceId=490017880;
+    // The second PVF set has different entry bytes. A match is valid only for its
+    // own item and still requires the complete source declaration below.
+    private static bool MatchesAlternateSource(uint id,string hash)=>id switch
+    {
+        15=>hash=="29D07D38D2D330F0CE34F163EF9825FA7F9D23430D75E124399F35F26865D818",
+        897=>hash=="FD324E304218A6057DBD0B17C7761359E38D91CBAD8C724957E2B6D10EE228BF",
+        10150860=>hash=="744481EC989EDCFC9267D19AE2A873B6532D28B2F9D7054F5F63EB584D18372F",
+        10150861=>hash=="A840B1B8715848E2E137A3DBD9882C88CA5F34FEEA51206A4353DCBA9185905E",
+        10150862=>hash=="C6FBE1EF3FAAE3A7F86B65982323108D208B6C7BE90107A943444F4E954A1DC6",
+        10150863=>hash=="61B69F49CD3DCB154502ABE3CDE77C8AD64BEB7E88FF5B6C24353E4DE656CA72",
+        10150903=>hash=="7FC449106E9BAC88E68E491F2CD8155B66D052016F84648381997C08F6978775",
+        10302434=>hash=="62F07D13088F4242CFAE8BC2570B263CE76018D6D439C09E8FED399D6F1C841B",
+        490000155=>hash=="3CA78490F9019FAAF93D9E4E2CB3F78C0E1C9FE1DE4D1A3FD86F83CFCAB21743",
+        2683895=>hash=="B25ECCCC82B2E75D1489EC83FF16D342D9506D24A8FE48DB3CFCF856D430F7E7",
+        490013009=>hash=="54303A5079EED0FC1EB3A5DB9A1DA68B5BAB60B8E1C9ECFDC8C4FC1235467F03",
+        490013699=>hash=="CA593B1FF2DAFD9BA46E4A2D8483560601BF85C8BB6315025C9BE6595D18F024",
+        MythologySourceId=>hash=="DAAE831C6DD1C2714A062E5386E37944DF8470A55B3E4E449F57B92CE9BF4679",
+        _=>false
+    };
     public LocalItemTemplate? MythologySource(uint id)=>id==MythologySourceId?_mythologySource:null;
     public IEnumerable<LocalItemTemplate> Templates=>_mythologySource is null?_sources.Values:_sources.Values.Append(_mythologySource);
     public int Prepare(IEnumerable<uint> roots,LocalPvfItemTemplates items,LocalOculusBossEquipmentCatalog? mythology=null)
@@ -73,7 +92,8 @@ public sealed class LocalQualityBoxCatalog:ILocalQualityBoxCatalog
         foreach(var name in script.Fields.Select(x=>x.Name).Distinct())_=script.Section(name);
         // Only one stackable in this exact PVF snapshot declares `[mythology kaleido]`.
         const string expectedHash="2E4B893E5C8CDB85E82894858B6B6A6CA5CA2745BF0212B99608790A00D03BC1";
-        if(hash!=expectedHash||script.Section("stackable type")!="`[etc]` 0"||script.Section("action type")!="`[mythology kaleido]`"
+        if((hash!=expectedHash&&!MatchesAlternateSource(MythologySourceId,hash))
+            ||script.Section("stackable type")!="`[etc]` 0"||script.Section("action type")!="`[mythology kaleido]`"
             ||script.Section("check usable itemlevel")!="100 100"||script.Section("usable job")!="`[all]`"
             ||script.Section("attach type")!="`[account]`"||script.Section("minimum level")!="1"||script.Section("grade")!="1"
             ||script.Section("rarity")!="3"||script.Section("impossible contents")!="`gift`"
@@ -105,7 +125,7 @@ public sealed class LocalQualityBoxCatalog:ILocalQualityBoxCatalog
             490000155=>"C596EBAD08B4A69D39B805997BE12145223F2E463E4FA0CED7E49844F54968A8",_=>""};
         int materialCount=id switch {10150860=>5,10150861 or 10150903=>10,10150862=>15,10150863=>20,_=>0};
         string expectedMaterials=materialCount==0?"":$"15 {materialCount} 897 {materialCount}";
-        if(expectedHash.Length==0||hash!=expectedHash
+        if(expectedHash.Length==0||(hash!=expectedHash&&!MatchesAlternateSource(id,hash))
             ||script.Section("stackable type")!=(gold?"`[gold kaleido]` 0":"`[etc]` 0")||script.Section("usable job")!="`[all]`"||script.Section("minimum level")!="1"
             ||script.Section("attach type")!=(id==15||gold?"`[account]`":"`[trade]`")||script.Section("grade")!="1"
             ||script.Section("rarity")!=(LocalQualityBoxRules.RequiredRarity(id)??3).ToString(System.Globalization.CultureInfo.InvariantCulture)
@@ -144,6 +164,11 @@ public sealed class LocalQualityBoxCatalog:ILocalQualityBoxCatalog
                 "`[weapon]` `[coat]` `[pants]` `[shoulder]` `[waist]` `[shoes]` `[amulet]` `[ring]` `[wrist]` `[support]` `[magic stone]` `[earring]`",
                 "`2030-01-14 06:00:00`","`gift`"),
         };
+        if(MatchesAlternateSource(id,hash))
+        {
+            expected.Hash=hash;
+            expected.Expiration=id switch {490013009=>"`2020-09-22 06:00:00`",490013699=>"`2020-01-14 06:00:00`",_=>""};
+        }
         if(hash!=expected.Hash||script.Section("stackable type")!=expected.Stackable||script.Section("attach type")!=expected.Attach
             ||script.Section("rarity")!=expected.Rarity||script.Section("action type")!=expected.Action
             ||script.Section("usable equip type")!=expected.Equipment||script.Section("expiration date")!=expected.Expiration

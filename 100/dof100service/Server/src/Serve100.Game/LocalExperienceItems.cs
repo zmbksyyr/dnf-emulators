@@ -8,7 +8,7 @@ public sealed record LocalExperienceBand(byte MinimumLevel,byte MaximumLevel,uin
 public sealed record LocalExperienceItemDefinition(LocalItemTemplate Template,LocalExperienceItemKind Kind,uint Value,
     ImmutableArray<LocalExperienceBand> Bands,byte MaximumLevel,uint CooldownMilliseconds,uint? CooldownGroup,
     ImmutableArray<string> UsablePlaces)
-{public ushort ImpossibleJobs {get;init;}public bool NativeBook {get;init;}}
+{public ushort ImpossibleJobs {get;init;}public bool NativeBook {get;init;}public LocalSkillBookAward? SkillAward {get;init;}}
 public interface ILocalExperienceItemCatalog { LocalExperienceItemDefinition? GetExperienceItem(uint template); }
 public sealed record LocalExperienceItemCommand(ushort Sequence,ushort Slot,byte List,uint NativeReference,uint TemplateId,
     uint Reserved=0) : SessionCommand
@@ -19,6 +19,7 @@ public sealed record LocalExperienceItemOutcome(LocalExperienceItemStatus Result
     LocalAssetsSnapshot? Assets,string? Reason=null,bool Apply=false,LocalExperienceItemReplay? Replay=null,
     uint ExperienceAward=0,bool InDungeon=false) : IModuleOutcome
 {
+    public uint? SourceTemplateId {get;init;}=Replay?.Request.TemplateId;
     public string Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null&&Replay is not null?[Account,Assets,Replay]:[];
 }
@@ -47,16 +48,22 @@ public static class LocalExperienceItemRules
             throw new InvalidDataException("Experience item requires a living character in a ready town or loaded dungeon");
         bool inDungeon=run is not null&&LocalRevivalRules.Active(account,run);
         var template=definition.Template;
+        bool nativeSkill=definition.SkillAward is not null;
+        if(nativeSkill&&(!use.NativeBook||use.NativeReference!=0||!definition.NativeBook
+            ||definition.Kind!=LocalExperienceItemKind.Fixed||definition.Value!=0
+            ||LocalExperienceBookRules.SkillAward(template.TemplateId)!=definition.SkillAward))
+            throw new InvalidDataException("Native skill book identity or award definition is invalid");
         if(now<=0||use.List!=0||use.Reserved!=0||use.TemplateId!=template.TemplateId
             ||use.NativeBook!=definition.NativeBook
-            ||(use.NativeBook?use.NativeReference!=0||LocalExperienceBookRules.Amount(template.TemplateId)==0
-                ||definition.Kind!=LocalExperienceItemKind.Fixed||definition.Value!=LocalExperienceBookRules.Amount(template.TemplateId):use.NativeReference==0)
+            ||(use.NativeBook?use.NativeReference!=0||!nativeSkill&&(LocalExperienceBookRules.Amount(template.TemplateId)==0
+                ||definition.Kind!=LocalExperienceItemKind.Fixed||definition.Value!=LocalExperienceBookRules.Amount(template.TemplateId))
+                :use.NativeReference==0||nativeSkill)
             ||!LocalItemRules.ValidTemplate(template)||template.Kind!=LocalItemKind.Stackable
             ||template.FirstBagSlot!=65||template.LastBagSlot!=120||template.ResourceHash is not {Length:64}
             ||!template.ResourceHash.All(Uri.IsHexDigit)||definition.CooldownMilliseconds>int.MaxValue
             ||definition.MaximumLevel<template.MinimumLevel||definition.MaximumLevel>LocalProgressionRules.MaximumLevel
             ||character.Job>15||character.Level<template.MinimumLevel||character.Level>definition.MaximumLevel
-            ||character.Level>=LocalProgressionRules.MaximumLevel||(template.UsableJobs&(1<<character.Job))==0
+            ||!nativeSkill&&character.Level>=LocalProgressionRules.MaximumLevel||(template.UsableJobs&(1<<character.Job))==0
             ||(definition.ImpossibleJobs&(1<<character.Job))!=0
             ||!character.Gameplay.Initialized||character.Gameplay.Progression.Hp==0)
             throw new InvalidDataException("Experience item identity, level, job or life state is not qualified");
@@ -80,6 +87,21 @@ public static class LocalExperienceItemRules
         if(cooldowns is null||cooldowns.Count>4096||cooldowns.Any(p=>p.Value<0||p.Key.Length>32||!ValidCooldownKey(p.Key)))
             throw new InvalidDataException("Saved consumable cooldown state is invalid");
         if(cooldowns.GetValueOrDefault(key)>now)throw new InvalidDataException("Experience item cooldown has not elapsed");
+        if(definition.SkillAward is {} skill)
+        {
+            LocalSkillsRules.Validate(character.Gameplay.Skills);LocalSkillBuilds.Validate(character.Gameplay);
+            var skillProgression=character.Gameplay.Progression;
+            ushort sp=skillProgression.Sp,tp=skillProgression.Tp;
+            if(skill.Kind==LocalExperienceBookSkillKind.Tp)tp=checked((ushort)(tp+skill.Amount));
+            else sp=checked((ushort)(sp+skill.Amount));
+            // A skill book is an earned balance increase: keep the other saved
+            // skill page and duel build aligned with the active page, as level
+            // and quest progression do. No experience or level is awarded.
+            var skillProfile=LocalSkillBuilds.ApplyProgression(character.Gameplay,skillProgression with {Sp=sp,Tp=tp});
+            var skillNext=character with {Gameplay=skillProfile};
+            var skillAssets=LocalAssetsRules.PlanChange(account,before,[new(source.InstanceId,1,source)],[],new(),nextCharacter:skillNext);
+            return new(skillNext,skillAssets,0);
+        }
         uint award=Award(character,definition,progression,token);
         if(character.Gameplay.Progression.Experience>ulong.MaxValue-award)
             throw new InvalidDataException("Experience item cumulative experience exceeds U64");
@@ -163,7 +185,9 @@ public sealed class LocalExperienceItemExecutor(ILocalAssetsStore store,ILocalEx
         var run=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
         var settlement=context.Snapshot.Get<LocalDungeonSettlementState>();
         bool inDungeon=run is not null&&LocalRevivalRules.Active(account,run);
-        CommandEffect Reject(LocalExperienceItemStatus status,string? reason=null)=>new("LocalExperienceItem",new LocalExperienceItemOutcome(status,account,assets,reason,InDungeon:inDungeon));
+        CommandEffect Reject(LocalExperienceItemStatus status,string? reason=null,uint? replayTemplate=null)=>
+            new("LocalExperienceItem",new LocalExperienceItemOutcome(status,account,assets,reason,InDungeon:inDungeon)
+                {SourceTemplateId=replayTemplate??use?.TemplateId});
         if(!LocalEntryRules.Owns(account,context.SessionId))return Reject(LocalExperienceItemStatus.LeaseLost);
         if(!LocalExperienceItemRules.CanUse(account,run,recovery,settlement))
             return Reject(LocalExperienceItemStatus.Rejected,"Experience item requires a living character in a ready town or loaded dungeon");
@@ -174,7 +198,7 @@ public sealed class LocalExperienceItemExecutor(ILocalAssetsStore store,ILocalEx
             if(context.Snapshot.Get<LocalExperienceItemReplay>() is {} replay&&replay.Scene==scene
                 &&(book is null?replay.Request==use:replay.Request.NativeBook&&replay.Request.Sequence==book.Sequence&&replay.Request.Slot==book.Slot)
                 &&replay.Revision==assets.Revision&&replay.AccountRevision==assets.AccountRevision)
-                return Reject(LocalExperienceItemStatus.Replay,"Already applied; return authoritative growth without applying the native callback twice");
+                return Reject(LocalExperienceItemStatus.Replay,"Already applied; return authoritative growth without applying the native callback twice",replay.Request.TemplateId);
             if(book is not null)
             {
                 var source=LocalItemRules.All(assets).SingleOrDefault(i=>i.Location==0&&i.Slot==book.Slot)

@@ -122,15 +122,18 @@ public static partial class LocalAssetsRules
                 || slot==LocalOffhandWeaponRules.Slot&&!LocalOffhandWeaponRules.Allows(account.Selected!,row.Template)
                 || !LocalQuestRewardWeapons.CanEquip(row.Template.TemplateId,account.Selected)))throw new InvalidDataException("Asset does not fit destination category, capacity or wearer");
         }
+        LocalItemAsset Placed(LocalItemAsset row,byte list,ushort slot)
+        {
+            Position(row,list,slot);
+            return LocalBindingOnWearRules.Position(row,row.Location,list) with {Location=list,Slot=slot};
+        }
         uint count=request.Count;
         uint acknowledgedCount=count;
         ushort acknowledgedSourceSlot=request.SourceSlot;
         if(count==0)
         {
-            if(source is not null)Position(source,request.DestinationList,destination);
-            if(target is not null)Position(target,request.SourceList,request.SourceSlot);
-            if(source is not null)rows[rows.IndexOf(source)]=source with {Location=request.DestinationList,Slot=destination};
-            if(target is not null)rows[rows.IndexOf(target)]=target with {Location=request.SourceList,Slot=request.SourceSlot};
+            if(source is not null)rows[rows.IndexOf(source)]=Placed(source,request.DestinationList,destination);
+            if(target is not null)rows[rows.IndexOf(target)]=Placed(target,request.SourceList,request.SourceSlot);
         }
         else if(source is null && target is not null && request.SourceList==LocalItemRules.BagLocation(target.Template) && request.DestinationList==3
             && count==1 && LocalItemRules.WearSlot(target))
@@ -148,8 +151,7 @@ public static partial class LocalAssetsRules
                 if(free<0)throw new InvalidDataException("Destination container is full");
                 bagSlot=checked((ushort)free);
             }
-            Position(target,request.SourceList,bagSlot);
-            rows[rows.IndexOf(target)]=target with {Location=request.SourceList,Slot=bagSlot};
+            rows[rows.IndexOf(target)]=Placed(target,request.SourceList,bagSlot);
             acknowledgedSourceSlot=bagSlot;
         }
         else
@@ -173,9 +175,8 @@ public static partial class LocalAssetsRules
             else
             {
                 if(count!=source.Count)throw new InvalidDataException("Partial equipment or incompatible stack swap is unsupported");
-                if(target is not null)Position(target,request.SourceList,request.SourceSlot);
-                rows[rows.IndexOf(source)]=source with {Location=request.DestinationList,Slot=destination};
-                if(target is not null)rows[rows.IndexOf(target)]=target with {Location=request.SourceList,Slot=request.SourceSlot};
+                rows[rows.IndexOf(source)]=Placed(source,request.DestinationList,destination);
+                if(target is not null)rows[rows.IndexOf(target)]=Placed(target,request.SourceList,request.SourceSlot);
             }
         }
         long revision=checked(before.Revision+1);var result=new LocalAssetMoveResult(request.SourceList,acknowledgedSourceSlot,acknowledgedCount,request.DestinationList,destination);

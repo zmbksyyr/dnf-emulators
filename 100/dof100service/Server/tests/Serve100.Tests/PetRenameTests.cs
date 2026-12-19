@@ -131,7 +131,12 @@ internal static class PetRenameTests
         var request=LocalPetSpeechPackets.Read(body);
         Check.Equal((ushort)0x1234,request.Actor);
         Check.Bytes([3,0x34,0x12,0,4,0,0,0,..line],LocalPetSpeechPackets.Spoken(request.Actor,request.Line));
-        var invalidChannel=body.ToArray();invalidChannel[0]=2;
+        // 20261219: the current client sends type 2 for the request while the
+        // native N119 notice remains type 3. Accept the observed older type 3 too.
+        var current=body.ToArray();current[0]=2;
+        var currentRequest=LocalPetSpeechPackets.Read(current);
+        Check.Equal(request.Actor,currentRequest.Actor);Check.Bytes(request.Line,currentRequest.Line);
+        var invalidChannel=body.ToArray();invalidChannel[0]=1;
         var targeted=body.ToArray();targeted[1]=1;
         foreach(byte[] bad in new byte[][]{body[..^1],[..body,0],invalidChannel,targeted,Build(0,line),Build(65537,line),
             Build(1,[]),Build(1,[0x81]),Build(1,[65,0]),Build(1,new byte[256])})
@@ -157,7 +162,7 @@ internal static class PetRenameTests
         await LocalEntryTests.ReadExpected(socket,0,105,500);
         var committed=owner.Snapshot.Get<LocalAssetsSnapshot>()!;Check.Equal(2u,committed.Items.Single().Count);
         ushort actor=f.Account.Selected!.Id;
-        byte[] Say(uint who)=>new PacketWriter().U8(3).U16(0).U32(who).Block([0xB2,0xE2,0xCA,0xD4]).Bytes();
+        byte[] Say(uint who)=>new PacketWriter().U8(2).U16(0).U32(who).Block([0xB2,0xE2,0xCA,0xD4]).Bytes();
         await LocalEntryTests.Send(socket,122,Say(actor+1u),510);
         await LocalEntryTests.Send(socket,122,Say(actor),511);
         Check.Bytes(new PacketWriter().U8(3).U16(actor).U8(0).Block([0xB2,0xE2,0xCA,0xD4]).Bytes(),

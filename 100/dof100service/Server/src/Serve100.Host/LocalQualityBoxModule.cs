@@ -5,6 +5,11 @@ public static class LocalQualityBoxModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
     {
+        // Native requests are block-padded with zero tails. Keep the real
+        // logical bodies instead of letting the length prober trim into them.
+        BodyProbes.Register(LocalQualityBoxPackets.Opcode,new ParseBodyProbe(body=>LocalQualityBoxPackets.Read(body)));
+        BodyProbes.Register(LocalQualityBoxPackets.MythologyOpcode,new ParseBodyProbe(body=>LocalQualityBoxPackets.ReadMythology(body)));
+        BodyProbes.Register(LocalQualityBoxPackets.MythologySingleOpcode,new ParseBodyProbe(body=>LocalQualityBoxPackets.ReadMythologySingle(body)));
         foreach(var route in inner)yield return route;
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalQualityBoxPackets.Opcode),new Handler(LocalQualityBoxPackets.Opcode));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalQualityBoxPackets.MythologyOpcode),new Handler(LocalQualityBoxPackets.MythologyOpcode));

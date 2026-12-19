@@ -11,7 +11,8 @@ public sealed record LocalAdventureView(string Name,uint Level,ulong Experience,
 
 public static class LocalAdventurePackets
 {
-    public const ushort ProfileOpcode=1331,ProgressOpcode=1337,QueryOpcode=1395,CandidatesOpcode=1468;
+    public const ushort ProfileOpcode=1331,ProgressOpcode=1337,QueryOpcode=1395,CandidatesOpcode=1468,
+        TraitsOpcode=1795,TraitsStateOpcode=1878;
     private const int MemberBytes=52,MaximumMembers=100;
     private static readonly Encoding Text=CreateEncoding();
     private static Encoding CreateEncoding()
@@ -35,6 +36,29 @@ public static class LocalAdventurePackets
         if(body.Length is not (2 or 16)||(body[1]&0x80)!=0||body[2..].IndexOfAnyExcept((byte)0)>=0)
             throw new ProtocolException("Invalid adventure class selector");
         return (body[0],(byte)(body[1]&15),(byte)(body[1]>>4));
+    }
+
+    // Only two 16-byte C1/1795 forms are accepted: stamina index 0 to level 1
+    // (00 00 00 00 01 + zeros) and initialize (04 + zeros). Other trait slots and levels are
+    // not supported because no successful sample exists for them.
+    public static int ReadTraits(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=16)throw new ProtocolException("Invalid adventure trait request length");
+        if(body.SequenceEqual(Convert.FromHexString("00000000010000000000000000000000")))return 1;
+        if(body.SequenceEqual(Convert.FromHexString("04000000000000000000000000000000")))return 4;
+        throw new ProtocolException("Unsupported adventure trait request");
+    }
+
+    // S1/1795 echoes success in byte 0 and the initialize kind in byte 1. The native failure
+    // shape is unknown; a zeroed 16-byte body keeps the success flag clear.
+    public static byte[] TraitsReply(int argument,bool success=true)
+    {
+        if(!success)return new byte[16];
+        if(argument is not (1 or 4))throw new ProtocolException("Missing adventure trait reply data");
+        var body=new byte[16];
+        body[0]=1;
+        if(argument==4)body[1]=4;
+        return body;
     }
 
     // 冒险团的人物名必须为 30 字节定长字段留出 NUL，角色选择页允许的最长名字可能放不下。

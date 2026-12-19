@@ -9,7 +9,14 @@ public sealed partial record LocalGameplayProfile
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public long CommunicatorUsedAt {get;init;}
 }
-public sealed record LocalCommunicatorTarget(string ItemHash,string SceneHash,LocalTownPoint Arrival);
+public sealed record LocalCommunicatorTarget(string ItemHash,string SceneHash,LocalTownPoint Arrival)
+{
+    public const string OriginalItemHash="89574935CFBDF3891CC9B64B95957A1ED5FDEFDEB5B9B30CBE6C762A4561A6F6";
+    public const string AlternateItemHash="14053AE1AC1EBA4E2310C24A972CC76F72884E773299B6E815E930CBAB448A17";
+
+    // The alternate PVF retains the original objective and can resume its saved items and receipts.
+    public bool MatchesItem(string hash)=>hash==ItemHash||ItemHash==AlternateItemHash&&hash==OriginalItemHash;
+}
 public sealed record LocalCommunicatorCommand(ushort Slot,byte List,uint Reserved,uint Action,uint Argument0,uint Argument1) : SessionCommand;
 public sealed record LocalCommunicatorPlan(LocalQuestDefinition Quest,LocalCommunicatorCommand Request,long UsedAt,
     LocalTownPoint Origin,LocalCharacter Character,LocalAssetsSnapshot Assets,ILocalTownRoutes Routes);
@@ -71,7 +78,7 @@ public static class LocalCommunicatorRules
         Fact? fact;
         try{fact=JsonSerializer.Deserialize<Fact>(receipt.Input);}catch(JsonException ex){throw new InvalidDataException("Malformed communicator receipt",ex);}
         if(fact is null||fact.Character!=c.Id||fact.Quest!=q.Id||fact.QuestHash!=q.Hash
-            ||fact.ItemHash!=q.CommunicatorTarget!.ItemHash||fact.SceneHash!=q.CommunicatorTarget.SceneHash
+            ||!q.CommunicatorTarget!.MatchesItem(fact.ItemHash)||fact.SceneHash!=q.CommunicatorTarget.SceneHash
             ||fact.Instance==Guid.Empty||fact.Slot is not (>=3 and <=8 or >=65 and <=120)||fact.Origin.Town>255||fact.Origin.Area>255
             ||fact.Origin.X>short.MaxValue||fact.Origin.Y>short.MaxValue||fact.Origin.Direction>7||fact.Destination!=q.CommunicatorTarget.Arrival||fact.Origin.Town==76
             ||fact.UsedAt<=0||fact.UsedAt>c.Gameplay.CommunicatorUsedAt)
@@ -142,7 +149,7 @@ public static class LocalCommunicatorRules
         else ValidateActive(q,active);
         var item=LocalItemRules.All(before).SingleOrDefault(i=>i.Location==request.List&&i.Slot==request.Slot);
         if(item is null||item.Template.TemplateId!=ItemId||item.Template.Kind!=LocalItemKind.Stackable
-            ||item.Template.ResourceHash!=q.CommunicatorTarget!.ItemHash||item.Template.MinimumLevel!=96||item.Count!=1
+            ||!q.CommunicatorTarget!.MatchesItem(item.Template.ResourceHash)||item.Template.MinimumLevel!=96||item.Count!=1
             ||item.Template.StackLimit!=1||item.Template.FirstBagSlot!=65||item.Template.LastBagSlot!=120||item.Template.UsableJobs!=ushort.MaxValue
             ||item.InstanceId==Guid.Empty||item.Attributes.ExpiresAt is {} expiry&&expiry<=now/1000||item.Attributes.Locked)
             throw new InvalidDataException("Communicator slot does not contain its frozen usable item");
@@ -151,7 +158,7 @@ public static class LocalCommunicatorRules
         else
         {
             if(claimed||active!.Remaining[0]==0)throw new InvalidDataException("Communicator used objective has no receipt");
-            receipt=new(Key(q),JsonSerializer.Serialize(new Fact(c.Id,q.Id,q.Hash,q.CommunicatorTarget.ItemHash,q.CommunicatorTarget.SceneHash,
+            receipt=new(Key(q),JsonSerializer.Serialize(new Fact(c.Id,q.Id,q.Hash,item.Template.ResourceHash,q.CommunicatorTarget.SceneHash,
                 item.InstanceId,item.Slot,LocalTownRules.Point(c),q.CommunicatorTarget.Arrival,now)),Result);
         }
         var profile=c.Gameplay with {CommunicatorUsedAt=now};
@@ -201,7 +208,7 @@ public sealed class LocalCommunicatorExecutor(ILocalAssetsStore store,ILocalQues
             {
                 LocalCommunicatorRules.RequireUsed(c,assets,q,c.Gameplay.Quests.Cleared.GetValueOrDefault(q.Id)!=0);
                 var item=LocalItemRules.All(assets).SingleOrDefault(x=>x.Location==request.List&&x.Slot==request.Slot);
-                if(item is null||item.InstanceId!=replay.Instance||item.Template.TemplateId!=LocalCommunicatorRules.ItemId||item.Template.ResourceHash!=q.CommunicatorTarget!.ItemHash)
+                if(item is null||item.InstanceId!=replay.Instance||item.Template.TemplateId!=LocalCommunicatorRules.ItemId||!q.CommunicatorTarget!.MatchesItem(item.Template.ResourceHash))
                     throw new InvalidDataException("Repeated communicator slot differs from the original item");
                 return new("LocalCommunicator",new LocalCommunicatorOutcome(LocalCommunicatorStatus.Replay,account,assets,pending));
             }

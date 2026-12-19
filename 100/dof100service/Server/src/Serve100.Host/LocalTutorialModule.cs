@@ -74,22 +74,43 @@ public static class LocalTutorialModule
                     LocalDungeonPackets.TutorialCleanupRejected((ushort)late.ActorKey)),token);
                 return new("LocalTutorialCleanupRejected","Opening scene already closed");
             }
-            // 开场没有普通副本的 1/117 结算凭据，保留独立的 1/46 处理。
+            // Opening rooms have no ordinary C117 or card entitlement.
             if(packet.Opcode==46&&native&&before?.Selected is {Gameplay.Tutorial.Completed:false}
-                &&context.Session.Snapshot.Get<LocalDungeonState>() is {Gate:LocalTutorialRules.Gate})
+                &&context.Session.Snapshot.Get<LocalDungeonState>() is {Gate:LocalTutorialRules.Gate} opening)
             {
-                LocalDungeonSettlementPackets.ReadPlayResult(packet.Body);
-                await context.RecordResultAsync("LocalTutorialPlayResult","Opening play result accepted without ordinary settlement");
+                var report=LocalDungeonSettlementPackets.ReadPlayResult(packet.Body,native100:true);
+                if(opening.TutorialScene is not {ResultSent:false})
+                    return new("LocalTutorialPlayResultIgnored","Opening scene is not awaiting a result");
+                var applied=await context.Session.SubmitAsync(new LocalTutorialSceneCommand(opening.RunId,PlayResult:true),token);
+                if(applied.Outcome is not LocalTutorialSceneOutcome {Character:var player,Run.TutorialScene:{} scene})
+                    return new("LocalTutorialPlayResultRejected", (applied.Outcome as LocalTutorialOutcome)?.Reason);
+                await Notice(34,LocalDungeonSettlementPackets.PlayResult(player.Id,scene.ElapsedMilliseconds,report.RankPoint));
+                await Notice(37,LocalActorProjection.Experience(context,player));
+                await Notice(35,LocalDungeonSettlementPackets.ClearResultWithoutCards());
+                await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(player)));
                 return new("LocalTutorialPlayResult");
             }
             var result=await inner.HandleAsync(packet,context,token);
             if(packet.Opcode==46)return result;
             var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
-            if(!native&&result.Outcome is "LocalDungeonCombatAccepted" or "LocalDungeonCombatReplay"
+            if(packet.Opcode==39&&(result.Outcome is "LocalDungeonCombatAccepted" or "LocalDungeonCombatReplay")
                 &&account?.Selected is {Gameplay.Tutorial.Completed:false}
                 &&context.Session.Snapshot.Get<LocalDungeonState>() is {Gate:LocalTutorialRules.Gate,Room:{} room,Definition:{} definition} run
                 &&room.X==definition.BossX&&room.Y==definition.BossY&&run.ClearedRooms.Contains((room.X,room.Y)))
             {
+                if(native)
+                {
+                    if(run.TutorialScene is not null)return result;
+                    var clear=await context.Session.SubmitAsync(new LocalTutorialSceneCommand(run.RunId,PlayResult:false),token);
+                    if(clear.Outcome is LocalTutorialSceneOutcome {Run.TutorialScene:{} terminal})
+                    {
+                        await Notice(115,LocalDungeonSettlementPackets.BossConfirmed(terminal.Actor));
+                        await Notice(31,LocalDungeonSettlementPackets.Entry());
+                        await context.RecordResultAsync("LocalTutorialRoomCleared",$"actor={terminal.Actor}; awaiting play result");
+                    }
+                    else await context.RecordResultAsync("LocalTutorialRoomClearRejected",(clear.Outcome as LocalTutorialOutcome)?.Reason);
+                    return result;
+                }
                 var completion=await context.Session.SubmitAsync(new LocalTutorialFinishRunCommand(run.RunId),token);
                 var tutorial=completion.Outcome as LocalTutorialOutcome??throw new ProtocolException("Unexpected opening finish result");
                 await context.RecordResultAsync(tutorial.Completed?"LocalTutorialCompleted":"LocalTutorialCompletionRejected",tutorial.Reason);
@@ -110,6 +131,8 @@ public static class LocalTutorialModule
                 throw new ProtocolException("Pending tutorial admission was not committed");
             await LocalDungeonFlow.SendTutorialEntryAsync(started,context,packet.Sequence,token);
             return new("LocalTutorialAutomaticEntry");
+            ValueTask Notice(ushort opcode,byte[] body)=>context.SendAsync(
+                PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,packet.Sequence,body),token);
         }
     }
 }

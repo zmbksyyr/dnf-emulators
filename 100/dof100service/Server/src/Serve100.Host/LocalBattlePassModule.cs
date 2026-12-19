@@ -165,11 +165,15 @@ public static class LocalBattlePassModule
                 if(outcome.Status=="LeaseLost")throw new ProtocolException("Battle Pass account owner is retired");
                 if(outcome.Status=="Claimed")
                 {
+                    // Native claim replies acknowledge first and then deliver the
+                    // committed inventory update; legacy clients keep bag-first.
+                    if(NativeGameCodec.Enabled)await Send(1,1768,LocalBattlePassPackets.Acknowledged());
                     await Send(0,13,LocalAssetsModule.BagPacket(outcome.Assets!));
                     if(outcome.Assets!.Items.Any(i=>i.Location==7))
                         await Send(0,13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,outcome.Assets));
+                    if(!NativeGameCodec.Enabled)await Send(1,1768,LocalBattlePassPackets.Acknowledged());
                 }
-                await Send(1,1768,outcome.Status=="Claimed"?LocalBattlePassPackets.Acknowledged():LocalBattlePassPackets.Rejected());
+                else await Send(1,1768,LocalBattlePassPackets.Rejected());
                 if(outcome.Status!="Claimed")
                     await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalBattlePassFeedback.ClaimFailure(outcome.Reason)));
                 await context.RecordResultAsync("LocalBattlePass"+outcome.Status,outcome.Reason??"Account reward and claim committed together");
@@ -205,6 +209,8 @@ public static class LocalBattlePassModule
                 }
                 foreach(ushort opcode in new ushort[]{1850,1851,1852})
                     if(ProgressBody(opcode,pass,catalog) is {} body)await Send(0,opcode,body);
+                if(NativeGameCodec.Enabled&&packet.Opcode==1768&&result.Outcome=="LocalBattlePassClaimed")
+                    await Send(0,1863,LocalBattlePassPackets.EmptySocial());
                 projection.Last=stamp;
             }
             return result;

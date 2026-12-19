@@ -10,6 +10,7 @@ namespace Serve100.Infrastructure.Storage;
 
 public sealed partial class SqliteStateStore : ILocalAdventureStore
 {
+    private const string MercenaryDomain="adventure_mercenary",ExpeditionDomain="adventure_expedition",AradDomain="adventure_arad";
     // One read snapshot for the lease, selected character and both trigger-maintained totals.
     // A missing account has no projection. Only the capsule is optional before the first award.
     public async Task<LocalAdventureProgress?> ReadAdventureProgressAsync(LocalAccountSnapshot account,CancellationToken token)
@@ -81,11 +82,15 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
         var row=sql.Read("SELECT name,created,experience FROM native_adventure_account WHERE account_id=@p0",
             r=>new {Name=r.GetString(0),Created=r.GetInt64(1),Experience=r.GetInt64(2)},uid).SingleOrDefault();
         long capsule=(long?)sql.Value("SELECT experience FROM native_adventure_growth_capsule WHERE account_id=@p0",uid)??0;
-        string? json=AdventureDoc(sql,uid,"adventure_mercenary");
+        string? json=AdventureDoc(sql,uid,MercenaryDomain);
         var state=json==null?new LocalMercenaryState():JsonSerializer.Deserialize<LocalMercenaryState>(json)
             ??throw new InvalidDataException("Invalid mercenary save");
         if(state.Normal is null)state=state with {Normal=new()};
-        string? expeditionJson=AdventureDoc(sql,uid,"adventure_expedition");
+        string? aradJson=AdventureDoc(sql,uid,AradDomain);
+        var arad=aradJson==null?new LocalAdventureArad():JsonSerializer.Deserialize<LocalAdventureArad>(aradJson)
+            ??throw new InvalidDataException("Invalid adventure trait save");
+        arad=LocalAdventureArad.Normalize(arad);
+        string? expeditionJson=AdventureDoc(sql,uid,ExpeditionDomain);
         var expedition=JsonSerializer.Deserialize<Expedition>(expeditionJson??"{}")
             ??throw new InvalidDataException("Invalid expedition save");
         var characters=sql.Read("""
@@ -117,7 +122,8 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
         {
             Name=string.IsNullOrWhiteSpace(row?.Name)?fallback.Name:row.Name,
             Created=row?.Created is >0 and <=uint.MaxValue?(uint)row.Created:fallback.Created,
-            Experience=Math.Max(0,row?.Experience??0),CapsuleExperience=(ulong)Math.Max(0,capsule),Mercenary=state,Version=Version(uid,json)+Version(uid,expeditionJson),
+            Experience=Math.Max(0,row?.Experience??0),CapsuleExperience=(ulong)Math.Max(0,capsule),Mercenary=state,
+            Version=Version(uid,json)+Version(uid,expeditionJson)+Version(uid,aradJson),Arad=arad,
             Characters=characters,Selections=choices.ToImmutable(),Purchases=purchases.ToImmutable(),
             Honor=Math.Min(9999,expedition.Honor),Valor=Math.Min(250,expedition.Valor),Days=expedition.ConsecutiveLoginDays
         };
@@ -136,14 +142,26 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
     {
         var sql=new Db(db,tx);
         long uid=AdventureUid(sql,current.Account);
-        if(Version(uid,AdventureDoc(sql,uid,"adventure_mercenary"))+Version(uid,AdventureDoc(sql,uid,"adventure_expedition"))!=plan.Before.Version)
+        if(Version(uid,AdventureDoc(sql,uid,MercenaryDomain))+Version(uid,AdventureDoc(sql,uid,ExpeditionDomain))
+            +Version(uid,AdventureDoc(sql,uid,AradDomain))!=plan.Before.Version)
             throw new LocalEntryLeaseException();
+        if(plan.Arad is not null)
+        {
+            var aradJson=JsonSerializer.Serialize(plan.Arad);
+            sql.Execute("""
+                INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+                VALUES(@p0,'adventure_arad',@p1,@p2)
+                ON CONFLICT(account_id,domain) DO UPDATE SET payload=excluded.payload,updated_utc=excluded.updated_utc
+                """,uid,aradJson,DateTimeOffset.UtcNow.ToString("O"));
+            if(AdventureDoc(sql,uid,AradDomain)!=aradJson)throw new InvalidDataException("Adventure trait write was not retained");
+            return;
+        }
         var json=JsonSerializer.Serialize(plan.Result.State);
         sql.Execute("""
             INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
             VALUES(@p0,'adventure_mercenary',@p1,@p2)
             ON CONFLICT(account_id,domain) DO UPDATE SET payload=excluded.payload,updated_utc=excluded.updated_utc
             """,uid,json,DateTimeOffset.UtcNow.ToString("O"));
-        if(AdventureDoc(sql,uid,"adventure_mercenary")!=json)throw new InvalidDataException("Mercenary write was not retained");
+        if(AdventureDoc(sql,uid,MercenaryDomain)!=json)throw new InvalidDataException("Mercenary write was not retained");
     }
 }

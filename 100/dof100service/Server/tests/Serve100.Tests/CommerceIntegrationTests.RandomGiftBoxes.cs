@@ -19,6 +19,8 @@ internal static partial class CommerceIntegrationTests
         yield return("Gift batch C160 quantity, materials, quota and independent draws before atomic commit",GiftBatchRules);
         yield return("Gift batch native C160 material result and source-first delta",GiftBatchNativeMaterial);
         yield return("Gift batch TCP C160 consumes a stack once and echoes actual quantities",GiftBatchTcp);
+        yield return("Gift batch revival coin checks the entire wallet before drawing and refuses mixed pools",GiftBatchCoinRules);
+        yield return("Gift batch revival coin TCP C160 replay preserves coin balance and remaining stack",GiftBatchCoinTcp);
         foreach(var test in RandomGiftCapacityCases())yield return test;
     }
     private static LocalGiftBoxDefinition RandomGift(params LocalGiftBoxRandomPool[] pools)=>new(GiftTemplate(GiftBoxId),-1,[])

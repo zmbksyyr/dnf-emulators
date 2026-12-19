@@ -28,7 +28,8 @@ public static class LocalMailPackets
     public static IReadOnlyList<byte[]> MailboxPages(IReadOnlyList<LocalMailView> all,int notLoaded=0)
     {
         if(notLoaded<0)throw new ProtocolException("Mailbox overflow is negative");
-        var mails=all.Where(m=>!m.Deleted).OrderByDescending(m=>m.Created).ThenByDescending(m=>m.Id).ToArray();
+        // Native NOTI97 lists summaries and bodies in creation order (oldest first).
+        var mails=all.Where(m=>!m.Deleted).OrderBy(m=>m.Created).ThenBy(m=>m.Id).ToArray();
         if(mails.Length>100 || mails.Any(m=>m.Id<=0 || m.SenderCharacterId<0) || mails.Select(m=>m.Id).Distinct().Count()!=mails.Length)
             throw new ProtocolException("Mailbox letter count or identity invalid");
         var bodies=new List<byte[]>();var group=new List<LocalMailView>();var identities=new HashSet<long>();
@@ -61,6 +62,19 @@ public static class LocalMailPackets
                 w.I64(mail.Id).I32(mail.SenderCharacterId).Block(Text(mail.Sender,29)).Block(Text(mail.Body,511)).U32(mail.Created).U16(mail.Saved?(ushort)3:mail.Read?(ushort)2:(ushort)1).U8(0);
             bodies.Add(w.Bytes());summaries.Clear();group.Clear();
         }
+    }
+    // NOTI98 names the mails the client has just claimed. Body is U32 count followed by
+    // one I64 mail identity per entry, zero-padded to 16 bytes like the captured frames
+    // (1/2/8/22 identities -> 16/32/80/192 bytes). Padding stays explicit so the wire
+    // length does not depend on the native cipher slot's smaller block size.
+    public static byte[] Removed(IReadOnlyList<long> mailIds)
+    {
+        if(mailIds.Count is <1 or >100 || mailIds.Any(id=>id<=0) || mailIds.Distinct().Count()!=mailIds.Count)
+            throw new ProtocolException("Mail removal identity/count invalid");
+        int length=4+8*mailIds.Count,padded=(length+15)/16*16;
+        var body=new PacketWriter(padded).U32((uint)mailIds.Count);
+        foreach(long id in mailIds)body.I64(id);
+        return body.Raw(new byte[padded-length]).Bytes();
     }
     private static byte[] Text(string text,int maximum)
     {

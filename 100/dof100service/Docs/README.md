@@ -15,11 +15,13 @@
 | 格兰选图/普通房间与死亡复活 | [副本](Modules/Dungeon.md) | [副本协议](Protocols/Dungeon.md)、[资源](Modules/Resources.md) |
 | 洞察之眼资源、队伍与专属协议 | [副本范围](Modules/Dungeon.md#洞察之眼资源与接入边界) | [Oculus协议](Protocols/Oculus.md)、[副本事件约束](DungeonEventRules.md) |
 | 命运的抉择Ⅱ入口、路线、养成与奖励 | [命运活动](Modules/Fate.md) | [活动协议](Protocols/Fate.md)、[资产约束](AssetRules.md) |
+| 城镇 HUD 燃烧疲劳（活动 115）开关 | [燃烧疲劳](Modules/BurningFatigue.md) | [协议](Protocol.md#活动115-燃烧疲劳-c1554-与-s0476) |
 | 普通与特殊穿戴的装备显示与恢复 | [装备](Modules/Equipment.md) | [账号角色](Modules/Entry.md)、[存储](Modules/Storage.md)、LocalEntryPackets |
 | 商店、点券购买、分解与系统邮件 | [商务](Modules/Commerce.md) | [资产](Modules/Assets.md)、[存储](Modules/Storage.md) |
 | 普通药水恢复、扣除与冷却 | [药水](Modules/Potions.md) | [资产](Modules/Assets.md)、[44协议](Protocol.md#普通恢复药剂44) |
 | 固定、百分比及等级表经验道具 | [经验道具](Modules/ExperienceItems.md) | [资产](Modules/Assets.md)、[44协议](Protocol.md#普通恢复药剂44) |
 | 直升目标等级胶囊及职业选择 | [等级胶囊](Modules/LevelCapsules.md) | [经验道具](Modules/ExperienceItems.md)、[507协议](Protocol.md#直升100胶囊507action193) |
+| 每日签到2586第一天领取、收据与状态投影 | [每日签到·再次相逢](Modules/DailyAttendance.md) | [2586协议](Protocol.md#每日签到再次相逢2586)、[存储](Modules/Storage.md) |
 | 同账号玩家寄信、邮箱管理与附件合堆 | [邮箱](Modules/Mailbox.md) | [商务](Modules/Commerce.md)、[资产](Modules/Assets.md)、[协议](Protocol.md) |
 | 城镇玩家之间的物品/金币交易 | [交易](Modules/Trade.md) | [交易协议](Protocols/Trade.md)、[资产](Modules/Assets.md)、[存储](Modules/Storage.md) |
 | 技能学习、普通任务与成长 | [技能](Modules/Skills.md)、[任务](Modules/Quests.md) | [资源](Modules/Resources.md)、[存储](Modules/Storage.md) |

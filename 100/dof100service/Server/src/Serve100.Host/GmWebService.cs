@@ -761,6 +761,48 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         maximumLevel=100,maximumGold=2147483647,maximumCera=2147483647,maximumMailItems=1000
     };
 
+    internal static IEnumerable<GmCatalogItem> SearchCatalog(IEnumerable<GmCatalogItem> catalog,string? query)
+    {
+        if(string.IsNullOrWhiteSpace(query))return catalog;
+        string term=query.Trim();
+        bool numeric=term.Length<=10&&term.All(char.IsAsciiDigit);
+        // Only Chinese names support gaps. IDs, paths and mixed queries keep their literal meaning.
+        bool allowGaps=term.Length>=2&&term.All(c=>c is >= '\u3400' and <= '\u4DBF' or >= '\u4E00' and <= '\u9FFF');
+        List<GmCatalogItem> exact=[],continuous=[],ordered=[];
+        foreach(var item in catalog)
+        {
+            string? id=numeric?item.Id.ToString(CultureInfo.InvariantCulture):null;
+            if(id==term||item.Name.Equals(term,StringComparison.OrdinalIgnoreCase)||item.Path.Equals(term,StringComparison.OrdinalIgnoreCase))
+                exact.Add(item);
+            else if(item.Name.Contains(term,StringComparison.OrdinalIgnoreCase)||id?.Contains(term,StringComparison.Ordinal)==true
+                ||item.Path.Contains(term,StringComparison.OrdinalIgnoreCase))
+                continuous.Add(item);
+            else if(allowGaps&&InOrder(item.Name,term))ordered.Add(item);
+        }
+        // Keep the original catalog order within each tier, including duplicate names across pages.
+        return exact.Concat(continuous).Concat(ordered);
+
+        static bool InOrder(string name,string term)
+        {
+            if(name.Length<term.Length)return false;
+            int next=0;
+            foreach(char c in name)
+                if(c==term[next]&&++next==term.Length)return true;
+            return false;
+        }
+    }
+
+    internal static string CatalogJobLabel(string? jobs)
+    {
+        ushort mask=JobMask(jobs);
+        return mask switch
+        {
+            0=>"职业未识别",
+            ushort.MaxValue=>"全职业",
+            _=>string.Join("、",PackageJobs(mask))
+        };
+    }
+
     private async Task<IResult> SearchEquipment(HttpContext context,CancellationToken token)
     {
         try
@@ -775,11 +817,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             int rarity=ParseInt(context.Request.Query["rarity"],-1);
             int job=ParseInt(context.Request.Query["job"],-1);
             string? label=TypeLabel(type);
-            IEnumerable<GmCatalogItem> filtered=catalog.Where(item=>item.Kind=="equipment");
-            if(!string.IsNullOrEmpty(query))
-                filtered=filtered.Where(item=>item.Name.Contains(query,StringComparison.OrdinalIgnoreCase)
-                    ||item.Id.ToString(CultureInfo.InvariantCulture).Contains(query,StringComparison.OrdinalIgnoreCase)
-                    ||item.Path.Contains(query,StringComparison.OrdinalIgnoreCase));
+            var filtered=SearchCatalog(catalog.Where(item=>item.Kind=="equipment"),query);
             if(label is not null)
                 filtered=filtered.Where(item=>EquipmentType(item.Path)==label);
             if(minimumLevel>0)filtered=filtered.Where(item=>item.Level>=minimumLevel);
@@ -790,7 +828,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             object[] page=rows.Skip(offset).Take(limit).Select(item=>new
             {
                 id=item.Id,name=DisplayName(item),level=item.Level,rarity=item.Rarity,type=EquipmentType(item.Path),jobs=item.Jobs,
-                durability="—",server=false
+                jobLabel=CatalogJobLabel(item.Jobs),path=item.Path,durability="—",server=false
             }).ToArray();
             return JsonResult(new {total=rows.Length,items=page});
         }
@@ -809,11 +847,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             string? query=context.Request.Query["q"].FirstOrDefault()?.Trim();
             string? type=context.Request.Query["type"].FirstOrDefault()?.Trim();
             int offset=ParseInt(context.Request.Query["offset"],0);
-            IEnumerable<GmCatalogItem> filtered=catalog.Where(item=>item.Kind=="stackable");
-            if(!string.IsNullOrEmpty(query))
-                filtered=filtered.Where(item=>item.Name.Contains(query,StringComparison.OrdinalIgnoreCase)
-                    ||item.Id.ToString(CultureInfo.InvariantCulture).Contains(query,StringComparison.OrdinalIgnoreCase)
-                    ||item.Path.Contains(query,StringComparison.OrdinalIgnoreCase));
+            var filtered=SearchCatalog(catalog.Where(item=>item.Kind=="stackable"),query);
             if(!string.IsNullOrEmpty(type))
                 filtered=filtered.Where(item=>string.Equals(item.Group,type,StringComparison.OrdinalIgnoreCase));
             var rows=filtered.ToArray();
@@ -853,16 +887,12 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             var catalog=await CatalogAsync();
             string? query=context.Request.Query["q"].FirstOrDefault()?.Trim();
             int limit=Math.Clamp(ParseInt(context.Request.Query["limit"],60),1,200);
-            IEnumerable<GmCatalogItem> filtered=catalog;
-            if(!string.IsNullOrEmpty(query))
-                filtered=filtered.Where(item=>item.Name.Contains(query,StringComparison.OrdinalIgnoreCase)
-                    ||item.Id.ToString(CultureInfo.InvariantCulture).Contains(query,StringComparison.OrdinalIgnoreCase)
-                    ||item.Path.Contains(query,StringComparison.OrdinalIgnoreCase));
+            var filtered=SearchCatalog(catalog,query);
             return JsonResult(filtered.Take(limit).Select(item=>new
             {
                 id=item.Id,name=DisplayName(item),kind=item.Kind,
                 type=item.Kind=="equipment"?EquipmentType(item.Path):item.Group,
-                minimumLevel=item.Level,rarity=item.Rarity,jobs=item.Jobs
+                minimumLevel=item.Level,rarity=item.Rarity,jobs=item.Jobs,jobLabel=CatalogJobLabel(item.Jobs),path=item.Path
             }).ToArray());
         }
         catch(Exception error) when(error is IOException or InvalidDataException or JsonException)
@@ -891,10 +921,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             if(!string.IsNullOrEmpty(type))
                 filtered=filtered.Where(item=>string.Equals(
                     item.Kind=="equipment"?EquipmentType(item.Path):item.Group,type,StringComparison.OrdinalIgnoreCase));
-            if(!string.IsNullOrEmpty(query))
-                filtered=filtered.Where(item=>item.Name.Contains(query,StringComparison.OrdinalIgnoreCase)
-                    ||item.Id.ToString(CultureInfo.InvariantCulture).Contains(query,StringComparison.OrdinalIgnoreCase)
-                    ||item.Path.Contains(query,StringComparison.OrdinalIgnoreCase));
+            filtered=SearchCatalog(filtered,query);
             if(minimumLevel>0)filtered=filtered.Where(item=>item.Level>=minimumLevel);
             if(maximumLevel>0)filtered=filtered.Where(item=>item.Level<=maximumLevel);
             if(rarity>=0)filtered=filtered.Where(item=>item.Rarity==rarity);
@@ -903,7 +930,8 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             object[] page=rows.Skip(offset).Take(limit).Select(item=>new
             {
                 id=item.Id,name=DisplayName(item),level=item.Level,rarity=item.Rarity,
-                type=item.Kind=="equipment"?EquipmentType(item.Path):item.Group,jobs=item.Jobs
+                type=item.Kind=="equipment"?EquipmentType(item.Path):item.Group,jobs=item.Jobs,
+                jobLabel=CatalogJobLabel(item.Jobs),path=item.Path
             }).ToArray();
             return JsonResult(new {total=rows.Length,rows=page});
         }

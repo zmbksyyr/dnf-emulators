@@ -132,6 +132,11 @@ public static class LocalRevivalModule
                 actor=actor with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),X=point.X,Y=point.Y,
                     Direction=point.Direction,AreaState=0};
             await Notice(23,LocalEntryPackets.Area(actor));await Notice(24,LocalEntryPackets.Town(actor));
+            if(outcome.DeathReviveNotice)await Notice(32,LocalRevivalPackets.State(character.Id,true));
+            // 0/33 must follow the town rebuild. It carries the stamina
+            // condition byte, so publishing a death penalty only after the
+            // revive notice keeps the weakened state instead of clearing it.
+            if(outcome.WeaknessCondition is byte condition)await Notice(33,LocalRevivalPackets.Weakness(condition));
         }
         ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,sequence,body),token);
         ValueTask Reply(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,op,sequence,body),token);

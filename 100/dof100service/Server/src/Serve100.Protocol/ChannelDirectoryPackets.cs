@@ -3,7 +3,7 @@ using System.Text;
 
 namespace Serve100.Protocol;
 
-public sealed record ChannelDirectoryView(ushort Id,uint Port,uint Capacity=500,uint Load=0);
+public sealed record ChannelDirectoryView(ushort Id,uint Port,uint Capacity=600,uint Load=0);
 
 /// <summary>Plaintext of the local channel opcode18 reply, before channel protection.</summary>
 public static class ChannelDirectoryPackets
@@ -14,7 +14,7 @@ public static class ChannelDirectoryPackets
     public static string AdvertisedAddress { get; set; } = "127.0.0.1";
     public static byte[] Directory(IReadOnlyList<ChannelDirectoryView> channels)
     {
-        if(channels.Count is <1 or >32)throw new ProtocolException("Invalid local channel directory count");
+        if(channels.Count is <1 or >64)throw new ProtocolException("Invalid local channel directory count");
         // 布局：U32 服务器数 | U32 ServerId | U32 频道数 | 频道条目。ServerId 与 0/1 f7、0/2 头部共用同一个值。
         var writer=new PacketWriter(checked(12+(32+AddressWidth)*channels.Count)).U32(1).U32(LocalChannelInformationPackets.ServerGroup).U32(checked((uint)channels.Count));
         var ids=new HashSet<ushort>();

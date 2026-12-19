@@ -91,6 +91,11 @@ internal static class LocalDungeonFlow
                 await Notice(120,LocalEntryPackets.TownScene());
                 await Notice(36,LocalEntryPackets.Fatigue(actor));
                 await Notice(3,LocalDungeonPackets.State(actor.Id));
+                if(outcome.Run.Definition?.SpiritHeaven is not null)
+                {
+                    if(outcome.Run.SpiritTimedOut)await Notice(1477,LocalSpiritHeavenPackets.Timeout());
+                    else await Notice(1474,LocalSpiritHeavenPackets.Timer(outcome.Run.SpiritRemainingSeconds));
+                }
                 if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Run.Gate==LocalTutorialRules.Gate)
                     await Notice(1330,LocalRaidPackets.GuideStatus(actor.Id));
                 if(outcome.Run.Gate==LocalOzmaGuide.Gate)
@@ -103,6 +108,10 @@ internal static class LocalDungeonFlow
             case LocalDungeonStatus.LoadReplay:await Reply(37,LocalEntryPackets.Ack());break;
             case LocalDungeonStatus.Sync:
                 await Reply(packet.Opcode,packet.Opcode==143?LocalEntryPackets.BootstrapAccepted():LocalEntryPackets.SyncAccepted());break;
+            case LocalDungeonStatus.SpiritHeavenTick:
+                await Notice(1474,LocalSpiritHeavenPackets.Timer(outcome.Run.SpiritRemainingSeconds));break;
+            case LocalDungeonStatus.SpiritHeavenTimeout:
+                await Notice(1477,LocalSpiritHeavenPackets.Timeout());break;
         }
         if(outcome.Result is LocalDungeonStatus.Loaded or LocalDungeonStatus.LoadReplay)
             foreach(var apc in LocalGmApcRules.Followers(outcome.Run))
@@ -129,6 +138,17 @@ internal static class LocalDungeonFlow
         await Notice(36,LocalEntryPackets.Fatigue(actor));
         if(outcome.Run.Gate==LocalOzmaGuide.Gate)await LocalRaidModule.BoardAsync(context,sequence,token);
         ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,sequence,body),token);
+    }
+
+    internal static async ValueTask ProjectSpiritClockAsync(LocalDungeonOutcome outcome,RouteContext context,CancellationToken token)
+    {
+        if(outcome.Result==LocalDungeonStatus.SpiritHeavenTick)
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1474,0,
+                LocalSpiritHeavenPackets.Timer(outcome.Run.SpiritRemainingSeconds)),token);
+        else if(outcome.Result==LocalDungeonStatus.SpiritHeavenTimeout)
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1477,0,
+                LocalSpiritHeavenPackets.Timeout()),token);
+        else throw new ProtocolException("Spirit Heaven clock projection requires a tick or timeout outcome");
     }
 
     internal static async ValueTask SendAutomaticEntryAsync(LocalDungeonOutcome outcome,RouteContext context,CancellationToken token)
@@ -223,6 +243,9 @@ internal static class LocalDungeonFlow
         // Only refresh actual ordinary equipment. Empty N14 rows would remove slots.
         if(native && (!selected.Worn.IsEmpty || outcome.Run.Gate==LocalTutorialRules.Gate))
             await Notice(14,LocalAssetsPackets.EquippedItems(selected.Worn.Select(LocalAssetsModule.ItemView).ToArray()));
+        if(definition.SpiritHeaven is not null)
+            await Notice(1476,LocalSpiritHeavenPackets.Cells(LocalSpiritHeavenRules.Cells(definition)
+                .Select(cell=>new LocalSpiritHeavenWireCell(cell.Monster,cell.Kind,cell.Passive,0)).ToArray()));
         if(native && outcome.Run.Gate==LocalTutorialRules.Gate
             && (outcome.Assets??context.Session.Snapshot.Get<LocalAssetsSnapshot>()) is {} openingAssets)
         {

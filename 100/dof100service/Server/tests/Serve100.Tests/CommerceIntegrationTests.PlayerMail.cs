@@ -30,7 +30,7 @@ internal static partial class CommerceIntegrationTests
     {
         string folder=Path.Combine(Program.Work,"player-mail-tcp");Directory.CreateDirectory(folder);var policy=new TcpMailPolicy();
         await SeedPlayerMail(Path.Combine(folder,"commerce.db"),policy);
-        long goldMail,firstClaim,secondClaim;Guid firstUid,secondUid;
+        long goldMail,multiMail,firstClaim,secondClaim;Guid firstUid,secondUid;
         await using(var fixture=await Fixture.Create(folder,mailPolicy:policy))
         {
             using var socket=await fixture.Open();await Enter(socket);
@@ -49,6 +49,7 @@ internal static partial class CommerceIntegrationTests
             byte[] multi=Convert.FromHexString("0C0000004D61696C526563656976657200000000020003000A000000010000000004000A000000010000000300000074776F0000000000");
             await Send(socket,315,multi,74);Check.Bytes([1],(await Expected(socket,1,315,74)).Body);AssertBag((await Expected(socket,0,13,74)).Body,7795,6);
             var escrow=fixture.Account.Characters.Single(c=>c.Name=="MailReceiver").Gameplay.Mailbox.Mails.Single(m=>m.Attachments.Length==2);
+            multiMail=escrow.MailId;
             firstClaim=escrow.Attachments[0].ClaimId;secondClaim=escrow.Attachments[1].ClaimId;
             firstUid=escrow.Attachments[0].Asset.InstanceId;secondUid=escrow.Attachments[1].Asset.InstanceId;
             Check.True(goldMail>uint.MaxValue && firstClaim>uint.MaxValue && secondClaim>uint.MaxValue);
@@ -61,11 +62,21 @@ internal static partial class CommerceIntegrationTests
             var mail=await Expected(socket,0,97,75);Check.Equal((byte)3,mail.Body[0]);Check.Equal((byte)0,mail.Body[1]);
             Check.True(new[]{goldMail,firstClaim,secondClaim}.Contains(BinaryPrimitives.ReadInt64LittleEndian(mail.Body.AsSpan(2))));
             await Send(socket,95,new Serve100.Protocol.PacketWriter().U32(2).I64(goldMail).I64(firstClaim).Bytes(),76);
+            // Claiming the gold-only letter and one attachment sends the absolute gold row and the
+            // newly occupied stack before ACK95, followed by N98 naming both claimed letters in order.
+            AssertDelta((await Expected(socket,0,14,76)).Body,100,(65,10,1));
             var ack=await Expected(socket,1,95,76);Check.Equal(45,ack.Body.Length);Check.Equal((byte)1,ack.Body[0]);
-            AssertBag((await Expected(socket,0,13,76)).Body,100,1);await Expected(socket,0,97,76);Check.Bytes([0,0],(await Expected(socket,0,99,76)).Body);
+            var removed=await Expected(socket,0,98,76);
+            Check.Equal(32,removed.Body.Length);Check.Equal(2u,BinaryPrimitives.ReadUInt32LittleEndian(removed.Body.AsSpan(0)));
+            Check.Equal(goldMail,BinaryPrimitives.ReadInt64LittleEndian(removed.Body.AsSpan(4)));
+            Check.Equal(multiMail,BinaryPrimitives.ReadInt64LittleEndian(removed.Body.AsSpan(12)));
             var assets=await receiver.Store.ReadAssetsAsync(receiver.Account,default);Check.Equal(firstUid,LocalItemRules.All(assets).Single().InstanceId);
-            await Send(socket,95,new Serve100.Protocol.PacketWriter().U32(1).I64(secondClaim).Bytes(),77);await Expected(socket,1,95,77);
-            AssertBag((await Expected(socket,0,13,77)).Body,100,2);await Expected(socket,0,97,77);
+            await Send(socket,95,new Serve100.Protocol.PacketWriter().U32(1).I64(secondClaim).Bytes(),77);
+            AssertDelta((await Expected(socket,0,14,77)).Body,null,(65,10,2));
+            await Expected(socket,1,95,77);
+            var secondRemoved=await Expected(socket,0,98,77);
+            Check.Equal(16,secondRemoved.Body.Length);Check.Equal(1u,BinaryPrimitives.ReadUInt32LittleEndian(secondRemoved.Body.AsSpan(0)));
+            Check.Equal(multiMail,BinaryPrimitives.ReadInt64LittleEndian(secondRemoved.Body.AsSpan(4)));
             assets=await receiver.Store.ReadAssetsAsync(receiver.Account,default);Check.Equal(firstUid,LocalItemRules.All(assets).Single().InstanceId);
             Check.True(receiver.Account.Selected!.Gameplay.Mailbox.Mails.All(m=>m.FullyClaimed));
             await Send(socket,95,new Serve100.Protocol.PacketWriter().U32(1).I64(firstClaim).Bytes(),78);Check.Bytes([0,4,0],(await Expected(socket,1,95,78)).Body);

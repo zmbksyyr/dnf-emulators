@@ -10,6 +10,7 @@ internal static class BattlePassGameplayEventTests
     {
         yield return("Battle Pass gameplay facts distinguish fatigue reset restore and initialization",Fatigue);
         yield return("Battle Pass gameplay facts count real repair craft attempts and completed quests once",Receipts);
+        yield return("Battle Pass gameplay facts advance the adventure mission only for a gold eleven recruit",Recruit);
     }
     private static (LocalAccountSnapshot Account,LocalCharacter Character,LocalAssetsSnapshot Assets) Fixture()
     {
@@ -68,6 +69,22 @@ internal static class BattlePassGameplayEventTests
         Check.Equal(0,LocalBattlePassGameplayEvents.Events(account with {Selected=completed},assets,completed,Add(quest)).Length);
         Check.Equal(0,LocalBattlePassGameplayEvents.Events(account,assets,c,Add(new("equipment-repair:1:8","not-json","not-json"))).Length);
         Check.Equal(0,LocalBattlePassGameplayEvents.Events(account,assets,c,Add(new("dungeon-result:fake","{}","{\"RankPoint\":99}"))).Length);
+        return Task.CompletedTask;
+    }
+    private static Task Recruit()
+    {
+        var draws=Enumerable.Range(0,11).Select(_=>new LocalMercenaryDraw(7,0,7,4,false)).ToImmutableArray();
+        var result=new LocalMercenaryResult(new LocalMercenaryState(),2000,0,draws);
+        Check.True(LocalBattlePassGameplayEvents.Adventure(new LocalAdventureCommand(1801,2),result)
+            .SequenceEqual(new[]{new LocalBattlePassMissionEvent(60)}));
+        foreach(int mode in new[]{-1,0,1,3})
+            Check.Equal(0,LocalBattlePassGameplayEvents.Adventure(new LocalAdventureCommand(1801,mode),result).Length);
+        Check.Equal(0,LocalBattlePassGameplayEvents.Adventure(new LocalAdventureCommand(1800,2),result).Length);
+        Check.Equal(0,LocalBattlePassGameplayEvents.Adventure(new LocalAdventureCommand(1801,2),null).Length);
+        Check.Equal(0,LocalBattlePassGameplayEvents.Adventure(new LocalAdventureCommand(1801,2),result with {Draws=draws.RemoveAt(0)}).Length);
+        var single=new LocalMercenaryResult(result.State,2000,0,[draws[0]]);
+        Check.Equal(0,LocalBattlePassGameplayEvents.Adventure(new LocalAdventureCommand(1801,0),single).Length);
+        Check.Equal(0,LocalBattlePassGameplayEvents.Adventure(new LocalAdventureCommand(1801,2),single).Length);
         return Task.CompletedTask;
     }
 }

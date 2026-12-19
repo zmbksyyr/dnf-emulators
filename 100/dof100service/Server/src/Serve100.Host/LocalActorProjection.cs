@@ -8,10 +8,9 @@ public static class LocalActorProjection
 {
     public static byte Channel(RouteContext context)
     {
-        if(context.ChannelId is not (LocalChannelCatalog.TownId or LocalChannelCatalog.FreeDuelId
-            or LocalChannelCatalog.RankedDuelId or LocalChannelCatalog.OculusId or LocalChannelCatalog.SirocoId or LocalChannelCatalog.OzmaId
-            or LocalChannelCatalog.SirocoGuideId or LocalChannelCatalog.OzmaGroupId or LocalChannelCatalog.WeiyangId
-            or LocalChannelCatalog.CapitalId or LocalChannelCatalog.CentralParkId or LocalChannelCatalog.HarlemId))
+        // CHANNELINFO carries the byte-sized channel identity for every
+        // published catalog row, not only the previously hand-picked subset.
+        if(context.ChannelId is <=0 or >byte.MaxValue)
             throw new ProtocolException("No native local actor identity for channel");
         return checked((byte)context.ChannelId);
     }

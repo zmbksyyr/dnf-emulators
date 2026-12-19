@@ -52,11 +52,19 @@ public static class LocalMercenaryPackets
     public static byte[] Counters(int capsules,int goldRecruits,bool freeRecruit)
         =>new PacketWriter(11).I32(capsules).I32(goldRecruits).U8(1).U8(freeRecruit?(byte)1:(byte)0).U8(1).Bytes();
 
+    // S0/1878 state is U32 status (03 when points are spent, 04 when all traits are zero)
+    // followed by the I64 total trait levels. The native codec zero-pads the 12 bytes to 16.
+    public static byte[] TraitState(long points)
+    {
+        if(points<0)throw new ProtocolException("Invalid adventure trait point total");
+        return new PacketWriter(12).I32(points>0?3:4).I64(points).Bytes();
+    }
+
     public static (ushort Op,byte[] Body)[] State(
         IEnumerable<(int Id,int Grade,byte Job,byte Branch,int Level,int Power)> roles,
         int capsules,int goldRecruits,bool freeRecruit,
         IEnumerable<(int Id,string Name,byte Job,byte Branch,int Grade,int Level,int Power)> characters,
-        long now,bool extended)
+        long now,bool extended,long traitPoints=0)
     {
         var players=characters.ToArray();
         var mercenaries=roles.OrderBy(x=>x.Id).ToArray();
@@ -74,7 +82,7 @@ public static class LocalMercenaryPackets
         ];
         if(extended)
         {
-            result.Add((1878,new PacketWriter().I32(4).I64(0).Bytes()));
+            result.Add((1878,TraitState(traitPoints)));
             var regions=new PacketWriter().I32(7).I32(0).I32(1).I32(10001).I32(8);
             for(int i=1;i<=8;i++)regions.I32(i).Raw(new byte[11]);
             result.Add((1881,regions.Bytes()));

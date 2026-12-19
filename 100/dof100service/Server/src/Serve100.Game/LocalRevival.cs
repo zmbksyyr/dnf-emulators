@@ -46,6 +46,11 @@ public sealed record LocalRevivalOutcome(LocalRevivalStatus Result,LocalAccountS
     public LocalTownRecovery? Recovery { get; init; }
     public bool CancelledSelector { get; init; }
     public LocalOculusState? Oculus { get; init; }
+    // A failed-run death return publishes the client's weakened condition after
+    // the town actor has been rebuilt; 100 would clear it instead of applying
+    // weakness. A cleared run returns at full health and never carries it.
+    public byte? WeaknessCondition { get; init; }
+    public bool DeathReviveNotice { get; init; }
     public string Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges
     {
@@ -63,7 +68,9 @@ public static class LocalRevivalRules
     public static bool Active(LocalAccountSnapshot account,LocalDungeonState run)=>run.Current(account)
         && run.Phase==LocalDungeonPhase.Ready && run.RunId!=Guid.Empty && run.Definition is not null;
     public static bool Due(LocalDungeonState run,long now,long frequency)=>run.Death is {} death
+        && run.Definition?.SpiritHeaven is null
         && frequency>0 && now>=death.Started && (now-death.Started)/(double)frequency>=(run.Definition?.Abaddon==true?3.5:10);
+    public const byte DeathWeaknessCondition=10;
     public static string Input(LocalDungeonState run,LocalPlayerDeathCommand command)=>JsonSerializer.Serialize(new
     {Version=1,run.RunId,run.CharacterId,Room=run.Room??run.Definition!.Start,run.DeathCycle,command.X,command.Y,command.RelatedActor});
 }
@@ -202,6 +209,10 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                 nextRun=nextRun with {Death=new(death.X,death.Y,death.RelatedActor,now,input)};
                 nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[],new(),new($"death:{run.RunId:N}:{nextRun.DeathCycle}",input,"self-forfeit-hp0"));
                 progression=progression with {Hp=0};status=LocalRevivalStatus.Dead;break;
+            case LocalCoinRevivalCommand when run.Definition?.GriefFloor>0:
+                return Result(LocalRevivalStatus.Rejected,"Grief tower PVF prohibits coin revival");
+            case LocalCoinRevivalCommand when run.Definition?.GraveFloor>0:
+                return Result(LocalRevivalStatus.Rejected,"Grave tower PVF prohibits coin revival");
             case LocalCoinRevivalCommand revive when run.Definition?.Abaddon!=true:
                 if(LocalRubyCurse.Supported(run.Definition!.Id))return Result(LocalRevivalStatus.Rejected,"Ruby PVF prohibits coin revival");
                 if(revive.Target!=character.Id)return Result(LocalRevivalStatus.Rejected,"Revival target is not the current player");
@@ -241,13 +252,19 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
             TutorialReturn=command is LocalDungeonReturnCommand {Expired:false} && run.Gate==LocalTutorialRules.Gate
                 && character.Gameplay.Tutorial is {Completed:false} opening && run.Definition?.Id==opening.Dungeon
         }:null;
-        try{LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);return new("LocalRevival",Prepared:new Prepared(write,nextRun,status,pending,account,assets,run));}catch{write.Dispose();throw;}
+        try{LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);
+            bool deathReturn=status==LocalRevivalStatus.Returned&&run.Death is not null;
+            bool failedRun=status==LocalRevivalStatus.Returned&&!run.DungeonCleared;
+            return new("LocalRevival",Prepared:new Prepared(write,nextRun,status,pending,account,assets,run,false,
+                failedRun&&deathReturn?LocalRevivalRules.DeathWeaknessCondition:null,deathReturn));}
+        catch{write.Dispose();throw;}
     }
     private sealed class Prepared(IPreparedLocalAssetsWrite write,LocalDungeonState run,LocalRevivalStatus status,LocalTownRecovery? recovery,
-        LocalAccountSnapshot before,LocalAssetsSnapshot assets,LocalDungeonState oldRun,bool cancelledSelector=false) : IPreparedCommandEffect
+        LocalAccountSnapshot before,LocalAssetsSnapshot assets,LocalDungeonState oldRun,bool cancelledSelector=false,
+        byte? weaknessCondition=null,bool deathReviveNotice=false) : IPreparedCommandEffect
     {
         public CommandEffect Success { get; }=new("LocalRevival",new LocalRevivalOutcome(status,write.ProposedAccount,write.ProposedAssets,run,true)
-            {Recovery=recovery,CancelledSelector=cancelledSelector});
+            {Recovery=recovery,CancelledSelector=cancelledSelector,WeaknessCondition=weaknessCondition,DeathReviveNotice=deathReviveNotice});
         public CommandEffect? Commit(){try{write.Commit();return null;}catch(LocalEntryPersistenceException){write.Dispose();return new("LocalRevival",
             new LocalRevivalOutcome(LocalRevivalStatus.Rejected,before,assets,oldRun,Reason:"Commit rolled back"));}}
         public void Dispose()=>write.Dispose();

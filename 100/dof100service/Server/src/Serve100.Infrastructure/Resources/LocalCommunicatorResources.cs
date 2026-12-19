@@ -8,11 +8,15 @@ namespace Serve100.Infrastructure.Resources;
 
 internal static class LocalCommunicatorResources
 {
-    private const string ItemHash="89574935CFBDF3891CC9B64B95957A1ED5FDEFDEB5B9B30CBE6C762A4561A6F6";
+    private const string ItemHash=LocalCommunicatorTarget.OriginalItemHash;
     private const string TownHash="D48B37FB37ACED3769CC5AC9E9FA002EC0635B13A2A5876FBE9A2ADA087C186C";
     private const string MapHash="20447CEB49BA9C8A80424DC7353DB968F4DBBC241725FCE8318D867406624727";
     private const string NpcHash="3AAFF571CCE8355FA78CA3942AF5855C1119027124549C2E4546258C9086A1FF";
-    internal static bool SupportsItem(uint id,string text,string hash)=>id==10312154&&hash.Equals(ItemHash,StringComparison.OrdinalIgnoreCase)
+    private const string AlternateTownHash="3CD61C868882FD477AAA4994467ACA99F6FCF868493327CA003FFDE07A928D8F";
+    private const string AlternateMapHash="EC2A13C328C2700BAE661B1F082B6AA088E66D49D07B5935733D6DD5353C0A6B";
+    private const string AlternateNpcHash="30DB5A5EB7681B5B84E8D61D1305C997E8D21F0EC22B4DD71E81FDCB797C7FE1";
+    internal static bool SupportsItem(uint id,string text,string hash)=>id==LocalCommunicatorRules.ItemId
+        &&(hash.Equals(ItemHash,StringComparison.OrdinalIgnoreCase)||hash.Equals(LocalCommunicatorTarget.AlternateItemHash,StringComparison.OrdinalIgnoreCase))
         &&CommerceResourceTexts.Section(text,"stackable type").Trim()=="`[unlimited waste]` 0"
         &&CommerceResourceTexts.Section(text,"minimum level").Trim()=="96"
         &&CommerceResourceTexts.Section(text,"stack limit").Trim()=="1"
@@ -46,12 +50,17 @@ internal static class LocalCommunicatorResources
         {if(!ResourcePins.Matches(resources.Probe(path).Sha256,hash,path))throw new InvalidDataException("Communicator resource differs from its confirmed native contract: "+path);}
         string item=Indexed("stackable",10312154),town=Indexed("town",76),npc=Indexed("npc",100000198);
         const string map="map/Town/Airship/Airship_rear.map";
-        Freeze(item,ItemHash);Freeze(town,TownHash);Freeze(map,MapHash);Freeze(npc,NpcHash);
+        bool alternate=resources.Probe(item).Sha256==LocalCommunicatorTarget.AlternateItemHash;
+        string itemHash=alternate?LocalCommunicatorTarget.AlternateItemHash:ItemHash;
+        string npcHash=alternate?AlternateNpcHash:NpcHash;
+        Freeze(item,itemHash);Freeze(town,alternate?AlternateTownHash:TownHash);
+        Freeze(map,alternate?AlternateMapHash:MapHash);Freeze(npc,npcHash);
         // Hidden-NPC defaults are independently checked; no blanket visibility bypass.
         string hidden=resources.ReadText(TownNpcPlacements.HiddenNpcPath,1024*1024);
-        TownNpcPlacements.ValidateVisibility(hidden,resources.ReadText(npc,1024*1024),NpcHash,100000198,NpcHash);
+        TownNpcPlacements.ValidateVisibility(hidden,resources.ReadText(npc,1024*1024),npcHash,100000198,npcHash);
+        // Both verified sets share the same arrival, NPC and objective. Keep the saved quest key stable.
         string scene=Hash(TownHash+"\n"+MapHash+"\n"+NpcHash+"\n"+resources.Probe(TownNpcPlacements.HiddenNpcPath).Sha256);
-        var result=q with {CommunicatorTarget=new(ItemHash,scene,new(76,0,1783,300,5)),
+        var result=q with {CommunicatorTarget=new(itemHash,scene,new(76,0,1783,300,5)),
             NpcRangeTarget=new(100000198,76,0,1916,292,scene),Hash=Hash(q.Hash+"\n"+ItemHash+"\n"+scene)};
         if(!LocalCommunicatorRules.Supported(result))throw new InvalidDataException("Communicator definition is incomplete");
         return result;

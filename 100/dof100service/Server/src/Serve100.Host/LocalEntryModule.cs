@@ -49,7 +49,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     private static readonly bool NativeCodecProbe=Environment.GetEnvironmentVariable("SERVE100_NATIVE_CODEC_PROBE")=="1";
     // 组队副本只支持普通副本；带专属准入/资产事务的特殊副本仍需单人进入。
     private static bool PartyUnsupported(uint dungeon)=>dungeon==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(dungeon)
-        ||LocalStormLaneRules.Supported(dungeon)||LocalAbaddonRules.Supported(dungeon);
+        ||LocalStormLaneRules.Supported(dungeon)||LocalAbaddonRules.Supported(dungeon)||LocalGriefRules.Supported(dungeon)
+        ||LocalGraveRules.Supported(dungeon);
     private const ushort NativeHandshakeOpcode=1554;
     // 未打补丁的客户端用 684 查重名（包体与 692 相同：u32 长度 + GBK 名字），可用时回 1/684 = 01。
     private const ushort NativeNameOpcode=684;
@@ -66,26 +67,21 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     public async ValueTask OpenedAsync(TransportKind transport,RouteContext context,CancellationToken token)
     {
         if(transport!=TransportKind.Game)return;
+        var row=_channels?.Entries.FirstOrDefault(entry=>entry.Id==context.ChannelId);
         var (kind,type)=context.ChannelId switch
         {
             19=>(LocalChannelKind.Town,(byte)1),
-            LocalChannelCatalog.WeiyangId when _channels?.Entries.Any(row=>row.Id==context.ChannelId&&row.Type==69)==true
+            LocalChannelCatalog.WeiyangId when row is {Type:69}
                 =>(LocalChannelKind.Town,(byte)69),
-            LocalChannelCatalog.CapitalId or LocalChannelCatalog.CentralParkId or LocalChannelCatalog.HarlemId
-                when _channels?.Entries.Any(row=>row.Id==context.ChannelId&&row.Type==22)==true
+            LocalChannelCatalog.FreeDuelId when row is {Type:13}=>(LocalChannelKind.FreeDuel,(byte)13),
+            LocalChannelCatalog.RankedDuelId when row is {Type:8}=>(LocalChannelKind.RankedDuel,(byte)8),
+            LocalChannelCatalog.SirocoGuideId when row is {Type:68}=>(LocalChannelKind.Siroco,(byte)68),
+            LocalChannelCatalog.OzmaGroupId when row is {Type:76}=>(LocalChannelKind.Ozma,(byte)76),
+            LocalChannelCatalog.SirocoId when row is {Type:67}=>(LocalChannelKind.Siroco,(byte)67),
+            LocalChannelCatalog.OzmaId when row is {Type:78}=>(LocalChannelKind.Ozma,(byte)78),
+            _ when row is {Type:63}=>(LocalChannelKind.Oculus,(byte)63),
+            _ when row is {Type:22}
                 =>(LocalChannelKind.Town,(byte)22),
-            LocalChannelCatalog.SirocoGuideId when _channels?.Entries.Any(row=>row.Id==context.ChannelId&&row.Type==68)==true
-                =>(LocalChannelKind.Siroco,(byte)68),
-            LocalChannelCatalog.OzmaGroupId when _channels?.Entries.Any(row=>row.Id==context.ChannelId&&row.Type==76)==true
-                =>(LocalChannelKind.Ozma,(byte)76),
-            LocalChannelCatalog.FreeDuelId when _channels!=null=>(LocalChannelKind.FreeDuel,(byte)13),
-            252 when _channels!=null=>(LocalChannelKind.RankedDuel,(byte)8),
-            LocalChannelCatalog.SirocoId when _channels?.Entries.Any(row=>row.Id==LocalChannelCatalog.SirocoId&&row.Type==67)==true
-                =>(LocalChannelKind.Siroco,(byte)67),
-            LocalChannelCatalog.OzmaId when _channels?.Entries.Any(row=>row.Id==LocalChannelCatalog.OzmaId&&row.Type==78)==true
-                =>(LocalChannelKind.Ozma,(byte)78),
-            63 when _channels?.Entries.Any(row=>row.Id==LocalChannelCatalog.OculusId&&row.Type==63)==true
-                =>(LocalChannelKind.Oculus,(byte)63),
             _=>throw new InvalidOperationException("Unsupported game channel")
         };
         // A socket or a channel handshake alone must not retire a player on the roster.

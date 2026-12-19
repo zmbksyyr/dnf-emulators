@@ -136,7 +136,11 @@ public static class LocalOculusModule
             }
         }
         else if((outcome.Result is LocalOculusStatus.Retreated or LocalOculusStatus.RetreatReplay)&&outcome.LobbyPoint is not null)
+        {
             await Lobby(outcome,context,sequence,token);
+            if(outcome.DeathReviveNotice)await Notice(32,LocalRevivalPackets.State(outcome.Account.Selected!.Id,true));
+            if(outcome.WeaknessCondition is byte condition)await Notice(33,LocalRevivalPackets.Weakness(condition));
+        }
         await context.RecordResultAsync("LocalOculus"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
         {outcome.Reason,Character=outcome.Account.Selected?.Id,outcome.Party?.PartyId,outcome.Party?.Mode,
             Members=outcome.Party?.Members.Length,Phase=outcome.Party?.Phase.ToString(),outcome.Party?.PrayerProgress,

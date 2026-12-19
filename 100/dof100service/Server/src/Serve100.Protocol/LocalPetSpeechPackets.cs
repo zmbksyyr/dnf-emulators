@@ -12,13 +12,14 @@ public static class LocalPetSpeechPackets
         return Encoding.GetEncoding(936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);
     }
 
-    // 37.9.13 sender 049353EF..0493545E. Only the observed type 3, no target.
+    // 37.9.13 sender 049353EF..0493545E. Current clients send type 2; older
+    // captures and the native notice use type 3. Both have no target.
     // The local actor is a DWORD on input and a WORD in the notice.
     public static (ushort Actor,byte[] Line) Read(ReadOnlySpan<byte> body)
     {
         if(body.Length is <12 or >266)throw new ProtocolException("Invalid pet speech length");
         var r=new PacketReader(body);
-        if(r.U8()!=3 || r.U16()!=0)throw new ProtocolException("Unknown pet speech channel or target");
+        if(r.U8() is not (2 or 3) || r.U16()!=0)throw new ProtocolException("Unknown pet speech channel or target");
         uint actor=r.U32();
         if(actor is 0 or >ushort.MaxValue)throw new ProtocolException("Invalid pet speech actor");
         var line=r.Block(255);r.End();
