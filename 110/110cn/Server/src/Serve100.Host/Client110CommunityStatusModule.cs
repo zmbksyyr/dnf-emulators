@@ -11,14 +11,19 @@ internal sealed class Client110CommunityStatusModule(LocalPartyWorld? parties,IL
         var initial=context.Session.Snapshot;
         var account=initial.Get<LocalAccountSnapshot>();
         var actor=account?.Selected;
+        LocalChatSpeakerIdentity? speaker=actor is null?null:new LocalChatSpeakerIdentity(
+            account!.Account,account.Epoch,actor.Id,actor.Created,initial.Get<LocalChannelState>()?.SelectionGeneration);
+        bool SameSelection()=>context.Session.Snapshot is {Active:true} live
+            &&live.Get<LocalAccountSnapshot>() is {Phase:not LocalEntryPhase.Exited} current
+            &&LocalEntryRules.Owns(current,context.Session.Id)
+            &&(speaker?.Matches(current,live)??(current.Selected is null&&current.Account==account?.Account&&current.Epoch==account?.Epoch));
         byte[]? frame=null;
         if(actor is not null&&Client110SocialPackets.TryReadCommunityStatus(packet.Body,out byte state)
             &&(frame=TryNotice(actor.Name,state)) is not null)
         {
             var command=new LocalCommunityStatusCommand(state,context.NativeRequestPosition??packet.Sequence,context.NativeRequestIsNew??true)
             {
-                Speaker=new LocalChatSpeakerIdentity(account!.Account,account.Epoch,actor.Id,actor.Created,
-                    initial.Get<LocalChannelState>()?.SelectionGeneration)
+                Speaker=speaker
             };
             result=(await context.Session.SubmitAsync(command,token)).Outcome as LocalCommunityStatusOutcome;
         }
@@ -33,13 +38,26 @@ internal sealed class Client110CommunityStatusModule(LocalPartyWorld? parties,IL
             var peers=result!.Changed?players?.CurrentPlayers():null;
             var source=peers?.SingleOrDefault(p=>ReferenceEquals(p.Identity.Session,context.Session)
                 &&LocalCommunityStatus.Current(p.Snapshot)==applied&&p.Account.Selected?.Name==actor?.Name);
-            await context.SendAsync(frame,token);
+            await SendGuardedAsync(context,frame,()=>SameSelection()
+                &&LocalCommunityStatus.Current(context.Session.Snapshot)==applied,token);
             if(source is not null&&LocalCommunityStatus.Current(context.Session.Snapshot)==applied)
                 await PublishAsync(context,players!,source,peers!,frame,applied.Value,token);
         }
-        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,
-            applied is null?[0,3,0]:[1]),token);
+        await SendGuardedAsync(context,PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,
+            applied is null?[0,3,0]:[1]),SameSelection,token);
         return new("Client110CommunityStatus"+(result?.Status??"Rejected"));
+    }
+
+    private static async ValueTask SendGuardedAsync(RouteContext context,byte[] frame,Func<bool> current,CancellationToken token)
+    {
+        if(!current())return;
+        if(context.SendCompletedAsync is not {} send)
+        {
+            await context.SendAsync(frame,token);
+            return;
+        }
+        try {await send(frame,current,token);}
+        catch(LocalPlayerProjectionStaleException) {}
     }
 
     public IFrameHandler WrapEntry(IFrameHandler inner)=>new EntrySync(this,inner);
