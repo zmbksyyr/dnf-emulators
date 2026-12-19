@@ -412,7 +412,10 @@ public static partial class LocalEquipmentCraftRules
             uint secondaryId=safeUpgrade && quote.ReplaceMaterialId!=0 ? (primaryId==quote.ReplaceMaterialId ? quote.MaterialId : quote.ReplaceMaterialId) : 0u;
             var materials=LocalItemRules.All(before).Where(row=>row.Location==0 && row.Template.Kind==LocalItemKind.Stackable
                 && (row.Template.TemplateId==primaryId || secondaryId!=0 && row.Template.TemplateId==secondaryId)
-                && !row.Attributes.Locked && LocalFixedExpirationPolicy.EffectiveExpiry(row) is null)
+                && row.InstanceId!=Guid.Empty && row.Count>0 && LocalFixedExpirationPolicy.EffectiveExpiry(row) is null
+                && !row.Raw119.IsDefault && !row.Detail.IsDefault
+                && (LocalSharedMaterialRules.IsShared(row) ? LocalSharedMaterialRules.Plain(row)
+                    : LocalItemQuickSlots.OpenInventory(row,before) && LocalItemRules.OrdinaryUsable(row)))
                 .OrderBy(row=>row.Slot==command.MaterialSlot?0:1)
                 .ThenBy(row=>row.Template.TemplateId==primaryId?0:1)
                 .ThenBy(row=>row.Slot).ToArray();
@@ -528,7 +531,7 @@ public static partial class LocalEquipmentCraftRules
         var material=debits[0].Expected!;short materialSlot=checked((short)material.Slot);
         uint remaining=LocalItemRules.All(next).SingleOrDefault(row=>row.InstanceId==material.InstanceId)?.Count??0;
         var result=new LocalEquipmentCraftResult(success,old,command.Method==LocalEquipmentCraftMethod.Enchant?old:level,
-            command.Method==LocalEquipmentCraftMethod.Enchant?(success?(byte)0:(byte)1):code,materialSlot,remaining,quote.MaterialId,
+            command.Method==LocalEquipmentCraftMethod.Enchant?(success?(byte)0:(byte)1):code,materialSlot,remaining,material.Template.TemplateId,
             enchant?.CardTemplateId??0,titleEnchant is null?bead?.Raw119[18]??0:(byte)0){TitleEnchant=titleEnchant,ConsumedProtectionSlot=consumedProtectionSlot};
         string key=Key(before);var input=new LocalEquipmentCraftInput(command,source.InstanceId,draw,quote,source.Template.ResourceHash,
             enchant?.RandomTitle?.TableHash??enchant?.CardResourceHash??""){RewardSeed=rewardSeed};

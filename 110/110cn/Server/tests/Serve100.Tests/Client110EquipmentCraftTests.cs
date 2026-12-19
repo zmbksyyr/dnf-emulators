@@ -27,6 +27,11 @@ public static class Client110EquipmentCraftTests
             FixedExpiryAndPortableOriginalLevelCap);
         yield return ("110CN safe reinforce & safe amplify parse typo closing tag, combine substitute materials, never break/drop & route via C80",
             SafeReinforceAndAmplifyEndToEnd);
+        yield return ("110CN B83 craft rejects an unopened forge material slot even with enough elsewhere", ClosedForgeSlot);
+        yield return ("110CN B83 craft safe upgrade skips unopened substitute stacks", () => SafeMaterial(153));
+        yield return ("110CN B83 craft safe upgrade skips opaque substitute stacks", () => SafeMaterial(122, opaque: true));
+        yield return ("110CN B83 craft safe upgrade receipt identifies the selected substitute", () => SafeMaterial(122));
+        yield return ("110CN B83 craft reinforcement still spends shared cubes and open materials", OpenMaterials);
         yield return ("110CN C204 purify & purify-clear packets, codec padding, purification of 0x80/0x81..0x84 & clear-scroll reset",
             PurifyAndClearScrollC204Flow);
         yield return ("110CN random blessing reinforce/forge tickets ([enchant random]/[random upgrade separate]) & slot-group restrictions",
@@ -780,6 +785,90 @@ public static class Client110EquipmentCraftTests
         Check.True(safeOk.Result.Succeeded && safeOk.Result.NewLevel == 11);
         Check.True(LocalItemRules.All(safeOk.Assets).All(r => r.Slot != 121), "Base beryl (300) consumed first");
         Check.Equal(59u, LocalItemRules.All(safeOk.Assets).Single(r => r.Slot == 122).Count); // 250 - 191 = 59
+        return Task.CompletedTask;
+    }
+
+    private static Task ClosedForgeSlot()
+    {
+        var account = ReadyAccount();
+        var weapon = MakeEquip(101001101, 0, 9, LocalItemKind.Weapon, 12, 105);
+        var material = MakeStack(3326, 153, 10, 121, 176);
+        var before = MakeAssets(account, 0, weapon, material, MakeStack(3326, 121, 10, 121, 176)) with { BagExpansion = 0 };
+        LocalAssetsRules.Validate(before, account);
+        var templates = new SyntheticTemplates(new() { [3326] = material.Template });
+        var catalog = new SyntheticCatalog
+        {
+            ForgeQuoter = (_, _) => new(0, 3326, 5, 0, 1, 0, ImmutableDictionary<uint, uint>.Empty) { ResourceHash = HashA }
+        };
+        catalog.Equipments[101001101] = new(101001101, HashA, "[weapon]", 12, 105, 111, 4);
+        var command = new LocalEquipmentCraftCommand(1, LocalEquipmentCraftMethod.Forge, 0, 9, 101001101, MaterialSlot: 153);
+        var opened = before with { BagExpansion = 8 };
+        var plan = LocalEquipmentCraftRules.Plan(account, opened, command, catalog, templates, 0);
+        Check.True(LocalItemRules.Same(material with { Count = 5 }, plan.Assets.Items.Single(x => x.Slot == 153)));
+        Check.Throws<InvalidDataException>(() => LocalEquipmentCraftRules.Plan(account, before, command, catalog, templates, 0));
+        Check.Throws<InvalidDataException>(() => LocalEquipmentCraftRules.ValidateTransition(account, before,
+            account.Selected!, plan.Assets with { BagExpansion = 0 }, catalog, templates));
+        return Task.CompletedTask;
+    }
+
+    private static Task SafeMaterial(ushort slot, bool opaque = false)
+    {
+        var account = ReadyAccount();
+        var weapon = MakeEquip(101001101, 0, 9, LocalItemKind.Weapon, 12, 105, reinforce: 10);
+        var basic = MakeStack(10327281, 121, 300, 121, 176);
+        var substitute = MakeStack(10327284, slot, 250, 121, 176);
+        if (opaque) substitute = substitute with { Raw119 = substitute.Raw119.SetItem(41, 1) };
+        var before = MakeAssets(account, 5_000_000, weapon, basic, substitute) with { BagExpansion = 0 };
+        LocalAssetsRules.Validate(before, account);
+        var templates = new SyntheticTemplates(new() { [10327281] = basic.Template, [10327284] = substitute.Template });
+        var catalog = new SyntheticCatalog
+        {
+            SafeUpgradeQuoter = (_, _, _) => new(1_485_598, 10327281, 491, 90_000, 1, 0, ImmutableDictionary<uint, uint>.Empty)
+                { ResourceHash = HashA, ReplaceMaterialId = 10327284 }
+        };
+        catalog.Equipments[101001101] = new(101001101, HashA, "[weapon]", 12, 105, 111, 4);
+        bool usable = slot == 122 && !opaque;
+        var command = new LocalEquipmentCraftCommand(1, LocalEquipmentCraftMethod.Reinforce, 0, 9, 101001101,
+            MaterialSlot: usable ? (short)122 : (short)121) { SafeUpgrade = true, UseReplaceMaterial = usable };
+        if (!usable)
+        {
+            // The selected base stack is valid but cannot cover the full cost by itself.
+            Check.Throws<InvalidDataException>(() => LocalEquipmentCraftRules.Plan(account, before, command, catalog, templates, 0));
+            return Task.CompletedTask;
+        }
+        var plan = LocalEquipmentCraftRules.Plan(account, before, command, catalog, templates, 0);
+        Check.True(plan.Result is { Succeeded: false, MaterialSlot: 122, MaterialId: 10327284, MaterialRemaining: 0 });
+        Check.True(LocalItemRules.Same(basic with { Count = 59 }, plan.Assets.Items.Single()));
+        var receipt = plan.Assets.Receipts.Values.Single();
+        Check.Equal(10327281u, System.Text.Json.JsonSerializer.Deserialize<LocalEquipmentCraftInput>(receipt.Input)!.Quote.MaterialId);
+        Check.Equal(10327284u, System.Text.Json.JsonSerializer.Deserialize<LocalEquipmentCraftResult>(receipt.Result)!.MaterialId);
+        LocalEquipmentCraftRules.ValidateTransition(account, before, account.Selected!, plan.Assets, catalog, templates);
+        return Task.CompletedTask;
+    }
+
+    private static Task OpenMaterials()
+    {
+        var account = ReadyAccount();
+        var weapon = MakeEquip(101001101, 0, 9, LocalItemKind.Weapon, 12, 105);
+        var catalog = new SyntheticCatalog
+        {
+            UpgradeQuoter = (_, _, _) => new(100, 3037, 10, 0, 1, 0, ImmutableDictionary<uint, uint>.Empty) { ResourceHash = HashA }
+        };
+        catalog.Equipments[101001101] = new(101001101, HashA, "[weapon]", 12, 105, 111, 4);
+        foreach (ushort slot in new ushort[] { 3, 152, 367 })
+        {
+            var cubes = MakeStack(3037, slot, 12, 121, 176);
+            var before = MakeAssets(account, 1000, weapon, cubes) with { BagExpansion = 0 };
+            LocalAssetsRules.Validate(before, account);
+            var templates = new SyntheticTemplates(new() { [3037] = cubes.Template });
+            var command = new LocalEquipmentCraftCommand(1, LocalEquipmentCraftMethod.Reinforce, 0, 9, 101001101);
+            var plan = LocalEquipmentCraftRules.Plan(account, before, command, catalog, templates, 0);
+            Check.True(plan.Result is { Succeeded: true, NewLevel: 1, MaterialId: 3037, MaterialRemaining: 2 });
+            Check.Equal((short)slot, plan.Result.MaterialSlot);
+            Check.Equal(900L, plan.Assets.Gold);
+            Check.True(LocalItemRules.Same(cubes with { Count = 2 }, plan.Assets.Items.Single()));
+            LocalEquipmentCraftRules.ValidateTransition(account, before, account.Selected!, plan.Assets, catalog, templates);
+        }
         return Task.CompletedTask;
     }
 
