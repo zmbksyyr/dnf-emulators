@@ -34,6 +34,11 @@ public static class Client110HostM2Tests
             OpenMailboxC96AndClaimMailC95AndChangeStateC134);
         yield return ("110CN Host M2 C324 recipient lookup 4B tail (no charId) and C94 player mail send with 188B N14 delta",
             RecipientLookupC324AndSendPlayerMailC94);
+        yield return ("110CN B70 mail C94 same recipient case change cannot charge twice", () => RecipientCaseRetry(94, false, false));
+        yield return ("110CN B70 mail C315 same recipient case change preserves escrow and quota", () => RecipientCaseRetry(315, false, false));
+        yield return ("110CN B70 mail different recipient with the same sequence still gets a letter", () => RecipientCaseRetry(94, false, false, changeRecipient: true));
+        yield return ("110CN B70 mail changed message remains a new send with the same sequence", () => RecipientCaseRetry(94, true, false));
+        yield return ("110CN B70 mail same message with a new sequence remains a new send", () => RecipientCaseRetry(315, false, true));
         yield return ("110CN B55 mail C94 replay restores the remaining shared crystals", () => ReplaySharedCrystalMail(94, 4));
         yield return ("110CN B55 mail C94 replay clears the depleted shared slot", () => ReplaySharedCrystalMail(94, 20));
         yield return ("110CN B55 mail C315 replay restores ordinary and shared source slots together", () => ReplaySharedCrystalMail(315, 20));
@@ -883,6 +888,46 @@ public static class Client110HostM2Tests
         Check.Equal("Hello 110CN", delivered.Body);
         Check.Equal(1000u, delivered.Gold);
         Check.Equal(4u, delivered.Attachments.Single().Asset.Count);
+    }
+
+    private static async Task RecipientCaseRetry(ushort opcode, bool changeBody, bool changeSequence, bool changeRecipient = false)
+    {
+        await using var h = new HostHarness();
+        h.SeedCharacter(1, "Sender110", 0, 110, 0, true, gold: 100000,
+            items: [MakeStackAsset(MaterialTemplate, 0, 121, 10)]);
+        h.SeedCharacter(2, "Recv110", 2, 85, 3, true);
+        if (changeRecipient) h.SeedCharacter(3, "Recv111", 2, 85, 3, true);
+        await h.EnterTownReadyAsync();
+        h.Sent.Clear();
+        byte[] Body(string name, string text)
+        {
+            var builder = new PacketWriter(64).Block(Encoding.ASCII.GetBytes(name)).U32(1000);
+            if (opcode == 315) builder.U8(1);
+            return builder.U8(0).U16(121).U32(MaterialTemplate.TemplateId).U32(4)
+                .Block(Encoding.ASCII.GetBytes(text)).U32(0).U8(1).Bytes();
+        }
+        ushort seq = await h.DispatchAsync(opcode, Body("Recv110", "hello"));
+        Check.Bytes([1], h.Sent.Single(p => p.Class == 1 && p.Opcode == opcode).Body);
+        var before = h.Session.Snapshot.Get<LocalAssetsSnapshot>()!;
+        var first = h.Store.Account.Characters.Single(c => c.Id == 2).Gameplay.Mailbox.Mails.Single();
+        h.Sent.Clear();
+        ushort second = changeSequence ? (ushort)(seq + 1) : seq;
+        var result = await h.DispatchWithSeqAsync(opcode, Body(changeRecipient ? "Recv111" : "rECV110", changeBody ? "Hello" : "hello"), second);
+        bool replay = !changeSequence && !changeBody && !changeRecipient;
+        Check.Equal(replay ? "Client110PlayerMailReplayed" : "Client110PlayerMailSent", result.Outcome);
+        var assets = h.Session.Snapshot.Get<LocalAssetsSnapshot>()!;
+        var letters = h.Store.Account.Characters.Single(c => c.Id == 2).Gameplay.Mailbox.Mails;
+        Check.Equal(replay || changeRecipient ? 1 : 2, letters.Length);
+        if (changeRecipient)
+            Check.Equal(4u, h.Store.Account.Characters.Single(c => c.Id == 3).Gameplay.Mailbox.Mails.Single().Attachments.Single().Asset.Count);
+        Check.Equal(first.Attachments.Single().Asset.InstanceId,
+            letters.Single(m => m.MailId == first.MailId).Attachments.Single().Asset.InstanceId);
+        Check.Equal(replay ? 97950L : 95900L, assets.Gold);
+        Check.Equal(replay ? 6u : 2u, assets.Items.Single(row => row.Slot == 121).Count);
+        Check.Equal(replay, LocalItemRules.SameAssets(before, assets));
+        Check.Equal(replay ? 1000L : 2000L, (long)h.Store.Account.Selected!.Gameplay.MailSendQuota.SentGold);
+        Check.Bytes([1], h.Sent.Single(p => p.Class == 1 && p.Opcode == opcode && p.Sequence == second).Body);
+        Check.Equal(1, h.Sent.Count(p => p.Class == 0 && p.Opcode == 14));
     }
 
     private static async Task ReplaySharedCrystalMail(ushort opcode, uint sent)

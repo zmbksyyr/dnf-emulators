@@ -347,7 +347,10 @@ public sealed class LocalPlayerMailExecutor(ILocalPlayerMailStore store,ILocalPl
                 return new("LocalPlayerMail",new LocalPlayerMailOutcome(LocalPlayerMailStatus.RecipientFound,account,before,LocalPlayerMailRules.Recipient(durable.Account,query.Name,query.Mode)));
             var send=(LocalPlayerMailSendCommand)mail;
             if(send.Attachments.IsDefault || send.Attachments.Any(a=>a is null))throw new InvalidDataException("Player mail attachments are unavailable");
-            string request=JsonSerializer.Serialize(send);
+            // The 110CN lookup and cross-account route already treat ASCII case variants
+            // as one character. Keep the original command for planning and persistence.
+            string request=JsonSerializer.Serialize(policy.AllowClient110ExtendedMail && send.Recipient is { } name
+                ? send with {Recipient=LocalEntryRules.NameKey(name)} : send);
             if(context.Snapshot.Get<LocalPlayerMailReplay>() is {} replay && replay.Request==request
                 && replay.SenderRevision==before.Revision && replay.AccountRevision==before.AccountRevision
                 && replay.Result.Account.OwnerGuid==account.OwnerGuid && replay.Result.Account.Epoch==account.Epoch
