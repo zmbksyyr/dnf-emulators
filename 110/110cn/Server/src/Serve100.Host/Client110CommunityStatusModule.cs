@@ -8,12 +8,18 @@ internal sealed class Client110CommunityStatusModule(LocalPartyWorld? parties,IL
     public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
     {
         LocalCommunityStatusOutcome? result=null;
-        var actor=context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected;
+        var initial=context.Session.Snapshot;
+        var account=initial.Get<LocalAccountSnapshot>();
+        var actor=account?.Selected;
         byte[]? frame=null;
         if(actor is not null&&Client110SocialPackets.TryReadCommunityStatus(packet.Body,out byte state)
             &&(frame=TryNotice(actor.Name,state)) is not null)
         {
-            var command=new LocalCommunityStatusCommand(state,context.NativeRequestPosition??packet.Sequence,context.NativeRequestIsNew??true);
+            var command=new LocalCommunityStatusCommand(state,context.NativeRequestPosition??packet.Sequence,context.NativeRequestIsNew??true)
+            {
+                Speaker=new LocalChatSpeakerIdentity(account!.Account,account.Epoch,actor.Id,actor.Created,
+                    initial.Get<LocalChannelState>()?.SelectionGeneration)
+            };
             result=(await context.Session.SubmitAsync(command,token)).Outcome as LocalCommunityStatusOutcome;
         }
         var applied=result?.Applied;

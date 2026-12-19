@@ -32,6 +32,8 @@ public static class Client110SocialSuiteTests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B116 social queued status change cannot apply to a fresh selection",()=>CommunityStatusFlow(false,StatusInterleave.QueuedReselect));
+        yield return ("110CN B116 social queued status change tolerates a normal save",()=>CommunityStatusFlow(false,StatusInterleave.QueuedSave));
         yield return ("110CN B49 social status echo cannot bind an old name to a different selected sender",()=>CommunityStatusFlow(false,StatusInterleave.Sender));
         yield return ("110CN B49 social status echo cannot follow a reselected viewer",()=>CommunityStatusFlow(true,StatusInterleave.Viewer));
         yield return ("110CN B49 social status queue cannot reuse the old guild roster after both players transfer",()=>CommunityStatusFlow(false,StatusInterleave.Guild));
@@ -303,7 +305,7 @@ public static class Client110SocialSuiteTests
             =>ValueTask.FromResult(new RouteResult("LocalEntryTownReady"));
     }
 
-    private enum StatusInterleave { None, Sender, Viewer, Guild, Revision, SenderRevision }
+    private enum StatusInterleave { None, Sender, Viewer, Guild, Revision, SenderRevision, QueuedReselect, QueuedSave }
     private static async Task CommunityStatusFlow(bool friends,StatusInterleave interleave=StatusInterleave.None)
     {
         var store=new CommunityStore();
@@ -355,6 +357,28 @@ public static class Client110SocialSuiteTests
             await b.SubmitAsync(new TestStateCmd(viewer,channel));
         }
         Check.Bytes([5],Client110PacketCodec.TrimKnownC2SPadding(1,1709,[5,0,0,0,0,0,0,0]));
+        if(interleave is StatusInterleave.QueuedReselect or StatusInterleave.QueuedSave)
+        {
+            using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            bool reselect=interleave==StatusInterleave.QueuedReselect;
+            var original=store.Accounts[a.Id];
+            var updated=original.Selected! with {Revision=original.Selected!.Revision+1};
+            var next=original with {Selected=updated,Characters=[updated]};
+            Task<SessionResult> preceding;
+            Task<RouteResult> status;
+            await using(await a.ReserveAsync(deadline.Token))
+            {
+                store.Accounts[a.Id]=next;
+                preceding=a.SubmitAsync(new TestStateCmd(next,channel with {SelectionGeneration=reselect?2:1}),deadline.Token);
+                status=handler.HandleAsync(Request([5]),source,deadline.Token).AsTask();
+                Check.Equal(2,a.QueuedCommands);
+            }
+            await preceding;
+            Check.Equal(reselect?"Client110CommunityStatusRejected":"Client110CommunityStatusChanged",(await status).Outcome);
+            Check.Equal(reselect?0:5,(int)(LocalCommunityStatus.Current(a.Snapshot)?.Value??0));
+            Check.Equal(reselect?0:1,queued.Count);
+            return;
+        }
         Check.Equal("Client110CommunityStatusChanged",(await handler.HandleAsync(Request([5]),source,default)).Outcome);
         Check.Equal((byte)5,LocalCommunityStatus.Current(a.Snapshot)!.Value);
         Check.Equal((ushort)1742,frames[a][0].Opcode);
