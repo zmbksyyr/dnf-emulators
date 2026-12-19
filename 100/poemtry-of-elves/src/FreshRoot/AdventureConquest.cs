@@ -44,7 +44,11 @@ internal sealed class ConquestBook
     private static IEnumerable<(int Hire,int Server,int Character)> Members(byte[] block)
     {
         for(int i=0;i<96;i+=12)
-            yield return (BitConverter.ToInt32(block,i),BitConverter.ToInt32(block,i+4),BitConverter.ToInt32(block,i+8));
+            {
+                int hire=BitConverter.ToInt32(block,i),server=BitConverter.ToInt32(block,i+4),id=BitConverter.ToInt32(block,i+8);
+                // Both 0 and 1 mean the local world. Use one identity for the busy check.
+                yield return (hire,hire==0 && id>0 && server==0 ? 1 : server,id);
+            }
     }
 
     internal bool Start(ConquestRule rule,byte[] members,long now,AdventureLedger ledger,List<CharRow> owned)
@@ -59,7 +63,7 @@ internal sealed class ConquestBook
             if(team>=rule.Teams || !busy.Add(unit))return false;
             if(unit.Hire!=0){
                 if(unit.Character!=0||unit.Server!=0||unit.Hire<1||!ledger.Hires.Any(h=>h.Id==unit.Hire))return false;
-            }else if(unit.Server!=1||unit.Character<=0||!owned.Any(c=>c.Id==unit.Character&&CanList(c)))return false;
+            }else if(unit.Server is not (0 or 1)||unit.Character<=0||!owned.Any(c=>c.Id==unit.Character&&CanList(c)))return false;
             mask|=1<<team;
         }
         if(mask!=(1<<rule.Teams)-1)return false;

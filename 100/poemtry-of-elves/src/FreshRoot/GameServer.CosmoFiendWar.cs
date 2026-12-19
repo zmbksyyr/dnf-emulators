@@ -35,7 +35,7 @@ public sealed partial class GameServer
                 }
                 await SendAsync(stream, s, 1, op, Packets.Ack(), "cosmofiend-rejoin-ack669");
                 await SendAsync(stream, s, 0, 581, Array.Empty<byte>(), "cosmofiend-rejoin-prepare595");
-                await SendAsync(stream, s, 0, 583, s.CosmoFiend.TimerPacket(now), "cosmofiend-rejoin-timer597");
+                await SendRaidClockAsync(s,now);
                 _log.Write($"DIAG cosmofiend-rejoin id={s.Selected?.Id} raid={s.CosmoFiend.Id}");
                 return true;
             }
@@ -159,6 +159,7 @@ public sealed partial class GameServer
                 rows[i] = entered;
             }
             var run = new CosmoFiendWarRun((uint)s.Selected.Id, now);
+            run.Link.Start(party);
             for (int i = 0; i < party.Length; i++)
             {
                 party[i].CosmoFiend = run;
@@ -178,7 +179,7 @@ public sealed partial class GameServer
                     .Sum(i => i.Count);
                 await SendAsync(p.Stream, p, 0, 585, CosmoFiendWarRun.CostPacket((ushort)p.Selected.Id, true, left), "cosmofiend-start-cost599");
                 await SendAsync(p.Stream, p, 0, 581, Array.Empty<byte>(), "cosmofiend-start-prepare595");
-                await SendAsync(p.Stream, p, 0, 583, run.TimerPacket(now), "cosmofiend-start-timer597");
+                if(ackOp!=658)await SendRaidClockAsync(p,now); // C658 refreshes after N578.
                 await SendDungeonCountsAsync(p.Stream, p);
             }
             return true;
@@ -197,10 +198,13 @@ public sealed partial class GameServer
         bool changed = run.MarkCleared(s.DungeonId, now);
         _log.Write($"DIAG cosmofiend-clear id={s.Selected?.Id} raid={run.Id} dungeon={s.DungeonId} changed={changed} finished={run.Finished} cleared=[{string.Join(",", run.Cleared)}]");
         if (!changed) return;
+        if(CosmoFiendWarRun.Worlds.Contains(s.DungeonId))run.Link.Contributors.Add(s.PartyId);
+        ApplyRaidSupport(s,now);
         await SettleOtherRaidSquadsAsync(s);
+        await RefreshRaidClocksAsync(s,now);
   foreach (var member in SpecialMembers(s))
         {
-            await SendAsync(member.Stream, member, 0, 583, run.TimerPacket(now), "cosmofiend-clear-timer597");
+
             if (run.Finished) await SendAsync(member.Stream, member, 0, 588, run.ResultPacket(true), "cosmofiend-clear-result602");
         }
     }

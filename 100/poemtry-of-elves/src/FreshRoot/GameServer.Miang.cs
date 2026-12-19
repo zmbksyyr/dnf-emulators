@@ -43,6 +43,10 @@ public sealed class MiangRunState
         Compass = compass;
         Floor = cat.FloorsById[compass.Floor];
         Template = cat.FindDungeon((uint)compass.DungeonId) ?? throw new InvalidDataException("Miang dungeon template missing");
+        var random = new Random(seed);
+        Template = Template.SelectMaze(random.Next(100));
+        compassRaw = (byte[])compassRaw.Clone();
+        cat.NormalizeCounts(compass, compassRaw);
         Options = compassRaw.AsSpan(128, 8).ToArray();
         NormalCount = compassRaw[136];
         FollowerCount = compassRaw[137];
@@ -52,100 +56,59 @@ public sealed class MiangRunState
         OwnerCharId = ownerCharId;
         OwnerAccount = ownerAccount;
 
-        BuildRooms(seed);
+        BuildRooms(random, compass.Damaged || compass.Special ? Array.Empty<int>() : cat.Villains(compassRaw));
     }
 
-    private void BuildRooms(int seed)
+    private void BuildRooms(Random rng, int[] villains)
     {
         var cat = MiangCatalog.Current;
-        var rng = new Random(seed);
-
-        // Keep the fixed boss exclusive to its room even when the follower pool overlaps.
-        var bosses=Template.Rooms.Where(r=>IsBoss(r.Index))
-            .SelectMany(r=>cat.FindMap(r.MapId)?.Monsters ?? Array.Empty<MiangCatalog.DungeonMonster>())
-            .Where(m=>m.Boss).Select(m=>m.Code).ToHashSet();
-        var followers=Template.Follower.Where(id=>!bosses.Contains(id)).ToArray();
-        if(followers.Length==0) followers=Template.Follower;
-        int addCommon = (!Compass.Damaged && !Compass.Special) ? NormalCount : 0;
-        int addFollower = (!Compass.Damaged && !Compass.Special) ? FollowerCount : 0;
-
-        // Determine rooms eligible for dynamic event monster spawns (exclude start room 0 and boss room)
-        var eligible = Template.Rooms
-            .Where(r => r.Index != 0 && (r.X != Template.BossX || r.Y != Template.BossY) && (cat.FindMap(r.MapId)?.EventPos.Length ?? 0) > 0)
-            .ToArray();
-        if (eligible.Length == 0)
-            eligible = Template.Rooms.Where(r => (cat.FindMap(r.MapId)?.EventPos.Length ?? 0) > 0).Take(1).ToArray();
-
-        for (int rIdx = 0; rIdx < Template.Rooms.Length; rIdx++)
+        var rooms = Template.Rooms;
+        var bosses = rooms.Where(r => IsBoss(r.Index)).SelectMany(r => cat.Dungeons.Maps[r.MapId].Monsters)
+            .Where(m => m.Boss).Select(m => m.Code).ToHashSet();
+        var followers = Template.Follower.Where(id => !bosses.Contains(id)).ToArray();
+        int[] altars = (int[])Template.Altars.Clone();
+        rng.Shuffle(altars);
+        var commonRooms = rooms.Where(r => r.Index != 0 && !IsBoss(r.Index) && !altars.Contains(r.Index)
+            && cat.Dungeons.Maps[r.MapId].EventPos.Length > 0).ToArray();
+        rng.Shuffle(commonRooms);
+        var counts = new int[rooms.Length];
+        int remaining = NormalCount;
+        for (int pass = 0; remaining > 0; pass++)
         {
-            var r = Template.Rooms[rIdx];
-            var map = cat.FindMap(r.MapId);
+            int before = remaining;
+            foreach (var r in commonRooms)
+            {
+                if (pass >= cat.Dungeons.Maps[r.MapId].EventPos.Length) continue;
+                counts[r.Index]++;
+                if (--remaining == 0) break;
+            }
+            if (before == remaining) throw new InvalidDataException($"Miang capacity {Compass.DungeonId}");
+        }
+
+        foreach (var r in rooms)
+        {
             var list = new List<(ushort Actor, uint Code, byte Level, byte Type, byte Special, byte Ai)>();
-            var roles = new Dictionary<ushort, string>();
-            ushort actor = checked((ushort)(403 + rIdx*256));
-
-            if (map != null)
+            var roles = new Dictionary<ushort,string>();
+            void Add(int id, int level, int type, string role)
             {
-                foreach (var m in map.Monsters)
-                {
-                    byte mType = (byte)Math.Clamp(m.Type, 0, 255);
-                    byte mLvl = (byte)Math.Clamp(m.Level, 1, 255);
-                    list.Add((actor, (uint)m.Code, mLvl, mType, 0, 255));
-                    roles[actor] = m.Boss ? "boss" : (m.Type == 2 ? "follower" : "common");
-                    actor++;
-                }
+                ushort actor = checked((ushort)(403 + r.Index * 256 + list.Count));
+                list.Add((actor, (uint)id, checked((byte)level), checked((byte)type), 0, 255));
+                roles.Add(actor,role);
             }
+            foreach (var m in cat.Dungeons.Maps[r.MapId].Monsters)
+                Add(m.Code,m.Level,m.Type,m.Boss ? "boss" : "chest");
+            for (int i=0; i<counts[r.Index]; i++)
+                Add(Template.Common[rng.Next(Template.Common.Length)],Template.BasisLevel,0,"common");
 
-            // Inject dynamic common/follower monsters for this room
-            int posInEligible = Array.FindIndex(eligible, e => e.MapId == r.MapId && e.Index == r.Index);
-            if (posInEligible >= 0 && eligible.Length > 0)
-            {
-                int nCommon = addCommon / eligible.Length + (posInEligible < addCommon % eligible.Length ? 1 : 0);
-                int nFollow = addFollower / eligible.Length + (posInEligible < addFollower % eligible.Length ? 1 : 0);
-                byte basisLvl = (byte)Math.Clamp(Template.BasisLevel, 1, 255);
-
-                for (int i = 0; i < nCommon && Template.Common.Length > 0; i++)
-                {
-                    uint code = (uint)Template.Common[rng.Next(Template.Common.Length)];
-                    list.Add((actor, code, basisLvl, 0, 0, 255));
-                    roles[actor] = "common";
-                    actor++;
-                }
-                for (int i = 0; i < nFollow && followers.Length > 0; i++)
-                {
-                    uint code = (uint)followers[rng.Next(followers.Length)];
-                    list.Add((actor, code, basisLvl, 2, 0, 255));
-                    roles[actor] = "follower";
-                    actor++;
-                }
-            }
-
-            // Altar / Villain monster spawn for floor >= 6 when compass has villain/altar option
-            if (IsBoss(r.Index) && Floor.AlterCount > 0 && Template.Villain.Length > 0 && HasVillainOption())
-            {
-                uint vCode = (uint)Template.Villain[rng.Next(Template.Villain.Length)];
-                list.Add((actor, vCode, (byte)Math.Clamp(Template.BasisLevel, 1, 255), 2, 0, 255));
-                roles[actor] = "villain";
-                actor++;
-            }
-
+            // Spawn on altar-room entry. Named (4) avoids the random super-champion (2) affixes.
+            int altar = Array.IndexOf(altars,r.Index);
+            if (altar >= 0 && altar < villains.Length)
+                Add(villains[altar],Template.BasisLevel,4,"villain");
+            else if (altar >= villains.Length && altar < villains.Length + FollowerCount)
+                Add(followers[rng.Next(followers.Length)],Template.BasisLevel,4,"follower");
             RoomMonsters[(uint)r.Index] = list.ToArray();
             MonsterRoles[(uint)r.Index] = roles;
         }
-    }
-
-    private bool HasVillainOption()
-    {
-        var effects = MiangCatalog.Current.Data.Effects;
-        foreach (byte opt in Options)
-        {
-            if (opt == 0 || !effects.TryGetValue(opt, out var eff)) continue;
-            if (eff.Type.Contains("Villain", StringComparison.OrdinalIgnoreCase) || eff.Type.Contains("Altar", StringComparison.OrdinalIgnoreCase))
-                return true;
-            if (eff.Components.Any(c => c.Type.Contains("Villain", StringComparison.OrdinalIgnoreCase) || c.Type.Contains("Altar", StringComparison.OrdinalIgnoreCase)))
-                return true;
-        }
-        return false;
     }
 
     public (uint MapId, int Index) RoomAt(byte x, byte y)
@@ -271,6 +234,18 @@ public sealed partial class GameServer
         _log.Write($"DIAG miang-disjoint char={s.Selected!.Id} npc={npcId} slots={slots.Count} rewards={string.Join(",", committed.Rewards.Select(r => r.ItemId + "x" + r.Granted))}");
     }
 
+    private static bool CanUseMiangCompass(GameSession member, GameSession leader)
+    {
+        if (leader.Phase == "Town" && leader.MiangRun == null)
+            return member.Phase == "Town" && member.MiangRun == null && member.Town == leader.Town;
+
+        return member.Phase == "Dungeon" && member.SettlementStarted && member.SettlementPublished
+            && member.MiangRun is { Cleared: true, Loading: null } run
+            && run.PartyGate == leader.MiangRun?.PartyGate && run.OwnerCharId == leader.Selected?.Id
+            && member.DungeonId == run.Compass.DungeonId
+            && (uint)member.Room < run.Template.Rooms.Length && run.IsBoss(member.Room);
+    }
+
     private async Task HandleMiangPacketAsync(Stream stream, GameSession s, string remote, ushort op, byte[] body)
     {
         if (!CurrentPlayer(s))
@@ -291,7 +266,7 @@ public sealed partial class GameServer
         {
             case 1782:
             {
-                if (body.Length is not (5 or 18) || s.Phase!="Town" || s.MiangRun!=null)
+                if (body.Length is not (5 or 18) || !CanUseMiangCompass(s,s))
                 { await SendAsync(stream,s,1,1782,Packets.Fail(19),"miang1782-context");return; }
                 int pos=body.Length-5;
                 byte action=body[pos];
@@ -308,7 +283,7 @@ public sealed partial class GameServer
                     await SendAsync(stream, s, 1, 1782, MiangDungeonAck(0, action, slot), "miang-remove-ok1782");
                     return;
                 }
-                if(party.Length==0 || party[0]!=s || party.Any(m=>m.Phase!="Town" || m.MiangRun!=null || m.Town!=s.Town))
+                if(party.Length==0 || party[0]!=s || party.Any(m=>!CanUseMiangCompass(m,s)))
                 { await SendAsync(stream,s,1,1782,MiangDungeonAck(4,action,slot),"miang-party-unavailable");return; }
                 if (action == 0) // Place
                 {
@@ -407,7 +382,7 @@ public sealed partial class GameServer
                 var party=SpecialMembers(s);
                 int index=Array.IndexOf(party,s);
                 if (body.Length is not (4 or 17) || index<0 || party.Length is <2 or >4 ||
-                    party.Any(m=>m.Phase!="Town" || m.Town!=s.Town) ||
+                    party.Any(m=>!CanUseMiangCompass(m,party[0])) ||
                     party[0].MiangPlacedItem is not {} ticket || MiangCatalog.Current.FindCompass(ticket.ItemId)?.Party!=true)
                 {
                     await SendAsync(stream, s, 1, 1891, Packets.Fail(19), "miang-fund-bad");
@@ -449,6 +424,7 @@ public sealed partial class GameServer
         // Identical layouts, independent loot and kill counters.
         var runs=members.Select(_=>new MiangRunState(def,compass.Raw,s.Selected.Id,s.Account!,seed){PartyGate=gate}).ToArray();
         var run=runs[0];
+        _log.Write($"DIAG miang-spawn ticket={def.ItemId} floor={def.Floor} power={run.FusionPower} options={Convert.ToHexString(run.Options)} roles={string.Join(",",run.MonsterRoles.Values.SelectMany(m=>m.Values).GroupBy(v=>v).Select(g=>$"{g.Key}={g.Count()}"))}");
         uint firstMap=(uint)run.Template.Rooms[0].MapId;
         byte[] info1926=run.BuildDungeonInfo1926();
         var pending=new MiangLoading(members,placed);
@@ -457,6 +433,21 @@ public sealed partial class GameServer
         {
             await SendAsync(stream,s,1,1782,MiangDungeonAck(validated==null?err:4u,2,slot),"miang-enter-commit-fail");
             return;
+        }
+        bool retry = s.MiangRun != null;
+        if (retry)
+        {
+            // Keep the old settlement and ticket intact if any reward cannot be delivered.
+            foreach (var member in members)
+            {
+                await ClaimFreeCardOnExitAsync(member.Stream!, member, "miang-retry");
+                if (member.FreeCardIndex < 0)
+                {
+                    await SendAsync(stream,s,1,1782,MiangDungeonAck(4,2,slot),"miang-retry-reward-pending");
+                    return;
+                }
+            }
+            _log.Write($"DIAG miang-retry char={s.Selected.Id} from={s.DungeonId} to={def.DungeonId} members={members.Length}");
         }
         for (int i = 0; i < members.Length; i++)
         {
@@ -468,11 +459,15 @@ public sealed partial class GameServer
             m.MiangPlacedItem=null;
             m.MiangLoadCancelled=false;
             m.MiangRun = runs[i];
-            m.PreDungeonTown = m.Town;
-            m.PreDungeonArea = m.Area;
-            m.PreDungeonX = m.X;
-            m.PreDungeonY = m.Y;
-            m.PreDungeonDir = m.Dir;
+            if (!retry)
+            {
+                m.PreDungeonTown = m.Town;
+                m.PreDungeonArea = m.Area;
+                m.PreDungeonX = m.X;
+                m.PreDungeonY = m.Y;
+                m.PreDungeonDir = m.Dir;
+            }
+            m.CardEquipment = 0;
             m.DungeonId = (uint)def.DungeonId;
             m.DungeonDifficulty = def.Difficulty;
             m.MapId = firstMap;
@@ -507,6 +502,8 @@ public sealed partial class GameServer
             var permission=S100LogBytes.DungeonOp5.ToArray();
             BinaryPrimitives.WriteUInt32LittleEndian(permission.AsSpan(2),m.DungeonId);
             await SendAsync(ms, m, 0, 5, permission, "miang-dgn-op5");
+            if(ActiveCombatTest(m).Enabled)
+                await SendSelfActorAsync(ms,m,DungeonUserInfo549For(m),"miang-test-combat");
             await SendPetsAsync(ms,m);
             await SendAsync(ms, m, 0, 13, Packets.ItemHead13(), "miang-dgn-item13-head");
             await SendAsync(ms, m, 0, 1437, S100LogBytes.Town1437.ToArray(), "miang-dgn-1437");
@@ -603,7 +600,10 @@ public sealed partial class GameServer
 
     private async Task<bool> RouteMiangPartyAsync(GameSession s,string remote,ushort op,byte[] body)
     {
-        if (_specialDispatch.Value==s || s.MiangRun is not {} run || s.PartyId==0 || op is not (39 or 45)) return false;
+        if (_specialDispatch.Value==s || s.MiangRun is not {} run) return false;
+        if (s.Phase=="Dungeon" && run.Template.Altars.Contains(s.Room) && op is not (35 or 132 or 707))
+            _log.Write($"DIAG miang-altar map={s.MapId} room={s.Room} op={op} length={body.Length}");
+        if (s.PartyId==0 || op is not (39 or 45)) return false;
         var room=s.Room;
         await run.PartyGate.WaitAsync();
         try
@@ -639,6 +639,8 @@ public sealed partial class GameServer
         s.Room = idx;
         s.RoomKills.Clear();
         s.KilledByMap.TryGetValue(mapId, out var killed);
+        if (s.MiangRun.Template.Altars.Contains(idx))
+            _log.Write($"DIAG miang-altar-entry map={mapId} room={idx} followers={s.MiangRun.FollowerCount} actors={string.Join(",",s.MiangRun.RoomMonsters[(uint)idx].Select(m=>$"{m.Actor}/{m.Code}"))}");
         await SendAsync(stream, s, 1, 45, new byte[] { 1 }, "miang-move-ack45");
         await SendAsync(stream, s, 0, 29, StartMapFor(s, mapId, killed), "miang-move-map29");
         return true;
@@ -655,7 +657,7 @@ public sealed partial class GameServer
         if (role == "common" && run.RemainingNormal > 0) run.RemainingNormal--;
         else if (role == "follower" && run.RemainingFollower > 0) run.RemainingFollower--;
 
-        var rolled = MiangCatalog.Current.RollDropItems(run.Compass.Floor, role, run.Compass.Party, run.Options, Random.Shared);
+        var rolled = MiangCatalog.Current.RollDropItems(run.Compass.Floor, role == "chest" ? "common" : role, run.Compass.Party, run.Options, Random.Shared);
         // Damaged compasses never drop new compasses
         if (run.Compass.Damaged || run.Compass.Special)
             rolled.RemoveAll(id => JadeInventory.IsCompass(id));
@@ -707,6 +709,9 @@ public sealed partial class GameServer
     {
         var run = s.MiangRun;
         if (run == null) return;
+        s.MiangPlacedItem = null;
+        s.MiangPlacedSlot = -1;
+        s.MiangFundingPrice = 0;
         if(run.Loading!=null)
         {
             await run.PartyGate.WaitAsync();

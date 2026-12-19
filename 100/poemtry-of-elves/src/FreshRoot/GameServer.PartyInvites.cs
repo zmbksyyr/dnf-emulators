@@ -75,6 +75,17 @@ public sealed partial class GameServer
         if(await HandleOculusCreateAsync(stream,s,body))return;
         // Native preset ordinary party; never reinterpret an untrusted U32 as a join permission.
         await _partyGate.WaitAsync();try{
+        // At raid start the client requests its already allocated "Party : N".
+        if(CurrentPlayer(s) && s.Phase=="Town" && s.PartyId!=0 && s.SpecialRunPartyId==s.PartyId &&
+           s.Anton?.State==AntonState.Fighting && ModernRun(s)!=null && body.Length==28 &&
+           s.Anton.SquadNumbers.TryGetValue(s.PartyId,out var squad) && squad is >=1 and <=8 &&
+           body.AsSpan(0,14).SequenceEqual("\0\0\x09\0\0\0Party : "u8) && body[14]=='0'+squad &&
+           body.AsSpan(15).SequenceEqual(new byte[]{4,255,255,255,255,5,0,0,0,0,0,0,7}) &&
+           SpecialMembers(s).FirstOrDefault()==s){
+            await SendAsync(stream,s,1,12,Packets.Ack(),"raid-existing-party12");
+            await SendAsync(stream,s,0,9,NativePartyInfo(s),"raid-existing-party9");
+            return;
+        }
         bool valid=CurrentPlayer(s)&&s.Phase=="Town"&&s.PartyId==0&&body.Length==15&&body[0]<=1&&body[1]==1&&body[2]==4;
         if(valid)for(int i=3;i<14;i++)if(body[i]!=0)valid=false;
         if(!valid||body[14]>7){await SendAsync(stream,s,1,12,Packets.Fail(20),"party-create-rejected");return;}
@@ -164,8 +175,9 @@ public sealed partial class GameServer
         byte contentKind=kind==5?(byte)5:kind==7?(byte)14:(byte)0;
         b.Add(contentKind);
         if(kind==5){
+            // Content 5 repeats counts only. Only content 14 repeats the fatigue pair.
             Wire.PutU32(b,(uint)members.Count);
-            foreach(var st in statuses){Wire.PutU16(b,st.Used);Wire.PutU16(b,st.Max);Wire.PutU32(b,(uint)Math.Max(0,st.Daily));Wire.PutU32(b,(uint)Math.Max(0,st.Weekly));}
+            foreach(var st in statuses){Wire.PutU32(b,(uint)Math.Max(0,st.Daily));Wire.PutU32(b,(uint)Math.Max(0,st.Weekly));}
         }else if(kind==7){
             Wire.PutU32(b,(uint)members.Count);
             foreach(var st in statuses){Wire.PutU16(b,st.Used);Wire.PutU16(b,st.Max);Wire.PutU32(b,(uint)Math.Max(0,st.Daily));Wire.PutU32(b,(uint)Math.Max(0,st.Weekly));}

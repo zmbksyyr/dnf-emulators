@@ -62,7 +62,19 @@ public sealed class MiangCatalog
     public sealed record DungeonMonster(int Code, int Level, int X, int Y, int Type, bool Boss);
     public sealed record MapTemplate(int MapId, DungeonMonster[] Monsters, int[][] EventPos);
     public sealed record DungeonRoomRef(int Index, int X, int Y, int MapId, int Gates);
-    public sealed record DungeonTemplate(int DungeonId, int BasisLevel, int Width, int Height, int StartX, int StartY, int BossX, int BossY, int[] Common, int[] Follower, int[] Villain, int[] Boss, DungeonRoomRef[] Rooms);
+    public sealed record Maze(int Weight, int[] Maps);
+    public sealed record DungeonTemplate(int DungeonId, int BasisLevel, int Width, int Height, int StartX, int StartY, int BossX, int BossY, int[] Common, int[] Follower, int[] Villain, int[] Boss, DungeonRoomRef[] Rooms, int BaseNormal, int BaseFollower, int[] Altars, Maze[] Layouts)
+    {
+        public DungeonTemplate SelectMaze(int roll)
+        {
+            foreach (var layout in Layouts)
+            {
+                if ((roll -= layout.Weight) >= 0) continue;
+                return this with { Rooms = Rooms.Select(r => r with { MapId = layout.Maps[r.Index] }).ToArray() };
+            }
+            throw new InvalidDataException($"Invalid Miang maze weights {DungeonId}");
+        }
+    }
     public sealed record DungeonData(Dictionary<int, DungeonTemplate> Dungeons, Dictionary<int, MapTemplate> Maps);
 
     public static readonly Lazy<MiangCatalog> Instance = new(() => new MiangCatalog());
@@ -240,6 +252,46 @@ public sealed class MiangCatalog
         return raw;
     }
 
+    public static int VillainCode(string type) => type switch
+    {
+        "AddVillainFirst" => 407000676, "AddVillainSecond" => 407000677,
+        "AddVillainThrid" or "AddVillainThird" => 407000678, "AddVillainFourth" => 407000683,
+        _ => 0
+    };
+
+    public int[] Villains(byte[] raw) => raw.Skip(128).Take(8)
+        .Select(o => VillainCode(Data.Effects.GetValueOrDefault(o)?.Type ?? ""))
+        .Where(id => id != 0).ToArray();
+
+    // Only newly issued tickets receive the default follower count. An empty
+    // altar after a reroll is intentional, even when the floor allows more.
+    private void InitializeCounts(CompassDef c, byte[] raw)
+    {
+        if (!c.Damaged && !c.Special)
+            raw[137] = checked((byte)Dungeons.Dungeons[c.DungeonId].BaseFollower);
+        NormalizeCounts(c,raw);
+    }
+
+    public void NormalizeCounts(CompassDef c, byte[] raw)
+    {
+        var t = Dungeons.Dungeons[c.DungeonId];
+        var f = FloorsById[c.Floor];
+        if (c.Special) { raw[136] = raw[137] = 0; return; }
+        int power = BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(138));
+        int extra = Math.Min((int)f.NormalCount, power / Math.Max(1,(int)f.FollowerCount));
+        int capacity = t.Rooms.Where(r => r.Index != 0 && !t.Altars.Contains(r.Index)
+            && (r.X != t.BossX || r.Y != t.BossY)).Sum(r => Dungeons.Maps[r.MapId].EventPos.Length);
+        int normal = Math.Min(capacity, t.BaseNormal + extra);
+        int free = Math.Max(0, t.Altars.Length - Villains(raw).Length);
+        // A pre-fix ticket copied BOTH upgrade fields. That pair could never fit
+        // the altar count. Never infer followers from a stored zero or a damaged pass.
+        bool legacy = !c.Damaged && raw[137] > t.Altars.Length &&
+            raw[136] == f.NormalCount && raw[137] == f.FollowerCount;
+        int stored = legacy ? t.BaseFollower : raw[137];
+        raw[136] = checked((byte)(c.Damaged ? Math.Min(raw[136],normal) : normal));
+        raw[137] = checked((byte)Math.Min(stored,free));
+    }
+
     public byte[] CreateCompassRaw(long itemId, Random? rng = null)
     {
         var compass = FindCompass(itemId) ?? throw new ArgumentOutOfRangeException(nameof(itemId));
@@ -250,13 +302,15 @@ public sealed class MiangCatalog
         var groups = Data.OptionGroupsByFloor[compass.Floor].Where(g => g.Weight > 0).ToList();
         for (int i = 0; i < floor.OptionCount && groups.Count > 0; i++)
         {
+            if (Villains(raw).Length >= floor.AlterCount)
+                groups.RemoveAll(g => g.Options.All(o => VillainCode(Data.Effects[o.Option].Type) != 0));
+            if (groups.Count == 0) break;
             int gIdx = PickWeight(groups.Select(g => g.Weight).ToArray(), rng);
             var opts = groups[gIdx].Options;
             raw[128 + i] = opts[PickWeight(opts.Select(o => o.Weight).ToArray(), rng)].Option;
             groups.RemoveAt(gIdx);
         }
-        raw[136] = floor.NormalCount;
-        raw[137] = floor.FollowerCount;
+        InitializeCounts(compass, raw);
         return raw;
     }
 

@@ -271,6 +271,7 @@ public sealed partial class GameServer
         int cargoNewCapacity = 0;
         bool premiumChanged = false;
         var notices = new List<CashCartNotice>();
+        var staleCoinSlots = new HashSet<int>();
         var couponUpdates = new List<(int Slot, long ItemId, long Remaining)>();
         if (!CurrentPlayer(s) || s.Account!=s.Selected?.AccountId || s.Selected==null)
         {
@@ -337,6 +338,23 @@ public sealed partial class GameServer
                     premiums.Add(new GiftCatalog.Reward(item,count,"premium"));
                 else
                 {
+                    // Death UI reads reserved slot 1, even for a first purchase in a dungeon.
+                    if(item==1)
+                    {
+                        if(inv.Any(x=>x.Slot==1 && x.ItemId!=1)){
+                            await RejectAsync(20,line.Commodity,"reserved","coin-slot");return;
+                        }
+                        foreach(var old in inv.Where(x=>x.ItemId==1)){
+                            if(old.Slot!=1)staleCoinSlots.Add(old.Slot);
+                            count+=old.Count;
+                        }
+                        if(count<=0 || count>int.MaxValue){await RejectAsync(20,line.Commodity,"full","coins");return;}
+                        inv.RemoveAll(x=>x.ItemId==1);
+                        inv.Add((1,1,count));
+                        notices.RemoveAll(n=>!n.IsAvatar && n.ItemId==1);
+                        notices.Add(new CashCartNotice{Slot=1,ItemId=1,Count=count,IsNew=false});
+                        continue;
+                    }
                     int idx=inv.FindIndex(x=>x.ItemId==item);
                     var range=CharStore.CategoryRange(item);
                     var used=inv.Select(x=>x.Slot).ToHashSet();
@@ -381,6 +399,9 @@ public sealed partial class GameServer
             if (cargoNewStage >= 1)
                 await SendAsync(stream, s, 0, 66, Packets.CargoExpanded66((ushort)cargoNewCapacity), "buy-cerashop64-noti66-cargo-expanded");
         }
+        foreach(int slot in staleCoinSlots)
+            if(!CharStore.GetInventory(s.Selected).Any(x=>x.Slot==slot))
+                await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,uint.MaxValue,0),"buy-coin-remove-old14");
         foreach (var update in couponUpdates)
             await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(update.Slot, update.ItemId, update.Remaining), "buy-cerashop64-coupon14");
         foreach (var notice in notices)

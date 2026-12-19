@@ -11323,7 +11323,7 @@ public static partial class Packets
 				ApplyDurability153(array4, 65536 + item, item2, durability, 10);
 				byte[]? gemsBytes=null;
 				var cc=craft?.GetValueOrDefault(65536+item);
-				if(craft!=null&&craft.TryGetValue(65536+item,out var c)&&c.Item==item2){if(c.Gems.Length==16)gemsBytes=Convert.FromHexString(c.Gems);if(c.Quality>0)BitConverter.GetBytes(c.Quality).CopyTo(array4,5);if(c.Myth.Length==10)Convert.FromHexString(c.Myth).CopyTo(array4,74);array4[9]=(byte)c.Upgrade;array4[18]=(byte)(c.Type>=128?128:c.Type);BitConverter.GetBytes((ushort)(c.Type>=128?0:c.Value)).CopyTo(array4,19);
+				if(craft!=null&&craft.TryGetValue(65536+item,out var c)&&c.Item==item2){if(c.Gems.Length==16)gemsBytes=Convert.FromHexString(c.Gems);if(c.Quality>0)BitConverter.GetBytes(c.Quality).CopyTo(array4,5);if(c.Myth.Length==10)Convert.FromHexString(c.Myth).CopyTo(array4,74);array4[9]=(byte)c.Upgrade;array4[27]=(byte)(c.Type>=128?128:c.Type);BitConverter.GetBytes((ushort)(c.Type>=128?0:c.Value)).CopyTo(array4,28);
 					// Mode1 装备行（NativeEquipmentFields.CreateRow，见 PetInventory.ActorRow 注释）：
 					// linked@14, randomAvatar@18, aux(附魔卡)@22, auxByte(附魔阶段)@26。
 					if(c.EnchantCard!=0){BitConverter.GetBytes(c.EnchantCard).CopyTo(array4,22);array4[26]=0;}}
@@ -11998,6 +11998,7 @@ if (buffSkill > 0)
             100000165u => new uint[]{100000307u,100000308u,100000309u,100000310u,100000311u},
             100000163u => new uint[]{100000297u,100000298u,100000299u,100000300u,100000301u},
             400000186u => new uint[]{400000710u,400000713u,400000712u,400000711u,400000714u,400000715u,400000716u,400000717u,400000709u},
+            100002576u => new uint[]{100003453u,100003512u},
             100000197u => new uint[]{100000483u,100000484u,100000485u},
             100000195u => new uint[]{100000480u,100000481u,100000482u},
             

@@ -16,6 +16,7 @@ public sealed partial class GameServer
         // are already in N579. N742 is only the additional remote waiting pool.
         if (body.Length == 1 && body[0] == 1)
         {
+            await SendAsync(stream,s,0,579,RaidWaitingPacket(s),"raid-local-refresh579");
             await SendAsync(stream,s,0,742,new byte[4],"raid-other-waiting742");
             return;
         }

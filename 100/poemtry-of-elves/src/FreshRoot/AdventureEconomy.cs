@@ -14,6 +14,7 @@ internal sealed record AdventureHire(uint Id,byte Grade,byte Job,byte Grow);
 
 internal sealed class AdventureLedger
 {
+    public AdventureCampaign Campaign {get;set;}=new();
     public ConquestBook Conquest {get;set;}=new();
     public int Level {get;set;}=1;
     public long Experience {get;set;}
@@ -112,7 +113,7 @@ public sealed partial class CharStore
     private static AdventureLedger Ledger(string raw)
     {
         var data=raw==null?new AdventureLedger():JsonSerializer.Deserialize<AdventureLedger>(raw);
-        if(data?.Conquest?.Trips==null||data.Conquest.Cleared==null||data.Level is <1 or >40||data.Points?.Length!=4||data.Bought==null||data.Bought.Count>256||data.Hires==null||data.Hires.Count>1024)
+        if(data?.Campaign?.Valid!=true||data.Conquest?.Trips==null||data.Conquest.Cleared==null||data.Level is <1 or >40||data.Points?.Length!=4||data.Bought==null||data.Bought.Count>256||data.Hires==null||data.Hires.Count>1024)
             throw new InvalidDataException("Invalid adventure ledger");
         data.Refresh(DateTimeOffset.UtcNow);
         return data;
@@ -248,13 +249,20 @@ public sealed partial class GameServer
 
     // PVF adventurerexpeditionsystem.etc: ALL RANDOM contains IDs 1..23.
     // Share each region's draw across sessions and restarts until 06:00 China time.
-    internal static byte[] AdventureRegions(int day)
+    internal static byte[] AdventureRegions(int day)=>RegionSnapshot(day,new AdventureCampaign());
+    internal static byte[] RegionSnapshot(int day,AdventureCampaign progress)
     {
         var packet=new byte[20+8*15];
+        // World selection compares the highest open region with the world's first region.
+        int Open(int cleared)=>Math.Min(AdventureCampaign.Regions,cleared/AdventureCampaign.Size+1);
+        BitConverter.GetBytes(Open(progress.Normal)).CopyTo(packet,8);
+        BitConverter.GetBytes(progress.Normal==AdventureCampaign.Total?Open(progress.Hard):0).CopyTo(packet,12);
         packet[16]=8;
         for(int region=1;region<=8;region++){
             int pos=20+(region-1)*15;
             packet[pos]=(byte)region;
+            BitConverter.GetBytes(progress.Cleared(region,0)).CopyTo(packet,pos+4);
+            BitConverter.GetBytes(progress.Cleared(region,1)).CopyTo(packet,pos+8);
             var pool=Enumerable.Range(1,23).ToArray();
             var rng=new Random(unchecked(day*7919+region*104729));
             for(int j=0;j<3;j++){
@@ -266,10 +274,11 @@ public sealed partial class GameServer
         return packet;
     }
 
-    private async Task SendAdventureRegionsAsync(Stream stream,GameSession s)
+    private async Task SendAdventureRegionsAsync(Stream stream,GameSession s,AdventureCampaign progress=null)
     {
         int day=AdventureLedger.Day(DateTimeOffset.UtcNow);
-        await SendAsync(stream,s,0,1881,AdventureRegions(day),$"adventure-regions1881 day={day}");
+        progress ??= _store.AdventureSnapshot(s.Account).Campaign;
+        await SendAsync(stream,s,0,1881,RegionSnapshot(day,progress),$"adventure-regions1881 day={day} normal={progress.Normal} hard={progress.Hard}");
         s.AdventureRegionDay=day;
     }
 
@@ -279,7 +288,7 @@ public sealed partial class GameServer
         if(full){
             await AdventureTokenAsync(stream,s,data.Points[3]);
             await SendAsync(stream,s,0,1880,ConquestBook.Characters(_store.ListCharacters(s.Account)),"adventure-characters1880");
-            await SendAdventureRegionsAsync(stream,s);
+            await SendAdventureRegionsAsync(stream,s,data.Campaign);
         }
         await SendAsync(stream,s,0,1882,data.Roster(),"adventure-hires1882");
         var state=new byte[11];

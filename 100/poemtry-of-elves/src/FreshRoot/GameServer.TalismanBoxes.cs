@@ -57,7 +57,7 @@ public sealed partial class GameServer {
   foreach(var jade in jades){
    outBuf.Add((byte)jade.Slot);
    Wire.PutU32(outBuf,checked((uint)jade.ItemId));
-   outBuf.AddRange(jade.Raw.AsSpan(128,16).ToArray());
+   outBuf.AddRange(JadeWire.ForClient(jade.Raw).AsSpan(128,16).ToArray());
   }
   outBuf.AddRange(packet.AsSpan(offset+6).ToArray());
   var result=outBuf.ToArray();

@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
+Mode1CraftChecks.Run();
 var root = Directory.CreateTempSubdirectory("freshroot-check-").FullName;
 Directory.CreateDirectory(root+"/state");
 var cfg = new AppConfig();

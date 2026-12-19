@@ -119,6 +119,17 @@ public static partial class Packets {
   TowerRoom(100000152,5447);
   TowerRoom(100000153,10453);
   TowerRoom(100000154,481,482);
+  // Watcher of the Rift. Dungeon number 100002576 is also an unrelated Blade map id.
+  map[100003453]=new(100003453,0,0,Array.Empty<long[]>(),Array.Empty<int>());
+  {
+   int[] codes=[109013270,109013255,109013255,109013255,109013255,109013254,109013254,109013254,109013255,109013255,109013255,109013255,109013254,109013254,109013254,109013254,109013254,109013276];
+   int[] triggers=[2,-1,-1,-1,-1,-1,-1,-1,-1,1,1,1,1,1,1,1,1,3];
+   var actors=Enumerable.Range(402,codes.Length).ToArray();
+   var mobs=codes.Select((code,i)=>new long[]{actors[i],code,100,i==codes.Length-1?3:0,0,255}).ToArray();
+   map[100003512]=new(100003512,1,0,mobs,actors,
+    Phases:actors.Where(id=>triggers[id-402]>0).ToDictionary(id=>id,id=>triggers[id-402]),
+    Teams:actors.ToDictionary(id=>id,_=>100u));
+  }
   return map;
  });
  private static void LoadExtendedQuestRooms(){foreach(var r in ExtendedQuestRooms.Value.Values)StartMapRooms[r.Id]=(r.X,r.Y,r.Monsters.Select(m=>((ushort)m[0],(uint)m[1],(byte)m[2],(byte)m[3],(byte)m[4],(byte)m[5])).ToArray());}

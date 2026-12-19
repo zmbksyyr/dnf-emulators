@@ -16,6 +16,7 @@ namespace FreshRoot;
 // simplified rule from the wiki flow — ozma.etc does not spell out the exact
 // unlock edges, so this is 待真机验证 (see ozma-flow report §8).
 public sealed class OzmaRun {
+    internal readonly RaidLink Link = new();
  public const long EntryCostItem = 490021188L;
  public const int EntryCostCount = 1;
  public const int WeeklyClearCap = 2;
@@ -83,6 +84,7 @@ public sealed class OzmaRun {
   if (Finished || Failed) return false;
   if (InBreak && IsPhase2(id)) { InBreak = false; Phase = 2; PhaseStartedAt = now; ExpiresAt = now.AddSeconds(Phase2Seconds); Unlocked.Clear(); foreach (var d in new uint[] { 100000610u, 100000609u, 400001555u, 400001560u }) Unlocked.Add(d); }
   if (InBreak) return false;
+  if (Link.Team && id>=400000000u)return false;
   if (!IsOzmaDungeon(id) || Cleared.Contains(id) || !Unlocked.Contains(id)) return false;
   if (Phase == 1 && !IsPhase1(id)) return false;
   if (Phase == 2 && !IsPhase2(id)) return false;
@@ -92,6 +94,8 @@ public sealed class OzmaRun {
  }
  // Returns true when this clear newly unlocks something or ends a phase.
  public bool MarkCleared(uint id, DateTimeOffset now) {
+        Tick(now);
+        if (!CanEnter(id, now)) return false;
   if (!Cleared.Add(id)) return false;
   if (Phase1Chaos.Contains(id)) ChaosLevel = Math.Min(3, ChaosLevel + 1);
   if (id == 100000594u) Unlocked.Add(100000596u);
