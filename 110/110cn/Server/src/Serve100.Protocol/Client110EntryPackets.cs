@@ -491,7 +491,9 @@ public static class Client110EntryPackets
         if (capacity is < 32 or > LocalEntryPackets.MaximumCharacters || characters.Count > capacity)
             throw new ProtocolException("110CN roster exceeds purchased character capacity");
 
-        var writer = new PacketWriter(Math.Max(32768, 64 + characters.Count * 1024))
+        // 每个角色携带完整穿戴摘要+尾部，100 个角色（扩展后容量上限）时旧预算
+        // 64 + count*1024 会提前触发 Field writer budget exceeded，导致角色列表整包被拒。
+        var writer = new PacketWriter(WireRules.MaximumFrameBytes - 16)
             .U8(2).U8((byte)characters.Count).U8(5)
             .U16(capacity).U16(capacity).U16((ushort)characters.Count).U32(0).U16((ushort)characters.Count);
 

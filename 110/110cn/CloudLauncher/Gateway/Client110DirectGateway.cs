@@ -34,7 +34,7 @@ internal sealed class Client110DirectGateway : IDisposable
         if (key is null || key.Length != 32
             || !IPAddress.TryParse(gameAddress, out var address) || address.AddressFamily != AddressFamily.InterNetwork
             || address.ToString() != gameAddress || address.Equals(IPAddress.Any) || address.Equals(IPAddress.Broadcast)
-            || address.Equals(IPAddress.Loopback) || address.GetAddressBytes()[0] is 0 or >= 224
+            || address.GetAddressBytes()[0] is 0 or >= 224
             || channelPort is < 1 or > 65535)
             throw new ArgumentException("Invalid 110CN direct cloud endpoint or key.");
         Damage = new(damageDirectory ?? DamageFeed.DirectoryPath());

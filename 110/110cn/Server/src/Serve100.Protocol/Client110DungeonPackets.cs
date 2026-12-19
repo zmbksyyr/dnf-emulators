@@ -1088,7 +1088,8 @@ public static class Client110DungeonPackets
         // dungeon does not declare [disable black diamond card reward] (CDungeon+0x6e0).
         writer
             .U32(0).U32(0)
-            .U8(blackDiamondCard ? (byte)1 : (byte)0).U8(0)
+            // +0x153c=黑钻金牌标志，+0x153d=网吧（PC房）卡背标志，本服默认开启网吧特权。
+            .U8(blackDiamondCard ? (byte)1 : (byte)0).U8(1)
             .U32(monsterTotal)
             .U32(0).U32(0).U32(0)
             .Raw(new byte[8]);
