@@ -206,6 +206,12 @@ N2 Mode0十四摘要行后，以及Mode1/3装备绑定后的专尾，均为`U32�
 
 `NativeFinishedModule.PushBody(push, account)` 在 `push.Opcode==36` 且当前账号已选角时改为按实时角色投影：`LocalEntryPackets.Fatigue(LocalEntryModule.View(selected))`；登录与进城两处推送循环都走该入口。用法为 `used = FatigueLimit - Fatigue`：char2 的 Fatigue=106/FatigueLimit=156 时登录 0/36 为 `32009C00000000000000`（used=50/limit=156），使用疲劳道具成功恢复后 106→136 再推 used=20；Fatigue=156 时仍为 `00009C00000000000000`，无账号/无选角时保留原模板字节。真实客户端冒烟中该修正后客户端发出 1/507 并收到 ACK507 与 0/36 更新。回归见 [NativePaddedRequestTests](../Server/tests/Serve100.Tests/NativePaddedRequestTests.cs) 的 `FatigueProjection036`。
 
+### 活动115 燃烧疲劳 C1/554 与 S0/476
+
+成品服批次 `20261219-035038_成品服_活动补抓_115燃烧疲劳_勾选开启_待确认` 主连接 `conn6` 的 0 基帧：`C1/554@164` 8B `0100000000000000` → `S1/554@165` 8B `0100000000000000` → `S0/476@166` 16B `00000100000000000000000000000000`；开启前 `S0/476@123` 全 0。476 仅 byte2 由 `00` 变 `01`，不解释其余字段。
+
+原生 codec 下 `NativeFinishedModule.Routes` 注册 `C1/554`，只接受满足长度与取值的开启请求；成功 ACK 回显 8 字节后跟 16 字节状态。AfterBootstrap 在既有 `N1863` 之后追加 `S0/476`（批次 `20261219-033410…` 重登时的 `@167` 也紧随 `@166`；但该次未开启，不能证明重登保持）。开启状态来自角色 `LocalAssetsSnapshot.Receipts` 的 `burning-fatigue:enabled`，由 prepared 事务持久化；重复请求幂等返回 ACK 与当前状态，不支持/非法 body 不改状态也不回成功包。未实现关闭、副本消耗或双倍效果；实现与边界见 [燃烧疲劳](Modules/BurningFatigue.md)。
+
 ## 原生请求体补齐与解析探针
 
 原生客户端（`Server:NativeGameCodec=true`）的 C2S body 按 opcode 对应加密槽的分组长度补齐，帧头长度是补齐后的线上长度，应用层解析器仍只接受真实业务长度。`TcpServer.DispatchAsync` 在 native codec 就绪后对每个入站帧按 `NativeGameCodec.LengthCandidates` 从短到长尝试候选，用 `BodyProbes.For(opcode)`（或路由上的 `IBodyProbe`）做无副作用的解析试探，取第一个解析通过的候选；未注册探针时直接采用第一个候选，全部候选失败时保留原始补齐帧交给处理器。探针只参与长度选择，不改变业务校验或响应格式。

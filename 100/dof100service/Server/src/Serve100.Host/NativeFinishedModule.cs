@@ -79,6 +79,9 @@ public static class NativeFinishedModule
             RouteKey key=new(TransportKind.Game,PacketDirection.ClientToServer,1,op);
             if(!registered.Contains(key))yield return new(key,new LoginQuery(op,Convert.FromHexString(hex)));
         }
+        RouteKey burningFatigue=new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalBurningFatigueModule.RequestOpcode);
+        if(!registered.Contains(burningFatigue))
+            yield return new(burningFatigue,new LocalBurningFatigueModule.ToggleHandler());
         RouteKey story=new(TransportKind.Game,PacketDirection.ClientToServer,1,1438),guide=new(TransportKind.Game,PacketDirection.ClientToServer,1,495);
         if(!registered.Contains(story))yield return new(story,new NativeClientViewFlags.StoryDigestAccepted());
         if(!registered.Contains(guide))yield return new(guide,new NativeClientViewFlags.UiGuideCompleted());
@@ -315,6 +318,15 @@ public static class NativeFinishedModule
                 if(openingTown&&push.Opcode is 36 or 1330)Defer(context.Session,frame);
                 else await context.SendAsync(frame,token);
                 sent++;
+                // Official native sequence sends N476 right after N1863. The
+                // state comes from the character receipt, never the template.
+                if(push.Opcode==1863)
+                {
+                    var state=await LocalBurningFatigueModule.ProjectAsync(context.Session,token);
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
+                        LocalBurningFatigueModule.StateOpcode,packet.Sequence,state),token);
+                    sent++;
+                }
             }
             await context.RecordResultAsync("NativeFinishedPushes",$"{when}=1/{packet.Opcode}; count={sent}");
         }
