@@ -32,6 +32,8 @@ public static class Client110SocialSuiteTests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B118 social entry status does not expose a former friend after removal",()=>CommunityStatusFlow(true,StatusInterleave.EntryRemove));
+        yield return ("110CN B118 social entry status still shows a retained friend after a save",()=>CommunityStatusFlow(true,StatusInterleave.EntrySave));
         yield return ("110CN B117 social direct status acknowledgement stops after a reselection during echo",()=>CommunityStatusFlow(false,StatusInterleave.DirectReselect));
         yield return ("110CN B117 social direct status acknowledgement survives an ordinary save",()=>CommunityStatusFlow(false,StatusInterleave.DirectSave));
         yield return ("110CN B117 social delayed status echo and acknowledgement do not follow a reselected character",()=>CommunityStatusFlow(false,StatusInterleave.EchoReselect));
@@ -309,7 +311,8 @@ public static class Client110SocialSuiteTests
             =>ValueTask.FromResult(new RouteResult("LocalEntryTownReady"));
     }
 
-    private enum StatusInterleave { None, Sender, Viewer, Guild, Revision, SenderRevision, QueuedReselect, QueuedSave, DirectReselect, DirectSave, EchoReselect, EchoSave }
+    private enum StatusInterleave { None, Sender, Viewer, Guild, Revision, SenderRevision, QueuedReselect, QueuedSave,
+        DirectReselect, DirectSave, EchoReselect, EchoSave, EntryRemove, EntrySave }
     private static async Task CommunityStatusFlow(bool friends,StatusInterleave interleave=StatusInterleave.None)
     {
         var store=new CommunityStore();
@@ -402,6 +405,26 @@ public static class Client110SocialSuiteTests
                 var changed=current with {Selected=selected,Characters=[selected]};
                 store.Accounts[session.Id]=changed;
                 await session.SubmitAsync(new TestStateCmd(changed,channel with {SelectionGeneration=generation}));
+            }
+
+            if(interleave is StatusInterleave.EntryRemove or StatusInterleave.EntrySave)
+            {
+                bool remove=interleave==StatusInterleave.EntryRemove;
+                int attempts=0;
+                async ValueTask WriteEntry(byte[] raw,Func<bool>? guard,CancellationToken ct)
+                {
+                    attempts++;
+                    await Change(b,c=>c with {Revision=c.Revision+1,
+                        Gameplay=remove?c.Gameplay with {Client110Friends=[]}:c.Gameplay},1);
+                    if(guard is not null&&!guard())throw new LocalPlayerProjectionStaleException();
+                    await target.SendAsync(raw,ct);
+                }
+                var entering=target with {SendAsync=(raw,ct)=>WriteEntry(raw,null,ct),SendCompletedAsync=WriteEntry};
+                await handler.WrapEntry(new Entered()).HandleAsync(Request([]),entering,default);
+                Check.Equal(1,attempts);
+                Check.Equal(remove?0:1,frames[b].Count);
+                if(!remove)Check.Bytes(expected,frames[b].Single().Body);
+                return;
             }
 
             if(interleave is StatusInterleave.EchoReselect or StatusInterleave.EchoSave)

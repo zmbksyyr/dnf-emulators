@@ -103,7 +103,8 @@ internal sealed class Client110CommunityStatusModule(LocalPartyWorld? parties,IL
             byte value=LocalCommunityStatus.Current(peer.Snapshot)?.Value??LocalCommunityStatus.Online;
             if(Related(peer,receiver,guildMembers)&&TryNotice(peer.Account.Selected!.Name,value) is {} frame
                 &&CurrentRelationship(players,peer,receiver,guildMembers,value))
-                await context.SendAsync(frame,token);
+                await SendGuardedAsync(context,frame,
+                    ()=>CurrentRelationship(players,peer,receiver,guildMembers,value),token);
             if(ownFrame is not null&&Related(receiver,peer,guildMembers)
                 &&context.OnlinePeer(peer.Identity.Session.Id) is {Client110Bridge:true,TrySendProjection:{} send})
                 send([ownFrame],()=>CurrentRelationship(players,receiver,peer,guildMembers,ownStatus),static ()=>{});
