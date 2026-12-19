@@ -24,6 +24,12 @@ internal static partial class Client110ActiveEventsFixTests
         yield return ("110CN TrainingRoom persistent E2E: C1528 chunk merge + C1529 stopwatch -> C1526/C1527 exact wire & storage", TrainingRoomPersistentEndToEnd);
         yield return ("110CN DungeonAndLife persistent E2E: C1921 build/upgrade/move/deco + C1908 tree -> N2089/N2086/N2096", DungeonAndLifePersistentEndToEnd);
         yield return ("110CN TitleBook persistent E2E: C404 put + N344 5-cat + C405 get/direct-equip swap N14 + 11B unlock fail", TitleBookPersistentEndToEnd);
+        yield return ("110CN B54 social refresh stops if the login changes during the store read", () => FriendRefresh(RefreshStep.Read));
+        yield return ("110CN B54 social refresh drops private friend data after logout during groups", () => FriendRefresh(RefreshStep.Groups));
+        yield return ("110CN B54 social refresh binds requests to the original account even at the same epoch", () => FriendRefresh(RefreshStep.Friends));
+        yield return ("110CN B54 social refresh prunes both directions at the deadline while retaining later requests", () => FriendRefresh(RefreshStep.Deadline));
+        yield return ("110CN B54 social refresh keeps the full list after a normal account revision", () => FriendRefresh(RefreshStep.Revision));
+        yield return ("110CN B54 social new outgoing request survives expiry of another during the ACK", FriendRequestDelayedAck);
         yield return ("110CN B44 social request add replies with the persisted default group", () => AccountFriendGroupReply(1431, 255));
         yield return ("110CN B44 social request accept replies with the group used on refresh", () => AccountFriendGroupReply(1432, 5));
         yield return ("110CN B44 social request edit uses the saved group and canonical adventure name", () => AccountFriendGroupReply(1435, 255));

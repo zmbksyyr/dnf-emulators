@@ -92,6 +92,84 @@ internal static partial class Client110ActiveEventsFixTests
             => inner.MutatePairAsync(a, b, mutate, token);
     }
 
+    private enum RefreshStep { Read, Groups, Friends, Deadline, Revision }
+
+    private static async Task FriendRefresh(RefreshStep step)
+    {
+        const long deadline = 1764800000;
+        long now = deadline - 1;
+        var store = new InMemoryClient110AccountFriendStore();
+        await using var session = new GameSession(16, new SeedStateExecutor());
+        var (self, assets) = MakeTownAccountAndAssets(session.Id, "cloud:904", 201, "AlphaChar", "AlphaAdv", []);
+        await session.SubmitAsync(new SeedStateCommand(self, assets));
+        var saved = await store.MutateSingleAsync(self.Account, s => s with
+        {
+            Friends = [new("cloud:905", "Beta", 1, "private", now - 90)],
+            IncomingRequests = [new("cloud:906", "Incoming", "hi", 0, "", deadline)],
+            OutgoingRequests = [new("cloud:907", "Outgoing", "bye", 0, "", deadline),
+                new("cloud:908", "Later", "ok", 0, "", deadline + 1)]
+        }, default);
+        var observed = new AfterRequestRead(store, async () =>
+        {
+            if (step == RefreshStep.Read)
+                await session.SubmitAsync(new SeedStateCommand(self with { Epoch = self.Epoch + 1 }, assets));
+        });
+        var frames = new List<WirePacket>();
+        var context = new RouteContext(session, async (frame, _) =>
+        {
+            var packet = PacketCodec.Decode(frame, TransportKind.Game, PacketDirection.ServerToClient);
+            frames.Add(packet);
+            if (packet.Opcode == 1690 && step == RefreshStep.Groups)
+                await session.SubmitAsync(new SeedStateCommand(self with { Phase = LocalEntryPhase.Exited }, assets));
+            if (packet.Opcode == 1690 && step == RefreshStep.Revision)
+                await session.SubmitAsync(new SeedStateCommand(self with { AssetRevision = self.AssetRevision + 1 }, assets));
+            if (packet.Opcode == 1364 && step == RefreshStep.Friends)
+                await session.SubmitAsync(new SeedStateCommand(self with { Account = "cloud:912" }, assets));
+            if (packet.Opcode == 1364 && step == RefreshStep.Deadline) now = deadline;
+        }, (_, _) => ValueTask.CompletedTask) { Client110Bridge = true };
+        var module = new Client110AccountFriendModule(observed, () => DateTimeOffset.FromUnixTimeSeconds(now));
+        await module.ProjectAllAsync(context, 88, default);
+        int count = step switch { RefreshStep.Read => 0, RefreshStep.Groups => 1, RefreshStep.Friends => 2, _ => 3 };
+        Check.True(frames.Select(p => p.Opcode).SequenceEqual(new ushort[] { 1690, 1364, 1365 }.Take(count)));
+        Check.True(frames.All(p => p.Sequence == 88));
+        if (step == RefreshStep.Deadline)
+            Check.Bytes(Client110AccountFriendPackets.RequestInfoNotice([new(1, "Later", "ok", (uint)deadline + 1)]), frames[^1].Body);
+        if (step == RefreshStep.Revision) Check.Equal((byte)3, frames[^1].Body[0]);
+        Check.True(ReferenceEquals(saved, await store.ReadAsync(self.Account, default)));
+    }
+
+    private static async Task FriendRequestDelayedAck()
+    {
+        long now = 1764800000;
+        var store = new InMemoryClient110AccountFriendStore();
+        store.RegisterAdventureName("cloud:905", "Beta");
+        await using var session = new GameSession(16, new SeedStateExecutor());
+        var (self, assets) = MakeTownAccountAndAssets(session.Id, "cloud:904", 201, "AlphaChar", "AlphaAdv", []);
+        await session.SubmitAsync(new SeedStateCommand(self, assets));
+        await store.MutateSingleAsync(self.Account, s => s with
+        {
+            IncomingRequests = [new("cloud:906", "Expiring", "hi", 0, "", now + 1)]
+        }, default);
+        var frames = new List<WirePacket>();
+        var context = new RouteContext(session, (frame, _) =>
+        {
+            var packet = PacketCodec.Decode(frame, TransportKind.Game, PacketDirection.ServerToClient);
+            frames.Add(packet);
+            if (packet.Opcode == 1431) now++;
+            return ValueTask.CompletedTask;
+        }, (_, _) => ValueTask.CompletedTask) { Client110Bridge = true };
+        var module = new Client110AccountFriendModule(store, () => DateTimeOffset.FromUnixTimeSeconds(now));
+        var body = new PacketWriter().Block("Beta"u8.ToArray()).Block("hi"u8.ToArray()).U8(1).Block("note"u8.ToArray());
+        var handler = module.Routes().Single(r => r.Key.Opcode == 1431).Value;
+        var result = await handler.HandleAsync(new(TransportKind.Game, PacketDirection.ClientToServer, 1, 1431, 89, false,
+            body.Bytes(), []), context, default);
+        Check.Equal("Client110AccountFriendAddAccepted", result.Outcome);
+        var sent = (await store.ReadAsync(self.Account, default)).OutgoingRequests.Single();
+        Check.Equal(now - 1 + Client110AccountFriendRules.RequestTtlSeconds, sent.ExpireAtUnix);
+        Check.Bytes(Client110AccountFriendPackets.RequestInfoNotice([new(1, "Beta", "hi", (uint)sent.ExpireAtUnix)]),
+            frames.Single(p => p.Opcode == 1365).Body);
+    }
+
     private static async Task RequestRace(ushort opcode, bool cancel, bool expire = false, bool missing = false)
     {
         long now = 1764800000;

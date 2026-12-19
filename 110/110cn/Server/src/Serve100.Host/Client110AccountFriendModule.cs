@@ -35,9 +35,18 @@ public sealed class Client110AccountFriendModule(
             mem.RegisterAdventureName(account.Account, account.Adventure.Name);
 
         long nowUnix = NowUnix();
-        var state = Client110AccountFriendRules.PruneExpired(await store.ReadAsync(account.Account, token), nowUnix);
+        var state = await store.ReadAsync(account.Account, token);
+        // Each await can outlive the login that started this refresh. The social list
+        // belongs to the account, so ordinary character and wallet revisions are fine.
+        bool Current() => context.Session.Snapshot is { Active: true } live
+            && live.Get<LocalAccountSnapshot>() is { } owner && owner.Account == account.Account
+            && owner.Epoch == account.Epoch && LocalEntryRules.Owns(owner, context.Session.Id);
+        if (!Current()) return;
         await SendGroupsAsync(context, sequence, state, token);
+        if (!Current()) return;
+        nowUnix = Math.Max(nowUnix, NowUnix());
         await SendFriendsAsync(context, sequence, state, nowUnix, token);
+        if (!Current()) return;
         await SendRequestsAsync(context, sequence, state, nowUnix, token);
     }
 
@@ -124,14 +133,15 @@ public sealed class Client110AccountFriendModule(
         return Client110AccountFriendPackets.FriendInfoNotice(rows);
     }
 
-    private static ValueTask SendRequestsAsync(
+    private ValueTask SendRequestsAsync(
         RouteContext context, ushort sequence, Client110AccountFriendState state, long nowUnix, CancellationToken token)
         => SendNoticeAsync(context, Client110AccountFriendPackets.RequestInfoNoticeOpcode, sequence,
             RequestsBody(state, nowUnix), token);
 
-    private static byte[] RequestsBody(Client110AccountFriendState state, long nowUnix)
+    private byte[] RequestsBody(Client110AccountFriendState state, long nowUnix)
     {
-        var pruned = Client110AccountFriendRules.PruneExpired(state, nowUnix);
+        // The preceding lookup, group list or ACK may have taken us past expiry.
+        var pruned = Client110AccountFriendRules.PruneExpired(state, Math.Max(nowUnix, NowUnix()));
         var rows = new List<Client110AccountFriendRequestWireRow>(
             pruned.IncomingRequests.Length + pruned.OutgoingRequests.Length);
         foreach (var r in pruned.IncomingRequests)
@@ -237,11 +247,11 @@ public sealed class Client110AccountFriendModule(
             }
 
             await NotifyPeerIfOnlineAsync(context, target.Account, _ =>
-                [PeerNotice(Client110AccountFriendPackets.RequestInfoNoticeOpcode, RequestsBody(nextTarget, now))]);
+                [PeerNotice(Client110AccountFriendPackets.RequestInfoNoticeOpcode, module.RequestsBody(nextTarget, now))]);
             var saved = nextSender.OutgoingRequests.Single(r => r.PeerAccount == target.Account);
             await SendAckAsync(context, packet.Opcode, packet.Sequence,
                 Client110AccountFriendPackets.AddOrAcceptAcceptedAck(saved.AdventureName, saved.GroupIndex, saved.Memo), token);
-            await SendRequestsAsync(context, packet.Sequence, nextSender, now, token);
+            await module.SendRequestsAsync(context, packet.Sequence, nextSender, now, token);
             await context.RecordResultAsync("Client110AccountFriendAddAccepted", $"target={target.AdventureName}");
             return new("Client110AccountFriendAddAccepted", $"target={target.AdventureName}");
         }
@@ -304,12 +314,12 @@ public sealed class Client110AccountFriendModule(
 
             await NotifyPeerIfOnlineAsync(context, requesterAccount, peer =>
                 [PeerNotice(Client110AccountFriendPackets.FriendInfoNoticeOpcode, FriendsBody(peer, nextRequester, now)),
-                 PeerNotice(Client110AccountFriendPackets.RequestInfoNoticeOpcode, RequestsBody(nextRequester, now))]);
+                 PeerNotice(Client110AccountFriendPackets.RequestInfoNoticeOpcode, module.RequestsBody(nextRequester, now))]);
             var saved = nextSelf.Friends.First(f => f.TargetAccount == requesterAccount);
             await SendAckAsync(context, packet.Opcode, packet.Sequence,
                 Client110AccountFriendPackets.AddOrAcceptAcceptedAck(saved.AdventureName, saved.GroupIndex, saved.Memo), token);
             await SendFriendsAsync(context, packet.Sequence, nextSelf, now, token);
-            await SendRequestsAsync(context, packet.Sequence, nextSelf, now, token);
+            await module.SendRequestsAsync(context, packet.Sequence, nextSelf, now, token);
             await context.RecordResultAsync("Client110AccountFriendAccepted", $"peer={requesterAdv}");
             return new("Client110AccountFriendAccepted", $"peer={requesterAdv}");
         }
@@ -407,10 +417,10 @@ public sealed class Client110AccountFriendModule(
             }
 
             await NotifyPeerIfOnlineAsync(context, matched.PeerAccount, _ =>
-                [PeerNotice(Client110AccountFriendPackets.RequestInfoNoticeOpcode, RequestsBody(nextPeer, now))]);
+                [PeerNotice(Client110AccountFriendPackets.RequestInfoNoticeOpcode, module.RequestsBody(nextPeer, now))]);
             await SendAckAsync(context, packet.Opcode, packet.Sequence,
                 Client110AccountFriendPackets.RefuseCancelAcceptedAck(req.ActionType, matched.AdventureName), token);
-            await SendRequestsAsync(context, packet.Sequence, nextSelf, now, token);
+            await module.SendRequestsAsync(context, packet.Sequence, nextSelf, now, token);
             await context.RecordResultAsync("Client110AccountFriendRefuseCancelAccepted", $"action={req.ActionType}; target={matched.AdventureName}");
             return new("Client110AccountFriendRefuseCancelAccepted", $"action={req.ActionType}");
         }
